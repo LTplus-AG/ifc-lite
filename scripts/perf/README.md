@@ -8233,3 +8233,27 @@ in #11604 to fit the existing size allowance. Both engines passed the public
 WASM contract suite. The capped build reproduced the viewer meshes, placements
 and audited STEP sections. Applying size optimization to the entire bindings
 crate increased the full engine size.
+
+## One boolean cut per group of identical voided hosts (#11865)
+
+**Shipped, default on (`IFC_LITE_CUT_CACHE=off` disables it).** Repeated
+voided elements (perforated plates, windowed wall panels) used to run the same
+boolean once per copy. A pre-pass now groups hosts whose body and openings are
+structurally identical, with every opening placed relative to its host. The
+lowest id in each group is cut once. Each copy gets that cut moved by its own
+placement, only when the move is rigid.
+
+On the issue's synthetic plates (one thread), the cut work drops by the group
+size and the meshes stay byte-identical for the representative. Copies match
+the representative's triangulation rather than their own fresh cut. A fresh
+cut is placement-dependent, so the copies differ from the uncached run only in
+triangulation (under 2e-5 relative area). FZK-Haus has no groups and is
+byte-identical. ISSUE_129 has one group of two.
+
+Lessons: the key ignores the order of the openings on purpose. Openings are
+cut in id order, so a copy with the opposite relative id order can differ from
+its own fresh cut, but only once the CSG budget runs out partway through.
+Structural members get no key, because their body reads the member's
+`Thickness` and `Axis`. A copy whose output reaches one entity through two
+occurrence chains is not moved, because one id pairing cannot tell its two
+look-alike entities apart.

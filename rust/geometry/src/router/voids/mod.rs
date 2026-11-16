@@ -47,6 +47,7 @@ pub(crate) use context::{ParamRectCut, VoidContext};
 mod batch_cutter;
 pub(crate) mod bool2d_path;
 pub(crate) mod coaxial_union;
+pub(crate) mod cut_cache;
 mod cutter;
 mod flush;
 pub(crate) mod geom;
@@ -137,6 +138,19 @@ impl GeometryRouter {
     ) -> Result<Vec<Mesh>> {
         // The host walk, its void context and each part's cut: the common
         // program's void control. With no openings it is the plain walk.
+        match self.cached_cut(element, decoder, void_index) {
+            Some(parts) => parts,
+            None => self.process_element_with_voids_parts_uncached(element, decoder, void_index),
+        }
+    }
+
+    /// [`Self::process_element_with_voids_parts`] without the cut cache.
+    pub(crate) fn process_element_with_voids_parts_uncached(
+        &self,
+        element: &DecodedEntity,
+        decoder: &mut EntityDecoder,
+        void_index: &FxHashMap<u32, Vec<u32>>,
+    ) -> Result<Vec<Mesh>> {
         let opening_ids = void_index.get(&element.id).map(Vec::as_slice).unwrap_or_default();
         crate::program::GeometryProgram::voided(element, opening_ids).drain_parts(self, decoder)
     }
@@ -232,7 +246,22 @@ impl GeometryRouter {
         self.styled_submeshes_and_voids(element, decoder, void_index).map(crate::StyledSubMeshes::new)
     }
 
+    /// Both styled voided entries, through the cut cache when this host is
+    /// grouped with identical copies.
     fn styled_submeshes_and_voids(
+        &self,
+        element: &DecodedEntity,
+        decoder: &mut EntityDecoder,
+        void_index: &FxHashMap<u32, Vec<u32>>,
+    ) -> Result<crate::styled_parts::StyledParts> {
+        match self.cached_cut(element, decoder, void_index) {
+            Some(parts) => parts,
+            None => self.styled_submeshes_and_voids_uncached(element, decoder, void_index),
+        }
+    }
+
+    /// [`Self::styled_submeshes_and_voids`] without the cut cache.
+    pub(crate) fn styled_submeshes_and_voids_uncached(
         &self,
         element: &DecodedEntity,
         decoder: &mut EntityDecoder,

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Retained candidates from the exact full-pass scheduler; no second classifier.
-use super::super::{entity_index::IndexBuilder, scan, ProcessingRequest};
+use super::super::{scan, ProcessingRequest};
 use crate::prepass::Span;
 use ifc_lite_core::{IfcType, SourceBundle};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -43,13 +43,11 @@ struct CanonicalScan {
 
 fn canonical_scan(source: &std::sync::Arc<SourceBundle>) -> CanonicalScan {
     let mut decoder = source.decoder();
-    let mut unused_index = IndexBuilder::new(source.bytes().len(), false);
-    let scanned = scan::scan_entities(
+    let (scanned, _) = scan::scan_entities(
         source.bytes(),
         &ProcessingRequest::full_pass(),
         &mut decoder,
-        &mut unused_index,
-        false,
+        None,
     );
     let styled_items = scanned.prepass_spans.styled_items;
     let mut jobs = Vec::new();

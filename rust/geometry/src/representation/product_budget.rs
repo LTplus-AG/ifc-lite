@@ -22,6 +22,7 @@ pub(crate) struct ProductItems {
     pub(crate) refusal: Option<Box<(DecodedEntity, WalkRefusal)>>,
     pub(crate) shape_error: Option<Box<ShapeError>>,
     pending: Option<u32>,
+    pub(crate) fallback: Option<Box<super::walk::ProductFallback>>,
     pub(crate) terminal: Option<Box<crate::resource::ProgramStop>>,
     owners: ProductOwners,
 }
@@ -110,8 +111,18 @@ pub(crate) fn admit_product(
     allowance: u32,
     router: &crate::GeometryRouter,
 ) -> ProductItems {
+    admit_product_pass(element, decoder, allowance, router, None)
+}
+
+pub(crate) fn admit_product_pass(
+    element: &DecodedEntity,
+    decoder: &mut EntityDecoder,
+    allowance: u32,
+    router: &crate::GeometryRouter,
+    fallback: Option<Box<super::walk::ProductFallback>>,
+) -> ProductItems {
     let walk = RepresentationWalk {
-        select: Select::Meshed,
+        select: if fallback.is_some() { Select::Fallback } else { Select::Meshed },
         nested: NestedMaps::Expand {
             max_depth: MAX_MAPPED_ITEM_DEPTH,
             max_levels: allowance,
@@ -125,7 +136,7 @@ pub(crate) fn admit_product(
     // error. Strict mesh consumers still propagate that error before meshing.
     if plan.check() == Flow::Continue {
         plan.shape_error = walk
-            .product_admission(element, decoder, &mut plan)
+            .product_admission(element, decoder, &mut plan, fallback)
             .err()
             .map(Box::new);
     }

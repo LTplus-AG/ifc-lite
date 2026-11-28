@@ -32,8 +32,17 @@ establish output identity without a throughput claim.
 
 Apply body and context selection before testing for duplicated mapped
 geometry. Otherwise an auxiliary direct solid can suppress the mapped Body.
-On Office_A and duplex, excluding mapped Plan representations removed
-unnecessary walks while preserving the rendered meshes.
+On Office_A and duplex, excluding mapped Plan contexts removed unnecessary
+walks while preserving the rendered meshes. Context classification is memoized
+by STEP id, and native type-map planning reuses the index built during discovery.
+
+An admitted Body takes precedence over unnamed shapes because IFC4.3's
+`HasRepresentationIdentifier` rule requires a shape identifier. When no Body
+is admitted, keep type-based admission for unnamed and analytical shapes.
+When the admitted Body produces zero triangles, try the explicit Body-FallBack.
+A Reference-only shape contributes no body mesh. Surface is a valid 3D Body
+type in a 3D context. Table A leaves Survey and Plan application-defined,
+so they follow the same selection rules as other custom identifiers.
 
 ## Gradient-curve directrix sweeps cost only where they occur (#9969)
 

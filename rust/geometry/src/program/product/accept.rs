@@ -86,7 +86,7 @@ impl<'a> ProductControl<'a> {
                 Action::Placement
             }
             (Action::Alignment, ProductReply::Alignment(None)) => Action::Shape,
-            (Action::Shape, ProductReply::Shape(Ok(shape))) => self.shape_done(shape, router),
+            (Action::Shape | Action::Fallback, ProductReply::Shape(Ok(shape))) => self.shape_done(shape, router),
             (Action::Items(index), ProductReply::Items(Ok(items))) => self.items_done(index, items),
             (Action::Annotation(item), ProductReply::Annotation(reply)) => match reply {
                 Ok(rings) => Action::AnnotationMesh(item.id, rings),
@@ -114,7 +114,7 @@ impl<'a> ProductControl<'a> {
             }
             (Action::Taken, ProductReply::Finished(Ok(()))) => Action::Placement,
             (Action::Placement, ProductReply::Placement(Ok(placement))) => Action::Place(placement),
-            (Action::Taken, ProductReply::Placed(result)) => Action::Complete(result),
+            (Action::Taken, ProductReply::Placed(result)) => self.placed(result),
             (_, ProductReply::Shape(Err(error)) | ProductReply::Items(Err(error)) | ProductReply::Raw(Err(error))
                 | ProductReply::Texture(Err(error)) | ProductReply::Finished(Err(error))
                 | ProductReply::Placement(Err(error))) => Action::Complete(Err(error)),
@@ -124,10 +124,11 @@ impl<'a> ProductControl<'a> {
     }
 
     /// The resolved shape: its first item, or an empty product.
-    pub(super) fn shape_done(&mut self, plan: ProductItems, router: &GeometryRouter) -> Action {
+    pub(super) fn shape_done(&mut self, mut plan: ProductItems, router: &GeometryRouter) -> Action {
         if let Err(error) = router.report_product_admission(&plan, self.element) {
             return Action::Complete(Err(error));
         }
+        self.fallback = plan.fallback.take();
         if plan
             .representations
             .iter()
@@ -136,6 +137,9 @@ impl<'a> ProductControl<'a> {
             if self.retained.is_some() {
                 return Action::Placement;
             }
+            if self.fallback.is_some() {
+                return Action::Fallback;
+            }
             return Action::Complete(Ok(match self.styled {
                 None => ProductOutput::Parts(vec![Mesh::new()]),
                 Some(_) => ProductOutput::Styled(StyledParts::new()),
@@ -143,6 +147,30 @@ impl<'a> ProductControl<'a> {
         }
         self.plan = Some(plan.into_admitted());
         self.advance()
+    }
+
+    pub(super) fn placed(&mut self, result: Result<ProductOutput>) -> Action {
+        if self.fallback.is_some() && result.as_ref().is_ok_and(|output| match output {
+            ProductOutput::Parts(parts) => parts.iter().all(|mesh| mesh.indices.is_empty()),
+            ProductOutput::Styled(parts) => parts.parts.iter().all(|part| {
+                let mesh = &part.sub.mesh;
+                // An instance-only placeholder has neither vertices nor
+                // triangles. A materialized mesh can also carry instance
+                // metadata, even if hygiene removed all its triangles.
+                mesh.indices.is_empty()
+                    && (!mesh.positions.is_empty() || mesh.instance_meta.is_none())
+            }),
+            ProductOutput::Retained(..) => false,
+        }) {
+            self.plan = None;
+            self.next_rep = 0;
+            self.body = Body::Sink(match self.styled {
+                None => Sink::Merged(Box::default()),
+                Some(_) => Sink::Styled(StyledParts::new()),
+            });
+            return Action::Fallback;
+        }
+        Action::Complete(result)
     }
 
     /// One representation's resolved items.
@@ -242,6 +270,7 @@ impl<'a> ProductControl<'a> {
     fn mesh_done(&mut self, result: Result<Mesh>, id: u32, raw: bool) -> Action {
         let mesh = match result {
             Ok(mesh) => mesh,
+            Err(error) if self.fallback.is_some() && error.is_meshless() => return self.advance(),
             Err(error) => return Action::Complete(Err(error)),
         };
         match &mut self.body {
@@ -266,10 +295,15 @@ impl<'a> ProductControl<'a> {
                 self.advance()
             }
             (Ok(_), _) => Action::Complete(Err(protocol("styled accumulator"))),
-            (Err(error), _) => match MappingControl::drop_styled_root(item, error, router) {
-                Ok(()) => self.advance(),
-                Err(error) => Action::Complete(Err(error)),
-            },
+            (Err(error), _) => {
+                if !error.is_meshless() {
+                    self.fallback = None;
+                }
+                match MappingControl::drop_styled_root(item, error, router) {
+                    Ok(()) => self.advance(),
+                    Err(error) => Action::Complete(Err(error)),
+                }
+            }
         }
     }
 

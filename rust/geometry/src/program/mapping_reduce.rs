@@ -94,6 +94,9 @@ impl MappingControl<'_> {
     /// Record a failed plain item as dropped beneath the innermost source, or
     /// return the program stop it carried.
     pub(super) fn drop_item(&self, item: &DecodedEntity, error: Error, router: &GeometryRouter) -> Result<()> {
+        if self.probe && !error.is_meshless() {
+            return Err(error);
+        }
         let policy = self.levels.last().is_none_or(|level| level.policy);
         let walk = match self.levels.last().map(|level| &level.sink) {
             Some(Sink::Shared(_)) => "shared-source",
@@ -344,6 +347,9 @@ impl MappingControl<'_> {
             }
             Err(error) => error,
         };
+        if self.probe && !error.is_meshless() {
+            return Some(self.fail_level(error, router));
+        }
         match GeometryRouter::recoverable_source_error(error) {
             Ok(_e) => {
                 // The nested source's geometry is gone, so this source is short.

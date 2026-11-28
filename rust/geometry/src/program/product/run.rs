@@ -33,7 +33,7 @@ impl ProductControl<'_> {
                     return Ok(());
                 },
                 Action::Taken => return Err(ProgramError::Outstanding),
-                Action::Shape => match self.admit(router, decoder) {
+                Action::Shape | Action::Fallback => match self.admit(router, decoder) {
                     Ok(shape) => self.shape_done(shape, router),
                     Err(error) => Action::Complete(Err(error)),
                 },
@@ -121,7 +121,7 @@ impl ProductControl<'_> {
                     let Body::Prepared(prepared) = std::mem::replace(&mut self.body, Body::Empty) else {
                         return Err(ProgramError::StaleRequest);
                     };
-                    Action::Complete(prepared.place(&placement, router))
+                    self.placed(prepared.place(&placement, router))
                 }
                 // The rare steps (an alignment axis, an annotation fill, a
                 // textured face set) take the protocol's own path, which

@@ -16,12 +16,15 @@ pub(crate) mod product_budget;
 mod refusal;
 mod select;
 pub(crate) mod structural;
+mod type_maps;
+pub use type_maps::retain_body_type_maps;
 pub use structural::{mapped_item_representation_id, pds_representation_ids, product_shape_id, rep_item_ids};
 pub(crate) mod unwrap;
 mod walk;
 pub use select::{
-    meshed_representations, meshed_representations_with_context, retain_body_type_maps, Select,
+    meshed_representations, meshed_representations_with_context, Select,
 };
+pub(crate) use walk::ProductFallback;
 pub use walk::{Flow, MappedLevel, NestedMaps, RepresentationWalk, WalkCtx, WalkBudgetRefusal, WalkRefusal, WalkVisitor, MAX_WALK_LEVELS};
 
 pub(crate) use select::{
@@ -133,6 +136,10 @@ fn product_shape_with_type_check(
 }
 
 impl ProductShape {
+    fn has_meshed_fallback(&self, element: &DecodedEntity) -> bool {
+        select::has_meshed_fallback(element, &self.representations, &self.body_roles)
+    }
+
     /// Every representation, in list order.
     pub fn representations(&self) -> &[DecodedEntity] {
         &self.representations

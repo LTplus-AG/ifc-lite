@@ -149,6 +149,15 @@ struct Run<'a, V> {
     seen: super::first_seen::FirstSeen,
 }
 
+/// Charges already spent walking the preferred representations. The fallback
+/// spends from the same per-product allowance, including repeated Items lists.
+#[derive(Default)]
+pub(crate) struct ProductFallback {
+    levels: u32,
+    items: u32,
+    seen: super::first_seen::FirstSeen,
+}
+
 impl RepresentationWalk {
     /// Walk the selected representations of `element`.
     pub fn product<V: WalkVisitor>(
@@ -156,36 +165,6 @@ impl RepresentationWalk {
         element: &DecodedEntity,
         decoder: &mut EntityDecoder,
         visitor: &mut V,
-    ) -> Result<(), ShapeError> {
-        self.product_lists(
-            element,
-            decoder,
-            visitor,
-            |walk, run, rep, items, decoder| walk.items(run, Some(rep), &items, decoder),
-        )
-    }
-
-    pub(crate) fn product_admission(
-        &self,
-        element: &DecodedEntity,
-        decoder: &mut EntityDecoder,
-        visitor: &mut super::product_budget::ProductItems,
-    ) -> Result<(), ShapeError> {
-        self.product_lists(element, decoder, visitor, Self::admit_roots)
-    }
-
-    fn product_lists<V: WalkVisitor>(
-        &self,
-        element: &DecodedEntity,
-        decoder: &mut EntityDecoder,
-        visitor: &mut V,
-        mut visit: impl FnMut(
-            &Self,
-            &mut Run<'_, V>,
-            &DecodedEntity,
-            Vec<DecodedEntity>,
-            &mut EntityDecoder,
-        ) -> Flow,
     ) -> Result<(), ShapeError> {
         let Some(shape) = product_shape(element, decoder)? else {
             return Ok(());
@@ -198,14 +177,69 @@ impl RepresentationWalk {
             items: 0,
             seen: Default::default(),
         };
+        self.product_lists(
+            &shape,
+            element,
+            decoder,
+            &mut run,
+            |walk, run, rep, items, decoder| walk.items(run, Some(rep), &items, decoder),
+        )
+    }
+
+    pub(crate) fn product_admission(
+        &self,
+        element: &DecodedEntity,
+        decoder: &mut EntityDecoder,
+        visitor: &mut super::product_budget::ProductItems,
+        fallback: Option<Box<ProductFallback>>,
+    ) -> Result<(), ShapeError> {
+        let Some(shape) = product_shape(element, decoder)? else {
+            return Ok(());
+        };
+        let charges = fallback.map(|state| *state).unwrap_or_default();
+        let mut run = Run {
+            visitor,
+            element: Some(element),
+            path: smallvec::SmallVec::new(),
+            levels: charges.levels,
+            items: charges.items,
+            seen: charges.seen,
+        };
+        self.product_lists(&shape, element, decoder, &mut run, Self::admit_roots)?;
+        if matches!(self.select, Select::Meshed) && run.visitor.refusal.is_none()
+            && shape.has_meshed_fallback(element)
+        {
+            run.visitor.fallback = Some(Box::new(ProductFallback {
+                levels: run.levels,
+                items: run.items,
+                seen: run.seen,
+            }));
+        }
+        Ok(())
+    }
+
+    fn product_lists<V: WalkVisitor>(
+        &self,
+        shape: &super::ProductShape,
+        element: &DecodedEntity,
+        decoder: &mut EntityDecoder,
+        run: &mut Run<'_, V>,
+        mut visit: impl FnMut(
+            &Self,
+            &mut Run<'_, V>,
+            &DecodedEntity,
+            Vec<DecodedEntity>,
+            &mut EntityDecoder,
+        ) -> Flow,
+    ) -> Result<(), ShapeError> {
         for rep in shape.select(element, self.select) {
             if run.visitor.shape_rep(rep) == Flow::Stop {
                 break;
             }
-            let Some(items) = self.root_items(&mut run, rep, decoder)? else {
+            let Some(items) = self.root_items(run, rep, decoder)? else {
                 break;
             };
-            if visit(self, &mut run, rep, items, decoder) == Flow::Stop {
+            if visit(self, run, rep, items, decoder) == Flow::Stop {
                 break;
             }
         }

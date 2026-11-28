@@ -22,6 +22,7 @@ mod caches;
 pub(crate) mod source_caches;
 #[path = "decoder/execution.rs"]
 mod execution;
+mod representation_context;
 #[path = "decoder/fast_buffers.rs"]
 mod fast_buffers;
 #[path = "decoder/leaf_read.rs"]
@@ -122,6 +123,7 @@ pub struct EntityDecoder<'a> {
     /// worker's parts exactly like `point_cache`; see
     /// [`Self::take_placement_transform_cache`].
     placement_transform_cache: FxHashMap<u32, [f64; 16]>,
+    pub(crate) representation_contexts: FxHashMap<u32, bool>,
     styled_item_index: std::sync::OnceLock<StyledItemIndexResult>,
     /// Declared `FILE_SCHEMA`, resolved on first use (see `schema_layout`).
     schema_version_cache: Option<Option<crate::generated::schema_registry::SchemaVersion>>,
@@ -163,6 +165,7 @@ impl<'a> EntityDecoder<'a> {
             geometric_precision_cache: None,
             uniform_precision_cache: Default::default(),
             placement_transform_cache: FxHashMap::default(),
+            representation_contexts: FxHashMap::default(),
             styled_item_index: std::sync::OnceLock::new(),
             schema_version_cache: None,
             grid_axis_index: Arc::default(),
@@ -535,6 +538,7 @@ impl<'a> EntityDecoder<'a> {
     pub fn inject_shared_cache(&mut self, shared: &FxHashMap<u32, Arc<DecodedEntity>>) {
         self.revoke_cache_authority();
         self.execution_owner.changed();
+        self.representation_contexts.clear();
         self.cache.reserve(shared.len());
         for (&id, entity) in shared.iter() {
             self.cache.insert(id, Arc::clone(entity));

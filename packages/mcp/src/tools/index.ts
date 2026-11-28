@@ -15,6 +15,7 @@ import { bcfTools } from './bcf.js';
 import { bcfPublicationTools } from './bcf-publication.js';
 import { bsddTools } from './bsdd.js';
 import { diffTools } from './diff.js';
+import { modelHealthTools } from './model-health.js';
 import { exportTools } from './export.js';
 import { viewerTools } from './viewer.js';
 import { draftLayerTools } from './layer.js';
@@ -27,6 +28,7 @@ import { idsAuthoringModelTools } from './ids-authoring-model.js';
 import { presentationTools } from './presentation.js';
 import { surfaceAction, viewerSelect } from './surface-action.js';
 import { idsSchemaTools } from './ids-schema.js';
+import { transformTools } from './transform.js';
 
 /** Agent draft-layer family (06-agents.md): draft lifecycle + review loop. */
 export const layerTools = [...draftLayerTools, ...layerReviewTools];
@@ -46,6 +48,7 @@ export {
   bsddTools,
   diffTools,
   exportTools,
+  modelHealthTools,
   viewerTools,
   costTools,
   structuralTools,
@@ -76,6 +79,7 @@ export function buildDefaultToolRegistry(): ToolRegistry {
   registry.registerAll(bsddTools);
   registry.registerAll(diffTools);
   registry.registerAll(exportTools);
+  registry.registerAll(modelHealthTools);
   registry.registerAll(viewerTools);
   registry.registerAll(costTools);
   registry.registerAll(structuralTools);
@@ -85,6 +89,7 @@ export function buildDefaultToolRegistry(): ToolRegistry {
   registry.registerAll(idsSchemaTools);
   registry.registerAll(layerTools);
   registry.registerAll(presentationTools);
+  registry.registerAll(transformTools);
   registry.register(surfaceAction);
   registry.register(viewerSelect);
   return registry;

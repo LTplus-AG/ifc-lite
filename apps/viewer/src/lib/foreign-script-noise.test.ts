@@ -81,6 +81,7 @@ describe('foreign-script noise gate through before_send (#4939, #11573)', () => 
     for (const filename of [
       'chrome-extension://abcdefghijklmnopabcdefghijklmnop/content.js',
       'moz-extension://11111111-2222-3333-4444-555555555555/inject.js',
+      'safari-extension://ABCDEF01-2345-6789/content.js',
       'safari-web-extension://ABCDEF01-2345-6789/content.js',
     ]) {
       const event = exceptionEvent([
@@ -132,11 +133,37 @@ describe('foreign-script noise gate through before_send (#4939, #11573)', () => 
         frames: [
           { filename: 'https://third-party.invalid/widget.js', in_app: true },
           { filename: '//third-party.invalid/assets/index-Cq8s1ktZ.js' },
-          { filename: '<anonymous>' },
+          { filename: '<anonymous>', abs_path: 'https://third-party.invalid/inject.js' },
         ],
       },
     };
     assert.equal(beforeSend(exceptionEvent([foreign])), null);
+  });
+
+  it('keeps stacks with unattributable frames (#11883)', () => {
+    for (const frames of [
+      [{ filename: '<anonymous>' }],
+      [{}],
+      [null],
+      [maskedFrame(10, 1), { filename: '<anonymous>' }],
+      [{ filename: 'data:text/javascript,void 0' }],
+      [{ filename: 'blob:https://third-party.invalid/id' }],
+      [{ filename: 'chrome-extension:missing-authority' }],
+      [{ filename: 'https:relative-script.js' }],
+      [{ filename: 'scripts/main.js' }],
+    ]) {
+      const entry = { type: 'Error', value: 'Viewer initialization failed', stacktrace: { frames } };
+      assert.equal(beforeSend(exceptionEvent([entry]))?.event, '$exception', JSON.stringify(frames));
+    }
+  });
+
+  it('requires the viewer origin to attribute a web URL to a third party (#11883)', (t) => {
+    t.mock.getter(window.location, 'origin', () => 'null');
+    for (const filename of ['https://third-party.invalid/widget.js', '//third-party.invalid/widget.js']) {
+      const entry = { type: 'Error', value: 'Viewer initialization failed', stacktrace: { frames: [{ filename }] } };
+      assert.equal(beforeSend(exceptionEvent([entry]))?.event, '$exception', filename);
+    }
+    assert.equal(beforeSend(exceptionEvent([ISSUE_4939_TAB_ID])), null);
   });
 
   it('keeps relative bundle paths and same-origin frame URLs (#11573)', () => {
@@ -145,6 +172,8 @@ describe('foreign-script noise gate through before_send (#4939, #11573)', () => 
       { filename: 'assets/index-Cq8s1ktZ.js' },
       { filename: '<anonymous>', abs_path: `${window.location.origin}/assets/index-Cq8s1ktZ.js` },
       { filename: `${window.location.origin}/src/main.tsx` },
+      { filename: maskedFrame(10, 1).filename, abs_path: '/assets/index-Cq8s1ktZ.js' },
+      { filename: '/assets/index-Cq8s1ktZ.js', abs_path: maskedFrame(10, 1).filename },
     ]) {
       const entry = { type: 'Error', value: 'Na', stacktrace: { type: 'raw', frames: [frame] } };
       assert.notEqual(beforeSend(exceptionEvent([ISSUE_4939_TAB_ID, entry])), null);

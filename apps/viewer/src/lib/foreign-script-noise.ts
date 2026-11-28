@@ -11,21 +11,33 @@ interface ExceptionLike {
   stacktrace?: { frames?: unknown };
 }
 
-function isViewerSource(source: unknown, origin: string | undefined): boolean {
-  if (typeof source !== 'string') return false;
+const EXTENSION_PROTOCOLS = new Set([
+  'chrome-extension:',
+  'moz-extension:',
+  'safari-extension:',
+  'safari-web-extension:',
+  'webkit-masked-url:',
+]);
+
+function classifySource(source: unknown, origin: string | undefined): 'viewer' | 'foreign' | 'unknown' {
+  if (typeof source !== 'string') return 'unknown';
   const url = source.trim();
-  // Vite emits assets/ and assets/dpl_…/ paths. Recognize relative bundle
-  // paths without treating opaque names such as <anonymous> as local URLs.
-  if (/^(?:\.?\/)?assets\//.test(url)) return true;
-  if (!origin || origin === 'null') return false;
+  // Vite emits assets/ and assets/dpl_…/ paths.
+  if (/^(?:\.?\/)?assets\//.test(url)) return 'viewer';
   try {
-    return new URL(url, url.startsWith('//') ? origin : undefined).origin === origin;
+    const parsed = new URL(url, url.startsWith('//') ? origin : undefined);
+    if (parsed.origin !== 'null' && parsed.origin === origin) return 'viewer';
+    if (parsed.hostname && EXTENSION_PROTOCOLS.has(parsed.protocol)) return 'foreign';
+    // A web URL needs an explicit authority and a viewer origin to compare against.
+    if (origin && origin !== 'null' && /^(?:https?:)?\/\/[^/\\]/i.test(url)
+      && (parsed.protocol === 'https:' || parsed.protocol === 'http:')) return 'foreign';
   } catch {
-    return false; // The frame has no attributable URL.
+    return 'unknown'; // The source is not a resolvable URL.
   }
+  return 'unknown';
 }
 
-/** Drop an exception event only if every entry has frames and none are from the viewer (#11573). */
+/** Drop only when every entry has frames and every frame identifies a foreign script (#11573). */
 export function shouldSuppressForeignScriptNoise(
   event: { event?: string; properties?: Record<string, unknown> } | null,
 ): boolean {
@@ -39,7 +51,11 @@ export function shouldSuppressForeignScriptNoise(
     if (!Array.isArray(frames) || frames.length === 0) return false;
     for (const frame of frames) {
       const { filename, abs_path } = (frame ?? {}) as StackFrameLike;
-      if (isViewerSource(filename, origin) || isViewerSource(abs_path, origin)) return false;
+      const filenameSource = classifySource(filename, origin);
+      const absolutePathSource = classifySource(abs_path, origin);
+      // Either field can identify the frame. A viewer source takes precedence.
+      if (filenameSource === 'viewer' || absolutePathSource === 'viewer') return false;
+      if (filenameSource !== 'foreign' && absolutePathSource !== 'foreign') return false;
     }
   }
   return true;

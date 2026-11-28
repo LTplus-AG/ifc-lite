@@ -26,7 +26,7 @@ flowchart LR
 
 ## Compact LOD normals
 
-When compact geometry is enabled, `MeshCollection.encodeCompact()` returns a
+When compact geometry is enabled, `MeshCollection.encodeCompact(cellSize, format)` returns a
 `CompactBatch`. Its `lodNormals` getter copies three f32 components per welded
 vertex in record order. Each referenced vertex carries the lexicographically
 smallest authored normal among its referenced source corners. LOD1 clustering
@@ -560,7 +560,7 @@ class MeshCollection {
   readonly length: number;
   get(index: number): MeshDataJs | undefined;      // clones (non-destructive)
   takeMesh(index: number): MeshDataJs | undefined; // moves out (read-once, faster)
-  encodeCompact(cellSize: number): CompactBatch;   // encodes eligible meshes and empties their vertex arrays; cellSize outside [2^-9, 32] m encodes nothing
+  encodeCompact(cellSize: number, format?: number): CompactBatch; // encodes eligible meshes and empties their vertex arrays; encodes nothing unless format is the record format this build writes (authored corner normals + lead bit, see mesh_compact.rs RECORD_FORMAT) and cellSize is within [2^-9, 32] m
   hasRtcOffset(): boolean;
   readonly rtcOffsetX: number;
   readonly rtcOffsetY: number;

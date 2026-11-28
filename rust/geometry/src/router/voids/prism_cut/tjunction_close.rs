@@ -54,11 +54,15 @@ fn close_material_seams(cut: &Mesh, host: &Mesh) -> Option<Mesh> {
         return None;
     }
     let repaired = close_t_junctions(cut, crate::kernel::mesh_bridge::SNAP_GRID, exact)?;
-    let after = EdgeLedger::build(&repaired, grid, Degenerate::SkipTriangle);
-    if !after.directed_closed() || after.overuse_increased_from(&before) { return None; }
-    let after = EdgeLedger::build(&repaired, exact, Degenerate::SkipTriangle);
-    let before = EdgeLedger::build(cut, exact, Degenerate::SkipTriangle);
-    (after.directed_closed() && !after.overuse_increased_from(&before)).then_some(repaired)
+    let before_exact = EdgeLedger::build(cut, exact, Degenerate::SkipTriangle);
+    let accepts = |mesh: &Mesh| [(grid, &before), (exact, &before_exact)].iter().all(|&(key, prior)| {
+        let after = EdgeLedger::build(mesh, key, Degenerate::SkipTriangle);
+        !after.is_empty() && after.directed_closed() && !after.overuse_increased_from(prior)
+    });
+    if !accepts(&repaired) { return None; }
+    if !repaired.needs_degenerate_cleanup() { return Some(repaired); }
+    let finished = super::stored_seam::finish(repaired, host)?;
+    accepts(&finished).then_some(finished)
 }
 
 /// Split open edges at existing endpoints within `tol`. After a weld, ignore

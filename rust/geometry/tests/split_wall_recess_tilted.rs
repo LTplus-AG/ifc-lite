@@ -137,6 +137,9 @@ fn each_host_preserves_merge_base() {
                 .expect("missing merge-base measurement");
             let (mesh, _) = fixture_host(&content, false);
             let now = Cut::measure(&mesh, expected);
+            if route == "default" && id == "wall/0.17/-0.3/ToInterfaceAtTop" {
+                assert_eq!([now.edges[0], now.edges[2]], [0, 0], "{id}: {now:?}");
+            }
             if id.starts_with("wall/") {
                 turned_hosts += 1;
                 if now.edges[2] > 0 {

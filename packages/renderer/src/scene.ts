@@ -70,7 +70,7 @@ import { BatchUseFrames, residentCpuBytes, selectEvictions, type ResidencyShell,
 import { SubsetParentResidency, type SceneSubsetResidencyHost } from './scene-subset-residency.js';
 import { OPAQUE_ALPHA_CUTOFF } from './overlay-routing.js';
 import { translateSceneModel, rotateSceneModelInstances, releaseInstanceVertices, refreshTexturedBounds } from './scene-model-translation.js';
-import { ModelTranslations, assertModelTranslation, yawEqual, type ModelYaw } from './model-translation.js';
+import { ModelTranslations, assertModelTranslation, assertModelYaw, yawEqual, type ModelYaw } from './model-translation.js';
 import { unionInstancedWorldAabb as unionInstanceBounds } from './scene-instance-bounds.js';
 import { DerivedMeshProvenance } from './scene-derived-mesh-provenance.js';
 import { forgetEmptyModelFrames, rebuildSceneBatches } from './scene-batch-rebuild.js';
@@ -1651,6 +1651,7 @@ export class Scene {
   getModelRotation(modelIndex: number): ModelYaw | null { return this.modelTranslations.getYaw(modelIndex); }
   setModelRotation(modelIndex: number, angle: number, pivot: readonly [number, number, number]): boolean {
     const yaw: ModelYaw | null = angle === 0 ? null : { angle, px: pivot[0], pz: pivot[2] };
+    assertModelYaw(yaw); // a refused heading turns nothing, not even pages
     if (!yawEqual(this.modelTranslations.getYaw(modelIndex), yaw)) { // unchanged: nothing turns, its pages stay
       this.compact?.demote({ modelIndex }); // pages cannot follow this: the model draws from buckets first
       this.keyedInstancing.seal(this as unknown as InstanceUploadHost, modelIndex);

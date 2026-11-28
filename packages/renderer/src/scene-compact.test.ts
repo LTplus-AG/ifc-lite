@@ -650,6 +650,20 @@ describe('compact meshes in the scene', () => {
     scene.clear();
     assert.deepEqual(load(171), first, 'the reopen ends as the first load did');
     assert.equal(decoded(), 0, 'no mesh decoded');
+    assert.throws(() => scene.setModelTranslation(0, [Number.NaN, 0, 0]));
+    assert.throws(() => scene.setModelRotation(0, Number.NaN, [0, 0, 0]));
+    assert.equal(pages(scene).length, 2, 'a refused placement moves no page either');
+    scene.setModelRotation(0, 0.5, [0, 0, 0]); // a real turn takes the model to buckets
+    scene.rebuildPendingBatches(gpu.device, gpu.pipeline);
+    assert.equal(pages(scene).length, 0);
+  });
+
+  it('move to buckets when an unchanged model is then moved (L13 counterpart)', async () => {
+    const gpu = fakeGpu(), scene = await newScene();
+    upload(scene, gpu, compactBatch([{ expressId: 191, at: [0, 0, 0], size: 1, color: GREY }]));
+    settle(scene, gpu);
+    scene.setModelTranslation(0, [0, 0, 0]);
+    assert.equal(pages(scene).length, 1);
     scene.setModelTranslation(0, [10, 0, 0]); // a real move still takes the model to buckets
     scene.rebuildPendingBatches(gpu.device, gpu.pipeline);
     assert.equal(pages(scene).length, 0);

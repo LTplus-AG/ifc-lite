@@ -36,6 +36,15 @@ export function assertModelTranslation(modelIndex: number, offset: Offset): void
   }
 }
 
+/** Validate a heading before storing it (see `ModelTranslations.setYaw`). */
+export function assertModelYaw(yaw: ModelYaw | null): void {
+  if (yaw && (!Number.isFinite(yaw.angle)
+    || !Number.isFinite(yaw.px) || !Number.isFinite(Math.fround(yaw.px))
+    || !Number.isFinite(yaw.pz) || !Number.isFinite(Math.fround(yaw.pz)))) {
+    throw new Error('Model rotation requires a finite angle and pivot.');
+  }
+}
+
 function sum(a: Offset, b: Offset): [number, number, number] {
   return [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 }
@@ -103,11 +112,7 @@ export class ModelTranslations {
    * writes it through `DataView.setFloat32`, so a pivot like `1e100` would
    * otherwise round to `Infinity` and poison every occurrence's bounds. */
   setYaw(modelIndex: number, yaw: ModelYaw | null): boolean {
-    if (yaw && (!Number.isFinite(yaw.angle)
-      || !Number.isFinite(yaw.px) || !Number.isFinite(Math.fround(yaw.px))
-      || !Number.isFinite(yaw.pz) || !Number.isFinite(Math.fround(yaw.pz)))) {
-      throw new Error('Model rotation requires a finite angle and pivot.');
-    }
+    assertModelYaw(yaw);
     const next = yaw && yaw.angle !== 0 ? { angle: yaw.angle, px: yaw.px, pz: yaw.pz } : null;
     if (yawEqual(this.getYaw(modelIndex), next)) return false;
     if (next) this.yaws.set(modelIndex, next); else this.yaws.delete(modelIndex);

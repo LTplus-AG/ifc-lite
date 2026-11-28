@@ -65,24 +65,21 @@ function checkTypeRules(m: Model, id: number, entity: ResolvedEntity, attribute:
 }
 
 export function checkInstance(m: Model, id: number, out: ValidationFinding[], counters: InstanceCheckCounters): void {
-  const typeName = m.typeName(id) ?? '?';
-  const entity = m.entityOf(id);
-  if (!entity) {
-    if (!typeName) {
-      m.decode(id);
-      out.push({ category: 'schema', rule: 'record-syntax', instance: id, message: m.decodeErrors.get(id) ?? 'Missing record type' });
-      return;
-    }
-    out.push({ category: 'schema', rule: 'unknown-entity', instance: id, message: `${typeName} is not an entity of ${m.schema.name}` });
-    return;
-  }
-  const inst = m.get(id)!;
-  const values = inst.attributes;
+  const inst = m.get(id);
+  const values = inst?.attributes ?? m.decode(id);
   const syntax = m.decodeErrors.get(id);
   if (syntax) {
-    out.push({ category: 'schema', rule: 'record-syntax', instance: id, entity: entity.name, message: syntax });
+    out.push({ category: 'schema', rule: 'record-syntax', instance: id, entity: inst?.entity.name, message: syntax });
     return;
   }
+  if (!inst) {
+    const typeName = m.typeName(id);
+    out.push(typeName
+      ? { category: 'schema', rule: 'unknown-entity', instance: id, message: `${typeName} is not an entity of ${m.schema.name}` }
+      : { category: 'schema', rule: 'record-syntax', instance: id, message: 'Missing record type' });
+    return;
+  }
+  const entity = inst.entity;
   if (entity.meta.abstract) {
     out.push({ category: 'schema', rule: 'abstract', instance: id, entity: entity.name, message: `Entity ${entity.name} is abstract` });
   }

@@ -79,6 +79,11 @@ function* pairResult([a, b, ownerA, ownerB]: Pair, identity: boolean, active: Ac
   const x = rawA instanceof Ref && ownerA?.model ? ownerA.model.get(rawA.id) : rawA;
   const y = rawB instanceof Ref && ownerB?.model ? ownerB.model.get(rawB.id) : rawB;
   if (x === undefined || y === undefined) return UNKNOWN;
+  if (x instanceof Ref && y instanceof Ref) {
+    if (x.id === y.id) return true;
+    // Distinct references can still point to entities with equal attribute values.
+    return identity ? false : UNKNOWN;
+  }
   if (x instanceof EntityInstance && y instanceof EntityInstance) {
     if (x === y) return true;
     if (identity || x.entity !== y.entity) return false;

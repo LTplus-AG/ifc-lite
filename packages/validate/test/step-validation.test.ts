@@ -143,3 +143,21 @@ it('reports unindexed DATA statements through both validation entry points (#116
   expect(parsed.findings).toEqual(direct.findings);
   expect(parsed.valid).toBe(false);
 });
+
+it.each([
+  ['#1=;', 'record-syntax'],
+  ['#1=();', 'record-syntax'],
+  ['#1 IFCCARTESIANPOINT((0.,1.));', 'record-syntax'],
+  ['#1=IFCCARTESIANPOINT;', 'record-syntax'],
+  ['#1=IFCCARTESIANPOINT((0.,1.)) junk;', 'record-syntax'],
+  ['#1=UNRECOGNIZED() junk;', 'record-syntax'],
+  ['#1=UNRECOGNIZED();', 'unknown-entity'],
+])('classifies %s through STEP text and the parsed store (#11647)', async (record, rule) => {
+  const { IfcParser } = await import('@ifc-lite/parser');
+  const { validateDataStore } = await import('../src/index.js');
+  const text = file(record + '#9=IFCCARTESIANPOINT((1.,2.));');
+  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer, { disableWorkerScan: true });
+  for (const report of [await validateStepText(text), await validateDataStore(store)]) {
+    expect(report.findings.map(f => [f.instance, f.rule])).toEqual([[1, rule]]);
+  }
+});

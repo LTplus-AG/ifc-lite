@@ -351,9 +351,12 @@ for (const mixed of [false, true]) it(`#11459 both storey controls use the place
       createShaderModule: () => ({}), createRenderPipeline: () => ({}) });
     scan = new PointCloudRenderer(device, 'rgba8unorm', 'depth32float', 1);
     (renderer as unknown as { pointCloudRenderer: PointCloudRenderer }).pointCloudRenderer = scan;
-    handle = scan.addAsset({ expressId: 31, modelIndex: indices.get('b'), chunk: {
+    handle = scan.beginAsset({ expressId: 31, modelIndex: indices.get('b') });
+    scan.appendChunk(handle, {
       pointCount: 1, positions: new Float32Array([0, 10, 0]), bbox: { min: [0, 10, 0], max: [0, 10, 0] },
-    } });
+    });
+    // The stream can finish applying its placement before the scene meshes do.
+    scan.setAssetTranslation(handle, [0, 20, 0]);
     const model = s().models.get('b')!;
     act(() => useViewerStore.setState({ models: new Map(s().models).set('b', { ...model, pointCloudHandleId: handle!.id }) }));
   }
@@ -364,7 +367,6 @@ for (const mixed of [false, true]) it(`#11459 both storey controls use the place
     checkCuts(expectedMax);
     act(() => {
       renderer.setModelTranslation(indices.get('b')!, [0, 20, 0]);
-      if (handle) renderer.setPointCloudTranslation(handle, [0, 20, 0]);
       publishPlacementBounds();
     });
     checkCuts(expectedMax);

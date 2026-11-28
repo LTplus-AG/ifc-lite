@@ -25,8 +25,11 @@ export function modelPlacementBounds(
     if ((mesh.modelIndex ?? 0) !== modelIndex) continue;
     include(mesh.bounds);
   }
-  // Streamed scans and scene meshes are placed by separate renderer calls.
-  include(points?.getPlacementBounds(modelIndex, handle), handle && points?.getAssetTranslation(handle));
+  // Embedded clouds follow the model. The streamed scan has its own placement.
+  if (points) {
+    include(points.getPlacementBounds(modelIndex));
+    if (handle) include(points.getPlacementBounds(modelIndex, handle), points.getAssetTranslation(handle));
+  }
   return Number.isFinite(min.x) ? { min, max } : null;
 }
 

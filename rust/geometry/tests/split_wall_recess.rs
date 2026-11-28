@@ -6,31 +6,16 @@ mod voids_common;
 #[path = "voids_common/split_wall.rs"]
 mod split_wall;
 
-use ifc_lite_core::{build_entity_index, EntityDecoder};
+use ifc_lite_core::EntityDecoder;
 use ifc_lite_geometry::kernel::mesh_volume::mesh_volume;
 use ifc_lite_geometry::mesh_check::{Degenerate, EdgeLedger, VertexKey};
-use ifc_lite_geometry::{GeometryRouter, Mesh};
+use ifc_lite_geometry::Mesh;
 use split_wall::{analytic_volume, wall, Recess};
 use voids_common::production::{build_void_index_like_production, process_host_like_production};
 
-fn fixture_host(content: &str, expect_rtc: bool) -> (Mesh, GeometryRouter) {
-    let voids = build_void_index_like_production(content);
-    let mut decoder = EntityDecoder::with_index(content, build_entity_index(content));
-    let entity = decoder.decode_by_id(100).unwrap();
-    let mut router = GeometryRouter::with_scale(1.0);
-    let rtc = router
-        .detect_rtc_offset_for_file(content.as_bytes(), &mut decoder)
-        .expect("the fixture has a usable placement")
-        .offset();
-    assert_eq!(rtc != (0.0, 0.0, 0.0), expect_rtc, "unexpected RTC for the fixture");
-    router.set_rtc_offset(rtc);
-    // Measure in the production RTC frame so folding a far world origin
-    // back into f32 positions does not reintroduce quantization.
-    let mesh = router
-        .process_element_with_voids(&entity, &mut decoder, &voids)
-        .expect("the wall meshes");
-    (mesh, router)
-}
+#[path = "split_wall_recess/fixtures/host.rs"]
+mod host;
+use host::{finish_wall_volume, fixture_host};
 
 #[cfg(feature = "csg_manifold_gate")]
 #[test]
@@ -77,7 +62,6 @@ fn split_recess_keeps_the_core_at_the_flush_interface() {
         assert_eq!(ledger.unbalanced().count(), 0, "{recess:?}");
     }
 }
-
 
 #[test]
 fn flush_recess_beyond_the_finish_keeps_the_core() {
@@ -168,12 +152,6 @@ fn recess_at_the_finish_interface_has_no_membrane() {
             assert!((measured_volume - volume).abs() <= 0.0006, "{site:?} {turn}° {recess:?}: {measured_volume} m³ vs {volume} m³");
         }
     }
-}
-
-/// Expected volume of `wall_with_finish`: 2.4 m³ of core, a 12 mm finish
-/// over `length` m, less the finish inside the recess at x in [1, 2].
-fn finish_wall_volume(length: f64) -> f64 {
-    4.0 * 3.0 * 0.2 + length * 3.0 * 0.012 - (length - 1.0).clamp(0.0, 1.0) * 0.012
 }
 
 /// Plan turns within `cos(1°)` of the axes, about both axes and in both senses.
@@ -304,6 +282,3 @@ fn axis_aligned_recess_with_a_collinear_profile_point_stays_rectangular() {
         }
     }
 }
-
-#[path = "split_wall_recess/tilted.rs"]
-mod tilted;

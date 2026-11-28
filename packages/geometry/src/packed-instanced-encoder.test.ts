@@ -65,5 +65,8 @@ describe('encodeInstancedShard', () => {
     expect(() => encodeInstancedShard([tri()], [
       { templateIndex: 1, entityId: 1, color: [1, 1, 1, 1], transform: translate(0, 0, 0) },
     ])).toThrow(/names template 1/);
+    expect(() => encodeInstancedShard([tri(), tri()], [
+      { templateIndex: Number.NaN, entityId: 1, color: [1, 1, 1, 1], transform: translate(0, 0, 0) },
+    ])).toThrow(/names template NaN/);
   });
 });

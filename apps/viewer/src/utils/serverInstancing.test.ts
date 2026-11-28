@@ -96,7 +96,10 @@ test('instanced occurrences draw the flat path\'s vertices, rotated or not', () 
   assert.deepEqual(decoded.instances.map((i) => [i.entityId, i.itemId, i.metallic, i.roughness]),
     [[1, undefined, undefined, undefined], [2, 91, undefined, undefined], [3, undefined, decoded.instances[2].metallic, 0], [4, undefined, undefined, undefined]]);
   assert.ok(Math.abs(decoded.instances[2].metallic! - 0.2) < 1e-6);
-  assert.deepEqual(decoded.templateKeys, ['37:60'], 'a stream-wide shape joins its records model-wide');
+  assert.equal(decoded.templateKeys?.length, 1);
+  assert.match(decoded.templateKeys![0], /^37:\d+$/, 'a stream-wide shape joins its records model-wide');
+  const bigger = shape(occurrences, { indices: new Uint32Array([0, 1, 2, 0, 2, 3]) });
+  assert.notDeepEqual(decodeInstancedShard(encodeSharedShapeShard([bigger])!).templateKeys, decoded.templateKeys, 'a block of another size at the same start keys apart');
   assert.equal(decodeInstancedShard(encodeSharedShapeShard([shape(occurrences, { stream_wide: false })])!).templateKeys, undefined);
 });
 

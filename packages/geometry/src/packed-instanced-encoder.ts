@@ -99,7 +99,7 @@ export function encodeInstancedShard(
   });
 
   instances.forEach((inst, i) => {
-    if (inst.templateIndex < 0 || inst.templateIndex >= templates.length) {
+    if (!Number.isInteger(inst.templateIndex) || inst.templateIndex < 0 || inst.templateIndex >= templates.length) {
       throw new Error(`Instanced shard: instance ${i} names template ${inst.templateIndex} of ${templates.length}`);
     }
     if (inst.transform.length !== 16) throw new Error(`Instanced shard: instance ${i} transform is not 4×4`);

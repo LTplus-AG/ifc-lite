@@ -115,7 +115,7 @@ export class SharedShapeRouting {
         else flat.push(occurrenceMesh(shape, occ));
       }
       if (candidates.length === 0) continue;
-      const key = shape.stream_wide ? `${shape.vertex_start}:${shape.index_start}` : null;
+      const key = shape.stream_wide ? `${shape.vertex_start}:${shape.positions.length}:${shape.index_start}:${shape.indices.length}` : null;
       const total = (key === null ? 0 : this.seen.get(key) ?? 0) + candidates.length;
       if (key !== null) this.seen.set(key, total);
       if (total >= INSTANCE_MIN_OCCURRENCES) instanced.push({ ...shape, occurrences: candidates });
@@ -138,7 +138,10 @@ export function mergeBounds(into: Bounds3D, from: Bounds3D): void {
 /** The IFNL key that joins one stream-wide block's records across shards, or none. */
 function templateKey(shape: SharedShape): [number, number] | undefined {
   if (!shape.stream_wide || shape.vertex_start >= 0xffff_ffff) return undefined;
-  return [shape.vertex_start + 1, shape.index_start];
+  // The block's start and size, as the decoder tells blocks apart. The size is folded into the low word, so two
+  // blocks could only share a key by a hash collision, and the renderer's keyed slot still compares geometry
+  // before it joins a record (`scene-keyed-instancing.ts`), so a collision uploads on its own rather than merging.
+  return [shape.vertex_start + 1, (Math.imul(shape.index_start ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul(shape.positions.length, 0xc2b2ae35) ^ shape.indices.length) >>> 0];
 }
 
 /** One shard holding every shape and occurrence of a batch, or `null` when there are none. */

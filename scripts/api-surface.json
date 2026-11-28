@@ -15197,6 +15197,7 @@
     "acos: const",
     "add: function",
     "aggregate: function",
+    "aggregateResult: function",
     "and: function",
     "asin: const",
     "assign: function",

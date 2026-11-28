@@ -6,7 +6,7 @@
 
 import { EvaluationError } from './errors.js';
 import { eq, same } from './compare.js';
-import { copyAggregate, BinaryValue, EnumValue, StepReal, Typed, isAggregate, isSet, markSet, num, prim, type Aggregate, type Value } from './values.js';
+import { copyAggregate, BinaryValue, EnumValue, StepReal, Typed, isAggregate, isSet, markAggregate, markSet, aggregateKind, num, prim, type Aggregate, type Value } from './values.js';
 
 function realOperand(v: Value): boolean {
   while (v instanceof Typed) v = v.value;
@@ -21,6 +21,19 @@ function numeric(a: Value, b: Value, f: (x: number, y: number) => number, kind: 
   if (!Number.isFinite(result)) return undefined;
   const real = kind === 'real' || (kind === 'promote' && (realOperand(a) || realOperand(b)));
   return real && Number.isInteger(result) ? new StepReal(result) : result;
+}
+
+/** Unwrap aggregate operands while preserving the declared type of a scalar member. */
+function aggregateOperand(value: Value): Value {
+  const payload = prim(value);
+  return isAggregate(payload) ? payload : value;
+}
+
+function takeOccurrence(items: Aggregate, member: Value): boolean {
+  const at = items.findIndex(item => item === member || same(item, member) === true);
+  if (at === -1) return false;
+  items.splice(at, 1);
+  return true;
 }
 
 function contains(agg: Aggregate, v: Value): boolean {
@@ -86,16 +99,20 @@ function setOperands(a: Value, b: Value): boolean {
 }
 
 export function add(a: Value, b: Value): Value {
+  a = aggregateOperand(a);
+  b = aggregateOperand(b);
   const set = setOperands(a, b);
   if (a === undefined || b === undefined) return undefined;
   if (isAggregate(a)) {
-    if (set) return isSet(a) ? uniqueMembers(isAggregate(b) ? b : [b], a) : uniqueMembers(isAggregate(b) ? [...a, ...b] : [...a, b]);
-    const out: Aggregate = isAggregate(b) ? [...a, ...b] : [...a, b];
-    return out;
+    const members: Aggregate = isAggregate(b) ? b : [b];
+    if (isSet(a)) return uniqueMembers(members, a);
+    if (set && aggregateKind(a) === undefined) return uniqueMembers([...a, ...members]);
+    const out: Aggregate = [...a, ...members];
+    return markAggregate(out, aggregateKind(a) ?? aggregateKind(b));
   }
   if (isAggregate(b)) {
     const out: Aggregate = [a, ...b];
-    return set ? uniqueMembers(out) : out;
+    return set ? uniqueMembers(out) : markAggregate(out, aggregateKind(b));
   }
   const x = prim(a);
   const y = prim(b);
@@ -104,25 +121,33 @@ export function add(a: Value, b: Value): Value {
 }
 
 export function sub(a: Value, b: Value): Value {
+  a = aggregateOperand(a);
+  b = aggregateOperand(b);
   const set = setOperands(a, b);
   if (a === undefined || b === undefined) return undefined;
   if (isAggregate(a)) {
-    const out = isAggregate(b) ? a.filter((x) => !contains(b, x)) : [...a];
-    if (!isAggregate(b)) {
-      const at = out.findIndex((x) => x === b || same(x, b) === true);
-      if (at >= 0) out.splice(at, 1);
-    }
-    return set ? markSet(out) : out;
+    // ISO 10303-11 §12.6.4: each right-hand occurrence cancels one instance-equal member.
+    const out = a.slice();
+    const removals: Aggregate = isAggregate(b) ? b : [b];
+    for (const member of removals) takeOccurrence(out, member);
+    return markAggregate(out, aggregateKind(a) ?? (set ? 'SET' : 'BAG'));
   }
   return numeric(a, b, (p, q) => p - q);
 }
 
 export function mul(a: Value, b: Value): Value {
+  a = aggregateOperand(a);
+  b = aggregateOperand(b);
   const set = setOperands(a, b);
   if (a === undefined || b === undefined) return undefined;
   if (isAggregate(a) && isAggregate(b)) {
-    const out = a.filter((x) => contains(b, x));
-    return set ? uniqueMembers(out) : out;
+    if (set) {
+      const [members, other] = isSet(a) ? [a, b] : [b, a];
+      return markSet(members.filter(member => contains(other, member)));
+    }
+    // ISO 10303-11 §12.6.2: each accepted occurrence consumes one match on the right.
+    const remaining = b.slice();
+    return markAggregate(a.filter(member => takeOccurrence(remaining, member)), 'BAG');
   }
   return numeric(a, b, (p, q) => p * q);
 }

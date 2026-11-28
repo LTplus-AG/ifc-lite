@@ -15,14 +15,14 @@ import { SourceWriteBackModels } from './SourceWriteBackAction';
 import { SourceWriteBackDialog } from './SourceWriteBackDialog';
 import { SourceWriteBackHost } from './SourceWriteBackHost';
 
-const result: UploadResult = { ok:true, file:{id:'file',name:'House.ifc',containerId:'folder',currentRevisionId:'v2'},revision:{id:'v2',label:'Uploaded revision',createdAt:'2026-11-15'} };
+const result: UploadResult = { ok:true, file:{id:'file',name:'House.ifc',containerId:'folder',currentRevisionId:'v2'},revision:{id:'v2',label:'Uploaded revision',createdAt:'2026-11-15T00:00:00Z'} };
 async function setup(upload: NonNullable<FileSourceProvider['uploadFile']>) {
   const bytes=new TextEncoder().encode("ISO-10303-21;HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;DATA;#10=IFCWALL('0Wall00000000000000010',$,'Wall',$,$,$,$,$,$);ENDSEC;END-ISO-10303-21;");
   const store=await new IfcParser().parseColumnar(bytes.buffer,{disableWorkerScan:true});
   useViewerStore.setState({...fixtureModels({...fixtureModel('m'),name:'House.ifc',ifcDataStore:store}),mutationViews:new Map(),sourceTags:new Map([['m',{provider:'writeback-ui',projectId:'project',containerId:'folder',fileId:'file',revisionId:'v1',loadedAt:1}]])});
   const source:FileSourceProvider={manifest:{name:'writeback-ui',title:'UI source',api:PLUGIN_API_VERSION,auth:'preferences',permissions:{network:['source.example']},preferences:[],contributes:{fileSources:['./provider.ts']},capabilities:{containerListing:'direct-children',listFilesIsRecursive:false,revisionHistory:true,downloadHistoricalRevisions:false,changeDetection:false,search:false,writeBack:['new-version','new-file','new-location']}},
     listProjects:async()=>({items:[]}),listContainers:async()=>({items:[{id:'destination',name:'Chosen folder'}]}),listFiles:async()=>({items:[]}),download:async()=>{throw Error('No implicit download');},uploadFile:upload,
-    listRevisions:async()=>({items:[{id:'v2',label:'Uploaded revision',createdAt:'2026-11-15'},{id:'v1',label:'Older history entry',createdAt:'2026-11-14'}]})};
+    listRevisions:async()=>({items:[{id:'v2',label:'Uploaded revision',createdAt:'2026-11-15'},{id:'v1',label:'Older history entry',createdAt:'2026-11-13'}]})};
   return source;
 }
 async function flush() { await act(async()=>{await new Promise(resolve=>setTimeout(resolve,0));}); }
@@ -54,6 +54,45 @@ it('#9522 opening a dialog never writes; confirmation sends once and shows the c
   assert.equal(writes,1);assert.match(document.body.textContent??'',/Uploaded revision/);assert.match(document.body.textContent??'',/Older history entry/);
   assert.equal(useViewerStore.getState().sourceTags.get('m')?.revisionId,'v2');
 });
+
+it('#9522 shows the saved revision and reports unavailable history when the source cannot list revisions', async () => {
+  const source = await setup(async () => result);
+  source.listRevisions = undefined;
+  render(<SourceHostProvider additionalProviders={[() => source]}><SourceWriteBackDialog modelId="m" onClose={() => {}} /></SourceHostProvider>);
+
+  confirm();
+  click(button('Confirm and save'));
+  await flush();
+
+  const dialog = document.querySelector('[role="dialog"]');
+  assert.ok(dialog);
+  assert.match(dialog.textContent ?? '', /Uploaded revision/);
+  assert.match(dialog.textContent ?? '', /This source does not provide version history/);
+  assert.equal(dialog.querySelector('section[aria-label="Saved file revision history"]'), null);
+});
+
+it('#10418 preserves calendar dates while formatting timestamps in the viewer timezone', async () => {
+  const previousTimezone = process.env.TZ;
+  try {
+    process.env.TZ = 'America/Los_Angeles';
+    const source = await setup(async () => result);
+    render(<SourceHostProvider additionalProviders={[() => source]}><SourceWriteBackDialog modelId="m" onClose={() => {}} /></SourceHostProvider>);
+
+    confirm();
+    click(button('Confirm and save'));
+    await flush();
+
+    const revisions = document.querySelectorAll('section[aria-label="Saved file revision history"] li');
+    assert.deepEqual(Array.from(revisions, row => row.textContent), [
+      'Uploaded revision · Nov 14, 2026',
+      'Older history entry · Nov 13, 2026',
+    ]);
+  } finally {
+    if (previousTimezone === undefined) delete process.env.TZ;
+    else process.env.TZ = previousTimezone;
+  }
+});
+
 it('#9522 exposes a stale-base conflict without a retry or provenance change',async()=>{
   let writes=0;const source=await setup(async()=>{writes++;return {ok:false,conflict:{kind:'stale-base',currentRevisionId:'v3'}};});
   render(<SourceHostProvider additionalProviders={[()=>source]}><SourceWriteBackDialog modelId="m" onClose={()=>{}} /></SourceHostProvider>);

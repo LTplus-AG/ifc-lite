@@ -30,8 +30,17 @@ When compact geometry is enabled, `MeshCollection.encodeCompact(cellSize, format
 `CompactBatch`. Its `lodNormals` getter copies three f32 components per welded
 vertex in record order. Each referenced vertex carries the lexicographically
 smallest authored normal among its referenced source corners. LOD1 clustering
-uses this value to break position ties. The 12-byte draw record continues to
-carry the welded normal for full detail.
+uses this value to break position ties.
+
+Full-detail records (format 2, the only one `encodeCompact` writes) carry one
+authored corner normal per vertex, oct-encoded, not a welded sum. Its low bit is
+the orientation mode: set, the triangles that vertex leads take that normal alone
+(flat); clear, they interpolate their corners' normals (smooth). Each triangle's
+first index leads it, and corner order is kept. Smooth corners weld only with
+corners that store the same normal, and a flat triangle whose first corner's
+shared vertex cannot lead gets a vertex of its own. Mask the low bit before
+decoding the normal. Batches from this format expose `normalModes`; payloads
+without it hold the older welded-sum records.
 
 ## Symbolic extraction errors and raw ABI migration
 

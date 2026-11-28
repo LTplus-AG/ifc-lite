@@ -9,7 +9,9 @@ import type { TypeRef } from './schema-meta.js';
 import { not } from './logic.js';
 import { BinaryValue, EnumValue, isAggregate, isSet, markSet, prim, Ref, Typed, UNKNOWN, type Logical, type Value } from './values.js';
 
-const MAX_VALUE_DEPTH = 16;
+type Pair = [Value, Value, EntityInstance?, EntityInstance?];
+type Comparison = Generator<Pair, Logical, Logical>;
+type ActivePairs = Map<EntityInstance, Set<EntityInstance>>;
 
 function rank(v: Value): number {
   return v === false ? 0 : v === UNKNOWN ? 1 : 2;
@@ -23,72 +25,103 @@ function storedValue(value: Value, type: TypeRef, owner: EntityInstance): Value 
   return aggregate.kind === 'SET' ? markSet(items) : items;
 }
 
-function instancesEqual(a: EntityInstance, b: EntityInstance, depth: number): Logical {
-  if (a === b) return true;
-  if (a.entity !== b.entity || depth > MAX_VALUE_DEPTH) return false;
-  if (a.attributes.length !== b.attributes.length) return false;
-  let unknown = false;
-  for (const [i, attr] of a.entity.attributes.entries()) {
-    const x = a.attributes[i], y = b.attributes[i];
-    const result = equal(storedValue(x, attr.type, a), storedValue(y, attr.type, b), depth + 1, a, b);
-    if (result === false) return false;
-    if (result === UNKNOWN) unknown = true;
-  }
-  return unknown ? UNKNOWN : true;
-}
-
-function resolveRef(v: Value, owner: EntityInstance): Value {
-  return v instanceof Ref && owner.model ? owner.model.get(v.id) : v;
-}
-
-function valuesEqual(a: Value[], b: Value[], depth: number, ownerA?: EntityInstance, ownerB?: EntityInstance): Logical {
-  if (a.length !== b.length) return false;
-  if (isSet(a) && isSet(b)) {
-    const remaining = b.slice();
-    let uncertain = false;
-    for (const member of a) {
-      let possible = false;
-      const index = remaining.findIndex(candidate => {
-        const result = equal(member, candidate, depth, ownerA, ownerB);
-        if (result === UNKNOWN) possible = true;
-        return result === true;
-      });
-      if (index >= 0) remaining.splice(index, 1);
-      else if (!possible) return false;
-      else uncertain = true;
+/** Find a one-to-one pairing, reassigning an earlier match along an augmenting path. */
+function* unorderedEqual(a: Value[], b: Value[], ownerA?: EntityInstance, ownerB?: EntityInstance): Comparison {
+  let uncertain = false;
+  for (const allowUnknown of [false, true]) {
+    if (allowUnknown && !uncertain) return false;
+    const matched = new Int32Array(b.length).fill(-1);
+    const rightOf = new Int32Array(a.length).fill(-1);
+    const visited = new Int32Array(b.length);
+    const parent = new Int32Array(b.length);
+    let complete = true;
+    for (let root = 0; root < a.length; root++) {
+      const queue = [root];
+      let free = -1;
+      for (let q = 0; q < queue.length && free < 0; q++) {
+        const left = queue[q];
+        for (let k = 0; k < b.length; k++) {
+          const right = (left + k) % b.length;
+          if (visited[right] === root + 1) continue;
+          const result = yield [a[left], b[right], ownerA, ownerB];
+          if (result === UNKNOWN) uncertain = true;
+          if (result === false || (!allowUnknown && result === UNKNOWN)) continue;
+          visited[right] = root + 1;
+          parent[right] = left;
+          if (matched[right] === -1) { free = right; break; }
+          queue.push(matched[right]);
+        }
+      }
+      if (free < 0) { complete = false; break; }
+      while (free >= 0) {
+        const left = parent[free];
+        matched[free] = left;
+        const prior = rightOf[left];
+        rightOf[left] = free;
+        free = prior;
+      }
     }
-    return uncertain ? UNKNOWN : true;
+    if (complete) return allowUnknown ? UNKNOWN : true;
   }
-  let unknown = false;
-  for (let i = 0; i < a.length; i++) {
-    const x = ownerA ? resolveRef(a[i], ownerA) : a[i];
-    const y = ownerB ? resolveRef(b[i], ownerB) : b[i];
-    const r = equal(x, y, depth, ownerA, ownerB);
-    if (r === false) return false;
-    if (r === UNKNOWN) unknown = true;
-  }
-  return unknown ? UNKNOWN : true;
-}
-
-function equal(a: Value, b: Value, depth: number, ownerA?: EntityInstance, ownerB?: EntityInstance): Logical {
-  if (a instanceof Typed && b instanceof Typed) {
-    if (a.type.toUpperCase() !== b.type.toUpperCase()) return false;
-    return equal(a.value, b.value, depth + 1, ownerA, ownerB);
-  }
-  const x = prim(ownerA ? resolveRef(a, ownerA) : a);
-  const y = prim(ownerB ? resolveRef(b, ownerB) : b);
-  if (x === undefined || y === undefined) return UNKNOWN;
-  if (typeof x === 'number' || typeof x === 'string') return x === y;
-  if (x === true || x === false || x === UNKNOWN) return y === true || y === false || y === UNKNOWN ? x === y : false;
-  if (x instanceof EnumValue) return y instanceof EnumValue && x.name === y.name;
-  if (x instanceof BinaryValue) return y instanceof BinaryValue && x.hex === y.hex;
-  if (x instanceof EntityInstance) return y instanceof EntityInstance ? instancesEqual(x, y, depth) : false;
-  if (isAggregate(x)) return isAggregate(y) ? valuesEqual(x, y, depth + 1, ownerA, ownerB) : false;
   return false;
 }
 
+function* pairResult([a, b, ownerA, ownerB]: Pair, identity: boolean, active: ActivePairs): Comparison {
+  if (a instanceof Typed && b instanceof Typed && a.type.toUpperCase() !== b.type.toUpperCase()) return false;
+  const rawA = prim(a), rawB = prim(b);
+  const x = rawA instanceof Ref && ownerA?.model ? ownerA.model.get(rawA.id) : rawA;
+  const y = rawB instanceof Ref && ownerB?.model ? ownerB.model.get(rawB.id) : rawB;
+  if (x === undefined || y === undefined) return UNKNOWN;
+  if (x instanceof EntityInstance && y instanceof EntityInstance) {
+    if (x === y) return true;
+    if (identity || x.entity !== y.entity) return false;
+    let peers = active.get(x);
+    if (peers?.has(y)) return true;
+    if (!peers) active.set(x, peers = new Set());
+    peers.add(y);
+    let result: Logical = true;
+    for (const [i, attr] of x.entity.attributes.entries()) {
+      const member = yield [storedValue(x.attributes[i], attr.type, x), storedValue(y.attributes[i], attr.type, y), x, y];
+      if (member === false) { result = false; break; }
+      if (member === UNKNOWN) result = UNKNOWN;
+    }
+    peers.delete(y);
+    if (!peers.size) active.delete(x);
+    return result;
+  }
+  if (isAggregate(x) && isAggregate(y)) {
+    if (x.length !== y.length) return false;
+    if (isSet(x) && isSet(y)) return yield* unorderedEqual(x, y, ownerA, ownerB);
+    let result: Logical = true;
+    for (let i = 0; i < x.length; i++) {
+      const member = yield [x[i], y[i], ownerA, ownerB];
+      if (member === false) return false;
+      if (member === UNKNOWN) result = UNKNOWN;
+    }
+    return result;
+  }
+  if (x instanceof EnumValue) return y instanceof EnumValue && x.name === y.name;
+  if (x instanceof BinaryValue) return y instanceof BinaryValue && x.hex === y.hex;
+  return x === y;
+}
+
+/** Evaluate nested comparisons on an explicit stack, including cyclic entity attributes. */
+function compare(a: Value, b: Value, identity: boolean): Logical {
+  const active: ActivePairs = new Map();
+  const pending = [pairResult([a, b], identity, active)];
+  let result: Logical = true;
+  while (pending.length) {
+    const next = pending[pending.length - 1].next(result);
+    if (next.done) {
+      result = next.value;
+      pending.pop();
+    } else pending.push(pairResult(next.value, identity, active));
+  }
+  return result;
+}
+
 export function eq(a: Value, b: Value): Logical {
-  return equal(a, b, 0);
+  return compare(a, b, false);
 }
 
 export function ne(a: Value, b: Value): Logical {
@@ -97,11 +130,7 @@ export function ne(a: Value, b: Value): Logical {
 
 /** `:=:` compares entity instances by identity and everything else by value. */
 export function same(a: Value, b: Value): Logical {
-  if (a instanceof EntityInstance || b instanceof EntityInstance) {
-    if (a === undefined || b === undefined) return UNKNOWN;
-    return a === b;
-  }
-  return eq(a, b);
+  return compare(a, b, true);
 }
 
 export function notSame(a: Value, b: Value): Logical {
@@ -112,7 +141,15 @@ function order(a: Value, b: Value): number | undefined {
   const x = prim(a);
   const y = prim(b);
   if (typeof x === 'number' && typeof y === 'number') return x - y;
-  if (typeof x === 'string' && typeof y === 'string') return x < y ? -1 : x > y ? 1 : 0;
+  if (typeof x === 'string' && typeof y === 'string') {
+    const right = y[Symbol.iterator]();
+    for (const left of x) {
+      const next = right.next();
+      if (next.done) return 1;
+      if (left !== next.value) return left.codePointAt(0)! - next.value.codePointAt(0)!;
+    }
+    return right.next().done ? 0 : -1;
+  }
   if ((x === true || x === false || x === UNKNOWN) && (y === true || y === false || y === UNKNOWN)) return rank(x) - rank(y);
   return undefined;
 }

@@ -2,20 +2,45 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { StepInteger, StepReal, type Value } from './values.js';
+import { EntityInstance } from './instance.js';
+import type { TypeRef } from './schema-meta.js';
+import type { SchemaRuntime } from './schema-runtime.js';
+import { isSet, StepInteger, StepReal, Typed, type Value } from './values.js';
 
-/** Compare stored aggregate members with their SELECT tags and reference identities intact. */
-export function uniqueAggregate(items: Value[]): boolean {
+/** Compare nested aggregates using their declaration and entities using instance identity. */
+export function uniqueAggregate(items: Value[], type?: TypeRef, schema?: SchemaRuntime): boolean {
+  const identities = new Map<EntityInstance, number>();
+  function key(value: Value, declared?: TypeRef): unknown {
+    if (value instanceof EntityInstance) {
+      if (!identities.has(value)) identities.set(value, identities.size);
+      return { instance: identities.get(value) };
+    }
+    if (value instanceof StepInteger || value instanceof StepReal) return value.value;
+    if (typeof value === 'symbol') return { logical: String(value) };
+    if (value instanceof Typed) {
+      const inner = key(value.value, { k: 'named', name: value.type });
+      return inner === undefined ? undefined : { type: value.type.toUpperCase(), value: inner };
+    }
+    if (!Array.isArray(value)) return value;
+    const aggregate = declared?.k === 'aggregate' ? declared : schema?.aggregateType(declared);
+    const children = value.map(member => key(member, aggregate?.of));
+    // An indeterminate comparison cannot establish that two members are duplicates.
+    if (children.includes(undefined)) return undefined;
+    if (isSet(value) || aggregate?.kind === 'SET' || aggregate?.kind === 'BAG') {
+      return children.sort((a, b) => {
+        const left = JSON.stringify(a), right = JSON.stringify(b);
+        return left < right ? -1 : left > right ? 1 : 0;
+      });
+    }
+    return children;
+  }
   const seen = new Set<string>();
   for (const item of items) {
-    if (item === undefined) continue;
-    const key = JSON.stringify(item, (_field, v: unknown) => {
-      if (v instanceof StepInteger || v instanceof StepReal) return v.value;
-      if (typeof v === 'symbol') return { logical: String(v) };
-      return v;
-    });
-    if (seen.has(key)) return false;
-    seen.add(key);
+    const normalized = key(item, type);
+    if (normalized === undefined) continue;
+    const member = JSON.stringify(normalized);
+    if (seen.has(member)) return false;
+    seen.add(member);
   }
   return true;
 }

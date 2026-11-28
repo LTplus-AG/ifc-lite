@@ -4,11 +4,22 @@
 
 /** Case-insensitive symbol tables over a parsed EXPRESS schema (identifiers are case-insensitive in EXPRESS). */
 
+import { literalInt } from './meta-emitter.js';
 import type { EntityDecl, ExpressRuleSchema, FunctionDecl, TypeDecl } from '../express/ast.js';
 
 export type AttributeKind = 'explicit' | 'derived' | 'inverse';
 
 export class SchemaIndex {
+  private readonly constants = new Map<string, number | undefined>();
+
+  readonly constant = (name: string): number | undefined => {
+    const expr = this.schema.integerConstants?.get(name);
+    if (!expr || this.constants.has(name)) return this.constants.get(name);
+    this.constants.set(name, undefined);
+    const value = literalInt(expr, this.constant);
+    this.constants.set(name, value);
+    return value;
+  };
   readonly unsupportedBounds = new Set<string>();
   readonly entities = new Map<string, EntityDecl>();
   readonly types = new Map<string, TypeDecl>();

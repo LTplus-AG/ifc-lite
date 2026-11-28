@@ -98,7 +98,7 @@ class Cursor {
       while (isDigit(s.charCodeAt(this.i))) this.i++;
     }
     if (s[this.i] === 'E' || s[this.i] === 'e') {
-      real = true;
+      if (!real) this.fail('REAL exponent requires a decimal point');
       this.i++;
       if (s[this.i] === '-' || s[this.i] === '+') this.i++;
       while (isDigit(s.charCodeAt(this.i))) this.i++;
@@ -181,7 +181,7 @@ export function readStepRecord(text: string, resolve: TypeNameResolver = identit
 }
 
 /** STEP statements end at a semicolon outside a string, binary literal or comment. */
-function* statements(source: string | Iterable<string>): Generator<string> {
+function* statements(source: string | Iterable<string>): Generator<{ text: string; terminated: boolean }> {
   let quote = '';
   let comment = false;
   let previous = '';
@@ -212,7 +212,7 @@ function* statements(source: string | Iterable<string>): Generator<string> {
       } else if (ch === "'" || ch === '"') quote = ch;
       else if (ch === ';') {
         parts.push(chunk.slice(start, i + 1));
-        yield takeStatement();
+        yield { text: takeStatement(), terminated: true };
         start = i + 1;
       }
       previous = ch;
@@ -220,21 +220,22 @@ function* statements(source: string | Iterable<string>): Generator<string> {
     if (start < chunk.length) parts.push(chunk.slice(start));
   }
   const tail = takeStatement();
-  if (tail) yield tail;
+  if (tail) yield { text: tail, terminated: false };
 }
 
 /** A complete section delimiter outside quoted values and comments ends the header prefix. */
 export function headerBoundaryReached(text: string): boolean {
-  for (const statement of statements(text)) {
-    if (/^(?:ENDSEC|DATA)\b/i.test(statement) && statement.endsWith(';')) return true;
+  for (const { text: statement, terminated } of statements(text)) {
+    if (terminated && /^(?:ENDSEC|DATA)\b/i.test(statement)) return true;
   }
   return false;
 }
 
-export function* sectionRecords(text: string | Iterable<string>, section: 'HEADER' | 'DATA'): Generator<string> {
+export function* sectionRecords(text: string | Iterable<string>, section: 'HEADER' | 'DATA', onMalformed?: (message: string) => void): Generator<string> {
   let active = false;
   let bare = section === 'DATA';
-  for (const statement of statements(text)) {
+  for (const { text: statement, terminated } of statements(text)) {
+    if (!terminated && (active || (bare && statement.startsWith('#')))) onMalformed?.('unterminated DATA statement');
     if (bare && statement.startsWith('#')) { yield statement; continue; }
     bare = false;
     if (statement.startsWith('#')) {
@@ -273,7 +274,7 @@ export function headerRecords(text: string): Map<string, Array<Value[] | undefin
 }
 
 export function* splitStepRecords(text: string | Iterable<string>, onMalformed?: (message: string) => void): Generator<{ id: number; type: string; text: string }> {
-  for (const record of sectionRecords(text, 'DATA')) {
+  for (const record of sectionRecords(text, 'DATA', onMalformed)) {
     const m = /^#(\d+)\s*=\s*([A-Za-z0-9_]+)/.exec(record);
     if (m) {
       yield { id: Number(m[1]), type: m[2].toUpperCase(), text: record };

@@ -60,7 +60,7 @@ export class ExpressionTranslator {
 
   translate(e: Expr, scope: Scope): string {
     switch (e.k) {
-      case 'num': return String(e.value);
+      case 'num': return !e.int && Number.isInteger(e.value) ? `new r.StepReal(${e.value})` : String(e.value);
       case 'str': return JSON.stringify(e.value);
       case 'logical': return e.value === 'TRUE' ? 'true' : e.value === 'FALSE' ? 'false' : 'r.UNKNOWN';
       case 'indeterminate': return 'undefined';
@@ -163,6 +163,8 @@ export class ExpressionTranslator {
         return `r.attr(self, ${JSON.stringify(upper)})`;
       }
     }
+    const constant = this.index.constant(upper);
+    if (constant !== undefined) return String(constant);
     if (this.index.enumItems.has(upper)) return this.ctx.enumLiteral(upper);
     throw new UnsupportedConstruct(`unresolved identifier ${name}`);
   }

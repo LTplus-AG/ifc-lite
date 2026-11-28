@@ -45,7 +45,7 @@ class ZodWriter {
   spec(spec: TypeSpec): string {
     switch (spec.k) {
       case 'simple': {
-        const width = literalInt(spec.width);
+        const width = literalInt(spec.width, this.index.constant);
         switch (spec.name) {
           case 'REAL': case 'NUMBER': return 'z.number()';
           case 'INTEGER': return 'z.number().int()';
@@ -64,8 +64,8 @@ class ZodWriter {
         return t ? t.name : 'z.unknown()';
       }
       case 'aggregate': {
-        const low = literalInt(spec.low);
-        const high = literalInt(spec.high);
+        const low = literalInt(spec.low, this.index.constant);
+        const high = literalInt(spec.high, this.index.constant);
         let inner = this.spec(spec.of);
         if (spec.optional) inner += '.nullable()';
         let out = `z.array(${inner})`;

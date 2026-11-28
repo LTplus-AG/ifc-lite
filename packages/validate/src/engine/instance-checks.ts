@@ -10,7 +10,7 @@ import type { TypeRef } from '../runtime/schema-meta.js';
 import type { ResolvedEntity } from '../runtime/schema-runtime.js';
 import { DERIVED, Ref, Typed, withLowerBound, type Value } from '../runtime/values.js';
 import type { ValidationFinding } from './findings.js';
-import { conforms } from './value-types.js';
+import { conforms } from '../runtime/value-types.js';
 import { guard } from './guard.js';
 
 export interface InstanceCheckCounters {

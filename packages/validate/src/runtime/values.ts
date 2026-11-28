@@ -90,8 +90,7 @@ export function lowerBound(a: Aggregate): number {
 }
 
 export function withLowerBound(a: Aggregate, low: number): Aggregate {
-  if (low !== 1) a[LOWER_BOUND] = low;
-  else delete a[LOWER_BOUND];
+  a[LOWER_BOUND] = low;
   return a;
 }
 

@@ -16,6 +16,8 @@ IFC validation generated from the official buildingSMART EXPRESS schemas by `@if
 
 Selecting only `evaluation_error` runs type, entity and global rules and reports evaluation failures. Ordinary rule violations are filtered out. Evaluation failures encountered while running any selected rule family are always reported.
 
+Compiled rules check aggregate bounds, element types, optional elements and uniqueness when constructing or updating a value. An invalid write produces an `evaluation_error` finding for the rule that attempted it.
+
 Rules follow ISO 10303-11 three-valued logic: a rule is violated only when it evaluates to FALSE. Where the standard leaves an indeterminate case open, the runtime follows IfcOpenShell, the engine behind the buildingSMART validation service.
 
 ## Validate a model

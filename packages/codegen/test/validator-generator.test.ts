@@ -224,6 +224,7 @@ ENTITY Req SUBTYPE OF (Opt); SELF\\Opt.Tag : REAL; END_ENTITY;
 END_SCHEMA;`;
     const { files } = generateValidators(schema);
     const rules = loadRules(files['rules.ts'], {
+      StepReal: Number,
       attr: (self: { Size: number }, key: string) => key === 'SIZE' ? self.Size : undefined,
       gt: (left: number, right: number) => left > right,
     }, 'Base');

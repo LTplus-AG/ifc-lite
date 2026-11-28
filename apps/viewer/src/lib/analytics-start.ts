@@ -68,7 +68,7 @@ export function createAnalyticsStarter(deps: {
   isOptedOut: () => boolean;
   isNoticeShown: () => boolean;
   subscribe: (listener: () => void) => void;
-}): { start: () => void; attempt: () => void; isInitialised: () => boolean } {
+}): { start: () => void; attempt: () => void; release: () => void; isInitialised: () => boolean } {
   let requested = false;
   let initialised = false;
   const attempt = (): void => {
@@ -85,6 +85,10 @@ export function createAnalyticsStarter(deps: {
       attempt();
     },
     attempt,
+    // Called when a start was cancelled before PostHog ran (an opt-out while
+    // the SDK loaded), so a later opt-in can start it. While a start is in
+    // flight, `initialised` stays set and no second one begins.
+    release: () => { initialised = false; },
     isInitialised: () => initialised,
   };
 }

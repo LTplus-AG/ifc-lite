@@ -23,7 +23,7 @@ import * as analytics from './analytics.js';
 import * as consent from './analytics-consent.js';
 import { resetFeaturesForTest } from './features/index.js';
 
-type Starter = { start: () => void; attempt: () => void; isInitialised: () => boolean };
+type Starter = { start: () => void; attempt: () => void; release?: () => void; isInitialised: () => boolean };
 type StarterDeps = {
   configured: boolean;
   init: () => void;
@@ -425,6 +425,27 @@ describe('events before the notice are held in memory, never stored or sent earl
     } finally {
       unsubscribe();
     }
+  });
+
+  it('a start cancelled by an opt-out while the SDK loads can run again after an opt-in', () => {
+    assert.ok(added.createAnalyticsStarter);
+    let inits = 0;
+    const starter = added.createAnalyticsStarter({
+      configured: true,
+      init: () => { inits++; },
+      isOptedOut: consent.isAnalyticsOptedOut,
+      isNoticeShown: () => true,
+      subscribe,
+    });
+    starter.start();
+    assert.equal(inits, 1);
+    starter.attempt();
+    assert.equal(inits, 1, 'no second start while one is in flight');
+    assert.ok(starter.release, 'release is exported');
+    consent.persistAnalyticsOptOut(true);
+    starter.release();
+    consent.persistAnalyticsOptOut(false);
+    assert.equal(inits, 2, 'the opt-in starts it again');
   });
 });
 

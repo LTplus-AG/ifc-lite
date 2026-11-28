@@ -190,10 +190,9 @@ let client: AnalyticsClient | null = null;
 async function initPostHog(): Promise<void> {
   try {
     const { default: sdk } = await import('posthog-js');
-    // The visitor may have opted out while the SDK was loading.
-    if (isAnalyticsOptedOut()) return;
-    // PostHog's own exception autocapture takes over from here.
-    stopUncaught();
+    // The visitor may have opted out while the SDK was loading; a later opt-in starts it.
+    if (isAnalyticsOptedOut()) return void starter.release();
+    stopUncaught(); // PostHog's own exception autocapture takes over from here.
     sdk.init(key as string, analyticsInitConfig(host as string));
     posthogClient = sdk;
     // The viewer's own setting decides; an older build may have left
@@ -222,6 +221,7 @@ async function initPostHog(): Promise<void> {
     held.flush(client);
   } catch (err) {
     console.warn('[analytics] PostHog init failed; analytics disabled', err);
+    if (!posthogClient) starter.release();
   } finally {
     held.clear();
   }

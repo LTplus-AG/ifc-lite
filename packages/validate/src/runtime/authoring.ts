@@ -113,6 +113,6 @@ const SCALAR = {
   type: () => undefined,
 };
 
-export function uniqueItems(items: unknown[]): boolean {
-  return uniqueAggregate(items.map(x => fromAuthoring(SCALAR, undefined, x)));
+export function uniqueItems(items: unknown[], schema?: SchemaRuntime, elementType?: TypeRef): boolean {
+  return uniqueAggregate(items.map(x => fromAuthoring(schema ?? SCALAR, elementType, x)), elementType, schema);
 }

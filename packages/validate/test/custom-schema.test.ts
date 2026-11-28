@@ -8,7 +8,7 @@ import ts from 'typescript';
 import { expect, it } from 'vitest';
 import * as zod from 'zod';
 import * as runtime from '../src/runtime/index.js';
-import { validateModel, validateStepText } from '../src/index.js';
+import { validateDataStore, validateModel, validateStepText } from '../src/index.js';
 
 function generated(source: string) {
   const { files, coverage } = generateValidators(source);
@@ -952,6 +952,67 @@ WHERE Direct : X; Mutual : Y; OptionalValue : Missing; DirectAgain : X; END_ENTI
   const model = runtime.Model.fromStepText(text, schema);
   const transient = runtime.construct(model, 'PROBE', [undefined]);
   expect(() => runtime.attr(transient, 'X')).toThrow(/cycle.*Probe\.X/i);
+});
+
+it('agrees across Zod, STEP and indexed stores for generated aggregate shapes (#11647)', async () => {
+  const shapes = [
+    ['List', 'LIST [1:?] OF UNIQUE'], ['Bag', 'BAG [1:?] OF'],
+    ['Set', 'SET [1:?] OF'], ['Arr', 'ARRAY [1:2] OF OPTIONAL UNIQUE'],
+  ] as const;
+  const inner = { List: 'LIST [1:?] OF', Bag: 'BAG [1:?] OF', Set: 'SET [1:?] OF', Arr: 'ARRAY [1:2] OF OPTIONAL' };
+  const probes = shapes.flatMap(([outer, declaration]) => shapes.map(([member]) =>
+    `ENTITY ${outer}${member}; V : ${declaration} ${inner[member]} INTEGER; END_ENTITY;`));
+  const { schemas, schema, coverage } = generated(`SCHEMA S; ENTITY Node; END_ENTITY;
+TYPE IntSet = SET OF INTEGER; END_TYPE; TYPE Choice = SELECT (Node, IntSet); END_TYPE;
+ENTITY Selections; V : LIST OF UNIQUE Choice; END_ENTITY; ${probes.join('\n')} END_SCHEMA;`);
+  expect(coverage.unsupported).toEqual([]);
+
+  type Input = number | null | { ref: number } | { typed: { type: string; value: Input } } | Input[];
+  function step(v: Input): string {
+    if (v === null) return '$';
+    if (typeof v === 'number') return String(v);
+    if (Array.isArray(v)) return '(' + v.map(step).join(',') + ')';
+    return 'ref' in v ? '#' + v.ref : v.typed.type.toUpperCase() + '(' + step(v.typed.value) + ')';
+  }
+  const cases: { entity: string; v: Input; valid: boolean }[] = [];
+  for (const [outer] of shapes) {
+    for (const [member] of shapes) {
+      const entity = outer + member;
+      const duplicatesAllowed = outer === 'Bag';
+      const ordered = member === 'List' || member === 'Arr';
+      cases.push(
+        { entity, v: [[1, 2], [2, 1]], valid: duplicatesAllowed || ordered },
+        { entity, v: [[1, 2], [1, 2]], valid: duplicatesAllowed },
+        { entity, v: [[1, 1], [1, 2]], valid: member !== 'Set' },
+        { entity, v: [[null, 2], [null, 2]], valid: member === 'Arr' },
+        { entity, v: [null, [1, 2]], valid: outer === 'Arr' },
+        { entity, v: [[1, 2]], valid: outer !== 'Arr' },
+      );
+    }
+  }
+  const typedSet = (...values: number[]): Input => ({ typed: { type: 'IntSet', value: values } });
+  cases.push(
+    { entity: 'Selections', v: [{ ref: 1 }, { ref: 2 }], valid: true },
+    { entity: 'Selections', v: [{ ref: 1 }, { ref: 1 }], valid: false },
+    { entity: 'Selections', v: [typedSet(1, 2), typedSet(2, 1)], valid: false },
+    { entity: 'Selections', v: [typedSet(1, 2), { ref: 1 }], valid: true },
+  );
+  const text = 'DATA;#1=NODE();#2=NODE();' + cases.map(({ entity, v }, i) => `#${i + 3}=${entity.toUpperCase()}(${step(v)});`).join('') + 'ENDSEC;';
+  const expected = cases.map(c => c.valid);
+  const failures = (verdicts: boolean[]) => cases.flatMap(({ entity, v }, i) => verdicts[i] === expected[i] ? [] : [entity + ' ' + step(v)]);
+  const direct = await validateStepText(text, { schema, categories: ['schema'] });
+  const verdicts = (report: typeof direct) => cases.map((_, i) => !report.findings.some(f => f.instance === i + 3));
+  expect(failures(verdicts(direct))).toEqual([]);
+  expect.soft(failures(cases.map(({ entity, v }) => schemas[entity].safeParse({ V: v }).success)), 'Zod').toEqual([]);
+  for (const includeType of [true, false]) {
+    const byId = new Map(Array.from(text.matchAll(/#(\d+)=(\w+)\([^;]*;/g), m =>
+      [Number(m[1]), { byteOffset: m.index, byteLength: m[0].length, ...(includeType ? { type: m[2] } : {}) }] as const));
+    expect(byId.size).toBe(cases.length + 2);
+    const source = { byteLength: text.length, decodeUtf8: (start: number, end: number) => text.slice(start, end) };
+    const parsed = await validateDataStore({ source, entityIndex: { byId } }, { schema, categories: ['schema'] });
+    expect.soft(failures(verdicts(parsed)), includeType ? 'typed index' : 'index without types').toEqual([]);
+    expect.soft(parsed.findings.map(f => [f.rule, f.instance])).toEqual(direct.findings.map(f => [f.rule, f.instance]));
+  }
 });
 
 it('uses the declared order of each level of a derived UNIQUE key (#11886, ISO 10303-11 §9.2.2.1)', async () => {

@@ -13,7 +13,7 @@
 
 import type { EntityDecl, TypeDecl, TypeSpec } from '../express/ast.js';
 import { isLocalRule } from './local-rules.js';
-import { literalInt } from './meta-emitter.js';
+import { literalInt, toTypeRef } from './meta-emitter.js';
 import type { SchemaIndex } from './schema-index.js';
 
 class ZodWriter {
@@ -74,7 +74,14 @@ class ZodWriter {
           if (low !== undefined && low > 0) out += `.min(${low})`;
           if (high !== undefined) out += `.max(${high})`;
         }
-        if (spec.kind === 'SET' || spec.unique) out += ".refine(r.uniqueItems, 'aggregate items must be unique')";
+        if (spec.kind === 'SET' || spec.unique) {
+          // Entity references are unique by id alone. Other members can need their
+          // declared type for ordering, SELECT payloads or scalar normalization.
+          const check = spec.of.k === 'named' && this.index.entity(spec.of.name)
+            ? 'r.uniqueItems'
+            : `items => r.uniqueItems(items, SCHEMA, ${JSON.stringify(toTypeRef(spec.of, this.index, 'unique member'))})`;
+          out += `.refine(${check}, 'aggregate items must be unique')`;
+        }
         return out;
       }
       default:

@@ -43,6 +43,7 @@ export function resolve(model: Model | undefined, v: Value): Value {
   if (v instanceof Ref) return model?.get(v.id);
   if (v instanceof Typed) {
     const value = resolve(model, v.value);
+    if (model && isAggregate(value)) applyAggregateType(model.schema, { k: 'named', name: v.type }, value);
     return value === v.value ? v : new Typed(v.type, value);
   }
   if (v === DERIVED) return undefined;
@@ -127,7 +128,10 @@ export function slice(base: Value, lo: Value, hi: Value): Value {
   const l = int(lo);
   const h = int(hi);
   if (l === undefined || h === undefined) return undefined;
-  if (typeof b === 'string') return Array.from(b).slice(l - 1, h).join('');
+  if (typeof b === 'string') {
+    const chars = Array.from(b);
+    return l >= 1 && l <= h && h <= chars.length ? chars.slice(l - 1, h).join('') : undefined;
+  }
   if (!isAggregate(b)) return undefined;
   const base0 = lowerBound(b);
   return b.slice(l - base0, h - base0 + 1);

@@ -14,16 +14,17 @@ export type MetaTypeRef =
   | { k: 'generic' };
 
 /** An integer literal bound or width (`2`, `-1`); undefined for `?` or an expression. */
-export function literalInt(e: Expr | undefined): number | undefined {
+export function literalInt(e: Expr | undefined, constant?: (name: string) => number | undefined): number | undefined {
   if (!e) return undefined;
+  if (e.k === 'id') return constant?.(e.name.toUpperCase());
   if (e.k === 'num' && e.int && Number.isSafeInteger(e.value)) return e.value;
   if (e.k === 'indeterminate') return undefined;
   if (e.k === 'unary' && (e.op === '-' || e.op === '+')) {
-    const n = literalInt(e.operand);
+    const n = literalInt(e.operand, constant);
     if (n !== undefined) return e.op === '-' ? -n : n;
   }
   if (e.k === 'binary') {
-    const a = literalInt(e.left), b = literalInt(e.right);
+    const a = literalInt(e.left, constant), b = literalInt(e.right, constant);
     if (a !== undefined && b !== undefined) {
       const n = e.op === '+' ? a + b : e.op === '-' ? a - b : e.op === '*' ? a * b : NaN;
       if (Number.isSafeInteger(n)) return n;
@@ -33,7 +34,7 @@ export function literalInt(e: Expr | undefined): number | undefined {
 }
 
 function schemaBound(expr: Expr | undefined, index: SchemaIndex, label: string): number | undefined {
-  const value = literalInt(expr);
+  const value = literalInt(expr, index.constant);
   if (value === undefined && expr && expr.k !== 'indeterminate') index.unsupportedBounds.add(label);
   return value;
 }

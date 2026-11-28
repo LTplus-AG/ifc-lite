@@ -28,7 +28,7 @@ function generated(source: string) {
 
 it('applies resolved ARRAY index bounds and preserves unresolved bounds in generated safeParse (#11559, #11560)', () => {
   const { schemas, coverage, schema } = generated(`SCHEMA S;
-CONSTANT L : INTEGER := 3; END_CONSTANT;
+CONSTANT L : INTEGER := SIZEOF([1,2,3]); END_CONSTANT;
 TYPE UnknownArray = ARRAY [L:5] OF REAL; END_TYPE;
 TYPE Triple = ARRAY [3:5] OF REAL; WHERE First : SELF[3] > 0; END_TYPE;
 TYPE Alias = Triple; END_TYPE; END_SCHEMA;`);
@@ -88,7 +88,7 @@ ENTITY Sample; A : Bits; B : Five; C : Fixed; END_ENTITY; END_SCHEMA;`);
     expect(type.safeParse('3FF').success).toBe(false);
   }
   const report = await validateStepText('DATA;#1=SAMPLE("31F","31F","31F");#2=SAMPLE("3FF","3FF","3FF");ENDSEC;', { schema });
-  expect(report.findings.filter(f => f.rule === 'invalid-type').map(f => f.instance)).toEqual([2, 2, 2]);
+  expect(report.findings.filter(f => f.rule === 'invalid-type').map(f => [f.instance, f.attribute])).toEqual([[2, 'Sample.A'], [2, 'Sample.B'], [2, 'Sample.C']]);
 });
 
 it('retains INTEGER for EXPRESS literals and SIZEOF results (#11647)', async () => {
@@ -582,8 +582,8 @@ it('preserves indeterminate aggregate comparisons in IN (#11647)', async () => {
 
 it('uses the same character positions for LENGTH, string indexing and substrings (#11647)', async () => {
   const { schema } = generated(`SCHEMA S; ENTITY E; Text : STRING; Expected : STRING; WHERE
-  Count : LENGTH(Text) = 3; Middle : Text[2] = Expected;
-  Tail : Text[2:3] = Expected + 'b'; Last : Text[3] = 'b';
+  Count : LENGTH(Text) = 3; Middle : EXISTS(Text[2]) AND (Text[2] = Expected);
+  Tail : EXISTS(Text[2:3]) AND (Text[2:3] = Expected + 'b'); Last : EXISTS(Text[3]) AND (Text[3] = 'b');
   Outside : NOT EXISTS(Text[4]); END_ENTITY; END_SCHEMA;`);
   const report = await validateStepText("DATA;#1=E('a😀b','😀');ENDSEC;", { schema, categories: ['entity_rule'] });
   expect(report.stats.entityRuleEvaluations).toBe(5);
@@ -604,7 +604,7 @@ it('validates nested ARRAY elements before an indexed assignment (#11647)', asyn
   for (const optional of [false, true]) {
     const { schema } = generated(`SCHEMA S; TYPE Row = ARRAY [1:2] OF ${optional ? 'OPTIONAL ' : ''}INTEGER; END_TYPE;
 FUNCTION WriteRow : BOOLEAN; LOCAL Rows : ARRAY [1:2] OF Row := [[1,2],[3,4]]; END_LOCAL;
-Rows[1] := [?,2]; RETURN((NOT EXISTS(Rows[1][1])) AND (Rows[1][2] = 2)); END_FUNCTION;
+Rows[1] := [?,9]; RETURN((NOT EXISTS(Rows[1][1])) AND EXISTS(Rows[1][2]) AND (Rows[1][2] = 9)); END_FUNCTION;
 ENTITY E; WHERE W : WriteRow(); END_ENTITY; END_SCHEMA;`);
     const report = await validateStepText('DATA;#1=E();ENDSEC;', { schema, categories: ['entity_rule'] });
     expect(report.stats.entityRuleEvaluations).toBe(1);
@@ -676,4 +676,30 @@ ENTITY E; WHERE CopyOK : CopyTest(); BoundsOK : Sized(4); BadBounds : Sized(5); 
   const report = await validateStepText('DATA;#1=E();ENDSEC;', { schema, categories: ['entity_rule'] });
   expect(report.stats.entityRuleEvaluations).toBe(3);
   expect(report.findings.map(f => [f.rule, f.category])).toEqual([['E.BadBounds', 'evaluation_error']]);
+});
+
+it.each([
+  ['constant bound', 'CONSTANT H : INTEGER := 2; END_CONSTANT; TYPE Pair = ARRAY [1:H] OF INTEGER; END_TYPE; FUNCTION Bad : BOOLEAN; LOCAL A : Pair := [1,2,3]; END_LOCAL; RETURN(TRUE); END_FUNCTION;', 'W : Bad();', 'E()', 'evaluation_error'],
+  ['typed SELECT bounds', 'TYPE Row = ARRAY [2:3] OF INTEGER; END_TYPE; TYPE Pick = SELECT(Row); END_TYPE;', 'W : X[2] <> 10;', 'E(ROW((10,20)))', 'entity_rule'],
+  ['substring range', '', "W : EXISTS('a😀b'[2:4]);", 'E()', 'entity_rule'],
+  ['integer division', '', 'W : (5 DIV 2.9 <> 2) OR (5 MOD 2.9 <> 1) OR EXISTS(5 DIV 0.5);', 'E()', 'entity_rule'],
+  ['string order', '', "W : '😀' < '';", 'E()', 'entity_rule'],
+  ['schema role', 'ENTITY Link; Target : E; END_ENTITY;', "W : SIZEOF(USEDIN(SELF,'OTHER.LINK.TARGET')) > 0;", 'E();#2=LINK(#1)', 'entity_rule'],
+  ['instance list', 'ENTITY Node; N : INTEGER; END_ENTITY;', 'W : [A] :=: [B];', 'E(#2,#3);#2=NODE(1);#3=NODE(1)', 'entity_rule'],
+  ['cyclic equality', 'ENTITY Node; Next : Node; N : INTEGER; END_ENTITY;', 'W : A <> B;', 'E(#2,#3);#2=NODE(#2,1);#3=NODE(#3,1)', 'entity_rule'],
+  ['possible pairing', 'ENTITY Node; X : OPTIONAL INTEGER; Y : OPTIONAL INTEGER; END_ENTITY;', 'W : (A = B) = UNKNOWN;', 'E((#2,#3),(#4,#5));#2=NODE(1,$);#3=NODE(2,$);#4=NODE($,0);#5=NODE(3,1)', 'entity_rule'],
+])('exercises %s in a generated rule (#11647)', async (label, defs, rule, records, category) => {
+  const attrs = label === 'typed SELECT bounds' ? 'X : Pick;' : label === 'possible pairing' ? 'A,B : SET OF Node;'
+    : label === 'instance list' || label === 'cyclic equality' ? 'A,B : Node;' : '';
+  const { schema, coverage } = generated(`SCHEMA S; ${defs} ENTITY E; ${attrs} WHERE ${rule} END_ENTITY; END_SCHEMA;`);
+  expect(coverage.unsupported).toEqual([]);
+  const report = await validateStepText(`DATA;#1=${records};ENDSEC;`, { schema, categories: ['entity_rule'] });
+  expect(report.findings.map(f => [f.rule, f.category])).toEqual([['E.W', category]]);
+});
+
+it.each(['DATA;#1=E(1E2);ENDSEC;', 'DATA;#1=E(1.E2)', 'DATA;#1=E(1.E2) /* unfinished;'])('reports invalid STEP record syntax in %s (#11647)', async text => {
+  const { schema } = generated('SCHEMA S; ENTITY E; N : REAL; END_ENTITY; END_SCHEMA;');
+  const options = { schema, categories: ['schema' as const] };
+  expect((await validateStepText('DATA;#1=E(1.E2);ENDSEC;', options)).valid).toBe(true);
+  expect((await validateStepText(text, options)).findings.map(f => f.rule)).toEqual(['record-syntax']);
 });

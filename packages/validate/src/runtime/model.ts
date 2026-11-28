@@ -210,6 +210,7 @@ export class Model {
   usedIn(target: EntityInstance, role: string): EntityInstance[] {
     if (!role) return this.collectReferrers(target, true, () => true);
     const parts = role.toUpperCase().split('.');
+    if (parts.length !== 3 || (parts[0] !== this.schema.upperName && parts[0] !== this.schema.typePrefix)) return [];
     const attr = parts.pop()!;
     const entity = parts.pop()!;
     return this.collectReferrers(target, true, (e, index) => {

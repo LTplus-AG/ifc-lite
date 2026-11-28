@@ -163,6 +163,8 @@ export class ExpressionTranslator {
         return `r.attr(self, ${JSON.stringify(upper)})`;
       }
     }
+    const constant = this.index.constant(upper);
+    if (constant !== undefined) return String(constant);
     if (this.index.enumItems.has(upper)) return this.ctx.enumLiteral(upper);
     throw new UnsupportedConstruct(`unresolved identifier ${name}`);
   }

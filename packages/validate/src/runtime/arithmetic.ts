@@ -131,12 +131,19 @@ export function div(a: Value, b: Value): Value {
   return numeric(a, b, (p, q) => (q === 0 ? NaN : p / q), 'real');
 }
 
+function integerOperation(a: Value, b: Value, op: (p: number, q: number) => number): Value {
+  return numeric(a, b, (x, y) => {
+    const divisor = Math.trunc(y);
+    return divisor === 0 ? NaN : op(Math.trunc(x), divisor);
+  }, 'integer');
+}
+
 export function intDiv(a: Value, b: Value): Value {
-  return numeric(a, b, (p, q) => (q === 0 ? NaN : Math.trunc(p / q)), 'integer');
+  return integerOperation(a, b, (p, q) => Math.trunc(p / q));
 }
 
 export function mod(a: Value, b: Value): Value {
-  return numeric(a, b, (p, q) => (q === 0 ? NaN : p - q * Math.floor(p / q)), 'integer');
+  return integerOperation(a, b, (p, q) => p - q * Math.floor(p / q));
 }
 
 export function pow(a: Value, b: Value): Value {

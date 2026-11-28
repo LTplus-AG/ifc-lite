@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 import { pollCachedData } from './poll-cached-data.js';
+import { bodyBudgetMs, METADATA_HEADER_TIMEOUT_MS, requestDeadline } from './request-deadline.js';
 import { withNarrowedCoordinateSpace,
   type HealthResponse,
   type MetadataResponse,
@@ -563,7 +564,7 @@ export class IfcServerClient {
     const settings = typeof options === 'number' ? { maxRetries: options } : options;
     return pollCachedData(
       `${this.baseUrl}/api/v1/parse/data-model/${cacheKey}${dataModelQuery(settings)}`,
-      this.authHeaders(), settings, response => response.arrayBuffer(), response => this.handleError(response),
+      this.authHeaders(), { ...settings, bodyTimeoutMs: bodyBudgetMs(this.timeout) }, response => response.arrayBuffer(), response => this.handleError(response),
     );
   }
 
@@ -602,7 +603,7 @@ export class IfcServerClient {
   ): Promise<SymbolicData | null> {
     return pollCachedData(
       `${this.baseUrl}/api/v1/parse/symbolic/${cacheKey}`, this.authHeaders(),
-      typeof options === 'number' ? { maxRetries: options } : options,
+      { ...(typeof options === 'number' ? { maxRetries: options } : options), bodyTimeoutMs: bodyBudgetMs(this.timeout) },
       async response => (await response.json()) as SymbolicData, response => this.handleError(response),
     );
   }
@@ -830,18 +831,29 @@ export class IfcServerClient {
       file instanceof File ? file.name : 'model.ifc'
     );
 
-    const response = await fetch(`${this.baseUrl}/api/v1/parse/metadata`, {
-      method: 'POST',
-      headers: this.authHeaders(),
-      body: formData,
-      signal: AbortSignal.timeout(30000), // 30 second timeout for metadata
-    });
-
-    if (!response.ok) {
-      throw await this.handleError(response);
+    // 30 s for the upload and the server's answer, then the client timeout (at least 30 s) for the body (see `requestDeadline`).
+    const deadline = requestDeadline();
+    deadline.arm(METADATA_HEADER_TIMEOUT_MS);
+    let response: Response;
+    try {
+      response = await fetch(`${this.baseUrl}/api/v1/parse/metadata`, {
+        method: 'POST',
+        headers: this.authHeaders(),
+        body: formData,
+        signal: deadline.signal,
+      });
+    } finally {
+      deadline.clear();
     }
-
-    return response.json();
+    deadline.arm(bodyBudgetMs(this.timeout));
+    try {
+      if (!response.ok) {
+        throw await this.handleError(response);
+      }
+      return await response.json();
+    } finally {
+      deadline.clear();
+    }
   }
 
   /**

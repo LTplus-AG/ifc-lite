@@ -12,6 +12,8 @@ export const HEADER_TIMEOUT_MS = 30_000;
 
 /**
  * Retry transport failures and pending cache entries; absence is distinct from failure.
+ * A caller abort at any point rejects with the caller's reason, never with
+ * `null` or a status error.
  *
  * Two budgets per attempt, as the parse probe has (#3901): `HEADER_TIMEOUT_MS`
  * until the headers arrive, then `bodyTimeoutMs` for reading the body, a ready
@@ -48,7 +50,11 @@ export async function pollCachedData<T>(
       deadline.arm(bodyTimeoutMs);
       try {
         // A ready body that fails is not retried (#9538).
-        if (response.status === 200) return await decode(response);
+        if (response.status === 200) {
+          const value = await decode(response);
+          signal?.throwIfAborted(); // a decode that settled after the caller left
+          return value;
+        }
         if (response.status !== 404 && response.status !== 202) {
           const error = await httpError(response);
           // The envelope read swallows its own failure; a caller that left gets its reason, not the status.
@@ -57,6 +63,7 @@ export async function pollCachedData<T>(
         }
         // Absent or still pending: nothing to read; release the connection.
         await response.body?.cancel().catch(() => {});
+        signal?.throwIfAborted(); // the swallowed cancel must not hide a caller that left
         if (response.status === 404) return null;
       } finally {
         deadline.clear();

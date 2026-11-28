@@ -109,6 +109,38 @@ it('gives the caller its own reason when it leaves during the body', async () =>
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
 
+it.each([404, 202])('gives the caller its own reason when it leaves while a %s body is being released', async status => {
+  const controller = new AbortController();
+  let rejectCancel!: (error: unknown) => void;
+  const cancel = vi.fn(() => new Promise<void>((_resolve, reject) => { rejectCancel = reject; }));
+  const fetcher = vi.fn(async () => new Response(new ReadableStream({ cancel }), { status }));
+  vi.stubGlobal('fetch', fetcher);
+  const settled = expect(client().fetchDataModel('key', { signal: controller.signal, maxRetries: 1 })).rejects.toThrow('caller-left');
+  await vi.advanceTimersByTimeAsync(0);
+  expect(cancel).toHaveBeenCalledTimes(1);
+  controller.abort(new Error('caller-left'));
+  rejectCancel(new Error('cancel failed'));
+  await settled;
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
+it('gives the caller its own reason when a body read settles after it left', async () => {
+  const controller = new AbortController();
+  const fetcher = vi.fn(async () => {
+    const response = new Response(null, { status: 200 });
+    // A decode that ignores the abort and still resolves.
+    vi.spyOn(response, 'arrayBuffer').mockImplementation(() => new Promise(resolve => setTimeout(() => resolve(new ArrayBuffer(8)), 5_000)));
+    return response;
+  });
+  vi.stubGlobal('fetch', fetcher);
+  const settled = expect(client().fetchDataModel('key', { signal: controller.signal })).rejects.toThrow('caller-left');
+  await vi.advanceTimersByTimeAsync(1_000);
+  controller.abort(new Error('caller-left'));
+  await vi.advanceTimersByTimeAsync(5_000);
+  await settled;
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
 it('retries a request whose headers do not arrive within the header budget', async () => {
   const fetcher = vi.fn()
     .mockImplementationOnce(stalledHeaders)

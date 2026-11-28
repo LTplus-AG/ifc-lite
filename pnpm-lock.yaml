@@ -1354,6 +1354,9 @@ importers:
       vitest:
         specifier: ^5.0.3
         version: 5.1.1(@edge-runtime/vm@3.2.0)(@opentelemetry/api@1.10.0)(@types/node@26.6.6)(happy-dom@21.0.4)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+      zod:
+        specifier: ^4.6.6
+        version: 4.6.7
 
   packages/collab:
     dependencies:
@@ -2174,6 +2177,9 @@ importers:
       '@ifc-lite/mutations':
         specifier: workspace:^
         version: link:../mutations
+      '@ifc-lite/oci':
+        specifier: workspace:^
+        version: link:../oci
       '@ifc-lite/parser':
         specifier: workspace:^
         version: link:../parser
@@ -2604,6 +2610,9 @@ importers:
       '@ifc-lite/bcf':
         specifier: workspace:^
         version: link:../bcf
+      '@ifc-lite/cache':
+        specifier: workspace:^
+        version: link:../cache
       '@ifc-lite/clash':
         specifier: workspace:^
         version: link:../clash
@@ -2649,6 +2658,9 @@ importers:
       '@ifc-lite/query':
         specifier: workspace:^
         version: link:../query
+      '@ifc-lite/rules':
+        specifier: workspace:^
+        version: link:../rules
       '@ifc-lite/spatial':
         specifier: workspace:^
         version: link:../spatial

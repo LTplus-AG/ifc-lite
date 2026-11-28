@@ -23,6 +23,9 @@ Rules follow ISO 10303-11 three-valued logic: a rule is violated only when it ev
 ```ts
 import { validateStepText } from '@ifc-lite/validate';
 
+const response = await fetch('/models/model.ifc');
+if (!response.ok) throw new Error(`Model request failed (HTTP ${response.status})`);
+const ifcText = await response.text();
 const report = await validateStepText(ifcText);
 if (!report.valid) {
   for (const f of report.findings) console.log(f.category, f.rule, f.instance, f.message);
@@ -31,11 +34,13 @@ if (!report.valid) {
 
 A model parsed by `@ifc-lite/parser` validates without re-reading the file:
 
-<!-- docs-check: skip -->
 ```ts
 import { IfcParser } from '@ifc-lite/parser';
 import { validateDataStore } from '@ifc-lite/validate';
 
+const response = await fetch('/models/model.ifc');
+if (!response.ok) throw new Error(`Model request failed (HTTP ${response.status})`);
+const buffer = await response.arrayBuffer();
 const store = await new IfcParser().parseColumnar(buffer);
 const report = await validateDataStore(store);
 ```

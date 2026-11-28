@@ -14,7 +14,11 @@ type HistoryProps = {
 
 function RevisionDetails({ revision, locale }: { revision: SourceRevision; locale: Locale }) {
   const date = Date.parse(revision.createdAt ?? '');
-  return <>{revision.label}{Number.isFinite(date) && ` · ${formatLocaleDate(locale, new Date(date), { dateStyle: 'medium' })}`}{revision.createdBy && ` · ${revision.createdBy}`}</>;
+  const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(revision.createdAt);
+  const formattedDate = Number.isFinite(date)
+    ? formatLocaleDate(locale, date, { dateStyle: 'medium', timeZone: dateOnly ? 'UTC' : undefined })
+    : null;
+  return <>{revision.label}{formattedDate && ` · ${formattedDate}`}{revision.createdBy && ` · ${revision.createdBy}`}</>;
 }
 
 export function SourceWriteBackHistory(props: HistoryProps) {

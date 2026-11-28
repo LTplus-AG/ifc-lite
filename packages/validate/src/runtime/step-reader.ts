@@ -40,7 +40,8 @@ class Cursor {
       if (c <= 32 && this.i < s.length) { this.i++; continue; }
       if (c === 47 && s.charCodeAt(this.i + 1) === 42) {
         const end = s.indexOf('*/', this.i + 2);
-        this.i = end < 0 ? s.length : end + 2;
+        if (end < 0) this.fail('unterminated comment');
+        this.i = end + 2;
         continue;
       }
       return;
@@ -181,7 +182,7 @@ export function readStepRecord(text: string, resolve: TypeNameResolver = identit
 }
 
 /** STEP statements end at a semicolon outside a string, binary literal or comment. */
-function* statements(source: string | Iterable<string>): Generator<{ text: string; terminated: boolean }> {
+function* statements(source: string | Iterable<string>): Generator<{ text: string; terminated: boolean; eofError?: string }> {
   let quote = '';
   let comment = false;
   let previous = '';
@@ -219,8 +220,20 @@ function* statements(source: string | Iterable<string>): Generator<{ text: strin
     }
     if (start < chunk.length) parts.push(chunk.slice(start));
   }
-  const tail = takeStatement();
-  if (tail) yield { text: tail, terminated: false };
+  let tail: string;
+  try {
+    tail = takeStatement();
+  } catch (error) {
+    // A complete leading comment is trivia. An unfinished one has no statement
+    // or record id to attach to, including when scanning past the file trailer.
+    if (!(error instanceof StepRecordError)) throw error;
+    yield { text: '', terminated: false, eofError: error.message };
+    return;
+  }
+  if (tail) {
+    const literal = comment ? 'comment' : quote === "'" ? 'string' : quote === '"' ? 'binary' : undefined;
+    yield { text: tail, terminated: false, eofError: literal && `unterminated ${literal}` };
+  }
 }
 
 /** A complete section delimiter outside quoted values and comments ends the header prefix. */
@@ -232,26 +245,56 @@ export function headerBoundaryReached(text: string): boolean {
 }
 
 export function* sectionRecords(text: string | Iterable<string>, section: 'HEADER' | 'DATA', onMalformed?: (message: string) => void): Generator<string> {
-  let active = false;
+  let open: string | undefined;
+  let exchange = false;
+  let ended = false;
   let bare = section === 'DATA';
-  for (const { text: statement, terminated } of statements(text)) {
-    if (!terminated && (active || (bare && statement.startsWith('#')))) onMalformed?.('unterminated DATA statement');
-    if (bare && statement.startsWith('#')) { yield statement; continue; }
-    bare = false;
+  for (const { text: statement, terminated, eofError } of statements(text)) {
+    if (!terminated) {
+      if (!ended && statement.startsWith('#') && (open === section || bare)) {
+        yield statement;
+        // A malformed record already gets its own diagnostic on decode. Only a
+        // readable record needs an additional finding for its missing semicolon.
+        if (onMalformed) {
+          try {
+            readStepRecord(statement);
+          } catch (error) {
+            if (!(error instanceof StepRecordError)) throw error;
+            return;
+          }
+          onMalformed('unterminated DATA statement');
+        }
+      } else {
+        onMalformed?.(eofError ?? `unterminated ${open ?? 'STEP'} statement`);
+      }
+      return;
+    }
+    if (ended) continue;
     if (statement.startsWith('#')) {
-      if (active) yield statement;
+      if (open === section || bare) yield statement;
       continue;
     }
+    bare = false;
     const keyword = /^[A-Z0-9_-]+/i.exec(statement)?.[0].toUpperCase();
-    if (keyword === 'END-ISO-10303-21') return;
-    if (keyword === 'ENDSEC' && active) {
-      if (section === 'HEADER') return;
-      active = false;
-      continue;
+    if (keyword === 'ENDSEC') {
+      if (open === 'HEADER' && section === 'HEADER') return;
+      open = undefined;
+    } else if (keyword === 'END-ISO-10303-21') {
+      if (open) onMalformed?.(`missing ENDSEC for ${open} before END-ISO-10303-21`);
+      open = undefined;
+      exchange = false;
+      ended = true;
+    } else if (keyword === 'ISO-10303-21') {
+      exchange = true;
+    } else if (keyword === 'DATA' || keyword === 'HEADER' || keyword === 'ANCHOR' || keyword === 'REFERENCE') {
+      if (open) onMalformed?.(`missing ENDSEC for ${open} before ${keyword}`);
+      open = keyword;
+    } else if (open === section) {
+      yield statement;
     }
-    if (keyword === section) active = true;
-    else if (active) yield statement;
   }
+  if (open) onMalformed?.(`missing ENDSEC for ${open} at EOF`);
+  else if (exchange) onMalformed?.('missing END-ISO-10303-21 at EOF');
 }
 
 export function headerRecords(text: string): Map<string, Array<Value[] | undefined>> {

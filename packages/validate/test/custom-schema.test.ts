@@ -599,3 +599,15 @@ ENTITY E; A : Item; B : Item; WHERE
   expect(report.stats.entityRuleEvaluations).toBe(4);
   expect(report.findings).toEqual([]);
 });
+
+it('validates nested ARRAY elements before an indexed assignment (#11647)', async () => {
+  for (const optional of [false, true]) {
+    const { schema } = generated(`SCHEMA S; TYPE Row = ARRAY [1:2] OF ${optional ? 'OPTIONAL ' : ''}INTEGER; END_TYPE;
+FUNCTION WriteRow : BOOLEAN; LOCAL Rows : ARRAY [1:2] OF Row := [[1,2],[3,4]]; END_LOCAL;
+Rows[1] := [?,2]; RETURN((NOT EXISTS(Rows[1][1])) AND (Rows[1][2] = 2)); END_FUNCTION;
+ENTITY E; WHERE W : WriteRow(); END_ENTITY; END_SCHEMA;`);
+    const report = await validateStepText('DATA;#1=E();ENDSEC;', { schema, categories: ['entity_rule'] });
+    expect(report.stats.entityRuleEvaluations).toBe(1);
+    expect(report.findings.map(f => [f.rule, f.category])).toEqual(optional ? [] : [['E.W', 'evaluation_error']]);
+  }
+});

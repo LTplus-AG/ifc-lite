@@ -5,10 +5,21 @@
 /** EXPRESS statements, FUNCTION and RULE bodies -> TypeScript. */
 
 import type { Expr, FunctionDecl, LocalVariable, RuleDecl, Stmt, TypeSpec } from '../express/ast.js';
+import type { MetaTypeRef } from './meta-emitter.js';
 import { ExpressionTranslator } from './expr-translator.js';
 import { functionIdentifier, jsIdentifier, Scope, UnsupportedConstruct } from './translate-context.js';
 
 const INDENT = '  ';
+
+/** Indexed writes need the element declarations, independently of runtime bounds. */
+function storedType(spec: TypeSpec): MetaTypeRef {
+  if (spec.k === 'named') return { k: 'named', name: spec.name };
+  if (spec.k !== 'aggregate') return { k: 'generic' };
+  return {
+    k: 'aggregate', kind: spec.kind === 'AGGREGATE' ? 'BAG' : spec.kind,
+    optional: spec.optional, unique: spec.unique, of: storedType(spec.of),
+  };
+}
 
 export class StatementTranslator {
   constructor(readonly expr: ExpressionTranslator) {}
@@ -29,7 +40,11 @@ export class StatementTranslator {
         if (target.upper) throw new UnsupportedConstruct('assignment to an aggregate slice');
         const type = this.resolveType(this.expr.expressionType(target.base, scope));
         const optional = type?.k === 'aggregate' && type.kind === 'ARRAY' && type.optional;
-        return `r.setIndex(${this.t(target.base, scope)}, ${this.t(target.index, scope)}, ${v}${optional ? ', true' : ''});`;
+        const nested = type?.k === 'aggregate' && this.resolveType(type.of)?.k === 'aggregate';
+        const elementArgs = nested
+          ? `, ${optional}, ${JSON.stringify(storedType(type.of))}, m`
+          : optional ? ', true' : '';
+        return `r.setIndex(${this.t(target.base, scope)}, ${this.t(target.index, scope)}, ${v}${elementArgs});`;
       }
       case 'attr':
         return `r.setAttr(${this.t(target.base, scope)}, ${JSON.stringify(target.name.toUpperCase())}, ${v});`;

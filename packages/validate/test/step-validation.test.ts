@@ -126,3 +126,20 @@ it('validates records from every DATA section (#11647)', async () => {
     expect(report.findings.map(f => [f.instance, f.rule])).toEqual(rules.map(rule => [2, rule]));
   }
 });
+
+it('reports unindexed DATA statements through both validation entry points (#11647)', async () => {
+  const { IfcParser } = await import('@ifc-lite/parser');
+  const { validateDataStore } = await import('../src/index.js');
+  const body = "nonsense; /* ;nonsense; */ #1=; #1=IFCCARTESIANPOINT((0.,1.)); stray;";
+  // Split the comment opener across source chunks, with a semicolon inside it.
+  const padding = (1 << 20) - 1 - file(body).indexOf('/* ;nonsense');
+  const text = file(' '.repeat(padding) + body);
+  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer, { disableWorkerScan: true });
+  const direct = await validateStepText(text);
+  expect(direct.findings.map(f => [f.rule, f.instance])).toEqual([
+    ['record-syntax', undefined], ['record-syntax', undefined], ['duplicate-id', 1], ['record-syntax', 1],
+  ]);
+  const parsed = await validateDataStore(store);
+  expect(parsed.findings).toEqual(direct.findings);
+  expect(parsed.valid).toBe(false);
+});

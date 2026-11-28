@@ -64,7 +64,6 @@ export async function validateStepText(text: string, options: ValidateInput = {}
 export interface DataStoreLike extends StepRecordSource {
   schemaVersion?: string;
   sourceHeader?: { schemaIdentifiers?: string[] };
-  source: StepRecordSource['source'] & { byteLength?: number };
 }
 
 const HEADER_PREFIX_BYTES = 1 << 16;

@@ -131,20 +131,16 @@ export function slice(base: Value, lo: Value, hi: Value): Value {
   return b.slice(l - base0, h - base0 + 1);
 }
 
-/**
- * A transient entity's attribute may not hold an indeterminate value unless it
- * is OPTIONAL. Failing here (as IfcOpenShell does) keeps a rule that depends on
- * such a construction from passing on missing data.
- */
+function validStoredValue(value: Value, type: TypeRef | undefined, optional: boolean, model?: Model): boolean {
+  if (value === undefined) return optional;
+  if (!isAggregate(value)) return true;
+  const aggregate = type?.k === 'aggregate' ? type : model?.schema.aggregateType(type);
+  const optionalElement = aggregate?.kind === 'ARRAY' && aggregate.optional;
+  return value.every(item => validStoredValue(item, aggregate?.of, optionalElement, model));
+}
+
 function checkStored(model: Model | undefined, entityName: string, attribute: AttributeMeta, v: Value): void {
-  function valid(value: Value, type: TypeRef | undefined, optional: boolean): boolean {
-    if (value === undefined) return optional;
-    if (!isAggregate(value)) return true;
-    const aggregate = type?.k === 'aggregate' ? type : model?.schema.aggregateType(type);
-    const optionalElement = aggregate?.kind === 'ARRAY' && aggregate.optional;
-    return value.every(item => valid(item, aggregate?.of, optionalElement));
-  }
-  if (!valid(v, attribute.type, attribute.optional)) {
+  if (!validStoredValue(v, attribute.type, attribute.optional, model)) {
     throw new EvaluationError(`indeterminate value stored in ${entityName}.${attribute.name}`);
   }
 }
@@ -226,10 +222,10 @@ export function setAttr(base: Value, name: string, v: Value): void {
   base.attributes[slot.index] = assign(v);
 }
 
-export function setIndex(base: Value, i: Value, v: Value, optionalElement = false): void {
+export function setIndex(base: Value, i: Value, v: Value, optionalElement = false, elementType?: TypeRef, model?: Model): void {
   const k = int(i);
   if (!isAggregate(base) || k === undefined) throw new EvaluationError('indexed assignment outside an aggregate');
-  if (v === undefined && !optionalElement) throw new EvaluationError('indeterminate value stored in an aggregate element');
+  if (!validStoredValue(v, elementType, optionalElement, model)) throw new EvaluationError('indeterminate value stored in an aggregate element');
   const low = lowerBound(base);
   const offset = k - low;
   if (offset < 0 || offset >= base.length) throw new EvaluationError(`index ${k} outside aggregate bounds [${low}:${low + base.length - 1}]`);

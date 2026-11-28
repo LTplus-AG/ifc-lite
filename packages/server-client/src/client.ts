@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 import { pollCachedData } from './poll-cached-data.js';
+import { requestDeadline } from './request-deadline.js';
 import { withNarrowedCoordinateSpace,
   type HealthResponse,
   type MetadataResponse,
@@ -39,6 +40,9 @@ import {
  * the 5s the `/cache/check` request it replaced used, for the same reason.
  */
 const PROBE_HEADER_TIMEOUT_MS = 5000;
+
+/** How long `getMetadata` may take to upload the file and get the response headers. */
+export const METADATA_HEADER_TIMEOUT_MS = 30_000;
 
 /**
  * Probe statuses that mean "no cached replay, send the file", as opposed to a
@@ -830,18 +834,29 @@ export class IfcServerClient {
       file instanceof File ? file.name : 'model.ifc'
     );
 
-    const response = await fetch(`${this.baseUrl}/api/v1/parse/metadata`, {
-      method: 'POST',
-      headers: this.authHeaders(),
-      body: formData,
-      signal: AbortSignal.timeout(30000), // 30 second timeout for metadata
-    });
-
-    if (!response.ok) {
-      throw await this.handleError(response);
+    // 30 s for the upload and the server's answer, then the client timeout for the body (see `requestDeadline`).
+    const deadline = requestDeadline();
+    deadline.arm(METADATA_HEADER_TIMEOUT_MS);
+    let response: Response;
+    try {
+      response = await fetch(`${this.baseUrl}/api/v1/parse/metadata`, {
+        method: 'POST',
+        headers: this.authHeaders(),
+        body: formData,
+        signal: deadline.signal,
+      });
+    } finally {
+      deadline.clear();
     }
-
-    return response.json();
+    deadline.arm(this.timeout);
+    try {
+      if (!response.ok) {
+        throw await this.handleError(response);
+      }
+      return await response.json();
+    } finally {
+      deadline.clear();
+    }
   }
 
   /**

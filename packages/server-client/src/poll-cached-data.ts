@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { requestDeadline } from './request-deadline.js';
 
 /**
  * How long one attempt may wait for the response HEADERS. A server that does
@@ -9,17 +10,16 @@
  */
 export const HEADER_TIMEOUT_MS = 30_000;
 
-const timeoutError = () => new DOMException('signal timed out', 'TimeoutError');
-
 /**
  * Retry transport failures and pending cache entries; absence is distinct from failure.
  *
  * Two budgets per attempt, as the parse probe has (#3901): `HEADER_TIMEOUT_MS`
- * until the headers arrive, then `bodyTimeoutMs` for reading and decoding a
- * ready body. The body is not on the header clock because a browser reads it
- * in main-thread tasks: while another model's finalize holds that thread for
- * 30 s, an 18 MB data model that arrived in 0.5 s is still unread when a
- * 30 s timer fires, and the load failed as if the connection had dropped.
+ * until the headers arrive, then `bodyTimeoutMs` for reading the body, a ready
+ * one or an error envelope. The body is not on the header clock because a
+ * browser reads it in main-thread tasks: while another model's finalize held
+ * that thread for 30 s, an 18 MB data model that arrived in 0.5 s was still
+ * unread when a 30 s timer fired, and the load failed as if the connection
+ * had dropped.
  */
 export async function pollCachedData<T>(
   url: string,
@@ -33,30 +33,29 @@ export async function pollCachedData<T>(
   let delay = 100;
   for (let attempt = 0; attempt < maxRetries; attempt++) {
     signal?.throwIfAborted();
-    const deadline = new AbortController();
-    const requestSignal = signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal;
-    let timer = setTimeout(() => deadline.abort(timeoutError()), HEADER_TIMEOUT_MS);
+    const deadline = requestDeadline(signal);
+    deadline.arm(HEADER_TIMEOUT_MS);
     let response: Response | undefined;
     try {
-      response = await fetch(url, { method: 'GET', headers, signal: requestSignal });
+      response = await fetch(url, { method: 'GET', headers, signal: deadline.signal });
     } catch (error) {
+      deadline.clear();
       signal?.throwIfAborted();
       if (attempt === maxRetries - 1) throw error;
-    } finally {
-      clearTimeout(timer);
     }
     if (response) {
-      if (response.status === 200) {
-        // A ready body that fails is not retried (#9538); its own, longer budget starts now.
-        timer = setTimeout(() => deadline.abort(timeoutError()), bodyTimeoutMs);
-        try {
-          return await decode(response);
-        } finally {
-          clearTimeout(timer);
-        }
+      // Every body read below, an error envelope included, gets its own budget.
+      deadline.arm(bodyTimeoutMs);
+      try {
+        // A ready body that fails is not retried (#9538).
+        if (response.status === 200) return await decode(response);
+        if (response.status !== 404 && response.status !== 202) throw await httpError(response);
+        // Absent or still pending: nothing to read; release the connection.
+        await response.body?.cancel().catch(() => {});
+        if (response.status === 404) return null;
+      } finally {
+        deadline.clear();
       }
-      if (response.status === 404) return null;
-      if (response.status !== 202) throw await httpError(response);
     }
     if (attempt + 1 < maxRetries) {
       await wait(delay, signal);

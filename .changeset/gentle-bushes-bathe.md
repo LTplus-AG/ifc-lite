@@ -3,4 +3,4 @@
 "@ifc-lite/validate": patch
 ---
 
-Preserve BAG multiplicities in EXPRESS difference and equality, and detect duplicate derived SET and BAG keys regardless of member order.
+Detect duplicate derived SET and BAG keys regardless of member order, including inside nested aggregates.

@@ -872,6 +872,7 @@ ENTITY Item; N : INTEGER; END_ENTITY;
 TYPE Members = BAG OF Item; END_TYPE;
 ENTITY Probe; A, B : BAG OF Item; Expected : INTEGER; Survivor : Item;
 WHERE Count : EXISTS(A - B) AND (SIZEOF(A - B) = Expected);
+CommonCount : EXISTS(A * B) AND (SIZEOF(A * B) = SIZEOF(A) - Expected);
 Qualified : EXISTS(Members(A) - Members(B)) AND (SIZEOF(Members(A) - Members(B)) = Expected);
 Remains : Survivor IN (A - B); END_ENTITY; END_SCHEMA;`);
   expect(coverage.unsupported).toEqual([]);
@@ -894,6 +895,26 @@ Initializer : B.Items = [1,2,1]; Identity : A.Items :=: B.Items; END_ENTITY; END
   expect(report.findings.map(f => [f.instance, f.rule])).toEqual([
     [5, 'Probe.Values'], [5, 'Probe.Members'], [5, 'Probe.Literal'], [5, 'Probe.Initializer'], [5, 'Probe.Identity'],
   ]);
+});
+
+it('preserves multiplicity and result kind for BAG operations (#11647, ISO 10303-11 §12.6)', async () => {
+  const { schema, coverage } = generated(`SCHEMA S; TYPE Numbers = BAG OF INTEGER; END_TYPE;
+ENTITY Probe; A, B : Numbers; S : SET OF INTEGER;
+WHERE Intersect : EXISTS(A * B) AND ((A * B) = [2,1]);
+Reverse : EXISTS(B * A) AND ((B * A) = [1,2]);
+Typed : EXISTS(Numbers(A) * Numbers(B)) AND ((Numbers(A) * Numbers(B)) = [1,2]);
+UnionBag : EXISTS(Numbers(A) + Numbers(B)) AND ((Numbers(A) + Numbers(B)) = [2,2,2,1,1,1]);
+Unequal : A <> B;
+BagFirst : EXISTS(A + S) AND ((A + S) = [3,2,1,1,1]);
+SetFirst : EXISTS(S + A) AND ((S + A) = [3,2,1]);
+BothWays : EXISTS(A * S) AND EXISTS(S * A) AND ((A * S) = [1]) AND ((S * A) = [1]);
+IntersectionKind : SIZEOF((A * S) + [1,1]) = 1;
+BagKind : SIZEOF((A * B) + [1,1]) = 4;
+Difference : EXISTS(A - S) AND EXISTS(S - A) AND ((A - S) = [2,1]) AND ((S - A) = [3]);
+END_ENTITY; END_SCHEMA;`);
+  expect(coverage.unsupported).toEqual([]);
+  const report = await validateStepText('DATA;#1=PROBE((1,1,2),(2,1,2),(1,3));ENDSEC;', { schema, categories: ['entity_rule'] });
+  expect(report.findings.map(f => f.rule)).toEqual([]);
 });
 
 it('uses the declared order of each level of a derived UNIQUE key (#11886, ISO 10303-11 §9.2.2.1)', async () => {

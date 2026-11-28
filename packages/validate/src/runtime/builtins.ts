@@ -75,8 +75,8 @@ export function typeIs(m: Model, v: Value, upperName: string): boolean {
 
 export function usedIn(m: Model, v: Value, role: Value): Value {
   const name = prim(role);
-  if (!(v instanceof EntityInstance) || v.transient || typeof name !== 'string') return [];
-  return markAggregate(m.usedIn(v, name), 'BAG');
+  const members = v instanceof EntityInstance && !v.transient && typeof name === 'string' ? m.usedIn(v, name) : [];
+  return markAggregate(members, 'BAG');
 }
 
 export function query(source: Value, predicate: (item: Value) => Value): Value {

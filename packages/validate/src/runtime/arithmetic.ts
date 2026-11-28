@@ -23,6 +23,19 @@ function numeric(a: Value, b: Value, f: (x: number, y: number) => number, kind: 
   return real && Number.isInteger(result) ? new StepReal(result) : result;
 }
 
+/** Unwrap aggregate operands while preserving the declared type of a scalar member. */
+function aggregateOperand(value: Value): Value {
+  const payload = prim(value);
+  return isAggregate(payload) ? payload : value;
+}
+
+function takeOccurrence(items: Aggregate, member: Value): boolean {
+  const at = items.findIndex(item => item === member || same(item, member) === true);
+  if (at === -1) return false;
+  items.splice(at, 1);
+  return true;
+}
+
 function contains(agg: Aggregate, v: Value): boolean {
   return agg.some((x) => x === v || same(x, v) === true);
 }
@@ -86,11 +99,15 @@ function setOperands(a: Value, b: Value): boolean {
 }
 
 export function add(a: Value, b: Value): Value {
+  a = aggregateOperand(a);
+  b = aggregateOperand(b);
   const set = setOperands(a, b);
   if (a === undefined || b === undefined) return undefined;
   if (isAggregate(a)) {
-    if (set && aggregateKind(a) !== 'BAG') return isSet(a) ? uniqueMembers(isAggregate(b) ? b : [b], a) : uniqueMembers(isAggregate(b) ? [...a, ...b] : [...a, b]);
-    const out: Aggregate = isAggregate(b) ? [...a, ...b] : [...a, b];
+    const members: Aggregate = isAggregate(b) ? b : [b];
+    if (isSet(a)) return uniqueMembers(members, a);
+    if (set && aggregateKind(a) === undefined) return uniqueMembers([...a, ...members]);
+    const out: Aggregate = [...a, ...members];
     return markAggregate(out, aggregateKind(a) ?? aggregateKind(b));
   }
   if (isAggregate(b)) {
@@ -104,30 +121,33 @@ export function add(a: Value, b: Value): Value {
 }
 
 export function sub(a: Value, b: Value): Value {
-  const left = prim(a), right = prim(b);
-  if (isAggregate(left)) a = left;
-  if (isAggregate(right)) b = right;
+  a = aggregateOperand(a);
+  b = aggregateOperand(b);
   const set = setOperands(a, b);
   if (a === undefined || b === undefined) return undefined;
   if (isAggregate(a)) {
     // ISO 10303-11 §12.6.4: each right-hand occurrence cancels one instance-equal member.
     const out = a.slice();
     const removals: Aggregate = isAggregate(b) ? b : [b];
-    for (const member of removals) {
-      const at = out.findIndex(x => x === member || same(x, member) === true);
-      if (at >= 0) out.splice(at, 1);
-    }
+    for (const member of removals) takeOccurrence(out, member);
     return markAggregate(out, aggregateKind(a) ?? (set ? 'SET' : 'BAG'));
   }
   return numeric(a, b, (p, q) => p - q);
 }
 
 export function mul(a: Value, b: Value): Value {
+  a = aggregateOperand(a);
+  b = aggregateOperand(b);
   const set = setOperands(a, b);
   if (a === undefined || b === undefined) return undefined;
   if (isAggregate(a) && isAggregate(b)) {
-    const out = a.filter((x) => contains(b, x));
-    return set ? uniqueMembers(out) : markAggregate(out, aggregateKind(a) ?? aggregateKind(b));
+    if (set) {
+      const [members, other] = isSet(a) ? [a, b] : [b, a];
+      return markSet(members.filter(member => contains(other, member)));
+    }
+    // ISO 10303-11 §12.6.2: each accepted occurrence consumes one match on the right.
+    const remaining = b.slice();
+    return markAggregate(a.filter(member => takeOccurrence(remaining, member)), 'BAG');
   }
   return numeric(a, b, (p, q) => p * q);
 }

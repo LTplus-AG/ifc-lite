@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 import { pollCachedData } from './poll-cached-data.js';
-import { requestDeadline } from './request-deadline.js';
+import { METADATA_HEADER_TIMEOUT_MS, requestDeadline } from './request-deadline.js';
 import { withNarrowedCoordinateSpace,
   type HealthResponse,
   type MetadataResponse,
@@ -40,9 +40,6 @@ import {
  * the 5s the `/cache/check` request it replaced used, for the same reason.
  */
 const PROBE_HEADER_TIMEOUT_MS = 5000;
-
-/** How long `getMetadata` may take to upload the file and get the response headers. */
-export const METADATA_HEADER_TIMEOUT_MS = 30_000;
 
 /**
  * Probe statuses that mean "no cached replay, send the file", as opposed to a

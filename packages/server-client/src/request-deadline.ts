@@ -12,6 +12,9 @@
  * `signal` aborts on the caller's signal or on the armed budget, with a
  * `TimeoutError` like `AbortSignal.timeout`.
  */
+/** How long `getMetadata` may take to upload the file and get the response headers. */
+export const METADATA_HEADER_TIMEOUT_MS = 30_000;
+
 export interface RequestDeadline {
   readonly signal: AbortSignal;
   /** Start (or restart) the budget: `ms` from now. */

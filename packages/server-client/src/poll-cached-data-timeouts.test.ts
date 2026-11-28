@@ -8,7 +8,8 @@
 // failed as "could not be loaded from the server".
 
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { IfcServerClient, METADATA_HEADER_TIMEOUT_MS } from './client.js';
+import { IfcServerClient } from './client.js';
+import { METADATA_HEADER_TIMEOUT_MS } from './request-deadline.js';
 import { HEADER_TIMEOUT_MS } from './poll-cached-data.js';
 import { IfcServerError } from './server-error.js';
 

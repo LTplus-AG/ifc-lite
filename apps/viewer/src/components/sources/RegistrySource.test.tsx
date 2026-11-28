@@ -44,11 +44,17 @@ test('the registry flag gates file-store controls and handoff authorization (#96
 
   const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({}));
   const handoff = { protocol: HANDOFF_PROTOCOL, intent: 'view', source: { registry, repository: 'project/model', digest: 'sha256:' + 'a'.repeat(64) } };
-  window.history.replaceState(null, '', '/open-artifact#handoff=' + Buffer.from(JSON.stringify(handoff)).toString('base64url'));
-  const { default: RegistryLaunchRoute } = await import('./RegistryLaunchRoute');
-  let ui!: HTMLElement;
-  await act(async () => { ui = render(<RegistryLaunchRoute renderViewer={loader => loader} />); });
-  assert.match(ui.textContent ?? '', /Registry access is not enabled in this viewer/);
+  const { App } = await import('@/App');
+  for (const path of [
+    '/open-artifact/#handoff=' + Buffer.from(JSON.stringify(handoff)).toString('base64url'),
+    '/open-artifact/callback/?code=issued&state=pending',
+  ]) {
+    window.history.replaceState(null, '', path);
+    const ui = render(<App />);
+    await waitFor(() => ui.textContent?.includes('Registry access is not enabled in this viewer') === true, 'the handoff route should recognize a trailing slash');
+    assert.equal(window.location.search, '', 'the route removes callback credentials from the address bar');
+    cleanup();
+  }
   assert.equal(fetch.mock.callCount(), 0);
 });
 

@@ -6,7 +6,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { registerEnglish, useTranslation } from '@/i18n';
 import { registryEn } from '@/i18n/catalogues/registry.en';
 import { finishHandoff, prepareHandoff } from '@/lib/registry/handoff-auth';
-import { HANDOFF_CALLBACK, HANDOFF_PATH } from '@/lib/registry/handoff-contract';
+import { HANDOFF_CALLBACK, HANDOFF_PATH, normalizeRoutePath } from '@/route-path';
 import { useHandoffWorkspace } from '@/lib/registry/handoff-workspace';
 import { RegistryLaunchLoader } from './RegistryLaunchLoader';
 import { registryLaunchLocation, clearRegistryLaunchLocation } from '@/registry-launch-location';
@@ -22,7 +22,7 @@ export default function RegistryLaunchRoute({ renderViewer }: {
   renderViewer: (loader: ReactNode) => ReactNode;
 }) {
   const { t } = useTranslation(), [href] = useState(registryLaunchLocation);
-  const callback = new URL(href).pathname === HANDOFF_CALLBACK;
+  const callback = normalizeRoutePath(new URL(href).pathname) === HANDOFF_CALLBACK;
   const [ready, setReady] = useState(false), [busy, setBusy] = useState(registryEnabled), [error, setError] = useState('');
   const translate = useRef(t);
   useEffect(() => { translate.current = t; }, [t]);

@@ -25,6 +25,17 @@ test('a handoff is a pinned content locator and accepts an independent authoriza
   }
 });
 
+test('a trailing-slash view handoff requires only its source store to be configured (#11794)', () => {
+  const source = { registry: connection.registry, repository: 'project/model', digest: 'sha256:' + 'a'.repeat(64) };
+  const view = { protocol: HANDOFF_PROTOCOL, source, intent: 'view' };
+  const destination = { registry: 'https://unsaved.example.test', repository: 'project/revisions' };
+  for (const value of [view, { ...view, destination }]) {
+    const encoded = Buffer.from(JSON.stringify(value)).toString('base64url');
+    assert.deepEqual(readHandoff('https://viewer.example.test/open-artifact/#handoff=' + encoded, [connection]), value);
+  }
+  assert.throws(() => handoffContext({ ...view, destination: { ...destination, registry: 'https://unsaved.example.test/folder' } }, [connection]), /without a folder/);
+});
+
 test('a single-label intranet registry host can be browsed (#9638 review)', async t => {
   const registry='https://registry';
   assert.equal(registryConnections(JSON.stringify([{...connection,registry}]))[0].registry,registry);

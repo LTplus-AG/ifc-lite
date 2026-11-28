@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { loadEnv, type Plugin } from 'vite';
+import { HANDOFF_CALLBACK, HANDOFF_PATH, normalizeRoutePath } from '../src/route-path.ts';
 
 /**
  * OAuth redirect paths are extension-less (`/oauth/dropbox/callback`,
@@ -63,7 +64,8 @@ export function oauthCallbackRoutes(): Plugin {
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
         const [path, query] = (req.url ?? '').split('?');
-        if (path === '/open-artifact' || path === '/open-artifact/callback') {
+        const normalizedPath = normalizeRoutePath(path);
+        if (normalizedPath === HANDOFF_PATH || normalizedPath === HANDOFF_CALLBACK) {
           res.setHeader('Cache-Control', 'no-store');
           res.setHeader('Referrer-Policy', 'no-referrer');
         }

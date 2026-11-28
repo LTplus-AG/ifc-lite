@@ -174,7 +174,7 @@ export function OciPushTo({ disabled = false, onBusyChange }: {
     {t('registry.connections.add')}
   </Button>;
   if (!connections.length) return addStore;
-  const repositoryDisabled = busy || disabled || !registry || !repository;
+  const repositoryDisabled = busy || disabled || !selectedConnection || !repository;
   return <div className="grid gap-3">
     <p className="text-sm">{t('registry.push.explain')}</p>
     <div className="flex flex-wrap gap-2">

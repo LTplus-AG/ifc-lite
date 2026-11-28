@@ -20,6 +20,7 @@ import { StaleDeploymentNotice } from './components/StaleDeploymentNotice';
 import { Suspense, useEffect, useState } from 'react';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { HostingAnalytics } from './components/HostingAnalytics';
+import { HANDOFF_CALLBACK, HANDOFF_PATH, normalizeRoutePath } from './route-path';
 
 // The /mcp marketing surface pulls in three.js (HeroScene / PlaygroundViewer)
 // and its own component tree — none of which the main `/` viewer route needs.
@@ -71,10 +72,8 @@ export function App({ sourceProviders }: AppProps = {}) {
   // Normalise the trailing slash before matching so `/mcp/playground/`
   // (e.g. shared from a browser address bar that auto-appends `/`) hits
   // the playground branch instead of falling through to the landing.
-  const normalizedPath = pathname.length > 1 && pathname.endsWith('/')
-    ? pathname.slice(0, -1)
-    : pathname;
-  if (pathname === '/open-artifact' || pathname === '/open-artifact/callback') {
+  const normalizedPath = normalizeRoutePath(pathname);
+  if (normalizedPath === HANDOFF_PATH || normalizedPath === HANDOFF_CALLBACK) {
     return (
       <ChunkErrorBoundary key="open-artifact" label="Registry model">
         <Suspense fallback={<RouteFallback />}>

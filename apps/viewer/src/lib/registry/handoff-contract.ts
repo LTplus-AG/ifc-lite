@@ -3,11 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { optionalLocalStorage, preserveUnreadableEntry } from '@/lib/storage/unreadable-entry';
+import { HANDOFF_PATH, normalizeRoutePath } from '@/route-path';
 import { repositoryName, RegistryError } from './protocol';
 
 export const HANDOFF_PROTOCOL = 'oci-handoff/1';
-export const HANDOFF_PATH = '/open-artifact';
-export const HANDOFF_CALLBACK = '/open-artifact/callback';
 const CONNECTIONS_KEY = 'ifc-lite:oci-file-stores:v1';
 const MAX_CONNECTIONS = 32;
 export interface TokenExchangeSettings {
@@ -146,8 +145,7 @@ export function handoffContext(value: unknown, connections = registryConnections
   if ('destination' in value && value.destination !== undefined) {
     const target = value.destination;
     if (!target || typeof target !== 'object' || !('registry' in target) || typeof target.registry !== 'string' || !('repository' in target) || typeof target.repository !== 'string') throw new RegistryError('The suggested save location is invalid.');
-    connectionFor(target.registry, connections);
-    destination = { registry: target.registry, repository: repositoryName(target.repository) };
+    destination = { registry: registryOrigin(target.registry), repository: repositoryName(target.repository) };
   }
   return { protocol: HANDOFF_PROTOCOL, source: { registry: source.registry, repository: repositoryName(source.repository), digest: source.digest }, intent: value.intent, ...(destination ? { destination } : {}) };
 }
@@ -160,7 +158,7 @@ export function handoffLink(source: ArtifactSource, intent: OciHandoff['intent']
 export function readHandoff(href: string, connections = registryConnections()): OciHandoff {
   const url = new URL(href), params = new URLSearchParams(url.hash.slice(1));
   const encoded = params.get('handoff');
-  if (url.pathname !== HANDOFF_PATH || url.search || params.size !== 1 || !encoded || encoded.length > 8192 || !/^[A-Za-z0-9_-]+$/.test(encoded)) throw new RegistryError('Return to the files and choose Open with again.');
+  if (normalizeRoutePath(url.pathname) !== HANDOFF_PATH || url.search || params.size !== 1 || !encoded || encoded.length > 8192 || !/^[A-Za-z0-9_-]+$/.test(encoded)) throw new RegistryError('Return to the files and choose Open with again.');
   let value: unknown;
   try {
     value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(atob(encoded.replaceAll('-', '+').replaceAll('_', '/')), c => c.charCodeAt(0))));

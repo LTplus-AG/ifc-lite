@@ -358,7 +358,7 @@ test('a refused or unbackable save leaves unreadable file stores in place (#9638
   assert.equal(localStorage.getItem(key), unreadable);
 });
 
-test('OCI handoff requires callback issuer identification when advertised or when multiple issuers share the callback (#9638)', async () => {
+test('OCI handoff requires callback issuer identification when advertised or when multiple issuers share the callback (#9638)', async t => {
   let origin = '';
   let advertisesIssuer = false;
   const provider = await startServer((req, res) => {
@@ -428,6 +428,32 @@ test('OCI handoff requires callback issuer identification when advertised or whe
         ]);
       }
     }
+
+    const view = {
+      ...handoff, intent: 'view',
+      destination: { registry: 'https://unsaved.example.test', repository: 'project/revisions' },
+    };
+    const viewLaunch = window.location.origin + '/open-artifact/#handoff=' + Buffer.from(JSON.stringify(view)).toString('base64url');
+    const authorization = await prepareHandoff(viewLaunch, signal);
+    const viewCallback = new URL(callback(new URL(authorization)));
+    viewCallback.pathname += '/';
+    window.history.replaceState(null, '', viewCallback.href);
+    const globals = globalThis as { __VITE_ENV__?: Record<string, unknown> };
+    const environment = (globals.__VITE_ENV__ ??= {});
+    const previousFlag = environment.VITE_REGISTRY_ENABLED;
+    environment.VITE_REGISTRY_ENABLED = 'true';
+    t.after(() => {
+      environment.VITE_REGISTRY_ENABLED = previousFlag;
+      window.history.replaceState(null, '', '/');
+    });
+    const { default: RegistryLaunchRoute } = await import('./RegistryLaunchRoute');
+    const route = render(<RegistryLaunchRoute renderViewer={() => <><p>Viewer opened</p><OciPushTo onBusyChange={() => {}} /></>} />);
+    await waitFor(() => route.textContent?.includes('Viewer opened') === true, 'the trailing-slash callback should open the viewer');
+    assert.deepEqual(useHandoffWorkspace.getState().handoff, view);
+    assert.equal(useHandoffWorkspace.getState().sourceSession?.scope, 'repository:project/model:pull');
+    assert.equal(window.location.search, '');
+    const browse = [...route.querySelectorAll('button')].find(button => button.textContent === 'Browse versions');
+    assert.equal(browse?.disabled, true, 'the suggested store needs to be configured before use');
 
     const pending = await prepareHandoff(launch, signal);
     const edit = fileStoreForm(ui, 'Edit file store');

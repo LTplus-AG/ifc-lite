@@ -3,11 +3,12 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { createAuthorizationRequest, waitForOAuthCallback } from '@ifc-lite/oauth-pkce';
+import { HANDOFF_CALLBACK, normalizeRoutePath } from '@/route-path';
 
 import { REGISTRY_CALLBACK_PATH } from './oauth';
 import { RegistryError, repositoryName, responseBytes } from './protocol';
 import {
-  connectionFor, HANDOFF_CALLBACK, handoffContext, readHandoff, registryConnectionIdentity, registryConnections, webAddress,
+  connectionFor, handoffContext, readHandoff, registryConnectionIdentity, registryConnections, webAddress,
   type OciHandoff, type RegistryConnection, type TokenExchangeSettings,
 } from './handoff-contract';
 
@@ -169,7 +170,9 @@ export async function finishHandoff(href: string, signal: AbortSignal, connectio
     throw new RegistryError('The file-store configuration changed. Open the file again.');
   }
   const issuerRequired = !('issuerRequired' in p) || p.issuerRequired !== false || hasOtherIssuer(connection, connections);
-  const code = validateRegistryCallback(href, p.redirectUri, p.state, p.issuer, issuerRequired);
+  const callback = new URL(href);
+  callback.pathname = normalizeRoutePath(callback.pathname);
+  const code = validateRegistryCallback(callback.href, p.redirectUri, p.state, p.issuer, issuerRequired);
   const metadata = await authorizationMetadata(connection, signal);
   const authorization = authorizationRequest(connection, p.scope, false);
   const reply = await redeem(connection, metadata.token_endpoint, p.redirectUri, code, p.verifier, authorization.resource, signal);

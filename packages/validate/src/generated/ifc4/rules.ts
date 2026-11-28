@@ -156,6 +156,7 @@ function fn_IfcBuildAxes(m: r.Model, p_axis: r.Value, p_refdirection: r.Value): 
 }
 
 function fn_IfcConsecutiveSegments(m: r.Model, p_segments: r.Value): r.Value {
+  p_segments = r.assign(p_segments, { k: 'aggregate', kind: 'LIST', low: 1, optional: false, unique: false, of: { k: 'named', name: "IfcSegmentIndexSelect" } }, m);
   let v_result: r.Value = r.assign(true);
   {
     const from_2 = r.int(1), to_3 = r.int(r.sub(r.hiindex(p_segments), 1)), by_4 = 1;
@@ -832,6 +833,7 @@ function fn_IfcLoopHeadToTail(m: r.Model, p_aloop: r.Value): r.Value {
 }
 
 function fn_IfcMakeArrayOfArray(m: r.Model, p_lis: r.Value, p_low1: r.Value, p_u1: r.Value, p_low2: r.Value, p_u2: r.Value): r.Value {
+  p_lis = r.assign(p_lis, { k: 'aggregate', kind: 'LIST', low: 1, optional: false, unique: false, of: { k: 'aggregate', kind: 'LIST', low: 1, optional: false, unique: false, of: { k: 'generic' } } }, m);
   let v_res: r.Value = undefined;
   if (r.isTrue(r.ne(r.add(r.sub(p_u1, p_low1), 1), r.sizeof(p_lis)))) {
     return undefined;
@@ -3109,7 +3111,7 @@ export const RULES: r.CompiledRules = {
     "IfcVector.Dim": (self: r.EntityInstance, m: r.Model): r.Value => r.attr(r.attr(self, "ORIENTATION"), "DIM"),
   },
   global: [
-    { name: "IfcRepresentationContextSameWCS", appliesTo: ["IfcGeometricRepresentationContext"], rules: [{ label: "WR1", source: "IsDifferent = FALSE" }], run: (m: r.Model): Array<[string, r.Value]> => {
+    { name: "IfcRepresentationContextSameWCS", appliesTo: ["IfcGeometricRepresentationContext"], rules: [{ label: "WR1", source: "IsDifferent = FALSE" }], run: (m: r.Model, evaluate = (label: string, check: () => r.Value): [string, r.Value] => [label, check()]): Array<[string, r.Value]> => {
       const pop_ifcgeometricrepresentationcontext: r.Value = m.population("IfcGeometricRepresentationContext");
       let v_isdifferent: r.Value = r.assign(false);
       if (r.isTrue(r.gt(r.sizeof(pop_ifcgeometricrepresentationcontext), 1))) {
@@ -3125,11 +3127,11 @@ export const RULES: r.CompiledRules = {
           }
         }
       }
-      return [["WR1", r.eq(v_isdifferent, false)]];
+      return [evaluate("WR1", () => r.eq(v_isdifferent, false))];
     } },
-    { name: "IfcSingleProjectInstance", appliesTo: ["IfcProject"], rules: [{ label: "WR1", source: "SIZEOF(IfcProject) <= 1" }], run: (m: r.Model): Array<[string, r.Value]> => {
+    { name: "IfcSingleProjectInstance", appliesTo: ["IfcProject"], rules: [{ label: "WR1", source: "SIZEOF(IfcProject) <= 1" }], run: (m: r.Model, evaluate = (label: string, check: () => r.Value): [string, r.Value] => [label, check()]): Array<[string, r.Value]> => {
       const pop_ifcproject: r.Value = m.population("IfcProject");
-      return [["WR1", r.le(r.sizeof(pop_ifcproject), 1)]];
+      return [evaluate("WR1", () => r.le(r.sizeof(pop_ifcproject), 1))];
     } },
   ],
   unsupported: [],

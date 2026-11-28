@@ -8,7 +8,6 @@ import { EntityInstance } from './instance.js';
 import type { AttributeMeta, InverseMeta, TypeRef } from './schema-meta.js';
 import type { SchemaRuntime } from './schema-runtime.js';
 import type { Model } from './model.js';
-import { uniqueMembers } from './arithmetic.js';
 import { conforms } from './value-types.js';
 import { uniqueAggregate } from './unique-aggregate.js';
 import { EvaluationError } from './errors.js';
@@ -63,16 +62,19 @@ export function resolve(model: Model | undefined, v: Value): Value {
   return v;
 }
 
-function applyAggregateType(schema: SchemaRuntime | undefined, type: TypeRef, value: Aggregate): Aggregate {
+function applyAggregateType(schema: SchemaRuntime | undefined, type: TypeRef, value: Value): void {
+  if (value instanceof Typed) {
+    applyAggregateType(schema, { k: 'named', name: value.type }, value.value);
+    return;
+  }
+  if (!isAggregate(value)) return;
   const aggregate = type.k === 'aggregate' ? type : schema?.aggregateType(type);
-  if (!aggregate) return value;
-  if (aggregate.of.k === 'aggregate' || schema?.aggregateType(aggregate.of)) {
-    for (const item of value) {
-      if (isAggregate(item)) applyAggregateType(schema, aggregate.of, item);
-    }
+  if (!aggregate) return;
+  if (aggregate.of.k === 'aggregate' || aggregate.of.k === 'named') {
+    for (const item of value) applyAggregateType(schema, aggregate.of, item);
   }
   if (aggregate.kind === 'ARRAY' && aggregate.low !== undefined) withLowerBound(value, aggregate.low);
-  return markAggregate(value, aggregate.kind);
+  markAggregate(value, aggregate.kind, { type: aggregate.of, schema });
 }
 
 /** `base.Name`, with `name` upper-cased by the compiler. */
@@ -84,7 +86,8 @@ export function attr(base: Value, name: string, group?: string): Value {
     case 'explicit': {
       const raw = base.attributes[slot.index];
       const value = base.transient ? raw : resolve(base.model, raw);
-      return isAggregate(value) && base.model ? applyAggregateType(base.model.schema, slot.attribute.type, value) : value;
+      if (isAggregate(value) && base.model) applyAggregateType(base.model.schema, slot.attribute.type, value);
+      return value;
     }
     case 'derived': {
       const fn = slot.fn;
@@ -153,8 +156,7 @@ function storedValue(model: Model | undefined, type: TypeRef, v: Value, optional
     throw new EvaluationError(`invalid value stored in ${target}`);
   }
   const copy = copyValue(v);
-  const raw = unwrapAggregate(copy);
-  if (isAggregate(raw)) applyAggregateType(model?.schema, type, raw);
+  applyAggregateType(model?.schema, type, copy);
   return copy;
 }
 
@@ -211,11 +213,10 @@ export function assign(v: Value, type?: TypeRef, model?: Model): Value {
   return storedValue(model, type ?? GENERIC, v, true, 'local variable');
 }
 
-/** Assign to a variable declared SET: members become unique. */
+/** Assign to a SET only when its members satisfy the declared uniqueness constraint. */
 export function assignSet(v: Value, type: TypeRef = GENERIC_SET, model?: Model): Value {
   const raw = unwrapAggregate(v);
-  const members = isAggregate(raw) && !isSet(raw) ? uniqueMembers(raw) : raw;
-  const copy = storedValue(model, type, members, true, 'SET variable');
+  const copy = storedValue(model, type, raw, true, 'SET variable');
   return isAggregate(copy) ? markSet(copy) : copy;
 }
 
@@ -226,7 +227,8 @@ export function aggregateResult(value: Value, kinds: readonly AggregateKind[]): 
     const out = v.map(item => annotate(item, level + 1));
     if (v[LOWER_BOUND] !== undefined) withLowerBound(out, lowerBound(v));
     const kind = aggregateKind(v, kinds[level]);
-    return kind === 'SET' ? uniqueMembers(out) : markAggregate(out, kind);
+    if (kind === 'SET' && !uniqueAggregate(out)) throw new EvaluationError('duplicate member in SET initializer');
+    return markAggregate(out, kind);
   }
   return annotate(value, 0);
 }

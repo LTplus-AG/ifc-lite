@@ -36,6 +36,15 @@ export function uniqueAggregate(items: Value[], type?: TypeRef, schema?: SchemaR
     }
     return children;
   }
+  // Two tagged alternatives retain their type, while a bare member may equal
+  // the payload of either. Index bare values separately for that comparison.
+  if (items.some(item => item instanceof Typed)) {
+    const bare = new Set(items.flatMap(item => {
+      const value = item instanceof Typed ? undefined : key(item, type);
+      return value === undefined ? [] : [JSON.stringify(value)];
+    }));
+    if (bare.size && items.some(item => item instanceof Typed && bare.has(JSON.stringify(key(item.value, type))))) return false;
+  }
   const seen = new Set<string>();
   for (const item of items) {
     const normalized = key(item, type);

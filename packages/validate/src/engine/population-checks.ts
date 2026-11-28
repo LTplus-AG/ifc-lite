@@ -33,7 +33,11 @@ export function checkEntityRules(m: Model, out: ValidationFinding[], include?: (
 export function checkGlobalRules(m: Model, out: ValidationFinding[]): void {
   for (const rule of m.schema.rules.global) {
     guard(out, rule.name, undefined, undefined, () => {
-      for (const [label, value] of rule.run(m)) {
+      const results = rule.run(m, (label, check) => {
+        const result = guard(out, `${rule.name}.${label}`, undefined, undefined, check);
+        return [label, result.ok ? result.value : undefined];
+      });
+      for (const [label, value] of results) {
         if (!violated(value)) continue;
         const source = rule.rules.find((r) => r.label === label)?.source ?? label;
         out.push({ category: 'global_rule', rule: `${rule.name}.${label}`, message: `${source} is FALSE for the population of ${rule.appliesTo.join(', ')}` });

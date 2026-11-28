@@ -35,6 +35,10 @@ function loadRules(source: string, runtime: Record<string, unknown>, entity = 'M
 }
 
 const setRuntime = {
+  assignSet: (items: number[]) => {
+    if (new Set(items).size !== items.length) throw new Error('duplicate SET member');
+    return items;
+  },
   typeOf: (_model: unknown, names: string[]) => names,
   aggregate: (items: string[][]) => items.flat(),
   mul: (left: string[], right: string[]) => left.filter(name => right.includes(name)),
@@ -46,7 +50,7 @@ const setRuntime = {
 };
 
 describe('generateValidators', () => {
-  it('normalizes named and inline SET parameters and keeps LIST duplicates (#11646)', () => {
+  it('applies declared kinds to named and inline SET parameters and keeps LIST duplicates (#11646)', () => {
     const { files, coverage } = generateValidators(mini(
       'Named : CountTags([1,1]) = 1; InlineSet : CountSet([1,1]) = 1; Ordered : CountList([1,1]) = 2',
       `TYPE Tags = SET [1:?] OF INTEGER; END_TYPE;
@@ -55,8 +59,11 @@ describe('generateValidators', () => {
        FUNCTION CountList(X : LIST [1:?] OF INTEGER) : INTEGER; RETURN(SIZEOF(X)); END_FUNCTION;`,
     ));
     expect(coverage.unsupported).toEqual([]);
-    const rules = loadRules(files['rules.ts'], { ...setRuntime, assignSet: (items: number[]) => [...new Set(items)] });
-    expect(rules.map(rule => rule.check({}, {}))).toEqual([true, true, true]);
+    const rules = loadRules(files['rules.ts'], setRuntime);
+    const [named, inline, ordered] = rules;
+    expect(() => named.check({}, {})).toThrow('duplicate SET member');
+    expect(() => inline.check({}, {})).toThrow('duplicate SET member');
+    expect(ordered.check({}, {})).toBe(true);
   });
 
   // Totals cross-checked against IfcOpenShell's compiled rule modules (#11559): every
@@ -360,10 +367,10 @@ TYPE More = SELECT BASED_ON Sel WITH (B); END_TYPE; END_SCHEMA;`);
   });
 
   it('applies declared SET return semantics (#11646)', () => {
-    const { files } = generateValidators(mini('W : SIZEOF(F()) = 1',
+    const { files } = generateValidators(mini('W : SIZEOF(F()) = 2',
       'FUNCTION F : SET [1:?] OF INTEGER; RETURN([1,1]); END_FUNCTION;'));
-    const [rule] = loadRules(files['rules.ts'], { ...setRuntime, assignSet: (items: number[]) => [...new Set(items)] });
-    expect(rule.check({}, {})).toBe(true);
+    const [rule] = loadRules(files['rules.ts'], setRuntime);
+    expect(() => rule.check({}, {})).toThrow('duplicate SET member');
   });
 
   it('rejects a qualified enumeration item the enumeration does not declare', () => {

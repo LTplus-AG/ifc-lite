@@ -39,7 +39,7 @@ export function fromAuthoring(schema: Pick<SchemaRuntime, 'canonicalName' | 'typ
     const aggregate = schema.aggregateType(type);
     const items = v.map(x => fromAuthoring(schema, aggregate?.of, x));
     if (aggregate?.kind === 'ARRAY' && aggregate.low !== undefined) withLowerBound(items, aggregate.low);
-    return markAggregate(items, aggregateKind(v, aggregate?.kind));
+    return markAggregate(items, aggregateKind(v, aggregate?.kind), aggregate && { type: aggregate.of, schema });
   }
   if (isObject(v)) {
     if (typeof v.ref === 'number') return new Ref(v.ref);

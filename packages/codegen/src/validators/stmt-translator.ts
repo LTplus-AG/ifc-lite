@@ -73,7 +73,7 @@ export class StatementTranslator {
       case 'assign': return [pad + this.assignment(s.target, s.value, scope)];
       case 'return': {
         const value = s.value ? this.t(s.value, scope) : 'undefined';
-        return [`${pad}return ${scope.returnsSet ? `r.assignSet(${value})` : value};`];
+        return [`${pad}return ${this.aggregateResult(value, scope.returnType)};`];
       }
       case 'escape':
         if (!scope.loop) throw new UnsupportedConstruct('ESCAPE outside REPEAT');
@@ -160,8 +160,7 @@ export class StatementTranslator {
       case 'named': return `{ k: 'named', name: ${JSON.stringify(type.name)} }`;
       case 'simple': return `{ k: 'simple', name: '${type.name}'${bound('width', type.width)}${type.fixed ? ', fixed: true' : ''} }`;
       case 'aggregate': {
-        const kind = type.kind === 'AGGREGATE' ? 'BAG' : type.kind;
-        return `{ k: 'aggregate', kind: '${kind}'${bound('low', type.low)}${bound('high', type.high)}, optional: ${type.optional}, unique: ${type.unique}, of: ${this.storageType(type.of, scope)} }`;
+        return `{ k: 'aggregate', kind: '${type.kind}'${bound('low', type.low)}${bound('high', type.high)}, optional: ${type.optional}, unique: ${type.unique}, of: ${this.storageType(type.of, scope)} }`;
       }
       default: return "{ k: 'generic' }";
     }
@@ -183,17 +182,34 @@ export class StatementTranslator {
     });
   }
 
+  /** Only unordered declarations change how an initializer is compared. */
+  aggregateResult(value: string, declaration?: TypeSpec, derived = false): string {
+    const kinds: string[] = [];
+    const seen = new Set<TypeSpec>();
+    let type = this.resolveType(declaration);
+    while (type?.k === 'aggregate' && !seen.has(type)) {
+      seen.add(type);
+      kinds.push(type.kind);
+      type = this.resolveType(type.of);
+    }
+    if (!kinds.some(kind => kind === 'SET' || kind === 'BAG')) return value;
+    if (!derived && kinds[0] === 'SET') {
+      value = `r.assignSet(${value})`;
+      if (kinds.length === 1) return value;
+    }
+    return `r.aggregateResult(${value}, ${JSON.stringify(kinds)})`;
+  }
+
   functionSource(fn: FunctionDecl): string {
-    const result = this.resolveType(fn.returns);
-    const scope = new Scope('function', undefined, undefined, undefined, result?.k === 'aggregate' && result.kind === 'SET');
+    const scope = new Scope('function', undefined, undefined, undefined, fn.returns);
     const params = fn.params.map((p) => `${scope.define(p.name, jsIdentifier('p_', p.name), p.type).js}: r.Value`);
-    const setParams = fn.params
-      .filter((p) => {
-        const type = this.resolveType(p.type);
-        return type?.k === 'aggregate' && type.kind === 'SET';
-      })
-      .map((p) => `  ${scope.lookup(p.name)!.js} = r.assignSet(${scope.lookup(p.name)!.js});`);
-    const body = [...setParams, ...this.locals(fn.locals, scope, 1), ...this.statements(fn.body, scope, 1)];
+    const initializers: string[] = [];
+    for (const p of fn.params) {
+      const name = scope.lookup(p.name)!.js;
+      const value = this.aggregateResult(name, p.type);
+      if (value !== name) initializers.push(`  ${name} = ${value};`);
+    }
+    const body = [...initializers, ...this.locals(fn.locals, scope, 1), ...this.statements(fn.body, scope, 1)];
     return [
       `function ${functionIdentifier(fn.name)}(${['m: r.Model', ...params].join(', ')}): r.Value {`,
       ...body,

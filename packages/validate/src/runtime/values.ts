@@ -67,18 +67,47 @@ export const LOWER_BOUND: unique symbol = Symbol('LOWER_BOUND');
 /** Marks an aggregate with SET semantics: union, difference and intersection keep members unique. */
 export const IS_SET: unique symbol = Symbol('IS_SET');
 
+type AggregateKind = 'BAG' | 'SET' | 'LIST' | 'ARRAY' | 'AGGREGATE';
+const KIND: unique symbol = Symbol('AGGREGATE_KIND');
+
 export interface Aggregate extends Array<Value> {
   [LOWER_BOUND]?: number;
   [IS_SET]?: true;
+  [KIND]?: 'BAG' | 'LIST' | 'ARRAY';
 }
 
 export function isSet(v: Value): boolean {
   return Array.isArray(v) && v[IS_SET] === true;
 }
 
-export function markSet(a: Aggregate): Aggregate {
-  a[IS_SET] = true;
+export function aggregateKind(v: Value): AggregateKind | undefined {
+  if (!isAggregate(v)) return undefined;
+  return v[IS_SET] ? 'SET' : v[KIND];
+}
+
+/** Apply the declared ordering without changing member order or multiplicity. */
+export function markAggregate(a: Aggregate, kind?: AggregateKind): Aggregate {
+  if (kind === 'AGGREGATE') return a;
+  if (a[IS_SET] && kind !== 'SET') delete a[IS_SET];
+  if (kind === 'SET') a[IS_SET] = true;
+  if (kind === 'ARRAY' || kind === 'LIST' || kind === 'BAG') a[KIND] = kind;
+  else if (a[KIND]) delete a[KIND];
   return a;
+}
+
+export function markSet(a: Aggregate): Aggregate {
+  return markAggregate(a, 'SET');
+}
+
+/** Apply a DERIVE or FUNCTION declaration to a fresh value, including nested aggregates. */
+export function aggregateResult(value: Value, kinds: readonly AggregateKind[]): Value {
+  function annotate(v: Value, level: number): Value {
+    if (level === kinds.length || !isAggregate(v)) return v;
+    const out = v.map(item => annotate(item, level + 1));
+    if (v[LOWER_BOUND] !== undefined) withLowerBound(out, lowerBound(v));
+    return markAggregate(out, kinds[level] === 'AGGREGATE' ? aggregateKind(v) : kinds[level]);
+  }
+  return annotate(value, 0);
 }
 
 export function isAggregate(v: Value): v is Aggregate {
@@ -99,8 +128,7 @@ export function copyAggregate(a: Aggregate): Aggregate {
   const out: Aggregate = a.map(v => isAggregate(v) ? copyAggregate(v) : v);
   const low = a[LOWER_BOUND];
   if (low !== undefined) out[LOWER_BOUND] = low;
-  if (a[IS_SET]) out[IS_SET] = true;
-  return out;
+  return markAggregate(out, aggregateKind(a));
 }
 
 /** Strip STEP integer and defined-type wrappers down to the underlying primitive. */

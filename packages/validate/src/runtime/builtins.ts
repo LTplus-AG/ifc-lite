@@ -13,7 +13,7 @@ import { EvaluationError } from './errors.js';
 import { EntityInstance } from './instance.js';
 import { isTrue } from './logic.js';
 import type { Model } from './model.js';
-import { BinaryValue, int, isAggregate, isSet, lowerBound, markSet, num, prim, StepReal, Typed, UNKNOWN, type Aggregate, type Value } from './values.js';
+import { BinaryValue, int, isAggregate, lowerBound, markAggregate, aggregateKind, num, prim, StepReal, Typed, UNKNOWN, type Aggregate, type Value } from './values.js';
 
 function unwrap(v: Value): Value {
   return v instanceof Typed ? unwrap(v.value) : v;
@@ -76,14 +76,14 @@ export function typeIs(m: Model, v: Value, upperName: string): boolean {
 export function usedIn(m: Model, v: Value, role: Value): Value {
   const name = prim(role);
   if (!(v instanceof EntityInstance) || v.transient || typeof name !== 'string') return [];
-  return m.usedIn(v, name);
+  return markAggregate(m.usedIn(v, name), 'BAG');
 }
 
 export function query(source: Value, predicate: (item: Value) => Value): Value {
   const a = unwrap(source);
   if (!isAggregate(a)) return [];
   const out = a.filter((item) => isTrue(predicate(item)));
-  return isSet(a) ? markSet(out) : out;
+  return markAggregate(out, aggregateKind(a));
 }
 
 /** `[a, b : n, ...]`; a repeat count applies to the item it follows. */

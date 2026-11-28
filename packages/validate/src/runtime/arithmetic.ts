@@ -6,7 +6,7 @@
 
 import { EvaluationError } from './errors.js';
 import { eq, same } from './compare.js';
-import { copyAggregate, BinaryValue, EnumValue, StepReal, Typed, isAggregate, isSet, markSet, num, prim, type Aggregate, type Value } from './values.js';
+import { copyAggregate, BinaryValue, EnumValue, StepReal, Typed, isAggregate, isSet, markAggregate, markSet, aggregateKind, num, prim, type Aggregate, type Value } from './values.js';
 
 function realOperand(v: Value): boolean {
   while (v instanceof Typed) v = v.value;
@@ -89,13 +89,14 @@ export function add(a: Value, b: Value): Value {
   const set = setOperands(a, b);
   if (a === undefined || b === undefined) return undefined;
   if (isAggregate(a)) {
+    if (aggregateKind(a) === 'BAG') return markAggregate(isAggregate(b) ? [...a, ...b] : [...a, b], 'BAG');
     if (set) return isSet(a) ? uniqueMembers(isAggregate(b) ? b : [b], a) : uniqueMembers(isAggregate(b) ? [...a, ...b] : [...a, b]);
     const out: Aggregate = isAggregate(b) ? [...a, ...b] : [...a, b];
     return out;
   }
   if (isAggregate(b)) {
     const out: Aggregate = [a, ...b];
-    return set ? uniqueMembers(out) : out;
+    return set ? uniqueMembers(out) : markAggregate(out, aggregateKind(b));
   }
   const x = prim(a);
   const y = prim(b);
@@ -107,12 +108,14 @@ export function sub(a: Value, b: Value): Value {
   const set = setOperands(a, b);
   if (a === undefined || b === undefined) return undefined;
   if (isAggregate(a)) {
-    const out = isAggregate(b) ? a.filter((x) => !contains(b, x)) : [...a];
-    if (!isAggregate(b)) {
-      const at = out.findIndex((x) => x === b || same(x, b) === true);
+    // ISO 10303-11 §12.6.4: each right-hand occurrence cancels one instance-equal member.
+    const out = a.slice();
+    const removals: Aggregate = isAggregate(b) ? b : [b];
+    for (const member of removals) {
+      const at = out.findIndex(x => x === member || same(x, member) === true);
       if (at >= 0) out.splice(at, 1);
     }
-    return set ? markSet(out) : out;
+    return markAggregate(out, aggregateKind(a) ?? (set ? 'SET' : 'BAG'));
   }
   return numeric(a, b, (p, q) => p - q);
 }
@@ -122,7 +125,7 @@ export function mul(a: Value, b: Value): Value {
   if (a === undefined || b === undefined) return undefined;
   if (isAggregate(a) && isAggregate(b)) {
     const out = a.filter((x) => contains(b, x));
-    return set ? uniqueMembers(out) : out;
+    return set ? uniqueMembers(out) : markAggregate(out, aggregateKind(a) ?? aggregateKind(b));
   }
   return numeric(a, b, (p, q) => p * q);
 }

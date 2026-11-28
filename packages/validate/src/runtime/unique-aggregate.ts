@@ -5,7 +5,7 @@
 import { EntityInstance } from './instance.js';
 import type { TypeRef } from './schema-meta.js';
 import type { SchemaRuntime } from './schema-runtime.js';
-import { isSet, StepInteger, StepReal, Typed, type Value } from './values.js';
+import { aggregateKind, StepInteger, StepReal, Typed, type Value } from './values.js';
 
 /** Compare nested aggregates using their declaration and entities using instance identity. */
 export function uniqueAggregate(items: Value[], type?: TypeRef, schema?: SchemaRuntime): boolean {
@@ -26,7 +26,8 @@ export function uniqueAggregate(items: Value[], type?: TypeRef, schema?: SchemaR
     const children = value.map(member => key(member, aggregate?.of));
     // An indeterminate comparison cannot establish that two members are duplicates.
     if (children.includes(undefined)) return undefined;
-    if (isSet(value) || aggregate?.kind === 'SET' || aggregate?.kind === 'BAG') {
+    const kind = aggregate?.kind ?? aggregateKind(value);
+    if (kind === 'SET' || kind === 'BAG') {
       return children.sort((a, b) => {
         const left = JSON.stringify(a), right = JSON.stringify(b);
         return left < right ? -1 : left > right ? 1 : 0;

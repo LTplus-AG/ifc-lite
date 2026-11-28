@@ -724,3 +724,44 @@ High : NOT EXISTS(Items[4:5]); Reversed : NOT EXISTS(Items[4:3]); END_ENTITY; EN
   const report = await validateStepText('DATA;#1=E((8,9));ENDSEC;', { schema, categories: ['entity_rule'] });
   expect(report.findings).toEqual([]);
 });
+
+it('subtracts one occurrence per BAG member by instance identity (#11886, ISO 10303-11 §12.6.4)', async () => {
+  const { schema, coverage } = generated(`SCHEMA S;
+ENTITY Item; N : INTEGER; END_ENTITY;
+ENTITY Probe; A, B : BAG OF Item; Expected : INTEGER; Survivor : Item;
+WHERE Count : SIZEOF(A - B) = Expected;
+Remains : Survivor IN (A - B); END_ENTITY; END_SCHEMA;`);
+  expect(coverage.unsupported).toEqual([]);
+  const report = await validateStepText('DATA;#1=ITEM(1);#2=ITEM(1);#3=ITEM(2);' +
+    '#4=PROBE((#1,#1,#2),(#1,#3),2,#1);#5=PROBE((#1,#1,#2),(#1,#1,#1),1,#2);ENDSEC;', { schema, categories: ['entity_rule'] });
+  expect(report.findings).toEqual([]);
+});
+
+it('compares unordered BAGs one member at a time through WHERE and entity equality (#11886, ISO 10303-11 §12.2.1.6)', async () => {
+  const { schema, coverage } = generated(`SCHEMA S; TYPE Numbers = BAG OF INTEGER; END_TYPE;
+ENTITY Bucket; Items : Numbers; END_ENTITY;
+FUNCTION Counts(N : Numbers) : Numbers; RETURN(N); END_FUNCTION;
+ENTITY Probe; A, B : Bucket;
+WHERE Values : A = B; Members : A.Items = B.Items; Literal : Counts([1,2,1]) = B.Items;
+Initializer : B.Items = [1,2,1]; Identity : A.Items :=: B.Items; END_ENTITY; END_SCHEMA;`);
+  expect(coverage.unsupported).toEqual([]);
+  const report = await validateStepText('DATA;#1=BUCKET((1,2,1));#2=BUCKET((2,1,1));#3=BUCKET((2,1,2));' +
+    '#4=PROBE(#1,#2);#5=PROBE(#1,#3);ENDSEC;', { schema, categories: ['entity_rule'] });
+  expect(report.findings.map(f => [f.instance, f.rule])).toEqual([
+    [5, 'Probe.Values'], [5, 'Probe.Members'], [5, 'Probe.Literal'], [5, 'Probe.Initializer'], [5, 'Probe.Identity'],
+  ]);
+});
+
+it('uses the declared order of each level of a derived UNIQUE key (#11886, ISO 10303-11 §9.2.2.1)', async () => {
+  const { schema, coverage } = generated(`SCHEMA S; TYPE Numbers = BAG OF INTEGER; END_TYPE;
+ENTITY Probe; A, B : INTEGER;
+DERIVE Members : SET OF INTEGER := [A,B]; Counts : Numbers := [A,B,A+B];
+Repeated : Numbers := [A,B,A]; Rows : LIST OF Numbers := [[A,B],[A+B]]; Ordered : LIST OF INTEGER := [A,B];
+UNIQUE BySet : Members; ByBag : Counts; ByRepeated : Repeated; ByRows : Rows; ByList : Ordered; END_ENTITY; END_SCHEMA;`);
+  expect(coverage.unsupported).toEqual([]);
+  const report = await validateStepText('DATA;#1=PROBE(1,2);#2=PROBE(2,1);#3=PROBE(1,2);ENDSEC;', { schema, categories: ['unique_rule'] });
+  expect(report.findings.map(f => [f.instance, f.rule])).toEqual([
+    [2, 'Probe.BySet'], [3, 'Probe.BySet'], [2, 'Probe.ByBag'], [3, 'Probe.ByBag'],
+    [3, 'Probe.ByRepeated'], [2, 'Probe.ByRows'], [3, 'Probe.ByRows'], [3, 'Probe.ByList'],
+  ]);
+});

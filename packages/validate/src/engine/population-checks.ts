@@ -9,7 +9,7 @@ import { EntityInstance } from '../runtime/instance.js';
 import { violated } from '../runtime/logic.js';
 import type { Model } from '../runtime/model.js';
 import type { TypeRef } from '../runtime/schema-meta.js';
-import { BinaryValue, EnumValue, prim, Typed, UNKNOWN, type Value } from '../runtime/values.js';
+import { BinaryValue, EnumValue, prim, Typed, UNKNOWN, aggregateKind, type Value } from '../runtime/values.js';
 import type { ValidationFinding } from './findings.js';
 import { guard } from './guard.js';
 
@@ -52,7 +52,8 @@ function uniqueKey(m: Model, v: Value, type?: TypeRef): string | undefined {
     const agg = m.schema.aggregateType(type);
     const parts = v.map(item => uniqueKey(m, item, agg?.of));
     if (parts.includes(undefined)) return undefined;
-    if (agg?.kind === 'SET' || agg?.kind === 'BAG') parts.sort();
+    const kind = agg?.kind ?? aggregateKind(v);
+    if (kind === 'SET' || kind === 'BAG') parts.sort();
     return JSON.stringify(['aggregate', parts]);
   }
   const p = prim(v);

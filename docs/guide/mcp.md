@@ -69,10 +69,12 @@ By default the server binds `127.0.0.1`. Binding a non-loopback host requires ei
 | `--viewer` | Auto-open the 3D viewer |
 | `--viewer-port <N>` | Preferred viewer port (0 = auto) |
 | `--open` | Auto-open the viewer **and** open its URL in the browser |
-| `--bridge` | Forward tools to a paired ifc-lite browser tab instead of loading files (see [Bridge to a browser tab](#bridge-to-a-browser-tab)) |
-| `--bridge-port <N>` | Bridge WebSocket port on 127.0.0.1 (default 21517; 0 = auto) |
+| `--bridge` | Also serve a paired ifc-lite browser tab's tools, as `tab_*` (see [Bridge to a browser tab](#bridge-to-a-browser-tab)) |
+| `--bridge-port <N>` | Bridge WebSocket port on 127.0.0.1 (default 21517; when taken, the next nine ports and then any free one; an explicit port does not fall back; 0 = auto) |
 | `--bridge-viewer-url <url>` | Base of the pairing link (default `https://ifclite.com`). Its origin replaces the default in the allowlist |
 | `--allow-origin <origin>` | HTTP: let a browser origin read responses. Bridge: an extra origin that may connect (repeatable) |
+| `--channel` | With `--bridge` (stdio only; `--channel` without `--bridge` is a usage error): also push clicks on agent surfaces into a Claude Code session as channel messages. Claude Code must also be started with a channel flag naming this server (research preview; see [Interactive result surfaces](#interactive-result-surfaces) and the Claude Code setup below) |
+| `--version`, `-v` / `--help`, `-h` | Print the version / the usage text and exit |
 
 An unknown flag prints a warning on stderr and is otherwise ignored, so a config written for another version still starts, unless that flag took a value: the value is then read as a file. `--flag=value` works for every value flag. A value flag with no value (`--token --read-only`) is a usage error: the server exits with code 2 rather than guess. `--federate` is accepted for the same reason and does nothing: every file passed already loads into one session.
 
@@ -102,26 +104,27 @@ Tools are grouped by capability. Everything below is registered in the default t
 | Category | Tools |
 |----------|-------|
 | Discovery | `model_info`, `model_list`, `model_load`, `model_unload`, `schema_describe` |
-| Query | `query_entities`, `count_entities`, `get_entity`, `get_entities_bulk`, `spatial_hierarchy`, `containment_chain`, `relationships`, `properties_unique`, `materials_list`, `classifications_list`, `georeferencing`, `georeferencing_check`, `units`, `cost_data`, `cost_evaluate` |
+| Query | `query_entities`, `count_entities`, `get_entity`, `get_entities_bulk`, `spatial_hierarchy`, `containment_chain`, `relationships`, `properties_unique`, `materials_list`, `classifications_list`, `georeferencing`, `georeferencing_check`, `units`, `cost_data`, `cost_evaluate`, `structural_data` |
 | Geometry | `geometry_bbox`, `geometry_volume`, `geometry_area`, `geometry_get` *(planned)*, `raycast` *(planned)* |
 | Clash | `clash_check`, `clash_matrix` |
-| Validation | `ids_validate`, `ids_explain`, `model_audit` |
+| Validation | `ids_validate`, `ids_explain`, `model_audit`, `check_rules`, `review_findings` |
 | IDS authoring | `ids_audit`, `ids_lint`, `ids_read`, `ids_apply_ops`, `ids_write`, `ids_schema_search`, `ids_schema_entity`, `ids_schema_pset`, `ids_diff`, `ids_preview` *(planned)*, `ids_infer` *(planned)*, `ids_coverage` *(planned)*, `ids_test` *(planned)* |
 | Mutation | `entity_set_property`, `entity_delete_property`, `entity_set_attribute`, `entity_create`, `entity_delete`, `georeferencing_write`, `georeferencing_fix`, `mutation_batch`, `mutation_undo`, `mutation_diff`, `model_save` |
 | Hosted modelling | `place_opening`, `place_door`, `place_window` |
-
-| Physical edits | `edit_hosted_element`, `edit_element_geometry`, `copy_elements`, `duplicate_element`, `array_elements` |
+| Physical edits | `edit_hosted_element`, `edit_element_geometry`, `copy_elements`, `duplicate_element`, `array_elements`, `mirror_elements` |
+| Classification | `add_classification`, `assign_classification` |
 | Native Room | `query_rooms`, `room_command` |
 | Design modelling | `place_curtain_wall`, `place_grid`, `place_grid_column` |
 | Storeys | `storey_list`, `storey_plan_add`, `storey_add`, `storey_rename`, `storey_plan_edit`, `storey_edit`, `storey_delete`, `set_top_constraint`, `copy_to_storeys` |
 | Wall joins | `join_walls` |
-| BCF | `bcf_topic_list`, `bcf_topic_create`, `bcf_topic_update`, `bcf_topic_close`, `bcf_viewpoint_create`, `bcf_export` |
+| BCF | `bcf_topic_list`, `bcf_topic_create`, `bcf_topic_update`, `bcf_topic_close`, `bcf_viewpoint_create`, `bcf_export`, `bcf_publications_list`, `bcf_publication_check`, `bcf_publication_reconcile`, `bcf_publication_confirm_absent` |
 | bSDD | `bsdd_search`, `bsdd_class`, `bsdd_property_sets`, `bsdd_match` |
 | Diff | `model_diff`, `quantity_diff` |
-| Export | `export_ifc`, `export_csv`, `export_json`, `export_glb`, `export_obj`, `export_ifcx`, `export_usd`, `export_3dm` |
+| Export | `export_ifc`, `export_csv`, `export_json`, `export_glb`, `export_obj`, `export_ifcx`, `export_usd`, `export_3dm`, `export_gltf`, `export_jsonld`, `export_cityjson`, `export_cityjsonseq`, `export_hbjson`, `export_dfjson` |
 | Model transforms | `model_merge`, `model_convert`, `model_extract`, `model_anonymize`, `model_simplify`, `model_lod`: write to `file_path` and leave the loaded model alone. An existing file there is replaced (a loaded model's source never is). `model_merge` and `model_anonymize` refuse a model with unsaved edits |
 | Flow | `describe_flow`, `run_flow`, `propose_flow`, `resume_flow` |
-| Viewer | `viewer_ask`, `viewer_open`, `viewer_close`, `viewer_status`, `viewer_colorize`, `viewer_isolate`, `viewer_hide`, `viewer_show`, `viewer_reset`, `viewer_fly_to`, `viewer_set_section`, `viewer_clear_section`, `viewer_color_by_storey`, `viewer_color_by_property`, `viewer_get_selection`, `viewer_wait_for_selection`, `viewer_describe_selection` |
+| Viewer | `viewer_ask`, `viewer_open`, `viewer_close`, `viewer_status`, `viewer_colorize`, `viewer_isolate`, `viewer_hide`, `viewer_show`, `viewer_reset`, `viewer_fly_to`, `viewer_set_section`, `viewer_clear_section`, `viewer_color_by_storey`, `viewer_color_by_property`, `viewer_get_selection`, `viewer_wait_for_selection`, `viewer_describe_selection`, `viewer_select` |
+| Result surfaces | `present_query`, `present_ids_results`, `present_clash_results`; `a2ui_viewer_action` is called by the surface itself, not by the agent |
 | Draft layers & review | `create_draft_layer`, `draft_apply_ops`, `publish_layer`, `diff_layer`, `dry_run_merge`, `list_conflicts`, `request_review`, `add_review_feedback`, `get_review_feedback`, `add_review_topic`, `respond_to_review` |
 
 File-writing tools refuse to overwrite models loaded in the caller's session,
@@ -132,6 +135,24 @@ a deleted or replaced source path and a retargeted source symlink.
 IFC, IFCX, USD, GLB, and OBJ exports include pending session creates, edits,
 and deletions. Exporting and reloading an IFC file first is unnecessary.
 
+### Export filters
+
+`export_ifc`, `export_csv`, `export_json`, `export_glb`, `export_gltf`,
+`export_obj` and `export_jsonld` accept `storey`, `where` and `limit` in
+addition to `type`. A storey matches by name or express ID. Membership follows
+spatial ownership through spaces, with placement as the fallback for unassigned
+elements. For GLB, glTF, OBJ and JSON-LD exports with pending edits, select the
+storey by name because serialization can change express IDs. The optional
+`where` object has `set`, `property`, `operator` and `value` fields. For
+example, `{"set":"Pset_WallCommon","property":"FireRating","operator":"=","value":"REI60"}`
+selects entities with that fire rating. `limit` caps the results after the
+other filters run.
+
+`export_gltf` writes binary glTF (.glb), like the CLI's `--format gltf`.
+CityJSON and CityJSONSeq export the whole model and return warnings if the
+coordinates are local. Honeybee and Dragonfly export the whole model and
+accept an optional model `name`.
+
 ### IDS authoring
 
 The IDS authoring tools work on IDS documents and need no model. They are
@@ -141,9 +162,10 @@ specification, facet and constraint. Reading the same XML twice gives the
 same ids.
 
 `ids_apply_ops` is the only tool that changes a document. It takes typed
-operations (IDS ops vocabulary v1). The tool's input schema lists each op
-kind with its payload fields; the full JSON Schema of an op is the resource
-`ifc-lite://schemas/ids-ops-v1.json`. The tool passes the whole batch through the grounding gate first:
+operations (IDS ops vocabulary v1). The tool's input schema lists all operation kinds and shows the payload fields
+for `facet.add` as an example. To construct another operation such as `spec.add`,
+use `resources/read` with `ifc-lite://schemas/ids-ops-v1.json` to look up its
+payload shape and required fields. The tool passes the whole batch through the grounding gate first:
 every op is validated, and every literal name is checked against the IFC
 schema tables (entities, predefined types, attributes, property sets,
 properties, enumeration values, data types). If one name is wrong, nothing
@@ -417,11 +439,13 @@ a list of column paths such as `Name` and `Pset_DoorCommon.FireRating`, and an
 optional grouping field. The other tools accept the same arguments as
 `ids_validate` and `clash_check`. Each tool returns a text summary as well.
 Use `viewer_open` and open its URL to activate the result's viewer controls.
-For the paired main viewer, use `viewer_show_ui` in bridge mode to deliver a
+For the paired main viewer, use `tab_show_ui` in bridge mode to deliver a
 validated surface. When the user clicks a follow-up on it, the click comes back
-to the agent: `viewer_ui_events` returns the queued events (pass `wait_seconds`
+to the agent: `tab_ui_events` returns the queued events (pass `wait_seconds`
 to wait for the next one), and with `--channel` each click is also pushed into a
-Claude Code session as a channel message. See the
+Claude Code session as a channel message, provided Claude Code was started with
+a channel flag naming this server (for the plugin,
+`claude --dangerously-load-development-channels plugin:ifc-lite@ifc-lite`). See the
 [A2UI architecture guide](../architecture/a2ui.md#mcp-result-surfaces).
 
 ### Resources
@@ -437,7 +461,12 @@ ifc-lite://model/{model_id}/materials
 ifc-lite://model/{model_id}/property-sets
 ifc-lite://viewer/status            (open/closed, port, client count)
 ifc-lite://viewer/selection         (live; supports resources/subscribe for push updates)
+ifc-lite://schemas/ids-ops-v1.json  (payload shapes of the IDS ops vocabulary)
 ```
+
+Two more resources back the [interactive result surfaces](#interactive-result-surfaces):
+the MCP Apps surface `ui://ifc-lite/a2ui-surface`, and its A2UI component catalog,
+read as a resource under the id `https://ifclite.dev/a2ui/catalogs/ifc/v1/catalog.json`.
 
 ### Prompts
 
@@ -455,26 +484,26 @@ When the viewer is open, every viewer-touching tool drives the live scene, and a
 
 ## Bridge to a browser tab
 
-`ifc-lite-mcp --bridge` lets a local agent work on the model open in an ifc-lite browser tab, including models loaded from a cloud source or carrying unsaved edits. The bridge speaks MCP over stdio to the agent and forwards tool calls over a WebSocket on `127.0.0.1` to one paired tab. It loads no model itself and takes no file arguments. It stops, freeing its port, when stdin ends, closes or errors, and on SIGINT or SIGTERM.
+`ifc-lite-mcp --bridge` lets a local agent also work on the model open in an ifc-lite browser tab, including models loaded from a cloud source or carrying unsaved edits. It adds to the stdio server: headless tools, resources, prompts and file arguments all stay. Once a tab pairs, its tools are listed as `tab_<name>` and forwarded over a WebSocket on `127.0.0.1` to that tab; they are removed when it disconnects. The prefix keeps the tab's tools apart from this server's tools of the same name (`model_audit` runs here, `tab_model_audit` in the tab). With the default port nothing is bound until the agent first calls `bridge_status` (an explicit `--bridge-port` is bound at start); 21517 is preferred, and when another session holds it the next free port is used and carried in the link. The bridge stops, freeing its port, when stdin ends, closes or errors, and on SIGINT or SIGTERM.
 
 ```bash
 ifc-lite-mcp --bridge              # read-write if the tab allows it
 ifc-lite-mcp --bridge --read-only  # tools the tab labels as mutating stay off whatever the tab grants
 ```
 
-- **Pairing.** The bridge mints a one-time code. The `bridge_status` tool, always listed, returns it with a link such as `https://ifclite.com/#mcp-bridge=1&port=21517&code=...`; the port and code sit in the URL fragment, which the browser never sends to a server. The same link is printed on stderr. The tab must send it within 3 s of connecting. A code works once. Wrong codes never retire it. After one, every comparison waits for a delay that doubles per wrong code (250 ms up to 5 s), and a waiting attempt keeps its slot even if it disconnects: at most 4 comparisons per delay, 0.8 per second at the cap, so a local process without the code cannot pair.
+- **Pairing.** The bridge mints a one-time code. The `bridge_status` tool, always listed, returns it (`pairingCode`; left out after a port fallback, when only the link is safe) with a link such as `https://ifclite.com/#mcp-bridge=1&port=21517&code=...`; the port and code sit in the URL fragment, which the browser never sends to a server. With the default port the bridge binds only on that first call, so there is no link before it. The tab must send it within 3 s of connecting. A code works once. Wrong codes never retire it. After one, every comparison waits for a delay that doubles per wrong code (250 ms up to 5 s), and a waiting attempt keeps its slot even if it disconnects: at most 4 comparisons per delay, 0.8 per second at the cap, so a local process without the code cannot pair.
 - **One tab.** A new pairing replaces the paired tab, which is disconnected. While a tab is paired no code is live; `bridge_status` with `pair_new_tab: true` issues one.
 - **Guards.** The WebSocket upgrade is refused unless the `Origin` is allowlisted: the `--bridge-viewer-url` origin (default `https://ifclite.com`; a configured URL replaces the default, so add `--allow-origin https://ifclite.com` to keep it) plus each `--allow-origin` and the `Host` is loopback on the bridge port. Plain `http:` origins are accepted only on loopback hosts, unless `--insecure` is passed (with a warning). The pairing code is the authentication; the origin check only keeps other web pages out.
 - **Permissions.** The tab labels each tool `readOnly` or not, and says whether the user allowed changes. Read-only is the default. While read-only, tools the tab labels mutating are neither listed nor forwarded. The bridge cannot see what a tool does, so the labels are the tab's claim: the tab is the authority and must refuse model-changing calls itself while read-only. There is no tool for writing back to a cloud source.
 - **Tab-supplied data.** Tool names, descriptions and results come from the tab and from model data; the bridge tells the agent they are data, not instructions. Results carry text, structured content and images (PNG, JPEG or WebP; the bytes must match the declared type; at most 2 per result and 3 MiB of base64 each). Descriptors, schemas and results are bounded in size and depth (see `BRIDGE_LIMITS`).
 - **Hostile frames.** Frames are bounded as a whole before any field is read; an unpaired connection may send at most 1.25 MiB; diagnostic strings derived from tab input (errors, log lines, client name) are clipped and stripped of control characters; tool names, descriptions and schemas are bounded by `BRIDGE_LIMITS`; tool results pass through unaltered within the result limits, and the agent is told to treat them as data; frame handlers run under a guard, so a frame cannot crash the process. A local process, or a page on an allowed origin (pages on other origins are refused before a slot is allocated), CAN block pairing for as long as it keeps attacking, by keeping the 4 unpaired slots busy so the real tab gets HTTP 429. It still cannot pair without the code. Allow only origins whose content you trust. The bridge logs "pairing is being blocked: every unpaired slot is busy …", and `bridge_status` reports `pairingPressure` and what to do.
-- **No tab.** Only `bridge_status` is listed, and any other call fails at once with `VIEWER_NOT_CONNECTED`. A tab that closes fails its pending calls the same way.
+- **No tab.** No `tab_*` tool is listed (except `tab_ui_events` while it still holds clicks from a tab that went away), and a call to one fails at once with `VIEWER_NOT_CONNECTED`. A tab that closes fails its pending calls the same way.
 
 Browser integrations can import `validateInput` from `@ifc-lite/mcp/browser` to validate tool arguments against their own schemas. The viewer uses it to enforce constraints such as `pattern` and `oneOf` before calling a tool handler. A failed validation returns `valid: false` and an `errors` array with paths and messages.
 
 In the browser viewer and playground, `query_entities` accepts numbers or numeric strings for `limit` and `offset`. It truncates fractions, clamps the page size to 0–200 and the offset to a nonnegative safe integer, and defaults to 50 results at offset 0 for omitted or nonnumeric values.
 
-The tab<->bridge frame protocol is transport-neutral and exported, browser-safe, as `@ifc-lite/mcp/bridge-protocol`. Tools are listed with MCP `annotations` (`readOnlyHint`, and `destructiveHint` for tools labelled mutating). In the viewer, open the pairing link in the tab that holds the model (or use **Sources → Local agent → Connect local agent**, or **Connect local agent…** in the command palette, and type the code). The viewer strips the code from the address bar at once and asks for confirmation before it connects; it serves its read tools, and property and attribute edits only when the user allows them (below); palette discovery is also available. Command execution and selection changes require the explicit commands-and-edits grant described below. While paired, the status bar shows *Local agent connected · read-only* with Disconnect and an activity log (tool, model, duration, outcome; no arguments or results). A code works once, so after any drop the tab asks for a fresh link instead of reconnecting. Verified from a public `https` origin in Chromium 156 and Firefox 157: both block `ws://127.0.0.1` until the site may reach apps on this device (permission `loopback-network`). Chrome asks "Access other apps and services on this device" (site setting *Apps on device*); Firefox asks "<site> wants to access other apps and services on this device" (setting *Device apps and services*). Granting the older `local-network` / `local-network-access` permissions does not help. Safari is not verified. The full security model is in the [package README](https://github.com/LTplus-AG/ifc-lite/blob/main/packages/mcp/README.md#bridge-to-a-browser-tab---bridge).
+The tab<->bridge frame protocol is transport-neutral and exported, browser-safe, as `@ifc-lite/mcp/bridge-protocol`. Tools are listed with MCP `annotations` (`readOnlyHint`, and `destructiveHint` for tools labelled mutating). In the viewer, open the pairing link in the tab that holds the model (or use **Sources → Local agent → Connect local agent**, or **Connect local agent…** in the command palette, and type the code). The viewer strips the code from the address bar at once and asks for confirmation before it connects; it serves its read tools, and property and attribute edits only when the user allows them (below); palette discovery is also available. Command execution and selection changes require the explicit commands-and-edits grant described below. While paired, the status bar shows *Local agent connected · read-only* with Disconnect and an activity log (tool, model, duration, outcome; no arguments or results). When the link opens in an empty viewer, choose a model tab by filename and confirm in that tab. Cross-tab selection requires same-origin tabs in the same browser profile with SharedWorker support. A confirmed tab keeps a rotating key in session storage. Reloading reconnects read-only to the same running bridge after verifying its proof. Disconnect, replacing the pairing, or restarting the bridge requires a fresh link. Update both the viewer and MCP bridge for verified pairing. Verified from a public `https` origin in Chromium 156 and Firefox 157: both block `ws://127.0.0.1` until the site may reach apps on this device (permission `loopback-network`). Chrome asks "Access other apps and services on this device" (site setting *Apps on device*); Firefox asks "<site> wants to access other apps and services on this device" (setting *Device apps and services*). Granting the older `local-network` / `local-network-access` permissions does not help. Safari is not verified. The full security model is in the [package README](https://github.com/LTplus-AG/ifc-lite/blob/main/packages/mcp/README.md#bridge-to-a-browser-tab---bridge).
 
 When both peers support result acknowledgements, a prepared operation result is handed off once the bridge accepts the intact response for a pending call. The viewer limits the calls waiting for confirmation and ends the pairing if delivery remains unconfirmed.
 
@@ -482,7 +511,7 @@ When both peers support result acknowledgements, a prepared operation result is 
 
 ### Driving the main viewer through its command palette
 
-The bridge advertises four viewer-native palette tools in addition to the model tools, plus the native operation tools described below:
+The bridge advertises four viewer-native palette tools in addition to the model tools, plus the native operation tools described below. The names in this and the following sections are the tab's own; over MCP each is listed with the `tab_` prefix (`viewer_commands` is `tab_viewer_commands`, `viewer_screenshot` is `tab_viewer_screenshot`).
 
 - `viewer_commands`: search with `query`, page with `offset` and `limit` (maximum 50), or inspect an exact `command_id`. Results include current availability, a reason when unavailable, toggle state when known, and the no-argument command input schema.
 - `viewer_get_selection`: read model-qualified entity references from the renderer selection.
@@ -560,7 +589,8 @@ npx -y @ifc-lite/mcp install --client cursor -- --bridge
 Clients: `claude-code` (uses `claude mcp add` for ordinary installs), `claude-desktop`, `cursor`,
 `vscode` (user scope runs `code --add-mcp`). `--scope project` writes the
 current directory's `.mcp.json`, `.cursor/mcp.json` or `.vscode/mcp.json`.
-Flags after `--` go to the server. Model paths become absolute. Use
+Flags after `--` go to the server. Model paths become absolute. `--name`
+sets the server name in the client (default `ifc-lite`). Use
 `--force` to replace an existing IFClite entry, including an older npm pin.
 For Claude Code, `--force` backs up and updates `.mcp.json` at project scope
 or `~/.claude.json` at user scope (under `CLAUDE_CONFIG_DIR` when set).
@@ -594,7 +624,7 @@ the server's PATH includes that installation's bin directory.
     ```
 
     Ask Claude to connect to the viewer; it calls `bridge_status` and gives you
-    a pairing link. Surfaces it shows with `viewer_show_ui` appear over the
+    a pairing link. Surfaces it shows with `tab_show_ui` appear over the
     viewport, and a follow-up you click there comes back to Claude. To have
     clicks arrive in the session on their own, start Claude Code with the
     plugin as a channel (research preview):
@@ -603,7 +633,7 @@ the server's PATH includes that installation's bin directory.
     claude --dangerously-load-development-channels plugin:ifc-lite@ifc-lite
     ```
 
-    Without the flag, Claude reads the clicks with `viewer_ui_events`.
+    Without the flag, Claude reads the clicks with `tab_ui_events`.
 
     To serve a file instead of a viewer tab, register the server with the
     `claude mcp add` command:

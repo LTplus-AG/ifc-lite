@@ -10,10 +10,12 @@
 import { isStructuralStiffnessConversion, isStructuralAssignmentConversion } from './schema-converter-structural.js';
 import { NO_ROUND_TRIP, structuralRoundTrip } from './schema-converter-structural-diagnostics.js';
 import { varyingTarget } from './schema-converter-structural-varying.js';
+import { varyingLossEntries } from './schema-conversion-loss-varying.js';
 import { DocumentLinks } from './schema-converter-document-links.js';
 import { SourceRecords } from './schema-converter-structural-source.js';
 import { describeEntry } from './schema-conversion-loss-description.js';
 import { IFC5_MATERIAL_LAYOUT_MISSING, materialPropertiesNotWritten, omitsIfc5MaterialProperties } from './schema-converter-material-referent.js';
+import { spaceBoundariesNotWritten, spaceBoundaryLoss } from './schema-converter-space-boundary.js';
 import { EMPTY_SOURCE_BYTES, type IfcDataStore } from '@ifc-lite/parser';
 import {
   convertEntityType,
@@ -29,6 +31,7 @@ import { attrMapFor, attrsDroppedByMap, dropsSetMembers } from './schema-convert
 import { droppedUpgradeSlotNames, needsUpgradeSlotMap } from './schema-converter-ifc4x3-upgrade.js';
 import { previewUpgradeDependents } from './schema-converter-unrooted-upgrade.js';
 import { holdsValue } from './step-comment-skip.js';
+import { ORPHAN_DATE, orphanDateRecords } from './schema-calendar-dates.js';
 import { isRootedEntityType, missingTypeRoute } from './schema-untranslatable.js';
 
 /** How one entity TYPE's data survives a schema conversion. */
@@ -263,11 +266,12 @@ export function analyzeConversionLoss(
   fromSchema: IfcSchemaVersion,
   toSchema: IfcSchemaVersion,
 ): ConversionLossReport {
-  const entries: ConversionLossEntry[] = [];
+  const boundaryIds = spaceBoundariesNotWritten(store, fromSchema, toSchema);
+  const entries: ConversionLossEntry[] = spaceBoundaryLoss(boundaryIds);
   const { entityIndex, deferredEntityIndex, source } = store;
-  const dependent = source?.byteLength
-    ? previewUpgradeDependents({ entityIndex, deferredEntityIndex, source }, fromSchema, toSchema)
-    : undefined;
+  const bytes = source?.byteLength ? { entityIndex, deferredEntityIndex, source } : undefined;
+  const orphans = bytes && orphanDateRecords(bytes, fromSchema, toSchema); // #11199: omitted for their own reason
+  const dependent = bytes && new Set([...previewUpgradeDependents(bytes, fromSchema, toSchema, boundaryIds), ...orphans ?? []]);
   if (fromSchema !== toSchema) {
     const index = new SourceRecords({ entityIndex, deferredEntityIndex, source: source ?? EMPTY_SOURCE_BYTES });
     let inventory = index.hasIndexedRecords() ? index : undefined;
@@ -316,7 +320,6 @@ export function analyzeConversionLoss(
       // As for the carriers: the schema-only preview stands if the prepass fails.
       console.warn('[analyzeConversionLoss] Could not evaluate document links', error);
     }
-    const { stranded } = round;
     const restored = new Map([...round.restored, ...links.restored]);
     const typedUpgrade = fromSchema === 'IFC2X3' && (toSchema === 'IFC4' || toSchema === 'IFC4X3');
     const retainedTyped = records && typedUpgrade
@@ -360,40 +363,24 @@ export function analyzeConversionLoss(
     if (notWritten.ids.length) {
       entries.push({ sourceType: 'IFCMATERIALPROPERTIES', targetType: 'IFCEXTENDEDMATERIALPROPERTIES', kind: 'lossy', droppedAttributes: [...notWritten.attributes], count: notWritten.ids.length, expressIds: notWritten.ids });
     }
-    for (const [sourceType, ids] of varying) {
-      const byTarget = new Map<string, number[]>();
-      for (const id of ids) {
-        const targetType = stranded.get(id);
-        if (!targetType) continue;
-        const list = byTarget.get(targetType) ?? [];
-        list.push(id);
-        byTarget.set(targetType, list);
-      }
-      const groups = [...byTarget].map(([targetType, expressIds]) => ({ targetType, droppedAttributes: ['CausedBy'], count: expressIds.length, expressIds }));
-      if (!groups.length) continue;
-      const expressIds = groups.flatMap((group) => group.expressIds);
-      // Several groups: each names its own target, and the entry keeps the classifier's (the source type).
-      const targetType = groups.length > 1 ? sourceType : groups[0].targetType;
-      entries.push({ targetType, kind: 'lossy', droppedAttributes: ['CausedBy'], sourceType, count: expressIds.length, expressIds, ...(groups.length > 1 ? { recordGroups: groups } : {}) });
-    }
+    entries.push(...varyingLossEntries(varying, round));
     if (omittedByType.size) addDependentOmissions(entries, omittedByType, fromSchema, toSchema);
     entries.sort((a, b) => a.sourceType.localeCompare(b.sourceType));
   }
   const describe = (entry: ConversionLossEntry) => {
-    if (dependent?.has(entry.expressIds[0])) return describeEntry(entry, `a required ${toSchema} attribute lost a reference`);
+    if (dependent?.has(entry.expressIds[0])) return describeEntry(entry, orphans?.has(entry.expressIds[0]) ? ORPHAN_DATE : `a required ${toSchema} attribute lost a reference`);
     if (omitsIfc5MaterialProperties(entry.sourceType, fromSchema, toSchema)) return describeEntry(entry, IFC5_MATERIAL_LAYOUT_MISSING);
     const sourceKnown = attrNameTable(fromSchema)?.has(entry.sourceType) ?? false;
     const target = attrNameTable(toSchema);
     const route = missingTypeRoute(entry.sourceType, fromSchema, toSchema, sourceKnown, !target || target.has(entry.targetType));
     return describeEntry(entry, route === 'omitted' ? `${toSchema} does not declare its type` : undefined);
   };
-  const hasBlocking = entries.some((e) => e.kind === 'blocked');
   return {
     fromSchema,
     toSchema,
     entries,
     hasLoss: entries.length > 0,
-    hasBlocking,
+    hasBlocking: entries.some((e) => e.kind === 'blocked'),
     describe: () => entries.flatMap((entry) => entry.recordGroups
       ?.map((group) => describe({ ...entry, ...group })) ?? [describe(entry)]),
   };

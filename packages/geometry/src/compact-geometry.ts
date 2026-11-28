@@ -18,10 +18,30 @@
  * and `indices` decode from the records on first read.
  */
 
+/**
+ * Low bit of a record's oct normal under `CompactPayload.normalModes`: set, the triangles this vertex
+ * leads (it is their first index) orient by its normal alone; clear, by their three vertices' normals
+ * interpolated. The renderer's fragment shader reads it (`main.wgsl.ts`), and so does the f32 decode.
+ */
+export const COMPACT_FLAT_NORMAL_BIT = 1;
+
+/**
+ * The record format this package reads, passed to `encodeCompact`: authored corner codes with
+ * `COMPACT_FLAT_NORMAL_BIT` (`normalModes`). A wasm build that writes another format encodes nothing for
+ * it; an older one ignores the argument and writes welded normal sums, without `normalModes`.
+ */
+export const COMPACT_RECORD_FORMAT = 2;
+
 /** One wasm batch call's compact output, as transferred. */
 export interface CompactPayload {
   /** 12 bytes per welded vertex: u16 x, y, z offsets, u16 oct normal, u32 entity lane. */
   records: Uint8Array;
+  /**
+   * The records' oct normals are authored corner codes whose low bit is the orientation mode
+   * (`COMPACT_FLAT_NORMAL_BIT`), and each triangle's first index is the vertex that leads it. Absent from a
+   * wasm build that predates it: its records hold each welded vertex's normal SUM, read interpolated.
+   */
+  normalModes?: true;
   /** Smallest authored corner normal per welded vertex, in source f32 comparison order. */
   lodNormals?: Float32Array;
   /** Mesh-local u16 triangle indices. */
@@ -68,6 +88,8 @@ interface CompactBatchJs {
   readonly cells: Int32Array;
   /** Absent before the wasm build that writes it. */
   readonly anchors?: Float64Array;
+  /** Absent before the wasm build whose records carry orientation modes. */
+  readonly normalModes?: boolean;
   free(): void;
 }
 
@@ -167,9 +189,9 @@ export function encodeCompactCollection(
   cellSize: number,
   payloads: CompactPayload[],
 ): Map<number, CompactWireRef> | undefined {
-  const encoder = collection as { encodeCompact?: (cellSize: number) => CompactBatchJs };
+  const encoder = collection as { encodeCompact?: (cellSize: number, format?: number) => CompactBatchJs };
   if (typeof encoder.encodeCompact !== 'function') return undefined;
-  const batch = encoder.encodeCompact(cellSize);
+  const batch = encoder.encodeCompact(cellSize, COMPACT_RECORD_FORMAT);
   try {
     const count = batch.meshCount;
     if (count === 0) return undefined;
@@ -183,6 +205,9 @@ export function encodeCompactCollection(
     if (normals) payload.lodNormals = normals;
     const anchors = batch.anchors;
     if (anchors && anchors.length === count * 3) payload.anchors = anchors;
+    // TODO(remove-by: every supported @ifc-lite/wasm writes normal modes, compact geometry maintainers): an older
+    // build writes welded sums (read without modes, compact-shell.ts and the renderer's page key and draw).
+    if (batch.normalModes === true) payload.normalModes = true;
     const index = payloads.length;
     payloads.push(payload);
     const rows = new Map<number, CompactWireRef>();

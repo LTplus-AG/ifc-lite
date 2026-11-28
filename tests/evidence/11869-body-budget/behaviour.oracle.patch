@@ -16,14 +16,14 @@ index 374399653a..a7a12314a5 100644
        if (!response.ok) {
          throw await this.handleError(response);
 diff --git a/packages/server-client/src/poll-cached-data.ts b/packages/server-client/src/poll-cached-data.ts
-index 0a11e6120d..8091806fdd 100644
+index 40288c8acf..41b7370e32 100644
 --- a/packages/server-client/src/poll-cached-data.ts
 +++ b/packages/server-client/src/poll-cached-data.ts
-@@ -45,6 +45,7 @@ export async function pollCachedData<T>(
+@@ -47,6 +47,7 @@ export async function pollCachedData<T>(
      }
      if (response) {
        // Every body read below, an error envelope included, gets its own budget.
 +      deadline.arm(bodyTimeoutMs);
        try {
          // A ready body that fails is not retried (#9538).
-         if (response.status === 200) return await decode(response);
+         if (response.status === 200) {

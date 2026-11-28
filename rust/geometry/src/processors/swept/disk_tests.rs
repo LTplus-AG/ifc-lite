@@ -207,3 +207,113 @@ fn directrix_gate_refuses_non_finite_and_empty_extent() {
     assert!(!directrix_is_sweepable(&[p(0.0)]).unwrap());
     assert!(directrix_is_sweepable(&[p(0.0), p(0.0), p(1.0)]).unwrap());
 }
+
+const CORNER_FIXTURE: &str = include_str!("../../../tests/fixtures/swept_disk_miter_corner.ifc");
+
+fn corner_fixture_mesh(content: &str) -> Mesh {
+    let mut decoder = EntityDecoder::with_index(content, ifc_lite_core::build_entity_index(content));
+    let router = crate::GeometryRouter::with_units(content, &mut decoder);
+    let element = decoder.decode_by_id(37).unwrap();
+    router.process_element(&element, &mut decoder).unwrap()
+}
+
+fn assert_paired(mesh: &Mesh) {
+    use crate::mesh_check::{Degenerate, EdgeLedger, VertexKey};
+    assert!(EdgeLedger::build(mesh, VertexKey::BitsZeroFolded, Degenerate::Reject).strictly_paired());
+}
+
+fn assert_swept_volume(mesh: &Mesh, path_length: f64, bore: f64) {
+    // The projected section is the regular 24-gon used at Medium quality.
+    // The signed axial shifts of each bisector cut average to zero.
+    let section_area = 12.0 * (std::f64::consts::TAU / 24.0).sin() * (0.1_f64.powi(2) - bore.powi(2));
+    let expected = section_area * path_length;
+    let volume = crate::mesh_check::signed_volume(mesh);
+    assert!((volume - expected).abs() < 1e-6, "signed volume {volume:.6}, expected {expected:.6}");
+}
+
+#[test]
+fn swept_disk_polyline_legs_keep_full_radius_at_a_miter() {
+    let mesh = corner_fixture_mesh(CORNER_FIXTURE);
+    assert_swept_volume(&mesh, 10.0, 0.0);
+    assert_paired(&mesh);
+
+    // Intersect the first leg at its midpoint. It spans [-0.1, 0.1] along Y.
+    let mut min_y = f64::INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    let at = |i: u32| &mesh.positions[i as usize * 3..][..3];
+    for tri in mesh.indices.chunks_exact(3) {
+        for (a, b) in [(tri[0], tri[1]), (tri[1], tri[2]), (tri[2], tri[0])] {
+            let (a, b) = (at(a), at(b));
+            if (a[0] < 2.5) != (b[0] < 2.5) {
+                let t = (2.5 - f64::from(a[0])) / f64::from(b[0] - a[0]);
+                let y = f64::from(a[1]) + t * f64::from(b[1] - a[1]);
+                min_y = min_y.min(y);
+                max_y = max_y.max(y);
+            }
+        }
+    }
+    assert!((min_y + 0.1).abs() < 1e-6 && (max_y - 0.1).abs() < 1e-6, "{min_y}..{max_y}");
+}
+
+#[test]
+fn swept_disk_hollow_indexed_polycurve_keeps_both_radii_at_a_miter() {
+    let fixture = CORNER_FIXTURE
+        .replace(
+            "#30=IFCPOLYLINE((#27,#28,#29));",
+            "#39=IFCCARTESIANPOINTLIST3D(((0.,0.,2.),(5.,0.,2.),(5.,5.,2.)));
+\
+             #30=IFCINDEXEDPOLYCURVE(#39,(IFCLINEINDEX((1,2,3))),.F.);",
+        )
+        .replace("#30,0.1,$,$,$", "#30,0.1,0.07,$,$");
+    let mesh = corner_fixture_mesh(&fixture);
+    assert_swept_volume(&mesh, 10.0, 0.07);
+    assert_paired(&mesh);
+}
+
+#[test]
+fn swept_disk_trimmed_composite_miter_fits_unequal_legs() {
+    let fixture = CORNER_FIXTURE
+        .replace(
+            "#30=IFCPOLYLINE((#27,#28,#29));",
+            "#39=IFCPOLYLINE((#27,#28));
+\
+             #40=IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.T.,#39);
+\
+             #41=IFCPOLYLINE((#28,#29));
+\
+             #42=IFCCOMPOSITECURVESEGMENT(.DISCONTINUOUS.,.T.,#41);
+\
+             #30=IFCCOMPOSITECURVE((#40,#42),.F.);",
+        )
+        .replace("#30,0.1,$,$,$", "#30,0.1,$,0.97,1.5");
+    let mesh = corner_fixture_mesh(&fixture);
+    // A 100 mm axial miter fits the 150 mm first leg, even though it uses
+    // more than half of it. The other end of that leg has an orthogonal cap.
+    assert_swept_volume(&mesh, 2.65, 0.0);
+    assert_paired(&mesh);
+}
+
+#[test]
+fn swept_disk_closed_polygon_has_one_miter_ring_at_the_seam() {
+    let fixture = CORNER_FIXTURE.replace(
+        "#30=IFCPOLYLINE((#27,#28,#29));",
+        "#39=IFCCARTESIANPOINT((0.,5.,2.));
+#30=IFCPOLYLINE((#27,#28,#29,#39,#27));",
+    );
+    let mesh = corner_fixture_mesh(&fixture);
+    assert_swept_volume(&mesh, 20.0, 0.0);
+    assert_eq!(mesh.positions.len() / 3, 4 * 24);
+    assert_paired(&mesh);
+}
+
+#[test]
+fn swept_disk_near_reversal_has_a_bounded_joint() {
+    let fixture = CORNER_FIXTURE.replace("(5.0,5.0,2.0)", "(0.0,0.01,2.0)");
+    let mesh = corner_fixture_mesh(&fixture);
+    assert!(mesh.triangle_count() > 0);
+    assert!(mesh.positions.iter().chain(&mesh.normals).all(|v| v.is_finite()));
+    for v in mesh.positions.chunks_exact(3) {
+        assert!(v[0] >= -0.1 && v[0] < 5.41, "{v:?}");
+    }
+    assert_paired(&mesh);
+}

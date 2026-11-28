@@ -8,6 +8,16 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
+## Swept-disk miter joints
+
+The native worker-pool A/B produced byte-identical mesh fingerprints on FZK-Haus
+and ISSUE_129. Snowdon Towers kept the same mesh and triangle counts, with the
+expected change in swept-disk positions and normals. Timing varied on the
+shared host, so these runs do not establish a throughput change.
+
+Check section size across a leg as well as the overall bounds. An unstretched
+corner ring can keep the original bounds while tapering much of both legs.
+
 ## Gradient-curve directrix sweeps cost only where they occur (#9969)
 
 **Measured, no regression.** Swept solids along an `IfcGradientCurve` now sample the

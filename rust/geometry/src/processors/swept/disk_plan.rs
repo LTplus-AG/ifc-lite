@@ -10,18 +10,20 @@ pub(crate) struct SweptDiskPlan {
     pub(super) segments: usize,
     /// The directrix's own unit tangents, when it has them.
     pub(super) tangents: Option<Vec<Vector3<f64>>>,
+    pub(super) miter_chords: bool,
 }
 
 impl SweptDiskPlan {
     pub(crate) fn evaluate(&self) -> Mesh {
         // Generate tube mesh by sweeping circle along curve
         // 24 segments around the circle at Medium; scaled by quality.
-        let (positions, indices) = super::build_tube_along(
+        let (positions, indices) = super::mesh::build_tube_along(
             &self.curve_points,
             self.tangents.as_deref(),
             self.radius,
             self.inner_radius,
             self.segments,
+            self.miter_chords,
         );
 
         let mut mesh = Mesh {

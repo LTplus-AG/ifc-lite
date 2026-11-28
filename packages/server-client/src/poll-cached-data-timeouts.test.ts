@@ -83,6 +83,18 @@ it('ends a stalled error body at the client timeout with the status, without a r
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
 
+it('gives the caller its own reason when it leaves during an error body', async () => {
+  vi.spyOn(console, 'debug').mockImplementation(() => {});
+  const fetcher = slowBody(10 * 60_000, 503);
+  vi.stubGlobal('fetch', fetcher);
+  const controller = new AbortController();
+  const settled = expect(client().fetchDataModel('key', { signal: controller.signal })).rejects.toThrow('caller-left');
+  await vi.advanceTimersByTimeAsync(1_000);
+  controller.abort(new Error('caller-left'));
+  await settled;
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
 it('gives the caller its own reason when it leaves during the body', async () => {
   const fetcher = slowBody(10 * 60_000);
   vi.stubGlobal('fetch', fetcher);

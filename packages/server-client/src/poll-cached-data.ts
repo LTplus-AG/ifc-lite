@@ -49,7 +49,12 @@ export async function pollCachedData<T>(
       try {
         // A ready body that fails is not retried (#9538).
         if (response.status === 200) return await decode(response);
-        if (response.status !== 404 && response.status !== 202) throw await httpError(response);
+        if (response.status !== 404 && response.status !== 202) {
+          const error = await httpError(response);
+          // The envelope read swallows its own failure; a caller that left gets its reason, not the status.
+          signal?.throwIfAborted();
+          throw error;
+        }
         // Absent or still pending: nothing to read; release the connection.
         await response.body?.cancel().catch(() => {});
         if (response.status === 404) return null;

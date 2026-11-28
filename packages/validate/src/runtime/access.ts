@@ -25,12 +25,16 @@ function memoized(inst: EntityInstance, key: string | InverseMeta, compute: () =
   let cache = memo.get(inst);
   if (!cache) memo.set(inst, (cache = new Map()));
   const hit = cache.get(key);
-  if (hit === IN_PROGRESS) return undefined;
+  if (hit === IN_PROGRESS) {
+    const name = typeof key === 'string' ? key : key.name;
+    throw new EvaluationError(`Evaluation cycle at ${name} on ${inst}`);
+  }
   if (hit !== undefined || cache.has(key)) return hit;
   cache.set(key, IN_PROGRESS);
   try {
     const v = compute();
-    cache.set(key, v);
+    if (inst.transient) cache.delete(key); // Assignment may change the next value.
+    else cache.set(key, v);
     return v;
   } catch (e) {
     cache.delete(key);
@@ -85,8 +89,10 @@ export function attr(base: Value, name: string, group?: string): Value {
     case 'derived': {
       const fn = slot.fn;
       const model = base.model;
-      if (!fn || !model) return undefined;
-      return base.transient ? fn(base, model) : memoized(base, `${slot.owner}.${name}`, () => fn(base, model));
+      if (!model) return undefined;
+      const qualified = `${slot.owner}.${name.toUpperCase()}`;
+      if (!fn) throw new EvaluationError(`No compiled DERIVE expression for ${qualified}`);
+      return memoized(base, qualified, () => fn(base, model));
     }
     case 'inverse': {
       const model = base.model;

@@ -13,7 +13,7 @@ import { EvaluationError } from './errors.js';
 import { EntityInstance } from './instance.js';
 import { isTrue } from './logic.js';
 import type { Model } from './model.js';
-import { BinaryValue, int, isAggregate, lowerBound, markAggregate, aggregateKind, num, prim, StepReal, Typed, UNKNOWN, type Aggregate, type Value } from './values.js';
+import { BinaryValue, int, isAggregate, lowerBound, markAggregate, aggregateKind, num, prim, Ref, StepReal, Typed, UNKNOWN, type Aggregate, type Logical, type Value } from './values.js';
 
 function unwrap(v: Value): Value {
   return v instanceof Typed ? unwrap(v.value) : v;
@@ -55,6 +55,10 @@ function definedTypeChain(m: Model, typeName: string): string[] {
 }
 
 export function typeOf(m: Model, v: Value): Value {
+  if (v instanceof Ref) {
+    v = m.get(v.id);
+    if (!v) return undefined; // Detached authoring input supplies an id without its target.
+  }
   if (v instanceof EntityInstance) return [...v.entity.typeofNames];
   if (v instanceof Typed) return definedTypeChain(m, v.type);
   const p = prim(v);
@@ -67,13 +71,21 @@ export function typeOf(m: Model, v: Value): Value {
 }
 
 /** `'SCHEMA.NAME' IN TYPEOF(v)`, compiled to a membership test instead of building the set. */
-export function typeIs(m: Model, v: Value, upperName: string): boolean {
+export function typeIs(m: Model, v: Value, upperName: string): Logical {
+  if (v instanceof Ref) {
+    v = m.get(v.id);
+    if (!v) return UNKNOWN;
+  }
   if (v instanceof EntityInstance) return v.entity.isA(upperName);
   if (v instanceof Typed) return definedTypeChain(m, v.type).some((n) => n.endsWith(`.${upperName}`));
   return false;
 }
 
 export function usedIn(m: Model, v: Value, role: Value): Value {
+  if (v instanceof Ref) {
+    v = m.get(v.id);
+    if (!v) return undefined;
+  }
   const name = prim(role);
   const members = v instanceof EntityInstance && !v.transient && typeof name === 'string' ? m.usedIn(v, name) : [];
   return markAggregate(members, 'BAG');

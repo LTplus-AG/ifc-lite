@@ -80,8 +80,10 @@ export function isSet(v: Value): boolean {
   return Array.isArray(v) && v[IS_SET] === true;
 }
 
-export function aggregateKind(v: Value): AggregateKind | undefined {
+/** An AGGREGATE declaration takes its concrete kind from the actual value. */
+export function aggregateKind(v: Value, declared?: AggregateKind): AggregateKind | undefined {
   if (!isAggregate(v)) return undefined;
+  if (declared && declared !== 'AGGREGATE') return declared;
   return v[IS_SET] ? 'SET' : v[KIND];
 }
 

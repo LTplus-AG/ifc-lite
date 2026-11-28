@@ -26,7 +26,7 @@ function storedValue(value: Value, type: TypeRef, owner: EntityInstance): Value 
   const aggregate = type.k === 'aggregate' ? type : owner.model?.schema.aggregateType(type);
   if (!aggregate) return value;
   const items = value.map(item => storedValue(item, aggregate.of, owner));
-  return markAggregate(items, aggregate.kind);
+  return markAggregate(items, aggregateKind(value, aggregate.kind));
 }
 
 /** Find a one-to-one pairing, reassigning an earlier match along an augmenting path. */

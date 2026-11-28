@@ -27,7 +27,7 @@ export function uniqueAggregate(items: Value[], type?: TypeRef, schema?: SchemaR
     const children = value.map(member => key(member, aggregate?.of));
     // An indeterminate comparison cannot establish that two members are duplicates.
     if (children.includes(undefined)) return undefined;
-    const kind = aggregate?.kind ?? aggregateKind(value);
+    const kind = aggregateKind(value, aggregate?.kind);
     if (kind === 'SET' || kind === 'BAG') {
       return children.sort((a, b) => {
         const left = JSON.stringify(a), right = JSON.stringify(b);

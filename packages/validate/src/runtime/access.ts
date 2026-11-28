@@ -225,7 +225,7 @@ export function aggregateResult(value: Value, kinds: readonly AggregateKind[]): 
     if (level === kinds.length || !isAggregate(v)) return v;
     const out = v.map(item => annotate(item, level + 1));
     if (v[LOWER_BOUND] !== undefined) withLowerBound(out, lowerBound(v));
-    const kind = kinds[level] === 'AGGREGATE' ? aggregateKind(v) : kinds[level];
+    const kind = aggregateKind(v, kinds[level]);
     return kind === 'SET' ? uniqueMembers(out) : markAggregate(out, kind);
   }
   return annotate(value, 0);

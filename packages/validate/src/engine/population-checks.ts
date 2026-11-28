@@ -52,7 +52,7 @@ function uniqueKey(m: Model, v: Value, type?: TypeRef): string | undefined {
     const agg = m.schema.aggregateType(type);
     const parts = v.map(item => uniqueKey(m, item, agg?.of));
     if (parts.includes(undefined)) return undefined;
-    const kind = agg?.kind ?? aggregateKind(v);
+    const kind = aggregateKind(v, agg?.kind);
     if (kind === 'SET' || kind === 'BAG') parts.sort();
     return JSON.stringify(['aggregate', parts]);
   }

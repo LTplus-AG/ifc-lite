@@ -1042,3 +1042,30 @@ END_ENTITY; END_SCHEMA;`);
   const report = await validateStepText('DATA;#1=PROBE(1,2);ENDSEC;', { schema, categories: ['entity_rule'] });
   expect(report.findings).toEqual([]);
 });
+
+it.each([
+  ['SET OF INTEGER', '1,2', '2,1', true],
+  ['BAG OF INTEGER', '1,2,1', '2,1,1', true],
+  ['BAG OF INTEGER', '1,2,1', '2,1,2', false],
+  ['LIST OF INTEGER', '1,2', '2,1', false],
+  ['ARRAY [1:2] OF INTEGER', '1,2', '2,1', false],
+] as const)('uses the concrete %s kind under generic aggregate declarations (#11886)', async (kind, a, b, equal) => {
+  const { schema, coverage } = generated(`SCHEMA S;
+TYPE Row = ${kind}; END_TYPE;
+TYPE GenericRow = AGGREGATE OF INTEGER; END_TYPE;
+ENTITY Box; Items : AGGREGATE OF INTEGER; END_ENTITY;
+FUNCTION UniquePair(A,B : AGGREGATE OF INTEGER) : BOOLEAN;
+LOCAL U : LIST OF UNIQUE AGGREGATE OF INTEGER; END_LOCAL; U := [A,B]; RETURN(SIZEOF(U) = 2); END_FUNCTION;
+ENTITY Sample; Items : Row; DERIVE Key : GenericRow := GenericRow(Items); UNIQUE U : Key; END_ENTITY;
+ENTITY Pair; A, B : Sample; WHERE EqualBoxes : Box(A.Items) = Box(B.Items); DistinctRows : UniquePair(A.Items,B.Items); END_ENTITY;
+END_SCHEMA;`);
+  expect(coverage.unsupported).toEqual([]);
+  const report = await validateStepText(`DATA;#1=SAMPLE((${a}));#2=SAMPLE((${b}));#3=PAIR(#1,#2);ENDSEC;`,
+    { schema, categories: ['entity_rule', 'unique_rule'] });
+  expect(report.findings.map(f => [f.category, f.rule, f.instance])).toEqual(equal
+    ? [['evaluation_error', 'Pair.DistinctRows', 3], ['unique_rule', 'Sample.U', 2]]
+    : [['entity_rule', 'Pair.EqualBoxes', 3]]);
+  const row = schema.aggregateType({ k: 'named', name: 'Row' })!;
+  const tagged = [a, b].map(input => runtime.aggregateResult(input.split(',').map(Number), [row.kind]));
+  expect(runtime.uniqueItems(tagged, schema, { k: 'named', name: 'GenericRow' })).toBe(!equal);
+});

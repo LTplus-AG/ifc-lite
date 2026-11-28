@@ -83,19 +83,14 @@ export {
   WASM_RUNTIME_UNRECOVERABLE_EVENT,
 } from './wasm-runtime-trap.js';
 export {
-  // `isInstancedShard` / `INSTANCED_SHARD_MAGIC` / `INSTANCED_SHARD_VERSION` and the wire
-  // layout constants are intentionally NOT re-exported — no consumer outside the decoder
-  // + its test; `DecodedInstancedShard.carriesItemIds` is the stride answer. (#1238, #2985)
+  // The magic/version/layout constants are intentionally NOT re-exported: no consumer outside the codec and
+  // its tests; `DecodedInstancedShard.carriesItemIds` is the stride answer. (#1238, #2985)
   decodeInstancedShard,
   type DecodedInstancedShard,
   type DecodedInstancedTemplate,
   type DecodedInstance,
 } from './packed-instanced-decoder.js';
-export {
-  encodeInstancedShard,
-  type InstancedShardTemplateInput,
-  type InstancedShardInstanceInput,
-} from './packed-instanced-encoder.js';
+export { encodeInstancedShard, type InstancedShardTemplateInput, type InstancedShardInstanceInput } from './packed-instanced-encoder.js';
 
 export * from './types.js';
 export * from './spatial-reference.js';

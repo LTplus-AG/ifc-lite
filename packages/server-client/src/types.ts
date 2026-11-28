@@ -389,8 +389,7 @@ export interface ParquetParseResponse {
   cache_key: string;
   /** All meshes extracted from the IFC file; without the shared ones when `sharedShapes` was asked for. */
   meshes: MeshData[];
-  /** Shapes several rows share, with their occurrences; present only when `sharedShapes` was asked for. */
-  shared_shapes?: SharedShape[];
+  shared_shapes?: SharedShape[]; // only with `sharedShapes`: rows sharing one block (`parquet-shared-shapes.ts`)
   /** Declares the coordinate space used by serialized mesh vertices; absent
    *  when the server did not say, or said something outside the three tiers. */
   mesh_coordinate_space?: MeshCoordinateSpace;
@@ -565,20 +564,11 @@ export interface ParquetStreamErrorEvent {
   message: string;
 }
 
-/**
- * Decoded geometry batch from streaming.
- */
+/** Decoded geometry batch from streaming. */
 export interface ParquetBatch {
   /** Meshes in this batch; without the shared ones when `sharedShapes` was asked for. */
   meshes: MeshData[];
-  /**
-   * Shapes this batch's rows share (with each other or with an earlier batch),
-   * with their occurrences in this batch; present only when `sharedShapes` was
-   * asked for. A shape whose block an earlier batch carried appears again here
-   * with this batch's occurrences, under the same `vertex_start` / `index_start`
-   * when `stream_wide`.
-   */
-  shared_shapes?: SharedShape[];
+  shared_shapes?: SharedShape[]; // only with `sharedShapes`: this batch's occurrences of shared blocks
   /** Batch sequence number */
   batch_number: number;
   /** Decode time in ms */

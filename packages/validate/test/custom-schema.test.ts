@@ -917,6 +917,26 @@ END_ENTITY; END_SCHEMA;`);
   expect(report.findings.map(f => f.rule)).toEqual([]);
 });
 
+it('defers entity-dependent operations on detached authoring references (#11647)', async () => {
+  const { schemas, schema, coverage } = generated(`SCHEMA S; ENTITY Node; N : INTEGER; END_ENTITY; ENTITY Other; N : INTEGER; END_ENTITY;
+TYPE Choice = SELECT (Node, Other); WHERE IsNode : 'S.NODE' IN TYPEOF(SELF); HasTypes : SIZEOF(TYPEOF(SELF)) > 0;
+Positive : SELF.N > 0; OneUser : SIZEOF(USEDIN(SELF,'S.PROBE.TARGET')) = 1; END_TYPE;
+ENTITY Probe; Target : Choice; END_ENTITY; END_SCHEMA;`);
+  expect(coverage.unsupported).toEqual([]);
+  for (const id of [1, 2]) expect(schemas.Probe.safeParse({ Target: { ref: id } }).success).toBe(true);
+  const text = 'DATA;#1=NODE(1);#2=OTHER(-1);#3=PROBE(#1);#4=PROBE(#2);#5=PROBE(#2);ENDSEC;';
+  const report = await validateStepText(text, { schema, categories: ['simpletype_rule'] });
+  expect(report.findings.map(f => [f.instance, f.rule])).toEqual([4, 5].flatMap(id =>
+    ['Choice.IsNode', 'Choice.Positive', 'Choice.OneUser'].map(rule => [id, rule])));
+  const model = runtime.Model.fromStepText(text, schema);
+  for (const [id, count] of [[1, 1], [2, 2], [99, undefined]] as const) {
+    const ref = new runtime.Ref(id);
+    expect(runtime.sizeof(runtime.usedIn(model, ref, 'S.PROBE.TARGET'))).toBe(count);
+    expect(runtime.typeIs(model, ref, 'NODE')).toBe(id === 99 ? runtime.UNKNOWN : id === 1);
+    expect(runtime.typeOf(model, ref)).toEqual(id === 99 ? undefined : runtime.typeOf(model, model.get(id)));
+  }
+});
+
 it('uses the declared order of each level of a derived UNIQUE key (#11886, ISO 10303-11 §9.2.2.1)', async () => {
   const { schema, coverage } = generated(`SCHEMA S; TYPE Numbers = BAG OF INTEGER; END_TYPE;
 ENTITY Probe; A, B : INTEGER;

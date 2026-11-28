@@ -107,7 +107,14 @@ export function index(base: Value, i: Value): Value {
   const b = unwrapAggregate(base);
   const k = int(i);
   if (k === undefined) return undefined;
-  if (typeof b === 'string') return k >= 1 && k <= b.length ? b[k - 1] : undefined;
+  if (typeof b === 'string') {
+    if (k < 1 || k > b.length) return undefined;
+    let position = 1;
+    for (const character of b) {
+      if (position++ === k) return character;
+    }
+    return undefined;
+  }
   if (!isAggregate(b)) return undefined;
   return b[k - lowerBound(b)];
 }
@@ -118,7 +125,7 @@ export function slice(base: Value, lo: Value, hi: Value): Value {
   const l = int(lo);
   const h = int(hi);
   if (l === undefined || h === undefined) return undefined;
-  if (typeof b === 'string') return b.slice(l - 1, h);
+  if (typeof b === 'string') return Array.from(b).slice(l - 1, h).join('');
   if (!isAggregate(b)) return undefined;
   const base0 = lowerBound(b);
   return b.slice(l - base0, h - base0 + 1);

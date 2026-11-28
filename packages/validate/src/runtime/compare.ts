@@ -30,7 +30,6 @@ function instancesEqual(a: EntityInstance, b: EntityInstance, depth: number): Lo
   let unknown = false;
   for (const [i, attr] of a.entity.attributes.entries()) {
     const x = a.attributes[i], y = b.attributes[i];
-    if (x === undefined && y === undefined) continue;
     const result = equal(storedValue(x, attr.type, a), storedValue(y, attr.type, b), depth + 1, a, b);
     if (result === false) return false;
     if (result === UNKNOWN) unknown = true;
@@ -64,7 +63,6 @@ function valuesEqual(a: Value[], b: Value[], depth: number, ownerA?: EntityInsta
   for (let i = 0; i < a.length; i++) {
     const x = ownerA ? resolveRef(a[i], ownerA) : a[i];
     const y = ownerB ? resolveRef(b[i], ownerB) : b[i];
-    if (x === undefined && y === undefined) continue;
     const r = equal(x, y, depth, ownerA, ownerB);
     if (r === false) return false;
     if (r === UNKNOWN) unknown = true;
@@ -144,8 +142,9 @@ export function isIn(e: Value, agg: Value): Logical {
   if (e === undefined || !isAggregate(agg)) return UNKNOWN;
   let result: Logical = false;
   for (const item of agg) {
-    if (item === undefined) result = UNKNOWN;
-    else if (same(e, item) === true) return true;
+    const match = same(e, item);
+    if (match === true) return true;
+    if (match === UNKNOWN) result = UNKNOWN;
   }
   return result;
 }

@@ -94,6 +94,26 @@ it('keeps inline scan placement after resource-only clearing (#4226)', () => {
   renderer.clear();
 });
 
+it('#11817 projects embedded and streamed cloud bounds from their own translations', () => {
+  const points = new PointCloudRenderer(pointDevice(), 'rgba8unorm', 'depth32float', 1);
+  const scene = new Scene();
+  const modelIndex = 7;
+  points.addAsset({ expressId: 1, modelIndex, chunk: {
+    pointCount: 2, positions: new Float32Array([0, 0, 0, 0, 8, 0]), bbox: { min: [0, 0, 0], max: [0, 8, 0] },
+  } });
+  const scan = points.beginAsset({ expressId: 2, modelIndex });
+  points.appendChunk(scan, { pointCount: 1, positions: new Float32Array([0, 0, 0]), bbox: { min: [0, 0, 0], max: [0, 0, 0] } });
+  points.setAssetTranslation(scan, [0, 20, 0]);
+
+  assert.deepEqual(modelPlacementBounds(scene, points, modelIndex, scan, [0, 20, 0]), {
+    min: { x: 0, y: 20, z: 0 }, max: { x: 0, y: 28, z: 0 },
+  });
+  assert.deepEqual(modelPlacementBounds(scene, points, modelIndex, scan), {
+    min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 20, z: 0 },
+  });
+  points.clear();
+});
+
 it('excludes a hidden streamed scan from draw-derived bounds and both pick sources (#5051)', () => {
   const renderer = new PointCloudRenderer(pointDevice(), 'rgba8unorm', 'depth32float', 1);
   const visible = renderer.beginAsset({ expressId: 1 });

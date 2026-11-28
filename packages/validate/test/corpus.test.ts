@@ -105,6 +105,8 @@ it('keeps an oracle global-rule execution error separate from a decided violatio
   const compare = (ours: Parameters<typeof compareFile>[3], message: string) =>
     compareFile('probe.ifc', 'crafted', 'IFC4', ours, [{ ...oracleError, message }], 0);
   expect(compare([finding], oracleError.message)).toMatchObject({ tp: [], fp: [globalKey], fn: [errorKey] });
-  expect(compare([{ ...finding, category: 'evaluation_error', rule: name }], oracleError.message)).toMatchObject({ tp: [errorKey], fp: [], fn: [] });
+  for (const rule of [name, name + '.WR1']) {
+    expect(compare([{ ...finding, category: 'evaluation_error', rule }], oracleError.message)).toMatchObject({ tp: [errorKey], fp: [], fn: [] });
+  }
   expect(compare([finding], 'rule expression\n\nViolated by:\n    (2 <= 1)')).toMatchObject({ tp: [globalKey], fp: [], fn: [] });
 });

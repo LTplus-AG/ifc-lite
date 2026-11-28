@@ -24,6 +24,11 @@ export interface Keyed {
 
 const last = (attribute: string | null | undefined) => (attribute ?? '').split('.').pop()!.toLowerCase();
 
+/** The oracle identifies a population rule by its declaration, without a WHERE label. */
+function globalName(rule: string): string {
+  return rule.split('.', 1)[0].toLowerCase();
+}
+
 export function oracleKey(f: OracleFinding): Keyed {
   const instance = f.instance ?? undefined;
   const msg = f.message;
@@ -34,9 +39,10 @@ export function oracleKey(f: OracleFinding): Keyed {
       // IfcOpenShell labels execution exceptions as rule findings too. Match only
       // the concrete exception diagnostics emitted by the pinned engine.
       if (/\nViolated by:\n\s+(?:Attribute not set|'indeterminate_type' object is not callable|unhashable type: 'indeterminate_type')[ \t]*(?:\r?\n|$)/.test(msg)) {
-        return { rule: `evaluation-error:${(f.attribute ?? '?').toLowerCase()}`, instance };
+        const name = f.attribute ?? '?';
+        return { rule: `evaluation-error:${f.type === 'global_rule' ? globalName(name) : name.toLowerCase()}`, instance };
       }
-      if (f.type === 'global_rule') return { rule: `global:${(f.attribute ?? '?').toLowerCase()}` };
+      if (f.type === 'global_rule') return { rule: `global:${globalName(f.attribute ?? '?')}` };
       return { rule: (f.attribute ?? '?').toLowerCase(), instance, valueAttribute: f.type === 'simpletype_rule' ? f.valueAttribute?.toLowerCase() : undefined };
   }
   if (msg.startsWith('Attribute not optional')) return { rule: `not-optional:${last(f.attribute)}`, instance };
@@ -70,13 +76,14 @@ export function ourKey(f: ValidationFinding): Keyed {
     case 'simpletype_rule':
       return { rule: f.rule.toLowerCase(), instance, valueAttribute: f.category === 'simpletype_rule' ? last(f.attribute) : undefined };
     case 'global_rule':
-      return { rule: `global:${f.rule.split('.')[0].toLowerCase()}` };
+      return { rule: `global:${globalName(f.rule)}` };
     case 'unique_rule':
       return { rule: `unique:${f.rule.toLowerCase()}`, instance, otherInstance: recordId(/also used by #(\d+)/, f.message) };
     case 'header':
       return { rule: `header:${f.rule.toLowerCase()}` };
     case 'evaluation_error':
-      return { rule: `evaluation-error:${f.rule.toLowerCase()}`, instance };
+      // Only global rule guards run without an instance. Keep entity and type labels intact.
+      return { rule: `evaluation-error:${instance === undefined ? globalName(f.rule) : f.rule.toLowerCase()}`, instance };
     case 'schema':
       switch (f.rule) {
         case 'not-optional': case 'derived-in-subtype': case 'invalid-type': case 'inverse-cardinality':

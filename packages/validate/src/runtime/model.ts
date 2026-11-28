@@ -163,7 +163,10 @@ export class Model {
 
   decode(id: number): Value[] {
     const text = this.records.text(id);
-    if (text === undefined) return [];
+    if (text === undefined) {
+      this.decodeErrors.set(id, `Missing STEP record text for #${id}`);
+      return [];
+    }
     try {
       return readStepRecord(text, (upper) => this.schema.canonicalName(upper) ?? upper).attributes;
     } catch (e) {
@@ -201,8 +204,8 @@ export class Model {
     const forUpper = inv.forAttribute.toUpperCase();
     return this.collectReferrers(target, inv.aggregate === 'BAG', (e, index) => {
       if (!e.isA(entity)) return false;
-      const slot = e.slot(forUpper, entity);
-      return slot?.k === 'explicit' ? slot.index === index : e.attributes.findIndex((a) => a.name.toUpperCase() === forUpper) === index;
+      const slot = e.slot(forUpper, inv.forGroup?.toUpperCase() ?? entity);
+      return slot?.k === 'explicit' && slot.index === index;
     });
   }
 
@@ -211,8 +214,10 @@ export class Model {
     if (!role) return this.collectReferrers(target, true, () => true);
     const parts = role.toUpperCase().split('.');
     if (parts.length !== 3 || (parts[0] !== this.schema.upperName && parts[0] !== this.schema.typePrefix)) return [];
-    const attr = parts.pop()!;
-    const entity = parts.pop()!;
+    const [, entity, attr] = parts;
+    const declaration = this.schema.entity(entity)?.meta;
+    if (!declaration || !(declaration.attributes.some(a => a.name.toUpperCase() === attr) ||
+      Object.values(declaration.retyped ?? {}).some(a => a.name.toUpperCase() === attr))) return [];
     return this.collectReferrers(target, true, (e, index) => {
       if (!e.isA(entity)) return false;
       const slot = e.slot(attr, entity);

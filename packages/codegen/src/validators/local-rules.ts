@@ -14,8 +14,10 @@ import type { SchemaIndex } from './schema-index.js';
 import { BUILTINS } from './expr-translator.js';
 
 export function isLocalRule(expr: Expr, entity: EntityDecl, index: SchemaIndex): boolean {
-  const attributes = index.attributesOf(entity);
-  const isExplicit = (name: string) => attributes.get(name.toUpperCase()) === 'explicit';
+  const isExplicit = (name: string, group?: string) => {
+    const attribute = index.attribute(entity, name, group)?.attribute;
+    return !!attribute && 'optional' in attribute;
+  };
   const visit = (e: Expr, vars: Set<string>): boolean => {
     switch (e.k) {
       case 'num': case 'str': case 'logical': case 'indeterminate': case 'const':
@@ -24,11 +26,12 @@ export function isLocalRule(expr: Expr, entity: EntityDecl, index: SchemaIndex):
         return false;
       case 'id': {
         const upper = e.name.toUpperCase();
-        return vars.has(upper) || isExplicit(e.name) || (!attributes.has(upper) && index.enumItems.has(upper));
+        return vars.has(upper) || isExplicit(e.name) || (!index.attribute(entity, upper) && index.enumItems.has(upper));
       }
       case 'attr':
         if (e.base.k === 'id' && !vars.has(e.base.name.toUpperCase()) && index.isEnumeration(e.base.name)) return true;
-        return (e.base.k === 'self' || (e.base.k === 'group' && e.base.base.k === 'self')) && isExplicit(e.name);
+        return (e.base.k === 'self' && isExplicit(e.name)) ||
+          (e.base.k === 'group' && e.base.base.k === 'self' && isExplicit(e.name, e.base.entity));
       case 'group':
         return false;
       case 'index':

@@ -115,3 +115,33 @@ it('retains nested aggregate value semantics and compares sets independent of or
   expect(r.eq(r.assignSet([1, 2]), r.assignSet([2, 1]))).toBe(true);
   expect(r.eq([1, 2], [2, 1])).toBe(false);
 });
+
+it('preserves inline ARRAY bounds in model-free assignment (#11647)', () => {
+  const value = r.assign([2, 3], { k: 'aggregate', kind: 'ARRAY', low: 0, high: 1, optional: false, unique: false, of: { k: 'simple', name: 'INTEGER' } });
+  expect(r.index(r.withIndex(value, [0], 99), 0)).toBe(99);
+});
+
+it('compares nested qualified values one tag at a time (#11647)', () => {
+  const outer = (name: string) => new r.Typed('Outer', new r.Typed(name, 1));
+  for (const compare of [r.eq, r.same]) {
+    expect(compare(outer('A'), outer('B'))).toBe(false);
+    expect(compare(outer('A'), outer('a'))).toBe(true);
+  }
+});
+
+it('checks simple aggregate uniqueness after numeric coercion (#11647)', () => {
+  const members: r.Value[] = [7, new r.Typed('IfcInteger', new r.StepInteger(7))];
+  expect(() => r.assign(members, { k: 'aggregate', kind: 'ARRAY', low: 1, high: 2,
+    optional: false, unique: true, of: { k: 'simple', name: 'INTEGER' } })).toThrow(r.EvaluationError);
+});
+
+it('resolves the named IFC4 role before inspecting a referrer subtype (#11647)', async () => {
+  const { loadSchema } = await import('../src/index.js');
+  const model = r.Model.fromStepText('DATA;#1=IFCCARTESIANPOINT((1.,2.));#2=IFCAXIS2PLACEMENT2D(#1,$);ENDSEC;', await loadSchema('IFC4'));
+  const point = model.get(1)!;
+  const ids = (role: string) => model.usedIn(point, role).map(instance => instance.id);
+  expect(ids('IFC4.IFCREPRESENTATIONITEM.LOCATION')).toEqual([]);
+  expect(ids('IFC4.IFCAXIS2PLACEMENT2D.LOCATION')).toEqual([]);
+  expect(ids('IFC4.IFCPLACEMENT.LOCATION')).toEqual([2]);
+  expect(ids('')).toEqual([2]);
+});

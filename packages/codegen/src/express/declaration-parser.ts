@@ -126,8 +126,8 @@ function parseInverse(s: TokenStream): InverseAttribute {
   inv.entity = s.expectIdentifier();
   s.expectKeyword('FOR');
   if (s.peek().kind === 'id' && s.isOp('.', 1)) {
-    s.next();
-    s.next();
+    inv.forGroup = s.expectIdentifier();
+    s.expectOp('.');
   }
   inv.forAttribute = s.expectIdentifier();
   s.expectOp(';');

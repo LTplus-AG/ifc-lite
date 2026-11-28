@@ -94,6 +94,7 @@ export interface InverseAttribute {
   high?: Expr;
   entity: string;
   forAttribute: string;
+  forGroup?: string;
   redeclares?: Redeclaration;
 }
 

@@ -105,7 +105,7 @@ function compilePass(
       counts.derived.total++;
       try {
         const value = expr.translate(d.expr, new Scope('entity', e));
-        derived.push(`    ${JSON.stringify(`${e.name}.${d.redeclares?.attribute ?? d.name}`)}: (self: r.EntityInstance, m: r.Model): r.Value => ${stmts.aggregateResult(value, d.type, true)},`);
+        derived.push(`    ${JSON.stringify(`${e.name}.${d.name}`)}: (self: r.EntityInstance, m: r.Model): r.Value => ${stmts.aggregateResult(value, d.type, true)},`);
         counts.derived.compiled++;
       } catch (err) {
         const reason = reasonOf(err);

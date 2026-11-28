@@ -1079,6 +1079,9 @@ export class Scene {
     return !this.bucketFrame(meshData, topology);
   }
 
+  /** The f32 frame a new bucket would give `meshData` (compact-frames.ts asks it about a model's first mesh). */
+  bucketFrameOf(meshData: MeshData): [number, number, number] | undefined { return this.bucketFrame(meshData, new TopologyMemo()); }
+
   /** The f32 frame a new bucket would give `meshData`, or undefined when none holds it. */
   private bucketFrame(meshData: MeshData, topology: TopologyMemo): [number, number, number] | undefined {
     const modelIndex = meshData.modelIndex ?? 0;
@@ -1202,7 +1205,7 @@ export class Scene {
       dropPartial: batch => this.dropPartialCacheForBatch(batch),
     }, device, pipeline);
     this.batchedMeshes = [...this.buckets.values()].flatMap(bucket => bucket.batchedMesh ? [bucket.batchedMesh] : []);
-    forgetEmptyModelFrames(this.buckets, this.sharedFrameOrigins);
+    forgetEmptyModelFrames(this.buckets, this.sharedFrameOrigins, this.compact?.withPages([]).flatMap((page) => page.modelIndices ?? []));
   }
 
   /**

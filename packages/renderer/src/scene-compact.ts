@@ -27,6 +27,7 @@ import type { BatchedMesh } from './types.js';
 import { chosenMembers, forgetRegistrations, normalize, pageMode, pageRefusal, type CompactDecodeReason, type CompactSelection, type PageMode, type SceneCompactHost, type Selection } from './scene-compact-host.js';
 import { settlePages, type PageLodBuild } from './compact-lod.js';
 import { forgetGroups } from './compact-groups.js';
+import { pageFrame, seedCompactFrames } from './compact-frames.js';
 
 export type { CompactDecodeReason, CompactSceneStats, CompactSelection, SceneCompactHost } from './scene-compact-host.js';
 
@@ -78,6 +79,7 @@ export class SceneCompact {
    */
   take(meshes: MeshData[]): MeshData[] {
     if (!meshes.some((mesh) => mesh.compact)) return meshes;
+    seedCompactFrames(this.scene, meshes); // before any page or bucket of theirs sets one
     const mode = pageMode(this.scene);
     const rest: MeshData[] = [];
     for (const mesh of meshes) {
@@ -163,7 +165,7 @@ export class SceneCompact {
         const c = ref.payload.cells, r = ref.row * 3;
         const key = `compact~${c[r]},${c[r + 1]},${c[r + 2]}~${this.scene.colorKey(mesh.color, mesh.material)}`;
         return mesh.modelIndex ? `model${mesh.modelIndex}~${key}` : key;
-      }, () => this.scene.nextBatchId++);
+      }, () => this.scene.nextBatchId++, (mesh, window, step) => pageFrame(this.scene.sharedFrameOrigins, mesh, window, step));
     } catch (error) {
       // The upload died part-way (a device lost inside a GPU call): some pages hold some of these meshes.
       // Queue them all again and drop every page, so the next drain rebuilds from a known state.
@@ -191,12 +193,13 @@ export class SceneCompact {
 
   /**
    * The frame a highlight copy of a paged mesh is built in, so it lands on the page's own vertices:
-   * the store origin, snapped to the 2^-10 lattice only where the page is (a finer or coarser row keeps
+   * its page's origin, snapped to the 2^-10 lattice only where the page is (a finer or coarser row keeps
    * its decoded positions, which are exact in f32 against that origin). Undefined for any other mesh.
    */
   frameOf(mesh: MeshData): { sharedOrigin: readonly [number, number, number] | null; quantized: boolean } | undefined {
     if (!mesh.compact) return undefined;
-    return { sharedOrigin: this.store.origin, quantized: compactRow(mesh.compact).level === 10 };
+    const source = this.byId.get(mesh.expressId)?.find((paged) => paged.compact === mesh.compact); // `mesh` may be its placed copy
+    return { sharedOrigin: (source && this.store.slotOf(source)?.page.batch.origin) ?? this.store.origin, quantized: compactRow(mesh.compact).level === 10 };
   }
 
   /** Stream end: upload what is queued and trim the pages to size (after the upload, when the queue waits for a pipeline probe). */
@@ -378,8 +381,7 @@ export class SceneCompact {
     this.members.clear();
     this.byId.clear();
     this.store.destroy(release);
-    this.combined = this.lod = this.retired = null;
-    this.gpu = null;
+    this.combined = this.lod = this.retired = this.gpu = null;
     this.demotionPages.clear(); // it was asked of pages that no longer exist
     this.refused = new WeakSet(); // judged again on the pages they come back to
     this.trimAfterDrain = true;
@@ -391,8 +393,7 @@ export class SceneCompact {
     this.store.destroy();
     this.queue = []; this.members.clear(); this.byId.clear();
     this.combined = this.lod = this.retired = null;
-    this.demotionPages.clear();
-    this.refused = new WeakSet();
+    this.demotionPages.clear(); this.refused = new WeakSet();
     this.arrivals.clear(); this.editPieces = new WeakSet(); this.trimAfterDrain = false; this.decodes = {};
     forgetGroups(this.scene); // its chunking may change before the same meshes come back
   }

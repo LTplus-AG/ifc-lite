@@ -13,8 +13,11 @@ import { SettingsGroup, SettingsRow } from './SettingsGroup';
 export function AnalyticsConsentSection() {
   const { t } = useTranslation();
   const [optedOut, setOptedOut] = useState(isAnalyticsOptedOut);
-  // Nothing is sent when the host switched analytics off, so there is nothing to opt out of.
-  if (!isFeatureEnabled('privacy.analytics')) return null;
+  // Offered while either product analytics or the hosting page-view script can
+  // send anything; both follow this one opt-out. With both off there is nothing to opt out of.
+  const productAnalytics = isFeatureEnabled('privacy.analytics');
+  const hostingAnalytics = isFeatureEnabled('privacy.vercel-analytics');
+  if (!productAnalytics && !hostingAnalytics) return null;
   return (
     <SettingsGroup title={t('settings.privacy.analyticsTitle')}>
       <p className="text-xs text-muted-foreground">{t('settings.privacy.analyticsDisclosure')}</p>

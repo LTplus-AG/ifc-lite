@@ -131,8 +131,13 @@ describe('privacy features switched off', () => {
     const shown = render(<AnalyticsConsentSection />);
     assert.notEqual(shown.textContent, '', 'offered by default');
     cleanup();
-    resetFeaturesForTest({ default: 'all', disable: ['privacy.analytics'] });
+    resetFeaturesForTest({ default: 'all', disable: ['privacy.analytics', 'privacy.vercel-analytics'] });
     assert.equal(render(<AnalyticsConsentSection />).textContent, '');
+  });
+
+  it('the opt-out stays offered while the hosting page-view script can still send', () => {
+    resetFeaturesForTest({ default: 'all', disable: ['privacy.analytics'] });
+    assert.notEqual(render(<AnalyticsConsentSection />).textContent, '', 'page views follow the same opt-out');
   });
 });
 

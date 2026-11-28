@@ -435,7 +435,7 @@ export const IfcAlarmType = z.strictObject({
   PredefinedType: IfcAlarmTypeEnum,
 }).superRefine(r.localRuleRefinement(SCHEMA, "IfcAlarmType", ["IfcTypeObject.WR1"]));
 export const IfcAngularDimension = z.strictObject({
-  Contents: z.array(IfcDraughtingCalloutElement).min(1).refine(r.uniqueItems, 'aggregate items must be unique'),
+  Contents: z.array(IfcDraughtingCalloutElement).min(1).refine(items => r.uniqueItems(items, SCHEMA, {"k":"named","name":"IfcDraughtingCalloutElement"}), 'aggregate items must be unique'),
 });
 export const IfcAnnotation = z.strictObject({
   GlobalId: IfcGloballyUniqueId,
@@ -1129,7 +1129,7 @@ export const IfcConstraintAggregationRelationship = z.strictObject({
 }).superRefine(r.localRuleRefinement(SCHEMA, "IfcConstraintAggregationRelationship", ["IfcConstraintAggregationRelationship.WR11"]));
 export const IfcConstraintClassificationRelationship = z.strictObject({
   ClassifiedConstraint: $EntityRef,
-  RelatedClassifications: z.array(IfcClassificationNotationSelect).min(1).refine(r.uniqueItems, 'aggregate items must be unique'),
+  RelatedClassifications: z.array(IfcClassificationNotationSelect).min(1).refine(items => r.uniqueItems(items, SCHEMA, {"k":"named","name":"IfcClassificationNotationSelect"}), 'aggregate items must be unique'),
 });
 export const IfcConstraintRelationship = z.strictObject({
   Name: IfcLabel.nullish(),
@@ -1158,7 +1158,7 @@ export const IfcConstructionMaterialResource = z.strictObject({
   ResourceGroup: IfcLabel.nullish(),
   ResourceConsumption: IfcResourceConsumptionEnum.nullish(),
   BaseQuantity: $EntityRef.nullish(),
-  Suppliers: z.array(IfcActorSelect).min(1).refine(r.uniqueItems, 'aggregate items must be unique').nullish(),
+  Suppliers: z.array(IfcActorSelect).min(1).refine(items => r.uniqueItems(items, SCHEMA, {"k":"named","name":"IfcActorSelect"}), 'aggregate items must be unique').nullish(),
   UsageRatio: IfcRatioMeasure.nullish(),
 });
 export const IfcConstructionProductResource = z.strictObject({
@@ -1259,7 +1259,7 @@ export const IfcCostSchedule = z.strictObject({
   PreparedBy: IfcActorSelect.nullish(),
   SubmittedOn: IfcDateTimeSelect.nullish(),
   Status: IfcLabel.nullish(),
-  TargetUsers: z.array(IfcActorSelect).min(1).refine(r.uniqueItems, 'aggregate items must be unique').nullish(),
+  TargetUsers: z.array(IfcActorSelect).min(1).refine(items => r.uniqueItems(items, SCHEMA, {"k":"named","name":"IfcActorSelect"}), 'aggregate items must be unique').nullish(),
   UpdateDate: IfcDateTimeSelect.nullish(),
   ID: IfcIdentifier,
   PredefinedType: IfcCostScheduleTypeEnum,
@@ -1438,7 +1438,7 @@ export const IfcDerivedUnitElement = z.strictObject({
   Exponent: z.number().int(),
 });
 export const IfcDiameterDimension = z.strictObject({
-  Contents: z.array(IfcDraughtingCalloutElement).min(1).refine(r.uniqueItems, 'aggregate items must be unique'),
+  Contents: z.array(IfcDraughtingCalloutElement).min(1).refine(items => r.uniqueItems(items, SCHEMA, {"k":"named","name":"IfcDraughtingCalloutElement"}), 'aggregate items must be unique'),
 });
 export const IfcDimensionCalloutRelationship = z.strictObject({
   Name: IfcLabel.nullish(),
@@ -1452,7 +1452,7 @@ export const IfcDimensionCurve = z.strictObject({
   Name: IfcLabel.nullish(),
 }).superRefine(r.localRuleRefinement(SCHEMA, "IfcDimensionCurve", ["IfcStyledItem.WR11"]));
 export const IfcDimensionCurveDirectedCallout = z.strictObject({
-  Contents: z.array(IfcDraughtingCalloutElement).min(1).refine(r.uniqueItems, 'aggregate items must be unique'),
+  Contents: z.array(IfcDraughtingCalloutElement).min(1).refine(items => r.uniqueItems(items, SCHEMA, {"k":"named","name":"IfcDraughtingCalloutElement"}), 'aggregate items must be unique'),
 });
 export const IfcDimensionCurveTerminator = z.strictObject({
   Item: $EntityRef.nullish(),
@@ -1611,7 +1611,7 @@ export const IfcDocumentInformation = z.strictObject({
   Scope: IfcText.nullish(),
   Revision: IfcLabel.nullish(),
   DocumentOwner: IfcActorSelect.nullish(),
-  Editors: z.array(IfcActorSelect).min(1).refine(r.uniqueItems, 'aggregate items must be unique').nullish(),
+  Editors: z.array(IfcActorSelect).min(1).refine(items => r.uniqueItems(items, SCHEMA, {"k":"named","name":"IfcActorSelect"}), 'aggregate items must be unique').nullish(),
   CreationTime: $EntityRef.nullish(),
   LastRevisionTime: $EntityRef.nullish(),
   ElectronicFormat: $EntityRef.nullish(),
@@ -1685,7 +1685,7 @@ export const IfcDoorStyle = z.strictObject({
   Sizeable: z.boolean(),
 }).superRefine(r.localRuleRefinement(SCHEMA, "IfcDoorStyle", ["IfcTypeObject.WR1"]));
 export const IfcDraughtingCallout = z.strictObject({
-  Contents: z.array(IfcDraughtingCalloutElement).min(1).refine(r.uniqueItems, 'aggregate items must be unique'),
+  Contents: z.array(IfcDraughtingCalloutElement).min(1).refine(items => r.uniqueItems(items, SCHEMA, {"k":"named","name":"IfcDraughtingCalloutElement"}), 'aggregate items must be unique'),
 });
 export const IfcDraughtingCalloutRelationship = z.strictObject({
   Name: IfcLabel.nullish(),
@@ -2174,7 +2174,7 @@ export const IfcFeatureElementSubtraction = z.strictObject({
 });
 export const IfcFillAreaStyle = z.strictObject({
   Name: IfcLabel.nullish(),
-  FillStyles: z.array(IfcFillStyleSelect).min(1).refine(r.uniqueItems, 'aggregate items must be unique'),
+  FillStyles: z.array(IfcFillStyleSelect).min(1).refine(items => r.uniqueItems(items, SCHEMA, {"k":"named","name":"IfcFillStyleSelect"}), 'aggregate items must be unique'),
 });
 export const IfcFillAreaStyleHatching = z.strictObject({
   HatchLineAppearance: $EntityRef,
@@ -2188,7 +2188,7 @@ export const IfcFillAreaStyleTileSymbolWithStyle = z.strictObject({
 });
 export const IfcFillAreaStyleTiles = z.strictObject({
   TilingPattern: $EntityRef,
-  Tiles: z.array(IfcFillAreaStyleTileShapeSelect).min(1).refine(r.uniqueItems, 'aggregate items must be unique'),
+  Tiles: z.array(IfcFillAreaStyleTileShapeSelect).min(1).refine(items => r.uniqueItems(items, SCHEMA, {"k":"named","name":"IfcFillAreaStyleTileShapeSelect"}), 'aggregate items must be unique'),
   TilingScale: IfcPositiveRatioMeasure,
 });
 export const IfcFilterType = z.strictObject({
@@ -2493,7 +2493,7 @@ export const IfcGeneralProfileProperties = z.strictObject({
   CrossSectionArea: IfcAreaMeasure.nullish(),
 }).superRefine(r.localRuleRefinement(SCHEMA, "IfcGeneralProfileProperties", ["IfcGeneralProfileProperties.WR1"]));
 export const IfcGeometricCurveSet = z.strictObject({
-  Elements: z.array(IfcGeometricSetSelect).min(1).refine(r.uniqueItems, 'aggregate items must be unique'),
+  Elements: z.array(IfcGeometricSetSelect).min(1).refine(items => r.uniqueItems(items, SCHEMA, {"k":"named","name":"IfcGeometricSetSelect"}), 'aggregate items must be unique'),
 });
 export const IfcGeometricRepresentationContext = z.strictObject({
   ContextIdentifier: IfcLabel.nullish(),
@@ -2515,7 +2515,7 @@ export const IfcGeometricRepresentationSubContext = z.strictObject({
   UserDefinedTargetView: IfcLabel.nullish(),
 }).superRefine(r.localRuleRefinement(SCHEMA, "IfcGeometricRepresentationSubContext", ["IfcGeometricRepresentationSubContext.WR32"]));
 export const IfcGeometricSet = z.strictObject({
-  Elements: z.array(IfcGeometricSetSelect).min(1).refine(r.uniqueItems, 'aggregate items must be unique'),
+  Elements: z.array(IfcGeometricSetSelect).min(1).refine(items => r.uniqueItems(items, SCHEMA, {"k":"named","name":"IfcGeometricSetSelect"}), 'aggregate items must be unique'),
 });
 export const IfcGrid = z.strictObject({
   GlobalId: IfcGloballyUniqueId,
@@ -2770,7 +2770,7 @@ export const IfcLine = z.strictObject({
   Dir: $EntityRef,
 });
 export const IfcLinearDimension = z.strictObject({
-  Contents: z.array(IfcDraughtingCalloutElement).min(1).refine(r.uniqueItems, 'aggregate items must be unique'),
+  Contents: z.array(IfcDraughtingCalloutElement).min(1).refine(items => r.uniqueItems(items, SCHEMA, {"k":"named","name":"IfcDraughtingCalloutElement"}), 'aggregate items must be unique'),
 });
 export const IfcLocalPlacement = z.strictObject({
   PlacementRelTo: $EntityRef.nullish(),
@@ -2797,7 +2797,7 @@ export const IfcMaterial = z.strictObject({
   Name: IfcLabel,
 });
 export const IfcMaterialClassificationRelationship = z.strictObject({
-  MaterialClassifications: z.array(IfcClassificationNotationSelect).min(1).refine(r.uniqueItems, 'aggregate items must be unique'),
+  MaterialClassifications: z.array(IfcClassificationNotationSelect).min(1).refine(items => r.uniqueItems(items, SCHEMA, {"k":"named","name":"IfcClassificationNotationSelect"}), 'aggregate items must be unique'),
   ClassifiedMaterial: $EntityRef,
 });
 export const IfcMaterialDefinitionRepresentation = z.strictObject({
@@ -2953,7 +2953,7 @@ export const IfcMove = z.strictObject({
   Priority: z.number().int().nullish(),
   MoveFrom: $EntityRef,
   MoveTo: $EntityRef,
-  PunchList: z.array(IfcText).min(1).refine(r.uniqueItems, 'aggregate items must be unique').nullish(),
+  PunchList: z.array(IfcText).min(1).refine(items => r.uniqueItems(items, SCHEMA, {"k":"named","name":"IfcText"}), 'aggregate items must be unique').nullish(),
 }).superRefine(r.localRuleRefinement(SCHEMA, "IfcMove", ["IfcTask.WR3","IfcMove.WR3"]));
 export const IfcNamedUnit = z.strictObject({
   Dimensions: $EntityRef,
@@ -3310,24 +3310,24 @@ export const IfcPreDefinedTextFont = z.strictObject({
 export const IfcPresentationLayerAssignment = z.strictObject({
   Name: IfcLabel,
   Description: IfcText.nullish(),
-  AssignedItems: z.array(IfcLayeredItem).min(1).refine(r.uniqueItems, 'aggregate items must be unique'),
+  AssignedItems: z.array(IfcLayeredItem).min(1).refine(items => r.uniqueItems(items, SCHEMA, {"k":"named","name":"IfcLayeredItem"}), 'aggregate items must be unique'),
   Identifier: IfcIdentifier.nullish(),
 });
 export const IfcPresentationLayerWithStyle = z.strictObject({
   Name: IfcLabel,
   Description: IfcText.nullish(),
-  AssignedItems: z.array(IfcLayeredItem).min(1).refine(r.uniqueItems, 'aggregate items must be unique'),
+  AssignedItems: z.array(IfcLayeredItem).min(1).refine(items => r.uniqueItems(items, SCHEMA, {"k":"named","name":"IfcLayeredItem"}), 'aggregate items must be unique'),
   Identifier: IfcIdentifier.nullish(),
   LayerOn: z.union([z.boolean(), z.literal('UNKNOWN')]),
   LayerFrozen: z.union([z.boolean(), z.literal('UNKNOWN')]),
   LayerBlocked: z.union([z.boolean(), z.literal('UNKNOWN')]),
-  LayerStyles: z.array(IfcPresentationStyleSelect).refine(r.uniqueItems, 'aggregate items must be unique'),
+  LayerStyles: z.array(IfcPresentationStyleSelect).refine(items => r.uniqueItems(items, SCHEMA, {"k":"named","name":"IfcPresentationStyleSelect"}), 'aggregate items must be unique'),
 });
 export const IfcPresentationStyle = z.strictObject({
   Name: IfcLabel.nullish(),
 });
 export const IfcPresentationStyleAssignment = z.strictObject({
-  Styles: z.array(IfcPresentationStyleSelect).min(1).refine(r.uniqueItems, 'aggregate items must be unique'),
+  Styles: z.array(IfcPresentationStyleSelect).min(1).refine(items => r.uniqueItems(items, SCHEMA, {"k":"named","name":"IfcPresentationStyleSelect"}), 'aggregate items must be unique'),
 });
 export const IfcProcedure = z.strictObject({
   GlobalId: IfcGloballyUniqueId,
@@ -3463,7 +3463,7 @@ export const IfcPropertyEnumeratedValue = z.strictObject({
 });
 export const IfcPropertyEnumeration = z.strictObject({
   Name: IfcLabel,
-  EnumerationValues: z.array(IfcValue).min(1).refine(r.uniqueItems, 'aggregate items must be unique'),
+  EnumerationValues: z.array(IfcValue).min(1).refine(items => r.uniqueItems(items, SCHEMA, {"k":"named","name":"IfcValue"}), 'aggregate items must be unique'),
   Unit: IfcUnit.nullish(),
 });
 export const IfcPropertyListValue = z.strictObject({
@@ -3500,7 +3500,7 @@ export const IfcPropertySingleValue = z.strictObject({
 export const IfcPropertyTableValue = z.strictObject({
   Name: IfcIdentifier,
   Description: IfcText.nullish(),
-  DefiningValues: z.array(IfcValue).min(1).refine(r.uniqueItems, 'aggregate items must be unique'),
+  DefiningValues: z.array(IfcValue).min(1).refine(items => r.uniqueItems(items, SCHEMA, {"k":"named","name":"IfcValue"}), 'aggregate items must be unique'),
   DefinedValues: z.array(IfcValue).min(1),
   Expression: IfcText.nullish(),
   DefiningUnit: IfcUnit.nullish(),
@@ -3578,7 +3578,7 @@ export const IfcQuantityWeight = z.strictObject({
   WeightValue: IfcMassMeasure,
 }).superRefine(r.localRuleRefinement(SCHEMA, "IfcQuantityWeight", ["IfcQuantityWeight.WR22"]));
 export const IfcRadiusDimension = z.strictObject({
-  Contents: z.array(IfcDraughtingCalloutElement).min(1).refine(r.uniqueItems, 'aggregate items must be unique'),
+  Contents: z.array(IfcDraughtingCalloutElement).min(1).refine(items => r.uniqueItems(items, SCHEMA, {"k":"named","name":"IfcDraughtingCalloutElement"}), 'aggregate items must be unique'),
 });
 export const IfcRailing = z.strictObject({
   GlobalId: IfcGloballyUniqueId,
@@ -4396,7 +4396,7 @@ export const IfcShapeRepresentation = z.strictObject({
   Items: z.array($EntityRef).min(1).refine(r.uniqueItems, 'aggregate items must be unique'),
 }).superRefine(r.localRuleRefinement(SCHEMA, "IfcShapeRepresentation", ["IfcShapeRepresentation.WR23"]));
 export const IfcShellBasedSurfaceModel = z.strictObject({
-  SbsmBoundary: z.array(IfcShell).min(1).refine(r.uniqueItems, 'aggregate items must be unique'),
+  SbsmBoundary: z.array(IfcShell).min(1).refine(items => r.uniqueItems(items, SCHEMA, {"k":"named","name":"IfcShell"}), 'aggregate items must be unique'),
 });
 export const IfcSimpleProperty = z.strictObject({
   Name: IfcIdentifier,
@@ -4985,7 +4985,7 @@ export const IfcStructuralSurfaceMemberVarying = z.strictObject({
   VaryingThicknessLocation: $EntityRef,
 }).superRefine(r.localRuleRefinement(SCHEMA, "IfcStructuralSurfaceMemberVarying", ["IfcStructuralSurfaceMemberVarying.WR61"]));
 export const IfcStructuredDimensionCallout = z.strictObject({
-  Contents: z.array(IfcDraughtingCalloutElement).min(1).refine(r.uniqueItems, 'aggregate items must be unique'),
+  Contents: z.array(IfcDraughtingCalloutElement).min(1).refine(items => r.uniqueItems(items, SCHEMA, {"k":"named","name":"IfcDraughtingCalloutElement"}), 'aggregate items must be unique'),
 });
 export const IfcStyleModel = z.strictObject({
   ContextOfItems: $EntityRef,
@@ -5047,7 +5047,7 @@ export const IfcSurfaceOfRevolution = z.strictObject({
 export const IfcSurfaceStyle = z.strictObject({
   Name: IfcLabel.nullish(),
   Side: IfcSurfaceSide,
-  Styles: z.array(IfcSurfaceStyleElementSelect).min(1).max(5).refine(r.uniqueItems, 'aggregate items must be unique'),
+  Styles: z.array(IfcSurfaceStyleElementSelect).min(1).max(5).refine(items => r.uniqueItems(items, SCHEMA, {"k":"named","name":"IfcSurfaceStyleElementSelect"}), 'aggregate items must be unique'),
 });
 export const IfcSurfaceStyleLighting = z.strictObject({
   DiffuseTransmissionColour: $EntityRef,
@@ -5302,7 +5302,7 @@ export const IfcTimeSeries = z.strictObject({
 });
 export const IfcTimeSeriesReferenceRelationship = z.strictObject({
   ReferencedTimeSeries: $EntityRef,
-  TimeSeriesReferences: z.array(IfcDocumentSelect).min(1).refine(r.uniqueItems, 'aggregate items must be unique'),
+  TimeSeriesReferences: z.array(IfcDocumentSelect).min(1).refine(items => r.uniqueItems(items, SCHEMA, {"k":"named","name":"IfcDocumentSelect"}), 'aggregate items must be unique'),
 });
 export const IfcTimeSeriesSchedule = z.strictObject({
   GlobalId: IfcGloballyUniqueId,
@@ -5374,8 +5374,8 @@ export const IfcTrapeziumProfileDef = z.strictObject({
 });
 export const IfcTrimmedCurve = z.strictObject({
   BasisCurve: $EntityRef,
-  Trim1: z.array(IfcTrimmingSelect).min(1).max(2).refine(r.uniqueItems, 'aggregate items must be unique'),
-  Trim2: z.array(IfcTrimmingSelect).min(1).max(2).refine(r.uniqueItems, 'aggregate items must be unique'),
+  Trim1: z.array(IfcTrimmingSelect).min(1).max(2).refine(items => r.uniqueItems(items, SCHEMA, {"k":"named","name":"IfcTrimmingSelect"}), 'aggregate items must be unique'),
+  Trim2: z.array(IfcTrimmingSelect).min(1).max(2).refine(items => r.uniqueItems(items, SCHEMA, {"k":"named","name":"IfcTrimmingSelect"}), 'aggregate items must be unique'),
   SenseAgreement: z.boolean(),
   MasterRepresentation: IfcTrimmingPreference,
 });
@@ -5427,7 +5427,7 @@ export const IfcUShapeProfileDef = z.strictObject({
   CentreOfGravityInX: IfcPositiveLengthMeasure.nullish(),
 }).superRefine(r.localRuleRefinement(SCHEMA, "IfcUShapeProfileDef", ["IfcUShapeProfileDef.WR21","IfcUShapeProfileDef.WR22"]));
 export const IfcUnitAssignment = z.strictObject({
-  Units: z.array(IfcUnit).min(1).refine(r.uniqueItems, 'aggregate items must be unique'),
+  Units: z.array(IfcUnit).min(1).refine(items => r.uniqueItems(items, SCHEMA, {"k":"named","name":"IfcUnit"}), 'aggregate items must be unique'),
 });
 export const IfcUnitaryEquipmentType = z.strictObject({
   GlobalId: IfcGloballyUniqueId,

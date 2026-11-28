@@ -28,6 +28,7 @@ pub(super) enum FaceGeometry {
     /// A curved B-spline face and its loops, trimmed in parameter space.
     TrimmedBSpline(TrimmedBSplinePlan),
     Cylinder(CylinderPlan),
+    Patch(Box<super::parametric::Patch>),
     Revolution(RevolutionPlan),
     /// A face on a surface of linear extrusion, meshed on that surface.
     Extrusion(ExtrusionMesh),
@@ -50,6 +51,7 @@ impl FaceGeometry {
             Self::BSpline(plan) => plan.evaluate(),
             Self::TrimmedBSpline(plan) => plan.evaluate(),
             Self::Cylinder(plan) => Ok(plan.evaluate()),
+            Self::Patch(plan) => plan.evaluate(),
             Self::Revolution(plan) => Ok(plan.evaluate()),
             Self::Extrusion(mesh) => Ok(mesh.evaluate()),
         }
@@ -104,8 +106,54 @@ pub(crate) fn lower_face(
         .resolve_ref(surface_attr)?
         .ok_or_else(|| Error::geometry("Failed to resolve FaceSurface".to_string()))?;
     let surface_type = surface.ifc_type.as_str().to_uppercase();
+    let (geometry, parameterized, flipped) = lower_surface(face, &surface, &surface_type, decoder, quality, rtc_file_units)?;
+    Ok(FacePlan {
+        geometry,
+        // SameSense is relative to the face's own surface, whose normal a
+        // bounded surface may reverse against the basis it is meshed on.
+        reverse: parameterized
+            && face
+                .get(slot::IfcFaceSurface::SAME_SENSE.index())
+                .and_then(|value| value.as_bool())
+                .unwrap_or(true)
+                == flipped,
+        #[cfg(any(feature = "debug_geometry", feature = "observability"))]
+        face_id: face.id,
+        #[cfg(any(feature = "debug_geometry", feature = "observability"))]
+        surface_type,
+    })
+}
+
+/// The face's geometry on `surface`, whether its triangles follow the
+/// surface's parameterisation (so `SameSense` applies), and whether a bounded
+/// surface reverses the normal of the basis the face is meshed on.
+fn lower_surface(
+    face: &DecodedEntity,
+    surface: &DecodedEntity,
+    surface_type: &str,
+    decoder: &mut EntityDecoder,
+    quality: TessellationQuality,
+    rtc_file_units: Option<(f64, f64, f64)>,
+) -> Result<(FaceGeometry, bool, bool)> {
     let rtc = rtc_file_units.unwrap_or((0.0, 0.0, 0.0));
-    let (geometry, parameterized) = match surface_type.as_str() {
+    let (geometry, parameterized) = match surface_type {
+        // The face's own loops bound it. On an elementary curved basis they
+        // are projected into its parameters; on any other basis the face
+        // meshes as a face directly on it does. A basis that is itself
+        // bounded is not unwrapped again.
+        "IFCCURVEBOUNDEDPLANE" | "IFCCURVEBOUNDEDSURFACE" | "IFCRECTANGULARTRIMMEDSURFACE" => {
+            let Some(basis) = bounds::noting_refusal(face, super::bounded::face_basis(surface, decoder))? else {
+                return Ok((FaceGeometry::Empty, false, false));
+            };
+            let elementary = super::bounded::lower_elementary_face(face, &basis, decoder, quality, rtc);
+            if let Some(geometry) = bounds::noting_refusal(face, elementary)? {
+                return Ok((geometry, false, false));
+            }
+            let basis_type = basis.surface.ifc_type.as_str().to_uppercase();
+            let (geometry, parameterized, _) =
+                lower_surface(face, &basis.surface, &basis_type, decoder, quality, rtc_file_units)?;
+            return Ok((geometry, parameterized, basis.flipped()));
+        }
         "IFCPLANE" => (
             super::surfaces::lower_planar(face, decoder, quality, rtc_file_units)?,
             false,
@@ -113,7 +161,7 @@ pub(crate) fn lower_face(
         "IFCBSPLINESURFACEWITHKNOTS" | "IFCRATIONALBSPLINESURFACEWITHKNOTS" => {
             // Every B-spline face is admitted first, flat or not, so the flat
             // case refuses exactly what the surface path refuses (#10590).
-            let plan = admit_bspline(face, &surface, &surface_type, decoder, quality, rtc)?;
+            let plan = admit_bspline(face, surface, surface_type, decoder, quality, rtc)?;
             // A flat B-spline is its plane: triangulate its bounds, as for an
             // `IfcPlane`, rather than the whole untrimmed control patch. The
             // bounds' winding carries the face's sense, so nothing reverses
@@ -148,19 +196,19 @@ pub(crate) fn lower_face(
             }
         }
         "IFCCYLINDRICALSURFACE" => (
-            super::surfaces::lower_cylindrical(face, &surface, decoder, quality, rtc)?
+            super::surfaces::lower_cylindrical(face, surface, decoder, quality, rtc)?
                 .map_or(FaceGeometry::Empty, FaceGeometry::Cylinder),
             true,
         ),
         "IFCSURFACEOFREVOLUTION" => (
-            super::revolution::lower_revolution(face, &surface, decoder, quality, rtc)?,
+            super::revolution::lower_revolution(face, surface, decoder, quality, rtc)?,
             true,
         ),
         // Curved along its swept curve, or the planar boundary when the
         // curve or loops cannot be placed. Either way the loops' winding
         // carries the face's sense, so nothing reverses it.
         "IFCSURFACEOFLINEAREXTRUSION" => (
-            match super::extrusion::lower_extrusion(face, &surface, decoder, quality, rtc)? {
+            match super::extrusion::lower_extrusion(face, surface, decoder, quality, rtc)? {
                 Some(mesh) => FaceGeometry::Extrusion(mesh),
                 None => super::surfaces::lower_planar(face, decoder, quality, rtc_file_units)?,
             },
@@ -184,18 +232,7 @@ pub(crate) fn lower_face(
             (FaceGeometry::Empty, false)
         }
     };
-    Ok(FacePlan {
-        geometry,
-        reverse: parameterized
-            && !face
-                .get(slot::IfcFaceSurface::SAME_SENSE.index())
-                .and_then(|value| value.as_bool())
-                .unwrap_or(true),
-        #[cfg(any(feature = "debug_geometry", feature = "observability"))]
-        face_id: face.id,
-        #[cfg(any(feature = "debug_geometry", feature = "observability"))]
-        surface_type,
-    })
+    Ok((geometry, parameterized, false))
 }
 
 /// A planar structural face (on an `IfcPlane`, or a bare `IfcFace`), one plan
@@ -249,4 +286,20 @@ fn admit_bspline(
             super::bspline_plan::lower_bspline(surface, decoder, weights, quality, rtc)
         })(),
     )
+}
+
+pub(in crate::processors) fn lower_bounded_item(
+    surface: &DecodedEntity,
+    decoder: &mut EntityDecoder,
+    quality: TessellationQuality,
+    rtc: (f64, f64, f64),
+) -> Result<FacePlan> {
+    Ok(FacePlan {
+        geometry: super::bounded::lower_item_geometry(surface, decoder, quality, rtc)?,
+        reverse: false,
+        #[cfg(any(feature = "debug_geometry", feature = "observability"))]
+        face_id: surface.id,
+        #[cfg(any(feature = "debug_geometry", feature = "observability"))]
+        surface_type: surface.ifc_type.as_str().to_owned(),
+    })
 }

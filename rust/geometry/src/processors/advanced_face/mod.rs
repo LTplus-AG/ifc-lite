@@ -15,6 +15,7 @@ use ifc_lite_core::{DecodedEntity, EntityDecoder};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 mod analytic_plan;
+pub(super) mod bounded;
 pub(super) mod bounds;
 mod bspline;
 mod bspline_budget;
@@ -29,14 +30,17 @@ mod conics;
 mod curves;
 pub(super) mod edge_loop;
 mod extrusion;
+mod parametric;
+mod pcurve_bounds;
 mod plan;
 mod polyline;
 mod revolution;
 mod surfaces;
+mod swept_basis;
 
 pub(super) use bspline_parse::parse_rational_weights;
 pub(super) use bspline_plan::{lower_bspline, BSplinePlan};
-pub(super) use plan::{lower_face, lower_planar_regions, FacePlan};
+pub(super) use plan::{lower_bounded_item, lower_face, lower_planar_regions, FacePlan};
 
 // Re-exported crate-wide: the router (a sibling top-level module, not a
 // descendant of `processors`) drains this once per representation item to

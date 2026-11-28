@@ -19,6 +19,8 @@
 
 mod advanced;
 mod advanced_face;
+mod bounded_surface;
+pub(crate) use bounded_surface::BoundedSurfaceProcessor;
 pub(crate) mod advanced_plan;
 pub(crate) mod alignment;
 pub(crate) mod diagnostic_capture;

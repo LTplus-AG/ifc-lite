@@ -317,7 +317,7 @@ fn outer_bound_regions(rings: &[&Vec<Point3<f64>>]) -> Option<Vec<FaceBounds>> {
 
 /// Every bound of `face` with at least three points, oriented, in order, with
 /// whether it is an `IfcFaceOuterBound`.
-fn read_bounds(
+pub(super) fn read_bounds(
     face: &DecodedEntity,
     decoder: &mut EntityDecoder,
     quality: TessellationQuality,

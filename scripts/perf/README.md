@@ -8,6 +8,15 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
+## Bounded surface body items
+
+The native perf probe gave the same ordered mesh fingerprint on FZK-Haus with
+and without this change (`062a63cfc3cabb10`; 285 meshes, 20,074 triangles).
+Timings were not compared.
+
+Bounded surface items dispatch on their own type, so ordinary faces skip the
+trim sampling. A face whose surface is bounded is meshed from its own loops.
+
 ## Swept-disk miter joints
 
 | Change | Models | Measured | Result |

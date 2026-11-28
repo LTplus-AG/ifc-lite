@@ -173,6 +173,10 @@ pub const LENGTH_ZERO_EPS: f64 = 1e-9;
 /// two ends come from independently evaluated parametrisations.
 pub const CURVE_JUNCTION_EPS: f64 = 1e-6;
 
+/// Endpoints this close meet at a bounded surface's loop or segment joint.
+/// Unit: model length for a bounded plane, basis parameter coordinates for a p-curve.
+pub(crate) const SURFACE_BOUNDARY_JOIN_EPS: f64 = 1e-7;
+
 /// Two consecutive composite-curve segment end points closer than this (per
 /// axis) are the same joint and the repeat is dropped. Unit: model units.
 pub const SEAM_EPS: f64 = 1e-9;
@@ -270,6 +274,10 @@ pub const BSPLINE_INVERT_STEP_CONVERGED: f64 = 1e-13;
 /// breakpoints, and a span within this of 0 or tau is degenerate or full.
 /// Unit: radians.
 pub const ANGLE_EPS: f64 = 1e-6;
+
+/// Allow roundoff in the angle-unit conversion at a full turn or sphere pole.
+/// Unit: radians.
+pub(crate) const SURFACE_ANGLE_LIMIT_EPS: f64 = 1e-12;
 
 /// Arc end points closer than this fraction of `max(radius, 1)` are
 /// coincident, so the arc is a full circle. Unit: relative.

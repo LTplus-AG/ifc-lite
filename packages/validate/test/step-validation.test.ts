@@ -161,3 +161,30 @@ it.each([
     expect(report.findings.map(f => [f.instance, f.rule])).toEqual([[1, rule]]);
   }
 });
+
+it.each([
+  [["IFC4X3_ADD2"], "IFC4X3_DEV_923b0514"],
+  [["IFC4X3_DEV_923b0514"], "IFC4X3_DEV_923b0514"],
+  [["Other", "IFC4"], "IFC4_ADD2_TC1"],
+  [["IFC4X3_UNPUBLISHED"], "unsupported"],
+  [["IFC5"], "unsupported"],
+  [[], "unsupported"],
+] as const)('reports declared and effective schemas through both input paths (#11647)', async (identifiers, schema) => {
+  const { IfcParser } = await import('@ifc-lite/parser');
+  const { validateDataStore } = await import('../src/index.js');
+  const text = file('#1=IFCCARTESIANPOINT(());').replace("FILE_SCHEMA(('IFC4'));", () => "FILE_SCHEMA((" + identifiers.map(id => "'" + id + "'").join(',') + "));");
+  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer, { disableWorkerScan: true });
+  for (const report of [await validateStepText(text), await validateDataStore(store)]) {
+    expect(report.schema).toBe(schema);
+    expect(report.schemaIdentifiers).toEqual(identifiers);
+    if (schema === 'unsupported') {
+      expect(report.valid).toBe(false);
+      expect(report.findings.map(f => f.rule)).toEqual(['schema-not-supported']);
+      expect(report.stats.entityRuleEvaluations).toBe(0);
+    } else {
+      expect(report.findings.length).toBeGreaterThan(0);
+      expect(report.findings.every(f => f.schema === schema)).toBe(true);
+      if (identifiers[0] === 'IFC4X3_ADD2') expect(report.schemaNote).toContain('IFC4X3_DEV_923b0514');
+    }
+  }
+});

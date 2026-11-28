@@ -937,6 +937,23 @@ ENTITY Probe; Target : Choice; END_ENTITY; END_SCHEMA;`);
   }
 });
 
+it('reports qualified DERIVE cycles and preserves genuine indeterminate values (#11647)', async () => {
+  const { schema } = generated(`SCHEMA S; ENTITY Probe; Known : OPTIONAL BOOLEAN;
+DERIVE X : BOOLEAN := X; Y : BOOLEAN := Z; Z : BOOLEAN := Y; Missing : BOOLEAN := Known;
+WHERE Direct : X; Mutual : Y; OptionalValue : Missing; DirectAgain : X; END_ENTITY; END_SCHEMA;`);
+  const text = 'DATA;#1=PROBE($);#2=PROBE(.F.);ENDSEC;';
+  const report = await validateStepText(text, { schema, categories: ['entity_rule'] });
+  expect(report.findings.map(f => [f.instance, f.category, f.rule])).toEqual([1, 2].flatMap(id => [
+    [id, 'evaluation_error', 'Probe.Direct'], [id, 'evaluation_error', 'Probe.Mutual'],
+    ...(id === 2 ? [[id, 'entity_rule', 'Probe.OptionalValue']] : []), [id, 'evaluation_error', 'Probe.DirectAgain'],
+  ]));
+  expect(report.findings.filter(f => f.category === 'evaluation_error').every(f => /cycle.*Probe\.(X|Y)/i.test(f.message))).toBe(true);
+  // A transient authoring instance has the same recursion guard as a STEP instance.
+  const model = runtime.Model.fromStepText(text, schema);
+  const transient = runtime.construct(model, 'PROBE', [undefined]);
+  expect(() => runtime.attr(transient, 'X')).toThrow(/cycle.*Probe\.X/i);
+});
+
 it('uses the declared order of each level of a derived UNIQUE key (#11886, ISO 10303-11 §9.2.2.1)', async () => {
   const { schema, coverage } = generated(`SCHEMA S; TYPE Numbers = BAG OF INTEGER; END_TYPE;
 ENTITY Probe; A, B : INTEGER;

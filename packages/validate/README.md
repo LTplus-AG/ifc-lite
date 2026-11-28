@@ -47,7 +47,7 @@ const store = await new IfcParser().parseColumnar(buffer);
 const report = await validateDataStore(store);
 ```
 
-The release is picked from `FILE_SCHEMA` (`IFC4X3_ADD2` validates with the IFC4X3 rules). The root entry dynamically imports the selected release. A single-file browser IIFE includes all three releases. An ESM build with code splitting can load the selected release’s chunk on demand. `report.notEvaluated` lists rules the generator could not compile; for the bundled schemas it is empty.
+The validator selects the first recognized identifier in `FILE_SCHEMA`. The IFC2X3 tables come from TC1, the IFC4 tables from ADD2 TC1, and the IFC4X3 tables from the development snapshot `IFC4X3_DEV_923b0514`. Files declaring `IFC4X3_ADD2` use that snapshot. Check `report.schema` for the exact EXPRESS table name, `report.schemaIdentifiers` for the file's declarations, and `report.schemaNote` for a substitution or explicit override. Findings produced by a table carry its name in `finding.schema`. An unrecognized or missing declaration produces a `schema-not-supported` finding and `report.schema` is `unsupported`; passing an explicit schema selects that table. The root entry dynamically imports the selected release. A single-file browser IIFE includes all three releases. An ESM build with code splitting can load the selected release’s chunk on demand. `report.notEvaluated` lists rules the generator could not compile; for the bundled schemas it is empty.
 
 ## Validate before writing (zod)
 

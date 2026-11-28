@@ -15,6 +15,15 @@
 /** How long `getMetadata` may take to upload the file and get the response headers. */
 export const METADATA_HEADER_TIMEOUT_MS = 30_000;
 
+/**
+ * The body budget for a client `timeout`: never shorter than the 30 s one
+ * timer used to give the whole request, so no body read ends earlier than it
+ * did before the budgets were split.
+ */
+export function bodyBudgetMs(timeout: number): number {
+  return Math.max(timeout, 30_000);
+}
+
 export interface RequestDeadline {
   readonly signal: AbortSignal;
   /** Start (or restart) the budget: `ms` from now. */

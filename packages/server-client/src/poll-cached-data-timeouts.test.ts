@@ -59,6 +59,16 @@ it('still ends a body that outlasts the client timeout, without a retry', async 
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
 
+it.each(['fetchDataModel', 'getMetadata'] as const)('%s with a short client timeout still gets at least the old 30 s for a body', async method => {
+  const fetcher = slowBody(15_000);
+  vi.stubGlobal('fetch', fetcher);
+  const c = client(10_000);
+  const pending = method === 'fetchDataModel' ? c.fetchDataModel('key') : c.getMetadata(new ArrayBuffer(4));
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(await pending).toBeTruthy();
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
 it('ends a stalled error body at the client timeout with the status, without a retry', async () => {
   vi.spyOn(console, 'debug').mockImplementation(() => {});
   const fetcher = slowBody(10 * 60_000, 503);

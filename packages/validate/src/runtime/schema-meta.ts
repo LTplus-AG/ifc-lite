@@ -45,6 +45,8 @@ export interface EntityMeta {
   attributes: AttributeMeta[];
   /** Inherited explicit attributes this entity redeclares with a narrower type. */
   retyped?: Record<string, AttributeMeta>;
+  /** Local redeclared name to the qualified supertype attribute, including RENAMED roles. */
+  redeclares?: Record<string, string>;
   /** Inherited explicit attributes this entity redeclares as DERIVE (STEP `*`). */
   derivedRedeclarations?: string[];
   /** DERIVE attributes this entity introduces (not redeclarations). */

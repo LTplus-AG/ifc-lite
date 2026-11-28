@@ -65,7 +65,7 @@ export function toTypeRef(spec: TypeSpec, index: SchemaIndex, owner: string): Me
 function entityMeta(e: EntityDecl, index: SchemaIndex): Record<string, unknown> {
   const own = e.explicit.filter((a) => !a.redeclares);
   const retyped = e.explicit.filter((a) => a.redeclares);
-  const derivedRedeclarations = e.derived.filter((d) => d.redeclares && isInheritedExplicit(e, d.redeclares.attribute, index));
+  const derivedRedeclarations = e.derived.filter((d) => d.redeclares && isInheritedExplicit(d.redeclares.entity, d.redeclares.attribute, index));
   const derived = e.derived.filter((d) => !derivedRedeclarations.includes(d));
   const meta: Record<string, unknown> = {
     name: e.name,
@@ -74,10 +74,13 @@ function entityMeta(e: EntityDecl, index: SchemaIndex): Record<string, unknown> 
   };
   if (e.supertypes.length > 1) meta.supertypes = e.supertypes.map(name => index.canonical(name) ?? name);
   else if (e.supertypes[0]) meta.supertype = index.canonical(e.supertypes[0]) ?? e.supertypes[0];
+  const redeclarations = [...retyped, ...e.derived, ...e.inverse].flatMap(a =>
+    a.redeclares ? [[a.name, `${a.redeclares.entity}.${a.redeclares.attribute}`]] : []);
+  if (redeclarations.length) meta.redeclares = Object.fromEntries(redeclarations);
   if (retyped.length) {
-    meta.retyped = Object.fromEntries(retyped.map((a) => [a.redeclares!.attribute, { name: a.name, type: toTypeRef(a.type, index, `${e.name}.${a.name}`), optional: a.optional }]));
+    meta.retyped = Object.fromEntries(retyped.map((a) => [a.name, { name: a.name, type: toTypeRef(a.type, index, `${e.name}.${a.name}`), optional: a.optional }]));
   }
-  if (derivedRedeclarations.length) meta.derivedRedeclarations = derivedRedeclarations.map((d) => d.redeclares!.attribute);
+  if (derivedRedeclarations.length) meta.derivedRedeclarations = derivedRedeclarations.map((d) => d.name);
   if (derived.length) meta.derived = derived.map((d) => d.name);
   if (e.inverse.length) {
     meta.inverse = e.inverse.map((i) => ({
@@ -93,8 +96,9 @@ function entityMeta(e: EntityDecl, index: SchemaIndex): Record<string, unknown> 
   return meta;
 }
 
-function isInheritedExplicit(e: EntityDecl, attribute: string, index: SchemaIndex): boolean {
-  return index.chain(e).slice(0, -1).some((level) => level.explicit.some((a) => a.name.toUpperCase() === attribute.toUpperCase()));
+function isInheritedExplicit(group: string, attribute: string, index: SchemaIndex): boolean {
+  const entity = index.entity(group);
+  return !!entity && index.chain(entity).some((level) => level.explicit.some((a) => a.name.toUpperCase() === attribute.toUpperCase()));
 }
 
 function typeMeta(t: TypeDecl, index: SchemaIndex): Record<string, unknown> {

@@ -6966,6 +6966,12 @@ export const META: SchemaMeta = {
     }
    ],
    "supertype": "IfcGeometricRepresentationContext",
+   "redeclares": {
+    "WorldCoordinateSystem": "IfcGeometricRepresentationContext.WorldCoordinateSystem",
+    "CoordinateSpaceDimension": "IfcGeometricRepresentationContext.CoordinateSpaceDimension",
+    "TrueNorth": "IfcGeometricRepresentationContext.TrueNorth",
+    "Precision": "IfcGeometricRepresentationContext.Precision"
+   },
    "derivedRedeclarations": [
     "WorldCoordinateSystem",
     "CoordinateSpaceDimension",
@@ -9289,6 +9295,9 @@ export const META: SchemaMeta = {
    "abstract": false,
    "attributes": [],
    "supertype": "IfcDerivedProfileDef",
+   "redeclares": {
+    "Operator": "IfcDerivedProfileDef.Operator"
+   },
    "derivedRedeclarations": [
     "Operator"
    ]
@@ -9789,6 +9798,10 @@ export const META: SchemaMeta = {
     }
    ],
    "supertype": "IfcEdge",
+   "redeclares": {
+    "EdgeStart": "IfcEdge.EdgeStart",
+    "EdgeEnd": "IfcEdge.EdgeEnd"
+   },
    "derivedRedeclarations": [
     "EdgeStart",
     "EdgeEnd"
@@ -14799,6 +14812,9 @@ export const META: SchemaMeta = {
     }
    ],
    "supertype": "IfcNamedUnit",
+   "redeclares": {
+    "Dimensions": "IfcNamedUnit.Dimensions"
+   },
    "derivedRedeclarations": [
     "Dimensions"
    ]

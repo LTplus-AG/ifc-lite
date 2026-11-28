@@ -195,8 +195,8 @@ export function collectStoreys(
         if (z !== undefined && declared && storeyInRange(authored, bounds.min.y, bounds.max.y)) {
           elevation = authored;
           rise = relative - z;
-        } else if (z === undefined && storeyInRange(relative, bounds.min.y, bounds.max.y)) {
-          // Without placement, Elevation may already be relative to the model frame.
+        } else if (z === undefined) {
+          // Keep the hierarchy value when the offset-adjusted floor falls outside the bounds.
           elevation = relative;
         }
       }

@@ -208,6 +208,24 @@ for (const buildingZ of [0, 500]) {
   });
 }
 
+it('#11817 keeps the upper clamp for an unplaced storey above the source bounds', async () => {
+  const model = bounded('a', 2);
+  model.geometryResult!.coordinateInfo.originShift.y = 100;
+  load({ ...model, ifcDataStore: await parseStoreys(placedStorey('3000.', '$')) });
+  act(() => useViewerStore.setState({
+    modelPlacement: {
+      ...emptyPlacementState(),
+      placements: new Map([['a', { translation: [0, 0, 2], rotation: { angle: 0, pivot: [0, 0, 0] }, locked: false }]]),
+    },
+  }));
+  const ui = render(<><HudPopover><SectionActivePlaneRow /></HudPopover><StoreyFloorplanButton /></>);
+  openStoreyMenu(ui);
+  click(storeyRows('Level 1')[0]);
+  assert.equal(s().sectionPlane.position, 100, 'the toolbar cuts at the top of the moved [2, 4] bounds');
+  cutFromPlan(ui, 'a', 5);
+  assert.equal(s().sectionPlane.position, 100, 'the floor plan cuts at the same height');
+});
+
 const sharedPlacementStoreys = groundStorey.replace('(#5));', '(#5,#8));')
   .replace('#11=IFCLOCALPLACEMENT', "#8=IFCBUILDINGSTOREY('0Story0000000000000002',$,'Level 2',$,$,#14,$,$,.ELEMENT.,3000.);\n#11=IFCLOCALPLACEMENT");
 

@@ -24,9 +24,7 @@ const ZERO: Offset = [0, 0, 0];
 export interface ModelYaw { angle: number; px: number; pz: number }
 
 export function yawEqual(a: ModelYaw | null, b: ModelYaw | null): boolean {
-  if (!a && !b) return true;
-  if (!a || !b) return false;
-  return a.angle === b.angle && a.px === b.px && a.pz === b.pz;
+  return a === b || (!!a && !!b && a.angle === b.angle && a.px === b.px && a.pz === b.pz);
 }
 
 /** Validate before storing an offset, including when no drawables exist yet. */
@@ -38,11 +36,8 @@ export function assertModelTranslation(modelIndex: number, offset: Offset): void
 
 /** Validate a heading before storing it (see `ModelTranslations.setYaw`). */
 export function assertModelYaw(yaw: ModelYaw | null): void {
-  if (yaw && (!Number.isFinite(yaw.angle)
-    || !Number.isFinite(yaw.px) || !Number.isFinite(Math.fround(yaw.px))
-    || !Number.isFinite(yaw.pz) || !Number.isFinite(Math.fround(yaw.pz)))) {
-    throw new Error('Model rotation requires a finite angle and pivot.');
-  }
+  const f32Finite = (v: number) => Number.isFinite(Math.fround(v)); // also rejects NaN/Infinity before rounding
+  if (yaw && !(Number.isFinite(yaw.angle) && f32Finite(yaw.px) && f32Finite(yaw.pz))) throw new Error('Model rotation requires a finite angle and pivot.');
 }
 
 function sum(a: Offset, b: Offset): [number, number, number] {

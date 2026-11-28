@@ -4,7 +4,7 @@
 
 import { offerErrorReport } from './error-reports/context';
 import { isFeatureEnabled } from './features/index.js';
-import posthogClient, { type PostHogConfig } from 'posthog-js';
+import type { PostHog, PostHogConfig } from 'posthog-js';
 import {
   clearStoredAnalyticsIdentity,
   isAnalyticsOptedOut,
@@ -119,16 +119,17 @@ export function ensureCapturableStack(err: unknown): unknown {
 const key = import.meta.env?.VITE_POSTHOG_KEY;
 const host = import.meta.env?.VITE_POSTHOG_HOST;
 
-// posthog-js is browser-only: under Node its methods aren't callable, and
-// even in the browser calling capture() without init() logs errors. The
-// no-op fallback keeps every call site guard-free in tests and in builds
-// without a PostHog key.
-const enabled = Boolean(key && host) && typeof posthogClient?.init === 'function';
+// posthog-js is loaded on demand, when PostHog may start (after the notice,
+// never for an opted-out visitor), so it is not part of the first paint and
+// is never downloaded for a visitor it may not run for. Until then every call
+// goes to the held queue (or nowhere, in a build without a key or in Node).
+const enabled = Boolean(key && host) && typeof window !== 'undefined';
+let posthogClient: PostHog | null = null;
 
 // Only the PostHog surface the viewer actually calls. Extend this type AND
 // the noop fallback together before using a new method at a call site — the
 // narrow type is what keeps keyless/Node environments crash-free.
-type AnalyticsClient = Pick<typeof posthogClient, 'capture' | 'captureException'>;
+type AnalyticsClient = Pick<PostHog, 'capture' | 'captureException'>;
 
 /** Mark consenting SDK sessions, including visits with no model load. */
 export function createViewerSessionStartRecorder(
@@ -173,8 +174,8 @@ export function createViewerSessionStartRecorder(
 }
 
 const recordViewerSessionStart = createViewerSessionStartRecorder(
-  () => posthogClient.capture('viewer_session_started'),
-  () => posthogClient.get_session_id(),
+  () => { posthogClient?.capture('viewer_session_started'); },
+  () => posthogClient?.get_session_id() ?? '',
   isAnalyticsOptedOut,
 );
 
@@ -186,44 +187,49 @@ export { createAnalyticsStarter, createHeldAnalytics, listenForUncaught };
 
 let client: AnalyticsClient | null = null;
 
-function initPostHog(): void {
-  // PostHog's own exception autocapture takes over from here.
-  stopUncaught();
+async function initPostHog(): Promise<void> {
   try {
-    posthogClient.init(key as string, analyticsInitConfig(host as string));
+    const { default: sdk } = await import('posthog-js');
+    // The visitor may have opted out while the SDK was loading.
+    if (isAnalyticsOptedOut()) return;
+    // PostHog's own exception autocapture takes over from here.
+    stopUncaught();
+    sdk.init(key as string, analyticsInitConfig(host as string));
+    posthogClient = sdk;
     // The viewer's own setting decides; an older build may have left
     // PostHog's stored consent at "opted out" after the visitor opted back in.
-    if (posthogClient.has_opted_out_capturing()) posthogClient.opt_in_capturing({ captureEventName: false });
+    if (sdk.has_opted_out_capturing()) sdk.opt_in_capturing({ captureEventName: false });
     // Register build attribution as super-properties so every event (incl.
     // ifc_model_loaded) carries the deploy it was served from — this is what
     // lets field perf regressions be pinned to a specific release. Guarded with
     // typeof for the Node test runner, where the Vite `define` constants that
     // back __APP_VERSION__/__BUILD_SHA__ are not injected.
-    posthogClient.register({
+    sdk.register({
       app_version: typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : 'dev',
       app_build_sha: typeof __BUILD_SHA__ === 'string' ? __BUILD_SHA__ : 'dev',
     });
     client = {
-      capture: posthogClient.capture.bind(posthogClient),
+      capture: sdk.capture.bind(sdk),
       // Normalize away the DOMException-with-no-.stack case (see
       // ensureCapturableStack above) before it reaches posthog-js's coercer.
       captureException: (err, additionalProperties) =>
-        posthogClient.captureException(ensureCapturableStack(err), additionalProperties),
+        sdk.captureException(ensureCapturableStack(err), additionalProperties),
     };
     // An explicit capture creates the initial session even on a visit with no
     // interaction; the callback catches later idle-tab session rotations.
     recordViewerSessionStart.startNow();
-    posthogClient.onSessionId(recordViewerSessionStart.onSessionId);
+    sdk.onSessionId(recordViewerSessionStart.onSessionId);
     held.flush(client);
   } catch (err) {
     console.warn('[analytics] PostHog init failed; analytics disabled', err);
+  } finally {
+    held.clear();
   }
-  held.clear();
 }
 
 const starter = createAnalyticsStarter({
   configured: enabled,
-  init: initPostHog,
+  init: () => { void initPostHog(); },
   isOptedOut: isAnalyticsOptedOut,
   // A host that switches the notice off (`privacy.notice`) informs its
   // visitors itself, so its analytics need not wait for ours.
@@ -253,7 +259,7 @@ export function startAnalytics(): void {
 }
 
 /** Events before PostHog may start; see createHeldAnalytics. A build without a key holds nothing. */
-const held = createHeldAnalytics(100, enabled, ensureCapturableStack, sendAsUnhandled(posthogClient));
+const held = createHeldAnalytics(100, enabled, ensureCapturableStack, sendAsUnhandled(() => posthogClient));
 const stopUncaught = enabled && typeof window !== 'undefined'
   ? listenForUncaught(window, held.holdUncaught, isAnalyticsOptedOut)
   : () => undefined;
@@ -263,9 +269,9 @@ subscribeAnalyticsConsent(() => {
   try {
     if (isAnalyticsOptedOut()) {
       held.clear();
-      if (enabled && client && !posthogClient.has_opted_out_capturing()) posthogClient.opt_out_capturing();
+      if (posthogClient && !posthogClient.has_opted_out_capturing()) posthogClient.opt_out_capturing();
       clearStoredAnalyticsIdentity();
-    } else if (enabled && client && posthogClient.has_opted_out_capturing()) {
+    } else if (posthogClient?.has_opted_out_capturing()) {
       posthogClient.opt_in_capturing({ captureEventName: false });
       // Capture now, letting the SDK rotate an expired session ID before attaching it.
       recordViewerSessionStart.startNow();
@@ -297,7 +303,7 @@ export const posthog: AnalyticsClient = consentAwareAnalyticsClient({
  * rather than blocking startup on the flags request.
  */
 export function readAnalyticsFeatureFlag(key: string): boolean | string | undefined {
-  if (!enabled || !client || isAnalyticsOptedOut()) return undefined;
+  if (!posthogClient || isAnalyticsOptedOut()) return undefined;
   try {
     return posthogClient.getFeatureFlag(key) ?? undefined;
   } catch (error) {

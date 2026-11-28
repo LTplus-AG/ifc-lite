@@ -154,9 +154,9 @@ export function createHeldAnalytics(cap: number, holdFromStart: boolean, prepare
  * Held uncaught errors go out as unhandled, like PostHog's own autocapture, so
  * the scrubber's uncaught-only noise gates apply to them too.
  */
-export function sendAsUnhandled(sdk: Pick<PostHog, 'exceptions'>): SendUncaught {
+export function sendAsUnhandled(getSdk: () => Pick<PostHog, 'exceptions'> | null): SendUncaught {
   return (target, error, properties) => {
-    const exceptions = sdk.exceptions;
+    const exceptions = getSdk()?.exceptions;
     if (!exceptions) return void target.captureException(error, properties);
     exceptions.sendExceptionEvent({ ...exceptions.buildProperties(error, { handled: false }), ...properties });
   };

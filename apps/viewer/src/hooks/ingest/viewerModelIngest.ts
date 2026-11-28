@@ -96,16 +96,25 @@ export function createMinimalGlbDataStore(buffer: ArrayBuffer, meshCount: number
   });
 }
 
+/**
+ * The highest express id a model owns, the bound its federation id range is registered with. `instancedOnly`
+ * is `GeometryResult.instancedGeometryAabbs`: entities drawn only through GPU instances have no flat mesh, and a
+ * server-processed model registers before its properties (the data store) arrive, so without them an instanced
+ * entity above the highest flat id would fall outside the range and collide with the next model's ids.
+ */
 export function getMaxExpressId(
   dataStore: IfcDataStore | null,
   meshes: MeshData[],
   pointClouds: readonly Pick<PointCloudAsset, 'expressId'>[] = [],
+  instancedOnly?: ReadonlyMap<number, unknown> | null,
 ): number {
   const maxExpressIdFromMeshes = meshes.reduce((max, mesh) => Math.max(max, mesh.expressId), 0);
   // Same rule as the allocator floor, so the ownership bound and the floor cannot diverge.
   const maxExpressIdFromEntities = sourceWatermark(dataStore);
   const maxExpressIdFromPoints = pointClouds.reduce((max, asset) => Math.max(max, asset.expressId), 0);
-  return Math.max(maxExpressIdFromMeshes, maxExpressIdFromEntities, maxExpressIdFromPoints);
+  let maxExpressIdFromInstances = 0;
+  for (const id of instancedOnly?.keys() ?? []) if (id > maxExpressIdFromInstances) maxExpressIdFromInstances = id;
+  return Math.max(maxExpressIdFromMeshes, maxExpressIdFromEntities, maxExpressIdFromPoints, maxExpressIdFromInstances);
 }
 
 /**

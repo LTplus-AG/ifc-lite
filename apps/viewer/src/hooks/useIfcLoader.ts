@@ -549,7 +549,7 @@ export function useIfcLoader() {
           const { preAlignment, federationAlignmentStatus, alignmentReference, landXmlAssumptionsApplied, ifcSharedVerticalDatumAssumed } = spatialFinalize;
 
           // Federation registry: transform expressIds to globally-unique ids.
-          const maxExpressId = getMaxExpressId(dataStore, geometryResult.meshes, geometryResult.pointClouds);
+          const maxExpressId = getMaxExpressId(dataStore, geometryResult.meshes, geometryResult.pointClouds, geometryResult.instancedGeometryAabbs);
           const idOffset = registerModelOffset(modelId, maxExpressId);
           if (idOffset > 0) {
             // Every express id the mesh carries — the element, its texture ref
@@ -636,7 +636,7 @@ export function useIfcLoader() {
         let idOffset = 0;
         let maxExpressId = 0;
         if (geometryResult) {
-          maxExpressId = getMaxExpressId(dataStore, geometryResult.meshes, geometryResult.pointClouds);
+          maxExpressId = getMaxExpressId(dataStore, geometryResult.meshes, geometryResult.pointClouds, geometryResult.instancedGeometryAabbs);
           idOffset = registerModelOffset(modelId, maxExpressId);
         }
 

@@ -116,7 +116,8 @@ export class SharedShapeRouting {
       }
       if (candidates.length === 0) continue;
       const key = shape.stream_wide ? `${shape.vertex_start}:${shape.positions.length}:${shape.index_start}:${shape.indices.length}` : null;
-      const total = (key === null ? 0 : this.seen.get(key) ?? 0) + candidates.length;
+      // The block's rows the decoder already drew flat (a lone first row in an earlier batch) count toward the gate too.
+      const total = (key === null ? 0 : this.seen.get(key) ?? shape.flat_before ?? 0) + candidates.length;
       if (key !== null) this.seen.set(key, total);
       if (total >= INSTANCE_MIN_OCCURRENCES) instanced.push({ ...shape, occurrences: candidates });
       else for (const occ of candidates) flat.push(occurrenceMesh(shape, occ));

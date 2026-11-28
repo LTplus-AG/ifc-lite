@@ -58,6 +58,12 @@ export interface SharedShape {
    * whose offsets restart per batch.
    */
   stream_wide: boolean;
+  /**
+   * Rows naming this block that earlier table sets of the stream decoded FLAT, before anything showed the block
+   * repeats (a lone first row in its batch). They are in `meshes` already, not in `occurrences`; a consumer
+   * counting the block's occurrences model-wide adds them. Constant once the block has been shared.
+   */
+  flat_before?: number;
   /** Y-up, relative to each occurrence's origin, unrotated. */
   positions: Float32Array;
   normals: Float32Array;
@@ -78,6 +84,8 @@ export interface SharedShapeGeometry {
  */
 export class SharedShapeTracker {
   readonly seen = new Set<string>();
+  /** Per block, the instanceable rows decoded flat before the block was shared. */
+  readonly flat = new Map<string, number>();
 }
 
 const IDENTITY = [1, 0, 0, 0, 1, 0, 0, 0, 1];
@@ -148,12 +156,15 @@ export function buildSharedShapesFromTables(
     const shared = key !== null && ((counts.get(key) ?? 0) > 1 || tracker?.seen.has(key) === true);
     if (!shared) {
       meshes.push(buildFlatMesh(c, i));
+      if (key !== null && tracker) tracker.flat.set(key, (tracker.flat.get(key) ?? 0) + 1);
       continue;
     }
     let shape = shapes.get(key);
     if (!shape) {
       const block = readFlatBlock(c, i);
-      shape = { vertex_start: c.vertexStarts[i], index_start: c.indexStarts[i], stream_wide: streamWide, ...block, occurrences: [] };
+      const flatBefore = tracker?.flat.get(key) ?? 0;
+      shape = { vertex_start: c.vertexStarts[i], index_start: c.indexStarts[i], stream_wide: streamWide,
+        ...(flatBefore > 0 ? { flat_before: flatBefore } : {}), ...block, occurrences: [] };
       shapes.set(key, shape);
     }
     shape.occurrences.push(occurrenceOf(c, i));

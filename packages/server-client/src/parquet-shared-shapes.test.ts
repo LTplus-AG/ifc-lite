@@ -133,6 +133,7 @@ describe('buildSharedShapesFromTables', () => {
     const second = buildSharedShapesFromTables(meshTable([{ id: 2, block: 0, origin: [4, 0, 0] }]), vertexTable, indexTable, tracker);
     expect(second.meshes).toEqual([]);
     expect(second.shapes.map((s) => [s.vertex_start, s.stream_wide, s.occurrences.map((o) => o.express_id)])).toEqual([[0, true, [2]]]);
+    expect(second.shapes[0].flat_before).toBe(1); // batch 1's lone row, drawn flat, still counts for the block
     // Without the tracker the same batch stays flat.
     expect(buildSharedShapesFromTables(meshTable([{ id: 2, block: 0 }]), vertexTable, indexTable).shapes).toEqual([]);
   });

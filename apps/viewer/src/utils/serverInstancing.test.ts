@@ -138,6 +138,12 @@ test('routing instances only what the local partition would: opaque, unclassed, 
   ({ instanced, flat } = routing.split([shape(more)]));
   assert.deepEqual(instanced.flatMap((s) => s.occurrences.map((o) => o.express_id)), [20, 21, 22]);
   assert.deepEqual(flat.map((m) => m.express_id), [23, 24], 'transparent and class-toggled occurrences stay flat');
+  // Rows the decoder drew flat before the block repeated count too: 1 flat + 7 occurrences reach the gate of 8.
+  const seven = Array.from({ length: INSTANCE_MIN_OCCURRENCES - 1 }, (_, i) => occ(40 + i, [i, 9, 0]));
+  ({ instanced } = new SharedShapeRouting().split([shape(seven, { flat_before: 1 })]));
+  assert.equal(instanced[0]?.occurrences.length, INSTANCE_MIN_OCCURRENCES - 1);
+  ({ instanced } = new SharedShapeRouting().split([shape(seven)]));
+  assert.equal(instanced.length, 0, 'without the flat row the same seven stay below the gate');
   // A batch-local shape is judged on its own batch.
   ({ instanced } = routing.split([shape(few, { stream_wide: false })]));
   assert.equal(instanced.length, 0);

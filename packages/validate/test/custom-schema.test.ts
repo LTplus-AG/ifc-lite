@@ -930,3 +930,17 @@ UNIQUE BySet : Members; ByBag : Counts; ByRepeated : Repeated; ByRows : Rows; By
     [3, 'Probe.ByRepeated'], [2, 'Probe.ByRows'], [3, 'Probe.ByRows'], [3, 'Probe.ByList'],
   ]);
 });
+
+it('constructs nested SET values after applying their member declarations (#11886)', async () => {
+  const { schema, coverage } = generated(`SCHEMA S; TYPE Numbers = BAG OF INTEGER; END_TYPE;
+TYPE Rows = SET OF Numbers; END_TYPE;
+FUNCTION CountRows(V : Rows) : INTEGER; RETURN(SIZEOF(V)); END_FUNCTION;
+FUNCTION MakeRows(A,B : INTEGER) : Rows; RETURN([[A,B],[B,A]]); END_FUNCTION;
+ENTITY Probe; A, B : INTEGER; DERIVE Singles : SET OF INTEGER := [A,A]; Groups : Rows := [[A,B],[B,A]];
+WHERE SingleCount : SIZEOF(Singles) = 1; GroupCount : SIZEOF(Groups) = 1;
+ParamCount : CountRows([[A,B],[B,A]]) = 1; ReturnCount : SIZEOF(MakeRows(A,B)) = 1;
+END_ENTITY; END_SCHEMA;`);
+  expect(coverage.unsupported).toEqual([]);
+  const report = await validateStepText('DATA;#1=PROBE(1,2);ENDSEC;', { schema, categories: ['entity_rule'] });
+  expect(report.findings).toEqual([]);
+});

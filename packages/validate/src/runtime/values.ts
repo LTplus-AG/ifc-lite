@@ -67,7 +67,7 @@ export const LOWER_BOUND: unique symbol = Symbol('LOWER_BOUND');
 /** Marks an aggregate with SET semantics: union, difference and intersection keep members unique. */
 export const IS_SET: unique symbol = Symbol('IS_SET');
 
-type AggregateKind = 'BAG' | 'SET' | 'LIST' | 'ARRAY' | 'AGGREGATE';
+export type AggregateKind = 'BAG' | 'SET' | 'LIST' | 'ARRAY' | 'AGGREGATE';
 const KIND: unique symbol = Symbol('AGGREGATE_KIND');
 
 export interface Aggregate extends Array<Value> {
@@ -97,17 +97,6 @@ export function markAggregate(a: Aggregate, kind?: AggregateKind): Aggregate {
 
 export function markSet(a: Aggregate): Aggregate {
   return markAggregate(a, 'SET');
-}
-
-/** Apply a DERIVE or FUNCTION declaration to a fresh value, including nested aggregates. */
-export function aggregateResult(value: Value, kinds: readonly AggregateKind[]): Value {
-  function annotate(v: Value, level: number): Value {
-    if (level === kinds.length || !isAggregate(v)) return v;
-    const out = v.map(item => annotate(item, level + 1));
-    if (v[LOWER_BOUND] !== undefined) withLowerBound(out, lowerBound(v));
-    return markAggregate(out, kinds[level] === 'AGGREGATE' ? aggregateKind(v) : kinds[level]);
-  }
-  return annotate(value, 0);
 }
 
 export function isAggregate(v: Value): v is Aggregate {

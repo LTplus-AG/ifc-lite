@@ -193,10 +193,7 @@ export class StatementTranslator {
       type = this.resolveType(type.of);
     }
     if (!kinds.some(kind => kind === 'SET' || kind === 'BAG')) return value;
-    if (!derived && kinds[0] === 'SET') {
-      value = `r.assignSet(${value})`;
-      if (kinds.length === 1) return value;
-    }
+    if (!derived && kinds.length === 1 && kinds[0] === 'SET') return `r.assignSet(${value})`;
     return `r.aggregateResult(${value}, ${JSON.stringify(kinds)})`;
   }
 

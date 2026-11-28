@@ -38,6 +38,7 @@ export function validateModel(m: Model, options: ValidateOptions = {}): Validati
   if (wants('unique_rule')) checkUniqueRules(m, findings);
   if (wants('global_rule') || evaluateErrors) checkGlobalRules(m, findings);
   const kept = findings.filter((f) => f.category === 'evaluation_error' || wants(f.category));
+  for (const finding of kept) finding.schema = m.schema.name;
   return {
     schema: m.schema.name,
     valid: kept.length === 0,

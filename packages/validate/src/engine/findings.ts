@@ -14,6 +14,7 @@ export type FindingCategory =
   | 'evaluation_error';
 
 export type SchemaCheck =
+  | 'schema-not-supported'
   | 'unknown-entity'
   | 'abstract'
   | 'record-syntax'
@@ -27,6 +28,8 @@ export type SchemaCheck =
 
 export interface ValidationFinding {
   category: FindingCategory;
+  /** Generated EXPRESS schema whose checks produced this finding, when available. */
+  schema?: string;
   /** `IfcWall.CorrectPredefinedType`, `IfcRoot.UR1`, or a {@link SchemaCheck} for `schema` findings. */
   rule: string;
   instance?: number;
@@ -44,7 +47,12 @@ export interface NotEvaluated {
 }
 
 export interface ValidationReport {
+  /** Exact EXPRESS table name, or 'unsupported' when no table was used. */
   schema: string;
+  /** FILE_SCHEMA names in declaration order for STEP and parsed-store inputs. */
+  schemaIdentifiers?: string[];
+  /** Explains when validation uses tables other than the declared schema. */
+  schemaNote?: string;
   valid: boolean;
   findings: ValidationFinding[];
   /** Rules present in the schema that this run did not evaluate, and why. */

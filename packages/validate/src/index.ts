@@ -23,11 +23,12 @@ export type SchemaRelease = 'IFC2X3' | 'IFC4' | 'IFC4X3';
 
 /** The generated release that validates a FILE_SCHEMA identifier (`IFC4X3_ADD2` -> IFC4X3). */
 export function releaseFor(identifier: string): SchemaRelease | undefined {
-  const id = identifier.toUpperCase();
-  if (id.startsWith('IFC4X3')) return 'IFC4X3';
-  if (id === 'IFC4' || id.startsWith('IFC4_')) return 'IFC4';
-  if (id.startsWith('IFC2X3')) return 'IFC2X3';
-  return undefined;
+  switch (identifier.toUpperCase()) {
+    case 'IFC2X3': case 'IFC2X3_TC1': return 'IFC2X3';
+    case 'IFC4': case 'IFC4_ADD1': case 'IFC4_ADD2': case 'IFC4_ADD2_TC1': return 'IFC4';
+    case 'IFC4X3': case 'IFC4X3_ADD1': case 'IFC4X3_ADD2': case 'IFC4X3_DEV_923B0514': return 'IFC4X3';
+    default: return undefined;
+  }
 }
 
 export async function loadSchema(release: SchemaRelease): Promise<SchemaRuntime> {
@@ -38,16 +39,34 @@ export async function loadSchema(release: SchemaRelease): Promise<SchemaRuntime>
   }
 }
 
-export function fileSchemaIdentifier(stepText: string): string | undefined {
+function fileSchemaIdentifiers(stepText: string): string[] {
   const names = headerRecords(stepText).get('FILE_SCHEMA')?.filter(record => record !== undefined).at(-1)?.[0];
-  return Array.isArray(names) && typeof names[0] === 'string' ? names[0] : undefined;
+  return Array.isArray(names) ? names.filter((name): name is string => typeof name === 'string') : [];
 }
 
-async function schemaOrThrow(identifier: string | undefined, schema?: SchemaRuntime): Promise<SchemaRuntime> {
-  if (schema) return schema;
-  const release = identifier ? releaseFor(identifier) : undefined;
-  if (!release) throw new Error(`No generated validator for FILE_SCHEMA ${identifier ?? '(missing)'}`);
-  return loadSchema(release);
+export function fileSchemaIdentifier(stepText: string): string | undefined {
+  return fileSchemaIdentifiers(stepText)[0];
+}
+
+async function validateInput(schemaIdentifiers: string[], override: SchemaRuntime | undefined, run: (schema: SchemaRuntime) => ValidationReport): Promise<ValidationReport> {
+  const requested = schemaIdentifiers.find(id => releaseFor(id) !== undefined);
+  const release = requested && releaseFor(requested);
+  const schema = override ?? (release ? await loadSchema(release) : undefined);
+  if (!schema) {
+    return {
+      schema: 'unsupported', schemaIdentifiers, valid: false,
+      findings: [{ category: 'schema', rule: 'schema-not-supported', message: `No generated validator for FILE_SCHEMA ${schemaIdentifiers.join(', ') || '(missing)'}` }],
+      notEvaluated: [], stats: { instances: 0, entityRuleEvaluations: 0, typeRuleEvaluations: 0, milliseconds: 0 },
+    };
+  }
+  const report = run(schema);
+  report.schemaIdentifiers = schemaIdentifiers;
+  if (override && schemaIdentifiers.length && !schemaIdentifiers.some(id => id.toUpperCase() === schema.upperName)) {
+    report.schemaNote = `Explicit schema override uses ${schema.name}.`;
+  } else if (!override && requested && requested.toUpperCase() !== schema.upperName) {
+    report.schemaNote = `FILE_SCHEMA ${requested} was validated with the bundled ${schema.name} tables.`;
+  }
+  return report;
 }
 
 export interface ValidateInput extends ValidateOptions {
@@ -57,8 +76,8 @@ export interface ValidateInput extends ValidateOptions {
 
 /** Validate an IFC-SPF (STEP) text. */
 export async function validateStepText(text: string, options: ValidateInput = {}): Promise<ValidationReport> {
-  const schema = await schemaOrThrow(fileSchemaIdentifier(text), options.schema);
-  return validateModel(Model.fromStepText(text, schema), { headerText: text, ...options });
+  return validateInput(fileSchemaIdentifiers(text), options.schema, schema =>
+    validateModel(Model.fromStepText(text, schema), { headerText: text, ...options }));
 }
 
 export interface DataStoreLike extends StepRecordSource {
@@ -81,8 +100,9 @@ function readHeader(source: DataStoreLike['source']): string {
 
 /** Validate a model parsed by `@ifc-lite/parser` (its `IfcDataStore`). */
 export async function validateDataStore(store: DataStoreLike, options: ValidateInput = {}): Promise<ValidationReport> {
-  const identifier = store.sourceHeader?.schemaIdentifiers?.[0] ?? store.schemaVersion;
-  const schema = await schemaOrThrow(identifier, options.schema);
   const headerText = options.headerText ?? readHeader(store.source);
-  return validateModel(Model.fromDataStore(store, schema), { ...options, headerText });
+  const declared = fileSchemaIdentifiers(headerText);
+  const identifiers = declared.length ? declared : store.sourceHeader?.schemaIdentifiers ?? [];
+  return validateInput(identifiers, options.schema, schema =>
+    validateModel(Model.fromDataStore(store, schema), { ...options, headerText }));
 }

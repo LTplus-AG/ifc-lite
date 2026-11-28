@@ -46,14 +46,7 @@ export class ResolvedEntity {
   }
 
   slot(name: string, group?: string): AttributeSlot | undefined {
-    if (group) {
-      const qualified = this.slots.get(`${group}.${name}`);
-      if (qualified) return qualified;
-      const parent = this.chain.find(level => level.upper === group);
-      const inherited = parent?.slots.get(name);
-      if (inherited?.k === 'inverse' || inherited?.k === 'derived') return inherited;
-    }
-    return this.slots.get(name);
+    return (group && this.slots.get(`${group}.${name}`)) || this.slots.get(name);
   }
 
   isA(upperName: string): boolean {
@@ -195,58 +188,63 @@ export class SchemaRuntime {
     };
     visit(e);
     e.chain = chain;
-    const derivedHere = new Set<string>();
-    const retyped = new Map<string, AttributeMeta>();
-    const origins = new Map<string, string>();
-    for (const level of chain) {
-      for (const name of level.meta.derivedRedeclarations ?? []) derivedHere.add(name.toUpperCase());
-      for (const [name, attr] of Object.entries(level.meta.retyped ?? {})) {
-        const origin = origins.get(name.toUpperCase()) ?? name.toUpperCase();
-        retyped.set(origin, attr);
-        origins.set(attr.name.toUpperCase(), origin);
-      }
-    }
+    // Origins identify physical roles. Each group keeps its own view of inherited names and aliases.
+    const groups = new Map<string, Map<string, string>>();
+    type Role = Exclude<AttributeSlot, { k: 'inverse' }> | { k: 'inverse'; inverse: InverseMeta & { declaredBy: string } };
+    const roles = new Map<string, Role>();
     for (const level of chain) {
       e.ancestors.add(level.upper);
-      for (const attr of level.meta.attributes) {
-        const upper = attr.name.toUpperCase();
-        const narrowed = retyped.get(upper);
-        const resolved: ResolvedAttribute = {
-          ...(narrowed ?? attr), declaredBy: level.name, derived: derivedHere.has(upper),
-        };
-        const slot: AttributeSlot = { k: 'explicit', index: e.attributes.length, attribute: resolved };
-        if (e.slots.has(upper)) {
-          const old = e.slots.get(upper)!;
-          if (old.k === 'explicit') e.slots.set(`${old.attribute.declaredBy.toUpperCase()}.${upper}`, old);
-          e.slots.set(`${level.upper}.${upper}`, slot);
+      const visible = new Map<string, string>();
+      for (const parent of level.supertypes) {
+        for (const [name, origin] of groups.get(parent.upper)!) visible.set(name, origin);
+      }
+      const originOf = (name: string, inherited?: string): string => {
+        const target = level.meta.redeclares?.[name];
+        if (target) {
+          const [group, attribute] = target.toUpperCase().split('.');
+          return groups.get(group)?.get(attribute) ?? target.toUpperCase();
         }
-        e.slots.set(upper, slot);
-        if (narrowed) e.slots.set(narrowed.name.toUpperCase(), slot);
-        e.attributes.push(resolved);
+        // Older generated tables recorded the inherited name alone.
+        return (inherited && visible.get(inherited.toUpperCase())) || `${level.upper}.${name.toUpperCase()}`;
+      };
+      for (const attr of level.meta.attributes) {
+        const origin = originOf(attr.name);
+        const attribute = { ...attr, declaredBy: level.name, derived: false };
+        roles.set(origin, { k: 'explicit', index: e.attributes.length, attribute });
+        visible.set(attr.name.toUpperCase(), origin);
+        e.attributes.push(attribute);
+      }
+      for (const [previous, attr] of Object.entries(level.meta.retyped ?? {})) {
+        const origin = originOf(attr.name, previous);
+        const slot = roles.get(origin);
+        if (slot?.k !== 'explicit') continue;
+        Object.assign(slot.attribute, attr);
+        visible.set(attr.name.toUpperCase(), origin);
       }
       for (const inv of level.meta.inverse ?? []) {
-        const name = inv.name.toUpperCase();
-        // A subtype may refine an inherited inverse. Independent parents keep their own roles.
-        e.inverses = e.inverses.filter(previous => previous.name.toUpperCase() !== name ||
-          !this.entity(previous.declaredBy)?.descendants().includes(level));
-        const inverse = { ...inv, declaredBy: level.name };
-        e.inverses.push(inverse);
-        e.slots.set(name, { k: 'inverse', inverse });
+        const origin = originOf(inv.name, inv.name);
+        roles.set(origin, { k: 'inverse', inverse: { ...inv, declaredBy: level.name } });
+        visible.set(inv.name.toUpperCase(), origin);
       }
+      const redeclared = level.meta.derivedRedeclarations ?? [];
+      for (const name of [...(level.meta.derived ?? []), ...redeclared]) {
+        const origin = originOf(name, redeclared.includes(name) ? name : undefined);
+        const previous = roles.get(origin);
+        if (previous?.k === 'explicit') previous.attribute.derived = true;
+        roles.set(origin, { k: 'derived', fn: this.rules.derived[`${level.name}.${name}`], owner: level.name });
+        visible.set(name.toUpperCase(), origin);
+      }
+      groups.set(level.upper, visible);
       for (const rule of this.rules.entity[level.name] ?? []) e.rules.push({ declaredBy: level.name, rule });
     }
-    for (const inverse of e.inverses) {
-      e.slots.set(`${inverse.declaredBy.toUpperCase()}.${inverse.name.toUpperCase()}`, { k: 'inverse', inverse });
-    }
-    for (const [alias, origin] of origins) {
-      const slot = e.slots.get(origin);
-      if (slot) e.slots.set(alias, slot);
-    }
-    for (const level of chain) {
-      for (const name of [...(level.meta.derived ?? []), ...(level.meta.derivedRedeclarations ?? [])]) {
-        e.slots.set(name.toUpperCase(), { k: 'derived', fn: this.rules.derived[`${level.name}.${name}`], owner: level.name });
+    const visible = groups.get(e.upper)!;
+    for (const [name, origin] of visible) e.slots.set(name, roles.get(origin)!);
+    for (const [group, names] of groups) {
+      for (const [name, origin] of names) {
+        if (visible.get(name) !== origin) e.slots.set(`${group}.${name}`, roles.get(origin)!);
       }
     }
+    for (const slot of roles.values()) if (slot.k === 'inverse') e.inverses.push(slot.inverse);
     e.typeofNames = chain.map((c) => `${this.typePrefix}.${c.upper}`);
   }
 }

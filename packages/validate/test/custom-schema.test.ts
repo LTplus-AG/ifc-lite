@@ -724,3 +724,33 @@ High : NOT EXISTS(Items[4:5]); Reversed : NOT EXISTS(Items[4:3]); END_ENTITY; EN
   const report = await validateStepText('DATA;#1=E((8,9));ENDSEC;', { schema, categories: ['entity_rule'] });
   expect(report.findings).toEqual([]);
 });
+
+it('redeclares only the qualified explicit slot as DERIVE under multiple inheritance (#11647)', async () => {
+  const { schema, schemas } = generated(`SCHEMA S; ENTITY A; X : INTEGER; END_ENTITY;
+ENTITY B; X : INTEGER; END_ENTITY;
+ENTITY C SUBTYPE OF (A,B); DERIVE SELF\\A.X : INTEGER := 7;
+WHERE Values : (SELF\\A.X = 7) AND (SELF\\B.X = 5); END_ENTITY; END_SCHEMA;`);
+  const report = await validateStepText('DATA;#1=C(*,5);#2=C(7,*);ENDSEC;', { schema, categories: ['schema', 'entity_rule'] });
+  expect(report.findings.map(f => [f.instance, f.rule])).toEqual([[2, 'derived-in-subtype'], [2, 'invalid-derived-marker']]);
+  expect(schemas.C.safeParse({ X: 5 }).success).toBe(true);
+});
+
+it('narrows only the qualified explicit role and keeps its renamed slot (#11647)', async () => {
+  const { schema, schemas } = generated(`SCHEMA S; ENTITY A; X : NUMBER; END_ENTITY;
+ENTITY B; X : NUMBER; END_ENTITY; ENTITY C SUBTYPE OF (A,B); SELF\\A.X RENAMED LeftX : INTEGER;
+WHERE LeftValue : LeftX = SELF\\A.X; END_ENTITY; END_SCHEMA;`);
+  const report = await validateStepText('DATA;#1=C(1,2.5);#2=C(1.5,2);ENDSEC;', { schema, categories: ['schema', 'entity_rule'] });
+  expect(report.findings.map(f => [f.instance, f.rule, f.attribute])).toEqual([[2, 'invalid-type', 'C.LeftX']]);
+  expect(schemas.C.safeParse({ LeftX: 1, X: 2.5 }).success).toBe(true);
+});
+
+it('refines one inverse role without replacing the same-named role of another parent (#11647)', async () => {
+  const { schema } = generated(`SCHEMA S;
+ENTITY A; INVERSE Links : SET [0:?] OF R FOR LeftEnd; END_ENTITY;
+ENTITY B; INVERSE Links : SET [1:?] OF R FOR RightEnd; END_ENTITY;
+ENTITY C SUBTYPE OF (A,B); INVERSE SELF\\A.Links : SET [0:1] OF R FOR LeftEnd;
+WHERE Separate : SIZEOF(SELF\\A.Links) <> SIZEOF(SELF\\B.Links); END_ENTITY;
+ENTITY R; LeftEnd : A; RightEnd : B; END_ENTITY; END_SCHEMA;`);
+  const report = await validateStepText('DATA;#1=C();#2=C();#3=R(#1,#2);ENDSEC;', { schema, categories: ['schema', 'entity_rule'] });
+  expect(report.findings.map(f => [f.instance, f.rule])).toEqual([[1, 'inverse-cardinality']]);
+});

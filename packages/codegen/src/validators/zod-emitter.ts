@@ -136,21 +136,26 @@ class ZodWriter {
     const chain = this.index.chain(e);
     // A redeclaration changes the name/type of an existing positional slot.
     const slots = new Map<string, { name: string; type: TypeSpec; optional: boolean }>();
-    const origins = new Map<string, string>();
+    const groups = new Map<string, Map<string, string>>();
     for (const level of chain) {
-      for (const a of level.explicit) {
+      const visible = new Map<string, string>();
+      for (const parent of level.supertypes) {
+        for (const [name, origin] of groups.get(parent.toUpperCase()) ?? []) visible.set(name, origin);
+      }
+      for (const a of [...level.explicit, ...level.derived]) {
         const name = a.name.toUpperCase();
-        const previous = a.redeclares?.attribute.toUpperCase() ?? name;
-        const origin = origins.get(previous) ?? previous;
-        slots.set(origin, a);
-        origins.set(name, origin);
+        const target = a.redeclares;
+        const origin = (target && groups.get(target.entity.toUpperCase())?.get(target.attribute.toUpperCase()))
+          ?? `${level.name.toUpperCase()}.${name}`;
+        visible.set(name, origin);
+        if ('optional' in a) slots.set(origin, a);
+        else slots.delete(origin);
       }
-      for (const d of level.derived) {
-        const previous = d.redeclares?.attribute.toUpperCase();
-        if (previous) slots.delete(origins.get(previous) ?? previous);
-      }
+      groups.set(level.name.toUpperCase(), visible);
     }
-    const fields = [...slots.values()].map(a =>
+    // The authoring object has one field per visible spelling.
+    const byName = new Map([...slots.values()].map(a => [a.name.toUpperCase(), a]));
+    const fields = [...byName.values()].map(a =>
       `  ${a.name}: ${this.spec(a.type)}${a.optional ? '.nullish()' : ''},`);
     const localRules = chain.flatMap((level) => level.where
       // Attribute kinds come from the concrete entity: a subtype may redeclare an explicit attribute as DERIVE.

@@ -145,3 +145,11 @@ it('resolves the named IFC4 role before inspecting a referrer subtype (#11647)',
   expect(ids('IFC4.IFCPLACEMENT.LOCATION')).toEqual([2]);
   expect(ids('')).toEqual([2]);
 });
+
+it('copies mutable aggregates inside nested Typed values on EXPRESS assignment (#11647)', () => {
+  const original = new r.Typed('Outer', [new r.Typed('Row', r.withLowerBound([10, 20], 2))]);
+  const copy = r.assign(original);
+  r.setIndex(r.index(copy, 1), 2, 99);
+  expect(r.index(r.index(copy, 1), 2)).toBe(99);
+  expect(r.index(r.index(original, 1), 2)).toBe(10);
+});

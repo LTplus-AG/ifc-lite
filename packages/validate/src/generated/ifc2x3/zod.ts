@@ -866,27 +866,27 @@ export const IfcCartesianTransformationOperator = z.strictObject({
   Axis2: $EntityRef.nullish(),
   LocalOrigin: $EntityRef,
   Scale: z.number().nullish(),
-});
+}).superRefine(r.localRuleRefinement(SCHEMA, "IfcCartesianTransformationOperator", ["IfcCartesianTransformationOperator.WR1"]));
 export const IfcCartesianTransformationOperator2D = z.strictObject({
   Axis1: $EntityRef.nullish(),
   Axis2: $EntityRef.nullish(),
   LocalOrigin: $EntityRef,
   Scale: z.number().nullish(),
-});
+}).superRefine(r.localRuleRefinement(SCHEMA, "IfcCartesianTransformationOperator2D", ["IfcCartesianTransformationOperator.WR1"]));
 export const IfcCartesianTransformationOperator2DnonUniform = z.strictObject({
   Axis1: $EntityRef.nullish(),
   Axis2: $EntityRef.nullish(),
   LocalOrigin: $EntityRef,
   Scale: z.number().nullish(),
   Scale2: z.number().nullish(),
-});
+}).superRefine(r.localRuleRefinement(SCHEMA, "IfcCartesianTransformationOperator2DnonUniform", ["IfcCartesianTransformationOperator.WR1","IfcCartesianTransformationOperator2DnonUniform.WR1"]));
 export const IfcCartesianTransformationOperator3D = z.strictObject({
   Axis1: $EntityRef.nullish(),
   Axis2: $EntityRef.nullish(),
   LocalOrigin: $EntityRef,
   Scale: z.number().nullish(),
   Axis3: $EntityRef.nullish(),
-});
+}).superRefine(r.localRuleRefinement(SCHEMA, "IfcCartesianTransformationOperator3D", ["IfcCartesianTransformationOperator.WR1"]));
 export const IfcCartesianTransformationOperator3DnonUniform = z.strictObject({
   Axis1: $EntityRef.nullish(),
   Axis2: $EntityRef.nullish(),
@@ -895,7 +895,7 @@ export const IfcCartesianTransformationOperator3DnonUniform = z.strictObject({
   Axis3: $EntityRef.nullish(),
   Scale2: z.number().nullish(),
   Scale3: z.number().nullish(),
-});
+}).superRefine(r.localRuleRefinement(SCHEMA, "IfcCartesianTransformationOperator3DnonUniform", ["IfcCartesianTransformationOperator.WR1","IfcCartesianTransformationOperator3DnonUniform.WR1","IfcCartesianTransformationOperator3DnonUniform.WR2"]));
 export const IfcCenterLineProfileDef = z.strictObject({
   ProfileType: IfcProfileTypeEnum,
   ProfileName: IfcLabel.nullish(),

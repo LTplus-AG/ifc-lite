@@ -123,9 +123,18 @@ export function withLowerBound(a: Aggregate, low: number): Aggregate {
   return a;
 }
 
+/** EXPRESS copies aggregate values through defined-type wrappers, retaining entity identity. */
+export function copyValue(v: Value): Value {
+  if (v instanceof Typed) {
+    const value = copyValue(v.value);
+    return value === v.value ? v : new Typed(v.type, value);
+  }
+  return isAggregate(v) ? copyAggregate(v) : v;
+}
+
 /** Copy an aggregate keeping its index base, so EXPRESS value semantics hold on assignment. */
 export function copyAggregate(a: Aggregate): Aggregate {
-  const out: Aggregate = a.map(v => isAggregate(v) ? copyAggregate(v) : v);
+  const out: Aggregate = a.map(copyValue);
   const low = a[LOWER_BOUND];
   if (low !== undefined) out[LOWER_BOUND] = low;
   return markAggregate(out, aggregateKind(a));

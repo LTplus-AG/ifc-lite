@@ -37,7 +37,7 @@ export class StatementTranslator {
         const path = `[${indices.join(', ')}]`;
         if (root.k === 'attr') {
           const name = JSON.stringify(root.name.toUpperCase());
-          const group = root.base.k === 'group' ? `, ${JSON.stringify(root.base.entity.toUpperCase())}` : '';
+          const group = this.expr.groupArgument(root.name, root.base, scope);
           return `{ const owner = ${this.t(root.base, scope)}; r.setAttr(owner, ${name}, r.withIndex(r.attr(owner, ${name}${group}), ${path}, ${v})${group}); }`;
         }
         if (indices.length > 1 && root.k === 'id') {
@@ -54,7 +54,7 @@ export class StatementTranslator {
         return `r.setIndex(${this.t(target.base, scope)}, ${this.t(target.index, scope)}, ${v}${elementArgs});`;
       }
       case 'attr':
-        return `r.setAttr(${this.t(target.base, scope)}, ${JSON.stringify(target.name.toUpperCase())}, ${v});`;
+        return `r.setAttr(${this.t(target.base, scope)}, ${JSON.stringify(target.name.toUpperCase())}, ${v}${this.expr.groupArgument(target.name, target.base, scope)});`;
       case 'group':
         return this.assignment(target.base, value, scope);
       default:

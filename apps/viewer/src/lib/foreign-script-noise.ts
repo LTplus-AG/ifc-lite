@@ -25,24 +25,22 @@ function isViewerSource(source: unknown, origin: string | undefined): boolean {
   }
 }
 
-/** Drop parsed exception stacks without a viewer frame (#11573). */
+/** Drop an exception event only if every entry has frames and none are from the viewer (#11573). */
 export function shouldSuppressForeignScriptNoise(
   event: { event?: string; properties?: Record<string, unknown> } | null,
 ): boolean {
   if (event?.event !== '$exception') return false;
   const list = event.properties?.$exception_list;
-  if (!Array.isArray(list)) return false;
+  if (!Array.isArray(list) || list.length === 0) return false;
 
   const origin = globalThis.location?.origin;
-  let hasFrames = false;
   for (const entry of list) {
     const frames = (entry as ExceptionLike | null)?.stacktrace?.frames;
-    if (!Array.isArray(frames) || frames.length === 0) continue;
-    hasFrames = true;
+    if (!Array.isArray(frames) || frames.length === 0) return false;
     for (const frame of frames) {
       const { filename, abs_path } = (frame ?? {}) as StackFrameLike;
       if (isViewerSource(filename, origin) || isViewerSource(abs_path, origin)) return false;
     }
   }
-  return hasFrames;
+  return true;
 }

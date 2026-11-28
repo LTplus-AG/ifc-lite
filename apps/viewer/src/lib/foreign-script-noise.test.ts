@@ -69,6 +69,14 @@ describe('foreign-script noise gate through before_send (#4939, #11573)', () => 
     assert.equal(beforeSend(exceptionEvent([ISSUE_4939_TAB_ID, ISSUE_4939_RESPONSE_TYPE])), null);
   });
 
+  it('keeps a frameless viewer error alongside a framed Safari extension error (#11573)', () => {
+    const viewerError = { type: 'Error', value: 'Viewer initialization failed' };
+    assert.equal(
+      beforeSend(exceptionEvent([viewerError, ISSUE_4939_TAB_ID]))?.event,
+      '$exception',
+    );
+  });
+
   it('drops the Chromium, Gecko and Safari web-extension schemes too', () => {
     for (const filename of [
       'chrome-extension://abcdefghijklmnopabcdefghijklmnop/content.js',

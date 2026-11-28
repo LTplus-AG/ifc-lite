@@ -54,6 +54,23 @@ it('#9522 opening a dialog never writes; confirmation sends once and shows the c
   assert.equal(writes,1);assert.match(document.body.textContent??'',/Uploaded revision/);assert.match(document.body.textContent??'',/Older history entry/);
   assert.equal(useViewerStore.getState().sourceTags.get('m')?.revisionId,'v2');
 });
+
+it('#9522 shows the saved revision and reports unavailable history when the source cannot list revisions', async () => {
+  const source = await setup(async () => result);
+  source.listRevisions = undefined;
+  render(<SourceHostProvider additionalProviders={[() => source]}><SourceWriteBackDialog modelId="m" onClose={() => {}} /></SourceHostProvider>);
+
+  confirm();
+  click(button('Confirm and save'));
+  await flush();
+
+  const dialog = document.querySelector('[role="dialog"]');
+  assert.ok(dialog);
+  assert.match(dialog.textContent ?? '', /Uploaded revision/);
+  assert.match(dialog.textContent ?? '', /This source does not provide version history/);
+  assert.equal(dialog.querySelector('section[aria-label="Saved file revision history"]'), null);
+});
+
 it('#9522 exposes a stale-base conflict without a retry or provenance change',async()=>{
   let writes=0;const source=await setup(async()=>{writes++;return {ok:false,conflict:{kind:'stale-base',currentRevisionId:'v3'}};});
   render(<SourceHostProvider additionalProviders={[()=>source]}><SourceWriteBackDialog modelId="m" onClose={()=>{}} /></SourceHostProvider>);

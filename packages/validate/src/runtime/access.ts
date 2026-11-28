@@ -13,7 +13,7 @@ import { conforms } from './value-types.js';
 import { uniqueAggregate } from './unique-aggregate.js';
 import { EvaluationError } from './errors.js';
 import {
-  copyAggregate, DERIVED, int, isAggregate, isSet, lowerBound, markSet, Ref, Typed, withLowerBound, type Aggregate, type Value,
+  copyAggregate, DERIVED, LOWER_BOUND, int, isAggregate, isSet, lowerBound, markSet, Ref, Typed, withLowerBound, type Aggregate, type Value,
 } from './values.js';
 
 export { EvaluationError } from './errors.js';
@@ -134,6 +134,7 @@ export function slice(base: Value, lo: Value, hi: Value): Value {
 }
 
 const GENERIC: TypeRef = { k: 'generic' };
+const GENERIC_SET: TypeRef = { k: 'aggregate', kind: 'SET', optional: false, unique: true, of: GENERIC };
 
 /** Validate before copying or publishing the value, including nested aggregate declarations. */
 function storedValue(model: Model | undefined, type: TypeRef, v: Value, optional: boolean, target: string): Value {
@@ -200,9 +201,11 @@ export function assign(v: Value, type?: TypeRef, model?: Model): Value {
 }
 
 /** Assign to a variable declared SET: members become unique. */
-export function assignSet(v: Value): Value {
-  if (!isAggregate(v)) return v;
-  return isSet(v) ? copyAggregate(v) : uniqueMembers(v);
+export function assignSet(v: Value, type: TypeRef = GENERIC_SET, model?: Model): Value {
+  const raw = unwrapAggregate(v);
+  const members = isAggregate(raw) && !isSet(raw) ? uniqueMembers(raw) : raw;
+  const copy = storedValue(model, type, members, true, 'SET variable');
+  return isAggregate(copy) ? markSet(copy) : copy;
 }
 
 /** CASE on an indeterminate selector cannot pick a branch; IfcOpenShell fails the rule there. */
@@ -219,25 +222,46 @@ export function assignArray(v: Value, low: Value, high?: Value): Value {
   return isAggregate(copy) && l !== undefined ? withLowerBound(copy, l) : copy;
 }
 
-export function setAttr(base: Value, name: string, v: Value): void {
+export function setAttr(base: Value, name: string, v: Value, group?: string): void {
   if (!(base instanceof EntityInstance)) throw new EvaluationError(`assignment to attribute ${name} of a non-entity`);
   if (!base.transient) throw new EvaluationError(`assignment to attribute ${name} of model instance ${base}`);
-  const slot = base.entity.slots.get(name);
+  const slot = base.entity.slot(name, group);
   if (slot?.k !== 'explicit') throw new EvaluationError(`assignment to non-explicit attribute ${name}`);
   base.attributes[slot.index] = checkStored(base.model, base.entity.name, slot.attribute, v);
 }
 
-export function setIndex(base: Value, i: Value, v: Value, optionalElement = false, elementType: TypeRef = GENERIC, model?: Model, unique = false): void {
+function indexOffset(base: Value, i: Value): number {
   const k = int(i);
   if (!isAggregate(base) || k === undefined) throw new EvaluationError('indexed assignment outside an aggregate');
   const low = lowerBound(base);
   const offset = k - low;
   if (offset < 0 || offset >= base.length) throw new EvaluationError(`index ${k} outside aggregate bounds [${low}:${low + base.length - 1}]`);
+  return offset;
+}
+
+/** Build the candidate for a nested write before its owner checks the entire declaration. */
+export function withIndex(base: Value, indices: Value[], value: Value): Value {
+  function copyPath(current: Value, level: number): Value {
+    if (current instanceof Typed) return new Typed(current.type, copyPath(current.value, level));
+    if (!isAggregate(current)) throw new EvaluationError('indexed assignment outside an aggregate');
+    const offset = indexOffset(current, indices[level]);
+    const copy: Aggregate = current.slice();
+    if (current[LOWER_BOUND] !== undefined) withLowerBound(copy, lowerBound(current));
+    if (isSet(current)) markSet(copy);
+    copy[offset] = level + 1 === indices.length ? value : copyPath(current[offset], level + 1);
+    return copy;
+  }
+  return copyPath(base, 0);
+}
+
+export function setIndex(base: Value, i: Value, v: Value, optionalElement = false, elementType: TypeRef = GENERIC, model?: Model, unique = false): void {
+  if (!isAggregate(base)) throw new EvaluationError('indexed assignment outside an aggregate');
+  const offset = indexOffset(base, i);
   const value = storedValue(model, elementType, v, optionalElement, 'aggregate element');
   if (unique || isSet(base)) {
     const candidate = base.slice();
     candidate[offset] = value;
-    if (!uniqueAggregate(candidate)) throw new EvaluationError('duplicate value stored in a unique aggregate');
+    if (!uniqueAggregate(candidate, elementType, model?.schema)) throw new EvaluationError('duplicate value stored in a unique aggregate');
   }
   base[offset] = value;
 }

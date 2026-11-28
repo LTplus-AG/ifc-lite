@@ -3,23 +3,22 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Does a stored STEP value conform to its declared EXPRESS type? Mirrors
- * `ifcopenshell.validate.assert_valid`: a typed value is only allowed where a
- * SELECT is declared, an INTEGER token is not a REAL, and entity references
- * must resolve to an instance of the declared entity.
+ * Check a value against its EXPRESS declaration. STEP records retain token kinds
+ * and reference IDs. Compiled expressions also carry resolved entity instances,
+ * native numeric results and the index bounds of declared ARRAY values.
  */
 
 import { EntityInstance } from './instance.js';
 import type { Model } from './model.js';
 import type { TypeRef } from './schema-meta.js';
-import { BinaryValue, EnumValue, Ref, StepInteger, StepReal, Typed, UNKNOWN, type Value } from './values.js';
+import { LOWER_BOUND, BinaryValue, EnumValue, Ref, StepInteger, StepReal, Typed, UNKNOWN, type Value } from './values.js';
 
 import { uniqueAggregate } from './unique-aggregate.js';
 
 export function conforms(m: Model | undefined, v: Value, type: TypeRef, express = false): boolean {
   switch (type.k) {
     case 'generic':
-      return !express || !Array.isArray(v) || v.every(item => item !== undefined && conforms(m, item, type, express));
+      return true;
     case 'simple':
       if (express && v instanceof Typed) v = v.value;
       switch (type.name) {
@@ -40,9 +39,10 @@ export function conforms(m: Model | undefined, v: Value, type: TypeRef, express 
       if (express && v instanceof Typed) v = v.value;
       if (!Array.isArray(v)) return false;
       if (type.kind === 'ARRAY') {
+        if (express && v[LOWER_BOUND] !== undefined && type.low !== undefined && v[LOWER_BOUND] !== type.low) return false;
         if (type.low !== undefined && type.high !== undefined && v.length !== type.high - type.low + 1) return false;
       } else if (v.length < (type.low ?? 0) || (type.high !== undefined && v.length > type.high)) return false;
-      if ((type.kind === 'SET' || type.unique) && !uniqueAggregate(v)) return false;
+      if ((type.kind === 'SET' || type.unique) && !uniqueAggregate(v, type.of, m?.schema)) return false;
       for (const item of v) {
         if (item === undefined ? !(type.kind === 'ARRAY' && type.optional) : !conforms(m, item, type.of, express)) return false;
       }

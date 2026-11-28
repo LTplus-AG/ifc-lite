@@ -95,7 +95,7 @@ function fn_IfcBaseAxis(m: r.Model, p_dim: r.Value, p_axis1: r.Value, p_axis2: r
   let v_d1: r.Value = undefined;
   let v_d2: r.Value = undefined;
   if (r.isTrue(r.eq(p_dim, 3))) {
-    v_d1 = r.assign(r.nvl(fn_IfcNormalise(m, p_axis3), r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[0], [0], [1]])])])));
+    v_d1 = r.assign(r.nvl(fn_IfcNormalise(m, p_axis3), r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[new r.StepReal(0)], [new r.StepReal(0)], [new r.StepReal(1)]])])])));
     v_d2 = r.assign(fn_IfcFirstProjAxis(m, v_d1, p_axis1));
     v_u = r.assign(r.aggregate([[v_d2], [fn_IfcSecondProjAxis(m, v_d1, v_d2, p_axis2)], [v_d1]]), { k: 'aggregate', kind: 'LIST', low: 2, high: 3, optional: false, unique: false, of: { k: 'named', name: "IfcDirection" } }, m);
   } else {
@@ -104,19 +104,19 @@ function fn_IfcBaseAxis(m: r.Model, p_dim: r.Value, p_axis1: r.Value, p_axis2: r
       v_u = r.assign(r.aggregate([[v_d1], [fn_IfcOrthogonalComplement(m, v_d1)]]), { k: 'aggregate', kind: 'LIST', low: 2, high: 3, optional: false, unique: false, of: { k: 'named', name: "IfcDirection" } }, m);
       if (r.isTrue(r.exists(p_axis2))) {
         v_factor = r.assign(fn_IfcDotProduct(m, p_axis2, r.index(v_u, 2)));
-        if (r.isTrue(r.lt(v_factor, 0))) {
-          r.setIndex(r.attr(r.index(v_u, 2), "DIRECTIONRATIOS"), 1, r.neg(r.index(r.attr(r.index(v_u, 2), "DIRECTIONRATIOS"), 1)), false, { k: 'named', name: "IfcReal" }, m);
-          r.setIndex(r.attr(r.index(v_u, 2), "DIRECTIONRATIOS"), 2, r.neg(r.index(r.attr(r.index(v_u, 2), "DIRECTIONRATIOS"), 2)), false, { k: 'named', name: "IfcReal" }, m);
+        if (r.isTrue(r.lt(v_factor, new r.StepReal(0)))) {
+          { const owner = r.index(v_u, 2); r.setAttr(owner, "DIRECTIONRATIOS", r.withIndex(r.attr(owner, "DIRECTIONRATIOS"), [1], r.neg(r.index(r.attr(r.index(v_u, 2), "DIRECTIONRATIOS"), 1)))); }
+          { const owner = r.index(v_u, 2); r.setAttr(owner, "DIRECTIONRATIOS", r.withIndex(r.attr(owner, "DIRECTIONRATIOS"), [2], r.neg(r.index(r.attr(r.index(v_u, 2), "DIRECTIONRATIOS"), 2)))); }
         }
       }
     } else {
       if (r.isTrue(r.exists(p_axis2))) {
         v_d1 = r.assign(fn_IfcNormalise(m, p_axis2));
         v_u = r.assign(r.aggregate([[fn_IfcOrthogonalComplement(m, v_d1)], [v_d1]]), { k: 'aggregate', kind: 'LIST', low: 2, high: 3, optional: false, unique: false, of: { k: 'named', name: "IfcDirection" } }, m);
-        r.setIndex(r.attr(r.index(v_u, 1), "DIRECTIONRATIOS"), 1, r.neg(r.index(r.attr(r.index(v_u, 1), "DIRECTIONRATIOS"), 1)), false, { k: 'named', name: "IfcReal" }, m);
-        r.setIndex(r.attr(r.index(v_u, 1), "DIRECTIONRATIOS"), 2, r.neg(r.index(r.attr(r.index(v_u, 1), "DIRECTIONRATIOS"), 2)), false, { k: 'named', name: "IfcReal" }, m);
+        { const owner = r.index(v_u, 1); r.setAttr(owner, "DIRECTIONRATIOS", r.withIndex(r.attr(owner, "DIRECTIONRATIOS"), [1], r.neg(r.index(r.attr(r.index(v_u, 1), "DIRECTIONRATIOS"), 1)))); }
+        { const owner = r.index(v_u, 1); r.setAttr(owner, "DIRECTIONRATIOS", r.withIndex(r.attr(owner, "DIRECTIONRATIOS"), [2], r.neg(r.index(r.attr(r.index(v_u, 1), "DIRECTIONRATIOS"), 2)))); }
       } else {
-        v_u = r.assign(r.aggregate([[r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[1], [0]])])])], [r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[0], [1]])])])]]), { k: 'aggregate', kind: 'LIST', low: 2, high: 3, optional: false, unique: false, of: { k: 'named', name: "IfcDirection" } }, m);
+        v_u = r.assign(r.aggregate([[r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[new r.StepReal(1)], [new r.StepReal(0)]])])])], [r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[new r.StepReal(0)], [new r.StepReal(1)]])])])]]), { k: 'aggregate', kind: 'LIST', low: 2, high: 3, optional: false, unique: false, of: { k: 'named', name: "IfcDirection" } }, m);
       }
     }
   }
@@ -134,7 +134,7 @@ function fn_IfcBooleanChoose(m: r.Model, p_b: r.Value, p_choice1: r.Value, p_cho
 }
 
 function fn_IfcBuild2Axes(m: r.Model, p_refdirection: r.Value): r.Value {
-  let v_d: r.Value = r.assign(r.nvl(fn_IfcNormalise(m, p_refdirection), r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[1], [0]])])])));
+  let v_d: r.Value = r.assign(r.nvl(fn_IfcNormalise(m, p_refdirection), r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[new r.StepReal(1)], [new r.StepReal(0)]])])])));
   return r.aggregate([[v_d], [fn_IfcOrthogonalComplement(m, v_d)]]);
   return undefined;
 }
@@ -142,7 +142,7 @@ function fn_IfcBuild2Axes(m: r.Model, p_refdirection: r.Value): r.Value {
 function fn_IfcBuildAxes(m: r.Model, p_axis: r.Value, p_refdirection: r.Value): r.Value {
   let v_d1: r.Value = undefined;
   let v_d2: r.Value = undefined;
-  v_d1 = r.assign(r.nvl(fn_IfcNormalise(m, p_axis), r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[0], [0], [1]])])])));
+  v_d1 = r.assign(r.nvl(fn_IfcNormalise(m, p_axis), r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[new r.StepReal(0)], [new r.StepReal(0)], [new r.StepReal(1)]])])])));
   v_d2 = r.assign(fn_IfcFirstProjAxis(m, v_d1, p_refdirection));
   return r.aggregate([[v_d2], [r.attr(fn_IfcNormalise(m, fn_IfcCrossProduct(m, v_d1, v_d2)), "ORIENTATION", "IFCVECTOR")], [v_d1]]);
   return undefined;
@@ -208,9 +208,9 @@ function fn_IfcConstraintsParamBSpline(m: r.Model, p_degree: r.Value, p_upknots:
 }
 
 function fn_IfcConvertDirectionInto2D(m: r.Model, p_direction: r.Value): r.Value {
-  let v_direction2d: r.Value = r.assign(r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[0], [1]])])]));
-  r.setIndex(r.attr(v_direction2d, "DIRECTIONRATIOS"), 1, r.index(r.attr(p_direction, "DIRECTIONRATIOS"), 1), false, { k: 'named', name: "IfcReal" }, m);
-  r.setIndex(r.attr(v_direction2d, "DIRECTIONRATIOS"), 2, r.index(r.attr(p_direction, "DIRECTIONRATIOS"), 2), false, { k: 'named', name: "IfcReal" }, m);
+  let v_direction2d: r.Value = r.assign(r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[new r.StepReal(0)], [new r.StepReal(1)]])])]));
+  { const owner = v_direction2d; r.setAttr(owner, "DIRECTIONRATIOS", r.withIndex(r.attr(owner, "DIRECTIONRATIOS"), [1], r.index(r.attr(p_direction, "DIRECTIONRATIOS"), 1))); }
+  { const owner = v_direction2d; r.setAttr(owner, "DIRECTIONRATIOS", r.withIndex(r.attr(owner, "DIRECTIONRATIOS"), [2], r.index(r.attr(p_direction, "DIRECTIONRATIOS"), 2))); }
   return v_direction2d;
   return undefined;
 }
@@ -454,8 +454,8 @@ function fn_IfcCorrectUnitAssignment(m: r.Model, p_units: r.Value): r.Value {
   let v_namedunitnumber: r.Value = r.assign(0);
   let v_derivedunitnumber: r.Value = r.assign(0);
   let v_monetaryunitnumber: r.Value = r.assign(0);
-  let v_namedunitnames: r.Value = r.assign(r.assignSet(r.aggregate([])), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcUnitEnum" } }, m);
-  let v_derivedunitnames: r.Value = r.assign(r.assignSet(r.aggregate([])), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcDerivedUnitEnum" } }, m);
+  let v_namedunitnames: r.Value = r.assignSet(r.aggregate([]), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcUnitEnum" } }, m);
+  let v_derivedunitnames: r.Value = r.assignSet(r.aggregate([]), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcDerivedUnitEnum" } }, m);
   v_namedunitnumber = r.assign(r.sizeof(r.query(p_units, (q_18: r.Value) => r.and(r.typeIs(m, q_18, "IFCNAMEDUNIT"), () => r.not(r.eq(r.attr(q_18, "UNITTYPE", "IFCNAMEDUNIT"), E_USERDEFINED))))));
   v_derivedunitnumber = r.assign(r.sizeof(r.query(p_units, (q_19: r.Value) => r.and(r.typeIs(m, q_19, "IFCDERIVEDUNIT"), () => r.not(r.eq(r.attr(q_19, "UNITTYPE", "IFCDERIVEDUNIT"), E_USERDEFINED))))));
   v_monetaryunitnumber = r.assign(r.sizeof(r.query(p_units, (q_20: r.Value) => r.typeIs(m, q_20, "IFCMONETARYUNIT"))));
@@ -463,10 +463,10 @@ function fn_IfcCorrectUnitAssignment(m: r.Model, p_units: r.Value): r.Value {
     const from_22 = r.int(1), to_23 = r.int(r.sizeof(p_units)), by_24 = 1;
     if (from_22 !== undefined && to_23 !== undefined && by_24) for (let i_i_21 = from_22; by_24 > 0 ? i_i_21 <= to_23 : i_i_21 >= to_23; i_i_21 += by_24) {
       if (r.isTrue(r.and(r.typeIs(m, r.index(p_units, i_i_21), "IFCNAMEDUNIT"), () => r.not(r.eq(r.attr(r.index(p_units, i_i_21), "UNITTYPE", "IFCNAMEDUNIT"), E_USERDEFINED))))) {
-        v_namedunitnames = r.assign(r.assignSet(r.add(v_namedunitnames, r.attr(r.index(p_units, i_i_21), "UNITTYPE", "IFCNAMEDUNIT"))), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcUnitEnum" } }, m);
+        v_namedunitnames = r.assignSet(r.add(v_namedunitnames, r.attr(r.index(p_units, i_i_21), "UNITTYPE", "IFCNAMEDUNIT")), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcUnitEnum" } }, m);
       }
       if (r.isTrue(r.and(r.typeIs(m, r.index(p_units, i_i_21), "IFCDERIVEDUNIT"), () => r.not(r.eq(r.attr(r.index(p_units, i_i_21), "UNITTYPE", "IFCDERIVEDUNIT"), E_USERDEFINED))))) {
-        v_derivedunitnames = r.assign(r.assignSet(r.add(v_derivedunitnames, r.attr(r.index(p_units, i_i_21), "UNITTYPE", "IFCDERIVEDUNIT"))), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcDerivedUnitEnum" } }, m);
+        v_derivedunitnames = r.assignSet(r.add(v_derivedunitnames, r.attr(r.index(p_units, i_i_21), "UNITTYPE", "IFCDERIVEDUNIT")), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcDerivedUnitEnum" } }, m);
       }
     }
   }
@@ -487,17 +487,17 @@ function fn_IfcCrossProduct(m: r.Model, p_arg1: r.Value, p_arg2: r.Value): r.Val
       v_v1 = r.assign(r.attr(fn_IfcNormalise(m, p_arg1), "DIRECTIONRATIOS", "IFCDIRECTION"), { k: 'aggregate', kind: 'LIST', low: 3, high: 3, optional: false, unique: false, of: { k: 'simple', name: 'REAL' } }, m);
       v_v2 = r.assign(r.attr(fn_IfcNormalise(m, p_arg2), "DIRECTIONRATIOS", "IFCDIRECTION"), { k: 'aggregate', kind: 'LIST', low: 3, high: 3, optional: false, unique: false, of: { k: 'simple', name: 'REAL' } }, m);
       v_res = r.assign(r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[r.sub(r.mul(r.index(v_v1, 2), r.index(v_v2, 3)), r.mul(r.index(v_v1, 3), r.index(v_v2, 2)))], [r.sub(r.mul(r.index(v_v1, 3), r.index(v_v2, 1)), r.mul(r.index(v_v1, 1), r.index(v_v2, 3)))], [r.sub(r.mul(r.index(v_v1, 1), r.index(v_v2, 2)), r.mul(r.index(v_v1, 2), r.index(v_v2, 1)))]])])]));
-      v_mag = r.assign(0);
+      v_mag = r.assign(new r.StepReal(0));
       {
         const from_26 = r.int(1), to_27 = r.int(3), by_28 = 1;
         if (from_26 !== undefined && to_27 !== undefined && by_28) for (let i_i_25 = from_26; by_28 > 0 ? i_i_25 <= to_27 : i_i_25 >= to_27; i_i_25 += by_28) {
           v_mag = r.assign(r.add(v_mag, r.mul(r.index(r.attr(v_res, "DIRECTIONRATIOS"), i_i_25), r.index(r.attr(v_res, "DIRECTIONRATIOS"), i_i_25))));
         }
       }
-      if (r.isTrue(r.gt(v_mag, 0))) {
+      if (r.isTrue(r.gt(v_mag, new r.StepReal(0)))) {
         v_result = r.assign(r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcVector", [v_res, r.sqrt(v_mag)])]));
       } else {
-        v_result = r.assign(r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcVector", [p_arg1, 0])]));
+        v_result = r.assign(r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcVector", [p_arg1, new r.StepReal(0)])]));
       }
       return v_result;
     }
@@ -566,7 +566,7 @@ function fn_IfcCurveWeightsPositive(m: r.Model, p_b: r.Value): r.Value {
   {
     const from_30 = r.int(0), to_31 = r.int(r.attr(p_b, "UPPERINDEXONCONTROLPOINTS")), by_32 = 1;
     if (from_30 !== undefined && to_31 !== undefined && by_32) for (let i_i_29 = from_30; by_32 > 0 ? i_i_29 <= to_31 : i_i_29 >= to_31; i_i_29 += by_32) {
-      if (r.isTrue(r.le(r.index(r.attr(p_b, "WEIGHTS"), i_i_29), 0))) {
+      if (r.isTrue(r.le(r.index(r.attr(p_b, "WEIGHTS"), i_i_29), new r.StepReal(0)))) {
         v_result = r.assign(false);
         return v_result;
       }
@@ -680,7 +680,7 @@ function fn_IfcDotProduct(m: r.Model, p_arg1: r.Value, p_arg2: r.Value): r.Value
         v_vec1 = r.assign(fn_IfcNormalise(m, p_arg1));
         v_vec2 = r.assign(fn_IfcNormalise(m, p_arg2));
         v_ndim = r.assign(r.attr(p_arg1, "DIM"));
-        v_scalar = r.assign(0);
+        v_scalar = r.assign(new r.StepReal(0));
         {
           const from_39 = r.int(1), to_40 = r.int(v_ndim), by_41 = 1;
           if (from_39 !== undefined && to_40 !== undefined && by_41) for (let i_i_38 = from_39; by_41 > 0 ? i_i_38 <= to_40 : i_i_38 >= to_40; i_i_38 += by_41) {
@@ -704,16 +704,16 @@ function fn_IfcFirstProjAxis(m: r.Model, p_zaxis: r.Value, p_arg: r.Value): r.Va
   } else {
     v_z = r.assign(fn_IfcNormalise(m, p_zaxis));
     if (r.isTrue(r.not(r.exists(p_arg)))) {
-      if (r.isTrue(r.ne(r.attr(v_z, "DIRECTIONRATIOS"), r.aggregate([[1], [0], [0]])))) {
-        v_v = r.assign(r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[1], [0], [0]])])]));
+      if (r.isTrue(r.ne(r.attr(v_z, "DIRECTIONRATIOS"), r.aggregate([[new r.StepReal(1)], [new r.StepReal(0)], [new r.StepReal(0)]])))) {
+        v_v = r.assign(r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[new r.StepReal(1)], [new r.StepReal(0)], [new r.StepReal(0)]])])]));
       } else {
-        v_v = r.assign(r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[0], [1], [0]])])]));
+        v_v = r.assign(r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[new r.StepReal(0)], [new r.StepReal(1)], [new r.StepReal(0)]])])]));
       }
     } else {
       if (r.isTrue(r.ne(r.attr(p_arg, "DIM"), 3))) {
         return undefined;
       }
-      if (r.isTrue(r.eq(r.attr(fn_IfcCrossProduct(m, p_arg, v_z), "MAGNITUDE"), 0))) {
+      if (r.isTrue(r.eq(r.attr(fn_IfcCrossProduct(m, p_arg, v_z), "MAGNITUDE"), new r.StepReal(0)))) {
         return undefined;
       } else {
         v_v = r.assign(fn_IfcNormalise(m, p_arg));
@@ -730,16 +730,16 @@ function fn_IfcFirstProjAxis(m: r.Model, p_zaxis: r.Value, p_arg: r.Value): r.Va
 function fn_IfcGetBasisSurface(m: r.Model, p_c: r.Value): r.Value {
   let v_surfs: r.Value = undefined;
   let v_n: r.Value = undefined;
-  v_surfs = r.assign(r.assignSet(r.aggregate([])), { k: 'aggregate', kind: 'SET', low: 0, high: 2, optional: false, unique: false, of: { k: 'named', name: "IfcSurface" } }, m);
+  v_surfs = r.assignSet(r.aggregate([]), { k: 'aggregate', kind: 'SET', low: 0, high: 2, optional: false, unique: false, of: { k: 'named', name: "IfcSurface" } }, m);
   if (r.isTrue(r.typeIs(m, p_c, "IFCPCURVE"))) {
-    v_surfs = r.assign(r.assignSet(r.aggregate([[r.attr(p_c, "BASISSURFACE", "IFCPCURVE")]])), { k: 'aggregate', kind: 'SET', low: 0, high: 2, optional: false, unique: false, of: { k: 'named', name: "IfcSurface" } }, m);
+    v_surfs = r.assignSet(r.aggregate([[r.attr(p_c, "BASISSURFACE", "IFCPCURVE")]]), { k: 'aggregate', kind: 'SET', low: 0, high: 2, optional: false, unique: false, of: { k: 'named', name: "IfcSurface" } }, m);
   } else {
     if (r.isTrue(r.typeIs(m, p_c, "IFCSURFACECURVE"))) {
       v_n = r.assign(r.sizeof(r.attr(p_c, "ASSOCIATEDGEOMETRY", "IFCSURFACECURVE")));
       {
         const from_43 = r.int(1), to_44 = r.int(v_n), by_45 = 1;
         if (from_43 !== undefined && to_44 !== undefined && by_45) for (let i_i_42 = from_43; by_45 > 0 ? i_i_42 <= to_44 : i_i_42 >= to_44; i_i_42 += by_45) {
-          v_surfs = r.assign(r.assignSet(r.add(v_surfs, fn_IfcAssociatedSurface(m, r.index(r.attr(p_c, "ASSOCIATEDGEOMETRY", "IFCSURFACECURVE"), i_i_42)))), { k: 'aggregate', kind: 'SET', low: 0, high: 2, optional: false, unique: false, of: { k: 'named', name: "IfcSurface" } }, m);
+          v_surfs = r.assignSet(r.add(v_surfs, fn_IfcAssociatedSurface(m, r.index(r.attr(p_c, "ASSOCIATEDGEOMETRY", "IFCSURFACECURVE"), i_i_42))), { k: 'aggregate', kind: 'SET', low: 0, high: 2, optional: false, unique: false, of: { k: 'named', name: "IfcSurface" } }, m);
         }
       }
     }
@@ -747,20 +747,20 @@ function fn_IfcGetBasisSurface(m: r.Model, p_c: r.Value): r.Value {
   if (r.isTrue(r.typeIs(m, p_c, "IFCCOMPOSITECURVEONSURFACE"))) {
     v_n = r.assign(r.sizeof(r.attr(p_c, "SEGMENTS", "IFCCOMPOSITECURVE")));
     if (r.isTrue(r.typeIs(m, r.index(r.attr(p_c, "SEGMENTS", "IFCCOMPOSITECURVE"), 1), "IFCCURVESEGMENT"))) {
-      v_surfs = r.assign(r.assignSet(fn_IfcGetBasisSurface(m, r.attr(r.index(r.attr(p_c, "SEGMENTS", "IFCCOMPOSITECURVE"), 1), "PARENTCURVE", "IFCCURVESEGMENT"))), { k: 'aggregate', kind: 'SET', low: 0, high: 2, optional: false, unique: false, of: { k: 'named', name: "IfcSurface" } }, m);
+      v_surfs = r.assignSet(fn_IfcGetBasisSurface(m, r.attr(r.index(r.attr(p_c, "SEGMENTS", "IFCCOMPOSITECURVE"), 1), "PARENTCURVE", "IFCCURVESEGMENT")), { k: 'aggregate', kind: 'SET', low: 0, high: 2, optional: false, unique: false, of: { k: 'named', name: "IfcSurface" } }, m);
     }
     if (r.isTrue(r.typeIs(m, r.index(r.attr(p_c, "SEGMENTS", "IFCCOMPOSITECURVE"), 1), "IFCCOMPOSITECURVESEGMENT"))) {
-      v_surfs = r.assign(r.assignSet(fn_IfcGetBasisSurface(m, r.attr(r.index(r.attr(p_c, "SEGMENTS", "IFCCOMPOSITECURVE"), 1), "PARENTCURVE", "IFCCOMPOSITECURVESEGMENT"))), { k: 'aggregate', kind: 'SET', low: 0, high: 2, optional: false, unique: false, of: { k: 'named', name: "IfcSurface" } }, m);
+      v_surfs = r.assignSet(fn_IfcGetBasisSurface(m, r.attr(r.index(r.attr(p_c, "SEGMENTS", "IFCCOMPOSITECURVE"), 1), "PARENTCURVE", "IFCCOMPOSITECURVESEGMENT")), { k: 'aggregate', kind: 'SET', low: 0, high: 2, optional: false, unique: false, of: { k: 'named', name: "IfcSurface" } }, m);
     }
     if (r.isTrue(r.gt(v_n, 1))) {
       {
         const from_47 = r.int(2), to_48 = r.int(v_n), by_49 = 1;
         if (from_47 !== undefined && to_48 !== undefined && by_49) for (let i_i_46 = from_47; by_49 > 0 ? i_i_46 <= to_48 : i_i_46 >= to_48; i_i_46 += by_49) {
           if (r.isTrue(r.typeIs(m, r.index(r.attr(p_c, "SEGMENTS", "IFCCOMPOSITECURVE"), i_i_46), "IFCCURVESEGMENT"))) {
-            v_surfs = r.assign(r.assignSet(r.mul(v_surfs, fn_IfcGetBasisSurface(m, r.attr(r.index(r.attr(p_c, "SEGMENTS", "IFCCOMPOSITECURVE"), i_i_46), "PARENTCURVE", "IFCCURVESEGMENT")))), { k: 'aggregate', kind: 'SET', low: 0, high: 2, optional: false, unique: false, of: { k: 'named', name: "IfcSurface" } }, m);
+            v_surfs = r.assignSet(r.mul(v_surfs, fn_IfcGetBasisSurface(m, r.attr(r.index(r.attr(p_c, "SEGMENTS", "IFCCOMPOSITECURVE"), i_i_46), "PARENTCURVE", "IFCCURVESEGMENT"))), { k: 'aggregate', kind: 'SET', low: 0, high: 2, optional: false, unique: false, of: { k: 'named', name: "IfcSurface" } }, m);
           }
           if (r.isTrue(r.typeIs(m, r.index(r.attr(p_c, "SEGMENTS", "IFCCOMPOSITECURVE"), i_i_46), "IFCCOMPOSITECURVESEGMENT"))) {
-            v_surfs = r.assign(r.assignSet(r.mul(v_surfs, fn_IfcGetBasisSurface(m, r.attr(r.index(r.attr(p_c, "SEGMENTS", "IFCCOMPOSITECURVE"), i_i_46), "PARENTCURVE", "IFCCOMPOSITECURVESEGMENT")))), { k: 'aggregate', kind: 'SET', low: 0, high: 2, optional: false, unique: false, of: { k: 'named', name: "IfcSurface" } }, m);
+            v_surfs = r.assignSet(r.mul(v_surfs, fn_IfcGetBasisSurface(m, r.attr(r.index(r.attr(p_c, "SEGMENTS", "IFCCOMPOSITECURVE"), i_i_46), "PARENTCURVE", "IFCCOMPOSITECURVESEGMENT"))), { k: 'aggregate', kind: 'SET', low: 0, high: 2, optional: false, unique: false, of: { k: 'named', name: "IfcSurface" } }, m);
           }
         }
       }
@@ -841,8 +841,8 @@ function fn_IfcMlsTotalThickness(m: r.Model, p_layerset: r.Value): r.Value {
 
 function fn_IfcNormalise(m: r.Model, p_arg: r.Value): r.Value {
   let v_ndim: r.Value = undefined;
-  let v_v: r.Value = r.assign(r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[1], [0]])])]));
-  let v_vec: r.Value = r.assign(r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcVector", [r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[1], [0]])])]), 1])]));
+  let v_v: r.Value = r.assign(r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[new r.StepReal(1)], [new r.StepReal(0)]])])]));
+  let v_vec: r.Value = r.assign(r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcVector", [r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[new r.StepReal(1)], [new r.StepReal(0)]])])]), new r.StepReal(1)])]));
   let v_mag: r.Value = undefined;
   let v_result: r.Value = r.assign(v_v);
   if (r.isTrue(r.not(r.exists(p_arg)))) {
@@ -854,10 +854,10 @@ function fn_IfcNormalise(m: r.Model, p_arg: r.Value): r.Value {
         r.setAttr(v_v, "DIRECTIONRATIOS", r.attr(r.attr(p_arg, "ORIENTATION", "IFCVECTOR"), "DIRECTIONRATIOS"));
         r.setAttr(v_vec, "MAGNITUDE", r.attr(p_arg, "MAGNITUDE", "IFCVECTOR"));
         r.setAttr(v_vec, "ORIENTATION", v_v);
-        if (r.isTrue(r.eq(r.attr(p_arg, "MAGNITUDE", "IFCVECTOR"), 0))) {
+        if (r.isTrue(r.eq(r.attr(p_arg, "MAGNITUDE", "IFCVECTOR"), new r.StepReal(0)))) {
           return undefined;
         } else {
-          r.setAttr(v_vec, "MAGNITUDE", 1);
+          r.setAttr(v_vec, "MAGNITUDE", new r.StepReal(1));
         }
       }
     } else {
@@ -866,19 +866,19 @@ function fn_IfcNormalise(m: r.Model, p_arg: r.Value): r.Value {
         r.setAttr(v_v, "DIRECTIONRATIOS", r.attr(p_arg, "DIRECTIONRATIOS", "IFCDIRECTION"));
       }
     }
-    v_mag = r.assign(0);
+    v_mag = r.assign(new r.StepReal(0));
     {
       const from_67 = r.int(1), to_68 = r.int(v_ndim), by_69 = 1;
       if (from_67 !== undefined && to_68 !== undefined && by_69) for (let i_i_66 = from_67; by_69 > 0 ? i_i_66 <= to_68 : i_i_66 >= to_68; i_i_66 += by_69) {
         v_mag = r.assign(r.add(v_mag, r.mul(r.index(r.attr(v_v, "DIRECTIONRATIOS"), i_i_66), r.index(r.attr(v_v, "DIRECTIONRATIOS"), i_i_66))));
       }
     }
-    if (r.isTrue(r.gt(v_mag, 0))) {
+    if (r.isTrue(r.gt(v_mag, new r.StepReal(0)))) {
       v_mag = r.assign(r.sqrt(v_mag));
       {
         const from_71 = r.int(1), to_72 = r.int(v_ndim), by_73 = 1;
         if (from_71 !== undefined && to_72 !== undefined && by_73) for (let i_i_70 = from_71; by_73 > 0 ? i_i_70 <= to_72 : i_i_70 >= to_72; i_i_70 += by_73) {
-          r.setIndex(r.attr(v_v, "DIRECTIONRATIOS"), i_i_70, r.div(r.index(r.attr(v_v, "DIRECTIONRATIOS"), i_i_70), v_mag), false, { k: 'named', name: "IfcReal" }, m);
+          { const owner = v_v; r.setAttr(owner, "DIRECTIONRATIOS", r.withIndex(r.attr(owner, "DIRECTIONRATIOS"), [i_i_70], r.div(r.index(r.attr(v_v, "DIRECTIONRATIOS"), i_i_70), v_mag))); }
         }
       }
       if (r.isTrue(r.typeIs(m, p_arg, "IFCVECTOR"))) {
@@ -992,10 +992,10 @@ function fn_IfcSameValidPrecision(m: r.Model, p_epsilon1: r.Value, p_epsilon2: r
   let v_valideps2: r.Value = undefined;
   let v_defaulteps: r.Value = r.assign(0.000001);
   let v_derivationofeps: r.Value = r.assign(1.001);
-  let v_uppereps: r.Value = r.assign(1);
+  let v_uppereps: r.Value = r.assign(new r.StepReal(1));
   v_valideps1 = r.assign(r.nvl(p_epsilon1, v_defaulteps));
   v_valideps2 = r.assign(r.nvl(p_epsilon2, v_defaulteps));
-  return r.and(r.and(r.and(r.lt(0, v_valideps1), () => r.le(v_valideps1, r.mul(v_derivationofeps, v_valideps2))), () => r.le(v_valideps2, r.mul(v_derivationofeps, v_valideps1))), () => r.lt(v_valideps2, v_uppereps));
+  return r.and(r.and(r.and(r.lt(new r.StepReal(0), v_valideps1), () => r.le(v_valideps1, r.mul(v_derivationofeps, v_valideps2))), () => r.le(v_valideps2, r.mul(v_derivationofeps, v_valideps1))), () => r.lt(v_valideps2, v_uppereps));
   return undefined;
 }
 
@@ -1021,11 +1021,11 @@ function fn_IfcScalarTimesVector(m: r.Model, p_scalar: r.Value, p_vec: r.Value):
       v_v = r.assign(p_vec);
       v_mag = r.assign(p_scalar);
     }
-    if (r.isTrue(r.lt(v_mag, 0))) {
+    if (r.isTrue(r.lt(v_mag, new r.StepReal(0)))) {
       {
         const from_79 = r.int(1), to_80 = r.int(r.sizeof(r.attr(v_v, "DIRECTIONRATIOS"))), by_81 = 1;
         if (from_79 !== undefined && to_80 !== undefined && by_81) for (let i_i_78 = from_79; by_81 > 0 ? i_i_78 <= to_80 : i_i_78 >= to_80; i_i_78 += by_81) {
-          r.setIndex(r.attr(v_v, "DIRECTIONRATIOS"), i_i_78, r.neg(r.index(r.attr(v_v, "DIRECTIONRATIOS"), i_i_78)), false, { k: 'named', name: "IfcReal" }, m);
+          { const owner = v_v; r.setAttr(owner, "DIRECTIONRATIOS", r.withIndex(r.attr(owner, "DIRECTIONRATIOS"), [i_i_78], r.neg(r.index(r.attr(v_v, "DIRECTIONRATIOS"), i_i_78)))); }
         }
       }
       v_mag = r.assign(r.neg(v_mag));
@@ -1041,7 +1041,7 @@ function fn_IfcSecondProjAxis(m: r.Model, p_zaxis: r.Value, p_xaxis: r.Value, p_
   let v_v: r.Value = undefined;
   let v_temp: r.Value = undefined;
   if (r.isTrue(r.not(r.exists(p_arg)))) {
-    v_v = r.assign(r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[0], [1], [0]])])]));
+    v_v = r.assign(r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[new r.StepReal(0)], [new r.StepReal(1)], [new r.StepReal(0)]])])]));
   } else {
     v_v = r.assign(p_arg);
   }
@@ -1220,7 +1220,7 @@ function fn_IfcSurfaceWeightsPositive(m: r.Model, p_b: r.Value): r.Value {
       {
         const from_120 = r.int(0), to_121 = r.int(r.attr(p_b, "VUPPER", "IFCBSPLINESURFACE")), by_122 = 1;
         if (from_120 !== undefined && to_121 !== undefined && by_122) for (let i_j_119 = from_120; by_122 > 0 ? i_j_119 <= to_121 : i_j_119 >= to_121; i_j_119 += by_122) {
-          if (r.isTrue(r.le(r.index(r.index(v_weights, i_i_118), i_j_119), 0))) {
+          if (r.isTrue(r.le(r.index(r.index(v_weights, i_i_118), i_j_119), new r.StepReal(0)))) {
             v_result = r.assign(false);
             return v_result;
           }
@@ -1290,7 +1290,7 @@ function fn_IfcUniqueDefinitionNames(m: r.Model, p_relations: r.Value): r.Value 
   p_relations = r.assignSet(p_relations);
   let v_definition: r.Value = undefined;
   let v_definitionset: r.Value = undefined;
-  let v_properties: r.Value = r.assign(r.assignSet(r.aggregate([])), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcPropertySetDefinition" } }, m);
+  let v_properties: r.Value = r.assignSet(r.aggregate([]), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcPropertySetDefinition" } }, m);
   let v_result: r.Value = undefined;
   if (r.isTrue(r.eq(r.sizeof(p_relations), 0))) {
     return true;
@@ -1300,15 +1300,15 @@ function fn_IfcUniqueDefinitionNames(m: r.Model, p_relations: r.Value): r.Value 
     if (from_137 !== undefined && to_138 !== undefined && by_139) for (let i_i_132 = from_137; by_139 > 0 ? i_i_132 <= to_138 : i_i_132 >= to_138; i_i_132 += by_139) {
       v_definition = r.assign(r.attr(r.index(p_relations, i_i_132), "RELATINGPROPERTYDEFINITION"));
       if (r.isTrue(r.typeIs(m, v_definition, "IFCPROPERTYSETDEFINITION"))) {
-        v_properties = r.assign(r.assignSet(r.add(v_properties, v_definition)), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcPropertySetDefinition" } }, m);
+        v_properties = r.assignSet(r.add(v_properties, v_definition), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcPropertySetDefinition" } }, m);
       } else {
         if (r.isTrue(r.typeIs(m, v_definition, "IFCPROPERTYSETDEFINITIONSET"))) {
           {
-            v_definitionset = r.assign(r.assignSet(v_definition), { k: 'named', name: "IfcPropertySetDefinitionSet" }, m);
+            v_definitionset = r.assignSet(v_definition, { k: 'named', name: "IfcPropertySetDefinitionSet" }, m);
             {
               const from_134 = r.int(1), to_135 = r.int(r.hiindex(v_definitionset)), by_136 = 1;
               if (from_134 !== undefined && to_135 !== undefined && by_136) for (let i_j_133 = from_134; by_136 > 0 ? i_j_133 <= to_135 : i_j_133 >= to_135; i_j_133 += by_136) {
-                v_properties = r.assign(r.assignSet(r.add(v_properties, r.index(v_definitionset, i_j_133))), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcPropertySetDefinition" } }, m);
+                v_properties = r.assignSet(r.add(v_properties, r.index(v_definitionset, i_j_133)), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcPropertySetDefinition" } }, m);
               }
             }
           }
@@ -1323,11 +1323,11 @@ function fn_IfcUniqueDefinitionNames(m: r.Model, p_relations: r.Value): r.Value 
 
 function fn_IfcUniquePropertyName(m: r.Model, p_properties: r.Value): r.Value {
   p_properties = r.assignSet(p_properties);
-  let v_names: r.Value = r.assign(r.assignSet(r.aggregate([])), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcIdentifier" } }, m);
+  let v_names: r.Value = r.assignSet(r.aggregate([]), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcIdentifier" } }, m);
   {
     const from_141 = r.int(1), to_142 = r.int(r.hiindex(p_properties)), by_143 = 1;
     if (from_141 !== undefined && to_142 !== undefined && by_143) for (let i_i_140 = from_141; by_143 > 0 ? i_i_140 <= to_142 : i_i_140 >= to_142; i_i_140 += by_143) {
-      v_names = r.assign(r.assignSet(r.add(v_names, r.attr(r.index(p_properties, i_i_140), "NAME"))), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcIdentifier" } }, m);
+      v_names = r.assignSet(r.add(v_names, r.attr(r.index(p_properties, i_i_140), "NAME")), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcIdentifier" } }, m);
     }
   }
   return r.eq(r.sizeof(v_names), r.sizeof(p_properties));
@@ -1336,13 +1336,13 @@ function fn_IfcUniquePropertyName(m: r.Model, p_properties: r.Value): r.Value {
 
 function fn_IfcUniquePropertySetNames(m: r.Model, p_properties: r.Value): r.Value {
   p_properties = r.assignSet(p_properties);
-  let v_names: r.Value = r.assign(r.assignSet(r.aggregate([])), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcLabel" } }, m);
+  let v_names: r.Value = r.assignSet(r.aggregate([]), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcLabel" } }, m);
   let v_unnamed: r.Value = r.assign(0);
   {
     const from_145 = r.int(1), to_146 = r.int(r.hiindex(p_properties)), by_147 = 1;
     if (from_145 !== undefined && to_146 !== undefined && by_147) for (let i_i_144 = from_145; by_147 > 0 ? i_i_144 <= to_146 : i_i_144 >= to_146; i_i_144 += by_147) {
       if (r.isTrue(r.typeIs(m, r.index(p_properties, i_i_144), "IFCPROPERTYSET"))) {
-        v_names = r.assign(r.assignSet(r.add(v_names, r.attr(r.index(p_properties, i_i_144), "NAME", "IFCROOT"))), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcLabel" } }, m);
+        v_names = r.assignSet(r.add(v_names, r.attr(r.index(p_properties, i_i_144), "NAME", "IFCROOT")), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcLabel" } }, m);
       } else {
         v_unnamed = r.assign(r.add(v_unnamed, 1));
       }
@@ -1354,11 +1354,11 @@ function fn_IfcUniquePropertySetNames(m: r.Model, p_properties: r.Value): r.Valu
 
 function fn_IfcUniquePropertyTemplateNames(m: r.Model, p_properties: r.Value): r.Value {
   p_properties = r.assignSet(p_properties);
-  let v_names: r.Value = r.assign(r.assignSet(r.aggregate([])), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcLabel" } }, m);
+  let v_names: r.Value = r.assignSet(r.aggregate([]), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcLabel" } }, m);
   {
     const from_149 = r.int(1), to_150 = r.int(r.hiindex(p_properties)), by_151 = 1;
     if (from_149 !== undefined && to_150 !== undefined && by_151) for (let i_i_148 = from_149; by_151 > 0 ? i_i_148 <= to_150 : i_i_148 >= to_150; i_i_148 += by_151) {
-      v_names = r.assign(r.assignSet(r.add(v_names, r.attr(r.index(p_properties, i_i_148), "NAME"))), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcLabel" } }, m);
+      v_names = r.assignSet(r.add(v_names, r.attr(r.index(p_properties, i_i_148), "NAME")), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcLabel" } }, m);
     }
   }
   return r.eq(r.sizeof(v_names), r.sizeof(p_properties));
@@ -1367,11 +1367,11 @@ function fn_IfcUniquePropertyTemplateNames(m: r.Model, p_properties: r.Value): r
 
 function fn_IfcUniqueQuantityNames(m: r.Model, p_properties: r.Value): r.Value {
   p_properties = r.assignSet(p_properties);
-  let v_names: r.Value = r.assign(r.assignSet(r.aggregate([])), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcLabel" } }, m);
+  let v_names: r.Value = r.assignSet(r.aggregate([]), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcLabel" } }, m);
   {
     const from_153 = r.int(1), to_154 = r.int(r.hiindex(p_properties)), by_155 = 1;
     if (from_153 !== undefined && to_154 !== undefined && by_155) for (let i_i_152 = from_153; by_155 > 0 ? i_i_152 <= to_154 : i_i_152 >= to_154; i_i_152 += by_155) {
-      v_names = r.assign(r.assignSet(r.add(v_names, r.attr(r.index(p_properties, i_i_152), "NAME"))), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcLabel" } }, m);
+      v_names = r.assignSet(r.add(v_names, r.attr(r.index(p_properties, i_i_152), "NAME")), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcLabel" } }, m);
     }
   }
   return r.eq(r.sizeof(v_names), r.sizeof(p_properties));
@@ -1395,32 +1395,32 @@ function fn_IfcVectorDifference(m: r.Model, p_arg1: r.Value, p_arg2: r.Value): r
         v_mag1 = r.assign(r.attr(p_arg1, "MAGNITUDE", "IFCVECTOR"));
         v_vec1 = r.assign(r.attr(p_arg1, "ORIENTATION", "IFCVECTOR"));
       } else {
-        v_mag1 = r.assign(1);
+        v_mag1 = r.assign(new r.StepReal(1));
         v_vec1 = r.assign(p_arg1);
       }
       if (r.isTrue(r.typeIs(m, p_arg2, "IFCVECTOR"))) {
         v_mag2 = r.assign(r.attr(p_arg2, "MAGNITUDE", "IFCVECTOR"));
         v_vec2 = r.assign(r.attr(p_arg2, "ORIENTATION", "IFCVECTOR"));
       } else {
-        v_mag2 = r.assign(1);
+        v_mag2 = r.assign(new r.StepReal(1));
         v_vec2 = r.assign(p_arg2);
       }
       v_vec1 = r.assign(fn_IfcNormalise(m, v_vec1));
       v_vec2 = r.assign(fn_IfcNormalise(m, v_vec2));
       v_ndim = r.assign(r.sizeof(r.attr(v_vec1, "DIRECTIONRATIOS")));
-      v_mag = r.assign(0);
-      v_res = r.assign(r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[0, v_ndim]])])]));
+      v_mag = r.assign(new r.StepReal(0));
+      v_res = r.assign(r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[new r.StepReal(0), v_ndim]])])]));
       {
         const from_157 = r.int(1), to_158 = r.int(v_ndim), by_159 = 1;
         if (from_157 !== undefined && to_158 !== undefined && by_159) for (let i_i_156 = from_157; by_159 > 0 ? i_i_156 <= to_158 : i_i_156 >= to_158; i_i_156 += by_159) {
-          r.setIndex(r.attr(v_res, "DIRECTIONRATIOS"), i_i_156, r.sub(r.mul(v_mag1, r.index(r.attr(v_vec1, "DIRECTIONRATIOS"), i_i_156)), r.mul(v_mag2, r.index(r.attr(v_vec2, "DIRECTIONRATIOS"), i_i_156))), false, { k: 'named', name: "IfcReal" }, m);
+          { const owner = v_res; r.setAttr(owner, "DIRECTIONRATIOS", r.withIndex(r.attr(owner, "DIRECTIONRATIOS"), [i_i_156], r.sub(r.mul(v_mag1, r.index(r.attr(v_vec1, "DIRECTIONRATIOS"), i_i_156)), r.mul(v_mag2, r.index(r.attr(v_vec2, "DIRECTIONRATIOS"), i_i_156))))); }
           v_mag = r.assign(r.add(v_mag, r.mul(r.index(r.attr(v_res, "DIRECTIONRATIOS"), i_i_156), r.index(r.attr(v_res, "DIRECTIONRATIOS"), i_i_156))));
         }
       }
-      if (r.isTrue(r.gt(v_mag, 0))) {
+      if (r.isTrue(r.gt(v_mag, new r.StepReal(0)))) {
         v_result = r.assign(r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcVector", [v_res, r.sqrt(v_mag)])]));
       } else {
-        v_result = r.assign(r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcVector", [v_vec1, 0])]));
+        v_result = r.assign(r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcVector", [v_vec1, new r.StepReal(0)])]));
       }
     }
   }
@@ -1445,32 +1445,32 @@ function fn_IfcVectorSum(m: r.Model, p_arg1: r.Value, p_arg2: r.Value): r.Value 
         v_mag1 = r.assign(r.attr(p_arg1, "MAGNITUDE", "IFCVECTOR"));
         v_vec1 = r.assign(r.attr(p_arg1, "ORIENTATION", "IFCVECTOR"));
       } else {
-        v_mag1 = r.assign(1);
+        v_mag1 = r.assign(new r.StepReal(1));
         v_vec1 = r.assign(p_arg1);
       }
       if (r.isTrue(r.typeIs(m, p_arg2, "IFCVECTOR"))) {
         v_mag2 = r.assign(r.attr(p_arg2, "MAGNITUDE", "IFCVECTOR"));
         v_vec2 = r.assign(r.attr(p_arg2, "ORIENTATION", "IFCVECTOR"));
       } else {
-        v_mag2 = r.assign(1);
+        v_mag2 = r.assign(new r.StepReal(1));
         v_vec2 = r.assign(p_arg2);
       }
       v_vec1 = r.assign(fn_IfcNormalise(m, v_vec1));
       v_vec2 = r.assign(fn_IfcNormalise(m, v_vec2));
       v_ndim = r.assign(r.sizeof(r.attr(v_vec1, "DIRECTIONRATIOS")));
-      v_mag = r.assign(0);
-      v_res = r.assign(r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[0, v_ndim]])])]));
+      v_mag = r.assign(new r.StepReal(0));
+      v_res = r.assign(r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[new r.StepReal(0), v_ndim]])])]));
       {
         const from_161 = r.int(1), to_162 = r.int(v_ndim), by_163 = 1;
         if (from_161 !== undefined && to_162 !== undefined && by_163) for (let i_i_160 = from_161; by_163 > 0 ? i_i_160 <= to_162 : i_i_160 >= to_162; i_i_160 += by_163) {
-          r.setIndex(r.attr(v_res, "DIRECTIONRATIOS"), i_i_160, r.add(r.mul(v_mag1, r.index(r.attr(v_vec1, "DIRECTIONRATIOS"), i_i_160)), r.mul(v_mag2, r.index(r.attr(v_vec2, "DIRECTIONRATIOS"), i_i_160))), false, { k: 'named', name: "IfcReal" }, m);
+          { const owner = v_res; r.setAttr(owner, "DIRECTIONRATIOS", r.withIndex(r.attr(owner, "DIRECTIONRATIOS"), [i_i_160], r.add(r.mul(v_mag1, r.index(r.attr(v_vec1, "DIRECTIONRATIOS"), i_i_160)), r.mul(v_mag2, r.index(r.attr(v_vec2, "DIRECTIONRATIOS"), i_i_160))))); }
           v_mag = r.assign(r.add(v_mag, r.mul(r.index(r.attr(v_res, "DIRECTIONRATIOS"), i_i_160), r.index(r.attr(v_res, "DIRECTIONRATIOS"), i_i_160))));
         }
       }
-      if (r.isTrue(r.gt(v_mag, 0))) {
+      if (r.isTrue(r.gt(v_mag, new r.StepReal(0)))) {
         v_result = r.assign(r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcVector", [v_res, r.sqrt(v_mag)])]));
       } else {
-        v_result = r.assign(r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcVector", [v_vec1, 0])]));
+        v_result = r.assign(r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcVector", [v_vec1, new r.StepReal(0)])]));
       }
     }
   }
@@ -1550,9 +1550,9 @@ export const RULES: r.CompiledRules = {
       { label: "WR3", source: "SIZEOF(QUERY(temp <* InnerCurves | 'IFC4X3_DEV_923b0514.IFCLINE' IN TYPEOF(temp))) = 0", check: (self: r.EntityInstance, m: r.Model): r.Value => r.eq(r.sizeof(r.query(r.attr(self, "INNERCURVES"), (q_176: r.Value) => r.typeIs(m, q_176, "IFCLINE"))), 0) },
     ],
     "IfcAsymmetricIShapeProfileDef": [
-      { label: "ValidBottomFilletRadius", source: "(NOT(EXISTS(BottomFlangeFilletRadius))) OR (BottomFlangeFilletRadius <= (BottomFlangeWidth - WebThickness)/2.)", check: (self: r.EntityInstance, m: r.Model): r.Value => r.or(r.not(r.exists(r.attr(self, "BOTTOMFLANGEFILLETRADIUS"))), () => r.le(r.attr(self, "BOTTOMFLANGEFILLETRADIUS"), r.div(r.sub(r.attr(self, "BOTTOMFLANGEWIDTH"), r.attr(self, "WEBTHICKNESS")), 2))) },
+      { label: "ValidBottomFilletRadius", source: "(NOT(EXISTS(BottomFlangeFilletRadius))) OR (BottomFlangeFilletRadius <= (BottomFlangeWidth - WebThickness)/2.)", check: (self: r.EntityInstance, m: r.Model): r.Value => r.or(r.not(r.exists(r.attr(self, "BOTTOMFLANGEFILLETRADIUS"))), () => r.le(r.attr(self, "BOTTOMFLANGEFILLETRADIUS"), r.div(r.sub(r.attr(self, "BOTTOMFLANGEWIDTH"), r.attr(self, "WEBTHICKNESS")), new r.StepReal(2)))) },
       { label: "ValidFlangeThickness", source: "NOT(EXISTS(TopFlangeThickness)) OR ((BottomFlangeThickness + TopFlangeThickness) < OverallDepth)", check: (self: r.EntityInstance, m: r.Model): r.Value => r.or(r.not(r.exists(r.attr(self, "TOPFLANGETHICKNESS"))), () => r.lt(r.add(r.attr(self, "BOTTOMFLANGETHICKNESS"), r.attr(self, "TOPFLANGETHICKNESS")), r.attr(self, "OVERALLDEPTH"))) },
-      { label: "ValidTopFilletRadius", source: "(NOT(EXISTS(TopFlangeFilletRadius))) OR (TopFlangeFilletRadius <= (TopFlangeWidth - WebThickness)/2.)", check: (self: r.EntityInstance, m: r.Model): r.Value => r.or(r.not(r.exists(r.attr(self, "TOPFLANGEFILLETRADIUS"))), () => r.le(r.attr(self, "TOPFLANGEFILLETRADIUS"), r.div(r.sub(r.attr(self, "TOPFLANGEWIDTH"), r.attr(self, "WEBTHICKNESS")), 2))) },
+      { label: "ValidTopFilletRadius", source: "(NOT(EXISTS(TopFlangeFilletRadius))) OR (TopFlangeFilletRadius <= (TopFlangeWidth - WebThickness)/2.)", check: (self: r.EntityInstance, m: r.Model): r.Value => r.or(r.not(r.exists(r.attr(self, "TOPFLANGEFILLETRADIUS"))), () => r.le(r.attr(self, "TOPFLANGEFILLETRADIUS"), r.div(r.sub(r.attr(self, "TOPFLANGEWIDTH"), r.attr(self, "WEBTHICKNESS")), new r.StepReal(2)))) },
       { label: "ValidWebThickness", source: "(WebThickness < BottomFlangeWidth) AND (WebThickness < TopFlangeWidth)", check: (self: r.EntityInstance, m: r.Model): r.Value => r.and(r.lt(r.attr(self, "WEBTHICKNESS"), r.attr(self, "BOTTOMFLANGEWIDTH")), () => r.lt(r.attr(self, "WEBTHICKNESS"), r.attr(self, "TOPFLANGEWIDTH"))) },
     ],
     "IfcAudioVisualAppliance": [
@@ -1575,14 +1575,14 @@ export const RULES: r.CompiledRules = {
     "IfcAxis2Placement3D": [
       { label: "AxisAndRefDirProvision", source: "NOT ((EXISTS (Axis)) XOR (EXISTS (RefDirection)))", check: (self: r.EntityInstance, m: r.Model): r.Value => r.not(r.xor(r.exists(r.attr(self, "AXIS")), r.exists(r.attr(self, "REFDIRECTION")))) },
       { label: "AxisIs3D", source: "(NOT (EXISTS (Axis))) OR (Axis.Dim = 3)", check: (self: r.EntityInstance, m: r.Model): r.Value => r.or(r.not(r.exists(r.attr(self, "AXIS"))), () => r.eq(r.attr(r.attr(self, "AXIS"), "DIM"), 3)) },
-      { label: "AxisToRefDirPosition", source: "(NOT (EXISTS (Axis))) OR (NOT (EXISTS (RefDirection))) OR (IfcCrossProduct(Axis,RefDirection).Magnitude > 0.0)", check: (self: r.EntityInstance, m: r.Model): r.Value => r.or(r.or(r.not(r.exists(r.attr(self, "AXIS"))), () => r.not(r.exists(r.attr(self, "REFDIRECTION")))), () => r.gt(r.attr(fn_IfcCrossProduct(m, r.attr(self, "AXIS"), r.attr(self, "REFDIRECTION")), "MAGNITUDE"), 0)) },
+      { label: "AxisToRefDirPosition", source: "(NOT (EXISTS (Axis))) OR (NOT (EXISTS (RefDirection))) OR (IfcCrossProduct(Axis,RefDirection).Magnitude > 0.0)", check: (self: r.EntityInstance, m: r.Model): r.Value => r.or(r.or(r.not(r.exists(r.attr(self, "AXIS"))), () => r.not(r.exists(r.attr(self, "REFDIRECTION")))), () => r.gt(r.attr(fn_IfcCrossProduct(m, r.attr(self, "AXIS"), r.attr(self, "REFDIRECTION")), "MAGNITUDE"), new r.StepReal(0))) },
       { label: "LocationIs3D", source: "SELF\\IfcPlacement.Location.Dim = 3", check: (self: r.EntityInstance, m: r.Model): r.Value => r.eq(r.attr(r.attr(self, "LOCATION", "IFCPLACEMENT"), "DIM"), 3) },
       { label: "LocationIsCP", source: "'IFC4X3_DEV_923b0514.IFCCARTESIANPOINT' IN TYPEOF(SELF\\IfcPlacement.Location)", check: (self: r.EntityInstance, m: r.Model): r.Value => r.typeIs(m, r.attr(self, "LOCATION", "IFCPLACEMENT"), "IFCCARTESIANPOINT") },
       { label: "RefDirIs3D", source: "(NOT (EXISTS (RefDirection))) OR (RefDirection.Dim = 3)", check: (self: r.EntityInstance, m: r.Model): r.Value => r.or(r.not(r.exists(r.attr(self, "REFDIRECTION"))), () => r.eq(r.attr(r.attr(self, "REFDIRECTION"), "DIM"), 3)) },
     ],
     "IfcAxis2PlacementLinear": [
       { label: "WR1", source: "'IFC4X3_DEV_923b0514.IFCPOINTBYDISTANCEEXPRESSION' IN TYPEOF(SELF\\IfcPlacement.Location)", check: (self: r.EntityInstance, m: r.Model): r.Value => r.typeIs(m, r.attr(self, "LOCATION", "IFCPLACEMENT"), "IFCPOINTBYDISTANCEEXPRESSION") },
-      { label: "WR2", source: "(NOT (EXISTS (Axis))) OR (NOT (EXISTS (RefDirection))) OR (IfcCrossProduct(Axis,RefDirection).Magnitude > 0.0)", check: (self: r.EntityInstance, m: r.Model): r.Value => r.or(r.or(r.not(r.exists(r.attr(self, "AXIS"))), () => r.not(r.exists(r.attr(self, "REFDIRECTION")))), () => r.gt(r.attr(fn_IfcCrossProduct(m, r.attr(self, "AXIS"), r.attr(self, "REFDIRECTION")), "MAGNITUDE"), 0)) },
+      { label: "WR2", source: "(NOT (EXISTS (Axis))) OR (NOT (EXISTS (RefDirection))) OR (IfcCrossProduct(Axis,RefDirection).Magnitude > 0.0)", check: (self: r.EntityInstance, m: r.Model): r.Value => r.or(r.or(r.not(r.exists(r.attr(self, "AXIS"))), () => r.not(r.exists(r.attr(self, "REFDIRECTION")))), () => r.gt(r.attr(fn_IfcCrossProduct(m, r.attr(self, "AXIS"), r.attr(self, "REFDIRECTION")), "MAGNITUDE"), new r.StepReal(0))) },
     ],
     "IfcBSplineCurve": [
       { label: "SameDim", source: "SIZEOF(QUERY(Temp <* ControlPointsList | Temp.Dim <> ControlPointsList[1].Dim)) = 0", check: (self: r.EntityInstance, m: r.Model): r.Value => r.eq(r.sizeof(r.query(r.attr(self, "CONTROLPOINTSLIST"), (q_177: r.Value) => r.ne(r.attr(q_177, "DIM"), r.attr(r.index(r.attr(self, "CONTROLPOINTSLIST"), 1), "DIM")))), 0) },
@@ -1676,9 +1676,9 @@ export const RULES: r.CompiledRules = {
       { label: "CorrectPredefinedType", source: "(PredefinedType <> IfcBurnerTypeEnum.USERDEFINED) OR ((PredefinedType = IfcBurnerTypeEnum.USERDEFINED) AND EXISTS (SELF\\IfcElementType.ElementType))", check: (self: r.EntityInstance, m: r.Model): r.Value => r.or(r.ne(r.attr(self, "PREDEFINEDTYPE"), E_USERDEFINED), () => r.and(r.eq(r.attr(self, "PREDEFINEDTYPE"), E_USERDEFINED), () => r.exists(r.attr(self, "ELEMENTTYPE", "IFCELEMENTTYPE")))) },
     ],
     "IfcCShapeProfileDef": [
-      { label: "ValidGirth", source: "Girth < (Depth / 2.)", check: (self: r.EntityInstance, m: r.Model): r.Value => r.lt(r.attr(self, "GIRTH"), r.div(r.attr(self, "DEPTH"), 2)) },
-      { label: "ValidInternalFilletRadius", source: "NOT(EXISTS(InternalFilletRadius)) OR ((InternalFilletRadius <= Width/2. - WallThickness) AND (InternalFilletRadius <= Depth/2. - WallThickness))", check: (self: r.EntityInstance, m: r.Model): r.Value => r.or(r.not(r.exists(r.attr(self, "INTERNALFILLETRADIUS"))), () => r.and(r.le(r.attr(self, "INTERNALFILLETRADIUS"), r.sub(r.div(r.attr(self, "WIDTH"), 2), r.attr(self, "WALLTHICKNESS"))), () => r.le(r.attr(self, "INTERNALFILLETRADIUS"), r.sub(r.div(r.attr(self, "DEPTH"), 2), r.attr(self, "WALLTHICKNESS"))))) },
-      { label: "ValidWallThickness", source: "(WallThickness < Width/2.) AND (WallThickness < Depth/2.)", check: (self: r.EntityInstance, m: r.Model): r.Value => r.and(r.lt(r.attr(self, "WALLTHICKNESS"), r.div(r.attr(self, "WIDTH"), 2)), () => r.lt(r.attr(self, "WALLTHICKNESS"), r.div(r.attr(self, "DEPTH"), 2))) },
+      { label: "ValidGirth", source: "Girth < (Depth / 2.)", check: (self: r.EntityInstance, m: r.Model): r.Value => r.lt(r.attr(self, "GIRTH"), r.div(r.attr(self, "DEPTH"), new r.StepReal(2))) },
+      { label: "ValidInternalFilletRadius", source: "NOT(EXISTS(InternalFilletRadius)) OR ((InternalFilletRadius <= Width/2. - WallThickness) AND (InternalFilletRadius <= Depth/2. - WallThickness))", check: (self: r.EntityInstance, m: r.Model): r.Value => r.or(r.not(r.exists(r.attr(self, "INTERNALFILLETRADIUS"))), () => r.and(r.le(r.attr(self, "INTERNALFILLETRADIUS"), r.sub(r.div(r.attr(self, "WIDTH"), new r.StepReal(2)), r.attr(self, "WALLTHICKNESS"))), () => r.le(r.attr(self, "INTERNALFILLETRADIUS"), r.sub(r.div(r.attr(self, "DEPTH"), new r.StepReal(2)), r.attr(self, "WALLTHICKNESS"))))) },
+      { label: "ValidWallThickness", source: "(WallThickness < Width/2.) AND (WallThickness < Depth/2.)", check: (self: r.EntityInstance, m: r.Model): r.Value => r.and(r.lt(r.attr(self, "WALLTHICKNESS"), r.div(r.attr(self, "WIDTH"), new r.StepReal(2))), () => r.lt(r.attr(self, "WALLTHICKNESS"), r.div(r.attr(self, "DEPTH"), new r.StepReal(2)))) },
     ],
     "IfcCableCarrierFitting": [
       { label: "CorrectPredefinedType", source: "NOT(EXISTS(PredefinedType)) OR (PredefinedType <> IfcCableCarrierFittingTypeEnum.USERDEFINED) OR ((PredefinedType = IfcCableCarrierFittingTypeEnum.USERDEFINED) AND EXISTS (SELF\\IfcObject.ObjectType))", check: (self: r.EntityInstance, m: r.Model): r.Value => r.or(r.or(r.not(r.exists(r.attr(self, "PREDEFINEDTYPE"))), () => r.ne(r.attr(self, "PREDEFINEDTYPE"), E_USERDEFINED)), () => r.and(r.eq(r.attr(self, "PREDEFINEDTYPE"), E_USERDEFINED), () => r.exists(r.attr(self, "OBJECTTYPE", "IFCOBJECT")))) },
@@ -1719,7 +1719,7 @@ export const RULES: r.CompiledRules = {
       { label: "CP2Dor3D", source: "HIINDEX(Coordinates) >= 2", check: (self: r.EntityInstance, m: r.Model): r.Value => r.ge(r.hiindex(r.attr(self, "COORDINATES")), 2) },
     ],
     "IfcCartesianTransformationOperator": [
-      { label: "ScaleGreaterZero", source: "Scl > 0.0", check: (self: r.EntityInstance, m: r.Model): r.Value => r.gt(r.attr(self, "SCL"), 0) },
+      { label: "ScaleGreaterZero", source: "Scl > 0.0", check: (self: r.EntityInstance, m: r.Model): r.Value => r.gt(r.attr(self, "SCL"), new r.StepReal(0)) },
     ],
     "IfcCartesianTransformationOperator2D": [
       { label: "Axis1Is2D", source: "NOT(EXISTS(SELF\\IfcCartesianTransformationOperator.Axis1)) OR (SELF\\IfcCartesianTransformationOperator.Axis1.Dim = 2)", check: (self: r.EntityInstance, m: r.Model): r.Value => r.or(r.not(r.exists(r.attr(self, "AXIS1", "IFCCARTESIANTRANSFORMATIONOPERATOR"))), () => r.eq(r.attr(r.attr(self, "AXIS1", "IFCCARTESIANTRANSFORMATIONOPERATOR"), "DIM"), 2)) },
@@ -1727,7 +1727,7 @@ export const RULES: r.CompiledRules = {
       { label: "DimEqual2", source: "SELF\\IfcCartesianTransformationOperator.Dim = 2", check: (self: r.EntityInstance, m: r.Model): r.Value => r.eq(r.attr(self, "DIM", "IFCCARTESIANTRANSFORMATIONOPERATOR"), 2) },
     ],
     "IfcCartesianTransformationOperator2DnonUniform": [
-      { label: "Scale2GreaterZero", source: "Scl2 > 0.0", check: (self: r.EntityInstance, m: r.Model): r.Value => r.gt(r.attr(self, "SCL2"), 0) },
+      { label: "Scale2GreaterZero", source: "Scl2 > 0.0", check: (self: r.EntityInstance, m: r.Model): r.Value => r.gt(r.attr(self, "SCL2"), new r.StepReal(0)) },
     ],
     "IfcCartesianTransformationOperator3D": [
       { label: "Axis1Is3D", source: "NOT(EXISTS(SELF\\IfcCartesianTransformationOperator.Axis1)) OR (SELF\\IfcCartesianTransformationOperator.Axis1.Dim = 3)", check: (self: r.EntityInstance, m: r.Model): r.Value => r.or(r.not(r.exists(r.attr(self, "AXIS1", "IFCCARTESIANTRANSFORMATIONOPERATOR"))), () => r.eq(r.attr(r.attr(self, "AXIS1", "IFCCARTESIANTRANSFORMATIONOPERATOR"), "DIM"), 3)) },
@@ -1736,8 +1736,8 @@ export const RULES: r.CompiledRules = {
       { label: "DimIs3D", source: "SELF\\IfcCartesianTransformationOperator.Dim = 3", check: (self: r.EntityInstance, m: r.Model): r.Value => r.eq(r.attr(self, "DIM", "IFCCARTESIANTRANSFORMATIONOPERATOR"), 3) },
     ],
     "IfcCartesianTransformationOperator3DnonUniform": [
-      { label: "Scale2GreaterZero", source: "Scl2 > 0.0", check: (self: r.EntityInstance, m: r.Model): r.Value => r.gt(r.attr(self, "SCL2"), 0) },
-      { label: "Scale3GreaterZero", source: "Scl3 > 0.0", check: (self: r.EntityInstance, m: r.Model): r.Value => r.gt(r.attr(self, "SCL3"), 0) },
+      { label: "Scale2GreaterZero", source: "Scl2 > 0.0", check: (self: r.EntityInstance, m: r.Model): r.Value => r.gt(r.attr(self, "SCL2"), new r.StepReal(0)) },
+      { label: "Scale3GreaterZero", source: "Scl3 > 0.0", check: (self: r.EntityInstance, m: r.Model): r.Value => r.gt(r.attr(self, "SCL3"), new r.StepReal(0)) },
     ],
     "IfcChiller": [
       { label: "CorrectPredefinedType", source: "NOT(EXISTS(PredefinedType)) OR (PredefinedType <> IfcChillerTypeEnum.USERDEFINED) OR ((PredefinedType = IfcChillerTypeEnum.USERDEFINED) AND EXISTS (SELF\\IfcObject.ObjectType))", check: (self: r.EntityInstance, m: r.Model): r.Value => r.or(r.or(r.not(r.exists(r.attr(self, "PREDEFINEDTYPE"))), () => r.ne(r.attr(self, "PREDEFINEDTYPE"), E_USERDEFINED)), () => r.and(r.eq(r.attr(self, "PREDEFINEDTYPE"), E_USERDEFINED), () => r.exists(r.attr(self, "OBJECTTYPE", "IFCOBJECT")))) },
@@ -1897,7 +1897,7 @@ export const RULES: r.CompiledRules = {
       { label: "MeasureOfWidth", source: "(NOT(EXISTS(CurveWidth))) OR ('IFC4X3_DEV_923b0514.IFCPOSITIVELENGTHMEASURE' IN TYPEOF(CurveWidth)) OR (('IFC4X3_DEV_923b0514.IFCDESCRIPTIVEMEASURE' IN TYPEOF(CurveWidth)) AND (CurveWidth = 'by layer'))", check: (self: r.EntityInstance, m: r.Model): r.Value => r.or(r.or(r.not(r.exists(r.attr(self, "CURVEWIDTH"))), () => r.typeIs(m, r.attr(self, "CURVEWIDTH"), "IFCPOSITIVELENGTHMEASURE")), () => r.and(r.typeIs(m, r.attr(self, "CURVEWIDTH"), "IFCDESCRIPTIVEMEASURE"), () => r.eq(r.attr(self, "CURVEWIDTH"), "by layer"))) },
     ],
     "IfcCurveStyleFontPattern": [
-      { label: "VisibleLengthGreaterEqualZero", source: "VisibleSegmentLength >= 0.", check: (self: r.EntityInstance, m: r.Model): r.Value => r.ge(r.attr(self, "VISIBLESEGMENTLENGTH"), 0) },
+      { label: "VisibleLengthGreaterEqualZero", source: "VisibleSegmentLength >= 0.", check: (self: r.EntityInstance, m: r.Model): r.Value => r.ge(r.attr(self, "VISIBLESEGMENTLENGTH"), new r.StepReal(0)) },
     ],
     "IfcDamper": [
       { label: "CorrectPredefinedType", source: "NOT(EXISTS(PredefinedType)) OR (PredefinedType <> IfcDamperTypeEnum.USERDEFINED) OR ((PredefinedType = IfcDamperTypeEnum.USERDEFINED) AND EXISTS (SELF\\IfcObject.ObjectType))", check: (self: r.EntityInstance, m: r.Model): r.Value => r.or(r.or(r.not(r.exists(r.attr(self, "PREDEFINEDTYPE"))), () => r.ne(r.attr(self, "PREDEFINEDTYPE"), E_USERDEFINED)), () => r.and(r.eq(r.attr(self, "PREDEFINEDTYPE"), E_USERDEFINED), () => r.exists(r.attr(self, "OBJECTTYPE", "IFCOBJECT")))) },
@@ -1917,7 +1917,7 @@ export const RULES: r.CompiledRules = {
       { label: "WR2", source: "(UnitType <> IfcDerivedUnitEnum.USERDEFINED) OR ((UnitType = IfcDerivedUnitEnum.USERDEFINED) AND (EXISTS(SELF.UserDefinedType)))", check: (self: r.EntityInstance, m: r.Model): r.Value => r.or(r.ne(r.attr(self, "UNITTYPE"), E_USERDEFINED), () => r.and(r.eq(r.attr(self, "UNITTYPE"), E_USERDEFINED), () => r.exists(r.attr(self, "USERDEFINEDTYPE")))) },
     ],
     "IfcDirection": [
-      { label: "MagnitudeGreaterZero", source: "SIZEOF(QUERY(Tmp <* DirectionRatios | Tmp <> 0.0)) > 0", check: (self: r.EntityInstance, m: r.Model): r.Value => r.gt(r.sizeof(r.query(r.attr(self, "DIRECTIONRATIOS"), (q_186: r.Value) => r.ne(q_186, 0))), 0) },
+      { label: "MagnitudeGreaterZero", source: "SIZEOF(QUERY(Tmp <* DirectionRatios | Tmp <> 0.0)) > 0", check: (self: r.EntityInstance, m: r.Model): r.Value => r.gt(r.sizeof(r.query(r.attr(self, "DIRECTIONRATIOS"), (q_186: r.Value) => r.ne(q_186, new r.StepReal(0)))), 0) },
     ],
     "IfcDirectrixCurveSweptAreaSolid": [
       { label: "DirectrixBounded", source: "(EXISTS(StartParam) AND EXISTS(EndParam)) OR (SIZEOF(['IFC4X3_DEV_923b0514.IFCCONIC', 'IFC4X3_DEV_923b0514.IFCBOUNDEDCURVE'] * TYPEOF(Directrix)) = 1)", check: (self: r.EntityInstance, m: r.Model): r.Value => r.or(r.and(r.exists(r.attr(self, "STARTPARAM")), () => r.exists(r.attr(self, "ENDPARAM"))), () => r.eq(r.sizeof(r.mul(r.aggregate([["IFC4X3_DEV_923B0514.IFCCONIC"], ["IFC4X3_DEV_923B0514.IFCBOUNDEDCURVE"]]), r.typeOf(m, r.attr(self, "DIRECTRIX")))), 1)) },
@@ -2095,7 +2095,7 @@ export const RULES: r.CompiledRules = {
       { label: "WR1", source: "EXISTS(Identification) OR EXISTS(Location) OR EXISTS(Name)", check: (self: r.EntityInstance, m: r.Model): r.Value => r.or(r.or(r.exists(r.attr(self, "IDENTIFICATION")), () => r.exists(r.attr(self, "LOCATION"))), () => r.exists(r.attr(self, "NAME"))) },
     ],
     "IfcExtrudedAreaSolid": [
-      { label: "ValidExtrusionDirection", source: "IfcDotProduct(IfcRepresentationItem() || IfcGeometricRepresentationItem() || IfcDirection([0.0,0.0,1.0]), SELF.ExtrudedDirection) <> 0.0", check: (self: r.EntityInstance, m: r.Model): r.Value => r.ne(fn_IfcDotProduct(m, r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[0], [0], [1]])])]), r.attr(self, "EXTRUDEDDIRECTION")), 0) },
+      { label: "ValidExtrusionDirection", source: "IfcDotProduct(IfcRepresentationItem() || IfcGeometricRepresentationItem() || IfcDirection([0.0,0.0,1.0]), SELF.ExtrudedDirection) <> 0.0", check: (self: r.EntityInstance, m: r.Model): r.Value => r.ne(fn_IfcDotProduct(m, r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[new r.StepReal(0)], [new r.StepReal(0)], [new r.StepReal(1)]])])]), r.attr(self, "EXTRUDEDDIRECTION")), new r.StepReal(0)) },
     ],
     "IfcExtrudedAreaSolidTapered": [
       { label: "CorrectProfileAssignment", source: "IfcTaperedSweptAreaProfiles(SELF\\IfcSweptAreaSolid.SweptArea, SELF.EndSweptArea)", check: (self: r.EntityInstance, m: r.Model): r.Value => fn_IfcTaperedSweptAreaProfiles(m, r.attr(self, "SWEPTAREA", "IFCSWEPTAREASOLID"), r.attr(self, "ENDSWEPTAREA")) },
@@ -2225,8 +2225,8 @@ export const RULES: r.CompiledRules = {
       { label: "CorrectPredefinedType", source: "(PredefinedType <> IfcHumidifierTypeEnum.USERDEFINED) OR ((PredefinedType = IfcHumidifierTypeEnum.USERDEFINED) AND EXISTS (SELF\\IfcElementType.ElementType))", check: (self: r.EntityInstance, m: r.Model): r.Value => r.or(r.ne(r.attr(self, "PREDEFINEDTYPE"), E_USERDEFINED), () => r.and(r.eq(r.attr(self, "PREDEFINEDTYPE"), E_USERDEFINED), () => r.exists(r.attr(self, "ELEMENTTYPE", "IFCELEMENTTYPE")))) },
     ],
     "IfcIShapeProfileDef": [
-      { label: "ValidFilletRadius", source: "NOT(EXISTS(FilletRadius)) OR ((FilletRadius <= (OverallWidth - WebThickness)/2.) AND (FilletRadius <= (OverallDepth - (2. * FlangeThickness))/2.))", check: (self: r.EntityInstance, m: r.Model): r.Value => r.or(r.not(r.exists(r.attr(self, "FILLETRADIUS"))), () => r.and(r.le(r.attr(self, "FILLETRADIUS"), r.div(r.sub(r.attr(self, "OVERALLWIDTH"), r.attr(self, "WEBTHICKNESS")), 2)), () => r.le(r.attr(self, "FILLETRADIUS"), r.div(r.sub(r.attr(self, "OVERALLDEPTH"), r.mul(2, r.attr(self, "FLANGETHICKNESS"))), 2)))) },
-      { label: "ValidFlangeThickness", source: "(2. * FlangeThickness) < OverallDepth", check: (self: r.EntityInstance, m: r.Model): r.Value => r.lt(r.mul(2, r.attr(self, "FLANGETHICKNESS")), r.attr(self, "OVERALLDEPTH")) },
+      { label: "ValidFilletRadius", source: "NOT(EXISTS(FilletRadius)) OR ((FilletRadius <= (OverallWidth - WebThickness)/2.) AND (FilletRadius <= (OverallDepth - (2. * FlangeThickness))/2.))", check: (self: r.EntityInstance, m: r.Model): r.Value => r.or(r.not(r.exists(r.attr(self, "FILLETRADIUS"))), () => r.and(r.le(r.attr(self, "FILLETRADIUS"), r.div(r.sub(r.attr(self, "OVERALLWIDTH"), r.attr(self, "WEBTHICKNESS")), new r.StepReal(2))), () => r.le(r.attr(self, "FILLETRADIUS"), r.div(r.sub(r.attr(self, "OVERALLDEPTH"), r.mul(new r.StepReal(2), r.attr(self, "FLANGETHICKNESS"))), new r.StepReal(2))))) },
+      { label: "ValidFlangeThickness", source: "(2. * FlangeThickness) < OverallDepth", check: (self: r.EntityInstance, m: r.Model): r.Value => r.lt(r.mul(new r.StepReal(2), r.attr(self, "FLANGETHICKNESS")), r.attr(self, "OVERALLDEPTH")) },
       { label: "ValidWebThickness", source: "WebThickness < OverallWidth", check: (self: r.EntityInstance, m: r.Model): r.Value => r.lt(r.attr(self, "WEBTHICKNESS"), r.attr(self, "OVERALLWIDTH")) },
     ],
     "IfcImpactProtectionDevice": [
@@ -2565,26 +2565,26 @@ export const RULES: r.CompiledRules = {
     ],
     "IfcQuantityArea": [
       { label: "WR21", source: "NOT(EXISTS(SELF\\IfcPhysicalSimpleQuantity.Unit)) OR (SELF\\IfcPhysicalSimpleQuantity.Unit.UnitType = IfcUnitEnum.AREAUNIT)", check: (self: r.EntityInstance, m: r.Model): r.Value => r.or(r.not(r.exists(r.attr(self, "UNIT", "IFCPHYSICALSIMPLEQUANTITY"))), () => r.eq(r.attr(r.attr(self, "UNIT", "IFCPHYSICALSIMPLEQUANTITY"), "UNITTYPE"), E_AREAUNIT)) },
-      { label: "WR22", source: "AreaValue >= 0.", check: (self: r.EntityInstance, m: r.Model): r.Value => r.ge(r.attr(self, "AREAVALUE"), 0) },
+      { label: "WR22", source: "AreaValue >= 0.", check: (self: r.EntityInstance, m: r.Model): r.Value => r.ge(r.attr(self, "AREAVALUE"), new r.StepReal(0)) },
     ],
     "IfcQuantityCount": [
       { label: "WR21", source: "CountValue >= 0", check: (self: r.EntityInstance, m: r.Model): r.Value => r.ge(r.attr(self, "COUNTVALUE"), 0) },
     ],
     "IfcQuantityLength": [
       { label: "WR21", source: "NOT(EXISTS(SELF\\IfcPhysicalSimpleQuantity.Unit)) OR (SELF\\IfcPhysicalSimpleQuantity.Unit.UnitType = IfcUnitEnum.LENGTHUNIT)", check: (self: r.EntityInstance, m: r.Model): r.Value => r.or(r.not(r.exists(r.attr(self, "UNIT", "IFCPHYSICALSIMPLEQUANTITY"))), () => r.eq(r.attr(r.attr(self, "UNIT", "IFCPHYSICALSIMPLEQUANTITY"), "UNITTYPE"), E_LENGTHUNIT)) },
-      { label: "WR22", source: "LengthValue >= 0.", check: (self: r.EntityInstance, m: r.Model): r.Value => r.ge(r.attr(self, "LENGTHVALUE"), 0) },
+      { label: "WR22", source: "LengthValue >= 0.", check: (self: r.EntityInstance, m: r.Model): r.Value => r.ge(r.attr(self, "LENGTHVALUE"), new r.StepReal(0)) },
     ],
     "IfcQuantityTime": [
       { label: "WR21", source: "NOT(EXISTS(SELF\\IfcPhysicalSimpleQuantity.Unit)) OR (SELF\\IfcPhysicalSimpleQuantity.Unit.UnitType = IfcUnitEnum.TIMEUNIT)", check: (self: r.EntityInstance, m: r.Model): r.Value => r.or(r.not(r.exists(r.attr(self, "UNIT", "IFCPHYSICALSIMPLEQUANTITY"))), () => r.eq(r.attr(r.attr(self, "UNIT", "IFCPHYSICALSIMPLEQUANTITY"), "UNITTYPE"), E_TIMEUNIT)) },
-      { label: "WR22", source: "TimeValue >= 0.", check: (self: r.EntityInstance, m: r.Model): r.Value => r.ge(r.attr(self, "TIMEVALUE"), 0) },
+      { label: "WR22", source: "TimeValue >= 0.", check: (self: r.EntityInstance, m: r.Model): r.Value => r.ge(r.attr(self, "TIMEVALUE"), new r.StepReal(0)) },
     ],
     "IfcQuantityVolume": [
       { label: "WR21", source: "NOT(EXISTS(SELF\\IfcPhysicalSimpleQuantity.Unit)) OR (SELF\\IfcPhysicalSimpleQuantity.Unit.UnitType = IfcUnitEnum.VOLUMEUNIT)", check: (self: r.EntityInstance, m: r.Model): r.Value => r.or(r.not(r.exists(r.attr(self, "UNIT", "IFCPHYSICALSIMPLEQUANTITY"))), () => r.eq(r.attr(r.attr(self, "UNIT", "IFCPHYSICALSIMPLEQUANTITY"), "UNITTYPE"), E_VOLUMEUNIT)) },
-      { label: "WR22", source: "VolumeValue >= 0.", check: (self: r.EntityInstance, m: r.Model): r.Value => r.ge(r.attr(self, "VOLUMEVALUE"), 0) },
+      { label: "WR22", source: "VolumeValue >= 0.", check: (self: r.EntityInstance, m: r.Model): r.Value => r.ge(r.attr(self, "VOLUMEVALUE"), new r.StepReal(0)) },
     ],
     "IfcQuantityWeight": [
       { label: "WR21", source: "NOT(EXISTS(SELF\\IfcPhysicalSimpleQuantity.Unit)) OR (SELF\\IfcPhysicalSimpleQuantity.Unit.UnitType = IfcUnitEnum.MASSUNIT)", check: (self: r.EntityInstance, m: r.Model): r.Value => r.or(r.not(r.exists(r.attr(self, "UNIT", "IFCPHYSICALSIMPLEQUANTITY"))), () => r.eq(r.attr(r.attr(self, "UNIT", "IFCPHYSICALSIMPLEQUANTITY"), "UNITTYPE"), E_MASSUNIT)) },
-      { label: "WR22", source: "WeightValue >= 0.", check: (self: r.EntityInstance, m: r.Model): r.Value => r.ge(r.attr(self, "WEIGHTVALUE"), 0) },
+      { label: "WR22", source: "WeightValue >= 0.", check: (self: r.EntityInstance, m: r.Model): r.Value => r.ge(r.attr(self, "WEIGHTVALUE"), new r.StepReal(0)) },
     ],
     "IfcRail": [
       { label: "CorrectPredefinedType", source: "NOT(EXISTS(PredefinedType)) OR (PredefinedType <> IfcRailTypeEnum.USERDEFINED) OR ((PredefinedType = IfcRailTypeEnum.USERDEFINED) AND EXISTS (SELF\\IfcObject.ObjectType))", check: (self: r.EntityInstance, m: r.Model): r.Value => r.or(r.or(r.not(r.exists(r.attr(self, "PREDEFINEDTYPE"))), () => r.ne(r.attr(self, "PREDEFINEDTYPE"), E_USERDEFINED)), () => r.and(r.eq(r.attr(self, "PREDEFINEDTYPE"), E_USERDEFINED), () => r.exists(r.attr(self, "OBJECTTYPE", "IFCOBJECT")))) },
@@ -2629,9 +2629,9 @@ export const RULES: r.CompiledRules = {
       { label: "WeightValuesGreaterZero", source: "IfcSurfaceWeightsPositive(SELF)", check: (self: r.EntityInstance, m: r.Model): r.Value => fn_IfcSurfaceWeightsPositive(m, self) },
     ],
     "IfcRectangleHollowProfileDef": [
-      { label: "ValidInnerRadius", source: "NOT(EXISTS(InnerFilletRadius)) OR ((InnerFilletRadius <= (SELF\\IfcRectangleProfileDef.XDim/2. - WallThickness)) AND (InnerFilletRadius <= (SELF\\IfcRectangleProfileDef.YDim/2. - WallThickness)))", check: (self: r.EntityInstance, m: r.Model): r.Value => r.or(r.not(r.exists(r.attr(self, "INNERFILLETRADIUS"))), () => r.and(r.le(r.attr(self, "INNERFILLETRADIUS"), r.sub(r.div(r.attr(self, "XDIM", "IFCRECTANGLEPROFILEDEF"), 2), r.attr(self, "WALLTHICKNESS"))), () => r.le(r.attr(self, "INNERFILLETRADIUS"), r.sub(r.div(r.attr(self, "YDIM", "IFCRECTANGLEPROFILEDEF"), 2), r.attr(self, "WALLTHICKNESS"))))) },
-      { label: "ValidOuterRadius", source: "NOT(EXISTS(OuterFilletRadius)) OR ((OuterFilletRadius <= (SELF\\IfcRectangleProfileDef.XDim/2.)) AND (OuterFilletRadius <= (SELF\\IfcRectangleProfileDef.YDim/2.)))", check: (self: r.EntityInstance, m: r.Model): r.Value => r.or(r.not(r.exists(r.attr(self, "OUTERFILLETRADIUS"))), () => r.and(r.le(r.attr(self, "OUTERFILLETRADIUS"), r.div(r.attr(self, "XDIM", "IFCRECTANGLEPROFILEDEF"), 2)), () => r.le(r.attr(self, "OUTERFILLETRADIUS"), r.div(r.attr(self, "YDIM", "IFCRECTANGLEPROFILEDEF"), 2)))) },
-      { label: "ValidWallThickness", source: "(WallThickness < (SELF\\IfcRectangleProfileDef.XDim/2.)) AND (WallThickness < (SELF\\IfcRectangleProfileDef.YDim/2.))", check: (self: r.EntityInstance, m: r.Model): r.Value => r.and(r.lt(r.attr(self, "WALLTHICKNESS"), r.div(r.attr(self, "XDIM", "IFCRECTANGLEPROFILEDEF"), 2)), () => r.lt(r.attr(self, "WALLTHICKNESS"), r.div(r.attr(self, "YDIM", "IFCRECTANGLEPROFILEDEF"), 2))) },
+      { label: "ValidInnerRadius", source: "NOT(EXISTS(InnerFilletRadius)) OR ((InnerFilletRadius <= (SELF\\IfcRectangleProfileDef.XDim/2. - WallThickness)) AND (InnerFilletRadius <= (SELF\\IfcRectangleProfileDef.YDim/2. - WallThickness)))", check: (self: r.EntityInstance, m: r.Model): r.Value => r.or(r.not(r.exists(r.attr(self, "INNERFILLETRADIUS"))), () => r.and(r.le(r.attr(self, "INNERFILLETRADIUS"), r.sub(r.div(r.attr(self, "XDIM", "IFCRECTANGLEPROFILEDEF"), new r.StepReal(2)), r.attr(self, "WALLTHICKNESS"))), () => r.le(r.attr(self, "INNERFILLETRADIUS"), r.sub(r.div(r.attr(self, "YDIM", "IFCRECTANGLEPROFILEDEF"), new r.StepReal(2)), r.attr(self, "WALLTHICKNESS"))))) },
+      { label: "ValidOuterRadius", source: "NOT(EXISTS(OuterFilletRadius)) OR ((OuterFilletRadius <= (SELF\\IfcRectangleProfileDef.XDim/2.)) AND (OuterFilletRadius <= (SELF\\IfcRectangleProfileDef.YDim/2.)))", check: (self: r.EntityInstance, m: r.Model): r.Value => r.or(r.not(r.exists(r.attr(self, "OUTERFILLETRADIUS"))), () => r.and(r.le(r.attr(self, "OUTERFILLETRADIUS"), r.div(r.attr(self, "XDIM", "IFCRECTANGLEPROFILEDEF"), new r.StepReal(2))), () => r.le(r.attr(self, "OUTERFILLETRADIUS"), r.div(r.attr(self, "YDIM", "IFCRECTANGLEPROFILEDEF"), new r.StepReal(2))))) },
+      { label: "ValidWallThickness", source: "(WallThickness < (SELF\\IfcRectangleProfileDef.XDim/2.)) AND (WallThickness < (SELF\\IfcRectangleProfileDef.YDim/2.))", check: (self: r.EntityInstance, m: r.Model): r.Value => r.and(r.lt(r.attr(self, "WALLTHICKNESS"), r.div(r.attr(self, "XDIM", "IFCRECTANGLEPROFILEDEF"), new r.StepReal(2))), () => r.lt(r.attr(self, "WALLTHICKNESS"), r.div(r.attr(self, "YDIM", "IFCRECTANGLEPROFILEDEF"), new r.StepReal(2)))) },
     ],
     "IfcRectangularTrimmedSurface": [
       { label: "U1AndU2Different", source: "U1 <> U2", check: (self: r.EntityInstance, m: r.Model): r.Value => r.ne(r.attr(self, "U1"), r.attr(self, "U2")) },
@@ -2722,14 +2722,14 @@ export const RULES: r.CompiledRules = {
       { label: "CorrectPhysOrVirt", source: "((PhysicalOrVirtualBoundary = IfcPhysicalOrVirtualEnum.Physical) AND (NOT('IFC4X3_DEV_923b0514.IFCVIRTUALELEMENT' IN TYPEOF(RelatedBuildingElement)))) OR ((PhysicalOrVirtualBoundary = IfcPhysicalOrVirtualEnum.Virtual) AND (('IFC4X3_DEV_923b0514.IFCVIRTUALELEMENT' IN TYPEOF(RelatedBuildingElement)) OR ('IFC4X3_DEV_923b0514.IFCOPENINGELEMENT' IN TYPEOF(RelatedBuildingElement)))) OR (PhysicalOrVirtualBoundary = IfcPhysicalOrVirtualEnum.NotDefined)", check: (self: r.EntityInstance, m: r.Model): r.Value => r.or(r.or(r.and(r.eq(r.attr(self, "PHYSICALORVIRTUALBOUNDARY"), E_PHYSICAL), () => r.not(r.typeIs(m, r.attr(self, "RELATEDBUILDINGELEMENT"), "IFCVIRTUALELEMENT"))), () => r.and(r.eq(r.attr(self, "PHYSICALORVIRTUALBOUNDARY"), E_VIRTUAL), () => r.or(r.typeIs(m, r.attr(self, "RELATEDBUILDINGELEMENT"), "IFCVIRTUALELEMENT"), () => r.typeIs(m, r.attr(self, "RELATEDBUILDINGELEMENT"), "IFCOPENINGELEMENT")))), () => r.eq(r.attr(self, "PHYSICALORVIRTUALBOUNDARY"), E_NOTDEFINED)) },
     ],
     "IfcReparametrisedCompositeCurveSegment": [
-      { label: "PositiveLengthParameter", source: "ParamLength > 0.0", check: (self: r.EntityInstance, m: r.Model): r.Value => r.gt(r.attr(self, "PARAMLENGTH"), 0) },
+      { label: "PositiveLengthParameter", source: "ParamLength > 0.0", check: (self: r.EntityInstance, m: r.Model): r.Value => r.gt(r.attr(self, "PARAMLENGTH"), new r.StepReal(0)) },
     ],
     "IfcRepresentationMap": [
       { label: "ApplicableMappedRepr", source: "'IFC4X3_DEV_923b0514.IFCSHAPEMODEL' IN TYPEOF(MappedRepresentation)", check: (self: r.EntityInstance, m: r.Model): r.Value => r.typeIs(m, r.attr(self, "MAPPEDREPRESENTATION"), "IFCSHAPEMODEL") },
     ],
     "IfcRevolvedAreaSolid": [
-      { label: "AxisDirectionInXY", source: "Axis.Z.DirectionRatios[3] = 0.0", check: (self: r.EntityInstance, m: r.Model): r.Value => r.eq(r.index(r.attr(r.attr(r.attr(self, "AXIS"), "Z"), "DIRECTIONRATIOS"), 3), 0) },
-      { label: "AxisStartInXY", source: "('IFC4X3_DEV_923b0514.IFCCARTESIANPOINT' IN TYPEOF(Axis.Location)) AND (Axis.Location\\IfcCartesianPoint.Coordinates[3] = 0.0)", check: (self: r.EntityInstance, m: r.Model): r.Value => r.and(r.typeIs(m, r.attr(r.attr(self, "AXIS"), "LOCATION"), "IFCCARTESIANPOINT"), () => r.eq(r.index(r.attr(r.attr(r.attr(self, "AXIS"), "LOCATION"), "COORDINATES", "IFCCARTESIANPOINT"), 3), 0)) },
+      { label: "AxisDirectionInXY", source: "Axis.Z.DirectionRatios[3] = 0.0", check: (self: r.EntityInstance, m: r.Model): r.Value => r.eq(r.index(r.attr(r.attr(r.attr(self, "AXIS"), "Z"), "DIRECTIONRATIOS"), 3), new r.StepReal(0)) },
+      { label: "AxisStartInXY", source: "('IFC4X3_DEV_923b0514.IFCCARTESIANPOINT' IN TYPEOF(Axis.Location)) AND (Axis.Location\\IfcCartesianPoint.Coordinates[3] = 0.0)", check: (self: r.EntityInstance, m: r.Model): r.Value => r.and(r.typeIs(m, r.attr(r.attr(self, "AXIS"), "LOCATION"), "IFCCARTESIANPOINT"), () => r.eq(r.index(r.attr(r.attr(r.attr(self, "AXIS"), "LOCATION"), "COORDINATES", "IFCCARTESIANPOINT"), 3), new r.StepReal(0))) },
     ],
     "IfcRevolvedAreaSolidTapered": [
       { label: "CorrectProfileAssignment", source: "IfcTaperedSweptAreaProfiles(SELF\\IfcSweptAreaSolid.SweptArea, SELF.EndSweptArea)", check: (self: r.EntityInstance, m: r.Model): r.Value => fn_IfcTaperedSweptAreaProfiles(m, r.attr(self, "SWEPTAREA", "IFCSWEPTAREASOLID"), r.attr(self, "ENDSWEPTAREA")) },
@@ -2751,7 +2751,7 @@ export const RULES: r.CompiledRules = {
       { label: "CorrectPredefinedType", source: "(PredefinedType <> IfcRoofTypeEnum.USERDEFINED) OR ((PredefinedType = IfcRoofTypeEnum.USERDEFINED) AND EXISTS (SELF\\IfcElementType.ElementType))", check: (self: r.EntityInstance, m: r.Model): r.Value => r.or(r.ne(r.attr(self, "PREDEFINEDTYPE"), E_USERDEFINED), () => r.and(r.eq(r.attr(self, "PREDEFINEDTYPE"), E_USERDEFINED), () => r.exists(r.attr(self, "ELEMENTTYPE", "IFCELEMENTTYPE")))) },
     ],
     "IfcRoundedRectangleProfileDef": [
-      { label: "ValidRadius", source: "((RoundingRadius <= (SELF\\IfcRectangleProfileDef.XDim/2.)) AND (RoundingRadius <= (SELF\\IfcRectangleProfileDef.YDim/2.)))", check: (self: r.EntityInstance, m: r.Model): r.Value => r.and(r.le(r.attr(self, "ROUNDINGRADIUS"), r.div(r.attr(self, "XDIM", "IFCRECTANGLEPROFILEDEF"), 2)), () => r.le(r.attr(self, "ROUNDINGRADIUS"), r.div(r.attr(self, "YDIM", "IFCRECTANGLEPROFILEDEF"), 2))) },
+      { label: "ValidRadius", source: "((RoundingRadius <= (SELF\\IfcRectangleProfileDef.XDim/2.)) AND (RoundingRadius <= (SELF\\IfcRectangleProfileDef.YDim/2.)))", check: (self: r.EntityInstance, m: r.Model): r.Value => r.and(r.le(r.attr(self, "ROUNDINGRADIUS"), r.div(r.attr(self, "XDIM", "IFCRECTANGLEPROFILEDEF"), new r.StepReal(2))), () => r.le(r.attr(self, "ROUNDINGRADIUS"), r.div(r.attr(self, "YDIM", "IFCRECTANGLEPROFILEDEF"), new r.StepReal(2)))) },
     ],
     "IfcSanitaryTerminal": [
       { label: "CorrectPredefinedType", source: "NOT(EXISTS(PredefinedType)) OR (PredefinedType <> IfcSanitaryTerminalTypeEnum.USERDEFINED) OR ((PredefinedType = IfcSanitaryTerminalTypeEnum.USERDEFINED) AND EXISTS (SELF\\IfcObject.ObjectType))", check: (self: r.EntityInstance, m: r.Model): r.Value => r.or(r.or(r.not(r.exists(r.attr(self, "PREDEFINEDTYPE"))), () => r.ne(r.attr(self, "PREDEFINEDTYPE"), E_USERDEFINED)), () => r.and(r.eq(r.attr(self, "PREDEFINEDTYPE"), E_USERDEFINED), () => r.exists(r.attr(self, "OBJECTTYPE", "IFCOBJECT")))) },
@@ -2953,12 +2953,12 @@ export const RULES: r.CompiledRules = {
       { label: "CorrectPredefinedType", source: "NOT(EXISTS(PredefinedType)) OR (PredefinedType <> IfcSurfaceFeatureTypeEnum.USERDEFINED) OR ((PredefinedType = IfcSurfaceFeatureTypeEnum.USERDEFINED) AND EXISTS (SELF\\IfcObject.ObjectType))", check: (self: r.EntityInstance, m: r.Model): r.Value => r.or(r.or(r.not(r.exists(r.attr(self, "PREDEFINEDTYPE"))), () => r.ne(r.attr(self, "PREDEFINEDTYPE"), E_USERDEFINED)), () => r.and(r.eq(r.attr(self, "PREDEFINEDTYPE"), E_USERDEFINED), () => r.exists(r.attr(self, "OBJECTTYPE", "IFCOBJECT")))) },
     ],
     "IfcSurfaceOfLinearExtrusion": [
-      { label: "DepthGreaterZero", source: "Depth > 0.", check: (self: r.EntityInstance, m: r.Model): r.Value => r.gt(r.attr(self, "DEPTH"), 0) },
+      { label: "DepthGreaterZero", source: "Depth > 0.", check: (self: r.EntityInstance, m: r.Model): r.Value => r.gt(r.attr(self, "DEPTH"), new r.StepReal(0)) },
     ],
     "IfcSurfaceReinforcementArea": [
-      { label: "NonnegativeArea1", source: "(NOT EXISTS(SurfaceReinforcement1)) OR ( (SurfaceReinforcement1[1] >= 0.) AND (SurfaceReinforcement1[2] >= 0.) AND ((SIZEOF(SurfaceReinforcement1) = 1) OR (SurfaceReinforcement1[1] >= 0.)) )", check: (self: r.EntityInstance, m: r.Model): r.Value => r.or(r.not(r.exists(r.attr(self, "SURFACEREINFORCEMENT1"))), () => r.and(r.and(r.ge(r.index(r.attr(self, "SURFACEREINFORCEMENT1"), 1), 0), () => r.ge(r.index(r.attr(self, "SURFACEREINFORCEMENT1"), 2), 0)), () => r.or(r.eq(r.sizeof(r.attr(self, "SURFACEREINFORCEMENT1")), 1), () => r.ge(r.index(r.attr(self, "SURFACEREINFORCEMENT1"), 1), 0)))) },
-      { label: "NonnegativeArea2", source: "(NOT EXISTS(SurfaceReinforcement2)) OR ( (SurfaceReinforcement2[1] >= 0.) AND (SurfaceReinforcement2[2] >= 0.) AND ((SIZEOF(SurfaceReinforcement2) = 1) OR (SurfaceReinforcement2[1] >= 0.)) )", check: (self: r.EntityInstance, m: r.Model): r.Value => r.or(r.not(r.exists(r.attr(self, "SURFACEREINFORCEMENT2"))), () => r.and(r.and(r.ge(r.index(r.attr(self, "SURFACEREINFORCEMENT2"), 1), 0), () => r.ge(r.index(r.attr(self, "SURFACEREINFORCEMENT2"), 2), 0)), () => r.or(r.eq(r.sizeof(r.attr(self, "SURFACEREINFORCEMENT2")), 1), () => r.ge(r.index(r.attr(self, "SURFACEREINFORCEMENT2"), 1), 0)))) },
-      { label: "NonnegativeArea3", source: "(NOT EXISTS(ShearReinforcement)) OR (ShearReinforcement >= 0.)", check: (self: r.EntityInstance, m: r.Model): r.Value => r.or(r.not(r.exists(r.attr(self, "SHEARREINFORCEMENT"))), () => r.ge(r.attr(self, "SHEARREINFORCEMENT"), 0)) },
+      { label: "NonnegativeArea1", source: "(NOT EXISTS(SurfaceReinforcement1)) OR ( (SurfaceReinforcement1[1] >= 0.) AND (SurfaceReinforcement1[2] >= 0.) AND ((SIZEOF(SurfaceReinforcement1) = 1) OR (SurfaceReinforcement1[1] >= 0.)) )", check: (self: r.EntityInstance, m: r.Model): r.Value => r.or(r.not(r.exists(r.attr(self, "SURFACEREINFORCEMENT1"))), () => r.and(r.and(r.ge(r.index(r.attr(self, "SURFACEREINFORCEMENT1"), 1), new r.StepReal(0)), () => r.ge(r.index(r.attr(self, "SURFACEREINFORCEMENT1"), 2), new r.StepReal(0))), () => r.or(r.eq(r.sizeof(r.attr(self, "SURFACEREINFORCEMENT1")), 1), () => r.ge(r.index(r.attr(self, "SURFACEREINFORCEMENT1"), 1), new r.StepReal(0))))) },
+      { label: "NonnegativeArea2", source: "(NOT EXISTS(SurfaceReinforcement2)) OR ( (SurfaceReinforcement2[1] >= 0.) AND (SurfaceReinforcement2[2] >= 0.) AND ((SIZEOF(SurfaceReinforcement2) = 1) OR (SurfaceReinforcement2[1] >= 0.)) )", check: (self: r.EntityInstance, m: r.Model): r.Value => r.or(r.not(r.exists(r.attr(self, "SURFACEREINFORCEMENT2"))), () => r.and(r.and(r.ge(r.index(r.attr(self, "SURFACEREINFORCEMENT2"), 1), new r.StepReal(0)), () => r.ge(r.index(r.attr(self, "SURFACEREINFORCEMENT2"), 2), new r.StepReal(0))), () => r.or(r.eq(r.sizeof(r.attr(self, "SURFACEREINFORCEMENT2")), 1), () => r.ge(r.index(r.attr(self, "SURFACEREINFORCEMENT2"), 1), new r.StepReal(0))))) },
+      { label: "NonnegativeArea3", source: "(NOT EXISTS(ShearReinforcement)) OR (ShearReinforcement >= 0.)", check: (self: r.EntityInstance, m: r.Model): r.Value => r.or(r.not(r.exists(r.attr(self, "SHEARREINFORCEMENT"))), () => r.ge(r.attr(self, "SHEARREINFORCEMENT"), new r.StepReal(0))) },
       { label: "SurfaceAndOrShearAreaSpecified", source: "EXISTS(SurfaceReinforcement1) OR EXISTS(SurfaceReinforcement2) OR EXISTS(ShearReinforcement)", check: (self: r.EntityInstance, m: r.Model): r.Value => r.or(r.or(r.exists(r.attr(self, "SURFACEREINFORCEMENT1")), () => r.exists(r.attr(self, "SURFACEREINFORCEMENT2"))), () => r.exists(r.attr(self, "SHEARREINFORCEMENT"))) },
     ],
     "IfcSurfaceStyle": [
@@ -3047,7 +3047,7 @@ export const RULES: r.CompiledRules = {
       { label: "WR31", source: "NOT('IFC4X3_DEV_923b0514.IFCPLANARBOX' IN TYPEOF(Extent))", check: (self: r.EntityInstance, m: r.Model): r.Value => r.not(r.typeIs(m, r.attr(self, "EXTENT"), "IFCPLANARBOX")) },
     ],
     "IfcTextStyleFontModel": [
-      { label: "MeasureOfFontSize", source: "('IFC4X3_DEV_923b0514.IFCLENGTHMEASURE' IN TYPEOF(SELF.FontSize)) AND (SELF.FontSize > 0.)", check: (self: r.EntityInstance, m: r.Model): r.Value => r.and(r.typeIs(m, r.attr(self, "FONTSIZE"), "IFCLENGTHMEASURE"), () => r.gt(r.attr(self, "FONTSIZE"), 0)) },
+      { label: "MeasureOfFontSize", source: "('IFC4X3_DEV_923b0514.IFCLENGTHMEASURE' IN TYPEOF(SELF.FontSize)) AND (SELF.FontSize > 0.)", check: (self: r.EntityInstance, m: r.Model): r.Value => r.and(r.typeIs(m, r.attr(self, "FONTSIZE"), "IFCLENGTHMEASURE"), () => r.gt(r.attr(self, "FONTSIZE"), new r.StepReal(0))) },
     ],
     "IfcTopologyRepresentation": [
       { label: "WR21", source: "SIZEOF(QUERY(temp <* SELF\\IfcRepresentation.Items | NOT('IFC4X3_DEV_923b0514.IFCTOPOLOGICALREPRESENTATIONITEM' IN TYPEOF(temp)) )) = 0", check: (self: r.EntityInstance, m: r.Model): r.Value => r.eq(r.sizeof(r.query(r.attr(self, "ITEMS", "IFCREPRESENTATION"), (q_239: r.Value) => r.not(r.typeIs(m, q_239, "IFCTOPOLOGICALREPRESENTATIONITEM")))), 0) },
@@ -3101,7 +3101,7 @@ export const RULES: r.CompiledRules = {
       { label: "ApplicableOccurrence", source: "NOT(EXISTS(SELF\\IfcTypeObject.Types[1])) OR (SIZEOF(QUERY(temp <* SELF\\IfcTypeObject.Types[1].RelatedObjects | NOT('IFC4X3_DEV_923b0514.IFCPRODUCT' IN TYPEOF(temp))) ) = 0)", check: (self: r.EntityInstance, m: r.Model): r.Value => r.or(r.not(r.exists(r.index(r.attr(self, "TYPES", "IFCTYPEOBJECT"), 1))), () => r.eq(r.sizeof(r.query(r.attr(r.index(r.attr(self, "TYPES", "IFCTYPEOBJECT"), 1), "RELATEDOBJECTS"), (q_240: r.Value) => r.not(r.typeIs(m, q_240, "IFCPRODUCT")))), 0)) },
     ],
     "IfcUShapeProfileDef": [
-      { label: "ValidFlangeThickness", source: "FlangeThickness < (Depth / 2.)", check: (self: r.EntityInstance, m: r.Model): r.Value => r.lt(r.attr(self, "FLANGETHICKNESS"), r.div(r.attr(self, "DEPTH"), 2)) },
+      { label: "ValidFlangeThickness", source: "FlangeThickness < (Depth / 2.)", check: (self: r.EntityInstance, m: r.Model): r.Value => r.lt(r.attr(self, "FLANGETHICKNESS"), r.div(r.attr(self, "DEPTH"), new r.StepReal(2))) },
       { label: "ValidWebThickness", source: "WebThickness < FlangeWidth", check: (self: r.EntityInstance, m: r.Model): r.Value => r.lt(r.attr(self, "WEBTHICKNESS"), r.attr(self, "FLANGEWIDTH")) },
     ],
     "IfcUnitAssignment": [
@@ -3129,7 +3129,7 @@ export const RULES: r.CompiledRules = {
       { label: "CorrectPredefinedType", source: "(PredefinedType <> IfcValveTypeEnum.USERDEFINED) OR ((PredefinedType = IfcValveTypeEnum.USERDEFINED) AND EXISTS (SELF\\IfcElementType.ElementType))", check: (self: r.EntityInstance, m: r.Model): r.Value => r.or(r.ne(r.attr(self, "PREDEFINEDTYPE"), E_USERDEFINED), () => r.and(r.eq(r.attr(self, "PREDEFINEDTYPE"), E_USERDEFINED), () => r.exists(r.attr(self, "ELEMENTTYPE", "IFCELEMENTTYPE")))) },
     ],
     "IfcVector": [
-      { label: "MagGreaterOrEqualZero", source: "Magnitude >= 0.0", check: (self: r.EntityInstance, m: r.Model): r.Value => r.ge(r.attr(self, "MAGNITUDE"), 0) },
+      { label: "MagGreaterOrEqualZero", source: "Magnitude >= 0.0", check: (self: r.EntityInstance, m: r.Model): r.Value => r.ge(r.attr(self, "MAGNITUDE"), new r.StepReal(0)) },
     ],
     "IfcVehicle": [
       { label: "CorrectPredefinedType", source: "NOT(EXISTS(PredefinedType)) OR (PredefinedType <> IfcVehicleTypeEnum.USERDEFINED) OR ((PredefinedType = IfcVehicleTypeEnum.USERDEFINED) AND EXISTS (SELF\\IfcObject.ObjectType))", check: (self: r.EntityInstance, m: r.Model): r.Value => r.or(r.or(r.not(r.exists(r.attr(self, "PREDEFINEDTYPE"))), () => r.ne(r.attr(self, "PREDEFINEDTYPE"), E_USERDEFINED)), () => r.and(r.eq(r.attr(self, "PREDEFINEDTYPE"), E_USERDEFINED), () => r.exists(r.attr(self, "OBJECTTYPE", "IFCOBJECT")))) },
@@ -3201,7 +3201,7 @@ export const RULES: r.CompiledRules = {
       { label: "CorrectPredefinedType", source: "NOT(EXISTS(PredefinedType)) OR (PredefinedType <> IfcWorkScheduleTypeEnum.USERDEFINED) OR ((PredefinedType = IfcWorkScheduleTypeEnum.USERDEFINED) AND EXISTS(SELF\\IfcObject.ObjectType))", check: (self: r.EntityInstance, m: r.Model): r.Value => r.or(r.or(r.not(r.exists(r.attr(self, "PREDEFINEDTYPE"))), () => r.ne(r.attr(self, "PREDEFINEDTYPE"), E_USERDEFINED)), () => r.and(r.eq(r.attr(self, "PREDEFINEDTYPE"), E_USERDEFINED), () => r.exists(r.attr(self, "OBJECTTYPE", "IFCOBJECT")))) },
     ],
     "IfcZShapeProfileDef": [
-      { label: "ValidFlangeThickness", source: "FlangeThickness < (Depth / 2.)", check: (self: r.EntityInstance, m: r.Model): r.Value => r.lt(r.attr(self, "FLANGETHICKNESS"), r.div(r.attr(self, "DEPTH"), 2)) },
+      { label: "ValidFlangeThickness", source: "FlangeThickness < (Depth / 2.)", check: (self: r.EntityInstance, m: r.Model): r.Value => r.lt(r.attr(self, "FLANGETHICKNESS"), r.div(r.attr(self, "DEPTH"), new r.StepReal(2))) },
     ],
     "IfcZone": [
       { label: "WR1", source: "(SIZEOF(SELF\\IfcGroup.IsGroupedBy) = 0) OR (SIZEOF (QUERY (temp <* SELF\\IfcGroup.IsGroupedBy[1].RelatedObjects | NOT(('IFC4X3_DEV_923b0514.IFCZONE' IN TYPEOF(temp)) OR ('IFC4X3_DEV_923b0514.IFCSPACE' IN TYPEOF(temp)) OR ('IFC4X3_DEV_923b0514.IFCSPATIALZONE' IN TYPEOF(temp)) ))) = 0)", check: (self: r.EntityInstance, m: r.Model): r.Value => r.or(r.eq(r.sizeof(r.attr(self, "ISGROUPEDBY", "IFCGROUP")), 0), () => r.eq(r.sizeof(r.query(r.attr(r.index(r.attr(self, "ISGROUPEDBY", "IFCGROUP"), 1), "RELATEDOBJECTS"), (q_242: r.Value) => r.not(r.or(r.or(r.typeIs(m, q_242, "IFCZONE"), () => r.typeIs(m, q_242, "IFCSPACE")), () => r.typeIs(m, q_242, "IFCSPATIALZONE"))))), 0)) },
@@ -3239,34 +3239,34 @@ export const RULES: r.CompiledRules = {
       { label: "WR1", source: "SELF IN ['normal','small-caps','100','200','300','400','500','600','700','800','900']", check: (self: r.Value, m: r.Model): r.Value => r.isIn(self, r.aggregate([["normal"], ["small-caps"], ["100"], ["200"], ["300"], ["400"], ["500"], ["600"], ["700"], ["800"], ["900"]])) },
     ],
     "IfcHeatingValueMeasure": [
-      { label: "WR1", source: "SELF > 0.", check: (self: r.Value, m: r.Model): r.Value => r.gt(self, 0) },
+      { label: "WR1", source: "SELF > 0.", check: (self: r.Value, m: r.Model): r.Value => r.gt(self, new r.StepReal(0)) },
     ],
     "IfcMonthInYearNumber": [
       { label: "ValidRange", source: "{1 <= SELF <= 12}", check: (self: r.Value, m: r.Model): r.Value => r.interval(1, '<=', self, '<=', 12) },
     ],
     "IfcNonNegativeLengthMeasure": [
-      { label: "NotNegative", source: "SELF >= 0.", check: (self: r.Value, m: r.Model): r.Value => r.ge(self, 0) },
+      { label: "NotNegative", source: "SELF >= 0.", check: (self: r.Value, m: r.Model): r.Value => r.ge(self, new r.StepReal(0)) },
     ],
     "IfcNormalisedRatioMeasure": [
-      { label: "WR1", source: "{0.0 <= SELF <= 1.0}", check: (self: r.Value, m: r.Model): r.Value => r.interval(0, '<=', self, '<=', 1) },
+      { label: "WR1", source: "{0.0 <= SELF <= 1.0}", check: (self: r.Value, m: r.Model): r.Value => r.interval(new r.StepReal(0), '<=', self, '<=', new r.StepReal(1)) },
     ],
     "IfcPHMeasure": [
-      { label: "WR21", source: "{0.0 <= SELF <= 14.0}", check: (self: r.Value, m: r.Model): r.Value => r.interval(0, '<=', self, '<=', 14) },
+      { label: "WR21", source: "{0.0 <= SELF <= 14.0}", check: (self: r.Value, m: r.Model): r.Value => r.interval(new r.StepReal(0), '<=', self, '<=', new r.StepReal(14)) },
     ],
     "IfcPositiveInteger": [
       { label: "WR1", source: "SELF > 0", check: (self: r.Value, m: r.Model): r.Value => r.gt(self, 0) },
     ],
     "IfcPositiveLengthMeasure": [
-      { label: "WR1", source: "SELF > 0.", check: (self: r.Value, m: r.Model): r.Value => r.gt(self, 0) },
+      { label: "WR1", source: "SELF > 0.", check: (self: r.Value, m: r.Model): r.Value => r.gt(self, new r.StepReal(0)) },
     ],
     "IfcPositivePlaneAngleMeasure": [
-      { label: "WR1", source: "SELF > 0.", check: (self: r.Value, m: r.Model): r.Value => r.gt(self, 0) },
+      { label: "WR1", source: "SELF > 0.", check: (self: r.Value, m: r.Model): r.Value => r.gt(self, new r.StepReal(0)) },
     ],
     "IfcPositiveRatioMeasure": [
-      { label: "WR1", source: "SELF > 0.", check: (self: r.Value, m: r.Model): r.Value => r.gt(self, 0) },
+      { label: "WR1", source: "SELF > 0.", check: (self: r.Value, m: r.Model): r.Value => r.gt(self, new r.StepReal(0)) },
     ],
     "IfcSpecularRoughness": [
-      { label: "WR1", source: "{0.0 <= SELF <= 1.0}", check: (self: r.Value, m: r.Model): r.Value => r.interval(0, '<=', self, '<=', 1) },
+      { label: "WR1", source: "{0.0 <= SELF <= 1.0}", check: (self: r.Value, m: r.Model): r.Value => r.interval(new r.StepReal(0), '<=', self, '<=', new r.StepReal(1)) },
     ],
     "IfcTextAlignment": [
       { label: "WR1", source: "SELF IN ['left', 'right', 'center', 'justify']", check: (self: r.Value, m: r.Model): r.Value => r.isIn(self, r.aggregate([["left"], ["right"], ["center"], ["justify"]])) },
@@ -3279,7 +3279,7 @@ export const RULES: r.CompiledRules = {
     ],
   },
   derived: {
-    "IfcAxis1Placement.Z": (self: r.EntityInstance, m: r.Model): r.Value => r.nvl(fn_IfcNormalise(m, r.attr(self, "AXIS")), r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[0], [0], [1]])])])),
+    "IfcAxis1Placement.Z": (self: r.EntityInstance, m: r.Model): r.Value => r.nvl(fn_IfcNormalise(m, r.attr(self, "AXIS")), r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[new r.StepReal(0)], [new r.StepReal(0)], [new r.StepReal(1)]])])])),
     "IfcAxis2Placement2D.P": (self: r.EntityInstance, m: r.Model): r.Value => fn_IfcBuild2Axes(m, r.attr(self, "REFDIRECTION")),
     "IfcAxis2Placement3D.P": (self: r.EntityInstance, m: r.Model): r.Value => fn_IfcBuildAxes(m, r.attr(self, "AXIS"), r.attr(self, "REFDIRECTION")),
     "IfcBSplineCurve.UpperIndexOnControlPoints": (self: r.EntityInstance, m: r.Model): r.Value => r.sub(r.sizeof(r.attr(self, "CONTROLPOINTSLIST")), 1),
@@ -3293,7 +3293,7 @@ export const RULES: r.CompiledRules = {
     "IfcBooleanResult.Dim": (self: r.EntityInstance, m: r.Model): r.Value => r.attr(r.attr(self, "FIRSTOPERAND"), "DIM"),
     "IfcBoundingBox.Dim": (self: r.EntityInstance, m: r.Model): r.Value => 3,
     "IfcCartesianPointList.Dim": (self: r.EntityInstance, m: r.Model): r.Value => fn_IfcPointListDim(m, self),
-    "IfcCartesianTransformationOperator.Scl": (self: r.EntityInstance, m: r.Model): r.Value => r.nvl(r.attr(self, "SCALE"), 1),
+    "IfcCartesianTransformationOperator.Scl": (self: r.EntityInstance, m: r.Model): r.Value => r.nvl(r.attr(self, "SCALE"), new r.StepReal(1)),
     "IfcCartesianTransformationOperator.Dim": (self: r.EntityInstance, m: r.Model): r.Value => r.attr(r.attr(self, "LOCALORIGIN"), "DIM"),
     "IfcCartesianTransformationOperator2D.U": (self: r.EntityInstance, m: r.Model): r.Value => fn_IfcBaseAxis(m, 2, r.attr(self, "AXIS1", "IFCCARTESIANTRANSFORMATIONOPERATOR"), r.attr(self, "AXIS2", "IFCCARTESIANTRANSFORMATIONOPERATOR"), undefined),
     "IfcCartesianTransformationOperator2DnonUniform.Scl2": (self: r.EntityInstance, m: r.Model): r.Value => r.nvl(r.attr(self, "SCALE2"), r.attr(self, "SCL", "IFCCARTESIANTRANSFORMATIONOPERATOR")),
@@ -3316,14 +3316,14 @@ export const RULES: r.CompiledRules = {
     "IfcGeometricSet.Dim": (self: r.EntityInstance, m: r.Model): r.Value => r.attr(r.index(r.attr(self, "ELEMENTS"), 1), "DIM"),
     "IfcHalfSpaceSolid.Dim": (self: r.EntityInstance, m: r.Model): r.Value => 3,
     "IfcMaterialLayerSet.TotalThickness": (self: r.EntityInstance, m: r.Model): r.Value => fn_IfcMlsTotalThickness(m, self),
-    "IfcMirroredProfileDef.Operator": (self: r.EntityInstance, m: r.Model): r.Value => r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcCartesianTransformationOperator", [r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[r.neg(1)], [0]])])]), r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[0], [1]])])]), r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcPoint", []), r.construct(m, "IfcCartesianPoint", [r.aggregate([[0], [0]])])]), 1]), r.construct(m, "IfcCartesianTransformationOperator2D", [])]),
+    "IfcMirroredProfileDef.Operator": (self: r.EntityInstance, m: r.Model): r.Value => r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcCartesianTransformationOperator", [r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[r.neg(new r.StepReal(1))], [new r.StepReal(0)]])])]), r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[new r.StepReal(0)], [new r.StepReal(1)]])])]), r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcPoint", []), r.construct(m, "IfcCartesianPoint", [r.aggregate([[new r.StepReal(0)], [new r.StepReal(0)]])])]), new r.StepReal(1)]), r.construct(m, "IfcCartesianTransformationOperator2D", [])]),
     "IfcOrientedEdge.EdgeStart": (self: r.EntityInstance, m: r.Model): r.Value => fn_IfcBooleanChoose(m, r.attr(self, "ORIENTATION"), r.attr(r.attr(self, "EDGEELEMENT"), "EDGESTART"), r.attr(r.attr(self, "EDGEELEMENT"), "EDGEEND")),
     "IfcOrientedEdge.EdgeEnd": (self: r.EntityInstance, m: r.Model): r.Value => fn_IfcBooleanChoose(m, r.attr(self, "ORIENTATION"), r.attr(r.attr(self, "EDGEELEMENT"), "EDGEEND"), r.attr(r.attr(self, "EDGEELEMENT"), "EDGESTART")),
     "IfcPlacement.Dim": (self: r.EntityInstance, m: r.Model): r.Value => r.attr(r.attr(self, "LOCATION"), "DIM"),
     "IfcPoint.Dim": (self: r.EntityInstance, m: r.Model): r.Value => fn_IfcPointDim(m, self),
     "IfcRationalBSplineCurveWithKnots.Weights": (self: r.EntityInstance, m: r.Model): r.Value => fn_IfcListToArray(m, r.attr(self, "WEIGHTSDATA"), 0, r.attr(self, "UPPERINDEXONCONTROLPOINTS", "IFCBSPLINECURVE")),
     "IfcRationalBSplineSurfaceWithKnots.Weights": (self: r.EntityInstance, m: r.Model): r.Value => fn_IfcMakeArrayOfArray(m, r.attr(self, "WEIGHTSDATA"), 0, r.attr(self, "UUPPER"), 0, r.attr(self, "VUPPER")),
-    "IfcRevolvedAreaSolid.AxisLine": (self: r.EntityInstance, m: r.Model): r.Value => r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcCurve", []), r.construct(m, "IfcLine", [r.attr(r.attr(self, "AXIS"), "LOCATION"), r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcVector", [r.attr(r.attr(self, "AXIS"), "Z"), 1])])])]),
+    "IfcRevolvedAreaSolid.AxisLine": (self: r.EntityInstance, m: r.Model): r.Value => r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcCurve", []), r.construct(m, "IfcLine", [r.attr(r.attr(self, "AXIS"), "LOCATION"), r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcVector", [r.attr(r.attr(self, "AXIS"), "Z"), new r.StepReal(1)])])])]),
     "IfcSIUnit.Dimensions": (self: r.EntityInstance, m: r.Model): r.Value => fn_IfcDimensionsForSIUnit(m, r.attr(self, "NAME")),
     "IfcSectionedSpine.Dim": (self: r.EntityInstance, m: r.Model): r.Value => 3,
     "IfcSegment.Dim": (self: r.EntityInstance, m: r.Model): r.Value => fn_IfcSegmentDim(m, self),
@@ -3332,7 +3332,7 @@ export const RULES: r.CompiledRules = {
     "IfcSurface.Dim": (self: r.EntityInstance, m: r.Model): r.Value => 3,
     "IfcSurfaceCurve.BasisSurface": (self: r.EntityInstance, m: r.Model): r.Value => fn_IfcGetBasisSurface(m, self),
     "IfcSurfaceOfLinearExtrusion.ExtrusionAxis": (self: r.EntityInstance, m: r.Model): r.Value => r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcVector", [r.attr(self, "EXTRUDEDDIRECTION"), r.attr(self, "DEPTH")])]),
-    "IfcSurfaceOfRevolution.AxisLine": (self: r.EntityInstance, m: r.Model): r.Value => r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcCurve", []), r.construct(m, "IfcLine", [r.attr(r.attr(self, "AXISPOSITION"), "LOCATION"), r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcVector", [r.attr(r.attr(self, "AXISPOSITION"), "Z"), 1])])])]),
+    "IfcSurfaceOfRevolution.AxisLine": (self: r.EntityInstance, m: r.Model): r.Value => r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcCurve", []), r.construct(m, "IfcLine", [r.attr(r.attr(self, "AXISPOSITION"), "LOCATION"), r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcVector", [r.attr(r.attr(self, "AXISPOSITION"), "Z"), new r.StepReal(1)])])])]),
     "IfcTable.NumberOfCellsInRow": (self: r.EntityInstance, m: r.Model): r.Value => r.hiindex(r.attr(r.index(r.attr(self, "ROWS"), 1), "ROWCELLS")),
     "IfcTable.NumberOfHeadings": (self: r.EntityInstance, m: r.Model): r.Value => r.sizeof(r.query(r.attr(self, "ROWS"), (q_164: r.Value) => r.attr(q_164, "ISHEADING"))),
     "IfcTable.NumberOfDataRows": (self: r.EntityInstance, m: r.Model): r.Value => r.sizeof(r.query(r.attr(self, "ROWS"), (q_165: r.Value) => r.not(r.attr(q_165, "ISHEADING")))),

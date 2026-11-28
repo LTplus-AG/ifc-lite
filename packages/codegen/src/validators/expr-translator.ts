@@ -60,7 +60,7 @@ export class ExpressionTranslator {
 
   translate(e: Expr, scope: Scope): string {
     switch (e.k) {
-      case 'num': return String(e.value);
+      case 'num': return !e.int && Number.isInteger(e.value) ? `new r.StepReal(${e.value})` : String(e.value);
       case 'str': return JSON.stringify(e.value);
       case 'logical': return e.value === 'TRUE' ? 'true' : e.value === 'FALSE' ? 'false' : 'r.UNKNOWN';
       case 'indeterminate': return 'undefined';

@@ -27,7 +27,24 @@ export class StatementTranslator {
         return `${variable.js} = ${this.coerce(v, variable.type, scope)};`;
       }
       case 'index': {
-        if (target.upper) throw new UnsupportedConstruct('assignment to an aggregate slice');
+        const indices: string[] = [];
+        let root: Expr = target;
+        while (root.k === 'index') {
+          if (root.upper) throw new UnsupportedConstruct('assignment to an aggregate slice');
+          indices.unshift(this.t(root.index, scope));
+          root = root.base;
+        }
+        const path = `[${indices.join(', ')}]`;
+        if (root.k === 'attr') {
+          const name = JSON.stringify(root.name.toUpperCase());
+          const group = root.base.k === 'group' ? `, ${JSON.stringify(root.base.entity.toUpperCase())}` : '';
+          return `{ const owner = ${this.t(root.base, scope)}; r.setAttr(owner, ${name}, r.withIndex(r.attr(owner, ${name}${group}), ${path}, ${v})${group}); }`;
+        }
+        if (indices.length > 1 && root.k === 'id') {
+          const variable = scope.lookup(root.name);
+          if (!variable?.type) throw new UnsupportedConstruct(`assignment to untyped aggregate ${root.name}`);
+          return `${variable.js} = r.assign(r.withIndex(${variable.js}, ${path}, ${v}), ${this.storageType(variable.type, scope)}, m);`;
+        }
         const type = this.resolveType(this.expr.expressionType(target.base, scope));
         const optional = type?.k === 'aggregate' && type.kind === 'ARRAY' && type.optional;
         const unique = type?.k === 'aggregate' && (type.unique || type.kind === 'SET');
@@ -153,8 +170,8 @@ export class StatementTranslator {
   private coerce(value: string, type: TypeSpec | undefined, scope: Scope): string {
     const resolved = this.resolveType(type);
     if (!type || resolved?.k !== 'aggregate') return `r.assign(${value})`;
-    const aggregate = resolved.kind === 'SET' ? `r.assignSet(${value})` : value;
-    return `r.assign(${aggregate}, ${this.storageType(type, scope)}, m)`;
+    const assign = resolved.kind === 'SET' ? 'assignSet' : 'assign';
+    return `r.${assign}(${value}, ${this.storageType(type, scope)}, m)`;
   }
 
   private locals(locals: LocalVariable[], scope: Scope, depth: number): string[] {

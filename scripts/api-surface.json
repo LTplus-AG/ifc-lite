@@ -15273,6 +15273,7 @@
     "uniqueItems: function",
     "usedIn: function",
     "violated: function",
+    "withIndex: function",
     "withLowerBound: function",
     "xor: function"
   ],

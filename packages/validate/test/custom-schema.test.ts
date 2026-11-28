@@ -172,7 +172,7 @@ it('preserves typed SELECT identity in compiled SET assignment (#11647)', async 
 TYPE Choice = SELECT (A,B); END_TYPE; ENTITY Sample; Items : LIST OF Choice;
 WHERE W : CountItems(Items) = 2; END_ENTITY;
 FUNCTION CountItems(X : SET OF Choice) : INTEGER; RETURN(SIZEOF(X)); END_FUNCTION; END_SCHEMA;`);
-  const report = await validateStepText('DATA;#1=SAMPLE((A(1),B(1)));#2=SAMPLE((A(1),A(1)));#3=SAMPLE((A(1),A(2)));ENDSEC;', {schema, categories:['entity_rule']});
+  const report = await validateStepText('DATA;#1=SAMPLE((A(1),B(1)));#2=SAMPLE((A(1),A(1)));#3=SAMPLE((A(1),A(2)));ENDSEC;', { schema, categories: ['entity_rule'] });
   expect(report.findings.map(f => [f.instance,f.rule])).toEqual([[2,'Sample.W']]);
 });
 
@@ -183,7 +183,7 @@ Mixed : (A(1) = 1) AND (1 IN [A(1)]) AND (A(1) IN [1]) AND (CountMembers([A(1),1
 DistinctTags : (A(1) <> B(1)) AND NOT (B(1) IN [A(1)]) AND (CountMembers([A(1),B(1)]) = 2);
 DistinctValues : CountMembers([A(1),2]) = 2;
 END_ENTITY; FUNCTION CountMembers(X : SET OF GENERIC) : INTEGER; RETURN(SIZEOF(X)); END_FUNCTION; END_SCHEMA;`);
-  const report = await validateStepText('DATA;#7=PROBE();ENDSEC;', {schema, categories:['entity_rule']});
+  const report = await validateStepText('DATA;#7=PROBE();ENDSEC;', { schema, categories: ['entity_rule'] });
   expect(report.notEvaluated).toEqual([]);
   expect(report.stats.entityRuleEvaluations).toBe(3);
   expect(report.findings).toEqual([]);
@@ -622,10 +622,13 @@ it.each([
   ['SET [1:2] OF INTEGER', '[1,2]', '[]'],
   ['SET [1:2] OF INTEGER', '[1,2]', '[1,2,3]'],
   ['LIST [1:?] OF INTEGER', '[1,2,3,4]', '[1,?]'],
+  ['LIST [1:?] OF INTEGER', '[1]', '[1.]'],
+  ['ARRAY [3:4] OF INTEGER', '[1,2]', 'FirstPair([1,2])'],
   ['ARRAY [1:2] OF OPTIONAL INTEGER', '[?,2]', "[?,'x']"],
   ['ARRAY [1:2] OF ARRAY [1:2] OF INTEGER', '[[1,2],[3,4]]', '[[1],[3,4]]'],
   ['LIST [1:?] OF UNIQUE INTEGER', '[1,2]', '[1,1]'],
   ['ARRAY [1:3] OF OPTIONAL UNIQUE INTEGER', '[?,?,2]', '[?,2,2]'],
+  ['LIST [1:?] OF UNIQUE SET [1:?] OF INTEGER', '[[1,2],[1,3]]', '[[1,2],[2,1]]'],
   ['SET [1:?] OF Item', '[A,B]', '[A,A]'],
   ['LIST [1:?] OF Choice', '[A,Label(\'x\')]', '[Other(1)]'],
 ])('checks %s storing %s and %s through every write path (#11647)', async (type, good, bad) => {
@@ -641,6 +644,7 @@ V[1] := ${value}; RETURN(EXISTS(V[1])); END_FUNCTION;`,
   const { schema, coverage } = generated(`SCHEMA S;
 ENTITY Item; N : INTEGER; END_ENTITY; ENTITY Other; N : INTEGER; END_ENTITY;
 TYPE Label = STRING; END_TYPE; TYPE Choice = SELECT (Item,Label); END_TYPE;
+TYPE FirstPair = ARRAY [1:2] OF INTEGER; END_TYPE;
 TYPE Items = ${type}; END_TYPE; ENTITY Box; Items : Items; END_ENTITY;
 ${methods.join('\n')}
 ENTITY Probe; A : Item; B : Item; WHERE ${rules.join('\n')} END_ENTITY; END_SCHEMA;`);
@@ -648,4 +652,28 @@ ENTITY Probe; A : Item; B : Item; WHERE ${rules.join('\n')} END_ENTITY; END_SCHE
   const report = await validateStepText('DATA;#1=ITEM(1);#2=ITEM(1);#3=PROBE(#1,#2);ENDSEC;', { schema, categories: ['entity_rule'] });
   expect(report.stats.entityRuleEvaluations).toBe(6);
   expect(report.findings.map(f => [f.rule, f.category])).toEqual(checks.map(path => [`Probe.W${path}1`, 'evaluation_error']));
+});
+
+it('checks enclosing UNIQUE declarations on indexed writes, including nested writes (#11647)', async () => {
+  const { schema } = generated(`SCHEMA S; TYPE Row = ARRAY [3:3] OF INTEGER; END_TYPE;
+ENTITY Box; Rows : LIST [1:?] OF UNIQUE Row; END_ENTITY;
+FUNCTION Edit(I : INTEGER) : BOOLEAN; LOCAL B : Box := Box([[1],[2]]); END_LOCAL;
+B.Rows[2][3] := I; RETURN(B.Rows[2][3] = I); END_FUNCTION;
+FUNCTION LocalEdit(I : INTEGER) : BOOLEAN; LOCAL A : ARRAY [3:4] OF UNIQUE INTEGER := [1,2]; END_LOCAL;
+A[4] := I; RETURN(A[4] = I); END_FUNCTION;
+ENTITY E; WHERE Valid : Edit(3) AND LocalEdit(3); Nested : Edit(1); DirectEdit : LocalEdit(1); END_ENTITY; END_SCHEMA;`);
+  const report = await validateStepText('DATA;#1=E();ENDSEC;', { schema, categories: ['entity_rule'] });
+  expect(report.findings.map(f => [f.rule, f.category])).toEqual([['E.Nested', 'evaluation_error'], ['E.DirectEdit', 'evaluation_error']]);
+});
+
+it('copies constructor arguments and enforces a dynamic bound in a nested local ARRAY (#11647)', async () => {
+  const { schema } = generated(`SCHEMA S; ENTITY Box; Values : LIST [1:?] OF INTEGER; END_ENTITY;
+FUNCTION CopyTest : BOOLEAN; LOCAL A : LIST [1:?] OF INTEGER := [1,2]; B : Box := Box(A); END_LOCAL;
+A[1] := 3; RETURN(B.Values[1] = 1); END_FUNCTION;
+FUNCTION Sized(N : INTEGER) : BOOLEAN; LOCAL A : ARRAY [1:1] OF ARRAY [3:N] OF INTEGER := [[1,2]]; END_LOCAL;
+RETURN(A[1][3] = 1); END_FUNCTION;
+ENTITY E; WHERE CopyOK : CopyTest(); BoundsOK : Sized(4); BadBounds : Sized(5); END_ENTITY; END_SCHEMA;`);
+  const report = await validateStepText('DATA;#1=E();ENDSEC;', { schema, categories: ['entity_rule'] });
+  expect(report.stats.entityRuleEvaluations).toBe(3);
+  expect(report.findings.map(f => [f.rule, f.category])).toEqual([['E.BadBounds', 'evaluation_error']]);
 });

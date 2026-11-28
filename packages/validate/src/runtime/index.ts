@@ -4,7 +4,11 @@
 
 /** The runtime compiled EXPRESS imports as `r`. */
 
-export * from './values.js';
+export {
+  UNKNOWN, DERIVED, StepInteger, StepReal, Ref, EnumValue, BinaryValue, Typed, LOWER_BOUND, IS_SET,
+  isSet, markSet, isAggregate, lowerBound, withLowerBound, copyAggregate, prim, num, int,
+  type Unknown, type Derived, type Logical, type Value, type Aggregate,
+} from './values.js';
 export { conformsText } from './value-types.js';
 export { logical, not, and, or, xor, isTrue, violated } from './logic.js';
 export { eq, ne, same, notSame, lt, gt, le, ge, isIn, interval } from './compare.js';

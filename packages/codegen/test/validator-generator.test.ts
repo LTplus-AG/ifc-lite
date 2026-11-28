@@ -214,10 +214,10 @@ REPEAT UNTIL N > 1; N := N + 1; IF N = 2 THEN SKIP; END_IF; END_REPEAT; RETURN (
     expect(rule.check(['MINI.MINITHING'], {})).toBe(false);
   });
 
-  it('runs a supertype rule as a zod refinement only where the attribute is still explicit', () => {
+  it('runs a supertype rule as a zod refinement only where its value is independent of the population', () => {
     const schema = `SCHEMA MINI;
 ENTITY Base; Size : REAL; WHERE Positive : Size > 0.; END_ENTITY;
-ENTITY Fixed SUBTYPE OF (Base); DERIVE SELF\\Base.Size : REAL := 1.; END_ENTITY;
+ENTITY Fixed SUBTYPE OF (Base); DERIVE SELF\\Base.Size : REAL := 1. + SIZEOF(USEDIN(SELF,'')); END_ENTITY;
 ENTITY Free SUBTYPE OF (Base); END_ENTITY;
 ENTITY Opt; Tag : OPTIONAL REAL; END_ENTITY;
 ENTITY Req SUBTYPE OF (Opt); SELF\\Opt.Tag : REAL; END_ENTITY;

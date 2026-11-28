@@ -719,7 +719,7 @@ export const IfcBSplineCurveWithKnots = z.strictObject({
   KnotMultiplicities: z.array(IfcInteger).min(2),
   Knots: z.array(IfcParameterValue).min(2),
   KnotSpec: IfcKnotType,
-});
+}).superRefine(r.localRuleRefinement(SCHEMA, "IfcBSplineCurveWithKnots", ["IfcBSplineCurveWithKnots.ConsistentBSpline","IfcBSplineCurveWithKnots.CorrespondingKnotLists"]));
 export const IfcBSplineSurface = z.strictObject({
   UDegree: IfcInteger,
   VDegree: IfcInteger,
@@ -742,7 +742,7 @@ export const IfcBSplineSurfaceWithKnots = z.strictObject({
   UKnots: z.array(IfcParameterValue).min(2),
   VKnots: z.array(IfcParameterValue).min(2),
   KnotSpec: IfcKnotType,
-});
+}).superRefine(r.localRuleRefinement(SCHEMA, "IfcBSplineSurfaceWithKnots", ["IfcBSplineSurfaceWithKnots.UDirectionConstraints","IfcBSplineSurfaceWithKnots.VDirectionConstraints","IfcBSplineSurfaceWithKnots.CorrespondingULists","IfcBSplineSurfaceWithKnots.CorrespondingVLists"]));
 export const IfcBeam = z.strictObject({
   GlobalId: IfcGloballyUniqueId,
   OwnerHistory: $EntityRef.nullish(),
@@ -1127,27 +1127,27 @@ export const IfcCartesianTransformationOperator = z.strictObject({
   Axis2: $EntityRef.nullish(),
   LocalOrigin: $EntityRef,
   Scale: IfcReal.nullish(),
-});
+}).superRefine(r.localRuleRefinement(SCHEMA, "IfcCartesianTransformationOperator", ["IfcCartesianTransformationOperator.ScaleGreaterZero"]));
 export const IfcCartesianTransformationOperator2D = z.strictObject({
   Axis1: $EntityRef.nullish(),
   Axis2: $EntityRef.nullish(),
   LocalOrigin: $EntityRef,
   Scale: IfcReal.nullish(),
-});
+}).superRefine(r.localRuleRefinement(SCHEMA, "IfcCartesianTransformationOperator2D", ["IfcCartesianTransformationOperator.ScaleGreaterZero"]));
 export const IfcCartesianTransformationOperator2DnonUniform = z.strictObject({
   Axis1: $EntityRef.nullish(),
   Axis2: $EntityRef.nullish(),
   LocalOrigin: $EntityRef,
   Scale: IfcReal.nullish(),
   Scale2: IfcReal.nullish(),
-});
+}).superRefine(r.localRuleRefinement(SCHEMA, "IfcCartesianTransformationOperator2DnonUniform", ["IfcCartesianTransformationOperator.ScaleGreaterZero","IfcCartesianTransformationOperator2DnonUniform.Scale2GreaterZero"]));
 export const IfcCartesianTransformationOperator3D = z.strictObject({
   Axis1: $EntityRef.nullish(),
   Axis2: $EntityRef.nullish(),
   LocalOrigin: $EntityRef,
   Scale: IfcReal.nullish(),
   Axis3: $EntityRef.nullish(),
-});
+}).superRefine(r.localRuleRefinement(SCHEMA, "IfcCartesianTransformationOperator3D", ["IfcCartesianTransformationOperator.ScaleGreaterZero"]));
 export const IfcCartesianTransformationOperator3DnonUniform = z.strictObject({
   Axis1: $EntityRef.nullish(),
   Axis2: $EntityRef.nullish(),
@@ -1156,7 +1156,7 @@ export const IfcCartesianTransformationOperator3DnonUniform = z.strictObject({
   Axis3: $EntityRef.nullish(),
   Scale2: IfcReal.nullish(),
   Scale3: IfcReal.nullish(),
-});
+}).superRefine(r.localRuleRefinement(SCHEMA, "IfcCartesianTransformationOperator3DnonUniform", ["IfcCartesianTransformationOperator.ScaleGreaterZero","IfcCartesianTransformationOperator3DnonUniform.Scale2GreaterZero","IfcCartesianTransformationOperator3DnonUniform.Scale3GreaterZero"]));
 export const IfcCenterLineProfileDef = z.strictObject({
   ProfileType: IfcProfileTypeEnum,
   ProfileName: IfcLabel.nullish(),
@@ -3283,7 +3283,7 @@ export const IfcIndexedPolyCurve = z.strictObject({
   Points: $EntityRef,
   Segments: z.array(IfcSegmentIndexSelect).min(1).nullish(),
   SelfIntersect: IfcBoolean.nullish(),
-});
+}).superRefine(r.localRuleRefinement(SCHEMA, "IfcIndexedPolyCurve", ["IfcIndexedPolyCurve.Consecutive"]));
 export const IfcIndexedPolygonalFace = z.strictObject({
   CoordIndex: z.array(IfcPositiveInteger).min(3),
 });
@@ -4687,7 +4687,7 @@ export const IfcRationalBSplineCurveWithKnots = z.strictObject({
   Knots: z.array(IfcParameterValue).min(2),
   KnotSpec: IfcKnotType,
   WeightsData: z.array(IfcReal).min(2),
-}).superRefine(r.localRuleRefinement(SCHEMA, "IfcRationalBSplineCurveWithKnots", ["IfcRationalBSplineCurveWithKnots.SameNumOfWeightsAndPoints"]));
+}).superRefine(r.localRuleRefinement(SCHEMA, "IfcRationalBSplineCurveWithKnots", ["IfcBSplineCurveWithKnots.ConsistentBSpline","IfcBSplineCurveWithKnots.CorrespondingKnotLists","IfcRationalBSplineCurveWithKnots.SameNumOfWeightsAndPoints"]));
 export const IfcRationalBSplineSurfaceWithKnots = z.strictObject({
   UDegree: IfcInteger,
   VDegree: IfcInteger,
@@ -4702,7 +4702,7 @@ export const IfcRationalBSplineSurfaceWithKnots = z.strictObject({
   VKnots: z.array(IfcParameterValue).min(2),
   KnotSpec: IfcKnotType,
   WeightsData: z.array(z.array(IfcReal).min(2)).min(2),
-}).superRefine(r.localRuleRefinement(SCHEMA, "IfcRationalBSplineSurfaceWithKnots", ["IfcRationalBSplineSurfaceWithKnots.CorrespondingWeightsDataLists"]));
+}).superRefine(r.localRuleRefinement(SCHEMA, "IfcRationalBSplineSurfaceWithKnots", ["IfcBSplineSurfaceWithKnots.UDirectionConstraints","IfcBSplineSurfaceWithKnots.VDirectionConstraints","IfcBSplineSurfaceWithKnots.CorrespondingULists","IfcBSplineSurfaceWithKnots.CorrespondingVLists","IfcRationalBSplineSurfaceWithKnots.CorrespondingWeightsDataLists"]));
 export const IfcRectangleHollowProfileDef = z.strictObject({
   ProfileType: IfcProfileTypeEnum,
   ProfileName: IfcLabel.nullish(),

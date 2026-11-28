@@ -148,7 +148,7 @@ class ZodWriter {
     });
     const localRules = chain.flatMap((level) => level.where
       // Attribute kinds come from the concrete entity: a subtype may redeclare an explicit attribute as DERIVE.
-      .filter((w) => isLocalRule(w.expr, e, this.index))
+      .filter((w) => isLocalRule(w.expr, level, e, this.index))
       .map((w) => `${level.name}.${w.label}`));
     let schema = `z.strictObject({\n${fields.join('\n')}\n})`;
     if (localRules.length) schema += `.superRefine(r.localRuleRefinement(SCHEMA, ${JSON.stringify(e.name)}, ${JSON.stringify(localRules)}))`;

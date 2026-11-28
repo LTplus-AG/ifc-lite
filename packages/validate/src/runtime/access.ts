@@ -13,7 +13,7 @@ import { conforms } from './value-types.js';
 import { uniqueAggregate } from './unique-aggregate.js';
 import { EvaluationError } from './errors.js';
 import {
-  copyAggregate, DERIVED, LOWER_BOUND, int, isAggregate, isSet, lowerBound, markSet, Ref, Typed, withLowerBound, type Aggregate, type Value,
+  copyValue, DERIVED, LOWER_BOUND, int, isAggregate, isSet, lowerBound, markSet, Ref, Typed, withLowerBound, type Aggregate, type Value,
 } from './values.js';
 
 export { EvaluationError } from './errors.js';
@@ -102,7 +102,8 @@ export function attr(base: Value, name: string, group?: string): Value {
 }
 
 function unwrapAggregate(base: Value): Value {
-  return base instanceof Typed ? base.value : base;
+  while (base instanceof Typed) base = base.value;
+  return base;
 }
 
 /** `base[i]`, honouring the aggregate's lower index bound. */
@@ -145,10 +146,10 @@ function storedValue(model: Model | undefined, type: TypeRef, v: Value, optional
   if (v === undefined ? !optional : !conforms(model, v, type, true)) {
     throw new EvaluationError(`invalid value stored in ${target}`);
   }
-  const raw = unwrapAggregate(v);
-  if (!isAggregate(raw)) return v;
-  const copy = applyAggregateType(model?.schema, type, copyAggregate(raw));
-  return v instanceof Typed ? new Typed(v.type, copy) : copy;
+  const copy = copyValue(v);
+  const raw = unwrapAggregate(copy);
+  if (isAggregate(raw)) applyAggregateType(model?.schema, type, raw);
+  return copy;
 }
 
 function checkStored(model: Model | undefined, entityName: string, attribute: AttributeMeta, v: Value): Value {

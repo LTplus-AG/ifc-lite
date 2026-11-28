@@ -8,7 +8,7 @@ import { literalInt } from './meta-emitter.js';
 import type { EntityDecl, ExpressRuleSchema, FunctionDecl, TypeDecl } from '../express/ast.js';
 
 type Attribute = EntityDecl['explicit' | 'derived' | 'inverse'][number];
-interface AttributeRole { owner: EntityDecl; attribute: Attribute }
+export interface AttributeRole { owner: EntityDecl; attribute: Attribute }
 interface AttributeIndex {
   roles: Map<string, AttributeRole>;
   names: Map<string, string>;
@@ -151,7 +151,24 @@ export class SchemaIndex {
     return origin ? roles.get(origin) : undefined;
   }
 
-  isEnumeration(name: string): boolean {
-    return this.type(name)?.spec.k === 'enumeration';
+  private qualifiedAccess?: Set<string>;
+
+  /** Only emit an extra group argument where a concrete subtype can shadow this binding. */
+  accessGroup(owner: EntityDecl, name: string): string | undefined {
+    if (!this.qualifiedAccess) {
+      this.qualifiedAccess = new Set();
+      if (this.schema.entities.some(e => e.supertypes.length > 1)) {
+        for (const entity of this.schema.entities) {
+          const { names } = this.attributesOf(entity);
+          for (const [binding, origin] of names) {
+            const dot = binding.indexOf('.');
+            if (dot >= 0 && names.get(binding.slice(dot + 1)) !== origin) this.qualifiedAccess.add(binding);
+          }
+        }
+      }
+    }
+    return this.qualifiedAccess.has(`${owner.name}.${name}`.toUpperCase()) ? owner.name : undefined;
   }
+
+
 }

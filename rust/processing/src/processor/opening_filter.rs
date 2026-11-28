@@ -98,8 +98,8 @@ pub(super) fn apply_opening_filter(
 ///
 /// Any of the following makes it NOT opaque (returns `false`):
 /// - Entity name contains "glas" (case-insensitive)
-/// - Any item style, through nested mapped items, has alpha < 1.0 or a name
-///   containing "glas"
+/// - Any item style, through nested mapped items and a boolean result's
+///   `FirstOperand` chain, has alpha < 1.0 or a name containing "glas"
 /// - An item without a style has a transparent associated material colour
 ///   (#407 chain) to render with
 /// - There is no material colour, an item has no style of its own, and the
@@ -244,6 +244,16 @@ fn scan_item_styles(
             continue;
         };
         if item.ifc_type != IfcType::IfcMappedItem {
+            // An unstyled boolean result renders with its nearest styled
+            // `FirstOperand` (`find_geometry_item_style_source`).
+            let own_style = own_style.or_else(|| {
+                crate::element::boolean_operand_style_source(&item, &|id| styles.contains_key(&id), decoder)
+                    .and_then(|source| styles.get(&source))
+            });
+            if own_style.is_some_and(has_glass_style) {
+                scan.glass = true;
+                return scan;
+            }
             scan.leaf = true;
             if own_style.is_none() && has_materials && nearest == Some(true) {
                 scan.glass = true;

@@ -24,9 +24,11 @@ use ifc_lite_geometry::representation::{mapped_item_representation_id, pds_repre
 use rustc_hash::FxHashMap;
 
 /// Resolve a geometry item's authored colour: direct style on the item, else
-/// chase `IfcMappedItem → IfcRepresentationMap → MappedRepresentation.Items`
-/// recursively (#913 §2.7 — mapped sub-geometry inherits its underlying
-/// item's style), to at most `MAX_MAPPED_ITEM_DEPTH` hops.
+/// for a boolean result the nearest styled item down its `FirstOperand` chain
+/// ([`boolean_operand_style_source`]), else chase `IfcMappedItem →
+/// IfcRepresentationMap → MappedRepresentation.Items` recursively (#913 §2.7 —
+/// mapped sub-geometry inherits its underlying item's style), to at most
+/// `MAX_MAPPED_ITEM_DEPTH` hops.
 #[cfg(test)]
 pub(crate) fn find_geometry_item_color(
     geometry_id: u32,
@@ -38,8 +40,9 @@ pub(crate) fn find_geometry_item_color(
 }
 
 /// The styled item [`find_geometry_item_color`] takes its colour from:
-/// `geometry_id` itself when it carries a style, else the first styled item
-/// the bounded `IfcMappedItem` chase reaches. `has_style` is the style map's
+/// `geometry_id` itself when it carries a style, else the nearest styled
+/// `FirstOperand` of a boolean result, else the first styled item the bounded
+/// `IfcMappedItem` chase reaches. `has_style` is the style map's
 /// membership test, so a caller holding the colour map in another shape (the
 /// wasm batch's `id -> rgba`) walks exactly the same path.
 pub(crate) fn find_geometry_item_style_source(
@@ -80,11 +83,22 @@ fn find_geometry_item_style_source_at(
     if has_style(geometry_id) {
         return Some(geometry_id);
     }
+    let geom = decoder.decode_by_id(geometry_id).ok()?;
+    // A boolean result is one geometry item: its operands never reach the
+    // mapped chase (an `IfcBooleanOperand` is never an `IfcMappedItem`). It
+    // is checked before the cap because a leaf under exactly
+    // `MAX_MAPPED_ITEM_DEPTH` mapped items still renders.
+    if is_boolean_result(&geom) {
+        return boolean_operand_style_source(&geom, has_style, decoder);
+    }
+    if geom.ifc_type != IfcType::IfcMappedItem {
+        return None;
+    }
 
-    // Otherwise, if it's a mapped item, chase the mapping to the underlying
-    // geometry and resolve there (recursing handles nested mapped items).
-    // Refuse to go deeper than the cap: a cyclic mapping would otherwise
-    // recurse until the stack overflows and the process aborts (#2863).
+    // A mapped item: chase the mapping to the underlying geometry and resolve
+    // there (recursing handles nested mapped items). Refuse to go deeper than
+    // the cap: a cyclic mapping would otherwise recurse until the stack
+    // overflows and the process aborts (#2863).
     if depth >= MAX_MAPPED_ITEM_DEPTH {
         return None;
     }
@@ -95,10 +109,6 @@ fn find_geometry_item_style_source_at(
         Some(&seen_at) if seen_at <= depth => return None,
         _ => visited.insert(geometry_id, depth),
     };
-    let geom = decoder.decode_by_id(geometry_id).ok()?;
-    if geom.ifc_type != IfcType::IfcMappedItem {
-        return None;
-    }
     let mapped_representation_id = mapped_item_representation_id(&geom, decoder)?;
     let mapped_representation = decoder.decode_by_id(mapped_representation_id).ok()?;
     // IfcShapeRepresentation.Items (attr 3).
@@ -109,6 +119,53 @@ fn find_geometry_item_style_source_at(
         {
             return Some(source);
         }
+    }
+    None
+}
+
+/// Longest `FirstOperand` chain [`boolean_operand_style_source`] follows below
+/// one boolean result. The geometry walk caps no left-deep clipping chain
+/// (`collect_polygonal_chain` only breaks cycles, #960), so this is far above
+/// any authored chain; it bounds a malformed one at linear cost.
+const MAX_BOOLEAN_OPERAND_CHAIN: usize = 1024;
+
+fn is_boolean_result(entity: &DecodedEntity) -> bool {
+    matches!(entity.ifc_type, IfcType::IfcBooleanResult | IfcType::IfcBooleanClippingResult)
+}
+
+/// The styled item an unstyled boolean result takes its colour from: the
+/// nearest styled item down its `FirstOperand` chain, through nested boolean
+/// results. Revit styles the extrusion before clipping it, so a
+/// clipped wall's style sits one or more clippings down.
+///
+/// The `SecondOperand` is never followed, whatever the operator. For a
+/// DIFFERENCE it is removed material; its cut faces bound what is left of the
+/// first operand. IfcOpenShell 0.9 colours DIFFERENCE and UNION results the
+/// same way. `None` for an entity that is not a boolean result.
+///
+/// Iterative, capped at [`MAX_BOOLEAN_OPERAND_CHAIN`] steps, and stops at the
+/// first repeated id, so a cyclic chain ends at its first repeat.
+pub(crate) fn boolean_operand_style_source(
+    result: &DecodedEntity,
+    has_style: &dyn Fn(u32) -> bool,
+    decoder: &mut EntityDecoder,
+) -> Option<u32> {
+    let first_operand = |entity: &DecodedEntity| {
+        is_boolean_result(entity)
+            .then(|| entity.get_ref(ifc_lite_core::slot::IfcBooleanResult::FIRST_OPERAND.index()))
+            .flatten()
+    };
+    let mut operand = first_operand(result)?;
+    let mut seen = rustc_hash::FxHashSet::default();
+    seen.insert(result.id);
+    for _ in 0..MAX_BOOLEAN_OPERAND_CHAIN {
+        if has_style(operand) {
+            return Some(operand);
+        }
+        if !seen.insert(operand) {
+            return None;
+        }
+        operand = first_operand(&decoder.decode_by_id(operand).ok()?)?;
     }
     None
 }
@@ -271,3 +328,7 @@ pub(crate) fn infer_opening_subpart_material_name(
 
     Some(format!("{}_Frame_{}", prefix, geometry_id))
 }
+
+#[cfg(test)]
+#[path = "boolean_operand_style_tests.rs"]
+mod boolean_operand_style_tests;

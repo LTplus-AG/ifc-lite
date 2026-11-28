@@ -75,7 +75,10 @@ use element_color::{find_indexed_colour_for_element, infer_opening_subpart_mater
 #[cfg(test)]
 pub(crate) use element_color::find_geometry_item_color;
 pub(crate) use element_color::resolve_color_for_representation_map;
-pub(crate) use element_color::{find_geometry_item_style_source, product_shape_style_source, representation_map_style_source};
+pub(crate) use element_color::{
+    boolean_operand_style_source, find_geometry_item_style_source, product_shape_style_source,
+    representation_map_style_source,
+};
 
 mod types;
 pub use types::*;

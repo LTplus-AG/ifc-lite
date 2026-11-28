@@ -156,6 +156,7 @@ function fn_IfcBuildAxes(m: r.Model, p_axis: r.Value, p_refdirection: r.Value): 
 }
 
 function fn_IfcConsecutiveSegments(m: r.Model, p_segments: r.Value): r.Value {
+  p_segments = r.assign(p_segments, { k: 'aggregate', kind: 'LIST', low: 1, optional: false, unique: false, of: { k: 'named', name: "IfcSegmentIndexSelect" } }, m);
   let v_result: r.Value = r.assign(true);
   {
     const from_2 = r.int(1), to_3 = r.int(r.sub(r.hiindex(p_segments), 1)), by_4 = 1;
@@ -832,6 +833,7 @@ function fn_IfcLoopHeadToTail(m: r.Model, p_aloop: r.Value): r.Value {
 }
 
 function fn_IfcMakeArrayOfArray(m: r.Model, p_lis: r.Value, p_low1: r.Value, p_u1: r.Value, p_low2: r.Value, p_u2: r.Value): r.Value {
+  p_lis = r.assign(p_lis, { k: 'aggregate', kind: 'LIST', low: 1, optional: false, unique: false, of: { k: 'aggregate', kind: 'LIST', low: 1, optional: false, unique: false, of: { k: 'generic' } } }, m);
   let v_res: r.Value = undefined;
   if (r.isTrue(r.ne(r.add(r.sub(p_u1, p_low1), 1), r.sizeof(p_lis)))) {
     return undefined;

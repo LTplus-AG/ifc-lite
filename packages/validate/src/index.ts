@@ -12,6 +12,7 @@ import { headerBoundaryReached, headerRecords } from './runtime/step-reader.js';
 import { Model, type StepRecordSource } from './runtime/model.js';
 import type { SchemaRuntime } from './runtime/schema-runtime.js';
 import type { ValidationReport } from './engine/findings.js';
+import { checkHeader } from './engine/header.js';
 import { validateModel, type ValidateOptions } from './engine/validate.js';
 
 export { validateModel, type ValidateOptions } from './engine/validate.js';
@@ -48,14 +49,17 @@ export function fileSchemaIdentifier(stepText: string): string | undefined {
   return fileSchemaIdentifiers(stepText)[0];
 }
 
-async function validateInput(schemaIdentifiers: string[], override: SchemaRuntime | undefined, run: (schema: SchemaRuntime) => ValidationReport): Promise<ValidationReport> {
+async function validateInput(schemaIdentifiers: string[], header: string, options: ValidateInput, run: (schema: SchemaRuntime) => ValidationReport): Promise<ValidationReport> {
+  const override = options.schema;
   const requested = schemaIdentifiers.find(id => releaseFor(id) !== undefined);
   const release = requested && releaseFor(requested);
   const schema = override ?? (release ? await loadSchema(release) : undefined);
   if (!schema) {
+    const findings: ValidationReport['findings'] = [{ category: 'schema', rule: 'schema-not-supported', message: `No generated validator for FILE_SCHEMA ${schemaIdentifiers.join(', ') || '(missing)'}` }];
+    if (!options.categories || options.categories.includes('header')) checkHeader(header, findings);
     return {
       schema: 'unsupported', schemaIdentifiers, valid: false,
-      findings: [{ category: 'schema', rule: 'schema-not-supported', message: `No generated validator for FILE_SCHEMA ${schemaIdentifiers.join(', ') || '(missing)'}` }],
+      findings,
       notEvaluated: [], stats: { instances: 0, entityRuleEvaluations: 0, typeRuleEvaluations: 0, milliseconds: 0 },
     };
   }
@@ -76,7 +80,7 @@ export interface ValidateInput extends ValidateOptions {
 
 /** Validate an IFC-SPF (STEP) text. */
 export async function validateStepText(text: string, options: ValidateInput = {}): Promise<ValidationReport> {
-  return validateInput(fileSchemaIdentifiers(text), options.schema, schema =>
+  return validateInput(fileSchemaIdentifiers(text), options.headerText ?? text, options, schema =>
     validateModel(Model.fromStepText(text, schema), { headerText: text, ...options }));
 }
 
@@ -103,6 +107,6 @@ export async function validateDataStore(store: DataStoreLike, options: ValidateI
   const headerText = options.headerText ?? readHeader(store.source);
   const declared = fileSchemaIdentifiers(headerText);
   const identifiers = declared.length ? declared : store.sourceHeader?.schemaIdentifiers ?? [];
-  return validateInput(identifiers, options.schema, schema =>
+  return validateInput(identifiers, headerText, options, schema =>
     validateModel(Model.fromDataStore(store, schema), { ...options, headerText }));
 }

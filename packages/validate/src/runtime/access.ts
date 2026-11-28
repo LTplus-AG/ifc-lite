@@ -62,16 +62,19 @@ export function resolve(model: Model | undefined, v: Value): Value {
   return v;
 }
 
-function applyAggregateType(schema: SchemaRuntime | undefined, type: TypeRef, value: Aggregate): Aggregate {
+function applyAggregateType(schema: SchemaRuntime | undefined, type: TypeRef, value: Value): void {
+  if (value instanceof Typed) {
+    applyAggregateType(schema, { k: 'named', name: value.type }, value.value);
+    return;
+  }
+  if (!isAggregate(value)) return;
   const aggregate = type.k === 'aggregate' ? type : schema?.aggregateType(type);
-  if (!aggregate) return value;
-  if (aggregate.of.k === 'aggregate' || schema?.aggregateType(aggregate.of)) {
-    for (const item of value) {
-      if (isAggregate(item)) applyAggregateType(schema, aggregate.of, item);
-    }
+  if (!aggregate) return;
+  if (aggregate.of.k === 'aggregate' || aggregate.of.k === 'named') {
+    for (const item of value) applyAggregateType(schema, aggregate.of, item);
   }
   if (aggregate.kind === 'ARRAY' && aggregate.low !== undefined) withLowerBound(value, aggregate.low);
-  return markAggregate(value, aggregate.kind);
+  markAggregate(value, aggregate.kind, { type: aggregate.of, schema });
 }
 
 /** `base.Name`, with `name` upper-cased by the compiler. */
@@ -83,7 +86,8 @@ export function attr(base: Value, name: string, group?: string): Value {
     case 'explicit': {
       const raw = base.attributes[slot.index];
       const value = base.transient ? raw : resolve(base.model, raw);
-      return isAggregate(value) && base.model ? applyAggregateType(base.model.schema, slot.attribute.type, value) : value;
+      if (isAggregate(value) && base.model) applyAggregateType(base.model.schema, slot.attribute.type, value);
+      return value;
     }
     case 'derived': {
       const fn = slot.fn;
@@ -152,8 +156,7 @@ function storedValue(model: Model | undefined, type: TypeRef, v: Value, optional
     throw new EvaluationError(`invalid value stored in ${target}`);
   }
   const copy = copyValue(v);
-  const raw = unwrapAggregate(copy);
-  if (isAggregate(raw)) applyAggregateType(model?.schema, type, raw);
+  applyAggregateType(model?.schema, type, copy);
   return copy;
 }
 

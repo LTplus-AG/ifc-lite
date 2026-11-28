@@ -73,7 +73,7 @@ export class StatementTranslator {
       case 'assign': return [pad + this.assignment(s.target, s.value, scope)];
       case 'return': {
         const value = s.value ? this.t(s.value, scope) : 'undefined';
-        return [`${pad}return ${this.aggregateResult(value, scope.returnType)};`];
+        return [`${pad}return ${this.functionAggregate(value, scope.returnType, scope)};`];
       }
       case 'escape':
         if (!scope.loop) throw new UnsupportedConstruct('ESCAPE outside REPEAT');
@@ -182,6 +182,16 @@ export class StatementTranslator {
     });
   }
 
+  /** LIST addition needs the declared member type even when the argument or return is empty. */
+  private functionAggregate(value: string, declaration: TypeSpec | undefined, scope: Scope): string {
+    const type = this.resolveType(declaration);
+    if (type?.k === 'aggregate' && type.kind === 'LIST') {
+      const element = this.resolveType(type.of);
+      if (element?.k === 'aggregate' || element?.k === 'select') return this.coerce(value, declaration, scope);
+    }
+    return this.aggregateResult(value, declaration);
+  }
+
   /** Only unordered declarations change how an initializer is compared. */
   aggregateResult(value: string, declaration?: TypeSpec): string {
     const kinds: string[] = [];
@@ -203,7 +213,7 @@ export class StatementTranslator {
     const initializers: string[] = [];
     for (const p of fn.params) {
       const name = scope.lookup(p.name)!.js;
-      const value = this.aggregateResult(name, p.type);
+      const value = this.functionAggregate(name, p.type, scope);
       if (value !== name) initializers.push(`  ${name} = ${value};`);
     }
     const body = [...initializers, ...this.locals(fn.locals, scope, 1), ...this.statements(fn.body, scope, 1)];

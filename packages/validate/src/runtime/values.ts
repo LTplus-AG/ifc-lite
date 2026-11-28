@@ -9,6 +9,8 @@
  * validators do; arithmetic and comparison unwrap them through {@link prim}.
  */
 
+import type { TypeRef } from './schema-meta.js';
+import type { SchemaRuntime } from './schema-runtime.js';
 import type { EntityInstance } from './instance.js';
 
 export const UNKNOWN: unique symbol = Symbol('UNKNOWN');
@@ -70,8 +72,12 @@ export const IS_SET: unique symbol = Symbol('IS_SET');
 export type AggregateKind = 'BAG' | 'SET' | 'LIST' | 'ARRAY' | 'AGGREGATE';
 const KIND: unique symbol = Symbol('AGGREGATE_KIND');
 
+export const ELEMENT_TYPE: unique symbol = Symbol('ELEMENT_TYPE');
+interface ElementDeclaration { type: TypeRef; schema?: Pick<SchemaRuntime, 'type' | 'aggregateType'> }
+
 export interface Aggregate extends Array<Value> {
   [LOWER_BOUND]?: number;
+  [ELEMENT_TYPE]?: ElementDeclaration;
   [IS_SET]?: true;
   [KIND]?: 'BAG' | 'LIST' | 'ARRAY';
 }
@@ -86,7 +92,8 @@ export function aggregateKind(v: Value): AggregateKind | undefined {
 }
 
 /** Apply the declared ordering without changing member order or multiplicity. */
-export function markAggregate(a: Aggregate, kind?: AggregateKind): Aggregate {
+export function markAggregate(a: Aggregate, kind?: AggregateKind, element?: ElementDeclaration): Aggregate {
+  if (element) a[ELEMENT_TYPE] = element;
   if (kind === 'AGGREGATE') return a;
   if (a[IS_SET] && kind !== 'SET') delete a[IS_SET];
   if (kind === 'SET') a[IS_SET] = true;
@@ -126,7 +133,7 @@ export function copyAggregate(a: Aggregate): Aggregate {
   const out: Aggregate = a.map(copyValue);
   const low = a[LOWER_BOUND];
   if (low !== undefined) out[LOWER_BOUND] = low;
-  return markAggregate(out, aggregateKind(a));
+  return markAggregate(out, aggregateKind(a), a[ELEMENT_TYPE]);
 }
 
 /** Strip STEP integer and defined-type wrappers down to the underlying primitive. */

@@ -912,8 +912,8 @@ Unequal : A <> B;
 BagFirst : EXISTS(A + S) AND ((A + S) = [3,2,1,1,1]);
 SetFirst : EXISTS(S + A) AND ((S + A) = [3,2,1]);
 BothWays : EXISTS(A * S) AND EXISTS(S * A) AND ((A * S) = [1]) AND ((S * A) = [1]);
-IntersectionKind : SIZEOF((A * S) + [1,1]) = 1;
-BagKind : SIZEOF((A * B) + [1,1]) = 4;
+IntersectionKind : EXISTS((A * S) + [1,1]) AND (SIZEOF((A * S) + [1,1]) = 1);
+BagKind : EXISTS((A * B) + [1,1]) AND (SIZEOF((A * B) + [1,1]) = 4);
 Difference : EXISTS(A - S) AND EXISTS(S - A) AND ((A - S) = [2,1]) AND ((S - A) = [3]);
 END_ENTITY; END_SCHEMA;`);
   expect(coverage.unsupported).toEqual([]);
@@ -937,7 +937,7 @@ ENTITY Probe; Target : Choice; END_ENTITY; END_SCHEMA;`);
     const ref = new runtime.Ref(id);
     expect(runtime.sizeof(runtime.usedIn(model, ref, 'S.PROBE.TARGET'))).toBe(count);
     expect(runtime.typeIs(model, ref, 'NODE')).toBe(id === 99 ? runtime.UNKNOWN : id === 1);
-    expect(runtime.typeOf(model, ref)).toEqual(id === 99 ? undefined : runtime.typeOf(model, model.get(id)));
+    expect(runtime.typeOf(model, ref)).toEqual(id === 99 ? undefined : id === 1 ? ['S.NODE'] : ['S.OTHER']);
   }
 });
 
@@ -1053,4 +1053,72 @@ END_RULE; END_SCHEMA;`);
   expect(report.findings.map(f => [f.rule, f.category]).sort()).toEqual([
     ['AllProbes.Broken', 'evaluation_error'], ['AllProbes.First', 'global_rule'], ['AllProbes.Last', 'global_rule'],
   ]);
+});
+
+it('checks function-local declaration bounds before selecting authoring refinements (#11647)', async () => {
+  const { schemas, schema, coverage } = generated(`SCHEMA S;
+ENTITY Node; END_ENTITY;
+FUNCTION Count(X : Node) : INTEGER;
+LOCAL A : LIST [0:NVL(SIZEOF(USEDIN(X,'')),0)] OF INTEGER := [1]; END_LOCAL;
+RETURN(SIZEOF(A)); END_FUNCTION;
+FUNCTION LocalCount : INTEGER;
+LOCAL A : LIST [0:1] OF INTEGER := [1]; END_LOCAL; RETURN(SIZEOF(A)); END_FUNCTION;
+ENTITY Probe; Link : Node; N : INTEGER;
+WHERE ModelBound : Count(Link) = 1; LiteralBound : LocalCount() = N; END_ENTITY; END_SCHEMA;`);
+  expect(coverage.unsupported).toEqual([]);
+  expect(schemas.Probe.safeParse({ Link: { ref: 1 }, N: 1 }).success).toBe(true);
+  expect(schemas.Probe.safeParse({ Link: { ref: 1 }, N: 2 }).success).toBe(false);
+  const report = await validateStepText('DATA;#1=NODE();#2=PROBE(#1,1);ENDSEC;', { schema, categories: ['entity_rule'] });
+  expect(report.findings).toEqual([]);
+});
+
+it('honors ARRAY bounds in a SELECT stored in transient attributes and aggregates (#11647)', () => {
+  const { schema } = generated(`SCHEMA S; TYPE Row = ARRAY [2:3] OF INTEGER; END_TYPE;
+TYPE Choice = SELECT (Row); END_TYPE; ENTITY Box; Item : Choice; Items : LIST OF Choice; END_ENTITY; END_SCHEMA;`);
+  const model = runtime.Model.fromStepText('DATA;#1=BOX(ROW((10,20)),(ROW((10,20))));ENDSEC;', schema);
+  const row = new runtime.Typed('Row', [10,20]);
+  const copy = runtime.construct(model, 'Box', [row, [row]]);
+  for (const box of [model.get(1), copy] as const) {
+    for (const member of [runtime.attr(box, 'ITEM'), runtime.index(runtime.attr(box, 'ITEMS'), 1)] as const) {
+      expect(runtime.int(runtime.index(member, 2))).toBe(10);
+      expect(runtime.int(runtime.index(member, 3))).toBe(20);
+    }
+  }
+});
+
+it('inserts typed aggregate members in empty and populated LISTs and concatenates compatible LISTs (#11647)', async () => {
+  const { schema, coverage } = generated(`SCHEMA S; TYPE Row = LIST OF INTEGER; END_TYPE;
+TYPE Rows = LIST OF Row; END_TYPE;
+FUNCTION AppendRow(R : Rows; V : Row) : Rows; RETURN(R + V); END_FUNCTION;
+ENTITY Box; R : Rows;
+WHERE Appended : EXISTS((R + Row([3,4]))[SIZEOF(R)+1][2]) AND ((R + Row([3,4]))[SIZEOF(R)+1][2] = 4);
+Prepended : EXISTS((Row([3,4]) + R)[1][2]) AND ((Row([3,4]) + R)[1][2] = 4);
+Parameter : EXISTS(AppendRow([],Row([3,4]))[1][2]) AND (AppendRow([],Row([3,4]))[1][2] = 4);
+Chained : EXISTS(((R + Row([3,4])) + Row([5,6]))[SIZEOF(R)+2][2]);
+Flat : EXISTS((Row([1,2]) + Row([3]))[3]) AND ((Row([1,2]) + Row([3]))[3] = 3);
+END_ENTITY; END_SCHEMA;`);
+  expect(coverage.unsupported).toEqual([]);
+  const report = await validateStepText('DATA;#1=BOX(());#2=BOX(((1,2)));ENDSEC;', { schema, categories: ['entity_rule'] });
+  expect(report.findings).toEqual([]);
+});
+
+it('uses EXPRESS instance ids in SET unions of detached authoring refs (#11647)', () => {
+  const { schema } = generated('SCHEMA S; ENTITY Node; END_ENTITY; END_SCHEMA;');
+  const ref = (id: number) => runtime.fromAuthoring(schema, { k: 'named', name: 'Node' }, { ref: id });
+  const first = ref(1);
+  const result = runtime.add(runtime.assignSet([first]), [ref(1), ref(2)]);
+  expect(runtime.sizeof(result)).toBe(2);
+  expect(runtime.isIn(new runtime.Ref(2), result)).toBe(true);
+});
+
+it('keeps indices in ARRAY QUERY and compacts LIST QUERY (#11647)', async () => {
+  const { schema, coverage } = generated(`SCHEMA S; ENTITY Probe;
+A : ARRAY [2:3] OF INTEGER; L : LIST OF INTEGER;
+WHERE Position : (LOINDEX(QUERY(X <* A | X = 20)) = 2) AND (HIINDEX(QUERY(X <* A | X = 20)) = 3)
+AND NOT EXISTS(QUERY(X <* A | X = 20)[2]) AND EXISTS(QUERY(X <* A | X = 20)[3]);
+Compact : (SIZEOF(QUERY(X <* L | X = 20)) = 1) AND EXISTS(QUERY(X <* L | X = 20)[1]);
+END_ENTITY; END_SCHEMA;`);
+  expect(coverage.unsupported).toEqual([]);
+  const report = await validateStepText('DATA;#1=PROBE((10,20),(10,20));ENDSEC;', { schema, categories: ['entity_rule'] });
+  expect(report.findings).toEqual([]);
 });

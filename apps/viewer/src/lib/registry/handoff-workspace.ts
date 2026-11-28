@@ -11,10 +11,10 @@ interface HandoffWorkspace {
   sourceSession?: ResourceSession;
   saved?: { modelId: string; artifact: ArtifactSource };
   repositorySession?: ResourceSession;
-  unconfirmed?: { modelId: string; publication: HandoffPublication };
+  unconfirmed: ReadonlyMap<string, { modelId: string; publication: HandoffPublication }>;
 }
 /** Tokens and opened content remain in this tab's memory. */
-export const useHandoffWorkspace = create<HandoffWorkspace>(() => ({}));
+export const useHandoffWorkspace = create<HandoffWorkspace>(() => ({ unconfirmed: new Map() }));
 
 export function clearFileStoreSessions(registry: string, keepIdentity?: string) {
   const stale = (session?: ResourceSession) => session?.registry === registry && session.connectionIdentity !== keepIdentity;

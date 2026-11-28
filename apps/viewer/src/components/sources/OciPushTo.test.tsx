@@ -6,7 +6,7 @@ import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { act, useState } from 'react';
-import { cleanup, click, render, type, waitFor } from '@/test/render';
+import { advance, cleanup, click, render, type, waitFor } from '@/test/render';
 import { editedRegistryModel } from '@/test/registry-model-fixture';
 import { fixtureModel } from '@/test/store-fixture';
 import { useHandoffWorkspace } from '@/lib/registry/handoff-workspace';
@@ -62,13 +62,13 @@ function CloudSourcesHarness() {
   </SourceHostProvider>;
 }
 
-test('Push to confirms an ambiguous publish after Cloud Sources closes without reuploading (#9638)', async () => {
+test('Push to confirms ambiguous uploads after target changes and remount without reuploading (#9638, #11794)', async () => {
   const model = await editedRegistryModel();
   const repository = 'project/model';
   const fixture = pushRegistry({
     repository,
     accept: token => token === 'Bearer repository-token',
-    manifestStatus: reference => reference === 'model-v2' ? 502 : 201,
+    manifestStatus: reference => reference === 'model-v1' ? 201 : 502,
   });
   let returnWrongVersion = false;
   const v2Path = '/v2/project/model/manifests/model-v2';
@@ -91,11 +91,12 @@ test('Push to confirms an ambiguous publish after Cloud Sources closes without r
     return fixture.handler(req, res);
   }));
   const scope = 'repository:project/model:pull repository:project/model:push';
-  const connection = { registry: registry.origin, authorization_server: 'https://identity.example.test', client_id: 'ifc-lite' };
+  const connection = { name: 'Primary store', registry: registry.origin, authorization_server: 'https://identity.example.test', client_id: 'ifc-lite' };
   const session = resourceSession({
     access_token: 'repository-token', token_type: 'Bearer', expires_in: 300, scope,
   }, connection, scope);
   saveRegistryConnection(connection);
+  saveRegistryConnection({ ...connection, name: 'Other store', registry: 'https://other-store.example.test' });
   useHandoffWorkspace.setState({ repositorySession: session });
   const ui = render(<CloudSourcesHarness />);
   await waitFor(() => ui.textContent?.includes('Push to…') === true, 'the file-store controls should load');
@@ -134,6 +135,40 @@ test('Push to confirms an ambiguous publish after Cloud Sources closes without r
   await waitFor(() => ui.textContent?.includes('Retry confirmation') === true, 'the acknowledgement should be ambiguous');
   assert.equal(link('Open saved version'), undefined);
   assert.equal(button('Push to…').disabled, true);
+
+  const canRetry = () => ui.textContent?.includes('Retry confirmation');
+  type(field('-folder'), 'project/other-model');
+  assert.equal(canRetry(), false);
+  type(field('-folder'), repository);
+  assert.equal(canRetry(), true);
+
+  async function chooseStore(name: string) {
+    const trigger = ui.querySelector('button[id$="-store"]');
+    assert(trigger);
+    click(trigger);
+    await advance(0);
+    const option = [...document.querySelectorAll('[role="option"]')].find(item => item.textContent === name);
+    assert(option, name);
+    click(option);
+    await advance(0);
+  }
+  await chooseStore('Other store');
+  assert.equal(canRetry(), false);
+  await chooseStore('Primary store');
+  assert.equal(canRetry(), true);
+
+  type(field('-version'), 'model-v3');
+  assert.equal(canRetry(), false);
+  click(button('Push to…'));
+  await waitFor(() => canRetry() === true, 'the second upload should also have an ambiguous acknowledgement');
+  type(field('-version'), 'model-v2');
+  assert.equal(canRetry(), true);
+  type(field('-version'), 'model-v3');
+  click(button('Retry confirmation'));
+  await waitFor(() => Boolean(link('Open saved version')), 'the second pending upload should be confirmed independently');
+  assert.equal(readHandoff(link('Open saved version')!.href).source.digest, fixture.store.tags.get('model-v3'));
+  type(field('-version'), 'model-v2');
+  assert.equal(canRetry(), true);
 
   const isWrite = ({ method }: { method?: string }) => method === 'PUT' || method === 'POST';
   const writes = registry.requests.filter(isWrite);

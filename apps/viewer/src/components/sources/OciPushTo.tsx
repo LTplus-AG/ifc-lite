@@ -35,19 +35,19 @@ export function OciPushTo({ disabled = false, onBusyChange }: {
     const id = registryExportModelId(state);
     return id ? state.models.get(id) : undefined;
   });
-  const awaitingConfirmation = unconfirmed?.modelId === model?.id ? unconfirmed : undefined;
-  const target = awaitingConfirmation?.publication ?? handoff?.destination ?? handoff?.source;
+  const latestPending = [...unconfirmed.values()].reverse().find(entry => entry.modelId === model?.id)?.publication;
+  const target = latestPending ?? handoff?.destination ?? handoff?.source;
   const [registry, setRegistry] = useState(target?.registry ?? connections[0]?.registry ?? '');
   const selectedConnection = connections.find(connection => connection.registry === registry);
   const [repository, setRepository] = useState(target?.repository ?? '');
-  const [tag, setTag] = useState(awaitingConfirmation?.publication.tag ?? 'revision-2');
+  const [tag, setTag] = useState(latestPending?.tag ?? 'revision-2');
   const [page, setPage] = useState<Awaited<ReturnType<typeof browseRepositoryVersions>>>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const pending = useRef<AbortController | null>(null);
-  const confirmation = awaitingConfirmation?.publication;
-  const matchesTarget = confirmation?.registry === registry &&
-    confirmation.repository === repository && confirmation.tag === tag;
+  const targetKey = JSON.stringify([registry, repository, tag]);
+  const pendingPublication = unconfirmed.get(targetKey);
+  const awaitingConfirmation = pendingPublication?.modelId === model?.id ? pendingPublication : undefined;
   const saved = savedResult?.modelId === model?.id ? savedResult?.artifact : undefined;
 
   useEffect(() => () => { pending.current?.abort(); }, []);
@@ -60,14 +60,9 @@ export function OciPushTo({ disabled = false, onBusyChange }: {
     useHandoffWorkspace.setState(state => state.saved?.modelId === model?.id ? { saved: undefined } : state);
   }
 
-  function clearUnconfirmed() {
-    if (awaitingConfirmation) useHandoffWorkspace.setState({ unconfirmed: undefined });
-  }
-
   function clearRepositoryResults() {
     setPage(undefined);
     setError('');
-    clearUnconfirmed();
     clearSaved();
   }
 
@@ -147,20 +142,28 @@ export function OciPushTo({ disabled = false, onBusyChange }: {
       } catch (failure) {
         if (!(failure instanceof HandoffAcknowledgementError)) throw failure;
         signal.throwIfAborted();
-        useHandoffWorkspace.setState({ unconfirmed: { modelId: model.id, publication: failure.publication } });
+        const publication = failure.publication;
+        useHandoffWorkspace.setState(state => ({
+          unconfirmed: new Map(state.unconfirmed).set(targetKey, { modelId: model.id, publication }),
+        }));
       }
     });
   }
 
   function retryConfirmation() {
-    if (!awaitingConfirmation || !matchesTarget) return;
+    if (!awaitingConfirmation) return;
     return run('pull', async (session, signal) => {
       const { confirmHandoff } = await import('@/lib/registry/handoff-client');
       signal.throwIfAborted();
       const artifact = await confirmHandoff(awaitingConfirmation.publication, session, signal);
       signal.throwIfAborted();
       if (!artifact) throw new Error(t('registry.push.confirmMismatch'));
-      useHandoffWorkspace.setState({ saved: { modelId: awaitingConfirmation.modelId, artifact }, unconfirmed: undefined });
+      useHandoffWorkspace.setState(state => {
+        if (state.unconfirmed.get(targetKey) !== awaitingConfirmation) return state;
+        const unconfirmed = new Map(state.unconfirmed);
+        unconfirmed.delete(targetKey);
+        return { saved: { modelId: awaitingConfirmation.modelId, artifact }, unconfirmed };
+      });
       setPage(undefined);
     });
   }
@@ -213,11 +216,11 @@ export function OciPushTo({ disabled = false, onBusyChange }: {
     <p className="text-xs text-muted-foreground">{model ? t('registry.activeModel', { name: model.name }) : t('registry.noModel')}</p>
     <Label htmlFor={`${id}-version`}>{t('registry.newVersion')}</Label>
     <Input id={`${id}-version`} value={tag} disabled={busy || disabled} autoComplete="off"
-      onChange={e => { setTag(e.target.value); clearUnconfirmed(); setError(''); clearSaved(); }} />
-    <Button disabled={repositoryDisabled || !model || !tag || matchesTarget} onClick={() => void publish()}>
+      onChange={e => { setTag(e.target.value); setError(''); clearSaved(); }} />
+    <Button disabled={repositoryDisabled || !model || !tag || Boolean(awaitingConfirmation)} onClick={() => void publish()}>
       {t('registry.push.action')}
     </Button>
-    {matchesTarget && <>
+    {awaitingConfirmation && <>
       <output className="block text-sm">{t('registry.push.unconfirmed')}</output>
       <Button variant="outline" disabled={repositoryDisabled} onClick={() => void retryConfirmation()}>
         {t('registry.push.retryConfirmation')}

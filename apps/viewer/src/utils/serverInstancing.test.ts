@@ -111,8 +111,10 @@ test('the bounds and per-entity boxes match the flat path\'s', () => {
   const got = createEmptyBounds();
   const boxes = new Map();
   growBySharedShapes(got, [s], boxes);
+  // The flat reference stores its rotated vertices as f32; the instanced bounds rotate in f64. Same extent to f32 grain.
   for (const axis of ['x', 'y', 'z'] as const) {
-    assert.ok(Math.abs(got.min[axis] - want.min[axis]) < 1e-9 && Math.abs(got.max[axis] - want.max[axis]) < 1e-9, axis);
+    assert.ok(Math.abs(got.min[axis] - want.min[axis]) < 1e-4 && Math.abs(got.max[axis] - want.max[axis]) < 1e-4,
+      `${axis}: ${got.min[axis]}..${got.max[axis]} vs ${want.min[axis]}..${want.max[axis]}`);
   }
   const aabbs = instancedOnlyAabbs(boxes, new Set([1]), { x: 100, y: 0, z: -50 });
   assert.deepEqual([...aabbs!.keys()], [2], 'an entity with a flat mesh is enumerated through it already');

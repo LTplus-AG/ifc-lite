@@ -563,7 +563,7 @@ export class IfcServerClient {
     const settings = typeof options === 'number' ? { maxRetries: options } : options;
     return pollCachedData(
       `${this.baseUrl}/api/v1/parse/data-model/${cacheKey}${dataModelQuery(settings)}`,
-      this.authHeaders(), settings, response => response.arrayBuffer(), response => this.handleError(response),
+      this.authHeaders(), { ...settings, bodyTimeoutMs: this.timeout }, response => response.arrayBuffer(), response => this.handleError(response),
     );
   }
 
@@ -602,7 +602,7 @@ export class IfcServerClient {
   ): Promise<SymbolicData | null> {
     return pollCachedData(
       `${this.baseUrl}/api/v1/parse/symbolic/${cacheKey}`, this.authHeaders(),
-      typeof options === 'number' ? { maxRetries: options } : options,
+      { ...(typeof options === 'number' ? { maxRetries: options } : options), bodyTimeoutMs: this.timeout },
       async response => (await response.json()) as SymbolicData, response => this.handleError(response),
     );
   }

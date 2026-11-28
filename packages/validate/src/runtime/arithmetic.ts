@@ -89,10 +89,9 @@ export function add(a: Value, b: Value): Value {
   const set = setOperands(a, b);
   if (a === undefined || b === undefined) return undefined;
   if (isAggregate(a)) {
-    if (aggregateKind(a) === 'BAG') return markAggregate(isAggregate(b) ? [...a, ...b] : [...a, b], 'BAG');
-    if (set) return isSet(a) ? uniqueMembers(isAggregate(b) ? b : [b], a) : uniqueMembers(isAggregate(b) ? [...a, ...b] : [...a, b]);
+    if (set && aggregateKind(a) !== 'BAG') return isSet(a) ? uniqueMembers(isAggregate(b) ? b : [b], a) : uniqueMembers(isAggregate(b) ? [...a, ...b] : [...a, b]);
     const out: Aggregate = isAggregate(b) ? [...a, ...b] : [...a, b];
-    return out;
+    return markAggregate(out, aggregateKind(a) ?? aggregateKind(b));
   }
   if (isAggregate(b)) {
     const out: Aggregate = [a, ...b];
@@ -105,6 +104,9 @@ export function add(a: Value, b: Value): Value {
 }
 
 export function sub(a: Value, b: Value): Value {
+  const left = prim(a), right = prim(b);
+  if (isAggregate(left)) a = left;
+  if (isAggregate(right)) b = right;
   const set = setOperands(a, b);
   if (a === undefined || b === undefined) return undefined;
   if (isAggregate(a)) {

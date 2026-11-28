@@ -18,6 +18,10 @@ function rank(v: Value): number {
 }
 
 function storedValue(value: Value, type: TypeRef, owner: EntityInstance): Value {
+  if (value instanceof Typed) {
+    const member = storedValue(value.value, { k: 'named', name: value.type }, owner);
+    return member === value.value ? value : new Typed(value.type, member);
+  }
   if (!isAggregate(value)) return value;
   const aggregate = type.k === 'aggregate' ? type : owner.model?.schema.aggregateType(type);
   if (!aggregate) return value;

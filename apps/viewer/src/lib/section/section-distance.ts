@@ -26,7 +26,7 @@ import { IFC_BUILDING_STOREY_ELEVATION_INDEX } from '@ifc-lite/data';
 import type { CoordinateInfo, GeometryResult } from '@ifc-lite/geometry';
 import { totalYupOffset } from '@ifc-lite/geometry/world-frame';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import { resolveProductOriginMeters } from '@/lib/geo/product-origin';
+import { resolveProductPlacementMeters } from '@/lib/geo/product-origin';
 import { displayedTranslation, type PlacementState } from '@/lib/model-placement/state';
 import type { SectionPlaneAxis } from '@/store/types';
 
@@ -168,7 +168,8 @@ export function collectStoreys(
     const anchors = new Map<string, number>();
     const levels = [...byStorey.keys()].map((id) => {
       const storey = ds.getEntity?.(id);
-      const origin = storey && resolveProductOriginMeters(ds, id);
+      const resolved = storey && resolveProductPlacementMeters(ds, id);
+      const origin = resolved?.origin;
       const z = origin && Number.isFinite(origin.z) ? origin.z : undefined;
       const relative = storeyElevations.get(id);
       const declared = storey?.attributes?.[IFC_BUILDING_STOREY_ELEVATION_INDEX] != null;
@@ -178,14 +179,18 @@ export function collectStoreys(
         key = `${origin.x},${origin.y},${origin.z}`;
         anchors.set(key, Math.min(relative, anchors.get(key) ?? relative));
       }
-      return [id, z, key, relative ?? 0, declared] as const;
+      return [id, z, key, relative ?? 0, declared, resolved?.localZ] as const;
     });
-    for (const [storeyId, z, key, relative, declared] of levels) {
+    for (const [storeyId, z, key, relative, declared, localZ] of levels) {
       let rise = declared && key !== undefined ? relative - anchors.get(key)! : 0;
       const authored = relative - offset;
       let elevation = (z ?? relative) - offset + rise;
-      // Storeys can use the model origin as a placeholder for their declared floors.
-      if (bounds && (z === 0 || !storeyInRange(elevation, bounds.min.y, bounds.max.y))) {
+      // A zero local Z can be a placeholder even when the building is translated.
+      if (bounds && z !== undefined && declared && localZ === 0
+        && storeyInRange(z + authored, bounds.min.y, bounds.max.y)) {
+        elevation = z + authored;
+        rise = relative;
+      } else if (bounds && (z === 0 || !storeyInRange(elevation, bounds.min.y, bounds.max.y))) {
         // An in-bounds authored elevation can supply the physical floor in either case.
         if (z !== undefined && declared && storeyInRange(authored, bounds.min.y, bounds.max.y)) {
           elevation = authored;

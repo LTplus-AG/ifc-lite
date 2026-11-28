@@ -192,19 +192,21 @@ function cutFromPlan(ui: HTMLElement, modelId: string, expressId: number): void 
   click(button);
 }
 
-it('#11817 uses the in-bounds declared elevation for a sole storey at zero', async () => {
-  const step = groundStorey.replace('.ELEMENT.,0.);', '.ELEMENT.,3000.);');
-  load({ ...bounded('a', 8), ifcDataStore: await parseStoreys(step) });
-  const ui = render(<><HudPopover><SectionActivePlaneRow /></HudPopover><StoreyFloorplanButton /></>);
-  openStoreyMenu(ui);
-  const row = storeyRows('Level 1')[0];
-  const label = row.lastElementChild?.textContent;
-  click(row);
-  const toolbar = cutY(8).toFixed(1);
-  cutFromPlan(ui, 'a', 5);
-  assert.deepEqual({ label, toolbar, plan: cutY(8).toFixed(1) },
-    { label: '3.00 m', toolbar: '4.2', plan: '4.2' });
-});
+for (const buildingZ of [0, 500]) {
+  it(`#11817 uses the building-relative Elevation for a sole storey at building Z=${buildingZ}`, async () => {
+    const step = groundStorey.replace('.ELEMENT.,0.);', '.ELEMENT.,3000.);')
+      .replace('#13=IFCCARTESIANPOINT((0.,0.,0.));', `#13=IFCCARTESIANPOINT((0.,0.,${buildingZ * 1000}.));`);
+    load({ ...bounded('a', buildingZ + 8, buildingZ), ifcDataStore: await parseStoreys(step) });
+    const ui = render(<><HudPopover><SectionActivePlaneRow /></HudPopover><StoreyFloorplanButton /></>);
+    openStoreyMenu(ui);
+    const row = storeyRows('Level 1')[0];
+    assert.equal(row.lastElementChild?.textContent, `${(buildingZ + 3).toFixed(2)} m`);
+    click(row);
+    assert.ok(Math.abs(cutY(8) - 4.2) < 1e-9, 'toolbar cut is 4.2 m above the building origin');
+    cutFromPlan(ui, 'a', 5);
+    assert.ok(Math.abs(cutY(8) - 4.2) < 1e-9, 'floor plan cut is 4.2 m above the building origin');
+  });
+}
 
 const sharedPlacementStoreys = groundStorey.replace('(#5));', '(#5,#8));')
   .replace('#11=IFCLOCALPLACEMENT', "#8=IFCBUILDINGSTOREY('0Story0000000000000002',$,'Level 2',$,$,#14,$,$,.ELEMENT.,3000.);\n#11=IFCLOCALPLACEMENT");

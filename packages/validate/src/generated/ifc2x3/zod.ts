@@ -47,7 +47,7 @@ export const IfcFontVariant = z.string().superRefine(r.typeRuleRefinement(SCHEMA
 export const IfcFontWeight = z.string().superRefine(r.typeRuleRefinement(SCHEMA, "IfcFontWeight"));
 export const IfcForceMeasure = z.number();
 export const IfcFrequencyMeasure = z.number();
-export const IfcGloballyUniqueId = z.string().length(22);
+export const IfcGloballyUniqueId = z.string().refine(value => r.conformsText('STRING', value, 22, true), 'invalid STRING value');
 export const IfcHeatFluxDensityMeasure = z.number();
 export const IfcHeatingValueMeasure = z.number().superRefine(r.typeRuleRefinement(SCHEMA, "IfcHeatingValueMeasure"));
 export const IfcHourInDay = z.number().int().superRefine(r.typeRuleRefinement(SCHEMA, "IfcHourInDay"));
@@ -3199,7 +3199,7 @@ export const IfcPixelTexture = z.strictObject({
   Width: IfcInteger,
   Height: IfcInteger,
   ColourComponents: IfcInteger,
-  Pixel: z.array(z.string().regex(/^(?:0|1[0-7]|2[0-3]|3[01])[0-9A-Fa-f]*$/).refine(value => (value.length - 1) * 4 - Number(value[0]) <= 32, 'invalid BINARY bit length')).min(1),
+  Pixel: z.array(z.string().refine(value => r.conformsText('BINARY', value, 32, false), 'invalid BINARY value')).min(1),
 }).superRefine(r.localRuleRefinement(SCHEMA, "IfcPixelTexture", ["IfcPixelTexture.WR21","IfcPixelTexture.WR22","IfcPixelTexture.WR23","IfcPixelTexture.WR24"]));
 export const IfcPlacement = z.strictObject({
   Location: $EntityRef,

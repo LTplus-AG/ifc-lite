@@ -134,7 +134,7 @@ export function slice(base: Value, lo: Value, hi: Value): Value {
   }
   if (!isAggregate(b)) return undefined;
   const base0 = lowerBound(b);
-  return b.slice(l - base0, h - base0 + 1);
+  return l >= base0 && l <= h && h - base0 < b.length ? b.slice(l - base0, h - base0 + 1) : undefined;
 }
 
 const GENERIC: TypeRef = { k: 'generic' };

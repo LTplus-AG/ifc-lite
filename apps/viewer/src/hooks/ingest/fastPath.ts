@@ -14,7 +14,8 @@
  * - the load is the primary load the run was started for, and
  * - the bytes the load will parse are the picked file's own bytes (not an
  *   archive the loader unwrapped), and
- * - the load asks for no compact GPU records (`?compactGeom`): the run meshes
+ * - the load asks for no compact GPU records (`?compactGeom` or the
+ *   `perf-compact-geom` ramp): the run meshes
  *   f32 meshes, so a compact load would end with no page.
  * Otherwise the claim returns `null` and the normal pipeline runs. A run that
  * fails before its first event falls back to the normal pipeline; after the

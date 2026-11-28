@@ -23,7 +23,7 @@ const ZERO: Offset = [0, 0, 0];
  * cleared rotation and a never-set one compare equal and restore bit-exact. */
 export interface ModelYaw { angle: number; px: number; pz: number }
 
-function yawEqual(a: ModelYaw | null, b: ModelYaw | null): boolean {
+export function yawEqual(a: ModelYaw | null, b: ModelYaw | null): boolean {
   if (!a && !b) return true;
   if (!a || !b) return false;
   return a.angle === b.angle && a.px === b.px && a.pz === b.pz;

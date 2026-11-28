@@ -5,6 +5,7 @@
 /** The runtime compiled EXPRESS imports as `r`. */
 
 export * from './values.js';
+export { conformsText } from './value-types.js';
 export { logical, not, and, or, xor, isTrue, violated } from './logic.js';
 export { eq, ne, same, notSame, lt, gt, le, ge, isIn, interval } from './compare.js';
 export { add, sub, mul, div, intDiv, mod, pow, abs, neg, pos } from './arithmetic.js';

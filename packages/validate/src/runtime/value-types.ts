@@ -15,6 +15,14 @@ import { LOWER_BOUND, BinaryValue, EnumValue, Ref, StepInteger, StepReal, Typed,
 
 import { uniqueAggregate } from './unique-aggregate.js';
 
+/** STEP, assignment and generated authoring schemas share the same character and bit units. */
+export function conformsText(kind: 'STRING' | 'BINARY', text: string, width?: number, fixed = false): boolean {
+  if (kind === 'BINARY' && !/^(?:0|1[0-7]|2[0-3]|3[01])[0-9a-f]*$/i.test(text)) return false;
+  if (width === undefined) return true;
+  const length = kind === 'STRING' ? Array.from(text).length : (text.length - 1) * 4 - Number(text[0]);
+  return fixed ? length === width : length <= width;
+}
+
 export function conforms(m: Model | undefined, v: Value, type: TypeRef, express = false): boolean {
   switch (type.k) {
     case 'generic':
@@ -27,12 +35,8 @@ export function conforms(m: Model | undefined, v: Value, type: TypeRef, express 
         case 'NUMBER': return v instanceof StepReal || typeof v === 'number' || v instanceof StepInteger;
         case 'BOOLEAN': return typeof v === 'boolean';
         case 'LOGICAL': return typeof v === 'boolean' || v === UNKNOWN;
-        case 'STRING': return typeof v === 'string';
-        case 'BINARY': {
-          if (!(v instanceof BinaryValue) || !/^(?:0|1[0-7]|2[0-3]|3[01])[0-9a-f]*$/i.test(v.hex)) return false;
-          const bits = (v.hex.length - 1) * 4 - Number(v.hex[0]);
-          return type.width === undefined || (type.fixed ? bits === type.width : bits <= type.width);
-        }
+        case 'STRING': return typeof v === 'string' && conformsText('STRING', v, type.width, type.fixed);
+        case 'BINARY': return v instanceof BinaryValue && conformsText('BINARY', v.hex, type.width, type.fixed);
       }
       return false;
     case 'aggregate': {

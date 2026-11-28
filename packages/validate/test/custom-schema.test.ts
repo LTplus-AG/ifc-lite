@@ -703,3 +703,24 @@ it.each(['DATA;#1=E(1E2);ENDSEC;', 'DATA;#1=E(1.E2)', 'DATA;#1=E(1.E2) /* unfini
   expect((await validateStepText('DATA;#1=E(1.E2);ENDSEC;', options)).valid).toBe(true);
   expect((await validateStepText(text, options)).findings.map(f => f.rule)).toEqual(['record-syntax']);
 });
+
+it('enforces fixed and maximum STRING widths in STEP and authoring by code point (#11647)', async () => {
+  const { schema, schemas } = generated(`SCHEMA S; TYPE Exact = STRING(3) FIXED; END_TYPE;
+TYPE Bounded = STRING(3); END_TYPE; ENTITY E; A : Exact; B : Bounded; END_ENTITY; END_SCHEMA;`);
+  const report = await validateStepText("DATA;#1=E('abcd','abcd');#2=E('ab','ab');#3=E('abc','abc');ENDSEC;",
+    { schema, categories: ['schema'] });
+  expect(report.findings.map(f => [f.instance, f.attribute])).toEqual([[1, 'E.A'], [1, 'E.B'], [2, 'E.A']]);
+  for (const type of [schemas.Exact, schemas.Bounded]) {
+    expect(type.safeParse('a😀b').success).toBe(true);
+    expect(type.safeParse('abcd').success).toBe(false);
+  }
+});
+
+it('makes out-of-range aggregate slices indeterminate relative to the declared index base (#11647)', async () => {
+  const { schema, coverage } = generated(`SCHEMA S; ENTITY E; Items : ARRAY [3:4] OF INTEGER;
+WHERE Valid : SIZEOF(Items[3:4]) = 2; Low : NOT EXISTS(Items[2:3]);
+High : NOT EXISTS(Items[4:5]); Reversed : NOT EXISTS(Items[4:3]); END_ENTITY; END_SCHEMA;`);
+  expect(coverage.unsupported).toEqual([]);
+  const report = await validateStepText('DATA;#1=E((8,9));ENDSEC;', { schema, categories: ['entity_rule'] });
+  expect(report.findings).toEqual([]);
+});

@@ -15207,6 +15207,7 @@
     "blength: function",
     "caseSelector: function",
     "complex: function",
+    "conformsText: function",
     "construct: function",
     "copyAggregate: function",
     "cos: const",

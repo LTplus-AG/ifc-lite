@@ -25,9 +25,9 @@ export const IfcPositiveInteger = IfcInteger.superRefine(r.typeRuleRefinement(SC
 export const IfcArcIndex = z.array(IfcPositiveInteger).min(3).max(3);
 export const IfcAreaDensityMeasure = z.number();
 export const IfcAreaMeasure = z.number();
-export const IfcBinary = z.string().regex(/^(?:0|1[0-7]|2[0-3]|3[01])[0-9A-Fa-f]*$/);
+export const IfcBinary = z.string().refine(value => r.conformsText('BINARY', value, undefined, false), 'invalid BINARY value');
 export const IfcBoolean = z.boolean();
-export const IfcLabel = z.string().max(255);
+export const IfcLabel = z.string().refine(value => r.conformsText('STRING', value, 255, false), 'invalid STRING value');
 export const IfcBoxAlignment = IfcLabel.superRefine(r.typeRuleRefinement(SCHEMA, "IfcBoxAlignment"));
 export const IfcCardinalPointReference = z.number().int().superRefine(r.typeRuleRefinement(SCHEMA, "IfcCardinalPointReference"));
 export const IfcComplexNumber = z.array(z.number()).length(2);
@@ -56,10 +56,10 @@ export const IfcFontVariant = z.string().superRefine(r.typeRuleRefinement(SCHEMA
 export const IfcFontWeight = z.string().superRefine(r.typeRuleRefinement(SCHEMA, "IfcFontWeight"));
 export const IfcForceMeasure = z.number();
 export const IfcFrequencyMeasure = z.number();
-export const IfcGloballyUniqueId = z.string().length(22);
+export const IfcGloballyUniqueId = z.string().refine(value => r.conformsText('STRING', value, 22, true), 'invalid STRING value');
 export const IfcHeatFluxDensityMeasure = z.number();
 export const IfcHeatingValueMeasure = z.number().superRefine(r.typeRuleRefinement(SCHEMA, "IfcHeatingValueMeasure"));
-export const IfcIdentifier = z.string().max(255);
+export const IfcIdentifier = z.string().refine(value => r.conformsText('STRING', value, 255, false), 'invalid STRING value');
 export const IfcIlluminanceMeasure = z.number();
 export const IfcInductanceMeasure = z.number();
 export const IfcIntegerCountRateMeasure = z.number().int();

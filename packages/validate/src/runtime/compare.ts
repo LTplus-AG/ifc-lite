@@ -7,7 +7,7 @@
 import { EntityInstance } from './instance.js';
 import type { TypeRef } from './schema-meta.js';
 import { not } from './logic.js';
-import { BinaryValue, EnumValue, isAggregate, isSet, markSet, prim, Ref, Typed, UNKNOWN, type Logical, type Value } from './values.js';
+import { BinaryValue, EnumValue, isAggregate, markAggregate, aggregateKind, prim, Ref, Typed, UNKNOWN, type Logical, type Value } from './values.js';
 
 type Pair = [Value, Value, EntityInstance?, EntityInstance?];
 type Comparison = Generator<Pair, Logical, Logical>;
@@ -18,11 +18,15 @@ function rank(v: Value): number {
 }
 
 function storedValue(value: Value, type: TypeRef, owner: EntityInstance): Value {
+  if (value instanceof Typed) {
+    const member = storedValue(value.value, { k: 'named', name: value.type }, owner);
+    return member === value.value ? value : new Typed(value.type, member);
+  }
   if (!isAggregate(value)) return value;
   const aggregate = type.k === 'aggregate' ? type : owner.model?.schema.aggregateType(type);
   if (!aggregate) return value;
   const items = value.map(item => storedValue(item, aggregate.of, owner));
-  return aggregate.kind === 'SET' ? markSet(items) : items;
+  return markAggregate(items, aggregate.kind);
 }
 
 /** Find a one-to-one pairing, reassigning an earlier match along an augmenting path. */
@@ -99,7 +103,12 @@ function* pairResult([a, b, ownerA, ownerB]: Pair, identity: boolean, active: Ac
   }
   if (isAggregate(x) && isAggregate(y)) {
     if (x.length !== y.length) return false;
-    if (isSet(x) && isSet(y)) return yield* unorderedEqual(x, y, ownerA, ownerB);
+    // An initializer has a generic aggregate type (§12.9) and takes its ordering from its peer.
+    const left = aggregateKind(x) ?? aggregateKind(y);
+    const right = aggregateKind(y) ?? left;
+    if ((left === 'SET' || left === 'BAG') && (right === 'SET' || right === 'BAG')) {
+      return yield* unorderedEqual(x, y, ownerA, ownerB);
+    }
     let result: Logical = true;
     for (let i = 0; i < x.length; i++) {
       const member = yield [x[i], y[i], ownerA, ownerB];

@@ -13,7 +13,7 @@ import { conforms } from './value-types.js';
 import { uniqueAggregate } from './unique-aggregate.js';
 import { EvaluationError } from './errors.js';
 import {
-  copyValue, DERIVED, LOWER_BOUND, int, isAggregate, isSet, lowerBound, markSet, Ref, Typed, withLowerBound, type Aggregate, type Value,
+  copyValue, DERIVED, LOWER_BOUND, int, isAggregate, isSet, lowerBound, markAggregate, markSet, aggregateKind, Ref, Typed, withLowerBound, type Aggregate, type Value,
 } from './values.js';
 
 export { EvaluationError } from './errors.js';
@@ -67,8 +67,8 @@ function applyAggregateType(schema: SchemaRuntime | undefined, type: TypeRef, va
       if (isAggregate(item)) applyAggregateType(schema, aggregate.of, item);
     }
   }
-  if (aggregate.kind === 'ARRAY' && aggregate.low !== undefined) return withLowerBound(value, aggregate.low);
-  return aggregate.kind === 'SET' ? markSet(value) : value;
+  if (aggregate.kind === 'ARRAY' && aggregate.low !== undefined) withLowerBound(value, aggregate.low);
+  return markAggregate(value, aggregate.kind);
 }
 
 /** `base.Name`, with `name` upper-cased by the compiler. */
@@ -95,7 +95,7 @@ export function attr(base: Value, name: string, group?: string): Value {
       return memoized(base, inv, () => {
         const found = model.inverse(base, inv);
         if (!inv.aggregate) return found[0];
-        return inv.aggregate === 'SET' ? markSet(found) : found;
+        return markAggregate(found, inv.aggregate);
       });
     }
   }
@@ -252,7 +252,7 @@ export function withIndex(base: Value, indices: Value[], value: Value): Value {
     const offset = indexOffset(current, indices[level]);
     const copy: Aggregate = current.slice();
     if (current[LOWER_BOUND] !== undefined) withLowerBound(copy, lowerBound(current));
-    if (isSet(current)) markSet(copy);
+    markAggregate(copy, aggregateKind(current));
     copy[offset] = level + 1 === indices.length ? value : copyPath(current[offset], level + 1);
     return copy;
   }

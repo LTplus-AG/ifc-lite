@@ -6,7 +6,7 @@
 
 export {
   UNKNOWN, DERIVED, StepInteger, StepReal, Ref, EnumValue, BinaryValue, Typed, LOWER_BOUND, IS_SET,
-  isSet, markSet, isAggregate, lowerBound, withLowerBound, copyAggregate, prim, num, int,
+  isSet, markSet, aggregateResult, isAggregate, lowerBound, withLowerBound, copyAggregate, prim, num, int,
   type Unknown, type Derived, type Logical, type Value, type Aggregate,
 } from './values.js';
 export { conformsText } from './value-types.js';

@@ -12,7 +12,7 @@ import { registryEn } from '@/i18n/catalogues/registry.en';
 import { useViewerStore } from '@/store';
 import { exportRegistryModel, registryExportModelId } from '@/lib/registry/export-model';
 import { authorizeRepository, resourceAllows, type ResourceSession } from '@/lib/registry/handoff-auth';
-import { browseRepositoryVersions, confirmHandoff, HandoffAcknowledgementError, pushHandoff } from '@/lib/registry/handoff-client';
+import type { browseRepositoryVersions } from '@/lib/registry/handoff-client';
 import {
   connectionFor, handoffLink, registryConnectionIdentity, registryConnections, type RegistryConnection,
 } from '@/lib/registry/handoff-contract';
@@ -122,6 +122,8 @@ export function OciPushTo({ disabled = false, onBusyChange }: {
 
   function browse(more = false) {
     return run('pull', async (session, signal) => {
+      const { browseRepositoryVersions } = await import('@/lib/registry/handoff-client');
+      signal.throwIfAborted();
       const result = await browseRepositoryVersions(registry, repository, session, signal, more ? page?.remaining : undefined);
       signal.throwIfAborted();
       setPage(more && page ? { ...result, versions: [...page.versions, ...result.versions] } : result);
@@ -132,6 +134,8 @@ export function OciPushTo({ disabled = false, onBusyChange }: {
     if (!model) return;
     return run('push', async (session, signal) => {
       clearSaved();
+      const { HandoffAcknowledgementError, pushHandoff } = await import('@/lib/registry/handoff-client');
+      signal.throwIfAborted();
       if (registryExportModelId(useViewerStore.getState()) !== model.id) throw new Error(t('registry.push.modelChanged'));
       const source = await exportRegistryModel();
       signal.throwIfAborted();
@@ -151,6 +155,8 @@ export function OciPushTo({ disabled = false, onBusyChange }: {
   function retryConfirmation() {
     if (!awaitingConfirmation || !matchesTarget) return;
     return run('pull', async (session, signal) => {
+      const { confirmHandoff } = await import('@/lib/registry/handoff-client');
+      signal.throwIfAborted();
       const artifact = await confirmHandoff(awaitingConfirmation.publication, session, signal);
       signal.throwIfAborted();
       if (!artifact) throw new Error(t('registry.push.confirmMismatch'));

@@ -6,7 +6,6 @@ import { useEffect, useRef, useState } from 'react';
 import { useIfcLoader } from '@/hooks/useIfcLoader';
 import { useViewerStore } from '@/store';
 import { sanitizeFilename } from '@/lib/export/download';
-import { pullHandoff } from '@/lib/registry/handoff-client';
 import { RegistryError } from '@/lib/registry/protocol';
 import { useHandoffWorkspace } from '@/lib/registry/handoff-workspace';
 import { Button } from '@/components/ui/button';
@@ -25,6 +24,8 @@ export function RegistryLaunchLoader() {
       void (async () => {
         const { handoff, sourceSession } = useHandoffWorkspace.getState();
         if (!handoff || !sourceSession) throw new RegistryError('Open the selected version again to authorize access.');
+        const { pullHandoff } = await import('@/lib/registry/handoff-client');
+        controller.signal.throwIfAborted();
         const received = await pullHandoff(handoff.source, sourceSession, controller.signal);
         controller.signal.throwIfAborted();
         const modelId = crypto.randomUUID();

@@ -269,9 +269,11 @@ export function createFastPathRuntime(deps: FastPathDeps): FastPathRuntime | nul
     // Another load's run (a federated add, or a load the pick superseded) is left alone.
     if (!run || run.file !== file || claim.target !== 'primary') return null;
     pending = null;
-    if (!claim.sourceIsFile || !sameMeshingSettings(run.settings, settings)) {
+    if (!claim.sourceIsFile || claim.compactRecords || !sameMeshingSettings(run.settings, settings)) {
       run.cancel();
-      deps.log?.(`[fast-path] ${claim.sourceIsFile ? 'the load meshes with other settings than the pick' : 'the load parses other bytes than the picked file (archive)'}; normal pipeline`);
+      const why = !claim.sourceIsFile ? 'the load parses other bytes than the picked file (archive)'
+        : claim.compactRecords ? 'the load asks for compact records, the run meshes f32' : 'the load meshes with other settings than the pick';
+      deps.log?.(`[fast-path] ${why}; normal pipeline`);
       return null;
     }
     deps.log?.('[fast-path] run claimed');

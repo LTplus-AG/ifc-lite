@@ -2,9 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { useEffect, useRef, useState } from 'react';
-import type { FileSourceProviderFactory } from '@/services/sources/source-host';
-import { ViewerRoot } from '@/components/viewer/ViewerRoot';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { registerEnglish, useTranslation } from '@/i18n';
 import { registryEn } from '@/i18n/catalogues/registry.en';
 import { finishHandoff, prepareHandoff } from '@/lib/registry/handoff-auth';
@@ -15,9 +13,13 @@ import { registryLaunchLocation, clearRegistryLaunchLocation } from '@/registry-
 registerEnglish(registryEn);
 const registryEnabled = import.meta.env?.VITE_REGISTRY_ENABLED === 'true';
 
-/** A handoff is a locator; the application obtains its own OAuth access before loading content. */
-export default function RegistryLaunchRoute({ sourceProviders }: {
-  sourceProviders?: readonly FileSourceProviderFactory[];
+/**
+ * A handoff is a locator; the application obtains its own OAuth access before loading content.
+ * The caller renders the viewer: importing ViewerRoot here would put the eager viewer graph in a
+ * chunk this lazy route shares, splitting the entry chunk and growing eager JS (#11794).
+ */
+export default function RegistryLaunchRoute({ renderViewer }: {
+  renderViewer: (loader: ReactNode) => ReactNode;
 }) {
   const { t } = useTranslation(), [href] = useState(registryLaunchLocation);
   const callback = new URL(href).pathname === HANDOFF_CALLBACK;
@@ -42,7 +44,7 @@ export default function RegistryLaunchRoute({ sourceProviders }: {
     });
     return () => { disposed = true; clearTimeout(timer); controller.abort(); };
   }, [callback, href]);
-  if (ready) return <ViewerRoot sourceProviders={sourceProviders}><RegistryLaunchLoader /></ViewerRoot>;
+  if (ready) return renderViewer(<RegistryLaunchLoader />);
   return <main className="flex min-h-screen items-center justify-center bg-background p-6"><div className="max-w-md space-y-4 rounded-lg border p-6">
     <h1 className="text-xl font-semibold">{t('registry.launch.title')}</h1>
     {!registryEnabled && <p className="text-sm">{t('registry.launch.disabled')}</p>}

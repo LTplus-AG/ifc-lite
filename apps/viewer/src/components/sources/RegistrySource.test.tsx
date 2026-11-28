@@ -47,7 +47,7 @@ test('the registry flag gates file-store controls and handoff authorization (#96
   window.history.replaceState(null, '', '/open-artifact#handoff=' + Buffer.from(JSON.stringify(handoff)).toString('base64url'));
   const { default: RegistryLaunchRoute } = await import('./RegistryLaunchRoute');
   let ui!: HTMLElement;
-  await act(async () => { ui = render(<RegistryLaunchRoute />); });
+  await act(async () => { ui = render(<RegistryLaunchRoute renderViewer={loader => loader} />); });
   assert.match(ui.textContent ?? '', /Registry access is not enabled in this viewer/);
   assert.equal(fetch.mock.callCount(), 0);
 });

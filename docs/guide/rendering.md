@@ -426,6 +426,8 @@ Hidden entities, entities outside the current isolation, and clipped geometry ar
 
 The search builds its screen grid during idle time after the view settles (`settleMs`, default 120 ms), in slices with a default budget of 6 ms (`maxSliceMs`). Picks keep the ordinary ray-based result until a matching screen candidate is available. As pieces enter the grid, their corners and edges become pickable without waiting for the entire scene.
 
+For CAD-style corner markers, pass `screenCornerSnap: { markers: true }` in the magnetic pick's `snapOptions`. Read `renderer.cornerMarkers.get()` after the pick or subscribe with `renderer.cornerMarkers.subscribe(listener)`. The settled view supplies up to `markerLimit` corners (default 12) within `markerRadiusPx` CSS pixels (default 48). Draw each candidate at its `screen` coordinates and highlight `candidates[activeIndex]` when the index is nonnegative. Hide the markers when their `viewKey` differs from `renderer.readbackRaycastViewKey()`.
+
 ### Point-cloud snapping
 
 Point-cloud snapping is produced by `raycastSceneMagnetic` (not
@@ -1503,10 +1505,14 @@ composes after the matrix passed to `setPointCloudTransform`, which accepts
 `Float64Array` as well as `Float32Array`. Pass coarse alignment matrices in
 float64 so cancellation with a manual correction happens before GPU rounding.
 `getPointCloudTransform(handle)` returns the final draw matrix (`Float32Array`) for CPU spatial
-consumers; `getPointCloudPlacement(handle)` returns an exact `Float64Array` copy, because the
+consumers. `getPointCloudPlacement(handle)` returns an exact `Float64Array` copy because the
 float32 matrix rounds map-grid origins. `setPointCloudVisibility(handle, visible)` shows or hides
-one streamed scan without releasing its GPU buffers. `getModelPlacementBounds(modelIndex, handle?)` returns placed bounds
-for framing a model and its streamed scan.
+one streamed scan without releasing its GPU buffers.
+
+`getModelPlacementBounds(modelIndex, handle?)` returns placed bounds for framing a model and its
+streamed scan. An optional third argument reads both at a requested Y-up workspace translation
+while the renderer is synchronizing placement. `PointCloudRenderer.getAssetTranslation(handle)`
+returns the scan’s applied workspace translation in Y-up metres.
 
 These APIs move workspace geometry; they do not rewrite source IFC placements
 or point records. The web viewer supplies transactions, undo, persistence and

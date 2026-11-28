@@ -193,10 +193,7 @@ export class StatementTranslator {
       type = this.resolveType(type.of);
     }
     if (!kinds.some(kind => kind === 'SET' || kind === 'BAG')) return value;
-    if (kinds[0] === 'SET') {
-      value = `r.assignSet(${value})`;
-      if (kinds.length === 1) return value;
-    }
+    if (kinds.length === 1 && kinds[0] === 'SET') return `r.assignSet(${value})`;
     return `r.aggregateResult(${value}, ${JSON.stringify(kinds)})`;
   }
 
@@ -228,9 +225,9 @@ export class StatementTranslator {
       return `    const ${js}: r.Value = m.population(${JSON.stringify(entity.name)});`;
     });
     const body = [...this.locals(rule.locals, scope, 2), ...this.statements(rule.body, scope, 2)];
-    const results = rule.where.flatMap(w => emitWhere(w, () => `[${JSON.stringify(w.label)}, ${this.t(w.expr, scope)}]`));
+    const results = rule.where.flatMap(w => emitWhere(w, () => `evaluate(${JSON.stringify(w.label)}, () => ${this.t(w.expr, scope)})`));
     return [
-      '(m: r.Model): Array<[string, r.Value]> => {',
+      '(m: r.Model, evaluate = (label: string, check: () => r.Value): [string, r.Value] => [label, check()]): Array<[string, r.Value]> => {',
       ...pops,
       ...body,
       `    return [${results.join(', ')}];`,

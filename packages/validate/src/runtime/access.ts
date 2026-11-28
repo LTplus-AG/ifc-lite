@@ -8,12 +8,11 @@ import { EntityInstance } from './instance.js';
 import type { AttributeMeta, InverseMeta, TypeRef } from './schema-meta.js';
 import type { SchemaRuntime } from './schema-runtime.js';
 import type { Model } from './model.js';
-import { uniqueMembers } from './arithmetic.js';
 import { conforms } from './value-types.js';
 import { uniqueAggregate } from './unique-aggregate.js';
 import { EvaluationError } from './errors.js';
 import {
-  copyValue, DERIVED, LOWER_BOUND, int, isAggregate, isSet, lowerBound, markAggregate, markSet, aggregateKind, Ref, Typed, withLowerBound, type Aggregate, type Value,
+  copyValue, DERIVED, LOWER_BOUND, int, isAggregate, isSet, lowerBound, markAggregate, markSet, aggregateKind, Ref, Typed, withLowerBound, type Aggregate, type AggregateKind, type Value,
 } from './values.js';
 
 export { EvaluationError } from './errors.js';
@@ -211,12 +210,24 @@ export function assign(v: Value, type?: TypeRef, model?: Model): Value {
   return storedValue(model, type ?? GENERIC, v, true, 'local variable');
 }
 
-/** Assign to a variable declared SET: members become unique. */
+/** Assign to a SET only when its members satisfy the declared uniqueness constraint. */
 export function assignSet(v: Value, type: TypeRef = GENERIC_SET, model?: Model): Value {
   const raw = unwrapAggregate(v);
-  const members = isAggregate(raw) && !isSet(raw) ? uniqueMembers(raw) : raw;
-  const copy = storedValue(model, type, members, true, 'SET variable');
+  const copy = storedValue(model, type, raw, true, 'SET variable');
   return isAggregate(copy) ? markSet(copy) : copy;
+}
+
+/** Apply a DERIVE or FUNCTION declaration to a fresh value, including nested aggregates. */
+export function aggregateResult(value: Value, kinds: readonly AggregateKind[]): Value {
+  function annotate(v: Value, level: number): Value {
+    if (level === kinds.length || !isAggregate(v)) return v;
+    const out = v.map(item => annotate(item, level + 1));
+    if (v[LOWER_BOUND] !== undefined) withLowerBound(out, lowerBound(v));
+    const kind = kinds[level] === 'AGGREGATE' ? aggregateKind(v) : kinds[level];
+    if (kind === 'SET' && !uniqueAggregate(out)) throw new EvaluationError('duplicate member in SET initializer');
+    return markAggregate(out, kind);
+  }
+  return annotate(value, 0);
 }
 
 /** CASE on an indeterminate selector cannot pick a branch; IfcOpenShell fails the rule there. */

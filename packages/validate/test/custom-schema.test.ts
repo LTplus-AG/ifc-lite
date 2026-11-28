@@ -179,14 +179,18 @@ FUNCTION CountItems(X : SET OF Choice) : INTEGER; RETURN(SIZEOF(X)); END_FUNCTIO
 it('agrees on SET size, membership and equality for typed and untagged values (#11647)', async () => {
   const { schema } = generated(`SCHEMA S; TYPE A = INTEGER; END_TYPE; TYPE B = INTEGER; END_TYPE;
 ENTITY Probe; WHERE
-Mixed : (A(1) = 1) AND (1 IN [A(1)]) AND (A(1) IN [1]) AND (CountMembers([A(1),1]) = 1) AND (CountMembers([1,A(1)]) = 1);
+Mixed : (A(1) = 1) AND (1 IN [A(1)]) AND (A(1) IN [1]);
+TaggedFirst : EXISTS(CountMembers([A(1),1]));
+BareFirst : EXISTS(CountMembers([1,A(1)]));
 DistinctTags : (A(1) <> B(1)) AND NOT (B(1) IN [A(1)]) AND (CountMembers([A(1),B(1)]) = 2);
 DistinctValues : CountMembers([A(1),2]) = 2;
 END_ENTITY; FUNCTION CountMembers(X : SET OF GENERIC) : INTEGER; RETURN(SIZEOF(X)); END_FUNCTION; END_SCHEMA;`);
   const report = await validateStepText('DATA;#7=PROBE();ENDSEC;', { schema, categories: ['entity_rule'] });
   expect(report.notEvaluated).toEqual([]);
-  expect(report.stats.entityRuleEvaluations).toBe(3);
-  expect(report.findings).toEqual([]);
+  expect(report.stats.entityRuleEvaluations).toBe(5);
+  expect(report.findings.map(f => [f.rule, f.category])).toEqual([
+    ['Probe.TaggedFirst', 'evaluation_error'], ['Probe.BareFirst', 'evaluation_error'],
+  ]);
 });
 
 it('retains REAL arithmetic results in generated TYPEOF rules (#11647)', async () => {
@@ -250,7 +254,7 @@ END_SCHEMA;`);
   const errors = await run('#1=E(1);');
   expect(errors.valid).toBe(false);
   expect(errors.findings.map(f => [f.category, f.rule])).toEqual([
-    ['evaluation_error', 'Num.T'], ['evaluation_error', 'E.W'], ['evaluation_error', 'Population'],
+    ['evaluation_error', 'Num.T'], ['evaluation_error', 'E.W'], ['evaluation_error', 'Population.G'],
   ]);
   const ordinary = '#1=E(2);#2=E(2);';
   const all = await validateStepText('DATA;' + ordinary + 'ENDSEC;', { schema, categories: ['simpletype_rule', 'entity_rule', 'global_rule'] });
@@ -1013,4 +1017,40 @@ ENTITY Selections; V : LIST OF UNIQUE Choice; END_ENTITY; ${probes.join('\n')} E
     expect.soft(failures(verdicts(parsed)), includeType ? 'typed index' : 'index without types').toEqual([]);
     expect.soft(parsed.findings.map(f => [f.rule, f.instance])).toEqual(direct.findings.map(f => [f.rule, f.instance]));
   }
+});
+
+it('enforces SET membership recursively for returns, parameters and assignment (#11647)', async () => {
+  const { schema, coverage } = generated(`SCHEMA S;
+TYPE Rows = LIST OF SET OF INTEGER; END_TYPE;
+FUNCTION Make(N : INTEGER) : Rows; RETURN([[1,N]]); END_FUNCTION;
+FUNCTION CountRows(R : Rows) : INTEGER; RETURN(SIZEOF(R[1])); END_FUNCTION;
+FUNCTION Stored(N : INTEGER) : INTEGER;
+LOCAL R : Rows; END_LOCAL; R := [[1,N]]; RETURN(SIZEOF(R[1])); END_FUNCTION;
+FUNCTION Members(N : INTEGER) : SET OF INTEGER; RETURN([1,N]); END_FUNCTION;
+ENTITY Probe; N : INTEGER; WHERE
+  Returned : SIZEOF(Make(N)[1]) = 2;
+  Passed : CountRows([[1,N]]) = 2;
+  Assigned : Stored(N) = 2;
+  DirectSet : SIZEOF(Members(N)) = 2;
+END_ENTITY; END_SCHEMA;`);
+  expect(coverage.unsupported).toEqual([]);
+  const report = await validateStepText('DATA;#1=PROBE(1);#2=PROBE(2);ENDSEC;', { schema, categories: ['entity_rule'] });
+  expect(report.findings.map(f => [f.instance, f.rule, f.category])).toEqual(
+    ['Returned', 'Passed', 'Assigned', 'DirectSet'].map(label => [1, 'Probe.' + label, 'evaluation_error']),
+  );
+});
+
+it('retains FALSE labels before and after a failing global WHERE label (#11647)', async () => {
+  const { schema, coverage } = generated(`SCHEMA S;
+FUNCTION CheckN(N : INTEGER) : BOOLEAN;
+CASE N OF 1 : RETURN(TRUE); OTHERWISE : RETURN(FALSE); END_CASE; END_FUNCTION;
+ENTITY Probe; END_ENTITY;
+RULE AllProbes FOR (Probe); WHERE
+  First : FALSE; Broken : CheckN(?); Last : FALSE;
+END_RULE; END_SCHEMA;`);
+  expect(coverage.unsupported).toEqual([]);
+  const report = await validateStepText('DATA;#1=PROBE();ENDSEC;', { schema, categories: ['global_rule'] });
+  expect(report.findings.map(f => [f.rule, f.category]).sort()).toEqual([
+    ['AllProbes.Broken', 'evaluation_error'], ['AllProbes.First', 'global_rule'], ['AllProbes.Last', 'global_rule'],
+  ]);
 });

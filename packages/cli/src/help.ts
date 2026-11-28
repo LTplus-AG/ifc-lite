@@ -92,7 +92,8 @@ export function buildHelp(version: string): string {
     lod       <file.ifc> --level 0|1            Generate lightweight LOD artifacts
     simplify  <file.ifc> --out F [--level 1..5] [--ids 1,2,...] [--json]  Demesher: simplify meshes, write lighter IFC
     mcp       [files…] [--transport stdio|http] Start an MCP server (files load over stdio)
-    ext       validate <path>|init <dir>          Manage IFClite extensions (Phase 0 — validate, init)
+              install --client <claude-code|claude-desktop|cursor|vscode> [--dry-run]  Add the MCP server to a client's config
+    ext       <subcommand> [args]                Manage IFClite extensions: validate, init, keygen, pack, sign, verify, test, capabilities ("ext --help")
     layer     <publish|diff|merge|log|bake|...>    Layered change tracking over a local store (.ifc-lite/)
     ref       <list|create|move|protect>           Manage named refs in the layer store
     oci       push <oci://host/repo:tag> <model.ifc>  Publish an IFC file to an OCI registry (any model argument may also be oci://...)
@@ -194,6 +195,7 @@ export function buildHelp(version: string): string {
     ifc-lite mcp model.ifc --read-only
     ifc-lite mcp arch.ifc struct.ifc
     ifc-lite mcp --transport http --port 8765 --token abc
+    ifc-lite mcp install --client claude-desktop --dry-run
     ifc-lite georef show model.ifc --json
     ifc-lite georef check model.ifc
     ifc-lite georef fix model.ifc --out fixed.ifc

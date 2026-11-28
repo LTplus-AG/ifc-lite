@@ -275,6 +275,37 @@ for (const [kind, step] of [
   });
 }
 
+it('#11817 keeps distinct storey identities when authored and placed levels coincide', async () => {
+  const step = sharedPlacementStoreys
+    .replace('.ELEMENT.,0.);', '.ELEMENT.,3000.);')
+    .replace("'Level 2',$,$,#14,$,$,.ELEMENT.,3000.", "'Level 2',$,$,#14,$,$,.ELEMENT.,6000.")
+    .replace('(#5,#8));', '(#5,#8,#9));')
+    .replace('ENDSEC;\nEND-ISO', `#9=IFCBUILDINGSTOREY('0Story0000000000000003',$,'Level 3',$,$,#17,$,$,.ELEMENT.,$);
+#17=IFCLOCALPLACEMENT(#11,#18);
+#18=IFCAXIS2PLACEMENT3D(#19,$,$);
+#19=IFCCARTESIANPOINT((0.,0.,3000.));
+ENDSEC;
+END-ISO`);
+  load({ ...bounded('a', 8), ifcDataStore: await parseStoreys(step) });
+  const ui = render(<><HudPopover><SectionActivePlaneRow /></HudPopover><StoreyFloorplanButton /></>);
+  openStoreyMenu(ui);
+  const observed = [5, 8, 9].map((id, index) => {
+    const row = storeyRows(`Level ${index + 1}`)[0];
+    const storey = storeys.find(entry => entry.expressId === id);
+    if (!row || !storey) return { id, toolbarAvailable: !!row, planAvailable: !!storey };
+    const label = row.lastElementChild?.textContent;
+    click(row);
+    const toolbar = cutY(8).toFixed(1);
+    cutFromPlan(ui, 'a', id);
+    return { id, label, toolbar, plan: cutY(8).toFixed(1) };
+  });
+  assert.deepEqual(observed, [
+    { id: 5, label: '3.00 m', toolbar: '4.2', plan: '4.2' },
+    { id: 8, label: '6.00 m', toolbar: '7.2', plan: '7.2' },
+    { id: 9, label: '3.00 m', toolbar: '4.2', plan: '4.2' },
+  ]);
+});
+
 for (const mixed of [false, true]) it(`#11459 both storey controls use the placed ${mixed ? 'scan and mesh' : 'mesh'} bounds before and after renderer sync`, async () => {
   const data = await parseStoreys(groundStorey);
   load({ ...bounded('a', 8), ifcDataStore: data }, { ...bounded('b', 8), ifcDataStore: data });

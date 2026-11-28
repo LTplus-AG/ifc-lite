@@ -184,9 +184,8 @@ export function collectStoreys(
       let rise = declared && key !== undefined ? relative - anchors.get(key)! : 0;
       const authored = relative - offset;
       let elevation = (z ?? relative) - offset + rise;
-      // A sole storey can use the model origin as a placeholder for its declared floor.
-      const loneZeroPlacement = z === 0 && levels.length === 1;
-      if (bounds && (loneZeroPlacement || !storeyInRange(elevation, bounds.min.y, bounds.max.y))) {
+      // Storeys can use the model origin as a placeholder for their declared floors.
+      if (bounds && (z === 0 || !storeyInRange(elevation, bounds.min.y, bounds.max.y))) {
         // An in-bounds authored elevation can supply the physical floor in either case.
         if (z !== undefined && declared && storeyInRange(authored, bounds.min.y, bounds.max.y)) {
           elevation = authored;
@@ -206,13 +205,19 @@ export function collectStoreys(
   } else {
     collect('legacy', legacy, legacyGeometry?.coordinateInfo);
   }
-  const seen = new Map<number, SectionStorey>();
-  for (const s of storeys) {
-    const key = Math.round(s.elevation * 2);
-    const prior = seen.get(key);
-    if (!prior || s.name.length < prior.name.length) seen.set(key, s);
+  const byElevation = new Map<number, SectionStorey[]>();
+  for (const storey of storeys) {
+    const key = Math.round(storey.elevation * 2);
+    const group = byElevation.get(key);
+    if (group) group.push(storey);
+    else byElevation.set(key, [storey]);
   }
-  return Array.from(seen.values()).sort((a, b) => b.elevation - a.elevation);
+  return [...byElevation.values()].flatMap(group => {
+    // Coincident storeys in one model are distinct. Their presence also makes
+    // it ambiguous which storey a matching level in another model represents.
+    if (new Set(group.map(storey => storey.modelId)).size < group.length) return group;
+    return group.reduce((best, storey) => storey.name.length < best.name.length ? storey : best);
+  }).sort((a, b) => b.elevation - a.elevation);
 }
 
 /** Where a plan cut through `storey` sits: its floor plus the plan-cut height. */

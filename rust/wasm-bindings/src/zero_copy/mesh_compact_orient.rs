@@ -27,7 +27,7 @@
 use super::super::super::MeshDataJs;
 use super::super::Refusal;
 use super::round_half_up;
-use super::Scratch;
+use super::{Scratch, FLAT_MODE};
 
 /// The renderer's `octEncode` (quantize.ts), packed `(bx << 8) | by`.
 pub(in super::super) fn oct_encode(nx: f64, ny: f64, nz: f64) -> u16 {
@@ -167,7 +167,8 @@ const LEAD_KEY: u64 = 2 << 48;
 fn classify(mesh: &MeshDataJs, s: &mut Scratch) -> Result<(), Refusal> {
     let vertices = s.remap.len();
     s.corner_codes.clear();
-    s.corner_codes.extend(mesh.normals.chunks_exact(3).map(|n| oct_encode(n[0] as f64, n[1] as f64, n[2] as f64)));
+    // The low bit becomes the mode when a record is written: codes that differ only there draw alike.
+    s.corner_codes.extend(mesh.normals.chunks_exact(3).map(|n| oct_encode(n[0] as f64, n[1] as f64, n[2] as f64) & !FLAT_MODE));
     s.corners.clear();
     s.corners.resize(vertices, Corner::default());
     s.positions.clear();

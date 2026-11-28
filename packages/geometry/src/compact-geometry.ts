@@ -205,7 +205,7 @@ export function encodeCompactCollection(
     if (normals) payload.lodNormals = normals;
     const anchors = batch.anchors;
     if (anchors && anchors.length === count * 3) payload.anchors = anchors;
-    // TODO(remove-by: every supported @ifc-lite/wasm writes normal modes, compact geometry maintainers): an older
+    // TODO(remove-by: every supported @ifc-lite/wasm writes normal modes, compact geometry maintainers), #11606: an older
     // build writes welded sums (read without modes, compact-shell.ts and the renderer's page key and draw).
     if (batch.normalModes === true) payload.normalModes = true;
     const index = payloads.length;

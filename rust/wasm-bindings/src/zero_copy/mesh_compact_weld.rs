@@ -121,9 +121,10 @@ const EMPTY_KEY: u64 = u64::MAX;
 
 impl WeldTable {
     fn reset(&mut self, vertices: usize) {
-        // At most `Q_MAX` + 1 keys are ever inserted (`weld_vertex` refuses the mesh there), so the
-        // table stops growing at twice that: a huge mesh that is certain to be refused costs no more.
-        let cap = (vertices * 2).next_power_of_two().clamp(64, MAX_SLOTS);
+        // A mesh inserts at most two keys per source vertex (its welded vertex, a lead vertex) and at
+        // most `Q_MAX` + 1 in all (`vertex_for` refuses the mesh there), so the table stops growing at
+        // twice that: a huge mesh that is certain to be refused costs no more.
+        let cap = (vertices * 4).next_power_of_two().clamp(64, MAX_SLOTS);
         self.keys.clear();
         self.keys.resize(cap, EMPTY_KEY);
         if self.vals.len() < cap {

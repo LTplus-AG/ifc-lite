@@ -188,3 +188,34 @@ it.each([
     }
   }
 });
+
+it.each([
+  ['DATA;#1=IFCCARTESIANPOINT((0.,1.));/*', /unterminated comment/i],
+  ["DATA;#1=IFCPERSON('unfinished", /unterminated string/i],
+  ["DATA;#1=IFCPERSON('O''", /unterminated string/i],
+  ['DATA;#1=IFCPERSON(.X', /unterminated enumeration/i],
+  ['DATA;#1=IFCPERSON("0A', /unterminated binary/i],
+  ['DATA;#1=IFCCARTESIANPOINT((0.,1.));', /missing ENDSEC/i],
+  ['DATA;#1=IFCCARTESIANPOINT((0.,1.));END-ISO-10303-21;', /missing ENDSEC/i],
+  ['DATA;#1=IFCCARTESIANPOINT((0.,1.));ENDSEC;', /missing END-ISO-10303-21/i],
+  ['DATA;ENDSEC;END-ISO-10303-21;/*', /unterminated comment/i],
+  ["DATA;ENDSEC;END-ISO-10303-21;'open", /unterminated string/i],
+])('reports truncated STEP input %s through both entry points (#11647)', async (data, diagnostic) => {
+  const { IfcParser } = await import('@ifc-lite/parser');
+  const { validateDataStore } = await import('../src/index.js');
+  const text = file('').replace(/DATA;\s*ENDSEC; END-ISO-10303-21;$/, () => data);
+  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer, { disableWorkerScan: true });
+  for (const report of [await validateStepText(text), await validateDataStore(store)]) {
+    expect(report.valid).toBe(false);
+    expect(report.findings.some(f => f.rule === 'record-syntax' && diagnostic.test(f.message))).toBe(true);
+  }
+});
+
+it('accepts closed literals and comments, whole exchange files and DATA fragments (#11647)', async () => {
+  const { loadSchema } = await import('../src/index.js');
+  const schema = await loadSchema('IFC4');
+  const record = "#1=IFCPERSON($,$,'O''Brien;/*ENDSEC;', $,$,$,$,$);";
+  for (const text of [file(record) + ' /* end */', 'DATA;' + record + 'ENDSEC;', record]) {
+    expect((await validateStepText(text, { schema, categories: ['schema'] })).findings).toEqual([]);
+  }
+});

@@ -851,6 +851,18 @@ console.log(`  Total triangles: ${result.totalTriangles}`);
 console.log(`  Total vertices: ${result.totalVertices}`);
 ```
 
+## Swept-disk corner limits
+
+At a piecewise directrix corner, the mesher projects the circular section onto
+the angle bisector. The corner stretch is capped at four times the radius,
+leaving a taper at turns above about 151°. When adjacent cuts would cross
+inside the disk, the mesher reduces their reach and restores the full section
+on adjoining legs where there is room. If a near-reversal is too short even
+for the capped miter, the mesher skips the offending vertex and joins the
+neighboring stations. Closed paths keep a shared seam. Exact retraces are
+rendered as capped runs. These limits apply to adjacent cuts. When a directrix
+folds within the tube diameter, its walls can still overlap.
+
 ## Opt-in retained browser geometry
 
 `@ifc-lite/wasm` can evaluate supported authored extrusions and swept disks

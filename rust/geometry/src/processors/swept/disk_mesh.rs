@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-use super::miter::{MiterSections, Unmiterable};
+use super::miter::{MiterSections, RingAxes};
 use super::{build_tube_rmf, curve_frames, Point3, Vector3};
 
 /// Mesh a circular or annular sweep with one ring per station, using the
@@ -17,33 +17,59 @@ pub(super) fn build_tube_along(
     segments: usize,
     miter_chords: bool,
 ) -> (Vec<f32>, Vec<u32>) {
-    let miters = if miter_chords && curve_points.len() > 2 {
-        match MiterSections::build(curve_points, radius) {
-            Ok(sections) => Some(sections),
-            Err(Unmiterable::Retraced) => return (Vec::new(), Vec::new()),
-            // Keep the chord-frame sweep when short legs reverse so sharply
-            // that they cannot accommodate even a limited miter.
-            Err(Unmiterable::ShortReversal) => None,
+    if miter_chords && curve_points.len() > 2 {
+        let sections = MiterSections::build(curve_points, radius);
+        let mut runs = sections.iter().map(|run| {
+            mesh_sections(
+                &run.points,
+                run.axes.iter().copied(),
+                run.closed,
+                radius,
+                inner_radius,
+                segments,
+            )
+        });
+        let (mut positions, mut indices) = runs.next().unwrap_or_default();
+        for (mut run_positions, run_indices) in runs {
+            let base = (positions.len() / 3) as u32;
+            positions.append(&mut run_positions);
+            indices.extend(run_indices.into_iter().map(|i| i + base));
         }
-    } else {
-        None
+        return (positions, indices);
+    }
+
+    let (u, v) = match tangents {
+        Some(tangents) if tangents.len() == curve_points.len() => {
+            curve_frames(tangents, &Vector3::z())
+        }
+        _ => {
+            let (_, u, v) = build_tube_rmf(curve_points);
+            (u, v)
+        }
     };
-    let (curve_points, closed) = miters
-        .as_ref()
-        .map_or((curve_points, false), |m| (m.points.as_slice(), m.closed));
+    mesh_sections(
+        curve_points,
+        u.iter().copied().zip(v.iter().copied()),
+        false,
+        radius,
+        inner_radius,
+        segments,
+    )
+}
+
+fn mesh_sections(
+    curve_points: &[Point3<f64>],
+    axes: impl Iterator<Item = RingAxes> + Clone,
+    closed: bool,
+    radius: f64,
+    inner_radius: Option<f64>,
+    segments: usize,
+) -> (Vec<f32>, Vec<u32>) {
     let n = curve_points.len();
     let seg = segments as u32;
     let walls = if inner_radius.is_some() { 2 } else { 1 };
     let mut positions: Vec<f32> = Vec::with_capacity(3 * (walls * n * segments + 2));
     let mut indices: Vec<u32> = Vec::with_capacity(6 * segments * walls * n);
-
-    let axes = miters.is_none().then(|| match tangents {
-        Some(tangents) if tangents.len() == n => curve_frames(tangents, &Vector3::z()),
-        _ => {
-            let (_, perp1s, perp2s) = build_tube_rmf(curve_points);
-            (perp1s, perp2s)
-        }
-    });
     let unit_circle: Vec<(f64, f64)> = (0..segments)
         .map(|j| {
             let angle = 2.0 * std::f64::consts::PI * j as f64 / segments as f64;
@@ -51,12 +77,7 @@ pub(super) fn build_tube_along(
         })
         .collect();
 
-    let push_ring = |positions: &mut Vec<f32>, i: usize, r: f64| {
-        let p = curve_points[i];
-        let (u, v) = match &axes {
-            Some((perp1s, perp2s)) => (perp1s[i], perp2s[i]),
-            None => miters.as_ref().expect("miter sections").axes[i],
-        };
+    let push_ring = |positions: &mut Vec<f32>, p: Point3<f64>, (u, v): RingAxes, r: f64| {
         for &(cos, sin) in &unit_circle {
             let vertex = p + (u * (r * cos) + v * (r * sin));
             positions.extend_from_slice(&[vertex.x as f32, vertex.y as f32, vertex.z as f32]);
@@ -79,8 +100,8 @@ pub(super) fn build_tube_along(
     };
 
     let ring = |i: usize| (i * segments) as u32;
-    for i in 0..n {
-        push_ring(&mut positions, i, radius);
+    for (&point, axes) in curve_points.iter().zip(axes.clone()) {
+        push_ring(&mut positions, point, axes, radius);
     }
     let strips = n - usize::from(!closed);
     for i in 0..strips {
@@ -90,10 +111,10 @@ pub(super) fn build_tube_along(
     match inner_radius {
         Some(inner) => {
             // Bore rings follow the outer rings, same sample order.
-            let bore = |i: usize| ring(n + i);
-            for i in 0..n {
-                push_ring(&mut positions, i, inner);
+            for (&point, axes) in curve_points.iter().zip(axes) {
+                push_ring(&mut positions, point, axes, inner);
             }
+            let bore = |i: usize| ring(n + i);
             for i in 0..strips {
                 push_strip(&mut indices, bore(i), bore((i + 1) % n), false);
             }

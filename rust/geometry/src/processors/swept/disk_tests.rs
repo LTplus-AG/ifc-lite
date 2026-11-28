@@ -312,8 +312,236 @@ fn swept_disk_near_reversal_has_a_bounded_joint() {
     let mesh = corner_fixture_mesh(&fixture);
     assert!(mesh.triangle_count() > 0);
     assert!(mesh.positions.iter().chain(&mesh.normals).all(|v| v.is_finite()));
-    for v in mesh.positions.chunks_exact(3) {
-        assert!(v[0] >= -0.1 && v[0] < 5.41, "{v:?}");
-    }
+    let cos_half = ((0.01_f64 / 5.).atan() / 2.).sin();
+    let expected = 5. + 0.1 * 4. * (1. - cos_half * cos_half).sqrt();
+    let max_x = mesh.positions.chunks_exact(3).map(|v| f64::from(v[0])).fold(f64::NEG_INFINITY, f64::max);
+    assert!((max_x - expected).abs() < 1e-6, "{max_x:.9} vs {expected:.9}");
+    let corner_y = f64::from(mesh.positions[(2 * 24 - 6) * 3 + 1]).abs();
+    assert!((corner_y - 0.4 * cos_half).abs() < 1e-6, "{corner_y:.9}");
     assert_paired(&mesh);
+}
+
+fn polyline_mesh(points: &[[f64; 3]], bore: Option<f64>, miter: bool) -> Mesh {
+    let points: Vec<_> = points.iter().map(|&p| Point3::from(p)).collect();
+    let (positions, indices) = mesh::build_tube_along(&points, None, 0.1, bore, 24, miter);
+    Mesh {
+        positions,
+        indices,
+        ..Mesh::new()
+    }
+}
+
+fn assert_ring_radius(
+    mesh: &Mesh,
+    ring: usize,
+    centre: Point3<f64>,
+    tangent: Vector3<f64>,
+    radius: f64,
+) {
+    for v in mesh.positions.chunks_exact(3).skip(ring * 24).take(24) {
+        let delta = Point3::new(v[0].into(), v[1].into(), v[2].into()) - centre;
+        let projected = (delta - tangent * delta.dot(&tangent)).norm();
+        assert!(
+            (projected - radius).abs() < 2e-6,
+            "ring {ring}: projected radius {projected:.6}, expected {radius:.6}"
+        );
+    }
+}
+
+#[test]
+fn swept_disk_collinear_stations_do_not_change_corner_radius() {
+    let mesh = polyline_mesh(
+        &[
+            [0., 0., 0.],
+            [4.99, 0., 0.],
+            [4.99, 0., 0.],
+            [5., 0., 0.],
+            [5., 5., 0.],
+        ],
+        None,
+        true,
+    );
+    assert_swept_volume(&mesh, 10., 0.);
+    assert_eq!(mesh.positions.len() / 3, 3 * 24 + 2);
+    assert_ring_radius(&mesh, 1, Point3::new(5., 0., 0.), Vector3::x(), 0.1);
+    assert_paired(&mesh);
+}
+
+#[test]
+fn swept_disk_parallel_cuts_keep_the_full_annulus() {
+    let mesh = polyline_mesh(
+        &[[0., 0., 0.], [5., 0., 0.], [5., 0.15, 0.], [10., 0.15, 0.]],
+        Some(0.07),
+        true,
+    );
+    for (i, y) in [(1, 0.), (2, 0.15)] {
+        let centre = Point3::new(5., y, 0.);
+        assert_ring_radius(&mesh, i, centre, Vector3::y(), 0.1);
+        assert_ring_radius(&mesh, 4 + i, centre, Vector3::y(), 0.07);
+    }
+    assert_swept_volume(&mesh, 10.15, 0.07);
+    assert_paired(&mesh);
+}
+
+#[test]
+fn swept_disk_crossing_cuts_confine_taper_to_the_joints() {
+    let points = [[0., 0., 0.], [5., 0., 0.], [5., 0.05, 0.], [5.05, 5., 0.]];
+    let u_turn = [[0., 0., 0.], [5., 0., 0.], [5., 0.12, 0.], [0., 0.12, 0.]];
+    for (points, last_ring, outer_rings) in [(points, 4, 6), (u_turn, 6, 8)] {
+        let a = Point3::from(points[0]);
+        let b = Point3::from(points[1]);
+        let c = Point3::from(points[2]);
+        let d = Point3::from(points[3]);
+        let length = (b - a).norm() + (c - b).norm() + (d - c).norm();
+        for bore in [None, Some(0.07_f64)] {
+            let mesh = polyline_mesh(&points, bore, true);
+            let volume = crate::mesh_check::signed_volume(&mesh);
+            let legacy = crate::mesh_check::signed_volume(&polyline_mesh(&points, bore, false));
+            let expected = 12.
+                * (std::f64::consts::TAU / 24.).sin()
+                * (0.01 - bore.unwrap_or(0.).powi(2))
+                * length;
+            assert!(volume >= legacy && (volume - expected).abs() < 0.004, "{points:?} {bore:?}: volume {volume:.6}, expected {expected:.6}, legacy {legacy:.6}");
+            // Check the full section within 0.1 m of each corner. The shallow
+            // crank joint already has full radius and needs no extra ring.
+            for (ring, end, tangent) in [
+                (1, b, (b - a).normalize()),
+                (last_ring, c, (d - c).normalize()),
+            ] {
+                let vertices = &mesh.positions[ring * 72..(ring + 1) * 72];
+                let centre = vertices
+                    .chunks_exact(3)
+                    .map(|v| Vector3::new(v[0].into(), v[1].into(), v[2].into()))
+                    .sum::<Vector3<f64>>()
+                    / 24.;
+                let centre = Point3::from(centre);
+                assert!(
+                    (centre - end).norm() < 0.1 && (centre - end).cross(&tangent).norm() < 1e-6
+                );
+                assert!((centre - end).norm() > 0.01 || (points != u_turn && ring == last_ring));
+                assert_ring_radius(&mesh, ring, centre, tangent, 0.1);
+                if let Some(inner) = bore {
+                    assert_ring_radius(&mesh, outer_rings + ring, centre, tangent, inner);
+                }
+            }
+            assert_paired(&mesh);
+        }
+    }
+}
+
+fn assert_no_wall_crossings(mesh: &Mesh) {
+    use crate::kernel::tritri::{tri_tri_intersection, TriTri};
+    let triangles: Vec<_> = mesh
+        .indices
+        .chunks_exact(3)
+        .map(|tri| {
+            let vertices = std::array::from_fn(|i| {
+                let k = tri[i] as usize * 3;
+                std::array::from_fn(|j| f64::from(mesh.positions[k + j]))
+            });
+            (tri, vertices)
+        })
+        .collect();
+    for (i, (a, ta)) in triangles.iter().enumerate() {
+        for (j, (b, tb)) in triangles.iter().enumerate().take(i) {
+            if !a.iter().any(|v| b.contains(v)) {
+                assert!(
+                    !matches!(tri_tri_intersection(ta, tb), TriTri::Segment(_)),
+                    "triangles {i} and {j} cross"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn swept_disk_short_reversal_uses_a_local_limit() {
+    let a = [0., 0., 0.];
+    let b = [5., 0., 0.];
+    let c = [4.8, 0.01, 0.];
+    let d = [4.8, 4., 0.];
+    let e = [0., 4., 0.];
+    for (path, limited) in [
+        (vec![a, b, c], vec![a, c]),
+        (vec![a, b, c, d, e, a], vec![a, c, d, e, a]),
+    ] {
+        let mesh = polyline_mesh(&path, None, true);
+        assert_no_wall_crossings(&mesh);
+        assert_paired(&mesh);
+        let expected = polyline_mesh(&limited, None, true);
+        assert_eq!(mesh.positions.len(), expected.positions.len());
+        let first = Point3::from(limited[0]);
+        let second = Point3::from(limited[1]);
+        assert_ring_radius(&mesh, 1, second, (second - first).normalize(), 0.1);
+        let length = limited
+            .windows(2)
+            .map(|p| (Point3::from(p[1]) - Point3::from(p[0])).norm())
+            .sum();
+        assert_swept_volume(&mesh, length, 0.);
+    }
+}
+
+#[test]
+fn swept_disk_exact_reversal_keeps_visible_capped_runs() {
+    let a = [0., 0., 0.];
+    let b = [5., 0., 0.];
+    let c = [0., 5., 0.];
+    let d = [-5., 5., 0.];
+    let e = [-5., 0., 0.];
+    // The out-and-back trace alone represents one cylinder. If it has
+    // other legs, each run still contributes its nominal signed volume.
+    for (path, length, rings) in [
+        (vec![a, b, a], 5., 2),
+        (vec![a, b, a, c], 15., 5),
+        (vec![a, b, a, c, d, e, a], 30., 6),
+    ] {
+        let mesh = polyline_mesh(&path, None, true);
+        assert_eq!(
+            mesh.positions.len() / 3,
+            rings * 24 + if rings == 5 { 4 } else { 2 }
+        );
+        assert_swept_volume(&mesh, length, 0.);
+    }
+}
+
+#[test]
+fn swept_disk_nonplanar_loop_coalesces_its_seam() {
+    let a = [0., 0., 0.];
+    let mid = [2.5, 0., 0.];
+    let b = [5., 0., 0.];
+    let c = [5., 5., 1.];
+    let d = [0., 5., 3.];
+    let e = [-1., 2., 1.];
+    let points = [mid, b, c, d, e, a, mid];
+    let mesh = polyline_mesh(&points, Some(0.07), true);
+    assert_eq!(mesh.positions.len() / 3, 2 * 5 * 24);
+    assert_paired(&mesh);
+    assert_no_wall_crossings(&mesh);
+    let length: f64 = points
+        .windows(2)
+        .map(|p| (Point3::from(p[1]) - Point3::from(p[0])).norm())
+        .sum();
+    let volume = crate::mesh_check::signed_volume(&mesh);
+    let expected = 12. * (std::f64::consts::TAU / 24.).sin() * (0.01 - 0.07_f64.powi(2)) * length;
+    assert!(
+        (volume - expected).abs() < expected * 0.002,
+        "{volume:.6} vs {expected:.6}"
+    );
+}
+
+#[test]
+fn swept_disk_miter_radius_at_60_and_135_degrees() {
+    for degrees in [60_f64, 135.] {
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        let mesh = polyline_mesh(
+            &[[0., 0., 0.], [5., 0., 0.], [5. + 5. * cos, 5. * sin, 0.]],
+            None,
+            true,
+        );
+        let centre = Point3::new(5., 0., 0.);
+        assert_ring_radius(&mesh, 1, centre, Vector3::x(), 0.1);
+        assert_ring_radius(&mesh, 1, centre, Vector3::new(cos, sin, 0.), 0.1);
+        assert_swept_volume(&mesh, 10., 0.);
+        assert_paired(&mesh);
+    }
 }

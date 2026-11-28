@@ -17,6 +17,12 @@ shared host, so these runs do not establish a throughput change.
 
 Check section size across a leg as well as the overall bounds. An unstretched
 corner ring can keep the original bounds while tapering much of both legs.
+Compare adjacent cuts along the same generator. Summing their maximum reaches
+can incorrectly limit parallel cuts. An actual crossing calls for a local
+taper and a return to the full section on the adjoining runs.
+
+The joint-limit follow-up kept serialized positions and faces byte-identical
+on FZK-Haus and ISSUE_129, as well as on all Snowdon Towers reinforcing bars.
 
 ## 3D body representation selection
 

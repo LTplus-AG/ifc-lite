@@ -846,7 +846,7 @@ function fn_IfcMakeArrayOfArray(m: r.Model, p_lis: r.Value, p_low1: r.Value, p_u
       if (r.isTrue(r.ne(r.add(r.sub(p_u2, p_low2), 1), r.sizeof(r.index(p_lis, i_i_66))))) {
         return undefined;
       }
-      r.setIndex(v_res, r.sub(r.add(p_low1, i_i_66), 1), fn_IfcListToArray(m, r.index(p_lis, i_i_66), p_low2, p_u2));
+      r.setIndex(v_res, r.sub(r.add(p_low1, i_i_66), 1), fn_IfcListToArray(m, r.index(p_lis, i_i_66), p_low2, p_u2), false, {"k":"aggregate","kind":"ARRAY","optional":false,"unique":false,"of":{"k":"generic"}}, m);
     }
   }
   return v_res;

@@ -181,26 +181,46 @@ export function readStepRecord(text: string, resolve: TypeNameResolver = identit
 }
 
 /** STEP statements end at a semicolon outside a string, binary literal or comment. */
-function* statements(text: string): Generator<string> {
-  const cursor = new Cursor(text, identity);
-  while (cursor.i < text.length) {
+function* statements(source: string | Iterable<string>): Generator<string> {
+  let quote = '';
+  let comment = false;
+  let previous = '';
+  const parts: string[] = [];
+  function takeStatement(): string {
+    const cursor = new Cursor(parts.join(''), identity);
+    parts.length = 0;
     cursor.skip();
-    const start = cursor.i;
-    let quote = '';
-    while (cursor.i < text.length) {
-      const ch = text[cursor.i++];
-      if (quote) {
-        if (ch !== quote) continue;
-        if (quote === "'" && text[cursor.i] === "'") cursor.i++;
-        else quote = '';
-      } else if (ch === "'" || ch === '"') quote = ch;
-      else if (ch === '/' && text[cursor.i] === '*') {
-        const end = text.indexOf('*/', cursor.i + 1);
-        cursor.i = end < 0 ? text.length : end + 2;
-      } else if (ch === ';') break;
-    }
-    if (cursor.i > start) yield text.slice(start, cursor.i);
+    return cursor.s.slice(cursor.i);
   }
+  for (const chunk of typeof source === 'string' ? [source] : source) {
+    let start = 0;
+    for (let i = 0; i < chunk.length; i++) {
+      const ch = chunk[i];
+      if (comment) {
+        if (previous === '*' && ch === '/') {
+          comment = false;
+          previous = '';
+          continue;
+        }
+      } else if (quote) {
+        // Doubled quotes close and immediately reopen the same string.
+        if (ch === quote) quote = '';
+      } else if (previous === '/' && ch === '*') {
+        comment = true;
+        previous = '';
+        continue;
+      } else if (ch === "'" || ch === '"') quote = ch;
+      else if (ch === ';') {
+        parts.push(chunk.slice(start, i + 1));
+        yield takeStatement();
+        start = i + 1;
+      }
+      previous = ch;
+    }
+    if (start < chunk.length) parts.push(chunk.slice(start));
+  }
+  const tail = takeStatement();
+  if (tail) yield tail;
 }
 
 /** A complete section delimiter outside quoted values and comments ends the header prefix. */
@@ -211,7 +231,7 @@ export function headerBoundaryReached(text: string): boolean {
   return false;
 }
 
-export function* sectionRecords(text: string, section: 'HEADER' | 'DATA'): Generator<string> {
+export function* sectionRecords(text: string | Iterable<string>, section: 'HEADER' | 'DATA'): Generator<string> {
   let active = false;
   let bare = section === 'DATA';
   for (const statement of statements(text)) {
@@ -252,7 +272,7 @@ export function headerRecords(text: string): Map<string, Array<Value[] | undefin
   return records;
 }
 
-export function* splitStepRecords(text: string, onMalformed?: (message: string) => void): Generator<{ id: number; type: string; text: string }> {
+export function* splitStepRecords(text: string | Iterable<string>, onMalformed?: (message: string) => void): Generator<{ id: number; type: string; text: string }> {
   for (const record of sectionRecords(text, 'DATA')) {
     const m = /^#(\d+)\s*=\s*([A-Za-z0-9_]+)/.exec(record);
     if (m) {

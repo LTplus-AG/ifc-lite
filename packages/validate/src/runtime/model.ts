@@ -30,35 +30,63 @@ export interface StepRecordRef {
 
 /** The part of `@ifc-lite/parser`'s `IfcDataStore` this package reads. */
 export interface StepRecordSource {
-  source: { decodeUtf8(start: number, end: number): string };
+  source: {
+    decodeUtf8(start: number, end: number): string;
+    byteLength?: number;
+    slice?(start: number, end: number): Uint8Array;
+  };
   entityIndex: { byId: { get(id: number): StepRecordRef | undefined; keys(): Iterable<number>; entries?(): Iterable<[number, StepRecordRef]> } };
 }
 
+/** Scan a parser source without materializing a second copy of the entire IFC file. */
+function* sourceChunks(source: StepRecordSource['source']): Generator<string> {
+  if (!source.slice || source.byteLength === undefined) {
+    yield source.decodeUtf8(0, source.byteLength ?? Infinity);
+    return;
+  }
+  const chunkSize = 1 << 20;
+  let start = 0;
+  while (start < source.byteLength) {
+    let end = Math.min(start + chunkSize, source.byteLength);
+    // A UTF-8 character can straddle the boundary by at most three continuation bytes.
+    for (const byte of source.slice(end, Math.min(end + 3, source.byteLength))) {
+      if ((byte & 0xc0) !== 0x80) break;
+      end++;
+    }
+    yield source.decodeUtf8(start, end);
+    start = end;
+  }
+}
+
 export function dataStoreRecords(store: StepRecordSource): RecordProvider {
-  // @raw-entity-enumeration-ok STEP validation reads physical source records, including duplicate IDs and their byte offsets.
+  // @raw-entity-enumeration-ok STEP validation looks up byte offsets to decode the physical source records.
   const byId = store.entityIndex.byId;
   const ids = new Set<number>();
   const duplicateIds: number[] = [];
-  for (const id of byId.keys()) {
-    if (ids.has(id)) duplicateIds.push(id);
-    ids.add(id);
+  const syntaxErrors: string[] = [];
+  const saved = new Map<number, { type: string; text: string }>();
+  // Enumerate physical statements because a malformed one may have no index entry.
+  for (const r of splitStepRecords(sourceChunks(store.source), message => syntaxErrors.push(message))) {
+    if (ids.has(r.id)) duplicateIds.push(r.id);
+    else if (!byId.get(r.id)) saved.set(r.id, r);
+    ids.add(r.id);
   }
-  const first = new Map<number, StepRecordRef>();
-  if (duplicateIds.length && byId.entries) {
-    const repeated = new Set(duplicateIds);
-    for (const [id, ref] of byId.entries()) {
-      if (!repeated.has(id)) continue;
-      const prior = first.get(id);
-      if (!prior || ref.byteOffset < prior.byteOffset) first.set(id, ref);
+  if (duplicateIds.length) {
+    // The index may point to any occurrence, including a later well-formed record.
+    const needed = new Set(duplicateIds);
+    for (const r of splitStepRecords(sourceChunks(store.source))) {
+      if (needed.delete(r.id)) saved.set(r.id, r);
+      if (!needed.size) break;
     }
   }
-  const record = (id: number) => first.get(id) ?? byId.get(id);
   return {
-    duplicateIds,
+    duplicateIds, syntaxErrors,
     ids: () => ids.keys(),
-    type: (id) => record(id)?.type?.toUpperCase(),
+    type: (id) => saved.get(id)?.type ?? byId.get(id)?.type?.toUpperCase(),
     text: (id) => {
-      const ref = record(id);
+      const record = saved.get(id);
+      if (record) return record.text;
+      const ref = byId.get(id);
       return ref ? store.source.decodeUtf8(ref.byteOffset, ref.byteOffset + ref.byteLength) : undefined;
     },
   };

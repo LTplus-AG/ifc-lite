@@ -93,6 +93,12 @@ export function localRuleRefinement(schema: SchemaRuntime, entityName: string, l
     if (!entity || !isObject(value)) return;
     const m = detachedModel(schema);
     const values = entity.attributes.map((a) => fromAuthoring(schema, a.type, value[a.name]));
+    for (const [key, raw] of Object.entries(value)) {
+      if (!key.startsWith('SELF\\')) continue;
+      const [group, name] = key.slice(5).toUpperCase().split('.');
+      const slot = entity.slot(name, group);
+      if (slot?.k === 'explicit') values[slot.index] = fromAuthoring(schema, slot.attribute.type, raw);
+    }
     const inst = new EntityInstance(m, -1, entity, values, true);
     for (const { declaredBy, rule } of entity.rules) {
       const id = `${declaredBy}.${rule.label}`;

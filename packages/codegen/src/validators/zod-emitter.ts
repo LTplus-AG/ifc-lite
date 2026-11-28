@@ -134,29 +134,18 @@ class ZodWriter {
 
   entity(e: EntityDecl): { schema: string; localRules: string[] } {
     const chain = this.index.chain(e);
-    // A redeclaration changes the name/type of an existing positional slot.
-    const slots = new Map<string, { name: string; type: TypeSpec; optional: boolean }>();
-    const groups = new Map<string, Map<string, string>>();
-    for (const level of chain) {
-      const visible = new Map<string, string>();
-      for (const parent of level.supertypes) {
-        for (const [name, origin] of groups.get(parent.toUpperCase()) ?? []) visible.set(name, origin);
-      }
-      for (const a of [...level.explicit, ...level.derived]) {
-        const name = a.name.toUpperCase();
-        const target = a.redeclares;
-        const origin = (target && groups.get(target.entity.toUpperCase())?.get(target.attribute.toUpperCase()))
-          ?? `${level.name.toUpperCase()}.${name}`;
-        visible.set(name, origin);
-        if ('optional' in a) slots.set(origin, a);
-        else slots.delete(origin);
-      }
-      groups.set(level.name.toUpperCase(), visible);
+    const explicit = [...this.index.attributesOf(e).roles].flatMap(([origin, { attribute }]) =>
+      'optional' in attribute ? [{ origin, attribute }] : []);
+    const names = new Set<string>(), collisions = new Set<string>();
+    for (const { attribute } of explicit) {
+      const name = attribute.name.toUpperCase();
+      if (names.has(name)) collisions.add(name);
+      names.add(name);
     }
-    // The authoring object has one field per visible spelling.
-    const byName = new Map([...slots.values()].map(a => [a.name.toUpperCase(), a]));
-    const fields = [...byName.values()].map(a =>
-      `  ${a.name}: ${this.spec(a.type)}${a.optional ? '.nullish()' : ''},`);
+    const fields = explicit.map(({ origin, attribute: a }) => {
+      const key = collisions.has(a.name.toUpperCase()) ? JSON.stringify(`SELF\\${origin}`) : a.name;
+      return `  ${key}: ${this.spec(a.type)}${a.optional ? '.nullish()' : ''},`;
+    });
     const localRules = chain.flatMap((level) => level.where
       // Attribute kinds come from the concrete entity: a subtype may redeclare an explicit attribute as DERIVE.
       .filter((w) => isLocalRule(w.expr, e, this.index))

@@ -8,7 +8,7 @@ import ts from 'typescript';
 import { expect, it } from 'vitest';
 import * as zod from 'zod';
 import * as runtime from '../src/runtime/index.js';
-import { validateStepText } from '../src/index.js';
+import { validateModel, validateStepText } from '../src/index.js';
 
 function generated(source: string) {
   const { files, coverage } = generateValidators(source);
@@ -718,7 +718,7 @@ TYPE Bounded = STRING(3); END_TYPE; ENTITY E; A : Exact; B : Bounded; END_ENTITY
 
 it('makes out-of-range aggregate slices indeterminate relative to the declared index base (#11647)', async () => {
   const { schema, coverage } = generated(`SCHEMA S; ENTITY E; Items : ARRAY [3:4] OF INTEGER;
-WHERE Valid : SIZEOF(Items[3:4]) = 2; Low : NOT EXISTS(Items[2:3]);
+WHERE Valid : EXISTS(Items[3:4]) AND (SIZEOF(Items[3:4]) = 2); Low : NOT EXISTS(Items[2:3]);
 High : NOT EXISTS(Items[4:5]); Reversed : NOT EXISTS(Items[4:3]); END_ENTITY; END_SCHEMA;`);
   expect(coverage.unsupported).toEqual([]);
   const report = await validateStepText('DATA;#1=E((8,9));ENDSEC;', { schema, categories: ['entity_rule'] });
@@ -753,6 +753,47 @@ WHERE Separate : SIZEOF(SELF\\A.Links) <> SIZEOF(SELF\\B.Links); END_ENTITY;
 ENTITY R; LeftEnd : A; RightEnd : B; END_ENTITY; END_SCHEMA;`);
   const report = await validateStepText('DATA;#1=C();#2=C();#3=R(#1,#2);ENDSEC;', { schema, categories: ['schema', 'entity_rule'] });
   expect(report.findings.map(f => [f.instance, f.rule])).toEqual([[1, 'inverse-cardinality']]);
+});
+
+it('writes a SELECT-held ARRAY through a local copy with its original tag and bounds (#11647)', async () => {
+  const { schema, coverage } = generated(`SCHEMA S; TYPE Row = ARRAY [2:3] OF INTEGER; END_TYPE;
+TYPE Choice = SELECT (Row); END_TYPE;
+FUNCTION Edited(X : Choice) : BOOLEAN; LOCAL Y : Row; END_LOCAL; Y := X; Y[2] := 99;
+RETURN(EXISTS(Y[2]) AND (Y[2] = 99) AND (X[2] = 10) AND ('S.ROW' IN TYPEOF(Y))); END_FUNCTION;
+ENTITY E; X : Choice; WHERE Copied : Edited(X); END_ENTITY; END_SCHEMA;`);
+  expect(coverage.unsupported).toEqual([]);
+  const report = await validateStepText('DATA;#1=E(ROW((10,20)));ENDSEC;', { schema, categories: ['entity_rule'] });
+  expect(report.findings).toEqual([]);
+});
+
+it('preserves both EXPRESS attribute identities through a diamond in authoring, DERIVE and UNIQUE (#11647)', async () => {
+  const { schema, schemas, coverage } = generated(`SCHEMA S; ENTITY Root; Seed : INTEGER; END_ENTITY;
+ENTITY A SUBTYPE OF (Root); X : INTEGER; END_ENTITY; ENTITY B SUBTYPE OF (Root); X : STRING; END_ENTITY;
+ENTITY C SUBTYPE OF (A,B); INVERSE Incoming : SET [0:?] OF Both FOR LeftRef.Target; UNIQUE U : SELF\\A.X;
+WHERE Positive : SELF\\A.X > 0; Text : LENGTH(SELF\\B.X) > 0; END_ENTITY;
+ENTITY D SUBTYPE OF (C); DERIVE SELF\\A.X : INTEGER := Seed; END_ENTITY;
+ENTITY LeftRef; Target : C; END_ENTITY; ENTITY RightRef; Target : C; END_ENTITY;
+ENTITY Both SUBTYPE OF (LeftRef,RightRef); END_ENTITY; END_SCHEMA;`);
+  expect(coverage.unsupported).toEqual([]);
+  const input = { Seed: 1, 'SELF\\A.X': 7, 'SELF\\B.X': 'a' };
+  expect(schemas.C.safeParse(input).success).toBe(true);
+  expect(schemas.C.safeParse({ ...input, 'SELF\\A.X': -1 }).success).toBe(false);
+  expect(schemas.C.safeParse({ ...input, 'SELF\\B.X': 7 }).success).toBe(false);
+  expect(schemas.C.safeParse({ Seed: 1, X: 'a' }).success).toBe(false);
+  expect(schemas.D.safeParse({ Seed: 9, X: 'c' }).success).toBe(true);
+  const report = await validateStepText("DATA;#1=C(1,7,'a');#2=C(2,7,'b');#3=C(3,8,'b');#4=D(9,*,'c');#5=D(9,*,'d');ENDSEC;",
+    { schema, categories: ['schema', 'entity_rule', 'unique_rule'] });
+  expect(report.findings.map(f => [f.instance, f.rule])).toEqual([[2, 'C.U'], [5, 'C.U']]);
+  const model = runtime.Model.fromStepText("DATA;#1=C(1,1,'a');#2=C(2,2,'b');#3=BOTH(#1,#2);ENDSEC;", schema);
+  expect(runtime.sizeof(runtime.attr(model.get(1), 'INCOMING'))).toBe(1);
+  expect(runtime.sizeof(runtime.attr(model.get(2), 'INCOMING'))).toBe(0);
+});
+
+it('reports unavailable provider text even for an entity with zero attributes (#11647)', () => {
+  const { schema } = generated('SCHEMA S; ENTITY Empty; END_ENTITY; END_SCHEMA;');
+  const model = new runtime.Model(schema, { ids: () => [1, 2], type: () => 'EMPTY', text: id => id === 2 ? '#2=EMPTY();' : undefined });
+  const report = validateModel(model, { categories: ['schema'] });
+  expect(report.findings.map(f => [f.instance, f.rule])).toEqual([[1, 'record-syntax']]);
 });
 
 it('subtracts one occurrence per BAG member by instance identity (#11886, ISO 10303-11 §12.6.4)', async () => {

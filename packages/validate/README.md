@@ -53,6 +53,8 @@ The release is picked from `FILE_SCHEMA` (`IFC4X3_ADD2` validates with the IFC4X
 
 Every entity and type has a zod 4 schema for its authoring form: attributes by EXPRESS name, entity references as `{ ref }`, enumeration items as strings, defined-type values in a SELECT as `{ typed: { type, value } }`. Defined types carry their WHERE rules, and entities the WHERE rules they can decide from their own attributes.
 
+When independent supertypes both contribute an explicit attribute with the same name, use the EXPRESS group qualifier for each authoring key, such as `SELF\A.X` and `SELF\B.X`. An attribute with a single visible spelling uses its ordinary name.
+
 ```ts
 import { IfcWall } from '@ifc-lite/validate/ifc4/zod';
 

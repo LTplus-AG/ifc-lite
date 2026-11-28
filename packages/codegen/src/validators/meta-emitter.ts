@@ -87,12 +87,13 @@ function entityMeta(e: EntityDecl, index: SchemaIndex): Record<string, unknown> 
       name: i.name,
       entity: index.canonical(i.entity) ?? i.entity,
       forAttribute: i.forAttribute,
+      ...(i.forGroup ? { forGroup: index.canonical(i.forGroup) ?? i.forGroup } : {}),
       ...(i.aggregate ? { aggregate: i.aggregate } : {}),
       low: i.aggregate ? schemaBound(i.low, index, `${e.name}.${i.name} lower bound`) ?? 0 : 1,
       ...(i.aggregate ? (schemaBound(i.high, index, `${e.name}.${i.name} upper bound`) !== undefined ? { high: schemaBound(i.high, index, `${e.name}.${i.name} upper bound`) } : {}) : { high: 1 }),
     }));
   }
-  if (e.unique.length) meta.unique = e.unique.map((u) => ({ label: u.label, attributes: u.attributes.map((a) => a.name) }));
+  if (e.unique.length) meta.unique = e.unique.map((u) => ({ label: u.label, attributes: u.attributes.map(a => a.entity ? `SELF\\${index.canonical(a.entity) ?? a.entity}.${a.name}` : a.name) }));
   return meta;
 }
 

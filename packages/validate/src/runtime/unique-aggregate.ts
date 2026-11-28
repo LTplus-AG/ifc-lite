@@ -18,6 +18,7 @@ export function uniqueAggregate(items: Value[], type?: TypeRef, schema?: SchemaR
     if (value instanceof StepInteger || value instanceof StepReal) return value.value;
     if (typeof value === 'symbol') return { logical: String(value) };
     if (value instanceof Typed) {
+      if (declared?.k === 'simple') return key(value.value, declared);
       const inner = key(value.value, { k: 'named', name: value.type });
       return inner === undefined ? undefined : { type: value.type.toUpperCase(), value: inner };
     }

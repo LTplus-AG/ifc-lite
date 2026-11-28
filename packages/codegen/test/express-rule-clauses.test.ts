@@ -126,7 +126,7 @@ describe('EXPRESS rule parser: clause forms (#11110)', () => {
   it('parses INVERSE with and without bounds, and a qualified FOR attribute', () => {
     expect(shape.inverse).toEqual([
       { name: 'UsedBy', aggregate: 'SET', low: { k: 'num', value: 0, int: true }, high: { k: 'num', value: 1, int: true }, entity: 'Holder', forAttribute: 'Held' },
-      { name: 'Owners', aggregate: 'BAG', entity: 'Holder', forAttribute: 'Owned' },
+      { name: 'Owners', aggregate: 'BAG', entity: 'Holder', forAttribute: 'Owned', forGroup: 'Thing' },
     ]);
   });
 

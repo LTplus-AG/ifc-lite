@@ -59,10 +59,10 @@ export function resolve(model: Model | undefined, v: Value): Value {
   return v;
 }
 
-function applyAggregateType(schema: SchemaRuntime, type: TypeRef, value: Aggregate): Aggregate {
-  const aggregate = schema.aggregateType(type);
+function applyAggregateType(schema: SchemaRuntime | undefined, type: TypeRef, value: Aggregate): Aggregate {
+  const aggregate = type.k === 'aggregate' ? type : schema?.aggregateType(type);
   if (!aggregate) return value;
-  if (schema.aggregateType(aggregate.of)) {
+  if (aggregate.of.k === 'aggregate' || schema?.aggregateType(aggregate.of)) {
     for (const item of value) {
       if (isAggregate(item)) applyAggregateType(schema, aggregate.of, item);
     }
@@ -145,9 +145,10 @@ function storedValue(model: Model | undefined, type: TypeRef, v: Value, optional
   if (v === undefined ? !optional : !conforms(model, v, type, true)) {
     throw new EvaluationError(`invalid value stored in ${target}`);
   }
-  if (!isAggregate(v)) return v;
-  const copy = copyAggregate(v);
-  return model ? applyAggregateType(model.schema, type, copy) : copy;
+  const raw = unwrapAggregate(v);
+  if (!isAggregate(raw)) return v;
+  const copy = applyAggregateType(model?.schema, type, copyAggregate(raw));
+  return v instanceof Typed ? new Typed(v.type, copy) : copy;
 }
 
 function checkStored(model: Model | undefined, entityName: string, attribute: AttributeMeta, v: Value): Value {
@@ -200,8 +201,7 @@ export function typed(m: Model | undefined, typeName: string, v: Value): Value {
 
 /** Aggregates are values in EXPRESS: assignment copies them. */
 export function assign(v: Value, type?: TypeRef, model?: Model): Value {
-  if (type) return storedValue(model, type, v, true, 'local variable');
-  return isAggregate(v) ? copyAggregate(v) : v;
+  return storedValue(model, type ?? GENERIC, v, true, 'local variable');
 }
 
 /** Assign to a variable declared SET: members become unique. */
@@ -259,6 +259,7 @@ export function withIndex(base: Value, indices: Value[], value: Value): Value {
 }
 
 export function setIndex(base: Value, i: Value, v: Value, optionalElement = false, elementType: TypeRef = GENERIC, model?: Model, unique = false): void {
+  base = unwrapAggregate(base);
   if (!isAggregate(base)) throw new EvaluationError('indexed assignment outside an aggregate');
   const offset = indexOffset(base, i);
   const value = storedValue(model, elementType, v, optionalElement, 'aggregate element');

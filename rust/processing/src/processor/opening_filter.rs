@@ -5,7 +5,7 @@
 use super::{normalize_optional_string, EntityJob, OpeningFilterMode};
 use crate::style::GeometryStyleInfo;
 use ifc_lite_core::{EntityDecoder, IfcType, MAX_MAPPED_ITEM_DEPTH};
-use ifc_lite_geometry::meshed_representations;
+use ifc_lite_geometry::representation::meshed_representations_with_context;
 use ifc_lite_geometry::representation::{mapped_item_representation_id, pds_representation_ids, product_shape_id};
 use rustc_hash::FxHashMap;
 use std::collections::HashSet;
@@ -142,7 +142,7 @@ fn is_opaque_opening(
         .into_iter()
         .filter_map(|repr_id| decoder.decode_by_id(repr_id).ok())
         .collect();
-    let pending: Vec<(u32, u32, Option<bool>)> = meshed_representations(&entity, &reprs)
+    let pending: Vec<(u32, u32, Option<bool>)> = meshed_representations_with_context(&entity, &reprs, decoder)
         .filter_map(|repr| repr.get_refs(3))
         .flatten()
         .map(|id| (id, 0, None))

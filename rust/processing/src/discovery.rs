@@ -64,6 +64,7 @@ impl TypeGeometryPlan {
         }
     }
 
+    /// Map ownership and output class, before reading representation roles.
     pub fn maps_for(&self, id: u32, maps: &[u32]) -> Vec<(u32, u8)> {
         plan_type_geometry(
             maps,
@@ -71,6 +72,18 @@ impl TypeGeometryPlan {
             self.instantiated_type_ids.contains(&id),
             self.mode,
         )
+    }
+
+    /// Standalone type maps eligible to render in the 3D view.
+    pub fn body_maps_for(
+        &self,
+        id: u32,
+        maps: &[u32],
+        decoder: &mut ifc_lite_core::EntityDecoder,
+    ) -> Vec<(u32, u8)> {
+        let mut planned = self.maps_for(id, maps);
+        ifc_lite_geometry::representation::retain_body_type_maps(maps, &mut planned, decoder);
+        planned
     }
 
     pub fn from_scan(types: TypeScan, mapped_item_plan: FxHashMap<u32, (u32, u32)>, mode: TypeGeometryMode) -> Self {

@@ -28,7 +28,7 @@ fn compare(content: &[u8], mode: TypeGeometryMode) -> TypeGeometryPlan {
         }
     }
     let mut native = TypeGeometryPlan::from_scan(discovery.types, discovery.mapped_item_plan, mode);
-    let native_omitted = native.retain_decodable_products(&EntityDecoder::new(content));
+    let native_omitted = native.retain_decodable_products(&mut EntityDecoder::new(content));
     let index = build_entity_index(content);
     let mut decoder = EntityDecoder::with_index(content, index.clone());
     let mut browser = TypeGeometryPlan::from_spans(content, &mapped, &defines, &[], &mut decoder, mode);
@@ -84,4 +84,31 @@ fn issue_7782_type_plan_modes_and_fallback_agree() {
     assert!(browser.products.iter().any(|(id, _, _, _, maps)| *id == 101 && maps == &[(116, 2)]));
     assert!(native.products.iter().any(|(id, _, _, _, maps)| *id == 101 && maps.is_empty()));
     assert!(native.products.iter().any(|(id, _, _, _, maps)| *id == 100 && maps == &[(16, 1)]));
+}
+
+#[test]
+fn type_maps_use_body_before_fallback() {
+    let source = b"
+        #1=IFCCARTESIANPOINT((0.,0.,0.));
+        #2=IFCAXIS2PLACEMENT3D(#1,$,$);
+        #3=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#2,$);
+        #4=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Plan',2,1.E-05,#2,$);
+        #10=IFCSHAPEREPRESENTATION(#3,'Body','SweptSolid',(#1));
+        #11=IFCSHAPEREPRESENTATION(#3,'Body-FallBack','SweptSolid',(#1));
+        #12=IFCSHAPEREPRESENTATION(#3,'Clearance','SweptSolid',(#1));
+        #13=IFCSHAPEREPRESENTATION(#4,'Body','SweptSolid',(#1));
+        #20=IFCREPRESENTATIONMAP(#2,#10);
+        #21=IFCREPRESENTATIONMAP(#2,#11);
+        #22=IFCREPRESENTATIONMAP(#2,#12);
+        #23=IFCREPRESENTATIONMAP(#2,#13);
+        #30=IFCWALLTYPE('primary',$,$,$,$,$,(#21,#20,#22),$,$,.NOTDEFINED.);
+        #31=IFCWALLTYPE('fallback',$,$,$,$,$,(#23,#21,#22),$,$,.NOTDEFINED.);
+        #32=IFCWALLTYPE('mapped',$,$,$,$,$,(#24,#21,#22),$,$,.NOTDEFINED.);
+        #24=IFCREPRESENTATIONMAP(#2,#10);
+        #40=IFCMAPPEDITEM(#24,$);";
+    let plan = compare(source, TypeGeometryMode::EmitTagged);
+    let maps = |id| &plan.products.iter().find(|entry| entry.0 == id).unwrap().4;
+    assert_eq!(maps(30), &[(20, 1)]);
+    assert_eq!(maps(31), &[(21, 1)]);
+    assert!(maps(32).is_empty(), "its Body already draws through the occurrence");
 }

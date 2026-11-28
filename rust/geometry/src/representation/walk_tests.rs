@@ -527,3 +527,83 @@ fn transform_refusal_and_skipped_item_list_are_observable() {
         assert_eq!((visitor.left, visitor.refused), (1, 0));
     }
 }
+
+#[test]
+fn body_selection_respects_identifier_and_context() {
+    let src = "
+        #1=IFCCARTESIANPOINT((0.,0.,0.));
+        #2=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,$,$);
+        #3=IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,#2,$,.MODEL_VIEW.,$);
+        #4=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Plan',2,1.E-5,$,$);
+        #5=IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,#4,$,.PLAN_VIEW.,$);
+        #6=IFCGEOMETRICREPRESENTATIONCONTEXT($,$,2,1.E-5,$,$);
+        #10=IFCWALL('g',$,$,$,$,$,#11,$);
+        #11=IFCPRODUCTDEFINITIONSHAPE($,$,(#22,#21,#23,#20,#24,#26));
+        #12=IFCWALL('g',$,$,$,$,$,#13,$);
+        #13=IFCPRODUCTDEFINITIONSHAPE($,$,(#23,#21,#24,#25));
+        #14=IFCWALL('g',$,$,$,$,$,#15,$);
+        #15=IFCPRODUCTDEFINITIONSHAPE($,$,(#23,#26,#27,#28));
+        #20=IFCSHAPEREPRESENTATION(#3,'Body','MappedRepresentation',(#30));
+        #21=IFCSHAPEREPRESENTATION(#2,'Body-FallBack','SweptSolid',(#1));
+        #22=IFCSHAPEREPRESENTATION(#2,'Clearance','SweptSolid',(#1));
+        #23=IFCSHAPEREPRESENTATION(#5,'Body','SweptSolid',(#1));
+        #24=IFCSHAPEREPRESENTATION(#2,'Reference','SweptSolid',(#1));
+        #25=IFCSHAPEREPRESENTATION(#6,'Body','SweptSolid',(#1));
+        #26=IFCSHAPEREPRESENTATION(#2,$,'SweptSolid',(#1));
+        #27=IFCSHAPEREPRESENTATION(#3,'','SweptSolid',(#1));
+        #28=IFCSHAPEREPRESENTATION($,$,$,(#1));
+        #30=IFCMAPPEDITEM(#31,$);
+        #31=IFCREPRESENTATIONMAP($,#32);
+        #32=IFCSHAPEREPRESENTATION(#3,'Body','SweptSolid',(#1));
+        #33=IFCSHAPEASPECT((#20),'Frame',$,.T.,#11);
+        #34=IFCSHAPEASPECT((#22),'Clearance',$,.F.,#11);
+        #35=IFCSHAPEASPECT((#32),'Unlisted component',$,.T.,#11);";
+    let mut d = EntityDecoder::new(src);
+    let cases: [(u32, &[u32], &[u32]); 3] = [
+        (10, &[20], &[20]),
+        (12, &[21], &[21]),
+        (14, &[26, 27, 28], &[26, 27]),
+    ];
+    for (id, expected, strict) in cases {
+        let wall = d.decode_by_id(id).unwrap();
+        let shape = product_shape(&wall, &mut d).unwrap().unwrap();
+        assert_eq!(ids(shape.select(&wall, Select::Meshed)), expected, "mesh for #{id}");
+        for policy in [Select::Body, Select::RtcVotable] {
+            assert_eq!(ids(shape.select(&wall, policy)), strict, "body for #{id}");
+        }
+    }
+}
+
+#[test]
+fn body_admits_ifc43_surface_representation_types() {
+    let src = "
+        #1=IFCCARTESIANPOINT((0.,0.,0.));
+        #2=IFCCARTESIANPOINT((5.,0.,0.));
+        #3=IFCPOLYLINE((#1,#2));
+        #4=IFCCARTESIANPOINT((0.,0.));
+        #5=IFCCARTESIANPOINT((0.,2.));
+        #6=IFCPOLYLINE((#4,#5));
+        #7=IFCARBITRARYOPENPROFILEDEF(.CURVE.,$,#6);
+        #8=IFCPOINTBYDISTANCEEXPRESSION(IFCLENGTHMEASURE(0.),$,$,$,#3);
+        #9=IFCPOINTBYDISTANCEEXPRESSION(IFCLENGTHMEASURE(5.),$,$,$,#3);
+        #10=IFCAXIS2PLACEMENTLINEAR(#8,$,$);
+        #11=IFCAXIS2PLACEMENTLINEAR(#9,$,$);
+        #12=IFCSECTIONEDSURFACE(#3,(#10,#11),(#7,#7));
+        #13=IFCBSPLINESURFACEWITHKNOTS(1,1,((#1,#2),(#16,#17)),.UNSPECIFIED.,.F.,.F.,.F.,(2,2),(2,2),(0.,1.),(0.,1.),.UNSPECIFIED.);
+        #14=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(0.,1.,0.)));
+        #15=IFCTRIANGULATEDFACESET(#14,$,.F.,((1,2,3)),$);
+        #16=IFCCARTESIANPOINT((0.,2.,0.));
+        #17=IFCCARTESIANPOINT((5.,2.,0.));
+        #20=IFCWALL('g',$,$,$,$,$,#21,$);
+        #21=IFCPRODUCTDEFINITIONSHAPE($,$,(#22,#23,#24));
+        #22=IFCSHAPEREPRESENTATION($,'Body','SectionedSurface',(#12));
+        #23=IFCSHAPEREPRESENTATION($,'Body','AdvancedSurface',(#13));
+        #24=IFCSHAPEREPRESENTATION($,'Body','SurfaceOrSolidModel',(#15));";
+    let mut d = EntityDecoder::new(src);
+    let wall = d.decode_by_id(20).unwrap();
+    let mut trace = Trace::default();
+    let walk = RepresentationWalk { select: Select::Meshed, nested: NestedMaps::Leaf };
+    walk.product(&wall, &mut d, &mut trace).unwrap();
+    assert_eq!(trace.events, ["item 12 depth 0", "item 13 depth 0", "item 15 depth 0"]);
+    assert!(trace.refused.is_empty());
+}

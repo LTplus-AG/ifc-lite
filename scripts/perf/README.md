@@ -18,6 +18,17 @@ shared host, so these runs do not establish a throughput change.
 Check section size across a leg as well as the overall bounds. An unstretched
 corner ring can keep the original bounds while tapering much of both legs.
 
+## 3D body representation selection
+
+The native worker-pool probe produced identical ordered mesh fingerprints on
+AC20-FZK-Haus. Other builds were active during the measurements, so the runs
+establish output identity without a throughput claim.
+
+Apply body and context selection before testing for duplicated mapped
+geometry. Otherwise an auxiliary direct solid can suppress the mapped Body.
+On Office_A and duplex, excluding mapped Plan representations removed
+unnecessary walks while preserving the rendered meshes.
+
 ## Gradient-curve directrix sweeps cost only where they occur (#9969)
 
 **Measured, no regression.** Swept solids along an `IfcGradientCurve` now sample the

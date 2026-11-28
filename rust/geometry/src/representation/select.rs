@@ -6,7 +6,8 @@
 //! definition of which `IfcShapeRepresentation`s carry renderable body geometry
 //! ([`Select::Meshed`]) and the other questions asked of the same list.
 
-use ifc_lite_core::{slot, DecodedEntity, IfcType};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
+use smallvec::SmallVec;
 
 /// Whether an `IfcShapeRepresentation.RepresentationType` names a meshable
 /// body/surface (as opposed to a curve/axis/annotation/footprint/box). This is
@@ -32,7 +33,10 @@ pub(crate) fn is_body_representation(rep_type: &str) -> bool {
             | "MappedRepresentation"
             | "SolidModel"
             | "SurfaceModel"
+            | "SurfaceOrSolidModel"
             | "Surface3D"
+            | "AdvancedSurface"
+            | "SectionedSurface"
             | "AdvancedSweptSolid"
             | "AdvancedBrep"
     )
@@ -48,22 +52,14 @@ pub(crate) fn is_direct_body_representation(rep_type: &str) -> bool {
 
 /// Whether a near-origin element with this `RepresentationType` may cast a
 /// "no-shift" `(0,0,0)` RTC vote when the vertex probe can't cheaply read a
-/// coordinate. This is [`is_body_representation`] MINUS `"Surface3D"` —
-/// meshable does NOT imply RTC-votable.
+/// coordinate.
 ///
-/// A `Surface3D` rep (`IfcBSplineSurfaceWithKnots`, `IfcSectionedSurface`,
-/// trimmed/curve-bounded surfaces) keeps its geometry in absolute model-space
-/// control points that the RTC vertex probe cannot navigate, so a near-origin
-/// identity-placed Surface3D element would fall through to voting its placement
-/// `(0,0,0)` even though its real geometry can sit on a national grid hundreds
-/// of km away. On IFC4X3 corridor models with many such surfaces ahead of a few
-/// large-coordinate solids, those origin votes drag the median to zero and/or
-/// exhaust the 50-sample budget, suppressing a legitimate rebase — the #1526
-/// curve-only pollution rebuilt via Surface3D. So Surface3D must ABSTAIN here,
-/// like a curve/axis rep. Scoped to RTC voting only: the meshing / void / layer
-/// paths still treat Surface3D as body geometry.
-pub(crate) fn is_rtc_votable_representation(rep_type: &str) -> bool {
-    rep_type != "Surface3D" && is_body_representation(rep_type)
+/// The cheap RTC probe cannot read control points or stations on these
+/// surfaces. Voting their placement can suppress a legitimate rebase on
+/// IFC4X3 corridor models (#1526).
+fn is_rtc_votable_representation(rep_type: &str) -> bool {
+    !matches!(rep_type, "Surface3D" | "AdvancedSurface" | "SectionedSurface")
+        && is_body_representation(rep_type)
 }
 
 /// The string that should drive body-representation filtering for an
@@ -85,9 +81,9 @@ pub(crate) fn effective_rep_type(shape_rep: &DecodedEntity) -> Option<&str> {
     })
 }
 
-/// Opening Reference geometry describes an existing hole, never a cutter.
-/// Keep ordinary products' rendering convention unchanged; only opening
-/// semantics override the otherwise type-first representation predicate (#4433).
+/// Opening Reference geometry describes an existing hole. Callers that
+/// classify Reference-only openings need the identifier even when the
+/// representation also declares a geometric type (#4433).
 pub(crate) fn effective_element_rep_type<'a>(element: &DecodedEntity, shape_rep: &'a DecodedEntity) -> Option<&'a str> {
     if element.ifc_type.is_subtype_of(IfcType::IfcOpeningElement)
         && shape_rep.get_string(1).is_some_and(|id| id.eq_ignore_ascii_case("Reference")) {
@@ -117,57 +113,152 @@ pub enum Select {
     Where(fn(&DecodedEntity, &DecodedEntity, Option<&str>) -> bool),
 }
 
-impl Select {
-    /// Whether `rep` of `element` is selected. `has_direct_geometry` is
-    /// [`has_direct_geometry`] of the whole list, read only by `Meshed`.
-    pub(super) fn admits(
-        self,
-        element: &DecodedEntity,
-        rep: &DecodedEntity,
-        has_direct_geometry: bool,
-    ) -> bool {
-        // A drawing camera's box is no building geometry under any body
-        // policy: excluding it from meshing alone would leave it voting the
-        // RTC origin and feeding layer slicing (the drift noted above).
-        if matches!(self, Select::Body | Select::RtcVotable) && is_drawing_camera_annotation(element) {
-            return false;
-        }
-        match self {
-            Select::Meshed => meshed_admits(element, rep, has_direct_geometry),
-            Select::Body => {
-                rep.ifc_type == IfcType::IfcShapeRepresentation
-                    && effective_element_rep_type(element, rep)
-                        .is_some_and(is_body_representation)
-            }
-            Select::RtcVotable => effective_element_rep_type(element, rep).is_some_and(|rep_type| {
-                (rep.ifc_type == IfcType::IfcShapeRepresentation
-                    && is_rtc_votable_representation(rep_type))
-                    || (rep.ifc_type == IfcType::IfcTopologyRepresentation
-                        && (rep_type == "Face"
-                            || (rep_type == "Undefined"
-                                && element.ifc_type.is_subtype_of(IfcType::IfcStructuralSurfaceMember)))
-                        && crate::router::structural::accepts(element, rep_type))
-            }),
-            Select::Any => true,
-            Select::Where(keep) => keep(element, rep, effective_element_rep_type(element, rep)),
-        }
-    }
-
-    /// Whether `has_direct_geometry` must be computed for this policy.
-    pub(super) fn needs_direct_geometry(self) -> bool {
-        matches!(self, Select::Meshed)
-    }
+/// IFC4.3 IfcShapeRepresentation tables A and B define purpose and item type
+/// independently. The 3D view prefers Body and uses Body-FallBack in its
+/// absence. For legacy unnamed or application-defined shapes and standalone
+/// analytical surfaces, retain type-based admission when there is no Body.
+/// A mapped occurrence takes its role from the containing representation.
+/// https://standards.buildingsmart.org/IFC/DEV/IFC4_3/HTML/lexical/IfcShapeRepresentation.html
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum BodyRole {
+    Primary,
+    Alternative,
 }
 
-/// Whether the list carries direct (non-mapped) body geometry, which makes a
-/// `MappedRepresentation` of the same element a duplicate.
-pub(super) fn has_direct_geometry(element: &DecodedEntity, representations: &[DecodedEntity]) -> bool {
-    representations
-        .iter()
-        .filter(|rep| rep.ifc_type == IfcType::IfcShapeRepresentation)
-        .any(|rep| {
-            effective_element_rep_type(element, rep).is_some_and(is_direct_body_representation)
+fn body_role(rep: &DecodedEntity) -> Option<BodyRole> {
+    if rep.ifc_type != IfcType::IfcShapeRepresentation {
+        return None;
+    }
+    let id = rep.string_at(slot::IfcRepresentation::REPRESENTATION_IDENTIFIER)
+        .unwrap_or_default().trim();
+    if id.eq_ignore_ascii_case("Body") {
+        return Some(BodyRole::Primary);
+    }
+    if [
+        "Clearance", "Box", "Axis", "FootPrint", "Reference", "Lighting",
+        "Annotation", "Profile", "CoG", "Survey", "Plan",
+    ].iter().any(|aux| id.eq_ignore_ascii_case(aux)) {
+        return None;
+    }
+    Some(BodyRole::Alternative)
+}
+
+fn contextual_body_role(
+    rep: &DecodedEntity,
+    decoder: &mut EntityDecoder,
+) -> Option<BodyRole> {
+    body_role(rep).filter(|_| is_3d_context(rep, decoder))
+}
+
+pub(super) fn body_roles(
+    representations: &[DecodedEntity],
+    decoder: &mut EntityDecoder,
+) -> SmallVec<[Option<BodyRole>; 2]> {
+    representations.iter().map(|rep| contextual_body_role(rep, decoder)).collect()
+}
+
+fn is_3d_context(rep: &DecodedEntity, decoder: &mut EntityDecoder) -> bool {
+    let Some(context) = rep.ref_at(slot::IfcRepresentation::CONTEXT_OF_ITEMS)
+        .and_then(|id| decoder.decode_by_id(id).ok())
+    else {
+        return true;
+    };
+    if is_plan_context(&context) {
+        return false;
+    }
+    if context.ifc_type == IfcType::IfcGeometricRepresentationSubContext {
+        // IFC derives CoordinateSpaceDimension from ParentContext, which
+        // cannot itself be a subcontext (ParentNoSub). Read one hop only.
+        return context.ref_at(slot::IfcGeometricRepresentationSubContext::PARENT_CONTEXT)
+            .and_then(|id| decoder.decode_by_id(id).ok())
+            .is_none_or(|parent| !is_plan_context(&parent) && !is_2d_context(&parent));
+    }
+    !is_2d_context(&context)
+}
+
+fn is_plan_context(context: &DecodedEntity) -> bool {
+    context.ifc_type.is_subtype_of(IfcType::IfcGeometricRepresentationContext)
+        && context.string_at(slot::IfcRepresentationContext::CONTEXT_TYPE)
+            .is_some_and(|name| name.trim().eq_ignore_ascii_case("Plan"))
+}
+
+fn is_2d_context(context: &DecodedEntity) -> bool {
+    context.ifc_type == IfcType::IfcGeometricRepresentationContext
+        && context.int_at(slot::IfcGeometricRepresentationContext::COORDINATE_SPACE_DIMENSION) == Some(2)
+}
+
+impl Select {
+    pub(super) fn representations<'a>(
+        self,
+        element: &DecodedEntity,
+        representations: &'a [DecodedEntity],
+        roles: impl Iterator<Item = Option<BodyRole>>,
+    ) -> impl Iterator<Item = &'a DecodedEntity> {
+        let mut selected = SmallVec::<[(&DecodedEntity, Option<BodyRole>, Option<&str>); 2]>::new();
+        let mut has_primary = false;
+        for (rep, role) in representations.iter().zip(roles) {
+            let rep_type = effective_element_rep_type(element, rep);
+            match self {
+                Self::Any => selected.push((rep, None, None)),
+                Self::Where(keep) => {
+                    if keep(element, rep, rep_type) {
+                        selected.push((rep, None, None));
+                    }
+                }
+                _ if is_drawing_camera_annotation(element) => break,
+                _ if rep_type.is_some_and(|ty| self.admits_non_body(element, rep, ty)) => {
+                    selected.push((rep, None, rep_type));
+                }
+                _ => {
+                    if let Some(role) = role {
+                        has_primary |= role == BodyRole::Primary;
+                        if self.admits_body(rep_type) {
+                            selected.push((rep, Some(role), rep_type));
+                        }
+                    }
+                }
+            }
+        }
+        // Deduplicate mapped geometry after filtering. A direct fallback or
+        // auxiliary solid cannot stand in for a mapped Body.
+        let eligible = move |role| role != Some(BodyRole::Alternative) || !has_primary;
+        let direct = matches!(self, Self::Meshed) && selected.iter().any(|(_, role, ty)| {
+            role.is_some() && eligible(*role) && ty.is_some_and(is_direct_body_representation)
+        });
+        selected.into_iter().filter_map(move |(rep, role, ty)| {
+            (eligible(role) && !(direct && ty == Some("MappedRepresentation"))).then_some(rep)
         })
+    }
+
+    fn admits_non_body(self, element: &DecodedEntity, rep: &DecodedEntity, rep_type: &str) -> bool {
+        use crate::router::{annotation, structural};
+        match self {
+            Self::Meshed => match rep.ifc_type {
+                IfcType::IfcShapeRepresentation => {
+                    annotation::accepts(element, rep_type)
+                        || annotation::accepts_tessellated_panel(element, rep, rep_type)
+                        || structural::accepts(element, rep_type)
+                }
+                IfcType::IfcTopologyRepresentation => structural::accepts(element, rep_type),
+                _ => false,
+            },
+            Self::RtcVotable => {
+                rep.ifc_type == IfcType::IfcTopologyRepresentation
+                    && element.ifc_type.is_subtype_of(IfcType::IfcStructuralSurfaceMember)
+                    && structural::accepts(element, rep_type)
+            }
+            _ => false,
+        }
+    }
+
+    fn admits_body(self, rep_type: Option<&str>) -> bool {
+        match self {
+            Self::Meshed => rep_type.is_none_or(is_body_representation),
+            Self::Body => rep_type.is_some_and(is_body_representation),
+            Self::RtcVotable => rep_type.is_some_and(is_rtc_votable_representation),
+            _ => false,
+        }
+    }
 }
 
 /// Whether `element` is a Bonsai drawing camera: an `IfcAnnotation` whose
@@ -185,45 +276,56 @@ pub(crate) fn is_drawing_camera_annotation(element: &DecodedEntity) -> bool {
             .is_some_and(|t| t.trim().eq_ignore_ascii_case("DRAWING"))
 }
 
-fn meshed_admits(element: &DecodedEntity, rep: &DecodedEntity, has_direct_geometry: bool) -> bool {
-    // A drawing camera meshes nothing (`admits` also bars it from `Body` and
-    // `RtcVotable`); every meshing path selects through here.
-    if is_drawing_camera_annotation(element) {
-        return false;
-    }
-    // A structural curve member's edge geometry lives on an
-    // `IfcTopologyRepresentation`, not an `IfcShapeRepresentation` — a
-    // different entity type entirely, though both are `IfcRepresentation`
-    // subtypes sharing the same `ContextOfItems`/`RepresentationIdentifier`/
-    // `RepresentationType`/`Items` attribute layout, so `effective_rep_type`
-    // reads it the same way. Gated on `structural::accepts` so this doesn't
-    // open `IfcTopologyRepresentation` up generally (e.g. the fixture's
-    // `'Vertex'`-typed ones on `IfcStructuralPointConnection`, out of scope
-    // here — see `structural::accepts`'s doc comment).
-    let is_meshable_rep = rep.ifc_type == IfcType::IfcShapeRepresentation
-        || (rep.ifc_type == IfcType::IfcTopologyRepresentation
-            && effective_rep_type(rep)
-                .is_some_and(|rt| crate::router::structural::accepts(element, rt)));
-    is_meshable_rep
-        && effective_element_rep_type(element, rep).is_none_or(|rep_type| {
-            !(rep_type == "MappedRepresentation" && has_direct_geometry)
-                && (is_body_representation(rep_type)
-                    || crate::router::annotation::accepts(element, rep_type)
-                    || crate::router::structural::accepts(element, rep_type))
-        })
+/// Select product representations by their attributes when only the decoded
+/// representations are available. File-backed callers also resolve contexts
+/// through [`meshed_representations_with_context`] or `ProductShape::select`.
+pub fn meshed_representations<'a>(
+    element: &DecodedEntity,
+    representations: &'a [DecodedEntity],
+) -> impl Iterator<Item = &'a DecodedEntity> {
+    Select::Meshed.representations(element, representations, representations.iter().map(body_role))
 }
 
-/// The representations of `element` (its `IfcProductDefinitionShape`
-/// `Representations`, decoded) that the element meshing paths mesh, in order:
-/// each `IfcShapeRepresentation` whose effective type is body geometry, or an
-/// annotation's 2D fill, or that names no type at all, minus a
-/// `MappedRepresentation` when the element also carries direct body geometry.
-/// Anything that must agree with what renders (the `IgnoreOpaque` opening
-/// filter in `ifc-lite-processing`, #4699) selects through this.
-pub fn meshed_representations<'a>(
-    element: &'a DecodedEntity,
+/// Select the same representations that the product mesh path renders,
+/// including the source's context check and the independent annotation and
+/// structural topology paths. For callers with their own shallow list reader.
+pub fn meshed_representations_with_context<'a>(
+    element: &DecodedEntity,
     representations: &'a [DecodedEntity],
-) -> impl Iterator<Item = &'a DecodedEntity> + 'a {
-    let direct = has_direct_geometry(element, representations);
-    representations.iter().filter(move |rep| meshed_admits(element, rep, direct))
+    decoder: &mut EntityDecoder,
+) -> impl Iterator<Item = &'a DecodedEntity> {
+    Select::Meshed.representations(element, representations, body_roles(representations, decoder).into_iter())
+}
+
+/// Filter already scheduled standalone type maps by their MappedRepresentation
+/// roles. Inspect all authored siblings: an occurrence may already use the
+/// Body map, in which case its alternate should not be emitted at the origin.
+pub fn retain_body_type_maps(
+    authored: &[u32],
+    planned: &mut Vec<(u32, u8)>,
+    decoder: &mut EntityDecoder,
+) {
+    if planned.is_empty() {
+        return;
+    }
+    let mut has_primary = false;
+    let mut roles = rustc_hash::FxHashMap::default();
+    for &id in authored {
+        let Some(rep) = decoder.decode_by_id(id).ok()
+            .filter(|map| map.ifc_type == IfcType::IfcRepresentationMap)
+            .and_then(|map| map.ref_at(slot::IfcRepresentationMap::MAPPED_REPRESENTATION))
+            .and_then(|id| decoder.decode_by_id(id).ok())
+        else {
+            // Malformed sources retain their normal admission and diagnostics.
+            continue;
+        };
+        let role = contextual_body_role(&rep, decoder);
+        has_primary |= role == Some(BodyRole::Primary);
+        roles.insert(id, role.filter(|_| effective_rep_type(&rep).is_none_or(is_body_representation)));
+    }
+    planned.retain(|(id, _)| match roles.get(id) {
+        None | Some(Some(BodyRole::Primary)) => true,
+        Some(Some(BodyRole::Alternative)) => !has_primary,
+        Some(None) => false,
+    });
 }

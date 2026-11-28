@@ -19,7 +19,9 @@ pub(crate) mod structural;
 pub use structural::{mapped_item_representation_id, pds_representation_ids, product_shape_id, rep_item_ids};
 pub(crate) mod unwrap;
 mod walk;
-pub use select::{meshed_representations, Select};
+pub use select::{
+    meshed_representations, meshed_representations_with_context, retain_body_type_maps, Select,
+};
 pub use walk::{Flow, MappedLevel, NestedMaps, RepresentationWalk, WalkCtx, WalkBudgetRefusal, WalkRefusal, WalkVisitor, MAX_WALK_LEVELS};
 
 pub(crate) use select::{
@@ -82,6 +84,7 @@ pub struct ProductShape {
     /// The `IfcProductDefinitionShape`'s id.
     pub id: u32,
     representations: Vec<DecodedEntity>,
+    body_roles: smallvec::SmallVec<[Option<select::BodyRole>; 2]>,
 }
 
 /// The shape of `element`: `Ok(None)` iff its `Representation` (attribute 6) is
@@ -124,7 +127,9 @@ fn product_shape_with_type_check(
         return Err(ShapeError::NotAProductDefinitionShape(shape.ifc_type));
     }
     let list = shape.get(2).ok_or(ShapeError::MissingRepresentations)?;
-    Ok(Some(ProductShape { id: shape.id, representations: decoder.resolve_ref_list(list)? }))
+    let representations = decoder.resolve_ref_list(list)?;
+    let body_roles = select::body_roles(&representations, decoder);
+    Ok(Some(ProductShape { id: shape.id, representations, body_roles }))
 }
 
 impl ProductShape {
@@ -136,12 +141,10 @@ impl ProductShape {
     /// The representations `select` admits for `element`, in list order.
     pub fn select<'a>(
         &'a self,
-        element: &'a DecodedEntity,
+        element: &DecodedEntity,
         select: Select,
     ) -> impl Iterator<Item = &'a DecodedEntity> + 'a {
-        let direct =
-            select.needs_direct_geometry() && select::has_direct_geometry(element, &self.representations);
-        self.representations.iter().filter(move |rep| select.admits(element, rep, direct))
+        select.representations(element, &self.representations, self.body_roles.iter().copied())
     }
 }
 

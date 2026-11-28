@@ -360,14 +360,16 @@ fn stream_rows(
     // model (no orphan type geometry) `type_product_candidates` is empty, so this
     // is a no-op and output is byte-identical to before.
     for cand in &type_product_candidates {
-        let meshed = !plan_type_geometry(
+        let mut maps = plan_type_geometry(
             &cand.rep_map_ids,
             &referenced_representation_maps,
             instantiated_type_ids.contains(&cand.express_id),
             TypeGeometryMode::SuppressInstanced,
-        )
-        .is_empty();
-        if !meshed {
+        );
+        ifc_lite_geometry::representation::retain_body_type_maps(
+            &cand.rep_map_ids, &mut maps, &mut decoder,
+        );
+        if maps.is_empty() {
             continue;
         }
 

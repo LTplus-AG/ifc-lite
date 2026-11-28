@@ -626,7 +626,7 @@ describe('compact meshes in the scene', () => {
     assert.deepEqual(entitiesOf(buckets(scene)), [183]);
   });
 
-  it('stay paged when the viewer re-sends an unchanged placement during a reopen of the model (L13)', async () => {
+  it('stay paged when the viewer re-sends an unchanged placement during a reopen of the model (#11874)', async () => {
     // A same-page reopen: the scene keeps the device the first load drained with, and the viewer's placement
     // sync sends every model's (unchanged) translation and heading again on each geometry update. Each call
     // used to decode the model's queued and paged meshes into buckets, and the stream end then moved every
@@ -658,7 +658,7 @@ describe('compact meshes in the scene', () => {
     assert.equal(pages(scene).length, 0);
   });
 
-  it('move to buckets when an unchanged model is then moved (L13 counterpart)', async () => {
+  it('move to buckets when an unchanged model is then moved (#11874)', async () => {
     const gpu = fakeGpu(), scene = await newScene();
     upload(scene, gpu, compactBatch([{ expressId: 191, at: [0, 0, 0], size: 1, color: GREY }]));
     settle(scene, gpu);

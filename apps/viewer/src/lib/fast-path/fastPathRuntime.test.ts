@@ -378,7 +378,7 @@ describe('fast path runtime', () => {
     rt.stop();
   });
 
-  it('refuses the claim when the load asks for compact records, so a compact reopen of a small file gets its pages', async () => {
+  it('refuses the claim when the load asks for compact records, so a compact reopen of a small file gets its pages (#11874)', async () => {
     const h = host();
     const rt = createFastPathRuntime(h.deps)!;
     await ready(h);

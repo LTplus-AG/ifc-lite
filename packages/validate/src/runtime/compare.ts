@@ -144,8 +144,9 @@ export function isIn(e: Value, agg: Value): Logical {
   if (e === undefined || !isAggregate(agg)) return UNKNOWN;
   let result: Logical = false;
   for (const item of agg) {
-    if (item === undefined) result = UNKNOWN;
-    else if (same(e, item) === true) return true;
+    const match = same(e, item);
+    if (match === true) return true;
+    if (match === UNKNOWN) result = UNKNOWN;
   }
   return result;
 }

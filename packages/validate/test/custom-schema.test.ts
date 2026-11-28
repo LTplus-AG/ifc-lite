@@ -568,3 +568,24 @@ Invalid : Matrix([[?,2],[3,4]]).Rows[2][1] = 3; END_ENTITY; END_SCHEMA;`);
   const report = await validateStepText('DATA;#1=E();ENDSEC;', { schema, categories: ['entity_rule'] });
   expect(report.findings.map(f => [f.category, f.rule])).toEqual([['evaluation_error', 'E.Invalid']]);
 });
+
+it('preserves indeterminate aggregate comparisons in IN (#11647)', async () => {
+  const { schema } = generated(`SCHEMA S; ENTITY E; WHERE
+  Uncertain : ([1,2] IN [[?,2],[3,4]]) = UNKNOWN;
+  Negated : (NOT ([1,2] IN [[?,2]])) = UNKNOWN;
+  MatchLast : [1,2] IN [[?,2],[1,2]];
+  Miss : ([1,2] IN [[3,4]]) = FALSE; END_ENTITY; END_SCHEMA;`);
+  const report = await validateStepText('DATA;#1=E();ENDSEC;', { schema, categories: ['entity_rule'] });
+  expect(report.stats.entityRuleEvaluations).toBe(4);
+  expect(report.findings).toEqual([]);
+});
+
+it('uses the same character positions for LENGTH, string indexing and substrings (#11647)', async () => {
+  const { schema } = generated(`SCHEMA S; ENTITY E; Text : STRING; Expected : STRING; WHERE
+  Count : LENGTH(Text) = 3; Middle : Text[2] = Expected;
+  Tail : Text[2:3] = Expected + 'b'; Last : Text[3] = 'b';
+  Outside : NOT EXISTS(Text[4]); END_ENTITY; END_SCHEMA;`);
+  const report = await validateStepText("DATA;#1=E('a😀b','😀');ENDSEC;", { schema, categories: ['entity_rule'] });
+  expect(report.stats.entityRuleEvaluations).toBe(5);
+  expect(report.findings).toEqual([]);
+});

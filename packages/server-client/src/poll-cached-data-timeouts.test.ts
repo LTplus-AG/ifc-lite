@@ -109,17 +109,56 @@ it('gives the caller its own reason when it leaves during the body', async () =>
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
 
-it.each([404, 202])('gives the caller its own reason when it leaves while a %s body is being released', async status => {
-  const controller = new AbortController();
-  let rejectCancel!: (error: unknown) => void;
-  const cancel = vi.fn(() => new Promise<void>((_resolve, reject) => { rejectCancel = reject; }));
-  const fetcher = vi.fn(async () => new Response(new ReadableStream({ cancel }), { status }));
+/** A `status` response whose body cancel never settles. */
+const neverCancelling = (status: number) => {
+  const cancel = vi.fn(() => new Promise<void>(() => {}));
+  return { cancel, fetcher: vi.fn(async () => new Response(new ReadableStream({ cancel }), { status })) };
+};
+
+it('does not wait on a 404 body cancel that never settles', async () => {
+  const { cancel, fetcher } = neverCancelling(404);
   vi.stubGlobal('fetch', fetcher);
-  const settled = expect(client().fetchDataModel('key', { signal: controller.signal, maxRetries: 1 })).rejects.toThrow('caller-left');
-  await vi.advanceTimersByTimeAsync(0);
+  expect(await client().fetchDataModel('key', 3)).toBeNull();
   expect(cancel).toHaveBeenCalledTimes(1);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
+it('keeps polling past a 202 body cancel that never settles', async () => {
+  const { cancel, fetcher } = neverCancelling(202);
+  vi.stubGlobal('fetch', fetcher);
+  const pending = client().fetchDataModel('key', 3);
+  await vi.runAllTimersAsync();
+  expect(await pending).toBeNull();
+  expect(fetcher).toHaveBeenCalledTimes(3);
+  expect(cancel).toHaveBeenCalledTimes(3);
+});
+
+it('gives the caller its own reason when it leaves while a 202 body cancel is pending', async () => {
+  const { fetcher } = neverCancelling(202);
+  vi.stubGlobal('fetch', fetcher);
+  const controller = new AbortController();
+  const settled = expect(client().fetchDataModel('key', { signal: controller.signal })).rejects.toThrow('caller-left');
+  await vi.advanceTimersByTimeAsync(0);
   controller.abort(new Error('caller-left'));
-  rejectCancel(new Error('cancel failed'));
+  await settled;
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
+it('gives the caller its own reason when the native read rejects with its own AbortError', async () => {
+  const controller = new AbortController();
+  const fetcher = vi.fn(async (_url: string, init: RequestInit) => {
+    const response = new Response(null, { status: 200 });
+    const signal = init.signal!;
+    // A native body read rejects with a fresh AbortError, not with signal.reason.
+    vi.spyOn(response, 'arrayBuffer').mockImplementation(() => new Promise((_resolve, reject) => {
+      signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')), { once: true });
+    }));
+    return response;
+  });
+  vi.stubGlobal('fetch', fetcher);
+  const settled = expect(client().fetchDataModel('key', { signal: controller.signal })).rejects.toThrow('caller-left');
+  await vi.advanceTimersByTimeAsync(1_000);
+  controller.abort(new Error('caller-left'));
   await settled;
   expect(fetcher).toHaveBeenCalledTimes(1);
 });

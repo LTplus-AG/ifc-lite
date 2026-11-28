@@ -51,7 +51,14 @@ export async function pollCachedData<T>(
       try {
         // A ready body that fails is not retried (#9538).
         if (response.status === 200) {
-          const value = await decode(response);
+          let value: T;
+          try {
+            value = await decode(response);
+          } catch (error) {
+            // A native read rejects with its own AbortError; a caller that left gets its reason.
+            signal?.throwIfAborted();
+            throw error;
+          }
           signal?.throwIfAborted(); // a decode that settled after the caller left
           return value;
         }
@@ -61,9 +68,10 @@ export async function pollCachedData<T>(
           signal?.throwIfAborted();
           throw error;
         }
-        // Absent or still pending: nothing to read; release the connection.
-        await response.body?.cancel().catch(() => {});
-        signal?.throwIfAborted(); // the swallowed cancel must not hide a caller that left
+        // Absent or still pending: nothing to read; release the connection without
+        // waiting on it, since a cancel that never settles must not hold the poll.
+        void response.body?.cancel().catch(() => {});
+        signal?.throwIfAborted();
         if (response.status === 404) return null;
       } finally {
         deadline.clear();

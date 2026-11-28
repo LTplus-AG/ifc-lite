@@ -2402,13 +2402,19 @@ export class Scene {
    * Without it the batch is derived, and its `colorKey` is `ownerKey` (the bucket a
    * streaming fragment's pieces live in, with model/cell/id-page/`#N`) or else the bare
    * colour key (overlay / partial batches).
-   * @param quantization - 'auto' for bucket batches; derived batches pass `inheritedQuantization(source)` (#4832).
+   * @param quantization - Overrides the bucket policy for derived batches that inherit their source (#4832).
    */
   private createBatchedMesh(
     meshes: MeshData[], color: [number, number, number, number],
     device: GPUDevice, pipeline: RenderPipeline, bucketKey?: string,
-    quantization: BatchQuantization = this.quantizedBatchesEnabled ? 'auto' : 'off', frameOrigin?: [number, number, number], ownerKey?: string,
+    quantization?: BatchQuantization, frameOrigin?: [number, number, number], ownerKey?: string,
   ): BatchedMesh {
+    const key = bucketKey ?? ownerKey;
+    if (quantization === undefined) {
+      quantization = key && this.baseColorKey(key).endsWith(LATTICE_KEY_SUFFIX)
+        ? 'exact'
+        : this.quantizedBatchesEnabled ? 'auto' : 'off';
+    }
     // Keep main's model-local frame and translation registration while staging
     // every GPU allocation before publishing Scene state.
     const modelIndex = meshes[0]?.modelIndex ?? 0;

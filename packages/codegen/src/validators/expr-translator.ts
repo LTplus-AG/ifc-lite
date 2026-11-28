@@ -112,7 +112,7 @@ export class ExpressionTranslator {
     return undefined;
   }
 
-  private expressionType(e: Expr, scope: Scope): TypeSpec | undefined {
+  expressionType(e: Expr, scope: Scope): TypeSpec | undefined {
     switch (e.k) {
       case 'self': return scope.entity && { k: 'named', name: scope.entity.name };
       case 'group': return { k: 'named', name: e.entity };

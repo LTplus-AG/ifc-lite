@@ -35,6 +35,7 @@ export interface StepRecordSource {
 }
 
 export function dataStoreRecords(store: StepRecordSource): RecordProvider {
+  // @raw-entity-enumeration-ok STEP validation reads physical source records, including duplicate IDs and their byte offsets.
   const byId = store.entityIndex.byId;
   const ids = new Set<number>();
   const duplicateIds: number[] = [];

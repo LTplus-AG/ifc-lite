@@ -84,16 +84,16 @@ const E_PHYSICAL = new r.EnumValue("PHYSICAL");
 const E_VIRTUAL = new r.EnumValue("VIRTUAL");
 
 function fn_IfcAddToBeginOfList(m: r.Model, p_ascalar: r.Value, p_alist: r.Value): r.Value {
-  let v_result: r.Value = r.assign(r.aggregate([]));
+  let v_result: r.Value = r.assign(r.aggregate([]), { k: 'aggregate', kind: 'LIST', optional: false, unique: false, of: { k: 'generic' } }, m);
   if (r.isTrue(r.not(r.exists(p_ascalar)))) {
-    v_result = r.assign(p_alist);
+    v_result = r.assign(p_alist, { k: 'aggregate', kind: 'LIST', optional: false, unique: false, of: { k: 'generic' } }, m);
   } else {
-    v_result = r.assign(r.add(v_result, p_ascalar));
+    v_result = r.assign(r.add(v_result, p_ascalar), { k: 'aggregate', kind: 'LIST', optional: false, unique: false, of: { k: 'generic' } }, m);
     if (r.isTrue(r.ge(r.hiindex(p_alist), 1))) {
       {
         const from_2 = r.int(1), to_3 = r.int(r.hiindex(p_alist)), by_4 = 1;
         if (from_2 !== undefined && to_3 !== undefined && by_4) for (let i_i_1 = from_2; by_4 > 0 ? i_i_1 <= to_3 : i_i_1 >= to_3; i_i_1 += by_4) {
-          r.setIndex(v_result, r.add(i_i_1, 1), r.index(p_alist, i_i_1));
+          r.setIndex(v_result, r.add(i_i_1, 1), r.index(p_alist, i_i_1), false, { k: 'generic' }, m);
         }
       }
     }
@@ -110,26 +110,26 @@ function fn_IfcBaseAxis(m: r.Model, p_dim: r.Value, p_axis1: r.Value, p_axis2: r
   if (r.isTrue(r.eq(p_dim, 3))) {
     v_d1 = r.assign(r.nvl(fn_IfcNormalise(m, p_axis3), r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[0], [0], [1]])])])));
     v_d2 = r.assign(fn_IfcFirstProjAxis(m, v_d1, p_axis1));
-    v_u = r.assign(r.aggregate([[v_d2], [fn_IfcSecondProjAxis(m, v_d1, v_d2, p_axis2)], [v_d1]]));
+    v_u = r.assign(r.aggregate([[v_d2], [fn_IfcSecondProjAxis(m, v_d1, v_d2, p_axis2)], [v_d1]]), { k: 'aggregate', kind: 'LIST', low: 2, high: 3, optional: false, unique: false, of: { k: 'named', name: "IfcDirection" } }, m);
   } else {
     if (r.isTrue(r.exists(p_axis1))) {
       v_d1 = r.assign(fn_IfcNormalise(m, p_axis1));
-      v_u = r.assign(r.aggregate([[v_d1], [fn_IfcOrthogonalComplement(m, v_d1)]]));
+      v_u = r.assign(r.aggregate([[v_d1], [fn_IfcOrthogonalComplement(m, v_d1)]]), { k: 'aggregate', kind: 'LIST', low: 2, high: 3, optional: false, unique: false, of: { k: 'named', name: "IfcDirection" } }, m);
       if (r.isTrue(r.exists(p_axis2))) {
         v_factor = r.assign(fn_IfcDotProduct(m, p_axis2, r.index(v_u, 2)));
         if (r.isTrue(r.lt(v_factor, 0))) {
-          r.setIndex(r.attr(r.index(v_u, 2), "DIRECTIONRATIOS"), 1, r.neg(r.index(r.attr(r.index(v_u, 2), "DIRECTIONRATIOS"), 1)));
-          r.setIndex(r.attr(r.index(v_u, 2), "DIRECTIONRATIOS"), 2, r.neg(r.index(r.attr(r.index(v_u, 2), "DIRECTIONRATIOS"), 2)));
+          r.setIndex(r.attr(r.index(v_u, 2), "DIRECTIONRATIOS"), 1, r.neg(r.index(r.attr(r.index(v_u, 2), "DIRECTIONRATIOS"), 1)), false, { k: 'simple', name: 'REAL' }, m);
+          r.setIndex(r.attr(r.index(v_u, 2), "DIRECTIONRATIOS"), 2, r.neg(r.index(r.attr(r.index(v_u, 2), "DIRECTIONRATIOS"), 2)), false, { k: 'simple', name: 'REAL' }, m);
         }
       }
     } else {
       if (r.isTrue(r.exists(p_axis2))) {
         v_d1 = r.assign(fn_IfcNormalise(m, p_axis2));
-        v_u = r.assign(r.aggregate([[fn_IfcOrthogonalComplement(m, v_d1)], [v_d1]]));
-        r.setIndex(r.attr(r.index(v_u, 1), "DIRECTIONRATIOS"), 1, r.neg(r.index(r.attr(r.index(v_u, 1), "DIRECTIONRATIOS"), 1)));
-        r.setIndex(r.attr(r.index(v_u, 1), "DIRECTIONRATIOS"), 2, r.neg(r.index(r.attr(r.index(v_u, 1), "DIRECTIONRATIOS"), 2)));
+        v_u = r.assign(r.aggregate([[fn_IfcOrthogonalComplement(m, v_d1)], [v_d1]]), { k: 'aggregate', kind: 'LIST', low: 2, high: 3, optional: false, unique: false, of: { k: 'named', name: "IfcDirection" } }, m);
+        r.setIndex(r.attr(r.index(v_u, 1), "DIRECTIONRATIOS"), 1, r.neg(r.index(r.attr(r.index(v_u, 1), "DIRECTIONRATIOS"), 1)), false, { k: 'simple', name: 'REAL' }, m);
+        r.setIndex(r.attr(r.index(v_u, 1), "DIRECTIONRATIOS"), 2, r.neg(r.index(r.attr(r.index(v_u, 1), "DIRECTIONRATIOS"), 2)), false, { k: 'simple', name: 'REAL' }, m);
       } else {
-        v_u = r.assign(r.aggregate([[r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[1], [0]])])])], [r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[0], [1]])])])]]));
+        v_u = r.assign(r.aggregate([[r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[1], [0]])])])], [r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[0], [1]])])])]]), { k: 'aggregate', kind: 'LIST', low: 2, high: 3, optional: false, unique: false, of: { k: 'named', name: "IfcDirection" } }, m);
       }
     }
   }
@@ -452,8 +452,8 @@ function fn_IfcCorrectUnitAssignment(m: r.Model, p_units: r.Value): r.Value {
   let v_namedunitnumber: r.Value = r.assign(0);
   let v_derivedunitnumber: r.Value = r.assign(0);
   let v_monetaryunitnumber: r.Value = r.assign(0);
-  let v_namedunitnames: r.Value = r.assignSet(r.aggregate([]));
-  let v_derivedunitnames: r.Value = r.assignSet(r.aggregate([]));
+  let v_namedunitnames: r.Value = r.assign(r.assignSet(r.aggregate([])), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcUnitEnum" } }, m);
+  let v_derivedunitnames: r.Value = r.assign(r.assignSet(r.aggregate([])), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcDerivedUnitEnum" } }, m);
   v_namedunitnumber = r.assign(r.sizeof(r.query(p_units, (q_18: r.Value) => r.and(r.typeIs(m, q_18, "IFCNAMEDUNIT"), () => r.not(r.eq(r.attr(q_18, "UNITTYPE", "IFCNAMEDUNIT"), E_USERDEFINED))))));
   v_derivedunitnumber = r.assign(r.sizeof(r.query(p_units, (q_19: r.Value) => r.and(r.typeIs(m, q_19, "IFCDERIVEDUNIT"), () => r.not(r.eq(r.attr(q_19, "UNITTYPE", "IFCDERIVEDUNIT"), E_USERDEFINED))))));
   v_monetaryunitnumber = r.assign(r.sizeof(r.query(p_units, (q_20: r.Value) => r.typeIs(m, q_20, "IFCMONETARYUNIT"))));
@@ -461,10 +461,10 @@ function fn_IfcCorrectUnitAssignment(m: r.Model, p_units: r.Value): r.Value {
     const from_22 = r.int(1), to_23 = r.int(r.sizeof(p_units)), by_24 = 1;
     if (from_22 !== undefined && to_23 !== undefined && by_24) for (let i_i_21 = from_22; by_24 > 0 ? i_i_21 <= to_23 : i_i_21 >= to_23; i_i_21 += by_24) {
       if (r.isTrue(r.and(r.typeIs(m, r.index(p_units, i_i_21), "IFCNAMEDUNIT"), () => r.not(r.eq(r.attr(r.index(p_units, i_i_21), "UNITTYPE", "IFCNAMEDUNIT"), E_USERDEFINED))))) {
-        v_namedunitnames = r.assignSet(r.add(v_namedunitnames, r.attr(r.index(p_units, i_i_21), "UNITTYPE", "IFCNAMEDUNIT")));
+        v_namedunitnames = r.assign(r.assignSet(r.add(v_namedunitnames, r.attr(r.index(p_units, i_i_21), "UNITTYPE", "IFCNAMEDUNIT"))), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcUnitEnum" } }, m);
       }
       if (r.isTrue(r.and(r.typeIs(m, r.index(p_units, i_i_21), "IFCDERIVEDUNIT"), () => r.not(r.eq(r.attr(r.index(p_units, i_i_21), "UNITTYPE", "IFCDERIVEDUNIT"), E_USERDEFINED))))) {
-        v_derivedunitnames = r.assignSet(r.add(v_derivedunitnames, r.attr(r.index(p_units, i_i_21), "UNITTYPE", "IFCDERIVEDUNIT")));
+        v_derivedunitnames = r.assign(r.assignSet(r.add(v_derivedunitnames, r.attr(r.index(p_units, i_i_21), "UNITTYPE", "IFCDERIVEDUNIT"))), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcDerivedUnitEnum" } }, m);
       }
     }
   }
@@ -482,8 +482,8 @@ function fn_IfcCrossProduct(m: r.Model, p_arg1: r.Value, p_arg2: r.Value): r.Val
     return undefined;
   } else {
     {
-      v_v1 = r.assign(r.attr(fn_IfcNormalise(m, p_arg1), "DIRECTIONRATIOS"));
-      v_v2 = r.assign(r.attr(fn_IfcNormalise(m, p_arg2), "DIRECTIONRATIOS"));
+      v_v1 = r.assign(r.attr(fn_IfcNormalise(m, p_arg1), "DIRECTIONRATIOS"), { k: 'aggregate', kind: 'LIST', low: 3, high: 3, optional: false, unique: false, of: { k: 'simple', name: 'REAL' } }, m);
+      v_v2 = r.assign(r.attr(fn_IfcNormalise(m, p_arg2), "DIRECTIONRATIOS"), { k: 'aggregate', kind: 'LIST', low: 3, high: 3, optional: false, unique: false, of: { k: 'simple', name: 'REAL' } }, m);
       v_res = r.assign(r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[r.sub(r.mul(r.index(v_v1, 2), r.index(v_v2, 3)), r.mul(r.index(v_v1, 3), r.index(v_v2, 2)))], [r.sub(r.mul(r.index(v_v1, 3), r.index(v_v2, 1)), r.mul(r.index(v_v1, 1), r.index(v_v2, 3)))], [r.sub(r.mul(r.index(v_v1, 1), r.index(v_v2, 2)), r.mul(r.index(v_v1, 2), r.index(v_v2, 1)))]])])]));
       v_mag = r.assign(0);
       {
@@ -714,11 +714,11 @@ function fn_IfcListToArray(m: r.Model, p_lis: r.Value, p_low: r.Value, p_u: r.Va
   if (r.isTrue(r.ne(v_n, r.add(r.sub(p_u, p_low), 1)))) {
     return undefined;
   } else {
-    v_res = r.assignArray(r.aggregate([[r.index(p_lis, 1), v_n]]), p_low, p_u);
+    v_res = r.assign(r.aggregate([[r.index(p_lis, 1), v_n]]), { k: 'aggregate', kind: 'ARRAY', low: r.int(p_low), high: r.int(p_u), optional: false, unique: false, of: { k: 'generic' } }, m);
     {
       const from_43 = r.int(2), to_44 = r.int(v_n), by_45 = 1;
       if (from_43 !== undefined && to_44 !== undefined && by_45) for (let i_i_42 = from_43; by_45 > 0 ? i_i_42 <= to_44 : i_i_42 >= to_44; i_i_42 += by_45) {
-        r.setIndex(v_res, r.sub(r.add(p_low, i_i_42), 1), r.index(p_lis, i_i_42));
+        r.setIndex(v_res, r.sub(r.add(p_low, i_i_42), 1), r.index(p_lis, i_i_42), false, { k: 'generic' }, m);
       }
     }
     return v_res;
@@ -790,7 +790,7 @@ function fn_IfcNormalise(m: r.Model, p_arg: r.Value): r.Value {
       {
         const from_59 = r.int(1), to_60 = r.int(v_ndim), by_61 = 1;
         if (from_59 !== undefined && to_60 !== undefined && by_61) for (let i_i_58 = from_59; by_61 > 0 ? i_i_58 <= to_60 : i_i_58 >= to_60; i_i_58 += by_61) {
-          r.setIndex(r.attr(v_v, "DIRECTIONRATIOS"), i_i_58, r.div(r.index(r.attr(v_v, "DIRECTIONRATIOS"), i_i_58), v_mag));
+          r.setIndex(r.attr(v_v, "DIRECTIONRATIOS"), i_i_58, r.div(r.index(r.attr(v_v, "DIRECTIONRATIOS"), i_i_58), v_mag), false, { k: 'simple', name: 'REAL' }, m);
         }
       }
       if (r.isTrue(r.typeIs(m, p_arg, "IFCVECTOR"))) {
@@ -909,7 +909,7 @@ function fn_IfcScalarTimesVector(m: r.Model, p_scalar: r.Value, p_vec: r.Value):
       {
         const from_67 = r.int(1), to_68 = r.int(r.sizeof(r.attr(v_v, "DIRECTIONRATIOS"))), by_69 = 1;
         if (from_67 !== undefined && to_68 !== undefined && by_69) for (let i_i_66 = from_67; by_69 > 0 ? i_i_66 <= to_68 : i_i_66 >= to_68; i_i_66 += by_69) {
-          r.setIndex(r.attr(v_v, "DIRECTIONRATIOS"), i_i_66, r.neg(r.index(r.attr(v_v, "DIRECTIONRATIOS"), i_i_66)));
+          r.setIndex(r.attr(v_v, "DIRECTIONRATIOS"), i_i_66, r.neg(r.index(r.attr(v_v, "DIRECTIONRATIOS"), i_i_66)), false, { k: 'simple', name: 'REAL' }, m);
         }
       }
       v_mag = r.assign(r.neg(v_mag));
@@ -1057,11 +1057,11 @@ function fn_IfcTopologyRepresentationTypes(m: r.Model, p_reptype: r.Value, p_ite
 
 function fn_IfcUniquePropertyName(m: r.Model, p_properties: r.Value): r.Value {
   p_properties = r.assignSet(p_properties);
-  let v_names: r.Value = r.assignSet(r.aggregate([]));
+  let v_names: r.Value = r.assign(r.assignSet(r.aggregate([])), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcIdentifier" } }, m);
   {
     const from_97 = r.int(1), to_98 = r.int(r.hiindex(p_properties)), by_99 = 1;
     if (from_97 !== undefined && to_98 !== undefined && by_99) for (let i_i_96 = from_97; by_99 > 0 ? i_i_96 <= to_98 : i_i_96 >= to_98; i_i_96 += by_99) {
-      v_names = r.assignSet(r.add(v_names, r.attr(r.index(p_properties, i_i_96), "NAME")));
+      v_names = r.assign(r.assignSet(r.add(v_names, r.attr(r.index(p_properties, i_i_96), "NAME"))), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcIdentifier" } }, m);
     }
   }
   return r.eq(r.sizeof(v_names), r.sizeof(p_properties));
@@ -1141,7 +1141,7 @@ function fn_IfcVectorDifference(m: r.Model, p_arg1: r.Value, p_arg2: r.Value): r
       {
         const from_102 = r.int(1), to_103 = r.int(v_ndim), by_104 = 1;
         if (from_102 !== undefined && to_103 !== undefined && by_104) for (let i_i_101 = from_102; by_104 > 0 ? i_i_101 <= to_103 : i_i_101 >= to_103; i_i_101 += by_104) {
-          r.setIndex(r.attr(v_res, "DIRECTIONRATIOS"), i_i_101, r.sub(r.mul(v_mag1, r.index(r.attr(v_vec1, "DIRECTIONRATIOS"), i_i_101)), r.mul(v_mag2, r.index(r.attr(v_vec2, "DIRECTIONRATIOS"), i_i_101))));
+          r.setIndex(r.attr(v_res, "DIRECTIONRATIOS"), i_i_101, r.sub(r.mul(v_mag1, r.index(r.attr(v_vec1, "DIRECTIONRATIOS"), i_i_101)), r.mul(v_mag2, r.index(r.attr(v_vec2, "DIRECTIONRATIOS"), i_i_101))), false, { k: 'simple', name: 'REAL' }, m);
           v_mag = r.assign(r.add(v_mag, r.mul(r.index(r.attr(v_res, "DIRECTIONRATIOS"), i_i_101), r.index(r.attr(v_res, "DIRECTIONRATIOS"), i_i_101))));
         }
       }
@@ -1191,7 +1191,7 @@ function fn_IfcVectorSum(m: r.Model, p_arg1: r.Value, p_arg2: r.Value): r.Value 
       {
         const from_106 = r.int(1), to_107 = r.int(v_ndim), by_108 = 1;
         if (from_106 !== undefined && to_107 !== undefined && by_108) for (let i_i_105 = from_106; by_108 > 0 ? i_i_105 <= to_107 : i_i_105 >= to_107; i_i_105 += by_108) {
-          r.setIndex(r.attr(v_res, "DIRECTIONRATIOS"), i_i_105, r.add(r.mul(v_mag1, r.index(r.attr(v_vec1, "DIRECTIONRATIOS"), i_i_105)), r.mul(v_mag2, r.index(r.attr(v_vec2, "DIRECTIONRATIOS"), i_i_105))));
+          r.setIndex(r.attr(v_res, "DIRECTIONRATIOS"), i_i_105, r.add(r.mul(v_mag1, r.index(r.attr(v_vec1, "DIRECTIONRATIOS"), i_i_105)), r.mul(v_mag2, r.index(r.attr(v_vec2, "DIRECTIONRATIOS"), i_i_105))), false, { k: 'simple', name: 'REAL' }, m);
           v_mag = r.assign(r.add(v_mag, r.mul(r.index(r.attr(v_res, "DIRECTIONRATIOS"), i_i_105), r.index(r.attr(v_res, "DIRECTIONRATIOS"), i_i_105))));
         }
       }

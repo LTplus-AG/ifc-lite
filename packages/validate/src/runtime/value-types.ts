@@ -9,20 +9,22 @@
  * must resolve to an instance of the declared entity.
  */
 
-import type { Model } from '../runtime/model.js';
-import type { TypeRef } from '../runtime/schema-meta.js';
-import { BinaryValue, EnumValue, Ref, StepInteger, StepReal, Typed, UNKNOWN, type Value } from '../runtime/values.js';
+import { EntityInstance } from './instance.js';
+import type { Model } from './model.js';
+import type { TypeRef } from './schema-meta.js';
+import { BinaryValue, EnumValue, Ref, StepInteger, StepReal, Typed, UNKNOWN, type Value } from './values.js';
 
-import { uniqueAggregate } from '../runtime/unique-aggregate.js';
+import { uniqueAggregate } from './unique-aggregate.js';
 
-export function conforms(m: Model, v: Value, type: TypeRef): boolean {
+export function conforms(m: Model | undefined, v: Value, type: TypeRef, express = false): boolean {
   switch (type.k) {
     case 'generic':
-      return true;
+      return !express || !Array.isArray(v) || v.every(item => item !== undefined && conforms(m, item, type, express));
     case 'simple':
+      if (express && v instanceof Typed) v = v.value;
       switch (type.name) {
-        case 'REAL': return v instanceof StepReal || typeof v === 'number';
-        case 'INTEGER': return v instanceof StepInteger;
+        case 'REAL': return (express && v instanceof StepInteger) || v instanceof StepReal || typeof v === 'number';
+        case 'INTEGER': return v instanceof StepInteger || (express && Number.isInteger(v));
         case 'NUMBER': return v instanceof StepReal || typeof v === 'number' || v instanceof StepInteger;
         case 'BOOLEAN': return typeof v === 'boolean';
         case 'LOGICAL': return typeof v === 'boolean' || v === UNKNOWN;
@@ -35,22 +37,27 @@ export function conforms(m: Model, v: Value, type: TypeRef): boolean {
       }
       return false;
     case 'aggregate': {
+      if (express && v instanceof Typed) v = v.value;
       if (!Array.isArray(v)) return false;
       if (type.kind === 'ARRAY') {
         if (type.low !== undefined && type.high !== undefined && v.length !== type.high - type.low + 1) return false;
       } else if (v.length < (type.low ?? 0) || (type.high !== undefined && v.length > type.high)) return false;
       if ((type.kind === 'SET' || type.unique) && !uniqueAggregate(v)) return false;
-      return v.every((x) => (x === undefined ? type.optional : conforms(m, x, type.of)));
+      for (const item of v) {
+        if (item === undefined ? !(type.kind === 'ARRAY' && type.optional) : !conforms(m, item, type.of, express)) return false;
+      }
+      return true;
     }
     case 'named':
-      return conformsToNamed(m, v, type.name);
+      return !!m && conformsToNamed(m, v, type.name, express);
   }
 }
 
-function conformsToNamed(m: Model, v: Value, name: string): boolean {
+function conformsToNamed(m: Model, v: Value, name: string, express: boolean): boolean {
   const schema = m.schema;
   const entity = schema.entity(name);
   if (entity) {
+    if (express && v instanceof EntityInstance) return v.entity.isA(entity.upper);
     if (!(v instanceof Ref)) return false;
     const target = m.entityOf(v.id);
     return !!target && target.isA(entity.upper);
@@ -62,10 +69,11 @@ function conformsToNamed(m: Model, v: Value, name: string): boolean {
       return v instanceof EnumValue && t.items.includes(v.name);
     case 'defined': {
       const underlying = schema.underlyingType(t.underlying);
-      return underlying !== undefined && conforms(m, v, underlying);
+      return underlying !== undefined && conforms(m, v, underlying, express);
     }
     case 'select': {
       const members = schema.selectMembers(t.name);
+      if (express && v instanceof EntityInstance) return members.has(v.entity.upper);
       if (v instanceof Ref) {
         const target = m.entityOf(v.id);
         return !!target && members.has(target.upper);
@@ -74,7 +82,7 @@ function conformsToNamed(m: Model, v: Value, name: string): boolean {
       const upper = v.type.toUpperCase();
       if (!members.has(upper)) return false;
       const decl = schema.type(v.type);
-      if (decl?.kind === 'defined') return !(v.value instanceof Typed) && conforms(m, v.value, decl.underlying);
+      if (decl?.kind === 'defined') return !(v.value instanceof Typed) && conforms(m, v.value, decl.underlying, express);
       if (decl?.kind === 'enum') return v.value instanceof EnumValue && decl.items.includes(v.value.name);
       return false;
     }

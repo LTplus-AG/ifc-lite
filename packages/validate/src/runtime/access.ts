@@ -9,6 +9,8 @@ import type { AttributeMeta, InverseMeta, TypeRef } from './schema-meta.js';
 import type { SchemaRuntime } from './schema-runtime.js';
 import type { Model } from './model.js';
 import { uniqueMembers } from './arithmetic.js';
+import { conforms } from './value-types.js';
+import { uniqueAggregate } from './unique-aggregate.js';
 import { EvaluationError } from './errors.js';
 import {
   copyAggregate, DERIVED, int, isAggregate, isSet, lowerBound, markSet, Ref, Typed, withLowerBound, type Aggregate, type Value,
@@ -131,18 +133,20 @@ export function slice(base: Value, lo: Value, hi: Value): Value {
   return b.slice(l - base0, h - base0 + 1);
 }
 
-function validStoredValue(value: Value, type: TypeRef | undefined, optional: boolean, model?: Model): boolean {
-  if (value === undefined) return optional;
-  if (!isAggregate(value)) return true;
-  const aggregate = type?.k === 'aggregate' ? type : model?.schema.aggregateType(type);
-  const optionalElement = aggregate?.kind === 'ARRAY' && aggregate.optional;
-  return value.every(item => validStoredValue(item, aggregate?.of, optionalElement, model));
+const GENERIC: TypeRef = { k: 'generic' };
+
+/** Validate before copying or publishing the value, including nested aggregate declarations. */
+function storedValue(model: Model | undefined, type: TypeRef, v: Value, optional: boolean, target: string): Value {
+  if (v === undefined ? !optional : !conforms(model, v, type, true)) {
+    throw new EvaluationError(`invalid value stored in ${target}`);
+  }
+  if (!isAggregate(v)) return v;
+  const copy = copyAggregate(v);
+  return model ? applyAggregateType(model.schema, type, copy) : copy;
 }
 
-function checkStored(model: Model | undefined, entityName: string, attribute: AttributeMeta, v: Value): void {
-  if (!validStoredValue(v, attribute.type, attribute.optional, model)) {
-    throw new EvaluationError(`indeterminate value stored in ${entityName}.${attribute.name}`);
-  }
+function checkStored(model: Model | undefined, entityName: string, attribute: AttributeMeta, v: Value): Value {
+  return storedValue(model, attribute.type, v, attribute.optional, `${entityName}.${attribute.name}`);
 }
 
 /** An EXPRESS entity constructor `Entity(args)`: a transient instance with the entity's own attributes set. */
@@ -154,8 +158,7 @@ export function construct(m: Model, entityName: string, args: Value[]): Value {
   for (let i = 0; i < entity.attributes.length; i++) {
     const a = entity.attributes[i];
     if (a.declaredBy !== entity.name || k >= args.length) continue;
-    checkStored(m, entity.name, a, args[k]);
-    values[i] = args[k++];
+    values[i] = checkStored(m, entity.name, a, args[k++]);
   }
   return new EntityInstance(m, -1, entity, values, true);
 }
@@ -173,7 +176,9 @@ export function complex(m: Model, parts: Value[]): Value {
     // Its offset in a multiple-parent leaf can differ from its offset in the part.
     let target = leaf.entity.attributes.findIndex(a => a.declaredBy === part.entity.name);
     part.entity.attributes.forEach((a, i) => {
-      if (a.declaredBy === part.entity.name) values[target++] = part.attributes[i];
+      if (a.declaredBy !== part.entity.name) return;
+      const attribute = leaf.entity.attributes[target];
+      values[target++] = checkStored(m, leaf.entity.name, attribute, part.attributes[i]);
     });
   }
   return new EntityInstance(m, -1, leaf.entity, values, true);
@@ -182,11 +187,15 @@ export function complex(m: Model, parts: Value[]): Value {
 /** A defined-type constructor `IfcLabel(v)`. */
 export function typed(m: Model | undefined, typeName: string, v: Value): Value {
   if (v === undefined) return undefined;
-  return new Typed(m?.schema.canonicalName(typeName) ?? typeName, v instanceof Typed ? v.value : v);
+  const inner = v instanceof Typed ? v.value : v;
+  const type: TypeRef = { k: 'named', name: typeName };
+  const value = m?.schema.aggregateType(type) ? storedValue(m, type, inner, false, typeName) : inner;
+  return new Typed(m?.schema.canonicalName(typeName) ?? typeName, value);
 }
 
 /** Aggregates are values in EXPRESS: assignment copies them. */
-export function assign(v: Value): Value {
+export function assign(v: Value, type?: TypeRef, model?: Model): Value {
+  if (type) return storedValue(model, type, v, true, 'local variable');
   return isAggregate(v) ? copyAggregate(v) : v;
 }
 
@@ -204,13 +213,10 @@ export function caseSelector(v: Value): Value {
 
 /** Assign to a variable declared `ARRAY [low:...]`, so later indexing uses that base. */
 export function assignArray(v: Value, low: Value, high?: Value): Value {
-  if (!isAggregate(v)) return assign(v);
   const l = int(low);
-  const h = int(high);
-  if (l !== undefined && h !== undefined && v.length !== h - l + 1) {
-    throw new EvaluationError(`ARRAY [${l}:${h}] cannot hold ${v.length} elements`);
-  }
-  return l === undefined ? assign(v) : withLowerBound(copyAggregate(v), l);
+  const type: TypeRef = { k: 'aggregate', kind: 'ARRAY', low: l, high: int(high), optional: false, unique: false, of: GENERIC };
+  const copy = storedValue(undefined, type, v, true, 'ARRAY variable');
+  return isAggregate(copy) && l !== undefined ? withLowerBound(copy, l) : copy;
 }
 
 export function setAttr(base: Value, name: string, v: Value): void {
@@ -218,16 +224,20 @@ export function setAttr(base: Value, name: string, v: Value): void {
   if (!base.transient) throw new EvaluationError(`assignment to attribute ${name} of model instance ${base}`);
   const slot = base.entity.slots.get(name);
   if (slot?.k !== 'explicit') throw new EvaluationError(`assignment to non-explicit attribute ${name}`);
-  checkStored(base.model, base.entity.name, slot.attribute, v);
-  base.attributes[slot.index] = assign(v);
+  base.attributes[slot.index] = checkStored(base.model, base.entity.name, slot.attribute, v);
 }
 
-export function setIndex(base: Value, i: Value, v: Value, optionalElement = false, elementType?: TypeRef, model?: Model): void {
+export function setIndex(base: Value, i: Value, v: Value, optionalElement = false, elementType: TypeRef = GENERIC, model?: Model, unique = false): void {
   const k = int(i);
   if (!isAggregate(base) || k === undefined) throw new EvaluationError('indexed assignment outside an aggregate');
-  if (!validStoredValue(v, elementType, optionalElement, model)) throw new EvaluationError('indeterminate value stored in an aggregate element');
   const low = lowerBound(base);
   const offset = k - low;
   if (offset < 0 || offset >= base.length) throw new EvaluationError(`index ${k} outside aggregate bounds [${low}:${low + base.length - 1}]`);
-  base[offset] = assign(v);
+  const value = storedValue(model, elementType, v, optionalElement, 'aggregate element');
+  if (unique || isSet(base)) {
+    const candidate = base.slice();
+    candidate[offset] = value;
+    if (!uniqueAggregate(candidate)) throw new EvaluationError('duplicate value stored in a unique aggregate');
+  }
+  base[offset] = value;
 }

@@ -104,26 +104,26 @@ function fn_IfcBaseAxis(m: r.Model, p_dim: r.Value, p_axis1: r.Value, p_axis2: r
   if (r.isTrue(r.eq(p_dim, 3))) {
     v_d1 = r.assign(r.nvl(fn_IfcNormalise(m, p_axis3), r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[0], [0], [1]])])])));
     v_d2 = r.assign(fn_IfcFirstProjAxis(m, v_d1, p_axis1));
-    v_u = r.assign(r.aggregate([[v_d2], [fn_IfcSecondProjAxis(m, v_d1, v_d2, p_axis2)], [v_d1]]));
+    v_u = r.assign(r.aggregate([[v_d2], [fn_IfcSecondProjAxis(m, v_d1, v_d2, p_axis2)], [v_d1]]), { k: 'aggregate', kind: 'LIST', low: 2, high: 3, optional: false, unique: false, of: { k: 'named', name: "IfcDirection" } }, m);
   } else {
     if (r.isTrue(r.exists(p_axis1))) {
       v_d1 = r.assign(fn_IfcNormalise(m, p_axis1));
-      v_u = r.assign(r.aggregate([[v_d1], [fn_IfcOrthogonalComplement(m, v_d1)]]));
+      v_u = r.assign(r.aggregate([[v_d1], [fn_IfcOrthogonalComplement(m, v_d1)]]), { k: 'aggregate', kind: 'LIST', low: 2, high: 3, optional: false, unique: false, of: { k: 'named', name: "IfcDirection" } }, m);
       if (r.isTrue(r.exists(p_axis2))) {
         v_factor = r.assign(fn_IfcDotProduct(m, p_axis2, r.index(v_u, 2)));
         if (r.isTrue(r.lt(v_factor, 0))) {
-          r.setIndex(r.attr(r.index(v_u, 2), "DIRECTIONRATIOS"), 1, r.neg(r.index(r.attr(r.index(v_u, 2), "DIRECTIONRATIOS"), 1)));
-          r.setIndex(r.attr(r.index(v_u, 2), "DIRECTIONRATIOS"), 2, r.neg(r.index(r.attr(r.index(v_u, 2), "DIRECTIONRATIOS"), 2)));
+          r.setIndex(r.attr(r.index(v_u, 2), "DIRECTIONRATIOS"), 1, r.neg(r.index(r.attr(r.index(v_u, 2), "DIRECTIONRATIOS"), 1)), false, { k: 'named', name: "IfcReal" }, m);
+          r.setIndex(r.attr(r.index(v_u, 2), "DIRECTIONRATIOS"), 2, r.neg(r.index(r.attr(r.index(v_u, 2), "DIRECTIONRATIOS"), 2)), false, { k: 'named', name: "IfcReal" }, m);
         }
       }
     } else {
       if (r.isTrue(r.exists(p_axis2))) {
         v_d1 = r.assign(fn_IfcNormalise(m, p_axis2));
-        v_u = r.assign(r.aggregate([[fn_IfcOrthogonalComplement(m, v_d1)], [v_d1]]));
-        r.setIndex(r.attr(r.index(v_u, 1), "DIRECTIONRATIOS"), 1, r.neg(r.index(r.attr(r.index(v_u, 1), "DIRECTIONRATIOS"), 1)));
-        r.setIndex(r.attr(r.index(v_u, 1), "DIRECTIONRATIOS"), 2, r.neg(r.index(r.attr(r.index(v_u, 1), "DIRECTIONRATIOS"), 2)));
+        v_u = r.assign(r.aggregate([[fn_IfcOrthogonalComplement(m, v_d1)], [v_d1]]), { k: 'aggregate', kind: 'LIST', low: 2, high: 3, optional: false, unique: false, of: { k: 'named', name: "IfcDirection" } }, m);
+        r.setIndex(r.attr(r.index(v_u, 1), "DIRECTIONRATIOS"), 1, r.neg(r.index(r.attr(r.index(v_u, 1), "DIRECTIONRATIOS"), 1)), false, { k: 'named', name: "IfcReal" }, m);
+        r.setIndex(r.attr(r.index(v_u, 1), "DIRECTIONRATIOS"), 2, r.neg(r.index(r.attr(r.index(v_u, 1), "DIRECTIONRATIOS"), 2)), false, { k: 'named', name: "IfcReal" }, m);
       } else {
-        v_u = r.assign(r.aggregate([[r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[1], [0]])])])], [r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[0], [1]])])])]]));
+        v_u = r.assign(r.aggregate([[r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[1], [0]])])])], [r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[0], [1]])])])]]), { k: 'aggregate', kind: 'LIST', low: 2, high: 3, optional: false, unique: false, of: { k: 'named', name: "IfcDirection" } }, m);
       }
     }
   }
@@ -216,8 +216,8 @@ function fn_IfcConstraintsParamBSpline(m: r.Model, p_degree: r.Value, p_upknots:
 
 function fn_IfcConvertDirectionInto2D(m: r.Model, p_direction: r.Value): r.Value {
   let v_direction2d: r.Value = r.assign(r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[0], [1]])])]));
-  r.setIndex(r.attr(v_direction2d, "DIRECTIONRATIOS"), 1, r.index(r.attr(p_direction, "DIRECTIONRATIOS"), 1));
-  r.setIndex(r.attr(v_direction2d, "DIRECTIONRATIOS"), 2, r.index(r.attr(p_direction, "DIRECTIONRATIOS"), 2));
+  r.setIndex(r.attr(v_direction2d, "DIRECTIONRATIOS"), 1, r.index(r.attr(p_direction, "DIRECTIONRATIOS"), 1), false, { k: 'named', name: "IfcReal" }, m);
+  r.setIndex(r.attr(v_direction2d, "DIRECTIONRATIOS"), 2, r.index(r.attr(p_direction, "DIRECTIONRATIOS"), 2), false, { k: 'named', name: "IfcReal" }, m);
   return v_direction2d;
   return undefined;
 }
@@ -513,8 +513,8 @@ function fn_IfcCorrectUnitAssignment(m: r.Model, p_units: r.Value): r.Value {
   let v_namedunitnumber: r.Value = r.assign(0);
   let v_derivedunitnumber: r.Value = r.assign(0);
   let v_monetaryunitnumber: r.Value = r.assign(0);
-  let v_namedunitnames: r.Value = r.assignSet(r.aggregate([]));
-  let v_derivedunitnames: r.Value = r.assignSet(r.aggregate([]));
+  let v_namedunitnames: r.Value = r.assign(r.assignSet(r.aggregate([])), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcUnitEnum" } }, m);
+  let v_derivedunitnames: r.Value = r.assign(r.assignSet(r.aggregate([])), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcDerivedUnitEnum" } }, m);
   v_namedunitnumber = r.assign(r.sizeof(r.query(p_units, (q_26: r.Value) => r.and(r.typeIs(m, q_26, "IFCNAMEDUNIT"), () => r.not(r.eq(r.attr(q_26, "UNITTYPE", "IFCNAMEDUNIT"), E_USERDEFINED))))));
   v_derivedunitnumber = r.assign(r.sizeof(r.query(p_units, (q_27: r.Value) => r.and(r.typeIs(m, q_27, "IFCDERIVEDUNIT"), () => r.not(r.eq(r.attr(q_27, "UNITTYPE", "IFCDERIVEDUNIT"), E_USERDEFINED))))));
   v_monetaryunitnumber = r.assign(r.sizeof(r.query(p_units, (q_28: r.Value) => r.typeIs(m, q_28, "IFCMONETARYUNIT"))));
@@ -522,10 +522,10 @@ function fn_IfcCorrectUnitAssignment(m: r.Model, p_units: r.Value): r.Value {
     const from_30 = r.int(1), to_31 = r.int(r.sizeof(p_units)), by_32 = 1;
     if (from_30 !== undefined && to_31 !== undefined && by_32) for (let i_i_29 = from_30; by_32 > 0 ? i_i_29 <= to_31 : i_i_29 >= to_31; i_i_29 += by_32) {
       if (r.isTrue(r.and(r.typeIs(m, r.index(p_units, i_i_29), "IFCNAMEDUNIT"), () => r.not(r.eq(r.attr(r.index(p_units, i_i_29), "UNITTYPE", "IFCNAMEDUNIT"), E_USERDEFINED))))) {
-        v_namedunitnames = r.assignSet(r.add(v_namedunitnames, r.attr(r.index(p_units, i_i_29), "UNITTYPE", "IFCNAMEDUNIT")));
+        v_namedunitnames = r.assign(r.assignSet(r.add(v_namedunitnames, r.attr(r.index(p_units, i_i_29), "UNITTYPE", "IFCNAMEDUNIT"))), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcUnitEnum" } }, m);
       }
       if (r.isTrue(r.and(r.typeIs(m, r.index(p_units, i_i_29), "IFCDERIVEDUNIT"), () => r.not(r.eq(r.attr(r.index(p_units, i_i_29), "UNITTYPE", "IFCDERIVEDUNIT"), E_USERDEFINED))))) {
-        v_derivedunitnames = r.assignSet(r.add(v_derivedunitnames, r.attr(r.index(p_units, i_i_29), "UNITTYPE", "IFCDERIVEDUNIT")));
+        v_derivedunitnames = r.assign(r.assignSet(r.add(v_derivedunitnames, r.attr(r.index(p_units, i_i_29), "UNITTYPE", "IFCDERIVEDUNIT"))), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcDerivedUnitEnum" } }, m);
       }
     }
   }
@@ -543,8 +543,8 @@ function fn_IfcCrossProduct(m: r.Model, p_arg1: r.Value, p_arg2: r.Value): r.Val
     return undefined;
   } else {
     {
-      v_v1 = r.assign(r.attr(fn_IfcNormalise(m, p_arg1), "DIRECTIONRATIOS", "IFCDIRECTION"));
-      v_v2 = r.assign(r.attr(fn_IfcNormalise(m, p_arg2), "DIRECTIONRATIOS", "IFCDIRECTION"));
+      v_v1 = r.assign(r.attr(fn_IfcNormalise(m, p_arg1), "DIRECTIONRATIOS", "IFCDIRECTION"), { k: 'aggregate', kind: 'LIST', low: 3, high: 3, optional: false, unique: false, of: { k: 'simple', name: 'REAL' } }, m);
+      v_v2 = r.assign(r.attr(fn_IfcNormalise(m, p_arg2), "DIRECTIONRATIOS", "IFCDIRECTION"), { k: 'aggregate', kind: 'LIST', low: 3, high: 3, optional: false, unique: false, of: { k: 'simple', name: 'REAL' } }, m);
       v_res = r.assign(r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[r.sub(r.mul(r.index(v_v1, 2), r.index(v_v2, 3)), r.mul(r.index(v_v1, 3), r.index(v_v2, 2)))], [r.sub(r.mul(r.index(v_v1, 3), r.index(v_v2, 1)), r.mul(r.index(v_v1, 1), r.index(v_v2, 3)))], [r.sub(r.mul(r.index(v_v1, 1), r.index(v_v2, 2)), r.mul(r.index(v_v1, 2), r.index(v_v2, 1)))]])])]));
       v_mag = r.assign(0);
       {
@@ -768,28 +768,28 @@ function fn_IfcFirstProjAxis(m: r.Model, p_zaxis: r.Value, p_arg: r.Value): r.Va
 function fn_IfcGetBasisSurface(m: r.Model, p_c: r.Value): r.Value {
   let v_surfs: r.Value = undefined;
   let v_n: r.Value = undefined;
-  v_surfs = r.assignSet(r.aggregate([]));
+  v_surfs = r.assign(r.assignSet(r.aggregate([])), { k: 'aggregate', kind: 'SET', low: 0, high: 2, optional: false, unique: false, of: { k: 'named', name: "IfcSurface" } }, m);
   if (r.isTrue(r.typeIs(m, p_c, "IFCPCURVE"))) {
-    v_surfs = r.assignSet(r.aggregate([[r.attr(p_c, "BASISSURFACE", "IFCPCURVE")]]));
+    v_surfs = r.assign(r.assignSet(r.aggregate([[r.attr(p_c, "BASISSURFACE", "IFCPCURVE")]])), { k: 'aggregate', kind: 'SET', low: 0, high: 2, optional: false, unique: false, of: { k: 'named', name: "IfcSurface" } }, m);
   } else {
     if (r.isTrue(r.typeIs(m, p_c, "IFCSURFACECURVE"))) {
       v_n = r.assign(r.sizeof(r.attr(p_c, "ASSOCIATEDGEOMETRY", "IFCSURFACECURVE")));
       {
         const from_51 = r.int(1), to_52 = r.int(v_n), by_53 = 1;
         if (from_51 !== undefined && to_52 !== undefined && by_53) for (let i_i_50 = from_51; by_53 > 0 ? i_i_50 <= to_52 : i_i_50 >= to_52; i_i_50 += by_53) {
-          v_surfs = r.assignSet(r.add(v_surfs, fn_IfcAssociatedSurface(m, r.index(r.attr(p_c, "ASSOCIATEDGEOMETRY", "IFCSURFACECURVE"), i_i_50))));
+          v_surfs = r.assign(r.assignSet(r.add(v_surfs, fn_IfcAssociatedSurface(m, r.index(r.attr(p_c, "ASSOCIATEDGEOMETRY", "IFCSURFACECURVE"), i_i_50)))), { k: 'aggregate', kind: 'SET', low: 0, high: 2, optional: false, unique: false, of: { k: 'named', name: "IfcSurface" } }, m);
         }
       }
     }
   }
   if (r.isTrue(r.typeIs(m, p_c, "IFCCOMPOSITECURVEONSURFACE"))) {
     v_n = r.assign(r.sizeof(r.attr(p_c, "SEGMENTS", "IFCCOMPOSITECURVE")));
-    v_surfs = r.assignSet(fn_IfcGetBasisSurface(m, r.attr(r.index(r.attr(p_c, "SEGMENTS", "IFCCOMPOSITECURVE"), 1), "PARENTCURVE")));
+    v_surfs = r.assign(r.assignSet(fn_IfcGetBasisSurface(m, r.attr(r.index(r.attr(p_c, "SEGMENTS", "IFCCOMPOSITECURVE"), 1), "PARENTCURVE"))), { k: 'aggregate', kind: 'SET', low: 0, high: 2, optional: false, unique: false, of: { k: 'named', name: "IfcSurface" } }, m);
     if (r.isTrue(r.gt(v_n, 1))) {
       {
         const from_55 = r.int(2), to_56 = r.int(v_n), by_57 = 1;
         if (from_55 !== undefined && to_56 !== undefined && by_57) for (let i_i_54 = from_55; by_57 > 0 ? i_i_54 <= to_56 : i_i_54 >= to_56; i_i_54 += by_57) {
-          v_surfs = r.assignSet(r.mul(v_surfs, fn_IfcGetBasisSurface(m, r.attr(r.index(r.attr(p_c, "SEGMENTS", "IFCCOMPOSITECURVE"), 1), "PARENTCURVE"))));
+          v_surfs = r.assign(r.assignSet(r.mul(v_surfs, fn_IfcGetBasisSurface(m, r.attr(r.index(r.attr(p_c, "SEGMENTS", "IFCCOMPOSITECURVE"), 1), "PARENTCURVE")))), { k: 'aggregate', kind: 'SET', low: 0, high: 2, optional: false, unique: false, of: { k: 'named', name: "IfcSurface" } }, m);
         }
       }
     }
@@ -805,11 +805,11 @@ function fn_IfcListToArray(m: r.Model, p_lis: r.Value, p_low: r.Value, p_u: r.Va
   if (r.isTrue(r.ne(v_n, r.add(r.sub(p_u, p_low), 1)))) {
     return undefined;
   } else {
-    v_res = r.assignArray(r.aggregate([[r.index(p_lis, 1), v_n]]), p_low, p_u);
+    v_res = r.assign(r.aggregate([[r.index(p_lis, 1), v_n]]), { k: 'aggregate', kind: 'ARRAY', low: r.int(p_low), high: r.int(p_u), optional: false, unique: false, of: { k: 'generic' } }, m);
     {
       const from_59 = r.int(2), to_60 = r.int(v_n), by_61 = 1;
       if (from_59 !== undefined && to_60 !== undefined && by_61) for (let i_i_58 = from_59; by_61 > 0 ? i_i_58 <= to_60 : i_i_58 >= to_60; i_i_58 += by_61) {
-        r.setIndex(v_res, r.sub(r.add(p_low, i_i_58), 1), r.index(p_lis, i_i_58));
+        r.setIndex(v_res, r.sub(r.add(p_low, i_i_58), 1), r.index(p_lis, i_i_58), false, { k: 'generic' }, m);
       }
     }
     return v_res;
@@ -839,14 +839,14 @@ function fn_IfcMakeArrayOfArray(m: r.Model, p_lis: r.Value, p_low1: r.Value, p_u
   if (r.isTrue(r.ne(r.add(r.sub(p_u2, p_low2), 1), r.sizeof(r.index(p_lis, 1))))) {
     return undefined;
   }
-  v_res = r.assignArray(r.aggregate([[fn_IfcListToArray(m, r.index(p_lis, 1), p_low2, p_u2), r.add(r.sub(p_u1, p_low1), 1)]]), p_low1, p_u1);
+  v_res = r.assign(r.aggregate([[fn_IfcListToArray(m, r.index(p_lis, 1), p_low2, p_u2), r.add(r.sub(p_u1, p_low1), 1)]]), { k: 'aggregate', kind: 'ARRAY', low: r.int(p_low1), high: r.int(p_u1), optional: false, unique: false, of: { k: 'aggregate', kind: 'ARRAY', low: r.int(p_low2), high: r.int(p_u2), optional: false, unique: false, of: { k: 'generic' } } }, m);
   {
     const from_67 = r.int(2), to_68 = r.int(r.hiindex(p_lis)), by_69 = 1;
     if (from_67 !== undefined && to_68 !== undefined && by_69) for (let i_i_66 = from_67; by_69 > 0 ? i_i_66 <= to_68 : i_i_66 >= to_68; i_i_66 += by_69) {
       if (r.isTrue(r.ne(r.add(r.sub(p_u2, p_low2), 1), r.sizeof(r.index(p_lis, i_i_66))))) {
         return undefined;
       }
-      r.setIndex(v_res, r.sub(r.add(p_low1, i_i_66), 1), fn_IfcListToArray(m, r.index(p_lis, i_i_66), p_low2, p_u2), false, {"k":"aggregate","kind":"ARRAY","optional":false,"unique":false,"of":{"k":"generic"}}, m);
+      r.setIndex(v_res, r.sub(r.add(p_low1, i_i_66), 1), fn_IfcListToArray(m, r.index(p_lis, i_i_66), p_low2, p_u2), false, { k: 'aggregate', kind: 'ARRAY', low: r.int(p_low2), high: r.int(p_u2), optional: false, unique: false, of: { k: 'generic' } }, m);
     }
   }
   return v_res;
@@ -906,7 +906,7 @@ function fn_IfcNormalise(m: r.Model, p_arg: r.Value): r.Value {
       {
         const from_79 = r.int(1), to_80 = r.int(v_ndim), by_81 = 1;
         if (from_79 !== undefined && to_80 !== undefined && by_81) for (let i_i_78 = from_79; by_81 > 0 ? i_i_78 <= to_80 : i_i_78 >= to_80; i_i_78 += by_81) {
-          r.setIndex(r.attr(v_v, "DIRECTIONRATIOS"), i_i_78, r.div(r.index(r.attr(v_v, "DIRECTIONRATIOS"), i_i_78), v_mag));
+          r.setIndex(r.attr(v_v, "DIRECTIONRATIOS"), i_i_78, r.div(r.index(r.attr(v_v, "DIRECTIONRATIOS"), i_i_78), v_mag), false, { k: 'named', name: "IfcReal" }, m);
         }
       }
       if (r.isTrue(r.typeIs(m, p_arg, "IFCVECTOR"))) {
@@ -1036,7 +1036,7 @@ function fn_IfcScalarTimesVector(m: r.Model, p_scalar: r.Value, p_vec: r.Value):
       {
         const from_87 = r.int(1), to_88 = r.int(r.sizeof(r.attr(v_v, "DIRECTIONRATIOS"))), by_89 = 1;
         if (from_87 !== undefined && to_88 !== undefined && by_89) for (let i_i_86 = from_87; by_89 > 0 ? i_i_86 <= to_88 : i_i_86 >= to_88; i_i_86 += by_89) {
-          r.setIndex(r.attr(v_v, "DIRECTIONRATIOS"), i_i_86, r.neg(r.index(r.attr(v_v, "DIRECTIONRATIOS"), i_i_86)));
+          r.setIndex(r.attr(v_v, "DIRECTIONRATIOS"), i_i_86, r.neg(r.index(r.attr(v_v, "DIRECTIONRATIOS"), i_i_86)), false, { k: 'named', name: "IfcReal" }, m);
         }
       }
       v_mag = r.assign(r.neg(v_mag));
@@ -1205,7 +1205,7 @@ function fn_IfcShapeRepresentationTypes(m: r.Model, p_reptype: r.Value, p_items:
 
 function fn_IfcSurfaceWeightsPositive(m: r.Model, p_b: r.Value): r.Value {
   let v_result: r.Value = r.assign(true);
-  let v_weights: r.Value = r.assignArray(r.attr(p_b, "WEIGHTS"), 0, r.attr(p_b, "UUPPER", "IFCBSPLINESURFACE"));
+  let v_weights: r.Value = r.assign(r.attr(p_b, "WEIGHTS"), { k: 'aggregate', kind: 'ARRAY', low: 0, high: r.int(r.attr(p_b, "UUPPER", "IFCBSPLINESURFACE")), optional: false, unique: false, of: { k: 'aggregate', kind: 'ARRAY', low: 0, high: r.int(r.attr(p_b, "VUPPER", "IFCBSPLINESURFACE")), optional: false, unique: false, of: { k: 'simple', name: 'REAL' } } }, m);
   {
     const from_129 = r.int(0), to_130 = r.int(r.attr(p_b, "UUPPER", "IFCBSPLINESURFACE")), by_131 = 1;
     if (from_129 !== undefined && to_130 !== undefined && by_131) for (let i_i_124 = from_129; by_131 > 0 ? i_i_124 <= to_130 : i_i_124 >= to_130; i_i_124 += by_131) {
@@ -1282,7 +1282,7 @@ function fn_IfcUniqueDefinitionNames(m: r.Model, p_relations: r.Value): r.Value 
   p_relations = r.assignSet(p_relations);
   let v_definition: r.Value = undefined;
   let v_definitionset: r.Value = undefined;
-  let v_properties: r.Value = r.assignSet(r.aggregate([]));
+  let v_properties: r.Value = r.assign(r.assignSet(r.aggregate([])), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcPropertySetDefinition" } }, m);
   let v_result: r.Value = undefined;
   if (r.isTrue(r.eq(r.sizeof(p_relations), 0))) {
     return true;
@@ -1292,15 +1292,15 @@ function fn_IfcUniqueDefinitionNames(m: r.Model, p_relations: r.Value): r.Value 
     if (from_143 !== undefined && to_144 !== undefined && by_145) for (let i_i_138 = from_143; by_145 > 0 ? i_i_138 <= to_144 : i_i_138 >= to_144; i_i_138 += by_145) {
       v_definition = r.assign(r.attr(r.index(p_relations, i_i_138), "RELATINGPROPERTYDEFINITION"));
       if (r.isTrue(r.typeIs(m, v_definition, "IFCPROPERTYSETDEFINITION"))) {
-        v_properties = r.assignSet(r.add(v_properties, v_definition));
+        v_properties = r.assign(r.assignSet(r.add(v_properties, v_definition)), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcPropertySetDefinition" } }, m);
       } else {
         if (r.isTrue(r.typeIs(m, v_definition, "IFCPROPERTYSETDEFINITIONSET"))) {
           {
-            v_definitionset = r.assignSet(v_definition);
+            v_definitionset = r.assign(r.assignSet(v_definition), { k: 'named', name: "IfcPropertySetDefinitionSet" }, m);
             {
               const from_140 = r.int(1), to_141 = r.int(r.hiindex(v_definitionset)), by_142 = 1;
               if (from_140 !== undefined && to_141 !== undefined && by_142) for (let i_j_139 = from_140; by_142 > 0 ? i_j_139 <= to_141 : i_j_139 >= to_141; i_j_139 += by_142) {
-                v_properties = r.assignSet(r.add(v_properties, r.index(v_definitionset, i_j_139)));
+                v_properties = r.assign(r.assignSet(r.add(v_properties, r.index(v_definitionset, i_j_139))), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcPropertySetDefinition" } }, m);
               }
             }
           }
@@ -1315,11 +1315,11 @@ function fn_IfcUniqueDefinitionNames(m: r.Model, p_relations: r.Value): r.Value 
 
 function fn_IfcUniquePropertyName(m: r.Model, p_properties: r.Value): r.Value {
   p_properties = r.assignSet(p_properties);
-  let v_names: r.Value = r.assignSet(r.aggregate([]));
+  let v_names: r.Value = r.assign(r.assignSet(r.aggregate([])), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcIdentifier" } }, m);
   {
     const from_147 = r.int(1), to_148 = r.int(r.hiindex(p_properties)), by_149 = 1;
     if (from_147 !== undefined && to_148 !== undefined && by_149) for (let i_i_146 = from_147; by_149 > 0 ? i_i_146 <= to_148 : i_i_146 >= to_148; i_i_146 += by_149) {
-      v_names = r.assignSet(r.add(v_names, r.attr(r.index(p_properties, i_i_146), "NAME")));
+      v_names = r.assign(r.assignSet(r.add(v_names, r.attr(r.index(p_properties, i_i_146), "NAME"))), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcIdentifier" } }, m);
     }
   }
   return r.eq(r.sizeof(v_names), r.sizeof(p_properties));
@@ -1328,13 +1328,13 @@ function fn_IfcUniquePropertyName(m: r.Model, p_properties: r.Value): r.Value {
 
 function fn_IfcUniquePropertySetNames(m: r.Model, p_properties: r.Value): r.Value {
   p_properties = r.assignSet(p_properties);
-  let v_names: r.Value = r.assignSet(r.aggregate([]));
+  let v_names: r.Value = r.assign(r.assignSet(r.aggregate([])), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcLabel" } }, m);
   let v_unnamed: r.Value = r.assign(0);
   {
     const from_151 = r.int(1), to_152 = r.int(r.hiindex(p_properties)), by_153 = 1;
     if (from_151 !== undefined && to_152 !== undefined && by_153) for (let i_i_150 = from_151; by_153 > 0 ? i_i_150 <= to_152 : i_i_150 >= to_152; i_i_150 += by_153) {
       if (r.isTrue(r.typeIs(m, r.index(p_properties, i_i_150), "IFCPROPERTYSET"))) {
-        v_names = r.assignSet(r.add(v_names, r.attr(r.index(p_properties, i_i_150), "NAME", "IFCROOT")));
+        v_names = r.assign(r.assignSet(r.add(v_names, r.attr(r.index(p_properties, i_i_150), "NAME", "IFCROOT"))), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcLabel" } }, m);
       } else {
         v_unnamed = r.assign(r.add(v_unnamed, 1));
       }
@@ -1346,11 +1346,11 @@ function fn_IfcUniquePropertySetNames(m: r.Model, p_properties: r.Value): r.Valu
 
 function fn_IfcUniquePropertyTemplateNames(m: r.Model, p_properties: r.Value): r.Value {
   p_properties = r.assignSet(p_properties);
-  let v_names: r.Value = r.assignSet(r.aggregate([]));
+  let v_names: r.Value = r.assign(r.assignSet(r.aggregate([])), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcLabel" } }, m);
   {
     const from_155 = r.int(1), to_156 = r.int(r.hiindex(p_properties)), by_157 = 1;
     if (from_155 !== undefined && to_156 !== undefined && by_157) for (let i_i_154 = from_155; by_157 > 0 ? i_i_154 <= to_156 : i_i_154 >= to_156; i_i_154 += by_157) {
-      v_names = r.assignSet(r.add(v_names, r.attr(r.index(p_properties, i_i_154), "NAME")));
+      v_names = r.assign(r.assignSet(r.add(v_names, r.attr(r.index(p_properties, i_i_154), "NAME"))), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcLabel" } }, m);
     }
   }
   return r.eq(r.sizeof(v_names), r.sizeof(p_properties));
@@ -1359,11 +1359,11 @@ function fn_IfcUniquePropertyTemplateNames(m: r.Model, p_properties: r.Value): r
 
 function fn_IfcUniqueQuantityNames(m: r.Model, p_properties: r.Value): r.Value {
   p_properties = r.assignSet(p_properties);
-  let v_names: r.Value = r.assignSet(r.aggregate([]));
+  let v_names: r.Value = r.assign(r.assignSet(r.aggregate([])), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcLabel" } }, m);
   {
     const from_159 = r.int(1), to_160 = r.int(r.hiindex(p_properties)), by_161 = 1;
     if (from_159 !== undefined && to_160 !== undefined && by_161) for (let i_i_158 = from_159; by_161 > 0 ? i_i_158 <= to_160 : i_i_158 >= to_160; i_i_158 += by_161) {
-      v_names = r.assignSet(r.add(v_names, r.attr(r.index(p_properties, i_i_158), "NAME")));
+      v_names = r.assign(r.assignSet(r.add(v_names, r.attr(r.index(p_properties, i_i_158), "NAME"))), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcLabel" } }, m);
     }
   }
   return r.eq(r.sizeof(v_names), r.sizeof(p_properties));
@@ -1405,7 +1405,7 @@ function fn_IfcVectorDifference(m: r.Model, p_arg1: r.Value, p_arg2: r.Value): r
       {
         const from_163 = r.int(1), to_164 = r.int(v_ndim), by_165 = 1;
         if (from_163 !== undefined && to_164 !== undefined && by_165) for (let i_i_162 = from_163; by_165 > 0 ? i_i_162 <= to_164 : i_i_162 >= to_164; i_i_162 += by_165) {
-          r.setIndex(r.attr(v_res, "DIRECTIONRATIOS"), i_i_162, r.sub(r.mul(v_mag1, r.index(r.attr(v_vec1, "DIRECTIONRATIOS"), i_i_162)), r.mul(v_mag2, r.index(r.attr(v_vec2, "DIRECTIONRATIOS"), i_i_162))));
+          r.setIndex(r.attr(v_res, "DIRECTIONRATIOS"), i_i_162, r.sub(r.mul(v_mag1, r.index(r.attr(v_vec1, "DIRECTIONRATIOS"), i_i_162)), r.mul(v_mag2, r.index(r.attr(v_vec2, "DIRECTIONRATIOS"), i_i_162))), false, { k: 'named', name: "IfcReal" }, m);
           v_mag = r.assign(r.add(v_mag, r.mul(r.index(r.attr(v_res, "DIRECTIONRATIOS"), i_i_162), r.index(r.attr(v_res, "DIRECTIONRATIOS"), i_i_162))));
         }
       }
@@ -1455,7 +1455,7 @@ function fn_IfcVectorSum(m: r.Model, p_arg1: r.Value, p_arg2: r.Value): r.Value 
       {
         const from_167 = r.int(1), to_168 = r.int(v_ndim), by_169 = 1;
         if (from_167 !== undefined && to_168 !== undefined && by_169) for (let i_i_166 = from_167; by_169 > 0 ? i_i_166 <= to_168 : i_i_166 >= to_168; i_i_166 += by_169) {
-          r.setIndex(r.attr(v_res, "DIRECTIONRATIOS"), i_i_166, r.add(r.mul(v_mag1, r.index(r.attr(v_vec1, "DIRECTIONRATIOS"), i_i_166)), r.mul(v_mag2, r.index(r.attr(v_vec2, "DIRECTIONRATIOS"), i_i_166))));
+          r.setIndex(r.attr(v_res, "DIRECTIONRATIOS"), i_i_166, r.add(r.mul(v_mag1, r.index(r.attr(v_vec1, "DIRECTIONRATIOS"), i_i_166)), r.mul(v_mag2, r.index(r.attr(v_vec2, "DIRECTIONRATIOS"), i_i_166))), false, { k: 'named', name: "IfcReal" }, m);
           v_mag = r.assign(r.add(v_mag, r.mul(r.index(r.attr(v_res, "DIRECTIONRATIOS"), i_i_166), r.index(r.attr(v_res, "DIRECTIONRATIOS"), i_i_166))));
         }
       }

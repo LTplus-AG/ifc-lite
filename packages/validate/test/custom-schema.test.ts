@@ -611,3 +611,41 @@ ENTITY E; WHERE W : WriteRow(); END_ENTITY; END_SCHEMA;`);
     expect(report.findings.map(f => [f.rule, f.category])).toEqual(optional ? [] : [['E.W', 'evaluation_error']]);
   }
 });
+
+it.each([
+  ['ARRAY [3:4] OF INTEGER', '[1,2]', '[1,2,3]'],
+  ['ARRAY [1:2] OF INTEGER', '[1,2]', '[1]'],
+  ['LIST [1:2] OF INTEGER', '[1,1]', '[]'],
+  ['LIST [1:2] OF INTEGER', '[1,1]', '[1,2,3]'],
+  ['BAG [1:2] OF INTEGER', '[1,1]', '[]'],
+  ['BAG [1:2] OF INTEGER', '[1,1]', '[1,2,3]'],
+  ['SET [1:2] OF INTEGER', '[1,2]', '[]'],
+  ['SET [1:2] OF INTEGER', '[1,2]', '[1,2,3]'],
+  ['LIST [1:?] OF INTEGER', '[1,2,3,4]', '[1,?]'],
+  ['ARRAY [1:2] OF OPTIONAL INTEGER', '[?,2]', "[?,'x']"],
+  ['ARRAY [1:2] OF ARRAY [1:2] OF INTEGER', '[[1,2],[3,4]]', '[[1],[3,4]]'],
+  ['LIST [1:?] OF UNIQUE INTEGER', '[1,2]', '[1,1]'],
+  ['ARRAY [1:3] OF OPTIONAL UNIQUE INTEGER', '[?,?,2]', '[?,2,2]'],
+  ['SET [1:?] OF Item', '[A,B]', '[A,A]'],
+  ['LIST [1:?] OF Choice', '[A,Label(\'x\')]', '[Other(1)]'],
+])('checks %s storing %s and %s through every write path (#11647)', async (type, good, bad) => {
+  const checks = ['Ctor', 'Attribute', 'Indexed'];
+  const methods = [good, bad].flatMap((value, i) => [
+    `FUNCTION Ctor${i}(A,B : Item) : BOOLEAN; RETURN(EXISTS(Box(${value}).Items)); END_FUNCTION;`,
+    `FUNCTION Attribute${i}(A,B : Item) : BOOLEAN; LOCAL V : Box := Box(${good}); END_LOCAL;
+V.Items := ${value}; RETURN(EXISTS(V.Items)); END_FUNCTION;`,
+    `FUNCTION Indexed${i}(A,B : Item) : BOOLEAN; LOCAL V : ARRAY [1:1] OF Items := [${good}]; END_LOCAL;
+V[1] := ${value}; RETURN(EXISTS(V[1])); END_FUNCTION;`,
+  ]);
+  const rules = [0, 1].flatMap(i => checks.map(path => `W${path}${i} : ${path}${i}(A,B);`));
+  const { schema, coverage } = generated(`SCHEMA S;
+ENTITY Item; N : INTEGER; END_ENTITY; ENTITY Other; N : INTEGER; END_ENTITY;
+TYPE Label = STRING; END_TYPE; TYPE Choice = SELECT (Item,Label); END_TYPE;
+TYPE Items = ${type}; END_TYPE; ENTITY Box; Items : Items; END_ENTITY;
+${methods.join('\n')}
+ENTITY Probe; A : Item; B : Item; WHERE ${rules.join('\n')} END_ENTITY; END_SCHEMA;`);
+  expect(coverage.unsupported).toEqual([]);
+  const report = await validateStepText('DATA;#1=ITEM(1);#2=ITEM(1);#3=PROBE(#1,#2);ENDSEC;', { schema, categories: ['entity_rule'] });
+  expect(report.stats.entityRuleEvaluations).toBe(6);
+  expect(report.findings.map(f => [f.rule, f.category])).toEqual(checks.map(path => [`Probe.W${path}1`, 'evaluation_error']));
+});

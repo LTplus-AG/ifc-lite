@@ -5,21 +5,11 @@
 /** EXPRESS statements, FUNCTION and RULE bodies -> TypeScript. */
 
 import type { Expr, FunctionDecl, LocalVariable, RuleDecl, Stmt, TypeSpec } from '../express/ast.js';
-import type { MetaTypeRef } from './meta-emitter.js';
+import { literalInt } from './meta-emitter.js';
 import { ExpressionTranslator } from './expr-translator.js';
 import { functionIdentifier, jsIdentifier, Scope, UnsupportedConstruct } from './translate-context.js';
 
 const INDENT = '  ';
-
-/** Indexed writes need the element declarations, independently of runtime bounds. */
-function storedType(spec: TypeSpec): MetaTypeRef {
-  if (spec.k === 'named') return { k: 'named', name: spec.name };
-  if (spec.k !== 'aggregate') return { k: 'generic' };
-  return {
-    k: 'aggregate', kind: spec.kind === 'AGGREGATE' ? 'BAG' : spec.kind,
-    optional: spec.optional, unique: spec.unique, of: storedType(spec.of),
-  };
-}
 
 export class StatementTranslator {
   constructor(readonly expr: ExpressionTranslator) {}
@@ -40,10 +30,10 @@ export class StatementTranslator {
         if (target.upper) throw new UnsupportedConstruct('assignment to an aggregate slice');
         const type = this.resolveType(this.expr.expressionType(target.base, scope));
         const optional = type?.k === 'aggregate' && type.kind === 'ARRAY' && type.optional;
-        const nested = type?.k === 'aggregate' && this.resolveType(type.of)?.k === 'aggregate';
-        const elementArgs = nested
-          ? `, ${optional}, ${JSON.stringify(storedType(type.of))}, m`
-          : optional ? ', true' : '';
+        const unique = type?.k === 'aggregate' && (type.unique || type.kind === 'SET');
+        const elementArgs = type?.k === 'aggregate'
+          ? `, ${optional}, ${this.storageType(type.of, scope)}, m${unique ? ', true' : ''}`
+          : '';
         return `r.setIndex(${this.t(target.base, scope)}, ${this.t(target.index, scope)}, ${v}${elementArgs});`;
       }
       case 'attr':
@@ -142,15 +132,29 @@ export class StatementTranslator {
     return type;
   }
 
-  /** Value semantics of assignment to a variable of `type`: ARRAY bounds and SET uniqueness carry over. */
-  private coerce(value: string, type: TypeSpec | undefined, scope: Scope): string {
-    type = this.resolveType(type);
-    if (type?.k === 'aggregate' && type.kind === 'ARRAY' && type.low) {
-      const high = type.high ? `, ${this.t(type.high, scope)}` : '';
-      return `r.assignArray(${value}, ${this.t(type.low, scope)}${high})`;
+  /** A local declaration's bounds may depend on FUNCTION arguments. */
+  private storageType(type: TypeSpec, scope: Scope): string {
+    const bound = (name: string, expr?: Expr) => {
+      if (!expr || expr.k === 'indeterminate') return '';
+      const value = literalInt(expr) ?? `r.int(${this.t(expr, scope)})`;
+      return `, ${name}: ${value}`;
+    };
+    switch (type.k) {
+      case 'named': return `{ k: 'named', name: ${JSON.stringify(type.name)} }`;
+      case 'simple': return `{ k: 'simple', name: '${type.name}'${bound('width', type.width)}${type.fixed ? ', fixed: true' : ''} }`;
+      case 'aggregate': {
+        const kind = type.kind === 'AGGREGATE' ? 'BAG' : type.kind;
+        return `{ k: 'aggregate', kind: '${kind}'${bound('low', type.low)}${bound('high', type.high)}, optional: ${type.optional}, unique: ${type.unique}, of: ${this.storageType(type.of, scope)} }`;
+      }
+      default: return "{ k: 'generic' }";
     }
-    if (type?.k === 'aggregate' && type.kind === 'SET') return `r.assignSet(${value})`;
-    return `r.assign(${value})`;
+  }
+
+  private coerce(value: string, type: TypeSpec | undefined, scope: Scope): string {
+    const resolved = this.resolveType(type);
+    if (!type || resolved?.k !== 'aggregate') return `r.assign(${value})`;
+    const aggregate = resolved.kind === 'SET' ? `r.assignSet(${value})` : value;
+    return `r.assign(${aggregate}, ${this.storageType(type, scope)}, m)`;
   }
 
   private locals(locals: LocalVariable[], scope: Scope, depth: number): string[] {

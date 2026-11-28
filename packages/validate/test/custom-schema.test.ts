@@ -842,3 +842,26 @@ UNIQUE U : SELF\\A.X; END_ENTITY; END_SCHEMA;`);
   expect(rows.map((_, i) => !report.findings.some(f => f.category === 'schema' && f.instance === i + 1))).toEqual(authored);
   expect(report.findings.filter(f => f.category === 'unique_rule').map(f => [f.instance, f.rule])).toEqual([[2, 'C.U']]);
 });
+
+it('compares authored entity references by what their identifiers establish (#11647)', async () => {
+  const { schema, schemas } = generated(`SCHEMA S; ENTITY Node; N : INTEGER; END_ENTITY;
+ENTITY Pair; A : Node; B : Node; WHERE SameValue : A = B; SameInstance : A :=: B; END_ENTITY; END_SCHEMA;`);
+  for (const [right, local, population] of [
+    [1, [], []],
+    [2, ['Pair.SameInstance'], ['Pair.SameInstance']],
+    [3, ['Pair.SameInstance'], ['Pair.SameValue', 'Pair.SameInstance']],
+  ] as const) {
+    const authored = schemas.Pair.safeParse({ A: { ref: 1 }, B: { ref: right } });
+    expect(authored.error?.issues.map(issue => issue.message.split(':')[0]) ?? []).toEqual(local);
+    const report = await validateStepText(`DATA;#1=NODE(7);#2=NODE(7);#3=NODE(8);#4=PAIR(#1,#${right});ENDSEC;`,
+      { schema, categories: ['entity_rule'] });
+    expect(report.findings.map(issue => issue.rule)).toEqual(population);
+  }
+});
+
+it('reports missing provider type metadata as record syntax (#11647)', () => {
+  const { schema } = generated('SCHEMA S; ENTITY Empty; END_ENTITY; END_SCHEMA;');
+  const model = new runtime.Model(schema, { ids: () => [1], type: () => undefined, text: () => '#1=;' });
+  const report = validateModel(model, { categories: ['schema'] });
+  expect(report.findings.map(f => [f.instance, f.rule])).toEqual([[1, 'record-syntax']]);
+});

@@ -2126,7 +2126,7 @@ export const RULES: r.CompiledRules = {
     "IfcVector.Dim": (self: r.EntityInstance, m: r.Model): r.Value => r.attr(r.attr(self, "ORIENTATION"), "DIM"),
   },
   global: [
-    { name: "IfcRepresentationContextSameWCS", appliesTo: ["IfcGeometricRepresentationContext"], rules: [{ label: "WR1", source: "IsDifferent = FALSE" }], run: (m: r.Model): Array<[string, r.Value]> => {
+    { name: "IfcRepresentationContextSameWCS", appliesTo: ["IfcGeometricRepresentationContext"], rules: [{ label: "WR1", source: "IsDifferent = FALSE" }], run: (m: r.Model, evaluate = (label: string, check: () => r.Value): [string, r.Value] => [label, check()]): Array<[string, r.Value]> => {
       const pop_ifcgeometricrepresentationcontext: r.Value = m.population("IfcGeometricRepresentationContext");
       let v_isdifferent: r.Value = r.assign(false);
       if (r.isTrue(r.gt(r.sizeof(pop_ifcgeometricrepresentationcontext), 1))) {
@@ -2142,11 +2142,11 @@ export const RULES: r.CompiledRules = {
           }
         }
       }
-      return [["WR1", r.eq(v_isdifferent, false)]];
+      return [evaluate("WR1", () => r.eq(v_isdifferent, false))];
     } },
-    { name: "IfcSingleProjectInstance", appliesTo: ["IfcProject"], rules: [{ label: "WR1", source: "SIZEOF(IfcProject) <= 1" }], run: (m: r.Model): Array<[string, r.Value]> => {
+    { name: "IfcSingleProjectInstance", appliesTo: ["IfcProject"], rules: [{ label: "WR1", source: "SIZEOF(IfcProject) <= 1" }], run: (m: r.Model, evaluate = (label: string, check: () => r.Value): [string, r.Value] => [label, check()]): Array<[string, r.Value]> => {
       const pop_ifcproject: r.Value = m.population("IfcProject");
-      return [["WR1", r.le(r.sizeof(pop_ifcproject), 1)]];
+      return [evaluate("WR1", () => r.le(r.sizeof(pop_ifcproject), 1))];
     } },
   ],
   unsupported: [],

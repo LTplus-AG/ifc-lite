@@ -73,7 +73,7 @@ export class StatementTranslator {
       case 'assign': return [pad + this.assignment(s.target, s.value, scope)];
       case 'return': {
         const value = s.value ? this.t(s.value, scope) : 'undefined';
-        return [`${pad}return ${this.aggregateResult(value, scope.returnType)};`];
+        return [`${pad}return ${this.functionAggregate(value, scope.returnType, scope)};`];
       }
       case 'escape':
         if (!scope.loop) throw new UnsupportedConstruct('ESCAPE outside REPEAT');
@@ -182,6 +182,16 @@ export class StatementTranslator {
     });
   }
 
+  /** LIST addition needs the declared member type even when the argument or return is empty. */
+  private functionAggregate(value: string, declaration: TypeSpec | undefined, scope: Scope): string {
+    const type = this.resolveType(declaration);
+    if (type?.k === 'aggregate' && type.kind === 'LIST') {
+      const element = this.resolveType(type.of);
+      if (element?.k === 'aggregate' || element?.k === 'select') return this.coerce(value, declaration, scope);
+    }
+    return this.aggregateResult(value, declaration);
+  }
+
   /** Only unordered declarations change how an initializer is compared. */
   aggregateResult(value: string, declaration?: TypeSpec): string {
     const kinds: string[] = [];
@@ -193,10 +203,7 @@ export class StatementTranslator {
       type = this.resolveType(type.of);
     }
     if (!kinds.some(kind => kind === 'SET' || kind === 'BAG')) return value;
-    if (kinds[0] === 'SET') {
-      value = `r.assignSet(${value})`;
-      if (kinds.length === 1) return value;
-    }
+    if (kinds.length === 1 && kinds[0] === 'SET') return `r.assignSet(${value})`;
     return `r.aggregateResult(${value}, ${JSON.stringify(kinds)})`;
   }
 
@@ -206,7 +213,7 @@ export class StatementTranslator {
     const initializers: string[] = [];
     for (const p of fn.params) {
       const name = scope.lookup(p.name)!.js;
-      const value = this.aggregateResult(name, p.type);
+      const value = this.functionAggregate(name, p.type, scope);
       if (value !== name) initializers.push(`  ${name} = ${value};`);
     }
     const body = [...initializers, ...this.locals(fn.locals, scope, 1), ...this.statements(fn.body, scope, 1)];
@@ -228,9 +235,9 @@ export class StatementTranslator {
       return `    const ${js}: r.Value = m.population(${JSON.stringify(entity.name)});`;
     });
     const body = [...this.locals(rule.locals, scope, 2), ...this.statements(rule.body, scope, 2)];
-    const results = rule.where.flatMap(w => emitWhere(w, () => `[${JSON.stringify(w.label)}, ${this.t(w.expr, scope)}]`));
+    const results = rule.where.flatMap(w => emitWhere(w, () => `evaluate(${JSON.stringify(w.label)}, () => ${this.t(w.expr, scope)})`));
     return [
-      '(m: r.Model): Array<[string, r.Value]> => {',
+      '(m: r.Model, evaluate = (label: string, check: () => r.Value): [string, r.Value] => [label, check()]): Array<[string, r.Value]> => {',
       ...pops,
       ...body,
       `    return [${results.join(', ')}];`,

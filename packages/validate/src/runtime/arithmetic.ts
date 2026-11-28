@@ -6,7 +6,7 @@
 
 import { EvaluationError } from './errors.js';
 import { eq, same } from './compare.js';
-import { copyAggregate, BinaryValue, EnumValue, StepReal, Typed, isAggregate, isSet, markAggregate, markSet, aggregateKind, num, prim, type Aggregate, type Value } from './values.js';
+import { copyAggregate, ELEMENT_TYPE, Ref, BinaryValue, EnumValue, StepReal, Typed, isAggregate, isSet, markAggregate, markSet, aggregateKind, num, prim, type Aggregate, type Value } from './values.js';
 
 function realOperand(v: Value): boolean {
   while (v instanceof Typed) v = v.value;
@@ -52,6 +52,7 @@ function memberKey(v: Value): string | undefined {
     case 'number': return `n${p}`;
     case 'boolean': return `b${p}`;
   }
+  if (p instanceof Ref) return `ref:${p.id}`;
   if (p instanceof BinaryValue) return `binary:${p.hex}`;
   return p instanceof EnumValue ? `e${p.name}` : undefined;
 }
@@ -98,9 +99,38 @@ function setOperands(a: Value, b: Value): boolean {
   return set;
 }
 
-export function add(a: Value, b: Value): Value {
-  a = aggregateOperand(a);
-  b = aggregateOperand(b);
+/** Recognize a defined aggregate used as one member, including in an empty collection. */
+function isAggregateMember(container: Value, member: Value): boolean {
+  if (!(member instanceof Typed) || !isAggregate(prim(member)) || !isAggregate(container)) return false;
+  const declaration = container[ELEMENT_TYPE];
+  if (!declaration) return false;
+  const { type, schema } = declaration;
+  if (type.k === 'named') {
+    const tag = member.type.toUpperCase();
+    if (type.name.toUpperCase() === tag) return true;
+    const choice = schema?.type(type.name);
+    if (choice?.kind === 'select') return choice.items.some(name => name.toUpperCase() === tag);
+  }
+  // A separately named or anonymous aggregate may have the same underlying type.
+  let base = type.k === 'aggregate' ? type : schema?.aggregateType(type);
+  let actual = schema?.aggregateType({ k: 'named', name: member.type });
+  const seen = new Set<typeof base>();
+  while (base && actual && !seen.has(base)) {
+    if (base.kind !== actual.kind) return false;
+    seen.add(base);
+    const next = schema?.aggregateType(base.of);
+    const other = schema?.aggregateType(actual.of);
+    if (!next && !other) return true;
+    base = next;
+    actual = other;
+  }
+  return false;
+}
+
+export function add(left: Value, right: Value): Value {
+  const rawLeft = aggregateOperand(left), rawRight = aggregateOperand(right);
+  const a: Value = isAggregateMember(rawRight, left) ? [left] : rawLeft;
+  const b: Value = isAggregateMember(rawLeft, right) ? [right] : rawRight;
   const set = setOperands(a, b);
   if (a === undefined || b === undefined) return undefined;
   if (isAggregate(a)) {
@@ -108,11 +138,11 @@ export function add(a: Value, b: Value): Value {
     if (isSet(a)) return uniqueMembers(members, a);
     if (set && aggregateKind(a) === undefined) return uniqueMembers([...a, ...members]);
     const out: Aggregate = [...a, ...members];
-    return markAggregate(out, aggregateKind(a) ?? aggregateKind(b));
+    return markAggregate(out, aggregateKind(a) ?? aggregateKind(b), a[ELEMENT_TYPE] ?? (isAggregate(b) ? b[ELEMENT_TYPE] : undefined));
   }
   if (isAggregate(b)) {
     const out: Aggregate = [a, ...b];
-    return set ? uniqueMembers(out) : markAggregate(out, aggregateKind(b));
+    return set ? uniqueMembers(out) : markAggregate(out, aggregateKind(b), b[ELEMENT_TYPE]);
   }
   const x = prim(a);
   const y = prim(b);

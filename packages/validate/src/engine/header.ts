@@ -8,6 +8,7 @@ import { headerRecords } from '../runtime/step-reader.js';
 import type { ValidationFinding } from './findings.js';
 
 const HEADER_ATTRIBUTES: Record<string, Array<[name: string, list: boolean]>> = {
+  FILE_SCHEMA: [['schema_identifiers', true]],
   FILE_DESCRIPTION: [['description', true], ['implementation_level', false]],
   FILE_NAME: [
     ['name', false], ['time_stamp', false], ['author', true], ['organization', true],
@@ -25,7 +26,7 @@ export function checkHeader(text: string, out: ValidationFinding[]): void {
     out.push({ category: 'header', rule: 'header-section', message: 'No HEADER section' });
     return;
   }
-  for (const entity of [...Object.keys(HEADER_ATTRIBUTES), 'FILE_SCHEMA']) {
+  for (const entity of Object.keys(HEADER_ATTRIBUTES)) {
     if ((records.get(entity)?.length ?? 0) > 1) {
       out.push({ category: 'header', rule: 'duplicate-header-record', message: `Multiple ${entity} records in HEADER` });
     }

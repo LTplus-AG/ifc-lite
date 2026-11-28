@@ -5,7 +5,7 @@
 import { EntityInstance } from './instance.js';
 import type { TypeRef } from './schema-meta.js';
 import type { SchemaRuntime } from './schema-runtime.js';
-import { isSet, StepInteger, StepReal, Typed, type Value } from './values.js';
+import { aggregateKind, StepInteger, StepReal, Typed, type Value } from './values.js';
 
 /** Compare nested aggregates using their declaration and entities using instance identity. */
 export function uniqueAggregate(items: Value[], type?: TypeRef, schema?: SchemaRuntime): boolean {
@@ -27,13 +27,23 @@ export function uniqueAggregate(items: Value[], type?: TypeRef, schema?: SchemaR
     const children = value.map(member => key(member, aggregate?.of));
     // An indeterminate comparison cannot establish that two members are duplicates.
     if (children.includes(undefined)) return undefined;
-    if (isSet(value) || aggregate?.kind === 'SET' || aggregate?.kind === 'BAG') {
+    const kind = !aggregate || aggregate.kind === 'AGGREGATE' ? aggregateKind(value) : aggregate.kind;
+    if (kind === 'SET' || kind === 'BAG') {
       return children.sort((a, b) => {
         const left = JSON.stringify(a), right = JSON.stringify(b);
         return left < right ? -1 : left > right ? 1 : 0;
       });
     }
     return children;
+  }
+  // Two tagged alternatives retain their type, while a bare member may equal
+  // the payload of either. Index bare values separately for that comparison.
+  if (items.some(item => item instanceof Typed)) {
+    const bare = new Set(items.flatMap(item => {
+      const value = item instanceof Typed ? undefined : key(item, type);
+      return value === undefined ? [] : [JSON.stringify(value)];
+    }));
+    if (bare.size && items.some(item => item instanceof Typed && bare.has(JSON.stringify(key(item.value, type))))) return false;
   }
   const seen = new Set<string>();
   for (const item of items) {

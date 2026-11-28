@@ -13,7 +13,7 @@ import { EvaluationError } from './errors.js';
 import { EntityInstance } from './instance.js';
 import { isTrue } from './logic.js';
 import type { Model } from './model.js';
-import { BinaryValue, int, isAggregate, lowerBound, markAggregate, aggregateKind, num, prim, Ref, StepReal, Typed, UNKNOWN, type Aggregate, type Logical, type Value } from './values.js';
+import { ELEMENT_TYPE, withLowerBound, BinaryValue, int, isAggregate, lowerBound, markAggregate, aggregateKind, num, prim, Ref, StepReal, Typed, UNKNOWN, type Aggregate, type Logical, type Value } from './values.js';
 
 function unwrap(v: Value): Value {
   return v instanceof Typed ? unwrap(v.value) : v;
@@ -94,8 +94,12 @@ export function usedIn(m: Model, v: Value, role: Value): Value {
 export function query(source: Value, predicate: (item: Value) => Value): Value {
   const a = unwrap(source);
   if (!isAggregate(a)) return [];
-  const out = a.filter((item) => isTrue(predicate(item)));
-  return markAggregate(out, aggregateKind(a));
+  const kind = aggregateKind(a);
+  const matches = (item: Value) => isTrue(predicate(item));
+  const out = kind === 'ARRAY'
+    ? withLowerBound(a.map(item => matches(item) ? item : undefined), lowerBound(a))
+    : a.filter(matches);
+  return markAggregate(out, kind, a[ELEMENT_TYPE]);
 }
 
 /** `[a, b : n, ...]`; a repeat count applies to the item it follows. */

@@ -8,7 +8,7 @@
  * refinements, so an authoring tool rejects the value before it is written.
  */
 
-import type { EntityDecl, Expr, FunctionDecl, Stmt } from '../express/ast.js';
+import type { EntityDecl, Expr, FunctionDecl, Stmt, TypeSpec } from '../express/ast.js';
 import type { SchemaIndex } from './schema-index.js';
 import { enumQualifier, resolveCall, resolveIdentifier } from './symbols.js';
 import { Scope } from './translate-context.js';
@@ -37,7 +37,13 @@ export function isLocalRule(expr: Expr, declaring: EntityDecl, concrete: EntityD
     return dependency(fn, () => {
       const scope = new Scope('function');
       for (const p of [...fn.params, ...fn.locals]) scope.define(p.name, p.name, p.type);
-      return fn.locals.every(v => !v.init || visit(v.init, scope)) && fn.body.every(s => statement(s, scope));
+      function localType(type: TypeSpec): boolean {
+        const local = (e?: Expr) => !e || visit(e, scope);
+        if (type.k === 'aggregate') return local(type.low) && local(type.high) && localType(type.of);
+        return type.k !== 'simple' || local(type.width);
+      }
+      return [...fn.params, ...fn.locals].every(v => localType(v.type)) && localType(fn.returns)
+        && fn.locals.every(v => !v.init || visit(v.init, scope)) && fn.body.every(s => statement(s, scope));
     });
   }
 

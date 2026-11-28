@@ -179,7 +179,7 @@ it.each([
     expect(report.schemaIdentifiers).toEqual(identifiers);
     if (schema === 'unsupported') {
       expect(report.valid).toBe(false);
-      expect(report.findings.map(f => f.rule)).toEqual(['schema-not-supported']);
+      expect(report.findings.map(f => f.rule)).toEqual(identifiers.length ? ['schema-not-supported'] : ['schema-not-supported', 'FILE_SCHEMA.schema_identifiers']);
       expect(report.stats.entityRuleEvaluations).toBe(0);
     } else {
       expect(report.findings.length).toBeGreaterThan(0);
@@ -219,3 +219,12 @@ it('accepts closed literals and comments, whole exchange files and DATA fragment
     expect((await validateStepText(text, { schema, categories: ['schema'] })).findings).toEqual([]);
   }
 });
+
+it.each([["('IFC4',42)", 'IFC4_ADD2_TC1', true], ['()', 'unsupported', true], ["('IFC4')", 'IFC4_ADD2_TC1', false]] as const)(
+  'validates FILE_SCHEMA members before selecting %s (#11647)', async (identifiers, schema, invalid) => {
+    const text = file('').replace("FILE_SCHEMA(('IFC4'));", () => `FILE_SCHEMA(${identifiers});`);
+    const report = await validateStepText(text);
+    expect(report.schema).toBe(schema);
+    expect(report.findings.some(f => f.category === 'header' && f.attribute === 'FILE_SCHEMA.schema_identifiers')).toBe(invalid);
+  },
+);

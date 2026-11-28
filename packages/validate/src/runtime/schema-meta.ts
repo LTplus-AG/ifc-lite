@@ -72,7 +72,8 @@ export interface SchemaMeta {
 export type EntityRuleFn = (self: EntityInstance, m: Model) => Value;
 export type TypeRuleFn = (self: Value, m: Model) => Value;
 export type DerivedFn = (self: EntityInstance, m: Model) => Value;
-export type GlobalRuleFn = (m: Model) => Array<[label: string, result: Value]>;
+type GlobalLabelResult = [label: string, result: Value];
+export type GlobalRuleFn = (m: Model, evaluate?: (label: string, check: () => Value) => GlobalLabelResult) => GlobalLabelResult[];
 
 export interface CompiledRule<F> {
   label: string;

@@ -9,9 +9,11 @@
 
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { IfcServerClient } from './client.js';
-import { METADATA_HEADER_TIMEOUT_MS } from './request-deadline.js';
-import { HEADER_TIMEOUT_MS } from './poll-cached-data.js';
 import { IfcServerError } from './server-error.js';
+
+// The header budgets of `pollCachedData` and `getMetadata`, as the client documents them.
+const HEADER_TIMEOUT_MS = 30_000;
+const METADATA_HEADER_TIMEOUT_MS = 30_000;
 
 beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.useRealTimers(); });

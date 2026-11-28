@@ -13,9 +13,9 @@
  * guarantee stops being observable on the client.
  */
 
-import { decodeParquetGeometry, decodeParquetGeometryShapes } from './parquet-decoder.js';
+import { decodeParquetGeometry, readFlatTables } from './parquet-decoder.js';
 import { decodeCrossBatch, decodeCrossBatchShapes, StreamShapeStore } from './parquet-stream-shapes.js';
-import { SharedShapeTracker, type SharedShapeGeometry } from './parquet-shared-shapes.js';
+import { buildSharedShapesFromTables, SharedShapeTracker, type SharedShapeGeometry } from './parquet-shared-shapes.js';
 import type {
   ModelMetadata,
   ParquetBatch,
@@ -134,7 +134,7 @@ export async function consumeParquetStream(
                 // A batch without bases has batch-local offsets: its shapes join within it only.
                 decoded = crossBatch
                   ? await decodeCrossBatchShapes(bytes.buffer, shapes, tracker, vertex_base, index_base, event.batch_number)
-                  : await decodeParquetGeometryShapes(bytes.buffer, false);
+                  : await readFlatTables(bytes.buffer).then((t) => buildSharedShapesFromTables(t.meshArrow, t.vertexArrow, t.indexArrow, undefined, false));
               }
               const { meshes, shapes: shared } = decoded;
               const decodeTime = performance.now() - decodeStart;

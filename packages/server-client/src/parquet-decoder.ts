@@ -108,18 +108,17 @@ export async function decodeParquetGeometry(data: ArrayBuffer): Promise<MeshData
   return buildMeshesFromTables(meshArrow, vertexArrow, indexArrow);
 }
 
-/** The three tables of one flat geometry blob, as Arrow tables. */
 /**
  * {@link decodeParquetGeometry}, keeping blocks that several mesh rows name as
- * one shape with its occurrences (`parquet-shared-shapes.ts`). `streamWide`:
- * the blob is the whole model (a cached or uploaded result), not one stream
- * batch decoded on its own.
+ * one shape with its occurrences (`parquet-shared-shapes.ts`). The blob is a
+ * whole model (a cached or uploaded result), so its block offsets are model-wide.
  */
-export async function decodeParquetGeometryShapes(data: ArrayBuffer, streamWide = true): Promise<SharedShapeGeometry> {
+export async function decodeParquetGeometryShapes(data: ArrayBuffer): Promise<SharedShapeGeometry> {
   const { meshArrow, vertexArrow, indexArrow } = await readFlatTables(data);
-  return buildSharedShapesFromTables(meshArrow, vertexArrow, indexArrow, undefined, streamWide);
+  return buildSharedShapesFromTables(meshArrow, vertexArrow, indexArrow, undefined, true);
 }
 
+/** The three tables of one flat geometry blob, as Arrow tables. */
 export interface FlatTables {
   meshArrow: ArrowTableLike;
   vertexArrow: ArrowTableLike;

@@ -10,6 +10,15 @@
           "bbox": {"value": {"min": [0, 0, 0], "max": [1, 1, 1]}, "abs_tol": 0.001},
           "area": {"value": 6, "abs_tol": 0.001}
         }
+      },
+      "2Fb0Lq7mWnR4xKc9Td1Hs5": {
+        "name": "Fallback box with no Body",
+        "class": "Controls",
+        "why": "Body-FallBack is the alternative body. With no Body representation it is the only body geometry and must still be drawn: a 2 m box at x=5.",
+        "checks": {
+          "present": {"value": true},
+          "bbox": {"value": {"min": [5, 0, 0], "max": [7, 2, 2]}, "abs_tol": 0.001}
+        }
       }
     }
   },
@@ -67,11 +76,12 @@
       "2iDBsnXamZ_Q$CpDr1Rb8O": {
         "name": "Right angle swept disk with a 1 m fillet",
         "class": "Polygonal swept disk",
-        "why": "IfcSweptDiskSolidPolygonal replaces the two 1 m tangent ends with a quarter of a 1 m radius circle. Circular sections of radius 0.1 m integrated along the filleted path give π × 0.1² × (8 + π/2) m³.",
+        "why": "IfcSweptDiskSolidPolygonal replaces the two 1 m tangent ends with a quarter of a 1 m radius circle. Circular sections of radius 0.1 m integrated along the filleted path give π × 0.1² × (8 + π/2) m³. Area is 2π × 0.1 × (8 + π/2) + 2π × 0.1² = 6.076 m², against 6.346 m² for an unfilleted corner.",
         "xfail": "swept-disk-polygonal",
         "checks": {
           "present": {"value": true},
-          "volume": {"value": 0.3006754342926303, "abs_tol": 0.006}
+          "volume": {"value": 0.3006754342926303, "abs_tol": 0.006},
+          "area": {"value": 6.076, "abs_tol": 0.06}
         }
       }
     }
@@ -249,11 +259,11 @@
       "3zWHfxOyI71XCFEMRjzFwN": {
         "name": "Far host with raw-coordinate B-rep opening",
         "class": "Native RTC opening cut",
-        "why": "IfcRelVoidsElement subtracts the cutter. A 2 m × 1 m × 1 m host loses the portion beyond local x=10001.0003 m, leaving length 1.0003 m and the same volume in m³. The 1 mm tolerance covers f32 rounding of raw meshed coordinates at this scale.",
+        "why": "IfcRelVoidsElement subtracts the cutter. A 2 m × 1 m × 1 m host loses the portion beyond local x=10001.0003 m, leaving length 1.0003 m and the same volume in m³. The 0.1 mm tolerance is below the f32 spacing at 10 km (about 1 mm), so a cut quantised to f32 fails.",
         "xfail": "native-rtc-opening",
         "checks": {
-          "volume": {"value": 1.0003, "abs_tol": 0.001},
-          "bbox": {"value": {"min": [15000, 5012, 0], "max": [15001.0003, 5013, 1]}, "abs_tol": 0.001}
+          "volume": {"value": 1.0003, "abs_tol": 0.0001},
+          "bbox": {"value": {"min": [15000, 5012, 0], "max": [15001.0003, 5013, 1]}, "abs_tol": 0.0001}
         }
       }
     }
@@ -317,19 +327,23 @@
       "3aEnx9FTLUcfDpWvNuGK_3": {
         "name": "Red extrusion under one clipping result",
         "class": "Boolean operand style",
-        "why": "IfcStyledItem assigns red to the swept solid. IfcBooleanClippingResult removes half of its volume while retaining the styled first-operand surfaces. The teal IfcMaterial is the occurrence default.",
+        "why": "IfcStyledItem assigns red to the swept solid. IfcBooleanClippingResult removes half of its volume while retaining the styled first-operand surfaces. The teal IfcMaterial is the occurrence default. The spec gives the cut cap no style of its own; by convention (IfcOpenShell, and Revit's export intent) it inherits the first operand's, so the result is one colour.",
         "xfail": "boolean-operand-style",
         "checks": {
-          "colour": {"value": [[1, 0, 0, 1]], "abs_tol": 0.0001}
+          "colour": {"value": [[1, 0, 0, 1]], "abs_tol": 0.0001},
+          "bbox": {"value": {"min": [8, 0, 0], "max": [9, 1, 0.5]}, "abs_tol": 0.001},
+          "volume": {"value": 0.5, "abs_tol": 0.001}
         }
       },
       "0Ocy5YMLqYaUNne4YFSe9p": {
         "name": "Red extrusion under two clipping results",
         "class": "Boolean operand style",
-        "why": "IfcBooleanClippingResult allows another clipping result as FirstOperand. Both differences preserve surviving faces of the original red IfcStyledItem, over the teal occurrence default.",
+        "why": "IfcBooleanClippingResult allows another clipping result as FirstOperand. Both differences preserve surviving faces of the original red IfcStyledItem, over the teal occurrence default. Cut caps inherit the first operand's style by the same convention.",
         "xfail": "boolean-operand-style",
         "checks": {
-          "colour": {"value": [[1, 0, 0, 1]], "abs_tol": 0.0001}
+          "colour": {"value": [[1, 0, 0, 1]], "abs_tol": 0.0001},
+          "bbox": {"value": {"min": [8, 0, 0], "max": [9, 1, 0.25]}, "abs_tol": 0.001},
+          "volume": {"value": 0.25, "abs_tol": 0.001}
         }
       },
       "0C5w4CSX4ZUGVMQrvD4zrA": {
@@ -374,10 +388,11 @@
       "1ZM3rWtSHsC1ziJzIV1O_w": {
         "name": "Right angle mitered swept disk",
         "class": "Swept disk corners",
-        "why": "IfcSweptDiskSolid §8.8.3.43.1 requires a half-angle miter. Each 5 m leg ends in an oblique cut whose signed length offset is linear in the transverse disk coordinate and integrates to zero. Volume is π × 0.1² × (5 + 5) m³, with no net corner correction.",
+        "why": "IfcSweptDiskSolid joins directrix segments with a miter at half angle (IFC4.3 IfcSweptDiskSolid). Each 5 m leg ends in an oblique cut whose signed length offset is linear in the transverse disk coordinate and integrates to zero. Volume is π × 0.1² × (5 + 5) m³, with no net corner correction. A butt joint has the same volume, so the bounds check the miter: the outer corner reaches 5 + r·tan 45° = 5.1 m.",
         "xfail": "swept-disk-corners",
         "checks": {
-          "volume": {"value": 0.3141592653589793, "abs_tol": 0.006}
+          "volume": {"value": 0.3141592653589793, "abs_tol": 0.006},
+          "bbox": {"value": {"min": [0, -0.1, 1.9], "max": [5.1, 5.0, 2.1]}, "abs_tol": 0.002}
         }
       }
     }

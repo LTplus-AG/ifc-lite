@@ -131,7 +131,7 @@ The geometry-gated quick lane scores the installed native wheel at medium
 tessellation quality. The scorer unsets `IFC_LITE_LOCAL_FRAME` before loading
 the binding and checks the opening fixture's RTC offset. A failed control or
 promoted probe fails CI. An `xfail` probe that passes also fails CI until its
-tag is removed. Each known gap has its own kebab-case tag. IfcOpenShell
+tag is removed. Each defect class has its own kebab-case tag. IfcOpenShell
 provides an optional advisory comparison with the same expected values.
 
 ## CI

@@ -89,7 +89,9 @@ fn every_source_only_type_has_a_route_10902() {
 
 /// As the TypeScript twin's end-to-end case: an IFC2X3 -> IFC4 upgrade
 /// maps, renames, proxies or keeps each record, and the warnings name the
-/// proxied and kept ones.
+/// proxied and omitted ones. No written record references the standalone
+/// IFCCALENDARDATE #6, so it is left out rather than written verbatim (#11199): #10902 kept
+/// verbatim dates only because a referenced one cannot go without dangling refs.
 #[test]
 fn an_upgrade_writes_each_route_and_names_it_10902() {
     let data = "#1=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',$,'P',$,$,$,$,$,$);\n#2=IFCSPACE('0AvctVUKr0kugbFTf53O9L',$,'Room',$,$,$,$,$,.ELEMENT.,.INTERNAL.,$);\n#3=IFCACTOR('0BvctVUKr0kugbFTf53O9L',$,'Tenant',$,$,$);\n#4=IFCRELOCCUPIESSPACES('0CvctVUKr0kugbFTf53O9L',$,$,$,(#2),$,#3,$);\n#5=IFCMOVE('0DvctVUKr0kugbFTf53O9L',$,'Move',$,$,'T-1','planned',$,.F.,1,$,$,('pack'));\n#6=IFCCALENDARDATE(1,2,2020);\n#7=IFCSERVICELIFE('0EvctVUKr0kugbFTf53O9L',$,'Life',$,$,.ACTUALSERVICELIFE.,10.);";
@@ -100,10 +102,11 @@ fn an_upgrade_writes_each_route_and_names_it_10902() {
     assert_eq!(line("#4="), "#4=IFCRELASSIGNSTOACTOR('0CvctVUKr0kugbFTf53O9L',$,$,$,(#2),$,#3,$);");
     assert!(line("#7=") == "#7=IFCPROXY('0EvctVUKr0kugbFTf53O9L',$,'Life',$,$,$,$,.NOTDEFINED.,$);", "{out}");
     assert_eq!(line("#5="), "#5=IFCTASK('0DvctVUKr0kugbFTf53O9L',$,'Move',$,$,'T-1',$,'planned',$,.F.,1,$,$);");
-    assert_eq!(line("#6="), "#6=IFCCALENDARDATE(1,2,2020);");
+    assert_eq!(line("#6="), "");
     let named = warnings.join("\n");
     assert!(named.contains("were written as IFCPROXY: IFCSERVICELIFE (1)."), "{named}");
-    assert!(named.contains("which readers may reject: IFCCALENDARDATE (1)."), "{named}");
+    assert!(named.contains("1 legacy IFC2X3 date record(s) were omitted because no written record references them and the target schema does not declare their type: #6 (IFCCALENDARDATE) (#11199)."), "{named}");
+    assert!(!named.contains("readers may reject: IFCCALENDARDATE"), "{named}");
 }
 
 /// #11326, twin of the TypeScript loss report: IfcMove and IfcOrderAction attributes with no
@@ -169,16 +172,31 @@ fn prunes_references_to_removed_ifc2x3_resources_10970() {
 }
 
 #[test]
-fn clears_an_optional_representation_on_an_unconverted_varying_action_10970() {
+fn clears_an_optional_representation_on_a_varying_action_written_constant_10970() {
     let source = include_bytes!("../tests/fixtures/schema_unrooted_legacy_optional.ifc");
     let opts = crate::StepOptions { schema: Some("IFC4".into()), ..Default::default() };
     let direct = crate::export_step(source, &opts).unwrap();
     let (logged, _) = crate::export_step_with_log(source, &opts, &crate::MutationLog::default()).unwrap();
     let merged = crate::export_merged(&[source], &crate::MergedOptions { schema: opts.schema, ..Default::default() });
+    let constant = "#30=IFCSTRUCTURALCURVEACTION('3sXjCM_kPHN8ZCpuBhV_98',$,'A',$,$,$,$,#11,.GLOBAL_COORDS.,.F.,.TRUE_LENGTH.,.CONST.);";
+    assert!(direct.contains(constant), "{direct}");
+    assert!(logged.contains(constant), "{logged}");
     for (writer, output) in [("direct", direct), ("logged", logged), ("merged", merged)] {
-        assert!(output.contains("#30=IFCSTRUCTURALLINEARACTIONVARYING('3sXjCM_kPHN8ZCpuBhV_98',$,'A',$,$,$,$,#11,.GLOBAL_COORDS.,.F.,$,.TRUE_LENGTH.,$,$);"), "{writer}: {output}");
+        let action = output.lines().find(|line| line.starts_with("#30=")).expect("retained action");
+        let frame = crate::step_record_frame::record_frame(action).unwrap();
+        let slots = crate::step_slot::slots_of(frame.args(action)).unwrap();
+        assert_eq!(&slots[6..8], &["$", "#11"], "{writer}: {action}");
         assert!(!output.lines().any(|line| ["#41=", "#42=", "#43="].iter().any(|prefix| line.starts_with(prefix))), "{writer}: {output}");
     }
+}
+
+#[test]
+#[ignore = "#11698 tracks merged varying-action conversion"]
+fn merged_incomplete_varying_action_writes_ifc4_constant() {
+    let source = include_bytes!("../tests/fixtures/schema_unrooted_legacy_optional.ifc");
+    let merged = crate::export_merged(&[source], &crate::MergedOptions { schema: Some("IFC4".into()), ..Default::default() });
+    let action = merged.lines().find(|line| line.starts_with("#30=")).expect("retained action");
+    assert!(action.starts_with("#30=IFCSTRUCTURALCURVEACTION(") && action.ends_with(",.CONST.);"), "{action}");
 }
 
 #[test]

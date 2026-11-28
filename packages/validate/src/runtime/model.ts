@@ -65,10 +65,15 @@ export function dataStoreRecords(store: StepRecordSource): RecordProvider {
   const duplicateIds: number[] = [];
   const syntaxErrors: string[] = [];
   const saved = new Map<number, { type: string; text: string }>();
+  const scannedTypes = new Map<number, string>();
   // Enumerate physical statements because a malformed one may have no index entry.
   for (const r of splitStepRecords(sourceChunks(store.source), message => syntaxErrors.push(message))) {
     if (ids.has(r.id)) duplicateIds.push(r.id);
-    else if (!byId.get(r.id)) saved.set(r.id, r);
+    else {
+      const indexed = byId.get(r.id);
+      if (!indexed) saved.set(r.id, r);
+      else if (!indexed.type) scannedTypes.set(r.id, r.type);
+    }
     ids.add(r.id);
   }
   if (duplicateIds.length) {
@@ -82,7 +87,7 @@ export function dataStoreRecords(store: StepRecordSource): RecordProvider {
   return {
     duplicateIds, syntaxErrors,
     ids: () => ids.keys(),
-    type: (id) => saved.get(id)?.type ?? byId.get(id)?.type?.toUpperCase(),
+    type: (id) => saved.get(id)?.type ?? scannedTypes.get(id) ?? byId.get(id)?.type?.toUpperCase(),
     text: (id) => {
       const record = saved.get(id);
       if (record) return record.text;

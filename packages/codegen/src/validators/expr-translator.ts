@@ -102,14 +102,11 @@ export class ExpressionTranslator {
 
   private attributeType(owner: EntityDecl | undefined, name: string): TypeSpec | undefined {
     if (!owner) return undefined;
-    for (const level of this.index.chain(owner).reverse()) {
-      const attr = [...level.explicit, ...level.derived, ...level.inverse].find(a => a.name.toUpperCase() === name.toUpperCase());
-      if (!attr) continue;
-      if ('type' in attr) return attr.type;
-      const of: TypeSpec = { k: 'named', name: attr.entity };
-      return attr.aggregate ? { k: 'aggregate', kind: attr.aggregate, of, optional: false, unique: false } : of;
-    }
-    return undefined;
+    const attr = this.index.attribute(owner, name)?.attribute;
+    if (!attr) return undefined;
+    if ('type' in attr) return attr.type;
+    const of: TypeSpec = { k: 'named', name: attr.entity };
+    return attr.aggregate ? { k: 'aggregate', kind: attr.aggregate, of, optional: false, unique: false } : of;
   }
 
   expressionType(e: Expr, scope: Scope): TypeSpec | undefined {
@@ -157,9 +154,9 @@ export class ExpressionTranslator {
     if (v) return v.js;
     const upper = name.toUpperCase();
     if (scope.entity) {
-      const kind = this.index.attributesOf(scope.entity).get(upper);
-      if (kind) {
-        if (kind === 'derived') this.ctx.checkDerived(upper, scope.entity);
+      const attr = this.index.attribute(scope.entity, upper)?.attribute;
+      if (attr) {
+        if ('expr' in attr) this.ctx.checkDerived(upper, scope.entity);
         return `r.attr(self, ${JSON.stringify(upper)})`;
       }
     }
@@ -180,18 +177,8 @@ export class ExpressionTranslator {
     if (!this.index.attributeNames.has(upper)) throw new UnsupportedConstruct(`no entity declares attribute ${e.name}`);
     const owner = this.receiver(e.base, scope);
     const concrete = e.base.k === 'group' ? this.receiver(e.base.base, scope) : undefined;
-    if (e.base.k === 'group' && concrete) {
-      const group = e.base.entity.toUpperCase();
-      for (const level of this.index.chain(concrete).reverse()) {
-        const override = [...level.explicit, ...level.derived].find(a =>
-          a.redeclares?.entity.toUpperCase() === group && a.redeclares.attribute.toUpperCase() === upper);
-        if (override) {
-          this.ctx.checkDerived(override.name.toUpperCase(), level);
-          break;
-        }
-      }
-    }
-    this.ctx.checkDerived(upper, owner);
+    if (e.base.k === 'group' && concrete) this.ctx.checkDerived(upper, concrete, e.base.entity);
+    else this.ctx.checkDerived(upper, owner);
     const group = e.base.k === 'group' ? `, ${JSON.stringify(e.base.entity.toUpperCase())}` : '';
     return `r.attr(${this.translate(e.base, scope)}, ${JSON.stringify(upper)}${group})`;
   }

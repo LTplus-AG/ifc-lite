@@ -74,6 +74,10 @@ export function checkUniqueRules(m: Model, out: ValidationFinding[]): void {
       const seen = new Map<string, EntityInstance>();
       const attributes = unique.attributes.map(attribute => {
         const name = attribute.toUpperCase();
+        if (name.startsWith('SELF\\')) {
+          const [group, field] = name.slice(5).split('.');
+          return { name: field, group };
+        }
         const slot = entity.slot(name);
         const group = slot?.k === 'explicit' ? slot.attribute.declaredBy.toUpperCase() : entity.upper;
         return { name, group };

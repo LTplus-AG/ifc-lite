@@ -26,6 +26,7 @@ export interface InverseMeta {
   name: string;
   entity: string;
   forAttribute: string;
+  forGroup?: string;
   aggregate?: 'SET' | 'BAG';
   low: number;
   high?: number;

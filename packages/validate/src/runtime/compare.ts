@@ -67,7 +67,10 @@ function* unorderedEqual(a: Value[], b: Value[], ownerA?: EntityInstance, ownerB
 }
 
 function* pairResult([a, b, ownerA, ownerB]: Pair, identity: boolean, active: ActivePairs): Comparison {
-  if (a instanceof Typed && b instanceof Typed && a.type.toUpperCase() !== b.type.toUpperCase()) return false;
+  if (a instanceof Typed && b instanceof Typed) {
+    if (a.type.toUpperCase() !== b.type.toUpperCase()) return false;
+    return yield [a.value, b.value, ownerA, ownerB];
+  }
   const rawA = prim(a), rawB = prim(b);
   const x = rawA instanceof Ref && ownerA?.model ? ownerA.model.get(rawA.id) : rawA;
   const y = rawB instanceof Ref && ownerB?.model ? ownerB.model.get(rawB.id) : rawB;

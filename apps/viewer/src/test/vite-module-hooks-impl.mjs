@@ -15,6 +15,18 @@ const ICON_PREFIX = '~icons/';
 /** Vite's raw-text import suffix (`./thing.ts?raw` → the file's source string). */
 const RAW_SUFFIX = '?raw';
 
+/**
+ * Vite's asset-URL imports (`./thing.wasm?url`, `pkg/worker.mjs?worker&url`):
+ * the default export is the file's URL, and the file itself is never
+ * evaluated. Node would otherwise evaluate the target, so importing a module
+ * that only names a worker's URL (location-map-lifecycle.ts names maplibre's
+ * tile worker, which needs a worker's `self`) ran that worker on the main
+ * thread under `tsx --test`.
+ */
+const URL_SUFFIXES = ['?worker&url', '?url'];
+/** Kept on the resolved URL so `load` can tell these apart from a plain import. */
+const URL_MARKER = '?vite-asset-url';
+
 /** Absolute URL of the stub every `~icons/*` specifier collapses onto. */
 const ICON_STUB = new URL('./icon-stub.tsx', import.meta.url).href;
 
@@ -69,10 +81,19 @@ export async function resolve(specifier, context, nextResolve) {
     const base = await nextResolve(specifier.slice(0, -RAW_SUFFIX.length), context);
     return { ...base, url: base.url + RAW_SUFFIX, shortCircuit: true };
   }
+  const urlSuffix = URL_SUFFIXES.find((suffix) => specifier.endsWith(suffix));
+  if (urlSuffix) {
+    const base = await nextResolve(specifier.slice(0, -urlSuffix.length), context);
+    return { url: base.url + URL_MARKER, shortCircuit: true, format: 'module' };
+  }
   return nextResolve(specifier, context);
 }
 
 export async function load(url, context, nextLoad) {
+  if (url.endsWith(URL_MARKER)) {
+    const assetUrl = url.slice(0, -URL_MARKER.length);
+    return { source: `export default ${JSON.stringify(assetUrl)};\n`, format: 'module', shortCircuit: true };
+  }
   if (url.endsWith(RAW_SUFFIX)) {
     // Vite's `?raw` is the file's TEXT, so read it rather than evaluating it.
     const text = readFileSync(fileURLToPath(url.slice(0, -RAW_SUFFIX.length)), 'utf8');

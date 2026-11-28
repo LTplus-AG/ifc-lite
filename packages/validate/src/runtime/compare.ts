@@ -30,7 +30,6 @@ function instancesEqual(a: EntityInstance, b: EntityInstance, depth: number): Lo
   let unknown = false;
   for (const [i, attr] of a.entity.attributes.entries()) {
     const x = a.attributes[i], y = b.attributes[i];
-    if (x === undefined && y === undefined) continue;
     const result = equal(storedValue(x, attr.type, a), storedValue(y, attr.type, b), depth + 1, a, b);
     if (result === false) return false;
     if (result === UNKNOWN) unknown = true;
@@ -64,7 +63,6 @@ function valuesEqual(a: Value[], b: Value[], depth: number, ownerA?: EntityInsta
   for (let i = 0; i < a.length; i++) {
     const x = ownerA ? resolveRef(a[i], ownerA) : a[i];
     const y = ownerB ? resolveRef(b[i], ownerB) : b[i];
-    if (x === undefined && y === undefined) continue;
     const r = equal(x, y, depth, ownerA, ownerB);
     if (r === false) return false;
     if (r === UNKNOWN) unknown = true;

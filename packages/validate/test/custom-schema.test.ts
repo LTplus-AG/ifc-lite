@@ -589,3 +589,13 @@ it('uses the same character positions for LENGTH, string indexing and substrings
   expect(report.stats.entityRuleEvaluations).toBe(5);
   expect(report.findings).toEqual([]);
 });
+
+it('keeps missing aggregate elements and entity attributes indeterminate in comparisons (#11647)', async () => {
+  const { schema } = generated(`SCHEMA S; ENTITY Item; N : OPTIONAL INTEGER; END_ENTITY;
+ENTITY E; A : Item; B : Item; WHERE
+  Holes : ([?,2] IN [[?,2]]) = UNKNOWN; Mismatch : ([?,2] = [?,3]) = FALSE;
+  Distinct : (A = B) = UNKNOWN; Identical : A = A; END_ENTITY; END_SCHEMA;`);
+  const report = await validateStepText('DATA;#1=ITEM($);#2=ITEM($);#3=E(#1,#2);ENDSEC;', { schema, categories: ['entity_rule'] });
+  expect(report.stats.entityRuleEvaluations).toBe(4);
+  expect(report.findings).toEqual([]);
+});

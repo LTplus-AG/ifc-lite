@@ -17,6 +17,7 @@ import { createSceneBatch } from './scene-batch-upload.js';
 import type { BatchQuantization } from './scene-derived-batches.js';
 import { latticeCollapsesGeometry, MAX_COLLAPSED_AREA_FRACTION } from './quantize.js';
 import { mergeGeometry } from './scene-geometry.js';
+import { Scene } from './scene.js';
 
 (globalThis as Record<string, unknown>).GPUBufferUsage = {
   MAP_READ: 1, MAP_WRITE: 2, COPY_SRC: 4, COPY_DST: 8, INDEX: 16,
@@ -91,12 +92,18 @@ function collapses(...meshes: MeshData[]): boolean {
   return latticeCollapsesGeometry(merged.vertexData, STRIDE, merged.indices, meshes);
 }
 
-function fakeDevice(): GPUDevice {
+function fakeDevice(vertexWrites: number[] = []): GPUDevice {
   return {
     limits: { maxBufferSize: 1 << 30, maxStorageBufferBindingSize: 1 << 30 },
-    createBuffer: (desc: GPUBufferDescriptor) => ({ size: desc.size, destroy() {} }),
+    createBuffer: (desc: GPUBufferDescriptor) => ({ size: desc.size, usage: desc.usage, destroy() {} }),
     createBindGroup: () => ({}),
-    queue: { writeBuffer: () => {} },
+    createCommandEncoder: () => ({ copyBufferToBuffer() {}, finish: () => ({}) }),
+    queue: {
+      submit() {},
+      writeBuffer(buffer: GPUBuffer, _offset: number, data: ArrayBufferView) {
+        if (buffer.usage & GPUBufferUsage.VERTEX) vertexWrites.push(data.byteLength);
+      },
+    },
   } as unknown as GPUDevice;
 }
 const fakePipeline = { getUniformBufferSize: () => 256, getBindGroupLayout: () => ({}) } as unknown as Parameters<typeof createSceneBatch>[3];
@@ -118,6 +125,27 @@ describe('lattice collapse guard (#9068)', () => {
     const split = { p: plate.i.flatMap(i => plate.p.slice(3 * i, 3 * i + 3)), i: plate.i.map((_, i) => i) };
     const mixed = join([box(0, 0, 0, 5, 0.2, 3), split]);
     assert.equal(batch([mesh(1, mixed.p, mixed.i)], 'auto').quantized, undefined);
+  });
+
+  it('isolates the collapsed-rim entity and reuses its f32 stream upload at finalize (#11840)', () => {
+    const plate = box(7, 0, 0, 7.6, 0.6, 0.0001);
+    const mixed = join([box(0, 0, 0, 5, 0.2, 3), plate]);
+    const rim = mesh(1, mixed.p, mixed.i);
+    const wall = wallWithSliver(2);
+    const writes: number[] = [];
+    const device = fakeDevice(writes);
+    const scene = new Scene();
+    scene.setQuantizedBatches(true);
+    scene.appendToBatches([rim, wall], device, fakePipeline, true);
+    assert.deepStrictEqual(scene.getBatchedMeshes().map(b => [b.expressIds, !!b.quantized]), [
+      [[1], false], [[2], true],
+    ]);
+    writes.length = 0;
+    scene.finalizeStreaming(device, fakePipeline);
+    assert.deepStrictEqual(scene.getBatchedMeshes().map(b => [b.expressIds, !!b.quantized, b.indexCount]), [
+      [[1], false, rim.indices.length], [[2], true, wall.indices.length],
+    ]);
+    assert.deepStrictEqual(writes, [], 'both batches reuse their streamed vertex bytes');
   });
 
   it('flags the Ø2 mm rods of the reported footing', () => {

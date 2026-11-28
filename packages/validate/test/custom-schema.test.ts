@@ -518,3 +518,53 @@ END_ENTITY; END_SCHEMA;`);
   expect(report.stats.entityRuleEvaluations).toBe(5);
   expect(report.findings.map(f => [f.rule, f.category])).toEqual([['Probe.BadCtor', 'evaluation_error'], ['Probe.BadEdit', 'evaluation_error']]);
 });
+
+it('reports a failing derived UNIQUE tuple and continues the population (#11647)', async () => {
+  const { schema } = generated(`SCHEMA S; FUNCTION KeyOf(N : INTEGER) : INTEGER;
+CASE N OF 1 : RETURN(1); OTHERWISE : RETURN(2); END_CASE; END_FUNCTION;
+ENTITY E; N : OPTIONAL INTEGER; DERIVE K : INTEGER := KeyOf(N); UNIQUE U : K; END_ENTITY; END_SCHEMA;`);
+  const report = await validateStepText('DATA;#1=E($);#2=E(1);#3=E(1);ENDSEC;', { schema, categories: ['unique_rule'] });
+  expect(report.findings.map(f => [f.category, f.rule, f.instance])).toEqual([
+    ['evaluation_error', 'E.U', 1], ['unique_rule', 'E.U', 3],
+  ]);
+});
+
+it('resolves entity references inside typed aggregate SELECT members (#11647)', async () => {
+  const { schema } = generated(`SCHEMA S; ENTITY Item; N : INTEGER; END_ENTITY;
+TYPE Items = LIST OF Item; END_TYPE; TYPE Choice = SELECT (Items, Item); END_TYPE;
+ENTITY E; X : Choice; WHERE Different : X[1].N <> X[2].N; END_ENTITY; END_SCHEMA;`);
+  const report = await validateStepText('DATA;#1=ITEM(1);#2=ITEM(1);#3=ITEM(2);#4=E(ITEMS((#1,#2)));#5=E(ITEMS((#1,#3)));ENDSEC;', { schema, categories: ['entity_rule'] });
+  expect(report.findings.map(f => [f.rule, f.instance])).toEqual([['E.Different', 4]]);
+});
+
+it('intersects and subtracts entity SET members by instance identity (#11647)', async () => {
+  const { schema } = generated(`SCHEMA S; ENTITY Item; N : INTEGER; END_ENTITY;
+ENTITY E; A : SET OF Item; B : SET OF Item; X : Item; WHERE
+ Intersection : SIZEOF(A * B) = 0; Difference : SIZEOF(A - B) = 1;
+ ScalarDifference : SIZEOF(A - X) = 1; END_ENTITY; END_SCHEMA;`);
+  const report = await validateStepText('DATA;#1=ITEM(1);#2=ITEM(1);#3=E((#1),(#2),#2);#4=E((#1),(#1),#1);ENDSEC;', { schema, categories: ['entity_rule'] });
+  expect(report.findings.map(f => [f.rule, f.instance])).toEqual([
+    ['E.Intersection', 4], ['E.Difference', 4], ['E.ScalarDifference', 4],
+  ]);
+});
+
+it('checks element optionality on indexed writes (#11647)', async () => {
+  for (const optional of [true, false]) {
+    const { schema } = generated(`SCHEMA S; TYPE Pair = ARRAY [1:2] OF ${optional ? 'OPTIONAL ' : ''}INTEGER; END_TYPE;
+FUNCTION Clear : BOOLEAN; LOCAL A : Pair := [1,2]; END_LOCAL;
+A[1] := ?; RETURN((NOT EXISTS(A[1])) AND (A[2] = 2)); END_FUNCTION;
+ENTITY E; WHERE W : Clear(); END_ENTITY; END_SCHEMA;`);
+    const report = await validateStepText('DATA;#1=E();ENDSEC;', { schema, categories: ['entity_rule'] });
+    expect(report.stats.entityRuleEvaluations).toBe(1);
+    expect(report.findings.map(f => f.category)).toEqual(optional ? [] : ['evaluation_error']);
+  }
+});
+
+it('checks mandatory elements inside nested ARRAY values (#11647)', async () => {
+  const { schema } = generated(`SCHEMA S; TYPE Row = ARRAY [1:2] OF INTEGER; END_TYPE;
+ENTITY Matrix; Rows : ARRAY [1:2] OF OPTIONAL Row; END_ENTITY;
+ENTITY E; WHERE Valid : Matrix([?,[3,4]]).Rows[2][1] = 3;
+Invalid : Matrix([[?,2],[3,4]]).Rows[2][1] = 3; END_ENTITY; END_SCHEMA;`);
+  const report = await validateStepText('DATA;#1=E();ENDSEC;', { schema, categories: ['entity_rule'] });
+  expect(report.findings.map(f => [f.category, f.rule])).toEqual([['evaluation_error', 'E.Invalid']]);
+});

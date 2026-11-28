@@ -70,6 +70,7 @@ function uniqueKey(m: Model, v: Value, type?: TypeRef): string | undefined {
 export function checkUniqueRules(m: Model, out: ValidationFinding[]): void {
   for (const entity of m.schema.entities.values()) {
     for (const unique of entity.meta.unique ?? []) {
+      const rule = `${entity.name}.${unique.label}`;
       const seen = new Map<string, EntityInstance>();
       const attributes = unique.attributes.map(attribute => {
         const name = attribute.toUpperCase();
@@ -78,10 +79,12 @@ export function checkUniqueRules(m: Model, out: ValidationFinding[]): void {
         return { name, group };
       });
       for (const inst of m.population(entity.name)) {
-        const parts = attributes.map(({ name, group }) => {
+        const tuple = guard(out, rule, inst.id, inst.entity.name, () => attributes.map(({ name, group }) => {
           const slot = inst.entity.slot(name, group);
           return uniqueKey(m, attr(inst, name, group), slot?.k === 'explicit' ? slot.attribute.type : undefined);
-        });
+        }));
+        if (!tuple.ok) continue;
+        const parts = tuple.value;
         if (parts.some((p) => p === undefined)) continue;
         const key = JSON.stringify(parts);
         const first = seen.get(key);
@@ -90,7 +93,7 @@ export function checkUniqueRules(m: Model, out: ValidationFinding[]): void {
           continue;
         }
         out.push({
-          category: 'unique_rule', rule: `${entity.name}.${unique.label}`, instance: inst.id, entity: inst.entity.name,
+          category: 'unique_rule', rule, instance: inst.id, entity: inst.entity.name,
           attribute: `${entity.name}.${unique.attributes.join(', ')}`,
           message: `${unique.attributes.join(', ')} must be unique; also used by #${first.id}`,
         });

@@ -25,9 +25,12 @@ export class StatementTranslator {
         if (!variable) throw new UnsupportedConstruct(`assignment to undeclared ${target.name}`);
         return `${variable.js} = ${this.coerce(v, variable.type, scope)};`;
       }
-      case 'index':
+      case 'index': {
         if (target.upper) throw new UnsupportedConstruct('assignment to an aggregate slice');
-        return `r.setIndex(${this.t(target.base, scope)}, ${this.t(target.index, scope)}, ${v});`;
+        const type = this.resolveType(this.expr.expressionType(target.base, scope));
+        const optional = type?.k === 'aggregate' && type.kind === 'ARRAY' && type.optional;
+        return `r.setIndex(${this.t(target.base, scope)}, ${this.t(target.index, scope)}, ${v}${optional ? ', true' : ''});`;
+      }
       case 'attr':
         return `r.setAttr(${this.t(target.base, scope)}, ${JSON.stringify(target.name.toUpperCase())}, ${v});`;
       case 'group':

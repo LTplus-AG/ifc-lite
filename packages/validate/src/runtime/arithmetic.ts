@@ -5,7 +5,7 @@
 /** EXPRESS arithmetic, string concatenation and aggregate set operators. */
 
 import { EvaluationError } from './errors.js';
-import { eq } from './compare.js';
+import { eq, same } from './compare.js';
 import { copyAggregate, BinaryValue, EnumValue, StepReal, Typed, isAggregate, isSet, markSet, num, prim, type Aggregate, type Value } from './values.js';
 
 function realOperand(v: Value): boolean {
@@ -24,7 +24,7 @@ function numeric(a: Value, b: Value, f: (x: number, y: number) => number, kind: 
 }
 
 function contains(agg: Aggregate, v: Value): boolean {
-  return agg.some((x) => x === v || eq(x, v) === true);
+  return agg.some((x) => x === v || same(x, v) === true);
 }
 
 /** Identity key for SET membership: value for primitives and enumerations, `undefined` for structured values. */
@@ -109,7 +109,7 @@ export function sub(a: Value, b: Value): Value {
   if (isAggregate(a)) {
     const out = isAggregate(b) ? a.filter((x) => !contains(b, x)) : [...a];
     if (!isAggregate(b)) {
-      const at = out.findIndex((x) => x === b || eq(x, b) === true);
+      const at = out.findIndex((x) => x === b || same(x, b) === true);
       if (at >= 0) out.splice(at, 1);
     }
     return set ? markSet(out) : out;

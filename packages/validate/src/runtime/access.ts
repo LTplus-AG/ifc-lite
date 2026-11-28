@@ -39,6 +39,10 @@ function memoized(inst: EntityInstance, key: string | InverseMeta, compute: () =
 /** Resolve references in a stored attribute value against the model. */
 export function resolve(model: Model | undefined, v: Value): Value {
   if (v instanceof Ref) return model?.get(v.id);
+  if (v instanceof Typed) {
+    const value = resolve(model, v.value);
+    return value === v.value ? v : new Typed(v.type, value);
+  }
   if (v === DERIVED) return undefined;
   if (isAggregate(v)) {
     let out: Aggregate | undefined;
@@ -126,14 +130,16 @@ export function slice(base: Value, lo: Value, hi: Value): Value {
  * such a construction from passing on missing data.
  */
 function checkStored(model: Model | undefined, entityName: string, attribute: AttributeMeta, v: Value): void {
-  if (v === undefined && attribute.optional) return;
-  if (v !== undefined) {
-    if (!isAggregate(v) || !v.includes(undefined)) return;
-    const type = attribute.type;
-    const aggregate = type.k === 'aggregate' ? type : model?.schema.aggregateType(type);
-    if (aggregate?.kind === 'ARRAY' && aggregate.optional) return;
+  function valid(value: Value, type: TypeRef | undefined, optional: boolean): boolean {
+    if (value === undefined) return optional;
+    if (!isAggregate(value)) return true;
+    const aggregate = type?.k === 'aggregate' ? type : model?.schema.aggregateType(type);
+    const optionalElement = aggregate?.kind === 'ARRAY' && aggregate.optional;
+    return value.every(item => valid(item, aggregate?.of, optionalElement));
   }
-  throw new EvaluationError(`indeterminate value stored in ${entityName}.${attribute.name}`);
+  if (!valid(v, attribute.type, attribute.optional)) {
+    throw new EvaluationError(`indeterminate value stored in ${entityName}.${attribute.name}`);
+  }
 }
 
 /** An EXPRESS entity constructor `Entity(args)`: a transient instance with the entity's own attributes set. */
@@ -213,10 +219,10 @@ export function setAttr(base: Value, name: string, v: Value): void {
   base.attributes[slot.index] = assign(v);
 }
 
-export function setIndex(base: Value, i: Value, v: Value): void {
+export function setIndex(base: Value, i: Value, v: Value, optionalElement = false): void {
   const k = int(i);
   if (!isAggregate(base) || k === undefined) throw new EvaluationError('indexed assignment outside an aggregate');
-  if (v === undefined) throw new EvaluationError('indeterminate value stored in an aggregate element');
+  if (v === undefined && !optionalElement) throw new EvaluationError('indeterminate value stored in an aggregate element');
   const low = lowerBound(base);
   const offset = k - low;
   if (offset < 0 || offset >= base.length) throw new EvaluationError(`index ${k} outside aggregate bounds [${low}:${low + base.length - 1}]`);

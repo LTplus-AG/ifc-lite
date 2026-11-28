@@ -361,8 +361,8 @@ export function useIfcServer() {
         const instancedGeometryAabbs = instancing.aabbs(new Set(allMeshes.map(m => m.expressId)), originShift);
         publishGeometry({
           meshes: allMeshes,
-          totalVertices: result.stats.total_vertices - instancing.vertices,
-          totalTriangles: result.stats.total_triangles - instancing.triangles,
+          totalVertices: Math.max(0, result.stats.total_vertices - instancing.vertices),
+          totalTriangles: Math.max(0, result.stats.total_triangles - instancing.triangles),
           coordinateInfo,
           ...(instancedGeometryAabbs ? { instancedGeometryAabbs } : {}),
         });
@@ -371,7 +371,7 @@ export function useIfcServer() {
       if (cancelled()) return false;
       instancing.complete();
       if (instancing.occurrences > 0) {
-        console.log(`[useIfc] Server geometry: ${allMeshes.length} flat meshes, ${instancing.occurrences} instanced occurrences in ${instancing.shards.length} shards`);
+        console.log(`[useIfc] Server geometry: ${allMeshes.length} flat meshes, ${instancing.occurrences} instanced occurrences in ${instancing.shardCount} shards`);
       }
       // Model-owned hydration outlives this load's finally and metadata signal.
       hydrateProperties(modelId, isStale, async propertySignal => {

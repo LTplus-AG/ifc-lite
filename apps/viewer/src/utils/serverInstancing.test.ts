@@ -20,6 +20,8 @@ import {
   encodeSharedShapeShard,
   growBySharedShapes,
   INSTANCE_MIN_OCCURRENCES,
+  instanceCandidate,
+  MAX_INSTANCE_ORIGIN_M,
   instancedOnlyAabbs,
   occurrenceMesh,
   SharedShapeRouting,
@@ -138,6 +140,9 @@ test('routing instances only what the local partition would: opaque, unclassed, 
   ({ instanced, flat } = routing.split([shape(more)]));
   assert.deepEqual(instanced.flatMap((s) => s.occurrences.map((o) => o.express_id)), [20, 21, 22]);
   assert.deepEqual(flat.map((m) => m.express_id), [23, 24], 'transparent and class-toggled occurrences stay flat');
+  // The record's f32 translation would lose the flat path's f64 origin far from the shifted frame.
+  assert.equal(instanceCandidate(occ(30, [MAX_INSTANCE_ORIGIN_M * 2, 0, 0])), false, 'a far origin stays flat');
+  assert.equal(instanceCandidate(occ(31, [-MAX_INSTANCE_ORIGIN_M, 5, 0])), true);
   // Rows the decoder drew flat before the block repeated count too: 1 flat + 7 occurrences reach the gate of 8.
   const seven = Array.from({ length: INSTANCE_MIN_OCCURRENCES - 1 }, (_, i) => occ(40 + i, [i, 9, 0]));
   ({ instanced } = new SharedShapeRouting().split([shape(seven, { flat_before: 1 })]));

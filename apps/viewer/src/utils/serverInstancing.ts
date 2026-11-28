@@ -58,8 +58,16 @@ export const INSTANCE_MIN_OCCURRENCES = 8;
  * see. The decoder already kept material-layer slices and type geometry flat.
  */
 export function instanceCandidate(occ: SharedShapeOccurrence): boolean {
-  return occ.color[3] >= OPAQUE_ALPHA_CUTOFF && !isClassToggledType(occ.ifc_type);
+  return occ.color[3] >= OPAQUE_ALPHA_CUTOFF && !isClassToggledType(occ.ifc_type)
+    && occ.origin.every((v) => Math.abs(v) <= MAX_INSTANCE_ORIGIN_M);
 }
+
+/**
+ * Largest |origin| component (metres) an occurrence may have and still be instanced. The record stores its
+ * translation as f32, whose step at 1e4 m is about 1 mm; the flat path keeps `origin` in f64. The server shifts
+ * its output near the origin, so this only catches an unshifted far-off model, which then stays flat.
+ */
+export const MAX_INSTANCE_ORIGIN_M = 1e4;
 
 /**
  * One occurrence as the flat mesh the decoder would have produced for its row:

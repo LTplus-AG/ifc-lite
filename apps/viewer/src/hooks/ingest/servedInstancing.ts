@@ -30,8 +30,10 @@ import type { Bounds3D } from '../../utils/localParsingUtils.js';
 import { encodeSharedShapeShard, growBySharedShapes, instancedOnlyAabbs, sharedShapeCounts, SharedShapeRouting } from '../../utils/serverInstancing.js';
 
 export class ServedInstancing {
-  /** Every shard this load produced, in order. */
+  /** The shards this load produced and has not yet handed off, in order; emptied by {@link complete}. */
   readonly shards: ArrayBuffer[] = [];
+  /** Shards produced in all, kept after {@link complete} empties {@link shards}. */
+  shardCount = 0;
   /** Instanced occurrences, and the vertices and triangles they draw. */
   occurrences = 0;
   vertices = 0;
@@ -73,6 +75,10 @@ export class ServedInstancing {
   complete(): void {
     this.begin();
     completeInstancedShardSupply(this.modelId, this.shards.length, this.token!);
+    // Queued and stated: drop the references, so the model-owned hydration closure does not keep the bytes alive.
+    this.shardCount = this.shards.length;
+    this.shards.length = 0;
+    this.queued = 0;
   }
 
   /** Instanced-only entity boxes in absolute world (see `instancedOnlyAabbs`). */

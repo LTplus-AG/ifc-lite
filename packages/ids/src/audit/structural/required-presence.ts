@@ -5,14 +5,19 @@
 import type { IDSAuditIssue } from '../types.js';
 
 /** Check required values against the raw XML, where parser placeholders are distinguishable. */
-export function checkInfoTitlePresence(el: Element, issues: IDSAuditIssue[]): void {
-  const title = Array.from(el.children).find(
-    (child) => (child.localName ?? '').toLowerCase() === 'title'
+export function checkInfoTitlePresence(root: Element, issues: IDSAuditIssue[]): void {
+  const infos = childElements(root).filter(
+    (child) => (child.localName ?? '').toLowerCase() === 'info'
   );
-  if (title && (title.textContent ?? '').trim()) return;
+  const hasTitle = infos.some((info) =>
+    childElements(info).some(
+      (child) =>
+        (child.localName ?? '').toLowerCase() === 'title' &&
+        (child.textContent ?? '').trim()
+    )
+  );
+  if (hasTitle) return;
 
-  // The parser substitutes "Untitled IDS" when the source title is absent
-  // or empty. A literal with that value is still valid author content.
   issues.push({
     severity: 'warning',
     code: 'E_XSD_REQUIRED_ATTR',
@@ -34,4 +39,18 @@ export function checkSpecificationNamePresence(
     message: 'specification is missing a non-empty @name attribute',
     path: `${path}.name`,
   });
+}
+
+export function childElements(el: Element): Element[] {
+  // Some xmldom versions populate `children`; others only `childNodes`.
+  if (el.children && el.children.length !== undefined) {
+    return Array.from(el.children) as Element[];
+  }
+  const out: Element[] = [];
+  const nodes = el.childNodes ?? [];
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i] as Node;
+    if (node && node.nodeType === 1) out.push(node as Element);
+  }
+  return out;
 }

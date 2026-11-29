@@ -16,7 +16,11 @@
  */
 
 import type { IDSAuditIssue } from '../types.js';
-import { checkInfoTitlePresence, checkSpecificationNamePresence } from './required-presence.js';
+import {
+  childElements,
+  checkInfoTitlePresence,
+  checkSpecificationNamePresence,
+} from './required-presence.js';
 import { type ElementShape, SHAPE_IDS, SHAPE_INFO, SHAPE_SPECIFICATIONS, SHAPE_SPECIFICATION,
   SHAPE_APPLICABILITY, SHAPE_REQUIREMENTS, SHAPE_IDS_VALUE, SHAPE_SIMPLE_VALUE, SHAPE_XS_RESTRICTION,
   SHAPE_XS_FACET, XS_RESTRICTION_FACETS, shapeInRequirements, facetBaseShape, ids11FacetShape, IDS11_PARTOF_NESTED,
@@ -92,6 +96,7 @@ function getParser(): Promise<{
 
 function walkIds(el: Element, issues: IDSAuditIssue[], ids11: boolean): void {
   checkShape(el, SHAPE_IDS, 'ids', issues);
+  checkInfoTitlePresence(el, issues);
   for (const child of childElements(el)) {
     const ln = (child.localName ?? '').toLowerCase();
     if (ln === 'info') walkInfo(child, 'ids.info', issues);
@@ -106,7 +111,6 @@ function walkInfo(
   issues: IDSAuditIssue[]
 ): void {
   checkShape(el, SHAPE_INFO, path, issues);
-  checkInfoTitlePresence(el, issues);
   // Info children are leaf text nodes; don't recurse.
 }
 
@@ -394,18 +398,4 @@ function isNamespaceAttribute(attr: Attr): boolean {
     attr.namespaceURI !== null &&
     TOLERATED_ATTR_NAMESPACES.has(attr.namespaceURI)
   );
-}
-
-function childElements(el: Element): Element[] {
-  // Some xmldom versions populate `children`; others only `childNodes`.
-  if (el.children && el.children.length !== undefined) {
-    return Array.from(el.children) as Element[];
-  }
-  const out: Element[] = [];
-  const nodes = el.childNodes ?? [];
-  for (let i = 0; i < nodes.length; i++) {
-    const n = nodes[i] as Node;
-    if (n && n.nodeType === 1) out.push(n as Element);
-  }
-  return out;
 }

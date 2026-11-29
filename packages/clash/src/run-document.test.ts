@@ -14,8 +14,10 @@ import {
   type ClashRunSlotBinding,
 } from './run-document.js';
 import { CLASH_RUN_DOCUMENT_JSON_SCHEMA, validateClashRunDocument } from './run-document-schema.js';
-import { CLASH_REVIEW_STATUSES } from './types.js';
+import { buildAnyClashRunDocument, validateAnyClashRunDocument, CLASH_RUN_DOCUMENT_V2_JSON_SCHEMA, CLASH_RUN_DOCUMENT_V2_SCHEMA_ID } from './run-document-v2.js';
 import { carryForwardReviews, compareClashRunDocuments } from './run-compare.js';
+
+const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
 const GUID_DUCT = '2O2Fr$t4X7Zf8NOew3FLOH';
 const GUID_WALL = '0K7w7JN4X3Ae9wq8z_zF2v';
@@ -161,40 +163,43 @@ describe('buildClashRunDocument', () => {
     expect(validateClashRunDocument(doc)).toEqual({ ok: true, document: doc });
   });
 
-  it('records an accepted review with its ignored disposition, validates it, and still reads one without it', () => {
+  it('keeps version 1 exactly as it was; writes version 2 only for a review with a disposition', () => {
     const key = run().findings[0].key!;
-    const reviewed = (reviews: BuildClashRunDocumentInput['reviews']) => JSON.parse(JSON.stringify(buildClashRunDocument({
+    const input = (reviews: BuildClashRunDocumentInput['reviews']) => ({
       result: result([clash(ref('load-1', GUID_WALL, 2), ref('load-2', GUID_BEAM, 3, 'IfcBeam'))]), slots: slots(SHA_A1, SHA_S1), reviews,
-    })));
-    const ignored = reviewed({ [key]: { status: 'accepted', disposition: 'ignored', comment: 'not a clash' } });
-    expect(ignored.findings[0].review).toEqual({ status: 'accepted', disposition: 'ignored', comment: 'not a clash' });
-    expect(ignored.version).toBe(2);
-    expect(validateClashRunDocument(ignored).ok).toBe(true);
-    // Without a disposition the document is version 1, exactly as before: version 1 readers keep reading it.
-    const plain = reviewed({ [key]: { status: 'accepted', comment: 'by design' } });
-    expect(plain.version).toBe(1);
-    expect(plain.findings[0].review).toEqual({ status: 'accepted', comment: 'by design' });
-    expect(run().version).toBe(1);
-    // A version 1 document cannot carry a disposition.
-    const v1WithDisposition = reviewed({ [key]: { status: 'accepted', disposition: 'ignored' } });
-    v1WithDisposition.version = 1;
-    const refused = validateClashRunDocument(v1WithDisposition);
-    expect(refused.ok).toBe(false);
-    if (!refused.ok) expect(refused.errors).toContain('$.findings[0].review.disposition: needs document version 2');
-    expect(CLASH_RUN_DOCUMENT_JSON_SCHEMA.properties.version.enum).toEqual([1, 2]);
-    for (const status of CLASH_REVIEW_STATUSES) expect(validateClashRunDocument(reviewed({ [key]: { status } })).ok).toBe(true);
-    expect(CLASH_RUN_DOCUMENT_JSON_SCHEMA.properties.findings.items.properties.review.properties.disposition.enum).toEqual(['ignored']);
-    const unknown = reviewed({ [key]: { status: 'accepted', disposition: 'ignored' } });
-    unknown.findings[0].review.disposition = 'dismissed';
-    expect(validateClashRunDocument(unknown).ok).toBe(false);
-    const onOpen = reviewed({ [key]: { status: 'accepted', disposition: 'ignored' } });
-    onOpen.findings[0].review.status = 'open';
-    const res = validateClashRunDocument(onOpen);
+      exclusions: new Set<string>(), exclusionRules: [], createdAt: '2026-11-28T10:00:00.000Z',
+    });
+    const ignoredReview = { [key]: { status: 'accepted' as const, disposition: 'ignored' as const, comment: 'not a clash' } };
+    // The version 1 writer never writes a disposition: its documents stay valid for version 1 readers.
+    const v1 = buildClashRunDocument(input(ignoredReview));
+    expect(v1.version).toBe(1);
+    expect(v1.findings[0].review).toEqual({ status: 'accepted', comment: 'not a clash' });
+    expect(validateClashRunDocument(JSON.parse(JSON.stringify(v1))).ok).toBe(true);
+    // Without a disposition the any-version writer gives the very same version 1 document.
+    expect(buildAnyClashRunDocument(input({ [key]: { status: 'accepted', comment: 'by design' } }))).toEqual(buildClashRunDocument(input({ [key]: { status: 'accepted', comment: 'by design' } })));
+    // With one, version 2.
+    const v2 = JSON.parse(JSON.stringify(buildAnyClashRunDocument(input(ignoredReview))));
+    expect([v2.version, v2.schema]).toEqual([2, CLASH_RUN_DOCUMENT_V2_SCHEMA_ID]);
+    expect(v2.findings[0].review).toEqual({ status: 'accepted', comment: 'not a clash', disposition: 'ignored' });
+    expect(validateAnyClashRunDocument(v2).ok).toBe(true);
+    expect(validateClashRunDocument(v2).ok).toBe(false); // a version 1 reader refuses version 2, as it should
+    expect(validateAnyClashRunDocument(JSON.parse(JSON.stringify(v1))).ok).toBe(true);
+    // Version 2 rules: 'ignored' only, on an accepted review only.
+    const onOpen = clone(v2); onOpen.findings[0].review.status = 'open';
+    const res = validateAnyClashRunDocument(onOpen);
     expect(res.ok).toBe(false);
     if (!res.ok) expect(res.errors).toContain('$.findings[0].review.disposition: only an accepted review has one');
-    const legacy = reviewed({ [key]: { status: 'accepted' } });
-    legacy.findings[0].review.status = 'ignored';
-    expect(validateClashRunDocument(legacy).ok).toBe(false);
+    const unknown = clone(v2); unknown.findings[0].review.disposition = 'dismissed';
+    expect(validateAnyClashRunDocument(unknown).ok).toBe(false);
+    // The version 1 schema is unchanged; the version 2 schema adds the field.
+    expect(CLASH_RUN_DOCUMENT_JSON_SCHEMA.properties.version).toEqual({ const: 1 });
+    expect('disposition' in CLASH_RUN_DOCUMENT_JSON_SCHEMA.properties.findings.items.properties.review.properties).toBe(false);
+    const v2Schema = CLASH_RUN_DOCUMENT_V2_JSON_SCHEMA as { properties: { version: unknown; findings: { items: { properties: { review: { properties: Record<string, unknown> } } } } } };
+    expect(v2Schema.properties.version).toEqual({ const: 2 });
+    expect(v2Schema.properties.findings.items.properties.review.properties.disposition).toEqual({ enum: ['ignored'] });
+    // Comparison and carry-forward read version 2 documents; the disposition is carried with its review.
+    const next = buildAnyClashRunDocument(input(undefined));
+    expect(carryForwardReviews(v2, next).reviews[key]).toEqual({ status: 'accepted', comment: 'not a clash', disposition: 'ignored' });
   });
 
   it('names every failing path', () => {

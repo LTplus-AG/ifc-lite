@@ -22,7 +22,6 @@ import {
   clashRuleSetRevision,
   CLASH_RUN_DOCUMENT_SCHEMA_ID,
   CLASH_RUN_DOCUMENT_VERSION,
-  CLASH_RUN_DOCUMENT_DISPOSITION_VERSION,
   type ClashRunDocument,
 } from './run-document.js';
 
@@ -94,7 +93,7 @@ function buildDocumentCheck(): Check {
   const endpointCheck = obj({ slot: str, key: str, globalId: nstr, type: str }, { name: str, ambiguous: oneOf(true) });
   return obj({
     schema: oneOf(CLASH_RUN_DOCUMENT_SCHEMA_ID),
-    version: oneOf(CLASH_RUN_DOCUMENT_VERSION, CLASH_RUN_DOCUMENT_DISPOSITION_VERSION),
+    version: oneOf(CLASH_RUN_DOCUMENT_VERSION),
     runId: nstr,
     createdAt: date,
     labels: list(str),
@@ -128,7 +127,7 @@ function buildDocumentCheck(): Check {
       id: str, key: nstr, legacyKey: str, rule: str, ruleRevision: str, status: oneOf('hard', 'clearance', 'touch'),
       severity: oneOf('critical', 'major', 'minor', 'info'), distance: num, distanceKind: oneOf('mesh', 'estimate', null),
       volume: nnum, point: vec, bbox: obj({ min: vec, max: vec }), a: endpointCheck, b: endpointCheck,
-    }, { review: obj({ status: oneOf('open', 'resolved', 'accepted') }, { comment: str, updatedAt: num, disposition: oneOf('ignored') }) })),
+    }, { review: obj({ status: oneOf('open', 'resolved', 'accepted') }, { comment: str, updatedAt: num }) })),
   });
 }
 const documentCheck: Check = (v, p, e) => {
@@ -203,9 +202,6 @@ function consistencyErrors(doc: ClashRunDocument): string[] {
   doc.findings.forEach((finding, i) => {
     const at = `$.findings[${i}]`;
     if (ids.has(finding.id)) errors.push(`${at}.id: duplicate finding id ${JSON.stringify(finding.id)}`);
-    // A disposition qualifies an acceptance: on any other status it would read as a decision nobody made.
-    if (finding.review?.disposition !== undefined && finding.review.status !== 'accepted') errors.push(`${at}.review.disposition: only an accepted review has one`);
-    if (finding.review?.disposition !== undefined && doc.version === CLASH_RUN_DOCUMENT_VERSION) errors.push(`${at}.review.disposition: needs document version ${CLASH_RUN_DOCUMENT_DISPOSITION_VERSION}`);
     ids.add(finding.id);
     for (const side of ['a', 'b'] as const) {
       const end = finding[side];

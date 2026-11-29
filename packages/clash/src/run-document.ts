@@ -34,9 +34,6 @@ export { clashRuleRevision, clashRuleSetRevision } from './run-rules.js';
 export const CLASH_RUN_DOCUMENT_SCHEMA_ID = 'https://ifclite.dev/schemas/clash-run/v1.json';
 /** Version of the run-document layout. Bumped only on an incompatible change. */
 export const CLASH_RUN_DOCUMENT_VERSION = 1;
-/** Adds `review.disposition`; written only when a review has one (version 1 is closed), else version 1 as before. */
-export const CLASH_RUN_DOCUMENT_DISPOSITION_VERSION = 2;
-export type ClashRunDocumentVersion = typeof CLASH_RUN_DOCUMENT_VERSION | typeof CLASH_RUN_DOCUMENT_DISPOSITION_VERSION;
 /** Label every run produced in a browser carries: the host did not run it itself. */
 export const CLASH_RUN_BROWSER_SUBMITTED = 'browser-submitted';
 
@@ -148,12 +145,12 @@ export interface ClashRunFinding {
   a: ClashRunEndpoint;
   b: ClashRunEndpoint;
   /** The review state at the time the run was stored, when the host recorded one. */
-  review?: ClashReview;
+  review?: Omit<ClashReview, 'disposition'>; // version 1: a disposition needs `buildAnyClashRunDocument` (version 2)
 }
 
 export interface ClashRunDocument {
   schema: typeof CLASH_RUN_DOCUMENT_SCHEMA_ID;
-  version: ClashRunDocumentVersion; // 2 only when a review carries a disposition
+  version: typeof CLASH_RUN_DOCUMENT_VERSION;
   runId: string | null;
   createdAt: string;
   labels: string[];
@@ -366,13 +363,14 @@ export function buildClashRunDocument(input: BuildClashRunDocumentInput): ClashR
       bbox: { min: [...clash.bounds.min], max: [...clash.bounds.max] },
       a,
       b,
-      ...(review ? { review: { ...review } } : {}),
+      // Version 1 has no disposition: the review is copied without one (`buildAnyClashRunDocument` keeps it, in version 2).
+      ...(review ? { review: { status: review.status, ...(review.comment !== undefined ? { comment: review.comment } : {}), ...(review.updatedAt !== undefined ? { updatedAt: review.updatedAt } : {}) } } : {}),
     };
   });
 
   return {
     schema: CLASH_RUN_DOCUMENT_SCHEMA_ID,
-    version: findings.some((finding) => finding.review?.disposition !== undefined) ? CLASH_RUN_DOCUMENT_DISPOSITION_VERSION : CLASH_RUN_DOCUMENT_VERSION,
+    version: CLASH_RUN_DOCUMENT_VERSION,
     runId: input.runId ?? null,
     createdAt: input.createdAt ?? new Date().toISOString(),
     labels: [...new Set(input.labels ?? [])],

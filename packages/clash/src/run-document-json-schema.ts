@@ -11,23 +11,19 @@
  * by `run-document.test.ts` (required fields) and the validator tests.
  */
 
-import { CLASH_RUN_DOCUMENT_DISPOSITION_VERSION, CLASH_RUN_DOCUMENT_SCHEMA_ID, CLASH_RUN_DOCUMENT_VERSION } from './run-document.js';
+import { CLASH_RUN_DOCUMENT_SCHEMA_ID, CLASH_RUN_DOCUMENT_VERSION } from './run-document.js';
 
 /** The run document's JSON Schema. */
 export const CLASH_RUN_DOCUMENT_JSON_SCHEMA = {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": CLASH_RUN_DOCUMENT_SCHEMA_ID,
   "title": "ifc-lite clash run",
-  "description": "Each version is closed: unknown properties are refused; a new field means a new version. Version 2 adds review.disposition and is written only when a review carries one; every other document is version 1. Consistency between findings and the manifest (keys, rule revisions, unique ids) is checked by validateClashRunDocument.",
+  "description": "Version 1 is closed: unknown properties are refused; a new field means a new version. Consistency between findings and the manifest (keys, rule revisions, unique ids) is checked by validateClashRunDocument.",
   "type": "object",
   "required": ["schema", "version", "runId", "createdAt", "labels", "manifest", "findings"],
-  "anyOf": [
-    {"properties": {"version": {"const": CLASH_RUN_DOCUMENT_DISPOSITION_VERSION}}},
-    {"properties": {"findings": {"items": {"properties": {"review": {"not": {"required": ["disposition"]}}}}}}},
-  ],
   "properties": {
     "schema": { "const": CLASH_RUN_DOCUMENT_SCHEMA_ID },
-    "version": { "enum": [CLASH_RUN_DOCUMENT_VERSION, CLASH_RUN_DOCUMENT_DISPOSITION_VERSION] },
+    "version": { "const": CLASH_RUN_DOCUMENT_VERSION },
     "runId": {"type": ["string", "null"]},
     "createdAt": {"type": "string", "format": "date-time"},
     "labels": {"type": "array", "items": {"type": "string"}},
@@ -282,11 +278,9 @@ export const CLASH_RUN_DOCUMENT_JSON_SCHEMA = {
             "required": ["status"],
             "properties": {
               "status": {"enum": ["open", "resolved", "accepted"]},
-              "disposition": {"enum": ["ignored"]},
               "comment": {"type": "string"},
               "updatedAt": {"type": "number"},
             },
-            "anyOf": [{"not": {"required": ["disposition"]}}, {"properties": {"status": {"const": "accepted"}}}],
             "additionalProperties": false,
           },
         },

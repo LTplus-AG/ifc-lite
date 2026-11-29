@@ -57,9 +57,7 @@ export {
   CLASH_RUN_BROWSER_SUBMITTED,
   CLASH_RUN_DOCUMENT_SCHEMA_ID,
   CLASH_RUN_DOCUMENT_VERSION,
-  CLASH_RUN_DOCUMENT_DISPOSITION_VERSION,
   type BuildClashRunDocumentInput,
-  type ClashRunDocumentVersion,
   type ClashRunCoverage,
   type ClashRunDocument,
   type ClashRunEndpoint,
@@ -71,6 +69,17 @@ export {
   type ClashRunSlotBinding,
 } from './run-document.js';
 export { CLASH_RUN_DOCUMENT_JSON_SCHEMA, validateClashRunDocument, type ClashRunValidation } from './run-document-schema.js';
+export {
+  buildAnyClashRunDocument,
+  validateAnyClashRunDocument,
+  CLASH_RUN_DOCUMENT_DISPOSITION_VERSION,
+  CLASH_RUN_DOCUMENT_V2_JSON_SCHEMA,
+  CLASH_RUN_DOCUMENT_V2_SCHEMA_ID,
+  type AnyClashRunDocument,
+  type AnyClashRunValidation,
+  type ClashRunDocumentV2,
+  type ClashRunFindingV2,
+} from './run-document-v2.js';
 export {
   compareClashRunDocuments,
   carryForwardReviews,

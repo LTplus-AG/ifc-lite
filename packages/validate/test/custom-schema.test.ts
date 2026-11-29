@@ -1485,6 +1485,19 @@ it('uses the actual entity as fallback when an oracle finding lacks instanceText
   expect(comparison.fn).toEqual([]);
 });
 
+it('matches a sole inherited type-rule attribute under its declaring entity (#11904)', async () => {
+  const { schema } = generated(`SCHEMA S; TYPE Positive = INTEGER; WHERE AboveZero : SELF > 0; END_TYPE;
+ENTITY A; X : Positive; END_ENTITY; ENTITY C SUBTYPE OF (A); END_ENTITY; END_SCHEMA;`);
+  const report = await validateStepText('DATA;#1=C(-1);ENDSEC;', { schema, categories: ['simpletype_rule'] });
+  expect(report.findings.map(f => [f.entity, f.attribute])).toEqual([['C', 'C.X']]);
+  const comparison = compareFile('custom.ifc', 'crafted', 'S', report.findings, [
+    { type: 'simpletype_rule', instance: 1, attribute: 'Positive.AboveZero', valueAttribute: 'A.X', instanceText: '#1=C(-1)', message: '' },
+  ], 0, undefined, undefined, schema);
+  expect(comparison.tp).toEqual(['positive.abovezero|1|x']);
+  expect(comparison.fp).toEqual([]);
+  expect(comparison.fn).toEqual([]);
+});
+
 it('retains both declaring attributes in custom multi-parent type-rule findings (#11904)', async () => {
   const { schema } = generated(`SCHEMA S; TYPE Positive = INTEGER; WHERE AboveZero : SELF > 0; END_TYPE;
 ENTITY A; X : Positive; END_ENTITY; ENTITY B; X : Positive; END_ENTITY;
@@ -1500,4 +1513,10 @@ ENTITY C SUBTYPE OF (A,B); END_ENTITY; END_SCHEMA;`);
     ours.filter(key => !references.includes(key)).length,
     references.filter(key => !ours.includes(key)).length,
   ]).toEqual([1, 1]);
+  const comparison = compareFile('custom.ifc', 'crafted', 'S', report.findings, [{
+    type: 'simpletype_rule', instance: 1, attribute: 'Positive.AboveZero', valueAttribute: 'B.X', instanceText: '#1=C(-1,1)', message: '',
+  }], 0, undefined, undefined, schema);
+  expect(comparison.tp).toEqual([]);
+  expect(comparison.fp).toEqual(['positive.abovezero|1|a.x']);
+  expect(comparison.fn).toEqual(['positive.abovezero|1|b.x']);
 });

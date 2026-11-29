@@ -4,7 +4,7 @@
 
 /** Per-rule agreement between our findings and the oracle's, at instance level. */
 
-import type { ValidationFinding } from '../src/index.js';
+import type { SchemaRuntime, ValidationFinding } from '../src/index.js';
 import { keyString, oracleKey, ourKey, ruleFamily, type OracleFinding } from './normalize.js';
 
 export interface FileComparison {
@@ -40,6 +40,7 @@ export function compareFile(
   milliseconds: number,
   targets?: string,
   oracleError?: string,
+  attributeSchema?: SchemaRuntime,
 ): FileComparison {
   const counts = new Map<string, number>();
   const entityByInstance = new Map<number, string>();
@@ -48,12 +49,12 @@ export function compareFile(
   }
   for (const f of oracle) {
     const concrete = f.instance === null || f.instance === undefined ? undefined : entityByInstance.get(f.instance);
-    const key = keyString(oracleKey(f, concrete));
+    const key = keyString(oracleKey(f, concrete, attributeSchema));
     counts.set(key, (counts.get(key) ?? 0) + 1);
   }
   const tp: string[] = [], fp: string[] = [], fn: string[] = [];
   for (const f of ours) {
-    const key = keyString(ourKey(f));
+    const key = keyString(ourKey(f, attributeSchema));
     const left = counts.get(key) ?? 0;
     if (left > 0) {
       tp.push(key);

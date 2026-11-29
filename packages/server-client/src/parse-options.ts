@@ -15,6 +15,15 @@ export interface ParseRequestOptions {
   signal?: AbortSignal;
 
   /**
+   * Decode-side only, never sent: keep vertex blocks that several mesh rows of
+   * the Parquet result name as `shared_shapes` (one block, its occurrences)
+   * instead of copying the block into every row's mesh. `meshes` then holds
+   * only the rows that were not shared. Off by default, so a consumer reading
+   * `meshes` alone still sees every occurrence. See `parquet-shared-shapes.ts`.
+   */
+  sharedShapes?: boolean;
+
+  /**
    * Decode a batch's flat meshes into a few shared buffers (at most 64 MiB each) instead of three
    * buffers per mesh. Omitted = `false`: every mesh owns its `positions`, `normals` and `indices`
    * buffers, as before.

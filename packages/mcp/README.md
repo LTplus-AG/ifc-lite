@@ -194,6 +194,7 @@ The same `npx` command works as a stdio server in any MCP-aware client.
 | Draft layers and review | `create_draft_layer`, `draft_apply_ops`, `diff_layer`, `dry_run_merge`, `list_conflicts`, `publish_layer`, `request_review`, `respond_to_review`, `add_review_topic`, `add_review_feedback`, `get_review_feedback` |
 | Flow | `describe_flow`, `run_flow`, `propose_flow`, `resume_flow` |
 | Export | `export_ifc`, `export_csv`, `export_json`, `export_glb`, `export_obj`, `export_ifcx`, `export_usd`, `export_3dm`, `export_gltf`, `export_jsonld`, `export_cityjson`, `export_cityjsonseq`, `export_hbjson`, `export_dfjson` |
+| Scripting | `script_run` (read-only), `script_run_mutate` (hidden under `--read-only`): JavaScript against the `bim` SDK in the QuickJS sandbox, with time and memory limits. Both tools require `read`. `script_run_mutate` also requires `mutate`, and its `bim.export` and `bim.create` namespaces require `export`. Script code runs on the server's event loop, so other requests wait while it runs |
 | Model transforms | `model_merge`, `model_convert`, `model_extract`, `model_anonymize`, `model_simplify`, `model_lod`: write to `file_path` and leave the loaded model alone. An existing file there is replaced (a loaded model's source never is). `model_merge` and `model_anonymize` refuse a model with unsaved edits |
 | Viewer | `viewer_ask`, `viewer_open`, `viewer_close`, `viewer_status`, `viewer_select`, `viewer_colorize`, `viewer_isolate`, `viewer_hide`, `viewer_show`, `viewer_reset`, `viewer_fly_to`, `viewer_set_section`, `viewer_clear_section`, `viewer_color_by_storey`, `viewer_color_by_property`, `viewer_get_selection`, `viewer_wait_for_selection`, `viewer_describe_selection` |
 
@@ -315,7 +316,10 @@ const initResp = await transport.send({
 ## Errors
 
 Domain errors come back inside the tool result with `isError: true` and a
-stable `structuredContent.code`:
+stable `structuredContent.code`. Tools whose `outputSchema` only describes success
+(`script_run`, `script_run_mutate`) put that envelope as JSON in the last
+text block instead, since clients validate `structuredContent` against the
+schema:
 
 ```jsonc
 {
@@ -559,6 +563,8 @@ protocol version `1`; `--bridge` carries them over a loopback WebSocket at
 | tab → bridge | `update` | `sessionId`, `permission?`, `tools?` |
 | tab → bridge | `ui-event` | `sessionId`, `event` (`surfaceId`, `name`, `prompt?`, `context?`): a click on a surface the agent sent with `tab_show_ui` |
 | bridge → tab | `error` | `code`, `message`; fatal codes end the channel; on the WebSocket transport, a close with code (4400 invalid, 4401 pairing failed, 4408 handshake timeout, 4409 replaced, 4426 protocol mismatch, 4503 shutting down) |
+
+The viewer sends a fresh 16-byte hex `nonce` with each verified hello. Its `pairingCode` is the lowercase hex HMAC-SHA256 of `ifc-lite/tab/<nonce>`, keyed by the UTF-8 normalized pairing code, or by the previous resume key when `resume: true`. The bridge returns the HMAC for `ifc-lite/bridge/<nonce>` in `welcome.proof`. The viewer verifies it before serving calls. Both derive the next single-use key from `ifc-lite/next/<nonce>`. Reload uses that key from tab session storage, starts read-only, and requires the same bridge process and allowed origin. Disconnecting, replacing a tab, or rotating its pairing link revokes the key. Earlier protocol clients can still use a one-time code.
 
 Consumers can parse acknowledgements with `parseServerMessage(text, { resultAck: true })`. Both peers opt in to result acknowledgements by sending `resultAck: true` in `hello` and `welcome`. An intact result marked `resultAck: true` receives a `result-ack` after the bridge checks the result against its pending calls. A result that settled the pending call has `accepted: true`. Pending acknowledgements occupy call slots. If confirmation never arrives, the viewer closes the pairing. Older peers continue using protocol version 1 with the original delivery behavior.
 

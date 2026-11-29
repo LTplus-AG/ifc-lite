@@ -16,6 +16,7 @@ import {
   buildMeshesFromOptimizedTables,
   type ArrowTableLike,
 } from './parquet-tables.js';
+import { buildSharedShapesFromTables, type SharedShapeGeometry } from './parquet-shared-shapes.js';
 
 // Ambient types in vendor-types.d.ts cover the apache-arrow APIs used here.
 // parquet-wasm ships its own types, one set per build.
@@ -107,6 +108,16 @@ export async function decodeParquetGeometry(data: ArrayBuffer, options?: MeshBuf
   // issue #1841) live in `parquet-tables.ts` so they are unit-testable without
   // booting parquet-wasm. Everything above is wire framing.
   return buildMeshesFromTables(meshArrow, vertexArrow, indexArrow, options);
+}
+
+/**
+ * {@link decodeParquetGeometry}, keeping blocks that several mesh rows name as
+ * one shape with its occurrences (`parquet-shared-shapes.ts`). The blob is a
+ * whole model (a cached or uploaded result), so its block offsets are model-wide.
+ */
+export async function decodeParquetGeometryShapes(data: ArrayBuffer, options?: MeshBufferOptions): Promise<SharedShapeGeometry> {
+  const { meshArrow, vertexArrow, indexArrow } = await readFlatTables(data);
+  return buildSharedShapesFromTables(meshArrow, vertexArrow, indexArrow, undefined, true, options);
 }
 
 /** The three tables of one flat geometry blob, as Arrow tables. */

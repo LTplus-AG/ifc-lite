@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 import { pollCachedData } from './poll-cached-data.js';
+import { bodyBudgetMs, METADATA_HEADER_TIMEOUT_MS, requestDeadline } from './request-deadline.js';
 import { withNarrowedCoordinateSpace,
   type HealthResponse,
   type MetadataResponse,
@@ -17,7 +18,7 @@ import { withNarrowedCoordinateSpace,
   type StreamEvent,
   type SymbolicData,
 } from './types.js';
-import { decodeParquetGeometry, decodeOptimizedParquetGeometry, isParquetAvailable } from './parquet-decoder.js';
+import { decodeParquetGeometry, decodeParquetGeometryShapes, decodeOptimizedParquetGeometry, isParquetAvailable } from './parquet-decoder.js';
 import { dataModelQuery, parquetStreamQuery, parseQuery } from './parse-query.js';
 import { computeFileHash } from './file-hash.js';
 import { compressGzip, compressedUploadForm, parseRequestSignal } from './parse-request.js';
@@ -505,12 +506,15 @@ export class IfcServerClient {
 
     // Decode Parquet geometry
     const decodeStart = performance.now();
-    const meshes = await decodeParquetGeometry(geometryData, options);
+    const { meshes, shapes } = options?.sharedShapes
+      ? await decodeParquetGeometryShapes(geometryData, options)
+      : { meshes: await decodeParquetGeometry(geometryData, options), shapes: undefined };
     const decodeTime = performance.now() - decodeStart;
 
     return {
       cache_key: metadata.cache_key,
       meshes,
+      ...(shapes ? { shared_shapes: shapes } : {}),
       mesh_coordinate_space: metadata.mesh_coordinate_space,
       site_transform: metadata.site_transform,
       building_transform: metadata.building_transform,
@@ -564,7 +568,7 @@ export class IfcServerClient {
     const settings = typeof options === 'number' ? { maxRetries: options } : options;
     return pollCachedData(
       `${this.baseUrl}/api/v1/parse/data-model/${cacheKey}${dataModelQuery(settings)}`,
-      this.authHeaders(), settings, response => response.arrayBuffer(), response => this.handleError(response),
+      this.authHeaders(), { ...settings, bodyTimeoutMs: bodyBudgetMs(this.timeout) }, response => response.arrayBuffer(), response => this.handleError(response),
     );
   }
 
@@ -603,7 +607,7 @@ export class IfcServerClient {
   ): Promise<SymbolicData | null> {
     return pollCachedData(
       `${this.baseUrl}/api/v1/parse/symbolic/${cacheKey}`, this.authHeaders(),
-      typeof options === 'number' ? { maxRetries: options } : options,
+      { ...(typeof options === 'number' ? { maxRetries: options } : options), bodyTimeoutMs: bodyBudgetMs(this.timeout) },
       async response => (await response.json()) as SymbolicData, response => this.handleError(response),
     );
   }
@@ -831,18 +835,29 @@ export class IfcServerClient {
       file instanceof File ? file.name : 'model.ifc'
     );
 
-    const response = await fetch(`${this.baseUrl}/api/v1/parse/metadata`, {
-      method: 'POST',
-      headers: this.authHeaders(),
-      body: formData,
-      signal: AbortSignal.timeout(30000), // 30 second timeout for metadata
-    });
-
-    if (!response.ok) {
-      throw await this.handleError(response);
+    // 30 s for the upload and the server's answer, then the client timeout (at least 30 s) for the body (see `requestDeadline`).
+    const deadline = requestDeadline();
+    deadline.arm(METADATA_HEADER_TIMEOUT_MS);
+    let response: Response;
+    try {
+      response = await fetch(`${this.baseUrl}/api/v1/parse/metadata`, {
+        method: 'POST',
+        headers: this.authHeaders(),
+        body: formData,
+        signal: deadline.signal,
+      });
+    } finally {
+      deadline.clear();
     }
-
-    return response.json();
+    deadline.arm(bodyBudgetMs(this.timeout));
+    try {
+      if (!response.ok) {
+        throw await this.handleError(response);
+      }
+      return await response.json();
+    } finally {
+      deadline.clear();
+    }
   }
 
   /**

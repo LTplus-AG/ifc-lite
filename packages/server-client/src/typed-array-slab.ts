@@ -70,6 +70,8 @@ export function meshSlabs(
   vertexStarts: ArrayLike<number>, vertexCounts: ArrayLike<number>,
   indexStarts: ArrayLike<number>, indexCounts: ArrayLike<number>,
   { sharedBuffers = false }: MeshBufferOptions = {},
+  /** Rows whose block is copied out (all by default); the slabs are sized for these only. */
+  copies: (row: number) => boolean = () => true,
 ) {
   let vertices = 0, indices = 0;
   // Owned buffers (the default) keep the published behaviour exactly, malformed input included: nothing to size.
@@ -82,7 +84,7 @@ export function meshSlabs(
       if (![v, n, vs, is].every((value) => Number.isInteger(value) && value >= 0)) {
         throw new Error(`Malformed Parquet geometry: mesh ${i} has an invalid start or count (${vs}+${v}, ${is}+${n})`);
       }
-      vertices += v; indices += n;
+      if (copies(i)) { vertices += v; indices += n; }
     }
   }
   // A zero-capacity slab gives every array its own buffer of exactly its size: the default, owned buffers.
@@ -93,3 +95,6 @@ export function meshSlabs(
     indexSlab: new TypedArraySlab((length) => new Uint32Array(length), indices, capacity),
   };
 }
+
+/** The three slabs `meshSlabs` returns, which the flat row decode draws a row's arrays from. */
+export type MeshSlabs = ReturnType<typeof meshSlabs>;

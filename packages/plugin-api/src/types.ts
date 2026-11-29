@@ -300,12 +300,10 @@ export interface SourceContainer {
   readonly name: string;
   /** Parent container id, or `undefined` for root-level containers. */
   readonly parentId?: string;
-  /**
-   * `false` when the provider knows this container has no child containers,
-   * letting the host render a leaf without a round-trip. `undefined` means
-   * unknown.
-   */
+  /** `false` when the provider knows there are no child containers, so the host renders a leaf; `undefined` is unknown. */
   readonly hasChildren?: boolean;
+  /** `false` when `uploadFile` cannot create a file directly here (a Dalux file area root); hosts must not offer it. */
+  readonly acceptsUploads?: boolean;
   readonly meta?: Record<string, unknown>;
 }
 
@@ -438,19 +436,18 @@ export interface FileSourceProvider {
   /** Download file content. */
   download(ctx: PluginContext, ref: SourceFileRef, options?: DownloadOptions): Promise<ArrayBuffer>;
 
-  /**
-   * Optional: write bytes back to the source. Present only when
-   * `capabilities.writeBack` is non-empty. Never overwrites existing bytes:
-   * `new-version` appends a revision, the other modes create a file. A refused
-   * write resolves to `{ ok: false, conflict }`; anything else that goes wrong
-   * rejects like every other method.
-   */
+  /** Write bytes when `capabilities.writeBack` is non-empty. `new-version` appends
+   * a revision, the other modes create a file. Conflicts resolve without writing,
+   * and unexpected failures reject. */
   uploadFile?(
     ctx: PluginContext,
     target: UploadTarget,
     bytes: ArrayBuffer,
     options?: UploadOptions,
   ): Promise<UploadResult>;
+
+  /** Optional synchronous destination check for creating files in an existing container. */
+  canCreateFileIn?(containerId: string): boolean;
 
   /** Optional: revision history for one file, newest first. */
   listRevisions?(

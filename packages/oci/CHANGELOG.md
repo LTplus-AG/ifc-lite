@@ -1,5 +1,11 @@
 # @ifc-lite/oci
 
+## 0.3.0
+
+### Minor Changes
+
+- [#11621](https://github.com/LTplus-AG/ifc-lite/pull/11621) [`18ca598`](https://github.com/LTplus-AG/ifc-lite/commit/18ca598650c170bee482979eddc287669f155f41) Thanks [@louistrue](https://github.com/louistrue)! - Load IFCX files and trusted OCI model references in MCP. Share the IFCX tabular-store adapter with the viewer and the OCI model client with the CLI.
+
 ## 0.2.0
 
 ### Minor Changes

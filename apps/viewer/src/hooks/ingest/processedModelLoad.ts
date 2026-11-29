@@ -31,6 +31,11 @@ export interface ServedModelSink {
   geometry: GeometryResult | null;
   /** Fetches and decodes the properties; set once the load returns true. `null` when the server has none. */
   properties: ((signal: AbortSignal) => Promise<IfcDataStore | null>) | null;
+  /**
+   * The GPU-instanced shards of shapes the server sent once, not yet queued: a federated model's ids
+   * move by its offset at registration, so its finalize queues them after `addModel` (#11861).
+   */
+  instancedShards: ArrayBuffer[];
 }
 
 /**
@@ -42,11 +47,11 @@ export async function servedModelParts(
   served: ServedModelSink,
   signal: AbortSignal,
   isStale: () => boolean,
-): Promise<{ ifcDataStore: IfcDataStore; geometryResult: GeometryResult | null } | null> {
+): Promise<{ ifcDataStore: IfcDataStore; geometryResult: GeometryResult | null; instancedShards: ArrayBuffer[] } | null> {
   const ifcDataStore = await served.properties?.(signal) ?? null;
   if (isStale()) return null;
   if (!ifcDataStore) throw new ProcessedModelUnavailable('no-properties');
-  return { ifcDataStore, geometryResult: served.geometry };
+  return { ifcDataStore, geometryResult: served.geometry, instancedShards: served.instancedShards };
 }
 
 export interface ProcessedModelLoad {
@@ -66,7 +71,7 @@ export interface ProcessedModelLoad {
 /** Run one processed-model load to its end: completed, superseded, or failed with its own card. */
 export async function runProcessedModelLoad(run: ProcessedModelLoad): Promise<void> {
   let failure: unknown = null;
-  const served: ServedModelSink | undefined = run.federated ? { geometry: null, properties: null } : undefined;
+  const served: ServedModelSink | undefined = run.federated ? { geometry: null, properties: null, instancedShards: [] } : undefined;
   // A federated slot's completion can fail too (no properties); it ends in the same card as a load failure.
   let servedFailed = false;
   const complete = served

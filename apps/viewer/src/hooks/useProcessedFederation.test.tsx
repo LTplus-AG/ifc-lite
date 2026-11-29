@@ -398,3 +398,31 @@ it('a newer primary ends a finished federation: its failed slots lose their Retr
   assert.deepEqual(asked.slice(before), [], 'an old Retry asks for nothing');
   assert.equal(models().has('struct'), false);
 });
+
+it('a federated slot with shared shapes queues its shards after it registers, then states the supply (#11861)', async () => {
+  const { subscribeInstancedShards, subscribeInstancedShardSupply, discardInstancedShards } = await import('@/store/instancedShardQueue');
+  const { decodeInstancedShard } = await import('@ifc-lite/geometry');
+  const occurrences = Array.from({ length: 9 }, (_, i) => ({ express_id: 100 + i, ifc_type: 'IfcColumn', color: [0.5, 0.5, 0.5, 1] as [number, number, number, number], origin: [i * 2, 0, 0] as [number, number, number] }));
+  const shape = { vertex_start: 0, index_start: 0, stream_wide: true, positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]), indices: new Uint32Array([0, 1, 2]), occurrences };
+  respond = async sha256 => (sha256 === hash('b') ? { ...stored(sha256), shared_shapes: [shape] } as ParquetParseResponse : stored(sha256));
+  const seen: { at: string; offset: number | null; ids?: number[]; count?: number }[] = [];
+  const stops = [
+    subscribeInstancedShards(event => {
+      if (event.kind !== 'enqueued' || !event.modelIds.has('struct')) return;
+      seen.push({ at: 'enqueue', offset: models().has('struct') ? models().get('struct')!.idOffset : null,
+        ids: event.shards?.flatMap(shard => decodeInstancedShard(shard.bytes).instances.map(instance => instance.entityId)) });
+    }),
+    subscribeInstancedShardSupply(supply => { if (supply.modelId === 'struct') seen.push({ at: 'supply', offset: models().get('struct')?.idOffset ?? null, count: supply.count }); }),
+  ];
+  try {
+    await openFederation([slot('arch', 'a'), slot('struct', 'b')]);
+    const offset = federationRegistry.getOffset('struct')!;
+    assert.ok(offset > 0);
+    assert.deepEqual(seen.map(entry => entry.at), ['enqueue', 'supply'], 'queued once, then the supply stated once');
+    assert.equal(seen[0].offset, offset, 'queued only once the model is registered with its offset');
+    assert.deepEqual(seen[0].ids, occurrences.map(o => o.express_id), 'the shard carries raw ids; the drain moves them by the registered offset');
+    assert.equal(seen[1].count, 1);
+    const aabbs = models().get('struct')!.geometryResult!.instancedGeometryAabbs!;
+    assert.deepEqual([...aabbs.keys()].sort((x, y) => x - y), occurrences.map(o => o.express_id + offset), 'instanced-only boxes live at the offset ids');
+  } finally { for (const stop of stops) stop(); discardInstancedShards(); }
+});

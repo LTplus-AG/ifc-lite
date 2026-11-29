@@ -785,6 +785,12 @@ export function Viewport({
       // The toolbar zoom-in stops short of the surface at the viewport centre (#5924).
       const centreZoom = createCentreSurfaceZoom(renderer, camera, canvas, getPickOptions);
       const zoomStep = (delta: number) => { centreZoom(delta); renderCurrent(); calculateScale(); };
+      // What Fit All frames: the drawn entities, visible ones only unless `elementVisibility` is false (Home).
+      const sceneFit = (elementVisibility: boolean) => fitAllBounds({ meshes: geometryRef.current ?? [], wholeScene: geometryBoundsRef.current,
+        typeOf: (id) => typeNameOfGlobalId(useViewerStore.getState(), id, ifcDataStoreRef.current),
+        instancedIds: rendererRef.current?.getScene().getInstancedEntityIds() ?? [], instancedDrawn: instancedPassDrawn(useViewerStore.getState()),
+        boundsOf: createRenderableBoundsLookup(), visibility: elementVisibility ? { hidden: hiddenEntitiesRef.current, isolated: isolatedEntitiesRef.current } : { hidden: new Set(), isolated: null },
+        captures: gaussianFitBox(rendererRef.current?.gaussianSplats.getBounds() ?? null) });
       // Register camera callbacks for ViewCube and other controls
       setCameraCallbacks({
         setPresetView: (view) => {
@@ -815,25 +821,18 @@ export function Viewport({
           calculateScale();
         },
         fitAll: () => { // Zoom to fit without changing view direction, framing what is VISIBLE (#5884)
-          const target = fitAllBounds({ meshes: geometryRef.current ?? [], wholeScene: geometryBoundsRef.current,
-            typeOf: (id) => typeNameOfGlobalId(useViewerStore.getState(), id, ifcDataStoreRef.current),
-            instancedIds: rendererRef.current?.getScene().getInstancedEntityIds() ?? [], instancedDrawn: instancedPassDrawn(useViewerStore.getState()),
-            boundsOf: createRenderableBoundsLookup(), visibility: { hidden: hiddenEntitiesRef.current, isolated: isolatedEntitiesRef.current },
-            captures: gaussianFitBox(rendererRef.current?.gaussianSplats.getBounds() ?? null) });
-          camera.zoomExtent(target.min, target.max, 300); calculateScale();
+          const target = sceneFit(true); camera.zoomExtent(target.min, target.max, 300); calculateScale();
         },
         home: () => {
-          // Adaptive home: compact buildings get the historical SE isometric
-          // pose (1:1 with the old behaviour), linear infrastructure gets a
-          // side-on view at a distance where signals / referents are visible
-          // instead of receding to sub-pixel. The policy is computed from
-          // the current bbox shape so a federation that swaps from one
-          // building to a railway picks the right pose on Home press.
-          // See packages/renderer/src/camera-fit-policy.ts.
+          // Adaptive home: compact buildings get the historical SE isometric pose, linear infrastructure a
+          // side-on view where signals / referents stay visible (packages/renderer/src/camera-fit-policy.ts).
+          // A federation is framed whole, its hidden elements included: the load-time box is fitted once, to the
+          // first model only. A single model keeps that box, so its Home is unchanged.
+          const box = useViewerStore.getState().models.size > 1 ? sceneFit(false) : geometryBoundsRef.current;
           const canvas = rendererRef.current?.getCanvas();
           const canvasShort = Math.min(canvas?.clientHeight ?? 0, canvas?.clientWidth ?? 0); // CSS px (#5383)
           camera.fitBoundsAdaptive(
-            { min: geometryBoundsRef.current.min, max: geometryBoundsRef.current.max },
+            { min: box.min, max: box.max },
             { animate: true, duration: 500, viewportShortPx: canvasShort > 0 ? canvasShort : undefined },
           );
           calculateScale();

@@ -69,10 +69,12 @@
     "@ifc-lite/ifcx": "workspace:^",
     "@ifc-lite/merge": "workspace:^",
     "@ifc-lite/mutations": "workspace:^",
+    "@ifc-lite/oci": "workspace:^",
     "@ifc-lite/parser": "workspace:^",
     "@ifc-lite/query": "workspace:^",
     "@ifc-lite/rhino3dm": "workspace:^",
     "@ifc-lite/rules": "workspace:^",
+    "@ifc-lite/sandbox": "workspace:^",
     "@ifc-lite/sdk": "workspace:^",
     "@ifc-lite/viewer-core": "workspace:^",
     "@ifc-lite/wasm": "workspace:^",
@@ -81,7 +83,7 @@
     "yjs": "^13.6.33"
   },
   "devDependencies": {
-    "@a2ui/web_core": "0.15.0",
+    "@a2ui/web_core": "0.16.1",
     "@mergifyio/vitest": "^2026.11.8",
     "@types/cross-spawn": "^6.0.6",
     "@types/node": "^26.6.6",

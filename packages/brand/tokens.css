@@ -1,0 +1,81 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/* GENERATED from src/tokens.ts by `pnpm --filter @ifc-lite/brand generate`. Do not edit. */
+
+:root {
+  color-scheme: light dark;
+  --ifl-paper: #fcfcfa;
+  --ifl-paper-2: #f2f1ec;
+  --ifl-card: #f8f7f2;
+  --ifl-ink: #111110;
+  --ifl-ink-2: #45443f;
+  --ifl-ink-3: #6b6b64;
+  --ifl-line: #dcdbd4;
+  --ifl-line-strong: #86857b;
+  --ifl-control: #86857b;
+  --ifl-red: #e30613;
+  --ifl-red-ink: #c00510;
+  --ifl-focus: #111110;
+  --ifl-scrim: #11111059;
+  --ifl-focus-width: 2px;
+  --ifl-sans: "Archivo", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --ifl-mono: "Fragment Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --ifl-wide: "wght" 800, "wdth" 118;
+  --ifl-text-xs: 0.75rem;
+  --ifl-text-sm: 0.875rem;
+  --ifl-text-md: 1rem;
+  --ifl-text-lg: 1.25rem;
+  --ifl-text-xl: 1.75rem;
+  --ifl-text-2xl: 2.5rem;
+  --ifl-tracking: 0.08em;
+  --ifl-space-1: 4px;
+  --ifl-space-2: 8px;
+  --ifl-space-3: 12px;
+  --ifl-space-4: 16px;
+  --ifl-space-5: 24px;
+  --ifl-space-6: 32px;
+  --ifl-space-7: 48px;
+  --ifl-space-8: 64px;
+  --ifl-radius: 0;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --ifl-paper: #0e0e0c;
+    --ifl-paper-2: #171714;
+    --ifl-card: #141310;
+    --ifl-ink: #ededea;
+    --ifl-ink-2: #b4b3ab;
+    --ifl-ink-3: #83837a;
+    --ifl-line: #26251f;
+    --ifl-line-strong: #6e6d64;
+    --ifl-control: #6e6d64;
+    --ifl-red: #ff2d1a;
+    --ifl-red-ink: #ff5240;
+    --ifl-focus: #ededea;
+    --ifl-scrim: #00000099;
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --ifl-paper: #0e0e0c;
+  --ifl-paper-2: #171714;
+  --ifl-card: #141310;
+  --ifl-ink: #ededea;
+  --ifl-ink-2: #b4b3ab;
+  --ifl-ink-3: #83837a;
+  --ifl-line: #26251f;
+  --ifl-line-strong: #6e6d64;
+  --ifl-control: #6e6d64;
+  --ifl-red: #ff2d1a;
+  --ifl-red-ink: #ff5240;
+  --ifl-focus: #ededea;
+  --ifl-scrim: #00000099;
+}

@@ -96,8 +96,7 @@ describe('host saved views', () => {
   it('round-trips: saving, changing everything, and applying the saved view gives the same state and the same view', async () => {
     const state = useViewerStore.getState();
     state.setModelVisibility('arch', false);
-    state.setHiddenEntities(new Set([1005]));
-    state.setIsolatedEntities(new Set([5, 6]));
+    state.restoreVisibilityState({ hidden: new Set([1005]), isolated: new Set([5, 6]), ghostExcept: null });
     camera.setPosition(30, 12, -8);
     camera.setTarget(2, 1, 0);
     const saved = await captureView();
@@ -105,8 +104,7 @@ describe('host saved views', () => {
     camera.setPosition(-5, 1, 1);
     camera.setTarget(0, 0, 0);
     state.setModelVisibility('arch', true);
-    state.setHiddenEntities(new Set());
-    state.setIsolatedEntities(null);
+    state.restoreVisibilityState({ hidden: new Set(), isolated: null, ghostExcept: null });
 
     await applyView(saved);
     const after = useViewerStore.getState();

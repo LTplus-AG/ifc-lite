@@ -91,16 +91,16 @@ export function applyHostView(view: HostSavedView): HostViewApplyReport {
 
   const state = useViewerStore.getState();
   const hidden = resolveElements(view.hidden ?? []);
-  state.setHiddenEntities(new Set(hidden.ids));
   report.missingElements += hidden.missing;
+  let isolated: Set<number> | null = null;
   if (view.isolated) {
-    const isolated = resolveElements(view.isolated);
-    report.missingElements += isolated.missing;
+    const resolved = resolveElements(view.isolated);
+    report.missingElements += resolved.missing;
     // Assemblies resolve to their parts, as every isolate does (#3338).
-    state.setIsolatedEntities(new Set(resolvePresentationIds(state.cameraCallbacks.resolveHighlightIds, isolated.ids)));
-  } else {
-    state.setIsolatedEntities(null);
+    isolated = new Set(resolvePresentationIds(state.cameraCallbacks.resolveHighlightIds, resolved.ids));
   }
+  // Both channels in one write: the single setters clear each other.
+  state.restoreVisibilityState({ isolated, ghostExcept: null, hidden: new Set(hidden.ids) });
   return report;
 }
 

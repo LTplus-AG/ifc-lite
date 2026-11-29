@@ -191,6 +191,19 @@ describe('compact meshes in the scene', () => {
     assert.equal(decoded(), 0);
   });
 
+  it('draw records that carry orientation modes from pages of their own, flagged for the shader', async () => {
+    const gpu = fakeGpu(), scene = await newScene();
+    const sums = compactBatch([{ expressId: 21, at: [0, 0, 0], size: 1, color: GREY }]);
+    const modes = compactBatch([{ expressId: 22, at: [2, 0, 0], size: 1, color: GREY }]);
+    modes[0].compact!.payload.normalModes = true;
+    upload(scene, gpu, [...sums, ...modes]);
+    assert.equal(pages(scene).length, 2, 'one colour and cell, two record formats: two pages');
+    const flagged = pages(scene).find((page) => page.normalModes);
+    assert.deepEqual(flagged?.expressIds, [22]);
+    assert.equal(pages(scene).find((page) => !page.normalModes)?.expressIds[0], 21);
+    assert.equal(Object.hasOwn(pages(scene).find((page) => !page.normalModes)!, 'normalModes'), false, 'an older payload adds no flag');
+  });
+
   it('trim their growth slack at finalize, and only then report the stream settled', async () => {
     const gpu = fakeGpu(), scene = await newScene();
     upload(scene, gpu, compactBatch([{ expressId: 1, at: [0, 0, 0], size: 1, color: GREY }]));

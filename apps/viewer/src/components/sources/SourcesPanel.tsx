@@ -273,7 +273,6 @@ export function SourcesPanel({ onClose, registryEnabled = import.meta.env?.VITE_
 
   return (
     <div className="flex h-full flex-col">
-      <SourceWriteBackModels />
       <div className="flex items-center justify-between border-b px-3 py-2">
         <span className="text-sm font-medium">{t('sources.sourcesPanel.title')}</span>
         <Button
@@ -288,6 +287,7 @@ export function SourcesPanel({ onClose, registryEnabled = import.meta.env?.VITE_
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto p-2">
+        <SourceWriteBackModels />
         <p className="px-1 pb-3 text-xs text-muted-foreground">{t('sources.workspace.intro')}</p>
         {providers.length === 0 && registrationFailures.length === 0 && (
           <div className="flex flex-col items-center gap-2 px-4 py-8 text-center text-sm text-muted-foreground">

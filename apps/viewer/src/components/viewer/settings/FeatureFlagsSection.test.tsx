@@ -77,6 +77,22 @@ test('the flag also hides the local registry when a demo proxy is configured (#1
   assert.doesNotMatch(sources.textContent ?? '', /Add file store|Model registry/);
 });
 
+test('blocked storage leaves the OCI Registry switch and Cloud storage off (#11948)', t => {
+  const key = 'ifc-lite:feature:oci-registry';
+  const getItem = localStorage.getItem.bind(localStorage);
+  const setItem = localStorage.setItem.bind(localStorage);
+  const blocked = () => { throw new DOMException('Storage denied', 'SecurityError'); };
+  t.mock.method(localStorage, 'getItem', (name: string) => name === key ? blocked() : getItem(name));
+  t.mock.method(localStorage, 'setItem', (name: string, value: string) => name === key ? blocked() : setItem(name, value));
+
+  const sources = mount();
+  const flag = openFlag();
+  assert.equal(flag.getAttribute('aria-checked'), 'false');
+  click(flag);
+  assert.equal(flag.getAttribute('aria-checked'), 'false');
+  assert.doesNotMatch(sources.textContent ?? '', /Add file store|Model registry/);
+});
+
 test('the deployment can turn off OCI Registry even after a browser opts in (#11948)', () => {
   mount();
   click(openFlag());

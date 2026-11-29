@@ -35,12 +35,15 @@ export function isSourceBindingCurrent(binding: WriteBackBinding): boolean {
 }
 
 /** The modes a provider can actually write: declared, and backed by `uploadFile`. */
-export function writeBackModes(provider: FileSourceProvider | undefined): readonly WriteBackMode[] {
-  return provider?.uploadFile ? provider.manifest.capabilities.writeBack ?? [] : [];
+export function writeBackModes(provider: FileSourceProvider | undefined, containerId: string): readonly WriteBackMode[] {
+  const modes = provider?.uploadFile ? provider.manifest.capabilities.writeBack ?? [] : [];
+  return provider?.canCreateFileIn?.(containerId) === false
+    ? modes.filter(mode => mode !== 'new-file')
+    : modes;
 }
 
 /** True when the loaded model can be bound and its provider declares at least one write-back mode. */
 export function canWriteBackModel(host: SourceHost | null, modelId: string): boolean {
   const binding = host && bindSourceModel(modelId);
-  return !!binding && writeBackModes(host.get(binding.tag.provider)).length > 0;
+  return !!binding && writeBackModes(host.get(binding.tag.provider), binding.tag.containerId).length > 0;
 }

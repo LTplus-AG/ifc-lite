@@ -6,6 +6,7 @@ import { afterEach, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
 import { IfcParser } from '@ifc-lite/parser';
+import { DaluxBuildProvider } from '@ifc-lite/source-dalux';
 import { PLUGIN_API_VERSION, type FileSourceProvider, type UploadResult } from '@ifc-lite/plugin-api';
 import { render, click, cleanup } from '@/test/render';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
@@ -157,4 +158,55 @@ it('#9522 a stalled upload can be cancelled, which aborts it and frees the dialo
   assert.equal(aborted,true);assert.equal(button('Close').disabled,false);
   assert.match(document.body.textContent??'',/Save failed: the upload was cancelled\./);
   assert.equal(useViewerStore.getState().sourceTags.get('m')?.revisionId,'v1');
+});
+
+it('#9522 new-location never offers a container that refuses uploads as the destination',async()=>{
+  const source=await setup(async()=>result);
+  source.listContainers=async(_ctx,_project,parent)=>({items:parent?[{id:'area::folder',name:'Real folder',parentId:'area'}]:[{id:'area',name:'File area',acceptsUploads:false}]});
+  render(<SourceHostProvider additionalProviders={[()=>source]}><SourceWriteBackDialog modelId="m" onClose={()=>{}} /></SourceHostProvider>);
+  click(radio('A new file in another folder'));await flush();
+  click(button('File area'));await flush();
+  assert.equal([...document.querySelectorAll('button')].some(b=>b.textContent==='Use this folder'),false,'an upload-refusing container is not a destination');
+  click(button('Real folder'));await flush();
+  assert.ok(button('Use this folder'));
+});
+
+it('#11609 omits the same-folder save for a model loaded from a Dalux area root', async () => {
+  const source = await setup(async () => result);
+  source.canCreateFileIn = new DaluxBuildProvider().canCreateFileIn;
+  const tag = useViewerStore.getState().sourceTags.get('m');
+  assert.ok(tag);
+  useViewerStore.getState().setSourceTag('m', { ...tag, containerId: 'file-area' });
+
+  render(<SourceHostProvider additionalProviders={[() => source]}><SourceWriteBackDialog modelId="m" onClose={() => {}} /></SourceHostProvider>);
+  const options = [...document.querySelectorAll('input[type="radio"]')].map(input => input.closest('label')?.textContent);
+  assert.deepEqual(options, ['A new version of the original file', 'A new file in another folder']);
+});
+
+it('#9522 a destination the provider refuses says nothing was uploaded, not that a file may exist',async()=>{
+  let writes=0;const source=await setup(async()=>{writes++;return {ok:false,conflict:{kind:'destination-refused',reason:'Choose a folder inside the file area.'}};});
+  render(<SourceHostProvider additionalProviders={[()=>source]}><SourceWriteBackDialog modelId="m" onClose={()=>{}} /></SourceHostProvider>);
+  click(radio('A new file in the same folder'));confirm();click(button('Confirm and save'));await flush();
+  assert.equal(writes,1);
+  assert.match(document.body.textContent??'',/Nothing was uploaded: Choose a folder inside the file area\./);
+  assert.doesNotMatch(document.body.textContent??'',/does not always mean no file was created/);
+  assert.equal(useViewerStore.getState().sourceTags.get('m')?.revisionId,'v1');
+});
+
+it('#11651 shows a committed save without a verified revision and leaves the model linked to its loaded revision', async () => {
+  let writes = 0;
+  const source = await setup(async () => {
+    writes++;
+    return { ...result, revision: null };
+  });
+  render(<SourceHostProvider additionalProviders={[() => source]}><SourceWriteBackDialog modelId="m" onClose={() => {}} /></SourceHostProvider>);
+  const before = useViewerStore.getState().sourceTags.get('m');
+  confirm();
+  click(button('Confirm and save'));
+  await flush();
+  assert.equal(writes, 1);
+  assert.match(document.body.textContent ?? '', /Saved to source/);
+  assert.match(document.querySelector('[role=alert]')?.textContent ?? '', /revision could not be verified.*Reload the saved file/);
+  assert.ok(![...document.querySelectorAll('button')].some(item => item.textContent === 'Confirm and save'));
+  assert.deepEqual(useViewerStore.getState().sourceTags.get('m'), before);
 });

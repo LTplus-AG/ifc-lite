@@ -87,16 +87,17 @@ describe('resolveElements', () => {
 });
 
 describe('resolveModelVisibility', () => {
-  const cases: Array<{ name: string; open: string[]; lists: { visible: string[]; hidden?: string[] }; target: Record<string, boolean>; notLoaded: string[] }> = [
+  const cases: Array<{ name: string; open: string[]; lists: { visible: string[]; hidden?: string[] }; target: Record<string, boolean>; notLoaded: string[]; failed?: string[] }> = [
     { name: 'shows and hides the models it names', open: ['arch', 'struct'], lists: { visible: ['arch'], hidden: ['struct'] }, target: { arch: true, struct: false }, notLoaded: [] },
     { name: 'leaves an open model it does not name as it is', open: ['arch', 'struct'], lists: { visible: ['arch'], hidden: [] }, target: { arch: true }, notLoaded: [] },
     { name: 'reports named models that are not open, and touches nothing for them', open: ['arch'], lists: { visible: ['arch', 'hvac'], hidden: ['struct'] }, target: { arch: true }, notLoaded: ['hvac', 'struct'] },
     { name: 'an older view without hidden hides every open model it does not show', open: ['arch', 'struct'], lists: { visible: ['arch'] }, target: { arch: true, struct: false }, notLoaded: [] },
+    { name: 'reports a failed model as not open and leaves it as it is', open: ['arch', 'struct'], lists: { visible: ['arch', 'struct'], hidden: [] }, target: { arch: true }, notLoaded: ['struct'], failed: ['struct'] },
     { name: 'never matches a model by anything but its id', open: [SINGLE.id], lists: { visible: [], hidden: ['old-id'] }, target: {}, notLoaded: ['old-id'] },
   ];
   for (const c of cases) {
     it(c.name, () => {
-      useViewerStore.setState({ models: new Map(c.open.map((id) => [id, model(id, 0, {})])) });
+      useViewerStore.setState({ models: new Map(c.open.map((id) => [id, model(id, 0, {}, c.failed?.includes(id) ? { loadState: 'error' } : {})])) });
       const { target, notLoaded } = resolveModelVisibility(c.lists);
       assert.deepEqual(Object.fromEntries(target), c.target);
       assert.deepEqual(notLoaded, c.notLoaded);

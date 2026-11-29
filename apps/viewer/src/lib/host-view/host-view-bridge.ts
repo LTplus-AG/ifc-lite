@@ -32,8 +32,17 @@ export type StartViewOutcome =
   | { state: 'dropped' }
   | { state: 'failed'; error: string };
 let startViewListener: ((outcome: StartViewOutcome) => void) | null = null;
+/** An outcome reached before the (lazily loaded) bridge listened; handed over when it does. */
+let undelivered: StartViewOutcome | null = null;
 /** The window-message bridge hears the outcome (one listener; the bridge is the only caller). */
-export function onStartView(listener: ((outcome: StartViewOutcome) => void) | null): void { startViewListener = listener; }
+export function onStartView(listener: ((outcome: StartViewOutcome) => void) | null): void {
+  startViewListener = listener;
+  if (listener && undelivered) { const outcome = undelivered; undelivered = null; listener(outcome); }
+}
+function deliverStartView(outcome: StartViewOutcome): void {
+  if (startViewListener) startViewListener(outcome);
+  else undelivered = outcome;
+}
 /** Its return value is ignored, except that a returned promise's rejection is logged. */
 export type HostViewSavedListener = (event: HostViewSavedEvent) => unknown;
 
@@ -116,7 +125,7 @@ export async function saveViewToHost(): Promise<HostViewSavedEvent> {
 /** Report a start view that ends without being applied (superseded first, or its load failed). */
 export function reportStartView(outcome: StartViewOutcome): void {
   console.info('[viewer config] open.view', outcome);
-  startViewListener?.(outcome);
+  deliverStartView(outcome);
 }
 
 export function applyStartView(view: HostSavedView, scope: () => StartViewScope): Promise<StartViewOutcome> {
@@ -130,7 +139,7 @@ export function applyStartView(view: HostSavedView, scope: () => StartViewScope)
     (err: unknown): StartViewOutcome => ({ state: 'failed', error: asError(err).message }),
   ).then((outcome) => {
     // Never reported as complete when a slot is missing; the slots keep their own failure rows.
-    if (outcome.state === 'complete') startViewListener?.(outcome);
+    if (outcome.state === 'complete') deliverStartView(outcome);
     else reportStartView(outcome);
     return outcome;
   });
@@ -139,4 +148,5 @@ export function applyStartView(view: HostSavedView, scope: () => StartViewScope)
 export function resetHostViewsForTests(): void {
   listeners.clear();
   startViewListener = null;
+  undelivered = null;
 }

@@ -109,6 +109,14 @@ describe('host window-message bridge', () => {
     assert.deepEqual(document.manifest.slots.map((s) => [s.slot, s.sha256]), [['arch', SHA], ['struct', null]]);
   });
 
+  it('hands over a start-view outcome reached before the bridge listened', () => {
+    stop(); // no bridge listening
+    reportStartView({ state: 'failed', error: 'load failed early' });
+    posted = [];
+    stop = startHostBridge({ origin: HOST }, handle, federation, (id) => hashes.get(id) ?? null, env);
+    assert.deepEqual(ofType('start-view'), [{ state: 'failed', error: 'load failed early' }]);
+  });
+
   it('tells the host about a start view that ended before it could apply', () => {
     reportStartView({ state: 'dropped' });
     reportStartView({ state: 'failed', error: 'load failed' });

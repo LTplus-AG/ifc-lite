@@ -75,16 +75,18 @@ export function resolveElements(elements: readonly HostViewElement[]): ResolvedE
  * The visibility each open model gets: shown if in `visible`, hidden if in
  * `hidden`, unchanged if in neither. Without `hidden` (older views) every
  * open model not in `visible` is hidden. Ids no open model has are returned
- * as `notLoaded`.
+ * (not open, or failed) as `notLoaded`; a failed model is left as it is.
  */
 export function resolveModelVisibility(models: { visible: string[]; hidden?: string[] }): { target: Map<string, boolean>; notLoaded: string[] } {
   const state = useViewerStore.getState();
+  // A failed load is listed but not open: it is reported with the models that never opened, not as applied.
+  const open = new Set([...state.models.values()].filter((model) => model.loadState !== 'error').map((model) => model.id));
   const named = [...models.visible, ...(models.hidden ?? [])];
-  const notLoaded = named.filter((id) => !state.models.has(id));
+  const notLoaded = named.filter((id) => !open.has(id));
   const shown = new Set(models.visible);
   const hidden = models.hidden ? new Set(models.hidden) : null;
   const target = new Map<string, boolean>();
-  for (const id of state.models.keys()) {
+  for (const id of open) {
     if (shown.has(id)) target.set(id, true);
     else if (!hidden || hidden.has(id)) target.set(id, false);
   }

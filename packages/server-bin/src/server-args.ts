@@ -55,7 +55,20 @@ export interface ServerInvocation {
   env: Record<string, string>;
   /** Arguments for the binary itself (only {@link BINARY_FLAGS}). */
   binaryArgs: string[];
+  /**
+   * Set when `--help`/`-h` or `--version`/`-v` is reached in order. Arguments
+   * before it are still validated, so `--port --version` reports the missing
+   * port value instead of printing the version.
+   */
+  action?: 'help' | 'version';
 }
+
+const ACTION_FLAGS = new Map<string, 'help' | 'version'>([
+  ['--help', 'help'],
+  ['-h', 'help'],
+  ['--version', 'version'],
+  ['-v', 'version'],
+]);
 
 /** `--max-file-size-mb` for `MAX_FILE_SIZE_MB`. */
 export function flagForEnvVar(name: string): string {
@@ -75,6 +88,8 @@ export function parseServerArgs(args: readonly string[]): ServerInvocation {
   const binaryArgs: string[] = [];
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
+    const action = ACTION_FLAGS.get(arg);
+    if (action) return { env, binaryArgs, action };
     if ((BINARY_FLAGS as readonly string[]).includes(arg)) {
       binaryArgs.push(arg);
       continue;

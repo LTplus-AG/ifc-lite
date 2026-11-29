@@ -76,6 +76,24 @@ describe('parseServerArgs - what used to be silently ignored is now an error', (
   });
 });
 
+describe('parseServerArgs - help and version are read in order', () => {
+  it('reports --help and --version (and -h, -v) as actions', () => {
+    expect(parseServerArgs(['--help']).action).toBe('help');
+    expect(parseServerArgs(['-h']).action).toBe('help');
+    expect(parseServerArgs(['--port', '3001', '--version']).action).toBe('version');
+    expect(parseServerArgs(['-v']).action).toBe('version');
+  });
+
+  it('an error before them still wins', () => {
+    expect(() => parseServerArgs(['--port', '--version'])).toThrow(/--port needs a value/);
+    expect(() => parseServerArgs(['--prot', '3001', '--help'])).toThrow(/Unknown option "--prot"/);
+  });
+
+  it('no action for an ordinary start', () => {
+    expect(parseServerArgs(['--port', '3001']).action).toBeUndefined();
+  });
+});
+
 describe('server variables stay in step with the server', () => {
   it('every listed variable is one apps/server reads', () => {
     const configRs = readFileSync(

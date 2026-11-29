@@ -143,14 +143,12 @@ async function main() {
           throw new UsageError(`Unknown command "${command}". Run "ifc-lite-server help".`);
         }
         const serverArgs = command === 'start' ? args.slice(1) : args;
-        if (serverArgs.includes('--help') || serverArgs.includes('-h')) {
+        const { env, binaryArgs, action } = parseServerArgs(serverArgs);
+        if (action === 'help') {
           console.log(HELP_TEXT);
           process.exit(0);
         }
-        if (serverArgs.includes('--version') || serverArgs.includes('-v')) {
-          await printVersion();
-        }
-        const { env, binaryArgs } = parseServerArgs(serverArgs);
+        if (action === 'version') await printVersion();
 
         console.log('\nStarting IFC-Lite server...\n');
 

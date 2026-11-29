@@ -756,26 +756,30 @@ fn corners_whose_codes_differ_only_in_the_mode_bit_are_one_flat_face() {
         n
     };
     let (odd, even) = (normal(0x8405), normal(0x8404));
-    // A quad: triangle 0 starts at the odd corner, triangle 1 at an even one; a neighbour face shares
-    // the edge so the shared positions are mixed and cannot store both codes for free.
+    // A quad: triangle 0 starts at the odd corner; triangle 1 starts at an even corner on the edge a
+    // neighbour face shares, a mixed position whose shared vertex the two faces' codes compete for (the
+    // vote, and a lead vertex for the face that loses it).
     let mut mesh = Mesh::default();
     let quad = [[0.0f32, 0.0, 0.0], [2.0, 0.0, 0.0], [2.0, 0.0, 1.5], [0.0, 0.0, 1.5]];
     for p in quad {
         mesh.positions.extend_from_slice(&p);
         mesh.normals.extend_from_slice(&[0.0, 0.0, 1.0]);
     }
-    mesh.indices.extend_from_slice(&[0, 1, 2, 0, 2, 3]);
+    mesh.indices.extend_from_slice(&[0, 1, 2, 2, 3, 0]);
     for p in [[2.0f32, 0.0, 0.0], [2.0, 1.0, 0.0], [2.0, 1.0, 1.5], [2.0, 0.0, 1.5]] {
         mesh.positions.extend_from_slice(&p);
         mesh.normals.extend_from_slice(&[1.0, 0.0, 0.0]);
     }
-    mesh.indices.extend_from_slice(&[4, 5, 6, 4, 6, 7]);
+    mesh.indices.extend_from_slice(&[7, 4, 5, 7, 5, 6]); // a fan from the corner it shares with triangle 1
     let mut mesh = MeshDataJs::new(37586, "IfcSlab".to_string(), mesh, [0.7, 0.7, 0.7, 1.0]);
     // `new` turns Z-up into Y-up; set the corner normals in the encoder's frame so their codes are exact.
     mesh.normals = (0..8).flat_map(|v| if v == 0 { odd } else if v < 4 { even } else { [1.0, 0.0, 0.0] }).collect();
     let (source, b) = encode_one(mesh);
     assert_eq!(b.mesh_count(), 1, "{:?}", b.refusals);
     assert_orientation_parity(&source, &b, 0);
+    // Triangle 1's first corner and the neighbour's first corner start their faces at one position: one of
+    // the two faces draws its first corner from a lead vertex there.
+    assert!(b.table[2] > 6, "a lead vertex beside the six positions: {}", b.table[2]);
     // The quad's triangles are flat: each leading record has the flat bit and the quad's code (mode bit aside).
     for t in b.indices[..6].chunks_exact(3) {
         let lead = record(&b, t[0] as usize);

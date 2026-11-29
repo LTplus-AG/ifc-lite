@@ -1,0 +1,26 @@
+{
+  "$comment": "Server environment variables. `flags` may be set by a kebab-case server-bin flag; `envOnly` are secrets accepted only from the environment. apps/server/src/config_tests.rs checks this list against the variables Config actually looks up.",
+  "flags": [
+    "PORT",
+    "RUST_LOG",
+    "MAX_FILE_SIZE_MB",
+    "WORKER_THREADS",
+    "CACHE_DIR",
+    "CACHE_MAX_AGE_DAYS",
+    "REQUEST_TIMEOUT_SECS",
+    "INITIAL_BATCH_SIZE",
+    "MAX_BATCH_SIZE",
+    "CORS_ORIGINS",
+    "IFC_STREAM_IDLE_TIMEOUT_SECS",
+    "IFC_MAX_CONCURRENT_PARSES",
+    "IFC_MEM_BUDGET_MB",
+    "IFC_ADMISSION_QUEUE_DEPTH",
+    "IFC_ADMISSION_QUEUE_TIMEOUT_SECS",
+    "IFC_MEM_SHED_PCT",
+    "IFC_METRICS_ENABLED"
+  ],
+  "envOnly": [
+    "IFC_SERVER_API_TOKEN",
+    "API_TOKEN"
+  ]
+}

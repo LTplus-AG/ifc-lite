@@ -64,7 +64,7 @@
   "packages/sandbox": 1,
   "packages/sdk": 10,
   "packages/semantic": 0,
-  "packages/server-bin": 2,
+  "packages/server-bin": 0,
   "packages/server-client": 1,
   "packages/site-context": 0,
   "packages/solar": 1,

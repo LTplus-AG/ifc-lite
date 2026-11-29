@@ -83,6 +83,12 @@ Alternatives:
   - From source: cargo run --release -p ifc-lite-server
 `;
 
+async function printVersion(): Promise<never> {
+  const pkg = await import('../package.json', { with: { type: 'json' } });
+  console.log(`@ifc-lite/server-bin v${pkg.default.version}`);
+  process.exit(0);
+}
+
 async function main() {
   const args = process.argv.slice(2);
   const command = args[0] || 'start';
@@ -99,10 +105,7 @@ async function main() {
       case 'version':
       case '--version':
       case '-v': {
-        const info = getBinaryInfo();
-        const pkg = await import('../package.json', { with: { type: 'json' } });
-        console.log(`@ifc-lite/server-bin v${pkg.default.version}`);
-        process.exit(0);
+        await printVersion();
         break;
       }
 
@@ -143,6 +146,9 @@ async function main() {
         if (serverArgs.includes('--help') || serverArgs.includes('-h')) {
           console.log(HELP_TEXT);
           process.exit(0);
+        }
+        if (serverArgs.includes('--version') || serverArgs.includes('-v')) {
+          await printVersion();
         }
         const { env, binaryArgs } = parseServerArgs(serverArgs);
 

@@ -39,8 +39,9 @@ function globalName(rule: string): string {
   return rule.split('.', 1)[0].toLowerCase();
 }
 
-export function oracleKey(f: OracleFinding): Keyed {
+export function oracleKey(f: OracleFinding, concrete?: string): Keyed {
   const instance = f.instance ?? undefined;
+  const entity = oracleEntity(f) ?? concrete;
   const msg = f.message;
   switch (f.type) {
     case 'entity_rule':
@@ -53,12 +54,12 @@ export function oracleKey(f: OracleFinding): Keyed {
         return { rule: `evaluation-error:${f.type === 'global_rule' ? globalName(name) : name.toLowerCase()}`, instance };
       }
       if (f.type === 'global_rule') return { rule: `global:${globalName(f.attribute ?? '?')}` };
-      return { rule: (f.attribute ?? '?').toLowerCase(), instance, valueAttribute: f.type === 'simpletype_rule' ? attributeKey(f.valueAttribute, oracleEntity(f)) : undefined };
+      return { rule: (f.attribute ?? '?').toLowerCase(), instance, valueAttribute: f.type === 'simpletype_rule' ? attributeKey(f.valueAttribute, entity) : undefined };
   }
   if (msg.startsWith('Attribute not optional')) return { rule: `not-optional:${last(f.attribute)}`, instance };
   if (msg.startsWith('Attribute is derived in subtype')) return { rule: `derived-in-subtype:${last(f.attribute)}`, instance };
   if (/^Entity \w+ is abstract/.test(msg)) return { rule: 'abstract', instance };
-  if (msg.startsWith('With inverse:')) return { rule: `inverse-cardinality:${attributeKey(f.attribute, oracleEntity(f))}`, instance };
+  if (msg.startsWith('With inverse:')) return { rule: `inverse-cardinality:${attributeKey(f.attribute, entity)}`, instance };
   if (msg.startsWith('With attribute:') || msg.startsWith('Invalid attribute value')) return { rule: `invalid-type:${last(f.attribute)}`, instance };
   const unique = /Rule (Ifc\w+\.UR\d+)/.exec(msg);
   if (unique) return { rule: `unique:${unique[1].toLowerCase()}`, instance: instance ?? idFromOnInstance(msg), otherInstance: recordId(/Violated by:\s+#(\d+)=/, msg) };

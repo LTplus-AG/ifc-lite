@@ -10,6 +10,7 @@ import * as zod from 'zod';
 import * as runtime from '../src/runtime/index.js';
 import { validateDataStore, validateModel, validateStepText } from '../src/index.js';
 import { keyString, oracleKey, ourKey } from '../parity/normalize.js';
+import { compareFile } from '../parity/compare.js';
 
 function generated(source: string) {
   const { files, coverage } = generateValidators(source);
@@ -1405,10 +1406,11 @@ END_ENTITY; END_SCHEMA;`);
   expect(report.findings).toEqual([]);
 });
 
-it('copies a LIST OF SELECT entity alias for detached authoring refinements (#11904)', () => {
-  const { schemas, coverage } = generated(`SCHEMA S; ENTITY Node; END_ENTITY;
+it('copies a LIST OF SELECT entity alias for detached authoring refinements (#11904)', async () => {
+  const { schema, schemas, coverage } = generated(`SCHEMA S; ENTITY Node; END_ENTITY;
 TYPE NodeChoice = SELECT (Node); END_TYPE; TYPE Nodes = LIST OF NodeChoice;
 WHERE NonEmpty : CountNodes(SELF) > 0; PopulationRule : HasReferrer(SELF); END_TYPE;
+ENTITY Probe; Target : Node; END_ENTITY; ENTITY Holder; Values : Nodes; END_ENTITY;
 FUNCTION CountNodes(Values : Nodes) : INTEGER; RETURN(SIZEOF(Values)); END_FUNCTION;
 FUNCTION HasReferrer(Values : Nodes) : BOOLEAN;
 RETURN(SIZEOF(USEDIN(Values[1], 'S.PROBE.TARGET')) = 0); END_FUNCTION;
@@ -1417,6 +1419,8 @@ FUNCTION IsPositive(Value : INTEGER) : BOOLEAN; RETURN(Value > 0); END_FUNCTION;
 END_SCHEMA;`);
   expect(coverage.unsupported).toEqual([]);
   expect(schemas.Nodes.safeParse([{ ref: 7 }]).success).toBe(true);
+  const report = await validateStepText('DATA;#1=NODE();#2=PROBE(#1);#3=HOLDER((#1));ENDSEC;', { schema, categories: ['simpletype_rule'] });
+  expect(report.findings.map(f => [f.instance, f.rule])).toContainEqual([3, 'Nodes.PopulationRule']);
   expect(schemas.Positive.safeParse(1).success).toBe(true);
   expect(schemas.Positive.safeParse(-1).success).toBe(false);
 });
@@ -1470,6 +1474,15 @@ it('keeps qualified type-rule value attributes distinct in parity normalization 
   const expectedKeys = new Set([keyString(expected)]);
   expect([...actualKeys].filter(key => !expectedKeys.has(key))).toHaveLength(1);
   expect([...expectedKeys].filter(key => !actualKeys.has(key))).toHaveLength(1);
+});
+
+it('uses the actual entity as fallback when an oracle finding lacks instanceText (#11904)', () => {
+  const comparison = compareFile('custom.ifc', 'crafted', 'S', [
+    { category: 'simpletype_rule', instance: 1, entity: 'C', rule: 'Choice.Rule', attribute: 'C.X', message: 'failed' },
+  ], [{ type: 'simpletype_rule', instance: 1, attribute: 'Choice.Rule', valueAttribute: 'C.X', message: '' }], 0);
+  expect(comparison.tp).toEqual(['choice.rule|1|x']);
+  expect(comparison.fp).toEqual([]);
+  expect(comparison.fn).toEqual([]);
 });
 
 it('retains both declaring attributes in custom multi-parent type-rule findings (#11904)', async () => {

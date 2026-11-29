@@ -42,8 +42,13 @@ export function compareFile(
   oracleError?: string,
 ): FileComparison {
   const counts = new Map<string, number>();
+  const entityByInstance = new Map<number, string>();
+  for (const finding of ours) {
+    if (finding.instance !== undefined && finding.entity) entityByInstance.set(finding.instance, finding.entity);
+  }
   for (const f of oracle) {
-    const key = keyString(oracleKey(f));
+    const concrete = f.instance === null || f.instance === undefined ? undefined : entityByInstance.get(f.instance);
+    const key = keyString(oracleKey(f, concrete));
     counts.set(key, (counts.get(key) ?? 0) + 1);
   }
   const tp: string[] = [], fp: string[] = [], fn: string[] = [];

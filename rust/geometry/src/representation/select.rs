@@ -6,6 +6,7 @@
 //! definition of which `IfcShapeRepresentation`s carry renderable body geometry
 //! ([`Select::Meshed`]) and the other questions asked of the same list.
 
+use super::tiers::{BodyTier, Tiers};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 use smallvec::SmallVec;
 
@@ -105,16 +106,19 @@ pub(crate) fn effective_element_rep_type<'a>(element: &DecodedEntity, shape_rep:
 #[derive(Clone, Copy)]
 pub enum Select {
     /// What the mesh path renders ([`meshed_representations`]): the one
-    /// definition of "what renders".
+    /// definition of "what renders". When a product has an alternative to its
+    /// Body (a mapped Body beside a direct one, or `Body-FallBack`), this is
+    /// the tier predicted to draw; the mesh program itself tries the tiers in
+    /// order and moves on when one yields no triangles.
     Meshed,
-    /// A second pass over explicit Body-FallBack shapes after an empty Body.
-    #[doc(hidden)]
-    Fallback,
     /// `IfcShapeRepresentation`s whose effective type is body geometry, with no
     /// mapped-duplicate exclusion (material-layer slicing).
     Body,
     /// What may cast an RTC vote: `IfcShapeRepresentation`s of an
     /// RTC-votable body type, plus a structural `Face` topology representation.
+    /// Every body tier, the predicted one first: all tiers describe the same
+    /// object, so a later tier's vertex is evidence when the drawn tier has
+    /// none the probe can read.
     RtcVotable,
     /// Every representation.
     Any,
@@ -124,9 +128,9 @@ pub enum Select {
 
 /// IFC4.3 IfcShapeRepresentation tables A and B define purpose and item type
 /// independently. The 3D view prefers Body and uses Body-FallBack in its
-/// absence or when no Body yields a mesh. Unnamed and application-defined
-/// shapes and standalone analytical surfaces keep type-based admission in the
-/// absence of an admitted Body.
+/// absence or when no Body yields a mesh (see [`super::tiers`]). Unnamed and
+/// application-defined shapes and standalone analytical surfaces keep
+/// type-based admission in the absence of an admitted Body.
 /// A mapped occurrence takes its role from the containing representation.
 /// https://standards.buildingsmart.org/IFC/DEV/IFC4_3/HTML/lexical/IfcShapeRepresentation.html
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -179,46 +183,51 @@ impl Select {
         self,
         element: &DecodedEntity,
         representations: &'a [DecodedEntity],
-        roles: impl Iterator<Item = Option<BodyRole>>,
-    ) -> impl Iterator<Item = &'a DecodedEntity> {
-        let fallback_only = matches!(self, Self::Fallback);
-        let mut selected = SmallVec::<[(&DecodedEntity, Option<BodyRole>, Option<&str>); 2]>::new();
-        let mut has_primary = false;
-        for (rep, role) in representations.iter().zip(roles) {
-            let rep_type = effective_element_rep_type(element, rep);
-            match self {
-                Self::Any => selected.push((rep, None, None)),
-                Self::Where(keep) => {
-                    if keep(element, rep, rep_type) {
-                        selected.push((rep, None, None));
-                    }
-                }
-                _ if is_drawing_camera_annotation(element) => break,
-                _ if !fallback_only && rep_type.is_some_and(|ty| self.admits_non_body(element, rep, ty)) => {
-                    selected.push((rep, None, rep_type));
-                }
-                _ => {
-                    if let Some(role) = role.filter(|role| !fallback_only || *role == BodyRole::Fallback) {
-                        has_primary |= role == BodyRole::Primary && Self::Meshed.admits_body(rep_type);
-                        if self.admits_body(rep_type) {
-                            selected.push((rep, Some(role), rep_type));
-                        }
-                    }
-                }
+        roles: &[Option<BodyRole>],
+        tiers: &Tiers,
+    ) -> smallvec::IntoIter<[&'a DecodedEntity; 2]> {
+        let reps = representations.iter().zip(roles.iter().copied());
+        let selected: SmallVec<[&DecodedEntity; 2]> = match self {
+            Self::Any => representations.iter().collect(),
+            Self::Where(keep) => representations
+                .iter()
+                .filter(|rep| keep(element, rep, effective_element_rep_type(element, rep)))
+                .collect(),
+            _ if is_drawing_camera_annotation(element) => SmallVec::new(),
+            Self::Meshed => tiers.select(representations, element, tiers.drawn),
+            Self::RtcVotable => {
+                let mut votable: SmallVec<[(BodyTier, &DecodedEntity); 2]> = reps
+                    .zip(&tiers.slots)
+                    .filter_map(|((rep, role), slot)| {
+                        let ty = effective_element_rep_type(element, rep);
+                        let admitted = ty.is_some_and(|ty| self.admits_non_body(element, rep, ty))
+                            || (role.is_some() && self.admits_body(ty));
+                        slot.filter(|_| admitted).map(|slot| (slot.tier, rep))
+                    })
+                    .collect();
+                // Stable: list order within a tier, the drawn tier first.
+                votable.sort_by_key(|(tier, _)| (*tier != tiers.drawn, *tier));
+                votable.into_iter().map(|(_, rep)| rep).collect()
             }
-        }
-        // Deduplicate mapped geometry after filtering. A direct fallback or
-        // auxiliary solid cannot stand in for a mapped Body.
-        let eligible = move |role| !has_primary || matches!(role, None | Some(BodyRole::Primary));
-        let direct = matches!(self, Self::Meshed | Self::Fallback) && selected.iter().any(|(_, role, ty)| {
-            role.is_some() && eligible(*role) && ty.is_some_and(is_direct_body_representation)
-        });
-        selected.into_iter().filter_map(move |(rep, role, ty)| {
-            (eligible(role) && !(direct && ty == Some("MappedRepresentation"))).then_some(rep)
-        })
+            Self::Body => {
+                // Primary bodies, with no mapped-duplicate exclusion; any
+                // admitted body shape when there is no Body.
+                let body: SmallVec<[(&DecodedEntity, BodyRole); 2]> = reps
+                    .filter_map(|(rep, role)| {
+                        role.filter(|_| self.admits_body(effective_element_rep_type(element, rep))).map(|role| (rep, role))
+                    })
+                    .collect();
+                let has_primary = reps_have_primary(element, representations, roles);
+                body.into_iter()
+                    .filter(|(_, role)| !has_primary || *role == BodyRole::Primary)
+                    .map(|(rep, _)| rep)
+                    .collect()
+            }
+        };
+        selected.into_iter()
     }
 
-    fn admits_non_body(self, element: &DecodedEntity, rep: &DecodedEntity, rep_type: &str) -> bool {
+    pub(super) fn admits_non_body(self, element: &DecodedEntity, rep: &DecodedEntity, rep_type: &str) -> bool {
         use crate::router::{annotation, structural};
         match self {
             Self::Meshed => match rep.ifc_type {
@@ -239,9 +248,9 @@ impl Select {
         }
     }
 
-    fn admits_body(self, rep_type: Option<&str>) -> bool {
+    pub(super) fn admits_body(self, rep_type: Option<&str>) -> bool {
         match self {
-            Self::Meshed | Self::Fallback => rep_type.is_none_or(is_body_representation),
+            Self::Meshed => rep_type.is_none_or(is_body_representation),
             Self::Body => rep_type.is_some_and(is_body_representation),
             Self::RtcVotable => rep_type.is_some_and(is_rtc_votable_representation),
             _ => false,
@@ -267,40 +276,35 @@ pub(crate) fn is_drawing_camera_annotation(element: &DecodedEntity) -> bool {
 /// Select product representations by their attributes when only the decoded
 /// representations are available. File-backed callers also resolve contexts
 /// through [`meshed_representations_with_context`] or `ProductShape::select`.
+/// With no decoder to read item types, a product with an alternative to its
+/// Body keeps the preferred tier here.
 pub fn meshed_representations<'a>(
     element: &DecodedEntity,
     representations: &'a [DecodedEntity],
 ) -> impl Iterator<Item = &'a DecodedEntity> {
-    Select::Meshed.representations(element, representations, representations.iter().map(body_role))
+    let roles: SmallVec<[Option<BodyRole>; 2]> = representations.iter().map(body_role).collect();
+    let tiers = Tiers::new(element, representations, &roles);
+    Select::Meshed.representations(element, representations, &roles, &tiers)
 }
 
 /// Select the same representations that the product mesh path renders,
-/// including the source's context check and the independent annotation and
-/// structural topology paths. For callers with their own shallow list reader.
+/// including the source's context check, the predicted body tier and the
+/// independent annotation and structural topology paths. For callers with
+/// their own shallow list reader.
 pub fn meshed_representations_with_context<'a>(
     element: &DecodedEntity,
     representations: &'a [DecodedEntity],
     decoder: &mut EntityDecoder,
 ) -> impl Iterator<Item = &'a DecodedEntity> {
-    Select::Meshed.representations(element, representations, body_roles(representations, decoder).into_iter())
+    let roles = body_roles(representations, decoder);
+    let tiers = Tiers::predicted(element, representations, &roles, decoder);
+    Select::Meshed.representations(element, representations, &roles, &tiers)
 }
 
-/// Whether the mesh program has a preferred pass and an explicit alternative.
-pub(super) fn has_meshed_fallback(
-    element: &DecodedEntity,
-    representations: &[DecodedEntity],
-    roles: &[Option<BodyRole>],
-) -> bool {
-    if representations.len() < 2 || is_drawing_camera_annotation(element) {
-        return false;
-    }
-    let mut primary = false;
-    let mut fallback = false;
-    for (rep, role) in representations.iter().zip(roles) {
-        if Select::Meshed.admits_body(effective_element_rep_type(element, rep)) {
-            primary |= *role == Some(BodyRole::Primary);
-            fallback |= *role == Some(BodyRole::Fallback);
-        }
-    }
-    primary && fallback
+/// Whether a primary Body is admitted, so unnamed shapes and Body-FallBack
+/// stand aside.
+fn reps_have_primary(element: &DecodedEntity, representations: &[DecodedEntity], roles: &[Option<BodyRole>]) -> bool {
+    representations.iter().zip(roles).any(|(rep, role)| {
+        *role == Some(BodyRole::Primary) && Select::Meshed.admits_body(effective_element_rep_type(element, rep))
+    })
 }

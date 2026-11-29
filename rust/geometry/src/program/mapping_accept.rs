@@ -372,7 +372,7 @@ impl<'a> MappingControl<'a> {
             return None;
         }
         if router.processor_for(&item.item().ifc_type).is_none() {
-            return Some(self.drop_or_fail(item.item(), Error::UnsupportedRepresentation("no processor".into()), router));
+            return Some(self.drop_or_fail(item.item(), Error::geometry("no processor"), router));
         }
         let control = super::ItemControl::new(router.rtc_offset());
         self.action = Action::Child(item, ChildControl::Item(control));

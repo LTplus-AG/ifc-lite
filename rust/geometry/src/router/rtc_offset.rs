@@ -167,7 +167,7 @@ impl GeometryRouter {
     ) -> Option<(f64, f64, f64)> {
         let shape = product_shape(entity, decoder).ok()??;
 
-        for shape_rep in shape.select(entity, Select::Meshed) {
+        for shape_rep in shape.select(entity, Select::RtcVotable) {
             for item_id in crate::representation::structural::rep_item_ids(shape_rep) {
                 // Try fast CartesianPoint extraction (if item itself is a point)
                 if let Some(coords) = decoder.get_cartesian_point_fast(item_id) {

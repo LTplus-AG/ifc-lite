@@ -146,7 +146,7 @@ pub(crate) fn resolve_tree_root(
              IfcCsgPrimitive3D, not another IfcCsgSolid (spec violation)"
                 .to_string(),
         )),
-        other if other.is_subtype_of(IfcType::IfcCsgPrimitive3D) => Err(Error::UnsupportedRepresentation(format!(
+        other if other.is_subtype_of(IfcType::IfcCsgPrimitive3D) => Err(Error::geometry(format!(
             "Unsupported IfcCsgSolid TreeRootExpression: {}",
             other
         ))),

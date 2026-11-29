@@ -53,8 +53,21 @@ impl<'a> ProductControl<'a> {
             Action::Cache { item, raw } => {
                 let result = control.take_result()?;
                 let (id, raw) = (item.id, *raw);
+                // While a later body tier remains, a failed item is a recorded
+                // drop, as in the styled walk: the tier keeps its other items,
+                // and an empty tier moves on. A program stop ends the product.
+                let result = match result {
+                    Err(error) if self.fallback.is_some() => {
+                        MappingControl::drop_styled_root(item, error, router).map(|()| None)
+                    }
+                    result => result.map(Some),
+                };
                 self.child = Child::None;
-                Some(self.mesh_done(result, id, raw))
+                Some(match result {
+                    Ok(Some(mesh)) => self.mesh_done(Ok(mesh), id, raw),
+                    Ok(None) => self.advance(),
+                    Err(error) => Action::Complete(Err(error)),
+                })
             }
             Action::StyledCache { .. } => {
                 let result = control.take_result()?;
@@ -160,6 +173,7 @@ impl<'a> ProductControl<'a> {
                 mesh.indices.is_empty()
                     && (!mesh.positions.is_empty() || mesh.instance_meta.is_none())
             }),
+            // Retained admission plans no later tier (`retained_structure`).
             ProductOutput::Retained(..) => false,
         }) {
             self.plan = None;
@@ -270,7 +284,6 @@ impl<'a> ProductControl<'a> {
     fn mesh_done(&mut self, result: Result<Mesh>, id: u32, raw: bool) -> Action {
         let mesh = match result {
             Ok(mesh) => mesh,
-            Err(error) if self.fallback.is_some() && error.is_meshless() => return self.advance(),
             Err(error) => return Action::Complete(Err(error)),
         };
         match &mut self.body {
@@ -296,9 +309,6 @@ impl<'a> ProductControl<'a> {
             }
             (Ok(_), _) => Action::Complete(Err(protocol("styled accumulator"))),
             (Err(error), _) => {
-                if !error.is_meshless() {
-                    self.fallback = None;
-                }
                 match MappingControl::drop_styled_root(item, error, router) {
                     Ok(()) => self.advance(),
                     Err(error) => Action::Complete(Err(error)),

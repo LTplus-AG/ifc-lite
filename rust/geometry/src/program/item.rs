@@ -175,7 +175,7 @@ fn execute_source(
         // with a real implementation is caught by the lookup; `MappedItem`
         // never reaches here (the gateway intercepts it first). So landing
         // here means the type is genuinely unsupported.
-        let result = Err(Error::UnsupportedRepresentation(format!("Unsupported representation type: {}", item.ifc_type)));
+        let result = Err(Error::geometry(format!("Unsupported representation type: {}", item.ifc_type)));
         return ItemStep::Complete(ItemResult { result, reports: prior });
     };
     if matches!(phase, ItemPhase::LowerRtc) {

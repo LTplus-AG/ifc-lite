@@ -149,13 +149,15 @@ struct Run<'a, V> {
     seen: super::first_seen::FirstSeen,
 }
 
-/// Charges already spent walking the preferred representations. The fallback
-/// spends from the same per-product allowance, including repeated Items lists.
+/// Charges already spent walking the earlier body tiers, and the tier to walk
+/// next. Every tier spends from the same per-product allowance, including
+/// repeated Items lists.
 #[derive(Default)]
 pub(crate) struct ProductFallback {
     levels: u32,
     items: u32,
     seen: super::first_seen::FirstSeen,
+    tier: super::BodyTier,
 }
 
 impl RepresentationWalk {
@@ -178,8 +180,7 @@ impl RepresentationWalk {
             seen: Default::default(),
         };
         self.product_lists(
-            &shape,
-            element,
+            shape.select(element, self.select),
             decoder,
             &mut run,
             |walk, run, rep, items, decoder| walk.items(run, Some(rep), &items, decoder),
@@ -205,23 +206,25 @@ impl RepresentationWalk {
             items: charges.items,
             seen: charges.seen,
         };
-        self.product_lists(&shape, element, decoder, &mut run, Self::admit_roots)?;
-        if matches!(self.select, Select::Meshed) && run.visitor.refusal.is_none()
-            && shape.has_meshed_fallback(element)
-        {
+        // The mesh program walks body tiers in order, not the predicted one.
+        if !matches!(self.select, Select::Meshed) {
+            return self.product_lists(shape.select(element, self.select), decoder, &mut run, Self::admit_roots);
+        }
+        self.product_lists(shape.tier(element, charges.tier), decoder, &mut run, Self::admit_roots)?;
+        if let Some(tier) = shape.tier_after(charges.tier).filter(|_| run.visitor.refusal.is_none()) {
             run.visitor.fallback = Some(Box::new(ProductFallback {
                 levels: run.levels,
                 items: run.items,
                 seen: run.seen,
+                tier,
             }));
         }
         Ok(())
     }
 
-    fn product_lists<V: WalkVisitor>(
+    fn product_lists<'r, V: WalkVisitor>(
         &self,
-        shape: &super::ProductShape,
-        element: &DecodedEntity,
+        representations: impl Iterator<Item = &'r DecodedEntity>,
         decoder: &mut EntityDecoder,
         run: &mut Run<'_, V>,
         mut visit: impl FnMut(
@@ -232,7 +235,7 @@ impl RepresentationWalk {
             &mut EntityDecoder,
         ) -> Flow,
     ) -> Result<(), ShapeError> {
-        for rep in shape.select(element, self.select) {
+        for rep in representations {
             if run.visitor.shape_rep(rep) == Flow::Stop {
                 break;
             }

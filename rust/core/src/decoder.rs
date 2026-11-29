@@ -123,6 +123,7 @@ pub struct EntityDecoder<'a> {
     /// worker's parts exactly like `point_cache`; see
     /// [`Self::take_placement_transform_cache`].
     placement_transform_cache: FxHashMap<u32, [f64; 16]>,
+    /// Context id -> can carry 3D geometry; cleared when the shared cache is injected.
     pub(crate) representation_contexts: FxHashMap<u32, bool>,
     styled_item_index: std::sync::OnceLock<StyledItemIndexResult>,
     /// Declared `FILE_SCHEMA`, resolved on first use (see `schema_layout`).

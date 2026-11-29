@@ -91,11 +91,14 @@ fn select_names_its_list() {
     let mut d = EntityDecoder::new(MODEL);
     let wall = d.decode_by_id(10).unwrap();
     let shape = product_shape(&wall, &mut d).unwrap().unwrap();
-    // The mapped duplicate is not rendered while direct geometry carries the body.
-    assert_eq!(ids(shape.select(&wall, Select::Meshed)), [20, 23]);
+    // The direct Bodies hold only points, which no processor meshes, so the
+    // mapped Body set aside beside them is the tier predicted to draw. Without
+    // item types (`meshed_representations`, below) the direct pair is kept and
+    // the mapped duplicate is not rendered.
+    assert_eq!(ids(shape.select(&wall, Select::Meshed)), [21]);
     assert_eq!(ids(shape.select(&wall, Select::Body)), [20, 21, 23]);
-    // Surface3D is meshable but not RTC-votable.
-    assert_eq!(ids(shape.select(&wall, Select::RtcVotable)), [20, 21]);
+    // Surface3D is meshable but not RTC-votable; the drawn tier votes first.
+    assert_eq!(ids(shape.select(&wall, Select::RtcVotable)), [21, 20]);
     assert_eq!(ids(shape.select(&wall, Select::Any)), [20, 21, 22, 23]);
     fn axis(_: &DecodedEntity, _: &DecodedEntity, ty: Option<&str>) -> bool {
         ty == Some("Curve3D")
@@ -559,18 +562,19 @@ fn body_selection_respects_identifier_and_context() {
         #34=IFCSHAPEASPECT((#22),'Clearance',$,.F.,#11);
         #35=IFCSHAPEASPECT((#32),'Unlisted component',$,.T.,#11);";
     let mut d = EntityDecoder::new(src);
-    let cases: [(u32, &[u32], &[u32]); 3] = [
-        (10, &[20], &[20]),
-        (12, &[21], &[21]),
-        (14, &[26, 27, 28], &[26, 27]),
+    // The RTC vote reads every body tier, the drawn one first: #10's mapped
+    // Body, then its Body-FallBack. An unnamed shape beside a Body is no tier.
+    let cases: [(u32, &[u32], &[u32], &[u32]); 3] = [
+        (10, &[20], &[20], &[20, 21]),
+        (12, &[21], &[21], &[21]),
+        (14, &[26, 27, 28], &[26, 27], &[26, 27]),
     ];
-    for (id, expected, strict) in cases {
+    for (id, expected, strict, rtc) in cases {
         let wall = d.decode_by_id(id).unwrap();
         let shape = product_shape(&wall, &mut d).unwrap().unwrap();
         assert_eq!(ids(shape.select(&wall, Select::Meshed)), expected, "mesh for #{id}");
-        for policy in [Select::Body, Select::RtcVotable] {
-            assert_eq!(ids(shape.select(&wall, policy)), strict, "body for #{id}");
-        }
+        assert_eq!(ids(shape.select(&wall, Select::Body)), strict, "body for #{id}");
+        assert_eq!(ids(shape.select(&wall, Select::RtcVotable)), rtc, "RTC for #{id}");
     }
 }
 

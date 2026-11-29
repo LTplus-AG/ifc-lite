@@ -122,7 +122,7 @@ pub(crate) fn admit_product_pass(
     fallback: Option<Box<super::walk::ProductFallback>>,
 ) -> ProductItems {
     let walk = RepresentationWalk {
-        select: if fallback.is_some() { Select::Fallback } else { Select::Meshed },
+        select: Select::Meshed,
         nested: NestedMaps::Expand {
             max_depth: MAX_MAPPED_ITEM_DEPTH,
             max_levels: allowance,

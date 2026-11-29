@@ -93,10 +93,9 @@ impl MappingControl<'_> {
 
     /// Record a failed plain item as dropped beneath the innermost source, or
     /// return the program stop it carried.
+    /// A Body probe drops it too: any failure short of a stop leaves the item
+    /// meshless, exactly as the occurrence's own walk would treat it.
     pub(super) fn drop_item(&self, item: &DecodedEntity, error: Error, router: &GeometryRouter) -> Result<()> {
-        if self.probe && !error.is_meshless() {
-            return Err(error);
-        }
         let policy = self.levels.last().is_none_or(|level| level.policy);
         let walk = match self.levels.last().map(|level| &level.sink) {
             Some(Sink::Shared(_)) => "shared-source",
@@ -107,9 +106,10 @@ impl MappingControl<'_> {
         Self::record_drop(item, error, policy, walk, router)
     }
 
-    /// A styled product walk's failed plain item (`ProductControl`, run in
-    /// place without a mapping walk): recorded like the styled walk's own root
-    /// drop, or the program stop it carried.
+    /// A product walk's failed plain item (`ProductControl`, run in place
+    /// without a mapping walk), in the styled walk or while a later body tier
+    /// remains: recorded like the styled walk's own root drop, or the program
+    /// stop it carried.
     #[cold]
     #[inline(never)]
     pub(in crate::program) fn drop_styled_root(item: &DecodedEntity, error: Error, router: &GeometryRouter)

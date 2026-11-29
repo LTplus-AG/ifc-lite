@@ -217,7 +217,6 @@ fn cause_bytes(cause: &OriginCause) -> Option<u64> {
             | Error::InvalidProfile(text)
             | Error::InvalidExtrusion(text)
             | Error::EmptyMesh(text)
-            | Error::UnsupportedRepresentation(text)
             | Error::GeometryError(text),
         ) => Some(text.capacity() as u64),
         _ => Some(0),

@@ -26,9 +26,6 @@ pub enum Error {
     EmptyMesh(String),
 
     #[error("Geometry processing error: {0}")]
-    UnsupportedRepresentation(String),
-
-    #[error("Geometry processing error: {0}")]
     GeometryError(String),
 
     #[error("Core parser error: {0}")]
@@ -37,7 +34,7 @@ pub enum Error {
 
 impl Error {
     pub(crate) fn is_meshless(&self) -> bool {
-        matches!(self, Self::UnsupportedRepresentation(_) | Self::EmptyMesh(_))
+        matches!(self, Self::EmptyMesh(_))
     }
 
     /// Create a geometry processing error

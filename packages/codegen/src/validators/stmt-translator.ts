@@ -40,12 +40,14 @@ export class StatementTranslator {
           const group = this.expr.groupArgument(root.name, root.base, scope);
           return `{ const owner = ${this.t(root.base, scope)}; r.setAttr(owner, ${name}, r.withIndex(r.attr(owner, ${name}${group}), ${path}, ${v})${group}); }`;
         }
-        if (indices.length > 1 && root.k === 'id') {
+        const type = this.resolveType(this.expr.expressionType(target.base, scope));
+        // The SELECT member's tag supplies its element constraints. Validate the
+        // candidate against that member before replacing the original local.
+        if (root.k === 'id' && (indices.length > 1 || type?.k === 'select')) {
           const variable = scope.lookup(root.name);
           if (!variable?.type) throw new UnsupportedConstruct(`assignment to untyped aggregate ${root.name}`);
           return `${variable.js} = r.assign(r.withIndex(${variable.js}, ${path}, ${v}), ${this.storageType(variable.type, scope)}, m);`;
         }
-        const type = this.resolveType(this.expr.expressionType(target.base, scope));
         const optional = type?.k === 'aggregate' && type.kind === 'ARRAY' && type.optional;
         const unique = type?.k === 'aggregate' && (type.unique || type.kind === 'SET');
         const elementArgs = type?.k === 'aggregate'
@@ -168,6 +170,7 @@ export class StatementTranslator {
 
   private coerce(value: string, type: TypeSpec | undefined, scope: Scope): string {
     const resolved = this.resolveType(type);
+    if (resolved?.k === 'select') return `r.assign(${value}, undefined, m)`;
     if (!type || resolved?.k !== 'aggregate') return `r.assign(${value})`;
     const assign = resolved.kind === 'SET' ? 'assignSet' : 'assign';
     return `r.${assign}(${value}, ${this.storageType(type, scope)}, m)`;

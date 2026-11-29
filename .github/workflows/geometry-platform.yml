@@ -136,6 +136,7 @@ on:
       - 'scripts/check-retained-corpus-summary.mjs'
       - 'scripts/lib/ci-path-coverage.mjs'
       - 'scripts/lib/native-adapter-batch.mjs'
+      - 'scripts/lib/native-adapter-reuse.mjs'
       - 'scripts/lib/native-adapter-nightly.mjs'
       - 'scripts/lib/is-main-entry.mjs'
       - 'scripts/lib/workflow-job-condition.mjs'

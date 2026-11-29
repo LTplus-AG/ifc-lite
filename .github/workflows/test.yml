@@ -177,6 +177,9 @@ jobs:
       # On a batch, `false` only when its diff touches none of the native
       # adapter's trigger paths; anything else (empty included) runs it.
       native_adapter: ${{ steps.nativeadapter.outputs.native_adapter }}
+      # sha256 of the batch's native-adapter inputs, only with NATIVE_ADAPTER_REUSE
+      # on or shadow (scripts/lib/native-adapter-reuse.mjs); empty means no reuse.
+      native_inputs: ${{ steps.nativeinputs.outputs.hash }}
       # `lean` only on the release PR with CI_RELEASE_LANE=on
       # (scripts/ci-release-lane.mjs): the path filter is then withheld, so
       # every path-gated lane skips. Missing or garbled runs the filter.
@@ -353,6 +356,25 @@ jobs:
         if: (steps.lane.outputs.batch == 'true' || startsWith(github.head_ref, 'mergify/merge-queue/')) && steps.noop.outputs.noop != 'true'
         continue-on-error: true
         run: node scripts/check-native-adapter-triggers.mjs --batch-decide
+      # NATIVE ADAPTER VERDICT REUSE (#12012). With NATIVE_ADAPTER_REUSE=on or
+      # shadow, hash every native build and test input of this tree and publish
+      # the hash as an artifact name, so a later queue candidate with
+      # byte-identical inputs can find this run's verdict. continue-on-error,
+      # and no hash means no reuse: the adapter then runs as before.
+      - name: Hash the native adapter's inputs
+        id: nativeinputs
+        if: (vars.NATIVE_ADAPTER_REUSE == 'on' || vars.NATIVE_ADAPTER_REUSE == 'shadow') && (steps.lane.outputs.batch == 'true' || startsWith(github.head_ref, 'mergify/merge-queue/')) && steps.noop.outputs.noop != 'true' && steps.nativeadapter.outputs.native_adapter != 'false'
+        continue-on-error: true
+        run: node scripts/native-adapter-reuse.mjs --hash
+      - name: Upload the native adapter's input hash
+        if: steps.nativeinputs.outputs.hash != ''
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-adapter-inputs-${{ steps.nativeinputs.outputs.hash }}
+          path: ${{ runner.temp }}/native-adapter-inputs/
+          retention-days: 3
+          if-no-files-found: error
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         if: github.event_name != 'merge_group' && !(steps.lane.outputs.batch == 'true' || startsWith(github.head_ref, 'mergify/merge-queue/')) && steps.noop.outputs.noop != 'true' && steps.release.outputs.lane != 'lean'
         id: filter
@@ -4516,10 +4538,23 @@ jobs:
   # aggregate below judges it: failure or cancellation blocks, skipped passes.
   # PR pushes, `main` pushes (`batch` is false) and no-op edits never run it,
   # so the push replay still skips only lanes the batch run executed.
+  #
+  # REUSE (#12012, scripts/lib/native-adapter-reuse.mjs). A stacked candidate
+  # carries the one ahead of it, so both often hold the same native inputs
+  # (Version Packages #11546 and #11929: 58 minutes spent twice). With the
+  # repo variable NATIVE_ADAPTER_REUSE=on, `native-adapter-reuse` waits for and
+  # judges an EARLIER batch run of this repo whose native inputs hash the same
+  # and whose `Native adapter verdict` passed; only a proven match skips this
+  # job, and the aggregate reports the reused run. A crash, a timeout, an API
+  # error or no match leaves `reuse` unset, so the adapter runs. With `shadow`
+  # this job runs as always and `native-adapter-reuse-shadow` logs MATCH or
+  # MISMATCH afterwards. Unset (the default) or anything else: nothing new runs.
+  # ROLLBACK: delete the variable or set it to `off`; the next queue run is
+  # back to running the adapter on every batch that touches its triggers.
   native-adapter:
     name: Native adapter (merge-queue batch)
-    needs: changes
-    if: needs.changes.outputs.batch == 'true' && needs.changes.outputs.noop != 'true' && needs.changes.outputs.native_adapter != 'false'
+    needs: [changes, native-adapter-reuse]
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.batch == 'true' && needs.changes.outputs.noop != 'true' && needs.changes.outputs.native_adapter != 'false' && needs.native-adapter-reuse.outputs.reuse != 'true' }}
     # GitHub checks nested permissions when the run starts, skipped jobs
     # included, so this grants what geometry-platform.yml's nightly
     # report-scheduled-failure job asks for (check-native-adapter-triggers.mjs
@@ -4533,9 +4568,80 @@ jobs:
     with:
       batch: true
 
+  # Waits for (at most 80 minutes) and judges an earlier candidate's verdict.
+  # Only `on` runs it, so shadow and the default never delay the adapter.
+  native-adapter-reuse:
+    name: Native adapter reuse
+    needs: changes
+    if: vars.NATIVE_ADAPTER_REUSE == 'on' && needs.changes.outputs.batch == 'true' && needs.changes.outputs.noop != 'true' && needs.changes.outputs.native_adapter != 'false' && needs.changes.outputs.native_inputs != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      reuse: ${{ steps.reuse.outputs.reuse }}
+      reused_run: ${{ steps.reuse.outputs.reused_run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+          persist-credentials: false
+      - name: Look for an earlier passing verdict on the same native inputs
+        id: reuse
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUTS_HASH: ${{ needs.changes.outputs.native_inputs }}
+        run: node scripts/native-adapter-reuse.mjs --decide
+
+  # Shadow: the same judgement after this run's own adapter finished. Report
+  # only (continue-on-error, not in the aggregate); its MATCH/MISMATCH line and
+  # its agreement with this run's own result are the evidence for `on`.
+  native-adapter-reuse-shadow:
+    name: Native adapter reuse (shadow)
+    needs: [changes, native-adapter]
+    if: ${{ !cancelled() && vars.NATIVE_ADAPTER_REUSE == 'shadow' && needs.changes.outputs.batch == 'true' && needs.changes.outputs.noop != 'true' && needs.changes.outputs.native_adapter != 'false' && needs.changes.outputs.native_inputs != '' }}
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+          persist-credentials: false
+      - name: Would an earlier verdict on the same native inputs have been reused?
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUTS_HASH: ${{ needs.changes.outputs.native_inputs }}
+          NATIVE_ADAPTER_RESULT: ${{ needs.native-adapter.result }}
+        run: node scripts/native-adapter-reuse.mjs --shadow
+
+  # What a later candidate reuses: passes only when the adapter RAN in this run
+  # and passed. Skipped (no inputs hash, or itself reused) when it did not run,
+  # so a reused verdict is never handed on as a run one.
+  native-adapter-verdict:
+    name: Native adapter verdict
+    needs: [changes, native-adapter]
+    if: ${{ !cancelled() && needs.native-adapter.result != 'skipped' && needs.changes.outputs.native_inputs != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Record the native adapter's result for these inputs
+        env:
+          NATIVE_ADAPTER_RESULT: ${{ needs.native-adapter.result }}
+          INPUTS_HASH: ${{ needs.changes.outputs.native_inputs }}
+        run: |
+          echo "native adapter: ${NATIVE_ADAPTER_RESULT} on native inputs ${INPUTS_HASH}"
+          [ "$NATIVE_ADAPTER_RESULT" = success ]
+
   test:
     name: Build + WASM + Rust + Node
-    needs: [changes, build, revert-oracle, typecheck, lint, node-guards, scripts-tests, node-tests, provenance-tests, viewer-tests, viewer-e2e, rust-tests, rust-retained, rust-full, rust-semver, geometry-census, csg-accept-gates, plato-check, docs-checks, docs-site, agents-md, license-headers, silent-revert, native-instructions, perf-ratchet, release-pr, native-adapter]
+    needs: [changes, build, revert-oracle, typecheck, lint, node-guards, scripts-tests, node-tests, provenance-tests, viewer-tests, viewer-e2e, rust-tests, rust-retained, rust-full, rust-semver, geometry-census, csg-accept-gates, plato-check, docs-checks, docs-site, agents-md, license-headers, silent-revert, native-instructions, perf-ratchet, release-pr, native-adapter, native-adapter-reuse]
     # Preserve failed/skipped dependency judgement, but retire cancelled workflows (#7247).
     if: ${{ !cancelled() }}
     # Free runner — the gate just inspects upstream job results.
@@ -4664,6 +4770,7 @@ jobs:
             [native-instructions]="${{ needs.native-instructions.result }}"
             [perf-ratchet]="${{ needs.perf-ratchet.result }}"
             [native-adapter]="${{ needs.native-adapter.result }}"
+            [native-adapter-reuse]="${{ needs.native-adapter-reuse.result }}"
             [release-pr]="${{ needs.release-pr.result }}"
           )
           fail=0
@@ -4675,4 +4782,16 @@ jobs:
               *) fail=1 ;;
             esac
           done
+          # A native adapter skipped by reuse (#12012) passes only with the run
+          # whose verdict it reused named here and in the job summary.
+          if [[ "${{ needs.native-adapter.result }}" == skipped && "${{ needs.native-adapter-reuse.outputs.reuse }}" == true ]]; then
+            reused_run="${{ needs.native-adapter-reuse.outputs.reused_run }}"
+            if [[ "$reused_run" =~ ^[0-9]+$ ]]; then
+              echo "  native-adapter: verdict reused from run $reused_run"
+              echo "Native adapter verdict reused from run [$reused_run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$reused_run) (same native inputs; see Native adapter reuse)." >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::error title=native-adapter reuse::the native adapter was skipped as reused, but no reused run is named"
+              fail=1
+            fi
+          fi
           exit $fail

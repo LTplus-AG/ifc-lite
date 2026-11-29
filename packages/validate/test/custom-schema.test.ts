@@ -1243,3 +1243,24 @@ IF F THEN RETURN(A); END_IF; RETURN(B); END_FUNCTION; END_SCHEMA;`);
   const set = runtime.aggregateResult([2,1], ['SET']);
   expect(runtime.uniqueItems([[list],[set]], schema)).toBe(true);
 });
+
+it('requires mandatory own constructor attributes while accepting partial parent constructors (#11647)', async () => {
+  const { schema } = generated(`SCHEMA S;
+ENTITY Box; N : INTEGER; END_ENTITY;
+ENTITY Child SUBTYPE OF (Box); Extra : OPTIONAL INTEGER; END_ENTITY;
+ENTITY Probe; WHERE Missing : EXISTS(Box()); Present : EXISTS((Box(5) || Child()).N);
+END_ENTITY; END_SCHEMA;`);
+  const report = await validateStepText('DATA;#1=PROBE();ENDSEC;', { schema, categories: ['entity_rule'] });
+  expect(report.findings.map(f => [f.rule, f.category])).toEqual([['Probe.Missing', 'evaluation_error']]);
+});
+
+it.each(['SET', 'BAG', 'LIST', 'ARRAY'])('enforces declared %s bounds on function returns (#11647)', async kind => {
+  const bounds = kind === 'ARRAY' ? '[3:4]' : '[2:2]';
+  const { schema } = generated(`SCHEMA S;
+FUNCTION Short : ${kind} ${bounds} OF INTEGER; RETURN([1]); END_FUNCTION;
+FUNCTION Fits : ${kind} ${bounds} OF INTEGER; RETURN([1,2]); END_FUNCTION;
+ENTITY Probe; WHERE TooShort : EXISTS(Short()); Present : EXISTS(Fits()) AND (SIZEOF(Fits()) = 2);
+END_ENTITY; END_SCHEMA;`);
+  const report = await validateStepText('DATA;#1=PROBE();ENDSEC;', { schema, categories: ['entity_rule'] });
+  expect(report.findings.map(f => [f.rule, f.category])).toEqual([['Probe.TooShort', 'evaluation_error']]);
+});

@@ -173,7 +173,7 @@ export function construct(m: Model, entityName: string, args: Value[]): Value {
   let k = 0;
   for (let i = 0; i < entity.attributes.length; i++) {
     const a = entity.attributes[i];
-    if (a.declaredBy !== entity.name || k >= args.length) continue;
+    if (a.declaredBy !== entity.name) continue;
     values[i] = checkStored(m, entity.name, a, args[k++]);
   }
   return new EntityInstance(m, -1, entity, values, true);

@@ -148,6 +148,8 @@ async function main(): Promise<void> {
     for (const file of comparisons) {
       const prior = baseline.get(file.path);
       if (!prior || file.oracleError) throw new Error(`No usable baseline for ${file.path}`);
+      deepStrictEqual(file.schema, prior.schema, `Validator schema changed for ${file.path}`);
+      deepStrictEqual(file.targets, prior.targets, `Mutation target changed for ${file.path}`);
       for (const key of ['tp', 'fp', 'fn'] as const) {
         if (JSON.stringify([...file[key]].sort()) !== JSON.stringify([...prior[key]].sort())) {
           throw new Error(`Parity changed for ${file.path} (${key}): ${JSON.stringify(file[key])}`);

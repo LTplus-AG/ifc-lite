@@ -98,7 +98,7 @@ function fn_IfcAddToBeginOfList(m: r.Model, p_ascalar: r.Value, p_alist: r.Value
       }
     }
   }
-  return v_result;
+  return r.assign(v_result, { k: 'aggregate', kind: 'LIST', low: 1, optional: false, unique: false, of: { k: 'generic' } }, m);
   return undefined;
 }
 
@@ -133,7 +133,7 @@ function fn_IfcBaseAxis(m: r.Model, p_dim: r.Value, p_axis1: r.Value, p_axis2: r
       }
     }
   }
-  return v_u;
+  return r.assign(v_u, { k: 'aggregate', kind: 'LIST', low: 2, high: 3, optional: false, unique: false, of: { k: 'named', name: "IfcDirection" } }, m);
   return undefined;
 }
 
@@ -148,7 +148,7 @@ function fn_IfcBooleanChoose(m: r.Model, p_b: r.Value, p_choice1: r.Value, p_cho
 
 function fn_IfcBuild2Axes(m: r.Model, p_refdirection: r.Value): r.Value {
   let v_d: r.Value = r.assign(r.nvl(fn_IfcNormalise(m, p_refdirection), r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[new r.StepReal(1)], [new r.StepReal(0)]])])])));
-  return r.aggregate([[v_d], [fn_IfcOrthogonalComplement(m, v_d)]]);
+  return r.assign(r.aggregate([[v_d], [fn_IfcOrthogonalComplement(m, v_d)]]), { k: 'aggregate', kind: 'LIST', low: 2, high: 2, optional: false, unique: false, of: { k: 'named', name: "IfcDirection" } }, m);
   return undefined;
 }
 
@@ -157,7 +157,7 @@ function fn_IfcBuildAxes(m: r.Model, p_axis: r.Value, p_refdirection: r.Value): 
   let v_d2: r.Value = undefined;
   v_d1 = r.assign(r.nvl(fn_IfcNormalise(m, p_axis), r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[new r.StepReal(0)], [new r.StepReal(0)], [new r.StepReal(1)]])])])));
   v_d2 = r.assign(fn_IfcFirstProjAxis(m, v_d1, p_refdirection));
-  return r.aggregate([[v_d2], [r.attr(fn_IfcNormalise(m, fn_IfcCrossProduct(m, v_d1, v_d2)), "ORIENTATION", "IFCVECTOR")], [v_d1]]);
+  return r.assign(r.aggregate([[v_d2], [r.attr(fn_IfcNormalise(m, fn_IfcCrossProduct(m, v_d1, v_d2)), "ORIENTATION", "IFCVECTOR")], [v_d1]]), { k: 'aggregate', kind: 'LIST', low: 3, high: 3, optional: false, unique: false, of: { k: 'named', name: "IfcDirection" } }, m);
   return undefined;
 }
 
@@ -712,7 +712,7 @@ function fn_IfcListToArray(m: r.Model, p_lis: r.Value, p_low: r.Value, p_u: r.Va
   let v_res: r.Value = undefined;
   v_n = r.assign(r.sizeof(p_lis));
   if (r.isTrue(r.ne(v_n, r.add(r.sub(p_u, p_low), 1)))) {
-    return undefined;
+    return r.assign(undefined, { k: 'aggregate', kind: 'ARRAY', optional: false, unique: false, of: { k: 'generic' } }, m);
   } else {
     v_res = r.assign(r.aggregate([[r.index(p_lis, 1), v_n]]), { k: 'aggregate', kind: 'ARRAY', low: r.int(p_low), high: r.int(p_u), optional: false, unique: false, of: { k: 'generic' } }, m);
     {
@@ -721,7 +721,7 @@ function fn_IfcListToArray(m: r.Model, p_lis: r.Value, p_low: r.Value, p_u: r.Va
         r.setIndex(v_res, r.sub(r.add(p_low, i_i_42), 1), r.index(p_lis, i_i_42), false, { k: 'generic' }, m);
       }
     }
-    return v_res;
+    return r.assign(v_res, { k: 'aggregate', kind: 'ARRAY', optional: false, unique: false, of: { k: 'generic' } }, m);
   }
   return undefined;
 }

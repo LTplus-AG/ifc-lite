@@ -16,16 +16,15 @@ const ICON_PREFIX = '~icons/';
 const RAW_SUFFIX = '?raw';
 
 /**
- * Vite's asset-URL imports (`./thing.wasm?url`, `pkg/worker.mjs?worker&url`):
- * the default export is the file's URL, and the file itself is never
- * evaluated. Node would otherwise evaluate the target, so importing a module
- * that only names a worker's URL (location-map-lifecycle.ts names maplibre's
- * tile worker, which needs a worker's `self`) ran that worker on the main
- * thread under `tsx --test`.
+ * A package's worker entry file (`maplibre-gl/dist/maplibre-gl-worker.mjs`).
+ * The app only ever names such a file by URL (`?worker&url`), which Vite turns
+ * into a string without evaluating the file; worker code needs a worker's
+ * `self` and must not run on the main thread. The query does not reach these
+ * hooks (the specifier arrives without it), so under `tsx --test` the import
+ * evaluated the worker. That only worked while another module happened to
+ * define `globalThis.self` first. The faithful Node analogue is the file's URL.
  */
-const URL_SUFFIXES = ['?worker&url', '?url'];
-/** Kept on the resolved URL so `load` can tell these apart from a plain import. */
-const URL_MARKER = '?vite-asset-url';
+const PACKAGE_WORKER_FILE = /\/node_modules\/.+[.-]worker\.m?js$/;
 
 /** Absolute URL of the stub every `~icons/*` specifier collapses onto. */
 const ICON_STUB = new URL('./icon-stub.tsx', import.meta.url).href;
@@ -81,18 +80,12 @@ export async function resolve(specifier, context, nextResolve) {
     const base = await nextResolve(specifier.slice(0, -RAW_SUFFIX.length), context);
     return { ...base, url: base.url + RAW_SUFFIX, shortCircuit: true };
   }
-  const urlSuffix = URL_SUFFIXES.find((suffix) => specifier.endsWith(suffix));
-  if (urlSuffix) {
-    const base = await nextResolve(specifier.slice(0, -urlSuffix.length), context);
-    return { url: base.url + URL_MARKER, shortCircuit: true, format: 'module' };
-  }
   return nextResolve(specifier, context);
 }
 
 export async function load(url, context, nextLoad) {
-  if (url.endsWith(URL_MARKER)) {
-    const assetUrl = url.slice(0, -URL_MARKER.length);
-    return { source: `export default ${JSON.stringify(assetUrl)};\n`, format: 'module', shortCircuit: true };
+  if (PACKAGE_WORKER_FILE.test(url.split('?')[0])) {
+    return { source: `export default ${JSON.stringify(url)};\n`, format: 'module', shortCircuit: true };
   }
   if (url.endsWith(RAW_SUFFIX)) {
     // Vite's `?raw` is the file's TEXT, so read it rather than evaluating it.

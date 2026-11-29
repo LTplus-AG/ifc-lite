@@ -19,10 +19,10 @@
  *   per-element loop on the main thread (it reads indices, never vertices);
  * - pages grow by doubling with a GPU `copyBufferToBuffer` and are trimmed to
  *   their exact size when the stream ends;
- * - every page dequantizes against ONE store-wide origin snapped to 2^-9 m,
- *   `quantized.min = window - origin`, an exact f32 multiple of its own step,
- *   so coincident points across pages stay bit-coincident as on the bucket
- *   path's quantized batches.
+ * - every page dequantizes against its model's bucket frame (compact-frames.ts), or
+ *   else ONE store-wide origin, both on the 2^-9 m lattice: `quantized.min = window - origin`
+ *   is an exact f32 multiple of its own step, so coincident points across pages stay
+ *   bit-coincident as on the bucket path's quantized batches.
  *
  * Pages are ordinary `BatchedMesh`es: the draw loop, lane picking, the entity
  * visibility and colour tables, highlight, shadows and section discard work on
@@ -35,6 +35,7 @@ import { COMPACT_RECORD_BYTES as RECORD_BYTES, compactRow, compactStep, type Com
 import type { BatchedMesh } from './types.js';
 import type { RenderPipeline } from './pipeline.js';
 import type { CompactPageDeps } from './compact-page-deps.js';
+import type { PageFrameOf } from './compact-frames.js';
 import { dropPageLod, MAX_PAGE_VERTICES, padded as paddedCount, retirePageLod, type PageLod } from './compact-lod.js';
 
 /**
@@ -42,7 +43,7 @@ import { dropPageLod, MAX_PAGE_VERTICES, padded as paddedCount, retirePageLod, t
  * step. Bucket batch frames snap to the same lattice (`BATCH_ORIGIN_STEP`, scene-precision.ts), so a vertex
  * lands on one node on either path; not imported from there, which would pull an eager module into this chunk.
  */
-const ORIGIN_STEP = 2 ** -9;
+export const ORIGIN_STEP = 2 ** -9;
 
 export interface CompactPage {
   key: string;
@@ -99,9 +100,8 @@ export class CompactGeometryStore {
   /** Page names stay unique after a page is destroyed (a list's length would hand one out twice). */
   private nextOrdinal = 0;
   readonly batches: BatchedMesh[] = [];
-  /** Bumps whenever `batches` or a page's draw range changes. */
-  version = 0;
-  /** The origin every page dequantizes against; null until the first page. */
+  version = 0; // bumps whenever `batches` or a page's draw range changes
+  /** The origin a page dequantizes against without a frame of its own (`append`'s `frameOf`); null until the first such page. */
   origin: [number, number, number] | null = null;
   private scratch = new Uint16Array(0);
   readonly stats: CompactStoreStats = {
@@ -110,12 +110,11 @@ export class CompactGeometryStore {
   };
 
   get size(): number { return this.batches.length; }
-  /** Pages appended to since the last trim (their buffers have growth slack). */
-  untrimmed = false;
+  untrimmed = false; // pages appended to since the last trim (their buffers have growth slack)
 
   /**
-   * Upload compact meshes. `keyOf` names a mesh's bucket (cell + colour);
-   * `nextId` hands out batch ids from the Scene's counter.
+   * Upload compact meshes. `keyOf` names a mesh's bucket (cell + colour); `nextId` hands out batch ids
+   * from the Scene's counter; `frameOf` the origin a new page draws in (undefined: the store origin).
    */
   append(
     meshes: readonly MeshData[],
@@ -123,6 +122,7 @@ export class CompactGeometryStore {
     pipeline: RenderPipeline,
     keyOf: (mesh: MeshData, ref: CompactRef) => string,
     nextId: () => number,
+    frameOf: PageFrameOf = () => undefined,
   ): void {
     const t0 = performance.now();
     // A run: consecutive meshes of one page whose records are contiguous in one payload.
@@ -141,7 +141,7 @@ export class CompactGeometryStore {
       const window = this.windowOf(ref);
       // A page holds one lattice level, window (named by the cell) and record format (`~N`: orientation modes).
       const key = `${keyOf(mesh, ref)}~L${level}${ref.payload.normalModes ? '~N' : ''}`;
-      const page = this.pageFor(key, mesh, window, step, vertexCount, device, pipeline, nextId, flushRun);
+      const page = this.pageFor(key, mesh, window, step, vertexCount, device, pipeline, frameOf, nextId, flushRun);
       dropPageLod(this, page); // its parts no longer cover its indices: built again when the stream settles
       // Vertices: extend the run or start a new one.
       const srcStart = vertexStart * RECORD_BYTES, srcEnd = srcStart + vertexCount * RECORD_BYTES;
@@ -297,14 +297,14 @@ export class CompactGeometryStore {
 
   private pageFor(
     key: string, mesh: MeshData, window: [number, number, number], step: number, vertexCount: number,
-    device: GPUDevice, pipeline: RenderPipeline, nextId: () => number, flushRun: () => void,
+    device: GPUDevice, pipeline: RenderPipeline, frameOf: PageFrameOf, nextId: () => number, flushRun: () => void,
   ): CompactPage {
     let list = this.pages.get(key);
     if (!list) { list = []; this.pages.set(key, list); }
     let page = list[list.length - 1];
     if (!page || page.vertexCount + vertexCount > MAX_PAGE_VERTICES) {
       flushRun();
-      page = this.createPage(key, this.nextOrdinal++, mesh, window, step, vertexCount, device, pipeline, nextId());
+      page = this.createPage(key, this.nextOrdinal++, mesh, window, step, vertexCount, device, pipeline, frameOf(mesh, window, step), nextId());
       list.push(page);
     } else {
       this.ensureVertexCapacity(page, page.vertexCount + vertexCount, device, flushRun);
@@ -314,12 +314,12 @@ export class CompactGeometryStore {
 
   private createPage(
     key: string, ordinal: number, mesh: MeshData, window: [number, number, number], step: number, vertexCount: number,
-    device: GPUDevice, pipeline: RenderPipeline, id: number,
+    device: GPUDevice, pipeline: RenderPipeline, frame: [number, number, number] | undefined, id: number,
   ): CompactPage {
-    // Store-wide origin near the first window, on the coarsest level's lattice: every
+    // Else a store-wide origin near the first window, on the coarsest level's lattice: every
     // quantMin is then an exact f32 multiple of its own step (2^24 steps: 32 km at level 9, 1 km at 14).
     const snap = (v: number): number => Math.floor(v / ORIGIN_STEP) * ORIGIN_STEP;
-    const origin = this.origin ??= [snap(window[0] * step), snap(window[1] * step), snap(window[2] * step)];
+    const origin = frame ?? (this.origin ??= [snap(window[0] * step), snap(window[1] * step), snap(window[2] * step)]);
     const vertexCapacity = Math.min(MAX_PAGE_VERTICES, nextPow2(Math.max(vertexCount, 256)));
     const indexCapacity = nextPow2(768);
     const vertexBuffer = device.createBuffer({ size: vertexCapacity * RECORD_BYTES, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });

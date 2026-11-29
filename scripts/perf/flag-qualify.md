@@ -106,9 +106,12 @@ from itself by more than the gate is inconclusive (`skip`), unless the flag
 differs by more than twice that plus the gate; failing steps get a diff
 image (`diffs/`, differing pixels in red). Main draws the same frame on every
 load up to 0.05% of isolated pixels (mixed-campus 100k, RTX 5070 Ti). The
-residue is the model's shared frame origin, which the first batch created sets:
+residue was the model's shared frame origin, which the first batch created set:
 a different origin moves the f32 vertex positions by a rounding step, which
 shifts single sub-pixel edges and, rarely, a vertex across a LOD1 cell edge.
+Since #11907 a model whose geometry lies within 1,024 m of its own frame draws
+in that frame whatever the load order (two loads of Holter, dental_clinic,
+schependomlaan and ifcbridge agree to within 0.004%).
 Before the LOD1 election became load-order independent, main differed from
 itself in 5.1% of pixels. Holter's section view looked bimodal (about 1%) only
 because the asynchronously generated cut drawing, which the 3D cap is drawn

@@ -157,7 +157,7 @@ pub(super) fn face_regions(
 }
 
 /// Even-odd point-in-polygon in 2D.
-fn inside_2d(p: &Point2<f64>, ring: &[Point2<f64>]) -> bool {
+pub(super) fn inside_2d(p: &Point2<f64>, ring: &[Point2<f64>]) -> bool {
     let mut hit = false;
     let mut j = ring.len() - 1;
     for i in 0..ring.len() {
@@ -171,7 +171,7 @@ fn inside_2d(p: &Point2<f64>, ring: &[Point2<f64>]) -> bool {
 }
 
 /// Distance from `p` to the nearest edge of `ring`.
-fn edge_distance_2d(p: &Point2<f64>, ring: &[Point2<f64>]) -> f64 {
+pub(super) fn edge_distance_2d(p: &Point2<f64>, ring: &[Point2<f64>]) -> f64 {
     let mut best = f64::INFINITY;
     let mut j = ring.len() - 1;
     for i in 0..ring.len() {

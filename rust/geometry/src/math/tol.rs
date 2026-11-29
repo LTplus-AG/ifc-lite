@@ -202,6 +202,45 @@ pub const PARAM_END_MARGIN: f64 = 1e-6;
 /// dimensionless.
 pub const BASIS_EPS: f64 = 1e-10;
 
+/// A loop point farther than this fraction of its loops' size from a curved
+/// B-spline surface is not on it, and the face is not trimmed. Unit:
+/// relative. Exporters place edges on the surface to their own modelling
+/// tolerance, far inside 1%.
+pub const BSPLINE_TRIM_OFF_SURFACE_REL: f64 = 1e-2;
+
+/// Two points of a B-spline surface within this fraction of its size are one
+/// point (a seam, a pole). Unit: relative.
+pub const BSPLINE_TRIM_COINCIDENT_REL: f64 = 1e-6;
+
+/// A point inverted from the previous loop point's parameters within this
+/// fraction of the surface's size is kept without a fresh grid seed. Unit:
+/// relative.
+pub const BSPLINE_TRIM_TRUST_PREVIOUS_REL: f64 = 1e-9;
+
+/// A trim-loop point within this fraction of the parameter domain of the
+/// domain's edge is on that edge. Unit: dimensionless (domain fraction).
+pub const BSPLINE_TRIM_DOMAIN_EDGE: f64 = 1e-6;
+
+/// A trim loop on the domain's edge enclosing all but this fraction of the
+/// domain encloses all of it. Unit: dimensionless (domain area fraction).
+pub const BSPLINE_TRIM_DOMAIN_AREA_SLACK: f64 = 1e-5;
+
+/// A parameter extent, ring area or normal-equation determinant below this
+/// fraction of its scale is degenerate. Unit: relative.
+pub const BSPLINE_TRIM_DEGENERATE_REL: f64 = 1e-12;
+
+/// Two trim-ring points closer than this are one point. Unit: grid cells of
+/// the trim triangulation (dimensionless).
+pub const BSPLINE_TRIM_RING_POINT_EPS: f64 = 1e-9;
+
+/// Forward-difference step of the surface partials in point inversion. Unit:
+/// dimensionless (fraction of the parameter span).
+pub const BSPLINE_INVERT_DIFFERENCE_STEP: f64 = 1e-6;
+
+/// A point-inversion step below this has converged. Unit: dimensionless
+/// (fraction of the parameter span).
+pub const BSPLINE_INVERT_STEP_CONVERGED: f64 = 1e-13;
+
 /// Angles closer than this are the same angle when deduplicating arc
 /// breakpoints, and a span within this of 0 or tau is degenerate or full.
 /// Unit: radians.

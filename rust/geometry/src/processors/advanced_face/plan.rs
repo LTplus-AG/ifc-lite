@@ -2,8 +2,9 @@
 //! Owned face surface inputs; curve sampling precedes triangle evaluation.
 use super::analytic_plan::{CylinderPlan, PlanarPlan, RevolutionPlan};
 use super::bspline_plan::BSplinePlan;
+use super::bspline_trim::TrimmedBSplinePlan;
 use super::{bounds, note_untrimmed_bspline_face, parse_rational_weights};
-use crate::{Error, Result, TessellationQuality};
+use crate::{Error, Point3, Result, TessellationQuality};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
 
 #[derive(Debug, Clone)]
@@ -23,6 +24,8 @@ pub(super) enum FaceGeometry {
     /// A planar face of several disjoint outer-bound regions (#9945), meshed region by region.
     PlanarRegions(Vec<PlanarPlan>),
     BSpline(BSplinePlan),
+    /// A curved B-spline face and its loops, trimmed in parameter space.
+    TrimmedBSpline(TrimmedBSplinePlan),
     Cylinder(CylinderPlan),
     Revolution(RevolutionPlan),
 }
@@ -42,6 +45,7 @@ impl FaceGeometry {
                 Ok((positions, indices))
             }
             Self::BSpline(plan) => plan.evaluate(),
+            Self::TrimmedBSpline(plan) => plan.evaluate(),
             Self::Cylinder(plan) => Ok(plan.evaluate()),
             Self::Revolution(plan) => Ok(plan.evaluate()),
         }
@@ -111,19 +115,32 @@ pub(crate) fn lower_face(
             // bounds' winding carries the face's sense, so nothing reverses
             // it, and bounds it cannot read refuse the face (`?`) as they
             // refuse a plane face. Bounds with no outer ring trim nothing, so
-            // the face keeps the surface's own extent, as a curved one does.
+            // the face keeps the surface's own extent.
             // Knots the evaluator cannot use keep it a B-spline plan, which
             // draws nothing, as on every B-spline face before.
-            let trimmed = if has_bounds(face) && plan.is_evaluable() && plan.is_planar() {
+            let bound_count = bound_count(face);
+            let planar = bound_count > 0 && plan.is_evaluable() && plan.is_planar();
+            let trimmed = if planar {
                 super::surfaces::lower_planar(face, decoder, quality, rtc_file_units)?
             } else {
                 FaceGeometry::Empty
             };
-            if matches!(trimmed, FaceGeometry::Empty) {
-                note_untrimmed_bspline_face(face);
-                (FaceGeometry::BSpline(plan), true)
-            } else {
+            if !matches!(trimmed, FaceGeometry::Empty) {
                 (trimmed, false)
+            } else if bound_count > 0 && plan.is_evaluable() && !planar {
+                // A curved face is trimmed in its surface's parameter space
+                // (`bspline_trim.rs`). Its loops are read as a plane face's
+                // are, so loops that do not read refuse it the same way.
+                let rings = super::bounds::face_regions(face, decoder, quality)?
+                    .into_iter()
+                    .flat_map(|region| region.outer.into_iter().chain(region.holes))
+                    .map(|ring| ring.into_iter().map(|p| Point3::new(p.x - rtc.0, p.y - rtc.1, p.z - rtc.2)).collect())
+                    .collect();
+                let plan = TrimmedBSplinePlan { surface: plan, rings, face_id: face.id, bound_count };
+                (FaceGeometry::TrimmedBSpline(plan), true)
+            } else {
+                note_untrimmed_bspline_face(face.id, bound_count);
+                (FaceGeometry::BSpline(plan), true)
             }
         }
         "IFCCYLINDRICALSURFACE" => (
@@ -190,11 +207,11 @@ pub(crate) fn lower_planar_regions(
         .collect())
 }
 
-/// Whether the face lists any bounds to trim its surface by.
-fn has_bounds(face: &DecodedEntity) -> bool {
+/// How many bounds the face lists to trim its surface by.
+fn bound_count(face: &DecodedEntity) -> usize {
     face.get(slot::IfcFaceSurface::BOUNDS.index())
         .and_then(|a| a.as_list())
-        .is_some_and(|bounds| !bounds.is_empty())
+        .map_or(0, <[_]>::len)
 }
 
 /// The face's B-spline surface, admitted by every check the surface path

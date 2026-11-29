@@ -159,6 +159,31 @@ pub(super) fn knots_cover_net(
     u_knots.len() > n_u + u_degree && v_knots.len() > n_v + v_degree
 }
 
+/// The surface point at `(u, v)`, with each parameter held inside its knot
+/// domain exactly as [`tessellate_bspline_surface`] holds its grid samples,
+/// so a point evaluated here at a grid parameter is that grid vertex. The
+/// caller has checked [`knots_cover_net`].
+pub(super) fn evaluate_bspline_point(
+    degrees: (usize, usize),
+    control_points: &[Vec<Point3<f64>>],
+    knots: (&[f64], &[f64]),
+    weights: Option<&[Vec<f64>]>,
+    u: f64,
+    v: f64,
+) -> Point3<f64> {
+    let ((u_degree, v_degree), (u_knots, v_knots)) = (degrees, knots);
+    let u_min = u_knots[u_degree];
+    let u_max = u_knots[u_knots.len() - u_degree - 1];
+    let v_min = v_knots[v_degree];
+    let v_max = v_knots[v_knots.len() - v_degree - 1];
+    let u = u.min(u_max - tol::PARAM_END_MARGIN).max(u_min);
+    let v = v.min(v_max - tol::PARAM_END_MARGIN).max(v_min);
+    let n_v_max = control_points.iter().map(Vec::len).max().unwrap_or(0);
+    let u_basis = surface_basis(u_degree, u, u_knots, control_points.len());
+    let v_basis = surface_basis(v_degree, v, v_knots, n_v_max);
+    evaluate_bspline_surface(&u_basis, &v_basis, control_points, weights)
+}
+
 /// Tessellate a B-spline surface into triangles.
 /// Returns `None` if the knot data is inconsistent (prevents index panics).
 pub(super) fn tessellate_bspline_surface(

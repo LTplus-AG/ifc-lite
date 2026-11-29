@@ -58,6 +58,33 @@ impl BSplinePlan {
         )
     }
 
+    /// The parameter domain `(u_min, u_max, v_min, v_max)` the grid spans;
+    /// `None` when [`Self::is_evaluable`] is false.
+    pub(super) fn domain(&self) -> Option<(f64, f64, f64, f64)> {
+        self.is_evaluable().then(|| {
+            let (u, v) = (&self.u_knots, &self.v_knots);
+            (u[self.u_degree], u[u.len() - self.u_degree - 1], v[self.v_degree], v[v.len() - self.v_degree - 1])
+        })
+    }
+
+    /// The grid's `(u_segments, v_segments)`, which the work bound admitted.
+    pub(super) fn segments(&self) -> (usize, usize) {
+        (self.u_segments, self.v_segments)
+    }
+
+    /// The surface point at `(u, v)`, in the rebased frame of the control net.
+    /// Only for a plan whose [`Self::domain`] is `Some`.
+    pub(super) fn point(&self, u: f64, v: f64) -> Point3<f64> {
+        super::bspline::evaluate_bspline_point(
+            (self.u_degree, self.v_degree),
+            &self.control_points,
+            (&self.u_knots, &self.v_knots),
+            self.weights.as_deref(),
+            u,
+            v,
+        )
+    }
+
     /// Whether every point of the admitted control net lies on one plane,
     /// within a millionth of the net's size (#10590). A B-spline surface lies
     /// in the convex hull of its control points (weights are positive once

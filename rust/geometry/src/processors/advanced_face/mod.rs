@@ -11,15 +11,16 @@
 #[cfg(test)]
 use crate::{Result, TessellationQuality};
 #[cfg(test)]
-use ifc_lite_core::EntityDecoder;
-use ifc_lite_core::{slot, DecodedEntity};
+use ifc_lite_core::{DecodedEntity, EntityDecoder};
 
 mod analytic_plan;
 pub(super) mod bounds;
 mod bspline;
 mod bspline_budget;
+mod bspline_invert;
 mod bspline_parse;
 mod bspline_plan;
+mod bspline_trim;
 mod conics;
 mod curves;
 pub(super) mod edge_loop;
@@ -51,26 +52,24 @@ pub(crate) fn restore_reports(curve_capped: bool, face_types: &[ifc_lite_core::I
 }
 
 /// A known approximation, recorded rather than silent (#7687, PROC-S20): a
-/// B-spline face is tessellated over the surface's whole knot domain, and its
-/// `Bounds` (outer trim and holes) are not applied, so a trimmed NURBS patch
-/// renders untrimmed and its holes closed. Trimming in parameter space is
-/// planned with the shared curve sampler (charter #7670, C1a).
-fn note_untrimmed_bspline_face(face: &DecodedEntity) {
-    let bound_count = face
-        .get(slot::IfcFaceSurface::BOUNDS.index())
-        .and_then(|a| a.as_list())
-        .map_or(0, <[_]>::len);
+/// B-spline face tessellated over the surface's whole knot domain, its
+/// `Bounds` (outer trim and holes) not applied, so a trimmed NURBS patch
+/// renders untrimmed and its holes closed. A curved face reaches this only
+/// when its loops cannot be placed on its surface (`bspline_trim.rs`).
+fn note_untrimmed_bspline_face(face_id: u32, bound_count: usize) {
     if bound_count == 0 {
         return;
     }
+    #[cfg(not(any(feature = "debug_geometry", feature = "observability")))]
+    let _ = face_id;
     crate::diag::diag_debug!(
-        { face_id = face.id, bounds = bound_count,
+        { face_id = face_id, bounds = bound_count,
           "advanced_face: B-spline face bounds not applied, tessellating the untrimmed surface" }
         else {
             #[cfg(feature = "debug_geometry")]
             eprintln!(
                 "[ifc-lite][advanced_face] B-spline face #{} untrimmed ({} bounds ignored)",
-                face.id, bound_count
+                face_id, bound_count
             );
         }
     );

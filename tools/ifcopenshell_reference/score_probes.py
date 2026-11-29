@@ -311,11 +311,11 @@ def print_report(rows, reference=False):
             print(f"{status} {row['file']} / {row['name']}: {detail}")
     passing, total, _ = summarize(rows)
     print(f"\nscore: {passing}/{total}")
-    print(f"{'Class':26} {'Pass':>4} {'Xfail':>5} {'Fail':>4} {'Xpass':>5}"
+    print(f"{'Class':32} {'Pass':>4} {'Xfail':>5} {'Fail':>4} {'Xpass':>5}"
           + ("   Reference (pass/fail/skip)" if reference else ""))
     for group, counts in sorted(groups.items()):
         advisory = reference_groups[group]
-        print(f"{group:26} {counts['PASS']:4} {counts['XFAIL']:5} {counts['FAIL']:4} {counts['XPASS']:5}"
+        print(f"{group:32} {counts['PASS']:4} {counts['XFAIL']:5} {counts['FAIL']:4} {counts['XPASS']:5}"
               + (f"   {advisory['PASS']}/{advisory['FAIL']}/{advisory['SKIP']}" if reference else ""))
 
 

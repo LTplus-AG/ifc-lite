@@ -19,6 +19,8 @@
  * See: https://github.com/LTplus-AG/ifc-lite/tree/main/apps/server
  */
 
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { runBinary, getBinaryInfo, downloadBinary } from './binary.js';
 import { getPlatformDescription } from './platform.js';
 import { parseServerArgs, UsageError } from './server-args.js';
@@ -84,8 +86,11 @@ Alternatives:
 `;
 
 async function printVersion(): Promise<never> {
-  const pkg = await import('../package.json', { with: { type: 'json' } });
-  console.log(`@ifc-lite/server-bin v${pkg.default.version}`);
+  // Read, not a JSON import: import attributes need Node 18.20+.
+  const pkg = JSON.parse(readFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8')) as {
+    version: string;
+  };
+  console.log(`@ifc-lite/server-bin v${pkg.version}`);
   process.exit(0);
 }
 

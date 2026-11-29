@@ -25,6 +25,7 @@
   },
   "files": [
     "dist",
+    "server-env-vars.json",
     "README.md"
   ],
   "dependencies": {

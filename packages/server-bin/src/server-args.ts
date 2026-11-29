@@ -2,7 +2,15 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-import serverEnvVars from './server-env-vars.json' with { type: 'json' };
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+// Read, not `import ... with { type: 'json' }`: import attributes need Node
+// 18.20+, and this package supports any Node >= 18.0. apps/server's
+// config_tests.rs checks this list against the keys Config looks up.
+const serverEnvVars = JSON.parse(
+  readFileSync(fileURLToPath(new URL('../server-env-vars.json', import.meta.url)), 'utf8'),
+) as { flags: string[]; envOnly: string[] };
 
 /**
  * Command-line options for `ifc-lite-server start`, translated into the

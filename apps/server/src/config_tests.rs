@@ -249,7 +249,7 @@ fn mem_budget_env_reaches_the_resolver() {
 }
 
 /// `@ifc-lite/server-bin` turns `--kebab-case` flags into the variables listed
-/// in `packages/server-bin/src/server-env-vars.json`. Observe the lookups
+/// in `packages/server-bin/server-env-vars.json`. Observe the lookups
 /// `from_lookup` actually performs and require the two to agree, so a new
 /// `Config` variable cannot ship without a flag (or an explicit env-only
 /// entry), and the wrapper cannot offer a flag nothing reads.
@@ -259,7 +259,7 @@ fn server_bin_flag_list_matches_config_lookups() {
     use std::collections::BTreeSet;
 
     let listed: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../packages/server-bin/src/server-env-vars.json"
+        "../../../packages/server-bin/server-env-vars.json"
     ))
     .expect("server-env-vars.json parses");
     let names = |field: &str| -> BTreeSet<String> {

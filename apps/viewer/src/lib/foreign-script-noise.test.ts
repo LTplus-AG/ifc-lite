@@ -220,4 +220,51 @@ describe('foreign-script noise gate through before_send (#4939, #11573)', () => 
       null,
     );
   });
+
+  it('drops explicitly identified injected wallet-provider errors without viewer frames', () => {
+    for (const frames of [undefined, [{ filename: '<anonymous>' }]]) {
+      const entry = {
+        value: "undefined is not an object (evaluating 'window.ethereum.selectedAddress = undefined')",
+        mechanism: { handled: false },
+        ...(frames ? { stacktrace: { frames } } : {}),
+      };
+      assert.equal(beforeSend(exceptionEvent([entry])), null);
+    }
+  });
+
+  it('keeps wallet-provider wording when a viewer frame is present', () => {
+    const entry = {
+      value: "undefined is not an object (evaluating 'window.ethereum.selectedAddress = undefined')",
+      mechanism: { handled: false },
+      stacktrace: { frames: [{ filename: `${globalThis.location.origin}/assets/index.js` }] },
+    };
+    assert.notEqual(beforeSend(exceptionEvent([entry])), null);
+  });
+
+  it('keeps unrelated anonymous errors and mixed exception lists', () => {
+    const anonymous = { value: 'unrelated failure', mechanism: { handled: false }, stacktrace: { frames: [{ filename: '<anonymous>' }] } };
+    const wallet = { value: "window.ethereum.selectedAddress = undefined", mechanism: { handled: false } };
+    assert.notEqual(beforeSend(exceptionEvent([anonymous])), null);
+    assert.notEqual(beforeSend(exceptionEvent([wallet, anonymous])), null);
+  });
+
+  it('guards wallet globals from entering viewer source', async () => {
+    const { readdir, readFile } = await import('node:fs/promises');
+    const { join } = await import('node:path');
+    const root = join(import.meta.dirname, '..');
+    const scan = async (dir: string): Promise<string[]> => {
+      const entries = await readdir(dir, { withFileTypes: true });
+      return (await Promise.all(entries.map(async (entry) => {
+        const path = join(dir, entry.name);
+        if (entry.isDirectory()) return scan(path);
+        if (!entry.name.endsWith('.ts') && !entry.name.endsWith('.tsx')) return [];
+        return [path];
+      }))).flat();
+    };
+    const globals = /window\.(?:ethereum|solana|phantom|tronWeb)\b/i;
+    for (const file of await scan(root)) {
+      if (file.endsWith('.test.ts') || file.endsWith('.test.tsx')) continue;
+      assert.doesNotMatch(await readFile(file, 'utf8'), globals, file);
+    }
+  });
 });

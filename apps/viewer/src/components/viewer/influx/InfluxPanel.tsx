@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { Row } from '@ifc-lite/flow';
 import { type fetchInfluxReadings, InfluxRequestError, matchInfluxSeries } from '@ifc-lite/flow-nodes/influx';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -38,7 +39,16 @@ export function InfluxPanel() {
   const joined = useMemo(() => data ? matchInfluxSeries(data.latest, targets) : null, [data, targets]);
   const selected = selectedId === null ? null : resolveEntityRef(selectedId);
   const match = joined?.matched.find(item => item.target.modelId === selected?.modelId && item.target.expressId === selected?.expressId);
-  const historyOf = (globalId: string) => data ? data.history.rows.filter(row => row[config.guidTag] === globalId) : [];
+  const historyByGuid = useMemo(() => {
+    const byGuid = new Map<string, Row[]>();
+    for (const row of data?.history.rows ?? []) {
+      const key = String(row[config.guidTag]);
+      const list = byGuid.get(key);
+      if (list) list.push(row); else byGuid.set(key, [row]);
+    }
+    return byGuid;
+  }, [data, config.guidTag]);
+  const historyOf = (globalId: string) => historyByGuid.get(globalId) ?? [];
   // Readings of sensors contained in a selected IfcSpace (#11992).
   const contained = useMemo(() => sensorsInSpace(useViewerStore.getState(), selected, targets), [selected?.modelId, selected?.expressId, targets, mutationViews]);
   const sensorReadings = joined ? joined.matched.filter(item => contained.includes(item.target)) : [];
@@ -89,7 +99,7 @@ export function InfluxPanel() {
     {error && <p role="alert" className="text-destructive">{t(error)}</p>}
     {data && <>
       <output className="block">{t('influx.loaded', { samples: data.history.rows.length })}</output>
-      {match ? <InfluxReading name={match.target.Name} globalId={match.target.GlobalId} row={match.row} history={historyOf(match.target.GlobalId)} unit={config.unit} /> : <p>{t('influx.select')}</p>}
+      {match ? <InfluxReading name={match.target.Name} globalId={match.target.GlobalId} row={match.row} history={historyOf(match.target.GlobalId)} unit={config.unit} /> : contained.length ? null : <p>{t('influx.select')}</p>}
       {contained.length > 0 ? <div className="space-y-2">
         <h3 className="font-semibold">{t('influx.contained', { count: sensorReadings.length })}</h3>
         {sensorReadings.length ? sensorReadings.map(item => <InfluxReading key={`${item.target.modelId}:${item.target.expressId}`} name={item.target.Name} globalId={item.target.GlobalId} row={item.row} history={historyOf(item.target.GlobalId)} unit={config.unit} />) : <p>{t('influx.containedNone')}</p>}

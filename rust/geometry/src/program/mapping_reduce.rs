@@ -117,6 +117,14 @@ impl MappingControl<'_> {
         Self::record_drop(item, error, true, "styled-source", router)
     }
 
+    /// A top-level mapped item whose walk failed, dropped while a later body
+    /// tier remains; recorded as `IfcMappedItem`, like a failed nested source.
+    pub(in crate::program) fn drop_mapped_root(item_id: u32, error: Error, router: &GeometryRouter) -> Result<()> {
+        let error = GeometryRouter::recoverable_source_error(error)?;
+        report_drop(DropReason::NestedFailure { item_id }, &error, true, router);
+        Ok(())
+    }
+
     fn record_drop(
         item: &DecodedEntity,
         error: Error,

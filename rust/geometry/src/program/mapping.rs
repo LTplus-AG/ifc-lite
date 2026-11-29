@@ -304,6 +304,11 @@ impl<'a> MappingControl<'a> {
         })
     }
 
+    /// The styled walk's collection, left behind by a failed walk.
+    pub(super) fn take_styled_meshes(&mut self) -> StyledParts {
+        std::mem::take(&mut self.meshes)
+    }
+
     pub(super) fn take_result(&mut self) -> Option<Result<MappingOutput>> {
         match std::mem::replace(&mut self.action, Action::Taken) {
             Action::Complete(result) => Some(result),

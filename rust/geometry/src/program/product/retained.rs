@@ -54,13 +54,14 @@ impl<'a> ProductControl<'a> {
         #[cfg(any(all(test, any(not(target_arch = "wasm32"), feature = "wasm_source_capture")), feature = "retained-runtime"))]
         {
             if item.ifc_type == IfcType::IfcMappedItem {
+                let id = item.id;
                 let mut control = MappingControl::retained_occurrence(
                     super::super::mapping::Reached::Nested(item), selection.clone());
                 if let Some(styled) = self.styled {
                     control.select_retained_styled(styled.allow_instancing, styled.textures);
                 }
                 self.child = Child::Mapping(Box::new(control));
-                return Action::Mapping { role: Role::Parts };
+                return Action::Mapping { role: Role::Parts(id) };
             }
             let mut control = ItemControl::new((0., 0., 0.));
             control.retained = Some(selection.clone());

@@ -11,8 +11,9 @@ import { useViewerStore } from '@/store';
 import { resolveEntityRef } from '@/store/resolveEntityRef';
 import { configFields, readInfluxConfig, saveInfluxConfig, type InfluxConfig } from '@/lib/influx/config';
 import { loadInfluxReadings } from '@/lib/influx/load-readings';
+import { sensorsInSpace } from '@/lib/influx/spaceSensors';
 import { influxTargets } from '@/lib/influx/targets';
-import { InfluxHistory } from './InfluxHistory';
+import { InfluxReading } from './InfluxReading';
 
 const responseColumns = new Set(['result', 'table', '_start', '_stop', '_time', '_value', '_measurement', '_field']);
 
@@ -20,7 +21,7 @@ type Readings = Awaited<ReturnType<typeof fetchInfluxReadings>>;
 const errorKeys = { config: 'influx.error.config', network: 'influx.error.network', http: 'influx.error.http', data: 'influx.error.data' } as const;
 
 export function InfluxPanel() {
-  const { t, locale } = useTranslation();
+  const { t } = useTranslation();
   const [config, setConfig] = useState(readInfluxConfig);
   // Deliberately local state: never enters the persisted viewer store or Flow.
   const [token, setToken] = useState('');
@@ -37,7 +38,10 @@ export function InfluxPanel() {
   const joined = useMemo(() => data ? matchInfluxSeries(data.latest, targets) : null, [data, targets]);
   const selected = selectedId === null ? null : resolveEntityRef(selectedId);
   const match = joined?.matched.find(item => item.target.modelId === selected?.modelId && item.target.expressId === selected?.expressId);
-  const history = match && data ? data.history.rows.filter(row => row[config.guidTag] === match.target.GlobalId) : [];
+  const historyOf = (globalId: string) => data ? data.history.rows.filter(row => row[config.guidTag] === globalId) : [];
+  // Readings of sensors contained in a selected IfcSpace (#11992).
+  const contained = useMemo(() => sensorsInSpace(useViewerStore.getState(), selected, targets), [selected?.modelId, selected?.expressId, targets, mutationViews]);
+  const sensorReadings = joined ? joined.matched.filter(item => contained.includes(item.target)) : [];
 
   useEffect(() => () => { generation.current++; request.current?.abort(); }, []);
   function invalidate() {
@@ -85,13 +89,11 @@ export function InfluxPanel() {
     {error && <p role="alert" className="text-destructive">{t(error)}</p>}
     {data && <>
       <output className="block">{t('influx.loaded', { samples: data.history.rows.length })}</output>
-      {match ? <div className="rounded border p-3 space-y-2">
-        <h3 className="font-semibold break-words">{match.target.Name}</h3>
-        <p className="text-lg font-semibold">{t('influx.latest', { value: Number(match.row._value).toLocaleString(locale), unit: config.unit })}</p>
-        <p className="break-all text-xs text-muted-foreground">{match.target.GlobalId}</p>
-        <InfluxHistory rows={history} name={match.target.Name} />
-        <p className="text-xs text-muted-foreground">{t('influx.timestamp', { time: String(match.row._time) })}</p>
-      </div> : <p>{t('influx.select')}</p>}
+      {match ? <InfluxReading name={match.target.Name} globalId={match.target.GlobalId} row={match.row} history={historyOf(match.target.GlobalId)} unit={config.unit} /> : <p>{t('influx.select')}</p>}
+      {contained.length > 0 ? <div className="space-y-2">
+        <h3 className="font-semibold">{t('influx.contained', { count: sensorReadings.length })}</h3>
+        {sensorReadings.length ? sensorReadings.map(item => <InfluxReading key={`${item.target.modelId}:${item.target.expressId}`} name={item.target.Name} globalId={item.target.GlobalId} row={item.row} history={historyOf(item.target.GlobalId)} unit={config.unit} />) : <p>{t('influx.containedNone')}</p>}
+      </div> : null}
       {(['unmatched', 'ambiguous'] as const).map(kind => <div key={kind}>
         <h3 className="font-semibold">{t(`influx.${kind}`, { count: joined?.[kind].length ?? 0 })}</h3>
         <ul className="space-y-1 text-xs break-all">{joined?.[kind].length ? joined[kind].map((row, index) => <li key={index}>{JSON.stringify(Object.fromEntries(Object.entries(row).filter(([key]) => !responseColumns.has(key))))}</li>) : <li>{t('influx.none')}</li>}</ul>

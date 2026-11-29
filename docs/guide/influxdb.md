@@ -9,6 +9,12 @@ when the panel unmounts or the page closes; enter it again when reopening.
 
 Select an `IfcSpace` or `IfcSensor` in the loaded model. A unique exact IFC
 `GlobalId` match shows its latest numeric value, timestamp and history line.
+When the selection is an `IfcSpace`, the panel also lists the readings of the
+`IfcSensor` elements contained in it (`IfcRelContainedInSpatialStructure`, read
+through the viewer's effective spatial members, so edits and deletions apply).
+Only direct containment counts: a sensor on the storey, or in a sub-space, is
+not listed. Sensors are matched like any other series, so a sensor whose series
+is ambiguous or missing is not shown there.
 Series absent from the model appear under Unmatched. Competing series and
 GlobalIds shared by multiple entities or loaded models appear under Ambiguous;
 none is chosen automatically. Removing a model recomputes that classification.

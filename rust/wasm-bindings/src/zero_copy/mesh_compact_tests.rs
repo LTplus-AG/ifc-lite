@@ -113,7 +113,7 @@ fn a_batch_is_sorted_by_cell_then_colour() {
     assert_eq!(order, vec![1, 0, 2]);
 }
 
-/// L14: a mesh the 1 mm lattice collapses stays on the f32 path with its source positions. The renderer's
+/// #11907: a mesh the 1 mm lattice collapses stays on the f32 path with its source positions. The renderer's
 /// bucket batches hold it exactly (#9068); a finer-level row would put it where neither path draws it.
 #[test]
 fn a_thin_rod_stays_on_the_f32_path() {
@@ -149,13 +149,13 @@ fn a_plate_thinner_than_a_step_stays_on_the_f32_path() {
     plate.indices.extend(wall.indices.into_iter().map(|i| base + i));
     collection.add(plate);
     let batch = collection.encode_records(32.0);
-    // The plate's thickness is under a step: the bucket path keeps it exact, so the whole mesh stays f32 (L14).
+    // The plate's thickness is under a step: the bucket path keeps it exact, so the whole mesh stays f32 (#11907).
     assert_eq!(batch.mesh_count(), 0);
     assert_eq!(batch.refusals[Refusal::Collapse as usize], 1, "{:?}", batch.refusals);
     assert_eq!(collection.meshes[0].indices.len(), 72, "both closed solids keep every side on the f32 path");
 }
 
-/// L14: a mesh too wide for its level 10 window stays on the f32 path. A level 9 row put it on a 2 mm
+/// #11907: a mesh too wide for its level 10 window stays on the f32 path. A level 9 row put it on a 2 mm
 /// lattice, where the bucket path (1 mm or exact) never draws it: Office_A's long walls.
 #[test]
 fn a_wide_slab_stays_on_the_f32_path() {
@@ -689,7 +689,7 @@ fn a_shared_corner_is_one_node_whatever_the_window() {
 /// #11444: the reported Ø12 mm U-bar (an `IfcSweptDiskSolid` along a faceted `IfcIndexedPolyCurve`),
 /// meshed by the kernel. Nothing of it collapses on the 1 mm lattice, but 10% or more of its area
 /// turns its face by more than 20°: crumpled bends and a non-round section. It must stay on the f32
-/// path wherever it sits on the lattice (L14: a finer-level row is not where the bucket path draws it).
+/// path wherever it sits on the lattice (#11907: a finer-level row is not where the bucket path draws it).
 #[test]
 fn a_thin_swept_rebar_stays_on_the_f32_path_11444() {
     let content = include_str!("../../../geometry/tests/fixtures/issue_11444_swept_disk_faceted_bends.ifc");

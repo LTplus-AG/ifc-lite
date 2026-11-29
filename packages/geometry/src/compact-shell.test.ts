@@ -170,7 +170,7 @@ describe('decodeCompactMesh', () => {
 });
 
 describe('decodeCompactMesh with orientation modes', () => {
-  // L14: a demoted page group decodes to buckets. Unwelded (three vertices per triangle) it took more GPU memory
+  // #11907: a demoted page group decodes to buckets. Unwelded (three vertices per triangle) it took more GPU memory
   // than its f32 source, so corners that read the same record and the same normal share a vertex.
   const modesBox = (flat: boolean) => {
     const box = testCompactBox(1, [0.5, 1, -2], 1);

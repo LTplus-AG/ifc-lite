@@ -61,7 +61,7 @@ function octDecode(bx: number, by: number, out: Float64Array, at = 0): void {
  * `MeshData`), triangles in record order. Records with orientation modes give each corner the authored
  * normal the renderer reads for it (its leading vertex's under the flat bit, else its own), so a decoded
  * mesh shades as its f32 source did; corners with the same record and normal record share one vertex,
- * so a decode costs about what its source did (L14: unwelded, a demoted page group outgrew its f32
+ * so a decode costs about what its source did (#11907: unwelded, a demoted page group outgrew its f32
  * source on the GPU). Older records come back unwelded, three vertices per triangle with the face
  * normal on the side their welded sums witness.
  */

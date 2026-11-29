@@ -732,7 +732,7 @@ describe('compact meshes in the scene', () => {
     assert.equal(decoded(), 0);
   });
 
-  it('draw in the frame the bucket path gives the same meshes, at bit-identical local positions (L14)', async () => {
+  it('draw in the frame the bucket path gives the same meshes, at bit-identical local positions (#11907)', async () => {
     // The f32 path draws a model in the frame of its first batch (the first mesh's box centre); pages used to
     // draw in a store origin of their own, and `(local + high) + low` (relative-to-eye.wgsl.ts) then rounds
     // the same lattice node differently: sliver normals, section cuts and depth near-ties differ.
@@ -747,7 +747,7 @@ describe('compact meshes in the scene', () => {
     assert.deepEqual(localPositions(page, 16), localPositions(bucket, 16));
   });
 
-  it('give a later f32 mesh of a compact stream the frame its first mesh sets on the bucket path (L14)', async () => {
+  it('give a later f32 mesh of a compact stream the frame its first mesh sets on the bucket path (#11907)', async () => {
     const boxes: Box[] = [{ expressId: 153, at: [5.7, 1, 2], size: 1, color: GREY }, { expressId: 154, at: [20, 0, 0], size: 1, color: RED }];
     const gpu = fakeGpu(), paged = await newScene(), f32 = await newScene();
     upload(paged, gpu, [compactBatch([boxes[0]])[0], ...f32Boxes([boxes[1]])]);
@@ -758,7 +758,7 @@ describe('compact meshes in the scene', () => {
     assert.deepEqual(localPositions(red(paged), 8), localPositions(red(f32), 8));
   });
 
-  it('take the frame from a first queued batch that holds only f32 meshes (L14)', async () => {
+  it('take the frame from a first queued batch that holds only f32 meshes (#11907)', async () => {
     // The encoder refuses what the 1 mm lattice cannot hold, so a model's first worker batch can be all f32: it
     // waits in the queue while the next batch, with compact meshes, is taken. The f32 path's frame is its first mesh's.
     const first: Box = { expressId: 157, at: [44.4, 3, -9], size: 1, color: RED }, later: Box = { expressId: 158, at: [2.2, 0, 0], size: 1, color: GREY };
@@ -772,7 +772,7 @@ describe('compact meshes in the scene', () => {
     assert.deepEqual(red(paged).origin, red(f32).origin);
   });
 
-  it('keep the frame of a model drawn only from pages when another model rebuilds its buckets (L14)', async () => {
+  it('keep the frame of a model drawn only from pages when another model rebuilds its buckets (#11907)', async () => {
     const gpu = fakeGpu(), scene = await newScene();
     const paged = compactBatch([{ expressId: 155, at: [7, 0, 0], size: 1, color: GREY }]);
     paged[0].modelIndex = 1;
@@ -784,7 +784,7 @@ describe('compact meshes in the scene', () => {
     assert.deepEqual(frames.get(1), frame, 'model 1 has no bucket, but its pages still draw in its frame');
   });
 
-  it('keep a seeded frame while its compact meshes wait for the pipeline probe and another model rebuilds (L14)', async () => {
+  it('keep a seeded frame while its compact meshes wait for the pipeline probe and another model rebuilds (#11907)', async () => {
     const gpu = fakeGpu(), scene = new Scene();
     await loadCompactPages();
     const settle = scene.beginQuantizedProbe();

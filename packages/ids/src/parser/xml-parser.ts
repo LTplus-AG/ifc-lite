@@ -9,7 +9,6 @@
 
 import type {
   IDSDocument,
-  IDSInfo,
   IDSSpecification,
   IDSApplicability,
   IDSRequirement,
@@ -31,11 +30,11 @@ import {
   getChildElement,
   getChildElements,
   getChildElementNS,
-  getChildText,
   uriOf,
 } from './dom.js';
 import { parseRestriction } from './parse-restriction.js';
-import { markNameAuthored, markTitleAuthored } from './authored-values.js';
+import { markNameAuthored } from './authored-values.js';
+import { parseInfo } from './parse-info.js';
 import { applyIds11Preview } from '../preview/parse-ids11.js';
 import type { IDSPreviewFlags } from '../preview/types.js';
 
@@ -167,29 +166,6 @@ export function parseIDS(xmlContent: string | ArrayBuffer, options?: ParseIDSOpt
   };
   if (options?.preview?.ids11 === true) applyIds11Preview(root, document, parseFacet);
   return document;
-}
-
-/** Parse the <info> section */
-function parseInfo(root: Element): IDSInfo {
-  const info = getChildElement(root, 'info');
-  if (!info) {
-    return { title: 'Untitled IDS' };
-  }
-
-  const title = getChildText(info, 'title');
-  const parsed: IDSInfo = {
-    title: title || 'Untitled IDS',
-    copyright: getChildText(info, 'copyright'),
-    version: getChildText(info, 'version'),
-    author: getChildText(info, 'author'),
-    date: getChildText(info, 'date'),
-    purpose: getChildText(info, 'purpose'),
-    milestone: getChildText(info, 'milestone'),
-    description: getChildText(info, 'description'),
-  };
-  // An authored "Untitled IDS" is a title, not the fill-in (#10542).
-  if (title) markTitleAuthored(parsed);
-  return parsed;
 }
 
 /** Parse the <specifications> section */

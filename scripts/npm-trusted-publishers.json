@@ -11,6 +11,7 @@
     "@ifc-lite/ai",
     "@ifc-lite/bcf",
     "@ifc-lite/bcf-api",
+    "@ifc-lite/brand",
     "@ifc-lite/cache",
     "@ifc-lite/charts",
     "@ifc-lite/clash",

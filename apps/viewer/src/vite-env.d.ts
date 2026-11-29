@@ -13,7 +13,6 @@ interface ImportMetaEnv {
    */
   readonly VITE_VIEWER_CONFIG_URL?: string;
   /** Enable OCI file stores and the local registry demo's development proxy. */
-  readonly VITE_REGISTRY_ENABLED?: string;
   readonly VITE_REGISTRY_ADDRESS?: string;
   /** Enable reviewed model reports only after the report service is deployed and qualified. */
   readonly VITE_MODEL_REPORTS_ENABLED?: string;

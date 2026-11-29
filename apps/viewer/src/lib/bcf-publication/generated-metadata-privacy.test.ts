@@ -6,14 +6,31 @@ import '@/test/setup-dom.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { inspect } from 'node:util';
+import { createServer, type AddressInfo } from 'node:net';
 import { connectPeer as connectLoopbackPeer } from '@/test/bcf-publication-fixture';
 import { LOCAL_BCF_PROJECT } from '@/test/bcf-http-server';
 import { createViewerBcfWriteGateway, flowPublicationId } from './flow-gateway';
 import { readPublication } from './outbox-store';
 
-// Separate from the existing gateway file, which can run on another CI shard.
-const connectPeer = (t: Parameters<typeof connectLoopbackPeer>[0], options: Parameters<typeof connectLoopbackPeer>[1] = {}) =>
-  connectLoopbackPeer(t, { ...options, port: 38424 });
+/** The tokens and GUID prefixes these tests plant. The privacy checks assert none
+ *  of them appears in stored metadata, and the stored base URL carries the port. */
+const PLANTED = ['beef', 'cafe', '2030'];
+
+/** A free loopback port whose digits contain none of `PLANTED` (a port such as
+ *  20301 would look like a leaked token). Asked of the system, never fixed: a
+ *  fixed port can be taken on the host, and two shards cannot share it. */
+async function freePort(): Promise<number> {
+  for (;;) {
+    const probe = createServer();
+    await new Promise<void>((resolve, reject) => { probe.once('error', reject); probe.listen(0, '127.0.0.1', () => resolve()); });
+    const { port } = probe.address() as AddressInfo;
+    await new Promise<void>((resolve) => probe.close(() => resolve()));
+    if (!PLANTED.some((planted) => String(port).includes(planted))) return port;
+  }
+}
+
+const connectPeer = async (t: Parameters<typeof connectLoopbackPeer>[0], options: Parameters<typeof connectLoopbackPeer>[1] = {}) =>
+  connectLoopbackPeer(t, { ...options, port: await freePort() });
 
 // #7374/#7476: this is a legitimate opaque UUID allocation collision, not an API-return mock.
 test('#7374 a generated UUID cannot persist a short bearer after a real authenticated effect', async t => {

@@ -362,7 +362,7 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
             // by the Cesium placement editor / ExportDialog dirty marker). The
             // button only renders while changes exist, so it should read as a
             // standing "you have unexported edits" prompt (issue #1107, item 5).
-            className={`border-amber-500/60 bg-amber-500/10 text-amber-600 hover:bg-amber-500/20 hover:text-amber-700 dark:text-amber-400 dark:hover:text-amber-300 ${className ?? ''}`}
+            className={`border-foreground bg-muted text-foreground hover:bg-accent hover:text-foreground ${className ?? ''}`}
           >
             {isExporting ? (
               <Spinner size="md" className="mr-2" />

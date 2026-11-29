@@ -71,7 +71,7 @@ interface ToolbarPaint {
   buttonSizes: number[];
 }
 
-describe('the active phone tool paints the shared active state (#8802)', () => {
+describe('the active phone tool paints the pressed state (#8802)', () => {
   before(warmContrastBrowser);
   after(closeContrastBrowser);
   for (const theme of THEMES) {
@@ -105,11 +105,10 @@ describe('the active phone tool paints the shared active state (#8802)', () => {
         }, [...TOOLS]);
       });
 
-      assert.equal(painted.active.background, painted.refActive.background, `${theme}: active tool paints the active surface`);
-      assert.equal(painted.active.color, painted.refActive.color, `${theme}: active tool paints the active ink`);
-      assert.equal(painted.active.shadow, painted.refActive.shadow, `${theme}: active tool carries the inset active edge`);
-      assert.notEqual(painted.active.background, painted.refPrimary.background, `${theme}: active tool is not the solid primary fill`);
-      assert.notEqual(painted.resting.background, painted.refActive.background, `${theme}: a resting tool is not painted active`);
+      // IFClite: a pressed tool is the ink fill with a paper label, on the phone as on the ribbon.
+      assert.equal(painted.active.background, painted.refPrimary.background, `${theme}: active tool paints the ink fill`);
+      assert.equal(painted.active.color, painted.refPrimary.color, `${theme}: active tool paints the paper label`);
+      assert.notEqual(painted.resting.background, painted.refPrimary.background, `${theme}: a resting tool is not painted pressed`);
       assert.equal(painted.toolbarHeight, TOOLBAR_HEIGHT_PX, `${theme}: toolbar is one 44px target row plus its border`);
       assert.deepEqual(painted.buttonSizes, TOOLS.flatMap(() => [TOOL_BUTTON_PX, TOOL_BUTTON_PX]), `${theme}: tool buttons keep their size`);
     });

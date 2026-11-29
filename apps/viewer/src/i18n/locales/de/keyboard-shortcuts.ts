@@ -14,7 +14,7 @@ export const keyboardShortcutsDe = {
   "keyboardShortcuts.tabs.learn": "Lernen",
   "keyboardShortcuts.footer.pressPrefix": "Drücken Sie",
   "keyboardShortcuts.footer.toggleSuffix": "um dieses Panel umzuschalten",
-  "keyboardShortcuts.privacy.banner": "Die lokale Modellanzeige läuft auf Ihrem Gerät.",
+  "keyboardShortcuts.privacy.banner": "Die lokale Modellanzeige läuft auf diesem Gerät.",
   "keyboardShortcuts.privacy.intro": "Die lokale Modellanzeige verwendet",
   "keyboardShortcuts.privacy.wasmLink": "WebAssembly (WASM)",
   "keyboardShortcuts.privacy.outro": "in Ihrem Browser. Importe aus dem Cloud-Speicher nutzen gehostete Downloads und für Forma und Data Exchange eine serverseitige Konvertierung.",

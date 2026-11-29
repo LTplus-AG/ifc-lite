@@ -14,7 +14,7 @@
  */
 
 import { useMemo, useState } from 'react';
-import { Check, ChevronRight, ShieldAlert, Sparkles, X } from 'lucide-react';
+import { Check, ChevronRight, ShieldAlert, X, ShieldCheck } from 'lucide-react';
 import {
   computeRisks,
   overallTier,
@@ -81,7 +81,7 @@ export function PlanCard({ plan, onApprove, onCancel, readOnly }: PlanCardProps)
           'mt-1 p-1.5 rounded-md',
           overall === 'red' ? 'bg-destructive/20 text-destructive' : overall === 'yellow' ? 'bg-amber-500/20 text-warn' : 'bg-primary/20 text-primary',
         )}>
-          {overall === 'red' ? <ShieldAlert className="h-4 w-4" /> : <Sparkles className="h-4 w-4" />}
+          {overall === 'red' ? <ShieldAlert className="h-4 w-4" /> : <ShieldCheck className="h-4 w-4" />}
         </div>
         <div className="flex-1 min-w-0">
           <div className="text-xs uppercase tracking-wide font-semibold text-muted-foreground">

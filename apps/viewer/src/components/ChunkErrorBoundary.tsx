@@ -182,7 +182,7 @@ function ChunkErrorFallback({
       style={night ? { background: '#0a0a0c' } : undefined}
     >
       <span
-        className={night ? 'text-xs' : 'text-xs text-muted-foreground'}
+        className={night ? 'text-xs' : 'border-b-2 border-foreground pb-1 font-mono text-xs font-medium text-foreground'}
         style={night ? { color: NIGHT_TONE.fg } : undefined}
       >
         {chunk ? t('viewerShell.chunkError.loadFailed', { label: translatedLabel }) : t('viewerShell.chunkError.crashed', { label: translatedLabel })}
@@ -203,7 +203,7 @@ function ChunkErrorFallback({
         className={
           night
             ? 'mt-1 inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-2xs transition-opacity hover:opacity-80'
-            : 'mt-1 inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-2xs transition-colors hover:bg-accent'
+            : 'mt-1 inline-flex items-center gap-1.5 border border-input px-2.5 py-1 font-mono text-2xs transition-colors hover:bg-accent'
         }
         style={night ? { borderColor: NIGHT_TONE.dim, color: NIGHT_TONE.fg } : undefined}
       >

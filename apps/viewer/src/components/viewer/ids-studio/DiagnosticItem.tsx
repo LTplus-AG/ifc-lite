@@ -19,7 +19,8 @@ import { diagnosticKey, previewFix, rowIdOf } from '@/lib/ids-studio/diagnostics
 import { cn } from '@/lib/utils';
 
 const ICON = { error: OctagonX, warning: AlertTriangle, info: Info } as const;
-const TONE: Record<LintSeverity, string> = { error: 'text-destructive', warning: 'text-amber-600 dark:text-amber-400', info: 'text-sky-600 dark:text-sky-400' };
+/** Ink for all three: the icon shape and the word carry the severity (IFClite). */
+const TONE: Record<LintSeverity, string> = { error: 'text-foreground', warning: 'text-foreground', info: 'text-muted-foreground' };
 export const SEVERITY_LABEL: Record<LintSeverity, TranslationKey> = {
   error: 'idsStudio.diagnostics.severity.error', warning: 'idsStudio.diagnostics.severity.warning', info: 'idsStudio.diagnostics.severity.info',
 };

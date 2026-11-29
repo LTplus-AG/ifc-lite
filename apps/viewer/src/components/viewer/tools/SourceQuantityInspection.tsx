@@ -55,15 +55,15 @@ export function SourceQuantityContent({ disks, extrusions }: SourceQuantityData)
     <h3 className="font-mono text-2xs uppercase tracking-wider text-foreground">{t('measure.source.heading')}</h3>
     <p className="font-mono text-2xs leading-tight text-muted-foreground">{t('measure.source.limitation')}</p>
     {(disks.loading || extrusions.loading) && <output className="block text-2xs">{t('measure.source.loading')}</output>}
-    {disks.error && <p role="alert" className="text-2xs text-amber-600">{disks.error}</p>}
-    {extrusions.error && <p role="alert" className="text-2xs text-amber-600">{extrusions.error}</p>}
+    {disks.error && <p role="alert" className="text-2xs text-foreground">{disks.error}</p>}
+    {extrusions.error && <p role="alert" className="text-2xs text-foreground">{extrusions.error}</p>}
 
     {disks.items.flatMap(({ ref, diagnostics }) => diagnostics.map((diagnostic, index) =>
-      <p key={`disk-diagnostic:${ref.modelId}:${ref.expressId}:${index}`} className="text-2xs text-amber-600 dark:text-amber-500">
+      <p key={`disk-diagnostic:${ref.modelId}:${ref.expressId}:${index}`} className="text-2xs text-foreground">
         {t('measure.source.product', { modelId: ref.modelId, productId: ref.expressId })}: {diagnostic}
       </p>))}
     {extrusions.items.flatMap(({ ref, product }) => product.diagnostics.map((diagnostic, index) =>
-      <p key={`extrusion-diagnostic:${ref.modelId}:${ref.expressId}:${index}`} className="text-2xs text-amber-600 dark:text-amber-500">
+      <p key={`extrusion-diagnostic:${ref.modelId}:${ref.expressId}:${index}`} className="text-2xs text-foreground">
         {t('measure.source.product', { modelId: ref.modelId, productId: ref.expressId })}: {diagnostic}
       </p>))}
 
@@ -77,8 +77,8 @@ export function SourceQuantityContent({ disks, extrusions }: SourceQuantityData)
         <div>{t('measure.source.centrelineLength')}: {hasLength
           ? <SourceValue value={length} type={QuantityType.Length} />
           : t('measure.source.unavailable')}</div>
-        {source.source_modified && <p className="text-amber-600 dark:text-amber-500">{t('measure.source.modified')}</p>}
-        {source.status.type === 'unsupported' && <p className="text-amber-600 dark:text-amber-500">{source.status.reason}</p>}
+        {source.source_modified && <p className="text-foreground">{t('measure.source.modified')}</p>}
+        {source.status.type === 'unsupported' && <p className="text-foreground">{source.status.reason}</p>}
       </div>;
     }))}
 
@@ -98,8 +98,8 @@ export function SourceQuantityContent({ disks, extrusions }: SourceQuantityData)
           <div>{t('measure.source.projectedHeight')}: <SourceValue value={nominal.projected_height * scale} type={QuantityType.Length} /></div>
           <div>{t('measure.source.nominalVolume')}: <SourceValue value={nominal.nominal_volume * scale ** 3} type={QuantityType.Volume} /></div>
         </> : <div>{t('measure.source.nominalVolume')}: {t('measure.source.unavailable')}</div>}
-        {instance.source_modified && <p className="text-amber-600 dark:text-amber-500">{t('measure.source.modified')}</p>}
-        {unsupportedReasons.map((reason) => <p key={reason} className="text-amber-600 dark:text-amber-500">{reason}</p>)}
+        {instance.source_modified && <p className="text-foreground">{t('measure.source.modified')}</p>}
+        {unsupportedReasons.map((reason) => <p key={reason} className="text-foreground">{reason}</p>)}
         <p className="text-muted-foreground">{t('measure.source.unplaced')}</p>
       </div>;
     }))}

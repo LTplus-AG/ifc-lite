@@ -98,13 +98,15 @@ A theme switcher persists the choice in `localStorage` under the key `ifclite-th
 | `ifl-chip` + `--fail`, `--pass`, `--progress`, `--warn`, `ifl-chip__count` | Status chips |
 | `ifl-table`, `ifl-num` | Mono caps heads, hairline rows, tabular figures |
 | `ifl-tabs`, `ifl-tab` | Mono caps; `aria-selected="true"` gets a 2 px ink underline |
-| `ifl-dialog` + `__header`, `__body`, `__footer` | For `<dialog>`: square, 1 px ink border, no shadow, `scrim` backdrop when opened with `showModal()` |
+| `ifl-dialog` + `__header`, `__body`, `__footer` | For `<dialog>`: square, 1 px ink border, no shadow, `scrim` backdrop when opened with `showModal()` (see below) |
 | `ifl-toast` | An ink strip with mono text |
 | `ifl-titleblock`, `__cell`, `__key`, `__value` | Plan-sheet title block; the rules belong to the cells, so a short last row stays open |
 | `ifl-mark` | Inline mark SVG; the roof (`.a`) is red |
 | `ifl-wordmark` | Mark plus name in wide lettering |
 
 Buttons, tabs, chips, fields, the wordmark and the dialog get a 2 px ink `:focus-visible` ring. Each ring selector is a class plus a pseudo-class, so a page reset such as `:focus { outline: none }` cannot remove it. Transitions are switched off under `prefers-reduced-motion: reduce`.
+
+The dialog backdrop reads `--ifl-scrim` because `::backdrop` inherits from its dialog, as current CSS defines it (measured in Chromium: `rgba(17, 17, 16, 0.35)` light, `rgba(0, 0, 0, 0.6)` dark). An engine that predates that inheritance rule shows no scrim; the dialog itself is unaffected.
 
 The mark takes its colours from CSS, so inline the SVG rather than using `<img>`:
 

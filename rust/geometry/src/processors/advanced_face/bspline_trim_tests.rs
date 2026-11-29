@@ -481,9 +481,9 @@ fn one_ring_round_a_closed_surface_keeps_the_untrimmed_grid_and_is_counted() {
     // domain (the curve and the chord closing it) it would enclose area.
     let ring: Vec<[f64; 3]> = (0..32).map(|k| TAU * k as f64 / 32.0).map(|a| [a.cos(), a.sin(), 0.5 + 0.2 * (1.0 - a.cos())]).collect();
     let source = polyloop_face(&cylinder(), &[ring]);
-    crate::take_untrimmed_bspline_faces();
+    crate::processors::take_untrimmed_bspline_faces();
     assert_eq!(mesh(&source, None), untrimmed(&source));
-    assert!(crate::take_untrimmed_bspline_faces() >= 1, "the untrimmed face is counted");
+    assert!(crate::processors::take_untrimmed_bspline_faces() >= 1, "the untrimmed face is counted");
 }
 
 /// A hole across the seam of a closed surface whose first point inverts on

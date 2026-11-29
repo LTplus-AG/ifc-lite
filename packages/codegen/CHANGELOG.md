@@ -1,5 +1,11 @@
 # @ifc-lite/codegen
 
+## 1.21.2
+
+### Patch Changes
+
+- [#11934](https://github.com/LTplus-AG/ifc-lite/pull/11934) [`6a43722`](https://github.com/LTplus-AG/ifc-lite/commit/6a437225a4dfc80e1110e1a6f46e02930b645561) Thanks [@louistrue](https://github.com/louistrue)! - Copy aggregate and SELECT function parameters on entry, and preserve custom-schema validation identities.
+
 ## 1.21.1
 
 ### Patch Changes

@@ -78,7 +78,6 @@ describe('component sheet colours', () => {
 });
 
 describe('red is emphasis only', () => {
-  // @source-text-assertion-ok the published stylesheet is the artefact under test; its declarations are its behaviour.
   // Whitespace and a fallback cannot hide a use: `var( --ifl-red )`, `var(--ifl-red, transparent)`.
   const RED = /var\(\s*--ifl-red(?:-ink)?\s*[,)]/;
   // @source-text-assertion-ok the published stylesheet is the artefact under test; its declarations are its behaviour.
@@ -86,10 +85,9 @@ describe('red is emphasis only', () => {
 
   it('the red pattern sees spaced and fallback spellings (review on #11960)', () => {
     for (const value of ['var(--ifl-red)', 'var( --ifl-red )', 'var(--ifl-red, transparent)', 'var(--ifl-red-ink)']) {
-      // @source-text-assertion-ok checks the test's own pattern against literal strings, not a file.
+      // @source-text-assertion-ok the pattern that scans the published stylesheet, checked against literal spellings.
       expect(RED.test(value), value).toBe(true);
     }
-    // @source-text-assertion-ok checks the test's own pattern against a literal string, not a file.
     expect(RED.test('var(--ifl-redder)')).toBe(false);
   });
 
@@ -123,13 +121,17 @@ describe('base.css', () => {
 function specificity(selector: string): [number, number, number] {
   // :where() contributes nothing, whatever it holds.
   const s = selector.replace(/:where\([^)]*\)/g, ' ').replace(/::[a-z-]+/g, ' ');
+  // @source-text-assertion-ok selectors from the published stylesheet; the specificity they compute to is their behaviour.
   const ids = (s.match(/#[\w-]+/g) ?? []).length;
+  // @source-text-assertion-ok selectors from the published stylesheet; the specificity they compute to is their behaviour.
   const classes = (s.match(/\.[\w-]+|\[[^\]]*\]|:(?!where\b|is\b|not\b)[a-z-]+/g) ?? []).length;
+  // @source-text-assertion-ok selectors from the published stylesheet; the specificity they compute to is their behaviour.
   const types = (s.replace(/\[[^\]]*\]|[.#:][\w-]+/g, ' ').match(/[a-z][\w-]*/gi) ?? []).length;
   return [ids, classes, types];
 }
 
 describe('the focus ring (review on #11960)', () => {
+  // @source-text-assertion-ok the published stylesheet is the artefact under test; its declarations are its behaviour.
   const ringRules = rules.filter(
     (r) => r.selector.includes(':focus-visible') && r.declarations.some((d) => d.property === 'outline' && d.value.includes('var(--ifl-focus)')),
   );
@@ -145,6 +147,7 @@ describe('the focus ring (review on #11960)', () => {
 
   it('covers every interactive component', () => {
     for (const cls of ['.ifl-btn', '.ifl-tab', '.ifl-input', '.ifl-select', '.ifl-textarea', '.ifl-chip', '.ifl-wordmark', '.ifl-dialog']) {
+      // @source-text-assertion-ok the published stylesheet is the artefact under test; its declarations are its behaviour.
       expect(ringSelectors.some((sel) => sel.startsWith(`${cls}:focus-visible`)), cls).toBe(true);
     }
   });
@@ -152,6 +155,7 @@ describe('the focus ring (review on #11960)', () => {
   it('outranks the common resets `:focus { outline: none }` and `button:focus`', () => {
     const beats = (a: number[], b: number[]) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
     for (const sel of ringSelectors) {
+      // @source-text-assertion-ok the published stylesheet is the artefact under test; its declarations are its behaviour.
       expect(sel, 'no zero-specificity wrapper').not.toContain(':where(');
       expect(beats(specificity(sel), [0, 1, 1]), sel).toBeGreaterThan(0);
     }

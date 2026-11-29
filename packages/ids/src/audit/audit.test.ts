@@ -104,6 +104,17 @@ describe('auditIDSDocument — XSD checks', () => {
     expect(codes(r.issues)).toContain('E_XSD_REQUIRED_ATTR');
   });
 
+  it('requires the exact lower-case specification name attribute (#10542)', async () => {
+    const xml = wrap(`<specification Name="Wall" ifcVersion="IFC4">
+      <applicability><entity><name><simpleValue>IFCWALL</simpleValue></name></entity></applicability>
+      <requirements><attribute><name><simpleValue>Name</simpleValue></name></attribute></requirements>
+    </specification>`);
+    const required = (await auditIDSDocument(xml)).issues.filter(
+      (issue) => issue.code === 'E_XSD_REQUIRED_ATTR'
+    );
+    expect(required.some((issue) => issue.path.endsWith('specification[0].name'))).toBe(true);
+  });
+
   it('flags an empty applicability block', async () => {
     const xml = wrap(`<specification name="Empty" ifcVersion="IFC4">
       <applicability></applicability>

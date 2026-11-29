@@ -32,7 +32,8 @@ export function checkSpecificationNamePresence(
   path: string,
   issues: IDSAuditIssue[]
 ): void {
-  if (!el.hasAttribute('name') || (el.getAttribute('name') ?? '').trim()) return;
+  const name = Array.from(el.attributes).find((attr) => attr.name === 'name')?.value;
+  if (name?.trim()) return;
   issues.push({
     severity: 'error',
     code: 'E_XSD_REQUIRED_ATTR',

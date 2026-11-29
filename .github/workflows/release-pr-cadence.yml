@@ -1,0 +1,83 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+name: Release PR cadence
+
+# Queues the Version Packages PR (`changeset-release/main`) twice a day instead
+# of on every regeneration, behind the repo variable CI_RELEASE_CADENCE.
+#
+# Every release-queue entry interrupts the checks running for the PRs already
+# queued (`allow_checks_interruption` in .mergify.yml). With the cadence on, a
+# regeneration takes `mergify-trial` off the release PR (release.yml and
+# release-pr-freshness.yml), and this workflow puts it back, with an
+# `@mergifyio queue` comment, at 09:00 and 17:00 UTC, unless there is no open
+# release PR, it is a draft, or a check on its head is red. Only
+# `mergify-trial` is ever touched; `unqueued` and every other label stay.
+# The decision and its tests: scripts/ci-release-cadence.mjs.
+#
+# CI_RELEASE_CADENCE unset / `off` / anything else: this workflow writes a
+# summary line and does nothing. It also does nothing unless CI_RELEASE_LANE
+# is `on`, which stays the switch for queueing the release PR at all.
+# ROLLBACK: set CI_RELEASE_CADENCE to `off` (or delete it); the next
+# regeneration labels the release PR again, as before.
+#
+# Run it by hand (workflow_dispatch) to queue the open release PR now.
+on:
+  schedule:
+    # A test pins these to CADENCE_CRONS in scripts/ci-release-cadence.mjs.
+    - cron: '0 9 * * *'
+    - cron: '0 17 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-pr-cadence
+  cancel-in-progress: false
+
+jobs:
+  cadence:
+    name: Release PR cadence
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      # Reading the PR, its checks and statuses; the label and the comment.
+      pull-requests: write
+      issues: write
+      checks: read
+      statuses: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          lfs: false
+          sparse-checkout: |
+            scripts
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+
+      - name: Queue the release PR if it is ready
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          CI_RELEASE_LANE: ${{ vars.CI_RELEASE_LANE }}
+          CI_RELEASE_CADENCE: ${{ vars.CI_RELEASE_CADENCE }}
+        run: node scripts/ci-release-cadence.mjs --scheduled
+
+  report-scheduled-failure:
+    needs: [cadence]
+    if: always() && github.event_name == 'schedule' && needs.cadence.result != 'success'
+    uses: ./.github/workflows/report-scheduled-failure.yml
+    with:
+      workflow_name: Release PR cadence
+      jobs: cadence
+      result: ${{ needs.cadence.result }}
+    permissions:
+      actions: read
+      contents: read
+      issues: write

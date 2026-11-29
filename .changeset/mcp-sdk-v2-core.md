@@ -1,6 +1,6 @@
 ---
-"@ifc-lite/mcp": major
-"@ifc-lite/cli": major
+"@ifc-lite/mcp": minor
+"@ifc-lite/cli": minor
 ---
 
 **Breaking:** `@ifc-lite/mcp` and `@ifc-lite/cli` now require Node 20 or newer (previously Node 18).

@@ -5,7 +5,7 @@ export const influxEn = {
   'influx.title': 'InfluxDB 2',
   'influx.experimental': 'Experimental',
   'influx.help': 'Read-only synthetic or live telemetry, matched by IFC GlobalId. Select an IfcSpace or IfcSensor in the model.',
-  'influx.bounds': 'Loads the last hour unless a start and end are set, up to 10,000 samples. Overflow or invalid data fails the entire load. Display units are labels, not conversions.',
+  'influx.bounds': 'Loads the last hour when start and end are blank; a start alone reads until now. Up to 10,000 samples. Overflow or invalid data fails the entire load. Display units are labels, not conversions.',
   'influx.url': 'InfluxDB URL',
   'influx.org': 'Organization',
   'influx.bucket': 'Bucket',

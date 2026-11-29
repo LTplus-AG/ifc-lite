@@ -28,6 +28,7 @@ export function InfluxPanel() {
   // Local datetime-local values; both blank means the default last hour.
   const [rangeStart, setRangeStart] = useState('');
   const [rangeEnd, setRangeEnd] = useState('');
+  const [rangeBad, setRangeBad] = useState({ start: false, end: false });
   const [data, setData] = useState<Readings | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<TranslationKey | null>(null);
@@ -57,7 +58,7 @@ export function InfluxPanel() {
   }
   async function load() {
     invalidate();
-    const parsed = parseLocalRange(rangeStart, rangeEnd);
+    const parsed = parseLocalRange(rangeStart, rangeEnd, rangeBad);
     if ('error' in parsed) { setError(parsed.error); return; }
     const current = generation.current;
     const controller = new AbortController();
@@ -87,8 +88,8 @@ export function InfluxPanel() {
       </div>
     </details>
     <div className="grid grid-cols-1 gap-2">
-              <label className="grid gap-1">{t('influx.rangeStart')}<Input type="datetime-local" value={rangeStart} onChange={event => { invalidate(); setRangeStart(event.target.value); }} /></label>
-              <label className="grid gap-1">{t('influx.rangeEnd')}<Input type="datetime-local" value={rangeEnd} onChange={event => { invalidate(); setRangeEnd(event.target.value); }} /></label>
+              <label className="grid gap-1">{t('influx.rangeStart')}<Input type="datetime-local" value={rangeStart} onChange={event => { invalidate(); setRangeStart(event.target.value); setRangeBad(previous => ({ ...previous, start: event.target.validity.badInput })); }} /></label>
+              <label className="grid gap-1">{t('influx.rangeEnd')}<Input type="datetime-local" value={rangeEnd} onChange={event => { invalidate(); setRangeEnd(event.target.value); setRangeBad(previous => ({ ...previous, end: event.target.validity.badInput })); }} /></label>
     </div>
     <p className="text-xs text-muted-foreground">{t('influx.bounds')}</p>
     <Button onClick={() => void load()} disabled={busy}>{t(busy ? 'influx.loading' : 'influx.load')}</Button>

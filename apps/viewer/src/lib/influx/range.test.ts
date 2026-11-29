@@ -33,3 +33,16 @@ test('#11990 start without end runs until now; empty, reversed and end-only rang
   assert.deepEqual(parseLocalRange('', '2026-01-01T10:00'), { error: 'influx.error.range' });
   assert.deepEqual(parseLocalRange('garbage', ''), { error: 'influx.error.range' });
 });
+
+test('#11990 a future start with no end is empty, and an unparseable native entry is not a blank', () => {
+  assert.deepEqual(parseLocalRange('2999-01-01T10:00', ''), { error: 'influx.error.rangeEmpty' });
+  assert.ok('range' in parseLocalRange('2999-01-01T10:00', '2999-01-02T10:00'));
+  assert.deepEqual(parseLocalRange('', '', { start: true }), { error: 'influx.error.range' });
+  assert.deepEqual(parseLocalRange('2026-01-01T10:00', '', { end: true }), { error: 'influx.error.range' });
+});
+
+test('#11990 an explicit empty start reaches the validator instead of becoming the default', () => {
+  const selection = influxSelection(config, { start: '' });
+  assert.equal(selection.start, '');
+  assert.equal(selection.minutes, undefined);
+});

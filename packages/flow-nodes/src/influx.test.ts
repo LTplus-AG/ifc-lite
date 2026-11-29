@@ -33,18 +33,25 @@ describe('InfluxDB shared adapters (#8090)', () => {
     const flux = (patch: Partial<InfluxSelection>) => JSON.parse(queryRequest({ ...selection, ...patch }).body).query as string;
     expect(flux({})).toContain('range(start: -60m)');
     expect(flux({ start: '2026-01-01T00:00:00Z', end: '2026-01-02T00:00:00+01:00' }))
-      .toContain('range(start: 2026-01-01T00:00:00.000Z, stop: 2026-01-01T23:00:00.000Z)');
-    expect(flux({ start: '2026-01-01T00:00:00Z' })).toContain('range(start: 2026-01-01T00:00:00.000Z)');
+      .toContain('range(start: 2026-01-01T00:00:00Z, stop: 2026-01-02T00:00:00+01:00)');
+    expect(flux({ start: '2026-01-01T00:00:00Z' })).toContain('range(start: 2026-01-01T00:00:00Z)');
     expect(flux({ start: '2026-01-01T00:00:00Z', end: '2026-01-02T00:00:00Z', maxSamples: 10000 })).toContain('limit(n: 10001)');
   });
-  it('#11990 rejects empty, reversed, end-only and malformed ranges', () => {
+  it('#11990 rejects empty, reversed, end-only, future-start and malformed ranges', () => {
     const t0 = '2026-01-01T00:00:00Z';
     expect(() => queryRequest({ ...selection, start: t0, end: t0 })).toThrow(/before/);
     expect(() => queryRequest({ ...selection, start: '2026-01-02T00:00:00Z', end: t0 })).toThrow(/before/);
     expect(() => queryRequest({ ...selection, end: t0 })).toThrow(/requires a start/);
-    for (const start of ['yesterday', '2026-01-01', '2026-01-01T00:00:00', '2026-13-01T00:00:00Z', '2026-01-01T00:00:00Z) |> drop(']) {
-      expect(() => queryRequest({ ...selection, start })).toThrow(/RFC 3339/);
+    // No end means "until now": a start after now is an empty range.
+    expect(() => queryRequest({ ...selection, start: '2999-01-01T00:00:00Z' })).toThrow(/before its end/);
+    for (const start of ['', 'yesterday', '2026-01-01', '2026-01-01T00:00:00', '2026-01-01T00:00Z', '2026-01-01T24:00:00Z', '2026-02-30T00:00:00Z', '2026-13-01T00:00:00Z', '2026-01-01T00:00:00Z) |> drop(']) {
+      expect(() => queryRequest({ ...selection, start }), start).toThrow(/RFC 3339/);
     }
+  });
+  it('#11990 orders nanosecond bounds that a Date would collapse and compares across offsets', () => {
+    expect(() => queryRequest({ ...selection, start: '2026-01-01T00:00:00.000000001Z', end: '2026-01-01T00:00:00.000000002Z' })).not.toThrow();
+    expect(() => queryRequest({ ...selection, start: '2026-01-01T00:00:00.000000002Z', end: '2026-01-01T00:00:00.000000001Z' })).toThrow(/before/);
+    expect(() => queryRequest({ ...selection, start: '2026-01-01T01:00:00+01:00', end: '2026-01-01T00:00:00Z' })).toThrow(/before/);
   });
   it('#8297 accepts ordinary ASCII punctuation and rejects control bytes', () => {
     const request = queryRequest({ ...selection, bucket: 'ABC[]^_@' });

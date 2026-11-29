@@ -8,7 +8,7 @@ export const influxDe = {
   "influx.title": "InfluxDB 2",
   "influx.experimental": "Experimentell",
   "influx.help": "Schreibgeschützte synthetische oder aktuelle Telemetrie, zugeordnet über IFC GlobalId. Wählen Sie im Modell einen IfcSpace oder IfcSensor aus.",
-  "influx.bounds": "Lädt die letzte Stunde, sofern kein Start und Ende gesetzt sind, mit bis zu 10.000 Messwerten. Überschreitung oder ungültige Daten lassen den gesamten Ladevorgang scheitern. Anzeigeeinheiten sind Beschriftungen, keine Umrechnungen.",
+  "influx.bounds": "Lädt die letzte Stunde, wenn Beginn und Ende leer sind; ein Beginn allein liest bis jetzt. Bis zu 10.000 Messwerte. Überschreitung oder ungültige Daten lassen den gesamten Ladevorgang scheitern. Anzeigeeinheiten sind Beschriftungen, keine Umrechnungen.",
   "influx.url": "InfluxDB-URL",
   "influx.org": "Organisation",
   "influx.bucket": "Bucket",

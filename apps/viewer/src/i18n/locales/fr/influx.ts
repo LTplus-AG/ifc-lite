@@ -8,7 +8,7 @@ export const influxFr = {
   "influx.title": "InfluxDB 2",
   "influx.experimental": "Expérimental",
   "influx.help": "Télémétrie synthétique ou en direct, en lecture seule, associée par GlobalId IFC. Sélectionnez un IfcSpace ou un IfcSensor dans le modèle.",
-  "influx.bounds": "Charge la dernière heure sauf si un début et une fin sont définis, jusqu'à 10 000 échantillons. Un dépassement ou des données non valides font échouer tout le chargement. Les unités d'affichage sont des libellés, pas des conversions.",
+  "influx.bounds": "Charge la dernière heure quand début et fin sont vides ; un début seul lit jusqu'à maintenant. Jusqu'à 10 000 échantillons. Un dépassement ou des données non valides font échouer tout le chargement. Les unités d'affichage sont des libellés, pas des conversions.",
   "influx.url": "URL InfluxDB",
   "influx.org": "Organisation",
   "influx.bucket": "Bucket",

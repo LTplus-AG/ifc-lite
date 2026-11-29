@@ -41,5 +41,5 @@ function isQueryable(config: InfluxConfig): boolean {
 export interface InfluxRange { start?: string; end?: string }
 
 export function influxSelection(config: InfluxConfig, range: InfluxRange = {}): InfluxSelection {
-  return { ...config, ...(range.start || range.end ? range : { minutes: 60 }), maxSamples: 10000 };
+  return { ...config, ...(range.start !== undefined || range.end !== undefined ? range : { minutes: 60 }), maxSamples: 10000 };
 }

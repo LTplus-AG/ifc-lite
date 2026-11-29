@@ -16,7 +16,7 @@ none is chosen automatically. Removing a model recomputes that classification.
 Each load requests at most 10,000 samples. By default it reads the last hour.
 Set **Start** (and optionally **End**, default now) in your browser's local time
 to read a historical range instead; leave both blank for the last hour. A start
-that is not before the end, or an end without a start, is refused before any
+that is not before the end (or before now, when End is blank), or an end without a start, is refused before any
 request, and a range with no data shows "No samples in this range". A 10,001st sample,
 malformed CSV, nonnumeric value, conflicting reading or InfluxDB error table
 fails the entire load. Decoded CSV headers or cells containing the token (raw
@@ -42,7 +42,7 @@ Connect; it also takes the token for that call and `expected_config_json`, the
 changed since. `influx.query` runs the saved selection with the token passed in
 its `value` field for that call only, and returns the readings with their model
 matches. It reads the last hour unless `start` (and optionally `end`) are given
-as RFC 3339 timestamps with an offset, such as `2026-01-01T00:00:00Z`. The
+as RFC 3339 timestamps with seconds and an offset, such as `2026-01-01T00:00:00Z`. A start in the future, or a malformed value (including an empty string), is refused rather than replaced by the default. The
 10,000-sample bound applies either way.
 
 This MVP supports InfluxDB 2 / generated Flux and IFC GlobalId tags only. It

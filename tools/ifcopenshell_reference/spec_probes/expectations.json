@@ -311,7 +311,6 @@
         "name": "Square curve bounded plane",
         "class": "Bounded surface items",
         "why": "IfcCurveBoundedPlane trims its basis plane to the outer boundary minus any inner boundaries. The outer loop is a unit square and there are no holes.",
-        "xfail": "bounded-surface-items",
         "checks": {
           "present": {"value": true},
           "area": {"value": 1, "abs_tol": 0.001}
@@ -321,7 +320,6 @@
         "name": "Quarter cylinder rectangular trim",
         "class": "Bounded surface items",
         "why": "IfcRectangularTrimmedSurface restricts the radius-1 cylinder to u=0..π/2 and v=0..2, giving area r × Δu × Δv = π m².",
-        "xfail": "bounded-surface-items",
         "checks": {
           "present": {"value": true},
           "area": {"value": 3.141592653589793, "abs_tol": 0.03}

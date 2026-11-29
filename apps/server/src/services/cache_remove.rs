@@ -193,10 +193,23 @@ pub(super) fn remove_matching_and_reclaim(
     // `removed_integrities` to the unlink loop below with no reference check
     // at all. "I could not tell" must abort the pass, not silently authorise
     // it.
-    if index_root(cache_dir)
+    let index_present = index_root(cache_dir)
         .try_exists()
-        .map_err(|e| ApiError::Cache(format!("could not stat the cache index root: {e}")))?
+        .map_err(|e| ApiError::Cache(format!("could not stat the cache index root: {e}")))?;
+    // No index root is an empty cache only if the cache directory itself is
+    // positively there (the `classify_index_walk_error` rule): a vanished
+    // cache dir must not report `{"deleted": 0}` as if nothing matched.
+    if !index_present
+        && !cache_dir
+            .try_exists()
+            .map_err(|e| ApiError::Cache(format!("could not stat the cache directory: {e}")))?
     {
+        return Err(ApiError::Cache(format!(
+            "cache directory {} does not exist",
+            cache_dir.display()
+        )));
+    }
+    if index_present {
         // Finish the fallible walk BEFORE removing any row. Removing rows as
         // the walk reads them meant a later walk error returned with those
         // rows gone and their blobs never reclaimed -- and with the rows gone,

@@ -12,7 +12,7 @@
  */
 
 /** Settings sections, in display order. */
-export const SETTINGS_SECTIONS = ['general', 'display', 'performance', 'collaboration', 'privacy'] as const;
+export const SETTINGS_SECTIONS = ['general', 'display', 'performance', 'collaboration', 'privacy', 'feature-flags'] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 export const EVENT_OPEN_SETTINGS = 'ifc-lite:open-settings';

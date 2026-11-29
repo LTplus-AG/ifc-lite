@@ -152,6 +152,13 @@ impl ProductShape {
         self.tiers.after(tier)
     }
 
+    /// The predicted tier's body and surface representations, in list order:
+    /// [`Select::Meshed`] without the annotation, panel and structural shapes
+    /// drawn beside the body.
+    pub(crate) fn drawn_body<'a>(&'a self, element: &DecodedEntity) -> impl Iterator<Item = &'a DecodedEntity> + 'a {
+        self.tiers.drawn_body(&self.representations, element).into_iter()
+    }
+
     /// Every representation, in list order.
     pub fn representations(&self) -> &[DecodedEntity] {
         &self.representations

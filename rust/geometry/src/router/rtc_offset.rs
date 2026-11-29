@@ -167,9 +167,9 @@ impl GeometryRouter {
     ) -> Option<(f64, f64, f64)> {
         let shape = product_shape(entity, decoder).ok()??;
 
-        // The drawn tier first, surfaces included (a terrain's `Surface3D`
-        // vertex is evidence though it casts no (0,0,0) vote), then the rest.
-        let drawn: smallvec::SmallVec<[&DecodedEntity; 2]> = shape.select(entity, Select::Meshed).collect();
+        // The drawn tier's body and surface reps (not the annotation shapes beside
+        // them) first: a terrain's `Surface3D` vertex votes, unlike (0,0,0).
+        let drawn: smallvec::SmallVec<[&DecodedEntity; 2]> = shape.drawn_body(entity).collect();
         let later = shape.select(entity, Select::RtcVotable).filter(|rep| drawn.iter().all(|d| d.id != rep.id));
         for shape_rep in drawn.iter().copied().chain(later) {
             for item_id in crate::representation::structural::rep_item_ids(shape_rep) {

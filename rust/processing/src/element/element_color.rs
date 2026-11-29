@@ -200,7 +200,8 @@ pub(crate) fn product_shape_style_source(
 /// ([`product_shape_style_source`]) finds nothing, folded to the one colour an
 /// element-wide update can carry. `None` when any drawn item resolves to no
 /// style or to another colour: an update would then paint an item the item
-/// path leaves alone.
+/// path leaves alone. `None` too for an `IfcMappedItem`: its source can hold
+/// leaves of several colours, and the style chase answers with the first.
 pub(crate) fn drawn_items_color(
     element: &DecodedEntity,
     geometry_styles: &FxHashMap<u32, GeometryStyleInfo>,
@@ -212,6 +213,9 @@ pub(crate) fn drawn_items_color(
     let mut agreed = None;
     for rep in shape.select(element, Select::Meshed) {
         for item in rep_items(rep, decoder).ok()? {
+            if item.ifc_type == IfcType::IfcMappedItem {
+                return None;
+            }
             let source = find_geometry_item_style_source(item.id, &has_style, Some(operand_styles), decoder)?;
             let color = geometry_styles.get(&source)?.color;
             if agreed.is_some_and(|seen| seen != color) {

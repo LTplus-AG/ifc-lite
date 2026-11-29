@@ -257,3 +257,29 @@ fn a_deferred_style_replay_keeps_the_operand_style_off_a_sibling() {
     let got = fast_first_colours(&sibling_extrusion(false), 200);
     assert!(got.iter().all(|c| approx_eq(*c, default)), "the sibling keeps the type default, got {got:?}");
 }
+
+#[test]
+fn a_deferred_style_replay_skips_a_mapped_source_of_two_operand_colours() {
+    // A mapped source holding a red-operand and a grey-operand boolean, with no
+    // direct style: one element-wide update cannot carry both colours.
+    let ifc = IFC.replace(
+        "#202=IFCSHAPEREPRESENTATION(#2,'Body','Clipping',(#203));",
+        "#202=IFCSHAPEREPRESENTATION(#2,'Body','MappedRepresentation',(#211));\n\
+         #211=IFCMAPPEDITEM(#212,#214);\n\
+         #212=IFCREPRESENTATIONMAP(#5,#213);\n\
+         #213=IFCSHAPEREPRESENTATION(#2,'Body','Clipping',(#203,#216));\n\
+         #214=IFCCARTESIANTRANSFORMATIONOPERATOR3D($,$,#4,1.,$);\n\
+         #216=IFCBOOLEANCLIPPINGRESULT(.DIFFERENCE.,#217,#63);\n\
+         #217=IFCEXTRUDEDAREASOLID(#9,#218,#7,1.);\n\
+         #218=IFCAXIS2PLACEMENT3D(#219,$,$);\n\
+         #219=IFCCARTESIANPOINT((3.5,0.,0.));\n\
+         #220=IFCSTYLEDITEM(#217,(#23),$);",
+    );
+    let drawn = item_colours(&ifc, OpeningFilterMode::Default);
+    assert!(drawn.iter().any(|(_, c)| approx_eq(*c, RED)) && drawn.iter().any(|(_, c)| approx_eq(*c, GREY)),
+        "the item path draws both operand colours, got {drawn:?}");
+    let default = ifc_lite_processing::style::default_color_for_type(
+        ifc_lite_core::IfcType::IfcBuildingElementProxy).to_array();
+    let got = fast_first_colours(&ifc, 200);
+    assert!(got.iter().all(|c| approx_eq(*c, default)), "no element-wide update, got {got:?}");
+}

@@ -559,6 +559,30 @@ END-ISO-10303-21;
         }
     }
 
+    /// A building near the origin beside an origin-placed `IfcAnnotation`
+    /// whose items sit at survey coordinates (~2 600 000, ~1 200 000). The
+    /// annotation's `Annotation2D` shape is meshed beside bodies but is not
+    /// body geometry: its point must not vote, or the two-sample median
+    /// re-bases the model onto the annotation.
+    #[test]
+    fn an_annotation_at_survey_coordinates_casts_no_vertex_vote() {
+        let content = infra_model_ifc().replace("'Body','Brep',(#100)", "'Body','SweptSolid',(#200)").replace(
+            "ENDSEC;\nEND-ISO-10303-21;",
+            "#200=IFCEXTRUDEDAREASOLID(#201,#14,#16,3.);\n\
+             #201=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,10.,10.);\n\
+             #50=IFCANNOTATION('0Annotation0AtSurvey001',$,'Marker',$,$,#13,#51);\n\
+             #51=IFCPRODUCTDEFINITIONSHAPE($,$,(#52));\n\
+             #52=IFCSHAPEREPRESENTATION(#12,'Annotation','Annotation2D',(#53));\n\
+             #53=IFCCARTESIANPOINT((2600010.,1200020.,400.));\n\
+             ENDSEC;\nEND-ISO-10303-21;",
+        );
+        let entity_index = ifc_lite_core::build_entity_index(&content);
+        let mut decoder = EntityDecoder::with_index(&content, entity_index);
+        let router = GeometryRouter::with_units(&content, &mut decoder);
+        let verdict = router.detect_rtc_offset_for_file(content.as_bytes(), &mut decoder);
+        assert_eq!(verdict, Some(ifc_lite_core::RtcVerdict::Small), "the building needs no shift");
+    }
+
     /// After RTC is applied, geometry vertices should be small (within a few km
     /// of origin). This prevents f32 precision jitter.
     #[test]

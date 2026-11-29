@@ -166,27 +166,48 @@ fn a_failed_mapped_body_falls_back() {
     }
 }
 
+/// The fixture with product #210 whose representations are `reps`, plus `extra` entities.
+fn with_product_210(reps: &str, extra: &str) -> String {
+    include_str!("fixtures/body_fallback.ifc").replace(
+        "ENDSEC;\nEND-ISO-10303-21;",
+        &format!(
+            "#210=IFCBUILDINGELEMENTPROXY('0000000000000000000210',$,'Drawing profile',$,$,#3,#211,$,.NOTDEFINED.);\n\
+             #211=IFCPRODUCTDEFINITIONSHAPE($,$,({reps}));\n{extra}ENDSEC;\nEND-ISO-10303-21;"
+        ),
+    )
+}
+
 #[test]
-fn profiles_come_from_body_fallback_when_body_yields_none() {
-    // Body: an unsupported CSG solid, then an extrusion along a zero direction.
+fn profiles_never_come_from_body_fallback_when_body_draws() {
+    // Body: a one-face Brep, which meshes but has no extrusion profile.
+    // Body-FallBack: the 2x2x1 extrusion #15, which the mesh never reaches.
+    let model = with_product_210(
+        "#212,#120",
+        "#212=IFCSHAPEREPRESENTATION(#6,'Body','Brep',(#213));\n\
+         #213=IFCFACETEDBREP(#214);\n\
+         #214=IFCCLOSEDSHELL((#215));\n\
+         #215=IFCFACE((#216));\n\
+         #216=IFCFACEOUTERBOUND(#217,.T.);\n\
+         #217=IFCPOLYLOOP((#1,#218,#219));\n\
+         #218=IFCCARTESIANPOINT((2.,0.,0.));\n\
+         #219=IFCCARTESIANPOINT((0.,2.,0.));\n",
+    );
+    let (profiles, _) = ifc_lite_geometry::extract_profiles_with_diagnostics(&model, 0);
+    assert!(!profiles.iter().any(|p| p.express_id == 210), "the drawn Body Brep has no profile");
+    let mut decoder = EntityDecoder::new(model.as_bytes());
+    assert_eq!(triangles(210, &mut decoder, &GeometryRouter::new()), (1, 1), "the mesh draws the Body Brep");
+}
+
+#[test]
+fn profiles_come_from_body_fallback_when_body_is_predicted_not_to_draw() {
+    // Body: a bare IfcRectangularPyramid, which no processor meshes.
     // Body-FallBack: the 2x2x1 extrusion #15, whose profile the drawing takes.
-    for body in ["#16", "#212"] {
-        let model = include_str!("fixtures/body_fallback.ifc").replace(
-            "ENDSEC;\nEND-ISO-10303-21;",
-            &format!(
-                "#210=IFCBUILDINGELEMENTPROXY('0000000000000000000210',$,'Profile from fallback',$,$,#3,#211,$,.NOTDEFINED.);\n\
-                 #211=IFCPRODUCTDEFINITIONSHAPE($,$,({body},#120));\n\
-                 #212=IFCSHAPEREPRESENTATION(#6,'Body','SweptSolid',(#213));\n\
-                 #213=IFCEXTRUDEDAREASOLID(#14,#2,#214,1.);\n\
-                 #214=IFCDIRECTION((0.,0.,0.));\n\
-                 ENDSEC;\nEND-ISO-10303-21;"
-            ),
-        );
-        let (profiles, _) = ifc_lite_geometry::extract_profiles_with_diagnostics(&model, 0);
-        let ours: Vec<_> = profiles.iter().filter(|p| p.express_id == 210).collect();
-        assert_eq!(ours.len(), 1, "Body {body}: one profile from Body-FallBack, got {}", ours.len());
-        assert!((ours[0].extrusion_depth - 1.0).abs() < 1e-6, "Body {body}: depth {}", ours[0].extrusion_depth);
-        let mut decoder = EntityDecoder::new(model.as_bytes());
-        assert_eq!(triangles(210, &mut decoder, &GeometryRouter::new()), (12, 12), "Body {body}: the mesh draws the fallback too");
-    }
+    let model = with_product_210("#212,#120", "#212=IFCSHAPEREPRESENTATION(#6,'Body','CSG',(#10));\n");
+    let (profiles, skipped) = ifc_lite_geometry::extract_profiles_with_diagnostics(&model, 0);
+    let ours: Vec<_> = profiles.iter().filter(|p| p.express_id == 210).collect();
+    assert_eq!(ours.len(), 1, "one profile from Body-FallBack, got {}", ours.len());
+    assert!((ours[0].extrusion_depth - 1.0).abs() < 1e-6, "depth {}", ours[0].extrusion_depth);
+    assert!(!skipped.iter().any(|s| s.express_id == 210), "the unused Body reports nothing: {skipped:?}");
+    let mut decoder = EntityDecoder::new(model.as_bytes());
+    assert_eq!(triangles(210, &mut decoder, &GeometryRouter::new()), (12, 12), "the mesh draws the fallback too");
 }

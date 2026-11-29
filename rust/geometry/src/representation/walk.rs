@@ -222,6 +222,29 @@ impl RepresentationWalk {
         Ok(())
     }
 
+    /// [`Self::product_admission`] of the tier predicted to draw alone
+    /// (`Select::Meshed`, see [`super::tiers`]), never a later one: for readers
+    /// that cannot mesh and so cannot see a tier yield no triangles.
+    pub(crate) fn drawn_admission(
+        &self,
+        element: &DecodedEntity,
+        decoder: &mut EntityDecoder,
+        visitor: &mut super::product_budget::ProductItems,
+    ) -> Result<(), ShapeError> {
+        let Some(shape) = product_shape(element, decoder)? else {
+            return Ok(());
+        };
+        let mut run = Run {
+            visitor,
+            element: Some(element),
+            path: smallvec::SmallVec::new(),
+            levels: 0,
+            items: 0,
+            seen: Default::default(),
+        };
+        self.product_lists(shape.select(element, Select::Meshed), decoder, &mut run, Self::admit_roots)
+    }
+
     fn product_lists<'r, V: WalkVisitor>(
         &self,
         representations: impl Iterator<Item = &'r DecodedEntity>,

@@ -121,6 +121,28 @@ pub(crate) fn admit_product_pass(
     router: &crate::GeometryRouter,
     fallback: Option<Box<super::walk::ProductFallback>>,
 ) -> ProductItems {
+    admit(decoder, allowance, router, |walk, decoder, plan| {
+        walk.product_admission(element, decoder, plan, fallback)
+    })
+}
+
+/// [`admit_product`] of the body tier predicted to draw alone, never a later
+/// one: for readers that cannot mesh (drawing profiles).
+pub(crate) fn admit_drawn_product(
+    element: &DecodedEntity,
+    decoder: &mut EntityDecoder,
+    allowance: u32,
+    router: &crate::GeometryRouter,
+) -> ProductItems {
+    admit(decoder, allowance, router, |walk, decoder, plan| walk.drawn_admission(element, decoder, plan))
+}
+
+fn admit(
+    decoder: &mut EntityDecoder,
+    allowance: u32,
+    router: &crate::GeometryRouter,
+    admission: impl FnOnce(&RepresentationWalk, &mut EntityDecoder, &mut ProductItems) -> Result<(), ShapeError>,
+) -> ProductItems {
     let walk = RepresentationWalk {
         select: Select::Meshed,
         nested: NestedMaps::Expand {
@@ -135,10 +157,7 @@ pub(crate) fn admit_product_pass(
     // Preserve the extractor's historical partial results on a later shape
     // error. Strict mesh consumers still propagate that error before meshing.
     if plan.check() == Flow::Continue {
-        plan.shape_error = walk
-            .product_admission(element, decoder, &mut plan, fallback)
-            .err()
-            .map(Box::new);
+        plan.shape_error = admission(&walk, decoder, &mut plan).err().map(Box::new);
     }
     plan.seal(router, decoder);
     plan

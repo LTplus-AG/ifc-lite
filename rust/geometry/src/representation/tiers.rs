@@ -13,7 +13,9 @@
 //! (RTC vote, void and opening probes, export walks, appearance edits) take
 //! [`Tiers::drawn`], predicted once per product shape.
 
-use super::select::{effective_element_rep_type, is_direct_body_representation, BodyRole, Select};
+use super::select::{
+    effective_element_rep_type, is_body_representation, is_direct_body_representation, BodyRole, Select,
+};
 use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
 use smallvec::SmallVec;
 
@@ -87,6 +89,18 @@ impl Tiers {
     pub(super) fn select<'a>(&self, representations: &'a [DecodedEntity], element: &DecodedEntity, tier: BodyTier)
         -> SmallVec<[&'a DecodedEntity; 2]> {
         self.indices(representations, element, tier).into_iter().map(|index| &representations[index]).collect()
+    }
+
+    /// The drawn tier's representations that reach it as body geometry of a
+    /// body or surface type: [`Self::select`] of [`Self::drawn`] without the
+    /// annotation and structural shapes drawn beside the body.
+    pub(super) fn drawn_body<'a>(&self, representations: &'a [DecodedEntity], element: &DecodedEntity)
+        -> SmallVec<[&'a DecodedEntity; 2]> {
+        self.indices(representations, element, self.drawn).into_iter()
+            .filter(|&index| self.slots[index].is_some_and(|slot| slot.body))
+            .map(|index| &representations[index])
+            .filter(|rep| effective_element_rep_type(element, rep).is_some_and(is_body_representation))
+            .collect()
     }
 
     fn indices(&self, representations: &[DecodedEntity], element: &DecodedEntity, tier: BodyTier)

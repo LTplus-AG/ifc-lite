@@ -1,0 +1,443 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/* IFClite base components. Framework-free; every colour is a token from
+   tokens.css, so load that first. Class prefix: ifl-.
+
+   Red is emphasis only. It never marks a status, an error or a destructive
+   action: status reads from fill, pattern and label, all in ink. */
+
+/* ── page ─────────────────────────────────────────────────────────────── */
+
+.ifl-page {
+  background: var(--ifl-paper);
+  color: var(--ifl-ink);
+  font-family: var(--ifl-sans);
+  font-size: var(--ifl-text-md);
+  line-height: 1.5;
+}
+
+/* ── focus and motion ─────────────────────────────────────────────────── */
+
+:where([class*="ifl-"]):focus-visible {
+  outline: var(--ifl-focus-width) solid var(--ifl-focus);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :where([class*="ifl-"]),
+  :where([class*="ifl-"])::before,
+  :where([class*="ifl-"])::after {
+    transition: none !important;
+    animation: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* ── buttons ──────────────────────────────────────────────────────────── */
+
+.ifl-btn {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ifl-space-2);
+  min-height: 36px;
+  padding: 0 var(--ifl-space-4);
+  border: 1px solid transparent;
+  border-radius: var(--ifl-radius);
+  background: transparent;
+  color: var(--ifl-ink);
+  font-family: var(--ifl-mono);
+  font-size: var(--ifl-text-xs);
+  letter-spacing: var(--ifl-tracking);
+  text-transform: uppercase;
+  text-decoration: none;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.ifl-btn--primary {
+  background: var(--ifl-ink);
+  border-color: var(--ifl-ink);
+  color: var(--ifl-paper);
+}
+
+.ifl-btn--primary:hover {
+  background: var(--ifl-ink-2);
+  border-color: var(--ifl-ink-2);
+}
+
+.ifl-btn--secondary {
+  border-color: var(--ifl-line-strong);
+}
+
+.ifl-btn--secondary:hover {
+  border-color: var(--ifl-ink);
+}
+
+.ifl-btn--text {
+  padding: 0 var(--ifl-space-1);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.ifl-btn--text:hover {
+  text-decoration-thickness: 2px;
+}
+
+.ifl-btn:disabled,
+.ifl-btn[aria-disabled="true"] {
+  background: var(--ifl-paper-2);
+  border-color: var(--ifl-line);
+  color: var(--ifl-ink-3);
+  cursor: not-allowed;
+}
+
+.ifl-btn--text:disabled,
+.ifl-btn--text[aria-disabled="true"] {
+  background: transparent;
+  border-color: transparent;
+}
+
+/* ── fields ───────────────────────────────────────────────────────────── */
+
+.ifl-field {
+  display: grid;
+  gap: var(--ifl-space-1);
+}
+
+.ifl-label {
+  color: var(--ifl-ink);
+  font-family: var(--ifl-sans);
+  font-size: var(--ifl-text-sm);
+  font-weight: 500;
+}
+
+.ifl-hint {
+  color: var(--ifl-ink-3);
+  font-size: var(--ifl-text-sm);
+}
+
+/* An error message: ink, marked by its weight and a leading rule, never red. */
+.ifl-error {
+  color: var(--ifl-ink);
+  font-size: var(--ifl-text-sm);
+  font-weight: 600;
+  border-left: 2px solid var(--ifl-ink);
+  padding-left: var(--ifl-space-2);
+}
+
+.ifl-input,
+.ifl-select,
+.ifl-textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 40px;
+  padding: var(--ifl-space-2) var(--ifl-space-3);
+  border: 1px solid var(--ifl-line-strong);
+  border-radius: var(--ifl-radius);
+  background: var(--ifl-paper);
+  color: var(--ifl-ink);
+  font-family: var(--ifl-sans);
+  font-size: var(--ifl-text-md);
+  line-height: 1.4;
+}
+
+.ifl-input::placeholder,
+.ifl-textarea::placeholder {
+  color: var(--ifl-ink-3);
+  opacity: 1;
+}
+
+.ifl-input:focus-visible,
+.ifl-select:focus-visible,
+.ifl-textarea:focus-visible {
+  outline: var(--ifl-focus-width) solid var(--ifl-focus);
+  outline-offset: -1px;
+}
+
+.ifl-input[aria-invalid="true"],
+.ifl-select[aria-invalid="true"],
+.ifl-textarea[aria-invalid="true"] {
+  border-color: var(--ifl-ink);
+  border-left-width: 4px;
+}
+
+.ifl-input:disabled,
+.ifl-select:disabled,
+.ifl-textarea:disabled {
+  background: var(--ifl-paper-2);
+  border-color: var(--ifl-line);
+  color: var(--ifl-ink-3);
+  cursor: not-allowed;
+}
+
+.ifl-textarea {
+  min-height: 96px;
+  resize: vertical;
+}
+
+.ifl-select {
+  appearance: none;
+  padding-right: var(--ifl-space-7);
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--ifl-ink) 50%),
+    linear-gradient(135deg, var(--ifl-ink) 50%, transparent 50%);
+  background-position:
+    calc(100% - 18px) 50%,
+    calc(100% - 13px) 50%;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+}
+
+/* ── chips (status) ───────────────────────────────────────────────────── */
+/* Status is carried by fill, pattern and the label text; never by colour. */
+
+.ifl-chip {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ifl-space-2);
+  min-height: 24px;
+  padding: 0 var(--ifl-space-2);
+  border: 1px solid var(--ifl-line-strong);
+  border-radius: var(--ifl-radius);
+  background: var(--ifl-paper);
+  color: var(--ifl-ink);
+  font-family: var(--ifl-mono);
+  font-size: var(--ifl-text-xs);
+  letter-spacing: var(--ifl-tracking);
+  text-transform: uppercase;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.ifl-chip--fail {
+  background: var(--ifl-ink);
+  border-color: var(--ifl-ink);
+  color: var(--ifl-paper);
+}
+
+.ifl-chip--pass {
+  background: transparent;
+  border-color: var(--ifl-line-strong);
+}
+
+.ifl-chip--progress {
+  border-color: var(--ifl-line-strong);
+  background-color: var(--ifl-paper);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    var(--ifl-line) 0 1px,
+    transparent 1px 5px
+  );
+}
+
+.ifl-chip--warn {
+  background: transparent;
+  border-color: var(--ifl-ink);
+}
+
+/* Optional count inside a chip, e.g. a warn chip with 12 findings. */
+.ifl-chip__count {
+  display: inline-flex;
+  align-items: center;
+  min-width: 16px;
+  height: 16px;
+  margin-right: calc(-1 * var(--ifl-space-1));
+  padding: 0 var(--ifl-space-1);
+  background: var(--ifl-ink);
+  color: var(--ifl-paper);
+  font-variant-numeric: tabular-nums;
+  justify-content: center;
+}
+
+/* ── table ────────────────────────────────────────────────────────────── */
+
+.ifl-table {
+  width: 100%;
+  border-collapse: collapse;
+  color: var(--ifl-ink);
+  font-size: var(--ifl-text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.ifl-table th {
+  padding: var(--ifl-space-2) var(--ifl-space-3);
+  border-bottom: 1px solid var(--ifl-ink);
+  color: var(--ifl-ink-2);
+  font-family: var(--ifl-mono);
+  font-size: var(--ifl-text-xs);
+  font-weight: 400;
+  letter-spacing: var(--ifl-tracking);
+  text-align: left;
+  text-transform: uppercase;
+}
+
+.ifl-table td {
+  padding: var(--ifl-space-2) var(--ifl-space-3);
+  border-bottom: 1px solid var(--ifl-line);
+  vertical-align: top;
+}
+
+.ifl-table .ifl-num {
+  font-family: var(--ifl-mono);
+  text-align: right;
+}
+
+/* ── tabs ─────────────────────────────────────────────────────────────── */
+
+.ifl-tabs {
+  display: flex;
+  gap: var(--ifl-space-5);
+  border-bottom: 1px solid var(--ifl-line);
+}
+
+.ifl-tab {
+  margin-bottom: -1px;
+  padding: var(--ifl-space-2) 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--ifl-ink-2);
+  font-family: var(--ifl-mono);
+  font-size: var(--ifl-text-xs);
+  letter-spacing: var(--ifl-tracking);
+  text-transform: uppercase;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.ifl-tab:hover {
+  color: var(--ifl-ink);
+}
+
+.ifl-tab[aria-selected="true"],
+.ifl-tab[aria-current="page"],
+.ifl-tab.is-active {
+  border-bottom-color: var(--ifl-ink);
+  color: var(--ifl-ink);
+}
+
+/* ── dialog ───────────────────────────────────────────────────────────── */
+
+.ifl-dialog {
+  box-sizing: border-box;
+  width: min(560px, calc(100vw - 2 * var(--ifl-space-4)));
+  padding: 0;
+  border: 1px solid var(--ifl-ink);
+  border-radius: var(--ifl-radius);
+  background: var(--ifl-card);
+  color: var(--ifl-ink);
+  box-shadow: none;
+}
+
+.ifl-dialog::backdrop {
+  background: var(--ifl-ink);
+  opacity: 0.35;
+}
+
+.ifl-dialog__header,
+.ifl-dialog__body,
+.ifl-dialog__footer {
+  padding: var(--ifl-space-4) var(--ifl-space-5);
+}
+
+.ifl-dialog__header {
+  border-bottom: 1px solid var(--ifl-line);
+  font-size: var(--ifl-text-lg);
+  font-weight: 600;
+}
+
+.ifl-dialog__footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--ifl-space-3);
+  border-top: 1px solid var(--ifl-line);
+}
+
+/* ── toast ────────────────────────────────────────────────────────────── */
+
+.ifl-toast {
+  display: flex;
+  align-items: center;
+  gap: var(--ifl-space-4);
+  padding: var(--ifl-space-3) var(--ifl-space-4);
+  border-radius: var(--ifl-radius);
+  background: var(--ifl-ink);
+  color: var(--ifl-paper);
+  font-family: var(--ifl-mono);
+  font-size: var(--ifl-text-sm);
+}
+
+.ifl-toast .ifl-btn--text {
+  color: var(--ifl-paper);
+}
+
+.ifl-toast :focus-visible {
+  outline-color: var(--ifl-paper);
+}
+
+/* ── title block ──────────────────────────────────────────────────────── */
+
+.ifl-titleblock {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: 1px;
+  border: 1px solid var(--ifl-ink);
+  background: var(--ifl-line-strong);
+}
+
+.ifl-titleblock__cell {
+  display: grid;
+  gap: var(--ifl-space-1);
+  padding: var(--ifl-space-2) var(--ifl-space-3);
+  background: var(--ifl-paper);
+}
+
+.ifl-titleblock__key {
+  color: var(--ifl-ink-3);
+  font-family: var(--ifl-mono);
+  font-size: var(--ifl-text-xs);
+  letter-spacing: var(--ifl-tracking);
+  text-transform: uppercase;
+}
+
+.ifl-titleblock__value {
+  color: var(--ifl-ink);
+  font-size: var(--ifl-text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── mark and wordmark ────────────────────────────────────────────────── */
+/* Inline the SVG from mark/mark.svg; an <img> cannot inherit these colours. */
+
+.ifl-mark {
+  display: inline-block;
+  height: 1em;
+  width: auto;
+  color: var(--ifl-ink);
+  vertical-align: -0.125em;
+}
+
+.ifl-mark .a {
+  color: var(--ifl-red);
+}
+
+/* The name is always "IFClite": never uppercase, never split. */
+.ifl-wordmark {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
+  color: var(--ifl-ink);
+  font-family: var(--ifl-sans);
+  font-variation-settings: var(--ifl-wide);
+  letter-spacing: -0.01em;
+  line-height: 1;
+  text-transform: none;
+  white-space: nowrap;
+}

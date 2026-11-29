@@ -1,0 +1,13 @@
+diff --git a/packages/brand/src/tokens.ts b/packages/brand/src/tokens.ts
+index c8968d10421..19a46c142d5 100644
+--- a/packages/brand/src/tokens.ts
++++ b/packages/brand/src/tokens.ts
+@@ -37,7 +37,7 @@ export const colors = {
+   'ink-3': { light: '#6b6b64', dark: '#83837a', description: 'Annotation text: captions, hints, keys. Still at least 4.5:1.' },
+   // lines
+   line: { light: '#dcdbd4', dark: '#26251f', description: 'Decorative hairline: table rows, dividers. Never the only boundary of a control.' },
+-  'line-strong': { light: '#86857b', dark: '#64635a', description: 'Control borders. At least 3:1 against paper, paper-2 and card.' },
++  'line-strong': { light: '#86857b', dark: '#6e6d64', description: 'Control borders. At least 3:1 against paper, paper-2 and card.' },
+   // red
+   red: { light: '#e30613', dark: '#ff2d1a', description: 'Signature red. Emphasis only: at most one red element per view.' },
+   'red-ink': { light: '#c00510', dark: '#ff5240', description: 'Red text, when the one red element is a word. At least 4.5:1.' },

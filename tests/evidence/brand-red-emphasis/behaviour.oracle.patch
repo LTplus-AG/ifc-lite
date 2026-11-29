@@ -1,0 +1,12 @@
+diff --git a/packages/brand/base.css b/packages/brand/base.css
+index b7f74d49b22..1bb856e0371 100644
+--- a/packages/brand/base.css
++++ b/packages/brand/base.css
+@@ -217,7 +217,6 @@
+ }
+ 
+ .ifl-chip--fail {
+-  outline-color: var(--ifl-red);
+   background: var(--ifl-ink);
+   border-color: var(--ifl-ink);
+   color: var(--ifl-paper);

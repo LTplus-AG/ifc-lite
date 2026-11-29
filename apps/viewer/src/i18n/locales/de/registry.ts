@@ -78,6 +78,7 @@ export const registryDe = {
   "registry.connections.save": "Dateispeicher speichern",
   "registry.connections.cancel": "Abbrechen",
   "registry.launch.disabled": "Der Registry-Zugriff ist in diesem Viewer deaktiviert. Fragen Sie den Registry-Eigentümer nach der richtigen Viewer-Adresse.",
+  "registry.launch.enableInSettings": "Der Registry-Zugriff ist in diesem Viewer deaktiviert. Aktivieren Sie die OCI-Registry unter Einstellungen → Experimentelle Funktionen und öffnen Sie den ursprünglichen Link erneut.",
   "registry.launch.viewer": "Zum Viewer",
   "registry.launch.loading": "Ausgewähltes Modell wird geöffnet …",
   "registry.launch.retry": "Erneut öffnen",

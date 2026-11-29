@@ -76,6 +76,7 @@ export const registryEn = {
   'registry.connections.save': 'Save file store',
   'registry.connections.cancel': 'Cancel',
   'registry.launch.disabled': 'Registry access is not enabled in this viewer. Ask the registry owner for the correct viewer address.',
+  'registry.launch.enableInSettings': 'Registry access is not enabled in this viewer. Go to Settings → Feature Flags, enable OCI Registry, and open the original link again.',
   'registry.launch.viewer': 'Go to viewer',
   'registry.launch.loading': 'Opening the selected model…',
   'registry.launch.retry': 'Try opening again',

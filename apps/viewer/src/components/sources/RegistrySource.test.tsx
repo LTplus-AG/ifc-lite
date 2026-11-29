@@ -15,10 +15,15 @@ import { SourcesPanel } from './SourcesPanel';
 import { resolveEnglish } from '@/i18n/registry';
 import { installRegistryPopup, registryCallback, registryOAuthConfig, registryTokenReply } from '@/test/registry-oauth-fixture';
 const initialFetch = globalThis.fetch;
+const { __VITE_ENV__: environment } = globalThis as typeof globalThis & { __VITE_ENV__: Record<string, unknown> };
+const flagKey = 'ifc-lite:feature:oci-registry';
 
 async function mount(enabled = true): Promise<HTMLElement> {
+  environment.VITE_REGISTRY_ADDRESS = 'http://127.0.0.1:5000';
+  if (enabled) localStorage.setItem(flagKey, 'true');
+  else localStorage.removeItem(flagKey);
   let ui!: HTMLElement;
-  await act(async () => { ui = render(<SourceHostProvider><SourcesPanel onClose={() => {}} registryEnabled={enabled} /></SourceHostProvider>); });
+  await act(async () => { ui = render(<SourceHostProvider><SourcesPanel onClose={() => {}} /></SourceHostProvider>); });
   if (enabled) await waitFor(() => Boolean(ui.textContent?.includes('Model registry (experimental)')), 'the lazy registry source should load');
   return ui;
 }
@@ -27,7 +32,12 @@ function button(ui: HTMLElement, name: string): HTMLButtonElement {
   assert(found, `Missing ${name} button`);
   return found;
 }
-afterEach(async () => { await act(async () => { cleanup(); clearRegistrySession(); }); globalThis.fetch = initialFetch; });
+afterEach(async () => {
+  await act(async () => { cleanup(); clearRegistrySession(); });
+  globalThis.fetch = initialFetch;
+  delete environment.VITE_REGISTRY_ADDRESS;
+  localStorage.removeItem(flagKey);
+});
 
 test('the registry flag gates file-store controls and handoff authorization (#9638)', async t => {
   const registry = 'https://files.example.test';
@@ -41,6 +51,7 @@ test('the registry flag gates file-store controls and handoff authorization (#96
   const enabled = await mount();
   await waitFor(() => Boolean(enabled.textContent?.includes('Add file store')), 'the enabled viewer offers file-store setup');
   cleanup();
+  localStorage.removeItem(flagKey);
 
   const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({}));
   const handoff = { protocol: HANDOFF_PROTOCOL, intent: 'view', source: { registry, repository: 'project/model', digest: 'sha256:' + 'a'.repeat(64) } };

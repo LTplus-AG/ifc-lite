@@ -86,3 +86,13 @@ describe('open.view', () => {
     });
   }
 });
+
+describe('open.federation slot ids the viewer reserves', () => {
+  for (const reserved of ['default', 'legacy', '__legacy__']) {
+    it(`refuses the slot id ${reserved}, with a clear reason`, () => {
+      const error = refused({ version: 1, open: { federation: { id: 'f', slots: [slot('arch'), slot(reserved)] } } });
+      assert.equal(error.code, 'invalid');
+      assert.match(error.message, new RegExp(`slots\\[1\\]\\.slot: "${reserved}" is reserved`));
+    });
+  }
+});

@@ -101,12 +101,18 @@ describe('clash decisions to the host', () => {
     const runs: ClashRunCompleteEvent[] = [];
     const decisions: ClashDecisionEvent[] = [];
     offs.push(onClashRunComplete((event) => { runs.push(event); }, SLOTS));
-    // The host edits only the first event it gets; the second must still carry the document's id.
-    offs.push(onClashDecision((event) => { if (decisions.length === 0) (event.findings[0] as { id: string }).id = 'edited-by-host'; decisions.push(event); }, SLOTS));
+    // The host edits only the first event it gets, after noting the id it was given; the second must carry that id.
+    let before = '';
+    offs.push(onClashDecision((event) => {
+      if (decisions.length === 0) { before = event.findings[0].id; (event.findings[0] as { id: string }).id = 'edited-by-host'; }
+      decisions.push(event);
+    }, SLOTS));
     await notifyClashRunComplete(result, context);
     useViewerStore.getState().setClashReview(LEGACY_KEY, { status: 'resolved' });
     useViewerStore.getState().setClashReview(LEGACY_KEY, { status: 'accepted' });
-    assert.equal(decisions[1].findings[0].id, documentOf(runs[0]).findings[0].id, 'the document\'s id, not the edit');
+    assert.ok(before.length > 0 && before !== 'edited-by-host');
+    assert.equal(decisions[1].findings[0].id, before, 'the id the host saw before its edit');
+    assert.equal(before, documentOf(runs[0]).findings[0].id);
   });
 
   it('names no run after a run whose document builder failed to load, rather than the older one', async () => {
@@ -147,6 +153,28 @@ describe('clash decisions to the host', () => {
     }
     useViewerStore.getState().setClashReview(LEGACY_KEY, { status: 'resolved' });
     assert.equal(decisions[0].findings.length, 1, 'run B (one finding), not run A (a clean run)');
+  });
+
+  it('names no run while a newer run\'s document is still on its way', async () => {
+    const decisions: ClashDecisionEvent[] = [];
+    offs.push(onClashRunComplete(() => {}, SLOTS));
+    offs.push(onClashDecision((event) => { decisions.push(event); }, SLOTS));
+    await notifyClashRunComplete(result, context); // run A, remembered
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    setRunDocumentLoaderForTests(() => gate.then(() => import('./host-run-document.js')));
+    let runB: Promise<void> = Promise.resolve();
+    try {
+      runB = notifyClashRunComplete(result, context); // run B started, its builder not loaded yet
+      useViewerStore.getState().setClashReview(LEGACY_KEY, { status: 'resolved' });
+    } finally {
+      release();
+      await runB;
+      setRunDocumentLoaderForTests(null);
+    }
+    assert.deepEqual([decisions[0].findings, decisions[0].run], [[], null], 'not run A');
+    useViewerStore.getState().setClashReview(LEGACY_KEY, { status: 'accepted' });
+    assert.equal(decisions[1].findings.length, 1, 'run B once its document arrived');
   });
 
   it('names no findings when no run document went to listeners with those options', () => {

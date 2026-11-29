@@ -22,6 +22,7 @@ import {
   clashRuleSetRevision,
   CLASH_RUN_DOCUMENT_SCHEMA_ID,
   CLASH_RUN_DOCUMENT_VERSION,
+  CLASH_RUN_DOCUMENT_DISPOSITION_VERSION,
   type ClashRunDocument,
 } from './run-document.js';
 
@@ -93,7 +94,7 @@ function buildDocumentCheck(): Check {
   const endpointCheck = obj({ slot: str, key: str, globalId: nstr, type: str }, { name: str, ambiguous: oneOf(true) });
   return obj({
     schema: oneOf(CLASH_RUN_DOCUMENT_SCHEMA_ID),
-    version: oneOf(CLASH_RUN_DOCUMENT_VERSION),
+    version: oneOf(CLASH_RUN_DOCUMENT_VERSION, CLASH_RUN_DOCUMENT_DISPOSITION_VERSION),
     runId: nstr,
     createdAt: date,
     labels: list(str),
@@ -204,6 +205,7 @@ function consistencyErrors(doc: ClashRunDocument): string[] {
     if (ids.has(finding.id)) errors.push(`${at}.id: duplicate finding id ${JSON.stringify(finding.id)}`);
     // A disposition qualifies an acceptance: on any other status it would read as a decision nobody made.
     if (finding.review?.disposition !== undefined && finding.review.status !== 'accepted') errors.push(`${at}.review.disposition: only an accepted review has one`);
+    if (finding.review?.disposition !== undefined && doc.version === CLASH_RUN_DOCUMENT_VERSION) errors.push(`${at}.review.disposition: needs document version ${CLASH_RUN_DOCUMENT_DISPOSITION_VERSION}`);
     ids.add(finding.id);
     for (const side of ['a', 'b'] as const) {
       const end = finding[side];

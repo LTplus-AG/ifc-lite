@@ -744,8 +744,9 @@ export const createClashSlice: StateCreator<ClashSlice, [], [], ClashSlice> = (s
       const prev = map.get(key);
       const status = patch.status ?? prev?.status ?? DEFAULT_CLASH_REVIEW_STATUS;
       const comment = (patch.comment ?? prev?.comment ?? '').trim();
-      // A disposition belongs to an accepted clash; a new status without one clears it.
-      const kept = patch.disposition !== undefined ? patch.disposition : patch.status === undefined ? prev?.disposition ?? null : null;
+      // A disposition belongs to an accepted clash. Omitted, it is kept while the status stays the same,
+      // and cleared by a change of status; `null` clears it explicitly.
+      const kept = patch.disposition !== undefined ? patch.disposition : patch.status === undefined || patch.status === prev?.status ? prev?.disposition ?? null : null;
       const disposition = status === 'accepted' ? kept : null;
       // Default state (open, no comment) carries no information: drop the entry
       // so storage and the filter counts only reflect real decisions. (#1468)

@@ -22,7 +22,7 @@ import type { ClashModelTagInputs } from './model-tag-inputs';
 import type { ClashSetFilters } from './set-filter';
 import { clashRunRegistrations, deliverClashRunEvent, type ClashRunCompleteEvent, type ClashRunListenerOptions } from './host-run-listeners';
 import type { ClashRunPinnedInputs } from './host-run-build';
-import { rememberRunDocument, startRunDocument } from './host-decisions';
+import { runDelivered, runStarted } from './host-run-state';
 
 export interface ModelLike { id: string; name: string }
 
@@ -79,10 +79,13 @@ export function notifyClashRunComplete(result: ClashResult, context: ClashRunHos
   // Kept for "Submit to host" even before a host listens: one registering later can still be handed the
   // run on screen. One run at most; the next publish replaces it.
   lastPublished = { result, context: captureContext(context) };
-  // A new run on screen: an on-submit host has not been handed it, so decisions on it must not name the
-  // last run it was submitted (they report no run until this one is submitted).
-  for (const { options } of clashRunRegistrations('on-submit')) { startRunDocument(options); rememberRunDocument(options, null); }
-  return deliverPublished(result, context, clashRunRegistrations()).then(() => undefined);
+  // A new run is on screen: for every listener, in every mode, it starts now (lib/clash/host-run-state.ts),
+  // which clears the document decisions refer to. On-submit listeners stay pending until the user submits.
+  const tokens: RunDocumentTokens = new Map();
+  for (const delivery of ['every-run', 'on-submit'] as const) {
+    for (const { options } of clashRunRegistrations(delivery)) if (!tokens.has(options)) tokens.set(options, runStarted(options));
+  }
+  return deliverPublished(result, context, clashRunRegistrations(), tokens).then(() => undefined);
 }
 
 /** The latest published run, for "Submit to host". */
@@ -93,13 +96,19 @@ const captureContext = (context: ClashRunHostContext): ClashRunHostContext =>
   ({ ...context, presets: [...context.presets], exclusionRules: [...context.exclusionRules] });
 
 /** Deliver one published run to the given registrations (every-run at publish, on-submit when the user submits). */
-export function deliverPublished(result: ClashResult, context: ClashRunHostContext, registrations: ReturnType<typeof clashRunRegistrations>): Promise<ClashRunCompleteEvent[]> {
+export function deliverPublished(
+  result: ClashResult,
+  context: ClashRunHostContext,
+  registrations: ReturnType<typeof clashRunRegistrations>,
+  /** The run tokens the publish already started; a submit starts its own. */
+  started?: RunDocumentTokens,
+): Promise<ClashRunCompleteEvent[]> {
   if (registrations.length === 0) return Promise.resolve([]);
   const captured = captureContext(context);
   const pinned: ClashRunPinned = new Map();
   // Taken now, before the builder chunk loads: a newer run that starts meanwhile makes this one stale.
   const tokens: RunDocumentTokens = new Map();
-  for (const { options } of registrations) if (!tokens.has(options)) tokens.set(options, startRunDocument(options));
+  for (const { options } of registrations) if (!tokens.has(options)) tokens.set(options, started?.get(options) ?? runStarted(options));
   for (const { options } of registrations) {
     if (pinned.has(options)) continue;
     try {
@@ -118,7 +127,8 @@ export function deliverPublished(result: ClashResult, context: ClashRunHostConte
       const event: ClashRunCompleteEvent = Object.freeze({ ok: false, error: asError(err) });
       for (const { listener, options } of registrations) {
         // As for a document that failed to build: decisions from now on must not name the previous run.
-        rememberRunDocument(options, null, tokens.get(options));
+        const token = tokens.get(options);
+        if (token !== undefined) runDelivered(options, token, null);
         deliverClashRunEvent(listener, event);
       }
       return [event];

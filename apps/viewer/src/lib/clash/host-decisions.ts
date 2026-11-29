@@ -14,8 +14,11 @@
  * and imports only types from `@ifc-lite/clash`.
  */
 
-import type { ClashReview, ClashReviewDisposition, ClashReviewStatus, ClashRunDocument } from '@ifc-lite/clash';
+import type { ClashReview, ClashReviewDisposition, ClashReviewStatus } from '@ifc-lite/clash';
 import { deliverClashRunEvent, NO_OPTIONS, type ClashRunListenerOptions } from './host-run-listeners';
+import { attributeDecision, type ClashDecisionAttribution } from './host-run-state';
+
+export type { ClashDecisionAttribution } from './host-run-state';
 
 export interface ClashDecisionEvent {
   /** The viewer's review key for the clash (`clashReviewKey`): the rule and both elements, not qualified by slot. */
@@ -23,13 +26,20 @@ export interface ClashDecisionEvent {
   /** The decision as the viewer now holds it; `open` with no comment is a decision withdrawn. */
   review: ClashReview;
   /**
-   * The findings this decision covers in the latest run document delivered
-   * with the same listener options: usually one, several when a GlobalId
-   * repeats across slots. Empty when no such document was delivered or it
-   * does not list the clash.
+   * What the decision is attributed to (lib/clash/host-run-state.ts). `run`:
+   * the current run document delivered with the same listener options.
+   * `run-pending`: a newer run is on screen whose document the host has not
+   * been handed yet. `no-run`: no document is current. Only with `run` does
+   * the event name findings and a run; it is never attributed to an earlier run.
+   */
+  attribution: ClashDecisionAttribution;
+  /**
+   * With `attribution: 'run'`, the findings this decision covers in that
+   * document: usually one, several when a GlobalId repeats across slots;
+   * empty when it does not list the clash. Empty otherwise.
    */
   findings: ReadonlyArray<{ id: string; key: string | null }>;
-  /** Which run document `findings` refers to. */
+  /** With `attribution: 'run'`, which run document `findings` refers to; `null` otherwise. */
   run: { runId: string | null; createdAt: string } | null;
 }
 
@@ -47,8 +57,6 @@ export interface ClashDecisionInput {
 interface Registration { listener: ClashDecisionListener; options: ClashRunListenerOptions }
 
 const registrations = new Set<Registration>();
-/** The latest run document delivered per options object (the one `onClashRunComplete` was given). */
-const latest = new WeakMap<ClashRunListenerOptions, { document: ClashRunDocument; byLegacyKey: Map<string, Array<{ id: string; key: string | null }>> | null }>();
 /** Set while host-supplied decisions are written, so they are not echoed back. */
 let applyingHostDecisions = false;
 
@@ -62,56 +70,11 @@ export function onClashDecision(listener: ClashDecisionListener, options: ClashR
   return () => { registrations.delete(registration); };
 }
 
-/** Per options object: the generation of the latest run whose document is being built or delivered. */
-const generations = new WeakMap<ClashRunListenerOptions, number>();
-
-/**
- * A new run starts for these options (published, or submitted): returns its
- * token. A document remembered later with an older token is stale, because a
- * lazily loaded builder may finish after the next run has started.
- */
-export function startRunDocument(options: ClashRunListenerOptions): number {
-  const next = (generations.get(options) ?? 0) + 1;
-  generations.set(options, next);
-  return next;
-}
-
-/**
- * Called when a run document was delivered: decisions from now on refer to it.
- * `null`: that run's document could not be built; decisions then name no run
- * rather than an older one. With a `token`, ignored unless it is still the
- * latest run for these options (`startRunDocument`).
- */
-export function rememberRunDocument(options: ClashRunListenerOptions, document: ClashRunDocument | null, token?: number): void {
-  if (token !== undefined && generations.get(options) !== token) return;
-  if (document) latest.set(options, { document, byLegacyKey: null });
-  else latest.delete(options);
-}
-
-function findingsOf(options: ClashRunListenerOptions, legacyKey: string): Pick<ClashDecisionEvent, 'findings' | 'run'> {
-  const entry = latest.get(options);
-  if (!entry) return { findings: [], run: null };
-  if (!entry.byLegacyKey) {
-    // Indexed once per document, on the first decision against it.
-    entry.byLegacyKey = new Map();
-    for (const finding of entry.document.findings) {
-      const list = entry.byLegacyKey.get(finding.legacyKey);
-      const item = { id: finding.id, key: finding.key };
-      if (list) list.push(item); else entry.byLegacyKey.set(finding.legacyKey, [item]);
-    }
-  }
-  return {
-    // Copied item by item: a listener that edits its event must not change what later decisions report.
-    findings: (entry.byLegacyKey.get(legacyKey) ?? []).map((finding) => ({ ...finding })),
-    run: { runId: entry.document.runId, createdAt: entry.document.createdAt },
-  };
-}
-
 /** The clash slice's review write calls this; a no-op without listeners or for host-supplied decisions. */
 export function notifyClashDecision(legacyKey: string, review: ClashReview): void {
   if (registrations.size === 0 || applyingHostDecisions) return;
   for (const { listener, options } of [...registrations]) {
-    const event: ClashDecisionEvent = Object.freeze({ legacyKey, review: Object.freeze({ ...review }), ...findingsOf(options, legacyKey) });
+    const event: ClashDecisionEvent = Object.freeze({ legacyKey, review: Object.freeze({ ...review }), ...attributeDecision(options, legacyKey) });
     // Same isolation as run listeners: a throw or rejection is logged, never reaches the viewer.
     deliverClashRunEvent(listener, event);
   }

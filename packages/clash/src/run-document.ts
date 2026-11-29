@@ -34,6 +34,15 @@ export { clashRuleRevision, clashRuleSetRevision } from './run-rules.js';
 export const CLASH_RUN_DOCUMENT_SCHEMA_ID = 'https://ifclite.dev/schemas/clash-run/v1.json';
 /** Version of the run-document layout. Bumped only on an incompatible change. */
 export const CLASH_RUN_DOCUMENT_VERSION = 1;
+/**
+ * The layout version that adds `review.disposition`. Version 1 is closed, so
+ * a reader written for it refuses the new field; a document is therefore
+ * written as version 2 only when a review carries a disposition, and as
+ * version 1, exactly as before, otherwise. Readers accept both.
+ */
+export const CLASH_RUN_DOCUMENT_DISPOSITION_VERSION = 2;
+/** The layout versions a document may have. */
+export type ClashRunDocumentVersion = typeof CLASH_RUN_DOCUMENT_VERSION | typeof CLASH_RUN_DOCUMENT_DISPOSITION_VERSION;
 /** Label every run produced in a browser carries: the host did not run it itself. */
 export const CLASH_RUN_BROWSER_SUBMITTED = 'browser-submitted';
 
@@ -150,7 +159,8 @@ export interface ClashRunFinding {
 
 export interface ClashRunDocument {
   schema: typeof CLASH_RUN_DOCUMENT_SCHEMA_ID;
-  version: typeof CLASH_RUN_DOCUMENT_VERSION;
+  /** 1, or 2 when a review carries a disposition (see {@link CLASH_RUN_DOCUMENT_DISPOSITION_VERSION}). */
+  version: ClashRunDocumentVersion;
   runId: string | null;
   createdAt: string;
   labels: string[];
@@ -369,7 +379,8 @@ export function buildClashRunDocument(input: BuildClashRunDocumentInput): ClashR
 
   return {
     schema: CLASH_RUN_DOCUMENT_SCHEMA_ID,
-    version: CLASH_RUN_DOCUMENT_VERSION,
+    // Version 1 unless a review carries a disposition: every other document reads in version 1 readers as before.
+    version: findings.some((finding) => finding.review?.disposition !== undefined) ? CLASH_RUN_DOCUMENT_DISPOSITION_VERSION : CLASH_RUN_DOCUMENT_VERSION,
     runId: input.runId ?? null,
     createdAt: input.createdAt ?? new Date().toISOString(),
     labels: [...new Set(input.labels ?? [])],

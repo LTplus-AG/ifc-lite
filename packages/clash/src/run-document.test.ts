@@ -168,7 +168,20 @@ describe('buildClashRunDocument', () => {
     })));
     const ignored = reviewed({ [key]: { status: 'accepted', disposition: 'ignored', comment: 'not a clash' } });
     expect(ignored.findings[0].review).toEqual({ status: 'accepted', disposition: 'ignored', comment: 'not a clash' });
+    expect(ignored.version).toBe(2);
     expect(validateClashRunDocument(ignored).ok).toBe(true);
+    // Without a disposition the document is version 1, exactly as before: version 1 readers keep reading it.
+    const plain = reviewed({ [key]: { status: 'accepted', comment: 'by design' } });
+    expect(plain.version).toBe(1);
+    expect(plain.findings[0].review).toEqual({ status: 'accepted', comment: 'by design' });
+    expect(run().version).toBe(1);
+    // A version 1 document cannot carry a disposition.
+    const v1WithDisposition = reviewed({ [key]: { status: 'accepted', disposition: 'ignored' } });
+    v1WithDisposition.version = 1;
+    const refused = validateClashRunDocument(v1WithDisposition);
+    expect(refused.ok).toBe(false);
+    if (!refused.ok) expect(refused.errors).toContain('$.findings[0].review.disposition: needs document version 2');
+    expect(CLASH_RUN_DOCUMENT_JSON_SCHEMA.properties.version.enum).toEqual([1, 2]);
     for (const status of CLASH_REVIEW_STATUSES) expect(validateClashRunDocument(reviewed({ [key]: { status } })).ok).toBe(true);
     expect(CLASH_RUN_DOCUMENT_JSON_SCHEMA.properties.findings.items.properties.review.properties.disposition.enum).toEqual(['ignored']);
     const unknown = reviewed({ [key]: { status: 'accepted', disposition: 'ignored' } });

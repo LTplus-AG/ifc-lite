@@ -44,6 +44,10 @@ describe('the Ignored review choice', () => {
     useViewerStore.getState().setClashReview(KEY, reviewOfChoice('ignored'));
     useViewerStore.getState().setClashReview(KEY, { comment: 'still ignored' }); // a comment edit keeps it
     assert.equal(choiceOf(useViewerStore.getState().clashReviews.get(KEY)), 'ignored');
+    useViewerStore.getState().setClashReview(KEY, { status: 'accepted', comment: 'same status' }); // the same status, disposition omitted
+    assert.equal(choiceOf(useViewerStore.getState().clashReviews.get(KEY)), 'ignored', 'an omitted disposition is kept while the status stays');
+    useViewerStore.getState().setClashReview(KEY, { status: 'accepted', disposition: null }); // cleared explicitly
+    assert.equal(choiceOf(useViewerStore.getState().clashReviews.get(KEY)), 'accepted');
   });
 
   it('survives the browser storage codec, and an old stored review still reads', () => {

@@ -18,7 +18,7 @@ import type { ClashResult, ClashRunDocument } from '@ifc-lite/clash';
 import { buildRunDocument } from './host-run-build';
 import { deliverClashRunEvent as deliver, type ClashRunCompleteEvent, type ClashRunListenerOptions, type clashRunRegistrations } from './host-run-listeners';
 import type { ClashRunHostContext, ClashRunPinned } from './host-run-publish';
-import { rememberRunDocument } from './host-decisions';
+import { runDelivered } from './host-run-state';
 import type { RunDocumentTokens } from './host-run-publish';
 
 export { notifyClashRunComplete, slotBindings, type ClashRunHostContext, type ModelLike } from './host-run-publish';
@@ -35,21 +35,26 @@ export function deliverClashRun(
   tokens: RunDocumentTokens = new Map(),
 ): ClashRunCompleteEvent[] {
   const built = new Map<ClashRunListenerOptions, ClashRunCompleteEvent>();
+  // Only for a run that started through the run state (a token); a stale run changes nothing there.
+  const remember = (options: ClashRunListenerOptions, document: ClashRunDocument | null) => {
+    const token = tokens.get(options);
+    if (token !== undefined) runDelivered(options, token, document);
+  };
   for (const { listener, options } of registrations) {
     let event = built.get(options);
     if (!event) {
       const inputs = pinned.get(options)!;
-      if ('error' in inputs) { event = { ok: false, error: inputs.error }; rememberRunDocument(options, null, tokens.get(options)); }
+      if ('error' in inputs) { event = { ok: false, error: inputs.error }; remember(options, null); }
       else {
         try {
           const document: ClashRunDocument = buildRunDocument(result, context, inputs);
           event = { ok: true, document };
           // Decisions made from now on name this document's findings (ViewerHandle.onClashDecision).
-          rememberRunDocument(options, document, tokens.get(options));
+          remember(options, document);
         } catch (err) {
           console.error('[clash] host run document could not be built', err);
           event = { ok: false, error: asError(err) };
-          rememberRunDocument(options, null, tokens.get(options));
+          remember(options, null);
         }
       }
       // Shared: freeze the envelope too, so no listener can swap the document for another.

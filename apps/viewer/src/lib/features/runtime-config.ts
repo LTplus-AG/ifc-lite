@@ -71,6 +71,9 @@ export interface ProcessedFederationStart {
   slots: ProcessedFederationSlot[];
 }
 
+/** Model ids the viewer gives a meaning of their own (the single-model store): no slot may use one. */
+const RESERVED_SLOT_IDS = new Set(['default', 'legacy', '__legacy__']);
+
 /** The most slots one federation may name. */
 export const MAX_FEDERATION_SLOTS = 64;
 /** The longest federation or slot id; ids are identities, not text. */
@@ -168,6 +171,8 @@ function parseFederation(value: unknown): ProcessedFederationStart {
   const slots = entries.map((entry: unknown, index): ProcessedFederationSlot => {
     const where = `${BAD_FEDERATION}.slots[${index}]`;
     if (!isRecord(entry) || !isId(entry.slot) || seen.has(entry.slot)) invalid(where);
+    // These ids name the single-model store, not a model: a slot under one would resolve as unfederated ids.
+    if (RESERVED_SLOT_IDS.has(entry.slot)) invalid(`${where}.slot: ${JSON.stringify(entry.slot)} is reserved`);
     if (typeof entry.label !== 'string' || entry.label.trim() === '' || entry.label.length > MAX_LABEL_LENGTH || typeof entry.visible !== 'boolean') invalid(where);
     seen.add(entry.slot);
     const slot: ProcessedFederationSlot = { slot: entry.slot, label: entry.label, ...parseProcessedModel(entry, where), visible: entry.visible };

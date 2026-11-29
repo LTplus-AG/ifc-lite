@@ -424,7 +424,11 @@ export class CompactBatch {
      */
     readonly meshCount: number;
     /**
-     * 12 bytes per welded vertex: u16 x, y, z offsets, u16 oct normal, u32 entity lane.
+     * Records in [`RECORD_FORMAT`]: always true. An older build has no such getter; its records hold welded normal sums.
+     */
+    readonly normalModes: boolean;
+    /**
+     * 12 bytes per welded vertex: u16 x, y, z offsets, u16 oct normal (low bit: orientation mode), u32 entity lane.
      */
     readonly records: Uint8Array;
     /**
@@ -1688,9 +1692,10 @@ export class MeshCollection {
      * in metres at the base level (step 2^-10 m), snapped to that lattice;
      * it must lie in [2^-9, 32] m so a window (65,535 steps) holds any mesh
      * that starts in its cell and is narrower than the cell. Outside that
-     * range nothing is encoded and the collection is left as it was.
+     * range, or for a `format` other than [`RECORD_FORMAT`], nothing is encoded
+     * and the collection is left as it was.
      */
-    encodeCompact(cell_size: number): CompactBatch;
+    encodeCompact(cell_size: number, format?: number | null): CompactBatch;
     /**
      * Get mesh at index (clones — non-destructive). Prefer `takeMesh` on the
      * hot streaming path; this stays for callers that read meshes more than once.
@@ -2844,6 +2849,7 @@ export interface InitOutput {
     readonly compactbatch_indices: (a: number) => number;
     readonly compactbatch_lodNormals: (a: number) => number;
     readonly compactbatch_meshCount: (a: number) => number;
+    readonly compactbatch_normalModes: (a: number) => number;
     readonly compactbatch_records: (a: number) => number;
     readonly compactbatch_refusals: (a: number) => number;
     readonly compactbatch_table: (a: number) => number;
@@ -2987,7 +2993,7 @@ export interface InitOutput {
     readonly meshOutline2d: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly meshcollection_buildingRotation: (a: number, b: number) => void;
     readonly meshcollection_diagnostics: (a: number) => number;
-    readonly meshcollection_encodeCompact: (a: number, b: number) => number;
+    readonly meshcollection_encodeCompact: (a: number, b: number, c: number) => number;
     readonly meshcollection_geometryAabbValues: (a: number) => number;
     readonly meshcollection_geometryClosureFlags: (a: number) => number;
     readonly meshcollection_geometryHashCount: (a: number) => number;

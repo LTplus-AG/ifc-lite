@@ -277,8 +277,10 @@ export class StreamAssembly {
  */
 function encodingMiss(runs: readonly FragmentRun[], options: AssembleOptions): string | null {
   const lattice = runs[0].fragment.quantized;
-  // `auto` with f32 fragments: the rebuild might still quantize the union.
-  if (options.quantized === 'auto' ? !lattice : options.quantized !== 'off' || lattice) return 'f32';
+  // Only an explicit f32 policy can reuse f32 fragments: the auto path
+  // might still quantize the union when it rebuilds.
+  const usesF32 = options.quantized === 'off' || options.quantized === 'exact';
+  if (usesF32 ? lattice : options.quantized !== 'auto' || !lattice) return 'f32';
   const [ox, oy, oz] = options.origin;
   for (const { fragment } of runs) {
     const o = fragment.origin;

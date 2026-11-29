@@ -126,6 +126,9 @@ export interface BatchedMesh {
   lodParts?: readonly LodPart[];
   /** Records the parts' LOD1 ranges index instead of `vertexBuffer` (compact pages: representatives with their own normals). */
   lod1VertexBuffer?: GPUBuffer;
+  /** Compact pages whose records carry orientation modes (`CompactPayload.normalModes`): full-detail draws
+   *  pass first instance 1 so `vs_main_quantized` lets each triangle's leading vertex orient it (lod-parts.ts). */
+  normalModes?: true;
   /** 12-byte lattice-quantized vertex buffer (issue #1682 phase 6): when
    *  present, `vertexBuffer` holds uint16x4+u32 records and the batch must
    *  draw through the quantized pipeline variants with these dequantization

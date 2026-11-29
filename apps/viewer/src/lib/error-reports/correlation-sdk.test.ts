@@ -29,13 +29,14 @@ test('#7495 installed SDK captureException returns the exact scrubbed outbound i
   try {
     assert.equal(sdk.is_capturing(), true);
     const error = new Error('Unable to load /private/client.ifc');
-    error.stack = 'Error: Unable to load /private/client.ifc\n    at loadFile (https://ifclite.com/assets/index.js:1:2)';
+    error.stack = `Error: Unable to load /private/client.ifc\n    at loadFile (${window.location.origin}/assets/index.js:1:2)`;
     const event = sdk.captureException(error);
     assert.ok(event, `capture must return an event (privacy pipeline calls: ${reviewed})`);
     const correlation = feature?.reportCorrelation(event);
     assert.ok(correlation);
     assert.equal(correlation.eventId, event.uuid);
-    assert.equal(correlation.sessionId, sdk.get_session_id());
+    assert.deepEqual(Object.keys(correlation).sort(), ['buildSha', 'eventId']);
+    assert.equal(JSON.stringify(correlation).includes(sdk.get_session_id()), false, 'no analytics session ID in the report');
     assert.equal(correlation.buildSha, 'qualified-build');
     assert.ok(sent.some(item => typeof item === 'object' && item !== null && 'uuid' in item && item.uuid === event.uuid));
     assert.equal(JSON.stringify(event).includes('/private/client.ifc'), false);

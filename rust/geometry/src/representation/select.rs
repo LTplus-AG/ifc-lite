@@ -156,11 +156,18 @@ fn body_role(rep: &DecodedEntity) -> Option<BodyRole> {
     if id.eq_ignore_ascii_case("Body-FallBack") {
         return Some(BodyRole::Fallback);
     }
-    if [
-        "Clearance", "Box", "Axis", "FootPrint", "Reference", "Lighting",
-        "Annotation", "Profile", "CoG",
-    ].iter().any(|aux| id.eq_ignore_ascii_case(aux)) {
+    let named = |ids: &[&str]| ids.iter().any(|aux| id.eq_ignore_ascii_case(aux));
+    // Table 1 defines these as 3D volumes beside the body, never the body.
+    if named(&["Clearance", "Box", "Reference"]) {
         return None;
+    }
+    // Point, curve, 2D and light-source identifiers. A direct solid or surface
+    // RepresentationType contradicts them; the geometry it names is what the
+    // items are, so the shape is admitted like an unnamed one. A mapped type
+    // takes its kind from the mapped source and so does not contradict.
+    if named(&["Axis", "FootPrint", "Lighting", "Annotation", "Profile", "CoG"]) {
+        let ty = rep.string_at(slot::IfcRepresentation::REPRESENTATION_TYPE).unwrap_or_default().trim();
+        return is_direct_body_representation(ty).then_some(BodyRole::Legacy);
     }
     Some(BodyRole::Legacy)
 }

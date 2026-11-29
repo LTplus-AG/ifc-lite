@@ -611,3 +611,57 @@ fn body_admits_ifc43_surface_representation_types() {
     assert_eq!(trace.events, ["item 12 depth 0", "item 13 depth 0", "item 15 depth 0"]);
     assert!(trace.refused.is_empty());
 }
+
+/// IFC4.3 IfcShapeRepresentation Table 1: Axis, FootPrint, Profile, CoG,
+/// Annotation and Lighting name point, curve, 2D or light geometry, so a solid
+/// or surface type paired with one of them is admitted by its type. Clearance,
+/// Box and Reference are 3D volumes that are never the body, and a mapped type
+/// does not contradict its identifier.
+#[test]
+fn curve_identifier_with_a_solid_type_draws_by_its_type() {
+    let src = "
+        #1=IFCCARTESIANPOINT((0.,0.,0.));
+        #2=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,$,$);
+        #20=IFCSHAPEREPRESENTATION(#2,'Axis','SweptSolid',(#1));
+        #21=IFCSHAPEREPRESENTATION(#2,'Clearance','SweptSolid',(#1));
+        #22=IFCSHAPEREPRESENTATION(#2,'Box','SweptSolid',(#1));
+        #23=IFCSHAPEREPRESENTATION(#2,'Reference','SweptSolid',(#1));
+        #24=IFCSHAPEREPRESENTATION(#2,'Body','SweptSolid',(#1));
+        #25=IFCSHAPEREPRESENTATION(#2,'Axis','Curve3D',(#1));
+        #26=IFCSHAPEREPRESENTATION(#2,'FootPrint','MappedRepresentation',(#30));
+        #27=IFCSHAPEREPRESENTATION(#2,'FootPrint','Tessellation',(#1));
+        #28=IFCSHAPEREPRESENTATION(#2,'Profile','Brep',(#1));
+        #30=IFCMAPPEDITEM(#31,$);
+        #31=IFCREPRESENTATIONMAP($,#32);
+        #32=IFCSHAPEREPRESENTATION(#2,'Body','SweptSolid',(#1));";
+    let cases: [(&str, &[u32]); 9] = [
+        ("#20", &[20]),
+        ("#21", &[]),
+        ("#22", &[]),
+        ("#23", &[]),
+        ("#24,#20", &[24]),
+        ("#20,#24", &[24]),
+        ("#25,#26", &[]),
+        ("#27,#21", &[27]),
+        ("#28,#25", &[28]),
+    ];
+    for (reps, expected) in cases {
+        let model = format!("{src}#10=IFCWALL('g',$,$,$,$,$,#11,$);#11=IFCPRODUCTDEFINITIONSHAPE($,$,({reps}));");
+        let mut d = EntityDecoder::new(&model);
+        let wall = d.decode_by_id(10).unwrap();
+        let shape = product_shape(&wall, &mut d).unwrap().unwrap();
+        assert_eq!(ids(shape.select(&wall, Select::Meshed)), expected, "mesh for ({reps})");
+        assert_eq!(ids(shape.select(&wall, Select::Body)), expected, "body for ({reps})");
+        let decoded: Vec<_> = rep_ids_of(&mut d, reps);
+        assert_eq!(ids(meshed_representations(&wall, &decoded)), expected, "attributes only for ({reps})");
+        assert_eq!(
+            ids(meshed_representations_with_context(&wall, &decoded, &mut d)),
+            expected,
+            "with context for ({reps})"
+        );
+    }
+}
+
+fn rep_ids_of(d: &mut EntityDecoder, reps: &str) -> Vec<DecodedEntity> {
+    reps.split(',').map(|id| d.decode_by_id(id.trim_start_matches('#').parse().unwrap()).unwrap()).collect()
+}

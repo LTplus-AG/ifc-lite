@@ -259,7 +259,7 @@ pub use processors::{
     ExtrudedAreaSolidTaperedProcessor, FaceBasedSurfaceModelProcessor, FacetedBrepProcessor,
     binary_textures_refused, build_texture_index, build_texture_index_with_vertex_lists, embedded_raster_dimensions, MAX_TEXTURE_DIMENSION, ImageTextureRef, MeshTexture, PolygonalFaceSetProcessor,
     ResolvedTextureMap, RevolvedAreaSolidProcessor, TextureAttachment, TextureSource, SurfaceOfLinearExtrusionProcessor,
-    SweptDiskSolidProcessor, TriangulatedFaceSetProcessor,
+    SweptDiskSolidProcessor, TriangulatedFaceSetProcessor, take_untrimmed_bspline_faces,
 };
 pub use alignment::{AlignmentCurve, AlignmentFrame};
 pub use alignment_axis::locate_axis_curve;

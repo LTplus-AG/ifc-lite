@@ -3,6 +3,7 @@
 use super::bspline::tessellate_bspline_surface;
 use super::bspline_budget::{MAX_BSPLINE_DEGREE, MAX_BSPLINE_SURFACE_SAMPLE_WORK};
 use super::bspline_parse::{check_weights_match, parse_control_points, parse_knot_vectors};
+use super::bspline_span::SpanSurface;
 use crate::{scale_segments, Error, Point3, Result, TessellationQuality};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
 #[derive(Debug, Clone)]
@@ -72,17 +73,15 @@ impl BSplinePlan {
         (self.u_segments, self.v_segments)
     }
 
-    /// The surface point at `(u, v)`, in the rebased frame of the control net.
-    /// Only for a plan whose [`Self::domain`] is `Some`.
-    pub(super) fn point(&self, u: f64, v: f64) -> Point3<f64> {
-        super::bspline::evaluate_bspline_point(
-            (self.u_degree, self.v_degree),
-            &self.control_points,
-            (&self.u_knots, &self.v_knots),
-            self.weights.as_deref(),
-            u,
-            v,
-        )
+    /// The control data for the span evaluator that the trim inverts and
+    /// samples with (`bspline_span.rs`).
+    pub(super) fn net(&self) -> SpanSurface<'_> {
+        SpanSurface {
+            degrees: (self.u_degree, self.v_degree),
+            control_points: &self.control_points,
+            knots: (&self.u_knots, &self.v_knots),
+            weights: self.weights.as_deref(),
+        }
     }
 
     /// Whether every point of the admitted control net lies on one plane,

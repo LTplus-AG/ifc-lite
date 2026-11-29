@@ -120,8 +120,9 @@ fn curved_bspline_face_is_trimmed_to_its_loop() {
     assert!((got - expected).abs() < 0.01, "trimmed area {got}, expected {expected}");
     let (y_lo, y_hi) = extent(&trimmed, 1);
     assert!(y_lo >= -1e-6 && y_hi <= 1.0 + 1e-6, "y spans {y_lo}..{y_hi}, not 0..1");
-    // Interior vertices lie on the surface.
-    for p in trimmed.0.chunks_exact(3) {
+    // Interior vertices lie on the surface; the boundary's lie on the loop's
+    // sampled edges (y = 0 and y = 1 here).
+    for p in trimmed.0.chunks_exact(3).filter(|p| p[1] as f64 > 1e-6 && (p[1] as f64) < 1.0 - 1e-6) {
         let (x, z) = (p[0] as f64, p[2] as f64);
         assert!((z - (2.0 * x - x * x)).abs() < 1e-5, "vertex {p:?} is off the arch");
     }
@@ -138,11 +139,31 @@ fn trimmed_curved_bspline_face_winds_along_su_cross_sv_and_same_sense_reverses_i
     }
 }
 
-/// A loop round the whole parameter domain is the untrimmed grid, bit for bit.
+/// A loop round the whole parameter domain puts the loop's own points on
+/// the boundary, so a neighbour sharing the loop welds to it, and lays the
+/// surface's sample grid inside. The untrimmed grid shortcut left a closed
+/// shell open where the edge samples and the grid's boundary rows differ.
 #[test]
-fn loop_round_the_whole_domain_keeps_the_untrimmed_grid() {
-    let source = polyloop_face(ARCH, &[vec![arch_point(0., 0.), arch_point(1., 0.), arch_point(2., 0.), arch_point(2., 2.), arch_point(1., 2.), arch_point(0., 2.)]]);
-    assert_eq!(mesh(&source, None), untrimmed(&source));
+fn loop_round_the_whole_domain_meets_its_neighbours() {
+    let across = |x0: f64, x1: f64, y: f64| (0..=16).map(move |k| arch_point(x0 + (x1 - x0) * k as f64 / 16.0, y));
+    let ring: Vec<[f64; 3]> = across(0., 2., 0.).chain([arch_point(2., 1.)]).chain(across(2., 0., 2.)).chain([arch_point(0., 1.)]).collect();
+    let source = polyloop_face(ARCH, std::slice::from_ref(&ring));
+    let (trimmed, full) = (mesh(&source, None), untrimmed(&source));
+    let used: Vec<[f32; 3]> = trimmed.1.iter().map(|&i| [0, 1, 2].map(|k| trimmed.0[i as usize * 3 + k])).collect();
+    for p in &ring {
+        let p = [p[0] as f32, p[1] as f32, p[2] as f32];
+        assert!(used.contains(&p), "loop point {p:?} is not a vertex");
+    }
+    // Off the loop's edges every vertex is a sample-grid point of the arch.
+    let on_boundary = |p: &[f32; 3]| p[0] <= 1e-6 || p[0] >= 2.0 - 1e-6 || p[1] <= 1e-6 || p[1] >= 2.0 - 1e-6;
+    for p in used.iter().filter(|p| !on_boundary(p)) {
+        let (x, y, z) = (p[0] as f64, p[1] as f64, p[2] as f64);
+        assert!((z - (2.0 * x - x * x)).abs() < 1e-5, "vertex {p:?} is off the arch");
+        let cells = (x * 4.5, y * 3.0); // 9 x 6 segments over 2 x 2
+        assert!((cells.0 - cells.0.round()).abs() < 1e-4 && (cells.1 - cells.1.round()).abs() < 1e-4, "vertex {p:?} is not a grid point");
+    }
+    let (got, whole) = (area(&trimmed), area(&full));
+    assert!((got - whole).abs() < 0.01, "area {got}, untrimmed {whole}");
 }
 
 /// A hole bound is cut out: the holed face and a face of just the hole make
@@ -282,3 +303,210 @@ fn loop_through_a_pole_spans_the_collapsed_edge() {
     assert!(x_lo >= 1.0 - 1e-6, "the half reaches x = {x_lo}, into the other half");
 }
 
+/// Surface `#10`: degree 2 in u (knots `0..u_span`), degree 1 in v, through
+/// `f` at `u = 0, 1/2, 1` (exact when `f` is quadratic in u and linear in v).
+fn quadratic_patch(f: &dyn Fn(f64, f64) -> [f64; 3], u_span: f64) -> String {
+    let mut out = String::new();
+    let mut rows = Vec::new();
+    for (k, row) in [0usize, 1, 2].into_iter().enumerate() {
+        let mut ids = Vec::new();
+        for (m, v) in [0.0, 1.0].into_iter().enumerate() {
+            let (a, b, c) = (f(0.0, v), f(0.5, v), f(1.0, v));
+            let p = match row {
+                0 => a,
+                1 => [0, 1, 2].map(|i| 2.0 * b[i] - (a[i] + c[i]) / 2.0),
+                _ => c,
+            };
+            let id = 11 + 2 * k + m;
+            out.push_str(&format!("#{id}=IFCCARTESIANPOINT(({:?},{:?},{:?}));\n", p[0], p[1], p[2]));
+            ids.push(format!("#{id}"));
+        }
+        rows.push(format!("({})", ids.join(",")));
+    }
+    out.push_str(&format!(
+        "#10=IFCBSPLINESURFACEWITHKNOTS(2,1,({}),.UNSPECIFIED.,.F.,.F.,.F.,(3,3),(2,2),(0.,{u_span:?}),(0.,1.),.UNSPECIFIED.);\n",
+        rows.join(",")
+    ));
+    out
+}
+
+/// A face on `#10` bounded by the edge loop of the parameter rectangle
+/// `[u_a, u_b] x [v_c, v_d]` of `f`: exact B-spline edges along u, straight
+/// edges along v, as the review probes write it.
+fn rectangle_face(surface: &str, f: &dyn Fn(f64, f64) -> [f64; 3], (a, b, c, d): (f64, f64, f64, f64)) -> String {
+    let mut out = String::from(surface);
+    let corners = [(a, c), (b, c), (b, d), (a, d)];
+    let mut next = 2000;
+    let mut id = |out: &mut String, entity: String| {
+        next += 1;
+        out.push_str(&format!("#{next}={entity};\n"));
+        format!("#{next}")
+    };
+    let point = |p: [f64; 3]| format!("IFCCARTESIANPOINT(({:?},{:?},{:?}))", p[0], p[1], p[2]);
+    let ids: Vec<String> = corners.iter().map(|&(u, v)| id(&mut out, point(f(u, v)))).collect();
+    let vertices: Vec<String> = ids.iter().map(|p| id(&mut out, format!("IFCVERTEXPOINT({p})"))).collect();
+    let mut edges = Vec::new();
+    for i in 0..4 {
+        let j = (i + 1) % 4;
+        let ((u0, v0), (u1, v1)) = (corners[i], corners[j]);
+        let curve = if v0 == v1 {
+            let (p, q, m) = (f(u0, v0), f(u1, v0), f((u0 + u1) / 2.0, v0));
+            let mid = id(&mut out, point([0, 1, 2].map(|k| 2.0 * m[k] - (p[k] + q[k]) / 2.0)));
+            id(&mut out, format!("IFCBSPLINECURVEWITHKNOTS(2,({},{mid},{}),.UNSPECIFIED.,.F.,.F.,(3,3),(0.,1.),.UNSPECIFIED.)", ids[i], ids[j]))
+        } else {
+            id(&mut out, format!("IFCPOLYLINE(({},{}))", ids[i], ids[j]))
+        };
+        let edge = id(&mut out, format!("IFCEDGECURVE({},{},{curve},.T.)", vertices[i], vertices[j]));
+        edges.push(id(&mut out, format!("IFCORIENTEDEDGE(*,*,{edge},.T.)")));
+    }
+    let edge_loop = id(&mut out, format!("IFCEDGELOOP(({}))", edges.join(",")));
+    let bound = id(&mut out, format!("IFCFACEOUTERBOUND({edge_loop},.T.)"));
+    out.push_str(&format!("#1=IFCADVANCEDFACE(({bound}),#10,.T.);\n"));
+    out
+}
+
+/// A surface folded over on itself in x (`u` and `0.94 - u` share x and y)
+/// but one-to-one, the sheets `0.002 (0.94 - 2u)` apart in z.
+fn fold(u: f64, v: f64) -> [f64; 3] {
+    [4.0 * (u - 0.47) * (u - 0.47), v, 0.002 * u]
+}
+
+/// Review probe #608: the loop at `0.51 <= u <= 0.70` is on the upper sheet.
+/// Its first point's nearest grid seed lies on the lower sheet, and the
+/// descent from it stopped there (vertices down to z = 0.00092).
+#[test]
+fn folded_surface_is_trimmed_on_the_loops_own_sheet() {
+    let source = rectangle_face(&quadratic_patch(&fold, 1.0), &fold, (0.51, 0.70, 0.25, 0.75));
+    let trimmed = mesh(&source, None);
+    assert!(!trimmed.1.is_empty());
+    let (z_lo, z_hi) = extent(&trimmed, 2);
+    assert!(z_lo >= 0.002 * 0.51 - 1e-7 && z_hi <= 0.002 * 0.70 + 1e-7, "z spans {z_lo}..{z_hi}, not the loop's sheet");
+    // Width 0.5 in v times the length of the profile (x, z)(u) over the
+    // loop, which z barely bends: its chord from u = 0.51 to 0.70.
+    let (a, b) = (fold(0.51, 0.0), fold(0.70, 0.0));
+    let expected = 0.5 * ((b[0] - a[0]).powi(2) + (b[2] - a[2]).powi(2)).sqrt();
+    let got = area(&trimmed);
+    assert!((got - expected).abs() < 0.01 * expected, "area {got}, expected {expected}");
+}
+
+/// Two sheets closer than the loops' on-surface tolerance and no previous
+/// point to choose between them: the face is not trimmed by a guess.
+#[test]
+fn loop_on_two_indistinguishable_sheets_keeps_the_untrimmed_grid() {
+    // Sheets at most 5e-5 apart, inside the loops' 1e-4 * 0.55 tolerance;
+    // the net is still not planar, so the face takes the trim path.
+    let flat_fold = |u: f64, v: f64| [4.0 * (u - 0.47) * (u - 0.47), v, 1e-4 * u];
+    let source = rectangle_face(&quadratic_patch(&flat_fold, 1.0), &flat_fold, (0.51, 0.70, 0.25, 0.75));
+    assert_eq!(mesh(&source, None), untrimmed(&source));
+}
+
+/// Scaling one axis' knots leaves the geometry, and so the trimmed face,
+/// unchanged. A floor taken from the larger span left u = 1e12 untrimmed; a
+/// span below the tessellation evaluator's end margin (5e-7) collapses its
+/// grid, so the trim samples the surface with its own evaluator.
+#[test]
+fn trim_is_independent_of_each_axis_knot_scale() {
+    let arch = |u: f64, v: f64| [2.0 * u, v, 4.0 * u * (1.0 - u)];
+    let rect = (0.2, 0.8, 0.25, 0.75);
+    let base = area(&mesh(&rectangle_face(&quadratic_patch(&arch, 1.0), &arch, rect), None));
+    for span in [1e12, 1e-3, 5e-7] {
+        let got = area(&mesh(&rectangle_face(&quadratic_patch(&arch, span), &arch, rect), None));
+        assert!((got - base).abs() < 1e-6 * base, "u knots 0..{span}: area {got}, at 0..1 {base}");
+    }
+}
+
+/// Two outer bounds that do not overlap are both kept.
+#[test]
+fn disjoint_outer_bounds_are_both_kept() {
+    let across = |x0: f64, x1: f64, y: f64| (0..=8).map(move |k| arch_point(x0 + (x1 - x0) * k as f64 / 8.0, y));
+    let left: Vec<_> = across(0.2, 0.8, 0.5).chain(across(0.8, 0.2, 1.5)).collect();
+    let right: Vec<_> = across(1.2, 1.8, 0.5).chain(across(1.8, 1.2, 1.5)).collect();
+    let source = polyloop_face(ARCH, &[left, right]).replace("IFCFACEBOUND", "IFCFACEOUTERBOUND");
+    let got = area(&mesh(&source, None));
+    let expected = arch_arc(0.2, 0.8) + arch_arc(1.2, 1.8);
+    assert!((got - expected).abs() < 0.01, "area {got}, expected {expected}");
+}
+
+/// Loop points a little off the surface (an exporter's modelling tolerance)
+/// still trim it; points farther than the reach do not.
+#[test]
+fn loop_points_off_the_surface_trim_within_reach_only() {
+    let across = |x0: f64, x1: f64, y: f64, dz: f64| (0..=16).map(move |k| {
+        let p = arch_point(x0 + (x1 - x0) * k as f64 / 16.0, y);
+        [p[0], p[1], p[2] + dz * if k % 2 == 0 { 1.0 } else { -1.0 }]
+    });
+    let ring = |dz: f64| -> Vec<[f64; 3]> { across(0., 2., 0., dz).chain(across(2., 0., 1., dz)).collect() };
+    let expected = arch_arc(0.0, 2.0);
+    // Loops about 2.4 across: 1e-5 is exporter noise, 5e-3 inside the 1% reach.
+    for dz in [1e-5, 5e-3] {
+        let got = area(&mesh(&polyloop_face(ARCH, &[ring(dz)]), None));
+        assert!((got - expected).abs() < 0.02, "dz {dz}: area {got}, expected {expected}");
+    }
+    let far = polyloop_face(ARCH, &[ring(0.05)]);
+    assert_eq!(mesh(&far, None), untrimmed(&far));
+}
+
+/// A cylinder face bounded by two circles that never cross the seam is the
+/// band between them (IFC4.3 IfcAdvancedFace allows bounds wound round a
+/// closed surface); it was drawn over the whole surface.
+#[test]
+fn two_rings_round_a_closed_surface_bound_the_band_between_them() {
+    use std::f64::consts::{PI, TAU};
+    let mut lower = circle_points(0.0, TAU, 32, 0.25);
+    lower.pop();
+    let mut upper = circle_points(TAU, 0.0, 32, 0.75);
+    upper.pop();
+    let band = mesh(&polyloop_face(&cylinder(), &[lower, upper]), None);
+    let got = area(&band);
+    assert!((got - PI).abs() < 0.01 * PI, "band area {got}, expected pi");
+    let (z_lo, z_hi) = extent(&band, 2);
+    assert!(z_lo >= 0.25 - 1e-6 && z_hi <= 0.75 + 1e-6, "z spans {z_lo}..{z_hi}");
+    let (positions, indices) = &band;
+    for (t, n) in indices.chunks_exact(3).zip(normals(positions, indices)) {
+        let c = t.iter().fold(Vector3::zeros(), |c, &i| {
+            let b = i as usize * 3;
+            c + Vector3::new(positions[b] as f64, positions[b + 1] as f64, 0.0)
+        });
+        assert!(n.dot(&c) > 0.0, "triangle {t:?} faces into the cylinder");
+    }
+}
+
+/// One ring wound round a closed surface bounds no region of its domain:
+/// the face keeps the untrimmed grid, and the fallback is counted in every
+/// build (the only test that drains the counter, so no other test steals it).
+#[test]
+fn one_ring_round_a_closed_surface_keeps_the_untrimmed_grid_and_is_counted() {
+    use std::f64::consts::TAU;
+    // Rising from the seam and back, so read as one simple region of the
+    // domain (the curve and the chord closing it) it would enclose area.
+    let ring: Vec<[f64; 3]> = (0..32).map(|k| TAU * k as f64 / 32.0).map(|a| [a.cos(), a.sin(), 0.5 + 0.2 * (1.0 - a.cos())]).collect();
+    let source = polyloop_face(&cylinder(), &[ring]);
+    crate::take_untrimmed_bspline_faces();
+    assert_eq!(mesh(&source, None), untrimmed(&source));
+    assert!(crate::take_untrimmed_bspline_faces() >= 1, "the untrimmed face is counted");
+}
+
+/// A hole across the seam of a closed surface whose first point inverts on
+/// the far side of the seam from the outer bound's: it is moved a period to
+/// sit inside the outer bound and cut out, not drawn beside it.
+#[test]
+fn hole_across_the_seam_of_a_closed_surface_is_cut_out() {
+    use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, FRAC_PI_8};
+    // Outer from +pi/2 down to -pi/2 at z = 0, back up at z = 1; the hole
+    // (|angle| < pi/4, 0.25 < z < 0.75) starts at -pi/8, below the seam.
+    let mut outer = circle_points(FRAC_PI_2, -FRAC_PI_2, 16, 0.0);
+    outer.extend(circle_points(-FRAC_PI_2, FRAC_PI_2, 16, 1.0));
+    let mut hole = circle_points(-FRAC_PI_8, FRAC_PI_4, 6, 0.75);
+    hole.extend(circle_points(FRAC_PI_4, -FRAC_PI_4, 8, 0.25));
+    hole.extend(circle_points(-FRAC_PI_4, -FRAC_PI_8, 2, 0.75));
+    hole.pop();
+    let holed = mesh(&polyloop_face(&cylinder(), &[outer, hole]), None);
+    let expected = std::f64::consts::PI - std::f64::consts::FRAC_PI_4;
+    let got = area(&holed);
+    assert!((got - expected).abs() < 0.02, "holed area {got}, expected {expected}");
+    for p in holed.0.chunks_exact(3) {
+        let (x, y, z) = (p[0] as f64, p[1] as f64, p[2] as f64);
+        let inside = x > FRAC_PI_4.cos() + 1e-3 && y.atan2(x).abs() < FRAC_PI_4 - 1e-3 && z > 0.25 + 1e-3 && z < 0.75 - 1e-3;
+        assert!(!inside, "vertex {p:?} in the hole");
+    }
+}

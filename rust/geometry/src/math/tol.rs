@@ -213,8 +213,8 @@ pub const BSPLINE_TRIM_OFF_SURFACE_REL: f64 = 1e-2;
 pub const BSPLINE_TRIM_COINCIDENT_REL: f64 = 1e-6;
 
 /// A point inverted from the previous loop point's parameters within this
-/// fraction of the surface's size is kept without a fresh grid seed. Unit:
-/// relative.
+/// fraction of the surface's size is kept without a fresh grid seed, even
+/// held at a seam. Unit: relative.
 pub const BSPLINE_TRIM_TRUST_PREVIOUS_REL: f64 = 1e-9;
 
 /// A trim-loop point within this fraction of the parameter domain of the
@@ -225,17 +225,42 @@ pub const BSPLINE_TRIM_DOMAIN_EDGE: f64 = 1e-6;
 /// domain encloses all of it. Unit: dimensionless (domain area fraction).
 pub const BSPLINE_TRIM_DOMAIN_AREA_SLACK: f64 = 1e-5;
 
-/// A parameter extent, ring area or normal-equation determinant below this
-/// fraction of its scale is degenerate. Unit: relative.
-pub const BSPLINE_TRIM_DEGENERATE_REL: f64 = 1e-12;
+/// A trim region whose extent along one parameter axis is below this
+/// fraction of that axis' domain is degenerate. Each axis is measured
+/// against its own domain, so scaling one axis' knots changes nothing. Unit:
+/// dimensionless (domain fraction).
+pub const BSPLINE_TRIM_EXTENT_REL: f64 = 1e-12;
+
+/// A trim ring enclosing less than this is degenerate. Unit: grid cells
+/// squared of the trim triangulation (dimensionless, per-axis normalised).
+pub const BSPLINE_TRIM_RING_AREA_EPS: f64 = 1e-12;
+
+/// A point-inversion normal matrix whose determinant is below this fraction
+/// of the product of its diagonal is singular (a pole or a fold). Unit:
+/// relative, invariant under scaling either parameter.
+pub const BSPLINE_INVERT_SINGULAR_REL: f64 = 1e-12;
+
+/// A loop point within this fraction of its loops' size of a curved
+/// B-spline surface is on it: a descent from the previous loop point that
+/// lands this close is kept, and two sheets both this close are ambiguous.
+/// Unit: relative. Above exporter modelling tolerance (CATIA writes edges
+/// about 1e-5 m off their surface), far below the off-surface reach.
+pub const BSPLINE_TRIM_ON_SURFACE_REL: f64 = 1e-4;
+
+/// Two positions round a trim box's perimeter this close are tied (unit: box
+/// sides, the perimeter runs 0 to 4), and so are two diagonal lengths this
+/// fraction apart (relative). A tie is broken one fixed way, so a loop
+/// rebased or rescaled by rounding meshes the same.
+pub const BSPLINE_TRIM_ZIP_TIE: f64 = 1e-9;
+
+/// An interior grid point closer than this to a trim-loop edge is left out,
+/// so no sliver separates it from the edge. Unit: grid cells of the trim
+/// triangulation (dimensionless).
+pub const BSPLINE_TRIM_EDGE_CLEARANCE: f64 = 0.25;
 
 /// Two trim-ring points closer than this are one point. Unit: grid cells of
 /// the trim triangulation (dimensionless).
 pub const BSPLINE_TRIM_RING_POINT_EPS: f64 = 1e-9;
-
-/// Forward-difference step of the surface partials in point inversion. Unit:
-/// dimensionless (fraction of the parameter span).
-pub const BSPLINE_INVERT_DIFFERENCE_STEP: f64 = 1e-6;
 
 /// A point-inversion step below this has converged. Unit: dimensionless
 /// (fraction of the parameter span).

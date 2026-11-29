@@ -12,6 +12,7 @@
 use crate::{Result, TessellationQuality};
 #[cfg(test)]
 use ifc_lite_core::{DecodedEntity, EntityDecoder};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 mod analytic_plan;
 pub(super) mod bounds;
@@ -20,7 +21,10 @@ mod bspline_budget;
 mod bspline_invert;
 mod bspline_parse;
 mod bspline_plan;
+mod bspline_rings;
+mod bspline_span;
 mod bspline_trim;
+mod bspline_trim_mesh;
 mod conics;
 mod curves;
 pub(super) mod edge_loop;
@@ -52,6 +56,20 @@ pub(crate) fn restore_reports(curve_capped: bool, face_types: &[ifc_lite_core::I
     }
 }
 
+/// Bounded B-spline faces drawn untrimmed since the last
+/// [`take_untrimmed_bspline_faces`]. A process-global relaxed counter, like
+/// `cdt::take_cdt_recovery_fallbacks`: a stale read under concurrency
+/// mis-reports a count, never geometry.
+static UNTRIMMED_BSPLINE_FACES: AtomicU64 = AtomicU64::new(0);
+
+/// Read and reset the count of bounded B-spline faces tessellated over their
+/// whole surface because their bounds could not be applied (a loop off the
+/// surface, on two sheets, wound round it alone, a failed triangulation, a
+/// spent work budget). Counted in every build, with or without diagnostics.
+pub fn take_untrimmed_bspline_faces() -> u64 {
+    UNTRIMMED_BSPLINE_FACES.swap(0, Ordering::Relaxed)
+}
+
 /// A known approximation, recorded rather than silent (#7687, PROC-S20): a
 /// B-spline face tessellated over the surface's whole knot domain, its
 /// `Bounds` (outer trim and holes) not applied, so a trimmed NURBS patch
@@ -61,6 +79,7 @@ fn note_untrimmed_bspline_face(face_id: u32, bound_count: usize) {
     if bound_count == 0 {
         return;
     }
+    UNTRIMMED_BSPLINE_FACES.fetch_add(1, Ordering::Relaxed);
     #[cfg(not(any(feature = "debug_geometry", feature = "observability")))]
     let _ = face_id;
     crate::diag::diag_debug!(

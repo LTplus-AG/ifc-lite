@@ -189,10 +189,7 @@ export class StatementTranslator {
   /** LIST addition needs the declared member type even when the argument is empty. */
   private parameterAggregate(value: string, declaration: TypeSpec | undefined, scope: Scope): string {
     const type = this.resolveType(declaration);
-    if (type?.k === 'aggregate' && type.kind === 'LIST') {
-      const element = this.resolveType(type.of);
-      if (element?.k === 'aggregate' || element?.k === 'select') return this.coerce(value, declaration, scope);
-    }
+    if (type?.k === 'aggregate' || type?.k === 'select') return this.coerce(value, declaration, scope);
     return this.aggregateResult(value, declaration);
   }
 

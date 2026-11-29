@@ -68,7 +68,7 @@ function isAggregateMember(container: Value, member: Value): boolean {
     const tag = member.type.toUpperCase();
     if (type.name.toUpperCase() === tag) return true;
     const choice = schema?.type(type.name);
-    if (choice?.kind === 'select') return choice.items.some(name => name.toUpperCase() === tag);
+    if (choice?.kind === 'select') return schema?.selectMembers?.(type.name).has(tag) ?? choice.items.some(name => name.toUpperCase() === tag);
   }
   // A separately named or anonymous aggregate may have the same underlying type.
   let base = type.k === 'aggregate' ? type : schema?.aggregateType(type);

@@ -30,7 +30,9 @@ export type HostViewSavedEvent = { ok: true; view: HostSavedView; unnamedElement
 export type StartViewOutcome =
   | ({ state: 'complete' | 'partial'; missingSlots: string[] } & HostViewApplyReport)
   | { state: 'dropped' }
-  | { state: 'failed'; error: string };
+  | { state: 'failed'; error: string }
+  /** The load was not started: this browser cannot render (no WebGPU). A Retry that loads later does not apply the view. */
+  | { state: 'refused'; reason: 'webgpu-unavailable' };
 let startViewListener: ((outcome: StartViewOutcome) => void) | null = null;
 /** An outcome reached before the (lazily loaded) bridge listened; handed over when it does. */
 let undelivered: StartViewOutcome | null = null;
@@ -126,6 +128,28 @@ export async function saveViewToHost(): Promise<HostViewSavedEvent> {
 export function reportStartView(outcome: StartViewOutcome): void {
   console.info('[viewer config] open.view', outcome);
   deliverStartView(outcome);
+}
+
+/**
+ * One configured start view's bookkeeping: every way its load can end
+ * reports exactly one outcome. `loaded` applies the view (or reports it
+ * dropped when the models are no longer the request's); `failed`, `dropped`
+ * and `refused` end it without applying. Later calls do nothing.
+ */
+export function trackStartView(view: HostSavedView | undefined, scope: () => StartViewScope) {
+  let settled = !view;
+  const end = (outcome: StartViewOutcome) => { if (!settled) { settled = true; reportStartView(outcome); } };
+  return {
+    loaded: (): void => {
+      if (settled || !view) return;
+      if (scope().state === 'none') { end({ state: 'dropped' }); return; }
+      settled = true;
+      void applyStartView(view, scope);
+    },
+    failed: (error: unknown): void => end({ state: 'failed', error: asError(error).message }),
+    dropped: (): void => end({ state: 'dropped' }),
+    refused: (): void => end({ state: 'refused', reason: 'webgpu-unavailable' }),
+  };
 }
 
 export function applyStartView(view: HostSavedView, scope: () => StartViewScope): Promise<StartViewOutcome> {

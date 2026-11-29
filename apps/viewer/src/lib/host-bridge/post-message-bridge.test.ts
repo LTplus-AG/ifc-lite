@@ -16,7 +16,7 @@ import { Camera, type Renderer } from '@ifc-lite/renderer';
 import { clashReviewKey, type Clash, type ClashResult } from '@ifc-lite/clash';
 import { useViewerStore } from '@/store';
 import { setGlobalRendererRef } from '@/lib/renderer-ref';
-import { applyStartView, applyView, reportStartView, captureView, onViewSaved, resetHostViewsForTests, saveViewToHost } from '@/lib/host-view/host-view-bridge';
+import { applyStartView, applyView, reportStartView, trackStartView, captureView, onViewSaved, resetHostViewsForTests, saveViewToHost } from '@/lib/host-view/host-view-bridge';
 import { onClashRunComplete } from '@/lib/clash/host-run-listeners';
 import { notifyClashRunComplete } from '@/lib/clash/host-run-document';
 import { onClashDecision, resetClashDecisionsForTests } from '@/lib/clash/host-decisions';
@@ -118,6 +118,27 @@ describe('host window-message bridge', () => {
     posted = [];
     stop = startHostBridge({ origin: HOST }, handle, federation, (id) => hashes.get(id) ?? null, env);
     assert.deepEqual(ofType('start-view'), [{ state: 'failed', error: 'load failed early' }]);
+  });
+
+  it('reports a start view whose load was refused (no WebGPU) as refused, once, and never applies it later', async () => {
+    const VIEW = { version: 1 as const, camera: { projection: 'perspective' as const, position: [0, 0, 10] as [number, number, number], direction: [0, 0, -1] as [number, number, number], up: [0, 1, 0] as [number, number, number] } };
+    const tracker = trackStartView(VIEW, () => ({ state: 'complete' }));
+    tracker.refused();
+    tracker.refused();
+    tracker.loaded(); // a Retry that loads afterwards
+    tracker.failed(new Error('late'));
+    await settle(); await settle();
+    assert.deepEqual(ofType('start-view'), [{ state: 'refused', reason: 'webgpu-unavailable' }]);
+  });
+
+  it('ends every way a start view can end with exactly one outcome', async () => {
+    const VIEW = { version: 1 as const, camera: { projection: 'perspective' as const, position: [0, 0, 10] as [number, number, number], direction: [0, 0, -1] as [number, number, number], up: [0, 1, 0] as [number, number, number] } };
+    trackStartView(VIEW, () => ({ state: 'none' })).loaded(); // superseded by the time the models settled
+    const failing = trackStartView(VIEW, () => ({ state: 'complete' }));
+    failing.failed(new Error('load failed')); failing.dropped();
+    trackStartView(VIEW, () => ({ state: 'complete' })).dropped();
+    trackStartView(undefined, () => ({ state: 'complete' })).refused(); // no configured view: nothing to report
+    assert.deepEqual(ofType('start-view'), [{ state: 'dropped' }, { state: 'failed', error: 'load failed' }, { state: 'dropped' }]);
   });
 
   it('tells the host about a start view that ended before it could apply', () => {

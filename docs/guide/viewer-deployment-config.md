@@ -97,7 +97,7 @@ Up to 200,000 elements per list and 64 planes. Unknown members are dropped.
 
 Applying a view reports what it did: `applied` (`models` whose visibility it set, how many elements it `hidden` and `isolated`), `missingModels` (model ids it names that are not open), `missingElements` (how many elements resolved to nothing) and `skippedElements` (the first 100 of them, each with its list and reason: `model-not-loaded`, `not-in-model` or `ambiguous`), plus `isolationSkipped` when no isolated element resolved.
 
-A view in `open.view` is applied once every model of the request has loaded or failed, after the load's own camera fit, so the fit does not replace it. When some slots of a federation failed or never started, the view is applied to the slots that loaded; the others keep their failure row and Retry, and a slot loaded later by Retry does not move the camera again. A host that talks to the viewer through window messages gets the outcome as a `start-view` message (`complete`, `partial` with `missingSlots`, `dropped` or `failed`). A file the user opens before then, whether it replaces the models or joins them, or another `openProcessedModel`, drops it.
+A view in `open.view` is applied once every model of the request has loaded or failed, after the load's own camera fit, so the fit does not replace it. When some slots of a federation failed or never started, the view is applied to the slots that loaded; the others keep their failure row and Retry, and a slot loaded later by Retry does not move the camera again. A host that talks to the viewer through window messages gets the outcome as a `start-view` message (`complete`, `partial` with `missingSlots`, `dropped`, `failed` or `refused`). A file the user opens before then, whether it replaces the models or joins them, or another `openProcessedModel`, drops it.
 
 An entry that mounts the viewer itself has the same calls on the handle `mountViewer` returns:
 
@@ -120,7 +120,7 @@ Messages from the viewer are `{ "source": "ifc-lite-viewer", "version": 1, "type
 | `type` | `payload` |
 |---|---|
 | `ready` | `{ clashRuns }`, once the viewer has mounted. |
-| `start-view` | How `open.view` went: `{ state: "complete" \| "partial", missingSlots, missingModels, missingElements }`, `{ state: "dropped" }` (another model was opened first) or `{ state: "failed", error }`. |
+| `start-view` | How `open.view` went: `{ state: "complete" \| "partial", missingSlots, missingModels, missingElements }`, `{ state: "dropped" }` (another model was opened first), `{ state: "failed", error }` or `{ state: "refused", reason: "webgpu-unavailable" }` (the browser cannot render, so no load started; a later Retry does not apply the view). |
 | `view-saved` | `{ ok: true, view, unnamedElements }` when the user chooses **Save view** (`unnamedElements`: hidden or isolated elements left out for lack of a GlobalId), or `{ ok: false, error }`. |
 | `clash-run` | `{ ok: true, document, missingSlots }`: a run document, slots pinned to the federation's `slot` and `sha256`; `missingSlots` are configured slots the run did not cover (failed or not started). Sent when the user submits the run, or after every run with `clashRuns: "every-run"`. |
 | `clash-decision` | `{ legacyKey, review, findings, run }`, as `onClashDecision` delivers it. |

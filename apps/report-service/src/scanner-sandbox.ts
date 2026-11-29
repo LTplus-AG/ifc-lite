@@ -8,11 +8,11 @@ import {
   copyFile,
   lstat,
   mkdir,
-  open,
   readdir,
   writeFile,
 } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { getPublishedDailyVersion, isDailySignatureFresh, readDailySignatureHeader } from "./scanner-freshness.js";
 import { scannerProcess, removeScannerContainer } from "./scanner-process.js";
 import {
   PUBLIC_SCAN_POLICY,
@@ -50,26 +50,13 @@ async function signatures(source: string, destination: string) {
     await copyFile(file, join(destination, name));
     await chmod(join(destination, name), 0o444);
   }
-  const file = await open(join(destination, "daily.cvd"), "r");
-  const header = Buffer.alloc(512);
-  try {
-    await file.read(header, 0, header.length, 0);
-  } finally {
-    await file.close();
-  }
-  const fields = header.toString("ascii").trim().split(":");
-  const epoch = Number(fields[8]);
-  if (
-    fields[0] !== "ClamAV-VDB" ||
-    !/^\d{1,12}$/.test(fields[2] ?? "") ||
-    !Number.isSafeInteger(epoch) ||
-    epoch * 1000 > Date.now() ||
-    Date.now() - epoch * 1000 > 86400000
-  )
+  const { version, timestampMs } = await readDailySignatureHeader(destination);
+  const publishedVersion = await getPublishedDailyVersion();
+  if (!isDailySignatureFresh(Date.now() - timestampMs, version, publishedVersion))
     throw new Error("scanner_signatures_stale");
   return {
-    signatureVersion: fields[2]!,
-    signaturesAt: new Date(epoch * 1000).toISOString(),
+    signatureVersion: version,
+    signaturesAt: new Date(timestampMs).toISOString(),
   };
 }
 

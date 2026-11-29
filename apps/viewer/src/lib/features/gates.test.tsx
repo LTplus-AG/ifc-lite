@@ -21,6 +21,7 @@ import { startAnalytics } from '@/lib/analytics';
 import { usePrivacyDisclosure } from '@/hooks/usePrivacyDisclosure';
 import { HostingAnalytics } from '@/components/HostingAnalytics';
 import { AnalyticsConsentSection } from '@/components/viewer/settings/AnalyticsConsentSection';
+import { persistAnalyticsOptOut } from '@/lib/analytics-consent';
 import { useViewerStore } from '@/store';
 import { enforcePanelAvailability } from '@/store/panel-availability-sync';
 import { registerKeyboardCommand } from '@/lib/commands/dispatcher';
@@ -131,8 +132,23 @@ describe('privacy features switched off', () => {
     const shown = render(<AnalyticsConsentSection />);
     assert.notEqual(shown.textContent, '', 'offered by default');
     cleanup();
-    resetFeaturesForTest({ default: 'all', disable: ['privacy.analytics'] });
+    resetFeaturesForTest({ default: 'all', disable: ['privacy.analytics', 'privacy.vercel-analytics'] });
     assert.equal(render(<AnalyticsConsentSection />).textContent, '');
+  });
+
+  it('the opt-out switch follows the shared setting, including a change from another tab', () => {
+    const shown = render(<AnalyticsConsentSection />);
+    const toggle = () => shown.querySelector('#settings-analytics-opt-out');
+    assert.equal(toggle()?.getAttribute('aria-checked'), 'false');
+    act(() => { persistAnalyticsOptOut(true); });
+    assert.equal(toggle()?.getAttribute('aria-checked'), 'true', 'switched on by a change it did not make');
+    act(() => { persistAnalyticsOptOut(false); });
+    assert.equal(toggle()?.getAttribute('aria-checked'), 'false');
+  });
+
+  it('the opt-out stays offered while the hosting page-view script can still send', () => {
+    resetFeaturesForTest({ default: 'all', disable: ['privacy.analytics'] });
+    assert.notEqual(render(<AnalyticsConsentSection />).textContent, '', 'page views follow the same opt-out');
   });
 });
 

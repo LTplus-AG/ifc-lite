@@ -29,11 +29,11 @@ export class Scope {
     readonly parent?: Scope,
     /** The innermost enclosing REPEAT; a SKIP in it names `label`, assigned on first use. */
     readonly loop?: { label?: string },
-    readonly returnsSet = false,
+    readonly returnType?: TypeSpec,
   ) {}
 
   child(loop = this.loop): Scope {
-    return new Scope(this.kind, this.entity, this, loop, this.returnsSet);
+    return new Scope(this.kind, this.entity, this, loop, this.returnType);
   }
 
   define(name: string, js: string, type?: TypeSpec): Variable {
@@ -64,13 +64,12 @@ export class TranslateContext {
   ) {}
 
   /** A reference to a derived attribute that did not compile makes the referring rule unsupported too. */
-  checkDerived(upper: string, entity?: EntityDecl): void {
+  checkDerived(upper: string, entity?: EntityDecl, group?: string): void {
     if (!this.failedDerived.size) return;
     let failed: string | undefined;
     if (entity) {
-      const owner = this.index.chain(entity).reverse().find(level =>
-        [...level.explicit, ...level.derived, ...level.inverse].some(a => a.name.toUpperCase() === upper));
-      if (owner) failed = this.failedDerived.get(`${owner.name.toUpperCase()}.${upper}`);
+      const role = this.index.attribute(entity, upper, group);
+      if (role) failed = this.failedDerived.get(`${role.owner.name}.${role.attribute.name}`.toUpperCase());
     } else {
       for (const [name, reason] of this.failedDerived) if (name.endsWith('.' + upper)) { failed = reason; break; }
     }

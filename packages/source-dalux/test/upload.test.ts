@@ -221,24 +221,35 @@ describe('Dalux write-back', () => {
   });
 
   it('refuses a file area root as a destination until it is verified live, before posting (#9522)', async () => {
-    const { ctx, provider, posts } = setup();
+    const { ctx, provider, calls } = setup();
     for (const mode of ['new-file', 'new-location'] as const) {
-      const result = await provider.uploadFile(
-        ctx,
-        { mode, projectId: 'p1', containerId: fileAreaContainerId('fa-files'), fileName: 'moved.ifc' },
-        bytesOf('M'),
-      );
-      expect(result).toEqual({
-        ok: false,
-        conflict: { kind: 'destination-refused', reason: expect.stringMatching(/file area's root is not supported yet/) },
-      });
+      for (const area of ['fa-files', 'fa-pub']) {
+        const result = await provider.uploadFile(
+          ctx,
+          { mode, projectId: 'p1', containerId: fileAreaContainerId(area), fileName: 'moved.ifc' },
+          bytesOf('M'),
+        );
+        expect(result).toEqual({
+          ok: false,
+          conflict: { kind: 'destination-refused', reason: expect.stringMatching(/file area's root is not supported yet/) },
+        });
+      }
     }
-    expect(posts()).toHaveLength(0);
+    expect(calls).toHaveLength(0);
   });
 
   it('does not report a raw Dalux user id as the new revision\'s author (#9522)', async () => {
-    const { ctx, provider } = setup();
+    const { fetchImpl, provider } = setup();
+    let authorId: unknown;
+    const ctx = createDaluxMockContext(async (input, init) => {
+      const response = await fetchImpl(input, init);
+      if (!String(input).endsWith('/finalize')) return response;
+      const payload = await response.json();
+      authorId = payload.data.lastModifiedByUserId;
+      return Response.json(payload, { status: response.status });
+    });
     const result = ok(await provider.uploadFile(ctx, { mode: 'new-version', ref: FILE_A }, bytesOf('A-TWO')));
+    expect(authorId).toBe('user-1');
     expect(result.revision.createdBy).toBeUndefined();
   });
 
@@ -366,12 +377,12 @@ describe('Dalux write-back', () => {
     );
   });
 
-  it('refuses published and shared file areas with a clear error, before posting', async () => {
+  it('throws before posting when creating in a published folder or versioning a published file', async () => {
     const { ctx, provider, posts } = setup();
     await expect(
       provider.uploadFile(
         ctx,
-        { mode: 'new-file', projectId: 'p1', containerId: fileAreaContainerId('fa-pub'), fileName: 'x.ifc' },
+        { mode: 'new-file', projectId: 'p1', containerId: folderContainerId('fa-pub', 'fld-pub'), fileName: 'x.ifc' },
         bytesOf('X'),
       ),
     ).rejects.toThrow(/published file area/);

@@ -293,10 +293,6 @@ export async function uploadToDalux(
     projectId = target.projectId;
     const container = decodeContainerId(target.containerId);
     fileAreaId = container.fileAreaId;
-    fileName = validateFileName(target.fileName);
-    fileType = daluxFileTypeFor(fileName);
-
-    await loadFileArea(ctx, client, projectId, fileAreaId, signal);
 
     // The area root has no folder of its own. Sending the area id as its
     // folder id is unverified against the live API, so refuse it until it is (#11609).
@@ -305,6 +301,9 @@ export async function uploadToDalux(
       const reason = "Saving into a Dalux file area's root is not supported yet. Choose a folder inside the file area.";
       return { ok: false, conflict: { kind: 'destination-refused', reason } };
     }
+    fileName = validateFileName(target.fileName);
+    fileType = daluxFileTypeFor(fileName);
+    await loadFileArea(ctx, client, projectId, fileAreaId, signal);
     finalizeTarget = { folderId };
     destinationFolderId = folderId;
 

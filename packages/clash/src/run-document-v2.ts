@@ -89,8 +89,15 @@ export function validateAnyClashRunDocument(value: unknown): AnyClashRunValidati
 type Schema = Record<string, unknown>;
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
-/** The version 2 JSON Schema: the version 1 schema, with `review.disposition` (accepted reviews only). */
-export const CLASH_RUN_DOCUMENT_V2_JSON_SCHEMA = ((): Schema => {
+let v2Schema: Schema | null = null;
+
+/**
+ * The version 2 JSON Schema: the version 1 schema, with `review.disposition`
+ * (accepted reviews only). Built on first use and kept: nothing runs at module
+ * load, so the package stays side-effect free.
+ */
+export function getClashRunDocumentV2JsonSchema(): Schema {
+  if (v2Schema) return v2Schema;
   const schema = clone(CLASH_RUN_DOCUMENT_JSON_SCHEMA) as unknown as Schema & { properties: Record<string, Schema> };
   schema.$id = CLASH_RUN_DOCUMENT_V2_SCHEMA_ID;
   schema.title = 'ifc-lite clash run (version 2)';
@@ -101,5 +108,6 @@ export const CLASH_RUN_DOCUMENT_V2_JSON_SCHEMA = ((): Schema => {
   const review = finding.properties.review;
   review.properties.disposition = { enum: ['ignored'] };
   review.anyOf = [{ not: { required: ['disposition'] } }, { properties: { status: { const: 'accepted' } } }];
+  v2Schema = schema;
   return schema;
-})();
+}

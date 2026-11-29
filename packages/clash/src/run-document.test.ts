@@ -14,7 +14,7 @@ import {
   type ClashRunSlotBinding,
 } from './run-document.js';
 import { CLASH_RUN_DOCUMENT_JSON_SCHEMA, validateClashRunDocument } from './run-document-schema.js';
-import { buildAnyClashRunDocument, validateAnyClashRunDocument, CLASH_RUN_DOCUMENT_V2_JSON_SCHEMA, CLASH_RUN_DOCUMENT_V2_SCHEMA_ID } from './run-document-v2.js';
+import { buildAnyClashRunDocument, validateAnyClashRunDocument, getClashRunDocumentV2JsonSchema, CLASH_RUN_DOCUMENT_V2_SCHEMA_ID } from './run-document-v2.js';
 import { carryForwardReviews, compareClashRunDocuments } from './run-compare.js';
 
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
@@ -194,9 +194,10 @@ describe('buildClashRunDocument', () => {
     // The version 1 schema is unchanged; the version 2 schema adds the field.
     expect(CLASH_RUN_DOCUMENT_JSON_SCHEMA.properties.version).toEqual({ const: 1 });
     expect('disposition' in CLASH_RUN_DOCUMENT_JSON_SCHEMA.properties.findings.items.properties.review.properties).toBe(false);
-    const v2Schema = CLASH_RUN_DOCUMENT_V2_JSON_SCHEMA as { properties: { version: unknown; findings: { items: { properties: { review: { properties: Record<string, unknown> } } } } } };
+    const v2Schema = getClashRunDocumentV2JsonSchema() as { properties: { version: unknown; findings: { items: { properties: { review: { properties: Record<string, unknown> } } } } } };
     expect(v2Schema.properties.version).toEqual({ const: 2 });
     expect(v2Schema.properties.findings.items.properties.review.properties.disposition).toEqual({ enum: ['ignored'] });
+    expect(getClashRunDocumentV2JsonSchema()).toBe(v2Schema); // built once, then kept
     // Comparison and carry-forward read version 2 documents; the disposition is carried with its review.
     const next = buildAnyClashRunDocument(input(undefined));
     expect(carryForwardReviews(v2, next).reviews[key]).toEqual({ status: 'accepted', comment: 'not a clash', disposition: 'ignored' });

@@ -73,7 +73,7 @@ export {
   buildAnyClashRunDocument,
   validateAnyClashRunDocument,
   CLASH_RUN_DOCUMENT_DISPOSITION_VERSION,
-  CLASH_RUN_DOCUMENT_V2_JSON_SCHEMA,
+  getClashRunDocumentV2JsonSchema,
   CLASH_RUN_DOCUMENT_V2_SCHEMA_ID,
   type AnyClashRunDocument,
   type AnyClashRunValidation,

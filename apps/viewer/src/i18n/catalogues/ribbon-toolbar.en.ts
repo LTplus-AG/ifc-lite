@@ -99,7 +99,7 @@ export const ribbonToolbarEn = {
   'ribbon.view.followWork': 'Follow work',
   'ribbon.view.followWorkTooltip': 'Open the Elements tab on selection and Author in edit mode, then hand the tab back',
   'ribbon.view.saveHostView': 'Save view',
-  'ribbon.view.saveHostViewTooltip': 'Hand the current view (camera, visible models, hidden and isolated elements, section) to the app this viewer is embedded in',
+  'ribbon.view.saveHostViewTooltip': 'Send the current view to the app that embeds this viewer',
   'ribbon.view.saveHostViewDone': 'View saved',
   'ribbon.view.saveHostViewFailed': 'The view could not be saved: {reason}',
   'ribbon.view.saveHostViewNoModel': 'Open a model before saving a view',

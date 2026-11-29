@@ -32,6 +32,15 @@ export interface ViewerRuntimeConfig {
    * saved view to show once those models have loaded.
    */
   open?: { processedModel?: ProcessedModelStart; federation?: ProcessedFederationStart; view?: HostSavedView };
+  /** The embedding window's origin: saved views, clash runs and decisions go to it as window messages. */
+  host?: ViewerHostBridgeConfig;
+}
+
+export interface ViewerHostBridgeConfig {
+  /** Exactly the embedding page's origin (`https://…`, `http:` only for a loopback host). */
+  origin: string;
+  /** `'on-submit'` (default): a clash run is sent when the user submits it. `'every-run'`: every finished run. */
+  clashRuns?: 'every-run' | 'on-submit';
 }
 
 /** A model the processing server already processed. */
@@ -185,6 +194,16 @@ function parseOpen(value: unknown): NonNullable<ViewerRuntimeConfig['open']> {
   return { processedModel: processedModel ?? invalid(BAD_OPEN), ...view };
 }
 
+/** An exact origin: what `postMessage` targets and what an incoming message's `origin` is compared with. */
+function parseHost(value: unknown): ViewerHostBridgeConfig {
+  if (!isRecord(value) || typeof value.origin !== 'string') invalid('host.origin');
+  let url: URL;
+  try { url = new URL(value.origin); } catch { invalid('host.origin'); }
+  if (url.origin !== value.origin || !(url.protocol === 'https:' || (url.protocol === 'http:' && isLoopbackHostname(url.hostname)))) invalid('host.origin');
+  if (value.clashRuns !== undefined && value.clashRuns !== 'every-run' && value.clashRuns !== 'on-submit') invalid('host.clashRuns');
+  return { origin: url.origin, ...(value.clashRuns !== undefined ? { clashRuns: value.clashRuns } : {}) };
+}
+
 function parseFeatures(value: unknown): FeatureSelection {
   if (!isRecord(value)) invalid('features must be an object');
   if (value.default !== 'all' && value.default !== 'none') invalid("features.default must be 'all' or 'none'");
@@ -214,6 +233,7 @@ export function parseViewerRuntimeConfig(
   }
   if (value.server !== undefined) config.server = parseServer(value.server, pageUrl);
   if (value.open !== undefined) config.open = parseOpen(value.open);
+  if (value.host !== undefined) config.host = parseHost(value.host);
   return config;
 }
 

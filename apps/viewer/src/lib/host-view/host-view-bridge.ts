@@ -44,24 +44,34 @@ export function subscribeHostViewSave(notify: () => void): () => void {
   return () => { availability.delete(notify); };
 }
 
-/** The current view, in the shape `applyView` and `open.view` accept. Rejects when no model is shown or the renderer is not ready. */
+/** The only dynamic import here (see host-view-runtime.ts). */
+const runtime = () => import('./host-view-runtime');
+
+/** The current view, in the shape `applyView` and `open.view` accept. Rejects before the renderer is ready. */
 export function captureView(): Promise<HostSavedView> {
-  return import('./host-view-capture').then(({ captureHostView }) => captureHostView());
+  return runtime().then(({ captureHostView }) => captureHostView());
+}
+
+/** The "Save view" command. */
+export function saveViewFromCommand(): Promise<void> {
+  return runtime().then(({ runSaveHostView }) => runSaveHostView());
 }
 
 /** Apply a view now. The view is checked first; a malformed one rejects with a `HostViewError`. */
 export function applyView(view: unknown): Promise<HostViewApplyReport> {
   let parsed: HostSavedView;
   try { parsed = parseHostSavedView(view); } catch (err) { return Promise.reject(asError(err)); }
-  return import('./host-view-apply').then(({ applyHostView }) => applyHostView(parsed));
+  return runtime().then(({ applyHostView }) => applyHostView(parsed));
 }
+
+const listenerFailed = (err: unknown) => { console.error('[host view] listener failed', err); };
 
 function deliver(listener: HostViewSavedListener, event: HostViewSavedEvent): void {
   try {
     const result = listener(event);
-    if (result instanceof Promise) result.catch((err: unknown) => { console.error('[host view] listener failed', err); });
+    if (result instanceof Promise) result.catch(listenerFailed);
   } catch (err) {
-    console.error('[host view] listener failed', err);
+    listenerFailed(err);
   }
 }
 
@@ -83,7 +93,7 @@ export async function saveViewToHost(): Promise<HostViewSavedEvent> {
  * so a newer model request (a file the user opened) never gets it.
  */
 export function applyStartView(view: HostSavedView): Promise<void> {
-  return import('./host-view-apply').then(({ applyHostViewAfterLoad }) => applyHostViewAfterLoad(view)).then(
+  return runtime().then(({ applyHostViewAfterLoad }) => applyHostViewAfterLoad(view)).then(
     (report) => { if (report.missingModels.length || report.missingElements) console.info('[viewer config] open.view applied in part', report); },
     (err: unknown) => { console.error('[viewer config] open.view could not be applied', err); },
   );

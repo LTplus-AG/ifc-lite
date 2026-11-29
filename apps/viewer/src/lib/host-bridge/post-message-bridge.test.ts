@@ -1,0 +1,138 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * The window-message bridge a host uses with a stock build: views, clash runs
+ * and decisions go to exactly the configured origin, requests are read only
+ * from the embedding window at that origin, and a saved view and a decision
+ * round-trip through it. Driven through the real handle calls.
+ */
+
+import '@/test/setup-dom.js';
+import { afterEach, beforeEach, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { Camera, type Renderer } from '@ifc-lite/renderer';
+import { clashReviewKey, type Clash, type ClashResult } from '@ifc-lite/clash';
+import { useViewerStore } from '@/store';
+import { setGlobalRendererRef } from '@/lib/renderer-ref';
+import { applyView, captureView, onViewSaved, resetHostViewsForTests, saveViewToHost } from '@/lib/host-view/host-view-bridge';
+import { onClashRunComplete } from '@/lib/clash/host-run-listeners';
+import { notifyClashRunComplete } from '@/lib/clash/host-run-document';
+import { onClashDecision, resetClashDecisionsForTests } from '@/lib/clash/host-decisions';
+import { applyClashDecisions } from '@/lib/clash/host-decisions-apply';
+import { submitClashRunToHost } from '@/lib/clash/host-run-submit';
+import { parseViewerRuntimeConfig, ViewerConfigError } from '@/lib/features/runtime-config';
+import { startHostBridge, type BridgeEnvironment } from './post-message-bridge';
+
+const HOST = 'https://host.example';
+const SHA = 'a'.repeat(64);
+const handle = { applyView, captureView, onViewSaved, onClashRunComplete, onClashDecision, applyClashDecisions };
+const clash: Clash = {
+  id: 'r1:arch:struct',
+  a: { key: '0K7w7JN4X3Ae9wq8z_zF2v', ref: 10, model: 'arch', tag: 'IfcWall' },
+  b: { key: '1hOSvn6df7F8_7GcBWlRGQ', ref: 20, model: 'struct', tag: 'IfcBeam' },
+  rule: 'r1', status: 'hard', distance: -0.02, distanceKind: 'estimate',
+  point: [0, 0, 0], bounds: { min: [0, 0, 0], max: [1, 1, 1] }, severity: 'major',
+};
+const result: ClashResult = {
+  clashes: [clash],
+  summary: { total: 1, byRule: {}, byTypePair: {}, bySeverity: { critical: 0, major: 1, minor: 0, info: 0 } },
+  rulesRun: [{ id: 'r1', name: 'Walls vs beams', a: 'IfcWall*', b: 'IfcBeam*', mode: 'hard' }],
+  settings: { tolerance: 0.002, excludeVoidsAndHosts: true },
+};
+const models = new Map([['arch', { id: 'arch', name: 'arch.ifc' }], ['struct', { id: 'struct', name: 'struct.ifc' }]]);
+const federation = { id: 'f', slots: [
+  { slot: 'arch', label: 'Architecture', sha256: SHA, bytes: 1, name: 'arch.ifc', visible: true },
+  { slot: 'struct', label: 'Structure', sha256: 'b'.repeat(64), bytes: 1, name: 'struct.ifc', visible: true },
+] };
+
+interface Posted { message: { source: string; type: string; payload: Record<string, unknown> }; origin: string }
+let posted: Posted[];
+let deliver: (event: { origin: string; source: unknown; data: unknown }) => void;
+let stop: () => void;
+const parent = { postMessage: (message: unknown, origin: string) => { posted.push({ message: message as Posted['message'], origin }); } };
+const env: BridgeEnvironment = { target: parent, listen: (listener) => { deliver = listener; return () => {}; } };
+const ofType = (type: string) => posted.filter((p) => p.message.type === type).map((p) => p.message.payload);
+const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+beforeEach(() => {
+  posted = [];
+  resetHostViewsForTests();
+  const camera = new Camera();
+  camera.setPosition(0, 4, 10);
+  camera.setTarget(0, 0, 0);
+  setGlobalRendererRef({ current: { getCamera: () => camera } as unknown as Renderer });
+  useViewerStore.setState({ models: new Map(), geometryResult: null, ifcDataStore: null, hiddenEntities: new Set(), isolatedEntities: null, clashReviews: new Map(), clashResult: null });
+  stop = startHostBridge({ origin: HOST }, handle, federation, env);
+});
+
+afterEach(() => {
+  stop();
+  setGlobalRendererRef(null);
+  resetHostViewsForTests();
+  resetClashDecisionsForTests();
+});
+
+describe('host window-message bridge', () => {
+  it('says it is ready, to the configured origin only, and offers Save view', () => {
+    assert.deepEqual(posted, [{ message: { source: 'ifc-lite-viewer', version: 1, type: 'ready', payload: { clashRuns: 'on-submit' } }, origin: HOST }]);
+  });
+
+  it('round-trips a saved view: Save view posts it, apply-view applies it and replies', async () => {
+    await saveViewToHost();
+    const [saved] = ofType('view-saved');
+    assert.equal(saved.ok, true);
+    const view = saved.view as { camera: { position: number[] } };
+    deliver({ origin: HOST, source: parent, data: { target: 'ifc-lite-viewer', id: 7, type: 'apply-view', payload: view } });
+    await settle(); await settle();
+    assert.deepEqual(ofType('reply'), [{ id: 7, ok: true, result: { missingModels: [], missingElements: 0 } }]);
+    deliver({ origin: HOST, source: parent, data: { target: 'ifc-lite-viewer', id: 8, type: 'capture-view' } });
+    await settle(); await settle();
+    const again = ofType('reply')[1];
+    assert.equal(again.ok, true);
+    assert.deepEqual((again.result as typeof view).camera.position.map((n) => Math.round(n * 1e6) / 1e6), view.camera.position.map((n) => Math.round(n * 1e6) / 1e6));
+  });
+
+  it('ignores messages from another origin or window, and answers an unknown request with an error', async () => {
+    deliver({ origin: 'https://evil.example', source: parent, data: { target: 'ifc-lite-viewer', id: 1, type: 'capture-view' } });
+    deliver({ origin: HOST, source: {}, data: { target: 'ifc-lite-viewer', id: 2, type: 'capture-view' } });
+    deliver({ origin: HOST, source: parent, data: { target: 'ifc-lite-viewer', id: 3, type: 'delete-everything' } });
+    await settle();
+    assert.deepEqual(ofType('reply'), [{ id: 3, ok: false, error: 'unknown message type "delete-everything"' }]);
+  });
+
+  it('sends a submitted run pinned to the federation slots, and each decision with its finding; host decisions come back silently', async () => {
+    await notifyClashRunComplete(result, { models, presets: [], exclusions: new Set(), exclusionRules: [], tagInputs: null, rules: [], elementTypes: [] });
+    assert.deepEqual(ofType('clash-run'), [], 'on-submit by default: nothing at publish');
+    useViewerStore.setState({ clashResult: result });
+    assert.equal(await submitClashRunToHost(), 'submitted');
+    const [run] = ofType('clash-run');
+    const document = run.document as { manifest: { slots: Array<{ slot: string; sha256: string | null }> }; findings: Array<{ id: string; key: string }> };
+    assert.deepEqual(document.manifest.slots.map((s) => [s.slot, s.sha256]), [['arch', SHA], ['struct', 'b'.repeat(64)]]);
+
+    useViewerStore.getState().setClashReview(clashReviewKey(clash), { status: 'ignored', comment: 'sleeve' });
+    const [decision] = ofType('clash-decision');
+    assert.equal((decision.review as { status: string }).status, 'ignored');
+    assert.deepEqual(decision.findings, [{ id: document.findings[0].id, key: document.findings[0].key }]);
+
+    deliver({ origin: HOST, source: parent, data: { target: 'ifc-lite-viewer', id: 9, type: 'apply-clash-decisions', payload: [{ legacyKey: clashReviewKey(clash), status: 'accepted' }] } });
+    await settle();
+    assert.deepEqual(ofType('reply'), [{ id: 9, ok: true, result: 1 }]);
+    assert.equal(ofType('clash-decision').length, 1, 'not echoed back');
+    assert.equal(useViewerStore.getState().clashReviews.get(clashReviewKey(clash))?.status, 'accepted');
+  });
+});
+
+describe('host configuration member', () => {
+  it('keeps an exact origin and the clash delivery', () => {
+    assert.deepEqual(parseViewerRuntimeConfig({ version: 1, host: { origin: HOST, clashRuns: 'every-run' } }, 'https://viewer.example/').host, { origin: HOST, clashRuns: 'every-run' });
+    assert.deepEqual(parseViewerRuntimeConfig({ version: 1, host: { origin: 'http://localhost:5173' } }, 'https://viewer.example/').host, { origin: 'http://localhost:5173' });
+  });
+
+  for (const origin of ['*', 'https://host.example/', 'https://host.example/path', 'http://host.example', 'javascript:alert(1)', '']) {
+    it(`refuses ${JSON.stringify(origin)} as host.origin`, () => {
+      assert.throws(() => parseViewerRuntimeConfig({ version: 1, host: { origin } }, 'https://viewer.example/'), ViewerConfigError);
+    });
+  }
+});

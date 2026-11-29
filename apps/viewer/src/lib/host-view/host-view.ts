@@ -63,10 +63,10 @@ export const MAX_VIEW_ELEMENTS = 200_000;
 const MAX_VIEW_PLANES = 64;
 const MAX_REF_LENGTH = 128;
 
-/** Why a view was refused; the message names the member. */
+/** Why a view was refused; the message names the member (the rules are in docs/guide/viewer-deployment-config.md). */
 export class HostViewError extends Error {
   constructor(what: string) {
-    super(`The saved view is invalid: ${what}`);
+    super(`Invalid saved view: ${what}`);
     this.name = 'HostViewError';
   }
 }
@@ -81,21 +81,21 @@ function ref(value: unknown): value is string {
 }
 
 function vec3(value: unknown, where: string, nonZero = false): HostViewVec3 {
-  if (!Array.isArray(value) || value.length !== 3 || !value.every((n) => typeof n === 'number' && Number.isFinite(n))) bad(`${where} must be three finite numbers`);
+  if (!Array.isArray(value) || value.length !== 3 || !value.every((n) => typeof n === 'number' && Number.isFinite(n))) bad(where);
   const v = value as number[];
-  if (nonZero && v[0] === 0 && v[1] === 0 && v[2] === 0) bad(`${where} must not be zero`);
+  if (nonZero && v[0] === 0 && v[1] === 0 && v[2] === 0) bad(where);
   return [v[0], v[1], v[2]];
 }
 
 function positive(value: unknown, where: string): number {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) bad(`${where} must be a positive number`);
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) bad(where);
   return value as number;
 }
 
 function camera(value: unknown): HostViewCamera {
   if (!isRecord(value)) return bad('camera');
   const projection = value.projection;
-  if (projection !== 'perspective' && projection !== 'orthographic') bad("camera.projection must be 'perspective' or 'orthographic'");
+  if (projection !== 'perspective' && projection !== 'orthographic') bad('camera.projection');
   const out: HostViewCamera = {
     projection: projection as HostViewCamera['projection'],
     position: vec3(value.position, 'camera.position'),
@@ -104,7 +104,7 @@ function camera(value: unknown): HostViewCamera {
   };
   if (value.fieldOfView !== undefined) {
     const fov = positive(value.fieldOfView, 'camera.fieldOfView');
-    if (fov >= 180) bad('camera.fieldOfView must be below 180 degrees');
+    if (fov >= 180) bad('camera.fieldOfView');
     out.fieldOfView = fov;
   }
   if (value.viewToWorldScale !== undefined || projection === 'orthographic') out.viewToWorldScale = positive(value.viewToWorldScale, 'camera.viewToWorldScale');
@@ -112,7 +112,7 @@ function camera(value: unknown): HostViewCamera {
 }
 
 function elements(value: unknown, where: string): HostViewElement[] {
-  if (!Array.isArray(value) || value.length > MAX_VIEW_ELEMENTS) return bad(`${where} must be a list of at most ${MAX_VIEW_ELEMENTS} elements`);
+  if (!Array.isArray(value) || value.length > MAX_VIEW_ELEMENTS) return bad(where);
   const out: HostViewElement[] = [];
   for (let i = 0; i < value.length; i++) {
     const entry: unknown = value[i];
@@ -129,19 +129,19 @@ function elements(value: unknown, where: string): HostViewElement[] {
  * whole view, so a host never gets half of what it stored.
  */
 export function parseHostSavedView(value: unknown): HostSavedView {
-  if (!isRecord(value)) return bad('expected an object');
-  if (value.version !== 1) bad(`unsupported version ${JSON.stringify(value.version)}; this viewer reads version 1`);
+  if (!isRecord(value)) return bad('not an object');
+  if (value.version !== 1) bad('version');
   const view: HostSavedView = { version: 1, camera: camera(value.camera) };
   if (value.models !== undefined) {
     const visible = isRecord(value.models) ? value.models.visible : undefined;
-    if (!Array.isArray(visible) || !visible.every(ref)) bad('models.visible must be a list of model ids');
+    if (!Array.isArray(visible) || !visible.every(ref)) bad('models.visible');
     view.models = { visible: [...new Set(visible as string[])] };
   }
   if (value.hidden !== undefined) view.hidden = elements(value.hidden, 'hidden');
   if (value.isolated !== undefined) view.isolated = elements(value.isolated, 'isolated');
   if (value.section !== undefined) {
     const planes = isRecord(value.section) ? value.section.planes : undefined;
-    if (!Array.isArray(planes) || planes.length > MAX_VIEW_PLANES) bad(`section.planes must be a list of at most ${MAX_VIEW_PLANES} planes`);
+    if (!Array.isArray(planes) || planes.length > MAX_VIEW_PLANES) bad('section.planes');
     view.section = {
       planes: (planes as unknown[]).map((plane, i) => {
         if (!isRecord(plane)) return bad(`section.planes[${i}]`);

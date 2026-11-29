@@ -44,7 +44,7 @@ export const clashToolsEn = {
   'clashTools.export.bcfArchiveMenu': 'BCF archive…',
   'clashTools.export.csvMenu': 'CSV table',
   'clashTools.host.submitButton': 'Submit to host',
-  'clashTools.host.submitTooltip': 'Hand this clash run to the app this viewer is embedded in',
+  'clashTools.host.submitTooltip': 'Send this clash run to the app that embeds this viewer',
   'clashTools.host.submitted': 'Clash run submitted',
   'clashTools.host.noRun': 'Run a clash check first: there is no current run to submit',
   'clashTools.host.failed': 'The clash run could not be submitted',

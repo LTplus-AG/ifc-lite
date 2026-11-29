@@ -6,7 +6,7 @@
 import { BookmarkPlus, LocateFixed, Move, RotateCcw, RotateCw, ZoomIn, ZoomOut } from 'lucide-react';
 import { Spatial } from '@/icons';
 import { useViewerStore } from '@/store';
-import { hostViewSaveAvailable } from '@/lib/host-view/host-view-bridge';
+import { hostViewSaveAvailable, saveViewFromCommand } from '@/lib/host-view/host-view-bridge';
 import type { CameraCommandId } from './toolbar/camera-commands';
 import type { SurfaceCommandDefinition, SurfaceCommandState } from './surface-commands';
 
@@ -25,7 +25,7 @@ export const RIBBON_VIEW_SURFACE_COMMANDS: readonly (SurfaceCommandDefinition & 
     keywords: 'save view camera viewpoint bookmark host', category: 'View', icon: BookmarkPlus,
     surfaces: paletteAndRibbon,
     enabled: () => hostViewSaveAvailable(),
-    run: () => { void import('@/lib/host-view/host-view-save-command').then(({ runSaveHostView }) => runSaveHostView()); },
+    run: () => { void saveViewFromCommand(); },
   },
   {
     id: 'view:centreline', labelKey: 'ribbon.view.centreline',

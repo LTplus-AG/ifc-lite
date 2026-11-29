@@ -14,6 +14,7 @@ import { toast } from '@/components/ui/toast';
 import { useTranslation } from '@/i18n';
 import { useViewerStore } from '@/store';
 import { clashRunSubmitAvailable, subscribeClashRunSubmit } from '@/lib/clash/host-run-listeners';
+import { submitClashRunToHost } from '@/lib/clash/host-run-submit';
 
 export function ClashHostSubmitButton() {
   const { t } = useTranslation();
@@ -24,7 +25,6 @@ export function ClashHostSubmitButton() {
   const submit = async (): Promise<void> => {
     setSubmitting(true);
     try {
-      const { submitClashRunToHost } = await import('@/lib/clash/host-run-submit');
       const outcome = await submitClashRunToHost();
       if (outcome === 'submitted') toast.success(t('clashTools.host.submitted'));
       else toast.info(t('clashTools.host.noRun'));

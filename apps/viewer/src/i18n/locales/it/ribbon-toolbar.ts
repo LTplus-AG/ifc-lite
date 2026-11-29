@@ -88,7 +88,7 @@ export const ribbonToolbarIt = {
   'ribbon.view.followWork': 'Segui il lavoro',
   'ribbon.view.followWorkTooltip': 'Apre la scheda Elementi alla selezione e Modellazione in modalità di modifica, poi restituisce la scheda',
   'ribbon.view.saveHostView': 'Salva vista',
-  'ribbon.view.saveHostViewTooltip': 'Passa la vista corrente (camera, modelli visibili, elementi nascosti e isolati, sezione) all’applicazione in cui è incorporato questo visualizzatore',
+  'ribbon.view.saveHostViewTooltip': 'Invia la vista corrente all’applicazione che incorpora questo visualizzatore',
   'ribbon.view.saveHostViewDone': 'Vista salvata',
   'ribbon.view.saveHostViewFailed': 'Impossibile salvare la vista: {reason}',
   'ribbon.view.saveHostViewNoModel': 'Apri un modello prima di salvare una vista',

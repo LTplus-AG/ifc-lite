@@ -33,6 +33,7 @@ A host that embeds or deploys the viewer for its users can choose which features
 | `open.processedModel` | A model the processing server has already processed, opened as soon as the viewer mounts. `sha256` is the SHA-256 of the source IFC (64 hex characters, either case). `bytes` is its size in bytes, a whole number; `0` when unknown (the model then streams and its size shows as unknown). `name` is the non-empty name to show. It needs a processing server: `server.url`, or the build's `VITE_IFC_SERVER_URL`. The IFC itself never reaches the browser: the viewer asks the processing server for the stored result by hash. With `open` set, a `?processed=` or `?model=` in the page URL is ignored and a collaboration link (`?room=`) does not join its room (each logged once), so none of them replaces the host's model. A host entry can also start a model with the `mountViewer` option `processedModel`. The returned handle has `openProcessedModel(model, options?)` to open one later and `setProcessingServerUrl(url)` to change the default processing server. See [opening processed models](./server.md#opening-a-stored-result-without-the-file). |
 | `open.federation` | Several processed models opened together as one federation. `id` names the federation (non-empty, at most 128 characters). `slots` lists 1 to 64 models; the first is the primary model, the others join it. Each slot has `slot` (the host's stable id for it, unique in the federation, at most 128 characters; the loaded model keeps it as its id), `label` (what the model list shows, at most 120 characters), `sha256`, `bytes` and `name` (as in `open.processedModel`), `visible` (whether it starts shown), and an optional `transform`. When `federation` is present the viewer uses it and ignores `processedModel`; see [Opening a federation](#opening-a-federation). |
 | `open.view` | A saved view to show once the models named beside it (`processedModel` or `federation`) have loaded: the camera, which models are shown, the hidden or isolated elements, and section planes. Checked like the rest: a malformed view refuses the configuration. See [Saved views](#saved-views). Older viewers ignore it. |
+| `host.origin` | The exact origin of the page that embeds the viewer (`https://…`, or `http:` for `localhost`, `127.0.0.1`, `[::1]`; no path, no trailing slash). The viewer then talks to that page with window messages: see [Talking to the embedding page](#talking-to-the-embedding-page). `host.clashRuns` is `on-submit` (default) or `every-run`. |
 
 Members this version does not know are ignored, so a configuration written for a newer viewer still loads. Members it does know are checked strictly: a malformed `server` or `open` refuses the whole configuration, like any other invalid member.
 
@@ -107,6 +108,22 @@ An entry that mounts the viewer itself has the same calls on the handle `mountVi
 `onClashRunComplete(listener, options)` hands the host each clash run as a run document (`@ifc-lite/clash`, `CLASH_RUN_DOCUMENT_JSON_SCHEMA`). With `options.delivery: 'on-submit'` a run is delivered only when the user chooses **Submit to host** in the clash panel, which is shown while such a listener is registered; the default `'every-run'` delivers every finished run.
 
 Each clash can be marked open, resolved, accepted or ignored. `onClashDecision(listener, options)` calls the listener on every decision with `{ legacyKey, review, findings, run }`: `review` is the status with the optional comment and time, and `findings` lists the `id` and slot-qualified `key` of the matching findings in the latest run document delivered with the same `options` object (pass the object you gave `onClashRunComplete`). A decision set back to open with no comment is delivered too, so the host can clear its copy. To show stored decisions when the viewer opens again, pass them to `applyClashDecisions([{ legacyKey, status, comment }])`; they are not delivered back to `onClashDecision`.
+
+## Talking to the embedding page
+
+A stock build has no handle a host page can call. With `host.origin` set, the viewer exchanges window messages with the window that embeds it (the parent frame, else the opener), and only with it: messages go to exactly `host.origin`, and a message from another window or origin is ignored.
+
+Messages from the viewer are `{ "source": "ifc-lite-viewer", "version": 1, "type", "payload" }`:
+
+| `type` | `payload` |
+|---|---|
+| `ready` | `{ clashRuns }`, once the viewer has mounted. |
+| `view-saved` | `{ ok: true, view }` when the user chooses **Save view**, or `{ ok: false, error }`. |
+| `clash-run` | `{ ok: true, document }`: a run document, slots pinned to the federation's `slot` and `sha256`. Sent when the user submits the run, or after every run with `clashRuns: "every-run"`. |
+| `clash-decision` | `{ legacyKey, review, findings, run }`, as `onClashDecision` delivers it. |
+| `reply` | `{ id, ok, result }` or `{ id, ok: false, error }`, answering a request. |
+
+Requests to the viewer are `{ "target": "ifc-lite-viewer", "id", "type", "payload" }` with `type` `apply-view` (payload: a saved view; result: `{ missingModels, missingElements }`), `capture-view` (result: the current view) or `apply-clash-decisions` (payload: `[{ legacyKey, status, comment? }]`; result: how many were written).
 
 ## The feature catalogue
 

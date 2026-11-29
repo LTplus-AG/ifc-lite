@@ -183,6 +183,9 @@ export function mountViewer(container: HTMLElement, options: ViewerBootstrapOpti
   void startLocales(config?.locale);
   // The processing server and a start model; the viewer's autoload takes the request once it mounts.
   const handle: ViewerHandle = { ...applyProcessingConfig(config, options.processedModel), onClashRunComplete, onClashDecision, applyClashDecisions, applyView, captureView, onViewSaved };
+  // A stock build embedded by a host: the same calls as window messages (lib/host-bridge), only when configured.
+  const host = config?.host;
+  if (host) void import('./lib/host-bridge/post-message-bridge').then(({ startHostBridge }) => startHostBridge(host, handle, config?.open?.federation), (error: unknown) => console.error('[host bridge] not started', error));
   // Pull the engine binary down before a local pick, once the start model is known.
   scheduleWasmPrewarm();
   // The model tree's icon font, a third-party request; viewer only (the embed has no tree).

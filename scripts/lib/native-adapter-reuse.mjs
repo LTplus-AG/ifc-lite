@@ -295,12 +295,14 @@ export const REUSE_CONDITIONS = {
 };
 /** The `changes` step that hashes the inputs; only a set switch runs it. */
 export const HASH_STEP_IF = `(vars.${REUSE_VAR} == 'on' || vars.${REUSE_VAR} == 'shadow') && (steps.lane.outputs.batch == 'true' || startsWith(github.head_ref, 'mergify/merge-queue/')) && steps.noop.outputs.noop != 'true' && steps.nativeadapter.outputs.native_adapter != 'false'`;
+/** A literal GitHub expression, built so no string holds a template-looking `${`. */
+const gh = (e) => '$' + '{{ ' + e + ' }}';
 /** Lines the aggregate must carry: reuse and verdict are evidence, the adapter is judged, a skip needs a numeric reused run. */
 export const AGGREGATE_LINES = [
   '              native-adapter-reuse|native-adapter-verdict)',
-  '          na_result="${{ needs.native-adapter.result }}"',
-  '          na_reuse="${{ needs.native-adapter-reuse.outputs.reuse }}"',
-  '          reused_run="${{ needs.native-adapter-reuse.outputs.reused_run }}"',
+  `          na_result="${gh('needs.native-adapter.result')}"`,
+  `          na_reuse="${gh('needs.native-adapter-reuse.outputs.reuse')}"`,
+  `          reused_run="${gh('needs.native-adapter-reuse.outputs.reused_run')}"`,
   '          if [[ "$na_result" == skipped && "$na_batch" == true && "$na_noop" != true && "$na_decision" != false ]]; then',
   '            if [[ "$na_reuse" == true && "$reused_run" =~ ^[0-9]+$ ]]; then',
 ];

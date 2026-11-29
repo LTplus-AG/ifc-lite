@@ -510,3 +510,143 @@ fn hole_across_the_seam_of_a_closed_surface_is_cut_out() {
         assert!(!inside, "vertex {p:?} in the hole");
     }
 }
+
+/// Surface `#10` of degree `(p, q)` through the control net `rows` (row k
+/// at u = k / (rows - 1)), clamped on `[0, 1]` both ways, its points from
+/// `#20000` on so loops (from `#1000`) never meet them.
+fn bezier_patch(rows: &[Vec<[f64; 3]>]) -> String {
+    let (p, q) = (rows.len() - 1, rows[0].len() - 1);
+    let mut out = String::new();
+    let mut next = 20000;
+    let mut net = Vec::new();
+    for row in rows {
+        let mut ids = Vec::new();
+        for c in row {
+            out.push_str(&format!("#{next}=IFCCARTESIANPOINT(({:?},{:?},{:?}));\n", c[0], c[1], c[2]));
+            ids.push(format!("#{next}"));
+            next += 1;
+        }
+        net.push(format!("({})", ids.join(",")));
+    }
+    out.push_str(&format!(
+        "#10=IFCBSPLINESURFACEWITHKNOTS({p},{q},({}),.UNSPECIFIED.,.F.,.F.,.F.,({},{}),({},{}),(0.,1.),(0.,1.),.UNSPECIFIED.);\n",
+        net.join(","),
+        p + 1,
+        p + 1,
+        q + 1,
+        q + 1
+    ));
+    out
+}
+
+/// The longest triangle edge of a mesh.
+fn longest_edge((positions, indices): &(Vec<f32>, Vec<u32>)) -> f64 {
+    let at = |i: u32| Vector3::new(positions[i as usize * 3] as f64, positions[i as usize * 3 + 1] as f64, positions[i as usize * 3 + 2] as f64);
+    indices.chunks_exact(3).flat_map(|t| [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])]).map(|(a, b)| (at(a) - at(b)).norm()).fold(0.0, f64::max)
+}
+
+/// A side of the buildingSMART Annex E advanced-brep cube: a twisted
+/// bilinear patch bounded by its four corners, a loop round the whole
+/// domain. Zipped from those four points straight to the grid's first
+/// interior row, a triangle spanned a whole 1.22 m edge and sat 21 mm off
+/// the surface. Each edge is split where it crosses a grid line (on the
+/// edge itself, so the neighbour sharing it sees a T-junction, not a gap),
+/// and the band is one grid cell wide like the untrimmed grid.
+#[test]
+fn whole_domain_loop_of_four_corners_is_meshed_one_grid_cell_wide() {
+    let (c, d) = (0.683012701892219, 0.183012701892219);
+    let (a, b, top_a, top_b) = ([-0.5, -0.5, 0.0], [0.5, -0.5, 0.0], [d, -c, 1.0], [c, d, 1.0]);
+    let source = polyloop_face(&bezier_patch(&[vec![a, b], vec![top_a, top_b]]), &[vec![a, top_a, top_b, b]]);
+    let (trimmed, full) = (mesh(&source, None), untrimmed(&source));
+    // |Su x Sv| by the midpoint rule; the mesh is to be as near it as the
+    // untrimmed grid is (that zip was 1.7% over, the grid 0.5%).
+    let v = |p: [f64; 3]| Vector3::new(p[0], p[1], p[2]);
+    let (a3, b3, ta, tb) = (v(a), v(b), v(top_a), v(top_b));
+    let n = 200;
+    let exact: f64 = (0..n * n)
+        .map(|k| (((k / n) as f64 + 0.5) / n as f64, ((k % n) as f64 + 0.5) / n as f64))
+        .map(|(s, t)| ((ta - a3) * (1.0 - t) + (tb - b3) * t).cross(&((b3 - a3) * (1.0 - s) + (tb - ta) * s)).norm())
+        .sum::<f64>()
+        / (n * n) as f64;
+    let (got, grid) = (area(&trimmed), area(&full));
+    assert!((got - exact).abs() <= (grid - exact).abs() + 1e-4, "area {got}, exact {exact}, untrimmed grid {grid}");
+    let (got, cell) = (longest_edge(&trimmed), longest_edge(&full));
+    assert!(got <= cell * 1.01, "longest edge {got}, the untrimmed grid's {cell}");
+    let used: Vec<[f32; 3]> = trimmed.1.iter().map(|&i| [0, 1, 2].map(|k| trimmed.0[i as usize * 3 + k])).collect();
+    for p in [a, top_a, top_b, b] {
+        assert!(used.contains(&p.map(|x| x as f32)), "corner {p:?} is not a vertex");
+    }
+}
+
+/// The rational sphere `|p| = 1` from latitude -60 to +60 degrees: u round
+/// the z axis (closed), v along the meridian, degree 2 both ways.
+fn sphere_zone() -> String {
+    let (w, a) = (std::f64::consts::FRAC_1_SQRT_2, 60f64.to_radians());
+    let circle = [(1., 0., 1.), (1., 1., w), (0., 1., 1.), (-1., 1., w), (-1., 0., 1.), (-1., -1., w), (0., -1., 1.), (1., -1., w), (1., 0., 1.)];
+    let meridian = [(a.cos(), -a.sin(), 1.0), (1.0 / a.cos(), 0.0, a.cos()), (a.cos(), a.sin(), 1.0)];
+    let mut out = String::new();
+    let (mut rows, mut weights) = (Vec::new(), Vec::new());
+    for (k, (x, y, wc)) in circle.iter().enumerate() {
+        let mut ids = Vec::new();
+        for (m, (r, z, _)) in meridian.iter().enumerate() {
+            let id = 100 + 3 * k + m;
+            out.push_str(&format!("#{id}=IFCCARTESIANPOINT(({:?},{:?},{z:?}));\n", x * r, y * r));
+            ids.push(format!("#{id}"));
+        }
+        rows.push(format!("({})", ids.join(",")));
+        weights.push(format!("({})", meridian.iter().map(|(_, _, wm)| format!("{:?}", wc * wm)).collect::<Vec<_>>().join(",")));
+    }
+    out.push_str(&format!(
+        "#10=IFCRATIONALBSPLINESURFACEWITHKNOTS(2,2,({}),.UNSPECIFIED.,.T.,.F.,.F.,(3,2,2,2,3),(3,3),(0.,0.25,0.5,0.75,1.),(0.,1.),.UNSPECIFIED.,({}));\n",
+        rows.join(","),
+        weights.join(",")
+    ));
+    out
+}
+
+/// The sphere zone bounded by its two edge circles: two rings round the
+/// closed direction, joined by seam edges that run up the meridian inside
+/// the face. A straight chord there cut 0.34 deep into the sphere and the
+/// area came out 11.31 for 10.88; the seam now carries surface points.
+#[test]
+fn band_seam_follows_a_curved_profile() {
+    use std::f64::consts::{PI, TAU};
+    let a = 60f64.to_radians();
+    let edge = |from: f64, to: f64, z: f64| -> Vec<[f64; 3]> {
+        let mut ring: Vec<[f64; 3]> = circle_points(from, to, 32, z).into_iter().map(|p| [p[0] * a.cos(), p[1] * a.cos(), z]).collect();
+        ring.pop();
+        ring
+    };
+    let band = mesh(&polyloop_face(&sphere_zone(), &[edge(0.0, TAU, -a.sin()), edge(TAU, 0.0, a.sin())]), None);
+    let expected = 4.0 * PI * a.sin();
+    let got = area(&band);
+    assert!((got - expected).abs() < 0.02 * expected, "zone area {got}, expected {expected}");
+    let (positions, indices) = &band;
+    for (t, n) in indices.chunks_exact(3).zip(normals(positions, indices)) {
+        let c = t.iter().fold(Vector3::zeros(), |c, &i| {
+            let b = i as usize * 3;
+            c + Vector3::new(positions[b] as f64, positions[b + 1] as f64, positions[b + 2] as f64) / 3.0
+        });
+        assert!(1.0 - c.norm() < 0.03, "triangle {t:?} sags {} into the sphere", 1.0 - c.norm());
+        assert!(n.normalize().dot(&c.normalize()) > 30f64.to_radians().cos(), "triangle {t:?} is tilted off the sphere's normal");
+    }
+}
+
+/// A degree-30 patch (`z = x^2`) and a 4000-point loop 1e-3 above it,
+/// inside the reach, so every point inverts at a degree-30 cost: the face's
+/// work budget runs out and it keeps the untrimmed patch whole rather than
+/// a partial trim.
+#[test]
+fn trim_past_the_work_budget_keeps_the_untrimmed_patch() {
+    let d = 30;
+    let rows: Vec<Vec<[f64; 3]>> = (0..=d).map(|i| (0..=d).map(|j| [i as f64 / d as f64, j as f64 / d as f64, (i * (i - 1)) as f64 / (d * (d - 1)) as f64]).collect()).collect();
+    let ring: Vec<[f64; 3]> = (0..4000)
+        .map(|t| std::f64::consts::TAU * t as f64 / 4000.0)
+        .map(|a| {
+            let (x, y) = (0.5 + 0.3 * a.cos(), 0.5 + 0.3 * a.sin());
+            [x, y, x * x + 1e-3]
+        })
+        .collect();
+    let source = polyloop_face(&bezier_patch(&rows), &[ring]);
+    assert_eq!(mesh(&source, None), untrimmed(&source));
+}

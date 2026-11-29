@@ -20,6 +20,9 @@ pub(super) struct UvPoint {
     /// At a pole, the parameter along the collapsed edge is free:
     /// `Some(true)` frees u, `Some(false)` frees v.
     pub(super) pole: Option<bool>,
+    /// The edge to the next point runs along the seam of a closed direction,
+    /// inside the face, rather than along an authored loop edge.
+    pub(super) seam: bool,
 }
 
 impl UvPoint {
@@ -64,7 +67,7 @@ pub(super) fn invert_rings(sampler: &Sampler, rings: &[Vec<Point3<f64>>]) -> Opt
         for p in ring {
             if let Some(&(_, frees_u, fixed)) = pole_points.iter().find(|(q, _, _)| (q - p).norm() <= sampler.coincident) {
                 let (u, v) = if frees_u { (u0, fixed) } else { (fixed, v0) };
-                uv.push(UvPoint { u, v, xyz: *p, pole: Some(frees_u) });
+                uv.push(UvPoint { u, v, xyz: *p, pole: Some(frees_u), seam: false });
                 continue;
             }
             let Inversion::Found(u, v) = sampler.invert(p, previous, &reach) else { return None };
@@ -72,7 +75,7 @@ pub(super) fn invert_rings(sampler: &Sampler, rings: &[Vec<Point3<f64>>]) -> Opt
                 return None;
             }
             previous = Some((u, v));
-            uv.push(UvPoint { u, v, xyz: *p, pole: None });
+            uv.push(UvPoint { u, v, xyz: *p, pole: None, seam: false });
         }
         out.push(uv);
     }
@@ -154,7 +157,8 @@ fn unwrap(ring: &mut [UvPoint], along_u: bool, span: f64) -> Option<i64> {
 /// The band between two rings each wound once round the closed axis, as one
 /// ring: `a` from `s` to `s + span`, the seam, `b` back from `s + span` to
 /// `s`, the seam again, where `s` is `a`'s first parameter. The seam points
-/// are on each ring's own polyline.
+/// are on each ring's own polyline; the two seam edges are marked, as they
+/// run inside the face.
 fn join_band(a: &[UvPoint], turn_a: i64, b: &[UvPoint], turn_b: i64, along_u: bool, span: f64) -> Option<Vec<UvPoint>> {
     let mut a = a.to_vec();
     if turn_a < 0 {
@@ -163,6 +167,7 @@ fn join_band(a: &[UvPoint], turn_a: i64, b: &[UvPoint], turn_b: i64, along_u: bo
     let s = a[0].get(along_u);
     let mut seam_end = a[0];
     seam_end.set(along_u, s + span);
+    seam_end.seam = true;
     a.push(seam_end);
     // `b` closed by its first point a period on, and the edge that crosses
     // the parameter `s` (modulo the period).
@@ -201,6 +206,7 @@ fn join_band(a: &[UvPoint], turn_a: i64, b: &[UvPoint], turn_b: i64, along_u: bo
         back.reverse();
     }
     a.extend(back);
+    a.last_mut()?.seam = true;
     Some(a)
 }
 

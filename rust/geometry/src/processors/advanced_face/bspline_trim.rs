@@ -10,13 +10,16 @@
 //! the surface's sample grid laid on the rings' box: grid cells wholly inside
 //! as the grid meshes them, the band between them and the rings by the
 //! constrained Delaunay triangulator, or zipped when one loop fills its box.
-//! Loop vertices are the authored loop points and nothing else lies on the
-//! boundary, so the face meets its neighbours where the brep says it does,
-//! as a loop round the whole domain does too; interior vertices are surface
-//! points. Triangles wind counter-clockwise in `(u, v)`, along Su x Sv, as
-//! the untrimmed grid does, and `FacePlan` reverses them for
-//! `SameSense = .F.`. Two rings each wound once round a closed direction
-//! bound the band between them.
+//! Loop vertices are the authored loop points, and where a loop edge longer
+//! than a grid cell crosses a grid line, a point on that edge, so the face
+//! meets its neighbours where the brep says it does (a T-junction at worst,
+//! never a gap), as a loop round the whole domain does too, and no band
+//! triangle spans more than a cell of a long edge. Interior vertices, the
+//! points along a band's seam edges among them, are surface points.
+//! Triangles wind counter-clockwise in `(u, v)`, along Su x Sv, as the
+//! untrimmed grid does, and `FacePlan` reverses them for `SameSense = .F.`.
+//! Two rings each wound once round a closed direction bound the band
+//! between them.
 //!
 //! When the loops cannot be placed on the surface (a point off it or on two
 //! sheets, a ring wound round a closed direction alone, a triangulation that
@@ -120,21 +123,26 @@ fn triangulate(sampler: &Sampler, rings: &[Vec<UvPoint>], whole: bool) -> Option
     let mut xyz: Vec<Point3<f64>> = Vec::new();
     let mut constraints: Vec<(usize, usize)> = Vec::new();
     let mut flat_rings: Vec<Vec<Point2<f64>>> = Vec::new();
+    let to_uv = |g: Point2<f64>| (u_lo + g.x / nx as f64 * du, v_lo + g.y / ny as f64 * dv);
     for ring in rings {
-        let mut flat: Vec<(Point2<f64>, Point3<f64>)> = Vec::with_capacity(ring.len());
+        let mut flat: Vec<RingPoint> = Vec::with_capacity(ring.len());
         for p in ring {
             let g = to_grid(p);
-            if flat.last().is_none_or(|(q, _)| (q - g).norm() > tol::BSPLINE_TRIM_RING_POINT_EPS) {
-                flat.push((g, p.xyz));
+            match flat.last_mut() {
+                // The kept point takes the dropped one's edge onwards.
+                Some(last) if (last.0 - g).norm() <= tol::BSPLINE_TRIM_RING_POINT_EPS => last.2 = p.seam,
+                _ => flat.push((g, p.xyz, p.seam)),
             }
         }
         while flat.len() > 1 && (flat[0].0 - flat[flat.len() - 1].0).norm() <= tol::BSPLINE_TRIM_RING_POINT_EPS {
             flat.pop();
         }
-        let ring2: Vec<Point2<f64>> = flat.iter().map(|(g, _)| *g).collect();
-        if ring2.len() < 3 || ring_area(&ring2).abs() <= tol::BSPLINE_TRIM_RING_AREA_EPS {
+        let corners: Vec<Point2<f64>> = flat.iter().map(|(g, ..)| *g).collect();
+        if corners.len() < 3 || ring_area(&corners).abs() <= tol::BSPLINE_TRIM_RING_AREA_EPS {
             continue;
         }
+        let flat = split_at_grid_lines(&flat, sampler, to_uv);
+        let ring2: Vec<Point2<f64>> = flat.iter().map(|(g, _)| *g).collect();
         let base = points.len();
         constraints.extend((0..ring2.len()).map(|k| (base + k, base + (k + 1) % ring2.len())));
         points.extend_from_slice(&ring2);
@@ -172,6 +180,58 @@ fn triangulate(sampler: &Sampler, rings: &[Vec<UvPoint>], whole: bool) -> Option
         return None;
     }
     Some(mesh_buffers(&xyz, indices))
+}
+
+/// A ring point in grid-cell coordinates, the authored point, and whether
+/// the edge to the next point is a seam edge ([`UvPoint::seam`]).
+type RingPoint = (Point2<f64>, Point3<f64>, bool);
+
+/// `ring` with each edge longer than a grid cell split where it crosses a
+/// grid line, so a band triangle spans one cell of it, not the whole edge.
+/// A loop edge's new points lie on its chord, the edge the neighbour sharing
+/// it draws, so they are T-junctions there, not gaps; a seam edge runs
+/// inside the face, so its new points are on the surface.
+fn split_at_grid_lines(ring: &[RingPoint], sampler: &Sampler, to_uv: impl Fn(Point2<f64>) -> (f64, f64)) -> Vec<(Point2<f64>, Point3<f64>)> {
+    let n = ring.len();
+    let mut out = Vec::with_capacity(n);
+    let mut cuts: Vec<f64> = Vec::new();
+    for k in 0..n {
+        let ((a, from, seam), (b, to, _)) = (ring[k], ring[(k + 1) % n]);
+        out.push((a, from));
+        let (d, length) = (b - a, (b - a).norm());
+        if length <= 1.0 {
+            continue;
+        }
+        cuts.clear();
+        for (start, step) in [(a.x, d.x), (a.y, d.y)] {
+            let (lo, hi) = (start.min(start + step), start.max(start + step));
+            let mut line = lo.floor() + 1.0;
+            while line < hi {
+                cuts.push((line - start) / step);
+                line += 1.0;
+            }
+        }
+        cuts.sort_by(f64::total_cmp);
+        // A cut nearer a point already on the edge than the clearance kept
+        // round ring edges would only leave a sliver.
+        let gap = tol::BSPLINE_TRIM_EDGE_CLEARANCE;
+        let mut last = 0.0;
+        for &t in &cuts {
+            if (t - last) * length <= gap || (1.0 - t) * length <= gap {
+                continue;
+            }
+            last = t;
+            let g = a + d * t;
+            let xyz = if seam {
+                let (u, v) = to_uv(g);
+                sampler.point(u, v)
+            } else {
+                from + (to - from) * t
+            };
+            out.push((g, xyz));
+        }
+    }
+    out
 }
 
 /// The trim grid's full cells ([`full_cells`]) and the vertex of each kept

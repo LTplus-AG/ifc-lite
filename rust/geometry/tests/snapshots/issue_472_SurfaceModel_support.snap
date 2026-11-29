@@ -6,10 +6,10 @@ parse_ok: true
 products_attempted: 3349
 products_non_empty: 13
 process_errors: 3335
-total_triangles: 34857
-total_vertices: 21302
-spike_triangles: 585
-total_surface_area: 12366.362
+total_triangles: 37451
+total_vertices: 23682
+spike_triangles: 640
+total_surface_area: 12366.363
 bbox_min: [7.803, 10.624, -8.300]
 bbox_max: [210.061, 192.225, 2.900]
 types_seen:

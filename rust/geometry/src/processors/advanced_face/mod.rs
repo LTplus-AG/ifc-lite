@@ -70,6 +70,7 @@ static UNTRIMMED_BSPLINE_FACES: AtomicU64 = AtomicU64::new(0);
 /// whole surface because their bounds could not be applied (a loop off the
 /// surface, on two sheets, wound round it alone, a failed triangulation, a
 /// spent work budget). Counted in every build, with or without diagnostics.
+/// Only tests read it for now; nothing surfaces it in a per-item report.
 pub fn take_untrimmed_bspline_faces() -> u64 {
     UNTRIMMED_BSPLINE_FACES.swap(0, Ordering::Relaxed)
 }

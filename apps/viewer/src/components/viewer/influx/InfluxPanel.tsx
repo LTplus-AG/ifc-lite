@@ -9,9 +9,10 @@ import { useTranslation } from '@/i18n/useTranslation';
 import type { TranslationKey } from '@/i18n';
 import { useViewerStore } from '@/store';
 import { resolveEntityRef } from '@/store/resolveEntityRef';
-import { configFields, readInfluxConfig, saveInfluxConfig, type InfluxConfig } from '@/lib/influx/config';
+import { MATCH_ATTRIBUTES, readInfluxConfig, saveInfluxConfig, textConfigFields, type InfluxConfig } from '@/lib/influx/config';
 import { loadInfluxReadings } from '@/lib/influx/load-readings';
-import { influxTargets } from '@/lib/influx/targets';
+import { influxMatchKey, influxTargets } from '@/lib/influx/targets';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import { InfluxHistory } from './InfluxHistory';
 
 const responseColumns = new Set(['result', 'table', '_start', '_stop', '_time', '_value', '_measurement', '_field']);
@@ -34,10 +35,10 @@ export function InfluxPanel() {
   const mutationViews = useViewerStore(s => s.mutationViews);
   const selectedId = useViewerStore(s => s.selectedEntityId);
   const targets = useMemo(() => influxTargets(useViewerStore.getState()), [models, ifcDataStore, mutationViews]);
-  const joined = useMemo(() => data ? matchInfluxSeries(data.latest, targets) : null, [data, targets]);
+  const joined = useMemo(() => data ? matchInfluxSeries(data.latest, targets, influxMatchKey(config.matchAttribute)) : null, [data, targets, config.matchAttribute]);
   const selected = selectedId === null ? null : resolveEntityRef(selectedId);
   const match = joined?.matched.find(item => item.target.modelId === selected?.modelId && item.target.expressId === selected?.expressId);
-  const history = match && data ? data.history.rows.filter(row => row[config.guidTag] === match.target.GlobalId) : [];
+  const history = match && data ? data.history.rows.filter(row => row[config.guidTag] === influxMatchKey(config.matchAttribute)(match.target)) : [];
 
   useEffect(() => () => { generation.current++; request.current?.abort(); }, []);
   function invalidate() {
@@ -74,10 +75,13 @@ export function InfluxPanel() {
     <details open={!data} className="space-y-3">
       <summary className="cursor-pointer">{t('influx.experimental')}</summary>
       <div className="grid grid-cols-1 gap-2">
-        {configFields.map(key => <label key={key} className="grid gap-1">{t(`influx.${key}`)}
+        {textConfigFields.map(key => <label key={key} className="grid gap-1">{t(`influx.${key}`)}
           <Input type={key === 'url' ? 'url' : 'text'} value={config[key]} onChange={event => change(key, event.target.value)} autoComplete="off" />
         </label>)}
         <label className="grid gap-1">{t('influx.token')}<Input type="password" value={token} onChange={event => { invalidate(); setToken(event.target.value); }} autoComplete="off" /></label>
+        <div className="grid gap-1">{t('influx.matchAttribute')}
+          <SegmentedControl label={t('influx.matchAttribute')} value={config.matchAttribute} options={MATCH_ATTRIBUTES.map(value => ({ value, label: value }))} onValueChange={value => change('matchAttribute', value)} />
+        </div>
       </div>
     </details>
     <p className="text-xs text-muted-foreground">{t('influx.bounds')}</p>

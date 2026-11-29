@@ -2,13 +2,21 @@
 
 Open **InfluxDB 2** from the viewer's panel browser (Site group). Load an IFC
 model, enter the InfluxDB URL, organization, bucket, measurement, numeric field,
-GUID tag key (default `ifc_guid`) and an optional display unit. Enter a bucket-read token in
+tag key (default `ifc_guid`) and an optional display unit. Enter a bucket-read token in
 the password field, then click **Load**. Connection settings are saved in browser
 localStorage only when no field contains the raw or URI-encoded token. The token stays in the mounted panel's memory and is discarded
 when the panel unmounts or the page closes; enter it again when reopening.
 
-Select an `IfcSpace` or `IfcSensor` in the loaded model. A unique exact IFC
-`GlobalId` match shows its latest numeric value, timestamp and history line.
+By default the tag value is compared with the element's `GlobalId`. Pipelines
+that tag series by room or sensor name can switch **Compare tag value with** to
+`Name`: the tag key (for example `room`) is then compared with the element's
+`Name`, after any edits. Elements without a `Name` never match. Names are often
+not unique, so a name shared by several elements, or by several series, is
+listed under Ambiguous like a shared GlobalId. A name-to-GlobalId mapping file
+is not supported.
+
+Select an `IfcSpace` or `IfcSensor` in the loaded model. A unique exact match
+(`GlobalId` or `Name`, as chosen) shows its latest numeric value, timestamp and history line.
 Series absent from the model appear under Unmatched. Competing series and
 GlobalIds shared by multiple entities or loaded models appear under Ambiguous;
 none is chosen automatically. Removing a model recomputes that classification.
@@ -32,7 +40,8 @@ CORS requirement. Tokens do not enter viewer exports, URLs or persisted state.
 The viewer's agent operations expose the same panel. `influx.read` returns the
 saved connection selection and the model's IfcSpace and IfcSensor targets, never
 a token. `influx.configure` saves a selection (`url`, `org`, `bucket`,
-`measurement`, `field`, `guidTag`, `unit`) through the same validator as
+`measurement`, `field`, `guidTag`, optional `matchAttribute` of `GlobalId` or
+`Name`, `unit`) through the same validator as
 Connect; it also takes the token for that call and `expected_config_json`, the
 `configuration` `influx.read` returned as a JSON string, and refuses when the saved selection has
 changed since. `influx.query` runs the saved selection with the token passed in
@@ -40,7 +49,7 @@ its `value` field for that call only, under the same 60-minute and
 10,000-sample bounds, and returns the readings with their model matches.
 
 This MVP supports InfluxDB 2 / generated Flux and IFC GlobalId tags only. It
-adds no scene coloring, manual mappings or property/BMS-ID matching. Follow-ups
+adds no scene coloring, mapping files or property/BMS-ID matching. Follow-ups
 include connection testing, polling, stale-data indication, configurable
 lookback and mobile witness coverage. The screenshot witness uses explicitly
 synthetic data seeded to GlobalIds from the committed SketchUp IFC sample.

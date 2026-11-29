@@ -35,6 +35,11 @@ export interface FrameStats {
   batchesNotResident: number;
   /** Batches drawn at their simplified LOD1 index range this frame. */
   batchesAtLod1: number;
+  /**
+   * Batches kept at full detail (never LOD1 or an HLOD proxy) because they hold a selected or hovered
+   * entity, whose highlight must tie with LOD0 (full-detail-batches.ts). A large selection raises it.
+   */
+  batchesFullDetail?: number;
   /** GPU-instanced templates drawn this frame (one draw call each). */
   instancedDrawn: number;
   /** Instanced templates rejected by the frustum test (union world AABB). */
@@ -54,6 +59,8 @@ export interface FrameStats {
    * interaction throttle.
    */
   cpuMs: number;
+  /** Draw stream: nodes culled/drawn, draws and triangles it submitted, bundles (re)recorded. */
+  stream?: import('./draw-stream.js').StreamFrameStats;
 }
 
 /** Minimal structural slice of a GPU buffer (real `GPUBuffer` satisfies it). */
@@ -69,6 +76,7 @@ interface BatchLike {
   uniformSlot?: SizedBuffer;
   /** LOD1 second index range (issue #1682 phase 5), when built. */
   lod1IndexBuffer?: SizedBuffer;
+  lod1VertexBuffer?: SizedBuffer;
 }
 
 interface TexturedLike extends BatchLike {
@@ -98,7 +106,7 @@ export interface ResidentGpuBytes {
 
 /** GPU bytes one batch, mesh or textured mesh holds (vertex, index, uniform, LOD1). */
 export const residentBatchBytes = (b: BatchLike): number =>
-  b.vertexBuffer.size + b.indexBuffer.size + (b.uniformBuffer?.size ?? 0) + (b.uniformSlot?.size ?? 0) + (b.lod1IndexBuffer?.size ?? 0);
+  b.vertexBuffer.size + b.indexBuffer.size + (b.uniformBuffer?.size ?? 0) + (b.uniformSlot?.size ?? 0) + (b.lod1IndexBuffer?.size ?? 0) + (b.lod1VertexBuffer?.size ?? 0);
 
 /**
  * Sum the GPU bytes held by the scene's mesh collections.

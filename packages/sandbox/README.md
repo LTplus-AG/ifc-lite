@@ -1,6 +1,6 @@
 # @ifc-lite/sandbox
 
-QuickJS-in-WASM sandboxed script execution for ifc-lite. Runs user or LLM-generated scripts in a secure, isolated interpreter with only the `bim.*` API exposed: no DOM, no fetch, no network access. Permissions and resource limits (timeout, memory) are configurable per sandbox, and TypeScript input is transpiled on the fly.
+QuickJS-in-WASM sandboxed script execution for ifc-lite. Runs user or LLM-generated scripts in a secure, isolated interpreter with only the `bim.*` API exposed: no DOM and no global `fetch`. Outbound HTTPS is available only through `bim.network`, which is off by default (`permissions.network`) and checks each call against the host's `network.fetch` grants. Permissions and resource limits (timeout, memory) are configurable per sandbox, and TypeScript input is transpiled on the fly.
 
 ## Install
 
@@ -35,6 +35,8 @@ console.log(result.logs);  // captured console output
 sandbox.dispose();
 ```
 
+Hosts that pre-serialize arguments can set `jsonBridgeArguments: true`. In that mode, bridge positions declared as `dump` or `entityRefs*` accept JSON text and other primitive values. Encode even literal strings and null as JSON text before calling those positions.
+
 ## Recovering from a teardown abort
 
 A script that exhausts the memory limit inside a *drained promise job* — the post-`await` body of an `async function run()` that nothing awaits — trips an upstream assertion in `JS_FreeRuntime`, so `dispose()` comes back as an emscripten abort ([#1922](https://github.com/LTplus-AG/ifc-lite/issues/1922)). Two consequences a consumer has to handle:
@@ -57,7 +59,7 @@ try {
 }
 ```
 
-**A long-lived sandbox must be discarded once `moduleRetired` is true.** The abort poisons the whole WASM module, so this package retires it and builds the next sandbox on a fresh one — 1-5 ms, no page reload, and nothing for a caller to do. But a host that *keeps* one sandbox across many runs (an extension runtime, a REPL) can be holding one whose module was retired by some other sandbox's abort. That sandbox still executes scripts, yet emscripten's `ABORT` latch is per module and has already fired on it: its own teardown can no longer report a failure, and it will silently leak whatever `JS_FreeRuntime` does not reach. Check before running, and replace rather than reuse:
+**A long-lived sandbox must be discarded once `moduleRetired` is true.** The abort poisons the whole WASM module, so this package retires it and builds the next sandbox on a fresh one — no page reload, and nothing for a caller to do. But a host that *keeps* one sandbox across many runs (an extension runtime, a REPL) can be holding one whose module was retired by some other sandbox's abort. That sandbox still executes scripts, yet emscripten's `ABORT` latch is per module and has already fired on it: its own teardown can no longer report a failure, and it will silently leak whatever `JS_FreeRuntime` does not reach. Check before running, and replace rather than reuse:
 
 ```ts
 import { createSandbox, type Sandbox, type SandboxConfig } from '@ifc-lite/sandbox';
@@ -84,6 +86,29 @@ if (sandbox.moduleRetired) {
 - TypeScript support via `transpileTypeScript` (esbuild-wasm)
 - Machine-readable bridge schema (`NAMESPACE_SCHEMAS`, exported at `@ifc-lite/sandbox/schema`) for LLM tool integration
 - Survives the upstream QuickJS teardown abort by retiring the WASM module it poisons (`SandboxAbortError`, `Sandbox.moduleRetired` — see above)
+
+## Present script results
+
+`bim.ui` emits A2UI v1.0 messages alongside a script's return value and logs.
+For example, use the rows returned by the query directly:
+
+```js
+const walls = bim.query.byType('IfcWall');
+bim.ui.table({ columns: [{ path: 'Name' }], rows: walls });
+```
+
+Use `table`, `stats`, `chart`, `legend`, `actions`, `callout`, `entity` or `list`
+for a single section. Use `show({ title, sections })` for several sections in one
+surface. Sections have a `kind` matching the helper name, or `text` for a plain
+text section. Entity references accept `{ modelId, expressId }` or a
+`"modelId:expressId"` string. A table can also use custom row objects with an
+optional `ref` and values keyed by column path.
+
+Each call returns a host-generated surface ID. `ScriptResult.surfaces` contains
+one message batch per successful call, in call order. The sandbox allows up to
+8 surfaces per run, 2,000 rows per table and 256 KiB of UTF-8 JSON per run.
+A call that exceeds a limit throws a script error. Disable the namespace with
+`permissions: { ui: false }`.
 
 ## Links
 

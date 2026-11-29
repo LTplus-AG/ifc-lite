@@ -1,8 +1,8 @@
 # @ifc-lite/codegen
 
-TypeScript code generator for IFC EXPRESS schemas. Parses official `.exp` schema files from buildingSMART and emits typed TypeScript: 1000+ entity interfaces with full inheritance, schema metadata for runtime introspection, and exhaustive enum unions.
+TypeScript code generator for IFC EXPRESS schemas. Parses official `.exp` schema files from buildingSMART and emits typed TypeScript: one interface per entity (776 for IFC4, 876 for IFC4X3) with full inheritance, schema metadata for runtime introspection, and exhaustive enum unions.
 
-This is a build-time tool — you don't depend on it at runtime. The generated output ships with `@ifc-lite/parser`.
+The generator itself is a build-time tool. The package also ships pre-generated bundles as subpath exports: `@ifc-lite/codegen/ifc2x3`, `@ifc-lite/codegen/ifc4` and `@ifc-lite/codegen/ifc4x3` (entity interfaces, enums, schema registry, type ids, serializers), plus `@ifc-lite/codegen/schema-hierarchy` (`isSubtypeOf`, `isSubtypeOfAny`, `isProperSubtypeOf`, `isProperSubtypeOfAny`). `@ifc-lite/export` and `@ifc-lite/ids` import `schema-hierarchy` at runtime; `@ifc-lite/parser` ships its own generated copy.
 
 ## Installation
 
@@ -12,22 +12,26 @@ npm install --save-dev @ifc-lite/codegen
 
 ## Generate from the official IFC schema
 
+The package has no `bin`; run its CLI with Node. The paths below are relative to the package directory (`node_modules/@ifc-lite/codegen` after an install, `packages/codegen` in the repository), which also holds the bundled `schemas/`.
+
 ```bash
 # IFC4 (776 entities)
 node dist/cli.js schemas/IFC4_ADD2_TC1.exp --output ./generated/ifc4
 
 # IFC4X3 (876 entities, includes infrastructure: roads, bridges, alignments)
 node dist/cli.js schemas/IFC4X3.exp --output ./generated/ifc4x3
+
+# IFC2X3 (653 entities)
+node dist/cli.js schemas/IFC2X3_TC1.exp --output ./generated/ifc2x3
 ```
 
 Pass `--rust` to also emit Rust type tables (consumed by the ifc-lite Rust core).
 Rust output is public by default. Add `--rust-crate-private` when the generated
 registry is an implementation detail of one crate and must use `pub(crate)`
 instead of becoming part of that crate's public API; the flag has no effect
-unless `--rust` is also present.
-Pass `--rust` to also emit Rust type tables (consumed by the ifc-lite Rust core). To generate
+unless `--rust` is also present. To generate
 one exact-name universe across supported releases while keeping the first schema authoritative
-for attributes, pass older schemas with `--rust-supplemental-schema`. Rust generation also
+for attributes, pass older schemas with `--rust-supplemental-schema`. Rust generation (except with `--rust-crate-private`) also
 includes class-shaped rows from `@ifc-lite/data`'s IFC4 family catalog, covering accepted IFC4X1
 entities such as `IfcAlignmentCurve` that are absent from the bundled IFC4 ADD2 EXPRESS file:
 
@@ -62,8 +66,20 @@ generated/ifc4/
 ├── schema-registry.ts   ← runtime metadata (parent, attributes, ...)
 ├── type-ids.ts          ← numeric type-id lookup tables
 ├── serializers.ts       ← STEP serializer bound to the schema registry
+├── test-compile.ts      ← compile smoke test (excluded from the published build)
 └── index.ts             ← barrel export
 ```
+
+## Generate validators
+
+`--validators <dir>` compiles the constraint side of the schema instead of the types: every WHERE rule (entity and defined type), DERIVE expression, INVERSE and UNIQUE clause, FUNCTION and global RULE, through a tokenising EXPRESS parser and an EXPRESS-to-TypeScript translator. The output is what `@ifc-lite/validate` runs: schema tables (`schema.ts`), compiled rules (`rules.ts`), zod 4 schemas for every entity and type (`zod.ts`) and `coverage.json`.
+
+```bash
+node dist/cli.js schemas/IFC4_ADD2_TC1.exp --validators ../validate/src/generated/ifc4 --validator-runtime ../../runtime/index.js
+# IFC4_ADD2_TC1: entity WHERE 652/652, type WHERE 25/25, DERIVE 62/62, global 2/2, functions 47/47
+```
+
+A construct the translator cannot compile is listed with its reason in `coverage.json` and in the generated `unsupported` table (and reported as not evaluated at runtime), never dropped; a FUNCTION that does not compile marks its callers and the rules using them. `--validator-runtime <specifier>` sets the runtime import (default `@ifc-lite/validate/runtime`; inside `@ifc-lite/validate` itself the generate script passes `../../runtime/index.js`). `generateValidators(source, options)` is the same generator without file IO.
 
 ## Programmatic usage
 
@@ -71,7 +87,10 @@ generated/ifc4/
 import { parseExpressSchema, generateTypeScript } from '@ifc-lite/codegen';
 import { readFile, writeFile } from 'node:fs/promises';
 
-const schema = parseExpressSchema(await readFile('./schemas/IFC4.exp', 'utf-8'));
+// The bundled schemas ship in the package: node_modules/@ifc-lite/codegen/schemas/
+const schema = parseExpressSchema(
+  await readFile('./node_modules/@ifc-lite/codegen/schemas/IFC4_ADD2_TC1.exp', 'utf-8'),
+);
 
 console.log(`Parsed ${schema.entities.length} entities, ${schema.types.length} types`);
 
@@ -107,11 +126,13 @@ Plus runtime metadata for the same entity:
 <!-- Reason: shows generator OUTPUT; SCHEMA_REGISTRY lives in the emitted schema-registry.ts. -->
 <!-- docs-check: skip -->
 ```typescript
-SCHEMA_REGISTRY.IfcWall = {
+SCHEMA_REGISTRY.entities.IfcWall = {
+  name: 'IfcWall',
+  isAbstract: false,
   parent: 'IfcBuildingElement',
   inheritanceChain: ['IfcRoot', 'IfcObjectDefinition', /* ... */, 'IfcWall'],
   attributes: [
-    { name: 'PredefinedType', type: 'IfcWallTypeEnum', optional: true },
+    { name: 'PredefinedType', type: 'IfcWallTypeEnum', optional: true, isArray: false, isList: false, isSet: false },
   ],
   allAttributes: [/* every inherited attribute, in inheritance order */],
 };
@@ -119,7 +140,7 @@ SCHEMA_REGISTRY.IfcWall = {
 
 ## Why generate vs. hand-write
 
-- **Coverage:** 776 IFC4 entities and 876 IFC4X3 entities — manual implementation gets ~7% there.
+- **Coverage:** 776 IFC4 entities and 876 IFC4X3 entities, all generated.
 - **Updates:** when buildingSMART releases a new schema, regenerate; no manual edits.
 - **Consistency:** every entity follows the same shape. Types, names, optional-ness all match the spec exactly.
 - **Type safety:** TypeScript catches schema-violating attribute access at compile time.

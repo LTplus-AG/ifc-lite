@@ -13,7 +13,7 @@
  * it is deeper or larger than the limits in `BRIDGE_LIMITS`.
  */
 
-import { SUPPORTED_SCHEMA_TYPES } from '../validate.js';
+import { compilePattern, SUPPORTED_SCHEMA_TYPES } from '../validate.js';
 import { clip } from './sanitize.js';
 
 export interface JsonBounds {
@@ -67,12 +67,20 @@ export function checkJsonBounds(value: unknown, bounds: JsonBounds, label: strin
   return null;
 }
 
-/** UTF-8 byte length of `text`. */
+/** UTF-8 byte length of `text`, counted without encoding it (results can be megabytes). Lone surrogates count as U+FFFD (3 bytes), as TextEncoder writes them. */
 export function utf8Length(text: string): number {
-  return new TextEncoder().encode(text).length;
+  let bytes = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (c < 0x80) bytes += 1;
+    else if (c < 0x800) bytes += 2;
+    else if (c >= 0xd800 && c <= 0xdbff && i + 1 < text.length && (text.charCodeAt(i + 1) & 0xfc00) === 0xdc00) { bytes += 4; i++; }
+    else bytes += 3;
+  }
+  return bytes;
 }
 
-function isRecord(v: unknown): v is Record<string, unknown> {
+export function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
@@ -86,7 +94,7 @@ const NUMERIC_KEYWORDS = ['minimum', 'exclusiveMinimum', 'maximum', 'minLength',
  */
 export function checkSchemaShape(schema: unknown, path: string): string | null {
   if (!isRecord(schema)) return `${path} must be an object`;
-  const { type, properties, required, items, anyOf, additionalProperties } = schema;
+  const { type, properties, required, items, anyOf, oneOf, additionalProperties } = schema;
   const names: unknown[] = type === undefined ? [] : Array.isArray(type) ? type : [type];
   if (!names.every((t) => typeof t === 'string' && SUPPORTED_SCHEMA_TYPES.has(t))) {
     // An unknown name (a typo like 'intrger') would be published but match every value.
@@ -106,21 +114,39 @@ export function checkSchemaShape(schema: unknown, path: string): string | null {
     const err = checkSchemaShape(items, `${path}.items`);
     if (err) return err;
   }
-  if (anyOf !== undefined) {
-    if (!Array.isArray(anyOf)) return `${path}.anyOf must be an array`;
-    for (const [i, sub] of anyOf.entries()) {
-      const err = checkSchemaShape(sub, `${path}.anyOf[${i}]`);
+  for (const [key, branches] of [['anyOf', anyOf], ['oneOf', oneOf]] as const) {
+    if (branches === undefined) continue;
+    // An empty oneOf matches nothing, so the tool could never be called; an empty anyOf has always been accepted as no constraint.
+    if (!Array.isArray(branches) || (key === 'oneOf' && branches.length === 0)) return `${path}.${key} must be ${key === 'oneOf' ? 'a non-empty' : 'an'} array`;
+    for (const [i, sub] of branches.entries()) {
+      const err = checkSchemaShape(sub, `${path}.${key}[${i}]`);
       if (err) return err;
     }
   }
-  // `validateInput` enforces only `additionalProperties: false`; a schema there would be published but not enforced.
+  // A tab schema has no `$defs` the server could resolve against; `validateInput` would throw on every call.
+  if (schema.$ref !== undefined) return `${path}.$ref is not supported in a tab schema; inline the schema`;
+  // A tab pattern is published, not run server-side (ValidateOptions.fromTab); it must still compile for clients that do.
+  if (schema.pattern !== undefined && !compiles(schema.pattern)) return `${path}.pattern must be a valid regular expression`;
+  // Tab schemas keep the bridge's original rule: true or false only (see ValidateOptions.fromTab).
   if (additionalProperties !== undefined && typeof additionalProperties !== 'boolean') {
     return `${path}.additionalProperties must be true or false; a schema there is not supported`;
   }
   if (schema.enum !== undefined && !Array.isArray(schema.enum)) return `${path}.enum must be an array`;
+  if (schema.uniqueItems !== undefined && typeof schema.uniqueItems !== 'boolean') return `${path}.uniqueItems must be true or false`;
   for (const k of NUMERIC_KEYWORDS) {
     const v = schema[k];
     if (v !== undefined && (typeof v !== 'number' || !Number.isFinite(v))) return `${path}.${k} must be a finite number`;
   }
   return null;
+}
+
+function compiles(pattern: unknown): boolean {
+  if (typeof pattern !== 'string') return false;
+  try {
+    compilePattern(pattern);
+    return true;
+  } catch (err) {
+    if (err instanceof SyntaxError) return false;
+    throw err;
+  }
 }

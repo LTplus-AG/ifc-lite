@@ -19,7 +19,7 @@ import type { QuickJSContext, QuickJSHandle } from 'quickjs-emscripten';
 import type { BimContext } from '@ifc-lite/sdk';
 import type { Capability } from '@ifc-lite/extensions';
 import type { SandboxPermissions } from './types.js';
-import type { ArgType } from './bridge-unmarshal.js';
+import type { ArgType, DecodeValue } from './bridge-unmarshal.js';
 
 import { HostWorkQueue, isThenable } from './bridge-async.js';
 import { unmarshalArgs } from './bridge-unmarshal.js';
@@ -36,6 +36,7 @@ import { buildScheduleNamespace } from './bridge-schedule.js';
 import { buildStructuralNamespace } from './bridge-structural.js';
 import { buildClashNamespace } from './bridge-clash.js';
 import { buildCostNamespace } from './bridge-cost.js';
+import { buildUiNamespace, type AppendUiSurface } from './bridge-ui.js';
 import { buildNetworkNamespace } from './bridge-network.js';
 import type { FetchTransport } from './network-request.js';
 /** How to marshal the return value back to QuickJS */
@@ -120,11 +121,12 @@ export interface NamespaceSchema {
 
 export interface BridgeCallContext {
   sandboxSessionId: string;
+  appendUiSurface?: AppendUiSurface;
+  jsonBridgeArguments?: boolean;
   /**
    * Cancellation for host work this call starts (#2419), aborted when the run
    * stops waiting (`timeoutMs`) and when the sandbox is disposed. An async
-   * `call:` that can take real time must forward it, or the work runs on to
-   * completion on the user's machine after the run that asked for it is gone.
+   * `call:` that can take real time must forward it so its work stops with the run.
    *
    * Optional because the bridge supplies it, not the caller: `buildBridge` gets
    * the session-scoped half and `buildNamespace` adds the signal per call, so a
@@ -200,6 +202,7 @@ export const NAMESPACE_SCHEMAS: NamespaceSchema[] = [
 
   // ── bim.export ─────────────────────────────────────────────
   buildExportNamespace(),
+  buildUiNamespace(),
 
   // ── bim.network ────────────────────────────────────────────
   // The empty grant list here is a placeholder for typegen/introspection
@@ -236,15 +239,14 @@ export function buildSchemaNamespaces(
   networkGrants: readonly Capability[] = [],
   networkTransport?: FetchTransport,
 ): void {
-  // `NAMESPACE_SCHEMAS` carries a placeholder (empty-grant) `network` entry
-  // for typegen; swap in the real, grants-aware one built fresh for this
-  // sandbox — never build both (that would let a script see two `bim.network`
-  // registrations, the second silently winning via `vm.setProp`).
+  // Replace the typegen placeholder with a network namespace scoped to this
+  // sandbox's grants before registering methods.
+  const { decode } = hostWork.getValueDecoder(vm);
   const realNetwork = buildNetworkNamespace(networkGrants, networkTransport);
   const schemas = NAMESPACE_SCHEMAS.map((s) => (s.name === 'network' ? realNetwork : s));
   for (const schema of schemas) {
     if (!permissions[schema.permission]) continue;
-    buildNamespace(vm, bimHandle, sdk, schema, context, hostWork);
+    buildNamespace(vm, bimHandle, sdk, schema, context, hostWork, decode);
   }
 }
 
@@ -255,6 +257,7 @@ function buildNamespace(
   schema: NamespaceSchema,
   context: BridgeCallContext,
   hostWork: HostWorkQueue,
+  decode: DecodeValue,
 ): void {
   // try/finally, not a bare sequence: a throw anywhere in the registration
   // loop would otherwise orphan `nsHandle` (and the in-flight `fn`), and an
@@ -273,7 +276,7 @@ function buildNamespace(
         // here keeps the failure a clean, catchable script exception.
         const label = `bim.${schema.name}.${method.name}`;
         try {
-          const nativeArgs = unmarshalArgs(vm, handles, method.args);
+          const nativeArgs = unmarshalArgs(vm, handles, method.args, decode, context.jsonBridgeArguments);
           // `hostWork.signal` is read here, per call, rather than captured when
           // the namespace is built: the queue swaps in a fresh controller after
           // a run gives up waiting, so a cached signal would hand every later

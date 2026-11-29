@@ -1,5 +1,51 @@
 # @ifc-lite/drawing-2d
 
+## 5.3.0
+
+### Minor Changes
+
+- [#11582](https://github.com/LTplus-AG/ifc-lite/pull/11582) [`73eadc1`](https://github.com/LTplus-AG/ifc-lite/commit/73eadc197f89a65ddc5294ead467005eebc4dc19) Thanks [@louistrue](https://github.com/louistrue)! - With `openingSymbols: true`, `generateFloorPlan` draws doors and windows crossing the cut as plan symbols instead of cutting their bodies: one swing per `IfcDoor` (hinge and side from its `OperationType`) and a window symbol per `IfcWindow`, framed by the element's placement (`MeshData.localToWorld`). They come back as `Drawing2D.planSymbols` and `exportToSVG` renders them in a `plan-symbols` layer. Doors use the element's overall height, including gaps between the leaf and transom. Windows require a section segment. Elements without a symbol retain their body linework. Pass `openings` (operation type, partitioning, `OverallWidth`, host wall thickness, keyed by `makeEntityKey(modelIndex, expressId)` so federated models stay apart) for the authored values; without them a door swings `SINGLE_SWING_LEFT` at its mesh width. The default floor-plan output continues to include the cut bodies. Door operation and window partitioning strings are now checked against the IFC4 enumerations instead of cast.
+
+- [#11570](https://github.com/LTplus-AG/ifc-lite/pull/11570) [`119ddd5`](https://github.com/LTplus-AG/ifc-lite/commit/119ddd5031763af313c8e3823fbb3c1f949feded) Thanks [@louistrue](https://github.com/louistrue)! - `generateFloorPlan` also takes a `StoreyCut` (`{ storeyElevation, cutHeight?, frame? }`) for a cut a given height above a storey floor, and `storeyCutElevation(storeyElevation, cutHeight?, frame?)` returns the same render-frame Y as a number. A plain number is still a render-frame Y. Meshes are moved by the wasm RTC offset and the JS origin shift, so passing `Elevation + 1.2` cut at the wrong height on a re-based model. `IfcBuildingStorey.Elevation` is relative to the building placement, so the site placement's Z and the building's local placement Z (`buildingOrigin.z` in the frame) are added and both offsets are taken off. The cut height defaults to 1.2 m.
+
+- [#11489](https://github.com/LTplus-AG/ifc-lite/pull/11489) [`a0deb78`](https://github.com/LTplus-AG/ifc-lite/commit/a0deb780706db0b3bc9487ab93df2650a5b9d632) Thanks [@petruconduraru](https://github.com/petruconduraru)! - SVG exports no longer produce ill-formed XML when an IFC string contains a control character. A single shared `escapeXml` now replaces every character XML 1.0 forbids (U+0000-U+001F except TAB/LF/CR, U+FFFE, U+FFFF, lone surrogates) with U+FFFD, and `SVGExporter` and the title-block renderer use it for every text node and attribute. A non-finite entity id omits `data-entity-id`, and the title block routes its layout coordinates through the same non-finite guard as the exporter (`svgNum`). `escapeXml`, `entityIdAttr` and `svgNum` are now exported.
+
+### Patch Changes
+
+- [#11555](https://github.com/LTplus-AG/ifc-lite/pull/11555) [`744b12f`](https://github.com/LTplus-AG/ifc-lite/commit/744b12f65168be8052a9ecc7b7e988ddf3a8ed1b) Thanks [@louistrue](https://github.com/louistrue)! - Fix DXF export merging layers whose names differ only by case. DXF symbol names are case-insensitive, so `Walls`, `walls` and `WALLS` were written as three LAYER records that CAD readers collapse into one, silently dropping the other layers' colour and linetype. The writer now disambiguates layer names case-insensitively (the existing numeric suffix) and keeps `Defpoints`, AutoCAD's non-plotting layer, out of user layers.
+
+- [#11558](https://github.com/LTplus-AG/ifc-lite/pull/11558) [`cfd0ee6`](https://github.com/LTplus-AG/ifc-lite/commit/cfd0ee610409a57ac328cbc580364f2667148427) Thanks [@louistrue](https://github.com/louistrue)! - Write characters outside windows-1252 in DXF text (Romanian, Czech, Polish and other BMP letters) as `\U+XXXX` escapes instead of `?`, and spell a literal backslash before `U+` as `\U+005C`. `encodeDxfCp1252` gains `hadEscaped`; `hadUnmappable` now reports only what is still lost (astral code points such as emoji).
+
+- [#9710](https://github.com/LTplus-AG/ifc-lite/pull/9710) [`da206d3`](https://github.com/LTplus-AG/ifc-lite/commit/da206d3c1269d00d476492ed4ed48b54c944ba2d) Thanks [@petruconduraru](https://github.com/petruconduraru)! - Hidden-line classification now finds where a line goes from hidden to visible by bisecting between the two disagreeing samples, instead of guessing the midpoint. A hidden stretch now ends at the occluder's edge, to within one depth-raster pixel, rather than up to half a sample spacing past it, so wall corners and door frame edges no longer show far over the slab in front of them.
+- Updated dependencies [[`8b794d8`](https://github.com/LTplus-AG/ifc-lite/commit/8b794d852d7dafe16eacbd5509c38c145582140d), [`8b794d8`](https://github.com/LTplus-AG/ifc-lite/commit/8b794d852d7dafe16eacbd5509c38c145582140d), [`bfd1425`](https://github.com/LTplus-AG/ifc-lite/commit/bfd142593721305eb6ad2485350c8d6b07321782), [`001b137`](https://github.com/LTplus-AG/ifc-lite/commit/001b137c5ebcef02d7653d3a97df718e392716a9), [`067f438`](https://github.com/LTplus-AG/ifc-lite/commit/067f43899c99d80373a11d5b61ebfa74cba43595), [`4a3cc54`](https://github.com/LTplus-AG/ifc-lite/commit/4a3cc54080f81d1ddd6e291661d4ae503e013f4d), [`5b10823`](https://github.com/LTplus-AG/ifc-lite/commit/5b108238fd16733b401dc080b744fc51e522ca6a), [`3dfc9d0`](https://github.com/LTplus-AG/ifc-lite/commit/3dfc9d0be7fb8c0c4fdd639afdfbd0d1252af092)]:
+  - @ifc-lite/geometry@9.0.0
+
+## 5.2.0
+
+### Minor Changes
+
+- [#10892](https://github.com/LTplus-AG/ifc-lite/pull/10892) [`700ac23`](https://github.com/LTplus-AG/ifc-lite/commit/700ac231eff8d013de92136c6c10296f0d3acc5f) Thanks [@louistrue](https://github.com/louistrue)! - Draw from streamed geometry ([#10264](https://github.com/LTplus-AG/ifc-lite/issues/10264)):
+  
+  - `Drawing2DGenerator.generateFromSource(source, config, options, profiles?)` draws from a `DrawingMeshSource`, a replayable source of mesh batches. It reads at most two passes: `'geometry'`, and `'occlusion'` only when hidden lines or an open surface need it. It keeps no mesh between batches, so a source can lease each batch from storage and release it when the generator moves on. The drawing equals `generate` over the same meshes, and `generate` now runs on the same code. `GeneratorOptions.signal` aborts between batches.
+  - `Drawing2DGenerator.beginDrawing(config, options, profiles?)` returns a `DrawingSession` for callers that push leased chunks instead of being pulled: `addGeometry(batch)`, `endGeometry()` (which returns `DrawingOcclusionNeeds`: whether to feed everything again for the hidden-line raster, or only the open-surface entities), `addOcclusion(batch)`, `finish()` and `cancel()`. No batch is kept, so each lease can be released before the next one. `generate` and `generateFromSource` are drivers over this session.
+  - `StoreyFloorLevels` computes `storeyFloorsFromMeshes` one batch at a time.
+
+### Patch Changes
+
+- [#11161](https://github.com/LTplus-AG/ifc-lite/pull/11161) [`0a30e5f`](https://github.com/LTplus-AG/ifc-lite/commit/0a30e5f97446b06068b9f80fbff7bc4484e0d708) Thanks [@quotentiroler](https://github.com/quotentiroler)! - `Drawing2DGenerator.generate`, and with it `generateFloorPlan` and `generateSection`, no longer cuts type-library geometry: `IfcWallType`, `IfcDoorType` and other representation maps meshed at the origin (`geometryClass` 1 and 2) are left out by the rule the viewer's Model view applies. A file with no placed elements still draws its orphan type geometry. The rule now lives in `@ifc-lite/geometry/geometry-class` as `selectModelMeshes` and `isModelViewGeometryClass`, and the viewer uses it from there.
+- Updated dependencies [[`2ae4a57`](https://github.com/LTplus-AG/ifc-lite/commit/2ae4a57762b360271a295b6be4bd6ecbfbf59104), [`c1eeb86`](https://github.com/LTplus-AG/ifc-lite/commit/c1eeb86bbda4adbd17ffb6de6758ef5e90085af9), [`690dc7d`](https://github.com/LTplus-AG/ifc-lite/commit/690dc7d0b19bac9104d11402a5ca95f6e2462011), [`21fc7f9`](https://github.com/LTplus-AG/ifc-lite/commit/21fc7f9f521356b7e5ec4fc02aed75a1f4af1ec6), [`0a30e5f`](https://github.com/LTplus-AG/ifc-lite/commit/0a30e5f97446b06068b9f80fbff7bc4484e0d708)]:
+  - @ifc-lite/geometry@8.4.0
+
+## 5.1.1
+
+### Patch Changes
+
+- [#11160](https://github.com/LTplus-AG/ifc-lite/pull/11160) [`0c71074`](https://github.com/LTplus-AG/ifc-lite/commit/0c71074c8a337aa164c0ff5618c1f407742b92b2) Thanks [@quotentiroler](https://github.com/quotentiroler)! - `exportToSVG` draws cardinal floor plans north-up. It flipped paper Y for every view, but a plan cut projects render Z, which already points south, so plans came out mirrored with north at the bottom. Vertical sections and custom-plane cuts still flip, so model up stays at the top of the sheet.
+
+- [#11159](https://github.com/LTplus-AG/ifc-lite/pull/11159) [`19a96f3`](https://github.com/LTplus-AG/ifc-lite/commit/19a96f3594fb3e16c47b6d49f93119e8974bf7ec) Thanks [@quotentiroler](https://github.com/quotentiroler)! - `exportToSVG` defines a `<pattern>` for every hatch type a cut can be filled with. A cut `IfcRoof` filled with `url(#hatch-cross-hatch)` while the defs only carried `hatch-cross`, and `vertical`, `brick`, `insulation`, `earth` and `wood` had no definition at all, so those fills silently rendered empty.
+- Updated dependencies [[`b95d529`](https://github.com/LTplus-AG/ifc-lite/commit/b95d529e4fe1fcc2cf25dd75809ef79bd57b7d20), [`469ec7d`](https://github.com/LTplus-AG/ifc-lite/commit/469ec7d4750c1c47290aa7f6c8ffaba0d929751e), [`8c30d45`](https://github.com/LTplus-AG/ifc-lite/commit/8c30d455cf70cbfb45a83a813d9d3c40e92bcdef)]:
+  - @ifc-lite/geometry@8.3.0
+
 ## 5.1.0
 
 ### Minor Changes

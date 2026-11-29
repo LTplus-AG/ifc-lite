@@ -14,7 +14,7 @@
  */
 
 import type { BimContext } from '@ifc-lite/sdk';
-import type { BridgeToolDescriptor } from '@ifc-lite/mcp/bridge-protocol';
+import type { BridgeToolDescriptor, BridgeUiEvent } from '@ifc-lite/mcp/bridge-protocol';
 import { useViewerStore } from '@/store';
 import {
   createMainViewerEditor, createMainViewerToolHost, dispatchMainViewerTool, mainViewerToolDefinitions,
@@ -23,9 +23,11 @@ import type { ToolHost } from '@/lib/agent-tools/types';
 import { BridgeClient, type BridgeClientOptions, type LocalNetworkPermission } from './client';
 import {
   AGENT_BRIDGE_ACTIVITY_LIMIT, getAgentBridgeState, registerAgentBridgeControls, updateAgentBridgeState,
-  type AgentBridgeActivity, type AgentBridgePermission, type AgentBridgeStatus,
+  foldActivity, type AgentBridgeActivity, type AgentBridgePermission, type AgentBridgeStatus,
 } from './state';
+import { savedTicket, saveTicket } from './resume';
 import { isFramed } from './pairing-fragment';
+import { agentSurfaces } from './agent-surfaces';
 import { ENDED_KEYS } from './outcome-keys';
 import { toast } from '@/components/ui/toast';
 import { registerEnglish } from '@/i18n';
@@ -90,6 +92,8 @@ export async function queryLocalNetworkPermission(pageHost: string | undefined =
 export interface ConnectAgentBridgeOptions {
   port: number;
   code: string;
+  resume?: boolean;
+  onResumeBusy?: (key: string) => void;
   bim: BimContext;
   /** Test seam; the browser's `WebSocket` otherwise. */
   WebSocket?: BridgeClientOptions['WebSocket'];
@@ -105,7 +109,7 @@ function flushActivity(): void {
   if (pendingRows.length === 0) return;
   const rows = pendingRows.reverse();
   pendingRows = [];
-  updateAgentBridgeState({ activity: [...rows, ...getAgentBridgeState().activity].slice(0, AGENT_BRIDGE_ACTIVITY_LIMIT) });
+  updateAgentBridgeState({ activity: foldActivity([...rows, ...getAgentBridgeState().activity]).slice(0, AGENT_BRIDGE_ACTIVITY_LIMIT) });
 }
 
 function resetActivity(): void {
@@ -121,20 +125,37 @@ function announceEnded(status: AgentBridgeStatus): void {
 }
 
 /** Pair this tab with the bridge on `port`. Replaces any connection this tab had. Refused when framed. */
-export function connectAgentBridge({ port, code, bim, WebSocket }: ConnectAgentBridgeOptions): void {
+export function connectAgentBridge({ port, code, bim, WebSocket, resume = false, onResumeBusy }: ConnectAgentBridgeOptions): void {
   if (isFramed()) {
     updateAgentBridgeState({ status: { kind: 'error', code: 'framed', port } });
     return;
   }
   active?.disconnect();
+  if (!resume) saveTicket();
+  // Surfaces belong to the agent that pushed them: a click must never reach a different agent.
+  agentSurfaces.clear();
   const lifetime = new AbortController();
   const host = createMainViewerToolHost(useViewerStore, bim, { editor: createMainViewerEditor(useViewerStore), lifetimeSignal: lifetime.signal });
   resetActivity();
   updateAgentBridgeState({ activity: [] });
+  const prior = resume ? savedTicket() : undefined;
+  const pendingNonce = prior?.key === code && prior.port === port ? prior.pendingNonce : undefined;
+  let recoveryKey: string | undefined;
   let wasConnected = false;
   const client: BridgeClient = new BridgeClient({
     port,
+    onRefusedEvent: () => toast.error(resolve('agentBridge.surfaces.unsent')),
     pairingCode: code,
+    authenticate: {
+      resume, pendingNonce,
+      prepared: (rotationNonce, next) => {
+        // Initial pairing consumes the code when the bridge receives hello.
+        // Keep only its derived successor in case welcome never reaches this tab.
+        saveTicket(resume ? { port, key: code, pendingNonce: rotationNonce } : { port, key: next });
+        if (pendingNonce) recoveryKey = next;
+      },
+      accepted: (key) => { recoveryKey = undefined; saveTicket({ port, key }); },
+    },
     tools: mainViewerBridgeTools(),
     // The grant is read from the client at dispatch and again at the write: a revoke refuses what is not yet written.
     dispatch: (name, args, signal, onDelivery) => dispatchMainViewerTool(host, name, args, { signal, onDelivery, canEdit: () => client.canEditNow() }),
@@ -147,7 +168,20 @@ export function connectAgentBridge({ port, code, bim, WebSocket }: ConnectAgentB
       if (status.kind !== 'connected' && status.kind !== 'connecting') lifetime.abort();
       if (active !== client) return;
       if (status.kind !== 'connected' && status.kind !== 'connecting') flushActivity();
+      if (status.kind === 'disconnected' && status.reason !== 'connection-lost' && status.reason !== 'page-hidden') saveTicket();
       updateAgentBridgeState({ status });
+      if (!resume && status.kind === 'error' && status.code !== 'handshake-timeout' && status.code !== 'unreachable') saveTicket();
+      if (resume && status.kind === 'error' && status.code === 'busy') onResumeBusy?.(code);
+      if (resume && status.kind === 'error' && status.code === 'pairing-failed') {
+        if (recoveryKey) {
+          // The bridge may have rotated before its welcome reached us. Try the staged successor once.
+          saveTicket({ port, key: recoveryKey });
+          connectAgentBridge({ port, code: recoveryKey, resume: true, bim, WebSocket, onResumeBusy });
+          return;
+        }
+        saveTicket();
+        toast.error(resolve('agentBridge.failure.pairingFailed'), 'agent-bridge-resume');
+      }
       if (wasConnected) announceEnded(status);
       wasConnected = status.kind === 'connected';
     },
@@ -161,8 +195,14 @@ export function connectAgentBridge({ port, code, bim, WebSocket }: ConnectAgentB
   client.connect();
 }
 
+/** Hand a click on an agent-pushed surface back to the agent. False when no bridge takes it. */
+export function sendAgentUiEvent(event: BridgeUiEvent): boolean {
+  return active?.sendUiEvent(event) ?? false;
+}
+
 /** Close the connection at the user's request. */
 export function disconnectAgentBridge(): void {
+  saveTicket();
   const client = active;
   if (!client) {
     updateAgentBridgeState({ status: { kind: 'idle' } });

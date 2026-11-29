@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
-//! The export itself: plan every change the log implies, write the header
-//! with the count those changes add up to, then stream the source records
-//! through and append what the log generated.
+//! Plan log edits, count them in the header, and write the source and generated records.
+//! A deferred schema conversion can add records, so its header is written after the count is known.
 //!
 //! Output order is the TypeScript `StepExporter`'s: source records in
 //! express-id order (minus the ones withheld or moved), then the generated
@@ -20,7 +19,7 @@ use super::collect::{collect, retain_shared_atoms};
 use super::generate::generate;
 use super::created::write_created;
 use super::ledger::Kind;
-use super::refilter::{filter_source_line, Filtered};
+use super::refilter::filter_log_line;
 use super::replay::replay;
 use super::pass::Pass;
 use super::source::Source;
@@ -36,7 +35,7 @@ pub struct LogExportStats {
     pub written: usize,
     /// Records in the source.
     pub total: usize,
-    /// Records the log added (`StepExportResult.stats.newEntityCount`).
+    /// Records added by the log or deferred conversion (`StepExportResult.stats.newEntityCount`).
     pub new_entities: usize,
     /// Source records the log changed, counted per entity
     /// (`modifiedEntityCount`).
@@ -111,7 +110,8 @@ pub fn export_step_with_log(
 
 /// [`export_step_with_log`], writing as it goes. The source is read, never
 /// copied: memory beyond the record index grows with the EDITS (the lines they
-/// change, the records they generate), not with the file.
+/// change, the records they generate). Conversions requiring a whole-DATA
+/// adaptation hold the body until references or placements have been settled.
 pub fn export_step_with_log_to_writer<W: Write>(
     content: &[u8],
     opts: &StepOptions,
@@ -145,12 +145,29 @@ fn write_line<W: Write>(
     if converting {
         let Some(flat) = flatten.line(from, text.to_string()) else { return Ok(false) };
         let text = flat.as_str();
+        checks.forms.durations.note_log_source(text);
         let converted = crate::schema_convert::convert_step_line(text, from, to, id, slot_fill, Some(checks))?;
+        // A record the conversion does not write (#10763).
+        if converted.is_empty() { return Ok(false); }
         out.write_all(converted.as_bytes())?;
     } else {
         out.write_all(text.as_bytes())?;
     }
     out.write_all(b"\n").map(|()| true)
+}
+
+/// The export's conversion checks, with its material records as it writes
+/// them (#10763): every edited record (a retype too) and every created one,
+/// against what the pass emits.
+#[allow(clippy::too_many_arguments)]
+fn checks_for(content: &[u8], source_label: &str, target: &str, opts: &StepOptions, log: &MutationLog, src: &Source<'_>, pass: &mut super::pass::Pass<'_, '_>) -> crate::schema_enum::ConversionChecks {
+    let unchanged = log.mutations.is_empty() && log.new_entities.is_empty() && log.georef_mutations.is_none();
+    let mut checks = crate::schema_enum::ConversionChecks::for_source(content, source_label, target, opts, unchanged, &|id, start| src.span(id).is_some_and(|(kept, _)| kept == start), &mut || pass.allocate().ok());
+    let written = pass.mutated_lines.iter().filter_map(|(id, (line, _))| Some((*id, line.as_deref().ok()?))).chain(pass.created_lines.iter().map(|(id, l)| (*id, l.as_str())));
+    let retained = |id| pass.will_be_emitted(id) && !matches!(pass.mutated_lines.get(&id), Some((Err(_), _)));
+    checks.materials.with_effective(crate::schema_convert::canon(source_label), &retained, written);
+    checks.boundaries.restrict(&pass.left_out); // #11457: only the boundaries judged up front
+    checks
 }
 
 /// The header, naming the source's schema token unless this export converts,
@@ -168,16 +185,7 @@ fn declared_schema(content: &[u8], converting: bool, target: &str) -> String {
     crate::file_schema::declared_token(source_header.as_ref(), converting, target).to_string()
 }
 
-fn emit<W: Write>(content: &[u8], opts: &StepOptions, log: &MutationLog, out: &mut W) -> io::Result<LogExportStats> {
-    if opts.included.is_some() {
-        return Err(invalid("export_step_with_log: `included` is not supported with a mutation log"));
-    }
-    if !opts.attribute_mutations.is_empty() || !opts.property_mutations.is_empty() || !opts.copy_on_write.is_empty() {
-        return Err(invalid(
-            "export_step_with_log: pass edits in the log, not in StepOptions' attribute/property/copy-on-write vectors",
-        ));
-    }
-    let src = Source::index(content);
+fn check_created_ids(src: &Source<'_>, log: &MutationLog) -> io::Result<()> {
     // A created entity never reuses a source id (the mutation layer's
     // watermark allocates past the file's highest one), so a log that creates
     // one under a source id, even one it deletes again, was written against
@@ -192,11 +200,37 @@ fn emit<W: Write>(content: &[u8], opts: &StepOptions, log: &MutationLog, out: &m
             "export_step_with_log: created entity #{id} reuses source id #{id}: the log was not written against this file"
         )));
     }
+    Ok(())
+}
+
+fn body_has(pass: &Pass<'_, '_>, content: &[u8], contains: impl Fn(&[u8]) -> bool) -> bool {
+    contains(content)
+        || pass.created_lines.iter().any(|(_, text)| contains(text.as_bytes()))
+        || pass.mutated_lines.values().filter_map(|(text, _)| text.as_deref().ok()).any(|text| contains(text.as_bytes()))
+}
+
+fn validate_log_options(opts: &StepOptions) -> io::Result<()> {
+    if opts.included.is_some() {
+        return Err(invalid("export_step_with_log: `included` is not supported with a mutation log"));
+    }
+    if !opts.attribute_mutations.is_empty() || !opts.property_mutations.is_empty() || !opts.copy_on_write.is_empty() {
+        return Err(invalid(
+            "export_step_with_log: pass edits in the log, not in StepOptions' attribute/property/copy-on-write vectors",
+        ));
+    }
+    Ok(())
+}
+
+fn emit<W: Write>(content: &[u8], opts: &StepOptions, log: &MutationLog, out: &mut W) -> io::Result<LogExportStats> {
+    validate_log_options(opts)?;
+    let mut src = Source::index(content);
+    check_created_ids(&src, log)?;
     let family = schema_family(content);
     let source_label = detect_schema(content);
     let target = opts.schema.clone().unwrap_or_else(|| source_label.clone());
     let converting = opts.schema.is_some() && crate::schema_convert::needs_conversion(&source_label, &target);
 
+    src.preserve_latin1 = crate::schema_typed_properties::applies_to_source(content, &source_label, &target);
     let target_is_ifc2x3 = crate::schema_convert::targets_ifc2x3(&target);
     if target_is_ifc2x3 && log.georef_mutations.as_ref().is_some_and(super::georef::requests_anything) {
         return Err(invalid(format!("export_step_with_log: {}", super::georef::IFC2X3_REFUSAL)));
@@ -213,11 +247,9 @@ fn emit<W: Write>(content: &[u8], opts: &StepOptions, log: &MutationLog, out: &m
         super::georef::apply(&mut pass, georef, &declared_schema(content, converting, &target)).map_err(unwritable)?;
     }
     retain_shared_atoms(&mut pass);
+    if converting { pass.left_out = super::boundaries_left_out(&pass, &src, &collected, &source_label, &target); }
 
-    // The source lines the log rewrites, decided before the header because
-    // the header counts them: every record with an attribute, retype or
-    // positional edit, run through the same filter the stream applies so a
-    // withheld line nominates nothing, as in the TypeScript source pass.
+    // Count rewritten source lines before the header, using the stream’s filter so withheld lines nominate nothing.
     let mut edited: Vec<u32> = pass.modified_attributes.iter().map(|(id, _)| *id).collect();
     edited.extend(pass.overlay.positional.keys().copied());
     edited.extend(pass.overlay.retype_order.iter().copied());
@@ -237,16 +269,8 @@ fn emit<W: Write>(content: &[u8], opts: &StepOptions, log: &MutationLog, out: &m
             continue;
         };
         let upper = pass.type_of(id).unwrap_or_default();
-        let filtered = {
-            let excluded = |r: u32| pass.is_omitted(r);
-            filter_source_line(&text, id, &upper, pass.schema, &excluded, !pass.overlay.tombstones.is_empty())
-        };
-        let text = match filtered {
-            Filtered::Keep => Some(text),
-            Filtered::Rewrite(t) => Some(t),
-            Filtered::Withhold(_) => None,
-        };
-        if text.is_some() {
+        let text = filter_log_line(&mut pass, text, id, &upper);
+        if text.is_ok() {
             if delivery.retyped {
                 pass.ledger.nominate(id, Kind::Retype);
             }
@@ -260,13 +284,31 @@ fn emit<W: Write>(content: &[u8], opts: &StepOptions, log: &MutationLog, out: &m
     generate(&mut pass, collected).map_err(unwritable)?;
     write_created(&mut pass).map_err(unwritable)?;
 
-    write_header(out, opts, content, converting, &target, pass.new_entity_count + pass.ledger.modified_count())?;
-    // IFC2X3 places one product per placement (#9209): its records are held to adapt them.
-    let mut body = crate::schema_ifc2x3_placements::Body::new(&mut *out, target_is_ifc2x3);
-
+    let typed_properties = src.preserve_latin1 || (crate::schema_typed_properties::applies(&source_label, &target)
+        && (!pass.overlay.retype_order.is_empty() || !pass.created_lines.is_empty()));
     let mut slot_fill = crate::schema_ifc2x3_slots::Ifc2x3SlotFill::new(pass.fallback_owner_history());
-    let mut checks = crate::schema_enum::ConversionChecks::for_source(content, &source_label, &target, opts, log.mutations.is_empty() && log.new_entities.is_empty() && log.georef_mutations.is_none(), &|id, start| src.span(id).is_some_and(|(kept, _)| kept == start), &mut || pass.allocate().ok());
-    let mut flatten = crate::schema_style_flatten::StyleFlatten::for_export(content, &source_label, &target); flatten.note_all(content, pass.mutated_lines.iter().filter_map(|(id, (t, _))| Some((*id, t.as_deref()?)))
+    let mut checks = checks_for(content, &source_label, &target, opts, log, &src, &mut pass); // #10763: its material records too
+    checks.typed_properties.enabled = typed_properties;
+    let defer_varying = body_has(&pass, content, |bytes| checks.structural.buffers_varying(bytes));
+    let temporal_buffer = body_has(&pass, content, |bytes| {
+        crate::schema_value_forms::ValueForms::buffers_temporal_values(bytes, &source_label, &target)
+    });
+    checks.forms.durations.log_unit_graph = temporal_buffer.then(String::new);
+    if target_is_ifc2x3 || temporal_buffer { checks.forms.defer_temporal_values(); }
+    let may_prune_upgrade = crate::schema_unrooted_upgrade::Upgrade::between(&source_label, &target).filter(|upgrade|
+        !pass.overlay.retype_order.is_empty() || !pass.created_lines.is_empty()
+            || !pass.left_out.is_empty() || upgrade.seeds(content).next().is_some());
+    let mut new_entities = pass.new_entity_count;
+    let may_drop_assignment = !pass.overlay.retypes.is_empty()
+        && (!src.of_type("IFCRELDEFINESBYTYPE").is_empty() || !pass.omitted_type_assignments.is_empty()
+            || pass.overlay.retypes.values().any(|(ty, _)| ty.eq_ignore_ascii_case("IFCRELDEFINESBYTYPE")));
+    let delay_header = defer_varying || may_prune_upgrade.is_some() || may_drop_assignment;
+    let modified_count = pass.ledger.modified_count();
+    let header = |mut out: &mut dyn Write, created| write_header(&mut out, opts, content, converting, &target, modified_count + created);
+    if !delay_header { header(out, new_entities)?; }
+    let mut body = crate::schema_ifc2x3_placements::Body::for_conversion(&mut *out, target_is_ifc2x3, defer_varying || temporal_buffer || typed_properties || may_drop_assignment, may_prune_upgrade);
+    for &id in pass.left_out.iter().chain(&pass.withheld_created) { body.note_omitted(id); }
+    let mut flatten = crate::schema_style_flatten::StyleFlatten::for_export(content, &source_label, &target); flatten.note_all(content, pass.mutated_lines.iter().filter_map(|(id, (t, _))| Some((*id, t.as_deref().ok()?)))
         .chain(pass.generated.iter().chain(&pass.rewritten_lines).chain(&pass.georef_lines).chain(&pass.created_lines).map(|(id, l)| (*id, l.as_str()))));
     flatten.retain_grids(|id| !pass.skip.contains(&id) && !pass.is_deleted(id));
     let mut written = 0usize;
@@ -276,10 +318,10 @@ fn emit<W: Write>(content: &[u8], opts: &StepOptions, log: &MutationLog, out: &m
         }
         let owned;
         let text: &str = match pass.mutated_lines.get(&id) {
-            Some((Some(text), _)) => text,
-            Some((None, _)) => {
-                let upper = pass.type_of(id).unwrap_or_default();
-                pass.warnings.push(format!("Relationship #{id} ({upper}) was withheld from the export: it names at least one entity that has no line in this export, in a slot with no spelling for an omitted reference (a single-valued attribute, or a set whose every member is omitted). Anything else that relationship associated is no longer associated in the output."));
+            Some((Ok(text), _)) => text,
+            Some((Err(warning), _)) => {
+                body.note_omitted(id);
+                pass.warnings.push(warning.clone());
                 continue;
             }
             None => {
@@ -289,15 +331,11 @@ fn emit<W: Write>(content: &[u8], opts: &StepOptions, log: &MutationLog, out: &m
                     None => continue,
                 };
                 let upper = pass.type_of(id).unwrap_or_default();
-                let filtered = {
-                    let excluded = |r: u32| pass.is_omitted(r);
-                    filter_source_line(&raw, id, &upper, pass.schema, &excluded, !pass.overlay.tombstones.is_empty())
-                };
-                owned = match filtered {
-                    Filtered::Keep => raw,
-                    Filtered::Rewrite(t) => t,
-                    Filtered::Withhold(w) => {
-                        pass.warnings.push(w);
+                owned = match filter_log_line(&mut pass, raw, id, &upper) {
+                    Ok(text) => text,
+                    Err(warning) => {
+                        body.note_omitted(id);
+                        pass.warnings.push(warning);
                         continue;
                     }
                 };
@@ -306,12 +344,7 @@ fn emit<W: Write>(content: &[u8], opts: &StepOptions, log: &MutationLog, out: &m
         };
         written += usize::from(write_line(&mut body, text, id, converting, &source_label, &target, &mut slot_fill, &mut checks, &flatten)?);
     }
-    // Every appended record goes out through the same `write_line` as a
-    // source one, in the TypeScript exporter's order: generated sets, the
-    // repointed type objects, the georeferencing records, the created
-    // entities. Each is in the source schema's layout, so a converting export
-    // converts it (renames, the quantity `Formula` slot, the IFC2X3 slot fill
-    // and its counters) instead of writing it raw (#7682, EXPORT-STEP-3).
+    // Convert each appended source-layout record through the same writer, in TypeScript export order (#7682).
     let appended = pass
         .generated
         .iter()
@@ -321,7 +354,14 @@ fn emit<W: Write>(content: &[u8], opts: &StepOptions, log: &MutationLog, out: &m
     for (id, line) in appended.filter(|(id, _)| !flatten.drops(*id)) {
         written += usize::from(write_line(&mut body, line, *id, converting, &source_label, &target, &mut slot_fill, &mut checks, &flatten)?);
     }
-    written = written.checked_add_signed(checks.finish(body, target_is_ifc2x3.then_some(&mut slot_fill))?).unwrap_or(written);
+    body.prune_type_assignments(&target, pass.omitted_type_assignments);
+    let (delta, deferred_entities) = checks.finish_with_header(body, target_is_ifc2x3.then_some(&mut slot_fill), pass.ids, &mut |out, varying, omitted| {
+        if !delay_header { return Ok(()); }
+        new_entities -= pass.generated.iter().chain(&pass.georef_lines).chain(&pass.created_lines)
+            .filter(|(id, _)| omitted.contains(id)).count();
+        header(out, new_entities + varying)
+    })?;
+    written = written.checked_add_signed(delta).unwrap_or(written);
     out.write_all(b"ENDSEC;\nEND-ISO-10303-21;\n")?;
 
     let mut warnings = std::mem::take(&mut pass.warnings);
@@ -331,7 +371,7 @@ fn emit<W: Write>(content: &[u8], opts: &StepOptions, log: &MutationLog, out: &m
     Ok(LogExportStats {
         written,
         total: src.order.len(),
-        new_entities: pass.new_entity_count,
+        new_entities: new_entities + deferred_entities,
         modified_entities: pass.ledger.modified_count(),
         warnings,
         step: StepCounters {

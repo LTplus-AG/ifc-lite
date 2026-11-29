@@ -31,19 +31,9 @@ export class IdsUsageError extends Error {
   }
 }
 
-/** Positionals, skipping the value that follows each flag in `valueFlags`. */
-export function positionals(args: readonly string[], valueFlags: ReadonlySet<string>): string[] {
-  const out: string[] = [];
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
-    if (arg.startsWith('-')) {
-      if (valueFlags.has(arg)) i++;
-      continue;
-    }
-    out.push(arg);
-  }
-  return out;
-}
+// Re-exported: the helper lives in output.ts so non-IDS commands (analyze)
+// can share it without loading @ifc-lite/ids.
+export { positionals } from '../output.js';
 
 /** Refuse flags the subcommand does not know, so a typo is not a silent no-op. */
 export function rejectUnknownFlags(args: readonly string[], known: ReadonlySet<string>, valueFlags: ReadonlySet<string>): void {

@@ -362,10 +362,6 @@ export class MCPServer implements ProtocolDomain {
     if (key !== this.listedModels) { this.listedModels = key; this.notifyResourcesChanged(); }
   }
 
-  // ────────────────────────────────────────────────────────────────────────
-  // helpers
-  // ────────────────────────────────────────────────────────────────────────
-
   private makeResourceContext(): ToolContext {
     return {
       registry: this.registry,

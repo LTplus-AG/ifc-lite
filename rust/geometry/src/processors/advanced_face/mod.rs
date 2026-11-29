@@ -37,6 +37,7 @@ mod polyline;
 mod revolution;
 mod surfaces;
 mod swept_basis;
+mod uv_refine;
 
 pub(super) use bspline_parse::parse_rational_weights;
 pub(super) use bspline_plan::{lower_bspline, BSplinePlan};

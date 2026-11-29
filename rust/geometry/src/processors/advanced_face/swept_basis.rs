@@ -171,6 +171,13 @@ impl SweptBasis {
         }
     }
 
+    pub(super) fn crease_axis(&self) -> Option<usize> {
+        matches!(self.generator, Generator::Polyline(_)).then_some(match self.sweep {
+            Sweep::Extrusion(_) => 0,
+            Sweep::Revolution(..) => 1,
+        })
+    }
+
     pub(super) fn point(&self, u: f64, v: f64) -> Result<Point3<f64>> {
         let point = match &self.sweep {
             Sweep::Extrusion(axis) => self.generator.point(u)? + axis * v,

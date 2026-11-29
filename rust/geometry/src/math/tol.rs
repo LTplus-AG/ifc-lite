@@ -177,6 +177,16 @@ pub const CURVE_JUNCTION_EPS: f64 = 1e-6;
 /// Unit: model length for a bounded plane, basis parameter coordinates for a p-curve.
 pub(crate) const SURFACE_BOUNDARY_JOIN_EPS: f64 = 1e-7;
 
+/// A bounded patch's loop point this close to a side of the loop's parameter
+/// rectangle, as a fraction of that rectangle's extent along the side's
+/// normal axis, lies on the side. Unit: relative.
+pub(crate) const SURFACE_RECTANGLE_REL: f64 = 1e-6;
+
+/// A parameter this close to a polyline vertex of a swept surface's curve is
+/// at the vertex, so an edge ending there does not cross it. Unit: polyline
+/// parameter (one per segment).
+pub(crate) const SURFACE_CREASE_EPS: f64 = 1e-9;
+
 /// Two consecutive composite-curve segment end points closer than this (per
 /// axis) are the same joint and the repeat is dropped. Unit: model units.
 pub const SEAM_EPS: f64 = 1e-9;

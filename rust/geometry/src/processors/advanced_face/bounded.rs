@@ -4,6 +4,7 @@ use super::analytic_plan::PlanarPlan;
 use super::parametric::{rectangle_input, Basis, Patch, Range, Rectangle};
 use super::plan::FaceGeometry;
 use crate::math::tol::SURFACE_BOUNDARY_JOIN_EPS;
+use crate::math::v2::{point_in_polygon, point_segment_distance, polygon_area};
 use crate::placement::Axis2Placement;
 use crate::profiles::ProfileProcessor;
 use crate::{Error, Point3, Result, TessellationQuality};
@@ -63,6 +64,10 @@ pub(super) fn lower_item_geometry(
     }
 }
 
+/// Boundary points, outer and inner together, one curve-bounded plane may
+/// triangulate.
+const MAX_PLANE_BOUNDARY_POINTS: usize = 16_384;
+
 fn lower_plane(
     surface: &DecodedEntity,
     decoder: &mut EntityDecoder,
@@ -73,29 +78,107 @@ fn lower_plane(
     let basis = plane_basis(surface, decoder)?
         .ok_or_else(|| Error::geometry("CurveBoundedPlane requires an IfcPlane basis"))?;
     let frame = placement(&basis, decoder)?;
-    let sampler = ProfileProcessor::new(IfcSchema::new());
-    let mut ring = |attr| -> Result<Vec<_>> {
-        let curve = resolve(attr, decoder)?;
-        let mut points = sampler.get_curve_points(&curve, decoder, quality)?;
-        close_ring(&mut points)?;
-        Ok(points
-            .into_iter()
-            .map(|p| frame.transform_point(&Point3::new(p.x, p.y, 0.0)))
-            .collect())
-    };
-    let outer = ring(surface.attr(Slots::OUTER_BOUNDARY))?;
-    let hole_points = surface
+    let mut curves = vec![resolve(surface.attr(Slots::OUTER_BOUNDARY), decoder)?];
+    for attribute in surface
         .attr(Slots::INNER_BOUNDARIES)
         .and_then(AttributeValue::as_list)
         .ok_or_else(|| Error::geometry("CurveBoundedPlane missing InnerBoundaries"))?
+    {
+        curves.push(resolve(Some(attribute), decoder)?);
+    }
+    let mut rings = plane_rings(&curves, decoder, quality)?.into_iter();
+    let outer = rings.next().unwrap_or_default();
+    let holes: Vec<_> = rings.collect();
+    if holes
         .iter()
-        .map(|attribute| ring(Some(attribute)))
-        .collect::<Result<_>>()?;
+        .flatten()
+        .any(|p| !point_in_polygon(*p, &outer) && !on_ring(*p, &outer))
+    {
+        return Err(Error::geometry(
+            "CurveBoundedPlane inner boundary lies outside its outer boundary",
+        ));
+    }
+    // The plane's normal faces the sheet: the outer boundary runs
+    // counter-clockwise in the plane's frame and each hole the other way.
+    let place = |mut ring: Vec<[f64; 2]>, ccw: bool| {
+        if (polygon_area(&ring) > 0.0) != ccw {
+            ring.reverse();
+        }
+        ring.into_iter()
+            .map(|[x, y]| frame.transform_point(&Point3::new(x, y, 0.0)))
+            .collect()
+    };
     Ok(PlanarPlan {
-        outer,
-        hole_points,
+        outer: place(outer, true),
+        hole_points: holes.into_iter().map(|hole| place(hole, false)).collect(),
         rtc,
     })
+}
+
+/// The boundaries in the plane's parameters, sampled under one point budget
+/// shared by every ring. Past it all curves are sampled again one quality
+/// coarser. Past it at the coarsest, every ring keeps one point in the same
+/// stride, and at least three, so a dense authored boundary is thinned
+/// rather than dropped.
+fn plane_rings(
+    curves: &[DecodedEntity],
+    decoder: &mut EntityDecoder,
+    mut quality: TessellationQuality,
+) -> Result<Vec<Vec<[f64; 2]>>> {
+    use TessellationQuality::*;
+    let sampler = ProfileProcessor::new(IfcSchema::new());
+    loop {
+        let coarser = match quality {
+            Highest => Some(High),
+            High => Some(Medium),
+            Medium => Some(Low),
+            Low => Some(Lowest),
+            Lowest => None,
+        };
+        let mut rings: Vec<Vec<[f64; 2]>> = Vec::with_capacity(curves.len());
+        let mut total = 0_usize;
+        for curve in curves {
+            let mut points = sampler.get_curve_points(curve, decoder, quality)?;
+            close_ring(&mut points)?;
+            if points.iter().any(|p| p.z.abs() > SURFACE_BOUNDARY_JOIN_EPS) {
+                return Err(Error::geometry(
+                    "CurveBoundedPlane boundary leaves the basis plane",
+                ));
+            }
+            total += points.len();
+            if total > MAX_PLANE_BOUNDARY_POINTS && coarser.is_some() {
+                break;
+            }
+            rings.push(points.into_iter().map(|p| [p.x, p.y]).collect());
+        }
+        match coarser {
+            Some(next) if total > MAX_PLANE_BOUNDARY_POINTS => quality = next,
+            _ => return thin(rings, total),
+        }
+    }
+}
+
+fn thin(mut rings: Vec<Vec<[f64; 2]>>, total: usize) -> Result<Vec<Vec<[f64; 2]>>> {
+    if total <= MAX_PLANE_BOUNDARY_POINTS {
+        return Ok(rings);
+    }
+    let stride = total.div_ceil(MAX_PLANE_BOUNDARY_POINTS);
+    for ring in &mut rings {
+        let stride = stride.min(ring.len() / 3).max(1);
+        *ring = ring.iter().copied().step_by(stride).collect();
+    }
+    if rings.iter().map(Vec::len).sum::<usize>() > MAX_PLANE_BOUNDARY_POINTS {
+        return Err(Error::geometry(format!(
+            "CurveBoundedPlane boundaries exceed {MAX_PLANE_BOUNDARY_POINTS} points"
+        )));
+    }
+    Ok(rings)
+}
+
+fn on_ring(p: [f64; 2], ring: &[[f64; 2]]) -> bool {
+    ring.iter()
+        .zip(ring.iter().cycle().skip(1))
+        .any(|(a, b)| point_segment_distance(p, *a, *b) <= SURFACE_BOUNDARY_JOIN_EPS)
 }
 
 pub(super) fn close_ring(points: &mut Vec<Point3<f64>>) -> Result<()> {

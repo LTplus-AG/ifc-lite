@@ -138,16 +138,17 @@ fn lower_surface(
     let rtc = rtc_file_units.unwrap_or((0.0, 0.0, 0.0));
     let (geometry, parameterized) = match surface_type {
         // The face's own loops bound it. On an elementary curved basis they
-        // are projected into its parameters; on any other basis the face
-        // meshes as a face directly on it does. A basis that is itself
-        // bounded is not unwrapped again.
+        // are projected into its parameters and the sheet follows the basis
+        // normal, so SameSense applies as on a curved face directly on its
+        // surface; on any other basis the face meshes as a face directly on
+        // it does. A basis that is itself bounded is not unwrapped again.
         "IFCCURVEBOUNDEDPLANE" | "IFCCURVEBOUNDEDSURFACE" | "IFCRECTANGULARTRIMMEDSURFACE" => {
             let Some(basis) = bounds::noting_refusal(face, super::bounded::face_basis(surface, decoder))? else {
                 return Ok((FaceGeometry::Empty, false, false));
             };
             let elementary = super::bounded::lower_elementary_face(face, &basis, decoder, quality, rtc);
             if let Some(geometry) = bounds::noting_refusal(face, elementary)? {
-                return Ok((geometry, false, false));
+                return Ok((geometry, true, basis.flipped()));
             }
             let basis_type = basis.surface.ifc_type.as_str().to_uppercase();
             let (geometry, parameterized, _) =

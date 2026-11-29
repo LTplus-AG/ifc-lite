@@ -86,6 +86,15 @@ impl Basis {
         }
     }
 
+    /// The parameter axis along which a polyline generator bends at each
+    /// whole parameter value, if any.
+    pub(super) fn crease_axis(&self) -> Option<usize> {
+        match self {
+            Self::Elementary(..) => None,
+            Self::Swept(swept) => swept.crease_axis(),
+        }
+    }
+
     pub(super) fn angle_scales(&self, decoder: &mut EntityDecoder) -> [f64; 2] {
         self.angular_axes().map(|angular| {
             if angular {
@@ -208,17 +217,24 @@ pub(super) fn lower_rectangle(
 fn directed_range([start, end]: Range, forward: bool, periodic: bool) -> Result<Range> {
     let delta = end - start;
     let span = if forward { delta } else { -delta };
-    if span.is_finite() && span > 0.0 && (!periodic || span <= TAU + SURFACE_ANGLE_LIMIT_EPS) {
-        Ok([start, end])
-    } else if periodic && span < 0.0 && span >= -TAU {
-        let span = span.rem_euclid(TAU);
-        let span = if span == 0.0 { TAU } else { span };
-        Ok([start, if forward { start + span } else { start - span }])
-    } else {
-        Err(Error::geometry(
+    if !span.is_finite() || span == 0.0 || (!periodic && span < 0.0) {
+        return Err(Error::geometry(
             "Empty or inconsistent rectangular surface trim",
-        ))
+        ));
     }
+    if !periodic || (span > 0.0 && span <= TAU + SURFACE_ANGLE_LIMIT_EPS) {
+        return Ok([start, end]);
+    }
+    // A circular parameter is cyclic, so 370 degrees is 10 degrees (IFC4.3
+    // IfcRectangularTrimmedSurface): the trim runs from its start, the way
+    // its sense gives, round to the end angle. Whole turns are one turn.
+    let span = span.rem_euclid(TAU);
+    let span = if span <= SURFACE_ANGLE_LIMIT_EPS || TAU - span <= SURFACE_ANGLE_LIMIT_EPS {
+        TAU
+    } else {
+        span
+    };
+    Ok([start, if forward { start + span } else { start - span }])
 }
 
 impl Rectangle {
@@ -253,7 +269,7 @@ impl Rectangle {
         })
     }
 
-    fn evaluate(self) -> Result<(Vec<f32>, Vec<u32>)> {
+    pub(super) fn evaluate(self) -> Result<(Vec<f32>, Vec<u32>)> {
         let [u, v] = self.uv;
         let sample = |[a, b]: Range, angular| {
             let steps = if angular {

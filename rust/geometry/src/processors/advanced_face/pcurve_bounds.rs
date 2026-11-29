@@ -2,12 +2,11 @@
 
 use super::bounded::{close_ring, resolve};
 use super::parametric::{push, rectangle_input, Basis, Range, Rectangle};
-use crate::math::tol::SURFACE_BOUNDARY_JOIN_EPS;
+use crate::math::tol::{SURFACE_BOUNDARY_JOIN_EPS, SURFACE_RECTANGLE_REL};
 use crate::profiles::ProfileProcessor;
 use crate::triangulation::triangulate_planar_face;
-use crate::{scale_segments, Error, Point3, Result, TessellationQuality};
+use crate::{Error, Point3, Result, TessellationQuality};
 use ifc_lite_core::{slot, AttributeValue, DecodedEntity, EntityDecoder, IfcSchema, IfcType};
-use std::collections::HashMap;
 use std::f64::consts::TAU;
 
 const MAX_BOUNDARY_POINTS: usize = 65_536;
@@ -17,6 +16,9 @@ pub(super) struct BoundedPatch {
     basis: Basis,
     outer: Vec<Point3<f64>>,
     holes: Vec<Vec<Point3<f64>>>,
+    /// The sheet faces against the basis normal: a curve-bounded surface on
+    /// a rectangular trim that runs against exactly one basis parameter.
+    reversed: bool,
     quality: TessellationQuality,
     rtc: (f64, f64, f64),
 }
@@ -33,14 +35,15 @@ pub(super) fn lower(
         .attr(Slots::IMPLICIT_OUTER)
         .and_then(AttributeValue::as_bool)
         .ok_or_else(|| Error::geometry("CurveBoundedSurface requires ImplicitOuter"))?;
-    let (basis, rectangle) = if basis_surface.ifc_type == IfcType::IfcRectangularTrimmedSurface {
-        let (basis, uv, senses) = rectangle_input(&basis_surface, decoder)?;
-        let Rectangle { basis, uv, .. } =
-            Rectangle::lower(&basis, uv, senses, decoder, quality, rtc)?;
-        (basis, Some(uv))
-    } else {
-        (Basis::lower(&basis_surface, decoder)?, None)
-    };
+    let (basis, rectangle, reversed) =
+        if basis_surface.ifc_type == IfcType::IfcRectangularTrimmedSurface {
+            let (basis, uv, senses) = rectangle_input(&basis_surface, decoder)?;
+            let Rectangle { basis, uv, .. } =
+                Rectangle::lower(&basis, uv, senses, decoder, quality, rtc)?;
+            (basis, Some(uv), senses[0] != senses[1])
+        } else {
+            (Basis::lower(&basis_surface, decoder)?, None, false)
+        };
     let scale = basis.angle_scales(decoder);
     let mut outer = if implicit {
         let [u, v] = rectangle
@@ -88,6 +91,7 @@ pub(super) fn lower(
         basis,
         outer,
         holes,
+        reversed,
         rtc,
         quality,
     };
@@ -187,58 +191,81 @@ pub(super) fn lower_topological(
     };
     let (_, outer) = bounds.remove(index);
     let periodic = basis.periodic_axes();
-    let project = |ring: Vec<Point3<f64>>, mut anchors: [Option<f64>; 2]| -> Result<Vec<_>> {
-        ring.into_iter()
-            .map(|point| {
-                let mut point = basis.project(point)?;
-                for axis in 0..2 {
-                    if periodic[axis] {
-                        if let Some(anchor) = anchors[axis] {
-                            point[axis] += ((anchor - point[axis]) / TAU).round() * TAU;
-                        }
-                        if uv.is_none() {
-                            anchors[axis] = Some(point[axis]);
-                        }
-                    }
-                }
-                Ok(point)
-            })
-            .collect()
+    // Each ring is unwrapped point to point, so it stays connected across the
+    // seam, then moved by whole turns to centre nearest `targets`: a vertex
+    // half a turn from the target cannot jump to the far side on its own.
+    let project = |ring: Vec<Point3<f64>>, targets: [Option<f64>; 2]| -> Result<Vec<_>> {
+        let mut ring = ring
+            .into_iter()
+            .map(|point| basis.project(point))
+            .collect::<Result<Vec<_>>>()?;
+        for axis in (0..2).filter(|&axis| periodic[axis]) {
+            for k in 1..ring.len() {
+                let previous = ring[k - 1][axis];
+                ring[k][axis] += ((previous - ring[k][axis]) / TAU).round() * TAU;
+            }
+            if let Some(target) = targets[axis] {
+                let turns = ((target - centre(&ring, axis)) / TAU).round() * TAU;
+                ring.iter_mut().for_each(|point| point[axis] += turns);
+            }
+        }
+        Ok(ring)
     };
-    let anchors = uv.map_or([None; 2], |ranges| ranges.map(|[a, b]| Some(a.midpoint(b))));
-    let outer = project(outer, anchors)?;
-    let hole_anchors = if uv.is_some() {
-        anchors
+    let targets = uv.map_or([None; 2], |ranges| ranges.map(|[a, b]| Some(a.midpoint(b))));
+    let outer = project(outer, targets)?;
+    let hole_targets = if uv.is_some() {
+        targets
     } else {
-        [Some(outer[0].x), Some(outer[0].y)]
+        [0, 1].map(|axis| Some(centre(&outer, axis)))
     };
     let holes = bounds
         .into_iter()
-        .map(|(_, ring)| project(ring, hole_anchors))
+        .map(|(_, ring)| project(ring, hole_targets))
         .collect::<Result<_>>()?;
     Ok(Some(BoundedPatch {
         basis,
         outer,
         holes,
+        reversed: false,
         quality,
         rtc,
     }))
 }
 
 impl BoundedPatch {
-    pub(super) fn evaluate(self) -> Result<(Vec<f32>, Vec<u32>)> {
-        let mut indices = triangulate_planar_face(&self.outer, &self.holes)?;
+    /// The sheet along the basis normal, Su x Sv, whichever way its loops
+    /// run, then turned when `reversed`. A loop that runs once round a
+    /// parameter rectangle is sampled on the basis grid, as a rectangular
+    /// trim is, however finely the loop itself is divided.
+    pub(super) fn evaluate(mut self) -> Result<(Vec<f32>, Vec<u32>)> {
+        orient(&mut self.outer, true);
+        for hole in &mut self.holes {
+            orient(hole, false);
+        }
+        let reversed = self.reversed;
+        let (positions, mut indices) = match rectangle_extent(&self.outer) {
+            Some(uv) if self.holes.is_empty() => Rectangle {
+                uv,
+                basis: self.basis,
+                quality: self.quality,
+                rtc: self.rtc,
+            }
+            .evaluate()?,
+            _ => self.triangulate()?,
+        };
+        if reversed {
+            for triangle in indices.chunks_exact_mut(3) {
+                triangle.swap(1, 2);
+            }
+        }
+        Ok((positions, indices))
+    }
+
+    fn triangulate(self) -> Result<(Vec<f32>, Vec<u32>)> {
+        let indices = triangulate_planar_face(&self.outer, &self.holes)?;
         let mut uv = self.outer;
         uv.extend(self.holes.into_iter().flatten());
-        // Refining in UV preserves both the outer loop and holes. Shared
-        // edges use the same midpoints so adjacent triangles meet on the sheet.
-        let depth = self.basis.refinement_depth(&uv, self.quality);
-        if indices.len().saturating_mul(4_usize.pow(depth)) > 3 * 262_144 {
-            return Err(Error::geometry("Bounded surface exceeds triangle budget"));
-        }
-        for _ in 0..depth {
-            indices = refine(&mut uv, &indices);
-        }
+        let indices = super::uv_refine::refine(&self.basis, self.quality, &mut uv, indices);
         let mut positions = Vec::with_capacity(uv.len() * 3);
         for point in uv {
             push(
@@ -251,38 +278,49 @@ impl BoundedPatch {
     }
 }
 
-impl Basis {
-    fn refinement_depth(&self, points: &[Point3<f64>], quality: TessellationQuality) -> u32 {
-        let mut max_span: f64 = 0.0;
-        for (axis, angular) in self.angular_axes().into_iter().enumerate() {
-            if angular {
-                let [min, max] = points
-                    .iter()
-                    .fold([f64::INFINITY, f64::NEG_INFINITY], |[min, max], point| {
-                        [min.min(point[axis]), max.max(point[axis])]
-                    });
-                max_span = max_span.max(max - min);
-            }
-        }
-        let steps = scale_segments((max_span / (TAU / 72.0)).ceil() as usize, 1, 128, quality);
-        steps.next_power_of_two().trailing_zeros()
+/// The middle of `ring`'s extent along `axis`.
+fn centre(ring: &[Point3<f64>], axis: usize) -> f64 {
+    let (low, high) = ring.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), p| {
+        (low.min(p[axis]), high.max(p[axis]))
+    });
+    low.midpoint(high)
+}
+
+fn signed_area(ring: &[Point3<f64>]) -> f64 {
+    crate::math::v2::signed_area_by(ring.len(), |i| [ring[i].x, ring[i].y])
+}
+
+/// Runs `ring` counter-clockwise in the parameters when `ccw`, else clockwise.
+fn orient(ring: &mut [Point3<f64>], ccw: bool) {
+    let area = signed_area(ring);
+    if area != 0.0 && (area > 0.0) != ccw {
+        ring.reverse();
     }
 }
 
-fn refine(uv: &mut Vec<Point3<f64>>, indices: &[u32]) -> Vec<u32> {
-    let mut midpoints = HashMap::new();
-    let mut midpoint = |a: u32, b: u32| {
-        *midpoints.entry((a.min(b), a.max(b))).or_insert_with(|| {
-            let index = uv.len() as u32;
-            uv.push(uv[a as usize].lerp(&uv[b as usize], 0.5));
-            index
+/// The parameter rectangle `ring` runs once round, every edge along one of
+/// its sides.
+fn rectangle_extent(ring: &[Point3<f64>]) -> Option<[Range; 2]> {
+    let extent = |axis: usize| {
+        ring.iter()
+            .fold([f64::INFINITY, f64::NEG_INFINITY], |[low, high], p| {
+                [low.min(p[axis]), high.max(p[axis])]
+            })
+    };
+    let uv = [extent(0), extent(1)];
+    let size = uv.map(|[low, high]| high - low);
+    if !size.iter().all(|size| size.is_finite() && *size > 0.0) {
+        return None;
+    }
+    let on_side = |p: &Point3<f64>, q: &Point3<f64>| {
+        (0..2).any(|axis| {
+            let tolerance = size[axis] * SURFACE_RECTANGLE_REL;
+            uv[axis].iter().any(|side| {
+                (p[axis] - side).abs() <= tolerance && (q[axis] - side).abs() <= tolerance
+            })
         })
     };
-    let mut refined = Vec::with_capacity(indices.len() * 4);
-    for triangle in indices.chunks_exact(3) {
-        let [a, b, c] = [triangle[0], triangle[1], triangle[2]];
-        let (ab, bc, ca) = (midpoint(a, b), midpoint(b, c), midpoint(c, a));
-        refined.extend([a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca]);
-    }
-    refined
+    let mut edges = ring.iter().zip(ring.iter().cycle().skip(1));
+    let full = size[0] * size[1] * (1.0 - 4.0 * SURFACE_RECTANGLE_REL);
+    (edges.all(|(p, q)| on_side(p, q)) && signed_area(ring).abs() >= full).then_some(uv)
 }

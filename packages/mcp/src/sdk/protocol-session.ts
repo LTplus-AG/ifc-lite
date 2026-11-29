@@ -334,7 +334,7 @@ export class ProtocolSession {
         if (err instanceof ProtocolError) throw new HandlerError(err.code, err.message, err.data);
         if (err instanceof RequestError) throw new HandlerError(err.code, err.message, err.data);
         const message = describeThrown(err);
-        this.domain.logger.log('error', `Request ${method} failed`, { error: message });
+        this.loggerForSession().log('error', `Request ${method} failed`, { error: message });
         throw new HandlerError(ProtocolErrorCode.InternalError, message);
       } finally {
         const signal = ctx.mcpReq.signal;
@@ -343,12 +343,17 @@ export class ProtocolSession {
           const what = signal.reason instanceof SdkError ? 'Request ended by connection close' : 'Cancelled request';
           // A completed connection must never send an old request's details
           // through a newly attached client's log stream.
-          (this.closed ? this.domain.baseLogger : this.domain.logger).log(
+          this.loggerForSession().log(
             'info', `${what} ${String(ctx.mcpReq.id)}`, { method, reason: describeThrown(signal.reason) },
           );
         }
       }
     };
+  }
+
+  /** After close, requests from this session may only write to the host log. */
+  private loggerForSession(): Logger {
+    return this.closed ? this.domain.baseLogger : this.domain.logger;
   }
 
   private progressFor(token: string | number | undefined, ctx: ServerContext): ProgressReporter {

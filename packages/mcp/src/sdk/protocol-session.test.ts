@@ -40,14 +40,15 @@ function build() {
       });
     }),
   } satisfies Tool);
-  const server = new MCPServer({ version: '0.0.0-test', tools, resources: buildDefaultResourceRegistry(), prompts: buildDefaultPromptRegistry() });
+  const resources = buildDefaultResourceRegistry();
+  const server = new MCPServer({ version: '0.0.0-test', tools, resources, prompts: buildDefaultPromptRegistry() });
   const sent: JsonRpcMessage[] = [];
   server.attach({ send: (m) => { sent.push(m); } });
   let id = 1;
   const request = (method: string, params?: unknown) =>
     server.handleMessage({ jsonrpc: '2.0', id: id++, method, ...(params !== undefined ? { params } : {}) }) as Promise<Reply>;
   const initialize = () => request('initialize', { protocolVersion: PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: 't', version: '0' } });
-  return { server, tools, sent, request, initialize, release: () => release(), abortNames };
+  return { server, tools, resources, sent, request, initialize, release: () => release(), abortNames };
 }
 
 describe('SDK protocol adapter lifecycle', () => {
@@ -142,6 +143,28 @@ describe('SDK protocol adapter lifecycle', () => {
     await server.handleMessage({ jsonrpc: '2.0', id: 90, method: 'initialize', params: { protocolVersion: PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: 't', version: '0' } } });
     await server.handleMessage({ jsonrpc: '2.0', id: 91, method: 'logging/setLevel', params: { level: 'debug' } });
     finish();
+    await first;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(sent.filter((message) => (message as { method?: string }).method === 'notifications/message')).toEqual([]);
+  });
+
+  it('does not forward an old resource failure to a reattached client', async () => {
+    const { server, resources, sent, initialize, request } = build();
+    let rejectRead: (error: Error) => void = () => {};
+    resources.register({
+      name: 'late-failure', list: () => [], match: (uri) => uri === 'test://late',
+      read: () => new Promise((_, reject) => { rejectRead = reject; }),
+    });
+    await initialize();
+    await request('logging/setLevel', { level: 'debug' });
+    const first = server.handleMessage({ jsonrpc: '2.0', id: 'late-resource', method: 'resources/read', params: { uri: 'test://late' } });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    server.detach();
+    sent.length = 0;
+    server.attach({ send: (message) => { sent.push(message); } });
+    await server.handleMessage({ jsonrpc: '2.0', id: 92, method: 'initialize', params: { protocolVersion: PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: 't', version: '0' } } });
+    await server.handleMessage({ jsonrpc: '2.0', id: 93, method: 'logging/setLevel', params: { level: 'debug' } });
+    rejectRead(new Error('late resource failure'));
     await first;
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(sent.filter((message) => (message as { method?: string }).method === 'notifications/message')).toEqual([]);

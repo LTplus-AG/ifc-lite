@@ -19,10 +19,12 @@ import { toGlobalIdFromModels } from '@/store/globalId';
 import type { HostSavedView, HostViewElement, HostViewVec3 } from './host-view';
 
 export interface HostViewApplyReport {
-  /** Model ids in `models.visible` that are not loaded. */
+  /** Model ids in `models` that are not loaded. */
   missingModels: string[];
-  /** Elements in `hidden` or `isolated` that no loaded model has. */
+  /** Elements in `hidden` or `isolated` that no loaded model has, or that name no model and are in several. */
   missingElements: number;
+  /** The view isolates elements but none of them is loaded, so isolation was not applied (it would hide everything). */
+  isolationSkipped?: true;
 }
 
 const point = ([x, y, z]: HostViewVec3) => ({ x, y, z });
@@ -43,19 +45,34 @@ export function viewpointOf(view: HostSavedView): BCFViewpoint {
   return viewpoint;
 }
 
-/** Renderer ids for the named elements, and how many no loaded model has. */
+/**
+ * The models an element may be in: the model it names; when that model is
+ * not loaded and exactly one model is (a single model reopens under a new
+ * id), that one. An element of an older view that names no model may be in
+ * any; it resolves only when exactly one model has its GlobalId.
+ */
+function candidatesFor(element: HostViewElement, loaded: string[]): string[] {
+  if (element.model === undefined) return loaded;
+  if (loaded.includes(element.model)) return [element.model];
+  return loaded.length === 1 ? loaded : [];
+}
+
+/** Renderer ids for the named elements, and how many could not be resolved (not loaded, or ambiguous). */
 export function resolveElements(elements: readonly HostViewElement[]): { ids: number[]; missing: number } {
   const state = useViewerStore.getState();
+  const loaded = [...state.models.keys()];
   const ids: number[] = [];
   let missing = 0;
   for (const element of elements) {
     let id: number | null = null;
-    const candidates = element.model !== undefined ? [element.model] : [...state.models.keys()];
-    for (const modelId of candidates) {
+    let matches = 0;
+    for (const modelId of candidatesFor(element, loaded)) {
       const local = state.models.get(modelId)?.ifcDataStore?.entities?.getExpressIdByGlobalId(element.globalId);
       // The same model-map offset the BCF viewpoint lookup uses (hooks/bcfIdLookup.ts).
-      if (local !== undefined && local > 0) { id = toGlobalIdFromModels(state.models, modelId, local); break; }
+      if (local !== undefined && local > 0) { matches += 1; id = toGlobalIdFromModels(state.models, modelId, local); }
     }
+    // Two models hold an unqualified GlobalId: which one the view meant is unknown, so neither is guessed.
+    if (matches > 1) id = null;
     // A single model opened without federation keeps its data in the legacy store.
     if (id === null && state.models.size === 0 && element.model === undefined) {
       const local = state.ifcDataStore?.entities?.getExpressIdByGlobalId(element.globalId);
@@ -74,18 +91,7 @@ export function applyHostView(view: HostSavedView): HostViewApplyReport {
   const report: HostViewApplyReport = { missingModels: [], missingElements: 0 };
 
   // Models first: hidden models leave the framing and the section range.
-  if (view.models) {
-    const shown = new Set(view.models.visible);
-    const state = useViewerStore.getState();
-    report.missingModels = view.models.visible.filter((id) => !state.models.has(id));
-    // A list that names none of the loaded models (e.g. a single model reopened under a new id) is not
-    // applied; an empty list is applied: every model hidden.
-    if (view.models.visible.length === 0 || report.missingModels.length < view.models.visible.length) {
-      for (const [id, model] of state.models) {
-        if (model.visible !== shown.has(id)) state.setModelVisibility(id, shown.has(id));
-      }
-    }
-  }
+  if (view.models) applyModelVisibility(view.models, report);
 
   // Camera and section; this also clears the selection and the hidden set.
   applyNativeBcfViewpoint(viewpointOf(view), renderer, false);
@@ -97,12 +103,41 @@ export function applyHostView(view: HostSavedView): HostViewApplyReport {
   if (view.isolated) {
     const resolved = resolveElements(view.isolated);
     report.missingElements += resolved.missing;
+    // None of the isolated elements is loaded (its slot failed, say): an empty isolate would hide
+    // everything, so isolation is skipped and reported. An isolate saved empty stays empty.
+    if (view.isolated.length > 0 && resolved.ids.length === 0) report.isolationSkipped = true;
     // Assemblies resolve to their parts, as every isolate does (#3338).
-    isolated = new Set(resolvePresentationIds(state.cameraCallbacks.resolveHighlightIds, resolved.ids));
+    else isolated = new Set(resolvePresentationIds(state.cameraCallbacks.resolveHighlightIds, resolved.ids));
   }
   // Both channels in one write: the single setters clear each other.
   state.restoreVisibilityState({ isolated, ghostExcept: null, hidden: new Set(hidden.ids) });
   return report;
+}
+
+/**
+ * Show `visible`, hide `hidden`; leave a loaded model in neither as it is.
+ * Without `hidden` (older views) every loaded model not in `visible` is
+ * hidden. A single model under an id the view does not know (reopened) takes
+ * the view's only entry, if it has exactly one.
+ */
+function applyModelVisibility(models: NonNullable<HostSavedView['models']>, report: HostViewApplyReport): void {
+  const state = useViewerStore.getState();
+  const loaded = [...state.models.keys()];
+  const named = [...models.visible, ...(models.hidden ?? [])];
+  report.missingModels = named.filter((id) => !state.models.has(id));
+  const target = new Map<string, boolean>();
+  if (loaded.length === 1 && !named.some((id) => state.models.has(id))) {
+    if (named.length === 1) target.set(loaded[0], models.visible.length === 1);
+    else if (named.length === 0 && models.hidden === undefined) target.set(loaded[0], false); // an older view: nothing shown
+  } else {
+    const shown = new Set(models.visible);
+    const hidden = models.hidden ? new Set(models.hidden) : null;
+    for (const id of loaded) {
+      if (shown.has(id)) target.set(id, true);
+      else if (!hidden || hidden.has(id)) target.set(id, false);
+    }
+  }
+  for (const [id, visible] of target) if (state.models.get(id)?.visible !== visible) state.setModelVisibility(id, visible);
 }
 
 const loadsSettled = (): boolean => {

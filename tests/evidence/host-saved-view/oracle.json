@@ -1,6 +1,6 @@
 {
   "issue": 7955,
-  "why": "Keep the saved-view chunk loadable but resolve every element across all models, ignoring the model it names: a hide meant for one discipline model lands on another with the same GlobalId, so the round-trip test must go red.",
+  "why": "Keep the saved-view chunk loadable but resolve a model-qualified element in every loaded model: a GlobalId two discipline models share then resolves ambiguously and the hide meant for one model is lost, so the round-trip test must go red.",
   "key": "apps/viewer/src/lib/host-view/host-view-apply.ts",
   "mutation": "tests/evidence/host-saved-view/behaviour.oracle.patch",
   "test": "apps/viewer/src/lib/host-view/host-view-roundtrip.test.ts"

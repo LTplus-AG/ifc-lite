@@ -86,7 +86,10 @@ export function startHostBridge(
   const stops = [
     handle.onViewSaved((event) => post('view-saved', event.ok ? { ok: true, view: event.view, unnamedElements: event.unnamedElements } : { ok: false, error: event.error.message })),
     (onStartView((outcome) => post('start-view', outcome)), () => onStartView(null)),
-    handle.onClashRunComplete((event) => post('clash-run', event.ok ? { ok: true, document: event.document } : { ok: false, error: event.error.message }), options),
+    // missingSlots: configured slots the run did not cover (failed, not started), so a partial run never reads as complete.
+    handle.onClashRunComplete((event) => post('clash-run', event.ok
+      ? { ok: true, document: event.document, missingSlots: [...slots.keys()].filter((id) => !event.document.manifest.slots.some((s) => s.slot === id)) }
+      : { ok: false, error: event.error.message }), options),
     handle.onClashDecision((event) => post('clash-decision', event), options),
     env.listen((event) => {
       if (event.source !== target || event.origin !== host.origin) return;
@@ -99,7 +102,13 @@ export function startHostBridge(
       );
       if (data.type === 'apply-view') void answer(() => handle.applyView(data.payload as HostSavedView));
       else if (data.type === 'capture-view') void answer(() => handle.captureView());
-      else if (data.type === 'apply-clash-decisions') void answer(() => handle.applyClashDecisions(data.payload as ClashDecisionInput[]));
+      else if (data.type === 'apply-clash-decisions') {
+        void answer(() => {
+          const decisions = Array.isArray(data.payload) ? data.payload as ClashDecisionInput[] : [];
+          const written = handle.applyClashDecisions(decisions);
+          return { written, skipped: decisions.length - written };
+        });
+      }
       else post('reply', { id, ok: false, error: `unknown message type ${JSON.stringify(data.type)}` });
     }),
   ];

@@ -32,7 +32,7 @@ export interface HostViewCamera {
   viewToWorldScale?: number;
 }
 
-/** One element: its IFC GlobalId, and the model (slot) it belongs to when several are open. */
+/** One element: its IFC GlobalId and the model (slot) it belongs to. `model` may be absent in older views. */
 export interface HostViewElement {
   model?: string;
   globalId: string;
@@ -47,8 +47,12 @@ export interface HostViewPlane {
 export interface HostSavedView {
   version: 1;
   camera: HostViewCamera;
-  /** The models shown; every other loaded model is hidden. Omitted: model visibility is left as it is. */
-  models?: { visible: string[] };
+  /**
+   * The models shown and, when `hidden` is present, the models hidden; a loaded model in neither keeps
+   * its visibility. Without `hidden` (older views) every loaded model not in `visible` is hidden.
+   * Omitted: model visibility is left as it is.
+   */
+  models?: { visible: string[]; hidden?: string[] };
   /** Elements hidden. Omitted or empty: nothing is hidden. */
   hidden?: HostViewElement[];
   /** When present, only these elements are shown. Omitted: nothing is isolated. */
@@ -133,9 +137,10 @@ export function parseHostSavedView(value: unknown): HostSavedView {
   if (value.version !== 1) bad('version');
   const view: HostSavedView = { version: 1, camera: camera(value.camera) };
   if (value.models !== undefined) {
-    const visible = isRecord(value.models) ? value.models.visible : undefined;
-    if (!Array.isArray(visible) || !visible.every(ref)) bad('models.visible');
-    view.models = { visible: [...new Set(visible as string[])] };
+    const ids = (list: unknown, where: string) => (Array.isArray(list) && list.every(ref) ? [...new Set(list as string[])] : bad(where));
+    const models = isRecord(value.models) ? value.models : {};
+    view.models = { visible: ids(models.visible, 'models.visible') };
+    if (models.hidden !== undefined) view.models.hidden = ids(models.hidden, 'models.hidden');
   }
   if (value.hidden !== undefined) view.hidden = elements(value.hidden, 'hidden');
   if (value.isolated !== undefined) view.isolated = elements(value.isolated, 'isolated');

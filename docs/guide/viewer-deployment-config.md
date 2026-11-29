@@ -88,12 +88,12 @@ A saved view is plain JSON. The host keeps it; the viewer shows it and hands it 
 | Member | Meaning |
 |---|---|
 | `camera` | `projection` is `perspective` or `orthographic`. `position`, `direction` and `up` are in the IFC world frame of the loaded models: project coordinates in metres, Z up, as in a BCF viewpoint. `fieldOfView` (degrees, perspective; 60 when omitted) or `viewToWorldScale` (the view height in metres, required for orthographic). |
-| `models.visible` | The model ids shown (a federation's slot ids); every other loaded model is hidden, and an empty list hides them all. Omitted: model visibility stays as the federation's `visible` flags left it. A non-empty list that names none of the loaded models (a single model reopened under a new id) is not applied. |
-| `hidden` | Elements hidden. `globalId` is the IFC GlobalId; `model` names the model, written when more than one model is open, because discipline models may share a GlobalId. Omitted: nothing is hidden. |
-| `isolated` | When present, only these elements are shown. Omitted: nothing is isolated. |
+| `models` | `visible`: the model ids shown (a federation's slot ids); `hidden`: the model ids hidden. A loaded model in neither list keeps its visibility, so a slot that was not loaded when the view was saved is not hidden on reopen. Without `hidden` (views from before it existed) every loaded model not in `visible` is hidden. A single model reopened under an id the view does not know takes the view's only entry. Omitted: model visibility stays as the federation's `visible` flags left it. |
+| `hidden` | Elements hidden. `globalId` is the IFC GlobalId; `model` names the model (slot) it belongs to, always written because discipline models may share a GlobalId. An element without `model` resolves only when exactly one loaded model has that GlobalId. Omitted: nothing is hidden. |
+| `isolated` | When present, only these elements are shown. When none of them is loaded (their slot failed), isolation is skipped and reported (`isolationSkipped`) rather than hiding everything. Omitted: nothing is isolated. |
 | `section.planes` | Clipping planes, as BCF clipping planes: the side `direction` points to is cut away. Omitted: no section. |
 
-Up to 200,000 elements per list and 64 planes. Unknown members are dropped. Elements no loaded model has are skipped; the viewer logs how many.
+Up to 200,000 elements per list and 64 planes. Unknown members are dropped. Elements no loaded model has, or that name no model and are in several, are skipped and counted in `missingElements`.
 
 A view in `open.view` is applied once every model of the request has loaded or failed, after the load's own camera fit, so the fit does not replace it. When some slots of a federation failed or never started, the view is applied to the slots that loaded; the others keep their failure row and Retry, and a slot loaded later by Retry does not move the camera again. A host that talks to the viewer through window messages gets the outcome as a `start-view` message (`complete`, `partial` with `missingSlots`, `dropped` or `failed`). A file the user opens before then, whether it replaces the models or joins them, or another `openProcessedModel`, drops it.
 
@@ -107,7 +107,7 @@ An entry that mounts the viewer itself has the same calls on the handle `mountVi
 
 `onClashRunComplete(listener, options)` hands the host each clash run as a run document (`@ifc-lite/clash`, `CLASH_RUN_DOCUMENT_JSON_SCHEMA`). With `options.delivery: 'on-submit'` a run is delivered only when the user chooses **Submit to host** in the clash panel, which is shown while such a listener is registered; the default `'every-run'` delivers every finished run.
 
-Each clash can be marked open, resolved, accepted or ignored. `onClashDecision(listener, options)` calls the listener on every decision with `{ legacyKey, review, findings, run }`: `review` is the status with the optional comment and time, and `findings` lists the `id` and slot-qualified `key` of the matching findings in the latest run document delivered with the same `options` object (pass the object you gave `onClashRunComplete`). A decision set back to open with no comment is delivered too, so the host can clear its copy. When the latest run's document could not be built, `findings` is empty and `run` is null rather than naming an older run. To show stored decisions when the viewer opens again, pass them to `applyClashDecisions([{ legacyKey, status, comment }])`; they are not delivered back to `onClashDecision`.
+Each clash can be marked open, resolved, accepted or ignored. `onClashDecision(listener, options)` calls the listener on every decision with `{ legacyKey, review, findings, run }`: `review` is the status with the optional comment and time, and `findings` lists the `id` and slot-qualified `key` of the matching findings in the latest run document delivered with the same `options` object (pass the object you gave `onClashRunComplete`). A decision set back to open with no comment is delivered too, so the host can clear its copy. The viewer keeps one decision per `legacyKey`, so when a GlobalId pair repeats across slots one decision covers every finding listed in `findings`. When the latest run's document could not be built, `findings` is empty and `run` is null rather than naming an older run. To show stored decisions when the viewer opens again, pass them to `applyClashDecisions([{ legacyKey, status, comment }])`; they are not delivered back to `onClashDecision`.
 
 ## Talking to the embedding page
 
@@ -120,11 +120,11 @@ Messages from the viewer are `{ "source": "ifc-lite-viewer", "version": 1, "type
 | `ready` | `{ clashRuns }`, once the viewer has mounted. |
 | `start-view` | How `open.view` went: `{ state: "complete" \| "partial", missingSlots, missingModels, missingElements }`, `{ state: "dropped" }` (another model was opened first) or `{ state: "failed", error }`. |
 | `view-saved` | `{ ok: true, view, unnamedElements }` when the user chooses **Save view** (`unnamedElements`: hidden or isolated elements left out for lack of a GlobalId), or `{ ok: false, error }`. |
-| `clash-run` | `{ ok: true, document }`: a run document, slots pinned to the federation's `slot` and `sha256`. Sent when the user submits the run, or after every run with `clashRuns: "every-run"`. |
+| `clash-run` | `{ ok: true, document, missingSlots }`: a run document, slots pinned to the federation's `slot` and `sha256`; `missingSlots` are configured slots the run did not cover (failed or not started). Sent when the user submits the run, or after every run with `clashRuns: "every-run"`. |
 | `clash-decision` | `{ legacyKey, review, findings, run }`, as `onClashDecision` delivers it. |
 | `reply` | `{ id, ok, result }` or `{ id, ok: false, error }`, answering a request. |
 
-Requests to the viewer are `{ "target": "ifc-lite-viewer", "id", "type", "payload" }` with `type` `apply-view` (payload: a saved view; result: `{ missingModels, missingElements }`), `capture-view` (result: the current view) or `apply-clash-decisions` (payload: `[{ legacyKey, status, comment? }]`; result: how many were written).
+Requests to the viewer are `{ "target": "ifc-lite-viewer", "id", "type", "payload" }` with `type` `apply-view` (payload: a saved view; result: `{ missingModels, missingElements }`), `capture-view` (result: the current view) or `apply-clash-decisions` (payload: `[{ legacyKey, status, comment? }]`; result: `{ written, skipped }`, skipped being malformed entries).
 
 ## The feature catalogue
 

@@ -1,12 +1,12 @@
 diff --git a/apps/viewer/src/lib/host-view/host-view-apply.ts b/apps/viewer/src/lib/host-view/host-view-apply.ts
 --- a/apps/viewer/src/lib/host-view/host-view-apply.ts
 +++ b/apps/viewer/src/lib/host-view/host-view-apply.ts
-@@ -50,7 +50,7 @@
-   let missing = 0;
-   for (const element of elements) {
-     let id: number | null = null;
--    const candidates = [...state.models.keys()];
-+    const candidates = element.model !== undefined ? [element.model] : [...state.models.keys()];
-     for (const modelId of candidates) {
-       const local = state.models.get(modelId)?.ifcDataStore?.entities?.getExpressIdByGlobalId(element.globalId);
-       // The same model-map offset the BCF viewpoint lookup uses (hooks/bcfIdLookup.ts).
+@@ -53,7 +53,7 @@
+  */
+ function candidatesFor(element: HostViewElement, loaded: string[]): string[] {
+   if (element.model === undefined) return loaded;
+-  if (loaded.includes(element.model)) return loaded;
++  if (loaded.includes(element.model)) return [element.model];
+   return loaded.length === 1 ? loaded : [];
+ }
+ 

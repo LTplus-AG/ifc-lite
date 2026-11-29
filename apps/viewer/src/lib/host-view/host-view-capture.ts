@@ -29,14 +29,12 @@ export function cameraOf(viewpoint: BCFViewpoint): HostViewCamera {
 }
 
 /**
- * Name renderer ids by model and GlobalId. The model is written when more
- * than one model is open (a single model may reopen under another id). Ids
- * with no GlobalId (an element created in this session, metadata still
- * loading) are counted, not guessed.
+ * Name renderer ids by model and GlobalId. The model is always written: a
+ * GlobalId may repeat across models. Ids with no GlobalId (an element created
+ * in this session, metadata still loading) are counted, not guessed.
  */
 export function elementsOf(ids: Iterable<number>): { elements: HostViewElement[]; unnamed: number } {
   const state = useViewerStore.getState();
-  const qualify = state.models.size > 1;
   const seen = new Set<string>();
   const elements: HostViewElement[] = [];
   let unnamed = 0;
@@ -45,7 +43,7 @@ export function elementsOf(ids: Iterable<number>): { elements: HostViewElement[]
     const ref = resolved ? { modelId: resolved.modelId, expressId: resolved.expressId } : { modelId: 'legacy', expressId: id };
     const globalId = resolveEntityRefGlobalIdFromState(state, ref);
     if (!globalId) { unnamed += 1; continue; }
-    const model = qualify && ref.modelId !== 'legacy' ? ref.modelId : undefined;
+    const model = ref.modelId !== 'legacy' ? ref.modelId : undefined;
     const key = `${model ?? ''}\u0000${globalId}`;
     if (seen.has(key)) continue;
     seen.add(key);
@@ -66,8 +64,10 @@ export async function captureHostView(): Promise<{ view: HostSavedView; unnamedE
   const viewpoint = await captureNativeBcfViewpoint(renderer, null, { includeSnapshot: false, includeSelection: false, includeHidden: false });
   if (!viewpoint) throw new Error('The viewer has no camera to save');
   const view: HostSavedView = { version: 1, camera: cameraOf(viewpoint) };
-  // Written for a single model too: an empty list reopens it hidden, under whatever id it then has.
-  if (models.length > 0) view.models = { visible: models.filter((m) => m.visible !== false).map((m) => m.id) };
+  // Both lists, of the models open now: a slot that was not loaded when the view was saved is left as it is on reopen.
+  if (models.length > 0) {
+    view.models = { visible: models.filter((m) => m.visible !== false).map((m) => m.id), hidden: models.filter((m) => m.visible === false).map((m) => m.id) };
+  }
   if (hidden.elements.length > 0) view.hidden = hidden.elements;
   // An isolate none of whose elements can be named would reopen as an empty view: refuse it instead.
   if (isolated && isolated.elements.length === 0 && state.isolatedEntities!.size > 0) {

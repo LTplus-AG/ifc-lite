@@ -74,7 +74,7 @@ describe('host saved views', () => {
     assert.equal(view.camera.projection, 'perspective');
     // The viewer draws Y-up; a saved view is IFC world, Z-up (as BCF): (x, y, z) -> (x, -z, y).
     near(view.camera.position, [0, -10, 4], 'position');
-    assert.deepEqual(view.models, { visible: ['arch'] });
+    assert.deepEqual(view.models, { visible: ['arch'], hidden: ['struct'] });
     assert.deepEqual(view.hidden, [{ model: 'struct', globalId: SHARED }]);
     assert.equal(view.isolated, undefined);
   });
@@ -123,10 +123,43 @@ describe('host saved views', () => {
     useViewerStore.setState({ models: new Map([['arch', model('arch', 0)]]) });
     useViewerStore.getState().setModelVisibility('arch', false);
     const view = await captureView();
-    assert.deepEqual(view.models, { visible: [] });
+    assert.deepEqual(view.models, { visible: [], hidden: ['arch'] });
     useViewerStore.setState({ models: new Map([['arch-reopened', model('arch', 0)]]) });
     await applyView(view);
     assert.equal(useViewerStore.getState().models.get('arch-reopened')?.visible, false);
+  });
+
+  it('names the model of every saved element, also when one model is open', async () => {
+    useViewerStore.setState({ models: new Map([['struct', model('struct', 1000)]]) });
+    useViewerStore.getState().setHiddenEntities(new Set([1005]));
+    const view = await captureView();
+    assert.deepEqual(view.hidden, [{ model: 'struct', globalId: SHARED }]);
+    // Reopened with another model that has the same GlobalId: the element lands on struct, not arch.
+    useViewerStore.setState({ models: new Map([['arch', model('arch', 0)], ['struct', model('struct', 1000)]]) });
+    await applyView(view);
+    assert.deepEqual([...useViewerStore.getState().hiddenEntities], [1005]);
+  });
+
+  it('skips an isolate none of whose elements is loaded (a failed slot) instead of hiding everything', async () => {
+    const report = await applyView({ version: 1, camera: { projection: 'perspective', position: [0, 0, 10], direction: [0, 0, -1], up: [0, 1, 0] },
+      isolated: [{ model: 'hvac', globalId: SHARED }], hidden: [{ model: 'hvac', globalId: ARCH_ONLY }] });
+    assert.equal(useViewerStore.getState().isolatedEntities, null, 'nothing isolated');
+    assert.deepEqual([...useViewerStore.getState().hiddenEntities], [], 'nothing hidden');
+    assert.deepEqual(report, { missingModels: [], missingElements: 2, isolationSkipped: true });
+  });
+
+  it('does not guess an unqualified GlobalId (an older view) that two models hold', async () => {
+    const report = await applyView({ version: 1, camera: { projection: 'perspective', position: [0, 0, 10], direction: [0, 0, -1], up: [0, 1, 0] },
+      hidden: [{ globalId: SHARED }, { globalId: ARCH_ONLY }] });
+    assert.deepEqual([...useViewerStore.getState().hiddenEntities], [6], 'only the unambiguous one');
+    assert.equal(report.missingElements, 1);
+  });
+
+  it('leaves a model the view does not name as it is (a slot that was not loaded when it was saved)', async () => {
+    useViewerStore.getState().setModelVisibility('struct', false);
+    await applyView({ version: 1, camera: { projection: 'perspective', position: [0, 0, 10], direction: [0, 0, -1], up: [0, 1, 0] }, models: { visible: ['arch'], hidden: ['hvac'] } });
+    assert.equal(useViewerStore.getState().models.get('struct')?.visible, false, 'untouched');
+    assert.equal(useViewerStore.getState().models.get('arch')?.visible, true);
   });
 
   it('hides every model for an empty models.visible, as a view saved with all models hidden', async () => {

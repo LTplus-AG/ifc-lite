@@ -55,6 +55,11 @@ const parent = { postMessage: (message: unknown, origin: string) => { posted.pus
 const env: BridgeEnvironment = { target: parent, listen: (listener) => { deliver = listener; return () => {}; } };
 const ofType = (type: string) => posted.filter((p) => p.message.type === type).map((p) => p.message.payload);
 const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+/** Wait for the n-th reply: apply-view waits for loads and frames, so fixed ticks are not enough. */
+async function replies(n: number) {
+  for (let i = 0; i < 200 && ofType('reply').length < n; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+  return ofType('reply');
+}
 
 beforeEach(() => {
   posted = [];
@@ -85,11 +90,9 @@ describe('host window-message bridge', () => {
     assert.equal(saved.ok, true);
     const view = saved.view as { camera: { position: number[] } };
     deliver({ origin: HOST, source: parent, data: { target: 'ifc-lite-viewer', id: 7, type: 'apply-view', payload: view } });
-    await settle(); await settle();
-    assert.deepEqual(ofType('reply'), [{ id: 7, ok: true, result: { missingModels: [], missingElements: 0 } }]);
+    assert.deepEqual(await replies(1), [{ id: 7, ok: true, result: { missingModels: [], missingElements: 0 } }]);
     deliver({ origin: HOST, source: parent, data: { target: 'ifc-lite-viewer', id: 8, type: 'capture-view' } });
-    await settle(); await settle();
-    const again = ofType('reply')[1];
+    const again = (await replies(2))[1];
     assert.equal(again.ok, true);
     assert.deepEqual((again.result as typeof view).camera.position.map((n) => Math.round(n * 1e6) / 1e6), view.camera.position.map((n) => Math.round(n * 1e6) / 1e6));
   });
@@ -103,7 +106,7 @@ describe('host window-message bridge', () => {
     deliver({ origin: 'https://evil.example', source: parent, data: { target: 'ifc-lite-viewer', id: 1, type: 'capture-view' } });
     deliver({ origin: HOST, source: {}, data: { target: 'ifc-lite-viewer', id: 2, type: 'capture-view' } });
     deliver({ origin: HOST, source: parent, data: { target: 'ifc-lite-viewer', id: 3, type: 'delete-everything' } });
-    await settle();
+    await replies(1); await settle();
     assert.deepEqual(ofType('reply'), [{ id: 3, ok: false, error: 'unknown message type "delete-everything"' }]);
   });
 
@@ -115,6 +118,7 @@ describe('host window-message bridge', () => {
     const [run] = ofType('clash-run');
     const document = run.document as { manifest: { slots: Array<{ slot: string; sha256: string | null }> }; findings: Array<{ id: string; key: string }> };
     assert.deepEqual(document.manifest.slots.map((s) => [s.slot, s.sha256]), [['arch', SHA], ['struct', 'b'.repeat(64)]]);
+    assert.deepEqual(run.missingSlots, [], 'every configured slot is covered');
 
     useViewerStore.getState().setClashReview(clashReviewKey(clash), { status: 'ignored', comment: 'sleeve' });
     const [decision] = ofType('clash-decision');
@@ -122,8 +126,7 @@ describe('host window-message bridge', () => {
     assert.deepEqual(decision.findings, [{ id: document.findings[0].id, key: document.findings[0].key }]);
 
     deliver({ origin: HOST, source: parent, data: { target: 'ifc-lite-viewer', id: 9, type: 'apply-clash-decisions', payload: [{ legacyKey: clashReviewKey(clash), status: 'accepted' }] } });
-    await settle();
-    assert.deepEqual(ofType('reply'), [{ id: 9, ok: true, result: 1 }]);
+    assert.deepEqual(await replies(1), [{ id: 9, ok: true, result: { written: 1, skipped: 0 } }]);
     assert.equal(ofType('clash-decision').length, 1, 'not echoed back');
     assert.equal(useViewerStore.getState().clashReviews.get(clashReviewKey(clash))?.status, 'accepted');
   });

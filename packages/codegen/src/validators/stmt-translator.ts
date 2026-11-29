@@ -186,17 +186,20 @@ export class StatementTranslator {
     });
   }
 
-  /** LIST addition needs the declared member type even when the argument is empty. */
+  /** FUNCTION parameters have value semantics, including aggregates behind a SELECT or GENERIC. */
   private parameterAggregate(value: string, declaration: TypeSpec | undefined, scope: Scope): string {
     const type = this.resolveType(declaration);
     if (type?.k === 'aggregate' && type.kind === 'LIST') {
       const element = this.resolveType(type.of);
       if (element?.k === 'aggregate' || element?.k === 'select') return this.coerce(value, declaration, scope);
     }
+    if (type?.k !== 'aggregate') {
+      return type?.k === 'select' || type?.k === 'generic' ? `r.assign(${value})` : value;
+    }
     return this.aggregateResult(value, declaration);
   }
 
-  /** Only unordered declarations change how an initializer is compared. */
+  /** Copy the argument before applying its declared aggregate ordering. */
   aggregateResult(value: string, declaration?: TypeSpec): string {
     const kinds: string[] = [];
     const seen = new Set<TypeSpec>();
@@ -206,9 +209,9 @@ export class StatementTranslator {
       kinds.push(type.kind);
       type = this.resolveType(type.of);
     }
-    if (!kinds.some(kind => kind === 'SET' || kind === 'BAG')) return value;
+    if (!kinds.some(kind => kind === 'SET' || kind === 'BAG')) return `r.assign(${value})`;
     if (kinds.length === 1 && kinds[0] === 'SET') return `r.assignSet(${value})`;
-    return `r.aggregateResult(${value}, ${JSON.stringify(kinds)})`;
+    return `r.aggregateResult(r.assign(${value}), ${JSON.stringify(kinds)})`;
   }
 
   functionSource(fn: FunctionDecl): string {

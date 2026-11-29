@@ -1179,6 +1179,38 @@ END_ENTITY; END_SCHEMA;`);
   expect(report.findings).toEqual([]);
 });
 
+it('isolates indexed FUNCTION parameter writes from model attributes and caller locals (#11647)', async () => {
+  const { schema, coverage } = generated(`SCHEMA S; TYPE Row = LIST OF INTEGER; END_TYPE;
+TYPE Choice = SELECT (Row); END_TYPE;
+FUNCTION Edit(X : Row) : INTEGER; X[1] := 9; RETURN(X[1]); END_FUNCTION;
+FUNCTION EditChoice(X : Choice) : INTEGER; X[1] := 9; RETURN(X[1]); END_FUNCTION;
+FUNCTION EditGeneric(X : GENERIC) : INTEGER; X[1] := 9; RETURN(X[1]); END_FUNCTION;
+FUNCTION LocalCopy(X : Row) : INTEGER; LOCAL V : Row := X; END_LOCAL;
+IF Edit(V) = 9 THEN RETURN(V[1]); END_IF; RETURN(?); END_FUNCTION;
+ENTITY Probe; Items : Row; Selected : Choice;
+WHERE EditList : NVL(Edit(Items),0) = 9; EditSelect : NVL(EditChoice(Selected),0) = 9;
+EditUntyped : NVL(EditGeneric(Items),0) = 9; Later : NVL(Items[1],0) = 1;
+LaterTagged : NVL(Selected[1],0) = 1; Caller : NVL(LocalCopy(Items),0) = 1;
+END_ENTITY; END_SCHEMA;`);
+  expect(coverage.unsupported).toEqual([]);
+  const model = runtime.Model.fromStepText('DATA;#1=PROBE((1,2),ROW((1,2)));ENDSEC;', schema);
+  const report = validateModel(model, { categories: ['entity_rule'] });
+  expect(report.findings).toEqual([]);
+  expect(runtime.num(runtime.index(runtime.attr(model.get(1), 'ITEMS'), 1))).toBe(1);
+  expect(runtime.num(runtime.index(runtime.attr(model.get(1), 'SELECTED'), 1))).toBe(1);
+});
+
+it('reports a VAR procedure call as unsupported without executing it on a model attribute (#11647)', () => {
+  const { schema, coverage } = generated(`SCHEMA S; TYPE Row = LIST OF INTEGER; END_TYPE;
+PROCEDURE SetFirst(VAR X : Row); X[1] := 9; END_PROCEDURE;
+FUNCTION CallProcedure(X : Row) : INTEGER; SetFirst(X); RETURN(X[1]); END_FUNCTION;
+ENTITY Probe; Items : Row; WHERE W : CallProcedure(Items) = 9; END_ENTITY; END_SCHEMA;`);
+  expect(coverage.unsupported.some(u => u.reason.includes('procedure call SetFirst'))).toBe(true);
+  const model = runtime.Model.fromStepText('DATA;#1=PROBE((1,2));ENDSEC;', schema);
+  validateModel(model, { categories: ['entity_rule'] });
+  expect(runtime.num(runtime.index(runtime.attr(model.get(1), 'ITEMS'), 1))).toBe(1);
+});
+
 it('reports arity errors for constructors, partial entities, functions and built-ins (#11647)', async () => {
   const { schema, coverage } = generated(`SCHEMA S;
 TYPE Num = INTEGER; END_TYPE;

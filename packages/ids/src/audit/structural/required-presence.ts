@@ -6,13 +6,11 @@ import type { IDSAuditIssue } from '../types.js';
 
 /** Check required values against the raw XML, where parser placeholders are distinguishable. */
 export function checkInfoTitlePresence(root: Element, issues: IDSAuditIssue[]): void {
-  const infos = childElements(root).filter(
-    (child) => (child.localName ?? '').toLowerCase() === 'info'
-  );
+  const infos = childElements(root).filter((child) => child.localName === 'info');
   const hasTitle = infos.some((info) =>
     childElements(info).some(
       (child) =>
-        (child.localName ?? '').toLowerCase() === 'title' &&
+        child.localName === 'title' &&
         (child.textContent ?? '').trim()
     )
   );

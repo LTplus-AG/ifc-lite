@@ -95,6 +95,21 @@ describe('auditIDSDocument — XSD checks', () => {
     expect(required.map((issue) => issue.path)).toContain('info.title');
   });
 
+  it('requires the exact lower-case title element (#10542)', async () => {
+    const xml = `<?xml version="1.0"?>
+<ids xmlns="http://standards.buildingsmart.org/IDS">
+  <info><Title>Example</Title></info>
+  <specifications><specification name="Wall" ifcVersion="IFC4">
+    <applicability><entity><name><simpleValue>IFCWALL</simpleValue></name></entity></applicability>
+    <requirements><attribute><name><simpleValue>Name</simpleValue></name></attribute></requirements>
+  </specification></specifications>
+</ids>`;
+    const required = (await auditIDSDocument(xml)).issues.filter(
+      (issue) => issue.code === 'E_XSD_REQUIRED_ATTR'
+    );
+    expect(required.map((issue) => issue.path)).toContain('info.title');
+  });
+
   it('flags missing specification name', async () => {
     const xml = wrap(`<specification ifcVersion="IFC4">
       <applicability><entity><name><simpleValue>IFCWALL</simpleValue></name></entity></applicability>

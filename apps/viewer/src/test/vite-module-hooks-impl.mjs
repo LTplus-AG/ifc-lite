@@ -16,15 +16,16 @@ const ICON_PREFIX = '~icons/';
 const RAW_SUFFIX = '?raw';
 
 /**
- * A package's worker entry file (`maplibre-gl/dist/maplibre-gl-worker.mjs`).
- * The app only ever names such a file by URL (`?worker&url`), which Vite turns
- * into a string without evaluating the file; worker code needs a worker's
- * `self` and must not run on the main thread. The query does not reach these
- * hooks (the specifier arrives without it), so under `tsx --test` the import
- * evaluated the worker. That only worked while another module happened to
- * define `globalThis.self` first. The faithful Node analogue is the file's URL.
+ * Package worker entry files the app only ever names by URL (`?worker&url`),
+ * which Vite turns into a string without evaluating the file. The query does
+ * not reach these hooks (the specifier arrives without it), so under
+ * `tsx --test` the import evaluated the worker on the main thread, where
+ * maplibre's needs a worker's `self`. That only worked while another module
+ * happened to define `globalThis.self` first. The faithful Node analogue is
+ * the file's URL. Listed explicitly: other packages ship ordinary modules with
+ * "worker" in their names (playcanvas, zip.js) that code imports for exports.
  */
-const PACKAGE_WORKER_FILE = /\/node_modules\/.+[.-]worker\.m?js$/;
+const URL_ONLY_WORKER_FILES = ['/node_modules/maplibre-gl/dist/maplibre-gl-worker.mjs'];
 
 /** Absolute URL of the stub every `~icons/*` specifier collapses onto. */
 const ICON_STUB = new URL('./icon-stub.tsx', import.meta.url).href;
@@ -84,7 +85,7 @@ export async function resolve(specifier, context, nextResolve) {
 }
 
 export async function load(url, context, nextLoad) {
-  if (PACKAGE_WORKER_FILE.test(url.split('?')[0])) {
+  if (URL_ONLY_WORKER_FILES.some((file) => url.split('?')[0].endsWith(file))) {
     return { source: `export default ${JSON.stringify(url)};\n`, format: 'module', shortCircuit: true };
   }
   if (url.endsWith(RAW_SUFFIX)) {

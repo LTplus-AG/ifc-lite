@@ -1425,7 +1425,7 @@ END_SCHEMA;`);
   expect(schemas.Positive.safeParse(-1).success).toBe(false);
 });
 
-it('appends a nested SELECT leaf to an empty typed LIST (#11904)', async () => {
+it('preserves both typed LIST members when appending a nested SELECT leaf (#11904)', async () => {
   const { schema, coverage } = generated(`SCHEMA S; TYPE Row = LIST OF INTEGER; END_TYPE;
 TYPE Inner = SELECT (Row); END_TYPE; TYPE Choice = SELECT (Inner); END_TYPE;
 ENTITY Probe; Items : LIST OF Choice;
@@ -1523,6 +1523,17 @@ it('matches inherited inverse qualifiers without schema metadata (#11904)', () =
   expect(comparison.tp).toEqual(['inverse-cardinality:links|1']);
   expect(comparison.fp).toEqual([]);
   expect(comparison.fn).toEqual([]);
+});
+
+it('distinguishes two declaring inverse qualifiers without schema metadata (#11904)', () => {
+  const comparison = compareFile('custom.ifc', 'crafted', 'S', [
+    { category: 'schema', instance: 4, entity: 'C', rule: 'inverse-cardinality', attribute: 'A.Links', message: 'too few values' },
+  ], [{
+    type: 'schema', instance: 4, attribute: 'B.Links', instanceText: '#4=C()', message: 'With inverse: Links has too few values',
+  }], 0);
+  expect(comparison.tp).toEqual([]);
+  expect(comparison.fp).toEqual(['inverse-cardinality:a.links|4']);
+  expect(comparison.fn).toEqual(['inverse-cardinality:b.links|4']);
 });
 
 it('retains both declaring attributes in custom multi-parent type-rule findings (#11904)', async () => {

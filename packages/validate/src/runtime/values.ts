@@ -73,7 +73,8 @@ export type AggregateKind = 'BAG' | 'SET' | 'LIST' | 'ARRAY' | 'AGGREGATE';
 const KIND: unique symbol = Symbol('AGGREGATE_KIND');
 
 export const ELEMENT_TYPE: unique symbol = Symbol('ELEMENT_TYPE');
-interface ElementDeclaration { type: TypeRef; schema?: Pick<SchemaRuntime, 'type' | 'aggregateType'> }
+type AggregateSchema = Pick<SchemaRuntime, 'type' | 'aggregateType'> & Partial<Pick<SchemaRuntime, 'selectMembers'>>;
+interface ElementDeclaration { type: TypeRef; schema?: AggregateSchema }
 
 export interface Aggregate extends Array<Value> {
   [LOWER_BOUND]?: number;

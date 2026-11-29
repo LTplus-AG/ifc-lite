@@ -1429,7 +1429,9 @@ it('appends a nested SELECT leaf to an empty typed LIST (#11904)', async () => {
   const { schema, coverage } = generated(`SCHEMA S; TYPE Row = LIST OF INTEGER; END_TYPE;
 TYPE Inner = SELECT (Row); END_TYPE; TYPE Choice = SELECT (Inner); END_TYPE;
 ENTITY Probe; Items : LIST OF Choice;
-WHERE Appended : SIZEOF(Items + Row([7])) = 2;
+WHERE AppendedSize : SIZEOF(Items + Row([7])) = 2;
+AppendedFirst : (Items + Row([7]))[1] = Row([1]);
+AppendedSecond : (Items + Row([7]))[2] = Row([7]);
 END_ENTITY; END_SCHEMA;`);
   expect(coverage.unsupported).toEqual([]);
   const report = await validateStepText('DATA;#1=PROBE((ROW((1))));ENDSEC;', { schema, categories: ['entity_rule'] });
@@ -1442,7 +1444,8 @@ TYPE Rows = BAG OF Row; END_TYPE;
 FUNCTION MakeRows(N : INTEGER) : Rows; RETURN([Row([N])]); END_FUNCTION;
 FUNCTION AppendRow(Values : Rows; Value : Row) : Rows; RETURN(Values + Value); END_FUNCTION;
 ENTITY Probe; N : INTEGER; DERIVE Values : Rows := MakeRows(N);
-WHERE AppendsDefinedList : SIZEOF(AppendRow(Values, Row([9]))) = 2;
+WHERE AppendsDefinedList : (SIZEOF(QUERY(Appended <* AppendRow(Values, Row([9])) | Appended = Row([1]))) = 1)
+AND (SIZEOF(QUERY(Appended <* AppendRow(Values, Row([9])) | Appended = Row([9]))) = 1);
 END_ENTITY; END_SCHEMA;`);
   expect(coverage.unsupported).toEqual([]);
   const report = await validateStepText('DATA;#1=PROBE(1);ENDSEC;', { schema, categories: ['entity_rule'] });
@@ -1494,6 +1497,30 @@ ENTITY A; X : Positive; END_ENTITY; ENTITY C SUBTYPE OF (A); END_ENTITY; END_SCH
     { type: 'simpletype_rule', instance: 1, attribute: 'Positive.AboveZero', valueAttribute: 'A.X', instanceText: '#1=C(-1)', message: '' },
   ], 0, undefined, undefined, schema);
   expect(comparison.tp).toEqual(['positive.abovezero|1|x']);
+  expect(comparison.fp).toEqual([]);
+  expect(comparison.fn).toEqual([]);
+});
+
+it('matches a sole inherited inverse under its declaring entity (#11904)', async () => {
+  const { schema } = generated(`SCHEMA S; ENTITY A; INVERSE Links : SET [2:?] OF Ref FOR Target; END_ENTITY;
+ENTITY C SUBTYPE OF (A); END_ENTITY; ENTITY Ref; Target : A; END_ENTITY; END_SCHEMA;`);
+  const report = await validateStepText('DATA;#1=C();#2=REF(#1);ENDSEC;', { schema, categories: ['schema'] });
+  expect(report.findings.map(f => [f.instance, f.entity, f.attribute])).toContainEqual([1, 'C', 'C.Links']);
+  const comparison = compareFile('custom.ifc', 'crafted', 'S', report.findings, [{
+    type: 'schema', instance: 1, attribute: 'A.Links', instanceText: '#1=C()', message: 'With inverse: Links has too few values',
+  }], 0, undefined, undefined, schema);
+  expect(comparison.tp).toEqual(['inverse-cardinality:links|1']);
+  expect(comparison.fp).toEqual([]);
+  expect(comparison.fn).toEqual([]);
+});
+
+it('matches inherited inverse qualifiers without schema metadata (#11904)', () => {
+  const comparison = compareFile('custom.ifc', 'crafted', 'S', [
+    { category: 'schema', instance: 1, entity: 'C', rule: 'inverse-cardinality', attribute: 'C.Links', message: 'too few values' },
+  ], [{
+    type: 'schema', instance: 1, attribute: 'A.Links', instanceText: '#1=C()', message: 'With inverse: Links has too few values',
+  }], 0);
+  expect(comparison.tp).toEqual(['inverse-cardinality:links|1']);
   expect(comparison.fp).toEqual([]);
   expect(comparison.fn).toEqual([]);
 });

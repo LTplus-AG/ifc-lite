@@ -5,7 +5,14 @@
 /** Per-rule agreement between our findings and the oracle's, at instance level. */
 
 import type { SchemaRuntime, ValidationFinding } from '../src/index.js';
-import { keyString, oracleKey, ourKey, ruleFamily, type OracleFinding } from './normalize.js';
+import { keyString, oracleKey, ourKey, ruleFamily, type Keyed, type OracleFinding } from './normalize.js';
+
+function comparisonKey(key: Keyed, schema?: SchemaRuntime): Keyed {
+  const prefix = 'inverse-cardinality:';
+  if (schema || !key.rule.startsWith(prefix)) return key;
+  const attribute = key.rule.slice(prefix.length).split('.').at(-1)?.toLowerCase() ?? '?';
+  return { ...key, rule: `${prefix}${attribute}` };
+}
 
 export interface FileComparison {
   path: string;
@@ -49,12 +56,12 @@ export function compareFile(
   }
   for (const f of oracle) {
     const concrete = f.instance === null || f.instance === undefined ? undefined : entityByInstance.get(f.instance);
-    const key = keyString(oracleKey(f, concrete, attributeSchema));
+    const key = keyString(comparisonKey(oracleKey(f, concrete, attributeSchema), attributeSchema));
     counts.set(key, (counts.get(key) ?? 0) + 1);
   }
   const tp: string[] = [], fp: string[] = [], fn: string[] = [];
   for (const f of ours) {
-    const key = keyString(ourKey(f, attributeSchema));
+    const key = keyString(comparisonKey(ourKey(f, attributeSchema), attributeSchema));
     const left = counts.get(key) ?? 0;
     if (left > 0) {
       tp.push(key);

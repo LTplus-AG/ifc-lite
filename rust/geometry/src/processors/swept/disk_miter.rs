@@ -12,7 +12,7 @@ mod layout;
 mod taper;
 
 use super::{tube_start_axes, Point3, Vector3, TUBE_DEDUPE_EPS};
-use crate::diag::diag_warn;
+use crate::diag::{diag_debug, diag_warn};
 use crate::math::tol::DIRECTION_MIN_LEN;
 
 pub(super) type RingAxes = (Vector3<f64>, Vector3<f64>);
@@ -144,7 +144,9 @@ fn skip_stations(input: impl Iterator<Item = Station>, closed: bool, radius: f64
         }
     }
     if limited > 0 {
-        diag_warn!({ stations = limited, "swept disk: skipped near-reversal vertices whose capped miters could not fit" } else {
+        // Routine on stirrups and hairpins, so a debug note rather than a warning.
+        diag_debug!({ stations = limited, "swept disk: skipped near-reversal vertices whose capped miters could not fit" } else {
+            #[cfg(feature = "debug_geometry")]
             eprintln!("swept disk: skipped {limited} near-reversal vertex/vertices whose capped miters could not fit");
         });
     }

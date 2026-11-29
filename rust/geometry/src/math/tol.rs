@@ -313,3 +313,13 @@ pub const RETAINED_RIGID_DOT_EPS: f64 = 1e-10;
 #[cfg(any(all(test, any(not(target_arch = "wasm32"), feature = "wasm_source_capture")), feature = "retained-runtime"))]
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) const RETAINED_DEPENDENCY_RIGID_EPS: f64 = 1e-12;
+
+/// A loop point farther than this fraction of its loops' size from an
+/// `IfcSurfaceOfLinearExtrusion` is not on it, and the face keeps its planar
+/// boundary. Unit: relative. Same reasoning as `BSPLINE_TRIM_OFF_SURFACE_REL`.
+pub const EXTRUSION_FACE_OFF_SURFACE_REL: f64 = 1e-2;
+
+/// Two points of an extruded-surface face within this fraction of its loops'
+/// size are one point (a closed swept curve's seam, a repeated loop point).
+/// Unit: relative.
+pub const EXTRUSION_FACE_COINCIDENT_REL: f64 = 1e-9;

@@ -3,6 +3,7 @@
 use super::analytic_plan::{CylinderPlan, PlanarPlan, RevolutionPlan};
 use super::bspline_plan::BSplinePlan;
 use super::bspline_trim::TrimmedBSplinePlan;
+use super::extrusion::ExtrusionMesh;
 use super::{bounds, note_untrimmed_bspline_face, parse_rational_weights};
 use crate::{Error, Point3, Result, TessellationQuality};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
@@ -28,6 +29,8 @@ pub(super) enum FaceGeometry {
     TrimmedBSpline(TrimmedBSplinePlan),
     Cylinder(CylinderPlan),
     Revolution(RevolutionPlan),
+    /// A face on a surface of linear extrusion, meshed on that surface.
+    Extrusion(ExtrusionMesh),
 }
 impl FaceGeometry {
     pub(super) fn evaluate(self) -> Result<(Vec<f32>, Vec<u32>)> {
@@ -48,6 +51,7 @@ impl FaceGeometry {
             Self::TrimmedBSpline(plan) => plan.evaluate(),
             Self::Cylinder(plan) => Ok(plan.evaluate()),
             Self::Revolution(plan) => Ok(plan.evaluate()),
+            Self::Extrusion(mesh) => Ok(mesh.evaluate()),
         }
     }
 }
@@ -152,8 +156,17 @@ pub(crate) fn lower_face(
             super::revolution::lower_revolution(face, &surface, decoder, quality, rtc)?,
             true,
         ),
-        "IFCSURFACEOFLINEAREXTRUSION"
-        | "IFCCONICALSURFACE"
+        // Curved along its swept curve, or the planar boundary when the
+        // curve or loops cannot be placed. Either way the loops' winding
+        // carries the face's sense, so nothing reverses it.
+        "IFCSURFACEOFLINEAREXTRUSION" => (
+            match super::extrusion::lower_extrusion(face, &surface, decoder, quality, rtc)? {
+                Some(mesh) => FaceGeometry::Extrusion(mesh),
+                None => super::surfaces::lower_planar(face, decoder, quality, rtc_file_units)?,
+            },
+            false,
+        ),
+        "IFCCONICALSURFACE"
         | "IFCSPHERICALSURFACE"
         | "IFCTOROIDALSURFACE" => (
             super::surfaces::lower_planar(face, decoder, quality, rtc_file_units)?,

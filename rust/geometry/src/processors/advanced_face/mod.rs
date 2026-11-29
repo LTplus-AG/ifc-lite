@@ -24,6 +24,7 @@ mod bspline_trim;
 mod conics;
 mod curves;
 pub(super) mod edge_loop;
+mod extrusion;
 mod plan;
 mod polyline;
 mod revolution;

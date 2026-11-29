@@ -25,7 +25,7 @@ export const influxIt = {
   "influx.history": "Cronologia di {name}: {samples} campioni",
   "influx.timestamp": "Ultimo campione: {time}",
   "influx.contained": "Sensori in questo spazio ({count})",
-  "influx.containedMissing": "Senza lettura univoca: {count}. Vedi Non abbinate o Ambigue.",
+  "influx.containedMissing": "Senza lettura univoca: {count} (nessuna serie, o una ambigua).",
   "influx.unmatched": "Serie senza corrispondenza ({count})",
   "influx.ambiguous": "Serie ambigue ({count}): nessuna assegnazione effettuata",
   "influx.none": "Nessuna",

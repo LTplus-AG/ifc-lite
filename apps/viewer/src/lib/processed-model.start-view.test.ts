@@ -4,7 +4,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { requestStillShown } from './processed-model';
+import { requestStillShown, startViewScope } from './processed-model';
 
 describe('requestStillShown (the start view applies only to the request\'s own models)', () => {
   const A = 'a'.repeat(64), B = 'b'.repeat(64);
@@ -26,5 +26,24 @@ describe('requestStillShown (the start view applies only to the request\'s own m
     assert.equal(requestStillShown(federation, slots), true);
     assert.equal(requestStillShown(federation, [...slots, { id: 'user-file' }]), false);
     assert.equal(requestStillShown(federation, [{ id: 'struct', processedModel: { sha256: B } }]), false, 'primary gone');
+  });
+});
+
+describe('startViewScope', () => {
+  const A = 'a'.repeat(64), B = 'b'.repeat(64), C = 'c'.repeat(64);
+  const federation = { kind: 'federation' as const, id: 'f', slots: [
+    { slot: 'arch', label: 'A', sha256: A, bytes: 1, name: 'a.ifc', visible: true },
+    { slot: 'struct', label: 'S', sha256: B, bytes: 1, name: 'b.ifc', visible: true },
+    { slot: 'hvac', label: 'H', sha256: C, bytes: 1, name: 'c.ifc', visible: true },
+  ] };
+  const arch = { id: 'arch', processedModel: { sha256: A }, loadState: 'complete' };
+  it('is complete only when every slot loaded', () => {
+    assert.deepEqual(startViewScope(federation, [arch, { id: 'struct', processedModel: { sha256: B }, loadState: 'complete' }, { id: 'hvac', processedModel: { sha256: C }, loadState: 'complete' }]), { state: 'complete' });
+  });
+  it('is partial, naming the slots that failed or never started, when the primary loaded but others did not', () => {
+    assert.deepEqual(startViewScope(federation, [arch, { id: 'struct', processedModel: { sha256: B }, loadState: 'error' }]), { state: 'partial', missingSlots: ['struct', 'hvac'] });
+  });
+  it('is none when the request is no longer what is open', () => {
+    assert.deepEqual(startViewScope(federation, [arch, { id: 'user-file', loadState: 'complete' }]), { state: 'none' });
   });
 });

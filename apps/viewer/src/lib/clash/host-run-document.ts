@@ -36,7 +36,7 @@ export function deliverClashRun(
     let event = built.get(options);
     if (!event) {
       const inputs = pinned.get(options)!;
-      if ('error' in inputs) event = { ok: false, error: inputs.error };
+      if ('error' in inputs) { event = { ok: false, error: inputs.error }; rememberRunDocument(options, null); }
       else {
         try {
           const document: ClashRunDocument = buildRunDocument(result, context, inputs);
@@ -46,6 +46,7 @@ export function deliverClashRun(
         } catch (err) {
           console.error('[clash] host run document could not be built', err);
           event = { ok: false, error: asError(err) };
+          rememberRunDocument(options, null);
         }
       }
       // Shared: freeze the envelope too, so no listener can swap the document for another.

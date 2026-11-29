@@ -61,8 +61,10 @@ export function onClashDecision(listener: ClashDecisionListener, options: ClashR
 }
 
 /** Called when a run document was delivered: decisions from now on refer to it. */
-export function rememberRunDocument(options: ClashRunListenerOptions, document: ClashRunDocument): void {
-  latest.set(options, { document, byLegacyKey: null });
+export function rememberRunDocument(options: ClashRunListenerOptions, document: ClashRunDocument | null): void {
+  // null: the latest run's document could not be built; decisions then name no run rather than an older one.
+  if (document) latest.set(options, { document, byLegacyKey: null });
+  else latest.delete(options);
 }
 
 function findingsOf(options: ClashRunListenerOptions, legacyKey: string): Pick<ClashDecisionEvent, 'findings' | 'run'> {

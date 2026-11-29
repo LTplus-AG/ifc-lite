@@ -12,11 +12,28 @@
 
 import { parseHostSavedView, type HostSavedView } from './host-view';
 import type { HostViewApplyReport } from './host-view-apply';
+import type { StartViewScope } from '../processed-model';
 
 export type { HostViewApplyReport } from './host-view-apply';
 
-/** What a "Save view" hands the host, or why the view could not be captured. */
-export type HostViewSavedEvent = { ok: true; view: HostSavedView } | { ok: false; error: Error };
+/**
+ * What a "Save view" hands the host, or why the view could not be captured.
+ * `unnamedElements`: hidden or isolated elements left out because they have no IFC GlobalId.
+ */
+export type HostViewSavedEvent = { ok: true; view: HostSavedView; unnamedElements: number } | { ok: false; error: Error };
+
+/**
+ * How the configuration's `open.view` went. `partial`: applied to the slots
+ * that loaded; `missingSlots` failed or never started and keep their Retry.
+ * `dropped`: another model was opened first. `failed`: it could not be applied.
+ */
+export type StartViewOutcome =
+  | ({ state: 'complete' | 'partial'; missingSlots: string[] } & HostViewApplyReport)
+  | { state: 'dropped' }
+  | { state: 'failed'; error: string };
+let startViewListener: ((outcome: StartViewOutcome) => void) | null = null;
+/** The window-message bridge hears the outcome (one listener; the bridge is the only caller). */
+export function onStartView(listener: ((outcome: StartViewOutcome) => void) | null): void { startViewListener = listener; }
 /** Its return value is ignored, except that a returned promise's rejection is logged. */
 export type HostViewSavedListener = (event: HostViewSavedEvent) => unknown;
 
@@ -49,7 +66,7 @@ const runtime = () => import('./host-view-runtime');
 
 /** The current view, in the shape `applyView` and `open.view` accept. Rejects before the renderer is ready. */
 export function captureView(): Promise<HostSavedView> {
-  return runtime().then(({ captureHostView }) => captureHostView());
+  return runtime().then(({ captureHostView }) => captureHostView()).then(({ view }) => view);
 }
 
 /** The "Save view" command. */
@@ -57,11 +74,15 @@ export function saveViewFromCommand(): Promise<void> {
   return runtime().then(({ runSaveHostView }) => runSaveHostView());
 }
 
-/** Apply a view now. The view is checked first; a malformed one rejects with a `HostViewError`. */
+/**
+ * Apply a view once loads in progress have settled (so a load's own camera
+ * fit cannot replace it), at once otherwise. The view is checked first; a
+ * malformed one rejects with a `HostViewError`.
+ */
 export function applyView(view: unknown): Promise<HostViewApplyReport> {
   let parsed: HostSavedView;
   try { parsed = parseHostSavedView(view); } catch (err) { return Promise.reject(asError(err)); }
-  return runtime().then(({ applyHostView }) => applyHostView(parsed));
+  return runtime().then(({ applyHostViewAfterLoad }) => applyHostViewAfterLoad(parsed)).then((report) => report!);
 }
 
 const listenerFailed = (err: unknown) => { console.error('[host view] listener failed', err); };
@@ -78,7 +99,7 @@ function deliver(listener: HostViewSavedListener, event: HostViewSavedEvent): vo
 /** The "Save view" action: capture the current view and hand it to every listener. */
 export async function saveViewToHost(): Promise<HostViewSavedEvent> {
   let event: HostViewSavedEvent;
-  try { event = { ok: true, view: await captureView() }; } catch (err) {
+  try { event = { ok: true, ...(await runtime().then(({ captureHostView }) => captureHostView())) }; } catch (err) {
     console.error('[host view] the view could not be captured', err);
     event = { ok: false, error: asError(err) };
   }
@@ -92,16 +113,24 @@ export async function saveViewToHost(): Promise<HostViewSavedEvent> {
  * loaded. The autoload calls it only for the request that carried the view,
  * so a newer model request (a file the user opened) never gets it.
  */
-export function applyStartView(view: HostSavedView, isCurrent: () => boolean): Promise<void> {
+export function applyStartView(view: HostSavedView, scope: () => StartViewScope): Promise<StartViewOutcome> {
+  let applied: StartViewScope = { state: 'none' };
+  // The scope is read again once the loads settled: that is what the view is applied to.
+  const isCurrent = () => (applied = scope()).state !== 'none';
   return runtime().then(({ applyHostViewAfterLoad }) => applyHostViewAfterLoad(view, isCurrent)).then(
-    (report) => {
-      if (!report) console.info('[viewer config] open.view not applied: another model was opened');
-      else if (report.missingModels.length || report.missingElements) console.info('[viewer config] open.view applied in part', report);
-    },
-    (err: unknown) => { console.error('[viewer config] open.view could not be applied', err); },
-  );
+    (report): StartViewOutcome => report && applied.state !== 'none'
+      ? { state: applied.state, missingSlots: applied.state === 'partial' ? applied.missingSlots : [], ...report }
+      : { state: 'dropped' },
+    (err: unknown): StartViewOutcome => ({ state: 'failed', error: asError(err).message }),
+  ).then((outcome) => {
+    // Never reported as complete when a slot is missing; the slots keep their own failure rows.
+    if (outcome.state !== 'complete') console.info('[viewer config] open.view', outcome);
+    startViewListener?.(outcome);
+    return outcome;
+  });
 }
 
 export function resetHostViewsForTests(): void {
   listeners.clear();
+  startViewListener = null;
 }

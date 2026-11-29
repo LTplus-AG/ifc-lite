@@ -95,19 +95,19 @@ A saved view is plain JSON. The host keeps it; the viewer shows it and hands it 
 
 Up to 200,000 elements per list and 64 planes. Unknown members are dropped. Elements no loaded model has are skipped; the viewer logs how many.
 
-A view in `open.view` is applied once every model of the request has loaded, after the load's own camera fit, so the fit does not replace it. A file the user opens before then, whether it replaces the models or joins them, or another `openProcessedModel`, drops it.
+A view in `open.view` is applied once every model of the request has loaded or failed, after the load's own camera fit, so the fit does not replace it. When some slots of a federation failed or never started, the view is applied to the slots that loaded; the others keep their failure row and Retry, and a slot loaded later by Retry does not move the camera again. A host that talks to the viewer through window messages gets the outcome as a `start-view` message (`complete`, `partial` with `missingSlots`, `dropped` or `failed`). A file the user opens before then, whether it replaces the models or joins them, or another `openProcessedModel`, drops it.
 
 An entry that mounts the viewer itself has the same calls on the handle `mountViewer` returns:
 
-- `applyView(view)` shows a view now and resolves with `{ missingModels, missingElements }`. It rejects on a malformed view, before changing anything.
+- `applyView(view)` shows a view, after any load in progress has settled, and resolves with `{ missingModels, missingElements }`. It rejects on a malformed view, before changing anything.
 - `captureView()` resolves with the current view in this shape.
-- `onViewSaved(listener)` registers a listener and returns its unsubscribe. While one is registered, the View tab shows **Save view**; choosing it calls every listener with `{ ok: true, view }`, or `{ ok: false, error }` when the view could not be read (for example an isolate of elements without a GlobalId).
+- `onViewSaved(listener)` registers a listener and returns its unsubscribe. While one is registered, the View tab shows **Save view**; choosing it calls every listener with `{ ok: true, view, unnamedElements }`, or `{ ok: false, error }` when the view could not be read (for example an isolate of elements without a GlobalId).
 
 ## Clash runs and decisions
 
 `onClashRunComplete(listener, options)` hands the host each clash run as a run document (`@ifc-lite/clash`, `CLASH_RUN_DOCUMENT_JSON_SCHEMA`). With `options.delivery: 'on-submit'` a run is delivered only when the user chooses **Submit to host** in the clash panel, which is shown while such a listener is registered; the default `'every-run'` delivers every finished run.
 
-Each clash can be marked open, resolved, accepted or ignored. `onClashDecision(listener, options)` calls the listener on every decision with `{ legacyKey, review, findings, run }`: `review` is the status with the optional comment and time, and `findings` lists the `id` and slot-qualified `key` of the matching findings in the latest run document delivered with the same `options` object (pass the object you gave `onClashRunComplete`). A decision set back to open with no comment is delivered too, so the host can clear its copy. To show stored decisions when the viewer opens again, pass them to `applyClashDecisions([{ legacyKey, status, comment }])`; they are not delivered back to `onClashDecision`.
+Each clash can be marked open, resolved, accepted or ignored. `onClashDecision(listener, options)` calls the listener on every decision with `{ legacyKey, review, findings, run }`: `review` is the status with the optional comment and time, and `findings` lists the `id` and slot-qualified `key` of the matching findings in the latest run document delivered with the same `options` object (pass the object you gave `onClashRunComplete`). A decision set back to open with no comment is delivered too, so the host can clear its copy. When the latest run's document could not be built, `findings` is empty and `run` is null rather than naming an older run. To show stored decisions when the viewer opens again, pass them to `applyClashDecisions([{ legacyKey, status, comment }])`; they are not delivered back to `onClashDecision`.
 
 ## Talking to the embedding page
 
@@ -118,7 +118,8 @@ Messages from the viewer are `{ "source": "ifc-lite-viewer", "version": 1, "type
 | `type` | `payload` |
 |---|---|
 | `ready` | `{ clashRuns }`, once the viewer has mounted. |
-| `view-saved` | `{ ok: true, view }` when the user chooses **Save view**, or `{ ok: false, error }`. |
+| `start-view` | How `open.view` went: `{ state: "complete" \| "partial", missingSlots, missingModels, missingElements }`, `{ state: "dropped" }` (another model was opened first) or `{ state: "failed", error }`. |
+| `view-saved` | `{ ok: true, view, unnamedElements }` when the user chooses **Save view** (`unnamedElements`: hidden or isolated elements left out for lack of a GlobalId), or `{ ok: false, error }`. |
 | `clash-run` | `{ ok: true, document }`: a run document, slots pinned to the federation's `slot` and `sha256`. Sent when the user submits the run, or after every run with `clashRuns: "every-run"`. |
 | `clash-decision` | `{ legacyKey, review, findings, run }`, as `onClashDecision` delivers it. |
 | `reply` | `{ id, ok, result }` or `{ id, ok: false, error }`, answering a request. |

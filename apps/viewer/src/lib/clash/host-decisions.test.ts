@@ -80,6 +80,20 @@ describe('clash decisions to the host', () => {
     assert.equal(useViewerStore.getState().clashReviews.has(LEGACY_KEY), false);
   });
 
+  it('names no run after a run whose document could not be built, rather than the older one', async () => {
+    let fail = false;
+    const options: ClashRunListenerOptions = { resolveSlot: (model) => { if (fail) throw new Error('resolver bug'); return SLOTS.resolveSlot!(model); } };
+    const decisions: ClashDecisionEvent[] = [];
+    offs.push(onClashRunComplete(() => {}, options));
+    offs.push(onClashDecision((event) => { decisions.push(event); }, options));
+    await notifyClashRunComplete(result, context);
+    fail = true;
+    await notifyClashRunComplete(result, context);
+    useViewerStore.getState().setClashReview(LEGACY_KEY, { status: 'resolved' });
+    assert.deepEqual(decisions[0].findings, []);
+    assert.equal(decisions[0].run, null);
+  });
+
   it('names no findings when no run document went to listeners with those options', () => {
     const decisions: ClashDecisionEvent[] = [];
     offs.push(onClashDecision((event) => { decisions.push(event); }, {}));

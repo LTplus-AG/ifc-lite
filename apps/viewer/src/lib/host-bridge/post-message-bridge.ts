@@ -10,7 +10,7 @@
  * Everything goes to the embedding window (the parent frame, else the opener)
  * at exactly `host.origin`, never `*`, and only messages from that window and
  * origin are read. Messages out: `{ source: 'ifc-lite-viewer', version: 1, type, payload }`
- * with type `ready`, `view-saved`, `clash-run`, `clash-decision` or `reply`.
+ * with type `ready`, `start-view`, `view-saved`, `clash-run`, `clash-decision` or `reply`.
  * Messages in: `{ target: 'ifc-lite-viewer', id, type, payload }` with type
  * `apply-view`, `capture-view` or `apply-clash-decisions`; each is answered
  * with a `reply` carrying the same `id`.
@@ -18,7 +18,7 @@
 
 import type { ProcessedFederationStart, ViewerHostBridgeConfig } from '../features/runtime-config';
 import type { HostSavedView } from '../host-view/host-view';
-import type { HostViewApplyReport, HostViewSavedListener } from '../host-view/host-view-bridge';
+import { onStartView, type HostViewApplyReport, type HostViewSavedListener } from '../host-view/host-view-bridge';
 import type { ClashRunCompleteListener, ClashRunListenerOptions } from '../clash/host-run-listeners';
 import type { ClashDecisionInput, ClashDecisionListener } from '../clash/host-decisions';
 
@@ -84,7 +84,8 @@ export function startHostBridge(
     },
   };
   const stops = [
-    handle.onViewSaved((event) => post('view-saved', event.ok ? { ok: true, view: event.view } : { ok: false, error: event.error.message })),
+    handle.onViewSaved((event) => post('view-saved', event.ok ? { ok: true, view: event.view, unnamedElements: event.unnamedElements } : { ok: false, error: event.error.message })),
+    (onStartView((outcome) => post('start-view', outcome)), () => onStartView(null)),
     handle.onClashRunComplete((event) => post('clash-run', event.ok ? { ok: true, document: event.document } : { ok: false, error: event.error.message }), options),
     handle.onClashDecision((event) => post('clash-decision', event), options),
     env.listen((event) => {

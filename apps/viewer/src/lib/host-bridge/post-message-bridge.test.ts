@@ -16,7 +16,7 @@ import { Camera, type Renderer } from '@ifc-lite/renderer';
 import { clashReviewKey, type Clash, type ClashResult } from '@ifc-lite/clash';
 import { useViewerStore } from '@/store';
 import { setGlobalRendererRef } from '@/lib/renderer-ref';
-import { applyView, captureView, onViewSaved, resetHostViewsForTests, saveViewToHost } from '@/lib/host-view/host-view-bridge';
+import { applyStartView, applyView, captureView, onViewSaved, resetHostViewsForTests, saveViewToHost } from '@/lib/host-view/host-view-bridge';
 import { onClashRunComplete } from '@/lib/clash/host-run-listeners';
 import { notifyClashRunComplete } from '@/lib/clash/host-run-document';
 import { onClashDecision, resetClashDecisionsForTests } from '@/lib/clash/host-decisions';
@@ -92,6 +92,11 @@ describe('host window-message bridge', () => {
     const again = ofType('reply')[1];
     assert.equal(again.ok, true);
     assert.deepEqual((again.result as typeof view).camera.position.map((n) => Math.round(n * 1e6) / 1e6), view.camera.position.map((n) => Math.round(n * 1e6) / 1e6));
+  });
+
+  it('tells the host how the configured start view went, partial included', async () => {
+    await applyStartView({ version: 1, camera: { projection: 'perspective', position: [0, 0, 10], direction: [0, 0, -1], up: [0, 1, 0] } }, () => ({ state: 'partial', missingSlots: ['struct'] }));
+    assert.deepEqual(ofType('start-view'), [{ state: 'partial', missingSlots: ['struct'], missingModels: [], missingElements: 0 }]);
   });
 
   it('ignores messages from another origin or window, and answers an unknown request with an error', async () => {

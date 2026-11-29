@@ -16,7 +16,7 @@ import { Camera, type Renderer } from '@ifc-lite/renderer';
 import { useViewerStore } from '@/store';
 import type { FederatedModel } from '@/store/types';
 import { setGlobalRendererRef } from '@/lib/renderer-ref';
-import { applyView, captureView, onViewSaved, resetHostViewsForTests, saveViewToHost, hostViewSaveAvailable, type HostViewSavedEvent } from './host-view-bridge';
+import { applyStartView, applyView, captureView, onStartView, onViewSaved, resetHostViewsForTests, saveViewToHost, hostViewSaveAvailable, type HostViewSavedEvent, type StartViewOutcome } from './host-view-bridge';
 import { applyHostViewAfterLoad, viewpointOf } from './host-view-apply';
 import type { HostSavedView } from './host-view';
 
@@ -142,6 +142,41 @@ describe('host saved views', () => {
     assert.deepEqual([...useViewerStore.getState().hiddenEntities], [6], 'untouched');
     assert.ok(await applyHostViewAfterLoad(view, () => true));
     assert.deepEqual([...useViewerStore.getState().hiddenEntities], [1005]);
+  });
+
+  it('reports a start view on a partial federation as partial, never complete, and applies it to the slots that loaded', async () => {
+    const outcomes: StartViewOutcome[] = [];
+    onStartView((outcome) => { outcomes.push(outcome); });
+    const view: HostSavedView = { version: 1, camera: { projection: 'perspective', position: [0, 0, 10], direction: [0, 0, -1], up: [0, 1, 0] },
+      models: { visible: ['arch', 'struct', 'hvac'] }, hidden: [{ model: 'struct', globalId: SHARED }, { model: 'hvac', globalId: SHARED }] };
+    const outcome = await applyStartView(view, () => ({ state: 'partial', missingSlots: ['hvac'] }));
+    assert.deepEqual(outcome, { state: 'partial', missingSlots: ['hvac'], missingModels: ['hvac'], missingElements: 1 });
+    assert.deepEqual(outcomes, [outcome]);
+    assert.deepEqual([...useViewerStore.getState().hiddenEntities], [1005], 'applied to the slot that loaded');
+    assert.deepEqual(await applyStartView(view, () => ({ state: 'none' })), { state: 'dropped' });
+  });
+
+  it('waits for a load in progress before applying a host view, so the load cannot replace its camera', async () => {
+    useViewerStore.setState({ loading: true });
+    let done = false;
+    const applying = applyView({ version: 1, camera: { projection: 'perspective', position: [5, 5, 5], direction: [-1, -1, -1], up: [0, 0, 1] }, hidden: [{ model: 'struct', globalId: SHARED }] }).then(() => { done = true; });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.equal(done, false, 'not applied while loading');
+    assert.deepEqual([...useViewerStore.getState().hiddenEntities], []);
+    useViewerStore.setState({ loading: false });
+    await applying;
+    assert.deepEqual([...useViewerStore.getState().hiddenEntities], [1005]);
+  });
+
+  it('tells the host how many elements Save view had to leave out', async () => {
+    const received: HostViewSavedEvent[] = [];
+    const off = onViewSaved((event) => { received.push(event); });
+    useViewerStore.getState().setHiddenEntities(new Set([1005, 50])); // 50 has no GlobalId
+    await saveViewToHost();
+    off();
+    assert.ok(received[0].ok);
+    assert.equal(received[0].ok && received[0].unnamedElements, 1);
+    assert.deepEqual(received[0].ok && received[0].view.hidden, [{ model: 'struct', globalId: SHARED }]);
   });
 
   it('rejects a malformed view before touching the viewer', async () => {

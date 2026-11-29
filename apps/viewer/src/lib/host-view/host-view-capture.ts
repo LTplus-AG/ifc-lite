@@ -54,8 +54,8 @@ export function elementsOf(ids: Iterable<number>): { elements: HostViewElement[]
   return { elements, unnamed };
 }
 
-/** The current view. Rejects when the renderer is not mounted. */
-export async function captureHostView(): Promise<HostSavedView> {
+/** The current view, and how many hidden or isolated elements it had to leave out. Rejects when the renderer is not mounted. */
+export async function captureHostView(): Promise<{ view: HostSavedView; unnamedElements: number }> {
   const renderer = getGlobalRenderer();
   if (!renderer) throw new Error('The viewer is not ready to save a view (no renderer)');
   // Visibility is read before the camera capture can yield, so both describe one moment.
@@ -78,5 +78,5 @@ export async function captureHostView(): Promise<HostSavedView> {
   if (planes.length > 0) view.section = { planes: planes.map((p) => ({ location: vec(p.location), direction: vec(p.direction) })) };
   const unnamed = hidden.unnamed + (isolated?.unnamed ?? 0);
   if (unnamed > 0) console.warn(`[host view] ${unnamed} hidden or isolated elements have no IFC GlobalId and are not in the saved view`);
-  return view;
+  return { view, unnamedElements: unnamed };
 }

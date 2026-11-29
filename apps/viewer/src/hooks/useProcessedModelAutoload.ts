@@ -28,7 +28,7 @@ import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { markLoadIntent } from '@/lib/load-intent';
 import { normalizeProcessedModelHash, processedModelSize } from '@ifc-lite/server-client';
-import { isFederationRequest, onProcessedModelRequest, openProcessedModelFromUrl, requestStillShown, startViewOf, takeProcessedModelRequest, type ProcessedModelRequest } from '@/lib/processed-model';
+import { isFederationRequest, onProcessedModelRequest, openProcessedModelFromUrl, startViewOf, startViewScope, takeProcessedModelRequest, type ProcessedModelRequest, type StartViewScope } from '@/lib/processed-model';
 import { applyStartView } from '@/lib/host-view/host-view-bridge';
 
 /** The model `?processed=` names, `'malformed'` when the hash is not one, `null` when the parameter is absent. */
@@ -69,9 +69,10 @@ export function useProcessedModelAutoload(): void {
       const taken = ++requestsTaken;
       const view = startViewOf(request);
       // The configuration's saved view, once this request's models loaded; never after a newer request.
-      // Still exactly this request's models (requestStillShown), and no newer request. Checked now and again once the models settled.
-      const isCurrent = () => taken === requestsTaken && requestStillShown(request, useViewerStore.getState().models.values());
-      const showStartView = () => { if (view && isCurrent()) void applyStartView(view, isCurrent); };
+      // What the view applies to: exactly this request's models, no newer request (startViewScope). Read now
+      // and again once the models settled; a partial federation gets the view on the slots that loaded.
+      const scope = (): StartViewScope => taken === requestsTaken ? startViewScope(request, useViewerStore.getState().models.values()) : { state: 'none' };
+      const showStartView = () => { if (view && scope().state !== 'none') void applyStartView(view, scope); };
       const attempt = () => {
         markLoadIntent();
         // Replay-safe (a request, no user gesture): Retry on the unsupported card may re-run it.

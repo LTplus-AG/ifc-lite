@@ -207,3 +207,22 @@ export function requestStillShown(
   }
   return list.length > 0 && list.every(model => model.processedModel?.sha256 === request.sha256);
 }
+
+/**
+ * What a start view would apply to: `none` when the open models are not the
+ * request's (`requestStillShown`), `partial` with the slot ids that failed or
+ * never started, else `complete`.
+ */
+export type StartViewScope = { state: 'complete' | 'none' } | { state: 'partial'; missingSlots: string[] };
+
+export function startViewScope(
+  request: FiledProcessedRequest,
+  models: Iterable<{ id: string; processedModel?: { sha256: string }; loadState?: string }>,
+): StartViewScope {
+  const list = [...models];
+  if (!requestStillShown(request, list)) return { state: 'none' };
+  if (!isFederationRequest(request)) return { state: 'complete' };
+  const loaded = new Set(list.filter(model => model.loadState !== 'error').map(model => model.id));
+  const missingSlots = request.slots.map(slot => slot.slot).filter(slot => !loaded.has(slot));
+  return missingSlots.length ? { state: 'partial', missingSlots } : { state: 'complete' };
+}

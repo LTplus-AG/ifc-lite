@@ -611,3 +611,29 @@ it('a newer federation showing the same primary is not hidden by the older run s
   await act(async () => { await waitFor(() => loaded('arch') && loaded('struct'), 'the newer federation loads'); });
   assert.equal(models().get('arch')!.visible, true, 'still shown once loaded');
 });
+
+// Axis proof (#11813 review): a slot transform's IFC (x, y, z) translation must place geometry exactly where a model
+// whose own coordinates carry the same IFC offset already is. Server meshes are Y-up: IFC (x, y, z) is render (x, z, -y).
+for (const offset of [[10, 0, 0], [0, 10, 0], [0, 0, 10]] as const) {
+  it(`a slot translation of IFC (${offset.join(', ')}) lands where geometry authored at that offset is`, async () => {
+    const yUp = [offset[0], offset[2], -offset[1]];
+    const at = (sha256: string, shift: readonly number[]) => {
+      const r = stored(sha256);
+      const p = r.meshes[0].positions as Float32Array;
+      r.meshes[0].positions = p.map((v, i) => v + shift[i % 3]);
+      return r;
+    };
+    respond = async sha256 => (sha256 === hash('a') ? at(sha256, yUp) : stored(sha256)); // 'authored' carries the offset in its coordinates
+    const move = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, offset[0], offset[1], offset[2], 1];
+    await openFederation([slot('authored', 'a'), slot('moved', 'b', { transform: move })]);
+    const { toRenderTranslation } = await import('@/lib/model-placement/translation');
+    const placed = (id: string) => {
+      const mesh = models().get(id)!.geometryResult!.meshes[0], origin = mesh.origin ?? [0, 0, 0];
+      const t = useViewerStore.getState().modelPlacement.placements.get(id)?.translation;
+      const r = t ? toRenderTranslation(t) : [0, 0, 0]; // what the renderer adds for the model's placement
+      return [0, 1, 2].map(i => mesh.positions[i] + origin[i] + r[i]);
+    };
+    assert.deepEqual(placed('moved'), placed('authored'), `moved vs authored, render space, offset ${offset.join(',')}`);
+    assert.notDeepEqual(placed('moved'), [0, 0, 0], 'the move is not a no-op');
+  });
+}

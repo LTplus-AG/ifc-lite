@@ -423,6 +423,7 @@
     "ClashResult: interface",
     "ClashReview: interface",
     "ClashReviewCarryForward: interface",
+    "ClashReviewDisposition: type",
     "ClashReviewNotCarriedReason: type",
     "ClashReviewStatus: type",
     "ClashRevisionComparison: interface",

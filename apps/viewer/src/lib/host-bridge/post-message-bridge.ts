@@ -128,7 +128,8 @@ export function startHostBridge(
       const refuse = (error: string) => post('reply', { id, ok: false, error });
       if (!validId) return refuse('id must be a non-empty string (at most 128 characters) or a finite number');
       const request = typeof data.type === 'string' && Object.hasOwn(REQUESTS, data.type) ? REQUESTS[data.type as RequestType] : null;
-      if (!request) return refuse(`unknown message type ${JSON.stringify(data.type)}`);
+      // typeof for anything but a string: JSON.stringify throws on a BigInt, and every request must get its reply.
+      if (!request) return refuse(`unknown message type ${typeof data.type === 'string' ? JSON.stringify(data.type) : typeof data.type}`);
       const shapeError = request.check(data.payload);
       if (shapeError) return refuse(`${String(data.type)}: ${shapeError}`);
       void Promise.resolve().then(() => request.run(handle, data.payload)).then(

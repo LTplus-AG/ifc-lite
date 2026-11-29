@@ -166,6 +166,7 @@ describe('host window-message bridge: every inbound request is checked', () => {
     { name: 'an empty id', data: { id: '', type: 'capture-view' }, reply: { id: null, ok: false, error: /id must be/ } },
     { name: 'an object id', data: { id: {}, type: 'capture-view' }, reply: { id: null, ok: false, error: /id must be/ } },
     { name: 'no type', data: { id: 1 }, reply: { id: 1, ok: false, error: /unknown message type undefined/ } },
+    { name: 'a BigInt type', data: { id: 11, type: 1n }, reply: { id: 11, ok: false, error: /unknown message type bigint/ } },
     { name: 'an inherited type name', data: { id: 2, type: 'toString' }, reply: { id: 2, ok: false, error: /unknown message type "toString"/ } },
     { name: 'apply-view without a payload', data: { id: 3, type: 'apply-view' }, reply: { id: 3, ok: false, error: /apply-view: payload must be a saved view object/ } },
     { name: 'apply-view with a list', data: { id: 4, type: 'apply-view', payload: [] }, reply: { id: 4, ok: false, error: /apply-view: payload must be a saved view object/ } },

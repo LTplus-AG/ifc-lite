@@ -1287,3 +1287,24 @@ DERIVE Key : Row := NVL(Items,${nested ? '[[A,B]]' : '[A,B]'}); UNIQUE U : Key; 
     expect(report.findings.map(f => [f.instance, f.rule])).toEqual([[2, 'Probe.U']]);
   },
 );
+
+it('uses the same SET/BAG equality for comparisons, unique items and derived UNIQUE rules (#11886)', async () => {
+  const { schema, coverage } = generated(`SCHEMA S;
+ENTITY Sample; Grouped : SET OF INTEGER; Counted : BAG OF INTEGER; UseBag : BOOLEAN;
+DERIVE Key : AGGREGATE OF INTEGER := Choose(UseBag,Grouped,Counted); UNIQUE U : Key; END_ENTITY;
+FUNCTION Choose(UseBag : BOOLEAN; Members : SET OF INTEGER; Counts : BAG OF INTEGER) : AGGREGATE OF INTEGER;
+IF UseBag THEN RETURN(Counts); END_IF; RETURN(Members); END_FUNCTION; END_SCHEMA;`);
+  expect(coverage.unsupported).toEqual([]);
+  const set = runtime.aggregateResult([1,2], ['SET']);
+  for (const [members, equal] of [[[2,1], true], [[1,1], false], [[2,1,1], false]] as const) {
+    const bag = runtime.aggregateResult([...members], ['BAG']);
+    for (const [left, right] of [[set, bag], [bag, set]] as const) {
+      expect(runtime.eq(left, right)).toBe(equal);
+      expect(runtime.uniqueItems([left, right], schema)).toBe(!equal);
+      expect(runtime.uniqueItems([[left], [right]], schema)).toBe(!equal);
+    }
+  }
+  const report = await validateStepText('DATA;#1=SAMPLE((1,2),(),.F.);#2=SAMPLE((),(2,1),.T.);#3=SAMPLE((),(1,1),.T.);ENDSEC;',
+    { schema, categories: ['unique_rule'] });
+  expect(report.findings.map(f => [f.instance, f.rule, f.message])).toEqual([[2, 'Sample.U', 'Key must be unique; also used by #1']]);
+});

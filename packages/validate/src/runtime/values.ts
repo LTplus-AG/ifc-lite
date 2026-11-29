@@ -93,6 +93,12 @@ export function aggregateKind(v: Value, declared?: AggregateKind): AggregateKind
   return v[IS_SET] ? 'SET' : v[KIND];
 }
 
+/** SET and BAG values compare as multisets, including when a generic declaration supplies either kind. */
+export function aggregateComparisonKind(value: Value, declared?: AggregateKind) {
+  const kind = aggregateKind(value, declared);
+  return kind === 'SET' ? 'BAG' : kind;
+}
+
 /** Apply the declared ordering without changing member order or multiplicity. */
 export function markAggregate(a: Aggregate, kind?: AggregateKind, element?: ElementDeclaration): Aggregate {
   if (element) a[ELEMENT_TYPE] = element;

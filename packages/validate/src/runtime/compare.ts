@@ -7,7 +7,7 @@
 import { EntityInstance } from './instance.js';
 import type { TypeRef } from './schema-meta.js';
 import { not } from './logic.js';
-import { BinaryValue, EnumValue, isAggregate, markAggregate, aggregateKind, prim, Ref, Typed, UNKNOWN, type Logical, type Value } from './values.js';
+import { BinaryValue, EnumValue, isAggregate, markAggregate, aggregateComparisonKind, aggregateKind, prim, Ref, Typed, UNKNOWN, type Logical, type Value } from './values.js';
 
 type Pair = [Value, Value, EntityInstance?, EntityInstance?];
 type Comparison = Generator<Pair, Logical, Logical>;
@@ -104,9 +104,9 @@ function* pairResult([a, b, ownerA, ownerB]: Pair, identity: boolean, active: Ac
   if (isAggregate(x) && isAggregate(y)) {
     if (x.length !== y.length) return false;
     // An initializer has a generic aggregate type (§12.9) and takes its ordering from its peer.
-    const left = aggregateKind(x) ?? aggregateKind(y);
-    const right = aggregateKind(y) ?? left;
-    if ((left === 'SET' || left === 'BAG') && (right === 'SET' || right === 'BAG')) {
+    const left = aggregateComparisonKind(x);
+    const right = aggregateComparisonKind(y);
+    if ((left ?? right) === 'BAG' && (right ?? left) === 'BAG') {
       return yield* unorderedEqual(x, y, ownerA, ownerB);
     }
     let result: Logical = true;

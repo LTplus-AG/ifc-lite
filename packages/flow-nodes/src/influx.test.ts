@@ -39,6 +39,16 @@ describe('InfluxDB shared adapters (#8090)', () => {
     // The default key is still GlobalId.
     expect(matchInfluxSeries(latest, targets).matched).toHaveLength(0);
   });
+  it('#11991 one series against two elements sharing a Name is ambiguous, not matched to the first', () => {
+    // A single `hall` series: only the duplicate TARGET can make this ambiguous.
+    const latest = parseInfluxCsv(header + row('20', 'space', 'a') + row('19', 'hall', 'b'), selection, 'unrelated-token').latest;
+    const targets = [{ GlobalId: 'g1', Name: 'space' }, { GlobalId: 'g2', Name: 'hall' }, { GlobalId: 'g3', Name: 'hall' }];
+    const result = matchInfluxSeries(latest, targets, target => target.Name);
+    expect(result.matched.map(item => item.target.GlobalId)).toEqual(['g1']);
+    expect(result.ambiguous).toHaveLength(1);
+    expect(result.ambiguous[0].ifc_guid).toBe('hall');
+    expect(result.unmatched).toHaveLength(0);
+  });
   it('#8297 accepts ordinary ASCII punctuation and rejects control bytes', () => {
     const request = queryRequest({ ...selection, bucket: 'ABC[]^_@' });
     expect(JSON.parse(request.body).query).toContain('from(bucket: "ABC[]^_@")');

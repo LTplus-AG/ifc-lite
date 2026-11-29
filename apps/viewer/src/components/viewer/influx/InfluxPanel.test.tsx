@@ -162,3 +162,17 @@ test('#11991 the closed matchAttribute choice is not scanned for the token', () 
   saveInfluxConfig(config, 'Name');
   assert.equal(JSON.parse(localStorage.getItem(INFLUX_CONFIG_KEY)!).matchAttribute, 'Name');
 });
+
+test('#11991 a token equal to a matchAttribute value does not block Load', async () => {
+  useViewerStore.setState({ ...fixtureModels(), ifcDataStore: null, selectedEntityId: null, mutationViews: new Map() });
+  let requests = 0;
+  globalThis.fetch = async () => { requests++; return new Response(''); };
+  const ui = render(<InfluxPanel />);
+  const inputs = ui.querySelectorAll('input');
+  ['http://localhost:8086', 'spike', 'monitoring', 'environment', 'temperature', 'ifc_guid'].forEach((value, index) => type(inputs[index], value));
+  type(inputs[7], 'GlobalId');
+  click(ui.querySelector('button')!);
+  await waitFor(() => Boolean(ui.querySelector('output')), 'Load with a token equal to the default attribute');
+  assert.equal(requests, 1);
+  assert.equal(ui.querySelector('[role="alert"]'), null);
+});

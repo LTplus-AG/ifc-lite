@@ -42,6 +42,8 @@ function isQueryable(config: InfluxConfig): boolean {
   try { queryRequest(influxSelection(config)); return true; } catch { return false; }
 }
 
+/** Connection fields only: `matchAttribute` is a closed choice that never reaches the query or its token scan. */
 export function influxSelection(config: InfluxConfig): InfluxSelection {
-  return { ...config, minutes: 60, maxSamples: 10000 };
+  const { url, org, bucket, measurement, field, guidTag, unit } = config;
+  return { url, org, bucket, measurement, field, guidTag, unit, minutes: 60, maxSamples: 10000 };
 }

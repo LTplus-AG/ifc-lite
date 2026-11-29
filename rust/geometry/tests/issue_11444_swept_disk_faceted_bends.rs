@@ -11,7 +11,7 @@
 //!
 //! The kernel's tube is round; the defect was the renderer's ~1 mm vertex
 //! lattice (see `packages/renderer/src/quantize-tilt-11444.test.ts` and
-//! `a_thin_swept_rebar_moves_to_a_finer_lattice_11444` in the wasm encoder).
+//! `a_thin_swept_rebar_stays_on_the_f32_path_11444` in the wasm encoder).
 //! This pins the kernel side the maintainer asked for: finite geometry and a
 //! round section on the straight legs, for both bars.
 

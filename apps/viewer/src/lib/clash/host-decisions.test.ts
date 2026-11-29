@@ -309,6 +309,25 @@ describe('clash runs submitted on request: the review decisions ride along', () 
   });
 });
 
+describe('clash runs submitted on request: a finding without a slot-qualified key', () => {
+  it('still carries its Ignored decision, looked up by the key the clash panel uses', async () => {
+    // The same GlobalId twice in one model makes the pair ambiguous: the finding gets no slot-qualified key.
+    const ambiguous: Clash = { ...clash, a: { ...clash.a, keyAmbiguous: true } };
+    const run: ClashResult = { ...result, clashes: [ambiguous] };
+    const submitted: ClashRunCompleteEvent[] = [];
+    offs.push(onClashRunComplete((event) => { submitted.push(event); }, { ...SLOTS, delivery: 'on-submit' }));
+    await notifyClashRunComplete(run, context);
+    useViewerStore.setState({ clashRawResult: run, clashResult: run });
+    useViewerStore.getState().setClashReview(clashReviewKey(ambiguous), { ...reviewOfChoice('ignored'), comment: 'duplicate' });
+    assert.equal(await submitClashRunToHost(), 'submitted');
+    const event = submitted[0];
+    assert.ok(event.ok);
+    assert.equal(event.document.findings[0].key, null, 'no slot-qualified key');
+    assert.equal(event.document.findings[0].review?.status, 'accepted');
+    assert.equal(event.documentV2?.findings[0].review?.disposition, 'ignored', 'the decision is not lost');
+  });
+});
+
 describe('clash runs submitted on request: a host that registers late', () => {
   it('can be handed the run already on screen', async () => {
     await notifyClashRunComplete(result, context); // published before any host listened

@@ -156,6 +156,8 @@ export function applyProcessingConfig(
   if (config?.server) setProcessingServerUrl(config.server.url);
   // A configured view in a shape this viewer cannot read: the models still open, the host hears why.
   if (config?.open?.viewError && !initialModel) reportStartView({ state: 'refused', reason: 'invalid-view', error: config.open.viewError });
+  // An explicit start model (`mountViewer({ processedModel })`) replaces the configured one, so its view ends here, as superseded.
+  if (initialModel && (config?.open?.view || config?.open?.viewError)) reportStartView({ state: 'dropped' });
   const federation = effectiveFederation(config, initialModel);
   if (federation) {
     if (!getProcessingServerUrl()) console.error('[viewer config] open.federation requires server.url or VITE_IFC_SERVER_URL.');

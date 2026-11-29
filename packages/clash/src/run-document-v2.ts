@@ -45,14 +45,19 @@ export type AnyClashRunDocument = ClashRunDocument | ClashRunDocumentV2;
 export function buildAnyClashRunDocument(input: BuildClashRunDocumentInput): AnyClashRunDocument {
   const v1 = buildClashRunDocument(input);
   const reviews = input.reviews ?? {};
-  const dispositionOf = (key: string | null) => (key !== null && Object.hasOwn(reviews, key) ? reviews[key].disposition : undefined);
-  if (!v1.findings.some((finding) => dispositionOf(finding.key) !== undefined)) return v1;
+  const legacy = input.legacyReviews ?? {};
+  // The same lookup as the writer: by slot-qualified key, else by legacy key.
+  const reviewOf = (finding: ClashRunFinding): ClashReview | undefined =>
+    (finding.key !== null && Object.hasOwn(reviews, finding.key) ? reviews[finding.key] : undefined)
+    ?? (Object.hasOwn(legacy, finding.legacyKey) ? legacy[finding.legacyKey] : undefined);
+  const dispositionOf = (finding: ClashRunFinding) => reviewOf(finding)?.disposition;
+  if (!v1.findings.some((finding) => dispositionOf(finding) !== undefined)) return v1;
   return {
     ...v1,
     schema: CLASH_RUN_DOCUMENT_V2_SCHEMA_ID,
     version: CLASH_RUN_DOCUMENT_DISPOSITION_VERSION,
     findings: v1.findings.map((finding): ClashRunFindingV2 => {
-      const disposition = dispositionOf(finding.key);
+      const disposition = dispositionOf(finding);
       return disposition !== undefined && finding.review ? { ...finding, review: { ...finding.review, disposition } } : finding;
     }),
   };

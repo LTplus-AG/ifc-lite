@@ -15,7 +15,6 @@ import {
   type ClashResult,
   type ClashRunDocument,
   type ClashRunDocumentV2,
-  type ClashReview,
   type ClashRunExclusionRule,
   type ClashRunSlotBinding,
 } from '@ifc-lite/clash';
@@ -119,15 +118,11 @@ export function buildRunDocuments(result: ClashResult, context: ClashRunHostCont
     rules: context.rules,
     labels: [CLASH_RUN_BROWSER_SUBMITTED],
   };
-  const base = buildClashRunDocument(input);
-  // The document keys reviews by each finding's slot-qualified key, which the build has just computed.
-  const reviews: Array<[string, ClashReview]> = [];
-  for (const finding of base.findings) {
-    const review = finding.key !== null ? context.reviews?.get(finding.legacyKey) : undefined;
-    if (finding.key !== null && review) reviews.push([finding.key, { ...review }]);
-  }
-  if (reviews.length === 0) return { document: deepFreeze(base) };
-  const reviewed = { ...input, reviews: Object.fromEntries(reviews) };
+  // The viewer keeps decisions by `clashReviewKey`, the key the clash panel reads them with; the writers
+  // look a finding's review up the same way (`legacyReviews`), so no decision is left out, a finding
+  // without a slot-qualified key included.
+  if (!context.reviews || context.reviews.size === 0) return { document: deepFreeze(buildClashRunDocument(input)) };
+  const reviewed = { ...input, legacyReviews: Object.fromEntries(context.reviews) };
   const any = buildAnyClashRunDocument(reviewed);
   return any.version === 2
     ? { document: deepFreeze(buildClashRunDocument(reviewed)), documentV2: deepFreeze(any) }

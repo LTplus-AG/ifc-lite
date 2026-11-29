@@ -203,6 +203,19 @@ describe('buildClashRunDocument', () => {
     expect(carryForwardReviews(v2, next).reviews[key]).toEqual({ status: 'accepted', comment: 'not a clash', disposition: 'ignored' });
   });
 
+  it('records a review found by legacy key, also on a finding without a slot-qualified key', () => {
+    const ambiguousClash = clash(ref('load-1', GUID_WALL, 2, 'IfcWall', { keyAmbiguous: true }), ref('load-2', GUID_BEAM, 3, 'IfcBeam'));
+    const input = { result: result([ambiguousClash]), slots: slots(SHA_A1, SHA_S1), exclusions: new Set<string>(), exclusionRules: [],
+      legacyReviews: { [clashReviewKey(ambiguousClash)]: { status: 'accepted' as const, disposition: 'ignored' as const } } };
+    const v1 = buildClashRunDocument(input);
+    expect(v1.findings[0].key).toBeNull();
+    expect(v1.findings[0].review).toEqual({ status: 'accepted' });
+    const v2 = buildAnyClashRunDocument(input);
+    expect(v2.version).toBe(2);
+    expect(v2.findings[0].review).toEqual({ status: 'accepted', disposition: 'ignored' });
+    expect(validateAnyClashRunDocument(JSON.parse(JSON.stringify(v2))).ok).toBe(true);
+  });
+
   it('names every failing path', () => {
     const doc = JSON.parse(JSON.stringify(run()));
     doc.manifest.slots[0].sha256 = 'not-a-sha';

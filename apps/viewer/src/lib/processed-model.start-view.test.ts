@@ -93,4 +93,16 @@ describe('a configured view whose request is replaced before it was taken', () =
     const taken = takeProcessedModelRequest();
     assert.ok(taken && 'sha256' in taken && taken.sha256 === 'c'.repeat(64));
   });
+
+  it('ends as superseded (dropped) when an explicit start model overrides the configured one', () => {
+    const outcomes: StartViewOutcome[] = [];
+    onStartView((outcome) => { outcomes.push(outcome); });
+    applyProcessingConfig(
+      { server: { url: '/srv' }, open: { federation: { id: 'f', slots: [{ slot: 'arch', label: 'A', sha256: 'a'.repeat(64), bytes: 1, name: 'a.ifc', visible: true }] }, view } },
+      { sha256: 'b'.repeat(64), bytes: 1, name: 'b.ifc' }, // mountViewer({ processedModel })
+    );
+    assert.deepEqual(outcomes, [{ state: 'dropped' }]);
+    const taken = takeProcessedModelRequest();
+    assert.ok(taken && 'sha256' in taken && taken.sha256 === 'b'.repeat(64), 'the explicit model opens');
+  });
 });

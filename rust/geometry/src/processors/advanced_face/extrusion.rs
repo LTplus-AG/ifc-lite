@@ -19,8 +19,13 @@
 //! `C' x d` reversed by `SameSense = .F.`; CATIA writes faces where the two
 //! disagree, and the loops are what agree with the neighbouring faces.
 //!
+//! On a closed swept curve, rings are unwrapped across its seam, and a face
+//! bounded by two rings wound round the curve is cut along the seam (see
+//! `extrusion_seam.rs`).
+//!
 //! A profile or curve the sampler does not support, loops that are not on
-//! the surface, a ring wound around a closed curve, or a triangulation that
+//! the surface, rings wound round the curve that bound no band, a face
+//! costing more than `tol::EXTRUSION_FACE_MAX_WORK`, or a triangulation that
 //! fails keep the planar boundary the face was drawn with before.
 
 use super::super::helpers::push_rebased;
@@ -29,17 +34,24 @@ use super::curves::{resolve_present, Refused};
 use super::polyline::try_sample_curve_polyline;
 use crate::math::tol;
 use crate::placement::Axis2Placement;
+use crate::profiles::ProfileProcessor;
 use crate::{Error, Point2, Point3, Result, TessellationQuality, Vector3};
-use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcSchema};
+use std::collections::HashSet;
+
+#[path = "extrusion_seam.rs"]
+mod seam;
 
 /// Most loop points a face may map. Past this the face stays planar.
 const MAX_LOOP_POINTS: usize = 16_384;
 /// A sampled chord is off its curve by at most this fraction of its length
 /// for arcs up to 60 degrees, so a loop point is accepted that far from the
-/// curve's polyline too. Unit: relative to the longest chord.
+/// curve's polyline too. Unit: relative to the longest chord of a curved
+/// span; an authored straight segment is its own curve and gets none.
 const CHORD_SAGITTA_REL: f64 = 0.25;
-/// An interior point closer than this fraction of the point spacing to a
-/// loop edge is left out, so no sliver separates it from the edge.
+/// An interior point closer than this fraction of the larger point spacing
+/// (columns or rows) to a loop edge is left out, so no needle separates it
+/// from the edge. A face narrower than that keeps no interior column.
 const EDGE_CLEARANCE: f64 = 0.25;
 /// Most interior rows along the extrusion direction, and most interior
 /// points. The surface is straight along `d`, so rows only shape triangles.
@@ -80,11 +92,12 @@ pub(super) fn lower_extrusion(
     Ok(mesh_on_surface(&sweep, &rings).map(|(positions, indices)| ExtrusionMesh { positions, indices, rtc }))
 }
 
-/// The swept curve's samples in the face's frame and the unit extrusion
-/// direction.
+/// The swept curve's samples in the face's frame, the unit extrusion
+/// direction, and the longest chord of a curved span.
 struct Sweep {
     curve: Vec<Point3<f64>>,
     direction: Vector3<f64>,
+    arc_chord: f64,
 }
 
 fn read_sweep(
@@ -111,7 +124,7 @@ fn read_sweep(
     let Some(curve) = resolve_present(profile.get(slot::IfcArbitraryOpenProfileDef::CURVE.index()), decoder).map_err(refused)? else {
         return Ok(None);
     };
-    let mut points = try_sample_curve_polyline(&curve, decoder, quality).map_err(refused)?;
+    let (mut points, arc_chord) = sample_swept_curve(&curve, decoder, quality).map_err(refused)?;
     let Some(ratios) = decoder.direction3_at(surface, slot::IfcSurfaceOfLinearExtrusion::EXTRUDED_DIRECTION.index())? else {
         return Ok(None);
     };
@@ -128,7 +141,72 @@ fn read_sweep(
     if points.len() < 2 {
         return Ok(None);
     }
-    Ok(Some(Sweep { curve: points, direction }))
+    Ok(Some(Sweep { curve: points, direction, arc_chord }))
+}
+
+type Samples = std::result::Result<(Vec<Point3<f64>>, f64), Refused>;
+
+/// The swept curve's samples and the longest chord of a curved span. A
+/// composite curve joins its segments' samples; empty when any part has no
+/// sampler.
+fn sample_swept_curve(curve: &DecodedEntity, decoder: &mut EntityDecoder, quality: TessellationQuality) -> Samples {
+    if !curve.ifc_type.as_str().eq_ignore_ascii_case("IFCCOMPOSITECURVE") {
+        return sample_leaf_curve(curve, decoder, quality);
+    }
+    let (mut points, mut arc_chord) = (Vec::new(), 0.0_f64);
+    for segment in curve.get(slot::IfcCompositeCurve::SEGMENTS.index()).and_then(|a| a.as_list()).unwrap_or_default() {
+        let segment = resolve_present(Some(segment), decoder)?.ok_or(Refused)?;
+        let Some(parent) = resolve_present(segment.get(slot::IfcCompositeCurveSegment::PARENT_CURVE.index()), decoder)? else {
+            return Ok((Vec::new(), 0.0));
+        };
+        let (mut part, chord) = sample_leaf_curve(&parent, decoder, quality)?;
+        if part.is_empty() {
+            return Ok((Vec::new(), 0.0));
+        }
+        if !segment.get_bool(slot::IfcCompositeCurveSegment::SAME_SENSE.index()).unwrap_or(true) {
+            part.reverse();
+        }
+        points.extend(part);
+        arc_chord = arc_chord.max(chord);
+    }
+    Ok((points, arc_chord))
+}
+
+fn sample_leaf_curve(curve: &DecodedEntity, decoder: &mut EntityDecoder, quality: TessellationQuality) -> Samples {
+    let longest = |spans: &mut dyn Iterator<Item = &[Point3<f64>]>| spans.map(|s| (s[1] - s[0]).norm()).fold(0.0, f64::max);
+    let kind = curve.ifc_type.as_str().to_ascii_uppercase();
+    if kind == "IFCINDEXEDPOLYCURVE" {
+        let points = ProfileProcessor::new(IfcSchema::new()).get_curve_points(curve, decoder, quality).map_err(|_| Refused)?;
+        // A span between two authored points is a line segment; any other
+        // is a chord of an arc segment.
+        let authored = indexed_points(curve, decoder)?;
+        let key = |p: &Point3<f64>| [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()];
+        let chord = longest(&mut points.windows(2).filter(|s| !(authored.contains(&key(&s[0])) && authored.contains(&key(&s[1])))));
+        return Ok((points, chord));
+    }
+    let points = try_sample_curve_polyline(curve, decoder, quality)?;
+    let straight = match kind.as_str() {
+        "IFCPOLYLINE" | "IFCLINE" => true,
+        "IFCTRIMMEDCURVE" => resolve_present(curve.get(slot::IfcTrimmedCurve::BASIS_CURVE.index()), decoder)?
+            .is_some_and(|b| b.ifc_type.as_str().eq_ignore_ascii_case("IFCLINE")),
+        _ => false,
+    };
+    let chord = if straight { 0.0 } else { longest(&mut points.windows(2)) };
+    Ok((points, chord))
+}
+
+/// An `IfcIndexedPolyCurve`'s authored points, by coordinate bits.
+fn indexed_points(curve: &DecodedEntity, decoder: &mut EntityDecoder) -> std::result::Result<HashSet<[u64; 3]>, Refused> {
+    let list = resolve_present(curve.get(slot::IfcIndexedPolyCurve::POINTS.index()), decoder)?.ok_or(Refused)?;
+    // 2D and 3D point lists both hold their rows at CoordList.
+    let rows = list.get(slot::IfcCartesianPointList3D::COORD_LIST.index()).and_then(|a| a.as_list()).ok_or(Refused)?;
+    Ok(rows
+        .iter()
+        .filter_map(|row| {
+            let c = |i: usize| row.as_list().and_then(|r| r.get(i)).and_then(|v| v.as_float()); // not-an-attribute
+            Some([c(0)?.to_bits(), c(1)?.to_bits(), c(2).unwrap_or(0.0).to_bits()])
+        })
+        .collect())
 }
 
 /// A loop point in `(u, w)`, with the authored point it came from.
@@ -142,16 +220,17 @@ struct UwPoint {
 fn mesh_on_surface(sweep: &Sweep, rings: &[Vec<Point3<f64>>]) -> Option<(Vec<Point3<f64>>, Vec<u32>)> {
     let total: usize = rings.iter().map(Vec::len).sum();
     let first = rings.iter().flatten().next()?;
-    if total > MAX_LOOP_POINTS {
+    // Mapping a loop point tests every curve span.
+    let work = total as u64 * (sweep.curve.len() as u64 - 1);
+    if total > MAX_LOOP_POINTS || work > tol::EXTRUSION_FACE_MAX_WORK {
         return None;
     }
     let (lo, hi) = rings.iter().flatten().fold((first.coords, first.coords), |(lo, hi), p| (lo.inf(&p.coords), hi.sup(&p.coords)));
     let size = (hi - lo).norm();
+    let coincident = size * tol::EXTRUSION_FACE_COINCIDENT_REL;
     let lengths = arc_lengths(&sweep.curve);
-    let chord = lengths.windows(2).map(|w| w[1] - w[0]).fold(0.0, f64::max);
-    let reach = (size * tol::EXTRUSION_FACE_OFF_SURFACE_REL).max(chord * CHORD_SAGITTA_REL);
-    let period = ((sweep.curve[0] - sweep.curve[sweep.curve.len() - 1]).norm() <= size * tol::EXTRUSION_FACE_COINCIDENT_REL)
-        .then(|| lengths[lengths.len() - 1]);
+    let reach = (size * tol::EXTRUSION_FACE_OFF_SURFACE_REL).max(sweep.arc_chord * CHORD_SAGITTA_REL);
+    let period = ((sweep.curve[0] - sweep.curve[sweep.curve.len() - 1]).norm() <= coincident).then(|| lengths[lengths.len() - 1]);
     let mut uw_rings = Vec::with_capacity(rings.len());
     for ring in rings {
         let mut uw = Vec::with_capacity(ring.len());
@@ -165,11 +244,9 @@ fn mesh_on_surface(sweep: &Sweep, rings: &[Vec<Point3<f64>>]) -> Option<(Vec<Poi
         uw_rings.push(uw);
     }
     if let Some(period) = period {
-        if !unwrap(&mut uw_rings, period) {
-            return None;
-        }
+        uw_rings = seam::unwrap(uw_rings, period, coincident)?;
     }
-    triangulate(sweep, &lengths, period, &uw_rings, size * tol::EXTRUSION_FACE_COINCIDENT_REL)
+    triangulate(sweep, &lengths, period, &uw_rings, coincident, work)
 }
 
 /// Cumulative chord length at each curve sample.
@@ -203,42 +280,17 @@ fn invert(sweep: &Sweep, lengths: &[f64], p: &Point3<f64>) -> (f64, f64, f64) {
     best
 }
 
-/// On a closed curve, unwrap each ring across the seam and move later rings
-/// by whole periods beside the first. False when a ring winds around the
-/// curve (a band, which no region of `(u, w)` is).
-fn unwrap(rings: &mut [Vec<UwPoint>], period: f64) -> bool {
-    let mut anchor: Option<f64> = None;
-    for ring in rings.iter_mut() {
-        let mut last: Option<f64> = None;
-        for p in ring.iter_mut() {
-            if let Some(prev) = last {
-                p.uw.x += ((prev - p.uw.x) / period).round() * period;
-            }
-            last = Some(p.uw.x);
-        }
-        let (Some(start), Some(end)) = (ring.first(), ring.last()) else { continue };
-        if (end.uw.x - start.uw.x).abs() > period * 0.5 {
-            return false;
-        }
-        let centre = ring.iter().map(|p| p.uw.x).sum::<f64>() / ring.len() as f64;
-        let shift = anchor.map_or(0.0, |a| ((a - centre) / period).round() * period);
-        anchor.get_or_insert(centre);
-        for p in ring.iter_mut() {
-            p.uw.x += shift;
-        }
-    }
-    true
-}
-
 /// Constrained Delaunay over the rings plus interior surface points (a
 /// column at every curve sample inside the rings' `u` range), keeping the
-/// triangles inside an odd number of rings.
+/// triangles inside an odd number of rings. `work` is what mapping the
+/// loops cost; past the budget the face keeps its planar boundary.
 fn triangulate(
     sweep: &Sweep,
     lengths: &[f64],
     period: Option<f64>,
     rings: &[Vec<UwPoint>],
     coincident: f64,
+    work: u64,
 ) -> Option<(Vec<Point3<f64>>, Vec<u32>)> {
     let first = rings.iter().flatten().next()?.uw;
     let (lo, hi) = rings.iter().flatten().fold((first, first), |(lo, hi), p| (lo.inf(&p.uw), hi.sup(&p.uw)));
@@ -289,21 +341,20 @@ fn triangulate(
             lengths[..samples].iter().enumerate().map(|(k, &s)| (s + offset, k)).filter(|&(u, _)| u - lo.x > coincident && hi.x - u > coincident),
         );
     }
-    // Columns closer than the finest row spacing would only add needles: keep
-    // one per `dw / MAX_ROWS` of u. A face narrow in u keeps none, and its
-    // loops, sampled along the curve, carry its shape on their own.
-    let gap = dw / MAX_ROWS as f64;
-    let mut last = lo.x;
-    columns.retain(|&(u, _)| {
-        let keep = u - last >= gap && hi.x - u >= gap;
-        if keep {
-            last = u;
-        }
-        keep
-    });
+    // Rows as far apart as the columns, up to MAX_ROWS. A face lower than
+    // its column spacing gets one row, no interior points: its loops,
+    // sampled along the curve, carry its shape, and an interior row would
+    // fold the thin triangles between them.
     let spacing = du / (columns.len() + 1) as f64;
-    let rows = ((dw / spacing).ceil() as usize).clamp(2, MAX_ROWS).min((MAX_INTERIOR_POINTS / columns.len().max(1)).max(2));
-    let clearance = EDGE_CLEARANCE * spacing.min(dw / rows as f64) / scale;
+    let rows = ((dw / spacing).ceil() as usize).clamp(1, MAX_ROWS).min((MAX_INTERIOR_POINTS / columns.len().max(1)).max(1));
+    // Each candidate interior point is tested against every loop point twice
+    // (inside, clearance), each triangle once, with about two triangles per
+    // point.
+    let (loop_points, candidates) = (points.len() as u64, (columns.len() * (rows - 1)) as u64);
+    if work + loop_points * (candidates * 4 + loop_points * 2) > tol::EXTRUSION_FACE_MAX_WORK {
+        return None;
+    }
+    let clearance = EDGE_CLEARANCE * spacing.max(dw / rows as f64) / scale;
     let inside = |p: &Point2<f64>| flat_rings.iter().filter(|ring| inside_2d(p, ring)).count() % 2 == 1;
     for &(u, k) in &columns {
         for j in 1..rows {
@@ -338,3 +389,7 @@ fn ring_area(ring: &[Point2<f64>]) -> f64 {
 #[cfg(test)]
 #[path = "extrusion_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "extrusion_shape_tests.rs"]
+mod shape_tests;

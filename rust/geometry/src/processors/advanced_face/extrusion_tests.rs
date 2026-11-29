@@ -41,7 +41,7 @@ const ARC: &str = "#30=IFCTRIMMEDCURVE(#90,(#91,IFCPARAMETERVALUE(0.)),(#92,IFCP
     #90=IFCCIRCLE(#93,1.);#93=IFCAXIS2PLACEMENT2D(#94,$);#94=IFCCARTESIANPOINT((0.,0.));\n\
     #91=IFCCARTESIANPOINT((1.,0.));#92=IFCCARTESIANPOINT((0.,1.));\n";
 
-fn mesh(source: &str) -> (Vec<f32>, Vec<u32>) {
+pub(super) fn mesh(source: &str) -> (Vec<f32>, Vec<u32>) {
     let mut decoder = EntityDecoder::new(source);
     let face = decoder.decode_by_id(1).unwrap();
     lower_face(&face, &mut decoder, MEDIUM, None).unwrap().evaluate().unwrap()
@@ -53,7 +53,7 @@ fn vertex(positions: &[f32], i: u32) -> Vector3<f64> {
 }
 
 /// Each triangle's centroid and its (unnormalised, twice-area) normal.
-fn triangles((positions, indices): &(Vec<f32>, Vec<u32>)) -> Vec<(Vector3<f64>, Vector3<f64>)> {
+pub(super) fn triangles((positions, indices): &(Vec<f32>, Vec<u32>)) -> Vec<(Vector3<f64>, Vector3<f64>)> {
     indices
         .chunks_exact(3)
         .map(|t| {
@@ -63,7 +63,7 @@ fn triangles((positions, indices): &(Vec<f32>, Vec<u32>)) -> Vec<(Vector3<f64>, 
         .collect()
 }
 
-fn area(mesh: &(Vec<f32>, Vec<u32>)) -> f64 {
+pub(super) fn area(mesh: &(Vec<f32>, Vec<u32>)) -> f64 {
     triangles(mesh).iter().map(|(_, n)| n.norm() * 0.5).sum()
 }
 

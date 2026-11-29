@@ -323,3 +323,13 @@ pub const EXTRUSION_FACE_OFF_SURFACE_REL: f64 = 1e-2;
 /// size are one point (a closed swept curve's seam, a repeated loop point).
 /// Unit: relative.
 pub const EXTRUSION_FACE_COINCIDENT_REL: f64 = 1e-9;
+
+/// Most work an `IfcSurfaceOfLinearExtrusion` face may cost before it keeps
+/// its planar boundary: loop points times swept-curve spans (mapping each
+/// loop point onto the curve), plus loop points times the interior points
+/// and triangles tested against the loops. A count, never a timer, so every
+/// build keeps the same faces. Unit: point-to-edge tests. The corpus's
+/// largest face costs under 50k (472_2222.ifc). A 700-point polyline sweep
+/// with a 1400-point loop costs 44M and meshes in 0.3 s; one of 8000 points
+/// with a 16000-point loop is refused, where it took over 20 s.
+pub const EXTRUSION_FACE_MAX_WORK: u64 = 50_000_000;

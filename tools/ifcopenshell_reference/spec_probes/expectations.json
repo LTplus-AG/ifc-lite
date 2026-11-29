@@ -42,7 +42,7 @@
         "class": "Extruded surface face",
         "why": "IfcAdvancedFace on an IfcSurfaceOfLinearExtrusion lies on S(u,v)=C(u)+v·d. The swept curve is the unit arc from (1,0) to (0,1), d=+Z, and the loop limits v to [0,2]: a quarter cylinder of area (π/2)·1·2 = π m².",
         "checks": {
-          "area": {"value": 3.141592653589793, "abs_tol": 0.03}
+          "area": {"value": 3.141592653589793, "abs_tol": 0.01}
         }
       }
     }

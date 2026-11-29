@@ -13,13 +13,9 @@ import type {
   PartOfRelation,
 } from '../types.js';
 import type { FacetCheckResult } from './index.js';
-import { matchConstraint, formatConstraint, type MatchOptions } from '../constraints/index.js';
+import { matchConstraint, formatConstraint } from '../constraints/index.js';
 import { matchPredefinedType } from './predefined-type-match.js';
 import { checkPartOfParentFacets } from '../preview/partof-nested.js';
-
-/** IFC entity NAME comparisons are case-insensitive per IDS spec. Predefined
- *  types are NOT — see `predefined-type-match.ts`. */
-const IFC_CASE_INSENSITIVE: MatchOptions = { caseInsensitive: true };
 
 /** Human-readable relation names */
 const RELATION_NAMES: Record<PartOfRelation, string> = {
@@ -177,8 +173,8 @@ function checkAncestorAgainstFacet(
     };
   }
 
-  // Check parent entity type (case-insensitive for IFC entity names)
-  if (!matchConstraint(facet.entity.name, parent.entityType, IFC_CASE_INSENSITIVE)) {
+  // Match the case-sensitive uppercase EXPRESS class name.
+  if (!matchConstraint(facet.entity.name, parent.entityType.toUpperCase())) {
     const relationName = describeRelation(facet);
 
     return {

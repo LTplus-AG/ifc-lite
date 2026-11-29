@@ -18,9 +18,7 @@ import { matchPredefinedType } from './predefined-type-match.js';
 import { distinctIds } from './distinct-ids.js';
 import { assertGuardedRegexPattern } from '@ifc-lite/regex-guard';
 
-/** IFC entity NAME comparisons are case-insensitive per IDS spec. Predefined
- *  types are NOT — see `predefined-type-match.ts`. */
-const IFC_CASE_INSENSITIVE = { caseInsensitive: true } as const;
+/** IFC entity names are matched against their uppercase EXPRESS spelling. */
 
 /**
  * Does `facet.name` match this entity through buildingSMART's IFC2X3
@@ -52,7 +50,7 @@ function matchesIfc2x3Mapping(
   const typeEntityUpper = typeEntityType.toUpperCase();
   for (const row of rows) {
     if (row.typeEntity !== typeEntityUpper) continue;
-    if (matchConstraint(facet.name, row.alias, IFC_CASE_INSENSITIVE)) return true;
+    if (matchConstraint(facet.name, row.alias)) return true;
   }
   return false;
 }
@@ -95,7 +93,7 @@ export function checkEntityFacet(
 
   // Per IDS 1.0 spec, entity-name simpleValue literals MUST be
   // uppercase (`IFCWALL`, not `IfcWall`). Reject malformed authoring
-  // outright before attempting the case-insensitive comparison —
+  // outright before attempting the comparison —
   // otherwise mixed-case literals would silently match.
   if (
     facet.name.type === 'simpleValue' &&
@@ -114,9 +112,10 @@ export function checkEntityFacet(
     };
   }
 
-  // Check entity type (case-insensitive per IDS spec — IFC entity names are case-agnostic)
+  // The accessor returns PascalCase class names; IDS constraints match the
+  // case-sensitive uppercase EXPRESS spelling.
   if (
-    !matchConstraint(facet.name, entityType, IFC_CASE_INSENSITIVE) &&
+    !matchConstraint(facet.name, entityType.toUpperCase()) &&
     !matchesIfc2x3Mapping(facet, entityType, expressId, accessor)
   ) {
     return {
@@ -209,7 +208,7 @@ export function entityFacetPasses(
   }
 
   if (
-    !matchConstraint(facet.name, entityType, IFC_CASE_INSENSITIVE) &&
+    !matchConstraint(facet.name, entityType.toUpperCase()) &&
     !matchesIfc2x3Mapping(facet, entityType, expressId, accessor)
   ) {
     return false;
@@ -247,7 +246,8 @@ export function filterByEntityFacet(
   // of duplicating its (occurrence, type) resolution here.
   const isIfc2x3 = (accessor.getSchemaVersion?.() || '').toUpperCase() === 'IFC2X3';
 
-  // For simple values, we can efficiently filter by type
+  // For simple values, efficiently filter by type. A case-insensitive
+  // accessor may return a superset; checkEntityFacet enforces IDS casing.
   if (constraint.type === 'simpleValue') {
     if (isIfc2x3 && IFC2X3_MAPPED_ALIASES.has(constraint.value.toUpperCase())) {
       return undefined;
@@ -289,14 +289,10 @@ export function getMatchingEntityTypes(
 ): string[] {
   switch (constraint.type) {
     case 'simpleValue':
-      return allTypes.filter(
-        (t) => t.toUpperCase() === constraint.value.toUpperCase()
-      );
+      return allTypes.filter((t) => t.toUpperCase() === constraint.value);
     case 'enumeration':
       return allTypes.filter((t) =>
-        constraint.values.some(
-          (v) => v.toUpperCase() === t.toUpperCase()
-        )
+        constraint.values.includes(t.toUpperCase())
       );
     case 'pattern':
       // Reject a catastrophic-backtracking or over-long pattern before
@@ -306,8 +302,8 @@ export function getMatchingEntityTypes(
       // resolve to "matches nothing".
       assertGuardedRegexPattern(constraint.pattern);
       try {
-        const regex = new RegExp(`^${constraint.pattern}$`, 'i');
-        return allTypes.filter((t) => regex.test(t));
+        const regex = new RegExp(`^${constraint.pattern}$`);
+        return allTypes.filter((t) => regex.test(t.toUpperCase()));
       } catch {
         // Legitimately silent: an uncompilable pattern matches no entity type,
         // and the IDS audit reports the bad pattern itself under

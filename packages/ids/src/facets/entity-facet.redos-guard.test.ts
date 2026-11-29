@@ -15,7 +15,15 @@ describe('getMatchingEntityTypes(pattern) — ReDoS guard', () => {
   });
 
   it('still resolves a legitimate entity-name pattern', () => {
-    const c: IDSPatternConstraint = { type: 'pattern', pattern: 'IfcWall.*' };
+    const c: IDSPatternConstraint = { type: 'pattern', pattern: 'IFCWALL.*' };
     expect(getMatchingEntityTypes(c, ALL_TYPES)).toEqual(['IfcWall', 'IfcWallStandardCase']);
+  });
+
+  it('uses case-sensitive matching against uppercase IFC class names', () => {
+    expect(getMatchingEntityTypes({ type: 'pattern', pattern: 'IfcWall.*' }, ALL_TYPES)).toEqual([]);
+    expect(getMatchingEntityTypes({ type: 'simpleValue', value: 'IFCWALL' }, ALL_TYPES)).toEqual(['IfcWall']);
+    expect(getMatchingEntityTypes({ type: 'simpleValue', value: 'IfcWall' }, ALL_TYPES)).toEqual([]);
+    expect(getMatchingEntityTypes({ type: 'enumeration', values: ['IFCWALL', 'IFCSLAB'] }, ALL_TYPES)).toEqual(['IfcWall', 'IfcSlab']);
+    expect(getMatchingEntityTypes({ type: 'enumeration', values: ['IfcWall', 'IfcSlab'] }, ALL_TYPES)).toEqual([]);
   });
 });

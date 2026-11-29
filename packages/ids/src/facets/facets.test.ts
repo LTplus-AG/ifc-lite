@@ -39,6 +39,15 @@ describe('checkEntityFacet', () => {
     expect(result.passed).toBe(true);
   });
 
+  it('matches entity patterns and enumerations against uppercase IFC class names', () => {
+    expect(checkEntityFacet({ type: 'entity', name: { type: 'pattern', pattern: 'IFCWALL' } }, 1, accessor).passed).toBe(true);
+    expect(checkEntityFacet({ type: 'entity', name: { type: 'pattern', pattern: 'IfcWall' } }, 1, accessor).passed).toBe(false);
+    expect(checkEntityFacet({ type: 'entity', name: { type: 'pattern', pattern: 'IFC[a-z]+' } }, 1, accessor).passed).toBe(false);
+    expect(checkEntityFacet({ type: 'entity', name: { type: 'enumeration', values: ['IFCWALL', 'IFCSLAB'] } }, 1, accessor).passed).toBe(true);
+    expect(checkEntityFacet({ type: 'entity', name: { type: 'enumeration', values: ['IfcWall', 'IfcSlab'] } }, 1, accessor).passed).toBe(false);
+    expect(checkEntityFacet({ type: 'entity', name: { type: 'enumeration', values: ['IFCWALL', 'IfcSlab'] } }, 1, accessor).passed).toBe(true);
+  });
+
   it('fails when entity type does not match', () => {
     const facet: IDSEntityFacet = { type: 'entity', name: sv('IFCBEAM') };
     const result = checkEntityFacet(facet, 1, accessor);
@@ -94,7 +103,7 @@ describe('filterByEntityFacet', () => {
   ]);
 
   it('filters by simpleValue type name', () => {
-    const facet: IDSEntityFacet = { type: 'entity', name: sv('IfcWall') };
+    const facet: IDSEntityFacet = { type: 'entity', name: sv('IFCWALL') };
     const ids = filterByEntityFacet(facet, accessor);
     expect(ids).toEqual([1, 2]);
   });
@@ -102,7 +111,7 @@ describe('filterByEntityFacet', () => {
   it('filters by enumeration type names', () => {
     const facet: IDSEntityFacet = {
       type: 'entity',
-      name: { type: 'enumeration', values: ['IfcWall', 'IfcSlab'] },
+      name: { type: 'enumeration', values: ['IFCWALL', 'IFCSLAB'] },
     };
     const ids = filterByEntityFacet(facet, accessor);
     expect(ids).toEqual([1, 2, 3]);
@@ -111,7 +120,7 @@ describe('filterByEntityFacet', () => {
   it('returns undefined for pattern (needs full scan)', () => {
     const facet: IDSEntityFacet = {
       type: 'entity',
-      name: { type: 'pattern', pattern: 'Ifc.*' },
+      name: { type: 'pattern', pattern: 'IFC.*' },
     };
     const ids = filterByEntityFacet(facet, accessor);
     expect(ids).toBeUndefined();
@@ -1032,7 +1041,7 @@ describe('checkPartOfFacet', () => {
     const facet: IDSPartOfFacet = {
       type: 'partOf',
       relation: 'IfcRelContainedInSpatialStructure',
-      entity: { type: 'entity', name: sv('IfcBuildingStorey') },
+      entity: { type: 'entity', name: sv('IFCBUILDINGSTOREY') },
     };
     const result = checkPartOfFacet(facet, 1, accessor);
     expect(result.passed).toBe(true);
@@ -1042,11 +1051,23 @@ describe('checkPartOfFacet', () => {
     const facet: IDSPartOfFacet = {
       type: 'partOf',
       relation: 'IfcRelContainedInSpatialStructure',
-      entity: { type: 'entity', name: sv('IfcBuilding') },
+      entity: { type: 'entity', name: sv('IFCBUILDING') },
     };
     const result = checkPartOfFacet(facet, 1, accessor);
     expect(result.passed).toBe(false);
     expect(result.failure?.type).toBe('PARTOF_ENTITY_MISMATCH');
+  });
+
+  it('matches partOf entity patterns and enumerations case-sensitively', () => {
+    const makeFacet = (name: IDSConstraint): IDSPartOfFacet => ({
+      type: 'partOf',
+      relation: 'IfcRelContainedInSpatialStructure',
+      entity: { type: 'entity', name },
+    });
+    expect(checkPartOfFacet(makeFacet({ type: 'pattern', pattern: 'IFCBUILDINGSTOREY' }), 1, accessor).passed).toBe(true);
+    expect(checkPartOfFacet(makeFacet({ type: 'pattern', pattern: 'IfcBuildingStorey' }), 1, accessor).passed).toBe(false);
+    expect(checkPartOfFacet(makeFacet({ type: 'enumeration', values: ['IFCBUILDINGSTOREY'] }), 1, accessor).passed).toBe(true);
+    expect(checkPartOfFacet(makeFacet({ type: 'enumeration', values: ['IfcBuildingStorey'] }), 1, accessor).passed).toBe(false);
   });
 
   it('passes when parent entity type and predefined type match', () => {
@@ -1055,7 +1076,7 @@ describe('checkPartOfFacet', () => {
       relation: 'IfcRelFillsElement',
       entity: {
         type: 'entity',
-        name: sv('IfcWall'),
+        name: sv('IFCWALL'),
         predefinedType: sv('STANDARD'),
       },
     };
@@ -1069,7 +1090,7 @@ describe('checkPartOfFacet', () => {
       relation: 'IfcRelFillsElement',
       entity: {
         type: 'entity',
-        name: sv('IfcWall'),
+        name: sv('IFCWALL'),
         predefinedType: sv('CURTAIN'),
       },
     };
@@ -1086,7 +1107,7 @@ describe('checkPartOfFacet', () => {
       relation: 'IfcRelAggregates',
       entity: {
         type: 'entity',
-        name: sv('IfcBuilding'),
+        name: sv('IFCBUILDING'),
         predefinedType: sv('COMPLEX'),
       },
     };
@@ -1100,7 +1121,7 @@ describe('checkPartOfFacet', () => {
     const facet: IDSPartOfFacet = {
       type: 'partOf',
       relation: 'IfcRelVoidsElement IfcRelFillsElement',
-      entity: { type: 'entity', name: sv('IfcWall') },
+      entity: { type: 'entity', name: sv('IFCWALL') },
     };
     const result = checkPartOfFacet(facet, 5, accessor);
     expect(result.passed).toBe(true);
@@ -1139,7 +1160,7 @@ describe('checkPartOfFacet', () => {
       relation: 'IfcRelContainedInSpatialStructure',
       entity: {
         type: 'entity',
-        name: sv('IfcBuildingStorey'),
+        name: sv('IFCBUILDINGSTOREY'),
         predefinedType: sv('BASEMENT'),
       },
     };

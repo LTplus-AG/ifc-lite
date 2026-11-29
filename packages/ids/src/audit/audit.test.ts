@@ -52,6 +52,14 @@ describe('auditIDSDocument — parse layer', () => {
 });
 
 describe('auditIDSDocument — XSD checks', () => {
+  it('retains the upper-case entity-name audit report (#10544)', async () => {
+    const xml = wrap(`<specification name="Wall" ifcVersion="IFC4">
+      <applicability><entity><name><simpleValue>IfcWall</simpleValue></name></entity></applicability>
+      <requirements><attribute><name><simpleValue>Name</simpleValue></name></attribute></requirements>
+    </specification>`);
+    expect(codes((await auditIDSDocument(xml)).issues)).toContain('E_IFC_ENTITY_CASE');
+  });
+
   it('flags missing specification name', async () => {
     const xml = wrap(`<specification ifcVersion="IFC4">
       <applicability><entity><name><simpleValue>IFCWALL</simpleValue></name></entity></applicability>

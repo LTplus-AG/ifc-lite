@@ -677,7 +677,7 @@ async function resolveEntityCandidates(
         const { getEntities } = await import('@ifc-lite/data');
         const list = await getEntities(version);
         return list
-          .filter((e) => rx.test(e.name.toUpperCase()) || rx.test(e.name))
+          .filter((e) => rx.test(e.name.toUpperCase()))
           .map((e) => e.name);
       } catch {
         // Empty means "no candidates resolved", and the one caller skips the

@@ -1083,6 +1083,23 @@ describe('validateIDS — IFC2X3 mapped-alias path stays tombstone-safe (pin)', 
     expect(report.specificationResults[0].applicableCount).toBe(2);
   });
 
+  it('requires uppercase spelling for IFC2X3 mapping-table aliases (#10544)', async () => {
+    const mixedCaseAlias: IDSSpecification = makeSpec({
+      id: 'spec-mixed-case-alias',
+      applicability: { facets: [{ type: 'entity', name: sv('IfcFurniture') }] },
+      minOccurs: 2,
+      requirements: [
+        { id: 'req-0', facet: { type: 'attribute', name: sv('Name') }, optionality: 'optional' },
+      ],
+    });
+    const accessor = createDataAccessor(makeIfc2x3FurnitureStore());
+    const report = await validateIDS(makeDoc([mixedCaseAlias]), accessor, {
+      ...modelInfo,
+      schemaVersion: 'IFC2X3',
+    });
+    expect(report.specificationResults[0].applicableCount).toBe(0);
+  });
+
   it('excludes the tombstoned occurrence through the alias full-scan fallback (pinned: 1, not 2)', async () => {
     const accessor = createDataAccessor(makeIfc2x3FurnitureStore(), undefined, tombstoneView([2]));
     const report = await validateIDS(makeDoc([specAlias]), accessor, {

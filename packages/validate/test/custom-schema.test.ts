@@ -1060,10 +1060,10 @@ FUNCTION Stored(N : INTEGER) : INTEGER;
 LOCAL R : Rows; END_LOCAL; R := [[1,N]]; RETURN(SIZEOF(R[1])); END_FUNCTION;
 FUNCTION Members(N : INTEGER) : SET OF INTEGER; RETURN([1,N]); END_FUNCTION;
 ENTITY Probe; N : INTEGER; WHERE
-  Returned : SIZEOF(Make(N)[1]) = 2;
-  Passed : CountRows([[1,N]]) = 2;
-  Assigned : Stored(N) = 2;
-  DirectSet : SIZEOF(Members(N)) = 2;
+  Returned : EXISTS(Make(N)[1]) AND (SIZEOF(Make(N)[1]) = 2);
+  Passed : EXISTS(CountRows([[1,N]])) AND (CountRows([[1,N]]) = 2);
+  Assigned : EXISTS(Stored(N)) AND (Stored(N) = 2);
+  DirectSet : EXISTS(Members(N)) AND (SIZEOF(Members(N)) = 2);
 END_ENTITY; END_SCHEMA;`);
   expect(coverage.unsupported).toEqual([]);
   const report = await validateStepText('DATA;#1=PROBE(1);#2=PROBE(2);ENDSEC;', { schema, categories: ['entity_rule'] });
@@ -1147,8 +1147,8 @@ it('keeps indices in ARRAY QUERY and compacts LIST QUERY (#11647)', async () => 
   const { schema, coverage } = generated(`SCHEMA S; ENTITY Probe;
 A : ARRAY [2:3] OF INTEGER; L : LIST OF INTEGER;
 WHERE Position : (LOINDEX(QUERY(X <* A | X = 20)) = 2) AND (HIINDEX(QUERY(X <* A | X = 20)) = 3)
-AND NOT EXISTS(QUERY(X <* A | X = 20)[2]) AND EXISTS(QUERY(X <* A | X = 20)[3]);
-Compact : (SIZEOF(QUERY(X <* L | X = 20)) = 1) AND EXISTS(QUERY(X <* L | X = 20)[1]);
+AND NOT EXISTS(QUERY(X <* A | X = 20)[2]) AND EXISTS(QUERY(X <* A | X = 20)[3]) AND (QUERY(X <* A | X = 20)[3] = 20);
+Compact : (SIZEOF(QUERY(X <* L | X = 20)) = 1) AND EXISTS(QUERY(X <* L | X = 20)[1]) AND (QUERY(X <* L | X = 20)[1] = 20);
 END_ENTITY; END_SCHEMA;`);
   expect(coverage.unsupported).toEqual([]);
   const report = await validateStepText('DATA;#1=PROBE((10,20),(10,20));ENDSEC;', { schema, categories: ['entity_rule'] });

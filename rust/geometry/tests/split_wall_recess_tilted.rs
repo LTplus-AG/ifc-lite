@@ -1,10 +1,22 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Per-host preservation of the pre-#11321 cut until #11604.
+//! Preserve each split-wall recess and ratchet #11604’s torn-host count.
 
-#[path = "cases.rs"]
+mod voids_common;
+// This target uses the finish-wall constructor from the shared fixture module.
+#[allow(dead_code)]
+#[path = "voids_common/split_wall.rs"]
+mod split_wall;
+#[path = "split_wall_recess/fixtures/host.rs"]
+mod host;
+use host::{finish_wall_volume, fixture_host};
+use split_wall::Recess;
+
+#[path = "split_wall_recess/fixtures/cases.rs"]
 mod cases;
 
-use super::{fixture_host, mesh_volume, Degenerate, EdgeLedger, Mesh, VertexKey};
+use ifc_lite_geometry::kernel::mesh_volume::mesh_volume;
+use ifc_lite_geometry::mesh_check::{Degenerate, EdgeLedger, VertexKey};
+use ifc_lite_geometry::Mesh;
 use std::collections::BTreeMap;
 use std::process::Command;
 
@@ -53,7 +65,7 @@ impl Cut {
 
 fn merge_base(route: &str) -> BTreeMap<&'static str, Cut> {
     let mut baselines = BTreeMap::new();
-    for line in include_str!("merge_base.tsv")
+    for line in include_str!("split_wall_recess/merge_base.tsv")
         .lines()
         .filter(|line| !line.starts_with('#'))
     {
@@ -114,8 +126,10 @@ fn both_routes(test: &str, check: impl FnOnce(&str)) {
 
 #[test]
 fn each_host_preserves_merge_base() {
-    both_routes("tilted::each_host_preserves_merge_base", |route| {
+    both_routes("each_host_preserves_merge_base", |route| {
         let mut base = merge_base(route);
+        let mut torn = Vec::new();
+        let mut turned_hosts = 0;
         let mut failures = Vec::new();
         cases::each(|id, content, expected, limit, aligned| {
             let prior = base
@@ -123,6 +137,15 @@ fn each_host_preserves_merge_base() {
                 .expect("missing merge-base measurement");
             let (mesh, _) = fixture_host(&content, false);
             let now = Cut::measure(&mesh, expected);
+            if route == "default" && id == "wall/0.17/-0.3/ToInterfaceAtTop" {
+                assert_eq!([now.edges[0], now.edges[2]], [0, 0], "{id}: {now:?}");
+            }
+            if id.starts_with("wall/") {
+                turned_hosts += 1;
+                if now.edges[2] > 0 {
+                    torn.push(id.clone());
+                }
+            }
             if !now.preserves(&prior)
                 || (aligned
                     && (now.error_litres.abs() > limit || now.edges[0] != 0 || now.edges[2] != 0))
@@ -130,6 +153,14 @@ fn each_host_preserves_merge_base() {
                 failures.push(format!("{id}: {now:?}, merge base {prior:?}"));
             }
         });
+        // #11604 counts directed edge imbalances at 1 mm on the 90 turned hosts.
+        let ceiling = match (route, cfg!(feature = "csg_manifold_gate")) {
+            ("default", _) => 15,
+            ("exact", true) => 46,
+            _ => 13,
+        };
+        assert_eq!(turned_hosts, 90);
+        assert!(torn.len() <= ceiling, "{route}: {} torn, ceiling {ceiling}: {torn:?}", torn.len());
         assert!(
             base.is_empty(),
             "unused merge-base cases: {:?}",
@@ -144,7 +175,7 @@ fn each_host_preserves_merge_base() {
 #[test]
 #[ignore = "Independent cutter tilt is tracked by #11604"]
 fn independently_tilted_authored_cut_11604() {
-    both_routes("tilted::independently_tilted_authored_cut_11604", |route| {
+    both_routes("independently_tilted_authored_cut_11604", |route| {
         let mut failures = Vec::new();
         cases::each(|id, content, expected, limit, aligned| {
             if aligned {

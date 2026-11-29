@@ -10,20 +10,21 @@ import type { SchemaIndex } from './schema-index.js';
 export type MetaTypeRef =
   | { k: 'simple'; name: string; width?: number; fixed?: boolean }
   | { k: 'named'; name: string }
-  | { k: 'aggregate'; kind: 'LIST' | 'SET' | 'BAG' | 'ARRAY'; low?: number; high?: number; unique: boolean; optional: boolean; of: MetaTypeRef }
+  | { k: 'aggregate'; kind: 'LIST' | 'SET' | 'BAG' | 'ARRAY' | 'AGGREGATE'; low?: number; high?: number; unique: boolean; optional: boolean; of: MetaTypeRef }
   | { k: 'generic' };
 
 /** An integer literal bound or width (`2`, `-1`); undefined for `?` or an expression. */
-export function literalInt(e: Expr | undefined): number | undefined {
+export function literalInt(e: Expr | undefined, constant?: (name: string) => number | undefined): number | undefined {
   if (!e) return undefined;
+  if (e.k === 'id') return constant?.(e.name.toUpperCase());
   if (e.k === 'num' && e.int && Number.isSafeInteger(e.value)) return e.value;
   if (e.k === 'indeterminate') return undefined;
   if (e.k === 'unary' && (e.op === '-' || e.op === '+')) {
-    const n = literalInt(e.operand);
+    const n = literalInt(e.operand, constant);
     if (n !== undefined) return e.op === '-' ? -n : n;
   }
   if (e.k === 'binary') {
-    const a = literalInt(e.left), b = literalInt(e.right);
+    const a = literalInt(e.left, constant), b = literalInt(e.right, constant);
     if (a !== undefined && b !== undefined) {
       const n = e.op === '+' ? a + b : e.op === '-' ? a - b : e.op === '*' ? a * b : NaN;
       if (Number.isSafeInteger(n)) return n;
@@ -33,7 +34,7 @@ export function literalInt(e: Expr | undefined): number | undefined {
 }
 
 function schemaBound(expr: Expr | undefined, index: SchemaIndex, label: string): number | undefined {
-  const value = literalInt(expr);
+  const value = literalInt(expr, index.constant);
   if (value === undefined && expr && expr.k !== 'indeterminate') index.unsupportedBounds.add(label);
   return value;
 }
@@ -49,7 +50,7 @@ export function toTypeRef(spec: TypeSpec, index: SchemaIndex, owner: string): Me
       const high = schemaBound(spec.high, index, owner + ' upper bound');
       return {
         k: 'aggregate',
-        kind: spec.kind === 'AGGREGATE' ? 'BAG' : spec.kind,
+        kind: spec.kind,
         low: spec.low ? schemaBound(spec.low, index, owner + ' lower bound') : 0,
         ...(high !== undefined ? { high } : {}),
         unique: spec.kind === 'SET' || spec.unique,
@@ -64,7 +65,7 @@ export function toTypeRef(spec: TypeSpec, index: SchemaIndex, owner: string): Me
 function entityMeta(e: EntityDecl, index: SchemaIndex): Record<string, unknown> {
   const own = e.explicit.filter((a) => !a.redeclares);
   const retyped = e.explicit.filter((a) => a.redeclares);
-  const derivedRedeclarations = e.derived.filter((d) => d.redeclares && isInheritedExplicit(e, d.redeclares.attribute, index));
+  const derivedRedeclarations = e.derived.filter((d) => d.redeclares && isInheritedExplicit(d.redeclares.entity, d.redeclares.attribute, index));
   const derived = e.derived.filter((d) => !derivedRedeclarations.includes(d));
   const meta: Record<string, unknown> = {
     name: e.name,
@@ -73,27 +74,32 @@ function entityMeta(e: EntityDecl, index: SchemaIndex): Record<string, unknown> 
   };
   if (e.supertypes.length > 1) meta.supertypes = e.supertypes.map(name => index.canonical(name) ?? name);
   else if (e.supertypes[0]) meta.supertype = index.canonical(e.supertypes[0]) ?? e.supertypes[0];
+  const redeclarations = [...retyped, ...e.derived, ...e.inverse].flatMap(a =>
+    a.redeclares ? [[a.name, `${a.redeclares.entity}.${a.redeclares.attribute}`]] : []);
+  if (redeclarations.length) meta.redeclares = Object.fromEntries(redeclarations);
   if (retyped.length) {
-    meta.retyped = Object.fromEntries(retyped.map((a) => [a.redeclares!.attribute, { name: a.name, type: toTypeRef(a.type, index, `${e.name}.${a.name}`), optional: a.optional }]));
+    meta.retyped = Object.fromEntries(retyped.map((a) => [a.name, { name: a.name, type: toTypeRef(a.type, index, `${e.name}.${a.name}`), optional: a.optional }]));
   }
-  if (derivedRedeclarations.length) meta.derivedRedeclarations = derivedRedeclarations.map((d) => d.redeclares!.attribute);
+  if (derivedRedeclarations.length) meta.derivedRedeclarations = derivedRedeclarations.map((d) => d.name);
   if (derived.length) meta.derived = derived.map((d) => d.name);
   if (e.inverse.length) {
     meta.inverse = e.inverse.map((i) => ({
       name: i.name,
       entity: index.canonical(i.entity) ?? i.entity,
       forAttribute: i.forAttribute,
+      ...(i.forGroup ? { forGroup: index.canonical(i.forGroup) ?? i.forGroup } : {}),
       ...(i.aggregate ? { aggregate: i.aggregate } : {}),
       low: i.aggregate ? schemaBound(i.low, index, `${e.name}.${i.name} lower bound`) ?? 0 : 1,
       ...(i.aggregate ? (schemaBound(i.high, index, `${e.name}.${i.name} upper bound`) !== undefined ? { high: schemaBound(i.high, index, `${e.name}.${i.name} upper bound`) } : {}) : { high: 1 }),
     }));
   }
-  if (e.unique.length) meta.unique = e.unique.map((u) => ({ label: u.label, attributes: u.attributes.map((a) => a.name) }));
+  if (e.unique.length) meta.unique = e.unique.map((u) => ({ label: u.label, attributes: u.attributes.map(a => a.entity ? `SELF\\${index.canonical(a.entity) ?? a.entity}.${a.name}` : a.name) }));
   return meta;
 }
 
-function isInheritedExplicit(e: EntityDecl, attribute: string, index: SchemaIndex): boolean {
-  return index.chain(e).slice(0, -1).some((level) => level.explicit.some((a) => a.name.toUpperCase() === attribute.toUpperCase()));
+function isInheritedExplicit(group: string, attribute: string, index: SchemaIndex): boolean {
+  const entity = index.entity(group);
+  return !!entity && index.chain(entity).some((level) => level.explicit.some((a) => a.name.toUpperCase() === attribute.toUpperCase()));
 }
 
 function typeMeta(t: TypeDecl, index: SchemaIndex): Record<string, unknown> {

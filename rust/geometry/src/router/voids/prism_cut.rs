@@ -86,6 +86,7 @@ use opening_prism::prepare_prism;
 mod finish;
 mod reconsolidate;
 mod rim_refine;
+mod stored_seam;
 mod tjunction_close;
 mod planar_correction;
 pub(super) mod paired_cap;

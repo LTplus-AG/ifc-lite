@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { afterEach, describe, expect, it } from 'vitest';
-import { COMPACT_TABLE_STRIDE as STRIDE, compactTableOf, isCompactCellSize } from './compact-geometry.js';
+import { COMPACT_RECORD_FORMAT, COMPACT_TABLE_STRIDE as STRIDE, compactTableOf, isCompactCellSize } from './compact-geometry.js';
 import { encodeSessionCompact, setCompactCellSize, tagCompactMesh, takeSessionCompact } from './worker-compact.js';
 
 /** A wasm `MeshCollection` stand-in whose encoder takes `rows` meshes of one vertex and one triangle each. */
@@ -91,6 +91,26 @@ describe('the worker side of compact geometry', () => {
       encodeSessionCompact(s2, old);
       expect(takeSessionCompact(s2, []).compactBatches![0].anchors).toBeUndefined();
     }
+  });
+
+  it('marks a payload whose records carry orientation modes, and only when the wasm build says so', () => {
+    setCompactCellSize(32);
+    const formats: unknown[] = [];
+    const marked = (normalModes: unknown) => {
+      const c = fakeCollection(1), encode = c.encodeCompact;
+      c.encodeCompact = (cellSize: number, format?: unknown) => {
+        formats.push(format);
+        return { ...encode(cellSize), ...(normalModes === undefined ? {} : { normalModes }) };
+      };
+      const session = { cumulativeMeshBytes: 0 };
+      encodeSessionCompact(session, c);
+      return takeSessionCompact(session, []).compactBatches![0].normalModes;
+    };
+    expect(marked(true)).toBe(true);
+    // An older build writes welded normal sums: no marker, so nothing reads their low bit as a mode.
+    expect(marked(undefined)).toBeUndefined();
+    expect(marked(false)).toBeUndefined();
+    expect(formats).toEqual([COMPACT_RECORD_FORMAT, COMPACT_RECORD_FORMAT, COMPACT_RECORD_FORMAT]);
   });
 
   it('keeps each session to its own payloads', () => {

@@ -13,7 +13,7 @@
 
 import type { EntityDecl, TypeDecl, TypeSpec } from '../express/ast.js';
 import { isLocalRule } from './local-rules.js';
-import { literalInt } from './meta-emitter.js';
+import { literalInt, toTypeRef } from './meta-emitter.js';
 import type { SchemaIndex } from './schema-index.js';
 
 class ZodWriter {
@@ -45,17 +45,16 @@ class ZodWriter {
   spec(spec: TypeSpec): string {
     switch (spec.k) {
       case 'simple': {
-        const width = literalInt(spec.width);
+        const width = literalInt(spec.width, this.index.constant);
         switch (spec.name) {
           case 'REAL': case 'NUMBER': return 'z.number()';
           case 'INTEGER': return 'z.number().int()';
           case 'BOOLEAN': return 'z.boolean()';
           case 'LOGICAL': return "z.union([z.boolean(), z.literal('UNKNOWN')])";
-          case 'BINARY': {
-            const base = 'z.string().regex(/^(?:0|1[0-7]|2[0-3]|3[01])[0-9A-Fa-f]*$/)';
-            return width === undefined ? base : `${base}.refine(value => (value.length - 1) * 4 - Number(value[0]) ${spec.fixed ? '===' : '<='} ${width}, 'invalid BINARY bit length')`;
+          default: {
+            if (spec.name === 'STRING' && width === undefined) return 'z.string()';
+            return `z.string().refine(value => r.conformsText('${spec.name}', value, ${width}, ${!!spec.fixed}), 'invalid ${spec.name} value')`;
           }
-          default: return width === undefined ? 'z.string()' : `z.string().${spec.fixed ? 'length' : 'max'}(${width})`;
         }
       }
       case 'named': {
@@ -64,8 +63,8 @@ class ZodWriter {
         return t ? t.name : 'z.unknown()';
       }
       case 'aggregate': {
-        const low = literalInt(spec.low);
-        const high = literalInt(spec.high);
+        const low = literalInt(spec.low, this.index.constant);
+        const high = literalInt(spec.high, this.index.constant);
         let inner = this.spec(spec.of);
         if (spec.optional) inner += '.nullable()';
         let out = `z.array(${inner})`;
@@ -75,7 +74,14 @@ class ZodWriter {
           if (low !== undefined && low > 0) out += `.min(${low})`;
           if (high !== undefined) out += `.max(${high})`;
         }
-        if (spec.kind === 'SET' || spec.unique) out += ".refine(r.uniqueItems, 'aggregate items must be unique')";
+        if (spec.kind === 'SET' || spec.unique) {
+          // Entity references are unique by id alone. Other members can need their
+          // declared type for ordering, SELECT payloads or scalar normalization.
+          const check = spec.of.k === 'named' && this.index.entity(spec.of.name)
+            ? 'r.uniqueItems'
+            : `items => r.uniqueItems(items, SCHEMA, ${JSON.stringify(toTypeRef(spec.of, this.index, 'unique member'))})`;
+          out += `.refine(${check}, 'aggregate items must be unique')`;
+        }
         return out;
       }
       default:
@@ -135,27 +141,21 @@ class ZodWriter {
 
   entity(e: EntityDecl): { schema: string; localRules: string[] } {
     const chain = this.index.chain(e);
-    // A redeclaration changes the name/type of an existing positional slot.
-    const slots = new Map<string, { name: string; type: TypeSpec; optional: boolean }>();
-    const origins = new Map<string, string>();
-    for (const level of chain) {
-      for (const a of level.explicit) {
-        const name = a.name.toUpperCase();
-        const previous = a.redeclares?.attribute.toUpperCase() ?? name;
-        const origin = origins.get(previous) ?? previous;
-        slots.set(origin, a);
-        origins.set(name, origin);
-      }
-      for (const d of level.derived) {
-        const previous = d.redeclares?.attribute.toUpperCase();
-        if (previous) slots.delete(origins.get(previous) ?? previous);
-      }
+    const explicit = [...this.index.attributesOf(e).roles].flatMap(([origin, { attribute }]) =>
+      'optional' in attribute ? [{ origin, attribute }] : []);
+    const names = new Set<string>(), collisions = new Set<string>();
+    for (const { attribute } of explicit) {
+      const name = attribute.name.toUpperCase();
+      if (names.has(name)) collisions.add(name);
+      names.add(name);
     }
-    const fields = [...slots.values()].map(a =>
-      `  ${a.name}: ${this.spec(a.type)}${a.optional ? '.nullish()' : ''},`);
+    const fields = explicit.map(({ origin, attribute: a }) => {
+      const key = collisions.has(a.name.toUpperCase()) ? JSON.stringify(`SELF\\${origin}`) : a.name;
+      return `  ${key}: ${this.spec(a.type)}${a.optional ? '.nullish()' : ''},`;
+    });
     const localRules = chain.flatMap((level) => level.where
       // Attribute kinds come from the concrete entity: a subtype may redeclare an explicit attribute as DERIVE.
-      .filter((w) => isLocalRule(w.expr, e, this.index))
+      .filter((w) => isLocalRule(w.expr, level, e, this.index))
       .map((w) => `${level.name}.${w.label}`));
     let schema = `z.strictObject({\n${fields.join('\n')}\n})`;
     if (localRules.length) schema += `.superRefine(r.localRuleRefinement(SCHEMA, ${JSON.stringify(e.name)}, ${JSON.stringify(localRules)}))`;

@@ -250,11 +250,7 @@ impl Execution {
             return None;
         };
         out = finished;
-        // A host stored relative to a per-element origin can keep hairline
-        // seams its world-frame twin does not (#5739): its weld is sized by the
-        // small stored coordinates. Close them when that leaves the cut
-        // strictly closed, else keep it. World-frame cuts are untouched.
-        if mesh.origin != [0.0; 3] && !directed {
+        if !directed && (mesh.origin != [0.0; 3] || boundary == crate::csg::ConsolidationBoundary::Established) {
             let closed = tjunction_close::close_seams(&out, mesh);
             out = finish::adopt_seam_closure(out, closed, boundary);
         }

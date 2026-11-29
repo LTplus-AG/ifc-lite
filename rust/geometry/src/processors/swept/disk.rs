@@ -178,7 +178,7 @@ fn build_tube(
     inner_radius: Option<f64>,
     segments: usize,
 ) -> (Vec<f32>, Vec<u32>) {
-    mesh::build_tube_along(curve_points, None, radius, inner_radius, segments, false)
+    mesh::build_tube_along(curve_points, None, radius, inner_radius, segments, false, &[])
 }
 
 /// SweptDiskSolid processor
@@ -235,15 +235,22 @@ impl SweptDiskSolidProcessor {
         let (start_param, end_param) = crate::swept_disk_range::effective_range(
             directrix.ifc_type.clone(), start_param, end_param, decoder,
         );
-        // Swept-disk bounds are an IfcParameterValue, never a length.
-        let samples = self.profile_processor.get_directrix_samples(
-            &directrix,
-            decoder,
-            start_param.map(crate::profiles::directrix::CurveMeasure::Parameter),
-            end_param.map(crate::profiles::directrix::CurveMeasure::Parameter),
-            quality,
-        )?;
-        let (curve_points, tangents) = (samples.points, samples.tangents);
+        // Swept-disk bounds are an IfcParameterValue, never a length. An
+        // indexed poly curve is sampled whole, keeping its arc tangents so
+        // only real corners are mitred.
+        let (curve_points, tangents, arc_tangents) = if directrix.ifc_type == IfcType::IfcIndexedPolyCurve {
+            let samples = self.profile_processor.sample_indexed_directrix(&directrix, decoder, quality)?;
+            (samples.points, None, samples.arcs)
+        } else {
+            let samples = self.profile_processor.get_directrix_samples(
+                &directrix,
+                decoder,
+                start_param.map(crate::profiles::directrix::CurveMeasure::Parameter),
+                end_param.map(crate::profiles::directrix::CurveMeasure::Parameter),
+                quality,
+            )?;
+            (samples.points, samples.tangents, Vec::new())
+        };
         let miter_chords = tangents.is_none()
             && (matches!(directrix.ifc_type, IfcType::IfcPolyline | IfcType::IfcIndexedPolyCurve)
                 || directrix.ifc_type.is_subtype_of(IfcType::IfcCompositeCurve));
@@ -253,7 +260,7 @@ impl SweptDiskSolidProcessor {
         }
 
         let segments = quality.swept_disk_segments(radius * decoder.length_unit_scale());
-        Ok(Some(SweptDiskPlan { curve_points, radius, inner_radius, segments, tangents, miter_chords }))
+        Ok(Some(SweptDiskPlan { curve_points, radius, inner_radius, segments, tangents, miter_chords, arc_tangents }))
     }
 }
 

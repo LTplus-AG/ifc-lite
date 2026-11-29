@@ -236,6 +236,7 @@ fn swept_disk_polyline_legs_keep_full_radius_at_a_miter() {
     let mesh = corner_fixture_mesh(CORNER_FIXTURE);
     assert_swept_volume(&mesh, 10.0, 0.0);
     assert_paired(&mesh);
+    assert_fixture_sound(CORNER_FIXTURE, Overlap::Never);
 
     // Intersect the first leg at its midpoint. It spans [-0.1, 0.1] along Y.
     let mut min_y = f64::INFINITY;
@@ -268,6 +269,7 @@ fn swept_disk_hollow_indexed_polycurve_keeps_both_radii_at_a_miter() {
     let mesh = corner_fixture_mesh(&fixture);
     assert_swept_volume(&mesh, 10.0, 0.07);
     assert_paired(&mesh);
+    assert_fixture_sound(&fixture, Overlap::Never);
 }
 
 #[test]
@@ -291,6 +293,7 @@ fn swept_disk_trimmed_composite_miter_fits_unequal_legs() {
     // more than half of it. The other end of that leg has an orthogonal cap.
     assert_swept_volume(&mesh, 2.65, 0.0);
     assert_paired(&mesh);
+    assert_fixture_sound(&fixture, Overlap::Never);
 }
 
 #[test]
@@ -304,6 +307,7 @@ fn swept_disk_closed_polygon_has_one_miter_ring_at_the_seam() {
     assert_swept_volume(&mesh, 20.0, 0.0);
     assert_eq!(mesh.positions.len() / 3, 4 * 24);
     assert_paired(&mesh);
+    assert_fixture_sound(&fixture, Overlap::Never);
 }
 
 #[test]
@@ -316,14 +320,16 @@ fn swept_disk_near_reversal_has_a_bounded_joint() {
     let expected = 5. + 0.1 * 4. * (1. - cos_half * cos_half).sqrt();
     let max_x = mesh.positions.chunks_exact(3).map(|v| f64::from(v[0])).fold(f64::NEG_INFINITY, f64::max);
     assert!((max_x - expected).abs() < 1e-6, "{max_x:.9} vs {expected:.9}");
-    let corner_y = f64::from(mesh.positions[(2 * 24 - 6) * 3 + 1]).abs();
+    // Ring 3 is the corner, after a full and a projected ring on the leg.
+    let corner_y = f64::from(mesh.positions[(4 * 24 - 6) * 3 + 1]).abs();
     assert!((corner_y - 0.4 * cos_half).abs() < 1e-6, "{corner_y:.9}");
     assert_paired(&mesh);
+    assert_fixture_sound(&fixture, Overlap::BetweenLegs);
 }
 
 fn polyline_mesh(points: &[[f64; 3]], bore: Option<f64>, miter: bool) -> Mesh {
     let points: Vec<_> = points.iter().map(|&p| Point3::from(p)).collect();
-    let (positions, indices) = mesh::build_tube_along(&points, None, 0.1, bore, 24, miter);
+    let (positions, indices) = mesh::build_tube_along(&points, None, 0.1, bore, 24, miter, &[]);
     Mesh {
         positions,
         indices,
@@ -387,7 +393,7 @@ fn swept_disk_parallel_cuts_keep_the_full_annulus() {
 fn swept_disk_crossing_cuts_confine_taper_to_the_joints() {
     let points = [[0., 0., 0.], [5., 0., 0.], [5., 0.05, 0.], [5.05, 5., 0.]];
     let u_turn = [[0., 0., 0.], [5., 0., 0.], [5., 0.12, 0.], [0., 0.12, 0.]];
-    for (points, last_ring, outer_rings) in [(points, 4, 6), (u_turn, 6, 8)] {
+    for points in [points, u_turn] {
         let a = Point3::from(points[0]);
         let b = Point3::from(points[1]);
         let c = Point3::from(points[2]);
@@ -396,33 +402,43 @@ fn swept_disk_crossing_cuts_confine_taper_to_the_joints() {
         for bore in [None, Some(0.07_f64)] {
             let mesh = polyline_mesh(&points, bore, true);
             let volume = crate::mesh_check::signed_volume(&mesh);
-            let legacy = crate::mesh_check::signed_volume(&polyline_mesh(&points, bore, false));
             let expected = 12.
                 * (std::f64::consts::TAU / 24.).sin()
                 * (0.01 - bore.unwrap_or(0.).powi(2))
                 * length;
-            assert!(volume >= legacy && (volume - expected).abs() < 0.004, "{points:?} {bore:?}: volume {volume:.6}, expected {expected:.6}, legacy {legacy:.6}");
-            // Check the full section within 0.1 m of each corner. The shallow
-            // crank joint already has full radius and needs no extra ring.
-            for (ring, end, tangent) in [
-                (1, b, (b - a).normalize()),
-                (last_ring, c, (d - c).normalize()),
-            ] {
-                let vertices = &mesh.positions[ring * 72..(ring + 1) * 72];
-                let centre = vertices
+            // A limited cut keeps its reduced section until a transverse plane
+            // past its reach, so the joints lose a few centimetres of section.
+            assert!((volume - expected).abs() < 0.004, "{points:?} {bore:?}: volume {volume:.6}, expected {expected:.6}");
+            let rings = if bore.is_some() { mesh.vertex_count() / 48 } else { (mesh.vertex_count() - 2) / 24 };
+            let centre = |ring: usize| {
+                let sum: Vector3<f64> = mesh.positions[ring * 72..(ring + 1) * 72]
                     .chunks_exact(3)
                     .map(|v| Vector3::new(v[0].into(), v[1].into(), v[2].into()))
-                    .sum::<Vector3<f64>>()
-                    / 24.;
-                let centre = Point3::from(centre);
-                assert!(
-                    (centre - end).norm() < 0.1 && (centre - end).cross(&tangent).norm() < 1e-6
-                );
-                assert!((centre - end).norm() > 0.01 || (points != u_turn && ring == last_ring));
-                assert_ring_radius(&mesh, ring, centre, tangent, 0.1);
-                if let Some(inner) = bore {
-                    assert_ring_radius(&mesh, outer_rings + ring, centre, tangent, inner);
-                }
+                    .sum();
+                Point3::from(sum / 24.)
+            };
+            let full = |ring: usize, tangent: Vector3<f64>, radius: f64| {
+                let base = centre(ring % rings);
+                mesh.positions[ring * 72..(ring + 1) * 72].chunks_exact(3).all(|v| {
+                    let delta = Point3::new(v[0].into(), v[1].into(), v[2].into()) - base;
+                    ((delta - tangent * delta.dot(&tangent)).norm() - radius).abs() < 2e-6
+                })
+            };
+            // Find the full section within 0.1 m of each corner. The shallow
+            // crank joint already has full radius and needs no extra ring.
+            for (end, tangent, at_joint) in [
+                (b, (b - a).normalize(), false),
+                (c, (d - c).normalize(), points != u_turn),
+            ] {
+                let found = (0..rings).any(|ring| {
+                    let offset = centre(ring) - end;
+                    offset.norm() < 0.1
+                        && (offset.norm() > 0.01 || at_joint)
+                        && offset.cross(&tangent).norm() < 1e-6
+                        && full(ring, tangent, 0.1)
+                        && bore.is_none_or(|inner| full(rings + ring, tangent, inner))
+                });
+                assert!(found, "{points:?} {bore:?}: no full section next to {end}");
             }
             assert_paired(&mesh);
         }
@@ -543,5 +559,129 @@ fn swept_disk_miter_radius_at_60_and_135_degrees() {
         assert_ring_radius(&mesh, 1, centre, Vector3::new(cos, sin, 0.), 0.1);
         assert_swept_volume(&mesh, 10., 0.);
         assert_paired(&mesh);
+    }
+}
+
+#[path = "disk_sweep_checks.rs"]
+mod checks;
+use checks::{assert_sound, Overlap, Sweep};
+
+fn assert_path_sound(path: &[[f64; 3]], bore: Option<f64>, overlap: Overlap) {
+    let points: Vec<_> = path.iter().map(|&p| Point3::from(p)).collect();
+    assert_sound(Sweep { points: &points, arcs: &[], radius: 0.1, bore }, overlap);
+}
+
+fn lower_fixture(content: &str) -> SweptDiskPlan {
+    let mut decoder = EntityDecoder::new(content);
+    let entity = decoder.decode_by_id(31).unwrap();
+    SweptDiskSolidProcessor::new(IfcSchema::new())
+        .lower(&entity, &mut decoder, TessellationQuality::Medium)
+        .unwrap()
+        .unwrap()
+}
+
+fn assert_fixture_sound(content: &str, overlap: Overlap) {
+    let plan = lower_fixture(content);
+    assert!(plan.miter_chords);
+    let sweep = Sweep {
+        points: &plan.curve_points,
+        arcs: &plan.arc_tangents,
+        radius: plan.radius,
+        bore: plan.inner_radius,
+    };
+    assert_sound(sweep, overlap);
+}
+
+// #11444: a locally tapered leg builds its outer wall and bore in common
+// transverse planes, so the bore stays inside the wall.
+#[test]
+fn swept_disk_hollow_taper_keeps_its_bore_inside_the_wall() {
+    let path = [[0., 0., 0.], [5., 0., 0.], [5., 0.043, 0.], [5.01, 3., 0.]];
+    assert_path_sound(&path, Some(0.07), Overlap::BetweenLegs);
+}
+
+// #11444: limiting one cut rechecks the legs that share it.
+#[test]
+fn swept_disk_adjacent_nonplanar_cuts_keep_outward_walls() {
+    let path = [
+        [0., 3., 0.],
+        [0., 0., 0.],
+        [0.04, 0., 0.],
+        [0.04, 0.04, 0.],
+        [0.08, 0.04, 0.004],
+        [0.08, 0.1, 0.007],
+        [2., 0.11, 0.018],
+    ];
+    for bore in [None, Some(0.07)] {
+        assert_path_sound(&path, bore, Overlap::BetweenLegs);
+    }
+}
+
+// #11444: interior stations of an authored arc keep the section normal to
+// its evaluated tangent; only real corners are mitred.
+#[test]
+fn swept_disk_indexed_semicircle_keeps_tangent_sections() {
+    let fixture = CORNER_FIXTURE
+        .replace(
+            "#30=IFCPOLYLINE((#27,#28,#29));",
+            "#39=IFCCARTESIANPOINTLIST3D(((0.002006,0.,0.),(0.,0.002006,0.),(-0.002006,0.,0.)));
+             #30=IFCINDEXEDPOLYCURVE(#39,(IFCARCINDEX((1,2,3))),.F.);",
+        )
+        .replace("#30,0.1,$,$,$", "#30,0.002,$,$,$");
+    assert_fixture_sound(&fixture, Overlap::Never);
+}
+
+// #11444: a capped 160 degree corner restores the full section next to the
+// joint instead of tapering both 5 m legs.
+#[test]
+fn swept_disk_capped_corner_tapers_only_near_the_joint() {
+    let (sin, cos) = 160_f64.to_radians().sin_cos();
+    let path = [[0., 0., 0.], [5., 0., 0.], [5. + 5. * cos, 5. * sin, 0.]];
+    let mesh = polyline_mesh(&path, None, true);
+    let centre = Point3::new(5., 0., 0.);
+    let near = mesh
+        .positions
+        .chunks_exact(72)
+        .position(|ring| {
+            let x = ring.chunks_exact(3).map(|v| f64::from(v[0])).sum::<f64>() / 24.;
+            (4. ..4.9).contains(&x)
+        })
+        .expect("a full ring between the leg and the joint");
+    let ring_x = f64::from(mesh.positions[near * 72]);
+    assert_ring_radius(&mesh, near, Point3::new(ring_x, 0., 0.), Vector3::x(), 0.1);
+    assert!((centre.x - ring_x) < 0.5);
+    assert_path_sound(&path, None, Overlap::BetweenLegs);
+}
+
+// The soundness checks over every path the miter tests above exercise.
+#[test]
+fn swept_disk_regression_paths_are_sound() {
+    let (sin, cos) = 60_f64.to_radians().sin_cos();
+    let (sin2, cos2) = 135_f64.to_radians().sin_cos();
+    let open: &[&[[f64; 3]]] = &[
+        &[[0., 0., 0.], [4.99, 0., 0.], [4.99, 0., 0.], [5., 0., 0.], [5., 5., 0.]],
+        &[[0., 0., 0.], [5., 0., 0.], [5., 0.15, 0.], [10., 0.15, 0.]],
+        &[[0., 0., 0.], [5., 0., 0.], [5. + 5. * cos, 5. * sin, 0.]],
+        &[[0., 0., 0.], [5., 0., 0.], [5. + 5. * cos2, 5. * sin2, 0.]],
+        &[[2.5, 0., 0.], [5., 0., 0.], [5., 5., 1.], [0., 5., 3.], [-1., 2., 1.], [0., 0., 0.], [2.5, 0., 0.]],
+        // A short reversal skips its vertex, leaving no fold.
+        &[[0., 0., 0.], [5., 0., 0.], [4.8, 0.01, 0.]],
+        &[[0., 0., 0.], [5., 0., 0.], [4.8, 0.01, 0.], [4.8, 4., 0.], [0., 4., 0.], [0., 0., 0.]],
+    ];
+    let folded: &[&[[f64; 3]]] = &[
+        &[[0., 0., 0.], [5., 0., 0.], [5., 0.05, 0.], [5.05, 5., 0.]],
+        &[[0., 0., 0.], [5., 0., 0.], [5., 0.12, 0.], [0., 0.12, 0.]],
+        &[[0., 0., 0.], [5., 0., 0.], [0., 0., 0.]],
+        &[[0., 0., 0.], [5., 0., 0.], [0., 0., 0.], [0., 5., 0.]],
+        &[[0., 0., 0.], [5., 0., 0.], [0., 0., 0.], [0., 5., 0.], [-5., 5., 0.], [-5., 0., 0.], [0., 0., 0.]],
+        &[[0.055, 0., 0.006], [1., 1., 0.05], [0., 2., -0.6], [-0.4, 1., 0.3], [0., 0., 0.], [0.055, 0., 0.006]],
+    ];
+    for bore in [None, Some(0.07)] {
+        for path in open {
+            assert_path_sound(path, bore, Overlap::Never);
+        }
+        for path in folded {
+            assert_path_sound(path, bore, Overlap::BetweenLegs);
+        }
     }
 }

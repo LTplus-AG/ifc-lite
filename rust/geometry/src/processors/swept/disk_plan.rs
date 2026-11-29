@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Owned production swept-disk inputs, sampled in raw IFC file length units.
+use crate::profiles::indexed_3d::ArcTangents;
 use crate::{Mesh, Point3, Vector3};
 
 #[derive(Debug, Clone)]
@@ -11,6 +12,7 @@ pub(crate) struct SweptDiskPlan {
     /// The directrix's own unit tangents, when it has them.
     pub(super) tangents: Option<Vec<Vector3<f64>>>,
     pub(super) miter_chords: bool,
+    pub(super) arc_tangents: Vec<ArcTangents>,
 }
 
 impl SweptDiskPlan {
@@ -24,6 +26,7 @@ impl SweptDiskPlan {
             self.inner_radius,
             self.segments,
             self.miter_chords,
+            &self.arc_tangents,
         );
 
         let mut mesh = Mesh {

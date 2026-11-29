@@ -2,6 +2,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+use crate::profiles::indexed_3d::ArcTangents;
+
 use super::miter::{MiterSections, RingAxes};
 use super::{build_tube_rmf, curve_frames, Point3, Vector3};
 
@@ -16,9 +18,10 @@ pub(super) fn build_tube_along(
     inner_radius: Option<f64>,
     segments: usize,
     miter_chords: bool,
+    arc_tangents: &[ArcTangents],
 ) -> (Vec<f32>, Vec<u32>) {
     if miter_chords && curve_points.len() > 2 {
-        let sections = MiterSections::build(curve_points, radius);
+        let sections = MiterSections::build(curve_points, radius, arc_tangents, segments);
         let mut runs = sections.iter().map(|run| {
             mesh_sections(
                 &run.points,
@@ -57,7 +60,7 @@ pub(super) fn build_tube_along(
     )
 }
 
-fn mesh_sections(
+pub(super) fn mesh_sections(
     curve_points: &[Point3<f64>],
     axes: impl Iterator<Item = RingAxes> + Clone,
     closed: bool,
@@ -70,12 +73,7 @@ fn mesh_sections(
     let walls = if inner_radius.is_some() { 2 } else { 1 };
     let mut positions: Vec<f32> = Vec::with_capacity(3 * (walls * n * segments + 2));
     let mut indices: Vec<u32> = Vec::with_capacity(6 * segments * walls * n);
-    let unit_circle: Vec<(f64, f64)> = (0..segments)
-        .map(|j| {
-            let angle = 2.0 * std::f64::consts::PI * j as f64 / segments as f64;
-            (angle.cos(), angle.sin())
-        })
-        .collect();
+    let unit_circle = unit_circle(segments);
 
     let push_ring = |positions: &mut Vec<f32>, p: Point3<f64>, (u, v): RingAxes, r: f64| {
         for &(cos, sin) in &unit_circle {
@@ -141,4 +139,14 @@ fn mesh_sections(
     }
 
     (positions, indices)
+}
+
+/// The (cos, sin) of each ring vertex's angle about the section centre.
+pub(super) fn unit_circle(segments: usize) -> Vec<(f64, f64)> {
+    (0..segments)
+        .map(|j| {
+            let angle = 2.0 * std::f64::consts::PI * j as f64 / segments as f64;
+            (angle.cos(), angle.sin())
+        })
+        .collect()
 }

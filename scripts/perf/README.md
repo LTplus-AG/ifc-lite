@@ -10,19 +10,16 @@ bundles left the tree in #9054.
 
 ## Swept-disk miter joints
 
-The native worker-pool A/B produced byte-identical mesh fingerprints on FZK-Haus
-and ISSUE_129. Snowdon Towers kept the same mesh and triangle counts, with the
-expected change in swept-disk positions and normals. Timing varied on the
-shared host, so these runs do not establish a throughput change.
+| Change | Models | Measured | Result |
+|---|---|---|---|
+| Mitred corners | FZK-Haus, ISSUE_129 | native worker-pool mesh fingerprints | identical |
+| Mitred corners | Snowdon Towers | mesh and triangle counts | identical; swept-disk positions and normals change |
+| Local joint limits | FZK-Haus, ISSUE_129, Snowdon Towers bars | serialized positions and faces | identical |
+| Bounded tapers, arc tangents | Snowdon Towers, 149 bars | positions, indices and normals per bar | identical |
 
-Check section size across a leg as well as the overall bounds. An unstretched
-corner ring can keep the original bounds while tapering much of both legs.
-Compare adjacent cuts along the same generator. Summing their maximum reaches
-can incorrectly limit parallel cuts. An actual crossing calls for a local
-taper and a return to the full section on the adjoining runs.
-
-The joint-limit follow-up kept serialized positions and faces byte-identical
-on FZK-Haus and ISSUE_129, as well as on all Snowdon Towers reinforcing bars.
+Timing on the shared host varied too much to show a throughput change. When a
+change moves swept-disk output, compare the section along each leg, not only
+the bounds: a taper can keep the bounds while thinning a whole leg.
 
 ## 3D body representation selection
 

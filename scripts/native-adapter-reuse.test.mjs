@@ -199,7 +199,7 @@ test('test.yml wires reuse behind NATIVE_ADAPTER_REUSE=on only', () => {
     [(t) => t.replace(/(  native-adapter-reuse-shadow:\n(?: {4}.*\n)*?) {4}continue-on-error: true\n/, '$1'), 'be continue-on-error'],
     [(t) => t.replace('          [ "$NATIVE_ADAPTER_RESULT" = success ]\n', ''), 'fail unless it passed'],
     [(t) => t.replace(" && needs.native-adapter.result != 'skipped'", ''), 'skip when the adapter was skipped'],
-    [(t) => t.replace(', native-adapter, native-adapter-reuse]', ', native-adapter]'), 'aggregate must need native-adapter-reuse'],
+    [(t) => t.replace(', native-adapter-reuse, native-adapter-verdict]', ', native-adapter-verdict]'), 'aggregate must need native-adapter-reuse'],
   ];
   for (const [fn, expected] of cases) {
     const mutated = fn(text);

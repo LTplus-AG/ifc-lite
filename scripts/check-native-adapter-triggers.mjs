@@ -343,7 +343,7 @@ function batchWiringProblems(text, root) {
       if (level !== 'none' && callerGrant[scope] !== level && callerGrant[scope] !== 'write') out.push(`${TEST_WORKFLOW}: the native-adapter call must grant ${scope}: ${level}; ${WORKFLOW} asks for it and GitHub refuses the whole Test run otherwise`);
     }
   }
-  if (!caller.split('\n').some((l) => l === `    if: ${BATCH_CALL_GATE}`)) out.push(`${TEST_WORKFLOW}: the native-adapter job must be gated on exactly: if: ${BATCH_CALL_GATE} (batches only, and only an explicit \`false\` or a proven reuse skips)`);
+  if (!caller.split('\n').some((l) => l === `    if: ${BATCH_CALL_GATE}`)) out.push(`${TEST_WORKFLOW}: the native-adapter job must be gated on exactly: if: ${BATCH_CALL_GATE} (batches only, and only an explicit \`false\` skips, or a proven reuse)`);
   out.push(...reuseWiringProblems(testText));
   // `batch` must not hang on the classifier alone: it is continue-on-error.
   if (!(jobBlock(testText, 'changes') ?? '').includes(`batch: \${{ steps.lane.outputs.batch || (startsWith(github.head_ref, 'mergify/merge-queue/') && 'true' || 'false') }}`)) {

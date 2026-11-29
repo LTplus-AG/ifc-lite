@@ -88,12 +88,14 @@ A saved view is plain JSON. The host keeps it; the viewer shows it and hands it 
 | Member | Meaning |
 |---|---|
 | `camera` | `projection` is `perspective` or `orthographic`. `position`, `direction` and `up` are in the IFC world frame of the loaded models: project coordinates in metres, Z up, as in a BCF viewpoint. `fieldOfView` (degrees, perspective; 60 when omitted) or `viewToWorldScale` (the view height in metres, required for orthographic). |
-| `models` | `visible`: the model ids shown (a federation's slot ids); `hidden`: the model ids hidden. A loaded model in neither list keeps its visibility, so a slot that was not loaded when the view was saved is not hidden on reopen. Without `hidden` (views from before it existed) every loaded model not in `visible` is hidden. A single model reopened under an id the view does not know takes the view's only entry. Omitted: model visibility stays as the federation's `visible` flags left it. |
-| `hidden` | Elements hidden. `globalId` is the IFC GlobalId; `model` names the model (slot) it belongs to, always written because discipline models may share a GlobalId. An element without `model` resolves only when exactly one loaded model has that GlobalId. Omitted: nothing is hidden. |
+| `models` | `visible`: the model ids shown; `hidden`: the model ids hidden. A model id is a federation's slot id, or `processed:<sha256>` for a single processed model, so it is the same every time the model opens. A loaded model in neither list keeps its visibility, so a slot that was not loaded when the view was saved is not hidden on reopen. Without `hidden` (views from before it existed) every loaded model not in `visible` is hidden. Omitted: model visibility stays as the federation's `visible` flags left it. |
+| `hidden` | Elements hidden. `globalId` is the IFC GlobalId; `model` is the id of the model it belongs to, always written because discipline models may share a GlobalId. An element resolves only in the model it names, never in another; when that model is not open (a slot failed or never started) it is skipped. An element without `model` (older views) resolves only when exactly one open model has that GlobalId. Omitted: nothing is hidden. |
 | `isolated` | When present, only these elements are shown. When none of them is loaded (their slot failed), isolation is skipped and reported (`isolationSkipped`) rather than hiding everything. Omitted: nothing is isolated. |
 | `section.planes` | Clipping planes, as BCF clipping planes: the side `direction` points to is cut away. Omitted: no section. |
 
-Up to 200,000 elements per list and 64 planes. Unknown members are dropped. Elements no loaded model has, or that name no model and are in several, are skipped and counted in `missingElements`.
+Up to 200,000 elements per list and 64 planes. Unknown members are dropped.
+
+Applying a view reports what it did: `applied` (`models` whose visibility it set, how many elements it `hidden` and `isolated`), `missingModels` (model ids it names that are not open), `missingElements` (how many elements resolved to nothing) and `skippedElements` (the first 100 of them, each with its list and reason: `model-not-loaded`, `not-in-model` or `ambiguous`), plus `isolationSkipped` when no isolated element resolved.
 
 A view in `open.view` is applied once every model of the request has loaded or failed, after the load's own camera fit, so the fit does not replace it. When some slots of a federation failed or never started, the view is applied to the slots that loaded; the others keep their failure row and Retry, and a slot loaded later by Retry does not move the camera again. A host that talks to the viewer through window messages gets the outcome as a `start-view` message (`complete`, `partial` with `missingSlots`, `dropped` or `failed`). A file the user opens before then, whether it replaces the models or joins them, or another `openProcessedModel`, drops it.
 
@@ -124,7 +126,7 @@ Messages from the viewer are `{ "source": "ifc-lite-viewer", "version": 1, "type
 | `clash-decision` | `{ legacyKey, review, findings, run }`, as `onClashDecision` delivers it. |
 | `reply` | `{ id, ok, result }` or `{ id, ok: false, error }`, answering a request. |
 
-Requests to the viewer are `{ "target": "ifc-lite-viewer", "id", "type", "payload" }` with `type` `apply-view` (payload: a saved view; result: `{ missingModels, missingElements }`), `capture-view` (result: the current view) or `apply-clash-decisions` (payload: `[{ legacyKey, status, comment? }]`; result: `{ written, skipped }`, skipped being malformed entries).
+Requests to the viewer are `{ "target": "ifc-lite-viewer", "id", "type", "payload" }`. `id` is a non-empty string or a number and is echoed in the reply. Every request is checked before anything runs: a missing or malformed `id`, an unknown `type` or a payload of the wrong shape gets an error reply, never an empty default. `type` is `apply-view` (payload: a saved view; result: the apply report above), `capture-view` (no payload; result: the current view) or `apply-clash-decisions` (payload: `[{ legacyKey, status, comment? }]`; result: `{ written }`). Decisions are all or nothing: if any entry is malformed none is written, and the error names each bad entry.
 
 ## The feature catalogue
 

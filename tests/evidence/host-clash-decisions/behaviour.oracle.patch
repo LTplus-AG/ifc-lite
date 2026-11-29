@@ -1,7 +1,7 @@
 diff --git a/apps/viewer/src/lib/clash/host-decisions.ts b/apps/viewer/src/lib/clash/host-decisions.ts
 --- a/apps/viewer/src/lib/clash/host-decisions.ts
 +++ b/apps/viewer/src/lib/clash/host-decisions.ts
-@@ -85,7 +85,7 @@
+@@ -87,7 +87,7 @@
  
  /** The clash slice's review write calls this; a no-op without listeners or for host-supplied decisions. */
  export function notifyClashDecision(legacyKey: string, review: ClashReview): void {

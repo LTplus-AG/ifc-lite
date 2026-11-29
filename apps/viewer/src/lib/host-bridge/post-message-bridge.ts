@@ -55,6 +55,30 @@ function defaultEnvironment(): BridgeEnvironment {
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
+type RequestType = 'apply-view' | 'capture-view' | 'apply-clash-decisions';
+
+/**
+ * Every request the viewer answers: the payload shape it takes (checked
+ * before anything runs; a mismatch is an error reply, never a default) and
+ * what it does. Each result says what was applied and what was skipped, and why.
+ */
+const REQUESTS: Record<RequestType, { check: (payload: unknown) => string | null; run: (handle: BridgedHandle, payload: unknown) => unknown }> = {
+  'apply-view': {
+    check: (payload) => (isRecord(payload) ? null : 'payload must be a saved view object'),
+    // The view itself is checked by applyView (a HostViewError names the member); the result is its report.
+    run: (handle, payload) => handle.applyView(payload as HostSavedView),
+  },
+  'capture-view': {
+    check: (payload) => (payload === undefined ? null : 'takes no payload'),
+    run: (handle) => handle.captureView(),
+  },
+  'apply-clash-decisions': {
+    check: (payload) => (Array.isArray(payload) ? null : 'payload must be a list of decisions'),
+    // All or nothing: a malformed entry refuses the whole list, naming each one.
+    run: (handle, payload) => ({ written: handle.applyClashDecisions(payload as ClashDecisionInput[]) }),
+  },
+};
+
 /** Start the bridge; returns its stop. A viewer that is not embedded starts none. */
 export function startHostBridge(
   host: ViewerHostBridgeConfig,
@@ -94,22 +118,20 @@ export function startHostBridge(
     env.listen((event) => {
       if (event.source !== target || event.origin !== host.origin) return;
       const data = event.data;
+      // Only messages addressed to the viewer are answered; everything else on the window is someone else's.
       if (!isRecord(data) || data.target !== BRIDGE_SOURCE) return;
-      const id = data.id;
-      const answer = (work: () => unknown) => Promise.resolve().then(work).then(
+      const validId = (typeof data.id === 'string' && data.id.length > 0 && data.id.length <= 128) || (typeof data.id === 'number' && Number.isFinite(data.id));
+      const id = validId ? data.id : null;
+      const refuse = (error: string) => post('reply', { id, ok: false, error });
+      if (!validId) return refuse('id must be a non-empty string (at most 128 characters) or a finite number');
+      const request = typeof data.type === 'string' && Object.hasOwn(REQUESTS, data.type) ? REQUESTS[data.type as RequestType] : null;
+      if (!request) return refuse(`unknown message type ${JSON.stringify(data.type)}`);
+      const shapeError = request.check(data.payload);
+      if (shapeError) return refuse(`${String(data.type)}: ${shapeError}`);
+      void Promise.resolve().then(() => request.run(handle, data.payload)).then(
         (result) => post('reply', { id, ok: true, result }),
-        (error: unknown) => post('reply', { id, ok: false, error: message(error) }),
+        (error: unknown) => refuse(message(error)),
       );
-      if (data.type === 'apply-view') void answer(() => handle.applyView(data.payload as HostSavedView));
-      else if (data.type === 'capture-view') void answer(() => handle.captureView());
-      else if (data.type === 'apply-clash-decisions') {
-        void answer(() => {
-          const decisions = Array.isArray(data.payload) ? data.payload as ClashDecisionInput[] : [];
-          const written = handle.applyClashDecisions(decisions);
-          return { written, skipped: decisions.length - written };
-        });
-      }
-      else post('reply', { id, ok: false, error: `unknown message type ${JSON.stringify(data.type)}` });
     }),
   ];
   post('ready', { clashRuns: options.delivery });

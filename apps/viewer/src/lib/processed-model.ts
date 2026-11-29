@@ -226,3 +226,6 @@ export function startViewScope(
   const missingSlots = request.slots.map(slot => slot.slot).filter(slot => !loaded.has(slot));
   return missingSlots.length ? { state: 'partial', missingSlots } : { state: 'complete' };
 }
+
+/** The model id a single processed model opens under: stable per stored result, so saved views find it again. */
+export const processedModelId = (sha256: string): string => `processed:${sha256}`;

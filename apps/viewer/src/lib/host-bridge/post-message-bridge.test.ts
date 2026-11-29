@@ -90,7 +90,7 @@ describe('host window-message bridge', () => {
     assert.equal(saved.ok, true);
     const view = saved.view as { camera: { position: number[] } };
     deliver({ origin: HOST, source: parent, data: { target: 'ifc-lite-viewer', id: 7, type: 'apply-view', payload: view } });
-    assert.deepEqual(await replies(1), [{ id: 7, ok: true, result: { missingModels: [], missingElements: 0 } }]);
+    assert.deepEqual(await replies(1), [{ id: 7, ok: true, result: { applied: { models: [], hidden: 0, isolated: null }, missingModels: [], missingElements: 0, skippedElements: [] } }]);
     deliver({ origin: HOST, source: parent, data: { target: 'ifc-lite-viewer', id: 8, type: 'capture-view' } });
     const again = (await replies(2))[1];
     assert.equal(again.ok, true);
@@ -99,7 +99,8 @@ describe('host window-message bridge', () => {
 
   it('tells the host how the configured start view went, partial included', async () => {
     await applyStartView({ version: 1, camera: { projection: 'perspective', position: [0, 0, 10], direction: [0, 0, -1], up: [0, 1, 0] } }, () => ({ state: 'partial', missingSlots: ['struct'] }));
-    assert.deepEqual(ofType('start-view'), [{ state: 'partial', missingSlots: ['struct'], missingModels: [], missingElements: 0 }]);
+    const [outcome] = ofType('start-view');
+    assert.deepEqual([outcome.state, outcome.missingSlots], ['partial', ['struct']]);
   });
 
   it('ignores messages from another origin or window, and answers an unknown request with an error', async () => {
@@ -126,9 +127,46 @@ describe('host window-message bridge', () => {
     assert.deepEqual(decision.findings, [{ id: document.findings[0].id, key: document.findings[0].key }]);
 
     deliver({ origin: HOST, source: parent, data: { target: 'ifc-lite-viewer', id: 9, type: 'apply-clash-decisions', payload: [{ legacyKey: clashReviewKey(clash), status: 'accepted' }] } });
-    assert.deepEqual(await replies(1), [{ id: 9, ok: true, result: { written: 1, skipped: 0 } }]);
+    assert.deepEqual(await replies(1), [{ id: 9, ok: true, result: { written: 1 } }]);
     assert.equal(ofType('clash-decision').length, 1, 'not echoed back');
     assert.equal(useViewerStore.getState().clashReviews.get(clashReviewKey(clash))?.status, 'accepted');
+  });
+});
+
+describe('host window-message bridge: every inbound request is checked', () => {
+  const VIEW = { version: 1, camera: { projection: 'perspective', position: [0, 0, 10], direction: [0, 0, -1], up: [0, 1, 0] } };
+  const rows: Array<{ name: string; data: Record<string, unknown>; reply: { id: unknown; ok: boolean; error?: RegExp } }> = [
+    { name: 'no id', data: { type: 'capture-view' }, reply: { id: null, ok: false, error: /id must be/ } },
+    { name: 'an empty id', data: { id: '', type: 'capture-view' }, reply: { id: null, ok: false, error: /id must be/ } },
+    { name: 'an object id', data: { id: {}, type: 'capture-view' }, reply: { id: null, ok: false, error: /id must be/ } },
+    { name: 'no type', data: { id: 1 }, reply: { id: 1, ok: false, error: /unknown message type undefined/ } },
+    { name: 'an inherited type name', data: { id: 2, type: 'toString' }, reply: { id: 2, ok: false, error: /unknown message type "toString"/ } },
+    { name: 'apply-view without a payload', data: { id: 3, type: 'apply-view' }, reply: { id: 3, ok: false, error: /apply-view: payload must be a saved view object/ } },
+    { name: 'apply-view with a list', data: { id: 4, type: 'apply-view', payload: [] }, reply: { id: 4, ok: false, error: /apply-view: payload must be a saved view object/ } },
+    { name: 'apply-view with a view missing its camera', data: { id: 5, type: 'apply-view', payload: { version: 1 } }, reply: { id: 5, ok: false, error: /Invalid saved view: camera/ } },
+    { name: 'apply-view with an unknown version', data: { id: 6, type: 'apply-view', payload: { ...VIEW, version: 2 } }, reply: { id: 6, ok: false, error: /Invalid saved view: version/ } },
+    { name: 'capture-view with a payload', data: { id: 7, type: 'capture-view', payload: {} }, reply: { id: 7, ok: false, error: /capture-view: takes no payload/ } },
+    { name: 'apply-clash-decisions with an object', data: { id: 8, type: 'apply-clash-decisions', payload: { legacyKey: 'x', status: 'open' } }, reply: { id: 8, ok: false, error: /payload must be a list of decisions/ } },
+    { name: 'apply-clash-decisions with a malformed entry', data: { id: 9, type: 'apply-clash-decisions', payload: [{ legacyKey: 'r a b', status: 'maybe' }] }, reply: { id: 9, ok: false, error: /No decision written; malformed entries: \[0\] status/ } },
+    { name: 'a well-formed capture-view', data: { id: 'c1', type: 'capture-view' }, reply: { id: 'c1', ok: true } },
+    { name: 'a well-formed empty decision list', data: { id: 'd1', type: 'apply-clash-decisions', payload: [] }, reply: { id: 'd1', ok: true } },
+  ];
+  for (const row of rows) {
+    it(`answers ${row.name} ${row.reply.ok ? 'with its result' : 'with an explicit error'}`, async () => {
+      deliver({ origin: HOST, source: parent, data: { target: 'ifc-lite-viewer', ...row.data } });
+      const [reply] = await replies(1);
+      assert.equal(reply.id, row.reply.id);
+      assert.equal(reply.ok, row.reply.ok, JSON.stringify(reply));
+      if (row.reply.error) assert.match(String(reply.error), row.reply.error);
+      else assert.ok('result' in reply);
+    });
+  }
+
+  it('does not answer messages that are not addressed to the viewer', async () => {
+    deliver({ origin: HOST, source: parent, data: { id: 1, type: 'capture-view' } });
+    deliver({ origin: HOST, source: parent, data: 'capture-view' });
+    await settle(); await settle();
+    assert.deepEqual(ofType('reply'), []);
   });
 });
 

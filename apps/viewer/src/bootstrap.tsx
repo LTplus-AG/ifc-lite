@@ -130,7 +130,11 @@ export interface ViewerHandle {
    * Returns the unsubscribe.
    */
   onClashDecision(listener: ClashDecisionListener, options?: ClashRunListenerOptions): () => void;
-  /** Show decisions the host stored, by `legacyKey`, without echoing them to `onClashDecision`. Returns how many were written. */
+  /**
+   * Show decisions the host stored, by `legacyKey`, without echoing them to `onClashDecision`.
+   * All or nothing: throws, naming each malformed entry, and writes none when any is malformed.
+   * Returns how many were written.
+   */
   applyClashDecisions(decisions: readonly ClashDecisionInput[]): number;
   /**
    * Show a saved view: camera, visible models, hidden and isolated elements,

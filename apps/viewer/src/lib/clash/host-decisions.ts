@@ -95,30 +95,45 @@ export function notifyClashDecision(legacyKey: string, review: ClashReview): voi
   }
 }
 
+/** The longest review key and comment accepted from a host (the panel's comment box holds 2000). */
+const MAX_KEY_LENGTH = 1024;
+const MAX_COMMENT_LENGTH = 2000;
+
+/** Why one host decision is malformed, or null when it is well formed. */
+function decisionError(decision: unknown, statuses: readonly ClashReviewStatus[]): string | null {
+  if (typeof decision !== 'object' || decision === null || Array.isArray(decision)) return 'not an object';
+  const { legacyKey, status, comment } = decision as Record<string, unknown>;
+  if (typeof legacyKey !== 'string' || legacyKey.trim() === '' || legacyKey.length > MAX_KEY_LENGTH) return 'legacyKey must be a non-empty string';
+  if (typeof status !== 'string' || !statuses.includes(status as ClashReviewStatus)) return `status must be one of ${statuses.join(', ')}`;
+  if (comment !== undefined && (typeof comment !== 'string' || comment.length > MAX_COMMENT_LENGTH)) return `comment must be a string of at most ${MAX_COMMENT_LENGTH} characters`;
+  return null;
+}
+
 /**
  * Write decisions the host stored, without echoing them back to its
- * listeners. Returns how many were written; malformed entries are skipped
- * and logged.
+ * listeners. All or nothing: a list with any malformed entry is refused
+ * whole, with every entry's reason, and nothing is written. Returns how many
+ * were written.
  */
 export function applyHostDecisions(
-  decisions: readonly ClashDecisionInput[],
+  decisions: unknown,
   write: (key: string, patch: { status: ClashReviewStatus; comment: string }) => void,
   statuses: readonly ClashReviewStatus[],
 ): number {
-  let written = 0;
+  if (!Array.isArray(decisions)) throw new TypeError('applyClashDecisions expects a list of decisions');
+  const errors: string[] = [];
+  for (let i = 0; i < decisions.length; i++) {
+    const error = decisionError(decisions[i], statuses);
+    if (error) errors.push(`[${i}] ${error}`);
+  }
+  if (errors.length) throw new TypeError(`No decision written; malformed entries: ${errors.slice(0, 20).join('; ')}${errors.length > 20 ? `; and ${errors.length - 20} more` : ''}`);
   applyingHostDecisions = true;
   try {
-    for (const decision of decisions) {
-      const ok = typeof decision?.legacyKey === 'string' && decision.legacyKey.length > 0 && statuses.includes(decision.status)
-        && (decision.comment === undefined || typeof decision.comment === 'string');
-      if (!ok) { console.warn('[clash] host decision skipped: malformed', decision); continue; }
-      write(decision.legacyKey, { status: decision.status, comment: decision.comment ?? '' });
-      written += 1;
-    }
+    for (const decision of decisions as ClashDecisionInput[]) write(decision.legacyKey, { status: decision.status, comment: decision.comment ?? '' });
   } finally {
     applyingHostDecisions = false;
   }
-  return written;
+  return decisions.length;
 }
 
 export function resetClashDecisionsForTests(): void {

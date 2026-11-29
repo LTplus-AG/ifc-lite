@@ -90,7 +90,10 @@ describe('host saved views', () => {
     const state = useViewerStore.getState();
     assert.deepEqual([...state.hiddenEntities], [1005]);
     assert.deepEqual([...(state.isolatedEntities ?? [])].sort((a, b) => a - b), [5, 6]);
-    assert.deepEqual(report, { missingModels: [], missingElements: 1 });
+    assert.deepEqual(report, {
+      applied: { models: ['arch', 'struct'], hidden: 1, isolated: 2 }, missingModels: [], missingElements: 1,
+      skippedElements: [{ list: 'isolated', model: 'arch', globalId: 'missing00000000000000a', reason: 'not-in-model' }],
+    });
   });
 
   it('round-trips: saving, changing everything, and applying the saved view gives the same state and the same view', async () => {
@@ -119,14 +122,16 @@ describe('host saved views', () => {
     near(again.camera.direction, saved.camera.direction, 'saved direction');
   });
 
-  it('records a single hidden model, so the view reopens it hidden under a new id', async () => {
-    useViewerStore.setState({ models: new Map([['arch', model('arch', 0)]]) });
-    useViewerStore.getState().setModelVisibility('arch', false);
+  it('records a single hidden model, and the view reopens it hidden under its stable id', async () => {
+    const id = 'processed:' + 'a'.repeat(64);
+    const single = () => ({ ...model('arch', 0), id }) as FederatedModel;
+    useViewerStore.setState({ models: new Map([[id, single()]]) });
+    useViewerStore.getState().setModelVisibility(id, false);
     const view = await captureView();
-    assert.deepEqual(view.models, { visible: [], hidden: ['arch'] });
-    useViewerStore.setState({ models: new Map([['arch-reopened', model('arch', 0)]]) });
+    assert.deepEqual(view.models, { visible: [], hidden: [id] });
+    useViewerStore.setState({ models: new Map([[id, single()]]) }); // reopened: visible again
     await applyView(view);
-    assert.equal(useViewerStore.getState().models.get('arch-reopened')?.visible, false);
+    assert.equal(useViewerStore.getState().models.get(id)?.visible, false);
   });
 
   it('names the model of every saved element, also when one model is open', async () => {
@@ -145,7 +150,19 @@ describe('host saved views', () => {
       isolated: [{ model: 'hvac', globalId: SHARED }], hidden: [{ model: 'hvac', globalId: ARCH_ONLY }] });
     assert.equal(useViewerStore.getState().isolatedEntities, null, 'nothing isolated');
     assert.deepEqual([...useViewerStore.getState().hiddenEntities], [], 'nothing hidden');
-    assert.deepEqual(report, { missingModels: [], missingElements: 2, isolationSkipped: true });
+    assert.equal(report.isolationSkipped, true);
+    assert.deepEqual(report.applied, { models: [], hidden: 0, isolated: null });
+    assert.deepEqual(report.skippedElements.map((e) => [e.list, e.reason]), [['hidden', 'model-not-loaded'], ['isolated', 'model-not-loaded']]);
+  });
+
+  it('never resolves an element of a slot that is not loaded on another slot with the same GlobalId', async () => {
+    // A federation view; struct failed (not loaded), only arch is open.
+    useViewerStore.setState({ models: new Map([['arch', model('arch', 0)]]) });
+    const report = await applyView({ version: 1, camera: { projection: 'perspective', position: [0, 0, 10], direction: [0, 0, -1], up: [0, 1, 0] },
+      models: { visible: ['arch', 'struct'], hidden: [] }, hidden: [{ model: 'struct', globalId: SHARED }] });
+    assert.deepEqual([...useViewerStore.getState().hiddenEntities], [], 'arch keeps its copy of the GlobalId');
+    assert.deepEqual(report.missingModels, ['struct']);
+    assert.deepEqual(report.skippedElements, [{ list: 'hidden', model: 'struct', globalId: SHARED, reason: 'model-not-loaded' }]);
   });
 
   it('does not guess an unqualified GlobalId (an older view) that two models hold', async () => {
@@ -183,7 +200,9 @@ describe('host saved views', () => {
     const view: HostSavedView = { version: 1, camera: { projection: 'perspective', position: [0, 0, 10], direction: [0, 0, -1], up: [0, 1, 0] },
       models: { visible: ['arch', 'struct', 'hvac'] }, hidden: [{ model: 'struct', globalId: SHARED }, { model: 'hvac', globalId: SHARED }] };
     const outcome = await applyStartView(view, () => ({ state: 'partial', missingSlots: ['hvac'] }));
-    assert.deepEqual(outcome, { state: 'partial', missingSlots: ['hvac'], missingModels: ['hvac'], missingElements: 1 });
+    assert.equal(outcome.state, 'partial');
+    assert.ok(outcome.state === 'partial');
+    assert.deepEqual([outcome.missingSlots, outcome.missingModels, outcome.missingElements], [['hvac'], ['hvac'], 1]);
     assert.deepEqual(outcomes, [outcome]);
     assert.deepEqual([...useViewerStore.getState().hiddenEntities], [1005], 'applied to the slot that loaded');
     assert.deepEqual(await applyStartView(view, () => ({ state: 'none' })), { state: 'dropped' });

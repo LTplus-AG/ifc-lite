@@ -28,7 +28,7 @@ import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { markLoadIntent } from '@/lib/load-intent';
 import { normalizeProcessedModelHash, processedModelSize } from '@ifc-lite/server-client';
-import { isFederationRequest, onProcessedModelRequest, openProcessedModelFromUrl, startViewOf, startViewScope, takeProcessedModelRequest, type ProcessedModelRequest, type StartViewScope } from '@/lib/processed-model';
+import { isFederationRequest, onProcessedModelRequest, processedModelId, openProcessedModelFromUrl, startViewOf, startViewScope, takeProcessedModelRequest, type ProcessedModelRequest, type StartViewScope } from '@/lib/processed-model';
 import { applyStartView } from '@/lib/host-view/host-view-bridge';
 
 /** The model `?processed=` names, `'malformed'` when the hash is not one, `null` when the parameter is absent. */
@@ -77,7 +77,8 @@ export function useProcessedModelAutoload(): void {
         markLoadIntent();
         // Replay-safe (a request, no user gesture): Retry on the unsupported card may re-run it.
         if (!guardWebGpu(attempt, { replay: 'free' })) return;
-        if (!isFederationRequest(request)) { void loadProcessedModel(request).then(showStartView); return; }
+        // A stable id, like a federation's slot ids: a saved view names the model by it and finds it again on reopen.
+        if (!isFederationRequest(request)) { void loadProcessedModel(request, { kind: 'primary', modelId: processedModelId(request.sha256) }).then(showStartView); return; }
         // Its own chunk: only a host that configures a federation needs it. A newer request or primary load
         // (a file the user opens) that started while it loads wins: the federation then never starts.
         const newer = watchLoadSupersession('primary');

@@ -1,12 +1,12 @@
-diff --git a/apps/viewer/src/lib/host-view/host-view-apply.ts b/apps/viewer/src/lib/host-view/host-view-apply.ts
---- a/apps/viewer/src/lib/host-view/host-view-apply.ts
-+++ b/apps/viewer/src/lib/host-view/host-view-apply.ts
-@@ -53,7 +53,7 @@
-  */
- function candidatesFor(element: HostViewElement, loaded: string[]): string[] {
-   if (element.model === undefined) return loaded;
--  if (loaded.includes(element.model)) return loaded;
-+  if (loaded.includes(element.model)) return [element.model];
-   return loaded.length === 1 ? loaded : [];
- }
- 
+diff --git a/apps/viewer/src/lib/host-view/host-view-resolve.ts b/apps/viewer/src/lib/host-view/host-view-resolve.ts
+--- a/apps/viewer/src/lib/host-view/host-view-resolve.ts
++++ b/apps/viewer/src/lib/host-view/host-view-resolve.ts
+@@ -45,7 +45,7 @@
+   const skipped: SkippedElement[] = [];
+   const skip = (element: HostViewElement, reason: SkipReason) => { skipped.push({ ...element, reason }); };
+   for (const element of elements) {
+-    if (element.model !== undefined && element.model === '') {
++    if (element.model !== undefined) {
+       const model = state.models.get(element.model);
+       if (!model || model.loadState === 'error') { skip(element, 'model-not-loaded'); continue; }
+       const local = localId(element.model, element.globalId);

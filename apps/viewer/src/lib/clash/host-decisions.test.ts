@@ -103,15 +103,10 @@ describe('clash decisions to the host', () => {
     assert.equal(decisions[0].run, null);
   });
 
-  it('shows the decisions the host gives back without echoing them, and skips malformed ones', () => {
+  it('shows the decisions the host gives back without echoing them', () => {
     const decisions: ClashDecisionEvent[] = [];
     offs.push(onClashDecision((event) => { decisions.push(event); }));
-    const written = applyClashDecisions([
-      { legacyKey: LEGACY_KEY, status: 'ignored', comment: 'not a clash' },
-      { legacyKey: 'r1 a b', status: 'bogus' as never },
-      { legacyKey: '', status: 'open' },
-    ]);
-    assert.equal(written, 1);
+    assert.equal(applyClashDecisions([{ legacyKey: LEGACY_KEY, status: 'ignored', comment: 'not a clash' }]), 1);
     assert.deepEqual(decisions, []);
     const review = useViewerStore.getState().clashReviews.get(LEGACY_KEY);
     assert.equal(review?.status, 'ignored');
@@ -120,6 +115,21 @@ describe('clash decisions to the host', () => {
     useViewerStore.getState().setClashReview(LEGACY_KEY, { status: 'resolved' });
     assert.equal(decisions.length, 1);
   });
+
+  for (const [label, input, reason] of [
+    ['not a list', { legacyKey: 'x', status: 'open' }, /expects a list/],
+    ['an entry that is not an object', ['x'], /\[0\] not an object/],
+    ['a missing legacyKey', [{ status: 'open' }], /\[0\] legacyKey/],
+    ['an empty legacyKey', [{ legacyKey: ' ', status: 'open' }], /\[0\] legacyKey/],
+    ['an unknown status', [{ legacyKey: 'r a b', status: 'dismissed' }], /\[0\] status must be one of open, resolved, accepted, ignored/],
+    ['a comment that is not text', [{ legacyKey: 'r a b', status: 'open', comment: 3 }], /\[0\] comment/],
+    ['one bad entry among good ones', [{ legacyKey: LEGACY_KEY, status: 'accepted' }, { legacyKey: 'r a b' }], /\[1\] status/],
+  ] as const) {
+    it(`refuses the whole list, writing nothing, for ${label}`, () => {
+      assert.throws(() => applyClashDecisions(input as never), reason);
+      assert.equal(useViewerStore.getState().clashReviews.size, 0, 'nothing written');
+    });
+  }
 
   it('a listener that throws does not stop the decision or the other listeners', () => {
     const decisions: ClashDecisionEvent[] = [];

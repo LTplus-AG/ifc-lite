@@ -33,16 +33,6 @@ export function isLocalRule(expr: Expr, declaring: EntityDecl, concrete: EntityD
     return 'expr' in attr && dependency(attr, () => visit(attr.expr, new Scope('entity', role.owner)));
   }
 
-  // Aggregate constructors validate each member, including the target of an entity reference.
-  function localConstructor(type: TypeSpec, member = false): boolean {
-    if (type.k === 'aggregate') return localConstructor(type.of, true);
-    if (type.k === 'select') return !member || type.items.every(name => localConstructor({ k: 'named', name }, true));
-    if (type.k !== 'named') return true;
-    if (index.entity(type.name)) return !member;
-    const decl = index.type(type.name);
-    return !!decl && dependency(decl, () => localConstructor(decl.spec, member));
-  }
-
   function functionIsLocal(fn: FunctionDecl): boolean {
     return dependency(fn, () => {
       const scope = new Scope('function');
@@ -98,8 +88,7 @@ export function isLocalRule(expr: Expr, declaring: EntityDecl, concrete: EntityD
         const target = resolveCall(index, e.name);
         if (!e.args.every(local)) return false;
         if (target?.kind === 'function') return functionIsLocal(target.fn);
-        if (target?.kind === 'type') return localConstructor(target.type.spec);
-        return target?.kind === 'builtin' && !target.builtin.model;
+        return target?.kind === 'type' || (target?.kind === 'builtin' && !target.builtin.model);
       }
       case 'unary': return local(e.operand);
       case 'binary': return e.op !== '||' && local(e.left) && local(e.right);

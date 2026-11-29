@@ -11,7 +11,14 @@ build step. The deployed site also carries the MkDocs documentation under
 - `styles.css` — design system + all section styles (`paper` and `dusk` themes)
 - `app.jsx` — React widgets (pipeline, code tabs, package picker, bench explorer,
   stack builder, browser test), compiled in the browser by Babel standalone
-- `assets/logo.png` — IFClite mark
+- `assets/mark.svg` — the IFClite mark, `currentColor` panes plus the tower roof (`.a`, red via CSS),
+  inlined in the nav and footer.
+  `favicon.svg` is the same mark on a paper square (flips for dark tabs); `assets/logo.png`, the
+  favicon PNGs, `favicon.ico` and `apple-touch-icon.png` are renders of it (`docs/assets/logo.png`
+  is the same file, for the MkDocs header)
+- `fonts/` — Archivo (variable: weight 400–900, width 75–125) and Fragment Mono, latin and
+  latin-ext subsets as woff2, with their SIL OFL 1.1 licences. Self-hosted so the page asks no
+  third party for fonts
 - `bench-data.json` — source of truth for the benchmark rows. `pnpm docs:generate`
   rewrites only the `landing-bench` region in `app.jsx`; the Holter figures in
   `index.html` are kept in sync by hand (see the `keep in sync` comments there)
@@ -26,7 +33,7 @@ build step. The deployed site also carries the MkDocs documentation under
 Light (`paper`) and dark (`dusk`) themes are driven by `<html data-theme>`. The
 toggle in the nav persists the choice to `localStorage` (`ifclite-theme`); first
 visit follows the OS `prefers-color-scheme`. Type is Archivo with Fragment Mono
-for code (Google Fonts).
+for code, self-hosted from `fonts/`.
 
 ## Local preview
 

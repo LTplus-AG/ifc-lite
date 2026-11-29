@@ -209,7 +209,7 @@ npx @ifc-lite/server-bin
 | `REQUEST_TIMEOUT_SECS` | 300 | Request timeout |
 | `INITIAL_BATCH_SIZE` | 100 | Streaming initial batch |
 | `MAX_BATCH_SIZE` | 1000 | Streaming max batch |
-| `CACHE_MAX_AGE_DAYS` | 7 | Cache retention |
+| `CACHE_MAX_AGE_DAYS` | 7 | Days until a cache entry expires (`0` = never) |
 
 ### Option 3: Build from Source
 

@@ -86,6 +86,9 @@ describe('parseServerArgs - help and version are read in order', () => {
 
   it('an error before them still wins', () => {
     expect(() => parseServerArgs(['--port', '--version'])).toThrow(/--port needs a value/);
+    expect(() => parseServerArgs(['--port', '-v'])).toThrow(/--port needs a value/);
+    expect(() => parseServerArgs(['--port', '-h'])).toThrow(/--port needs a value/);
+    expect(parseServerArgs(['--rust-log=-v']).env.RUST_LOG).toBe('-v');
     expect(() => parseServerArgs(['--prot', '3001', '--help'])).toThrow(/Unknown option "--prot"/);
   });
 

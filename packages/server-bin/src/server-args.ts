@@ -110,7 +110,9 @@ export function parseServerArgs(args: readonly string[]): ServerInvocation {
     let value: string | undefined;
     if (eq !== -1) {
       value = arg.slice(eq + 1);
-    } else if (i + 1 < args.length && !args[i + 1].startsWith('--')) {
+    } else if (i + 1 < args.length && !args[i + 1].startsWith('--') && !ACTION_FLAGS.has(args[i + 1])) {
+      // `-h`/`-v` after a flag are the help/version actions, not its value;
+      // `--flag=-v` still sets a literal value.
       value = args[++i];
     }
     if (value === undefined || value === '') {

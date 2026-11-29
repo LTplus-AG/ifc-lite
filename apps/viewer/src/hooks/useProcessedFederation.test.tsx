@@ -282,9 +282,10 @@ it('a failed slot keeps a Retry on its own row when a later slot starts loading 
   assert.match(failure?.reason ?? '', /busy/);
   failStruct = false;
   await act(async () => { failure!.retry(); });
+  // The retry takes a lane like any slot load: free the two that mep and fire hold.
+  await act(async () => { mepGate.resolve(stored(hash('c'))); });
   await act(async () => { await waitFor(() => loaded('struct'), 'the row Retry loads the slot'); });
   assert.equal(federationSlotFailure('struct'), undefined, 'a loaded slot offers no Retry');
-  await act(async () => { mepGate.resolve(stored(hash('c'))); });
 });
 
 it('a Retry that fails again does not reject unhandled, and the slot stays failed with its Retry (#11813 review)', async () => {

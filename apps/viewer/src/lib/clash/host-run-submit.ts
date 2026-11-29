@@ -24,7 +24,8 @@ export async function submitClashRunToHost(): Promise<ClashRunSubmitOutcome> {
   const state = useViewerStore.getState();
   if (!published || state.clashRawResult !== published.result) return 'no-run';
   // The exclusions in force now, so the host gets the findings the panel shows.
-  const context = { ...published.context, exclusionRules: [...state.clashExclusions] };
+  // The exclusions and review decisions in force now, so the host gets the findings and decisions the panel shows.
+  const context = { ...published.context, exclusionRules: [...state.clashExclusions], reviews: new Map(state.clashReviews) };
   const events = await deliverPublished(published.result, context, registrations);
   return events.every((event) => event.ok) ? 'submitted' : 'failed';
 }

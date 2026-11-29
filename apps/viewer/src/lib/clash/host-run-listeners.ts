@@ -13,7 +13,7 @@
  * `host-run-document.ts`, which only the clash chunk imports.
  */
 
-import type { ClashRunDocument } from '@ifc-lite/clash';
+import type { AnyClashRunDocument } from '@ifc-lite/clash';
 
 /** The slot a loaded model occupies, as the host pinned it. */
 export interface ClashRunHostSlot {
@@ -30,7 +30,7 @@ export interface ClashRunHostSlot {
  * and shared by every listener registered with the same options object.
  */
 export type ClashRunCompleteEvent =
-  | { ok: true; document: ClashRunDocument }
+  | { ok: true; document: AnyClashRunDocument }
   | { ok: false; error: Error };
 
 /** Its return value is ignored, except that a returned promise's rejection is logged, never left unhandled. */

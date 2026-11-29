@@ -12,7 +12,7 @@
 import '@/test/setup-dom.js';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { clashReviewKey, validateClashRunDocument, type Clash, type ClashResult, type ClashRunDocument } from '@ifc-lite/clash';
+import { clashReviewKey, validateAnyClashRunDocument, validateClashRunDocument, type Clash, type ClashResult, type AnyClashRunDocument } from '@ifc-lite/clash';
 import { useViewerStore } from '@/store';
 import { onClashRunComplete, clashRunSubmitAvailable, type ClashRunCompleteEvent, type ClashRunListenerOptions } from './host-run-listeners.js';
 import { notifyClashRunComplete, type ClashRunHostContext } from './host-run-document.js';
@@ -20,6 +20,7 @@ import { setRunDocumentLoaderForTests } from './host-run-publish.js';
 import { onClashDecision, resetClashDecisionsForTests, type ClashDecisionEvent } from './host-decisions.js';
 import { applyClashDecisions } from './host-decisions-apply.js';
 import { submitClashRunToHost } from './host-run-submit.js';
+import { reviewOfChoice } from './review-choice.js';
 
 const clash: Clash = {
   id: 'r1:m-arch:m-struct',
@@ -273,6 +274,29 @@ describe('clash runs submitted on request: decisions between runs', () => {
     assert.equal(await submitClashRunToHost(), 'submitted');
     useViewerStore.getState().setClashReview(LEGACY_KEY, { status: 'open' });
     assert.equal(decisions[2].findings.length, 1, 'run B once it was submitted');
+  });
+});
+
+describe('clash runs submitted on request: the review decisions ride along', () => {
+  it('hands the host a version 2 document carrying an Ignored decision, and version 1 when none is Ignored', async () => {
+    const submitted: ClashRunCompleteEvent[] = [];
+    offs.push(onClashRunComplete((event) => { submitted.push(event); }, { ...SLOTS, delivery: 'on-submit' }));
+    await notifyClashRunComplete(result, context);
+    useViewerStore.setState({ clashRawResult: result, clashResult: result });
+    // "Ignored" in the panel: accepted + disposition 'ignored'.
+    useViewerStore.getState().setClashReview(LEGACY_KEY, { ...reviewOfChoice('ignored'), comment: 'sleeve' });
+    assert.equal(await submitClashRunToHost(), 'submitted');
+    const v2 = documentOf(submitted[0]);
+    assert.equal(v2.version, 2);
+    assert.deepEqual(v2.findings[0].review && { status: v2.findings[0].review.status, comment: v2.findings[0].review.comment, disposition: (v2.findings[0].review as { disposition?: string }).disposition }, { status: 'accepted', comment: 'sleeve', disposition: 'ignored' });
+    assert.equal(validateAnyClashRunDocument(JSON.parse(JSON.stringify(v2))).ok, true);
+    // Plain Accepted: the decision still rides along, in a version 1 document every version 1 reader takes.
+    useViewerStore.getState().setClashReview(LEGACY_KEY, reviewOfChoice('accepted'));
+    assert.equal(await submitClashRunToHost(), 'submitted');
+    const v1 = documentOf(submitted[1]);
+    assert.equal(v1.version, 1);
+    assert.deepEqual(v1.findings[0].review?.status, 'accepted');
+    assert.equal(validateClashRunDocument(JSON.parse(JSON.stringify(v1))).ok, true);
   });
 });
 

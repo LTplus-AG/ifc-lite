@@ -9,10 +9,12 @@
  */
 
 import {
+  buildAnyClashRunDocument,
   buildClashRunDocument,
   CLASH_RUN_BROWSER_SUBMITTED,
+  type AnyClashRunDocument,
   type ClashResult,
-  type ClashRunDocument,
+  type ClashReview,
   type ClashRunExclusionRule,
   type ClashRunSlotBinding,
 } from '@ifc-lite/clash';
@@ -95,9 +97,15 @@ export interface ClashRunPinnedInputs {
 }
 
 /** Build one frozen run document from inputs pinned at publish, so a host's later edits cannot leak in. */
-export function buildRunDocument(result: ClashResult, context: ClashRunHostContext, pinned: ClashRunPinnedInputs): ClashRunDocument {
+/**
+ * Build one frozen run document from inputs pinned at publish, so a host's later edits cannot leak in.
+ * The viewer's review decisions ride along on their findings (matched by `legacyKey`, the key the viewer
+ * stores them under): a version 1 document, or version 2 when a decision is Ignored
+ * (`buildAnyClashRunDocument`), so an Ignored decision always reaches the host.
+ */
+export function buildRunDocument(result: ClashResult, context: ClashRunHostContext, pinned: ClashRunPinnedInputs): AnyClashRunDocument {
   const { slots } = pinned;
-  return deepFreeze(buildClashRunDocument({
+  const input = {
     result,
     slots,
     engine: buildInfo(),
@@ -108,5 +116,13 @@ export function buildRunDocument(result: ClashResult, context: ClashRunHostConte
     elementTypes: context.elementTypes,
     rules: context.rules,
     labels: [CLASH_RUN_BROWSER_SUBMITTED],
-  }));
+  };
+  const base = buildClashRunDocument(input);
+  // The document keys reviews by each finding's slot-qualified key, which the build has just computed.
+  const reviews: Array<[string, ClashReview]> = [];
+  for (const finding of base.findings) {
+    const review = finding.key !== null ? context.reviews?.get(finding.legacyKey) : undefined;
+    if (finding.key !== null && review) reviews.push([finding.key, { ...review }]);
+  }
+  return deepFreeze(reviews.length === 0 ? base : buildAnyClashRunDocument({ ...input, reviews: Object.fromEntries(reviews) }));
 }

@@ -15,7 +15,7 @@
  * Only types are imported from `@ifc-lite/clash` here.
  */
 
-import type { ClashResult, ClashRule, ClashRunSlotBinding, ExclusionSet } from '@ifc-lite/clash';
+import type { ClashResult, ClashReview, ClashRule, ClashRunSlotBinding, ExclusionSet } from '@ifc-lite/clash';
 import { gatheredModelIds } from './federation-identity';
 import type { ClashExclusionRule } from './exclusions';
 import type { ClashModelTagInputs } from './model-tag-inputs';
@@ -40,6 +40,8 @@ export interface ClashRunHostContext {
   rules: readonly ClashRule[];
   /** The elements the run was given, so a document can record the types its type exclusions judge. */
   elementTypes: ReadonlyArray<{ model: string; key: string; tag: string }>;
+  /** The viewer's review decisions by `clashReviewKey` (legacy key); the document records them on their findings. */
+  reviews?: ReadonlyMap<string, ClashReview>;
 }
 
 /**
@@ -94,7 +96,7 @@ let lastPublished: { result: ClashResult; context: ClashRunHostContext } | null 
 export const lastPublishedClashRun = () => lastPublished;
 
 const captureContext = (context: ClashRunHostContext): ClashRunHostContext =>
-  ({ ...context, presets: [...context.presets], exclusionRules: [...context.exclusionRules] });
+  ({ ...context, presets: [...context.presets], exclusionRules: [...context.exclusionRules], ...(context.reviews ? { reviews: new Map(context.reviews) } : {}) });
 
 /** Deliver one published run to the given registrations (every-run at publish, on-submit when the user submits). */
 export function deliverPublished(

@@ -14,7 +14,7 @@
  * affects the viewer or the other listeners.
  */
 
-import type { ClashResult, ClashRunDocument } from '@ifc-lite/clash';
+import type { AnyClashRunDocument, ClashResult } from '@ifc-lite/clash';
 import { buildRunDocument } from './host-run-build';
 import { deliverClashRunEvent as deliver, type ClashRunCompleteEvent, type ClashRunListenerOptions, type clashRunRegistrations } from './host-run-listeners';
 import type { ClashRunHostContext, ClashRunPinned } from './host-run-publish';
@@ -36,7 +36,7 @@ export function deliverClashRun(
 ): ClashRunCompleteEvent[] {
   const built = new Map<ClashRunListenerOptions, ClashRunCompleteEvent>();
   // Only for a run that started through the run state (a token); a stale run changes nothing there.
-  const remember = (options: ClashRunListenerOptions, document: ClashRunDocument | null) => {
+  const remember = (options: ClashRunListenerOptions, document: AnyClashRunDocument | null) => {
     const token = tokens.get(options);
     if (token !== undefined) runDelivered(options, token, document);
   };
@@ -47,7 +47,7 @@ export function deliverClashRun(
       if ('error' in inputs) { event = { ok: false, error: inputs.error }; remember(options, null); }
       else {
         try {
-          const document: ClashRunDocument = buildRunDocument(result, context, inputs);
+          const document: AnyClashRunDocument = buildRunDocument(result, context, inputs);
           event = { ok: true, document };
           // Decisions made from now on name this document's findings (ViewerHandle.onClashDecision).
           remember(options, document);

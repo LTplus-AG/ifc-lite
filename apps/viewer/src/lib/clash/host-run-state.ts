@@ -18,7 +18,7 @@
  * Eager (the clash slice reaches it on every review), so it stays small.
  */
 
-import type { ClashRunDocument } from '@ifc-lite/clash';
+import type { AnyClashRunDocument } from '@ifc-lite/clash';
 import type { ClashRunListenerOptions } from './host-run-listeners';
 
 /**
@@ -34,7 +34,7 @@ interface RunState {
   /** The publish epoch this options object's latest run started in. */
   epoch: number;
   pending: boolean;
-  document: ClashRunDocument | null;
+  document: AnyClashRunDocument | null;
   byLegacyKey: Map<string, Array<{ id: string; key: string | null }>> | null;
 }
 
@@ -70,7 +70,7 @@ export function runStarted(options: ClashRunListenerOptions): number {
  * The run with `token` delivered its document (`null`: it could not be built
  * or loaded). Ignored unless that run is still the latest one started.
  */
-export function runDelivered(options: ClashRunListenerOptions, token: number, document: ClashRunDocument | null): void {
+export function runDelivered(options: ClashRunListenerOptions, token: number, document: AnyClashRunDocument | null): void {
   const state = stateOf(options);
   if (state.generation !== token) return;
   state.pending = false;

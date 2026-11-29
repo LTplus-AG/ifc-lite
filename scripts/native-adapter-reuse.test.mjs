@@ -194,7 +194,7 @@ test('test.yml wires reuse behind NATIVE_ADAPTER_REUSE=on only', () => {
   const text = readFileSync(join(REPO, TEST_WORKFLOW), 'utf8');
   assert.deepEqual(reuseWiringProblems(text), []);
   const cases = [
-    [(t) => t.replace("if: vars.NATIVE_ADAPTER_REUSE == 'on' && ", "if: vars.NATIVE_ADAPTER_REUSE != '' && "), 'must run only with NATIVE_ADAPTER_REUSE=on'],
+    [(t) => t.replace(" && vars.NATIVE_ADAPTER_REUSE == 'on'\n", " && vars.NATIVE_ADAPTER_REUSE != ''\n"), 'must run only with NATIVE_ADAPTER_REUSE=on'],
     [(t) => t.replace('    needs: [changes, native-adapter-reuse]\n', '    needs: [changes, native-adapter-reuse, native-adapter-reuse-shadow]\n'), 'must need exactly [changes, native-adapter-reuse]'],
     [(t) => t.replace(/(  native-adapter-reuse-shadow:\n(?: {4}.*\n)*?) {4}continue-on-error: true\n/, '$1'), 'be continue-on-error'],
     [(t) => t.replace('          [ "$NATIVE_ADAPTER_RESULT" = success ]\n', ''), 'fail unless it passed'],

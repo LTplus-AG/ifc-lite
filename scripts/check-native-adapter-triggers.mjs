@@ -55,7 +55,7 @@ import { isMainEntry } from './lib/is-main-entry.mjs';
 import { BATCH_EXCLUDE, BATCH_KEEP, batchGlobs, decideBatch, scriptImports } from './lib/native-adapter-batch.mjs';
 import { jobBlock, NIGHTLY_IF, nightlyProblems, WORKFLOW } from './lib/native-adapter-nightly.mjs';
 import { laneJobBlocks, splitProblems } from './lib/native-adapter-split.mjs';
-import { reuseWiringProblems } from './lib/native-adapter-reuse.mjs';
+import { reuseGate, reuseWiringProblems } from './lib/native-adapter-reuse.mjs';
 
 export { jobBlock };
 
@@ -312,8 +312,7 @@ export function audit(root, exclude = BATCH_EXCLUDE, keep = BATCH_KEEP) {
 
 // The test.yml lines that carry a batch's verdict into the required aggregate.
 const BATCH_CALL_IF = "needs.changes.outputs.batch == 'true' && needs.changes.outputs.noop != 'true' && needs.changes.outputs.native_adapter != 'false'";
-// `!cancelled()`: the reuse job it also needs is skipped unless NATIVE_ADAPTER_REUSE=on (#12012).
-const BATCH_CALL_GATE = `${BATCH_CALL_IF} && !cancelled() && needs.changes.result == 'success' && needs.native-adapter-reuse.outputs.reuse != 'true'`;
+const BATCH_CALL_GATE = reuseGate(BATCH_CALL_IF);
 const BATCH_DECIDE_RUN = `node ${SELF} --batch-decide`;
 
 /**
@@ -344,9 +343,7 @@ function batchWiringProblems(text, root) {
       if (level !== 'none' && callerGrant[scope] !== level && callerGrant[scope] !== 'write') out.push(`${TEST_WORKFLOW}: the native-adapter call must grant ${scope}: ${level}; ${WORKFLOW} asks for it and GitHub refuses the whole Test run otherwise`);
     }
   }
-  if (!caller.split('\n').some((l) => l === `    if: ${BATCH_CALL_GATE}`)) {
-    out.push(`${TEST_WORKFLOW}: the native-adapter job must be gated on exactly: if: ${BATCH_CALL_GATE} (batches only, and only an explicit \`false\` or a proven reuse skips)`);
-  }
+  if (!caller.split('\n').some((l) => l === `    if: ${BATCH_CALL_GATE}`)) out.push(`${TEST_WORKFLOW}: the native-adapter job must be gated on exactly: if: ${BATCH_CALL_GATE} (batches only, and only an explicit \`false\` or a proven reuse skips)`);
   out.push(...reuseWiringProblems(testText));
   // `batch` must not hang on the classifier alone: it is continue-on-error.
   if (!(jobBlock(testText, 'changes') ?? '').includes(`batch: \${{ steps.lane.outputs.batch || (startsWith(github.head_ref, 'mergify/merge-queue/') && 'true' || 'false') }}`)) {
@@ -361,9 +358,7 @@ function batchWiringProblems(text, root) {
   }
   const aggregate = jobBlock(testText, 'test') ?? '';
   const needs = aggregate.match(/^ {4}needs: \[([^\]]*)\]/m);
-  if (!needs || !needs[1].split(',').map((s) => s.trim()).includes('native-adapter')) {
-    out.push(`${TEST_WORKFLOW}: the Build + WASM + Rust + Node aggregate must need native-adapter, or a failing batch run merges`);
-  }
+  if (!needs || !needs[1].split(',').map((s) => s.trim()).includes('native-adapter')) out.push(`${TEST_WORKFLOW}: the Build + WASM + Rust + Node aggregate must need native-adapter, or a failing batch run merges`);
   return out;
 }
 

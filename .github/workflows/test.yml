@@ -4531,77 +4531,6 @@ jobs:
       - name: Check the examples' registry ranges against the workspace majors
         run: node --test --test-reporter=tap --test-reporter-destination=stdout --test-name-pattern='found the examples|registry ranges target' scripts/examples-current.test.mjs
 
-  # Waits for (at most 80 minutes) and judges an earlier candidate's verdict.
-  # Only `on` runs it, so shadow and the default never delay the adapter.
-  native-adapter-reuse:
-    name: Native adapter reuse
-    needs: changes
-    if: needs.changes.outputs.batch == 'true' && needs.changes.outputs.noop != 'true' && needs.changes.outputs.native_adapter != 'false' && needs.changes.outputs.native_inputs != '' && vars.NATIVE_ADAPTER_REUSE == 'on'
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    permissions:
-      actions: read
-      contents: read
-    outputs:
-      reuse: ${{ steps.reuse.outputs.reuse }}
-      reused_run: ${{ steps.reuse.outputs.reused_run }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          lfs: false
-          persist-credentials: false
-      - name: Look for an earlier passing verdict on the same native inputs
-        id: reuse
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-          INPUTS_HASH: ${{ needs.changes.outputs.native_inputs }}
-        run: node scripts/native-adapter-reuse.mjs --decide
-
-  # Shadow: the same judgement after this run's own adapter finished. Report
-  # only (continue-on-error, not in the aggregate); its MATCH/MISMATCH line and
-  # its agreement with this run's own result are the evidence for `on`.
-  native-adapter-reuse-shadow:
-    name: Native adapter reuse (shadow)
-    needs: [changes, native-adapter]
-    if: needs.changes.outputs.batch == 'true' && needs.changes.outputs.noop != 'true' && needs.changes.outputs.native_adapter != 'false' && needs.changes.outputs.native_inputs != '' && vars.NATIVE_ADAPTER_REUSE == 'shadow' && !cancelled()
-    continue-on-error: true
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      actions: read
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          lfs: false
-          persist-credentials: false
-      - name: Would an earlier verdict on the same native inputs have been reused?
-        env:
-          GH_TOKEN: ${{ github.token }}
-          INPUTS_HASH: ${{ needs.changes.outputs.native_inputs }}
-          NATIVE_ADAPTER_RESULT: ${{ needs.native-adapter.result }}
-        run: node scripts/native-adapter-reuse.mjs --shadow
-
-  # What a later candidate reuses: passes only when the adapter RAN in this run
-  # and passed. Skipped (no inputs hash, or itself reused) when it did not run,
-  # so a reused verdict is never handed on as a run one.
-  native-adapter-verdict:
-    name: Native adapter verdict
-    needs: [changes, native-adapter]
-    if: needs.changes.outputs.batch == 'true' && needs.changes.outputs.native_inputs != '' && !cancelled() && needs.native-adapter.result != 'skipped'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions: {}
-    steps:
-      - name: Record the native adapter's result for these inputs
-        env:
-          NATIVE_ADAPTER_RESULT: ${{ needs.native-adapter.result }}
-          INPUTS_HASH: ${{ needs.changes.outputs.native_inputs }}
-        run: |
-          echo "native adapter: ${NATIVE_ADAPTER_RESULT} on native inputs ${INPUTS_HASH}"
-          [ "$NATIVE_ADAPTER_RESULT" = success ]
-
   # The SMLib native adapter on a merge-queue batch whose diff it can observe
   # (#8408 and #8415 merged untested failures while it ran only nightly or on
   # labelled PRs). The job lives in geometry-platform.yml and is called, not
@@ -4796,3 +4725,74 @@ jobs:
             fi
           fi
           exit $fail
+
+  # Waits for (at most 80 minutes) and judges an earlier candidate's verdict.
+  # Only `on` runs it, so shadow and the default never delay the adapter.
+  native-adapter-reuse:
+    name: Native adapter reuse
+    needs: changes
+    if: needs.changes.outputs.batch == 'true' && needs.changes.outputs.noop != 'true' && needs.changes.outputs.native_adapter != 'false' && needs.changes.outputs.native_inputs != '' && vars.NATIVE_ADAPTER_REUSE == 'on'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      reuse: ${{ steps.reuse.outputs.reuse }}
+      reused_run: ${{ steps.reuse.outputs.reused_run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+          persist-credentials: false
+      - name: Look for an earlier passing verdict on the same native inputs
+        id: reuse
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUTS_HASH: ${{ needs.changes.outputs.native_inputs }}
+        run: node scripts/native-adapter-reuse.mjs --decide
+
+  # Shadow: the same judgement after this run's own adapter finished. Report
+  # only (continue-on-error, not in the aggregate); its MATCH/MISMATCH line and
+  # its agreement with this run's own result are the evidence for `on`.
+  native-adapter-reuse-shadow:
+    name: Native adapter reuse (shadow)
+    needs: [changes, native-adapter]
+    if: needs.changes.outputs.batch == 'true' && needs.changes.outputs.noop != 'true' && needs.changes.outputs.native_adapter != 'false' && needs.changes.outputs.native_inputs != '' && vars.NATIVE_ADAPTER_REUSE == 'shadow' && !cancelled()
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+          persist-credentials: false
+      - name: Would an earlier verdict on the same native inputs have been reused?
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUTS_HASH: ${{ needs.changes.outputs.native_inputs }}
+          NATIVE_ADAPTER_RESULT: ${{ needs.native-adapter.result }}
+        run: node scripts/native-adapter-reuse.mjs --shadow
+
+  # What a later candidate reuses: passes only when the adapter RAN in this run
+  # and passed. Skipped (no inputs hash, or itself reused) when it did not run,
+  # so a reused verdict is never handed on as a run one.
+  native-adapter-verdict:
+    name: Native adapter verdict
+    needs: [changes, native-adapter]
+    if: needs.changes.outputs.batch == 'true' && needs.changes.outputs.native_inputs != '' && !cancelled() && needs.native-adapter.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Record the native adapter's result for these inputs
+        env:
+          NATIVE_ADAPTER_RESULT: ${{ needs.native-adapter.result }}
+          INPUTS_HASH: ${{ needs.changes.outputs.native_inputs }}
+        run: |
+          echo "native adapter: ${NATIVE_ADAPTER_RESULT} on native inputs ${INPUTS_HASH}"
+          [ "$NATIVE_ADAPTER_RESULT" = success ]

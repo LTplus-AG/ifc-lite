@@ -197,6 +197,14 @@ export async function decideReuse({ hash, repo, ownRunId, api, now = Date.now, s
 
 const has = (block, line) => block.split('\n').some((l) => l === line);
 
+/**
+ * The native-adapter call's whole gate: the batch decision, then `!cancelled()`
+ * (the reuse job it needs is skipped unless NATIVE_ADAPTER_REUSE=on, and a
+ * skipped need would skip it too), then the reuse output: only an explicit
+ * `true` skips, so a crashed or timed-out reuse job runs the adapter.
+ */
+export const reuseGate = (batchIf) => `${batchIf} && !cancelled() && needs.changes.result == 'success' && needs.native-adapter-reuse.outputs.reuse != 'true'`;
+
 /** test.yml's reuse wiring: the gate, the verdict job and the aggregate. Only an `on` switch can skip the adapter. */
 export function reuseWiringProblems(testText) {
   const out = [];

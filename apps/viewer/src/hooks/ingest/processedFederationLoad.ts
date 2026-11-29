@@ -149,10 +149,14 @@ export async function loadProcessedFederation(
   // `openPrimary` installs our primary's canceller before it first awaits, so a watch taken right
   // after it is ended only by a LATER primary (a newer federation, a file the user opens), never ours.
   // A hidden primary is hidden from its first frame: its record appears before any geometry is published.
+  // Bound to THIS load's record: a primary load clears the models before it creates its own, so a record for the
+  // slot that exists now (an earlier load of the same file, still pending or settled) is not ours until the slot
+  // has been seen empty. Matching it would end the watch, and the replacement would then be created visible.
+  let awaitingReset = useViewerStore.getState().models.has(primary.slot);
   const hideUntil = primary.visible ? null : useViewerStore.subscribe(state => {
     const record = state.models.get(primary.slot);
-    // This load's record, freshly created; a previous run's (same slot and hash) is settled and about to be reset.
-    if (record?.processedModel?.sha256 !== primary.sha256 || (record.loadState !== 'pending' && record.loadState !== 'streaming-geometry')) return;
+    if (!record) { awaitingReset = false; return; }
+    if (awaitingReset || record.processedModel?.sha256 !== primary.sha256 || (record.loadState !== 'pending' && record.loadState !== 'streaming-geometry')) return;
     hideUntil?.();
     if (record.visible) state.setModelVisibility(primary.slot, false);
   });

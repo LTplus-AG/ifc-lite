@@ -22,7 +22,7 @@ import type { ClashModelTagInputs } from './model-tag-inputs';
 import type { ClashSetFilters } from './set-filter';
 import { clashRunRegistrations, deliverClashRunEvent, type ClashRunCompleteEvent, type ClashRunListenerOptions } from './host-run-listeners';
 import type { ClashRunPinnedInputs } from './host-run-build';
-import { rememberRunDocument } from './host-decisions';
+import { rememberRunDocument, startRunDocument } from './host-decisions';
 
 export interface ModelLike { id: string; name: string }
 
@@ -62,6 +62,9 @@ export function slotBindings(result: ClashResult, models: ReadonlyMap<string, Mo
   });
 }
 
+/** Per distinct options object: the run token it took when delivery started. */
+export type RunDocumentTokens = Map<ClashRunListenerOptions, number>;
+
 /** Per distinct options object: what it resolved to at publish, or why it could not. */
 export type ClashRunPinned = Map<ClashRunListenerOptions, ClashRunPinnedInputs | { error: Error }>;
 
@@ -78,7 +81,7 @@ export function notifyClashRunComplete(result: ClashResult, context: ClashRunHos
   lastPublished = { result, context: captureContext(context) };
   // A new run on screen: an on-submit host has not been handed it, so decisions on it must not name the
   // last run it was submitted (they report no run until this one is submitted).
-  for (const { options } of clashRunRegistrations('on-submit')) rememberRunDocument(options, null);
+  for (const { options } of clashRunRegistrations('on-submit')) { startRunDocument(options); rememberRunDocument(options, null); }
   return deliverPublished(result, context, clashRunRegistrations()).then(() => undefined);
 }
 
@@ -94,6 +97,9 @@ export function deliverPublished(result: ClashResult, context: ClashRunHostConte
   if (registrations.length === 0) return Promise.resolve([]);
   const captured = captureContext(context);
   const pinned: ClashRunPinned = new Map();
+  // Taken now, before the builder chunk loads: a newer run that starts meanwhile makes this one stale.
+  const tokens: RunDocumentTokens = new Map();
+  for (const { options } of registrations) if (!tokens.has(options)) tokens.set(options, startRunDocument(options));
   for (const { options } of registrations) {
     if (pinned.has(options)) continue;
     try {
@@ -106,13 +112,13 @@ export function deliverPublished(result: ClashResult, context: ClashRunHostConte
     }
   }
   return loadDocumentBuilder().then(
-    ({ deliverClashRun }) => deliverClashRun(result, captured, registrations, pinned),
+    ({ deliverClashRun }) => deliverClashRun(result, captured, registrations, pinned, tokens),
     (err: unknown) => {
       console.error('[clash] host run document builder failed to load', err);
       const event: ClashRunCompleteEvent = Object.freeze({ ok: false, error: asError(err) });
       for (const { listener, options } of registrations) {
         // As for a document that failed to build: decisions from now on must not name the previous run.
-        rememberRunDocument(options, null);
+        rememberRunDocument(options, null, tokens.get(options));
         deliverClashRunEvent(listener, event);
       }
       return [event];

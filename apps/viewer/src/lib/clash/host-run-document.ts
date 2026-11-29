@@ -19,6 +19,7 @@ import { buildRunDocument } from './host-run-build';
 import { deliverClashRunEvent as deliver, type ClashRunCompleteEvent, type ClashRunListenerOptions, type clashRunRegistrations } from './host-run-listeners';
 import type { ClashRunHostContext, ClashRunPinned } from './host-run-publish';
 import { rememberRunDocument } from './host-decisions';
+import type { RunDocumentTokens } from './host-run-publish';
 
 export { notifyClashRunComplete, slotBindings, type ClashRunHostContext, type ModelLike } from './host-run-publish';
 
@@ -30,23 +31,25 @@ export function deliverClashRun(
   context: ClashRunHostContext,
   registrations: ReturnType<typeof clashRunRegistrations>,
   pinned: ClashRunPinned,
+  /** Each options object's run token: a document built after a newer run started is delivered but not remembered. */
+  tokens: RunDocumentTokens = new Map(),
 ): ClashRunCompleteEvent[] {
   const built = new Map<ClashRunListenerOptions, ClashRunCompleteEvent>();
   for (const { listener, options } of registrations) {
     let event = built.get(options);
     if (!event) {
       const inputs = pinned.get(options)!;
-      if ('error' in inputs) { event = { ok: false, error: inputs.error }; rememberRunDocument(options, null); }
+      if ('error' in inputs) { event = { ok: false, error: inputs.error }; rememberRunDocument(options, null, tokens.get(options)); }
       else {
         try {
           const document: ClashRunDocument = buildRunDocument(result, context, inputs);
           event = { ok: true, document };
           // Decisions made from now on name this document's findings (ViewerHandle.onClashDecision).
-          rememberRunDocument(options, document);
+          rememberRunDocument(options, document, tokens.get(options));
         } catch (err) {
           console.error('[clash] host run document could not be built', err);
           event = { ok: false, error: asError(err) };
-          rememberRunDocument(options, null);
+          rememberRunDocument(options, null, tokens.get(options));
         }
       }
       // Shared: freeze the envelope too, so no listener can swap the document for another.

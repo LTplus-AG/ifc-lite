@@ -62,9 +62,28 @@ export function onClashDecision(listener: ClashDecisionListener, options: ClashR
   return () => { registrations.delete(registration); };
 }
 
-/** Called when a run document was delivered: decisions from now on refer to it. */
-export function rememberRunDocument(options: ClashRunListenerOptions, document: ClashRunDocument | null): void {
-  // null: the latest run's document could not be built; decisions then name no run rather than an older one.
+/** Per options object: the generation of the latest run whose document is being built or delivered. */
+const generations = new WeakMap<ClashRunListenerOptions, number>();
+
+/**
+ * A new run starts for these options (published, or submitted): returns its
+ * token. A document remembered later with an older token is stale, because a
+ * lazily loaded builder may finish after the next run has started.
+ */
+export function startRunDocument(options: ClashRunListenerOptions): number {
+  const next = (generations.get(options) ?? 0) + 1;
+  generations.set(options, next);
+  return next;
+}
+
+/**
+ * Called when a run document was delivered: decisions from now on refer to it.
+ * `null`: that run's document could not be built; decisions then name no run
+ * rather than an older one. With a `token`, ignored unless it is still the
+ * latest run for these options (`startRunDocument`).
+ */
+export function rememberRunDocument(options: ClashRunListenerOptions, document: ClashRunDocument | null, token?: number): void {
+  if (token !== undefined && generations.get(options) !== token) return;
   if (document) latest.set(options, { document, byLegacyKey: null });
   else latest.delete(options);
 }

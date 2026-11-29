@@ -69,8 +69,8 @@ export function useClash() {
     (clash: Clash): ClashReviewStatus => reviews.get(clashReviewKey(clash))?.status ?? 'open',
     [reviews],
   );
-  /** What the review controls show: the status, or "ignored" for an accepted clash ignored. */
-  const reviewChoiceOf = useCallback(
+  /** What every place that shows a review shows: the status, or "ignored" for an accepted clash ignored. */
+  const displayReviewOf = useCallback(
     (clash: Clash): ClashReviewChoice => choiceOf(reviews.get(clashReviewKey(clash))),
     [reviews],
   );
@@ -132,7 +132,7 @@ export function useClash() {
     setGroupBy,
     setPanelVisible,
     reviewOf,
-    reviewChoiceOf,
+    displayReviewOf,
     reviewCommentOf,
     setReview,
     toggleStatusFilter,

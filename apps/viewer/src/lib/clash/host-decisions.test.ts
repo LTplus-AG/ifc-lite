@@ -127,6 +127,28 @@ describe('clash decisions to the host', () => {
     assert.equal(decisions[0].run, null);
   });
 
+  it('never lets a builder chunk that loads late restore an older run over a newer one', async () => {
+    const decisions: ClashDecisionEvent[] = [];
+    offs.push(onClashRunComplete(() => {}, SLOTS));
+    offs.push(onClashDecision((event) => { decisions.push(event); }, SLOTS));
+    const real = () => import('./host-run-document.js');
+    let releaseA: () => void = () => {};
+    const gateA = new Promise<void>((resolve) => { releaseA = resolve; });
+    let calls = 0;
+    setRunDocumentLoaderForTests(() => (++calls === 1 ? gateA.then(real) : real()));
+    try {
+      const clean: ClashResult = { ...result, clashes: [], summary: { ...result.summary, total: 0 } };
+      const runA = notifyClashRunComplete(clean, context); // its chunk loads late
+      await notifyClashRunComplete(result, context); // run B, delivered and remembered first
+      releaseA();
+      await runA; // run A's document arrives after run B started: delivered, but must not be remembered
+    } finally {
+      setRunDocumentLoaderForTests(null);
+    }
+    useViewerStore.getState().setClashReview(LEGACY_KEY, { status: 'resolved' });
+    assert.equal(decisions[0].findings.length, 1, 'run B (one finding), not run A (a clean run)');
+  });
+
   it('names no findings when no run document went to listeners with those options', () => {
     const decisions: ClashDecisionEvent[] = [];
     offs.push(onClashDecision((event) => { decisions.push(event); }, {}));

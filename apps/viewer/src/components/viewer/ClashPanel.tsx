@@ -252,7 +252,7 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
     presets,
     modelCount,
     statusFilter,
-    reviewOf, reviewChoiceOf,
+    reviewOf, displayReviewOf,
     reviewCommentOf,
     setReview,
     toggleStatusFilter,
@@ -1054,7 +1054,7 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
                 onExcludeElementPair={() => applyExclusion(() => excludeElementPair(row.clash))}
               />
               <ClashReviewControls
-                status={reviewChoiceOf(row.clash)}
+                status={displayReviewOf(row.clash)}
                 comment={reviewCommentOf(row.clash)}
                 onStatus={(s) => applyReview(row.clash, reviewOfChoice(s))}
                 onComment={(text) => applyReview(row.clash, { comment: text })}
@@ -1096,7 +1096,7 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
                   </div>
                 </div>
                 {(() => {
-                  const rs = reviewOf(row.clash);
+                  const rs = displayReviewOf(row.clash); // the badge shows Ignored, like the controls
                   const hasComment = reviewCommentOf(row.clash).length > 0;
                   return (
                     <>

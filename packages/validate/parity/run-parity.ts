@@ -11,6 +11,7 @@
  *   pnpm --filter @ifc-lite/validate parity --oracle   # re-run IfcOpenShell (IFCOPENSHELL_PYTHON or python)
  */
 
+import { deepStrictEqual } from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -19,7 +20,7 @@ import { fileSchemaIdentifier, loadSchema, releaseFor, validateStepText } from '
 import { compareFile, ruleTable, type Explanation, type FileComparison } from './compare.js';
 import { authoringCoverage, schemaCoverage } from './coverage.js';
 import { hitsTarget, type OracleFinding } from './normalize.js';
-import { writeMarkdown } from './report.js';
+import { writeMarkdown, type ParityReport } from './report.js';
 
 const here = import.meta.dirname;
 const repoRoot = resolve(here, '../../..');
@@ -129,7 +130,12 @@ async function main(): Promise<void> {
     schemaFor: Object.fromEntries(files.map((f) => [f.path, releaseFor(fileSchemaIdentifier(readFileSync(join(repoRoot, f.path), 'utf8')) ?? '') ?? 'none'])),
   };
   if (process.argv.includes('--check')) {
-    const expected = readJson<{ files: FileComparison[] }>(join(here, 'report.json'));
+    const expected = readJson<ParityReport>(join(here, 'report.json'));
+    deepStrictEqual(coverage, expected.coverage, 'Rule compilation coverage changed. Regenerate the parity reports with the full fixture set.');
+    // Render the committed run so its timings and optional model set stay reproducible.
+    if (readFileSync(join(here, 'REPORT.md'), 'utf8').replaceAll('\r\n', '\n') !== writeMarkdown(expected)) {
+      throw new Error('REPORT.md is out of sync with report.json. Regenerate the parity reports with the full fixture set.');
+    }
     const baseline = new Map(expected.files.map(file => [file.path, file]));
     const actual = new Set(comparisons.map(file => file.path));
     const strict = process.env.IFC_LITE_REQUIRE_FIXTURES === '1';

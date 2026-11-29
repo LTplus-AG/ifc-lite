@@ -104,8 +104,12 @@ describe('server variables stay in step with the server', () => {
       'utf8',
     );
     const mainRs = readFileSync(fileURLToPath(new URL('../../../apps/server/src/main.rs', import.meta.url)), 'utf8');
+    const readByServer = new Set([
+      ...[...configRs.matchAll(/get\("([A-Z_]+)"\)/g)].map((m) => m[1]),
+      ...[...mainRs.matchAll(/env::var\("([A-Z_]+)"\)/g)].map((m) => m[1]),
+    ]);
     for (const name of SERVER_ENV_VARS) {
-      expect(configRs.includes(`"${name}"`) || mainRs.includes(`"${name}"`), `${name} is not read by the server`).toBe(true);
+      expect(readByServer.has(name), `${name} is not read by the server`).toBe(true);
     }
   });
 

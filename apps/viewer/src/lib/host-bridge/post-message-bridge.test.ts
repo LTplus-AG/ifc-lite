@@ -141,6 +141,15 @@ describe('host window-message bridge', () => {
     assert.deepEqual(ofType('start-view'), [{ state: 'dropped' }, { state: 'failed', error: 'load failed' }, { state: 'dropped' }]);
   });
 
+  it('hands over every start-view outcome reached before the bridge listened, in order', () => {
+    stop(); // no bridge listening
+    reportStartView({ state: 'dropped' }); // the configured request, replaced
+    reportStartView({ state: 'failed', error: 'the next one failed' });
+    posted = [];
+    stop = startHostBridge({ origin: HOST }, handle, federation, (id) => hashes.get(id) ?? null, env);
+    assert.deepEqual(ofType('start-view'), [{ state: 'dropped' }, { state: 'failed', error: 'the next one failed' }]);
+  });
+
   it('tells the host about a start view that ended before it could apply', () => {
     reportStartView({ state: 'dropped' });
     reportStartView({ state: 'failed', error: 'load failed' });

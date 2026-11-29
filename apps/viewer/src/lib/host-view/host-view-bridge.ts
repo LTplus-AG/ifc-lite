@@ -40,15 +40,18 @@ export type StartViewOutcome =
   | { state: 'refused'; reason: 'invalid-view'; error: string };
 let startViewListener: ((outcome: StartViewOutcome) => void) | null = null;
 /** An outcome reached before the (lazily loaded) bridge listened; handed over when it does. */
-let undelivered: StartViewOutcome | null = null;
+/** At most this many are kept; the oldest goes first. A page runs one or two configured requests, so it is ample. */
+const MAX_UNDELIVERED = 4;
+const undelivered: StartViewOutcome[] = [];
 /** The window-message bridge hears the outcome (one listener; the bridge is the only caller). */
 export function onStartView(listener: ((outcome: StartViewOutcome) => void) | null): void {
   startViewListener = listener;
-  if (listener && undelivered) { const outcome = undelivered; undelivered = null; listener(outcome); }
+  // Every outcome reached before the bridge listened, in order: a second one never overwrites the first.
+  if (listener) for (const outcome of undelivered.splice(0)) listener(outcome);
 }
 function deliverStartView(outcome: StartViewOutcome): void {
   if (startViewListener) startViewListener(outcome);
-  else undelivered = outcome;
+  else { undelivered.push(outcome); if (undelivered.length > MAX_UNDELIVERED) undelivered.shift(); }
 }
 /** Its return value is ignored, except that a returned promise's rejection is logged. */
 export type HostViewSavedListener = (event: HostViewSavedEvent) => unknown;
@@ -177,5 +180,5 @@ export function applyStartView(view: HostSavedView, scope: () => StartViewScope)
 export function resetHostViewsForTests(): void {
   listeners.clear();
   startViewListener = null;
-  undelivered = null;
+  undelivered.length = 0;
 }

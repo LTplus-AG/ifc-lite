@@ -43,7 +43,7 @@ const SLOTS: ClashRunListenerOptions = {
 const LEGACY_KEY = clashReviewKey(clash);
 
 const offs: Array<() => void> = [];
-const documentOf = (event: ClashRunCompleteEvent | undefined): ClashRunDocument => {
+const documentOf = (event: ClashRunCompleteEvent | undefined): AnyClashRunDocument => {
   assert.ok(event?.ok, 'a document was delivered');
   return event.document;
 };
@@ -332,6 +332,6 @@ describe('clash runs submitted on request', () => {
     assert.equal(everyRun.length, 1, 'the every-run listener is not called again');
     const document = documentOf(submitted[0]);
     assert.equal(validateClashRunDocument(JSON.parse(JSON.stringify(document))).ok, true, 'document validates');
-    assert.deepEqual(document.manifest.slots.map((slot) => slot.slot), ['architecture', 'structure']);
+    assert.deepEqual(document.manifest.slots.map((slot: { slot: string }) => slot.slot), ['architecture', 'structure']);
   });
 });

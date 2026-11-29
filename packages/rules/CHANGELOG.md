@@ -1,5 +1,12 @@
 # @ifc-lite/rules
 
+## 0.8.6
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @ifc-lite/ids@4.0.2
+
 ## 0.8.5
 
 ### Patch Changes

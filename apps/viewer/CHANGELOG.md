@@ -1,5 +1,20 @@
 # @ifc-lite/viewer
 
+## 7.2.0
+
+### Minor Changes
+
+- [#11949](https://github.com/LTplus-AG/ifc-lite/pull/11949) [`f20c34a`](https://github.com/LTplus-AG/ifc-lite/commit/f20c34af4fbce448c1efadd2bb706708afdc0680) Thanks [@zahmadsaleem](https://github.com/zahmadsaleem)! - Add an off-by-default OCI Registry switch under Settings → Feature Flags. The browser remembers the choice for Cloud storage and incoming OCI artifact links, subject to deployment restrictions.
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @ifc-lite/ids@4.0.2
+  - @ifc-lite/ids-agent@0.3.5
+  - @ifc-lite/ids-authoring@0.3.10
+  - @ifc-lite/rules@0.8.6
+  - @ifc-lite/lists@3.3.5
+
 ## 7.1.0
 
 ### Minor Changes

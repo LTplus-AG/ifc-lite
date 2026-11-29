@@ -209,16 +209,17 @@ function encodeBatch(collection: MeshCollection) {
 
 - `records`: 12 bytes per vertex: u16 x, y, z offsets, a u16 oct-encoded normal and the u32 entity
   lane (express id in the low 24 bits). A position is `(window + offset) * 2^-level` metres in the
-  collection's frame (Y-up, relative to its RTC offset, like `origin + position`), at most half a step from its source on each axis: 0.49 mm at level 10, the
-  default; level 9 for meshes wider than a level-10 window, levels 11 to 14 for meshes level 10
-  would collapse.
+  collection's frame (Y-up, relative to its RTC offset, like `origin + position`), at most half a step from its source on each axis.
+  This encoder writes level 10 only (0.49 mm), the lattice a renderer's quantized batches use; rows of
+  older encoders can carry level 9 or 11 to 14.
 - Vertices that share a lattice node are welded, so `indices` (mesh-local u16) address fewer
   vertices than the source mesh; the stored normal is only a side witness for renderers that derive
   face normals per fragment.
 - `windows`, `bounds` (f64 box in the same frame) and `cells` hold three, six and three values per
   mesh. A window is named by its level and cell together, so group meshes by (level, cell).
-- A mesh the encoder cannot take (textured, non-finite, an express id past 24 bits, wider than the
-  coarsest window, more than 65,535 welded vertices, no per-vertex normals) is left untouched and
+- A mesh the encoder cannot take (textured, non-finite, an express id past 24 bits, wider than its
+  level-10 window, collapsed or crumpled by the 1 mm lattice, more than 65,535 welded vertices, no
+  per-vertex normals) is left untouched and
   counted in `refusals`; read it through its getters as before. A cell size outside the range
   encodes nothing.
 

@@ -27,7 +27,6 @@
         "name": "Half trimmed curved B-spline face",
         "class": "Curved B-spline trim",
         "why": "IfcAdvancedFace is bounded by its face loop. The degree-(2,1) B-spline gives z=2x−x², 0≤x≤2, and the loop limits y to [0,1]. The area integral is √5 + asinh(2)/2 m².",
-        "xfail": "curved-bspline-trim",
         "checks": {
           "area": {"value": 2.957885715089195, "abs_tol": 0.03}
         }

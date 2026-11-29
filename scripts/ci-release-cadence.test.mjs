@@ -32,6 +32,8 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(HERE, '..');
 const workflow = (name) => parse(readFileSync(join(REPO_ROOT, '.github/workflows', name), 'utf8'));
 const MERGIFY = parse(readFileSync(join(REPO_ROOT, '.mergify.yml'), 'utf8'));
+/** A GitHub Actions expression as the YAML spells it, without a template-looking string literal. */
+const expr = (s) => '$' + '{{ ' + s + ' }}';
 
 const TMP = mkdtempSync(join(tmpdir(), 'ci-release-cadence-'));
 test.after(() => rmSync(TMP, { recursive: true, force: true }));
@@ -269,8 +271,8 @@ test('WIRING: release-pr-cadence.yml runs at 09:00 and 17:00 UTC and by hand, an
   assert.ok('workflow_dispatch' in wf.on);
   const step = wf.jobs.cadence.steps.find((s) => s.run === 'node scripts/ci-release-cadence.mjs --scheduled');
   assert.ok(step, 'the cadence step exists');
-  assert.equal(step.env.CI_RELEASE_LANE, '${{ vars.CI_RELEASE_LANE }}');
-  assert.equal(step.env.CI_RELEASE_CADENCE, '${{ vars.CI_RELEASE_CADENCE }}');
+  assert.equal(step.env.CI_RELEASE_LANE, expr('vars.CI_RELEASE_LANE'));
+  assert.equal(step.env.CI_RELEASE_CADENCE, expr('vars.CI_RELEASE_CADENCE'));
   assert.equal(wf.jobs.cadence.permissions['pull-requests'], 'write');
   assert.equal(wf.jobs.cadence.permissions.issues, undefined, 'labels on a PR need only pull-requests: write');
 });
@@ -286,7 +288,7 @@ test('WIRING: release.yml labels on regeneration only with the cadence off, and 
   assert.equal(hold.if, `${base} && vars.CI_RELEASE_CADENCE == 'on'`);
   assert.equal(hold.run, 'node scripts/ci-release-cadence.mjs --regenerated');
   assert.equal(hold['continue-on-error'], true, 'a hold failure never fails a release run');
-  assert.equal(hold.env.PR, '${{ steps.changesets.outputs.pr-number }}');
+  assert.equal(hold.env.PR, expr('steps.changesets.outputs.pr-number'));
   assert.equal(steps.indexOf(hold), steps.indexOf(label) + 1);
 });
 

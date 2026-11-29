@@ -29,6 +29,7 @@
 
 import type { MeshData } from './types.js';
 import { buildFlatMesh, readFlatBlock, readFlatColumns, type FlatColumns } from './parquet-flat-rows.js';
+import { meshSlabs, type MeshBufferOptions } from './typed-array-slab.js';
 import { readSourceId, transformFields } from './parquet-columns.js';
 import type { ArrowTableLike } from './parquet-tables.js';
 
@@ -139,6 +140,7 @@ export function buildSharedShapesFromTables(
   indexArrow: ArrowTableLike,
   tracker?: SharedShapeTracker,
   streamWide = tracker !== undefined,
+  options?: MeshBufferOptions, // `sharedBuffers`: the copied blocks view a few batch buffers (`ParseRequestOptions`)
 ): SharedShapeGeometry {
   const c = readFlatColumns(meshArrow, vertexArrow, indexArrow);
   const counts = new Map<string, number>();
@@ -149,19 +151,24 @@ export function buildSharedShapesFromTables(
     if (key !== null) counts.set(key, (counts.get(key) ?? 0) + 1);
   }
 
+  const isShared = (key: string | null): key is string => key !== null && ((counts.get(key) ?? 0) > 1 || tracker?.seen.has(key) === true);
+  // Slabs sized for the blocks this batch copies: every unshared row, and each shape's block once.
+  const firstOfShape = new Set<string>();
+  const slabs = options?.sharedBuffers ? meshSlabs(c.meshCount, c.vertexStarts, c.vertexCounts, c.indexStarts, c.indexCounts, options,
+    (i) => { const key = keys[i]; return !isShared(key) || (!firstOfShape.has(key) && firstOfShape.add(key) !== undefined); }) : undefined;
   const meshes: MeshData[] = [];
   const shapes = new Map<string, SharedShape>();
   for (let i = 0; i < c.meshCount; i++) {
     const key = keys[i];
-    const shared = key !== null && ((counts.get(key) ?? 0) > 1 || tracker?.seen.has(key) === true);
+    const shared = isShared(key);
     if (!shared) {
-      meshes.push(buildFlatMesh(c, i));
+      meshes.push(buildFlatMesh(c, i, slabs));
       if (key !== null && tracker) tracker.flat.set(key, (tracker.flat.get(key) ?? 0) + 1);
       continue;
     }
     let shape = shapes.get(key);
     if (!shape) {
-      const block = readFlatBlock(c, i);
+      const block = readFlatBlock(c, i, slabs);
       const flatBefore = tracker?.flat.get(key) ?? 0;
       shape = { vertex_start: c.vertexStarts[i], index_start: c.indexStarts[i], stream_wide: streamWide,
         ...(flatBefore > 0 ? { flat_before: flatBefore } : {}), ...block, occurrences: [] };

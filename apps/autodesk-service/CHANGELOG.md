@@ -1,5 +1,12 @@
 # @ifc-lite/autodesk-service
 
+## 0.1.3
+
+### Patch Changes
+
+- Updated dependencies [[`5d2a1c4`](https://github.com/LTplus-AG/ifc-lite/commit/5d2a1c4e95b45f8b782d7d8411ab05a51be3e25c)]:
+  - @ifc-lite/plugin-api@0.7.0
+
 ## 0.1.2
 
 ### Patch Changes

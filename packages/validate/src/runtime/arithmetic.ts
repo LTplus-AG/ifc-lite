@@ -5,8 +5,8 @@
 /** EXPRESS arithmetic, string concatenation and aggregate set operators. */
 
 import { EvaluationError } from './errors.js';
-import { eq, same } from './compare.js';
-import { copyAggregate, ELEMENT_TYPE, Ref, BinaryValue, EnumValue, StepReal, Typed, isAggregate, isSet, markAggregate, markSet, aggregateKind, num, prim, type Aggregate, type Value } from './values.js';
+import { same } from './compare.js';
+import { copyAggregate, ELEMENT_TYPE, StepReal, Typed, isAggregate, isSet, markAggregate, markSet, aggregateKind, num, prim, type Aggregate, type Value } from './values.js';
 
 function realOperand(v: Value): boolean {
   while (v instanceof Typed) v = v.value;
@@ -30,61 +30,20 @@ function aggregateOperand(value: Value): Value {
 }
 
 function takeOccurrence(items: Aggregate, member: Value): boolean {
-  const at = items.findIndex(item => item === member || same(item, member) === true);
+  const at = items.findIndex(item => same(item, member) === true);
   if (at === -1) return false;
   items.splice(at, 1);
   return true;
 }
 
 function contains(agg: Aggregate, v: Value): boolean {
-  return agg.some((x) => x === v || same(x, v) === true);
+  return agg.some((x) => same(x, v) === true);
 }
 
-/** Identity key for SET membership: value for primitives and enumerations, `undefined` for structured values. */
-function memberKey(v: Value): string | undefined {
-  if (v instanceof Typed) {
-    const inner = memberKey(v.value);
-    return inner === undefined ? undefined : JSON.stringify([v.type.toUpperCase(), inner]);
-  }
-  const p = prim(v);
-  switch (typeof p) {
-    case 'string': return `s${p}`;
-    case 'number': return `n${p}`;
-    case 'boolean': return `b${p}`;
-  }
-  if (p instanceof Ref) return `ref:${p.id}`;
-  if (p instanceof BinaryValue) return `binary:${p.hex}`;
-  return p instanceof EnumValue ? `e${p.name}` : undefined;
-}
-
-/** Members of `items` appended to `base` (itself already unique), keeping SET uniqueness. */
+/** Append members using the same instance-equality comparison as IN and intersection. */
 export function uniqueMembers(items: Aggregate, base: Aggregate = []): Aggregate {
   const out = copyAggregate(base);
-  const keys = new Set<string>();
-  const taggedValues = new Set<string>();
-  const objects = new Set<Value>();
-  const structured: Value[] = [];
-  const remember = (x: Value) => {
-    const key = memberKey(x);
-    if (key !== undefined) {
-      keys.add(key);
-      if (x instanceof Typed) taggedValues.add(memberKey(prim(x))!);
-    }
-    else if (isAggregate(x) || x instanceof Typed) structured.push(x);
-    else objects.add(x);
-  };
-  for (const x of out) remember(x);
-  for (const x of items) {
-    const key = memberKey(x);
-    // A bare primitive equals a tagged copy of that value, while two tagged
-    // members must agree on their defined type as well.
-    const seen = key !== undefined
-      ? keys.has(key) || (x instanceof Typed ? keys.has(memberKey(prim(x))!) : taggedValues.has(key))
-      : (isAggregate(x) || x instanceof Typed) ? structured.some(y => eq(x, y) === true) : objects.has(x);
-    if (seen) continue;
-    remember(x);
-    out.push(x);
-  }
+  for (const item of items) if (!contains(out, item)) out.push(item);
   return markSet(out);
 }
 
@@ -109,7 +68,7 @@ function isAggregateMember(container: Value, member: Value): boolean {
     const tag = member.type.toUpperCase();
     if (type.name.toUpperCase() === tag) return true;
     const choice = schema?.type(type.name);
-    if (choice?.kind === 'select') return choice.items.some(name => name.toUpperCase() === tag);
+    if (choice?.kind === 'select') return schema?.selectMembers?.(type.name).has(tag) ?? choice.items.some(name => name.toUpperCase() === tag);
   }
   // A separately named or anonymous aggregate may have the same underlying type.
   let base = type.k === 'aggregate' ? type : schema?.aggregateType(type);

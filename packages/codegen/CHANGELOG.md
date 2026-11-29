@@ -1,5 +1,31 @@
 # @ifc-lite/codegen
 
+## 1.21.2
+
+### Patch Changes
+
+- [#11934](https://github.com/LTplus-AG/ifc-lite/pull/11934) [`6a43722`](https://github.com/LTplus-AG/ifc-lite/commit/6a437225a4dfc80e1110e1a6f46e02930b645561) Thanks [@louistrue](https://github.com/louistrue)! - Copy aggregate and SELECT function parameters on entry, and preserve custom-schema validation identities.
+
+## 1.21.1
+
+### Patch Changes
+
+- [#11898](https://github.com/LTplus-AG/ifc-lite/pull/11898) [`659c6a0`](https://github.com/LTplus-AG/ifc-lite/commit/659c6a04b3f4f39ce749b03b8e3c6bee846aa043) Thanks [@louistrue](https://github.com/louistrue)! - Detect duplicate derived SET and BAG keys regardless of member order, including inside nested aggregates.
+
+## 1.21.0
+
+### Minor Changes
+
+- [#11646](https://github.com/LTplus-AG/ifc-lite/pull/11646) [`88804a7`](https://github.com/LTplus-AG/ifc-lite/commit/88804a7468612e15a47c0febe09faccc3761742b) Thanks [@louistrue](https://github.com/louistrue)! - `@ifc-lite/codegen` compiles the constraint side of an EXPRESS schema as well as its types. `generateValidators(source)` (CLI: `--validators <dir>`) translates every WHERE rule, DERIVE expression, FUNCTION and global RULE to TypeScript, and emits schema tables and zod 4 schemas for the authoring form of every entity and type, for the `@ifc-lite/validate` runtime. A construct it cannot compile is listed with its reason in the generated coverage, never dropped. All rules of IFC2X3 TC1, IFC4 ADD2 TC1 and IFC4X3 compile. Translator by @quotentiroler.
+
+### Patch Changes
+
+- [#11758](https://github.com/LTplus-AG/ifc-lite/pull/11758) [`2ee738e`](https://github.com/LTplus-AG/ifc-lite/commit/2ee738e50b0d37eed044b680811520349b110cc6) Thanks [@louistrue](https://github.com/louistrue)! - Generate smaller Rust implementations of `Clone` and `Debug` for the public IFC entity type while preserving entity names and owned unknown keywords.
+
+- [#11658](https://github.com/LTplus-AG/ifc-lite/pull/11658) [`1e418d8`](https://github.com/LTplus-AG/ifc-lite/commit/1e418d89a56aec65a0b771266de9c30133fbebeb) Thanks [@louistrue](https://github.com/louistrue)! - Generate the IFC type surface from tokenised EXPRESS declarations and retain both IFC2X3 IfcSweptSurface WHERE rules.
+- Updated dependencies [[`8d1fbf1`](https://github.com/LTplus-AG/ifc-lite/commit/8d1fbf13e6a7b5182113139b401f4df8c937bae0), [`7f1c9e9`](https://github.com/LTplus-AG/ifc-lite/commit/7f1c9e9e528a6eeab0c17014253a1eaea9697b16)]:
+  - @ifc-lite/data@7.1.0
+
 ## 1.20.0
 
 ### Minor Changes

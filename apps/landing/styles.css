@@ -219,7 +219,8 @@ html[data-theme="dusk"] .theme-toggle .icon-sun { display: block; }
 }
 .brand {
   display: flex; align-items: center; gap: 11px; font-weight: 800;
-  letter-spacing: 0.04em; font-size: 15px; text-transform: uppercase;
+  /* The name is always "IFClite": never uppercase the wordmark. */
+  letter-spacing: 0.01em; font-size: 16px; text-transform: none;
   font-variation-settings: var(--wide);
 }
 .brand-mark {
@@ -614,7 +615,7 @@ html[data-theme="dusk"] .hero-grid { opacity: 0.35; }
 .be { background: var(--bg-card); border: 1px solid var(--ink); display: flex; flex-direction: column; }
 .be-controls { padding: 14px 18px; border-bottom: 1px solid var(--line); background: var(--bg-2); display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
 .be-legend { display: flex; gap: 10px; flex-wrap: wrap; }
-.be-chip { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--ink-2); font-family: var(--mono); white-space: nowrap; text-transform: uppercase; letter-spacing: 0.03em; }
+.be-chip { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--ink-2); font-family: var(--mono); white-space: nowrap; letter-spacing: 0.01em; } /* engine names are proper names: no uppercase */
 .be-chip-dot { width: 9px; height: 9px; background: var(--ink-3); display: inline-block; }
 .be-chip.us .be-chip-dot { background: var(--red); }
 .be-chip.us.shade-light .be-chip-dot { background: color-mix(in srgb, var(--red) 55%, var(--bg-card)); }

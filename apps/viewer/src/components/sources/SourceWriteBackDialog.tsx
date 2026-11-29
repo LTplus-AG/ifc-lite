@@ -21,7 +21,8 @@ export function SourceWriteBackDialog({ modelId, onClose }: { modelId: string; o
   const host = useSourceHost(), { t } = useTranslation();
   const [binding] = useState(() => bindSourceModel(modelId));
   const provider = binding && host.get(binding.tag.provider);
-  if (binding && provider) return <BoundWriteBackDialog binding={binding} provider={provider} onClose={onClose} />;
+  const modes = binding ? writeBackModes(provider ?? undefined, binding.tag.containerId) : [];
+  if (binding && provider && modes.length) return <BoundWriteBackDialog binding={binding} provider={provider} modes={modes} onClose={onClose} />;
   return <Dialog open onOpenChange={open => { if (!open) onClose(); }}><DialogContent>
     <DialogHeader><DialogTitle>{t('sources.writeBack.open')}</DialogTitle><DialogDescription>{t('sources.writeBack.unavailable')}</DialogDescription></DialogHeader>
     <Button onClick={onClose}>{t('sources.writeBack.close')}</Button>
@@ -30,18 +31,21 @@ export function SourceWriteBackDialog({ modelId, onClose }: { modelId: string; o
 
 const MODE_LABELS = { 'new-version': 'sources.writeBack.newVersion', 'new-file': 'sources.writeBack.newFile', 'new-location': 'sources.writeBack.newLocation' } as const;
 
+const CONFLICT_ALERTS = { 'stale-base': 'sources.writeBack.staleBase', 'name-exists': 'sources.writeBack.nameExists', 'destination-refused': 'sources.writeBack.refused' } as const;
+
 /** The one problem worth showing, if any. A stale binding outranks the outcome that reported it. */
 function alertKey(current: boolean, outcome: SaveSourceOutcome | null) {
   if (!current || outcome?.kind === 'model-changed') return 'sources.writeBack.modelChanged' as const;
-  if (outcome?.kind === 'conflict') return outcome.conflict.kind === 'stale-base' ? 'sources.writeBack.staleBase' as const : 'sources.writeBack.nameExists' as const;
+  if (outcome?.kind === 'conflict') return CONFLICT_ALERTS[outcome.conflict.kind];
   if (outcome?.kind === 'invalid-destination') return 'sources.writeBack.invalidDestination' as const;
   if (outcome?.kind === 'unavailable') return 'sources.writeBack.unavailable' as const;
   return null;
 }
 
-function BoundWriteBackDialog({ binding, provider, onClose }: { binding: WriteBackBinding; provider: FileSourceProvider; onClose: () => void }) {
+function BoundWriteBackDialog({ binding, provider, modes, onClose }: {
+  binding: WriteBackBinding; provider: FileSourceProvider; modes: readonly WriteBackMode[]; onClose: () => void;
+}) {
   const host = useSourceHost(), { t } = useTranslation();
-  const modes = writeBackModes(provider);
   const [mode, setMode] = useState<WriteBackMode>(modes.includes('new-version') ? 'new-version' : modes[0] ?? 'new-file');
   const [fileName, setFileName] = useState(`${binding.name.replace(/\.ifc$/i, '')}-edited.ifc`);
   const [folder, setFolder] = useState({ id: '', name: '' });
@@ -70,8 +74,10 @@ function BoundWriteBackDialog({ binding, provider, onClose }: { binding: WriteBa
       </DialogHeader>
       {saved ? <>
         <output className="block">{t('sources.writeBack.saved')}</output>
-        {!saved.linked && <p role="alert">{t('sources.writeBack.savedUnlinked')}</p>}
-        <SourceWriteBackHistory provider={provider} ctx={ctx} projectId={binding.tag.projectId} file={saved.result.file} created={saved.result.revision} />
+        {saved.result.revision ? <>
+          {!saved.linked && <p role="alert">{t('sources.writeBack.savedUnlinked')}</p>}
+          <SourceWriteBackHistory provider={provider} ctx={ctx} projectId={binding.tag.projectId} file={saved.result.file} created={saved.result.revision} />
+        </> : <p role="alert">{t('sources.writeBack.savedRevisionUnknown')}</p>}
       </> : <form onSubmit={event => { event.preventDefault(); void submit(); }} className="space-y-3">
         <fieldset disabled={busy} className="space-y-3">
           <SegmentedControl label={t('sources.writeBack.mode')} value={mode}
@@ -87,7 +93,7 @@ function BoundWriteBackDialog({ binding, provider, onClose }: { binding: WriteBa
           <p className="text-sm text-muted-foreground">{t('sources.writeBack.base', { revision: binding.tag.revisionId })}</p>
           <label className="flex items-start gap-2 text-sm"><Checkbox checked={confirmed} onCheckedChange={setConfirmed} />{t('sources.writeBack.confirm')}</label>
         </fieldset>
-        {problem && <p role="alert">{t(problem)}</p>}
+        {problem && <p role="alert">{t(problem, { reason: outcome?.kind === 'conflict' && outcome.conflict.kind === 'destination-refused' ? outcome.conflict.reason : '' })}</p>}
         {error && <p role="alert">{t('sources.writeBack.failed', { reason: error })}</p>}
         <Button type="submit" disabled={busy || !confirmed || !current || (mode === 'new-location' && !folder.id)}>{t(busy ? 'sources.writeBack.saving' : 'sources.writeBack.save')}</Button>
       </form>}

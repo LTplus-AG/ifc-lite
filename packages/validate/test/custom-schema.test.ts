@@ -1096,6 +1096,21 @@ END_RULE; END_SCHEMA;`);
   ]);
 });
 
+it('checks reference-valued aggregate constructors against the STEP population (#11647)', async () => {
+  const { schema, schemas, coverage } = generated(`SCHEMA S; ENTITY Node; END_ENTITY;
+TYPE Choice = SELECT (Node); END_TYPE; TYPE Links = LIST OF Choice; END_TYPE; TYPE Alias = Links; END_TYPE;
+TYPE Numbers = LIST OF INTEGER; END_TYPE;
+ENTITY Probe; Link : Node; N : INTEGER;
+WHERE RefCount : SIZEOF(Alias([Link])) = N; LocalCount : SIZEOF(Numbers([N])) = N; END_ENTITY; END_SCHEMA;`);
+  expect(coverage.unsupported).toEqual([]);
+  expect(schemas.Probe.safeParse({ Link: { ref: 1 }, N: 1 }).success).toBe(true);
+  expect(schemas.Probe.safeParse({ Link: { ref: 1 }, N: 2 }).error?.issues).toMatchObject([
+    { message: expect.stringContaining('Probe.LocalCount') },
+  ]);
+  const report = await validateStepText('DATA;#1=NODE();#2=PROBE(#1,1);#3=PROBE(#1,2);ENDSEC;', { schema, categories: ['entity_rule'] });
+  expect(report.findings.map(f => [f.instance, f.rule])).toEqual([[3, 'Probe.RefCount'], [3, 'Probe.LocalCount']]);
+});
+
 it('checks function-local declaration bounds before selecting authoring refinements (#11647)', async () => {
   const { schemas, schema, coverage } = generated(`SCHEMA S;
 ENTITY Node; END_ENTITY;

@@ -173,8 +173,13 @@ function checkAncestorAgainstFacet(
     };
   }
 
-  // Match the case-sensitive uppercase EXPRESS class name.
-  if (!matchConstraint(facet.entity.name, parent.entityType.toUpperCase())) {
+  // Patterns and enumerations match the uppercase EXPRESS class name. Keep
+  // the prior simpleValue behavior, which accepts the parser's PascalCase.
+  const entityNameMatches =
+    facet.entity.name.type === 'simpleValue'
+      ? matchConstraint(facet.entity.name, parent.entityType, { caseInsensitive: true })
+      : matchConstraint(facet.entity.name, parent.entityType.toUpperCase());
+  if (!entityNameMatches) {
     const relationName = describeRelation(facet);
 
     return {

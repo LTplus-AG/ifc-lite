@@ -1047,6 +1047,15 @@ describe('checkPartOfFacet', () => {
     expect(result.passed).toBe(true);
   });
 
+  it('preserves PascalCase simpleValue matching for partOf entity names', () => {
+    const facet: IDSPartOfFacet = {
+      type: 'partOf',
+      relation: 'IfcRelContainedInSpatialStructure',
+      entity: { type: 'entity', name: sv('IfcBuildingStorey') },
+    };
+    expect(checkPartOfFacet(facet, 1, accessor).passed).toBe(true);
+  });
+
   it('fails when parent entity type does not match constraint', () => {
     const facet: IDSPartOfFacet = {
       type: 'partOf',

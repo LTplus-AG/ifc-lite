@@ -226,7 +226,10 @@ bytes, ...), `2` delta then shuffle (for indices).
 Decision: LZ4 block with the shuffle filters, chosen per section by the tiler.
 The exact default per section type is fixed in phase 1 from measured ratios on
 the reference models; because filter and codec are per section in the
-directory, that choice is not a format change.
+directory, choosing among the filters and codecs `t1` defines is not a format
+change. A new filter or codec value is: a `t1` reader cannot decode a required
+section such as `RECORDS` written with it, so using one on a required section
+needs `rev` + 1 (see [6.3](#63-versioning-and-format-bumps)).
 
 Rejected:
 
@@ -351,34 +354,50 @@ shifted by `L` equals `c`. The tree is strict: every leaf has one parent chain.
   `clamp(floor(f64(p) * (1 / s)), -65536, 65535)` per axis. Clusters are separate
   per palette slot.
 - A cluster's position is the mean of its input vertices, summed in `f64` in
-  input order, stored as `f32`. Its feature id is the id of the first vertex
-  that created it.
+  input order, stored as `f32`. A cluster carries only a position, never an
+  element id.
+- An emitted triangle carries the id of the element it came from on all three
+  corners, so a corner shared with another element's triangle still names its
+  own element.
 - A triangle with two corners in one cluster is dropped. A triangle whose
-  unordered cluster triple was already emitted in its slot is dropped.
+  unordered cluster triple was already emitted in its slot **by the same
+  element** is dropped. Coincident triangles from different elements are never
+  deduplicated: each keeps its own element id, so hiding, isolating or
+  recolouring one of them at proxy distance leaves the other's triangle in
+  place.
 
-This is the rule of `draw-stream-proxy-worker.ts` with one change: the origin is
-the nominal node corner instead of the centre of the content box, so the grid
-does not depend on the data and adjacent nodes cluster on one global grid.
+This is the rule of `draw-stream-proxy-worker.ts` with two changes. First, the
+origin is the nominal node corner instead of the centre of the content box, so
+the grid does not depend on the data and adjacent nodes cluster on one global
+grid. Second, the worker deduplicates by cluster triple and slot alone and gives
+each corner the id of the vertex that created its cluster. When two same-colour
+elements have coincident triangles, it drops the second element's triangle, and
+isolating that element at proxy distance shows nothing. R8 deduplicates per
+element and takes the id from the triangle. The worker adopts both changes for
+tiled slots in phase 1, together with the fixture update described in
+[Golden fixture](#golden-fixture).
 
 **R9 Order.** Inside a tile, groups are ordered by (lattice level, window,
 palette slot, id page), and draw ranges inside a group by (`expressId`, emission
 ordinal). The tiler sorts; nothing depends on thread scheduling.
 
 A proxy tile stores, per palette slot, cluster positions (`f32`, relative to
-`N`), cluster feature ids (`u32`) and `u32` triangle indices. The client expands
-that to the flat-shaded 28-byte vertices the proxy pipeline draws (face normal
-per triangle), which is the second loop of today's worker. Shipping the indexed
+`N`), `u32` triangle indices and one feature id (`u32`) per triangle (R8). The
+client expands that to the flat-shaded 28-byte vertices the proxy pipeline draws
+(face normal per triangle, the triangle's feature id on its three corners), which
+is the second loop of today's worker. Shipping the indexed
 form is several times smaller than shipping the expanded vertices.
 
 ### Where this differs from the renderer today
 
-The renderer currently has three related rules, and only one of them is R4:
+The renderer currently has three related cell rules, and only one of them is R4:
 
 | Site | Rule today | For tiled slots |
 | --- | --- | --- |
 | `chunkCellKey` (Scene buckets) | Anchor, `floor(/ 32)` | Unchanged: this is R4 |
 | `buildStreamNodes` (stream leaf nodes) | Centre of the batch box, `floor(/ 32)` | The tile's cell, taken from the manifest |
 | `HlodTree.build` (level 1 membership) | Centre of the piece box, `floor(/ 64)` | `cell >> 1` (R7), taken from the manifest |
+| `draw-stream-proxy-worker.ts` (proxy dedupe) | Cluster triple per slot; corner id from the cluster's first vertex | Per element; triangle id from its element (R8) |
 
 Because today's level-1 membership is by box centre, a piece can sit in a
 level-1 node that is not the parent of its leaf cell. `linkHlodLeaves` handles
@@ -408,7 +427,11 @@ as it is and appears only as the group window.
 - `clustering`: a small triangle soup with the expected cluster coordinate per
   vertex and the surviving triangles (corner ids and centroid bits): a survivor,
   a duplicate, a collapsed triangle, a second colour slot, the negative side, a
-  vertex on a cluster face and a reversed duplicate.
+  vertex on a cluster face and a reversed duplicate. The duplicate and the
+  reversed duplicate belong to elements other than the survivor's. They pin the
+  worker as it is today, which drops them. Under R8 both survive with their own
+  element ids, so phase 1 updates those two expectations when the worker adopts
+  R8.
 
 Floats are stored as bit patterns in hex, so no JSON number parser is part of
 the contract.
@@ -811,8 +834,8 @@ them is eager:
 
 | Kind | Example | What happens |
 | --- | --- | --- |
-| Container | New filter, new optional section | Not a bump: readers skip unknown sections |
-| Tiling (`rev` + 1) | Different part rule, new required section | The new tileset is built from the stored one, tile by tile, without the IFC: on first open of that model, in the background, under admission |
+| Container | New optional section; a different choice among the filters and codecs `t1` defines | Not a bump: readers skip unknown sections and already decode every `t1` filter and codec |
+| Tiling (`rev` + 1) | New filter or codec value on a required section (a `t1` reader cannot decode `RECORDS` written with it), different part rule, new required section | The new tileset is built from the stored one, tile by tile, without the IFC: on first open of that model, in the background, under admission |
 | Geometry (`GEOMETRY_REVISION` + 1) | Mesh output changed | A new prepare from the source, on first open of that model, under admission |
 
 In both bump cases the old tileset keeps being served until the new one is

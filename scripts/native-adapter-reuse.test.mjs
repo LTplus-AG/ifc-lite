@@ -288,7 +288,7 @@ test('test.yml wires reuse behind NATIVE_ADAPTER_REUSE=on, and shadow runs the s
   ];
   for (const [fn, expected] of cases) {
     const mutated = fn(TEXT);
-    assert.notEqual(mutated, TEXT, `mutation anchor drifted: ${expected}`); // @source-text-assertion-ok mutation anchor guard, not a subject assertion
+    assert.notEqual(mutated, TEXT, `mutation anchor drifted: ${expected}`);
     const problems = reuseWiringProblems(mutated);
     assert.ok(problems.some((p) => p.includes(expected)), `${expected}:\n${problems.join('\n')}`); // @source-text-assertion-ok the subject IS the workflow wiring; each case mutates test.yml and expects the guard to report it
   }
@@ -299,7 +299,7 @@ function aggregateVerdict(values) {
   const block = jobBlock(TEXT, 'test');
   const from = block.indexOf('          na_result=');
   const to = block.indexOf('          exit $fail', from);
-  assert.ok(from > 0 && to > from, 'the aggregate carries the reuse block'); // @source-text-assertion-ok mutation anchor guard, not a subject assertion
+  assert.ok(from > 0 && to > from, 'the aggregate carries the reuse block');
   const script = block.slice(from, to).replace(/\$\{\{\s*([\w.-]+)\s*\}\}/g, (_, k) => {
     assert.ok(k in values, `no value for ${k}`);
     return values[k];

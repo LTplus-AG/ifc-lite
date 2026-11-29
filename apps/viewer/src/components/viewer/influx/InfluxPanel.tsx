@@ -101,8 +101,9 @@ export function InfluxPanel() {
       <output className="block">{t('influx.loaded', { samples: data.history.rows.length })}</output>
       {match ? <InfluxReading name={match.target.Name} globalId={match.target.GlobalId} row={match.row} history={historyOf(match.target.GlobalId)} unit={config.unit} /> : contained.length ? null : <p>{t('influx.select')}</p>}
       {contained.length > 0 ? <div className="space-y-2">
-        <h3 className="font-semibold">{t('influx.contained', { count: sensorReadings.length })}</h3>
-        {sensorReadings.length ? sensorReadings.map(item => <InfluxReading key={`${item.target.modelId}:${item.target.expressId}`} name={item.target.Name} globalId={item.target.GlobalId} row={item.row} history={historyOf(item.target.GlobalId)} unit={config.unit} />) : <p>{t('influx.containedNone')}</p>}
+        <h3 className="font-semibold">{t('influx.contained', { count: contained.length })}</h3>
+        {sensorReadings.map(item => <InfluxReading key={`${item.target.modelId}:${item.target.expressId}`} name={item.target.Name} globalId={item.target.GlobalId} row={item.row} history={historyOf(item.target.GlobalId)} unit={config.unit} />)}
+        {contained.length > sensorReadings.length && <p className="text-xs text-muted-foreground">{t('influx.containedMissing', { count: contained.length - sensorReadings.length })}</p>}
       </div> : null}
       {(['unmatched', 'ambiguous'] as const).map(kind => <div key={kind}>
         <h3 className="font-semibold">{t(`influx.${kind}`, { count: joined?.[kind].length ?? 0 })}</h3>

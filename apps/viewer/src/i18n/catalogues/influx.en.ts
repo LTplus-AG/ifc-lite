@@ -22,7 +22,7 @@ export const influxEn = {
   'influx.history': 'History for {name}: {samples} samples',
   'influx.timestamp': 'Latest sample: {time}',
   'influx.contained': 'Sensors in this space ({count})',
-  'influx.containedNone': 'No sensor in this space has a reading.',
+  'influx.containedMissing': 'Without a unique reading: {count}. See Unmatched or Ambiguous.',
   'influx.unmatched': 'Unmatched series ({count})',
   'influx.ambiguous': 'Ambiguous series ({count}) — no assignment made',
   'influx.none': 'None',

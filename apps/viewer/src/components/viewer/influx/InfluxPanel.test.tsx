@@ -130,12 +130,13 @@ DATA;
 #5=IFCSPACE('${guid(5)}',$,'Office',$,$,$,$,$,.ELEMENT.,.INTERNAL.,$);
 #6=IFCSENSOR('${guid(6)}',$,'T-in-office',$,$,$,$,$,.TEMPERATURESENSOR.);
 #7=IFCSENSOR('${guid(7)}',$,'T-on-storey',$,$,$,$,$,.TEMPERATURESENSOR.);
+#9=IFCSENSOR('${guid(9)}',$,'T-no-series',$,$,$,$,$,.TEMPERATURESENSOR.);
 #8=IFCSPACE('${guid(8)}',$,'Empty room',$,$,$,$,$,.ELEMENT.,.INTERNAL.,$);
 #10=IFCRELAGGREGATES('${guid(10)}',$,$,$,#1,(#2));
 #11=IFCRELAGGREGATES('${guid(11)}',$,$,$,#2,(#3));
 #12=IFCRELAGGREGATES('${guid(12)}',$,$,$,#3,(#4));
 #13=IFCRELAGGREGATES('${guid(13)}',$,$,$,#4,(#5,#8));
-#14=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid(14)}',$,$,$,(#6),#5);
+#14=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid(14)}',$,$,$,(#6,#9),#5);
 #15=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid(15)}',$,$,$,(#7),#4);
 ENDSEC;
 END-ISO-10303-21;
@@ -153,11 +154,12 @@ test('#11992 selecting an IfcSpace also lists readings of sensors contained in i
   ['http://localhost:8086', 'spike', 'monitoring', 'environment', 'temperature', 'ifc_guid'].forEach((value, index) => type(inputs[index], value));
   type(inputs[7], 'valid-token-11992');
   click(ui.querySelector('button')!);
-  await waitFor(() => /Sensors in this space \(1\)/.test(ui.textContent ?? ''), 'contained sensor readings');
+  await waitFor(() => /Sensors in this space \(2\)/.test(ui.textContent ?? ''), 'contained sensor readings');
   const text = ui.textContent ?? '';
   assert.match(text, /Office/);
   assert.match(text, /T-in-office/);
   assert.match(text, /Latest: 23.5/);
+  assert.match(text, /Without a unique reading: 1/, 'a contained sensor with no series is counted, not dropped');
   assert.doesNotMatch(text, /T-on-storey/, 'a sensor on the storey is not inside the space');
   assert.doesNotMatch(text, /Latest: 31/);
 

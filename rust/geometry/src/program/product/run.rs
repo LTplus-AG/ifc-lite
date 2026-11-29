@@ -55,7 +55,7 @@ impl ProductControl<'_> {
                     };
                     match offset {
                         Ok(offset) => self.child(item, offset, router),
-                        Err(error) => self.item_failed(&item, error, router),
+                        Err(error) => Action::Complete(Err(error)),
                     }
                 }
                 Action::Cache { item, .. } => {
@@ -84,7 +84,7 @@ impl ProductControl<'_> {
                         };
                         control.accept(reply, router);
                     }
-                    self.mapping_next(router).ok_or(ProgramError::Outstanding)?
+                    self.mapping_next().ok_or(ProgramError::Outstanding)?
                 }
                 Action::Merge(_) => {
                     let Action::Merge(parts) = std::mem::replace(&mut self.action, Action::Taken) else {

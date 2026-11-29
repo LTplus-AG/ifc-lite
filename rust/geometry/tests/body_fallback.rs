@@ -140,32 +140,6 @@ fn rtc_votes_for_far_fallback_after_unsupported_direct_body() {
     }
 }
 
-#[test]
-fn a_failed_mapped_body_falls_back() {
-    // A mapped Body whose mapping fails past admission (a MappingSource that is
-    // no IfcRepresentationMap, a dangling or wrong-type MappingTarget, a
-    // dangling MappingOrigin), beside the 12-triangle Body-FallBack box. Each
-    // failure is a recorded drop, so styled and merged walks both fall back.
-    for mapped in ["IFCMAPPEDITEM(#2,#68)", "IFCMAPPEDITEM(#124,#999)", "IFCMAPPEDITEM(#124,#2)", "IFCMAPPEDITEM(#204,#68)"] {
-        let model = include_str!("fixtures/body_fallback.ifc").replace(
-            "ENDSEC;\nEND-ISO-10303-21;",
-            &format!(
-                "#200={mapped};\n\
-                 #201=IFCSHAPEREPRESENTATION(#6,'Body','MappedRepresentation',(#200));\n\
-                 #202=IFCBUILDINGELEMENTPROXY('0000000000000000000202',$,'Failed mapped body',$,$,#3,#203,$,.NOTDEFINED.);\n\
-                 #203=IFCPRODUCTDEFINITIONSHAPE($,$,(#201,#120));\n\
-                 #204=IFCREPRESENTATIONMAP(#999,#55);\n\
-                 ENDSEC;\nEND-ISO-10303-21;"
-            ),
-        );
-        assert!(model.contains("#202="), "fixture footer changed");
-        let mut decoder = EntityDecoder::new(model.as_bytes());
-        let router = GeometryRouter::new();
-        assert_eq!(triangles(202, &mut decoder, &router), (12, 12), "{mapped}");
-        assert_eq!(router.take_unsupported_items().get("IfcMappedItem"), Some(&2), "{mapped}: one drop per walk");
-    }
-}
-
 /// The fixture with product #210 whose representations are `reps`, plus `extra` entities.
 fn with_product_210(reps: &str, extra: &str) -> String {
     include_str!("fixtures/body_fallback.ifc").replace(

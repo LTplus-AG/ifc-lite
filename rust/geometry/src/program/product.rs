@@ -67,13 +67,12 @@ pub(super) enum ProductOutput {
 /// What a mapping child's output becomes.
 #[derive(Clone, Copy)]
 enum Role {
-    /// A merged mapped item's frame parts (#6446), by the item's id.
-    Parts(u32),
+    /// A merged mapped item's frame parts (#6446).
+    Parts,
     /// A raw mapped item meshed in its element frame: one mesh (#5698).
     Single(u32),
-    /// A styled item's sub-meshes, appended to the walk's collection from
-    /// `start`, by the item's id.
-    Styled { id: u32, start: usize },
+    /// A styled item's sub-meshes, appended to the walk's collection.
+    Styled,
 }
 
 enum Action {

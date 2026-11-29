@@ -34,7 +34,7 @@ impl<'a> ProductControl<'a> {
             ProductReply::Mapping(reply) => {
                 let Child::Mapping(control) = &mut self.child else { return };
                 control.accept(reply, router);
-                let Some(next) = self.mapping_next(router) else { return };
+                let Some(next) = self.mapping_next() else { return };
                 next
             }
             reply => {
@@ -59,10 +59,13 @@ impl<'a> ProductControl<'a> {
                 self.child = Child::None;
                 Some(match result {
                     Ok(mesh) => self.mesh_done(Ok(mesh), id, raw),
-                    Err(error) => {
-                        let item = item.clone();
-                        self.item_failed(&item, error, router)
+                    Err(error) if self.fallback.is_some() => {
+                        match MappingControl::drop_styled_root(item, error, router) {
+                            Ok(()) => self.advance(),
+                            Err(error) => Action::Complete(Err(error)),
+                        }
                     }
+                    Err(error) => Action::Complete(Err(error)),
                 })
             }
             Action::StyledCache { .. } => {
@@ -79,33 +82,13 @@ impl<'a> ProductControl<'a> {
 
     /// The next action once the mapping child has completed; `None` while it
     /// still has steps.
-    pub(super) fn mapping_next(&mut self, router: &GeometryRouter) -> Option<Action> {
+    pub(super) fn mapping_next(&mut self) -> Option<Action> {
         let Child::Mapping(control) = &mut self.child else { return None };
         let Action::Mapping { role } = &self.action else { return None };
         let result = control.take_result()?;
         let role = *role;
-        // A failed styled item that falls through to `advance` takes the
-        // walk's collection back, without anything the item itself added.
-        if let (Role::Styled { start, .. }, Err(_), Some(_)) = (role, &result, &self.fallback) {
-            let mut meshes = control.take_styled_meshes();
-            meshes.parts.truncate(start);
-            self.body = Body::Sink(Sink::Styled(meshes));
-        }
         self.child = Child::None;
-        Some(self.mapping_done(result, role, router))
-    }
-
-    /// A failed top-level item. While a later body tier remains it is a
-    /// recorded drop, as in the styled walk: the tier keeps its other items,
-    /// and an empty tier moves on. A program stop ends the product.
-    pub(super) fn item_failed(&mut self, item: &DecodedEntity, error: Error, router: &GeometryRouter) -> Action {
-        if self.fallback.is_none() {
-            return Action::Complete(Err(error));
-        }
-        match MappingControl::drop_styled_root(item, error, router) {
-            Ok(()) => self.advance(),
-            Err(error) => Action::Complete(Err(error)),
-        }
+        Some(self.mapping_done(result, role))
     }
 
     fn step(&mut self, action: Action, reply: ProductReply, router: &GeometryRouter) -> Action {
@@ -127,7 +110,6 @@ impl<'a> ProductControl<'a> {
                 Err(error) => fill_refused(error, router),
             },
             (Action::Raw(item), ProductReply::Raw(Ok(offset))) => self.child(item, offset, router),
-            (Action::Raw(item), ProductReply::Raw(Err(error))) => self.item_failed(&item, error, router),
             (Action::Texture(item), ProductReply::Texture(Ok(Some((mesh, uvs))))) => {
                 match (texture(self.styled, &item), &mut self.body) {
                     (Some(map), Body::Sink(Sink::Styled(sub_meshes))) => {
@@ -270,9 +252,8 @@ impl<'a> ProductControl<'a> {
                 Action::Cache { item, raw: true }
             }
             (None, None) if mapped => {
-                let id = item.id;
                 self.child = Child::Mapping(Box::new(MappingControl::occurrence(Reached::Nested(item))));
-                Action::Mapping { role: Role::Parts(id) }
+                Action::Mapping { role: Role::Parts }
             }
             (None, None) => {
                 self.child = Child::Cache(CacheControl::new(router.rtc_offset()).member_face(member_face));
@@ -287,11 +268,10 @@ impl<'a> ProductControl<'a> {
             // don't-bake decision at the top-level item.
             (None, Some(styled)) => match std::mem::replace(&mut self.body, Body::Empty) {
                 Body::Sink(Sink::Styled(meshes)) => {
-                    let (id, start) = (item.id, meshes.len());
                     let control = MappingControl::styled(
                         Reached::Nested(item), meshes, styled.allow_instancing, styled.textures, router.rtc_offset());
                     self.child = Child::Mapping(Box::new(control));
-                    Action::Mapping { role: Role::Styled { id, start } }
+                    Action::Mapping { role: Role::Styled }
                 }
                 _ => Action::Complete(Err(protocol("styled accumulator"))),
             },
@@ -334,10 +314,10 @@ impl<'a> ProductControl<'a> {
         }
     }
 
-    fn mapping_done(&mut self, result: Result<MappingOutput>, role: Role, router: &GeometryRouter) -> Action {
+    fn mapping_done(&mut self, result: Result<MappingOutput>, role: Role) -> Action {
         match (role, result) {
             (_, Ok(MappingOutput::Retained(values))) if self.retained.is_some() => self.accept_retained_mapping(values),
-            (Role::Parts(_), Ok(MappingOutput::Parts(parts))) => match &self.body {
+            (Role::Parts, Ok(MappingOutput::Parts(parts))) => match &self.body {
                 Body::Sink(Sink::Merged(_)) => Action::Merge(parts),
                 _ => Action::Complete(Err(protocol("merged accumulator"))),
             },
@@ -345,17 +325,9 @@ impl<'a> ProductControl<'a> {
                 let mesh = single_frame_source("IfcMappedItem", id, parts);
                 self.mesh_done(mesh, id, true)
             }
-            (Role::Styled { .. }, Ok(MappingOutput::Styled(meshes))) => {
+            (Role::Styled, Ok(MappingOutput::Styled(meshes))) => {
                 self.body = Body::Sink(Sink::Styled(meshes));
                 self.advance()
-            }
-            // A failed top-level mapped item is dropped like a plain one while
-            // a later tier remains.
-            (Role::Parts(id) | Role::Single(id) | Role::Styled { id, .. }, Err(error)) if self.fallback.is_some() => {
-                match MappingControl::drop_mapped_root(id, error, router) {
-                    Ok(()) => self.advance(),
-                    Err(error) => Action::Complete(Err(error)),
-                }
             }
             (_, Err(error)) => Action::Complete(Err(error)),
             _ => Action::Complete(Err(protocol("mapping output"))),

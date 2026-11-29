@@ -76,6 +76,9 @@ export function notifyClashRunComplete(result: ClashResult, context: ClashRunHos
   // Kept for "Submit to host" even before a host listens: one registering later can still be handed the
   // run on screen. One run at most; the next publish replaces it.
   lastPublished = { result, context: captureContext(context) };
+  // A new run on screen: an on-submit host has not been handed it, so decisions on it must not name the
+  // last run it was submitted (they report no run until this one is submitted).
+  for (const { options } of clashRunRegistrations('on-submit')) rememberRunDocument(options, null);
   return deliverPublished(result, context, clashRunRegistrations()).then(() => undefined);
 }
 

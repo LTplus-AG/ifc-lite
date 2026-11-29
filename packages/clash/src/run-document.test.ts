@@ -174,6 +174,11 @@ describe('buildClashRunDocument', () => {
     const unknown = reviewed({ [key]: { status: 'accepted', disposition: 'ignored' } });
     unknown.findings[0].review.disposition = 'dismissed';
     expect(validateClashRunDocument(unknown).ok).toBe(false);
+    const onOpen = reviewed({ [key]: { status: 'accepted', disposition: 'ignored' } });
+    onOpen.findings[0].review.status = 'open';
+    const res = validateClashRunDocument(onOpen);
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.errors).toContain('$.findings[0].review.disposition: only an accepted review has one');
     const legacy = reviewed({ [key]: { status: 'accepted' } });
     legacy.findings[0].review.status = 'ignored';
     expect(validateClashRunDocument(legacy).ok).toBe(false);

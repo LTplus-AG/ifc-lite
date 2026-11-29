@@ -204,6 +204,28 @@ describe('clash runs submitted on request: with an exclusion enabled', () => {
   });
 });
 
+describe('clash runs submitted on request: decisions between runs', () => {
+  it('never names the last submitted run once a newer run is on screen', async () => {
+    const options = { ...SLOTS, delivery: 'on-submit' as const };
+    const decisions: ClashDecisionEvent[] = [];
+    offs.push(onClashRunComplete(() => {}, options));
+    offs.push(onClashDecision((event) => { decisions.push(event); }, options));
+    await notifyClashRunComplete(result, context); // run A
+    useViewerStore.setState({ clashRawResult: result, clashResult: result });
+    assert.equal(await submitClashRunToHost(), 'submitted');
+    useViewerStore.getState().setClashReview(LEGACY_KEY, { status: 'resolved' });
+    assert.equal(decisions[0].findings.length, 1, 'a decision on the submitted run names its finding');
+    const runB = { ...result };
+    await notifyClashRunComplete(runB, context); // run B, not submitted
+    useViewerStore.setState({ clashRawResult: runB, clashResult: runB });
+    useViewerStore.getState().setClashReview(LEGACY_KEY, { status: 'accepted' });
+    assert.deepEqual([decisions[1].findings, decisions[1].run], [[], null], 'not run A');
+    assert.equal(await submitClashRunToHost(), 'submitted');
+    useViewerStore.getState().setClashReview(LEGACY_KEY, { status: 'open' });
+    assert.equal(decisions[2].findings.length, 1, 'run B once it was submitted');
+  });
+});
+
 describe('clash runs submitted on request: a host that registers late', () => {
   it('can be handed the run already on screen', async () => {
     await notifyClashRunComplete(result, context); // published before any host listened

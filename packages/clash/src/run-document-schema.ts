@@ -202,6 +202,8 @@ function consistencyErrors(doc: ClashRunDocument): string[] {
   doc.findings.forEach((finding, i) => {
     const at = `$.findings[${i}]`;
     if (ids.has(finding.id)) errors.push(`${at}.id: duplicate finding id ${JSON.stringify(finding.id)}`);
+    // A disposition qualifies an acceptance: on any other status it would read as a decision nobody made.
+    if (finding.review?.disposition !== undefined && finding.review.status !== 'accepted') errors.push(`${at}.review.disposition: only an accepted review has one`);
     ids.add(finding.id);
     for (const side of ['a', 'b'] as const) {
       const end = finding[side];

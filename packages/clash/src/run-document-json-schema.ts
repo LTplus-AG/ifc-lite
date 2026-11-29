@@ -282,6 +282,8 @@ export const CLASH_RUN_DOCUMENT_JSON_SCHEMA = {
               "comment": {"type": "string"},
               "updatedAt": {"type": "number"},
             },
+            "if": {"required": ["disposition"]},
+            "then": {"properties": {"status": {"const": "accepted"}}},
             "additionalProperties": false,
           },
         },

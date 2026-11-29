@@ -175,6 +175,63 @@ describe('a decision is never attributed to an earlier run', () => {
     assert.equal(decisions.at(-1)?.attribution, 'run-pending');
   });
 
+  it('a decision listener whose run listener has gone never names the earlier run', async () => {
+    options = { resolveSlot: (model) => ({ slot: model.id, sha256: null }) };
+    const offRun = onClashRunComplete(() => {}, options);
+    offs.push(onClashDecision((event) => { decisions.push(event); }, options));
+    await notifyClashRunComplete(runA, context); // run A delivered while the run listener was there
+    offRun(); // the host keeps only its decision listener
+    await notifyClashRunComplete(runB, context); // run B published: nothing starts a run for these options
+    decide();
+    assert.deepEqual([decisions.at(-1)?.attribution, decisions.at(-1)?.run], ['run-pending', null]);
+  });
+
+  describe('whichever listeners exist', () => {
+    const LISTENER_ROWS: Array<{ name: string; run: () => Promise<{ attribution: string; findings: number }> }> = [
+      {
+        name: 'a decision listener only (no run listener ever): no run, before and after a publish',
+        run: async () => {
+          options = {};
+          offs.push(onClashDecision((event) => { decisions.push(event); }, options));
+          await notifyClashRunComplete(runB, context);
+          decide();
+          return { attribution: decisions.at(-1)!.attribution, findings: decisions.at(-1)!.findings.length };
+        },
+      },
+      {
+        name: 'the run listener removed mid-session: the next run is pending, never the earlier one',
+        run: async () => {
+          options = {};
+          const offRun = onClashRunComplete(() => {}, options);
+          offs.push(onClashDecision((event) => { decisions.push(event); }, options));
+          await notifyClashRunComplete(runB, context);
+          offRun();
+          await notifyClashRunComplete(runA, context);
+          decide();
+          return { attribution: decisions.at(-1)!.attribution, findings: decisions.at(-1)!.findings.length };
+        },
+      },
+      {
+        name: 'listeners added after a run: no run until one is delivered to them, then that run',
+        run: async () => {
+          await notifyClashRunComplete(runA, context); // nobody listening
+          options = {};
+          offs.push(onClashRunComplete(() => {}, options));
+          offs.push(onClashDecision((event) => { decisions.push(event); }, options));
+          decide();
+          assert.equal(decisions.at(-1)!.attribution, 'no-run');
+          await notifyClashRunComplete(runB, context);
+          decide();
+          return { attribution: decisions.at(-1)!.attribution, findings: decisions.at(-1)!.findings.length };
+        },
+      },
+    ];
+    const EXPECTED = [{ attribution: 'no-run', findings: 0 }, { attribution: 'run-pending', findings: 0 }, { attribution: 'run', findings: 1 }];
+    LISTENER_ROWS.forEach((row, i) => {
+      it(row.name, async () => { assert.deepEqual(await row.run(), EXPECTED[i]); });
+    });
+  });
+
   it('a decision with no run ever delivered says so', () => {
     offs.push(onClashDecision((event) => { decisions.push(event); }, {}));
     decide();

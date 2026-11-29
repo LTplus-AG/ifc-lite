@@ -22,7 +22,7 @@ import type { ClashModelTagInputs } from './model-tag-inputs';
 import type { ClashSetFilters } from './set-filter';
 import { clashRunRegistrations, deliverClashRunEvent, type ClashRunCompleteEvent, type ClashRunListenerOptions } from './host-run-listeners';
 import type { ClashRunPinnedInputs } from './host-run-build';
-import { runDelivered, runStarted } from './host-run-state';
+import { runDelivered, runPublished, runStarted } from './host-run-state';
 
 export interface ModelLike { id: string; name: string }
 
@@ -81,6 +81,7 @@ export function notifyClashRunComplete(result: ClashResult, context: ClashRunHos
   lastPublished = { result, context: captureContext(context) };
   // A new run is on screen: for every listener, in every mode, it starts now (lib/clash/host-run-state.ts),
   // which clears the document decisions refer to. On-submit listeners stay pending until the user submits.
+  runPublished();
   const tokens: RunDocumentTokens = new Map();
   for (const delivery of ['every-run', 'on-submit'] as const) {
     for (const { options } of clashRunRegistrations(delivery)) if (!tokens.has(options)) tokens.set(options, runStarted(options));

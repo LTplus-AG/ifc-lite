@@ -31,16 +31,27 @@ export type ClashDecisionAttribution = 'run' | 'run-pending' | 'no-run';
 
 interface RunState {
   generation: number;
+  /** The publish epoch this options object's latest run started in. */
+  epoch: number;
   pending: boolean;
   document: ClashRunDocument | null;
   byLegacyKey: Map<string, Array<{ id: string; key: string | null }>> | null;
 }
 
 const states = new WeakMap<ClashRunListenerOptions, RunState>();
+/**
+ * Advanced by every published run, whoever listens: a document remembered in
+ * an earlier epoch never attributes a decision, even for options whose run
+ * listener has gone (so nothing started a run for them).
+ */
+let epoch = 0;
+
+/** A run was published (put on screen). Call before starting runs for its listeners. */
+export function runPublished(): void { epoch += 1; }
 
 function stateOf(options: ClashRunListenerOptions): RunState {
   let state = states.get(options);
-  if (!state) { state = { generation: 0, pending: false, document: null, byLegacyKey: null }; states.set(options, state); }
+  if (!state) { state = { generation: 0, epoch, pending: false, document: null, byLegacyKey: null }; states.set(options, state); }
   return state;
 }
 
@@ -48,6 +59,7 @@ function stateOf(options: ClashRunListenerOptions): RunState {
 export function runStarted(options: ClashRunListenerOptions): number {
   const state = stateOf(options);
   state.generation += 1;
+  state.epoch = epoch;
   state.pending = true;
   state.document = null;
   state.byLegacyKey = null;
@@ -73,6 +85,8 @@ export function attributeDecision(options: ClashRunListenerOptions, legacyKey: s
   run: { runId: string | null; createdAt: string } | null;
 } {
   const state = stateOf(options);
+  // A newer run was published since this state's run started: it is on screen, and these options were not handed it.
+  if (state.epoch !== epoch) return { attribution: 'run-pending', findings: [], run: null };
   if (!state.document) return { attribution: state.pending ? 'run-pending' : 'no-run', findings: [], run: null };
   if (!state.byLegacyKey) {
     // Indexed once per document, on the first decision against it.

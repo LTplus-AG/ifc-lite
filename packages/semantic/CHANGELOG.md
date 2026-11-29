@@ -1,5 +1,13 @@
 # @ifc-lite/semantic
 
+## 0.2.5
+
+### Patch Changes
+
+- [#11659](https://github.com/LTplus-AG/ifc-lite/pull/11659) [`cc4f47c`](https://github.com/LTplus-AG/ifc-lite/commit/cc4f47cc58963e7e3662d1d618b8b6917e7de3fe) Thanks [@louistrue](https://github.com/louistrue)! - Match SHACL language ranges case-insensitively and at language subtag boundaries. The upgraded validator also counts Unicode code points in length constraints and patterns without a local override.
+- Updated dependencies [[`2e18fe1`](https://github.com/LTplus-AG/ifc-lite/commit/2e18fe1a48ee4b8833aee757736f5f32f402314d), [`efcdab2`](https://github.com/LTplus-AG/ifc-lite/commit/efcdab2d8927c1e5804ee24fecc45356d66ef72e), [`4db4f62`](https://github.com/LTplus-AG/ifc-lite/commit/4db4f6258bc22927a4d51bd4b787c459797859c0)]:
+  - @ifc-lite/sandbox@4.0.0
+
 ## 0.2.4
 
 ### Patch Changes

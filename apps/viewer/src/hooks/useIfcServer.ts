@@ -79,11 +79,12 @@ export function useIfcServer() {
     modelId: string,
     /** Replace the prior scene only once server geometry is available. */
     beforePublish?: () => void,
+    sink?: import('./ingest/processedModelLoad.js').ServedModelSink, // a federated target: the model goes here, never into the active slot or model-owned hydration
   ): Promise<boolean> => {
     const cancelled = () => signal?.aborted || isStale?.();
     if (cancelled()) return false;
-    if (!beforePublish) cancelProperties(modelId);
-    const { setProgress, setGeometryResult } = useViewerStore.getState();
+    if (!beforePublish && !sink) cancelProperties(modelId);
+    const { setProgress: storeProgress, setGeometryResult } = useViewerStore.getState(), setProgress: typeof storeProgress = sink ? () => {} : storeProgress; // slots share one bar: their run reports it
     // A processed model has no fallback, so its failures reach the caller to be worded; an
     // upload's stay silent here and fall back to local processing.
     const processed = isProcessedModelRef(file);
@@ -91,6 +92,7 @@ export function useIfcServer() {
     // Shapes the server sent once stay GPU-instanced, as a local parse's do; queued once this load owns the slot.
     const instancing = new ServedInstancing(modelId);
     const publishGeometry: typeof setGeometryResult = result => {
+      if (sink) { sink.geometry = result; return; }
       if (beforePublish) {
         const progress = useViewerStore.getState().progress;
         beforePublish();
@@ -230,7 +232,7 @@ export function useIfcServer() {
               coordinateInfo,
             });
           }
-        }, { signal, sharedShapes: true });
+        }, { signal, sharedShapes: true, sharedBuffers: true });
 
         // Re-check after the stream's single big await resolves: supersession
         // can land at any point during it, including after the LAST batch's
@@ -289,7 +291,7 @@ export function useIfcServer() {
       } else if (parquetSupported) {
         // NON-STREAMING PATH - for smaller files, use batch request (with cache check)
         // Use Parquet endpoint - much smaller payload (~15x compression)
-        const parquetResult = await client.parseParquet(file, { signal, sharedShapes: true });
+        const parquetResult = await client.parseParquet(file, { signal, sharedShapes: true, sharedBuffers: true });
         // Re-check right after this await, before the first write below —
         // same reason as the streaming re-check above: a non-streaming parse
         // is still one awaited network round trip a newer load can outrun.
@@ -369,18 +371,17 @@ export function useIfcServer() {
       }
 
       if (cancelled()) return false;
-      instancing.complete();
-      if (instancing.occurrences > 0) {
-        console.log(`[useIfc] Server geometry: ${allMeshes.length} flat meshes, ${instancing.occurrences} instanced occurrences in ${instancing.shardCount} shards`);
-      }
-      // Model-owned hydration outlives this load's finally and metadata signal.
-      hydrateProperties(modelId, isStale, async propertySignal => {
+      if (instancing.occurrences > 0) console.log(`[useIfc] Server geometry: ${allMeshes.length} flat meshes, ${instancing.occurrences} instanced occurrences in ${instancing.shards.length} shards`);
+      const properties = async (propertySignal: AbortSignal) => {
         const included = 'data_model' in result ? result.data_model : null;
         const dataModelBuffer = included?.byteLength ? included : await client.fetchDataModel(result.cache_key, { signal: propertySignal });
         if (!dataModelBuffer) return null;
         const dataModel = await decodeDataModel(dataModelBuffer);
         return convertServerDataModel(dataModel, result as ServerParseResult, { size: openedBytes }, allMeshes);
-      });
+      };
+      // Model-owned hydration outlives this load's finally and metadata signal. A federated slot's owner awaits the properties
+      // and queues the shards after `addModel` gives its id offset (#11861); `complete()` would queue them now, then empty the list.
+      if (sink) Object.assign(sink, { instancedShards: [...instancing.shards], properties }); else { instancing.complete(); hydrateProperties(modelId, isStale, properties); }
       setProgress({ phase: 'Complete', percent: 100 });
       return true;
     } catch (err) {

@@ -1,5 +1,14 @@
 # @ifc-lite/a2ui
 
+## 0.3.0
+
+### Minor Changes
+
+- [#11797](https://github.com/LTplus-AG/ifc-lite/pull/11797) [`e3432ad`](https://github.com/LTplus-AG/ifc-lite/commit/e3432ade5063fd9c3d7e5579890b14f64fd8540e) Thanks [@louistrue](https://github.com/louistrue)! - Align the IFC catalog, viewer renderer and MCP consumer on A2UI web core 0.16.1
+  and preserve the shared Zod 3 schema dialect under the workspace's Zod 4 version.
+  The v1.0 catalog now requires `TextField.value` and omits the explicit
+  `unevaluatedProperties: false` restriction from the eight IFC component schemas.
+
 ## 0.2.0
 
 ### Minor Changes

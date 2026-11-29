@@ -84,8 +84,6 @@ const E_PHYSICAL = new r.EnumValue("PHYSICAL");
 const E_VIRTUAL = new r.EnumValue("VIRTUAL");
 
 function fn_IfcAddToBeginOfList(m: r.Model, p_ascalar: r.Value, p_alist: r.Value): r.Value {
-  p_ascalar = r.assign(p_ascalar);
-  p_alist = r.assign(p_alist);
   let v_result: r.Value = r.assign(r.aggregate([]), { k: 'aggregate', kind: 'LIST', optional: false, unique: false, of: { k: 'generic' } }, m);
   if (r.isTrue(r.not(r.exists(p_ascalar)))) {
     v_result = r.assign(p_alist, { k: 'aggregate', kind: 'LIST', optional: false, unique: false, of: { k: 'generic' } }, m);
@@ -140,8 +138,6 @@ function fn_IfcBaseAxis(m: r.Model, p_dim: r.Value, p_axis1: r.Value, p_axis2: r
 }
 
 function fn_IfcBooleanChoose(m: r.Model, p_b: r.Value, p_choice1: r.Value, p_choice2: r.Value): r.Value {
-  p_choice1 = r.assign(p_choice1);
-  p_choice2 = r.assign(p_choice2);
   if (r.isTrue(p_b)) {
     return p_choice1;
   } else {
@@ -376,7 +372,6 @@ function fn_IfcCorrectFillAreaStyle(m: r.Model, p_styles: r.Value): r.Value {
 }
 
 function fn_IfcCorrectLocalPlacement(m: r.Model, p_axisplacement: r.Value, p_relplacement: r.Value): r.Value {
-  p_axisplacement = r.assign(p_axisplacement);
   if (r.isTrue(r.exists(p_relplacement))) {
     if (r.isTrue(r.typeIs(m, p_relplacement, "IFCGRIDPLACEMENT"))) {
       return undefined;
@@ -713,7 +708,6 @@ function fn_IfcLeapYear(m: r.Model, p_year: r.Value): r.Value {
 }
 
 function fn_IfcListToArray(m: r.Model, p_lis: r.Value, p_low: r.Value, p_u: r.Value): r.Value {
-  p_lis = r.assign(p_lis);
   let v_n: r.Value = undefined;
   let v_res: r.Value = undefined;
   v_n = r.assign(r.sizeof(p_lis));
@@ -761,7 +755,6 @@ function fn_IfcMlsTotalThickness(m: r.Model, p_layerset: r.Value): r.Value {
 }
 
 function fn_IfcNormalise(m: r.Model, p_arg: r.Value): r.Value {
-  p_arg = r.assign(p_arg);
   let v_ndim: r.Value = undefined;
   let v_v: r.Value = r.assign(r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[new r.StepReal(1)], [new r.StepReal(0)]])])]));
   let v_vec: r.Value = r.assign(r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcVector", [r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[new r.StepReal(1)], [new r.StepReal(0)]])])]), new r.StepReal(1)])]));
@@ -840,8 +833,6 @@ function fn_IfcPathHeadToTail(m: r.Model, p_apath: r.Value): r.Value {
 }
 
 function fn_IfcSameAxis2Placement(m: r.Model, p_ap1: r.Value, p_ap2: r.Value, p_epsilon: r.Value): r.Value {
-  p_ap1 = r.assign(p_ap1);
-  p_ap2 = r.assign(p_ap2);
   return r.and(r.and(fn_IfcSameDirection(m, r.index(r.attr(p_ap1, "P"), 1), r.index(r.attr(p_ap2, "P"), 1), p_epsilon), () => fn_IfcSameDirection(m, r.index(r.attr(p_ap1, "P"), 2), r.index(r.attr(p_ap2, "P"), 2), p_epsilon)), () => fn_IfcSameCartesianPoint(m, r.attr(p_ap1, "LOCATION"), r.attr(p_ap1, "LOCATION"), p_epsilon));
   return undefined;
 }
@@ -901,7 +892,6 @@ function fn_IfcSameValue(m: r.Model, p_value1: r.Value, p_value2: r.Value, p_eps
 }
 
 function fn_IfcScalarTimesVector(m: r.Model, p_scalar: r.Value, p_vec: r.Value): r.Value {
-  p_vec = r.assign(p_vec);
   let v_v: r.Value = undefined;
   let v_mag: r.Value = undefined;
   let v_result: r.Value = undefined;
@@ -1117,8 +1107,6 @@ function fn_IfcValidTime(m: r.Model, p_time: r.Value): r.Value {
 }
 
 function fn_IfcVectorDifference(m: r.Model, p_arg1: r.Value, p_arg2: r.Value): r.Value {
-  p_arg1 = r.assign(p_arg1);
-  p_arg2 = r.assign(p_arg2);
   let v_result: r.Value = undefined;
   let v_res: r.Value = undefined;
   let v_vec1: r.Value = undefined;
@@ -1169,8 +1157,6 @@ function fn_IfcVectorDifference(m: r.Model, p_arg1: r.Value, p_arg2: r.Value): r
 }
 
 function fn_IfcVectorSum(m: r.Model, p_arg1: r.Value, p_arg2: r.Value): r.Value {
-  p_arg1 = r.assign(p_arg1);
-  p_arg2 = r.assign(p_arg2);
   let v_result: r.Value = undefined;
   let v_res: r.Value = undefined;
   let v_vec1: r.Value = undefined;
@@ -2084,18 +2070,18 @@ export const RULES: r.CompiledRules = {
   },
   derived: {
     "IfcAxis1Placement.Z": (self: r.EntityInstance, m: r.Model): r.Value => r.nvl(fn_IfcNormalise(m, r.attr(self, "AXIS")), r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[new r.StepReal(0)], [new r.StepReal(0)], [new r.StepReal(1)]])])])),
-    "IfcAxis2Placement2D.P": (self: r.EntityInstance, m: r.Model): r.Value => fn_IfcBuild2Axes(m, r.attr(self, "REFDIRECTION")),
-    "IfcAxis2Placement3D.P": (self: r.EntityInstance, m: r.Model): r.Value => fn_IfcBuildAxes(m, r.attr(self, "AXIS"), r.attr(self, "REFDIRECTION")),
-    "IfcBSplineCurve.ControlPoints": (self: r.EntityInstance, m: r.Model): r.Value => fn_IfcListToArray(m, r.attr(self, "CONTROLPOINTSLIST"), 0, r.attr(self, "UPPERINDEXONCONTROLPOINTS")),
+    "IfcAxis2Placement2D.P": (self: r.EntityInstance, m: r.Model): r.Value => r.aggregateResult(fn_IfcBuild2Axes(m, r.attr(self, "REFDIRECTION")), ["LIST"]),
+    "IfcAxis2Placement3D.P": (self: r.EntityInstance, m: r.Model): r.Value => r.aggregateResult(fn_IfcBuildAxes(m, r.attr(self, "AXIS"), r.attr(self, "REFDIRECTION")), ["LIST"]),
+    "IfcBSplineCurve.ControlPoints": (self: r.EntityInstance, m: r.Model): r.Value => r.aggregateResult(fn_IfcListToArray(m, r.attr(self, "CONTROLPOINTSLIST"), 0, r.attr(self, "UPPERINDEXONCONTROLPOINTS")), ["ARRAY"]),
     "IfcBSplineCurve.UpperIndexOnControlPoints": (self: r.EntityInstance, m: r.Model): r.Value => r.sub(r.sizeof(r.attr(self, "CONTROLPOINTSLIST")), 1),
     "IfcBooleanResult.Dim": (self: r.EntityInstance, m: r.Model): r.Value => r.attr(r.attr(self, "FIRSTOPERAND"), "DIM"),
     "IfcBoundingBox.Dim": (self: r.EntityInstance, m: r.Model): r.Value => 3,
     "IfcCartesianPoint.Dim": (self: r.EntityInstance, m: r.Model): r.Value => r.hiindex(r.attr(self, "COORDINATES")),
     "IfcCartesianTransformationOperator.Scl": (self: r.EntityInstance, m: r.Model): r.Value => r.nvl(r.attr(self, "SCALE"), new r.StepReal(1)),
     "IfcCartesianTransformationOperator.Dim": (self: r.EntityInstance, m: r.Model): r.Value => r.attr(r.attr(self, "LOCALORIGIN"), "DIM"),
-    "IfcCartesianTransformationOperator2D.U": (self: r.EntityInstance, m: r.Model): r.Value => fn_IfcBaseAxis(m, 2, r.attr(self, "AXIS1", "IFCCARTESIANTRANSFORMATIONOPERATOR"), r.attr(self, "AXIS2", "IFCCARTESIANTRANSFORMATIONOPERATOR"), undefined),
+    "IfcCartesianTransformationOperator2D.U": (self: r.EntityInstance, m: r.Model): r.Value => r.aggregateResult(fn_IfcBaseAxis(m, 2, r.attr(self, "AXIS1", "IFCCARTESIANTRANSFORMATIONOPERATOR"), r.attr(self, "AXIS2", "IFCCARTESIANTRANSFORMATIONOPERATOR"), undefined), ["LIST"]),
     "IfcCartesianTransformationOperator2DnonUniform.Scl2": (self: r.EntityInstance, m: r.Model): r.Value => r.nvl(r.attr(self, "SCALE2"), r.attr(self, "SCL", "IFCCARTESIANTRANSFORMATIONOPERATOR")),
-    "IfcCartesianTransformationOperator3D.U": (self: r.EntityInstance, m: r.Model): r.Value => fn_IfcBaseAxis(m, 3, r.attr(self, "AXIS1", "IFCCARTESIANTRANSFORMATIONOPERATOR"), r.attr(self, "AXIS2", "IFCCARTESIANTRANSFORMATIONOPERATOR"), r.attr(self, "AXIS3")),
+    "IfcCartesianTransformationOperator3D.U": (self: r.EntityInstance, m: r.Model): r.Value => r.aggregateResult(fn_IfcBaseAxis(m, 3, r.attr(self, "AXIS1", "IFCCARTESIANTRANSFORMATIONOPERATOR"), r.attr(self, "AXIS2", "IFCCARTESIANTRANSFORMATIONOPERATOR"), r.attr(self, "AXIS3")), ["LIST"]),
     "IfcCartesianTransformationOperator3DnonUniform.Scl2": (self: r.EntityInstance, m: r.Model): r.Value => r.nvl(r.attr(self, "SCALE2"), r.attr(self, "SCL", "IFCCARTESIANTRANSFORMATIONOPERATOR")),
     "IfcCartesianTransformationOperator3DnonUniform.Scl3": (self: r.EntityInstance, m: r.Model): r.Value => r.nvl(r.attr(self, "SCALE3"), r.attr(self, "SCL", "IFCCARTESIANTRANSFORMATIONOPERATOR")),
     "IfcCompositeCurve.NSegments": (self: r.EntityInstance, m: r.Model): r.Value => r.sizeof(r.attr(self, "SEGMENTS")),
@@ -2121,16 +2107,16 @@ export const RULES: r.CompiledRules = {
     "IfcPlacement.Dim": (self: r.EntityInstance, m: r.Model): r.Value => r.attr(r.attr(self, "LOCATION"), "DIM"),
     "IfcPointOnCurve.Dim": (self: r.EntityInstance, m: r.Model): r.Value => r.attr(r.attr(self, "BASISCURVE"), "DIM"),
     "IfcPointOnSurface.Dim": (self: r.EntityInstance, m: r.Model): r.Value => r.attr(r.attr(self, "BASISSURFACE"), "DIM"),
-    "IfcRationalBezierCurve.Weights": (self: r.EntityInstance, m: r.Model): r.Value => fn_IfcListToArray(m, r.attr(self, "WEIGHTSDATA"), 0, r.attr(self, "UPPERINDEXONCONTROLPOINTS", "IFCBSPLINECURVE")),
+    "IfcRationalBezierCurve.Weights": (self: r.EntityInstance, m: r.Model): r.Value => r.aggregateResult(fn_IfcListToArray(m, r.attr(self, "WEIGHTSDATA"), 0, r.attr(self, "UPPERINDEXONCONTROLPOINTS", "IFCBSPLINECURVE")), ["ARRAY"]),
     "IfcRectangularTrimmedSurface.Dim": (self: r.EntityInstance, m: r.Model): r.Value => r.attr(r.attr(self, "BASISSURFACE"), "DIM"),
     "IfcRevolvedAreaSolid.AxisLine": (self: r.EntityInstance, m: r.Model): r.Value => r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcCurve", []), r.construct(m, "IfcLine", [r.attr(r.attr(self, "AXIS"), "LOCATION"), r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcVector", [r.attr(r.attr(self, "AXIS"), "Z"), new r.StepReal(1)])])])]),
     "IfcSIUnit.Dimensions": (self: r.EntityInstance, m: r.Model): r.Value => fn_IfcDimensionsForSiUnit(m, r.attr(self, "NAME")),
     "IfcSectionedSpine.Dim": (self: r.EntityInstance, m: r.Model): r.Value => 3,
     "IfcShellBasedSurfaceModel.Dim": (self: r.EntityInstance, m: r.Model): r.Value => 3,
     "IfcSolidModel.Dim": (self: r.EntityInstance, m: r.Model): r.Value => 3,
-    "IfcStructuralLinearActionVarying.VaryingAppliedLoads": (self: r.EntityInstance, m: r.Model): r.Value => fn_IfcAddToBeginOfList(m, r.attr(self, "APPLIEDLOAD", "IFCSTRUCTURALACTIVITY"), r.attr(self, "SUBSEQUENTAPPLIEDLOADS")),
-    "IfcStructuralPlanarActionVarying.VaryingAppliedLoads": (self: r.EntityInstance, m: r.Model): r.Value => fn_IfcAddToBeginOfList(m, r.attr(self, "APPLIEDLOAD", "IFCSTRUCTURALACTIVITY"), r.attr(self, "SUBSEQUENTAPPLIEDLOADS")),
-    "IfcStructuralSurfaceMemberVarying.VaryingThickness": (self: r.EntityInstance, m: r.Model): r.Value => fn_IfcAddToBeginOfList(m, r.attr(self, "THICKNESS", "IFCSTRUCTURALSURFACEMEMBER"), r.attr(self, "SUBSEQUENTTHICKNESS")),
+    "IfcStructuralLinearActionVarying.VaryingAppliedLoads": (self: r.EntityInstance, m: r.Model): r.Value => r.aggregateResult(fn_IfcAddToBeginOfList(m, r.attr(self, "APPLIEDLOAD", "IFCSTRUCTURALACTIVITY"), r.attr(self, "SUBSEQUENTAPPLIEDLOADS")), ["LIST"]),
+    "IfcStructuralPlanarActionVarying.VaryingAppliedLoads": (self: r.EntityInstance, m: r.Model): r.Value => r.aggregateResult(fn_IfcAddToBeginOfList(m, r.attr(self, "APPLIEDLOAD", "IFCSTRUCTURALACTIVITY"), r.attr(self, "SUBSEQUENTAPPLIEDLOADS")), ["LIST"]),
+    "IfcStructuralSurfaceMemberVarying.VaryingThickness": (self: r.EntityInstance, m: r.Model): r.Value => r.aggregateResult(fn_IfcAddToBeginOfList(m, r.attr(self, "THICKNESS", "IFCSTRUCTURALSURFACEMEMBER"), r.attr(self, "SUBSEQUENTTHICKNESS")), ["LIST"]),
     "IfcSurfaceOfLinearExtrusion.ExtrusionAxis": (self: r.EntityInstance, m: r.Model): r.Value => r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcVector", [r.attr(self, "EXTRUDEDDIRECTION"), r.attr(self, "DEPTH")])]),
     "IfcSurfaceOfRevolution.AxisLine": (self: r.EntityInstance, m: r.Model): r.Value => r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcCurve", []), r.construct(m, "IfcLine", [r.attr(r.attr(self, "AXISPOSITION"), "LOCATION"), r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcVector", [r.attr(r.attr(self, "AXISPOSITION"), "Z"), new r.StepReal(1)])])])]),
     "IfcSweptSurface.Dim": (self: r.EntityInstance, m: r.Model): r.Value => r.attr(r.attr(self, "POSITION"), "DIM"),

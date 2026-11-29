@@ -275,9 +275,14 @@ test('#8946 short viewport: privacy notice stays below palette and survives clos
   const notice = page.locator('[data-toast-seq]').filter({ hasText: 'IFClite stores an action log' });
   await expect(notice).toBeVisible({ timeout: 20_000 });
   const noticeSequence = await notice.getAttribute('data-toast-seq');
-  // The disclosure hook records its own timestamp when shown; palette actions
-  // must neither acknowledge it again nor dismiss the pending notification.
-  const acknowledgement = await page.evaluate(() => localStorage.getItem('ifclite.extensions.privacy-disclosure.v2'));
+  // The disclosure hook records its own timestamp a moment after the toast is
+  // queued, once it has been painted (#11830: analytics start only after the
+  // notice is visible), so wait for that write before taking the baseline.
+  // Palette actions must neither acknowledge it again nor dismiss the pending
+  // notification.
+  const readAcknowledgement = () => page.evaluate(() => localStorage.getItem('ifclite.extensions.privacy-disclosure.v2'));
+  await expect.poll(readAcknowledgement, { message: 'the notice hook records that the notice was shown' }).not.toBeNull();
+  const acknowledgement = await readAcknowledgement();
   const { dialog, search, options } = await openPalette(page);
   for (const query of ['', 'annot', 'zzzz-no-palette-command-8946']) {
     await search.fill(query);

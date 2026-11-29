@@ -13,6 +13,7 @@ import type { MeshData } from './types.js';
 import { meshColumns, numericColumn, transformFields } from './parquet-columns.js';
 import { applyInstanceRotation, readRotationColumns } from './parquet-rotation.js';
 import type { ArrowTableLike } from './parquet-tables.js';
+import type { MeshSlabs } from './typed-array-slab.js';
 
 /** The flat layout's columns, present, parallel and resolved once per table set. */
 export type FlatColumns = ReturnType<typeof readFlatColumns>;
@@ -115,15 +116,18 @@ export function checkFlatRange(c: FlatColumns, i: number): void {
   }
 }
 
-/** Copy row `i`'s vertex block and triangle indices out of the columns, unrotated and without its origin. */
-export function readFlatBlock(c: FlatColumns, i: number): { positions: Float32Array; normals: Float32Array; indices: Uint32Array } {
+/**
+ * Copy row `i`'s vertex block and triangle indices out of the columns, unrotated and without its origin.
+ * With `slabs` (`sharedBuffers`), the arrays are views into the batch's shared buffers instead of their own.
+ */
+export function readFlatBlock(c: FlatColumns, i: number, slabs?: MeshSlabs): { positions: Float32Array; normals: Float32Array; indices: Uint32Array } {
   checkFlatRange(c, i);
   const vertexStart = c.vertexStarts[i];
   const vertexCount = c.vertexCounts[i];
   // Reconstruct interleaved positions and normals from columnar format. The
   // server already applies the Z-up -> Y-up swap, so this just copies through.
-  const positions = new Float32Array(vertexCount * 3);
-  const normals = new Float32Array(vertexCount * 3);
+  const positions = slabs ? slabs.positionSlab.take(vertexCount * 3) : new Float32Array(vertexCount * 3);
+  const normals = slabs ? slabs.normalSlab.take(vertexCount * 3) : new Float32Array(vertexCount * 3);
   for (let v = 0; v < vertexCount; v++) {
     const srcIdx = vertexStart + v;
     positions[v * 3] = c.posX[srcIdx];
@@ -136,7 +140,7 @@ export function readFlatBlock(c: FlatColumns, i: number): { positions: Float32Ar
   // Reconstruct triangle indices from columnar format.
   const indexCount = c.indexCounts[i];
   const triangleCount = indexCount / 3, triangleStart = c.indexStarts[i] / 3;
-  const indices = new Uint32Array(indexCount);
+  const indices = slabs ? slabs.indexSlab.take(indexCount) : new Uint32Array(indexCount);
   for (let t = 0; t < triangleCount; t++) {
     const srcIdx = triangleStart + t;
     indices[t * 3] = c.idx0[srcIdx];
@@ -147,8 +151,8 @@ export function readFlatBlock(c: FlatColumns, i: number): { positions: Float32Ar
 }
 
 /** Row `i` as its own mesh: its block copied out, rotated onto the row and stamped with its fields. */
-export function buildFlatMesh(c: FlatColumns, i: number): MeshData {
-  const { positions, normals, indices } = readFlatBlock(c, i);
+export function buildFlatMesh(c: FlatColumns, i: number, slabs?: MeshSlabs): MeshData {
+  const { positions, normals, indices } = readFlatBlock(c, i, slabs);
   // Rotate the shared block onto THIS occurrence before `origin` translates
   // it (`world = origin + R * p`). A no-op on an identity row, which is every
   // row of a v5 payload and every unshared row of a v6 one.

@@ -14,7 +14,7 @@ import { violated } from './logic.js';
 import { Model } from './model.js';
 import type { TypeRef } from './schema-meta.js';
 import { underlyingType, type SchemaRuntime } from './schema-runtime.js';
-import { BinaryValue, EnumValue, Ref, StepInteger, StepReal, Typed, UNKNOWN, withLowerBound, markAggregate, type Value } from './values.js';
+import { BinaryValue, EnumValue, Ref, StepInteger, StepReal, Typed, UNKNOWN, withLowerBound, markAggregate, aggregateKind, type Value } from './values.js';
 
 export interface RefinementContext {
   addIssue(issue: { code: 'custom'; message: string; input?: unknown }): void;
@@ -39,7 +39,7 @@ export function fromAuthoring(schema: Pick<SchemaRuntime, 'canonicalName' | 'typ
     const aggregate = schema.aggregateType(type);
     const items = v.map(x => fromAuthoring(schema, aggregate?.of, x));
     if (aggregate?.kind === 'ARRAY' && aggregate.low !== undefined) withLowerBound(items, aggregate.low);
-    return markAggregate(items, aggregate?.kind, aggregate && { type: aggregate.of, schema });
+    return markAggregate(items, aggregateKind(v, aggregate?.kind), aggregate && { type: aggregate.of, schema });
   }
   if (isObject(v)) {
     if (typeof v.ref === 'number') return new Ref(v.ref);

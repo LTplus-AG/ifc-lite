@@ -7,6 +7,7 @@ import { readFile } from 'node:fs/promises';
 import { afterEach, test } from 'node:test';
 import { act } from 'react';
 import { IfcParser } from '@ifc-lite/parser';
+import { MutablePropertyView } from '@ifc-lite/mutations';
 import { cleanup, click, render, type, waitFor } from '@/test/render';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { useViewerStore } from '@/store';
@@ -169,4 +170,25 @@ test('#11992 selecting an IfcSpace also lists readings of sensors contained in i
   act(() => useViewerStore.setState({ selectedEntityId: idOf(6) }));
   assert.doesNotMatch(ui.textContent ?? '', /Sensors in this space/);
   assert.match(ui.textContent ?? '', /Latest: 23.5/);
+});
+
+test('#11992 deleting a contained sensor refreshes the list without reselecting', async () => {
+  const parsed = await new IfcParser().parseColumnar(new TextEncoder().encode(spaceModel).buffer);
+  const idOf = (n: number) => parsed.entities.getExpressIdByGlobalId(guid(n))!;
+  const model = { ...fixtureModel('building'), ifcDataStore: parsed, maxExpressId: 20 };
+  const view = new MutablePropertyView(null, 'building');
+  useViewerStore.setState({ ...fixtureModels(model), selectedEntityId: idOf(5), mutationViews: new Map([['building', view]]) });
+  const row = (n: number, value: string) => `,,0,2026-10-24T10:00:00.000000001Z,${value},environment,temperature,${guid(n)}\n`;
+  globalThis.fetch = async () => new Response(',result,table,_time,_value,_measurement,_field,ifc_guid\n' + row(6, '23.5') + row(9, '24'));
+  const ui = render(<InfluxPanel />);
+  const inputs = ui.querySelectorAll('input');
+  ['http://localhost:8086', 'spike', 'monitoring', 'environment', 'temperature', 'ifc_guid'].forEach((value, index) => type(inputs[index], value));
+  type(inputs[7], 'valid-token-11992b');
+  click(ui.querySelector('button')!);
+  await waitFor(() => /Sensors in this space \(2\)/.test(ui.textContent ?? ''), 'both contained sensors');
+  view.deleteEntity(idOf(6));
+  await act(async () => { useViewerStore.setState({ mutationVersion: useViewerStore.getState().mutationVersion + 1 }); });
+  await waitFor(() => /Sensors in this space \(1\)/.test(ui.textContent ?? ''), 'list after the delete');
+  assert.doesNotMatch(ui.textContent ?? '', /T-in-office/);
+  assert.match(ui.textContent ?? '', /T-no-series/);
 });

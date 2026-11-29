@@ -34,8 +34,10 @@ export function InfluxPanel() {
   const models = useViewerStore(s => s.models);
   const ifcDataStore = useViewerStore(s => s.ifcDataStore);
   const mutationViews = useViewerStore(s => s.mutationViews);
+  // Views mutate in place (deletes, containment edits) and only bump the version.
+  const mutationVersion = useViewerStore(s => s.mutationVersion);
   const selectedId = useViewerStore(s => s.selectedEntityId);
-  const targets = useMemo(() => influxTargets(useViewerStore.getState()), [models, ifcDataStore, mutationViews]);
+  const targets = useMemo(() => influxTargets(useViewerStore.getState()), [models, ifcDataStore, mutationViews, mutationVersion]);
   const joined = useMemo(() => data ? matchInfluxSeries(data.latest, targets) : null, [data, targets]);
   const selected = selectedId === null ? null : resolveEntityRef(selectedId);
   const match = joined?.matched.find(item => item.target.modelId === selected?.modelId && item.target.expressId === selected?.expressId);
@@ -50,7 +52,7 @@ export function InfluxPanel() {
   }, [data, config.guidTag]);
   const historyOf = (globalId: string) => historyByGuid.get(globalId) ?? [];
   // Readings of sensors contained in a selected IfcSpace (#11992).
-  const contained = useMemo(() => sensorsInSpace(useViewerStore.getState(), selected, targets), [selected?.modelId, selected?.expressId, targets, mutationViews]);
+  const contained = useMemo(() => sensorsInSpace(useViewerStore.getState(), selected, targets), [selected?.modelId, selected?.expressId, targets, mutationViews, mutationVersion]);
   const sensorReadings = joined ? joined.matched.filter(item => contained.includes(item.target)) : [];
 
   useEffect(() => () => { generation.current++; request.current?.abort(); }, []);

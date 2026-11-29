@@ -20,6 +20,7 @@
 
 import { useEffect, useRef } from 'react';
 import { useIfcLoader } from './useIfcLoader.js';
+import { watchLoadSupersession } from './modelLoadCanceller.js';
 import { useIfcFederation } from './useIfcFederation.js';
 import { useWebGpuOpenGuard } from './useWebGpuOpenGuard';
 import { showLoadError } from '@/lib/analytics';
@@ -70,11 +71,13 @@ export function useProcessedModelAutoload(): void {
         // Replay-safe (a request, no user gesture): Retry on the unsupported card may re-run it.
         if (!guardWebGpu(attempt, { replay: 'free' })) return;
         if (!isFederationRequest(request)) { void loadProcessedModel(request); return; }
-        // Its own chunk: only a host that configures a federation needs it.
-        void import('./ingest/processedFederationLoad.js').then(({ loadProcessedFederation }) => taken !== requestsTaken ? null : loadProcessedFederation(request, {
+        // Its own chunk: only a host that configures a federation needs it. A newer request or primary load
+        // (a file the user opens) that started while it loads wins: the federation then never starts.
+        const newer = watchLoadSupersession('primary');
+        void import('./ingest/processedFederationLoad.js').then(({ loadProcessedFederation }) => { newer.stop(); return taken !== requestsTaken || newer.signal.aborted ? null : loadProcessedFederation(request, {
           openPrimary: (model, modelId, options) => loadProcessedModel(model, { kind: 'primary', modelId }, options),
           addSlot: addProcessedModel,
-        })).then(outcome => {
+        }); }).then(outcome => {
           if (!outcome) { console.info(`[viewer config] Federation ${request.id} not opened: a newer model request replaced it`); return; }
           if (outcome.failed.length || outcome.skipped.length) console.info(`[viewer config] Federation ${request.id}: ${outcome.loaded.length} loaded, ${outcome.failed.length} failed, ${outcome.skipped.length} not started`);
         }, (error: unknown) => console.error(`[viewer config] Federation ${request.id} could not be opened`, error));

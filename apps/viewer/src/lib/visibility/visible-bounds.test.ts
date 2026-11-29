@@ -151,4 +151,9 @@ describe('Home and Fit All over a federation (#11813)', () => {
   it('untrimmed keeps a far element a trimmed fit would drop: Home frames every model', () => {
     assert.deepEqual(fit({ untrimmed: true }), span(0, 50_001, 10));
   });
+
+  it('untrimmed past the sane span falls back to the trimmed federation box, not the load-time box alone', () => {
+    const far = new Map(BOXES); far.set(9999, box(500_000));
+    assert.deepEqual(fit({ untrimmed: true, boundsOf: (id) => far.get(id) ?? null }), span(0, 1030, 10));
+  });
 });

@@ -151,7 +151,8 @@ export async function loadProcessedFederation(
   // A hidden primary is hidden from its first frame: its record appears before any geometry is published.
   const hideUntil = primary.visible ? null : useViewerStore.subscribe(state => {
     const record = state.models.get(primary.slot);
-    if (record?.processedModel?.sha256 !== primary.sha256) return;
+    // This load's record, freshly created; a previous run's (same slot and hash) is settled and about to be reset.
+    if (record?.processedModel?.sha256 !== primary.sha256 || (record.loadState !== 'pending' && record.loadState !== 'streaming-geometry')) return;
     hideUntil?.();
     if (record.visible) state.setModelVisibility(primary.slot, false);
   });

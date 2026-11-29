@@ -102,6 +102,11 @@ describe('open.federation', () => {
     });
   }
 
+  it('reads slots by index: a host iterator cannot hide or add entries', () => {
+    const slots = Object.assign([slot()], { [Symbol.iterator]: function* () { yield* [slot({ slot: 'x' }), slot({ slot: 'y' })]; } });
+    assert.deepEqual(parseViewerRuntimeConfig(config({ id: 'w', slots })).open?.federation?.slots.map(s => s.slot), ['arch']);
+  });
+
   it('refuses an open with neither a model nor a federation', () => {
     assert.match(refused({ version: 1, open: {} }).message, /open\.processedModel/);
   });

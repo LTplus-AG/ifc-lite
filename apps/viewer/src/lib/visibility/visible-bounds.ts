@@ -99,8 +99,9 @@ export function fitAllBounds(input: FitAllInput): BoundingBox3D {
   for (const mesh of input.meshes) take(mesh.expressId, mesh.ifcType);
   if (input.instancedDrawn) for (const id of input.instancedIds) if (!input.inHiddenModel?.(id)) take(id, input.typeOf(id));
   const fit = robustFitBoundsFull(boxes, { quiet: true });
-  const bounds = fit ? (input.untrimmed ? fit.full : fit.robust ?? fit.full) : null;
-  const meshes = bounds && isSaneBounds(bounds) ? bounds : null;
+  const sane = (b: BoundingBox3D | null | undefined) => (b && isSaneBounds(b) ? b : null);
+  // Untrimmed (Home on a federation) past the sane span falls back to the trimmed box, never to the load-time one alone.
+  const meshes = fit ? (input.untrimmed ? sane(fit.full) ?? sane(fit.robust) : sane(fit.robust ?? fit.full)) : null;
   // A capture is a whole model, not one element of a sparse tail: never trimmed.
   const c = input.captures;
   if (!c) return meshes ?? input.wholeScene;

@@ -555,3 +555,22 @@ it('a hidden primary is hidden from its first frame, before its geometry is publ
   await act(async () => { await waitFor(() => loaded('arch') && loaded('struct'), 'both load'); });
   assert.equal(models().get('arch')!.visible, false);
 });
+
+it('re-opening a hidden primary (its Retry) keeps it hidden from its first frame (#11813 review)', async () => {
+  let failArch = true;
+  const gate = deferred<ParquetParseResponse>();
+  respond = async sha256 => {
+    if (sha256 === hash('a') && failArch) throw new IfcServerError('overloaded', 503, 'OVERLOADED');
+    return sha256 === hash('a') ? gate.promise : stored(sha256);
+  };
+  mock.method(console, 'warn', () => {});
+  await openFederation([slot('arch', 'a', { visible: false }), slot('struct', 'b')]);
+  const { federationSlotFailure } = await import('@/lib/federation-slot-status');
+  failArch = false;
+  await act(async () => { federationSlotFailure('arch')!.retry(); });
+  await act(async () => { await waitFor(() => models().get('arch')?.loadState === 'streaming-geometry' || models().get('arch')?.loadState === 'pending', 'the re-opened primary record exists'); });
+  assert.equal(models().get('arch')!.visible, false, 'the new record is hidden while its geometry is on its way');
+  await act(async () => { gate.resolve(stored(hash('a'))); });
+  await act(async () => { await waitFor(() => loaded('arch') && loaded('struct'), 'the federation loads again'); });
+  assert.equal(models().get('arch')!.visible, false);
+});

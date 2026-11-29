@@ -196,7 +196,7 @@ const appVersion = viewerPkg.version || rootPkg.version;
 const buildSha = (process.env.VERCEL_GIT_COMMIT_SHA || process.env.GITHUB_SHA || 'dev').slice(0, 12);
 
 export default defineConfig(({ mode }) => {
-  const env = { ...loadEnv(mode, __dirname, ['VITE_RETAINED_GEOMETRY', 'IFCLITE_RETAINED_ENGINE', 'VERCEL', 'VITE_REGISTRY_ENABLED', 'IFC_REGISTRY_TARGET']), ...process.env };
+  const env = { ...loadEnv(mode, __dirname, ['VITE_RETAINED_GEOMETRY', 'IFCLITE_RETAINED_ENGINE', 'VERCEL', 'IFC_REGISTRY_TARGET']), ...process.env };
   // #7955: `on` (retained preview: the retained module is eager), `lazy`
   // (production opt-in: only a choice and dynamic imports are eager) or off.
   const retainedMode = env.VITE_RETAINED_GEOMETRY === 'on' || env.VITE_RETAINED_GEOMETRY === 'lazy' ? env.VITE_RETAINED_GEOMETRY : 'off';
@@ -257,8 +257,8 @@ export default defineConfig(({ mode }) => {
     bcfTokenRelayRoute(),
   ],
   define: {
-    ...(env.VITE_REGISTRY_ENABLED === 'true' ? {
-      'import.meta.env.VITE_REGISTRY_ADDRESS': JSON.stringify(env.IFC_REGISTRY_TARGET || 'http://127.0.0.1:5000'),
+    ...(env.IFC_REGISTRY_TARGET ? {
+      'import.meta.env.VITE_REGISTRY_ADDRESS': JSON.stringify(env.IFC_REGISTRY_TARGET),
     } : {}),
     __APP_VERSION__: JSON.stringify(appVersion),
     __BUILD_SHA__: JSON.stringify(buildSha),
@@ -282,7 +282,7 @@ export default defineConfig(({ mode }) => {
       allow: ['../..'],
     },
     proxy: {
-      ...(env.VITE_REGISTRY_ENABLED === 'true' ? registryProxy(env.IFC_REGISTRY_TARGET || 'http://127.0.0.1:5000') : {}),
+      ...(env.IFC_REGISTRY_TARGET ? registryProxy(env.IFC_REGISTRY_TARGET) : {}),
       '/api/autodesk': { target: 'http://127.0.0.1:3002', changeOrigin: false },
       '/api/chat': {
         // Single API source of truth lives at repo-root `api/chat.ts`.

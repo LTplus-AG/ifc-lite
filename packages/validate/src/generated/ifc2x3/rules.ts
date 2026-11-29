@@ -84,6 +84,7 @@ const E_PHYSICAL = new r.EnumValue("PHYSICAL");
 const E_VIRTUAL = new r.EnumValue("VIRTUAL");
 
 function fn_IfcAddToBeginOfList(m: r.Model, p_ascalar: r.Value, p_alist: r.Value): r.Value {
+  p_alist = r.assign(p_alist, { k: 'aggregate', kind: 'LIST', optional: false, unique: false, of: { k: 'generic' } }, m);
   let v_result: r.Value = r.assign(r.aggregate([]), { k: 'aggregate', kind: 'LIST', optional: false, unique: false, of: { k: 'generic' } }, m);
   if (r.isTrue(r.not(r.exists(p_ascalar)))) {
     v_result = r.assign(p_alist, { k: 'aggregate', kind: 'LIST', optional: false, unique: false, of: { k: 'generic' } }, m);
@@ -346,7 +347,7 @@ function fn_IfcCorrectDimensions(m: r.Model, p_m: r.Value, p_dim: r.Value): r.Va
 }
 
 function fn_IfcCorrectFillAreaStyle(m: r.Model, p_styles: r.Value): r.Value {
-  p_styles = r.assignSet(p_styles);
+  p_styles = r.assignSet(p_styles, { k: 'aggregate', kind: 'SET', low: 1, optional: false, unique: false, of: { k: 'named', name: "IfcFillStyleSelect" } }, m);
   let v_hatching: r.Value = r.assign(0);
   let v_tiles: r.Value = r.assign(0);
   let v_colour: r.Value = r.assign(0);
@@ -372,6 +373,7 @@ function fn_IfcCorrectFillAreaStyle(m: r.Model, p_styles: r.Value): r.Value {
 }
 
 function fn_IfcCorrectLocalPlacement(m: r.Model, p_axisplacement: r.Value, p_relplacement: r.Value): r.Value {
+  p_axisplacement = r.assign(p_axisplacement, undefined, m);
   if (r.isTrue(r.exists(p_relplacement))) {
     if (r.isTrue(r.typeIs(m, p_relplacement, "IFCGRIDPLACEMENT"))) {
       return undefined;
@@ -396,7 +398,7 @@ function fn_IfcCorrectLocalPlacement(m: r.Model, p_axisplacement: r.Value, p_rel
 }
 
 function fn_IfcCorrectObjectAssignment(m: r.Model, p_constraint: r.Value, p_objects: r.Value): r.Value {
-  p_objects = r.assignSet(p_objects);
+  p_objects = r.assignSet(p_objects, { k: 'aggregate', kind: 'SET', low: 1, optional: false, unique: false, of: { k: 'named', name: "IfcObjectDefinition" } }, m);
   let v_count: r.Value = r.assign(0);
   if (r.isTrue(r.not(r.exists(p_constraint)))) {
     return true;
@@ -448,7 +450,7 @@ function fn_IfcCorrectObjectAssignment(m: r.Model, p_constraint: r.Value, p_obje
 }
 
 function fn_IfcCorrectUnitAssignment(m: r.Model, p_units: r.Value): r.Value {
-  p_units = r.assignSet(p_units);
+  p_units = r.assignSet(p_units, { k: 'aggregate', kind: 'SET', low: 1, optional: false, unique: false, of: { k: 'named', name: "IfcUnit" } }, m);
   let v_namedunitnumber: r.Value = r.assign(0);
   let v_derivedunitnumber: r.Value = r.assign(0);
   let v_monetaryunitnumber: r.Value = r.assign(0);
@@ -548,7 +550,7 @@ function fn_IfcCurveWeightsPositive(m: r.Model, p_b: r.Value): r.Value {
 }
 
 function fn_IfcDeriveDimensionalExponents(m: r.Model, p_unitelements: r.Value): r.Value {
-  p_unitelements = r.assignSet(p_unitelements);
+  p_unitelements = r.assignSet(p_unitelements, { k: 'aggregate', kind: 'SET', low: 1, optional: false, unique: false, of: { k: 'named', name: "IfcDerivedUnitElement" } }, m);
   let v_result: r.Value = r.assign(r.construct(m, "IfcDimensionalExponents", [0, 0, 0, 0, 0, 0, 0]));
   {
     const from_34 = r.int(r.loindex(p_unitelements)), to_35 = r.int(r.hiindex(p_unitelements)), by_36 = 1;
@@ -708,6 +710,7 @@ function fn_IfcLeapYear(m: r.Model, p_year: r.Value): r.Value {
 }
 
 function fn_IfcListToArray(m: r.Model, p_lis: r.Value, p_low: r.Value, p_u: r.Value): r.Value {
+  p_lis = r.assign(p_lis, { k: 'aggregate', kind: 'LIST', low: 0, optional: false, unique: false, of: { k: 'generic' } }, m);
   let v_n: r.Value = undefined;
   let v_res: r.Value = undefined;
   v_n = r.assign(r.sizeof(p_lis));
@@ -755,6 +758,7 @@ function fn_IfcMlsTotalThickness(m: r.Model, p_layerset: r.Value): r.Value {
 }
 
 function fn_IfcNormalise(m: r.Model, p_arg: r.Value): r.Value {
+  p_arg = r.assign(p_arg, undefined, m);
   let v_ndim: r.Value = undefined;
   let v_v: r.Value = r.assign(r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[new r.StepReal(1)], [new r.StepReal(0)]])])]));
   let v_vec: r.Value = r.assign(r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcVector", [r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[new r.StepReal(1)], [new r.StepReal(0)]])])]), new r.StepReal(1)])]));
@@ -833,6 +837,8 @@ function fn_IfcPathHeadToTail(m: r.Model, p_apath: r.Value): r.Value {
 }
 
 function fn_IfcSameAxis2Placement(m: r.Model, p_ap1: r.Value, p_ap2: r.Value, p_epsilon: r.Value): r.Value {
+  p_ap1 = r.assign(p_ap1, undefined, m);
+  p_ap2 = r.assign(p_ap2, undefined, m);
   return r.and(r.and(fn_IfcSameDirection(m, r.index(r.attr(p_ap1, "P"), 1), r.index(r.attr(p_ap2, "P"), 1), p_epsilon), () => fn_IfcSameDirection(m, r.index(r.attr(p_ap1, "P"), 2), r.index(r.attr(p_ap2, "P"), 2), p_epsilon)), () => fn_IfcSameCartesianPoint(m, r.attr(p_ap1, "LOCATION"), r.attr(p_ap1, "LOCATION"), p_epsilon));
   return undefined;
 }
@@ -892,6 +898,7 @@ function fn_IfcSameValue(m: r.Model, p_value1: r.Value, p_value2: r.Value, p_eps
 }
 
 function fn_IfcScalarTimesVector(m: r.Model, p_scalar: r.Value, p_vec: r.Value): r.Value {
+  p_vec = r.assign(p_vec, undefined, m);
   let v_v: r.Value = undefined;
   let v_mag: r.Value = undefined;
   let v_result: r.Value = undefined;
@@ -939,7 +946,7 @@ function fn_IfcSecondProjAxis(m: r.Model, p_zaxis: r.Value, p_xaxis: r.Value, p_
 }
 
 function fn_IfcShapeRepresentationTypes(m: r.Model, p_reptype: r.Value, p_items: r.Value): r.Value {
-  p_items = r.assignSet(p_items);
+  p_items = r.assignSet(p_items, { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcRepresentationItem" } }, m);
   let v_count: r.Value = r.assign(0);
   {
     const sel_70 = r.caseSelector(p_reptype);
@@ -1021,7 +1028,7 @@ function fn_IfcShapeRepresentationTypes(m: r.Model, p_reptype: r.Value, p_items:
 }
 
 function fn_IfcTopologyRepresentationTypes(m: r.Model, p_reptype: r.Value, p_items: r.Value): r.Value {
-  p_items = r.assignSet(p_items);
+  p_items = r.assignSet(p_items, { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcRepresentationItem" } }, m);
   let v_count: r.Value = r.assign(0);
   {
     const sel_90 = r.caseSelector(p_reptype);
@@ -1056,7 +1063,7 @@ function fn_IfcTopologyRepresentationTypes(m: r.Model, p_reptype: r.Value, p_ite
 }
 
 function fn_IfcUniquePropertyName(m: r.Model, p_properties: r.Value): r.Value {
-  p_properties = r.assignSet(p_properties);
+  p_properties = r.assignSet(p_properties, { k: 'aggregate', kind: 'SET', low: 1, optional: false, unique: false, of: { k: 'named', name: "IfcProperty" } }, m);
   let v_names: r.Value = r.assignSet(r.aggregate([]), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcIdentifier" } }, m);
   {
     const from_97 = r.int(1), to_98 = r.int(r.hiindex(p_properties)), by_99 = 1;
@@ -1107,6 +1114,8 @@ function fn_IfcValidTime(m: r.Model, p_time: r.Value): r.Value {
 }
 
 function fn_IfcVectorDifference(m: r.Model, p_arg1: r.Value, p_arg2: r.Value): r.Value {
+  p_arg1 = r.assign(p_arg1, undefined, m);
+  p_arg2 = r.assign(p_arg2, undefined, m);
   let v_result: r.Value = undefined;
   let v_res: r.Value = undefined;
   let v_vec1: r.Value = undefined;
@@ -1157,6 +1166,8 @@ function fn_IfcVectorDifference(m: r.Model, p_arg1: r.Value, p_arg2: r.Value): r
 }
 
 function fn_IfcVectorSum(m: r.Model, p_arg1: r.Value, p_arg2: r.Value): r.Value {
+  p_arg1 = r.assign(p_arg1, undefined, m);
+  p_arg2 = r.assign(p_arg2, undefined, m);
   let v_result: r.Value = undefined;
   let v_res: r.Value = undefined;
   let v_vec1: r.Value = undefined;

@@ -11,7 +11,7 @@
 import { uniqueAggregate } from './unique-aggregate.js';
 import { EntityInstance } from './instance.js';
 import { violated } from './logic.js';
-import { Model } from './model.js';
+import { createDetachedModel, Model } from './model.js';
 import type { TypeRef } from './schema-meta.js';
 import { underlyingType, type SchemaRuntime } from './schema-runtime.js';
 import { BinaryValue, EnumValue, Ref, StepInteger, StepReal, Typed, UNKNOWN, withLowerBound, markAggregate, aggregateKind, type Value } from './values.js';
@@ -25,7 +25,7 @@ const detached = new WeakMap<SchemaRuntime, Model>();
 /** A model with no records, for rules evaluated outside any population. */
 export function detachedModel(schema: SchemaRuntime): Model {
   let m = detached.get(schema);
-  if (!m) detached.set(schema, (m = new Model(schema, { ids: () => [], type: () => undefined, text: () => undefined })));
+  if (!m) detached.set(schema, (m = createDetachedModel(schema)));
   return m;
 }
 

@@ -154,6 +154,7 @@ export const commandPaletteIt = {
   "commandPalette.paths.settings.display": "Impostazioni Visualizzazione → navigazione Predefinita Navisworks Trackpad, SpaceMouse, statistiche prestazioni",
   "commandPalette.paths.settings.performance": "Impostazioni Prestazioni → parametri personalizzati dei worker, livello worker, ripristina parametri; kernel solo nelle versioni compatibili",
   "commandPalette.paths.settings.collaboration": "Impostazioni Collaborazione → nome visualizzato, salva nome",
+  "commandPalette.paths.settings.feature-flags": "Impostazioni Funzioni sperimentali → Registro OCI",
   "commandPalette.paths.settings.privacy": "Impostazioni → Privacy → consenso alle statistiche d’uso, esporta e cancella il registro locale delle azioni, istruzioni personali aggiuntive",
   "commandPalette.paths.measure": "Barra Misura → Distanza Polilinea Angolo Raggio Punto; Angolo → punti spigoli facce; Geo XYZ → riferimento geografico",
   "commandPalette.paths.measurePanel": "Pannello Misure → Elenco Punto Quantità Allineamento; Elenco → conferma eliminazione di tutte le misure; Punto → coordinate riferimento offset; Quantità → quantità della selezione area volume peso",

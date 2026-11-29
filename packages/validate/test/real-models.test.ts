@@ -17,6 +17,7 @@ import { compareFile } from '../parity/compare.js';
 import type { OracleFinding } from '../parity/normalize.js';
 
 const repoRoot = join(__dirname, '..', '..', '..');
+const RATIO_BUDGET = 45;
 const FZK = 'tests/models/ara3d/AC20-FZK-Haus.ifc';
 const oracle: { files: Record<string, { findings: OracleFinding[] }> } = JSON.parse(
   readFileSync(join(__dirname, '..', 'parity', 'oracle-cache.json'), 'utf8'),
@@ -35,10 +36,26 @@ describe.skipIf(!existsSync(join(repoRoot, FZK)))(`${FZK} (pnpm fixtures)`, () =
     expect(cmp.tp.length).toBeGreaterThan(100);
   }, 60_000);
 
-  it('validates the 2.5 MB model in under a second', async () => {
+  it('validates the 2.5 MB model within a small multiple of parsing it', async () => {
+    // Relative budget: wall-clock on shared runners swings 2x, so compare against parsing the
+    // same file in this process (medians of 5 and 3 runs). Parsing is the cheap calibration
+    // (~50 ms) and validation runs 12 to 14x that locally; 45 is over 3x the observed ratio and
+    // still fails a validator that got several times slower.
+    const time = async (run: () => Promise<unknown>) => {
+      const started = performance.now();
+      await run();
+      return performance.now() - started;
+    };
+    const median = async (run: () => Promise<unknown>, runs = 3) => {
+      const samples: number[] = [];
+      for (let i = 0; i < runs; i++) samples.push(await time(run));
+      return samples.sort((x, y) => x - y)[runs >> 1];
+    };
     const store = await parse(FZK);
-    const started = performance.now();
-    await validateDataStore(store);
-    expect(performance.now() - started).toBeLessThan(1000);
+    const parseMs = await median(() => parse(FZK), 5);
+    const validateMs = await median(() => validateDataStore(store));
+    console.log(`validate/parse ratio ${(validateMs / parseMs).toFixed(2)} (${validateMs.toFixed(0)} ms / ${parseMs.toFixed(0)} ms)`);
+    expect(validateMs).toBeLessThan(RATIO_BUDGET * parseMs);
+    expect(validateMs).toBeLessThan(15_000); // pathology guard
   }, 60_000);
 });

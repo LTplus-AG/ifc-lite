@@ -107,7 +107,7 @@ MAX_BATCH_SIZE=1000
 # Cache directory (relative or absolute path)
 CACHE_DIR=./.cache
 
-# Cache retention in days
+# Days after it was written that a cache entry expires (0 = keep until deleted)
 CACHE_MAX_AGE_DAYS=7
 `);
 
@@ -378,6 +378,9 @@ RUST_LOG=debug npm run server:start
 
 # Multiple options
 PORT=3001 WORKER_THREADS=8 npm run server:start
+
+# Or as flags (each variable in kebab case: --port sets PORT)
+npm run server:start -- --port 3001 --worker-threads 8
 \`\`\`
 
 See \`.env.example\` for all options.

@@ -1,0 +1,107 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+/**
+ * Command-line options for `ifc-lite-server start`, translated into the
+ * environment variables the server binary reads.
+ *
+ * The server parses no configuration flags: everything it reads comes from
+ * its environment (`apps/server/src/config.rs`). Flags used to be handed to
+ * the binary verbatim, where they were silently ignored. Each option here is
+ * its variable's name in kebab case (`--port` sets `PORT`,
+ * `--ifc-mem-budget-mb` sets `IFC_MEM_BUDGET_MB`), so the mapping has exactly
+ * one reading; a flag overrides the same variable already set in the
+ * environment. Anything else is a usage error rather than being dropped.
+ */
+
+/** Variables the server reads that may be set from the command line. */
+export const SERVER_ENV_VARS = [
+  'PORT',
+  'RUST_LOG',
+  'MAX_FILE_SIZE_MB',
+  'WORKER_THREADS',
+  'CACHE_DIR',
+  'CACHE_MAX_AGE_DAYS',
+  'REQUEST_TIMEOUT_SECS',
+  'INITIAL_BATCH_SIZE',
+  'MAX_BATCH_SIZE',
+  'CORS_ORIGINS',
+  'IFC_STREAM_IDLE_TIMEOUT_SECS',
+  'IFC_MAX_CONCURRENT_PARSES',
+  'IFC_MEM_BUDGET_MB',
+  'IFC_ADMISSION_QUEUE_DEPTH',
+  'IFC_ADMISSION_QUEUE_TIMEOUT_SECS',
+  'IFC_MEM_SHED_PCT',
+  'IFC_METRICS_ENABLED',
+] as const;
+
+/**
+ * Secrets are environment-only: a command line is visible to every user of
+ * the machine (`ps`), and lands in shell history.
+ */
+const ENV_ONLY_VARS = ['IFC_SERVER_API_TOKEN', 'API_TOKEN'] as const;
+
+/** The one flag the server binary itself parses: its panic-strategy self-check. */
+const BINARY_FLAGS = ['--panic-strategy-selftest'] as const;
+
+/** A command line `start` cannot run with; the CLI prints it and exits 2. */
+export class UsageError extends Error {
+  override name = 'UsageError';
+}
+
+export interface ServerInvocation {
+  /** Variables to set for the server, from the flags given. */
+  env: Record<string, string>;
+  /** Arguments for the binary itself (only {@link BINARY_FLAGS}). */
+  binaryArgs: string[];
+}
+
+/** `--max-file-size-mb` for `MAX_FILE_SIZE_MB`. */
+export function flagForEnvVar(name: string): string {
+  return `--${name.toLowerCase().replace(/_/g, '-')}`;
+}
+
+const FLAG_TO_VAR = new Map<string, string>(SERVER_ENV_VARS.map((name) => [flagForEnvVar(name), name]));
+const ENV_ONLY_FLAGS = new Map<string, string>(ENV_ONLY_VARS.map((name) => [flagForEnvVar(name), name]));
+
+/**
+ * Translate `start`'s arguments. Accepts `--flag value` and `--flag=value`;
+ * throws {@link UsageError} for an unknown flag, a positional argument, a
+ * missing or empty value, or a secret passed on the command line.
+ */
+export function parseServerArgs(args: readonly string[]): ServerInvocation {
+  const env: Record<string, string> = {};
+  const binaryArgs: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if ((BINARY_FLAGS as readonly string[]).includes(arg)) {
+      binaryArgs.push(arg);
+      continue;
+    }
+    if (!arg.startsWith('--')) {
+      throw new UsageError(`Unexpected argument "${arg}". Server options are flags (--port 3001) or environment variables (PORT=3001).`);
+    }
+    const eq = arg.indexOf('=');
+    const flag = eq === -1 ? arg : arg.slice(0, eq);
+    const secret = ENV_ONLY_FLAGS.get(flag);
+    if (secret) {
+      throw new UsageError(`${flag} is not accepted on the command line, where other users can read it. Set ${secret} in the environment instead.`);
+    }
+    const name = FLAG_TO_VAR.get(flag);
+    if (!name) {
+      throw new UsageError(`Unknown option "${flag}". Run "ifc-lite-server help" for the options the server reads.`);
+    }
+    let value: string | undefined;
+    if (eq !== -1) {
+      value = arg.slice(eq + 1);
+    } else if (i + 1 < args.length && !args[i + 1].startsWith('--')) {
+      value = args[++i];
+    }
+    if (value === undefined || value === '') {
+      throw new UsageError(`${flag} needs a value (${flag} <value> or ${flag}=<value>).`);
+    }
+    env[name] = value;
+  }
+  return { env, binaryArgs };
+}

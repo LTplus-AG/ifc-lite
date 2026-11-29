@@ -16,6 +16,7 @@
 import { decodeParquetGeometry, readFlatTables } from './parquet-decoder.js';
 import { decodeCrossBatch, decodeCrossBatchShapes, StreamShapeStore } from './parquet-stream-shapes.js';
 import { buildSharedShapesFromTables, SharedShapeTracker, type SharedShapeGeometry } from './parquet-shared-shapes.js';
+import type { ParseRequestOptions } from './parse-options.js';
 import type {
   ModelMetadata,
   ParquetBatch,
@@ -46,15 +47,19 @@ export const STREAM_ENDED_WITHOUT_TERMINAL_EVENT =
  * @param response - An OK response whose body is the SSE stream.
  * @param onBatch - Called once per decoded batch, for immediate rendering.
  * @param startedAt - `performance.now()` at request time, for the timing log.
- * @param sharedShapes - Keep blocks several rows name as `batch.shared_shapes`
+ * @param decode - `sharedShapes`: keep blocks several rows name as `batch.shared_shapes`
  *   instead of copying them into `batch.meshes` (`parquet-shared-shapes.ts`).
+ *   `sharedBuffers`: decode a batch's arrays into a few shared buffers (`ParseRequestOptions.sharedBuffers`).
+ *   A bare boolean is the earlier form of this parameter and still means `sharedShapes`.
  */
 export async function consumeParquetStream(
   response: Response,
   onBatch: (batch: ParquetBatch) => void,
   startedAt: number,
-  sharedShapes = false,
+  decodeOrSharedShapes: Pick<ParseRequestOptions, 'sharedShapes' | 'sharedBuffers'> | boolean = {},
 ): Promise<ParquetStreamResult> {
+  const decode = typeof decodeOrSharedShapes === 'boolean' ? { sharedShapes: decodeOrSharedShapes } : decodeOrSharedShapes;
+  const { sharedShapes = false } = decode;
   if (!response.body) {
     throw new Error('No response body for streaming');
   }
@@ -126,15 +131,15 @@ export async function consumeParquetStream(
               if (!sharedShapes) {
                 decoded = {
                   meshes: crossBatch
-                    ? await decodeCrossBatch(bytes.buffer, shapes, vertex_base, index_base, event.batch_number)
-                    : await decodeParquetGeometry(bytes.buffer),
+                    ? await decodeCrossBatch(bytes.buffer, shapes, vertex_base, index_base, event.batch_number, decode)
+                    : await decodeParquetGeometry(bytes.buffer, decode),
                   shapes: [],
                 };
               } else {
                 // A batch without bases has batch-local offsets: its shapes join within it only.
                 decoded = crossBatch
-                  ? await decodeCrossBatchShapes(bytes.buffer, shapes, tracker, vertex_base, index_base, event.batch_number)
-                  : await readFlatTables(bytes.buffer).then((t) => buildSharedShapesFromTables(t.meshArrow, t.vertexArrow, t.indexArrow, undefined, false));
+                  ? await decodeCrossBatchShapes(bytes.buffer, shapes, tracker, vertex_base, index_base, event.batch_number, decode)
+                  : await readFlatTables(bytes.buffer).then((t) => buildSharedShapesFromTables(t.meshArrow, t.vertexArrow, t.indexArrow, undefined, false, decode));
               }
               const { meshes, shapes: shared } = decoded;
               const decodeTime = performance.now() - decodeStart;

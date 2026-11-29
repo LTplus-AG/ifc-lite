@@ -121,6 +121,32 @@ describe('SDK protocol adapter lifecycle', () => {
     expect(sent.map((m) => (m as { method?: string }).method)).toEqual([]);
   });
 
+  it('does not forward an old call\'s logs to a reattached client', async () => {
+    const { server, tools, sent, initialize, request } = build();
+    let finish: () => void = () => {};
+    tools.register({
+      name: 'late_log', description: 'Logs after its connection closes.', scope: 'read', inputSchema: { type: 'object' },
+      handler: async (_input, ctx) => {
+        await new Promise<void>((resolve) => { finish = resolve; });
+        ctx.log.log('error', 'late connection log');
+        return { content: [] };
+      },
+    } satisfies Tool);
+    await initialize();
+    await request('logging/setLevel', { level: 'debug' });
+    const first = server.handleMessage({ jsonrpc: '2.0', id: 'late', method: 'tools/call', params: { name: 'late_log', arguments: {} } });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    server.detach();
+    sent.length = 0;
+    server.attach({ send: (message) => { sent.push(message); } });
+    await server.handleMessage({ jsonrpc: '2.0', id: 90, method: 'initialize', params: { protocolVersion: PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: 't', version: '0' } } });
+    await server.handleMessage({ jsonrpc: '2.0', id: 91, method: 'logging/setLevel', params: { level: 'debug' } });
+    finish();
+    await first;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(sent.filter((message) => (message as { method?: string }).method === 'notifications/message')).toEqual([]);
+  });
+
   it('answers requests the SDK envelope schema refuses with -32600 instead of hanging', async () => {
     const { server, initialize } = build();
     await initialize();

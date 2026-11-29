@@ -109,6 +109,7 @@ export class MCPServer implements ProtocolDomain {
   private scope: AuthScope;
   readonly logger: Logger;
   private logForwarder: ClientLogForwarder;
+  private connectionGeneration = 0;
   private sink: OutgoingMessageSink | null = null;
   /** Set by detach until the next attach: a detached server opens no new connection. */
   private detached = false;
@@ -156,6 +157,7 @@ export class MCPServer implements ProtocolDomain {
 
   /** Attach an outgoing-message sink. Required before handling messages. */
   attach(sink: OutgoingMessageSink): void {
+    this.connectionGeneration += 1;
     this.sink = sink;
     this.detached = false;
     this.listedModels = this.listedModelsKey();
@@ -163,6 +165,7 @@ export class MCPServer implements ProtocolDomain {
   }
 
   detach(): void {
+    this.connectionGeneration += 1;
     this.sink = null;
     this.unsubscribeRegistry?.();
     this.unsubscribeRegistry = undefined;
@@ -291,12 +294,13 @@ export class MCPServer implements ProtocolDomain {
       });
     }
 
+    const log = this.loggerForConnection(this.connectionGeneration);
     const ctx: ToolContext = {
       registry: this.registry,
       scope: this.scope,
       currentScope: () => this.scope,
       progress: channel.progress,
-      log: this.logger,
+      log,
       signal: channel.signal,
       config: this.config,
       // Read at call time — `setScope` may refresh the principal mid-session.
@@ -307,13 +311,13 @@ export class MCPServer implements ProtocolDomain {
     const startedAt = Date.now();
     try {
       const result = await tool.handler(validation.value as Record<string, unknown>, ctx);
-      this.logger.log('info', `tools/call ${params.name}`, {
+      log.log('info', `tools/call ${params.name}`, {
         latencyMs: Date.now() - startedAt,
         isError: result.isError === true,
       });
       return result;
     } catch (err) {
-      this.logger.log('error', `tools/call ${params.name} threw`, {
+      log.log('error', `tools/call ${params.name} threw`, {
         error: err instanceof Error ? err.message : String(err),
       });
       if (err instanceof ToolExecutionError) return withScanHint(err, ctx, (validation.value as { model_id?: string }).model_id).toToolResult();
@@ -374,6 +378,15 @@ export class MCPServer implements ProtocolDomain {
       session: { id: this.sessionId, principal: this.scope.user },
       viewer: this.viewer,
       toolCatalog: () => visibleTools(this.tools, this.scope, this.config.readOnly).map(toCatalogEntry),
+    };
+  }
+
+  /** Logs for an in-flight call stay with the connection that started it. */
+  private loggerForConnection(generation: number): Logger {
+    return {
+      log: (level, message, data) => {
+        (generation === this.connectionGeneration && !this.detached ? this.logger : this.baseLogger).log(level, message, data);
+      },
     };
   }
 

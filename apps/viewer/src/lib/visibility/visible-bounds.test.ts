@@ -15,7 +15,7 @@ import { fixtureModel } from '@/test/store-fixture.js';
 import type { FederatedModel } from '@/store';
 import type { BoundingBox3D } from '@/utils/viewportUtils';
 import { modelHiddenEntities } from './model-hidden-entities.js';
-import { fitAllBounds, instancedPassDrawn, type FitAllInput } from './visible-bounds.js';
+import { fitAllBounds, hiddenModelIds, instancedPassDrawn, type FitAllInput } from './visible-bounds.js';
 
 const box = (x: number, y = 0): BoundingBox3D => ({ min: { x, y, z: 0 }, max: { x: x + 1, y: y + 1, z: 1 } });
 const span = (x0: number, x1: number, y1 = 1): BoundingBox3D => ({ min: { x: x0, y: 0, z: 0 }, max: { x: x1, y: y1, z: 1 } });
@@ -137,5 +137,18 @@ describe('fitAllBounds (#5884)', () => {
     assert.equal(instancedPassDrawn({ hasTypeGeometry: true, typeViewMode: 'types' }), false);
     assert.equal(instancedPassDrawn({ hasTypeGeometry: true, typeViewMode: 'model' }), true);
     assert.equal(instancedPassDrawn({ hasTypeGeometry: false, typeViewMode: 'types' }), true);
+  });
+});
+
+describe('Home and Fit All over a federation (#11813)', () => {
+  it("leave out a hidden model's instanced elements, which the scene does not draw", () => {
+    // The wing (1001..1300) is model 2's instanced part; model 2 is hidden.
+    const inHiddenModel = hiddenModelIds([{ visible: true, idOffset: 0, maxExpressId: 999 }, { visible: false, idOffset: 1000, maxExpressId: 400 }]);
+    assert.deepEqual(fit({ inHiddenModel }), BUILDING_BOX);
+    assert.equal(hiddenModelIds([{ visible: true, idOffset: 0, maxExpressId: 9 }]), undefined, 'no hidden model, no filter');
+  });
+
+  it('untrimmed keeps a far element a trimmed fit would drop: Home frames every model', () => {
+    assert.deepEqual(fit({ untrimmed: true }), span(0, 50_001, 10));
   });
 });

@@ -66,6 +66,16 @@ export interface FitAllInput {
   wholeScene: BoundingBox3D;
   /** Centres of the visible Gaussian captures (#8565): framed, never measured. */
   captures?: BoundingBox3D | null;
+  /** True for an instanced id the scene does not draw because its whole model is hidden. */
+  inHiddenModel?: (id: number) => boolean;
+  /** Frame everything, untrimmed: Home on a federation, where a small model set apart is still a model. */
+  untrimmed?: boolean;
+}
+
+/** Ids owned by a hidden model (its global range), or `undefined` when every model is shown. */
+export function hiddenModelIds(models: Iterable<{ visible: boolean; idOffset: number; maxExpressId: number }>): ((id: number) => boolean) | undefined {
+  const ranges = [...models].filter(model => !model.visible).map(model => [model.idOffset, model.idOffset + model.maxExpressId] as const);
+  return ranges.length === 0 ? undefined : (id) => ranges.some(([from, to]) => id >= from && id <= to);
 }
 
 /**
@@ -87,9 +97,9 @@ export function fitAllBounds(input: FitAllInput): BoundingBox3D {
     if (b) boxes.push({ positions: Float64Array.of(b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z), ifcType });
   };
   for (const mesh of input.meshes) take(mesh.expressId, mesh.ifcType);
-  if (input.instancedDrawn) for (const id of input.instancedIds) take(id, input.typeOf(id));
+  if (input.instancedDrawn) for (const id of input.instancedIds) if (!input.inHiddenModel?.(id)) take(id, input.typeOf(id));
   const fit = robustFitBoundsFull(boxes, { quiet: true });
-  const bounds = fit ? (fit.robust ?? fit.full) : null;
+  const bounds = fit ? (input.untrimmed ? fit.full : fit.robust ?? fit.full) : null;
   const meshes = bounds && isSaneBounds(bounds) ? bounds : null;
   // A capture is a whole model, not one element of a sparse tail: never trimmed.
   const c = input.captures;

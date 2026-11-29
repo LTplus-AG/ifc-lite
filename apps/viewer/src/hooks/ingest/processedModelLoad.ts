@@ -19,7 +19,9 @@ import type { GeometryResult } from '@ifc-lite/geometry';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { useViewerStore, type FederatedModel } from '@/store';
 import type { ProcessedModelRecord } from '@/lib/processed-model';
+import { sharedRenderFrame } from '@/lib/render-frame/sharedRenderFrame';
 import { handleServerLoadAttempt } from './serverLoadAttempt.js';
+import { joinFederationFrame } from './servedFederationFrame.js';
 import { describeProcessedModelFailure, failedFederatedProcessedModel, ProcessedModelUnavailable } from './processedModel.js';
 
 /**
@@ -47,11 +49,15 @@ export async function servedModelParts(
   served: ServedModelSink,
   signal: AbortSignal,
   isStale: () => boolean,
+  modelId: string,
 ): Promise<{ ifcDataStore: IfcDataStore; geometryResult: GeometryResult | null; instancedShards: ArrayBuffer[] } | null> {
   const ifcDataStore = await served.properties?.(signal) ?? null;
   if (isStale()) return null;
   if (!ifcDataStore) throw new ProcessedModelUnavailable('no-properties');
-  return { ifcDataStore, geometryResult: served.geometry, instancedShards: served.instancedShards };
+  // The server shifted this file on its own: join the frame the models already loaded are drawn in.
+  const others = [...useViewerStore.getState().models.values()].filter(model => model.id !== modelId);
+  const instancedShards = joinFederationFrame(served.geometry, served.instancedShards, sharedRenderFrame(others), modelId);
+  return { ifcDataStore, geometryResult: served.geometry, instancedShards };
 }
 
 export interface ProcessedModelLoad {

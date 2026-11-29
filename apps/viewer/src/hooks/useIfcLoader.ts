@@ -669,7 +669,7 @@ export function useIfcLoader() {
           placementIdentity = startLoadSourceIdentity(modelId, file, () => isStale());
         }
         const state = useViewerStore.getState();
-        const parts = served ? await servedModelParts(served, metadataAbort.signal, isStale) : { ifcDataStore: state.ifcDataStore, geometryResult: state.geometryResult, instancedShards: [] };
+        const parts = served ? await servedModelParts(served, metadataAbort.signal, isStale, modelId) : { ifcDataStore: state.ifcDataStore, geometryResult: state.geometryResult, instancedShards: [] };
         if (!parts) return; // a primary's shards were queued live; a federated slot's go after `addModel` (#11861)
         await finalizeModel(parts.ifcDataStore, parts.geometryResult, getViewerSchemaVersion(parts.ifcDataStore), { loadPath: 'server' }, parts.instancedShards);
         if (isStale()) return;

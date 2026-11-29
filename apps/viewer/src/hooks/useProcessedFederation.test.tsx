@@ -469,3 +469,77 @@ it('a captured Retry of a failed primary does nothing once a newer model replace
   assert.deepEqual(asked.slice(before), [], 'the old federation does not start again');
   assert.equal(models().size, 1);
 });
+
+// Re-review of #11813: the server shifts each file on its own; slots must join one frame.
+const occurrences9 = Array.from({ length: 9 }, (_, i) => ({ express_id: 100 + i, ifc_type: 'IfcColumn', color: [0.5, 0.5, 0.5, 1] as [number, number, number, number], origin: [i * 2, 0, 0] as [number, number, number] }));
+const sharedShape9 = { vertex_start: 0, index_start: 0, stream_wide: true, positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]), indices: new Uint32Array([0, 1, 2]), occurrences: occurrences9 };
+/** Survey-size shifts (IFC Z-up) the server picked per file; the slot's differs by (500, -300, 10) m. */
+const PRIMARY_SHIFT: [number, number, number] = [2_600_000, 1_200_000, 400];
+const SLOT_SHIFT: [number, number, number] = [2_600_500, 1_199_700, 410];
+const shifted = (sha256: string, shiftZup: [number, number, number], shapes = false) => {
+  const r = stored(sha256);
+  r.metadata.coordinate_info = { origin_shift: shiftZup, is_geo_referenced: true };
+  return (shapes ? { ...r, shared_shapes: [sharedShape9] } : r) as ParquetParseResponse;
+};
+
+it('a slot the server shifted differently joins the federation frame, flat and instanced alike (#11813 re-review)', async () => {
+  const { subscribeInstancedShards, discardInstancedShards } = await import('@/store/instancedShardQueue');
+  const { decodeInstancedShard } = await import('@ifc-lite/geometry');
+  respond = async sha256 => (sha256 === hash('a') ? shifted(sha256, PRIMARY_SHIFT) : shifted(sha256, SLOT_SHIFT, true));
+  const transforms: number[][] = [];
+  const stop = subscribeInstancedShards(event => {
+    if (event.kind === 'enqueued' && event.modelIds.has('struct')) for (const shard of event.shards ?? []) for (const instance of decodeInstancedShard(shard.bytes).instances) transforms.push([...instance.transform]);
+  });
+  try {
+    await openFederation([slot('arch', 'a'), slot('struct', 'b')]);
+    const primary = models().get('arch')!.geometryResult!.coordinateInfo, joined = models().get('struct')!.geometryResult!;
+    assert.deepEqual(joined.coordinateInfo.originShift, primary.originShift, 'the slot is drawn in the federation frame');
+    // Y-up: d = (Δx, Δz, -Δy) = (500, 10, 300). A flat vertex keeps its world position: origin moves by d.
+    assert.deepEqual(joined.meshes[0].origin, [500, 10, 300]);
+    // Instanced occurrences move by the same d, in the shard's Z-up row-major translation (500, -300, 10).
+    assert.equal(transforms.length, occurrences9.length);
+    transforms.forEach((t, i) => assert.deepEqual([t[3], t[7], t[11]], [i * 2 + 500, -300, 10], `occurrence ${i}`));
+  } finally { stop(); discardInstancedShards(); }
+});
+
+it('two slots with the same map conversion but different server shifts align as identity (#11813 re-review)', async () => {
+  respond = async sha256 => (sha256 === hash('a') ? shifted(sha256, PRIMARY_SHIFT) : shifted(sha256, SLOT_SHIFT));
+  const georef = { projectedCRS: { name: 'EPSG:2056', verticalDatum: 'LN02' }, mapConversion: { eastings: 2_600_000, northings: 1_200_000, orthogonalHeight: 400, xAxisAbscissa: 1, xAxisOrdinate: 0, scale: 1 } };
+  // Both models carry the same georeference; set once the primary's reset has run.
+  const stop = useViewerStore.subscribe(state => {
+    if (state.models.has('arch') && !state.georefMutations.has('arch')) {
+      useViewerStore.setState({ georefMutations: new Map([['arch', georef], ['struct', georef]]) as typeof state.georefMutations });
+    }
+  });
+  try {
+    await openFederation([slot('arch', 'a'), slot('struct', 'b')]);
+  } finally { stop(); }
+  const joined = models().get('struct')!;
+  assert.equal(joined.federationAlignmentStatus, 'identity', 'same map conversion, one frame: nothing to re-bake');
+  assert.deepEqual(joined.geometryResult!.coordinateInfo.originShift, models().get('arch')!.geometryResult!.coordinateInfo.originShift);
+  assert.deepEqual(joined.geometryResult!.meshes[0].origin, [500, 10, 300]);
+});
+
+it('a double Retry (card and row) loads the slot once: one shard queue, one supply (#11813 re-review)', async () => {
+  const { subscribeInstancedShardSupply } = await import('@/store/instancedShardQueue');
+  let failStruct = true;
+  respond = async sha256 => {
+    if (sha256 === hash('b') && failStruct) throw new IfcServerError('overloaded', 503, 'OVERLOADED');
+    return sha256 === hash('b') ? { ...stored(sha256), shared_shapes: [sharedShape9] } as ParquetParseResponse : stored(sha256);
+  };
+  mock.method(console, 'warn', () => {});
+  await openFederation([slot('arch', 'a'), slot('struct', 'b')]);
+  const { federationSlotFailure } = await import('@/lib/federation-slot-status');
+  const row = federationSlotFailure('struct')!.retry, card = useViewerStore.getState().lastLoadRetry!;
+  const supplies: number[] = [];
+  const stop = subscribeInstancedShardSupply(supply => { if (supply.modelId === 'struct') supplies.push(supply.count); });
+  try {
+    failStruct = false;
+    const before = asked.length;
+    await act(async () => { row(); card(); });
+    await act(async () => { await waitFor(() => loaded('struct'), 'the slot loads'); });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 100)); });
+    assert.deepEqual(asked.slice(before), [hash('b')], 'asked once');
+    assert.deepEqual(supplies, [1], 'its supply is stated once');
+  } finally { stop(); }
+});

@@ -38,7 +38,7 @@ import { useModelSelection } from '../../hooks/useModelSelection.js';
 import { useLatestRef } from '../../hooks/useLatestRef.js';
 import { useHoverOutline } from './useHoverOutline.js';
 import { frameSelectionBounds } from '@/lib/clash/capture-framing';
-import { fitAllBounds, instancedPassDrawn } from '@/lib/visibility/visible-bounds';
+import { fitAllBounds, hiddenModelIds, instancedPassDrawn } from '@/lib/visibility/visible-bounds';
 import { gaussianFitBox } from '@/hooks/ingest/gaussianAssets';
 import { typeNameOfGlobalId } from '@/store/globalId';
 import { projectToCssScreen } from '../../utils/projectScreen.js';
@@ -785,12 +785,13 @@ export function Viewport({
       // The toolbar zoom-in stops short of the surface at the viewport centre (#5924).
       const centreZoom = createCentreSurfaceZoom(renderer, camera, canvas, getPickOptions);
       const zoomStep = (delta: number) => { centreZoom(delta); renderCurrent(); calculateScale(); };
-      // What Fit All frames: the drawn entities, visible ones only unless `elementVisibility` is false (Home).
+      // What Fit All frames: drawn entities of shown models, visible ones only; Home (`elementVisibility` false) frames them all, untrimmed.
       const sceneFit = (elementVisibility: boolean) => fitAllBounds({ meshes: geometryRef.current ?? [], wholeScene: geometryBoundsRef.current,
         typeOf: (id) => typeNameOfGlobalId(useViewerStore.getState(), id, ifcDataStoreRef.current),
         instancedIds: rendererRef.current?.getScene().getInstancedEntityIds() ?? [], instancedDrawn: instancedPassDrawn(useViewerStore.getState()),
         boundsOf: createRenderableBoundsLookup(), visibility: elementVisibility ? { hidden: hiddenEntitiesRef.current, isolated: isolatedEntitiesRef.current } : { hidden: new Set(), isolated: null },
-        captures: gaussianFitBox(rendererRef.current?.gaussianSplats.getBounds() ?? null) });
+        captures: gaussianFitBox(rendererRef.current?.gaussianSplats.getBounds() ?? null),
+        inHiddenModel: hiddenModelIds(useViewerStore.getState().models.values()), untrimmed: !elementVisibility });
       // Register camera callbacks for ViewCube and other controls
       setCameraCallbacks({
         setPresetView: (view) => {

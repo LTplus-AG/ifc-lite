@@ -23,7 +23,9 @@
  *   carries its slot's position as its request time, so the RTC anchor follows
  *   slot order whatever order the loads finish in (#4897).
  * - A failed slot keeps its record (the loader leaves it) and gets its own
- *   Retry on its model row (`federation-slot-status.ts`). Retrying a slot loads
+ *   Retry on its model row (`federation-slot-status.ts`). It never states a
+ *   shard supply: nothing was registered, so the renderer has nothing to wait
+ *   for. A slot loads once at a time, so two Retries never queue its shards twice. Retrying a slot loads
  *   that slot; retrying the primary runs the whole federation again, because a
  *   primary load replaces the scene.
  * - A slot keeps its slot id as its model id: the host's identity for it.
@@ -196,8 +198,15 @@ export async function loadProcessedFederation(
   const waiting: (() => void)[] = [];
   const acquire = async () => { while (active >= cap) await new Promise<void>(resolve => waiting.push(resolve)); active++; };
   const release = () => { active--; waiting.shift()?.(); };
+  // A slot loads once at a time: the card's Retry and the row's Retry can both fire for one failure,
+  // and two loads of one slot would queue its shards twice and state its supply twice.
+  const inFlight = new Set<string>();
   const addOne = async (slot: ProcessedFederationSlot, index: number): Promise<boolean> => {
-    if (ended()) return false;
+    if (ended() || inFlight.has(slot.slot)) return false;
+    inFlight.add(slot.slot);
+    try { return await addOneNow(slot, index); } finally { inFlight.delete(slot.slot); }
+  };
+  const addOneNow = async (slot: ProcessedFederationSlot, index: number): Promise<boolean> => {
     setFederationSlotFailure(slot.slot, null);
     const options: FederationAddModelOptions = {
       modelId: slot.slot, name: slot.label, visible: slot.visible, loadedAt: firstRequest + index,

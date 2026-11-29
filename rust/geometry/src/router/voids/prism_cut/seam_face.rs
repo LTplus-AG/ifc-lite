@@ -69,17 +69,25 @@ fn triple(values: &[f32], i: u32) -> [f32; 3] {
     [values[start], values[start + 1], values[start + 2]]
 }
 
-/// Both triangulations must cover the same planar region at stored precision.
+/// Prefer the existing planar subdivision. An inclined rim needs a centre
+/// rounded towards the material side of both incident facets.
 fn interior_fan(mesh: &mut Mesh, fan: &[u32], indices: &mut Vec<u32>) -> Option<()> {
     let corners = [fan[0], fan[1], *fan.last()?];
     let pos = |i| triple(&mesh.positions, i).map(f64::from);
     let [a, b, c] = corners.map(pos);
     let center = [0, 1, 2].map(|k| ((a[k] + b[k] + c[k]) / 3.0) as f32);
-    let p = center.map(f64::from);
     let planar = |q| orient3d_explicit(a, b, c, q) == Sign::Zero;
-    if !planar(p) {
-        return None;
-    }
+    let (center, normal_corners) = if fan.chunks_exact(3).all(|t| planar(pos(t[2]))) {
+        if !planar(center.map(f64::from)) { return None; }
+        (center, corners)
+    } else {
+        // One interior rim point makes a two-facet crease with a shared apex.
+        if fan.len() != 6 { return None; }
+        let rim = [corners[0], corners[1], fan[2], corners[2]];
+        let (p, sample) = super::inclined_seam::center(rim.map(pos))?;
+        (p, sample.map(|j| rim[j]))
+    };
+    let p = center.map(f64::from);
     let face = cross(sub(b, a), sub(c, a));
     let index = u32::try_from(mesh.vertex_count()).ok()?;
     let mut left = corners[0];
@@ -89,14 +97,14 @@ fn interior_fan(mesh: &mut Mesh, fan: &[u32], indices: &mut Vec<u32>) -> Option<
         .chain([corners[0]])
     {
         let (u, v) = (pos(left), pos(right));
-        if !planar(v) || dot(cross(sub(u, p), sub(v, p)), face) <= 0.0 {
+        if dot(cross(sub(u, p), sub(v, p)), face) <= 0.0 {
             return None;
         }
         indices.extend([index, left, right]);
         left = right;
     }
     if mesh.normals.len() == mesh.positions.len() {
-        let [a, b, c] = corners.map(|i| triple(&mesh.normals, i).map(f64::from));
+        let [a, b, c] = normal_corners.map(|i| triple(&mesh.normals, i).map(f64::from));
         let n = normalize(
             [0, 1, 2].map(|k| a[k] + b[k] + c[k]),
             crate::math::tol::DIRECTION_MIN_LEN,

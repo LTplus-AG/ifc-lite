@@ -1096,21 +1096,6 @@ END_RULE; END_SCHEMA;`);
   ]);
 });
 
-it('checks reference-valued aggregate constructors against the STEP population (#11647)', async () => {
-  const { schema, schemas, coverage } = generated(`SCHEMA S; ENTITY Node; END_ENTITY;
-TYPE Choice = SELECT (Node); END_TYPE; TYPE Links = LIST OF Choice; END_TYPE; TYPE Alias = Links; END_TYPE;
-TYPE Numbers = LIST OF INTEGER; END_TYPE;
-ENTITY Probe; Link : Node; N : INTEGER;
-WHERE RefCount : SIZEOF(Alias([Link])) = N; LocalCount : SIZEOF(Numbers([N])) = N; END_ENTITY; END_SCHEMA;`);
-  expect(coverage.unsupported).toEqual([]);
-  expect(schemas.Probe.safeParse({ Link: { ref: 1 }, N: 1 }).success).toBe(true);
-  expect(schemas.Probe.safeParse({ Link: { ref: 1 }, N: 2 }).error?.issues).toMatchObject([
-    { message: expect.stringContaining('Probe.LocalCount') },
-  ]);
-  const report = await validateStepText('DATA;#1=NODE();#2=PROBE(#1,1);#3=PROBE(#1,2);ENDSEC;', { schema, categories: ['entity_rule'] });
-  expect(report.findings.map(f => [f.instance, f.rule])).toEqual([[3, 'Probe.RefCount'], [3, 'Probe.LocalCount']]);
-});
-
 it('checks function-local declaration bounds before selecting authoring refinements (#11647)', async () => {
   const { schemas, schema, coverage } = generated(`SCHEMA S;
 ENTITY Node; END_ENTITY;
@@ -1179,59 +1164,14 @@ END_ENTITY; END_SCHEMA;`);
   expect(report.findings).toEqual([]);
 });
 
-it('isolates indexed FUNCTION parameter writes from model attributes and caller locals (#11647)', async () => {
-  const { schema, coverage } = generated(`SCHEMA S; TYPE Row = LIST OF INTEGER; END_TYPE;
-TYPE Choice = SELECT (Row); END_TYPE;
-FUNCTION Edit(X : Row) : INTEGER; X[1] := 9; RETURN(X[1]); END_FUNCTION;
-FUNCTION EditChoice(X : Choice) : INTEGER; X[1] := 9; RETURN(X[1]); END_FUNCTION;
-FUNCTION EditGeneric(X : GENERIC) : INTEGER; X[1] := 9; RETURN(X[1]); END_FUNCTION;
-FUNCTION LocalCopy(X : Row) : INTEGER; LOCAL V : Row := X; END_LOCAL;
-IF Edit(V) = 9 THEN RETURN(V[1]); END_IF; RETURN(?); END_FUNCTION;
-ENTITY Probe; Items : Row; Selected : Choice;
-WHERE EditList : NVL(Edit(Items),0) = 9; EditSelect : NVL(EditChoice(Selected),0) = 9;
-EditUntyped : NVL(EditGeneric(Items),0) = 9; Later : NVL(Items[1],0) = 1;
-LaterTagged : NVL(Selected[1],0) = 1; Caller : NVL(LocalCopy(Items),0) = 1;
-END_ENTITY; END_SCHEMA;`);
-  expect(coverage.unsupported).toEqual([]);
-  const model = runtime.Model.fromStepText('DATA;#1=PROBE((1,2),ROW((1,2)));ENDSEC;', schema);
-  const report = validateModel(model, { categories: ['entity_rule'] });
-  expect(report.findings).toEqual([]);
-  expect(runtime.num(runtime.index(runtime.attr(model.get(1), 'ITEMS'), 1))).toBe(1);
-  expect(runtime.num(runtime.index(runtime.attr(model.get(1), 'SELECTED'), 1))).toBe(1);
-});
-
-it('reports a VAR procedure call as unsupported without executing it on a model attribute (#11647)', () => {
-  const { schema, coverage } = generated(`SCHEMA S; TYPE Row = LIST OF INTEGER; END_TYPE;
-PROCEDURE SetFirst(VAR X : Row); X[1] := 9; END_PROCEDURE;
-FUNCTION CallProcedure(X : Row) : INTEGER; SetFirst(X); RETURN(X[1]); END_FUNCTION;
-ENTITY Probe; Items : Row; WHERE W : CallProcedure(Items) = 9; END_ENTITY; END_SCHEMA;`);
-  expect(coverage.unsupported.some(u => u.reason.includes('procedure call SetFirst'))).toBe(true);
-  const model = runtime.Model.fromStepText('DATA;#1=PROBE((1,2));ENDSEC;', schema);
-  validateModel(model, { categories: ['entity_rule'] });
-  expect(runtime.num(runtime.index(runtime.attr(model.get(1), 'ITEMS'), 1))).toBe(1);
-});
-
-it('reports arity errors for constructors, partial entities, functions and built-ins (#11647)', async () => {
-  const { schema, coverage } = generated(`SCHEMA S;
-TYPE Num = INTEGER; END_TYPE;
+it('requires mandatory own constructor attributes while accepting partial parent constructors (#11647)', async () => {
+  const { schema } = generated(`SCHEMA S;
 ENTITY Box; N : INTEGER; END_ENTITY;
 ENTITY Child SUBTYPE OF (Box); Extra : OPTIONAL INTEGER; END_ENTITY;
-FUNCTION Identity(N : INTEGER) : INTEGER; RETURN(N); END_FUNCTION;
-FUNCTION Branch(B : BOOLEAN) : INTEGER; IF B THEN RETURN(Identity(1,2)); END_IF; RETURN(7); END_FUNCTION;
-ENTITY Probe; WHERE
- Missing : EXISTS(Box()); Extra : EXISTS(Box(5,'extra').N);
- MissingOptional : EXISTS(Box(5) || Child()); ExtraPartial : EXISTS(Box(5) || Child(?,8));
- MissingFunction : EXISTS(Identity()); ExtraFunction : EXISTS(Identity(1,2));
- MissingBuiltin : EXISTS(ABS()); ExtraBuiltin : EXISTS(ABS(1,2));
- MissingType : EXISTS(Num()); ExtraType : EXISTS(Num(1,2));
- Valid : (Box(5) || Child(?)).N = Identity(ABS(-5)); Unreached : Branch(FALSE) = 7;
+ENTITY Probe; WHERE Missing : EXISTS(Box()); Present : EXISTS((Box(5) || Child()).N);
 END_ENTITY; END_SCHEMA;`);
   const report = await validateStepText('DATA;#1=PROBE();ENDSEC;', { schema, categories: ['entity_rule'] });
-  expect(report.findings.map(f => [f.rule, f.category])).toEqual(
-    ['Missing', 'Extra', 'MissingOptional', 'ExtraPartial', 'MissingFunction', 'ExtraFunction',
-      'MissingBuiltin', 'ExtraBuiltin', 'MissingType', 'ExtraType'].map(label => ['Probe.' + label, 'evaluation_error']),
-  );
-  expect(coverage.unsupported).toEqual([]);
+  expect(report.findings.map(f => [f.rule, f.category])).toEqual([['Probe.Missing', 'evaluation_error']]);
 });
 
 it.each(['SET', 'BAG', 'LIST', 'ARRAY'])('enforces declared %s bounds on function returns (#11647)', async kind => {

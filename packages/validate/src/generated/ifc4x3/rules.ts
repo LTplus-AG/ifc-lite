@@ -125,8 +125,6 @@ function fn_IfcBaseAxis(m: r.Model, p_dim: r.Value, p_axis1: r.Value, p_axis2: r
 }
 
 function fn_IfcBooleanChoose(m: r.Model, p_b: r.Value, p_choice1: r.Value, p_choice2: r.Value): r.Value {
-  p_choice1 = r.assign(p_choice1);
-  p_choice2 = r.assign(p_choice2);
   if (r.isTrue(p_b)) {
     return p_choice1;
   } else {
@@ -169,8 +167,6 @@ function fn_IfcConsecutiveSegments(m: r.Model, p_segments: r.Value): r.Value {
 }
 
 function fn_IfcConstraintsParamBSpline(m: r.Model, p_degree: r.Value, p_upknots: r.Value, p_upcp: r.Value, p_knotmult: r.Value, p_knots: r.Value): r.Value {
-  p_knotmult = r.assign(p_knotmult);
-  p_knots = r.assign(p_knots);
   let v_result: r.Value = r.assign(true);
   let v_k: r.Value = undefined;
   let v_sum: r.Value = undefined;
@@ -431,7 +427,6 @@ function fn_IfcCorrectFillAreaStyle(m: r.Model, p_styles: r.Value): r.Value {
 }
 
 function fn_IfcCorrectLocalPlacement(m: r.Model, p_axisplacement: r.Value, p_relplacement: r.Value): r.Value {
-  p_axisplacement = r.assign(p_axisplacement);
   if (r.isTrue(r.exists(p_relplacement))) {
     if (r.isTrue(r.typeIs(m, p_relplacement, "IFCGRIDPLACEMENT"))) {
       return undefined;
@@ -734,7 +729,6 @@ function fn_IfcFirstProjAxis(m: r.Model, p_zaxis: r.Value, p_arg: r.Value): r.Va
 }
 
 function fn_IfcGetBasisSurface(m: r.Model, p_c: r.Value): r.Value {
-  p_c = r.assign(p_c);
   let v_surfs: r.Value = undefined;
   let v_n: r.Value = undefined;
   v_surfs = r.assignSet(r.aggregate([]), { k: 'aggregate', kind: 'SET', low: 0, high: 2, optional: false, unique: false, of: { k: 'named', name: "IfcSurface" } }, m);
@@ -778,7 +772,6 @@ function fn_IfcGetBasisSurface(m: r.Model, p_c: r.Value): r.Value {
 }
 
 function fn_IfcListToArray(m: r.Model, p_lis: r.Value, p_low: r.Value, p_u: r.Value): r.Value {
-  p_lis = r.assign(p_lis);
   let v_n: r.Value = undefined;
   let v_res: r.Value = undefined;
   v_n = r.assign(r.sizeof(p_lis));
@@ -849,7 +842,6 @@ function fn_IfcMlsTotalThickness(m: r.Model, p_layerset: r.Value): r.Value {
 }
 
 function fn_IfcNormalise(m: r.Model, p_arg: r.Value): r.Value {
-  p_arg = r.assign(p_arg);
   let v_ndim: r.Value = undefined;
   let v_v: r.Value = r.assign(r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[new r.StepReal(1)], [new r.StepReal(0)]])])]));
   let v_vec: r.Value = r.assign(r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcVector", [r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[new r.StepReal(1)], [new r.StepReal(0)]])])]), new r.StepReal(1)])]));
@@ -959,8 +951,6 @@ function fn_IfcPointListDim(m: r.Model, p_pointlist: r.Value): r.Value {
 }
 
 function fn_IfcSameAxis2Placement(m: r.Model, p_ap1: r.Value, p_ap2: r.Value, p_epsilon: r.Value): r.Value {
-  p_ap1 = r.assign(p_ap1);
-  p_ap2 = r.assign(p_ap2);
   return r.and(r.and(fn_IfcSameDirection(m, r.index(r.attr(p_ap1, "P"), 1), r.index(r.attr(p_ap2, "P"), 1), p_epsilon), () => fn_IfcSameDirection(m, r.index(r.attr(p_ap1, "P"), 2), r.index(r.attr(p_ap2, "P"), 2), p_epsilon)), () => fn_IfcSameCartesianPoint(m, r.attr(p_ap1, "LOCATION"), r.attr(p_ap2, "LOCATION"), p_epsilon));
   return undefined;
 }
@@ -1020,7 +1010,6 @@ function fn_IfcSameValue(m: r.Model, p_value1: r.Value, p_value2: r.Value, p_eps
 }
 
 function fn_IfcScalarTimesVector(m: r.Model, p_scalar: r.Value, p_vec: r.Value): r.Value {
-  p_vec = r.assign(p_vec);
   let v_v: r.Value = undefined;
   let v_mag: r.Value = undefined;
   let v_result: r.Value = undefined;
@@ -1392,8 +1381,6 @@ function fn_IfcUniqueQuantityNames(m: r.Model, p_properties: r.Value): r.Value {
 }
 
 function fn_IfcVectorDifference(m: r.Model, p_arg1: r.Value, p_arg2: r.Value): r.Value {
-  p_arg1 = r.assign(p_arg1);
-  p_arg2 = r.assign(p_arg2);
   let v_result: r.Value = undefined;
   let v_res: r.Value = undefined;
   let v_vec1: r.Value = undefined;
@@ -1444,8 +1431,6 @@ function fn_IfcVectorDifference(m: r.Model, p_arg1: r.Value, p_arg2: r.Value): r
 }
 
 function fn_IfcVectorSum(m: r.Model, p_arg1: r.Value, p_arg2: r.Value): r.Value {
-  p_arg1 = r.assign(p_arg1);
-  p_arg2 = r.assign(p_arg2);
   let v_result: r.Value = undefined;
   let v_res: r.Value = undefined;
   let v_vec1: r.Value = undefined;

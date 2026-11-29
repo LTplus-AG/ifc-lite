@@ -30,13 +30,14 @@ import type { BatchedMesh } from './types.js';
 /**
  * How `createSceneBatch` treats vertex quantization:
  * - `'off'`: 28-byte f32 records.
+ * - `'exact'`: 28-byte f32 records for geometry routed away from the lattice.
  * - `'auto'`: quantize when the batch extent fits the u16 lattice and the
  *   lattice collapses no entity's shape (#9068), else f32 (bucket batches,
  *   streaming fragments — the batch IS the depth writer).
  * - `'required'`: derived from a source batch that quantized; a fallback here
  *   would break depth coincidence and is reported (#4832).
  */
-export type BatchQuantization = 'off' | 'auto' | 'required';
+export type BatchQuantization = 'off' | 'exact' | 'auto' | 'required';
 
 /** Quantization mode for a batch whose depth must match `sourceBatch`'s. */
 export function inheritedQuantization(

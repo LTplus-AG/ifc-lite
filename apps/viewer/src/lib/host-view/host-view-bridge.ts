@@ -31,8 +31,13 @@ export type StartViewOutcome =
   | ({ state: 'complete' | 'partial'; missingSlots: string[] } & HostViewApplyReport)
   | { state: 'dropped' }
   | { state: 'failed'; error: string }
-  /** The load was not started: this browser cannot render (no WebGPU). A Retry that loads later does not apply the view. */
-  | { state: 'refused'; reason: 'webgpu-unavailable' };
+  /**
+   * Not applied. `webgpu-unavailable`: the load was not started, this browser cannot render (a Retry that
+   * loads later does not apply the view). `invalid-view`: the configured view is not in a shape this viewer
+   * reads; the models open without it and `error` says why.
+   */
+  | { state: 'refused'; reason: 'webgpu-unavailable' }
+  | { state: 'refused'; reason: 'invalid-view'; error: string };
 let startViewListener: ((outcome: StartViewOutcome) => void) | null = null;
 /** An outcome reached before the (lazily loaded) bridge listened; handed over when it does. */
 let undelivered: StartViewOutcome | null = null;

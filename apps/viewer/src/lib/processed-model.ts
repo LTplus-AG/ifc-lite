@@ -11,6 +11,7 @@ import { assertProcessedModelHash, normalizeProcessedModelHash, processedModelSi
 import { getProcessingServerUrl, normalizeProcessingServerUrl, setProcessingServerUrl } from './processing-server';
 import type { ProcessedFederationStart, ViewerRuntimeConfig } from './features/runtime-config';
 import type { HostSavedView } from './host-view/host-view';
+import { reportStartView } from './host-view/host-view-bridge';
 
 export { getProcessingServerUrl, setProcessingServerUrl, serverUploadsEnabled } from './processing-server';
 
@@ -150,6 +151,8 @@ export function applyProcessingConfig(
   initialModel?: FiledProcessedModelRequest,
 ) {
   if (config?.server) setProcessingServerUrl(config.server.url);
+  // A configured view in a shape this viewer cannot read: the models still open, the host hears why.
+  if (config?.open?.viewError && !initialModel) reportStartView({ state: 'refused', reason: 'invalid-view', error: config.open.viewError });
   // An explicit start model wins over the configuration's; a federation over its single-model fallback.
   const federation = initialModel ? undefined : config?.open?.federation;
   if (federation) {

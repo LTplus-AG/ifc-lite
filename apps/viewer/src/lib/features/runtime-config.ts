@@ -31,7 +31,11 @@ export interface ViewerRuntimeConfig {
    * wins: `processedModel` is then only for viewers that predate federations. `view` is the
    * saved view to show once those models have loaded.
    */
-  open?: { processedModel?: ProcessedModelStart; federation?: ProcessedFederationStart; view?: HostSavedView };
+  open?: {
+    processedModel?: ProcessedModelStart; federation?: ProcessedFederationStart; view?: HostSavedView;
+    /** Why `open.view` was set aside: a view in another shape never blocks the models; the host is told instead. */
+    viewError?: string;
+  };
   /** The embedding window's origin: saved views, clash runs and decisions go to it as window messages. */
   host?: ViewerHostBridgeConfig;
 }
@@ -176,11 +180,12 @@ function parseFederation(value: unknown): ProcessedFederationStart {
   return { id: value.id, slots };
 }
 
-function parseView(value: unknown): HostSavedView {
+/** Lenient, unlike the rest: a view this viewer cannot read is set aside with its reason, and the models still open. */
+function parseView(value: unknown): { view: HostSavedView } | { viewError: string } {
   try {
-    return parseHostSavedView(value);
+    return { view: parseHostSavedView(value) };
   } catch (error) {
-    if (error instanceof HostViewError) invalid(`open.view: ${error.message}`);
+    if (error instanceof HostViewError) return { viewError: error.message };
     throw error;
   }
 }
@@ -189,7 +194,7 @@ function parseView(value: unknown): HostSavedView {
 function parseOpen(value: unknown): NonNullable<ViewerRuntimeConfig['open']> {
   if (!isRecord(value) || (value.processedModel === undefined && value.federation === undefined)) invalid(BAD_OPEN);
   const processedModel = value.processedModel === undefined ? undefined : parseProcessedModel(value.processedModel, BAD_OPEN);
-  const view = value.view === undefined ? undefined : { view: parseView(value.view) };
+  const view = value.view === undefined ? undefined : parseView(value.view);
   if (value.federation !== undefined) return { federation: parseFederation(value.federation), ...view };
   return { processedModel: processedModel ?? invalid(BAD_OPEN), ...view };
 }

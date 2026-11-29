@@ -8,9 +8,11 @@
  * whole configuration (fail closed), and viewers that predate it drop it.
  */
 
-import { describe, it } from 'node:test';
+import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseViewerRuntimeConfig, ViewerConfigError } from './runtime-config';
+import { applyProcessingConfig, resetProcessedModelRequestsForTests, takeProcessedModelRequest } from '../processed-model';
+import { onStartView, resetHostViewsForTests, type StartViewOutcome } from '../host-view/host-view-bridge';
 
 const SHA = 'a91f9cf15d3f70fdd707d8567b5ade051e706af3a807367fa23fc9813f31d96a';
 const PAGE = 'https://host.example/';
@@ -31,6 +33,19 @@ const refused = (value: unknown): ViewerConfigError => {
   }
   assert.fail('expected the configuration to be refused');
 };
+
+describe('open.view in a shape this viewer cannot read', () => {
+  afterEach(() => { resetHostViewsForTests(); resetProcessedModelRequestsForTests(); });
+  it('tells the host the view was refused as invalid, and still files the models', () => {
+    const outcomes: StartViewOutcome[] = [];
+    onStartView((outcome) => { outcomes.push(outcome); });
+    const config = parseViewerRuntimeConfig({ version: 1, server: { url: '/srv' }, open: { federation: { id: 'f', slots: [slot('arch')] }, view: { version: 2, camera: {} } } }, PAGE);
+    applyProcessingConfig(config);
+    assert.deepEqual(outcomes, [{ state: 'refused', reason: 'invalid-view', error: 'Invalid saved view: version' }]);
+    const request = takeProcessedModelRequest();
+    assert.ok(request && 'kind' in request && request.kind === 'federation', 'the federation is still opened');
+  });
+});
 
 describe('open.view', () => {
   it('keeps the view beside a federation, as checked and copied data', () => {
@@ -63,10 +78,11 @@ describe('open.view', () => {
     ['a models list that is not ids', { ...VIEW, models: { visible: [1] } }],
     ['a section plane without a direction', { ...VIEW, section: { planes: [{ location: [0, 0, 0] }] } }],
   ] as const) {
-    it(`refuses the whole configuration for ${label}`, () => {
-      const error = refused({ version: 1, open: { processedModel: { sha256: SHA, bytes: 0, name: 'a.ifc' }, view } });
-      assert.equal(error.code, 'invalid');
-      assert.match(error.message, /open\.view/);
+    it(`opens the models without the view, and keeps why, for ${label}`, () => {
+      const parsed = parseViewerRuntimeConfig({ version: 1, open: { processedModel: { sha256: SHA, bytes: 0, name: 'a.ifc' }, view } }, PAGE);
+      assert.deepEqual(parsed.open?.processedModel, { sha256: SHA, bytes: 0, name: 'a.ifc' }, 'the model still opens');
+      assert.equal(parsed.open?.view, undefined);
+      assert.match(parsed.open?.viewError ?? '', /^Invalid saved view: /);
     });
   }
 });

@@ -20,8 +20,8 @@
   },
   "dependencies": {
     "@3dconnexion/3dconnexionjs": "^0.8.1",
-    "@a2ui/react": "0.15.0",
-    "@a2ui/web_core": "0.15.0",
+    "@a2ui/react": "0.16.1",
+    "@a2ui/web_core": "0.16.1",
     "@anthropic-ai/sdk": "^1.8.0",
     "@aws-sdk/client-s3": "^3.1169.0",
     "@codemirror/autocomplete": "^6.20.4",
@@ -64,6 +64,7 @@
     "@ifc-lite/merge": "workspace:^",
     "@ifc-lite/mutations": "workspace:^",
     "@ifc-lite/oauth-pkce": "workspace:^",
+    "@ifc-lite/oci": "workspace:^",
     "@ifc-lite/parser": "workspace:^",
     "@ifc-lite/plugin-api": "workspace:^",
     "@ifc-lite/pointcloud": "workspace:^",
@@ -139,6 +140,7 @@
   },
   "devDependencies": {
     "@happy-dom/global-registrator": "^21.0.4",
+    "@ifc-lite/source-fixture": "workspace:^",
     "@svgr/core": "^8.1.0",
     "@svgr/plugin-jsx": "^8.1.0",
     "@tailwindcss/postcss": "^4.3.5",

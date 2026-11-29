@@ -340,6 +340,10 @@ describe('Measure tool localization (#4918)', { skip: !HAS_CATALOGUE && 'measure
     const after = chromeStrings(container);
 
     assertStaticCoverage(english, after);
+    if (PARAM_KEYS.includes('measure.xrayToggle.title')) {
+      assertMarked(after, 'measure.xrayToggle.title', { keys: 'O' });
+      coveredParams.add('measure.xrayToggle.title');
+    }
   });
 
   it('list tab with the tool closed: the "Start measuring" affordance', () => {

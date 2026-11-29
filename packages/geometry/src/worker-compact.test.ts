@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { afterEach, describe, expect, it } from 'vitest';
-import { COMPACT_TABLE_STRIDE as STRIDE, compactTableOf, isCompactCellSize } from './compact-geometry.js';
+import { COMPACT_RECORD_FORMAT, COMPACT_TABLE_STRIDE as STRIDE, compactTableOf, isCompactCellSize } from './compact-geometry.js';
 import { encodeSessionCompact, setCompactCellSize, tagCompactMesh, takeSessionCompact } from './worker-compact.js';
 
 /** A wasm `MeshCollection` stand-in whose encoder takes `rows` meshes of one vertex and one triangle each. */
@@ -70,6 +70,47 @@ describe('the worker side of compact geometry', () => {
     const encode = stale.encodeCompact;
     stale.encodeCompact = (cellSize: number) => ({ ...encode(cellSize), table: new Uint32Array(2 * 5) });
     expect(() => encodeSessionCompact({ cumulativeMeshBytes: 0 }, stale)).toThrow(/expected 7 or 6 columns/);
+  });
+
+  it('carries each row\'s source anchor when the wasm build writes one, and works without it (#11606)', () => {
+    setCompactCellSize(32);
+    const withAnchors = fakeCollection(2);
+    const encode = withAnchors.encodeCompact;
+    withAnchors.encodeCompact = (cellSize: number) => ({ ...encode(cellSize), anchors: Float64Array.from([31.9998, 0, 0, 1, 2, 3]) });
+    const session = { cumulativeMeshBytes: 0 };
+    encodeSessionCompact(session, withAnchors);
+    const transfers: ArrayBuffer[] = [];
+    const [payload] = takeSessionCompact(session, transfers).compactBatches!;
+    expect([...payload.anchors!]).toEqual([31.9998, 0, 0, 1, 2, 3]);
+    expect(transfers).toHaveLength(7);
+    // An older wasm build has no anchors (and a wrong-sized column is ignored): the payload has none, as before.
+    for (const anchors of [undefined, new Float64Array(5)]) {
+      const old = fakeCollection(2), oldEncode = old.encodeCompact;
+      old.encodeCompact = (cellSize: number) => ({ ...oldEncode(cellSize), ...(anchors ? { anchors } : {}) });
+      const s2 = { cumulativeMeshBytes: 0 };
+      encodeSessionCompact(s2, old);
+      expect(takeSessionCompact(s2, []).compactBatches![0].anchors).toBeUndefined();
+    }
+  });
+
+  it('marks a payload whose records carry orientation modes, and only when the wasm build says so', () => {
+    setCompactCellSize(32);
+    const formats: unknown[] = [];
+    const marked = (normalModes: unknown) => {
+      const c = fakeCollection(1), encode = c.encodeCompact;
+      c.encodeCompact = (cellSize: number, format?: unknown) => {
+        formats.push(format);
+        return { ...encode(cellSize), ...(normalModes === undefined ? {} : { normalModes }) };
+      };
+      const session = { cumulativeMeshBytes: 0 };
+      encodeSessionCompact(session, c);
+      return takeSessionCompact(session, []).compactBatches![0].normalModes;
+    };
+    expect(marked(true)).toBe(true);
+    // An older build writes welded normal sums: no marker, so nothing reads their low bit as a mode.
+    expect(marked(undefined)).toBeUndefined();
+    expect(marked(false)).toBeUndefined();
+    expect(formats).toEqual([COMPACT_RECORD_FORMAT, COMPACT_RECORD_FORMAT, COMPACT_RECORD_FORMAT]);
   });
 
   it('keeps each session to its own payloads', () => {

@@ -18,10 +18,32 @@
  * and `indices` decode from the records on first read.
  */
 
+/**
+ * Low bit of a record's oct normal under `CompactPayload.normalModes`: set, the triangles this vertex
+ * leads (it is their first index) orient by its normal alone; clear, by their three vertices' normals
+ * interpolated. The renderer's fragment shader reads it (`main.wgsl.ts`), and so does the f32 decode.
+ */
+export const COMPACT_FLAT_NORMAL_BIT = 1;
+
+/**
+ * The record format this package reads, passed to `encodeCompact`: authored corner codes with
+ * `COMPACT_FLAT_NORMAL_BIT` (`normalModes`). A wasm build that writes another format encodes nothing for
+ * it; an older one ignores the argument and writes welded normal sums, without `normalModes`.
+ */
+export const COMPACT_RECORD_FORMAT = 2;
+
 /** One wasm batch call's compact output, as transferred. */
 export interface CompactPayload {
   /** 12 bytes per welded vertex: u16 x, y, z offsets, u16 oct normal, u32 entity lane. */
   records: Uint8Array;
+  /**
+   * The records' oct normals are authored corner codes whose low bit is the orientation mode
+   * (`COMPACT_FLAT_NORMAL_BIT`), and each triangle's first index is the vertex that leads it. Absent from a
+   * wasm build that predates it: its records hold each welded vertex's normal SUM, read interpolated.
+   */
+  normalModes?: true;
+  /** Smallest authored corner normal per welded vertex, in source f32 comparison order. */
+  lodNormals?: Float32Array;
   /** Mesh-local u16 triangle indices. */
   indices: Uint16Array;
   /** Per row (`COMPACT_TABLE_STRIDE` columns): mesh index in its collection, vertex start, vertex
@@ -33,6 +55,11 @@ export interface CompactPayload {
   bounds: Float64Array;
   /** Per row: cell indices xyz at the row's level. */
   cells: Int32Array;
+  /**
+   * Per row: the first source vertex (`origin + position`, f64), where the f32 load takes a mesh's spatial chunk.
+   * Absent from a wasm build that predates it: consumers then take the first record, within half a step of it.
+   */
+  anchors?: Float64Array;
 }
 
 /** A compact mesh's row: its payload and row number. */
@@ -53,11 +80,16 @@ export interface CompactWireRef {
 interface CompactBatchJs {
   readonly meshCount: number;
   readonly records: Uint8Array;
+  readonly lodNormals?: Float32Array;
   readonly indices: Uint16Array;
   readonly table: Uint32Array;
   readonly windows: Float64Array;
   readonly bounds: Float64Array;
   readonly cells: Int32Array;
+  /** Absent before the wasm build that writes it. */
+  readonly anchors?: Float64Array;
+  /** Absent before the wasm build whose records carry orientation modes. */
+  readonly normalModes?: boolean;
   free(): void;
 }
 
@@ -105,7 +137,10 @@ export function compactBounds(ref: CompactRef): Float64Array {
 
 /** Every array of a payload. One compact mesh keeps the whole payload of its batch alive, not only its own rows. */
 function payloadArrays(p: CompactPayload): ArrayBufferView[] {
-  return [p.records, p.indices, p.table, p.windows, p.bounds, p.cells];
+  const arrays: ArrayBufferView[] = [p.records, p.indices, p.table, p.windows, p.bounds, p.cells];
+  if (p.lodNormals) arrays.push(p.lodNormals);
+  if (p.anchors) arrays.push(p.anchors);
+  return arrays;
 }
 
 /** The payload's buffers, for a transfer list (each wasm getter returned a standalone copy). */
@@ -114,7 +149,7 @@ export function compactPayloadTransfers(p: CompactPayload): ArrayBuffer[] {
 }
 
 /**
- * Hand a memory census every array a compact mesh retains: the records, the indices and the four
+ * Hand a memory census every array a compact mesh retains: the records, the indices and the
  * per-row tables. The one walk both censuses use (the renderer's and the viewer's), so neither undercounts.
  */
 export function visitCompactPayload(p: CompactPayload, visit: (array: ArrayBufferView, kind: 'indices' | 'other') => void): void {
@@ -154,9 +189,9 @@ export function encodeCompactCollection(
   cellSize: number,
   payloads: CompactPayload[],
 ): Map<number, CompactWireRef> | undefined {
-  const encoder = collection as { encodeCompact?: (cellSize: number) => CompactBatchJs };
+  const encoder = collection as { encodeCompact?: (cellSize: number, format?: number) => CompactBatchJs };
   if (typeof encoder.encodeCompact !== 'function') return undefined;
-  const batch = encoder.encodeCompact(cellSize);
+  const batch = encoder.encodeCompact(cellSize, COMPACT_RECORD_FORMAT);
   try {
     const count = batch.meshCount;
     if (count === 0) return undefined;
@@ -164,6 +199,15 @@ export function encodeCompactCollection(
       records: batch.records, indices: batch.indices, table: compactTableOf(batch.table, count),
       windows: batch.windows, bounds: batch.bounds, cells: batch.cells,
     };
+    // Read once (every wasm getter copies). TODO(remove-by: every supported @ifc-lite/wasm writes compact anchors,
+    // compact geometry maintainers), #11606: an older build has none (consumers then take the first record).
+    const normals = batch.lodNormals;
+    if (normals) payload.lodNormals = normals;
+    const anchors = batch.anchors;
+    if (anchors && anchors.length === count * 3) payload.anchors = anchors;
+    // TODO(remove-by: every supported @ifc-lite/wasm writes normal modes, compact geometry maintainers), #11606: an older
+    // build writes welded sums (read without modes, compact-shell.ts and the renderer's page key and draw).
+    if (batch.normalModes === true) payload.normalModes = true;
     const index = payloads.length;
     payloads.push(payload);
     const rows = new Map<number, CompactWireRef>();

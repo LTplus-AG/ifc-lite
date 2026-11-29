@@ -221,6 +221,8 @@ pub(crate) struct ConversionChecks {
     pub(crate) forms: crate::schema_value_forms::ValueForms,
     /// The IfcMaterial a downgraded IfcMaterialProperties names (#10763).
     pub(crate) materials: crate::schema_material_referent::MaterialReferents,
+    /// The IfcRelSpaceBoundary records an IFC2X3 upgrade leaves out for want of their element.
+    pub(crate) boundaries: crate::schema_space_boundary::SpaceBoundaryElements,
     pub(crate) typed_properties: crate::schema_typed_properties::TypedPropertyUpgrade,
     /// `convert_record`'s per-type decisions, resolved once per distinct type.
     pub(crate) plans: crate::schema_plan::PlanCache,
@@ -245,6 +247,7 @@ impl ConversionChecks {
             documents: Default::default(),
             forms: Default::default(),
             materials,
+            boundaries: Default::default(),
             upgrade_omissions: Vec::new(),
             typed_properties: Default::default(),
             plans: Default::default(),
@@ -325,14 +328,14 @@ impl ConversionChecks {
         let varying_ids = std::cell::RefCell::new(Vec::new());
         let surviving_deferred = std::cell::Cell::new(typed_added);
         let body_delta = body.finish_with_header(&mut |text| {
-            let varying = self.structural.finish_effective_varying(text, &mut self.attribute_values_dropped)
+            let varying = self.structural.finish_effective_varying(text, &mut self.attribute_values_dropped)?
                 .map(|(text, ids)| { varying_ids.replace(ids); text });
             let added = varying_ids.borrow().len() as isize;
             let source = varying.as_deref().unwrap_or(text);
-            match self.forms.finish_temporal_values(source, &mut self.attribute_values_dropped, &mut |ty| self.plans.forget_verbatim(ty)) {
+            Ok(match self.forms.finish_temporal_values(source, &mut self.attribute_values_dropped, &mut |ty| self.plans.forget_verbatim(ty)) {
                 Some((body, delta)) => Some((body, added + delta)),
                 None => varying.map(|body| (body, added)),
-            }
+            })
         }, &mut |out, omitted| {
             let varying = varying_ids.borrow().iter().filter(|id| !omitted.contains(id)).count();
             // Typed properties reserve a contiguous range starting at the supplied allocator.
@@ -364,6 +367,7 @@ impl ConversionChecks {
         out.extend(self.documents.warnings());
         out.extend(self.forms.warnings());
         out.extend(self.materials.warnings());
+        out.extend(self.boundaries.warnings());
         out.extend(self.structural.warnings());
         out.extend(self.plans.warnings());
         out.extend(self.upgrade_omissions.iter().cloned());

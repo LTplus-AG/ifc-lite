@@ -29,12 +29,12 @@ export function uniqueAggregate(items: Value[], type?: TypeRef, schema?: SchemaR
     if (children.includes(undefined)) return undefined;
     const kind = aggregateKind(value, aggregate?.kind);
     if (kind === 'SET' || kind === 'BAG') {
-      return children.sort((a, b) => {
+      children.sort((a, b) => {
         const left = JSON.stringify(a), right = JSON.stringify(b);
         return left < right ? -1 : left > right ? 1 : 0;
       });
     }
-    return children;
+    return { kind, children };
   }
   // Two tagged alternatives retain their type, while a bare member may equal
   // the payload of either. Index bare values separately for that comparison.

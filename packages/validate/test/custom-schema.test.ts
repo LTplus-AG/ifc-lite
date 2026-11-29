@@ -1226,3 +1226,20 @@ ENTITY Box; Items : AGGREGATE OF Node; UNIQUE U : Items; END_ENTITY; END_SCHEMA;
     expect(report.findings.map(f => [f.rule, f.instance]), kind).toEqual(kind === 'SET' ? [['Box.U', 2]] : []);
   }
 });
+
+it('includes concrete aggregate kinds in derived and nested UNIQUE keys (#11898)', async () => {
+  const { schema, coverage } = generated(`SCHEMA S;
+TYPE Ordered = LIST OF INTEGER; END_TYPE; TYPE Members = SET OF INTEGER; END_TYPE;
+ENTITY Sample; Flag : BOOLEAN; Seq : Ordered; Grouped : Members;
+DERIVE K : AGGREGATE OF INTEGER := Pick(Flag,Seq,Grouped); UNIQUE U : K; END_ENTITY;
+FUNCTION Pick(F : BOOLEAN; A : Ordered; B : Members) : AGGREGATE OF INTEGER;
+IF F THEN RETURN(A); END_IF; RETURN(B); END_FUNCTION; END_SCHEMA;`);
+  expect(coverage.unsupported).toEqual([]);
+  const report = await validateStepText('DATA;#1=SAMPLE(.T.,(1,2),());#2=SAMPLE(.F.,(),(2,1));#3=SAMPLE(.F.,(),(1,2));#4=SAMPLE(.T.,(1,2),());ENDSEC;', { schema, categories: ['unique_rule'] });
+  expect(report.findings.map(f => [f.rule, f.instance, f.message])).toEqual([
+    ['Sample.U', 3, 'K must be unique; also used by #2'], ['Sample.U', 4, 'K must be unique; also used by #1'],
+  ]);
+  const list = runtime.aggregateResult([1,2], ['LIST']);
+  const set = runtime.aggregateResult([2,1], ['SET']);
+  expect(runtime.uniqueItems([[list],[set]], schema)).toBe(true);
+});

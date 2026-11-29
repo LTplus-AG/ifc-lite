@@ -50,7 +50,7 @@ export function checkGlobalRules(m: Model, out: ValidationFinding[]): void {
 function uniqueKey(m: Model, v: Value, type?: TypeRef): string | undefined {
   if (v instanceof Typed) {
     const value = uniqueKey(m, v.value, { k: 'named', name: v.type });
-    return value === undefined ? undefined : JSON.stringify(['typed', v.type, value]);
+    return value === undefined ? undefined : JSON.stringify(['typed', v.type.toUpperCase(), value]);
   }
   if (Array.isArray(v)) {
     const agg = m.schema.aggregateType(type);
@@ -58,7 +58,7 @@ function uniqueKey(m: Model, v: Value, type?: TypeRef): string | undefined {
     if (parts.includes(undefined)) return undefined;
     const kind = aggregateKind(v, agg?.kind);
     if (kind === 'SET' || kind === 'BAG') parts.sort();
-    return JSON.stringify(['aggregate', parts]);
+    return JSON.stringify(['aggregate', kind, parts]);
   }
   const p = prim(v);
   if (p instanceof BinaryValue) return `binary:${p.hex.toUpperCase()}`;

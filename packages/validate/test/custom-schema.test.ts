@@ -1351,3 +1351,36 @@ it('agrees on pairwise equality in unique items, SET initialization and union (#
     expect(union).toHaveLength(duplicate ? 1 : 2);
   }
 });
+
+it('matches an exhaustive comparison for bucketed population UNIQUE tuples (#11898)', () => {
+  const { schema } = generated(`SCHEMA S; ENTITY Node; END_ENTITY;
+ENTITY Probe; A, B : GENERIC; UNIQUE Single : A; Pair : A, B; END_ENTITY; END_SCHEMA;`);
+  const values: runtime.Value[] = [1, new runtime.StepInteger(1), new runtime.StepReal(1), new runtime.StepReal(2.5),
+    '1', 'E', true, runtime.UNKNOWN, new runtime.EnumValue('E'), new runtime.BinaryValue('0F'),
+    new runtime.Ref(1), new runtime.Ref(2), new runtime.Ref(1),
+    new runtime.Typed('A', 7), 7, new runtime.Typed('B', 7), undefined];
+  for (const items of [[1,2], [2,1], [1,1], [new runtime.Ref(1), new runtime.Ref(2)]]) {
+    values.push(items, [items]);
+    for (const kind of ['LIST', 'ARRAY', 'SET', 'BAG'] as const) {
+      if (kind === 'SET' && items[0] === items[1]) continue;
+      const tagged = runtime.aggregateResult(items, [kind]);
+      values.push(tagged, [tagged]);
+    }
+  }
+  const tuples = values.flatMap((value): runtime.Value[][] => [[value, 'a'], [value, 'b'], ['a', value], [value, 'a']]);
+  const text = 'DATA;#1=NODE();#2=NODE();' + tuples.map((_,i) => `#${i+3}=PROBE($,$);`).join('') + 'ENDSEC;';
+  const model = runtime.Model.fromStepText(text, schema);
+  const rows = tuples.map(([a,b], i): runtime.Value[] => {
+    const inst = model.get(i + 3)!;
+    inst.attributes[0] = a; inst.attributes[1] = b;
+    return [runtime.attr(inst, 'A'), runtime.attr(inst, 'B')];
+  });
+  const findings = validateModel(model, { categories: ['unique_rule'] }).findings;
+  for (const [rule, width] of [['Probe.Single', 1], ['Probe.Pair', 2]] as const) {
+    const expected = rows.flatMap((row, i) => {
+      const first = rows.findIndex((prior,j) => j < i && row.slice(0,width).every((v,k) => runtime.same(v, prior[k]) === true));
+      return first < 0 ? [] : [[i+3, `${width === 1 ? 'A' : 'A, B'} must be unique; also used by #${first+3}`]];
+    });
+    expect(findings.filter(f => f.rule === rule).map(f => [f.instance, f.message])).toEqual(expected);
+  }
+});

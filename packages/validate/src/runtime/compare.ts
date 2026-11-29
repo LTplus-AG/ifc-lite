@@ -134,6 +134,27 @@ function* pairResult([a, b, ownerA, ownerB]: Pair, identity: boolean, active: Ac
   return x === y;
 }
 
+/** Length framing keeps adjacent scalar or nested member keys unambiguous. */
+function frame(parts: string[]): string {
+  return parts.map(part => `${part.length}:${part}`).join('');
+}
+
+/** Candidate buckets for instance equality. A bare value can equal a typed peer and an
+ * initializer can take its peer's ordering, so ignore wrappers and order at every level.
+ * Preserve multiplicity. Only the comparator decides whether a bucket collision is a duplicate. */
+function memberBucket(value: Value): string {
+  const member = prim(value);
+  if (isAggregate(member)) return 'a' + frame(member.map(memberBucket).sort());
+  if (member instanceof EntityInstance || member instanceof Ref) return '#' + member.id;
+  if (member instanceof EnumValue) return 'e' + member.name;
+  if (member instanceof BinaryValue) return 'b' + member.hex;
+  return typeof member + ':' + String(member);
+}
+
+export function uniqueTupleBucket(tuple: Value[]): string {
+  return tuple.length === 1 ? memberBucket(tuple[0]) : frame(tuple.map(memberBucket));
+}
+
 /** Evaluate nested comparisons on an explicit stack, including cyclic entity attributes. */
 function compare(a: Value, b: Value, identity: boolean): Logical {
   const atomic = atomicEqual(a, b, identity);

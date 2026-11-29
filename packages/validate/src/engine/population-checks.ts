@@ -5,10 +5,10 @@
 /** Checks over whole populations: entity WHERE rules, UNIQUE rules, global RULEs and GlobalId format. */
 
 import { attr } from '../runtime/access.js';
-import { same } from '../runtime/compare.js';
+import type { EntityInstance } from '../runtime/instance.js';
+import { same, uniqueTupleBucket } from '../runtime/compare.js';
 import { violated } from '../runtime/logic.js';
 import type { Model } from '../runtime/model.js';
-import type { Value } from '../runtime/values.js';
 import type { ValidationFinding } from './findings.js';
 import { guard } from './guard.js';
 
@@ -51,7 +51,7 @@ export function checkUniqueRules(m: Model, out: ValidationFinding[]): void {
   for (const entity of m.schema.entities.values()) {
     for (const unique of entity.meta.unique ?? []) {
       const rule = `${entity.name}.${unique.label}`;
-      const seen: { id: number; tuple: Value[] }[] = [];
+      const seen = new Map<string, EntityInstance | EntityInstance[]>();
       const attributes = unique.attributes.map(attribute => {
         const name = attribute.toUpperCase();
         if (name.startsWith('SELF\\')) {
@@ -67,10 +67,21 @@ export function checkUniqueRules(m: Model, out: ValidationFinding[]): void {
           attributes.map(({ name, group }) => attr(inst, name, group)));
         if (!result.ok || result.value.includes(undefined)) continue;
         const tuple = result.value;
-        const first = seen.find(prior => tuple.every((value, i) => same(value, prior.tuple[i]) === true));
-        // Equality can depend on the peer's concrete type. A duplicate can still match a later value
-        // that its own predecessor does not match.
-        seen.push({ id: inst.id, tuple });
+        const key = uniqueTupleBucket(tuple);
+        const bucket = seen.get(key);
+        if (!bucket) {
+          seen.set(key, inst);
+          continue;
+        }
+        // Keep the first instance alone until a collision. Model attributes and derived results
+        // are cached, so distinct scalar keys need no retained copies of their tuples.
+        const matches = (prior: EntityInstance) => attributes.every(({ name, group }, i) =>
+          same(tuple[i], attr(prior, name, group)) === true);
+        const candidates = Array.isArray(bucket) ? bucket : [bucket];
+        const first = candidates.find(matches);
+        // Even a duplicate may match a later peer that the bucket's first instance cannot match.
+        candidates.push(inst);
+        if (candidates !== bucket) seen.set(key, candidates);
         if (!first) continue;
         out.push({
           category: 'unique_rule', rule, instance: inst.id, entity: inst.entity.name,

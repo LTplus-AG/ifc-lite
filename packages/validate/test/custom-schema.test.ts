@@ -1264,3 +1264,17 @@ END_ENTITY; END_SCHEMA;`);
   const report = await validateStepText('DATA;#1=PROBE();ENDSEC;', { schema, categories: ['entity_rule'] });
   expect(report.findings.map(f => [f.rule, f.category])).toEqual([['Probe.TooShort', 'evaluation_error']]);
 });
+
+it.each(['LIST OF INTEGER', 'ARRAY [3:4] OF INTEGER', 'LIST OF ARRAY [3:4] OF INTEGER'])(
+  'matches stored and initialized derived %s keys (#11898)', async kind => {
+    const nested = kind.startsWith('LIST OF ARRAY');
+    const { schema, coverage } = generated(`SCHEMA S; TYPE Row = ${kind}; END_TYPE;
+ENTITY Probe; Items : OPTIONAL Row; A, B : INTEGER;
+DERIVE Key : Row := NVL(Items,${nested ? '[[A,B]]' : '[A,B]'}); UNIQUE U : Key; END_ENTITY; END_SCHEMA;`);
+    expect(coverage.unsupported).toEqual([]);
+    const items = nested ? '((1,2))' : '(1,2)';
+    const report = await validateStepText(`DATA;#1=PROBE(${items},9,9);#2=PROBE($,1,2);#3=PROBE($,2,1);ENDSEC;`,
+      { schema, categories: ['unique_rule'] });
+    expect(report.findings.map(f => [f.instance, f.rule])).toEqual([[2, 'Probe.U']]);
+  },
+);

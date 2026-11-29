@@ -196,7 +196,7 @@ export class StatementTranslator {
     return this.aggregateResult(value, declaration);
   }
 
-  /** Only unordered declarations change how an initializer is compared. */
+  /** A derived UNIQUE key needs its declared kind even when the expression returns an untagged initializer. */
   aggregateResult(value: string, declaration?: TypeSpec, derived = false): string {
     const kinds: string[] = [];
     const seen = new Set<TypeSpec>();
@@ -206,8 +206,11 @@ export class StatementTranslator {
       kinds.push(type.kind);
       type = this.resolveType(type.of);
     }
-    if (!kinds.some(kind => kind === 'SET' || kind === 'BAG')) return value;
-    if (!derived && kinds.length === 1 && kinds[0] === 'SET') return `r.assignSet(${value})`;
+    if (!kinds.length) return value;
+    if (!derived) {
+      if (!kinds.some(kind => kind === 'SET' || kind === 'BAG')) return value;
+      if (kinds.length === 1 && kinds[0] === 'SET') return `r.assignSet(${value})`;
+    }
     return `r.aggregateResult(${value}, ${JSON.stringify(kinds)})`;
   }
 

@@ -12,7 +12,7 @@ import { conforms } from './value-types.js';
 import { uniqueAggregate } from './unique-aggregate.js';
 import { EvaluationError } from './errors.js';
 import {
-  copyAggregateMetadata, copyValue, DERIVED, LOWER_BOUND, int, isAggregate, isSet, lowerBound, markAggregate, markSet, aggregateKind, Ref, Typed, withLowerBound, type Aggregate, type AggregateKind, type Value,
+  copyAggregateMetadata, copyValue, DERIVED, int, isAggregate, isSet, lowerBound, markAggregate, markSet, aggregateKind, Ref, Typed, withLowerBound, type Aggregate, type AggregateKind, type Value,
 } from './values.js';
 
 export { EvaluationError } from './errors.js';
@@ -225,8 +225,7 @@ export function assignSet(v: Value, type: TypeRef = GENERIC_SET, model?: Model):
 export function aggregateResult(value: Value, kinds: readonly AggregateKind[]): Value {
   function annotate(v: Value, level: number): Value {
     if (level === kinds.length || !isAggregate(v)) return v;
-    const out = v.map(item => annotate(item, level + 1));
-    if (v[LOWER_BOUND] !== undefined) withLowerBound(out, lowerBound(v));
+    const out = copyAggregateMetadata(v, v.map(item => annotate(item, level + 1)));
     const kind = aggregateKind(v, kinds[level]);
     if (kind === 'SET' && !uniqueAggregate(out)) throw new EvaluationError('duplicate member in SET initializer');
     return markAggregate(out, kind);

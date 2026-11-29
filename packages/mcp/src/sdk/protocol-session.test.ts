@@ -20,7 +20,7 @@ import {
   type Tool,
 } from '../index.js';
 
-type Reply = { result?: Record<string, unknown>; error?: { code: number; data?: unknown } } | null;
+type Reply = { id?: string | number | null; result?: Record<string, unknown>; error?: { code: number; data?: unknown } } | null;
 
 function build() {
   const tools = new ToolRegistry();
@@ -70,13 +70,14 @@ describe('SDK protocol adapter lifecycle', () => {
   });
 
   it('sends no response to a cancelled request and aborts its handler', async () => {
-    const { server, sent, initialize } = build();
+    const { server, sent, initialize, abortNames } = build();
     await initialize();
     const pending = server.handleMessage({ jsonrpc: '2.0', id: 'slow', method: 'tools/call', params: { name: 'wait', arguments: {} } });
     await new Promise((r) => setTimeout(r, 10));
     await server.handleMessage({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 'slow' } });
     expect(await pending).toBeNull();
     await new Promise((r) => setTimeout(r, 10));
+    expect(abortNames).toEqual(['AbortError']);
     expect(sent.filter((m) => 'id' in m && m.id === 'slow')).toEqual([]);
   });
 
@@ -99,6 +100,8 @@ describe('SDK protocol adapter lifecycle', () => {
     const first = server.handleMessage({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'wait', arguments: {} } });
     await new Promise((r) => setTimeout(r, 10));
     expect((await server.handleMessage({ jsonrpc: '2.0', id: 7, method: 'tools/list' }) as Reply)?.error?.code).toBe(-32600);
+    const malformed = await server.handleMessage({ jsonrpc: '2.0', id: 7, method: 'tools/list', params: [] }) as Reply;
+    expect(malformed).toMatchObject({ id: null, error: { code: -32600 } });
     release();
     expect((await first as Reply)?.result).toBeDefined();
   });
@@ -202,7 +205,9 @@ describe('SDK protocol adapter lifecycle', () => {
     const { server, request } = build();
     const init = (id: number, protocolVersion: unknown) => server.handleMessage({ jsonrpc: '2.0', id, method: 'initialize',
       params: { protocolVersion, capabilities: {}, clientInfo: { name: 't', version: '0' } } });
-    await Promise.all([init(1, PROTOCOL_VERSION), init(2, 5)]);
+    const [accepted, refused] = await Promise.all([init(1, PROTOCOL_VERSION), init(2, 5)]) as [Reply, Reply];
+    expect(accepted?.result).toBeDefined();
+    expect(refused?.error?.code).toBe(-32602);
     expect(server.isInitialized()).toBe(true);
     expect((await request('tools/list'))?.result).toBeDefined();
   });
@@ -212,10 +217,11 @@ describe('SDK protocol adapter lifecycle', () => {
     const init = server.handleMessage({ jsonrpc: '2.0', id: 1, method: 'initialize',
       params: { protocolVersion: PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: 't', version: '0' } } });
     void server.handleMessage({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 1 } });
-    await init;
+    const initialized = await init as Reply;
     // Either the initialize won the race (fully initialized) or it did not (requests refused); never in between.
     const listed = await request('tools/list');
-    expect(server.isInitialized() ? listed?.result !== undefined : listed?.error?.code === -32600).toBe(true);
+    if (initialized === null) expect(listed?.error?.code).toBe(-32600);
+    else expect(listed?.result).toBeDefined();
   });
 
   it('says what params were wrong in one line', async () => {
@@ -237,7 +243,7 @@ describe('SDK protocol adapter lifecycle', () => {
     await new Promise((r) => setTimeout(r, 10));
     await server.handleMessage({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 5 } });
     const retry = await server.handleMessage({ jsonrpc: '2.0', id: 5, method: 'tools/list' }) as Reply;
-    expect(retry).toMatchObject({ id: 5, result: expect.anything() });
+    expect(retry).toMatchObject({ id: 5, result: { tools: expect.arrayContaining([expect.objectContaining({ name: 'wait' })]) } });
     expect(await first).toBeNull();
   });
 

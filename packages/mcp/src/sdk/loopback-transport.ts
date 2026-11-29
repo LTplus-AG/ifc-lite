@@ -94,8 +94,8 @@ export class LoopbackTransport implements Transport {
 
   /**
    * The protocol layer aborted request `id` and will send no response: free
-   * the id for reuse now; the returned callback answers the caller with
-   * nothing when it is called (after the aborted handler has unwound).
+   * the id for reuse now. Calling the returned callback immediately settles
+   * the caller with null; it does not wait for the aborted handler to unwind.
    */
   release(id: JsonRpcId): (() => void) | undefined {
     const settle = this.take(id);
@@ -129,7 +129,9 @@ export class LoopbackTransport implements Transport {
       // The SDK drops a request its strict envelope schema refuses (null or
       // fractional id, array params, extra members) without answering it.
       if (!isJSONRPCRequest(message)) {
-        const id = typeof message.id === 'string' || typeof message.id === 'number' ? message.id : null;
+        const suppliedId = typeof message.id === 'string' || typeof message.id === 'number' ? message.id : null;
+        // An invalid duplicate must not answer the live request sharing its id.
+        const id = suppliedId !== null && this.waiting.has(suppliedId) ? null : suppliedId;
         return Promise.resolve(errorResponse(id, JsonRpcErrorCode.InvalidRequest, 'Invalid JSON-RPC request'));
       }
       if (this.waiting.has(message.id)) {

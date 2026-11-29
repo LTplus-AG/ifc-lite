@@ -146,6 +146,9 @@ class IfcProtocolServer extends Server {
             throw new HandlerError(JsonRpcErrorCode.ServerNotInitialized, 'Server not initialized — send `initialize` first');
           }
         }
+        // Cancellation can happen while a pipelined request waits above. Do
+        // not start a tool whose caller has already abandoned it.
+        if (signal.aborted) return {} as Result;
         result = await inner(request, ctx);
       } catch (err) {
         if (err instanceof HandlerError) throw err;
@@ -232,6 +235,7 @@ export class ProtocolSession {
   private readonly server: IfcProtocolServer;
   private readonly transport: LoopbackTransport;
   private readonly subscriptions = new Set<string>();
+  private closed = false;
 
   constructor(private readonly domain: ProtocolDomain, sink: () => LoopbackSink | null) {
     const capabilities = domain.capabilities;
@@ -261,6 +265,7 @@ export class ProtocolSession {
 
   /** Ends the connection: requests in flight are aborted and answered with -32603. */
   close(): void {
+    this.closed = true;
     void this.server.close();
     this.transport.settleAll();
   }
@@ -336,7 +341,11 @@ export class ProtocolSession {
         if (signal.aborted) {
           // The SDK aborts with an SdkError when the connection closes; a client cancel carries its reason.
           const what = signal.reason instanceof SdkError ? 'Request ended by connection close' : 'Cancelled request';
-          this.domain.logger.log('info', `${what} ${String(ctx.mcpReq.id)}`, { method, reason: describeThrown(signal.reason) });
+          // A completed connection must never send an old request's details
+          // through a newly attached client's log stream.
+          (this.closed ? this.domain.baseLogger : this.domain.logger).log(
+            'info', `${what} ${String(ctx.mcpReq.id)}`, { method, reason: describeThrown(signal.reason) },
+          );
         }
       }
     };

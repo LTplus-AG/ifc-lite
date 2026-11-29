@@ -98,7 +98,13 @@ After canonical actual-byte verification, submission binds a private quarantine
 job to the full SHA-256, byte count, consent, policy and expiry. Only a trusted
 scanner worker can lease the job; leases expire after 20 minutes and stop after
 three attempts. A clean result must name the qualified immutable scanner image,
-fresh signatures (at most 24 hours old), STEP format, exact bytes and complete scan. Infection,
+fresh signatures, STEP format, exact bytes and a complete scan. The worker checks
+`daily.cvd` against ClamAV's published daily version in the
+`current.cvd.clamav.net` TXT record and caps signature age at seven days.
+If the record is unavailable, the database must be at most 24 hours old.
+A clean scan remains usable for up to 24 hours after completion. Review and
+publication recheck the published version when the database is over 24 hours old.
+Infection,
 inconclusive/limited scans, changed bytes, stale signatures and stale worker
 leases cannot advance it. A second maintainer review must explicitly approve
 redistribution and confidentiality of the same hash. Malware clearance alone

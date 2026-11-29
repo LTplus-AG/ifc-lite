@@ -213,7 +213,17 @@ export function unmarshalArgs(
   handles: QuickJSHandle[],
   argTypes: ArgType[],
   decode: DecodeValue,
+  jsonBridgeArguments = false,
 ): unknown[] {
+  function readArgument(handle: QuickJSHandle): unknown {
+    if (jsonBridgeArguments) {
+      const type = vm.typeof(handle);
+      if (type === 'string') return JSON.parse(vm.getString(handle));
+      if (type === 'object' || type === 'function') throw new TypeError('Expected a pre-serialized bridge argument');
+    }
+    return decode(handle);
+  }
+
   const result: unknown[] = [];
   for (let i = 0; i < argTypes.length; i++) {
     switch (argTypes[i]) {
@@ -224,13 +234,13 @@ export function unmarshalArgs(
         result.push(handles[i] ? vm.getNumber(handles[i]) : undefined);
         break;
       case 'dump':
-        result.push(handles[i] ? decode(handles[i]) : undefined);
+        result.push(handles[i] ? readArgument(handles[i]) : undefined);
         break;
       case 'entityRefs': case 'entityRefs?': case 'entityRefsUndefined?': {
         const optional = argTypes[i] === 'entityRefs?';
         const undefinedOnly = argTypes[i] === 'entityRefsUndefined?';
         const raw = handles[i]
-          ? decode(handles[i]) as Array<{ ref?: EntityRef } & EntityRef> | null | undefined
+          ? readArgument(handles[i]) as Array<{ ref?: EntityRef } & EntityRef> | null | undefined
           : (optional || undefinedOnly ? undefined : []);
         result.push(
           (optional && raw == null) || (undefinedOnly && raw === undefined)

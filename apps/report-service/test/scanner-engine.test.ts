@@ -85,7 +85,7 @@ describe.skipIf(!signatures)("#7495 real engine negative controls", () => {
     ).rejects.toThrow("scanner_process_interrupted");
   }, 150000);
 
-  it("a stale copied daily database is rejected before any clean attestation", async () => {
+  it("#11665 a daily database above the seven-day cap fails before scanning", async () => {
     const directory = await mkdtemp(join(tmpdir(), "scanner-stale-"));
     try {
       await cp(signatures!, directory, { recursive: true });
@@ -95,7 +95,7 @@ describe.skipIf(!signatures)("#7495 real engine negative controls", () => {
         const header = Buffer.alloc(512);
         await handle.read(header, 0, 512, 0);
         const fields = header.toString("ascii").trim().split(":");
-        fields[8] = String(Math.floor(Date.now() / 1000) - 172800);
+        fields[8] = String(Math.floor(Date.now() / 1000) - 8 * 24 * 60 * 60);
         await handle.write(
           Buffer.from(fields.join(":").padEnd(512, " ")),
           0,

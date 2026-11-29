@@ -772,37 +772,6 @@ describe('compact meshes in the scene', () => {
     assert.deepEqual(red(paged).origin, red(f32).origin);
   });
 
-  it('keep the frame of a model drawn only from pages when another model rebuilds its buckets (#11907)', async () => {
-    const gpu = fakeGpu(), scene = await newScene();
-    const paged = compactBatch([{ expressId: 155, at: [7, 0, 0], size: 1, color: GREY }]);
-    paged[0].modelIndex = 1;
-    upload(scene, gpu, paged);
-    const frames = (scene as unknown as { sharedFrameOrigins: Map<number, number[]> }).sharedFrameOrigins;
-    const frame = frames.get(1);
-    assert.deepEqual(pages(scene)[0].origin, frame);
-    scene.appendToBatches(f32Boxes([{ expressId: 156, at: [0, 0, 0], size: 1, color: RED }]), gpu.device, gpu.pipeline); // rebuilds model 0
-    assert.deepEqual(frames.get(1), frame, 'model 1 has no bucket, but its pages still draw in its frame');
-  });
-
-  it('keep a seeded frame while its compact meshes wait for the pipeline probe and another model rebuilds (#11907)', async () => {
-    const gpu = fakeGpu(), scene = new Scene();
-    await loadCompactPages();
-    const settle = scene.beginQuantizedProbe();
-    const waiting = compactBatch([{ expressId: 159, at: [12, 0, 0], size: 1, color: GREY }]);
-    waiting[0].modelIndex = 1;
-    scene.queueMeshes(waiting);
-    scene.flushPending(gpu.device, gpu.pipeline, 0); // the page code waits for the probe: nothing paged yet
-    const frames = (scene as unknown as { sharedFrameOrigins: Map<number, number[]> }).sharedFrameOrigins;
-    const frame = frames.get(1);
-    assert.ok(frame, 'the queued batch seeded model 1');
-    scene.appendToBatches(f32Boxes([{ expressId: 160, at: [0, 0, 0], size: 1, color: RED }]), gpu.device, gpu.pipeline); // rebuilds model 0
-    assert.deepEqual(frames.get(1), frame, 'model 1 has neither bucket nor page yet, but its meshes are queued for pages');
-    scene.setQuantizedBatches(true);
-    settle();
-    flushAll(scene, gpu);
-    assert.deepEqual(pages(scene)[0].origin, frame);
-  });
-
   it('give a highlight copy of a paged piece the page frame', async () => {
     const gpu = fakeGpu(), scene = await newScene();
     upload(scene, gpu, compactBatch([{ expressId: 141, at: [3, 0, 0], size: 1, color: GREY }]));

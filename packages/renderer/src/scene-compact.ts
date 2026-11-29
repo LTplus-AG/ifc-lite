@@ -27,7 +27,7 @@ import type { BatchedMesh } from './types.js';
 import { chosenMembers, forgetRegistrations, normalize, pageMode, pageRefusal, type CompactDecodeReason, type CompactSelection, type PageMode, type SceneCompactHost, type Selection } from './scene-compact-host.js';
 import { settlePages, type PageLodBuild } from './compact-lod.js';
 import { forgetGroups } from './compact-groups.js';
-import { pageFrame, seedCompactFrames } from './compact-frames.js';
+import { pageFrame } from './compact-frames.js';
 
 export type { CompactDecodeReason, CompactSceneStats, CompactSelection, SceneCompactHost } from './scene-compact-host.js';
 
@@ -78,7 +78,6 @@ export class SceneCompact {
    * nothing downstream mistakes it for a paged mesh).
    */
   take(meshes: MeshData[]): MeshData[] {
-    seedCompactFrames(this.scene, meshes); // every batch, before any page or bucket sets one: a model's first may be all f32
     if (!meshes.some((mesh) => mesh.compact)) return meshes;
     const mode = pageMode(this.scene);
     const rest: MeshData[] = [];
@@ -187,9 +186,6 @@ export class SceneCompact {
     if (this.trimAfterDrain) { this.trimAfterDrain = false; this.trim(device); }
     return true;
   }
-
-  /** Models with meshes on pages or queued for them: they keep their bucket frame (compact-frames.ts). */
-  *models(): IterableIterator<number | undefined> { for (const page of this.store.batches) yield page.modelIndices?.[0]; for (const mesh of this.queue) yield mesh.modelIndex; }
 
   /**
    * The frame a highlight copy of a paged mesh is built in, so it lands on the page's own vertices:
@@ -381,7 +377,8 @@ export class SceneCompact {
     this.members.clear();
     this.byId.clear();
     this.store.destroy(release);
-    this.combined = this.lod = this.retired = this.gpu = null;
+    this.combined = this.lod = this.retired = null;
+    this.gpu = null;
     this.demotionPages.clear(); // it was asked of pages that no longer exist
     this.refused = new WeakSet(); // judged again on the pages they come back to
     this.trimAfterDrain = true;
@@ -393,7 +390,8 @@ export class SceneCompact {
     this.store.destroy();
     this.queue = []; this.members.clear(); this.byId.clear();
     this.combined = this.lod = this.retired = null;
-    this.demotionPages.clear(); this.refused = new WeakSet();
+    this.demotionPages.clear();
+    this.refused = new WeakSet();
     this.arrivals.clear(); this.editPieces = new WeakSet(); this.trimAfterDrain = false; this.decodes = {};
     forgetGroups(this.scene); // its chunking may change before the same meshes come back
   }

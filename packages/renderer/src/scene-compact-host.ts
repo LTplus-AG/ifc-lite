@@ -33,9 +33,8 @@ export interface SceneCompactHost {
   meshQueue: MeshData[];
   meshDataMap: Map<number, MeshData[]>;
   modelTranslations: { isPlaced(modelIndex: number): boolean; placeMesh(mesh: MeshData): MeshData };
-  /** Each model's bucket frame (compact-frames.ts): pages draw in it, a compact stream fixes it first. */
+  /** Each model's bucket frame once its batches set it (compact-frames.ts: pages draw in it). */
   sharedFrameOrigins: Map<number, [number, number, number]>;
-  bucketFrameOf(mesh: MeshData): [number, number, number] | undefined;
   triangleCounts: { uploaded(meshes: readonly MeshData[]): void };
   colorKey(color: readonly [number, number, number, number], material?: MeshData['material']): string;
   addMeshData(mesh: MeshData): void;

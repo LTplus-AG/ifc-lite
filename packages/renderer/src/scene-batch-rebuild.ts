@@ -61,11 +61,9 @@ export function rebuildSceneBatches<Bucket extends RebuildableBucket>(options: {
  * A model (other than 0) left with no batches forgets its shared frame, so
  * geometry drawn for it later is framed where it is, not where its last batch
  * was: a second scan-to-BIM overlay run far from the first (#6894). Bucket
- * keys of model `n > 0` start with `model<n>~`. A model with meshes on compact
- * pages or queued for them (`paged`) keeps it: its pages draw in it (compact-frames.ts).
+ * keys of model `n > 0` start with `model<n>~`.
  */
-export function forgetEmptyModelFrames(buckets: ReadonlyMap<string, unknown>, frames: Map<number, unknown>, paged: Iterable<number | undefined> = []): void {
+export function forgetEmptyModelFrames(buckets: ReadonlyMap<string, unknown>, frames: Map<number, unknown>): void {
   const live = new Set([...buckets.keys()].map((key) => /^model(\d+)~/.exec(key)?.[1]));
-  for (const index of paged) live.add(String(index));
   for (const index of frames.keys()) if (index !== 0 && !live.has(String(index))) frames.delete(index);
 }

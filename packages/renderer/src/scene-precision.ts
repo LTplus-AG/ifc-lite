@@ -4,6 +4,7 @@
 
 import { renderableCoordinates } from './renderable-coordinates.js';
 import type { MeshData } from '@ifc-lite/geometry';
+import { compactMeshBounds } from '@ifc-lite/geometry/compact';
 
 export function worldBounds(meshes: readonly MeshData[]): {
   minX: number; minY: number; minZ: number;
@@ -37,6 +38,33 @@ export const BATCH_ORIGIN_STEP = 2 ** -9;
 
 /** `v` rounded to the `BATCH_ORIGIN_STEP` lattice. */
 const snap = (v: number): number => Math.round(v / BATCH_ORIGIN_STEP) * BATCH_ORIGIN_STEP;
+
+/**
+ * A model's own frame (its RTC frame; the Scene adds the model's translation), and how far from it a mesh
+ * may lie for its first batch to take it as the model's shared frame. Within 1,024 m f32 spacing is at most
+ * 2^-13 m (0.12 mm). Without it the shared frame was the box centre of whichever mesh reached a batch first,
+ * which the worker pool's completion order decides, so frame-sensitive views (section cuts through
+ * coincident faces) changed between loads of one file (#11907: Holter 0.41% between two flag-off loads).
+ */
+export const MODEL_FRAME: readonly [number, number, number] = [0, 0, 0];
+export const MODEL_FRAME_REACH = 1024;
+
+/** Whether every vertex of `meshes` (f64 `origin + position`) lies within `MODEL_FRAME_REACH` of `frame` on each axis. */
+export function meshesNearFrame(meshes: readonly MeshData[], frame: readonly [number, number, number]): boolean {
+  for (const mesh of meshes) {
+    const box = compactMeshBounds(mesh); // a compact mesh: its row box, without decoding it
+    if (box) {
+      for (let axis = 0; axis < 3; axis++) if (!(Math.abs(box[axis] - frame[axis]) <= MODEL_FRAME_REACH && Math.abs(box[axis + 3] - frame[axis]) <= MODEL_FRAME_REACH)) return false;
+      continue;
+    }
+    const p = mesh.positions;
+    for (let axis = 0; axis < 3; axis++) {
+      const o = (mesh.origin?.[axis] ?? 0) - frame[axis];
+      for (let i = axis; i < p.length; i += 3) if (!(Math.abs(p[i] + o) <= MODEL_FRAME_REACH)) return false;
+    }
+  }
+  return meshes.length > 0;
+}
 
 /** World-space bbox centre selected by the automatic batch-frame path, on the `BATCH_ORIGIN_STEP` lattice. */
 export function automaticBatchOrigin(meshes: readonly MeshData[]): [number, number, number] {

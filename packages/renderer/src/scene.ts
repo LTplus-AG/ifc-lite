@@ -48,7 +48,7 @@ import {
 } from './scene-raycaster.js';
 import { selectBoundingBoxesInRect, type RectangleRteFrame } from './scene-rect-select.js';
 import { splitMeshDataForBufferLimit, cachedWorldAabb, worldAabbFromPieces, worldAabbOfPieceLists, unionOfBoxes, destroyGpuResources, topologySafeBatchOrigin } from './scene-geometry.js';
-import { TopologyMemo } from './scene-precision.js';
+import { MODEL_FRAME, meshesNearFrame, TopologyMemo } from './scene-precision.js';
 import { StreamAssembly } from './scene-stream-assembly.js';
 import { mergeSameColorPieces } from './scene-mesh-pieces.js';
 import type { ColdResidencyHost } from './scene-cold-residency.js';
@@ -428,12 +428,12 @@ export class Scene {
   }
 
   /** The shared local-frame origin all batches relativize against (null until
-   *  the first batch is built). Per-mesh highlight/picker VBOs replicate the
+   *  the first batch is built, unless `meshData` lies within the model frame's reach: `sharedFrame`). Per-mesh highlight/picker VBOs replicate the
    *  batch's exact f32 path against this so they render bit-coincident. */
   getSharedFrameOrigin(modelIndex = 0, meshData?: MeshData): [number, number, number] | null {
     const placed = meshData ? this.derivedMeshProvenance.placedSourceFor(meshData, this.modelTranslations) : undefined;
     const bucket = placed ? this.meshDataBucket.get(placed) : undefined;
-    return bucket?.batchedMesh?.origin ?? bucket?.frameOrigin ?? this.modelTranslations.frameOrigin(this.sharedFrameOrigins.get(modelIndex) ?? null, modelIndex) ?? null;
+    return bucket?.batchedMesh?.origin ?? bucket?.frameOrigin ?? this.sharedFrame(modelIndex, meshData ? [meshData] : []) ?? null;
   }
   /**
    * Enable/disable spatial chunk bucketing (issue #1682 phase 2). When set,
@@ -1079,14 +1079,21 @@ export class Scene {
     return !this.bucketFrame(meshData, topology);
   }
 
-  /** The f32 frame a new bucket would give `meshData` (compact-frames.ts asks it about a model's first mesh). */
-  bucketFrameOf(meshData: MeshData): [number, number, number] | undefined { return this.bucketFrame(meshData, new TopologyMemo()); }
+  /**
+   * The shared frame `meshes` of `modelIndex` are framed in: the one its batches use, else, while it has none,
+   * the model's own (`MODEL_FRAME`, arrival-independent) when they lie within its reach, else none (the first
+   * batch's own frame becomes it, as before). Its translation added.
+   */
+  private sharedFrame(modelIndex: number, meshes: readonly MeshData[]): [number, number, number] | undefined {
+    const base = this.sharedFrameOrigins.get(modelIndex)
+      ?? (meshesNearFrame(meshes, this.modelTranslations.frameOrigin(MODEL_FRAME, modelIndex)!) ? MODEL_FRAME : null);
+    return this.modelTranslations.frameOrigin(base, modelIndex);
+  }
 
   /** The f32 frame a new bucket would give `meshData`, or undefined when none holds it. */
   private bucketFrame(meshData: MeshData, topology: TopologyMemo): [number, number, number] | undefined {
     const modelIndex = meshData.modelIndex ?? 0;
-    const shared = this.modelTranslations.frameOrigin(this.sharedFrameOrigins.get(modelIndex) ?? null, modelIndex);
-    return topologySafeBatchOrigin([meshData], undefined, shared, undefined, topology);
+    return topologySafeBatchOrigin([meshData], undefined, this.sharedFrame(modelIndex, [meshData]), undefined, topology);
   }
 
   /**
@@ -1205,7 +1212,7 @@ export class Scene {
       dropPartial: batch => this.dropPartialCacheForBatch(batch),
     }, device, pipeline);
     this.batchedMeshes = [...this.buckets.values()].flatMap(bucket => bucket.batchedMesh ? [bucket.batchedMesh] : []);
-    forgetEmptyModelFrames(this.buckets, this.sharedFrameOrigins, this.compact?.models());
+    forgetEmptyModelFrames(this.buckets, this.sharedFrameOrigins);
   }
 
   /**
@@ -1882,7 +1889,7 @@ export class Scene {
         const modelIndex = chunk[0].modelIndex ?? 0;
         const fragment = this.createBatchedMesh(
           chunk, color, device, pipeline, undefined, undefined,
-          this.modelTranslations.frameOrigin(this.sharedFrameOrigins.get(modelIndex) ?? null, modelIndex) ?? this.buckets.get(key)?.frameOrigin, key,
+          this.sharedFrame(modelIndex, chunk) ?? this.buckets.get(key)?.frameOrigin, key,
         );
         this.batchedMeshes.push(fragment);
         this.streamingFragments.push(fragment); this.bumpPickGeometryRevision();
@@ -1936,7 +1943,7 @@ export class Scene {
       freshFrameOrigin: (md) => {
         const modelIndex = md.modelIndex ?? 0;
         return topologySafeBatchOrigin([md], undefined,
-          this.modelTranslations.frameOrigin(this.sharedFrameOrigins.get(modelIndex) ?? null, modelIndex),
+          this.sharedFrame(modelIndex, [md]),
           undefined, this.streamWork.topology ?? undefined);
       },
     });
@@ -2432,7 +2439,7 @@ export class Scene {
     const origin = topologySafeBatchOrigin(
       meshes,
       frameOrigin ?? this.meshDataBucket.get(meshes[0])?.batchedMesh?.origin,
-      this.modelTranslations.frameOrigin(this.sharedFrameOrigins.get(modelIndex) ?? null, modelIndex),
+      this.sharedFrame(modelIndex, meshes),
       this.meshDataBucket.get(meshes[0])?.frameOrigin,
       this.ephemeralStreamingMode ? undefined : this.streamWork.topology ?? undefined,
     );
@@ -2486,9 +2493,7 @@ export class Scene {
       activeKeys: this.activeBucketKey,
       coldKeys: this.coldBuckets,
       maxBufferSize: this.cachedMaxBufferSize,
-      sharedOrigin: this.modelTranslations.frameOrigin(
-        this.sharedFrameOrigins.get(modelIndex) ?? null, modelIndex,
-      ),
+      sharedOrigin: this.sharedFrame(modelIndex, [meshData]),
       nextSplitKey: () => `${baseColorKey}#${this.nextSplitId++}`,
     }, baseColorKey, meshData, topology);
   }

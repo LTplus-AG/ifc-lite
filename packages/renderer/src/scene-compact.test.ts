@@ -191,6 +191,19 @@ describe('compact meshes in the scene', () => {
     assert.equal(decoded(), 0);
   });
 
+  it('draw records that carry orientation modes from pages of their own, flagged for the shader', async () => {
+    const gpu = fakeGpu(), scene = await newScene();
+    const sums = compactBatch([{ expressId: 21, at: [0, 0, 0], size: 1, color: GREY }]);
+    const modes = compactBatch([{ expressId: 22, at: [2, 0, 0], size: 1, color: GREY }]);
+    modes[0].compact!.payload.normalModes = true;
+    upload(scene, gpu, [...sums, ...modes]);
+    assert.equal(pages(scene).length, 2, 'one colour and cell, two record formats: two pages');
+    const flagged = pages(scene).find((page) => page.normalModes);
+    assert.deepEqual(flagged?.expressIds, [22]);
+    assert.equal(pages(scene).find((page) => !page.normalModes)?.expressIds[0], 21);
+    assert.equal(Object.hasOwn(pages(scene).find((page) => !page.normalModes)!, 'normalModes'), false, 'an older payload adds no flag');
+  });
+
   it('trim their growth slack at finalize, and only then report the stream settled', async () => {
     const gpu = fakeGpu(), scene = await newScene();
     upload(scene, gpu, compactBatch([{ expressId: 1, at: [0, 0, 0], size: 1, color: GREY }]));
@@ -624,6 +637,49 @@ describe('compact meshes in the scene', () => {
     flushAll(scene, gpu);
     assert.deepEqual(entitiesOf(pages(scene)), [181]);
     assert.deepEqual(entitiesOf(buckets(scene)), [183]);
+  });
+
+  it('stay paged when the viewer re-sends an unchanged placement during a reopen of the model (#11874)', async () => {
+    // A same-page reopen: the scene keeps the device the first load drained with, and the viewer's placement
+    // sync sends every model's (unchanged) translation and heading again on each geometry update. Each call
+    // used to decode the model's queued and paged meshes into buckets, and the stream end then moved every
+    // group sharing those buckets (TFS reopened with 0 of 47 pages, 14.0 -> 51.1 MiB on the GPU).
+    const gpu = fakeGpu(), scene = await newScene();
+    const boxes = (first: number): Box[] => Array.from({ length: 6 }, (_, i) => ({ expressId: first + i, at: [i * 2, 0, 0], size: 1, color: i % 2 ? RED : GREY }));
+    const load = (first: number) => {
+      const [head, tail] = [compactBatch(boxes(first)), compactBatch(boxes(first + 100))];
+      scene.queueMeshes(head);
+      scene.setModelTranslation(0, [0, 0, 0]);
+      scene.setModelRotation(0, 0, [0, 0, 0]);
+      scene.flushPending(gpu.device, gpu.pipeline, 0); // the first batch draws from pages
+      scene.queueMeshes(tail);
+      scene.setModelTranslation(0, [0, 0, 0]); // queued and paged meshes both
+      scene.setModelRotation(0, 0, [0, 0, 0]);
+      settle(scene, gpu);
+      return { pages: pages(scene).length, buckets: buckets(scene).length, stats: pagedAndDecodes(scene) };
+    };
+    const first = load(171);
+    assert.deepEqual(first, { pages: 2, buckets: 0, stats: { paged: 12, decodes: {} } }); // a page per colour
+    scene.clear();
+    assert.deepEqual(load(171), first, 'the reopen ends as the first load did');
+    assert.equal(decoded(), 0, 'no mesh decoded');
+    assert.throws(() => scene.setModelTranslation(0, [Number.NaN, 0, 0]));
+    assert.throws(() => scene.setModelRotation(0, Number.NaN, [0, 0, 0]));
+    assert.equal(pages(scene).length, 2, 'a refused placement moves no page either');
+    scene.setModelRotation(0, 0.5, [0, 0, 0]); // a real turn takes the model to buckets
+    scene.rebuildPendingBatches(gpu.device, gpu.pipeline);
+    assert.equal(pages(scene).length, 0);
+  });
+
+  it('move to buckets when an unchanged model is then moved (#11874)', async () => {
+    const gpu = fakeGpu(), scene = await newScene();
+    upload(scene, gpu, compactBatch([{ expressId: 191, at: [0, 0, 0], size: 1, color: GREY }]));
+    settle(scene, gpu);
+    scene.setModelTranslation(0, [0, 0, 0]);
+    assert.equal(pages(scene).length, 1);
+    scene.setModelTranslation(0, [10, 0, 0]); // a real move still takes the model to buckets
+    scene.rebuildPendingBatches(gpu.device, gpu.pipeline);
+    assert.equal(pages(scene).length, 0);
   });
 
   it('are ordinary meshes when appended again after the flat geometry was cleared', async () => {

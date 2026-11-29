@@ -70,7 +70,7 @@ submissions, NDA signing and public model sharing remain disabled until their
 launch gates are complete.
 ### Verified existing-issue destination
 
-Optional `REPORT_POSTHOG_HOST` (exact PostHog Cloud app origin), `REPORT_POSTHOG_PROJECT_ID` and server-only `REPORT_POSTHOG_API_KEY` enable an explicit lookup of the exact captured exception. Grant only the read scopes needed for event queries and error-tracking issue details. No lookup runs until the user asks. The service verifies the event UUID, session, build, recent timestamp, resolved PostHog issue and its sole linked open GitHub issue in the configured repository. Generic error categories are never deduplication keys. Unavailable, ambiguous or unmatched lookups leave the user an explicit choice to retry or create a separate issue.
+Optional `REPORT_POSTHOG_HOST` (exact PostHog Cloud app origin), `REPORT_POSTHOG_PROJECT_ID` and server-only `REPORT_POSTHOG_API_KEY` enable an explicit lookup of the exact captured exception. Grant only the read scopes needed for event queries and error-tracking issue details. No lookup runs until the user asks. The service verifies the event UUID, build, recent timestamp, that the event is an exception, the resolved PostHog issue and its sole linked open GitHub issue in the configured repository. The analytics session ID is not part of the correlation: a value an older viewer or an older signed receipt still carries is checked and discarded, and startup removes it from stored bindings. Backups taken before that change keep it until they expire; a restored database is cleaned when the service starts. Generic error categories are never deduplication keys. Unavailable, ambiguous or unmatched lookups leave the user an explicit choice to retry or create a separate issue. An error the viewer held before its first-visit privacy notice has no captured event yet, so it carries no correlation: the dialog offers no existing-issue check for it, and the report can still be created as a new issue. The viewer deliberately does not preset event IDs for held errors, so they still pass through PostHog's exception suppression rules and rate limiter.
 
 The reviewed destination has a one-hour, session-bound signed receipt; its correlation is stored privately and erased with report deletion/retention. Public diagnostics never include event/session IDs. A bound submission publishes the reviewed text as a comment on that issue. Lost comment responses reconcile against a terminal per-report marker authored by the configured GitHub App. A closed/moved/unavailable issue or an incomplete reconciliation window holds the outbox; it never silently creates another issue. Existing comments remain public after private-data deletion. Issue and comment reconciliation follows the response `Link` next relation within a ten-page budget. A short page with another page remains incomplete; a full final page without a next relation is complete. An incomplete budget window refuses publication, while a prior committed intent always prevents another POST.
 
@@ -98,7 +98,13 @@ After canonical actual-byte verification, submission binds a private quarantine
 job to the full SHA-256, byte count, consent, policy and expiry. Only a trusted
 scanner worker can lease the job; leases expire after 20 minutes and stop after
 three attempts. A clean result must name the qualified immutable scanner image,
-fresh signatures (at most 24 hours old), STEP format, exact bytes and complete scan. Infection,
+fresh signatures, STEP format, exact bytes and a complete scan. The worker checks
+`daily.cvd` against ClamAV's published daily version in the
+`current.cvd.clamav.net` TXT record and caps signature age at seven days.
+If the record is unavailable, the database must be at most 24 hours old.
+A clean scan remains usable for up to 24 hours after completion. Review and
+publication recheck the published version when the database is over 24 hours old.
+Infection,
 inconclusive/limited scans, changed bytes, stale signatures and stale worker
 leases cannot advance it. A second maintainer review must explicitly approve
 redistribution and confidentiality of the same hash. Malware clearance alone

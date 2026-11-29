@@ -96,6 +96,11 @@ only the user gave in `values`, never invented ones),
 `storey_plan_add`, `storey_rename`, `storey_edit`, `storey_plan_edit`,
 `storey_delete`.
 
+**Scripting**: `script_run` (read-only) and `script_run_mutate` (hidden under
+`--read-only`): JavaScript against the `bim` SDK in the QuickJS sandbox, with
+`timeout_ms` and `memory_mb` limits.
+One script replaces many single-purpose calls.
+
 **Export** — `export_csv`, `export_json`, `export_ifc`, `export_ifcx`,
 `export_glb`, `export_gltf`, `export_obj`, `export_jsonld`, `export_usd`,
 `export_3dm`, `export_cityjson`, `export_cityjsonseq`, `export_hbjson`,

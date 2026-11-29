@@ -131,7 +131,7 @@ export function saveRegistryConnection(value: RegistryConnection, replace?: bool
 }
 export function connectionFor(registry: string, connections = registryConnections()): RegistryConnection {
   const connection = connections.find(c => c.registry === registryOrigin(registry));
-  if (!connection) throw new RegistryError('Add this file store in File → Cloud Sources, then reopen the link.');
+  if (!connection) throw new RegistryError('Add this file store in File → Cloud storage, then reopen the link.');
   return connection;
 }
 export function handoffContext(value: unknown, connections = registryConnections()): OciHandoff {

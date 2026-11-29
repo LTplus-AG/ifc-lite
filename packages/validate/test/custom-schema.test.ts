@@ -9,6 +9,7 @@ import { expect, it } from 'vitest';
 import * as zod from 'zod';
 import * as runtime from '../src/runtime/index.js';
 import { validateDataStore, validateModel, validateStepText } from '../src/index.js';
+import { keyString, oracleKey, ourKey } from '../parity/normalize.js';
 
 function generated(source: string) {
   const { files, coverage } = generateValidators(source);
@@ -421,6 +422,13 @@ ENTITY RA; Target : A; END_ENTITY; ENTITY RB; Target : B; END_ENTITY; END_SCHEMA
   ]);
   expect(report.findings.filter(f => f.category === 'entity_rule').map(f => [f.instance, f.rule])).toEqual([
     [1, 'C.BHas'], [2, 'C.AHas'], [4, 'C.AHas'], [4, 'C.BHas'],
+  ]);
+  expect(report.findings.filter(f => f.rule === 'inverse-cardinality').map(f => f.attribute)).toEqual([
+    'B.Links', 'A.Links', 'A.Links', 'B.Links',
+  ]);
+  expect(report.findings.filter(f => f.rule === 'inverse-cardinality').map(f => ourKey(f).rule)).toEqual([
+    'inverse-cardinality:b.links', 'inverse-cardinality:a.links',
+    'inverse-cardinality:a.links', 'inverse-cardinality:b.links',
   ]);
 });
 
@@ -1383,4 +1391,100 @@ ENTITY Probe; A, B : GENERIC; UNIQUE Single : A; Pair : A, B; END_ENTITY; END_SC
     });
     expect(findings.filter(f => f.rule === rule).map(f => [f.instance, f.message])).toEqual(expected);
   }
+});
+
+it('copies aggregate FUNCTION parameters on entry before indexed writes (#11904)', async () => {
+  const { schema, coverage } = generated(`SCHEMA S;
+FUNCTION ReplaceFirst(Values : LIST OF INTEGER) : INTEGER;
+Values[1] := 99; RETURN(Values[1]); END_FUNCTION;
+ENTITY Probe; Values : LIST OF INTEGER;
+WHERE FunctionRan : ReplaceFirst(Values) = 99; CallerUnchanged : Values[1] = 1;
+END_ENTITY; END_SCHEMA;`);
+  expect(coverage.unsupported).toEqual([]);
+  const report = await validateStepText('DATA;#1=PROBE((1,2));ENDSEC;', { schema, categories: ['entity_rule'] });
+  expect(report.findings).toEqual([]);
+});
+
+it('copies a LIST OF SELECT entity alias for detached authoring refinements (#11904)', () => {
+  const { schemas, coverage } = generated(`SCHEMA S; ENTITY Node; END_ENTITY;
+TYPE NodeChoice = SELECT (Node); END_TYPE; TYPE Nodes = LIST OF NodeChoice;
+WHERE NonEmpty : CountNodes(SELF) > 0; PopulationRule : HasReferrer(SELF); END_TYPE;
+FUNCTION CountNodes(Values : Nodes) : INTEGER; RETURN(SIZEOF(Values)); END_FUNCTION;
+FUNCTION HasReferrer(Values : Nodes) : BOOLEAN;
+RETURN(SIZEOF(USEDIN(Values[1], 'S.PROBE.TARGET')) = 0); END_FUNCTION;
+TYPE Positive = INTEGER; WHERE PositiveValue : IsPositive(SELF); END_TYPE;
+FUNCTION IsPositive(Value : INTEGER) : BOOLEAN; RETURN(Value > 0); END_FUNCTION;
+END_SCHEMA;`);
+  expect(coverage.unsupported).toEqual([]);
+  expect(schemas.Nodes.safeParse([{ ref: 7 }]).success).toBe(true);
+  expect(schemas.Positive.safeParse(1).success).toBe(true);
+  expect(schemas.Positive.safeParse(-1).success).toBe(false);
+});
+
+it('appends a nested SELECT leaf to an empty typed LIST (#11904)', async () => {
+  const { schema, coverage } = generated(`SCHEMA S; TYPE Row = LIST OF INTEGER; END_TYPE;
+TYPE Inner = SELECT (Row); END_TYPE; TYPE Choice = SELECT (Inner); END_TYPE;
+ENTITY Probe; Items : LIST OF Choice;
+WHERE Appended : SIZEOF(Items + Row([7])) = 2;
+END_ENTITY; END_SCHEMA;`);
+  expect(coverage.unsupported).toEqual([]);
+  const report = await validateStepText('DATA;#1=PROBE((ROW((1))));ENDSEC;', { schema, categories: ['entity_rule'] });
+  expect(report.findings).toEqual([]);
+});
+
+it('retains nested LIST metadata through BAG conversion, DERIVE and parameter passing (#11904)', async () => {
+  const { schema, coverage } = generated(`SCHEMA S; TYPE Row = LIST OF INTEGER; END_TYPE;
+TYPE Rows = BAG OF Row; END_TYPE;
+FUNCTION MakeRows(N : INTEGER) : Rows; RETURN([Row([N])]); END_FUNCTION;
+FUNCTION AppendRow(Values : Rows; Value : Row) : Rows; RETURN(Values + Value); END_FUNCTION;
+ENTITY Probe; N : INTEGER; DERIVE Values : Rows := MakeRows(N);
+WHERE AppendsDefinedList : SIZEOF(AppendRow(Values, Row([9]))) = 2;
+END_ENTITY; END_SCHEMA;`);
+  expect(coverage.unsupported).toEqual([]);
+  const report = await validateStepText('DATA;#1=PROBE(1);ENDSEC;', { schema, categories: ['entity_rule'] });
+  expect(report.findings).toEqual([]);
+});
+
+it('compares aggregate kinds and ARRAY lower bounds in generic UNIQUE values (#11904)', () => {
+  const list = runtime.aggregateResult([1, 2], ['LIST']);
+  const arrayAtOne = runtime.assignArray([1, 2], 1, 2);
+  const arrayAtZero = runtime.assignArray([1, 2], 0, 1);
+  expect(runtime.eq(list, arrayAtOne)).toBe(false);
+  expect(runtime.uniqueItems([list, arrayAtOne])).toBe(true);
+  expect(runtime.eq(arrayAtOne, arrayAtZero)).toBe(true);
+  expect(runtime.uniqueItems([arrayAtOne, arrayAtZero])).toBe(false);
+  const { schema } = generated('SCHEMA S; ENTITY Box; Items : AGGREGATE OF INTEGER; UNIQUE U : Items; END_ENTITY; END_SCHEMA;');
+  const model = runtime.Model.fromStepText('DATA;#1=BOX((1,2));#2=BOX((1,2));#3=BOX((1,2));ENDSEC;', schema);
+  model.get(1)!.attributes[0] = list;
+  model.get(2)!.attributes[0] = arrayAtOne;
+  model.get(3)!.attributes[0] = arrayAtZero;
+  const report = validateModel(model, { categories: ['unique_rule'] });
+  expect(report.findings.map(f => [f.rule, f.instance, f.message])).toEqual([['Box.U', 3, 'Items must be unique; also used by #2']]);
+});
+
+it('keeps qualified type-rule value attributes distinct in parity normalization (#11904)', () => {
+  const expected = oracleKey({ type: 'simpletype_rule', instance: 1, attribute: 'Choice.Rule', valueAttribute: 'B.X', message: '' });
+  const actual = ourKey({ category: 'simpletype_rule', instance: 1, rule: 'Choice.Rule', attribute: 'A.X', message: '' });
+  expect(actual.valueAttribute).toBe('a.x');
+  const actualKeys = new Set([keyString(actual)]);
+  const expectedKeys = new Set([keyString(expected)]);
+  expect([...actualKeys].filter(key => !expectedKeys.has(key))).toHaveLength(1);
+  expect([...expectedKeys].filter(key => !actualKeys.has(key))).toHaveLength(1);
+});
+
+it('retains both declaring attributes in custom multi-parent type-rule findings (#11904)', async () => {
+  const { schema } = generated(`SCHEMA S; TYPE Positive = INTEGER; WHERE AboveZero : SELF > 0; END_TYPE;
+ENTITY A; X : Positive; END_ENTITY; ENTITY B; X : Positive; END_ENTITY;
+ENTITY C SUBTYPE OF (A,B); END_ENTITY; END_SCHEMA;`);
+  const report = await validateStepText('DATA;#1=C(-1,1);ENDSEC;', { schema, categories: ['simpletype_rule'] });
+  expect(report.findings.map(f => [f.attribute, ourKey(f).valueAttribute])).toEqual([
+    ['A.X', 'a.x'],
+  ]);
+  const oracle = oracleKey({ type: 'simpletype_rule', instance: 1, attribute: 'Positive.AboveZero', valueAttribute: 'B.X', message: '' });
+  const actual = ourKey(report.findings[0]);
+  const ours = [keyString(actual)], references = [keyString(oracle)];
+  expect([
+    ours.filter(key => !references.includes(key)).length,
+    references.filter(key => !ours.includes(key)).length,
+  ]).toEqual([1, 1]);
 });

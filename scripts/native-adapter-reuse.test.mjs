@@ -38,11 +38,11 @@ const FAKE_OID = 'f'.repeat(40);
 function fakeApi(hash, runs, calls = []) {
   return (path) => {
     calls.push(path);
-    if (path.startsWith(`repos/${REPO_NAME}/actions/artifacts?name=`)) {
+    if (path.startsWith(`repos/${REPO_NAME}/actions/artifacts?name=`)) { // @source-text-assertion-ok routes a fake API path, not source text
       const name = decodeURIComponent(path.split('name=')[1].split('&')[0]);
       return { artifacts: name === `${INPUTS_ARTIFACT_PREFIX}${hash}` ? runs.map((r) => ({ name, expired: false, workflow_run: { id: r.run.id } })) : [] };
     }
-    const m = path.match(/actions\/runs\/(\d+)(\/jobs)?/);
+    const m = path.match(/actions\/runs\/(\d+)(\/jobs)?/); // @source-text-assertion-ok routes a fake API path, not source text
     const r = runs.find((x) => x.run.id === Number(m[1]));
     if (!r) throw new Error(`404 ${path}`);
     const jobs = typeof r.jobs === 'function' ? r.jobs() : r.jobs;
@@ -192,7 +192,7 @@ test('a passing run behind a failed one is still found; a doubt is never a pass'
   assert.equal(judgeRun({ run: batchRun(FIXTURE.runs.a, { run_attempt: 2 }), jobs: verdict('success'), repo: REPO_NAME, ownRunId: FIXTURE.runs.b, now: NOW }).state, 'reject');
   // A job list longer than one page cannot be read whole.
   const api = fakeApi(FIXTURE.hash, [{ run: batchRun(FIXTURE.runs.a), jobs: verdict('success') }]);
-  const paged = (path) => (path.includes('/jobs') ? { ...api(path), total_count: 150 } : api(path));
+  const paged = (path) => (path.includes('/jobs') ? { ...api(path), total_count: 150 } : api(path)); // @source-text-assertion-ok routes a fake API path, not source text
   await assert.rejects(decideReuse({ hash: FIXTURE.hash, repo: REPO_NAME, ownRunId: FIXTURE.runs.b, api: paged, verifySource: VERIFIED, now: () => NOW }), /more than one page/);
 });
 
@@ -297,8 +297,8 @@ test('test.yml wires reuse behind NATIVE_ADAPTER_REUSE=on, and shadow runs the s
 /** The aggregate's native-adapter block, run by bash with `${{ }}` filled from `values`. */
 function aggregateVerdict(values) {
   const block = jobBlock(TEXT, 'test');
-  const from = block.indexOf('          na_result=');
-  const to = block.indexOf('          exit $fail', from);
+  const from = block.indexOf('          na_result='); // @source-text-assertion-ok locates the aggregate block this test then RUNS under bash
+  const to = block.indexOf('          exit $fail', from); // @source-text-assertion-ok locates the aggregate block this test then RUNS under bash
   assert.ok(from > 0 && to > from, 'the aggregate carries the reuse block');
   const script = block.slice(from, to).replace(/\$\{\{\s*([\w.-]+)\s*\}\}/g, (_, k) => {
     assert.ok(k in values, `no value for ${k}`);

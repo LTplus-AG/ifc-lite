@@ -313,7 +313,7 @@ export function audit(root, exclude = BATCH_EXCLUDE, keep = BATCH_KEEP) {
 // The test.yml lines that carry a batch's verdict into the required aggregate.
 const BATCH_CALL_IF = "needs.changes.outputs.batch == 'true' && needs.changes.outputs.noop != 'true' && needs.changes.outputs.native_adapter != 'false'";
 // `!cancelled()`: the reuse job it also needs is skipped unless NATIVE_ADAPTER_REUSE=on (#12012).
-const BATCH_CALL_GATE = `\${{ !cancelled() && needs.changes.result == 'success' && ${BATCH_CALL_IF} && needs.native-adapter-reuse.outputs.reuse != 'true' }}`;
+const BATCH_CALL_GATE = `${BATCH_CALL_IF} && !cancelled() && needs.changes.result == 'success' && needs.native-adapter-reuse.outputs.reuse != 'true'`;
 const BATCH_DECIDE_RUN = `node ${SELF} --batch-decide`;
 
 /**

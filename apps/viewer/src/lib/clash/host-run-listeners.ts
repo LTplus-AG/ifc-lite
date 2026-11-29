@@ -13,7 +13,7 @@
  * `host-run-document.ts`, which only the clash chunk imports.
  */
 
-import type { AnyClashRunDocument } from '@ifc-lite/clash';
+import type { ClashRunDocument, ClashRunDocumentV2 } from '@ifc-lite/clash';
 
 /** The slot a loaded model occupies, as the host pinned it. */
 export interface ClashRunHostSlot {
@@ -30,7 +30,16 @@ export interface ClashRunHostSlot {
  * and shared by every listener registered with the same options object.
  */
 export type ClashRunCompleteEvent =
-  | { ok: true; document: AnyClashRunDocument }
+  | {
+      ok: true;
+      /** The run as a version 1 document, as always. An Ignored decision appears here as plain `accepted`. */
+      document: ClashRunDocument;
+      /**
+       * The same run as a version 2 document (`ClashRunDocumentV2`), present only when a review decision
+       * carries a disposition: an Ignored decision is visible only here (`review.disposition: 'ignored'`).
+       */
+      documentV2?: ClashRunDocumentV2;
+    }
   | { ok: false; error: Error };
 
 /** Its return value is ignored, except that a returned promise's rejection is logged, never left unhandled. */

@@ -115,7 +115,7 @@ export function startHostBridge(
     (onStartView((outcome) => post('start-view', outcome)), () => onStartView(null)),
     // missingSlots: configured slots the run did not cover (failed, not started), so a partial run never reads as complete.
     handle.onClashRunComplete((event) => post('clash-run', event.ok
-      ? { ok: true, document: event.document, missingSlots: [...slots.keys()].filter((id) => !event.document.manifest.slots.some((s) => s.slot === id)) }
+      ? { ok: true, document: event.documentV2 ?? event.document, missingSlots: [...slots.keys()].filter((id) => !event.document.manifest.slots.some((s) => s.slot === id)) }
       : { ok: false, error: event.error.message }), options),
     handle.onClashDecision((event) => post('clash-decision', event), options),
     env.listen((event) => {

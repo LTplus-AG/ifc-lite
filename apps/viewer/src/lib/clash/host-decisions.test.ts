@@ -278,7 +278,7 @@ describe('clash runs submitted on request: decisions between runs', () => {
 });
 
 describe('clash runs submitted on request: the review decisions ride along', () => {
-  it('hands the host a version 2 document carrying an Ignored decision, and version 1 when none is Ignored', async () => {
+  it('keeps event.document version 1 (Ignored reads as accepted) and adds event.documentV2 only for an Ignored decision', async () => {
     const submitted: ClashRunCompleteEvent[] = [];
     offs.push(onClashRunComplete((event) => { submitted.push(event); }, { ...SLOTS, delivery: 'on-submit' }));
     await notifyClashRunComplete(result, context);
@@ -286,17 +286,26 @@ describe('clash runs submitted on request: the review decisions ride along', () 
     // "Ignored" in the panel: accepted + disposition 'ignored'.
     useViewerStore.getState().setClashReview(LEGACY_KEY, { ...reviewOfChoice('ignored'), comment: 'sleeve' });
     assert.equal(await submitClashRunToHost(), 'submitted');
-    const v2 = documentOf(submitted[0]);
-    assert.equal(v2.version, 2);
-    assert.deepEqual(v2.findings[0].review && { status: v2.findings[0].review.status, comment: v2.findings[0].review.comment, disposition: (v2.findings[0].review as { disposition?: string }).disposition }, { status: 'accepted', comment: 'sleeve', disposition: 'ignored' });
-    assert.equal(validateAnyClashRunDocument(JSON.parse(JSON.stringify(v2))).ok, true);
-    // Plain Accepted: the decision still rides along, in a version 1 document every version 1 reader takes.
+    const ignored = submitted[0];
+    assert.ok(ignored.ok);
+    // Existing callbacks see the version 1 document they always got: the decision, as accepted.
+    assert.equal(ignored.document.version, 1);
+    assert.deepEqual(ignored.document.findings[0].review, { status: 'accepted', comment: 'sleeve', updatedAt: ignored.document.findings[0].review?.updatedAt });
+    assert.equal(validateClashRunDocument(JSON.parse(JSON.stringify(ignored.document))).ok, true);
+    // The Ignored decision is visible in documentV2 only.
+    assert.ok(ignored.documentV2);
+    assert.equal(ignored.documentV2.version, 2);
+    assert.equal(ignored.documentV2.findings[0].review?.disposition, 'ignored');
+    assert.equal(ignored.documentV2.findings[0].id, ignored.document.findings[0].id, 'the same run');
+    assert.equal(validateAnyClashRunDocument(JSON.parse(JSON.stringify(ignored.documentV2))).ok, true);
+    // Plain Accepted: the decision rides along in version 1, and there is no documentV2.
     useViewerStore.getState().setClashReview(LEGACY_KEY, reviewOfChoice('accepted'));
     assert.equal(await submitClashRunToHost(), 'submitted');
-    const v1 = documentOf(submitted[1]);
-    assert.equal(v1.version, 1);
-    assert.deepEqual(v1.findings[0].review?.status, 'accepted');
-    assert.equal(validateClashRunDocument(JSON.parse(JSON.stringify(v1))).ok, true);
+    const accepted = submitted[1];
+    assert.ok(accepted.ok);
+    assert.equal(accepted.document.version, 1);
+    assert.equal(accepted.document.findings[0].review?.status, 'accepted');
+    assert.equal(accepted.documentV2, undefined);
   });
 });
 

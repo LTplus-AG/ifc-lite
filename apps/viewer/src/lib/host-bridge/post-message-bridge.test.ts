@@ -184,6 +184,11 @@ describe('host window-message bridge', () => {
     const [decision] = ofType('clash-decision');
     assert.deepEqual([(decision.review as { status: string }).status, (decision.review as { disposition?: string }).disposition], ['accepted', 'ignored']);
     assert.deepEqual(decision.findings, [{ id: document.findings[0].id, key: document.findings[0].key }]);
+    // The bridge is new: its message carries the version 2 document when a decision is Ignored.
+    useViewerStore.setState({ clashRawResult: result, clashResult: result });
+    assert.equal(await submitClashRunToHost(), 'submitted');
+    const ignoredRun = ofType('clash-run').at(-1)!;
+    assert.equal((ignoredRun.document as { version: number }).version, 2);
 
     deliver({ origin: HOST, source: parent, data: { target: 'ifc-lite-viewer', id: 9, type: 'apply-clash-decisions', payload: [{ legacyKey: clashReviewKey(clash), status: 'accepted' }] } });
     assert.deepEqual(await replies(1), [{ id: 9, ok: true, result: { written: 1 } }]);

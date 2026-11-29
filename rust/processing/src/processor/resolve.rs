@@ -238,7 +238,7 @@ pub(super) fn resolve<'c>(
 fn scan_phase<'c>(content: &'c [u8], req: &ProcessingRequest) -> Scanned<'c> {
     // Reuse an injected index, or build and install one during the scan.
     let provided_index = req.entity_index.clone().map(ProcessingIndex::hash);
-    let inline_index = provided_index.is_none().then(|| IndexBuilder::new(content.len(), true));
+    let inline_index = provided_index.is_none().then(|| IndexBuilder::new(content.len()));
     // Geometry pre-pass: strict reals (#7678).
     let mut decoder = provided_index.as_ref()
         .map_or_else(|| EntityDecoder::new(content), |index| index.decoder(content))

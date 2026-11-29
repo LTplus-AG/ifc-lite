@@ -239,7 +239,7 @@ fn extruded_face_past_the_work_budget_stays_planar() {
         let curve: Vec<Point3<f64>> = (0..n).map(|i| 20.0 * i as f64 / (n - 1) as f64).map(|x| Point3::new(x, x.sin(), 0.0)).collect();
         let side: Vec<Point3<f64>> = curve.iter().copied().step_by(stride).collect();
         let ring: Vec<Point3<f64>> = side.iter().copied().chain(side.iter().rev().map(|p| p + Vector3::z())).collect();
-        assert!(ring.len() <= super::MAX_LOOP_POINTS);
+        assert!(ring.len() <= crate::math::tol::FACE_MAX_LOOP_POINTS);
         (Sweep { curve, direction: Vector3::z(), arc_chord: 0.0 }, ring)
     };
     let (sweep, ring) = strip(200, 1);

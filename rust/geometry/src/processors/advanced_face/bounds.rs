@@ -175,13 +175,17 @@ pub(super) fn edge_distance_2d(p: &Point2<f64>, ring: &[Point2<f64>]) -> f64 {
     let mut best = f64::INFINITY;
     let mut j = ring.len() - 1;
     for i in 0..ring.len() {
-        let (a, b) = (ring[j], ring[i]);
-        let e = b - a;
-        let t = (((p.x - a.x) * e.x + (p.y - a.y) * e.y) / (e.norm_squared().max(f64::MIN_POSITIVE))).clamp(0.0, 1.0);
-        best = best.min((p - (a + e * t)).norm());
+        best = best.min(segment_distance_2d(p, ring[j], ring[i]));
         j = i;
     }
     best
+}
+
+/// Distance from `p` to the segment `ab`.
+pub(super) fn segment_distance_2d(p: &Point2<f64>, a: Point2<f64>, b: Point2<f64>) -> f64 {
+    let e = b - a;
+    let t = (((p.x - a.x) * e.x + (p.y - a.y) * e.y) / (e.norm_squared().max(f64::MIN_POSITIVE))).clamp(0.0, 1.0);
+    (p - (a + e * t)).norm()
 }
 
 /// Whether segments `ab` and `cd` cross at a point interior to both (touching and overlapping do not count).

@@ -33,7 +33,7 @@ impl ProductControl<'_> {
                     return Ok(());
                 },
                 Action::Taken => return Err(ProgramError::Outstanding),
-                Action::Shape | Action::Fallback => match self.admit(router, decoder) {
+                Action::Shape => match self.admit(router, decoder) {
                     Ok(shape) => self.shape_done(shape, router),
                     Err(error) => Action::Complete(Err(error)),
                 },

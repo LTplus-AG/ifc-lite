@@ -77,13 +77,14 @@ fn is_rtc_votable_representation(rep_type: &str) -> bool {
 pub(crate) fn effective_rep_type(shape_rep: &DecodedEntity) -> Option<&str> {
     let non_blank = |index| shape_rep.get_string(index).filter(|value| !value.trim().is_empty());
     non_blank(2).or_else(|| {
-        let identifier = non_blank(1)?.trim();
-        if identifier.eq_ignore_ascii_case("Body") || identifier.eq_ignore_ascii_case("Body-FallBack") {
+        let identifier = non_blank(1)?;
+        let trimmed = identifier.trim();
+        if trimmed.eq_ignore_ascii_case("Body") || trimmed.eq_ignore_ascii_case("Body-FallBack") {
             Some("Body")
-        } else if identifier.eq_ignore_ascii_case("Surface") {
+        } else if trimmed.eq_ignore_ascii_case("Surface") {
             Some("Surface")
         } else {
-            non_blank(1)
+            Some(identifier)
         }
     })
 }
@@ -108,8 +109,11 @@ pub enum Select {
     /// What the mesh path renders ([`meshed_representations`]): the one
     /// definition of "what renders". When a product has an alternative to its
     /// Body (a mapped Body beside a direct one, or `Body-FallBack`), this is
-    /// the tier predicted to draw; the mesh program itself tries the tiers in
-    /// order and moves on when one yields no triangles.
+    /// the tier predicted to draw when a decoder can read item types
+    /// ([`meshed_representations_with_context`]); without one,
+    /// [`meshed_representations`] keeps the preferred tier. The mesh program
+    /// itself tries the tiers in order and moves on when one yields no
+    /// triangles.
     Meshed,
     /// `IfcShapeRepresentation`s whose effective type is body geometry, with no
     /// mapped-duplicate exclusion (material-layer slicing).

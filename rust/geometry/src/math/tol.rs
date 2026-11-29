@@ -376,3 +376,10 @@ pub const EXTRUSION_FACE_COINCIDENT_REL: f64 = 1e-9;
 /// with a 1400-point loop costs 44M and meshes in 0.3 s; one of 8000 points
 /// with a 16000-point loop is refused, where it took over 20 s.
 pub const EXTRUSION_FACE_MAX_WORK: u64 = 50_000_000;
+
+/// Most loop points, outer and inner together, one advanced or bounded face
+/// may map, invert or triangulate (a curve-bounded plane, a trimmed B-spline
+/// face, an extruded-surface face). Past this the face takes its coarser
+/// fallback: a coarser boundary, the untrimmed grid, or its planar boundary.
+/// Unit: points.
+pub(crate) const FACE_MAX_LOOP_POINTS: usize = 16_384;

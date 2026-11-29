@@ -31,14 +31,9 @@ use super::bspline_invert::Sampler;
 use super::bspline_plan::BSplinePlan;
 use super::bspline_rings::{invert_rings, place_on_one_sheet, UvPoint};
 use super::bspline_trim_mesh::{full_cells, inside_triangles, interior_points, zip_box_annulus};
-use crate::math::tol;
+use crate::math::{tol, v2};
 use crate::{Point3, Result};
 use nalgebra::Point2;
-
-/// Most loop points a face may invert. Each costs a few surface
-/// evaluations, charged to the face's work budget as well; past this the
-/// face keeps the untrimmed grid.
-const MAX_TRIM_POINTS: usize = 16_384;
 
 /// A curved B-spline face and its loops (rebased like the control net),
 /// trimmed when the plan is evaluated.
@@ -65,7 +60,7 @@ impl TrimmedBSplinePlan {
 /// The trimmed mesh, or `None` when the loops could not be placed.
 fn trim(surface: &BSplinePlan, rings: &[Vec<Point3<f64>>]) -> Option<(Vec<f32>, Vec<u32>)> {
     let total: usize = rings.iter().map(Vec::len).sum();
-    if rings.is_empty() || total > MAX_TRIM_POINTS {
+    if rings.is_empty() || total > tol::FACE_MAX_LOOP_POINTS {
         return None;
     }
     let sampler = Sampler::new(surface)?;
@@ -90,12 +85,7 @@ fn bounds_whole_domain(sampler: &Sampler, rings: &[Vec<UvPoint>]) -> bool {
             && (-edge..=1.0 + edge).contains(&p.y)
             && p.x.min(1.0 - p.x).abs().min(p.y.min(1.0 - p.y).abs()) <= edge
     });
-    on_edge && ring_area(&unit).abs() >= 1.0 - tol::BSPLINE_TRIM_DOMAIN_AREA_SLACK - 4.0 * edge
-}
-
-fn ring_area(ring: &[Point2<f64>]) -> f64 {
-    let n = ring.len();
-    (0..n).map(|i| ring[i].x * ring[(i + 1) % n].y - ring[(i + 1) % n].x * ring[i].y).sum::<f64>() * 0.5
+    on_edge && v2::signed_area_by(unit.len(), |i| [unit[i].x, unit[i].y]).abs() >= 1.0 - tol::BSPLINE_TRIM_DOMAIN_AREA_SLACK - 4.0 * edge
 }
 
 /// The trimmed region's mesh over the surface's sample grid laid on the
@@ -138,7 +128,7 @@ fn triangulate(sampler: &Sampler, rings: &[Vec<UvPoint>], whole: bool) -> Option
             flat.pop();
         }
         let corners: Vec<Point2<f64>> = flat.iter().map(|(g, ..)| *g).collect();
-        if corners.len() < 3 || ring_area(&corners).abs() <= tol::BSPLINE_TRIM_RING_AREA_EPS {
+        if corners.len() < 3 || v2::signed_area_by(corners.len(), |i| [corners[i].x, corners[i].y]).abs() <= tol::BSPLINE_TRIM_RING_AREA_EPS {
             continue;
         }
         let flat = split_at_grid_lines(&flat, sampler, to_uv);

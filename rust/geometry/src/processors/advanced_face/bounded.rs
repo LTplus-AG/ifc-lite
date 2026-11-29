@@ -3,7 +3,7 @@
 use super::analytic_plan::PlanarPlan;
 use super::parametric::{rectangle_input, Basis, Patch, Range, Rectangle};
 use super::plan::FaceGeometry;
-use crate::math::tol::SURFACE_BOUNDARY_JOIN_EPS;
+use crate::math::tol::{FACE_MAX_LOOP_POINTS, SURFACE_BOUNDARY_JOIN_EPS};
 use crate::math::v2::{point_in_polygon, point_segment_distance, polygon_area};
 use crate::placement::Axis2Placement;
 use crate::profiles::ProfileProcessor;
@@ -63,10 +63,6 @@ pub(super) fn lower_item_geometry(
         _ => Err(Error::geometry("Unsupported bounded surface")),
     }
 }
-
-/// Boundary points, outer and inner together, one curve-bounded plane may
-/// triangulate.
-const MAX_PLANE_BOUNDARY_POINTS: usize = 16_384;
 
 fn lower_plane(
     surface: &DecodedEntity,
@@ -146,30 +142,30 @@ fn plane_rings(
                 ));
             }
             total += points.len();
-            if total > MAX_PLANE_BOUNDARY_POINTS && coarser.is_some() {
+            if total > FACE_MAX_LOOP_POINTS && coarser.is_some() {
                 break;
             }
             rings.push(points.into_iter().map(|p| [p.x, p.y]).collect());
         }
         match coarser {
-            Some(next) if total > MAX_PLANE_BOUNDARY_POINTS => quality = next,
+            Some(next) if total > FACE_MAX_LOOP_POINTS => quality = next,
             _ => return thin(rings, total),
         }
     }
 }
 
 fn thin(mut rings: Vec<Vec<[f64; 2]>>, total: usize) -> Result<Vec<Vec<[f64; 2]>>> {
-    if total <= MAX_PLANE_BOUNDARY_POINTS {
+    if total <= FACE_MAX_LOOP_POINTS {
         return Ok(rings);
     }
-    let stride = total.div_ceil(MAX_PLANE_BOUNDARY_POINTS);
+    let stride = total.div_ceil(FACE_MAX_LOOP_POINTS);
     for ring in &mut rings {
         let stride = stride.min(ring.len() / 3).max(1);
         *ring = ring.iter().copied().step_by(stride).collect();
     }
-    if rings.iter().map(Vec::len).sum::<usize>() > MAX_PLANE_BOUNDARY_POINTS {
+    if rings.iter().map(Vec::len).sum::<usize>() > FACE_MAX_LOOP_POINTS {
         return Err(Error::geometry(format!(
-            "CurveBoundedPlane boundaries exceed {MAX_PLANE_BOUNDARY_POINTS} points"
+            "CurveBoundedPlane boundaries exceed {FACE_MAX_LOOP_POINTS} points"
         )));
     }
     Ok(rings)

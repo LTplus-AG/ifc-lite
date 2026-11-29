@@ -7,6 +7,7 @@
 //! interior grid points lie inside an odd number of rings and clear of every
 //! ring edge, and which constrained-Delaunay triangles lie inside.
 
+use super::bounds::segment_distance_2d;
 use crate::math::tol;
 use crate::Point3;
 use nalgebra::Point2;
@@ -54,7 +55,7 @@ pub(super) fn interior_points(rings: &[Vec<Point2<f64>>], (nx, ny): (usize, usiz
             let mut y = (y_lo - clearance).ceil().max(1.0);
             while y <= (y_hi + clearance).floor().min(ny as f64 - 1.0) {
                 let (i, j) = (x as usize, y as usize);
-                if keep[index(i, j)] && distance(&Point2::new(x, y), a, b) <= clearance {
+                if keep[index(i, j)] && segment_distance_2d(&Point2::new(x, y), a, b) <= clearance {
                     keep[index(i, j)] = false;
                 }
                 y += 1.0;
@@ -179,12 +180,6 @@ fn y_range(a: Point2<f64>, b: Point2<f64>, x0: f64, x1: f64) -> (f64, f64) {
     };
     let (y0, y1) = (a.y + (b.y - a.y) * t0, a.y + (b.y - a.y) * t1);
     (y0.min(y1), y0.max(y1))
-}
-
-fn distance(p: &Point2<f64>, a: Point2<f64>, b: Point2<f64>) -> f64 {
-    let e = b - a;
-    let t = (((p.x - a.x) * e.x + (p.y - a.y) * e.y) / e.norm_squared().max(f64::MIN_POSITIVE)).clamp(0.0, 1.0);
-    (p - (a + e * t)).norm()
 }
 
 /// Which triangles (`triangles` indexes vertices, three per triangle) lie

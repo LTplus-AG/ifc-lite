@@ -51,7 +51,7 @@ fn native_wide_offsets_keep_the_hash_representation() {
 fn duplicate_heavy_input_bounds_rows_and_keeps_the_last_authored_span() {
     let source_len = 32 * 1024 * 1024;
     let budget = source_len / 50;
-    let mut builder = IndexBuilder::new(source_len, true);
+    let mut builder = IndexBuilder::new(source_len);
     for row in 0..budget * 2 {
         builder.insert((row % 3) as u32, (row * 10, row * 10 + 5));
         if let IndexBuilder::Compact { len, pages, .. } = &builder {

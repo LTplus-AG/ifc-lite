@@ -2,7 +2,7 @@
 //! Item-local style inheritance along a boolean's FirstOperand spine.
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 use rustc_hash::{FxHashMap, FxHashSet};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 
 /// Memoized against one immutable style index and source. Each unstyled boolean
 /// on a walked spine caches the same nearest style or miss, so later lookups
@@ -13,9 +13,19 @@ pub(crate) struct BooleanOperandStyles {
 }
 
 impl BooleanOperandStyles {
+    fn lock(&self) -> MutexGuard<'_, FxHashMap<u32, Option<u32>>> {
+        self.sources.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn cached(&self, id: u32) -> Option<Option<u32>> {
+        self.lock().get(&id).copied()
+    }
+
     /// The nearest styled FirstOperand of an unstyled result. Like geometry's
     /// left spine, this walk is iterative and ends at the first repeated id.
-    /// SecondOperand contributes no style.
+    /// SecondOperand contributes no style. The lock is not held while the
+    /// walk decodes; a racing worker that walks the same spine computes the
+    /// same answer, and the first insert is kept.
     pub(crate) fn source(
         &self,
         result: &DecodedEntity,
@@ -25,11 +35,7 @@ impl BooleanOperandStyles {
         if !is_boolean_result(&result.ifc_type) {
             return None;
         }
-        let mut sources = self
-            .sources
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(&cached) = sources.get(&result.id) {
+        if let Some(cached) = self.cached(result.id) {
             return cached;
         }
 
@@ -41,7 +47,7 @@ impl BooleanOperandStyles {
             if visited.contains(&next) {
                 break None;
             }
-            if let Some(&cached) = sources.get(&next) {
+            if let Some(cached) = self.cached(next) {
                 break cached;
             }
             let Ok(operand) = decoder.decode_by_id(next) else {
@@ -60,8 +66,9 @@ impl BooleanOperandStyles {
             first = operand.ref_at(slot::IfcBooleanResult::FIRST_OPERAND);
         };
 
+        let mut sources = self.lock();
         for id in visited {
-            sources.insert(id, source);
+            sources.entry(id).or_insert(source);
         }
         source
     }

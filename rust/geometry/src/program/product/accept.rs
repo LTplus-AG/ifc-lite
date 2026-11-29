@@ -56,16 +56,15 @@ impl<'a> ProductControl<'a> {
                 // While a later body tier remains, a failed item is a recorded
                 // drop, as in the styled walk: the tier keeps its other items,
                 // and an empty tier moves on. A program stop ends the product.
-                let result = match result {
-                    Err(error) if self.fallback.is_some() => {
-                        MappingControl::drop_styled_root(item, error, router).map(|()| None)
-                    }
-                    result => result.map(Some),
-                };
                 self.child = Child::None;
                 Some(match result {
-                    Ok(Some(mesh)) => self.mesh_done(Ok(mesh), id, raw),
-                    Ok(None) => self.advance(),
+                    Ok(mesh) => self.mesh_done(Ok(mesh), id, raw),
+                    Err(error) if self.fallback.is_some() => {
+                        match MappingControl::drop_styled_root(item, error, router) {
+                            Ok(()) => self.advance(),
+                            Err(error) => Action::Complete(Err(error)),
+                        }
+                    }
                     Err(error) => Action::Complete(Err(error)),
                 })
             }
@@ -99,7 +98,7 @@ impl<'a> ProductControl<'a> {
                 Action::Placement
             }
             (Action::Alignment, ProductReply::Alignment(None)) => Action::Shape,
-            (Action::Shape | Action::Fallback, ProductReply::Shape(Ok(shape))) => self.shape_done(shape, router),
+            (Action::Shape, ProductReply::Shape(Ok(shape))) => self.shape_done(shape, router),
             (Action::Items(index), ProductReply::Items(Ok(items))) => self.items_done(index, items),
             (Action::Annotation(item), ProductReply::Annotation(reply)) => match reply {
                 Ok(rings) => Action::AnnotationMesh(item.id, rings),
@@ -151,7 +150,7 @@ impl<'a> ProductControl<'a> {
                 return Action::Placement;
             }
             if self.fallback.is_some() {
-                return Action::Fallback;
+                return Action::Shape;
             }
             return Action::Complete(Ok(match self.styled {
                 None => ProductOutput::Parts(vec![Mesh::new()]),
@@ -182,7 +181,7 @@ impl<'a> ProductControl<'a> {
                 None => Sink::Merged(Box::default()),
                 Some(_) => Sink::Styled(StyledParts::new()),
             });
-            return Action::Fallback;
+            return Action::Shape;
         }
         Action::Complete(result)
     }
@@ -308,12 +307,10 @@ impl<'a> ProductControl<'a> {
                 self.advance()
             }
             (Ok(_), _) => Action::Complete(Err(protocol("styled accumulator"))),
-            (Err(error), _) => {
-                match MappingControl::drop_styled_root(item, error, router) {
-                    Ok(()) => self.advance(),
-                    Err(error) => Action::Complete(Err(error)),
-                }
-            }
+            (Err(error), _) => match MappingControl::drop_styled_root(item, error, router) {
+                Ok(()) => self.advance(),
+                Err(error) => Action::Complete(Err(error)),
+            },
         }
     }
 

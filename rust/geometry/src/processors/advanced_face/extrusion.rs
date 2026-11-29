@@ -42,8 +42,6 @@ use std::collections::HashSet;
 #[path = "extrusion_seam.rs"]
 mod seam;
 
-/// Most loop points a face may map. Past this the face stays planar.
-const MAX_LOOP_POINTS: usize = 16_384;
 /// A sampled chord is off its curve by at most this fraction of its length
 /// for arcs up to 60 degrees, so a loop point is accepted that far from the
 /// curve's polyline too. Unit: relative to the longest chord of a curved
@@ -222,7 +220,7 @@ fn mesh_on_surface(sweep: &Sweep, rings: &[Vec<Point3<f64>>]) -> Option<(Vec<Poi
     let first = rings.iter().flatten().next()?;
     // Mapping a loop point tests every curve span.
     let work = total as u64 * (sweep.curve.len() as u64 - 1);
-    if total > MAX_LOOP_POINTS || work > tol::EXTRUSION_FACE_MAX_WORK {
+    if total > tol::FACE_MAX_LOOP_POINTS || work > tol::EXTRUSION_FACE_MAX_WORK {
         return None;
     }
     let (lo, hi) = rings.iter().flatten().fold((first.coords, first.coords), |(lo, hi), p| (lo.inf(&p.coords), hi.sup(&p.coords)));
@@ -368,7 +366,7 @@ fn triangulate(
     }
     let (_, triangles) = crate::cdt::triangulate_pslg(&points, &segments)?;
     // The CDT winds counter-clockwise; a clockwise outer ring turns the face.
-    let outer = flat_rings.iter().map(|ring| ring_area(ring)).fold(0.0, |a: f64, b| if b.abs() > a.abs() { b } else { a });
+    let outer = flat_rings.iter().map(|ring| crate::math::v2::signed_area_by(ring.len(), |i| [ring[i].x, ring[i].y])).fold(0.0, |a: f64, b| if b.abs() > a.abs() { b } else { a });
     let mut indices = Vec::with_capacity(triangles.len());
     for t in triangles.chunks_exact(3) {
         let (a, b, c) = (points[t[0]], points[t[1]], points[t[2]]);
@@ -378,12 +376,6 @@ fn triangulate(
         }
     }
     (!indices.is_empty()).then_some((xyz, indices))
-}
-
-/// Signed area of a ring, positive when counter-clockwise.
-fn ring_area(ring: &[Point2<f64>]) -> f64 {
-    let n = ring.len();
-    (0..n).map(|i| ring[i].x * ring[(i + 1) % n].y - ring[(i + 1) % n].x * ring[i].y).sum::<f64>() * 0.5
 }
 
 #[cfg(test)]

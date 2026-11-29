@@ -83,7 +83,6 @@ enum Action {
     Alignment,
     /// Resolve the product's `IfcProductDefinitionShape`.
     Shape,
-    Fallback,
     /// Resolve one selected representation's items.
     Items(usize),
     /// Read an annotation fill's style and boundary rings.
@@ -236,7 +235,7 @@ impl<'a> ProductControl<'a> {
             // The alignment processor's own source-and-mesh callback.
             Action::Item { control, .. } => return control.stage(),
             Action::Alignment => Some(ProgramStage::Extension),
-            Action::Shape | Action::Fallback | Action::Items(_) | Action::Annotation(_) | Action::Raw(_)
+            Action::Shape | Action::Items(_) | Action::Annotation(_) | Action::Raw(_)
             | Action::Texture(_) | Action::Placement => Some(ProgramStage::Source),
             Action::Cache { .. } | Action::StyledCache { .. } | Action::Mapping { .. } => {
                 return match &self.child {
@@ -265,7 +264,7 @@ impl<'a> ProductControl<'a> {
         match &mut self.action {
             Action::Item { item, control } => return control.execute(item, router, decoder).map(ProductReply::Item),
             Action::Alignment => return Ok(ProductReply::Alignment(router.alignment_mesh(element, decoder))),
-            Action::Shape | Action::Fallback => return Ok(ProductReply::Shape(self.admit(router, decoder))),
+            Action::Shape => return Ok(ProductReply::Shape(self.admit(router, decoder))),
             Action::Items(index) => {
                 let (_, items) = self
                     .plan

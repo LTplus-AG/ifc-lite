@@ -137,6 +137,15 @@ WHERE Positive : SIN(IntegerX) > 0.; END_ENTITY; END_SCHEMA;`);
   expect(schemas.IntPoint.safeParse({ X: 1 }).success).toBe(false);
 });
 
+it('keeps inherited WHERE rules bound to a renamed attribute when its old name is reused (#11647)', async () => {
+  const { schema, schemas } = generated(`SCHEMA S; ENTITY A; X : INTEGER; WHERE Positive : X > 0; END_ENTITY;
+ENTITY B SUBTYPE OF (A); SELF\\A.X RENAMED Y : INTEGER; X : INTEGER; END_ENTITY; END_SCHEMA;`);
+  const report = await validateStepText('DATA;#1=B(-1,1);#2=B(1,-1);ENDSEC;', { schema, categories: ['entity_rule'] });
+  expect(report.findings.map(f => [f.instance, f.rule])).toEqual([[1, 'A.Positive']]);
+  expect(schemas.B.safeParse({ Y: -1, X: 1 }).success).toBe(false);
+  expect(schemas.B.safeParse({ Y: 1, X: -1 }).success).toBe(true);
+});
+
 it('retains one authoring slot through successive renames (#11646)', () => {
   const { schemas } = generated(`SCHEMA S; ENTITY A; X : INTEGER; WHERE Valid : X > 0; END_ENTITY;
 ENTITY B SUBTYPE OF (A); SELF\\A.X RENAMED Y : INTEGER; WHERE ValidY : Y > 0; END_ENTITY;

@@ -157,13 +157,11 @@ export class SchemaIndex {
   accessGroup(owner: EntityDecl, name: string): string | undefined {
     if (!this.qualifiedAccess) {
       this.qualifiedAccess = new Set();
-      if (this.schema.entities.some(e => e.supertypes.length > 1)) {
-        for (const entity of this.schema.entities) {
-          const { names } = this.attributesOf(entity);
-          for (const [binding, origin] of names) {
-            const dot = binding.indexOf('.');
-            if (dot >= 0 && names.get(binding.slice(dot + 1)) !== origin) this.qualifiedAccess.add(binding);
-          }
+      for (const entity of this.schema.entities) {
+        const { names } = this.attributesOf(entity);
+        for (const [binding, origin] of names) {
+          const dot = binding.indexOf('.');
+          if (dot >= 0 && names.get(binding.slice(dot + 1)) !== origin) this.qualifiedAccess.add(binding);
         }
       }
     }

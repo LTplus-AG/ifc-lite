@@ -202,6 +202,11 @@ impl EdgeLedger {
         self.uses.is_empty()
     }
 
+    /// The undirected edges recorded by this walk.
+    pub(crate) fn edges(&self) -> impl Iterator<Item = (Key3, Key3)> + '_ {
+        self.uses.keys().copied()
+    }
+
     /// The walk stopped at a degenerate triangle under [`Degenerate::Reject`].
     pub fn rejected(&self) -> bool {
         self.rejected

@@ -40,10 +40,10 @@ export function checkAttributeFacet(
   if (attrNameConstraint.type === 'simpleValue') {
     attrNamesToCheck = [attrNameConstraint.value];
   } else {
-    // For patterns/enumerations, prefer the entity's own schema-defined
-    // attribute list (so e.g. `IfcMaterialLayerSet.LayerSetName` shows
-    // up for a `.*Name.*` pattern). Fall back to the small standard
-    // list when the accessor doesn't surface one.
+    // For patterns/enumerations, prefer the entity's surfaced attribute
+    // names (so e.g. `IfcMaterialLayerSet.LayerSetName` shows up for a
+    // `.*Name.*` pattern). Fall back to the small standard list when the
+    // accessor doesn't surface any names.
     const allNames = accessor.getAttributeNames?.(expressId);
     const candidates = allNames && allNames.length > 0 ? allNames : STANDARD_ATTRIBUTES;
     attrNamesToCheck = candidates.filter((a) =>

@@ -13,6 +13,7 @@ export function extractStructuralAttributes(
   store: IfcDataStore,
   expressId: number
 ): Array<{ name: string; value: string | number | boolean }> {
+  // @raw-entity-enumeration-ok Source bytes provide ordered attributes for this already-selected entity; this is a point read, not live membership.
   const ref = store.entityIndex.byId.get(expressId);
   if (!ref) return [];
   const entity = new EntityExtractor(store.source).extractEntity(ref);

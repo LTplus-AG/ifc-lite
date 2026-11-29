@@ -14,7 +14,7 @@ import { overlayEntityLookup } from './entity-visibility.js';
 
 const schemas = ['IFC2X3', 'IFC4', 'IFC4X3_ADD2'];
 
-async function accessorFor(schema: string) {
+async function accessorFor(schema: string, wallPlacement = '#30') {
   const ifc = `ISO-10303-21;
 HEADER;
 FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');
@@ -22,7 +22,7 @@ FILE_NAME('ids-attribute.ifc','2026-01-01T00:00:00',(''),(''),'','', '');
 FILE_SCHEMA(('${schema}'));
 ENDSEC;
 DATA;
-#10=IFCWALL('2vN9xgHqv3jR8tKm6LpQwA',#20,'W-1',$,'',#30,#40,'W-1',.NOTDEFINED.);
+#10=IFCWALL('2vN9xgHqv3jR8tKm6LpQwA',#20,'W-1',$,'',${wallPlacement},#40,'W-1',.NOTDEFINED.);
 #11=IFCWALLTYPE('0eA6m4fELI9QBIhP3wiLAp',#20,'Wall type',$,'IfcWall',(#50),(#60),'WT-1','ElementType',.NOTDEFINED.);
 ENDSEC;
 END-ISO-10303-21;`;
@@ -88,6 +88,15 @@ describe('IDS attribute facets read structural attributes (#10543)', () => {
     expect(accessor.getAttribute?.(10, 'Representation')).toBe(40);
     expect(accessor.getAttribute?.(11, 'HasPropertySets')).toBe('50');
     expect(accessor.getAttribute?.(11, 'RepresentationMaps')).toBe('60');
+  });
+
+  it.each(schemas)('%s omits unset structural references from attribute names', async (schema) => {
+    const accessor = await accessorFor(schema, '$');
+    expect(accessor.getAttributeNames?.(10)).not.toContain('ObjectPlacement');
+    expect(accessor.getAttribute?.(10, 'ObjectPlacement')).toBeUndefined();
+    expect(
+      checkAttributeFacet(attribute({ type: 'pattern', pattern: 'ObjectPlacement' }), 10, accessor).passed
+    ).toBe(false);
   });
 
   it('matches GlobalId by pattern and enumeration', async () => {

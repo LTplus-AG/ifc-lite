@@ -6,7 +6,6 @@ import {
   type IfcDataStore,
   extractAllEntityAttributes,
   extractAllMaterialsOnDemand,
-  getAttributeNamesForSchema,
   getAttributeTypeForSchema,
 } from '@ifc-lite/parser';
 import {
@@ -209,10 +208,7 @@ export function createDataAccessor(
     },
 
     getAttributeNames(expressId: number): string[] {
-      const entityType = accessor.getEntityType(expressId);
-      return entityType
-        ? getAttributeNamesForSchema(entityType, store.schemaVersion)
-        : getEntityAttributes(expressId).map((a) => a.name);
+      return getEntityAttributes(expressId).map((attribute) => attribute.name);
     },
 
     getAttributeXsdTypes(

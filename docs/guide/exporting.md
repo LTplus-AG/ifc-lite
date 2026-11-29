@@ -285,7 +285,7 @@ RTC origins ride a glTF node translation so large-coordinate models stay precise
 ### glTF with Metadata
 
 ```typescript
-const glb = gp.exportGlb(bytes, /* includeMetadata */ true, new Uint32Array(), new Uint32Array(), '');
+const glb = gp.exportGlb(bytes, /* includeMetadata */ true, new Uint32Array(), undefined, '');
 
 // With includeMetadata, each mesh node carries identifying extras:
 // {
@@ -770,7 +770,7 @@ When `visibleOnly` is enabled, the exporter:
 4. Collects `IfcStyledItem` entities via reverse reference pass (preserves colors/materials)
 5. Propagates visibility to openings via `IfcRelVoidsElement` (hidden slab = hidden openings)
 
-Supports all 202 `IfcProduct` subtypes from IFC4 and IFC4X3 schemas, including infrastructure types (bridges, roads, railways, marine facilities).
+Supports every `IfcProduct` subtype declared in the IFC2X3, IFC4 and IFC4X3 schema tables, including IFC2X3-only products and infrastructure types (bridges, roads, railways, marine facilities). The set is derived from the schema tables, so it follows schema updates.
 
 ### Multi-Model Merged Export
 
@@ -796,6 +796,12 @@ const result = await exporter.exportAsync({
 });
 await saveFile('merged.ifc', result.content);
 ```
+
+Use Rust’s `ifc_lite_export::try_export_merged` to handle merge failures with
+`std::io::Result<String>`. If an IFC2X3 downgrade leaves an
+`IfcPropertyBoundedValue` without either bound, the error identifies the record
+and `WR22`. The string-returning `export_merged` logs the refusal to stderr
+and returns an empty string.
 
 #### Mixed length units
 
@@ -985,6 +991,10 @@ IFC spatial hierarchy as `Xform` prims, with `UsdGeomMesh` geometry, `UsdPreview
 materials, and IFC metadata (`ifc:class`, `ifc:GlobalId`, property/quantity sets) as custom
 attributes. It opens in usdview, Blender, and Omniverse.
 
+USD materials preserve authored metallic and roughness for both baked meshes
+and mapped occurrences. Occurrences can share a geometry prototype while
+binding different materials, even when their colours match.
+
 ```bash
 # whole-model export (entity filters do not apply to USD)
 ifc-lite export model.ifc --format usd --out model.usda
@@ -1078,7 +1088,7 @@ try {
 
 The writer is not part of the default geometry engine that every viewer load downloads: it ships
 in the separate export payload (`@ifc-lite/wasm/rhino`, shared with the Rhino `.3dm` scene builder),
-which `exportCityJson` fetches the first time it runs. The viewer does not offer CityJSON export yet.
+which `exportCityJson` fetches the first time it runs. In the viewer, the **CityJSON** export command opens a dialog that writes CityJSON or CityJSONSeq for one loaded STEP-based IFC model. This session's georeferencing edits are written in when the model can take them (IFC4 or IFC4X3 with its source bytes still loaded). For an IFC2X3 model, or when the exporter refuses an edit such as a partial position, the export uses the file's own georeferencing and lists a warning. A model without georeferencing is written in its local coordinates, and the dialog says so.
 
 **Size limit.** The whole document is built in memory (every vertex, City Object and the JSON text),
 and CityJSONSeq is assembled the same way before it is returned, not streamed feature by feature. A
@@ -1172,6 +1182,31 @@ Vertices are integers on the `scale` grid (default `0.001`: millimetres) with
 that collapses on the grid are dropped. A model with no `IfcBuilding` in its spatial structure is
 refused (`CITYJSON_REFUSED:`) rather than written as an empty city model. Output validates against
 the official CityJSON 2.0.2 schemas (`packages/cli/src/commands/export-cityjson.test.ts`).
+
+## Rhino (.3dm) Export
+
+A model exports as a Rhino `.3dm` file with IFC layers, blocks for repeated
+geometry, materials and IFC attributes/properties as user text. In the viewer
+use the **Rhino (.3dm)** export command; on the CLI use `--format 3dm` (see the
+[Rhino export options](cli.md#rhino-export-options)). From code, build the
+scene in Rust, then write the file with `@ifc-lite/rhino3dm`:
+
+```typescript
+import { exportRhinoScene } from '@ifc-lite/geometry';
+import { writeRhino3dm } from '@ifc-lite/rhino3dm';
+
+// Options default to RHINO_SCENE_DEFAULTS (source units, local coordinates,
+// spatial-class layers, blocks on, all properties, spaces included).
+const scene = await exportRhinoScene(bytes, { units: 'meters', layerScheme: 'class' });
+const { bytes: file3dm, warnings, objectCount } = await writeRhino3dm(scene, { version: 8 });
+if (objectCount > 0) await saveFile('model.3dm', file3dm);
+console.warn(warnings);
+```
+
+`exportRhinoScene` loads the separate export payload (`@ifc-lite/wasm/rhino`)
+on first use and rejects with `NO_RENDER_GEOMETRY` when there is nothing to
+draw. `writeRhino3dm` writes version 8 by default, or 7. The viewer opens the
+result again as described in [Rhino .3dm](rhino-3dm.md).
 
 ## Other Formats via GeometryProcessor
 
@@ -1364,7 +1399,7 @@ const gp = new GeometryProcessor();
 await gp.init();
 
 // There is no single pipeline class — compose the real exporters you need.
-const glb = gp.exportGlb(bytes, true, new Uint32Array(), new Uint32Array(), '');
+const glb = gp.exportGlb(bytes, true, new Uint32Array(), undefined, '');
 const entitiesParquet = await new ParquetExporter(store).exportTable('entities');
 const csv = gp.exportCsv(bytes, 'entities', ',', /* includeProperties */ true);
 

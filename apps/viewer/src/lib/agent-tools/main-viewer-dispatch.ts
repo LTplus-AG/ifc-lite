@@ -10,7 +10,8 @@
  * This module is loaded by the local agent connection, off the eager viewer path.
  */
 
-import { ToolErrorCode, ToolExecutionError } from '@ifc-lite/mcp/browser';
+import { invalidInput } from './operations/refusals.js';
+import { ToolErrorCode, ToolExecutionError, validateInput } from '@ifc-lite/mcp/browser';
 import { isAbortError } from '@/lib/runs/abort';
 import { LEGACY_MODEL_ID, LEGACY_MUTATION_MODEL_ID } from '@/sdk/adapters/model-compat';
 import { CATALOG } from '@/components/mcp/data';
@@ -24,7 +25,7 @@ import { isFeatureEnabled } from '../features/index.js';
 import { costTools } from './cost-tools.js';
 import { mainViewerIdsTools } from './main-viewer-ids.js';
 import { EDIT_TOOL_NAMES, editNotAllowed, editTools, isEditTool } from './edit-tools.js';
-import type { AgentEdit, AgentTool, ModelHandle, ReadyModel, ToolCommitState, ToolHost, ToolNeeds } from './types.js';
+import type { AgentEdit, AgentTool, AgentToolImage, ModelHandle, ReadyModel, ToolCommitState, ToolHost, ToolNeeds, ToolOutput } from './types.js';
 
 /** Every tool the main viewer serves. Each must be a `read`-scope catalog tool (enforced by test). */
 export const MAIN_VIEWER_TOOL_ALLOWLIST = [
@@ -65,6 +66,8 @@ export interface AgentToolResult {
   hint?: string;
   /** What an edit tool changed. Tab-side only: the result frame carries `structured`, not this. */
   edit?: AgentEdit;
+  /** An image for the agent; the result frame carries it only when the bridge supports images. */
+  image?: AgentToolImage;
 }
 
 const LEGACY_ALIASES = new Set(['legacy', LEGACY_MUTATION_MODEL_ID]);
@@ -207,6 +210,11 @@ export interface DispatchContext {
   canEdit?: () => boolean;
 }
 
+/** A tool's success as an outcome: every success path carries the edit and image a tool returned. */
+function succeeded(out: ToolOutput): AgentToolResult {
+  return { text: out.text, structured: out.structured, isError: false, ...(out.edit ? { edit: out.edit } : {}), ...(out.image ? { image: out.image } : {}) };
+}
+
 /**
  * Run one tool call against the main viewer. Never throws: every failure,
  * including a refused tool name, comes back as an error result.
@@ -241,6 +249,7 @@ export async function dispatchMainViewerTool(
       throw new ToolExecutionError({ code: ToolErrorCode.INVALID_INPUT, message: 'Tool arguments must be a JSON object.' });
     }
     const input = (args ?? {}) as Record<string, unknown>;
+    await assertAdvertisedInput(toolName, input);
     assertDispatchActive(ctx.signal);
     if (tool.needs === 'none') {
       const out = await untilAborted(tool.run(host, input, { signal: ctx.signal, canEdit: ctx.canEdit, commitState, claimDelivery }), ctx.signal, () => commitState.committed || commitState.committing === true);
@@ -249,18 +258,17 @@ export async function dispatchMainViewerTool(
         if (ctx.onDelivery) ctx.onDelivery(claim);
         else claim.deliver();
       }
-      return { text: out.text, structured: out.structured, isError: false };
+      return succeeded(out);
     }
     const model = usableModel(resolveModel(host, input), tool.needs, toolName);
     const stillCurrent = () => assertModelCurrent(host, model);
     const out = await untilAborted(
       tool.run(host, model, input, { signal: ctx.signal, checkpoint: stillCurrent, canEdit: ctx.canEdit, commitState }), ctx.signal, () => commitState.committed || commitState.committing === true);
     // An edit is written synchronously and is in the undo history: report it as done.
-    if (commitState.committed) return { text: out.text, structured: out.structured, isError: false, ...(out.edit ? { edit: out.edit } : {}) };
-    if (out.edit) return { text: out.text, structured: out.structured, isError: false, edit: out.edit };
+    if (commitState.committed || out.edit) return succeeded(out);
     // The work read whatever the store held; answer only if that is still this model.
     stillCurrent();
-    return { text: out.text, structured: out.structured, isError: false };
+    return succeeded(out);
   } catch (caught) {
     dropped = true;
     claim?.drop();
@@ -275,4 +283,23 @@ export async function dispatchMainViewerTool(
       errorCode: ToolErrorCode.INTERNAL_ERROR,
     };
   }
+}
+
+/**
+ * Refuse arguments that break the schema this tab advertised, before any
+ * handler runs. The MCP server leaves `pattern` and `oneOf` in a tab schema to
+ * the tab (it will not run a tab's regex), so they are enforced here, with
+ * the server's own validator. Loaded lazily: the definitions module imports
+ * this one.
+ */
+async function assertAdvertisedInput(toolName: string, input: Record<string, unknown>): Promise<void> {
+  const { mainViewerInputSchema } = await import('./main-viewer-tool-definitions.js');
+  const schema = mainViewerInputSchema(toolName);
+  if (!schema) throw new ToolExecutionError({ code: ToolErrorCode.UNSUPPORTED_OPERATION, message: `Tool ${toolName} is unavailable.` });
+  // A spread is an object type, which carries the implicit index signature JsonSchema asks for.
+  const validation = validateInput({ ...schema }, input);
+  if (validation.valid) return;
+  throw invalidInput('invalid-value',
+    `Input validation failed for ${toolName}: ${validation.errors.slice(0, 3).map((e) => `${e.path}: ${e.message}`).join('; ')}`,
+    { errors: validation.errors });
 }

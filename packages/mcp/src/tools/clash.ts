@@ -35,6 +35,7 @@ import type { Tool } from './types.js';
 import { okResult, resolveModel } from './util.js';
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';
 import type { LoadedModel, ToolContext } from '../context.js';
+import { READ_ONLY } from './annotations.js';
 
 /** Cap on clashes returned in a tool result. The dropped count is reported. */
 const CLASH_DISPLAY_CAP = 50;
@@ -115,7 +116,7 @@ async function runRules(m: LoadedModel, rules: ClashRule[], ctx: ToolContext): P
 
 /** Project a `Clash` down to a compact, JSON-friendly display row. */
 /** Exported for direct unit testing (see clash.test.ts distanceKind coverage). */
-export function displayClash(c: Clash): Record<string, unknown> {
+export function displayClash(c: Clash) {
   return {
     id: c.id,
     rule: c.rule,
@@ -150,7 +151,7 @@ export function displayClash(c: Clash): Record<string, unknown> {
  * equal-distance rows no longer reshuffle between runs.
  */
 function topClashes(clashes: Clash[], cap: number): {
-  rows: Record<string, unknown>[];
+  rows: ReturnType<typeof displayClash>[];
   truncated: { shown: number; dropped: number; total: number } | null;
 } {
   const sorted = sortClashes(clashes, 'distance');
@@ -162,8 +163,8 @@ function topClashes(clashes: Clash[], cap: number): {
   return { rows, truncated: null };
 }
 
-const clashCheck: Tool = {
-  name: 'clash_check',
+export const clashCheck = {
+  name: 'clash_check', title: 'Clash check', annotations: READ_ONLY,
   description:
     'Clash detection on a single model. Omit BOTH a and b to detect ALL clashes inside the model '
     + '(every element vs every other — no discipline matrix needed). Give only a TYPE selector for a to '
@@ -222,10 +223,10 @@ const clashCheck: Tool = {
       },
     );
   },
-};
+} satisfies Tool;
 
 const clashMatrix: Tool = {
-  name: 'clash_matrix',
+  name: 'clash_matrix', title: 'Discipline clash matrix', annotations: READ_ONLY,
   description:
     'Run the standard discipline clash matrix (MEP x STR, HVAC x ARCH, ...) over the whole model. '
     + 'Returns per-rule and per-severity breakdowns over EVERY clash, plus a sample of clashes '

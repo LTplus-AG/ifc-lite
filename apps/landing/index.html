@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <!-- Themes itself (paper / dusk), so browsers must not force-darken it (#9718). -->
 <meta name="color-scheme" content="light dark" />
-<title>IFClite. Open, view, and work with IFC files. Right in the browser.</title>
+<title>IFClite. Parse, view, query and edit IFC files in the browser.</title>
 <meta name="description" content="Parse, view, query, edit, and export IFC files in the browser. Rust + WASM core, WebGPU rendering, ~260 KB gzipped, exact-arithmetic geometry verified against IfcOpenShell." />
 <meta name="keywords" content="IFC viewer, IFC file, BIM, openBIM, buildingSMART, IFC parser, web IFC, WebGPU, WASM, IFC.js alternative, BIM in browser" />
 <meta name="author" content="LTplus AG" />
@@ -16,16 +16,16 @@
 <!-- Open Graph -->
 <meta property="og:type" content="website" />
 <meta property="og:site_name" content="IFClite" />
-<meta property="og:title" content="IFClite. Open, view, and work with IFC files in the browser" />
+<meta property="og:title" content="IFClite. Parse, view, query and edit IFC files in the browser" />
 <meta property="og:description" content="Parse, view, query, edit, and export IFC files in the browser. Rust + WASM core, WebGPU rendering, ~260 KB gzipped, exact-arithmetic geometry verified against IfcOpenShell." />
 <meta property="og:url" content="https://ifclite.dev/" />
 <meta property="og:image" content="https://ifclite.dev/assets/logo.png" />
-<meta property="og:image:alt" content="IFClite logo" />
+<meta property="og:image:alt" content="IFClite mark" />
 <meta property="og:locale" content="en_US" />
 
 <!-- Twitter Card -->
 <meta name="twitter:card" content="summary_large_image" />
-<meta name="twitter:title" content="IFClite. Open, view, and work with IFC files in the browser" />
+<meta name="twitter:title" content="IFClite. Parse, view, query and edit IFC files in the browser" />
 <meta name="twitter:description" content="Parse, view, query, edit, and export IFC files in the browser. Rust + WASM core, WebGPU rendering, ~260 KB gzipped, exact-arithmetic geometry." />
 <meta name="twitter:image" content="https://ifclite.dev/assets/logo.png" />
 
@@ -84,9 +84,9 @@
 <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16-cropped.png" />
 <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
 <link rel="manifest" href="/manifest.json" />
-<link rel="preconnect" href="https://fonts.googleapis.com" />
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700&family=Archivo:wdth,wght@75..125,400..900&family=Fragment+Mono:ital@0;1&display=swap" rel="stylesheet" />
+<!-- Fonts are self-hosted (fonts/, SIL OFL 1.1): the page asks no third party for them. -->
+<link rel="preload" href="fonts/archivo-latin.woff2" as="font" type="font/woff2" crossorigin />
+<link rel="preload" href="fonts/fragment-mono-latin.woff2" as="font" type="font/woff2" crossorigin />
 <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -95,7 +95,7 @@
 <header class="nav" data-screen-label="00 Nav">
   <div class="nav-inner">
     <div class="brand">
-      <span class="brand-mark"><img src="assets/logo.png" alt="IFClite logo" /></span>
+      <span class="brand-mark"><svg aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 73.99 100"><path fill="currentColor" d="M54.36 12.64L39.26 21.36L39.26 43.33L54.36 34.61ZM73.99 51.18L58.90 59.90L58.90 88.67L73.99 79.95ZM34.73 37.58L19.63 46.30L19.63 68.26L34.73 59.55ZM54.36 76.12L39.26 84.83L39.26 100.00L54.36 91.28ZM19.63 12.64L34.73 21.36L34.73 29.73L19.63 21.01ZM0.00 37.58L15.10 46.30L15.10 88.67L0.00 79.95ZM39.26 51.18L54.36 59.90L54.36 68.26L39.26 59.55ZM19.63 76.12L34.73 84.83L34.73 100.00L19.63 91.28ZM56.63 38.54L71.73 47.25L56.63 55.97L41.53 47.25ZM17.36 24.94L32.46 33.65L17.36 42.37L2.27 33.65ZM37.00 63.47L52.09 72.19L37.00 80.91L21.90 72.19Z"/><path class="a" fill="currentColor" d="M37.00 0.00L52.09 8.72L37.00 17.43L21.90 8.72Z"/></svg></span>
       <span>IFClite</span>
     </div>
     <nav class="nav-links" aria-label="Primary">
@@ -130,7 +130,7 @@
   <div class="wrap hero-inner">
     <div>
       <span class="eyebrow">Open-source · MPL-2.0 · Rust + WASM</span>
-      <h1>Parse, view, query, edit IFC. <em>Right in the browser.</em></h1>
+      <h1>Parse, view, query, edit IFC. Right in the <em>browser.</em></h1>
       <div class="dim hero-dim" aria-hidden="true">
         <span class="dim-tick"></span>
         <span class="dim-arm"></span>
@@ -169,8 +169,7 @@
 
     <div class="hero-code" aria-hidden="false">
       <div class="hero-code-bar">
-        <span>terminal · ifclite scaffold</span>
-        <div class="hero-code-dots"><span></span><span></span><span></span></div>
+        <span>terminal · create-ifc-lite</span>
       </div>
       <div class="hero-code-body">
 <div><span class="prompt">$</span> <span class="cmd">npx create-ifc-lite my-viewer --template react</span></div>
@@ -223,7 +222,7 @@
         <span class="eyebrow">Detail 01 · Pipeline</span>
         <h2>One file. <em>Seven moves.</em></h2>
       </div>
-      <p>Most browser IFC libraries stop at parsing or rendering. IFClite covers the whole pipeline. Read a STEP file, look at it, query it, edit it, federate it, validate it, automate it with an agent, and write it back out. Click a stage to try it.</p>
+      <p>Most browser IFC libraries stop at parsing or rendering. IFClite covers the whole pipeline. Read a STEP file, look at it, query it, edit it, validate it, write it back out, and automate all of it from a CLI or an agent. Click a stage to try it.</p>
     </div>
 
     <div id="pipeline-root"></div>
@@ -236,7 +235,7 @@
     <div class="section-head">
       <div class="label">
         <span class="eyebrow">Detail 02 · API</span>
-        <h2>Six packages. <em>TypeScript-first.</em> Async by default.</h2>
+        <h2>A TypeScript-first API, async by default.</h2>
       </div>
       <p>Each package composes with the rest. Progress events on the long-running calls. No globals. Tree-shakable, so you only pay for the parts you import.</p>
     </div>
@@ -251,7 +250,7 @@
     <div class="section-head">
       <div class="label">
         <span class="eyebrow">Detail 03 · Setups</span>
-        <h2>Browser, server, or <em>desktop</em>.</h2>
+        <h2>Browser, server or desktop.</h2>
       </div>
       <p>Same core, four delivery modes. Start in the browser. Add a server when files get big or teams need caching. Ship a Tauri build when 500&nbsp;MB models show up on a USB stick.</p>
     </div>
@@ -315,7 +314,7 @@
     <div class="section-head">
       <div class="label">
         <span class="eyebrow">Detail 04 · Packages</span>
-        <h2>Pick what you <em>need</em>.</h2>
+        <h2>Pick the packages you need.</h2>
       </div>
       <p>30+ TypeScript packages and 5 Rust crates. You rarely need all of them. Pick a preset, or tick the bits you want. The bundle estimate updates as you go.</p>
     </div>
@@ -348,7 +347,7 @@
     <div class="section-head">
       <div class="label">
         <span class="eyebrow">Detail 06 · Support</span>
-        <h2>Schemas and <em>browsers</em>.</h2>
+        <h2>Schemas and browsers.</h2>
       </div>
       <p>Most IFC libraries cover a subset of the schema. IFClite implements every IFC4 and IFC4X3 entity, plus the new IFC5 JSON format.</p>
     </div>
@@ -397,7 +396,7 @@
     <div class="section-head">
       <div class="label">
         <span class="eyebrow">Detail 07 · Docs</span>
-        <h2>Guides, tutorials, <em>references</em>.</h2>
+        <h2>Guides and reference.</h2>
       </div>
       <p>Organized by what you want to do, not by package. Start with a tutorial. Use a guide for a specific feature. Hit the API reference when you know what you need.</p>
     </div>
@@ -474,7 +473,7 @@
     <div class="foot-inner">
       <div class="foot-col">
         <div class="brand" style="margin-bottom: 4px;">
-          <span class="brand-mark"><img src="assets/logo.png" alt="" /></span>
+          <span class="brand-mark"><svg aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 73.99 100"><path fill="currentColor" d="M54.36 12.64L39.26 21.36L39.26 43.33L54.36 34.61ZM73.99 51.18L58.90 59.90L58.90 88.67L73.99 79.95ZM34.73 37.58L19.63 46.30L19.63 68.26L34.73 59.55ZM54.36 76.12L39.26 84.83L39.26 100.00L54.36 91.28ZM19.63 12.64L34.73 21.36L34.73 29.73L19.63 21.01ZM0.00 37.58L15.10 46.30L15.10 88.67L0.00 79.95ZM39.26 51.18L54.36 59.90L54.36 68.26L39.26 59.55ZM19.63 76.12L34.73 84.83L34.73 100.00L19.63 91.28ZM56.63 38.54L71.73 47.25L56.63 55.97L41.53 47.25ZM17.36 24.94L32.46 33.65L17.36 42.37L2.27 33.65ZM37.00 63.47L52.09 72.19L37.00 80.91L21.90 72.19Z"/><path class="a" fill="currentColor" d="M37.00 0.00L52.09 8.72L37.00 17.43L21.90 8.72Z"/></svg></span>
           <span>IFClite</span>
         </div>
         <p style="color: var(--ink-3); font-size: 13px; line-height: 1.5; max-width: 36ch; margin: 0;">
@@ -510,6 +509,11 @@
       </div>
     </div>
 
+    <!-- The IFClite family: one row, the same on every IFClite site. -->
+    <nav class="foot-meta foot-family" aria-label="IFClite sites">
+      <span><a href="https://www.ifclite.com/" target="_blank" rel="noopener">Viewer · ifclite.com</a><span class="sep"> / </span><span aria-current="page">Toolkit · ifclite.dev</span></span>
+      <span>LTplus AG · Switzerland</span>
+    </nav>
   </div>
 </footer>
 

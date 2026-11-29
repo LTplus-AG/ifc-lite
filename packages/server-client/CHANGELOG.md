@@ -1,5 +1,39 @@
 # @ifc-lite/server-client
 
+## 6.2.0
+
+### Minor Changes
+
+- [#11861](https://github.com/LTplus-AG/ifc-lite/pull/11861) [`3dfc9d0`](https://github.com/LTplus-AG/ifc-lite/commit/3dfc9d0be7fb8c0c4fdd639afdfbd0d1252af092) Thanks [@louistrue](https://github.com/louistrue)! - Server-processed models keep their instancing in the viewer. The server already sends each repeated shape once (`parquet_layout=shared-shapes`, and `stream_shapes=cross-batch` on the stream), but the client copied that shape into one flat mesh per occurrence, so a processed model reached the GPU with several times the triangles of a local parse of the same file.
+  
+  - `@ifc-lite/server-client`: a new decode-only `sharedShapes` option on `parseParquet` and `parseParquetStream` returns rows that share a vertex block as `shared_shapes` (one block and its occurrences, each with its `origin` and rotation) instead of copies in `meshes`. Off by default; `decodeParquetGeometryShapes` is the blob-level entry point. Payloads without shared blocks, such as `-parquet-v5` caches, decode to the same flat meshes as before.
+  - `@ifc-lite/geometry`: `encodeInstancedShard` writes the IFNS instanced-shard format from TypeScript (the same bytes and version rules as the Rust encoder).
+  - Viewer: shared shapes become IFNS shards on the same queue a local parse feeds, under the local partition's rules (opaque, occurrence geometry, not a class with a whole-class toggle, at least 8 occurrences model-wide). Everything else is drawn flat as before. Like a local parse's, `totalTriangles` and `totalVertices` of a processed or server-parsed model now count flat meshes only, so a host reading them (for example the embed's `GET_MODEL_INFO` triangle count) sees lower numbers for models with repeated shapes.
+  
+  A processed model that now carries GPU instancing is refused by federation RTC convergence (`convergeGeometryOntoRtcAnchor`), exactly as a local parse with instancing already is: its instanced occurrences are renderer-owned and cannot be moved with the flat meshes, so such a model stays in its own frame and is reported as not converged. A processed model with no repeated shapes converges as before.
+
+### Patch Changes
+
+- [#11869](https://github.com/LTplus-AG/ifc-lite/pull/11869) [`cd5db53`](https://github.com/LTplus-AG/ifc-lite/commit/cd5db5320e9f6af8fe839b8a58ca7567b6e02ce3) Thanks [@louistrue](https://github.com/louistrue)! - `fetchDataModel`, `fetchSymbolic` and `getMetadata` no longer fail a response that has already arrived because reading its body took longer than 30 s. The 30 s budget now covers only the wait for the response headers; a `fetchDataModel`/`fetchSymbolic` header stall is still retried. Reading the body, including an error response's body, now has its own budget, started when the headers arrive: the client's `timeout` (5 minutes by default), and never less than 30 s, so no client gets less time for a body than before. An error body that stalls no longer waits without limit: it ends at that budget and is reported by its status. The ignored bodies of `404` and `202` responses are now released.
+  
+  Why: in the browser the body is read on the main thread. While another model's finalize held that thread for 30 s, a federation slot's 18 MB data model, delivered in 0.5 s, timed out mid-read and the slot failed with "The processed model could not be loaded from the server".
+
+- [#11862](https://github.com/LTplus-AG/ifc-lite/pull/11862) [`9343c0a`](https://github.com/LTplus-AG/ifc-lite/commit/9343c0a9a24cdcadbf47a3633bbeac683a6c82d0) Thanks [@louistrue](https://github.com/louistrue)! - New opt-in `sharedBuffers` parse option (`parseParquet`, `parseParquetStream`, and the flat decoders behind them): a batch's mesh `positions`, `normals` and `indices` become views into a few shared buffers (at most 64 MiB each; a single array larger than that gets its own buffer) instead of three buffers per mesh. That keeps the browser from running a full garbage collection every few dozen MiB decoded, which made a 275k-mesh model loaded beside other models several times slower. Without the option nothing changes: every mesh owns its buffers. With it, never transfer one mesh's buffer to a worker, because that detaches every other mesh of its batch; copy the array first. With the option, the decoder first rejects start or count columns that lack a row per mesh, and negative or fractional starts and counts, since it sizes the shared buffers from them; without it, malformed input is handled exactly as before.
+
+## 6.1.0
+
+### Minor Changes
+
+- [#11049](https://github.com/LTplus-AG/ifc-lite/pull/11049) [`1290376`](https://github.com/LTplus-AG/ifc-lite/commit/1290376565b6e437d39593d559be245502799a13) Thanks [@louistrue](https://github.com/louistrue)! - Expose processed-model reference helpers through `@ifc-lite/server-client/processed-model` so callers can validate references without loading the server client and its decoders.
+
+- [#10820](https://github.com/LTplus-AG/ifc-lite/pull/10820) [`e74604e`](https://github.com/LTplus-AG/ifc-lite/commit/e74604e31c1a6990a2c97261d05457012633d666) Thanks [@louistrue](https://github.com/louistrue)! - Accept an abort signal in parse options and use it for cache probes, uploads, and streamed responses. Cancelling a cache probe stops the read without starting an upload.
+
+### Patch Changes
+
+- [#10736](https://github.com/LTplus-AG/ifc-lite/pull/10736) [`469ec7d`](https://github.com/LTplus-AG/ifc-lite/commit/469ec7d4750c1c47290aa7f6c8ffaba0d929751e) Thanks [@louistrue](https://github.com/louistrue)! - Version geometry diagnostics as schema 6 when silent rectangular cuts are measured by surface area and volume. Older payloads retain their triangle-count semantics. When a browser load combines diagnostic batches from both versions, only measured batches contribute to the schema 6 count. The WASM pipeline diagnostics report publishes the same measured count as schema 2.
+
+- [#9386](https://github.com/LTplus-AG/ifc-lite/pull/9386) [`8c30d45`](https://github.com/LTplus-AG/ifc-lite/commit/8c30d455cf70cbfb45a83a813d9d3c40e92bcdef) Thanks [@louistrue](https://github.com/louistrue)! - Report representation work-budget refusals separately from unsupported or failed geometry, including the budget, limit, demand and affected product/source identity.
+
 ## 6.0.0
 
 ### Major Changes

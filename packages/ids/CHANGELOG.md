@@ -1,5 +1,35 @@
 # @ifc-lite/ids
 
+## 4.0.0
+
+### Major Changes
+
+- [#11553](https://github.com/LTplus-AG/ifc-lite/pull/11553) [`740054e`](https://github.com/LTplus-AG/ifc-lite/commit/740054e2e8c4a4671cbe341e881c8db2205270f9) Thanks [@louistrue](https://github.com/louistrue)! - `writeIdsXml` reports an error for optional `partOf` requirements, classification facets without a system, and optional or prohibited entity requirements. IDS 1.0 requires a classification system and treats every entity requirement as required.
+
+### Patch Changes
+
+- Updated dependencies [[`88804a7`](https://github.com/LTplus-AG/ifc-lite/commit/88804a7468612e15a47c0febe09faccc3761742b), [`2ee738e`](https://github.com/LTplus-AG/ifc-lite/commit/2ee738e50b0d37eed044b680811520349b110cc6), [`18ca598`](https://github.com/LTplus-AG/ifc-lite/commit/18ca598650c170bee482979eddc287669f155f41), [`9b9980f`](https://github.com/LTplus-AG/ifc-lite/commit/9b9980f0718a68e95a7a435b8d82355cbd92892f), [`8d1fbf1`](https://github.com/LTplus-AG/ifc-lite/commit/8d1fbf13e6a7b5182113139b401f4df8c937bae0), [`73932d9`](https://github.com/LTplus-AG/ifc-lite/commit/73932d9ef6e2798f35fdbe9234f1d4303eb5d9be), [`1933a79`](https://github.com/LTplus-AG/ifc-lite/commit/1933a79c74a9bc218d39241fdfe8eb719fb9d0d7), [`7f1c9e9`](https://github.com/LTplus-AG/ifc-lite/commit/7f1c9e9e528a6eeab0c17014253a1eaea9697b16), [`1e418d8`](https://github.com/LTplus-AG/ifc-lite/commit/1e418d89a56aec65a0b771266de9c30133fbebeb), [`fd6e711`](https://github.com/LTplus-AG/ifc-lite/commit/fd6e711848eb8a1bb73ecacbab23ab796c0cdb90)]:
+  - @ifc-lite/codegen@1.21.0
+  - @ifc-lite/parser@11.1.0
+  - @ifc-lite/data@7.1.0
+
+## 3.5.2
+
+### Patch Changes
+
+- [#11167](https://github.com/LTplus-AG/ifc-lite/pull/11167) [`d5f096a`](https://github.com/LTplus-AG/ifc-lite/commit/d5f096a1bb97139e68fd9a35a9cc2f8d92c8e165) Thanks [@quotentiroler](https://github.com/quotentiroler)! - Importing `@ifc-lite/ids` no longer loads `@xmldom/xmldom`. The Node fallback for a missing `DOMParser` used to run as a top-level `await import()` whenever `process.versions.node` was set, which is also true in Cloudflare workerd, so any bundle that reached the IDS parser (including `@ifc-lite/sdk`) failed to load there unless a `DOMParser` placeholder was installed first. The fallback now loads on the first `parseIDS` call that needs it, through `process.getBuiltinModule`; parsing on Node behaves as before, and a runtime with neither a `DOMParser` nor Node reports why in the `IDSParseError` details.
+
+- [#11484](https://github.com/LTplus-AG/ifc-lite/pull/11484) [`b899ebb`](https://github.com/LTplus-AG/ifc-lite/commit/b899ebbcd2e5d8f4a048bcb129448ba1ecd06c7e) Thanks [@petruconduraru](https://github.com/petruconduraru)! - IDS `partOf` now keeps `IfcRelAggregates` and `IfcRelNests` apart when a `relation` is given: a nested element no longer satisfies an `IfcRelAggregates` requirement, and an aggregated element no longer satisfies an `IfcRelNests` one. With no relation, both still count.
+- Updated dependencies [[`f871ca3`](https://github.com/LTplus-AG/ifc-lite/commit/f871ca39f33775921e90647a6fad49f2e8b4f1a6)]:
+  - @ifc-lite/parser@11.0.1
+
+## 3.5.1
+
+### Patch Changes
+
+- Updated dependencies [[`bc8fd0c`](https://github.com/LTplus-AG/ifc-lite/commit/bc8fd0c4bac2c94f4e1ad5085ded2f6080c08d9b), [`80f01cc`](https://github.com/LTplus-AG/ifc-lite/commit/80f01cc596cd541237c8083f7b17b9e62b068f44), [`1ad48ac`](https://github.com/LTplus-AG/ifc-lite/commit/1ad48ac88d255d9bcc6b5986072fdf4021ca247c)]:
+  - @ifc-lite/parser@11.0.0
+
 ## 3.5.0
 
 ### Minor Changes

@@ -10,6 +10,8 @@ import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
 import { setGlobalRendererRef } from '../hooks/useBCF.js';
 import { resolveInstancedExportGate, withInstancedMeshes } from './instancedExport.js';
 import { modelIndices } from '@/lib/model-placement/model-indices';
+import { useViewerStore } from '@/store';
+import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 
 function mesh(expressId: number, verts: number, tris: number): MeshData {
   return {
@@ -64,6 +66,35 @@ describe('withInstancedMeshes', () => {
     setRenderer([mesh(107, 4, 2)]);
     const out = withInstancedMeshes(geom, { idOffset: 100, maxExpressId: 50 });
     assert.deepEqual(out.meshes.map((m) => m.expressId), [1, 107]);
+  });
+
+  // A model-scoped call materializes only its own entities: the placement index calls this once
+  // per model, and building every model's occurrences each time made an N-model federation
+  // build N copies of all of them (4-5 model local federations sat in back-to-back major GCs).
+  it('materializes only the entities inside the model range when the scene can enumerate them', () => {
+    const geom = baseGeometry();
+    const materialized: number[] = [];
+    const scene = {
+      getAllInstancedMeshData: () => { throw new Error('a scoped call must not materialize every model'); },
+      getInstancedEntityIds: () => [2, 101, 107, 150, 151, 9000][Symbol.iterator](),
+      getInstancedMeshDataPieces: (id: number) => { materialized.push(id); return [mesh(id, 3, 1), mesh(id, 3, 1)]; },
+    };
+    setGlobalRendererRef({ current: { getScene: () => scene } as unknown as Renderer } as RefObject<Renderer | null>);
+    const out = withInstancedMeshes(geom, { idOffset: 100, maxExpressId: 50 });
+    assert.deepEqual(materialized, [101, 107, 150], 'only ids idOffset+1 .. idOffset+maxExpressId are built');
+    assert.deepEqual(out.meshes.map((m) => m.expressId), [1, 101, 101, 107, 107, 150, 150]);
+    assert.equal(out.totalTriangles, 1 + 6, 'totals count every appended piece');
+  });
+
+  it('still materializes every model when no model range is given', () => {
+    const geom = baseGeometry();
+    const scene = {
+      getAllInstancedMeshData: () => [mesh(2, 3, 1), mesh(9000, 3, 1)],
+      getInstancedEntityIds: () => { throw new Error('an unscoped call reads the whole scene'); },
+      getInstancedMeshDataPieces: () => { throw new Error('an unscoped call reads the whole scene'); },
+    };
+    setGlobalRendererRef({ current: { getScene: () => scene } as unknown as Renderer } as RefObject<Renderer | null>);
+    assert.deepEqual(withInstancedMeshes(geom, null).meshes.map((m) => m.expressId), [1, 2, 9000]);
   });
 
   it('returns the geometryResult unchanged when the scene has no instanced meshes', () => {
@@ -134,14 +165,20 @@ describe('resolveInstancedExportGate', () => {
     assert.equal(result.instancedModelRange, null);
   });
 
-  it('resolves the model\'s own bracket and allows the export when the id matches', () => {
-    const models = new Map([
-      ['a', { idOffset: 0, maxExpressId: 50 }],
-      ['b', { idOffset: 50, maxExpressId: 30 }],
-    ]);
+  it('resolves the model\'s own bracket and allows the export when the id matches', (t) => {
+    const initial = useViewerStore.getState();
+    t.after(() => useViewerStore.setState(initial, true));
+    const federation = fixtureModels(
+      { ...fixtureModel('a'), maxExpressId: 50 },
+      { ...fixtureModel('b', { idOffset: 50 }), maxExpressId: 30 },
+    );
+    useViewerStore.setState(federation);
+    const { models } = federation;
+    const owner = modelIndices(models).get('b');
+    assert.notEqual(owner, undefined);
     const result = resolveInstancedExportGate('b', models);
     assert.equal(result.canExport, true);
-    assert.deepEqual(result.instancedModelRange, { modelId: 'b', idOffset: 50, maxExpressId: 30, rendererModelIndex: modelIndices(models).get('b') });
+    assert.deepEqual(result.instancedModelRange, { modelId: 'b', idOffset: 50, maxExpressId: 30, rendererModelIndex: owner });
   });
 
   // `null` (no filter) is safe ONLY when this is provably the sole loaded
@@ -165,10 +202,18 @@ describe('instanced range owner (#10695)', () => {
     setGlobalRendererRef({ current: null } as RefObject<Renderer | null>);
   });
 
-  it('the KMZ range keeps an overlapping-id model\'s instanced occurrences out', () => {
+  it('the KMZ range keeps an overlapping-id model\'s instanced occurrences out', (t) => {
     // A collab model can share the id bracket; only the renderer model index tells its occurrences apart.
-    const models = new Map([['A', { idOffset: 0, maxExpressId: 10 }], ['B', { idOffset: 0, maxExpressId: 10 }]]);
+    const initial = useViewerStore.getState();
+    t.after(() => useViewerStore.setState(initial, true));
+    const federation = fixtureModels(
+      { ...fixtureModel('A'), maxExpressId: 10 },
+      { ...fixtureModel('B'), maxExpressId: 10 },
+    );
+    useViewerStore.setState(federation);
+    const { models } = federation;
     const index = modelIndices(models);
+    assert.equal(index.size, 2);
     setRenderer([{ ...mesh(5, 3, 1), modelIndex: index.get('A') }, { ...mesh(5, 3, 1), modelIndex: index.get('B') }]);
     const { instancedModelRange } = resolveInstancedExportGate('A', models);
     const out = withInstancedMeshes(baseGeometry(), instancedModelRange);

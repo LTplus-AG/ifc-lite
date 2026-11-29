@@ -133,6 +133,8 @@ nav:
     - Developer Workflows: guide/developer-workflows.md
     - Web Viewer Controls: guide/web-viewer-controls.md
     - Configuring a Deployment: guide/viewer-deployment-config.md
+    - Embedding the Viewer: guide/embedding.md
+    - Environment Variables: guide/environment-variables.md
     - SpaceMouse via the 3Dconnexion Driver: guide/spacemouse-driver.md
     - Cloud Sources: guide/cloud-sources.md
     - Model Registry (Experimental): guide/local-registry.md
@@ -141,6 +143,7 @@ nav:
     - CLI Toolkit: guide/cli.md
     - Structural Analysis: guide/structural-analysis.md
     - MCP for AI Agents: guide/mcp.md
+    - Viewer Operations for Agents: guide/viewer-operations.md
     - 3D Viewer & Analysis: guide/viewer-api.md
     - Server Guide: guide/server.md
     - Native Cache Builder: guide/native-cache.md
@@ -227,8 +230,11 @@ nav:
     - Real-Time Collaboration: guide/collaboration.md
     - Collab Engine (API): guide/collaboration-api.md
     - Collaboration Server: guide/collab-server.md
+    - Layer Stack: guide/layer-stack.md
     - Lens Visualization: guide/lens.md
     - Lists & Schedules: guide/lists.md
+    - Location Zones: guide/location-zones.md
+    - Construction Schedule (4D): guide/construction-schedule.md
     - Schedule Import: guide/schedule-import.md
     - Cost Panel: guide/cost-panel.md
     - Charts: guide/charts.md
@@ -244,6 +250,7 @@ nav:
   - Architecture:
     - Overview: architecture/overview.md
     - Viewer Automation (Proposed): architecture/viewer-automation-plan.md
+    - A2UI Result Surfaces: architecture/a2ui.md
     - Data Flow: architecture/data-flow.md
     - Parsing Pipeline: architecture/parsing-pipeline.md
     - Geometry Pipeline: architecture/geometry-pipeline.md
@@ -266,6 +273,7 @@ nav:
     - Relative-to-Eye Rendering: architecture/renderer-relative-to-eye.md
     - Coordinate Handling: architecture/coordinate-handling.md
     - Federation: architecture/federation.md
+    - Tiled Federation Streaming (Proposed): architecture/tiled-federation.md
     - Collaboration: architecture/collaboration.md
     - Clash Detection: architecture/clash-detection.md
     - Diff Consumer Initialization: architecture/diff-consumer-initialization.md

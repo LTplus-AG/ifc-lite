@@ -13,8 +13,24 @@ them, dropping an individually invalid row from a listing instead of failing
 the whole page.
 
 Targets the Dalux **API Identities** auth model (legacy API keys expired
-2026-02-28). The API base URL is fixed at `https://node1.field.dalux.com/service/api`
-— it's not company-specific, so there's no base URL setting.
+2026-02-28). The default API base URL is `https://node1.field.dalux.com/service/api`.
+Dalux assigns each customer a node and shows the base URL next to the API key;
+users on another node paste it into the optional `baseUrl` preference. Only the
+node name (`node2`, ...) is kept, and only for `nodeN.field.dalux.com` hosts;
+any other URL is rejected. For a non-default node, relayed requests carry it
+as a `daluxNode` query parameter, and the relay checks it against its own
+node pattern before choosing the upstream host. Blank input or `node1` uses
+the default and sends no parameter.
+
+```bash
+npm install @ifc-lite/source-dalux
+```
+
+```ts
+import { DaluxBuildProvider } from '@ifc-lite/source-dalux';
+
+const provider = new DaluxBuildProvider(); // apiKey and baseUrl are provider preferences
+```
 
 ## Revision history
 
@@ -51,9 +67,11 @@ will fail. The viewer routes Dalux requests through a fixed same-origin path
 production (`api/dalux.ts`) and in Vite dev (`apps/viewer/vite-plugins/dalux-relay.ts`).
 The user's own API key is attached client-side and never leaves the browser
 except as part of the relayed request; there is no shared server-side secret.
+`DALUX_RELAY_ALLOWED_ORIGINS` (comma-separated) sets the relay's origin
+allowlist; it defaults to `APP_URL`.
 
-The relay is read-only (GET/HEAD) on the API versions the provider calls, plus
-the two `1.1` file-property mapping reads. Its only write is the file upload
+The relay is read-only (GET/HEAD) on API versions `2.0`, `5.0`, `5.1` and
+`6.1`, plus the two `1.1` file-property mapping reads. Its only write is the file upload
 (`server/sources/dalux-relay-upload.ts`): POST on exactly the slot, part and
 finalize paths, with the media type, `Content-Range` and `Content-Disposition`
 each step requires. A relayed part is capped at 4 MiB (the function request-body
@@ -96,17 +114,25 @@ Dalux itself accepts parts up to 100 MiB (`DALUX_MAX_PART_BYTES`).
 | `new-file` | `folderId` | In the container the caller chooses. |
 | `new-location` | `folderId` | Same call; a separate mode because `shared` and `published` file areas refuse uploads. |
 
-Refusals are decided before any byte is sent: `stale-base` (the file's current
-revision is not the `baseRevisionId`), `name-exists` (case-insensitive, same
-folder; this sweeps the file area like `listFiles` does), a `shared` or
-`published` file area, and a folder whose file properties are required (ifc-lite
-cannot fill them in yet). Check-then-write is not atomic: Dalux has no
+The provider checks for conflicts before the first upload POST. `stale-base`
+reports a revision mismatch, and `name-exists` reports a case-insensitive name
+match in the same folder. `destination-refused` covers shared or published file
+areas, folders with required properties for new files, unverifiable base
+revisions and invalid file names. It also covers saving a new file into a
+file area's root. Adding a revision to a deleted file rejects with
+`DaluxUploadError`. File areas are listed with
+`acceptsUploads: false` until the root mapping is verified live (#11609).
+Check-then-write is not atomic: Dalux has no
 conditional write, so a concurrent writer can still win the gap.
 
-Not verified against the live API: that the area root accepts its own file area
-id as `folderId`, which `fileType` Dalux files non-IFC extensions under, and
+The revision identity comes from the finalize response. If that response omits
+the revision ID and content hash, the upload still succeeds with
+`revision: null`. A later lookup could show a different writer's revision.
+
+Not verified against the live API: whether the area root accepts its own file
+area id as `folderId` (refused until it is), which `fileType` Dalux files non-IFC extensions under, and
 which API-identity permissions allow uploads.
 
-**Relay.** In the browser, uploads go through the same-origin relay, which
-needs the upload routes from [#9524](https://github.com/LTplus-AG/ifc-lite/pull/9524).
-Without them the relay answers 405 to every upload step.
+**Relay.** In the browser, uploads go through the same-origin relay
+(`server/sources/dalux-relay-upload.ts`, see CORS above). A relay deployed
+without those upload routes answers 405 to every upload step.

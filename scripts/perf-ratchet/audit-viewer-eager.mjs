@@ -66,6 +66,16 @@ if (args.includes('--expect-lazy')) {
     '/components/extensions/AuditLogPanel.tsx',
     '/components/viewer/properties/StructuralCard.tsx',
     '/components/viewer/properties/structural-card-model.ts',
+    '/packages/export/src/step-exporter.ts',
+    '/packages/export/src/schema-converter.ts',
+    '/components/sources/OciPushTo.tsx',
+    '/components/sources/RegistryLaunchRoute.tsx',
+    '/lib/registry/handoff-client.ts',
+    '/lib/registry/export-model.ts',
+    '/packages/oci/dist/build-manifest.js',
+    '/packages/oci/dist/client.js',
+    '/packages/oci/dist/manifest-shape.js',
+    '/packages/oci/dist/push.js',
   ]) {
     if (![...chunks].some(chunk => chunk.modules.some(module => module.id.endsWith(suffix)))) {
       throw new Error(`Expected lazy feature missing from output: ${suffix}`);

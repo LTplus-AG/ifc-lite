@@ -204,8 +204,8 @@ npx @ifc-lite/server-bin
 | `PORT` | 8080 | Server port |
 | `RUST_LOG` | info | Log level (error, warn, info, debug) |
 | `MAX_FILE_SIZE_MB` | 500 | Maximum upload size |
-| `WORKER_THREADS` | CPU cores | Parallel processing threads |
-| `CACHE_DIR` | ./.cache | Cache directory |
+| `WORKER_THREADS` | CPU cores (4 in the Docker image) | Parallel processing threads |
+| `CACHE_DIR` | `./.cache` (`/app/cache` in Docker) | Cache directory |
 | `REQUEST_TIMEOUT_SECS` | 300 | Request timeout |
 | `INITIAL_BATCH_SIZE` | 100 | Streaming initial batch |
 | `MAX_BATCH_SIZE` | 1000 | Streaming max batch |
@@ -222,21 +222,15 @@ cargo build --release -p ifc-lite-server
 
 ## Rust Installation
 
-Add to your `Cargo.toml`:
-
-```toml
-[dependencies]
-ifc-lite-core = "19"
-ifc-lite-geometry = "19"
-```
-
-Or install via cargo:
+Use Cargo to add the crates to your project's `Cargo.toml`:
 
 ```bash
 cargo add ifc-lite-core ifc-lite-geometry
 ```
 
 Additional crates: `ifc-lite-processing` (streaming/entity scan), `ifc-lite-export` (glTF/IFC5 export), and `ifc-lite-clash` (clash detection).
+
+The `ifc-build-cache` CLI, which builds the `.ifclite` cache natively, installs from the repository instead of crates.io: see [Native Cache Builder](native-cache.md#installation).
 
 ## Python Installation
 
@@ -407,7 +401,8 @@ ifc-lite/
 │   ├── clash/                 # Clash detection
 │   ├── ffi/                   # C FFI bindings
 │   ├── python/                # Python wheel (ifclite-geom)
-│   └── wasm-bindings/         # JavaScript API
+│   ├── wasm-bindings/         # JavaScript API
+│   └── ...                    # cache, diff, landxml, cloud-import, ...
 │
 ├── packages/                  # TypeScript packages (@ifc-lite/*)
 │   ├── parser/                # High-level IFC parser
@@ -425,7 +420,11 @@ ifc-lite/
 │   ├── viewer/                # React web application
 │   ├── viewer-embed/          # Embeddable viewer
 │   ├── landing/               # Landing page
-│   └── server/                # Rust HTTP server
+│   ├── server/                # Rust HTTP server
+│   ├── cloud-service/         # Hosted Dropbox and Microsoft read gateway
+│   ├── autodesk-service/      # Autodesk cloud API gateway
+│   ├── autodesk-exchange-worker/ # Windows .NET Autodesk Data Exchange worker
+│   └── report-service/        # Private model reports and GitHub issue submission
 │
 └── docs/                      # Documentation (MkDocs)
 ```

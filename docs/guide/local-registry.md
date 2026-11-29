@@ -1,8 +1,8 @@
 # Local model registry demo
 
-Use **File → Cloud Sources → Model registry** to connect to a local registry,
+Use **File → Cloud storage → Model registry** to connect to a local registry,
 browse models and versions, open an IFC, edit it, and publish the saved model.
-The connection remains signed in while Cloud Sources is closed for editing.
+The connection remains signed in while Cloud storage is closed for editing.
 Model names, version names, publisher and publication time are the normal view;
 complete content fingerprints and declared package metadata are under
 **Technical details**.
@@ -59,19 +59,19 @@ Open the local URL printed by Vite, normally `http://localhost:3000`.
 Register that exact viewer origin and callback path with the registry. If Vite
 uses another port, restart the registry with its matching `--oauth-redirect-uri`.
 
-1. Open **File → Cloud Sources**, expand **Model registry**, and paste
+1. Open **File → Cloud storage**, expand **Model registry**, and paste
    `http://localhost:5000` into **Registry address**. Click **Sign in to registry**.
    A popup opens on the registry's own address. Sign in there as the writer and
    approve access; the viewer never asks for or receives the password. Allow
    popups for the viewer if your browser blocks this window.
 2. Choose the model and version from the lists. Publication details identify
    the authenticated publisher and time when the registry recorded them.
-   Click **Open model** and close Cloud Sources. If models are already loaded,
+   Click **Open model** and close Cloud storage. If models are already loaded,
    confirm **Replace session**; this replaces every current model and discards
    unpublished edits. Cancel to keep the current session.
 3. Select a wall, open **Author → Model**, and edit **Name** in the Model
    inspector. Press Tab to apply the edit.
-4. Reopen **Cloud Sources → Model registry**. The connection remains signed in.
+4. Reopen **Cloud storage → Model registry**. The connection remains signed in.
    Enter a fresh version name and click **Publish edited model**.
 5. Click **Open saved version**. Inspect the edited property and geometry to
    confirm the saved IFC was received again. The fetch uses the exact manifest
@@ -130,14 +130,14 @@ redeems the returned one-time code with the matching verifier. The callback
 validates its exact origin/path, state and unambiguous parameters. A static
 callback page returns the result through the existing origin-scoped
 BroadcastChannel, which works with the viewer's cross-origin isolation.
-Sign-in times out after five minutes; closing Cloud Sources cancels an active
+Sign-in times out after five minutes; closing Cloud storage cancels an active
 attempt. Sign-out revokes the server session and prevents late token responses
 from restoring access. Remembered sign-out also clears the connected state in
 the viewer's other tabs; independent tab-only sessions stay separate.
 
 Access tokens last at most 15 minutes and are renewed automatically when used.
 The default session keeps its rotating refresh token in tab memory and lasts
-up to eight hours. Closing/reopening Cloud Sources preserves that session;
+up to eight hours. Closing/reopening Cloud storage preserves that session;
 reloading the viewer requires sign-in again unless you chose **Remember me for
 30 days** on the registry page.
 
@@ -233,14 +233,20 @@ texture archives and incomplete exports are refused. Export coverage depends
 on the model and the pinned IFClite exporter.
 
 If server sign-out fails, access is cleared from the tab and **Retry sign out**
-remains available, including after closing and reopening Cloud Sources. New
+remains available, including after closing and reopening Cloud storage. New
 sign-in is blocked until server revocation succeeds.
 
 ## Focused checks
 
-Run through the root Turbo runner, supplying the real local executables:
+Run through the root Turbo runner, supplying the real local executables.
+`--only` skips Turbo's dependency tasks, so on a fresh checkout first get the
+WASM runtime (`node scripts/fetch-prebuilt-wasm.mjs`, or build it with
+`bash scripts/build-wasm.sh`) and build the viewer's workspace dependencies,
+as `registry-integration.yml` does:
 
 ```sh
+node scripts/fetch-prebuilt-wasm.mjs
+pnpm build --filter='@ifc-lite/viewer^...'
 OCI_REGISTRY_BINARY=/absolute/path/to/subsoil \
 ORAS_BINARY=/absolute/path/to/oras \
 TEST_PATTERN='lib/registry/.*test|components/sources/Registry.*test' \
@@ -266,8 +272,58 @@ serialization, sign-out races, credential boundaries, authenticated
 model discovery, publisher/time metadata, actual edited IFC export, integrity,
 reader denials, existing-version refusal, panel-close session survival and
 independent ORAS retrieval. Generic file-source providers retain their existing
-download API; publishing is a registry-specific action within Cloud Sources.
+download API; publishing is a registry-specific action within Cloud storage.
 
 The [recorded browser walkthrough](https://github.com/zahmadsaleem/ifc-lite/blob/897e9c9f730849aa090a2117ce03423bde09ddfc/docs/architecture/evidence/registry-pkce-login/README.md)
 shows the password-free viewer, successful registry login, publication and reopen,
 with independent ORAS integrity verification.
+
+## Open and save a version from a file store
+
+### Subsoil setup
+
+1. Sign in to [Subsoil](https://cde.subsoil.dev/) and open **My workspace → Workspace apps**. Register IFC Lite with the launch URL `http://localhost:5173/open-artifact` and these callback URLs.
+
+   ```text
+   http://localhost:5173/open-artifact/callback
+   http://localhost:5173/oauth/registry/callback
+   ```
+
+   Add `application/vnd.ifc-lite.ifc.v1` to both **View package types** and **Edit package types**. Copy the client ID and repository from the app configuration.
+
+2. Open a viewer built with `VITE_REGISTRY_ENABLED=true` at the origin you registered. For the local example, start the viewer from a checkout with dependencies and workspace packages built.
+
+   ```sh
+   VITE_REGISTRY_ENABLED=true pnpm --filter @ifc-lite/viewer dev --host localhost --port 5173 --strictPort
+   ```
+
+3. In IFC Lite, open **File → Cloud storage → Add file store**. Enter the registry address `https://registry.subsoil.dev`, authorization issuer `https://auth.subsoil.dev/realms/subsoil`, and client ID from Subsoil. Choose **Save file store**. You can add and edit connections in this browser at runtime.
+4. Load an IFC, enter the repository from Subsoil in **Folder**, and **Push to…** a new tag such as `model-v1`. Sign in when prompted.
+5. In Subsoil, open that version with **Open with… → Edit with IFC Lite**. Edit the model, then **Push to…** the same repository with a fresh tag such as `model-v2`.
+6. **Open saved version** reopens the exact published digest. In the same folder, **Browse versions** lists tagged IFC packages so you can open either version. Subsoil also lists both versions in **My workspace**.
+
+If the registry does not acknowledge a manifest publish, select **Retry confirmation** in **Cloud storage**. IFC Lite checks whether the version tag points to the exact manifest from the previous upload. The check sends no model data. A matching digest reveals **Open saved version**. Later edits need a new save under a fresh tag.
+
+### OCI connections
+
+Start with a repository from the handoff, workspace configuration, or **Folder**. **Browse versions** uses `@ifc-lite/oci` to follow tag pages and check manifest digests. It shows tags with supported IFC packages. Untagged manifests can still be opened when you have their digest. The existing registry browser can discover repository names on servers that expose the optional Distribution catalog and grant you access. [OCI tag listing](https://github.com/opencontainers/distribution-spec/blob/main/spec.md#listing-tags) · [Distribution catalog](https://distribution.github.io/distribution/spec/api/#listing-repositories)
+
+Publishing uploads the IFC and puts its OCI manifest under the tag you choose. Use a fresh tag per version and configure server-side tag immutability if the repository requires it. The saved locator uses the manifest digest. [OCI manifest push](https://github.com/opencontainers/distribution-spec/blob/main/spec.md#pushing-manifests)
+
+A handoff is an unpadded base64url encoding of UTF-8 JSON in `/open-artifact#handoff=<encoded>`.
+
+```json
+{
+  "protocol": "oci-handoff/1",
+  "source": {
+    "registry": "https://registry.example.org",
+    "repository": "project/model",
+    "digest": "sha256:32982f1d25a7c6d12f627c1fbc5d3d09df56514c3a24de7647bcc6808d6be214"
+  },
+  "intent": "edit"
+}
+```
+
+Save the source registry in **Cloud storage** before opening a handoff. Before opening a handoff in the current tab, export or publish any unpublished edits. You can also open the handoff in a separate tab to keep your current session. A handoff opens with or without a `destination`. It can suggest a `registry` and `repository` for publishing, even if the destination registry has yet to be saved. To publish, add the suggested store or select another configured store in **Cloud storage**. The viewer verifies the manifest and its single `application/x-step` layer. It signs in with Authorization Code and PKCE S256, using repository pull access to open or browse and a separate pull and push grant to publish. For providers using RFC 8693, enter the endpoint, authorization resource, and scopes under **Token exchange (optional)**. [OAuth token exchange](https://www.rfc-editor.org/rfc/rfc8693.html)
+
+For a custom hosted setup, register both callback paths at the viewer's exact origin and allow that origin at the issuer and registry endpoints. Expose `Link` for tag pagination and `Location` and `Docker-Content-Digest` for OCI transfers. The callback requires a matching `iss` when the provider advertises RFC 9207 support or the browser has saved file stores from multiple issuers.

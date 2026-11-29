@@ -3,23 +3,15 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * The host-facing entry for server-processed models: which processing server
- * the viewer asks, and "open this stored result".
- *
- * Plain functions, callable before the viewer mounts or after, from code that
- * holds no React hook: a host reads its own configuration and calls
- *
- *     openProcessedModel({ sha256, bytes, name }, { serverUrl: '/ifc' });
- *
- * The request waits here until the mounted viewer takes it
- * (`useProcessedModelAutoload`), which loads it through the canonical
- * `loadFile` path. The `?processed=` URL entry files the same request, unless
- * a host has asked for a model: the host's model wins over the page URL.
+ * Request state shared by the viewer bootstrap and the page's processed-model URL.
+ * The autoload hook takes each request and starts the canonical model-load lifecycle.
  */
 
 import { assertProcessedModelHash, normalizeProcessedModelHash, processedModelSize, type ProcessedModelRef } from '@ifc-lite/server-client';
-import { SERVER_URL, USE_SERVER } from '@/utils/ifcConfig';
-import type { ViewerRuntimeConfig } from './features/runtime-config';
+import { getProcessingServerUrl, normalizeProcessingServerUrl, setProcessingServerUrl } from './processing-server';
+import type { ProcessedFederationStart, ViewerRuntimeConfig } from './features/runtime-config';
+
+export { getProcessingServerUrl, setProcessingServerUrl, serverUploadsEnabled } from './processing-server';
 
 /** A stored result to open: the reference (`bytes` 0 when unknown) and the name to show. */
 export interface ProcessedModelRequest extends ProcessedModelRef {
@@ -32,15 +24,18 @@ export interface OpenProcessedModelOptions {
   serverUrl?: string;
 }
 
-const buildServerUrl = cleanServerUrl(SERVER_URL);
-let runtimeServerUrl: string | undefined;
 /** A stored result and, when a request picked one, the processing server to ask for it (also on Retry). */
 export type ProcessedModelSource = ProcessedModelRef & { readonly serverUrl?: string };
 
 /** The normalized reference stored on a loaded model. Zero means the source size is unknown. */
 export type ProcessedModelRecord = ProcessedModelSource & { readonly bytes: number };
 export type FiledProcessedModelRequest = ProcessedModelRequest & Pick<ProcessedModelSource, 'serverUrl'>;
-let pending: FiledProcessedModelRequest | null = null;
+/** A federation of stored results to open together; its first slot is the primary model. */
+export interface ProcessedFederationRequest extends ProcessedFederationStart { readonly kind: 'federation' }
+/** What the viewer's loader takes: one model, or a federation. */
+export type FiledProcessedRequest = FiledProcessedModelRequest | ProcessedFederationRequest;
+export const isFederationRequest = (request: FiledProcessedRequest): request is ProcessedFederationRequest => 'kind' in request && request.kind === 'federation';
+let pending: FiledProcessedRequest | null = null;
 const listeners = new Set<() => void>();
 const pendingListeners = new Set<() => void>();
 /** A host asked for a model (`openProcessedModel`, or the configuration's start model); a model named in the page URL then yields. */
@@ -50,37 +45,6 @@ type PageUrlParameter = 'processed' | 'model' | 'room';
 const ignoredLogged = new Set<PageUrlParameter>();
 const hostRequestListeners = new Set<() => void>();
 
-/** The processing server the viewer asks: the runtime value, else the build's `VITE_IFC_SERVER_URL`. */
-export function getProcessingServerUrl(): string {
-  return runtimeServerUrl ?? buildServerUrl;
-}
-
-/** Whether the host explicitly selected the global server at runtime. */
-export function hasRuntimeProcessingServer(): boolean {
-  return runtimeServerUrl !== undefined;
-}
-
-/**
- * Point the viewer at a processing server at runtime. Every server request
- * goes there, uploads of locally opened IFC files included when the build
- * routes them to the server (`VITE_USE_SERVER=true`), except a processed-model
- * request that named its own server.
- */
-export function setProcessingServerUrl(url: string): void {
-  runtimeServerUrl = cleanServerUrl(url);
-}
-
-function cleanServerUrl(url: unknown): string {
-  const trimmed = typeof url === 'string' ? url.trim() : ''; // a config value may carry spaces, or be missing
-  // Trailing slashes go, unless nothing would be left: '/' is the page's own origin, a valid server URL.
-  return trimmed.replace(/\/+$/, '') || (trimmed.startsWith('/') ? '/' : '');
-}
-
-/** Whether a locally opened IFC is sent to the processing server: the build flag, and a server to send it to. */
-export function serverUploadsEnabled(): boolean {
-  return USE_SERVER && getProcessingServerUrl() !== '';
-}
-
 /**
  * Open a model the processing server has already processed. Replaces the
  * model in the viewer, like any primary load. Throws on a hash that is not a
@@ -88,22 +52,36 @@ export function serverUploadsEnabled(): boolean {
  */
 export function openProcessedModel(model: ProcessedModelRequest, options?: OpenProcessedModelOptions): void {
   const override = options?.serverUrl;
-  const request = override == null ? normalizedRequest(model) : { ...normalizedRequest(model), serverUrl: cleanServerUrl(override) };
+  const request = override == null ? normalizedRequest(model) : { ...normalizedRequest(model), serverUrl: normalizeProcessingServerUrl(override) };
   hostRequested = true;
-  for (const listener of [...hostRequestListeners]) listener();
+  // A callback can unsubscribe or register a listener during notification.
+  for (const listener of Array.from(hostRequestListeners)) listener();
   fileRequest(request);
 }
 
 /**
- * The viewer's own `?processed=` entry: files the request the page URL names,
- * unless a host already asked for a model (`pageUrlModelAllowed`). Unlike
- * `openProcessedModel` it does not count as a host request.
+ * Open several stored results as one federation, replacing the model in the
+ * viewer like any primary load. Throws on a slot hash that is not a SHA-256,
+ * before anything is asked of the server.
  */
-export function openProcessedModelFromUrl(model: ProcessedModelRequest): void {
-  if (!pageUrlModelAllowed('processed')) return;
-  const request = normalizedRequest(model);
+export function openProcessedFederation(federation: ProcessedFederationStart): void {
+  const slots = federation.slots.map(slot => ({ ...slot, ...normalizedRequest(slot) }));
+  hostRequested = true;
+  for (const listener of Array.from(hostRequestListeners)) listener();
+  fileRequest({ kind: 'federation', id: federation.id, slots });
+}
+
+/**
+ * Give a host request precedence over the processed URL, including a malformed link.
+ * A model from the URL does not count as a host request.
+ */
+export function openProcessedModelFromUrl(result: ProcessedModelRequest | 'malformed'): 'malformed' | undefined {
+  if (!pageUrlModelAllowed('processed')) return undefined;
+  if (result === 'malformed') return result;
+  const request = normalizedRequest(result);
   pageRequestFiled = true;
   fileRequest(request);
+  return undefined;
 }
 
 /**
@@ -149,27 +127,37 @@ export function onPendingProcessedModelChange(listener: () => void): () => void 
   return () => { pendingListeners.delete(listener); };
 }
 
-function fileRequest(request: FiledProcessedModelRequest): void {
+function fileRequest(request: FiledProcessedRequest): void {
   pending = request;
   for (const listener of pendingListeners) listener();
-  for (const listener of [...listeners]) listener();
+  for (const listener of Array.from(listeners)) listener();
 }
 
-/**
- * Apply a host configuration's processing members (`server`, `open`). Called
- * once by `mountViewer`, after the feature set is fixed: the server first, so
- * the model opens from it.
- */
-export function applyProcessingConfig(config: Pick<ViewerRuntimeConfig, 'server' | 'open'> | undefined): void {
+/** Apply the host's startup settings and provide the mounted viewer's controls. */
+export function applyProcessingConfig(
+  config: Pick<ViewerRuntimeConfig, 'server' | 'open'> | undefined,
+  initialModel?: FiledProcessedModelRequest,
+) {
   if (config?.server) setProcessingServerUrl(config.server.url);
-  if (config?.open) {
-    if (!getProcessingServerUrl()) console.error('[viewer config] open.processedModel requires server.url or VITE_IFC_SERVER_URL.');
-    openProcessedModel(config.open.processedModel); // a host request: the page URL yields
+  // An explicit start model wins over the configuration's; a federation over its single-model fallback.
+  const federation = initialModel ? undefined : config?.open?.federation;
+  if (federation) {
+    if (!getProcessingServerUrl()) console.error('[viewer config] open.federation requires server.url or VITE_IFC_SERVER_URL.');
+    openProcessedFederation(federation);
+    return { openProcessedModel, setProcessingServerUrl };
   }
+  const model = initialModel ?? config?.open?.processedModel;
+  if (model) {
+    if (!(initialModel?.serverUrl ?? getProcessingServerUrl())) {
+      console.error('[viewer config] open.processedModel requires server.url or VITE_IFC_SERVER_URL.');
+    }
+    openProcessedModel(model, { serverUrl: initialModel?.serverUrl });
+  }
+  return { openProcessedModel, setProcessingServerUrl };
 }
 
 /** The mounted viewer's side: take the waiting request, once. */
-export function takeProcessedModelRequest(): FiledProcessedModelRequest | null {
+export function takeProcessedModelRequest(): FiledProcessedRequest | null {
   const request = pending;
   pending = null;
   if (request) for (const listener of pendingListeners) listener();

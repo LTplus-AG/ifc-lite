@@ -36,6 +36,9 @@ export interface StructuralRewrite {
   readonly body: string | null;
   readonly losses: readonly string[];
   readonly restored?: readonly (readonly [number, readonly string[]])[];
+  /** The source attributes the target drops, for the loss preview (the varying constant fallback, #11354). */
+  readonly dropped?: readonly string[];
+  readonly unusableAppliedLoad?: boolean;
 }
 
 const SUBTYPES = new Map<string, boolean>();
@@ -85,16 +88,22 @@ export class SourceRecords {
    */
   *naming(targets: ReadonlySet<number>): Generator<{ id: number; named: ReadonlySet<number> }> {
     if (targets.size === 0) return;
+    for (const { id, text } of this.texts()) {
+      const head = stepRecordHead(text);
+      const named = namedExpressIds(text.slice(head?.open ?? skipStepTrivia(text, 0) + 1), targets);
+      if (named.size) yield { id, named };
+    }
+  }
+
+  /** The kept source records, including deferred atoms, without caching their text. */
+  *texts(): Generator<{ id: number; text: string }> {
     const deferred = this.store.deferredEntityIndex;
     // @raw-entity-enumeration-ok same unedited source-only prepass
     const primary = this.store.entityIndex.byId;
     for (const index of deferred ? [primary, deferred] : [primary]) {
       for (const [id, entry] of index) {
-        if (deferred && this.entry(id)?.byteOffset !== entry.byteOffset) continue;
-        const text = this.decode(entry);
-        const head = stepRecordHead(text);
-        const named = namedExpressIds(text.slice(head?.open ?? skipStepTrivia(text, 0) + 1), targets);
-        if (named.size) yield { id, named };
+        if (deferred && this.entry(id) !== entry) continue;
+        yield { id, text: this.decode(entry) };
       }
     }
   }
@@ -121,6 +130,12 @@ export class SourceRecords {
 
   type(id: number | null): string | undefined {
     return id === null ? undefined : this.entry(id)?.type.toUpperCase();
+  }
+
+  /** The record's source text, as written. */
+  text(id: number): string | undefined {
+    const entry = this.entry(id);
+    return entry ? this.decode(entry) : undefined;
   }
 
   slots(id: number | null): readonly string[] | undefined {

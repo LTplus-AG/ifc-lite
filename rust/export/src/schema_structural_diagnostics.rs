@@ -4,11 +4,15 @@ use crate::step_slot::slot_is;
 use std::collections::{BTreeMap, BTreeSet};
 use crate::schema_convert::{rename_type, schema_attribute_names};
 
+#[path = "schema_structural_varying_effective.rs"]
+mod varying_effective;
+
 const LINK: &str = "IfcRelAssignsToProduct linking one structural member to its element is written as IfcRelConnectsStructuralElement, the IFC2X3 physical-to-analytical link";
 
 #[derive(Default)]
 pub(crate) struct StructuralDiagnostics {
     losses: BTreeMap<String, usize>,
+    pub(crate) defer_varying: bool,
     pub(crate) values: crate::schema_structural_values::StructuralValues,
     pub(crate) axes: crate::schema_structural_axes::StructuralAxes,
     pub(crate) links: crate::schema_structural_links::StructuralLinks,
@@ -18,12 +22,16 @@ pub(crate) struct StructuralDiagnostics {
 
 impl StructuralDiagnostics {
     pub(crate) fn inspect(&mut self, id: u32, entity: &str, args: &[String], from: &str, to: &str, axis_known: bool) {
+        if self.defer_varying && crate::schema_structural_varying::StructuralVarying::is_varying(entity) {
+            return;
+        }
         let cause_carried = self.cause(id, entity).is_some();
         if crate::schema_structural::is_assignment_conversion(entity, from, to) {
             self.record("IfcRelConnectsStructuralElement is mapped to IfcRelAssignsToProduct; the relationship kind is not kept in the target file".into());
             return;
         }
-        if !matches!((from, to), ("IFC2X3", "IFC4") | ("IFC4", "IFC2X3"))
+        // IFC4X3 is inspected only for the constant actions its slot map covers (#11571).
+        if !(matches!((from, to), ("IFC2X3", "IFC4") | ("IFC4", "IFC2X3")) || crate::schema_structural::is_constant_action_conversion(entity, from, to))
             || !(entity.starts_with("IFCSTRUCTURAL") || entity.starts_with("IFCRELCONNECTSSTRUCTURAL") || entity == "IFCRELASSOCIATESPROFILEPROPERTIES") { return; }
         let Some(src) = schema_attribute_names(from, entity) else { return };
         let target = rename_type(entity, from, to).unwrap_or(entity);
@@ -54,25 +62,54 @@ impl StructuralDiagnostics {
         }
     }
 
+    /// Clear one omission once the writer has emitted a replacement property.
+    pub(crate) fn restore_omitted_value(&mut self, entity: &str, attribute: &str, to: &str) {
+        let message = format!("{entity}.{attribute} has no slot in {to}; its value is omitted");
+        if let Some(count) = self.losses.get_mut(&message) {
+            *count -= 1;
+            if *count == 0 {
+                self.losses.remove(&message);
+            }
+        }
+    }
+
+    pub(crate) fn buffers_varying(&self, content: &[u8]) -> bool {
+        self.defer_varying && varying_effective::contains_varying(content)
+    }
+
+    pub(crate) fn finish_effective_varying(&mut self, text: &str, dropped: &mut usize) -> std::io::Result<Option<(String, Vec<u32>)>> {
+        if !self.defer_varying {
+            return Ok(None);
+        }
+        self.finish_varying(text, dropped, None)
+    }
+
+    pub(crate) fn finish_varying(&mut self, text: &str, dropped: &mut usize, eligible: Option<&std::collections::HashSet<u32>>) -> std::io::Result<Option<(String, Vec<u32>)>> {
+        let Some(output) = varying_effective::finish(text, eligible)? else { return Ok(None) };
+        *dropped += output.dropped;
+        output.warnings.into_iter().for_each(|warning| self.record(warning));
+        Ok(Some((output.body, output.added)))
+    }
+
     fn record(&mut self, message: String) { *self.losses.entry(message).or_default() += 1; }
 
     /// A record written as another entity from source-derived facts
     /// (`StructuralLinks`, `StructuralVarying`, each armed only for its schema
-    /// pair): the target body and whether the rewrite dropped a CausedBy value.
-    pub(crate) fn rewrite(&mut self, id: u32, entity: &str, args: &[String]) -> Option<(String, bool)> {
+    /// pair): the target body and the attribute values the rewrite dropped.
+    pub(crate) fn rewrite(&mut self, id: u32, entity: &str, args: &[String]) -> Option<(String, usize)> {
         if let Some((body, message)) = self.values.rewrite(id) {
             self.record(message.into());
-            return Some((body, false));
+            return Some((body, 0));
         }
         if let Some((body, axis_carried)) = self.axes.carriers.rewrite(id, entity, args) {
             if axis_carried {
                 self.record("IFC4 Axis is written as IfcRelAssociatesProfileProperties.ProfileOrientation in the analysis model frame".into());
             }
-            return Some((body, false));
+            return Some((body, 0));
         }
         let cause = self.cause(id, entity);
         let rewritten = match self.links.link(entity, args) {
-            Some(attrs) => Some((format!("IFCRELCONNECTSSTRUCTURALELEMENT({attrs})"), vec![LINK.to_string()], false)),
+            Some(attrs) => Some((format!("IFCRELCONNECTSSTRUCTURALELEMENT({attrs})"), vec![LINK.to_string()], 0)),
             None => self.varying.rewrite(id, entity, args, cause.is_some()),
         };
         // Queue the relationship only once the varying rewrite has produced an IFC4 action.
@@ -84,9 +121,9 @@ impl StructuralDiagnostics {
             self.record(message.into());
             self.carriers.write(id);
         }
-        let (body, losses, cause_dropped) = rewritten?;
+        let (body, losses, dropped) = rewritten?;
         losses.into_iter().for_each(|loss| self.record(loss));
-        Some((body, cause_dropped))
+        Some((body, dropped))
     }
 
     /// The message for an action whose CausedBy a 'Causes' relationship holds, or None.
@@ -101,8 +138,8 @@ impl StructuralDiagnostics {
         let actions: BTreeSet<u32> = self.carriers.needs_ids().chain(self.varying.needs_ids()).collect();
         for action in actions {
             let configured = self.varying.plans(action);
-            // A varying action that stays unconverted gets no relationship.
-            let caused = self.carriers.needs_id(action, configured);
+            // A varying action that stays unconverted gets no relationship; a constant one does (#11354).
+            let caused = self.carriers.needs_id(action, self.varying.converts(action));
             let relationship = if caused { let Some(id) = allocate() else { return }; Some(id) } else { None };
             // When only one id fits, converting the action takes priority over carrying CausedBy.
             let configuration = if configured { let Some(id) = allocate().or(relationship) else { return }; Some(id) } else { None };

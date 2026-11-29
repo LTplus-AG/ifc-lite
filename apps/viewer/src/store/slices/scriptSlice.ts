@@ -7,6 +7,7 @@
  * and execution results.
  */
 
+import type { ScriptResult } from '@ifc-lite/sandbox';
 import type { StateCreator } from 'zustand';
 import type { SavedScript, SaveResult } from '../../lib/scripts/persistence.js';
 import { loadSavedScripts, saveScripts, validateScriptName, canCreateScript, isScriptWithinSizeLimit } from '../../lib/scripts/persistence.js';
@@ -28,11 +29,7 @@ export interface LogEntry {
   timestamp: number;
 }
 
-export interface ScriptResult {
-  value: unknown;
-  logs: LogEntry[];
-  durationMs: number;
-}
+export type { ScriptResult } from '@ifc-lite/sandbox';
 
 export interface ScriptEditorApplyAdapter {
   apply: (
@@ -67,7 +64,6 @@ export interface ScriptFallbackOptions {
 export interface ScriptAssistantTurnSnapshot {
   content: string;
   selection: ScriptEditorSelection;
-  revision: number;
 }
 
 export interface ScriptSlice {
@@ -87,14 +83,10 @@ export interface ScriptSlice {
    */
   scriptRunSeq: number;
   /**
-   * Monotonic token bumped by `useSandbox().execute()` at the START of every
-   * run, BEFORE any await. `useSandbox()` is instantiated independently in
-   * `ScriptPanel`, `ChatPanel`, `CommandPalette` and `ExecutableCodeBlock`
-   * (each gets its own `activeSandboxRef`/closure — there is no shared
-   * per-hook state), so a per-hook-instance guard (the `runEpochRef` shape
-   * `useClash`/`useIDS`/`useCompare` use) cannot detect a SECOND run started
-   * from a DIFFERENT component instance while the first is still in flight.
-   * This lives in the store instead so every instance reads/writes the same
+   * Shared across ScriptPanel, ChatPanel, CommandPalette and ExecutableCodeBlock.
+   * useSandbox().execute() advances it before awaiting, so guards can detect
+   * runs started by another component instance.
+   * It lives in the store so every instance reads/writes the same
    * counter. A run captures the value right after bumping it and re-checks
    * it, synchronously, before every terminal store write that follows an
    * await (`setScriptResult`/`setScriptError`) — a stale run whose epoch no
@@ -475,7 +467,6 @@ export const createScriptSlice: StateCreator<ScriptSlice, [], [], ScriptSlice> =
       scriptAssistantTurnSnapshot: {
         content: state.scriptEditorContent,
         selection: state.scriptEditorSelection,
-        revision: state.scriptEditorRevision,
       },
     });
   },
@@ -492,7 +483,9 @@ export const createScriptSlice: StateCreator<ScriptSlice, [], [], ScriptSlice> =
     set({
       scriptEditorContent: snapshot.content,
       scriptEditorSelection: snapshot.selection,
-      scriptEditorRevision: snapshot.revision,
+      // Restore content, never the revision number: a client may hold a revision
+      // issued during the turn, and reusing it would let that edit hit this source.
+      scriptEditorRevision: state.scriptEditorRevision + 1,
       scriptEditorDirty: true,
       scriptAppliedOpIds: new Set(),
       scriptAssistantTurnSnapshot: null,

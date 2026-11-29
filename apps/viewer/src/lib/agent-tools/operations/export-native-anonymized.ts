@@ -13,7 +13,9 @@ import { exportMetadata } from './exports-common';
 import { MAX_RESULT_BYTES, resultBytes } from './result-limit';
 import { nativeExportTarget, nativeExportGuard, nativeArtifact, targetSchema } from './export-native-runtime';
 import { internal, invalidInput, stale, unavailable } from './refusals';
-interface Input { target_model_id: string; seed_ids: number[]; excluded_ids: number[]; excluded_types: string[]; relations: Required<RelatedEntityOptions>; anonymize: AnonymizeToggles; file_stem: string }
+// The viewer contract keeps the shared collector's default spatial ancestor walk.
+type ViewerRelations = Required<Omit<RelatedEntityOptions, 'includeSpatialAggregates'>>;
+interface Input { target_model_id: string; seed_ids: number[]; excluded_ids: number[]; excluded_types: string[]; relations: ViewerRelations; anonymize: AnonymizeToggles; file_stem: string }
 const MAX_IDS = 100000;
 const SAMPLE_LIMIT = 32;
 // Reserve for the handle, filename and wire envelope. Artifact names are capped at 500 UTF-16 units.
@@ -61,7 +63,7 @@ export const exportNativeAnonymizedOperations = [
   } satisfies JSONSchemaType<Input & { expected_included_ids: number[] }>, async (i, c) => {
     const check = nativeExportGuard(c, [i.target_model_id]); check(); const p = await prepare(i, check);
     if (JSON.stringify([...p.included].sort((a, b) => a - b)) !== JSON.stringify([...i.expected_included_ids].sort((a, b) => a - b))) throw stale('Native anonymized membership changed since preview.');
-    const out = produceAnonymizedExport({ store: p.store, fileStem: i.file_stem, includedIds: p.included, options: toAnonymizeOptions(i.anonymize) });
+    const out = await produceAnonymizedExport({ store: p.store, fileStem: i.file_stem, includedIds: p.included, options: toAnonymizeOptions(i.anonymize) });
     // Keep this projection explicit. The coordinates removed from root placements stay private (#10695).
     const { entityCount, includedRootEntityCount, prunedRelationshipIds, droppedPropertySetIds, droppedPropertyReferenceIds, warnings, zeroedPlacements } = out.result.stats;
     const diagnostics = {

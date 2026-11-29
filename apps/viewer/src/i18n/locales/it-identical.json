@@ -11,6 +11,10 @@
     "value": "{ms} ms",
     "reason": "Runtime placeholder with a unit symbol (milliseconds); no English prose."
   },
+  "agentBridge.panel.repeated": {
+    "value": "×{count}",
+    "reason": "Runtime count with a multiplication sign; no English prose."
+  },
   "alignmentSection.axisFallback": {
     "value": "IfcAlignment #{id}",
     "reason": "alignmentSection.axisFallback: IfcAlignment is the exact IFC entity name; the hash introduces the supplied entity identifier."
@@ -1239,6 +1243,10 @@
     "value": "{action} {name}",
     "reason": "repositionPanel.toggleLockAriaLabel: Joins the independently resolved action and target name; no English verb is hardcoded here."
   },
+  "repositionPanel.twoPoint.pickedRow": {
+    "value": "{label}: {x}, {y}, {z}",
+    "reason": "Runtime placeholders with mathematical notation, axis letters, version prefix or unit symbols; no English prose."
+  },
   "retainedGeometry.faces.column.area": {
     "value": "Area (m²)",
     "reason": "retainedGeometry.faces.column.area: Area is Italian; m² is the square-metre unit symbol."
@@ -1754,5 +1762,13 @@
   "cityJsonExport.sequence": {
     "value": "CityJSONSeq (.city.jsonl)",
     "reason": "Canonical interoperable file format name and extension."
+  },
+  "a2ui.noValue": {
+    "value": "—",
+    "reason": "Placeholder dash for an empty cell in an A2UI table or card; a symbol, not English prose."
+  },
+  "a2ui.table.group": {
+    "value": "{group} ({count})",
+    "reason": "Group header made only of runtime placeholders (the group value and its row count); no English prose."
   }
 }

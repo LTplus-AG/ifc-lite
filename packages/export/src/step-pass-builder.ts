@@ -33,9 +33,16 @@ import { Ifc2x3SlotFill } from './schema-converter-ifc2x3-slots.js';
 import { Ifc4SlotCheck } from './schema-converter-ifc4-slots.js';
 import { EnumReconciliation } from './schema-converter-enums.js';
 import { documentLinksApply } from './schema-converter-document-links.js';
+import { editedTimeScale } from './schema-project-time-unit.js';
 import { SourceRecords } from './schema-converter-structural-source.js';
+import { downgradesMaterial } from './schema-converter-material-referent.js';
+import { effectiveCreatedRecord } from './effective-source-record.js';
+import { readStepSlots } from './step-argument-parser.js';
+import { applySourceLineMutations } from './step-attribute-mutations.js';
 import { computeWithheldRefIds } from './schema-untranslatable.js';
 import { StyleFlatten } from './schema-style-flatten.js';
+
+import { createRetypedAssignmentFilter } from './step-retype-type-link.js';
 
 /**
  * Everything the pass literal reads that is not its own field.
@@ -84,6 +91,10 @@ export function buildExportPass(input: PassBuildInput): ExportPass {
     converting,
     sourceHeader,
     schemaToken,
+    omittedTypeAssignments: new Set(),
+    filterRetypedAssignment: applyMutations && mutationView?.getTypeMutations?.().size
+      ? createRetypedAssignmentFilter(sourceSchema, effective, dataStore.source)
+      : undefined,
     overlayActive: !!mutationView && applyMutations,
 
     // Built once entity counts are known, so the provenance item can report the
@@ -327,10 +338,11 @@ export function buildExportPass(input: PassBuildInput): ExportPass {
     georeferencingWarnings: [],
     slotFill: new Ifc2x3SlotFill(),
     ifc4Slots: new Ifc4SlotCheck(),
-    enums: new EnumReconciliation(),
+    enums: new EnumReconciliation(true),
     withheldRefIds: computeWithheldRefIds(dataStore, schema, effective),
     styleFlatten: StyleFlatten.fromStore(dataStore, sourceSchema, schema),
   };
+  pass.enums.forms.durations.upgradeScale = () => editedTimeScale(dataStore, pass.overlayActive ? mutationView : null, effective);
   // Structural and document-link prepasses read source types and references, so only an unedited full export arms them.
   // The schema pair is tested first (the document pairs include the structural ones): no other export reads the options here.
   if (documentLinksApply(sourceSchema, schema) && (!mutationView || !applyMutations) && !options.visibleOnly && !options.deltaOnly
@@ -339,6 +351,47 @@ export function buildExportPass(input: PassBuildInput): ExportPass {
     const pair = (sourceSchema === 'IFC2X3' && schema === 'IFC4') || (sourceSchema === 'IFC4' && schema === 'IFC2X3');
     if (pair) pass.enums.structural.fromStore(dataStore, sourceSchema, schema, source);
     pass.enums.documents.fromSource(source, sourceSchema, schema); // #10846
+  } else if (sourceSchema === 'IFC2X3' && schema === 'IFC4') {
+    pass.enums.structural.deferredVarying = { includeRelationships: options.includeRelationships !== false };
+  }
+  // #10763: what a downgraded IfcMaterialProperties.Material names, from the records this export
+  // writes: the effective types (retypes, deletions, overlay-created records), each record's slots as
+  // written (a source one with its edits, a created one as authored), read at conversion, after the
+  // collection phase fills `modifiedAttributes`. A record the export does not write has no type.
+  if (downgradesMaterial(sourceSchema, schema)) {
+    const source = new SourceRecords(dataStore);
+    const read = new Map<number, readonly string[] | undefined>();
+    const written = (id: number): string | undefined => {
+      // A created record this cannot read (the overlay writer, building per slot, may still write it) resolves to
+      // nothing: the IfcMaterialProperties naming it is left out, its id in the export warnings as naming an unread record.
+      if (mutationView && effective.isOverlayCreated(id)) {
+        try { return effectiveCreatedRecord(mutationView, id, sourceSchema)?.text; } catch (error) {
+          const why = error instanceof Error ? error.message : String(error);
+          pass.warnings.push(`${why.startsWith(`#${id}:`) ? why : `#${id}: ${why}`}; it was read while resolving an IfcMaterialProperties Material (#10763).`);
+          return undefined;
+        }
+      }
+      const text = source.text(id), type = source.type(id);
+      return text === undefined || !type ? undefined
+        : applySourceLineMutations(mutationView, id, text, type, pass.modifiedAttributes.get(id), sourceSchema, pass.overlayActive).text;
+    };
+    const slots = (id: number) => {
+      if (!pass.willBeEmitted(id)) return undefined;
+      if (!read.has(id)) { const text = written(id); read.set(id, text === undefined ? undefined : readStepSlots(text)?.slots); }
+      return read.get(id);
+    };
+    // A set member the export leaves out of the list. A source record counts when it is a readable material
+    // (by its source or its effective type): as Rust's `with_effective`, which drops an unreadable one from both
+    // maps, an unreadable one names no material. A created record deleted again has no source and an unknown
+    // type, only a tombstone, and the writer drops it from the list whatever it was (#11243; Rust reads the set
+    // as written, the reference already stripped). An id that never existed has neither: it names no material.
+    const gone = (id: number) => {
+      if (pass.willBeEmitted(id)) return false;
+      const type = source.type(id);
+      if (type === undefined) return effective.isDeleted(id);
+      return source.slots(id) !== undefined && [type, effective.typeOf(id)].some((t) => t?.startsWith('IFCMATERIAL'));
+    };
+    pass.enums.materials.rearm({ typeOf: (id) => (pass.willBeEmitted(id) ? effective.typeOf(id) : undefined), slots, gone });
   }
   // The same object, deliberately. See the file header.
   return pass;

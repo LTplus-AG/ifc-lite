@@ -117,6 +117,18 @@ describe('clash decisions to the host', () => {
   });
 });
 
+describe('clash runs submitted on request: failures', () => {
+  it('reports a submission whose document could not be built as failed, not submitted', async () => {
+    const submitted: ClashRunCompleteEvent[] = [];
+    offs.push(onClashRunComplete((event) => { submitted.push(event); }, { delivery: 'on-submit', resolveSlot: () => { throw new Error('host resolver bug'); } }));
+    await notifyClashRunComplete(result, context);
+    useViewerStore.setState({ clashResult: result });
+    assert.equal(await submitClashRunToHost(), 'failed');
+    assert.equal(submitted.length, 1);
+    assert.equal(submitted[0].ok, false);
+  });
+});
+
 describe('clash runs submitted on request', () => {
   it('delivers an on-submit listener nothing at publish, and the run on screen when the user submits', async () => {
     const everyRun: ClashRunCompleteEvent[] = [];

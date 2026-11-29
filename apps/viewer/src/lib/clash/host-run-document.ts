@@ -30,7 +30,7 @@ export function deliverClashRun(
   context: ClashRunHostContext,
   registrations: ReturnType<typeof clashRunRegistrations>,
   pinned: ClashRunPinned,
-): void {
+): ClashRunCompleteEvent[] {
   const built = new Map<ClashRunListenerOptions, ClashRunCompleteEvent>();
   for (const { listener, options } of registrations) {
     let event = built.get(options);
@@ -54,4 +54,5 @@ export function deliverClashRun(
     }
     deliver(listener, event);
   }
+  return [...built.values()];
 }

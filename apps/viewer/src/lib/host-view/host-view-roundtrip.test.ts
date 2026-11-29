@@ -17,7 +17,7 @@ import { useViewerStore } from '@/store';
 import type { FederatedModel } from '@/store/types';
 import { setGlobalRendererRef } from '@/lib/renderer-ref';
 import { applyView, captureView, onViewSaved, resetHostViewsForTests, saveViewToHost, hostViewSaveAvailable, type HostViewSavedEvent } from './host-view-bridge';
-import { viewpointOf } from './host-view-apply';
+import { applyHostViewAfterLoad, viewpointOf } from './host-view-apply';
 import type { HostSavedView } from './host-view';
 
 const SHARED = '3vB2YO$MX4xv5uCqZZG05x';
@@ -117,6 +117,21 @@ describe('host saved views', () => {
     assert.deepEqual({ ...again, camera: undefined }, { ...saved, camera: undefined });
     near(again.camera.position, saved.camera.position, 'saved position');
     near(again.camera.direction, saved.camera.direction, 'saved direction');
+  });
+
+  it('hides every model for an empty models.visible, as a view saved with all models hidden', async () => {
+    const report = await applyView({ version: 1, camera: { projection: 'perspective', position: [0, 0, 10], direction: [0, 0, -1], up: [0, 1, 0] }, models: { visible: [] } });
+    assert.deepEqual([...useViewerStore.getState().models.values()].map((m) => m.visible), [false, false]);
+    assert.deepEqual(report.missingModels, []);
+  });
+
+  it('does not apply a start view once another model was opened during the wait', async () => {
+    useViewerStore.getState().setHiddenEntities(new Set([6]));
+    const view: HostSavedView = { version: 1, camera: { projection: 'perspective', position: [0, 0, 10], direction: [0, 0, -1], up: [0, 1, 0] }, hidden: [{ model: 'struct', globalId: SHARED }] };
+    assert.equal(await applyHostViewAfterLoad(view, () => false), null);
+    assert.deepEqual([...useViewerStore.getState().hiddenEntities], [6], 'untouched');
+    assert.ok(await applyHostViewAfterLoad(view, () => true));
+    assert.deepEqual([...useViewerStore.getState().hiddenEntities], [1005]);
   });
 
   it('rejects a malformed view before touching the viewer', async () => {

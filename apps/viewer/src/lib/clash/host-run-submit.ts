@@ -12,7 +12,8 @@ import { useViewerStore } from '@/store';
 import { clashRunRegistrations } from './host-run-listeners';
 import { deliverPublished, lastPublishedClashRun } from './host-run-publish';
 
-export type ClashRunSubmitOutcome = 'submitted' | 'no-listener' | 'no-run';
+/** `failed`: the run document could not be built, so the host got `{ ok: false, error }` instead. */
+export type ClashRunSubmitOutcome = 'submitted' | 'failed' | 'no-listener' | 'no-run';
 
 export async function submitClashRunToHost(): Promise<ClashRunSubmitOutcome> {
   const registrations = clashRunRegistrations('on-submit');
@@ -20,6 +21,6 @@ export async function submitClashRunToHost(): Promise<ClashRunSubmitOutcome> {
   const published = lastPublishedClashRun();
   // Only the run the panel shows: a cleared or replaced result is not submitted under the new one's name.
   if (!published || useViewerStore.getState().clashResult !== published.result) return 'no-run';
-  await deliverPublished(published.result, published.context, registrations);
-  return 'submitted';
+  const events = await deliverPublished(published.result, published.context, registrations);
+  return events.every((event) => event.ok) ? 'submitted' : 'failed';
 }

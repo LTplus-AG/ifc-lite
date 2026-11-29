@@ -22,7 +22,6 @@ import type { ResultScope } from '@/components/viewer/result/ScopeControl';
 import { AnalysisExportMenu } from '@/components/viewer/analysis/AnalysisExportMenu';
 import { useBcfDraftActions } from '@/components/viewer/bcf/useBcfDraftActions';
 import type { Clash } from '@ifc-lite/clash';
-import { ClashHostSubmitButton } from './ClashHostSubmitButton';
 
 const EMPTY_SCOPE: ClashBcfScopeIds = { selected: new Set(), filtered: new Set() };
 
@@ -63,7 +62,6 @@ export function ClashExportActions({ selectedId, creatingTopic, createBcfTopic, 
 
   return (
     <div className="ml-auto flex items-center gap-1 shrink-0">
-      <ClashHostSubmitButton />
       <Button
         variant="ghost"
         size="sm"

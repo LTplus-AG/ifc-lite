@@ -69,12 +69,11 @@ export function useProcessedModelAutoload(): void {
       const taken = ++requestsTaken;
       const view = startViewOf(request);
       // The configuration's saved view, once this request's models loaded; never after a newer request.
-      const showStartView = () => {
-        // Still this request's models: no newer request, and the primary is the one it asked for (not a file opened meanwhile).
-        const primary = isFederationRequest(request) ? request.slots[0]?.sha256 : request.sha256;
-        const shown = [...useViewerStore.getState().models.values()].some(model => model.processedModel?.sha256 === primary);
-        if (view && taken === requestsTaken && shown) void applyStartView(view);
-      };
+      // Still this request's models: no newer request, and the primary is the one it asked for (not a file opened meanwhile).
+      const primary = isFederationRequest(request) ? request.slots[0]?.sha256 : request.sha256;
+      const isCurrent = () => taken === requestsTaken && [...useViewerStore.getState().models.values()].some(model => model.processedModel?.sha256 === primary);
+      // Checked now and again once the models settled, inside applyStartView.
+      const showStartView = () => { if (view && isCurrent()) void applyStartView(view, isCurrent); };
       const attempt = () => {
         markLoadIntent();
         // Replay-safe (a request, no user gesture): Retry on the unsupported card may re-run it.

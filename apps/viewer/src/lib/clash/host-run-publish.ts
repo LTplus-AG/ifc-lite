@@ -74,7 +74,7 @@ const asError = (err: unknown): Error => (err instanceof Error ? err : new Error
 export function notifyClashRunComplete(result: ClashResult, context: ClashRunHostContext): Promise<void> {
   // Kept for "Submit to host" only while such a host listens, so no run outlives its models otherwise.
   lastPublished = clashRunRegistrations('on-submit').length > 0 ? { result, context: captureContext(context) } : null;
-  return deliverPublished(result, context, clashRunRegistrations());
+  return deliverPublished(result, context, clashRunRegistrations()).then(() => undefined);
 }
 
 /** The latest published run, while a host waits for submitted runs. */
@@ -85,8 +85,8 @@ const captureContext = (context: ClashRunHostContext): ClashRunHostContext =>
   ({ ...context, presets: [...context.presets], exclusionRules: [...context.exclusionRules] });
 
 /** Deliver one published run to the given registrations (every-run at publish, on-submit when the user submits). */
-export function deliverPublished(result: ClashResult, context: ClashRunHostContext, registrations: ReturnType<typeof clashRunRegistrations>): Promise<void> {
-  if (registrations.length === 0) return Promise.resolve();
+export function deliverPublished(result: ClashResult, context: ClashRunHostContext, registrations: ReturnType<typeof clashRunRegistrations>): Promise<ClashRunCompleteEvent[]> {
+  if (registrations.length === 0) return Promise.resolve([]);
   const captured = captureContext(context);
   const pinned: ClashRunPinned = new Map();
   for (const { options } of registrations) {
@@ -106,6 +106,7 @@ export function deliverPublished(result: ClashResult, context: ClashRunHostConte
       console.error('[clash] host run document builder failed to load', err);
       const event: ClashRunCompleteEvent = Object.freeze({ ok: false, error: asError(err) });
       for (const { listener } of registrations) deliverClashRunEvent(listener, event);
+      return [event];
     },
   );
 }

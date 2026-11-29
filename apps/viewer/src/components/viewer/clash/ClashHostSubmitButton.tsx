@@ -27,6 +27,7 @@ export function ClashHostSubmitButton() {
     try {
       const outcome = await submitClashRunToHost();
       if (outcome === 'submitted') toast.success(t('clashTools.host.submitted'));
+      else if (outcome === 'failed') toast.error(t('clashTools.host.failed'));
       else toast.info(t('clashTools.host.noRun'));
     } catch (err) {
       console.error('[clash] the run could not be submitted', err);

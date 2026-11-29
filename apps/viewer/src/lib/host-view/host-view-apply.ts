@@ -78,8 +78,9 @@ export function applyHostView(view: HostSavedView): HostViewApplyReport {
     const shown = new Set(view.models.visible);
     const state = useViewerStore.getState();
     report.missingModels = view.models.visible.filter((id) => !state.models.has(id));
-    // A list that names none of the loaded models (e.g. a single model reopened under a new id) is not applied.
-    if (report.missingModels.length < view.models.visible.length || state.models.size === 0) {
+    // A list that names none of the loaded models (e.g. a single model reopened under a new id) is not
+    // applied; an empty list is applied: every model hidden.
+    if (view.models.visible.length === 0 || report.missingModels.length < view.models.visible.length) {
       for (const [id, model] of state.models) {
         if (model.visible !== shown.has(id)) state.setModelVisibility(id, shown.has(id));
       }
@@ -123,7 +124,7 @@ const nextFrame = () => new Promise<void>((resolve) => {
  * frame in which the load's own camera fit runs, so that fit cannot replace
  * the view's camera.
  */
-export async function applyHostViewAfterLoad(view: HostSavedView, timeoutMs = 120_000): Promise<HostViewApplyReport> {
+export async function applyHostViewAfterLoad(view: HostSavedView, isCurrent: () => boolean = () => true, timeoutMs = 120_000): Promise<HostViewApplyReport | null> {
   if (!loadsSettled()) {
     await new Promise<void>((resolve, reject) => {
       let unsubscribeStore = () => {};
@@ -143,5 +144,6 @@ export async function applyHostViewAfterLoad(view: HostSavedView, timeoutMs = 12
   }
   await nextFrame();
   await nextFrame();
-  return applyHostView(view);
+  // Checked again after the wait: a model opened meanwhile must not get this view.
+  return isCurrent() ? applyHostView(view) : null;
 }

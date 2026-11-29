@@ -92,9 +92,12 @@ export async function saveViewToHost(): Promise<HostViewSavedEvent> {
  * loaded. The autoload calls it only for the request that carried the view,
  * so a newer model request (a file the user opened) never gets it.
  */
-export function applyStartView(view: HostSavedView): Promise<void> {
-  return runtime().then(({ applyHostViewAfterLoad }) => applyHostViewAfterLoad(view)).then(
-    (report) => { if (report.missingModels.length || report.missingElements) console.info('[viewer config] open.view applied in part', report); },
+export function applyStartView(view: HostSavedView, isCurrent: () => boolean): Promise<void> {
+  return runtime().then(({ applyHostViewAfterLoad }) => applyHostViewAfterLoad(view, isCurrent)).then(
+    (report) => {
+      if (!report) console.info('[viewer config] open.view not applied: another model was opened');
+      else if (report.missingModels.length || report.missingElements) console.info('[viewer config] open.view applied in part', report);
+    },
     (err: unknown) => { console.error('[viewer config] open.view could not be applied', err); },
   );
 }

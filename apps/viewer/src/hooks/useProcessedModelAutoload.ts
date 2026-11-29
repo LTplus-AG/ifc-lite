@@ -29,7 +29,7 @@ import { useTranslation } from '@/i18n';
 import { markLoadIntent } from '@/lib/load-intent';
 import { normalizeProcessedModelHash, processedModelSize } from '@ifc-lite/server-client';
 import { isFederationRequest, onProcessedModelRequest, processedModelId, openProcessedModelFromUrl, startViewOf, startViewScope, takeProcessedModelRequest, type ProcessedModelRequest, type StartViewScope } from '@/lib/processed-model';
-import { applyStartView } from '@/lib/host-view/host-view-bridge';
+import { applyStartView, reportStartView, type StartViewOutcome } from '@/lib/host-view/host-view-bridge';
 
 /** The model `?processed=` names, `'malformed'` when the hash is not one, `null` when the parameter is absent. */
 export function processedModelFromQuery(search: string): ProcessedModelRequest | 'malformed' | null {
@@ -72,13 +72,22 @@ export function useProcessedModelAutoload(): void {
       // What the view applies to: exactly this request's models, no newer request (startViewScope). Read now
       // and again once the models settled; a partial federation gets the view on the slots that loaded.
       const scope = (): StartViewScope => taken === requestsTaken ? startViewScope(request, useViewerStore.getState().models.values()) : { state: 'none' };
-      const showStartView = () => { if (view && scope().state !== 'none') void applyStartView(view, scope); };
+      // Every configured view ends in exactly one reported outcome: applied (complete or partial), dropped or failed.
+      let settled = !view;
+      const endStartView = (outcome: StartViewOutcome) => { if (!settled) { settled = true; reportStartView(outcome); } };
+      const showStartView = () => {
+        if (settled || !view) return;
+        if (scope().state === 'none') { endStartView({ state: 'dropped' }); return; }
+        settled = true;
+        void applyStartView(view, scope);
+      };
+      const startViewFailed = (error: unknown) => endStartView({ state: 'failed', error: error instanceof Error ? error.message : String(error) });
       const attempt = () => {
         markLoadIntent();
         // Replay-safe (a request, no user gesture): Retry on the unsupported card may re-run it.
         if (!guardWebGpu(attempt, { replay: 'free' })) return;
         // A stable id, like a federation's slot ids: a saved view names the model by it and finds it again on reopen.
-        if (!isFederationRequest(request)) { void loadProcessedModel(request, { kind: 'primary', modelId: processedModelId(request.sha256) }).then(showStartView); return; }
+        if (!isFederationRequest(request)) { void loadProcessedModel(request, { kind: 'primary', modelId: processedModelId(request.sha256) }).then(showStartView, startViewFailed); return; }
         // Its own chunk: only a host that configures a federation needs it. A newer request or primary load
         // (a file the user opens) that started while it loads wins: the federation then never starts.
         const newer = watchLoadSupersession('primary');
@@ -86,10 +95,10 @@ export function useProcessedModelAutoload(): void {
           openPrimary: (model, modelId, options) => loadProcessedModel(model, { kind: 'primary', modelId }, options),
           addSlot: addProcessedModel,
         }); }).then(outcome => {
-          if (!outcome) { console.info(`[viewer config] Federation ${request.id} not opened: a newer model request replaced it`); return; }
+          if (!outcome) { console.info(`[viewer config] Federation ${request.id} not opened: a newer model request replaced it`); endStartView({ state: 'dropped' }); return; }
           showStartView();
           if (outcome.failed.length || outcome.skipped.length) console.info(`[viewer config] Federation ${request.id}: ${outcome.loaded.length} loaded, ${outcome.failed.length} failed, ${outcome.skipped.length} not started`);
-        }, (error: unknown) => console.error(`[viewer config] Federation ${request.id} could not be opened`, error));
+        }, (error: unknown) => { console.error(`[viewer config] Federation ${request.id} could not be opened`, error); startViewFailed(error); });
       };
       attempt();
     };

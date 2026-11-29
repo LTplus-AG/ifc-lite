@@ -16,7 +16,7 @@ import { Camera, type Renderer } from '@ifc-lite/renderer';
 import { clashReviewKey, type Clash, type ClashResult } from '@ifc-lite/clash';
 import { useViewerStore } from '@/store';
 import { setGlobalRendererRef } from '@/lib/renderer-ref';
-import { applyStartView, applyView, captureView, onViewSaved, resetHostViewsForTests, saveViewToHost } from '@/lib/host-view/host-view-bridge';
+import { applyStartView, applyView, reportStartView, captureView, onViewSaved, resetHostViewsForTests, saveViewToHost } from '@/lib/host-view/host-view-bridge';
 import { onClashRunComplete } from '@/lib/clash/host-run-listeners';
 import { notifyClashRunComplete } from '@/lib/clash/host-run-document';
 import { onClashDecision, resetClashDecisionsForTests } from '@/lib/clash/host-decisions';
@@ -51,6 +51,7 @@ interface Posted { message: { source: string; type: string; payload: Record<stri
 let posted: Posted[];
 let deliver: (event: { origin: string; source: unknown; data: unknown }) => void;
 let stop: () => void;
+const hashes = new Map<string, string>();
 const parent = { postMessage: (message: unknown, origin: string) => { posted.push({ message: message as Posted['message'], origin }); } };
 const env: BridgeEnvironment = { target: parent, listen: (listener) => { deliver = listener; return () => {}; } };
 const ofType = (type: string) => posted.filter((p) => p.message.type === type).map((p) => p.message.payload);
@@ -63,13 +64,14 @@ async function replies(n: number) {
 
 beforeEach(() => {
   posted = [];
+  hashes.clear(); hashes.set('arch', SHA); hashes.set('struct', 'b'.repeat(64));
   resetHostViewsForTests();
   const camera = new Camera();
   camera.setPosition(0, 4, 10);
   camera.setTarget(0, 0, 0);
   setGlobalRendererRef({ current: { getCamera: () => camera } as unknown as Renderer });
   useViewerStore.setState({ models: new Map(), geometryResult: null, ifcDataStore: null, hiddenEntities: new Set(), isolatedEntities: null, clashReviews: new Map(), clashResult: null });
-  stop = startHostBridge({ origin: HOST }, handle, federation, env);
+  stop = startHostBridge({ origin: HOST }, handle, federation, (id) => hashes.get(id) ?? null, env);
 });
 
 afterEach(() => {
@@ -95,6 +97,22 @@ describe('host window-message bridge', () => {
     const again = (await replies(2))[1];
     assert.equal(again.ok, true);
     assert.deepEqual((again.result as typeof view).camera.position.map((n) => Math.round(n * 1e6) / 1e6), view.camera.position.map((n) => Math.round(n * 1e6) / 1e6));
+  });
+
+  it('pins a slot only when the open model holds that slot\'s result (slot id and hash)', async () => {
+    hashes.set('struct', 'c'.repeat(64)); // struct holds another result than its slot names
+    await notifyClashRunComplete(result, { models, presets: [], exclusions: new Set(), exclusionRules: [], tagInputs: null, rules: [], elementTypes: [] });
+    useViewerStore.setState({ clashResult: result });
+    await submitClashRunToHost();
+    const [run] = ofType('clash-run');
+    const document = run.document as { manifest: { slots: Array<{ slot: string; sha256: string | null }> } };
+    assert.deepEqual(document.manifest.slots.map((s) => [s.slot, s.sha256]), [['arch', SHA], ['struct', null]]);
+  });
+
+  it('tells the host about a start view that ended before it could apply', () => {
+    reportStartView({ state: 'dropped' });
+    reportStartView({ state: 'failed', error: 'load failed' });
+    assert.deepEqual(ofType('start-view'), [{ state: 'dropped' }, { state: 'failed', error: 'load failed' }]);
   });
 
   it('tells the host how the configured start view went, partial included', async () => {

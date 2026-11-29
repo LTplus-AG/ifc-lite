@@ -113,6 +113,12 @@ export async function saveViewToHost(): Promise<HostViewSavedEvent> {
  * loaded. The autoload calls it only for the request that carried the view,
  * so a newer model request (a file the user opened) never gets it.
  */
+/** Report a start view that ends without being applied (superseded first, or its load failed). */
+export function reportStartView(outcome: StartViewOutcome): void {
+  console.info('[viewer config] open.view', outcome);
+  startViewListener?.(outcome);
+}
+
 export function applyStartView(view: HostSavedView, scope: () => StartViewScope): Promise<StartViewOutcome> {
   let applied: StartViewScope = { state: 'none' };
   // The scope is read again once the loads settled: that is what the view is applied to.
@@ -124,8 +130,8 @@ export function applyStartView(view: HostSavedView, scope: () => StartViewScope)
     (err: unknown): StartViewOutcome => ({ state: 'failed', error: asError(err).message }),
   ).then((outcome) => {
     // Never reported as complete when a slot is missing; the slots keep their own failure rows.
-    if (outcome.state !== 'complete') console.info('[viewer config] open.view', outcome);
-    startViewListener?.(outcome);
+    if (outcome.state === 'complete') startViewListener?.(outcome);
+    else reportStartView(outcome);
     return outcome;
   });
 }

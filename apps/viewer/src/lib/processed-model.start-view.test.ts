@@ -13,11 +13,15 @@ describe('requestStillShown (the start view applies only to the request\'s own m
     { slot: 'arch', label: 'A', sha256: A, bytes: 1, name: 'a.ifc', visible: true },
     { slot: 'struct', label: 'S', sha256: B, bytes: 1, name: 'b.ifc', visible: true },
   ] };
-  it('holds for the configured single model alone', () => {
-    assert.equal(requestStillShown(single, [{ id: 'm1', processedModel: { sha256: A } }]), true);
+  const SINGLE_ID = 'processed:' + A;
+  it('holds for the configured single model alone, under its stable id', () => {
+    assert.equal(requestStillShown(single, [{ id: SINGLE_ID, processedModel: { sha256: A } }]), true);
+  });
+  it('fails for a model with the right hash under another id (hash alone is never identity)', () => {
+    assert.equal(requestStillShown(single, [{ id: 'm1', processedModel: { sha256: A } }]), false);
   });
   it('fails for a single model once a user file joined, even one added before its load finished', () => {
-    assert.equal(requestStillShown(single, [{ id: 'm1', processedModel: { sha256: A } }, { id: 'user-file' }]), false);
+    assert.equal(requestStillShown(single, [{ id: SINGLE_ID, processedModel: { sha256: A } }, { id: 'user-file' }]), false);
     assert.equal(requestStillShown(single, [{ id: 'user-file' }]), false);
     assert.equal(requestStillShown(single, []), false);
   });
@@ -26,6 +30,12 @@ describe('requestStillShown (the start view applies only to the request\'s own m
     assert.equal(requestStillShown(federation, slots), true);
     assert.equal(requestStillShown(federation, [...slots, { id: 'user-file' }]), false);
     assert.equal(requestStillShown(federation, [{ id: 'struct', processedModel: { sha256: B } }]), false, 'primary gone');
+  });
+  it('matches slots by id and hash, so two slots holding the same result are not confused', () => {
+    const twins = { ...federation, slots: [{ ...federation.slots[0] }, { ...federation.slots[1], sha256: A }] };
+    assert.equal(requestStillShown(twins, [{ id: 'struct', processedModel: { sha256: A } }]), false, 'the primary arch is gone though struct has its hash');
+    assert.equal(requestStillShown(twins, [{ id: 'arch', processedModel: { sha256: A } }, { id: 'struct', processedModel: { sha256: A } }]), true);
+    assert.equal(requestStillShown(federation, [{ id: 'arch', processedModel: { sha256: A } }, { id: 'struct', processedModel: { sha256: A } }]), false, 'struct holds another result than its slot names');
   });
 });
 

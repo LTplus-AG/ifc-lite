@@ -201,11 +201,14 @@ export function requestStillShown(
 ): boolean {
   const list = [...models];
   if (isFederationRequest(request)) {
-    const slots = new Set(request.slots.map(slot => slot.slot));
-    const primary = request.slots[0]?.sha256;
-    return list.some(model => model.processedModel?.sha256 === primary) && list.every(model => slots.has(model.id));
+    // Identity is slot id AND hash, never hash alone: two slots may hold the same stored result.
+    const slots = new Map(request.slots.map(slot => [slot.slot, slot.sha256]));
+    const own = (model: { id: string; processedModel?: { sha256: string } }) => slots.has(model.id) && model.processedModel?.sha256 === slots.get(model.id);
+    const primary = request.slots[0];
+    return !!primary && list.some(model => model.id === primary.slot && own(model)) && list.every(own);
   }
-  return list.length > 0 && list.every(model => model.processedModel?.sha256 === request.sha256);
+  const id = processedModelId(request.sha256);
+  return list.length > 0 && list.every(model => model.id === id && model.processedModel?.sha256 === request.sha256);
 }
 
 /**

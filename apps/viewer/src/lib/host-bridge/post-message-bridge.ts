@@ -84,6 +84,8 @@ export function startHostBridge(
   host: ViewerHostBridgeConfig,
   handle: BridgedHandle,
   federation: ProcessedFederationStart | undefined,
+  /** The stored-result hash of an open model, to pin a slot only when id and hash both match. */
+  hashOf: (modelId: string) => string | null,
   env: BridgeEnvironment = defaultEnvironment(),
 ): () => void {
   const { target } = env;
@@ -103,8 +105,9 @@ export function startHostBridge(
   const options: ClashRunListenerOptions = {
     delivery: host.clashRuns ?? 'on-submit',
     resolveSlot: (model) => {
+      // Slot id AND hash: a model under a slot id that holds another result is not that slot's version.
       const slot = slots.get(model.id);
-      return slot ? { slot: slot.slot, sha256: slot.sha256, label: slot.label } : null;
+      return slot && hashOf(model.id) === slot.sha256 ? { slot: slot.slot, sha256: slot.sha256, label: slot.label } : null;
     },
   };
   const stops = [

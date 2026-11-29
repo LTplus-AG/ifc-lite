@@ -61,8 +61,8 @@ export function subscribeHostViewSave(notify: () => void): () => void {
   return () => { availability.delete(notify); };
 }
 
-/** The only dynamic import here (see host-view-runtime.ts). */
-const runtime = () => import('./host-view-runtime');
+/** The only dynamic import here, through a trampoline that keeps the runtime's preload list out of the eager chunk. */
+const runtime = () => import('./host-view-load').then(({ loadHostViewRuntime }) => loadHostViewRuntime());
 
 /** The current view, in the shape `applyView` and `open.view` accept. Rejects before the renderer is ready. */
 export function captureView(): Promise<HostSavedView> {

@@ -321,10 +321,9 @@
             async move { cache.remove_by_key_prefix("cancelme").await }
         });
 
-        // Wait for the reclaim phase to actually take the lock. The
-        // index-removal phase before it runs unlocked by design, so "the
-        // lock is held" is the observable that says we are inside the window
-        // this test is about.
+        // Wait for the removal pass to actually take the lock: "the lock is
+        // held" is the observable that says we are inside the window this
+        // test is about.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while cache.write_gc_lock.try_read().is_ok() {
             assert!(

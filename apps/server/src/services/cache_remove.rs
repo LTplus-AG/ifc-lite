@@ -12,7 +12,6 @@ use super::cache::DiskCache;
 use crate::error::ApiError;
 use std::path::PathBuf;
 use std::sync::Arc;
-use tokio::sync::OwnedSemaphorePermit;
 
 /// `Retry-After` handed to a caller whose removal was shed because another
 /// walk was in flight. Removal is idempotent and retry-safe, so shedding
@@ -131,56 +130,18 @@ impl DiskCache {
             tracing::warn!("Cache index walk already in flight; shedding this one");
             ApiError::Overloaded { retry_after_secs: INDEX_WALK_RETRY_AFTER_SECS }
         })?;
-        let cache_dir = self.cache_dir.clone();
         let prefix = format!("{key_prefix}-");
         let exact = key_prefix.to_string();
-        let (prefix_phase2, exact_phase2) = (prefix.clone(), exact.clone());
 
-        // PHASE 1 -- index-entry removals, deliberately OUTSIDE the exclusion
-        // lock. Removing an index entry can only orphan a blob (wasted disk,
-        // never a corrupt read); it cannot unlink content a concurrent writer
-        // is committing. Only phase 2 below races `cacache::write`'s two-step
-        // commit, so only phase 2 excludes writers.
-        //
-        // `cacache` only exposes a synchronous index iterator (it walks the
-        // index directory on disk), so this runs on a blocking thread rather
-        // than stalling the async runtime. Integrities are tracked by their
-        // string form (`Integrity` itself carries no `Hash`/`Eq` impl) and
-        // re-parsed just before the hash-addressed removal call, which is the
-        // only place that needs the typed value.
-        // The walk permit rides in the closure and comes back out with the
-        // result, so it covers exactly the blocking work: dropped request
-        // future or not, phase 1 holds it until phase 1 ends, and a dropped
-        // `JoinHandle` between the phases releases it without starting phase 2.
-        let (removed_integrities, walk_permit): (Vec<String>, OwnedSemaphorePermit) =
-            tokio::task::spawn_blocking(move || {
-            let mut removed = Vec::new();
-            for entry in cacache::list_sync(&cache_dir) {
-                // A walk that cannot complete is a real failure, not an
-                // empty cache: swallowing it here would under-count
-                // `deleted` and report a partial invalidation as a complete
-                // `200`. (An individual index LINE that fails to read or
-                // parse never reaches us -- cacache drops those silently --
-                // so this catches walk failures and non-`NotFound` bucket
-                // open failures, not corruption within a bucket.)
-                let meta = match entry {
-                    Ok(meta) => meta,
-                    Err(e) => match classify_index_walk_error(&cache_dir, e) {
-                        Some(err) => return Err(err),
-                        None => break,
-                    },
-                };
-                if (meta.key == exact || meta.key.starts_with(&prefix))
-                    && cacache::remove_sync(&cache_dir, &meta.key).is_ok()
-                {
-                    removed.push(meta.integrity.to_string());
-                }
-            }
-            Ok::<_, ApiError>((removed, walk_permit))
-        })
-        .await??;
-
-        // PHASE 2 -- blob reclaim, under exclusion. The guard is OWNED and
+        // One pass, under exclusion: walk the WHOLE index before removing any
+        // row, then remove the matches and reclaim their blobs. An earlier
+        // version removed rows in an unlocked first pass as it walked; a walk
+        // error after some removals returned before any reclaim, and with
+        // those rows gone no later pass could find their blobs again. The
+        // locked walk was already a full walk (it rebuilds the reference set
+        // and sweeps matches a writer committed meanwhile), so the unlocked
+        // pass bought little.
+        // The guard is OWNED and
         // moved into the blocking closure rather than held by this async fn:
         // a request future can be dropped mid-flight (`TimeoutLayer` firing,
         // a client disconnecting) and Tokio DETACHES a started
@@ -195,24 +156,9 @@ impl DiskCache {
             let _guard = guard;
             let _walk_permit = walk_permit;
 
-            // A SECOND walk, not the one phase 1 made. Phase 1 ran before the
-            // lock was taken, so this walk does two jobs the first cannot:
-            //
-            //  - it sweeps up any MATCHING entry that a writer committed
-            //    while phase 1 was scanning past it. Without this, narrowing
-            //    the lock would let a concurrent cache fill survive the
-            //    `DELETE` that was supposed to remove it; with it, every
-            //    entry committed before the lock was acquired is removed,
-            //    which is the guarantee holding the lock over both phases
-            //    used to give.
-            //  - it rebuilds "what is still referenced" under exclusion. Its
-            //    phase-1 equivalent would be stale: an entry committed
-            //    between that walk and this acquisition would be missing from
-            //    the set, and its blob unlinked out from under a live entry.
             remove_matching_and_reclaim(
                 &cache_dir,
-                |meta| meta.key == exact_phase2 || meta.key.starts_with(&prefix_phase2),
-                removed_integrities,
+                |meta| meta.key == exact || meta.key.starts_with(&prefix),
             )
         })
         .await?
@@ -220,10 +166,8 @@ impl DiskCache {
 }
 
 /// The exclusive half of a removal: walk the index, remove every row
-/// `matches` selects, then unlink the content blobs of those rows (and of
-/// any `removed_integrities` an earlier, unlocked pass already removed) that
-/// no surviving row still references. Returns the number of rows removed in
-/// all, earlier pass included.
+/// `matches` selects, then unlink the content blobs of those rows that no
+/// surviving row still references. Returns the number of rows removed.
 ///
 /// The CALLER must hold `write_gc_lock.write()` for the whole call, owned by
 /// the blocking closure that makes it (see `remove_by_key_prefix`'s phase 2
@@ -234,8 +178,8 @@ impl DiskCache {
 pub(super) fn remove_matching_and_reclaim(
     cache_dir: &std::path::Path,
     matches: impl Fn(&cacache::Metadata) -> bool,
-    mut removed_integrities: Vec<String>,
 ) -> Result<usize, ApiError> {
+    let mut removed_integrities = Vec::new();
     let mut still_referenced = std::collections::HashSet::new();
     // Deliberately NOT `classify_index_walk_error`: this walk decides which
     // blobs nothing references any more, so a walk that stops early reads as

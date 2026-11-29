@@ -103,7 +103,7 @@ impl DiskCache {
         tokio::task::spawn_blocking(move || {
             let _guard = guard;
             let _walk_permit = walk_permit;
-            remove_matching_and_reclaim(&cache_dir, |meta| meta.time < cutoff, Vec::new())
+            remove_matching_and_reclaim(&cache_dir, |meta| meta.time < cutoff)
         })
         .await?
     }

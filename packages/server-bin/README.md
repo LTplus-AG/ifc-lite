@@ -54,7 +54,7 @@ npx @ifc-lite/server-bin
 | `REQUEST_TIMEOUT_SECS` | `300` | Per-request timeout |
 | `INITIAL_BATCH_SIZE` | `100` | First streaming batch size (snappy first paint) |
 | `MAX_BATCH_SIZE` | `1000` | Steady-state streaming batch size (throughput) |
-| `CACHE_MAX_AGE_DAYS` | `7` | Cache entries written more than this many days ago are misses on read and are deleted by a sweep that runs at startup and then hourly; a re-parse writes a fresh entry. `0` keeps entries until deleted. Needs a server binary from this release or later: an older fallback binary (see [Falling back](#falling-back)) ignores it and never expires entries |
+| `CACHE_MAX_AGE_DAYS` | `7` | Cache entries written more than this many days ago are misses on read and are deleted by a sweep that runs at startup and then hourly; a re-parse writes a fresh entry. `0` keeps entries until deleted. Needs a server binary from this release or later: an older fallback binary (see [When a version has no release binaries](#when-a-version-has-no-release-binaries)) ignores it and never expires entries |
 | `CORS_ORIGINS` | `http://localhost:3000`, `:5173` and the `127.0.0.1` equivalents | Comma-separated allowed origins (`*` for all, development only) |
 | `IFC_SERVER_API_TOKEN` (or `API_TOKEN`) | unset | Bearer token required on the parse and cache routes; unset leaves them open and logs a warning. Health stays open |
 | `IFC_STREAM_IDLE_TIMEOUT_SECS` | `600` | Close a connection whose socket write makes no progress this long (`0` disables) |

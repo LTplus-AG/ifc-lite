@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, it, expect } from 'vitest';
-import { parseServerArgs, flagForEnvVar, SERVER_ENV_VARS, UsageError } from '../src/server-args.js';
+import { parseServerArgs, SERVER_ENV_VARS, UsageError } from '../src/server-args.js';
 
 describe('parseServerArgs - flags become the environment variables the server reads', () => {
   it('maps each flag to its variable, in both --flag value and --flag=value form', () => {
@@ -24,11 +24,32 @@ describe('parseServerArgs - flags become the environment variables the server re
     expect(binaryArgs).toEqual([]);
   });
 
-  it('covers every listed variable with its kebab-case flag', () => {
-    for (const name of SERVER_ENV_VARS) {
-      const { env } = parseServerArgs([flagForEnvVar(name), 'x']);
-      expect(env).toEqual({ [name]: 'x' });
+  it('covers every listed variable with its documented flag', () => {
+    // Written out by hand, not derived with flagForEnvVar: these are the
+    // spellings the README and --help promise.
+    const documented: Record<string, string> = {
+      '--port': 'PORT',
+      '--rust-log': 'RUST_LOG',
+      '--max-file-size-mb': 'MAX_FILE_SIZE_MB',
+      '--worker-threads': 'WORKER_THREADS',
+      '--cache-dir': 'CACHE_DIR',
+      '--cache-max-age-days': 'CACHE_MAX_AGE_DAYS',
+      '--request-timeout-secs': 'REQUEST_TIMEOUT_SECS',
+      '--initial-batch-size': 'INITIAL_BATCH_SIZE',
+      '--max-batch-size': 'MAX_BATCH_SIZE',
+      '--cors-origins': 'CORS_ORIGINS',
+      '--ifc-stream-idle-timeout-secs': 'IFC_STREAM_IDLE_TIMEOUT_SECS',
+      '--ifc-max-concurrent-parses': 'IFC_MAX_CONCURRENT_PARSES',
+      '--ifc-mem-budget-mb': 'IFC_MEM_BUDGET_MB',
+      '--ifc-admission-queue-depth': 'IFC_ADMISSION_QUEUE_DEPTH',
+      '--ifc-admission-queue-timeout-secs': 'IFC_ADMISSION_QUEUE_TIMEOUT_SECS',
+      '--ifc-mem-shed-pct': 'IFC_MEM_SHED_PCT',
+      '--ifc-metrics-enabled': 'IFC_METRICS_ENABLED',
+    };
+    for (const [flag, name] of Object.entries(documented)) {
+      expect(parseServerArgs([flag, 'x']).env).toEqual({ [name]: 'x' });
     }
+    expect([...SERVER_ENV_VARS].sort()).toEqual(Object.values(documented).sort());
   });
 
   it('keeps a value with "=" or a leading single dash intact', () => {

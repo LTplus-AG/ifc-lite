@@ -30,7 +30,7 @@ export function readInfluxConfig(): InfluxConfig {
 
 export function saveInfluxConfig(config: InfluxConfig, token: string): void {
   // Refused connection fields must not overwrite the last usable configuration.
-  if (configFields.some(key => containsInfluxToken(config[key], token))) return;
+  if (textConfigFields.some(key => containsInfluxToken(config[key], token))) return;
   // Persist only what the query would accept: this refuses URL userinfo, query strings
   // (e.g. `?token=`), fragments and other rejected values in one place.
   if (!isQueryable(config)) return;

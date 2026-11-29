@@ -156,3 +156,9 @@ test('#11991 an unknown saved matchAttribute falls back to GlobalId', () => {
   localStorage.setItem(INFLUX_CONFIG_KEY, JSON.stringify({ ...DEFAULT_INFLUX_CONFIG, matchAttribute: 'Name' }));
   assert.equal(readInfluxConfig().matchAttribute, 'Name');
 });
+
+test('#11991 the closed matchAttribute choice is not scanned for the token', () => {
+  const config = { ...DEFAULT_INFLUX_CONFIG, url: 'https://influx.example.com', org: 'o', bucket: 'b', measurement: 'm', field: 'f', matchAttribute: 'Name' as const };
+  saveInfluxConfig(config, 'Name');
+  assert.equal(JSON.parse(localStorage.getItem(INFLUX_CONFIG_KEY)!).matchAttribute, 'Name');
+});

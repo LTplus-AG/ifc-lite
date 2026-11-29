@@ -78,6 +78,7 @@
   "packages/spatial": 0,
   "packages/tiles3d": 0,
   "packages/timing-ladder": 0,
+  "packages/validate": 3,
   "packages/viewer": 0,
   "packages/wasm-lifecycle": 0,
   "packages/world-frame-fixtures": 0

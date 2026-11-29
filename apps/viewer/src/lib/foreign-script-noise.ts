@@ -8,6 +8,8 @@ interface StackFrameLike {
 }
 
 interface ExceptionLike {
+  value?: unknown;
+  mechanism?: { handled?: unknown };
   stacktrace?: { frames?: unknown };
 }
 
@@ -47,16 +49,25 @@ export function shouldSuppressForeignScriptNoise(
 
   const origin = globalThis.location?.origin;
   for (const entry of list) {
-    const frames = (entry as ExceptionLike | null)?.stacktrace?.frames;
+    const { value, mechanism, stacktrace } = (entry ?? {}) as ExceptionLike;
+    const frames = stacktrace?.frames;
+    const walletMessage = mechanism?.handled === false && typeof value === 'string'
+      && /window\.(?:ethereum|solana|phantom|tronWeb)\b/i.test(value);
+    if (walletMessage && (!Array.isArray(frames) || frames.length === 0)) continue;
     if (!Array.isArray(frames) || frames.length === 0) return false;
+    let hasViewerFrame = false;
+    let everyFrameForeign = true;
     for (const frame of frames) {
       const { filename, abs_path } = (frame ?? {}) as StackFrameLike;
       const filenameSource = classifySource(filename, origin);
       const absolutePathSource = classifySource(abs_path, origin);
       // Either field can identify the frame. A viewer source takes precedence.
-      if (filenameSource === 'viewer' || absolutePathSource === 'viewer') return false;
-      if (filenameSource !== 'foreign' && absolutePathSource !== 'foreign') return false;
+      if (filenameSource === 'viewer' || absolutePathSource === 'viewer') hasViewerFrame = true;
+      if (filenameSource !== 'foreign' && absolutePathSource !== 'foreign') everyFrameForeign = false;
     }
+    if (hasViewerFrame) return false;
+    if (walletMessage) continue;
+    if (!everyFrameForeign) return false;
   }
   return true;
 }

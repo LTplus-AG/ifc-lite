@@ -191,7 +191,6 @@ impl DiskCache {
         // closure, it is released only when the blocking work itself ends.
         let guard = Arc::clone(&self.write_gc_lock).write_owned().await;
         let cache_dir = self.cache_dir.clone();
-        let mut removed_integrities = removed_integrities;
         tokio::task::spawn_blocking(move || {
             let _guard = guard;
             let _walk_permit = walk_permit;
@@ -210,51 +209,72 @@ impl DiskCache {
             //    phase-1 equivalent would be stale: an entry committed
             //    between that walk and this acquisition would be missing from
             //    the set, and its blob unlinked out from under a live entry.
-            let mut still_referenced = std::collections::HashSet::new();
-            // Deliberately NOT `classify_index_walk_error`: this walk decides
-            // which blobs nothing references any more, so a walk that stops
-            // early reads as "nothing references these" and licenses an
-            // unlink that corrupts a surviving entry. Every error here
-            // propagates, and the only "empty" this accepts is an index root
-            // that does not exist at all -- checked once, before walking,
-            // rather than inferred from an error mid-walk.
-            // `try_exists`, never `exists`: the latter answers false for a
-            // stat that FAILED, so a permission error on the index root
-            // would skip this walk, leave `still_referenced` empty, and send
-            // every integrity in `removed_integrities` to the unlink loop
-            // below with no reference check at all. "I could not tell" must
-            // abort the pass, not silently authorise it.
-            if index_root(&cache_dir)
-                .try_exists()
-                .map_err(|e| ApiError::Cache(format!("could not stat the cache index root: {e}")))?
-            {
-                for entry in cacache::list_sync(&cache_dir) {
-                    let meta = entry.map_err(|e| ApiError::Cache(e.to_string()))?;
-                    if (meta.key == exact_phase2 || meta.key.starts_with(&prefix_phase2))
-                        && cacache::remove_sync(&cache_dir, &meta.key).is_ok()
-                    {
-                        // Removed just now, so it must NOT count as a live
-                        // reference; its blob is a reclaim candidate like the
-                        // rest. A failed removal falls through instead, which
-                        // keeps the entry AND its content.
-                        removed_integrities.push(meta.integrity.to_string());
-                        continue;
-                    }
-                    still_referenced.insert(meta.integrity.to_string());
-                }
-            }
-            for integrity_str in &removed_integrities {
-                if !still_referenced.contains(integrity_str) {
-                    // Best-effort: an orphaned blob left behind on a rare
-                    // removal failure just wastes disk space, it never makes
-                    // a surviving entry read as corrupt.
-                    if let Ok(integrity) = integrity_str.parse::<cacache::Integrity>() {
-                        let _ = cacache::remove_hash_sync(&cache_dir, &integrity);
-                    }
-                }
-            }
-            Ok::<usize, ApiError>(removed_integrities.len())
+            remove_matching_and_reclaim(
+                &cache_dir,
+                |meta| meta.key == exact_phase2 || meta.key.starts_with(&prefix_phase2),
+                removed_integrities,
+            )
         })
         .await?
     }
+}
+
+/// The exclusive half of a removal: walk the index, remove every row
+/// `matches` selects, then unlink the content blobs of those rows (and of
+/// any `removed_integrities` an earlier, unlocked pass already removed) that
+/// no surviving row still references. Returns the number of rows removed in
+/// all, earlier pass included.
+///
+/// The CALLER must hold `write_gc_lock.write()` for the whole call, owned by
+/// the blocking closure that makes it (see `remove_by_key_prefix`'s phase 2
+/// for why): the reference set built here is only sound while no
+/// `cacache::write` can sit between its blob and its index insert. Shared by
+/// `DELETE /api/v1/cache/{key}` and the `CACHE_MAX_AGE_DAYS` sweep
+/// (`cache_expiry`), so both reclaim blobs by the one rule.
+pub(super) fn remove_matching_and_reclaim(
+    cache_dir: &std::path::Path,
+    matches: impl Fn(&cacache::Metadata) -> bool,
+    mut removed_integrities: Vec<String>,
+) -> Result<usize, ApiError> {
+    let mut still_referenced = std::collections::HashSet::new();
+    // Deliberately NOT `classify_index_walk_error`: this walk decides which
+    // blobs nothing references any more, so a walk that stops early reads as
+    // "nothing references these" and licenses an unlink that corrupts a
+    // surviving entry. Every error here propagates, and the only "empty" this
+    // accepts is an index root that does not exist at all -- checked once,
+    // before walking, rather than inferred from an error mid-walk.
+    // `try_exists`, never `exists`: the latter answers false for a stat that
+    // FAILED, so a permission error on the index root would skip this walk,
+    // leave `still_referenced` empty, and send every integrity in
+    // `removed_integrities` to the unlink loop below with no reference check
+    // at all. "I could not tell" must abort the pass, not silently authorise
+    // it.
+    if index_root(cache_dir)
+        .try_exists()
+        .map_err(|e| ApiError::Cache(format!("could not stat the cache index root: {e}")))?
+    {
+        for entry in cacache::list_sync(cache_dir) {
+            let meta = entry.map_err(|e| ApiError::Cache(e.to_string()))?;
+            if matches(&meta) && cacache::remove_sync(cache_dir, &meta.key).is_ok() {
+                // Removed just now, so it must NOT count as a live reference;
+                // its blob is a reclaim candidate like the rest. A failed
+                // removal falls through instead, which keeps the entry AND
+                // its content.
+                removed_integrities.push(meta.integrity.to_string());
+                continue;
+            }
+            still_referenced.insert(meta.integrity.to_string());
+        }
+    }
+    for integrity_str in &removed_integrities {
+        if !still_referenced.contains(integrity_str) {
+            // Best-effort: an orphaned blob left behind on a rare removal
+            // failure just wastes disk space, it never makes a surviving
+            // entry read as corrupt.
+            if let Ok(integrity) = integrity_str.parse::<cacache::Integrity>() {
+                let _ = cacache::remove_hash_sync(cache_dir, &integrity);
+            }
+        }
+    }
+    Ok(removed_integrities.len())
 }

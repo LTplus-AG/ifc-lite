@@ -6,6 +6,7 @@ import type { ReactNode } from 'react';
 import { HostingAnalytics } from '@/components/HostingAnalytics';
 import { BimProvider } from '@/sdk/BimProvider';
 import { ExtensionHostProvider } from '@/sdk/ExtensionHostProvider';
+import { SourceWriteBackHost } from '@/components/sources/SourceWriteBackHost';
 import { SourceHostProvider } from '@/services/sources/SourceHostProvider';
 import type { FileSourceProviderFactory } from '@/services/sources/source-host';
 import { ErrorReportHost } from '@/components/error-report/ErrorReportHost';
@@ -22,6 +23,7 @@ export function ViewerRoot({ sourceProviders, children }: { sourceProviders?: re
         <SourceHostProvider additionalProviders={sourceProviders}>
           {children}
           <LensRuntimeHost />
+          <SourceWriteBackHost />
           {/* Toasts mount inside ViewportContainer, anchored to the viewport (#5504). */}
           <ViewerLayout />
           <StaleDeploymentNotice />

@@ -126,8 +126,8 @@ function parseInverse(s: TokenStream): InverseAttribute {
   inv.entity = s.expectIdentifier();
   s.expectKeyword('FOR');
   if (s.peek().kind === 'id' && s.isOp('.', 1)) {
-    s.next();
-    s.next();
+    inv.forGroup = s.expectIdentifier();
+    s.expectOp('.');
   }
   inv.forAttribute = s.expectIdentifier();
   s.expectOp(';');
@@ -291,10 +291,28 @@ export function parseExpressRules(source: string): ExpressRuleSchema {
         schema.skipped.push({ kind: t.upper, name: s.peek().text });
         skipDeclaration(s, `END_${t.upper}`);
         break;
-      case 'CONSTANT':
-        schema.skipped.push({ kind: t.upper, name: '' });
-        skipDeclaration(s, 'END_CONSTANT');
+      case 'CONSTANT': {
+        let skipped = false;
+        while (!s.acceptKeyword('END_CONSTANT')) {
+          const name = s.expectIdentifier().toUpperCase();
+          if (s.isOp(':') && s.isKeyword('INTEGER', 1) && s.isOp(':=', 2)) {
+            s.expectOp(':');
+            s.expectKeyword('INTEGER');
+            s.expectOp(':=');
+            (schema.integerConstants ??= new Map()).set(name, parseExpression(s));
+          } else {
+            skipped = true;
+            while (!s.isOp(';')) {
+              if (s.peek().kind === 'eof') s.fail('expected constant initializer');
+              s.next();
+            }
+          }
+          s.expectOp(';');
+        }
+        s.expectOp(';');
+        if (skipped) schema.skipped.push({ kind: t.upper, name: '' });
         break;
+      }
       default:
         s.fail('expected a declaration at schema level', t);
     }

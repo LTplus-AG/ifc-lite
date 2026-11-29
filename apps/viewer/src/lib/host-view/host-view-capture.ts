@@ -66,7 +66,8 @@ export async function captureHostView(): Promise<HostSavedView> {
   const viewpoint = await captureNativeBcfViewpoint(renderer, null, { includeSnapshot: false, includeSelection: false, includeHidden: false });
   if (!viewpoint) throw new Error('The viewer has no camera to save');
   const view: HostSavedView = { version: 1, camera: cameraOf(viewpoint) };
-  if (models.length > 1) view.models = { visible: models.filter((m) => m.visible !== false).map((m) => m.id) };
+  // Written for a single model too: an empty list reopens it hidden, under whatever id it then has.
+  if (models.length > 0) view.models = { visible: models.filter((m) => m.visible !== false).map((m) => m.id) };
   if (hidden.elements.length > 0) view.hidden = hidden.elements;
   // An isolate none of whose elements can be named would reopen as an empty view: refuse it instead.
   if (isolated && isolated.elements.length === 0 && state.isolatedEntities!.size > 0) {

@@ -88,14 +88,14 @@ A saved view is plain JSON. The host keeps it; the viewer shows it and hands it 
 | Member | Meaning |
 |---|---|
 | `camera` | `projection` is `perspective` or `orthographic`. `position`, `direction` and `up` are in the IFC world frame of the loaded models: project coordinates in metres, Z up, as in a BCF viewpoint. `fieldOfView` (degrees, perspective; 60 when omitted) or `viewToWorldScale` (the view height in metres, required for orthographic). |
-| `models.visible` | The model ids shown (a federation's slot ids); every other loaded model is hidden. Omitted: model visibility stays as the federation's `visible` flags left it. A list that names none of the loaded models is not applied. |
+| `models.visible` | The model ids shown (a federation's slot ids); every other loaded model is hidden, and an empty list hides them all. Omitted: model visibility stays as the federation's `visible` flags left it. A non-empty list that names none of the loaded models (a single model reopened under a new id) is not applied. |
 | `hidden` | Elements hidden. `globalId` is the IFC GlobalId; `model` names the model, written when more than one model is open, because discipline models may share a GlobalId. Omitted: nothing is hidden. |
 | `isolated` | When present, only these elements are shown. Omitted: nothing is isolated. |
 | `section.planes` | Clipping planes, as BCF clipping planes: the side `direction` points to is cut away. Omitted: no section. |
 
 Up to 200,000 elements per list and 64 planes. Unknown members are dropped. Elements no loaded model has are skipped; the viewer logs how many.
 
-A view in `open.view` is applied once every model of the request has loaded, after the load's own camera fit, so the fit does not replace it. A file the user opens before then, or another `openProcessedModel`, drops it.
+A view in `open.view` is applied once every model of the request has loaded, after the load's own camera fit, so the fit does not replace it. A file the user opens before then, whether it replaces the models or joins them, or another `openProcessedModel`, drops it.
 
 An entry that mounts the viewer itself has the same calls on the handle `mountViewer` returns:
 

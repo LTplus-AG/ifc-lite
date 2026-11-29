@@ -69,10 +69,15 @@ export function useProcessedModelAutoload(): void {
       const taken = ++requestsTaken;
       const view = startViewOf(request);
       // The configuration's saved view, once this request's models loaded; never after a newer request.
-      // Still this request's models: no newer request, and the primary is the one it asked for (not a file opened meanwhile).
+      // Still exactly this request's models: no newer request, its primary still open, and no other model
+      // added meanwhile (a file the user opened). Checked now and again once the models settled.
       const primary = isFederationRequest(request) ? request.slots[0]?.sha256 : request.sha256;
-      const isCurrent = () => taken === requestsTaken && [...useViewerStore.getState().models.values()].some(model => model.processedModel?.sha256 === primary);
-      // Checked now and again once the models settled, inside applyStartView.
+      let own: Set<string> | null = isFederationRequest(request) ? new Set(request.slots.map(slot => slot.slot)) : null;
+      const isCurrent = () => {
+        const models = [...useViewerStore.getState().models.values()];
+        own ??= new Set(models.map(model => model.id)); // a single model: what its load left open
+        return taken === requestsTaken && models.some(model => model.processedModel?.sha256 === primary) && models.every(model => own!.has(model.id));
+      };
       const showStartView = () => { if (view && isCurrent()) void applyStartView(view, isCurrent); };
       const attempt = () => {
         markLoadIntent();

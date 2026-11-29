@@ -119,6 +119,16 @@ describe('host saved views', () => {
     near(again.camera.direction, saved.camera.direction, 'saved direction');
   });
 
+  it('records a single hidden model, so the view reopens it hidden under a new id', async () => {
+    useViewerStore.setState({ models: new Map([['arch', model('arch', 0)]]) });
+    useViewerStore.getState().setModelVisibility('arch', false);
+    const view = await captureView();
+    assert.deepEqual(view.models, { visible: [] });
+    useViewerStore.setState({ models: new Map([['arch-reopened', model('arch', 0)]]) });
+    await applyView(view);
+    assert.equal(useViewerStore.getState().models.get('arch-reopened')?.visible, false);
+  });
+
   it('hides every model for an empty models.visible, as a view saved with all models hidden', async () => {
     const report = await applyView({ version: 1, camera: { projection: 'perspective', position: [0, 0, 10], direction: [0, 0, -1], up: [0, 1, 0] }, models: { visible: [] } });
     assert.deepEqual([...useViewerStore.getState().models.values()].map((m) => m.visible), [false, false]);

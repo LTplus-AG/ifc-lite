@@ -79,6 +79,7 @@ function applyAggregateType(schema: SchemaRuntime | undefined, type: TypeRef, va
 
 /** `base.Name`, with `name` upper-cased by the compiler. */
 export function attr(base: Value, name: string, group?: string): Value {
+  base = unwrapValue(base);
   if (!(base instanceof EntityInstance)) return undefined;
   const slot = base.entity.slot(name, group);
   if (!slot) return undefined;
@@ -110,14 +111,14 @@ export function attr(base: Value, name: string, group?: string): Value {
   }
 }
 
-function unwrapAggregate(base: Value): Value {
+function unwrapValue(base: Value): Value {
   while (base instanceof Typed) base = base.value;
   return base;
 }
 
 /** `base[i]`, honouring the aggregate's lower index bound. */
 export function index(base: Value, i: Value): Value {
-  const b = unwrapAggregate(base);
+  const b = unwrapValue(base);
   const k = int(i);
   if (k === undefined) return undefined;
   if (typeof b === 'string') {
@@ -134,7 +135,7 @@ export function index(base: Value, i: Value): Value {
 
 /** `base[lo:hi]` on strings and aggregates. */
 export function slice(base: Value, lo: Value, hi: Value): Value {
-  const b = unwrapAggregate(base);
+  const b = unwrapValue(base);
   const l = int(lo);
   const h = int(hi);
   if (l === undefined || h === undefined) return undefined;
@@ -215,7 +216,7 @@ export function assign(v: Value, type?: TypeRef, model?: Model): Value {
 
 /** Assign to a SET only when its members satisfy the declared uniqueness constraint. */
 export function assignSet(v: Value, type: TypeRef = GENERIC_SET, model?: Model): Value {
-  const raw = unwrapAggregate(v);
+  const raw = unwrapValue(v);
   const copy = storedValue(model, type, raw, true, 'SET variable');
   return isAggregate(copy) ? markSet(copy) : copy;
 }
@@ -248,6 +249,7 @@ export function assignArray(v: Value, low: Value, high?: Value): Value {
 }
 
 export function setAttr(base: Value, name: string, v: Value, group?: string): void {
+  base = unwrapValue(base);
   if (!(base instanceof EntityInstance)) throw new EvaluationError(`assignment to attribute ${name} of a non-entity`);
   if (!base.transient) throw new EvaluationError(`assignment to attribute ${name} of model instance ${base}`);
   const slot = base.entity.slot(name, group);
@@ -280,7 +282,7 @@ export function withIndex(base: Value, indices: Value[], value: Value): Value {
 }
 
 export function setIndex(base: Value, i: Value, v: Value, optionalElement = false, elementType: TypeRef = GENERIC, model?: Model, unique = false): void {
-  base = unwrapAggregate(base);
+  base = unwrapValue(base);
   if (!isAggregate(base)) throw new EvaluationError('indexed assignment outside an aggregate');
   const offset = indexOffset(base, i);
   const value = storedValue(model, elementType, v, optionalElement, 'aggregate element');

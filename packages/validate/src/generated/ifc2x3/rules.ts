@@ -759,7 +759,7 @@ function fn_IfcNormalise(m: r.Model, p_arg: r.Value): r.Value {
   let v_v: r.Value = r.assign(r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[new r.StepReal(1)], [new r.StepReal(0)]])])]));
   let v_vec: r.Value = r.assign(r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcVector", [r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[new r.StepReal(1)], [new r.StepReal(0)]])])]), new r.StepReal(1)])]));
   let v_mag: r.Value = undefined;
-  let v_result: r.Value = r.assign(v_v);
+  let v_result: r.Value = r.assign(v_v, undefined, m);
   if (r.isTrue(r.not(r.exists(p_arg)))) {
     return undefined;
   } else {
@@ -795,9 +795,9 @@ function fn_IfcNormalise(m: r.Model, p_arg: r.Value): r.Value {
       }
       if (r.isTrue(r.typeIs(m, p_arg, "IFCVECTOR"))) {
         r.setAttr(v_vec, "ORIENTATION", v_v);
-        v_result = r.assign(v_vec);
+        v_result = r.assign(v_vec, undefined, m);
       } else {
-        v_result = r.assign(v_v);
+        v_result = r.assign(v_v, undefined, m);
       }
     } else {
       return undefined;

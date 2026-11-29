@@ -874,7 +874,7 @@ function fn_IfcNormalise(m: r.Model, p_arg: r.Value): r.Value {
   let v_v: r.Value = r.assign(r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[new r.StepReal(1)], [new r.StepReal(0)]])])]));
   let v_vec: r.Value = r.assign(r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcVector", [r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[new r.StepReal(1)], [new r.StepReal(0)]])])]), new r.StepReal(1)])]));
   let v_mag: r.Value = undefined;
-  let v_result: r.Value = r.assign(v_v);
+  let v_result: r.Value = r.assign(v_v, undefined, m);
   if (r.isTrue(r.not(r.exists(p_arg)))) {
     return undefined;
   } else {
@@ -913,9 +913,9 @@ function fn_IfcNormalise(m: r.Model, p_arg: r.Value): r.Value {
       }
       if (r.isTrue(r.typeIs(m, p_arg, "IFCVECTOR"))) {
         r.setAttr(v_vec, "ORIENTATION", v_v);
-        v_result = r.assign(v_vec);
+        v_result = r.assign(v_vec, undefined, m);
       } else {
-        v_result = r.assign(v_v);
+        v_result = r.assign(v_v, undefined, m);
       }
     } else {
       return undefined;
@@ -1292,7 +1292,7 @@ function fn_IfcUniqueDefinitionNames(m: r.Model, p_relations: r.Value): r.Value 
   {
     const from_143 = r.int(1), to_144 = r.int(r.hiindex(p_relations)), by_145 = 1;
     if (from_143 !== undefined && to_144 !== undefined && by_145) for (let i_i_138 = from_143; by_145 > 0 ? i_i_138 <= to_144 : i_i_138 >= to_144; i_i_138 += by_145) {
-      v_definition = r.assign(r.attr(r.index(p_relations, i_i_138), "RELATINGPROPERTYDEFINITION"));
+      v_definition = r.assign(r.attr(r.index(p_relations, i_i_138), "RELATINGPROPERTYDEFINITION"), undefined, m);
       if (r.isTrue(r.typeIs(m, v_definition, "IFCPROPERTYSETDEFINITION"))) {
         v_properties = r.assignSet(r.add(v_properties, v_definition), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcPropertySetDefinition" } }, m);
       } else {

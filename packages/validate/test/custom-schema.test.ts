@@ -770,6 +770,38 @@ ENTITY E; X : Choice; WHERE Copied : Edited(X); END_ENTITY; END_SCHEMA;`);
   expect(report.findings).toEqual([]);
 });
 
+it.each(['Choice', 'Outer'])('qualifies the actual member of a %s local before reading or writing (#11647)', async (choice) => {
+  const { schema, coverage } = generated(`SCHEMA S;
+TYPE Row = ARRAY [2:3] OF INTEGER; END_TYPE;
+TYPE Words = ARRAY [2:3] OF OPTIONAL STRING; END_TYPE;
+ENTITY Node; N : INTEGER; END_ENTITY;
+TYPE NamedNode = Node; END_TYPE;
+TYPE Choice = SELECT (Row, Words, NamedNode); END_TYPE;
+TYPE Outer = SELECT (Choice); END_TYPE;
+FUNCTION Put(X : ${choice}) : BOOLEAN;
+LOCAL Y : ${choice} := X; END_LOCAL; Y[2] := 'bad'; RETURN(EXISTS(Y[2]) AND (Y[2] = 'bad')); END_FUNCTION;
+FUNCTION Clear(X : ${choice}) : BOOLEAN;
+LOCAL Y : ${choice} := X; END_LOCAL; Y[2] := ?; RETURN(NOT EXISTS(Y[2])); END_FUNCTION;
+FUNCTION ReadRow(X : ${choice}) : BOOLEAN;
+LOCAL Y : ${choice} := X; END_LOCAL; Y[3] := 99;
+RETURN(EXISTS(Y[2]) AND (Y[2] = 10) AND EXISTS(Y[2:3]) AND (Y[2:3] = [10,99])
+ AND NOT EXISTS(Y[1:2]) AND EXISTS(X[3]) AND (X[3] = 20)); END_FUNCTION;
+FUNCTION ReadNode(X : ${choice}) : BOOLEAN;
+LOCAL Y : ${choice} := X; END_LOCAL; IF NOT EXISTS(Y.N) OR (Y.N <> 7) THEN RETURN(FALSE); END_IF;
+Y.N := 8; RETURN(EXISTS(Y.N) AND (Y.N = 8)); END_FUNCTION;
+ENTITY Probe; WHERE
+  BadType : Put(Row([10,20])); BadHole : Clear(Row([10,20]));
+  GoodType : Put(Words(['a','b'])); GoodHole : Clear(Words(['a','b']));
+  Indices : ReadRow(Row([10,20])); AttributeAccess : ReadNode(NamedNode(Node(7)));
+END_ENTITY; END_SCHEMA;`);
+  expect(coverage.unsupported).toEqual([]);
+  const report = await validateStepText('DATA;#1=PROBE();ENDSEC;', { schema, categories: ['entity_rule'] });
+  expect(report.stats.entityRuleEvaluations).toBe(6);
+  expect(report.findings.map(f => [f.rule, f.category])).toEqual([
+    ['Probe.BadType', 'evaluation_error'], ['Probe.BadHole', 'evaluation_error'],
+  ]);
+});
+
 it('preserves both EXPRESS attribute identities through a diamond in authoring, DERIVE and UNIQUE (#11647)', async () => {
   const { schema, schemas, coverage } = generated(`SCHEMA S; ENTITY Root; Seed : INTEGER; END_ENTITY;
 ENTITY A SUBTYPE OF (Root); X : INTEGER; END_ENTITY; ENTITY B SUBTYPE OF (Root); X : STRING; END_ENTITY;

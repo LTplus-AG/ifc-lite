@@ -42,6 +42,12 @@ shared vertex cannot lead gets a vertex of its own. Mask the low bit before
 decoding the normal. Batches from this format expose `normalModes`; payloads
 without it hold the older welded-sum records.
 
+Every row is written at lattice level 10 (2^-10 m), the lattice the renderer's
+quantized batches use. A mesh too wide for its level-10 window, or one the 1 mm
+lattice collapses or crumples, is refused and keeps its f32 arrays. Older
+encoders wrote such meshes at level 9 or levels 11 to 14, and consumers still
+read those rows.
+
 ## Symbolic extraction errors and raw ABI migration
 
 `IfcAPI.parseSymbolicRepresentations(content)` and

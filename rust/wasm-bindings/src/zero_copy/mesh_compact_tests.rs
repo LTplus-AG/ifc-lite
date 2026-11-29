@@ -113,23 +113,26 @@ fn a_batch_is_sorted_by_cell_then_colour() {
     assert_eq!(order, vec![1, 0, 2]);
 }
 
+/// #11907: a mesh the 1 mm lattice collapses stays on the f32 path with its source positions. The renderer's
+/// bucket batches hold it exactly (#9068); a finer-level row would put it where neither path draws it.
 #[test]
-fn a_thin_rod_moves_to_a_finer_lattice() {
-    // A 0.4 mm square bar, 0.9 m long: on the 1 mm lattice its cross-section
-    // collapses; it must encode at a finer level instead of being refused.
+fn a_thin_rod_stays_on_the_f32_path() {
+    // A 0.4 mm square bar, 0.9 m long: on the 1 mm lattice its cross-section collapses.
     let mut c = MeshCollection::new();
     let mut rod = flat_box(5, [0.3, 0.2, 0.1], 0.0004);
     for (k, p) in rod.positions.iter_mut().enumerate() {
         if k % 3 == 1 && *p > 0.0 { *p = 0.9; } // stretch one axis
     }
+    let source = rod.positions.clone();
     c.add(rod);
     let b = c.encode_records(32.0);
-    assert_eq!(b.mesh_count(), 1, "refusals {:?}", b.refusals);
-    assert!(b.table[5] > BASE_LEVEL, "level {}", b.table[5]);
+    assert_eq!(b.mesh_count(), 0);
+    assert_eq!(b.refusals[Refusal::Collapse as usize], 1, "{:?}", b.refusals);
+    assert_eq!(c.meshes[0].positions, source, "a refused mesh keeps its source positions");
 }
 
 #[test]
-fn a_plate_retains_its_thickness_when_its_sides_have_negligible_area() {
+fn a_plate_thinner_than_a_step_stays_on_the_f32_path() {
     let mut plate = flat_box(1, [0.0; 3], 0.6);
     for p in plate.positions.chunks_exact_mut(3) {
         p[2] *= 0.0001 / 0.6;
@@ -137,7 +140,7 @@ fn a_plate_retains_its_thickness_when_its_sides_have_negligible_area() {
     let mut collection = MeshCollection::new();
     let mut wall = flat_box(1, [0.0; 3], 3.0);
     for p in wall.positions.chunks_exact_mut(3) {
-        p[0] += 1.0; // Disjoint, but both solids fit in the finer window.
+        p[0] += 1.0; // Disjoint from the plate.
         p[1] *= 0.2 / 3.0;
     }
     let base = (plate.positions.len() / 3) as u32;
@@ -146,18 +149,24 @@ fn a_plate_retains_its_thickness_when_its_sides_have_negligible_area() {
     plate.indices.extend(wall.indices.into_iter().map(|i| base + i));
     collection.add(plate);
     let batch = collection.encode_records(32.0);
-    assert_eq!(batch.mesh_count(), 1);
-    assert!(batch.table[5] > BASE_LEVEL);
-    assert_eq!(batch.indices.len(), 72, "both closed solids retain every side");
+    // The plate's thickness is under a step: the bucket path keeps it exact, so the whole mesh stays f32 (#11907).
+    assert_eq!(batch.mesh_count(), 0);
+    assert_eq!(batch.refusals[Refusal::Collapse as usize], 1, "{:?}", batch.refusals);
+    assert_eq!(collection.meshes[0].indices.len(), 72, "both closed solids keep every side on the f32 path");
 }
 
+/// #11907: a mesh too wide for its level 10 window stays on the f32 path. A level 9 row put it on a 2 mm
+/// lattice, where the bucket path (1 mm or exact) never draws it: Office_A's long walls.
 #[test]
-fn a_wide_slab_moves_to_a_coarser_lattice() {
+fn a_wide_slab_stays_on_the_f32_path() {
     let mut c = MeshCollection::new();
     c.add(flat_box(9, [0.0, 0.0, 0.0], 80.0));
+    c.add(flat_box(10, [0.0, 0.0, 0.0], 1.0));
     let b = c.encode_records(32.0);
-    assert_eq!(b.mesh_count(), 1, "refusals {:?}", b.refusals);
-    assert_eq!(b.table[5], COARSER_LEVEL);
+    assert_eq!(b.mesh_count(), 1);
+    assert_eq!(b.refusals[Refusal::Extent as usize], 1, "{:?}", b.refusals);
+    assert_eq!(b.table[0], 1, "the narrow box is encoded");
+    assert!(b.table.chunks_exact(TABLE_STRIDE).all(|row| row[5] == BASE_LEVEL));
 }
 
 /// A sheet modelled with both of its sides (same positions, opposite normals), as IFC roofs and glazing
@@ -536,7 +545,7 @@ fn encoding_is_deterministic_across_batch_composition() {
         c.encode_records(32.0)
     };
     let mut c = MeshCollection::new();
-    c.add(flat_box(9, [0.0, 0.0, 0.0], 80.0)); // coarser level first: a different window and scratch state
+    c.add(flat_box(9, [40.0, 7.0, -3.0], 5.0)); // welded first: another window and scratch state
     c.add(flat_box(4, [3.3, 1.1, 2.2], 0.7));
     let b = c.encode_records(32.0);
     let row = b.table.chunks_exact(TABLE_STRIDE).position(|r| r[0] == 1).expect("the small box encodes");
@@ -571,12 +580,11 @@ fn a_huge_mesh_is_refused_with_a_bounded_weld_table() {
     assert!(scratch.weld_slots() <= 1 << 17, "{} slots", scratch.weld_slots());
 }
 
-/// A mesh that collapses on the base lattice and fits no finer window is counted as a collapse, the
-/// reason it left the base level, not as too wide.
+/// A mesh that collapses on the base lattice is counted as a collapse, not as too wide.
 #[test]
-fn a_collapse_no_finer_level_holds_is_reported_as_a_collapse() {
+fn a_collapse_is_reported_as_a_collapse() {
     // A 0.4 mm square bar, 40 m long, on the lattice: its cross-section collapses at level 10 (0.41
-    // steps), and the level-11 window is only 32 m wide.
+    // steps), and its length fits the base window.
     let mut c = MeshCollection::new();
     let mut rod = flat_box(5, [0.0, 0.0, 0.0], 0.0004);
     for (k, p) in rod.positions.iter_mut().enumerate() {
@@ -680,10 +688,10 @@ fn a_shared_corner_is_one_node_whatever_the_window() {
 
 /// #11444: the reported Ø12 mm U-bar (an `IfcSweptDiskSolid` along a faceted `IfcIndexedPolyCurve`),
 /// meshed by the kernel. Nothing of it collapses on the 1 mm lattice, but 10% or more of its area
-/// turns its face by more than 20°: crumpled bends and a non-round section. It must move to a finer
-/// level wherever it sits on the lattice.
+/// turns its face by more than 20°: crumpled bends and a non-round section. It must stay on the f32
+/// path wherever it sits on the lattice (#11907: a finer-level row is not where the bucket path draws it).
 #[test]
-fn a_thin_swept_rebar_moves_to_a_finer_lattice_11444() {
+fn a_thin_swept_rebar_stays_on_the_f32_path_11444() {
     let content = include_str!("../../../geometry/tests/fixtures/issue_11444_swept_disk_faceted_bends.ifc");
     let mut decoder = ifc_lite_core::EntityDecoder::with_index(content, ifc_lite_core::build_entity_index(content));
     let router = ifc_lite_geometry::GeometryRouter::with_units(content, &mut decoder);
@@ -695,8 +703,8 @@ fn a_thin_swept_rebar_moves_to_a_finer_lattice_11444() {
         let mut c = MeshCollection::new();
         c.add(MeshDataJs::new(70, "IfcReinforcingBar".to_string(), placed, [0.5, 0.5, 0.5, 1.0]));
         let b = c.encode_records(32.0);
-        assert_eq!(b.mesh_count(), 1, "origin {origin:?}: refusals {:?}", b.refusals);
-        assert!(b.table[5] > BASE_LEVEL, "origin {origin:?}: encoded at level {}", b.table[5]);
+        assert_eq!(b.mesh_count(), 0, "origin {origin:?}: encoded at level {:?}", b.table.get(5));
+        assert_eq!(b.refusals[Refusal::Collapse as usize], 1, "origin {origin:?}: refusals {:?}", b.refusals);
     }
 }
 

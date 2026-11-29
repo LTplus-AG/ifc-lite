@@ -227,6 +227,15 @@ describe('runBinary - argument and signal plumbing', () => {
     await promise;
   });
 
+  it('hands the server the environment it is given', async () => {
+    const env = { ...process.env, PORT: '3001' };
+    const promise = runBinary([], { env });
+    await waitForSpawn();
+    expect(spawnMock.mock.calls[0][2].env).toBe(env);
+    child.emit('exit', 0, null);
+    await promise;
+  });
+
   it('defaults to an empty argument list', async () => {
     const promise = runBinary();
     await waitForSpawn();

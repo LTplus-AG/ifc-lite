@@ -14,6 +14,7 @@
 //! same question, so a mesh's finish can only come from the style its colour
 //! came from: one traversal, one bound, no second copy to drift.
 
+use super::BooleanOperandStyles;
 use crate::style::{FullIndexedColourMap, GeometryStyleInfo};
 use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
 // Re-exported, not merely imported: the depth-cap test reads it back through
@@ -25,7 +26,7 @@ use rustc_hash::FxHashMap;
 
 /// Resolve a geometry item's authored colour: direct style on the item, else
 /// for a boolean result the nearest styled item down its `FirstOperand` chain
-/// ([`boolean_operand_style_source`]), else chase `IfcMappedItem →
+/// ([`BooleanOperandStyles`]), else chase `IfcMappedItem →
 /// IfcRepresentationMap → MappedRepresentation.Items` recursively (#913 §2.7 —
 /// mapped sub-geometry inherits its underlying item's style), to at most
 /// `MAX_MAPPED_ITEM_DEPTH` hops.
@@ -35,7 +36,9 @@ pub(crate) fn find_geometry_item_color(
     geometry_styles: &FxHashMap<u32, GeometryStyleInfo>,
     decoder: &mut EntityDecoder,
 ) -> Option<[f32; 4]> {
-    let source = find_geometry_item_style_source(geometry_id, &|id| geometry_styles.contains_key(&id), decoder)?;
+    let source = find_geometry_item_style_source(
+        geometry_id, &|id| geometry_styles.contains_key(&id), Some(&BooleanOperandStyles::default()), decoder,
+    )?;
     geometry_styles.get(&source).map(|style| style.color)
 }
 
@@ -44,14 +47,18 @@ pub(crate) fn find_geometry_item_color(
 /// `FirstOperand` of a boolean result, else the first styled item the bounded
 /// `IfcMappedItem` chase reaches. `has_style` is the style map's
 /// membership test, so a caller holding the colour map in another shape (the
-/// wasm batch's `id -> rgba`) walks exactly the same path.
+/// wasm batch's `id -> rgba`) walks exactly the same path. The operand
+/// cache is supplied only for item-level resolution. Product and type-map
+/// fallbacks can cover several items, so they only consider authored styles
+/// on representation items.
 pub(crate) fn find_geometry_item_style_source(
     geometry_id: u32,
     has_style: &dyn Fn(u32) -> bool,
+    operand_styles: Option<&BooleanOperandStyles>,
     decoder: &mut EntityDecoder,
 ) -> Option<u32> {
     let mut visited = FxHashMap::default();
-    find_geometry_item_style_source_at(geometry_id, has_style, decoder, 0, &mut visited)
+    find_geometry_item_style_source_at(geometry_id, has_style, operand_styles, decoder, 0, &mut visited)
 }
 
 /// The visited map is GLOBAL to one resolution, not path-scoped: the geometry
@@ -75,6 +82,7 @@ pub(crate) fn find_geometry_item_style_source(
 fn find_geometry_item_style_source_at(
     geometry_id: u32,
     has_style: &dyn Fn(u32) -> bool,
+    operand_styles: Option<&BooleanOperandStyles>,
     decoder: &mut EntityDecoder,
     depth: u32,
     visited: &mut FxHashMap<u32, u32>,
@@ -84,15 +92,9 @@ fn find_geometry_item_style_source_at(
         return Some(geometry_id);
     }
     let geom = decoder.decode_by_id(geometry_id).ok()?;
-    // A boolean result is one geometry item: its operands never reach the
-    // mapped chase (an `IfcBooleanOperand` is never an `IfcMappedItem`). It
-    // is checked before the cap because a leaf under exactly
-    // `MAX_MAPPED_ITEM_DEPTH` mapped items still renders.
-    if is_boolean_result(&geom) {
-        return boolean_operand_style_source(&geom, has_style, decoder);
-    }
     if geom.ifc_type != IfcType::IfcMappedItem {
-        return None;
+        // Leaves at exactly the mapped depth limit still render.
+        return operand_styles?.source(&geom, has_style, decoder);
     }
 
     // A mapped item: chase the mapping to the underlying geometry and resolve
@@ -115,57 +117,10 @@ fn find_geometry_item_style_source_at(
     let items = mapped_representation.get_refs(3)?;
     for underlying in items {
         if let Some(source) =
-            find_geometry_item_style_source_at(underlying, has_style, decoder, depth + 1, visited)
+            find_geometry_item_style_source_at(underlying, has_style, operand_styles, decoder, depth + 1, visited)
         {
             return Some(source);
         }
-    }
-    None
-}
-
-/// Longest `FirstOperand` chain [`boolean_operand_style_source`] follows below
-/// one boolean result. The geometry walk caps no left-deep clipping chain
-/// (`collect_polygonal_chain` only breaks cycles, #960), so this is far above
-/// any authored chain; it bounds a malformed one at linear cost.
-const MAX_BOOLEAN_OPERAND_CHAIN: usize = 1024;
-
-fn is_boolean_result(entity: &DecodedEntity) -> bool {
-    matches!(entity.ifc_type, IfcType::IfcBooleanResult | IfcType::IfcBooleanClippingResult)
-}
-
-/// The styled item an unstyled boolean result takes its colour from: the
-/// nearest styled item down its `FirstOperand` chain, through nested boolean
-/// results. Revit styles the extrusion before clipping it, so a
-/// clipped wall's style sits one or more clippings down.
-///
-/// The `SecondOperand` is never followed, whatever the operator. For a
-/// DIFFERENCE it is removed material; its cut faces bound what is left of the
-/// first operand. IfcOpenShell 0.9 colours DIFFERENCE and UNION results the
-/// same way. `None` for an entity that is not a boolean result.
-///
-/// Iterative, capped at [`MAX_BOOLEAN_OPERAND_CHAIN`] steps, and stops at the
-/// first repeated id, so a cyclic chain ends at its first repeat.
-pub(crate) fn boolean_operand_style_source(
-    result: &DecodedEntity,
-    has_style: &dyn Fn(u32) -> bool,
-    decoder: &mut EntityDecoder,
-) -> Option<u32> {
-    let first_operand = |entity: &DecodedEntity| {
-        is_boolean_result(entity)
-            .then(|| entity.get_ref(ifc_lite_core::slot::IfcBooleanResult::FIRST_OPERAND.index()))
-            .flatten()
-    };
-    let mut operand = first_operand(result)?;
-    let mut seen = rustc_hash::FxHashSet::default();
-    seen.insert(result.id);
-    for _ in 0..MAX_BOOLEAN_OPERAND_CHAIN {
-        if has_style(operand) {
-            return Some(operand);
-        }
-        if !seen.insert(operand) {
-            return None;
-        }
-        operand = first_operand(&decoder.decode_by_id(operand).ok()?)?;
     }
     None
 }
@@ -200,7 +155,7 @@ pub(crate) fn representation_map_style_source(
     let item_ids = mapped_rep.get_refs(3)?;
     item_ids
         .into_iter()
-        .find_map(|item_id| find_geometry_item_style_source(item_id, has_style, decoder))
+        .find_map(|item_id| find_geometry_item_style_source(item_id, has_style, None, decoder))
 }
 
 /// The styled item an element's representation-level colour comes from
@@ -229,7 +184,7 @@ pub(crate) fn product_shape_style_source(
             continue;
         };
         for item_id in items {
-            if let Some(source) = find_geometry_item_style_source(item_id, has_style, decoder) {
+            if let Some(source) = find_geometry_item_style_source(item_id, has_style, None, decoder) {
                 return Some(source);
             }
         }

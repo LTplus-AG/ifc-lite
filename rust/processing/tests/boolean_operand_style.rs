@@ -139,3 +139,78 @@ fn ignore_opaque_judges_the_operand_style_the_window_renders_with() {
     assert!(filtered.iter().any(|m| m.express_id == 900), "#900 renders transparent, so IgnoreOpaque keeps it");
     assert!(!filtered.iter().any(|m| m.express_id == 1000), "#1000 renders opaque, so IgnoreOpaque suppresses it");
 }
+
+fn sibling_extrusion(window: bool) -> String {
+    let ifc = IFC
+        .replace("'Clipping',(#203)", "'Clipping',(#203,#208)")
+        .replace("#207=IFCSTYLEDITEM(#204,(#20),$);", "#207=IFCSTYLEDITEM(#204,(#20),$);\n\
+            #208=IFCEXTRUDEDAREASOLID(#9,#209,#7,1.);\n\
+            #209=IFCAXIS2PLACEMENT3D(#210,$,$);\n\
+            #210=IFCCARTESIANPOINT((3.5,0.,0.));");
+    if window {
+        ifc.replace("#200=IFCBUILDINGELEMENTPROXY('2BoolOperandNoMat0001',$,'B styled operand, no material',$,$,#8,#201,$,$);",
+            "#200=IFCWINDOW('2BoolOperandNoMat0001',$,'Window with a pane',$,$,#8,#201,$,$,$,$,$,$);")
+    } else {
+        ifc
+    }
+}
+
+fn item_colours(ifc: &str, mode: OpeningFilterMode) -> Vec<(Option<u32>, [f32; 4])> {
+    process(ifc.as_bytes(), &ProcessingRequest::full_pass().opening_filter(mode), &mut ())
+        .meshes.into_iter().filter(|mesh| mesh.express_id == 200)
+        .map(|mesh| (mesh.geometry_item_id, mesh.color)).collect()
+}
+
+#[test]
+fn operand_style_is_local_to_its_boolean_submesh() {
+    let ifc = sibling_extrusion(false);
+    let meshes = item_colours(&ifc, OpeningFilterMode::Default);
+    let default = ifc_lite_processing::style::default_color_for_type(
+        ifc_lite_core::IfcType::IfcBuildingElementProxy).to_array();
+    assert_eq!(meshes, [(Some(203), RED), (Some(208), default)]);
+}
+
+#[test]
+fn invalid_styled_operands_leave_the_valid_sibling_unstyled() {
+    let ifc = sibling_extrusion(false);
+    let default = ifc_lite_processing::style::default_color_for_type(
+        ifc_lite_core::IfcType::IfcBuildingElementProxy).to_array();
+    for wrong_type in [false, true] {
+        let replacement = if wrong_type { "#204=IFCMATERIAL('Invalid operand',$,$);" } else { "" };
+        let ifc = ifc.replace("#204=IFCEXTRUDEDAREASOLID(#9,#205,#7,1.);", replacement);
+        assert_eq!(item_colours(&ifc, OpeningFilterMode::Default), [(Some(208), default)], "wrong type: {wrong_type}");
+    }
+}
+
+#[test]
+fn a_window_keeps_its_unstyled_pane_next_to_an_opaque_boolean() {
+    let ifc = sibling_extrusion(true);
+    let expected = [(Some(203), RED), (Some(208), [0.6, 0.8, 1.0, 0.4])];
+    assert_eq!(item_colours(&ifc, OpeningFilterMode::Default), expected);
+    assert_eq!(item_colours(&ifc, OpeningFilterMode::IgnoreOpaque), expected);
+}
+
+#[test]
+fn a_direct_top_level_style_still_supplies_the_element_fallback() {
+    let ifc = sibling_extrusion(false).replace("IFCSTYLEDITEM(#204,", "IFCSTYLEDITEM(#203,");
+    assert_eq!(item_colours(&ifc, OpeningFilterMode::Default), [(Some(203), RED), (Some(208), RED)]);
+}
+
+#[test]
+fn a_mapped_window_uses_the_boolean_leaf_style_over_the_occurrence_style() {
+    let ifc = IFC.replace(
+        "#202=IFCSHAPEREPRESENTATION(#2,'Body','Clipping',(#203));",
+        "#202=IFCSHAPEREPRESENTATION(#2,'Body','MappedRepresentation',(#211));\n\
+         #211=IFCMAPPEDITEM(#212,#214);\n\
+         #212=IFCREPRESENTATIONMAP(#5,#213);\n\
+         #213=IFCSHAPEREPRESENTATION(#2,'Body','Clipping',(#203));\n\
+         #214=IFCCARTESIANTRANSFORMATIONOPERATOR3D($,$,#4,1.,$);\n\
+         #215=IFCSTYLEDITEM(#211,(#26),$);",
+    ).replace("IFCBUILDINGELEMENTPROXY('2BoolOperandNoMat0001',$,'B styled operand, no material',$,$,#8,#201,$,$)",
+        "IFCWINDOW('2BoolOperandNoMat0001',$,'Mapped window',$,$,#8,#201,$,$,$,$,$,$)");
+    for with_materials in [false, true] {
+        let ifc = if with_materials { ifc.replace("(#100,#300,", "(#100,#200,#300,") } else { ifc.clone() };
+        assert_eq!(item_colours(&ifc, OpeningFilterMode::Default), [(Some(203), RED)]);
+        assert!(item_colours(&ifc, OpeningFilterMode::IgnoreOpaque).is_empty(), "with materials: {with_materials}");
+    }
+}

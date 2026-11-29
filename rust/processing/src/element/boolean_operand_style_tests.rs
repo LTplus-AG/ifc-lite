@@ -39,17 +39,10 @@ fn red_leaf() -> FxHashMap<u32, GeometryStyleInfo> {
 }
 
 #[test]
-fn a_chain_exactly_at_the_cap_resolves() {
-    let ifc = clipping_chain(MAX_BOOLEAN_OPERAND_CHAIN);
+fn a_deep_acyclic_chain_resolves() {
+    let ifc = clipping_chain(2048);
     let mut decoder = EntityDecoder::new(&ifc);
     assert_eq!(find_geometry_item_color(200, &red_leaf(), &mut decoder), Some(RED));
-}
-
-#[test]
-fn a_chain_one_past_the_cap_stops() {
-    let ifc = clipping_chain(MAX_BOOLEAN_OPERAND_CHAIN + 1);
-    let mut decoder = EntityDecoder::new(&ifc);
-    assert_eq!(find_geometry_item_color(200, &red_leaf(), &mut decoder), None);
 }
 
 #[test]
@@ -61,9 +54,18 @@ fn a_cyclic_first_operand_chain_terminates() {
          #300=IFCBOOLEANRESULT(.UNION.,#300,#3);\n{FOOTER}"
     );
     let mut decoder = EntityDecoder::new(&ifc);
-    let styles = FxHashMap::default();
-    assert_eq!(find_geometry_item_color(200, &styles, &mut decoder), None);
-    assert_eq!(find_geometry_item_color(300, &styles, &mut decoder), None);
+    let cache = BooleanOperandStyles::default();
+    let seen = std::cell::RefCell::new(rustc_hash::FxHashSet::default());
+    let unstyled = |id| {
+        assert!(seen.borrow_mut().insert(id), "style lookup revisited #{id}");
+        assert!(id == 201, "cycle traversed past its first repeat: #{id}");
+        false
+    };
+    let result = decoder.decode_by_id(200).unwrap();
+    assert_eq!(cache.source(&result, &unstyled, &mut decoder), None);
+    let result = decoder.decode_by_id(300).unwrap();
+    assert_eq!(cache.source(&result, &unstyled, &mut decoder), None);
+    assert_eq!(seen.borrow().len(), 1);
 }
 
 #[test]
@@ -77,4 +79,43 @@ fn a_boolean_under_a_mapped_item_resolves_its_operand() {
     );
     let mut decoder = EntityDecoder::new(&ifc);
     assert_eq!(find_geometry_item_color(100, &red_leaf(), &mut decoder), Some(RED));
+}
+
+#[test]
+fn only_decoded_boolean_operands_can_supply_a_style() {
+    let ifc = format!(
+        "{HEADER}#200=IFCBOOLEANRESULT(.UNION.,#99,#3);\n\
+         #201=IFCBOOLEANRESULT(.UNION.,#98,#3);\n\
+         #202=IFCBOOLEANRESULT(.UNION.,#3,#99);\n\
+         #98=IFCMATERIAL('Invalid operand',$,$);\n{FOOTER}"
+    );
+    let mut decoder = EntityDecoder::new(&ifc);
+    let cache = BooleanOperandStyles::default();
+    for (result, expected) in [(200, None), (201, None), (202, Some(3))] {
+        let item = decoder.decode_by_id(result).unwrap();
+        assert_eq!(
+            cache.source(&item, &|_| true, &mut decoder),
+            expected,
+            "result #{result}"
+        );
+    }
+}
+
+#[test]
+fn the_cache_reuses_both_style_hits_and_misses_at_every_suffix() {
+    let ifc = clipping_chain(2048);
+    let mut decoder = EntityDecoder::new(&ifc);
+    for style in [None, Some(99)] {
+        let cache = BooleanOperandStyles::default();
+        let lookups = std::cell::Cell::new(0);
+        let has_style = |id| {
+            lookups.set(lookups.get() + 1);
+            style == Some(id)
+        };
+        for id in 200..2248 {
+            let item = decoder.decode_by_id(id).unwrap();
+            assert_eq!(cache.source(&item, &has_style, &mut decoder), style);
+        }
+        assert_eq!(lookups.get(), 2048, "each operand was queried once");
+    }
 }

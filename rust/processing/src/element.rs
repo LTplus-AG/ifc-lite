@@ -68,6 +68,8 @@ mod degenerate;
 /// rejects the unused import.
 #[cfg(all(feature = "native-result-cache", not(target_arch = "wasm32")))]
 pub(crate) use degenerate::disabled as degenerate_backstop_disabled;
+mod boolean_operand_styles;
+pub(crate) use boolean_operand_styles::BooleanOperandStyles;
 mod element_color;
 use element_color::{find_indexed_colour_for_element, infer_opening_subpart_material_name};
 // Re-exported because they have callers outside this module: the colour
@@ -76,7 +78,7 @@ use element_color::{find_indexed_colour_for_element, infer_opening_subpart_mater
 pub(crate) use element_color::find_geometry_item_color;
 pub(crate) use element_color::resolve_color_for_representation_map;
 pub(crate) use element_color::{
-    boolean_operand_style_source, find_geometry_item_style_source, product_shape_style_source,
+    find_geometry_item_style_source, product_shape_style_source,
     representation_map_style_source,
 };
 

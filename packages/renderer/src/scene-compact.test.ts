@@ -782,6 +782,17 @@ describe('compact meshes in the scene', () => {
     assert.deepEqual(buckets(scene).map((batch) => batch.origin), [[0, 0, 0]]);
   });
 
+  it('keep the frame a federated model\'s pages recorded when another model rebuilds its buckets (#11907)', async () => {
+    const gpu = fakeGpu(), scene = await newScene();
+    const paged = compactBatch([{ expressId: 176, at: [7, 0, 0], size: 1, color: GREY }]);
+    paged[0].modelIndex = 1;
+    upload(scene, gpu, paged);
+    const frames = (scene as unknown as { sharedFrameOrigins: Map<number, number[]> }).sharedFrameOrigins;
+    assert.deepEqual(frames.get(1), [0, 0, 0], 'recorded by its first page');
+    scene.appendToBatches(f32Boxes([{ expressId: 177, at: [0, 0, 0], size: 1, color: RED }]), gpu.device, gpu.pipeline); // rebuilds model 0
+    assert.deepEqual(frames.get(1), [0, 0, 0], 'model 1 has no bucket, but its pages draw in this frame');
+  });
+
   it('give a highlight copy of a paged piece the page frame', async () => {
     const gpu = fakeGpu(), scene = await newScene();
     upload(scene, gpu, compactBatch([{ expressId: 141, at: [3, 0, 0], size: 1, color: GREY }]));

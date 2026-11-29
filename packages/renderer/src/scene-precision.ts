@@ -49,15 +49,23 @@ const snap = (v: number): number => Math.round(v / BATCH_ORIGIN_STEP) * BATCH_OR
 export const MODEL_FRAME: readonly [number, number, number] = [0, 0, 0];
 export const MODEL_FRAME_REACH = 1024;
 
-/** Per mesh, the frame it was last judged against and the verdict: before a model's first batch the same mesh is asked several times. */
-const nearVerdicts = new WeakMap<MeshData, [number, number, number, boolean]>();
+/**
+ * Per mesh, its last verdict and what it was judged on (the frame, the mesh origin and its geometry: a
+ * federation RTC rebase rewrites `origin` in place and uploads the same objects again). Before a model's
+ * first batch the same mesh is asked several times.
+ */
+interface NearVerdict { frame: readonly [number, number, number]; origin: readonly number[]; geometry: object; near: boolean }
+const nearVerdicts = new WeakMap<MeshData, NearVerdict>();
 
 /** Whether every vertex of `meshes` (f64 `origin + position`) lies within `MODEL_FRAME_REACH` of `frame` on each axis. */
 export function meshesNearFrame(meshes: readonly MeshData[], frame: readonly [number, number, number]): boolean {
   for (const mesh of meshes) {
+    const origin = [mesh.origin?.[0] ?? 0, mesh.origin?.[1] ?? 0, mesh.origin?.[2] ?? 0];
+    const geometry: object = mesh.compact ?? mesh.positions; // a compact shell's row, never its decode
     const seen = nearVerdicts.get(mesh);
-    const near = seen && seen[0] === frame[0] && seen[1] === frame[1] && seen[2] === frame[2] ? seen[3] : meshNearFrame(mesh, frame);
-    if (!seen || seen[3] !== near) nearVerdicts.set(mesh, [frame[0], frame[1], frame[2], near]);
+    const same = seen !== undefined && seen.geometry === geometry && [0, 1, 2].every((axis) => seen.frame[axis] === frame[axis] && seen.origin[axis] === origin[axis]);
+    const near = same ? seen.near : meshNearFrame(mesh, frame);
+    if (!same) nearVerdicts.set(mesh, { frame: [frame[0], frame[1], frame[2]], origin, geometry, near });
     if (!near) return false;
   }
   return meshes.length > 0;

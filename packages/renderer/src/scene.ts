@@ -1214,7 +1214,7 @@ export class Scene {
       dropPartial: batch => this.dropPartialCacheForBatch(batch),
     }, device, pipeline);
     this.batchedMeshes = [...this.buckets.values()].flatMap(bucket => bucket.batchedMesh ? [bucket.batchedMesh] : []);
-    forgetEmptyModelFrames(this.buckets, this.sharedFrameOrigins);
+    forgetEmptyModelFrames(this.buckets, this.sharedFrameOrigins, this.compact?.pagedModels());
   }
 
   /**

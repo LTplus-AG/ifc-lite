@@ -153,8 +153,7 @@ export function applyProcessingConfig(
   if (config?.server) setProcessingServerUrl(config.server.url);
   // A configured view in a shape this viewer cannot read: the models still open, the host hears why.
   if (config?.open?.viewError && !initialModel) reportStartView({ state: 'refused', reason: 'invalid-view', error: config.open.viewError });
-  // An explicit start model wins over the configuration's; a federation over its single-model fallback.
-  const federation = initialModel ? undefined : config?.open?.federation;
+  const federation = effectiveFederation(config, initialModel);
   if (federation) {
     if (!getProcessingServerUrl()) console.error('[viewer config] open.federation requires server.url or VITE_IFC_SERVER_URL.');
     openProcessedFederation(federation, config?.open?.view);
@@ -236,3 +235,16 @@ export function startViewScope(
 
 /** The model id a single processed model opens under: stable per stored result, so saved views find it again. */
 export const processedModelId = (sha256: string): string => `processed:${sha256}`;
+
+/**
+ * The federation the viewer actually opens: the configured one, unless an
+ * explicit start model (`mountViewer({ processedModel })`) overrides it. An
+ * explicit start model wins over the configuration's; a federation over its
+ * single-model fallback.
+ */
+export function effectiveFederation(
+  config: Pick<ViewerRuntimeConfig, 'open'> | undefined,
+  initialModel?: FiledProcessedModelRequest,
+): ProcessedFederationStart | undefined {
+  return initialModel ? undefined : config?.open?.federation;
+}

@@ -4,7 +4,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { requestStillShown, startViewScope } from './processed-model';
+import { effectiveFederation, requestStillShown, startViewScope } from './processed-model';
 
 describe('requestStillShown (the start view applies only to the request\'s own models)', () => {
   const A = 'a'.repeat(64), B = 'b'.repeat(64);
@@ -64,5 +64,16 @@ describe('startViewScope', () => {
   });
   it('is none when the request is no longer what is open', () => {
     assert.deepEqual(startViewScope(federation, [arch, { id: 'user-file', loadState: 'complete' }]), { state: 'none' });
+  });
+});
+
+describe('effectiveFederation (what the viewer opens, and what the bridge pins runs to)', () => {
+  const federation = { id: 'f', slots: [{ slot: 'arch', label: 'A', sha256: 'a'.repeat(64), bytes: 1, name: 'a.ifc', visible: true }] };
+  const config = { open: { federation } };
+  it('is the configured federation without an explicit start model', () => {
+    assert.equal(effectiveFederation(config), federation);
+  });
+  it('is none when an explicit start model overrides the configuration', () => {
+    assert.equal(effectiveFederation(config, { sha256: 'b'.repeat(64), bytes: 1, name: 'b.ifc' }), undefined);
   });
 });

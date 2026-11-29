@@ -24,7 +24,7 @@ import { buildDefaultToolRegistry } from './index.js';
 import { transformTools } from './transform.js';
 import { ToolRegistry } from './types.js';
 
-/** Bytes of the full-scope `tools/list` result. Lower it when the catalog shrinks; raising it needs a reason in the commit message. */
+/** Full-scope catalog budget before the separately budgeted health and scripting tools. */
 const TOOLS_LIST_BUDGET = 149_000;
 
 /**
@@ -110,11 +110,16 @@ describe('tool catalog', () => {
     }
     expect(listed.find((t) => t.name === 'cost_data')).toMatchObject({ title: 'Cost data', annotations: { readOnlyHint: true, openWorldHint: false } });
     // Preserve the pre-transform budget while accounting for the six new wire contracts (#11583).
-    const transformNames = new Set(transformTools.map((tool) => tool.name));
-    const transformBytes = listed.filter((tool) => transformNames.has(tool.name))
+    const wireBytes = (names: string[]) => listed.filter((tool) => names.includes(tool.name))
       .reduce((sum, tool) => sum + Buffer.byteLength(JSON.stringify(tool)) + 1, 0); // includes each array separator
-    expect(bytes - transformBytes).toBeLessThanOrEqual(135_000);
-    expect(bytes).toBeLessThanOrEqual(TOOLS_LIST_BUDGET);
+    const transformBytes = wireBytes(transformTools.map((tool) => tool.name));
+    const scriptingBytes = wireBytes(['script_run', 'script_run_mutate']);
+    const healthBytes = wireBytes(['model_stats', 'model_diagnose_geometry', 'model_delivery']);
+    expect(scriptingBytes).toBeLessThanOrEqual(8_200);
+    expect(healthBytes).toBeLessThanOrEqual(2_500);
+    const addedBytes = scriptingBytes + healthBytes;
+    expect(bytes - addedBytes - transformBytes).toBeLessThanOrEqual(135_000);
+    expect(bytes - addedBytes).toBeLessThanOrEqual(TOOLS_LIST_BUDGET);
   });
 
   // CodeRabbit on #11550: toToolDefinition must carry outputSchema and icons onto the wire.

@@ -17,6 +17,7 @@ import { specularWgsl } from './specular.wgsl.js';
 import { entityColorTableWgsl } from './entity-color-table.wgsl.js';
 import { depthNudgeWgsl } from './depth-nudge.wgsl.js';
 import { MESH_FLAG_ENTITY_VISIBILITY } from '../entity-visibility-table.js';
+import { NORMAL_MODES_FIRST_INSTANCE } from '../lod-parts.js';
 
 /**
  * Translucent surfaces draw at this fraction of their alpha, so interiors
@@ -51,6 +52,8 @@ const IRRADIANCE_CALIBRATION = 1.82;
 export const FRAGMENT_DISCARDS_BEGIN = '// <fragment-discards>';
 export const FRAGMENT_DISCARDS_END = '// </fragment-discards>';
 
+// VertexOutput.position is @invariant: highlight/mask redraws ('greater-equal', no bias) must match the
+// depth of every derived module bit for bit (Metal broke it for the draw stream; invariant-position.test.ts).
 export const mainShaderSource = `
         ${meshUniformsWgsl}
         ${depthNudgeWgsl}
@@ -92,11 +95,12 @@ export const mainShaderSource = `
         }
 
         struct VertexOutput {
-          @builtin(position) position: vec4<f32>,
+          @invariant @builtin(position) position: vec4<f32>,
           @location(0) worldPos: vec3<f32>,
           @location(1) normal: vec3<f32>,
           @location(2) @interpolate(flat) entityId: u32,
           @location(9) @interpolate(flat) sectionEntityId: u32,
+          @location(10) @interpolate(flat) leadNormal: vec4<f32>, // w = 1: the triangle orients by its first vertex's normal
           // Per-draw albedo carried from the vertex stage so the fragment shader
           // is shared by the flat path (vs_main writes uniforms.baseColor — the
           // per-batch colour) AND the instanced path
@@ -186,11 +190,14 @@ export const mainShaderSource = `
           return output;
         }
 
+        // At NORMAL_MODES_FIRST_INSTANCE (lod-parts.ts) the oct normal's low bit is COMPACT_FLAT_NORMAL_BIT.
         @vertex
-        fn vs_main_quantized(input: QuantizedVertexInput) -> VertexOutput {
+        fn vs_main_quantized(input: QuantizedVertexInput, @builtin(instance_index) firstInstance: u32) -> VertexOutput {
           let p = uniforms.quantParams.xyz
             + vec3<f32>(f32(input.q.x), f32(input.q.y), f32(input.q.z)) * uniforms.quantParams.w;
-          return shadeFlatVertex(p, octDecodeN(input.q.w), input.entityId);
+          var output = shadeFlatVertex(p, octDecodeN(input.q.w), input.entityId);
+          if (firstInstance == ${NORMAL_MODES_FIRST_INSTANCE}u && (input.q.w & 1u) == 1u) { output.leadNormal = vec4<f32>(output.normal, 1.0); }
+          return output;
         }
 
         @vertex
@@ -324,32 +331,29 @@ export const mainShaderSource = `
           //     walls, stripes on roofs, visible triangulation reports
           //     across every CSG kernel we have tried (legacy BSP,
           //     Manifold).
-          //   * cross(dpdx, dpdy) of world position evaluates to the
-          //     EXACT face normal in the fragment shader. Every
-          //     fragment on a flat face — across an arbitrarily-fine
-          //     triangulation — gets the IDENTICAL normal, so coplanar
-          //     splits become invisible by construction. No CPU-side
-          //     welding, smooth-grouping, or coplanar-face merging
+          //   * cross(dpdx, dpdy) of world position evaluates to the EXACT
+          //     face normal in the fragment shader. Every fragment on a flat
+          //     face, across an arbitrarily fine triangulation, gets the
+          //     IDENTICAL normal, so coplanar splits become invisible by
+          //     construction. No CPU-side welding, smooth-grouping, or coplanar-face merging
           //     fixes the symptom as cleanly.
           //
-          // Trade-off: genuinely curved surfaces (cylinder tessellations,
-          // BSpline approximations) shade with visible facets. For BIM
-          // that's acceptable — curved surfaces are < 5 % of typical
-          // model triangle count and the faceting matches CAD-tool
-          // (Revit, ArchiCAD) on-screen behaviour at default quality.
+          // Trade-off: genuinely curved surfaces (cylinder tessellations, BSpline
+          // approximations) shade with visible facets. For BIM that's acceptable:
+          // curved surfaces are < 5 % of typical model triangle count and the faceting
+          // matches CAD-tool (Revit, ArchiCAD) on-screen behaviour at default quality.
           //
-          // We still fall back to the vertex normal when derivatives
-          // are unavailable (extreme polygon degeneracy where dpdx /
-          // dpdy collapse to zero — practically never on real geometry).
+          // We still fall back to the vertex normal when derivatives are unavailable
+          // (dpdx / dpdy collapse to zero: practically never on real geometry).
           let faceN = cross(dpdx(fragmentPos), dpdy(fragmentPos));
           let fLen2 = dot(faceN, faceN);
+          let vN = select(input.normal, input.leadNormal.xyz, input.leadNormal.w > 0.5); // the vertex normal
           var N: vec3<f32>;
           if (fLen2 > 1e-10) {
             N = faceN * inverseSqrt(fLen2);
           } else {
-            // Degenerate derivative — fall back to the vertex normal
-            // if it's populated, else +Y.
-            N = input.normal;
+            // Degenerate derivative: fall back to the vertex normal if populated, else +Y.
+            N = vN;
             let nLen2 = dot(N, N);
             if (nLen2 > 1e-6) {
               N = N * inverseSqrt(nLen2);
@@ -365,9 +369,7 @@ export const mainShaderSource = `
           // hemisphere/rim lighting then band-flips across large regions of
           // flat walls/slabs (diagonal lighter/darker bands). The interpolated
           // vertex normal is quad-noise-free, so use it only to orient N.
-          // Guard: skip when the vertex normal is missing or nearly
-          // perpendicular to the face normal (unreliable witness).
-          let vN = input.normal;
+          // Guard: skip a missing or near-perpendicular vertex normal (unreliable witness).
           let alignDot = dot(N, vN);
           if (alignDot * alignDot > 0.03 * dot(vN, vN)) {
             N = N * sign(alignDot);

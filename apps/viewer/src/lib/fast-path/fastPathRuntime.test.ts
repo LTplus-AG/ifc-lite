@@ -36,7 +36,7 @@ const fastGeometryEvents: typeof import('@/hooks/ingest/fastPath')['fastGeometry
 const SETTINGS: GeometryMeshingSettings = {
   mergeLayers: false, enableInstancing: true, tessellationQuality: null, skipSmallCuts: true, skipVoids: false, geometryHashTolerance: 1e-3,
 };
-const PRIMARY: FastClaim = { target: 'primary', sourceIsFile: true };
+const PRIMARY: FastClaim = { target: 'primary', sourceIsFile: true, compactRecords: false };
 
 /** A worker stand-in. Like a real one, it never delivers anything after terminate(). */
 class FakeWorker {
@@ -373,8 +373,19 @@ describe('fast path runtime', () => {
     await ready(h);
     const file = ifc();
     h.pick({ file });
-    assert.equal(h.claim(file, SETTINGS, { target: 'primary', sourceIsFile: false }), null);
+    assert.equal(h.claim(file, SETTINGS, { ...PRIMARY, sourceIsFile: false }), null);
     assert.equal(h.workers[0].terminated, true);
+    rt.stop();
+  });
+
+  it('refuses the claim when the load asks for compact records, so a compact reopen of a small file gets its pages (#11874)', async () => {
+    const h = host();
+    const rt = createFastPathRuntime(h.deps)!;
+    await ready(h);
+    const file = ifc();
+    h.pick({ file });
+    assert.equal(h.claim(file, SETTINGS, { ...PRIMARY, compactRecords: true }), null);
+    assert.equal(h.workers[0].terminated, true, 'the f32 run is cancelled');
     rt.stop();
   });
 
@@ -386,7 +397,7 @@ describe('fast path runtime', () => {
     h.pick({ file: primary });
     h.pick({ file: ifc('other.ifc'), target: { kind: 'federated', modelId: 'm2' } });
     assert.equal(rt.state().pendingRun, true, 'a federated pick leaves the primary run alone');
-    assert.equal(h.claim(primary, SETTINGS, { target: 'federated', sourceIsFile: true }), null);
+    assert.equal(h.claim(primary, SETTINGS, { ...PRIMARY, target: 'federated' }), null);
     assert.equal(h.workers[0].terminated, false, 'a federated claim leaves the primary run alone');
     assert.ok(h.claim(primary), 'the primary still claims its run');
     rt.stop();

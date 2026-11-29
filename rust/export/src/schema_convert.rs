@@ -14,8 +14,7 @@ use crate::schema_plan::{plan_for, Adjust, Plan};
 use crate::schema_unrepresented::{product_proxy, resolve_unrepresented_entity, UnrepresentedEntityError};
 use crate::step_slot::{slot_is, split_top_level_args};
 
-/// Canonicalize a FILE_SCHEMA label to one of the four families we convert
-/// between. Re-export's default for a label naming no family is IFC4.
+/// Resolve the FILE_SCHEMA family, defaulting to IFC4 for an unrecognized label.
 pub(crate) fn canon(s: &str) -> &'static str {
     SchemaFamily::from_label(s).unwrap_or(SchemaFamily::Ifc4).as_str()
 }
@@ -223,13 +222,13 @@ pub fn convert_step_line(
     to: &str,
     express_id: u32,
     slots: &mut Ifc2x3SlotFill,
-    checks: Option<&mut ConversionChecks>,
+    mut checks: Option<&mut ConversionChecks>,
 ) -> Result<String, UnrepresentedEntityError> {
     let (cfrom, cto) = (canon(from), canon(to));
     if cfrom == cto {
         return Ok(line.to_string());
     }
-    let mut checks = checks;
+    if !(match checks.as_deref_mut() { Some(c) => c.boundaries.apply(express_id, line, cfrom, cto, &mut c.attribute_values_dropped), None => crate::schema_space_boundary::SpaceBoundaryElements::default().apply(express_id, line, cfrom, cto, &mut 0) }) { return Ok(String::new()); }
     let Some(line) = (match checks.as_deref_mut() { Some(c) => c.materials.apply(express_id, line, cfrom, &mut c.attribute_values_dropped), None => crate::schema_material_referent::MaterialReferents::for_target(cto).apply(express_id, line, cfrom, &mut 0) }) else { return Ok(String::new()) };
     let mut converted = convert_record(&line, cfrom, cto, express_id, checks.as_deref_mut())?;
     converted = crate::schema_retyped::apply(converted, cfrom, cto, checks.as_deref_mut().map(|c| &mut c.attribute_values_dropped)); // #10778
@@ -293,8 +292,9 @@ fn convert_record(
     };
 
     if let Some(c) = checks.as_deref_mut() {
-        if let Some((body, cause_dropped)) = c.structural.rewrite(express_id, &entity_type, &args) {
-            c.attribute_values_dropped += usize::from(cause_dropped);
+        c.structural.varying.require_constant_load(express_id, &entity_type, &args)?;
+        if let Some((body, dropped)) = c.structural.rewrite(express_id, &entity_type, &args) {
+            c.attribute_values_dropped += dropped;
             return Ok(format!("{prefix}{body};"));
         }
     }

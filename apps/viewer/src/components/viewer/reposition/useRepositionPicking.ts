@@ -8,11 +8,13 @@ import { EDGE_LOCK_DEFAULTS } from '@/store/constants';
 import { useEffect, useRef, useState } from 'react';
 import { getGlobalRenderer } from '@/hooks/useBCF';
 import { resolveEntityRef, useViewerStore } from '@/store';
-import { fromRenderTranslation, orthogonalAxis, constrainTranslation, subtractTranslation } from '@/lib/model-placement/translation';
+import { addTranslation, toRenderTranslation, fromRenderTranslation, orthogonalAxis, constrainTranslation, subtractTranslation } from '@/lib/model-placement/translation';
 import type { PlacementAnchor } from '@/lib/model-placement/state';
 import { explainRaycastFilter, modelEntityIds, hitModelId, isEligiblePickModel, pickableFilter, pickContext, rejectedPickMessage } from '@/lib/model-placement/pick-eligibility';
 import { resolve } from '@/i18n/registry';
 import { repositionInstanceIds } from '@/lib/model-placement/pick-instance-ids';
+import { alignCornerHighlight, screenCornerSnapConfig } from '@/lib/snap/corner-assist';
+import { createIsolationFor } from './repositionIsolation';
 import { useInstancedMembershipRevision } from '@/hooks/useSceneTriangleCounts';
 
 export type PickRole = 'source' | 'target' | null;
@@ -39,6 +41,7 @@ export function useRepositionPicking(role: PickRole, finish: (role: PickRole) =>
     if (!role || !renderer || !canvas) { setHover(null); return; }
     const state = useViewerStore.getState(), preview = state.modelPlacement.preview;
     if (!preview) return;
+    state.setRepositionPicking(true);
     const baked = new Set<number>();
     const ctx = pickContext(new Set(preview.before.keys()), reference, state.models);
     const accepts = (id: string) => isEligiblePickModel(role, id, ctx);
@@ -47,29 +50,31 @@ export function useRepositionPicking(role: PickRole, finish: (role: PickRole) =>
       for (const entityId of modelEntityIds(model)) baked.add(entityId);
     }
     let currentInstances: typeof instances.current | undefined;
-    let allowed = baked;
-    const allowedIds = () => {
+    let isolationFor = createIsolationFor(baked);
+    const pickIsolation = (isolated: Set<number> | null) => {
       if (currentInstances !== instances.current) {
         currentInstances = instances.current;
-        allowed = new Set(baked);
+        const allowed = new Set(baked);
         for (const [modelId, ids] of currentInstances) {
           if (accepts(modelId)) for (const id of ids) allowed.add(id);
         }
+        isolationFor = createIsolationFor(allowed);
       }
-      return allowed;
+      return isolationFor(isolated);
     };
     let edgeLock: EdgeLockInput = { edge: null, meshExpressId: null, lockStrength: 0 };
     let lastRevision = state.modelPlacement.revision;
     const previousCursor = canvas.style.cursor;
     canvas.style.cursor = 'crosshair';
     const cast = (event: PointerEvent, current: ReturnType<typeof useViewerStore.getState>,
-      filter: { hiddenIds: Set<number>; isolatedIds: Set<number> | undefined }, lock: EdgeLockInput) => {
+      filter: { hiddenIds: Set<number>; isolatedIds: Set<number> | undefined }, lock: EdgeLockInput, searchCorners = false) => {
       const rect = canvas.getBoundingClientRect();
       return renderer.raycastSceneMagnetic(event.clientX - rect.left, event.clientY - rect.top,
         lock, {
           hiddenIds: filter.hiddenIds, isolatedIds: filter.isolatedIds,
           snapOptions: { snapToVertices: current.snapEnabled, snapToEdges: current.snapEnabled,
-            snapToFaces: current.snapEnabled, snapToPointClouds: true, screenSnapRadius: 12 },
+            snapToFaces: current.snapEnabled, snapToPointClouds: true, screenSnapRadius: 12,
+            ...(searchCorners ? { screenCornerSnap: screenCornerSnapConfig(current.snapXray) } : {}) },
         });
     };
     /** Click-only: what an unrestricted raycast (same hidden/isolation) hit, to explain a refusal. */
@@ -90,10 +95,8 @@ export function useRepositionPicking(role: PickRole, finish: (role: PickRole) =>
         edgeLock = { edge: null, meshExpressId: null, lockStrength: 0 };
       }
       lastRevision = current.modelPlacement.revision;
-      const allowed = allowedIds();
-      const isolatedIds = current.isolatedEntities === null ? allowed
-        : new Set([...allowed].filter((id) => current.isolatedEntities?.has(id)));
-      const result = cast(event, current, { hiddenIds: current.hiddenEntities, isolatedIds }, edgeLock);
+      const isolatedIds = pickIsolation(current.isolatedEntities);
+      const result = cast(event, current, { hiddenIds: current.hiddenEntities, isolatedIds }, edgeLock, true);
       if (result.edgeLock.shouldRelease) edgeLock = { edge: null, meshExpressId: null, lockStrength: 0 };
       else if (result.edgeLock.shouldLock && result.edgeLock.edge) edgeLock = {
         edge: result.edgeLock.edge, meshExpressId: result.edgeLock.meshExpressId, lockStrength: EDGE_LOCK_DEFAULTS.INITIAL_STRENGTH,
@@ -118,6 +121,13 @@ export function useRepositionPicking(role: PickRole, finish: (role: PickRole) =>
         ortho = orthogonalAxis(direction, active.constraint, ortho);
         current.previewModelTranslation(constrainTranslation(direction, ortho));
       } else ortho = undefined;
+      if (role === 'target') {
+        const placed = useViewerStore.getState().modelPlacement.preview;
+        if (placed?.source) {
+          const endpoint = addTranslation(placed.source.point, placed.delta);
+          alignCornerHighlight(renderer, toRenderTranslation(endpoint));
+        }
+      }
     };
     const move = (event: PointerEvent) => {
       if (event.buttons !== 0) return;
@@ -177,6 +187,8 @@ export function useRepositionPicking(role: PickRole, finish: (role: PickRole) =>
       canvas.removeEventListener('pointermove', move, true);
       canvas.removeEventListener('pointerdown', down, true);
       canvas.style.cursor = previousCursor;
+      renderer.cornerMarkers?.set(null);
+      useViewerStore.getState().setRepositionPicking(false);
     };
   }, [role, finish, onError, models, previewModelIds, reference, capture]);
   return hover;

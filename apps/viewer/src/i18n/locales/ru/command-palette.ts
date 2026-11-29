@@ -195,8 +195,6 @@ export const commandPaletteRu = {
   "commandPalette.pref.theme.label": "Тема",
   "commandPalette.search.inline.label": "Быстрый поиск",
   "commandPalette.search.inline.aliases": "встроенный поиск недавние запросы история очистить фильтры следующий предыдущий результат перебор",
-  "commandPalette.pref.colorful.label": "Красочная тема",
-  "commandPalette.pref.colorful.aliases": "красочная цветная радужная тема оформление включить выключить",
   "commandPalette.pref.tooltips.label": "Всплывающие подсказки при наведении",
   "commandPalette.pref.hoverOutline.label": "Контур при наведении курсора",
   "commandPalette.pref.settings.label": "Настройки…",

@@ -19,9 +19,11 @@ import { browserReportSeams } from '../export/report/generate-report-pdf';
 import { generateDocumentPdf, type DocumentPdfInput } from './generate-document-pdf';
 import { DOCUMENT_VERSION, type IdsReportBlock } from './types';
 import { validateManualReportBlock, type ManualReportBlock, type ManualReportVerdict } from './manual-report-types';
+/** A file of @ifc-lite/brand, resolved through the package's exports. */
+const brandFile = (path: string) => createRequire(import.meta.url).resolve(path);
 
 const now = new Date('2026-10-02T12:00:00Z');
-const png = readFileSync(new URL('../../../public/favicon-16x16-cropped.png', import.meta.url));
+const png = readFileSync(brandFile('@ifc-lite/brand/mark/mark-16.png'));
 const dataUrl = `data:image/png;base64,${png.toString('base64')}`;
 afterEach(() => { cleanup(); setLocale('en'); });
 

@@ -24541,9 +24541,9 @@ export const operationContracts: readonly OperationContract[] = [
         "value": {
           "type": "string",
           "enum": [
+            "system",
             "light",
-            "dark",
-            "colorful"
+            "dark"
           ]
         }
       },

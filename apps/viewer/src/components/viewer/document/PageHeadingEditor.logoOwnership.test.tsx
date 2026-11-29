@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import '@/test/setup-dom.js';
+import { createRequire } from 'node:module';
 import { afterEach, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -10,9 +11,11 @@ import { act, useState } from 'react';
 import { render, cleanup, click, type as typeInput, waitFor } from '@/test/render';
 import { DOCUMENT_VERSION, type DocumentSpec } from '@/lib/document/types';
 import { PageHeadingEditor } from './PageHeadingEditor';
+/** A file of @ifc-lite/brand, resolved through the package's exports. */
+const brandFile = (path: string) => createRequire(import.meta.url).resolve(path);
 
 afterEach(() => { cleanup(); mock.restoreAll(); });
-const png = readFileSync(new URL('../../../../public/favicon-16x16-cropped.png', import.meta.url));
+const png = readFileSync(brandFile('@ifc-lite/brand/mark/mark-16.png'));
 const spec: DocumentSpec = { version: DOCUMENT_VERSION, id: 'a', name: 'A', page: { size: 'A4', orientation: 'portrait' }, blocks: [] };
 
 function upload(ui: HTMLElement, band: 'heading' | 'footer' = 'heading'): void {

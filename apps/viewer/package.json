@@ -35,6 +35,7 @@
     "@ifc-lite/a2ui": "workspace:^",
     "@ifc-lite/ai": "workspace:^",
     "@ifc-lite/bcf": "workspace:^",
+    "@ifc-lite/brand": "workspace:^",
     "@ifc-lite/bcf-api": "workspace:^",
     "@ifc-lite/cache": "workspace:^",
     "@ifc-lite/charts": "workspace:^",

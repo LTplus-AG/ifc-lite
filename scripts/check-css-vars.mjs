@@ -22,7 +22,7 @@
  * `var(--name` references (see scripts/lib/css-vars.mjs for the detection
  * logic and its rationale, including why a `var(--x, fallback)` reference is
  * always safe and skipped). "Defined" means declared anywhere in a tracked
- * `.css` file under `apps/viewer/src` — `:root`, `.dark`, `.colorful`, or a
+ * `.css` file under `apps/viewer/src` — `:root`, `.dark`, or a
  * Tailwind v4 `@theme` block; the gate does not care which selector, only
  * that some rule in the viewer's CSS declares it.
  *
@@ -83,6 +83,10 @@ const PREFIX_ALLOWLIST = [
   {
     prefix: '--overlay-',
     reason: 'The viewport overlay palette (#5483) is written onto <html> at runtime by applyOverlayTheme in apps/viewer/src/lib/viewport-ui/useOverlayThemeSync.ts, one value set per theme, from lib/viewport-ui/overlay-theme.ts; index.css only aliases these to Tailwind names.',
+  },
+  {
+    prefix: '--ifl-',
+    reason: 'The IFClite design tokens are declared by packages/brand/tokens.css (@ifc-lite/brand), which apps/viewer/src/index.css imports; the package\'s own contract test pins every name, so they are declared, just not under apps/viewer/src.',
   },
 ];
 

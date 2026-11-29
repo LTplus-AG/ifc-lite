@@ -785,7 +785,7 @@ export function Viewport({
       // The toolbar zoom-in stops short of the surface at the viewport centre (#5924).
       const centreZoom = createCentreSurfaceZoom(renderer, camera, canvas, getPickOptions);
       const zoomStep = (delta: number) => { centreZoom(delta); renderCurrent(); calculateScale(); };
-      // What Fit All frames: drawn entities of shown models, visible ones only; Home (`elementVisibility` false) frames them all, untrimmed.
+      // Fit All: visible elements of shown models. Home (`elementVisibility` false): every element of shown models, untrimmed; hidden models never, flat or instanced.
       const sceneFit = (elementVisibility: boolean) => fitAllBounds({ meshes: geometryRef.current ?? [], wholeScene: geometryBoundsRef.current,
         typeOf: (id) => typeNameOfGlobalId(useViewerStore.getState(), id, ifcDataStoreRef.current),
         instancedIds: rendererRef.current?.getScene().getInstancedEntityIds() ?? [], instancedDrawn: instancedPassDrawn(useViewerStore.getState()),

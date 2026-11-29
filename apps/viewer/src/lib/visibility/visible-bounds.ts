@@ -66,7 +66,8 @@ export interface FitAllInput {
   wholeScene: BoundingBox3D;
   /** Centres of the visible Gaussian captures (#8565): framed, never measured. */
   captures?: BoundingBox3D | null;
-  /** True for an instanced id the scene does not draw because its whole model is hidden. */
+  /** True for an id whose whole model is hidden. Its flat meshes and its instanced occurrences are both left
+   *  out: a hidden model is not drawn, so neither Fit All nor Home frames any of it. */
   inHiddenModel?: (id: number) => boolean;
   /** Frame everything, untrimmed: Home on a federation, where a small model set apart is still a model. */
   untrimmed?: boolean;
@@ -96,8 +97,9 @@ export function fitAllBounds(input: FitAllInput): BoundingBox3D {
     const b = input.boundsOf(id);
     if (b) boxes.push({ positions: Float64Array.of(b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z), ifcType });
   };
-  for (const mesh of input.meshes) take(mesh.expressId, mesh.ifcType);
-  if (input.instancedDrawn) for (const id of input.instancedIds) if (!input.inHiddenModel?.(id)) take(id, input.typeOf(id));
+  const shown = (id: number) => !input.inHiddenModel?.(id); // flat and instanced alike
+  for (const mesh of input.meshes) if (shown(mesh.expressId)) take(mesh.expressId, mesh.ifcType);
+  if (input.instancedDrawn) for (const id of input.instancedIds) if (shown(id)) take(id, input.typeOf(id));
   const fit = robustFitBoundsFull(boxes, { quiet: true });
   const sane = (b: BoundingBox3D | null | undefined) => (b && isSaneBounds(b) ? b : null);
   // Untrimmed (Home on a federation) past the sane span falls back to the trimmed box, never to the load-time one alone.

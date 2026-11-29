@@ -141,6 +141,16 @@ describe('fitAllBounds (#5884)', () => {
 });
 
 describe('Home and Fit All over a federation (#11813)', () => {
+  it("leave out a hidden model entirely, flat and instanced alike, also for Home's untrimmed fit", () => {
+    // Model 2 owns the flat stray element (9999) and the instanced wing (1001..1300); it is hidden.
+    const inHiddenModel = hiddenModelIds([{ visible: true, idOffset: 0, maxExpressId: 999 }, { visible: false, idOffset: 1000, maxExpressId: 9000 }]);
+    for (const untrimmed of [false, true]) {
+      assert.deepEqual(fit({ inHiddenModel, untrimmed, visibility: { hidden: NONE, isolated: null } }), BUILDING_BOX, `untrimmed ${untrimmed}`);
+    }
+    // Shown again: Home frames all of it, flat stray included.
+    assert.deepEqual(fit({ untrimmed: true }), span(0, 50_001, 10));
+  });
+
   it("leave out a hidden model's instanced elements, which the scene does not draw", () => {
     // The wing (1001..1300) is model 2's instanced part; model 2 is hidden.
     const inHiddenModel = hiddenModelIds([{ visible: true, idOffset: 0, maxExpressId: 999 }, { visible: false, idOffset: 1000, maxExpressId: 400 }]);

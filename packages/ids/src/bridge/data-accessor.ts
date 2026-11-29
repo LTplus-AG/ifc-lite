@@ -6,6 +6,7 @@ import {
   type IfcDataStore,
   extractAllEntityAttributes,
   extractAllMaterialsOnDemand,
+  getAttributeNamesForSchema,
   getAttributeTypeForSchema,
 } from '@ifc-lite/parser';
 import {
@@ -36,6 +37,7 @@ import {
 import { resolvePredefinedType } from './predefined-types.js';
 import { narrowSchemaVersion } from './schema-version.js';
 import { overlayEntityLookup, type EntityVisibilityView } from './entity-visibility.js';
+import { extractStructuralAttributes } from './structural-attributes.js';
 import { resolveEntityMeasureScales, toBaseSI } from './units.js';
 
 export type { PropertyOverride, PropertyOverlayResolver };
@@ -82,15 +84,13 @@ export function createDataAccessor(
   propertyOverlay?: PropertyOverlayResolver,
   entityVisibility?: EntityVisibilityView
 ): IFCDataAccessor {
-  const overlay = entityVisibility ? overlayEntityLookup(entityVisibility) : null;
+  const overlay = entityVisibility ? overlayEntityLookup(entityVisibility, store.schemaVersion) : null;
   // Built on first classification read, once per accessor (#5249).
   let externalReferences: ExternalReferenceContext | undefined;
 
-  // Memoize per-entity attribute extraction. extractAllEntityAttributes
-  // re-parses the entity from the raw source buffer on every call, and the
-  // validator hits Name/GlobalId/Description/getAttribute(Names) for the same
-  // entity many times per specification. Caching collapses those repeated
-  // full re-parses to a single extraction per entity for this accessor's store.
+  // Memoize the two source-backed projections per entity. Both parsers read
+  // the raw source buffer, and validation often asks for the same names and
+  // values repeatedly across specifications.
   const attrCache = new Map<
     number,
     Array<{ name: string; value: string | number | boolean }>
@@ -100,7 +100,10 @@ export function createDataAccessor(
   ): Array<{ name: string; value: string | number | boolean }> {
     let all = attrCache.get(expressId);
     if (!all) {
-      all = overlay?.createdAttributes(expressId) ?? extractAllEntityAttributes(store, expressId);
+      all = overlay?.createdAttributes(expressId) ?? [
+        ...extractAllEntityAttributes(store, expressId),
+        ...extractStructuralAttributes(store, expressId),
+      ];
       attrCache.set(expressId, all);
     }
     return all;
@@ -206,7 +209,10 @@ export function createDataAccessor(
     },
 
     getAttributeNames(expressId: number): string[] {
-      return getEntityAttributes(expressId).map((a) => a.name);
+      const entityType = accessor.getEntityType(expressId);
+      return entityType
+        ? getAttributeNamesForSchema(entityType, store.schemaVersion)
+        : getEntityAttributes(expressId).map((a) => a.name);
     },
 
     getAttributeXsdTypes(

@@ -24,7 +24,7 @@
  */
 
 import type { EffectiveEntityOverlay } from '@ifc-lite/data';
-import { getAttributeNamesAcrossSchemas, getSchemaRegistryForVersion } from '@ifc-lite/parser';
+import { getAttributeNamesForSchema, getSchemaRegistryForVersion } from '@ifc-lite/parser';
 
 /**
  * Overlay entity visibility, decoupled from `@ifc-lite/mutations` in the same
@@ -52,20 +52,11 @@ export interface OverlayEntityLookup {
 }
 
 /**
- * Attributes the parser's `extractAllEntityAttributes` omits
- * (`SKIP_DISPLAY_ATTRS`). A created entity reports the same attribute names a
- * parsed one does. Its GlobalId is still answered through `globalIdOf`.
- */
-const SKIPPED_ATTRIBUTES = new Set([
-  'GlobalId', 'OwnerHistory', 'ObjectPlacement', 'Representation', 'HasPropertySets', 'RepresentationMaps',
-]);
-
-/**
  * Index the overlay's created and retyped entities once per accessor. The
  * validator's `getEntityType` is hot (once per candidate), and
  * `getNewEntities()` copies on every call.
  */
-export function overlayEntityLookup(view: EntityVisibilityView): OverlayEntityLookup & {
+export function overlayEntityLookup(view: EntityVisibilityView, schemaVersion?: string): OverlayEntityLookup & {
   globalIdOf(expressId: number): string | undefined;
 } {
   const created = new Map<number, { type: string; attributes: ReadonlyArray<unknown> }>();
@@ -81,7 +72,7 @@ export function overlayEntityLookup(view: EntityVisibilityView): OverlayEntityLo
     let named = attributeCache.get(expressId);
     if (!named) {
       named = [];
-      const names = getAttributeNamesAcrossSchemas(entity.type);
+      const names = getAttributeNamesForSchema(entity.type, schemaVersion);
       const len = Math.min(names.length, entity.attributes.length);
       for (let i = 0; i < len; i++) {
         const value = scalarAttributeValue(entity.attributes[i]);
@@ -99,7 +90,7 @@ export function overlayEntityLookup(view: EntityVisibilityView): OverlayEntityLo
       return created.get(expressId)?.type;
     },
     createdAttributes(expressId) {
-      return namedAttributes(expressId)?.filter((a) => !SKIPPED_ATTRIBUTES.has(a.name));
+      return namedAttributes(expressId);
     },
     globalIdOf(expressId) {
       const value = namedAttributes(expressId)?.find((a) => a.name === 'GlobalId')?.value;
@@ -112,8 +103,8 @@ export function overlayEntityLookup(view: EntityVisibilityView): OverlayEntityLo
  * The scalar an authored attribute holds, normalised the way
  * `extractAllEntityAttributes` normalises a parsed one: `.ENUM.` markers
  * stripped, `.T.`/`.F.` as booleans, logical-unknown and unset as absent,
- * typed wrappers unwrapped. References and aggregates are not attribute
- * values the IDS attribute facet compares, so they are absent.
+ * typed wrappers unwrapped. Entity references are their express ids and
+ * aggregates are comma-separated scalar values.
  */
 function scalarAttributeValue(raw: unknown): AttributeValue | undefined {
   if (typeof raw === 'number' || typeof raw === 'boolean') return raw;
@@ -121,7 +112,7 @@ function scalarAttributeValue(raw: unknown): AttributeValue | undefined {
     if (raw === '.U.' || raw === '.X.') return undefined;
     if (raw === '.T.') return true;
     if (raw === '.F.') return false;
-    if (/^#\d+$/.test(raw)) return undefined;
+    if (/^#\d+$/.test(raw)) return Number(raw.slice(1));
     return raw.length > 1 && raw.startsWith('.') && raw.endsWith('.') ? raw.slice(1, -1) : raw;
   }
   if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
@@ -129,6 +120,12 @@ function scalarAttributeValue(raw: unknown): AttributeValue | undefined {
     if ('typed' in raw && raw.typed && typeof raw.typed === 'object' && 'value' in raw.typed) {
       return typedAuthoredValue(raw.typed as { type?: unknown; value: unknown });
     }
+  }
+  if (Array.isArray(raw)) {
+    if (raw.length === 2 && typeof raw[0] === 'string' && /^IFC[A-Z0-9_]+$/i.test(raw[0])) {
+      return scalarAttributeValue(raw[1]);
+    }
+    return raw.map((value) => scalarAttributeValue(value)).filter((value) => value !== undefined).join(',');
   }
   return undefined;
 }

@@ -140,16 +140,17 @@ fn tables(blob: &[u8]) -> (RecordBatch, RecordBatch, RecordBatch) {
 /// and index slices tile the cached tables at the bases it states.
 #[test]
 fn a_one_shot_blob_replays_to_a_cross_batch_client_in_chunks_that_tile_it() {
-    // Repeats of one shape (rows pointing back once it was emitted) between unique ones.
-    let meshes: Vec<MeshData> = (1..=11).map(|id| if id % 3 == 0 { mesh(id, 4, 2) } else { mesh(id, 3 + id as usize, 2) }).collect();
+    // Two full runs and 5 rows more; repeats of one shape (rows pointing back once it was emitted) between unique ones.
+    let run = 16_384; // REPLAY_CHUNK_MESHES, spelled out so the test also builds against the code before it
+    let rows = 2 * run + 5;
+    let meshes: Vec<MeshData> = (1..=rows as u32).map(|id| if id % 3 == 0 { mesh(id, 4, 2) } else { mesh(id, 3 + (id % 5) as usize, 2) }).collect();
     for geometry in [serialize_to_parquet_shared_shapes(&meshes).unwrap(), serialize_to_parquet(&meshes).unwrap()] {
         let (mesh_all, vertex_all, index_all) = tables(&geometry);
-        let batches = split_into_stream_batches_by(&geometry, 3).expect("a one-row-group blob is chunked");
-        assert_eq!(batches.len(), 4, "11 rows in runs of 3");
-        assert_eq!(batches.iter().map(|b| b.mesh_count).collect::<Vec<_>>(), vec![3, 3, 3, 2]);
+        let batches = split_into_stream_batches(&geometry).expect("a one-row-group blob is chunked");
+        assert_eq!(batches.iter().map(|b| b.mesh_count).collect::<Vec<_>>(), vec![run, run, 5]);
 
         let (mut vertex_at, mut index_at) = (0usize, 0usize);
-        let mut rows = Vec::new();
+        let mut parts = Vec::new();
         for batch in &batches {
             let (m, v, i) = tables(&batch.data);
             assert_eq!(batch.bases, Some((vertex_at as u32, (3 * index_at) as u32)), "bases name where the batch's slices start");
@@ -157,11 +158,11 @@ fn a_one_shot_blob_replays_to_a_cross_batch_client_in_chunks_that_tile_it() {
             assert_eq!(i, index_all.slice(index_at, i.num_rows()), "index slice in order");
             vertex_at += v.num_rows();
             index_at += i.num_rows();
-            rows.push(m);
+            parts.push(m);
         }
         assert_eq!((vertex_at, index_at), (vertex_all.num_rows(), index_all.num_rows()), "the slices tile both tables");
         let schema = mesh_all.schema();
-        assert_eq!(arrow::compute::concat_batches(&schema, &rows).unwrap(), mesh_all, "mesh rows unchanged, in order");
+        assert_eq!(arrow::compute::concat_batches(&schema, &parts).unwrap(), mesh_all, "mesh rows unchanged, in order");
     }
 }
 
@@ -171,6 +172,5 @@ fn a_one_shot_blob_replays_to_a_cross_batch_client_in_chunks_that_tile_it() {
 fn a_one_shot_blob_within_one_run_still_replays_as_one_batch() {
     let meshes: Vec<MeshData> = (1..=3).map(|id| mesh(id, 3, 1)).collect();
     let geometry = serialize_to_parquet_shared_shapes(&meshes).unwrap();
-    assert!(split_into_stream_batches_by(&geometry, 3).is_none());
     assert!(split_into_stream_batches(&geometry).is_none());
 }

@@ -42,6 +42,9 @@ describe('InfluxDB shared adapters (#8090)', () => {
     expect(() => queryRequest({ ...selection, start: t0, end: t0 })).toThrow(/before/);
     expect(() => queryRequest({ ...selection, start: '2026-01-02T00:00:00Z', end: t0 })).toThrow(/before/);
     expect(() => queryRequest({ ...selection, end: t0 })).toThrow(/requires a start/);
+    // A JSON null from the agent schema is a supplied-but-malformed bound, not an absent one.
+    expect(() => queryRequest({ ...selection, start: null as unknown as string })).toThrow(/RFC 3339/);
+    expect(() => queryRequest({ ...selection, start: '2026-01-01T00:00:00Z', end: null as unknown as string })).toThrow(/RFC 3339/);
     // No end means "until now": a start after now is an empty range.
     expect(() => queryRequest({ ...selection, start: '2999-01-01T00:00:00Z' })).toThrow(/before its end/);
     for (const start of ['', 'yesterday', '2026-01-01', '2026-01-01T00:00:00', '2026-01-01T00:00Z', '2026-01-01T24:00:00Z', '2026-02-30T00:00:00Z', '0050-01-01T00:00:00Z', '2026-13-01T00:00:00Z', '2026-01-01T00:00:00Z) |> drop(']) {

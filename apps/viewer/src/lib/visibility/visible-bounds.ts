@@ -87,7 +87,8 @@ export function hiddenModelIds(models: Iterable<{ visible: boolean; idOffset: nu
  * the same here (the load-time fit weighs by vertex count). An isolated
  * outlier is framed as is: one entity has no tail to trim.
  */
-export function fitAllBounds(input: FitAllInput): BoundingBox3D {
+/** The box to frame, or `null` when every drawn candidate belongs to a hidden model: nothing is shown, so the camera stays. */
+export function fitAllBounds(input: FitAllInput): BoundingBox3D | null {
   const boxes: RobustFitMeshInput[] = [];
   const seen = new Set<number>();
   const take = (id: number, ifcType: string | undefined) => {
@@ -97,7 +98,8 @@ export function fitAllBounds(input: FitAllInput): BoundingBox3D {
     const b = input.boundsOf(id);
     if (b) boxes.push({ positions: Float64Array.of(b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z), ifcType });
   };
-  const shown = (id: number) => !input.inHiddenModel?.(id); // flat and instanced alike
+  let shownCandidates = 0, hiddenCandidates = 0;
+  const shown = (id: number) => { const hidden = !!input.inHiddenModel?.(id); if (hidden) hiddenCandidates++; else shownCandidates++; return !hidden; }; // flat and instanced alike
   for (const mesh of input.meshes) if (shown(mesh.expressId)) take(mesh.expressId, mesh.ifcType);
   if (input.instancedDrawn) for (const id of input.instancedIds) if (shown(id)) take(id, input.typeOf(id));
   const fit = robustFitBoundsFull(boxes, { quiet: true });
@@ -106,6 +108,8 @@ export function fitAllBounds(input: FitAllInput): BoundingBox3D {
   const meshes = fit ? (input.untrimmed ? sane(fit.full) ?? sane(fit.robust) : sane(fit.robust ?? fit.full)) : null;
   // A capture is a whole model, not one element of a sparse tail: never trimmed.
   const c = input.captures;
+  // Only hidden models: framing the load-time box would frame them. (Drawn elements without bounds yet still fall back.)
+  if (!meshes && !c && shownCandidates === 0 && hiddenCandidates > 0) return null;
   if (!c) return meshes ?? input.wholeScene;
   if (!meshes) return c;
   return { min: { x: Math.min(meshes.min.x, c.min.x), y: Math.min(meshes.min.y, c.min.y), z: Math.min(meshes.min.z, c.min.z) },

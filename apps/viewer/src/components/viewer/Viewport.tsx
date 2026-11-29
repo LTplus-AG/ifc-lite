@@ -822,14 +822,14 @@ export function Viewport({
           calculateScale();
         },
         fitAll: () => { // Zoom to fit without changing view direction, framing what is VISIBLE (#5884)
-          const target = sceneFit(true); camera.zoomExtent(target.min, target.max, 300); calculateScale();
+          const target = sceneFit(true); if (target) camera.zoomExtent(target.min, target.max, 300); calculateScale(); // null: only hidden models
         },
         home: () => {
           // Adaptive home: compact buildings get the historical SE isometric pose, linear infrastructure a
           // side-on view where signals / referents stay visible (packages/renderer/src/camera-fit-policy.ts).
-          // A federation is framed whole, its hidden elements included: the load-time box is fitted once, to the
-          // first model only. A single model keeps that box, so its Home is unchanged.
-          const box = useViewerStore.getState().models.size > 1 ? sceneFit(false) : geometryBoundsRef.current;
+          // A federation is framed whole, hidden elements included but hidden models never (all hidden: the camera stays).
+          // The load-time box is fitted once, to the first model only; a single model keeps it, so its Home is unchanged.
+          const box = useViewerStore.getState().models.size > 1 ? sceneFit(false) : geometryBoundsRef.current; if (!box) return;
           const canvas = rendererRef.current?.getCanvas();
           const canvasShort = Math.min(canvas?.clientHeight ?? 0, canvas?.clientWidth ?? 0); // CSS px (#5383)
           camera.fitBoundsAdaptive(

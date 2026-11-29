@@ -86,3 +86,24 @@ it('a federated load that fails late never overwrites a model a newer load regis
   assert.equal(useViewerStore.getState().models.get('struct'), before, 'the registered model is untouched');
   assert.equal(shown.length, 1, 'the failure is still reported');
 });
+
+it('a newer federation ends the older run\'s hide watch: the older run never hides the newer, shown primary (#11813 review)', async () => {
+  // The older run's primary is slow to create its record (an await before its reset); the newer, shown one is not.
+  let createOlder: () => void = () => {};
+  const record = (visible: boolean) => ({ ...withGeometry('arch'), visible, loadState: 'streaming-geometry', processedModel: { sha256: sha('a'), bytes: 1 } }) as FederatedModel;
+  const older = loadProcessedFederation({ kind: 'federation', id: 'older', slots: [{ ...slot('arch', 'a'), visible: false }] }, {
+    openPrimary: () => new Promise<void>(resolve => { createOlder = () => resolve(); }),
+    addSlot: async () => null,
+  });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const newer = loadProcessedFederation({ kind: 'federation', id: 'newer', slots: [slot('arch', 'a')] }, {
+    openPrimary: async () => { useViewerStore.getState().clearAllModels(); useViewerStore.getState().upsertModel(record(true)); },
+    addSlot: async () => null,
+  });
+  await newer;
+  // Any later store change wakes a watch that is still subscribed.
+  useViewerStore.getState().updateModel('arch', { loadError: null });
+  assert.equal(useViewerStore.getState().models.get('arch')?.visible, true, 'the newer, shown primary stays shown');
+  createOlder();
+  await older;
+});

@@ -592,3 +592,19 @@ it('re-opening a hidden primary while its earlier load is still pending hides th
   await act(async () => { await waitFor(() => loaded('arch') && loaded('struct'), 'the federation loads'); });
   assert.equal(models().get('arch')!.visible, false);
 });
+
+it('a newer federation showing the same primary is not hidden by the older run still loading it hidden (#11813 review)', async () => {
+  const gate = deferred<ParquetParseResponse>();
+  respond = async sha256 => (sha256 === hash('a') ? gate.promise : stored(sha256));
+  applyProcessingConfig({ open: { federation: { id: 'older', slots: [slot('arch', 'a', { visible: false }), slot('struct', 'b')] } } });
+  await act(async () => { root.render(<Entry />); });
+  await act(async () => { await waitFor(() => models().get('arch')?.loadState === 'streaming-geometry', 'the hidden primary is loading'); });
+  const first = models().get('arch');
+  const { openProcessedFederation } = await import('@/lib/processed-model');
+  await act(async () => { openProcessedFederation({ id: 'newer', slots: [slot('arch', 'a', { visible: true }), slot('struct', 'b')] }); });
+  await act(async () => { await waitFor(() => { const record = models().get('arch'); return !!record && record !== first && record.loadState === 'streaming-geometry'; }, 'the newer primary record exists'); });
+  assert.equal(models().get('arch')!.visible, true, 'shown while loading');
+  await act(async () => { gate.resolve(stored(hash('a'))); });
+  await act(async () => { await waitFor(() => loaded('arch') && loaded('struct'), 'the newer federation loads'); });
+  assert.equal(models().get('arch')!.visible, true, 'still shown once loaded');
+});

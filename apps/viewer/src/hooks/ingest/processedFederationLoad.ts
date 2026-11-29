@@ -160,6 +160,8 @@ export async function loadProcessedFederation(
     hideUntil?.();
     if (record.visible) state.setModelVisibility(primary.slot, false);
   });
+  // A newer federation ends this run, and with it the watch: it must never hide the newer federation's primary.
+  if (hideUntil) run.signal.addEventListener('abort', hideUntil, { once: true });
   const primaryLoad = loaders.openPrimary(requestOf(primary), primary.slot, { retryOperation: again });
   const supersession = watchLoadSupersession('primary');
   // The watch outlives the run while a slot's Retry may still fire: the next primary or federation ends it.

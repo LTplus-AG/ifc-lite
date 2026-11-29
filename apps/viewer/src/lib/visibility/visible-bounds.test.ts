@@ -34,7 +34,7 @@ const WHOLE: BoundingBox3D = { min: { x: -7, y: -7, z: -7 }, max: { x: 7, y: 7, 
 const NONE = new Set<number>();
 const meshes = (...ids: number[]) => ids.map((expressId) => ({ expressId }));
 
-function fit(over: Partial<FitAllInput>): BoundingBox3D {
+function fit(over: Partial<FitAllInput>): BoundingBox3D | null {
   return fitAllBounds({
     meshes: meshes(...BUILDING, 9999),
     instancedIds: WING,
@@ -165,5 +165,16 @@ describe('Home and Fit All over a federation (#11813)', () => {
   it('untrimmed past the sane span falls back to the trimmed federation box, not the load-time box alone', () => {
     const far = new Map(BOXES); far.set(9999, box(500_000));
     assert.deepEqual(fit({ untrimmed: true, boundsOf: (id) => far.get(id) ?? null }), span(0, 1030, 10));
+  });
+});
+
+describe('nothing shown (#11813 review)', () => {
+  const allHidden = hiddenModelIds([{ visible: false, idOffset: 0, maxExpressId: 9_999 }]);
+  it('every model hidden: no box at all, so Fit All and Home leave the camera where it is', () => {
+    assert.equal(fit({ inHiddenModel: allHidden }), null);
+    assert.equal(fit({ inHiddenModel: allHidden, untrimmed: true }), null);
+  });
+  it('a shown model whose elements have no bounds yet still falls back to the load-time box', () => {
+    assert.deepEqual(fit({ boundsOf: () => null }), WHOLE);
   });
 });

@@ -230,8 +230,6 @@ export function useIfcServer() {
               coordinateInfo,
             });
           }
-        // Shared batch buffers: the viewer never transfers a mesh's buffer, and per-mesh buffers made
-        // a federation slot spend most of its load in garbage collection (`sharedBuffers`).
         }, { signal, sharedShapes: true, sharedBuffers: true });
 
         // Re-check after the stream's single big await resolves: supersession

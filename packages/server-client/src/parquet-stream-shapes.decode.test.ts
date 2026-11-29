@@ -30,7 +30,7 @@ function readFixture(name: string): string {
 
 async function consume(sse: string, sharedShapes = false): Promise<ParquetBatch[]> {
   const batches: ParquetBatch[] = [];
-  await consumeParquetStream(new Response(sse), (b) => batches.push(b), 0, sharedShapes);
+  await consumeParquetStream(new Response(sse), (b) => batches.push(b), 0, { sharedShapes });
   return batches;
 }
 

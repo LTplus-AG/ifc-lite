@@ -16,11 +16,10 @@
  */
 
 import type { IDSAuditIssue } from '../types.js';
-import {
-  type ElementShape,
-  SHAPE_IDS, SHAPE_INFO, SHAPE_SPECIFICATIONS, SHAPE_SPECIFICATION, SHAPE_APPLICABILITY,
-  SHAPE_REQUIREMENTS, SHAPE_IDS_VALUE, SHAPE_SIMPLE_VALUE, SHAPE_XS_RESTRICTION, SHAPE_XS_FACET,
-  XS_RESTRICTION_FACETS, shapeInRequirements, facetBaseShape, ids11FacetShape, IDS11_PARTOF_NESTED,
+import { checkInfoTitlePresence, checkSpecificationNamePresence } from './required-presence.js';
+import { type ElementShape, SHAPE_IDS, SHAPE_INFO, SHAPE_SPECIFICATIONS, SHAPE_SPECIFICATION,
+  SHAPE_APPLICABILITY, SHAPE_REQUIREMENTS, SHAPE_IDS_VALUE, SHAPE_SIMPLE_VALUE, SHAPE_XS_RESTRICTION,
+  SHAPE_XS_FACET, XS_RESTRICTION_FACETS, shapeInRequirements, facetBaseShape, ids11FacetShape, IDS11_PARTOF_NESTED,
   type FacetContext,
 } from './shapes.js';
 
@@ -29,7 +28,6 @@ const XS_NS = 'http://www.w3.org/2001/XMLSchema';
 // `xmlns`, `xmlns:*`, `xsi:*`, `xml:*` are tolerated as global hooks —
 // they're not specific to any IDS element but XML allows them anywhere.
 const TOLERATED_GLOBAL_ATTR_PREFIXES = new Set(['xmlns', 'xsi', 'xml']);
-
 
 /**
  * Walks the parsed XML root and emits issues for any element/attribute
@@ -108,6 +106,7 @@ function walkInfo(
   issues: IDSAuditIssue[]
 ): void {
   checkShape(el, SHAPE_INFO, path, issues);
+  checkInfoTitlePresence(el, issues);
   // Info children are leaf text nodes; don't recurse.
 }
 
@@ -133,6 +132,7 @@ function walkSpecification(
   ids11: boolean
 ): void {
   checkShape(el, SHAPE_SPECIFICATION, path, issues);
+  checkSpecificationNamePresence(el, path, issues);
   for (const child of childElements(el)) {
     const ln = (child.localName ?? '').toLowerCase();
     if (ln === 'applicability')

@@ -52,6 +52,35 @@ describe('auditIDSDocument — parse layer', () => {
 });
 
 describe('auditIDSDocument — XSD checks', () => {
+  it('accepts author-written IDS placeholder strings (#10542)', async () => {
+    const xml = `<?xml version="1.0"?>
+<ids xmlns="http://standards.buildingsmart.org/IDS">
+  <info><title>Untitled IDS</title></info>
+  <specifications><specification name="Specification 3" ifcVersion="IFC4">
+    <applicability><entity><name><simpleValue>IFCWALL</simpleValue></name></entity></applicability>
+    <requirements><attribute><name><simpleValue>Name</simpleValue></name></attribute></requirements>
+  </specification></specifications>
+</ids>`;
+    const r = await auditIDSDocument(xml);
+    expect(r.issues.filter((issue) => issue.code === 'E_XSD_REQUIRED_ATTR')).toEqual([]);
+  });
+
+  it('keeps empty required values invalid (#10542)', async () => {
+    const xml = `<?xml version="1.0"?>
+<ids xmlns="http://standards.buildingsmart.org/IDS">
+  <info><title></title></info>
+  <specifications><specification name="" ifcVersion="IFC4">
+    <applicability><entity><name><simpleValue>IFCWALL</simpleValue></name></entity></applicability>
+    <requirements><attribute><name><simpleValue>Name</simpleValue></name></attribute></requirements>
+  </specification></specifications>
+</ids>`;
+    const required = (await auditIDSDocument(xml)).issues.filter(
+      (issue) => issue.code === 'E_XSD_REQUIRED_ATTR'
+    );
+    expect(required.map((issue) => issue.path)).toContain('info.title');
+    expect(required.some((issue) => issue.path.endsWith('specification[0].name'))).toBe(true);
+  });
+
   it('flags missing specification name', async () => {
     const xml = wrap(`<specification ifcVersion="IFC4">
       <applicability><entity><name><simpleValue>IFCWALL</simpleValue></name></entity></applicability>

@@ -96,7 +96,7 @@ export function runXsdAudit(doc: IDSDocument): IDSAuditIssue[] {
       }
     }
   }
-  if (!doc.info.title || doc.info.title.trim() === '' || doc.info.title === 'Untitled IDS') {
+  if (!doc.info.title || doc.info.title.trim() === '') {
     // The XSD makes <title> mandatory and non-empty. Treat a missing or
     // empty title as a warning rather than error — most authoring tools
     // accept it, and consumers care more about specification content
@@ -148,7 +148,7 @@ function auditSpecification(
   issues: IDSAuditIssue[]
 ): void {
   const path = `specifications[${i}]`;
-  if (!spec.name || spec.name.trim() === '' || /^Specification \d+$/.test(spec.name)) {
+  if (!spec.name || spec.name.trim() === '') {
     issues.push({
       severity: 'error',
       code: 'E_XSD_REQUIRED_ATTR',

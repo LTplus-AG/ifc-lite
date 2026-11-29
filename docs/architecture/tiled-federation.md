@@ -4,9 +4,9 @@
 
 # Tiled federation streaming (proposed)
 
-Status: design, nothing here is implemented. The only code that ships with this
-document is a golden fixture and the renderer test that pins it (see
-[Golden fixture](#golden-fixture)).
+Status: design, nothing here is implemented. The only code that goes with this
+document is a golden fixture and the renderer test that pins it, added in
+#11921 (see [Golden fixture](#golden-fixture)).
 
 ## Summary
 

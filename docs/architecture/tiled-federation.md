@@ -390,7 +390,8 @@ form is several times smaller than shipping the expanded vertices.
 
 ### Where this differs from the renderer today
 
-The renderer currently has three related cell rules, and only one of them is R4:
+The renderer currently has three related cell rules, only one of them R4, and a
+proxy rule that differs from R8:
 
 | Site | Rule today | For tiled slots |
 | --- | --- | --- |

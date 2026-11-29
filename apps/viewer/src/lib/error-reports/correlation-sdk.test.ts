@@ -29,7 +29,7 @@ test('#7495 installed SDK captureException returns the exact scrubbed outbound i
   try {
     assert.equal(sdk.is_capturing(), true);
     const error = new Error('Unable to load /private/client.ifc');
-    error.stack = 'Error: Unable to load /private/client.ifc\n    at loadFile (https://ifclite.com/assets/index.js:1:2)';
+    error.stack = `Error: Unable to load /private/client.ifc\n    at loadFile (${window.location.origin}/assets/index.js:1:2)`;
     const event = sdk.captureException(error);
     assert.ok(event, `capture must return an event (privacy pipeline calls: ${reviewed})`);
     const correlation = feature?.reportCorrelation(event);

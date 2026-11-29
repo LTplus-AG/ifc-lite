@@ -33,8 +33,10 @@ export function InfluxPanel() {
   const models = useViewerStore(s => s.models);
   const ifcDataStore = useViewerStore(s => s.ifcDataStore);
   const mutationViews = useViewerStore(s => s.mutationViews);
+  // A Name edit mutates the existing view in place and only bumps the version.
+  const mutationVersion = useViewerStore(s => s.mutationVersion);
   const selectedId = useViewerStore(s => s.selectedEntityId);
-  const targets = useMemo(() => influxTargets(useViewerStore.getState()), [models, ifcDataStore, mutationViews]);
+  const targets = useMemo(() => influxTargets(useViewerStore.getState()), [models, ifcDataStore, mutationViews, mutationVersion]);
   const joined = useMemo(() => data ? matchInfluxSeries(data.latest, targets, influxMatchKey(config.matchAttribute)) : null, [data, targets, config.matchAttribute]);
   const selected = selectedId === null ? null : resolveEntityRef(selectedId);
   const match = joined?.matched.find(item => item.target.modelId === selected?.modelId && item.target.expressId === selected?.expressId);

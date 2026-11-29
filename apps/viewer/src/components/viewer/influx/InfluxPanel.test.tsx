@@ -7,6 +7,7 @@ import { readFile } from 'node:fs/promises';
 import { afterEach, test } from 'node:test';
 import { act } from 'react';
 import { IfcParser } from '@ifc-lite/parser';
+import { MutablePropertyView } from '@ifc-lite/mutations';
 import { cleanup, click, render, type, waitFor } from '@/test/render';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { useViewerStore } from '@/store';
@@ -175,4 +176,25 @@ test('#11991 a token equal to a matchAttribute value does not block Load', async
   await waitFor(() => Boolean(ui.querySelector('output')), 'Load with a token equal to the default attribute');
   assert.equal(requests, 1);
   assert.equal(ui.querySelector('[role="alert"]'), null);
+});
+
+test('#11991 renaming an element after Load re-evaluates Name matches', async () => {
+  const source = await readFile(new URL('../../../../public/samples/building-architecture.ifc', import.meta.url));
+  const parsed = await new IfcParser().parseColumnar(new Uint8Array(source).buffer);
+  const roomId = parsed.entities.getExpressIdByGlobalId('0xY$LvXaDEswJDk_VU74C_')!;
+  const model = { ...fixtureModel('building'), ifcDataStore: parsed, maxExpressId: parsed.entities.expressId.reduce((max, id) => Math.max(max, id), 0) };
+  const view = new MutablePropertyView(null, 'building');
+  useViewerStore.setState({ ...fixtureModels(model), selectedEntityId: roomId, mutationViews: new Map([['building', view]]) });
+  globalThis.fetch = async () => new Response(',result,table,_time,_value,_measurement,_field,room\n,,0,2026-10-24T10:00:00.000000001Z,21.5,environment,temperature,living room\n');
+  const ui = render(<InfluxPanel />);
+  const inputs = ui.querySelectorAll('input');
+  ['http://localhost:8086', 'spike', 'monitoring', 'environment', 'temperature', 'room'].forEach((value, index) => type(inputs[index], value));
+  type(inputs[7], 'valid-token-rename');
+  click(ui.querySelector('input[type="radio"][value="Name"]')!);
+  click(ui.querySelector('button')!);
+  await waitFor(() => /Latest: 21.5/.test(ui.textContent ?? ''), 'match before the rename');
+  view.setAttribute(roomId, 'Name', 'renamed room');
+  await act(async () => { useViewerStore.setState({ mutationVersion: useViewerStore.getState().mutationVersion + 1 }); });
+  await waitFor(() => !/Latest: 21.5/.test(ui.textContent ?? ''), 'the series no longer matches the renamed element');
+  assert.match(ui.textContent ?? '', /Unmatched series \(1\)/);
 });

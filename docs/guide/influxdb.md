@@ -48,7 +48,7 @@ changed since. `influx.query` runs the saved selection with the token passed in
 its `value` field for that call only, under the same 60-minute and
 10,000-sample bounds, and returns the readings with their model matches.
 
-This MVP supports InfluxDB 2 / generated Flux and IFC GlobalId tags only. It
+This MVP supports InfluxDB 2 / generated Flux, matched by IFC GlobalId or Name. It
 adds no scene coloring, mapping files or property/BMS-ID matching. Follow-ups
 include connection testing, polling, stale-data indication, configurable
 lookback and mobile witness coverage. The screenshot witness uses explicitly

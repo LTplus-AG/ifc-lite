@@ -1,6 +1,6 @@
 {
   "name": "@ifc-lite/brand",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "The IFClite visual identity: design tokens (CSS and JSON), self-hosted fonts, the mark and framework-free base component CSS",
   "type": "module",
   "sideEffects": [

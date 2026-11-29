@@ -1211,3 +1211,18 @@ END_SCHEMA;`);
   const tagged = [a, b].map(input => runtime.aggregateResult(input.split(',').map(Number), [row.kind]));
   expect(runtime.uniqueItems(tagged, schema, { k: 'named', name: 'GenericRow' })).toBe(!equal);
 });
+
+it('retains runtime SET ordering when resolving references for a generic UNIQUE key (#11898)', () => {
+  const { schema } = generated(`SCHEMA S; ENTITY Node; END_ENTITY;
+ENTITY Box; Items : AGGREGATE OF Node; UNIQUE U : Items; END_ENTITY; END_SCHEMA;`);
+  for (const kind of ['SET', 'LIST'] as const) {
+    const model = runtime.Model.fromStepText('DATA;#1=BOX((#3,#4));#2=BOX((#4,#3));#3=NODE();#4=NODE();ENDSEC;', schema);
+    // The generic declaration leaves the kind to the value supplied by the model.
+    for (const id of [1, 2]) {
+      const values = model.get(id)!.attributes;
+      values[0] = runtime.aggregateResult(values[0], [kind]);
+    }
+    const report = validateModel(model, { categories: ['unique_rule'] });
+    expect(report.findings.map(f => [f.rule, f.instance]), kind).toEqual(kind === 'SET' ? [['Box.U', 2]] : []);
+  }
+});

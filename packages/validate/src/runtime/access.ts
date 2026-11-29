@@ -12,7 +12,7 @@ import { conforms } from './value-types.js';
 import { uniqueAggregate } from './unique-aggregate.js';
 import { EvaluationError } from './errors.js';
 import {
-  copyValue, DERIVED, LOWER_BOUND, int, isAggregate, isSet, lowerBound, markAggregate, markSet, aggregateKind, Ref, Typed, withLowerBound, type Aggregate, type AggregateKind, type Value,
+  copyAggregateMetadata, copyValue, DERIVED, LOWER_BOUND, int, isAggregate, isSet, lowerBound, markAggregate, markSet, aggregateKind, Ref, Typed, withLowerBound, type Aggregate, type AggregateKind, type Value,
 } from './values.js';
 
 export { EvaluationError } from './errors.js';
@@ -57,7 +57,7 @@ export function resolve(model: Model | undefined, v: Value): Value {
       if (r !== v[i] && !out) out = v.slice(0, i);
       if (out) out.push(r);
     }
-    return out ?? v;
+    return out ? copyAggregateMetadata(v, out) : v;
   }
   return v;
 }
@@ -272,9 +272,7 @@ export function withIndex(base: Value, indices: Value[], value: Value): Value {
     if (current instanceof Typed) return new Typed(current.type, copyPath(current.value, level));
     if (!isAggregate(current)) throw new EvaluationError('indexed assignment outside an aggregate');
     const offset = indexOffset(current, indices[level]);
-    const copy: Aggregate = current.slice();
-    if (current[LOWER_BOUND] !== undefined) withLowerBound(copy, lowerBound(current));
-    markAggregate(copy, aggregateKind(current));
+    const copy = copyAggregateMetadata(current, current.slice());
     copy[offset] = level + 1 === indices.length ? value : copyPath(current[offset], level + 1);
     return copy;
   }

@@ -132,7 +132,11 @@ export function copyValue(v: Value): Value {
 
 /** Copy an aggregate keeping its index base, so EXPRESS value semantics hold on assignment. */
 export function copyAggregate(a: Aggregate): Aggregate {
-  const out: Aggregate = a.map(copyValue);
+  return copyAggregateMetadata(a, a.map(copyValue));
+}
+
+/** Preserve the EXPRESS declaration when a copy replaces any members. */
+export function copyAggregateMetadata(a: Aggregate, out: Aggregate): Aggregate {
   const low = a[LOWER_BOUND];
   if (low !== undefined) out[LOWER_BOUND] = low;
   return markAggregate(out, aggregateKind(a), a[ELEMENT_TYPE]);

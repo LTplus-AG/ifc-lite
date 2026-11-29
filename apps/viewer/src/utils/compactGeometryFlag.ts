@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { inSmallFileTier } from '@ifc-lite/geometry';
 import { getPerfFlagDefinition, resolvePerfFlag } from '../lib/perf/flags.js';
 import { recordAppliedPerfFlag } from '../lib/perf/flags-applied.js';
 import { isPerfFlagOn } from './hugeGeometryConfig.js';
@@ -24,7 +25,11 @@ const COMPACT_CODE_WAIT_MS = 10_000;
 
 /**
  * The cell size to hand `GeometryProcessor.compactCellSize` for this load, or
- * `undefined` to leave the encoder off. Nothing of the compact path is in the
+ * `undefined` to leave the encoder off. A source in the small-file tier
+ * (`inSmallFileTier`, under 10 MiB of the bytes the pool meshes, the tier the
+ * global instance plan and out-of-core skip) stays on exact f32 meshes: it
+ * draws as with the flag off, takes the fast path and the mesh cache as then,
+ * and gains little memory from pages. Nothing of the compact path is in the
  * eager bundle: a load that asks for it fetches compactGeometryConfig.ts and,
  * through it, the record decoder and the renderer's page code. A load that
  * does not ask fetches nothing, and one whose fetch fails or stalls uses f32
@@ -37,10 +42,11 @@ const COMPACT_CODE_WAIT_MS = 10_000;
  */
 export async function compactCellSizeForLoad(
   kind: 'primary' | 'federated',
+  byteLength: number,
   { readFeatureFlag, isCurrent = () => true }: { readFeatureFlag?: (key: string) => unknown; isCurrent?: () => boolean } = {},
 ): Promise<number | undefined> {
   if (kind !== 'primary') return undefined;
-  const size = await cellSizeFor(compactGeometryRequested(kind, readFeatureFlag));
+  const size = await cellSizeFor(compactGeometryRequested(kind, readFeatureFlag) && !inSmallFileTier(byteLength));
   if (isCurrent()) recordAppliedPerfFlag('compactGeom', size !== undefined);
   return size;
 }

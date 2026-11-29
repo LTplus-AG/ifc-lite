@@ -222,7 +222,7 @@ export class DaluxBuildProvider implements FileSourceProvider {
     return client.getBinary(downloadLink, options, metadata.data.fileSize);
   }
 
-  /** Write bytes back to Dalux. The flow and its conflict rules live in `upload.ts`. */
+  canCreateFileIn = (containerId: string): boolean => !!decodeContainerId(containerId).folderId;
   async uploadFile(
     ctx: PluginContext,
     target: UploadTarget,

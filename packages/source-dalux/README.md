@@ -117,9 +117,10 @@ Dalux itself accepts parts up to 100 MiB (`DALUX_MAX_PART_BYTES`).
 The provider checks for conflicts before the first upload POST. `stale-base`
 reports a revision mismatch, and `name-exists` reports a case-insensitive name
 match in the same folder. `destination-refused` covers shared or published file
-areas, folders with required properties for new files, deleted files,
-unverifiable base revisions and invalid file names. It also covers saving a
-new file into a file area's root. File areas are listed with
+areas, folders with required properties for new files, unverifiable base
+revisions and invalid file names. It also covers saving a new file into a
+file area's root. Adding a revision to a deleted file rejects with
+`DaluxUploadError`. File areas are listed with
 `acceptsUploads: false` until the root mapping is verified live (#11609).
 Check-then-write is not atomic: Dalux has no
 conditional write, so a concurrent writer can still win the gap.

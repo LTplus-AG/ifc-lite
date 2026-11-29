@@ -258,7 +258,7 @@ export async function uploadToDalux(
       signal,
     );
     const current = decodeFileResponse(response).data;
-    if (current.deleted) return destinationRefused('That Dalux file has been deleted; save it as a new file instead.');
+    if (current.deleted) throw new DaluxUploadError('That Dalux file has been deleted; save it as a new file instead.');
 
     if (target.baseRevisionId !== undefined) {
       const base = nonEmptyString(target.baseRevisionId);
@@ -285,13 +285,6 @@ export async function uploadToDalux(
     projectId = target.projectId;
     const container = decodeContainerId(target.containerId);
     fileAreaId = container.fileAreaId;
-    fileName = target.fileName.trim();
-    const nameRefusal = fileNameRefusal(fileName);
-    if (nameRefusal) return destinationRefused(nameRefusal);
-    fileType = daluxFileTypeFor(fileName);
-
-    const areaRefusal = await fileAreaRefusal(ctx, client, projectId, fileAreaId, signal);
-    if (areaRefusal) return destinationRefused(areaRefusal);
 
     // The area root has no folder of its own. Sending the area id as its
     // folder id is unverified against the live API, so refuse it until it is (#11609).
@@ -299,6 +292,13 @@ export async function uploadToDalux(
     if (!folderId) {
       return destinationRefused("Saving into a Dalux file area's root is not supported yet. Choose a folder inside the file area.");
     }
+    fileName = target.fileName.trim();
+    const nameRefusal = fileNameRefusal(fileName);
+    if (nameRefusal) return destinationRefused(nameRefusal);
+    fileType = daluxFileTypeFor(fileName);
+
+    const areaRefusal = await fileAreaRefusal(ctx, client, projectId, fileAreaId, signal);
+    if (areaRefusal) return destinationRefused(areaRefusal);
     finalizeTarget = { folderId };
     destinationFolderId = folderId;
 

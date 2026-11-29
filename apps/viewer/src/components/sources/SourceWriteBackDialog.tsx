@@ -21,7 +21,8 @@ export function SourceWriteBackDialog({ modelId, onClose }: { modelId: string; o
   const host = useSourceHost(), { t } = useTranslation();
   const [binding] = useState(() => bindSourceModel(modelId));
   const provider = binding && host.get(binding.tag.provider);
-  if (binding && provider) return <BoundWriteBackDialog binding={binding} provider={provider} onClose={onClose} />;
+  const modes = binding ? writeBackModes(provider ?? undefined, binding.tag.containerId) : [];
+  if (binding && provider && modes.length) return <BoundWriteBackDialog binding={binding} provider={provider} modes={modes} onClose={onClose} />;
   return <Dialog open onOpenChange={open => { if (!open) onClose(); }}><DialogContent>
     <DialogHeader><DialogTitle>{t('sources.writeBack.open')}</DialogTitle><DialogDescription>{t('sources.writeBack.unavailable')}</DialogDescription></DialogHeader>
     <Button onClick={onClose}>{t('sources.writeBack.close')}</Button>
@@ -41,9 +42,10 @@ function alertKey(current: boolean, outcome: SaveSourceOutcome | null) {
   return null;
 }
 
-function BoundWriteBackDialog({ binding, provider, onClose }: { binding: WriteBackBinding; provider: FileSourceProvider; onClose: () => void }) {
+function BoundWriteBackDialog({ binding, provider, modes, onClose }: {
+  binding: WriteBackBinding; provider: FileSourceProvider; modes: readonly WriteBackMode[]; onClose: () => void;
+}) {
   const host = useSourceHost(), { t } = useTranslation();
-  const modes = writeBackModes(provider);
   const [mode, setMode] = useState<WriteBackMode>(modes.includes('new-version') ? 'new-version' : modes[0] ?? 'new-file');
   const [fileName, setFileName] = useState(`${binding.name.replace(/\.ifc$/i, '')}-edited.ifc`);
   const [folder, setFolder] = useState({ id: '', name: '' });

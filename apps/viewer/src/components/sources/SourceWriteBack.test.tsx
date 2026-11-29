@@ -6,6 +6,7 @@ import { afterEach, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
 import { IfcParser } from '@ifc-lite/parser';
+import { DaluxBuildProvider } from '@ifc-lite/source-dalux';
 import { PLUGIN_API_VERSION, type FileSourceProvider, type UploadResult } from '@ifc-lite/plugin-api';
 import { render, click, cleanup } from '@/test/render';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
@@ -168,6 +169,18 @@ it('#9522 new-location never offers a container that refuses uploads as the dest
   assert.equal([...document.querySelectorAll('button')].some(b=>b.textContent==='Use this folder'),false,'an upload-refusing container is not a destination');
   click(button('Real folder'));await flush();
   assert.ok(button('Use this folder'));
+});
+
+it('#11609 omits the same-folder save for a model loaded from a Dalux area root', async () => {
+  const source = await setup(async () => result);
+  source.canCreateFileIn = new DaluxBuildProvider().canCreateFileIn;
+  const tag = useViewerStore.getState().sourceTags.get('m');
+  assert.ok(tag);
+  useViewerStore.getState().setSourceTag('m', { ...tag, containerId: 'file-area' });
+
+  render(<SourceHostProvider additionalProviders={[() => source]}><SourceWriteBackDialog modelId="m" onClose={() => {}} /></SourceHostProvider>);
+  const options = [...document.querySelectorAll('input[type="radio"]')].map(input => input.closest('label')?.textContent);
+  assert.deepEqual(options, ['A new version of the original file', 'A new file in another folder']);
 });
 
 it('#9522 a destination the provider refuses says nothing was uploaded, not that a file may exist',async()=>{

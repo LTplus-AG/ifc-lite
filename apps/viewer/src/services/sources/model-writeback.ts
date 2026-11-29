@@ -31,7 +31,7 @@ export async function saveSourceModel(
 ): Promise<SaveSourceOutcome> {
   if (!isSourceBindingCurrent(binding)) return { kind: 'model-changed' };
   const provider = host.get(binding.tag.provider);
-  if (!provider?.uploadFile || !writeBackModes(provider).includes(destination.mode)) return { kind: 'unavailable' };
+  if (!provider?.uploadFile || !writeBackModes(provider, binding.tag.containerId).includes(destination.mode)) return { kind: 'unavailable' };
   if (destination.mode !== 'new-version' && (!isUploadFileName(destination.fileName) ||
       (destination.mode === 'new-location' && !destination.containerId))) return { kind: 'invalid-destination' };
   const { tag } = binding;

@@ -198,14 +198,15 @@ describe('Dalux write-back', () => {
     expect(posts()).toHaveLength(0);
   });
 
-  it('new-version refuses a deleted file before posting (#11632)', async () => {
+  it('new-version rejects with DaluxUploadError for a deleted file before posting (#11632)', async () => {
     const { ctx, provider, posts } = setup();
     const result = provider.uploadFile(
       ctx,
       { mode: 'new-version', ref: { ...FILE_A, fileId: 'file-gone' } },
       bytesOf('X'),
     );
-    await expectDestinationRefused(result, /deleted; save it as a new file/);
+    await expect(result).rejects.toBeInstanceOf(DaluxUploadError);
+    await expect(result).rejects.toThrow(/deleted; save it as a new file/);
     expect(posts()).toHaveLength(0);
   });
 
@@ -235,21 +236,32 @@ describe('Dalux write-back', () => {
   });
 
   it('refuses a file area root as a destination until it is verified live, before posting (#9522)', async () => {
-    const { ctx, provider, posts } = setup();
+    const { ctx, provider, calls } = setup();
     for (const mode of ['new-file', 'new-location'] as const) {
-      const result = provider.uploadFile(
-        ctx,
-        { mode, projectId: 'p1', containerId: fileAreaContainerId('fa-files'), fileName: 'moved.ifc' },
-        bytesOf('M'),
-      );
-      await expectDestinationRefused(result, /file area's root is not supported yet/);
+      for (const area of ['fa-files', 'fa-pub', 'fa-shared']) {
+        const result = provider.uploadFile(
+          ctx,
+          { mode, projectId: 'p1', containerId: fileAreaContainerId(area), fileName: 'moved.ifc' },
+          bytesOf('M'),
+        );
+        await expectDestinationRefused(result, /file area's root is not supported yet/);
+      }
     }
-    expect(posts()).toHaveLength(0);
+    expect(calls).toHaveLength(0);
   });
 
   it('does not report a raw Dalux user id as the new revision\'s author (#9522)', async () => {
-    const { ctx, provider } = setup();
+    const { fetchImpl, provider } = setup();
+    let authorId: unknown;
+    const ctx = createDaluxMockContext(async (input, init) => {
+      const response = await fetchImpl(input, init);
+      if (!String(input).endsWith('/finalize')) return response;
+      const payload = await response.json();
+      authorId = payload.data.lastModifiedByUserId;
+      return Response.json(payload, { status: response.status });
+    });
     const result = ok(await provider.uploadFile(ctx, { mode: 'new-version', ref: FILE_A }, bytesOf('A-TWO')));
+    expect(authorId).toBe('user-1');
     expect(result.revision.createdBy).toBeUndefined();
   });
 

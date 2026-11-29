@@ -18,6 +18,7 @@ import type {
   IDSPartOfFacet,
   IDSSimpleValue,
   IDSConstraint,
+  IFCDataAccessor,
 } from '../types.js';
 
 const sv = (value: string): IDSSimpleValue => ({ type: 'simpleValue', value });
@@ -46,6 +47,21 @@ describe('checkEntityFacet', () => {
     expect(checkEntityFacet({ type: 'entity', name: { type: 'enumeration', values: ['IFCWALL', 'IFCSLAB'] } }, 1, accessor).passed).toBe(true);
     expect(checkEntityFacet({ type: 'entity', name: { type: 'enumeration', values: ['IfcWall', 'IfcSlab'] } }, 1, accessor).passed).toBe(false);
     expect(checkEntityFacet({ type: 'entity', name: { type: 'enumeration', values: ['IFCWALL', 'IfcSlab'] } }, 1, accessor).passed).toBe(true);
+  });
+
+  it('matches IFC2X3 mapping aliases only with uppercase facet values', () => {
+    const base = createMockAccessor([{ expressId: 1, type: 'IfcFurnishingElement' }]);
+    const ifc2x3Accessor: IFCDataAccessor = {
+      ...base,
+      getSchemaVersion: () => 'IFC2X3',
+      getTypeEntityType: () => 'IfcFurnitureType',
+    };
+    expect(checkEntityFacet({ type: 'entity', name: sv('IFCFURNITURE') }, 1, ifc2x3Accessor).passed).toBe(true);
+    expect(checkEntityFacet({ type: 'entity', name: sv('IfcFurniture') }, 1, ifc2x3Accessor).passed).toBe(false);
+    expect(checkEntityFacet({ type: 'entity', name: { type: 'pattern', pattern: 'IFCFURNITURE' } }, 1, ifc2x3Accessor).passed).toBe(true);
+    expect(checkEntityFacet({ type: 'entity', name: { type: 'pattern', pattern: 'IfcFurniture' } }, 1, ifc2x3Accessor).passed).toBe(false);
+    expect(checkEntityFacet({ type: 'entity', name: { type: 'enumeration', values: ['IFCFURNITURE'] } }, 1, ifc2x3Accessor).passed).toBe(true);
+    expect(checkEntityFacet({ type: 'entity', name: { type: 'enumeration', values: ['IfcFurniture'] } }, 1, ifc2x3Accessor).passed).toBe(false);
   });
 
   it('fails when entity type does not match', () => {

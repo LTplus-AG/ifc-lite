@@ -57,6 +57,7 @@ export const commandPaletteRu = {
   "commandPalette.paths.settings.display": "Настройки Отображение → профиль навигации Default Navisworks Trackpad SpaceMouse статистика производительности",
   "commandPalette.paths.settings.performance": "Настройки Производительность → переопределения рабочих потоков количество уровень сброс; ядро только в поддерживаемых сборках",
   "commandPalette.paths.settings.collaboration": "Настройки Совместная работа → отображаемое имя сохранить имя",
+  "commandPalette.paths.settings.feature-flags": "Настройки Экспериментальные функции → Реестр OCI",
   "commandPalette.paths.settings.privacy": "Настройки → Конфиденциальность → согласие на аналитику локальный журнал действий экспорт очистка личные инструкции",
   "commandPalette.paths.measure": "Панель измерений → расстояние полилиния угол радиус точка; Угол → точки рёбра грани; Geo XYZ → географическая привязка",
   "commandPalette.paths.measurePanel": "Измерения → список точка количества осевая линия; Список → очистить всё подтверждение; Точка → координаты опорная точка смещение; Количества → площадь объём масса",

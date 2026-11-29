@@ -19,6 +19,11 @@ export const settingsEn = {
   'settings.sections.performance': 'Performance',
   'settings.sections.privacy': 'Privacy',
   'settings.sections.collaboration': 'Collaboration',
+  'settings.sections.feature-flags': 'Feature Flags',
+
+  'settings.featureFlags.ociRegistry': 'OCI Registry',
+  'settings.featureFlags.ociRegistryHint': 'Open and publish IFC versions through OCI file stores in Cloud storage, and open registry links.',
+  'settings.featureFlags.saveFailed': 'Could not save the feature flag in this browser.',
 
   'settings.general.appearanceTitle': 'Appearance',
   'settings.general.theme': 'Theme',

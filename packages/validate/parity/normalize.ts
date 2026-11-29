@@ -4,7 +4,7 @@
 
 /** Maps IfcOpenShell findings and ours onto one key space: `rule` plus the instance it is about. */
 
-import type { ValidationFinding } from '../src/index.js';
+import type { SchemaRuntime, ValidationFinding } from '../src/index.js';
 
 export interface OracleFinding {
   type: string | null;
@@ -24,13 +24,48 @@ export interface Keyed {
 
 const last = (attribute: string | null | undefined) => (attribute ?? '').split('.').pop()!.toLowerCase();
 
+function soleAttributeOwner(schema: SchemaRuntime, concrete: string, name: string): string | undefined {
+  const entity = schema.entity(concrete);
+  if (!entity) return undefined;
+  const slots = new Set([...entity.slots]
+    .filter(([key]) => key.split('.').at(-1)?.toLowerCase() === name.toLowerCase())
+    .map(([, slot]) => slot));
+  if (slots.size !== 1) return undefined;
+  const [slot] = slots;
+  if (slot.k === 'explicit') return slot.attribute.declaredBy;
+  if (slot.k === 'inverse') {
+    if (!('declaredBy' in slot.inverse)) return undefined;
+    const owner = slot.inverse.declaredBy;
+    return typeof owner === 'string' ? owner : undefined;
+  }
+  return slot.owner;
+}
+
+function attributeKey(attribute: string | null | undefined, concrete?: string | null, schema?: SchemaRuntime): string {
+  const value = attribute?.toLowerCase() ?? '?';
+  const owner = concrete?.toLowerCase();
+  const separator = value.lastIndexOf('.');
+  if (separator < 0 || !owner) return value;
+  const qualifiedOwner = value.slice(0, separator);
+  const name = value.slice(separator + 1);
+  if (qualifiedOwner === owner) {
+    return !schema || soleAttributeOwner(schema, concrete!, name) ? name : value;
+  }
+  return schema && soleAttributeOwner(schema, concrete!, name)?.toLowerCase() === qualifiedOwner ? name : value;
+}
+
+function oracleEntity(f: OracleFinding): string | undefined {
+  return /^#\d+\s*=\s*(\w+)/.exec(f.instanceText ?? '')?.[1];
+}
+
 /** The oracle identifies a population rule by its declaration, without a WHERE label. */
 function globalName(rule: string): string {
   return rule.split('.', 1)[0].toLowerCase();
 }
 
-export function oracleKey(f: OracleFinding): Keyed {
+export function oracleKey(f: OracleFinding, concrete?: string, schema?: SchemaRuntime): Keyed {
   const instance = f.instance ?? undefined;
+  const entity = oracleEntity(f) ?? concrete;
   const msg = f.message;
   switch (f.type) {
     case 'entity_rule':
@@ -43,12 +78,12 @@ export function oracleKey(f: OracleFinding): Keyed {
         return { rule: `evaluation-error:${f.type === 'global_rule' ? globalName(name) : name.toLowerCase()}`, instance };
       }
       if (f.type === 'global_rule') return { rule: `global:${globalName(f.attribute ?? '?')}` };
-      return { rule: (f.attribute ?? '?').toLowerCase(), instance, valueAttribute: f.type === 'simpletype_rule' ? f.valueAttribute?.toLowerCase() : undefined };
+      return { rule: (f.attribute ?? '?').toLowerCase(), instance, valueAttribute: f.type === 'simpletype_rule' ? attributeKey(f.valueAttribute, entity, schema) : undefined };
   }
   if (msg.startsWith('Attribute not optional')) return { rule: `not-optional:${last(f.attribute)}`, instance };
   if (msg.startsWith('Attribute is derived in subtype')) return { rule: `derived-in-subtype:${last(f.attribute)}`, instance };
   if (/^Entity \w+ is abstract/.test(msg)) return { rule: 'abstract', instance };
-  if (msg.startsWith('With inverse:')) return { rule: `inverse-cardinality:${last(f.attribute)}`, instance };
+  if (msg.startsWith('With inverse:')) return { rule: `inverse-cardinality:${attributeKey(f.attribute, entity, schema)}`, instance };
   if (msg.startsWith('With attribute:') || msg.startsWith('Invalid attribute value')) return { rule: `invalid-type:${last(f.attribute)}`, instance };
   const unique = /Rule (Ifc\w+\.UR\d+)/.exec(msg);
   if (unique) return { rule: `unique:${unique[1].toLowerCase()}`, instance: instance ?? idFromOnInstance(msg), otherInstance: recordId(/Violated by:\s+#(\d+)=/, msg) };
@@ -69,12 +104,12 @@ function recordId(pattern: RegExp, msg: string): number | undefined {
   return m ? Number(m[1]) : undefined;
 }
 
-export function ourKey(f: ValidationFinding): Keyed {
+export function ourKey(f: ValidationFinding, schema?: SchemaRuntime): Keyed {
   const instance = f.instance;
   switch (f.category) {
     case 'entity_rule':
     case 'simpletype_rule':
-      return { rule: f.rule.toLowerCase(), instance, valueAttribute: f.category === 'simpletype_rule' ? last(f.attribute) : undefined };
+      return { rule: f.rule.toLowerCase(), instance, valueAttribute: f.category === 'simpletype_rule' ? attributeKey(f.attribute, f.entity, schema) : undefined };
     case 'global_rule':
       return { rule: `global:${globalName(f.rule)}` };
     case 'unique_rule':
@@ -86,7 +121,9 @@ export function ourKey(f: ValidationFinding): Keyed {
       return { rule: `evaluation-error:${instance === undefined ? globalName(f.rule) : f.rule.toLowerCase()}`, instance };
     case 'schema':
       switch (f.rule) {
-        case 'not-optional': case 'derived-in-subtype': case 'invalid-type': case 'inverse-cardinality':
+        case 'inverse-cardinality':
+          return { rule: `${f.rule}:${attributeKey(f.attribute, f.entity, schema)}`, instance };
+        case 'not-optional': case 'derived-in-subtype': case 'invalid-type':
           return { rule: `${f.rule}:${last(f.attribute)}`, instance };
         case 'invalid-derived-marker':
           return { rule: `invalid-type:${last(f.attribute)}`, instance };

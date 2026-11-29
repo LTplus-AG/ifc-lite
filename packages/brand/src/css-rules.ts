@@ -23,8 +23,18 @@ export function stripComments(css: string): string {
 }
 
 export function readRules(css: string): CssRule[] {
+  return parse(css).rules;
+}
+
+/** The URLs of the sheet's `@import url("…")` statements, in order. */
+export function readImports(css: string): string[] {
+  return parse(css).imports;
+}
+
+function parse(css: string): { rules: CssRule[]; imports: string[] } {
   const src = stripComments(css);
   const rules: CssRule[] = [];
+  const imports: string[] = [];
   const context: string[] = [];
   let buffer = '';
   for (let i = 0; i < src.length; i++) {
@@ -46,12 +56,20 @@ export function readRules(css: string): CssRule[] {
       if (context.length === 0) throw new Error(`unbalanced "}" at offset ${i}`);
       context.pop();
       buffer = '';
+    } else if (ch === ';') {
+      // A statement outside any declaration block: only `@import` is expected.
+      const statement = buffer.trim();
+      buffer = '';
+      const url = /^@import\s+url\("([^"]+)"\)$/.exec(statement)?.[1];
+      if (url === undefined || context.length !== 0) throw new Error(`unexpected statement "${statement}"`);
+      imports.push(url);
     } else {
       buffer += ch;
     }
   }
   if (context.length !== 0) throw new Error(`unclosed block: ${context.join(' > ')}`);
-  return rules;
+  if (buffer.trim() !== '') throw new Error(`trailing text "${buffer.trim()}"`);
+  return { rules, imports };
 }
 
 function readDeclarations(body: string): CssRule['declarations'] {

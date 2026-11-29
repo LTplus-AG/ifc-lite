@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { colors, statics, PREFIX, THEME_STORAGE_KEY, THEME_VALUES, type ColorName } from './tokens.js';
+import { colors, overlays, statics, PREFIX, THEME_STORAGE_KEY, THEME_VALUES, type ColorName, type OverlayName } from './tokens.js';
 
 const HEADER = `/* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -14,9 +14,14 @@ const HEADER = `/* This Source Code Form is subject to the terms of the Mozilla 
 type Theme = 'light' | 'dark';
 
 const colorNames = Object.keys(colors) as ColorName[];
+const overlayNames = Object.keys(overlays) as OverlayName[];
 
+/** Every themed declaration: opaque colours, then overlays. */
 function colorDecls(theme: Theme, indent: string): string {
-  return colorNames.map((name) => `${indent}${PREFIX}${name}: ${colors[name][theme]};`).join('\n');
+  return [
+    ...colorNames.map((name) => `${indent}${PREFIX}${name}: ${colors[name][theme]};`),
+    ...overlayNames.map((name) => `${indent}${PREFIX}${name}: ${overlays[name][theme]};`),
+  ].join('\n');
 }
 
 /**
@@ -59,6 +64,7 @@ export interface TokensJson {
   themeStorageKey: string;
   themeValues: readonly string[];
   color: Record<Theme, Record<ColorName, string>>;
+  overlay: Record<Theme, Record<OverlayName, string>>;
   static: Record<string, string>;
 }
 
@@ -66,13 +72,18 @@ function themeColors(theme: Theme): Record<ColorName, string> {
   return Object.fromEntries(colorNames.map((name) => [name, colors[name][theme]])) as Record<ColorName, string>;
 }
 
-export function tokensJson(): TokensJson {
+function themeOverlays(theme: Theme): Record<OverlayName, string> {
+  return Object.fromEntries(overlayNames.map((name) => [name, overlays[name][theme]])) as Record<OverlayName, string>;
+}
+
+function tokensJson(): TokensJson {
   return {
     $comment: 'GENERATED from src/tokens.ts by `pnpm --filter @ifc-lite/brand generate`. Do not edit.',
     prefix: PREFIX,
     themeStorageKey: THEME_STORAGE_KEY,
     themeValues: THEME_VALUES,
     color: { light: themeColors('light'), dark: themeColors('dark') },
+    overlay: { light: themeOverlays('light'), dark: themeOverlays('dark') },
     static: Object.fromEntries(Object.entries(statics).map(([name, token]) => [name, token.value])),
   };
 }

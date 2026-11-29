@@ -14,9 +14,11 @@
   --ifl-ink-3: #6b6b64;
   --ifl-line: #dcdbd4;
   --ifl-line-strong: #86857b;
+  --ifl-control: #86857b;
   --ifl-red: #e30613;
   --ifl-red-ink: #c00510;
   --ifl-focus: #111110;
+  --ifl-scrim: #11111059;
   --ifl-focus-width: 2px;
   --ifl-sans: "Archivo", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --ifl-mono: "Fragment Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
@@ -53,9 +55,11 @@
     --ifl-ink-3: #83837a;
     --ifl-line: #26251f;
     --ifl-line-strong: #6e6d64;
+    --ifl-control: #6e6d64;
     --ifl-red: #ff2d1a;
     --ifl-red-ink: #ff5240;
     --ifl-focus: #ededea;
+    --ifl-scrim: #00000099;
   }
 }
 
@@ -69,7 +73,9 @@
   --ifl-ink-3: #83837a;
   --ifl-line: #26251f;
   --ifl-line-strong: #6e6d64;
+  --ifl-control: #6e6d64;
   --ifl-red: #ff2d1a;
   --ifl-red-ink: #ff5240;
   --ifl-focus: #ededea;
+  --ifl-scrim: #00000099;
 }

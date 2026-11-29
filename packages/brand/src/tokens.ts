@@ -26,6 +26,9 @@ export interface StaticToken {
   readonly description: string;
 }
 
+// Control borders and line-strong share one value; `control` names the use.
+const LINE_STRONG = { light: '#86857b', dark: '#6e6d64' } as const;
+
 export const colors = {
   // surfaces
   paper: { light: '#fcfcfa', dark: '#0e0e0c', description: 'Page background.' },
@@ -37,7 +40,8 @@ export const colors = {
   'ink-3': { light: '#6b6b64', dark: '#83837a', description: 'Annotation text: captions, hints, keys. Still at least 4.5:1.' },
   // lines
   line: { light: '#dcdbd4', dark: '#26251f', description: 'Decorative hairline: table rows, dividers. Never the only boundary of a control.' },
-  'line-strong': { light: '#86857b', dark: '#6e6d64', description: 'Control borders. At least 3:1 against paper, paper-2 and card.' },
+  'line-strong': { ...LINE_STRONG, description: 'Strong rule: chip outlines, structural borders. At least 3:1 against paper, paper-2 and card.' },
+  control: { ...LINE_STRONG, description: 'Control borders (inputs, secondary buttons). At least 3:1 against paper, paper-2 and card.' },
   // red
   red: { light: '#e30613', dark: '#ff2d1a', description: 'Signature red. Emphasis only: at most one red element per view.' },
   'red-ink': { light: '#c00510', dark: '#ff5240', description: 'Red text, when the one red element is a word. At least 4.5:1.' },
@@ -47,13 +51,23 @@ export const colors = {
 
 export type ColorName = keyof typeof colors;
 
+/**
+ * Translucent colours, one per theme, as #rrggbbaa. Kept apart from `colors`
+ * because they have no contrast of their own: they only darken what is under them.
+ */
+export const overlays = {
+  scrim: { light: '#11111059', dark: '#00000099', description: 'Backdrop behind a modal dialog: ink at 35% in light, black at 60% in dark.' },
+} as const satisfies Record<string, ThemedColor>;
+
+export type OverlayName = keyof typeof overlays;
+
 /** Theme-independent tokens: type, spacing, geometry. Rendered once on `:root`. */
 export const statics = {
   'focus-width': { value: '2px', description: 'Focus ring width.' },
   // type
   sans: {
     value: '"Archivo", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif',
-    description: 'Text face. Archivo is variable: wght 400-900, wdth 75-125.',
+    description: 'Text face. Archivo is variable: wght 100-900, wdth 62-125.',
   },
   mono: {
     value: '"Fragment Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace',
@@ -79,8 +93,6 @@ export const statics = {
   // geometry
   radius: { value: '0', description: 'Corner radius. Everything is square.' },
 } as const satisfies Record<string, StaticToken>;
-
-export type StaticName = keyof typeof statics;
 
 /** The CSS custom-property prefix every token carries. */
 export const PREFIX = '--ifl-';

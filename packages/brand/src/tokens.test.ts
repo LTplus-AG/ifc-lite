@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import committedJson from '../tokens.json' with { type: 'json' };
 import { readRules } from './css-rules.js';
 import { renderTokensCss, renderTokensJson, type TokensJson } from './render.js';
-import { colors, statics, type ColorName } from './tokens.js';
+import { colors, overlays, statics, type ColorName, type OverlayName } from './tokens.js';
 
 const read = (file: string) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
 const regenerate = 'run `pnpm --filter @ifc-lite/brand generate` and commit the result';
@@ -46,15 +46,18 @@ function cssBlocks() {
 describe('tokens.css and tokens.json agree', () => {
   const css = cssBlocks();
   const colorNames = Object.keys(colors) as ColorName[];
+  const overlayNames = Object.keys(overlays) as OverlayName[];
 
-  it('light colours on :root equal the JSON light theme', () => {
+  it('light colours and overlays on :root equal the JSON light theme', () => {
     for (const name of colorNames) expect(css.root[name], name).toBe(json.color.light[name]);
+    for (const name of overlayNames) expect(css.root[name], name).toBe(json.overlay.light[name]);
   });
 
   it('the system-dark block and the data-theme="dark" block both equal the JSON dark theme', () => {
-    expect(Object.keys(css.systemDark).sort()).toEqual([...colorNames].sort());
+    expect(Object.keys(css.systemDark).sort()).toEqual([...colorNames, ...overlayNames].sort());
     expect(css.pinnedDark).toEqual(css.systemDark);
     for (const name of colorNames) expect(css.systemDark[name], name).toBe(json.color.dark[name]);
+    for (const name of overlayNames) expect(css.systemDark[name], name).toBe(json.overlay.dark[name]);
   });
 
   it('static tokens on :root equal the JSON statics', () => {
@@ -65,6 +68,27 @@ describe('tokens.css and tokens.json agree', () => {
   it('every colour is a six-digit hex value, which email and native consumers can read', () => {
     for (const theme of ['light', 'dark'] as const) {
       for (const [name, value] of Object.entries(json.color[theme])) expect(value, `${theme} ${name}`).toMatch(/^#[0-9a-f]{6}$/);
+    }
+  });
+
+  it('every overlay is #rrggbbaa and actually translucent', () => {
+    for (const theme of ['light', 'dark'] as const) {
+      for (const [name, value] of Object.entries(json.overlay[theme])) {
+        expect(value, `${theme} ${name}`).toMatch(/^#[0-9a-f]{8}$/);
+        const alpha = Number.parseInt(value.slice(7), 16);
+        expect(alpha, `${theme} ${name} alpha`).toBeGreaterThan(0);
+        expect(alpha, `${theme} ${name} alpha`).toBeLessThan(255);
+      }
+    }
+  });
+
+  it('the scrim darkens in both themes: it is darker than the paper under it', () => {
+    // Dark mode is the case that broke: ink there is light, so an ink scrim lightened the page (review on #11960).
+    for (const theme of ['light', 'dark'] as const) {
+      const rgb = (hex: string) => [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16));
+      const scrim = rgb(json.overlay[theme].scrim);
+      const paper = rgb(json.color[theme].paper);
+      expect(scrim.every((c, i) => c <= paper[i]), theme).toBe(true);
     }
   });
 

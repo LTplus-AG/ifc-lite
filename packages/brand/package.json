@@ -6,13 +6,19 @@
   "sideEffects": [
     "./tokens.css",
     "./fonts.css",
-    "./base.css"
+    "./base.css",
+    "./controls.css",
+    "./data.css",
+    "./chrome.css"
   ],
   "exports": {
     "./tokens.css": "./tokens.css",
     "./tokens.json": "./tokens.json",
     "./fonts.css": "./fonts.css",
     "./base.css": "./base.css",
+    "./controls.css": "./controls.css",
+    "./data.css": "./data.css",
+    "./chrome.css": "./chrome.css",
     "./fonts/archivo-latin.woff2": "./fonts/archivo-latin.woff2",
     "./fonts/archivo-latin-ext.woff2": "./fonts/archivo-latin-ext.woff2",
     "./fonts/fragment-mono-latin.woff2": "./fonts/fragment-mono-latin.woff2",
@@ -72,6 +78,9 @@
     "tokens.json",
     "fonts.css",
     "base.css",
+    "controls.css",
+    "data.css",
+    "chrome.css",
     "fonts",
     "mark",
     "README.md"

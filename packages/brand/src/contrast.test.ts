@@ -5,7 +5,8 @@
 /**
  * WCAG 2.x contrast for every pairing the components rely on, computed from
  * the token source in both themes. Text needs 4.5:1 (SC 1.4.3); control
- * borders and the focus ring need 3:1 against what they sit on (SC 1.4.11).
+ * borders, the focus ring and red as a graphic need 3:1 against what they sit
+ * on (SC 1.4.11).
  */
 
 import { describe, expect, it } from 'vitest';
@@ -35,9 +36,11 @@ const pairs: Array<[ColorName, ColorName, number]> = [
   ...(['ink', 'ink-2', 'ink-3', 'red-ink'] as const).flatMap((fg) =>
     surfaces.map((bg): [ColorName, ColorName, number] => [fg, bg, TEXT]),
   ),
-  // Inverted text: primary button, fail chip, toast.
+  // Inverted text: primary button, fail chip, toast; and the primary button on hover.
   ['paper', 'ink', TEXT],
-  ...(['line-strong', 'focus'] as const).flatMap((fg) =>
+  ['paper', 'ink-2', TEXT],
+  // Non-text: borders, the focus ring, and red as a graphic (the roof of the mark).
+  ...(['line-strong', 'control', 'focus', 'red'] as const).flatMap((fg) =>
     surfaces.map((bg): [ColorName, ColorName, number] => [fg, bg, NON_TEXT]),
   ),
 ];

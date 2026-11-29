@@ -1,5 +1,5 @@
 ---
-"@ifc-lite/server-bin": patch
+"@ifc-lite/server-bin": minor
 "create-ifc-lite": patch
 ---
 

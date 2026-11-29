@@ -253,8 +253,16 @@ pub(super) fn remove_matching_and_reclaim(
         .try_exists()
         .map_err(|e| ApiError::Cache(format!("could not stat the cache index root: {e}")))?
     {
+        // Finish the fallible walk BEFORE removing any row. Removing rows as
+        // the walk reads them meant a later walk error returned with those
+        // rows gone and their blobs never reclaimed -- and with the rows gone,
+        // no later pass could find those blobs again. Collected under the
+        // same exclusive lock, so the set cannot change before removal.
+        let mut entries = Vec::new();
         for entry in cacache::list_sync(cache_dir) {
-            let meta = entry.map_err(|e| ApiError::Cache(e.to_string()))?;
+            entries.push(entry.map_err(|e| ApiError::Cache(e.to_string()))?);
+        }
+        for meta in entries {
             if matches(&meta) && cacache::remove_sync(cache_dir, &meta.key).is_ok() {
                 // Removed just now, so it must NOT count as a live reference;
                 // its blob is a reclaim candidate like the rest. A failed

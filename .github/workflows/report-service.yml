@@ -85,7 +85,7 @@ jobs:
           # Fail here, naming the cause, so a signature problem is not reported
           # as many scanner test failures (stale DB, container never starting).
           if [ "$updater_exit" -ne 0 ]; then
-            echo "::error title=ClamAV signature update failed::FreshClam could not fetch signed databases (exit $updater_exit). See the scanner_signature_update_failed line above. Scanner tests not run."
+            echo "::error title=ClamAV signature preparation failed::update-signatures exited $updater_exit. The scanner_* line above names the cause (for example scanner_signature_update_failed when FreshClam could not fetch databases). Scanner tests not run."
             exit "$updater_exit"
           fi
           if [ "$qualification_exit" -ne 0 ]; then

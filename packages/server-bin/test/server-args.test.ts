@@ -3,8 +3,6 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, it, expect } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import { parseServerArgs, flagForEnvVar, SERVER_ENV_VARS, UsageError } from '../src/server-args.js';
 
 describe('parseServerArgs - flags become the environment variables the server reads', () => {
@@ -97,32 +95,6 @@ describe('parseServerArgs - help and version are read in order', () => {
   });
 });
 
-describe('server variables stay in step with the server', () => {
-  it('every listed variable is one apps/server reads', () => {
-    const configRs = readFileSync(
-      fileURLToPath(new URL('../../../apps/server/src/config.rs', import.meta.url)),
-      'utf8',
-    );
-    const mainRs = readFileSync(fileURLToPath(new URL('../../../apps/server/src/main.rs', import.meta.url)), 'utf8');
-    const readByServer = new Set([
-      ...[...configRs.matchAll(/get\("([A-Z_]+)"\)/g)].map((m) => m[1]),
-      ...[...mainRs.matchAll(/env::var\("([A-Z_]+)"\)/g)].map((m) => m[1]),
-    ]);
-    for (const name of SERVER_ENV_VARS) {
-      expect(readByServer.has(name), `${name} is not read by the server`).toBe(true);
-    }
-  });
-
-  it('every variable Config reads is settable by flag (or deliberately environment-only)', () => {
-    const configRs = readFileSync(
-      fileURLToPath(new URL('../../../apps/server/src/config.rs', import.meta.url)),
-      'utf8',
-    );
-    const read = [...configRs.matchAll(/get\("([A-Z_]+)"\)/g)].map((m) => m[1]);
-    expect(read.length).toBeGreaterThan(10);
-    const envOnly = new Set(['IFC_SERVER_API_TOKEN', 'API_TOKEN']);
-    for (const name of read) {
-      expect(envOnly.has(name) || (SERVER_ENV_VARS as readonly string[]).includes(name), `${name} has no flag`).toBe(true);
-    }
-  });
-});
+// That SERVER_ENV_VARS matches what the server actually reads is checked on the
+// Rust side, by observing Config's lookups: apps/server/src/config_tests.rs
+// (`server_bin_flag_list_matches_config_lookups`).

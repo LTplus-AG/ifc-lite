@@ -2,6 +2,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+import serverEnvVars from './server-env-vars.json' with { type: 'json' };
+
 /**
  * Command-line options for `ifc-lite-server start`, translated into the
  * environment variables the server binary reads.
@@ -16,31 +18,13 @@
  */
 
 /** Variables the server reads that may be set from the command line. */
-export const SERVER_ENV_VARS = [
-  'PORT',
-  'RUST_LOG',
-  'MAX_FILE_SIZE_MB',
-  'WORKER_THREADS',
-  'CACHE_DIR',
-  'CACHE_MAX_AGE_DAYS',
-  'REQUEST_TIMEOUT_SECS',
-  'INITIAL_BATCH_SIZE',
-  'MAX_BATCH_SIZE',
-  'CORS_ORIGINS',
-  'IFC_STREAM_IDLE_TIMEOUT_SECS',
-  'IFC_MAX_CONCURRENT_PARSES',
-  'IFC_MEM_BUDGET_MB',
-  'IFC_ADMISSION_QUEUE_DEPTH',
-  'IFC_ADMISSION_QUEUE_TIMEOUT_SECS',
-  'IFC_MEM_SHED_PCT',
-  'IFC_METRICS_ENABLED',
-] as const;
+export const SERVER_ENV_VARS: readonly string[] = serverEnvVars.flags;
 
 /**
  * Secrets are environment-only: a command line is visible to every user of
  * the machine (`ps`), and lands in shell history.
  */
-const ENV_ONLY_VARS = ['IFC_SERVER_API_TOKEN', 'API_TOKEN'] as const;
+const ENV_ONLY_VARS: readonly string[] = serverEnvVars.envOnly;
 
 /** The one flag the server binary itself parses: its panic-strategy self-check. */
 const BINARY_FLAGS = ['--panic-strategy-selftest'] as const;

@@ -127,14 +127,11 @@ class IfcProtocolServer extends Server {
     return async (request, ctx) => {
       const signal = ctx.mcpReq.signal;
       const id = ctx.mcpReq.id;
-      // The SDK sends nothing for a request it aborted. On abort the id is
-      // freed at once (a retry may reuse it); the caller hears once the
-      // handler has unwound, so the retry cannot collide with the old run.
-      let held: (() => void) | undefined;
-      let unwound = false;
+      // The SDK sends nothing for a request it aborted. Settle the caller at
+      // once: an HTTP JSON POST must turn its null response into -32800 even
+      // when an uncooperative tool ignores its abort signal forever.
       const abandon = () => {
-        held ??= this.link.release(id);
-        if (unwound) held?.();
+        this.link.release(id)?.();
       };
       if (signal.aborted) abandon();
       else signal.addEventListener('abort', abandon, { once: true });
@@ -162,10 +159,7 @@ class IfcProtocolServer extends Server {
         this.onerror?.(new Error(`${method} produced a result the protocol refused: ${message}`));
         if (method === 'tools/call') return toolError({ code: ToolErrorCode.INTERNAL_ERROR, message }) as unknown as Result;
         throw new ProtocolError(ProtocolErrorCode.InternalError, message);
-      } finally {
-        unwound = true;
-        if (signal.aborted) abandon();
-      }
+      } finally { if (signal.aborted) abandon(); }
       if (method === 'initialize' && !signal.aborted) {
         // A failing observer must not fail a handshake the SDK already answered.
         try {

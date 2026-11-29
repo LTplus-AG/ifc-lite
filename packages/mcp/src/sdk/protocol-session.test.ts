@@ -47,7 +47,7 @@ function build() {
   const request = (method: string, params?: unknown) =>
     server.handleMessage({ jsonrpc: '2.0', id: id++, method, ...(params !== undefined ? { params } : {}) }) as Promise<Reply>;
   const initialize = () => request('initialize', { protocolVersion: PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: 't', version: '0' } });
-  return { server, sent, request, initialize, release: () => release(), abortNames };
+  return { server, tools, sent, request, initialize, release: () => release(), abortNames };
 }
 
 describe('SDK protocol adapter lifecycle', () => {
@@ -78,6 +78,19 @@ describe('SDK protocol adapter lifecycle', () => {
     expect(await pending).toBeNull();
     await new Promise((r) => setTimeout(r, 10));
     expect(sent.filter((m) => 'id' in m && m.id === 'slow')).toEqual([]);
+  });
+
+  it('settles a cancelled request even when its tool ignores the abort signal', async () => {
+    const { server, tools, initialize } = build();
+    await initialize();
+    tools.register({
+      name: 'never', description: 'Ignores cancellation.', scope: 'read', inputSchema: { type: 'object' },
+      handler: () => new Promise(() => undefined),
+    } satisfies Tool);
+    const call = server.handleMessage({ jsonrpc: '2.0', id: 'never', method: 'tools/call', params: { name: 'never', arguments: {} } });
+    await new Promise((r) => setTimeout(r, 10));
+    await server.handleMessage({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 'never' } });
+    expect(await Promise.race([call, new Promise((resolve) => setTimeout(() => resolve('timed out'), 100))])).toBeNull();
   });
 
   it('answers a second request with an id still in flight with -32600', async () => {

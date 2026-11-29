@@ -50,13 +50,15 @@ export const STREAM_ENDED_WITHOUT_TERMINAL_EVENT =
  * @param decode - `sharedShapes`: keep blocks several rows name as `batch.shared_shapes`
  *   instead of copying them into `batch.meshes` (`parquet-shared-shapes.ts`).
  *   `sharedBuffers`: decode a batch's arrays into a few shared buffers (`ParseRequestOptions.sharedBuffers`).
+ *   A bare boolean is the earlier form of this parameter and still means `sharedShapes`.
  */
 export async function consumeParquetStream(
   response: Response,
   onBatch: (batch: ParquetBatch) => void,
   startedAt: number,
-  decode: Pick<ParseRequestOptions, 'sharedShapes' | 'sharedBuffers'> = {},
+  decodeOrSharedShapes: Pick<ParseRequestOptions, 'sharedShapes' | 'sharedBuffers'> | boolean = {},
 ): Promise<ParquetStreamResult> {
+  const decode = typeof decodeOrSharedShapes === 'boolean' ? { sharedShapes: decodeOrSharedShapes } : decodeOrSharedShapes;
   const { sharedShapes = false } = decode;
   if (!response.body) {
     throw new Error('No response body for streaming');

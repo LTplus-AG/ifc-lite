@@ -30,7 +30,7 @@ function readFixture(name: string): string {
 
 async function consume(sse: string, sharedShapes = false): Promise<ParquetBatch[]> {
   const batches: ParquetBatch[] = [];
-  await consumeParquetStream(new Response(sse), (b) => batches.push(b), 0, { sharedShapes });
+  await consumeParquetStream(new Response(sse), (b) => batches.push(b), 0, sharedShapes); // the legacy boolean form
   return batches;
 }
 
@@ -140,5 +140,31 @@ describe('cross-batch Parquet stream on real server bytes', () => {
     // Drop the FIRST batch: every later row points into the shape it carried.
     const truncated = frames.filter((_, i) => i !== firstBatch).join('\n\n');
     await expect(consume(truncated)).rejects.toThrow(/missing or out of order/);
+  });
+});
+
+describe('consumeParquetStream decode options', () => {
+  const decodeWith = async (decode: Parameters<typeof consumeParquetStream>[3]) => {
+    const batches: ParquetBatch[] = [];
+    await consumeParquetStream(new Response(readFixture('stream-cross-batch.sse')), (b) => batches.push(b), 0, decode);
+    return batches;
+  };
+  const shapeCount = (batches: ParquetBatch[]) => batches.reduce((n, b) => n + (b.shared_shapes?.length ?? 0), 0);
+
+  it('still reads a bare `true` (the earlier boolean parameter) as sharedShapes', async () => {
+    const legacy = await decodeWith(true);
+    const options = await decodeWith({ sharedShapes: true });
+    expect(shapeCount(legacy)).toBeGreaterThan(0);
+    expect(shapeCount(legacy)).toBe(shapeCount(options));
+    expect(occurrenceWorld(legacy)).toEqual(occurrenceWorld(options));
+    expect(world(legacy)).toEqual(world(options));
+  });
+
+  it('reads a bare `false` as no shared shapes, and sharedBuffers decodes the same geometry', async () => {
+    expect(shapeCount(await decodeWith(false))).toBe(0);
+    const owned = await decodeWith({ sharedShapes: true });
+    const viewed = await decodeWith({ sharedShapes: true, sharedBuffers: true });
+    expect(occurrenceWorld(viewed)).toEqual(occurrenceWorld(owned));
+    expect(world(viewed)).toEqual(world(owned));
   });
 });

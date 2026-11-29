@@ -71,6 +71,15 @@ export interface FitAllInput {
   inHiddenModel?: (id: number) => boolean;
   /** Frame everything, untrimmed: Home on a federation, where a small model set apart is still a model. */
   untrimmed?: boolean;
+  /** Every loaded model is hidden (`noModelShown`): nothing to frame, whatever geometry is still held. */
+  noModelShown?: boolean;
+}
+
+/** True when models are loaded and none is shown: Fit All and Home then leave the camera where it is. */
+export function noModelShown(models: Iterable<{ visible: boolean }>): boolean {
+  let any = false;
+  for (const model of models) { if (model.visible) return false; any = true; }
+  return any;
 }
 
 /** Ids owned by a hidden model (its global range), or `undefined` when every model is shown. */
@@ -109,7 +118,7 @@ export function fitAllBounds(input: FitAllInput): BoundingBox3D | null {
   // A capture is a whole model, not one element of a sparse tail: never trimmed.
   const c = input.captures;
   // Only hidden models: framing the load-time box would frame them. (Drawn elements without bounds yet still fall back.)
-  if (!meshes && !c && shownCandidates === 0 && hiddenCandidates > 0) return null;
+  if (input.noModelShown || (!meshes && !c && shownCandidates === 0 && hiddenCandidates > 0)) return null;
   if (!c) return meshes ?? input.wholeScene;
   if (!meshes) return c;
   return { min: { x: Math.min(meshes.min.x, c.min.x), y: Math.min(meshes.min.y, c.min.y), z: Math.min(meshes.min.z, c.min.z) },

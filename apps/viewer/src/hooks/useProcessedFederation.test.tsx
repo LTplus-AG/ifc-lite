@@ -210,6 +210,9 @@ it('applies each slot visibility and transform, and keeps a slot without a trans
   assert.deepEqual(placements.get('arch')?.translation, [3, 4, 5]);
   assert.equal(placements.get('arch')?.rotation.angle, 0);
   assert.deepEqual(placements.get('struct')?.translation, [10, 0, 2]);
+  // Placements are engineering Z-up; the renderer gets Y-up: the 2 m IFC-Z lift is a 2 m render-Y lift (#11813 review).
+  const { toRenderTranslation } = await import('@/lib/model-placement/translation');
+  assert.deepEqual(toRenderTranslation(placements.get('struct')!.translation), [10, 2, -0]);
   assert.ok(Math.abs((placements.get('struct')?.rotation.angle ?? 0) - Math.PI / 2) < 1e-12);
   assert.equal(placements.has('mep'), false);
   assert.equal(useViewerStore.getState().modelPlacement.undo.length, 0, 'a host placement is the starting state, not an undoable move');

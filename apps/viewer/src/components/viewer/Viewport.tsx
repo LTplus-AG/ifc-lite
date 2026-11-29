@@ -38,7 +38,7 @@ import { useModelSelection } from '../../hooks/useModelSelection.js';
 import { useLatestRef } from '../../hooks/useLatestRef.js';
 import { useHoverOutline } from './useHoverOutline.js';
 import { frameSelectionBounds } from '@/lib/clash/capture-framing';
-import { fitAllBounds, hiddenModelIds, instancedPassDrawn } from '@/lib/visibility/visible-bounds';
+import { fitAllBounds, hiddenModelIds, instancedPassDrawn, noModelShown } from '@/lib/visibility/visible-bounds';
 import { gaussianFitBox } from '@/hooks/ingest/gaussianAssets';
 import { typeNameOfGlobalId } from '@/store/globalId';
 import { projectToCssScreen } from '../../utils/projectScreen.js';
@@ -791,7 +791,7 @@ export function Viewport({
         instancedIds: rendererRef.current?.getScene().getInstancedEntityIds() ?? [], instancedDrawn: instancedPassDrawn(useViewerStore.getState()),
         boundsOf: createRenderableBoundsLookup(), visibility: elementVisibility ? { hidden: hiddenEntitiesRef.current, isolated: isolatedEntitiesRef.current } : { hidden: new Set(), isolated: null },
         captures: gaussianFitBox(rendererRef.current?.gaussianSplats.getBounds() ?? null),
-        inHiddenModel: hiddenModelIds(useViewerStore.getState().models.values()), untrimmed: !elementVisibility });
+        inHiddenModel: hiddenModelIds(useViewerStore.getState().models.values()), untrimmed: !elementVisibility, noModelShown: noModelShown(useViewerStore.getState().models.values()) });
       // Register camera callbacks for ViewCube and other controls
       setCameraCallbacks({
         setPresetView: (view) => {
@@ -829,7 +829,7 @@ export function Viewport({
           // side-on view where signals / referents stay visible (packages/renderer/src/camera-fit-policy.ts).
           // A federation is framed whole, hidden elements included but hidden models never (all hidden: the camera stays).
           // The load-time box is fitted once, to the first model only; a single model keeps it, so its Home is unchanged.
-          const box = useViewerStore.getState().models.size > 1 ? sceneFit(false) : geometryBoundsRef.current; if (!box) return;
+          const models = useViewerStore.getState().models, box = noModelShown(models.values()) ? null : models.size > 1 ? sceneFit(false) : geometryBoundsRef.current; if (!box) return; // all hidden: stay
           const canvas = rendererRef.current?.getCanvas();
           const canvasShort = Math.min(canvas?.clientHeight ?? 0, canvas?.clientWidth ?? 0); // CSS px (#5383)
           camera.fitBoundsAdaptive(

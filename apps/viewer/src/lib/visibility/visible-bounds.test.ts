@@ -15,7 +15,7 @@ import { fixtureModel } from '@/test/store-fixture.js';
 import type { FederatedModel } from '@/store';
 import type { BoundingBox3D } from '@/utils/viewportUtils';
 import { modelHiddenEntities } from './model-hidden-entities.js';
-import { fitAllBounds, hiddenModelIds, instancedPassDrawn, type FitAllInput } from './visible-bounds.js';
+import { fitAllBounds, hiddenModelIds, instancedPassDrawn, noModelShown, type FitAllInput } from './visible-bounds.js';
 
 const box = (x: number, y = 0): BoundingBox3D => ({ min: { x, y, z: 0 }, max: { x: x + 1, y: y + 1, z: 1 } });
 const span = (x0: number, x1: number, y1 = 1): BoundingBox3D => ({ min: { x: x0, y: 0, z: 0 }, max: { x: x1, y: y1, z: 1 } });
@@ -174,6 +174,13 @@ describe('nothing shown (#11813 review)', () => {
     assert.equal(fit({ inHiddenModel: allHidden }), null);
     assert.equal(fit({ inHiddenModel: allHidden, untrimmed: true }), null);
   });
+  it('every model hidden with no geometry left to count (meshes released, instanced pass off): still no box (#11813 review)', () => {
+    const noModels = noModelShown([{ visible: false }, { visible: false }]);
+    assert.equal(fit({ meshes: [], instancedDrawn: false, noModelShown: noModels }), null);
+    assert.equal(noModelShown([{ visible: false }, { visible: true }]), false);
+    assert.equal(noModelShown([]), false, 'no model loaded is not "all hidden"');
+  });
+
   it('a shown model whose elements have no bounds yet still falls back to the load-time box', () => {
     assert.deepEqual(fit({ boundsOf: () => null }), WHOLE);
   });

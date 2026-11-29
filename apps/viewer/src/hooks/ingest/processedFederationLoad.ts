@@ -148,6 +148,13 @@ export async function loadProcessedFederation(
   };
   // `openPrimary` installs our primary's canceller before it first awaits, so a watch taken right
   // after it is ended only by a LATER primary (a newer federation, a file the user opens), never ours.
+  // A hidden primary is hidden from its first frame: its record appears before any geometry is published.
+  const hideUntil = primary.visible ? null : useViewerStore.subscribe(state => {
+    const record = state.models.get(primary.slot);
+    if (record?.processedModel?.sha256 !== primary.sha256) return;
+    hideUntil?.();
+    if (record.visible) state.setModelVisibility(primary.slot, false);
+  });
   const primaryLoad = loaders.openPrimary(requestOf(primary), primary.slot, { retryOperation: again });
   const supersession = watchLoadSupersession('primary');
   // The watch outlives the run while a slot's Retry may still fire: the next primary or federation ends it.
@@ -164,6 +171,7 @@ export async function loadProcessedFederation(
     if (!ended()) useViewerStore.getState().setProgress({ phase: `Opening ${settled} of ${total} models`, percent: Math.round((settled / total) * 100) });
   };
   await primaryLoad;
+  hideUntil?.();
   // `ours`: our record, not one a newer load put under the same slot id.
   if (ended()) { outcome.skipped.push(...request.slots.map(slot => slot.slot)); return outcome; }
   const { setModelName, setModelVisibility } = useViewerStore.getState();

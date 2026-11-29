@@ -543,3 +543,15 @@ it('a double Retry (card and row) loads the slot once: one shard queue, one supp
     assert.deepEqual(supplies, [1], 'its supply is stated once');
   } finally { stop(); }
 });
+
+it('a hidden primary is hidden from its first frame, before its geometry is published (#11813 review)', async () => {
+  const gate = deferred<ParquetParseResponse>();
+  respond = async sha256 => (sha256 === hash('a') ? gate.promise : stored(sha256));
+  applyProcessingConfig({ open: { federation: { id: 'w', slots: [slot('arch', 'a', { visible: false }), slot('struct', 'b')] } } });
+  await act(async () => { root.render(<Entry />); });
+  await act(async () => { await waitFor(() => models().has('arch'), 'the primary record exists'); });
+  assert.equal(models().get('arch')!.visible, false, 'hidden while its geometry is still on its way');
+  await act(async () => { gate.resolve(stored(hash('a'))); });
+  await act(async () => { await waitFor(() => loaded('arch') && loaded('struct'), 'both load'); });
+  assert.equal(models().get('arch')!.visible, false);
+});

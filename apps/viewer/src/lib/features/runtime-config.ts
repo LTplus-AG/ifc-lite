@@ -148,7 +148,7 @@ function parseFederation(value: unknown): ProcessedFederationStart {
   if (!isRecord(value) || !isId(value.id) || !Array.isArray(value.slots)) invalid(BAD_FEDERATION);
   if (value.slots.length === 0 || value.slots.length > MAX_FEDERATION_SLOTS) invalid(`${BAD_FEDERATION}.slots`);
   const seen = new Set<string>();
-  const slots = value.slots.map((entry: unknown, index): ProcessedFederationSlot => {
+  const slots = Array.from(value.slots as unknown[], (entry: unknown, index): ProcessedFederationSlot => { // visits holes too
     const where = `${BAD_FEDERATION}.slots[${index}]`;
     if (!isRecord(entry) || !isId(entry.slot) || seen.has(entry.slot)) invalid(where);
     if (typeof entry.label !== 'string' || entry.label.trim() === '' || entry.label.length > MAX_LABEL_LENGTH || typeof entry.visible !== 'boolean') invalid(where);

@@ -94,6 +94,7 @@ describe('open.federation', () => {
     ['a projective transform', { id: 'w', slots: [slot({ transform: [1, 0, 0, 0.5, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] })] }],
     ['a translation past the renderable range', { id: 'w', slots: [slot({ transform: [...IDENTITY.slice(0, 12), 1e39, 0, 0, 1] })] }],
     ['a federation that is not an object', 'arch'],
+    ['a slot list with a hole', { id: 'w', slots: new Array(1) }],
   ];
   for (const [what, federation] of BAD) {
     it(`refuses the whole configuration for ${what}`, () => {

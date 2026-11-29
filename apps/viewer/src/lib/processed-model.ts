@@ -188,3 +188,22 @@ export function onHostProcessedModelRequest(listener: () => void): () => void {
   hostRequestListeners.add(listener);
   return () => { hostRequestListeners.delete(listener); };
 }
+
+/**
+ * Whether the open models are exactly what `request` opened: its primary is
+ * open, and nothing else is (a file the user opened, replacing or joining).
+ * A federation owns its slot ids; a single model owns only models of its hash.
+ * The configuration's `open.view` applies only while this holds.
+ */
+export function requestStillShown(
+  request: FiledProcessedRequest,
+  models: Iterable<{ id: string; processedModel?: { sha256: string } }>,
+): boolean {
+  const list = [...models];
+  if (isFederationRequest(request)) {
+    const slots = new Set(request.slots.map(slot => slot.slot));
+    const primary = request.slots[0]?.sha256;
+    return list.some(model => model.processedModel?.sha256 === primary) && list.every(model => slots.has(model.id));
+  }
+  return list.length > 0 && list.every(model => model.processedModel?.sha256 === request.sha256);
+}

@@ -72,12 +72,13 @@ const asError = (err: unknown): Error => (err instanceof Error ? err : new Error
  * which tests await and the viewer ignores.
  */
 export function notifyClashRunComplete(result: ClashResult, context: ClashRunHostContext): Promise<void> {
-  // Kept for "Submit to host" only while such a host listens, so no run outlives its models otherwise.
-  lastPublished = clashRunRegistrations('on-submit').length > 0 ? { result, context: captureContext(context) } : null;
+  // Kept for "Submit to host" even before a host listens: one registering later can still be handed the
+  // run on screen. One run at most; the next publish replaces it.
+  lastPublished = { result, context: captureContext(context) };
   return deliverPublished(result, context, clashRunRegistrations()).then(() => undefined);
 }
 
-/** The latest published run, while a host waits for submitted runs. */
+/** The latest published run, for "Submit to host". */
 let lastPublished: { result: ClashResult; context: ClashRunHostContext } | null = null;
 export const lastPublishedClashRun = () => lastPublished;
 

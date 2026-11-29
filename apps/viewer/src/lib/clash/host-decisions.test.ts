@@ -129,6 +129,17 @@ describe('clash runs submitted on request: failures', () => {
   });
 });
 
+describe('clash runs submitted on request: a host that registers late', () => {
+  it('can be handed the run already on screen', async () => {
+    await notifyClashRunComplete(result, context); // published before any host listened
+    useViewerStore.setState({ clashResult: result });
+    const submitted: ClashRunCompleteEvent[] = [];
+    offs.push(onClashRunComplete((event) => { submitted.push(event); }, { ...SLOTS, delivery: 'on-submit' }));
+    assert.equal(await submitClashRunToHost(), 'submitted');
+    assert.equal(documentOf(submitted[0]).findings.length, 1);
+  });
+});
+
 describe('clash runs submitted on request', () => {
   it('delivers an on-submit listener nothing at publish, and the run on screen when the user submits', async () => {
     const everyRun: ClashRunCompleteEvent[] = [];

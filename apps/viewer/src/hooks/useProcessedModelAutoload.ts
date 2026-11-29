@@ -28,7 +28,7 @@ import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { markLoadIntent } from '@/lib/load-intent';
 import { normalizeProcessedModelHash, processedModelSize } from '@ifc-lite/server-client';
-import { isFederationRequest, onProcessedModelRequest, openProcessedModelFromUrl, startViewOf, takeProcessedModelRequest, type ProcessedModelRequest } from '@/lib/processed-model';
+import { isFederationRequest, onProcessedModelRequest, openProcessedModelFromUrl, requestStillShown, startViewOf, takeProcessedModelRequest, type ProcessedModelRequest } from '@/lib/processed-model';
 import { applyStartView } from '@/lib/host-view/host-view-bridge';
 
 /** The model `?processed=` names, `'malformed'` when the hash is not one, `null` when the parameter is absent. */
@@ -69,15 +69,8 @@ export function useProcessedModelAutoload(): void {
       const taken = ++requestsTaken;
       const view = startViewOf(request);
       // The configuration's saved view, once this request's models loaded; never after a newer request.
-      // Still exactly this request's models: no newer request, its primary still open, and no other model
-      // added meanwhile (a file the user opened). Checked now and again once the models settled.
-      const primary = isFederationRequest(request) ? request.slots[0]?.sha256 : request.sha256;
-      let own: Set<string> | null = isFederationRequest(request) ? new Set(request.slots.map(slot => slot.slot)) : null;
-      const isCurrent = () => {
-        const models = [...useViewerStore.getState().models.values()];
-        own ??= new Set(models.map(model => model.id)); // a single model: what its load left open
-        return taken === requestsTaken && models.some(model => model.processedModel?.sha256 === primary) && models.every(model => own!.has(model.id));
-      };
+      // Still exactly this request's models (requestStillShown), and no newer request. Checked now and again once the models settled.
+      const isCurrent = () => taken === requestsTaken && requestStillShown(request, useViewerStore.getState().models.values());
       const showStartView = () => { if (view && isCurrent()) void applyStartView(view, isCurrent); };
       const attempt = () => {
         markLoadIntent();

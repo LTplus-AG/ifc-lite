@@ -1,0 +1,30 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { requestStillShown } from './processed-model';
+
+describe('requestStillShown (the start view applies only to the request\'s own models)', () => {
+  const A = 'a'.repeat(64), B = 'b'.repeat(64);
+  const single = { sha256: A, bytes: 1, name: 'a.ifc' };
+  const federation = { kind: 'federation' as const, id: 'f', slots: [
+    { slot: 'arch', label: 'A', sha256: A, bytes: 1, name: 'a.ifc', visible: true },
+    { slot: 'struct', label: 'S', sha256: B, bytes: 1, name: 'b.ifc', visible: true },
+  ] };
+  it('holds for the configured single model alone', () => {
+    assert.equal(requestStillShown(single, [{ id: 'm1', processedModel: { sha256: A } }]), true);
+  });
+  it('fails for a single model once a user file joined, even one added before its load finished', () => {
+    assert.equal(requestStillShown(single, [{ id: 'm1', processedModel: { sha256: A } }, { id: 'user-file' }]), false);
+    assert.equal(requestStillShown(single, [{ id: 'user-file' }]), false);
+    assert.equal(requestStillShown(single, []), false);
+  });
+  it('holds for a federation\'s slots and fails when anything else is open', () => {
+    const slots = [{ id: 'arch', processedModel: { sha256: A } }, { id: 'struct', processedModel: { sha256: B } }];
+    assert.equal(requestStillShown(federation, slots), true);
+    assert.equal(requestStillShown(federation, [...slots, { id: 'user-file' }]), false);
+    assert.equal(requestStillShown(federation, [{ id: 'struct', processedModel: { sha256: B } }]), false, 'primary gone');
+  });
+});

@@ -4,7 +4,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { drawBatchIndices, partDraw, PartDraw, type LodPart } from './lod-parts.js';
+import { drawBatchIndices, NORMAL_MODES_FIRST_INSTANCE, partDraw, PartDraw, type LodPart } from './lod-parts.js';
 
 const LOD0 = { label: 'lod0' } as unknown as GPUBuffer;
 const LOD1 = { label: 'lod1' } as unknown as GPUBuffer;
@@ -14,7 +14,9 @@ function recorder() {
   const pass = {
     setVertexBuffer(_slot: number, buffer: GPUBuffer) { calls.push(`vertices ${(buffer as unknown as { label: string }).label}`); },
     setIndexBuffer(buffer: GPUBuffer, format: GPUIndexFormat) { calls.push(`bind ${(buffer as unknown as { label: string }).label} ${format}`); },
-    drawIndexed(count: number, instances = 1, first = 0) { calls.push(`draw ${first}+${count}${instances === 1 ? '' : ` x${instances}`}`); },
+    drawIndexed(count: number, instances = 1, first = 0, _base = 0, firstInstance?: number) {
+      calls.push(`draw ${first}+${count}${instances === 1 ? '' : ` x${instances}`}${firstInstance === undefined ? '' : ` @${firstInstance}`}`);
+    },
   } as unknown as GPURenderPassEncoder;
   return { calls, pass };
 }
@@ -82,5 +84,18 @@ describe('lod-parts', () => {
     const full = recorder();
     assert.equal(drawBatchIndices(full.pass, { vertexBuffer: RECORDS, indexBuffer: LOD0, indexFormat: 'uint16', indexCount: 30 }, false, () => PartDraw.Skip), 2);
     assert.deepEqual(full.calls, ['bind lod0 uint16', 'draw 0+30']);
+  });
+
+  it('signals orientation modes on full-detail draws of a page whose records carry them, never on LOD1 or other batches', () => {
+    const modes = recorder();
+    const choice = [PartDraw.Lod1, PartDraw.Lod0, PartDraw.Lod1];
+    drawBatchIndices(modes.pass, { ...page, normalModes: true }, false, (part) => choice[PARTS.indexOf(part)]);
+    assert.deepEqual(modes.calls, ['bind lod1 uint16', 'draw 0+12', 'bind lod0 uint16', `draw 60+30 @${NORMAL_MODES_FIRST_INSTANCE}`, 'bind lod1 uint16', 'draw 12+6']);
+    const whole = recorder();
+    drawBatchIndices(whole.pass, { vertexBuffer: RECORDS, indexBuffer: LOD0, indexFormat: 'uint16', indexCount: 30, normalModes: true }, false, () => PartDraw.Skip);
+    assert.deepEqual(whole.calls, ['bind lod0 uint16', `draw 0+30 @${NORMAL_MODES_FIRST_INSTANCE}`]);
+    const plain = recorder();
+    drawBatchIndices(plain.pass, page, false, () => PartDraw.Lod0);
+    assert.deepEqual(plain.calls, ['bind lod0 uint16', 'draw 0+126'], 'a page without modes draws exactly as before');
   });
 });

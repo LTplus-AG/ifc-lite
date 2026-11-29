@@ -48,6 +48,20 @@ interface PartsBatch {
   lod1IndexBuffer?: GPUBuffer;
   /** The records LOD1 ranges index, when not `vertexBuffer`. */
   lod1VertexBuffer?: GPUBuffer;
+  /** Full-detail records carry orientation modes (`BatchedMesh.normalModes`). */
+  normalModes?: true;
+}
+
+/**
+ * First instance that tells `vs_main_quantized` (main.wgsl.ts) a draw's records carry orientation modes.
+ * Only full-detail draws of such a page pass it; LOD1 records and every other batch draw with 0, so their
+ * shading is what it was.
+ */
+export const NORMAL_MODES_FIRST_INSTANCE = 1;
+
+/** `drawIndexed` over full-detail indices of a `normalModes` batch: with the orientation-mode signal. */
+export function drawWithModes(pass: Pick<GPURenderPassEncoder, 'drawIndexed'>, count: number, first = 0): void {
+  pass.drawIndexed(count, 1, first, 0, NORMAL_MODES_FIRST_INSTANCE);
 }
 
 /**
@@ -71,7 +85,8 @@ export function drawLodParts(
       pass.setIndexBuffer(run === PartDraw.Lod1 ? batch.lod1IndexBuffer! : batch.indexBuffer, format);
       bound = run;
     }
-    pass.drawIndexed(count, 1, start);
+    if (run !== PartDraw.Lod1 && batch.normalModes) drawWithModes(pass, count, start);
+    else pass.drawIndexed(count, 1, start);
     draws++;
     if (run === PartDraw.Lod1) lod1 = true;
   };
@@ -106,7 +121,8 @@ export function drawBatchIndices(
     pass.drawIndexed(batch.lod1IndexCount!);
   } else {
     pass.setIndexBuffer(batch.indexBuffer, batch.indexFormat ?? 'uint32');
-    pass.drawIndexed(batch.indexCount);
+    if (batch.normalModes) drawWithModes(pass, batch.indexCount);
+    else pass.drawIndexed(batch.indexCount);
   }
   return lod1 ? 3 : 2;
 }

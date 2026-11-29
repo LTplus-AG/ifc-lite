@@ -394,7 +394,6 @@
         "name": "Right angle mitered swept disk",
         "class": "Swept disk corners",
         "why": "IfcSweptDiskSolid joins directrix segments with a miter at half angle (IFC4.3 IfcSweptDiskSolid). Each 5 m leg ends in an oblique cut whose signed length offset is linear in the transverse disk coordinate and integrates to zero. Volume is π × 0.1² × (5 + 5) m³, with no net corner correction. A butt joint has the same volume, so the bounds check the miter: the outer corner reaches 5 + r·tan 45° = 5.1 m.",
-        "xfail": "swept-disk-corners",
         "checks": {
           "volume": {"value": 0.3141592653589793, "abs_tol": 0.006},
           "bbox": {"value": {"min": [0, -0.1, 1.9], "max": [5.1, 5.0, 2.1]}, "abs_tol": 0.002}

@@ -13011,7 +13011,7 @@ export const operationContracts: readonly OperationContract[] = [
     "id": "influx.query",
     "version": 1,
     "owner": "influx",
-    "description": "Query the saved InfluxDB selection with a supplied ephemeral token. Native provider enforces a 60 minute and 10000 sample bound; returns terminal readings and model matches. Token is not persisted.",
+    "description": "Query the saved InfluxDB selection with a supplied ephemeral token. Optional start and end (RFC 3339 with offset) select an absolute range; without them the last 60 minutes are read. Native provider enforces a 10000 sample bound; returns terminal readings and model matches. Token is not persisted.",
     "needs": "viewer",
     "effects": [
       "read",
@@ -13024,6 +13024,16 @@ export const operationContracts: readonly OperationContract[] = [
         "value": {
           "type": "string",
           "maxLength": 1000000
+        },
+        "start": {
+          "type": "string",
+          "maxLength": 64,
+          "nullable": true
+        },
+        "end": {
+          "type": "string",
+          "maxLength": 64,
+          "nullable": true
         }
       },
       "required": [

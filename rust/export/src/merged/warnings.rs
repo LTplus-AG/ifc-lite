@@ -5,9 +5,67 @@
 //! The diagnostics a finished merge reports in [`MergedStats::warnings`],
 //! split out of `mod.rs` so the emit loop stays within its size budget.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
-use super::MergedStats;
+use ifc_lite_core::EntityScanner;
+
+use super::{plan::GuidRecord, MergedStats};
+use crate::step_ids::IdAllocator;
+
+impl MergedStats {
+    pub(super) fn new(models: usize) -> Self {
+        Self {
+            models,
+            written: 0,
+            federated_model_count: 0,
+            unmerged_model_count: 0,
+            unit_rescale_required: false,
+            dropped_container_count: 0,
+            warnings: Vec::new(),
+        }
+    }
+
+    pub(super) fn refused(self, error: impl std::fmt::Display) -> (String, Self) {
+        let mut stats = Self::new(self.models);
+        stats.warnings.push(error.to_string());
+        (String::new(), stats)
+    }
+}
+
+/// A later model can no longer unify onto a record the schema pass will prune. A relationship is never unified, and a
+/// later model's fold can still keep one omitted here, so its GlobalId stays reserved.
+pub(super) fn forget_omitted_guids(
+    body: &str, schema: &str, seeds: &HashSet<u32>, omitted: &mut HashSet<u32>,
+    guids: &mut HashMap<String, GuidRecord>, emitted: &mut HashSet<String>, parents: &mut super::single_parents::ParentClaims,
+) {
+    if seeds.is_empty() {
+        return;
+    }
+    let previous_count = omitted.len();
+    omitted.extend(seeds.iter().copied());
+    // Model offsets are disjoint. Only remaps to earlier models can carry an
+    // omission across models, so scan this model against the known ids.
+    let Some(dropped) = crate::schema_unrooted_upgrade::omitted_in_body(body, omitted, schema) else { return };
+    if dropped.len() > previous_count {
+        parents.release_omitted(&dropped);
+        guids.retain(|guid, record| {
+            if record.can_unify && dropped.contains(&record.final_id) {
+                emitted.remove(guid);
+                return false;
+            }
+            true
+        });
+    }
+    *omitted = dropped;
+}
+
+pub(super) fn unmerged_tail(stats: &mut MergedStats, merged: usize, total: usize) {
+    stats.unmerged_model_count = total - merged;
+    stats.warnings.push(format!(
+        "merged EXPRESS id space would exceed u32::MAX; stopped after {merged} model(s), {} model(s) not merged.",
+        stats.unmerged_model_count
+    ));
+}
 
 /// Push the merge-level warnings: federated models, oversized references
 /// refused while resolving closures, and types kept unconverted.
@@ -48,4 +106,66 @@ pub(super) fn push_merge_warnings(
             unrepresented_types_kept.into_iter().collect::<Vec<_>>().join(", ")
         ));
     }
+}
+
+
+#[derive(Default)]
+pub(super) struct MergedUpgrade {
+    pub(super) omitted: std::collections::HashSet<u32>,
+    varying: std::collections::HashSet<u32>,
+}
+
+impl MergedUpgrade {
+    pub(super) fn note(&mut self, upgrade: Option<crate::schema_unrooted_upgrade::Upgrade>, target: &str, ty: &str, id: u32, text: &str) {
+        let Some(upgrade) = upgrade else { return };
+        if upgrade.seeds(text.as_bytes()).next().is_some() {
+            self.omitted.insert(id);
+        } else if crate::schema_convert::canon(target) == "IFC4" && crate::schema_structural_varying::StructuralVarying::is_varying(ty) {
+            self.varying.insert(id);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn finish_output(
+    out: &mut String,
+    stats: &mut MergedStats,
+    schema: &str,
+    slot_fill: &crate::schema_ifc2x3_slots::Ifc2x3SlotFill,
+    checks: &mut crate::schema_enum::ConversionChecks,
+    parents: super::single_parents::ParentClaims,
+    upgrade: &MergedUpgrade,
+    offset: u32,
+) -> std::io::Result<()> {
+    if let Some((text, added)) = checks.finish_typed_properties(out.as_bytes(), || {
+        // Earlier conversion output may have used IDs beyond the model offset.
+        let mut max_id = offset;
+        let mut scanner = EntityScanner::new(out);
+        while let Some((id, _, _, _)) = scanner.next_entity() {
+            max_id = max_id.max(id);
+        }
+        IdAllocator::after(max_id)
+    }) {
+        *out = String::from_utf8(text).expect("typed property rewrites preserve merged UTF-8 output");
+        stats.written += added;
+    }
+    stats.warnings.extend(slot_fill.warnings());
+    stats.written = stats.written.saturating_add_signed(checks.finish_temporal_values(out));
+    stats.warnings.extend(parents.apply_folds(out)); // #5774 folds, after every model is written
+    // One product per placement in IFC2X3 (#9209); the header holds no record to change.
+    stats.written = stats.written.saturating_add_signed(crate::schema_ifc2x3_placements::place_text_for_schema(schema, out));
+    if let Some((pruned, _, losses)) = crate::schema_unrooted_upgrade::prune(out, &upgrade.omitted, schema) {
+        *out = pruned;
+        stats.written -= losses.len();
+        stats.warnings.extend(losses);
+    }
+    if !upgrade.varying.is_empty() {
+        if let Some((converted, added)) = checks.structural.finish_varying(out, &mut checks.attribute_values_dropped, Some(&upgrade.varying))? {
+            *out = converted;
+            stats.written += added.len();
+        }
+    }
+    stats.warnings.extend(checks.warnings());
+    out.push_str("ENDSEC;\nEND-ISO-10303-21;\n");
+    Ok(())
 }

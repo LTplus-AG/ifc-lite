@@ -21,11 +21,13 @@
  * Sequence:
  *
  *   tab    -> bridge  hello    { protocol, pairingCode, permission, tools, client? }
- *   bridge -> tab     welcome  { protocol, sessionId, permission, readOnlyCeiling, bridge }
+ *   bridge -> tab     welcome  { protocol, sessionId, permission, readOnlyCeiling, bridge, features? }
  *   bridge -> tab     call     { sessionId, id, name, arguments }
+ *   bridge -> tab     a2ui-surface { sessionId, id, surface } (opt-in via hello.a2uiSurface)
  *   tab    -> bridge  result   { sessionId, id, result }
  *   bridge -> tab     cancel   { sessionId, id, reason }
  *   tab    -> bridge  update   { sessionId, permission?, tools? }
+ *   tab    -> bridge  ui-event { sessionId, event } (once welcome.features lists ui-events)
  *   bridge -> tab     error    { code, message }  (followed by a close on fatal codes)
  *
  * `hello` must be the first frame and arrive within the handshake timeout.
@@ -50,10 +52,16 @@
 import type { BridgeHelloMessage, BridgeTabMessage, BridgeUpdateMessage } from './message-types.js';
 export type {
   BridgeHelloMessage, BridgeResultMessage, BridgeUpdateMessage, BridgeTabMessage,
-  BridgeWelcomeMessage, BridgeCallMessage, BridgeCancelMessage, BridgeErrorMessage, BridgeServerMessage, BridgeResultAckMessage,
+  BridgeWelcomeMessage, BridgeCallMessage, BridgeCancelMessage, BridgeErrorMessage, BridgeServerMessage, BridgeResultAckMessage, BridgeSurfaceMessage,
 } from './message-types.js';
-import { checkJsonBounds, checkSchemaShape, utf8Length } from './json-bounds.js';
+import { checkJsonBounds, checkSchemaShape, isRecord, utf8Length } from './json-bounds.js';
 import { clip, quoted } from './sanitize.js';
+import { BRIDGE_IMAGE_LIMITS, validateResultContent, type BridgeContent } from './result-content.js';
+
+export { BRIDGE_FEATURE_IMAGE_CONTENT, BRIDGE_FEATURES } from './result-content.js';
+export { BRIDGE_FEATURE_UI_EVENTS, BRIDGE_UI_EVENTS_TOOL, UI_EVENT_LIMITS, AGENT_SURFACE_PANELS, a2uiSurfaceId, type BridgeUiEvent, type BridgeUiEventMessage } from './ui-events.js';
+import { parseUiEvent } from './ui-events.js';
+export type { BridgeContent, BridgeImageContent, BridgeImageMimeType, BridgeTextContent } from './result-content.js';
 
 /** Bumped on any incompatible change. The bridge rejects any other value. */
 export const BRIDGE_PROTOCOL_VERSION = 1;
@@ -66,6 +74,30 @@ export const DEFAULT_BRIDGE_VIEWER_URL = 'https://ifclite.com';
 
 /** The bridge-owned tool, always listed. A tab may not register a tool with this name. */
 export const BRIDGE_STATUS_TOOL = 'bridge_status';
+/**
+ * The name a surface delivery carries on the tab's side (a `call` or
+ * `a2ui-surface` frame). Agents see it as {@link TAB_SHOW_UI_TOOL}.
+ */
+export const BRIDGE_SURFACE_TOOL = 'viewer_show_ui';
+
+/**
+ * Every tool of the paired tab is listed over MCP under this prefix
+ * (`model_info` becomes `tab_model_info`), so it never shares a name with a
+ * tool of the same server that runs on a model loaded in-process.
+ */
+export const TAB_TOOL_PREFIX = 'tab_';
+/** Longest MCP tool name many clients accept. */
+export const MAX_MCP_TOOL_NAME = 64;
+
+/** MCP name of the bridge's surface delivery tool. */
+export const TAB_SHOW_UI_TOOL = `${TAB_TOOL_PREFIX}show_ui`;
+
+/**
+ * Names a tab may not register: `bridge_status`, and the tab-side name a
+ * surface delivery uses. A tab tool whose `tab_` name would shadow a bridge
+ * tool (`show_ui`, `ui_events`) is accepted but not served.
+ */
+export const BRIDGE_RESERVED_TOOLS: ReadonlySet<string> = new Set([BRIDGE_STATUS_TOOL, BRIDGE_SURFACE_TOOL]);
 
 /** Key in the pairing link's URL fragment that marks it as a bridge pairing link. */
 export const PAIRING_FRAGMENT_KEY = 'mcp-bridge';
@@ -97,7 +129,8 @@ export const BRIDGE_LIMITS = {
   maxPendingCalls: 64,
   maxBufferedBytes: 32 * 1024 * 1024,
   maxTools: 256,
-  maxToolNameLength: 64,
+  /** A name this long is accepted, but served only if its `tab_` name fits {@link MAX_MCP_TOOL_NAME}. */
+  maxToolNameLength: MAX_MCP_TOOL_NAME,
   maxDescriptionLength: 8192,
   maxTitleLength: 256,
   /** UTF-8 bytes of all tool descriptors together (as JSON), schemas included. */
@@ -112,6 +145,7 @@ export const BRIDGE_LIMITS = {
   maxResultDepth: 64,
   /** JSON values in one `result` value. */
   maxResultNodes: 250_000,
+  ...BRIDGE_IMAGE_LIMITS,
 } as const;
 
 /**
@@ -138,15 +172,13 @@ export interface BridgeToolDescriptor {
   readOnly: boolean;
 }
 
-/** Content the bridge accepts in a result: text only. Other MCP content types (image, resource) are refused. */
-export interface BridgeTextContent {
-  type: 'text';
-  text: string;
-}
-
-/** MCP `CallToolResult`, as the tab returns it. Passed through unchanged once valid. */
+/**
+ * MCP `CallToolResult`, as the tab returns it. Passed through unchanged once
+ * valid. Content is text, or images (send those only when `welcome.features`
+ * lists `image-content`); other MCP content types (resource) are refused.
+ */
 export interface BridgeCallResult {
-  content: BridgeTextContent[];
+  content: BridgeContent[];
   structuredContent?: Record<string, unknown>;
   isError?: boolean;
 }
@@ -158,6 +190,7 @@ export const BridgeErrorCode = {
   HANDSHAKE_TIMEOUT: 'HANDSHAKE_TIMEOUT',
   INVALID_MESSAGE: 'INVALID_MESSAGE',
   REPLACED: 'REPLACED',
+  UI_EVENT_REFUSED: 'UI_EVENT_REFUSED',
   BUSY: 'BUSY',
   SHUTTING_DOWN: 'SHUTTING_DOWN',
 } as const;
@@ -180,10 +213,6 @@ export type ParseResult<T> = { ok: true; value: T } | { ok: false; error: string
 
 const TOOL_NAME = /^[A-Za-z0-9_.-]+$/;
 
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v);
-}
-
 function isPermission(v: unknown): v is BridgePermission {
   return v === 'read-only' || v === 'read-write';
 }
@@ -202,7 +231,7 @@ export function validateToolDescriptors(raw: unknown): ParseResult<BridgeToolDes
     if (typeof name !== 'string' || name.length === 0 || name.length > BRIDGE_LIMITS.maxToolNameLength || !TOOL_NAME.test(name)) {
       return { ok: false, error: `tools[${i}].name must match ${TOOL_NAME} and be 1-${BRIDGE_LIMITS.maxToolNameLength} characters` };
     }
-    if (name === BRIDGE_STATUS_TOOL) return { ok: false, error: `tools[${i}].name '${BRIDGE_STATUS_TOOL}' is reserved for the bridge` };
+    if (BRIDGE_RESERVED_TOOLS.has(name)) return { ok: false, error: `tools[${i}].name '${name}' is reserved for the bridge` };
     if (seen.has(name)) return { ok: false, error: `tools[${i}].name '${name}' is listed twice` };
     seen.add(name);
     if (typeof description !== 'string' || description.length > BRIDGE_LIMITS.maxDescriptionLength) {
@@ -231,12 +260,8 @@ function validateCallResult(raw: unknown): ParseResult<BridgeCallResult> {
   if (!isRecord(raw)) return { ok: false, error: 'result must be an object' };
   const bounds = checkJsonBounds(raw, { maxDepth: BRIDGE_LIMITS.maxResultDepth, maxNodes: BRIDGE_LIMITS.maxResultNodes }, 'result');
   if (bounds) return { ok: false, error: bounds };
-  if (!Array.isArray(raw.content)) return { ok: false, error: 'result.content must be an array' };
-  for (const [i, c] of raw.content.entries()) {
-    if (!isRecord(c) || c.type !== 'text' || typeof c.text !== 'string') {
-      return { ok: false, error: `result.content[${i}] must be {type: 'text', text: string}; the bridge accepts text content only` };
-    }
-  }
+  const content = validateResultContent(raw.content);
+  if (!content.ok) return content;
   if (raw.structuredContent !== undefined && !isRecord(raw.structuredContent)) {
     return { ok: false, error: 'result.structuredContent must be an object' };
   }
@@ -247,7 +272,7 @@ function validateCallResult(raw: unknown): ParseResult<BridgeCallResult> {
   // and all), bounded only by the result limits. It is not clipped like the
   // bridge's own diagnostics; the MCP `instructions` tell the agent it is data.
   const value: BridgeCallResult = {
-    content: (raw.content as Array<{ text: string }>).map((c) => ({ type: 'text', text: c.text })),
+    content: content.value,
     ...(raw.structuredContent !== undefined ? { structuredContent: raw.structuredContent as Record<string, unknown> } : {}),
     ...(raw.isError !== undefined ? { isError: raw.isError } : {}),
   };
@@ -290,6 +315,7 @@ export function parseTabMessage(text: string): ParseResult<BridgeTabMessage> {
       if (typeof raw.protocol !== 'number') return { ok: false, error: 'hello.protocol must be a number' };
       if (typeof raw.pairingCode !== 'string') return { ok: false, error: 'hello.pairingCode must be a string' };
       if (!isPermission(raw.permission)) return { ok: false, error: "hello.permission must be 'read-only' or 'read-write'" };
+      if (raw.nonce !== undefined && (typeof raw.nonce !== 'string' || !(/^[a-f0-9]{32}$/.test(raw.nonce) || (raw.resume === true && /^[a-f0-9]{64}$/.test(raw.nonce))))) return { ok: false, error: 'invalid hello nonce' };
       const tools = validateToolDescriptors(raw.tools);
       if (!tools.ok) return tools;
       let client: BridgeHelloMessage['client'];
@@ -301,7 +327,7 @@ export function parseTabMessage(text: string): ParseResult<BridgeTabMessage> {
       }
       return {
         ok: true,
-        value: { type: 'hello', protocol: raw.protocol, pairingCode: raw.pairingCode, permission: raw.permission, tools: tools.value, client, ...(raw.resultAck === true ? { resultAck: true } : {}) },
+        value: { type: 'hello', protocol: raw.protocol, pairingCode: raw.pairingCode, ...(typeof raw.nonce === 'string' ? { nonce: raw.nonce, resume: raw.resume === true } : {}), permission: raw.permission, tools: tools.value, client, ...(raw.a2uiSurface === true ? { a2uiSurface: true } : {}), ...(raw.resultAck === true ? { resultAck: true } : {}) },
       };
     }
     case 'result': {
@@ -324,6 +350,11 @@ export function parseTabMessage(text: string): ParseResult<BridgeTabMessage> {
         msg.tools = tools.value;
       }
       return { ok: true, value: msg };
+    }
+    case 'ui-event': {
+      if (typeof raw.sessionId !== 'string') return { ok: false, error: 'ui-event.sessionId must be a string' };
+      const event = parseUiEvent(raw.event);
+      return event.ok ? { ok: true, value: { type: 'ui-event', sessionId: raw.sessionId, event: event.value } } : event;
     }
     default:
       return { ok: false, error: `unknown message type ${quoted(raw.type, 32)}` };

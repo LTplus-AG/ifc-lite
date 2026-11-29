@@ -7,7 +7,7 @@ import type { SourceFileRef, UploadResult } from '@ifc-lite/plugin-api';
 
 import { DaluxBuildProvider } from '../src/provider.js';
 import { DALUX_MANIFEST } from '../src/manifest.js';
-import { fileAreaContainerId, folderContainerId } from '../src/mapping.js';
+import { fileAreaContainerId, folderContainerId, LATEST_REVISION } from '../src/mapping.js';
 import {
   contentDisposition,
   daluxFileTypeFor,
@@ -34,6 +34,7 @@ const WORLD: DaluxMockWorld = {
           fileAreaType: 'files',
           folders: [
             { folderId: 'fld-ifc', folderName: 'IFC' },
+            { folderId: 'fld-other', folderName: 'Other' },
             { folderId: 'fld-strict', folderName: 'Strict', requiredProperties: ['Discipline'] },
           ],
           files: [
@@ -56,6 +57,13 @@ const WORLD: DaluxMockWorld = {
           fileAreaType: 'published',
           folders: [{ folderId: 'fld-pub', folderName: 'Pub' }],
           files: [{ fileId: 'file-pub', fileName: 'p.ifc', fileRevisionId: 'rev-p', fileType: 'model', content: 'P' }],
+        },
+        {
+          fileAreaId: 'fa-shared',
+          fileAreaName: 'Shared',
+          fileAreaType: 'shared',
+          folders: [{ folderId: 'fld-shared', folderName: 'Shared IFC' }],
+          files: [{ fileId: 'file-shared', fileName: 's.ifc', fileRevisionId: 'rev-s', fileType: 'model', content: 'S' }],
         },
       ],
     },
@@ -93,7 +101,15 @@ const textOf = async (provider: DaluxBuildProvider, ctx: ReturnType<typeof setup
 
 function ok(result: UploadResult) {
   if (!result.ok) throw new Error(`expected success, got conflict ${JSON.stringify(result.conflict)}`);
-  return result;
+  if (!result.revision) throw new Error('expected an identified uploaded revision');
+  return { ...result, revision: result.revision };
+}
+
+async function expectDestinationRefused(result: Promise<UploadResult>, reason: RegExp) {
+  await expect(result).resolves.toEqual({
+    ok: false,
+    conflict: { kind: 'destination-refused', reason: expect.stringMatching(reason) },
+  });
 }
 
 const FILE_A: SourceFileRef = {
@@ -182,15 +198,16 @@ describe('Dalux write-back', () => {
     expect(posts()).toHaveLength(0);
   });
 
-  it('new-version: a deleted file is refused with guidance, not a conflict', async () => {
-    const { ctx, provider } = setup();
-    await expect(
-      provider.uploadFile(
-        ctx,
-        { mode: 'new-version', ref: { ...FILE_A, fileId: 'file-gone' } },
-        bytesOf('X'),
-      ),
-    ).rejects.toThrow(/deleted/);
+  it('new-version rejects with DaluxUploadError for a deleted file before posting (#11632)', async () => {
+    const { ctx, provider, posts } = setup();
+    const result = provider.uploadFile(
+      ctx,
+      { mode: 'new-version', ref: { ...FILE_A, fileId: 'file-gone' } },
+      bytesOf('X'),
+    );
+    await expect(result).rejects.toBeInstanceOf(DaluxUploadError);
+    await expect(result).rejects.toThrow(/deleted; save it as a new file/);
+    expect(posts()).toHaveLength(0);
   });
 
   it('new-file: creates the file in the folder via folderId, with fileType from the extension', async () => {
@@ -218,22 +235,119 @@ describe('Dalux write-back', () => {
     ).toBe('NEW-BYTES');
   });
 
-  it('new-location: the file area root uses the area id as the folder id', async () => {
-    const { ctx, provider, posts } = setup();
-    const result = ok(
-      await provider.uploadFile(
+  it('refuses a file area root as a destination until it is verified live, before posting (#9522)', async () => {
+    const { ctx, provider, calls } = setup();
+    for (const mode of ['new-file', 'new-location'] as const) {
+      for (const area of ['fa-files', 'fa-pub', 'fa-shared']) {
+        const result = provider.uploadFile(
+          ctx,
+          { mode, projectId: 'p1', containerId: fileAreaContainerId(area), fileName: 'moved.ifc' },
+          bytesOf('M'),
+        );
+        await expectDestinationRefused(result, /file area's root is not supported yet/);
+      }
+    }
+    expect(calls).toHaveLength(0);
+  });
+
+  it('does not report a raw Dalux user id as the new revision\'s author (#9522)', async () => {
+    const { fetchImpl, provider } = setup();
+    let authorId: unknown;
+    const ctx = createDaluxMockContext(async (input, init) => {
+      const response = await fetchImpl(input, init);
+      if (!String(input).endsWith('/finalize')) return response;
+      const payload = await response.json();
+      authorId = payload.data.lastModifiedByUserId;
+      return Response.json(payload, { status: response.status });
+    });
+    const result = ok(await provider.uploadFile(ctx, { mode: 'new-version', ref: FILE_A }, bytesOf('A-TWO')));
+    expect(authorId).toBe('user-1');
+    expect(result.revision.createdBy).toBeUndefined();
+  });
+
+  it.each([
+    ['new-version', 'missing'],
+    ['new-file', 'missing'],
+    ['new-version', 'revision ID'],
+    ['new-file', 'content hash'],
+  ] as const)('%s uses only its own finalize response for revision identity (%s, #11651)', async (mode, identity) => {
+    const { ctx, provider, fetchImpl, posts } = setup();
+    const otherWriter = createDaluxMockContext(fetchImpl);
+    const controller = new AbortController();
+    const target = mode === 'new-version'
+      ? { mode, ref: FILE_A, baseRevisionId: 'rev-1' } as const
+      : { mode, projectId: FILE_A.projectId, containerId: FILE_A.containerId, fileName: 'new.ifc' } as const;
+    let committed: { ref: SourceFileRef; revisionId: string } | undefined;
+    let laterGets = 0;
+    const fetch: typeof ctx.fetch = async (input, init) => {
+      if (committed && (init?.method ?? 'GET') === 'GET') laterGets++;
+      const response = await ctx.fetch(input, init);
+      if (!String(input).endsWith('/finalize')) return response;
+      const payload = await response.json() as { data: { fileId: string; fileRevisionId?: string; contentHash?: string } };
+      const ref = { ...FILE_A, fileId: payload.data.fileId };
+      const revisionId = payload.data.fileRevisionId;
+      if (!revisionId) throw new Error('expected the fixture revision ID');
+      committed = { ref, revisionId };
+      // A second writer advances the exact same file before our finalize response arrives.
+      await provider.uploadFile(otherWriter, { mode: 'new-version', ref, baseRevisionId: revisionId }, bytesOf('C'));
+      controller.abort();
+      if (identity !== 'revision ID') delete payload.data.fileRevisionId;
+      if (identity === 'content hash') payload.data.contentHash = 'finalize-b-hash';
+      if (identity === 'missing') delete payload.data.contentHash;
+      return new Response(JSON.stringify(payload), { status: response.status, headers: response.headers });
+    };
+
+    const result = await provider.uploadFile({ ...ctx, fetch }, target, bytesOf('B'), { signal: controller.signal });
+    if (!committed) throw new Error('expected the upload to finalize');
+    const revisionId = identity === 'revision ID' ? committed.revisionId : 'finalize-b-hash';
+    expect(result).toMatchObject({
+      ok: true,
+      file: {
+        id: committed.ref.fileId,
+        containerId: committed.ref.containerId,
+        currentRevisionId: identity === 'missing' ? LATEST_REVISION : revisionId,
+      },
+      revision: identity === 'missing' ? null : { id: revisionId },
+    });
+    expect(laterGets).toBe(0);
+    expect(posts()).toHaveLength(3);
+    expect(await textOf(provider, otherWriter, { ...committed.ref, revisionId: committed.revisionId })).toBe('B');
+    expect(await textOf(provider, otherWriter, committed.ref)).toBe('C');
+    if (mode === 'new-version') expect(await textOf(provider, otherWriter, { ...FILE_A, revisionId: 'rev-1' })).toBe('A-ONE');
+  });
+
+  it('keeps the requested folder when the finalize response omits folderId (#9522)', async () => {
+    const inner = createDaluxApiMock(WORLD, { pageSize: 100 });
+    const stripping = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const response = await inner(input, init);
+      if (!input.toString().includes('/finalize')) return response;
+      const json = (await response.json()) as { data: Record<string, unknown> };
+      delete json.data.folderId;
+      return new Response(JSON.stringify(json), { status: response.status, headers: response.headers });
+    }) as typeof fetch;
+    const ctx = createDaluxMockContext(stripping);
+    const container = folderContainerId('fa-files', 'fld-other');
+    const created = ok(
+      await new DaluxBuildProvider().uploadFile(
         ctx,
-        {
-          mode: 'new-location',
-          projectId: 'p1',
-          containerId: fileAreaContainerId('fa-files'),
-          fileName: 'moved.ifc',
-        },
+        { mode: 'new-location', projectId: 'p1', containerId: container, fileName: 'moved.ifc' },
         bytesOf('M'),
       ),
     );
-    expect(JSON.parse(String(posts().at(-1)?.body)).folderId).toBe('fa-files');
-    expect(result.file.containerId).toBe(fileAreaContainerId('fa-files'));
+    expect(created.file.containerId).toBe(container);
+    const revised = ok(
+      await new DaluxBuildProvider().uploadFile(ctx, { mode: 'new-version', ref: FILE_A }, bytesOf('A-TWO')),
+    );
+    expect(revised.file.containerId).toBe(FILE_A.containerId);
+  });
+
+  it('marks file areas, and only file areas, as not accepting uploads (#9522)', async () => {
+    const { ctx, provider } = setup();
+    const areas = await provider.listContainers(ctx, 'p1');
+    expect(areas.items.map((area) => area.acceptsUploads)).toEqual([false, false, false]);
+    const folders = await provider.listContainers(ctx, 'p1', fileAreaContainerId('fa-files'));
+    expect(folders.items.length).toBeGreaterThan(0);
+    expect(folders.items.every((folder) => folder.acceptsUploads === undefined)).toBe(true);
   });
 
   it('name-exists: same name in the same folder (case-insensitive) conflicts and posts nothing', async () => {
@@ -257,7 +371,7 @@ describe('Dalux write-back', () => {
     ok(
       await provider.uploadFile(
         ctx,
-        { mode: 'new-location', projectId: 'p1', containerId: fileAreaContainerId('fa-files'), fileName: 'a.ifc' },
+        { mode: 'new-location', projectId: 'p1', containerId: folderContainerId('fa-files', 'fld-other'), fileName: 'a.ifc' },
         bytesOf('X'),
       ),
     );
@@ -275,42 +389,41 @@ describe('Dalux write-back', () => {
     );
   });
 
-  it('refuses published and shared file areas with a clear error, before posting', async () => {
+  it.each([
+    ['published', 'pub'],
+    ['shared', 'shared'],
+  ])('refuses new files and revisions in a %s file area before posting (#11632)', async (areaType, suffix) => {
     const { ctx, provider, posts } = setup();
-    await expect(
-      provider.uploadFile(
-        ctx,
-        { mode: 'new-file', projectId: 'p1', containerId: fileAreaContainerId('fa-pub'), fileName: 'x.ifc' },
-        bytesOf('X'),
-      ),
-    ).rejects.toThrow(/published file area/);
-    await expect(
-      provider.uploadFile(
-        ctx,
-        {
-          mode: 'new-version',
-          ref: { projectId: 'p1', containerId: fileAreaContainerId('fa-pub'), fileId: 'file-pub' },
-        },
-        bytesOf('X'),
-      ),
-    ).rejects.toThrow(/published file area/);
+    const containerId = folderContainerId(`fa-${suffix}`, `fld-${suffix}`);
+    const reason = new RegExp(`${areaType} file area`);
+    const created = provider.uploadFile(
+      ctx,
+      { mode: 'new-file', projectId: 'p1', containerId, fileName: 'x.ifc' },
+      bytesOf('X'),
+    );
+    await expectDestinationRefused(created, reason);
+    const revised = provider.uploadFile(
+      ctx,
+      { mode: 'new-version', ref: { projectId: 'p1', containerId, fileId: `file-${suffix}` } },
+      bytesOf('X'),
+    );
+    await expectDestinationRefused(revised, reason);
     expect(posts()).toHaveLength(0);
   });
 
-  it('refuses a folder with required properties instead of failing at finalize', async () => {
+  it('refuses a folder with required properties before posting (#11632)', async () => {
     const { ctx, provider, posts } = setup();
-    await expect(
-      provider.uploadFile(
-        ctx,
-        {
-          mode: 'new-file',
-          projectId: 'p1',
-          containerId: folderContainerId('fa-files', 'fld-strict'),
-          fileName: 'x.ifc',
-        },
-        bytesOf('X'),
-      ),
-    ).rejects.toThrow(/requires file properties \(Discipline\)/);
+    const result = provider.uploadFile(
+      ctx,
+      {
+        mode: 'new-location',
+        projectId: 'p1',
+        containerId: folderContainerId('fa-files', 'fld-strict'),
+        fileName: 'x.ifc',
+      },
+      bytesOf('X'),
+    );
+    await expectDestinationRefused(result, /requires file properties \(Discipline\)/);
     expect(posts()).toHaveLength(0);
   });
 
@@ -335,7 +448,7 @@ describe('Dalux write-back', () => {
     );
   });
 
-  it('rejects a mode the manifest does not declare, an empty file and bad names', async () => {
+  it('rejects a mode the manifest does not declare and an empty file', async () => {
     const { ctx, provider } = setup();
     const container = folderContainerId('fa-files', 'fld-ifc');
     await expect(
@@ -344,11 +457,24 @@ describe('Dalux write-back', () => {
     await expect(
       provider.uploadFile(ctx, { mode: 'new-file', projectId: 'p1', containerId: container, fileName: 'x.ifc' }, new ArrayBuffer(0)),
     ).rejects.toThrow(DaluxUploadError);
-    for (const fileName of ['', '   ', 'a/b.ifc', 'a\\b.ifc', 'a\nb.ifc', 'x'.repeat(256)]) {
-      await expect(
-        provider.uploadFile(ctx, { mode: 'new-file', projectId: 'p1', containerId: container, fileName }, bytesOf('X')),
-      ).rejects.toThrow(DaluxUploadError);
-    }
+  });
+
+  it.each([
+    ['', /file name is required/],
+    ['   ', /file name is required/],
+    ['a/b.ifc', /slashes or control characters/],
+    ['a\\b.ifc', /slashes or control characters/],
+    ['a\nb.ifc', /slashes or control characters/],
+    ['x'.repeat(256), /longer than 255 characters/],
+  ])('refuses an invalid name %j before posting (#11632)', async (fileName, reason) => {
+    const { ctx, provider, posts } = setup();
+    const result = provider.uploadFile(
+      ctx,
+      { mode: 'new-file', projectId: 'p1', containerId: FILE_A.containerId, fileName },
+      bytesOf('X'),
+    );
+    await expectDestinationRefused(result, reason);
+    expect(posts()).toHaveLength(0);
   });
 
   describe('chunking', () => {
@@ -488,6 +614,16 @@ describe('Dalux write-back', () => {
     });
   });
 
+  it.each(['GET', 'POST'])('propagates a network failure during %s (#11632)', async (method) => {
+    const { ctx, provider } = setup();
+    const failure = new TypeError('Failed to fetch');
+    const fetch: typeof ctx.fetch = (input, init) =>
+      (init?.method ?? 'GET') === method ? Promise.reject(failure) : ctx.fetch(input, init);
+    await expect(
+      provider.uploadFile({ ...ctx, fetch }, { mode: 'new-version', ref: FILE_A }, bytesOf('X')),
+    ).rejects.toBe(failure);
+  });
+
   it('surfaces a Dalux rejection at finalize with its status', async () => {
     const { ctx, provider } = setup();
     const real = ctx.fetch;
@@ -570,9 +706,15 @@ describe('base identity verification (#9526)', () => {
     expect(result.ok).toBe(true);
   });
 
-  it.each([{}, { fileRevisionId: '' }, { fileRevisionId: 'ifc-lite:dalux:no-revision-id' }])('refuses an unverifiable base without POST or progress: %j', async identity => {
+  it.each([{}, { fileRevisionId: '' }, { fileRevisionId: 'ifc-lite:dalux:no-revision-id' }])('refuses an unverifiable base without POST or progress (#11632): %j', async identity => {
     const { ctx, posts } = withIdentity(identity), progress: number[] = [];
-    await expect(new DaluxBuildProvider().uploadFile(ctx, { mode: 'new-version', ref: FILE_A, baseRevisionId: 'ifc-lite:dalux:no-revision-id' }, bytesOf('EDITED'), { onProgress: sent => progress.push(sent) })).rejects.toThrow(/Cannot verify/);
+    const result = new DaluxBuildProvider().uploadFile(
+      ctx,
+      { mode: 'new-version', ref: FILE_A, baseRevisionId: 'ifc-lite:dalux:no-revision-id' },
+      bytesOf('EDITED'),
+      { onProgress: sent => progress.push(sent) },
+    );
+    await expectDestinationRefused(result, /Cannot verify the base revision/);
     expect(posts()).toBe(0);
     expect(progress).toEqual([]);
   });
@@ -591,6 +733,7 @@ it('refuses a concrete base when fresh Dalux metadata has no comparable identity
     }
     return response;
   });
-  await expect(new DaluxBuildProvider().uploadFile(ctx, { mode: 'new-version', ref: FILE_A, baseRevisionId: 'rev-1' }, bytesOf('EDITED'))).rejects.toThrow(/Cannot verify/);
+  const result = new DaluxBuildProvider().uploadFile(ctx, { mode: 'new-version', ref: FILE_A, baseRevisionId: 'rev-1' }, bytesOf('EDITED'));
+  await expectDestinationRefused(result, /Cannot verify the base revision/);
   expect(posts).toBe(0);
 });

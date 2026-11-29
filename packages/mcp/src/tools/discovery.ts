@@ -9,6 +9,7 @@
  * out what models are loaded and what's in them.
  */
 
+import { withSourceWriteLock } from '../source-write-lock.js';
 import {
   extractGeoreferencingOnDemand,
   extractLengthUnitScale,
@@ -22,13 +23,17 @@ import { entityInfoAcrossSchemas, entityInfoInSchema } from '@ifc-lite/sdk/headl
 import { foldedEntityCount, foldedTypeCounts, pendingMutationsField, pendingOverlay } from '@ifc-lite/sdk/headless';
 import type { Tool } from './types.js';
 import { fmtInt, resolveModel, okResult } from './util.js';
-import { loadIfcModel } from '../loader.js';
+import { basename } from 'node:path';
+import { openOciModel, parseModelReference } from '@ifc-lite/oci/node-model';
+import { deriveModelId, loadIfcModel, loadIfcModelFromBytes } from '../loader.js';
 import { resolveSafePath } from '../safe-path.js';
-import { modelAllowed } from '../auth/scope.js';
+import { modelAllowed, scopeAllows, type AuthScope } from '../auth/scope.js';
+import type { ToolContext } from '../context.js';
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';
+import { DESTRUCTIVE, READ_ONLY } from './annotations.js';
 
 export const modelInfo: Tool = {
-  name: 'model_info',
+  name: 'model_info', title: 'Model info', annotations: READ_ONLY,
   description: 'Return schema, entity counts, file metadata, georeferencing, and units for the active (or named) model.',
   scope: 'read',
   inputSchema: {
@@ -79,7 +84,7 @@ export const modelInfo: Tool = {
 };
 
 export const modelList: Tool = {
-  name: 'model_list',
+  name: 'model_list', title: 'List loaded models', annotations: READ_ONLY,
   description: 'List all currently loaded models with metadata.',
   scope: 'read',
   inputSchema: { type: 'object', properties: {}, additionalProperties: false },
@@ -115,32 +120,59 @@ export const modelList: Tool = {
 };
 
 export const modelLoad: Tool = {
-  name: 'model_load',
-  description: 'Load an IFC file from disk into the session. Requires `mutate` scope. The path must be inside the configured allowedPaths roots (when set).',
-  scope: 'mutate',
+  name: 'model_load', title: 'Load IFC model', annotations: DESTRUCTIVE,
+  description: 'Load IFC STEP, IFCZIP or IFCX from an allowed local path. Loading from an allowed OCI registry also requires mutate scope.',
+  // Local loading needs read scope. The model allowlist also governs replacements.
+  scope: 'read',
   inputSchema: {
     type: 'object',
     properties: {
-      file_path: { type: 'string', description: 'Absolute path to the .ifc file.' },
+      file_path: { type: 'string', description: 'Absolute local model path or an oci:// reference.' },
       model_id: { type: 'string', description: 'Optional explicit ID. Defaults to a slug of the file name.' },
     },
     required: ['file_path'],
     additionalProperties: false,
   },
   async handler(input, ctx) {
-    // Resolve the LLM-supplied path through the safe-path policy first.
-    // The resulting absolute path is symlink-canonicalised and bounds-checked
-    // before we touch the filesystem in `loadIfcModel`.
-    const filePath = await resolveSafePath(input.file_path, ctx, 'read');
+    const source = input.file_path;
+    const modelId = input.model_id as string | undefined;
+    const oci = typeof source === 'string' && source.startsWith('oci://');
+    let label = String(source);
     try {
-      const loaded = await loadIfcModel(filePath, {
-        modelId: input.model_id as string | undefined,
-        // Path was already validated; loader's secondary check would be a
-        // tautology, so pass a single-entry allowlist matching the file.
-        allowedPaths: [filePath],
+      const loaded = await withSourceWriteLock(ctx.registry, async () => {
+        assertModelLoadAccess(modelId, ctx, oci);
+        let model;
+        if (oci) {
+          const { registry } = parseModelReference(source);
+          const allowed = ctx.config.ociHosts ?? process.env.IFC_LITE_MCP_OCI_HOSTS?.split(',') ?? [];
+          if (!allowed.some((host) => host.trim().toLowerCase() === registry)) {
+            throw new ToolExecutionError({ code: ToolErrorCode.PERMISSION_DENIED, message: `OCI registry '${registry}' is outside the configured OCI hosts.` });
+          }
+          const { bytes, name } = await openOciModel(source);
+          const id = modelId ?? deriveModelId(name);
+          assertModelLoadAccess(id, ctx, oci);
+          model = await loadIfcModelFromBytes(bytes, name, id, source);
+        } else {
+          label = await resolveSafePath(source, ctx, 'read');
+          const id = modelId ?? deriveModelId(basename(label));
+          assertModelLoadAccess(id, ctx, oci);
+          model = await loadIfcModel(label, { modelId: id, allowedPaths: [label] });
+        }
+        // The scope, pending edits or cancellation can change during the parse.
+        try {
+          assertModelLoadAccess(model.id, ctx, oci);
+        } catch (refused) {
+          try {
+            model.backend.dispose();
+          } catch (disposeError) {
+            ctx.log.log('warning', 'model_load: dispose after refusal failed', { error: String(disposeError) });
+          }
+          throw refused;
+        }
+        ctx.registry.add(model);
+        return model;
       });
-      ctx.registry.add(loaded);
-      ctx.log.log('info', 'model_load', { id: loaded.id, file: filePath, entities: loaded.store.entityCount });
+      ctx.log.log('info', 'model_load', { id: loaded.id, file: label, entities: loaded.store.entityCount });
       // A model the scan read short is reported as such, in the text the
       // agent reads and in the structured result (#7610).
       const warnings = loaded.scanWarnings ?? [];
@@ -156,16 +188,62 @@ export const modelLoad: Tool = {
       if (err instanceof ToolExecutionError) throw err;
       throw new ToolExecutionError({
         code: ToolErrorCode.PARSE_FAILED,
-        message: `Failed to load '${filePath}': ${(err as Error).message}`,
+        message: `Failed to load '${label}': ${err instanceof Error ? err.message : String(err)}`,
       });
     }
   },
 };
 
+function assertModelLoadAccess(id: string | undefined, ctx: ToolContext, oci: boolean): void {
+  if (ctx.signal.aborted) {
+    throw new ToolExecutionError({ code: ToolErrorCode.CANCELLED, message: 'model_load was cancelled.' });
+  }
+  const live = ctx.currentScope?.() ?? ctx.scope;
+  if (!scopeAllows(live, 'read')) {
+    throw new ToolExecutionError({ code: ToolErrorCode.PERMISSION_DENIED, message: 'This token no longer has read scope.' });
+  }
+  if (oci && !scopeAllows(live, 'mutate')) {
+    throw new ToolExecutionError({ code: ToolErrorCode.PERMISSION_DENIED, message: 'Loading an OCI model requires mutate scope.' });
+  }
+  if (id !== undefined) {
+    assertMayLoadAs(id, ctx, live);
+    assertMayDiscard(id, ctx, live);
+  }
+}
+
+// A model allowlist also governs registration, since replacing an existing
+// entry disposes it. assertMayDiscard separately protects pending edits.
+function assertMayLoadAs(id: string, ctx: ToolContext, scope = ctx.scope): void {
+  if (!modelAllowed(scope, id)) {
+    throw new ToolExecutionError({
+      code: ToolErrorCode.PERMISSION_DENIED,
+      message: `Access to model '${id}' is not permitted for this token.`,
+    });
+  }
+}
+
+/**
+ * Unloading or replacing a model throws away its unsaved edits. A caller that
+ * could not have made them (no `mutate` in the live scope, e.g. after setScope
+ * narrowed the session) may not discard them.
+ */
+function assertMayDiscard(id: string, ctx: ToolContext, scope: AuthScope): void {
+  const existing = ctx.registry.get(id);
+  if (!existing || scopeAllows(scope, 'mutate')) return;
+  if ((pendingOverlay(existing)?.pendingMutations ?? 0) > 0) {
+    throw new ToolExecutionError({
+      code: ToolErrorCode.PERMISSION_DENIED,
+      message: `Model '${id}' has unsaved edits; dropping or replacing it needs mutate scope. Exporting keeps a copy but does not clear them; load the file under another model_id, or use a token with mutate scope.`,
+    });
+  }
+}
+
 export const modelUnload: Tool = {
-  name: 'model_unload',
-  description: 'Drop a model from session memory.',
-  scope: 'mutate',
+  name: 'model_unload', title: 'Unload model', annotations: DESTRUCTIVE,
+  description: 'Drop a model from session memory. Unsaved edits to it are lost.',
+  // `read` for the same reason as `model_load`: it frees session memory and
+  // writes nothing. A token narrowed to some models still cannot drop others.
+  scope: 'read',
   inputSchema: {
     type: 'object',
     properties: {
@@ -176,18 +254,17 @@ export const modelUnload: Tool = {
   },
   handler(input, ctx) {
     const id = input.model_id as string;
+    // One live scope for every check (setScope may have narrowed it).
+    const live = ctx.currentScope?.() ?? ctx.scope;
+    // Allowlist first, so a narrowed token cannot probe which ids are loaded.
+    assertMayLoadAs(id, ctx, live);
     if (!ctx.registry.get(id)) {
       throw new ToolExecutionError({
         code: ToolErrorCode.MODEL_NOT_FOUND,
         message: `Model '${id}' is not loaded.`,
       });
     }
-    if (!modelAllowed(ctx.scope, id)) {
-      throw new ToolExecutionError({
-        code: ToolErrorCode.PERMISSION_DENIED,
-        message: `Access to model '${id}' is not permitted for this token.`,
-      });
-    }
+    assertMayDiscard(id, ctx, live);
     ctx.registry.remove(id);
     return okResult(`Unloaded model '${id}'.`, { id });
   },
@@ -227,7 +304,7 @@ function inheritanceChainRootToLeaf(type: string): string[] {
 }
 
 export const schemaDescribe: Tool = {
-  name: 'schema_describe',
+  name: 'schema_describe', title: 'Describe IFC entity type', annotations: READ_ONLY,
   description: 'Describe an IFC entity type: attributes, parents, inheritance chain. Useful for an agent to know the legal shape before mutating. '
     + 'Classes outside the IFC4_ADD2_TC1 codegen pin (IFC2X3-only and IFC4X3-only ones) are answered from the bundled schema union, '
     + 'which carries names but not attribute types — `schemaSource` says which table answered.',

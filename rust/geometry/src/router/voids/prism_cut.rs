@@ -86,8 +86,11 @@ use opening_prism::prepare_prism;
 mod finish;
 mod reconsolidate;
 mod rim_refine;
+mod seam_face;
+mod stored_seam;
 mod tjunction_close;
 mod planar_correction;
+pub(super) mod paired_cap;
 #[cfg(test)]
 #[path = "prism_cut_tests.rs"]
 mod tests;

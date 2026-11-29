@@ -1,7 +1,9 @@
 # Complete viewer automation through shared operations
 
-Status: proposed follow-up plan. PR #10525 exposes existing palette entry points;
-it does not implement the panel operations described here.
+Status: plan, partly implemented. PR #10525 exposed existing palette entry
+points; the operation gateway and coverage audit have since shipped (see
+[Implementation status](#implementation-status) and
+[viewer operations](../guide/viewer-operations.md)).
 
 ## Outcome and boundary
 
@@ -76,7 +78,11 @@ still require a current mounted host and fail explicitly when it is absent.
 
 Use a small fixed MCP surface: search/list, describe, inspect, preview, execute,
 job status/cancel, and subscribe to state/job events where the transport supports
-subscriptions. These are proposed interfaces, not shipped tool names. Return
+subscriptions. The shipped tools are `viewer_operations` (search/describe),
+`viewer_operation_inspect`, `viewer_operation_execute`, `viewer_operation_job`,
+`viewer_operation_cancel` and `viewer_operation_coverage`
+(`apps/viewer/src/lib/agent-tools/operation-tools.ts`); event subscription is
+not shipped. Return
 only relevant schemas on discovery; use bounded pages and payloads rather than
 advertising hundreds of full tool definitions on every handshake.
 
@@ -150,6 +156,20 @@ commands, file/export menus, contextual entity actions, tours, mobile controls,
 linked-record actions and runtime extension contributions. Extensions register
 versioned contracts through their existing capability host and are removed on
 uninstall; unreviewed extension metadata never becomes authority to bypass gates.
+
+## Implementation status
+
+The native operation gateway now contains feature-family adapters and a generated,
+metadata-only catalogue with lazy execution. The finite control audit maps the
+built-in panels, registered viewport tools and toolbar exports to concrete native
+bindings, presentation equivalents or explicit host boundaries. The generator
+rejects stale operation references; viewer tests check panel/tool coverage.
+
+See [viewer operations](../guide/viewer-operations.md) for the implemented protocol.
+An audit classified as complete is not a claim that browser prompts, approval
+steps, future extension internals or every renderer success path run unattended.
+Native GPU/source prerequisites and missing fixture evidence remain explicit.
+The phases below retain the design and acceptance criteria.
 
 ## Bounded implementation phases
 

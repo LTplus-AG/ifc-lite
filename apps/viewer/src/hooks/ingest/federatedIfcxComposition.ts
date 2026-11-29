@@ -16,7 +16,8 @@ import { toast } from '../../components/ui/toast.js';
 import { layerStackEntry } from '../../lib/layers/stack.js';
 import { useViewerStore, type FederatedModel } from '../../store/index.js';
 import { calculateMeshBounds, createCoordinateInfo } from '../../utils/localParsingUtils.js';
-import { buildIfcxDataStore, convertIfcxMeshes } from './viewerModelIngest.js';
+import { buildIfcxDataStore } from '@ifc-lite/parser';
+import { convertIfcxMeshes } from './viewerModelIngest.js';
 
 /**
  * Extended data store type for IFCX (IFC5) files.
@@ -60,6 +61,9 @@ export function publishFederatedIfcxComposition(
 
   // Get layer info with mesh counts
   const layers = result.layerStack.getLayers();
+
+  // Clear the previous federation before publishing the new stack and its selection map.
+  state.clearAllModels();
 
   // Layers panel (#1717): expose the stack behind this composition.
   // getLayers() is strongest-first; the panel slice keeps composition
@@ -109,10 +113,6 @@ export function publishFederatedIfcxComposition(
 
   // IfcxDataStore extends IfcDataStore (with schemaVersion: 'IFC5'), so this is safe
   state.setIfcDataStore(dataStore);
-
-  // Clear existing models and add each layer as a "model" in the Models panel
-  // This shows users all the files that contributed to the composition
-  state.clearAllModels();
 
   // Find max expressId for proper ID range tracking
   // This is needed for resolveGlobalIdFromModels to work correctly

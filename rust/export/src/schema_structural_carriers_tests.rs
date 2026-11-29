@@ -125,7 +125,23 @@ fn a_comment_only_caused_by_is_not_warned_as_omitted_10779() {
     assert!(warnings.contains("IFCSTRUCTURALLINEARACTION.CausedBy has no slot in IFC4; its value is omitted"), "{warnings}");
 }
 
-// A varying action that stays unconverted is no IFC4 product, so no 'Causes' relationship may name it.
+#[test]
+fn a_structural_profile_subtype_reports_only_unpreserved_values_10797() {
+    let n = crate::schema_convert::schema_attribute_names("IFC2X3", "IFCSTRUCTURALSTEELPROFILEPROPERTIES").unwrap().len();
+    let profile = "#37=IFCCARTESIANPOINT((0.,0.));\n#38=IFCAXIS2PLACEMENT2D(#37,$);\n#39=IFCRECTANGLEPROFILEDEF(.AREA.,'R',#38,0.2,0.3);";
+    let record = format!("{profile}\n#40=IFCSTRUCTURALSTEELPROFILEPROPERTIES('HEA',#39,12.5{});", ",$".repeat(n - 3));
+    let input = model("IFC2X3", &record);
+    let (up, warnings) = convert(&input, "IFC4");
+    assert!(up.contains("#40=IFCPROFILEPROPERTIES('Pset_ProfileMechanical',$,(#41),#39);"), "{up}");
+    assert!(up.contains("#41=IFCPROPERTYSINGLEVALUE('MassPerLength',$,IFCMASSPERLENGTHMEASURE(12.5),$);"), "{up}");
+    assert!(warnings.contains("IFCSTRUCTURALSTEELPROFILEPROPERTIES.ProfileName has no slot in IFC4; its value is omitted"), "{warnings}");
+    assert!(!warnings.contains("IFCSTRUCTURALSTEELPROFILEPROPERTIES.PhysicalWeight"), "{warnings}");
+    let opts = StepOptions { schema: Some("IFC4".into()), ..StepOptions::default() };
+    let (_, stats, _) = export_step_with_diagnostics(input.as_bytes(), &opts).unwrap();
+    assert_eq!(stats.attribute_values_dropped, 1, "ProfileName");
+}
+
+// A varying action that stays unconverted (here: 13 of its 14 attributes) is no IFC4 product, so no 'Causes' relationship may name it.
 const GEOMETRY: &str = "#13=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#8,$);
 #14=IFCSHAPEREPRESENTATION(#13,'Reference','Point',(#7));
 #15=IFCPRODUCTDEFINITIONSHAPE($,$,(#14));
@@ -135,11 +151,96 @@ const VARYING: &str = "#30=IFCSTRUCTURALLINEARACTIONVARYING('3sXjCM_kPHN8ZCpuBhV
 
 #[test]
 fn an_unconverted_varying_action_gets_no_causes_9668() {
-    let (up, warnings) = convert(&model("IFC2X3", &[GEOMETRY, REACTION, VARYING].join("\n")), "IFC4");
+    let action = VARYING.replace(",#17,(#11,#11));", ",#17);");
+    let (up, warnings) = convert(&model("IFC2X3", &[GEOMETRY, REACTION, &action].join("\n")), "IFC4");
     assert!(record(&up, 30).starts_with("#30=IFCSTRUCTURALLINEARACTIONVARYING("), "{up}");
     assert!(relationships(&up).is_empty(), "{up}");
     assert!(warnings.contains("CausedBy of a varying action that stays unconverted is kept only in that IFC2X3 record"), "{warnings}");
     assert!(!warnings.contains("CausedBy is written as"), "{warnings}");
+}
+
+// #11354: the full, unedited export falls back to the constant action, as the subset export does (#11128).
+const PLANAR_LOAD: &str = "#18=IFCSTRUCTURALLOADPLANARFORCE('p',0.,0.,-1.);";
+fn planar(action: &str) -> String {
+    action.replace("LINEARACTIONVARYING", "PLANARACTIONVARYING").replace(",#15,#11,", ",#15,#18,").replace("(#11,#11)", "(#18,#18)")
+}
+
+#[test]
+fn an_incomplete_varying_action_is_written_constant_and_linked_to_its_reaction_11354() {
+    for (action, load, target, extra) in [
+        (VARYING.to_owned(), "#11", "IFCSTRUCTURALCURVEACTION", ""),
+        (planar(VARYING), "#18", "IFCSTRUCTURALSURFACEACTION", PLANAR_LOAD),
+    ] {
+        let source = model("IFC2X3", &[GEOMETRY, REACTION, extra, &action].join("\n"));
+        let opts = StepOptions { schema: Some("IFC4".into()), ..StepOptions::default() };
+        let (up, stats, warnings) = export_step_with_diagnostics(source.as_bytes(), &opts).unwrap();
+        let warnings = warnings.join("\n");
+        assert_eq!(record(&up, 30), format!("#30={target}('3sXjCM_kPHN8ZCpuBhV_98',#5,'V',$,$,#9,#15,{load},.GLOBAL_COORDS.,.F.,.TRUE_LENGTH.,.CONST.);"), "{up}");
+        assert!(!up.contains("ACTIONVARYING(") && !up.contains("IFCSTRUCTURALLOADCONFIGURATION("), "{up}");
+        assert_eq!(relationships(&up).len(), 1, "{up}");
+        assert!(relationships(&up)[0].starts_with("#31=") && relationships(&up)[0].ends_with("'Causes',$,(#20),$,#30);"), "{up}");
+        assert!(warnings.contains("no complete load configuration") && warnings.contains("CausedBy is written as"), "{warnings}");
+        assert!(!warnings.contains("stays unconverted") && !warnings.contains("CausedBy has no slot"), "{warnings}");
+        // The omitted VaryingAppliedLoadLocation and SubsequentAppliedLoads are the only values lost.
+        assert_eq!(stats.attribute_values_dropped, 2, "{up}");
+    }
+}
+
+#[test]
+fn an_incomplete_varying_action_reports_an_uncarried_cause_11354() {
+    let opts = StepOptions { schema: Some("IFC4".into()), ..StepOptions::default() };
+    let action = VARYING.replace(",.F.,#20,.TRUE_LENGTH.", ",.F.,#9,.TRUE_LENGTH.");
+    let (up, stats, warnings) = export_step_with_diagnostics(model("IFC2X3", &[GEOMETRY, REACTION, &action].join("\n")).as_bytes(), &opts).unwrap();
+    assert!(record(&up, 30).ends_with(".TRUE_LENGTH.,.CONST.);") && relationships(&up).is_empty(), "{up}");
+    assert!(warnings.iter().any(|w| w.contains("IFCSTRUCTURALLINEARACTIONVARYING.CausedBy has no slot in IFC4")), "{warnings:?}");
+    assert_eq!(stats.attribute_values_dropped, 3, "CausedBy, VaryingAppliedLoadLocation, SubsequentAppliedLoads");
+
+}
+
+#[test]
+fn an_incomplete_varying_action_reports_only_the_slots_that_held_a_value_11354() {
+    let opts = StepOptions { schema: Some("IFC4".into()), ..StepOptions::default() };
+    for (slots, expected, dropped) in [
+        ("$,$", None, 0),
+        ("#17,$", Some("its varying locations were omitted"), 1),
+        ("$,(#11,#11)", Some("its subsequent loads were omitted"), 1),
+        ("#17,(#11,#11)", Some("its varying locations and subsequent loads were omitted"), 2),
+    ] {
+        let action = VARYING.replace(",#17,(#11,#11));", &format!(",{slots});"));
+        let (up, stats, warnings) = export_step_with_diagnostics(model("IFC2X3", &[GEOMETRY, REACTION, &action].join("\n")).as_bytes(), &opts).unwrap();
+        let warnings = warnings.join("\n");
+        assert!(record(&up, 30).ends_with(".CONST.);"), "{up}");
+        assert_eq!(stats.attribute_values_dropped, dropped, "{slots}");
+        match expected {
+            Some(text) => assert!(warnings.contains(&format!("no complete load configuration; {text}")), "{slots}: {warnings}"),
+            None => assert!(!warnings.contains("varying locations") && !warnings.contains("subsequent loads") && !warnings.contains("no complete load configuration"), "{slots}: {warnings}"),
+        }
+    }
+}
+
+#[test]
+fn a_constant_action_requires_an_eligible_applied_load_11354() {
+    let opts = StepOptions { schema: Some("IFC4".into()), ..StepOptions::default() };
+    for invalid in ["#40", "$", "#9"] {
+        let action = VARYING.replace(",#15,#11,", &format!(",#15,{invalid},"));
+        let source = model("IFC2X3", &[GEOMETRY, REACTION, &action, "#40=IFCSTRUCTURALLOADCONFIGURATION($,(#11),$);"].join("\n"));
+        let Err(error) = export_step_with_diagnostics(source.as_bytes(), &opts) else {
+            panic!("IFC4 export accepted an ineligible AppliedLoad {invalid}");
+        };
+        assert!(error.to_string().contains("#30 (IFCSTRUCTURALLINEARACTIONVARYING)"), "{invalid}: {error}");
+        assert!(error.to_string().contains("no usable AppliedLoad"), "{invalid}: {error}");
+    }
+}
+
+#[test]
+fn an_incomplete_varying_action_keeps_a_commented_applied_load_11354() {
+    let opts = StepOptions { schema: Some("IFC4".into()), ..StepOptions::default() };
+    for slot in ["#11", "#11 /* initial load */", "/* x */#11", "/* x */ #11 /* y */"] {
+        let action = VARYING.replace(",#15,#11,", &format!(",#15,{slot},"));
+        let (up, _, warnings) = export_step_with_diagnostics(model("IFC2X3", &[GEOMETRY, REACTION, &action].join("\n")).as_bytes(), &opts).unwrap();
+        assert_eq!(record(&up, 30), format!("#30=IFCSTRUCTURALCURVEACTION('3sXjCM_kPHN8ZCpuBhV_98',#5,'V',$,$,#9,#15,{slot},.GLOBAL_COORDS.,.F.,.TRUE_LENGTH.,.CONST.);"), "{up}");
+        assert!(!warnings.iter().any(|w| w.contains("no usable AppliedLoad")), "{slot}: {warnings:?}");
+    }
 }
 
 #[test]
@@ -169,7 +270,7 @@ fn reads_causes_and_unset_slots_with_step_comments_10248() {
 
 #[test]
 fn reports_caused_by_lost_when_no_id_is_left_for_its_relationship_10597() {
-    let mut checks = crate::schema_enum::ConversionChecks::new();
+    let mut checks = crate::schema_enum::ConversionChecks::default();
     let source = model("IFC2X3", &[REACTION, CAUSED].join("\n"));
     checks.structural.carriers = super::StructuralCarriers::scan_ifc2x3(source.as_bytes(), |_, _| true);
     checks.structural.allocate(|| None);

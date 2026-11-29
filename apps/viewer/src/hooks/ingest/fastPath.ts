@@ -13,7 +13,10 @@
  * - it meshed with exactly the settings the load would mesh with now,
  * - the load is the primary load the run was started for, and
  * - the bytes the load will parse are the picked file's own bytes (not an
- *   archive the loader unwrapped).
+ *   archive the loader unwrapped), and
+ * - the load asks for no compact GPU records (`?compactGeom` or the
+ *   `perf-compact-geom` ramp): the run meshes
+ *   f32 meshes, so a compact load would end with no page.
  * Otherwise the claim returns `null` and the normal pipeline runs. A run that
  * fails before its first event falls back to the normal pipeline; after the
  * first event, a failure ends the stream like a failure of the worker pool.
@@ -35,6 +38,8 @@ export interface FastClaim {
   target: 'primary' | 'federated';
   /** True when the bytes the load will parse are the picked File's bytes (no archive unwrapped). */
   sourceIsFile: boolean;
+  /** True when the load asks its workers for compact GPU records, which a run started at the pick does not make. */
+  compactRecords: boolean;
 }
 
 type Claimer = (file: File, settings: GeometryMeshingSettings, claim: FastClaim) => FastGeometryRun | null;

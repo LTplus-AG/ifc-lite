@@ -8,6 +8,63 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
+## Gradient-curve directrix sweeps cost only where they occur (#9969)
+
+**Measured, no regression.** Swept solids along an `IfcGradientCurve` now sample the
+vertical profile until every chord is within `CHORD_TOL_M`, at most 1,024 splits per
+span, and build their frames from the curve's evaluated tangents. The sampler runs
+only for a gradient directrix, so files without one produce byte-identical meshes
+(same mesh, vertex and triangle counts) at the same speed; on a file that has them
+the extra time is the extra stations.
+
+Lesson: bound the refinement per span and report when the bound is hit
+(`diag_warn`), so a pathological profile costs a fixed amount of work and says so
+instead of returning chords that silently miss the advertised tolerance.
+
+## Flush recesses at touching body interfaces (#10528)
+
+The native load probe produced identical mesh fingerprints on FZK-Haus,
+ISSUE_129, and Holter. Timing from the shared host was variable, so the probe
+establishes output identity on those cases without a throughput claim.
+
+Use the paired source faces to establish the interface. Broadening the
+face-alignment tolerance alone also changed a separate authored recess in
+`rvt01.ifc` and increased slivers. At the exact-kernel fallback, compare with
+the source host before allowing a weld-induced bounds shift to extend the
+cutter through the core.
+
+## Flush recesses beyond a finish strip (#11313)
+
+When a weld changes the rectangle extension decision, check the authored
+box against the source triangles. A box that encloses only air and touches
+the exterior wall face can be skipped. Probe the face beyond the cutter's
+edge as well as inside its footprint. An empty box alone also matches a
+reveal already modeled into the finish, as on wall #6934 in `rvt01.ifc`.
+Require clear passage from the box interior away from the touching cap.
+This catches intersections that even parity can hide in overlapping shells.
+
+The native load probe matched mesh fingerprints on FZK-Haus, ISSUE_129,
+Holter, and `rvt01.ifc`. Timings were within the spread of the shared
+workstation runs.
+
+## Narrow finish strips in the exact fallback (#11275)
+
+The exact route now retains the core in the narrow-strip regression. A
+bounded surface-intersection test covers the area that point parity probes
+miss. It runs only after the welded/source extension disagreement and
+insets the authored box to ignore contact on its flush faces.
+
+Meshes matched the base on FZK-Haus, ISSUE_129, Holter, and rvt01.
+Timing on the loaded host did not establish a throughput change.
+
+## Native finishes for mapped occurrences (#10995)
+
+The worker-pool A/B on AC20-FZK-Haus found no measurable change in parse or
+total time, and the geometry delta was within the base spread. The lookup
+phase was below timer resolution. Mesh fingerprints matched in every round.
+USD requests finishes from the existing native scan and keys its materials
+by finish as well as colour, so per-occurrence styles can share geometry.
+
 ## Renderer-first edits: panels settle after the edit (#10535)
 
 **Maintainer decision, measured locally; the qualified Pop number is pending.**
@@ -2367,6 +2424,17 @@ Node consumer runs before and after produced identical mesh/triangle counts and
 byte-identical GLB exports for the committed wall and ArchiCAD FZK fixtures. See
 `tests/evidence/packed-workflows/worker-packaging.json`. Keep the external Vite
 bundle in acceptance: a Node-only WASM pass cannot prove worker asset closure.
+
+## Oblique partial finishes at a recess floor (#11278)
+
+Deferring a proved partial oblique interface to the exact cut removes the
+membrane in the rotated fixture. The source quads must share corners and
+the wider projected rectangle must cover the aperture. This keeps the
+proof grounded in the source mesh when projected corners differ by f32
+rounding.
+
+Meshes matched the base on FZK-Haus, ISSUE_129, Holter, and rvt01.
+Timing on the loaded host did not establish a throughput change.
 
 ## Several cutting planes: caps and clip cost (#7545)
 
@@ -6083,6 +6151,20 @@ real heavy-model cuts even though small synthetic cases remained green; the
 heavy census caught that overreach, and restoring the old horizontal route
 removed every branch-caused census delta.
 
+## Flush recesses on inward-wound source shells (#11276)
+
+The inward-wound recess fixture loses its extra membrane when the wider
+source face is identified by containment. A side wall at a corner
+exclusive to that face must extend beyond the authored cap for either
+signed-area group. Containment by itself could select a wider finish.
+
+The manifold-gated retry reorients uniformly inward-wound closed shells
+before the union. Mixed winding can represent a cavity and stays outside
+that recovery.
+
+Meshes matched the base on FZK-Haus, ISSUE_129, Holter, and rvt01.
+Timing on the loaded host did not establish a throughput change.
+
 ## Hole-wall winding and host-derived wall frames (#5410)
 
 Correctness change, no performance claim. Extruded profile holes now emit side
@@ -8052,3 +8134,48 @@ for size recovers the space with byte-identical STEP and GLB output on the
 ArchiCAD FZK-Haus sample. STEP conversion trades some throughput for the
 smaller bundle. GLB export timing was comparable and native builds retain
 their existing optimization level.
+
+## iOverlay 9 upgrade (#10834)
+
+The paired native probe found no phase change beyond the existing timing
+thresholds on FZK-Haus, ISSUE_129 and Holter. Mesh, vertex and triangle counts
+matched in every round. The export audit records the mesh payload changes
+that came with the upgrade.
+
+Use one integer grid for the precursor and correction steps of mixed planar
+openings. Independent grids created slivers on the ISSUE_129 slab and sent
+it through a full opening retry. Keep the shared-grid witness and verify
+topology before refreshing export goldens. The precise probe and matching
+physical CPU affinity made the short phases measurable. An isolated FZK-Haus
+timing spike still invalidated the first comparison. Retain that run and
+qualify a separate quiet window against the same thresholds.
+
+The upgrade exceeded the main WASM engine's size ceiling. Compiling only the
+embedded JPEG decoder for size in that bundle cleared the ceiling and kept
+the embedded texture output byte-identical. The stricter size setting slowed
+the larger texture decode beyond the accepted limit. Use an identical-engine
+control before comparing cold texture loads. Batching independent fresh loads
+made the short decode cases repeatable without warming the decoder.
+
+## Shared STEP attribute masks (#11664)
+
+The mutation-log writer uses enum, string and schema-specific REAL masks to
+serialize named edits. Most entity types share a mask layout. Referencing a
+static layout per type reduced the engine WASM below its existing allowance
+with the same release profile. Interleaved FZK-Haus IFC4 STEP exports retained
+baseline throughput and produced byte-identical output.
+
+## Generated IFC entity cloning and debug formatting
+
+The public `IfcType` enum has unit variants for known entities and an owned
+keyword for an unknown entity. The release WASM contained several copies of
+the derived clone's large dispatch table. A temporary fieldless enum lets
+LLVM copy the known tag directly. The unknown branch clones its owned keyword.
+Debug formatting reuses the existing EXPRESS name lookup and retains the
+tuple formatter for unknown keywords.
+
+The pinned full-engine build shrank enough for the capped section exporter
+in #11604 to fit the existing size allowance. Both engines passed the public
+WASM contract suite. The capped build reproduced the viewer meshes, placements
+and audited STEP sections. Applying size optimization to the entire bindings
+crate increased the full engine size.

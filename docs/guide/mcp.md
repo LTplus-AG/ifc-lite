@@ -14,7 +14,7 @@ source snapshot rather than pending mutation overlays.
 
 ### stdio (local agents)
 
-The default transport is stdio, the mode Claude Desktop and Cursor expect. Pass one or more IFC files as positional arguments and they are preloaded into the model registry:
+The default transport is stdio, the mode Claude Desktop and Cursor expect. Pass one or more IFC files as positional arguments and they are preloaded into the model registry. Each gets a `model_id` derived from the file name: the `.ifc`/`.ifcxml`/`.ifczip` extension dropped and runs of characters outside `a-z A-Z 0-9 _ -` replaced by `_`, lowercased (`Tower A.ifc` becomes `tower_a`; `model_list` shows the ids); a second file with the same name gets `_2` (`model`, `model_2`), and a file passed twice loads once:
 
 ```bash
 # Single model over stdio
@@ -37,24 +37,21 @@ You can also invoke the package directly with `npx @ifc-lite/mcp ./model.ifc`. B
 The Streamable HTTP transport serves remote agents:
 
 ```bash
-ifc-lite mcp ./model.ifc --transport http --port 8765 --token $API_TOKEN
+ifc-lite mcp --transport http --port 8765 --token $API_TOKEN --allow ./models
 ```
 
-!!! warning "HTTP sessions start with an empty registry"
-    In `--transport http` mode the positional files are **not** preloaded. Every
-    HTTP session gets its own fresh, empty model registry. The agent loads a
-    model into its session with the `model_load` tool, which needs `mutate`
-    scope, so it is hidden under `--read-only`. Only the default `stdio`
-    transport preloads the files you pass on the command line. This isolation is
-    deliberate: two sessions that load different files which derive the same
-    internal id never alias each other's state.
+!!! note "HTTP sessions start empty"
+    In `--transport http` mode every session gets its own fresh, empty model
+    registry, so sessions never share edits. The agent loads a model with
+    `model_load`, which needs only `read` scope, so it also works under
+    `--read-only` and with a read-only token. `--allow` bounds which files it
+    can open. File arguments load nothing over HTTP (the server warns and
+    starts): preloading would cost one parse and one resident copy per session.
+    Without `--allow`, `model_load` reads, and tools that write files write,
+    under the working directory, the system temp directory and the
+    directories of loaded models.
 
-    A corollary: `--read-only` combined with `--transport http` produces
-    sessions that have no way to load a model at all (the registry starts
-    empty and `model_load` is hidden). For read-only serving of preloaded
-    files, use the `stdio` transport.
-
-By default the server binds `127.0.0.1`. Binding a non-loopback host requires either a `--token` (which becomes the bearer token for full scope) or the `--insecure` flag for development only. The token travels as a plaintext `Authorization` header: the CLI itself serves plain HTTP, so any non-loopback deployment must sit behind a TLS-terminating reverse proxy (nginx, Caddy, a cloud load balancer), or the bearer token is readable by anyone on the network path.
+By default the server binds `127.0.0.1`. Binding a non-loopback host requires either a token (`--token` gets full scope, or the `--read-only` preset under `--read-only`; `--read-only-token` always gets the `--read-only` preset, see the option table) or the `--insecure` flag for development only. The token travels as a plaintext `Authorization` header: the CLI itself serves plain HTTP, so any non-loopback deployment must sit behind a TLS-terminating reverse proxy (nginx, Caddy, a cloud load balancer), or the bearer token is readable by anyone on the network path.
 
 ### Flags
 
@@ -62,19 +59,24 @@ By default the server binds `127.0.0.1`. Binding a non-loopback host requires ei
 |------|-------------|
 | `--transport <t>` | `stdio` (default) or `http` |
 | `--port <N>` | HTTP port (default 8765) |
-| `--host <h>` | HTTP host (default 127.0.0.1; non-loopback requires `--token` or `--insecure`) |
-| `--token <bearer>` | HTTP bearer token that maps to full scope |
+| `--host <h>` | HTTP host (default 127.0.0.1; non-loopback requires `--token`, `--read-only-token` or `--insecure`) |
+| `--token <bearer>` | HTTP bearer token (repeatable). Full scope, or the `--read-only` preset under `--read-only` |
+| `--read-only-token <bearer>` | HTTP bearer token with the `--read-only` preset (repeatable) |
 | `--insecure` | Allow a non-loopback bind without a token (development only). With `--bridge`: accept a plain-`http` origin on a non-loopback host, with a warning |
-| `--read-only` | Hide mutation tools |
+| `--read-only` | Hide mutation tools. Loading and unloading models still works, and export and flow-checkpoint tools still write files under the allowed roots (`--allow`, or the working, temp and model directories without it) |
 | `--bsdd <url>` | Override the bSDD endpoint |
-| `--allow <path>` | Restrict file-system access (repeatable) |
+| `--allow <path>` | Restrict file-system access, over stdio and HTTP (repeatable) |
 | `--viewer` | Auto-open the 3D viewer |
 | `--viewer-port <N>` | Preferred viewer port (0 = auto) |
 | `--open` | Auto-open the viewer **and** open its URL in the browser |
-| `--bridge` | Forward tools to a paired ifc-lite browser tab instead of loading files (see [Bridge to a browser tab](#bridge-to-a-browser-tab)) |
-| `--bridge-port <N>` | Bridge WebSocket port on 127.0.0.1 (default 21517; 0 = auto) |
+| `--bridge` | Also serve a paired ifc-lite browser tab's tools, as `tab_*` (see [Bridge to a browser tab](#bridge-to-a-browser-tab)) |
+| `--bridge-port <N>` | Bridge WebSocket port on 127.0.0.1 (default 21517; when taken, the next nine ports and then any free one; an explicit port does not fall back; 0 = auto) |
 | `--bridge-viewer-url <url>` | Base of the pairing link (default `https://ifclite.com`). Its origin replaces the default in the allowlist |
 | `--allow-origin <origin>` | HTTP: let a browser origin read responses. Bridge: an extra origin that may connect (repeatable) |
+| `--channel` | With `--bridge` (stdio only; `--channel` without `--bridge` is a usage error): also push clicks on agent surfaces into a Claude Code session as channel messages. Claude Code must also be started with a channel flag naming this server (research preview; see [Interactive result surfaces](#interactive-result-surfaces) and the Claude Code setup below) |
+| `--version`, `-v` / `--help`, `-h` | Print the version / the usage text and exit |
+
+An unknown flag prints a warning on stderr and is otherwise ignored, so a config written for another version still starts, unless that flag took a value: the value is then read as a file. `--flag=value` works for every value flag. A value flag with no value (`--token --read-only`) is a usage error: the server exits with code 2 rather than guess. `--federate` is accepted for the same reason and does nothing: every file passed already loads into one session.
 
 ## Scopes and permissions
 
@@ -82,18 +84,30 @@ Every tool declares the scope a caller needs. At `tools/list` time the server fi
 
 | Scope | Grants |
 |-------|--------|
-| `read` | Discovery, query, geometry metrics, viewer reads |
+| `read` | Discovery (including loading and unloading models), query, geometry metrics, viewer reads |
 | `validate` | IDS validation, model audit |
 | `export` | Data and geometry export |
-| `mutate` | Property/attribute edits, entity create/delete, model load/save |
+| `mutate` | Property/attribute edits, entity create/delete, model save |
 | `admin` | All of the above |
 
 Two presets ship out of the box:
 
-- **Full access** (`read`, `validate`, `mutate`, `export`, `admin`) is the default.
+- **Full access** (`read`, `validate`, `mutate`, `export`, `admin`) is the default over stdio and for a `--token`. An HTTP caller without a token gets everything except `admin`.
 - **Read-only** (`read`, `validate`, `export`) is what `--read-only` selects; it omits `mutate`.
 
 A scope can also carry an optional `modelIds` allowlist to restrict a session to specific models.
+
+### Model inputs
+
+`model_load` accepts local STEP, IFCZIP and IFCX files within the configured
+paths. IFCX supports entity, property and hierarchy queries. STEP-specific
+exports require a STEP model. Loading from OCI requires `mutate` scope.
+
+For OCI models, pass `file_path: "oci://registry.example/models/design:latest"`.
+Set `IFC_LITE_MCP_OCI_HOSTS` to a comma-separated list of trusted registry
+hosts, including ports where applicable, or set `ociHosts` in the embedded
+server configuration. The server refuses OCI pulls by default. Registry
+credentials use the same environment variables as the CLI.
 
 ## What the server exposes
 
@@ -102,25 +116,28 @@ Tools are grouped by capability. Everything below is registered in the default t
 | Category | Tools |
 |----------|-------|
 | Discovery | `model_info`, `model_list`, `model_load`, `model_unload`, `schema_describe` |
-| Query | `query_entities`, `count_entities`, `get_entity`, `get_entities_bulk`, `spatial_hierarchy`, `containment_chain`, `relationships`, `properties_unique`, `materials_list`, `classifications_list`, `georeferencing`, `georeferencing_check`, `units`, `cost_data`, `cost_evaluate` |
+| Query | `query_entities`, `count_entities`, `get_entity`, `get_entities_bulk`, `spatial_hierarchy`, `containment_chain`, `relationships`, `properties_unique`, `materials_list`, `classifications_list`, `georeferencing`, `georeferencing_check`, `units`, `cost_data`, `cost_evaluate`, `structural_data` |
 | Geometry | `geometry_bbox`, `geometry_volume`, `geometry_area`, `geometry_get` *(planned)*, `raycast` *(planned)* |
 | Clash | `clash_check`, `clash_matrix` |
-| Validation | `ids_validate`, `ids_explain`, `model_audit`, `gherkin_check` *(planned)* |
+| Validation | `ids_validate`, `ids_explain`, `model_audit`, `check_rules`, `review_findings` |
 | IDS authoring | `ids_audit`, `ids_lint`, `ids_read`, `ids_apply_ops`, `ids_write`, `ids_schema_search`, `ids_schema_entity`, `ids_schema_pset`, `ids_diff`, `ids_preview` *(planned)*, `ids_infer` *(planned)*, `ids_coverage` *(planned)*, `ids_test` *(planned)* |
 | Mutation | `entity_set_property`, `entity_delete_property`, `entity_set_attribute`, `entity_create`, `entity_delete`, `georeferencing_write`, `georeferencing_fix`, `mutation_batch`, `mutation_undo`, `mutation_diff`, `model_save` |
 | Hosted modelling | `place_opening`, `place_door`, `place_window` |
-
-| Physical edits | `edit_hosted_element`, `edit_element_geometry`, `copy_elements`, `duplicate_element`, `array_elements` |
+| Physical edits | `edit_hosted_element`, `edit_element_geometry`, `copy_elements`, `duplicate_element`, `array_elements`, `mirror_elements` |
+| Classification | `add_classification`, `assign_classification` |
 | Native Room | `query_rooms`, `room_command` |
 | Design modelling | `place_curtain_wall`, `place_grid`, `place_grid_column` |
 | Storeys | `storey_list`, `storey_plan_add`, `storey_add`, `storey_rename`, `storey_plan_edit`, `storey_edit`, `storey_delete`, `set_top_constraint`, `copy_to_storeys` |
 | Wall joins | `join_walls` |
-| BCF | `bcf_topic_list`, `bcf_topic_create`, `bcf_topic_update`, `bcf_topic_close`, `bcf_viewpoint_create`, `bcf_export` |
+| BCF | `bcf_topic_list`, `bcf_topic_create`, `bcf_topic_update`, `bcf_topic_close`, `bcf_viewpoint_create`, `bcf_export`, `bcf_publications_list`, `bcf_publication_check`, `bcf_publication_reconcile`, `bcf_publication_confirm_absent` |
 | bSDD | `bsdd_search`, `bsdd_class`, `bsdd_property_sets`, `bsdd_match` |
 | Diff | `model_diff`, `quantity_diff` |
-| Export | `export_ifc`, `export_csv`, `export_json`, `export_glb`, `export_obj`, `export_ifcx`, `export_usd`, `export_3dm`, `export_pdf_report` *(planned)* |
+| Export | `export_ifc`, `export_csv`, `export_json`, `export_glb`, `export_obj`, `export_ifcx`, `export_usd`, `export_3dm`, `export_gltf`, `export_jsonld`, `export_cityjson`, `export_cityjsonseq`, `export_hbjson`, `export_dfjson` |
+| Scripting | `script_run` (read-only), `script_run_mutate` (hidden under `--read-only`): JavaScript against the `bim` SDK in the QuickJS sandbox, with time and memory limits. Both tools require `read`. `script_run_mutate` also requires `mutate`, and its `bim.export` and `bim.create` namespaces require `export`. Script code runs on the server's event loop, so other requests wait while it runs |
+| Model transforms | `model_merge`, `model_convert`, `model_extract`, `model_anonymize`, `model_simplify`, `model_lod`: write to `file_path` and leave the loaded model alone. An existing file there is replaced (a loaded model's source never is). `model_merge` and `model_anonymize` refuse a model with unsaved edits |
 | Flow | `describe_flow`, `run_flow`, `propose_flow`, `resume_flow` |
-| Viewer | `viewer_ask`, `viewer_open`, `viewer_close`, `viewer_status`, `viewer_colorize`, `viewer_isolate`, `viewer_hide`, `viewer_show`, `viewer_reset`, `viewer_fly_to`, `viewer_set_section`, `viewer_clear_section`, `viewer_color_by_storey`, `viewer_color_by_property`, `viewer_get_selection`, `viewer_wait_for_selection`, `viewer_describe_selection` |
+| Viewer | `viewer_ask`, `viewer_open`, `viewer_close`, `viewer_status`, `viewer_colorize`, `viewer_isolate`, `viewer_hide`, `viewer_show`, `viewer_reset`, `viewer_fly_to`, `viewer_set_section`, `viewer_clear_section`, `viewer_color_by_storey`, `viewer_color_by_property`, `viewer_get_selection`, `viewer_wait_for_selection`, `viewer_describe_selection`, `viewer_select` |
+| Result surfaces | `present_query`, `present_ids_results`, `present_clash_results`; `a2ui_viewer_action` is called by the surface itself, not by the agent |
 | Draft layers & review | `create_draft_layer`, `draft_apply_ops`, `publish_layer`, `diff_layer`, `dry_run_merge`, `list_conflicts`, `request_review`, `add_review_feedback`, `get_review_feedback`, `add_review_topic`, `respond_to_review` |
 
 File-writing tools refuse to overwrite models loaded in the caller's session,
@@ -131,6 +148,35 @@ a deleted or replaced source path and a retargeted source symlink.
 IFC, IFCX, USD, GLB, and OBJ exports include pending session creates, edits,
 and deletions. Exporting and reloading an IFC file first is unnecessary.
 
+### Model health
+
+Use `model_stats` for building quantities, element and storey counts, and
+basic naming and GlobalId checks. `model_diagnose_geometry` runs the STEP
+geometry engine and reports opening and CSG failures. Its product and type
+filters narrow the worst-host list while retaining model totals.
+
+`model_delivery` accepts a CLI delivery recipe JSON file and returns the
+combined structural, IDS and rule-set report. Every local file the recipe
+references must be in the server's allowed paths.
+
+### Export filters
+
+`export_ifc`, `export_csv`, `export_json`, `export_glb`, `export_gltf`,
+`export_obj` and `export_jsonld` accept `storey`, `where` and `limit` in
+addition to `type`. A storey matches by name or express ID. Membership follows
+spatial ownership through spaces, with placement as the fallback for unassigned
+elements. For GLB, glTF, OBJ and JSON-LD exports with pending edits, select the
+storey by name because serialization can change express IDs. The optional
+`where` object has `set`, `property`, `operator` and `value` fields. For
+example, `{"set":"Pset_WallCommon","property":"FireRating","operator":"=","value":"REI60"}`
+selects entities with that fire rating. `limit` caps the results after the
+other filters run.
+
+`export_gltf` writes binary glTF (.glb), like the CLI's `--format gltf`.
+CityJSON and CityJSONSeq export the whole model and return warnings if the
+coordinates are local. Honeybee and Dragonfly export the whole model and
+accept an optional model `name`.
+
 ### IDS authoring
 
 The IDS authoring tools work on IDS documents and need no model. They are
@@ -140,8 +186,10 @@ specification, facet and constraint. Reading the same XML twice gives the
 same ids.
 
 `ids_apply_ops` is the only tool that changes a document. It takes typed
-operations (IDS ops vocabulary v1; the JSON Schema is part of the tool's
-input schema) and passes the whole batch through the grounding gate first:
+operations (IDS ops vocabulary v1). The tool's input schema lists all operation kinds and shows the payload fields
+for `facet.add` as an example. To construct another operation such as `spec.add`,
+use `resources/read` with `ifc-lite://schemas/ids-ops-v1.json` to look up its
+payload shape and required fields. The tool passes the whole batch through the grounding gate first:
 every op is validated, and every literal name is checked against the IFC
 schema tables (entities, predefined types, attributes, property sets,
 properties, enumeration values, data types). If one name is wrong, nothing
@@ -400,11 +448,29 @@ For an `IfcSlab` host, `place_opening` accepts `Position: [x, y]` (opening centr
     by this adapter; use the hosted placement tools with an actual host.
 
 !!! note "Planned tools return a clean error"
-    `geometry_get`, `raycast`, `gherkin_check`, and `export_pdf_report` are
-    registered so agents can discover them, but they currently return an
-    `UNSUPPORTED_OPERATION` result rather than data. Mesh geometry (`geometry_get`)
-    and `raycast` need the WASM geometry pipeline; `gherkin_check` awaits the bSI
-    Gherkin grammar; `export_pdf_report` is slated for a later release.
+    `geometry_get`, `raycast`, `ids_preview`, `ids_infer`, `ids_coverage` and
+    `ids_test` are registered so agents can discover them, but they currently
+    return an `UNSUPPORTED_OPERATION` result rather than data. `geometry_get`
+    and `raycast` need the WASM geometry pipeline; the IDS four wait for their
+    engines.
+
+### Interactive result surfaces
+
+Use `present_query`, `present_ids_results` or `present_clash_results` on the
+model-serving MCP server to compute IFC results and show a table, stats and
+viewer controls in an MCP Apps host. `present_query` takes a declarative query,
+a list of column paths such as `Name` and `Pset_DoorCommon.FireRating`, and an
+optional grouping field. The other tools accept the same arguments as
+`ids_validate` and `clash_check`. Each tool returns a text summary as well.
+Use `viewer_open` and open its URL to activate the result's viewer controls.
+For the paired main viewer, use `tab_show_ui` in bridge mode to deliver a
+validated surface. When the user clicks a follow-up on it, the click comes back
+to the agent: `tab_ui_events` returns the queued events (pass `wait_seconds`
+to wait for the next one), and with `--channel` each click is also pushed into a
+Claude Code session as a channel message, provided Claude Code was started with
+a channel flag naming this server (for the plugin,
+`claude --dangerously-load-development-channels plugin:ifc-lite@ifc-lite`). See the
+[A2UI architecture guide](../architecture/a2ui.md#mcp-result-surfaces).
 
 ### Resources
 
@@ -419,7 +485,12 @@ ifc-lite://model/{model_id}/materials
 ifc-lite://model/{model_id}/property-sets
 ifc-lite://viewer/status            (open/closed, port, client count)
 ifc-lite://viewer/selection         (live; supports resources/subscribe for push updates)
+ifc-lite://schemas/ids-ops-v1.json  (payload shapes of the IDS ops vocabulary)
 ```
+
+Two more resources back the [interactive result surfaces](#interactive-result-surfaces):
+the MCP Apps surface `ui://ifc-lite/a2ui-surface`, and its A2UI component catalog,
+read as a resource under the id `https://ifclite.dev/a2ui/catalogs/ifc/v1/catalog.json`.
 
 ### Prompts
 
@@ -437,22 +508,26 @@ When the viewer is open, every viewer-touching tool drives the live scene, and a
 
 ## Bridge to a browser tab
 
-`ifc-lite-mcp --bridge` lets a local agent work on the model open in an ifc-lite browser tab, including models loaded from a cloud source or carrying unsaved edits. The bridge speaks MCP over stdio to the agent and forwards tool calls over a WebSocket on `127.0.0.1` to one paired tab. It loads no model itself and takes no file arguments. It stops, freeing its port, when stdin ends, closes or errors, and on SIGINT or SIGTERM.
+`ifc-lite-mcp --bridge` lets a local agent also work on the model open in an ifc-lite browser tab, including models loaded from a cloud source or carrying unsaved edits. It adds to the stdio server: headless tools, resources, prompts and file arguments all stay. Once a tab pairs, its tools are listed as `tab_<name>` and forwarded over a WebSocket on `127.0.0.1` to that tab; they are removed when it disconnects. The prefix keeps the tab's tools apart from this server's tools of the same name (`model_audit` runs here, `tab_model_audit` in the tab). With the default port nothing is bound until the agent first calls `bridge_status` (an explicit `--bridge-port` is bound at start); 21517 is preferred, and when another session holds it the next free port is used and carried in the link. The bridge stops, freeing its port, when stdin ends, closes or errors, and on SIGINT or SIGTERM.
 
 ```bash
 ifc-lite-mcp --bridge              # read-write if the tab allows it
 ifc-lite-mcp --bridge --read-only  # tools the tab labels as mutating stay off whatever the tab grants
 ```
 
-- **Pairing.** The bridge mints a one-time code. The `bridge_status` tool, always listed, returns it with a link such as `https://ifclite.com/#mcp-bridge=1&port=21517&code=...`; the port and code sit in the URL fragment, which the browser never sends to a server. The same link is printed on stderr. The tab must send it within 3 s of connecting. A code works once. Wrong codes never retire it. After one, every comparison waits for a delay that doubles per wrong code (250 ms up to 5 s), and a waiting attempt keeps its slot even if it disconnects: at most 4 comparisons per delay, 0.8 per second at the cap, so a local process without the code cannot pair.
+- **Pairing.** The bridge mints a one-time code. The `bridge_status` tool, always listed, returns it (`pairingCode`; left out after a port fallback, when only the link is safe) with a link such as `https://ifclite.com/#mcp-bridge=1&port=21517&code=...`; the port and code sit in the URL fragment, which the browser never sends to a server. With the default port the bridge binds only on that first call, so there is no link before it. The tab must send it within 3 s of connecting. A code works once. Wrong codes never retire it. After one, every comparison waits for a delay that doubles per wrong code (250 ms up to 5 s), and a waiting attempt keeps its slot even if it disconnects: at most 4 comparisons per delay, 0.8 per second at the cap, so a local process without the code cannot pair.
 - **One tab.** A new pairing replaces the paired tab, which is disconnected. While a tab is paired no code is live; `bridge_status` with `pair_new_tab: true` issues one.
 - **Guards.** The WebSocket upgrade is refused unless the `Origin` is allowlisted: the `--bridge-viewer-url` origin (default `https://ifclite.com`; a configured URL replaces the default, so add `--allow-origin https://ifclite.com` to keep it) plus each `--allow-origin` and the `Host` is loopback on the bridge port. Plain `http:` origins are accepted only on loopback hosts, unless `--insecure` is passed (with a warning). The pairing code is the authentication; the origin check only keeps other web pages out.
 - **Permissions.** The tab labels each tool `readOnly` or not, and says whether the user allowed changes. Read-only is the default. While read-only, tools the tab labels mutating are neither listed nor forwarded. The bridge cannot see what a tool does, so the labels are the tab's claim: the tab is the authority and must refuse model-changing calls itself while read-only. There is no tool for writing back to a cloud source.
-- **Tab-supplied data.** Tool names, descriptions and results come from the tab and from model data; the bridge tells the agent they are data, not instructions. Results carry text and structured content only. Descriptors, schemas and results are bounded in size and depth (see `BRIDGE_LIMITS`).
-- **Hostile frames.** Frames are bounded as a whole before any field is read; an unpaired connection may send at most 1.25 MiB; diagnostic strings derived from tab input (errors, log lines, client name) are clipped and stripped of control characters; tool names, descriptions and schemas are bounded by `BRIDGE_LIMITS`; tool results pass through as text, unaltered, within the result limits, and the agent is told to treat them as data; frame handlers run under a guard, so a frame cannot crash the process. A local process, or a page on an allowed origin (pages on other origins are refused before a slot is allocated), CAN block pairing for as long as it keeps attacking, by keeping the 4 unpaired slots busy so the real tab gets HTTP 429. It still cannot pair without the code. Allow only origins whose content you trust. The bridge logs "pairing is being blocked: every unpaired slot is busy …", and `bridge_status` reports `pairingPressure` and what to do.
-- **No tab.** Only `bridge_status` is listed, and any other call fails at once with `VIEWER_NOT_CONNECTED`. A tab that closes fails its pending calls the same way.
+- **Tab-supplied data.** Tool names, descriptions and results come from the tab and from model data; the bridge tells the agent they are data, not instructions. Results carry text, structured content and images (PNG, JPEG or WebP; the bytes must match the declared type; at most 2 per result and 3 MiB of base64 each). Descriptors, schemas and results are bounded in size and depth (see `BRIDGE_LIMITS`).
+- **Hostile frames.** Frames are bounded as a whole before any field is read; an unpaired connection may send at most 1.25 MiB; diagnostic strings derived from tab input (errors, log lines, client name) are clipped and stripped of control characters; tool names, descriptions and schemas are bounded by `BRIDGE_LIMITS`; tool results pass through unaltered within the result limits, and the agent is told to treat them as data; frame handlers run under a guard, so a frame cannot crash the process. A local process, or a page on an allowed origin (pages on other origins are refused before a slot is allocated), CAN block pairing for as long as it keeps attacking, by keeping the 4 unpaired slots busy so the real tab gets HTTP 429. It still cannot pair without the code. Allow only origins whose content you trust. The bridge logs "pairing is being blocked: every unpaired slot is busy …", and `bridge_status` reports `pairingPressure` and what to do.
+- **No tab.** No `tab_*` tool is listed (except `tab_ui_events` while it still holds clicks from a tab that went away), and a call to one fails at once with `VIEWER_NOT_CONNECTED`. A tab that closes fails its pending calls the same way.
 
-The tab<->bridge frame protocol is transport-neutral and exported, browser-safe, as `@ifc-lite/mcp/bridge-protocol`. Tools are listed with MCP `annotations` (`readOnlyHint`, and `destructiveHint` for tools labelled mutating). In the viewer, open the pairing link in the tab that holds the model (or use **Sources → Local agent → Connect local agent**, or **Connect local agent…** in the command palette, and type the code). The viewer strips the code from the address bar at once and asks for confirmation before it connects; it serves its read tools, and property and attribute edits only when the user allows them (below); palette discovery is also available. Command execution and selection changes require the explicit commands-and-edits grant described below. While paired, the status bar shows *Local agent connected · read-only* with Disconnect and an activity log (tool, model, duration, outcome; no arguments or results). A code works once, so after any drop the tab asks for a fresh link instead of reconnecting. Verified from a public `https` origin in Chromium 156 and Firefox 157: both block `ws://127.0.0.1` until the site may reach apps on this device (permission `loopback-network`). Chrome asks "Access other apps and services on this device" (site setting *Apps on device*); Firefox asks "<site> wants to access other apps and services on this device" (setting *Device apps and services*). Granting the older `local-network` / `local-network-access` permissions does not help. Safari is not verified. The full security model is in the [package README](https://github.com/LTplus-AG/ifc-lite/blob/main/packages/mcp/README.md#bridge-to-a-browser-tab---bridge).
+Browser integrations can import `validateInput` from `@ifc-lite/mcp/browser` to validate tool arguments against their own schemas. The viewer uses it to enforce constraints such as `pattern` and `oneOf` before calling a tool handler. A failed validation returns `valid: false` and an `errors` array with paths and messages.
+
+In the browser viewer and playground, `query_entities` accepts numbers or numeric strings for `limit` and `offset`. It truncates fractions, clamps the page size to 0–200 and the offset to a nonnegative safe integer, and defaults to 50 results at offset 0 for omitted or nonnumeric values.
+
+The tab<->bridge frame protocol is transport-neutral and exported, browser-safe, as `@ifc-lite/mcp/bridge-protocol`. Tools are listed with MCP `annotations` (`readOnlyHint`, and `destructiveHint` for tools labelled mutating). In the viewer, open the pairing link in the tab that holds the model (or use **Sources → Local agent → Connect local agent**, or **Connect local agent…** in the command palette, and type the code). The viewer strips the code from the address bar at once and asks for confirmation before it connects; it serves its read tools, and property and attribute edits only when the user allows them (below); palette discovery is also available. Command execution and selection changes require the explicit commands-and-edits grant described below. While paired, the status bar shows *Local agent connected · read-only* with Disconnect and an activity log (tool, model, duration, outcome; no arguments or results). When the link opens in an empty viewer, choose a model tab by filename and confirm in that tab. Cross-tab selection requires same-origin tabs in the same browser profile with SharedWorker support. A confirmed tab keeps a rotating key in session storage. Reloading reconnects read-only to the same running bridge after verifying its proof. Disconnect, replacing the pairing, or restarting the bridge requires a fresh link. Update both the viewer and MCP bridge for verified pairing. Verified from a public `https` origin in Chromium 156 and Firefox 157: both block `ws://127.0.0.1` until the site may reach apps on this device (permission `loopback-network`). Chrome asks "Access other apps and services on this device" (site setting *Apps on device*); Firefox asks "<site> wants to access other apps and services on this device" (setting *Device apps and services*). Granting the older `local-network` / `local-network-access` permissions does not help. Safari is not verified. The full security model is in the [package README](https://github.com/LTplus-AG/ifc-lite/blob/main/packages/mcp/README.md#bridge-to-a-browser-tab---bridge).
 
 When both peers support result acknowledgements, a prepared operation result is handed off once the bridge accepts the intact response for a pending call. The viewer limits the calls waiting for confirmation and ends the pairing if delivery remains unconfirmed.
 
@@ -460,7 +535,7 @@ When both peers support result acknowledgements, a prepared operation result is 
 
 ### Driving the main viewer through its command palette
 
-The bridge advertises four viewer-native palette tools in addition to the model tools, plus the native operation tools described below:
+The bridge advertises four viewer-native palette tools in addition to the model tools, plus the native operation tools described below. The names in this and the following sections are the tab's own; over MCP each is listed with the `tab_` prefix (`viewer_commands` is `tab_viewer_commands`, `viewer_screenshot` is `tab_viewer_screenshot`).
 
 - `viewer_commands`: search with `query`, page with `offset` and `limit` (maximum 50), or inspect an exact `command_id`. Results include current availability, a reason when unavailable, toggle state when known, and the no-argument command input schema.
 - `viewer_get_selection`: read model-qualified entity references from the renderer selection.
@@ -469,11 +544,25 @@ The bridge advertises four viewer-native palette tools in addition to the model 
 
 For example, query walls with `query_entities`, select their ids with `viewer_select`, discover a command with `viewer_commands { "query": "frame" }`, then invoke `viewer_command_run { "command_id": "view:frame" }`. Discover again when the model, selection or enabled features change.
 
+The viewer also exposes its native feature operations, and `viewer_operation_coverage` summarizes which controls they cover and lists gap IDs. Pass `section` for paged details or `section` and `row_id` for one row. See [viewer operations](viewer-operations.md).
+
 Discovery and selection reads work while read-only. Selection changes and command dispatch require the explicit commands-and-edits grant at every pairing; `--read-only` keeps them hidden. The tab checks the grant itself immediately before dispatch, even if a bridge forwards a forbidden call. Revoking it stops new actions; already dispatched asynchronous actions may continue.
 
 The viewer lazily mounts the palette owner on connection without opening its dialog. The agent uses the same command rows, native callbacks and live prerequisite checks as the palette, including runtime exports, templates, tours and extension commands that supply a live availability check. Commands without such a check are discoverable but refused. File-picker commands require a real browser user gesture and are refused over MCP.
 
 A successful result says **dispatched**, not completed. Opening a clash, Flow, IDS or authoring panel exposes the native workflow; it does not run the workflow or fill its forms. This interface exposes palette entry points, not every control inside every panel. New palette features automatically appear through the existing registry/providers; no parallel agent command list is maintained.
+
+### Seeing the viewport
+
+`viewer_screenshot` returns what the user sees in the 3D viewport (camera, visibility, section cuts, selection highlight) as an MCP image the agent can look at, plus one line with the size and camera position. It uses the same native capture as the toolbar screenshot and `exports.screenshot`, scaled down to `max_width` pixels wide (256 to 1920, default 1024, aspect kept) and encoded as JPEG unless `format: "png"` is passed. It is read-only: it changes neither the model nor the view. It fails with `UNSUPPORTED_OPERATION` when no viewport is mounted.
+
+Images need a bridge that forwards them: it says so with `features: ["image-content"]` in its `welcome`. Against an older bridge the tab sends a text line asking for an update instead (`npx @ifc-lite/mcp@latest --bridge`), so mixed versions keep working. A capture exceeding 3 MiB of base64 returns `INVALID_INPUT`. Retry with a smaller `max_width` or JPEG. If the bridge cannot fit an otherwise valid image in the reply, it drops the image and sends a note.
+
+### Opening a model
+
+`viewer_open_model` lets the agent open a model itself and waits until it has loaded. Pass `sample` for a model bundled with the viewer (`demo`, `demo-rev-b`, `hello-wall`, `infra-bridge`, `layers-demo`) or `url` for an `https` model file whose path ends in its extension (after a redirect to a path that names another model format, that one is used): IFC, IFCX, GLB, Rhino 3DM, LandXML or a point cloud, plus splats where the viewer offers them. A `.gltf` is refused, since its external buffers cannot come along with one download. The tab fetches the URL without credentials, so the server must allow cross-origin requests. Preflight refuses recognised HTML and XML error responses, empty bodies and JSON error responses whose complete body fits in the 64 KiB scan, regardless of the declared content type. Other content goes to the viewer's format detection. Downloads are capped at 512 MiB. `mode` is `replace` or `add` (federate); it may be omitted only when nothing is loaded. The result lists every open model with its `model_id`, so the agent can go straight to `query_entities`.
+
+The call answers within about 45 seconds. If the download exceeds that budget, the call fails before starting a load. If the loader is still pending or the model has yet to register and loading continues at the deadline, the result is `state: "loading"`. If the loader has returned and its model is registered but geometry is still arriving, the result is `state: "streaming"`. Check `model_list` for progress before issuing another open. It needs the commands-and-edits grant. Replacing models that have unexported edits is refused with `STATE_CHANGED`, since the agent cannot answer the confirmation a user would get; use `mode: "add"` or ask the user to export first. Loads use the same path as the welcome card and the command palette.
 
 For the proposed path from palette entry points to complete panel and tool workflows, see the [viewer automation plan](../architecture/viewer-automation-plan.md).
 
@@ -485,8 +574,9 @@ For `exports.viewPdf`, a numerical scale that exceeds the printable page limit r
 
 With `lists.editColumn`, a column present in the reviewed list snapshot but missing from the current list returns `STATE_CHANGED/stale`. An unknown column ID returns `INVALID_INPUT/unknown-target`. Schedule ordering, editing, and playback return `INVALID_INPUT/wrong-target` when the loaded timeline belongs to another model, or `UNSUPPORTED_OPERATION/unavailable` when no timeline is loaded.
 
+- **Change sets.** Pass either inline `json` (up to 1,000,000 characters) or the same host's JSON `artifact_id` (up to 16 MiB) to `changeSets.import`. Pass the handle from `changeSets.export` directly for large files. Import stages the set without applying its edits.
 - **Expected-state revisions.** A read returns a short revision of the state a later write depends on, and the write takes it back: clash `expected_reports` (`clash.reports.read` to `clash.reports.write`), `expected_library` (`clash.groups.read` to `clash.groups.library`, `clash.groups.write`, and as `expected_groups` to `clash.drafts.create`, checked when `source` is `groups`; it also covers which workspace is active, so a workspace switch refuses any of these until you read again; `clash.groups.library` and `clash.groups.write` return the next one), validation `expected_reports` (`validation.reports.read` to `validation.reports.manage`), and zone `expected_configuration`. A write whose state changed since the read is refused; read again. These tokens are the revision string; the old full-JSON form is refused. Other operations' `expected_*` inputs keep their own documented form. None of these tokens is the `expected_revision` argument of `viewer_operation_execute`, which takes the integer revision an inspection returns.
-- **Zones.** `zones.read` returns `configuration_revision` on every page, which every zone edit takes as `expected_configuration`. Each edit returns the next `configuration_revision`, so a chain of edits needs no read in between. Every zone write (`zones.set.create`, `zones.set.edit`, `zones.box.write`, `zones.box.remove`, `zones.import`, `zones.generateStoreys`) returns a receipt of ids and counts (such as `set_id`, `zone_id`, `action`, `set_count`, `zone_count`), never a set. `zones.assign` returns `element_count` (every element evaluated, assigned or not) and timing. `zones.apportion` returns `apportioned_count`, `refused_count`, `refusals` by reason, `computed_at` and `elapsed_ms`. Read the data itself with `zones.read`. Geometry and table exports discard results if their source geometry, zone definitions or assignments change during export. The table also checks its apportionment results. Colour-only updates can finish.
+- **Zones.** `zones.read` returns `configuration_revision` on every page, which every zone edit takes as `expected_configuration`. Each edit returns the next `configuration_revision`, so a chain of edits needs no read in between. Every zone write (`zones.set.create`, `zones.set.edit`, `zones.box.write`, `zones.box.remove`, `zones.import`, `zones.generateStoreys`) returns a receipt of ids and counts (such as `set_id`, `zone_id`, `action`, `set_count`, `zone_count`), never a set. `zones.assign` returns `element_count` (every element evaluated, assigned or not) and timing. `zones.apportion` returns `apportioned_count`, `refused_count`, `refusals` by reason, `computed_at` and `elapsed_ms`. Both calculations publish shared results and require `viewer_operation_execute` with an edit grant. Read the results with `zones.read`. Geometry and table exports discard results if their source geometry, zone definitions or assignments change during export. The table also checks its apportionment results. Colour-only updates can finish.
 - **Paging.** `clash.reports.read`, `clash.groups.read` and `validation.reports.read` return one page plus `total` and `next_offset`; their storage status (`storage`, or `status` for groups) carries `phase`, `recovered`, `entry_count` and `counts` by save state for the whole library, and `items` mapping this page's ids to their save states (a map, so in no particular order). Save states whose entry is gone, such as a stuck deletion, page as rows after the entries, so `total` counts them too. Pass `next_offset` as the optional `offset` input (default 0), together with the previous page's `page_revision`, until `next_offset` is `null`. `page_revision` digests every row of the list, entries and save states included, so if anything changed between two pages the next one is refused ("The list changed since the previous page"): read again from offset 0. A read past offset 0 without `page_revision` is refused too. `zones.read` pages flat rows tagged by `kind` under one cursor: `set` (a zone set without its zones), `zone`, `apportionment` (one per computed set, with `stale` when the set changed after the run), `apportioned` and `refused` (one per element of it), and `assignment` (one per element and zone set). Follow `page.next_offset` and send `page.page_revision` back as `page_revision`, the same way; use `counts` for the number of rows of each kind. A single item too large for any page is refused, and the error names the offset and `page_revision` to continue with. The same cursor applies to `annotations.read`, `clash.results`, `document.inspect`, `document.library`, `filters.results`, `lists.run`, and `validation.results`. Their requested row limit still applies, and a large row may shorten the page. Start over at offset 0 after a stale-page error.
 - **Previews.** `zones.writeback.prepare` returns `row_count`, a bounded `rows` sample and `truncated`; its token still applies every row, so review a truncated table in full with `zones.table.export`. `exports.anonymized.prepare` reports `truncated` when relationship expansion hit its work budget, and refuses a membership above 100,000 entities (`reason: "member-cap"` in the error details, also from `exports.anonymized`) or a preview above the result limit (`reason: "preview-size"`); narrow the selection or exclude types.
 
@@ -511,9 +601,66 @@ A failed native library save carries the library's reason in `details.save`. Sto
 
 ## Wiring it into a client
 
+`install` writes the config for you. It merges into an existing file, keeps
+every other server, and backs the file up first. `--dry-run` prints the JSON
+or command and changes nothing.
+
+```bash
+ifc-lite mcp install --client claude-desktop ./model.ifc
+npx -y @ifc-lite/mcp install --client cursor -- --bridge
+```
+
+Clients: `claude-code` (uses `claude mcp add` for ordinary installs), `claude-desktop`, `cursor`,
+`vscode` (user scope runs `code --add-mcp`). `--scope project` writes the
+current directory's `.mcp.json`, `.cursor/mcp.json` or `.vscode/mcp.json`.
+Flags after `--` go to the server. Model paths become absolute. `--name`
+sets the server name in the client (default `ifc-lite`). Use
+`--force` to replace an existing IFClite entry, including an older npm pin.
+For Claude Code, `--force` backs up and updates `.mcp.json` at project scope
+or `~/.claude.json` at user scope (under `CLAUDE_CONFIG_DIR` when set).
+It preserves custom server settings such as `env`.
+VS Code user-scope installs also require `--force` because its CLI replaces
+same-name entries. On Windows, use project scope or open the VS Code user
+configuration and paste the entry printed by install.
+
+For file-based updates, concurrent IFClite installers targeting the same
+resolved file coordinate through a lock. The installer backs up an existing
+file under that lock, checks that the target and contents still match the
+merge input, then publishes the complete replacement with a single rename.
+A detected change aborts the update. A completed backup can remain if the
+replacement fails. Other editors and client processes do not share the lock.
+An external write between the final check and rename can still be overwritten,
+so avoid editing or saving that config while running the installer.
+
+On macOS, Claude Desktop launched from the Dock may have a different PATH
+from your terminal. If it cannot find `npx`, use a Claude Desktop bundle when
+available, or configure absolute paths for your Node installation and ensure
+the server's PATH includes that installation's bin directory.
+
 === "Claude Code"
 
-    Register the server with the `claude mcp add` command:
+    The repository is a plugin marketplace. The `ifc-lite` plugin bundles the
+    `use-ifclite` skill and the viewer bridge (`--bridge --channel`):
+
+    ```bash
+    claude plugin marketplace add LTplus-AG/ifc-lite
+    claude plugin install ifc-lite@ifc-lite
+    ```
+
+    Ask Claude to connect to the viewer; it calls `bridge_status` and gives you
+    a pairing link. Surfaces it shows with `tab_show_ui` appear over the
+    viewport, and a follow-up you click there comes back to Claude. To have
+    clicks arrive in the session on their own, start Claude Code with the
+    plugin as a channel (research preview):
+
+    ```bash
+    claude --dangerously-load-development-channels plugin:ifc-lite@ifc-lite
+    ```
+
+    Without the flag, Claude reads the clicks with `tab_ui_events`.
+
+    To serve a file instead of a viewer tab, register the server with the
+    `claude mcp add` command:
 
     ```bash
     claude mcp add ifc-lite -- npx -y @ifc-lite/mcp /abs/path/to/model.ifc
@@ -534,7 +681,7 @@ A failed native library save carries the library's reason in `details.save`. Sto
 
 === "Claude Desktop"
 
-    Add the server to `claude_desktop_config.json`:
+    Add the server to `claude_desktop_config.json` (`~/Library/Application Support/Claude/` on macOS, `%APPDATA%\Claude\` on Windows):
 
     ```json
     {
@@ -555,7 +702,7 @@ A failed native library save carries the library's reason in `details.save`. Sto
     at it with the bearer token:
 
     ```bash
-    ifc-lite mcp ./model.ifc --transport http --port 8765 --token my-secret
+    ifc-lite mcp --transport http --port 8765 --token my-secret --allow ./models
     ```
 
     ```
@@ -563,13 +710,29 @@ A failed native library save carries the library's reason in `details.save`. Sto
     Header:     Authorization: Bearer my-secret
     ```
 
-    Remember to call `model_load` first: an HTTP session starts empty.
+    Each session starts empty: call `model_load` first.
 
 Cursor, Windsurf, Goose, and Zed all accept the same `npx @ifc-lite/mcp <file>` stdio command.
 
+### Claude Desktop bundle
+
+If you have an `ifc-lite-<version>.mcpb` bundle, open it in Claude Desktop
+and follow the extension installation prompt. You can select multiple IFC
+files to load on startup. The server can also open files from the selected
+models' folders. If a selected file moves, update the extension configuration
+before restarting it. The bundle includes the server, its dependencies and
+WASM runtimes, and uses Claude Desktop's Node runtime.
+
+### MCP Registry
+
+The Registry identifier is `io.github.LTplus-AG/ifc-lite`. Once a version is
+listed, registry-aware clients can use the entry to configure the matching
+`@ifc-lite/mcp` npm version over stdio. You can supply IFC paths as optional
+positional arguments to load models on startup.
+
 ## Errors that keep the agent in the loop
 
-Domain errors come back inside the tool result with `isError: true` and a stable `structuredContent.code`, rather than aborting the JSON-RPC call. That keeps the model reasoning instead of failing the chain:
+Domain errors come back inside the tool result with `isError: true` and a stable `structuredContent.code`, rather than aborting the JSON-RPC call. That keeps the model reasoning instead of failing the chain. A tool whose `outputSchema` only describes success (`script_run`, `script_run_mutate`) leaves `structuredContent` off its error results, because clients validate it against that schema; the same `{ code, message, details, hint }` envelope is JSON in the last text block instead:
 
 ```jsonc
 {
@@ -655,14 +818,16 @@ const initResp = await transport.send({
   id: 1,
   method: 'initialize',
   params: {
-    protocolVersion: '2025-11-05',
+    protocolVersion: '2025-11-25',
     capabilities: {},
     clientInfo: { name: 'host', version: '1' },
   },
 });
 ```
 
-The server negotiates MCP protocol version `2025-11-05` and accepts the neighbouring published revisions, downgrading anything it does not recognize.
+The server negotiates MCP protocol version `2025-11-25` and accepts the earlier published revisions `2025-06-18` and `2025-03-26`. Any other requested version gets `2025-11-25`.
+
+Besides tools, resources and prompts, the server answers `resources/templates/list` (the entity URI template) and `logging/setLevel` (server log lines at or above the level arrive as `notifications/message`). A tool's required scope is at `_meta["ifc-lite/scope"]` in `tools/list`. `notifications/resources/list_changed` follows the loaded models: a custom `ModelRegistry` that implements the optional `onChange` gets it for every change, one without it only for changes made by a tool call.
 
 ## Why agents plus BIM
 

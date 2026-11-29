@@ -133,7 +133,7 @@ can hide or reorder rail icons; Browse panels still lists every available panel.
 
 | Group | Use it for |
 | --- | --- |
-| Coordinate | Model hierarchy, properties, Cloud Sources, zones, placement, the Assistant, Linked records, Review, and the Collaboration room |
+| Coordinate | Model hierarchy, properties, Cloud storage, zones, placement, the Assistant, Linked records, Review, and the Collaboration room |
 | Check | Topics, validation, IDS Studio, lenses, clashes, changes, model comparison, the Layer stack, and the Load report |
 | Quantify | Measurements, lists, charts, costs, and schedules |
 | Automate | Scripts, flows, and extensions |

@@ -23,6 +23,7 @@ import { formatLocaleNumber } from '@/i18n/intlFormat';
 import type { TreeNode } from './types';
 import type { HierarchyNodeAriaProps } from './HierarchyNode';
 import { ModelRowTags } from './ModelRowTags';
+import { FederationSlotRetry } from './FederationSlotRetry';
 
 const SourceWriteBackAction = lazyChunk(() =>
   import('@/components/sources/SourceWriteBackAction').then(module => ({ default: module.SourceWriteBackAction })),
@@ -126,6 +127,7 @@ export function ModelHeaderRow({
             {formatLocaleNumber(locale, node.elementCount)}
           </span>
         )}
+        <FederationSlotRetry modelId={modelId} name={node.name} />
         <PositionedDownload modelId={modelId} />
         {sourceBacked && <Suspense fallback={null}><SourceWriteBackAction modelId={modelId} /></Suspense>}
         <ModelRowTags modelId={modelId} modelName={node.name} />

@@ -742,3 +742,44 @@ fn only_a_caller_that_reads_this_record_format_gets_records() {
     assert_eq!(b.mesh_count(), 1);
     assert!(b.normal_modes());
 }
+
+/// The duplex #37586 triangle 108 pattern: corner normals whose oct codes differ only in the low bit
+/// (`0x8405, 0x8404, 0x8404`), the bit a record spends on the orientation mode. The encoder treats them as
+/// one code: the triangle is flat, led by a vertex that stores the code with the flat bit, and it reads the
+/// same normal as its interpolated f32 corners, to within that bit.
+#[test]
+fn corners_whose_codes_differ_only_in_the_mode_bit_are_one_flat_face() {
+    // Two normals that encode to 0x8404 and 0x8405: decode each code and check it encodes back.
+    let normal = |code: u16| -> [f32; 3] {
+        let n = oct_decode(code).map(|v| v as f32);
+        assert_eq!(oct_encode(n[0] as f64, n[1] as f64, n[2] as f64), code, "the decoded normal re-encodes to {code:#06x}");
+        n
+    };
+    let (odd, even) = (normal(0x8405), normal(0x8404));
+    // A quad: triangle 0 starts at the odd corner, triangle 1 at an even one; a neighbour face shares
+    // the edge so the shared positions are mixed and cannot store both codes for free.
+    let mut mesh = Mesh::default();
+    let quad = [[0.0f32, 0.0, 0.0], [2.0, 0.0, 0.0], [2.0, 0.0, 1.5], [0.0, 0.0, 1.5]];
+    for p in quad {
+        mesh.positions.extend_from_slice(&p);
+        mesh.normals.extend_from_slice(&[0.0, 0.0, 1.0]);
+    }
+    mesh.indices.extend_from_slice(&[0, 1, 2, 0, 2, 3]);
+    for p in [[2.0f32, 0.0, 0.0], [2.0, 1.0, 0.0], [2.0, 1.0, 1.5], [2.0, 0.0, 1.5]] {
+        mesh.positions.extend_from_slice(&p);
+        mesh.normals.extend_from_slice(&[1.0, 0.0, 0.0]);
+    }
+    mesh.indices.extend_from_slice(&[4, 5, 6, 4, 6, 7]);
+    let mut mesh = MeshDataJs::new(37586, "IfcSlab".to_string(), mesh, [0.7, 0.7, 0.7, 1.0]);
+    // `new` turns Z-up into Y-up; set the corner normals in the encoder's frame so their codes are exact.
+    mesh.normals = (0..8).flat_map(|v| if v == 0 { odd } else if v < 4 { even } else { [1.0, 0.0, 0.0] }).collect();
+    let (source, b) = encode_one(mesh);
+    assert_eq!(b.mesh_count(), 1, "{:?}", b.refusals);
+    assert_orientation_parity(&source, &b, 0);
+    // The quad's triangles are flat: each leading record has the flat bit and the quad's code (mode bit aside).
+    for t in b.indices[..6].chunks_exact(3) {
+        let lead = record(&b, t[0] as usize);
+        assert!(lead.flat, "flat triangle led by a flat-bit vertex");
+        assert_eq!(lead.code | weld::FLAT_MODE, 0x8405, "stores the quad's code: {:#06x}", lead.code);
+    }
+}

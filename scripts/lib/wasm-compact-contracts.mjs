@@ -102,8 +102,8 @@ const recordNode = (view, v) => [0, 1, 2].map((k) => view.getUint16(v * RECORD_B
 /**
  * Every encoded triangle, in source order (a triangle with a repeated lattice node is dropped), is
  * its source triangle with its corners in source order (a rotation would change depth interpolation and how ties
- * between coincident faces fall), whose vertex normal is the f32 path's: a flat triangle (three equal
- * corner codes) is led by a vertex with the flat bit storing that code, or all three vertices store it;
+ * between coincident faces fall), whose vertex normal is the f32 path's: a flat triangle (three corner codes equal
+ * up to the mode bit) is led by a vertex with the flat bit storing that code, or all three vertices store it;
  * a smooth one is led by an interpolated vertex and each of its vertices stores its corner's code. Codes
  * compare up to the mode bit. Returns the number of triangles checked.
  */
@@ -121,7 +121,8 @@ function checkOrientation(view, indices, indexStart, indexCount, reference, node
     const recs = [0, 1, 2].map((k) => record(indices[at + k]));
     assert.ok([0, 1, 2].every((k) => recs[k].node === nodes[k]), `#${reference.expressId} triangle ${t / 3}: corners in source order`);
     const codes = corners.map(code);
-    const flat = codes[0] === codes[1] && codes[1] === codes[2];
+    // The low bit is the record's mode, so the encoder reads codes that differ only there as one (duplex #37586).
+    const flat = same(codes[0], codes[1]) && same(codes[1], codes[2]);
     const ownCodes = recs.every((r, k) => same(r.code, codes[k]));
     const ok = flat ? ((recs[0].code & FLAT_BIT) !== 0 && same(recs[0].code, codes[0])) || ownCodes : (recs[0].code & FLAT_BIT) === 0 && ownCodes;
     assert.ok(ok, `#${reference.expressId} triangle ${t / 3}: reads ${recs.map((r) => r.code.toString(16))} for corners ${codes.map((c) => c.toString(16))}`);

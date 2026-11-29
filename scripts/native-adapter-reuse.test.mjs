@@ -75,7 +75,7 @@ test('the recorded trees themselves hash alike, when this clone still has them',
 
 test('a genuine native input change gives another hash', () => {
   const base = hashOf(withChanges(side('b')));
-  const native = ENTRIES.find((e) => e.path.startsWith('native/smlib-adapter/'));
+  const native = ENTRIES.find((e) => e.path.startsWith('native/smlib-adapter/')); // @source-text-assertion-ok matches a decision's reason or a tree path, not source text
   assert.ok(native, 'HEAD has a native/smlib-adapter file');
   const cases = {
     'Cargo.lock': { 'Cargo.lock': { ...entryOf('Cargo.lock'), oid: FAKE_OID } },
@@ -119,18 +119,18 @@ test('a genuine native input change finds no verdict and schedules the adapter',
   const api = fakeApi(FIXTURE.hash, [{ run: batchRun(FIXTURE.runs.a), jobs: verdict('success') }]);
   const d = await decideReuse({ hash: changed, repo: REPO_NAME, ownRunId: FIXTURE.runs.b, api, now: () => NOW });
   assert.equal(d.reuse, false);
-  assert.match(d.reason, /no earlier run recorded these inputs/);
+  assert.match(d.reason, /no earlier run recorded these inputs/); // @source-text-assertion-ok matches a decision's reason or a tree path, not source text
 });
 
 test('failed, cancelled, skipped and missing verdicts are never reused', async () => {
   for (const conclusion of ['failure', 'cancelled', 'skipped', 'timed_out']) {
     const d = await decide(FIXTURE.hash, [{ run: batchRun(FIXTURE.runs.a, { conclusion: 'failure' }), jobs: verdict(conclusion) }]);
     assert.equal(d.reuse, false, conclusion);
-    assert.match(d.reason, new RegExp(`verdict is ${conclusion}`));
+    assert.match(d.reason, new RegExp(`verdict is ${conclusion}`)); // @source-text-assertion-ok matches a decision's reason or a tree path, not source text
   }
   const none = await decide(FIXTURE.hash, [{ run: batchRun(FIXTURE.runs.a, { conclusion: 'cancelled' }), jobs: verdict('success').slice(0, 1) }]);
   assert.equal(none.reuse, false);
-  assert.match(none.reason, /completed without a native adapter verdict/);
+  assert.match(none.reason, /completed without a native adapter verdict/); // @source-text-assertion-ok matches a decision's reason or a tree path, not source text
 });
 
 test('only an earlier batch run of this repository counts', async () => {
@@ -150,7 +150,7 @@ test('only an earlier batch run of this repository counts', async () => {
   // This run's own artifact is not a candidate.
   const own = await decide(FIXTURE.hash, [{ run: batchRun(FIXTURE.runs.b), jobs: verdict('success') }]);
   assert.equal(own.reuse, false);
-  assert.match(own.reason, /no earlier run recorded/);
+  assert.match(own.reason, /no earlier run recorded/); // @source-text-assertion-ok matches a decision's reason or a tree path, not source text
 });
 
 test('a pending run ahead is waited for, and a wait that ends unproven runs the adapter', async () => {
@@ -163,7 +163,7 @@ test('a pending run ahead is waited for, and a wait that ends unproven runs the 
     waitMs: 10 * 60_000, now: () => t, sleep: async (ms) => { t += ms; },
   });
   assert.equal(timedOut.reuse, false);
-  assert.match(timedOut.reason, /still waiting when the wait ended/);
+  assert.match(timedOut.reason, /still waiting when the wait ended/); // @source-text-assertion-ok matches a decision's reason or a tree path, not source text
   // Without a wait (shadow polls briefly) a pending run is not a match either.
   const noWait = await decide(FIXTURE.hash, [{ run: batchRun(FIXTURE.runs.a, { status: 'in_progress', conclusion: null }), jobs: verdict(null, 'queued') }]);
   assert.equal(noWait.reuse, false);
@@ -205,6 +205,6 @@ test('test.yml wires reuse behind NATIVE_ADAPTER_REUSE=on only', () => {
     const mutated = fn(text);
     assert.notEqual(mutated, text, expected);
     const problems = reuseWiringProblems(mutated);
-    assert.ok(problems.some((p) => p.includes(expected)), `${expected}:\n${problems.join('\n')}`);
+    assert.ok(problems.some((p) => p.includes(expected)), `${expected}:\n${problems.join('\n')}`); // @source-text-assertion-ok the subject IS the workflow wiring; each case mutates test.yml and expects the guard to report it
   }
 });

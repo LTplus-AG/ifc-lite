@@ -524,6 +524,41 @@ END-ISO-10303-21;
         );
     }
 
+    /// A georeferenced terrain drawn as a `'Body','Surface3D'` surface, with
+    /// its coordinates (~2 600 000, ~1 200 000) in the vertices and the
+    /// placement at the origin. The surface is the drawn tier, so its first
+    /// vertex votes even though a surface rep casts no (0,0,0) vote (#1526).
+    #[test]
+    fn rtc_detected_from_far_surface_vertices() {
+        let terrain = |items: &str| {
+            infra_model_ifc()
+                .replace("'Body','Brep',(#100)", "'Body','Surface3D',(#100)")
+                .replace("#100=IFCFACETEDBREP(#101);", items)
+                .replace("IFCCLOSEDSHELL", "IFCOPENSHELL")
+                .replace("280964.209858276,6214442.15622959", "2600010.,1200020.")
+                .replace("280966.589503645,6214441.40182406", "2600011.,1200020.")
+                .replace("280968.964944952,6214440.62254459", "2600010.,1200021.")
+        };
+        let shell = terrain("#100=IFCSHELLBASEDSURFACEMODEL((#101));");
+        let tin = terrain(
+            "#100=IFCTRIANGULATEDIRREGULARNETWORK(#120,$,.F.,((1,2,3)),$,(1));\n\
+             #120=IFCCARTESIANPOINTLIST3D(((2600010.,1200020.,400.),(2600011.,1200020.,400.),(2600010.,1200021.,400.)),$);",
+        );
+        for (name, content) in [("shell-based surface model", shell), ("triangulated irregular network", tin)] {
+            let entity_index = ifc_lite_core::build_entity_index(&content);
+            let mut decoder = EntityDecoder::with_index(&content, entity_index);
+            let router = GeometryRouter::with_units(&content, &mut decoder);
+            let verdict = router.detect_rtc_offset_for_file(content.as_bytes(), &mut decoder);
+            let Some(ifc_lite_core::RtcVerdict::Large { anchor: offset }) = verdict else {
+                panic!("{name}: a far terrain surface must be re-based, got {verdict:?}");
+            };
+            assert!(
+                (offset.0 - 2600010.0).abs() < 100.0 && (offset.1 - 1200020.0).abs() < 100.0,
+                "{name}: offset should sit at the terrain, got {offset:?}"
+            );
+        }
+    }
+
     /// After RTC is applied, geometry vertices should be small (within a few km
     /// of origin). This prevents f32 precision jitter.
     #[test]

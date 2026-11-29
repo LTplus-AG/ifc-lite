@@ -167,7 +167,11 @@ impl GeometryRouter {
     ) -> Option<(f64, f64, f64)> {
         let shape = product_shape(entity, decoder).ok()??;
 
-        for shape_rep in shape.select(entity, Select::RtcVotable) {
+        // The drawn tier first, surfaces included (a terrain's `Surface3D`
+        // vertex is evidence though it casts no (0,0,0) vote), then the rest.
+        let drawn: smallvec::SmallVec<[&DecodedEntity; 2]> = shape.select(entity, Select::Meshed).collect();
+        let later = shape.select(entity, Select::RtcVotable).filter(|rep| drawn.iter().all(|d| d.id != rep.id));
+        for shape_rep in drawn.iter().copied().chain(later) {
             for item_id in crate::representation::structural::rep_item_ids(shape_rep) {
                 // Try fast CartesianPoint extraction (if item itself is a point)
                 if let Some(coords) = decoder.get_cartesian_point_fast(item_id) {

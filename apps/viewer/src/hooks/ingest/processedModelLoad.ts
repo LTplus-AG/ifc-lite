@@ -17,7 +17,7 @@
 
 import type { GeometryResult } from '@ifc-lite/geometry';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import type { FederatedModel } from '@/store';
+import { useViewerStore, type FederatedModel } from '@/store';
 import type { ProcessedModelRecord } from '@/lib/processed-model';
 import { handleServerLoadAttempt } from './serverLoadAttempt.js';
 import { describeProcessedModelFailure, failedFederatedProcessedModel, ProcessedModelUnavailable } from './processedModel.js';
@@ -83,7 +83,8 @@ export async function runProcessedModelLoad(run: ProcessedModelLoad): Promise<vo
   const { message, code, retryable } = describeProcessedModelFailure(failure);
   // A failed slot is listed beside the loaded ones, like a failed primary.
   if (run.federated) {
-    run.upsertModel(failedFederatedProcessedModel({ id: run.modelId, ...run.federated, processedModel: run.processedModel, message }));
+    // Never over a model a newer load (a retry of this slot) registered under the same id meanwhile.
+    if (useViewerStore.getState().models.get(run.modelId)?.geometryResult == null) run.upsertModel(failedFederatedProcessedModel({ id: run.modelId, ...run.federated, processedModel: run.processedModel, message }));
   } else {
     run.updateModel(run.modelId, { loadState: 'error', loadError: message });
   }

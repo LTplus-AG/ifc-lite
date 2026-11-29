@@ -13,7 +13,8 @@ import assert from 'node:assert/strict';
 import { render, click, cleanup } from '@/test/render.js';
 import { useViewerStore, type FederatedModel } from '@/store';
 import { fixtureModel } from '@/test/store-fixture.js';
-import { loadProcessedFederation } from './processedFederationLoad.js';
+import { applySlotPlacement, loadProcessedFederation } from './processedFederationLoad.js';
+import { runProcessedModelLoad } from './processedModelLoad.js';
 import { clearFederationSlotFailures, federationSlotFailure, setFederationSlotFailure } from '@/lib/federation-slot-status';
 import { FederationSlotRetry } from '@/components/viewer/hierarchy/FederationSlotRetry';
 
@@ -45,9 +46,43 @@ it('a failed slot row offers Retry with its reason, and clicking it retries that
   const buttons = ui.querySelectorAll('button');
   assert.equal(buttons.length, 1, 'only the failed slot shows Retry');
   assert.equal(buttons[0].getAttribute('aria-label'), 'Retry loading Structure');
-  assert.equal(buttons[0].getAttribute('title'), 'The processing server is busy.');
+  const described = buttons[0].getAttribute('aria-describedby');
+  assert.equal(described ? ui.ownerDocument.getElementById(described)?.textContent : null, 'The processing server is busy.', 'the reason is the button description');
   click(buttons[0]);
   assert.equal(retried, 1);
   setFederationSlotFailure('struct', null);
   assert.equal(federationSlotFailure('struct'), undefined);
+});
+
+const frame = { originShift: { x: 0, y: 0, z: 0 }, originalBounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 } }, shiftedBounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 } }, hasLargeCoordinates: false };
+const withGeometry = (id: string, extra: Partial<FederatedModel> = {}) => ({ ...fixtureModel(id), loadState: 'complete', geometryResult: { meshes: [], totalVertices: 0, totalTriangles: 0, coordinateInfo: frame }, ...extra }) as FederatedModel;
+
+it('a slot the viewer placed by its georeference keeps that placement: its transform is not applied (#11813 review)', () => {
+  const warns: unknown[] = [];
+  const original = console.warn; console.warn = (...args: unknown[]) => { warns.push(args[0]); };
+  try {
+    useViewerStore.getState().upsertModel(withGeometry('geo', { federationAlignmentStatus: 'same-crs' }));
+    useViewerStore.getState().upsertModel(withGeometry('free'));
+    const move = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, 0, 0, 1];
+    assert.equal(applySlotPlacement('geo', move), false);
+    assert.equal(applySlotPlacement('free', move), true);
+    const placements = useViewerStore.getState().modelPlacement.placements;
+    assert.equal(placements.has('geo'), false);
+    assert.deepEqual(placements.get('free')?.translation, [5, 0, 0]);
+    assert.match(String(warns[0]), /placed by its georeference/);
+  } finally { console.warn = original; useViewerStore.setState({ modelPlacement: { ...useViewerStore.getState().modelPlacement, placements: new Map() } }); }
+});
+
+it('a federated load that fails late never overwrites a model a newer load registered under the same id (#11813 review)', async () => {
+  useViewerStore.getState().upsertModel(withGeometry('struct'));
+  const before = useViewerStore.getState().models.get('struct');
+  const shown: string[] = [];
+  await runProcessedModelLoad({
+    federated: { name: 'Structure' }, modelId: 'struct', processedModel: { sha256: sha('b'), bytes: 1 }, isStale: () => false,
+    load: async () => { throw new Error('the older attempt failed'); }, complete: async () => {},
+    showLoadError: message => { shown.push(message); }, settleLoadUi: () => {},
+    upsertModel: model => useViewerStore.getState().upsertModel(model), updateModel: () => {},
+  });
+  assert.equal(useViewerStore.getState().models.get('struct'), before, 'the registered model is untouched');
+  assert.equal(shown.length, 1, 'the failure is still reported');
 });

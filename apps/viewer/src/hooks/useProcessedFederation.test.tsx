@@ -338,6 +338,7 @@ it('a primary whose properties fail is listed as failed with Retry, and the slot
   await openFederation([slot('arch', 'a'), slot('struct', 'b')]);
   assert.ok(models().get('arch')?.geometryResult, 'its geometry stays');
   assert.match(models().get('arch')?.loadError ?? '', /properties/);
+  assert.equal(models().get('arch')?.metadataLoadState, 'error', 'its details are recorded as failed');
   const { federationSlotFailure } = await import('@/lib/federation-slot-status');
   assert.match(federationSlotFailure('arch')?.reason ?? '', /properties/);
   assert.ok(loaded('struct'));
@@ -425,4 +426,45 @@ it('a federated slot with shared shapes queues its shards after it registers, th
     const aabbs = models().get('struct')!.geometryResult!.instancedGeometryAabbs!;
     assert.deepEqual([...aabbs.keys()].sort((x, y) => x - y), occurrences.map(o => o.express_id + offset), 'instanced-only boxes live at the offset ids');
   } finally { for (const stop of stops) stop(); discardInstancedShards(); }
+});
+
+it('a slot Retry waits for a free lane: the concurrency limit covers retries too (#11813 review)', async () => {
+  let failStruct = true;
+  const gate = deferred<ParquetParseResponse>();
+  respond = async sha256 => {
+    if (sha256 === hash('b') && failStruct) throw new IfcServerError('overloaded', 503, 'OVERLOADED');
+    if (sha256 === hash('c') || sha256 === hash('d')) return gate.promise;
+    return stored(sha256);
+  };
+  mock.method(console, 'warn', () => {});
+  applyProcessingConfig({ open: { federation: { id: 'w', slots: [slot('arch', 'a'), slot('struct', 'b'), slot('mep', 'c'), slot('fire', 'd')] } } });
+  await act(async () => { root.render(<Entry />); });
+  await act(async () => { await waitFor(() => models().get('struct')?.loadState === 'error' && asked.includes(hash('d')), 'struct failed, both lanes busy'); });
+  const { federationSlotFailure } = await import('@/lib/federation-slot-status');
+  failStruct = false;
+  const before = asked.length;
+  await act(async () => { federationSlotFailure('struct')!.retry(); });
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 100)); });
+  assert.deepEqual(asked.slice(before), [], 'the retry waits while two slots load');
+  await act(async () => { gate.resolve(stored(hash('c'))); });
+  await act(async () => { await waitFor(() => loaded('struct'), 'the retry runs once a lane frees'); });
+});
+
+it('a captured Retry of a failed primary does nothing once a newer model replaced the federation (#11813 review)', async () => {
+  respond = async sha256 => {
+    if (sha256 === hash('a')) throw new IfcServerError('overloaded', 503, 'OVERLOADED');
+    return stored(sha256);
+  };
+  mock.method(console, 'warn', () => {});
+  await openFederation([slot('arch', 'a'), slot('struct', 'b')]);
+  const { federationSlotFailure } = await import('@/lib/federation-slot-status');
+  const staleRetry = federationSlotFailure('arch')!.retry;
+  const { openProcessedModel } = await import('@/lib/processed-model');
+  await act(async () => { openProcessedModel({ sha256: hash('f'), bytes: 1, name: 'newer.ifc' }); });
+  await act(async () => { await waitFor(() => [...models().values()].some(m => m.processedModel?.sha256 === hash('f') && m.loadState === 'complete'), 'the newer model loads'); });
+  const before = asked.length;
+  await act(async () => { staleRetry(); });
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 100)); });
+  assert.deepEqual(asked.slice(before), [], 'the old federation does not start again');
+  assert.equal(models().size, 1);
 });

@@ -84,11 +84,20 @@ export function slotPlacement(transform: readonly number[], frame: Parameters<ty
  * the reposition tool and placement manifests write. Set as the model's
  * starting placement, not recorded as an undoable move: the user did not make
  * it. Returns false when the model cannot carry it (and says why).
+ *
+ * A slot the viewer already placed by its georeference (aligned onto the
+ * anchor, `same-crs` or `reprojected`) keeps that placement: its geometry now
+ * lives in the anchor's frame, and the georeference and the matrix would each
+ * claim to place it.
  */
 export function applySlotPlacement(modelId: string, transform: readonly number[] | undefined): boolean {
   if (!transform) return true;
   const state = useViewerStore.getState();
   const model = state.models.get(modelId);
+  if (model?.federationAlignmentStatus === 'same-crs' || model?.federationAlignmentStatus === 'reprojected') {
+    console.warn(`[viewer config] Federation slot ${modelId} is placed by its georeference; its transform is not applied`);
+    return false;
+  }
   const placement = model?.geometryResult ? slotPlacement(transform, model.geometryResult.coordinateInfo) : null;
   if (!placement) return false;
   const refusal = placement.rotation.angle !== 0 ? rotationRefusal(state, [modelId]) : null;
@@ -129,7 +138,12 @@ export async function loadProcessedFederation(
   const outcome: ProcessedFederationOutcome = { loaded: [], failed: [], skipped: [] };
   const [primary, ...rest] = request.slots;
   if (!primary) return outcome;
-  const again = () => { void loadProcessedFederation(request, loaders).catch((error: unknown) => console.error('[viewer config] Federation retry failed', error)); };
+  // Retry of the primary: the whole federation again, only while this run still owns the scene (a Retry
+  // captured before a newer primary or federation replaced it does nothing).
+  const again = () => {
+    if (run !== currentRun || supersession.signal.aborted) return;
+    void loadProcessedFederation(request, loaders).catch((error: unknown) => console.error('[viewer config] Federation retry failed', error));
+  };
   // `openPrimary` installs our primary's canceller before it first awaits, so a watch taken right
   // after it is ended only by a LATER primary (a newer federation, a file the user opens), never ours.
   const primaryLoad = loaders.openPrimary(requestOf(primary), primary.slot, { retryOperation: again });
@@ -163,7 +177,9 @@ export async function loadProcessedFederation(
     // No geometry (its card says why), or geometry without properties: its row offers the federation again.
     const reason = record?.loadState === 'error' ? record.loadError ?? '' : translate('viewportLighting.container.processedModel.noProperties');
     if (record?.loadState !== 'error') {
-      useViewerStore.getState().updateModel(primary.slot, { loadError: reason });
+      // Geometry stays (and stays `complete`: an errored model leaves RTC convergence, and the primary is the
+      // anchor); the details failed, which is what `metadataLoadState` says.
+      useViewerStore.getState().updateModel(primary.slot, { loadError: reason, metadataLoadState: 'error' });
       applySlotPlacement(primary.slot, primary.transform);
     }
     setFederationSlotFailure(primary.slot, { reason, retry: again });
@@ -173,6 +189,13 @@ export async function loadProcessedFederation(
 
   // Request order decides the RTC anchor, not completion order.
   const firstRequest = Date.now();
+  // One limit for the workers and for slot retries alike.
+  const wanted = loaders.concurrency ?? DEFAULT_FEDERATION_CONCURRENCY;
+  const cap = Number.isFinite(wanted) && wanted >= 1 ? Math.floor(wanted) : DEFAULT_FEDERATION_CONCURRENCY;
+  let active = 0;
+  const waiting: (() => void)[] = [];
+  const acquire = async () => { while (active >= cap) await new Promise<void>(resolve => waiting.push(resolve)); active++; };
+  const release = () => { active--; waiting.shift()?.(); };
   const addOne = async (slot: ProcessedFederationSlot, index: number): Promise<boolean> => {
     if (ended()) return false;
     setFederationSlotFailure(slot.slot, null);
@@ -182,8 +205,10 @@ export async function loadProcessedFederation(
       retryOperation: () => { void addOne(slot, index); },
     };
     let modelId: string | null = null;
-    try { modelId = await loaders.addSlot(requestOf(slot), options); }
+    await acquire();
+    try { if (!ended()) modelId = await loaders.addSlot(requestOf(slot), options); }
     catch (error) { console.warn(`[viewer config] Federation slot ${slot.slot} failed`, error); }
+    finally { release(); }
     if (ended()) return false;
     if (modelId) { applySlotPlacement(modelId, slot.transform); return true; }
     const reason = useViewerStore.getState().models.get(slot.slot)?.loadError ?? '';
@@ -201,8 +226,6 @@ export async function loadProcessedFederation(
       settled++; progress();
     }
   };
-  const wanted = loaders.concurrency ?? DEFAULT_FEDERATION_CONCURRENCY;
-  const cap = Number.isFinite(wanted) && wanted >= 1 ? Math.floor(wanted) : DEFAULT_FEDERATION_CONCURRENCY;
   await Promise.all(Array.from({ length: Math.min(cap, rest.length) }, worker));
   outcome.skipped.push(...rest.slice(next).map(slot => slot.slot));
   return outcome;

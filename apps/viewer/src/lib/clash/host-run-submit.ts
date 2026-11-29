@@ -19,8 +19,12 @@ export async function submitClashRunToHost(): Promise<ClashRunSubmitOutcome> {
   const registrations = clashRunRegistrations('on-submit');
   if (registrations.length === 0) return 'no-listener';
   const published = lastPublishedClashRun();
-  // Only the run the panel shows: a cleared or replaced result is not submitted under the new one's name.
-  if (!published || useViewerStore.getState().clashResult !== published.result) return 'no-run';
-  const events = await deliverPublished(published.result, published.context, registrations);
+  // Only the run on screen: the raw run (the panel shows it filtered by the exclusions), so an exclusion
+  // change does not make it look replaced; a cleared or newer run is not submitted under its name.
+  const state = useViewerStore.getState();
+  if (!published || state.clashRawResult !== published.result) return 'no-run';
+  // The exclusions in force now, so the host gets the findings the panel shows.
+  const context = { ...published.context, exclusionRules: [...state.clashExclusions] };
+  const events = await deliverPublished(published.result, context, registrations);
   return events.every((event) => event.ok) ? 'submitted' : 'failed';
 }

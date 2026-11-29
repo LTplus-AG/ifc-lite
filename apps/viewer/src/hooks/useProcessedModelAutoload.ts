@@ -87,7 +87,12 @@ export function useProcessedModelAutoload(): void {
         // Replay-safe (a request, no user gesture): Retry on the unsupported card may re-run it.
         if (!guardWebGpu(attempt, { replay: 'free' })) return;
         // A stable id, like a federation's slot ids: a saved view names the model by it and finds it again on reopen.
-        if (!isFederationRequest(request)) { void loadProcessedModel(request, { kind: 'primary', modelId: processedModelId(request.sha256) }).then(showStartView, startViewFailed); return; }
+        if (!isFederationRequest(request)) { void loadProcessedModel(request, { kind: 'primary', modelId: processedModelId(request.sha256) }).then(() => {
+          // The loader records a failed load on the model and resolves: that is a failed start view, never a complete one.
+          const record = useViewerStore.getState().models.get(processedModelId(request.sha256));
+          if (taken === requestsTaken && record?.loadState === 'error') startViewFailed(new Error(record.loadError ?? 'the model did not load'));
+          else showStartView();
+        }, startViewFailed); return; }
         // Its own chunk: only a host that configures a federation needs it. A newer request or primary load
         // (a file the user opens) that started while it loads wins: the federation then never starts.
         const newer = watchLoadSupersession('primary');

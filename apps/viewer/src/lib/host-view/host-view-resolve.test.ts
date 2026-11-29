@@ -53,6 +53,7 @@ const ROWS: Row[] = [
   { name: 'a ref to a single processed model by its stable id', models: [SINGLE], element: { model: SINGLE.id, globalId: SHARED }, expect: 7 },
   { name: 'an unqualified ref (older view) one open model holds', models: [ARCH, STRUCT], element: { globalId: ARCH_ONLY }, expect: 6 },
   { name: 'an unqualified ref two open models hold', models: [ARCH, STRUCT], element: { globalId: SHARED }, expect: 'ambiguous' },
+  { name: 'an unqualified ref beside a failed slot resolves in the one open model', models: [ARCH, FAILED_STRUCT], element: { globalId: SHARED }, expect: 5 },
   { name: 'an unqualified ref no open model holds', models: [ARCH, STRUCT], element: { globalId: NOWHERE }, expect: 'not-in-model' },
   { name: 'an unqualified ref in the single-model store', models: [], legacy: { [SHARED]: 9 }, element: { globalId: SHARED }, expect: 9 },
   { name: 'a qualified ref with only the single-model store', models: [], legacy: { [SHARED]: 9 }, element: { model: 'arch', globalId: SHARED }, expect: 'model-not-loaded' },

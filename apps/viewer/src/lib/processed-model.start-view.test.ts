@@ -39,6 +39,15 @@ describe('requestStillShown (the start view applies only to the request\'s own m
   });
 });
 
+describe('startViewScope: a single model', () => {
+  const A = 'a'.repeat(64);
+  const single = { sha256: A, bytes: 1, name: 'a.ifc' };
+  it('is none, never complete, when its load failed', () => {
+    assert.deepEqual(startViewScope(single, [{ id: 'processed:' + A, processedModel: { sha256: A }, loadState: 'error' }]), { state: 'none' });
+    assert.deepEqual(startViewScope(single, [{ id: 'processed:' + A, processedModel: { sha256: A }, loadState: 'complete' }]), { state: 'complete' });
+  });
+});
+
 describe('startViewScope', () => {
   const A = 'a'.repeat(64), B = 'b'.repeat(64), C = 'c'.repeat(64);
   const federation = { kind: 'federation' as const, id: 'f', slots: [

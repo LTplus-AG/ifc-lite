@@ -80,7 +80,8 @@ function findingsOf(options: ClashRunListenerOptions, legacyKey: string): Pick<C
     }
   }
   return {
-    findings: [...(entry.byLegacyKey.get(legacyKey) ?? [])],
+    // Copied item by item: a listener that edits its event must not change what later decisions report.
+    findings: (entry.byLegacyKey.get(legacyKey) ?? []).map((finding) => ({ ...finding })),
     run: { runId: entry.document.runId, createdAt: entry.document.createdAt },
   };
 }

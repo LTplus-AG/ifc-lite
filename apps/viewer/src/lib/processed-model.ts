@@ -224,7 +224,8 @@ export function startViewScope(
 ): StartViewScope {
   const list = [...models];
   if (!requestStillShown(request, list)) return { state: 'none' };
-  if (!isFederationRequest(request)) return { state: 'complete' };
+  // A single model whose load failed gets no view: the autoload reports it as failed.
+  if (!isFederationRequest(request)) return list.some(model => model.loadState === 'error') ? { state: 'none' } : { state: 'complete' };
   const loaded = new Set(list.filter(model => model.loadState !== 'error').map(model => model.id));
   const missingSlots = request.slots.map(slot => slot.slot).filter(slot => !loaded.has(slot));
   return missingSlots.length ? { state: 'partial', missingSlots } : { state: 'complete' };

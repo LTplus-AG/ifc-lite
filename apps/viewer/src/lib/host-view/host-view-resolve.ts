@@ -61,7 +61,8 @@ export function resolveElements(elements: readonly HostViewElement[]): ResolvedE
       else skip(element, 'not-in-model');
       continue;
     }
-    const holders = [...state.models.keys()].flatMap((modelId) => {
+    // A failed model is not open: it never counts as a holder (it would make a reference ambiguous).
+    const holders = [...state.models.values()].filter((m) => m.loadState !== 'error').map((m) => m.id).flatMap((modelId) => {
       const local = localId(modelId, element.globalId);
       return local === null ? [] : [toGlobalIdFromModels(state.models, modelId, local)];
     });

@@ -51,6 +51,7 @@ interface Posted { message: { source: string; type: string; payload: Record<stri
 let posted: Posted[];
 let deliver: (event: { origin: string; source: unknown; data: unknown }) => void;
 let stop: () => void;
+let camera: Camera;
 const hashes = new Map<string, string>();
 const parent = { postMessage: (message: unknown, origin: string) => { posted.push({ message: message as Posted['message'], origin }); } };
 const env: BridgeEnvironment = { target: parent, listen: (listener) => { deliver = listener; return () => {}; } };
@@ -66,7 +67,7 @@ beforeEach(() => {
   posted = [];
   hashes.clear(); hashes.set('arch', SHA); hashes.set('struct', 'b'.repeat(64));
   resetHostViewsForTests();
-  const camera = new Camera();
+  camera = new Camera();
   camera.setPosition(0, 4, 10);
   camera.setTarget(0, 0, 0);
   setGlobalRendererRef({ current: { getCamera: () => camera } as unknown as Renderer });
@@ -91,6 +92,8 @@ describe('host window-message bridge', () => {
     const [saved] = ofType('view-saved');
     assert.equal(saved.ok, true);
     const view = saved.view as { camera: { position: number[] } };
+    assert.deepEqual(view.camera.position.map((n) => Math.round(n * 1e6) / 1e6), [0, -10, 4], 'the fixture camera, Z up');
+    camera.setPosition(30, 12, -8); // move away, so the apply must put it back
     deliver({ origin: HOST, source: parent, data: { target: 'ifc-lite-viewer', id: 7, type: 'apply-view', payload: view } });
     assert.deepEqual(await replies(1), [{ id: 7, ok: true, result: { applied: { models: [], hidden: 0, isolated: null }, missingModels: [], missingElements: 0, skippedElements: [] } }]);
     deliver({ origin: HOST, source: parent, data: { target: 'ifc-lite-viewer', id: 8, type: 'capture-view' } });
@@ -102,7 +105,7 @@ describe('host window-message bridge', () => {
   it('pins a slot only when the open model holds that slot\'s result (slot id and hash)', async () => {
     hashes.set('struct', 'c'.repeat(64)); // struct holds another result than its slot names
     await notifyClashRunComplete(result, { models, presets: [], exclusions: new Set(), exclusionRules: [], tagInputs: null, rules: [], elementTypes: [] });
-    useViewerStore.setState({ clashResult: result });
+    useViewerStore.setState({ clashRawResult: result, clashResult: result });
     await submitClashRunToHost();
     const [run] = ofType('clash-run');
     const document = run.document as { manifest: { slots: Array<{ slot: string; sha256: string | null }> } };
@@ -140,7 +143,7 @@ describe('host window-message bridge', () => {
   it('sends a submitted run pinned to the federation slots, and each decision with its finding; host decisions come back silently', async () => {
     await notifyClashRunComplete(result, { models, presets: [], exclusions: new Set(), exclusionRules: [], tagInputs: null, rules: [], elementTypes: [] });
     assert.deepEqual(ofType('clash-run'), [], 'on-submit by default: nothing at publish');
-    useViewerStore.setState({ clashResult: result });
+    useViewerStore.setState({ clashRawResult: result, clashResult: result });
     assert.equal(await submitClashRunToHost(), 'submitted');
     const [run] = ofType('clash-run');
     const document = run.document as { manifest: { slots: Array<{ slot: string; sha256: string | null }> }; findings: Array<{ id: string; key: string }> };

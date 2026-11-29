@@ -47,7 +47,7 @@ const documentOf = (event: ClashRunCompleteEvent | undefined): ClashRunDocument 
 };
 
 beforeEach(() => {
-  useViewerStore.setState({ clashReviews: new Map(), clashResult: null });
+  useViewerStore.setState({ clashReviews: new Map(), clashResult: null, clashRawResult: null, clashExclusions: [] });
 });
 
 afterEach(() => {
@@ -92,6 +92,18 @@ describe('clash decisions to the host', () => {
     useViewerStore.getState().setClashReview(LEGACY_KEY, { status: 'resolved' });
     assert.deepEqual(decisions[0].findings, []);
     assert.equal(decisions[0].run, null);
+  });
+
+  it('hands each listener its own copy of the findings, so edits never reach later decisions', async () => {
+    const runs: ClashRunCompleteEvent[] = [];
+    const decisions: ClashDecisionEvent[] = [];
+    offs.push(onClashRunComplete((event) => { runs.push(event); }, SLOTS));
+    // The host edits only the first event it gets; the second must still carry the document's id.
+    offs.push(onClashDecision((event) => { if (decisions.length === 0) (event.findings[0] as { id: string }).id = 'edited-by-host'; decisions.push(event); }, SLOTS));
+    await notifyClashRunComplete(result, context);
+    useViewerStore.getState().setClashReview(LEGACY_KEY, { status: 'resolved' });
+    useViewerStore.getState().setClashReview(LEGACY_KEY, { status: 'accepted' });
+    assert.equal(decisions[1].findings[0].id, documentOf(runs[0]).findings[0].id, 'the document\'s id, not the edit');
   });
 
   it('names no findings when no run document went to listeners with those options', () => {
@@ -146,17 +158,32 @@ describe('clash runs submitted on request: failures', () => {
     const submitted: ClashRunCompleteEvent[] = [];
     offs.push(onClashRunComplete((event) => { submitted.push(event); }, { delivery: 'on-submit', resolveSlot: () => { throw new Error('host resolver bug'); } }));
     await notifyClashRunComplete(result, context);
-    useViewerStore.setState({ clashResult: result });
+    useViewerStore.setState({ clashRawResult: result, clashResult: result });
     assert.equal(await submitClashRunToHost(), 'failed');
     assert.equal(submitted.length, 1);
     assert.equal(submitted[0].ok, false);
   });
 });
 
+describe('clash runs submitted on request: with an exclusion enabled', () => {
+  it('submits the run on screen, with the findings the exclusions leave', async () => {
+    const submitted: ClashRunCompleteEvent[] = [];
+    offs.push(onClashRunComplete((event) => { submitted.push(event); }, { ...SLOTS, delivery: 'on-submit' }));
+    await notifyClashRunComplete(result, context);
+    // The panel shows the raw run filtered by an exclusion: a new object, the same run.
+    const exclusion = { id: 'x1', kind: 'elementPair' as const, a: clash.a.key, b: clash.b.key, label: 'pair', enabled: true, createdAt: 1 };
+    useViewerStore.setState({ clashRawResult: result, clashResult: { ...result, clashes: [] }, clashExclusions: [exclusion] });
+    assert.equal(await submitClashRunToHost(), 'submitted');
+    const document = documentOf(submitted[0]);
+    assert.deepEqual(document.findings, [], 'the excluded finding is left out, as on screen');
+    assert.equal(document.manifest.exclusionRules?.length, 1, 'the exclusion in force at submit is recorded');
+  });
+});
+
 describe('clash runs submitted on request: a host that registers late', () => {
   it('can be handed the run already on screen', async () => {
     await notifyClashRunComplete(result, context); // published before any host listened
-    useViewerStore.setState({ clashResult: result });
+    useViewerStore.setState({ clashRawResult: result, clashResult: result });
     const submitted: ClashRunCompleteEvent[] = [];
     offs.push(onClashRunComplete((event) => { submitted.push(event); }, { ...SLOTS, delivery: 'on-submit' }));
     assert.equal(await submitClashRunToHost(), 'submitted');
@@ -180,7 +207,7 @@ describe('clash runs submitted on request', () => {
 
     // The panel must show this run: a cleared result is not submitted.
     assert.equal(await submitClashRunToHost(), 'no-run');
-    useViewerStore.setState({ clashResult: result });
+    useViewerStore.setState({ clashRawResult: result, clashResult: result });
     assert.equal(await submitClashRunToHost(), 'submitted');
     assert.equal(everyRun.length, 1, 'the every-run listener is not called again');
     const document = documentOf(submitted[0]);

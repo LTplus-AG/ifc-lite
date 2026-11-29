@@ -584,7 +584,7 @@ fn a_huge_mesh_is_refused_with_a_bounded_weld_table() {
 #[test]
 fn a_collapse_is_reported_as_a_collapse() {
     // A 0.4 mm square bar, 40 m long, on the lattice: its cross-section collapses at level 10 (0.41
-    // steps), and the level-11 window is only 32 m wide.
+    // steps), and its length fits the base window.
     let mut c = MeshCollection::new();
     let mut rod = flat_box(5, [0.0, 0.0, 0.0], 0.0004);
     for (k, p) in rod.positions.iter_mut().enumerate() {

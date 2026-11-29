@@ -241,7 +241,7 @@ fn frame_bounds(mesh: &MeshDataJs) -> Result<[f64; 6], Refusal> {
 /// The cell that holds the box's minimum corner, and that cell's window origin
 /// in lattice steps. Cell `c` spans `[c·cell − cell/2, c·cell + cell/2)` and
 /// its window starts at the same corner, `Q_MAX` steps wide; `cell_q` is the
-/// cell size in steps (the same at every level).
+/// cell size in steps.
 fn cell_window(bounds: &[f64; 6], cell_q: i64, step: f64) -> Result<([i32; 3], [i64; 3]), Refusal> {
     let half_q = cell_q / 2;
     let mut cell = [0i32; 3];
@@ -267,9 +267,8 @@ fn cell_window(bounds: &[f64; 6], cell_q: i64, step: f64) -> Result<([i32; 3], [
     Ok((cell, window))
 }
 
-/// Where a mesh landed: its lattice level, cell and window.
+/// Where a mesh landed on the base lattice: its cell and window.
 struct Fit {
-    level: u32,
     cell: [i32; 3],
     window: [i64; 3],
 }
@@ -283,7 +282,7 @@ fn fit_mesh(mesh: &MeshDataJs, bounds: &[f64; 6], cell_q: i64, s: &mut Scratch) 
     let step = step_of(BASE_LEVEL);
     let (cell, window) = cell_window(bounds, cell_q, step)?;
     weld_mesh(mesh, window, step, s)?;
-    Ok(Fit { level: BASE_LEVEL, cell, window })
+    Ok(Fit { cell, window })
 }
 
 impl CompactBatch {
@@ -303,7 +302,7 @@ impl CompactBatch {
         s.append_lod_normals(mesh, &mut self.lod_normals);
         self.indices.extend_from_slice(&s.tris);
         let source_vertices = (mesh.positions.len() / 3) as u32;
-        self.table.extend_from_slice(&[index as u32, vertex_start, s.nodes.len() as u32, index_start, s.tris.len() as u32, fit.level, source_vertices]);
+        self.table.extend_from_slice(&[index as u32, vertex_start, s.nodes.len() as u32, index_start, s.tris.len() as u32, BASE_LEVEL, source_vertices]);
         self.windows.extend(fit.window.iter().map(|&w| w as f64));
         self.bounds.extend_from_slice(&bounds);
         self.cells.extend_from_slice(&fit.cell);

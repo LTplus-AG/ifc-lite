@@ -43,7 +43,7 @@ import { dropPageLod, MAX_PAGE_VERTICES, padded as paddedCount, retirePageLod, t
  * step. Bucket batch frames snap to the same lattice (`BATCH_ORIGIN_STEP`, scene-precision.ts), so a vertex
  * lands on one node on either path; not imported from there, which would pull an eager module into this chunk.
  */
-const ORIGIN_STEP = 2 ** -9;
+export const ORIGIN_STEP = 2 ** -9;
 
 export interface CompactPage {
   key: string;

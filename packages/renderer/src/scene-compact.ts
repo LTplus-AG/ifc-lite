@@ -78,8 +78,8 @@ export class SceneCompact {
    * nothing downstream mistakes it for a paged mesh).
    */
   take(meshes: MeshData[]): MeshData[] {
+    seedCompactFrames(this.scene, meshes); // every batch, before any page or bucket sets one: a model's first may be all f32
     if (!meshes.some((mesh) => mesh.compact)) return meshes;
-    seedCompactFrames(this.scene, meshes); // before any page or bucket of theirs sets one
     const mode = pageMode(this.scene);
     const rest: MeshData[] = [];
     for (const mesh of meshes) {
@@ -184,12 +184,12 @@ export class SceneCompact {
     // After the pages: a throw here (a bucket's GPU build) leaves these in their buckets, pending, and the pages drawn.
     // Before the trim: its shared-bucket check (compact-lod.ts) must find them.
     this.toBuckets(decoded);
-    if (this.trimAfterDrain) {
-      this.trimAfterDrain = false;
-      this.trim(device);
-    }
+    if (this.trimAfterDrain) { this.trimAfterDrain = false; this.trim(device); }
     return true;
   }
+
+  /** Models with meshes on pages or queued for them: they keep their bucket frame (compact-frames.ts). */
+  *models(): IterableIterator<number | undefined> { for (const page of this.store.batches) yield page.modelIndices?.[0]; for (const mesh of this.queue) yield mesh.modelIndex; }
 
   /**
    * The frame a highlight copy of a paged mesh is built in, so it lands on the page's own vertices:

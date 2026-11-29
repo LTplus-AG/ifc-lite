@@ -14,13 +14,16 @@
  *
  * - every page draws in its model's shared frame (`pageFrame`), where the coarsest page lattice
  *   (2^-9) holds it; else in the store origin;
- * - a stream with compact meshes fixes a model's shared frame from its first mesh before anything is
- *   paged (`seedCompactFrames`), the frame the bucket path takes from the same first mesh when every
- *   mesh goes to buckets. Without it the first f32 mesh would set it: a later one than flag-off's.
+ * - while the page code is loaded, every queued batch gives a model without a shared frame the one
+ *   its first mesh would give its first bucket (`seedCompactFrames`), before anything is paged: the
+ *   frame the bucket path takes from that same mesh when every mesh goes to buckets. Without it the
+ *   first f32 mesh to reach a bucket would set it, a later one than with compact geometry off.
  */
 
 import type { MeshData } from '@ifc-lite/geometry';
 import { compactBounds, compactRow } from '@ifc-lite/geometry/compact';
+import { ORIGIN_STEP as PAGE_ORIGIN_STEP } from './compact-store.js';
+import { unmoved } from './scene-compact-host.js';
 
 type Vec3 = [number, number, number];
 
@@ -36,8 +39,6 @@ export interface CompactFrameHost {
 /** The origin a new page of `mesh` (in lattice `window` at `step`) draws in; undefined: the store origin. */
 export type PageFrameOf = (mesh: MeshData, window: [number, number, number], step: number) => Vec3 | undefined;
 
-/** The coarsest compact lattice step (level 9): a page origin on it keeps every level's window offset exact. */
-const PAGE_ORIGIN_STEP = 2 ** -9;
 /** Index count past which the bucket path splits a mesh for streaming (`Scene.STREAMING_FRAGMENT_MAX_INDICES`). */
 const STREAM_SPLIT_INDICES = 180_000;
 /** Same snap as `automaticBatchOrigin` (scene-precision.ts): a bucket frame is a box centre on this lattice. */
@@ -45,12 +46,14 @@ const snap = (v: number): number => Math.round(v / PAGE_ORIGIN_STEP) * PAGE_ORIG
 
 /**
  * The frame a new bucket would give a compact mesh, from its encoder box (f64 `origin + position`,
- * the sums `worldBounds` takes): `automaticBatchOrigin` of the same mesh. Undefined when the bucket
- * path would split it for streaming first (its first piece's box is not known without the source).
+ * the sums `worldBounds` takes): `automaticBatchOrigin` of the same mesh. Undefined when its origin
+ * moved since it was encoded (the box no longer says where it is), or when the bucket path may split
+ * it for streaming first (its first piece's box is not known without the source; the welded index
+ * count can be below the source's, hence the margin).
  */
 function compactAutomaticFrame(mesh: MeshData): Vec3 | undefined {
   const ref = mesh.compact!;
-  if (compactRow(ref).indexCount > STREAM_SPLIT_INDICES) return undefined;
+  if (!unmoved(mesh, ref) || compactRow(ref).indexCount > STREAM_SPLIT_INDICES * 0.9) return undefined;
   const b = compactBounds(ref);
   return [snap((b[0] + b[3]) / 2), snap((b[1] + b[4]) / 2), snap((b[2] + b[5]) / 2)];
 }
@@ -62,15 +65,16 @@ function textured(mesh: MeshData): boolean {
 
 /**
  * Give each model in `meshes` without a shared frame the one its first mesh would give its first
- * bucket. Called with the meshes of a stream that carries compact ones, before any is paged; a
- * placed (moved or turned) model keeps the bucket path's own choice.
+ * bucket. Called with every queued batch while the page code is loaded, before any is paged; a
+ * placed (moved or turned) model, or a first mesh whose frame is not known here, keeps the bucket
+ * path's own choice.
  */
 export function seedCompactFrames(host: CompactFrameHost, meshes: readonly MeshData[]): void {
   let decided: Set<number> | undefined;
   for (const mesh of meshes) {
     const model = mesh.modelIndex ?? 0;
     if (host.sharedFrameOrigins.has(model) || decided?.has(model)) continue;
-    if (!mesh.compact && textured(mesh)) continue;
+    if (textured(mesh)) continue;
     (decided ??= new Set()).add(model);
     if (host.modelTranslations.isPlaced(model)) continue;
     const frame = mesh.compact ? compactAutomaticFrame(mesh) : host.bucketFrameOf(host.splitMeshForStreaming(mesh)[0]);

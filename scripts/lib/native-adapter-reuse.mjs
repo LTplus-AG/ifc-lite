@@ -6,16 +6,17 @@
  * Reusing an earlier merge-queue candidate's PASSING native-adapter verdict
  * (#12012). A stacked candidate carries the candidate ahead of it, so when its
  * own change lies outside the native adapter's inputs, both trees hold the same
- * native inputs and the second hour-long run proves nothing new (Version
- * Packages #11546 and #11929 on 2026-11-29: runs 46249397867 and 46249620427,
- * trees df6fb20a57 and f38e98067d, which differ only in
+ * trigger-equivalent inputs and the second hour-long run proves nothing new
+ * (Version Packages #11546 and #11929 on 2026-11-29: runs 46249397867 and
+ * 46249620427, trees df6fb20a57 and f38e98067d, which differ only in
  * apps/viewer/src/lib/foreign-script-noise{,.test}.ts).
  *
- * THE INPUT SET. Every tracked file of the candidate's tree (git blob ids, so
- * byte identity, plus the file mode) that matches:
+ * THE INPUT SET: trigger-equivalent, not "every byte the lane could read". It
+ * is every tracked file of the tree (git blob id and mode, so byte identity)
+ * that matches:
  *   - geometry-platform.yml's `on.pull_request.paths`, the FULL list a labelled
  *     PR runs on (a superset of the batch list, BATCH_EXCLUDE not removed), and
- *     BATCH_KEEP;
+ *     BATCH_KEEP: what already decides whether the lane must run;
  *   - the workflows that drive the job: geometry-platform.yml, test.yml and
  *     every workflow or local action geometry-platform.yml calls;
  *   - every `scripts/` file geometry-platform.yml names, the batch decision CLI,
@@ -23,20 +24,28 @@
  *   - the toolchain pins (TOOLCHAIN_PINS): rust-toolchain.toml, pnpm-lock.yaml
  *     (the lane runs `pnpm install --frozen-lockfile`), package.json and any
  *     node version file.
- * The hash is sha256 over a version line and one `mode oid path` row per file,
- * sorted by path. A file added to or removed from the set changes it too.
+ * A file the lane reads outside that set is a gap in the trigger list too, and
+ * belongs in `on.pull_request.paths`. The hash is sha256 over a version line and
+ * one `mode oid path` row per file, sorted by path; adding or removing a file in
+ * the set changes it.
  *
- * WHICH VERDICT. Only one this module can prove, from the GitHub API:
+ * WHICH VERDICT. Only one this module can prove, from the GitHub API and git:
  *   - recorded by a Test run (test.yml) of THIS repository, head repository
- *     included, on a `pull_request` from a mergify/merge-queue/ branch, created
- *     no more than MAX_AGE_MS ago and EARLIER than this run (a lower run id), so
- *     two candidates never wait on each other;
- *   - whose `native-adapter-inputs-<hash>` artifact names this exact hash;
+ *     included, on a `pull_request` from a mergify/merge-queue/ branch that
+ *     mergify[bot] both started and triggered (MERGIFY_ACTOR), created no more
+ *     than MAX_AGE_MS ago and EARLIER than this run (a lower run id), so two
+ *     candidates never wait on each other;
  *   - whose VERDICT_JOB completed with `success` in the run's latest attempt.
  *     That job runs only after the native adapter itself ran, and fails unless
  *     it passed, so a failed, cancelled or skipped (itself reused) adapter
- *     never counts, and a verdict is reused from the run that executed it only.
- * Anything else, an API error included, answers "run the adapter".
+ *     never counts, and a verdict is reused from the run that executed it only;
+ *   - whose inputs THIS run re-derives (verifySource): the run's head commit,
+ *     fetched by sha, has the tree its `tested-tree-<tree>` artifact names, and
+ *     that tree hashes, with this run's code, to this run's hash. The
+ *     `native-adapter-inputs-<hash>` artifact only finds candidates; its name is
+ *     never trusted, so a run with a tampered test.yml (hashed, so another
+ *     hash) cannot stand in for one with ours.
+ * Anything else, an API or git error included, answers "run the adapter".
  */
 
 import { createHash } from 'node:crypto';
@@ -44,6 +53,7 @@ import { execFileSync } from 'node:child_process';
 import { BATCH_KEEP, scriptImports } from './native-adapter-batch.mjs';
 import { matchesAny } from './ci-path-coverage.mjs';
 import { jobBlock, WORKFLOW } from './native-adapter-nightly.mjs';
+import { jobCondition } from './workflow-job-condition.mjs';
 
 export const TEST_WORKFLOW = '.github/workflows/test.yml';
 export const TRIGGERS_CLI = 'scripts/check-native-adapter-triggers.mjs';
@@ -55,7 +65,11 @@ export const INPUTS_ARTIFACT_PREFIX = 'native-adapter-inputs-';
 export const VERDICT_JOB = 'Native adapter verdict';
 export const VERDICT_JOB_ID = 'native-adapter-verdict';
 export const REUSE_JOB_ID = 'native-adapter-reuse';
+export const DRY_JOB_ID = 'native-adapter-reuse-dry';
 export const SHADOW_JOB_ID = 'native-adapter-reuse-shadow';
+/** The only actor whose batch runs a verdict may come from: the merge queue itself. */
+export const MERGIFY_ACTOR = 'mergify[bot]';
+export const TREE_ARTIFACT_PREFIX = 'tested-tree-';
 export const TOOLCHAIN_PINS = ['rust-toolchain.toml', 'pnpm-lock.yaml', 'package.json', '.nvmrc', '.node-version', '.tool-versions'];
 export const HASH_VERSION = 'native-adapter-inputs v1';
 /** A queue candidate's run ahead is minutes old; a day-old verdict is not the one ahead of it. */
@@ -137,6 +151,9 @@ export function judgeRun({ run, jobs, repo, ownRunId, now, maxAgeMs = MAX_AGE_MS
   if (run.repository?.full_name !== repo || run.head_repository?.full_name !== repo) return reject(`not a run of ${repo} on its own branch`);
   if (run.path !== TEST_WORKFLOW) return reject(`a ${run.path} run, not ${TEST_WORKFLOW}`);
   if (run.event !== 'pull_request' || !String(run.head_branch ?? '').startsWith(BATCH_BRANCH_PREFIX)) return reject('not a merge-queue batch run');
+  // No ruleset protects mergify/merge-queue/* branches: anyone with write access can push one.
+  if (run.actor?.login !== MERGIFY_ACTOR || run.triggering_actor?.login !== MERGIFY_ACTOR) return reject(`started by ${run.actor?.login ?? '?'} / ${run.triggering_actor?.login ?? '?'}, not ${MERGIFY_ACTOR}`);
+  if (!/^[0-9a-f]{40}$/.test(String(run.head_sha))) return reject('no valid head sha');
   const created = Date.parse(run.created_at);
   if (!Number.isFinite(created) || now - created > maxAgeMs) return reject('older than the reuse window');
   if (jobs === undefined) return { state: 'identity' };
@@ -151,13 +168,17 @@ export function judgeRun({ run, jobs, repo, ownRunId, now, maxAgeMs = MAX_AGE_MS
 
 /**
  * Whether this run may reuse an earlier passing verdict for inputs `hash`.
- * `api(path)` returns parsed JSON or throws. Polls every `pollMs` while a
- * candidate is pending, until `waitMs`. Returns { reuse, runId?, reason, judged }.
+ * `api(path)` returns parsed JSON or throws; `verifySource(run)` re-derives a
+ * passing run's inputs ({ ok, reason }, see sourceVerifier). Polls every
+ * `pollMs` while a candidate is pending, until `waitMs`. Returns
+ * { reuse, runId?, reason, judged, waitedMs }.
  */
-export async function decideReuse({ hash, repo, ownRunId, api, now = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), waitMs = 0, pollMs = 120_000, log = () => {} }) {
+export async function decideReuse({ hash, repo, ownRunId, api, verifySource, now = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), waitMs = 0, pollMs = 120_000, log = () => {} }) {
+  if (typeof verifySource !== 'function') throw new Error('decideReuse needs verifySource: an artifact name alone proves nothing');
   if (!SHA256.test(String(hash))) return { reuse: false, reason: `no valid input hash (${JSON.stringify(hash)})`, judged: [] };
   if (!Number.isSafeInteger(ownRunId) || ownRunId <= 0) return { reuse: false, reason: 'no valid run id for this run', judged: [] };
-  const deadline = now() + waitMs;
+  const started = now();
+  const deadline = started + waitMs;
   const name = `${INPUTS_ARTIFACT_PREFIX}${hash}`;
   const rejected = new Map();
   for (;;) {
@@ -181,21 +202,81 @@ export async function decideReuse({ hash, repo, ownRunId, api, now = Date.now, s
         if (Number.isSafeInteger(jobs.total_count) && jobs.total_count > jobs.jobs.length) throw new Error(`run ${id} has ${jobs.total_count} jobs, more than one page`);
         verdict = judgeRun({ run, jobs: jobs.jobs, repo, ownRunId, now: now() });
       }
+      if (verdict.state === 'pass') {
+        const source = verifySource(run);
+        if (!source?.ok) verdict = { state: 'reject', reason: `its inputs do not re-derive to this hash (${source?.reason ?? 'no answer'})` };
+      }
       if (verdict.state === 'reject') rejected.set(id, verdict.reason);
       judged.push({ runId: id, ...verdict });
     }
     const pass = judged.find((j) => j.state === 'pass');
-    if (pass) return { reuse: true, runId: pass.runId, reason: `run ${pass.runId} passed the native adapter on these inputs`, judged };
+    if (pass) return { reuse: true, runId: pass.runId, reason: `run ${pass.runId} passed the native adapter on these inputs`, judged, waitedMs: now() - started };
     const pending = judged.filter((j) => j.state === 'pending');
     const why = judged.map((j) => `run ${j.runId}: ${j.reason}`).join('; ');
-    if (pending.length === 0) return { reuse: false, reason: judged.length === 0 ? 'no earlier run recorded these inputs' : `no earlier run passed on these inputs (${why})`, judged };
-    if (now() >= deadline) return { reuse: false, reason: `still waiting when the wait ended (${why})`, judged };
+    if (pending.length === 0) return { reuse: false, reason: judged.length === 0 ? 'no earlier run recorded these inputs' : `no earlier run passed on these inputs (${why})`, judged, waitedMs: now() - started };
+    if (now() >= deadline) return { reuse: false, reason: `still waiting when the wait ended (${why})`, judged, waitedMs: now() - started };
     log(`waiting on ${pending.map((j) => `run ${j.runId} (${j.reason})`).join(', ')}`);
     await sleep(pollMs);
   }
 }
 
+/**
+ * Re-derives a candidate run's inputs: its `tested-tree-<tree>` artifact names
+ * exactly one tree, its head commit (fetched by sha) has that tree, so the run
+ * tested its own head and main had not moved under it, and that tree hashes,
+ * with THIS run's code, to `hash`. `fetchCommit(sha)` makes the commit local.
+ */
+export function sourceVerifier({ root, repo, hash, api, eventPaths, fetchCommit }) {
+  const cache = new Map();
+  return (run) => {
+    if (cache.has(run.id)) return cache.get(run.id);
+    let answer;
+    try {
+      const page = api(`repos/${repo}/actions/runs/${run.id}/artifacts?per_page=100`);
+      if (!page || !Array.isArray(page.artifacts)) throw new Error('the artifacts response carried no artifact list');
+      if (Number.isSafeInteger(page.total_count) && page.total_count > page.artifacts.length) throw new Error(`run ${run.id} has more than one page of artifacts`);
+      const trees = [...new Set(page.artifacts.filter((a) => a?.expired !== true && String(a?.name).startsWith(TREE_ARTIFACT_PREFIX)).map((a) => a.name.slice(TREE_ARTIFACT_PREFIX.length)))];
+      if (trees.length !== 1 || !/^[0-9a-f]{40}$/.test(trees[0])) throw new Error(`${trees.length} tested-tree artifacts`);
+      fetchCommit(run.head_sha);
+      const headTree = execFileSync('git', ['-C', root, 'rev-parse', `${run.head_sha}^{tree}`], { encoding: 'utf8' }).trim();
+      if (headTree !== trees[0]) throw new Error(`it tested tree ${trees[0].slice(0, 12)}, not its head's ${headTree.slice(0, 12)}`);
+      const derived = hashTree(root, run.head_sha, eventPaths).hash;
+      answer = derived === hash ? { ok: true, reason: `tree ${headTree.slice(0, 12)} hashes to ${hash.slice(0, 12)}` } : { ok: false, reason: `its tree hashes to ${derived.slice(0, 12)}` };
+    } catch (err) {
+      answer = { ok: false, reason: err.message.split('\n')[0] };
+    }
+    cache.set(run.id, answer);
+    return answer;
+  };
+}
+
+/** Why `reuse`/`reused_run` outputs cannot stand for a verdict, or null when they can. */
+export function reusedRunProblem(reuse, reusedRun) {
+  if (reuse !== 'true') return null;
+  return /^[0-9]+$/.test(String(reusedRun ?? '')) ? null : `reuse=true names no numeric reused_run (${JSON.stringify(reusedRun ?? '')})`;
+}
+
+/**
+ * The shadow comparison: the dry `--decide` job's answer against this run's
+ * own native adapter. MATCH only when it would have reused AND the adapter
+ * that ran passed; every other answer is a MISMATCH, and a reuse that the
+ * adapter's own failure contradicts says DISAGREES.
+ */
+export function shadowLine({ dryResult, reuse, reusedRun, waited, reason, own }) {
+  const w = /^[0-9]+$/.test(String(waited ?? '')) ? `${waited} s` : 'unknown time';
+  if (dryResult !== 'success' || (reuse !== 'true' && reuse !== 'false')) return `MISMATCH: the shadow decision did not report (job ${dryResult || 'unknown'}); this run's own native adapter: ${own}`;
+  const bad = reusedRunProblem(reuse, reusedRun);
+  if (bad) return `MISMATCH: ${bad}, which the aggregate would fail; this run's own native adapter: ${own}`;
+  if (reuse === 'true') {
+    return own === 'success'
+      ? `MATCH: would have reused run ${reusedRun} after waiting ${w}; this run's own native adapter: success (agrees)`
+      : `MISMATCH: would have reused run ${reusedRun} after waiting ${w}, but this run's own native adapter: ${own} (DISAGREES)`;
+  }
+  return `MISMATCH: would have run the adapter after waiting ${w} (${reason || 'no reason given'}); this run's own native adapter: ${own}`;
+}
+
 const has = (block, line) => block.split('\n').some((l) => l === line);
+const BATCH_TRIGGERED = "needs.changes.outputs.batch == 'true' && needs.changes.outputs.noop != 'true' && needs.changes.outputs.native_adapter != 'false' && needs.changes.outputs.native_inputs != ''";
 
 /**
  * The native-adapter call's whole gate: the batch decision, then `!cancelled()`
@@ -205,21 +286,59 @@ const has = (block, line) => block.split('\n').some((l) => l === line);
  */
 export const reuseGate = (batchIf) => `${batchIf} && !cancelled() && needs.changes.result == 'success' && needs.native-adapter-reuse.outputs.reuse != 'true'`;
 
-/** test.yml's reuse wiring: the gate, the verdict job and the aggregate. Only an `on` switch can skip the adapter. */
+/** The exact `if:` of each reuse job, compared whole after parsing, so `== 'on' || true` is refused. */
+export const REUSE_CONDITIONS = {
+  [REUSE_JOB_ID]: `${BATCH_TRIGGERED} && vars.${REUSE_VAR} == 'on'`,
+  [DRY_JOB_ID]: `${BATCH_TRIGGERED} && vars.${REUSE_VAR} == 'shadow'`,
+  [SHADOW_JOB_ID]: `${BATCH_TRIGGERED} && vars.${REUSE_VAR} == 'shadow' && !cancelled()`,
+  [VERDICT_JOB_ID]: "needs.changes.outputs.batch == 'true' && needs.changes.outputs.native_inputs != '' && !cancelled() && needs.native-adapter.result != 'skipped'",
+};
+/** The `changes` step that hashes the inputs; only a set switch runs it. */
+export const HASH_STEP_IF = `(vars.${REUSE_VAR} == 'on' || vars.${REUSE_VAR} == 'shadow') && (steps.lane.outputs.batch == 'true' || startsWith(github.head_ref, 'mergify/merge-queue/')) && steps.noop.outputs.noop != 'true' && steps.nativeadapter.outputs.native_adapter != 'false'`;
+/** Lines the aggregate must carry: reuse and verdict are evidence, the adapter is judged, a skip needs a numeric reused run. */
+export const AGGREGATE_LINES = [
+  '              native-adapter-reuse|native-adapter-verdict)',
+  '          na_result="${{ needs.native-adapter.result }}"',
+  '          na_reuse="${{ needs.native-adapter-reuse.outputs.reuse }}"',
+  '          reused_run="${{ needs.native-adapter-reuse.outputs.reused_run }}"',
+  '          if [[ "$na_result" == skipped && "$na_batch" == true && "$na_noop" != true && "$na_decision" != false ]]; then',
+  '            if [[ "$na_reuse" == true && "$reused_run" =~ ^[0-9]+$ ]]; then',
+];
+
+/** test.yml's reuse wiring: the gates, the dry and shadow jobs, the verdict job and the aggregate. */
 export function reuseWiringProblems(testText) {
   const out = [];
-  const reuse = jobBlock(testText, REUSE_JOB_ID);
-  const shadow = jobBlock(testText, SHADOW_JOB_ID);
-  const verdict = jobBlock(testText, VERDICT_JOB_ID);
-  const caller = jobBlock(testText, 'native-adapter') ?? '';
-  if (reuse === null) return [`${TEST_WORKFLOW}: no ${REUSE_JOB_ID} job, which the native-adapter call's reuse gate reads`];
-  if (!reuse.includes(`vars.${REUSE_VAR} == 'on'`)) out.push(`${TEST_WORKFLOW}: ${REUSE_JOB_ID} must run only with ${REUSE_VAR}=on; shadow and unset must never gate the adapter`);
-  if (!has(caller, '    needs: [changes, native-adapter-reuse]')) out.push(`${TEST_WORKFLOW}: the native-adapter call must need exactly [changes, native-adapter-reuse]; the shadow job must not delay it`);
-  if (shadow === null || !shadow.includes(`vars.${REUSE_VAR} == 'shadow'`) || !has(shadow, '    continue-on-error: true')) out.push(`${TEST_WORKFLOW}: ${SHADOW_JOB_ID} must exist, run only with ${REUSE_VAR}=shadow and be continue-on-error`);
-  if (verdict === null || !has(verdict, `    name: ${VERDICT_JOB}`) || !has(verdict, '    needs: [changes, native-adapter]') || !verdict.includes("needs.native-adapter.result != 'skipped'") || !verdict.includes('[ "$NATIVE_ADAPTER_RESULT" = success ]')) {
-    out.push(`${TEST_WORKFLOW}: ${VERDICT_JOB_ID} must be named "${VERDICT_JOB}", need [changes, native-adapter], skip when the adapter was skipped and fail unless it passed; a reused verdict must never be recorded as a run one`);
+  const bad = (msg) => out.push(`${TEST_WORKFLOW}: ${msg}`);
+  for (const [id, expected] of Object.entries(REUSE_CONDITIONS)) {
+    const block = jobBlock(testText, id);
+    if (block === null) { bad(`no ${id} job`); continue; }
+    let cond;
+    try { cond = jobCondition(block, id)?.replace(/\s+/g, ' ') ?? null; } catch (err) { bad(err.message); continue; }
+    if (cond !== expected) bad(`${id} must be gated on exactly: if: ${expected} (found ${JSON.stringify(cond)})`);
   }
-  const needs = (jobBlock(testText, 'test') ?? '').match(/^ {4}needs: \[([^\]]*)\]/m);
-  if (!needs || !needs[1].split(',').map((s) => s.trim()).includes(REUSE_JOB_ID)) out.push(`${TEST_WORKFLOW}: the Build + WASM + Rust + Node aggregate must need ${REUSE_JOB_ID}, so a reuse is judged and reported`);
+  const reuse = jobBlock(testText, REUSE_JOB_ID) ?? '';
+  const dry = jobBlock(testText, DRY_JOB_ID) ?? '';
+  const shadow = jobBlock(testText, SHADOW_JOB_ID) ?? '';
+  const verdict = jobBlock(testText, VERDICT_JOB_ID) ?? '';
+  const caller = jobBlock(testText, 'native-adapter') ?? '';
+  if (!has(caller, '    needs: [changes, native-adapter-reuse]')) bad('the native-adapter call must need exactly [changes, native-adapter-reuse]; the shadow jobs must not delay it');
+  for (const [id, block] of [[REUSE_JOB_ID, reuse], [DRY_JOB_ID, dry]]) {
+    if (!has(block, '    needs: changes') || !has(block, `        run: node ${REUSE_CLI} --decide`)) bad(`${id} must need only changes and run node ${REUSE_CLI} --decide (shadow exercises the on path)`);
+  }
+  if (!has(dry, '    continue-on-error: true') || !has(shadow, '    continue-on-error: true')) bad(`${DRY_JOB_ID} and ${SHADOW_JOB_ID} must be continue-on-error`);
+  if (!has(shadow, `    needs: [changes, native-adapter, ${DRY_JOB_ID}]`) || !has(shadow, `        run: node ${REUSE_CLI} --shadow`)) bad(`${SHADOW_JOB_ID} must need [changes, native-adapter, ${DRY_JOB_ID}] and run --shadow`);
+  // Nothing on the verdict path may wait on the dry decision.
+  for (const m of testText.matchAll(/^ {4}needs: \[([^\]]*)\]/gm)) {
+    if (m[1].split(',').map((x) => x.trim()).includes(DRY_JOB_ID) && m[0] !== `    needs: [changes, native-adapter, ${DRY_JOB_ID}]`) bad(`only ${SHADOW_JOB_ID} may need ${DRY_JOB_ID}`);
+  }
+  if (!has(verdict, `    name: ${VERDICT_JOB}`) || !has(verdict, '    needs: [changes, native-adapter]') || !has(verdict, '          [ "$NATIVE_ADAPTER_RESULT" = success ]')) {
+    bad(`${VERDICT_JOB_ID} must be named "${VERDICT_JOB}", need [changes, native-adapter] and fail unless the adapter passed; a reused verdict must never be recorded as a run one`);
+  }
+  const step = testText.match(/^ {6}- name: [^\n]*\n {8}id: nativeinputs\n((?: {8}.*\n)+)/m);
+  if (!step || !has(step[1], `        if: ${HASH_STEP_IF}`) || !has(step[1], '        continue-on-error: true')) bad(`the nativeinputs step must be continue-on-error and gated on exactly: if: ${HASH_STEP_IF}`);
+  const aggregate = jobBlock(testText, 'test') ?? '';
+  const needs = aggregate.match(/^ {4}needs: \[([^\]]*)\]/m)?.[1].split(',').map((x) => x.trim()) ?? [];
+  for (const id of [REUSE_JOB_ID, VERDICT_JOB_ID]) if (!needs.includes(id)) bad(`the Build + WASM + Rust + Node aggregate must need ${id}, so a reuse is reported and checked`);
+  for (const line of AGGREGATE_LINES) if (!has(aggregate, line)) bad(`the aggregate must carry: ${line.trim()}`);
   return out;
 }

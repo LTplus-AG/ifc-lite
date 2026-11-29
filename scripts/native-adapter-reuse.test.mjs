@@ -9,8 +9,10 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { eventPaths } from './check-native-adapter-triggers.mjs';
 import {
-  decideReuse, hashTree, inputsHash, INPUTS_ARTIFACT_PREFIX, judgeRun, reuseWiringProblems, selectInputs, TEST_WORKFLOW, treeEntries, VERDICT_JOB,
+  AGGREGATE_LINES, decideReuse, hashTree, inputsHash, INPUTS_ARTIFACT_PREFIX, judgeRun, reusedRunProblem, reuseWiringProblems, selectInputs, shadowLine,
+  sourceVerifier, TEST_WORKFLOW, treeEntries, VERDICT_JOB,
 } from './lib/native-adapter-reuse.mjs';
+import { jobBlock } from './lib/native-adapter-nightly.mjs';
 
 const REPO = join(import.meta.dirname, '..');
 const FIXTURE = JSON.parse(readFileSync(join(import.meta.dirname, 'lib/__fixtures__/native-adapter-reuse/queue-11546-11929.json'), 'utf8'));
@@ -50,10 +52,12 @@ function fakeApi(hash, runs, calls = []) {
 const batchRun = (id, extra = {}) => ({
   id, run_attempt: 1, status: 'completed', conclusion: 'success', event: 'pull_request', path: TEST_WORKFLOW,
   head_branch: 'mergify/merge-queue/af39141097', created_at: '2026-11-29T09:50:52Z',
-  repository: { full_name: REPO_NAME }, head_repository: { full_name: REPO_NAME }, ...extra,
+  repository: { full_name: REPO_NAME }, head_repository: { full_name: REPO_NAME },
+  actor: { login: 'mergify[bot]' }, triggering_actor: { login: 'mergify[bot]' }, head_sha: FIXTURE.heads.a, ...extra,
 });
+const VERIFIED = () => ({ ok: true, reason: 'stub: re-derived' });
 const verdict = (conclusion, status = 'completed') => [{ name: 'Native adapter (merge-queue batch) / native-adapter', status: 'completed', conclusion: 'success', run_attempt: 1 }, { name: VERDICT_JOB, status, conclusion: status === 'completed' ? conclusion : null, run_attempt: 1 }];
-const decide = (hash, runs, extra = {}) => decideReuse({ hash, repo: REPO_NAME, ownRunId: FIXTURE.runs.b, api: fakeApi(hash, runs), now: () => NOW, sleep: async () => {}, ...extra });
+const decide = (hash, runs, extra = {}) => decideReuse({ hash, repo: REPO_NAME, ownRunId: FIXTURE.runs.b, api: fakeApi(hash, runs), verifySource: VERIFIED, now: () => NOW, sleep: async () => {}, ...extra });
 
 // ---------------------------------------------------------------- the hash
 
@@ -117,7 +121,7 @@ test('a genuine native input change finds no verdict and schedules the adapter',
   const changed = hashOf(withChanges({ ...side('b'), 'Cargo.lock': { ...entryOf('Cargo.lock'), oid: FAKE_OID } }));
   // The run ahead recorded the old hash only.
   const api = fakeApi(FIXTURE.hash, [{ run: batchRun(FIXTURE.runs.a), jobs: verdict('success') }]);
-  const d = await decideReuse({ hash: changed, repo: REPO_NAME, ownRunId: FIXTURE.runs.b, api, now: () => NOW });
+  const d = await decideReuse({ hash: changed, repo: REPO_NAME, ownRunId: FIXTURE.runs.b, api, verifySource: VERIFIED, now: () => NOW });
   assert.equal(d.reuse, false);
   assert.match(d.reason, /no earlier run recorded these inputs/); // @source-text-assertion-ok matches a decision's reason or a tree path, not source text
 });
@@ -142,6 +146,10 @@ test('only an earlier batch run of this repository counts', async () => {
     'a plain PR branch': batchRun(FIXTURE.runs.a, { head_branch: 'fix/thing' }),
     'a push': batchRun(FIXTURE.runs.a, { event: 'push' }),
     'a stale run': batchRun(FIXTURE.runs.a, { created_at: '2026-11-27T09:50:52Z' }),
+    // No ruleset protects mergify/merge-queue/*: a write-access push there is not the queue.
+    'a batch branch a person pushed': batchRun(FIXTURE.runs.a, { actor: { login: 'someone' }, triggering_actor: { login: 'someone' } }),
+    'a batch run a person re-ran': batchRun(FIXTURE.runs.a, { triggering_actor: { login: 'someone' } }),
+    'no head sha': batchRun(FIXTURE.runs.a, { head_sha: null }),
   };
   for (const [what, run] of Object.entries(cases)) {
     const d = await decide(FIXTURE.hash, [{ run, jobs: verdict('success') }]);
@@ -177,7 +185,7 @@ test('a passing run behind a failed one is still found; a doubt is never a pass'
   ]);
   assert.equal(d.reuse, true);
   assert.equal(d.runId, z);
-  await assert.rejects(decideReuse({ hash: FIXTURE.hash, repo: REPO_NAME, ownRunId: FIXTURE.runs.b, api: () => { throw new Error('HTTP 403'); } }), /HTTP 403/);
+  await assert.rejects(decideReuse({ hash: FIXTURE.hash, repo: REPO_NAME, ownRunId: FIXTURE.runs.b, api: () => { throw new Error('HTTP 403'); }, verifySource: VERIFIED }), /HTTP 403/);
   for (const hash of ['', undefined, 'abc', FIXTURE.hash.toUpperCase()]) assert.equal((await decide(hash, [])).reuse, false, String(hash));
   // Two verdict jobs, or one from another attempt, are not a verdict.
   assert.equal(judgeRun({ run: batchRun(FIXTURE.runs.a), jobs: [...verdict('success'), ...verdict('success').slice(1)], repo: REPO_NAME, ownRunId: FIXTURE.runs.b, now: NOW }).state, 'reject');
@@ -185,26 +193,135 @@ test('a passing run behind a failed one is still found; a doubt is never a pass'
   // A job list longer than one page cannot be read whole.
   const api = fakeApi(FIXTURE.hash, [{ run: batchRun(FIXTURE.runs.a), jobs: verdict('success') }]);
   const paged = (path) => (path.includes('/jobs') ? { ...api(path), total_count: 150 } : api(path));
-  await assert.rejects(decideReuse({ hash: FIXTURE.hash, repo: REPO_NAME, ownRunId: FIXTURE.runs.b, api: paged, now: () => NOW }), /more than one page/);
+  await assert.rejects(decideReuse({ hash: FIXTURE.hash, repo: REPO_NAME, ownRunId: FIXTURE.runs.b, api: paged, verifySource: VERIFIED, now: () => NOW }), /more than one page/);
+});
+
+// ---------------------------------------------------------------- the source
+
+test('a passing verdict whose inputs do not re-derive is never reused', async () => {
+  const runs = [{ run: batchRun(FIXTURE.runs.a), jobs: verdict('success') }];
+  const d = await decide(FIXTURE.hash, runs, { verifySource: () => ({ ok: false, reason: 'its tree hashes to 0123456789ab' }) });
+  assert.equal(d.reuse, false);
+  assert.match(d.reason, /do not re-derive/); // @source-text-assertion-ok matches a decision's reason, not source text
+  // Only a passing candidate is re-derived, once per run however long the wait.
+  const seen = [];
+  await decide(FIXTURE.hash, [{ run: batchRun(FIXTURE.runs.a), jobs: verdict('failure') }], { verifySource: (r) => { seen.push(r.id); return VERIFIED(); } });
+  assert.deepEqual(seen, []);
+  await assert.rejects(decideReuse({ hash: FIXTURE.hash, repo: REPO_NAME, ownRunId: FIXTURE.runs.b, api: fakeApi(FIXTURE.hash, runs) }), /needs verifySource/);
+});
+
+/** sourceVerifier over this clone's git, with the run's artifact list faked. */
+function verifier(hash, artifacts, fetched = []) {
+  const api = (path) => {
+    assert.match(path, /actions\/runs\/\d+\/artifacts/); // @source-text-assertion-ok matches an API path, not source text
+    return { total_count: artifacts.length, artifacts };
+  };
+  return sourceVerifier({ root: REPO, repo: REPO_NAME, hash, api, eventPaths, fetchCommit: (sha) => fetched.push(sha) });
+}
+const treeArtifact = (tree) => ({ name: `tested-tree-${tree}`, expired: false });
+const hasCommit = (sha) => { try { execFileSync('git', ['-C', REPO, 'cat-file', '-e', `${sha}^{commit}`], { stdio: 'ignore' }); return true; } catch { return false; } };
+
+test('the recorded run ahead re-derives to the stacked candidate\'s hash from its own tree', (t) => {
+  if (!hasCommit(FIXTURE.heads.a)) {
+    t.skip('the merge-queue head commit is not in this clone; the stubbed cases below cover the decisions');
+    return;
+  }
+  const fetched = [];
+  const ok = verifier(FIXTURE.hash, [treeArtifact(FIXTURE.trees.a), { name: 'build-output', expired: false }], fetched)(batchRun(FIXTURE.runs.a));
+  assert.deepEqual(ok, { ok: true, reason: `tree ${FIXTURE.trees.a.slice(0, 12)} hashes to ${FIXTURE.hash.slice(0, 12)}` });
+  assert.deepEqual(fetched, [FIXTURE.heads.a]);
+  // A run whose artifact name claims our hash but whose tree carries another test.yml (or anything hashed) hashes elsewhere.
+  const forged = verifier('0'.repeat(64), [treeArtifact(FIXTURE.trees.a)])(batchRun(FIXTURE.runs.a));
+  assert.equal(forged.ok, false);
+  assert.match(forged.reason, new RegExp(`its tree hashes to ${FIXTURE.hash.slice(0, 12)}`)); // @source-text-assertion-ok matches a decision's reason, not source text
+  // It must have tested its own head: another recorded tree, or two of them, is no proof.
+  assert.equal(verifier(FIXTURE.hash, [treeArtifact(FIXTURE.trees.b)])(batchRun(FIXTURE.runs.a)).ok, false);
+  assert.equal(verifier(FIXTURE.hash, [treeArtifact(FIXTURE.trees.a), treeArtifact(FIXTURE.trees.b)])(batchRun(FIXTURE.runs.a)).ok, false);
+});
+
+test('source verification fails closed on a missing tree, a failed fetch or a short page', () => {
+  assert.equal(verifier(FIXTURE.hash, [])(batchRun(FIXTURE.runs.a)).ok, false);
+  assert.equal(verifier(FIXTURE.hash, [{ ...treeArtifact(FIXTURE.trees.a), expired: true }])(batchRun(FIXTURE.runs.a)).ok, false);
+  const failingFetch = sourceVerifier({ root: REPO, repo: REPO_NAME, hash: FIXTURE.hash, api: () => ({ artifacts: [treeArtifact(FIXTURE.trees.a)] }), eventPaths, fetchCommit: () => { throw new Error('fatal: remote error'); } });
+  assert.deepEqual(failingFetch(batchRun(FIXTURE.runs.a)), { ok: false, reason: 'fatal: remote error' });
+  const paged = sourceVerifier({ root: REPO, repo: REPO_NAME, hash: FIXTURE.hash, api: () => ({ total_count: 200, artifacts: [treeArtifact(FIXTURE.trees.a)] }), eventPaths, fetchCommit: () => {} });
+  assert.equal(paged(batchRun(FIXTURE.runs.a)).ok, false);
+  const noCommit = sourceVerifier({ root: REPO, repo: REPO_NAME, hash: FIXTURE.hash, api: () => ({ artifacts: [treeArtifact(FIXTURE.trees.a)] }), eventPaths, fetchCommit: () => {} });
+  assert.equal(noCommit(batchRun(FIXTURE.runs.a, { head_sha: 'e'.repeat(40) })).ok, false);
+});
+
+// ---------------------------------------------------------------- shadow
+
+test('the shadow line says MATCH only for a reuse the adapter that ran agrees with', () => {
+  const base = { dryResult: 'success', reuse: 'true', reusedRun: '46249397867', waited: '1260', reason: 'run 46249397867 passed', own: 'success' };
+  assert.equal(shadowLine(base), "MATCH: would have reused run 46249397867 after waiting 1260 s; this run's own native adapter: success (agrees)");
+  assert.match(shadowLine({ ...base, own: 'failure' }), /^MISMATCH: .*\(DISAGREES\)$/); // @source-text-assertion-ok matches a report line, not source text
+  assert.match(shadowLine({ ...base, reuse: 'false', reason: 'no earlier run recorded these inputs' }), /^MISMATCH: would have run the adapter after waiting 1260 s \(no earlier run recorded/); // @source-text-assertion-ok matches a report line, not source text
+  assert.match(shadowLine({ ...base, reusedRun: '' }), /^MISMATCH: reuse=true names no numeric reused_run/); // @source-text-assertion-ok matches a report line, not source text
+  assert.match(shadowLine({ ...base, dryResult: 'failure', reuse: '' }), /^MISMATCH: the shadow decision did not report \(job failure\)/); // @source-text-assertion-ok matches a report line, not source text
+  assert.equal(reusedRunProblem('false', ''), null);
+  assert.equal(reusedRunProblem('true', '46249397867'), null);
+  for (const bad of ['', 'abc', '1; rm -rf /', undefined]) assert.notEqual(reusedRunProblem('true', bad), null, String(bad));
 });
 
 // ---------------------------------------------------------------- the wiring
 
-test('test.yml wires reuse behind NATIVE_ADAPTER_REUSE=on only', () => {
-  const text = readFileSync(join(REPO, TEST_WORKFLOW), 'utf8');
-  assert.deepEqual(reuseWiringProblems(text), []);
+const TEXT = readFileSync(join(REPO, TEST_WORKFLOW), 'utf8');
+
+test('test.yml wires reuse behind NATIVE_ADAPTER_REUSE=on, and shadow runs the same decision', () => {
+  assert.deepEqual(reuseWiringProblems(TEXT), []);
   const cases = [
-    [(t) => t.replace(" && vars.NATIVE_ADAPTER_REUSE == 'on'\n", " && vars.NATIVE_ADAPTER_REUSE != ''\n"), 'must run only with NATIVE_ADAPTER_REUSE=on'],
-    [(t) => t.replace('    needs: [changes, native-adapter-reuse]\n', '    needs: [changes, native-adapter-reuse, native-adapter-reuse-shadow]\n'), 'must need exactly [changes, native-adapter-reuse]'],
-    [(t) => t.replace(/(  native-adapter-reuse-shadow:\n(?: {4}.*\n)*?) {4}continue-on-error: true\n/, '$1'), 'be continue-on-error'],
-    [(t) => t.replace('          [ "$NATIVE_ADAPTER_RESULT" = success ]\n', ''), 'fail unless it passed'],
-    [(t) => t.replace(" && needs.native-adapter.result != 'skipped'", ''), 'skip when the adapter was skipped'],
+    // Parsed and compared whole: a disjunction appended to the switch fails.
+    [(t) => t.replace(" && vars.NATIVE_ADAPTER_REUSE == 'on'\n", " && vars.NATIVE_ADAPTER_REUSE == 'on' || true\n"), 'native-adapter-reuse must be gated on exactly'],
+    [(t) => t.replace(" && vars.NATIVE_ADAPTER_REUSE == 'on'\n", " && vars.NATIVE_ADAPTER_REUSE != ''\n"), 'native-adapter-reuse must be gated on exactly'],
+    [(t) => t.replace("needs.changes.outputs.native_inputs != '' && vars.NATIVE_ADAPTER_REUSE == 'shadow'\n    continue-on-error", "needs.changes.outputs.native_inputs != '' && (vars.NATIVE_ADAPTER_REUSE == 'shadow' || true)\n    continue-on-error"), 'native-adapter-reuse-dry must be gated on exactly'],
+    [(t) => t.replace('    needs: [changes, native-adapter-reuse]\n', '    needs: [changes, native-adapter-reuse, native-adapter-reuse-dry]\n'), 'must need exactly [changes, native-adapter-reuse]'],
+    [(t) => t.replace(/(  native-adapter-reuse-dry:\n(?: {4}.*\n)*?) {4}continue-on-error: true\n/, '$1'), 'must be continue-on-error'],
+    [(t) => t.replace(/(  native-adapter-reuse-dry:\n[\s\S]*?)        run: node scripts\/native-adapter-reuse\.mjs --decide\n/, '$1        run: echo skip\n'), 'native-adapter-reuse-dry must need only changes and run'],
+    [(t) => t.replace('    needs: [changes, native-adapter, native-adapter-reuse-dry]\n', '    needs: [changes, native-adapter]\n'), 'native-adapter-reuse-shadow must need'],
+    [(t) => t.replace('          [ "$NATIVE_ADAPTER_RESULT" = success ]\n', ''), 'fail unless the adapter passed'],
+    [(t) => t.replace(" && needs.native-adapter.result != 'skipped'", ''), 'native-adapter-verdict must be gated on exactly'],
     [(t) => t.replace(', native-adapter-reuse, native-adapter-verdict]', ', native-adapter-verdict]'), 'aggregate must need native-adapter-reuse'],
+    [(t) => t.replace(', native-adapter-reuse, native-adapter-verdict]', ', native-adapter-reuse]'), 'aggregate must need native-adapter-verdict'],
+    [(t) => t.replace('&& "$reused_run" =~ ^[0-9]+$ ]]; then', '&& -n "$reused_run" ]]; then'), 'the aggregate must carry'],
+    [(t) => t.replace("        if: (vars.NATIVE_ADAPTER_REUSE == 'on' || vars.NATIVE_ADAPTER_REUSE == 'shadow') && ", "        if: (vars.NATIVE_ADAPTER_REUSE != 'off') && "), 'the nativeinputs step must be'],
   ];
   for (const [fn, expected] of cases) {
-    const mutated = fn(text);
-    assert.notEqual(mutated, text, expected);
+    const mutated = fn(TEXT);
+    assert.notEqual(mutated, TEXT, `mutation anchor drifted: ${expected}`); // @source-text-assertion-ok mutation anchor guard, not a subject assertion
     const problems = reuseWiringProblems(mutated);
     assert.ok(problems.some((p) => p.includes(expected)), `${expected}:\n${problems.join('\n')}`); // @source-text-assertion-ok the subject IS the workflow wiring; each case mutates test.yml and expects the guard to report it
   }
+});
+
+/** The aggregate's native-adapter block, run by bash with `${{ }}` filled from `values`. */
+function aggregateVerdict(values) {
+  const block = jobBlock(TEXT, 'test');
+  const from = block.indexOf('          na_result=');
+  const to = block.indexOf('          exit $fail', from);
+  assert.ok(from > 0 && to > from, 'the aggregate carries the reuse block'); // @source-text-assertion-ok mutation anchor guard, not a subject assertion
+  const script = block.slice(from, to).replace(/\$\{\{\s*([\w.-]+)\s*\}\}/g, (_, k) => {
+    assert.ok(k in values, `no value for ${k}`);
+    return values[k];
+  });
+  const out = execFileSync('bash', ['-c', `fail=0\n${script}\necho "fail=$fail"`], { encoding: 'utf8', env: { ...process.env, GITHUB_STEP_SUMMARY: '/dev/null' } });
+  return out.trim().split('\n').at(-1);
+}
+
+test('the aggregate fails a skipped adapter on a triggering batch unless a numeric reused run is named', () => {
+  const batch = {
+    'needs.native-adapter.result': 'skipped', 'needs.changes.outputs.batch': 'true', 'needs.changes.outputs.noop': 'false',
+    'needs.changes.outputs.native_adapter': 'true', 'needs.native-adapter-reuse.outputs.reuse': 'true', 'needs.native-adapter-reuse.outputs.reused_run': '46249397867',
+  };
+  assert.equal(aggregateVerdict(batch), 'fail=0');
+  assert.equal(aggregateVerdict({ ...batch, 'needs.native-adapter-reuse.outputs.reused_run': '' }), 'fail=1');
+  assert.equal(aggregateVerdict({ ...batch, 'needs.native-adapter-reuse.outputs.reused_run': 'x' }), 'fail=1');
+  // A crashed reuse job (no outputs) cannot excuse a skip.
+  assert.equal(aggregateVerdict({ ...batch, 'needs.native-adapter-reuse.outputs.reuse': '', 'needs.native-adapter-reuse.outputs.reused_run': '' }), 'fail=1');
+  // Skips the batch decision or the event explains stay passes; a run adapter is judged by the map.
+  assert.equal(aggregateVerdict({ ...batch, 'needs.changes.outputs.native_adapter': 'false', 'needs.native-adapter-reuse.outputs.reuse': '' }), 'fail=0');
+  assert.equal(aggregateVerdict({ ...batch, 'needs.changes.outputs.batch': 'false', 'needs.native-adapter-reuse.outputs.reuse': '' }), 'fail=0');
+  assert.equal(aggregateVerdict({ ...batch, 'needs.native-adapter.result': 'success', 'needs.native-adapter-reuse.outputs.reuse': '' }), 'fail=0');
+  // The evidence jobs are listed but not judged: their infrastructure failure leaves the adapter's own verdict.
+  assert.ok(AGGREGATE_LINES.includes('              native-adapter-reuse|native-adapter-verdict)'));
 });

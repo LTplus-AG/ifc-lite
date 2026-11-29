@@ -4707,20 +4707,33 @@ jobs:
           for j in "${!results[@]}"; do
             r="${results[$j]}"
             echo "  $j: $r"
+            case "$j" in
+              # Evidence for native-adapter reuse (#12012), not tests: an
+              # infrastructure failure of either must not fail the run. The
+              # adapter itself is judged, and a skip of it is checked below.
+              native-adapter-reuse|native-adapter-verdict)
+                continue ;;
+            esac
             case "$r" in
               success|skipped) ;;
               *) fail=1 ;;
             esac
           done
-          # A native adapter skipped by reuse (#12012) passes only with the run
-          # whose verdict it reused named here and in the job summary.
-          if [[ "${{ needs.native-adapter.result }}" == skipped && "${{ needs.native-adapter-reuse.outputs.reuse }}" == true ]]; then
-            reused_run="${{ needs.native-adapter-reuse.outputs.reused_run }}"
-            if [[ "$reused_run" =~ ^[0-9]+$ ]]; then
+          # NATIVE ADAPTER REUSE (#12012). On a batch that triggers the adapter,
+          # a skipped adapter passes only when the reuse job named, as a number,
+          # the run whose verdict it reused; anything else fails closed.
+          na_result="${{ needs.native-adapter.result }}"
+          na_batch="${{ needs.changes.outputs.batch }}"
+          na_noop="${{ needs.changes.outputs.noop }}"
+          na_decision="${{ needs.changes.outputs.native_adapter }}"
+          na_reuse="${{ needs.native-adapter-reuse.outputs.reuse }}"
+          reused_run="${{ needs.native-adapter-reuse.outputs.reused_run }}"
+          if [[ "$na_result" == skipped && "$na_batch" == true && "$na_noop" != true && "$na_decision" != false ]]; then
+            if [[ "$na_reuse" == true && "$reused_run" =~ ^[0-9]+$ ]]; then
               echo "  native-adapter: verdict reused from run $reused_run"
-              echo "Native adapter verdict reused from run [$reused_run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$reused_run) (same native inputs; see Native adapter reuse)." >> "$GITHUB_STEP_SUMMARY"
+              echo "Native adapter verdict reused from run [$reused_run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$reused_run) (same trigger-equivalent inputs; see Native adapter reuse)." >> "$GITHUB_STEP_SUMMARY"
             else
-              echo "::error title=native-adapter reuse::the native adapter was skipped as reused, but no reused run is named"
+              echo "::error title=native-adapter reuse::the native adapter was skipped on a batch that triggers it, and no reused run is named (reuse=${na_reuse:-unset}, reused_run=${reused_run:-unset})"
               fail=1
             fi
           fi
@@ -4753,29 +4766,61 @@ jobs:
           INPUTS_HASH: ${{ needs.changes.outputs.native_inputs }}
         run: node scripts/native-adapter-reuse.mjs --decide
 
-  # Shadow: the same judgement after this run's own adapter finished. Report
-  # only (continue-on-error, not in the aggregate); its MATCH/MISMATCH line and
-  # its agreement with this run's own result are the evidence for `on`.
+  # SHADOW (NATIVE_ADAPTER_REUSE=shadow): the very `--decide` the `on` path
+  # runs, waits included, but nothing on the verdict path needs it, so it can
+  # delay or fail nothing (continue-on-error; only the report job reads it).
+  native-adapter-reuse-dry:
+    name: Native adapter reuse (shadow decision)
+    needs: changes
+    if: needs.changes.outputs.batch == 'true' && needs.changes.outputs.noop != 'true' && needs.changes.outputs.native_adapter != 'false' && needs.changes.outputs.native_inputs != '' && vars.NATIVE_ADAPTER_REUSE == 'shadow'
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      reuse: ${{ steps.reuse.outputs.reuse }}
+      reused_run: ${{ steps.reuse.outputs.reused_run }}
+      waited_seconds: ${{ steps.reuse.outputs.waited_seconds }}
+      reason: ${{ steps.reuse.outputs.reason }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+          persist-credentials: false
+      - name: Decide as the on path would, without gating anything
+        id: reuse
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUTS_HASH: ${{ needs.changes.outputs.native_inputs }}
+        run: node scripts/native-adapter-reuse.mjs --decide
+
+  # Shadow report: the dry decision against this run's own adapter result, as
+  # one MATCH/MISMATCH line, with the same reused_run check as the aggregate.
+  # Report only (continue-on-error, not in the aggregate).
   native-adapter-reuse-shadow:
     name: Native adapter reuse (shadow)
-    needs: [changes, native-adapter]
+    needs: [changes, native-adapter, native-adapter-reuse-dry]
     if: needs.changes.outputs.batch == 'true' && needs.changes.outputs.noop != 'true' && needs.changes.outputs.native_adapter != 'false' && needs.changes.outputs.native_inputs != '' && vars.NATIVE_ADAPTER_REUSE == 'shadow' && !cancelled()
     continue-on-error: true
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 5
     permissions:
-      actions: read
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           lfs: false
           persist-credentials: false
-      - name: Would an earlier verdict on the same native inputs have been reused?
+      - name: Would the earlier verdict have been reused, and would it agree?
         env:
-          GH_TOKEN: ${{ github.token }}
-          INPUTS_HASH: ${{ needs.changes.outputs.native_inputs }}
           NATIVE_ADAPTER_RESULT: ${{ needs.native-adapter.result }}
+          DRY_RESULT: ${{ needs.native-adapter-reuse-dry.result }}
+          DRY_REUSE: ${{ needs.native-adapter-reuse-dry.outputs.reuse }}
+          DRY_REUSED_RUN: ${{ needs.native-adapter-reuse-dry.outputs.reused_run }}
+          DRY_WAITED: ${{ needs.native-adapter-reuse-dry.outputs.waited_seconds }}
+          DRY_REASON: ${{ needs.native-adapter-reuse-dry.outputs.reason }}
         run: node scripts/native-adapter-reuse.mjs --shadow
 
   # What a later candidate reuses: passes only when the adapter RAN in this run

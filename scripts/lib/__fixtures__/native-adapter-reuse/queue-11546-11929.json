@@ -1,6 +1,6 @@
 {
   "issue": 12012,
-  "note": "Merge-queue candidates of 2026-11-29: Version Packages #11546 (run 46249397867, tree A) and #11929 stacked behind it (run 46249620427, tree B). diff is every file that differs between the trees (git diff --raw --no-renames A B). hash is both trees' native-input hash under native-adapter-inputs v1 with each tree's own spec.",
+  "note": "Merge-queue candidates of 2026-11-29: Version Packages #11546 (run 46249397867, tree A) and #11929 stacked behind it (run 46249620427, tree B). diff is every file that differs between the trees (git diff --raw --no-renames A B). hash is both trees' native-input hash under native-adapter-inputs v1 with each tree's own spec. heads are the runs' head_sha; each head's tree is the tree its tested-tree artifact names.",
   "runs": {
     "a": 46249397867,
     "b": 46249620427
@@ -33,5 +33,9 @@
         "oid": "225c22325934a8f068d138b9a176135ec43dfa46"
       }
     }
-  ]
+  ],
+  "heads": {
+    "a": "e6d809137234917378add863568580f323c3bf72",
+    "b": "949c30bc85cc496e09ba06394205b3fe8f70f611"
+  }
 }

@@ -137,6 +137,7 @@ export const UNJUDGED_BY_DESIGN = {
   'viewer-shards-status': 'posts the full-lane PR viewer selection status from viewer-tests; tests nothing',
   // NATIVE_ADAPTER_REUSE=shadow only (#12012): logs whether an earlier verdict
   // would have been reused. The native-adapter job it shadows stays judged.
+  'native-adapter-reuse-dry': 'shadow-only dry run of the native-adapter reuse decision; gates nothing, the native adapter itself stays in the aggregate',
   'native-adapter-reuse-shadow': 'report-only shadow of native-adapter verdict reuse; the native adapter itself stays in the aggregate',
 };
 

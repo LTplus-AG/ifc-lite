@@ -94,6 +94,7 @@ export interface InverseAttribute {
   high?: Expr;
   entity: string;
   forAttribute: string;
+  forGroup?: string;
   redeclares?: Redeclaration;
 }
 
@@ -144,6 +145,7 @@ export interface RuleDecl {
 }
 
 export interface ExpressRuleSchema {
+  integerConstants?: Map<string, Expr>;
   name: string;
   types: TypeDecl[];
   entities: EntityDecl[];

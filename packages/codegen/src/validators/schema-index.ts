@@ -4,11 +4,27 @@
 
 /** Case-insensitive symbol tables over a parsed EXPRESS schema (identifiers are case-insensitive in EXPRESS). */
 
+import { literalInt } from './meta-emitter.js';
 import type { EntityDecl, ExpressRuleSchema, FunctionDecl, TypeDecl } from '../express/ast.js';
 
-export type AttributeKind = 'explicit' | 'derived' | 'inverse';
+type Attribute = EntityDecl['explicit' | 'derived' | 'inverse'][number];
+export interface AttributeRole { owner: EntityDecl; attribute: Attribute }
+interface AttributeIndex {
+  roles: Map<string, AttributeRole>;
+  names: Map<string, string>;
+}
 
 export class SchemaIndex {
+  private readonly constants = new Map<string, number | undefined>();
+
+  readonly constant = (name: string): number | undefined => {
+    const expr = this.schema.integerConstants?.get(name);
+    if (!expr || this.constants.has(name)) return this.constants.get(name);
+    this.constants.set(name, undefined);
+    const value = literalInt(expr, this.constant);
+    this.constants.set(name, value);
+    return value;
+  };
   readonly unsupportedBounds = new Set<string>();
   readonly entities = new Map<string, EntityDecl>();
   readonly types = new Map<string, TypeDecl>();
@@ -17,7 +33,7 @@ export class SchemaIndex {
   readonly enumItems = new Map<string, string[]>();
   /** Every attribute name (upper) declared anywhere, for typo detection. */
   readonly attributeNames = new Set<string>();
-  private readonly attributeCache = new Map<string, Map<string, AttributeKind>>();
+  private readonly attributeCache = new Map<string, AttributeIndex>();
   /** Schema qualifier TYPEOF results carry, as the rules spell it (`IFC4`, not the file's `IFC4_ADD2_TC1`). */
   typePrefix: string;
 
@@ -98,24 +114,59 @@ export class SchemaIndex {
     return out;
   }
 
-  /** Attributes visible on `entity` (own and inherited), upper name -> kind, the most specific declaration winning. */
-  attributesOf(entity: EntityDecl): Map<string, AttributeKind> {
-    let map = this.attributeCache.get(entity.name);
-    if (map) return map;
-    map = new Map();
+  /** Keep each physical role separate from the spellings visible through each supertype. */
+  attributesOf(entity: EntityDecl): AttributeIndex {
+    const cached = this.attributeCache.get(entity.name);
+    if (cached) return cached;
+    const roles = new Map<string, AttributeRole>();
+    const names = new Map<string, string>();
+    const groups = new Map<string, Map<string, string>>();
     for (const level of this.chain(entity)) {
-      for (const a of level.explicit) map.set(a.name.toUpperCase(), 'explicit');
-      for (const a of level.derived) {
-        map.set(a.name.toUpperCase(), 'derived');
-        if (a.redeclares) map.set(a.redeclares.attribute.toUpperCase(), 'derived');
+      const visible = new Map<string, string>();
+      for (const parent of level.supertypes) {
+        for (const [name, origin] of groups.get(parent.toUpperCase()) ?? []) visible.set(name, origin);
       }
-      for (const a of level.inverse) map.set(a.name.toUpperCase(), 'inverse');
+      for (const attribute of [...level.explicit, ...level.derived, ...level.inverse]) {
+        const target = attribute.redeclares;
+        const origin = (target && groups.get(target.entity.toUpperCase())?.get(target.attribute.toUpperCase()))
+          ?? `${level.name}.${attribute.name}`;
+        roles.set(origin, { owner: level, attribute });
+        visible.set(attribute.name.toUpperCase(), origin);
+      }
+      groups.set(level.name.toUpperCase(), visible);
+      for (const [name, origin] of visible) {
+        names.set(`${level.name.toUpperCase()}.${name}`, origin);
+        if (level === entity) names.set(name, origin);
+      }
     }
-    this.attributeCache.set(entity.name, map);
-    return map;
+    const index = { roles, names };
+    this.attributeCache.set(entity.name, index);
+    return index;
   }
 
-  isEnumeration(name: string): boolean {
-    return this.type(name)?.spec.k === 'enumeration';
+  attribute(entity: EntityDecl, name: string, group?: string): AttributeRole | undefined {
+    const { roles, names } = this.attributesOf(entity);
+    const key = group ? `${group}.${name}` : name;
+    const origin = names.get(key.toUpperCase());
+    return origin ? roles.get(origin) : undefined;
   }
+
+  private qualifiedAccess?: Set<string>;
+
+  /** Only emit an extra group argument where a concrete subtype can shadow this binding. */
+  accessGroup(owner: EntityDecl, name: string): string | undefined {
+    if (!this.qualifiedAccess) {
+      this.qualifiedAccess = new Set();
+      for (const entity of this.schema.entities) {
+        const { names } = this.attributesOf(entity);
+        for (const [binding, origin] of names) {
+          const dot = binding.indexOf('.');
+          if (dot >= 0 && names.get(binding.slice(dot + 1)) !== origin) this.qualifiedAccess.add(binding);
+        }
+      }
+    }
+    return this.qualifiedAccess.has(`${owner.name}.${name}`.toUpperCase()) ? owner.name : undefined;
+  }
+
+
 }

@@ -21,14 +21,17 @@
  * the switch for queueing the release PR at all):
  *   - `--regenerated`, run whenever the release PR is rewritten (release.yml
  *     after changesets/action, release-pr-freshness.yml on a push to
- *     changeset-release/main): takes `mergify-trial` OFF and, if it was on,
- *     comments `@mergifyio dequeue`. Removing the label is what takes the PR
- *     out (it is a queue condition); the comment makes Mergify say so on the PR.
+ *     changeset-release/main): takes `mergify-trial` OFF. That alone takes the
+ *     PR out: `label=mergify-trial` is a `release` queue condition, and Mergify
+ *     re-evaluates queue conditions while a PR is queued.
  *   - `--scheduled`, run by release-pr-cadence.yml at 09:00 and 17:00 UTC (and
- *     by hand): labels the open release PR `mergify-trial` and comments
- *     `@mergifyio queue`, unless there is no open release PR, it is a draft,
- *     or a check on its head is red. So the queue is interrupted at most twice
- *     a day, at known times.
+ *     by hand): labels the open release PR `mergify-trial`, unless there is no
+ *     open release PR, it is a draft, a check on its head is red, or its head
+ *     moved while the checks were read. So the queue is interrupted at most
+ *     twice a day, at known times.
+ * NO `@mergifyio queue` / `dequeue` COMMENTS: the label is the whole
+ * mechanism. A bot `dequeue` is sticky in Mergify (the PR stays out until a
+ * `queue` command), so it would outlive a rollback of this variable.
  * Only `mergify-trial` is ever added or removed. Every other label, `unqueued`
  * included, is left as it is.
  *
@@ -67,10 +70,6 @@ export const KEEP_LABEL = 'unqueued';
 /** release-pr-cadence.yml's schedule (a test pins the workflow to it). */
 export const CADENCE_CRONS = ['0 9 * * *', '0 17 * * *'];
 
-/** Comment bodies: the bare command, nothing after it for Mergify to parse as arguments. */
-export const QUEUE_COMMAND = '@mergifyio queue';
-export const DEQUEUE_COMMAND = '@mergifyio dequeue';
-
 /** Check-run conclusions that make the head red. Mergify's own check runs are ignored (see `redChecks`). */
 export const RED_CONCLUSIONS = ['failure', 'timed_out', 'cancelled', 'action_required', 'startup_failure'];
 /** Commit-status states that make the head red. */
@@ -79,21 +78,32 @@ export const RED_STATES = ['failure', 'error'];
 const norm = (v) => String(v ?? '').toLowerCase();
 
 /**
+ * The switches alone, read before any API call: a reason to do nothing, or
+ * null when both are on.
+ * @param {{ lane?: string, cadence?: string }} input
+ */
+export function switchesOff({ lane, cadence }) {
+  if (norm(cadence) !== 'on') return 'CI_RELEASE_CADENCE is not on: today\'s behaviour, release.yml labels the release PR on every regeneration while CI_RELEASE_LANE=on';
+  if (norm(lane) !== 'on') return 'CI_RELEASE_LANE is not on: the release PR is not queued at all, so the cadence neither labels nor unlabels it';
+  return null;
+}
+
+/**
  * Regeneration: what to do with the label.
  * @param {{ lane?: string, cadence?: string, labels: string[] }} input
- * @returns {{ action: 'remove'|'none', dequeue: boolean, reason: string }}
+ * @returns {{ action: 'remove'|'none', reason: string }}
  */
 export function decideRegenerated({ lane, cadence, labels }) {
-  const none = (reason) => ({ action: 'none', dequeue: false, reason });
-  if (norm(cadence) !== 'on') return none('CI_RELEASE_CADENCE is not on: today\'s behaviour, release.yml labels the release PR while CI_RELEASE_LANE=on');
-  if (norm(lane) !== 'on') return none('CI_RELEASE_LANE is not on: the release PR is never queued, so there is nothing to hold');
+  const none = (reason) => ({ action: 'none', reason });
+  const off = switchesOff({ lane, cadence });
+  if (off) return none(off);
   if (!labels.includes(QUEUE_LABEL)) return none(`not labelled ${QUEUE_LABEL}; it waits for the next cadence slot`);
-  return { action: 'remove', dequeue: true, reason: `regenerated: ${QUEUE_LABEL} removed and dequeued until the next cadence slot` };
+  return { action: 'remove', reason: `regenerated: ${QUEUE_LABEL} removed, so it leaves the queue until the next cadence slot` };
 }
 
 /**
  * The red checks on a head. Mergify's own check runs (its queue and rule
- * summaries) are left out: a dequeue leaves one of them cancelled, and that
+ * summaries) are left out: leaving the queue leaves one of them cancelled, and that
  * must not keep the PR out of the next slot.
  * @param {{ checkRuns: {name: string, status?: string, conclusion?: string|null, app?: string|null}[], statuses: {context: string, state: string}[] }} input
  * @returns {string[]} `name (conclusion)` per red check, sorted
@@ -112,18 +122,19 @@ export function redChecks({ checkRuns, statuses }) {
  * The scheduled slot.
  * @param {{ lane?: string, cadence?: string, pr: null|{number: number, draft: boolean, labels: string[]},
  *   checkRuns?: object[], statuses?: object[] }} input
- * @returns {{ action: 'queue'|'skip', addLabel?: boolean, reason: string }}
+ * @returns {{ action: 'queue'|'skip', addLabel?: boolean, warn?: boolean, reason: string }}
+ *   `warn` marks a skip someone should look at (a draft or red checks).
  */
 export function decideScheduled({ lane, cadence, pr, checkRuns = [], statuses = [] }) {
-  const skip = (reason) => ({ action: 'skip', reason });
-  if (norm(cadence) !== 'on') return skip('CI_RELEASE_CADENCE is not on; release.yml queues the release PR on every regeneration');
-  if (norm(lane) !== 'on') return skip('CI_RELEASE_LANE is not on; the release PR is not queued at all');
+  const skip = (reason, warn = false) => ({ action: 'skip', warn, reason });
+  const off = switchesOff({ lane, cadence });
+  if (off) return skip(off);
   if (!pr) return skip('no open release PR');
-  if (pr.draft) return skip(`#${pr.number} is a draft (stale against main, or drafted by hand)`);
+  if (pr.draft) return skip(`#${pr.number} is a draft (stale against main, or drafted by hand)`, true);
   const red = redChecks({ checkRuns, statuses });
-  if (red.length > 0) return skip(`#${pr.number} has red checks: ${red.slice(0, 5).join(', ')}${red.length > 5 ? `, and ${red.length - 5} more` : ''}`);
+  if (red.length > 0) return skip(`#${pr.number} has red checks: ${red.slice(0, 5).join(', ')}${red.length > 5 ? `, and ${red.length - 5} more` : ''}`, true);
   const addLabel = !pr.labels.includes(QUEUE_LABEL);
-  return { action: 'queue', addLabel, reason: `#${pr.number}: ${addLabel ? `labelled ${QUEUE_LABEL}` : `already labelled ${QUEUE_LABEL}`}, commented @mergifyio queue` };
+  return { action: 'queue', addLabel, reason: `#${pr.number}: ${addLabel ? `labelled ${QUEUE_LABEL}` : `already labelled ${QUEUE_LABEL}, nothing to add`}` };
 }
 
 // ------------------------------------------------------------------ the CLI
@@ -149,8 +160,6 @@ function readChecks(api, repo, sha) {
   };
 }
 
-const comment = (api, repo, number, body) => api([`repos/${repo}/issues/${number}/comments`, '-f', `body=${body}`]);
-
 /**
  * @param {string[]} argv
  * @param {Record<string, string|undefined>} env
@@ -162,7 +171,14 @@ export function run(argv, env = process.env, api = ghApi) {
   if (!repo || !repo.includes('/')) throw new Error('REPO (owner/name) is required');
   const switches = { lane: env.CI_RELEASE_LANE, cadence: env.CI_RELEASE_CADENCE };
   let line;
-  if (argv[0] === '--regenerated') {
+  let warning = null;
+  if (argv[0] !== '--regenerated' && argv[0] !== '--scheduled') throw new Error('one of --regenerated or --scheduled is required');
+  const mode = argv[0].slice(2);
+  // The switches first: with either off, no API call at all.
+  const off = switchesOff(switches);
+  if (off) {
+    line = `release-pr-cadence (${mode}): nothing done: ${off}`;
+  } else if (mode === 'regenerated') {
     const pr = env.PR ? readPr(api, repo, env.PR) : findReleasePr(api, repo);
     if (!pr) {
       line = 'release-pr-cadence (regenerated): no open release PR; nothing to hold';
@@ -175,23 +191,29 @@ export function run(argv, env = process.env, api = ghApi) {
         } catch (err) {
           if (!/404|Not Found|Label does not exist/i.test(String(err.stderr ?? err.message))) throw err;
         }
-        if (d.dequeue) comment(api, repo, pr.number, DEQUEUE_COMMAND);
       }
       line = `release-pr-cadence (regenerated) #${pr.number}: ${d.reason}`;
     }
-  } else if (argv[0] === '--scheduled') {
+  } else {
     const pr = findReleasePr(api, repo);
     // Only a slot that could queue needs the checks.
     const pre = decideScheduled({ ...switches, pr });
-    const d = pre.action === 'queue' ? decideScheduled({ ...switches, pr, ...readChecks(api, repo, pr.sha) }) : pre;
-    if (d.action === 'queue') {
-      if (d.addLabel) api([`repos/${repo}/issues/${pr.number}/labels`, '-f', `labels[]=${QUEUE_LABEL}`]);
-      comment(api, repo, pr.number, QUEUE_COMMAND);
+    let d = pre.action === 'queue' ? decideScheduled({ ...switches, pr, ...readChecks(api, repo, pr.sha) }) : pre;
+    if (d.action === 'queue' && d.addLabel) {
+      // The checks judged pr.sha. A regeneration since then would be labelled
+      // unjudged (and, if its Release run already held it, re-queued): skip,
+      // the next slot judges the new head.
+      const now = readPr(api, repo, pr.number);
+      if (now.sha !== pr.sha || now.draft) {
+        d = { action: 'skip', warn: false, reason: `#${pr.number} moved while its checks were read (${pr.sha.slice(0, 9)} -> ${now.sha.slice(0, 9)}${now.draft ? ', now a draft' : ''}); the next slot judges the new head` };
+      } else {
+        api([`repos/${repo}/issues/${pr.number}/labels`, '-f', `labels[]=${QUEUE_LABEL}`]);
+      }
     }
     line = `release-pr-cadence (scheduled): ${d.action === 'queue' ? 'queued' : 'skipped'}: ${d.reason}`;
-  } else {
-    throw new Error('one of --regenerated or --scheduled is required');
+    if (d.warn) warning = d.reason;
   }
+  if (warning) console.log(`::warning title=Release PR cadence skipped a slot::${warning}`);
   console.log(line);
   if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `${line}\n`);
   return { code: 0, line };

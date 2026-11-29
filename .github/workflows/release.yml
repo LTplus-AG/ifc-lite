@@ -492,7 +492,7 @@ jobs:
       # every label is a queue entry, and the `release` queue interrupts the
       # checks running for everything queued, so labelling on every
       # regeneration interrupted the queue five times on 2026-11-29. With the
-      # cadence on, a regeneration takes the label OFF instead (and dequeues),
+      # cadence on, a regeneration takes the label OFF instead (leaving the queue),
       # and release-pr-cadence.yml queues the PR at 09:00 and 17:00 UTC. Unset
       # or any other value: this labelling step, exactly as before.
       # ROLLBACK: set CI_RELEASE_CADENCE to `off` or delete it.

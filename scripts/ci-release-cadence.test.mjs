@@ -20,9 +20,7 @@ import { parse } from 'yaml';
 
 import {
   CADENCE_CRONS,
-  DEQUEUE_COMMAND,
   KEEP_LABEL,
-  QUEUE_COMMAND,
   QUEUE_LABEL,
   decideRegenerated,
   decideScheduled,
@@ -48,7 +46,6 @@ test('regeneration: unset, off and any unknown cadence value do nothing (today\'
   for (const cadence of [undefined, '', 'off', 'OFF', 'yes', ' on']) {
     const d = decideRegenerated({ lane: 'on', cadence, labels: [QUEUE_LABEL] });
     assert.equal(d.action, 'none', JSON.stringify(cadence));
-    assert.equal(d.dequeue, false);
   }
 });
 
@@ -58,16 +55,14 @@ test('regeneration: with the lane not on, the cadence never touches the label (C
   }
 });
 
-test('regeneration: cadence on takes the label off and dequeues, case-insensitively as Actions compares', () => {
+test('regeneration: cadence on takes the label off, case-insensitively as Actions compares', () => {
   for (const sw of [ON, { lane: 'ON', cadence: 'On' }]) {
-    const d = decideRegenerated({ ...sw, labels: [KEEP_LABEL, QUEUE_LABEL] });
-    assert.deepEqual([d.action, d.dequeue], ['remove', true]);
+    assert.equal(decideRegenerated({ ...sw, labels: [KEEP_LABEL, QUEUE_LABEL] }).action, 'remove');
   }
 });
 
-test('regeneration: an unlabelled PR is left alone, so a second regeneration posts no second dequeue', () => {
-  const d = decideRegenerated({ ...ON, labels: [KEEP_LABEL] });
-  assert.deepEqual([d.action, d.dequeue], ['none', false]);
+test('regeneration: an unlabelled PR is left alone', () => {
+  assert.equal(decideRegenerated({ ...ON, labels: [KEEP_LABEL] }).action, 'none');
 });
 
 // ------------------------------------------------------------ red checks
@@ -106,12 +101,18 @@ test('scheduled: skips when the cadence or the lane is not on', () => {
   }
 });
 
-test('scheduled: skips with no open release PR, a draft, or red checks, and says which', () => {
-  assert.match(decideScheduled({ ...ON, pr: null }).reason, /no open release PR/); // @source-text-assertion-ok subject is the decision's returned message
-  assert.match(decideScheduled({ ...ON, pr: { ...PR, draft: true }, ...green }).reason, /#42 is a draft/); // @source-text-assertion-ok subject is the decision's returned message
+test('scheduled: skips with no open release PR, a draft, or red checks, says which, and warns on draft and red only', () => {
+  const none = decideScheduled({ ...ON, pr: null });
+  assert.match(none.reason, /no open release PR/);
+  assert.equal(none.warn, false);
+  const draft = decideScheduled({ ...ON, pr: { ...PR, draft: true }, ...green });
+  assert.match(draft.reason, /#42 is a draft/);
+  assert.equal(draft.warn, true);
   const red = decideScheduled({ ...ON, pr: PR, checkRuns: [{ name: 'Viewer tests (shard 0)', conclusion: 'failure' }], statuses: [] });
   assert.equal(red.action, 'skip');
-  assert.match(red.reason, /red checks: Viewer tests \(shard 0\) \(failure\)/); // @source-text-assertion-ok subject is the decision's returned message
+  assert.equal(red.warn, true);
+  assert.match(red.reason, /red checks: Viewer tests \(shard 0\) \(failure\)/);
+  assert.equal(decideScheduled({ lane: 'on', cadence: 'off', pr: { ...PR, draft: true } }).warn, false, 'switch-off skips do not warn');
 });
 
 test('scheduled: a ready PR is queued; the label is added only if missing', () => {
@@ -140,50 +141,97 @@ function fakeApi(routes) {
 const prJson = (pr) => JSON.stringify(pr);
 const ENV = { REPO: 'o/r', CI_RELEASE_LANE: 'on', CI_RELEASE_CADENCE: 'on' };
 
-test('CLI --scheduled: labels mergify-trial, comments @mergifyio queue, writes the summary line', () => {
+const scheduledRoutes = (now = PR) => [
+  [/^repos\/o\/r\/pulls\?state=open&base=main&head=o:changeset-release\/main /, prJson(PR)],
+  [/^repos\/o\/r\/pulls\/42 /, prJson(now)],
+  [/check-runs/, `${JSON.stringify(green.checkRuns[0])}\n`],
+  [/\/status\?/, `${JSON.stringify(green.statuses[0])}\n`],
+];
+
+/** Captures console.log for one call. */
+function logsOf(fn) {
+  const lines = [];
+  const orig = console.log;
+  console.log = (...a) => lines.push(a.join(' '));
+  try {
+    return { result: fn(), lines };
+  } finally {
+    console.log = orig;
+  }
+}
+
+test('CLI --scheduled: labels mergify-trial (the only write, no comment), writes the summary line', () => {
   const summary = join(TMP, 'summary-queue.md');
-  const { api, calls } = fakeApi([
-    [/^repos\/o\/r\/pulls\?state=open&base=main&head=o:changeset-release\/main /, prJson(PR)],
-    [/check-runs/, `${JSON.stringify(green.checkRuns[0])}\n`],
-    [/\/status\?/, `${JSON.stringify(green.statuses[0])}\n`],
-  ]);
+  const { api, calls } = fakeApi(scheduledRoutes());
   const { line } = run(['--scheduled'], { ...ENV, GITHUB_STEP_SUMMARY: summary }, api);
-  assert.match(line, /scheduled\): queued: #42: labelled mergify-trial/); // @source-text-assertion-ok subject is the CLI's summary line
+  assert.match(line, /scheduled\): queued: #42: labelled mergify-trial/);
   assert.equal(readFileSync(summary, 'utf8'), `${line}\n`);
-  const writes = calls.filter((a) => a.includes('-f'));
-  assert.deepEqual(writes, [
-    ['repos/o/r/issues/42/labels', '-f', `labels[]=${QUEUE_LABEL}`],
-    ['repos/o/r/issues/42/comments', '-f', `body=${QUEUE_COMMAND}`],
-  ]);
-  assert.ok(!calls.some((a) => a.includes('DELETE')), 'the slot never removes a label');
+  const writes = calls.filter((a) => a.includes('-f') || a.includes('-X'));
+  assert.deepEqual(writes, [['repos/o/r/issues/42/labels', '-f', `labels[]=${QUEUE_LABEL}`]]);
+  assert.ok(!calls.some((a) => a[0].includes('/comments')), 'no @mergifyio comment');
+  // The head is re-read after the checks and before the label.
+  const reread = calls.findIndex((a) => a[0] === 'repos/o/r/pulls/42');
+  const checks = calls.findIndex((a) => a.some((x) => x.includes('check-runs')));
+  const label = calls.findIndex((a) => a[0] === 'repos/o/r/issues/42/labels');
+  assert.ok(checks < reread && reread < label, JSON.stringify(calls));
 });
 
-test('CLI --scheduled: a draft is skipped without reading its checks or writing anything', () => {
+test('CLI --scheduled: a head that moved after its checks were read is not labelled', () => {
+  for (const now of [{ ...PR, sha: 'def456' }, { ...PR, draft: true }]) {
+    const { api, calls } = fakeApi(scheduledRoutes(now));
+    const { line } = run(['--scheduled'], ENV, api);
+    assert.match(line, /skipped: #42 moved while its checks were read/);
+    assert.ok(!calls.some((a) => a.includes('-f')), 'nothing written');
+  }
+});
+
+test('CLI --scheduled: an already labelled PR needs no write and no re-read', () => {
+  const labelled = { ...PR, labels: [KEEP_LABEL, QUEUE_LABEL] };
+  const { api, calls } = fakeApi([[/pulls\?state=open/, prJson(labelled)], ...scheduledRoutes(labelled).slice(1)]);
+  assert.match(run(['--scheduled'], ENV, api).line, /queued: #42: already labelled/);
+  assert.ok(!calls.some((a) => a.includes('-f') || a[0] === 'repos/o/r/pulls/42'));
+});
+
+test('CLI --scheduled: a draft is skipped with a ::warning, without reading its checks or writing anything', () => {
   const { api, calls } = fakeApi([[/pulls\?state=open/, prJson({ ...PR, draft: true })]]);
-  const { line } = run(['--scheduled'], ENV, api);
-  assert.match(line, /skipped: #42 is a draft/); // @source-text-assertion-ok subject is the CLI's summary line
+  const { result, lines } = logsOf(() => run(['--scheduled'], ENV, api));
+  assert.match(result.line, /skipped: #42 is a draft/);
   assert.equal(calls.length, 1);
+  assert.ok(lines.some((l) => l.startsWith('::warning title=Release PR cadence skipped a slot::#42 is a draft')), lines.join('\n'));
+});
+
+test('CLI --scheduled: red checks skip with a ::warning', () => {
+  const routes = scheduledRoutes();
+  routes[2] = [/check-runs/, `${JSON.stringify({ name: 'Viewer tests (shard 0)', status: 'completed', conclusion: 'failure', app: 'github-actions' })}\n`];
+  const { api, calls } = fakeApi(routes);
+  const { result, lines } = logsOf(() => run(['--scheduled'], ENV, api));
+  assert.match(result.line, /skipped: #42 has red checks/);
+  assert.ok(lines.some((l) => l.startsWith('::warning ')));
+  assert.ok(!calls.some((a) => a.includes('-f')));
 });
 
 test('CLI --scheduled: no open release PR is a skip, not an error', () => {
   const { api } = fakeApi([[/pulls\?state=open/, '']]);
-  assert.match(run(['--scheduled'], ENV, api).line, /skipped: no open release PR/); // @source-text-assertion-ok subject is the CLI's summary line
+  assert.match(run(['--scheduled'], ENV, api).line, /skipped: no open release PR/);
 });
 
-test('CLI --scheduled: cadence off makes no API call that writes', () => {
-  const { api, calls } = fakeApi([[/pulls\?state=open/, prJson(PR)]]);
-  assert.match(run(['--scheduled'], { ...ENV, CI_RELEASE_CADENCE: '' }, api).line, /skipped: CI_RELEASE_CADENCE is not on/); // @source-text-assertion-ok subject is the CLI's summary line
-  assert.ok(calls.every((a) => !a.includes('-f') && !a.includes('-X')));
+test('CLI: with either switch off, no API call at all, and no warning', () => {
+  for (const mode of ['--scheduled', '--regenerated']) {
+    for (const sw of [{ CI_RELEASE_CADENCE: '' }, { CI_RELEASE_CADENCE: 'off' }, { CI_RELEASE_LANE: 'shadow' }]) {
+      const { api, calls } = fakeApi([[/./, prJson(PR)]]);
+      const { result, lines } = logsOf(() => run([mode], { ...ENV, ...sw, PR: '42' }, api));
+      assert.match(result.line, /nothing done: CI_RELEASE_(CADENCE|LANE) is not on/);
+      assert.equal(calls.length, 0, `${mode} ${JSON.stringify(sw)}`);
+      assert.ok(!lines.some((l) => l.startsWith('::warning')));
+    }
+  }
 });
 
-test('CLI --regenerated: removes only mergify-trial and comments @mergifyio dequeue; `unqueued` is never named', () => {
+test('CLI --regenerated: removes only mergify-trial, posts no comment; `unqueued` is never named', () => {
   const { api, calls } = fakeApi([[/^repos\/o\/r\/pulls\/42 /, prJson({ ...PR, labels: [KEEP_LABEL, QUEUE_LABEL] })]]);
   const { line } = run(['--regenerated'], { ...ENV, PR: '42' }, api);
-  assert.match(line, /#42: regenerated: mergify-trial removed and dequeued/); // @source-text-assertion-ok subject is the CLI's summary line
-  assert.deepEqual(calls.slice(1), [
-    ['-X', 'DELETE', `repos/o/r/issues/42/labels/${QUEUE_LABEL}`],
-    ['repos/o/r/issues/42/comments', '-f', `body=${DEQUEUE_COMMAND}`],
-  ]);
+  assert.match(line, /#42: regenerated: mergify-trial removed, so it leaves the queue/);
+  assert.deepEqual(calls.slice(1), [['-X', 'DELETE', `repos/o/r/issues/42/labels/${QUEUE_LABEL}`]]);
   assert.ok(!calls.flat().some((a) => a.includes(KEEP_LABEL)));
 });
 
@@ -197,10 +245,10 @@ test('CLI --regenerated: a label already gone (404) is fine; any other failure i
   assert.throws(() => run(['--regenerated'], { ...ENV, PR: '42' }, bad.api), /403/);
 });
 
-test('CLI --regenerated: finds the PR by head ref when PR is unset; cadence off writes nothing', () => {
+test('CLI --regenerated: finds the PR by head ref when PR is unset', () => {
   const { api, calls } = fakeApi([[/pulls\?state=open/, prJson({ ...PR, labels: [QUEUE_LABEL] })]]);
-  assert.match(run(['--regenerated'], { ...ENV, CI_RELEASE_CADENCE: 'off' }, api).line, /CI_RELEASE_CADENCE is not on/); // @source-text-assertion-ok subject is the CLI's summary line
-  assert.equal(calls.length, 1);
+  assert.match(run(['--regenerated'], ENV, api).line, /mergify-trial removed/);
+  assert.deepEqual(calls[1], ['-X', 'DELETE', `repos/o/r/issues/42/labels/${QUEUE_LABEL}`]);
 });
 
 test('CLI: needs REPO and a mode', () => {
@@ -212,18 +260,19 @@ test('CLI: needs REPO and a mode', () => {
 
 test('WIRING: QUEUE_LABEL is the label the release queue\'s entry rule requires', () => {
   const rule = MERGIFY.queue_rules.find((r) => r.name === 'release');
-  assert.ok(rule.queue_conditions.includes(`label=${QUEUE_LABEL}`)); // @source-text-assertion-ok workflow wiring pin: the subject IS the YAML
+  assert.ok(rule.queue_conditions.includes(`label=${QUEUE_LABEL}`));
 });
 
 test('WIRING: release-pr-cadence.yml runs at 09:00 and 17:00 UTC and by hand, and calls --scheduled with both switches', () => {
   const wf = workflow('release-pr-cadence.yml');
   assert.deepEqual(wf.on.schedule.map((s) => s.cron), CADENCE_CRONS);
-  assert.ok('workflow_dispatch' in wf.on); // @source-text-assertion-ok workflow wiring pin: the subject IS the YAML
+  assert.ok('workflow_dispatch' in wf.on);
   const step = wf.jobs.cadence.steps.find((s) => s.run === 'node scripts/ci-release-cadence.mjs --scheduled');
   assert.ok(step, 'the cadence step exists');
   assert.equal(step.env.CI_RELEASE_LANE, '${{ vars.CI_RELEASE_LANE }}');
   assert.equal(step.env.CI_RELEASE_CADENCE, '${{ vars.CI_RELEASE_CADENCE }}');
-  for (const scope of ['pull-requests', 'issues']) assert.equal(wf.jobs.cadence.permissions[scope], 'write', scope);
+  assert.equal(wf.jobs.cadence.permissions['pull-requests'], 'write');
+  assert.equal(wf.jobs.cadence.permissions.issues, undefined, 'labels on a PR need only pull-requests: write');
 });
 
 test('WIRING: release.yml labels on regeneration only with the cadence off, and holds with it on', () => {

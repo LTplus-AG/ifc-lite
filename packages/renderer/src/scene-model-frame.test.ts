@@ -62,13 +62,13 @@ describe('the model frame', () => {
     scene.appendToBatches([triangle(4, [1, 2, 3])], device, pipeline);
     assert.deepEqual(origins(scene), [[100, 0, 0]]);
   });
-});
 
-it('judges a mesh again once its origin is rewritten in place (a federation RTC rebase, #11907)', () => {
-  const mesh = triangle(5, [10, 0, 0]);
-  assert.equal(meshesNearFrame([mesh], [0, 0, 0]), true);
-  mesh.origin = [5000, 0, 0]; // the same object, now 5 km out: past the model frame's reach
-  assert.equal(meshesNearFrame([mesh], [0, 0, 0]), false);
-  mesh.positions = new Float32Array([-4990, 0, 0, -4989, 0, 0, -4990, 1, 0]); // and back, through new geometry
-  assert.equal(meshesNearFrame([mesh], [0, 0, 0]), true);
+  it('judges a mesh again once its origin is rewritten in place (a federation RTC rebase, #11907)', () => {
+    const mesh = triangle(5, [10, 0, 0]);
+    assert.equal(meshesNearFrame([mesh], [0, 0, 0]), true);
+    mesh.origin = [5000, 0, 0]; // the same object, now 5 km out: past the model frame's reach
+    assert.equal(meshesNearFrame([mesh], [0, 0, 0]), false);
+    mesh.positions = new Float32Array([-4990, 0, 0, -4989, 0, 0, -4990, 1, 0]); // and back, through new geometry
+    assert.equal(meshesNearFrame([mesh], [0, 0, 0]), true);
+  });
 });

@@ -186,8 +186,8 @@ export class SceneCompact {
     if (this.trimAfterDrain) { this.trimAfterDrain = false; this.trim(device); }
     return true;
   }
-  /** The models drawn from pages: they keep the frame their pages draw in (compact-frames.ts). */
-  *pagedModels(): IterableIterator<number | undefined> { for (const page of this.store.batches) yield page.modelIndices?.[0]; }
+  /** The models drawn from pages, or queued for them (a requeue after a device loss): they keep the frame their pages draw in (compact-frames.ts). */
+  *pagedModels(): IterableIterator<number | undefined> { for (const page of this.store.batches) yield page.modelIndices?.[0]; for (const mesh of this.queue) yield mesh.modelIndex; }
 
   /**
    * The frame a highlight copy of a paged mesh is built in, so it lands on the page's own vertices:

@@ -18,7 +18,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, copyFileSync, chmodSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, copyFileSync, chmodSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -26,11 +26,12 @@ import { fileURLToPath } from 'node:url';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const GATE = join(HERE, 'verify-npm-publish.js');
 
-/** A synthetic workspace holding nothing but a copy of the gate. */
+/** A synthetic workspace holding nothing but a copy of the gate and its lib module. */
 function makeTree() {
   const root = mkdtempSync(join(tmpdir(), 'verify-npm-publish-'));
-  mkdirSync(join(root, 'scripts'));
+  mkdirSync(join(root, 'scripts', 'lib'), { recursive: true });
   copyFileSync(GATE, join(root, 'scripts', 'verify-npm-publish.js'));
+  copyFileSync(join(HERE, 'lib', 'npm-publish-result.mjs'), join(root, 'scripts', 'lib', 'npm-publish-result.mjs'));
   return root;
 }
 
@@ -48,7 +49,9 @@ function stubNpm(root, { missing = null } = {}) {
   const bin = join(root, 'bin');
   mkdirSync(bin, { recursive: true });
   const npm = join(bin, 'npm');
-  const lines = ['#!/bin/sh', 'spec="$2"'];
+  // Every query is appended to npm-calls.log, so a test can prove the gate
+  // asked npm nothing (fail fast) or asked about exactly the expected specs.
+  const lines = ['#!/bin/sh', 'spec="$2"', `echo "$spec" >> "${join(root, 'npm-calls.log')}"`];
   if (missing) {
     lines.push(`if [ "$spec" = "${missing}" ]; then echo "npm error code E404" >&2; exit 1; fi`);
   }
@@ -60,12 +63,17 @@ function stubNpm(root, { missing = null } = {}) {
   return bin;
 }
 
-function run(root, { bin = null } = {}) {
+function run(root, { bin = null, env: extra = {}, retries = 1 } = {}) {
   const env = { ...process.env };
+  // Hermetic: the release.yml inputs must come from the test, never the host.
+  delete env.NPM_PUBLISH_RESULT;
+  delete env.PUBLISH_OUTCOME;
+  delete env.RELEASE_RESULT;
+  Object.assign(env, extra);
   if (bin) env.PATH = `${bin}:${env.PATH}`;
   const res = spawnSync(
     process.execPath,
-    [join(root, 'scripts', 'verify-npm-publish.js'), '--retries', '1'],
+    [join(root, 'scripts', 'verify-npm-publish.js'), '--retries', String(retries), '--delay', '1'],
     { encoding: 'utf-8', env },
   );
   return { status: res.status, out: `${res.stdout ?? ''}${res.stderr ?? ''}` };
@@ -235,5 +243,106 @@ test('negative control: one package missing from the registry still exits 1', ()
   assert.equal(status, 1, out);
   assert.match(out, /1 package\(s\) missing from npm after publish/);
   assert.match(out, /@x\/p7@1\.0\.0/);
+  rmSync(root, { recursive: true, force: true });
+});
+
+/** The npm specs the stub was asked about, in order. */
+function npmCalls(root) {
+  try {
+    return readFileSync(join(root, 'npm-calls.log'), 'utf-8').split('\n').filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+// ── Fail fast on a failed publish (Release runs 46256234582, 46261481714,
+//    46307768159 polled ~60 minutes after the publish step had failed) ──────
+
+test('fail fast: a publish result naming failed packages exits 1 at once, naming them, asking npm nothing', () => {
+  const root = makeTree();
+  fillToFloor(root);
+  const result = {
+    schema: 1,
+    exitCode: 1,
+    published: [{ name: '@x/p0', version: '1.0.0' }],
+    failed: [
+      { name: '@x/p3', version: '1.0.0', reason: 'E404: Not Found - PUT https://registry.npmjs.org/@x%2fp3 - Not found' },
+      { name: '@x/p4', version: '1.0.0', reason: null },
+    ],
+  };
+  const { status, out } = run(root, {
+    bin: stubNpm(root),
+    env: { NPM_PUBLISH_RESULT: JSON.stringify(result), PUBLISH_OUTCOME: 'failure', RELEASE_RESULT: 'failure' },
+    retries: 50,
+  });
+  assert.equal(status, 1, out);
+  assert.match(out, /::error title=npm publish failed::@x\/p3@1\.0\.0 — E404/);
+  assert.match(out, /::error title=npm publish failed::@x\/p4@1\.0\.0/);
+  assert.match(out, /npm publish failed for 2 package\(s\): @x\/p3@1\.0\.0, @x\/p4@1\.0\.0/);
+  assert.deepEqual(npmCalls(root), [], 'a failed publish must not poll npm');
+  rmSync(root, { recursive: true, force: true });
+});
+
+test('fail fast: a failed publish step with no recorded result exits 1 without polling', () => {
+  const root = makeTree();
+  fillToFloor(root);
+  const { status, out } = run(root, {
+    bin: stubNpm(root),
+    env: { PUBLISH_OUTCOME: 'failure', RELEASE_RESULT: 'failure' },
+    retries: 50,
+  });
+  assert.equal(status, 1, out);
+  assert.match(out, /::error title=Verify npm publish::the Release publish step ended "failure"/);
+  assert.deepEqual(npmCalls(root), []);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test('only packages this run published are polled; the rest are asked once', () => {
+  const root = makeTree();
+  fillToFloor(root);
+  const result = { schema: 1, exitCode: 0, published: [{ name: '@x/p1', version: '1.0.0' }], failed: [] };
+  // p1 never becomes visible: it alone is retried, 3 rounds; the other 24 are asked once.
+  const { status, out } = run(root, {
+    bin: stubNpm(root, { missing: '@x/p1@1.0.0' }),
+    env: { NPM_PUBLISH_RESULT: JSON.stringify(result), PUBLISH_OUTCOME: 'success', RELEASE_RESULT: 'success' },
+    retries: 3,
+  });
+  assert.equal(status, 1, out);
+  const calls = npmCalls(root);
+  assert.equal(calls.filter((c) => c === '@x/p1@1.0.0').length, 3, calls.join(' '));
+  assert.equal(calls.length, 24 + 3, calls.join(' '));
+  assert.match(out, /1 published this run .*24 checked once/);
+  assert.match(out, /::error title=npm package missing::@x\/p1@1\.0\.0/);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test('a package this run did not publish and npm lacks fails after ONE query, not a retry budget', () => {
+  const root = makeTree();
+  fillToFloor(root);
+  const result = { schema: 1, exitCode: 0, published: [], failed: [] };
+  const { status, out } = run(root, {
+    bin: stubNpm(root, { missing: '@x/p9@1.0.0' }),
+    env: { NPM_PUBLISH_RESULT: JSON.stringify(result), PUBLISH_OUTCOME: 'success' },
+    retries: 50,
+  });
+  assert.equal(status, 1, out);
+  assert.equal(npmCalls(root).filter((c) => c === '@x/p9@1.0.0').length, 1);
+  assert.match(out, /@x\/p9@1\.0\.0 — NOT found on npm, and this run did not publish it/);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test('positive control: a recovery re-run (nothing left to publish) checks every package once and passes', () => {
+  const root = makeTree();
+  fillToFloor(root);
+  const result = { schema: 1, exitCode: 0, published: [], failed: [] };
+  const { status, out } = run(root, {
+    bin: stubNpm(root),
+    // The crates.io half may have failed the step; npm's own record is clean.
+    env: { NPM_PUBLISH_RESULT: JSON.stringify(result), PUBLISH_OUTCOME: 'failure', RELEASE_RESULT: 'failure' },
+    retries: 50,
+  });
+  assert.equal(status, 0, out);
+  assert.equal(npmCalls(root).length, 25);
+  assert.match(out, /All packages are published/);
   rmSync(root, { recursive: true, force: true });
 });

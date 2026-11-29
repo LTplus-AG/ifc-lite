@@ -29,9 +29,11 @@
  * partial failure is safe and picks up only what is missing.
  */
 
-import { spawnSync } from 'child_process';
+import { spawn, spawnSync } from 'child_process';
+import { writeFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
+import { buildPublishResult } from './lib/npm-publish-result.mjs';
 
 const rootDir = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -39,7 +41,10 @@ const rootDir = join(dirname(fileURLToPath(import.meta.url)), '..');
  *  primary distribution channel and the one whose log the release action parses
  *  for the published-package list. */
 const STEPS = [
-  { name: 'npm', script: 'release:npm' },
+  // `record`: tee this half's output and write what it published/failed to
+  // $NPM_PUBLISH_RESULT_FILE, which release.yml hands to verify-npm-publish.js
+  // so a failed publish fails the verifier at once (scripts/lib/npm-publish-result.mjs).
+  { name: 'npm', script: 'release:npm', record: process.env.NPM_PUBLISH_RESULT_FILE || null },
   // `check:rust-semver` (issue #3216) is the crates.io half's precondition, not
   // the release's. The Cargo version is derived from the highest npm package
   // version, so a change that is additive in TypeScript and breaking in Rust
@@ -51,6 +56,32 @@ const STEPS = [
   // crates half on purpose, with a named reason, and npm goes out as versioned.
   { name: 'crates.io', script: 'release:crates', precondition: 'check:rust-semver' },
 ];
+
+/**
+ * Run `pnpm <script>` with its output passed straight through AND kept, so the
+ * release action still reads the same log while this script parses it. stdout
+ * and stderr stay separate streams on our side too.
+ */
+function runTee(script) {
+  return new Promise((resolve) => {
+    const chunks = [];
+    const child = spawn('pnpm', [script], {
+      cwd: rootDir,
+      stdio: ['inherit', 'pipe', 'pipe'],
+      shell: process.platform === 'win32',
+    });
+    child.stdout.on('data', (d) => {
+      process.stdout.write(d);
+      chunks.push(d);
+    });
+    child.stderr.on('data', (d) => {
+      process.stderr.write(d);
+      chunks.push(d);
+    });
+    child.on('error', (error) => resolve({ status: null, error, output: Buffer.concat(chunks).toString('utf8') }));
+    child.on('close', (status) => resolve({ status, error: null, output: Buffer.concat(chunks).toString('utf8') }));
+  });
+}
 
 const failed = [];
 
@@ -77,14 +108,30 @@ for (const step of STEPS) {
     }
   }
   console.log(`\n▶️  release: ${step.name} (pnpm ${step.script})`);
-  const result = spawnSync('pnpm', [step.script], {
-    cwd: rootDir,
-    stdio: 'inherit',
-    shell: process.platform === 'win32',
-  });
+  const result = step.record
+    ? await runTee(step.script)
+    : spawnSync('pnpm', [step.script], {
+        cwd: rootDir,
+        stdio: 'inherit',
+        shell: process.platform === 'win32',
+      });
   // A signal-killed child reports status null; treat anything that is not a
   // clean 0 as a failure rather than letting `null !== 0` decide it silently.
   const code = result.status ?? (result.error ? 1 : 1);
+  if (step.record) {
+    const record = buildPublishResult({ exitCode: code, output: result.output });
+    try {
+      writeFileSync(step.record, `${JSON.stringify(record)}\n`);
+      console.log(
+        `📝 release: ${step.name} result recorded — ${record.published.length} published, ` +
+          `${record.failed.length} failed, exit ${code}`,
+      );
+    } catch (error) {
+      // Not fatal for the publish itself; the verifier then fails closed on a
+      // failed step with no record, and polls everything on a green one.
+      console.error(`⚠️  release: could not write ${step.record}: ${error.message}`);
+    }
+  }
   if (code === 0) {
     console.log(`✅ release: ${step.name} finished`);
     continue;

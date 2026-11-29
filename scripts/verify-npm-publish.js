@@ -13,10 +13,24 @@
  *   node scripts/verify-npm-publish.js --retries 5 --delay 10000
  *
  * Options:
- *   --retries <n>   Number of retry attempts per package (default: 3).
- *                   Useful after a fresh publish where npm propagation takes
- *                   a few seconds.
- *   --delay <ms>    Milliseconds to wait between retries (default: 5000).
+ *   --retries <n>   Number of polling ROUNDS (default: 3). Each round queries
+ *                   every package still waiting; the budget is shared by all
+ *                   of them, not spent per package.
+ *   --delay <ms>    Milliseconds to wait between rounds (default: 5000).
+ *
+ * Environment (set by release.yml; all optional, see
+ * scripts/lib/npm-publish-result.mjs for what each one decides):
+ *   NPM_PUBLISH_RESULT  JSON that scripts/release-all.mjs recorded for the npm
+ *                       half: exit code, published packages, failed packages.
+ *   PUBLISH_OUTCOME     `steps.changesets.outcome` of the Release job.
+ *   RELEASE_RESULT      `needs.release.result`.
+ *
+ * FAIL FAST. A publish that reported failed packages, or that failed without
+ * recording a result, exits 1 at once with an ::error naming what failed,
+ * without asking npm anything. Otherwise only the packages this run published
+ * are polled (their metadata may still be propagating); every other package
+ * is checked once, because it was either on npm already or is missing for a
+ * reason waiting will not fix.
  *
  * ANTI-VACUITY (#3200, finding 7). This runs in release.yml AFTER publish, so
  * its exit code is the last thing standing between a half-published release
@@ -41,12 +55,13 @@ import { execSync } from 'child_process';
 import { readFileSync, readdirSync, statSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
+import { planNpmVerification } from './lib/npm-publish-result.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 // Derived from this file's own location, with no argv override: the regression
-// harness (verify-npm-publish.test.mjs) copies this one file into a synthetic
-// tree, so the floors below are driven over real input without this release-lane
+// harness (verify-npm-publish.test.mjs) copies this file (and the lib module it
+// imports) into a synthetic tree, so the floors below are driven over real input without this release-lane
 // gate growing a scan-root flag anyone could point somewhere else (#3200).
 const rootDir = join(__dirname, '..');
 
@@ -221,32 +236,66 @@ async function main() {
     );
   }
 
-  console.log(`\nVerifying ${toCheck.length} package(s) on npm (up to ${retries} retries each)…\n`);
+  const plan = planNpmVerification({
+    packages: toCheck,
+    outcome: process.env.PUBLISH_OUTCOME ?? '',
+    releaseResult: process.env.RELEASE_RESULT ?? '',
+    resultJson: process.env.NPM_PUBLISH_RESULT ?? '',
+  });
+  for (const note of plan.notes) console.log(`note: ${note}`);
+
+  if (plan.fatal.length > 0) {
+    for (const { name, version, reason } of plan.failedPackages) {
+      console.log(`::error title=npm publish failed::${name}@${version}${reason ? ` — ${reason}` : ''}`);
+    }
+    for (const message of plan.fatal) console.log(`::error title=Verify npm publish::${message}`);
+    console.error(
+      '\nNot polling npm: the publish step already gave the verdict. Fix the cause and re-run the\n' +
+        'Release job; `changeset publish` skips what is already on npm. A package that 404s on PUT\n' +
+        'usually has no npm trusted publisher yet: see scripts/npm-trusted-publishers.json.\n',
+    );
+    process.exit(1);
+  }
+
+  console.log(
+    `\nVerifying ${toCheck.length} package(s) on npm: ${plan.poll.length} published this run ` +
+      `(polled for up to ${retries} round(s), ${delay / 1000}s apart), ${plan.checkOnce.length} checked once.\n`,
+  );
 
   const failed = [];
+  const report = (pkg, res, extra = '') => {
+    if (res.ok) {
+      console.log(`  ✅  ${pkg.name}@${pkg.version}`);
+      return;
+    }
+    const reason = npmReason(res.error);
+    console.log(`  ❌  ${pkg.name}@${pkg.version} — NOT found on npm${extra}${reason ? ` (npm said: ${reason})` : ''}`);
+    failed.push({ ...pkg, reason });
+  };
 
-  for (const { name, version } of toCheck) {
-    let published = false;
-    let lastError = null;
-    for (let attempt = 1; attempt <= retries; attempt++) {
-      const res = queryPublished(name, version);
-      published = res.ok;
-      lastError = res.error;
-      if (published) break;
-      if (attempt < retries) {
-        console.log(`  ⏳  ${name}@${version} not yet visible — waiting ${delay / 1000}s (attempt ${attempt}/${retries})…`);
-        await sleep(delay);
+  for (const pkg of plan.checkOnce) {
+    report(pkg, queryPublished(pkg.name, pkg.version), ', and this run did not publish it');
+  }
+
+  let pending = plan.poll;
+  const lastResults = new Map();
+  for (let round = 1; round <= retries && pending.length > 0; round++) {
+    const still = [];
+    for (const pkg of pending) {
+      const res = queryPublished(pkg.name, pkg.version);
+      if (res.ok) report(pkg, res);
+      else {
+        still.push(pkg);
+        lastResults.set(pkg, res);
       }
     }
-
-    if (published) {
-      console.log(`  ✅  ${name}@${version}`);
-    } else {
-      const reason = npmReason(lastError);
-      console.log(`  ❌  ${name}@${version} — NOT found on npm${reason ? ` (npm said: ${reason})` : ''}`);
-      failed.push({ name, version, reason });
+    pending = still;
+    if (pending.length > 0 && round < retries) {
+      console.log(`  ⏳  ${pending.length} package(s) not yet visible — waiting ${delay / 1000}s (round ${round}/${retries})…`);
+      await sleep(delay);
     }
   }
+  for (const pkg of pending) report(pkg, lastResults.get(pkg));
 
   console.log();
 
@@ -254,6 +303,7 @@ async function main() {
     console.error(`${failed.length} package(s) missing from npm after publish:\n`);
     for (const { name, version, reason } of failed) {
       console.error(`  • ${name}@${version}${reason ? ` — ${reason}` : ''}`);
+      console.log(`::error title=npm package missing::${name}@${version}${reason ? ` — ${reason}` : ''}`);
     }
     console.error(
       '\nThis usually means the package was not included in the changeset or\n' +

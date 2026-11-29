@@ -21,7 +21,9 @@ use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
 // THIS module so that swapping to a private copy here fails the test. Importing
 // it straight from core in the test compares the constant with itself.
 pub(crate) use ifc_lite_core::MAX_MAPPED_ITEM_DEPTH;
-use ifc_lite_geometry::representation::{mapped_item_representation_id, pds_representation_ids, product_shape_id};
+use ifc_lite_geometry::representation::{
+    mapped_item_representation_id, pds_representation_ids, product_shape, product_shape_id, rep_items, Select,
+};
 use rustc_hash::FxHashMap;
 
 /// Resolve a geometry item's authored colour: direct style on the item, else
@@ -190,6 +192,35 @@ pub(crate) fn product_shape_style_source(
         }
     }
     None
+}
+
+/// The colour every drawn item of `element` resolves to at item level, operand
+/// styles included, when they all agree on one. This is what the per-item
+/// presentation draws when the element-level walk
+/// ([`product_shape_style_source`]) finds nothing, folded to the one colour an
+/// element-wide update can carry. `None` when any drawn item resolves to no
+/// style or to another colour: an update would then paint an item the item
+/// path leaves alone.
+pub(crate) fn drawn_items_color(
+    element: &DecodedEntity,
+    geometry_styles: &FxHashMap<u32, GeometryStyleInfo>,
+    operand_styles: &BooleanOperandStyles,
+    decoder: &mut EntityDecoder,
+) -> Option<[f32; 4]> {
+    let shape = product_shape(element, decoder).ok().flatten()?;
+    let has_style = |id| geometry_styles.contains_key(&id);
+    let mut agreed = None;
+    for rep in shape.select(element, Select::Meshed) {
+        for item in rep_items(rep, decoder).ok()? {
+            let source = find_geometry_item_style_source(item.id, &has_style, Some(operand_styles), decoder)?;
+            let color = geometry_styles.get(&source)?.color;
+            if agreed.is_some_and(|seen| seen != color) {
+                return None;
+            }
+            agreed = Some(color);
+        }
+    }
+    agreed
 }
 
 /// Find the first representation item of `entity` that carries a full

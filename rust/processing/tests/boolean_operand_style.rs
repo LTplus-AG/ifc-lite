@@ -33,7 +33,7 @@
 
 use ifc_lite_processing::style::SpecularMaterial;
 use ifc_lite_processing::{
-    process, process_geometry, MeshData, OpeningFilterMode, ProcessingRequest, ProcessingSink,
+    process, process_geometry, Batching, MeshData, OpeningFilterMode, ProcessingRequest, ProcessingSink,
 };
 
 const IFC: &str = include_str!("fixtures/boolean_operand_style.ifc");
@@ -213,4 +213,47 @@ fn a_mapped_window_uses_the_boolean_leaf_style_over_the_occurrence_style() {
         assert_eq!(item_colours(&ifc, OpeningFilterMode::Default), [(Some(203), RED)]);
         assert!(item_colours(&ifc, OpeningFilterMode::IgnoreOpaque).is_empty(), "with materials: {with_materials}");
     }
+}
+
+/// What a `fast_first` pass's consumer ends up drawing for `express_id`: each
+/// mesh's batch colour, overwritten by any later `on_color_update` for it.
+fn fast_first_colours(ifc: &str, express_id: u32) -> Vec<[f32; 4]> {
+    #[derive(Default)]
+    struct Replay {
+        meshes: Vec<MeshData>,
+        updates: Vec<(u32, [f32; 4])>,
+    }
+    impl ProcessingSink for Replay {
+        fn on_batch(&mut self, meshes: &[MeshData], _processed: usize, _total: usize) {
+            self.meshes.extend_from_slice(meshes);
+        }
+        fn on_color_update(&mut self, updates: &[(u32, [f32; 4])]) {
+            self.updates.extend_from_slice(updates);
+        }
+    }
+    let request = ProcessingRequest::full_pass().batching(Batching::single_chunk().fast_first(true));
+    let request = request.clone().features(request.features.presentation_layers(false));
+    let mut sink = Replay::default();
+    process(ifc.as_bytes(), &request, &mut sink);
+    let update = sink.updates.iter().rev().find(|(id, _)| *id == express_id).map(|(_, c)| *c);
+    let colours = colours(&sink.meshes, express_id);
+    colours.into_iter().map(|c| update.unwrap_or(c)).collect()
+}
+
+#[test]
+fn a_deferred_style_replay_colours_a_boolean_by_its_operand() {
+    for (express_id, what) in [(200, "no material"), (100, "teal material"), (300, "two clippings deep")] {
+        let got = fast_first_colours(IFC, express_id);
+        assert!(got.iter().all(|c| approx_eq(*c, RED)), "#{express_id} ({what}): expected red, got {got:?}");
+    }
+}
+
+#[test]
+fn a_deferred_style_replay_keeps_the_operand_style_off_a_sibling() {
+    // One colour update covers the whole element, so it can carry the operand
+    // style only when no unstyled sibling item would take it too.
+    let default = ifc_lite_processing::style::default_color_for_type(
+        ifc_lite_core::IfcType::IfcBuildingElementProxy).to_array();
+    let got = fast_first_colours(&sibling_extrusion(false), 200);
+    assert!(got.iter().all(|c| approx_eq(*c, default)), "the sibling keeps the type default, got {got:?}");
 }

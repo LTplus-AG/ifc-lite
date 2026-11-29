@@ -283,7 +283,7 @@ export class IfcServerClient {
       const start = performance.now();
       const response = await this.postParse(this.streamUrl(options, assertProcessedModelHash(file.sha256)), options?.signal);
       if (!response.ok) throw await this.handleError(response);
-      return consumeParquetStream(response, onBatch, start, options?.sharedShapes);
+      return consumeParquetStream(response, onBatch, start, options);
     }
 
     const fileSize = file instanceof File ? file.size : file.byteLength;
@@ -324,7 +324,7 @@ export class IfcServerClient {
         console.log(`[client] Stream: cache HIT by hash (${(performance.now() - probeStart).toFixed(0)}ms) - replaying without upload`);
         timer = setTimeout(() => controller.abort(), this.timeout);
         try {
-          return await consumeParquetStream(probe, onBatch, probeStart, options?.sharedShapes);
+          return await consumeParquetStream(probe, onBatch, probeStart, options);
         } finally {
           clearTimeout(timer);
         }
@@ -352,7 +352,7 @@ export class IfcServerClient {
       throw await this.handleError(response);
     }
 
-    return consumeParquetStream(response, onBatch, uploadStart, options?.sharedShapes);
+    return consumeParquetStream(response, onBatch, uploadStart, options);
   }
 
   /**
@@ -391,7 +391,7 @@ export class IfcServerClient {
     const payloadSize = payloadBuffer.byteLength;
 
     // Parse response (same format as upload path)
-    return this.parseParquetResponse(payloadBuffer, metadata, payloadSize, options?.sharedShapes);
+    return this.parseParquetResponse(payloadBuffer, metadata, payloadSize, options);
   }
 
   /**
@@ -449,7 +449,7 @@ export class IfcServerClient {
     const payloadSize = payloadBuffer.byteLength;
 
     // Parse response (same format as cached path)
-    return this.parseParquetResponse(payloadBuffer, metadata, payloadSize, options?.sharedShapes);
+    return this.parseParquetResponse(payloadBuffer, metadata, payloadSize, options);
   }
 
   /**
@@ -460,7 +460,7 @@ export class IfcServerClient {
     payloadBuffer: ArrayBuffer,
     metadata: ParquetMetadataHeader,
     payloadSize: number,
-    sharedShapes = false
+    options?: ParseRequestOptions,
   ): Promise<ParquetParseResponse> {
     // Extract geometry and data model from combined Parquet format
     // Format: [geometry_len][geometry_data][data_model_len][data_model_data]
@@ -506,9 +506,9 @@ export class IfcServerClient {
 
     // Decode Parquet geometry
     const decodeStart = performance.now();
-    const { meshes, shapes } = sharedShapes
-      ? await decodeParquetGeometryShapes(geometryData)
-      : { meshes: await decodeParquetGeometry(geometryData), shapes: undefined };
+    const { meshes, shapes } = options?.sharedShapes
+      ? await decodeParquetGeometryShapes(geometryData, options)
+      : { meshes: await decodeParquetGeometry(geometryData, options), shapes: undefined };
     const decodeTime = performance.now() - decodeStart;
 
     return {

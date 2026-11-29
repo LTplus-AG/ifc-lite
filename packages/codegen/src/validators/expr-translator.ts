@@ -166,16 +166,18 @@ export class ExpressionTranslator {
 
   private call(name: string, args: Expr[], scope: Scope): string {
     const upper = name.toUpperCase();
+    const target = resolveCall(this.index, name);
+    if (target && 'arity' in target && args.length !== target.arity) {
+      return `r.EvaluationError.wrongArgumentCount(${JSON.stringify(name)}, ${target.arity}, ${args.length})`;
+    }
     const js = args.map((arg, i) => {
       if (upper === 'USEDIN' && i === 1 && arg.k === 'str') {
         return JSON.stringify(this.typeLiteral(arg.value) ?? arg.value);
       }
       return this.translate(arg, scope);
     });
-    const target = resolveCall(this.index, name);
     if (target?.kind === 'builtin') {
       const { builtin } = target;
-      if (js.length !== builtin.arity) throw new UnsupportedConstruct(`${upper} called with ${js.length} arguments`);
       return `r.${builtin.fn}(${builtin.model ? ['m', ...js].join(', ') : js.join(', ')})`;
     }
     if (target?.kind === 'unsupported') throw new UnsupportedConstruct(`built-in ${upper} is not implemented`);
@@ -189,7 +191,6 @@ export class ExpressionTranslator {
     if (target?.kind === 'entity') return `r.construct(m, ${JSON.stringify(target.entity.name)}, [${js.join(', ')}])`;
     if (target?.kind === 'type') {
       const { type } = target;
-      if (js.length !== 1) throw new UnsupportedConstruct(`type constructor ${name} with ${js.length} arguments`);
       return `r.typed(m, ${JSON.stringify(type.name)}, ${js[0]})`;
     }
     throw new UnsupportedConstruct(`call to unknown function ${name}`);

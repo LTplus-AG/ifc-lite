@@ -169,6 +169,8 @@ function checkStored(model: Model | undefined, entityName: string, attribute: At
 export function construct(m: Model, entityName: string, args: Value[]): Value {
   const entity = m.schema.entity(entityName);
   if (!entity) throw new EvaluationError(`unknown entity ${entityName}`);
+  const expected = entity.meta.attributes.length;
+  if (args.length !== expected) EvaluationError.wrongArgumentCount(entity.name, expected, args.length);
   const values: Value[] = new Array(entity.attributes.length).fill(undefined);
   let k = 0;
   for (let i = 0; i < entity.attributes.length; i++) {

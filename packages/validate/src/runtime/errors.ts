@@ -4,6 +4,10 @@
 
 /** A compiled rule could not be evaluated; the engine reports it as an `evaluation_error` finding. */
 export class EvaluationError extends Error {
+  static wrongArgumentCount(name: string, expected: number, actual: number): never {
+    throw new EvaluationError(`${name} expects ${expected} arguments, received ${actual}`);
+  }
+
   constructor(message: string) {
     super(message);
     this.name = 'EvaluationError';

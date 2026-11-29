@@ -1179,14 +1179,27 @@ END_ENTITY; END_SCHEMA;`);
   expect(report.findings).toEqual([]);
 });
 
-it('requires mandatory own constructor attributes while accepting partial parent constructors (#11647)', async () => {
-  const { schema } = generated(`SCHEMA S;
+it('reports arity errors for constructors, partial entities, functions and built-ins (#11647)', async () => {
+  const { schema, coverage } = generated(`SCHEMA S;
+TYPE Num = INTEGER; END_TYPE;
 ENTITY Box; N : INTEGER; END_ENTITY;
 ENTITY Child SUBTYPE OF (Box); Extra : OPTIONAL INTEGER; END_ENTITY;
-ENTITY Probe; WHERE Missing : EXISTS(Box()); Present : EXISTS((Box(5) || Child()).N);
+FUNCTION Identity(N : INTEGER) : INTEGER; RETURN(N); END_FUNCTION;
+FUNCTION Branch(B : BOOLEAN) : INTEGER; IF B THEN RETURN(Identity(1,2)); END_IF; RETURN(7); END_FUNCTION;
+ENTITY Probe; WHERE
+ Missing : EXISTS(Box()); Extra : EXISTS(Box(5,'extra').N);
+ MissingOptional : EXISTS(Box(5) || Child()); ExtraPartial : EXISTS(Box(5) || Child(?,8));
+ MissingFunction : EXISTS(Identity()); ExtraFunction : EXISTS(Identity(1,2));
+ MissingBuiltin : EXISTS(ABS()); ExtraBuiltin : EXISTS(ABS(1,2));
+ MissingType : EXISTS(Num()); ExtraType : EXISTS(Num(1,2));
+ Valid : (Box(5) || Child(?)).N = Identity(ABS(-5)); Unreached : Branch(FALSE) = 7;
 END_ENTITY; END_SCHEMA;`);
   const report = await validateStepText('DATA;#1=PROBE();ENDSEC;', { schema, categories: ['entity_rule'] });
-  expect(report.findings.map(f => [f.rule, f.category])).toEqual([['Probe.Missing', 'evaluation_error']]);
+  expect(report.findings.map(f => [f.rule, f.category])).toEqual(
+    ['Missing', 'Extra', 'MissingOptional', 'ExtraPartial', 'MissingFunction', 'ExtraFunction',
+      'MissingBuiltin', 'ExtraBuiltin', 'MissingType', 'ExtraType'].map(label => ['Probe.' + label, 'evaluation_error']),
+  );
+  expect(coverage.unsupported).toEqual([]);
 });
 
 it.each(['SET', 'BAG', 'LIST', 'ARRAY'])('enforces declared %s bounds on function returns (#11647)', async kind => {

@@ -47,14 +47,14 @@ export function resolveIdentifier(index: SchemaIndex, name: string, scope: Scope
 
 export function resolveCall(index: SchemaIndex, name: string) {
   const upper = name.toUpperCase();
-  if (Object.hasOwn(BUILTINS, upper)) return { kind: 'builtin', builtin: BUILTINS[upper] } as const;
+  if (Object.hasOwn(BUILTINS, upper)) return { kind: 'builtin', builtin: BUILTINS[upper], arity: BUILTINS[upper].arity } as const;
   if (UNSUPPORTED_BUILTINS.has(upper)) return { kind: 'unsupported' } as const;
   const fn = index.function(name);
-  if (fn) return { kind: 'function', fn } as const;
+  if (fn) return { kind: 'function', fn, arity: fn.params.length } as const;
   const entity = index.entity(name);
   if (entity) return { kind: 'entity', entity } as const;
   const type = index.type(name);
-  if (type) return { kind: 'type', type } as const;
+  if (type) return { kind: 'type', type, arity: 1 } as const;
   return undefined;
 }
 

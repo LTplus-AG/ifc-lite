@@ -6,7 +6,7 @@
 
 import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { renderTokensCss, renderTokensJson } from './render.js';
+import { renderTokensCss, renderTokensJson } from '../src/render.js';
 
 const root = new URL('../', import.meta.url);
 for (const [file, text] of [

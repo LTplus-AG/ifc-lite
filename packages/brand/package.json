@@ -36,8 +36,8 @@
     "./package.json": "./package.json"
   },
   "scripts": {
-    "generate": "tsx src/generate.ts",
-    "typecheck": "node ../../scripts/typecheck-tests.mjs",
+    "generate": "tsx scripts/generate.ts",
+    "typecheck": "pnpm exec tsc -p tsconfig.json && node ../../scripts/typecheck-tests.mjs",
     "test": "vitest run"
   },
   "devDependencies": {

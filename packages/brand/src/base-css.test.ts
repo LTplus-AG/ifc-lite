@@ -41,6 +41,13 @@ const HEX = /#[0-9a-f]{3,8}\b/i;
 describe('base.css colours', () => {
   it('reads as CSS (balanced blocks, every declaration has a value)', () => {
     expect(rules.length).toBeGreaterThan(20);
+    expect(declarations.every((d) => d.property.length > 0 && d.value.length > 0)).toBe(true);
+  });
+
+  it('the reader rejects what a browser would silently drop (review on #11960)', () => {
+    expect(() => readRules('.ifl-page { color: ; }')).toThrow(/empty property or value/);
+    expect(() => readRules('.ifl-page { color var(--ifl-ink); }')).toThrow(/unreadable declaration/);
+    expect(() => readRules('.ifl-page { color: var(--ifl-ink);')).toThrow(/unclosed block|unbalanced/);
   });
 
   it.each(declarations.map((d) => [`${d.selector} { ${d.property} }`, d] as const))(

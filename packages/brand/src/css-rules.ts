@@ -62,6 +62,10 @@ function readDeclarations(body: string): CssRule['declarations'] {
     .map((d) => {
       const colon = d.indexOf(':');
       if (colon === -1) throw new Error(`unreadable declaration "${d}"`);
-      return { property: d.slice(0, colon).trim(), value: d.slice(colon + 1).trim() };
+      const property = d.slice(0, colon).trim();
+      const value = d.slice(colon + 1).trim();
+      // A browser drops `color: ;` silently, so an empty side is an error here.
+      if (!property || !value) throw new Error(`declaration "${d}" has an empty property or value`);
+      return { property, value };
     });
 }

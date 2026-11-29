@@ -14,8 +14,9 @@
  *
  * The decode is not the source mesh: positions sit on the record's lattice (at
  * most half a step from the source on each axis, 0.49 mm at level 10), and the
- * triangles come back flat-shaded, three vertices each with the face normal on
- * the side the stored normals witness, which is what the renderer draws.
+ * triangles come back unwelded, three vertices each with the authored normal
+ * the renderer reads for that corner (`decodeCompactMesh`), or, for records
+ * without orientation modes, the face normal on the side they witness.
  *
  * `compact` is a non-enumerable property, so a spread copy (`{ ...mesh }`) is a
  * plain f32 mesh: it reads the three arrays and leaves the row behind.
@@ -25,7 +26,7 @@
  * in the eager bundle is compact-mesh.ts.
  */
 
-import { compactBounds, compactRow, compactStep, COMPACT_RECORD_BYTES, type CompactPayload, type CompactRef, type CompactWireRef } from './compact-geometry.js';
+import { compactBounds, compactRow, compactStep, COMPACT_FLAT_NORMAL_BIT, COMPACT_RECORD_BYTES, type CompactPayload, type CompactRef, type CompactWireRef } from './compact-geometry.js';
 import { GEOMETRY_KEYS, materializeCompactMesh, noteCompactHydration } from './compact-mesh.js';
 import type { MeshData } from './types.js';
 
@@ -43,7 +44,7 @@ interface ShellCell {
 }
 
 /** The renderer's `octDecode` (quantize.ts): two bytes to a unit normal. */
-function octDecode(bx: number, by: number, out: Float64Array): void {
+function octDecode(bx: number, by: number, out: Float64Array, at = 0): void {
   const ox = (bx / 255) * 2 - 1, oy = (by / 255) * 2 - 1;
   let nx = ox, ny = oy;
   const nz = 1 - Math.abs(ox) - Math.abs(oy);
@@ -51,12 +52,15 @@ function octDecode(bx: number, by: number, out: Float64Array): void {
     nx = (1 - Math.abs(oy)) * (ox >= 0 ? 1 : -1);
     ny = (1 - Math.abs(ox)) * (oy >= 0 ? 1 : -1);
   }
-  out[0] = nx; out[1] = ny; out[2] = nz;
+  out[at] = nx; out[at + 1] = ny; out[at + 2] = nz;
 }
 
 /**
- * A compact row as flat-shaded f32 geometry, positions relative to `origin`
- * (`world = origin + position`, as every `MeshData`).
+ * A compact row as unwelded f32 geometry (three vertices per triangle), positions relative to `origin`
+ * (`world = origin + position`, as every `MeshData`). Records with orientation modes give each corner
+ * the authored normal the renderer reads for it (its leading vertex's under the flat bit, else its own),
+ * so a decoded mesh shades as its f32 source did; older records give the face normal on the side their
+ * welded sums witness.
  */
 export function decodeCompactMesh(ref: CompactRef, origin: readonly [number, number, number] = [0, 0, 0]): DecodedGeometry {
   const { vertexStart, indexStart, indexCount, level } = compactRow(ref);
@@ -67,40 +71,57 @@ export function decodeCompactMesh(ref: CompactRef, origin: readonly [number, num
   const positions = new Float32Array(indexCount * 3);
   const normals = new Float32Array(indexCount * 3);
   const indices = new Uint32Array(indexCount);
-  const corner = new Float64Array(9), stored = new Float64Array(3);
+  const corner = new Float64Array(9), stored = new Float64Array(9);
+  const modes = ref.payload.normalModes === true;
   for (let t = 0; t < indexCount; t += 3) {
-    let sx = 0, sy = 0, sz = 0;
     for (let k = 0; k < 3; k++) {
       const at = source[indexStart + t + k] * COMPACT_RECORD_BYTES;
       for (let axis = 0; axis < 3; axis++) {
         corner[k * 3 + axis] = (windows[w + axis] + view.getUint16(at + axis * 2, true)) * step;
       }
       const oct = view.getUint16(at + 6, true);
-      octDecode(oct >> 8, oct & 0xff, stored);
-      sx += stored[0]; sy += stored[1]; sz += stored[2];
+      octDecode(oct >> 8, oct & 0xff, stored, k * 3);
     }
-    const ux = corner[3] - corner[0], uy = corner[4] - corner[1], uz = corner[5] - corner[2];
-    const vx = corner[6] - corner[0], vy = corner[7] - corner[1], vz = corner[8] - corner[2];
-    let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-    let length = Math.hypot(nx, ny, nz);
-    if (length === 0) {
-      // Collinear on the lattice: no face plane, so the stored normals are all there is.
-      nx = sx; ny = sy; nz = sz;
-      length = Math.hypot(nx, ny, nz) || 1;
-    } else if (nx * sx + ny * sy + nz * sz < 0) {
-      // IFC winding is not reliably outward; the stored normals say which side the face shows.
-      length = -length;
-    }
+    const lead = view.getUint16(source[indexStart + t] * COMPACT_RECORD_BYTES + 6, true);
+    if (modes) cornerNormals(stored, (lead & COMPACT_FLAT_NORMAL_BIT) !== 0);
+    else faceNormal(corner, stored);
     for (let k = 0; k < 3; k++) {
       const o = (t + k) * 3;
       positions[o] = corner[k * 3] - origin[0];
       positions[o + 1] = corner[k * 3 + 1] - origin[1];
       positions[o + 2] = corner[k * 3 + 2] - origin[2];
-      normals[o] = nx / length; normals[o + 1] = ny / length; normals[o + 2] = nz / length;
+      normals[o] = stored[k * 3]; normals[o + 1] = stored[k * 3 + 1]; normals[o + 2] = stored[k * 3 + 2];
       indices[t + k] = t + k;
     }
   }
   return { positions, normals, indices };
+}
+
+/** Unit corner normals from orientation-mode records: the leading corner's for all three under the flat bit. */
+function cornerNormals(n: Float64Array, flat: boolean): void {
+  for (let k = 0; k < 3; k++) {
+    const from = flat ? 0 : k * 3;
+    const length = Math.hypot(n[from], n[from + 1], n[from + 2]) || 1;
+    for (let axis = 0; axis < 3; axis++) n[k * 3 + axis] = n[from + axis] / length;
+  }
+}
+
+/** The face normal of `corner`'s triangle on the side the summed stored normals `n` witness, into all three. */
+function faceNormal(corner: Float64Array, n: Float64Array): void {
+  const sx = n[0] + n[3] + n[6], sy = n[1] + n[4] + n[7], sz = n[2] + n[5] + n[8];
+  const ux = corner[3] - corner[0], uy = corner[4] - corner[1], uz = corner[5] - corner[2];
+  const vx = corner[6] - corner[0], vy = corner[7] - corner[1], vz = corner[8] - corner[2];
+  let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+  let length = Math.hypot(nx, ny, nz);
+  if (length === 0) {
+    // Collinear on the lattice: no face plane, so the stored normals are all there is.
+    nx = sx; ny = sy; nz = sz;
+    length = Math.hypot(nx, ny, nz) || 1;
+  } else if (nx * sx + ny * sy + nz * sz < 0) {
+    // IFC winding is not reliably outward; the stored normals say which side the face shows.
+    length = -length;
+  }
+  for (let k = 0; k < 3; k++) { n[k * 3] = nx / length; n[k * 3 + 1] = ny / length; n[k * 3 + 2] = nz / length; }
 }
 
 function hydrate(cell: ShellCell): DecodedGeometry {

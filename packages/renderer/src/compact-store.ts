@@ -139,8 +139,8 @@ export class CompactGeometryStore {
       const { vertexStart, vertexCount, indexStart, indexCount, level } = compactRow(ref);
       const step = compactStep(level);
       const window = this.windowOf(ref);
-      // A page holds one lattice level and one window: the key carries the level, the cell names the window.
-      const key = `${keyOf(mesh, ref)}~L${level}`;
+      // A page holds one lattice level, window (named by the cell) and record format (`~N`: orientation modes).
+      const key = `${keyOf(mesh, ref)}~L${level}${ref.payload.normalModes ? '~N' : ''}`;
       const page = this.pageFor(key, mesh, window, step, vertexCount, device, pipeline, nextId, flushRun);
       dropPageLod(this, page); // its parts no longer cover its indices: built again when the stream settles
       // Vertices: extend the run or start a new one.
@@ -344,6 +344,7 @@ export class CompactGeometryStore {
       bounds: { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] },
       origin: [origin[0], origin[1], origin[2]],
       quantized: { min: [window[0] * step - origin[0], window[1] * step - origin[1], window[2] * step - origin[2]], step },
+      ...(mesh.compact?.payload.normalModes ? { normalModes: true as const } : {}),
     };
     this.deps.pinBatchEntityIdAnchor(batch, 0); // the page grows: its ids (all below 2^24) are not known yet
     this.batches.push(batch);

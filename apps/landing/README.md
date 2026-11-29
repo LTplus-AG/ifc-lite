@@ -11,7 +11,11 @@ build step. The deployed site also carries the MkDocs documentation under
 - `styles.css` — design system + all section styles (`paper` and `dusk` themes)
 - `app.jsx` — React widgets (pipeline, code tabs, package picker, bench explorer,
   stack builder, browser test), compiled in the browser by Babel standalone
-- `assets/logo.png` — IFClite mark
+- `assets/mark.svg` — the IFClite mark, `currentColor` panes plus the tower roof (`.a`, red via CSS),
+  inlined in the nav and footer.
+  `favicon.svg` is the same mark on a paper square (flips for dark tabs); `assets/logo.png`, the
+  favicon PNGs, `favicon.ico` and `apple-touch-icon.png` are renders of it (`docs/assets/logo.png`
+  is the same file, for the MkDocs header)
 - `fonts/` — Archivo (variable: weight 400–900, width 75–125) and Fragment Mono, latin and
   latin-ext subsets as woff2, with their SIL OFL 1.1 licences. Self-hosted so the page asks no
   third party for fonts

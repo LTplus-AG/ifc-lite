@@ -227,7 +227,8 @@ html[data-theme="dusk"] .theme-toggle .icon-sun { display: block; }
   width: 26px; height: 26px; display: grid; place-items: center;
   border: 1px solid var(--red); position: relative; flex-shrink: 0;
 }
-.brand-mark img { width: 74%; height: 74%; object-fit: contain; }
+.brand-mark svg { width: 66%; height: 82%; color: var(--ink); }
+.brand-mark svg .a { color: var(--red); } /* the tower roof: the mark's one red face */
 /* registration ticks on the brand square corners */
 .brand-mark::before, .brand-mark::after {
   content: ""; position: absolute; width: 4px; height: 4px;

@@ -15,6 +15,7 @@
 import { normalizeProcessedModelHash } from '@ifc-lite/server-client/processed-model';
 import { isLoopbackHostname } from '../loopback.js';
 import { yawTransform } from '../model-placement/matrix-placement.js';
+import { HostViewError, parseHostSavedView, type HostSavedView } from '../host-view/host-view.js';
 import type { FeatureSelection } from './index';
 
 export interface ViewerRuntimeConfig {
@@ -27,9 +28,10 @@ export interface ViewerRuntimeConfig {
   server?: { url: string };
   /**
    * What to open at start, without the IFC reaching the browser. `federation`, when present,
-   * wins: `processedModel` is then only for viewers that predate federations.
+   * wins: `processedModel` is then only for viewers that predate federations. `view` is the
+   * saved view to show once those models have loaded.
    */
-  open?: { processedModel?: ProcessedModelStart; federation?: ProcessedFederationStart };
+  open?: { processedModel?: ProcessedModelStart; federation?: ProcessedFederationStart; view?: HostSavedView };
 }
 
 /** A model the processing server already processed. */
@@ -165,12 +167,22 @@ function parseFederation(value: unknown): ProcessedFederationStart {
   return { id: value.id, slots };
 }
 
+function parseView(value: unknown): HostSavedView {
+  try {
+    return parseHostSavedView(value);
+  } catch (error) {
+    if (error instanceof HostViewError) invalid(`open.view: ${error.message}`);
+    throw error;
+  }
+}
+
 /** The start model or federation. A present member is checked even when another wins: a malformed one is a host bug either way. */
 function parseOpen(value: unknown): NonNullable<ViewerRuntimeConfig['open']> {
   if (!isRecord(value) || (value.processedModel === undefined && value.federation === undefined)) invalid(BAD_OPEN);
   const processedModel = value.processedModel === undefined ? undefined : parseProcessedModel(value.processedModel, BAD_OPEN);
-  if (value.federation !== undefined) return { federation: parseFederation(value.federation) };
-  return { processedModel: processedModel ?? invalid(BAD_OPEN) };
+  const view = value.view === undefined ? undefined : { view: parseView(value.view) };
+  if (value.federation !== undefined) return { federation: parseFederation(value.federation), ...view };
+  return { processedModel: processedModel ?? invalid(BAD_OPEN), ...view };
 }
 
 function parseFeatures(value: unknown): FeatureSelection {

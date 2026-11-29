@@ -28,7 +28,8 @@ import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { markLoadIntent } from '@/lib/load-intent';
 import { normalizeProcessedModelHash, processedModelSize } from '@ifc-lite/server-client';
-import { isFederationRequest, onProcessedModelRequest, openProcessedModelFromUrl, takeProcessedModelRequest, type ProcessedModelRequest } from '@/lib/processed-model';
+import { isFederationRequest, onProcessedModelRequest, openProcessedModelFromUrl, startViewOf, takeProcessedModelRequest, type ProcessedModelRequest } from '@/lib/processed-model';
+import { applyStartView } from '@/lib/host-view/host-view-bridge';
 
 /** The model `?processed=` names, `'malformed'` when the hash is not one, `null` when the parameter is absent. */
 export function processedModelFromQuery(search: string): ProcessedModelRequest | 'malformed' | null {
@@ -66,11 +67,19 @@ export function useProcessedModelAutoload(): void {
       const request = takeProcessedModelRequest();
       if (!request) return;
       const taken = ++requestsTaken;
+      const view = startViewOf(request);
+      // The configuration's saved view, once this request's models loaded; never after a newer request.
+      const showStartView = () => {
+        // Still this request's models: no newer request, and the primary is the one it asked for (not a file opened meanwhile).
+        const primary = isFederationRequest(request) ? request.slots[0]?.sha256 : request.sha256;
+        const shown = [...useViewerStore.getState().models.values()].some(model => model.processedModel?.sha256 === primary);
+        if (view && taken === requestsTaken && shown) void applyStartView(view);
+      };
       const attempt = () => {
         markLoadIntent();
         // Replay-safe (a request, no user gesture): Retry on the unsupported card may re-run it.
         if (!guardWebGpu(attempt, { replay: 'free' })) return;
-        if (!isFederationRequest(request)) { void loadProcessedModel(request); return; }
+        if (!isFederationRequest(request)) { void loadProcessedModel(request).then(showStartView); return; }
         // Its own chunk: only a host that configures a federation needs it. A newer request or primary load
         // (a file the user opens) that started while it loads wins: the federation then never starts.
         const newer = watchLoadSupersession('primary');
@@ -79,6 +88,7 @@ export function useProcessedModelAutoload(): void {
           addSlot: addProcessedModel,
         }); }).then(outcome => {
           if (!outcome) { console.info(`[viewer config] Federation ${request.id} not opened: a newer model request replaced it`); return; }
+          showStartView();
           if (outcome.failed.length || outcome.skipped.length) console.info(`[viewer config] Federation ${request.id}: ${outcome.loaded.length} loaded, ${outcome.failed.length} failed, ${outcome.skipped.length} not started`);
         }, (error: unknown) => console.error(`[viewer config] Federation ${request.id} could not be opened`, error));
       };

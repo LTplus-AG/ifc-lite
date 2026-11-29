@@ -95,6 +95,7 @@ const SIDE_DOT_CLASS = ['bg-clash-a', 'bg-clash-b'] as const;
 const REVIEW_STATUS: Record<ClashReviewStatus, { labelKey: TranslationKey; color: string }> = {
   open: { labelKey: 'clashPanel.reviewStatus.open', color: '#7aa2f7' }, resolved: { labelKey: 'clashPanel.reviewStatus.resolved', color: '#9ece6a' },
   accepted: { labelKey: 'clashPanel.reviewStatus.accepted', color: '#73daca' },
+  ignored: { labelKey: 'clashPanel.reviewStatus.ignored', color: '#a9b1d6' },
 };
 
 /** `typeAny`/`typePair`/`elementPair` exclusion-kind badges (#4918). */
@@ -377,7 +378,7 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
   /** Count of clashes in each review status (over the whole result), for the
    *  filter chips. Recomputes when a review changes. (#1468) */
   const reviewCounts = useMemo(() => {
-    const counts: Record<ClashReviewStatus, number> = { open: 0, resolved: 0, accepted: 0 };
+    const counts: Record<ClashReviewStatus, number> = { open: 0, resolved: 0, accepted: 0, ignored: 0 };
     if (result) for (const c of result.clashes) counts[reviewOf(c)] += 1;
     return counts;
   }, [result, reviewOf]);

@@ -216,14 +216,15 @@ export interface Clash {
  * A coordinator's REVIEW state for a clash — deliberately distinct from the
  * detection-classification `Clash.status` (`hard`/`clearance`/`touch`). This is
  * the human triage a project team applies: not every detected clash needs a fix
- * (some are already resolved, some are accepted). Persisted per clash (keyed by
+ * (some are already resolved, some are accepted, some are not a real clash and
+ * are ignored). Persisted per clash (keyed by
  * the durable `clashReviewKey`) and mapped to a BCF topic status on export.
  * (#1468)
  */
-export type ClashReviewStatus = 'open' | 'resolved' | 'accepted';
+export type ClashReviewStatus = 'open' | 'resolved' | 'accepted' | 'ignored';
 
 /** All review statuses, in workflow order (least → most resolved). */
-export const CLASH_REVIEW_STATUSES: readonly ClashReviewStatus[] = ['open', 'resolved', 'accepted'];
+export const CLASH_REVIEW_STATUSES: readonly ClashReviewStatus[] = ['open', 'resolved', 'accepted', 'ignored'];
 
 /** The default state of a clash that has never been reviewed. */
 export const DEFAULT_CLASH_REVIEW_STATUS: ClashReviewStatus = 'open';

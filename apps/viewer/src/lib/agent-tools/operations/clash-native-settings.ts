@@ -34,7 +34,7 @@ export const clashSettingsOperations = [
     hideTouching: boolean;
     focusMode: 'highlight' | 'isolate' | 'ghost';
     showRegionBox: boolean;
-    statusFilter: Array<'open' | 'resolved' | 'accepted'>;
+    statusFilter: Array<'open' | 'resolved' | 'accepted' | 'ignored'>;
     expected_settings?: string | null;
     expected_view_settings?: string | null;
   }>(
@@ -51,9 +51,9 @@ export const clashSettingsOperations = [
         showRegionBox: { type: 'boolean' },
         statusFilter: {
           type: 'array',
-          maxItems: 3,
+          maxItems: 4,
           uniqueItems: true,
-          items: { type: 'string', enum: ['open', 'resolved', 'accepted'] },
+          items: { type: 'string', enum: ['open', 'resolved', 'accepted', 'ignored'] },
         },
         expected_settings: { type: 'string', nullable: true, maxLength: 20000 },
         expected_view_settings: { type: 'string', nullable: true, maxLength: 20000 },
@@ -76,7 +76,7 @@ export const clashSettingsOperations = [
           s.setClashHideTouching(i.hideTouching);
           s.setClashFocusMode(i.focusMode);
           s.setShowClashRegionBox(i.showRegionBox);
-          for (const status of ['open', 'resolved', 'accepted'] as const)
+          for (const status of ['open', 'resolved', 'accepted', 'ignored'] as const)
             if (s.clashStatusFilter.has(status) !== i.statusFilter.includes(status)) s.toggleClashStatusFilter(status);
           return { settings: clashSettings(), expected_view_settings: clashViewSettingsSignature(), statusFilter: [...useViewerStore.getState().clashStatusFilter] };
         }),
@@ -185,7 +185,7 @@ export const clashSettingsOperations = [
       );
     },
   ),
-  viewerOperation<{ clash_id: string; run_seq: number; status: 'open' | 'resolved' | 'accepted'; comment: string }>(
+  viewerOperation<{ clash_id: string; run_seq: number; status: 'open' | 'resolved' | 'accepted' | 'ignored'; comment: string }>(
     meta(
       'clash.review',
       'Write the supplied native clash review status/comment under its durable review key, preserving native persistence refusal.',
@@ -195,7 +195,7 @@ export const clashSettingsOperations = [
       properties: {
         clash_id: { type: 'string', minLength: 1, maxLength: 200 },
         run_seq: { type: 'integer', minimum: 0 },
-        status: { type: 'string', enum: ['open', 'resolved', 'accepted'] },
+        status: { type: 'string', enum: ['open', 'resolved', 'accepted', 'ignored'] },
         comment: { type: 'string', maxLength: 10000 },
       },
       required: ['clash_id', 'run_seq', 'status', 'comment'],

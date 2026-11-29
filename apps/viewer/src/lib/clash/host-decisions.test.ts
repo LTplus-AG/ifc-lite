@@ -1,0 +1,143 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Clash results and decisions to the host: a run submitted on request, and
+ * each review decision (open / resolved / accepted / ignored) handed over
+ * with the findings of the run document the host stored, so the host can file
+ * it. Decisions the host gives back are shown without being echoed.
+ */
+
+import '@/test/setup-dom.js';
+import { afterEach, beforeEach, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { clashReviewKey, validateClashRunDocument, type Clash, type ClashResult, type ClashRunDocument } from '@ifc-lite/clash';
+import { useViewerStore } from '@/store';
+import { onClashRunComplete, clashRunSubmitAvailable, type ClashRunCompleteEvent, type ClashRunListenerOptions } from './host-run-listeners.js';
+import { notifyClashRunComplete, type ClashRunHostContext } from './host-run-document.js';
+import { onClashDecision, resetClashDecisionsForTests, type ClashDecisionEvent } from './host-decisions.js';
+import { applyClashDecisions } from './host-decisions-apply.js';
+import { submitClashRunToHost } from './host-run-submit.js';
+
+const clash: Clash = {
+  id: 'r1:m-arch:m-struct',
+  a: { key: '0K7w7JN4X3Ae9wq8z_zF2v', ref: 10, model: 'm-arch', tag: 'IfcWall' },
+  b: { key: '1hOSvn6df7F8_7GcBWlRGQ', ref: 20, model: 'm-struct', tag: 'IfcBeam' },
+  rule: 'r1', status: 'hard', distance: -0.02, distanceKind: 'estimate',
+  point: [0, 0, 0], bounds: { min: [0, 0, 0], max: [1, 1, 1] }, severity: 'major',
+};
+const result: ClashResult = {
+  clashes: [clash],
+  summary: { total: 1, byRule: {}, byTypePair: {}, bySeverity: { critical: 0, major: 1, minor: 0, info: 0 } },
+  rulesRun: [{ id: 'r1', name: 'Walls vs beams', a: 'IfcWall*', b: 'IfcBeam*', mode: 'hard' }],
+  settings: { tolerance: 0.002, excludeVoidsAndHosts: true },
+};
+const models = new Map([['m-arch', { id: 'm-arch', name: 'arch.ifc' }], ['m-struct', { id: 'm-struct', name: 'struct.ifc' }]]);
+const context: ClashRunHostContext = { models, presets: [], exclusions: new Set(), exclusionRules: [], tagInputs: null, rules: [], elementTypes: [] };
+const SLOTS: ClashRunListenerOptions = {
+  resolveSlot: (model) => ({ slot: model.id === 'm-arch' ? 'architecture' : 'structure', sha256: null }),
+};
+const LEGACY_KEY = clashReviewKey(clash);
+
+const offs: Array<() => void> = [];
+const documentOf = (event: ClashRunCompleteEvent | undefined): ClashRunDocument => {
+  assert.ok(event?.ok, 'a document was delivered');
+  return event.document;
+};
+
+beforeEach(() => {
+  useViewerStore.setState({ clashReviews: new Map(), clashResult: null });
+});
+
+afterEach(() => {
+  for (const off of offs.splice(0)) off();
+  resetClashDecisionsForTests();
+});
+
+describe('clash decisions to the host', () => {
+  it('hands each decision over with the findings of the run document the host received', async () => {
+    const runs: ClashRunCompleteEvent[] = [];
+    const decisions: ClashDecisionEvent[] = [];
+    offs.push(onClashRunComplete((event) => { runs.push(event); }, SLOTS));
+    offs.push(onClashDecision((event) => { decisions.push(event); }, SLOTS));
+    await notifyClashRunComplete(result, context);
+    const document = documentOf(runs[0]);
+    assert.equal(validateClashRunDocument(JSON.parse(JSON.stringify(document))).ok, true, 'document validates');
+
+    for (const status of ['resolved', 'accepted', 'ignored', 'open'] as const) {
+      useViewerStore.getState().setClashReview(LEGACY_KEY, { status, comment: status === 'ignored' ? 'duplicate of a sleeve' : '' });
+    }
+    assert.deepEqual(decisions.map((d) => d.review.status), ['resolved', 'accepted', 'ignored', 'open']);
+    const ignored = decisions[2];
+    assert.equal(ignored.legacyKey, LEGACY_KEY);
+    assert.equal(ignored.review.comment, 'duplicate of a sleeve');
+    assert.deepEqual(ignored.findings, [{ id: document.findings[0].id, key: document.findings[0].key }]);
+    assert.ok(ignored.findings[0].key?.includes('architecture'), 'the slot-qualified key the host stored');
+    assert.deepEqual(ignored.run, { runId: document.runId, createdAt: document.createdAt });
+    assert.ok(Object.isFrozen(ignored));
+    // A withdrawn decision (open, no comment) is still handed over, so the host can clear its copy.
+    assert.equal(useViewerStore.getState().clashReviews.has(LEGACY_KEY), false);
+  });
+
+  it('names no findings when no run document went to listeners with those options', () => {
+    const decisions: ClashDecisionEvent[] = [];
+    offs.push(onClashDecision((event) => { decisions.push(event); }, {}));
+    useViewerStore.getState().setClashReview(LEGACY_KEY, { status: 'accepted' });
+    assert.equal(decisions.length, 1);
+    assert.deepEqual(decisions[0].findings, []);
+    assert.equal(decisions[0].run, null);
+  });
+
+  it('shows the decisions the host gives back without echoing them, and skips malformed ones', () => {
+    const decisions: ClashDecisionEvent[] = [];
+    offs.push(onClashDecision((event) => { decisions.push(event); }));
+    const written = applyClashDecisions([
+      { legacyKey: LEGACY_KEY, status: 'ignored', comment: 'not a clash' },
+      { legacyKey: 'r1 a b', status: 'bogus' as never },
+      { legacyKey: '', status: 'open' },
+    ]);
+    assert.equal(written, 1);
+    assert.deepEqual(decisions, []);
+    const review = useViewerStore.getState().clashReviews.get(LEGACY_KEY);
+    assert.equal(review?.status, 'ignored');
+    assert.equal(review?.comment, 'not a clash');
+    // The user's own next decision is handed over again.
+    useViewerStore.getState().setClashReview(LEGACY_KEY, { status: 'resolved' });
+    assert.equal(decisions.length, 1);
+  });
+
+  it('a listener that throws does not stop the decision or the other listeners', () => {
+    const decisions: ClashDecisionEvent[] = [];
+    offs.push(onClashDecision(() => { throw new Error('host bug'); }));
+    offs.push(onClashDecision((event) => { decisions.push(event); }));
+    const saved = useViewerStore.getState().setClashReview(LEGACY_KEY, { status: 'resolved' });
+    assert.equal(saved.ok, true);
+    assert.equal(decisions.length, 1);
+  });
+});
+
+describe('clash runs submitted on request', () => {
+  it('delivers an on-submit listener nothing at publish, and the run on screen when the user submits', async () => {
+    const everyRun: ClashRunCompleteEvent[] = [];
+    const submitted: ClashRunCompleteEvent[] = [];
+    assert.equal(clashRunSubmitAvailable(), false);
+    offs.push(onClashRunComplete((event) => { everyRun.push(event); }));
+    offs.push(onClashRunComplete((event) => { submitted.push(event); }, { ...SLOTS, delivery: 'on-submit' }));
+    assert.equal(clashRunSubmitAvailable(), true);
+
+    assert.equal(await submitClashRunToHost(), 'no-run', 'nothing published yet');
+    await notifyClashRunComplete(result, context);
+    assert.equal(everyRun.length, 1);
+    assert.equal(submitted.length, 0);
+
+    // The panel must show this run: a cleared result is not submitted.
+    assert.equal(await submitClashRunToHost(), 'no-run');
+    useViewerStore.setState({ clashResult: result });
+    assert.equal(await submitClashRunToHost(), 'submitted');
+    assert.equal(everyRun.length, 1, 'the every-run listener is not called again');
+    const document = documentOf(submitted[0]);
+    assert.equal(validateClashRunDocument(JSON.parse(JSON.stringify(document))).ok, true, 'document validates');
+    assert.deepEqual(document.manifest.slots.map((slot) => slot.slot), ['architecture', 'structure']);
+  });
+});

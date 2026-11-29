@@ -67,6 +67,7 @@ import {
 } from '@/lib/clash/persistence';
 import { deriveGroups } from './clash-result-projection';
 import { reportClashSettingsSaveFailure } from '@/lib/clash/settings-save-notice';
+import { notifyClashDecision } from '@/lib/clash/host-decisions';
 
 export type ClashGroupBy = ClashSettingsGroupBy;
 export type { ClashPreset, ClashGlobalSettings, SaveResult };
@@ -754,6 +755,8 @@ export const createClashSlice: StateCreator<ClashSlice, [], [], ClashSlice> = (s
       // Reflect the edit optimistically even if persistence hit quota, so the UI
       // stays responsive; the SaveResult lets the caller surface the failure.
       set({ clashReviews: map, clashReviewsSaveRefused: !result.ok });
+      // A host that files decisions (ViewerHandle.onClashDecision) hears of it; no-op otherwise.
+      notifyClashDecision(key, map.get(key) ?? { status, updatedAt: Date.now() });
       return result;
     },
 

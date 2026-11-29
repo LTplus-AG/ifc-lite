@@ -45,6 +45,12 @@ export interface ClashRunListenerOptions {
   resolveSlot?: (model: { id: string; name: string }) => ClashRunHostSlot | null;
   /** Host-pinned rule revisions by rule id (e.g. a saved rule-set version). */
   ruleRevisions?: Readonly<Record<string, string>>;
+  /**
+   * `'every-run'` (default): every completed run is delivered. `'on-submit'`:
+   * a run is delivered only when the user chooses "Submit to host" in the
+   * clash panel, which the viewer offers while such a listener is registered.
+   */
+  delivery?: 'every-run' | 'on-submit';
 }
 
 interface Registration {
@@ -59,18 +65,29 @@ interface Registration {
  */
 const registrations = new Set<Registration>();
 /** Shared by listeners registered without options, so they also share one document. */
-const NO_OPTIONS: ClashRunListenerOptions = Object.freeze({});
+export const NO_OPTIONS: ClashRunListenerOptions = Object.freeze({});
 
 /** Register a listener for completed clash runs. Returns its unsubscribe. */
 export function onClashRunComplete(listener: ClashRunCompleteListener, options: ClashRunListenerOptions = NO_OPTIONS): () => void {
   const registration: Registration = { listener, options };
   registrations.add(registration);
-  return () => { registrations.delete(registration); };
+  notifySubmitAvailability();
+  return () => { registrations.delete(registration); notifySubmitAvailability(); };
 }
 
-/** The current registrations; empty when no host listens. */
-export function clashRunRegistrations(): readonly Registration[] {
-  return [...registrations];
+const submitAvailability = new Set<() => void>();
+const notifySubmitAvailability = () => { for (const notify of [...submitAvailability]) notify(); };
+/** Whether a host waits for submitted runs (the clash panel then offers "Submit to host"). */
+export const clashRunSubmitAvailable = (): boolean => clashRunRegistrations('on-submit').length > 0;
+/** For `useSyncExternalStore`. */
+export function subscribeClashRunSubmit(notify: () => void): () => void {
+  submitAvailability.add(notify);
+  return () => { submitAvailability.delete(notify); };
+}
+
+/** The current registrations for a delivery mode; empty when no host listens that way. */
+export function clashRunRegistrations(delivery: 'every-run' | 'on-submit' = 'every-run'): readonly Registration[] {
+  return [...registrations].filter(({ options }) => (options.delivery ?? 'every-run') === delivery);
 }
 
 const isThenable = (value: unknown): value is PromiseLike<unknown> =>
@@ -78,7 +95,7 @@ const isThenable = (value: unknown): value is PromiseLike<unknown> =>
   && typeof (value as { then?: unknown }).then === 'function';
 
 /** Call one listener: a throw, or a returned promise's rejection, is logged and goes no further. */
-export function deliverClashRunEvent(listener: ClashRunCompleteListener, event: ClashRunCompleteEvent): void {
+export function deliverClashRunEvent<E = ClashRunCompleteEvent>(listener: (event: E) => unknown, event: E): void {
   try {
     const delivered = listener(event);
     if (isThenable(delivered)) {

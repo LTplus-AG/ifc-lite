@@ -18,6 +18,7 @@ import type { ClashResult, ClashRunDocument } from '@ifc-lite/clash';
 import { buildRunDocument } from './host-run-build';
 import { deliverClashRunEvent as deliver, type ClashRunCompleteEvent, type ClashRunListenerOptions, type clashRunRegistrations } from './host-run-listeners';
 import type { ClashRunHostContext, ClashRunPinned } from './host-run-publish';
+import { rememberRunDocument } from './host-decisions';
 
 export { notifyClashRunComplete, slotBindings, type ClashRunHostContext, type ModelLike } from './host-run-publish';
 
@@ -38,7 +39,10 @@ export function deliverClashRun(
       if ('error' in inputs) event = { ok: false, error: inputs.error };
       else {
         try {
-          event = { ok: true, document: buildRunDocument(result, context, inputs) satisfies ClashRunDocument };
+          const document: ClashRunDocument = buildRunDocument(result, context, inputs);
+          event = { ok: true, document };
+          // Decisions made from now on name this document's findings (ViewerHandle.onClashDecision).
+          rememberRunDocument(options, document);
         } catch (err) {
           console.error('[clash] host run document could not be built', err);
           event = { ok: false, error: asError(err) };

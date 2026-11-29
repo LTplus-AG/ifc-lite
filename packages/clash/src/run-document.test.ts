@@ -14,6 +14,7 @@ import {
   type ClashRunSlotBinding,
 } from './run-document.js';
 import { CLASH_RUN_DOCUMENT_JSON_SCHEMA, validateClashRunDocument } from './run-document-schema.js';
+import { CLASH_REVIEW_STATUSES } from './types.js';
 import { carryForwardReviews, compareClashRunDocuments } from './run-compare.js';
 
 const GUID_DUCT = '2O2Fr$t4X7Zf8NOew3FLOH';
@@ -158,6 +159,22 @@ describe('buildClashRunDocument', () => {
   it('survives a JSON round trip and validates', () => {
     const doc = JSON.parse(JSON.stringify(run()));
     expect(validateClashRunDocument(doc)).toEqual({ ok: true, document: doc });
+  });
+
+  it('records and validates every review status, ignored included, and refuses an unknown one', () => {
+    const key = run().findings[0].key!;
+    const reviewed = (reviews: BuildClashRunDocumentInput['reviews']) => JSON.parse(JSON.stringify(buildClashRunDocument({
+      result: result([clash(ref('load-1', GUID_WALL, 2), ref('load-2', GUID_BEAM, 3, 'IfcBeam'))]), slots: slots(SHA_A1, SHA_S1), reviews,
+    })));
+    for (const status of CLASH_REVIEW_STATUSES) {
+      const doc = reviewed({ [key]: { status, comment: 'why' } });
+      expect(doc.findings[0].review).toEqual({ status, comment: 'why' });
+      expect(validateClashRunDocument(doc).ok).toBe(true);
+    }
+    expect(CLASH_RUN_DOCUMENT_JSON_SCHEMA.properties.findings.items.properties.review.properties.status.enum).toEqual([...CLASH_REVIEW_STATUSES]);
+    const doc = reviewed({ [key]: { status: 'ignored' } });
+    doc.findings[0].review.status = 'dismissed';
+    expect(validateClashRunDocument(doc).ok).toBe(false);
   });
 
   it('names every failing path', () => {

@@ -67,6 +67,10 @@ import {
 import { linkIconFont } from './lib/features/icon-font';
 import type { ViewerRuntimeConfig } from './lib/features/runtime-config';
 import { onClashRunComplete, type ClashRunCompleteListener, type ClashRunListenerOptions } from './lib/clash/host-run-listeners';
+import { applyView, captureView, onViewSaved, type HostViewApplyReport, type HostViewSavedListener } from './lib/host-view/host-view-bridge';
+import type { HostSavedView } from './lib/host-view/host-view';
+import { onClashDecision, type ClashDecisionInput, type ClashDecisionListener } from './lib/clash/host-decisions';
+import { applyClashDecisions } from './lib/clash/host-decisions-apply';
 
 export type { FileSourceProviderFactory } from './services/sources/source-host';
 export type { ViewerRuntimeConfig } from './lib/features/runtime-config';
@@ -77,6 +81,9 @@ export type {
   ClashRunHostSlot,
   ClashRunListenerOptions,
 } from './lib/clash/host-run-listeners';
+export type { HostSavedView, HostViewCamera, HostViewElement, HostViewPlane, HostViewVec3 } from './lib/host-view/host-view';
+export type { HostViewApplyReport, HostViewSavedEvent, HostViewSavedListener } from './lib/host-view/host-view-bridge';
+export type { ClashDecisionEvent, ClashDecisionInput, ClashDecisionListener } from './lib/clash/host-decisions';
 
 export interface ViewerBootstrapOptions {
   /**
@@ -116,6 +123,28 @@ export interface ViewerHandle {
    * called; returns the unsubscribe. The viewer sends nothing anywhere itself.
    */
   onClashRunComplete(listener: ClashRunCompleteListener, options?: ClashRunListenerOptions): () => void;
+  /**
+   * Receive each review decision the user makes on a clash (open, resolved,
+   * accepted, ignored), matched to the findings of the latest run document
+   * delivered with the same `options` object as `onClashRunComplete`.
+   * Returns the unsubscribe.
+   */
+  onClashDecision(listener: ClashDecisionListener, options?: ClashRunListenerOptions): () => void;
+  /** Show decisions the host stored, by `legacyKey`, without echoing them to `onClashDecision`. Returns how many were written. */
+  applyClashDecisions(decisions: readonly ClashDecisionInput[]): number;
+  /**
+   * Show a saved view: camera, visible models, hidden and isolated elements,
+   * section. Rejects on a malformed view or before the renderer is mounted.
+   * To open at a view, name it in the configuration (`open.view`) instead.
+   */
+  applyView(view: HostSavedView): Promise<HostViewApplyReport>;
+  /** The current view, in the shape `applyView` and `open.view` accept. */
+  captureView(): Promise<HostSavedView>;
+  /**
+   * Receive the view each time the user chooses "Save view". The action is
+   * offered only while a listener is registered; returns the unsubscribe.
+   */
+  onViewSaved(listener: HostViewSavedListener): () => void;
 }
 
 let prepared = false;
@@ -153,7 +182,7 @@ export function mountViewer(container: HTMLElement, options: ViewerBootstrapOpti
   const config = applyRuntimeConfig(options.config);
   void startLocales(config?.locale);
   // The processing server and a start model; the viewer's autoload takes the request once it mounts.
-  const handle: ViewerHandle = { ...applyProcessingConfig(config, options.processedModel), onClashRunComplete };
+  const handle: ViewerHandle = { ...applyProcessingConfig(config, options.processedModel), onClashRunComplete, onClashDecision, applyClashDecisions, applyView, captureView, onViewSaved };
   // Pull the engine binary down before a local pick, once the start model is known.
   scheduleWasmPrewarm();
   // The model tree's icon font, a third-party request; viewer only (the embed has no tree).

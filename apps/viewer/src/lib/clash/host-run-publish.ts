@@ -72,9 +72,22 @@ const asError = (err: unknown): Error => (err instanceof Error ? err : new Error
  * which tests await and the viewer ignores.
  */
 export function notifyClashRunComplete(result: ClashResult, context: ClashRunHostContext): Promise<void> {
-  const registrations = clashRunRegistrations();
+  // Kept for "Submit to host" only while such a host listens, so no run outlives its models otherwise.
+  lastPublished = clashRunRegistrations('on-submit').length > 0 ? { result, context: captureContext(context) } : null;
+  return deliverPublished(result, context, clashRunRegistrations());
+}
+
+/** The latest published run, while a host waits for submitted runs. */
+let lastPublished: { result: ClashResult; context: ClashRunHostContext } | null = null;
+export const lastPublishedClashRun = () => lastPublished;
+
+const captureContext = (context: ClashRunHostContext): ClashRunHostContext =>
+  ({ ...context, presets: [...context.presets], exclusionRules: [...context.exclusionRules] });
+
+/** Deliver one published run to the given registrations (every-run at publish, on-submit when the user submits). */
+export function deliverPublished(result: ClashResult, context: ClashRunHostContext, registrations: ReturnType<typeof clashRunRegistrations>): Promise<void> {
   if (registrations.length === 0) return Promise.resolve();
-  const captured: ClashRunHostContext = { ...context, presets: [...context.presets], exclusionRules: [...context.exclusionRules] };
+  const captured = captureContext(context);
   const pinned: ClashRunPinned = new Map();
   for (const { options } of registrations) {
     if (pinned.has(options)) continue;

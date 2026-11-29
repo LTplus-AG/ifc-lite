@@ -32,6 +32,7 @@ A host that embeds or deploys the viewer for its users can choose which features
 | `server.url` | The processing server the viewer asks for server-processed models: a path on the viewer's own origin starting with `/` (recommended; put the server behind your proxy there), or an absolute `https:` URL (`http:` is accepted on an HTTP viewer page or for `localhost`, `127.0.0.1`, and `[::1]`), with no query, fragment or credentials. Anything else, including a path whose `..` segments leave the origin, refuses the configuration. When present it overrides the build's `VITE_IFC_SERVER_URL`; without it the build-time URL still applies. In a build with `VITE_USE_SERVER=true` it also receives uploads of IFC files opened from disk. |
 | `open.processedModel` | A model the processing server has already processed, opened as soon as the viewer mounts. `sha256` is the SHA-256 of the source IFC (64 hex characters, either case). `bytes` is its size in bytes, a whole number; `0` when unknown (the model then streams and its size shows as unknown). `name` is the non-empty name to show. It needs a processing server: `server.url`, or the build's `VITE_IFC_SERVER_URL`. The IFC itself never reaches the browser: the viewer asks the processing server for the stored result by hash. With `open` set, a `?processed=` or `?model=` in the page URL is ignored and a collaboration link (`?room=`) does not join its room (each logged once), so none of them replaces the host's model. A host entry can also start a model with the `mountViewer` option `processedModel`. The returned handle has `openProcessedModel(model, options?)` to open one later and `setProcessingServerUrl(url)` to change the default processing server. See [opening processed models](./server.md#opening-a-stored-result-without-the-file). |
 | `open.federation` | Several processed models opened together as one federation. `id` names the federation (non-empty, at most 128 characters). `slots` lists 1 to 64 models; the first is the primary model, the others join it. Each slot has `slot` (the host's stable id for it, unique in the federation, at most 128 characters; the loaded model keeps it as its id), `label` (what the model list shows, at most 120 characters), `sha256`, `bytes` and `name` (as in `open.processedModel`), `visible` (whether it starts shown), and an optional `transform`. When `federation` is present the viewer uses it and ignores `processedModel`; see [Opening a federation](#opening-a-federation). |
+| `open.view` | A saved view to show once the models named beside it (`processedModel` or `federation`) have loaded: the camera, which models are shown, the hidden or isolated elements, and section planes. Checked like the rest: a malformed view refuses the configuration. See [Saved views](#saved-views). Older viewers ignore it. |
 
 Members this version does not know are ignored, so a configuration written for a newer viewer still loads. Members it does know are checked strictly: a malformed `server` or `open` refuses the whole configuration, like any other invalid member.
 
@@ -67,6 +68,45 @@ A slot that cannot be opened (not stored, no access, server busy, or its propert
 `transform`, when present, is 16 finite numbers: a 4x4 matrix, column-major, in metres, with Z up, in the slot model's own IFC world frame (its project coordinates). The heading turns about that frame's origin, 0,0,0 in the IFC file, whatever origin shift the processing server or the viewer applies to keep large coordinates precise; the viewer converts it into its own frame. The viewer places models by a heading about the vertical axis and a translation, so the matrix must be exactly that: a rotation about Z (no tilt, scale, mirroring or shear) followed by a translation, bottom row `0 0 0 1`, to within 1e-6. Any other matrix refuses the configuration. The placement is the model's starting position, not a move the user can undo; the user can still reposition the model. A slot the viewer already places by its own georeference (its map conversion aligns it onto the first georeferenced model) keeps that placement and ignores `transform`, with a console warning: the georeference and the matrix would each claim to place it.
 
 Viewers older than this member ignore `federation` but refuse an `open` without `processedModel`. To keep them working, send `processedModel` too (for example the first slot's model): they open that one model, and this viewer opens the federation.
+
+## Saved views
+
+A saved view is plain JSON. The host keeps it; the viewer shows it and hands it back.
+
+```json
+{
+  "version": 1,
+  "camera": { "projection": "perspective", "position": [41.2, -18.7, 12.5], "direction": [-0.62, 0.71, -0.33], "up": [0, 0, 1], "fieldOfView": 55 },
+  "models": { "visible": ["arch", "struct"] },
+  "hidden": [{ "model": "struct", "globalId": "1hOSvn6df7F8_7GcBWlRGQ" }],
+  "isolated": [{ "model": "arch", "globalId": "0K7w7JN4X3Ae9wq8z_zF2v" }],
+  "section": { "planes": [{ "location": [0, 0, 3.2], "direction": [0, 0, 1] }] }
+}
+```
+
+| Member | Meaning |
+|---|---|
+| `camera` | `projection` is `perspective` or `orthographic`. `position`, `direction` and `up` are in the IFC world frame of the loaded models: project coordinates in metres, Z up, as in a BCF viewpoint. `fieldOfView` (degrees, perspective; 60 when omitted) or `viewToWorldScale` (the view height in metres, required for orthographic). |
+| `models.visible` | The model ids shown (a federation's slot ids); every other loaded model is hidden. Omitted: model visibility stays as the federation's `visible` flags left it. A list that names none of the loaded models is not applied. |
+| `hidden` | Elements hidden. `globalId` is the IFC GlobalId; `model` names the model, written when more than one model is open, because discipline models may share a GlobalId. Omitted: nothing is hidden. |
+| `isolated` | When present, only these elements are shown. Omitted: nothing is isolated. |
+| `section.planes` | Clipping planes, as BCF clipping planes: the side `direction` points to is cut away. Omitted: no section. |
+
+Up to 200,000 elements per list and 64 planes. Unknown members are dropped. Elements no loaded model has are skipped; the viewer logs how many.
+
+A view in `open.view` is applied once every model of the request has loaded, after the load's own camera fit, so the fit does not replace it. A file the user opens before then, or another `openProcessedModel`, drops it.
+
+An entry that mounts the viewer itself has the same calls on the handle `mountViewer` returns:
+
+- `applyView(view)` shows a view now and resolves with `{ missingModels, missingElements }`. It rejects on a malformed view, before changing anything.
+- `captureView()` resolves with the current view in this shape.
+- `onViewSaved(listener)` registers a listener and returns its unsubscribe. While one is registered, the View tab shows **Save view**; choosing it calls every listener with `{ ok: true, view }`, or `{ ok: false, error }` when the view could not be read (for example an isolate of elements without a GlobalId).
+
+## Clash runs and decisions
+
+`onClashRunComplete(listener, options)` hands the host each clash run as a run document (`@ifc-lite/clash`, `CLASH_RUN_DOCUMENT_JSON_SCHEMA`). With `options.delivery: 'on-submit'` a run is delivered only when the user chooses **Submit to host** in the clash panel, which is shown while such a listener is registered; the default `'every-run'` delivers every finished run.
+
+Each clash can be marked open, resolved, accepted or ignored. `onClashDecision(listener, options)` calls the listener on every decision with `{ legacyKey, review, findings, run }`: `review` is the status with the optional comment and time, and `findings` lists the `id` and slot-qualified `key` of the matching findings in the latest run document delivered with the same `options` object (pass the object you gave `onClashRunComplete`). A decision set back to open with no comment is delivered too, so the host can clear its copy. To show stored decisions when the viewer opens again, pass them to `applyClashDecisions([{ legacyKey, status, comment }])`; they are not delivered back to `onClashDecision`.
 
 ## The feature catalogue
 

@@ -10,6 +10,7 @@
 import { assertProcessedModelHash, normalizeProcessedModelHash, processedModelSize, type ProcessedModelRef } from '@ifc-lite/server-client';
 import { getProcessingServerUrl, normalizeProcessingServerUrl, setProcessingServerUrl } from './processing-server';
 import type { ProcessedFederationStart, ViewerRuntimeConfig } from './features/runtime-config';
+import type { HostSavedView } from './host-view/host-view';
 
 export { getProcessingServerUrl, setProcessingServerUrl, serverUploadsEnabled } from './processing-server';
 
@@ -36,6 +37,8 @@ export interface ProcessedFederationRequest extends ProcessedFederationStart { r
 export type FiledProcessedRequest = FiledProcessedModelRequest | ProcessedFederationRequest;
 export const isFederationRequest = (request: FiledProcessedRequest): request is ProcessedFederationRequest => 'kind' in request && request.kind === 'federation';
 let pending: FiledProcessedRequest | null = null;
+/** The configuration's `open.view`, bound to the request it came with (never copied into the model record). */
+const startViews = new WeakMap<FiledProcessedRequest, HostSavedView>();
 const listeners = new Set<() => void>();
 const pendingListeners = new Set<() => void>();
 /** A host asked for a model (`openProcessedModel`, or the configuration's start model); a model named in the page URL then yields. */
@@ -50,9 +53,10 @@ const hostRequestListeners = new Set<() => void>();
  * model in the viewer, like any primary load. Throws on a hash that is not a
  * SHA-256, before anything is asked of the server.
  */
-export function openProcessedModel(model: ProcessedModelRequest, options?: OpenProcessedModelOptions): void {
+export function openProcessedModel(model: ProcessedModelRequest, options?: OpenProcessedModelOptions, view?: HostSavedView): void {
   const override = options?.serverUrl;
   const request = override == null ? normalizedRequest(model) : { ...normalizedRequest(model), serverUrl: normalizeProcessingServerUrl(override) };
+  if (view) startViews.set(request, view);
   hostRequested = true;
   // A callback can unsubscribe or register a listener during notification.
   for (const listener of Array.from(hostRequestListeners)) listener();
@@ -64,11 +68,18 @@ export function openProcessedModel(model: ProcessedModelRequest, options?: OpenP
  * viewer like any primary load. Throws on a slot hash that is not a SHA-256,
  * before anything is asked of the server.
  */
-export function openProcessedFederation(federation: ProcessedFederationStart): void {
+export function openProcessedFederation(federation: ProcessedFederationStart, view?: HostSavedView): void {
   const slots = federation.slots.map(slot => ({ ...slot, ...normalizedRequest(slot) }));
   hostRequested = true;
   for (const listener of Array.from(hostRequestListeners)) listener();
-  fileRequest({ kind: 'federation', id: federation.id, slots });
+  const request: ProcessedFederationRequest = { kind: 'federation', id: federation.id, slots };
+  if (view) startViews.set(request, view);
+  fileRequest(request);
+}
+
+/** The saved view a taken request should open at once its models loaded, if the configuration named one. */
+export function startViewOf(request: FiledProcessedRequest): HostSavedView | undefined {
+  return startViews.get(request);
 }
 
 /**
@@ -143,17 +154,18 @@ export function applyProcessingConfig(
   const federation = initialModel ? undefined : config?.open?.federation;
   if (federation) {
     if (!getProcessingServerUrl()) console.error('[viewer config] open.federation requires server.url or VITE_IFC_SERVER_URL.');
-    openProcessedFederation(federation);
-    return { openProcessedModel, setProcessingServerUrl };
+    openProcessedFederation(federation, config?.open?.view);
+    return { openProcessedModel: (m: ProcessedModelRequest, o?: OpenProcessedModelOptions) => openProcessedModel(m, o), setProcessingServerUrl };
   }
   const model = initialModel ?? config?.open?.processedModel;
   if (model) {
     if (!(initialModel?.serverUrl ?? getProcessingServerUrl())) {
       console.error('[viewer config] open.processedModel requires server.url or VITE_IFC_SERVER_URL.');
     }
-    openProcessedModel(model, { serverUrl: initialModel?.serverUrl });
+    // The configured view belongs to the configured model, not to a start model the entry passed instead.
+    openProcessedModel(model, { serverUrl: initialModel?.serverUrl }, initialModel ? undefined : config?.open?.view);
   }
-  return { openProcessedModel, setProcessingServerUrl };
+  return { openProcessedModel: (m: ProcessedModelRequest, o?: OpenProcessedModelOptions) => openProcessedModel(m, o), setProcessingServerUrl };
 }
 
 /** The mounted viewer's side: take the waiting request, once. */

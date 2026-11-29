@@ -119,7 +119,7 @@ const STATUSES = values<ClashStatus>({ hard: true, clearance: true, touch: true 
 const SEVERITIES = values<ClashSeverity>({ critical: true, major: true, minor: true, info: true });
 const MODES = values<ClashMode>({ hard: true, clearance: true });
 const DISTANCE_KINDS = values<ClashDistanceKind>({ mesh: true, estimate: true });
-const REVIEWS = values<ClashReviewStatus>({ open: true, resolved: true, accepted: true });
+const REVIEWS = values<ClashReviewStatus>({ open: true, resolved: true, accepted: true, ignored: true });
 
 const record = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const text = (v: unknown, allowEmpty = false, max: number = CLASH_REPORT_LIMITS.text): v is string =>

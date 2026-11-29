@@ -1500,8 +1500,8 @@ const BENCH_MODELS = [
 <!-- END GENERATED: landing-bench --> */
 
 const BENCH_ENGINES = [
-  { key: "ifclite_n", name: "ifc-lite", sub: "native, 10 threads", primary: true, shade: "deep" },
-  { key: "ifclite_w", name: "ifc-lite", sub: "WASM, 1 thread",     primary: true, shade: "light" },
+  { key: "ifclite_n", name: "IFClite", sub: "native, 10 threads", primary: true, shade: "deep" },
+  { key: "ifclite_w", name: "IFClite", sub: "WASM, 1 thread",     primary: true, shade: "light" },
   { key: "webifc",    name: "web-ifc 0.0.77",  sub: "WASM, 1 thread" },
   { key: "iosmax",    name: "IfcOpenShell", sub: "native, multi-thread" },
 ];

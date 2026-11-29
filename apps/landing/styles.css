@@ -10,6 +10,26 @@
    design so the React widgets re-skin through tokens; accents are now red.
    ══════════════════════════════════════════════════════════════════════ */
 
+/* Self-hosted fonts (fonts/, SIL OFL 1.1). Archivo is variable: wght 400-900, wdth 75-125. */
+@font-face { font-family: "Archivo"; font-style: normal; font-weight: 400 900; font-stretch: 75% 125%; font-display: swap;
+  src: url("fonts/archivo-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Archivo"; font-style: normal; font-weight: 400 900; font-stretch: 75% 125%; font-display: swap;
+  src: url("fonts/archivo-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "Fragment Mono"; font-style: normal; font-weight: 400; font-display: swap;
+  src: url("fonts/fragment-mono-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Fragment Mono"; font-style: normal; font-weight: 400; font-display: swap;
+  src: url("fonts/fragment-mono-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "Fragment Mono"; font-style: italic; font-weight: 400; font-display: swap;
+  src: url("fonts/fragment-mono-italic-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Fragment Mono"; font-style: italic; font-weight: 400; font-display: swap;
+  src: url("fonts/fragment-mono-italic-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+
 *, *::before, *::after { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
 
@@ -199,14 +219,16 @@ html[data-theme="dusk"] .theme-toggle .icon-sun { display: block; }
 }
 .brand {
   display: flex; align-items: center; gap: 11px; font-weight: 800;
-  letter-spacing: 0.04em; font-size: 15px; text-transform: uppercase;
+  /* The name is always "IFClite": never uppercase the wordmark. */
+  letter-spacing: 0.01em; font-size: 16px; text-transform: none;
   font-variation-settings: var(--wide);
 }
 .brand-mark {
   width: 26px; height: 26px; display: grid; place-items: center;
   border: 1px solid var(--red); position: relative; flex-shrink: 0;
 }
-.brand-mark img { width: 74%; height: 74%; object-fit: contain; }
+.brand-mark svg { width: 66%; height: 82%; color: var(--ink); }
+.brand-mark svg .a { color: var(--red); } /* the tower roof: the mark's one red face */
 /* registration ticks on the brand square corners */
 .brand-mark::before, .brand-mark::after {
   content: ""; position: absolute; width: 4px; height: 4px;
@@ -288,9 +310,6 @@ html[data-theme="dusk"] .hero-grid { opacity: 0.35; }
   text-transform: uppercase; color: var(--ink-3); background: var(--bg-2); gap: 12px;
 }
 .hero-code-bar > span:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.hero-code-dots { display: flex; gap: 5px; }
-.hero-code-dots span { width: 7px; height: 7px; background: var(--line-2); }
-.hero-code-dots span:first-child { background: var(--red); }
 .hero-code-body {
   padding: 18px 20px; font-family: var(--mono); font-size: 12.5px;
   line-height: 1.75; color: var(--ink-2);
@@ -455,7 +474,7 @@ html[data-theme="dusk"] .hero-grid { opacity: 0.35; }
 @media (max-width: 600px) { .picker-grid { grid-template-columns: 1fr; } }
 .pkg { display: grid; grid-template-columns: 18px 1fr auto; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--line); background: var(--bg-card); transition: border-color 120ms, background 120ms; }
 .pkg:hover { border-color: var(--line-2); }
-.pkg[data-on="true"] { border-color: var(--red); background: var(--red-tint); }
+.pkg[data-on="true"] { border-color: var(--red); }
 .pkg-check { width: 18px; height: 18px; border: 1.5px solid var(--line-2); background: var(--bg); display: grid; place-items: center; flex-shrink: 0; transition: all 120ms; }
 .pkg[data-on="true"] .pkg-check { background: var(--red); border-color: var(--red); }
 .pkg-check svg { opacity: 0; transition: opacity 120ms; }
@@ -579,6 +598,9 @@ html[data-theme="dusk"] .hero-grid { opacity: 0.35; }
 .foot-col a:hover { color: var(--red); }
 .foot-meta { display: flex; align-items: center; justify-content: space-between; padding-top: 20px; border-top: 1px solid var(--line); font-family: var(--mono); font-size: 11px; }
 .foot-meta a:hover { color: var(--red); }
+.foot-family .sep { color: var(--line-2); }
+.foot-family [aria-current] { color: var(--ink); }
+@media (max-width: 640px) { .foot-family { flex-direction: column; align-items: flex-start; gap: 8px; } }
 
 /* quiet accents */
 .tag-rust { color: var(--rust); }
@@ -594,7 +616,7 @@ html[data-theme="dusk"] .hero-grid { opacity: 0.35; }
 .be { background: var(--bg-card); border: 1px solid var(--ink); display: flex; flex-direction: column; }
 .be-controls { padding: 14px 18px; border-bottom: 1px solid var(--line); background: var(--bg-2); display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
 .be-legend { display: flex; gap: 10px; flex-wrap: wrap; }
-.be-chip { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--ink-2); font-family: var(--mono); white-space: nowrap; text-transform: uppercase; letter-spacing: 0.03em; }
+.be-chip { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--ink-2); font-family: var(--mono); white-space: nowrap; letter-spacing: 0.01em; } /* engine names are proper names: no uppercase */
 .be-chip-dot { width: 9px; height: 9px; background: var(--ink-3); display: inline-block; }
 .be-chip.us .be-chip-dot { background: var(--red); }
 .be-chip.us.shade-light .be-chip-dot { background: color-mix(in srgb, var(--red) 55%, var(--bg-card)); }
@@ -690,9 +712,9 @@ html[data-theme="dusk"] .hero-grid { opacity: 0.35; }
 .sb-copy { padding: 0 10px; height: 24px; font-size: 10px; }
 
 /* ─────────────────────────── conveyor pipeline ─────────────────────────── */
-.conveyor { display: flex; flex-direction: column; gap: 24px; outline: none; }
+.conveyor { display: flex; flex-direction: column; gap: 24px; outline: none; min-width: 0; max-width: 100%; }
 .conveyor:focus-visible { outline: 2px solid var(--red); outline-offset: 4px; }
-.conveyor-rail { display: flex; align-items: stretch; gap: 0; flex-wrap: nowrap; overflow-x: auto; padding: 4px 0 8px; scrollbar-width: thin; }
+.conveyor-rail { display: flex; align-items: stretch; gap: 0; flex-wrap: nowrap; overflow-x: auto; min-width: 0; max-width: 100%; padding: 4px 0 8px; scrollbar-width: thin; }
 .conveyor-rail::-webkit-scrollbar { height: 4px; }
 .conveyor-rail::-webkit-scrollbar-thumb { background: var(--line-2); }
 .conveyor-link { flex: 0 0 auto; align-self: center; width: 18px; height: 1px; background: var(--line-2); position: relative; }

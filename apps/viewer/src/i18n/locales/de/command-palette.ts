@@ -79,6 +79,7 @@ export const commandPaletteDe = {
   "commandPalette.paths.settings.display": "Einstellungen Anzeige → Navigationsprofil Standard Navisworks Trackpad SpaceMouse Leistungsstatistik",
   "commandPalette.paths.settings.performance": "Einstellungen Leistung → Worker-Überschreibungen zurücksetzen Worker Anzahl Stufe Kernel nur in unterstützten Builds",
   "commandPalette.paths.settings.collaboration": "Einstellungen Zusammenarbeit → Anzeigename speichern",
+  "commandPalette.paths.settings.feature-flags": "Einstellungen Experimentelle Funktionen → OCI-Registry",
   "commandPalette.paths.settings.privacy": "Einstellungen → Datenschutz → Analyse-Einwilligung lokales Aktionsprotokoll exportieren löschen persönliche Prompt-Ergänzung",
   "commandPalette.paths.measure": "Messwerkzeug → Abstand Polylinie Winkel Radius Punkt; Winkel → Punkte Kanten Flächen; Geo XYZ → geografischer Bezug",
   "commandPalette.paths.measurePanel": "Messungen → Liste Punkt Mengen Mittellinie; Liste → Alle löschen Bestätigung; Punkt → Koordinaten Referenz Versatz; Mengen → Fläche Volumen Gewicht",

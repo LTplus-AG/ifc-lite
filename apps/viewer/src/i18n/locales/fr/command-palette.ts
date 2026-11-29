@@ -165,6 +165,7 @@ export const commandPaletteFr = {
   "commandPalette.paths.settings.display": "Paramètres Affichage → préréglage de navigation Par défaut Navisworks Pavé tactile, SpaceMouse, statistiques de performance",
   "commandPalette.paths.settings.performance": "Paramètres Performance → réglages personnalisés des workers, niveau des workers, réinitialiser les réglages ; noyau uniquement dans les versions compatibles",
   "commandPalette.paths.settings.collaboration": "Paramètres Collaboration → nom affiché, enregistrer le nom",
+  "commandPalette.paths.settings.feature-flags": "Paramètres Fonctionnalités expérimentales → Registre OCI",
   "commandPalette.paths.settings.privacy": "Paramètres → Confidentialité → consentement aux statistiques d’utilisation, exporter et effacer le journal local des actions, instructions personnelles complémentaires",
   "commandPalette.paths.measure": "Barre d’outils Mesure → Distance Polyligne Angle Rayon Point ; Angle → points arêtes faces ; Géo XYZ → référence géographique",
   "commandPalette.paths.measurePanel": "Panneau Mesures → Liste Point Quantités Axe ; Liste → confirmation de suppression de toutes les mesures ; Point → coordonnées référence décalage ; Quantités → quantités de la sélection surface volume poids",

@@ -106,7 +106,7 @@ import { posthog } from '../lib/analytics.js';
 import { loadFailureReporter, settleKernelRefusal } from './ingest/loadFailureReport.js';
 import { revalidateServedCache, type ServedCacheHit } from './ingest/cacheRevalidation.js';
 import { reportRenderStats } from '../utils/renderStatsReport.js';
-import { nextFrameOrTimeout } from '../utils/frameWait.js';
+import { nextFrameOrTimeout } from '../utils/frameWait.js'; import { configureOutOfCore, resetOutOfCoreArm } from '../utils/outOfCoreConfig.js';
 import { compactCellSizeForLoad } from '../utils/compactGeometryFlag.js'; import { configureGlobalInstancing, resetGlobalInstancingArm } from '../utils/gpuInstancingConfig.js';
 import { isCompactCellSize, meshTriangleCount, meshVertexCount } from '@ifc-lite/geometry/compact';
 import { visibilityWitness } from '../utils/visibilityWitness.js';
@@ -434,7 +434,7 @@ export function useIfcLoader() {
           clearModelLoadedSnapshot(); resetGlobalInstancingArm(); // the plan's telemetry arm starts at the default
           getGlobalRenderer()?.getScene()?.setColdGeometryProvider(null);
           resetViewerState({ preserveLoading: true });
-          clearAllModels();
+          clearAllModels(); resetOutOfCoreArm(); // out-of-core's telemetry arm starts at the default
           // A non-federated load has no layer stack behind it (#1717).
           useViewerStore.getState().clearLayerStack();
         }
@@ -549,7 +549,7 @@ export function useIfcLoader() {
           const { preAlignment, federationAlignmentStatus, alignmentReference, landXmlAssumptionsApplied, ifcSharedVerticalDatumAssumed } = spatialFinalize;
 
           // Federation registry: transform expressIds to globally-unique ids.
-          const maxExpressId = getMaxExpressId(dataStore, geometryResult.meshes, geometryResult.pointClouds);
+          const maxExpressId = getMaxExpressId(dataStore, geometryResult.meshes, geometryResult.pointClouds, geometryResult.instancedGeometryAabbs);
           const idOffset = registerModelOffset(modelId, maxExpressId);
           if (idOffset > 0) {
             // Every express id the mesh carries — the element, its texture ref
@@ -636,7 +636,7 @@ export function useIfcLoader() {
         let idOffset = 0;
         let maxExpressId = 0;
         if (geometryResult) {
-          maxExpressId = getMaxExpressId(dataStore, geometryResult.meshes, geometryResult.pointClouds);
+          maxExpressId = getMaxExpressId(dataStore, geometryResult.meshes, geometryResult.pointClouds, geometryResult.instancedGeometryAabbs);
           idOffset = registerModelOffset(modelId, maxExpressId);
         }
 
@@ -1304,7 +1304,7 @@ export function useIfcLoader() {
       // Armed BEFORE init() so an engine-init failure still frees whatever the
       // partially-initialised bridge allocated (dispose() is a no-op when it
       // allocated nothing).
-      geometryHandle = createGeometryProcessorDisposer(() => geometryProcessor.dispose());
+      geometryHandle = createGeometryProcessorDisposer(() => geometryProcessor.dispose()); configureOutOfCore(geometryProcessor, { primary: target.kind === 'primary', retry: isResourceRetryLoad || options?.tierOverride !== undefined, isCurrent }); // out-of-core incl. its PostHog ramp, for this load's pool only
       // The engine binary's own download lives here (wasm-bindgen fetches
       // `ifc-lite_bg.wasm` from `import.meta.url`), so this is the one stage a
       // first-visit user can fail in before a single IFC byte is touched.
@@ -1417,7 +1417,7 @@ export function useIfcLoader() {
       // — gate `waitForEntityIndex` so the parser doesn't hang. Nor does a fast-path run (ingest/fastPath.ts).
       const ADAPTIVE_SYNC_THRESHOLD_MB = ADAPTIVE_SYNC_THRESHOLD_BYTES / (1024 * 1024);
       const sourceFingerprint = createSourceFingerprintCell(sharedSource, useParserWorker);
-      const fastRun = geometryKernel.kind === 'exact' ? claimFastGeometry(file, geometryProcessor.meshingSettings(), { target: target.kind, sourceIsFile: loadedBufferByteLength === file.size }) : null;
+      const fastRun = geometryKernel.kind === 'exact' ? claimFastGeometry(file, geometryProcessor.meshingSettings(), { target: target.kind, sourceIsFile: loadedBufferByteLength === file.size, compactRecords: isCompactCellSize(geometryProcessor.compactCellSize) }) : null;
       const geometryWillEmitEntityIndex =
         !fastRun && useParserWorker
         && fileSizeMB >= ADAPTIVE_SYNC_THRESHOLD_MB && geometryKernel.kind === 'exact';

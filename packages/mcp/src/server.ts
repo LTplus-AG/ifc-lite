@@ -39,11 +39,10 @@ import {
   AuthScope,
   fullScope,
   modelAllowed,
-  scopeAllows,
 } from './auth/scope.js';
 import { ClientLogForwarder } from './client-logging.js';
 import { SERVER_INSTRUCTIONS } from './server-instructions.js';
-import { toCatalogEntry, toToolDefinition, visibleTools } from './tool-catalog.js';
+import { fitOutputSchema, missingToolScope, toCatalogEntry, toToolDefinition, visibleTools } from './tool-catalog.js';
 import {
   DEFAULT_CONFIG,
   InMemoryModelRegistry,
@@ -254,6 +253,11 @@ export class MCPServer implements ProtocolDomain {
   }
 
   async callTool(params: CallToolParams, channel: ToolCallChannel): Promise<CallToolResult> {
+    const result = await this.handleCallTool(params, channel);
+    return fitOutputSchema(result, this.tools.get(params.name));
+  }
+
+  private async handleCallTool(params: CallToolParams, channel: ToolCallChannel): Promise<CallToolResult> {
     const tool = this.tools.get(params.name);
     if (!tool) {
       return toolError({
@@ -262,21 +266,22 @@ export class MCPServer implements ProtocolDomain {
         hint: 'Use `tools/list` to discover available tools.',
       });
     }
-    if (!scopeAllows(this.scope, tool.scope)) {
-      return toolError({
-        code: ToolErrorCode.PERMISSION_DENIED,
-        message: `Tool '${params.name}' requires scope '${tool.scope}'`,
-        details: { required: tool.scope, granted: this.scope.scopes },
-      });
-    }
     if (this.config.readOnly && tool.scope === 'mutate') {
       return toolError({
         code: ToolErrorCode.READ_ONLY,
         message: `Server started in read-only mode; '${params.name}' rejected.`,
       });
     }
+    const missing = missingToolScope(tool, this.scope);
+    if (missing) {
+      return toolError({
+        code: ToolErrorCode.PERMISSION_DENIED,
+        message: `Tool '${params.name}' requires scope '${missing}'`,
+        details: { required: missing, granted: this.scope.scopes },
+      });
+    }
 
-    const validation = validateInput(tool.inputSchema, params.arguments ?? {});
+    const validation = validateInput(tool.inputSchema, params.arguments ?? {}, { fromTab: tool.schemaFromTab === true });
     if (!validation.valid) {
       return toolError({
         code: ToolErrorCode.INVALID_INPUT,

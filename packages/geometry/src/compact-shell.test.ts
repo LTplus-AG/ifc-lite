@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { beforeEach, describe, expect, it } from 'vitest';
-import { COMPACT_RECORD_BYTES, COMPACT_TABLE_STRIDE, compactBounds, type CompactPayload } from './compact-geometry.js';
+import { COMPACT_FLAT_NORMAL_BIT, COMPACT_RECORD_BYTES, COMPACT_TABLE_STRIDE, compactBounds, type CompactPayload } from './compact-geometry.js';
 import { adoptCompactMeshes, boundsView, decodeCompactMesh, processBatchBounds } from './compact-shell.js';
 import * as compactMesh from './compact-mesh.js';
 import { compactHydrationStats, copyMeshShell, loadCompactGeometry, materializeCompactMesh, meshTriangleCount, meshVertexCount } from './compact-mesh.js';
@@ -50,7 +50,7 @@ function buildTestCompactPayload(meshes: readonly TestCompactMesh[], level = 10)
     const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
     for (const v of mesh.vertices) for (let a = 0; a < 3; a++) { min[a] = Math.min(min[a], v[a]); max[a] = Math.max(max[a], v[a]); }
     const window = min.map((v) => Math.floor(v * scale) - scale);
-    payload.table.set([row, vertexAt, mesh.vertices.length, indexAt, mesh.triangles.length * 3, level], row * COMPACT_TABLE_STRIDE);
+    payload.table.set([row, vertexAt, mesh.vertices.length, indexAt, mesh.triangles.length * 3, level, mesh.vertices.length], row * COMPACT_TABLE_STRIDE);
     payload.windows.set(window, row * 3);
     payload.bounds.set([...min, ...max], row * 6);
     payload.cells.set(window.map((w) => Math.floor(w / (32 * 1024))), row * 3);
@@ -131,6 +131,41 @@ describe('decodeCompactMesh', () => {
     const decoded = decodeCompactMesh({ payload: buildTestCompactPayload([inward]), row: 0 });
     // First triangle is the z = 0 face: its normal still points to -z although the winding now says +z.
     expect(Array.from(decoded.normals.subarray(0, 3), (v) => v + 0)).toEqual([0, 0, -1]); // + 0: no negative zero
+  });
+
+  it('orients a face by its leading vertex alone under the flat bit, as the shader does across a hard edge', () => {
+    // The z = 0 face's first triangle [0, 2, 1]: its leading vertex stores -z with the flat bit; the other
+    // two store a neighbouring face's +z (a welded vertex shared across a hard edge), which outvotes it.
+    const box = testCompactBox(1, [0, 0, 0], 1);
+    const tri = box.triangles[0];
+    const normals = box.normals.map((n, i) => (i === tri[0] ? [0, 0, -1] : i === tri[1] || i === tri[2] ? [0, 0, 1] : n) as [number, number, number]);
+    const payload = buildTestCompactPayload([{ ...box, normals }]);
+    const view = new DataView(payload.records.buffer);
+    const lead = tri[0] * COMPACT_RECORD_BYTES + 6;
+    view.setUint16(lead, view.getUint16(lead, true) | COMPACT_FLAT_NORMAL_BIT, true);
+    for (const v of [tri[1], tri[2]]) view.setUint16(v * COMPACT_RECORD_BYTES + 6, view.getUint16(v * COMPACT_RECORD_BYTES + 6, true) & ~COMPACT_FLAT_NORMAL_BIT, true);
+    const decoded = decodeCompactMesh({ payload: { ...payload, normalModes: true }, row: 0 });
+    // Under the flat bit all three corners take the leading vertex's normal.
+    for (let k = 0; k < 3; k++) expect(Array.from(decoded.normals.subarray(k * 3, k * 3 + 3), (v) => v + 0)).toEqual([0, 0, -1]);
+    // A payload without orientation modes (an older encoder) reads the same records as welded sums.
+    expect(decodeCompactMesh({ payload, row: 0 }).normals[2]).toBe(1);
+  });
+
+  it('gives each corner of an interpolated triangle its own authored normal, as the f32 source shaded it', () => {
+    // A smooth triangle: three different corner normals and no flat bit. The face normal would flatten them.
+    const box = testCompactBox(1, [0, 0, 0], 1);
+    const tri = box.triangles[0];
+    const own: [number, number, number][] = [[0.6, 0, -0.8], [0, 0.6, -0.8], [0, 0, -1]];
+    const normals = box.normals.map((n, i) => (tri.includes(i) ? own[tri.indexOf(i)] : n) as [number, number, number]);
+    const payload = buildTestCompactPayload([{ ...box, normals }]);
+    const view = new DataView(payload.records.buffer);
+    for (const v of tri) view.setUint16(v * COMPACT_RECORD_BYTES + 6, view.getUint16(v * COMPACT_RECORD_BYTES + 6, true) & ~COMPACT_FLAT_NORMAL_BIT, true);
+    const decoded = decodeCompactMesh({ payload: { ...payload, normalModes: true }, row: 0 });
+    for (let k = 0; k < 3; k++) {
+      const n = decoded.normals.subarray(k * 3, k * 3 + 3);
+      expect(Math.hypot(n[0], n[1], n[2])).toBeCloseTo(1, 6);
+      for (let axis = 0; axis < 3; axis++) expect(n[axis]).toBeCloseTo(own[k][axis], 1); // within the oct code's error
+    }
   });
 });
 
@@ -250,7 +285,7 @@ describe('bounds without decoding', () => {
 it('the test payload has the wire layout the decoder reads', () => {
   const payload = buildTestCompactPayload([testCompactBox(5, [0, 0, 0], 1)]);
   expect(payload.records.length).toBe(8 * COMPACT_RECORD_BYTES);
-  expect(Array.from(payload.table)).toEqual([0, 0, 8, 0, 36, 10]);
+  expect(Array.from(payload.table)).toEqual([0, 0, 8, 0, 36, 10, 8]);
   expect(payload.table.length).toBe(COMPACT_TABLE_STRIDE);
 });
 

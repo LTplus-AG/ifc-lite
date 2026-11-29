@@ -11,16 +11,19 @@ Start here
 - Explore: spatial_hierarchy, storey_list, query_entities, count_entities, get_entity, get_entities_bulk, properties_unique, materials_list, classifications_list.
 - Validate: model_audit, ids_validate, check_rules, clash_check, clash_matrix, georeferencing_check.
 - Edit (mutate scope): entity_set_property, entity_set_attribute, entity_create, mutation_batch, place_door, place_window, storey_add. Edits stay pending until export_ifc or model_save writes them; mutation_diff lists them, mutation_undo reverts them.
-- Export: export_ifc, export_csv, export_json, export_glb, export_obj, export_ifcx, export_usd, export_3dm.
+- Export: export_ifc, export_csv, export_json, export_glb, export_obj, export_ifcx, export_usd, export_3dm, export_gltf, export_jsonld, export_cityjson, export_cityjsonseq, export_hbjson, export_dfjson.
+- Model transforms (write a new file): model_merge, model_convert (schema version), model_extract (isolate products), model_anonymize, model_simplify, model_lod. Transform tools can replace an existing output file.
+- Model health: model_stats, model_diagnose_geometry, model_delivery.
 - Issues: bcf_topic_create, bcf_viewpoint_create, bcf_export.
 - IDS authoring: ids_schema_search, ids_read, ids_apply_ops, ids_write, ids_lint.
 - Compare two models: model_diff, quantity_diff.
+- Script: script_run runs JavaScript against the bim SDK in a sandbox (read-only); script_run_mutate may edit (mutate scope).
 - 3D viewer: viewer_ask, then viewer_open; viewer_colorize, viewer_isolate, viewer_fly_to, viewer_get_selection.
 
 Conventions
 - model_id: tools that act on one loaded model take an optional model_id. Omit it when one model is loaded; pass it when several are (MODEL_REQUIRED otherwise). BCF topics, draft layers and the two-model diffs (model_diff, quantity_diff) take no model_id.
 - Entities: pass global_id (GlobalId) or express_id.
-- Errors are tool results with isError=true, structuredContent.code (e.g. ENTITY_NOT_FOUND) and often a hint. Follow the hint and retry.
+- Errors are tool results with isError=true, structuredContent.code (e.g. ENTITY_NOT_FOUND) and often a hint. Follow the hint and retry. When the output schema accepts the error envelope (e.g. model_convert), read structuredContent.code. When it excludes the envelope (e.g. script_run), read the JSON in the last text block.
 - Long calls send notifications/progress when the request carries _meta.progressToken.
 - tools/list shows only the tools this session's scope allows (read, validate, mutate, export, admin). A --read-only server hides mutate tools.
 

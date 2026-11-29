@@ -167,13 +167,14 @@ export function packEntityLane(rawId: number, saltByte: number): number {
  * and the sub-batch clones alike.
  */
 export function destroyGpuResources(
-  m: { vertexBuffer: GPUBuffer; indexBuffer: GPUBuffer; uniformBuffer?: GPUBuffer; uniformSlot?: { release(): void }; lod1IndexBuffer?: GPUBuffer },
+  m: { vertexBuffer: GPUBuffer; indexBuffer: GPUBuffer; uniformBuffer?: GPUBuffer; uniformSlot?: { release(): void }; lod1IndexBuffer?: GPUBuffer; lod1VertexBuffer?: GPUBuffer },
 ): void {
   m.vertexBuffer.destroy();
   m.indexBuffer.destroy();
   if (m.uniformBuffer) m.uniformBuffer.destroy();
   m.uniformSlot?.release();
   if (m.lod1IndexBuffer) m.lod1IndexBuffer.destroy();
+  if (m.lod1VertexBuffer) m.lod1VertexBuffer.destroy(); // compact pages only
 }
 
 /**
@@ -191,6 +192,12 @@ export function entityLaneOf(mesh: MeshData): { entityId: number; saltByte: numb
     entityId = entityId & MAX_ENCODED_ENTITY_ID;
   }
   return { entityId, saltByte: colorSaltByte(mesh.color) };
+}
+
+/** `mesh.origin - origin`: the f64 shift that takes `mesh`'s local positions into the batch frame `origin`. */
+export function frameShift(mesh: MeshData, origin: readonly [number, number, number]): [number, number, number] {
+  const o = mesh.origin ?? [0, 0, 0];
+  return [o[0] - origin[0], o[1] - origin[1], o[2] - origin[2]];
 }
 
 /**
@@ -211,9 +218,7 @@ export function writeMergedRecords(
   const vertexCount = positions.length / 3;
   // Shift this mesh into the batch-local frame: stored = world - origin
   // = (mesh.origin - origin) + localPosition. f64 fold, f32 store.
-  const dox = (mesh.origin ? mesh.origin[0] : 0) - origin[0];
-  const doy = (mesh.origin ? mesh.origin[1] : 0) - origin[1];
-  const doz = (mesh.origin ? mesh.origin[2] : 0) - origin[2];
+  const [dox, doy, doz] = frameShift(mesh, origin);
   let outIdx = vertexBase * 7;
   const perVertexEntityIds = mesh.entityIds; // color-merged batches
   const { entityId, saltByte } = entityLaneOf(mesh);

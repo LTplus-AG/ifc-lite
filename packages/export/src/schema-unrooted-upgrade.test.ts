@@ -6,6 +6,7 @@ import { IfcParser } from '@ifc-lite/parser';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { MergedExporter } from './merged-exporter.js';
 import { analyzeConversionLoss } from './schema-conversion-loss-report.js';
+import { readStepSlots } from './step-argument-parser.js';
 import { StepExporter } from './step-exporter.js';
 
 it('prunes references to removed IFC2X3 resources using IFC4 slot cardinality (#10970)', async () => {
@@ -61,21 +62,38 @@ it('reports populated task losses alongside cascaded omissions (#11326, #10970)'
   expect(output).toMatch(/^#6=IFCTASK\(/m);
 });
 
-it('clears an optional Representation on an unconverted varying action (#10970)', async () => {
+async function optionalRepresentationStore() {
   const raw = readFileSync(new URL('../../../rust/export/tests/fixtures/schema_unrooted_legacy_optional.ifc', import.meta.url));
-  const store = await new IfcParser().parseColumnar(Uint8Array.from(raw).buffer);
+  return new IfcParser().parseColumnar(Uint8Array.from(raw).buffer);
+}
+
+it('clears the pruned Representation and retains the initial AppliedLoad (#10970, #11354)', async () => {
+  const store = await optionalRepresentationStore();
   const merged = new MergedExporter([{ id: 'source', name: 'source', dataStore: store }]);
   const options = { schema: 'IFC4' } as const;
-  for (const result of [new StepExporter(store).export(options), merged.export(options), await merged.exportAsync(options)]) {
+  const single = new StepExporter(store).export(options);
+  expect(new TextDecoder().decode(single.content)).toContain("#30=IFCSTRUCTURALCURVEACTION('3sXjCM_kPHN8ZCpuBhV_98',$,'A',$,$,$,$,#11,.GLOBAL_COORDS.,.F.,.TRUE_LENGTH.,.CONST.);");
+  for (const result of [single, merged.export(options), await merged.exportAsync(options)]) {
     const output = new TextDecoder().decode(result.content);
-    expect(output).toContain("#30=IFCSTRUCTURALLINEARACTIONVARYING('3sXjCM_kPHN8ZCpuBhV_98',$,'A',$,$,$,$,#11,.GLOBAL_COORDS.,.F.,$,.TRUE_LENGTH.,$,$);");
+    const action = output.split('\n').find(line => line.startsWith('#30='));
+    expect(readStepSlots(action ?? '')?.slots.slice(6, 8)).toEqual(['$', '#11']);
     expect(output).not.toMatch(/^#(?:41|42|43)=/m);
-    expect(result.stats.warnings.some(warning => warning.includes('#30 (IFCSTRUCTURALLINEARACTIONVARYING) was omitted'))).toBe(false);
+    expect(result.stats.warnings.some(warning => /#30 \(IFCSTRUCTURAL\w+\) was omitted/.test(warning))).toBe(false);
   }
   const report = analyzeConversionLoss(store, 'IFC2X3', 'IFC4');
   expect(report.entries.find(entry => entry.sourceType === 'IFCPRODUCTDEFINITIONSHAPE')?.expressIds).toEqual([43]);
   expect(report.describe().some(line => line.includes('IFCSTRUCTURALLINEARACTIONVARYING (#30) will be omitted'))).toBe(false);
 });
+
+for (const method of ['export', 'exportAsync'] as const) {
+  it(`merged ${method} writes the incomplete action as an IFC4 constant (#11698)`, async () => {
+    const store = await optionalRepresentationStore();
+    const merged = new MergedExporter([{ id: 'source', name: 'source', dataStore: store }]);
+    const result = await merged[method]({ schema: 'IFC4' });
+    expect(result.stats.warnings.join('\n')).not.toContain('record remains unconverted');
+    expect(new TextDecoder().decode(result.content)).toMatch(/^#30=IFCSTRUCTURALCURVEACTION\(.*?,\.CONST\.\);$/m);
+  });
+}
 
 const envelope = (records: string) => "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC2X3'));\nENDSEC;\nDATA;\n" + records + "\nENDSEC;\nEND-ISO-10303-21;";
 const parse = (text: string) => new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer);
@@ -253,4 +271,23 @@ it('clears only the optional Zone of a retained IFC2X3 local time in IFC4X3 (#10
   expect(description).toContain('IFCCOORDINATEDUNIVERSALTIMEOFFSET (#4) will be omitted');
   expect(description).not.toContain('IFCLOCALTIME (#5) will be omitted');
   expect(description).not.toContain('IFCDATEANDTIME (#7) will be omitted');
+});
+
+it('preserves circuit assignments and reports retired property definitions (#11324)', async () => {
+  const raw = readFileSync(new URL('../../../rust/export/tests/fixtures/schema_retired_rooted_upgrade.ifc', import.meta.url));
+  const store = await new IfcParser().parseColumnar(Uint8Array.from(raw).buffer);
+  const merged = new MergedExporter([{ id: 'source', name: 'source', dataStore: store }]);
+  for (const schema of ['IFC4', 'IFC4X3'] as const) {
+    for (const result of [new StepExporter(store).export({ schema }), merged.export({ schema }), await merged.exportAsync({ schema })]) {
+      const output = new TextDecoder().decode(result.content);
+      expect(output).not.toMatch(/^#(?:7|8)=/m);
+      expect(output).toContain("#9=IFCDISTRIBUTIONCIRCUIT('0CvctVUKr0kugbFTf53O9L'");
+      expect(output).toMatch(/^#10=IFCRELASSIGNSTOGROUP\(.*,#9\);/m);
+      expect(output).toMatch(/^#13=IFCRELDEFINESBYPROPERTIES\(.*,#12\);/m);
+      expect(result.stats.warnings).toEqual(expect.arrayContaining([
+        expect.stringContaining('#7 (IFCENERGYPROPERTIES) was omitted'),
+        expect.stringContaining('#8 (IFCRELDEFINESBYPROPERTIES) was omitted'),
+      ]));
+    }
+  }
 });

@@ -8,11 +8,11 @@ import { isPublicSharingConsent, type UploadInput } from "@ifc-lite/report-contr
 import { audit, transaction, type Db } from "./database.js";
 import { requireCondition } from "./errors.js";
 import type { ReportRow, UploadRow } from "./reports.js";
+import { getPublishedDailyVersion, isDailySignatureFresh, SIGNATURE_FALLBACK_AGE_MS } from "./scanner-freshness.js";
 
 export const PUBLIC_SCAN_POLICY = "ifc-step-clamav-v1";
 export const PUBLIC_MAX_BYTES = 1024 ** 3;
 const LEASE_MS = 20 * 60 * 1000;
-const SIGNATURE_AGE_MS = 24 * 60 * 60 * 1000;
 const MAX_ATTEMPTS = 3;
 export interface ScanEvidence {
   outcome: "clean" | "infected" | "inconclusive";
@@ -107,16 +107,26 @@ export async function claimPublicScan(db: Db): Promise<ScanLease | null> {
       sha256: job.sha256!, byteSize: Number(job.byte_size), policyVersion: job.policy_version };
   });
 }
-function cleanEvidence(scan: ScanEvidence, job: QuarantineRow, qualifiedImage: string): boolean {
+async function cleanEvidence(scan: ScanEvidence, job: QuarantineRow, qualifiedImage: string): Promise<boolean> {
   const finished = Date.parse(scan.finishedAt);
   const signatures = Date.parse(scan.signaturesAt);
-  return scan.outcome === "clean" && scan.format === "ifc-step" && scan.complete === true && scan.sha256 === job.sha256 &&
+  const now = Date.now();
+  const validAttestation = scan.outcome === "clean" && scan.format === "ifc-step" && scan.complete === true && scan.sha256 === job.sha256 &&
     scan.byteSize === Number(job.byte_size) && scan.policyVersion === job.policy_version &&
     /^sha256:[a-f0-9]{64}$/.test(qualifiedImage) && scan.imageDigest === qualifiedImage &&
-    scan.engineVersion.length <= 80 && /^\d+\.\d+\.\d+(?:[.-][a-zA-Z0-9.-]+)?$/.test(scan.engineVersion) && /^\d{1,12}$/.test(scan.signatureVersion) &&
-    Number.isFinite(finished) && Number.isFinite(signatures) && finished <= Date.now() &&
+    scan.engineVersion.length <= 80 && /^\d+\.\d+\.\d+(?:[.-][a-zA-Z0-9.-]+)?$/.test(scan.engineVersion) &&
+    Number.isFinite(finished) && Number.isFinite(signatures) && finished <= now &&
     finished >= (job.lease_until?.getTime() ?? 0) - LEASE_MS &&
-    signatures <= finished && Date.now() - signatures <= SIGNATURE_AGE_MS;
+    signatures <= finished;
+  if (!validAttestation || now - finished > SIGNATURE_FALLBACK_AGE_MS) return false;
+  // Extend the signature age window only with a current publication match.
+  // The worker already checked the published version when it loaded the snapshot.
+  const publishedVersion = now - signatures > SIGNATURE_FALLBACK_AGE_MS
+    ? await getPublishedDailyVersion()
+    : undefined;
+  const checkedAt = Date.now();
+  return checkedAt < job.expires_at.getTime() && checkedAt - finished <= SIGNATURE_FALLBACK_AGE_MS &&
+    isDailySignatureFresh(checkedAt - signatures, scan.signatureVersion, publishedVersion);
 }
 /** No HTTP endpoint accepts scan verdicts; the trusted runner supplies bounded evidence. */
 export async function finishPublicScan(db: Db, lease: ScanLease, scan: ScanEvidence, qualifiedImage: string): Promise<boolean> {
@@ -124,7 +134,8 @@ export async function finishPublicScan(db: Db, lease: ScanLease, scan: ScanEvide
     const { report, upload, job } = await locked(tx, lease.reportId);
     if (!job || job.state !== "scanning" || job.lease_id !== lease.leaseId ||
       !job.lease_until || job.lease_until.getTime() <= Date.now() || !eligible(report, upload, job)) return false;
-    const clean = cleanEvidence(scan, job, qualifiedImage);
+    const clean = await cleanEvidence(scan, job, qualifiedImage);
+    if (job.lease_until.getTime() <= Date.now()) return false;
     // Construct explicitly: a compromised scanner cannot persist arbitrary paths/output.
     const evidence = clean ? {
       outcome: "clean", format: "ifc-step", complete: true, sha256: job.sha256, byteSize: Number(job.byte_size),
@@ -145,7 +156,7 @@ export async function approvePublicModel(db: Db, id: string, expectedSha256: str
     const { report, upload, job } = await locked(tx, id);
     requireCondition(job && eligible(report, upload, job) && ["review", "approved"].includes(job.state) &&
       reviewed.redistribution === true && reviewed.confidentialContent === true &&
-      job.sha256 === expectedSha256 && job.scan && cleanEvidence(job.scan, job, qualifiedImage),
+      job.sha256 === expectedSha256 && job.scan && await cleanEvidence(job.scan, job, qualifiedImage),
       409, "public_review", "A fresh complete scan and a review of this exact model are required.");
     if (job.state === "approved") return;
     await tx.query("UPDATE report_public_quarantine SET state='approved',approval=$2 WHERE report_id=$1",
@@ -164,7 +175,7 @@ export async function approvedPublicSource(tx: PoolClient, id: string, qualified
   const { report, upload, job } = await locked(tx, id);
   requireCondition(job && eligible(report, upload, job) && job.state === "approved" &&
     job.approval?.sha256 === job.sha256 && job.approval?.policyVersion === job.policy_version &&
-    job.scan && cleanEvidence(job.scan, job, qualifiedImage),
+    job.scan && await cleanEvidence(job.scan, job, qualifiedImage),
     409, "public_review", "This exact model needs current scan and redistribution approval.");
   return { objectKey: upload!.object_key, sha256: job.sha256!, byteSize: Number(job.byte_size), expiresAt: job.expires_at };
 }

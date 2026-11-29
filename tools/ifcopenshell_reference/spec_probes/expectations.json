@@ -5,7 +5,6 @@
         "name": "Body with alternate fallback box",
         "class": "Representation selection",
         "why": "IfcShapeRepresentation Table A defines Body-FallBack as an alternative body. The primary Body is a unit cube. Drawing the alternate alongside it would expand the bounds and add faces.",
-        "xfail": "representation-selection",
         "checks": {
           "bbox": {"value": {"min": [0, 0, 0], "max": [1, 1, 1]}, "abs_tol": 0.001},
           "area": {"value": 6, "abs_tol": 0.001}
@@ -286,7 +285,6 @@
         "name": "Body with separate clearance volume",
         "class": "Representation selection",
         "why": "IfcShapeRepresentation Table A distinguishes Clearance space from the physical Body. Display the unit cube at x=6..7 in the default body view.",
-        "xfail": "representation-selection",
         "checks": {
           "bbox": {"value": {"min": [6, 0, 0], "max": [7, 1, 1]}, "abs_tol": 0.001},
           "area": {"value": 6, "abs_tol": 0.001}
@@ -296,7 +294,6 @@
         "name": "SurfaceOrSolidModel with unit extrusion",
         "class": "Representation selection",
         "why": "IfcShapeRepresentationTypes permits IfcSolidModel items in SurfaceOrSolidModel. The extrusion is a unit cube.",
-        "xfail": "representation-selection",
         "checks": {
           "present": {"value": true},
           "volume": {"value": 1, "abs_tol": 0.001}
@@ -306,7 +303,6 @@
         "name": "AdvancedSurface with a planar B-spline",
         "class": "Representation selection",
         "why": "IfcShapeRepresentationTypes permits IfcBSplineSurface in AdvancedSurface. The degree-one tensor product covers a planar 1 m × 1 m square.",
-        "xfail": "representation-selection",
         "checks": {
           "present": {"value": true},
           "area": {"value": 1, "abs_tol": 0.001}

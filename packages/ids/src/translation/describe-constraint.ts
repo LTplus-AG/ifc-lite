@@ -107,7 +107,7 @@ function describeBounds(
 ): string {
   const t = translations.constraints.bounds;
   // A facet that could not be read makes the restriction reject every
-  // value (#4231); "any value" said the opposite (#N).
+  // value (#4231); "any value" said the opposite (#ISSUE).
   const unreadable = constraint.unparseableFacets ?? [];
   if (unreadable.length > 0) {
     return interpolate(t.unreadable, {
@@ -123,7 +123,7 @@ function describeBounds(
   const maxExclusive = tb?.maxExclusive ?? constraint.maxExclusive;
 
   // Every facet is enforced, so every facet is named, the lower bound
-  // first; only the first one used to be (#N).
+  // first; only the first one used to be (#ISSUE).
   const parts: string[] = [];
   const pair = minInclusive !== undefined && maxInclusive !== undefined;
   if (pair) parts.push(interpolate(t.between, { min: minInclusive, max: maxInclusive }));

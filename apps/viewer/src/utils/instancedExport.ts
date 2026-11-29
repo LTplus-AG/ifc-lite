@@ -114,7 +114,7 @@ export interface InstancedEntityBox { expressId: number; bounds: { min: [number,
 export function instancedEntityBoxes(modelRange: InstancedModelRange): { boxes: InstancedEntityBox[]; fallbackIds: Set<number> } | null {
   const scene = getGlobalRenderer()?.getScene() as InstancedScene | undefined;
   if (!scene?.getInstancedEntityIds || !scene.getInstancedEntityBounds || !scene.getInstancedTemplatesOf) return null;
-  const owner = modelRange.rendererModelIndex ?? modelIndices(getViewerState().models).get(modelRange.modelId);
+  const owner = modelRange.rendererModelIndex ?? (modelRange.modelId ? modelIndices(getViewerState().models).get(modelRange.modelId) : undefined);
   const lo = modelRange.idOffset, hi = modelRange.idOffset + modelRange.maxExpressId;
   const boxes: InstancedEntityBox[] = [];
   const fallbackIds = new Set<number>();

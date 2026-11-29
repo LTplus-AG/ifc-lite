@@ -143,3 +143,32 @@ describe('buildSharedShapesFromTables', () => {
     expect(() => buildSharedShapesFromTables(meshTable(bad), vertexTable, indexTable)).toThrow(/non-finite rotation/);
   });
 });
+
+describe('buildSharedShapesFromTables with sharedBuffers', () => {
+  const rows: Row[] = [
+    { id: 1, block: 0, origin: [10, 0, 0] },
+    { id: 2, block: 0, origin: [20, 0, 5], rot: YAW_90 },
+    { id: 3, block: 1, origin: [0, 3, 0] },
+    { id: 4, block: 0, materialId: 900 },
+    { id: 5, block: 0, geometryClass: 2 },
+  ];
+
+  it('decodes the same meshes and shapes, out of one buffer per array kind sized for the copied blocks only', () => {
+    const owned = buildSharedShapesFromTables(meshTable(rows), vertexTable, indexTable);
+    const viewed = buildSharedShapesFromTables(meshTable(rows), vertexTable, indexTable, undefined, false, { sharedBuffers: true });
+    expect(viewed.meshes.map((m) => m.express_id)).toEqual(owned.meshes.map((m) => m.express_id));
+    viewed.meshes.forEach((m, i) => {
+      expect(Array.from(m.positions)).toEqual(Array.from(owned.meshes[i].positions));
+      expect(Array.from(m.indices)).toEqual(Array.from(owned.meshes[i].indices));
+    });
+    expect(viewed.shapes).toHaveLength(owned.shapes.length);
+    expect(Array.from(viewed.shapes[0].positions)).toEqual(Array.from(owned.shapes[0].positions));
+    expect(viewed.shapes[0].occurrences).toEqual(owned.shapes[0].occurrences);
+
+    const positions = [...viewed.meshes.map((m) => m.positions), ...viewed.shapes.map((s) => s.positions)];
+    expect(new Set(positions.map((p) => p.buffer)).size).toBe(1);
+    // 3 flat rows + 1 shape block, 3 vertices each: shared rows add nothing.
+    expect(positions[0].buffer.byteLength).toBe((viewed.meshes.length + viewed.shapes.length) * 9 * 4);
+    expect(new Set(owned.meshes.map((m) => m.positions.buffer)).size).toBe(owned.meshes.length);
+  });
+});

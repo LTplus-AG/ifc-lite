@@ -18,6 +18,7 @@ import type { MeshData } from './types.js';
 import { meshColumns, numericColumn, transformFields } from './parquet-columns.js';
 import { applyInstanceRotation, readRotationColumns } from './parquet-rotation.js';
 import { buildFlatMesh, readFlatColumns } from './parquet-flat-rows.js';
+import { meshSlabs, type MeshBufferOptions } from './typed-array-slab.js';
 
 /**
  * Structural view of the bits of `apache-arrow`'s `Table` this module uses.
@@ -52,11 +53,16 @@ export interface ArrowTableLike {
 export function buildMeshesFromTables(
   meshArrow: ArrowTableLike,
   vertexArrow: ArrowTableLike,
-  indexArrow: ArrowTableLike
+  indexArrow: ArrowTableLike,
+  /** `sharedBuffers`: the rows' arrays view a few batch buffers instead of owning theirs (see `ParseRequestOptions`). */
+  options?: MeshBufferOptions,
 ): MeshData[] {
   const cols = readFlatColumns(meshArrow, vertexArrow, indexArrow);
   const meshes: MeshData[] = new Array(cols.meshCount);
-  for (let i = 0; i < cols.meshCount; i++) meshes[i] = buildFlatMesh(cols, i);
+  const slabs = options?.sharedBuffers
+    ? meshSlabs(cols.meshCount, cols.vertexStarts, cols.vertexCounts, cols.indexStarts, cols.indexCounts, options)
+    : undefined;
+  for (let i = 0; i < cols.meshCount; i++) meshes[i] = buildFlatMesh(cols, i, slabs);
   return meshes;
 }
 

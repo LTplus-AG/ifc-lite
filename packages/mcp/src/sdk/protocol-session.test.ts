@@ -125,7 +125,7 @@ describe('SDK protocol adapter lifecycle', () => {
     const { server, initialize } = build();
     await initialize();
     const send = (message: unknown) => server.handleMessage(message as JsonRpcMessage) as Promise<Reply>;
-    expect((await send({ jsonrpc: '2.0', id: 1.5, method: 'tools/list' }))?.error?.code).toBe(-32600);
+    expect(await send({ jsonrpc: '2.0', id: 1.5, method: 'tools/list' })).toMatchObject({ id: null, error: { code: -32600 } });
     expect((await send({ jsonrpc: '2.0', id: 3, method: 'tools/list', params: [] }))?.error?.code).toBe(-32600);
     expect((await send({ jsonrpc: '2.0', id: null, method: 'tools/list' }))?.error?.code).toBe(-32600);
     // The id is free again afterwards.

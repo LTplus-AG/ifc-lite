@@ -126,17 +126,17 @@ export class LoopbackTransport implements Transport {
   deliver(message: JsonRpcMessage): Promise<JsonRpcResponse | null> {
     if (!this.onmessage) return Promise.resolve(null);
     if (isJsonRpcRequest(message)) {
-      // The SDK drops a request its strict envelope schema refuses (null or
-      // fractional id, array params, extra members) without answering it.
-      if (!isJSONRPCRequest(message)) {
-        const suppliedId = typeof message.id === 'string' || typeof message.id === 'number' ? message.id : null;
-        // An invalid duplicate must not answer the live request sharing its id.
-        const id = suppliedId !== null && this.waiting.has(suppliedId) ? null : suppliedId;
-        return Promise.resolve(errorResponse(id, JsonRpcErrorCode.InvalidRequest, 'Invalid JSON-RPC request'));
-      }
       if (this.waiting.has(message.id)) {
         // id null: the client must not match this to the live request with that id.
         return Promise.resolve(errorResponse(null, JsonRpcErrorCode.InvalidRequest, `Request id ${String(message.id)} is already in flight`));
+      }
+      // The SDK drops a request its strict envelope schema refuses (null or
+      // fractional id, array params, extra members) without answering it.
+      if (!isJSONRPCRequest(message)) {
+        const suppliedId = typeof message.id === 'string' || (typeof message.id === 'number' && Number.isInteger(message.id))
+          ? message.id
+          : null;
+        return Promise.resolve(errorResponse(suppliedId, JsonRpcErrorCode.InvalidRequest, 'Invalid JSON-RPC request'));
       }
       const answered = new Promise<JsonRpcResponse | null>((resolve) => this.waiting.set(message.id, resolve));
       if (message.method === 'initialize') this.pendingInitialize.add(message.id);

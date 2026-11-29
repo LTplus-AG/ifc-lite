@@ -5,11 +5,10 @@
 /** Checks over whole populations: entity WHERE rules, UNIQUE rules, global RULEs and GlobalId format. */
 
 import { attr } from '../runtime/access.js';
-import { EntityInstance } from '../runtime/instance.js';
+import { same } from '../runtime/compare.js';
 import { violated } from '../runtime/logic.js';
 import type { Model } from '../runtime/model.js';
-import type { TypeRef } from '../runtime/schema-meta.js';
-import { BinaryValue, EnumValue, prim, Typed, UNKNOWN, aggregateComparisonKind, type Value } from '../runtime/values.js';
+import type { Value } from '../runtime/values.js';
 import type { ValidationFinding } from './findings.js';
 import { guard } from './guard.js';
 
@@ -47,36 +46,12 @@ export function checkGlobalRules(m: Model, out: ValidationFinding[]): void {
   }
 }
 
-function uniqueKey(m: Model, v: Value, type?: TypeRef): string | undefined {
-  if (v instanceof Typed) {
-    const value = uniqueKey(m, v.value, { k: 'named', name: v.type });
-    return value === undefined ? undefined : JSON.stringify(['typed', v.type.toUpperCase(), value]);
-  }
-  if (Array.isArray(v)) {
-    const agg = m.schema.aggregateType(type);
-    const parts = v.map(item => uniqueKey(m, item, agg?.of));
-    if (parts.includes(undefined)) return undefined;
-    const kind = aggregateComparisonKind(v, agg?.kind);
-    if (kind === 'BAG') parts.sort();
-    return JSON.stringify(['aggregate', kind, parts]);
-  }
-  const p = prim(v);
-  if (p instanceof BinaryValue) return `binary:${p.hex.toUpperCase()}`;
-
-  if (p === UNKNOWN) return 'logical:UNKNOWN';
-  if (p === undefined) return undefined;
-  if (typeof p === 'string' || typeof p === 'number' || typeof p === 'boolean') return `${typeof p}:${String(p)}`;
-  if (p instanceof EnumValue) return `enum:${p.name}`;
-  if (p instanceof EntityInstance) return `#${p.id}`;
-  return undefined;
-}
-
 /** UNIQUE rules: within the population of the declaring entity, no two instances share the attribute value tuple. */
 export function checkUniqueRules(m: Model, out: ValidationFinding[]): void {
   for (const entity of m.schema.entities.values()) {
     for (const unique of entity.meta.unique ?? []) {
       const rule = `${entity.name}.${unique.label}`;
-      const seen = new Map<string, EntityInstance>();
+      const seen: { id: number; tuple: Value[] }[] = [];
       const attributes = unique.attributes.map(attribute => {
         const name = attribute.toUpperCase();
         if (name.startsWith('SELF\\')) {
@@ -88,19 +63,15 @@ export function checkUniqueRules(m: Model, out: ValidationFinding[]): void {
         return { name, group };
       });
       for (const inst of m.population(entity.name)) {
-        const tuple = guard(out, rule, inst.id, inst.entity.name, () => attributes.map(({ name, group }) => {
-          const slot = inst.entity.slot(name, group);
-          return uniqueKey(m, attr(inst, name, group), slot?.k === 'explicit' ? slot.attribute.type : undefined);
-        }));
-        if (!tuple.ok) continue;
-        const parts = tuple.value;
-        if (parts.some((p) => p === undefined)) continue;
-        const key = JSON.stringify(parts);
-        const first = seen.get(key);
-        if (!first) {
-          seen.set(key, inst);
-          continue;
-        }
+        const result = guard(out, rule, inst.id, inst.entity.name, () =>
+          attributes.map(({ name, group }) => attr(inst, name, group)));
+        if (!result.ok || result.value.includes(undefined)) continue;
+        const tuple = result.value;
+        const first = seen.find(prior => tuple.every((value, i) => same(value, prior.tuple[i]) === true));
+        // Equality can depend on the peer's concrete type. A duplicate can still match a later value
+        // that its own predecessor does not match.
+        seen.push({ id: inst.id, tuple });
+        if (!first) continue;
         out.push({
           category: 'unique_rule', rule, instance: inst.id, entity: inst.entity.name,
           attribute: `${entity.name}.${unique.attributes.join(', ')}`,

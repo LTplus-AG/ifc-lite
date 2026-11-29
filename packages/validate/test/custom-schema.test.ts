@@ -1308,3 +1308,46 @@ IF UseBag THEN RETURN(Counts); END_IF; RETURN(Members); END_FUNCTION; END_SCHEMA
     { schema, categories: ['unique_rule'] });
   expect(report.findings.map(f => [f.instance, f.rule, f.message])).toEqual([[2, 'Sample.U', 'Key must be unique; also used by #1']]);
 });
+
+it('compares untagged aggregate initializers with every prior UNIQUE value (#11898)', async () => {
+  const { schema, coverage } = generated(`SCHEMA S;
+ENTITY Probe; F : BOOLEAN; Items : SET OF INTEGER; A,B : INTEGER;
+DERIVE K : AGGREGATE OF INTEGER := Pick(F,Items,A,B); UNIQUE U : K; END_ENTITY;
+FUNCTION Pick(F : BOOLEAN; Items : SET OF INTEGER; A,B : INTEGER) : AGGREGATE OF INTEGER;
+IF F THEN RETURN(Items); END_IF; RETURN([A,B]); END_FUNCTION; END_SCHEMA;`);
+  expect(coverage.unsupported).toEqual([]);
+  const raw = [1,2];
+  const set = runtime.aggregateResult([2,1], ['SET']);
+  expect(runtime.eq(raw, set)).toBe(true);
+  expect(runtime.uniqueItems([raw,set])).toBe(false);
+  expect(() => runtime.aggregateResult([raw,set], ['SET'])).toThrow(/duplicate/i);
+  const report = await validateStepText('DATA;#1=PROBE(.F.,(),1,2);#2=PROBE(.T.,(2,1),0,0);#3=PROBE(.F.,(),2,1);ENDSEC;',
+    { schema, categories: ['unique_rule'] });
+  expect(report.findings.map(f => [f.instance, f.message])).toEqual([
+    [2, 'K must be unique; also used by #1'], [3, 'K must be unique; also used by #2'],
+  ]);
+});
+
+it('agrees on pairwise equality in unique items, SET initialization and union (#11898)', () => {
+  const { schema } = generated('SCHEMA S; TYPE N = INTEGER; END_TYPE; TYPE M = INTEGER; END_TYPE; END_SCHEMA;');
+  const inputs: unknown[] = [undefined, 1, { typed: { type: 'N', value: 1 } }, { typed: { type: 'M', value: 1 } },
+    { ref: 1 }, { ref: 2 }, [{ ref: 2 }, { ref: 1 }]];
+  for (const members of [[1,2], [2,1], [1,1]]) {
+    inputs.push(members);
+    for (const kind of ['SET', 'BAG', 'LIST', 'ARRAY'] as const) {
+      if (kind === 'SET' && members[0] === members[1]) continue;
+      const value = runtime.aggregateResult(members, [kind]);
+      inputs.push(value, [value]);
+    }
+  }
+  const values = inputs.map(input => runtime.fromAuthoring(schema, undefined, input));
+  for (const [i, left] of values.entries()) for (const [j, right] of values.entries()) {
+    const duplicate = runtime.eq(left, right) === true;
+    expect(runtime.uniqueItems([inputs[i], inputs[j]], schema)).toBe(!duplicate);
+    const construct = () => runtime.aggregateResult([left, right], ['SET']);
+    if (duplicate) expect(construct).toThrow(/duplicate/i);
+    else expect(construct()).toHaveLength(2);
+    const union = runtime.add(runtime.markSet([left]), [right]);
+    expect(union).toHaveLength(duplicate ? 1 : 2);
+  }
+});

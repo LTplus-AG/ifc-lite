@@ -864,8 +864,10 @@ until no generator on that leg runs backwards, and rechecks every leg that
 shares a reduced cut. The section changes size only between planes normal to
 the leg, so a hollow disk's bore stays inside its outer wall, and the full
 section returns a short distance past a limited cut. A near-reversal too short
-even for the capped miter skips its vertex. Closed paths keep a shared seam,
-and exact retraces are rendered as capped runs.
+even for the capped miter skips its vertex, also where an arc ends. A run with
+arcs whose walls still fold is swept again as the polyline through the same
+samples. Closed paths keep a shared seam, and exact retraces are rendered as
+capped runs.
 
 These guarantees hold within each leg. Where the directrix folds back within
 the tube diameter, the walls of different legs can overlap; the mesh stays

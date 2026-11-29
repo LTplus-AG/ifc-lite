@@ -407,8 +407,10 @@ fn swept_disk_crossing_cuts_confine_taper_to_the_joints() {
                 * (0.01 - bore.unwrap_or(0.).powi(2))
                 * length;
             // A limited cut keeps its reduced section until a transverse plane
-            // past its reach, so the joints lose a few centimetres of section.
-            assert!((volume - expected).abs() < 0.004, "{points:?} {bore:?}: volume {volume:.6}, expected {expected:.6}");
+            // past its reach, so the joints lose a few centimetres of section:
+            // 0.0009 m3 at the crank, 0.0034 m3 at the U-turn.
+            let bound = if points == u_turn { 0.004 } else { 0.002 };
+            assert!((volume - expected).abs() < bound, "{points:?} {bore:?}: volume {volume:.6}, expected {expected:.6}");
             let rings = if bore.is_some() { mesh.vertex_count() / 48 } else { (mesh.vertex_count() - 2) / 24 };
             let centre = |ring: usize| {
                 let sum: Vector3<f64> = mesh.positions[ring * 72..(ring + 1) * 72]
@@ -684,4 +686,71 @@ fn swept_disk_regression_paths_are_sound() {
             assert_path_sound(path, bore, Overlap::BetweenLegs);
         }
     }
+    for fixture in [arc_short_reversal_fixture(), stirrup_helix_fixture(2, 4.6), stirrup_helix_fixture(60, 1.275)] {
+        assert_fixture_sound(&fixture, Overlap::Never);
+    }
 }
+
+// A line that doubles back 20 mm over 19 mm arc chords is too long to skip,
+// and limiting its corners folds the arc chords' tapers: the run is swept
+// again without arc tangents, like the polyline through the same samples.
+#[test]
+fn swept_disk_folding_arc_run_sweeps_as_polyline_corners() {
+    let plan = lower_fixture(&stirrup_helix_fixture(3, 20.));
+    let build = |arcs| miter::MiterSections::build(&plan.curve_points, plan.radius, arcs, checks::SEGMENTS);
+    let (runs, plain) = (build(&plan.arc_tangents), build(&[]));
+    assert_eq!(runs.len(), plain.len());
+    for (run, plain) in runs.iter().zip(&plain) {
+        assert_eq!((&run.points, &run.axes), (&plain.points, &plain.axes));
+    }
+    let sweep = Sweep { points: &plan.curve_points, arcs: &[], radius: plan.radius, bore: plan.inner_radius };
+    assert_sound(sweep, Overlap::BetweenLegs);
+}
+
+/// An indexed poly curve directrix through `points` with `segments`.
+fn indexed_fixture(points: &[[f64; 3]], segments: &str, radius: f64) -> String {
+    let list: Vec<_> = points.iter().map(|[x, y, z]| format!("({x:?},{y:?},{z:?})")).collect();
+    CORNER_FIXTURE
+        .replace(
+            "#30=IFCPOLYLINE((#27,#28,#29));",
+            &format!("#39=IFCCARTESIANPOINTLIST3D(({}));\n#30=IFCINDEXEDPOLYCURVE(#39,({segments}),.F.);", list.join(",")),
+        )
+        .replace("#30,0.1,$,$,$", &format!("#30,{radius:?},$,$,$"))
+}
+
+// A rebar helix authored as arcs joined by lines that double back 4.6 mm
+// inside a 4 mm disk: line, arc, then the short reversing line.
+fn arc_short_reversal_fixture() -> String {
+    let points = [
+        [212.13203, 483.13203, 4.5],
+        [178.46606, 479.20147, 5.55312],
+        [137.45252, 471.21324, 6.88368],
+        [98.12608, 457.09793, 8.25556],
+        [102.36571, 458.99504, 8.10207],
+    ];
+    indexed_fixture(&points, "IFCLINEINDEX((1,2)),IFCARCINDEX((2,3,4)),IFCLINEINDEX((4,5))", 4.)
+}
+
+// Arcs on one circle, each starting again `back` behind the previous
+// arc's end and joined to it by a line that reverses its end tangent, as a
+// rebar stirrup helix is authored: 4 mm disk, 271 mm circle, 16.3 degree arcs.
+fn stirrup_helix_fixture(arcs: usize, back: f64) -> String {
+    let (centre, radius, pitch) = ([212.13203, 212.13203], 271., 2.56);
+    let (span, back) = (16.3_f64.to_radians(), back / radius);
+    let at = |angle: f64, z: f64| [centre[0] + radius * angle.cos(), centre[1] + radius * angle.sin(), z];
+    let mut points = vec![at(1.4, 0.)];
+    let mut segments = vec![];
+    let (mut angle, mut z) = (1.53, 1.);
+    for _ in 0..arcs {
+        let n = points.len();
+        segments.push(format!("IFCLINEINDEX(({n},{}))", n + 1));
+        points.push(at(angle, z));
+        points.push(at(angle + span / 2., z + pitch / 2.));
+        points.push(at(angle + span, z + pitch));
+        segments.push(format!("IFCARCINDEX(({},{},{}))", n + 1, n + 2, n + 3));
+        angle += span - back;
+        z += pitch * (1. - back / span);
+    }
+    indexed_fixture(&points, &segments.join(","), 4.)
+}
+

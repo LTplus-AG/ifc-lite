@@ -18,8 +18,10 @@ pub(super) const SEGMENTS: usize = 24;
 pub(super) enum Overlap {
     /// None at all.
     Never,
-    /// Only between different straight legs, where the authored directrix
-    /// folds within the tube diameter. Each leg's own walls stay disjoint.
+    /// Only between two straight legs whose directrix segments come within
+    /// the tube diameter, where the authored directrix folds inside the
+    /// disk. Never within a leg, on an arc chord, or between the two strips
+    /// that meet at a joint.
     BetweenLegs,
 }
 
@@ -32,8 +34,10 @@ pub(super) struct Sweep<'a> {
 
 /// Mesh every run of `sweep` and assert that it is (a) free of strict
 /// crossings between triangles that share no vertex, (b) closed with every
-/// directed edge paired, and (c) wound outward on the wall strips: the outer
-/// wall faces away from the leg axis and the bore wall faces into it.
+/// directed edge paired, and (c) wound outward on the wall strips: every
+/// generator advances along its strip, every slice of a strip winds
+/// positively about the strip's axis, and every wall triangle's normal
+/// faces away from that axis on the outer wall and into it on the bore.
 pub(super) fn assert_sound(sweep: Sweep, overlap: Overlap) {
     let runs = MiterSections::build(sweep.points, sweep.radius, sweep.arcs, SEGMENTS);
     assert!(!runs.is_empty());
@@ -46,7 +50,8 @@ pub(super) fn assert_sound(sweep: Sweep, overlap: Overlap) {
             sweep.bore,
             SEGMENTS,
         );
-        let report = check_run(run, &positions, &indices, sweep.bore.is_some(), overlap);
+        let arc = arc_strips(run, &sweep);
+        let report = check_run(run, &positions, &indices, sweep.bore.is_some(), overlap, (&arc, sweep.radius));
         assert!(
             report.is_empty(),
             "run {k} of {:?} (bore {:?}): {}",
@@ -57,12 +62,59 @@ pub(super) fn assert_sound(sweep: Sweep, overlap: Overlap) {
     }
 }
 
+/// Which strips of `run` lie on an authored arc chord of `sweep`.
+fn arc_strips(run: &MiterSections, sweep: &Sweep) -> Vec<bool> {
+    let n = run.points.len();
+    let chords: Vec<_> = (1..sweep.arcs.len().min(sweep.points.len()))
+        .filter(|&i| sweep.arcs[i - 1].outgoing.is_some() && sweep.arcs[i].incoming.is_some())
+        .map(|i| (sweep.points[i - 1], sweep.points[i]))
+        .collect();
+    let on = |p: Point3<f64>, chord| segment_distance((p, p), chord) < crate::math::tol::POINT_COINCIDENT_EPS;
+    (0..n - usize::from(!run.closed))
+        .map(|k| {
+            let (p, q) = (run.points[k], run.points[(k + 1) % n]);
+            chords.iter().any(|&chord| on(p, chord) && on(q, chord))
+        })
+        .collect()
+}
+
+/// Shortest distance between segments `(p0, p1)` and `(q0, q1)`.
+fn segment_distance((p0, p1): (Point3<f64>, Point3<f64>), (q0, q1): (Point3<f64>, Point3<f64>)) -> f64 {
+    let (d1, d2, r) = (p1 - p0, q1 - q0, p0 - q0);
+    let (a, e, f) = (d1.norm_squared(), d2.norm_squared(), d2.dot(&r));
+    let clamp = |x: f64| x.clamp(0.0, 1.0);
+    let (s, t) = if a <= f64::EPSILON && e <= f64::EPSILON {
+        (0.0, 0.0)
+    } else if a <= f64::EPSILON {
+        (0.0, clamp(f / e))
+    } else {
+        let c = d1.dot(&r);
+        if e <= f64::EPSILON {
+            (clamp(-c / a), 0.0)
+        } else {
+            let b = d1.dot(&d2);
+            let denom = a * e - b * b;
+            let s = if denom > 0.0 { clamp((b * f - c * e) / denom) } else { 0.0 };
+            let t = (b * s + f) / e;
+            if t < 0.0 {
+                (clamp(-c / a), 0.0)
+            } else if t > 1.0 {
+                (clamp((b - c) / a), 1.0)
+            } else {
+                (s, t)
+            }
+        }
+    };
+    ((p0 + d1 * s) - (q0 + d2 * t)).norm()
+}
+
 fn check_run(
     run: &MiterSections,
     positions: &[f32],
     indices: &[u32],
     bore: bool,
     overlap: Overlap,
+    (arc, radius): (&[bool], f64),
 ) -> Vec<String> {
     let n = run.points.len();
     let strips = n - usize::from(!run.closed);
@@ -82,16 +134,31 @@ fn check_run(
         let cap = t - walls;
         if (bore && cap < 2 * SEGMENTS) || (!bore && cap.is_multiple_of(2)) { 0 } else { strips - 1 }
     };
-    // Consecutive strips along one direction form one straight leg.
+    // Consecutive strips along one direction form one straight leg; every
+    // arc chord is its own.
     let mut legs = Vec::with_capacity(strips);
+    let mut spans: Vec<(Point3<f64>, Point3<f64>)> = Vec::with_capacity(strips);
     for k in 0..strips {
         let direction = |k: usize| (run.points[(k + 1) % n] - run.points[k]).normalize();
-        let turned = k > 0 && (direction(k) - direction(k - 1)).norm() > crate::math::tol::PARALLEL_EPS;
+        let turned = k > 0 && (arc[k] || (direction(k) - direction(k - 1)).norm() > crate::math::tol::PARALLEL_EPS);
         legs.push(legs.last().map_or(0, |&leg| leg + usize::from(turned)));
+        if turned || k == 0 {
+            spans.push((run.points[k], run.points[(k + 1) % n]));
+        } else {
+            spans.last_mut().unwrap().1 = run.points[(k + 1) % n];
+        }
     }
-    let leg_of = |strip: usize| match overlap {
-        Overlap::Never => 0,
-        Overlap::BetweenLegs => legs[strip],
+    // Strips `a` and `b` meet at a station.
+    let meet = |a: usize, b: usize| a.abs_diff(b) == 1 || (run.closed && a.abs_diff(b) == strips - 1);
+    let exempt = |a: usize, b: usize| match overlap {
+        Overlap::Never => false,
+        Overlap::BetweenLegs => {
+            legs[a] != legs[b]
+                && !arc[a]
+                && !arc[b]
+                && !meet(a, b)
+                && segment_distance(spans[legs[a]], spans[legs[b]]) < 2.0 * radius
+        }
     };
     let triangles: Vec<_> = indices
         .chunks_exact(3)
@@ -140,11 +207,28 @@ fn check_run(
     if folded > 0 {
         report.push(format!("{folded} wall quads fold about the leg axis"));
     }
+    // Every wall triangle faces away from its strip's axis on the outer
+    // wall and towards it on the bore, judged at its centroid.
+    let inverted = triangles[..walls]
+        .iter()
+        .enumerate()
+        .filter(|(t, (_, [p, q, r]))| {
+            let k = strip_of(*t);
+            let (centre, axis) = (run.points[k], axis(k));
+            let normal = (q - p).cross(&(r - p));
+            let offset = Point3::from((p.coords + q.coords + r.coords) / 3.0) - centre;
+            let facing = normal.dot(&(offset - axis * offset.dot(&axis)));
+            if *t < wall { facing < 0.0 } else { facing > 0.0 }
+        })
+        .count();
+    if inverted > 0 {
+        report.push(format!("{inverted} wall triangles face the wrong side of their strip axis"));
+    }
 
     let mut crossings = Vec::new();
     for (i, (a, pa)) in triangles.iter().enumerate() {
         for (j, (b, pb)) in triangles.iter().enumerate().take(i) {
-            if a.iter().any(|v| b.contains(v)) || leg_of(strip_of(i)) != leg_of(strip_of(j)) {
+            if a.iter().any(|v| b.contains(v)) || exempt(strip_of(i), strip_of(j)) {
                 continue;
             }
             let apart = (0..3).any(|k| {

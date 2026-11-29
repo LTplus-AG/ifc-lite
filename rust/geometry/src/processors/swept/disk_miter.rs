@@ -81,21 +81,33 @@ impl Leg {
 }
 
 fn simplify_stations(input: &[Point3<f64>], radius: f64, arcs: &[ArcTangents]) -> (VecDeque<Station>, bool) {
-    let mut stations: VecDeque<Station> = VecDeque::with_capacity(input.len());
+    let closed = (input[0] - input[input.len() - 1]).norm() < TUBE_DEDUPE_EPS;
+    let stations = input.iter().enumerate().map(|(i, &point)| Station {
+        point: if closed && i + 1 == input.len() { input[0] } else { point },
+        arcs: arcs.get(i).copied().unwrap_or_default(),
+    });
+    (skip_stations(stations, closed, radius), closed)
+}
+
+/// Drop collinear stations and near-reversal corners whose capped miter
+/// cannot fit in the shorter leg. An arc keeps its own stations, but a
+/// near-reversal corner at an arc end is skipped like any other: limiting
+/// it instead narrows its ring until the section of the short leg and of
+/// the arc chord collapses. The leg that replaces a skipped station is a
+/// straight chord. A closed `input` repeats its first station at the end.
+fn skip_stations(input: impl Iterator<Item = Station>, closed: bool, radius: f64) -> VecDeque<Station> {
+    let mut stations: VecDeque<Station> = VecDeque::with_capacity(input.size_hint().0);
     let mut limited = 0;
     let mut omit_station = |a: Station, b: Station, c: Station| {
-        if b.arcs.incoming.is_some() || b.arcs.outgoing.is_some() {
+        let join = classify(a.point, b.point, c.point, radius);
+        if join != Join::ShortReversal && (b.arcs.incoming.is_some() || b.arcs.outgoing.is_some()) {
             return false;
         }
-        let join = classify(a.point, b.point, c.point, radius);
         limited += usize::from(join == Join::ShortReversal);
         matches!(join, Join::Forward | Join::ShortReversal)
     };
-    let closed = (input[0] - input[input.len() - 1]).norm() < TUBE_DEDUPE_EPS;
-    for (i, &point) in input.iter().enumerate() {
-        let point = if closed && i + 1 == input.len() { input[0] } else { point };
-        let next = Station { point, arcs: arcs.get(i).copied().unwrap_or_default() };
-        if stations.back().is_some_and(|q| (point - q.point).norm() < TUBE_DEDUPE_EPS) {
+    for mut next in input {
+        if stations.back().is_some_and(|q| (next.point - q.point).norm() < TUBE_DEDUPE_EPS) {
             continue;
         }
         while stations.len() > 1 {
@@ -104,6 +116,8 @@ fn simplify_stations(input: &[Point3<f64>], radius: f64, arcs: &[ArcTangents]) -
                 break;
             }
             stations.pop_back();
+            stations[n - 2].arcs.outgoing = None;
+            next.arcs.incoming = None;
         }
         stations.push_back(next);
     }
@@ -116,13 +130,17 @@ fn simplify_stations(input: &[Point3<f64>], radius: f64, arcs: &[ArcTangents]) -
         }
         while stations.len() > 2 {
             let n = stations.len();
-            if omit_station(stations[n - 1], stations[0], stations[1]) {
+            let (before, after) = if omit_station(stations[n - 1], stations[0], stations[1]) {
                 stations.pop_front();
+                (n - 2, 0)
             } else if omit_station(stations[n - 2], stations[n - 1], stations[0]) {
                 stations.pop_back();
+                (n - 2, 0)
             } else {
                 break;
-            }
+            };
+            stations[before].arcs.outgoing = None;
+            stations[after].arcs.incoming = None;
         }
     }
     if limited > 0 {
@@ -130,7 +148,7 @@ fn simplify_stations(input: &[Point3<f64>], radius: f64, arcs: &[ArcTangents]) -
             eprintln!("swept disk: skipped {limited} near-reversal vertex/vertices whose capped miters could not fit");
         });
     }
-    (stations, closed)
+    stations
 }
 
 #[derive(Clone, Copy, Default)]
@@ -218,9 +236,31 @@ impl MiterSections {
             .collect()
     }
 
+    /// Sweep one run. A run whose generators do not all advance, or whose
+    /// wall strips fold about their leg, is swept again with its arc
+    /// tangents dropped, so every near-reversal station is skipped and every
+    /// sample is mitred like a polyline corner.
     fn sweep(points: &[Station], radius: f64, closed: bool, segments: usize) -> Self {
-        let layout = layout::Layout::new(points, radius, closed);
         let circle = super::mesh::unit_circle(segments);
+        let run = Self::sweep_stations(points, radius, closed, &circle);
+        let has_arcs = points.iter().any(|s| s.arcs.incoming.is_some() || s.arcs.outgoing.is_some());
+        if !has_arcs || run.is_sound(radius, &circle) {
+            return run;
+        }
+        diag_warn!({ stations = points.len(), "swept disk: run folds, sweeping it without arc tangents" } else {
+            eprintln!("swept disk: a run of {} stations folds, sweeping it without arc tangents", points.len());
+        });
+        let plain = points.iter().chain(closed.then(|| &points[0]));
+        let plain = plain.map(|s| Station { point: s.point, arcs: ArcTangents::default() });
+        let mut stations = skip_stations(plain, closed, radius);
+        if stations.len() < 2 + usize::from(closed) {
+            return run;
+        }
+        Self::sweep_stations(stations.make_contiguous(), radius, closed, &circle)
+    }
+
+    fn sweep_stations(points: &[Station], radius: f64, closed: bool, circle: &[(f64, f64)]) -> Self {
+        let layout = layout::Layout::new(points, radius, closed);
         let mut sections = Self {
             points: Vec::with_capacity(points.len()),
             axes: Vec::with_capacity(points.len()),
@@ -229,10 +269,41 @@ impl MiterSections {
         for (i, station) in points.iter().enumerate() {
             sections.push(station.point, layout.rings[i]);
             if let Some(cuts) = layout.cuts(i, radius) {
-                sections.recover_leg(station.point, layout.legs[i], cuts, radius, &circle);
+                sections.recover_leg(station.point, layout.legs[i], cuts, radius, circle);
             }
         }
         sections
+    }
+
+    /// Whether every generator of the outer wall advances along its strip,
+    /// every slice of every strip winds positively about the strip's axis,
+    /// and every wall triangle faces away from that axis. The bore scales
+    /// the same rings about the same points, so all three hold for it too.
+    fn is_sound(&self, radius: f64, circle: &[(f64, f64)]) -> bool {
+        let n = self.points.len();
+        (0..n - usize::from(!self.closed)).all(|k| {
+            let next = (k + 1) % n;
+            let step = self.points[next] - self.points[k];
+            let Some(axis) = step.try_normalize(DIRECTION_MIN_LEN) else {
+                return false;
+            };
+            let at = |i: usize, j: usize| {
+                let ((u, v), (cos, sin)) = (self.axes[i], circle[j % circle.len()]);
+                (u * cos + v * sin) * radius
+            };
+            let advances = |j: usize| step.norm() + (at(next, j) - at(k, j)).dot(&axis) > 0.0;
+            // Positions relative to `points[k]`, wound as the mesh strip.
+            let faces_out = |p: Vector3<f64>, q: Vector3<f64>, r: Vector3<f64>| {
+                let centroid = (p + q + r) / 3.0;
+                (q - p).cross(&(r - p)).dot(&(centroid - axis * centroid.dot(&axis))) >= 0.0
+            };
+            let outward = |j: usize| {
+                let (a0, a1, b0, b1) = (at(k, j), at(k, j + 1), step + at(next, j), step + at(next, j + 1));
+                faces_out(a0, b1, b0) && faces_out(a0, a1, b1)
+            };
+            (0..circle.len()).all(|j| advances(j) && outward(j))
+                && taper::strips_nest(self.axes[k], self.axes[next], axis, circle)
+        })
     }
 
     fn push(&mut self, point: Point3<f64>, axes: RingAxes) {

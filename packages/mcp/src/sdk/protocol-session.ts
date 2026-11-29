@@ -130,7 +130,10 @@ class IfcProtocolServer extends Server {
       // The SDK sends nothing for a request it aborted. Settle the caller at
       // once: an HTTP JSON POST must turn its null response into -32800 even
       // when an uncooperative tool ignores its abort signal forever.
+      let abandoned = false;
       const abandon = () => {
+        if (abandoned) return;
+        abandoned = true;
         this.link.release(id)?.();
       };
       if (signal.aborted) abandon();

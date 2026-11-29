@@ -71,22 +71,15 @@ describe('aggregateReviewStatus', () => {
   it('is accepted only when every member is accepted', () => {
     expect(aggregateReviewStatus(['accepted', 'accepted'])).toBe('accepted');
   });
-
-  it('ranks ignored as the most settled: a group is ignored only when every member is', () => {
-    expect(aggregateReviewStatus(['ignored', 'accepted'])).toBe('accepted');
-    expect(aggregateReviewStatus(['ignored', 'open'])).toBe('open');
-    expect(aggregateReviewStatus(['ignored', 'ignored'])).toBe('ignored');
-  });
 });
 
 describe('reviewStatusToBcfTopicStatus', () => {
-  it('maps open to Open and every terminal state to Closed (max-interop)', () => {
+  it('maps open to Open and both terminal states to Closed (max-interop)', () => {
     const map: Record<ClashReviewStatus, string> = {
       open: reviewStatusToBcfTopicStatus('open'),
       resolved: reviewStatusToBcfTopicStatus('resolved'),
       accepted: reviewStatusToBcfTopicStatus('accepted'),
-      ignored: reviewStatusToBcfTopicStatus('ignored'),
     };
-    expect(map).toEqual({ open: 'Open', resolved: 'Closed', accepted: 'Closed', ignored: 'Closed' });
+    expect(map).toEqual({ open: 'Open', resolved: 'Closed', accepted: 'Closed' });
   });
 });

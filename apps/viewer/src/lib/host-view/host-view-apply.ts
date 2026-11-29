@@ -84,7 +84,9 @@ export function applyHostView(view: HostSavedView): HostViewApplyReport {
   const state = useViewerStore.getState();
   const hidden = resolveElements(view.hidden ?? []);
   noteSkipped('hidden', hidden.skipped);
-  report.applied.hidden = hidden.ids.length;
+  // After de-duplication: the count is what is hidden, not how many references named it.
+  const hiddenIds = new Set(hidden.ids);
+  report.applied.hidden = hiddenIds.size;
   let isolated: Set<number> | null = null;
   if (view.isolated) {
     const resolved = resolveElements(view.isolated);
@@ -95,11 +97,11 @@ export function applyHostView(view: HostSavedView): HostViewApplyReport {
     else {
       // Assemblies resolve to their parts, as every isolate does (#3338).
       isolated = new Set(resolvePresentationIds(state.cameraCallbacks.resolveHighlightIds, resolved.ids));
-      report.applied.isolated = resolved.ids.length;
+      report.applied.isolated = new Set(resolved.ids).size;
     }
   }
   // Both channels in one write: the single setters clear each other.
-  state.restoreVisibilityState({ isolated, ghostExcept: null, hidden: new Set(hidden.ids) });
+  state.restoreVisibilityState({ isolated, ghostExcept: null, hidden: hiddenIds });
   return report;
 }
 

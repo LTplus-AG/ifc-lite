@@ -161,20 +161,22 @@ describe('buildClashRunDocument', () => {
     expect(validateClashRunDocument(doc)).toEqual({ ok: true, document: doc });
   });
 
-  it('records and validates every review status, ignored included, and refuses an unknown one', () => {
+  it('records an accepted review with its ignored disposition, validates it, and still reads one without it', () => {
     const key = run().findings[0].key!;
     const reviewed = (reviews: BuildClashRunDocumentInput['reviews']) => JSON.parse(JSON.stringify(buildClashRunDocument({
       result: result([clash(ref('load-1', GUID_WALL, 2), ref('load-2', GUID_BEAM, 3, 'IfcBeam'))]), slots: slots(SHA_A1, SHA_S1), reviews,
     })));
-    for (const status of CLASH_REVIEW_STATUSES) {
-      const doc = reviewed({ [key]: { status, comment: 'why' } });
-      expect(doc.findings[0].review).toEqual({ status, comment: 'why' });
-      expect(validateClashRunDocument(doc).ok).toBe(true);
-    }
-    expect(CLASH_RUN_DOCUMENT_JSON_SCHEMA.properties.findings.items.properties.review.properties.status.enum).toEqual([...CLASH_REVIEW_STATUSES]);
-    const doc = reviewed({ [key]: { status: 'ignored' } });
-    doc.findings[0].review.status = 'dismissed';
-    expect(validateClashRunDocument(doc).ok).toBe(false);
+    const ignored = reviewed({ [key]: { status: 'accepted', disposition: 'ignored', comment: 'not a clash' } });
+    expect(ignored.findings[0].review).toEqual({ status: 'accepted', disposition: 'ignored', comment: 'not a clash' });
+    expect(validateClashRunDocument(ignored).ok).toBe(true);
+    for (const status of CLASH_REVIEW_STATUSES) expect(validateClashRunDocument(reviewed({ [key]: { status } })).ok).toBe(true);
+    expect(CLASH_RUN_DOCUMENT_JSON_SCHEMA.properties.findings.items.properties.review.properties.disposition.enum).toEqual(['ignored']);
+    const unknown = reviewed({ [key]: { status: 'accepted', disposition: 'ignored' } });
+    unknown.findings[0].review.disposition = 'dismissed';
+    expect(validateClashRunDocument(unknown).ok).toBe(false);
+    const legacy = reviewed({ [key]: { status: 'accepted' } });
+    legacy.findings[0].review.status = 'ignored';
+    expect(validateClashRunDocument(legacy).ok).toBe(false);
   });
 
   it('names every failing path', () => {

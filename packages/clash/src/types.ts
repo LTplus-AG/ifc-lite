@@ -216,15 +216,14 @@ export interface Clash {
  * A coordinator's REVIEW state for a clash — deliberately distinct from the
  * detection-classification `Clash.status` (`hard`/`clearance`/`touch`). This is
  * the human triage a project team applies: not every detected clash needs a fix
- * (some are already resolved, some are accepted, some are not a real clash and
- * are ignored). Persisted per clash (keyed by
+ * (some are already resolved, some are accepted). Persisted per clash (keyed by
  * the durable `clashReviewKey`) and mapped to a BCF topic status on export.
  * (#1468)
  */
-export type ClashReviewStatus = 'open' | 'resolved' | 'accepted' | 'ignored';
+export type ClashReviewStatus = 'open' | 'resolved' | 'accepted';
 
 /** All review statuses, in workflow order (least → most resolved). */
-export const CLASH_REVIEW_STATUSES: readonly ClashReviewStatus[] = ['open', 'resolved', 'accepted', 'ignored'];
+export const CLASH_REVIEW_STATUSES: readonly ClashReviewStatus[] = ['open', 'resolved', 'accepted'];
 
 /** The default state of a clash that has never been reviewed. */
 export const DEFAULT_CLASH_REVIEW_STATUS: ClashReviewStatus = 'open';
@@ -236,7 +235,17 @@ export interface ClashReview {
   comment?: string;
   /** Epoch-ms of the last edit — lets a merge keep the newest entry. */
   updatedAt?: number;
+  /**
+   * Why an `accepted` clash was accepted, when that is more than "accepted":
+   * `'ignored'` marks a clash the team decided is not a real clash. Optional
+   * and additive: a reader that does not know it still sees `accepted`, which
+   * is what the decision means for every status-based rule (aggregation, BCF).
+   */
+  disposition?: ClashReviewDisposition;
 }
+
+/** The kinds of acceptance a review can record (see {@link ClashReview.disposition}). */
+export type ClashReviewDisposition = 'ignored';
 
 export interface ClashSummary {
   total: number;

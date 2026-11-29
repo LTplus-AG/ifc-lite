@@ -31665,15 +31665,14 @@ export const operationContracts: readonly OperationContract[] = [
         },
         "statusFilter": {
           "type": "array",
-          "maxItems": 4,
+          "maxItems": 3,
           "uniqueItems": true,
           "items": {
             "type": "string",
             "enum": [
               "open",
               "resolved",
-              "accepted",
-              "ignored"
+              "accepted"
             ]
           }
         },
@@ -31874,8 +31873,7 @@ export const operationContracts: readonly OperationContract[] = [
           "enum": [
             "open",
             "resolved",
-            "accepted",
-            "ignored"
+            "accepted"
           ]
         },
         "comment": {

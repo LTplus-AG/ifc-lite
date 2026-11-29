@@ -165,6 +165,14 @@ describe('host saved views', () => {
     assert.deepEqual(report.skippedElements, [{ list: 'hidden', model: 'struct', globalId: SHARED, reason: 'model-not-loaded' }]);
   });
 
+  it('counts each hidden or isolated element once, however often the view names it', async () => {
+    const report = await applyView({ version: 1, camera: { projection: 'perspective', position: [0, 0, 10], direction: [0, 0, -1], up: [0, 1, 0] },
+      hidden: [{ model: 'struct', globalId: SHARED }, { model: 'struct', globalId: SHARED }],
+      isolated: [{ model: 'arch', globalId: ARCH_ONLY }, { model: 'arch', globalId: ARCH_ONLY }] });
+    assert.deepEqual([...useViewerStore.getState().hiddenEntities], [1005]);
+    assert.deepEqual([report.applied.hidden, report.applied.isolated], [1, 1]);
+  });
+
   it('does not guess an unqualified GlobalId (an older view) that two models hold', async () => {
     const report = await applyView({ version: 1, camera: { projection: 'perspective', position: [0, 0, 10], direction: [0, 0, -1], up: [0, 1, 0] },
       hidden: [{ globalId: SHARED }, { globalId: ARCH_ONLY }] });

@@ -171,9 +171,9 @@ describe('host window-message bridge', () => {
     assert.deepEqual(document.manifest.slots.map((s) => [s.slot, s.sha256]), [['arch', SHA], ['struct', 'b'.repeat(64)]]);
     assert.deepEqual(run.missingSlots, [], 'every configured slot is covered');
 
-    useViewerStore.getState().setClashReview(clashReviewKey(clash), { status: 'ignored', comment: 'sleeve' });
+    useViewerStore.getState().setClashReview(clashReviewKey(clash), { status: 'accepted', disposition: 'ignored', comment: 'sleeve' });
     const [decision] = ofType('clash-decision');
-    assert.equal((decision.review as { status: string }).status, 'ignored');
+    assert.deepEqual([(decision.review as { status: string }).status, (decision.review as { disposition?: string }).disposition], ['accepted', 'ignored']);
     assert.deepEqual(decision.findings, [{ id: document.findings[0].id, key: document.findings[0].key }]);
 
     deliver({ origin: HOST, source: parent, data: { target: 'ifc-lite-viewer', id: 9, type: 'apply-clash-decisions', payload: [{ legacyKey: clashReviewKey(clash), status: 'accepted' }] } });

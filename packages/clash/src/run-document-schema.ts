@@ -127,7 +127,7 @@ function buildDocumentCheck(): Check {
       id: str, key: nstr, legacyKey: str, rule: str, ruleRevision: str, status: oneOf('hard', 'clearance', 'touch'),
       severity: oneOf('critical', 'major', 'minor', 'info'), distance: num, distanceKind: oneOf('mesh', 'estimate', null),
       volume: nnum, point: vec, bbox: obj({ min: vec, max: vec }), a: endpointCheck, b: endpointCheck,
-    }, { review: obj({ status: oneOf('open', 'resolved', 'accepted', 'ignored') }, { comment: str, updatedAt: num }) })),
+    }, { review: obj({ status: oneOf('open', 'resolved', 'accepted') }, { comment: str, updatedAt: num, disposition: oneOf('ignored') }) })),
   });
 }
 const documentCheck: Check = (v, p, e) => {

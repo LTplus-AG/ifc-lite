@@ -14,7 +14,7 @@
  * and imports only types from `@ifc-lite/clash`.
  */
 
-import type { ClashReview, ClashReviewStatus, ClashRunDocument } from '@ifc-lite/clash';
+import type { ClashReview, ClashReviewDisposition, ClashReviewStatus, ClashRunDocument } from '@ifc-lite/clash';
 import { deliverClashRunEvent, NO_OPTIONS, type ClashRunListenerOptions } from './host-run-listeners';
 
 export interface ClashDecisionEvent {
@@ -40,6 +40,8 @@ export interface ClashDecisionInput {
   legacyKey: string;
   status: ClashReviewStatus;
   comment?: string;
+  /** With `status: 'accepted'` only: `'ignored'` for a clash the team decided is not a real clash. */
+  disposition?: ClashReviewDisposition;
 }
 
 interface Registration { listener: ClashDecisionListener; options: ClashRunListenerOptions }
@@ -103,10 +105,11 @@ const MAX_COMMENT_LENGTH = 2000;
 /** Why one host decision is malformed, or null when it is well formed. */
 function decisionError(decision: unknown, statuses: readonly ClashReviewStatus[]): string | null {
   if (typeof decision !== 'object' || decision === null || Array.isArray(decision)) return 'not an object';
-  const { legacyKey, status, comment } = decision as Record<string, unknown>;
+  const { legacyKey, status, comment, disposition } = decision as Record<string, unknown>;
   if (typeof legacyKey !== 'string' || legacyKey.trim() === '' || legacyKey.length > MAX_KEY_LENGTH) return 'legacyKey must be a non-empty string';
   if (typeof status !== 'string' || !statuses.includes(status as ClashReviewStatus)) return `status must be one of ${statuses.join(', ')}`;
   if (comment !== undefined && (typeof comment !== 'string' || comment.length > MAX_COMMENT_LENGTH)) return `comment must be a string of at most ${MAX_COMMENT_LENGTH} characters`;
+  if (disposition !== undefined && (disposition !== 'ignored' || status !== 'accepted')) return "disposition must be 'ignored', with status 'accepted'";
   return null;
 }
 
@@ -118,7 +121,7 @@ function decisionError(decision: unknown, statuses: readonly ClashReviewStatus[]
  */
 export function applyHostDecisions(
   decisions: unknown,
-  write: (key: string, patch: { status: ClashReviewStatus; comment: string }) => void,
+  write: (key: string, patch: { status: ClashReviewStatus; comment: string; disposition: ClashReviewDisposition | null }) => void,
   statuses: readonly ClashReviewStatus[],
 ): number {
   if (!Array.isArray(decisions)) throw new TypeError('applyClashDecisions expects a list of decisions');
@@ -130,7 +133,7 @@ export function applyHostDecisions(
   if (errors.length) throw new TypeError(`No decision written; malformed entries: ${errors.slice(0, 20).join('; ')}${errors.length > 20 ? `; and ${errors.length - 20} more` : ''}`);
   applyingHostDecisions = true;
   try {
-    for (const decision of decisions as ClashDecisionInput[]) write(decision.legacyKey, { status: decision.status, comment: decision.comment ?? '' });
+    for (const decision of decisions as ClashDecisionInput[]) write(decision.legacyKey, { status: decision.status, comment: decision.comment ?? '', disposition: decision.disposition ?? null });
   } finally {
     applyingHostDecisions = false;
   }

@@ -22,6 +22,7 @@ import type { ClashModelTagInputs } from './model-tag-inputs';
 import type { ClashSetFilters } from './set-filter';
 import { clashRunRegistrations, deliverClashRunEvent, type ClashRunCompleteEvent, type ClashRunListenerOptions } from './host-run-listeners';
 import type { ClashRunPinnedInputs } from './host-run-build';
+import { rememberRunDocument } from './host-decisions';
 
 export interface ModelLike { id: string; name: string }
 
@@ -101,13 +102,23 @@ export function deliverPublished(result: ClashResult, context: ClashRunHostConte
       pinned.set(options, { error: asError(err) });
     }
   }
-  return import('./host-run-document').then(
+  return loadDocumentBuilder().then(
     ({ deliverClashRun }) => deliverClashRun(result, captured, registrations, pinned),
     (err: unknown) => {
       console.error('[clash] host run document builder failed to load', err);
       const event: ClashRunCompleteEvent = Object.freeze({ ok: false, error: asError(err) });
-      for (const { listener } of registrations) deliverClashRunEvent(listener, event);
+      for (const { listener, options } of registrations) {
+        // As for a document that failed to build: decisions from now on must not name the previous run.
+        rememberRunDocument(options, null);
+        deliverClashRunEvent(listener, event);
+      }
       return [event];
     },
   );
+}
+
+let loadDocumentBuilder = () => import('./host-run-document');
+/** Tests stand in a builder chunk that fails to load. */
+export function setRunDocumentLoaderForTests(loader: typeof loadDocumentBuilder | null): void {
+  loadDocumentBuilder = loader ?? (() => import('./host-run-document'));
 }

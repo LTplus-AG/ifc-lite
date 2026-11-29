@@ -16,6 +16,7 @@ import { clashReviewKey, validateClashRunDocument, type Clash, type ClashResult,
 import { useViewerStore } from '@/store';
 import { onClashRunComplete, clashRunSubmitAvailable, type ClashRunCompleteEvent, type ClashRunListenerOptions } from './host-run-listeners.js';
 import { notifyClashRunComplete, type ClashRunHostContext } from './host-run-document.js';
+import { setRunDocumentLoaderForTests } from './host-run-publish.js';
 import { onClashDecision, resetClashDecisionsForTests, type ClashDecisionEvent } from './host-decisions.js';
 import { applyClashDecisions } from './host-decisions-apply.js';
 import { submitClashRunToHost } from './host-run-submit.js';
@@ -65,10 +66,12 @@ describe('clash decisions to the host', () => {
     const document = documentOf(runs[0]);
     assert.equal(validateClashRunDocument(JSON.parse(JSON.stringify(document))).ok, true, 'document validates');
 
-    for (const status of ['resolved', 'accepted', 'ignored', 'open'] as const) {
-      useViewerStore.getState().setClashReview(LEGACY_KEY, { status, comment: status === 'ignored' ? 'duplicate of a sleeve' : '' });
-    }
-    assert.deepEqual(decisions.map((d) => d.review.status), ['resolved', 'accepted', 'ignored', 'open']);
+    const store = useViewerStore.getState();
+    store.setClashReview(LEGACY_KEY, { status: 'resolved' });
+    store.setClashReview(LEGACY_KEY, { status: 'accepted' });
+    store.setClashReview(LEGACY_KEY, { status: 'accepted', disposition: 'ignored', comment: 'duplicate of a sleeve' }); // "Ignored" in the panel
+    store.setClashReview(LEGACY_KEY, { status: 'open', comment: '' });
+    assert.deepEqual(decisions.map((d) => [d.review.status, d.review.disposition]), [['resolved', undefined], ['accepted', undefined], ['accepted', 'ignored'], ['open', undefined]]);
     const ignored = decisions[2];
     assert.equal(ignored.legacyKey, LEGACY_KEY);
     assert.equal(ignored.review.comment, 'duplicate of a sleeve');
@@ -106,6 +109,24 @@ describe('clash decisions to the host', () => {
     assert.equal(decisions[1].findings[0].id, documentOf(runs[0]).findings[0].id, 'the document\'s id, not the edit');
   });
 
+  it('names no run after a run whose document builder failed to load, rather than the older one', async () => {
+    const runs: ClashRunCompleteEvent[] = [];
+    const decisions: ClashDecisionEvent[] = [];
+    offs.push(onClashRunComplete((event) => { runs.push(event); }, SLOTS));
+    offs.push(onClashDecision((event) => { decisions.push(event); }, SLOTS));
+    await notifyClashRunComplete(result, context); // remembered
+    setRunDocumentLoaderForTests(() => Promise.reject(new Error('chunk failed to load')));
+    try {
+      await notifyClashRunComplete(result, context);
+    } finally {
+      setRunDocumentLoaderForTests(null);
+    }
+    assert.equal(runs[1].ok, false);
+    useViewerStore.getState().setClashReview(LEGACY_KEY, { status: 'resolved' });
+    assert.deepEqual(decisions[0].findings, []);
+    assert.equal(decisions[0].run, null);
+  });
+
   it('names no findings when no run document went to listeners with those options', () => {
     const decisions: ClashDecisionEvent[] = [];
     offs.push(onClashDecision((event) => { decisions.push(event); }, {}));
@@ -118,10 +139,10 @@ describe('clash decisions to the host', () => {
   it('shows the decisions the host gives back without echoing them', () => {
     const decisions: ClashDecisionEvent[] = [];
     offs.push(onClashDecision((event) => { decisions.push(event); }));
-    assert.equal(applyClashDecisions([{ legacyKey: LEGACY_KEY, status: 'ignored', comment: 'not a clash' }]), 1);
+    assert.equal(applyClashDecisions([{ legacyKey: LEGACY_KEY, status: 'accepted', disposition: 'ignored', comment: 'not a clash' }]), 1);
     assert.deepEqual(decisions, []);
     const review = useViewerStore.getState().clashReviews.get(LEGACY_KEY);
-    assert.equal(review?.status, 'ignored');
+    assert.deepEqual([review?.status, review?.disposition], ['accepted', 'ignored']);
     assert.equal(review?.comment, 'not a clash');
     // The user's own next decision is handed over again.
     useViewerStore.getState().setClashReview(LEGACY_KEY, { status: 'resolved' });
@@ -133,7 +154,10 @@ describe('clash decisions to the host', () => {
     ['an entry that is not an object', ['x'], /\[0\] not an object/],
     ['a missing legacyKey', [{ status: 'open' }], /\[0\] legacyKey/],
     ['an empty legacyKey', [{ legacyKey: ' ', status: 'open' }], /\[0\] legacyKey/],
-    ['an unknown status', [{ legacyKey: 'r a b', status: 'dismissed' }], /\[0\] status must be one of open, resolved, accepted, ignored/],
+    ['an unknown status', [{ legacyKey: 'r a b', status: 'dismissed' }], /\[0\] status must be one of open, resolved, accepted/],
+    ['the retired ignored status (send accepted + disposition)', [{ legacyKey: 'r a b', status: 'ignored' }], /\[0\] status must be one of open, resolved, accepted/],
+    ['a disposition on a status other than accepted', [{ legacyKey: 'r a b', status: 'resolved', disposition: 'ignored' }], /\[0\] disposition must be 'ignored', with status 'accepted'/],
+    ['an unknown disposition', [{ legacyKey: 'r a b', status: 'accepted', disposition: 'dismissed' }], /\[0\] disposition/],
     ['a comment that is not text', [{ legacyKey: 'r a b', status: 'open', comment: 3 }], /\[0\] comment/],
     ['one bad entry among good ones', [{ legacyKey: LEGACY_KEY, status: 'accepted' }, { legacyKey: 'r a b' }], /\[1\] status/],
   ] as const) {

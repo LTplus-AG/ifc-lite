@@ -6,7 +6,7 @@
  * Clash REVIEW state: the coordination workflow on top of raw detection (#1468).
  *
  * Detection tells you a clash exists; review tells you what the team decided
- * about it (open / resolved / accepted / ignored) plus an optional note. This module holds
+ * about it (open / resolved / accepted) plus an optional note. This module holds
  * the pure, host-agnostic pieces: a durable key for persisting a review, an
  * aggregation rule for collapsing a group of clashes to one status, and the
  * BCF topic-status mapping used on export. The viewer/CLI own storage and UI.
@@ -115,7 +115,7 @@ export function parseClashReviewKey(key: string): ParsedClashReviewKey | null {
 }
 
 /** Ranked least-to-most resolved so aggregation can pick the least-resolved. */
-const REVIEW_RANK: Record<ClashReviewStatus, number> = { open: 0, resolved: 1, accepted: 2, ignored: 3 };
+const REVIEW_RANK: Record<ClashReviewStatus, number> = { open: 0, resolved: 1, accepted: 2 };
 
 /**
  * Collapse many clash review statuses to one: the LEAST-resolved wins. A BCF
@@ -136,15 +136,14 @@ export function aggregateReviewStatus(statuses: Iterable<ClashReviewStatus>): Cl
  * Map a review status to a BCF 2.1 TopicStatus string.
  *
  * Max-interop mapping (#1468): only the two universally-supported BCF statuses
- * are emitted, so any BCF tool round-trips the archive. `resolved`, `accepted`
- * and `ignored` are all terminal, so all close the topic; the finer distinction
+ * are emitted, so any BCF tool round-trips the archive. `resolved` and
+ * `accepted` are both terminal, so both close the topic; the finer distinction
  * is preserved in the topic description's review breakdown, not in TopicStatus.
  */
 const REVIEW_STATUS_TO_BCF: Record<ClashReviewStatus, string> = {
   open: 'Open',
   resolved: 'Closed',
   accepted: 'Closed',
-  ignored: 'Closed',
 };
 
 export function reviewStatusToBcfTopicStatus(status: ClashReviewStatus): string {

@@ -277,7 +277,8 @@ export const CLASH_RUN_DOCUMENT_JSON_SCHEMA = {
             "type": "object",
             "required": ["status"],
             "properties": {
-              "status": {"enum": ["open", "resolved", "accepted", "ignored"]},
+              "status": {"enum": ["open", "resolved", "accepted"]},
+              "disposition": {"enum": ["ignored"]},
               "comment": {"type": "string"},
               "updatedAt": {"type": "number"},
             },

@@ -16,7 +16,7 @@
  * is "not comparable", with the reasons, and never silently counted as fixed.
  *
  * Detection change (added / persistent / no longer detected / not comparable)
- * is kept apart from the human review status (open / resolved / accepted / ignored):
+ * is kept apart from the human review status (open / resolved / accepted):
  * the comparison never reads or writes a review, and `carryForwardReviews`
  * consumes the comparison rather than the other way round.
  */

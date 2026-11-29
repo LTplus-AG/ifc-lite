@@ -55,7 +55,7 @@ export interface ClashBcfOptions {
   /**
    * Resolve a clash's REVIEW status (#1468). When provided, each topic's status
    * is the least-resolved status among its members, mapped to a BCF TopicStatus
-   * (`open` -> Open, `resolved`/`accepted`/`ignored` -> Closed). Omit to keep the flat
+   * (`open` -> Open, `resolved`/`accepted` -> Closed). Omit to keep the flat
    * `status` for every topic (the pre-review behaviour).
    */
   reviewStatusOf?: (clash: Clash) => ClashReviewStatus;

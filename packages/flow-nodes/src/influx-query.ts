@@ -65,7 +65,7 @@ function instant(value: string, name: string): { ms: number; sub: number } {
     const date = Date.UTC(+y, +mo - 1, +d, +h, +mi, +s);
     // Date.UTC rolls impossible dates (Feb 30, month 13) forward; require month and day to survive.
     const rolled = new Date(date);
-    if (rolled.getUTCMonth() === +mo - 1 && rolled.getUTCDate() === +d) {
+    if (+y >= 1000 && rolled.getUTCMonth() === +mo - 1 && rolled.getUTCDate() === +d) {
       const nanos = fraction.padEnd(9, '0');
       const offset = (sign === '-' ? -1 : 1) * ((+oh) * 60 + (+om)) * 60000;
       return { ms: date - offset + Number(nanos.slice(0, 3)), sub: Number(nanos.slice(3)) };

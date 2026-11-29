@@ -44,7 +44,7 @@ describe('InfluxDB shared adapters (#8090)', () => {
     expect(() => queryRequest({ ...selection, end: t0 })).toThrow(/requires a start/);
     // No end means "until now": a start after now is an empty range.
     expect(() => queryRequest({ ...selection, start: '2999-01-01T00:00:00Z' })).toThrow(/before its end/);
-    for (const start of ['', 'yesterday', '2026-01-01', '2026-01-01T00:00:00', '2026-01-01T00:00Z', '2026-01-01T24:00:00Z', '2026-02-30T00:00:00Z', '2026-13-01T00:00:00Z', '2026-01-01T00:00:00Z) |> drop(']) {
+    for (const start of ['', 'yesterday', '2026-01-01', '2026-01-01T00:00:00', '2026-01-01T00:00Z', '2026-01-01T24:00:00Z', '2026-02-30T00:00:00Z', '0050-01-01T00:00:00Z', '2026-13-01T00:00:00Z', '2026-01-01T00:00:00Z) |> drop(']) {
       expect(() => queryRequest({ ...selection, start }), start).toThrow(/RFC 3339/);
     }
   });

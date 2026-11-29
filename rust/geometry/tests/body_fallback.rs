@@ -165,3 +165,28 @@ fn a_failed_mapped_body_falls_back() {
         assert_eq!(router.take_unsupported_items().get("IfcMappedItem"), Some(&2), "{mapped}: one drop per walk");
     }
 }
+
+#[test]
+fn profiles_come_from_body_fallback_when_body_yields_none() {
+    // Body: an unsupported CSG solid, then an extrusion along a zero direction.
+    // Body-FallBack: the 2x2x1 extrusion #15, whose profile the drawing takes.
+    for body in ["#16", "#212"] {
+        let model = include_str!("fixtures/body_fallback.ifc").replace(
+            "ENDSEC;\nEND-ISO-10303-21;",
+            &format!(
+                "#210=IFCBUILDINGELEMENTPROXY('0000000000000000000210',$,'Profile from fallback',$,$,#3,#211,$,.NOTDEFINED.);\n\
+                 #211=IFCPRODUCTDEFINITIONSHAPE($,$,({body},#120));\n\
+                 #212=IFCSHAPEREPRESENTATION(#6,'Body','SweptSolid',(#213));\n\
+                 #213=IFCEXTRUDEDAREASOLID(#14,#2,#214,1.);\n\
+                 #214=IFCDIRECTION((0.,0.,0.));\n\
+                 ENDSEC;\nEND-ISO-10303-21;"
+            ),
+        );
+        let (profiles, _) = ifc_lite_geometry::extract_profiles_with_diagnostics(&model, 0);
+        let ours: Vec<_> = profiles.iter().filter(|p| p.express_id == 210).collect();
+        assert_eq!(ours.len(), 1, "Body {body}: one profile from Body-FallBack, got {}", ours.len());
+        assert!((ours[0].extrusion_depth - 1.0).abs() < 1e-6, "Body {body}: depth {}", ours[0].extrusion_depth);
+        let mut decoder = EntityDecoder::new(model.as_bytes());
+        assert_eq!(triangles(210, &mut decoder, &GeometryRouter::new()), (12, 12), "Body {body}: the mesh draws the fallback too");
+    }
+}

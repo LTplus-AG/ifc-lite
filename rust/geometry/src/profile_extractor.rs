@@ -231,8 +231,35 @@ fn extract_product(
     results: &mut Vec<ExtractedProfile>,
     skipped: &mut Vec<SkippedProfile>,
 ) -> crate::Result<()> {
-    let plan =
-        crate::representation::product_budget::admit_product(entity, decoder, allowance, router);
+    // Body tiers in order, as the mesh program walks them: a later tier is
+    // admitted only while the earlier ones yielded no profile.
+    let mut fallback = None;
+    loop {
+        let before = results.len();
+        let mut plan = crate::representation::product_budget::admit_product_pass(
+            entity, decoder, allowance, router, fallback,
+        );
+        fallback = plan.fallback.take();
+        extract_tier(router, profile_processor, walk, entity, ifc_type, model_index, decoder, plan, results, skipped)?;
+        if results.len() > before || fallback.is_none() {
+            return Ok(());
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)] // one private product extraction context
+fn extract_tier(
+    router: &GeometryRouter,
+    profile_processor: &ProfileProcessor,
+    walk: &RepresentationWalk,
+    entity: &DecodedEntity,
+    ifc_type: &str,
+    model_index: u32,
+    decoder: &mut EntityDecoder,
+    plan: crate::representation::product_budget::ProductItems,
+    results: &mut Vec<ExtractedProfile>,
+    skipped: &mut Vec<SkippedProfile>,
+) -> crate::Result<()> {
     plan.validate(router, decoder)?;
     let mut sink = ProfileSink {
         router,

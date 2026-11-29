@@ -2,9 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { describe, it } from 'node:test';
+import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { effectiveFederation, requestStillShown, startViewScope } from './processed-model';
+import { applyProcessingConfig, effectiveFederation, openProcessedModel, requestStillShown, resetProcessedModelRequestsForTests, startViewScope, takeProcessedModelRequest } from './processed-model';
+import { onStartView, resetHostViewsForTests, type StartViewOutcome } from './host-view/host-view-bridge';
 
 describe('requestStillShown (the start view applies only to the request\'s own models)', () => {
   const A = 'a'.repeat(64), B = 'b'.repeat(64);
@@ -75,5 +76,21 @@ describe('effectiveFederation (what the viewer opens, and what the bridge pins r
   });
   it('is none when an explicit start model overrides the configuration', () => {
     assert.equal(effectiveFederation(config, { sha256: 'b'.repeat(64), bytes: 1, name: 'b.ifc' }), undefined);
+  });
+});
+
+describe('a configured view whose request is replaced before it was taken', () => {
+  afterEach(() => { resetHostViewsForTests(); resetProcessedModelRequestsForTests(); });
+  const view = { version: 1 as const, camera: { projection: 'perspective' as const, position: [0, 0, 10] as [number, number, number], direction: [0, 0, -1] as [number, number, number], up: [0, 1, 0] as [number, number, number] } };
+  it('ends as superseded (dropped), exactly once, when the host opens another model right after mount', () => {
+    const outcomes: StartViewOutcome[] = [];
+    onStartView((outcome) => { outcomes.push(outcome); });
+    applyProcessingConfig({ server: { url: '/srv' }, open: { processedModel: { sha256: 'a'.repeat(64), bytes: 1, name: 'a.ifc' }, view } });
+    openProcessedModel({ sha256: 'b'.repeat(64), bytes: 1, name: 'b.ifc' }); // before the viewer took the configured request
+    assert.deepEqual(outcomes, [{ state: 'dropped' }]);
+    openProcessedModel({ sha256: 'c'.repeat(64), bytes: 1, name: 'c.ifc' }); // the replacement carried no view: nothing more to report
+    assert.deepEqual(outcomes, [{ state: 'dropped' }]);
+    const taken = takeProcessedModelRequest();
+    assert.ok(taken && 'sha256' in taken && taken.sha256 === 'c'.repeat(64));
   });
 });

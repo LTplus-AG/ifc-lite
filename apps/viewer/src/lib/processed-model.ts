@@ -140,6 +140,9 @@ export function onPendingProcessedModelChange(listener: () => void): () => void 
 }
 
 function fileRequest(request: FiledProcessedRequest): void {
+  // Every request is filed here, so this is the one place a request still waiting to be taken is replaced:
+  // its configured view ends now, as superseded ('dropped'), and never goes unanswered.
+  if (pending && pending !== request && startViews.has(pending)) reportStartView({ state: 'dropped' });
   pending = request;
   for (const listener of pendingListeners) listener();
   for (const listener of Array.from(listeners)) listener();

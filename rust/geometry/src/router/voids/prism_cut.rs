@@ -87,6 +87,7 @@ mod finish;
 mod reconsolidate;
 mod rim_refine;
 mod seam_face;
+mod inclined_seam;
 mod stored_seam;
 mod tjunction_close;
 mod planar_correction;

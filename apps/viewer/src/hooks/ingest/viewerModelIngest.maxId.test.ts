@@ -114,6 +114,20 @@ describe('IFCX federation ownership includes every source row (#6564)', () => {
   });
 });
 
+it('includes entities drawn only through instances before any data store exists (server models)', () => {
+  // A processed model registers before its properties arrive: id 900 is instanced-only, above every flat mesh.
+  const instancedOnly = new Map([[900, { min: [0, 0, 0], max: [1, 1, 1] }], [5, { min: [0, 0, 0], max: [1, 1, 1] }]]);
+  assert.equal(getMaxExpressId(null, [mesh(20)]), 20);
+  const watermark = getMaxExpressId(null, [mesh(20)], [], instancedOnly);
+  assert.equal(watermark, 900);
+  const registry = new FederationRegistry();
+  registry.registerModel('served', watermark);
+  registry.registerModel('local', 50);
+  const firstLocal = registry.toGlobalId('local', 1);
+  assert.ok(firstLocal > 900, `the next model's ids start above the instanced entity (first global id ${firstLocal})`);
+  assert.deepEqual(registry.fromGlobalId(registry.toGlobalId('served', 900)), { modelId: 'served', expressId: 900 });
+});
+
 it('includes deferred source IDs in the same watermark used by the authoring allocator', () => {
   const store = storeFor([1, 2], true);
   store.deferredEntityIndex = new Map([[100, { expressId: 100, type: 'IFCPROPERTYSINGLEVALUE', byteOffset: 0, byteLength: 1, lineNumber: 1 }]]);

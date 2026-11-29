@@ -186,6 +186,7 @@ export class Sandbox {
     this.config = {
       permissions: { ...DEFAULT_PERMISSIONS, ...config.permissions },
       limits: { ...DEFAULT_LIMITS, ...config.limits },
+      jsonBridgeArguments: config.jsonBridgeArguments ?? false,
       network: config.network ?? { grants: [] },
     };
   }
@@ -231,7 +232,7 @@ export class Sandbox {
 
       // Build the bim API inside the sandbox
       this.bridge = buildBridge(
-        this.vm, this.sdk, this.config.permissions, { sandboxSessionId: this.sessionId },
+        this.vm, this.sdk, this.config.permissions, { sandboxSessionId: this.sessionId, jsonBridgeArguments: this.config.jsonBridgeArguments },
         this.config.network.grants, this.config.network.transport, this.config.limits.maxDumpDepth,
       );
     } catch (err) {

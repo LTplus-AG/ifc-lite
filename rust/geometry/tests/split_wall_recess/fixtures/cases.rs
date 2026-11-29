@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-use super::super::{finish_wall_volume, split_wall, Recess};
+use super::{finish_wall_volume, split_wall, Recess};
 
 /// A wall turned in plan, with a recess turned independently in its own placement.
 fn wall_with_recess_turned_against(wall: f64, phi: f64, recess: Recess, length: f64) -> String {

@@ -3,18 +3,22 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { isFeatureEnabled } from '@/lib/features';
-import { useState } from 'react';
+import { useSyncExternalStore } from 'react';
 import { Switch } from '@/components/ui/switch';
 import { useTranslation } from '@/i18n';
-import { isAnalyticsOptedOut } from '@/lib/analytics-consent';
+import { isAnalyticsOptedOut, subscribeAnalyticsConsent } from '@/lib/analytics-consent';
 import { setAnalyticsOptOut } from '@/lib/analytics';
 import { SettingsGroup, SettingsRow } from './SettingsGroup';
 
 export function AnalyticsConsentSection() {
   const { t } = useTranslation();
-  const [optedOut, setOptedOut] = useState(isAnalyticsOptedOut);
-  // Nothing is sent when the host switched analytics off, so there is nothing to opt out of.
-  if (!isFeatureEnabled('privacy.analytics')) return null;
+  // Follows the shared setting, so a change in another tab shows here too.
+  const optedOut = useSyncExternalStore(subscribeAnalyticsConsent, isAnalyticsOptedOut, () => false);
+  // Offered while either product analytics or the hosting page-view script can
+  // send anything; both follow this one opt-out. With both off there is nothing to opt out of.
+  const productAnalytics = isFeatureEnabled('privacy.analytics');
+  const hostingAnalytics = isFeatureEnabled('privacy.vercel-analytics');
+  if (!productAnalytics && !hostingAnalytics) return null;
   return (
     <SettingsGroup title={t('settings.privacy.analyticsTitle')}>
       <p className="text-xs text-muted-foreground">{t('settings.privacy.analyticsDisclosure')}</p>
@@ -27,10 +31,7 @@ export function AnalyticsConsentSection() {
         <Switch
           id="settings-analytics-opt-out"
           checked={optedOut}
-          onCheckedChange={(checked) => {
-            setAnalyticsOptOut(checked);
-            setOptedOut(checked);
-          }}
+          onCheckedChange={(checked) => { setAnalyticsOptOut(checked); }}
         />
       </SettingsRow>
       <a

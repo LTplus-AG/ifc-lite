@@ -46,7 +46,8 @@ export async function compactCellSizeForLoad(
   { readFeatureFlag, isCurrent = () => true }: { readFeatureFlag?: (key: string) => unknown; isCurrent?: () => boolean } = {},
 ): Promise<number | undefined> {
   if (kind !== 'primary') return undefined;
-  const size = await cellSizeFor(compactGeometryRequested(kind, readFeatureFlag) && !inSmallFileTier(byteLength));
+  // The tier first: a small file never reads the ramp, so it is not counted as exposed to it.
+  const size = await cellSizeFor(!inSmallFileTier(byteLength) && compactGeometryRequested(kind, readFeatureFlag));
   if (isCurrent()) recordAppliedPerfFlag('compactGeom', size !== undefined);
   return size;
 }

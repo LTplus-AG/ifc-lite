@@ -16,35 +16,40 @@
  */
 
 import type { MeshData } from '@ifc-lite/geometry';
+import { compactMeshBounds } from '@ifc-lite/geometry/compact';
+// The coarsest compact lattice step (level 9): a page origin on it keeps every level's window offset exact.
+import { ORIGIN_STEP as PAGE_ORIGIN_STEP } from './compact-store.js';
 
 type Vec3 = [number, number, number];
 
 /** The origin a new page of `mesh` (in lattice `window` at `step`) draws in; undefined: the store origin. */
 export type PageFrameOf = (mesh: MeshData, window: [number, number, number], step: number) => Vec3 | undefined;
 
-/** The coarsest compact lattice step (level 9): a page origin on it keeps every level's window offset exact. */
-const PAGE_ORIGIN_STEP = 2 ** -9;
-/** `MODEL_FRAME_REACH` (scene-precision.ts, not imported into this lazily loaded chunk). */
+/** `MODEL_FRAME_REACH` (scene-precision.ts, not imported into this lazily loaded chunk; compact-frames.test.ts pins it). */
 const MODEL_FRAME_REACH = 1024;
-/** A page window's extent on each axis (u16 offsets). */
-const WINDOW_STEPS = 65536;
-
 /**
  * The origin a new page of `mesh` draws in: its model's shared bucket frame, or, while the model has
- * none, its own frame (0, 0, 0; a page never holds a placed model's mesh) when the page window lies
- * within the reach the bucket path gives it. Undefined (the store origin) when that frame is off the
- * page lattice or leaves the page window offset `window * step - origin` outside f32's exact range.
+ * none, its own frame (0, 0, 0; a page never holds a placed model's mesh) when the mesh's box lies within
+ * the reach the bucket path gives it (`meshesNearFrame`'s test of a compact mesh). A page that takes the
+ * model's own frame records it as the shared one, so a later bucket batch (a far f32 mesh that would
+ * otherwise frame itself) draws in it too. Undefined (the store origin) when that frame is off the page
+ * lattice or leaves the page window offset `window * step - origin` outside f32's exact range.
  */
 export function pageFrame(
-  shared: ReadonlyMap<number, Vec3>, mesh: MeshData, window: readonly [number, number, number], step: number,
+  shared: Map<number, Vec3>, mesh: MeshData, window: readonly [number, number, number], step: number,
 ): Vec3 | undefined {
-  const frame = shared.get(mesh.modelIndex ?? 0)
-    ?? (window.every((w) => Math.abs(w * step) <= MODEL_FRAME_REACH && Math.abs((w + WINDOW_STEPS) * step) <= MODEL_FRAME_REACH) ? [0, 0, 0] : undefined);
-  if (!frame) return undefined;
+  const model = mesh.modelIndex ?? 0;
+  let frame = shared.get(model);
+  if (!frame) {
+    const box = compactMeshBounds(mesh);
+    if (!box || !box.every((v) => Math.abs(v) <= MODEL_FRAME_REACH)) return undefined;
+    frame = [0, 0, 0];
+  }
   for (let axis = 0; axis < 3; axis++) {
     if (!Number.isInteger(frame[axis] / PAGE_ORIGIN_STEP)) return undefined;
     // `min + q * step` is exact while both terms stay below 2^24 steps (q < 2^16).
     if (!(Math.abs(window[axis] * step - frame[axis]) < 2 ** 23 * step)) return undefined;
   }
+  if (!shared.has(model)) shared.set(model, frame);
   return [frame[0], frame[1], frame[2]];
 }

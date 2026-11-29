@@ -49,21 +49,26 @@ const snap = (v: number): number => Math.round(v / BATCH_ORIGIN_STEP) * BATCH_OR
 export const MODEL_FRAME: readonly [number, number, number] = [0, 0, 0];
 export const MODEL_FRAME_REACH = 1024;
 
+/** Per mesh, the frame it was last judged against and the verdict: before a model's first batch the same mesh is asked several times. */
+const nearVerdicts = new WeakMap<MeshData, [number, number, number, boolean]>();
+
 /** Whether every vertex of `meshes` (f64 `origin + position`) lies within `MODEL_FRAME_REACH` of `frame` on each axis. */
 export function meshesNearFrame(meshes: readonly MeshData[], frame: readonly [number, number, number]): boolean {
   for (const mesh of meshes) {
-    const box = compactMeshBounds(mesh); // a compact mesh: its row box, without decoding it
-    if (box) {
-      for (let axis = 0; axis < 3; axis++) if (!(Math.abs(box[axis] - frame[axis]) <= MODEL_FRAME_REACH && Math.abs(box[axis + 3] - frame[axis]) <= MODEL_FRAME_REACH)) return false;
-      continue;
-    }
-    const p = mesh.positions;
-    for (let axis = 0; axis < 3; axis++) {
-      const o = (mesh.origin?.[axis] ?? 0) - frame[axis];
-      for (let i = axis; i < p.length; i += 3) if (!(Math.abs(p[i] + o) <= MODEL_FRAME_REACH)) return false;
-    }
+    const seen = nearVerdicts.get(mesh);
+    const near = seen && seen[0] === frame[0] && seen[1] === frame[1] && seen[2] === frame[2] ? seen[3] : meshNearFrame(mesh, frame);
+    if (!seen || seen[3] !== near) nearVerdicts.set(mesh, [frame[0], frame[1], frame[2], near]);
+    if (!near) return false;
   }
   return meshes.length > 0;
+}
+
+function meshNearFrame(mesh: MeshData, frame: readonly [number, number, number]): boolean {
+  const box = compactMeshBounds(mesh); // a compact mesh: its row box, without decoding it
+  if (box) return box.every((v, i) => Math.abs(v - frame[i % 3]) <= MODEL_FRAME_REACH);
+  const p = mesh.positions, o = [0, 1, 2].map((axis) => (mesh.origin?.[axis] ?? 0) - frame[axis]);
+  for (let i = 0; i < p.length; i++) if (!(Math.abs(p[i] + o[i % 3]) <= MODEL_FRAME_REACH)) return false; // one pass over the positions
+  return true;
 }
 
 /** World-space bbox centre selected by the automatic batch-frame path, on the `BATCH_ORIGIN_STEP` lattice. */

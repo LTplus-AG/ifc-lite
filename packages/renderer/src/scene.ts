@@ -428,12 +428,13 @@ export class Scene {
   }
 
   /** The shared local-frame origin all batches relativize against (null until
-   *  the first batch is built, unless `meshData` lies within the model frame's reach: `sharedFrame`). Per-mesh highlight/picker VBOs replicate the
+   *  the first batch is built, unless `meshData` lies within the model frame's
+   *  reach: `sharedFrame`). Per-mesh highlight/picker VBOs replicate the
    *  batch's exact f32 path against this so they render bit-coincident. */
   getSharedFrameOrigin(modelIndex = 0, meshData?: MeshData): [number, number, number] | null {
     const placed = meshData ? this.derivedMeshProvenance.placedSourceFor(meshData, this.modelTranslations) : undefined;
     const bucket = placed ? this.meshDataBucket.get(placed) : undefined;
-    return bucket?.batchedMesh?.origin ?? bucket?.frameOrigin ?? this.sharedFrame(modelIndex, meshData ? [meshData] : []) ?? null;
+    return bucket?.batchedMesh?.origin ?? bucket?.frameOrigin ?? this.sharedFrame(modelIndex, placed ?? meshData ? [placed ?? meshData!] : []) ?? null;
   }
   /**
    * Enable/disable spatial chunk bucketing (issue #1682 phase 2). When set,
@@ -1085,9 +1086,10 @@ export class Scene {
    * batch's own frame becomes it, as before). Its translation added.
    */
   private sharedFrame(modelIndex: number, meshes: readonly MeshData[]): [number, number, number] | undefined {
-    const base = this.sharedFrameOrigins.get(modelIndex)
-      ?? (meshesNearFrame(meshes, this.modelTranslations.frameOrigin(MODEL_FRAME, modelIndex)!) ? MODEL_FRAME : null);
-    return this.modelTranslations.frameOrigin(base, modelIndex);
+    const shared = this.sharedFrameOrigins.get(modelIndex);
+    if (shared) return this.modelTranslations.frameOrigin(shared, modelIndex);
+    const own = this.modelTranslations.frameOrigin(MODEL_FRAME, modelIndex)!;
+    return meshesNearFrame(meshes, own) ? own : undefined;
   }
 
   /** The f32 frame a new bucket would give `meshData`, or undefined when none holds it. */

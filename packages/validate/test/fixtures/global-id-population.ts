@@ -11,5 +11,6 @@ const model = new Model(schema, {
   type: () => 'IFCGROUP',
   text: id => `#${id}=IFCGROUP('${id.toString(16).padStart(22, '0')}',$,$,$,$);`,
 });
+const started = performance.now();
 const report = validateModel(model, { categories: ['unique_rule'] });
-console.log(JSON.stringify({ count: report.stats.instances, findings: report.findings.length }));
+console.log(JSON.stringify({ count: report.stats.instances, findings: report.findings.length, ms: performance.now() - started }));

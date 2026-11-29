@@ -4,7 +4,7 @@
 
 /**
  * Third-party models through @ifc-lite/parser's data store: agreement with the
- * cached ifcopenshell.validate findings, and a relative validation budget for a 2.5 MB model.
+ * cached ifcopenshell.validate findings, and the time budget for a 2.5 MB model.
  * Skips when the fixture is absent: run `pnpm fixtures`.
  */
 
@@ -22,39 +22,23 @@ const oracle: { files: Record<string, { findings: OracleFinding[] }> } = JSON.pa
   readFileSync(join(__dirname, '..', 'parity', 'oracle-cache.json'), 'utf8'),
 );
 
-function readFzk(): ArrayBuffer {
-  const bytes = readFileSync(join(repoRoot, FZK));
-  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
-}
-
-function cpuMicrosSince(start: NodeJS.CpuUsage): number {
-  const { user, system } = process.cpuUsage(start);
-  return user + system;
+async function parse(path: string) {
+  const bytes = readFileSync(join(repoRoot, path));
+  return new IfcParser().parseColumnar(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
 }
 
 describe.skipIf(!existsSync(join(repoRoot, FZK)))(`${FZK} (pnpm fixtures)`, () => {
   it('agrees with ifcopenshell.validate finding for finding', async () => {
-    const report = await validateDataStore(await new IfcParser().parseColumnar(readFzk()));
+    const report = await validateDataStore(await parse(FZK));
     const cmp = compareFile(FZK, 'real', report.schema, report.findings, oracle.files[FZK].findings, 0);
     expect({ fn: cmp.fn, fp: cmp.fp }).toEqual({ fn: [], fp: [] });
     expect(cmp.tp.length).toBeGreaterThan(100);
   }, 60_000);
 
-  it('bounds validation work relative to parsing the same model (#11648)', async () => {
-    const source = readFzk();
-    const ratios: number[] = [];
-    // CPU time excludes runner descheduling. Pair each validation with a fresh
-    // in-process parse, and use the median to limit the effect of JIT and GC.
-    for (let run = 0; run < 3; run++) {
-      const parseStart = process.cpuUsage();
-      const store = await new IfcParser().parseColumnar(source, { disableWorkerScan: true });
-      const parseCpu = cpuMicrosSince(parseStart);
-      const validateStart = process.cpuUsage();
-      await validateDataStore(store);
-      ratios.push(cpuMicrosSince(validateStart) / parseCpu);
-    }
-    ratios.sort((a, b) => a - b);
-    // Healthy medians were 6–10x on Node 22 and 24. Leave room for differences in GC and JIT.
-    expect(ratios[1], `validation / parse CPU ratios: ${ratios.map(ratio => ratio.toFixed(2)).join(', ')}`).toBeLessThan(20);
+  it('validates the 2.5 MB model in under a second', async () => {
+    const store = await parse(FZK);
+    const started = performance.now();
+    await validateDataStore(store);
+    expect(performance.now() - started).toBeLessThan(1000);
   }, 60_000);
 });

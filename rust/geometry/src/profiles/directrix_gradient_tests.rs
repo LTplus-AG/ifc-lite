@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use super::*;
+use crate::math::tol::CHORD_TOL_M;
 
 // The sampler's observable behaviour (samples on the profile within the
 // chord tolerance, parameter trims and their refusal on a base not measured

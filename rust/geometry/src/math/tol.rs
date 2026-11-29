@@ -297,6 +297,13 @@ pub const ARC_COINCIDENT_REL: f64 = 1e-6;
 /// circle when the end points coincide). Unit: radians.
 pub const ARC_SWEEP_MIN: f64 = 1e-9;
 
+/// Turning angle of one segment of an advanced-face edge curve at `Medium`:
+/// 12 degrees, 30 segments per full circle (divided by the quality's density
+/// factor). Circle and ellipse edges are walked at this step; a B-spline edge
+/// span turning by less is fine enough even when its chord misses
+/// [`CHORD_TOL_M`]. Unit: radians.
+pub const EDGE_SEGMENT_ANGLE: f64 = std::f64::consts::TAU / 30.0;
+
 /// Absolute chord deviation budget when tessellating an arc: 0.5 mm. Unit:
 /// metres. It is a physical budget, so it is only correct on data already
 /// in metres.

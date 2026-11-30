@@ -23,7 +23,8 @@ export const RIBBON_VIEW_SURFACE_COMMANDS: readonly (SurfaceCommandDefinition & 
     id: 'view:save-host-view', labelKey: 'ribbon.view.saveHostView',
     ribbonTooltipKey: 'ribbon.view.saveHostViewTooltip',
     keywords: 'save view camera viewpoint bookmark host', category: 'View', icon: BookmarkPlus,
-    surfaces: paletteAndRibbon,
+    // Ribbon only: the View tab shows it only while a host listens; a palette row would be there without a host.
+    surfaces: ['ribbon'],
     enabled: () => hostViewSaveAvailable(),
     run: () => { void saveViewFromCommand(); },
   },

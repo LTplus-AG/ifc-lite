@@ -214,7 +214,7 @@ describe.skipIf(!existsSync(SAMPLE))('ifc-lite storey (#9025)', () => {
 
   it('an --out that is not a path is refused as JSON with --json, by the shared --out rule (#12143)', async () => {
     const run = await storey();
-    for (const out of [['--out', '-v'], ['--out', ''], ['--out', 'a.ifc', '--out', 'b.ifc']]) {
+    for (const out of [['--out', '-x'], ['--out', '--quiet', 'x.ifc'], ['--out', ''], ['--out', 'a.ifc', '--out', 'b.ifc']]) {
       stdout = '';
       await expect(run([SAMPLE, 'list', '--json', ...out])).rejects.toThrow('exit 1');
       expect(JSON.parse(stdout).refusals[0].message).toMatch(/--out/);

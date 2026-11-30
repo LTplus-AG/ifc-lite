@@ -28,7 +28,7 @@ describe('checkOutFlag refuses an --out that is not a path', () => {
     expect(check([model, '--format', 'csv', '--out', '--type', 'IfcWall'])).toMatch(/followed by --type/);
   });
   it('a following short flag is not swallowed as the path either', () => {
-    expect(check([model, '--format', 'csv', '--out', '-v'])).toMatch(/followed by -v/);
+    expect(check([model, '--format', 'csv', '--out', '-x'])).toMatch(/followed by -x/);
   });
   it('an empty --out, such as an unset shell variable', () => {
     expect(check([model, '--format', 'csv', '--out', ''])).toMatch(/empty/);

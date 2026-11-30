@@ -65,6 +65,7 @@ export const clashPanelDe = {
   'clashPanel.reviewStatus.open': 'Offen',
   'clashPanel.reviewStatus.resolved': 'Behoben',
   'clashPanel.reviewStatus.accepted': 'Akzeptiert',
+  'clashPanel.reviewStatus.ignored': 'Ignoriert',
   'clashPanel.action.hide': 'Ausblenden',
   'clashPanel.action.show': 'Anzeigen',
   'clashPanel.statusFilterTooltip': 'Kollisionen mit Status „{status}“: {action}',

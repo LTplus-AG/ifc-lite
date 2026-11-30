@@ -18,54 +18,12 @@
  * and the shape check only. Applying and capturing are lazy chunks.
  */
 
-export type HostViewVec3 = [number, number, number];
+import { MAX_VIEW_ELEMENTS, MAX_VIEW_PLANES, MAX_VIEW_REF_LENGTH, type HostSavedView, type HostViewCamera, type HostViewElement, type HostViewVec3 } from '@ifc-lite/host-protocol';
 
-export interface HostViewCamera {
-  projection: 'perspective' | 'orthographic';
-  position: HostViewVec3;
-  /** Viewing direction; need not be unit length. */
-  direction: HostViewVec3;
-  up: HostViewVec3;
-  /** Perspective only: the vertical field of view in degrees. */
-  fieldOfView?: number;
-  /** Orthographic: required, the height of the view in metres (BCF `ViewToWorldScale`). */
-  viewToWorldScale?: number;
-}
-
-/** One element: its IFC GlobalId and the model (slot) it belongs to. `model` may be absent in older views. */
-export interface HostViewElement {
-  model?: string;
-  globalId: string;
-}
-
-/** A clipping plane: the half-space on the side `direction` points to is cut away, as in BCF. */
-export interface HostViewPlane {
-  location: HostViewVec3;
-  direction: HostViewVec3;
-}
-
-export interface HostSavedView {
-  version: 1;
-  camera: HostViewCamera;
-  /**
-   * The models shown and, when `hidden` is present, the models hidden; a loaded model in neither keeps
-   * its visibility. Without `hidden` (older views) every loaded model not in `visible` is hidden.
-   * Omitted: model visibility is left as it is.
-   */
-  models?: { visible: string[]; hidden?: string[] };
-  /** Elements hidden. Omitted or empty: nothing is hidden. */
-  hidden?: HostViewElement[];
-  /** When present, only these elements are shown. Omitted: nothing is isolated. */
-  isolated?: HostViewElement[];
-  /** Section planes. Omitted or empty: no section. */
-  section?: { planes: HostViewPlane[] };
-}
-
-/** The most elements one list (hidden or isolated) may name. */
-export const MAX_VIEW_ELEMENTS = 200_000;
-/** The most section planes a view may carry; the viewer shows at most its own limit of them. */
-const MAX_VIEW_PLANES = 64;
-const MAX_REF_LENGTH = 128;
+// The shape is the host contract's (`@ifc-lite/host-protocol`); this module checks it.
+export type { HostSavedView, HostViewCamera, HostViewElement, HostViewPlane, HostViewVec3 } from '@ifc-lite/host-protocol';
+export { MAX_VIEW_ELEMENTS } from '@ifc-lite/host-protocol';
+const MAX_REF_LENGTH = MAX_VIEW_REF_LENGTH;
 
 /** Why a view was refused; the message names the member (the rules are in docs/guide/viewer-deployment-config.md). */
 export class HostViewError extends Error {

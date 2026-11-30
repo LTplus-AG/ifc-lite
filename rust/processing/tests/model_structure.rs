@@ -145,7 +145,7 @@ fn rows_match_the_data_model() {
             .map(|n| n.entity_id)
             .collect();
         storeys.sort_unstable();
-        let mut ours: Vec<u32> = structure.storeys.iter().map(|s| s.express_id).collect();
+        let mut ours = storey_ids(&structure);
         ours.sort_unstable();
         assert_eq!(ours, storeys, "{name}: storeys");
         for storey in &structure.storeys {
@@ -194,8 +194,7 @@ fn a_storey_keyword_in_any_case_is_found() {
         mixed.contains("IfcBuildingStorey(") && mixed.contains("ifcbuildingstorey("),
         "two of the fixture's uppercase storeys were respelled"
     );
-    let ids: Vec<u32> = structure_of(mixed.as_bytes()).storeys.iter().map(|s| s.express_id).collect();
-    assert_eq!(ids, [50, 60, 70]);
+    assert_eq!(storey_ids(&structure_of(mixed.as_bytes())), [50, 60, 70]);
 }
 
 fn sorted_json(rows: &[ifc_lite_processing::data_model::MaterialAssociation]) -> Vec<String> {
@@ -213,6 +212,10 @@ fn with_records(records: &str) -> String {
     );
     assert_ne!(extended, MM_MODEL, "the fixture ends its DATA section as expected");
     extended
+}
+
+fn storey_ids(structure: &ModelStructure) -> Vec<u32> {
+    structure.storeys.iter().map(|s| s.express_id).collect()
 }
 
 /// The elements a material named `material` is associated with.
@@ -252,8 +255,7 @@ const DUPLICATED_STOREY_ID: &str = "\
 fn a_duplicated_storey_id_does_not_hide_the_record_the_index_names() {
     let structure = structure_of(with_records(DUPLICATED_STOREY_ID).as_bytes());
     assert_eq!(elements_with(&structure, "Glass"), [81]);
-    let ids: Vec<u32> = structure.storeys.iter().map(|s| s.express_id).collect();
-    assert_eq!(ids, [50, 60], "the shadowed #70 is not a storey");
+    assert_eq!(storey_ids(&structure), [50, 60], "the shadowed #70 is not a storey");
 }
 
 /// The model structure and the quick bootstrap share their scan-time state
@@ -268,8 +270,7 @@ fn the_structure_and_the_bootstrap_each_fire_only_when_asked() {
         assert_eq!(count(Seen::Bootstrap), usize::from(bootstrap), "bootstrap {bootstrap}, structure {structure}");
         assert_eq!(count(Seen::Structure), usize::from(structure), "bootstrap {bootstrap}, structure {structure}");
         if structure {
-            let ids: Vec<u32> = sink.structure.as_ref().unwrap().storeys.iter().map(|s| s.express_id).collect();
-            assert_eq!(ids, [50, 60, 70], "bootstrap {bootstrap}");
+            assert_eq!(storey_ids(sink.structure.as_ref().unwrap()), [50, 60, 70], "bootstrap {bootstrap}");
         }
     }
 }
@@ -282,7 +283,7 @@ fn an_injected_index_reports_the_storeys_the_inline_one_does() {
         let ids = |request: ProcessingRequest| {
             let mut sink = Collect::default();
             process(content.as_bytes(), &request, &mut sink);
-            sink.structure.unwrap().storeys.iter().map(|s| s.express_id).collect::<Vec<u32>>()
+            storey_ids(&sink.structure.unwrap())
         };
         let index = std::sync::Arc::new(ifc_lite_core::build_entity_index(content.as_bytes()));
         assert_eq!(ids(request(true).index(index)), ids(request(true)));

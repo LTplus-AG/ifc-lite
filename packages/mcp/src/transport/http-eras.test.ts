@@ -264,13 +264,48 @@ describe('HttpTransport: 2026-07-28 requests', () => {
 });
 
 describe('HttpTransport: 2026-07-28 principal servers', () => {
-  it('concurrent first requests of one principal build one server', async () => {
-    const f = await start();
+  it('concurrent first requests of one principal build one server (PR #12105 review)', async () => {
+    // The factory is held at a gate, so the first build is still pending when
+    // the others arrive: they must join it, not start builds of their own.
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let builds = 0;
+    let authenticated = 0;
+    const auth = new BearerTokenAuth(new Map([['alice-token', ALICE]]));
+    const transport = new HttpTransport({
+      port: 0, host: '127.0.0.1',
+      authenticator: { authenticate: (req) => { authenticated++; return auth.authenticate(req); } },
+      sessionFactory: {
+        build: async (scope, sessionId) => {
+          builds++;
+          await gate;
+          return createMCPServer({ version: '0', scope, sessionId });
+        },
+      },
+    });
+    await transport.listen();
+    const port = transport.port() as number;
+    const wait = async (done: () => boolean) => {
+      for (let i = 0; i < 400 && !done(); i++) await new Promise((r) => setTimeout(r, 5));
+    };
     try {
-      const replies = await Promise.all([1, 2, 3, 4].map(() => post(f.port, 'alice-token', modernBody('tools/list'))));
+      const first = post(port, 'alice-token', modernBody('tools/list'));
+      await wait(() => builds === 1);
+      const rest = [2, 3, 4].map(() => post(port, 'alice-token', modernBody('tools/list')));
+      await wait(() => authenticated === 4);
+      expect(authenticated).toBe(4);
+      // Time for the three to read their bodies and reach the build step; a
+      // second factory call would show up here.
+      await wait(() => builds > 1);
+      expect(builds).toBe(1);
+      release();
+      const replies = await Promise.all([first, ...rest]);
       expect(replies.map((r) => r.status)).toEqual([200, 200, 200, 200]);
-      expect(f.builds).toHaveLength(1);
-    } finally { await f.transport.close(); }
+      expect(builds).toBe(1);
+    } finally {
+      release();
+      await transport.close();
+    }
   });
 
   for (const [first, second] of [['alice-token', 'mallory-token'], ['a-token', 'b-token']] as const) {

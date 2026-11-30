@@ -18,7 +18,6 @@
 //! don't target wasm32 cleanly, and `.bos` isn't a browser-exposed format, so this stays
 //! out of the wasm bundle. Server / CLI builds opt in.
 
-use std::collections::HashSet;
 use std::io::Write;
 use std::sync::Arc;
 
@@ -326,10 +325,10 @@ fn write_bos(content: &[u8], opts: &ParquetBosOptions, with_footprints: bool) ->
     // One geometry pass for both the mesh tables and the footprints.
     let pass = (opts.include_geometry || with_footprints)
         .then(|| process(content, &ProcessingRequest::full_pass().layer_slicing(opts.layer_slicing), &mut ()));
-    let footprints = pass.as_ref().filter(|_| with_footprints).map(|r| {
-        let ids: HashSet<u32> = model.entities.iter().map(|e| e.express_id).collect();
-        Footprints::build(content, &r.meshes, r.frame, &ids)
-    });
+    let footprints = pass
+        .as_ref()
+        .filter(|_| with_footprints)
+        .map(|r| Footprints::build(content, &r.meshes, r.frame, model.entities.iter().map(|e| e.express_id)));
 
     let cursor = std::io::Cursor::new(Vec::new());
     let mut zip = zip::ZipWriter::new(cursor);

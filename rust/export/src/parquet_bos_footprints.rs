@@ -32,7 +32,7 @@
 //! partial PROJJSON is rejected by pyproj (GeoPandas), an `EPSG:` string by
 //! DuckDB. The EPSG code is in `Metadata.json` (`footprints.crs`).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use arrow::array::{ArrayRef, BinaryArray, Float64Array, StructArray};
@@ -65,14 +65,14 @@ pub(super) struct Footprints {
 }
 
 impl Footprints {
-    /// Outline every element of `meshes` that is one of the entity rows
-    /// `entities` (in `frame`, as the pipeline baked them) and place it in
-    /// the model's map frame when it has one.
+    /// Outline every entity of `entities` that has meshes in `meshes` (in
+    /// `frame`, as the pipeline baked them) and place it in the model's map
+    /// frame when it has one.
     pub(super) fn build(
         content: &[u8],
         meshes: &[MeshData],
         frame: MeshFrame,
-        entities: &HashSet<u32>,
+        entities: impl Iterator<Item = u32>,
     ) -> Self {
         let mut warnings = Vec::new();
         let out = try_resolve(content, &mut warnings).unwrap_or_else(|reason| {
@@ -83,15 +83,12 @@ impl Footprints {
         });
         let world = frame.world_mapper();
         let mut by_element: HashMap<u32, Vec<&MeshData>> = HashMap::new();
-        for m in meshes
-            .iter()
-            .filter(|m| entities.contains(&m.express_id) && mesh_emittable(m))
-        {
+        for m in meshes.iter().filter(|m| mesh_emittable(m)) {
             by_element.entry(m.express_id).or_default().push(m);
         }
         let mut approximated = 0;
-        let shapes = by_element
-            .into_iter()
+        let shapes = entities
+            .filter_map(|id| by_element.remove(&id).map(|ms| (id, ms)))
             .filter_map(|(id, ms)| {
                 let fp = footprint(&ms, world, TOLERANCE)?;
                 let hull = fp.approximated > 0;

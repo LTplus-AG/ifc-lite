@@ -62,6 +62,8 @@ export const FEATURE_CATALOGUE = [
     description: 'Saving the current set of models and their alignment as a setup file, and opening one.' },
   { id: 'files.sources', group: 'files', label: 'Cloud storage',
     description: 'The Cloud storage panel, which connects to common data environments and file services to open models from them.' },
+  { id: 'files.oci-registry', group: 'files', label: 'OCI Registry',
+    description: 'The OCI Registry option in Settings, OCI file stores in Cloud storage, and links that open IFC versions from an OCI registry.' },
   { id: 'files.samples', group: 'files', label: 'Sample models',
     description: 'The sample project and the layers demo on the start screen and in empty panels. Guided tours that load the sample project go too.' },
 

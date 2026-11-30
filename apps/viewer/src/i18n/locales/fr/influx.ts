@@ -26,6 +26,8 @@ export const influxFr = {
   "influx.latest": "Dernière valeur : {value} {unit}",
   "influx.history": "Historique de {name} : {samples} échantillons",
   "influx.timestamp": "Dernier échantillon : {time}",
+  "influx.contained": "Capteurs dans cet espace ({count})",
+  "influx.containedMissing": "Sans valeur unique : {count} (aucune série, ou une série ambiguë).",
   "influx.unmatched": "Séries non associées ({count})",
   "influx.ambiguous": "Séries ambiguës ({count}) : aucune association effectuée",
   "influx.noSamples": "Aucun échantillon dans cette plage.",

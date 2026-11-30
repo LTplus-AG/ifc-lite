@@ -52,12 +52,14 @@ ignored `build/`. Keep credentials out of commits.
 ## Run the browser flow
 
 ```sh
-VITE_REGISTRY_ENABLED=true IFC_REGISTRY_TARGET=http://127.0.0.1:5000 pnpm dev
+IFC_REGISTRY_TARGET=http://127.0.0.1:5000 pnpm dev
 ```
 
 Open the local URL printed by Vite, normally `http://localhost:3000`.
 Register that exact viewer origin and callback path with the registry. If Vite
 uses another port, restart the registry with its matching `--oauth-redirect-uri`.
+This command configures the local registry proxy. Turn on **OCI Registry** in
+**Settings → Feature Flags** before continuing.
 
 1. Open **File → Cloud storage**, expand **Model registry**, and paste
    `http://localhost:5000` into **Registry address**. Click **Sign in to registry**.
@@ -291,10 +293,10 @@ with independent ORAS integrity verification.
 
    Add `application/vnd.ifc-lite.ifc.v1` to both **View package types** and **Edit package types**. Copy the client ID and repository from the app configuration.
 
-2. Open a viewer built with `VITE_REGISTRY_ENABLED=true` at the origin you registered. For the local example, start the viewer from a checkout with dependencies and workspace packages built.
+2. Open the viewer at the origin you registered and turn on **OCI Registry** in **Settings → Feature Flags**. For the local example, start the viewer from a checkout with dependencies and workspace packages built.
 
    ```sh
-   VITE_REGISTRY_ENABLED=true pnpm --filter @ifc-lite/viewer dev --host localhost --port 5173 --strictPort
+   pnpm --filter @ifc-lite/viewer dev --host localhost --port 5173 --strictPort
    ```
 
 3. In IFC Lite, open **File → Cloud storage → Add file store**. Enter the registry address `https://registry.subsoil.dev`, authorization issuer `https://auth.subsoil.dev/realms/subsoil`, and client ID from Subsoil. Choose **Save file store**. You can add and edit connections in this browser at runtime.

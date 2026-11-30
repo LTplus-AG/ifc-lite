@@ -26,6 +26,8 @@ export const influxDe = {
   "influx.latest": "Zuletzt: {value} {unit}",
   "influx.history": "Verlauf für {name}: {samples} Messwerte",
   "influx.timestamp": "Letzter Messwert: {time}",
+  "influx.contained": "Sensoren in diesem Raum ({count})",
+  "influx.containedMissing": "Ohne eindeutigen Messwert: {count} (keine Reihe oder eine mehrdeutige).",
   "influx.unmatched": "Nicht zugeordnete Reihen ({count})",
   "influx.ambiguous": "Mehrdeutige Reihen ({count}) — keine Zuordnung vorgenommen",
   "influx.noSamples": "Keine Messwerte in diesem Zeitraum.",

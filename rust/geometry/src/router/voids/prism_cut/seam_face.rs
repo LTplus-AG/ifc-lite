@@ -89,7 +89,7 @@ fn triple(values: &[f32], i: u32) -> [f32; 3] {
     [values[start], values[start + 1], values[start + 2]]
 }
 
-/// Both triangulations must cover the same planar region at stored precision.
+/// Preserve inclined rim centers and keep planar centers off paired edges.
 fn interior_fan(
     conflicts: &Conflicts<'_>,
     mesh: &mut Mesh,
@@ -101,25 +101,40 @@ fn interior_fan(
     let [a, b, c] = corners.map(pos);
     let planar = |q| orient3d_explicit(a, b, c, q) == Sign::Zero;
     let centroid = [0, 1, 2].map(|k| ((a[k] + b[k] + c[k]) / 3.0) as f32);
-    let center = [
-        [1.0 / 3.0, 1.0 / 3.0],
-        [1.0 / 6.0, 1.0 / 3.0],
-        [0.5, 1.0 / 3.0],
-        [1.0 / 6.0, 0.5],
-        [3.0 / 12.0, 2.0 / 12.0],
-        [7.0 / 12.0, 3.0 / 12.0],
-        [2.0 / 12.0, 7.0 / 12.0],
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(i, [weight_b, weight_c])| {
-        if i == 0 {
-            centroid
-        } else {
-            [0, 1, 2].map(|k| (a[k] + (b[k] - a[k]) * weight_b + (c[k] - a[k]) * weight_c) as f32)
+    let (center, normal_corners) = if fan.chunks_exact(3).all(|t| planar(pos(t[2]))) {
+        let center = [
+            [1.0 / 3.0, 1.0 / 3.0],
+            [1.0 / 6.0, 1.0 / 3.0],
+            [0.5, 1.0 / 3.0],
+            [1.0 / 6.0, 0.5],
+            [3.0 / 12.0, 2.0 / 12.0],
+            [7.0 / 12.0, 3.0 / 12.0],
+            [2.0 / 12.0, 7.0 / 12.0],
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, [weight_b, weight_c])| {
+            if i == 0 {
+                centroid
+            } else {
+                [0, 1, 2]
+                    .map(|k| (a[k] + (b[k] - a[k]) * weight_b + (c[k] - a[k]) * weight_c) as f32)
+            }
+        })
+        .find(|center| center_is_safe(conflicts, mesh, fan, corners, *center, planar))?;
+        (center, corners)
+    } else {
+        // One interior rim point makes a two-facet crease with a shared apex.
+        if fan.len() != 6 {
+            return None;
         }
-    })
-    .find(|center| center_is_safe(conflicts, mesh, fan, corners, *center, planar))?;
+        let rim = [corners[0], corners[1], fan[2], corners[2]];
+        let (center, sample) = super::inclined_seam::center(rim.map(pos))?;
+        if conflicts.splits_existing_edge(center) {
+            return None;
+        }
+        (center, sample.map(|j| rim[j]))
+    };
     let p = center.map(f64::from);
     let face = cross(sub(b, a), sub(c, a));
     let index = u32::try_from(mesh.vertex_count()).ok()?;
@@ -130,14 +145,14 @@ fn interior_fan(
         .chain([corners[0]])
     {
         let (u, v) = (pos(left), pos(right));
-        if !planar(v) || dot(cross(sub(u, p), sub(v, p)), face) <= 0.0 {
+        if dot(cross(sub(u, p), sub(v, p)), face) <= 0.0 {
             return None;
         }
         indices.extend([index, left, right]);
         left = right;
     }
     if mesh.normals.len() == mesh.positions.len() {
-        let [a, b, c] = corners.map(|i| triple(&mesh.normals, i).map(f64::from));
+        let [a, b, c] = normal_corners.map(|i| triple(&mesh.normals, i).map(f64::from));
         let n = normalize(
             [0, 1, 2].map(|k| a[k] + b[k] + c[k]),
             crate::math::tol::DIRECTION_MIN_LEN,

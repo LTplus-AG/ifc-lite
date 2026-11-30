@@ -110,6 +110,30 @@ function compactBatch(boxes: readonly Box[], cellX = 0, reverseNormals = false):
   return meshes;
 }
 
+/** The boxes `compactBatch` writes, as the ordinary f32 meshes the bucket path gets with the flag off. */
+function f32Boxes(boxes: readonly Box[]): MeshData[] {
+  return boxes.map((box) => {
+    const positions = new Float32Array(24), normals = new Float32Array(24);
+    for (let corner = 0; corner < 8; corner++) {
+      for (let axis = 0; axis < 3; axis++) {
+        positions[corner * 3 + axis] = boxCorner(box, corner, axis);
+        normals[corner * 3 + axis] = (((corner >> axis) & 1) * 2 - 1) / Math.sqrt(3);
+      }
+    }
+    return { expressId: box.expressId, modelIndex: 0, color: box.color, positions, normals, indices: new Uint32Array(BOX_TRIANGLES) } as MeshData;
+  });
+}
+
+/** The first `count` vertex positions of a quantized batch in its own frame, as the shader forms them: `min + q * step` in f32. */
+function localPositions(batch: BatchedMesh, count: number): number[] {
+  const { min, step } = batch.quantized!, data = bytesOf(batch.vertexBuffer), view = new DataView(data.buffer, data.byteOffset);
+  const out: number[] = [];
+  for (let v = 0; v < count; v++) {
+    for (let axis = 0; axis < 3; axis++) out.push(Math.fround(Math.fround(min[axis]) + view.getUint16(v * 12 + axis * 2, true) * step));
+  }
+  return out;
+}
+
 /** Flush until the queue is empty; a queue that never empties is a failure, not a hang. */
 function flushAll(scene: Scene, gpu: ReturnType<typeof fakeGpu>): void {
   for (let pass = 0; scene.hasQueuedMeshes(); pass++) {
@@ -706,6 +730,67 @@ describe('compact meshes in the scene', () => {
     assert.deepEqual(entitiesOf(pages(scene)).sort(), [171, 172]);
     assert.equal(scene.getMeshDataPieces(171)?.length, 1);
     assert.equal(decoded(), 0);
+  });
+
+  it('draw in the frame the bucket path gives the same meshes, at bit-identical local positions (#11907)', async () => {
+    // The f32 path draws a model in its shared frame (`Scene.sharedFrame`); pages used to
+    // draw in a store origin of their own, and `(local + high) + low` (relative-to-eye.wgsl.ts) then rounds
+    // the same lattice node differently: sliver normals, section cuts and depth near-ties differ.
+    const boxes: Box[] = [{ expressId: 151, at: [3.3, 0.25, -1.5], size: 1, color: GREY }, { expressId: 152, at: [9, 0, 0], size: 2, color: GREY }];
+    const gpu = fakeGpu(), paged = await newScene(), f32 = await newScene();
+    upload(paged, gpu, compactBatch(boxes));
+    upload(f32, gpu, f32Boxes(boxes));
+    const [page] = pages(paged), [bucket] = buckets(f32);
+    assert.equal(pages(paged).length, 1);
+    assert.ok(bucket.quantized, 'the f32 meshes draw from a quantized bucket batch');
+    assert.deepEqual(page.origin, bucket.origin);
+    assert.deepEqual(localPositions(page, 16), localPositions(bucket, 16));
+  });
+
+  it('give a later f32 mesh of a compact stream the frame the bucket path gives it (#11907)', async () => {
+    const boxes: Box[] = [{ expressId: 153, at: [5.7, 1, 2], size: 1, color: GREY }, { expressId: 154, at: [20, 0, 0], size: 1, color: RED }];
+    const gpu = fakeGpu(), paged = await newScene(), f32 = await newScene();
+    upload(paged, gpu, [compactBatch([boxes[0]])[0], ...f32Boxes([boxes[1]])]);
+    upload(f32, gpu, f32Boxes(boxes));
+    const red = (scene: Scene) => buckets(scene).find((batch) => batch.color === RED)!;
+    assert.deepEqual(pages(paged)[0].origin, red(f32).origin);
+    assert.deepEqual(red(paged).origin, red(f32).origin);
+    assert.deepEqual(localPositions(red(paged), 8), localPositions(red(f32), 8));
+  });
+
+  it('share the f32 path\'s frame when a model\'s first queued batch holds only f32 meshes (#11907)', async () => {
+    // The encoder refuses what the 1 mm lattice cannot hold, so a model's first worker batch can be all f32: it
+    // waits in the queue while the next batch, with compact meshes, is taken. Pages and buckets share the f32 path's frame.
+    const first: Box = { expressId: 157, at: [44.4, 3, -9], size: 1, color: RED }, later: Box = { expressId: 158, at: [2.2, 0, 0], size: 1, color: GREY };
+    const gpu = fakeGpu(), paged = await newScene(), f32 = await newScene();
+    paged.queueMeshes(f32Boxes([first]));
+    paged.queueMeshes(compactBatch([later]));
+    flushAll(paged, gpu);
+    upload(f32, gpu, f32Boxes([first, later]));
+    const red = (scene: Scene) => buckets(scene).find((batch) => batch.color === RED)!;
+    assert.deepEqual(pages(paged)[0].origin, red(f32).origin);
+    assert.deepEqual(red(paged).origin, red(f32).origin);
+  });
+
+  it('give a far f32 mesh after near pages the frame those pages draw in (#11907)', async () => {
+    // The first page records the model's own frame; a bucket batch of a mesh past MODEL_FRAME_REACH would
+    // otherwise frame itself at its own centre while the pages stay at (0, 0, 0).
+    const gpu = fakeGpu(), scene = await newScene();
+    upload(scene, gpu, compactBatch([{ expressId: 174, at: [3, 0, 0], size: 1, color: GREY }]));
+    upload(scene, gpu, f32Boxes([{ expressId: 175, at: [3000, 0, 0], size: 1, color: RED }]));
+    assert.deepEqual(pages(scene)[0].origin, [0, 0, 0]);
+    assert.deepEqual(buckets(scene).map((batch) => batch.origin), [[0, 0, 0]]);
+  });
+
+  it('keep the frame a federated model\'s pages recorded when another model rebuilds its buckets (#11907)', async () => {
+    const gpu = fakeGpu(), scene = await newScene();
+    const paged = compactBatch([{ expressId: 176, at: [7, 0, 0], size: 1, color: GREY }]);
+    paged[0].modelIndex = 1;
+    upload(scene, gpu, paged);
+    const frames = (scene as unknown as { sharedFrameOrigins: Map<number, number[]> }).sharedFrameOrigins;
+    assert.deepEqual(frames.get(1), [0, 0, 0], 'recorded by its first page');
+    scene.appendToBatches(f32Boxes([{ expressId: 177, at: [0, 0, 0], size: 1, color: RED }]), gpu.device, gpu.pipeline); // rebuilds model 0
+    assert.deepEqual(frames.get(1), [0, 0, 0], 'model 1 has no bucket, but its pages draw in this frame');
   });
 
   it('give a highlight copy of a paged piece the page frame', async () => {

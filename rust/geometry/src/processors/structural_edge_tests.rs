@@ -239,3 +239,66 @@ fn closed_path_splits_only_at_the_joints_a_short_chamfer_cannot_serve() {
     // first again at the end), each with 8 vertices per point and 8 for caps.
     assert_eq!(mesh.vertex_count(), (2 * 8 + 8) + (5 * 8 + 8));
 }
+
+#[test]
+fn bends_past_a_quarter_turn_and_reversals_stay_closed_and_outward() {
+    let (c, s) = (100f64.to_radians().cos(), 100f64.to_radians().sin());
+    let (c2, s2) = (135f64.to_radians().cos(), 135f64.to_radians().sin());
+    let o = Point3::new(0.0, 0.0, 0.0);
+    let cases: [(&[Point3<f64>], Option<Vector3<f64>>); 4] = [
+        // Bends in a plane holding the default z: projection would flip y.
+        (&[o, Point3::new(1.0, 0.0, 0.0), Point3::new(1.0 + c, 0.0, s)], None),
+        (&[o, Point3::new(1.0, 0.0, 0.0), Point3::new(1.0 + c2, 0.0, s2)], None),
+        // An exact reversal: no miter, so the tube splits.
+        (&[o, Point3::new(2.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)], None),
+        // A closed loop whose projected Axis crosses over.
+        (&[o, Point3::new(1.0, 1.0, 0.0), Point3::new(2.0, 0.0, 0.0), o], Some(Vector3::x())),
+    ];
+    for (points, axis) in cases {
+        let volume = closed_outward_volume(&tube_mesh(points, axis, 0.05));
+        assert!(volume > 0.0, "volume {volume} for {points:?}");
+    }
+}
+
+#[test]
+fn random_polylines_mesh_closed_outward_tubes() {
+    // A fixed-seed sweep of short polylines (spans 0.02 to 1.02, any turn,
+    // with and without an Axis): every tube must be closed with each
+    // triangle wound the way its normals face.
+    let mut state = 0x9E37_79B9_7F4A_7C15u64;
+    let mut next = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state >> 11) as f64 / (1u64 << 53) as f64
+    };
+    for trial in 0..3000 {
+        let count = 3 + (next() * 3.0) as usize;
+        let mut points = vec![Point3::new(0.0, 0.0, 0.0)];
+        for _ in 1..count {
+            let direction = Vector3::new(next() - 0.5, next() - 0.5, next() - 0.5);
+            let Some(direction) = direction.try_normalize(1e-6) else { continue };
+            let last = *points.last().unwrap();
+            points.push(last + direction * (0.02 + next()));
+        }
+        let axis = (trial % 2 == 0).then(|| Vector3::new(next() - 0.5, next() - 0.5, next() - 0.5));
+        let mesh = tube_mesh(&points, axis.and_then(|axis| axis.try_normalize(1e-6)), 0.05);
+        let volume = std::panic::catch_unwind(|| closed_outward_volume(&mesh));
+        assert!(matches!(volume, Ok(v) if v > 0.0), "trial {trial}: {points:?} axis {axis:?}");
+    }
+}
+
+#[test]
+fn near_reversal_on_long_spans_splits_instead_of_growing_a_spike() {
+    // A 177° turn between 10 m spans: the miter would run about 38
+    // half-widths past the joint (x near 11.9); split, nothing passes
+    // x = 10 by more than the run-on and the section.
+    let mesh = tube_mesh(
+        &[Point3::new(0.0, 0.0, 0.0), Point3::new(10.0, 0.0, 0.0), Point3::new(0.0, 0.5, 0.0)],
+        None,
+        0.05,
+    );
+    assert!(closed_outward_volume(&mesh) > 0.0);
+    let max_x = mesh.positions.chunks_exact(3).map(|p| p[0]).fold(f32::MIN, f32::max);
+    assert!(max_x < 10.2, "spike to x = {max_x}");
+}

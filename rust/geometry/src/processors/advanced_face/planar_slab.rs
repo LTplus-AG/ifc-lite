@@ -37,8 +37,9 @@ impl PlanarPlan {
                 if reverse { mesh.add_triangle(a, c, b) } else { mesh.add_triangle(a, b, c) }
             }
         }
-        // Wall the caps' own boundary (edges of exactly one triangle), not the
-        // authored bounds, so a bound the triangulation dropped gets no wall.
+        // Wall the caps' own boundary (each directed edge whose reverse is not
+        // in the caps), not the authored bounds, so a bound the triangulation
+        // dropped gets no wall.
         // Caps wind about `normal`: `(b - a) x normal` points out of an edge.
         let directed = |t: &[u32]| [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])];
         let mut edges = std::collections::HashSet::with_capacity(indices.len());

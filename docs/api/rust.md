@@ -1077,10 +1077,9 @@ of its own. The `ifczip` feature is on by default and not built for wasm32.
 
 The worked example below is the crate-level doctest
 (`rust/processing/src/worked_example.md`, included by `src/lib.rs`), compiled
-and run by `cargo test --doc`; `tests/docs_worked_example.rs` fails if the two
-copies differ:
+and run by `cargo test --doc`, and stamped here by `pnpm docs:generate`:
 
-<!-- BEGIN worked example: rust/processing/src/worked_example.md -->
+<!-- BEGIN GENERATED: rust-worked-example -->
 ```rust
 use ifc_lite_processing::{
     extract_symbolic_data_with_provenance_in_frame, process, unwrap_ifczip, Features,
@@ -1113,28 +1112,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // the resolved placement, in the frame of `result.site_transform`.
     for storey in &structure.storeys {
         println!("{:?}: elevation {:?}, placement Z {:?}", storey.name, storey.elevation, storey.placement_z);
-}
+    }
 
-// One row per element per layer, the rows `data_model::DataModel::materials` holds.
-for layer in structure.materials.iter().filter(|row| row.kind == "IfcMaterialLayerSet") {
-    println!(
-        "#{} {:?} layer {}: {} {:?} m",
-        layer.element_id, layer.set_name, layer.layer_index, layer.material_name, layer.thickness
-    );
-}
+    // One row per element per layer, the rows `data_model::DataModel::materials` holds.
+    for layer in structure.materials.iter().filter(|row| row.kind == "IfcMaterialLayerSet") {
+        println!(
+            "#{} {:?} layer {}: {} {:?} m",
+            layer.element_id, layer.set_name, layer.layer_index, layer.material_name, layer.thickness
+        );
+    }
 
-if let Some(georef) = &result.metadata.georeferencing {
-    println!("{:?}: E {} N {}", georef.crs_name, georef.eastings, georef.northings);
-}
+    if let Some(georef) = &result.metadata.georeferencing {
+        println!("{:?}: E {} N {}", georef.crs_name, georef.eastings, georef.northings);
+    }
 
-let symbolic = extract_symbolic_data_with_provenance_in_frame(&bytes, result.frame)?;
-for axis in &symbolic.data().grid_axes {
-    println!("grid {} {:?}", axis.tag, axis.endpoints);
-}
-Ok(())
+    let symbolic = extract_symbolic_data_with_provenance_in_frame(&bytes, result.frame)?;
+    for axis in &symbolic.data().grid_axes {
+        println!("grid {} {:?}", axis.tag, axis.endpoints);
+    }
+    Ok(())
 }
 ```
-<!-- END worked example -->
+<!-- END GENERATED: rust-worked-example -->
 
 `ifc_lite_processing::scan::ScanClass::classify(keyword)` is the one table of STEP
 keywords a scan loop reacts to (styled items, relationships, project / site /

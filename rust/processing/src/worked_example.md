@@ -41,29 +41,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // the resolved placement, in the frame of `result.site_transform`.
     for storey in &structure.storeys {
         println!("{:?}: elevation {:?}, placement Z {:?}", storey.name, storey.elevation, storey.placement_z);
-}
-# assert_eq!(structure.storeys[1].elevation, Some(3.0));
-# assert_eq!(structure.storeys[1].placement_z, Some(4.5));
+    }
+#     assert_eq!(structure.storeys[1].elevation, Some(3.0));
+#     assert_eq!(structure.storeys[1].placement_z, Some(4.5));
 
-// One row per element per layer, the rows `data_model::DataModel::materials` holds.
-for layer in structure.materials.iter().filter(|row| row.kind == "IfcMaterialLayerSet") {
-    println!(
-        "#{} {:?} layer {}: {} {:?} m",
-        layer.element_id, layer.set_name, layer.layer_index, layer.material_name, layer.thickness
-    );
-}
-# assert_eq!(structure.materials[0].thickness, Some(0.24));
+    // One row per element per layer, the rows `data_model::DataModel::materials` holds.
+    for layer in structure.materials.iter().filter(|row| row.kind == "IfcMaterialLayerSet") {
+        println!(
+            "#{} {:?} layer {}: {} {:?} m",
+            layer.element_id, layer.set_name, layer.layer_index, layer.material_name, layer.thickness
+        );
+    }
+#     assert_eq!(structure.materials[0].thickness, Some(0.24));
 
-if let Some(georef) = &result.metadata.georeferencing {
-    println!("{:?}: E {} N {}", georef.crs_name, georef.eastings, georef.northings);
-}
-# assert_eq!(result.metadata.georeferencing.as_ref().and_then(|g| g.crs_name.as_deref()), Some("EPSG:2056"));
+    if let Some(georef) = &result.metadata.georeferencing {
+        println!("{:?}: E {} N {}", georef.crs_name, georef.eastings, georef.northings);
+    }
+#     assert_eq!(result.metadata.georeferencing.as_ref().and_then(|g| g.crs_name.as_deref()), Some("EPSG:2056"));
 
-let symbolic = extract_symbolic_data_with_provenance_in_frame(&bytes, result.frame)?;
-for axis in &symbolic.data().grid_axes {
-    println!("grid {} {:?}", axis.tag, axis.endpoints);
-}
-# assert_eq!(symbolic.data().grid_axes.len(), 2);
-Ok(())
+    let symbolic = extract_symbolic_data_with_provenance_in_frame(&bytes, result.frame)?;
+    for axis in &symbolic.data().grid_axes {
+        println!("grid {} {:?}", axis.tag, axis.endpoints);
+    }
+#     assert_eq!(symbolic.data().grid_axes.len(), 2);
+    Ok(())
 }
 ```

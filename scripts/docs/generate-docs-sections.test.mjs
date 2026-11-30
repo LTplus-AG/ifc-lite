@@ -58,6 +58,8 @@ function makeTree(readme) {
     'docs/api/typescript.md',
     'docs/guide/cli.md',
     'docs/guide/performance.md',
+    'docs/api/rust.md',
+    'rust/processing/src/worked_example.md',
   ]) {
     copyLf(rel, root);
   }
@@ -113,6 +115,38 @@ test('python-api drops the README title and points ./examples links at GitHub (#
         'See [the examples](https://github.com/LTplus-AG/ifc-lite/tree/main/rust/python/examples)' +
           ' and [triangles](https://github.com/LTplus-AG/ifc-lite/blob/main/rust/python/examples/triangles.py).',
       ),
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('rust-worked-example stamps the doctest without its hidden lines', () => {
+  const root = makeTree('# ifclite-geom\n\nbody\n');
+  try {
+    const example = [
+      '# One pass',
+      '',
+      '```',
+      'use ifc_lite_processing::process;',
+      '# fn main() {',
+      '#',
+      'let shown = 1;',
+      '#     assert_eq!(shown, 1);',
+      '# }',
+      '```',
+      '',
+    ].join('\n');
+    writeFileSync(join(root, 'rust', 'processing', 'src', 'worked_example.md'), example);
+    generate(root);
+    const page = readFileSync(join(root, 'docs', 'api', 'rust.md'), 'utf-8');
+    const region = page.slice(
+      page.indexOf('<!-- BEGIN GENERATED: rust-worked-example -->'),
+      page.indexOf('<!-- END GENERATED: rust-worked-example -->'),
+    );
+    assert.equal(
+      region,
+      '<!-- BEGIN GENERATED: rust-worked-example -->\n```rust\nuse ifc_lite_processing::process;\nlet shown = 1;\n```\n',
     );
   } finally {
     rmSync(root, { recursive: true, force: true });

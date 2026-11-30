@@ -23,6 +23,9 @@
  *   landing-bench (apps/landing/app.jsx)    — cross-engine benchmark rows
  *                                             stamped from the committed
  *                                             apps/landing/bench-data.json
+ *   rust-worked-example (docs/api/rust.md)  — the visible lines of the
+ *                                             doctest in
+ *                                             rust/processing/src/worked_example.md
  *
  * Modes (mirrors scripts/check-api-surface.mjs UX):
  *   node scripts/docs/generate-docs-sections.mjs           # rewrite (pnpm docs:generate)
@@ -296,6 +299,22 @@ function genPythonApi() {
   return body;
 }
 
+/**
+ * rust-worked-example: the doctest in `rust/processing/src/worked_example.md`,
+ * which `rust/processing/src/lib.rs` includes as crate docs, so
+ * `cargo test --doc` compiles and runs the example the page shows. Rustdoc's
+ * hidden lines (`#` alone or `# ` first) are left out, as rustdoc renders it.
+ */
+function genRustWorkedExample() {
+  const source = 'rust/processing/src/worked_example.md';
+  const lines = readFileSync(join(ROOT, source), 'utf-8').split('\n');
+  const open = lines.indexOf('```');
+  const close = open === -1 ? -1 : lines.indexOf('```', open + 1);
+  if (close === -1) throw new Error(`${source} has no fenced example`);
+  const visible = lines.slice(open + 1, close).filter((line) => line !== '#' && !line.startsWith('# '));
+  return ['```rust', ...visible, '```'].join('\n');
+}
+
 const REGIONS = [
   {
     name: 'package-index',
@@ -321,6 +340,11 @@ const REGIONS = [
     name: 'landing-bench',
     file: 'apps/landing/app.jsx',
     generate: () => genLandingBench(),
+  },
+  {
+    name: 'rust-worked-example',
+    file: 'docs/api/rust.md',
+    generate: () => genRustWorkedExample(),
   },
 ];
 

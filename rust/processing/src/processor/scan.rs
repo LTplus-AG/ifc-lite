@@ -122,13 +122,9 @@ pub(super) fn scan_entities(
     // (`IFCCARTESIANPOINT`) paid a failed compare, +1.47% entity-scan Ir on
     // FZK-Haus (perf ratchet, #12097).
     if req.features.model_structure {
-        while let Some((id, type_name, start, end)) = scanner.next_entity() {
-            scan.visit::<true>(id, type_name, start, end);
-        }
+        scan.walk::<true>(&mut scanner);
     } else {
-        while let Some((id, type_name, start, end)) = scanner.next_entity() {
-            scan.visit::<false>(id, type_name, start, end);
-        }
+        scan.walk::<false>(&mut scanner);
     }
     // The whole-file scan: refused ids (#3395) + a malformed stop (#3695).
     ifc_lite_core::report_scan_diagnostics(scanner.skipped_oversized_ids(), scanner.malformed_record_start().is_some());
@@ -165,9 +161,18 @@ pub(super) fn scan_entities(
 }
 
 impl Scan<'_, '_> {
+    /// Every record of the file through [`Self::visit`]. Out of line, one
+    /// copy per `STOREYS`, so each loop keeps the shape of a single one.
+    #[inline(never)]
+    fn walk<const STOREYS: bool>(&mut self, scanner: &mut EntityScanner<'_>) {
+        while let Some((id, type_name, start, end)) = scanner.next_entity() {
+            self.visit::<STOREYS>(id, type_name, start, end);
+        }
+    }
+
     /// One record: index it, feed the quick collector, then either stash its
-    /// span for a later phase or schedule it. `STOREYS` is
-    /// `Features::model_structure`, a const so the default loop has no test.
+    /// span for a later phase or schedule it. `STOREYS` mirrors
+    /// `Features::model_structure`.
     #[inline(always)]
     fn visit<const STOREYS: bool>(&mut self, id: u32, type_name: &str, start: usize, end: usize) {
         self.out.total_entities += 1;

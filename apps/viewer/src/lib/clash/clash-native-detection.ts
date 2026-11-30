@@ -69,7 +69,7 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
       const current = useViewerStore.getState();
       // Presets as they were when the run STARTED: an edit during the run must not relabel its findings.
       // The user's exclusion rules as they apply to this result now. Built off this tick (see the module).
-      void notifyClashRunComplete(res, { models: current.models, exclusionRules: current.clashExclusions, ...hostInputs });
+      void notifyClashRunComplete(res, { models: current.models, exclusionRules: current.clashExclusions, reviews: current.clashReviews, ...hostInputs });
     }
     return published;
   };

@@ -13,6 +13,12 @@
 
 import { readFileSync } from 'fs';
 import { join } from 'path';
+// The HTTP transport (User-Agent, transient-status retries, per-request
+// timeout) lives in ./crates-io-http.mjs; re-exported so every existing import
+// of this module keeps working unchanged.
+import { USER_AGENT, isTransientStatus, REQUEST_TIMEOUT_MS, BUDGET_SPENT_MESSAGE, cratesIoGet, sleep } from './crates-io-http.mjs';
+
+export { USER_AGENT, isTransientStatus, REQUEST_TIMEOUT_MS, BUDGET_SPENT_MESSAGE, sleep };
 
 // Dependency order: geometry depends on core; clash is dependency-free;
 // processing depends on core+geometry; ffi (cdylib C bindings) depends on
@@ -74,69 +80,6 @@ export function readWorkspaceVersion(rootDir) {
     throw new Error('Could not read [workspace.package] version from Cargo.toml');
   }
   return versionMatch[1];
-}
-
-// crates.io REFUSES requests that carry no User-Agent. Measured 2026-08-25:
-//
-//   GET /api/v1/crates/ifc-lite-core/6.0.0   without UA -> 403
-//                                            with    UA -> 200
-//
-// with the body "We require that all requests include a User-Agent header".
-// Drop this header and the release does not fail with something that reads
-// like a missing header: a 403 is not a 404, so `isPublished` throws, the
-// publish aborts partway through, and every verify run goes red. Set it on
-// EVERY crates.io request — the artifact download below included, where a
-// 403 renders identically to a missing artifact. `HEAD` on the download path
-// is refused as well; use `GET`.
-//
-// `scripts/lib/crates-io.test.mjs` asserts the header is present on both
-// calls, so deleting it fails the suite rather than the next release.
-export const USER_AGENT = 'ifc-lite-release (github.com/LTplus-AG/ifc-lite)';
-
-/**
- * Statuses crates.io recovers from on its own, as opposed to an answer about
- * the crate. Retrying a 429/5xx/timeout is the difference between riding out
- * a blip and aborting a release mid-list; retrying a 404 or a 403 would just
- * burn the budget on a definitive answer.
- */
-export function isTransientStatus(status) {
-  return status === 408 || status === 425 || status === 429 || status >= 500;
-}
-
-const REQUEST_RETRIES = 3;
-const REQUEST_RETRY_DELAY_MS = 2000;
-
-/**
- * One crates.io GET, retried on transient statuses and on transport-level
- * failures (a thrown `fetch` — DNS, reset connection, TLS) with a bounded,
- * linearly-backing-off budget. Anything definitive (2xx, 3xx, 404, 403…) is
- * returned to the caller on the first try.
- *
- * Before this existed a single 503 propagated out of `isPublished` into
- * `waitUntilInIndex`, which had no try/catch, and out to `process.exit(1)`
- * — aborting a release with some crates already published, i.e. producing
- * exactly the partial-publish state #3180/#3181 are about.
- */
-async function cratesIoGet(
-  url,
-  { fetchImpl = fetch, retries = REQUEST_RETRIES, retryDelayMs = REQUEST_RETRY_DELAY_MS, sleepFn = sleep } = {}
-) {
-  let lastError;
-  for (let attempt = 1; attempt <= retries; attempt++) {
-    let res;
-    try {
-      res = await fetchImpl(url, { headers: { 'User-Agent': USER_AGENT } });
-    } catch (err) {
-      lastError = new Error(`crates.io request to ${url} failed: ${err.message}`, { cause: err });
-      res = null;
-    }
-    if (res) {
-      if (!isTransientStatus(res.status)) return res;
-      lastError = new Error(`crates.io returned ${res.status} for ${url}`);
-    }
-    if (attempt < retries) await sleepFn(retryDelayMs * attempt);
-  }
-  throw lastError;
 }
 
 /**
@@ -329,16 +272,16 @@ export async function isArtifactFetchable(crate, ver, { fetchImpl = fetch, dlPat
  * 10x. The small crates are close; geometry is the one that decides it. At
  * this bound the poll can run ~132 times per crate, so adding the artifact
  * fetch would pull roughly 178MB for geometry alone.
+ *
+ * `opts.deadline` (absolute ms on `opts.nowFn`, default `Date.now`) reaches
+ * every one of the three GETs, so the budget is checked between them and
+ * cuts off their timeouts and retry waits, not only checked once per crate.
  */
 export async function isFullyPublished(crate, ver, fetchImpl = fetch, opts = {}) {
   const version = await fetchVersionRecord(crate, ver, fetchImpl, opts);
   if (version?.yanked !== false) return false;
   if (!(await isInSparseIndex(crate, ver, fetchImpl, opts))) return false;
   return isArtifactFetchable(crate, ver, { fetchImpl, dlPath: version.dl_path, ...opts });
-}
-
-export function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 /**

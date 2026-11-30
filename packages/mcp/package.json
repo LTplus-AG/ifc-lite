@@ -1,6 +1,6 @@
 {
   "name": "@ifc-lite/mcp",
-  "version": "0.34.0",
+  "version": "0.34.2",
   "mcpName": "io.github.LTplus-AG/ifc-lite",
   "description": "Model Context Protocol server for ifc-lite — agent-native BIM via MCP (stdio + Streamable HTTP)",
   "type": "module",
@@ -90,7 +90,7 @@
     "@types/node": "^26.6.6",
     "@types/ws": "^8.18.2",
     "ajv": "^8.17.1",
-    "esbuild": "catalog:",
+    "esbuild": "^0.28.2",
     "happy-dom": "^21.0.4",
     "typescript": "^6.0.3",
     "vitest": "^5.1.0"

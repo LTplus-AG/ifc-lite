@@ -246,6 +246,23 @@ jobs:
           else
             node scripts/check-release-late-changesets.mjs --context "${CONTEXT}" --base "${BASE}"
           fi
+      # PRE-MERGE PUBLISH GUARDS (scripts/check-publish-guards.mjs): a published
+      # package with a `catalog:` spec pnpm-workspace.yaml cannot resolve
+      # (packages/mcp, #12004), or a public package with no npm trusted
+      # publisher listed in scripts/npm-trusted-publishers.json (E404 on PUT,
+      # Release run 46256234582), fails the NEXT release after it merges.
+      # Dependency-free and a second or two, so it sits here with the other
+      # release gate. On push it annotates only, for the same reason as above.
+      - name: Check publish guards (catalog specs, npm trusted publishers)
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "${EVENT}" = push ]; then
+            node scripts/check-publish-guards.mjs \
+              || echo "Publish guards reported on push (annotations above); not failing 'changes' so the lanes still run."
+          else
+            node scripts/check-publish-guards.mjs
+          fi
       # THE RELEASE PR LEAN LANE (scripts/ci-release-lane.mjs). Same polarity
       # as the fast lane: only the exact output `lean` withholds the filter.
       # Before the no-op probe, which needs to know whether the lane holds now.

@@ -1,5 +1,15 @@
 # @ifc-lite/ids
 
+## 4.0.4
+
+### Patch Changes
+
+- [#11230](https://github.com/LTplus-AG/ifc-lite/pull/11230) [`136e57c`](https://github.com/LTplus-AG/ifc-lite/commit/136e57c5344406699a0ae715cf34ecf1b85c4c37) Thanks [@louistrue](https://github.com/louistrue)! - IDS attribute facets can now find `GlobalId` through patterns and enumerations, and check the presence of `OwnerHistory`, `ObjectPlacement`, and `Representation` on parsed and newly created entities. The parser's `extractAllEntityAttributes` accepts `{ includeDisplaySkipped: true }` to include populated attributes that the default display extraction omits. ([#10543](https://github.com/LTplus-AG/ifc-lite/issues/10543))
+
+- [#11231](https://github.com/LTplus-AG/ifc-lite/pull/11231) [`475783a`](https://github.com/LTplus-AG/ifc-lite/commit/475783a7941d4cf0b656214c8d702565e5de1b9d) Thanks [@louistrue](https://github.com/louistrue)! - Accept explicitly authored IDS specification names such as `Specification 3` and titles such as `Untitled IDS`. The audit now distinguishes XML-authored text from labels supplied by the parser for missing values. ([#10542](https://github.com/LTplus-AG/ifc-lite/issues/10542))
+- Updated dependencies [[`136e57c`](https://github.com/LTplus-AG/ifc-lite/commit/136e57c5344406699a0ae715cf34ecf1b85c4c37), [`82ec67a`](https://github.com/LTplus-AG/ifc-lite/commit/82ec67a330192ed20395dedfbf3496a7e4d00fab)]:
+  - @ifc-lite/parser@11.1.1
+
 ## 4.0.3
 
 ### Patch Changes

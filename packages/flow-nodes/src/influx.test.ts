@@ -29,6 +29,71 @@ describe('InfluxDB shared adapters (#8090)', () => {
       expect(() => queryRequest({ ...selection, ...patch })).toThrow();
     }
   });
+  it('#11991 matches series against another target attribute; shared names stay ambiguous', () => {
+    const latest = parseInfluxCsv(csv, selection, 'unrelated-token').latest;
+    const targets = [{ GlobalId: 'g1', Name: 'space', modelId: 'one' }, { GlobalId: 'g2', Name: 'hall', modelId: 'one' }, { GlobalId: 'g3', Name: 'hall', modelId: 'one' }];
+    const result = matchInfluxSeries(latest, targets, target => target.Name);
+    expect(result.matched.map(item => item.target.GlobalId)).toEqual(['g1']);
+    expect(result.ambiguous).toHaveLength(2);
+    expect(result.unmatched).toHaveLength(1);
+    // The default key is still GlobalId.
+    expect(matchInfluxSeries(latest, targets).matched).toHaveLength(0);
+  });
+  it('#11991 in Name mode a nameless element never matches a series tagged with its GlobalId', () => {
+    // A nameless element displays its GlobalId as Name, but its attribute Name is empty.
+    const latest = parseInfluxCsv(header + row('20', 'g-nameless', 'a'), selection, 'unrelated-token').latest;
+    const targets = [{ GlobalId: 'g-nameless', Name: 'g-nameless', attributeName: '' }];
+    const result = matchInfluxSeries(latest, targets, target => target.attributeName);
+    expect(result.matched).toHaveLength(0);
+    expect(result.unmatched).toHaveLength(1);
+    // Keying on the display Name would match: the bug the empty attribute and guard prevent.
+    expect(matchInfluxSeries(latest, targets, target => target.Name).matched).toHaveLength(1);
+  });
+  it('#11991 an empty target key never pairs with an untagged series', () => {
+    // The parser rejects an empty tag, so build the table directly.
+    const targets = [{ GlobalId: 'g-nameless', attributeName: '' }];
+    const untagged = { columns: [], key: 'ifc_guid', rows: [{ ifc_guid: '', _value: 1 }] } as unknown as Parameters<typeof matchInfluxSeries>[0];
+    const direct = matchInfluxSeries(untagged, targets, target => target.attributeName);
+    expect(direct.matched).toHaveLength(0);
+    expect(direct.unmatched).toHaveLength(1);
+  });
+  it('#11991 one series against two elements sharing a Name is ambiguous, not matched to the first', () => {
+    // A single `hall` series: only the duplicate TARGET can make this ambiguous.
+    const latest = parseInfluxCsv(header + row('20', 'space', 'a') + row('19', 'hall', 'b'), selection, 'unrelated-token').latest;
+    const targets = [{ GlobalId: 'g1', Name: 'space' }, { GlobalId: 'g2', Name: 'hall' }, { GlobalId: 'g3', Name: 'hall' }];
+    const result = matchInfluxSeries(latest, targets, target => target.Name);
+    expect(result.matched.map(item => item.target.GlobalId)).toEqual(['g1']);
+    expect(result.ambiguous).toHaveLength(1);
+    expect(result.ambiguous[0].ifc_guid).toBe('hall');
+    expect(result.unmatched).toHaveLength(0);
+  });
+  it('#11990 keeps the last hour by default and emits an absolute range when asked', () => {
+    const flux = (patch: Partial<InfluxSelection>) => JSON.parse(queryRequest({ ...selection, ...patch }).body).query as string;
+    expect(flux({})).toContain('range(start: -60m)');
+    expect(flux({ start: '2026-01-01T00:00:00Z', end: '2026-01-02T00:00:00+01:00' }))
+      .toContain('range(start: 2026-01-01T00:00:00Z, stop: 2026-01-02T00:00:00+01:00)');
+    expect(flux({ start: '2026-01-01T00:00:00Z' })).toContain('range(start: 2026-01-01T00:00:00Z)');
+    expect(flux({ start: '2026-01-01T00:00:00Z', end: '2026-01-02T00:00:00Z', maxSamples: 10000 })).toContain('limit(n: 10001)');
+  });
+  it('#11990 rejects empty, reversed, end-only, future-start and malformed ranges', () => {
+    const t0 = '2026-01-01T00:00:00Z';
+    expect(() => queryRequest({ ...selection, start: t0, end: t0 })).toThrow(/before/);
+    expect(() => queryRequest({ ...selection, start: '2026-01-02T00:00:00Z', end: t0 })).toThrow(/before/);
+    expect(() => queryRequest({ ...selection, end: t0 })).toThrow(/requires a start/);
+    // A JSON null from the agent schema is a supplied-but-malformed bound, not an absent one.
+    expect(() => queryRequest({ ...selection, start: null as unknown as string })).toThrow(/RFC 3339/);
+    expect(() => queryRequest({ ...selection, start: '2026-01-01T00:00:00Z', end: null as unknown as string })).toThrow(/RFC 3339/);
+    // No end means "until now": a start after now is an empty range.
+    expect(() => queryRequest({ ...selection, start: '2999-01-01T00:00:00Z' })).toThrow(/before its end/);
+    for (const start of ['', 'yesterday', '2026-01-01', '2026-01-01T00:00:00', '2026-01-01T00:00Z', '2026-01-01T24:00:00Z', '2026-02-30T00:00:00Z', '0050-01-01T00:00:00Z', '2026-13-01T00:00:00Z', '2026-01-01T00:00:00Z) |> drop(']) {
+      expect(() => queryRequest({ ...selection, start }), start).toThrow(/RFC 3339/);
+    }
+  });
+  it('#11990 orders nanosecond bounds that a Date would collapse and compares across offsets', () => {
+    expect(() => queryRequest({ ...selection, start: '2026-01-01T00:00:00.000000001Z', end: '2026-01-01T00:00:00.000000002Z' })).not.toThrow();
+    expect(() => queryRequest({ ...selection, start: '2026-01-01T00:00:00.000000002Z', end: '2026-01-01T00:00:00.000000001Z' })).toThrow(/before/);
+    expect(() => queryRequest({ ...selection, start: '2026-01-01T01:00:00+01:00', end: '2026-01-01T00:00:00Z' })).toThrow(/before/);
+  });
   it('#8297 accepts ordinary ASCII punctuation and rejects control bytes', () => {
     const request = queryRequest({ ...selection, bucket: 'ABC[]^_@' });
     expect(JSON.parse(request.body).query).toContain('from(bucket: "ABC[]^_@")');

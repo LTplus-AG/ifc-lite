@@ -1,5 +1,34 @@
 # @ifc-lite/viewer
 
+## 7.3.1
+
+### Patch Changes
+
+- Updated dependencies [[`ea6a034`](https://github.com/LTplus-AG/ifc-lite/commit/ea6a0348dc7b05fd5282be053a59a4fb3b0a13a5), [`48e1e1c`](https://github.com/LTplus-AG/ifc-lite/commit/48e1e1c0332ea391127ef2690bdf16a6a0eaf5d9)]:
+  - @ifc-lite/flow-nodes@0.14.0
+  - @ifc-lite/server-client@6.2.1
+  - @ifc-lite/mcp@0.34.2
+
+## 7.3.0
+
+### Minor Changes
+
+- [#11940](https://github.com/LTplus-AG/ifc-lite/pull/11940) [`11be9e6`](https://github.com/LTplus-AG/ifc-lite/commit/11be9e67c77e4ec58b3d5fd95dda136082120eac) Thanks [@louistrue](https://github.com/louistrue)! - Saved views and clash decisions for a host that embeds the viewer. `ClashReview` gains an optional `disposition`: `accepted` with `disposition: 'ignored'` records a clash the team decided is not a real clash. The review statuses are unchanged, so readers that do not know the field still see `accepted`. Run documents stay version 1 exactly as before: `ClashRunDocument`, `buildClashRunDocument`, `validateClashRunDocument` and `CLASH_RUN_DOCUMENT_JSON_SCHEMA` are unchanged, and the version 1 writer leaves a disposition out. Version 2 is a document format version, not a package major, and is additive: `buildAnyClashRunDocument` writes the same version 1 document unless a review carries a disposition, and then a `ClashRunDocumentV2`; `validateAnyClashRunDocument`, `getClashRunDocumentV2JsonSchema()` and the `AnyClashRunDocument` union read both, and `compareClashRunDocuments` and `carryForwardReviews` gain overloads that accept either version. In the viewer, the clash panel offers "Ignored" and stores it that way. The host configuration's `open.view` names a saved view (camera, visible models, hidden and isolated elements, section planes) shown once the configured models have loaded; `ViewerHandle.applyView` and `captureView` apply and read one in the same shape, and while a host listens with `onViewSaved` the View tab offers "Save view", which hands it the current view. Its run event keeps `document` exactly a version 1 `ClashRunDocument` (an Ignored decision appears there as accepted) and adds an optional `documentV2`, present only when a review decision carries a disposition: Ignored is visible only in `documentV2`. `onClashRunComplete` takes `delivery: 'on-submit'`, so a run reaches the host only when the user chooses "Submit to host" in the clash panel; `onClashDecision` hands the host each review decision with the findings of the run document it received, and `applyClashDecisions` shows the decisions a host stored without echoing them. A stock build embedded by a host reaches all of this through window messages once the configuration names `host.origin`; messages go to exactly that origin and only that window's messages are read.
+
+### Patch Changes
+
+- Updated dependencies [[`11be9e6`](https://github.com/LTplus-AG/ifc-lite/commit/11be9e67c77e4ec58b3d5fd95dda136082120eac), [`136e57c`](https://github.com/LTplus-AG/ifc-lite/commit/136e57c5344406699a0ae715cf34ecf1b85c4c37), [`475783a`](https://github.com/LTplus-AG/ifc-lite/commit/475783a7941d4cf0b656214c8d702565e5de1b9d), [`e04d0e4`](https://github.com/LTplus-AG/ifc-lite/commit/e04d0e4514d26b129318316011364378c53c42ce), [`5faf4ef`](https://github.com/LTplus-AG/ifc-lite/commit/5faf4ef2aed6723e880f185da364d97534e9e5d2), [`82ec67a`](https://github.com/LTplus-AG/ifc-lite/commit/82ec67a330192ed20395dedfbf3496a7e4d00fab), [`1a8e265`](https://github.com/LTplus-AG/ifc-lite/commit/1a8e2652a9940b4aeeedd22699a2a024e994a10c)]:
+  - @ifc-lite/clash@3.2.0
+  - @ifc-lite/ids@4.0.4
+  - @ifc-lite/parser@11.1.1
+  - @ifc-lite/flow-nodes@0.13.0
+  - @ifc-lite/mcp@0.34.1
+  - @ifc-lite/spatial@1.16.0
+  - @ifc-lite/ids-agent@0.3.7
+  - @ifc-lite/ids-authoring@0.3.12
+  - @ifc-lite/rules@0.8.8
+  - @ifc-lite/lists@3.3.7
+
 ## 7.2.2
 
 ### Patch Changes

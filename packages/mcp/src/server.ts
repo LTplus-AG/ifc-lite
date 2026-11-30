@@ -219,16 +219,16 @@ export class MCPServer implements ProtocolDomain {
    * or null for notifications. Side-effect notifications (progress, log) flow
    * through the attached sink, not the return value.
    */
-  async handleMessage(message: JsonRpcMessage): Promise<JsonRpcResponse | null> {
+  handleMessage(message: JsonRpcMessage): Promise<JsonRpcResponse | null> {
     return this.serve((connection) => connection.deliver(message), message);
   }
 
   /** A sessionless 2026-07-28 request (HTTP): its progress goes to `sink`, aborting `signal` cancels it. */
-  async handleStateless(message: JsonRpcMessage, sink: OutgoingMessageSink | null, signal: AbortSignal): Promise<JsonRpcResponse | null> {
+  handleStateless(message: JsonRpcMessage, sink: OutgoingMessageSink | null, signal: AbortSignal): Promise<JsonRpcResponse | null> {
     return this.serve((connection) => connection.deliverStateless(message, sink, signal), message);
   }
 
-  private serve(run: (connection: ProtocolConnection) => Promise<JsonRpcResponse | null>, message: JsonRpcMessage): Promise<JsonRpcResponse | null> | JsonRpcResponse | null {
+  private async serve(run: (connection: ProtocolConnection) => Promise<JsonRpcResponse | null>, message: JsonRpcMessage): Promise<JsonRpcResponse | null> {
     // A request racing detach (an HTTP session ended mid-POST) must not reopen the connection.
     if (!this.detached) return run(this.session ??= new ProtocolConnection(this, () => this.sink));
     return isJsonRpcRequest(message) ? errorResponse(message.id, JsonRpcErrorCode.InternalError, 'The server was detached from its connection') : null;

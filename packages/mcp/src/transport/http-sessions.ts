@@ -14,7 +14,7 @@ import type { ServerResponse } from 'node:http';
 import type { AuthScope } from '../auth/scope.js';
 import type { MCPServer, OutgoingMessageSink } from '../server.js';
 import { draftCount } from '../tools/layer-store.js';
-import { pickReclaimable, sameScope, sendSessionCapacity, DEFAULT_MAX_SESSIONS, DEFAULT_SESSION_IDLE_MS, type SessionCapacityOptions } from './http-helpers.js';
+import { pickReclaimable, sameScope, sendJson, sendSessionCapacity, DEFAULT_MAX_SESSIONS, DEFAULT_SESSION_IDLE_MS, type SessionCapacityOptions } from './http-helpers.js';
 import type { SessionFactory } from './http.js';
 
 export interface Session {
@@ -133,9 +133,5 @@ export async function busy<R>(session: Session, run: () => Promise<R>): Promise<
 
 export function refuseSession(res: ServerResponse, why: Refusal): void {
   if (why === 'capacity') return sendSessionCapacity(res);
-  res.statusCode = 500;
-  res.setHeader('Content-Type', 'application/json');
-  res.end(JSON.stringify({
-    error: 'sessionFactory must construct the MCPServer with the provided sessionId (createMCPServer({ sessionId }))',
-  }));
+  sendJson(res, 500, { error: 'sessionFactory must construct the MCPServer with the provided sessionId (createMCPServer({ sessionId }))' });
 }

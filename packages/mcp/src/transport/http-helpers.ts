@@ -162,6 +162,30 @@ export function writeSse(res: ServerResponse, message: unknown): void {
   res.write(`data: ${JSON.stringify(message)}\n\n`);
 }
 
+/** Answers 200 as an event stream; events follow with `writeSse`. */
+export function startSse(res: ServerResponse): void {
+  res.statusCode = 200;
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+}
+
+export function acceptsSse(req: IncomingMessage): boolean {
+  return (req.headers.accept ?? '').toLowerCase().includes('text/event-stream');
+}
+
+/** A single-valued request header. */
+export function header(req: IncomingMessage, name: string): string | undefined {
+  const value = req.headers[name];
+  return typeof value === 'string' ? value : undefined;
+}
+
+export function sendJson(res: ServerResponse, status: number, body: unknown): void {
+  res.statusCode = status;
+  res.setHeader('Content-Type', 'application/json');
+  res.end(JSON.stringify(body));
+}
+
 /** Reads the request body; `holder` counts as busy while the upload runs and active when it ends, however it ends. */
 export async function readBody(req: IncomingMessage, max: number, holder?: { inFlight: number; lastSeen: number }): Promise<string> {
   if (holder) holder.inFlight++;

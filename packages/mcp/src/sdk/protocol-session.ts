@@ -262,6 +262,11 @@ export class ProtocolSession {
     return this.transport.handshakeSent;
   }
 
+  /** Whether request `id` is in flight on this session. */
+  isWaiting(id: string | number): boolean {
+    return this.transport.isWaiting(id);
+  }
+
   /** One inbound message; resolves with the response, or null for notifications. */
   deliver(message: JsonRpcMessage): Promise<JsonRpcResponse | null> {
     return this.transport.deliver(message);

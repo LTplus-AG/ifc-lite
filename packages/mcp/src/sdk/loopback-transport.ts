@@ -95,6 +95,11 @@ export class LoopbackTransport implements Transport {
     }
   }
 
+  /** Whether request `id` is waiting for its response. */
+  isWaiting(id: JsonRpcId): boolean {
+    return this.waiting.has(id);
+  }
+
   /**
    * The protocol layer aborted request `id` and will send no response: free
    * the id for reuse now. Calling the returned callback immediately settles

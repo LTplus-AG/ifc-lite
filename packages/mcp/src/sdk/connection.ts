@@ -21,6 +21,12 @@ import { classifyEra } from './era.js';
 import type { LoopbackSink } from './loopback-transport.js';
 import { ProtocolSession, type ProtocolDomain } from './protocol-session.js';
 
+function isCancelFor(message: JsonRpcMessage, session: ProtocolSession): boolean {
+  if (!isJsonRpcNotification(message) || message.method !== 'notifications/cancelled') return false;
+  const id = (message.params as { requestId?: unknown } | undefined)?.requestId;
+  return (typeof id === 'string' || typeof id === 'number') && session.isWaiting(id);
+}
+
 export class ProtocolConnection {
   /** 2025 era; unsolicited notifications (list_changed, resources/updated, log lines) go only here. */
   private readonly legacy: ProtocolSession;
@@ -45,9 +51,8 @@ export class ProtocolConnection {
       this.modern ??= new ProtocolSession(this.domain, this.sink, 'modern');
       return this.modern.deliver(message);
     }
-    // A cancel without an envelope may name a 2026-07-28 request; an unknown id is ignored.
-    if (this.modern && isJsonRpcNotification(message) && message.method === 'notifications/cancelled') void this.modern.deliver(message);
-    return this.legacy.deliver(message);
+    // A cancel without an envelope goes to whichever session runs the request it names.
+    return (this.modern && isCancelFor(message, this.modern) ? this.modern : this.legacy).deliver(message);
   }
 
   /**

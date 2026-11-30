@@ -30,7 +30,7 @@ import { JsonRpcErrorCode } from '../protocol/index.js';
 import { MCPServer, OutgoingMessageSink } from '../server.js';
 import { AuthScope } from '../auth/scope.js';
 import { classifyEra } from '../sdk/era.js';
-import { assertSessionLimits, jsonAnswer, parseHostHeader, readBody, sameScope, sendUnknownSession, writeSse, setCors, type SessionCapacityOptions } from './http-helpers.js';
+import { acceptsSse, assertSessionLimits, jsonAnswer, parseHostHeader, readBody, sameScope, sendJson, sendUnknownSession, startSse, writeSse, setCors, type SessionCapacityOptions } from './http-helpers.js';
 import { busy, refuseSession, SessionTable, type Session } from './http-sessions.js';
 import { eraHeaders, isModernHeader, serveStateless } from './http-stateless.js';
 
@@ -228,12 +228,7 @@ export class HttpTransport {
     }
 
     const route = classifyEra(message, eraHeaders(req));
-    if (route.era === 'rejected') {
-      res.statusCode = route.httpStatus;
-      res.setHeader('Content-Type', 'application/json');
-      res.end(JSON.stringify(route.response));
-      return;
-    }
+    if (route.era === 'rejected') return sendJson(res, route.httpStatus, route.response);
     if (route.era === 'modern') {
       // A 2026-07-28 notification needs nothing from us: cancelling is closing the request's stream.
       if (!('id' in message)) { res.statusCode = 202; res.end(); return; }
@@ -280,13 +275,9 @@ export class HttpTransport {
       res.setHeader('Mcp-Session-Id', session.id);
     }
 
-    const accept = (req.headers.accept ?? '').toLowerCase();
-    if (accept.includes('text/event-stream')) {
+    if (acceptsSse(req)) {
       // SSE upgrade — used for long-running ops that need progress streaming.
-      res.statusCode = 200;
-      res.setHeader('Content-Type', 'text/event-stream');
-      res.setHeader('Cache-Control', 'no-cache, no-transform');
-      res.setHeader('Connection', 'keep-alive');
+      startSse(res);
       // Tracked before the dispatch so a client that leaves mid-call is removed.
       this.trackSse(session, res);
       const response = await busy(session, () => session.server.handleMessage(message));
@@ -304,10 +295,7 @@ export class HttpTransport {
   }
 
   private openSse(session: Session, res: ServerResponse): void {
-    res.statusCode = 200;
-    res.setHeader('Content-Type', 'text/event-stream');
-    res.setHeader('Cache-Control', 'no-cache, no-transform');
-    res.setHeader('Connection', 'keep-alive');
+    startSse(res);
     res.write(': connected\n\n');
     this.trackSse(session, res);
     const ka = setInterval(() => res.write(': keepalive\n\n'), 15_000);

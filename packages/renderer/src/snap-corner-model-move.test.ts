@@ -16,8 +16,10 @@ import { Renderer } from './index.js';
 import type { Scene } from './scene.js';
 import type { Mesh } from './types.js';
 import { ManualIdleHost } from './snap-idle-test-host.js';
+import { PointCloudRenderer } from './pointcloud/point-cloud-renderer.js';
 
-(globalThis as Record<string, unknown>).GPUBufferUsage = { COPY_DST: 1, INDEX: 2, VERTEX: 4 };
+(globalThis as Record<string, unknown>).GPUBufferUsage = { COPY_SRC: 4, COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64, STORAGE: 128 };
+(globalThis as Record<string, unknown>).GPUShaderStage ??= { VERTEX: 1, FRAGMENT: 2 };
 
 type V3 = [number, number, number];
 
@@ -112,5 +114,31 @@ describe('screen-corner search while another model is moved (#12125)', () => {
       assert.ok(!stale || Math.abs(stale.position.x - 1) > 1e-4, 'no corner is offered where the model was');
     }
     now.mock.restore();
+  });
+
+  it('moving a scan leaves the mesh corner markers and grid alone', () => {
+    const { renderer, camera, scene } = makeRenderer();
+    const device = { limits: { maxBufferSize: 1 << 28, maxStorageBufferBindingSize: 1 << 28, maxComputeWorkgroupsPerDimension: 65535 },
+      createBindGroupLayout: () => ({}), createPipelineLayout: () => ({}), createShaderModule: () => ({}), createRenderPipeline: () => ({}),
+      createBindGroup: () => ({}), createBuffer: ({ size }: GPUBufferDescriptor) => ({ size, destroy() {} }), queue: { writeBuffer() {} },
+    } as unknown as GPUDevice;
+    (renderer as unknown as { pointCloudRenderer: PointCloudRenderer }).pointCloudRenderer = new PointCloudRenderer(device, 'rgba8unorm', 'depth32float', 1);
+    const scan = renderer.beginPointCloudStream({ expressId: 2, modelIndex: 2 });
+    renderer.appendPointCloudChunk(scan, { pointCount: 1, positions: new Float32Array([-15, -10, 0]), classifications: new Uint8Array([2]),
+      bbox: { min: [-15, -10, 0], max: [-15, -10, 0] } }, 'node-0');
+    addRegular(scene, box(1000, 1, [0, 0, 0], [1, 1, 1]));
+    const idle = new ManualIdleHost();
+    const corner = camera.projectToScreen({ x: 1, y: 1, z: 1 }, 800, 600)!;
+    const pick = () => renderer.raycastSceneMagnetic(corner.x + 3, corner.y + 3,
+      { edge: null, meshExpressId: null, lockStrength: 0 },
+      { isolatedIds: new Set([1000]), snapOptions: { snapToVertices: true, snapToEdges: true,
+        screenCornerSnap: { markers: true, settleMs: 0, idleHost: idle } } });
+    pick(); idle.drain();
+    assert.equal(pick().snapTarget?.expressId, 1000);
+    assert.ok(renderer.cornerMarkers.get());
+    renderer.setPointCloudTranslation(scan, [3, 0, 0]); // a Reposition hover over a scan model
+    assert.ok(renderer.cornerMarkers.get(), 'moving a scan withdrew the mesh corner markers');
+    pick(); idle.drain();
+    assert.equal(pick().snapTarget?.expressId, 1000, 'the mesh corner snaps again after one idle pause');
   });
 });

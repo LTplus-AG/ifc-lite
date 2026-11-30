@@ -39,6 +39,8 @@ it('drops the requested export dialog once the models it was opened over are gon
   assert.ok(runner!.dialog, 'requested again over the model now loaded');
   act(() => useViewerStore.setState(fixtureModels(fixtureModel('reopened'))));
   assert.equal(runner!.dialog, null, 'a reopen drops it');
+  act(() => useViewerStore.setState(fixtureModels(fixtureModel('beside'))));
+  assert.equal(runner!.dialog, null, 'a model reloaded under the old id does not bring the dropped dialog back');
 });
 
 it('keys each legacy single-model load by its own geometry, so a legacy reopen is another model', () => {

@@ -90,6 +90,8 @@ export function useExportRunner(surface: ExportSurface = 'palette') {
   // none of the models it was opened over is loaded (a reopen, a reset), it goes.
   const modelIds = useViewerStore(selectModelIds);
   const stale = requested !== null && requested.over !== '' && !overlaps(requested.over, modelIds);
+  // A stale request is dropped for good: a model loaded later under one of its ids must not bring the old dialog back.
+  useEffect(() => { if (stale) setRequested(null); }, [stale]);
 
   const runExport = useCallback((request: ExportRequest) => {
     if (request.id === 'extension') {

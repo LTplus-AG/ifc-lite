@@ -1,5 +1,13 @@
 # @ifc-lite/cli
 
+## 0.49.2
+
+### Patch Changes
+
+- Updated dependencies [[`ea6a034`](https://github.com/LTplus-AG/ifc-lite/commit/ea6a0348dc7b05fd5282be053a59a4fb3b0a13a5)]:
+  - @ifc-lite/flow-nodes@0.14.0
+  - @ifc-lite/mcp@0.34.2
+
 ## 0.49.1
 
 ### Patch Changes

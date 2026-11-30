@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 // Committed viewer demo sample, so this never needs `pnpm fixtures`.
-const SAMPLE_IFC = resolve(__dirname, '../../../../apps/viewer/public/samples/building-architecture.ifc');
+const SAMPLE_IFC = resolve(__dirname, '../../../../apps/viewer/public/samples/hello-wall.ifc');
 const CASE_TIMEOUT_MS = 300_000;
 
 let outDir: string | undefined;

@@ -9,15 +9,10 @@
  *   export m.ifc --format csv --out --type IfcWall   wrote a file named `--type`
  *   export m.ifc --format csv --out                  wrote to stdout
  *   create wall --out a.ifc --out b.ifc              silently wrote a.ifc only
- *
- * A NAMESPACE import: `checkOutFlag` is new, and a named import of a missing
- * export would fail the file at load rather than at the assertions.
  */
 
 import { describe, it, expect } from 'vitest';
-import * as outFlags from './out-flag-commands.js';
-
-const check = (args: string[]): string | null | undefined => outFlags.checkOutFlag?.(args);
+import { checkOutFlag as check } from './out-flag-commands.js';
 
 const model = 'm.ifc';
 

@@ -39,6 +39,11 @@ export const LEGACY_VERSIONS: readonly string[] = [
   ...newestFirst([...SUPPORTED_PROTOCOL_VERSIONS].filter((v) => v !== PROTOCOL_VERSION && !isModern(v))),
 ];
 
+/** Whether `version` is a revision we serve per request (an `MCP-Protocol-Version` value or an envelope claim). */
+export function isModernVersion(version: string | undefined): boolean {
+  return version !== undefined && MODERN_VERSIONS.includes(version);
+}
+
 export type Era = 'legacy' | 'modern';
 
 /** HTTP request headers the classification cross-checks against the body. */
@@ -59,7 +64,7 @@ const MODERN: EraRoute = { era: 'modern' };
 export function classifyEra(message: JsonRpcMessage, headers: EraHeaders = {}): EraRoute {
   if (!isJSONRPCRequest(message) && !isJSONRPCNotification(message)) {
     // Named 2026-07-28 in the header: a sessionless client, so it gets a JSON-RPC answer.
-    if (headers.protocolVersion !== undefined && MODERN_VERSIONS.includes(headers.protocolVersion.trim())) {
+    if (isModernVersion(headers.protocolVersion?.trim())) {
       const id = 'id' in message && (typeof message.id === 'string' || typeof message.id === 'number') ? message.id : null;
       return { era: 'rejected', response: errorResponse(id, ProtocolErrorCode.InvalidRequest, 'Invalid JSON-RPC request'), httpStatus: 400 };
     }
@@ -83,7 +88,7 @@ export function classifyEra(message: JsonRpcMessage, headers: EraHeaders = {}): 
   // those never had an envelope. `supported` lists only what an envelope may
   // name (as the SDK's own entry does); 2025 clients find theirs through initialize.
   const requested = outcome.classification.revision;
-  if (requested === undefined || !MODERN_VERSIONS.includes(requested)) {
+  if (!isModernVersion(requested)) {
     const error = new UnsupportedProtocolVersionError({ supported: [...MODERN_VERSIONS], requested: requested ?? 'unknown' });
     return { era: 'rejected', response: errorResponse(id, error.code, error.message, error.data), httpStatus: 400 };
   }

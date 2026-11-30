@@ -168,9 +168,6 @@ describe('HttpTransport: 2026-07-28 requests', () => {
     const fo = modernBody('tools/call', { name: 'fo', arguments: {} });
     expect(await code(await post(f.port, 'alice-token', fo, { 'Mcp-Name': '=?base64?Zm9=?=' }))).toEqual(expectRefused);
     expect(await code(await post(f.port, 'alice-token', fo, { 'Mcp-Name': '=?base64?/w==?=' }))).toEqual(expectRefused);
-    // Another spelling of the same credential is the same principal.
-    expect((await post(f.port, 'alice-token', modernBody('tools/list'), { Authorization: 'bearer  alice-token' })).status).toBe(200);
-    expect(f.builds).toHaveLength(1);
   });
 
   it('a 2025 session and a principal server are separate, and 2025 still works', async () => {

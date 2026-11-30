@@ -21,7 +21,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { JsonRpcMessage, JsonRpcRequest, JsonRpcResponse } from '../protocol/index.js';
 import { errorResponse } from '../protocol/jsonrpc.js';
-import { MODERN_VERSIONS, modernHttpStatus, type EraHeaders } from '../sdk/era.js';
+import { isModernVersion, modernHttpStatus, type EraHeaders } from '../sdk/era.js';
 import type { MCPServer } from '../server.js';
 import { acceptsSse, header, jsonAnswer, sendJson, startSse, writeSse } from './http-helpers.js';
 
@@ -72,8 +72,7 @@ export function headerMismatch(message: JsonRpcRequest, headers: EraHeaders): Js
 
 /** Whether `MCP-Protocol-Version` names a revision we serve without a session. */
 export function isModernHeader(req: IncomingMessage): boolean {
-  const version = header(req, 'mcp-protocol-version')?.trim();
-  return version !== undefined && MODERN_VERSIONS.includes(version);
+  return isModernVersion(header(req, 'mcp-protocol-version')?.trim());
 }
 
 /**

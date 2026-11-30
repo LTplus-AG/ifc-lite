@@ -45,6 +45,12 @@ describe('a value flag before the input is not read as the input (#12143 follow-
     expect(result.stdout).toMatch(/\b1\b/);
   }, 150_000);
 
+  it('query with an empty model path is a usage error, as before', () => {
+    const result = run('query', '', '--type', 'IfcWall');
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/Usage: ifc-lite query/);
+  }, 150_000);
+
   it('props --id N m.ifc', () => {
     const result = run('props', '--id', '1222', SAMPLE);
     expect(result.status, result.stderr).toBe(0);

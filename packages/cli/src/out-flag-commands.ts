@@ -24,19 +24,19 @@ export const COMMANDS_WITH_OUT = new Set([
  * `ext` would instead let `ext verify b.iflx --out r.json` exit 0 having
  * written nothing, the silent case #5528 removed.
  */
-export const SUBCOMMANDS_WITH_OUT: Readonly<Record<string, ReadonlySet<string>>> = {
-  ext: new Set(['keygen', 'pack', 'sign']),
-  layer: new Set(['bake']),
-};
+export const SUBCOMMANDS_WITH_OUT: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ['ext', new Set(['keygen', 'pack', 'sign'])],
+  ['layer', new Set(['bake'])],
+]);
 
 /** Whether `command` (with its own `args`, subcommand first) writes to `--out`. */
 export function takesOut(command: string, args: readonly string[]): boolean {
-  return COMMANDS_WITH_OUT.has(command) || (SUBCOMMANDS_WITH_OUT[command]?.has(args[0]) ?? false);
+  return COMMANDS_WITH_OUT.has(command) || (SUBCOMMANDS_WITH_OUT.get(command)?.has(args[0]) ?? false);
 }
 
 /** The commands and subcommands that take `--out`, for a refusal message. */
 export function describeOutCommands(): string {
-  const subcommands = Object.entries(SUBCOMMANDS_WITH_OUT)
+  const subcommands = [...SUBCOMMANDS_WITH_OUT]
     .flatMap(([command, subs]) => [...subs].map((sub) => `${command} ${sub}`));
   return [...COMMANDS_WITH_OUT, ...subcommands].sort().join(', ');
 }

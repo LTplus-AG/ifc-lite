@@ -12,7 +12,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { checkOutFlag as check } from './out-flag-commands.js';
+import { checkOutFlag as check, takesOut } from './out-flag-commands.js';
 
 const model = 'm.ifc';
 
@@ -38,5 +38,17 @@ describe('checkOutFlag refuses an --out that is not a path', () => {
   });
   it('a repeated --out', () => {
     expect(check(['wall', '--out', 'a.ifc', '--out', 'b.ifc'])).toMatch(/2 times/);
+  });
+});
+
+describe('takesOut', () => {
+  it('allows --out for ext keygen but not ext verify (#12143)', () => {
+    expect(takesOut('ext', ['keygen', '--out', 'k'])).toBe(true);
+    expect(takesOut('ext', ['verify', 'b.iflx'])).toBe(false);
+  });
+  it('treats a command named like an Object.prototype member as an ordinary unknown command', () => {
+    for (const command of ['constructor', 'toString', 'hasOwnProperty', '__proto__']) {
+      expect(takesOut(command, ['x'])).toBe(false);
+    }
   });
 });

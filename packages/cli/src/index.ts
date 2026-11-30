@@ -92,8 +92,9 @@ async function main(): Promise<void> {
   activeCommand = command;
   const commandArgs = splitInlineOut(args.slice(1));
 
-  if (commandArgs.includes('--out') && !takesOut(command, commandArgs)) {
-    const named = SUBCOMMANDS_WITH_OUT[command] && commandArgs[0] && !commandArgs[0].startsWith('-') ? `${command} ${commandArgs[0]}` : command;
+  // A help request is answered, not refused (the --out check below does the same).
+  if (commandArgs.includes('--out') && !wantsHelp && !takesOut(command, commandArgs)) {
+    const named = SUBCOMMANDS_WITH_OUT.has(command) && commandArgs[0] && !commandArgs[0].startsWith('-') ? `${command} ${commandArgs[0]}` : command;
     fatal(
       `\`${named}\` does not write to a file: it has no --out. ` +
         `Redirect its output instead, e.g. \`ifc-lite ${command} ... > out.json\`. ` +

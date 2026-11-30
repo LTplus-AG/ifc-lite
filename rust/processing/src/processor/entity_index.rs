@@ -42,11 +42,16 @@ impl ProcessingIndex {
         decoder
     }
 
-    /// Every indexed span, in no particular order: for each id, the last
-    /// record declaring it (#7682).
+    /// Every indexed span in ascending id order, close to file order, so a
+    /// sweep reads the source front to back: for each id, the last record
+    /// declaring it (#7682).
     pub(super) fn for_each_span(&self, mut f: impl FnMut((usize, usize))) {
         match self {
-            Self::Hash(index) => index.spans.values().for_each(|&span| f(span)),
+            Self::Hash(index) => {
+                let mut spans: Vec<(u32, (usize, usize))> = index.spans.iter().map(|(&id, &span)| (id, span)).collect();
+                spans.sort_unstable_by_key(|&(id, _)| id);
+                spans.into_iter().for_each(|(_, span)| f(span));
+            }
             // Parallel columns: no binary search per id, as `lookup` would do.
             Self::Columnar(index) => index.starts().iter().zip(index.lengths()).for_each(|(&start, &length)| {
                 let start = start as usize;

@@ -258,8 +258,8 @@ fn a_duplicated_storey_id_does_not_hide_the_record_the_index_names() {
     assert_eq!(storey_ids(&structure), [50, 60], "the shadowed #70 is not a storey");
 }
 
-/// The model structure and the quick bootstrap share their scan-time state
-/// (#12097); each event still fires only when its own flag asks for it.
+/// The model structure and the quick bootstrap are independent outputs
+/// (#12097): each event fires only when its own flag asks for it.
 #[test]
 fn the_structure_and_the_bootstrap_each_fire_only_when_asked() {
     for (bootstrap, structure) in [(false, true), (true, false), (true, true)] {
@@ -288,4 +288,15 @@ fn an_injected_index_reports_the_storeys_the_inline_one_does() {
         let index = std::sync::Arc::new(ifc_lite_core::build_entity_index(content.as_bytes()));
         assert_eq!(ids(request(true).index(index)), ids(request(true)));
     }
+}
+
+/// The storey sweep reads every span an injected index holds; one that runs
+/// past the content is skipped, never sliced (a panic aborts a release build).
+#[test]
+fn an_injected_span_past_the_content_is_skipped() {
+    let mut index = ifc_lite_core::build_entity_index(MM_MODEL.as_bytes());
+    index.insert(999_999, (MM_MODEL.len() - 4, MM_MODEL.len() + 100));
+    let mut sink = Collect::default();
+    process(MM_MODEL.as_bytes(), &request(true).index(std::sync::Arc::new(index)), &mut sink);
+    assert_eq!(storey_ids(&sink.structure.unwrap()), [50, 60, 70]);
 }

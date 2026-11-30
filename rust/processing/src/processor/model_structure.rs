@@ -79,11 +79,13 @@ pub(super) fn collect(
 ) -> ModelStructure {
     let mut storey_spans = Vec::new();
     index.for_each_span(|(start, end)| {
-        if StepRecord::parse(&content[start..end]).is_some_and(|record| record.keyword_is(b"IFCBUILDINGSTOREY")) {
+        // An injected index's span past the content is skipped, not sliced.
+        let record = content.get(start..end).and_then(StepRecord::parse);
+        if record.is_some_and(|record| record.keyword_is(b"IFCBUILDINGSTOREY")) {
             storey_spans.push((start, end));
         }
     });
-    storey_spans.sort_unstable();
+    storey_spans.sort_unstable(); // file order; ids need not follow it
     let mut data = index.decoder(content);
     let storeys = storey_spans
         .into_iter()

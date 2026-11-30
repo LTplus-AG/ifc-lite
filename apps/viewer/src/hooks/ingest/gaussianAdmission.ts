@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
+import type { CaptureFormat as GaussianCaptureFormat } from '@/lib/analytics-capture-events';
 import { isGlbHead, probeGltfSplat, type GltfSplatLayout } from './gaussianGltf.js';
 import { captureLimitBreach, shDegreeForRestColumns, type GaussianLimitBreach } from './gaussianLaunchLimits.js';
 
@@ -16,7 +17,7 @@ const SCALAR_BYTES: Readonly<Record<string, number>> = {
 const DECODE_DIRECTIVES = ['ply', 'format', 'element', 'property', 'comment', 'end_header'];
 const DECODE_TYPES = ['char', 'uchar', 'short', 'ushort', 'int', 'uint', 'float', 'double'];
 
-export type GaussianCaptureFormat = 'gaussian-ply' | 'splat' | 'gltf-splat';
+export type { CaptureFormat as GaussianCaptureFormat } from '@/lib/analytics-capture-events';
 
 export type GaussianAdmission =
   | { kind: 'ordinary' }
@@ -46,15 +47,15 @@ function headerEnd(text: string): number {
   return marker < 0 ? 0 : text.indexOf('\n', marker) + 1;
 }
 
+type Capture = Extract<GaussianAdmission, { kind: 'capture' }>;
 type GaussianDecodeAdmission = Exclude<GaussianAdmission, { kind: 'capture' }>
-  | (Extract<GaussianAdmission, { kind: 'capture' }> & { recordStride: number; layout?: GltfSplatLayout });
+  | (Capture & { format: 'gltf-splat'; layout: GltfSplatLayout })
+  | (Capture & { format: 'gaussian-ply' | 'splat'; recordStride: number });
 
 /** Keep the public admission result stable; decode uses the same validated layout. */
 export async function inspectGaussianAdmission(file: File, head: ArrayBuffer): Promise<GaussianAdmission> {
   const result = await inspectGaussianLayout(file, head, false);
-  if (result.kind === 'invalid') {
-    return { ...result, format: isGlbHead(head) ? 'gltf-splat' : new TextDecoder().decode(head).startsWith('ply') ? 'gaussian-ply' : 'splat' };
-  }
+  if (result.kind === 'invalid') return { ...result, format: result.format ?? (new TextDecoder().decode(head).startsWith('ply') ? 'gaussian-ply' : 'splat') };
   if (result.kind !== 'capture') return result;
   const { kind, format, count, shDegree } = result;
   return { kind, format, count, shDegree };
@@ -63,13 +64,14 @@ export async function inspectGaussianAdmission(file: File, head: ArrayBuffer): P
 /** A GLB is a capture only when a primitive carries KHR_gaussian_splatting; any other GLB stays ordinary. */
 async function inspectGltfLayout(file: File): Promise<GaussianDecodeAdmission> {
   const probe = await probeGltfSplat(file);
-  if (probe.kind !== 'splat') return probe.kind === 'none' ? { kind: 'ordinary' } : probe;
-  const oversize = captureLimitBreach(file.size, 0, 0);
-  if (oversize) return { kind: 'invalid', reason: BREACH_REASON[oversize.limit], breach: oversize };
+  if (probe.kind === 'none') return { kind: 'ordinary' };
+  if (probe.kind === 'invalid') return { ...probe, format: 'gltf-splat' };
   const { layout } = probe;
-  const columns = 14 + 3 * ((layout.shDegree + 1) ** 2 - 1);
-  return limits(file.size, layout.count, columns, layout.shDegree)
-    ?? { kind: 'capture', format: 'gltf-splat', count: layout.count, shDegree: layout.shDegree, recordStride: layout.recordBytes, layout };
+  const oversize = captureLimitBreach(file.size, 0, 0);
+  // PLY-named decoded columns: 14 base plus the SH rest coefficients.
+  const refused = oversize ? { kind: 'invalid' as const, reason: BREACH_REASON[oversize.limit], breach: oversize }
+    : limits(file.size, layout.count, 14 + 3 * ((layout.shDegree + 1) ** 2 - 1), layout.shDegree);
+  return refused ? { ...refused, format: 'gltf-splat' } : { kind: 'capture', format: 'gltf-splat', count: layout.count, shDegree: layout.shDegree, layout };
 }
 
 /** Reads at most 64 KiB, never the body. Framing checks are not payload decoding/validation. */

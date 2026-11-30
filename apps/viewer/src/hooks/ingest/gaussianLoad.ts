@@ -14,6 +14,7 @@ import type { CaptureFailureCode } from '@/lib/analytics-capture-events';
 import type { GaussianAdmission } from './gaussianAdmission.js';
 import type { GaussianLoadOutcome, ModelLoadOptions } from '../modelLoadOptions.js';
 import { gaussianAdmissionEnabled, showcaseGaussianPlacement } from './gaussianAdmissionPolicy.js';
+import { declaredGaussianUpAxis } from './gaussianCaptureFrame.js';
 import { adoptGaussianAsset, forgetPendingGaussianAsset, uploadInGaussianFrame } from './gaussianAssets.js';
 import {
   gaussianModelShell, inMemoryGaussianCapture, prepareGaussianCapture, uploadGaussianCapture, type GaussianSplatModel, type GaussianUploadCapture,
@@ -23,6 +24,8 @@ import { reserveSceneSplats } from './gaussianSceneBudget.js';
 import { reportCaptureLoad } from './gaussianTelemetry.js';
 import { openGaussianCaptureRows, type decodeGaussianInWorker } from './gaussianWorker.js';
 import { LOAD_COMPLETE } from '../modelLoadCanceller.js';
+
+const FORMAT_LABEL: Readonly<Record<GaussianSplatModel['format'], string>> = { splat: '.splat', 'gaussian-ply': 'Gaussian PLY', 'gltf-splat': 'glTF Gaussian' };
 
 export interface GaussianLoadContext {
   file: File;
@@ -116,7 +119,7 @@ async function decodeAndPublish(
 ): Promise<GaussianLoadOutcome> {
   const store = useViewerStore.getState();
   const splats = renderer.gaussianSplats;
-  store.setProgress({ phase: `Decoding ${{ splat: '.splat', 'gaussian-ply': 'Gaussian PLY', 'gltf-splat': 'glTF Gaussian' }[format]} capture`, percent: 10 });
+  store.setProgress({ phase: `Decoding ${FORMAT_LABEL[format]} capture`, percent: 10 });
   let upload: Awaited<ReturnType<typeof uploadGaussianCapture>>;
   let closeCapture = () => {};
   try {
@@ -134,8 +137,7 @@ async function decodeAndPublish(
       modelId: ctx.modelId, format, capture, splats, generation,
       currentGeneration: () => blockedGeneration(renderer), models: () => useViewerStore.getState().models,
       visible: ctx.target.visible ?? true, signal: ctx.signal, isCurrent: ctx.isCurrent,
-      // glTF is Y-up by definition; PLY and .splat keep the shared capture default.
-      upAxis: ctx.options?.gaussianUpAxis ?? (format === 'gltf-splat' ? 'y' : undefined),
+      upAxis: ctx.options?.gaussianUpAxis ?? declaredGaussianUpAxis(format),
       frame,
       placement: ctx.options?.gaussianPlacement ?? showcaseGaussianPlacement(), attribution: ctx.options?.gaussianAttribution,
     }));

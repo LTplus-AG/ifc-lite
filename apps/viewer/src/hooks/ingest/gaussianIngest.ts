@@ -129,7 +129,7 @@ export async function uploadGaussianCapture(request: GaussianUploadRequest): Pro
     rows: capture.rows,
     record: {
       handle, format: request.format, count, shDegree, sourceCenterBounds: centerBounds,
-      ...framed, decodeOrigin: capture.decodeOrigin, ...(sourceTransform ? { sourceTransform: [...sourceTransform] } : {}), placementOrigin: request.placement ? 'explicit' : 'source', calibration: 'uncalibrated',
+      ...framed, decodeOrigin: capture.decodeOrigin, ...(sourceTransform ? { sourceTransform } : {}), placementOrigin: request.placement ? 'explicit' : 'source', calibration: 'uncalibrated',
       ...(request.attribution ? { attribution: request.attribution } : {}),
     },
     commit: () => slot.release(),

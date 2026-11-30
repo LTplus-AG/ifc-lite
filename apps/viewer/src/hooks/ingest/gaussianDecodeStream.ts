@@ -129,8 +129,7 @@ function columnPool() {
 /** KHR_gaussian_splatting rows range-read straight from the GLB's accessors; no upstream reader. */
 function openGltfDecoder(file: File, layout: GltfSplatLayout, windowRows: number): Decoder {
   const { count } = layout;
-  const shDegree = layout.shDegree as 0 | 1 | 2 | 3;
-  gaussianDecodedChannels(count, shDegree);
+  const shDegree = layout.shDegree as 0 | 1 | 2 | 3; // admission refused degrees past the launch limit
   const pool = columnPool();
   return {
     count, shDegree, chunkSize: Math.max(1, Math.min(windowRows, count)), sourceTransform: layout.sourceTransform,
@@ -148,7 +147,7 @@ async function openDecoder(file: File, windowRows: number): Promise<Decoder> {
   if (admission.kind !== 'capture') {
     throw new Error(admission.kind === 'invalid' ? admission.reason : 'Not a Gaussian capture.');
   }
-  if (admission.format === 'gltf-splat') return openGltfDecoder(file, admission.layout!, windowRows);
+  if (admission.format === 'gltf-splat') return openGltfDecoder(file, admission.layout, windowRows);
   const layout: GaussianPositionLayout = gaussianPositionLayout(new Uint8Array(head), admission.format, admission.recordStride);
   const input = new BlobReadSource(file);
   // Upstream allocates record scratch outside the pool's retained-byte cap; a chunk never exceeds SCRATCH_BYTES of records.

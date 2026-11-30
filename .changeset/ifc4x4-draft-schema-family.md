@@ -1,5 +1,5 @@
 ---
-"@ifc-lite/parser": patch
+"@ifc-lite/parser": minor
 "@ifc-lite/ids": patch
 "@ifc-lite/export": patch
 "@ifc-lite/cli": patch

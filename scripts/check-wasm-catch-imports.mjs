@@ -10,9 +10,13 @@
  * shims return nothing and park their value for a `take` import instead
  * (rust/wasm-bindings/src/js_catch.rs). Run after `bash scripts/build-wasm.sh`;
  * checks every bundle present under packages/wasm.
+ *
+ * The glue cannot tell our own call of an allowed js-sys import from js-sys's,
+ * so it also fails on a direct call of a js-sys catch function in the Rust that
+ * builds those bundles.
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMainEntry } from './lib/is-main-entry.mjs';
 
@@ -123,8 +127,37 @@ export function leakingImports(glue, wasm, allowed = []) {
   }).map(({ name }) => ({ name, statement: caught.get(name) }));
 }
 
+// js-sys catch functions that return a value, called directly. Test files,
+// whose bundles never ship, and the two modules that wrap them are exempt.
+const DIRECT = /\bReflect::(?:get\w*|apply|construct)\(|\.call[0-9]\(|\bJSON::(?:parse|stringify\w*)\(|\btry_iter\(/;
+const SOURCES = ['rust/wasm-bindings/src', 'rust/diff-wasm/src', 'rust/rhino-wasm/src', 'rust/geometry/src', 'rust/processing/src'];
+const EXEMPT = /(?:^|\/)(?:js_catch|js_sequence)\.rs$|_tests?\.rs$|(?:^|\/)tests?\.rs$|\/tests?\//;
+
+/** `line: text` of every direct js-sys catch call in one Rust source. */
+export function directCalls(source) {
+  return source.split('\n').flatMap((line, index) =>
+    DIRECT.test(line.replace(/\/\/.*$/, '')) ? [`${index + 1}: ${line.trim()}`] : []);
+}
+
+function rustFiles(dir) {
+  return readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
+    const path = join(dir, entry.name);
+    return entry.isDirectory() ? rustFiles(path) : entry.name.endsWith('.rs') ? [path] : [];
+  });
+}
+
 function main() {
-  const root = join(dirname(fileURLToPath(import.meta.url)), '..', 'packages', 'wasm');
+  const repo = join(dirname(fileURLToPath(import.meta.url)), '..');
+  let failed = false;
+  for (const path of SOURCES.flatMap(dir => rustFiles(join(repo, dir)))) {
+    const file = relative(repo, path);
+    if (EXEMPT.test(file)) continue;
+    for (const hit of directCalls(readFileSync(path, 'utf8'))) {
+      console.error(`::error file=${file}::direct js-sys catch call leaks a table slot when JS throws (${hit}); use rust/wasm-bindings/src/js_catch.rs or a take shim.`);
+      failed = true;
+    }
+  }
+  const root = join(repo, 'packages', 'wasm');
   const bundles = readdirSync(root).filter(dir => dir.startsWith('pkg')).flatMap(dir => {
     const wasm = readdirSync(join(root, dir)).find(file => file.endsWith('_bg.wasm'));
     const glue = wasm && join(root, dir, wasm.replace(/_bg\.wasm$/, '.js'));
@@ -135,7 +168,6 @@ function main() {
     process.exitCode = 1;
     return;
   }
-  let failed = false;
   for (const { dir, glue, wasm } of bundles) {
     const leaks = leakingImports(readFileSync(glue, 'utf8'), readFileSync(wasm), allowedFor(dir));
     for (const { name, statement } of leaks) {

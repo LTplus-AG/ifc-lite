@@ -4,7 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ALLOWED, functionImports, leakingImports } from './check-wasm-catch-imports.mjs';
+import { ALLOWED, directCalls, functionImports, leakingImports } from './check-wasm-catch-imports.mjs';
 
 const bytes = text => [...new TextEncoder().encode(text)];
 const name = text => [bytes(text).length, ...bytes(text)];
@@ -55,4 +55,19 @@ test('an allowed js-sys import passes only with its exact statement', () => {
   const other = glue.replace('Reflect.get(arg0, arg1)', 'Reflect.get(arg1, arg0)');
   assert.deepEqual(leakingImports(other, module, ALLOWED['pkg-diff']).map(({ name }) => name),
     ['__wbg_leak_0123456789abcdef', '__wbg_get_0123456789abcdef']);
+});
+
+test('finds direct js-sys catch calls in Rust source, not comments or lookalikes', () => {
+  const source = [
+    'let a = js_sys::Reflect::get(&o, &k)?;',
+    'let b = Reflect::get_u32(&o, 1)?;',
+    'on_event.call1(&JsValue::NULL, &event)?;',
+    'let c = js_sys::JSON::parse(&text)?;',
+    'if let Some(i) = js_sys::try_iter(&v)? {}',
+    '// callback.call0(&JsValue::NULL) used to leak',
+    'hygiene.apply(&mut mesh);',
+    'let d = crate::js_catch::reflect_get(&o, &k)?;',
+    'Reflect::set(&o, &k, &v)?;',
+  ].join('\n');
+  assert.deepEqual(directCalls(source).map(hit => hit.split(':')[0]), ['1', '2', '3', '4', '5']);
 });

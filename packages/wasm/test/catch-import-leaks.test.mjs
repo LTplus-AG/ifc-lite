@@ -15,6 +15,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { describe, it } from 'node:test';
 
 const packageDir = dirname(dirname(fileURLToPath(import.meta.url)));
+const rootDir = join(packageDir, '..', '..');
 const bundles = [['engine', 'pkg'], ['retained engine', 'pkg-retained']];
 const ifc = new TextEncoder().encode([
   'ISO-10303-21;', 'HEADER;', "FILE_DESCRIPTION((''),'2;1');", "FILE_NAME('','',(''),(''),'','','');",
@@ -69,6 +70,31 @@ for (const [name, dir] of bundles) {
       assertNoLeak(table, 'buildPrePassStreaming', () =>
         throwsOriginal(() => api.buildPrePassStreaming(ifc, () => { throw raised; }, 64, undefined, false),
           raised, 'callback error'));
+    });
+
+    it('a throwing geometry progress callback (Function.call) releases its slot', async () => {
+      await load();
+      const { parseMeshesViaPrePass } = await import(pathToFileURL(join(rootDir, 'scripts', 'lib', 'mesh-via-prepass.mjs')).href);
+      const content = readFileSync(join(rootDir, 'rust', 'geometry', 'tests', 'fixtures', 'issue_4560_wall_roof_polygonal_cutters.ifc'), 'utf8');
+      let calls = 0;
+      const warn = console.warn;
+      console.warn = () => {}; // the engine logs each caught callback error
+      try {
+        // Installing a callback resets its rate limit, so each batch reports once.
+        assertNoLeak(table, 'setGeometryProgressCallback', () => {
+          wasm.setGeometryProgressCallback(() => { calls++; throw new Error('progress'); });
+          const engine = new wasm.IfcAPI();
+          try {
+            parseMeshesViaPrePass(engine, content);
+          } finally {
+            engine.free();
+            wasm.setGeometryProgressCallback(undefined);
+          }
+        });
+      } finally {
+        console.warn = warn;
+      }
+      assert.equal(calls, 36, 'every batch invoked the throwing callback');
     });
 
     it('successful calls release their slots', async () => {

@@ -34,7 +34,12 @@
  * arrangement that let the gap open in the first place.
  */
 export function parseFiniteFloat(raw: string): number | undefined {
-  const value = parseFloat(raw);
+  // The whole trimmed text has to be decimal notation. `parseFloat` reads the
+  // longest numeric prefix and drops the rest, so "1,5" (a decimal comma) is
+  // 1 and "12abc" is 12: finite, wrong, and placed in the camera unnoticed.
+  const text = raw.trim();
+  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(text)) return undefined;
+  const value = Number(text);
   return Number.isFinite(value) ? value : undefined;
 }
 

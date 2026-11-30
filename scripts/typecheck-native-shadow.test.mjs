@@ -5,7 +5,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -83,7 +82,6 @@ test('root tsc stays TypeScript 6 and TS7 runs from its native executable', () =
   // Without the patch, TS7 (also named `typescript`) wins root `.bin/tsc`.
   const ts7 = JSON.parse(readFileSync(path.join(ROOT, 'node_modules/typescript-7/package.json'), 'utf8'));
   assert.equal(ts7.bin, undefined, 'patches/typescript@7.0.2.patch must drop the TS7 bin entry');
-  const ts6 = createRequire(path.join(ROOT, 'package.json'))('typescript/package.json');
-  assert.match(ts6.version, /^6\./);
+  assert.doesNotMatch(readFileSync(path.join(ROOT, 'node_modules/.bin/tsc'), 'utf8'), /typescript-7/);
   assert.match(execFileSync(ts7Executable(), ['--version'], { encoding: 'utf8' }), /^Version 7\./);
 });

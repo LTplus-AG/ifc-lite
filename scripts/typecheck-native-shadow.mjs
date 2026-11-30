@@ -7,14 +7,11 @@
  * TypeScript 7 shadow typecheck: run the repo's TS6 `tsc` and the native TS7
  * `tsc` (root dev dep `typescript-7`) over the same programs and compare.
  *
- * patches/typescript@7.0.2.patch drops TS7's `bin` entry: both packages are
- * named `typescript`, so pnpm let the newer one own root `.bin/tsc`, which
- * moved `typecheck:tail` and docs:check-samples onto TS7. TS7's own launcher
- * refuses to run without that entry, so this script starts the native
- * executable directly, found the way the launcher finds it.
+ * patches/typescript@7.0.2.patch drops TS7's `bin` so root `.bin/tsc` stays
+ * TS6; TS7's launcher needs that entry, so this starts its native executable.
  *
- * Programs: every app whose `typecheck` script is a plain `tsc --noEmit`, plus
- * the package test programs `typecheck-tests.mjs --all` checks. Needs the
+ * Programs: the apps' `tsc --noEmit` programs, the `typecheck:tail` programs,
+ * and the package test programs `typecheck-tests.mjs --all` checks. Needs the
  * built dists, as the required Typecheck lane does.
  *
  * An error is keyed by `file(line,col)` only: TS7 renames some codes and
@@ -30,10 +27,9 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMainEntry } from './lib/is-main-entry.mjs';
-import { packageTestPrograms } from './typecheck-tests.mjs';
+import { TSC, packageTestPrograms } from './typecheck-tests.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const TS7_PACKAGE = path.join(REPO_ROOT, 'node_modules', 'typescript-7', 'package.json');
 const PACKAGE_JOBS = 2;
 const DIAGNOSTIC_RE = /^(.+?)\((\d+),(\d+)\): error TS\d+:/;
 // `tsc --noEmit` or `node ... node_modules/typescript/bin/tsc --noEmit`.
@@ -58,8 +54,7 @@ export function diagnosticLocations(output) {
  */
 export function programKeys(program, compiler, { code, output }) {
   const keys = diagnosticLocations(output);
-  const unlocated = /^error TS\d+:/m.test(output);
-  if (unlocated) keys.add(`${program}: error without a location`);
+  if (/^error TS\d+:/m.test(output)) keys.add(`${program}: error without a location`);
   if (code !== 0 && keys.size === 0) keys.add(`${program}: ${compiler} exited ${code} without reporting an error`);
   return keys;
 }
@@ -105,6 +100,7 @@ export function renderSummary({ programs, passes: [a, b], diff }) {
 function appPrograms() {
   const tail = JSON.parse(readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8')).scripts['typecheck:tail'];
   const out = [...tail.matchAll(/\btsc --project (\S+)/g)].map((m) => m[1]);
+  if ((tail.match(/\btsc\b/g) ?? []).length !== out.length) throw new Error(`typecheck:tail has a tsc step that is not \`tsc --project <config>\`: ${tail}`);
   for (const dir of readdirSync(path.join(REPO_ROOT, 'apps')).sort()) {
     const pkgFile = path.join(REPO_ROOT, 'apps', dir, 'package.json');
     if (!existsSync(pkgFile)) continue;
@@ -118,16 +114,22 @@ function appPrograms() {
 }
 
 /** TS7's native `tsc`, from its per-platform optional dependency. Throws if absent. */
-export function ts7Executable(packageJson = TS7_PACKAGE, platform = process.platform, arch = process.arch) {
-  const require = createRequire(realpathSync(packageJson));
-  const platformPackage = require.resolve(`@typescript/typescript-${platform}-${arch}/package.json`);
-  return path.join(path.dirname(platformPackage), 'lib', platform === 'win32' ? 'tsc.exe' : 'tsc');
+export function ts7Executable() {
+  const name = `@typescript/typescript-${process.platform}-${process.arch}`;
+  let platformPackage;
+  try {
+    const require = createRequire(realpathSync(path.join(REPO_ROOT, 'node_modules', 'typescript-7', 'package.json')));
+    platformPackage = require.resolve(`${name}/package.json`);
+  } catch (err) {
+    throw new Error(`TypeScript 7 (${name}) is not installed; run pnpm install`, { cause: err });
+  }
+  return path.join(path.dirname(platformPackage), 'lib', process.platform === 'win32' ? 'tsc.exe' : 'tsc');
 }
 
 function compilers() {
   return [
     // The viewer needs ~5 GB of TS6 heap.
-    { name: 'TS6', command: process.execPath, args: ['--max-old-space-size=8192', path.join(REPO_ROOT, 'node_modules', 'typescript', 'bin', 'tsc')] },
+    { name: 'TS6', command: process.execPath, args: ['--max-old-space-size=8192', TSC] },
     // TS7 runs 4 checkers per program by default, which took the viewer to 9.7 GB
     // peak RSS; 2 holds it at 8.3 GB (TS6: 6.1 GB). Measured 2026-11-30.
     { name: 'TS7', command: ts7Executable(), args: ['--checkers', '2'] },
@@ -167,15 +169,9 @@ async function runPass(compiler, { apps, packages }) {
 }
 
 async function main() {
-  let toRun;
+  let toRun, programs;
   try {
     toRun = compilers();
-  } catch (err) {
-    console.error(`typecheck-native-shadow: TypeScript 7 is not installed (${err.message}); run pnpm install`);
-    return 2;
-  }
-  let programs;
-  try {
     programs = {
       apps: appPrograms(),
       packages: packageTestPrograms().map((p) => path.relative(REPO_ROOT, p.config).replaceAll('\\', '/')),

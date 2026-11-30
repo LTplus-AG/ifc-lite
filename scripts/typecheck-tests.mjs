@@ -661,7 +661,7 @@ export function parseCliMode(args) {
   return { error: `expected at most one argument, got ${args.map((a) => JSON.stringify(a)).join(' ')}` };
 }
 
-export { audit, writeTestProgram, packageTestPrograms, GENERATED_CONFIG, relativeExtends };
+export { audit, writeTestProgram, packageTestPrograms, GENERATED_CONFIG, relativeExtends, TSC };
 
 // Only run the CLI when invoked as one: importing this must not typecheck the
 // repo and call process.exit. isMainEntry, not a path compare: through a

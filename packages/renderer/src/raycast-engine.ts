@@ -18,7 +18,7 @@ import type { PickClipState, PickOptions } from './types.js';
 import { pointClipped } from './scene-raycaster.js';
 import { CornerMarkerChannel } from './screen-corner-markers.js';
 import { ScreenCornerIndex } from './snap-screen-corners.js';
-import { withScreenCorner } from './raycast-screen-corner.js';
+import { visibilityProbe, withScreenCorner } from './raycast-screen-corner.js';
 import type { SourceSnapCurve } from './source-curve-snap.js';
 import { querySourceCurves } from './raycast-source-curve-query.js';
 import type { CpuGeometryVisitor } from './cpu-geometry-visit.js';
@@ -300,8 +300,10 @@ export class RaycastEngine {
             const ordinaryTarget = magneticResult.snapTarget;
             magneticResult = withScreenCorner(this.screenCorners,
                 { camera: this.camera, viewKey: () => [this.readbackViewKey(), this.scene.getPickGeometryRevision?.(), this.scene.getInstancedEntityRevision?.()].join('|'),
-                  snapOccurrences: this.scene.snapOccurrences?.bind(this.scene), getPieces: () => this.piecesForCorners(x, y), snapDetector: this.snapDetector },
-                magneticResult, x, y, ray, viewport, options, clip, intersection?.distance ?? null);
+                  snapOccurrences: this.scene.snapOccurrences?.bind(this.scene), getPieces: () => this.piecesForCorners(x, y), snapDetector: this.snapDetector,
+                  probe: visibilityProbe(this.camera, viewport, ray => this.raycaster.raycast(ray, this.meshesForRay(options, ray),
+                      hit => !pointClipped(entityClip(clip, hit.expressId), hit.point.x, hit.point.y, hit.point.z))?.distance ?? null) },
+                magneticResult, x, y, ray, viewport, options, clip, intersection);
 
             const source = querySourceCurves(this.sourceSnapCurves, magneticResult.snapTarget,
                 this.camera, ray, x, y, viewport, options, clip);

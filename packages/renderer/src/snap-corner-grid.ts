@@ -17,6 +17,7 @@ import { pointClipped } from './scene-raycaster.js';
 import { planesFor } from './snap-clip.js';
 import { clipSegmentInterval } from './clip-half-spaces.js';
 import type { PieceCandidates } from './snap-corner-candidates.js';
+import type { CornerOccluded } from './snap-corner-occlusion.js';
 import type { ScreenCornerCandidate } from './snap-screen-corners.js';
 import { lerp, edgeProjector } from './snap-project-edge.js';
 import type { Camera } from './camera.js';
@@ -198,7 +199,7 @@ export class CornerGrid {
     return [{ x: w[0], y: w[1], z: w[2] }, { x: w[3], y: w[4], z: w[5] }];
   }
 
-  candidatesNear(x: number, y: number, radiusPx: number, limit: number, ray: Ray, maxDepth: number): ScreenCornerCandidate[] {
+  candidatesNear(x: number, y: number, radiusPx: number, limit: number, ray: Ray, occluded: CornerOccluded): ScreenCornerCandidate[] {
     if (!Number.isFinite(radiusPx) || !(radiusPx > 0) || !(limit > 0)) return [];
     const g = this;
     const span = Math.ceil(radiusPx / g.cell);
@@ -209,9 +210,10 @@ export class CornerGrid {
         for (const i of g.cornerCells.get(r * g.cols + c) ?? []) {
           const d = Math.hypot(g.cx[i] - x, g.cy[i] - y);
           if (d > radiusPx) continue;
-          const p = g.cornerAt(i);
-          if ((p.x - ray.origin.x) * ray.direction.x + (p.y - ray.origin.y) * ray.direction.y
-            + (p.z - ray.origin.z) * ray.direction.z > maxDepth) continue;
+          if (occluded) {
+            const p = g.cornerAt(i);
+            if (occluded(p.x, p.y, p.z, g.pieces[g.cornerPiece[i]].expressId)) continue;
+          }
           found.push({ i, d });
         }
       }
@@ -226,14 +228,12 @@ export class CornerGrid {
   }
 
   search(
-    x: number, y: number, ray: Ray, cornerR: number, edgeR: number, maxDepth: number,
+    x: number, y: number, ray: Ray, cornerR: number, edgeR: number, occluded: CornerOccluded,
     /** Candidate kinds the caller can use; a disabled kind is never selected, so it cannot shadow an enabled one. Default: both. */
     kinds: { corners?: boolean; edges?: boolean } = {},
   ): ScreenCornerHit | null {
     const wantCorners = kinds.corners !== false, wantEdges = kinds.edges !== false;
     const g = this;
-    const depthOf = (px: number, py: number, pz: number) => (px - ray.origin.x) * ray.direction.x
-      + (py - ray.origin.y) * ray.direction.y + (pz - ray.origin.z) * ray.direction.z;
     const c0 = Math.floor(x / g.cell) + 1, r0 = Math.floor(y / g.cell) + 1;
     let bestCorner = -1, bestCornerD = cornerR * cornerR;
     let bestPoint: Vec3 | null = null;
@@ -245,9 +245,9 @@ export class CornerGrid {
         for (const i of wantCorners ? g.cornerCells.get(k) ?? [] : []) {
           const d = (g.cx[i] - x) ** 2 + (g.cy[i] - y) ** 2;
           if (d > bestCornerD + 1e-9) continue;
-          if (maxDepth !== Infinity) {
+          if (occluded) {
             const p = g.cornerAt(i);
-            if (depthOf(p.x, p.y, p.z) > maxDepth) continue;
+            if (occluded(p.x, p.y, p.z, g.pieces[g.cornerPiece[i]].expressId)) continue;
           }
           if (d < bestCornerD - 1e-9 || (Math.abs(d - bestCornerD) <= 1e-9 && bestCorner >= 0 && g.cornerBefore(i, bestCorner, ray))) {
             bestCorner = i; bestCornerD = d;
@@ -261,7 +261,7 @@ export class CornerGrid {
           if (d >= bestEdgeD) continue;
           const [e0, e1] = g.edgeEnds(i);
           const point = lerp(e0, e1, t / (t + (1 - t) * g.weightRatio[i]));
-          if (depthOf(point.x, point.y, point.z) > maxDepth) continue;
+          if (occluded?.(point.x, point.y, point.z, g.pieces[g.edgePiece[i]].expressId)) continue;
           bestPoint = point;
           bestEdge = i; bestEdgeD = d;
         }

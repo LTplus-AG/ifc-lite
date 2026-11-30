@@ -19,14 +19,13 @@ import { export3dmTool } from './export-3dm.js';
 import { checkStoreyBeforeBaking, hasExportFilter, selectExportEntities, exportIsolation, exportFilterProperties } from './export-selection.js';
 import { basename } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { writeFile } from 'node:fs/promises';
 import type { EntityRef } from '@ifc-lite/sdk';
 import { GeometryProcessor } from '@ifc-lite/geometry';
 import { countGlbMeshes, countJsonldNodes, countObjVertices, countUsdMeshes, exportRustArtifact } from '@ifc-lite/export';
 import type { Tool } from './types.js';
 import { fmtInt, okResult, resolveModel } from './util.js';
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';
-import { resolveSafePath } from '../safe-path.js';
+import { resolveSafePath, writeOutputFile } from '../safe-path.js';
 import { FILE_WRITE } from './annotations.js';
 
 const exportIfc: Tool = {
@@ -90,7 +89,7 @@ const exportIfc: Tool = {
     }
     const content = m.bim.export.ifc(refs, { schema: schema as 'IFC2X3' | 'IFC4' | 'IFC4X3' });
     const text = typeof content === 'string' ? content : new TextDecoder().decode(content);
-    await writeFile(filePath, text, 'utf-8');
+    await writeOutputFile(filePath, text, 'utf-8');
     return okResult(
       `Wrote ${fmtInt(text.length)} bytes to ${filePath}.`,
       {
@@ -127,7 +126,7 @@ const exportCsv: Tool = {
     const csv = m.bim.export.csv(refs, { columns: cols, separator: sep });
     if (typeof input.file_path === 'string') {
       const filePath = await resolveSafePath(input.file_path, ctx, 'write');
-      await writeFile(filePath, csv, 'utf-8');
+      await writeOutputFile(filePath, csv, 'utf-8');
       return okResult(`Wrote ${fmtInt(csv.length)} bytes to ${filePath}.`, { filePath, rows: refs.length });
     }
     return okResult(`${refs.length} rows.`, { csv, rows: refs.length });
@@ -156,7 +155,7 @@ const exportJson: Tool = {
     if (typeof input.file_path === 'string') {
       const filePath = await resolveSafePath(input.file_path, ctx, 'write');
       const text = JSON.stringify(rows, null, 2);
-      await writeFile(filePath, text, 'utf-8');
+      await writeOutputFile(filePath, text, 'utf-8');
       return okResult(`Wrote ${rows.length} rows to ${filePath}.`, { filePath, rows: rows.length });
     }
     return okResult(`${rows.length} rows.`, { rows });
@@ -276,7 +275,7 @@ const exportIfcx: Tool = {
         if (ifcx == null) {
           throw new ToolExecutionError({ code: ToolErrorCode.INTERNAL_ERROR, message: 'IFCX export produced no output.' });
         }
-        await writeFile(filePath, ifcx);
+        await writeOutputFile(filePath, ifcx);
         return okResult(`Wrote ${fmtInt(ifcx.length)} bytes to ${filePath}.`, { filePath, bytes: ifcx.length });
       } finally {
         gp.dispose();
@@ -313,7 +312,7 @@ const exportUsd: Tool = {
         if (usd == null) {
           throw new ToolExecutionError({ code: ToolErrorCode.INTERNAL_ERROR, message: 'USD export produced no output.' });
         }
-        await writeFile(filePath, usd);
+        await writeOutputFile(filePath, usd);
         return okResult(`Wrote ${fmtInt(usd.length)} bytes to ${filePath}.`, { filePath, bytes: usd.length });
       } finally {
         gp.dispose();

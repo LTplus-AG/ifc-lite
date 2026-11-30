@@ -29,6 +29,44 @@ describe('InfluxDB shared adapters (#8090)', () => {
       expect(() => queryRequest({ ...selection, ...patch })).toThrow();
     }
   });
+  it('#11991 matches series against another target attribute; shared names stay ambiguous', () => {
+    const latest = parseInfluxCsv(csv, selection, 'unrelated-token').latest;
+    const targets = [{ GlobalId: 'g1', Name: 'space', modelId: 'one' }, { GlobalId: 'g2', Name: 'hall', modelId: 'one' }, { GlobalId: 'g3', Name: 'hall', modelId: 'one' }];
+    const result = matchInfluxSeries(latest, targets, target => target.Name);
+    expect(result.matched.map(item => item.target.GlobalId)).toEqual(['g1']);
+    expect(result.ambiguous).toHaveLength(2);
+    expect(result.unmatched).toHaveLength(1);
+    // The default key is still GlobalId.
+    expect(matchInfluxSeries(latest, targets).matched).toHaveLength(0);
+  });
+  it('#11991 in Name mode a nameless element never matches a series tagged with its GlobalId', () => {
+    // A nameless element displays its GlobalId as Name, but its attribute Name is empty.
+    const latest = parseInfluxCsv(header + row('20', 'g-nameless', 'a'), selection, 'unrelated-token').latest;
+    const targets = [{ GlobalId: 'g-nameless', Name: 'g-nameless', attributeName: '' }];
+    const result = matchInfluxSeries(latest, targets, target => target.attributeName);
+    expect(result.matched).toHaveLength(0);
+    expect(result.unmatched).toHaveLength(1);
+    // Keying on the display Name would match: the bug the empty attribute and guard prevent.
+    expect(matchInfluxSeries(latest, targets, target => target.Name).matched).toHaveLength(1);
+  });
+  it('#11991 an empty target key never pairs with an untagged series', () => {
+    // The parser rejects an empty tag, so build the table directly.
+    const targets = [{ GlobalId: 'g-nameless', attributeName: '' }];
+    const untagged = { columns: [], key: 'ifc_guid', rows: [{ ifc_guid: '', _value: 1 }] } as unknown as Parameters<typeof matchInfluxSeries>[0];
+    const direct = matchInfluxSeries(untagged, targets, target => target.attributeName);
+    expect(direct.matched).toHaveLength(0);
+    expect(direct.unmatched).toHaveLength(1);
+  });
+  it('#11991 one series against two elements sharing a Name is ambiguous, not matched to the first', () => {
+    // A single `hall` series: only the duplicate TARGET can make this ambiguous.
+    const latest = parseInfluxCsv(header + row('20', 'space', 'a') + row('19', 'hall', 'b'), selection, 'unrelated-token').latest;
+    const targets = [{ GlobalId: 'g1', Name: 'space' }, { GlobalId: 'g2', Name: 'hall' }, { GlobalId: 'g3', Name: 'hall' }];
+    const result = matchInfluxSeries(latest, targets, target => target.Name);
+    expect(result.matched.map(item => item.target.GlobalId)).toEqual(['g1']);
+    expect(result.ambiguous).toHaveLength(1);
+    expect(result.ambiguous[0].ifc_guid).toBe('hall');
+    expect(result.unmatched).toHaveLength(0);
+  });
   it('#11990 keeps the last hour by default and emits an absolute range when asked', () => {
     const flux = (patch: Partial<InfluxSelection>) => JSON.parse(queryRequest({ ...selection, ...patch }).body).query as string;
     expect(flux({})).toContain('range(start: -60m)');

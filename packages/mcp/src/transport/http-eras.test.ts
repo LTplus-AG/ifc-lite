@@ -294,9 +294,10 @@ describe('HttpTransport: 2026-07-28 principal servers', () => {
       const rest = [2, 3, 4].map(() => post(port, 'alice-token', modernBody('tools/list')));
       await wait(() => authenticated === 4);
       expect(authenticated).toBe(4);
-      // Time for the three to read their bodies and reach the build step; a
-      // second factory call would show up here.
-      await wait(() => builds > 1);
+      // A fixed settle, not a poll: on the passing path no second build ever
+      // comes. 100 ms gives the three time to read their bodies and reach the
+      // build step, where a second factory call would show up.
+      await new Promise((r) => setTimeout(r, 100));
       expect(builds).toBe(1);
       release();
       const replies = await Promise.all([first, ...rest]);

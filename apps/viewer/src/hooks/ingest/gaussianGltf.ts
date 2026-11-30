@@ -18,11 +18,12 @@ import { instanceTransform } from './gaussianGltfNodes.js';
  * any capture). A GLB that also has mesh primitives stays a mesh model, as before
  * splat import. Phase 1 refuses, with a reason: SPZ compression, a
  * `lin_rec709_display` colour space, more than one splat primitive or instance,
- * buffers outside the GLB BIN chunk, sparse accessors, indexed or morphed
- * primitives, and malformed shapes of a claimed file (non-array lists, a node reached twice). An
- * unknown kernel falls back to ellipse, as the spec says. Only the splat node's
+ * buffers outside the GLB BIN chunk, sparse accessors, skinned or GPU-instanced
+ * splat nodes, indexed or morphed primitives, and malformed shapes of a claimed
+ * file (non-array lists, a node reached twice). An unknown kernel falls back to
+ * ellipse, as the spec says. Only the splat node's
  * ancestor chain is evaluated for its transform; there a matrix wins over TRS, as
- * common loaders do.
+ * common loaders do. Animations are ignored: the rest transform places the capture.
  */
 
 export const KHR_GAUSSIAN_SPLATTING = 'KHR_gaussian_splatting';

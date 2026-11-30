@@ -272,7 +272,8 @@ it('#12083: keeps a mesh GLB with non-ASCII escapes in its names on the byte-sca
 });
 
 it('#12083: treats a null scene index or child list as absent', async () => {
-  const admission = await inspect(glbOf(0, { mutate: json => { json.scene = null; Object.assign(json.nodes[0], { children: null, translation: null, rotation: null, scale: null, matrix: null, skin: null }); } }));
+  const admission = await inspect(glbOf(0, { mutate: json => { json.scene = null; Object.assign(json.nodes[0], { children: null, translation: null, rotation: null, scale: null, matrix: null, skin: null });
+    Object.assign(json.meshes[0].primitives[0], { indices: null, targets: null }); } }));
   assert.equal(admission.kind, 'capture');
 });
 

@@ -5,7 +5,9 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { Ajv2020 } from 'ajv/dist/2020.js';
-import { HOST_PROTOCOL_SCHEMAS } from '../src/schema/index.js';
+import { getHostProtocolSchemas } from '../src/schema/index.js';
+
+const HOST_PROTOCOL_SCHEMAS = getHostProtocolSchemas();
 import type { Transcript } from '../src/testing/index.js';
 
 export const TRANSCRIPT_DIR = fileURLToPath(new URL('../transcripts/', import.meta.url));

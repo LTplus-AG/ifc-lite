@@ -27,7 +27,8 @@ const strings = { type: 'array', items: { type: 'string' } };
 const count = { type: 'integer', minimum: 0 };
 const closed = (properties: Record<string, unknown>, required: string[]) => ({ type: 'object', additionalProperties: false, required, properties });
 
-const applyReport = {
+function applyReportProps() {
+  return {
   applied: closed({ models: strings, hidden: count, isolated: { anyOf: [count, { type: 'null' }] } }, ['models', 'hidden', 'isolated']),
   missingModels: strings,
   missingElements: count,
@@ -41,10 +42,13 @@ const applyReport = {
     }, ['globalId', 'reason', 'list']),
   },
   isolationSkipped: { const: true },
-};
+  };
+}
 const applyReportRequired = ['applied', 'missingModels', 'missingElements', 'skippedElements'];
 
-export const SHARED_DEFS = {
+function buildDefs() {
+  const applyReport = applyReportProps();
+  return {
   requestId: { anyOf: [{ type: 'string', minLength: 1, maxLength: MAX_REQUEST_ID_LENGTH }, { type: 'number' }] },
   capability: { enum: [...CAPABILITY_IDS] },
   // Strings, not the enum: a peer of a newer minor may list capabilities this one does not know (they are dropped).
@@ -172,10 +176,12 @@ export const SHARED_DEFS = {
       closed({ id: { anyOf: [ref('requestId'), { type: 'null' }] }, ok: { const: false }, error: { type: 'string' } }, ['id', 'ok', 'error']),
     ],
   },
-} as const;
+  } as const;
+}
 
 /** The payload definition of each request and event, by message type. */
-export const PAYLOAD_REFS = {
+function buildPayloadRefs() {
+  return {
   'apply-view': ref('savedView'),
   'capture-view': null,
   'apply-clash-decisions': { type: 'array', items: ref('clashDecisionInput') },
@@ -183,6 +189,16 @@ export const PAYLOAD_REFS = {
   'view-saved': ref('viewSaved'),
   'clash-run': ref('clashRun'),
   'clash-decision': ref('clashDecision'),
-} as const;
+  } as const;
+}
+
+// Built on first use, never at load: the package is side-effect free, so a bundle that imports only
+// its types or constants (the viewer's eager chunk) carries none of this.
+let defs: ReturnType<typeof buildDefs> | null = null;
+let payloads: ReturnType<typeof buildPayloadRefs> | null = null;
+/** The shared `$defs`. */
+export const sharedDefs = () => (defs ??= buildDefs());
+/** The payload definition of each request and event, by message type. */
+export const payloadRefs = () => (payloads ??= buildPayloadRefs());
 
 export { ref, closed };

@@ -10,7 +10,9 @@
 
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { HOST_PROTOCOL_SCHEMAS } from '../src/schema/index.js';
+import { getHostProtocolSchemas } from '../src/schema/index.js';
+
+const HOST_PROTOCOL_SCHEMAS = getHostProtocolSchemas();
 import { SCHEMA_DIR } from './helpers.js';
 
 const render = (schema: unknown) => `${JSON.stringify(schema, null, 2)}\n`;

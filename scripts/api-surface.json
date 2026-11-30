@@ -7413,11 +7413,11 @@
     "readRequest: function"
   ],
   "@ifc-lite/host-protocol/schema": [
-    "HOST_PROTOCOL_SCHEMAS: const",
-    "V1_HOST_SCHEMA: const",
-    "V1_VIEWER_SCHEMA: const",
-    "V2_HOST_SCHEMA: const",
-    "V2_VIEWER_SCHEMA: const"
+    "getHostProtocolSchemas: const",
+    "getV1HostSchema: const",
+    "getV1ViewerSchema: const",
+    "getV2HostSchema: const",
+    "getV2ViewerSchema: const"
   ],
   "@ifc-lite/host-protocol/testing": [
     "FakeHandlers: type",

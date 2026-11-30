@@ -129,9 +129,12 @@ on the port with `{ type: 'hello', protocol, wants? }`.
 
 ## Schemas
 
-`@ifc-lite/host-protocol/schema` exports the JSON Schemas (draft 2020-12) as
-data, one per version and direction; the same documents are published as
-`schemas/*.json`. Inbound schemas describe what the viewer accepts (it
+`@ifc-lite/host-protocol/schema` returns the JSON Schemas (draft 2020-12),
+one per version and direction: `getV1ViewerSchema()`, `getV1HostSchema()`,
+`getV2ViewerSchema()`, `getV2HostSchema()`, or all four from
+`getHostProtocolSchemas()`. They are built on the first call, so a bundle
+that only imports types or constants carries none of them. The same
+documents are published as `schemas/*.json`. Inbound schemas describe what the viewer accepts (it
 ignores unknown members); the clash run document is checked only for the
 members every reader relies on, since `@ifc-lite/clash` publishes its full
 schema.

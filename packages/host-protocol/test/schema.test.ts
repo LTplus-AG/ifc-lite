@@ -14,7 +14,9 @@ import {
   EVENT_TYPES, REQUEST_TYPES, V1_OUTBOUND_TYPES, VIEWER_TAG,
   type EventPayloads, type HostSavedView, type RequestPayloads, type V1HostRequest, type V1ViewerMessage, type V2Event, type V2Request,
 } from '../src/index.js';
-import { HOST_PROTOCOL_SCHEMAS } from '../src/schema/index.js';
+import { getHostProtocolSchemas } from '../src/schema/index.js';
+
+const HOST_PROTOCOL_SCHEMAS = getHostProtocolSchemas();
 import { schemaErrors, transcripts } from './helpers.js';
 
 const VIEW: HostSavedView = {

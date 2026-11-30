@@ -22,12 +22,13 @@ revision=$(sed -n 's/^set(IFCLITE_SMLIB_REVISION \([0-9a-f]\{40\}\))$/\1/p' nati
 sdk=${SMLIB_SOURCE:-}
 if [[ -z "$sdk" ]]; then
   cache=${IFCLITE_SDK_CACHE:-${TMPDIR:-/tmp}/ifclite-smlib-sdk}
-  sdk=$cache/usd-brep-$revision
-  if [[ ! -d "$sdk" ]]; then
+  sdk=$cache/usd-brep
+  # Re-fetch whenever the cache is not at the pin: after a bump or a failed fetch.
+  if [[ $(git -C "$sdk" rev-parse HEAD 2>/dev/null) != "$revision" ]]; then
     mkdir -p "$sdk"
     git -C "$sdk" init -q
     git -C "$sdk" fetch -q --depth 1 https://github.com/NVIDIA-Omniverse/usd-brep.git "$revision"
-    git -C "$sdk" checkout -q --detach FETCH_HEAD
+    git -C "$sdk" checkout -q -f --detach FETCH_HEAD
   fi
 fi
 [[ $(git -C "$sdk" rev-parse HEAD) == "$revision" ]] || {

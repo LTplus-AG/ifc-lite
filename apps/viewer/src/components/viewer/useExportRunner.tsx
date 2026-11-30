@@ -25,7 +25,6 @@ import { useTranslation } from '@/i18n';
 import { toast } from '@/components/ui/toast';
 import type { ExportSurface } from '@/lib/analytics-export-events';
 import type { CsvExportType, ExportCommandId, ExportDialogComponent } from './toolbar/export-commands';
-import { useViewerStore, type ViewerState } from '@/store';
 import { useExportCommands } from './toolbar/useExportCommands';
 
 /**
@@ -67,31 +66,13 @@ function AutoOpenTrigger({ ref, ...props }: React.ComponentProps<'button'>) {
   );
 }
 
-/** One id per legacy single-model load (its `geometryResult` object), so a legacy reopen reads as another model. */
-const legacyLoads = new WeakMap<object, number>();
-let legacyLoadCount = 0;
-function legacyId(geometry: object): string {
-  let id = legacyLoads.get(geometry);
-  if (id === undefined) { id = ++legacyLoadCount; legacyLoads.set(geometry, id); }
-  return `legacy:${id}`;
-}
-/** The loaded models' ids (`legacy:<n>`: the single-model store, per load) as one primitive: no store object reaches this hook's render scope. */
-export const selectModelIds = (s: ViewerState): string => (s.models.size === 0 && s.geometryResult ? legacyId(s.geometryResult) : [...s.models.keys()].join('\n'));
-const overlaps = (a: string, b: string): boolean => { const ids = new Set(a.split('\n')); return b.split('\n').some((id) => id !== '' && ids.has(id)); };
-
 export function useExportRunner(surface: ExportSurface = 'palette') {
   const { t } = useTranslation();
   const {
-    commands, handleExportCSV, runExportAction, extensionExporters, extensionExportRunning, runExtensionExporter,
+    ifcDataStore, commands, handleExportCSV, runExportAction, extensionExporters, extensionExportRunning, runExtensionExporter,
   } = useExportCommands(surface);
   // `nonce` remounts the dialog so a repeat request opens it again.
-  const [requested, setRequested] = useState<{ Dialog: ExportDialogComponent; nonce: number; over: string } | null>(null);
-  // A dialog stays mounted, closed, after its export, and its render keeps the model it exported (#12073): once
-  // none of the models it was opened over is loaded (a reopen, a reset), it goes.
-  const modelIds = useViewerStore(selectModelIds);
-  const stale = requested !== null && requested.over !== '' && !overlaps(requested.over, modelIds);
-  // A stale request is dropped for good: a model loaded later under one of its ids must not bring the old dialog back.
-  useEffect(() => { if (stale) setRequested(null); }, [stale]);
+  const [requested, setRequested] = useState<{ Dialog: ExportDialogComponent; nonce: number } | null>(null);
 
   const runExport = useCallback((request: ExportRequest) => {
     if (request.id === 'extension') {
@@ -103,7 +84,7 @@ export function useExportRunner(surface: ExportSurface = 'palette') {
     if (!resolved) throw new Error(`Unregistered export command: ${request.id}`);
     // The toolbars disable these rows; the palette cannot, so it says why instead.
     // CSV also needs source bytes: `handleExportCSV` returns silently without them.
-    const noCsvSource = request.id === 'csv' && !useViewerStore.getState().ifcDataStore?.source?.byteLength;
+    const noCsvSource = request.id === 'csv' && !(ifcDataStore && ifcDataStore.source.byteLength > 0);
     if (resolved.disabled || noCsvSource) {
       toast.info(t(resolved.disabledReasonKey ?? 'commandPalette.export.unavailable'));
       return;
@@ -111,15 +92,15 @@ export function useExportRunner(surface: ExportSurface = 'palette') {
     const { command } = resolved;
     if (command.kind === 'dialog') {
       const { Dialog } = command;
-      setRequested((prev) => ({ Dialog, nonce: (prev?.nonce ?? 0) + 1, over: selectModelIds(useViewerStore.getState()) }));
+      setRequested((prev) => ({ Dialog, nonce: (prev?.nonce ?? 0) + 1 }));
     } else if (command.kind === 'table-menu') {
       if (request.id === 'csv') void handleExportCSV(request.table);
     } else {
       runExportAction(command.action);
     }
-  }, [commands, handleExportCSV, runExportAction, extensionExportRunning, runExtensionExporter, t]);
+  }, [ifcDataStore, commands, handleExportCSV, runExportAction, extensionExportRunning, runExtensionExporter, t]);
 
-  const dialog = requested && !stale
+  const dialog = requested
     ? <requested.Dialog key={requested.nonce} surface={surface} trigger={<AutoOpenTrigger />} />
     : null;
 

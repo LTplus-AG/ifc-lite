@@ -145,7 +145,7 @@ it('rejects negative scale and out-of-range opacity rows in the decoder, and dra
   await assert.rejects(decodeGaussianFile(file(gltfSplatGlb(scale))), /scale -0.5 at row 1/);
   scale.scales[1][2] = 0;
   const flat = await decodeGaussianFile(file(gltfSplatGlb(scale)));
-  assert.equal(flat.columns.scale_2[1], Math.fround(Math.log(1e-7)));
+  assert.equal(flat.columns.scale_2[1], Math.fround(Math.log(1e-10)));
   const opacity = splatRows(3, 0);
   opacity.opacities[2] = 1.5;
   await assert.rejects(decodeGaussianFile(file(gltfSplatGlb(opacity))), /opacity 1.5 at row 2/);
@@ -212,9 +212,21 @@ it('r4736608947: admits a splat GLB that spells the extension with JSON escapes'
   assert.equal(admission.kind === 'capture' && admission.format, 'gltf-splat');
 });
 
-it('r4736608959: keeps positive scales below the zero-scale floor', async () => {
+it('r4736608959: keeps small positive scales, and raises collapsed ones so the capture still loads', async () => {
   const rows = splatRows(2, 0);
   rows.scales[0][1] = 1e-8;
+  rows.scales[1][1] = 1e-30; // f32 variance would underflow to 0 and refuse the whole capture
   const decoded = await decodeGaussianFile(file(gltfSplatGlb(rows)));
   assert.equal(decoded.columns.scale_1[0], Math.fround(Math.log(Math.fround(1e-8))));
+  assert.equal(decoded.columns.scale_1[1], Math.fround(Math.log(1e-10)));
+});
+
+it('keeps a mesh GLB with non-ASCII escapes in its names on the byte-scan early-out', async () => {
+  // \u00e9 cannot spell the extension name, so the probe never parses this JSON.
+  const mesh = glb({ asset: { version: '2.0' }, nodes: [{ name: 'Caf\\u00e9' }] });
+  const parse = JSON.parse;
+  let parsed = 0;
+  JSON.parse = ((...args: Parameters<typeof JSON.parse>) => { parsed++; return parse(...args); }) as typeof JSON.parse;
+  try { assert.deepEqual(await inspect(file(mesh)), { kind: 'ordinary' }); } finally { JSON.parse = parse; }
+  assert.equal(parsed, 0);
 });

@@ -32,9 +32,10 @@ const GLB_BIN = 0x004e4942;
 const FLOAT = 5126, BYTE = 5120, UNSIGNED_BYTE = 5121, SHORT = 5122, UNSIGNED_SHORT = 5123;
 const COMPONENT_BYTES: Readonly<Record<number, number>> = { [BYTE]: 1, [UNSIGNED_BYTE]: 1, [SHORT]: 2, [UNSIGNED_SHORT]: 2, [FLOAT]: 4 };
 const TYPE_SIZE: Readonly<Record<string, number>> = { SCALAR: 1, VEC3: 3, VEC4: 4 };
-/** A zero scale (legal, common when quantized) becomes this: a flat splat whose f32 covariance stays representable.
- * Positive scales are kept as they are; covariance validation refuses ones the renderer cannot represent. */
-const MIN_SCALE = 1e-7;
+/** Scales below this, including 0 (legal, common when quantized) and collapsed trained splats, are raised to
+ * it: a flat splat whose f32 variance (1e-20) stays a normal float, also under a placement scale down to ~1e-12.
+ * Scales at or above it are kept as they are. */
+const MIN_SCALE = 1e-10;
 /** Same opacity clamp as the PLY path (`gaussianMaterialize`): finite logits at exactly 0 and 1. */
 const OPACITY_EPSILON = 1e-6;
 
@@ -87,6 +88,14 @@ function containsAscii(bytes: Uint8Array, needle: string): boolean {
   return false;
 }
 
+/** A `\u0040`-`\u007f` escape: the only escapes that can spell a letter or `_` of the extension name. */
+function hasNameEscape(bytes: Uint8Array): boolean {
+  for (let at = bytes.indexOf(0x5c); at >= 0; at = bytes.indexOf(0x5c, at + 1)) {
+    if (bytes[at + 1] === 0x75 && bytes[at + 2] === 0x30 && bytes[at + 3] === 0x30 && bytes[at + 4] >= 0x34 && bytes[at + 4] <= 0x37) return true;
+  }
+  return false;
+}
+
 class GltfSplatError extends Error {}
 function refuse(reason: string): never { throw new GltfSplatError(`glTF Gaussian splats: ${reason}`); }
 
@@ -101,7 +110,7 @@ export async function probeGltfSplat(file: Blob): Promise<GltfSplatProbe> {
   const bytes = new Uint8Array(await file.slice(20, 20 + jsonLength).arrayBuffer());
   // Most GLBs are meshes: find the extension name in the bytes before building a string. JSON may
   // spell it with \u escapes, so any escape also goes on to the parse, which decides.
-  if (!containsAscii(bytes, KHR_GAUSSIAN_SPLATTING) && !containsAscii(bytes, '\\u')) return { kind: 'none' };
+  if (!containsAscii(bytes, KHR_GAUSSIAN_SPLATTING) && !hasNameEscape(bytes)) return { kind: 'none' };
   let json: unknown;
   try { json = JSON.parse(new TextDecoder().decode(bytes)); } catch (error) {
     console.warn('[gaussian] GLB JSON chunk is not valid JSON; left to the GLB loader, which reports it.', error);
@@ -355,7 +364,7 @@ export async function readGltfSplatRows(file: Blob, layout: GltfSplatLayout, sta
     for (let row = 0; row < rows; row++) {
       const value = data[row];
       if (!(value >= 0) || value === Infinity) throw new Error(`glTF Gaussian splats: scale ${value} at row ${start + row} is negative or not finite.`);
-      data[row] = Math.log(value === 0 ? MIN_SCALE : value);
+      data[row] = Math.log(Math.max(MIN_SCALE, value));
     }
   }
   const opacity = fill('opacity', layout.opacity, 0);

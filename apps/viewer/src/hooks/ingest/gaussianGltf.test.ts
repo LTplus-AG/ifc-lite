@@ -190,3 +190,31 @@ it('r4736570726: a known summary cannot give a capture a node transform its file
   try { assert.equal(reopened.summary.sourceTransform, undefined); }
   finally { await reopened.close(); }
 });
+
+it('r4736608947: admits a splat GLB that spells the extension with JSON escapes', async () => {
+  const escaped = gltfSplatGlb(splatRows(2, 0), {
+    mutate: json => {
+      const primitive = json.meshes[0].primitives[0];
+      primitive.attributes = Object.fromEntries(Object.entries(primitive.attributes).map(([name, index]) => [name.replace('KHR_gaussian_splatting', 'KHR_gaussian_\\u0073platting'), index]));
+      primitive.extensions = { 'KHR_gaussian_\\u0073platting': primitive.extensions.KHR_gaussian_splatting };
+      json.extensionsUsed = ['KHR_gaussian_\\u0073platting'];
+    },
+  });
+  // JSON.stringify escaped the backslash; make it a real \u0073 escape, with a space after the
+  // string so the GLB chunk lengths stay the same.
+  const jsonEnd = 20 + new DataView(escaped.buffer).getUint32(12, true);
+  const text = new TextDecoder().decode(escaped.subarray(20, jsonEnd)).replace(/\\\\u0073([^"]*)"/g, '\\u0073$1" ');
+  const json = new TextEncoder().encode(text);
+  assert.equal(json.length, jsonEnd - 20);
+  assert.ok(!text.includes('KHR_gaussian_splatting') && text.includes('KHR_gaussian_\\u0073platting'));
+  escaped.set(json, 20);
+  const admission = await inspect(file(escaped));
+  assert.equal(admission.kind === 'capture' && admission.format, 'gltf-splat');
+});
+
+it('r4736608959: keeps positive scales below the zero-scale floor', async () => {
+  const rows = splatRows(2, 0);
+  rows.scales[0][1] = 1e-8;
+  const decoded = await decodeGaussianFile(file(gltfSplatGlb(rows)));
+  assert.equal(decoded.columns.scale_1[0], Math.fround(Math.log(Math.fround(1e-8))));
+});

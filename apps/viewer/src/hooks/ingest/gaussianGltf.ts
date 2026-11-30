@@ -32,7 +32,8 @@ const GLB_BIN = 0x004e4942;
 const FLOAT = 5126, BYTE = 5120, UNSIGNED_BYTE = 5121, SHORT = 5122, UNSIGNED_SHORT = 5123;
 const COMPONENT_BYTES: Readonly<Record<number, number>> = { [BYTE]: 1, [UNSIGNED_BYTE]: 1, [SHORT]: 2, [UNSIGNED_SHORT]: 2, [FLOAT]: 4 };
 const TYPE_SIZE: Readonly<Record<string, number>> = { SCALAR: 1, VEC3: 3, VEC4: 4 };
-/** A zero scale (legal, common when quantized) is raised to this: a flat splat whose f32 covariance stays representable. */
+/** A zero scale (legal, common when quantized) becomes this: a flat splat whose f32 covariance stays representable.
+ * Positive scales are kept as they are; covariance validation refuses ones the renderer cannot represent. */
 const MIN_SCALE = 1e-7;
 /** Same opacity clamp as the PLY path (`gaussianMaterialize`): finite logits at exactly 0 and 1. */
 const OPACITY_EPSILON = 1e-6;
@@ -98,8 +99,9 @@ export async function probeGltfSplat(file: Blob): Promise<GltfSplatProbe> {
   if (header.getUint32(4, true) !== 2 || header.getUint32(16, true) !== GLB_JSON
     || jsonLength > MAX_JSON_BYTES || 20 + jsonLength > file.size) return { kind: 'none' };
   const bytes = new Uint8Array(await file.slice(20, 20 + jsonLength).arrayBuffer());
-  // Most GLBs are meshes: find the extension name in the bytes before building a string.
-  if (!containsAscii(bytes, KHR_GAUSSIAN_SPLATTING)) return { kind: 'none' };
+  // Most GLBs are meshes: find the extension name in the bytes before building a string. JSON may
+  // spell it with \u escapes, so any escape also goes on to the parse, which decides.
+  if (!containsAscii(bytes, KHR_GAUSSIAN_SPLATTING) && !containsAscii(bytes, '\\u')) return { kind: 'none' };
   let json: unknown;
   try { json = JSON.parse(new TextDecoder().decode(bytes)); } catch (error) {
     console.warn('[gaussian] GLB JSON chunk is not valid JSON; left to the GLB loader, which reports it.', error);
@@ -353,7 +355,7 @@ export async function readGltfSplatRows(file: Blob, layout: GltfSplatLayout, sta
     for (let row = 0; row < rows; row++) {
       const value = data[row];
       if (!(value >= 0) || value === Infinity) throw new Error(`glTF Gaussian splats: scale ${value} at row ${start + row} is negative or not finite.`);
-      data[row] = Math.log(Math.max(MIN_SCALE, value));
+      data[row] = Math.log(value === 0 ? MIN_SCALE : value);
     }
   }
   const opacity = fill('opacity', layout.opacity, 0);

@@ -69,16 +69,7 @@ fn structural_surface_member_meshes_face_hole_in_world_metres() {
     }
 
     // The member's Thickness (200 mm) makes the face a slab centred on it.
-    let volume: f64 = mesh
-        .indices
-        .chunks_exact(3)
-        .map(|triangle| {
-            let a = nalgebra::Vector3::from(world(triangle[0]));
-            let b = nalgebra::Vector3::from(world(triangle[1]));
-            let c = nalgebra::Vector3::from(world(triangle[2]));
-            a.dot(&b.cross(&c)) / 6.0
-        })
-        .sum();
+    let volume = ifc_lite_testkit::mesh::signed_volume(&mesh.positions, &mesh.indices);
     assert!(
         (volume - 11.0 * 0.2).abs() < 1e-4,
         "4m x 3m face minus its 1m x 1m opening, 0.2 m thick, must enclose 2.2 m³, got {volume}"

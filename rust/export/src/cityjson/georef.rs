@@ -18,7 +18,7 @@ use ifc_lite_core::{keyword_eq, slot, EntityDecoder, EntityScanner};
 use crate::landxml_terrain::georef::{MapFrame, ModelFacts};
 
 /// Where output coordinates come from.
-pub(super) enum OutputFrame {
+pub(crate) enum OutputFrame {
     /// IFC world coordinates in metres, Z up. No CRS is claimed.
     Local,
     /// Map coordinates of a projected CRS.
@@ -37,7 +37,7 @@ pub(super) enum OutputFrame {
 
 impl OutputFrame {
     /// An IFC world point (metres, Z up) in output coordinates.
-    pub(super) fn apply(&self, p: [f64; 3]) -> [f64; 3] {
+    pub(crate) fn apply(&self, p: [f64; 3]) -> [f64; 3] {
         match self {
             Self::Local => p,
             Self::Map { frame, project_metres, out_per_map, .. } => {
@@ -56,6 +56,15 @@ impl OutputFrame {
     pub(super) fn vertical_length(&self, metres: f64) -> f64 {
         let d = self.apply([0.0, 0.0, metres])[2] - self.apply([0.0, 0.0, 0.0])[2];
         (d * 1e9).round() / 1e9
+    }
+
+    /// The EPSG code of the claimed CRS; `None` for local coordinates.
+    #[cfg(feature = "parquet-bos")]
+    pub(crate) fn epsg(&self) -> Option<u32> {
+        match self {
+            Self::Local => None,
+            Self::Map { epsg, .. } => Some(*epsg),
+        }
     }
 
     /// `metadata.referenceSystem`, when a CRS is claimed.
@@ -81,7 +90,7 @@ pub(super) fn resolve(content: &[u8], warnings: &mut Vec<String>) -> OutputFrame
     }
 }
 
-fn try_resolve(content: &[u8], warnings: &mut Vec<String>) -> Result<OutputFrame, String> {
+pub(crate) fn try_resolve(content: &[u8], warnings: &mut Vec<String>) -> Result<OutputFrame, String> {
     let mut decoder = EntityDecoder::new(content);
     let facts = ModelFacts::scan(content, &mut decoder)?;
     if facts.conversion_sources().next().is_none() {
@@ -94,7 +103,7 @@ fn try_resolve(content: &[u8], warnings: &mut Vec<String>) -> Result<OutputFrame
     })?;
     if frame.crs.name.contains('+') {
         warnings.push(format!(
-            "the target CRS '{}' is compound; referenceSystem names its horizontal part EPSG:{epsg}, heights are as authored",
+            "the target CRS '{}' is compound; only its horizontal part EPSG:{epsg} is claimed, heights are as authored",
             frame.crs.name
         ));
     }

@@ -78,8 +78,10 @@ pub(super) fn collect(
     let mut data = index.decoder(content);
     let storeys = storey_spans
         .iter()
-        .filter_map(|&(id, start, end)| {
-            let entity = data.decode_at_with_id(id, start, end).ok()?;
+        .filter_map(|&(_, start, end)| {
+            // At its own bytes, never through the id cache (#7682, as in
+            // `material_rows::association_rows`).
+            let entity = data.decode_at_uncached(start, end).ok()?;
             // An absent ObjectPlacement would resolve to the identity; that
             // is no placement, not one at Z = 0. Column-major: Z is element 14.
             let placement_z = entity

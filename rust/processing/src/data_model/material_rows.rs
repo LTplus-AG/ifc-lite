@@ -75,7 +75,10 @@ fn association_rows(
     budget: &Budget,
     (rel_id, start, end): (u32, usize, usize),
 ) -> Result<Vec<MaterialAssociation>, String> {
-    let Ok(rel) = decoder.decode_at(start, end) else {
+    // Read at its own bytes, never through the id cache: in a file that
+    // declares `rel_id` twice (#7682) this record may be the shadowed one, and
+    // caching it would hide the record the index resolves the id to.
+    let Ok(rel) = decoder.decode_at_uncached(start, end) else {
         return Ok(Vec::new());
     };
     let related = super::related_object_ids(&rel);

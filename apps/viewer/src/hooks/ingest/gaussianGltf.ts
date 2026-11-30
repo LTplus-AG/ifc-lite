@@ -257,14 +257,14 @@ function localMatrix(node: Json): number[] {
 
 /** Global transform of the one node of the default scene that instances `mesh`. */
 function instanceTransform(json: Json, mesh: number): number[] {
-  if (json.scene !== undefined && !isIndex(json.scene)) refuse('the scene index is malformed.');
+  // null is treated as absent, as common loaders do; any other non-index is malformed.
+  if (json.scene != null && !isIndex(json.scene)) refuse('the scene index is malformed.');
   const scene = list(json.scenes)[json.scene ?? 0];
   if (!isObject(scene)) refuse('the file has no scene.');
   const nodes = list(json.nodes);
-  /** A missing array is empty; any other non-array is a malformed file, not an empty list. */
-  const children = (owner: Json, key: string): unknown[] => {
-    const value = owner[key];
-    if (value !== undefined && !Array.isArray(value)) refuse(`a ${key} list is malformed.`);
+  /** A missing (or null) list is empty; any other non-array is a malformed file, not an empty list. */
+  const children = (value: unknown, what: string): unknown[] => {
+    if (value != null && !Array.isArray(value)) refuse(`the ${what} list is malformed.`);
     return list(value);
   };
   const found: number[][] = [];
@@ -274,15 +274,15 @@ function instanceTransform(json: Json, mesh: number): number[] {
   // An explicit work list, not recursion: a deep chain in a 16 MiB JSON chunk must not overflow the stack.
   // Nodes are marked when queued, so the list never holds more entries than there are distinct nodes.
   const work: Array<{ node: Json; parent: readonly number[] }> = [];
-  const enqueue = (index: unknown, parent: readonly number[]) => {
+  const enqueue = (index: unknown, parent: readonly number[], what: string) => {
     const node = isIndex(index) ? nodes[index] : undefined;
-    if (!isIndex(index) || !isObject(node)) refuse('the scene names a missing node.');
+    if (!isIndex(index) || !isObject(node)) refuse(`the ${what} list names a missing node.`);
     if (seen.has(index)) refuse('a node is reached more than once in the scene hierarchy.');
     seen.add(index);
     work.push({ node, parent });
   };
   const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
-  for (const root of children(scene, 'nodes')) enqueue(root, identity);
+  for (const root of children(scene.nodes, 'scene nodes')) enqueue(root, identity, 'scene nodes');
   for (let next = work.pop(); next; next = work.pop()) {
     const { node, parent } = next;
     const world = multiply4(parent, localMatrix(node));
@@ -290,7 +290,7 @@ function instanceTransform(json: Json, mesh: number): number[] {
       if (isObject(node.extensions) && 'EXT_mesh_gpu_instancing' in node.extensions) refuse('GPU-instanced splat nodes are not supported.');
       found.push(world);
     }
-    for (const child of children(node, 'children')) enqueue(child, world);
+    for (const child of children(node.children, 'node children')) enqueue(child, world, 'node children');
   }
   if (found.length !== 1) refuse(`the splat primitive is instanced by ${found.length} nodes of the scene; one is supported.`);
   assertSimilarity(found[0]);

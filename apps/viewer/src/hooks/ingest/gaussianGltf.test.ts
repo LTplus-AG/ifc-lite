@@ -125,8 +125,10 @@ const refusals: Array<[string, FixtureOptions['mutate'], RegExp]> = [
   ['a TRIANGLES primitive', json => { json.meshes[0].primitives[0].mode = 4; }, /POINTS/],
   ['two splat primitives', json => { json.meshes[0].primitives.push(json.meshes[0].primitives[0]); }, /2 splat primitives/],
   ['two instances', json => { json.nodes.push({ mesh: 0 }); json.scenes[0].nodes.push(1); }, /instanced by 2 nodes/],
+  // #12083 review rounds: malformed hierarchy shapes are refused, not defaulted.
   ['a malformed scene index', json => { json.scene = '0'; }, /scene index is malformed/],
-  ['a non-array children list', json => { json.nodes = [{ children: { 0: 1 } }, { mesh: 0 }]; }, /children list is malformed/],
+  ['a non-array children list', json => { json.nodes = [{ children: { 0: 1 } }, { mesh: 0 }]; }, /node children list is malformed/],
+  ['a missing child node', json => { json.nodes = [{ children: [7] }, { mesh: 0 }]; }, /node children list names a missing node/],
   ['a repeated child', json => { json.nodes = [{ children: Array(1000).fill(1) }, { mesh: 0 }]; }, /reached more than once/],
   ['a node with two parents', json => { json.nodes = [{ children: [2] }, { children: [2] }, { mesh: 0 }]; json.scenes[0].nodes = [0, 1]; }, /reached more than once/],
   ['an external buffer', json => { json.buffers[0].uri = 'splats.bin'; }, /BIN chunk/],
@@ -255,4 +257,9 @@ it('#12083: keeps a mesh GLB with non-ASCII escapes in its names on the byte-sca
   JSON.parse = ((...args: Parameters<typeof JSON.parse>) => { parsed++; return parse(...args); }) as typeof JSON.parse;
   try { assert.deepEqual(await inspect(file(mesh)), { kind: 'ordinary' }); } finally { JSON.parse = parse; }
   assert.equal(parsed, 0);
+});
+
+it('#12083: treats a null scene index or child list as absent', async () => {
+  const admission = await inspect(glbOf(0, { mutate: json => { json.scene = null; json.nodes[0].children = null; } }));
+  assert.equal(admission.kind, 'capture');
 });

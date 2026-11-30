@@ -1,7 +1,7 @@
 diff --git a/rust/export/src/parquet_bos_footprints.rs b/rust/export/src/parquet_bos_footprints.rs
 --- a/rust/export/src/parquet_bos_footprints.rs
 +++ b/rust/export/src/parquet_bos_footprints.rs
-@@ -116,7 +116,7 @@
+@@ -113,7 +113,7 @@
                      .map(|ring| {
                          ring.into_iter()
                              .map(|[x, y]| {

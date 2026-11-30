@@ -364,7 +364,7 @@ fn an_element_without_plan_area_is_counted_not_written() {
         4,
         vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0],
     );
-    orphan_type.geometry_class = 1;
+    orphan_type.geometry_class = crate::mesh_input::GEOM_CLASS_ORPHAN_TYPE;
     let fp = footprints::Footprints::build(
         b"",
         &[vertical, flat, broken, orphan_type],

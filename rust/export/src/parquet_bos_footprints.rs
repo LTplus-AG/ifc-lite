@@ -48,14 +48,11 @@ use serde_json::{json, Value};
 
 use crate::cityjson::footprint::{footprint, Shape};
 use crate::cityjson::georef::{try_resolve, OutputFrame};
+use crate::mesh_input::GEOM_CLASS_ORPHAN_TYPE;
 use crate::scene_input::mesh_emittable;
 
 pub(super) const COLUMN: &str = "Footprint";
 pub(super) const BBOX_COLUMN: &str = "FootprintBbox";
-
-/// `MeshData::geometry_class` of an orphan type-product RepresentationMap
-/// (no occurrence instantiates it), meshed in its own unplaced frame.
-const GEOM_CLASS_ORPHAN_TYPE: u8 = 1;
 
 /// Collinearity tolerance of the outline, metres: the CityJSON default
 /// (half its 1 mm grid).

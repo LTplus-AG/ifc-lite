@@ -69,7 +69,7 @@ function AutoOpenTrigger({ ref, ...props }: React.ComponentProps<'button'>) {
 export function useExportRunner(surface: ExportSurface = 'palette') {
   const { t } = useTranslation();
   const {
-    ifcDataStore, commands, handleExportCSV, runExportAction, extensionExporters, extensionExportRunning, runExtensionExporter,
+    hasCsvSource, commands, handleExportCSV, runExportAction, extensionExporters, extensionExportRunning, runExtensionExporter,
   } = useExportCommands(surface);
   // `nonce` remounts the dialog so a repeat request opens it again.
   const [requested, setRequested] = useState<{ Dialog: ExportDialogComponent; nonce: number } | null>(null);
@@ -84,7 +84,7 @@ export function useExportRunner(surface: ExportSurface = 'palette') {
     if (!resolved) throw new Error(`Unregistered export command: ${request.id}`);
     // The toolbars disable these rows; the palette cannot, so it says why instead.
     // CSV also needs source bytes: `handleExportCSV` returns silently without them.
-    const noCsvSource = request.id === 'csv' && !(ifcDataStore && ifcDataStore.source.byteLength > 0);
+    const noCsvSource = request.id === 'csv' && !hasCsvSource;
     if (resolved.disabled || noCsvSource) {
       toast.info(t(resolved.disabledReasonKey ?? 'commandPalette.export.unavailable'));
       return;
@@ -98,7 +98,7 @@ export function useExportRunner(surface: ExportSurface = 'palette') {
     } else {
       runExportAction(command.action);
     }
-  }, [ifcDataStore, commands, handleExportCSV, runExportAction, extensionExportRunning, runExtensionExporter, t]);
+  }, [hasCsvSource, commands, handleExportCSV, runExportAction, extensionExportRunning, runExtensionExporter, t]);
 
   const dialog = requested
     ? <requested.Dialog key={requested.nonce} surface={surface} trigger={<AutoOpenTrigger />} />

@@ -47,13 +47,16 @@ export function diagnosticLocations(output) {
 }
 
 /**
- * The keys one program contributes. An error without a position (a missing
+ * The keys one program contributes, each prefixed with the program: a file in
+ * two programs (viewer-embed includes the viewer's sources) is checked twice,
+ * and a divergence in one of them must not hide behind the other. An error
+ * without a position (a missing
  * global type, a config error) gets one key per program. A failed run with no
  * error at all (a crash, an OOM kill) gets a key naming the compiler, so it is
  * always a difference, even when both compilers crash.
  */
 export function programKeys(program, compiler, { code, output }) {
-  const keys = diagnosticLocations(output);
+  const keys = new Set([...diagnosticLocations(output)].map((loc) => `${program}: ${loc}`));
   if (/^error TS\d+:/m.test(output)) keys.add(`${program}: error without a location`);
   if (code !== 0 && keys.size === 0) keys.add(`${program}: ${compiler} exited ${code} without reporting an error`);
   return keys;

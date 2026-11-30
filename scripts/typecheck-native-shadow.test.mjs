@@ -48,7 +48,22 @@ test('an error without a location is keyed per program next to located ones', ()
     code: 1,
     output: "error TS2318: Cannot find global type 'Disposable'.\npackages/x/src/a.ts(1,1): error TS2322: x\n",
   });
-  assert.deepEqual([...keys].sort(), ['packages/x/src/a.ts(1,1)', 'packages/x/tsconfig.tests.json: error without a location']);
+  assert.deepEqual([...keys].sort(), [
+    'packages/x/tsconfig.tests.json: error without a location',
+    'packages/x/tsconfig.tests.json: packages/x/src/a.ts(1,1)',
+  ]);
+});
+
+test('the same location in two programs is compared per program, not merged', () => {
+  // viewer-embed's program includes ../viewer/src, so one file is checked twice.
+  const error = { code: 1, output: 'apps/viewer/src/x.ts(3,7): error TS2322: x\n' };
+  const clean = { code: 0, output: '' };
+  const pass = (results) => new Set(results.flatMap(([program, result]) => [...programKeys(program, 'TSx', result)]));
+  const ts6 = pass([['apps/viewer/tsconfig.json', error], ['apps/viewer-embed/tsconfig.json', error]]);
+  const ts7 = pass([['apps/viewer/tsconfig.json', error], ['apps/viewer-embed/tsconfig.json', clean]]);
+  assert.deepEqual(compareLocations(ts6, ts7), {
+    onlyA: ['apps/viewer-embed/tsconfig.json: apps/viewer/src/x.ts(3,7)'], onlyB: [], agree: false,
+  });
 });
 
 test('summary reports both timings and lists the differing locations', () => {

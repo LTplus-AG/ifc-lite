@@ -2,9 +2,7 @@
 import { multiply4 } from './copc/copcLodCamera.js';
 import { array, isIndex, isObject, refuse, type Json } from './gaussianGltfJson.js';
 
-/** The renderer's uniform placement-scale range (normal float32, as gaussian-placement's decomposeSimilarity).
- * Admission checks the node transform alone; the final placement (with any user placement) and per-row
- * covariance and anchor range are the renderer's to refuse, with its own message. */
+/** The renderer's uniform placement-scale range (normal float32, as gaussian-placement's decomposeSimilarity). */
 const FLOAT32_MIN_NORMAL = 2 ** -126;
 const FLOAT32_MAX = 3.4028234663852886e38;
 
@@ -80,8 +78,10 @@ export function instanceTransform(json: Json, mesh: number): number[] {
 
 /**
  * The renderer places captures by a similarity only (`decomposeSimilarity` in
- * renderer gaussian-placement.ts, same tolerance). Checked here so a node it cannot
- * apply is refused before decoding, without loading the renderer's Gaussian module.
+ * renderer gaussian-placement.ts, same tolerance and scale range). Checked here so a node it cannot
+ * apply is refused before decoding, without loading the renderer's Gaussian module. This checks the
+ * node transform alone: the final placement (with any user placement), per-row covariance and anchor
+ * range stay the renderer's to refuse, with its own message.
  */
 function assertSimilarity(m: readonly number[]): void {
   // Finite locals can still compose to an infinite translation (two 1e308 shifts).

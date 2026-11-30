@@ -34,6 +34,8 @@ export interface FixtureOptions {
   quantized?: boolean;
   /** One interleaved bufferView with a byteStride for every attribute. */
   interleaved?: boolean;
+  /** Extra bytes at the end of buffer 0 (glb() then pads the BIN chunk to 4). */
+  binTail?: number;
   node?: Record<string, unknown>;
   /** Edit the JSON after it is built (refusal cases). */
   mutate?: (json: Record<string, any>) => void;
@@ -107,9 +109,10 @@ export function gltfSplatGlb(rows: SplatRows, options: FixtureOptions = {}): Uin
         extensions: { KHR_gaussian_splatting: { kernel: 'ellipse', colorSpace: 'srgb_rec709_display' } },
       }],
     }],
-    accessors, bufferViews, buffers: [{ byteLength: bin.byteLength }],
+    accessors, bufferViews, buffers: [{ byteLength: bin.byteLength + (options.binTail ?? 0) }],
   };
   options.mutate?.(json);
+  if (options.binTail) { const tail = new Uint8Array(bin.byteLength + options.binTail); tail.set(bin); bin = tail; }
   return glb(json, bin);
 }
 

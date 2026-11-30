@@ -152,6 +152,8 @@ const refusals: Array<[string, FixtureOptions['mutate'], RegExp]> = [
   // #12083 CodeRabbit round: framing, strides, buffer bounds and composed transforms.
   ['a bufferView reaching 2 bytes into BIN padding past buffer 0', json => { json.buffers[0].byteLength -= 2; }, /outside buffer 0/],
   ['buffer 0 without a byteLength', json => { delete json.buffers[0].byteLength; }, /buffer 0 has no valid byteLength/],
+  ['buffer 0 with a zero byteLength', json => { json.buffers[0].byteLength = 0; }, /buffer 0 has no valid byteLength/],
+  ['a BIN chunk more than 3 bytes longer than buffer 0', json => { json.buffers[0].byteLength -= 4; }, /at most 3 padding bytes/],
   ['buffer 0 larger than the BIN chunk', json => { json.buffers[0].byteLength += 64; }, /declares more bytes than the BIN chunk/],
   ['a byteStride above the glTF maximum of 252', json => { json.bufferViews[0].byteStride = 256; }, /invalid byteStride/],
   ['an object in extensionsRequired with a non-callable toString', json => { json.extensionsRequired = [{ toString: 1 }]; }, /unsupported extension a value of type object/],
@@ -328,4 +330,11 @@ it('#12083: refuses a GLB whose declared length ends before its JSON chunk', asy
   new DataView(bytes.buffer).setUint32(8, 12, true);
   const admission = await inspect(file(bytes));
   assert.equal(admission.kind === 'invalid' && /ends before its JSON chunk/.test(admission.reason), true);
+});
+
+it('#12083: admits a GLB whose BIN chunk pads buffer 0 by 1 to 3 bytes', async () => {
+  for (const binTail of [1, 2, 3]) {
+    const admission = await inspect(file(gltfSplatGlb(splatRows(2, 0), { binTail })));
+    assert.equal(admission.kind, 'capture', `buffer tail ${binTail}`);
+  }
 });

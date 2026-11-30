@@ -98,7 +98,9 @@ async function main(): Promise<void> {
     );
   }
 
-  const outProblem = COMMANDS_CHECKING_OUT_THEMSELVES.has(command) ? null : checkOutFlag(commandArgs);
+  // A help request is answered, not refused: commands that write their own help
+  // (`georef`, `site-context`) reach this point with `--help` still in argv.
+  const outProblem = wantsHelp || COMMANDS_CHECKING_OUT_THEMSELVES.has(command) ? null : checkOutFlag(commandArgs);
   if (outProblem) fatal(`\`${command}\`: ${outProblem}`);
 
   // Keep diagnostics available when IFC command dependencies are broken.

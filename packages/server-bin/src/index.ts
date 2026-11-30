@@ -23,8 +23,8 @@
  * // Ensure binary is downloaded
  * const binaryPath = await ensureBinary();
  *
- * // Run the server
- * const exitCode = await runBinary(['--help']);
+ * // Run the server. It is configured through its environment only.
+ * const exitCode = await runBinary([], { env: { ...process.env, PORT: '3001' } });
  * ```
  */
 
@@ -36,6 +36,7 @@ export {
   getBinaryInfo,
   isBinaryCached,
   type ProgressCallback,
+  type RunBinaryOptions,
 } from './binary.js';
 
 export {

@@ -13,7 +13,9 @@
  *
  * The glue cannot tell our own call of an allowed js-sys import from js-sys's,
  * so it also fails on a direct call of a js-sys catch function in the Rust that
- * builds those bundles.
+ * builds those bundles. That source scan is a lexical proxy: it misses
+ * whitespace inside paths, macro-generated calls and alias chains. The glue
+ * check and packages/wasm/test/catch-import-leaks.test.mjs are the guards.
  *
  *   node scripts/check-wasm-catch-imports.mjs [--bundles <dir>] [--sources <dir>]...
  * `--bundles` replaces packages/wasm as the directory holding the pkg* bundles;

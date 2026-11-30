@@ -125,7 +125,11 @@ export function readCapabilities(value: unknown): Capability[] | null {
 }
 
 export type HelloVerdict =
-  | { ok: true; protocol: ProtocolVersion; wants: Capability[] | null; connectionId: string | null; replaces: boolean; resume: true | ResumePoint | null }
+  /**
+   * `resume` (2.1): what the hello asked of `connection.resume`, null when it did not ask. Optional, so a verdict a
+   * 2.0 consumer builds still type-checks; read it as `verdict.resume ?? null`.
+   */
+  | { ok: true; protocol: ProtocolVersion; wants: Capability[] | null; connectionId: string | null; replaces: boolean; resume?: true | ResumePoint | null }
   | { ok: false; reason: HelloRefusal };
 
 /** In code points, as JSON Schema's `maxLength` counts. */

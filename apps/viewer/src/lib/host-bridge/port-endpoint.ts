@@ -126,14 +126,14 @@ export function createPortEndpoint(options: {
         return;
       }
       if (open) end(open, true);
-      const numbered = resumable && verdict.resume !== null;
+      const numbered = resumable && (verdict.resume ?? null) !== null;
       const connection: Connection = { port, wants: verdict.wants, connectionId: verdict.connectionId, numbered };
       open = connection;
       port.onmessage = (event) => receive(connection, event.data);
       port.addEventListener?.('close', () => end(connection, false));
       post(port, { type: 'hello', protocol: { ...PROTOCOL_VERSION }, capabilities: [...capabilities], clashRuns, ...(numbered ? { stream: events.stream, seq: events.head } : {}) });
       // The events the host's previous page missed (posted to its dead port), each once, with its own number.
-      if (numbered && verdict.resume !== true && verdict.resume !== null) {
+      if (numbered && verdict.resume !== true && verdict.resume != null) {
         for (const event of events.after(verdict.resume)) {
           if (wants(connection, event.type as EventType)) post(port, { type: event.type, payload: event.payload, seq: event.seq });
         }

@@ -103,11 +103,11 @@ export function fakeViewer(options: FakeViewerOptions = {}): FakeViewer {
       if (port) { port.postMessage({ type: 'bye' }); end(); }
       wants = verdict.wants;
       connectionId = verdict.connectionId;
-      numbered = resumable && verdict.resume !== null;
+      numbered = resumable && (verdict.resume ?? null) !== null;
       offered.postMessage({ type: 'hello', protocol: { ...protocol }, capabilities: [...capabilities], clashRuns, ...(numbered ? { stream: events.stream, seq: events.head } : {}) });
       serve(offered);
       // The events the host's previous page missed, each once, with its own number.
-      if (numbered && verdict.resume !== true && verdict.resume !== null) {
+      if (numbered && verdict.resume !== true && verdict.resume != null) {
         for (const event of events.after(verdict.resume)) {
           if (wanted(capabilityOf(event.type as EventType))) offered.postMessage({ type: event.type, payload: event.payload, seq: event.seq });
         }

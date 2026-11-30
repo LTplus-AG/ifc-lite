@@ -40,6 +40,24 @@ it('dequantizes normalized accessors and reads an interleaved bufferView once pe
     close(quantized.columns.opacity, float.columns.opacity, 0.02, 'opacity');
     close(quantized.columns.f_rest_8, float.columns.f_rest_8, 0, 'f_rest_8');
   }
+  // One window over one interleaved bufferView is one read.
+  const interleaved = file(gltfSplatGlb(rows, { interleaved: true }));
+  const reads: number[] = [];
+  const slice = interleaved.slice.bind(interleaved);
+  const stream = await openGaussianDecodeStream(interleaved, 5);
+  interleaved.slice = (start?: number, end?: number) => { reads.push(start ?? 0); return slice(start, end); };
+  try { await stream.rows(0, 5); } finally { await stream.close(); }
+  assert.equal(reads.length, 1);
+});
+
+it('#12083: walks a node chain deeper than the call stack without overflowing', async () => {
+  const depth = 50_000;
+  const admission = await inspect(glbOf(0, {
+    mutate: json => {
+      json.nodes = Array.from({ length: depth }, (_, i) => (i === depth - 1 ? { mesh: 0 } : { children: [i + 1] }));
+    },
+  }));
+  assert.equal(admission.kind, 'capture');
 });
 
 it('streams windows that split rows and carries the node transform into the summary', async () => {

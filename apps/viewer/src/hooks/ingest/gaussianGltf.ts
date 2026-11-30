@@ -265,7 +265,11 @@ function instanceTransform(json: Json, mesh: number): number[] {
   // glTF nodes have at most one parent: a node reached twice (including a cycle) is invalid, and
   // refusing it bounds the walk to one visit per node.
   const seen = new Set<number>();
-  const visit = (index: unknown, parent: readonly number[]) => {
+  // An explicit work list, not recursion: a deep chain in a 16 MiB JSON chunk must not overflow the stack.
+  const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  const work: Array<{ index: unknown; parent: readonly number[] }> = list(scene.nodes).map(index => ({ index, parent: identity }));
+  for (let next = work.pop(); next; next = work.pop()) {
+    const { index, parent } = next;
     const node = isIndex(index) ? nodes[index] : undefined;
     if (!isIndex(index) || !isObject(node)) refuse('the scene names a missing node.');
     if (seen.has(index)) refuse('a node is reached more than once in the scene hierarchy.');
@@ -275,9 +279,8 @@ function instanceTransform(json: Json, mesh: number): number[] {
       if (isObject(node.extensions) && 'EXT_mesh_gpu_instancing' in node.extensions) refuse('GPU-instanced splat nodes are not supported.');
       found.push(world);
     }
-    for (const child of list(node.children)) visit(child, world);
-  };
-  for (const root of list(scene.nodes)) visit(root, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+    for (const child of list(node.children)) work.push({ index: child, parent: world });
+  }
   if (found.length !== 1) refuse(`the splat primitive is instanced by ${found.length} nodes of the scene; one is supported.`);
   assertSimilarity(found[0]);
   return found[0];

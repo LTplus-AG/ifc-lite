@@ -80,6 +80,11 @@ export function parseArgs(argv) {
   if (parsed.retries < 1) {
     throw new Error(`--retries must be at least 1, got: ${parsed.retries}`);
   }
+  // `--budget 0` would spend the budget before the first query and report
+  // every crate unverified; absent means no budget.
+  if (!(parsed.budget > 0)) {
+    throw new Error(`--budget must be greater than 0 ms (omit it for no budget), got: ${parsed.budget}`);
+  }
   return parsed;
 }
 

@@ -152,6 +152,9 @@ test('parseArgs accepts valid values and rejects every silent-misconfiguration s
   assert.deepEqual(parseArgs(['--retries', '12', '--delay', '20000']), { retries: 12, delay: 20000, budget: Infinity });
   assert.deepEqual(parseArgs(['--budget', '600000']), { retries: 3, delay: 5000, budget: 600000 });
   assert.throws(() => parseArgs(['--budget', '10m']), /--budget expects a non-negative integer/);
+  assert.throws(() => parseArgs(['--budget', '0']), /--budget must be greater than 0 ms/);
+  assert.throws(() => parseArgs(['--budget']), /--budget requires a value/);
+  assert.throws(() => parseArgs(['--delay', '-1']), /--delay expects a non-negative integer/);
 
   // NaN: the loop `attempt <= NaN` never runs, so EVERY crate is reported
   // missing — fail-closed, but pointing at crates.io instead of the typo.
@@ -325,4 +328,25 @@ test('verifyAll --budget: past the wall-clock budget no query runs and the rest 
   assert.equal(calls.length, 3, 'only the queries that started inside the budget ran');
   assert.equal(failed.length, SEVEN_CRATES.length);
   assert.equal(failed.filter((f) => /budget was spent/.test(f.error ?? '')).length, SEVEN_CRATES.length - 3);
+});
+
+test('runMain exits 2 on a bad --budget, before any crates.io query', async () => {
+  for (const argv of [['--budget', '0'], ['--budget', 'abc'], ['--retries', '0']]) {
+    let queried = 0;
+    const errors = [];
+    const code = await runMain({
+      argv,
+      version: '6.0.0',
+      checkFn: async () => {
+        queried++;
+        return true;
+      },
+      sleepFn: async () => {},
+      log: () => {},
+      logError: (l) => errors.push(l),
+    });
+    assert.equal(code, 2, argv.join(' '));
+    assert.equal(queried, 0, argv.join(' '));
+    assert.match(errors.join('\n'), /Usage: node scripts\/verify-crates-publish\.js .*--budget <ms>/);
+  }
 });

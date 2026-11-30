@@ -94,17 +94,28 @@ function refuse(message) {
 
 // ── CLI option parsing ────────────────────────────────────────────────────────
 
-function parseArgs() {
-  const args = process.argv.slice(2);
-  let retries = 3;
-  let delay = 5000;
-  let budget = Infinity;
-  for (let i = 0; i < args.length; i++) {
-    if (args[i] === '--retries' && args[i + 1]) retries = parseInt(args[++i], 10);
-    if (args[i] === '--delay'   && args[i + 1]) delay   = parseInt(args[++i], 10);
-    if (args[i] === '--budget'  && args[i + 1]) budget  = parseInt(args[++i], 10);
+/**
+ * Parse `--retries` / `--delay` / `--budget`, THROWING on anything else.
+ *
+ * A bare `parseInt` made typos silent: `--retries 0` or `--retries abc` never
+ * entered the round loop, and `--budget abc` gave NaN, so `Date.now() >= NaN`
+ * was always false and the budget switched itself off. retries must be an
+ * integer >= 1, delay an integer >= 0, budget an integer > 0 (absent: none).
+ */
+function parseArgs(argv) {
+  const parsed = { retries: 3, delay: 5000, budget: Infinity };
+  const KEYS = { '--retries': 'retries', '--delay': 'delay', '--budget': 'budget' };
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (!(arg in KEYS)) throw new Error(`Unknown argument: ${arg}`);
+    if (i + 1 >= argv.length) throw new Error(`${arg} requires a value`);
+    const raw = argv[++i];
+    if (!/^\d+$/.test(raw)) throw new Error(`${arg} expects a non-negative integer, got: ${raw}`);
+    parsed[KEYS[arg]] = Number(raw);
   }
-  return { retries, delay, budget };
+  if (parsed.retries < 1) throw new Error(`--retries must be at least 1, got: ${parsed.retries}`);
+  if (!(parsed.budget > 0)) throw new Error(`--budget must be greater than 0 ms (omit it for no budget), got: ${parsed.budget}`);
+  return parsed;
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -288,7 +299,14 @@ function reportFailedRelease(plan) {
 // ── Main ─────────────────────────────────────────────────────────────────────
 
 async function main() {
-  const { retries, delay, budget } = parseArgs();
+  let retries;
+  let delay;
+  let budget;
+  try {
+    ({ retries, delay, budget } = parseArgs(process.argv.slice(2)));
+  } catch (error) {
+    refuse(`${error.message}\nUsage: node scripts/verify-npm-publish.js [--retries <n>] [--delay <ms>] [--budget <ms>]`);
+  }
   deadline = Date.now() + budget;
 
   const packagePaths = getWorkspacePackages();
@@ -365,7 +383,10 @@ async function main() {
   // release, so a miss is not final: it joins the polled set below.
   let pending = [...plan.poll];
   const notPublishedNow = new Set();
-  const lastResults = new Map();
+  // Seeded for every package, so a package no round got to (budget spent
+  // first) is still reported with a reason rather than read as undefined.
+  const notChecked = { ok: false, error: new Error('not checked: no polling round reached it') };
+  const lastResults = new Map([...plan.poll, ...plan.checkOnce].map((pkg) => [pkg, notChecked]));
   for (const pkg of plan.checkOnce) {
     const res = queryPublished(pkg.name, pkg.version);
     if (res.ok) report(pkg, res);

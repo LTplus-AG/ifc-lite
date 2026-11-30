@@ -45,7 +45,7 @@ function addPackage(root, parent, dir, pkg) {
  * it was asked for, so a package reads as published. `missing` names the one
  * spec it should 404 on, for the negative control.
  */
-function stubNpm(root, { missing = null, flaky = null } = {}) {
+function stubNpm(root, { missing = null, flaky = null, slowSeconds = 0 } = {}) {
   const bin = join(root, 'bin');
   mkdirSync(bin, { recursive: true });
   const npm = join(bin, 'npm');
@@ -53,6 +53,8 @@ function stubNpm(root, { missing = null, flaky = null } = {}) {
   // which specs the gate asked about, and how often.
   const log = join(root, 'npm-calls.log');
   const lines = ['#!/bin/sh', 'spec="$2"', `echo "$spec" >> "${log}"`];
+  // `slowSeconds`: every query takes this long, as a slow or hanging registry would.
+  if (slowSeconds > 0) lines.push(`sleep ${slowSeconds}`);
   // `missing`: one spec or a list, answered E404 every time.
   for (const m of [missing].flat().filter(Boolean)) {
     lines.push(`if [ "$spec" = "${m}" ]; then echo "npm error code E404" >&2; exit 1; fi`);
@@ -405,15 +407,49 @@ test('--budget: once the wall-clock budget is spent no further npm query runs, a
   const root = makeTree();
   fillToFloor(root);
   const result = { schema: 1, exitCode: 0, published: [], failed: [] };
+  // Every query takes 0.3 s; a 0.5 s budget lets at most a couple start.
   const { status, out } = run(root, {
-    bin: stubNpm(root),
+    bin: stubNpm(root, { slowSeconds: 0.3 }),
     env: { NPM_PUBLISH_RESULT: JSON.stringify(result), PUBLISH_OUTCOME: 'success' },
     retries: 50,
-    args: ['--budget', '0'],
+    args: ['--budget', '500'],
   });
   assert.equal(status, 1, out);
-  assert.deepEqual(npmCalls(root), [], 'a spent budget makes no query, hung registry or not');
+  const calls = npmCalls(root).length;
+  assert.ok(calls >= 1 && calls <= 3, `queries stop once the budget is spent (made ${calls} of 25)`);
   assert.match(out, /not checked: the verification --budget was spent/);
+  assert.doesNotMatch(out, /TypeError|undefined/, 'every unverified package is reported with a reason');
   assert.doesNotMatch(out, /waiting/, 'and does not sleep through rounds it cannot use');
+  rmSync(root, { recursive: true, force: true });
+});
+
+test('bad --retries / --delay / --budget exit 2 with a clear message, before any npm query', () => {
+  for (const [args, message] of [
+    [['--retries', '0'], /--retries must be at least 1, got: 0/],
+    [['--retries', 'abc'], /--retries expects a non-negative integer, got: abc/],
+    [['--delay', '-1'], /--delay expects a non-negative integer, got: -1/],
+    [['--budget', 'abc'], /--budget expects a non-negative integer, got: abc/],
+    [['--budget', '0'], /--budget must be greater than 0 ms \(omit it for no budget\), got: 0/],
+    [['--retries'], /--retries requires a value/],
+    [['--typo', '3'], /Unknown argument: --typo/],
+  ]) {
+    const root = makeTree();
+    fillToFloor(root);
+    const { status, out } = run(root, { bin: stubNpm(root), args });
+    assert.equal(status, 2, `${args.join(' ')}: ${out}`);
+    assert.match(out, message, args.join(' '));
+    assert.match(out, /Usage: node scripts\/verify-npm-publish\.js/);
+    assert.doesNotMatch(out, /TypeError/);
+    assert.deepEqual(npmCalls(root), [], `${args.join(' ')}: no npm query on a bad command line`);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('valid arguments still run: --retries 1 --delay 0 --budget 600000', () => {
+  const root = makeTree();
+  fillToFloor(root);
+  const { status, out } = run(root, { bin: stubNpm(root), args: ['--retries', '1', '--delay', '0', '--budget', '600000'] });
+  assert.equal(status, 0, out);
+  assert.match(out, /All packages are published/);
   rmSync(root, { recursive: true, force: true });
 });

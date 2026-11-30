@@ -1,5 +1,11 @@
 # @ifc-lite/server-bin
 
+## 4.0.1
+
+### Patch Changes
+
+- [#12015](https://github.com/LTplus-AG/ifc-lite/pull/12015) [`48e1e1c`](https://github.com/LTplus-AG/ifc-lite/commit/48e1e1c0332ea391127ef2690bdf16a6a0eaf5d9) Thanks [@louistrue](https://github.com/louistrue)! - A model processed by the one-shot route is cached as one Parquet row group, and a by-hash streamed replay used to send it as one batch: hundreds of MB of base64 in a single event, decoded in one block before the viewer could upload anything. The server now replays it to a cross-batch client (`stream_shapes=cross-batch`, what the viewer requests) in runs of 16,384 mesh rows, with the vertex and index slices each run needs, so the first batch decodes and draws early. A blob smaller than one run, and replays to batch-local clients, are unchanged. `parseParquetStream` also reads the event stream in time linear in a line's length: it used to re-split everything received so far on every read, which grows with the square of a long `Batch` line.
+
 ## 4.0.0
 
 ### Major Changes
@@ -7,7 +13,7 @@
 - [#11933](https://github.com/LTplus-AG/ifc-lite/pull/11933) [`82ec67a`](https://github.com/LTplus-AG/ifc-lite/commit/82ec67a330192ed20395dedfbf3496a7e4d00fab) Thanks [@louistrue](https://github.com/louistrue)! - **Breaking:**
   
   - `ifc-lite-server` now exits with code 2 on an unknown flag, a stray positional argument, a flag with no value, or an unknown command. These used to be ignored and the server started anyway, so a start script that passes such arguments now fails. Remove the argument, or replace it with a flag the server reads (see below).
-  - Cache expiry is now on by default. `CACHE_MAX_AGE_DAYS` defaults to 7, and that default is now applied: on upgrade, entries written more than 7 days ago become misses and are deleted by the first sweep at startup. Set `CACHE_MAX_AGE_DAYS=0` to keep the old keep-forever behaviour.
+  - Cache expiry is now on by default. `CACHE_MAX_AGE_DAYS` defaults to 7, and that default is now applied: on upgrade, entries written more than 7 days ago become misses and are deleted by the first sweep at startup. Set `CACHE_MAX_AGE_DAYS=0` to keep the old keep-forever behaviour. Expiry needs a server binary from 4.0.0 or later: the older fallback binary used when a version has no release binaries ignores `CACHE_MAX_AGE_DAYS` and never expires entries.
   
   `CACHE_MAX_AGE_DAYS` now does what it says. The server used to parse it and never apply it, so its disk cache grew without bound. A cache entry written more than that many days ago (default 7) is now a miss on every read path, so the parse that needs it writes a fresh entry, and a sweep at startup and then hourly deletes expired entries and reclaims their content, keeping any blob a younger entry still shares. `CACHE_MAX_AGE_DAYS=0` keeps entries until they are deleted.
   

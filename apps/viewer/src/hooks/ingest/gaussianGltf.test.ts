@@ -81,6 +81,11 @@ it('keeps an ordinary GLB ordinary and admits the extension whether or not it is
   assert.deepEqual(await inspect(file(mesh)), { kind: 'ordinary' });
   // Mentions the extension name but no primitive carries it.
   assert.deepEqual(await inspect(file(glb({ asset: { version: '2.0' }, extensionsUsed: ['KHR_gaussian_splatting'] }))), { kind: 'ordinary' });
+  // Mesh content beside splats keeps the pre-splat behaviour: a mesh model.
+  assert.deepEqual(await inspect(glbOf(0, { mutate: json => { json.meshes.push({ primitives: [{ attributes: { POSITION: 0 } }] }); } })), { kind: 'ordinary' });
+  // An unknown kernel falls back to ellipse (spec).
+  const kernel = await inspect(glbOf(0, { mutate: json => { json.meshes[0].primitives[0].extensions.KHR_gaussian_splatting.kernel = 'customShape'; } }));
+  assert.equal(kernel.kind, 'capture');
   for (const required of [false, true]) {
     const admission = await inspect(glbOf(3, { mutate: json => { if (required) json.extensionsRequired = ['KHR_gaussian_splatting']; } }));
     assert.equal(admission.kind === 'capture' && admission.format, 'gltf-splat');
@@ -93,11 +98,11 @@ const refusals: Array<[string, FixtureOptions['mutate'], RegExp]> = [
   ['an unknown splat attribute', json => { json.meshes[0].primitives[0].attributes['KHR_gaussian_splatting:SH_DEGREE_1_COEF_5'] = 0; }, /unknown attribute/],
   ['SPZ compression', json => { json.meshes[0].primitives[0].extensions.KHR_gaussian_splatting.extensions = { KHR_gaussian_splatting_compression_spz: {} }; }, /SPZ/],
   ['a linear colour space', json => { json.meshes[0].primitives[0].extensions.KHR_gaussian_splatting.colorSpace = 'lin_rec709_display'; }, /colorSpace/],
-  ['another kernel', json => { json.meshes[0].primitives[0].extensions.KHR_gaussian_splatting.kernel = 'box'; }, /kernel/],
+  ['a missing kernel', json => { delete json.meshes[0].primitives[0].extensions.KHR_gaussian_splatting.kernel; }, /kernel/],
   ['a TRIANGLES primitive', json => { json.meshes[0].primitives[0].mode = 4; }, /POINTS/],
   ['two splat primitives', json => { json.meshes[0].primitives.push(json.meshes[0].primitives[0]); }, /2 splat primitives/],
-  ['mesh content', json => { json.meshes.push({ primitives: [{ attributes: { POSITION: 0 } }] }); }, /mixed with mesh/],
   ['two instances', json => { json.nodes.push({ mesh: 0 }); json.scenes[0].nodes.push(1); }, /instanced by 2 nodes/],
+  ['a node with two parents', json => { json.nodes = [{ children: [2] }, { children: [2] }, { mesh: 0 }]; json.scenes[0].nodes = [0, 1]; }, /reached more than once/],
   ['an external buffer', json => { json.buffers[0].uri = 'splats.bin'; }, /BIN chunk/],
   ['a sparse accessor', json => { json.accessors[0].sparse = { count: 1 }; }, /sparse/],
   ['an unnormalized integer rotation', json => { json.accessors[1].componentType = 5122; }, /component type/],
@@ -129,10 +134,13 @@ it('reports launch-limit breaches from the declared counts without reading rows'
   assert.equal(sh.kind === 'invalid' && sh.breach?.limit, 'sh-degree');
 });
 
-it('rejects non-positive scale and out-of-range opacity rows in the decoder', async () => {
+it('rejects negative scale and out-of-range opacity rows in the decoder, and draws a zero scale flat', async () => {
   const scale = splatRows(3, 0);
+  scale.scales[1][2] = -0.5;
+  await assert.rejects(decodeGaussianFile(file(gltfSplatGlb(scale))), /scale -0.5 at row 1/);
   scale.scales[1][2] = 0;
-  await assert.rejects(decodeGaussianFile(file(gltfSplatGlb(scale))), /scale 0 at row 1/);
+  const flat = await decodeGaussianFile(file(gltfSplatGlb(scale)));
+  assert.equal(flat.columns.scale_2[1], Math.fround(Math.log(1e-7)));
   const opacity = splatRows(3, 0);
   opacity.opacities[2] = 1.5;
   await assert.rejects(decodeGaussianFile(file(gltfSplatGlb(opacity))), /opacity 1.5 at row 2/);
@@ -141,4 +149,29 @@ it('rejects non-positive scale and out-of-range opacity rows in the decoder', as
   edges.opacities = [0, 1];
   const decoded = await decodeGaussianFile(file(gltfSplatGlb(edges)));
   close(decoded.columns.opacity, [-Math.log((1 - 1e-6) / 1e-6), Math.log((1 - 1e-6) / 1e-6)], 1e-4, 'opacity');
+});
+
+it('reads only the window rows of attributes stored as blocks in one bufferView', async () => {
+  const rows = splatRows(64, 1);
+  const blocks = file(gltfSplatGlb(rows, {
+    mutate: json => {
+      json.accessors.forEach((accessor: Record<string, unknown>) => {
+        accessor.byteOffset = json.bufferViews[accessor.bufferView as number].byteOffset;
+        accessor.bufferView = 0;
+      });
+      json.bufferViews = [{ buffer: 0, byteOffset: 0, byteLength: json.buffers[0].byteLength }];
+    },
+  }));
+  const expected = await decodeGaussianFile(file(gltfSplatGlb(rows)));
+  const reads: number[] = [];
+  const slice = blocks.slice.bind(blocks);
+  blocks.slice = (start?: number, end?: number) => { reads.push((end ?? blocks.size) - (start ?? 0)); return slice(start, end); };
+  const stream = await openGaussianDecodeStream(blocks, 16);
+  reads.length = 0; // row reads only, not the header probe or the summary pass
+  try {
+    const window = await stream.rows(16, 16);
+    for (const name of Object.keys(expected.columns)) close(window[name], expected.columns[name].subarray(16, 32), 0, name);
+  } finally { await stream.close(); }
+  // 16 rows of 25 floats at most per read (one attribute block), never the whole 64-row BIN chunk.
+  assert.ok(reads.length > 0 && Math.max(...reads) < 64 * 4 * 25 / 2, `largest row read ${Math.max(...reads)}`);
 });

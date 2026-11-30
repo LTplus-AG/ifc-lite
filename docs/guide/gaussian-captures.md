@@ -14,7 +14,7 @@ Captures are a released feature with disclosed limits. They are not perfect, and
 
 A `.ply` file is told apart by its content, not its name: an ordinary point-cloud PLY (positions and colours) still opens as a point cloud, and a Gaussian PLY opens as a capture whatever it is called. Compressed PLY (`packed_position`), SPZ, SOG and KSPLAT files are not supported.
 
-A `.glb` opens as a capture when one of its primitives carries `KHR_gaussian_splatting`, whether or not the file lists the extension in `extensionsRequired`. Any other GLB opens as a mesh model as before. A splat GLB is refused, with the reason, when it uses SPZ compression (`KHR_gaussian_splatting_compression_spz`), the `lin_rec709_display` colour space, more than one splat primitive or node instance, splats mixed with mesh primitives, buffers outside the GLB, sparse accessors, a scale of zero or less, or an opacity outside 0 to 1. `.gltf` files with separate buffers are not read as captures.
+A `.glb` opens as a capture when its primitives carry `KHR_gaussian_splatting`, whether or not the file lists the extension in `extensionsRequired`. A GLB that also has mesh primitives, and any other GLB, opens as a mesh model as before. A splat GLB is refused, with the reason, when it uses SPZ compression (`KHR_gaussian_splatting_compression_spz`), the `lin_rec709_display` colour space, more than one splat primitive or node instance, buffers outside the GLB, sparse accessors, a negative scale, or an opacity outside 0 to 1. A scale of exactly 0 draws as a flat splat. `.gltf` files with separate buffers are not read as captures.
 
 ## Opening a capture
 

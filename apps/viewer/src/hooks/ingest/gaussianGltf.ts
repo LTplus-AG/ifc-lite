@@ -11,13 +11,14 @@ import { multiply4 } from './copc/copcLodCamera.js';
  * SH_DEGREE_l_COEF_n -> f_dc / channel-major f_rest. The instancing node's global
  * transform is returned as `sourceTransform` for placement, never baked into rows.
  *
- * Policy: a primitive carrying the extension is a capture whether or not the
- * extension is in `extensionsRequired`; this viewer supports it, so the base
- * spec's point-cloud fallback does not apply (a disabled build refuses it like
- * any capture). Phase 1 refuses, with a reason: SPZ compression, a
+ * Policy: a GLB whose only primitives carry the extension is a capture whether or
+ * not the extension is in `extensionsRequired`; this viewer supports it, so the
+ * base spec's point-cloud fallback does not apply (a disabled build refuses it like
+ * any capture). A GLB that also has mesh primitives stays a mesh model, as before
+ * splat import. Phase 1 refuses, with a reason: SPZ compression, a
  * `lin_rec709_display` colour space, more than one splat primitive or instance,
- * splats mixed with mesh primitives, buffers outside the GLB BIN chunk, sparse
- * accessors and indexed or morphed primitives.
+ * buffers outside the GLB BIN chunk, sparse accessors and indexed or morphed
+ * primitives. An unknown kernel falls back to ellipse, as the spec says.
  */
 
 export const KHR_GAUSSIAN_SPLATTING = 'KHR_gaussian_splatting';
@@ -31,6 +32,8 @@ const GLB_BIN = 0x004e4942;
 const FLOAT = 5126, BYTE = 5120, UNSIGNED_BYTE = 5121, SHORT = 5122, UNSIGNED_SHORT = 5123;
 const COMPONENT_BYTES: Readonly<Record<number, number>> = { [BYTE]: 1, [UNSIGNED_BYTE]: 1, [SHORT]: 2, [UNSIGNED_SHORT]: 2, [FLOAT]: 4 };
 const TYPE_SIZE: Readonly<Record<string, number>> = { SCALAR: 1, VEC3: 3, VEC4: 4 };
+/** A zero scale (legal, common when quantized) is raised to this: a flat splat whose f32 covariance stays representable. */
+const MIN_SCALE = 1e-7;
 /** Same opacity clamp as the PLY path (`gaussianMaterialize`): finite logits at exactly 0 and 1. */
 const OPACITY_EPSILON = 1e-6;
 
@@ -38,7 +41,6 @@ const OPACITY_EPSILON = 1e-6;
 export interface GltfSplatAccessor {
   /** Absolute file offset of element 0; undefined for an accessor without a bufferView (all zeros). */
   readonly offset?: number;
-  readonly bufferView?: number;
   readonly stride: number;
   readonly componentType: number;
   readonly normalized: boolean;
@@ -74,6 +76,16 @@ const isObject = (value: unknown): value is Json => typeof value === 'object' &&
 const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
 const isIndex = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 
+function containsAscii(bytes: Uint8Array, needle: string): boolean {
+  const first = needle.charCodeAt(0);
+  for (let at = bytes.indexOf(first); at >= 0 && at + needle.length <= bytes.length; at = bytes.indexOf(first, at + 1)) {
+    let i = 1;
+    while (i < needle.length && bytes[at + i] === needle.charCodeAt(i)) i++;
+    if (i === needle.length) return true;
+  }
+  return false;
+}
+
 class GltfSplatError extends Error {}
 function refuse(reason: string): never { throw new GltfSplatError(`glTF Gaussian splats: ${reason}`); }
 
@@ -85,10 +97,14 @@ export async function probeGltfSplat(file: Blob): Promise<GltfSplatProbe> {
   // Malformed or oversized containers stay with the generic GLB loader, which reports them.
   if (header.getUint32(4, true) !== 2 || header.getUint32(16, true) !== GLB_JSON
     || jsonLength > MAX_JSON_BYTES || 20 + jsonLength > file.size) return { kind: 'none' };
-  const text = new TextDecoder().decode(await file.slice(20, 20 + jsonLength).arrayBuffer());
-  if (!text.includes(KHR_GAUSSIAN_SPLATTING)) return { kind: 'none' };
+  const bytes = new Uint8Array(await file.slice(20, 20 + jsonLength).arrayBuffer());
+  // Most GLBs are meshes: find the extension name in the bytes before building a string.
+  if (!containsAscii(bytes, KHR_GAUSSIAN_SPLATTING)) return { kind: 'none' };
   let json: unknown;
-  try { json = JSON.parse(text); } catch { return { kind: 'none' }; }
+  try { json = JSON.parse(new TextDecoder().decode(bytes)); } catch (error) {
+    console.warn('[gaussian] GLB JSON chunk is not valid JSON; left to the GLB loader, which reports it.', error);
+    return { kind: 'none' };
+  }
   if (!isObject(json)) return { kind: 'none' };
   const splats: Array<{ mesh: number; primitive: Json }> = [];
   let meshPrimitives = 0;
@@ -98,12 +114,13 @@ export async function probeGltfSplat(file: Blob): Promise<GltfSplatProbe> {
       else meshPrimitives++;
     }
   });
-  if (splats.length === 0) return { kind: 'none' };
+  // A mesh model with splat primitives opened as a mesh model before splat import; it still does.
+  if (splats.length === 0 || meshPrimitives > 0) return { kind: 'none' };
   try {
     const declared = header.getUint32(8, true);
     if (declared > file.size) refuse(`the GLB header declares ${declared} bytes but the file has ${file.size}.`);
     const bin = await binChunk(file, 20 + jsonLength, declared);
-    return { kind: 'splat', layout: resolveLayout(json, splats, meshPrimitives, bin) };
+    return { kind: 'splat', layout: resolveLayout(json, splats, bin) };
   } catch (error) {
     if (error instanceof GltfSplatError) return { kind: 'invalid', reason: error.message };
     throw error;
@@ -119,18 +136,18 @@ async function binChunk(file: Blob, at: number, end: number): Promise<{ start: n
   return { start: at + 8, length };
 }
 
-function resolveLayout(json: Json, splats: Array<{ mesh: number; primitive: Json }>, meshPrimitives: number,
+function resolveLayout(json: Json, splats: Array<{ mesh: number; primitive: Json }>,
   bin: { start: number; length: number } | undefined): GltfSplatLayout {
   const unsupported = list(json.extensionsRequired).find(name => typeof name !== 'string' || !SUPPORTED_REQUIRED.has(name));
   if (unsupported !== undefined) refuse(`the file requires the unsupported extension ${String(unsupported)}.`);
   if (splats.length > 1) refuse(`the file has ${splats.length} splat primitives; one is supported.`);
-  if (meshPrimitives > 0) refuse('splat primitives mixed with mesh primitives are not supported.');
   const { mesh, primitive } = splats[0];
   const extension = (primitive.extensions as Json)[KHR_GAUSSIAN_SPLATTING];
   const ext = isObject(extension) ? extension : refuse('the extension object is malformed.');
   if (isObject(ext.extensions) && SPZ in ext.extensions) refuse(`SPZ compression (${SPZ}) is not supported.`);
   if ((primitive.mode ?? 4) !== 0) refuse('the primitive mode must be POINTS (0).');
-  if (ext.kernel !== 'ellipse') refuse(`kernel ${JSON.stringify(ext.kernel)} is not supported (ellipse only).`);
+  // The spec: renderers that do not recognize a kernel fall back to ellipse (a required one is refused above).
+  if (typeof ext.kernel !== 'string') refuse('the required kernel property is missing.');
   if (ext.colorSpace !== 'srgb_rec709_display') {
     refuse(`colorSpace ${JSON.stringify(ext.colorSpace)} is not supported (srgb_rec709_display only).`);
   }
@@ -208,7 +225,7 @@ function accessor(json: Json, bin: { start: number; length: number } | undefined
   }
   if (!isIndex(byteStride) || byteStride < element) refuse(`the bufferView of ${semantic} has an invalid byteStride.`);
   if (byteOffset + (count - 1) * byteStride + element > byteLength) refuse(`${semantic} extends past its bufferView.`);
-  return { count, layout: { ...base, stride: byteStride, bufferView, offset: bin.start + viewOffset + byteOffset } };
+  return { count, layout: { ...base, stride: byteStride, offset: bin.start + viewOffset + byteOffset } };
 }
 
 function localMatrix(node: Json): number[] {
@@ -233,19 +250,20 @@ function instanceTransform(json: Json, mesh: number): number[] {
   if (!isObject(scene)) refuse('the file has no scene.');
   const nodes = list(json.nodes);
   const found: number[][] = [];
-  const path = new Set<number>();
+  // glTF nodes have at most one parent: a node reached twice (including a cycle) is invalid, and
+  // refusing it bounds the walk to one visit per node.
+  const seen = new Set<number>();
   const visit = (index: unknown, parent: readonly number[]) => {
     const node = isIndex(index) ? nodes[index] : undefined;
     if (!isIndex(index) || !isObject(node)) refuse('the scene names a missing node.');
-    if (path.has(index)) refuse('the node hierarchy has a cycle.');
-    path.add(index);
+    if (seen.has(index)) refuse('a node is reached more than once in the scene hierarchy.');
+    seen.add(index);
     const world = multiply4(parent, localMatrix(node));
     if (node.mesh === mesh) {
       if (isObject(node.extensions) && 'EXT_mesh_gpu_instancing' in node.extensions) refuse('GPU-instanced splat nodes are not supported.');
       found.push(world);
     }
     for (const child of list(node.children)) visit(child, world);
-    path.delete(index);
   };
   for (const root of list(scene.nodes)) visit(root, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
   if (found.length !== 1) refuse(`the splat primitive is instanced by ${found.length} nodes of the scene; one is supported.`);
@@ -287,24 +305,28 @@ function reader(view: DataView, type: number, normalized: boolean): (at: number)
 /**
  * Rows [start, end) as PLY-named channels (`gaussianDecodedChannels` order), written
  * into arrays from `take`, plus the f64 source centres. Each bufferView's span of the
- * window is read once. Throws on a scale <= 0 or an opacity outside [0, 1].
+ * window is read once. Throws on a negative scale or an opacity outside [0, 1].
  */
 export async function readGltfSplatRows(file: Blob, layout: GltfSplatLayout, start: number, end: number,
   take: (name: string, length: number) => Float32Array): Promise<{ columns: { name: string; data: Float32Array }[]; positions: Float64Array }> {
   const rows = end - start;
   const items = [layout.position, layout.rotation, layout.scale, layout.opacity, ...layout.sh];
-  const spans = new Map<number, { from: number; to: number; view?: DataView }>();
-  for (const item of items) {
-    if (item.offset === undefined || item.bufferView === undefined) continue;
-    const from = item.offset + start * item.stride;
-    const to = item.offset + (end - 1) * item.stride + item.size * COMPONENT_BYTES[item.componentType];
-    const span = spans.get(item.bufferView);
-    spans.set(item.bufferView, span ? { from: Math.min(span.from, from), to: Math.max(span.to, to) } : { from, to });
+  // One read per run of overlapping accessor ranges: interleaved attributes share one, attributes stored as blocks do not.
+  type Span = { from: number; to: number; view?: DataView };
+  const ranges = items.flatMap(item => item.offset === undefined ? [] : [{ item,
+    from: item.offset + start * item.stride, to: item.offset + (end - 1) * item.stride + item.size * COMPONENT_BYTES[item.componentType] }]);
+  ranges.sort((a, b) => a.from - b.from);
+  const spans = new Map<GltfSplatAccessor, Span>();
+  let span: Span | undefined;
+  for (const range of ranges) {
+    if (!span || range.from >= span.to) span = { from: range.from, to: range.to };
+    else span.to = Math.max(span.to, range.to);
+    spans.set(range.item, span);
   }
-  await Promise.all([...spans.values()].map(async span => { span.view = new DataView(await file.slice(span.from, span.to).arrayBuffer()); }));
+  await Promise.all([...new Set(spans.values())].map(async s => { s.view = new DataView(await file.slice(s.from, s.to).arrayBuffer()); }));
   /** Element `k` of `item` for every row into `out[row * every]`; zeros for an accessor without a bufferView. */
   const read = (item: GltfSplatAccessor, k: number, out: Float32Array | Float64Array, every = 1, first = 0) => {
-    const span = item.bufferView === undefined ? undefined : spans.get(item.bufferView);
+    const span = spans.get(item);
     if (!span?.view || item.offset === undefined) { for (let row = 0; row < rows; row++) out[first + row * every] = 0; return; }
     const value = reader(span.view, item.componentType, item.normalized);
     const base = item.offset + start * item.stride + k * COMPONENT_BYTES[item.componentType] - span.from;
@@ -330,8 +352,8 @@ export async function readGltfSplatRows(file: Blob, layout: GltfSplatLayout, sta
     const data = fill(`scale_${axis}`, layout.scale, axis);
     for (let row = 0; row < rows; row++) {
       const value = data[row];
-      if (!(value > 0) || value === Infinity) throw new Error(`glTF Gaussian splats: scale ${value} at row ${start + row} is not a positive finite value.`);
-      data[row] = Math.log(value);
+      if (!(value >= 0) || value === Infinity) throw new Error(`glTF Gaussian splats: scale ${value} at row ${start + row} is negative or not finite.`);
+      data[row] = Math.log(Math.max(MIN_SCALE, value));
     }
   }
   const opacity = fill('opacity', layout.opacity, 0);

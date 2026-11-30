@@ -21,10 +21,10 @@ import { gaussianStateLabel } from '../gaussian-capture-state';
 import { useTranslation } from '@/i18n';
 import { formatLocaleDate, formatLocaleNumber } from '@/i18n/intlFormat';
 
-/** The disclosed launch limitations (#8568), in the order the user guide lists them. */
 const FORMAT_KEY = {
   'gaussian-ply': 'gaussianCapture.format.gaussianPly', splat: 'gaussianCapture.format.splat', 'gltf-splat': 'gaussianCapture.format.gltf',
 } as const satisfies Record<GaussianSplatModel['format'], string>;
+/** The disclosed launch limitations (#8568), in the order the user guide lists them. */
 const GAUSSIAN_CAPTURE_LIMITATIONS = ['composition', 'clipping', 'uncalibrated', 'picking', 'measurement', 'export'] as const;
 
 function Row({ icon, label, children }: { icon: ReactNode; label: string; children: ReactNode }) {

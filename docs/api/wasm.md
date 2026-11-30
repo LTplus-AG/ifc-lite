@@ -93,6 +93,7 @@ await init();
 // Or with a custom URL (pass an object; a bare string still works but
 // wasm-bindgen logs a deprecation warning)
 await init({ module_or_path: '/path/to/ifc-lite_bg.wasm' });
+// When self-hosting, serve pkg/snippets/ next to ifc-lite.js: the glue imports from it
 
 // Or synchronously, from bytes or a compiled module you already hold
 // initSync({ module: wasmBytes });
@@ -794,7 +795,7 @@ api.free();
 
 ## Module Size
 
-The built artifacts land in `packages/wasm/pkg/` (`ifc-lite_bg.wasm` binary plus `ifc-lite.js` glue). `scripts/build-wasm.sh` targets a 1100 KB budget for the single-thread bundle and warns when the binary exceeds it (`wasm-opt` is disabled in the crate's wasm-pack profile). The threaded bundle is built separately and carries no budget. Sizes vary by build profile and target.
+The built artifacts land in `packages/wasm/pkg/` (`ifc-lite_bg.wasm` binary, `ifc-lite.js` glue, and the JS shims the glue imports from `snippets/`). `scripts/build-wasm.sh` targets a 1100 KB budget for the single-thread bundle and warns when the binary exceeds it (`wasm-opt` is disabled in the crate's wasm-pack profile). The threaded bundle is built separately and carries no budget. Sizes vary by build profile and target.
 
 ## Building from Source
 
@@ -816,6 +817,7 @@ bash scripts/build-wasm.sh
 # packages/wasm/pkg/ifc-lite.js
 # packages/wasm/pkg/ifc-lite_bg.wasm
 # packages/wasm/pkg/ifc-lite.d.ts
+# packages/wasm/pkg/snippets/   (imported by ifc-lite.js; deploy it too)
 ```
 
 ### Bundles
@@ -834,8 +836,8 @@ does not build the `bundler`, `nodejs` or `no-modules` targets.
 
 The published `@ifc-lite/wasm/retained` subpath ships only the loader
 (`retained.js`) and its types, not the engine. Build `pkg-retained` with
-`BUILD_RETAINED=1 scripts/build-wasm.sh`, deploy its `ifc-lite.js` and
-`ifc-lite_bg.wasm` with your app, and pass that URL to
+`BUILD_RETAINED=1 scripts/build-wasm.sh`, deploy its `ifc-lite.js`,
+`ifc-lite_bg.wasm` and `snippets/` with your app, and pass that URL to
 `loadRetainedEngine({ moduleUrl })`.
 
 

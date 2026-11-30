@@ -16,9 +16,9 @@ import { join } from 'path';
 // The HTTP transport (User-Agent, transient-status retries, per-request
 // timeout) lives in ./crates-io-http.mjs; re-exported so every existing import
 // of this module keeps working unchanged.
-import { USER_AGENT, isTransientStatus, REQUEST_TIMEOUT_MS, cratesIoGet, sleep } from './crates-io-http.mjs';
+import { USER_AGENT, isTransientStatus, REQUEST_TIMEOUT_MS, BUDGET_SPENT_MESSAGE, cratesIoGet, sleep } from './crates-io-http.mjs';
 
-export { USER_AGENT, isTransientStatus, REQUEST_TIMEOUT_MS, sleep };
+export { USER_AGENT, isTransientStatus, REQUEST_TIMEOUT_MS, BUDGET_SPENT_MESSAGE, sleep };
 
 // Dependency order: geometry depends on core; clash is dependency-free;
 // processing depends on core+geometry; ffi (cdylib C bindings) depends on
@@ -272,6 +272,10 @@ export async function isArtifactFetchable(crate, ver, { fetchImpl = fetch, dlPat
  * 10x. The small crates are close; geometry is the one that decides it. At
  * this bound the poll can run ~132 times per crate, so adding the artifact
  * fetch would pull roughly 178MB for geometry alone.
+ *
+ * `opts.deadline` (absolute ms on `opts.nowFn`, default `Date.now`) reaches
+ * every one of the three GETs, so the budget is checked between them and
+ * cuts off their timeouts and retry waits, not only checked once per crate.
  */
 export async function isFullyPublished(crate, ver, fetchImpl = fetch, opts = {}) {
   const version = await fetchVersionRecord(crate, ver, fetchImpl, opts);

@@ -229,6 +229,12 @@ describe('HttpTransport: 2026-07-28 requests', () => {
     expect(((await res.json()) as Json).error?.code).toBe(-32600);
   });
 
+  it('answers a posted response that names 2026-07-28 with -32600 for its id', async () => {
+    const res = await post(f.port, 'alice-token', JSON.stringify({ jsonrpc: '2.0', id: 7, result: {} }));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ id: 7, error: { code: -32600 } });
+  });
+
   it('accepts a notification with 202 and builds nothing', async () => {
     const res = await post(f.port, 'alice-token', JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 1, _meta: meta() } }));
     expect(res.status).toBe(202);
@@ -287,6 +293,25 @@ describe('HttpTransport: 2026-07-28 principal servers', () => {
     const res = await post(f.transport.port() as number, 'alice-token', modernBody('tools/list'));
     expect(res.status).toBe(200);
     await f.transport.close();
+  });
+
+  it('a principal whose server fails to detach when reclaimed gets a fresh one', async () => {
+    const f = await start({ maxSessions: 1 });
+    try {
+      // Reclaim only takes idle servers: make Alice's idle, and make its cleanup fail.
+      expect((await post(f.port, 'alice-token', modernBody('tools/list'))).status).toBe(200);
+      const alice = f.builds[0].server;
+      alice.detach = () => { throw new Error('dispose failed'); };
+      // @ts-expect-error -- test reaches into the table to age the session past the idle window
+      for (const s of f.transport.sessions.sessions.values()) s.lastSeen = 0;
+      // Mallory's first request reclaims Alice's server; its detach throws, Mallory is still served.
+      expect((await post(f.port, 'mallory-token', modernBody('tools/list'))).status).toBe(200);
+      // @ts-expect-error -- same
+      for (const s of f.transport.sessions.sessions.values()) s.lastSeen = 0;
+      const again = await post(f.port, 'alice-token', modernBody('tools/list'));
+      expect(again.status).toBe(200);
+      expect(((await again.json()) as Json).result?.tools).toBeDefined();
+    } finally { await f.transport.close(); }
   });
 
   it('a principal server whose build finishes after close() is never attached', async () => {

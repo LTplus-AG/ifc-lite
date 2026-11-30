@@ -33,7 +33,7 @@ export interface Session {
   stateless: boolean;
 }
 
-/** Why no session was opened: the session cap (503), a factory that dropped the session id (500), or shutdown (503). */
+/** Why no session was opened: the session cap (503), a factory that dropped the session id (500), shutdown (503), or a 2026-07-28 scope that names nobody (400, -32022: use initialize). */
 type Refusal = 'capacity' | 'bad-factory' | 'closed' | 'unnamed';
 
 export class SessionTable {
@@ -93,12 +93,22 @@ export class SessionTable {
     return entry.session;
   }
 
+  /**
+   * Ends one session. It leaves the table even when its cleanup fails: a
+   * principal is found by scope, so a dead one left behind would answer every
+   * later request. A cleanup failure is logged, never thrown at the request
+   * that needed the room.
+   */
   end(id: string): void {
     const session = this.sessions.get(id);
     if (!session) return;
-    for (const sse of session.sseClients) sse.end();
-    session.server.detach();
     this.sessions.delete(id);
+    for (const sse of session.sseClients) sse.end();
+    try {
+      session.server.detach();
+    } catch (err) {
+      console.error('[ifc-lite-mcp http] session cleanup failed', err);
+    }
   }
 
   /** Accepts sessions again after `close` (a transport that listens again). */

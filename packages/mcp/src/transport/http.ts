@@ -25,7 +25,7 @@
 
 import { createServer, IncomingMessage, Server, ServerResponse } from 'node:http';
 import { JsonRpcMessage } from '../protocol/index.js';
-import { errorResponse, isJsonRpcRequest, parseMessage } from '../protocol/jsonrpc.js';
+import { errorResponse, isJsonRpcNotification, isJsonRpcRequest, parseMessage } from '../protocol/jsonrpc.js';
 import { JsonRpcErrorCode } from '../protocol/index.js';
 import { MCPServer, OutgoingMessageSink } from '../server.js';
 import { AuthScope } from '../auth/scope.js';
@@ -236,7 +236,7 @@ export class HttpTransport {
     const route = classifyEra(message, headers);
     if (route.era === 'rejected') {
       // A notification is never answered with a JSON-RPC body.
-      if (!isJsonRpcRequest(message)) { res.statusCode = route.httpStatus; res.end(); return; }
+      if (isJsonRpcNotification(message)) { res.statusCode = route.httpStatus; res.end(); return; }
       return sendJson(res, route.httpStatus, route.response);
     }
     if (route.era === 'modern') {

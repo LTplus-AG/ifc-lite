@@ -1,4 +1,4 @@
-# One pass, everything it already reads
+# Storeys, georeferencing and material layers from the pass; grids and annotations from one symbolic walk
 
 [`process`] meshes the model and reads what it needs on the way: the
 storeys and material associations ([`Features::model_structure`], on

@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, it, expect } from 'vitest';
+import { Ajv2020 } from 'ajv/dist/2020.js';
 import type { Clash, ClashElementRef, ClashResult, ClashRule } from './types.js';
 import { clashReviewKey, clashSlotReviewKey, parseClashReviewKey } from './review.js';
 import { makeExclusionSet, qualifiedKey } from './exclude.js';
@@ -201,6 +202,24 @@ describe('buildClashRunDocument', () => {
     // Comparison and carry-forward read version 2 documents; the disposition is carried with its review.
     const next = buildAnyClashRunDocument(input(undefined));
     expect(carryForwardReviews(v2, next).reviews[key]).toEqual({ status: 'accepted', comment: 'not a clash', disposition: 'ignored' });
+  });
+
+  it('both public schemas compile under ajv strict mode and agree with the validators', () => {
+    // A host compiling the published schemas with `strict: true` (formats are the host's own choice).
+    const compile = (schema: object) => new Ajv2020({ strict: true, allErrors: true, validateFormats: false }).compile(schema);
+    const v1Check = compile(CLASH_RUN_DOCUMENT_JSON_SCHEMA);
+    const v2Check = compile(getClashRunDocumentV2JsonSchema());
+    const key = run().findings[0].key!;
+    const v2 = JSON.parse(JSON.stringify(buildAnyClashRunDocument({
+      result: result([clash(ref('load-1', GUID_WALL, 2), ref('load-2', GUID_BEAM, 3, 'IfcBeam'))]), slots: slots(SHA_A1, SHA_S1),
+      reviews: { [key]: { status: 'accepted', disposition: 'ignored' } }, exclusions: new Set<string>(), exclusionRules: [],
+    })));
+    expect(v1Check(JSON.parse(JSON.stringify(run())))).toBe(true);
+    expect(v2Check(v2)).toBe(true);
+    const onOpen = clone(v2); onOpen.findings[0].review.status = 'open';
+    expect(v2Check(onOpen)).toBe(false); // a disposition only on an accepted review, as validateAnyClashRunDocument says
+    delete onOpen.findings[0].review.disposition;
+    expect(v2Check(onOpen)).toBe(true); // an open review without one is fine
   });
 
   it('records a review found by legacy key, also on a finding without a slot-qualified key', () => {

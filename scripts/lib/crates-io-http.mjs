@@ -46,6 +46,9 @@ const REQUEST_RETRY_DELAY_MS = 2000;
  */
 export const REQUEST_TIMEOUT_MS = 30_000;
 
+/** What a GET refused by its caller's `deadline` throws. */
+export const BUDGET_SPENT_MESSAGE = 'not checked: the verification --budget was spent';
+
 /**
  * One crates.io GET, retried on transient statuses and on transport-level
  * failures (a thrown `fetch` — DNS, reset connection, TLS) with a bounded,
@@ -65,13 +68,28 @@ export async function cratesIoGet(
     retryDelayMs = REQUEST_RETRY_DELAY_MS,
     sleepFn = sleep,
     timeoutMs = REQUEST_TIMEOUT_MS,
+    deadline = Infinity,
+    nowFn = Date.now,
   } = {}
 ) {
   let lastError;
   for (let attempt = 1; attempt <= retries; attempt++) {
+    // `deadline` (absolute, on `nowFn`'s clock) is the caller's wall-clock
+    // budget. Without it one call could spend retries x timeoutMs plus the
+    // backoff (~94 s) after the caller's budget ran out (#12078). Past it no
+    // attempt starts, and an attempt that does start is cut off at it.
+    const remaining = deadline - nowFn();
+    if (remaining <= 0) {
+      throw lastError
+        ? new Error(`${BUDGET_SPENT_MESSAGE} (last error: ${lastError.message})`, { cause: lastError })
+        : new Error(BUDGET_SPENT_MESSAGE);
+    }
     let res;
     try {
-      res = await fetchImpl(url, { headers: { 'User-Agent': USER_AGENT }, signal: AbortSignal.timeout(timeoutMs) });
+      res = await fetchImpl(url, {
+        headers: { 'User-Agent': USER_AGENT },
+        signal: AbortSignal.timeout(Math.max(1, Math.min(timeoutMs, remaining))),
+      });
     } catch (err) {
       lastError = new Error(`crates.io request to ${url} failed: ${err.message}`, { cause: err });
       res = null;
@@ -80,7 +98,7 @@ export async function cratesIoGet(
       if (!isTransientStatus(res.status)) return res;
       lastError = new Error(`crates.io returned ${res.status} for ${url}`);
     }
-    if (attempt < retries) await sleepFn(retryDelayMs * attempt);
+    if (attempt < retries) await sleepFn(Math.max(0, Math.min(retryDelayMs * attempt, deadline - nowFn())));
   }
   throw lastError;
 }

@@ -29,8 +29,10 @@ const handle = { applyView, captureView, onViewSaved, onClashRunComplete, onClas
 const TRANSCRIPTS = readdirSync(DIR).filter((f) => f.endsWith('.json')).sort().map((f) => JSON.parse(readFileSync(DIR + f, 'utf8')) as Transcript);
 
 let posted: unknown[];
+/** Every port a test opened; an open MessagePort keeps Node's event loop (and the test file) alive. */
+const opened: Array<{ close(): void }> = [];
 let deliver: (event: { origin: string; source: unknown; data: unknown; ports?: readonly PortLike[] }) => void;
-let stop: () => void;
+let stop: () => void = () => {};
 const parent = { postMessage: (message: unknown) => { posted.push(message); } };
 const env: BridgeEnvironment = { target: parent, listen: (listener) => { deliver = listener; return () => {}; } };
 
@@ -39,7 +41,7 @@ beforeEach(() => {
   resetHostViewsForTests();
   useViewerStore.setState({ models: new Map(), clashReviews: new Map(), clashResult: null });
 });
-afterEach(() => { stop(); resetHostViewsForTests(); resetClashDecisionsForTests(); });
+afterEach(() => { for (const port of opened.splice(0)) port.close(); stop(); stop = () => {}; resetHostViewsForTests(); resetClashDecisionsForTests(); });
 
 describe('recorded host transcripts, replayed against the real bridge', () => {
   it('finds the transcripts', () => { assert.ok(TRANSCRIPTS.length >= 4, DIR); });
@@ -47,6 +49,7 @@ describe('recorded host transcripts, replayed against the real bridge', () => {
   for (const transcript of TRANSCRIPTS) {
     it(`${transcript.name}: ${transcript.description}`, async () => {
       const { port1, port2 } = new MessageChannel();
+      opened.push(port1, port2);
       const onPort: unknown[] = [];
       port1.onmessage = (event) => { onPort.push(event.data); };
       stop = startHostBridge({ origin: HOST }, handle, undefined, () => null, env);

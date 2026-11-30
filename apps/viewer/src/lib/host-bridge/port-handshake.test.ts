@@ -37,8 +37,12 @@ const handle: BridgedHandle = {
 const DECISION = { legacyKey: 'r1|a|b', review: { status: 'accepted' }, attribution: 'no-run', findings: [], run: null };
 
 /** The host's end of a fresh channel, with everything the viewer sends on it. */
+/** Every port a test opened; an open MessagePort keeps Node's event loop (and the test file) alive. */
+const opened: Array<{ close(): void }> = [];
+
 function channel() {
   const { port1, port2 } = new MessageChannel();
+  opened.push(port1, port2);
   const inbox: Array<Record<string, unknown>> = [];
   let closed = false;
   (port1 as unknown as MessagePort).on?.('close', () => { closed = true; });
@@ -63,7 +67,7 @@ beforeEach(() => {
   resetHostViewsForTests();
   stop = startHostBridge({ origin: HOST }, handle, undefined, () => null, env);
 });
-afterEach(() => { stop(); resetHostViewsForTests(); });
+afterEach(() => { stop(); for (const port of opened.splice(0)) port.close(); resetHostViewsForTests(); });
 
 describe('host bridge v2: who may open a connection', () => {
   const ignored: Array<{ name: string; origin?: string; source?: unknown; data?: unknown }> = [

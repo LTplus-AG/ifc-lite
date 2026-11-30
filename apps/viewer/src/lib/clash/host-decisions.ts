@@ -17,7 +17,7 @@
 import type { ClashReview, ClashReviewDisposition, ClashReviewStatus } from '@ifc-lite/clash';
 import { MAX_DECISION_COMMENT_LENGTH, MAX_DECISION_KEY_LENGTH, type ClashDecisionEvent as HostClashDecisionEvent, type ClashDecisionInput } from '@ifc-lite/host-protocol';
 import { deliverClashRunEvent, NO_OPTIONS, type ClashRunListenerOptions } from './host-run-listeners';
-import { attributeDecision, type ClashDecisionAttribution } from './host-run-state';
+import { attributeDecision } from './host-run-state';
 
 export type { ClashDecisionAttribution } from './host-run-state';
 

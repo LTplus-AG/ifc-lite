@@ -129,21 +129,32 @@ test('#11991 a series tagged by room name matches the selected space by Name; sh
   useViewerStore.setState({ ...fixtureModels(model), selectedEntityId: roomId, mutationViews: new Map() });
   const header = ',result,table,_time,_value,_measurement,_field,room\n';
   const line = (value: string, room: string) => `,,0,2026-10-24T10:00:00.000000001Z,${value},environment,temperature,${room}\n`;
-  let csv = header + line('21.5', 'living room') + line('30', 'no such room');
+  // One series is tagged with the room's GlobalId, one with its Name; the values differ so the matched one is identifiable.
+  let csv = header + line('21.5', '0xY$LvXaDEswJDk_VU74C_') + line('30', 'living room');
   globalThis.fetch = async () => new Response(csv);
   const ui = render(<InfluxPanel />);
   const inputs = ui.querySelectorAll('input');
-  ['http://localhost:8086', 'spike', 'monitoring', 'environment', 'temperature', 'room'].forEach((value, index) => type(inputs[index], value));
+  ['http://localhost:8086', 'spike', 'monitoring', 'environment', 'temperature'].forEach((value, index) => type(inputs[index], value));
+  const tagKey = [...ui.querySelectorAll('label')].find(label => label.textContent?.startsWith('Tag key'))?.querySelector('input');
+  assert.ok(tagKey, 'the tag key input is found by its label');
+  type(tagKey, 'room');
   type(inputs[7], 'valid-token-11991');
   const load = async (expected: RegExp) => { click(ui.querySelector('button')!); await waitFor(() => expected.test(ui.textContent ?? ''), String(expected)); };
-  // Default attribute is GlobalId: a room-name tag matches nothing.
-  await load(/Unmatched series \(2\)/);
-  assert.doesNotMatch(ui.textContent ?? '', /Latest:/);
-  click(ui.querySelector('input[type="radio"][value="Name"]')!);
+  const latestCount = () => (ui.textContent?.match(/Latest:/g) ?? []).length;
+  // Default attribute is GlobalId: only the GlobalId-tagged series matches.
   await load(/Latest: 21.5/);
+  const saved = () => JSON.parse(localStorage.getItem(INFLUX_CONFIG_KEY)!);
+  assert.equal(saved().guidTag, 'room');
+  assert.equal(saved().matchAttribute, 'GlobalId');
+  assert.equal(latestCount(), 1);
   assert.match(ui.textContent ?? '', /Unmatched series \(1\)/);
-  assert.match(ui.textContent ?? '', /no such room/);
-  assert.equal(JSON.parse(localStorage.getItem(INFLUX_CONFIG_KEY)!).matchAttribute, 'Name');
+  assert.match(ui.textContent ?? '', /living room/);
+  click(ui.querySelector('input[type="radio"][value="Name"]')!);
+  await load(/Latest: 30/);
+  assert.equal(latestCount(), 1);
+  assert.doesNotMatch(ui.textContent ?? '', /Latest: 21.5/);
+  assert.match(ui.textContent ?? '', /Unmatched series \(1\)/);
+  assert.equal(saved().matchAttribute, 'Name');
   // Two series for one name stay ambiguous; nothing is chosen.
   csv = ',result,table,_time,_value,_measurement,_field,room,device\n'
     + ',,0,2026-10-24T10:00:00.000000001Z,21.5,environment,temperature,living room,a\n'

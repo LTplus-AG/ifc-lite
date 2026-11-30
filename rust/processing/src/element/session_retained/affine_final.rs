@@ -37,7 +37,8 @@ fn contracting_or_linear(sigma_max: f64, curved: bool) -> bool { !curved || sigm
 /// SmCylinder only from a full circle whose far cap lies within tolerance of
 /// the translated one (length * |axis x unit sweep| <= tol); every partial arc
 /// and every other line or circle becomes SmSurfOfExtrusion. The rule below
-/// admits only sweeps along the profile normal, which both tests accept.
+/// admits sweeps within 1e-12 rad of the profile normal: the plane test then
+/// holds, and the cylinder test for any depth below tol / 1e-12.
 /// `sweep` is in the profile frame.
 pub fn affine_sweep_surfaces_certifiable(partial_arc: bool, sweep: [f64; 3]) -> bool {
     let norm = sweep[0].hypot(sweep[1]).hypot(sweep[2]);

@@ -19,7 +19,7 @@ function camera(x: string): string {
 // `parseFloat` stops at the first character it does not understand, so a
 // decimal comma or trailing text used to become a different, finite
 // coordinate and place the camera somewhere else.
-describe('a BCF coordinate must be a whole decimal number', () => {
+describe('a BCF coordinate must be a whole decimal number (#12127)', () => {
   it.each(['1,5', '12abc', '1.5.2', '0x10', ''])('drops a camera whose X is %j', (raw) => {
     expect(parseViewpointContent(camera(raw), '2.1')?.perspectiveCamera).toBeUndefined();
   });

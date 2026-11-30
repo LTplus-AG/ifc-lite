@@ -18,7 +18,7 @@ const ref = { modelId: 'm', expressId: 1 } as unknown as EntityRef;
 
 // `parseFloat` read only the numeric prefix of the threshold, so `>3,5`
 // compared against 3 and `>0x1` against 0, and the entity matched.
-describe('analyze --where threshold is read exactly', () => {
+describe('analyze --where threshold is read exactly (#12129)', () => {
   afterEach(() => vi.restoreAllMocks());
 
   it.each(['P.N>3,5', 'P.N>0x1', 'P.N>1e', 'P.N>3abc'])('%s matches nothing', (clause) => {

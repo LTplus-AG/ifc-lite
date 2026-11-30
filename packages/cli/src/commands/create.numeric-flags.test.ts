@@ -13,7 +13,7 @@ vi.mock('@ifc-lite/viewer-core/url', () => ({ viewerUrl: () => '' }));
 // A numeric flag that is not exactly a number must be refused: `parseFloat`
 // and `.map(Number)` turn the text into a different, finite value, and that
 // value is written into the IFC file.
-describe('parseElementParams numeric flags are read exactly', () => {
+describe('parseElementParams numeric flags are read exactly (#12129)', () => {
   it.each([
     ['3,5', 'decimal comma'],
     ['12abc', 'trailing junk'],

@@ -4,7 +4,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const generateSpaces = vi.hoisted(() => vi.fn(() => ({ storeys: [], totalDetected: 0, totalEmitted: 0, skippedExisting: 0 })));
+const generateSpaces = vi.hoisted(() => vi.fn((..._args: unknown[]) => ({ storeys: [], totalDetected: 0, totalEmitted: 0, skippedExisting: 0 })));
 vi.mock('@ifc-lite/create', () => ({ generateSpaces, listStoreys: () => [] }));
 vi.mock('@ifc-lite/mutations', () => ({
   MutablePropertyView: class { setOnDemandExtractor() {} setQuantityExtractor() {} },
@@ -18,7 +18,7 @@ import { generateSpacesCommand } from './generate-spaces.js';
 
 // `Number('')` is 0, so `--snap ""` meant no snapping: a numeric flag must be a
 // whole decimal number, or "auto".
-describe('generate-spaces numeric flags are read exactly', () => {
+describe('generate-spaces numeric flags are read exactly (#12129)', () => {
   let stderr: ReturnType<typeof vi.spyOn>;
   beforeEach(() => {
     generateSpaces.mockClear();

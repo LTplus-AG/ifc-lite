@@ -17,7 +17,7 @@ function provider(text: string): ListDataProvider {
 const cond = (operator: PropertyCondition['operator'], value: string | number): PropertyCondition =>
   ({ source: 'property', psetName: 'Pset_X', propertyName: 'Width', operator, value }) as PropertyCondition;
 
-describe('numeric comparison on a blank text value', () => {
+describe('numeric comparison on a blank text value (#12128)', () => {
   it.each(['', '   '])('%j is not the number 0', (blank) => {
     expect(matchesCondition(1, cond('lt', 5), provider(blank))).toBe(false);
     expect(matchesCondition(1, cond('lte', 0), provider(blank))).toBe(false);

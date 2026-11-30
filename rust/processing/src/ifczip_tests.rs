@@ -18,12 +18,15 @@ fn make_zip(entries: &[(&str, &str)]) -> Vec<u8> {
 }
 
 fn make_zip_with(entries: &[(&str, &str)], method: zip::CompressionMethod) -> Vec<u8> {
+    make_zip_opts(entries, |_| SimpleFileOptions::default().compression_method(method))
+}
+
+fn make_zip_opts(entries: &[(&str, &str)], opts: impl Fn(&str) -> SimpleFileOptions) -> Vec<u8> {
     let mut buf = Cursor::new(Vec::new());
     {
         let mut zip = ZipWriter::new(&mut buf);
-        let opts = SimpleFileOptions::default().compression_method(method);
         for (name, content) in entries {
-            zip.start_file(*name, opts).unwrap();
+            zip.start_file(*name, opts(name)).unwrap();
             zip.write_all(content.as_bytes()).unwrap();
         }
         zip.finish().unwrap();
@@ -67,21 +70,13 @@ fn ignores_a_macos_sidecar_beside_the_model() {
     assert_eq!(model(&zip, BIG), STEP);
 }
 
-/// Set the "encrypted" general-purpose flag (bit 0) on the entry named
-/// `name`, in its local header (flags at +6) and central record (flags at +8).
-fn mark_encrypted(mut zip: Vec<u8>, name: &str) -> Vec<u8> {
-    // (signature, flags offset, name-length offset, name offset)
-    for (sig, flags_at, len_at, name_at) in [([0x50u8, 0x4b, 0x03, 0x04], 6, 26, 30), ([0x50, 0x4b, 0x01, 0x02], 8, 28, 46)] {
-        let names = |p: usize| {
-            let len = usize::from(u16::from_le_bytes([zip[p + len_at], zip[p + len_at + 1]]));
-            zip.get(p + name_at..p + name_at + len) == Some(name.as_bytes())
-        };
-        let pos = (0..zip.len().saturating_sub(name_at))
-            .find(|&p| zip[p..p + 4] == sig && names(p))
-            .expect("record for the entry");
-        zip[pos + flags_at] |= 1;
-    }
-    zip
+/// `entries` with the one named `encrypted` under a ZipCrypto password.
+fn zip_encrypting(entries: &[(&str, &str)], encrypted: &str) -> Vec<u8> {
+    use zip::unstable::write::FileOptionsExt;
+    make_zip_opts(entries, |name| {
+        let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        if name == encrypted { opts.with_deprecated_encryption(b"pw").unwrap() } else { opts }
+    })
 }
 
 /// An encrypted entry refuses the archive even when it is a resource the
@@ -94,8 +89,8 @@ fn an_encrypted_entry_refuses_the_archive_as_the_browser_does() {
         let err = unwrap_ifczip(zip, BIG).unwrap_err();
         assert!(matches!(&err, IfcZipError::Corrupt(m) if m.contains("Password required")), "{err:?}");
     };
-    refused(&mark_encrypted(make_zip(&[("model.ifc", STEP), ("docs/private.pdf", "secret")]), "docs/private.pdf"));
-    refused(&mark_encrypted(make_zip(&[("model.ifc", STEP)]), "model.ifc"));
+    refused(&zip_encrypting(&[("model.ifc", STEP), ("docs/private.pdf", "secret")], "docs/private.pdf"));
+    refused(&zip_encrypting(&[("model.ifc", STEP)], "model.ifc"));
 }
 
 #[test]

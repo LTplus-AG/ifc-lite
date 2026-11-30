@@ -22,6 +22,11 @@ export const clashToolsFr = {
   'clashTools.export.bcfArchiveTooltip': 'Exporter les collisions sous forme d’archive BCF pour un autre outil BCF',
   'clashTools.export.bcfArchiveMenu': 'Archive BCF…',
   'clashTools.export.csvMenu': 'Tableau CSV',
+  'clashTools.host.submitButton': 'Transmettre à l’hôte',
+  'clashTools.host.submitTooltip': 'Transmettre cette détection de collisions à l’application qui intègre cette visionneuse',
+  'clashTools.host.submitted': 'Détection de collisions transmise',
+  'clashTools.host.noRun': 'Lancez d’abord une détection de collisions : aucune détection en cours à transmettre',
+  'clashTools.host.failed': 'La détection de collisions n’a pas pu être transmise',
   'clashTools.export.csvTooltip':
     'Télécharger chaque collision de cette exécution sous forme de tableau CSV — une ligne par collision avec les deux GlobalId, le statut de vérification et l’étage — pour Excel / Power BI',
   // ClashModelTagNotice.tsx

@@ -92,12 +92,13 @@ test('a bundle without caught externref imports passes', () => {
 });
 
 test('fails closed on a glue layout it cannot parse', () => {
-  const run = check('pkg', 'function handleError(f, args) { try { return f.apply(this, args); } catch (e) {} }\n'
+  const definition = 'function handleError(f, args) { try { return f.apply(this, args); } catch (e) {} }\n';
+  const run = check('pkg', definition
     + 'export function __wbg_leak_0123456789abcdef() { return handleError(function (arg0) { return host(arg0); }, arguments); }\n');
   assert.equal(run.stdout, '');
   assert.equal(run.status, 1);
   assert.match(run.errors.join('\n'), /parsed 0 of 1 caught imports/);
-  const spaced = check('pkg', 'function handleError(f, args) { try { return f.apply(this, args); } catch (e) {} }\n'
+  const spaced = check('pkg', definition
     + caught('__wbg_leak_0123456789abcdef', 'host(arg0)').replace('handleError(', 'handleError ('));
   assert.equal(spaced.status, 1);
   assert.match(spaced.errors.join('\n'), /parsed 0 of 1 caught imports/);

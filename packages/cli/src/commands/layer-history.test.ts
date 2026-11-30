@@ -12,7 +12,7 @@ import { getRef, loadLayer, loadRefLayers } from './layer-store.js';
 import { publishLayer } from './layer-publish.js';
 import { diffLayerStacks } from './layer-diff.js';
 import { mergeIntoRef } from './layer-merge.js';
-import { bakeRef, logRef, rebaseLayerOnto, revertInRef } from './layer-history.js';
+import { bakeRef, layerBakeCommand, logRef, rebaseLayerOnto, revertInRef } from './layer-history.js';
 import { createRef, listRefs, protectRef } from './ref.js';
 import { CLASS, FIRE, makeDelta, setupMain, tmpStore } from './layer-test-helpers.js';
 
@@ -20,6 +20,11 @@ import { CLASS, FIRE, makeDelta, setupMain, tmpStore } from './layer-test-helper
 beforeAll(async () => { await initDiff(); });
 
 describe('bake', () => {
+  it('refuses -o and --out together, and a flag as the -o path, before reading the store (#12143)', async () => {
+    await expect(layerBakeCommand(['main', '-o', 'a.ifcx', '--out', 'b.ifcx'])).rejects.toThrow(/-o or --out, not both/);
+    await expect(layerBakeCommand(['main', '-o', '--json'])).rejects.toThrow(/Usage: ifc-lite layer bake/);
+  });
+
   it('writes tombstone-free output', () => {
     const store = tmpStore();
     setupMain(store);

@@ -18,6 +18,7 @@
 import { readFile } from 'node:fs/promises';
 import { viewerUrl } from '@ifc-lite/viewer-core/url';
 import { createStreamingContext } from '../loader.js';
+import { exactNumber } from './number-flags.js';
 import { fatal, getFlag, hasFlag, positionals, printJson, validateViewerPort, writeOutput } from '../output.js';
 import type { BimContext, EntityRef, EntityData } from '@ifc-lite/sdk';
 
@@ -53,11 +54,12 @@ const NAMED_COLORS: Record<string, [number, number, number, number]> = {
   gray: [0.5, 0.5, 0.5, 1],
 };
 
-function resolveColor(c: string | undefined): [number, number, number, number] {
+export function resolveColor(c: string | undefined): [number, number, number, number] {
   if (!c) return [1, 0, 0, 1];
   if (NAMED_COLORS[c.toLowerCase()]) return NAMED_COLORS[c.toLowerCase()];
-  const parts = c.split(',').map(Number);
-  if (parts.length >= 3) return [parts[0], parts[1], parts[2], parts[3] ?? 1];
+  const parts = c.split(',').map(exactNumber);
+  // A component that is blank or not a number (`1,abc,0`, `,0.5,0`) falls back to red like a malformed list.
+  if (parts.length >= 3 && parts.every((p) => !Number.isNaN(p))) return [parts[0], parts[1], parts[2], parts[3] ?? 1];
   return [1, 0, 0, 1];
 }
 
@@ -138,7 +140,9 @@ function getNumericValue(
   return getQuantityValue(bim, ref, undefined, path);
 }
 
-function evaluateWhere(
+const warnedThresholds = new Set<string>();
+
+export function evaluateWhere(
   bim: BimContext,
   ref: EntityRef,
   whereClause: string,
@@ -163,8 +167,14 @@ function evaluateWhere(
     }
   }
 
-  const numExpected = parseFloat(expected);
-  if (value === undefined || isNaN(numExpected)) return false;
+  // The whole threshold must be a number: `parseFloat('3,5')` is 3, so a
+  // decimal comma matched against the wrong limit.
+  const numExpected = exactNumber(expected);
+  if (Number.isNaN(numExpected) && !warnedThresholds.has(expected)) {
+    warnedThresholds.add(expected);
+    process.stderr.write(`Warning: --where threshold ${JSON.stringify(expected)} is not a number (decimal point only; text is not compared), so it matches nothing.\n`);
+  }
+  if (value === undefined || Number.isNaN(numExpected)) return false;
   switch (op) {
     case '>': return value > numExpected;
     case '<': return value < numExpected;

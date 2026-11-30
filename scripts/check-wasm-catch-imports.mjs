@@ -17,7 +17,8 @@
  *
  *   node scripts/check-wasm-catch-imports.mjs [--bundles <dir>] [--sources <dir>]...
  * `--bundles` replaces packages/wasm as the directory holding the pkg* bundles;
- * each `--sources` replaces the default Rust source roots (repo-relative).
+ * each `--sources` replaces the default Rust source roots. Both are
+ * repo-relative unless absolute.
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
@@ -39,7 +40,7 @@ const TRY_ITER = [
   ['call', 'arg0.call(arg1)'],
   ['next', 'arg0.next()'],
 ];
-export const ALLOWED = Object.freeze({
+const ALLOWED = Object.freeze({
   'pkg-retained': [
     ...TRY_ITER,
     // js_sys::futures::future_to_promise settles each async export's Promise
@@ -72,7 +73,7 @@ function reader(bytes) {
 }
 
 /** `{ module, name, returnsExternref }` for every imported function. */
-export function functionImports(bytes) {
+function functionImports(bytes) {
   const r = reader(bytes);
   r.at = 8; // magic + version
   const results = [];
@@ -111,7 +112,7 @@ export function functionImports(bytes) {
 }
 
 /** Caught imports in the glue, keyed by name, with the JS statement they run. */
-export function caughtImports(glue) {
+function caughtImports(glue) {
   const caught = new Map();
   for (const match of glue.matchAll(/(__wbg_[A-Za-z0-9_]+): function\(\) \{ return handleError\(function \([^)]*\) \{\n\s*const ret = (.*);\n/g)) {
     caught.set(match[1], match[2]);
@@ -123,7 +124,7 @@ export function caughtImports(glue) {
 }
 
 /** Leaking imports of one bundle: caught, externref-returning and not allowed. */
-export function leakingImports(glue, wasm, allowed = []) {
+function leakingImports(glue, wasm, allowed = []) {
   const caught = caughtImports(glue);
   return functionImports(wasm).filter(({ name, returnsExternref }) => {
     if (!returnsExternref || !caught.has(name)) return false;
@@ -139,7 +140,7 @@ const SOURCES = ['rust/wasm-bindings/src', 'rust/diff-wasm/src', 'rust/rhino-was
 const EXEMPT = /(?:^|\/)(?:js_catch|js_sequence)\.rs$|_tests?\.rs$|(?:^|\/)tests?\.rs$|\/tests?\//;
 
 /** `line: text` of every direct js-sys catch call in one Rust source. */
-export function directCalls(source) {
+function directCalls(source) {
   return source.split('\n').flatMap((line, index) =>
     DIRECT.test(line.replace(/\/\/.*$/, '')) ? [`${index + 1}: ${line.trim()}`] : []);
 }
@@ -157,17 +158,26 @@ function main(argv) {
     bundles: { type: 'string', default: join(repo, 'packages', 'wasm') },
     sources: { type: 'string', multiple: true, default: SOURCES },
   } });
+  const roots = [...values.sources, values.bundles].map(dir => resolve(repo, dir));
+  const missing = roots.filter(dir => !existsSync(dir));
+  if (missing.length) {
+    console.error(`check-wasm-catch-imports: no such directory: ${missing.join(', ')}`);
+    process.exitCode = 1;
+    return;
+  }
   let failed = false;
-  for (const path of values.sources.flatMap(dir => rustFiles(resolve(repo, dir)))) {
+  for (const [source, path] of roots.slice(0, -1).flatMap(dir => rustFiles(dir).map(path => [dir, path]))) {
+    // Exemptions match below the source root, so its own location never counts.
+    if (EXEMPT.test(relative(source, path))) continue;
     const file = relative(repo, path);
-    if (EXEMPT.test(file)) continue;
     for (const hit of directCalls(readFileSync(path, 'utf8'))) {
       console.error(`::error file=${file}::direct js-sys catch call leaks a table slot when JS throws (${hit}); use rust/wasm-bindings/src/js_catch.rs or a take shim.`);
       failed = true;
     }
   }
-  const root = resolve(values.bundles);
-  const bundles = readdirSync(root).filter(dir => dir.startsWith('pkg')).flatMap(dir => {
+  const root = roots.at(-1);
+  const bundles = readdirSync(root, { withFileTypes: true })
+    .filter(entry => entry.isDirectory() && entry.name.startsWith('pkg')).map(entry => entry.name).flatMap(dir => {
     const wasm = readdirSync(join(root, dir)).find(file => file.endsWith('_bg.wasm'));
     const glue = wasm && join(root, dir, wasm.replace(/_bg\.wasm$/, '.js'));
     return wasm && existsSync(glue) ? [{ dir, glue, wasm: join(root, dir, wasm) }] : [];

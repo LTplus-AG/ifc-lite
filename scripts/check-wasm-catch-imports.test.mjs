@@ -60,6 +60,7 @@ function check(dir, js, rust = {}) {
 }
 
 test('flags caught externref imports, not primitive-returning or uncaught ones', () => {
+  assert.ok(new WebAssembly.Module(module) instanceof WebAssembly.Module, 'the fixture is a valid module');
   const run = check('pkg', glue());
   assert.equal(run.stdout, 'pkg: 2 leaking caught import(s)');
   assert.equal(run.status, 1);
@@ -68,9 +69,17 @@ test('flags caught externref imports, not primitive-returning or uncaught ones',
 });
 
 test('a bundle allowlist passes a js-sys import only with its exact statement', () => {
-  assert.equal(check('pkg-diff', glue()).stdout, 'pkg-diff: 1 leaking caught import(s)');
-  assert.equal(check('pkg-diff-decode-test', glue()).stdout, 'pkg-diff-decode-test: 1 leaking caught import(s)');
-  assert.equal(check('pkg-diff', glue({ get: 'Reflect.get(arg1, arg0)' })).stdout, 'pkg-diff: 2 leaking caught import(s)');
+  for (const [dir, get, expected] of [
+    ['pkg-diff', 'Reflect.get(arg0, arg1)', 1],
+    ['pkg-diff-decode-test', 'Reflect.get(arg0, arg1)', 1],
+    ['pkg-diff', 'Reflect.get(arg1, arg0)', 2],
+    ['pkg-retained', 'Reflect.get(arg0, arg1)', 1],
+    ['pkg-rhino', 'Reflect.get(arg0, arg1)', 2],
+  ]) {
+    const run = check(dir, glue({ get }));
+    assert.equal(run.stdout, `${dir}: ${expected} leaking caught import(s)`, `${dir} ${get}`);
+    assert.equal(run.status, 1, `${dir} ${get}`);
+  }
 });
 
 test('a bundle without caught externref imports passes', () => {

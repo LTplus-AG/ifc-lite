@@ -42,8 +42,11 @@ function isQueryable(config: InfluxConfig): boolean {
   try { queryRequest(influxSelection(config)); return true; } catch { return false; }
 }
 
+/** Optional absolute range as RFC 3339 instants. Empty means the last hour. */
+export interface InfluxRange { start?: string; end?: string }
+
 /** Connection fields only: `matchAttribute` is a closed choice that never reaches the query or its token scan. */
-export function influxSelection(config: InfluxConfig): InfluxSelection {
+export function influxSelection(config: InfluxConfig, range: InfluxRange = {}): InfluxSelection {
   const { url, org, bucket, measurement, field, guidTag, unit } = config;
-  return { url, org, bucket, measurement, field, guidTag, unit, minutes: 60, maxSamples: 10000 };
+  return { url, org, bucket, measurement, field, guidTag, unit, ...(range.start !== undefined || range.end !== undefined ? range : { minutes: 60 }), maxSamples: 10000 };
 }

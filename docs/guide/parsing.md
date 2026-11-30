@@ -188,7 +188,8 @@ worker and hydrate spans) and `waitForEntityIndex`. With `waitForEntityIndex`,
 the worker waits for `parser.setEntityIndex(ids, starts, lengths,
 oversizedIdCount?, malformedRecordCount?)` instead of running its own WASM scan;
 pass both counts from the geometry pre-pass so refused records stay reported.
-To use a custom worker script, pass `new WorkerParser({ workerUrl })`.
+To use a custom worker script, pass `new WorkerParser({ workerUrl })`, or
+`workerUrl` in a single call's `WorkerParserOptions` (the per-call value wins).
 `@ifc-lite/parser/browser` also exports `prepareSpareParser`,
 `hasSpareParserWorker`, `isSpareParserWorkerWarming` and
 `releaseSpareParserWorker`. A prepared spare worker is taken by the next
@@ -268,6 +269,12 @@ console.log(`Name: ${attrs.name}`);
 console.log(`GlobalId: ${attrs.globalId}`);
 console.log(`Description: ${attrs.description}`);
 ```
+
+`extractAllEntityAttributes(store, wallId, { includeDisplaySkipped: true })`
+includes populated attributes such as `GlobalId`, `OwnerHistory`,
+`ObjectPlacement`, and `Representation` in the named attribute list. Entity
+references are returned as numeric STEP IDs. Omit the option to use the
+default display list.
 
 ### Type-Inherited Properties
 

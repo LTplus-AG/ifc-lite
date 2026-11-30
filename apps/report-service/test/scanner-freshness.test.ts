@@ -36,4 +36,22 @@ describe("#11665 ClamAV daily database freshness", () => {
       ["1.4.7:63:28194:1795892400"], ["1.4.7:63:28195:1795892400"],
     ])).toBeUndefined();
   });
+
+  it.each([
+    { scenario: "a stale daily database", error: new Error("scanner_signatures_stale"), line: "scanner_signatures_stale" },
+    {
+      scenario: "a failed FreshClam update",
+      error: Object.assign(new Error("scanner_signature_update_failed"), { freshclamExit: 1 }),
+      line: "scanner_signature_update_failed freshclam_exit=1",
+    },
+    {
+      scenario: "a non-numeric exit status",
+      error: Object.assign(new Error("scanner_signature_update_failed"), { freshclamExit: "1; rm" }),
+      line: "scanner_signature_update_failed",
+    },
+    { scenario: "raw provider text", error: new Error("ENOTFOUND database.clamav.net"), line: "scanner_operation_failed" },
+    { scenario: "a non-error throw", error: "scanner_signatures_stale", line: "scanner_operation_failed" },
+  ])("names $scenario without raw output", ({ error, line }) => {
+    expect(freshness?.describeSignatureFailure(error)).toBe(line);
+  });
 });

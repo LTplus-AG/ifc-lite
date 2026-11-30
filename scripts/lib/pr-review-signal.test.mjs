@@ -155,10 +155,15 @@ test('the REAL test.yml derives the lane names the REAL rollup publishes', () =>
     // The SMLib lane on merge-queue batches (geometry-platform.yml via
     // workflow_call). Every PR this gate reads publishes it as `skipped`.
     'Native adapter (merge-queue batch)',
+    // Native-adapter verdict reuse (#12012): `skipped` unless NATIVE_ADAPTER_REUSE is set.
+    'Native adapter reuse',
+    'Native adapter reuse (shadow)',
+    'Native adapter reuse (shadow decision)',
+    'Native adapter verdict',
   ]) {
     assert.ok(names.includes(observed), `derived set is missing the observed lane "${observed}"`);
   }
-  assert.equal(names.length, 60);
+  assert.equal(names.length, 64);
 });
 
 test('FAIL CLOSED: an empty workflow file is NO_WORKFLOW_TEXT, not an empty lane set', () => {

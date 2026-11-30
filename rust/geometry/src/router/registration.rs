@@ -28,11 +28,11 @@ impl GeometryRouter {
         self.processors.origin(ifc_type)
     }
 
-    /// Whether `item` of `element` takes the structural member-face processor
-    /// (#9668): a face of a structural member, the length unit admitted (as
-    /// `processor_for` requires), and that type's processor the built-in one
-    /// or none (a registered or configured processor still wins). The item
-    /// walk and the element-frame rebase both decide with this.
+    /// Whether `item` of `element` takes the structural member face rule
+    /// (#9668): a face of a structural member, admitted as
+    /// [`Self::member_rule_admitted`]. The face half of
+    /// [`Self::structural_member_item`], which the item walk decides with; the
+    /// RTC vote and the element-frame rebase read it directly.
     pub(crate) fn member_face_selected(&self, item: &DecodedEntity, element: &DecodedEntity) -> bool {
         // The item type first: every other item pays only these compares.
         crate::processors::MEMBER_FACE_TYPES.contains(&item.ifc_type)

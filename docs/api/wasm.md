@@ -816,6 +816,7 @@ bash scripts/build-wasm.sh
 # packages/wasm/pkg/ifc-lite.js
 # packages/wasm/pkg/ifc-lite_bg.wasm
 # packages/wasm/pkg/ifc-lite.d.ts
+# packages/wasm/pkg/snippets/   (imported by ifc-lite.js; deploy it too, see packages/wasm/README.md)
 ```
 
 ### Bundles
@@ -834,8 +835,8 @@ does not build the `bundler`, `nodejs` or `no-modules` targets.
 
 The published `@ifc-lite/wasm/retained` subpath ships only the loader
 (`retained.js`) and its types, not the engine. Build `pkg-retained` with
-`BUILD_RETAINED=1 scripts/build-wasm.sh`, deploy its `ifc-lite.js` and
-`ifc-lite_bg.wasm` with your app, and pass that URL to
+`BUILD_RETAINED=1 scripts/build-wasm.sh`, deploy its `ifc-lite.js`,
+`ifc-lite_bg.wasm` and `snippets/` with your app, and pass that URL to
 `loadRetainedEngine({ moduleUrl })`.
 
 

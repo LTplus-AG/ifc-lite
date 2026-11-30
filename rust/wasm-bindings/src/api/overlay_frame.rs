@@ -5,7 +5,7 @@
 //! Strict decoding of the browser mesh frame supplied to overlay extractors.
 
 use ifc_lite_processing::MeshFrame;
-use js_sys::{Array, Reflect};
+use js_sys::Array;
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen(typescript_custom_section)]
@@ -20,7 +20,7 @@ export interface RtcFrame {
 "#;
 
 fn required_number(frame: &JsValue, name: &str) -> Result<f64, JsValue> {
-    let value = Reflect::get(frame, &JsValue::from_str(name))?;
+    let value = crate::js_catch::reflect_get(frame, &JsValue::from_str(name))?;
     let number = value
         .as_f64()
         .filter(|value| value.is_finite())
@@ -45,7 +45,7 @@ pub(crate) fn parse_overlay_frame(value: &JsValue) -> Result<MeshFrame, JsValue>
     let x = required_number(value, "x")?;
     let y = required_number(value, "y")?;
     let z = required_number(value, "z")?;
-    let needs_shift = Reflect::get(value, &JsValue::from_str("needsShift"))?
+    let needs_shift = crate::js_catch::reflect_get(value, &JsValue::from_str("needsShift"))?
         .as_bool()
         .ok_or_else(|| JsValue::from_str("overlay RTC frame.needsShift must be a boolean"))?;
     Ok(if needs_shift {

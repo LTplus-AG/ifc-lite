@@ -14,6 +14,11 @@
  * Messages in: `{ target: 'ifc-lite-viewer', id, type, payload }` with type
  * `apply-view`, `capture-view` or `apply-clash-decisions`; each is answered
  * with a `reply` carrying the same `id`.
+ *
+ * That is protocol version 1, kept unchanged while it is deprecated. The
+ * types, schemas and rules are `@ifc-lite/host-protocol`'s. Version 2: a
+ * `hello` from the same window and origin, with a `MessagePort`, opens a
+ * connection on that port (port-endpoint.ts); events then go there instead.
  */
 
 import type { ProcessedFederationStart, ViewerHostBridgeConfig } from '../features/runtime-config';
@@ -21,6 +26,8 @@ import type { HostSavedView } from '../host-view/host-view';
 import { onStartView, type HostViewApplyReport, type HostViewSavedListener } from '../host-view/host-view-bridge';
 import type { ClashRunCompleteListener, ClashRunListenerOptions } from '../clash/host-run-listeners';
 import type { ClashDecisionInput, ClashDecisionListener } from '../clash/host-decisions';
+import { CAPABILITY_IDS, readRequest, VIEWER_TAG, type EventPayloads, type EventType, type PortLike, type RequestType } from '@ifc-lite/host-protocol';
+import { createPortEndpoint } from './port-endpoint';
 
 /** The handle calls the bridge uses (a `ViewerHandle` has them all). */
 export interface BridgedHandle {
@@ -35,17 +42,19 @@ export interface BridgedHandle {
 export interface BridgeEnvironment {
   /** The embedding window; null when the viewer is not embedded. */
   target: { postMessage(message: unknown, targetOrigin: string): void } | null;
-  listen(listener: (event: { origin: string; source: unknown; data: unknown }) => void): () => void;
+  /** `ports`: what the message transferred (a version 2 hello carries its port). */
+  listen(listener: (event: { origin: string; source: unknown; data: unknown; ports?: readonly PortLike[] }) => void): () => void;
 }
 
-export const BRIDGE_SOURCE = 'ifc-lite-viewer';
+export const BRIDGE_SOURCE = VIEWER_TAG;
 
 function defaultEnvironment(): BridgeEnvironment {
   const target = window.parent !== window ? window.parent : (window.opener as Window | null);
   return {
     target,
     listen: (listener) => {
-      const handler = (event: MessageEvent) => listener(event);
+      // A DOM MessagePort is a PortLike at runtime; its handler's event type is wider than the protocol needs.
+      const handler = (event: MessageEvent) => listener({ origin: event.origin, source: event.source, data: event.data, ports: event.ports as readonly unknown[] as readonly PortLike[] });
       window.addEventListener('message', handler);
       return () => window.removeEventListener('message', handler);
     },
@@ -55,29 +64,20 @@ function defaultEnvironment(): BridgeEnvironment {
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
-type RequestType = 'apply-view' | 'capture-view' | 'apply-clash-decisions';
-
 /**
- * Every request the viewer answers: the payload shape it takes (checked
- * before anything runs; a mismatch is an error reply, never a default) and
- * what it does. Each result says what was applied and what was skipped, and why.
+ * What every request does, once `readRequest` checked its id, type and
+ * payload shape (a mismatch is an error reply, never a default). Each result
+ * says what was applied and what was skipped, and why.
  */
-const REQUESTS: Record<RequestType, { check: (payload: unknown) => string | null; run: (handle: BridgedHandle, payload: unknown) => unknown }> = {
-  'apply-view': {
-    check: (payload) => (isRecord(payload) ? null : 'payload must be a saved view object'),
-    // The view itself is checked by applyView (a HostViewError names the member); the result is its report.
-    run: (handle, payload) => handle.applyView(payload as HostSavedView),
-  },
-  'capture-view': {
-    check: (payload) => (payload === undefined ? null : 'takes no payload'),
-    run: (handle) => handle.captureView(),
-  },
-  'apply-clash-decisions': {
-    check: (payload) => (Array.isArray(payload) ? null : 'payload must be a list of decisions'),
-    // All or nothing: a malformed entry refuses the whole list, naming each one.
-    run: (handle, payload) => ({ written: handle.applyClashDecisions(payload as ClashDecisionInput[]) }),
-  },
+const REQUESTS: Record<RequestType, (handle: BridgedHandle, payload: unknown) => unknown> = {
+  // The view itself is checked by applyView (a HostViewError names the member); the result is its report.
+  'apply-view': (handle, payload) => handle.applyView(payload as HostSavedView),
+  'capture-view': (handle) => handle.captureView(),
+  // All or nothing: a malformed entry refuses the whole list, naming each one.
+  'apply-clash-decisions': (handle, payload) => ({ written: handle.applyClashDecisions(payload as ClashDecisionInput[]) }),
 };
+
+let warnedV1 = false;
 
 /** Start the bridge; returns its stop. A viewer that is not embedded starts none. */
 export function startHostBridge(
@@ -100,6 +100,13 @@ export function startHostBridge(
       console.error(`[host bridge] could not post ${type}`, error);
     }
   };
+  const endpoint = createPortEndpoint({
+    capabilities: CAPABILITY_IDS,
+    clashRuns: host.clashRuns ?? 'on-submit',
+    run: (type, payload) => REQUESTS[type](handle, payload),
+  });
+  // An event goes on the open connection, else (version 1) to the window.
+  const emit = <T extends EventType>(type: T, payload: EventPayloads[T]) => { if (!endpoint.send(type, payload)) post(type, payload); };
   // A federation's slots pin their sha256: each run document then names the slot and the exact model version.
   const slots = new Map((federation?.slots ?? []).map((slot) => [slot.slot, slot]));
   const options: ClashRunListenerOptions = {
@@ -111,32 +118,31 @@ export function startHostBridge(
     },
   };
   const stops = [
-    handle.onViewSaved((event) => post('view-saved', event.ok ? { ok: true, view: event.view, unnamedElements: event.unnamedElements } : { ok: false, error: event.error.message })),
-    (onStartView((outcome) => post('start-view', outcome)), () => onStartView(null)),
+    handle.onViewSaved((event) => emit('view-saved', event.ok ? { ok: true, view: event.view, unnamedElements: event.unnamedElements } : { ok: false, error: event.error.message })),
+    (onStartView((outcome) => emit('start-view', outcome)), () => onStartView(null)),
     // missingSlots: configured slots the run did not cover (failed, not started), so a partial run never reads as complete.
-    handle.onClashRunComplete((event) => post('clash-run', event.ok
+    handle.onClashRunComplete((event) => emit('clash-run', event.ok
       ? { ok: true, document: event.documentV2 ?? event.document, missingSlots: [...slots.keys()].filter((id) => !event.document.manifest.slots.some((s) => s.slot === id)) }
       : { ok: false, error: event.error.message }), options),
-    handle.onClashDecision((event) => post('clash-decision', event), options),
+    handle.onClashDecision((event) => emit('clash-decision', event), options),
     env.listen((event) => {
       if (event.source !== target || event.origin !== host.origin) return;
       const data = event.data;
       // Only messages addressed to the viewer are answered; everything else on the window is someone else's.
       if (!isRecord(data) || data.target !== BRIDGE_SOURCE) return;
-      const validId = (typeof data.id === 'string' && data.id.length > 0 && data.id.length <= 128) || (typeof data.id === 'number' && Number.isFinite(data.id));
-      const id = validId ? data.id : null;
-      const refuse = (error: string) => post('reply', { id, ok: false, error });
-      if (!validId) return refuse('id must be a non-empty string (at most 128 characters) or a finite number');
-      const request = typeof data.type === 'string' && Object.hasOwn(REQUESTS, data.type) ? REQUESTS[data.type as RequestType] : null;
-      // typeof for anything but a string: JSON.stringify throws on a BigInt, and every request must get its reply.
-      if (!request) return refuse(`unknown message type ${typeof data.type === 'string' ? JSON.stringify(data.type) : typeof data.type}`);
-      const shapeError = request.check(data.payload);
-      if (shapeError) return refuse(`${String(data.type)}: ${shapeError}`);
-      void Promise.resolve().then(() => request.run(handle, data.payload)).then(
-        (result) => post('reply', { id, ok: true, result }),
-        (error: unknown) => refuse(message(error)),
+      // Version 2: the connection runs on the port the hello transferred, checked here for origin and window.
+      // A hello without a port is a version 1 request and is answered exactly as before (an unknown type).
+      const port = data.type === 'hello' ? event.ports?.[0] : undefined;
+      if (port) { endpoint.hello(data, port); return; }
+      const request = readRequest(data);
+      if (!request.ok) return post('reply', { id: request.id, ok: false, error: request.error });
+      if (!warnedV1) { warnedV1 = true; console.warn('[host bridge] protocol version 1 window requests are deprecated; connect with connectViewer() from @ifc-lite/host-protocol'); }
+      void Promise.resolve().then(() => REQUESTS[request.type](handle, request.payload)).then(
+        (result) => post('reply', { id: request.id, ok: true, result }),
+        (error: unknown) => post('reply', { id: request.id, ok: false, error: message(error) }),
       );
     }),
+    () => endpoint.stop(),
   ];
   post('ready', { clashRuns: options.delivery });
   return () => { for (const stop of stops) stop(); };

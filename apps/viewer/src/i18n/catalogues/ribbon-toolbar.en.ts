@@ -98,6 +98,11 @@ export const ribbonToolbarEn = {
   'ribbon.view.presentTooltip': 'Collection presentation dock (views: {views}, entities: {entities})',
   'ribbon.view.followWork': 'Follow work',
   'ribbon.view.followWorkTooltip': 'Open the Elements tab on selection and Author in edit mode, then hand the tab back',
+  'ribbon.view.saveHostView': 'Save view',
+  'ribbon.view.saveHostViewTooltip': 'Send the current view to the app that embeds this viewer',
+  'ribbon.view.saveHostViewDone': 'View saved',
+  'ribbon.view.saveHostViewFailed': 'The view could not be saved: {reason}',
+  'ribbon.view.saveHostViewNoModel': 'Open a model before saving a view',
   'ribbon.view.settings': 'Settings',
   'ribbon.view.settingsTooltip': 'Theme, tooltips, navigation devices and other preferences',
 

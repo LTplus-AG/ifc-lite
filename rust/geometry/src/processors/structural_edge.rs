@@ -182,7 +182,9 @@ struct SpanFrame {
 }
 
 /// A closed square tube of `half_width` along `points`, its sides facing the
-/// local ±y and ±z of each span. Open paths get flat end caps.
+/// local ±y and z of each span. Open paths get flat end caps. Where a shared
+/// joint section cannot serve both spans ([`splits_at`]), the tube splits into
+/// capped pieces that overlap at that joint.
 fn tube_mesh(points: &[Point3<f64>], axis: Option<Vector3<f64>>, half_width: f64) -> Mesh {
     let mut points: Vec<_> = points
         .iter()
@@ -204,6 +206,7 @@ fn tube_mesh(points: &[Point3<f64>], axis: Option<Vector3<f64>>, half_width: f64
         points.len() - 1
     };
     let mut frames: Vec<SpanFrame> = Vec::with_capacity(span_count);
+    let mut lengths: Vec<f64> = Vec::with_capacity(span_count);
     for span in 0..span_count {
         let direction = points[(span + 1) % points.len()] - points[span];
         let Some(x) = stable_unit_direction(direction) else {
@@ -211,14 +214,45 @@ fn tube_mesh(points: &[Point3<f64>], axis: Option<Vector3<f64>>, half_width: f64
         };
         let frame = span_frame(x, axis.as_ref(), frames.last());
         frames.push(frame);
+        lengths.push(direction.norm());
     }
+    let interior = if closed { 0..points.len() } else { 1..points.len() - 1 };
+    let splits: Vec<usize> =
+        interior.filter(|&index| splits_at(index, &frames, &lengths, half_width)).collect();
 
+    // Sized for the unsplit tube; each split adds only two caps.
+    let caps = if closed { 0 } else { 2 };
+    let mut mesh = Mesh::with_capacity(points.len() * 8 + caps * 4, span_count * 24 + caps * 6);
+    if closed && splits.is_empty() {
+        add_tube_piece(&mut mesh, &points, &frames, true, half_width);
+        return mesh;
+    }
+    // Every piece is open, between consecutive bounds; a closed path runs
+    // from its first split once round, indexed modulo its length.
+    let n = points.len();
+    let bounds: Vec<usize> = if closed {
+        splits.iter().copied().chain([splits[0] + n]).collect()
+    } else {
+        [0].into_iter().chain(splits).chain([n - 1]).collect()
+    };
+    for piece in bounds.windows(2) {
+        let piece_points: Vec<_> = (piece[0]..=piece[1]).map(|i| points[i % n]).collect();
+        let piece_frames: Vec<_> = (piece[0]..piece[1]).map(|i| frames[i % n]).collect();
+        add_tube_piece(&mut mesh, &piece_points, &piece_frames, false, half_width);
+    }
+    mesh
+}
+
+/// Append the tube along one piece: `frames` has one span per point pair
+/// (wrapping when `closed`), mitered at every shared joint.
+fn add_tube_piece(mesh: &mut Mesh, points: &[Point3<f64>], frames: &[SpanFrame], closed: bool, half_width: f64) {
+    let span_count = frames.len();
     // Mitered local y and z at every point; a corner offset combines them.
     let joins: Vec<(Vector3<f64>, Vector3<f64>)> = (0..points.len())
         .map(|index| {
             (
-                join_axis(index, &frames, closed, |frame| frame.y),
-                join_axis(index, &frames, closed, |frame| frame.z),
+                join_axis(index, frames, closed, |frame| frame.y),
+                join_axis(index, frames, closed, |frame| frame.z),
             )
         })
         .collect();
@@ -227,8 +261,6 @@ fn tube_mesh(points: &[Point3<f64>], axis: Option<Vector3<f64>>, half_width: f64
         points[index] + (y * sy + z * sz) * half_width
     };
 
-    let caps = if closed { 0 } else { 2 };
-    let mut mesh = Mesh::with_capacity(points.len() * 8 + caps * 4, span_count * 24 + caps * 6);
     for side in 0..4 {
         let (from, to) = (CORNERS[side], CORNERS[(side + 1) % 4]);
         let (ny, nz) = ((from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0);
@@ -262,7 +294,6 @@ fn tube_mesh(points: &[Point3<f64>], axis: Option<Vector3<f64>>, half_width: f64
             mesh.add_triangle(base, base + 2, base + 3);
         }
     }
-    mesh
 }
 
 fn stable_unit_direction(direction: Vector3<f64>) -> Option<Vector3<f64>> {
@@ -292,44 +323,70 @@ fn reject(vector: &Vector3<f64>, x: &Vector3<f64>) -> Option<Vector3<f64>> {
 /// carried over from the previous span (parallel transport, so a curved
 /// member does not twist), else the default: the frame's Z, or X for a
 /// span along Z.
+///
+/// After the first span, an `Axis` frame that turns more than a quarter turn
+/// from the previous one (the projected `Axis` crossed over) takes (-y, -z):
+/// the same square on the same axis line, so the tube does not twist.
 fn span_frame(x: Vector3<f64>, axis: Option<&Vector3<f64>>, previous: Option<&SpanFrame>) -> SpanFrame {
-    let z = axis
-        .and_then(|axis| reject(axis, &x))
-        .or_else(|| previous.and_then(|previous| reject(&previous.z, &x)))
+    if let Some(z) = axis.and_then(|axis| reject(axis, &x)) {
+        let y = z.cross(&x);
+        let crossed = previous.is_some_and(|previous| previous.y.dot(&y) + previous.z.dot(&z) < 0.0);
+        return if crossed { SpanFrame { x, y: -y, z: -z } } else { SpanFrame { x, y, z } };
+    }
+    let z = previous
+        .and_then(|previous| reject(&previous.z, &x))
         .or_else(|| previous.and_then(|previous| reject(&previous.y, &x).map(|y| x.cross(&y))))
         .or_else(|| reject(&Vector3::z(), &x))
         .unwrap_or_else(|| reject(&Vector3::x(), &x).unwrap_or_else(Vector3::x));
     SpanFrame { x, y: z.cross(&x), z }
 }
 
-/// One frame axis at point `index`: the span's own at an open end, else the
-/// miter of the incoming and outgoing spans' axes, scaled so the offset stays
-/// a unit distance from both spans.
-fn join_axis(
-    index: usize,
-    frames: &[SpanFrame],
-    closed: bool,
-    axis: impl Fn(&SpanFrame) -> Vector3<f64>,
-) -> Vector3<f64> {
+/// The miter of two frame axes meeting at a joint: its unit direction and the
+/// scale that keeps the offset a unit distance from both spans, or `None`
+/// when they cancel or meet edge-on.
+fn miter(incoming: Vector3<f64>, outgoing: Vector3<f64>) -> Option<(Vector3<f64>, f64)> {
+    let miter = (incoming + outgoing).try_normalize(PARALLEL_EPSILON)?;
+    let projection = miter.dot(&incoming).abs();
+    (projection > PARALLEL_EPSILON).then(|| (miter, 1.0 / projection))
+}
+
+/// Longest miter, in half-widths, a shared joint section may take.
+const MAX_MITER_SCALE: f64 = 4.0;
+
+/// Whether the tube splits at interior joint `index`: a shared section there
+/// would fold (a turn so sharp the miter runs over [`MAX_MITER_SCALE`]) or reach
+/// past half an adjacent span and turn that span's walls inside out (a short
+/// leg after a bend).
+fn splits_at(index: usize, frames: &[SpanFrame], lengths: &[f64], half_width: f64) -> bool {
+    let previous = (index + frames.len() - 1) % frames.len();
+    let axes: [fn(&SpanFrame) -> Vector3<f64>; 2] = [|frame| frame.y, |frame| frame.z];
+    axes.into_iter().any(|axis| {
+        miter(axis(&frames[previous]), axis(&frames[index])).is_some_and(|(miter, scale)| {
+            scale > MAX_MITER_SCALE
+                || [previous, index]
+                    .into_iter()
+                    .any(|span| miter.dot(&frames[span].x).abs() * scale * half_width > lengths[span] / 2.0)
+        })
+    })
+}
+
+/// One frame axis at point `index` of a piece: the span's own at an open
+/// end, else the miter of the incoming and outgoing spans' axes.
+fn join_axis(index: usize, frames: &[SpanFrame], closed: bool, axis: fn(&SpanFrame) -> Vector3<f64>) -> Vector3<f64> {
     if !closed && index == 0 {
         return axis(&frames[0]);
     }
     if !closed && index == frames.len() {
         return axis(&frames[index - 1]);
     }
-
     let incoming = axis(&frames[(index + frames.len() - 1) % frames.len()]);
-    let outgoing = axis(&frames[index]);
-    let Some(miter) = (incoming + outgoing).try_normalize(PARALLEL_EPSILON) else {
-        return incoming;
-    };
-    let projection = miter.dot(&incoming).abs();
-    if projection <= PARALLEL_EPSILON {
-        return incoming;
+    match miter(incoming, axis(&frames[index])) {
+        Some((miter, scale)) => {
+            debug_assert!(scale <= MAX_MITER_SCALE, "a longer miter is split (`splits_at`)");
+            miter * scale
+        }
+        None => incoming,
     }
-    // Bound near-reversal miters: the tube must not grow a spike many times
-    // longer than its half-width.
-    miter * (1.0 / projection).min(4.0)
 }
 
 /// Resolve `IfcEdge`'s `EdgeStart` (attribute 0) or `EdgeEnd` (attribute 1)

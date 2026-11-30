@@ -993,3 +993,18 @@ fn slab_with_collinear_mid_edge_nodes_stays_closed() {
     assert!(crate::mesh_check::directed_closed_exact(&mesh), "T-junction at a mid-edge node");
     assert!((crate::mesh_check::signed_volume(&mesh) - 20.0).abs() < 1e-5);
 }
+
+#[test]
+fn duplicated_inner_bound_gets_one_wall() {
+    // The same opening listed twice: the triangulation cuts it once, so it
+    // must be walled once (twice would leave coincident walls inside).
+    let source = surface_member(true, true)
+        .replace("IFCFACESURFACE((#6,#12),", "IFCFACESURFACE((#6,#12,#40),")
+        .replace("#12=IFCFACEBOUND(#11,.T.);", "#12=IFCFACEBOUND(#11,.T.);#40=IFCFACEBOUND(#11,.T.);")
+        .replace(".SHELL.,$);", ".SHELL.,0.2);");
+    let mesh = meshed(&source, 18);
+    assert!(crate::mesh_check::directed_closed_exact(&mesh), "slab must be closed");
+    assert!((crate::mesh_check::signed_volume(&mesh) - (100.0 - 4.0) * 0.2).abs() < 1e-5);
+    let wall_vertices = mesh.normals.chunks_exact(3).filter(|n| n[2].abs() < 1e-6).count();
+    assert_eq!(wall_vertices, 2 * 4 * 4, "outer and one hole, four sides each");
+}

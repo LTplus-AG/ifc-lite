@@ -112,10 +112,13 @@ fn obtuse_bend_parallel_transports_one_top_side() {
         0.01,
     );
     closed_outward_volume(&mesh);
-    // Side 0 (local +z) of all three points: the first 6 vertices.
-    for index in 0..6 {
-        assert!(normal(&mesh, index).z > 1.0 - 1e-6, "top side twisted at vertex {index}");
+    // The 166° turn splits the tube in two; local z is carried across, so
+    // every side faces +Z, -Z or lies in the plane: none tilts.
+    for index in 0..mesh.vertex_count() as u32 {
+        let z = normal(&mesh, index).z;
+        assert!(z.abs() < 1e-6 || (z.abs() - 1.0).abs() < 1e-6, "side tilted at vertex {index}: {z}");
     }
+    assert!((0..mesh.vertex_count() as u32).any(|index| normal(&mesh, index).z > 1.0 - 1e-6), "no top side");
 }
 
 #[test]
@@ -176,4 +179,63 @@ fn closed_edge_curve_sense_survives_oriented_edge_resolution() {
     )
     .unwrap();
     assert_eq!(oriented_points[1], Point3::new(2.0, 0.0, 0.0));
+}
+
+#[test]
+fn axis_crossing_keeps_the_square_continuous_along_a_polyline() {
+    // Axis +X projects to (1,-1,0) on the first span and (1,1,0) on the
+    // second, so the plain projection turns y from +Z to -Z: the tube would
+    // twist half a turn and its outgoing sides would face both ways.
+    let mesh = tube_mesh(
+        &[Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0), Point3::new(2.0, 0.0, 0.0)],
+        Some(Vector3::x()),
+        0.1,
+    );
+    let volume = closed_outward_volume(&mesh);
+    assert!(volume > 0.0, "volume {volume}");
+    // The first span keeps the authored orientation: its +z side faces the
+    // projected Axis, (1,-1,0)/√2.
+    let r = std::f64::consts::FRAC_1_SQRT_2;
+    assert_eq!(rounded(normal(&mesh, 0).into()), rounded([r, -r, 0.]));
+}
+
+#[test]
+fn short_span_after_a_bend_does_not_reverse_its_inside_wall() {
+    // A right-angle bend into a 0.025 leg, and a 150° turn into a 0.1 leg:
+    // the miter at the bend reaches past the short leg's end, so mitered its
+    // inside wall would run backwards against its normal.
+    let (cos, sin) = (150f64.to_radians().cos(), 150f64.to_radians().sin());
+    for end in [
+        Point3::new(1.0, 0.025, 0.0),
+        Point3::new(1.0 + 0.1 * cos, 0.1 * sin, 0.0),
+        // A near-reversal (177°) with a long leg: the miter would fold.
+        Point3::new(0.2, 0.05, 0.0),
+    ] {
+        let mesh = tube_mesh(&[Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0), end], None, 0.05);
+        let volume = closed_outward_volume(&mesh);
+        assert!(volume > 0.0, "volume {volume} ending at {end:?}");
+    }
+}
+
+#[test]
+fn closed_path_splits_only_at_the_joints_a_short_chamfer_cannot_serve() {
+    // A 2 m square loop with one 0.028 m chamfer at a corner: the two joints
+    // of the chamfer split (the loop is walked from the first one), the three
+    // square corners stay mitered.
+    let mesh = tube_mesh(
+        &[
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(2.0, 0.0, 0.0),
+            Point3::new(2.0, 2.0, 0.0),
+            Point3::new(0.02, 2.0, 0.0),
+            Point3::new(0.0, 1.98, 0.0),
+            Point3::new(0.0, 0.0, 0.0),
+        ],
+        None,
+        0.05,
+    );
+    assert!(closed_outward_volume(&mesh) > 0.0);
+    // Two open pieces: the chamfer (2 points) and the rest (5 points, the
+    // first again at the end), each with 8 vertices per point and 8 for caps.
+    assert_eq!(mesh.vertex_count(), (2 * 8 + 8) + (5 * 8 + 8));
 }

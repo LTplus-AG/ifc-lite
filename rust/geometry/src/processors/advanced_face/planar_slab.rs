@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 //! A planar face as a closed slab, for a structural surface member's
 //! `Thickness` (#4206): the face offset half the thickness to either side,
-//! joined by a wall along every bound. The face is taken as the member's
-//! middle surface; an eccentric reference surface is not modelled.
+//! joined by a wall along the caps' boundary. The face is taken as the
+//! member's middle surface; an eccentric reference surface is not modelled.
 use super::analytic_plan::PlanarPlan;
 use crate::triangulation::triangulate_planar_face;
 use crate::{Error, Mesh, Result};
@@ -37,44 +37,29 @@ impl PlanarPlan {
                 if reverse { mesh.add_triangle(a, c, b) } else { mesh.add_triangle(a, b, c) }
             }
         }
-        let mut start = 0;
-        for (outer_bound, len) in
-            std::iter::once((true, outer.len())).chain(hole_points.iter().map(|hole| (false, hole.len())))
-        {
-            add_wall(&mut mesh, &points[start..start + len], normal, half, outer_bound);
-            start += len;
+        // Wall the caps' own boundary (edges of exactly one triangle), not the
+        // authored bounds, so a bound the triangulation dropped gets no wall.
+        // Caps wind about `normal`: `(b - a) x normal` points out of an edge.
+        let directed = |t: &[u32]| [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])];
+        let mut edges = std::collections::HashSet::with_capacity(indices.len());
+        edges.extend(indices.chunks_exact(3).flat_map(directed));
+        for triangle in indices.chunks_exact(3) {
+            for (a, b) in directed(triangle) {
+                if edges.contains(&(b, a)) {
+                    continue;
+                }
+                let (a, b) = (points[a as usize], points[b as usize]);
+                let Some(side) = (b - a).cross(&normal).try_normalize(0.0) else {
+                    continue; // a zero-length edge
+                };
+                let base = mesh.vertex_count() as u32;
+                for corner in [a - half, b - half, b + half, a + half] {
+                    mesh.add_vertex(corner, side);
+                }
+                mesh.add_triangle(base, base + 1, base + 2);
+                mesh.add_triangle(base, base + 2, base + 3);
+            }
         }
         Ok(mesh)
-    }
-}
-
-/// The wall along one bound, wound outward whatever way the bound is wound.
-fn add_wall(mesh: &mut Mesh, ring: &[Point3<f64>], normal: Vector3<f64>, half: Vector3<f64>, outer_bound: bool) {
-    let Some(&first) = ring.first() else { return };
-    let winding: Vector3<f64> = (1..ring.len().saturating_sub(1))
-        .map(|index| (ring[index] - first).cross(&(ring[index + 1] - first)))
-        .sum();
-    let turn = winding.dot(&normal);
-    if turn == 0.0 {
-        return;
-    }
-    // The material lies left of an outer bound wound counter-clockwise about
-    // `normal`, and of a hole wound clockwise; then `(b - a) × normal` points
-    // out of it. A bound wound the other way is walked backwards.
-    let outward = (turn > 0.0) == outer_bound;
-    for index in 0..ring.len() {
-        let (mut a, mut b) = (ring[index], ring[(index + 1) % ring.len()]);
-        if !outward {
-            std::mem::swap(&mut a, &mut b);
-        }
-        let Some(side) = (b - a).cross(&normal).try_normalize(0.0) else {
-            continue; // a repeated point
-        };
-        let base = mesh.vertex_count() as u32;
-        for corner in [a - half, b - half, b + half, a + half] {
-            mesh.add_vertex(corner, side);
-        }
-        mesh.add_triangle(base, base + 1, base + 2);
-        mesh.add_triangle(base, base + 2, base + 3);
     }
 }

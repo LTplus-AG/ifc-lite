@@ -76,8 +76,11 @@ describe('main() applies the --out rule to what the user typed (#12143)', () => 
     expect(keygen.written.sort()).toEqual(['k.private.iflk', 'k.public.iflk']);
     const verify = run('ext', 'verify', 'b.iflx', '--out', 'r.json');
     expect(verify.status).toBe(1);
-    expect(verify.stderr).toMatch(/does not write to a file: it has no --out.*ext keygen/s);
+    expect(verify.stderr).toMatch(/`ext verify` does not write to a file: it has no --out.*ext keygen/s);
     expect(verify.written).toEqual([]);
+    const help = run('ext', 'keygen', '--out', 'k', '--help');
+    expect(help.status, help.stderr).toBe(0);
+    expect(help.written, '--help answers instead of writing keys').toEqual([]);
   }, 90_000);
 
   it('an --out value written before the input is not read as the input', () => {

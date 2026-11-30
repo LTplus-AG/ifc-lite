@@ -12,7 +12,9 @@
 
 import { logger, parseVerbosity } from './logger.js';
 import { fatal, routeConsoleDiagnosticsToStderr, splitInlineOut } from './output.js';
-import { COMMANDS_CHECKING_OUT_THEMSELVES, checkOutFlag, describeOutCommands, takesOut } from './out-flag-commands.js';
+import {
+  COMMANDS_CHECKING_OUT_THEMSELVES, SUBCOMMANDS_WITH_OUT, checkOutFlag, describeOutCommands, takesOut,
+} from './out-flag-commands.js';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { buildHelp, buildCommandHelp } from './help.js';
@@ -91,8 +93,9 @@ async function main(): Promise<void> {
   const commandArgs = splitInlineOut(args.slice(1));
 
   if (commandArgs.includes('--out') && !takesOut(command, commandArgs)) {
+    const named = SUBCOMMANDS_WITH_OUT[command] && commandArgs[0] && !commandArgs[0].startsWith('-') ? `${command} ${commandArgs[0]}` : command;
     fatal(
-      `\`${command}\` does not write to a file: it has no --out. ` +
+      `\`${named}\` does not write to a file: it has no --out. ` +
         `Redirect its output instead, e.g. \`ifc-lite ${command} ... > out.json\`. ` +
         `Commands that do take --out: ${describeOutCommands()}.`,
     );

@@ -65,12 +65,12 @@ export function withScreenCorner(
 
 /** A ray through a candidate's own screen position (#12130): `cast` returns its first unclipped hit distance. */
 export function visibilityProbe(camera: Pick<Camera, 'projectToScreen' | 'unprojectToRay'>, viewport: { width: number; height: number },
-    cast: (ray: Ray) => number | null): VisibilityProbe {
+    cast: (ray: Ray, at: { x: number; y: number }) => number | null): VisibilityProbe {
     return (point) => {
         const at = camera.projectToScreen(point, viewport.width, viewport.height);
         if (!at) return null;
         const ray = camera.unprojectToRay(at.x, at.y, viewport.width, viewport.height);
         const o = ray.origin, d = ray.direction;
-        return { hit: cast(ray), depth: (point.x - o.x) * d.x + (point.y - o.y) * d.y + (point.z - o.z) * d.z };
+        return { hit: cast(ray, at), depth: (point.x - o.x) * d.x + (point.y - o.y) * d.y + (point.z - o.z) * d.z };
     };
 }

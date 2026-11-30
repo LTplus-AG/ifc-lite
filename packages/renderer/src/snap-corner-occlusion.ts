@@ -13,8 +13,8 @@
  * looks hidden, one on it looks visible. The plane is local (the surface may end
  * at a nosing or a building corner) and the depth rule is blind to thin
  * occluders, so where the two disagree a ray through the candidate's own screen
- * point decides. Those rays are few, capped per pick and cached; without one
- * the candidate counts as hidden.
+ * point decides. Those rays are few, capped per pick and cached; without a
+ * clear answer from one, the depth rule stands, as before.
  */
 
 import type { Ray, Vec3 } from './raycaster.js';
@@ -68,23 +68,26 @@ export function cornerOcclusion(ray: Ray, hit: CursorHit | null | undefined, opt
     // The hit element's own vertices behind its facet are a curved or folded surface, not something it covers.
     const byPlane = side < -planeSlack ? along > distance && expressId !== hit?.expressId
       : side <= planeSlack ? false : byDepth;
-    return byPlane === byDepth ? byDepth : !reaches(x, y, z);
+    return byPlane === byDepth ? byDepth : !(reaches(x, y, z) ?? !byDepth);
   };
 }
 
-/** Whether a ray through the point's screen position reaches it; at most MAX_PROBES casts, each point once. */
-function probeCache(probe: VisibilityProbe | undefined, slack: number): (x: number, y: number, z: number) => boolean {
-  if (!probe) return () => false;
-  const seen = new Map<string, boolean>();
+/**
+ * Whether a ray through the point's screen position reaches it; undefined when
+ * that is unknown (no ray left, it cannot be cast, or it hit nothing: a released
+ * scene's readback serves only the cursor's own ray). At most MAX_PROBES casts, each point once.
+ */
+function probeCache(probe: VisibilityProbe | undefined, slack: number): (x: number, y: number, z: number) => boolean | undefined {
+  if (!probe) return () => undefined;
+  const seen = new Map<string, boolean | undefined>();
   let left = MAX_PROBES;
   return (x, y, z) => {
     const key = `${x},${y},${z}`;
-    const known = seen.get(key);
-    if (known !== undefined) return known;
-    if (left <= 0) return false;
+    if (seen.has(key)) return seen.get(key);
+    if (left <= 0) return undefined;
     left--;
     const cast = probe({ x, y, z });
-    const visible = !!cast && (cast.hit === null || cast.hit >= cast.depth - slack);
+    const visible = cast?.hit == null ? undefined : cast.hit >= cast.depth - slack;
     seen.set(key, visible);
     return visible;
   };

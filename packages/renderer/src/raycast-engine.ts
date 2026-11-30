@@ -272,6 +272,7 @@ export class RaycastEngine {
             // to the point-cloud query below instead of returning a hard
             // miss.
             const meshesToTest = this.meshesForRay(options, ray, { x, y });
+            const unclipped = (hit: Intersection) => !pointClipped(entityClip(clip, hit.expressId), hit.point.x, hit.point.y, hit.point.z);
 
             const cameraPos = this.camera.getPosition();
             const cameraFov = this.camera.getFOV();
@@ -281,8 +282,7 @@ export class RaycastEngine {
 
             if (meshesToTest.length > 0) {
                 // Same clip policy as raycastScene: what the section removed cannot be hit (#8659).
-                intersection = this.raycaster.raycast(ray, meshesToTest,
-                    hit => !pointClipped(entityClip(clip, hit.expressId), hit.point.x, hit.point.y, hit.point.z));
+                intersection = this.raycaster.raycast(ray, meshesToTest, unclipped);
 
                 // Use magnetic snap detection
                 magneticResult = this.snapDetector.detectMagneticSnap(
@@ -301,8 +301,7 @@ export class RaycastEngine {
             magneticResult = withScreenCorner(this.screenCorners,
                 { camera: this.camera, viewKey: () => [this.readbackViewKey(), this.scene.getPickGeometryRevision?.(), this.scene.getInstancedEntityRevision?.()].join('|'),
                   snapOccurrences: this.scene.snapOccurrences?.bind(this.scene), getPieces: () => this.piecesForCorners(x, y), snapDetector: this.snapDetector,
-                  probe: visibilityProbe(this.camera, viewport, ray => this.raycaster.raycast(ray, this.meshesForRay(options, ray),
-                      hit => !pointClipped(entityClip(clip, hit.expressId), hit.point.x, hit.point.y, hit.point.z))?.distance ?? null) },
+                  probe: visibilityProbe(this.camera, viewport, (probeRay, at) => this.raycaster.raycast(probeRay, this.meshesForRay(options, probeRay, at), unclipped)?.distance ?? null) },
                 magneticResult, x, y, ray, viewport, options, clip, intersection);
 
             const source = querySourceCurves(this.sourceSnapCurves, magneticResult.snapTarget,

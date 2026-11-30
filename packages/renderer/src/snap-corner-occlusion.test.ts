@@ -132,7 +132,7 @@ describe('the occlusion rule itself (#12130 review cases)', () => {
     const blocked: VisibilityProbe = () => ({ hit: 5.7, depth: 5.83 });
     assert.equal(rule({ x: 0, y: 0.02, z: 0.2 }, up, reached)(0.05, 0, 0, 2), false, 'a riser foot in view was hidden');
     assert.equal(rule({ x: 0, y: 0.02, z: 0.2 }, up, blocked)(0.05, 0, 0, 2), true, 'a corner behind the surface was offered');
-    assert.equal(rule({ x: 0, y: 0.02, z: 0.2 }, up)(0.05, 0, 0, 2), true, 'undecided without a ray: hidden');
+    assert.equal(rule({ x: 0, y: 0.02, z: 0.2 }, up)(0.05, 0, 0, 2), false, 'without a ray the depth rule (main) stands');
   });
 
   it('spends no ray on a corner behind the hit plane but nearer than the hit: the depth rule shows it', () => {
@@ -160,16 +160,25 @@ describe('the occlusion rule itself (#12130 review cases)', () => {
     assert.equal(casts, 2);
   });
 
-  it('casts at most MAX_PROBES rays per pick and each point once', () => {
+  it('casts at most MAX_PROBES rays per pick and each point once; past that the depth rule stands', () => {
     let casts = 0;
-    const hidden = rule({ x: 0, y: 2, z: 0 }, up, () => { casts++; return { hit: null, depth: 10 }; });
-    for (let i = 0; i < MAX_PROBES + 3; i++) hidden(0, 3.5 + i, 0, 2);
+    const hidden = rule({ x: 0, y: 2, z: 0 }, up, () => { casts++; return { hit: 10, depth: 10 }; });
+    const verdicts = Array.from({ length: MAX_PROBES + 3 }, (_, i) => hidden(0, 3.5 + i, 0, 2));
     hidden(0, 3.5, 0, 2);
     assert.equal(casts, MAX_PROBES);
+    assert.deepEqual(verdicts, [...Array(MAX_PROBES).fill(false), true, true, true]);
+    // 2 cm under the floor plane but inside the depth slack: main showed it, and so does a pick out of rays.
+    assert.equal(hidden(0, 2.05, -0.02, 2), false);
+  });
+
+  it('a ray that reaches nothing decides nothing (a released scene serves only the cursor ray)', () => {
+    const nothing: VisibilityProbe = () => ({ hit: null, depth: 10 });
+    assert.equal(rule({ x: 0, y: 2, z: 0 }, up, nothing)(0, 3.5, 0, 2), true, 'a coplanar corner past the slack came back');
+    assert.equal(rule({ x: 0, y: 0.02, z: 0.2 }, up, nothing)(0.05, 0, 0, 2), false, 'a corner the depth rule shows was hidden');
   });
 
   it('a zero tolerance keeps room for float error off the plane', () => {
-    const hidden = rule({ x: 0, y: 2, z: 0 }, up, () => ({ hit: null, depth: 10 }), 0);
+    const hidden = rule({ x: 0, y: 2, z: 0 }, up, () => ({ hit: 10, depth: 10 }), 0);
     assert.equal(hidden(1, 3.5, -1e-7, 2), false, 'a float-error offset took the corner off the plane');
   });
 });

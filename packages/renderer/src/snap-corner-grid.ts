@@ -210,16 +210,18 @@ export class CornerGrid {
         for (const i of g.cornerCells.get(r * g.cols + c) ?? []) {
           const d = Math.hypot(g.cx[i] - x, g.cy[i] - y);
           if (d > radiusPx) continue;
-          if (occluded) {
-            const p = g.cornerAt(i);
-            if (occluded(p.x, p.y, p.z, g.pieces[g.cornerPiece[i]].expressId)) continue;
-          }
           found.push({ i, d });
         }
       }
     }
     found.sort((a, b) => Math.abs(a.d - b.d) > 1e-9 ? a.d - b.d : this.cornerBefore(a.i, b.i, ray) ? -1 : 1);
-    return found.slice(0, limit).map(({ i, d }) => ({
+    // Nearest first, so the occlusion rule's few visibility rays go to the markers that are shown.
+    const shown: typeof found = [];
+    for (const f of found) {
+      if (shown.length >= limit) break;
+      if (!this.cornerOccluded(f.i, occluded)) shown.push(f);
+    }
+    return shown.map(({ i, d }) => ({
       screen: { x: g.cx[i], y: g.cy[i] },
       position: g.cornerAt(i),
       expressId: g.pieces[g.cornerPiece[i]].expressId,
@@ -235,38 +237,36 @@ export class CornerGrid {
     const wantCorners = kinds.corners !== false, wantEdges = kinds.edges !== false;
     const g = this;
     const c0 = Math.floor(x / g.cell) + 1, r0 = Math.floor(y / g.cell) + 1;
-    let bestCorner = -1, bestCornerD = cornerR * cornerR;
-    let bestPoint: Vec3 | null = null;
-    let bestEdge = -1, bestEdgeD = edgeR * edgeR;
+    const corners: { i: number; d: number }[] = [];
+    const edges: { i: number; d: number; point: Vec3 }[] = [];
+    const cornerR2 = cornerR * cornerR, edgeR2 = edgeR * edgeR;
     for (let r = r0 - 1; r <= r0 + 1; r++) {
       for (let c = c0 - 1; c <= c0 + 1; c++) {
         if (c < 0 || r < 0 || c >= g.cols || r >= g.rows) continue;
         const k = r * g.cols + c;
         for (const i of wantCorners ? g.cornerCells.get(k) ?? [] : []) {
           const d = (g.cx[i] - x) ** 2 + (g.cy[i] - y) ** 2;
-          if (d > bestCornerD + 1e-9) continue;
-          if (occluded) {
-            const p = g.cornerAt(i);
-            if (occluded(p.x, p.y, p.z, g.pieces[g.cornerPiece[i]].expressId)) continue;
-          }
-          if (d < bestCornerD - 1e-9 || (Math.abs(d - bestCornerD) <= 1e-9 && bestCorner >= 0 && g.cornerBefore(i, bestCorner, ray))) {
-            bestCorner = i; bestCornerD = d;
-          }
+          if (d <= cornerR2 + 1e-9) corners.push({ i, d });
         }
         for (const i of wantEdges ? g.edgeCells.get(k) ?? [] : []) {
           const dx = g.ex1[i] - g.ex0[i], dy = g.ey1[i] - g.ey0[i];
           const len2 = dx * dx + dy * dy;
           const t = len2 ? Math.max(0, Math.min(1, ((x - g.ex0[i]) * dx + (y - g.ey0[i]) * dy) / len2)) : 0;
           const d = (x - g.ex0[i] - dx * t) ** 2 + (y - g.ey0[i] - dy * t) ** 2;
-          if (d >= bestEdgeD) continue;
+          if (d >= edgeR2) continue;
           const [e0, e1] = g.edgeEnds(i);
-          const point = lerp(e0, e1, t / (t + (1 - t) * g.weightRatio[i]));
-          if (occluded?.(point.x, point.y, point.z, g.pieces[g.edgePiece[i]].expressId)) continue;
-          bestPoint = point;
-          bestEdge = i; bestEdgeD = d;
+          edges.push({ i, d, point: lerp(e0, e1, t / (t + (1 - t) * g.weightRatio[i])) });
         }
       }
     }
+    // Nearest first (the occlusion rule may cast a few rays); an edge counts only when no corner does.
+    corners.sort((a, b) => Math.abs(a.d - b.d) > 1e-9 ? a.d - b.d : g.cornerBefore(a.i, b.i, ray) ? -1 : 1);
+    const corner = corners.find(({ i }) => !g.cornerOccluded(i, occluded));
+    const bestCorner = corner?.i ?? -1, bestCornerD = corner?.d ?? 0;
+    edges.sort((a, b) => a.d - b.d);
+    const edge = bestCorner >= 0 ? undefined
+      : edges.find(({ i, point }) => !occluded?.(point.x, point.y, point.z, g.pieces[g.edgePiece[i]].expressId));
+    const bestEdge = edge?.i ?? -1, bestEdgeD = edge?.d ?? 0, bestPoint = edge?.point ?? null;
     if (bestCorner >= 0) {
       return {
         kind: 'corner',
@@ -286,6 +286,12 @@ export class CornerGrid {
       };
     }
     return null;
+  }
+
+  private cornerOccluded(i: number, occluded: CornerOccluded): boolean {
+    if (!occluded) return false;
+    const p = this.cornerAt(i);
+    return occluded(p.x, p.y, p.z, this.pieces[this.cornerPiece[i]].expressId);
   }
 
   /**

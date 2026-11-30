@@ -168,6 +168,8 @@ export async function writeTransformOutput(
       // after the cancel and scope checks. A directory that cannot be created
       // (ENOTDIR, EACCES) then fails before the primary is replaced.
       for (const path of paths) await mkdir(dirname(path), { recursive: true });
+      beforeWrite(ctx, ...models);
+      beforePrimary?.();
       // Invalidate the previous map before replacing the IFC. A revoked
       // request or failed map write after that point cannot leave a stale map.
       if (sidecar) {

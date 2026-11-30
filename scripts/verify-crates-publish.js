@@ -23,8 +23,9 @@
  *   --retries <n>   Number of polling ROUNDS (default: 3), shared by every
  *                    crate still pending, not spent per crate.
  *   --delay <ms>    Milliseconds to wait between rounds (default: 5000).
- *   --budget <ms>   Wall-clock cap on the whole check (default: none). Each
- *                    crates.io GET is also capped at 30 s (lib/crates-io.mjs).
+ *   --budget <ms>   Wall-clock cap on the whole check (default: none, at most
+ *                    6 h). Each crates.io GET is also capped at 30 s
+ *                    (lib/crates-io.mjs) and at the time left in the budget.
  *
  * Environment (set by release.yml; all optional): CRATES_PUBLISH_RESULT, the
  * crates.io half's record from release-all.mjs ({ exitCode, stage });
@@ -42,6 +43,9 @@ import { CRATES, readWorkspaceVersion, isFullyPublished, sleep } from './lib/cra
 import { isMainEntry } from './lib/is-main-entry.mjs';
 
 const rootDir = join(dirname(fileURLToPath(import.meta.url)), '..');
+
+/** Upper bound on `--budget`: GitHub ends any job after 6 h anyway. */
+export const MAX_BUDGET_MS = 6 * 60 * 60 * 1000;
 
 /**
  * Parse `--retries` / `--delay`, THROWING on anything that is not a positive
@@ -85,6 +89,12 @@ export function parseArgs(argv) {
   if (!(parsed.budget > 0)) {
     throw new Error(`--budget must be greater than 0 ms (omit it for no budget), got: ${parsed.budget}`);
   }
+  // A long enough digit string parses to Infinity, passes the check above and
+  // switches the deadline off; absent is the only way to ask for no budget
+  // (#12078).
+  if (argv.includes('--budget') && !(Number.isFinite(parsed.budget) && parsed.budget <= MAX_BUDGET_MS)) {
+    throw new Error(`--budget must be at most ${MAX_BUDGET_MS} ms (6 h, GitHub's job limit), got: ${parsed.budget}`);
+  }
   return parsed;
 }
 
@@ -118,7 +128,11 @@ export async function verifyAll(
       }
       asked.add(crate);
       try {
-        if (await checkFn(crate.name, crate.version)) {
+        // The deadline goes into the check itself: one crate is up to three
+        // GETs of up to three 30 s tries each, so a budget checked only here
+        // could overrun by ~4.7 min and let the job timeout end the run
+        // without this report (#12078).
+        if (await checkFn(crate.name, crate.version, undefined, { deadline, nowFn })) {
           log(`  ✅  ${crate.name}@${crate.version}`);
           continue;
         }
@@ -131,8 +145,10 @@ export async function verifyAll(
     }
     pending = still;
     if (pending.length > 0 && round < retries && !spent()) {
-      log(`  ⏳  ${pending.length} crate(s) not yet visible — waiting ${delay / 1000}s (round ${round}/${retries})…`);
-      await sleepFn(delay);
+      // Never sleep past the budget: the next round could not run anyway.
+      const wait = Math.max(0, Math.min(delay, deadline - nowFn()));
+      log(`  ⏳  ${pending.length} crate(s) not yet visible — waiting ${wait / 1000}s (round ${round}/${retries})…`);
+      await sleepFn(wait);
     }
   }
   const failed = [];

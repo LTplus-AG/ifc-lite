@@ -17,9 +17,10 @@
  *                   every package still waiting; the budget is shared by all
  *                   of them, not spent per package.
  *   --delay <ms>    Milliseconds to wait between rounds (default: 5000).
- *   --budget <ms>   Wall-clock cap on the whole verification (default: none).
- *                   Each `npm view` is also capped at 30 s. Past the budget no
- *                   further query runs and what is left is reported unverified.
+ *   --budget <ms>   Wall-clock cap on the whole verification (default: none,
+ *                   at most 6 h). Each `npm view` is also capped at 30 s and
+ *                   at the time left in the budget. Past the budget no further
+ *                   query runs and what is left is reported unverified.
  *
  * Environment (set by release.yml; all optional, see
  * scripts/lib/npm-publish-result.mjs for what each one decides):
@@ -30,8 +31,9 @@
  *
  * FAIL FAST. A publish that reported failed packages, or that failed without
  * recording a result, is never polled: each package is asked about once, the
- * log reports which were published, which failed and which were never
- * attempted, an ::error names them, and the run exits 1. Otherwise only the
+ * log reports which were published, which failed, which were never attempted
+ * and which could not be verified (the budget ran out or `npm view` itself
+ * failed), an ::error names them, and the run exits 1. Otherwise only the
  * packages this run published are polled up front (their metadata may still
  * be propagating); every other package is asked once, and one that misses
  * that single query (a transient registry error, say) joins the same shared
@@ -86,6 +88,16 @@ const rootDir = join(__dirname, '..');
  */
 const PUBLISHABLE_FLOOR = 25;
 
+/**
+ * Workspace parents scanned for manifests: the same set the publish guard
+ * (scripts/check-publish-guards.mjs PARENTS) covers, so a package made public
+ * under examples/ is verified like any other (#12078).
+ */
+const WORKSPACE_PARENTS = ['packages', 'apps', 'examples'];
+
+/** Upper bound on `--budget`: GitHub ends any job after 6 h anyway. */
+const MAX_BUDGET_MS = 6 * 60 * 60 * 1000;
+
 /** Refuse, loudly, with the exit code release.yml reads as "nothing proved". */
 function refuse(message) {
   console.error(`❌ ${message}`);
@@ -115,6 +127,11 @@ function parseArgs(argv) {
   }
   if (parsed.retries < 1) throw new Error(`--retries must be at least 1, got: ${parsed.retries}`);
   if (!(parsed.budget > 0)) throw new Error(`--budget must be greater than 0 ms (omit it for no budget), got: ${parsed.budget}`);
+  // A long enough digit string parses to Infinity, passes the check above and
+  // switches the deadline off; absent is the only way to ask for no budget.
+  if (argv.includes('--budget') && !(Number.isFinite(parsed.budget) && parsed.budget <= MAX_BUDGET_MS)) {
+    throw new Error(`--budget must be at most ${MAX_BUDGET_MS} ms (6 h, GitHub's job limit), got: ${parsed.budget}`);
+  }
   return parsed;
 }
 
@@ -124,16 +141,6 @@ function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
-/**
- * Query npm for the published version of `name@version`.
- *
- * Returns `{ ok, error }`. `npm view` exits non-zero both for the answer this
- * script is looking for ("that version is not published", E404) and for every
- * way the query itself can fail — no network, a 5xx from the registry, an
- * expired token, a proxy refusing CONNECT. Collapsing those to a bare `false`
- * made a registry outage read exactly like a missing publish, so the failure
- * text is carried out and printed with the ❌ line instead of discarded.
- */
 /**
  * Per-query ceiling. A healthy `npm view` answers in about a second; without a
  * bound, one hung registry connection would hold the job until its own
@@ -152,22 +159,42 @@ const QUERY_TIMEOUT_MS = 30_000;
 let deadline = Infinity;
 const budgetSpent = () => Date.now() >= deadline;
 
+/** Whether an `npm view` failure is npm's answer "no such package/version". */
+function isNotFound(error) {
+  const text = `${error.stderr ? error.stderr.toString() : ''}\n${error.message ?? ''}`;
+  return /\bE404\b/.test(text);
+}
+
+/**
+ * Query npm for the published version of `name@version`.
+ *
+ * Returns `{ ok, error, unverified }`. `npm view` exits non-zero both for the
+ * answer this script is looking for ("that version is not published", E404)
+ * and for every way the query itself can fail — no network, a 5xx from the
+ * registry, an expired token, a proxy refusing CONNECT, a timeout. Only the
+ * first is an answer; the rest, and a query the budget never let run, come
+ * back `unverified: true` so they are reported as "could not be verified",
+ * not as "not on npm" (#12078). The failure text is carried out either way.
+ */
 function queryPublished(name, version) {
-  if (budgetSpent()) {
-    return { ok: false, error: new Error('not checked: the verification --budget was spent') };
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) {
+    return { ok: false, unverified: true, error: new Error('not checked: the verification --budget was spent') };
   }
+  // Cut off at the budget, too: a query must not run on past it.
+  const timeout = Math.max(1, Math.min(QUERY_TIMEOUT_MS, remaining));
   try {
     const result = execSync(`npm view ${name}@${version} version`, {
       stdio: 'pipe',
-      timeout: QUERY_TIMEOUT_MS,
+      timeout,
       killSignal: 'SIGKILL',
     });
-    return { ok: result.toString().trim() === version, error: null };
+    return { ok: result.toString().trim() === version, unverified: false, error: null };
   } catch (error) {
     if (error.code === 'ETIMEDOUT' || error.signal === 'SIGKILL') {
-      return { ok: false, error: new Error(`npm view timed out after ${QUERY_TIMEOUT_MS / 1000}s`) };
+      return { ok: false, unverified: true, error: new Error(`npm view timed out after ${timeout / 1000}s`) };
     }
-    return { ok: false, error };
+    return { ok: false, unverified: !isNotFound(error), error };
   }
 }
 
@@ -183,7 +210,7 @@ function getWorkspacePackages() {
   const packages = [];
   /** Non-directory entries under a workspace parent, reported rather than hidden. */
   const notDirectories = [];
-  for (const parent of ['packages', 'apps']) {
+  for (const parent of WORKSPACE_PARENTS) {
     const parentDir = join(rootDir, parent);
     try {
       for (const entry of readdirSync(parentDir)) {
@@ -252,16 +279,17 @@ function getWorkspacePackages() {
 /**
  * The release already failed, so nothing is polled, but each package is still
  * asked about ONCE so the log says what state npm is actually in: which went
- * out (this run or earlier), which failed to publish, and which were never
+ * out (this run or earlier), which failed to publish, which were never
  * attempted (changesets stops after a failure, e.g. 21 of 35 on run
- * 46256234582). A package this run published can still be propagating; it is
- * reported as such, not as missing.
+ * 46256234582), and which could not be verified because the budget ran out or
+ * `npm view` itself failed. A package this run published can still be
+ * propagating; it is reported as such, not as missing.
  */
 function reportFailedRelease(plan) {
   const key = (p) => `${p.name}@${p.version}`;
   const failedNow = new Map(plan.failedPackages.map((p) => [key(p), p]));
   const publishedNow = new Set(plan.publishedNow.map(key));
-  const groups = { published: [], visibleEarlier: [], notYetVisible: [], failed: [], neverAttempted: [] };
+  const groups = { published: [], visibleEarlier: [], notYetVisible: [], failed: [], neverAttempted: [], unverified: [] };
   console.log(`\nChecking each of ${plan.checkOnce.length} package(s) once (no polling) to report the release's state:\n`);
   for (const pkg of plan.checkOnce) {
     const k = key(pkg);
@@ -273,6 +301,11 @@ function reportFailedRelease(plan) {
       const reason = failedNow.get(k).reason;
       groups.failed.push(k);
       console.log(`  ❌  ${k} — failed to publish${reason ? `: ${reason}` : ''}`);
+    } else if (res.unverified) {
+      // Not an answer about the package: the budget ran out first, or the
+      // query itself failed. Calling it "never attempted" would be a guess.
+      groups.unverified.push(k);
+      console.log(`  ❌  ${k} — could not be verified: ${npmReason(res.error)}`);
     } else if (publishedNow.has(k)) {
       groups.notYetVisible.push(k);
       console.log(`  ⏳  ${k} — published this run, not visible yet (not polled: the release already failed)`);
@@ -285,12 +318,18 @@ function reportFailedRelease(plan) {
   console.log(
     `\nRelease state: ${groups.published.length} published this run, ${groups.visibleEarlier.length} already on npm, ` +
       `${groups.notYetVisible.length} published but not visible yet, ${groups.failed.length} failed, ` +
-      `${groups.neverAttempted.length} never attempted.`,
+      `${groups.neverAttempted.length} never attempted, ${groups.unverified.length} could not be verified.`,
   );
   if (groups.neverAttempted.length > 0) {
     console.log(
       `::error title=npm packages never attempted::${groups.neverAttempted.length} package(s) not on npm and not attempted ` +
         `by this run: ${groups.neverAttempted.join(', ')}`,
+    );
+  }
+  if (groups.unverified.length > 0) {
+    console.log(
+      `::error title=npm packages unverified::${groups.unverified.length} package(s) could not be verified ` +
+        `(the --budget ran out or npm view failed): ${groups.unverified.join(', ')}`,
     );
   }
   return groups;
@@ -314,7 +353,7 @@ async function main() {
   // means the discovery step itself failed, and exiting 0 there would report a
   // release as verified having checked nothing.
   if (packagePaths.length === 0) {
-    refuse('No package.json found under packages/ or apps/ — nothing was verified.');
+    refuse(`No package.json found under ${WORKSPACE_PARENTS.join('/, ')}/ — nothing was verified.`);
   }
   const toCheck = [];
 
@@ -331,7 +370,7 @@ async function main() {
   if (toCheck.length < PUBLISHABLE_FLOOR) {
     refuse(
       `only ${toCheck.length} publishable package(s) found among ${packagePaths.length} ` +
-        `manifest(s) under packages/ and apps/, expected at least ${PUBLISHABLE_FLOOR}. ` +
+        `manifest(s) under ${WORKSPACE_PARENTS.join('/, ')}/, expected at least ${PUBLISHABLE_FLOOR}. ` +
         'Refusing a vacuous pass: this gate runs after publish, and a run that queried ' +
         'npm about almost nothing has proved almost nothing about the release. If the ' +
         'workspace genuinely shrank this far, lower PUBLISHABLE_FLOOR in this file — ' +
@@ -368,12 +407,19 @@ async function main() {
   );
 
   const failed = [];
+  /** Packages with no answer from npm: budget spent, or the query failed. */
+  const unverified = [];
   const report = (pkg, res, extra = '') => {
     if (res.ok) {
       console.log(`  ✅  ${pkg.name}@${pkg.version}`);
       return;
     }
     const reason = npmReason(res.error);
+    if (res.unverified) {
+      console.log(`  ❌  ${pkg.name}@${pkg.version} — could not be verified${reason ? `: ${reason}` : ''}`);
+      unverified.push({ ...pkg, reason });
+      return;
+    }
     console.log(`  ❌  ${pkg.name}@${pkg.version} — NOT found on npm${extra}${reason ? ` (npm said: ${reason})` : ''}`);
     failed.push({ ...pkg, reason });
   };
@@ -385,7 +431,7 @@ async function main() {
   const notPublishedNow = new Set();
   // Seeded for every package, so a package no round got to (budget spent
   // first) is still reported with a reason rather than read as undefined.
-  const notChecked = { ok: false, error: new Error('not checked: no polling round reached it') };
+  const notChecked = { ok: false, unverified: true, error: new Error('not checked: no polling round reached it') };
   const lastResults = new Map([...plan.poll, ...plan.checkOnce].map((pkg) => [pkg, notChecked]));
   for (const pkg of plan.checkOnce) {
     const res = queryPublished(pkg.name, pkg.version);
@@ -409,8 +455,10 @@ async function main() {
     }
     pending = still;
     if (pending.length > 0 && round < retries && !budgetSpent()) {
-      console.log(`  ⏳  ${pending.length} package(s) not yet visible — waiting ${delay / 1000}s (round ${round}/${retries})…`);
-      await sleep(delay);
+      // Never sleep past the budget: the next round could not run anyway.
+      const wait = Math.max(0, Math.min(delay, deadline - Date.now()));
+      console.log(`  ⏳  ${pending.length} package(s) not yet visible — waiting ${wait / 1000}s (round ${round}/${retries})…`);
+      await sleep(wait);
     }
   }
   for (const pkg of pending) {
@@ -419,6 +467,14 @@ async function main() {
 
   console.log();
 
+  if (unverified.length > 0) {
+    console.error(`${unverified.length} package(s) could not be verified (the --budget ran out or npm view failed):\n`);
+    for (const { name, version, reason } of unverified) {
+      console.error(`  • ${name}@${version}${reason ? ` — ${reason}` : ''}`);
+      console.log(`::error title=npm package unverified::${name}@${version}${reason ? ` — ${reason}` : ''}`);
+    }
+    console.error('\nnpm gave no answer for these; re-run this job once the registry responds.\n');
+  }
   if (failed.length > 0) {
     console.error(`${failed.length} package(s) missing from npm after publish:\n`);
     for (const { name, version, reason } of failed) {
@@ -430,8 +486,8 @@ async function main() {
       'the publish step failed silently.  Check the release logs and re-run\n' +
       '`pnpm publish -r --filter <package>` for the affected package(s).\n'
     );
-    process.exit(1);
   }
+  if (failed.length > 0 || unverified.length > 0) process.exit(1);
 
   console.log('All packages are published. 🎉');
 }

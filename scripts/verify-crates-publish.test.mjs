@@ -350,3 +350,55 @@ test('runMain exits 2 on a bad --budget, before any crates.io query', async () =
     assert.match(errors.join('\n'), /Usage: node scripts\/verify-crates-publish\.js .*--budget <ms>/);
   }
 });
+
+// ── #12078: budget follow-ups ───────────────────────────────────────────────
+
+test('#12078: verifyAll hands its deadline to every check, so one check cannot overrun it', async () => {
+  const seen = [];
+  await verifyAll(SEVEN_CRATES.slice(0, 2), {
+    retries: 1,
+    delay: 0,
+    budgetMs: 25000,
+    nowFn: () => 1000,
+    checkFn: async (_name, _version, _fetchImpl, opts) => {
+      seen.push(opts);
+      return true;
+    },
+    sleepFn: async () => {},
+  });
+  assert.equal(seen.length, 2);
+  for (const opts of seen) {
+    assert.equal(opts.deadline, 26000);
+    assert.equal(opts.nowFn(), 1000, 'the same clock as the budget');
+  }
+});
+
+test('#12078: the wait between rounds never runs past the budget', async () => {
+  let now = 0;
+  const sleeps = [];
+  await verifyAll(SEVEN_CRATES.slice(0, 1), {
+    retries: 12,
+    delay: 20000,
+    budgetMs: 25000,
+    nowFn: () => now,
+    checkFn: async () => {
+      now += 10000;
+      return false;
+    },
+    sleepFn: async (ms) => {
+      sleeps.push(ms);
+      now += ms;
+    },
+  });
+  assert.deepEqual(sleeps, [15000], 'the 20 s delay is cut to the 15 s left, then no round runs');
+});
+
+test('#12078: --budget must be finite and at most 6 h', async () => {
+  const { MAX_BUDGET_MS } = await import('./verify-crates-publish.js');
+  assert.equal(MAX_BUDGET_MS, 6 * 60 * 60 * 1000);
+  assert.equal(parseArgs(['--budget', String(MAX_BUDGET_MS)]).budget, MAX_BUDGET_MS);
+  assert.throws(() => parseArgs(['--budget', String(MAX_BUDGET_MS + 1)]), /--budget must be at most 21600000 ms/);
+  // Parses to Infinity, which used to pass `> 0` and switch the deadline off.
+  assert.equal(Number('9'.repeat(400)), Infinity);
+  assert.throws(() => parseArgs(['--budget', '9'.repeat(400)]), /--budget must be at most/);
+});

@@ -45,7 +45,7 @@ function addPackage(root, parent, dir, pkg) {
  * it was asked for, so a package reads as published. `missing` names the one
  * spec it should 404 on, for the negative control.
  */
-function stubNpm(root, { missing = null, flaky = null, slowSeconds = 0 } = {}) {
+function stubNpm(root, { missing = null, flaky = null, erroring = null, slowSeconds = 0 } = {}) {
   const bin = join(root, 'bin');
   mkdirSync(bin, { recursive: true });
   const npm = join(bin, 'npm');
@@ -58,6 +58,10 @@ function stubNpm(root, { missing = null, flaky = null, slowSeconds = 0 } = {}) {
   // `missing`: one spec or a list, answered E404 every time.
   for (const m of [missing].flat().filter(Boolean)) {
     lines.push(`if [ "$spec" = "${m}" ]; then echo "npm error code E404" >&2; exit 1; fi`);
+  }
+  // `erroring`: one spec or a list, answered with a registry 503 every time.
+  for (const e of [erroring].flat().filter(Boolean)) {
+    lines.push(`if [ "$spec" = "${e}" ]; then echo "npm error code E503" >&2; exit 1; fi`);
   }
   // `flaky`: answered with a transient 503 on its FIRST query only.
   if (flaky) {
@@ -73,7 +77,7 @@ function stubNpm(root, { missing = null, flaky = null, slowSeconds = 0 } = {}) {
   return bin;
 }
 
-function run(root, { bin = null, env: extra = {}, retries = 1, args = [] } = {}) {
+function run(root, { bin = null, env: extra = {}, retries = 1, delay = 1, args = [] } = {}) {
   const env = { ...process.env };
   // Hermetic: the release.yml inputs must come from the test, never the host.
   delete env.NPM_PUBLISH_RESULT;
@@ -83,7 +87,7 @@ function run(root, { bin = null, env: extra = {}, retries = 1, args = [] } = {})
   if (bin) env.PATH = `${bin}:${env.PATH}`;
   const res = spawnSync(
     process.execPath,
-    [join(root, 'scripts', 'verify-npm-publish.js'), '--retries', String(retries), '--delay', '1', ...args],
+    [join(root, 'scripts', 'verify-npm-publish.js'), '--retries', String(retries), '--delay', String(delay), ...args],
     { encoding: 'utf-8', env },
   );
   return { status: res.status, out: `${res.stdout ?? ''}${res.stderr ?? ''}` };
@@ -451,5 +455,127 @@ test('valid arguments still run: --retries 1 --delay 0 --budget 600000', () => {
   const { status, out } = run(root, { bin: stubNpm(root), args: ['--retries', '1', '--delay', '0', '--budget', '600000'] });
   assert.equal(status, 0, out);
   assert.match(out, /All packages are published/);
+  rmSync(root, { recursive: true, force: true });
+});
+
+// ── #12078: budget and report follow-ups ────────────────────────────────────
+
+const FAILED_RELEASE = {
+  NPM_PUBLISH_RESULT: JSON.stringify({ schema: 1, exitCode: 1, published: [], failed: [{ name: '@x/p0', version: '1.0.0', reason: null }] }),
+  PUBLISH_OUTCOME: 'failure',
+  RELEASE_RESULT: 'failure',
+};
+
+test('#12078 fail fast: an npm view error is reported unverified, not "never attempted"', () => {
+  const root = makeTree();
+  fillToFloor(root);
+  const { status, out } = run(root, {
+    bin: stubNpm(root, { missing: ['@x/p0@1.0.0', '@x/p1@1.0.0'], erroring: '@x/p2@1.0.0' }),
+    env: FAILED_RELEASE,
+  });
+  assert.equal(status, 1, out);
+  assert.match(out, /❌ {2}@x\/p1@1\.0\.0 — not on npm and never attempted by this run \(npm said: npm error code E404\)/);
+  assert.match(out, /❌ {2}@x\/p2@1\.0\.0 — could not be verified: npm error code E503/);
+  assert.match(out, /1 failed, 1 never attempted, 1 could not be verified\./);
+  assert.match(out, /::error title=npm packages never attempted::1 package\(s\) .*: @x\/p1@1\.0\.0$/m);
+  assert.match(out, /::error title=npm packages unverified::1 package\(s\) could not be verified .*: @x\/p2@1\.0\.0$/m);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test('#12078 fail fast: packages the budget never reached are unverified, not "never attempted"', () => {
+  const root = makeTree();
+  fillToFloor(root);
+  const { status, out } = run(root, {
+    bin: stubNpm(root, { slowSeconds: 0.3 }),
+    env: FAILED_RELEASE,
+    args: ['--budget', '500'],
+  });
+  assert.equal(status, 1, out);
+  assert.doesNotMatch(out, /never attempted by this run/);
+  assert.match(out, /could not be verified: not checked: the verification --budget was spent/);
+  const m = out.match(/0 never attempted, (\d+) could not be verified\./);
+  assert.ok(m && Number(m[1]) >= 20, out);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test('#12078: a persistent npm view error fails the run as unverified, apart from missing packages', () => {
+  const root = makeTree();
+  fillToFloor(root);
+  const { status, out } = run(root, {
+    bin: stubNpm(root, { missing: '@x/p7@1.0.0', erroring: '@x/p8@1.0.0' }),
+    env: { NPM_PUBLISH_RESULT: JSON.stringify({ schema: 1, exitCode: 0, published: [], failed: [] }), PUBLISH_OUTCOME: 'success' },
+    retries: 2,
+  });
+  assert.equal(status, 1, out);
+  assert.match(out, /1 package\(s\) missing from npm after publish/);
+  assert.match(out, /::error title=npm package missing::@x\/p7@1\.0\.0/);
+  assert.match(out, /1 package\(s\) could not be verified/);
+  assert.match(out, /::error title=npm package unverified::@x\/p8@1\.0\.0 — npm error code E503/);
+  assert.doesNotMatch(out, /@x\/p8@1\.0\.0 — NOT found on npm/);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test('#12078: the wait between rounds is capped at the budget left', () => {
+  const root = makeTree();
+  fillToFloor(root);
+  const start = Date.now();
+  const { status, out } = run(root, {
+    bin: stubNpm(root, { missing: '@x/p3@1.0.0' }),
+    env: { NPM_PUBLISH_RESULT: JSON.stringify({ schema: 1, exitCode: 0, published: [], failed: [] }), PUBLISH_OUTCOME: 'success' },
+    retries: 50,
+    delay: 60000,
+    args: ['--budget', '1500'],
+  });
+  const took = Date.now() - start;
+  assert.equal(status, 1, out);
+  assert.ok(took < 15000, `a 60 s delay must not outlast a 1.5 s budget (took ${took} ms)`);
+  const waits = [...out.matchAll(/waiting ([\d.]+)s/g)].map((m) => Number(m[1]));
+  assert.ok(waits.length >= 1 && waits.every((w) => w <= 1.5), out);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test('#12078: one npm view is cut off at the budget, not at the 30 s query timeout', () => {
+  const root = makeTree();
+  fillToFloor(root);
+  const start = Date.now();
+  const { status, out } = run(root, {
+    bin: stubNpm(root, { slowSeconds: 20 }),
+    env: { NPM_PUBLISH_RESULT: JSON.stringify({ schema: 1, exitCode: 0, published: [], failed: [] }), PUBLISH_OUTCOME: 'success' },
+    args: ['--budget', '700'],
+  });
+  const took = Date.now() - start;
+  assert.equal(status, 1, out);
+  assert.ok(took < 10000, `took ${took} ms against a 0.7 s budget`);
+  assert.match(out, /could not be verified: npm view timed out after 0\.\d+s/);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test('#12078: --budget must be finite and at most 6 h', () => {
+  for (const budget of ['9'.repeat(400), String(6 * 60 * 60 * 1000 + 1)]) {
+    const root = makeTree();
+    fillToFloor(root);
+    const { status, out } = run(root, { bin: stubNpm(root), args: ['--budget', budget] });
+    assert.equal(status, 2, out);
+    assert.match(out, /--budget must be at most 21600000 ms/);
+    assert.deepEqual(npmCalls(root), []);
+    rmSync(root, { recursive: true, force: true });
+  }
+  const root = makeTree();
+  fillToFloor(root);
+  const { status, out } = run(root, { bin: stubNpm(root), args: ['--budget', String(6 * 60 * 60 * 1000)] });
+  assert.equal(status, 0, out);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test('#12078: a public package under examples/ is verified like one under packages/', () => {
+  const root = makeTree();
+  fillToFloor(root);
+  addPackage(root, 'examples', 'demo', { name: '@x/demo', version: '1.0.0' });
+  addPackage(root, 'examples', 'private-demo', { name: '@x/private-demo', version: '1.0.0', private: true });
+  const { status, out } = run(root, { bin: stubNpm(root, { missing: '@x/demo@1.0.0' }) });
+  assert.equal(status, 1, out);
+  assert.match(out, /Verifying 26 package\(s\)/);
+  assert.match(out, /::error title=npm package missing::@x\/demo@1\.0\.0/);
+  assert.ok(!npmCalls(root).includes('@x/private-demo@1.0.0'), 'private examples are skipped');
   rmSync(root, { recursive: true, force: true });
 });

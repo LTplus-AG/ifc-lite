@@ -194,8 +194,9 @@ function main(argv) {
   for (const { dir, glue, wasm } of bundles) {
     const text = readFileSync(glue, 'utf8');
     const caught = caughtImports(text);
-    // A glue layout this parser does not know would read as "nothing caught".
-    const callSites = text.match(/return handleError\(/g)?.length ?? 0;
+    // A glue layout this parser does not know would read as "nothing caught",
+    // so count every handleError call except its definition, in any layout.
+    const callSites = text.match(/(?<!function\s+)\bhandleError\s*\(/g)?.length ?? 0;
     if (caught.size !== callSites) {
       console.error(`::error::${dir}: parsed ${caught.size} of ${callSites} caught imports; update caughtImports for this wasm-bindgen output.`);
       failed = true;

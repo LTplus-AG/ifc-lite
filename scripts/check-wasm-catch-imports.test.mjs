@@ -97,6 +97,10 @@ test('fails closed on a glue layout it cannot parse', () => {
   assert.equal(run.stdout, '');
   assert.equal(run.status, 1);
   assert.match(run.errors.join('\n'), /parsed 0 of 1 caught imports/);
+  const spaced = check('pkg', 'function handleError(f, args) { try { return f.apply(this, args); } catch (e) {} }\n'
+    + caught('__wbg_leak_0123456789abcdef', 'host(arg0)').replace('handleError(', 'handleError ('));
+  assert.equal(spaced.status, 1);
+  assert.match(spaced.errors.join('\n'), /parsed 0 of 1 caught imports/);
 });
 
 test('fails on direct js-sys catch calls in Rust source, not comments, lookalikes or exempt files', () => {

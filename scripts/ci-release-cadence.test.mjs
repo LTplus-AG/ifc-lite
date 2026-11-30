@@ -292,6 +292,27 @@ test('WIRING: release.yml labels on regeneration only with the cadence off, and 
   assert.equal(steps.indexOf(hold), steps.indexOf(label) + 1);
 });
 
+test('WIRING: release.yml also holds BEFORE changesets/action pushes the regenerated head; the post-push hold stays as backstop', () => {
+  const steps = workflow('release.yml').jobs.release.steps;
+  const pre = steps.find((s) => s.name === 'Hold the release PR before regenerating it (CI_RELEASE_CADENCE=on)');
+  const push = steps.find((s) => s.id === 'changesets');
+  const post = steps.find((s) => s.name === 'Hold the release PR for the cadence (CI_RELEASE_CADENCE=on)');
+  assert.ok(pre && push && post);
+  assert.equal(steps.indexOf(pre), steps.indexOf(push) - 1, 'runs immediately before the step that pushes the head');
+  assert.ok(steps.indexOf(post) > steps.indexOf(push), 'the post-push hold is kept as the backstop');
+  assert.equal(
+    pre.if,
+    "steps.superseded.outputs.skip != 'true' && steps.changesets-read.outputs.publish != 'true' && vars.CI_RELEASE_LANE == 'on' && vars.CI_RELEASE_CADENCE == 'on'",
+  );
+  assert.equal(pre.run, 'node scripts/ci-release-cadence.mjs --regenerated');
+  assert.equal(pre['continue-on-error'], true, 'a hold failure never fails a release run');
+  // No pr-number exists before changesets/action runs: the script finds the PR by head ref.
+  assert.equal(pre.env.PR, undefined);
+  assert.equal(pre.env.CI_RELEASE_LANE, expr('vars.CI_RELEASE_LANE'));
+  assert.equal(pre.env.CI_RELEASE_CADENCE, expr('vars.CI_RELEASE_CADENCE'));
+  assert.equal(pre.env.GH_TOKEN, expr('github.token'));
+});
+
 test('WIRING: release-pr-freshness.yml holds a regenerated PR before it can mark it ready', () => {
   const steps = workflow('release-pr-freshness.yml').jobs.freshness.steps;
   const hold = steps.findIndex((s) => s.run === 'node scripts/ci-release-cadence.mjs --regenerated');

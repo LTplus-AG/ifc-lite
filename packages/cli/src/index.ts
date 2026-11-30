@@ -11,8 +11,8 @@
  */
 
 import { logger, parseVerbosity } from './logger.js';
-import { fatal, routeConsoleDiagnosticsToStderr, splitInlineFlagValues } from './output.js';
-import { COMMANDS_CHECKING_OUT_THEMSELVES, COMMANDS_WITH_OUT, checkOutFlag } from './out-flag-commands.js';
+import { fatal, routeConsoleDiagnosticsToStderr, splitInlineOut } from './output.js';
+import { COMMANDS_CHECKING_OUT_THEMSELVES, checkOutFlag, describeOutCommands, takesOut } from './out-flag-commands.js';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { buildHelp, buildCommandHelp } from './help.js';
@@ -38,7 +38,7 @@ let debugFlag = false;
 async function main(): Promise<void> {
   // Global verbosity flags are parsed and STRIPPED before dispatch so a
   // command's positional-argument scan never mistakes them for a file path.
-  const verbosity = parseVerbosity(splitInlineFlagValues(process.argv.slice(2)));
+  const verbosity = parseVerbosity(process.argv.slice(2));
   logger.configure({ level: verbosity.level });
   debugFlag = verbosity.debug;
   const args = verbosity.rest;
@@ -54,7 +54,7 @@ async function main(): Promise<void> {
     const tail = raw.slice(at + 1);
     const dd = tail.indexOf('--');
     // Global flags before `--` are the CLI's (already applied above); after it they are the server's.
-    const own = parseVerbosity(splitInlineFlagValues(dd < 0 ? tail : tail.slice(0, dd))).rest;
+    const own = parseVerbosity(dd < 0 ? tail : tail.slice(0, dd)).rest;
     const { mcpCommand } = await import('./commands/mcp.js');
     await mcpCommand(['install', ...own, ...(dd < 0 ? [] : tail.slice(dd))]);
     return;
@@ -88,13 +88,13 @@ async function main(): Promise<void> {
 
   const command = args[0];
   activeCommand = command;
-  const commandArgs = args.slice(1);
+  const commandArgs = splitInlineOut(args.slice(1));
 
-  if (commandArgs.includes('--out') && !COMMANDS_WITH_OUT.has(command)) {
+  if (commandArgs.includes('--out') && !takesOut(command, commandArgs)) {
     fatal(
       `\`${command}\` does not write to a file: it has no --out. ` +
         `Redirect its output instead, e.g. \`ifc-lite ${command} ... > out.json\`. ` +
-        `Commands that do take --out: ${[...COMMANDS_WITH_OUT].sort().join(', ')}.`,
+        `Commands that do take --out: ${describeOutCommands()}.`,
     );
   }
 

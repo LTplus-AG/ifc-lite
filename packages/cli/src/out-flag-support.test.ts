@@ -39,35 +39,16 @@ function dispatchedCommands(): string[] {
 
 const COMMANDS: string[] = [...new Set(dispatchedCommands())];
 
-/** `import { fooCommand, ... } from './foo.js'`: a module this one hands subcommands to. */
-const HANDLER_IMPORT = /import\s*\{([^}]*)\}\s*from\s*'\.\/([\w.-]+)\.js'/g;
-
 /**
- * Does this command's source, or a module it hands a subcommand to, read
- * `--out`? `ext` and `layer` read it in `ext-signing.ts` and
- * `layer-history.ts`, so checking `${command}.ts` alone missed them and their
- * documented `--out` was refused (#12143). Only imports of `...Command`
- * handlers are followed: `schedule` imports a helper from `export.ts` but
- * takes no `--out`. A command with no file of its own name (`bcf` and friends
- * dispatch from elsewhere) is reported as unknown rather than as "no", so it
- * can be excluded instead of silently counted.
+ * Does this command's own source read `--out`? A command with no file of its
+ * own name (`bcf` and friends dispatch from elsewhere) is reported as unknown
+ * rather than as "no", so it can be excluded instead of silently counted.
  */
 function readsOutFlag(command: string): boolean | undefined {
-  if (!existsSync(join(COMMAND_DIR, `${command}.ts`))) return undefined;
-  const seen = new Set<string>();
-  const pending = [command];
-  while (pending.length > 0) {
-    const file = join(COMMAND_DIR, `${pending.pop()}.ts`);
-    if (seen.has(file) || !existsSync(file)) continue;
-    seen.add(file);
-    // @source-text-assertion-ok the subject IS which source parses the flag; there is no runtime surface that reports it
-    const source = readFileSync(file, 'utf-8');
-    if (source.includes("'--out'")) return true;
-    for (const [, names, module] of source.matchAll(HANDLER_IMPORT)) {
-      if (/\w+Command\b/.test(names)) pending.push(module);
-    }
-  }
-  return false;
+  const file = join(COMMAND_DIR, `${command}.ts`);
+  if (!existsSync(file)) return undefined;
+  // @source-text-assertion-ok the subject IS which source parses the flag; there is no runtime surface that reports it
+  return readFileSync(file, 'utf-8').includes("'--out'");
 }
 
 describe('the --out support list matches the commands that parse it', () => {

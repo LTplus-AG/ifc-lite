@@ -85,8 +85,7 @@ takes it, a missing path, a path that is really the next flag (`--out --type
 IfcWall`) and a second `--out` are refused with exit 1 before anything is
 written.
 
-Every long flag also takes the `--name=value` form (`--out=walls.csv`,
-`--format=csv`); a bare `--` ends the flags.
+`--out=walls.csv` is the same as `--out walls.csv`.
 
 ### Models in OCI registries
 

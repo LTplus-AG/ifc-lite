@@ -15,8 +15,31 @@
 export const COMMANDS_WITH_OUT = new Set([
   'export', 'diagnose-geometry', 'extract-entities', 'anonymize', 'bcf', 'create',
   'merge', 'convert', 'rekey', 'mutate', 'generate-spaces', 'derive-structural', 'analyze', 'lod',
-  'simplify', 'delivery', 'flow', 'semantic', 'storey', 'georef', 'site-context', 'ext', 'layer',
+  'simplify', 'delivery', 'flow', 'semantic', 'storey', 'georef', 'site-context',
 ]);
+
+/**
+ * Commands where only some subcommands write to `--out` (#12143). `ext keygen
+ * --out k` is documented and was refused as "ext has no --out"; listing all of
+ * `ext` would instead let `ext verify b.iflx --out r.json` exit 0 having
+ * written nothing, the silent case #5528 removed.
+ */
+export const SUBCOMMANDS_WITH_OUT: Readonly<Record<string, ReadonlySet<string>>> = {
+  ext: new Set(['keygen', 'pack', 'sign']),
+  layer: new Set(['bake']),
+};
+
+/** Whether `command` (with its own `args`, subcommand first) writes to `--out`. */
+export function takesOut(command: string, args: readonly string[]): boolean {
+  return COMMANDS_WITH_OUT.has(command) || (SUBCOMMANDS_WITH_OUT[command]?.has(args[0]) ?? false);
+}
+
+/** The commands and subcommands that take `--out`, for a refusal message. */
+export function describeOutCommands(): string {
+  const subcommands = Object.entries(SUBCOMMANDS_WITH_OUT)
+    .flatMap(([command, subs]) => [...subs].map((sub) => `${command} ${sub}`));
+  return [...COMMANDS_WITH_OUT, ...subcommands].sort().join(', ');
+}
 
 /**
  * Why an `--out` on this command line cannot be what the user meant, or `null`

@@ -3,30 +3,26 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * #12143: `--out=x.csv` was not `--out` at all. Every reader looks a flag up by
- * its exact token, so the `=` form wrote to stdout, created nothing and exited
- * 0. `main()` now splits `--name=value` into `--name value` first.
- *
- * A NAMESPACE import: `splitInlineFlagValues` is new, and a named import of a
- * missing export would fail the file at load rather than at the assertions.
+ * #12143: `--out=x.csv` was not `--out` at all. Every reader looks the flag up
+ * by its exact token, so the `=` form wrote to stdout, created nothing and
+ * exited 0. `main()` now splits `--out=path` into `--out path` first, and only
+ * `--out`: a general `--name=value` split would turn `--force=false` on.
  */
 
 import { describe, it, expect } from 'vitest';
-import * as output from './output.js';
+import { splitInlineOut } from './output.js';
 
-const split = (args: string[]): string[] | undefined => output.splitInlineFlagValues?.(args);
-
-describe('splitInlineFlagValues (#12143)', () => {
-  it('splits a long flag written as --name=value', () => {
-    expect(split(['m.ifc', '--out=x.csv', '--format=csv'])).toEqual(['m.ifc', '--out', 'x.csv', '--format', 'csv']);
+describe('splitInlineOut (#12143)', () => {
+  it('splits --out=path, keeping an = inside the path', () => {
+    expect(splitInlineOut(['m.ifc', '--out=a=b.csv'])).toEqual(['m.ifc', '--out', 'a=b.csv']);
   });
-  it('keeps an = inside the value', () => {
-    expect(split(['--where=Name=Wall'])).toEqual(['--where', 'Name=Wall']);
+  it('turns --out= into an empty path, which the --out check refuses', () => {
+    expect(splitInlineOut(['--out='])).toEqual(['--out', '']);
   });
-  it('turns --out= into an empty value, which the --out check refuses', () => {
-    expect(split(['--out='])).toEqual(['--out', '']);
+  it('leaves every other --name=value whole, so a boolean written --force=false is not switched on', () => {
+    expect(splitInlineOut(['--force=false', '--format=csv', '--output=x'])).toEqual(['--force=false', '--format=csv', '--output=x']);
   });
-  it('leaves values, short flags and everything after a bare -- untouched', () => {
-    expect(split(['--set', 'Pset.Prop=1', '-o=x', '--', '--port=9'])).toEqual(['--set', 'Pset.Prop=1', '-o=x', '--', '--port=9']);
+  it('leaves everything after a bare -- untouched', () => {
+    expect(splitInlineOut(['--', '--out=x'])).toEqual(['--', '--out=x']);
   });
 });

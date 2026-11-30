@@ -29,7 +29,8 @@ import type {
   PlateParams, MemberParams, FootingParams, PileParams,
   SpaceParams, CurtainWallParams, FurnishingParams, ProxyParams,
 } from '@ifc-lite/create';
-import { getFlag, hasFlag, fatal, printJson, validateViewerPort } from '../output.js';
+import { getFlag, hasFlag, fatal, printJson, positionals, validateViewerPort } from '../output.js';
+import { CREATE_NUMBER_FLAGS, CREATE_TEXT_FLAGS, CREATE_VALUE_FLAGS } from './create-flags.js';
 
 export const ELEMENT_TYPES = [
   'wall', 'slab', 'column', 'beam', 'stair', 'roof', 'gable-roof',
@@ -41,7 +42,7 @@ export const ELEMENT_TYPES = [
 ];
 
 export async function createCommand(args: string[]): Promise<void> {
-  const elementType = args.find(a => !a.startsWith('-'));
+  const [elementType] = positionals(args, CREATE_VALUE_FLAGS);
   if (!elementType) {
     fatal(`Usage: ifc-lite create <type> [options] --out <file.ifc>\n\nTypes: ${ELEMENT_TYPES.join(', ')}`);
   }
@@ -444,16 +445,7 @@ export function addElement(creator: IfcCreator, storey: number, elementType: str
 export function parseElementParams(args: string[]): Record<string, unknown> {
   const params: Record<string, unknown> = {};
 
-  const numFlags = [
-    '--height', '--thickness', '--width', '--depth', '--length',
-    '--radius', '--wall-thickness', '--diameter',
-    '--overall-width', '--overall-depth', '--web-thickness', '--flange-thickness',
-    '--fillet-radius', '--flange-width',
-    '--number-of-risers', '--riser-height', '--tread-length',
-    '--slope', '--overhang', '--rise', '--direction',
-    '--xdim', '--ydim',
-  ];
-  for (const flag of numFlags) {
+  for (const flag of CREATE_NUMBER_FLAGS) {
     const val = numericFlag(args, flag);
     if (val != null) {
       const key = flagToKey(flag);
@@ -461,9 +453,7 @@ export function parseElementParams(args: string[]): Record<string, unknown> {
     }
   }
 
-  const strFlags = ['--name', '--description', '--object-type', '--tag', '--long-name',
-    '--predefined-type', '--operation-type', '--partitioning-type', '--proxy-type'];
-  for (const flag of strFlags) {
+  for (const flag of CREATE_TEXT_FLAGS) {
     const val = getFlag(args, flag);
     if (val != null) {
       const key = flagToKey(flag);

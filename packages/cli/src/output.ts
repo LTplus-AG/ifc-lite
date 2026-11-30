@@ -116,16 +116,14 @@ export function fatal(message: string): never {
 }
 
 /**
- * Parse a CLI flag value from argv.
+ * `--out=path` as the two tokens `--out path`, so every reader of `--out`
+ * (`getFlag`, the `--out` checks in `main()`) sees it. Without this
+ * `--out=x.csv` was not `--out` at all: the command wrote to stdout, created
+ * nothing and exited 0 (#12143). Only `--out`, which always takes a value: a
+ * general `--name=value` split would turn `--force=false` into `--force`.
+ * A bare `--` ends the flags; what follows it is passed through untouched.
  */
-/**
- * `--name=value` as the two tokens `--name value`, so every reader that looks a
- * flag up by name (`getFlag`, `hasFlag`, the `--out` check) sees it. Without
- * this `--out=x.csv` was not `--out` at all: the command wrote to stdout,
- * created nothing and exited 0 (#12143). A bare `--` ends the flags; what
- * follows it belongs to someone else and is passed through untouched.
- */
-export function splitInlineFlagValues(args: readonly string[]): string[] {
+export function splitInlineOut(args: readonly string[]): string[] {
   const out: string[] = [];
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
@@ -133,13 +131,15 @@ export function splitInlineFlagValues(args: readonly string[]): string[] {
       out.push(...args.slice(i));
       break;
     }
-    const inline = /^(--[a-z][\w-]*)=([\s\S]*)$/.exec(arg);
-    if (inline) out.push(inline[1], inline[2]);
+    if (arg.startsWith('--out=')) out.push('--out', arg.slice('--out='.length));
     else out.push(arg);
   }
   return out;
 }
 
+/**
+ * Parse a CLI flag value from argv.
+ */
 export function getFlag(args: string[], flag: string): string | undefined {
   const idx = args.indexOf(flag);
   if (idx === -1 || idx + 1 >= args.length) return undefined;

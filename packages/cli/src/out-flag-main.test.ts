@@ -11,9 +11,10 @@
  * - `georef m.ifc --out -h` must still print georef's own help: georef answers
  *   `--help` itself, so `main()` reaches the `--out` check with `-h` in argv.
  * - `--out=x.csv` is `--out x.csv`; `--out=` is an empty path and refused.
- * - `ext keygen --out k` is accepted: `ext` reads `--out` in a module it hands
- *   the subcommand to, and was missing from the list of commands that take it.
- * - `convert --out new.ifc m.ifc` reads m.ifc: the `--out` value is never the model.
+ * - `ext keygen --out k` is accepted (it was refused as "ext has no --out"),
+ *   while `ext verify ... --out` is still refused: it writes no file.
+ * - `convert --out new.ifc m.ifc` reads m.ifc, and `create --out w.ifc wall`
+ *   creates a wall: an `--out` value is never the input.
  */
 
 import { describe, it, expect } from 'vitest';
@@ -61,24 +62,30 @@ describe('main() applies the --out rule to what the user typed (#12143)', () => 
   }, 90_000);
 
   it('--out=path is --out path, and --out= is an empty path', () => {
-    const written = run('export', SAMPLE, '--format=csv', '--out=walls.csv');
+    const written = run('export', SAMPLE, '--format', 'csv', '--out=walls.csv');
     expect(written.status, written.stderr).toBe(0);
     expect(written.written).toEqual(['walls.csv']);
-    const empty = run('export', SAMPLE, '--format=csv', '--out=');
+    const empty = run('export', SAMPLE, '--format', 'csv', '--out=');
     expect(empty.status).toBe(1);
     expect(empty.stderr).toMatch(/--out needs a file path, but it is empty/);
   }, 90_000);
 
-  it('ext keygen takes its documented --out', () => {
-    const result = run('ext', 'keygen', '--out', 'k');
-    expect(result.stderr).not.toMatch(/has no --out/);
-    expect(result.status, result.stderr).toBe(0);
-    expect(result.written.sort()).toEqual(['k.private.iflk', 'k.public.iflk']);
+  it('the ext and layer subcommands that write take --out; the others still refuse it', () => {
+    const keygen = run('ext', 'keygen', '--out', 'k');
+    expect(keygen.status, keygen.stderr).toBe(0);
+    expect(keygen.written.sort()).toEqual(['k.private.iflk', 'k.public.iflk']);
+    const verify = run('ext', 'verify', 'b.iflx', '--out', 'r.json');
+    expect(verify.status).toBe(1);
+    expect(verify.stderr).toMatch(/does not write to a file: it has no --out.*ext keygen/s);
+    expect(verify.written).toEqual([]);
   }, 90_000);
 
-  it('an --out value written before the model is not read as the model', () => {
-    const result = run('convert', '--out', 'converted.ifc', SAMPLE, '--schema', 'IFC4');
-    expect(result.status, result.stderr).toBe(0);
-    expect(result.written).toEqual(['converted.ifc']);
+  it('an --out value written before the input is not read as the input', () => {
+    const converted = run('convert', '--out', 'converted.ifc', SAMPLE, '--schema', 'IFC4');
+    expect(converted.status, converted.stderr).toBe(0);
+    expect(converted.written).toEqual(['converted.ifc']);
+    const created = run('create', '--out', 'w.ifc', 'wall', '--start', '0,0,0', '--end', '5,0,0', '--height', '3', '--thickness', '0.2');
+    expect(created.status, created.stderr).toBe(0);
+    expect(created.written).toEqual(['w.ifc']);
   }, 90_000);
 });

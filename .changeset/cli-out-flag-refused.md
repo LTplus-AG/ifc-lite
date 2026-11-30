@@ -13,9 +13,10 @@ repeated `--out`, which kept the first. Previously all of these exited 0.
 `--help`/`-h` and `--version`/`-v` are still answered first wherever they
 appear, so `--out -v` prints the version and writes nothing.
 
-`--name=value` now works for every long flag (`--out=x.csv`, `--format=csv`):
-it used to be ignored, so `--out=x.csv` wrote to stdout and created nothing.
-`ext` and `layer` accept their documented `--out` again instead of refusing it.
-`lod`, `convert`, `mutate`, `simplify`, `anonymize`, `diagnose-geometry`,
-`generate-spaces` and `delivery` no longer read a flag's value as the input
-file when the flag comes first (`convert --out new.ifc m.ifc` read `new.ifc`).
+`--out=path` now means `--out path`: it used to be ignored, so `--out=x.csv`
+wrote to stdout and created nothing. `ext keygen`, `ext pack`, `ext sign` and
+`layer bake` accept their documented `--out` instead of refusing it; the other
+`ext`/`layer` subcommands still refuse it, as they write no file. The commands
+that take `--out` no longer read a flag's value as their input when the flag
+comes first (`convert --out new.ifc m.ifc` read `new.ifc`, `create --out w.ifc
+wall` read `w.ifc` as the element type).

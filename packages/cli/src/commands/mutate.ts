@@ -10,7 +10,7 @@
  */
 
 import { writeFile } from 'node:fs/promises';
-import { loadIfcFile, createHeadlessContext, scanCompletenessWarnings } from '../loader.js';
+import { createHeadlessContext, scanCompletenessWarnings } from '../loader.js';
 import { getFlag, getAllFlags, hasFlag, fatal, printJson, positionals } from '../output.js';
 import { createSourceMutationView } from './mutation-base.js';
 import { StepExporter } from '@ifc-lite/export';

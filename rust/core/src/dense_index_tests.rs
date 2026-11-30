@@ -47,6 +47,8 @@ fn spans_lists_every_present_slot_in_order_across_bitset_words() {
     let starts: Vec<u32> = ids.iter().map(|id| id * 10).collect();
     let lengths: Vec<u32> = ids.iter().map(|id| id % 7 + 1).collect();
     let index = DenseEntityIndex::try_from_columns(&ids, &starts, &lengths).unwrap();
-    let expected: Vec<(usize, usize)> = ids.iter().map(|&id| index.lookup(id).unwrap()).collect();
+    // From the input columns, not from `lookup`, which shares the arithmetic.
+    let expected: Vec<(usize, usize)> =
+        starts.iter().zip(&lengths).map(|(&s, &l)| (s as usize, s as usize + l as usize)).collect();
     assert_eq!(index.spans().collect::<Vec<_>>(), expected);
 }

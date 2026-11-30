@@ -82,7 +82,9 @@ pub fn unwrap_ifczip(bytes: &[u8], max_bytes: u64) -> Result<Cow<'_, [u8]>, IfcZ
 
     let mut candidates: Vec<(usize, String)> = Vec::new();
     for i in 0..archive.len() {
-        let entry = archive.by_index(i).map_err(|e| corrupt("Corrupt .ifcZIP entry", e))?;
+        // Central-directory metadata only: opening every entry would refuse an
+        // archive over a resource it never reads (an encrypted PDF, say).
+        let entry = archive.by_index_data(i).map_err(|e| corrupt("Corrupt .ifcZIP entry", e))?;
         if entry.is_dir() {
             continue;
         }

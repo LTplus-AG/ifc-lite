@@ -15,9 +15,11 @@
  */
 
 import type { ClashResult, ClashRunDocument } from '@ifc-lite/clash';
-import { buildRunDocument } from './host-run-build';
+import { buildRunDocuments } from './host-run-build';
 import { deliverClashRunEvent as deliver, type ClashRunCompleteEvent, type ClashRunListenerOptions, type clashRunRegistrations } from './host-run-listeners';
 import type { ClashRunHostContext, ClashRunPinned } from './host-run-publish';
+import { runDelivered } from './host-run-state';
+import type { RunDocumentTokens } from './host-run-publish';
 
 export { notifyClashRunComplete, slotBindings, type ClashRunHostContext, type ModelLike } from './host-run-publish';
 
@@ -29,19 +31,30 @@ export function deliverClashRun(
   context: ClashRunHostContext,
   registrations: ReturnType<typeof clashRunRegistrations>,
   pinned: ClashRunPinned,
-): void {
+  /** Each options object's run token: a document built after a newer run started is delivered but not remembered. */
+  tokens: RunDocumentTokens = new Map(),
+): ClashRunCompleteEvent[] {
   const built = new Map<ClashRunListenerOptions, ClashRunCompleteEvent>();
+  // Only for a run that started through the run state (a token); a stale run changes nothing there.
+  const remember = (options: ClashRunListenerOptions, document: ClashRunDocument | null) => {
+    const token = tokens.get(options);
+    if (token !== undefined) runDelivered(options, token, document);
+  };
   for (const { listener, options } of registrations) {
     let event = built.get(options);
     if (!event) {
       const inputs = pinned.get(options)!;
-      if ('error' in inputs) event = { ok: false, error: inputs.error };
+      if ('error' in inputs) { event = { ok: false, error: inputs.error }; remember(options, null); }
       else {
         try {
-          event = { ok: true, document: buildRunDocument(result, context, inputs) satisfies ClashRunDocument };
+          const { document, documentV2 } = buildRunDocuments(result, context, inputs);
+          event = { ok: true, document, ...(documentV2 ? { documentV2 } : {}) };
+          // Decisions made from now on name this document's findings (ViewerHandle.onClashDecision).
+          remember(options, document);
         } catch (err) {
           console.error('[clash] host run document could not be built', err);
           event = { ok: false, error: asError(err) };
+          remember(options, null);
         }
       }
       // Shared: freeze the envelope too, so no listener can swap the document for another.
@@ -50,4 +63,5 @@ export function deliverClashRun(
     }
     deliver(listener, event);
   }
+  return [...built.values()];
 }

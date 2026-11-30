@@ -65,6 +65,7 @@ export const clashPanelIt = {
   'clashPanel.reviewStatus.open': 'Aperta',
   'clashPanel.reviewStatus.resolved': 'Risolta',
   'clashPanel.reviewStatus.accepted': 'Accettata',
+  'clashPanel.reviewStatus.ignored': 'Ignorata',
   'clashPanel.action.hide': 'Nascondi',
   'clashPanel.action.show': 'Mostra',
   'clashPanel.statusFilterTooltip': '{action} le interferenze con stato: {status}',

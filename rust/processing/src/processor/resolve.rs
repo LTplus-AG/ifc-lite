@@ -18,7 +18,6 @@ use super::job::{geometry_priority_score, EntityJob};
 use super::opening_filter::apply_opening_filter;
 use super::phase_marks::{mark, Clock, Mark};
 use super::properties::resolve_space_zone_properties_lazy;
-use super::quick_collector::QuickCollector;
 use super::scan;
 use super::{detect_schema_version, OpeningFilterMode, ProcessingRequest, ProcessingSink};
 use crate::mesh_frame::MeshFrame;
@@ -93,14 +92,13 @@ struct Scanned<'c> {
     rel_defines_spans: Vec<(usize, usize)>,
     georef_candidates: Vec<(u32, IfcType)>,
     mapped_item_plan: FxHashMap<u32, (u32, u32)>,
-    quick: Option<QuickCollector>,
+    quick: Option<super::quick_collector::QuickCollector>,
     total_entities: usize,
     site_pos: Option<(usize, usize)>,
     building_pos: Option<(usize, usize)>,
     defer_style_updates: bool,
     prepass: ResolvedPrepass,
     omitted_type_records: Vec<u32>,
-    storey_spans: Vec<(u32, usize, usize)>,
 }
 
 pub(super) fn resolve<'c>(
@@ -168,8 +166,8 @@ pub(super) fn resolve<'c>(
         placement_phase(content, req, sink, &mut scanned, &unit_scales);
     if req.features.model_structure {
         let s = &mut scanned;
-        let (storeys, materials) = (&s.storey_spans, &s.spans.rel_associates_material);
-        let structure = super::model_structure::collect(content, &s.entity_index, storeys, materials, &mut s.decoder, &router, &unit_scales);
+        let materials = &s.spans.rel_associates_material;
+        let structure = super::model_structure::collect(content, &s.entity_index, materials, &mut s.decoder, &router, &unit_scales);
         sink.on_model_structure(structure);
     }
     let preprocess_time = mark(Mark::PreprocessEnd, preprocess_start.elapsed());
@@ -268,7 +266,7 @@ fn scan_phase<'c>(content: &'c [u8], req: &ProcessingRequest) -> Scanned<'c> {
         rel_defines_spans,
         georeferencing_candidates,
         mapped_item_plan,
-        mut quick,
+        quick,
         total_entities,
         site_entity_pos,
         building_entity_pos,
@@ -281,9 +279,6 @@ fn scan_phase<'c>(content: &'c [u8], req: &ProcessingRequest) -> Scanned<'c> {
         building_index,
     );
 
-    // Also run for `Features::model_structure` (`QuickCollector::for_features`); kept for the bootstrap only.
-    let storey_spans = quick.as_mut().map(QuickCollector::take_storey_spans).unwrap_or_default();
-    let quick = quick.filter(QuickCollector::builds_bootstrap);
     let defer_style_updates = req.batching.fast_first
         && req.opening_filter == OpeningFilterMode::Default
         && !req.features.presentation_layers;
@@ -321,7 +316,6 @@ fn scan_phase<'c>(content: &'c [u8], req: &ProcessingRequest) -> Scanned<'c> {
         defer_style_updates,
         prepass,
         omitted_type_records,
-        storey_spans,
     }
 }
 

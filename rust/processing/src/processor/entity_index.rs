@@ -42,12 +42,13 @@ impl ProcessingIndex {
         decoder
     }
 
-    /// The span the index resolves `id` to: the last record declaring it (#7682).
-    pub(super) fn span(&self, id: u32) -> Option<(usize, usize)> {
+    /// Every indexed span, in no particular order: for each id, the last
+    /// record declaring it (#7682).
+    pub(super) fn for_each_span(&self, mut f: impl FnMut((usize, usize))) {
         match self {
-            Self::Hash(index) => index.spans.get(&id).copied(),
-            Self::Columnar(index) => index.lookup(id),
-            Self::Dense(index) => index.lookup(id),
+            Self::Hash(index) => index.spans.values().for_each(|&span| f(span)),
+            Self::Columnar(index) => index.ids().iter().filter_map(|&id| index.lookup(id)).for_each(f),
+            Self::Dense(index) => index.ids().filter_map(|id| index.lookup(id)).for_each(f),
         }
     }
 

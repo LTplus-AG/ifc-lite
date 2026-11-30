@@ -46,6 +46,13 @@ impl DenseEntityIndex {
         Some(index)
     }
 
+    /// Every indexed id, ascending.
+    pub fn ids(&self) -> impl Iterator<Item = u32> + '_ {
+        self.present.iter().enumerate().flat_map(|(word, &bits)| {
+            (0..64u32).filter(move |bit| bits & (1u64 << bit) != 0).map(move |bit| word as u32 * 64 + bit)
+        })
+    }
+
     /// Return the authored `(start, end)` span, or `None` for an absent id.
     #[inline]
     pub fn lookup(&self, id: u32) -> Option<(usize, usize)> {

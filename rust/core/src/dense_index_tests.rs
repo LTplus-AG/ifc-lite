@@ -39,3 +39,12 @@ fn dense_decoder_resolves_real_step_references() {
         .unwrap().unwrap();
     assert_eq!(geo.eastings, 42.0);
 }
+
+#[test]
+fn ids_lists_every_present_slot_in_order_across_bitset_words() {
+    // Dense enough to build, with holes on either side of a word boundary.
+    let ids: Vec<u32> = (0..130).filter(|id| ![5, 63, 64, 100].contains(id)).collect();
+    let n = ids.len();
+    let index = DenseEntityIndex::try_from_columns(&ids, &vec![0; n], &vec![1; n]).unwrap();
+    assert_eq!(index.ids().collect::<Vec<_>>(), ids);
+}

@@ -2,16 +2,12 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! The scan-time state of two optional outputs: the quick-metadata bootstrap
-//! (`Features::quick_metadata_bootstrap`) and the storeys of
-//! `Features::model_structure`.
+//! The quick-metadata bootstrap's scan-time state (`Features::quick_metadata_bootstrap`).
 //!
-//! [`QuickCollector`] sees every record the scan loop reads. For the
-//! bootstrap it keeps the spatial containers and the three kinds of spatial
-//! relationship, and turns them into a [`QuickMetadataBootstrap`] once the unit
-//! scale is known; the tree-building rules live in `quick_metadata.rs`. For
-//! the model structure it keeps the `IFCBUILDINGSTOREY` spans, so the scan
-//! loop itself carries no storey test (perf ratchet, #12097).
+//! [`QuickCollector`] sees every record the scan loop reads, keeps the spatial
+//! containers and the three kinds of spatial relationship, and turns them into
+//! a [`QuickMetadataBootstrap`] once the unit scale is known. The tree-building
+//! rules themselves live in `quick_metadata.rs`.
 
 use super::quick_metadata::{
     build_quick_spatial_tree_node, is_quick_spatial_type_ci, rel_links, spatial_node_entry,
@@ -21,12 +17,8 @@ use crate::types::response::{QuickMetadataBootstrap, QuickMetadataEntitySummary}
 use ifc_lite_core::keyword_eq;
 use std::collections::HashMap;
 
-/// Collects the bootstrap's and the storeys' inputs during the entity scan.
+/// Collects the bootstrap's inputs during the entity scan.
 pub(super) struct QuickCollector {
-    /// Build the bootstrap's state (`Features::quick_metadata_bootstrap`).
-    bootstrap: bool,
-    /// Keep the storey spans (`Features::model_structure`).
-    storeys: bool,
     nodes: HashMap<u32, QuickSpatialNodeEntry>,
     /// `IfcRelAggregates`: `(parent, children)`.
     aggregate_links: Vec<(u32, Vec<u32>)>,
@@ -38,56 +30,24 @@ pub(super) struct QuickCollector {
     // only ever contributes elements, never parent/child node ownership (#1075).
     referenced_links: Vec<(u32, Vec<u32>)>,
     element_summaries: HashMap<u32, QuickMetadataEntitySummary>,
-    /// `IFCBUILDINGSTOREY` spans `(id, start, end)` in file order, for
-    /// `Features::model_structure`.
-    storey_spans: Vec<(u32, usize, usize)>,
 }
 
 impl QuickCollector {
-    /// `None` when neither output is asked for, so the scan loop's one test
-    /// is the `Option` it already had.
-    pub(super) fn for_features(bootstrap: bool, storeys: bool) -> Option<Self> {
-        (bootstrap || storeys).then(|| Self {
-            bootstrap,
-            storeys,
+    pub(super) fn new() -> Self {
+        Self {
             nodes: HashMap::new(),
             aggregate_links: Vec::new(),
             containment_links: Vec::new(),
             referenced_links: Vec::new(),
             element_summaries: HashMap::new(),
-            storey_spans: Vec::new(),
-        })
+        }
     }
 
-    /// Whether the bootstrap was asked for; when not, `finish` is not called.
-    pub(super) fn builds_bootstrap(&self) -> bool {
-        self.bootstrap
-    }
-
-    /// The storey spans seen so far, leaving none behind.
-    pub(super) fn take_storey_spans(&mut self) -> Vec<(u32, usize, usize)> {
-        std::mem::take(&mut self.storey_spans)
-    }
-
-    /// One scanned record: a storey's span is kept for the model structure;
-    /// for the bootstrap a spatial container becomes a node and a spatial
+    /// One scanned record: a spatial container becomes a node, a spatial
     /// relationship becomes a link; anything else is ignored.
     pub(super) fn observe(&mut self, content: &[u8], id: u32, type_name: &str, start: usize, end: usize) {
-        let storey = |name| keyword_eq(name, "IFCBUILDINGSTOREY");
-        if !self.bootstrap {
-            // Storeys only (`for_features` builds no collector for neither).
-            if storey(type_name) {
-                self.storey_spans.push((id, start, end));
-            }
-            return;
-        }
         // Case-insensitive check without allocating a new uppercase string.
         if is_quick_spatial_type_ci(type_name) {
-            // A storey is a spatial container, so with the bootstrap on the
-            // storey test runs only on those records.
-            if self.storeys && storey(type_name) {
-                self.storey_spans.push((id, start, end));
-            }
             self.nodes
                 .entry(id)
                 .or_insert_with(|| spatial_node_entry(&content[start..end], type_name, id));
@@ -108,9 +68,6 @@ impl QuickCollector {
 
     /// A geometry-bearing product was scheduled: it is an element row in the tree.
     pub(super) fn note_element(&mut self, id: u32, type_name: &str) {
-        if !self.bootstrap {
-            return;
-        }
         self.element_summaries.insert(
             id,
             super::quick_metadata::element_placeholder(id, type_name),
@@ -125,14 +82,11 @@ impl QuickCollector {
         entity_count: usize,
     ) -> QuickMetadataBootstrap {
         let Self {
-            bootstrap: _,
-            storeys: _,
             nodes: mut spatial_nodes,
             aggregate_links: quick_aggregate_links,
             containment_links: quick_containment_links,
             referenced_links: quick_referenced_links,
             element_summaries: quick_element_summaries,
-            storey_spans: _,
         } = self;
         // A refused unit has no metre scale; its elevation stays in file units.
         spatial_nodes.values_mut().for_each(|n| n.finish_elevation(length_unit_scale));

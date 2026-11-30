@@ -14,6 +14,7 @@ use super::entity_index::ProcessingIndex;
 use crate::data_model::{extract_materials_from_spans, MaterialAssociation};
 use crate::prepass::UnitScales;
 use ifc_lite_core::slot::IfcBuildingStorey as Slots;
+use ifc_lite_core::parser::StepRecord;
 use ifc_lite_core::{optional_text, DecodedEntity, EntityDecoder};
 use ifc_lite_geometry::GeometryRouter;
 
@@ -62,28 +63,31 @@ pub struct BuildingStorey {
     pub placement_z: Option<f64>,
 }
 
-/// Build the structure. Records are read on a fresh decoder over the pass's
-/// index, with the data path's lossless reals, dropped afterwards; the
-/// placements resolve through the pass's `router` and `decoder`, as the
-/// site and building placements do.
+/// Build the structure. Storeys are found by a sweep over the finished index,
+/// so the scan loop carries no storey test (perf ratchet, #12097) and each id
+/// is the record the index resolves it to, the last declaring it (#7682).
+/// Records are read on a fresh decoder over that index, with the data path's
+/// lossless reals, dropped afterwards; the placements resolve through the
+/// pass's `router` and `decoder`, as the site and building placements do.
 pub(super) fn collect(
     content: &[u8],
     index: &ProcessingIndex,
-    storey_spans: &[(u32, usize, usize)],
     material_spans: &[(u32, usize, usize)],
     decoder: &mut EntityDecoder<'_>,
     router: &GeometryRouter,
     units: &UnitScales,
 ) -> ModelStructure {
+    let mut storey_spans = Vec::new();
+    index.for_each_span(|(start, end)| {
+        if StepRecord::parse(&content[start..end]).is_some_and(|record| record.keyword_is(b"IFCBUILDINGSTOREY")) {
+            storey_spans.push((start, end));
+        }
+    });
+    storey_spans.sort_unstable();
     let mut data = index.decoder(content);
     let storeys = storey_spans
-        .iter()
-        // A storey a later record of the same id shadows (#7682) is not the
-        // record the id names, nor one the data model reports. Starts only:
-        // two records cannot share one, and an injected index may end a span
-        // differently.
-        .filter(|&&(id, start, _)| index.span(id).is_some_and(|(at, _)| at == start))
-        .filter_map(|&(_, start, end)| {
+        .into_iter()
+        .filter_map(|(start, end)| {
             // At its own bytes, never through the id cache, as in
             // `material_rows::association_rows`.
             let entity = data.decode_at_uncached(start, end).ok()?;

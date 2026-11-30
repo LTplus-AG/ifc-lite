@@ -86,9 +86,11 @@ export async function signInWithToken(
   // ambiguous address costs one unauthenticated `/auth` request and the
   // token then goes to exactly one address. An address that already names a
   // path is unambiguous and skips discovery entirely.
-  const baseUrl = await api.resolveBcfServiceBaseUrl({ baseUrl: serverUrl, fetchFn: bcfFetch(signal) });
-  // completeSignIn negotiates the version, anonymously, before the token is sent.
-  return completeSignIn({ baseUrl }, token, undefined, signal);
+  // An ambiguous address is resolved by discovery, whose negotiated version is
+  // kept; completeSignIn negotiates (anonymously, before the token is sent)
+  // only for an address that needed no discovery.
+  const service = await api.resolveBcfService({ baseUrl: serverUrl, fetchFn: bcfFetch(signal) });
+  return completeSignIn(service, token, undefined, signal);
 }
 
 /**

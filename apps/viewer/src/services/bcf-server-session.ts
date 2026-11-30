@@ -44,8 +44,9 @@ export async function completeSignIn(
 ): Promise<BcfServerConfig> {
   const { baseUrl } = service;
   const profile = bcfServerProfile(baseUrl);
-  const version = profile?.version ?? service.version
-    ?? (await (await loadApi()).negotiateBcfVersion({ baseUrl, fetchFn: bcfFetch(signal) }));
+  // `||`, not `??`: an empty version names none, so it is negotiated too.
+  const version = profile?.version || service.version
+    || (await (await loadApi()).negotiateBcfVersion({ baseUrl, fetchFn: bcfFetch(signal) }));
   // A profiled server without `current-user` (buildagil) names the account in its token.
   const userId = profile?.identityFromToken
     ? userIdFromAccessToken(token.access_token)

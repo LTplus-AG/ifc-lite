@@ -47,7 +47,7 @@ function sanitize(value: unknown): BcfServerConfig | null {
   if (typeof parsed.accessToken !== 'string' || parsed.accessToken.length === 0) return null;
   return {
     serverUrl: parsed.serverUrl,
-    bcfVersion: typeof parsed.bcfVersion === 'string' && parsed.bcfVersion ? parsed.bcfVersion : '2.1',
+    bcfVersion: (typeof parsed.bcfVersion === 'string' && parsed.bcfVersion.trim()) || '2.1',
     userId: typeof parsed.userId === 'string' ? parsed.userId : '',
     accessToken: parsed.accessToken,
     refreshToken: typeof parsed.refreshToken === 'string' ? parsed.refreshToken : '',

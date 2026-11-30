@@ -23,6 +23,7 @@ import {
   bcfBaseUrlCandidates,
   discoverBcfService,
   negotiateBcfVersion,
+  resolveBcfService,
   resolveBcfBaseUrl,
   resolveBcfServiceBaseUrl,
 } from './discovery.js';
@@ -274,6 +275,21 @@ describe('discoverBcfService', () => {
       'https://cde.example.com/foundation/versions',
       'https://cde.example.com/foundation/1.0/auth',
     ]);
+  });
+});
+
+describe('resolveBcfService', () => {
+  it('keeps the version discovery negotiated for an ambiguous address', async () => {
+    const { fetchFn } = nexusFetch();
+    expect(await resolveBcfService({ baseUrl: 'https://myspace.bimcollab.com', fetchFn }))
+      .toEqual({ baseUrl: 'https://myspace.bimcollab.com/bcf', version: '2.1' });
+  });
+
+  it('names no version, and makes no request, for an address that already names a path', async () => {
+    const { fetchFn, urls } = nexusFetch();
+    expect(await resolveBcfService({ baseUrl: 'https://myspace.bimcollab.com/bcf', fetchFn }))
+      .toEqual({ baseUrl: 'https://myspace.bimcollab.com/bcf' });
+    expect(urls).toEqual([]);
   });
 });
 

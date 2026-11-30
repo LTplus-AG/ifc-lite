@@ -183,16 +183,29 @@ export function discoverBcfService(
   });
 }
 
+/** A user-entered address resolved without credentials; see {@link resolveBcfService}. */
+export interface BcfServiceResolution {
+  baseUrl: string;
+  /** The version discovery settled on, when resolving took discovery (an ambiguous address). */
+  version?: string;
+}
+
 /**
- * Resolve a user-entered address to its BCF service base URL WITHOUT
- * sending credentials, for callers holding a token or password: probing
- * with the secret itself would send it to a candidate not yet known to be a
- * BCF service. An unambiguous address resolves with no request at all.
+ * Resolve a user-entered address to its BCF service WITHOUT sending
+ * credentials, for callers holding a token or password: probing with the
+ * secret itself would send it to a candidate not yet known to be a BCF
+ * service. An unambiguous address resolves with no request at all and no
+ * `version`; an ambiguous one runs {@link discoverBcfService} and keeps the
+ * version it negotiated, so the caller need not negotiate a second time.
  */
-export async function resolveBcfServiceBaseUrl(
-  options: DiscoverBcfServiceOptions,
-): Promise<string> {
+export async function resolveBcfService(options: DiscoverBcfServiceOptions): Promise<BcfServiceResolution> {
   const candidates = bcfBaseUrlCandidates(options.baseUrl);
-  if (candidates.length === 1) return candidates[0];
-  return (await discoverBcfService(options)).baseUrl;
+  if (candidates.length === 1) return { baseUrl: candidates[0], ...(options.version ? { version: options.version } : {}) };
+  const { baseUrl, version } = await discoverBcfService(options);
+  return { baseUrl, version };
+}
+
+/** {@link resolveBcfService}'s base URL alone. */
+export async function resolveBcfServiceBaseUrl(options: DiscoverBcfServiceOptions): Promise<string> {
+  return (await resolveBcfService(options)).baseUrl;
 }

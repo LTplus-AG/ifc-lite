@@ -236,6 +236,7 @@
     "BcfRequestOptions: type",
     "BcfSelectionResponse: interface",
     "BcfServiceDiscovery: interface",
+    "BcfServiceResolution: interface",
     "BcfSyncProgress: interface",
     "BcfTokenProvider: type",
     "BcfTokenResponse: interface",
@@ -264,6 +265,7 @@
     "registerBcfClient: function",
     "requestClientCredentialsToken: function",
     "requestPasswordToken: function",
+    "resolveBcfService: function",
     "resolveBcfServiceBaseUrl: function",
     "topicToApiWrite: function",
     "viewpointToApi: function"

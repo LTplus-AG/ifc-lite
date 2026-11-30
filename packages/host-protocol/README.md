@@ -16,6 +16,13 @@ The viewer only talks to a host its runtime configuration names with
 protocol carries credentials: a panel that needs to call its own API
 authenticates itself, for example with its own same-site session.
 
+This is not the protocol of the embed viewer. `@ifc-lite/embed-protocol` is
+the iframe API between `@ifc-lite/embed-sdk` and the lightweight embed viewer
+(`apps/viewer-embed`, messages marked `source: 'ifc-lite-embed'`). It has its
+own version (`1.0`), and the two version numbers are unrelated. This package
+is the contract of the full viewer (`apps/viewer`, messages addressed to
+`target: 'ifc-lite-viewer'`). Neither viewer answers the other's messages.
+
 ## Connecting from the embedding page
 
 ```ts

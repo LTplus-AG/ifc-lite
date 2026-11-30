@@ -29,13 +29,14 @@ test('#8090 selected real IFC space shows latest/history, ambiguity stays explic
   globalThis.fetch = async (url, init) => {
     requests++;
     assert.equal(String(url), 'http://localhost:8086/api/v2/query?org=spike');
+    assert.match(JSON.parse(String(init?.body)).query, /range\(start: -60m\)/, '#11990 default stays the last hour');
     assert.equal(new Headers(init?.headers).get('Authorization'), `Token ${token}`);
     return new Response(csv);
   };
   const ui = render(<InfluxPanel />);
   const values = ['http://localhost:8086', 'spike', 'monitoring', 'environment', 'temperature', 'ifc_guid', '°C', token];
   const inputs = ui.querySelectorAll('input');
-  assert.equal(inputs.length, values.length);
+  assert.equal(inputs.length, values.length + 2, 'connection fields, token, then the optional start and end');
   values.forEach((value, index) => type(inputs[index], value));
   assert.equal(inputs[7].type, 'password');
   click(ui.querySelector('button')!);
@@ -118,6 +119,48 @@ test('#8297 Load accepts the default blank display unit', async () => {
   assert.match(ui.querySelector('output')?.textContent ?? '', /Loaded 0 samples/);
   assert.equal(ui.querySelector('[role="alert"]'), null);
   assert.equal(JSON.parse(localStorage.getItem(INFLUX_CONFIG_KEY)!).unit, '');
+});
+
+test('#11990 a start/end range reaches the query; an empty range is refused before any request', async () => {
+  useViewerStore.setState({ ...fixtureModels(), ifcDataStore: null, selectedEntityId: null, mutationViews: new Map() });
+  const bodies: string[] = [];
+  globalThis.fetch = async (_url, init) => { bodies.push(String(init?.body)); return new Response(''); };
+  const ui = render(<InfluxPanel />);
+  const inputs = ui.querySelectorAll('input');
+  ['http://localhost:8086', 'spike', 'monitoring', 'environment', 'temperature', 'ifc_guid'].forEach((value, index) => type(inputs[index], value));
+  type(inputs[7], 'valid-token-11990');
+  assert.equal(inputs[8].type, 'datetime-local');
+  type(inputs[8], '2026-01-01T10:00');
+  type(inputs[9], '2026-01-01T10:00');
+  click(ui.querySelector('button')!);
+  await waitFor(() => Boolean(ui.querySelector('[role="alert"]')), 'empty-range message');
+  assert.match(ui.querySelector('[role="alert"]')?.textContent ?? '', /range is empty/);
+  assert.equal(bodies.length, 0);
+  type(inputs[9], '2026-01-01T12:00');
+  assert.equal(ui.querySelector('[role="alert"]'), null, 'editing the range clears the message');
+  click(ui.querySelector('button')!);
+  await waitFor(() => Boolean(ui.querySelector('output')), 'ranged load');
+  const query = JSON.parse(bodies[0]).query as string;
+  assert.match(query, /range\(start: \d{4}-\d{2}-\d{2}T[\d:.]+Z, stop: \d{4}-\d{2}-\d{2}T[\d:.]+Z\)/);
+  assert.match(query, /limit\(n: 10001\)/);
+  assert.match(ui.textContent ?? '', /No samples in this range/);
+});
+
+test('#11990 a half-typed range control (badInput, blank value, no event) shows the range error and does not query', async () => {
+  useViewerStore.setState({ ...fixtureModels(), ifcDataStore: null, selectedEntityId: null, mutationViews: new Map() });
+  let requests = 0;
+  globalThis.fetch = async () => { requests++; return new Response(''); };
+  const ui = render(<InfluxPanel />);
+  const inputs = ui.querySelectorAll('input');
+  ['http://localhost:8086', 'spike', 'monitoring', 'environment', 'temperature', 'ifc_guid'].forEach((value, index) => type(inputs[index], value));
+  type(inputs[7], 'valid-token-11990');
+  // Chromium: date typed but not the time. value stays '' and no input event fires.
+  Object.defineProperty(inputs[8], 'validity', { configurable: true, value: { badInput: true } });
+  assert.equal(inputs[8].value, '');
+  click(ui.querySelector('button')!);
+  await waitFor(() => Boolean(ui.querySelector('[role="alert"]')), 'range error');
+  assert.match(ui.querySelector('[role="alert"]')?.textContent ?? '', /Enter a valid start date and time/);
+  assert.equal(requests, 0);
 });
 
 const guid = (n: number) => String(n).padStart(22, '0');

@@ -26,7 +26,8 @@ let posted: Array<{ type: string; payload: unknown }>;
 let deliver: (event: { origin: string; source: unknown; data: unknown; ports?: readonly PortLike[] }) => void;
 let stop: () => void;
 let decisionListener: ((event: unknown) => void) | null;
-const parent = { postMessage: (message: unknown) => { posted.push(message as { type: string; payload: unknown }); } };
+/** The host window: it clones what it is sent, as a real window's postMessage does (and throws when it cannot). */
+const parent = { postMessage: (message: unknown) => { posted.push(structuredClone(message) as { type: string; payload: unknown }); } };
 const env: BridgeEnvironment = { target: parent, listen: (listener) => { deliver = listener; return () => {}; } };
 const handle: BridgedHandle = {
   applyView: async () => ({ applied: { models: [], hidden: 0, isolated: null }, missingModels: [], missingElements: 0, skippedElements: [] }),
@@ -197,15 +198,17 @@ describe('host bridge v2: who may open a connection', () => {
     assert.deepEqual(reloaded.inbox.slice(1), [{ type: 'clash-decision', payload: { ...DECISION, legacyKey: 'k2' }, seq: 2 }]);
   });
 
-  it('a payload that cannot be copied takes no number and goes to the window; the next event keeps the count', async () => {
+  it('a payload that cannot be copied takes no number; the window fallback is tried, fails the same way and is logged; the next event keeps the count', async () => {
     const ch = channel();
     hello(ch, { ...HELLO, resume: true });
     await ch.next(1);
     const throwing = { ...DECISION, get legacyKey(): string { throw new Error('unreadable'); } };
     const logged = console.error;
-    console.error = () => {};
+    const errors: string[] = [];
+    console.error = (...args: unknown[]) => { errors.push(String(args[0])); };
     try { decisionListener!(throwing); } finally { console.error = logged; }
-    assert.deepEqual(posted.map((p) => p.type), ['ready', 'clash-decision'], 'the window got it instead');
+    assert.deepEqual(errors, ['[host bridge] could not copy the event', '[host bridge] could not post clash-decision'], 'the port refused it, then the window fallback was tried and refused it too');
+    assert.deepEqual(posted.map((p) => p.type), ['ready'], 'a real window clones, so it does not receive what cannot be cloned');
     decisionListener!({ ...DECISION, legacyKey: 'k1' });
     assert.deepEqual(await ch.next(2), { type: 'clash-decision', payload: { ...DECISION, legacyKey: 'k1' }, seq: 1 });
   });

@@ -106,12 +106,21 @@ export async function findFoundationApiBaseUrl(
     // No listing (404, an SPA's HTML, CORS): the caller's default applies.
     return undefined;
   }
+  return foundationApiBaseUrlFrom(versions, options.baseUrl);
+}
+
+/**
+ * {@link findFoundationApiBaseUrl} on a listing already read from
+ * `serverBaseUrl`, for callers that read it for other entries too and must
+ * judge the Foundation entry exactly as the lookup will.
+ */
+export function foundationApiBaseUrlFrom(versions: FoundationVersion[], serverBaseUrl: string): string | undefined {
   const entry = findApiVersion(versions, 'foundation');
   if (!entry) return undefined;
-  const base = apiBaseUrlFor(options.baseUrl, entry);
+  const base = apiBaseUrlFor(serverBaseUrl, entry);
   try {
     const url = new URL(base);
-    return url.protocol === 'https:' || url.origin === new URL(normalizeApiBaseUrl(options.baseUrl)).origin ? base : undefined;
+    return url.protocol === 'https:' || url.origin === new URL(normalizeApiBaseUrl(serverBaseUrl)).origin ? base : undefined;
   } catch {
     // An unparseable relocation cannot be followed.
     return undefined;

@@ -8587,6 +8587,7 @@
     "fetchJson: function",
     "findApiVersion: function",
     "findFoundationApiBaseUrl: function",
+    "foundationApiBaseUrlFrom: function",
     "getFoundationVersions: function",
     "normalizeApiBaseUrl: function",
     "refreshAccessToken: function",

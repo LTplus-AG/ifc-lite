@@ -4,7 +4,13 @@
 
 /** Resolving what a user typed into the base URL of a BCF API service. */
 
-import { apiBaseUrlFor, getFoundationVersions, resolveApiBaseUrl, type FoundationVersion } from '@ifc-lite/opencde-foundation';
+import {
+  apiBaseUrlFor,
+  foundationApiBaseUrlFrom,
+  getFoundationVersions,
+  resolveApiBaseUrl,
+  type FoundationVersion,
+} from '@ifc-lite/opencde-foundation';
 import { BcfApiClient, bcfServerRoot, DEFAULT_BCF_VERSION, foundationRoots, givenBcfVersion, normalizeBcfBaseUrl } from './client.js';
 import type { BcfAuthInfo, FetchLike } from './types.js';
 
@@ -37,16 +43,28 @@ function sameUrl(a: string, b: string): boolean {
   }
 }
 
+/** What the Foundation API's `/foundation/versions` says about one BCF base. */
+interface FoundationListing {
+  /** BCF version ids listed for this base. */
+  bcfVersions: string[];
+  /** Whether a listing names a Foundation API the client can sign in through. */
+  foundation: boolean;
+}
+
 /**
- * BCF version ids in the Foundation API's `/foundation/versions`, where a
- * 3.0 server lists itself and need not serve `{base}/versions` (BCF API 3.0
- * §1.1, Foundation API §2.1), read from the first of {@link foundationRoots}
- * whose listing names the Foundation API itself; `undefined` when none does. Only entries whose base is this
- * one count: `apiBaseUrlFor` resolves each to where the server serves it
- * (its `api_base_url`, else `{root}/bcf/{version}`), so an entry for another
- * mount, or a guessed root's default, cannot claim this base.
+ * Read `/foundation/versions`, where a 3.0 server lists itself and need not
+ * serve `{base}/versions` (BCF API 3.0 §1.1, Foundation API §2.1), at each
+ * of {@link foundationRoots} until it has both a BCF entry for this base and
+ * a usable Foundation API. Only entries whose base is this one count:
+ * `apiBaseUrlFor` resolves each to where the server serves it (its
+ * `api_base_url`, else `{root}/bcf/{version}`), so an entry for another
+ * mount, or a guessed root's default, cannot claim this base. The Foundation
+ * API is judged by `foundationApiBaseUrlFrom`, the same rule the client's
+ * own lookup applies, so negotiation never picks a 3.0 the client cannot
+ * sign in to.
  */
-async function foundationListing(baseUrl: string, fetchFn: FetchLike | undefined): Promise<string[] | undefined> {
+async function foundationListing(baseUrl: string, fetchFn: FetchLike | undefined): Promise<FoundationListing> {
+  const listing: FoundationListing = { bcfVersions: [], foundation: false };
   for (const root of foundationRoots(baseUrl)) {
     let versions: FoundationVersion[];
     try {
@@ -55,14 +73,13 @@ async function foundationListing(baseUrl: string, fetchFn: FetchLike | undefined
       // No Foundation listing at this root (404, an SPA's HTML, CORS); try the next.
       continue;
     }
-    // Without the Foundation API's own entry this root gives the client no
-    // /auth to sign in through (its lookup would fall back elsewhere).
-    if (!versions.some((entry) => entry.api_id === 'foundation')) continue;
-    return versions
+    listing.foundation ||= foundationApiBaseUrlFrom(versions, root) !== undefined;
+    listing.bcfVersions.push(...versions
       .filter((entry) => entry.api_id === 'bcf' && sameUrl(apiBaseUrlFor(root, entry), `${baseUrl}/${entry.version_id}`))
-      .map((entry) => entry.version_id);
+      .map((entry) => entry.version_id));
+    if (listing.foundation && listing.bcfVersions.length > 0) break;
   }
-  return undefined;
+  return listing;
 }
 
 /**
@@ -80,8 +97,8 @@ export async function negotiateBcfVersion(options: NegotiateBcfVersionOptions): 
     bcfListing(baseUrl, options.fetchFn),
     foundationListing(baseUrl, options.fetchFn),
   ]);
-  const usable = foundation === undefined ? SUPPORTED_BCF_VERSIONS.filter((version) => version !== '3.0') : SUPPORTED_BCF_VERSIONS;
-  return usable.find((version) => listed.includes(version) || foundation?.includes(version)) ?? DEFAULT_BCF_VERSION;
+  const usable = foundation.foundation ? SUPPORTED_BCF_VERSIONS : SUPPORTED_BCF_VERSIONS.filter((version) => version !== '3.0');
+  return usable.find((version) => listed.includes(version) || foundation.bcfVersions.includes(version)) ?? DEFAULT_BCF_VERSION;
 }
 
 /** The one path worth guessing: what vendors mount the BCF API at. */

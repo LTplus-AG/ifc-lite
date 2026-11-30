@@ -6127,6 +6127,7 @@
     "isValidIfcGuid: function",
     "isValidUuid: function",
     "isWhollyNumeric: function",
+    "numberUnlessBlank: function",
     "parsePropertyValue: function",
     "splitStepTopLevel: function",
     "stepStringLiteralEnd: function",

@@ -120,7 +120,7 @@ export function bcfBaseUrlCandidates(input: string): string[] {
 export interface DiscoverBcfServiceOptions {
   /** Server URL as the user entered it; normalized here. */
   baseUrl: string;
-  /** BCF API version to use; negotiated per candidate with {@link negotiateBcfVersion} when omitted. */
+  /** BCF API version to use; negotiated per candidate with {@link negotiateBcfVersion} when omitted or empty. */
   version?: string;
   fetchFn?: FetchLike;
 }
@@ -168,16 +168,17 @@ export function resolveBcfBaseUrl<T>(
 export function discoverBcfService(
   options: DiscoverBcfServiceOptions,
 ): Promise<BcfServiceDiscovery> {
+  // An empty version names none: negotiate rather than speak '' (read as 2.1).
+  const given = options.version || undefined;
   let candidates = bcfBaseUrlCandidates(options.baseUrl);
   // A given 3.0 reads /auth from the Foundation API at the server base, which
   // answers alike for every candidate and so cannot tell them apart: a
   // pathless address then means the conventional /bcf mount.
-  if (options.version === '3.0' && candidates.length > 1) {
+  if (given === '3.0' && candidates.length > 1) {
     candidates = candidates.filter((candidate) => bcfServerRoot(candidate) !== undefined);
   }
   return resolveApiBaseUrl(candidates, async (baseUrl) => {
-    const version =
-      options.version ?? (await negotiateBcfVersion({ baseUrl, fetchFn: options.fetchFn }));
+    const version = given ?? (await negotiateBcfVersion({ baseUrl, fetchFn: options.fetchFn }));
     const client = new BcfApiClient({ baseUrl, version, fetchFn: options.fetchFn });
     return { baseUrl, version, authInfo: await client.getAuthInfo() };
   });
@@ -186,7 +187,7 @@ export function discoverBcfService(
 /** A user-entered address resolved without credentials; see {@link resolveBcfService}. */
 export interface BcfServiceResolution {
   baseUrl: string;
-  /** The version discovery settled on, when resolving took discovery (an ambiguous address). */
+  /** The version discovery settled on when resolving took discovery (an ambiguous address), else the given one. */
   version?: string;
 }
 
@@ -194,18 +195,22 @@ export interface BcfServiceResolution {
  * Resolve a user-entered address to its BCF service WITHOUT sending
  * credentials, for callers holding a token or password: probing with the
  * secret itself would send it to a candidate not yet known to be a BCF
- * service. An unambiguous address resolves with no request at all and no
- * `version`; an ambiguous one runs {@link discoverBcfService} and keeps the
- * version it negotiated, so the caller need not negotiate a second time.
+ * service. An unambiguous address resolves with no request at all, keeping
+ * only a version the caller gave; an ambiguous one runs
+ * {@link discoverBcfService} and keeps the version it negotiated, so the
+ * caller need not negotiate a second time.
  */
 export async function resolveBcfService(options: DiscoverBcfServiceOptions): Promise<BcfServiceResolution> {
   const candidates = bcfBaseUrlCandidates(options.baseUrl);
-  if (candidates.length === 1) return { baseUrl: candidates[0], ...(options.version ? { version: options.version } : {}) };
+  if (candidates.length === 1) return { baseUrl: candidates[0], version: options.version || undefined };
   const { baseUrl, version } = await discoverBcfService(options);
   return { baseUrl, version };
 }
 
-/** {@link resolveBcfService}'s base URL alone. */
+/**
+ * {@link resolveBcfService}'s base URL alone.
+ * @deprecated Use {@link resolveBcfService}, which also keeps the negotiated version.
+ */
 export async function resolveBcfServiceBaseUrl(options: DiscoverBcfServiceOptions): Promise<string> {
   return (await resolveBcfService(options)).baseUrl;
 }

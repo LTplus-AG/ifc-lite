@@ -256,6 +256,17 @@ describe('discoverBcfService', () => {
     expect(urls).toEqual(['https://cde.example.com/foundation/versions', 'https://cde.example.com/foundation/1.0/auth']);
   });
 
+  it('negotiates for an empty version rather than speaking it (review #12098)', async () => {
+    const fetchFn: FetchLike = async (url) => {
+      const { pathname } = new URL(url);
+      if (pathname === '/foundation/versions') {
+        return json({ versions: [{ api_id: 'foundation', version_id: '1.0' }, { api_id: 'bcf', version_id: '3.0' }] });
+      }
+      return pathname === '/foundation/1.0/auth' ? json(NEXUS_AUTH) : new Response('', { status: 404 });
+    };
+    expect((await discoverBcfService({ baseUrl: 'https://cde.example.com/bcf', version: '', fetchFn })).version).toBe('3.0');
+  });
+
   it('negotiates 3.0 and returns the Foundation API /auth document', async () => {
     const urls: string[] = [];
     const fetchFn: FetchLike = async (url) => {

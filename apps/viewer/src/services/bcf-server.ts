@@ -83,12 +83,10 @@ export async function signInWithToken(
   // Resolve the base ANONYMOUSLY before the token is used. Probing with the
   // token itself would send the user's secret to a candidate not yet known
   // to be a BCF service — for a Nexus space, its public web UI — so an
-  // ambiguous address costs one unauthenticated `/auth` request and the
-  // token then goes to exactly one address. An address that already names a
-  // path is unambiguous and skips discovery entirely.
-  // An ambiguous address is resolved by discovery, whose negotiated version is
-  // kept; completeSignIn negotiates (anonymously, before the token is sent)
-  // only for an address that needed no discovery.
+  // ambiguous address costs one unauthenticated discovery, whose negotiated
+  // version is kept, and the token then goes to exactly one address. An
+  // address that already names a path skips discovery; completeSignIn then
+  // negotiates its version, also anonymously, before the token is sent.
   const service = await api.resolveBcfService({ baseUrl: serverUrl, fetchFn: bcfFetch(signal) });
   return completeSignIn(service, token, undefined, signal);
 }

@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { startLocalBcfServer, LOCAL_BCF_PROJECT, LOCAL_BCF_TOKEN, LOCAL_BCF_USER } from '@/test/bcf-http-server';
 import { clearBcfServerConfig, createConnectedClient, loadBcfServerConfig, pullBcfServerProject,
   saveBcfServerConfig, signInWithToken } from './bcf-server';
-import { completeSignIn } from './bcf-server-session';
+import { jsonResponse } from '@/test/fetch-stub';
 
 async function serve(t: TestContext, bcfVersions: readonly ('2.1' | '3.0')[]) {
   clearBcfServerConfig();
@@ -16,6 +16,14 @@ async function serve(t: TestContext, bcfVersions: readonly ('2.1' | '3.0')[]) {
   t.after(async () => { clearBcfServerConfig(); await server.close(); });
   return server;
 }
+
+/** A 3.0 server's public Foundation listing. */
+const FOUNDATION_LISTING = { versions: [{ api_id: 'foundation', version_id: '1.0' }, { api_id: 'bcf', version_id: '3.0' }] };
+/** A saved connection to a stubbed 3.0 server; tests override what they exercise. */
+const SAVED_3_0 = {
+  serverUrl: 'https://cde.example/bcf', bcfVersion: '3.0', userId: LOCAL_BCF_USER, accessToken: 'token', refreshToken: '',
+  tokenExpiresAt: 0, clientId: '', clientSecret: '', tokenRelay: '', projectId: '', projectName: '',
+};
 
 // A 3.0-only peer 404s every /bcf/2.1 route and /bcf/3.0/auth, so a journey that
 // succeeds end to end spoke 3.0 throughout, Foundation identity included.
@@ -67,24 +75,16 @@ test('a 3.0 session refreshes its token through the Foundation API /auth', async
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input));
     requested.push(url.pathname);
-    const json = (body: unknown, status = 200) =>
-      new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
-    if (url.pathname === '/foundation/versions') {
-      return json({ versions: [{ api_id: 'foundation', version_id: '1.0' }, { api_id: 'bcf', version_id: '3.0' }] });
-    }
-    if (url.pathname === '/foundation/1.0/auth') return json({ oauth2_token_url: 'https://cde.example/oauth/token' });
-    if (url.pathname === '/oauth/token') return json({ access_token: 'fresh', expires_in: 3600, refresh_token: 'refresh-2' });
+    if (url.pathname === '/foundation/versions') return jsonResponse(FOUNDATION_LISTING);
+    if (url.pathname === '/foundation/1.0/auth') return jsonResponse({ oauth2_token_url: 'https://cde.example/oauth/token' });
+    if (url.pathname === '/oauth/token') return jsonResponse({ access_token: 'fresh', expires_in: 3600, refresh_token: 'refresh-2' });
     if (url.pathname === '/bcf/3.0/projects' && new Headers(init?.headers).get('Authorization') === 'Bearer fresh') {
-      return json([{ project_id: LOCAL_BCF_PROJECT, name: 'Local coordination' }]);
+      return jsonResponse([{ project_id: LOCAL_BCF_PROJECT, name: 'Local coordination' }]);
     }
-    return json({ message: `unhandled ${url.pathname}` }, 404);
+    return jsonResponse({ message: `unhandled ${url.pathname}` }, 404);
   }) as typeof fetch;
   t.after(() => { globalThis.fetch = realFetch; clearBcfServerConfig(); });
-  saveBcfServerConfig({
-    serverUrl: 'https://cde.example/bcf', bcfVersion: '3.0', userId: LOCAL_BCF_USER, accessToken: 'expired',
-    refreshToken: 'refresh-1', tokenExpiresAt: Date.now() - 1000, clientId: '', clientSecret: '', tokenRelay: '',
-    projectId: '', projectName: '',
-  });
+  saveBcfServerConfig({ ...SAVED_3_0, accessToken: 'expired', refreshToken: 'refresh-1', tokenExpiresAt: Date.now() - 1000 });
   const projects = await (await createConnectedClient()).getProjects();
   assert.equal(projects[0]?.project_id, LOCAL_BCF_PROJECT);
   assert.ok(requested.includes('/foundation/1.0/auth'));
@@ -102,15 +102,10 @@ test('a pathless token sign-in keeps the version discovery negotiated', async t 
   let authServed = false;
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const { pathname } = new URL(String(input));
-    const json = (body: unknown, status = 200) =>
-      new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
-    if (pathname === '/foundation/versions') {
-      return authServed ? json({ message: 'unavailable' }, 503)
-        : json({ versions: [{ api_id: 'foundation', version_id: '1.0' }, { api_id: 'bcf', version_id: '3.0' }] });
-    }
-    if (pathname === '/foundation/1.0/auth') { authServed = true; return json({ oauth2_token_url: 'https://cde.example/oauth/token' }); }
-    if (pathname === '/foundation/1.0/current-user') return json({ id: LOCAL_BCF_USER });
-    return json({ message: `unhandled ${pathname}` }, 404);
+    if (pathname === '/foundation/versions') return authServed ? jsonResponse({ message: 'unavailable' }, 503) : jsonResponse(FOUNDATION_LISTING);
+    if (pathname === '/foundation/1.0/auth') { authServed = true; return jsonResponse({ oauth2_token_url: 'https://cde.example/oauth/token' }); }
+    if (pathname === '/foundation/1.0/current-user') return jsonResponse({ id: LOCAL_BCF_USER });
+    return jsonResponse({ message: `unhandled ${pathname}` }, 404);
   }) as typeof fetch;
   t.after(() => { globalThis.fetch = realFetch; clearBcfServerConfig(); });
   const signedIn = await signInWithToken('https://cde.example', 'token');
@@ -119,19 +114,10 @@ test('a pathless token sign-in keeps the version discovery negotiated', async t 
   assert.equal(signedIn.userId, LOCAL_BCF_USER);
 });
 
-// Review #12098: an empty version names none, so it is negotiated rather than spoken as 2.1.
-test('completeSignIn negotiates when handed an empty version', async t => {
-  const server = await serve(t, ['3.0']);
-  const config = await completeSignIn({ baseUrl: server.baseUrl, version: '' }, { access_token: LOCAL_BCF_TOKEN });
-  assert.equal(config.bcfVersion, '3.0');
-  assert.equal(config.userId, LOCAL_BCF_USER);
-});
-
 // Review #12098: a blank stored version is no version; the session reads as 2.1, as one saved before negotiation.
 test('a stored blank version loads as 2.1', t => {
   clearBcfServerConfig();
   t.after(() => clearBcfServerConfig());
-  saveBcfServerConfig({ serverUrl: 'https://cde.example/bcf', bcfVersion: '  ', userId: LOCAL_BCF_USER, accessToken: 'token',
-    refreshToken: '', tokenExpiresAt: 0, clientId: '', clientSecret: '', tokenRelay: '', projectId: '', projectName: '' });
+  saveBcfServerConfig({ ...SAVED_3_0, bcfVersion: '  ' });
   assert.equal(loadBcfServerConfig()?.bcfVersion, '2.1');
 });

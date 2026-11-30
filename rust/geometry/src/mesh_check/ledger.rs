@@ -254,6 +254,11 @@ impl EdgeLedger {
         self.increased_overuse_edges(before).next().is_some()
     }
 
+    /// An unmatched use on an edge shared by multiple faces in both directions.
+    pub(crate) fn has_unbalanced_shared_edge(&self) -> bool {
+        self.uses.values().any(|&(f, r)| f > 0 && r > 0 && f != r)
+    }
+
     /// Edges whose new excess uses would join otherwise distinct face interiors.
     pub(crate) fn increased_overuse_edges<'a>(
         &'a self, before: &'a Self,

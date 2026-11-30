@@ -16,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMCPServer, ToolRegistry, buildDefaultPromptRegistry, buildDefaultResourceRegistry, type MCPServer, type Tool } from '../index.js';
 import type { AuthScope } from '../auth/scope.js';
 import { BearerTokenAuth, HttpTransport, type SessionFactory } from './http.js';
+import { SessionTable } from './http-sessions.js';
 
 const MODERN = '2026-07-28';
 const ALICE: AuthScope = { scopes: ['read', 'mutate'], user: 'alice' };
@@ -285,25 +286,28 @@ describe('HttpTransport: 2026-07-28 principal servers', () => {
     });
     await transport.listen();
     const port = transport.port() as number;
+    // Each request that misses an existing server asks for a build here: the
+    // signal that all four reached the build step while the first is held.
+    const asked = vi.spyOn(SessionTable.prototype, 'buildPrincipal');
     const wait = async (done: () => boolean) => {
       for (let i = 0; i < 400 && !done(); i++) await new Promise((r) => setTimeout(r, 5));
     };
     try {
       const first = post(port, 'alice-token', modernBody('tools/list'));
       await wait(() => builds === 1);
+      expect(builds).toBe(1);
       const rest = [2, 3, 4].map(() => post(port, 'alice-token', modernBody('tools/list')));
-      await wait(() => authenticated === 4);
+      await wait(() => asked.mock.calls.length === 4);
+      expect(asked).toHaveBeenCalledTimes(4);
       expect(authenticated).toBe(4);
-      // A fixed settle, not a poll: on the passing path no second build ever
-      // comes. 100 ms gives the three time to read their bodies and reach the
-      // build step, where a second factory call would show up.
-      await new Promise((r) => setTimeout(r, 100));
+      // All four asked while the first build was pending; it is still the only factory call.
       expect(builds).toBe(1);
       release();
       const replies = await Promise.all([first, ...rest]);
       expect(replies.map((r) => r.status)).toEqual([200, 200, 200, 200]);
       expect(builds).toBe(1);
     } finally {
+      asked.mockRestore();
       release();
       await transport.close();
     }

@@ -14,11 +14,12 @@ import {
 import { createCoordinateInfo } from '../../utils/localParsingUtils.js';
 import { modelIndices } from '../../lib/model-placement/model-indices.js';
 import type { GaussianDecoded } from './gaussianDecoded.js';
+import type { GaussianCaptureFormat } from './gaussianAdmission.js';
 
 /** Store record of one capture. `handle` is the renderer-issued object itself. */
 export interface GaussianSplatModel {
   readonly handle: GaussianSplatHandle;
-  readonly format: 'gaussian-ply' | 'splat';
+  readonly format: GaussianCaptureFormat;
   readonly count: number;
   readonly shDegree: 0 | 1 | 2 | 3;
   /** Decoded centre bounds in source coordinates; centres only, for framing. */
@@ -27,6 +28,8 @@ export interface GaussianSplatModel {
   readonly placement: readonly number[];
   /** Source-coordinate centre subtracted from the CPU position arrays only. */
   readonly decodeOrigin?: readonly [number, number, number];
+  /** A glTF capture's node transform, from the file: below the placement, never in `sourcePlacement`. */
+  readonly sourceTransform?: readonly number[];
   /** Unbaked placement and axes for reload/portable restore (#8752). */
   readonly sourcePlacement?: readonly number[];
   readonly upAxis?: CaptureUpAxis;
@@ -39,7 +42,7 @@ export interface GaussianSplatModel {
 }
 
 /** Renderer-boundary arrays plus the summary the store keeps. */
-export interface PreparedGaussianCapture extends Pick<GaussianDecoded, 'count' | 'shDegree' | 'centerBounds'> {
+export interface PreparedGaussianCapture extends Pick<GaussianDecoded, 'count' | 'shDegree' | 'centerBounds' | 'sourceTransform'> {
   attributes: NormalizedGaussianAttributes;
   decodeOrigin: readonly [number, number, number];
 }
@@ -47,14 +50,14 @@ export interface PreparedGaussianCapture extends Pick<GaussianDecoded, 'count' |
 /** Normalize once. The caller passes the decode result straight in and keeps no
  * reference, so the raw decoded columns are collectable during the upload. */
 export function prepareGaussianCapture(decoded: GaussianDecoded): PreparedGaussianCapture {
-  const { count, shDegree, centerBounds } = decoded;
+  const { count, shDegree, centerBounds, sourceTransform } = decoded;
   const attributes = normalizeGaussianAttributes(decoded);
   const decodeOrigin = decoded.decodeOrigin;
-  return { attributes, decodeOrigin, count, shDegree, centerBounds };
+  return { attributes, decodeOrigin, count, shDegree, centerBounds, ...(sourceTransform ? { sourceTransform } : {}) };
 }
 
 /** What an upload needs: the capture's canonical rows (#9018) and the summary the store keeps. */
-export interface GaussianUploadCapture extends Pick<GaussianDecoded, 'count' | 'shDegree' | 'centerBounds'> {
+export interface GaussianUploadCapture extends Pick<GaussianDecoded, 'count' | 'shDegree' | 'centerBounds' | 'sourceTransform'> {
   rows: GaussianRowSource;
   decodeOrigin: readonly [number, number, number];
 }
@@ -113,7 +116,7 @@ export async function uploadGaussianCapture(request: GaussianUploadRequest): Pro
     // The adapter's acknowledgement literal is a renderer call detail, not the
     // admission decision: that is the build's (`gaussianAdmissionEnabled`, #8568).
     handle = await splats.add({
-      rows: capture.rows, placement: { matrix: gaussianUploadPlacement(placement, capture.decodeOrigin) }, modelIndex: slot.index, visible: request.visible,
+      rows: capture.rows, placement: { matrix: gaussianUploadPlacement(placement, capture) }, modelIndex: slot.index, visible: request.visible,
     }, { qualification: 'internal-unqualified', signal });
   } catch (error) {
     slot.release(); // A rejected add retains nothing, including this index.
@@ -121,12 +124,12 @@ export async function uploadGaussianCapture(request: GaussianUploadRequest): Pro
   }
   const rollback = () => { splats.remove(handle); slot.release(); };
   if (!request.isCurrent() || signal.aborted) { rollback(); return null; }
-  const { count, shDegree, centerBounds } = capture;
+  const { count, shDegree, centerBounds, sourceTransform } = capture;
   return {
     rows: capture.rows,
     record: {
       handle, format: request.format, count, shDegree, sourceCenterBounds: centerBounds,
-      ...framed, decodeOrigin: capture.decodeOrigin, placementOrigin: request.placement ? 'explicit' : 'source', calibration: 'uncalibrated',
+      ...framed, decodeOrigin: capture.decodeOrigin, ...(sourceTransform ? { sourceTransform } : {}), placementOrigin: request.placement ? 'explicit' : 'source', calibration: 'uncalibrated',
       ...(request.attribution ? { attribution: request.attribution } : {}),
     },
     commit: () => slot.release(),

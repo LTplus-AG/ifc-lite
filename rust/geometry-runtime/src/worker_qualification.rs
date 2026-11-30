@@ -125,7 +125,9 @@ impl SmlibWorker {
             let (bytes, segments) = recipe(loops, *oblique);
             let solid = self.create_sweep(&bytes, 1, loops.len() as u32, segments)?;
             let result = (|| {
-                let volume = self.volume(solid, 1e-8)?;
+                // A tenth of the 1e-5 band: usd-brep >= 1.0.1 honours the
+                // requested accuracy, and 1e-8 made qualification several times slower.
+                let volume = self.volume(solid, 1e-6)?;
                 let height = if *oblique { 2.4 } else { 3. };
                 if !self.is_manifold(solid)?
                     || (volume - area * height).abs() > area * height * 1e-5

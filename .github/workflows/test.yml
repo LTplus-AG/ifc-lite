@@ -1259,8 +1259,11 @@ jobs:
         run: |
           set -euo pipefail
           sdk="$RUNNER_TEMP/usd-brep"
+          # The SDK pin lives in CMakeLists.txt; CMake rejects any other checkout.
+          revision=$(sed -n 's/^set(IFCLITE_SMLIB_REVISION \([0-9a-f]\{40\}\))$/\1/p' native/smlib-adapter/CMakeLists.txt)
+          test -n "$revision"
           git init -q "$sdk"
-          git -C "$sdk" fetch -q --depth 1 https://github.com/NVIDIA-Omniverse/usd-brep.git c9c5979f04cea8c38213004d4f04df0dcfb40d05
+          git -C "$sdk" fetch -q --depth 1 https://github.com/NVIDIA-Omniverse/usd-brep.git "$revision"
           git -C "$sdk" checkout -q FETCH_HEAD
           python3 -m venv "$RUNNER_TEMP/smlib-tools"
           "$RUNNER_TEMP/smlib-tools/bin/pip" install -q cmake==3.31.6 ninja==1.11.1.4

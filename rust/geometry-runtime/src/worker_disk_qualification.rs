@@ -18,7 +18,8 @@ impl SmlibWorker {
             let bytes = recipe(curved);
             let solid = self.create_sweep(&bytes, 2, 1, 1)?;
             let result = (|| {
-                let volume = self.volume(solid, 1e-8)?;
+                // A tenth of the 1e-4 band (see worker_qualification.rs).
+                let volume = self.volume(solid, 1e-5)?;
                 let expected = PI * 0.25 * 0.25 * if curved { 2. * PI } else { 5. };
                 if !self.is_manifold(solid)? || (volume - expected).abs() > expected * 1e-4 {
                     return Err(WorkerError::Unqualified(

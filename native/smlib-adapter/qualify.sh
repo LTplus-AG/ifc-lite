@@ -17,7 +17,7 @@ if [[ $# -gt 1 || ( -n "$consumers" && "$consumers" != --rust-consumers ) ]]; th
   printf 'usage: qualify.sh [--rust-consumers]\n' >&2
   exit 2
 fi
-revision=c9c5979f04cea8c38213004d4f04df0dcfb40d05
+revision=9701dd0cf4b8f4fe379290b3032e9407deb220df
 sdk=${SMLIB_SOURCE:-}
 if [[ -z "$sdk" ]]; then
   cache=${IFCLITE_SDK_CACHE:-${TMPDIR:-/tmp}/ifclite-smlib-sdk}

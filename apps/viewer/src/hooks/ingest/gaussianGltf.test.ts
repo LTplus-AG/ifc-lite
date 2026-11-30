@@ -70,7 +70,7 @@ it('composes a node hierarchy and refuses node transforms the renderer cannot pl
   const { sourceTransform, ...withoutTransform } = stream.summary;
   try { assert.deepEqual(sourceTransform, [3, 0, 0, 0, 0, 3, 0, 0, 0, 0, 3, 0, 1, 2, 3, 1]); }
   finally { await stream.close(); }
-  // A known summary without the transform (e.g. merged from helper parts) still places by the file's node.
+  // r4736570726 (defensive): a known summary that lacks the transform still places by the file's node.
   const reopened = await openGaussianDecodeStream(hierarchy, 4, withoutTransform);
   try { assert.deepEqual(reopened.summary.sourceTransform, sourceTransform); }
   finally { await reopened.close(); }
@@ -179,4 +179,14 @@ it('reads only the window rows of attributes stored as blocks in one bufferView'
   } finally { await stream.close(); }
   // 16 rows of 25 floats at most per read (one attribute block), never the whole 64-row BIN chunk.
   assert.ok(reads.length > 0 && Math.max(...reads) < 64 * 4 * 25 / 2, `largest row read ${Math.max(...reads)}`);
+});
+
+it('r4736570726: a known summary cannot give a capture a node transform its file does not have', async () => {
+  const ply = file(plyOf(splatRows(4, 0)), 'plain.ply');
+  const first = await openGaussianDecodeStream(ply, 4);
+  const known = first.summary;
+  await first.close();
+  const reopened = await openGaussianDecodeStream(ply, 4, { ...known, sourceTransform: [2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 1] });
+  try { assert.equal(reopened.summary.sourceTransform, undefined); }
+  finally { await reopened.close(); }
 });

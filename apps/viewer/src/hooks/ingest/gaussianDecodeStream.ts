@@ -304,8 +304,12 @@ export async function openGaussianDecodeStream(
       for (const [index, range] of others.entries()) parts.push(shared[index] ?? await summarizeWith(decoder, range[0], range[1]));
       summary = mergeGaussianSummaries(parts, count, shDegree);
     }
-    // The file is the source of truth for its node transform, on the known-summary path too.
-    if (decoder.sourceTransform) summary = { ...summary, sourceTransform: decoder.sourceTransform };
+    // The file is the source of truth for its node transform on both paths: set it from the
+    // decoder, and drop one a `known` summary carries for a file that has none.
+    if (summary.sourceTransform !== decoder.sourceTransform) {
+      const { sourceTransform: _known, ...fromFile } = summary;
+      summary = decoder.sourceTransform ? { ...fromFile, sourceTransform: decoder.sourceTransform } : fromFile;
+    }
     const origin = summary.decodeOrigin;
     const decodeRows = async (start: number, rows: number) => {
       const window = await decoder.decodeRange(start, start + rows);

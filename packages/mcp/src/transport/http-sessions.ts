@@ -147,7 +147,7 @@ export class SessionTable {
     // The transport closed while the factory ran (and may have reopened since):
     // never attach a server from before the close, and release what the
     // factory opened for us, as end() would.
-    if (this.closed || generation !== this.generation) {
+    if (generation !== this.generation) {
       if (ours) release(server);
       return 'closed';
     }

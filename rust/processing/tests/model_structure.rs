@@ -125,16 +125,12 @@ fn material_layers_come_out_in_metres() {
 fn rows_match_the_data_model() {
     let mut inputs: Vec<(String, Vec<u8>)> = FIXTURES.iter().map(|f| (f.to_string(), load(f))).collect();
     inputs.push(("mm model".into(), MM_MODEL.as_bytes().to_vec()));
+    inputs.push(("duplicated relationship id".into(), with_records(DUPLICATED_RELATIONSHIP_ID).into_bytes()));
     for (name, content) in inputs {
         let structure = structure_of(&content);
         let model = extract_data_model(&content);
-        let json = |rows: &[ifc_lite_processing::data_model::MaterialAssociation]| {
-            let mut rows: Vec<String> = rows.iter().map(|r| serde_json::to_string(r).unwrap()).collect();
-            rows.sort();
-            rows
-        };
         assert!(!structure.materials.is_empty(), "{name}: the fixture has material associations");
-        assert_eq!(json(&structure.materials), json(&model.materials), "{name}: material rows");
+        assert_eq!(sorted_json(&structure.materials), sorted_json(&model.materials), "{name}: material rows");
 
         let mut storeys: Vec<u32> = model
             .spatial_hierarchy
@@ -197,52 +193,57 @@ fn a_storey_keyword_in_any_case_is_found() {
     assert_eq!(ids, [50, 60, 70]);
 }
 
-/// A file that declares an id twice (#7682): the index keeps the last record,
-/// so `#300` names the `IfcMaterial`, and the earlier relationship spelled
-/// `#300` is still a relationship read at its own bytes. Reading the first
-/// span through the id cache used to file the relationship under `#300`, and
-/// the second association then found a relationship where its material was.
-#[test]
-fn a_duplicated_id_resolves_as_the_data_model_resolves_it() {
-    let duplicated = MM_MODEL.replacen(
+fn sorted_json(rows: &[ifc_lite_processing::data_model::MaterialAssociation]) -> Vec<String> {
+    let mut rows: Vec<String> = rows.iter().map(|r| serde_json::to_string(r).unwrap()).collect();
+    rows.sort();
+    rows
+}
+
+/// `MM_MODEL` with a second wall, `#81`, and `records` appended to its DATA section.
+fn with_records(records: &str) -> String {
+    let extended = MM_MODEL.replacen(
         "ENDSEC;\nEND-ISO-10303-21;",
-        "#81=IFCWALL('0WaLl000000000000000081',$,'W2',$,$,$,$,$,$);\n\
-#300=IFCRELASSOCIATESMATERIAL('0ReLaSsOcIaTeS000000300',$,$,$,(#80),#301);\n\
-#301=IFCMATERIAL('Concrete',$,$);\n\
-#300=IFCMATERIAL('Steel',$,$);\n\
-#302=IFCRELASSOCIATESMATERIAL('0ReLaSsOcIaTeS000000302',$,$,$,(#81),#300);\n\
-ENDSEC;\nEND-ISO-10303-21;",
+        &format!("#81=IFCWALL('0WaLl000000000000000081',$,'W2',$,$,$,$,$,$);\n{records}ENDSEC;\nEND-ISO-10303-21;"),
         1,
     );
-    assert_ne!(duplicated, MM_MODEL, "the fixture ends its DATA section as expected");
-    let structure = structure_of(duplicated.as_bytes());
-    let steel: Vec<u32> =
-        structure.materials.iter().filter(|row| row.material_name == "Steel").map(|row| row.element_id).collect();
-    assert_eq!(steel, [81], "#302 names #300, which the index resolves to the IfcMaterial");
-    let json = |rows: &[ifc_lite_processing::data_model::MaterialAssociation]| {
-        let mut rows: Vec<String> = rows.iter().map(|r| serde_json::to_string(r).unwrap()).collect();
-        rows.sort();
-        rows
-    };
-    assert_eq!(json(&structure.materials), json(&extract_data_model(duplicated.as_bytes()).materials));
+    assert_ne!(extended, MM_MODEL, "the fixture ends its DATA section as expected");
+    extended
+}
+
+/// The elements a material named `material` is associated with.
+fn elements_with(structure: &ModelStructure, material: &str) -> Vec<u32> {
+    structure.materials.iter().filter(|row| row.material_name == material).map(|row| row.element_id).collect()
+}
+
+/// A file that declares `#300` twice (#7682): a relationship, then an
+/// `IfcMaterial`. The index keeps the last, so `#302` names the material;
+/// the first `#300` is still a relationship, read at its own bytes. Reading
+/// that span through the id cache filed the relationship under `#300`, and
+/// `#302` then lost its rows. `rows_match_the_data_model` also runs it.
+const DUPLICATED_RELATIONSHIP_ID: &str = "\
+#300=IFCRELASSOCIATESMATERIAL('0ReLaSsOcIaTeS000000300',$,$,$,(#80),#301);
+#301=IFCMATERIAL('Concrete',$,$);
+#300=IFCMATERIAL('Steel',$,$);
+#302=IFCRELASSOCIATESMATERIAL('0ReLaSsOcIaTeS000000302',$,$,$,(#81),#300);
+";
+
+#[test]
+fn a_duplicated_relationship_id_resolves_as_the_index_does() {
+    let structure = structure_of(with_records(DUPLICATED_RELATIONSHIP_ID).as_bytes());
+    assert_eq!(elements_with(&structure, "Steel"), [81], "#302 names #300, the IfcMaterial");
+    assert_eq!(elements_with(&structure, "Concrete"), [80], "the shadowed #300 relationship still counts");
 }
 
 /// The same rule for a storey: storey `#70` read through the id cache would
-/// hide the `IfcMaterial` a later `#70` declares, which the index resolves
-/// `#70` to and which `#303` associates.
+/// hide the `IfcMaterial` a later `#70` declares, the record `#303` names.
 #[test]
 fn a_duplicated_storey_id_does_not_hide_the_record_the_index_names() {
-    let duplicated = MM_MODEL.replacen(
-        "ENDSEC;\nEND-ISO-10303-21;",
-        "#81=IFCWALL('0WaLl000000000000000081',$,'W2',$,$,$,$,$,$);\n\
-#70=IFCMATERIAL('Glass',$,$);\n\
-#303=IFCRELASSOCIATESMATERIAL('0ReLaSsOcIaTeS000000303',$,$,$,(#81),#70);\n\
-ENDSEC;\nEND-ISO-10303-21;",
-        1,
+    let structure = structure_of(
+        with_records(
+            "#70=IFCMATERIAL('Glass',$,$);\n\
+#303=IFCRELASSOCIATESMATERIAL('0ReLaSsOcIaTeS000000303',$,$,$,(#81),#70);\n",
+        )
+        .as_bytes(),
     );
-    assert_ne!(duplicated, MM_MODEL, "the fixture ends its DATA section as expected");
-    let structure = structure_of(duplicated.as_bytes());
-    let glass: Vec<u32> =
-        structure.materials.iter().filter(|row| row.material_name == "Glass").map(|row| row.element_id).collect();
-    assert_eq!(glass, [81]);
+    assert_eq!(elements_with(&structure, "Glass"), [81]);
 }

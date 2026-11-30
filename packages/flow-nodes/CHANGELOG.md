@@ -1,5 +1,11 @@
 # @ifc-lite/flow-nodes
 
+## 0.14.0
+
+### Minor Changes
+
+- [#11996](https://github.com/LTplus-AG/ifc-lite/pull/11996) [`ea6a034`](https://github.com/LTplus-AG/ifc-lite/commit/ea6a0348dc7b05fd5282be053a59a4fb3b0a13a5) Thanks [@louistrue](https://github.com/louistrue)! - `matchInfluxSeries` takes an optional `keyOf` to compare series tags with a target attribute other than `GlobalId`.
+
 ## 0.13.0
 
 ### Minor Changes

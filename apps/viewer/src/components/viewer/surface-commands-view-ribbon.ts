@@ -3,9 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** Ribbon-only view actions. Shared camera and panel commands live in the main table. */
-import { LocateFixed, Move, RotateCcw, RotateCw, ZoomIn, ZoomOut } from 'lucide-react';
+import { BookmarkPlus, LocateFixed, Move, RotateCcw, RotateCw, ZoomIn, ZoomOut } from 'lucide-react';
 import { Spatial } from '@/icons';
 import { useViewerStore } from '@/store';
+import { hostViewSaveAvailable, saveViewFromCommand } from '@/lib/host-view/host-view-bridge';
 import type { CameraCommandId } from './toolbar/camera-commands';
 import type { SurfaceCommandDefinition, SurfaceCommandState } from './surface-commands';
 
@@ -14,9 +15,18 @@ const alwaysEnabled = (_state: SurfaceCommandState): boolean => true;
 
 type RibbonViewCommandId =
   | 'view:zoom-in' | 'view:zoom-out' | 'view:rotate-left' | 'view:rotate-right'
-  | 'view:move-georef' | 'view:follow-work' | 'view:centreline';
+  | 'view:move-georef' | 'view:follow-work' | 'view:centreline' | 'view:save-host-view';
 
 export const RIBBON_VIEW_SURFACE_COMMANDS: readonly (SurfaceCommandDefinition & { id: RibbonViewCommandId })[] = [
+  {
+    // Offered only while the host listens (ViewerHandle.onViewSaved); hands it the current view.
+    id: 'view:save-host-view', labelKey: 'ribbon.view.saveHostView',
+    ribbonTooltipKey: 'ribbon.view.saveHostViewTooltip',
+    keywords: 'save view camera viewpoint bookmark host', category: 'View', icon: BookmarkPlus,
+    surfaces: paletteAndRibbon,
+    enabled: () => hostViewSaveAvailable(),
+    run: () => { void saveViewFromCommand(); },
+  },
   {
     id: 'view:centreline', labelKey: 'ribbon.view.centreline',
     ribbonTooltipKey: 'ribbon.view.centrelineTooltip',

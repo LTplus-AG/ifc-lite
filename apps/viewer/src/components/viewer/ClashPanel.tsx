@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { CLASH_REVIEW_CHOICES, reviewOfChoice, type ClashReviewChoice } from '@/lib/clash/review-choice';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   X,
@@ -92,9 +93,10 @@ const SIDE_DOT_CLASS = ['bg-clash-a', 'bg-clash-b'] as const;
 
 /** Review-status presentation (#1468). Colours are orthogonal to severity: green
  *  = done, teal = accepted, muted = still open (the attention default). */
-const REVIEW_STATUS: Record<ClashReviewStatus, { labelKey: TranslationKey; color: string }> = {
+const REVIEW_STATUS: Record<ClashReviewChoice, { labelKey: TranslationKey; color: string }> = {
   open: { labelKey: 'clashPanel.reviewStatus.open', color: '#7aa2f7' }, resolved: { labelKey: 'clashPanel.reviewStatus.resolved', color: '#9ece6a' },
   accepted: { labelKey: 'clashPanel.reviewStatus.accepted', color: '#73daca' },
+  ignored: { labelKey: 'clashPanel.reviewStatus.ignored', color: '#a9b1d6' },
 };
 
 /** `typeAny`/`typePair`/`elementPair` exclusion-kind badges (#4918). */
@@ -122,9 +124,9 @@ function ClashReviewControls({
   onStatus,
   onComment,
 }: {
-  status: ClashReviewStatus;
+  status: ClashReviewChoice;
   comment: string;
-  onStatus: (s: ClashReviewStatus) => void;
+  onStatus: (s: ClashReviewChoice) => void;
   onComment: (text: string) => void;
 }) {
   const { t } = useTranslation();
@@ -139,7 +141,7 @@ function ClashReviewControls({
       <div className="flex items-center gap-2">
         <span className="shrink-0 text-2xs uppercase tracking-wide text-muted-foreground">{t('clashPanel.review.label')}</span>
         <div className="inline-flex overflow-hidden rounded-md border border-border text-2xs">
-          {CLASH_REVIEW_STATUSES.map((s) => (
+          {CLASH_REVIEW_CHOICES.map((s) => (
             <button
               key={s}
               type="button"
@@ -250,7 +252,7 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
     presets,
     modelCount,
     statusFilter,
-    reviewOf,
+    reviewOf, displayReviewOf,
     reviewCommentOf,
     setReview,
     toggleStatusFilter,
@@ -580,7 +582,7 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
   /** Set a review and surface a quota/serialize failure instead of dropping it
    *  (the edit still shows in-session; the toast says it was not saved). (#1468) */
   const applyReview = useCallback(
-    (clash: Clash, patch: { status?: ClashReviewStatus; comment?: string }): void => {
+    (clash: Clash, patch: { status?: ClashReviewStatus; comment?: string; disposition?: 'ignored' | null }): void => {
       const res = setReview(clash, patch);
       if (!res.ok) toast.error(res.message);
     },
@@ -1052,9 +1054,9 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
                 onExcludeElementPair={() => applyExclusion(() => excludeElementPair(row.clash))}
               />
               <ClashReviewControls
-                status={reviewOf(row.clash)}
+                status={displayReviewOf(row.clash)}
                 comment={reviewCommentOf(row.clash)}
-                onStatus={(s) => applyReview(row.clash, { status: s })}
+                onStatus={(s) => applyReview(row.clash, reviewOfChoice(s))}
                 onComment={(text) => applyReview(row.clash, { comment: text })}
               />
             </div>
@@ -1094,7 +1096,7 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
                   </div>
                 </div>
                 {(() => {
-                  const rs = reviewOf(row.clash);
+                  const rs = displayReviewOf(row.clash); // the badge shows Ignored, like the controls
                   const hasComment = reviewCommentOf(row.clash).length > 0;
                   return (
                     <>

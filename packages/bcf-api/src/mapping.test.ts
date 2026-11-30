@@ -66,6 +66,11 @@ describe('topicFromApi', () => {
     });
   });
 
+  it("keeps a BCF API 3.0 topic's server_assigned_id", () => {
+    expect(topicFromApi({ guid: 'g1', server_assigned_id: 'ISSUE-00001' }).serverAssignedId).toBe('ISSUE-00001');
+    expect(topicFromApi({ guid: 'g1', server_assigned_id: null }).serverAssignedId).toBeUndefined();
+  });
+
   it('defaults a missing title rather than producing an untitled crash', () => {
     const topic = topicFromApi({ guid: 'g1' });
     expect(topic.title).toBe('Untitled topic');

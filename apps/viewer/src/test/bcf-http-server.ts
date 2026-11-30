@@ -89,6 +89,12 @@ export interface LocalBcfQuirks {
   ignoreSkip?: boolean;
   /** Serve at most this many topics per list request, whatever `$top` asks for (a silent server-side cap). */
   maxTop?: number;
+  /**
+   * BCF API versions served under `/bcf/{version}` (default `['2.1']`), listed at `/bcf/versions` when 2.1 is among them.
+   * 3.0 moves `/auth` and `/current-user` to the Foundation API (`/foundation/1.0/...`), names the
+   * extensions' users `users`, and gives topics a `server_assigned_id`.
+   */
+  bcfVersions?: readonly ('2.1' | '3.0')[];
 }
 
 /** `$orderby` / `$filter` on `modified_date`, the only list query an `ignoreSkip` server pages by. */
@@ -114,6 +120,13 @@ export async function startLocalBcfServer(options: LocalBcfQuirks & { port?: num
     throw new Error('Controlled GUID prefix needs four hexadecimal characters');
   }
   const vocabulary = { types: options.topicTypes ?? TYPES, statuses: options.topicStatuses ?? STATUSES };
+  const versions: readonly string[] = options.bcfVersions ?? ['2.1'];
+  const speaks30 = versions.includes('3.0');
+  let topicOrdinal = 0;
+  // 2.1 serves /auth and /current-user under its version segment; 3.0 leaves them to the Foundation API.
+  const identityRoots = [...(versions.includes('2.1') ? ['/bcf/2.1'] : []), ...(speaks30 ? ['/foundation/1.0'] : [])];
+  const authPaths = new Set(identityRoots.map(root => `${root}/auth`));
+  const currentUserPaths = new Set(identityRoots.map(root => `${root}/current-user`));
   const kept = (fields: Record<string, unknown>): Record<string, unknown> =>
     options.statusOnlyForTypes && !options.statusOnlyForTypes.includes(String(fields.topic_type))
       ? options.droppedStatus === 'omit' ? (({ topic_status: _dropped, ...kept }) => kept)(fields) : { ...fields, topic_status: null }
@@ -149,13 +162,19 @@ export async function startLocalBcfServer(options: LocalBcfQuirks & { port?: num
     const method = request.method ?? 'GET';
     if ((method === 'POST' || method === 'PUT') && url.pathname.includes('/topics')) state.receivedWriteAttempts += 1;
     if (method === 'OPTIONS') { response.writeHead(204); response.end(); return; }
-    if (url.pathname === '/bcf/2.1/auth') {
+    if (authPaths.has(url.pathname)) {
       json(response, { oauth2_auth_url: `${baseUrl}/oauth/authorize`, oauth2_token_url: `${baseUrl}/oauth/token` }); return;
     }
-    if (url.pathname === '/bcf/versions') { json(response, { versions: [{ version_id: '2.1' }] }); return; }
+    // `/bcf/versions` is 2.1's (BCF API 2.1 §3.1); a 3.0-only server lists itself in /foundation/versions alone.
+    if (url.pathname === '/bcf/versions' && versions.includes('2.1')) {
+      json(response, { versions: versions.map(version_id => ({ version_id })) }); return;
+    }
+    if (speaks30 && url.pathname === '/foundation/versions') {
+      json(response, { versions: [{ api_id: 'foundation', version_id: '1.0' }, ...versions.map(version_id => ({ api_id: 'bcf', version_id }))] }); return;
+    }
     const anonymous = request.headers.authorization === undefined;
     if (anonymous && method === 'GET' && options.anonymousReadVisibility === 'filtered'
-      && /^\/bcf\/2\.1\/projects\/[^/]+\/topics(?:\/[^/]+\/comments)?$/.test(url.pathname)) {
+      && /^\/bcf\/[^/]+\/projects\/[^/]+\/topics(?:\/[^/]+\/comments)?$/.test(url.pathname)) {
       json(response, []); return;
     }
     const anonymousAllowed = anonymous && (method === 'GET' && options.anonymousReadVisibility === 'full'
@@ -163,20 +182,21 @@ export async function startLocalBcfServer(options: LocalBcfQuirks & { port?: num
     if (!anonymousAllowed && (!state.tokenValid || request.headers.authorization !== `Bearer ${token}`)) {
       json(response, { message: options.echoWriteToken ? `Server echoed ${token}` : 'Local test token rejected' }, 401); return;
     }
-    if (url.pathname === '/bcf/2.1/current-user') {
+    if (currentUserPaths.has(url.pathname)) {
       json(response, { id: LOCAL_BCF_USER, name: 'Local coordinator' }); return;
     }
     const project = { project_id: LOCAL_BCF_PROJECT, name: 'Local coordination',
       authorization: { project_actions: state.writesAllowed ? ['createTopic'] : [] } };
-    if (url.pathname === '/bcf/2.1/projects') { state.projectListReads += 1; json(response, [project]); return; }
     const parts = url.pathname.split('/').filter(Boolean).map(decodeURIComponent);
-    if (parts[0] !== 'bcf' || parts[1] !== '2.1' || parts[2] !== 'projects' || parts[3] !== LOCAL_BCF_PROJECT) {
-      json(response, { message: 'Unknown project or route' }, 404); return;
+    if (parts[0] !== 'bcf' || !versions.includes(parts[1]) || parts[2] !== 'projects') {
+      json(response, { message: 'Unknown route' }, 404); return;
     }
+    if (parts.length === 3) { state.projectListReads += 1; json(response, [project]); return; }
+    if (parts[3] !== LOCAL_BCF_PROJECT) { json(response, { message: 'Unknown project or route' }, 404); return; }
     if (parts.length === 4) { json(response, project); return; }
     if (parts[4] === 'extensions') {
       json(response, { topic_type: vocabulary.types, topic_status: vocabulary.statuses, priority: PRIORITIES,
-        user_id_type: [LOCAL_BCF_USER], project_actions: project.authorization.project_actions }); return;
+        [parts[1] === '3.0' ? 'users' : 'user_id_type']: [LOCAL_BCF_USER], project_actions: project.authorization.project_actions }); return;
     }
     if (parts[4] !== 'topics') { json(response, { message: 'Unknown route' }, 404); return; }
     const write = method === 'POST' || method === 'PUT';
@@ -200,6 +220,7 @@ export async function startLocalBcfServer(options: LocalBcfQuirks & { port?: num
         const fields = topicFields(await body(request), vocabulary);
         if (!fields) { json(response, { message: 'Invalid topic fields or project vocabulary' }, 400); return; }
         const topic: BcfTopicDto = { ...kept(fields), guid: newGuid(), title: String(fields.title),
+          ...(speaks30 ? { server_assigned_id: `ISSUE-${String(++topicOrdinal).padStart(5, '0')}` } : {}),
           creation_date: now(), creation_author: LOCAL_BCF_USER, modified_date: now(),
           authorization: { topic_actions: ['update', 'createComment', 'createViewpoint'] } };
         state.topics.set(topic.guid, { topic, comments: [], viewpoints: [] });

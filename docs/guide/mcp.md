@@ -45,7 +45,7 @@ ifc-lite mcp --transport http --port 8765 --token $API_TOKEN --allow ./models
     its own fresh, empty model registry, so sessions never share edits.
     MCP 2026-07-28 has no sessions: those requests are served by one server
     per token, so requests with the same token share loaded models and layer
-    drafts, and requests with different tokens never see each other's. With
+    drafts, and requests with different CLI tokens never see each other's. With
     no token (loopback only) every 2026-07-28 client shares one server. An
     embedder's authenticator decides what one principal is: requests whose
     scopes compare equal (user, session, scopes, model ids) share a server,

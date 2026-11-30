@@ -64,6 +64,8 @@ export class ProtocolConnection {
    * by the caller. Its progress goes to `sink`; aborting `signal` cancels it.
    */
   async deliverStateless(message: JsonRpcMessage, sink: LoopbackSink | null, signal: AbortSignal): Promise<JsonRpcResponse | null> {
+    // The client already left: serve nothing (a closed session would leave it unanswered).
+    if (signal.aborted) return null;
     const exchange = new ProtocolSession(this.domain, () => sink, 'modern');
     this.exchanges.add(exchange);
     const cancel = () => exchange.close();

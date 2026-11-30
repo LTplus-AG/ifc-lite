@@ -8,8 +8,10 @@
  * The protocol keeps no state between requests, but this server does:
  * `model_load` puts a model in a registry that later calls name by
  * `model_id`. That state lives in one `MCPServer` per authenticated
- * principal (`sameScope`): requests with the same token share loaded models
- * and layer drafts, requests with different tokens never see each other's.
+ * principal: requests whose scopes compare equal (`sameScope`, the rule a
+ * 2025 session id is checked with) share loaded models and layer drafts, and
+ * any others never see each other's. The CLI gives every token its own
+ * scope `session`, so there each token is its own principal.
  * With no authenticator (loopback dev) every caller is the same principal.
  * The server counts against `maxSessions` and is reclaimed by the same idle
  * rule as a 2025 session; after that its models are gone and the client
@@ -48,20 +50,22 @@ export async function serveStateless(
 ): Promise<void> {
   const abort = new AbortController();
   res.on('close', () => { if (!res.writableEnded) abort.abort(); });
+  // Nobody reads a response after the client left: drop it.
+  const gone = () => abort.signal.aborted || res.writableEnded;
   if (req.socket.destroyed) abort.abort();
   const params = 'params' in message ? message.params as { _meta?: { progressToken?: unknown } } | undefined : undefined;
   const streams = 'method' in message && message.method === 'tools/call' && params?._meta?.progressToken !== undefined;
   if (streams && acceptsSse(req)) {
     startSse(res);
-    const sink = { send: (m: JsonRpcMessage) => { if (!res.writableEnded) writeSse(res, m); } };
+    const sink = { send: (m: JsonRpcMessage) => { if (!gone()) writeSse(res, m); } };
     const response = await dispatch(() => server.handleStateless(message, sink, abort.signal));
-    if (res.writableEnded) return;
+    if (gone()) return;
     if (response) writeSse(res, response);
     res.end();
     return;
   }
   const response = await dispatch(() => server.handleStateless(message, null, abort.signal));
-  if (res.writableEnded) return;
+  if (gone()) return;
   const answer = jsonAnswer(message, response);
   sendJson(res, answer && 'error' in answer ? modernHttpStatus(answer.error.code) : 200, answer);
 }

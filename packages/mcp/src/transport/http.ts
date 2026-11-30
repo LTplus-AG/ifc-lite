@@ -15,8 +15,8 @@
  * assigned on `initialize`; each session has its own `MCPServer`. A
  * 2026-07-28 request names its revision in `params._meta` and carries no
  * session: it is served by one `MCPServer` per authenticated principal
- * (`sameScope`), so requests with the same token share loaded models and
- * requests with different tokens never do (see `http-stateless.ts`).
+ * (`sameScope`): equal scopes share loaded models, unequal ones never do
+ * (see `http-stateless.ts`).
  *
  * Auth is intentionally pluggable via the `authenticator` option — the spec
  * says callers must support both bearer tokens and OAuth 2.1; this layer
@@ -219,7 +219,8 @@ export class HttpTransport {
     // 2026-07-28, so an `initialize` at the cap cannot reclaim either between
     // the headers and the last byte.
     const named = this.sessions.legacy(sessionId);
-    const principalHeld = isModernHeader(req) ? this.sessions.existingPrincipal(scope) : undefined;
+    // Held whether or not the request names 2026-07-28 in a header: the body decides, and is not read yet.
+    const principalHeld = named ? undefined : this.sessions.existingPrincipal(scope);
     const holder = principalHeld ?? (named && sameScope(named.scope, scope) ? named : undefined);
     const body = await readBody(req, this.opts.maxBodyBytes ?? 32 * 1024 * 1024, holder);
     const message = parseMessage(body);

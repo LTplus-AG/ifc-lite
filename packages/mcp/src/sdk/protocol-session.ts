@@ -43,7 +43,7 @@ import {
   type ReadResourceResult,
   type ServerCapabilities,
 } from '../protocol/index.js';
-import { RequestError } from '../protocol/jsonrpc.js';
+import { errorResponse, isJsonRpcRequest, RequestError } from '../protocol/jsonrpc.js';
 import type { Logger, ProgressReporter } from '../context.js';
 import { describeThrown, ToolErrorCode, toolError } from '../errors.js';
 import { LoopbackTransport, type LoopbackSink } from './loopback-transport.js';
@@ -269,6 +269,8 @@ export class ProtocolSession {
 
   /** One inbound message; resolves with the response, or null for notifications. */
   deliver(message: JsonRpcMessage): Promise<JsonRpcResponse | null> {
+    // A closed SDK server would run the handler and drop its answer: refuse instead.
+    if (this.closed) return Promise.resolve(isJsonRpcRequest(message) ? errorResponse(message.id, JsonRpcErrorCode.InternalError, 'The connection closed before the request was answered') : null);
     return this.transport.deliver(message);
   }
 

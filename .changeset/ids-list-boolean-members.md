@@ -2,7 +2,7 @@
 "@ifc-lite/ids": patch
 ---
 
-IDS: a boolean inside a list or enumerated property value now matches the IDS boolean that names it (#ISSUE). This follows #7543, which did the same for a single value.
+IDS: a boolean inside a list or enumerated property value now matches the IDS boolean that names it (#12076). This follows #7543, which did the same for a single value.
 
 An `IfcPropertyListValue` or `IfcPropertyEnumeratedValue` of IFCBOOLEAN members reached the facets as the STEP tokens `.T.` and `.F.`, so `true`, `false`, `1` and `0` matched none of them. The same boolean in an `IfcPropertySingleValue` matched. IfcTester matches both.
 

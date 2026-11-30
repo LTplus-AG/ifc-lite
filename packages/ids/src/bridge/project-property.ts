@@ -88,7 +88,7 @@ const STEP_BOOLEAN_TOKENS: ReadonlyMap<string, boolean> = new Map([
 /**
  * A list or enumerated value whose members share IFCBOOLEAN or IFCLOGICAL,
  * with each member as the boolean its token names and the display rebuilt
- * from them, so the members compare as a single IFCBOOLEAN does (#ISSUE).
+ * from them, so the members compare as a single IFCBOOLEAN does (#12076).
  * Every other property is returned as it is.
  */
 function withBooleanMembers(

@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * #ISSUE, a follow-up to #7543: an IFCBOOLEAN or IFCLOGICAL member of an
+ * #12076, a follow-up to #7543: an IFCBOOLEAN or IFCLOGICAL member of an
  * `IfcPropertyListValue` or `IfcPropertyEnumeratedValue` reached the facets
  * as its STEP token (`.T.`, `.F.`; the server's data model writes `T`, `F`),
  * so `true`, `false`, `1` and `0` matched none of them. The same boolean in
@@ -69,7 +69,7 @@ const spec = (name: string, applicability: string, requirements: string) => `
 
 const IDS = `<?xml version="1.0" encoding="UTF-8"?>
 <ids xmlns="http://standards.buildingsmart.org/IDS" xmlns:xs="http://www.w3.org/2001/XMLSchema">
-  <info><title>#ISSUE</title></info>
+  <info><title>#12076</title></info>
   <specifications>${[
     spec('Single = true (control)', wall, prop('IFCBOOLEAN', 'Single', sv('true'))),
     spec('Flags = true', wall, prop('IFCBOOLEAN', 'Flags', sv('true'))),
@@ -95,7 +95,7 @@ const IDS = `<?xml version="1.0" encoding="UTF-8"?>
 const verdict = (r: IDSValidationReport['specificationResults'][number]) =>
   `${r.status}, applicable ${r.applicableCount}, failed ${r.failedCount}`;
 
-describe('list and enumerated booleans on a parsed wall (#ISSUE)', () => {
+describe('list and enumerated booleans on a parsed wall (#12076)', () => {
   it.each(['IFC2X3', 'IFC4', 'IFC4X3_ADD2'])('%s: every row gives IfcTester\'s answer', async (schema) => {
     const store = await parse(ifcWith(schema, PROPERTIES));
     const report = await validateIDS(parseIDS(IDS), createDataAccessor(store), {
@@ -169,7 +169,7 @@ describe('list and enumerated booleans on a parsed wall (#ISSUE)', () => {
   });
 });
 
-describe('a list of booleans on a server-parsed store (#ISSUE)', () => {
+describe('a list of booleans on a server-parsed store (#12076)', () => {
   // The server's data model writes a list member's STEP token without its
   // dots (`member_list` in rust/processing/src/data_model/property_value.rs),
   // and the viewer hands the candidates to the bridge as they arrive.
@@ -214,7 +214,7 @@ describe('a list of booleans on a server-parsed store (#ISSUE)', () => {
   });
 });
 
-describe('members that are not booleans keep their text (#ISSUE)', () => {
+describe('members that are not booleans keep their text (#12076)', () => {
   it('a list of labels that read .T. and T stays a list of labels', async () => {
     const store = await parse(ifcWith('IFC4', ["IFCPROPERTYLISTVALUE('Codes',$,(IFCLABEL('.T.'),IFCLABEL('T')),$)"]));
     const accessor = createDataAccessor(store);

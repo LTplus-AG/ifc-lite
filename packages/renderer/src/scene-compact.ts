@@ -199,7 +199,7 @@ export class SceneCompact {
   /** Stream end: upload what is queued and trim the pages to size (after the upload, when the queue waits for a pipeline probe). */
   settle(device: GPUDevice, pipeline: RenderPipeline): void {
     this.drain(device, pipeline);
-    if (this.queue.length > 0) this.trimAfterDrain = this.trimAfterDrain === 'restore' && this.scene.streamedBucketKeys.size === 0 ? 'restore' : 'judge'; // waiting for the probe: f32 writes need a judgment
+    if (this.queue.length > 0) this.trimAfterDrain = this.trimAfterDrain === 'restore' && this.scene.streamedBucketKeys.size === 0 && this.scene.meshQueue.length === 0 ? 'restore' : 'judge'; // f32 writes need a judgment
     else if (this.store.untrimmed) this.trim(device);
     // A stream that grew no page may have written f32 meshes into a page's bucket.
     else if (this.members.size > 0 && (this.scene.streamedBucketKeys.size > 0 || this.scene.meshQueue.length > 0)) this.trim(device, undefined, true);

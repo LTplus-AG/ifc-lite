@@ -67,15 +67,8 @@ function AutoOpenTrigger({ ref, ...props }: React.ComponentProps<'button'>) {
   );
 }
 
-const legacyIds = new WeakMap<object, string>();
-let nextLegacyId = 0;
-/** The loaded models' ids (the legacy single model's geometry, numbered) as one primitive: no store object reaches this hook's render scope. */
-function selectModelIds(s: ViewerState): string {
-  if (s.models.size > 0 || !s.geometryResult) return [...s.models.keys()].join('\n');
-  let id = legacyIds.get(s.geometryResult);
-  if (id === undefined) legacyIds.set(s.geometryResult, id = `legacy${++nextLegacyId}`);
-  return id;
-}
+/** The loaded models' ids (`legacy`: the single-model store) as one primitive: no store object reaches this hook's render scope. */
+const selectModelIds = (s: ViewerState): string => (s.models.size === 0 && s.geometryResult ? 'legacy' : [...s.models.keys()].join('\n'));
 const overlaps = (a: string, b: string): boolean => { const ids = new Set(a.split('\n')); return b.split('\n').some((id) => id !== '' && ids.has(id)); };
 
 export function useExportRunner(surface: ExportSurface = 'palette') {
@@ -89,7 +82,6 @@ export function useExportRunner(surface: ExportSurface = 'palette') {
   // none of the models it was opened over is loaded (a reopen, a reset), it goes.
   const modelIds = useViewerStore(selectModelIds);
   const stale = requested !== null && requested.over !== '' && !overlaps(requested.over, modelIds);
-  useEffect(() => { if (stale) setRequested(null); }, [stale]);
 
   const runExport = useCallback((request: ExportRequest) => {
     if (request.id === 'extension') {

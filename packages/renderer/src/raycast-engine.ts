@@ -24,6 +24,7 @@ import { querySourceCurves } from './raycast-source-curve-query.js';
 import type { CpuGeometryVisitor } from './cpu-geometry-visit.js';
 import { releasedEdgeLock, type PointCloudRayProvider } from './raycast-point-cloud-query.js';
 import { withPointCloudSnap } from './raycast-point-cloud-snap.js';
+import { pushInstancedPiecesOnRay } from './raycast-instanced-pieces.js';
 export type { PointCloudRaySource, PointCloudRayProvider } from './raycast-point-cloud-query.js';
 /** Below this many flat pieces a BVH costs more than testing them all. */
 const BVH_THRESHOLD = 100;
@@ -56,30 +57,6 @@ export class RaycastEngine {
         this.snapDetector = new SnapDetector();
         this.flatIndex = new RaycastFlatIndex(scene, BVH_THRESHOLD);
         this.unsubscribeEviction = scene.onHostEviction?.(() => this.clearCaches());
-    }
-
-    /** Slab ray-AABB test, used to cull instanced occurrences before materializing
-     *  their (lazy) triangles. */
-    private rayHitsBounds(ray: Ray, b: { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } }): boolean {
-        const o = [ray.origin.x, ray.origin.y, ray.origin.z];
-        const d = [ray.direction.x, ray.direction.y, ray.direction.z];
-        const mn = [b.min.x, b.min.y, b.min.z];
-        const mx = [b.max.x, b.max.y, b.max.z];
-        let tmin = -Infinity, tmax = Infinity;
-        for (let i = 0; i < 3; i++) {
-            if (Math.abs(d[i]) < 1e-12) {
-                if (o[i] < mn[i] || o[i] > mx[i]) return false;
-            } else {
-                const inv = 1 / d[i];
-                let t1 = (mn[i] - o[i]) * inv;
-                let t2 = (mx[i] - o[i]) * inv;
-                if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
-                if (t1 > tmin) tmin = t1;
-                if (t2 < tmax) tmax = t2;
-                if (tmin > tmax) return false;
-            }
-        }
-        return tmax >= Math.max(tmin, 0);
     }
 
     private visibilityFilter(options?: PickOptions): ((piece: MeshData) => boolean) | undefined {
@@ -137,31 +114,7 @@ export class RaycastEngine {
         for (const piece of this.readbackForRay(at)) {
             if (isEntityVisible(piece.expressId, options?.hiddenIds, options?.isolatedIds)) allMeshData.push(piece);
         }
-        const seenInstancedKeys = new Set<string>();
-
-        // GPU-instanced occurrences live only in the shard, not meshDataMap. Materialize
-        // their per-occurrence triangles ON DEMAND so measure-snap / section-face-pick
-        // work over them — but only for occurrences whose world AABB the ray actually
-        // hits, so we never expand the whole instanced population per ray.
-        for (const eid of this.scene.getInstancedEntityIds(true)) {
-            if (!isEntityVisible(eid, options?.hiddenIds, options?.isolatedIds)) continue;
-            const bounds = this.scene.getInstancedEntityBounds(eid);
-            if (!bounds || !this.rayHitsBounds(ray, bounds)) continue;
-            const pieces = this.scene.getInstancedMeshDataPieces(eid);
-            if (!pieces) continue;
-            // Key by piece INDEX, not buffer sizes: an entity can have several
-            // sub-pieces with identical position/index lengths, which a
-            // size-based key would collide → the later piece dropped → raycast
-            // / snap silently misses part of the instance. (#1238 review)
-            for (let p = 0; p < pieces.length; p++) {
-                const piece = pieces[p];
-                const key = `${piece.expressId}:inst:${p}`;
-                if (seenInstancedKeys.has(key)) continue;
-                seenInstancedKeys.add(key);
-                allMeshData.push(piece);
-            }
-        }
-
+        pushInstancedPiecesOnRay(this.scene, ray, options, allMeshData);
         return allMeshData;
     }
 

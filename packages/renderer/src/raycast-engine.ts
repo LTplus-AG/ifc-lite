@@ -345,10 +345,7 @@ export class RaycastEngine {
         if (this.screenCorners.modelMoved(modelIndex)) this.cornerMarkers.set(null);
     }
 
-    private invalidateRayIndex(): void {
-        this.cornerInventory = null;
-        this.flatIndex.invalidate();
-    }
+    private invalidateRayIndex(): void { this.cornerInventory = null; this.flatIndex.invalidate(); }
 
     /** Diagnostic (#10264): CPU geometry the raycast index and its BVH still reference. */
     visitCpuGeometry(visit: CpuGeometryVisitor): void {

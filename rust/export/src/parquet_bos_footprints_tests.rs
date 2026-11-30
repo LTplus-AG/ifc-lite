@@ -425,7 +425,7 @@ fn assert_ogc_valid(id: u32, polys: &[Polygon]) {
     }
 }
 
-/// The bridge's railing (#156) is a rail with posts whose edges lie along
+/// The bridge's railing (entity 156) is a rail with posts whose edges lie along
 /// the rail's: the outline simplification, run per ring, used to leave the
 /// posts overlapping the rail. Every footprint of the georeferenced bridge
 /// is checked, in its map coordinates.

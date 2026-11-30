@@ -87,6 +87,7 @@ impl Footprints {
             by_element.entry(m.express_id).or_default().push(m);
         }
         let mut approximated = 0;
+        let mut emptied = 0;
         let shapes = entities
             .filter_map(|id| by_element.remove(&id).map(|ms| (id, ms)))
             .filter_map(|(id, ms)| {
@@ -111,12 +112,18 @@ impl Footprints {
                     Solver::default(),
                 );
                 if shapes.is_empty() {
+                    emptied += 1;
                     return None;
                 }
                 approximated += usize::from(hull);
                 Some((id, shapes))
             })
             .collect();
+        if emptied > 0 {
+            warnings.push(format!(
+                "{emptied} elements have an outline that vanished when made OGC-valid (slivers on the output grid); their Footprint is null"
+            ));
+        }
         Self {
             shapes,
             epsg: out.epsg(),

@@ -329,6 +329,12 @@ fn write_bos(content: &[u8], opts: &ParquetBosOptions, with_footprints: bool) ->
         .as_ref()
         .filter(|_| with_footprints)
         .map(|r| Footprints::build(content, &r.meshes, r.frame, model.entities.iter().map(|e| e.express_id)));
+    let geometry = match pass.as_ref().filter(|_| opts.include_geometry) {
+        Some(result) => Some((geometry_tables_from_meshes(&result.meshes)?, result.frame)),
+        None => None,
+    };
+    // The meshes are not needed past here; free them before the zip grows.
+    drop(pass);
 
     let cursor = std::io::Cursor::new(Vec::new());
     let mut zip = zip::ZipWriter::new(cursor);
@@ -348,14 +354,13 @@ fn write_bos(content: &[u8], opts: &ParquetBosOptions, with_footprints: bool) ->
     add(&mut zip, "Quantities.parquet", &quantities_table(&model)?)?;
 
     let (mut vcount, mut tricount, mut frame) = (0usize, 0usize, None);
-    if let Some(result) = pass.as_ref().filter(|_| opts.include_geometry) {
-        let (vb, ib, mb, vc, tc) = geometry_tables_from_meshes(&result.meshes)?;
+    if let Some(((vb, ib, mb, vc, tc), baked_in)) = geometry {
         add(&mut zip, "VertexBuffer.parquet", &vb)?;
         add(&mut zip, "IndexBuffer.parquet", &ib)?;
         add(&mut zip, "Meshes.parquet", &mb)?;
         vcount = vc;
         tricount = tc;
-        frame = Some(result.frame);
+        frame = Some(baked_in);
     }
 
     let mut meta = json!({

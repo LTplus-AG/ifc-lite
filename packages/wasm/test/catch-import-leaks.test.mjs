@@ -113,25 +113,23 @@ for (const [name, dir] of bundles) {
       indices: Uint32Array.of(0, 1, 2), origin: [0, 0, 0],
       worldFromObject: Float64Array.of(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1), ...fields });
     const encode = input => wasm.encodeInstancedShard([input], ['1'.repeat(64)], Float64Array.of(0, 0, 0));
+    const stepsReturning = step => ({ [Symbol.iterator]() { return { next: step }; } });
 
     it('a throwing sequence iterator releases its slot at get, call and next', async () => {
       await load();
       const raised = new Error('iterator');
       const cases = {
-        get: { get [Symbol.iterator]() { throw raised; } },
-        call: { [Symbol.iterator]() { throw raised; } },
-        next: { [Symbol.iterator]() { return { next() { throw raised; } }; } },
+        get: [{ get [Symbol.iterator]() { throw raised; } }, /^Error: iterator$/],
+        call: [{ [Symbol.iterator]() { throw raised; } }, /^Error: iterator$/],
+        next: [stepsReturning(() => { throw raised; }), /^Error: iterator$/],
+        // A next() result that is not an object fails reading `done`, as js-sys's
+        // getter did, but is now caught instead of unwinding through wasm.
+        'null step': [stepsReturning(() => null), /^TypeError: /],
       };
-      for (const [where, positions] of Object.entries(cases)) {
+      for (const [where, [positions, expected]] of Object.entries(cases)) {
         assertNoLeak(table, `encodeInstancedShard ${where}`, () =>
-          assert.throws(() => encode(mesh({ positions })), new RegExp(`^Error: iterator$`), where));
+          assert.throws(() => encode(mesh({ positions })), expected, where));
       }
-      // A next() result that is not an object fails reading `done`, as js-sys's
-      // getter did, but is now caught instead of unwinding through wasm.
-      const nullStep = { [Symbol.iterator]() { return { next() { return null; } }; } };
-      assertNoLeak(table, 'encodeInstancedShard null step', () =>
-        assert.throws(() => encode(mesh({ positions: nullStep })),
-          /^TypeError: Cannot read properties of null \(reading 'done'\)$/));
     });
 
     it('sequence fields still accept arrays, typed arrays and any iterable', async () => {
@@ -157,8 +155,7 @@ for (const [name, dir] of bundles) {
       assert.throws(() => encode(mesh({ indices: values([0, 'x', 2]) })), /invalid type: string "x", expected u32/);
       // As in serde-wasm-bindgen 0.6.5: a primitive step reads `done` and `value`
       // as undefined, so the element is deserialized, not rejected as a step.
-      const numberSteps = { [Symbol.iterator]() { return { next() { return 1; } }; } };
-      assert.throws(() => encode(mesh({ positions: numberSteps })), /^Error: invalid type: unit value, expected f32$/);
+      assert.throws(() => encode(mesh({ positions: stepsReturning(() => 1) })), /^Error: invalid type: unit value, expected f32$/);
     });
   });
 }

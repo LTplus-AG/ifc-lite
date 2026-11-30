@@ -28,7 +28,7 @@ export class PickClipRevision {
    * from it are not changes (#12126 corner markers survive a capture).
    */
   note(clip: PickClipState, transient = false): boolean {
-    const key = JSON.stringify([clip.sectionPlane, clip.extraPlanes, clip.clipBox, [...(clip.sectionExcludedIds ?? [])]]);
+    const key = JSON.stringify([clip.sectionPlane, clip.extraPlanes, clip.clipBox, [...(clip.sectionExcludedIds ?? [])].sort((a, b) => a - b)]); // a set's order is not a change
     if (transient) {
       this.settled ??= { key: this.key, revision: this.revision };
       this.bump(key);

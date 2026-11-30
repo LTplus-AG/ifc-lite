@@ -579,16 +579,10 @@ async function audit({
   return 0;
 }
 
-/** The generated test program of every `packages/*` package that has tests. */
-function packageTestPrograms() {
-  const targets = [];
-  for (const dir of workspaceDirs()) {
-    if (!toPosix(path.relative(REPO_ROOT, dir)).startsWith('packages/')) continue;
-    const program = writeTestProgram(dir);
-    if (program) targets.push({ dir, config: program.config });
-  }
-  return targets;
-}
+/** Every `packages/*` test program `--all` checks (also the TS7 shadow's). */
+const packageTestPrograms = () => workspaceDirs()
+  .filter((d) => toPosix(path.relative(REPO_ROOT, d)).startsWith('packages/'))
+  .flatMap((dir) => { const p = writeTestProgram(dir); return p ? [{ dir, config: p.config }] : []; });
 
 /** Repo-wide mode used by `pnpm typecheck:tests`: check every package. */
 async function checkAll() {

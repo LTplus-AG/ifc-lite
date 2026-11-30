@@ -96,6 +96,30 @@ describe('detectSchemaVersion via ColumnarParser.parseLite (FILE_SCHEMA header)'
     expect(await detect('IFC5')).toBe('IFC5');
   });
 
+  it('reads an IFC 4.4 draft as IFC4X3, the family it extends, and says so on the diagnostic channel', async () => {
+    for (const token of ['IFC4X4_DEV_20250101', 'ifc4x4_preview_20251120']) {
+      const { source, entityRefs } = scan(buildStep(token));
+      const diagnostics: string[] = [];
+      const store = await new ColumnarParser().parseLite(source.buffer.slice(0) as ArrayBuffer, entityRefs, {
+        onDiagnostic: (m) => diagnostics.push(m),
+      });
+      expect(store.schemaVersion).toBe('IFC4X3');
+      expect(store.sourceHeader?.schemaIdentifiers).toEqual([token]);
+      expect(diagnostics.filter((m) => m.startsWith('schema: '))).toEqual([
+        `schema: FILE_SCHEMA '${token}' is an IFC 4.4 draft, read with the IFC4X3 schema; IFC 4.4-only entities and attributes are not modelled`,
+      ]);
+    }
+  });
+
+  it('says nothing on the diagnostic channel for a released schema', async () => {
+    const { source, entityRefs } = scan(buildStep('IFC4X3_ADD2'));
+    const diagnostics: string[] = [];
+    await new ColumnarParser().parseLite(source.buffer.slice(0) as ArrayBuffer, entityRefs, {
+      onDiagnostic: (m) => diagnostics.push(m),
+    });
+    expect(diagnostics.filter((m) => m.startsWith('schema: '))).toEqual([]);
+  });
+
   it('falls back to IFC4 for an unrecognized schema token (matches none of the ladder substrings)', async () => {
     // Deliberately contains none of 'IFC5', 'IFC4X3', 'IFC4', 'IFC2X3' as
     // substrings, so this exercises the trailing `return 'IFC4'` default,

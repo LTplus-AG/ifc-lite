@@ -9889,6 +9889,7 @@
     "scaleMeasureValue: function",
     "scaledPropertyValue: function",
     "scanIfcEntities: function",
+    "schemaFromIdentifier: function",
     "secondsToIso8601Duration: function",
     "serializeScheduleToStep: function",
     "serializeValue: function",

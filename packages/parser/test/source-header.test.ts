@@ -19,7 +19,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { detectSchemaVersion, parseSourceHeader } from '../src/source-header.js';
+import { detectSchemaVersion, ifc4x4DraftIdentifier, parseSourceHeader, schemaFromIdentifier } from '../src/source-header.js';
 import { StepTextScan } from '../src/step-lexing.js';
 import { contiguousSourceBytes, type IfcSourceBytes } from '../src/source-bytes.js';
 
@@ -612,5 +612,26 @@ describe('the last-resort schema scan folds ASCII only (#3284)', () => {
       "FILE_DESCRIPTION(('exported by IFC5 Studio'),'2;1');\n" +
       'ENDSEC;\nDATA;\nENDSEC;\n';
     expect(detectSchemaVersion(enc(text), parseSourceHeader(enc(text)))).toBe('IFC5');
+  });
+});
+
+describe('schemaFromIdentifier reads IFC 4.4 drafts as IFC4X3', () => {
+  it('maps each identifier to its family', () => {
+    expect(schemaFromIdentifier('IFC4X4_DEV_20250101')).toBe('IFC4X3');
+    expect(schemaFromIdentifier(' ifc4x4_preview_20251120 ')).toBe('IFC4X3');
+    expect(schemaFromIdentifier('IFC4X3_ADD2')).toBe('IFC4X3');
+    expect(schemaFromIdentifier('IFC4X1')).toBe('IFC4');
+    expect(schemaFromIdentifier('IFC4X2')).toBe('IFC4');
+    expect(schemaFromIdentifier('IFC2X2_FINAL')).toBeUndefined();
+  });
+
+  it('names the draft identifier only when it is the one that chose the family', () => {
+    const header = (ids: string) => parseSourceHeader(new TextEncoder().encode(
+      `ISO-10303-21;HEADER;FILE_SCHEMA((${ids}));ENDSEC;DATA;ENDSEC;END-ISO-10303-21;`,
+    ));
+    expect(ifc4x4DraftIdentifier(header("'IFC4X4_DEV_20250101'"))).toBe('IFC4X4_DEV_20250101');
+    expect(ifc4x4DraftIdentifier(header("'X','IFC4X4_PREVIEW_20251120'"))).toBe('IFC4X4_PREVIEW_20251120');
+    expect(ifc4x4DraftIdentifier(header("'IFC4X3_ADD2','IFC4X4_DEV_20250101'"))).toBeUndefined();
+    expect(ifc4x4DraftIdentifier(undefined)).toBeUndefined();
   });
 });

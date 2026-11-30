@@ -311,30 +311,44 @@ export function parseSourceHeader(
   };
 }
 
+/** The IFC 4.4 draft prefix (`IFC4X4_DEV_20250101`, `IFC4X4_PREVIEW_...`). */
+const IFC4X4_DRAFT = 'IFC4X4';
+
 /**
- * Resolve one `FILE_SCHEMA` identifier to the schema version a store carries.
- *
- * Matched by PREFIX, longest first: the spellings that reach us in the wild
- * carry addendum/corrigendum suffixes (`IFC4X3_ADD2`, `IFC4X1`, `IFC2X3_TC1`),
- * and `IFC4X3` itself begins with `IFC4`, so the `IFC4X3` branch has to be
- * tried before the `IFC4` one. Returns `undefined` for an identifier naming no
- * schema we model, so the caller can keep looking.
+ * Identifier prefixes and their family, longest first (`IFC4X3` begins with
+ * `IFC4`). IFC 4.4 extends IFC4X3 additively, so its drafts read as IFC4X3.
+ * The Rust twin is `SchemaFamily::PREFIXES`; the shared vectors pin the two.
  */
+const SCHEMA_PREFIXES: ReadonlyArray<readonly [string, IfcStoreBase['schemaVersion']]> = [
+  ['IFC5', 'IFC5'],
+  [IFC4X4_DRAFT, 'IFC4X3'],
+  ['IFC4X3', 'IFC4X3'],
+  ['IFC4', 'IFC4'],
+  ['IFC2X3', 'IFC2X3'],
+];
+
 /**
  * The schema family a FILE_SCHEMA identifier names: `IFC4X3_ADD2` -> `IFC4X3`,
- * `IFC2X3_TC1` -> `IFC2X3`, `IFC4` -> `IFC4`. Undefined when no family matches.
- * The one rule for reading an identifier, shared with the per-schema attribute
- * lookups in `ifc-schema.ts`.
+ * `IFC2X3_TC1` -> `IFC2X3`, `IFC4X4_DEV_20250101` -> `IFC4X3`. Undefined when
+ * no family matches, so the caller can keep looking. The one rule for reading
+ * an identifier, shared with the per-schema attribute lookups in
+ * `ifc-schema.ts`.
  */
 export function schemaFromIdentifier(identifier: string): IfcStoreBase['schemaVersion'] | undefined {
   // ASCII fold, as Rust's `to_ascii_uppercase`: `toUpperCase()` maps the
   // dotless `ı` to `I`, so `('ıfc2x3')` resolved here and nowhere else (#7740).
   const token = asciiUpper(identifier.trim());
-  if (token.startsWith('IFC5')) return 'IFC5';
-  if (token.startsWith('IFC4X3')) return 'IFC4X3';
-  if (token.startsWith('IFC4')) return 'IFC4';
-  if (token.startsWith('IFC2X3')) return 'IFC2X3';
-  return undefined;
+  return SCHEMA_PREFIXES.find(([prefix]) => token.startsWith(prefix))?.[1];
+}
+
+/**
+ * The declared identifier that chose the family when it is an IFC 4.4 draft
+ * read as IFC4X3, else undefined. Lets the parser say so on its diagnostic
+ * channel; the identifier itself is kept verbatim for re-export.
+ */
+export function ifc4x4DraftIdentifier(header: IfcSourceHeader | undefined): string | undefined {
+  const chosen = header?.schemaIdentifiers.find(id => schemaFromIdentifier(id) !== undefined);
+  return chosen !== undefined && asciiUpper(chosen.trim()).startsWith(IFC4X4_DRAFT) ? chosen : undefined;
 }
 
 /** Upper-case the ASCII letters and nothing else. See `detectSchemaVersion`. */
@@ -390,10 +404,5 @@ export function detectSchemaVersion(
   // where it was not in the record scan.
   const headerText = asciiUpper(src.decodeUtf8(0, headerEnd));
 
-  if (headerText.includes('IFC5')) return 'IFC5';
-  if (headerText.includes('IFC4X3')) return 'IFC4X3';
-  if (headerText.includes('IFC4')) return 'IFC4';
-  if (headerText.includes('IFC2X3')) return 'IFC2X3';
-
-  return 'IFC4'; // Default fallback
+  return SCHEMA_PREFIXES.find(([prefix]) => headerText.includes(prefix))?.[1] ?? 'IFC4';
 }

@@ -248,7 +248,8 @@ impl Grid {
 /// when one loop fills its box, else constrained Delaunay over the ring
 /// points and the grid points not deep inside the full cells, with the full
 /// cells' outline joining the rings as constraints and the triangles inside
-/// an odd number of them kept. `None` when the triangulation fails.
+/// an odd number of them kept. `None` when the triangulation fails or
+/// spends its work allowance.
 fn mesh_band(grid: &Grid, points: &[Point2<f64>], xyz: &[Point3<f64>], mut constraints: Vec<(usize, usize)>, flat_rings: &[Vec<Point2<f64>>], indices: &mut Vec<u32>) -> Option<()> {
     let (nx, ny) = (grid.nx, grid.ny);
     // One loop with every cell one in from its box full (a loop round the
@@ -295,7 +296,9 @@ fn mesh_band(grid: &Grid, points: &[Point2<f64>], xyz: &[Point3<f64>], mut const
     }
     let band_points: Vec<Point2<f64>> = band.iter().map(|&g| points[g]).collect();
     let band_constraints: Vec<(usize, usize)> = constraints.iter().map(|&(a, b)| (local[a], local[b])).collect();
-    let (_, triangles) = crate::cdt::triangulate_pslg(&band_points, &band_constraints)?;
+    // The constraints come from file-supplied loops, so the build is held to
+    // a work allowance; past it the face keeps the untrimmed grid.
+    let (_, triangles) = crate::cdt::triangulate_pslg_within_budget(&band_points, &band_constraints)?;
     let inside = inside_triangles(&triangles, &band_constraints);
     for (k, t) in triangles.chunks_exact(3).enumerate() {
         let keep = match &inside {

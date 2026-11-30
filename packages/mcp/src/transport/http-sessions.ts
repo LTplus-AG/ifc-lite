@@ -40,8 +40,13 @@ export class SessionTable {
   private readonly sessions = new Map<string, Session>();
   /** Sessions whose factory call is in flight: not yet in `sessions`, but already spoken for. */
   private building = 0;
-  /** Set by close. */
+  /** Set by close, cleared by reopen. */
   private closed = false;
+  /**
+   * Counts close() calls. A build compares it across its factory await, so one
+   * that started before a close() is refused even if reopen() ran since.
+   */
+  private generation = 0;
   /** Principal servers being built: concurrent first requests of one principal share the build. */
   private principalBuilds: Array<{ scope: AuthScope; session: Promise<Session | Refusal> }> = [];
 
@@ -111,15 +116,19 @@ export class SessionTable {
     this.closed = false;
   }
 
-  /** Ends every session: a build that finishes afterwards is refused until `reopen`. */
+  /** Ends every session; a build in flight is refused when it finishes, even after `reopen`. */
   close(): void {
     this.closed = true;
+    this.generation++;
+    // Not joinable after reopen: those builds will be refused as 'closed'.
+    this.principalBuilds = [];
     for (const id of this.sessions.keys()) this.end(id);
   }
 
   private async build(scope: AuthScope, stateless: boolean): Promise<Session | Refusal> {
     if (this.closed) return 'closed';
     if (!this.makeRoom()) return 'capacity';
+    const generation = this.generation;
     const id = randomUUID();
     // The factory may await, so concurrent opens would each pass the
     // capacity check above; count the ones still building.
@@ -135,9 +144,10 @@ export class SessionTable {
     // no disposal) — refuse the deployment bug instead of running unsafe.
     // Its server is never released: such a factory may hand back one it shares.
     const ours = server.sessionId === id;
-    // The transport closed while the factory ran: never attach a server nothing
-    // will end, and release what the factory opened for us, as end() would.
-    if (this.closed) {
+    // The transport closed while the factory ran (and may have reopened since):
+    // never attach a server from before the close, and release what the
+    // factory opened for us, as end() would.
+    if (this.closed || generation !== this.generation) {
       if (ours) release(server);
       return 'closed';
     }

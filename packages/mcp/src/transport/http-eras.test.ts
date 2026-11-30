@@ -328,6 +328,50 @@ describe('HttpTransport: 2026-07-28 principal servers', () => {
     } finally { await f.transport.close(); }
   });
 
+  it('a build from before close() is refused even if listen() ran before it finished (PR #12105 review)', async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let builds = 0;
+    let attached = 0;
+    const transport = new HttpTransport({
+      port: 0, host: '127.0.0.1', maxSessions: 1,
+      authenticator: new BearerTokenAuth(new Map([['alice-token', ALICE], ['mallory-token', MALLORY]])),
+      sessionFactory: {
+        build: async (scope, sessionId) => {
+          builds++;
+          if (builds === 1) await gate;
+          const server = createMCPServer({ version: '0', scope, sessionId });
+          const attach = server.attach.bind(server);
+          server.attach = (sink) => { attached++; attach(sink); };
+          return server;
+        },
+      },
+    });
+    await transport.listen();
+    try {
+      // The client leaves while its principal server is still being built, so close() can finish.
+      const gone = new AbortController();
+      const stale = post(transport.port() as number, 'alice-token', modernBody('tools/list'), {}, gone.signal).catch(() => null);
+      for (let i = 0; i < 400 && builds === 0; i++) await new Promise((r) => setTimeout(r, 5));
+      expect(builds).toBe(1);
+      gone.abort();
+      await stale;
+      await transport.close();
+      await transport.listen();
+      release();
+      // Let the stale build finish and hit the generation check.
+      await new Promise((r) => setTimeout(r, 20));
+      // The stale build took no slot: with maxSessions 1 a new principal still fits.
+      expect(attached).toBe(0);
+      const fresh = await post(transport.port() as number, 'mallory-token', modernBody('tools/list'));
+      expect(fresh.status).toBe(200);
+      expect(attached).toBe(1);
+    } finally {
+      release();
+      await transport.close();
+    }
+  });
+
   it('serves again after close() and listen()', async () => {
     const f = await start();
     await f.transport.close();

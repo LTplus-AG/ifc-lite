@@ -384,5 +384,8 @@ it('#12083: a .gltf picked with its .bin opens as a capture (the bundle step pac
   assert.deepEqual(await inspect(packed), { kind: 'capture', format: 'gltf-splat', count: 4, shDegree: 0 });
   // The packed rows decode exactly like the original GLB's.
   const [fromBundle, direct] = await Promise.all([decodeGaussianFile(packed), decodeGaussianFile(file(bytes))]);
+  assert.deepEqual(Object.keys(fromBundle.columns).sort(), Object.keys(direct.columns).sort());
   for (const name of Object.keys(direct.columns)) close(fromBundle.columns[name], direct.columns[name], 0, name);
+  close(fromBundle.decodeOrigin, direct.decodeOrigin, 0, 'decodeOrigin');
+  close(fromBundle.sourceTransform!, direct.sourceTransform!, 0, 'sourceTransform');
 });

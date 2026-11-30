@@ -16,7 +16,7 @@ import { RaycastEngine } from './raycast-engine.js';
 import { Camera } from './camera.js';
 import { Scene } from './scene.js';
 import { ManualIdleHost } from './snap-idle-test-host.js';
-import { cornerOcclusion, MAX_PROBES, type VisibilityProbe } from './snap-corner-occlusion.js';
+import { cornerOcclusion, type VisibilityProbe } from './snap-corner-occlusion.js';
 import type { Mesh } from './types.js';
 
 (globalThis as Record<string, unknown>).GPUBufferUsage = { COPY_DST: 1, INDEX: 2, VERTEX: 4 };
@@ -53,10 +53,12 @@ function sceneWith(...boxes: MeshData[]): Scene {
 const canvas = { width: 800, height: 600, getBoundingClientRect: () => ({ width: 800, height: 600 }) } as unknown as HTMLCanvasElement;
 const lock = { edge: null, meshExpressId: null, lockStrength: 0 };
 
-function pickNear(scene: Scene, camera: Camera, corner: { x: number; y: number; z: number }, offset: { x: number; y: number }) {
+function pickNear(scene: Scene, camera: Camera, corner: { x: number; y: number; z: number }, offset: { x: number; y: number },
+  prepare?: (engine: RaycastEngine, cursor: { x: number; y: number }) => void) {
   const at = camera.projectToScreen(corner, 800, 600)!;
   const host = new ManualIdleHost();
   const engine = new RaycastEngine(camera, scene, canvas);
+  prepare?.(engine, { x: at.x + offset.x, y: at.y + offset.y });
   const options = { snapOptions: { snapToVertices: true, snapToEdges: true, snapToFaces: true,
     screenCornerSnap: { settleMs: 0, idleHost: host } } };
   const run = () => engine.raycastSceneMagnetic(at.x + offset.x, at.y + offset.y, lock, options);
@@ -100,6 +102,15 @@ describe('screen-corner occlusion against the surface under the cursor (#12130)'
     assert.equal(result.intersection?.expressId, 1, 'the cursor is on the floor');
     assert.equal(result.snapTarget?.type, 'vertex', 'the far floor corner was rejected as hidden');
     assert.deepEqual(result.snapTarget?.position, { x: 20, y: 0, z: -20 });
+  });
+
+  it('a released scene read back for the cursor ray alone casts no visibility ray elsewhere: the depth rule stands', () => {
+    // As above, but with readback coverage for the cursor: a ray through the far corner could miss released surfaces.
+    const floor = makeBox(1, [-20, -0.3, -20], [20, 0, 20]);
+    const result = pickNear(sceneWith(floor), perspective(5, 40), { x: 20, y: 0, z: -20 }, { x: -2, y: 4 },
+      (engine, cursor) => engine.setReadbackMeshes([], cursor));
+    assert.equal(result.intersection?.expressId, 1, 'the cursor is on the floor');
+    assert.notEqual(result.snapTarget?.type, 'vertex', 'a resident-only ray outside the readback coverage decided the corner');
   });
 
   it('above the surface under the cursor, the depth along the cursor ray still decides', () => {
@@ -160,13 +171,13 @@ describe('the occlusion rule itself (#12130 review cases)', () => {
     assert.equal(casts, 2);
   });
 
-  it('casts at most MAX_PROBES rays per pick and each point once; past that the depth rule stands', () => {
+  it('casts at most four rays per pick and each point once; past that the depth rule stands', () => {
     let casts = 0;
     const hidden = rule({ x: 0, y: 2, z: 0 }, up, () => { casts++; return { hit: 10, depth: 10 }; });
-    const verdicts = Array.from({ length: MAX_PROBES + 3 }, (_, i) => hidden(0, 3.5 + i, 0, 2));
+    const verdicts = Array.from({ length: 7 }, (_, i) => hidden(0, 3.5 + i, 0, 2));
     hidden(0, 3.5, 0, 2);
-    assert.equal(casts, MAX_PROBES);
-    assert.deepEqual(verdicts, [...Array(MAX_PROBES).fill(false), true, true, true]);
+    assert.equal(casts, 4, 'the cap is four rays per pick');
+    assert.deepEqual(verdicts, [false, false, false, false, true, true, true], 'the fifth candidate on has no ray left');
     // 2 cm under the floor plane but inside the depth slack: main showed it, and so does a pick out of rays.
     assert.equal(hidden(0, 2.05, -0.02, 2), false);
   });

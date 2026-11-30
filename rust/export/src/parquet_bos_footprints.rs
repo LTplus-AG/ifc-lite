@@ -2,10 +2,11 @@
 //! The opt-in GeoParquet footprint columns of the BOS `Entities` table
 //! ([`super::export_bos_with_footprints`]).
 //!
-//! `Footprint` is each element's outline seen from above: the exact union of
-//! its projected mesh triangles, computed by the CityJSON LoD0 footprint code
-//! (convex hull for a mesh too dense to outline; elements with one are
-//! counted in `Metadata.json`). WKB Polygon or MultiPolygon, 2D; null for an entity with
+//! `Footprint` is each element's outline seen from above: the union of its
+//! projected mesh triangles, computed by the CityJSON LoD0 footprint code,
+//! with near-collinear vertices within 0.5 mm dropped (convex hull for a
+//! mesh too dense to outline; elements with one are counted in
+//! `Metadata.json`). Void volumes (openings) get none: they cut, not build. WKB Polygon or MultiPolygon, 2D; null for an entity with
 //! no placed mesh, or one whose meshes cannot be exported or project to no area or
 //! only to slivers (counted in `Metadata.json` warnings). `FootprintBbox` is its
 //! `{xmin, ymin, xmax, ymax}` covering struct, null exactly when it is.
@@ -48,8 +49,9 @@ use serde_json::{json, Value};
 
 use crate::cityjson::footprint::{footprint, Shape};
 use crate::cityjson::georef::{try_resolve, OutputFrame};
+use crate::error::ExportError;
 use crate::mesh_input::GEOM_CLASS_ORPHAN_TYPE;
-use crate::scene_input::mesh_emittable;
+use crate::scene_input::{is_void_volume, mesh_emittable};
 
 pub(super) const COLUMN: &str = "Footprint";
 pub(super) const BBOX_COLUMN: &str = "FootprintBbox";
@@ -89,7 +91,7 @@ impl Footprints {
         // placement, so its outline would sit at the map origin.
         for m in meshes
             .iter()
-            .filter(|m| m.geometry_class != GEOM_CLASS_ORPHAN_TYPE)
+            .filter(|m| m.geometry_class != GEOM_CLASS_ORPHAN_TYPE && !is_void_volume(&m.ifc_type))
         {
             by_element.entry(m.express_id).or_default().push(m);
         }
@@ -146,11 +148,19 @@ impl Footprints {
     pub(super) fn columns(
         &self,
         ids: impl Iterator<Item = u32>,
-    ) -> (Vec<(Field, ArrayRef)>, String) {
+    ) -> Result<(Vec<(Field, ArrayRef)>, String), ExportError> {
         let rows: Vec<Option<&Vec<Shape>>> = ids.map(|id| self.shapes.get(&id)).collect();
         let wkb: Vec<Option<Vec<u8>>> = rows.iter().map(|r| r.map(|s| wkb(s))).collect();
         let boxes: Vec<Option<[f64; 4]>> = rows.iter().map(|r| r.map(|s| bbox(s))).collect();
 
+        // Arrow's Binary offsets are i32: refuse rather than panic past them.
+        let total: usize = wkb.iter().flatten().map(Vec::len).sum();
+        if i32::try_from(total).is_err() {
+            return Err(ExportError::Serialization {
+                stage: "footprint column",
+                detail: format!("{total} bytes of WKB exceed the column's 2 GiB offset range"),
+            });
+        }
         let geom_field = Field::new(COLUMN, DataType::Binary, true);
         let geom = BinaryArray::from_iter(wkb.iter().map(|w| w.as_deref()));
 
@@ -171,13 +181,13 @@ impl Footprints {
         let bbox_col = StructArray::new(fields, children, Some(valid));
 
         let geo = self.geo_metadata(&rows, &boxes);
-        (
+        Ok((
             vec![
                 (geom_field, Arc::new(geom) as ArrayRef),
                 (bbox_field, Arc::new(bbox_col) as ArrayRef),
             ],
             geo,
-        )
+        ))
     }
 
     fn geo_metadata(&self, rows: &[Option<&Vec<Shape>>], boxes: &[Option<[f64; 4]>]) -> String {

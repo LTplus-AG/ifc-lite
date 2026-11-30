@@ -23,14 +23,19 @@ pub fn parse_wkb(b: &[u8]) -> Vec<Polygon> {
             .map(|_| {
                 let n = u32::from_le_bytes(b[*at..*at + 4].try_into().unwrap());
                 *at += 4;
-                (0..n)
+                let ring: Vec<[f64; 2]> = (0..n)
                     .map(|_| {
                         let f = |k: usize| f64::from_le_bytes(b[k..k + 8].try_into().unwrap());
                         let p = [f(*at), f(*at + 8)];
                         *at += 16;
                         p
                     })
-                    .collect()
+                    .collect();
+                assert!(
+                    ring.len() >= 4 && ring.first() == ring.last(),
+                    "unclosed ring {ring:?}"
+                );
+                ring
             })
             .collect()
     };

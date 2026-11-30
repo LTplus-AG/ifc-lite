@@ -116,7 +116,7 @@ fn entities_table(model: &ExportModel, footprints: Option<&Footprints>) -> Resul
 
     // Appended after the BOS columns, so readers that select by name or
     // position see the table they always did.
-    let (extra, geo) = footprints.columns(model.entities.iter().map(|e| e.express_id));
+    let (extra, geo) = footprints.columns(model.entities.iter().map(|e| e.express_id))?;
     let mut fields: Vec<_> = batch.schema().fields().iter().cloned().collect();
     let mut columns = batch.columns().to_vec();
     for (field, column) in extra {
@@ -322,19 +322,14 @@ pub fn export_bos_with_footprints(content: &[u8], opts: &ParquetBosOptions) -> R
 
 fn write_bos(content: &[u8], opts: &ParquetBosOptions, with_footprints: bool) -> Result<Vec<u8>, ExportError> {
     let model = build_export_model(content);
-    // One geometry pass for both the mesh tables and the footprints.
-    let pass = (opts.include_geometry || with_footprints)
-        .then(|| process(content, &ProcessingRequest::full_pass().layer_slicing(opts.layer_slicing), &mut ()));
-    let footprints = pass
-        .as_ref()
-        .filter(|_| with_footprints)
-        .map(|r| Footprints::build(content, &r.meshes, r.frame, model.entities.iter().map(|e| e.express_id)));
-    let geometry = match pass.as_ref().filter(|_| opts.include_geometry) {
-        Some(result) => Some((geometry_tables_from_meshes(&result.meshes)?, result.frame)),
-        None => None,
-    };
-    // The meshes are not needed past here; free them before the zip grows.
-    drop(pass);
+    let run = || process(content, &ProcessingRequest::full_pass().layer_slicing(opts.layer_slicing), &mut ());
+    // Footprints need the meshes before Entities is written, and share the
+    // pass with the mesh tables. Without them the pass runs after the
+    // property tables, so no geometry is held while those encode.
+    let mut pass = with_footprints.then(run);
+    let footprints =
+        pass.as_ref().map(|r| Footprints::build(content, &r.meshes, r.frame, model.entities.iter().map(|e| e.express_id)));
+    pass = pass.filter(|_| opts.include_geometry);
 
     let cursor = std::io::Cursor::new(Vec::new());
     let mut zip = zip::ZipWriter::new(cursor);
@@ -354,7 +349,11 @@ fn write_bos(content: &[u8], opts: &ParquetBosOptions, with_footprints: bool) ->
     add(&mut zip, "Quantities.parquet", &quantities_table(&model)?)?;
 
     let (mut vcount, mut tricount, mut frame) = (0usize, 0usize, None);
-    if let Some(((vb, ib, mb, vc, tc), baked_in)) = geometry {
+    if opts.include_geometry {
+        let result = pass.take().unwrap_or_else(run);
+        let (vb, ib, mb, vc, tc) = geometry_tables_from_meshes(&result.meshes)?;
+        let baked_in = result.frame;
+        drop(result);
         add(&mut zip, "VertexBuffer.parquet", &vb)?;
         add(&mut zip, "IndexBuffer.parquet", &ib)?;
         add(&mut zip, "Meshes.parquet", &mb)?;

@@ -458,8 +458,9 @@ The Rust `.bos` writer (feature `parquet-bos`) adds two columns to
 `export_bos`:
 
 - `Footprint`: each element's outline seen from above, as WKB Polygon or
-  MultiPolygon (2D, OGC-valid). Null when the entity has no placed
-  geometry (a type without occurrences included), or when its meshes are
+  MultiPolygon (2D, OGC-valid). Null for openings (they cut, not build),
+  when the entity has no placed geometry (a type without occurrences
+  included), or when its meshes are
   all unexportable (non-finite values, broken indices), have no plan area
   (a vertical surface without thickness) or project only to slivers under
   0.5 mm. Elements with meshes but no footprint are counted in

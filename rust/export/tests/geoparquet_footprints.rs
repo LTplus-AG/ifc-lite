@@ -7,7 +7,7 @@
 //! The bridge's railing (entity 156) is a rail with posts whose edges lie
 //! along the rail's. The shared outline code simplifies ring by ring, which
 //! left the posts overlapping the rail until the footprint writer's final
-//! OGC pass. Exact predicates, so a crossing at a grazing angle is not
+//! OGC pass (#12099). Exact predicates, so a crossing at a grazing angle is not
 //! missed. The revert oracle reaches these through the declared mutations in
 //! `tests/evidence/geoparquet-footprints-*`: the module tests behind the
 //! `parquet-bos` gate are not attributable to a cargo target.
@@ -197,6 +197,16 @@ fn assert_ogc_valid(id: u32, polys: &[Polygon]) {
                 inside(m, &poly[0]) || on_boundary(m, &poly[0])
             });
             assert!(inner, "entity {id}: a hole leaves its exterior");
+            // A hole inside another hole of the same polygon bounds nothing.
+            for other in poly[1..].iter().filter(|o| !std::ptr::eq(*o, hole)) {
+                let nested = hole.windows(2).any(|w| {
+                    interior(
+                        [(w[0][0] + w[1][0]) / 2.0, (w[0][1] + w[1][1]) / 2.0],
+                        other,
+                    )
+                });
+                assert!(!nested, "entity {id}: a hole lies inside another hole");
+            }
         }
     }
     let edges: Vec<([f64; 2], [f64; 2])> = rings
@@ -220,8 +230,10 @@ fn assert_ogc_valid(id: u32, polys: &[Polygon]) {
             // Parts may touch at points; an edge midpoint strictly inside
             // another part's area (inside its exterior, not inside a hole:
             // an island in a hole is valid) means they overlap.
-            let in_area =
-                |m: [f64; 2]| interior(m, &q[0]) && !q[1..].iter().any(|h| interior(m, h));
+            // Points on a hole's boundary are outside the area too.
+            let in_area = |m: [f64; 2]| {
+                interior(m, &q[0]) && !q[1..].iter().any(|h| inside(m, h) || on_boundary(m, h))
+            };
             let overlap = i != j
                 && p[0]
                     .windows(2)
@@ -231,7 +243,7 @@ fn assert_ogc_valid(id: u32, polys: &[Polygon]) {
     }
 }
 
-/// The validity check accepts an island inside another part's hole (CodeRabbit).
+/// The validity check accepts an island inside another part's hole (CodeRabbit, #12099).
 #[test]
 fn an_island_in_a_hole_is_valid() {
     let square = |o: f64, s: f64| vec![[o, o], [o + s, o], [o + s, o + s], [o, o + s], [o, o]];
@@ -241,7 +253,7 @@ fn an_island_in_a_hole_is_valid() {
 }
 
 /// Parts touching at one point, where one part's edge midpoint is the
-/// other's vertex, do not overlap (CodeRabbit).
+/// other's vertex, do not overlap (CodeRabbit, #12099).
 #[test]
 fn parts_touching_at_a_vertex_are_valid() {
     let square = vec![[0.0, 0.0], [2.0, 0.0], [2.0, 2.0], [0.0, 2.0], [0.0, 0.0]];
@@ -250,10 +262,35 @@ fn parts_touching_at_a_vertex_are_valid() {
 }
 
 /// Parts sharing an edge are one polygon written as two: invalid
-/// (CodeRabbit).
+/// (CodeRabbit, #12099).
 #[test]
 #[should_panic(expected = "share a segment")]
 fn parts_sharing_an_edge_are_invalid() {
     let unit = |x: f64| vec![[x, 0.0], [x + 1.0, 0.0], [x + 1.0, 1.0], [x, 1.0], [x, 0.0]];
     assert_ogc_valid(0, &[vec![unit(0.0)], vec![unit(1.0)]]);
+}
+
+/// Holes nested in one another are invalid; an island touching a concave
+/// hole corner at one point is valid (CodeRabbit, #12099).
+#[test]
+fn nested_holes_are_invalid_and_corner_islands_valid() {
+    let ring = |pts: &[[f64; 2]]| {
+        let mut r = pts.to_vec();
+        r.push(pts[0]);
+        r
+    };
+    let exterior = ring(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]);
+    let hole = ring(&[
+        [2.0, 2.0],
+        [2.0, 5.0],
+        [5.0, 5.0],
+        [5.0, 8.0],
+        [8.0, 8.0],
+        [8.0, 2.0],
+    ]);
+    let island = ring(&[[4.0, 4.0], [6.0, 4.0], [6.0, 6.0]]);
+    assert_ogc_valid(0, &[vec![exterior.clone(), hole.clone()], vec![island]]);
+    let inner = ring(&[[6.0, 3.0], [6.0, 4.0], [7.0, 4.0], [7.0, 3.0]]);
+    let nested = std::panic::catch_unwind(|| assert_ogc_valid(0, &[vec![exterior, hole, inner]]));
+    assert!(nested.is_err(), "a hole inside another hole must fail");
 }

@@ -304,16 +304,18 @@ fn wkb_writes_a_multipolygon_with_holes_and_closed_rings() {
         assert_eq!(ring.first(), ring.last());
     }
     assert!((area(&polys[0][0]) - 9.0).abs() < 1e-12 && (area(&polys[0][1]) + 1.0).abs() < 1e-12);
+    let single = wkb(&shapes[1..]);
     assert_eq!(
-        parse_wkb(&wkb(&shapes[1..])).len(),
-        1,
-        "one shape is a Polygon"
+        single[1..5],
+        3u32.to_le_bytes(),
+        "one shape is a Polygon, not a MultiPolygon of one"
     );
+    assert_eq!(parse_wkb(&single).len(), 1);
 }
 
 /// A hole that the ring simplification pushed past its exterior: the part of
 /// the hole outside the outline winds -1. It is dropped, not filled (as
-/// `FillRule::NonZero` would: 64 m² instead of 52).
+/// `FillRule::NonZero` would: 64 m² instead of 52). #12099.
 #[test]
 fn a_hole_poking_out_of_its_exterior_adds_no_area() {
     let exterior = vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]];
@@ -359,17 +361,23 @@ fn an_element_without_plan_area_is_counted_not_written() {
         vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0],
     );
     broken.normals.truncate(3);
-    // An orphan type's map is not placed: no footprint, and not counted.
+    // An orphan type's map is not placed, and an opening cuts rather than
+    // builds: no footprint for either, and neither is counted (#12099).
     let mut orphan_type = quad(
         4,
         vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0],
     );
     orphan_type.geometry_class = crate::mesh_input::GEOM_CLASS_ORPHAN_TYPE;
+    let mut opening = quad(
+        5,
+        vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0],
+    );
+    opening.ifc_type = "IfcOpeningElement".into();
     let fp = footprints::Footprints::build(
         b"",
-        &[vertical, flat, broken, orphan_type],
+        &[vertical, flat, broken, orphan_type, opening],
         MeshFrame::RawIfc,
-        [1, 2, 3, 4].into_iter(),
+        [1, 2, 3, 4, 5].into_iter(),
     );
     let summary = fp.summary();
     assert_eq!(summary["elements"], 1);

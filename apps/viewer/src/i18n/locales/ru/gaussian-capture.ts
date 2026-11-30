@@ -8,6 +8,7 @@ export const gaussianCaptureRu = {
   "gaussianCapture.kind": "Гауссов захват",
   "gaussianCapture.format.gaussianPly": "Gaussian PLY",
   "gaussianCapture.format.splat": ".splat",
+  "gaussianCapture.format.gltf": "glTF",
   "gaussianCapture.heading.capture": "Захват",
   "gaussianCapture.heading.limitations": "Ограничения",
   "gaussianCapture.upAxis": "Вертикальная ось источника",

@@ -18,6 +18,7 @@ export const gaussianCaptureFr = {
   "gaussianCapture.kind": "Capture gaussienne",
   "gaussianCapture.format.gaussianPly": "PLY gaussien",
   "gaussianCapture.format.splat": ".splat",
+  "gaussianCapture.format.gltf": "glTF",
   "gaussianCapture.heading.capture": "Capture",
   "gaussianCapture.heading.limitations": "Limites",
   "gaussianCapture.upAxis": "Axe vertical de la source",

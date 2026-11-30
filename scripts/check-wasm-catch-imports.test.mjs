@@ -2,9 +2,19 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+// Drives the CLI only, as CI runs it, so the test needs nothing from the
+// script's module surface.
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
-import { ALLOWED, directCalls, functionImports, leakingImports } from './check-wasm-catch-imports.mjs';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { after, test } from 'node:test';
+
+const script = join(dirname(fileURLToPath(import.meta.url)), 'check-wasm-catch-imports.mjs');
+const work = mkdtempSync(join(tmpdir(), 'catch-imports-'));
+after(() => rmSync(work, { recursive: true, force: true }));
 
 const bytes = text => [...new TextEncoder().encode(text)];
 const name = text => [bytes(text).length, ...bytes(text)];
@@ -29,36 +39,53 @@ const module = Uint8Array.from([
 
 const caught = (field, statement) =>
   `        ${field}: function() { return handleError(function (arg0, arg1) {\n            const ret = ${statement};\n            return ret;\n        }, arguments); },\n`;
-const glue = caught('__wbg_leak_0123456789abcdef', 'host(arg0)')
+const uncaught = field => `        ${field}: function(arg0) {\n            const ret = arg0;\n            return ret;\n        },\n`;
+const glue = ({ caughtLeak = true, get = 'Reflect.get(arg0, arg1)' } = {}) =>
+  (caughtLeak ? caught('__wbg_leak_0123456789abcdef', 'host(arg0)') : uncaught('__wbg_leak_0123456789abcdef'))
   + caught('__wbg_flag_0123456789abcdef', 'arg0 > 0')
-  + '        __wbg_plain_0123456789abcdef: function(arg0) {\n            const ret = arg0;\n            return ret;\n        },\n'
-  + caught('__wbg_get_0123456789abcdef', 'Reflect.get(arg0, arg1)');
+  + uncaught('__wbg_plain_0123456789abcdef') + caught('__wbg_get_0123456789abcdef', get);
 
-test('reads every function import with its result type', () => {
-  assert.equal(new WebAssembly.Module(module).constructor, WebAssembly.Module, 'fixture is a valid module');
-  assert.deepEqual(functionImports(module).map(({ name, returnsExternref }) => [name, returnsExternref]), [
-    ['__wbg_leak_0123456789abcdef', true],
-    ['__wbg_flag_0123456789abcdef', false],
-    ['__wbg_plain_0123456789abcdef', true],
-    ['__wbg_get_0123456789abcdef', true],
-  ]);
+let cases = 0;
+/** One bundle directory `<dir>` holding x_bg.wasm and x.js, plus an empty Rust source root. */
+function check(dir, js, rust = {}) {
+  const root = join(work, String(cases++));
+  mkdirSync(join(root, 'bundles', dir), { recursive: true });
+  writeFileSync(join(root, 'bundles', dir, 'x_bg.wasm'), module);
+  writeFileSync(join(root, 'bundles', dir, 'x.js'), js);
+  mkdirSync(join(root, 'src'));
+  for (const [file, text] of Object.entries(rust)) writeFileSync(join(root, 'src', file), text);
+  const run = spawnSync(process.execPath, [script, '--bundles', join(root, 'bundles'), '--sources', join(root, 'src')],
+    { encoding: 'utf8' });
+  const errors = run.stderr.split('\n').filter(line => line.startsWith('::error'));
+  return { stdout: run.stdout.trim(), status: run.status, errors };
+}
+
+test('the fixture is a valid module', () => {
+  assert.ok(new WebAssembly.Module(module) instanceof WebAssembly.Module);
 });
 
-test('flags caught externref imports, not primitives or uncaught ones', () => {
-  assert.deepEqual(leakingImports(glue, module).map(({ name }) => name),
+test('flags caught externref imports, not primitive-returning or uncaught ones', () => {
+  const run = check('pkg', glue());
+  assert.equal(run.stdout, 'pkg: 2 leaking caught import(s)');
+  assert.equal(run.status, 1);
+  assert.deepEqual(run.errors.map(line => line.match(/__wbg_\w+/)[0]),
     ['__wbg_leak_0123456789abcdef', '__wbg_get_0123456789abcdef']);
 });
 
-test('an allowed js-sys import passes only with its exact statement', () => {
-  assert.deepEqual(leakingImports(glue, module, ALLOWED['pkg-diff']).map(({ name }) => name),
-    ['__wbg_leak_0123456789abcdef']);
-  const other = glue.replace('Reflect.get(arg0, arg1)', 'Reflect.get(arg1, arg0)');
-  assert.deepEqual(leakingImports(other, module, ALLOWED['pkg-diff']).map(({ name }) => name),
-    ['__wbg_leak_0123456789abcdef', '__wbg_get_0123456789abcdef']);
+test('a bundle allowlist passes a js-sys import only with its exact statement', () => {
+  assert.equal(check('pkg-diff', glue()).stdout, 'pkg-diff: 1 leaking caught import(s)');
+  assert.equal(check('pkg-diff-decode-test', glue()).stdout, 'pkg-diff-decode-test: 1 leaking caught import(s)');
+  assert.equal(check('pkg-diff', glue({ get: 'Reflect.get(arg1, arg0)' })).stdout, 'pkg-diff: 2 leaking caught import(s)');
 });
 
-test('finds direct js-sys catch calls in Rust source, not comments or lookalikes', () => {
-  const source = [
+test('a bundle without caught externref imports passes', () => {
+  const run = check('pkg-diff', glue({ caughtLeak: false }));
+  assert.equal(run.stdout, 'pkg-diff: no leaking caught imports');
+  assert.equal(run.status, 0);
+});
+
+test('fails on direct js-sys catch calls in Rust source, not comments, lookalikes or exempt files', () => {
+  const direct = [
     'let a = js_sys::Reflect::get(&o, &k)?;',
     'let b = Reflect::get_u32(&o, 1)?;',
     'on_event.call1(&JsValue::NULL, &event)?;',
@@ -69,5 +96,10 @@ test('finds direct js-sys catch calls in Rust source, not comments or lookalikes
     'let d = crate::js_catch::reflect_get(&o, &k)?;',
     'Reflect::set(&o, &k, &v)?;',
   ].join('\n');
-  assert.deepEqual(directCalls(source).map(hit => hit.split(':')[0]), ['1', '2', '3', '4', '5']);
+  const run = check('pkg-diff', glue({ caughtLeak: false }),
+    { 'host.rs': direct, 'js_catch.rs': direct, 'host_tests.rs': direct });
+  assert.equal(run.stdout, 'pkg-diff: no leaking caught imports');
+  assert.equal(run.status, 1);
+  assert.deepEqual(run.errors.map(line => line.match(/\((\d+): /)[1]), ['1', '2', '3', '4', '5']);
+  assert.ok(run.errors.every(line => line.includes('host.rs')), 'only the non-exempt file is reported');
 });

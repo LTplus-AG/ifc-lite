@@ -14,9 +14,13 @@
  * The glue cannot tell our own call of an allowed js-sys import from js-sys's,
  * so it also fails on a direct call of a js-sys catch function in the Rust that
  * builds those bundles.
+ *
+ *   node scripts/check-wasm-catch-imports.mjs [--bundles <dir>] [--sources <dir>]...
+ * `--bundles` replaces packages/wasm as the directory holding the pkg* bundles;
+ * each `--sources` replaces the default Rust source roots (repo-relative).
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { dirname, join, relative } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMainEntry } from './lib/is-main-entry.mjs';
 
@@ -146,10 +150,15 @@ function rustFiles(dir) {
   });
 }
 
-function main() {
+function option(argv, name) {
+  return argv.flatMap((arg, index) => (arg === name && index + 1 < argv.length ? [argv[index + 1]] : []));
+}
+
+function main(argv) {
   const repo = join(dirname(fileURLToPath(import.meta.url)), '..');
+  const sources = option(argv, '--sources');
   let failed = false;
-  for (const path of SOURCES.flatMap(dir => rustFiles(join(repo, dir)))) {
+  for (const path of (sources.length ? sources : SOURCES).flatMap(dir => rustFiles(resolve(repo, dir)))) {
     const file = relative(repo, path);
     if (EXEMPT.test(file)) continue;
     for (const hit of directCalls(readFileSync(path, 'utf8'))) {
@@ -157,14 +166,14 @@ function main() {
       failed = true;
     }
   }
-  const root = join(repo, 'packages', 'wasm');
+  const root = resolve(option(argv, '--bundles')[0] ?? join(repo, 'packages', 'wasm'));
   const bundles = readdirSync(root).filter(dir => dir.startsWith('pkg')).flatMap(dir => {
     const wasm = readdirSync(join(root, dir)).find(file => file.endsWith('_bg.wasm'));
     const glue = wasm && join(root, dir, wasm.replace(/_bg\.wasm$/, '.js'));
     return wasm && existsSync(glue) ? [{ dir, glue, wasm: join(root, dir, wasm) }] : [];
   });
   if (!bundles.length) {
-    console.error('check-wasm-catch-imports: no built bundle under packages/wasm; run bash scripts/build-wasm.sh');
+    console.error(`check-wasm-catch-imports: no built bundle under ${root}; run bash scripts/build-wasm.sh`);
     process.exitCode = 1;
     return;
   }
@@ -179,4 +188,4 @@ function main() {
   if (failed) process.exitCode = 1;
 }
 
-if (isMainEntry(import.meta.url)) main();
+if (isMainEntry(import.meta.url)) main(process.argv.slice(2));

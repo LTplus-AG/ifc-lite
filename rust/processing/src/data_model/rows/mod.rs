@@ -18,7 +18,6 @@ use ifc_lite_core::{
     keyword_eq, slot, AttributeValue, DecodedEntity, EntityDecoder, EntityIndex, EntityScanner, IfcType,
     EXPORTER_STRATUM_ALIASES,
 };
-use crate::element::{plan_type_geometry, TypeGeometryMode};
 use crate::prepass::{resolve_unit_scales, UnitScales};
 use ifc_lite_geometry::GeometryRouter;
 use rustc_hash::FxHashSet;
@@ -38,7 +37,15 @@ pub use classified::{
     stream_export_model_with_inherited, stream_export_model_with_options, stream_export_model_with_property_kinds,
 };
 mod support;
+mod type_rows;
 mod types;
+use type_rows::TypeRowPass;
+
+/// Property resolution memoizes the shared `IfcPropertySet`/leaf entities for
+/// speed. Cap that cache so it can't grow without bound across millions of
+/// products; clearing only forces a re-decode of a shared set, never affects
+/// correctness.
+const PSET_CACHE_CAP: usize = 1 << 18; // 262_144 entries
 use support::TypeProductCandidate;
 pub use support::attribute_schema;
 pub use types::{EntityRow, ExportModel, Inherited, PropValue, PropertySet, QuantitySet, QuantityValue, ValueKind};
@@ -109,12 +116,6 @@ fn stream_rows(
     // IFC4 is an established fallback for a missing declaration, attribute
     // export must fail closed rather than assign IFC4 names to unknown slots.
     let source_schema = attribute_schema(content);
-    // Property resolution memoizes the shared `IfcPropertySet`/leaf entities for
-    // speed. Cap that cache so it can't grow without bound across millions of
-    // products; clearing only forces a re-decode of a shared set, never affects
-    // correctness.
-    const PSET_CACHE_CAP: usize = 1 << 18; // 262_144 entries
-
     let mut decoder = EntityDecoder::with_arc_index(content, entity_index.clone());
     let mut props = new_property_decoder(content.len());
     // Pass 1 — one scan that collects, uncached (each entity visited once here):
@@ -350,67 +351,16 @@ fn stream_rows(
         }
     }
 
-    // Pass 3 — emit a row for each IfcTypeProduct whose ORPHAN RepresentationMaps
-    // the geometry pass meshes (#957 class 1) under the type's own expressId. Ties
-    // the exact same canonical gate (`plan_type_geometry`, SuppressInstanced — the
-    // export/native profile) the processor uses, so the geometry and attribute
-    // passes agree on the meshed set: no more type-product GLB nodes without an
-    // EntityRow (#1518). Emitted after all product rows, matching the geometry
-    // pass appending its type-geometry jobs after the product jobs. On a normal
-    // model (no orphan type geometry) `type_product_candidates` is empty, so this
-    // is a no-op and output is byte-identical to before.
-    for cand in &type_product_candidates {
-        let meshed = !plan_type_geometry(
-            &cand.rep_map_ids,
-            &referenced_representation_maps,
-            instantiated_type_ids.contains(&cand.express_id),
-            TypeGeometryMode::SuppressInstanced,
-        )
-        .is_empty();
-        if !meshed {
-            continue;
-        }
-
-        // The type's own HasPropertySets. Sets attached to it by
-        // IfcRelDefinesByProperties are read only for inheritance.
-        let mut kinds = Vec::new();
-        let (property_sets, quantity_sets) = resolve_pset_defs_with_kinds(
-            &mut props, &mut decoder, &cand.pset_def_ids, capture_kinds.then_some(&mut kinds),
-        );
-
-        f(
-            EntityRow {
-                express_id: cand.express_id,
-                // PascalCase canonical name (IfcBoilerType) — equals the node's
-                // `ifcType` extra the geometry pass emits.
-                ifc_type: cand.ifc_type.name().to_string(),
-                global_id: cand.global_id.clone(),
-                name: cand.name.clone(),
-                description: cand.description.clone(),
-                // IfcTypeObject attr 4 is ApplicableOccurrence, not ObjectType.
-                object_type: None,
-                has_geometry: true,
-                placement: None,
-                property_sets,
-                quantity_sets,
-                // Pass 3 has no type handle, so honouring the attributes option
-                // costs one decode per rare orphan-geometry type.
-                attributes: if opts.attributes {
-                    decoder
-                        .decode_by_id(cand.express_id)
-                        .ok()
-                        .map(|t| render_attributes(&t, &cand.type_name, source_schema.as_deref()))
-                        .unwrap_or_default()
-                } else {
-                    Vec::new()
-                },
-            },
-            Inherited::default(), None, &kinds,
-        );
-        if decoder.cache_size() > PSET_CACHE_CAP {
-            decoder.clear_entity_cache();
-        }
+    // Pass 3: the IfcTypeProducts whose orphan RepresentationMaps get meshed.
+    TypeRowPass {
+        candidates: &type_product_candidates,
+        referenced_maps: &referenced_representation_maps,
+        instantiated_types: &instantiated_type_ids,
+        opts,
+        capture_kinds,
+        source_schema: source_schema.as_deref(),
     }
+    .emit(&mut decoder, &mut props, &mut f);
 
     units
 }

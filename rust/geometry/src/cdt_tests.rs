@@ -308,6 +308,27 @@ use super::*;
         assert!(triangulate_pslg(&points, &[(0, 2)]).is_some());
     }
 
+    /// `triangulate_pslg_within_budget` (the curved B-spline trim's band
+    /// triangulation) gives `triangulate_pslg`'s triangles while the build
+    /// fits its allowance and declines once it is spent, so the trim falls
+    /// back rather than run an unbounded build (#11971 review).
+    #[test]
+    fn pslg_build_is_bounded_by_its_work_allowance() {
+        let mut points = vec![pt(0.0, 0.0), pt(40.0, 0.0), pt(40.0, 40.0), pt(0.0, 40.0)];
+        let mut segments = vec![(0, 1), (1, 2), (2, 3), (3, 0)];
+        for i in 1..40 {
+            for j in 1..40 {
+                points.push(pt(i as f64 + 0.01 * j as f64, j as f64 + 0.01 * i as f64));
+            }
+        }
+        // Short constraints inside a column of the grid, none crossing.
+        segments.extend((4..points.len() - 1).step_by(7).filter(|k| (k - 4) % 39 != 38).map(|k| (k, k + 1)));
+        let plain = triangulate_pslg(&points, &segments).expect("grid builds");
+        assert_eq!(triangulate_pslg_within_budget(&points, &segments), Some(plain));
+        let pts: Vec<P2> = points.iter().map(p2).collect();
+        assert!(build_with_budget(pts, &segments, 0, 1_000).is_none(), "a spent allowance declines");
+    }
+
     /// `triangulate_refined` builds under a work budget: a realistic large
     /// many-hole face (a 2,000-hole 32-gon grid, ~12M steps) fits an eighth of it with the
     /// same triangles as an unbounded build, and a tiny budget declines (the

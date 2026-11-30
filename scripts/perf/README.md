@@ -8,6 +8,48 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
+## Bounded surface body items
+
+The native perf probe gave the same ordered mesh fingerprint on FZK-Haus with
+and without this change (`062a63cfc3cabb10`; 285 meshes, 20,074 triangles).
+Timings were not compared.
+
+Bounded surface items dispatch on their own type, so ordinary faces skip the
+trim sampling. A face whose surface is bounded is meshed from its own loops.
+
+## Swept-disk miter joints
+
+| Change | Models | Measured | Result |
+|---|---|---|---|
+| Mitred corners | FZK-Haus, ISSUE_129 | native worker-pool mesh fingerprints | identical |
+| Mitred corners | Snowdon Towers | mesh and triangle counts | identical; swept-disk positions and normals change |
+| Local joint limits | FZK-Haus, ISSUE_129, Snowdon Towers bars | serialized positions and faces | identical |
+| Bounded tapers, arc tangents | Snowdon Towers, 149 bars | positions, indices and normals per bar | identical |
+
+Timing on the shared host varied too much to show a throughput change. When a
+change moves swept-disk output, compare the section along each leg, not only
+the bounds: a taper can keep the bounds while thinning a whole leg.
+
+## 3D body representation selection
+
+The native worker-pool probe produced identical ordered mesh fingerprints on
+AC20-FZK-Haus. Other builds were active during the measurements, so the runs
+establish output identity without a throughput claim.
+
+Apply body and context selection before testing for duplicated mapped
+geometry. Otherwise an auxiliary direct solid can suppress the mapped Body.
+On Office_A and duplex, excluding mapped Plan contexts removed unnecessary
+walks while preserving the rendered meshes. Context classification is memoized
+by STEP id, and native type-map planning reuses the index built during discovery.
+
+An admitted Body takes precedence over unnamed shapes because IFC4.3's
+`HasRepresentationIdentifier` rule requires a shape identifier. When no Body
+is admitted, keep type-based admission for unnamed and analytical shapes.
+When the admitted Body produces zero triangles, try the explicit Body-FallBack.
+A Reference-only shape contributes no body mesh. Surface is a valid 3D Body
+type in a 3D context. Table A leaves Survey and Plan application-defined,
+so they follow the same selection rules as other custom identifiers.
+
 ## Gradient-curve directrix sweeps cost only where they occur (#9969)
 
 **Measured, no regression.** Swept solids along an `IfcGradientCurve` now sample the
@@ -2381,6 +2423,17 @@ the orthographic visibility explanation out of its generated string restored
 the existing bundle allowance without changing any shader operation or raising
 a ceiling. The rebuilt viewer and all six GPU witnesses passed. This is a
 bundle-size correction, with no model-load or frame-time speed claim.
+
+## Accepted geometry spec parity growth (#11971)
+
+The maintainer approved raising the engine WASM bytes ceiling and the four
+FZK-Haus instruction ceilings to the #11971 measurement; values and provenance
+are in `tests/perf-ratchets/bundle.json` and `native-instructions.json`. The
+WASM growth is the new curved-face trimming, surface meshing, swept-disk joint
+and body-tier selection code, plus the #12087 member code merged from main.
+The instruction growth is context classification and body-tier prediction in
+preprocess, and operand-style and swept-disk work in geometry. Tolerances are
+unchanged.
 
 ## Accepted eager viewer JS growth (#7759)
 

@@ -27,6 +27,7 @@ impl<'a> MappingControl<'a> {
             action,
             budget: super::super::mapping_budget::LogicalBudget::default(),
             logical_stopped: false,
+            probe: false,
         }
     }
 
@@ -61,6 +62,11 @@ impl<'a> MappingControl<'a> {
 }
 
 impl<'a> MappingControl<'a> {
+    pub(in crate::program) fn type_map_probe(rep_map: &'a DecodedEntity) -> Self {
+        Self { probe: true, rep_map: Some(TypeMapRoot::Borrowed(rep_map)),
+            ..Self::new(Walk::TypeMap, Action::EnterTypeMap) }
+    }
+
     pub(in crate::program) fn type_map_for_product(rep_map: &'a DecodedEntity,
         textures: &'a FxHashMap<u32, ResolvedTextureMap>, product: &'a DecodedEntity) -> Self {
         Self { rep_map: Some(TypeMapRoot::Product { map: rep_map, product }),

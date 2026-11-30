@@ -8,9 +8,8 @@ import type { ConversionLossEntry, IfcSchemaVersion } from '@ifc-lite/export';
 import type { JsonSchema, ToolAnnotations } from '../protocol/index.js';
 import type { LoadedModel, ToolContext } from '../context.js';
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';
-import { mkdir, rm, stat, writeFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
-import { resolveSafePath } from '../safe-path.js';
+import { rm, stat, writeFile } from 'node:fs/promises';
+import { resolveSafePath, writeOutputFile } from '../safe-path.js';
 import { withSourceWriteLock } from '../source-write-lock.js';
 import { modelAllowed, scopeAllows } from '../auth/scope.js';
 import { resolveModel } from './util.js';
@@ -171,8 +170,7 @@ export async function writeTransformOutput(
         beforeWrite(ctx, ...models);
         beforePrimary?.();
       }
-      await mkdir(dirname(primary), { recursive: true });
-      await writeFile(primary, content);
+      await writeOutputFile(primary, content);
       if (!sidecar) return;
       try {
         beforeWrite(ctx, ...models);

@@ -8,7 +8,7 @@
  * roots first, so nothing is created outside them.
  */
 
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -17,7 +17,6 @@ import { DEFAULT_CONFIG, InMemoryModelRegistry, NOOP_PROGRESS, SILENT_LOGGER } f
 import { fullScope } from './auth/scope.js';
 import { loadIfcModel } from './loader.js';
 import { exportTools } from './tools/export.js';
-import { writeFile } from 'node:fs/promises';
 
 const MODEL = `ISO-10303-21;
 HEADER;

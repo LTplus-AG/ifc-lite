@@ -84,7 +84,7 @@ impl Footprints {
         });
         let world = frame.world_mapper();
         let mut by_element: HashMap<u32, Vec<&MeshData>> = HashMap::new();
-        for m in meshes.iter().filter(|m| mesh_emittable(m)) {
+        for m in meshes {
             by_element.entry(m.express_id).or_default().push(m);
         }
         let mut approximated = 0;
@@ -92,7 +92,9 @@ impl Footprints {
         let mut unwritten = 0;
         let shapes = entities
             .filter_map(|id| by_element.remove(&id).map(|ms| (id, ms)))
-            .filter_map(|(id, ms)| {
+            .filter_map(|(id, mut ms)| {
+                // Not exportable (non-finite, bad indices): like no area.
+                ms.retain(|m| mesh_emittable(m));
                 let Some(fp) = footprint(&ms, world, TOLERANCE) else {
                     unwritten += 1;
                     return None;
@@ -122,7 +124,7 @@ impl Footprints {
             .collect();
         if unwritten > 0 {
             warnings.push(format!(
-                "{unwritten} elements with geometry have no area seen from above, or only slivers thinner than the {TOLERANCE} m outline tolerance or the output grid (vertical surfaces, foils); their Footprint is null"
+                "{unwritten} element(s) with geometry have no exportable mesh, no area seen from above, or only slivers thinner than the {TOLERANCE} m outline tolerance or the output grid (vertical surfaces, foils); their Footprint is null"
             ));
         }
         Self {

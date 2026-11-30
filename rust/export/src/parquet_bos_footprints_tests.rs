@@ -492,8 +492,9 @@ fn a_hole_poking_out_of_its_exterior_adds_no_area() {
     );
 }
 
-/// An element with meshes but no plan area (a vertical quad) gets no
-/// footprint, and is counted rather than silently missing.
+/// An element with meshes but no plan area (a vertical quad), or with no
+/// exportable mesh (normals short of positions), gets no footprint, and is
+/// counted rather than silently missing.
 #[test]
 fn an_element_without_plan_area_is_counted_not_written() {
     use ifc_lite_processing::MeshFrame;
@@ -516,11 +517,16 @@ fn an_element_without_plan_area_is_counted_not_written() {
         2,
         vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0],
     );
+    let mut broken = quad(
+        3,
+        vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0],
+    );
+    broken.normals.truncate(3);
     let fp = footprints::Footprints::build(
         b"",
-        &[vertical, flat],
+        &[vertical, flat, broken],
         MeshFrame::RawIfc,
-        [1, 2].into_iter(),
+        [1, 2, 3].into_iter(),
     );
     let summary = fp.summary();
     assert_eq!(summary["elements"], 1);
@@ -529,7 +535,7 @@ fn an_element_without_plan_area_is_counted_not_written() {
         warnings.iter().any(|w| w
             .as_str()
             .unwrap()
-            .starts_with("1 elements with geometry have no area")),
+            .starts_with("2 element(s) with geometry have no")),
         "{warnings:?}"
     );
 }

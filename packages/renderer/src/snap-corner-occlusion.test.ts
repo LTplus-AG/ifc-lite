@@ -155,9 +155,13 @@ describe('the occlusion rule itself (#12130 review cases)', () => {
 
   it('keeps the hit element\'s own vertices behind its facet (a faceted column)', () => {
     const r = 0.2, at = (deg: number) => ({ x: r * Math.sin(deg * Math.PI / 180), y: -r * Math.cos(deg * Math.PI / 180), z: 1 });
-    const hidden = rule({ x: 0, y: -r * Math.cos(11.25 * Math.PI / 180), z: 1 }, { x: 0, y: -1, z: 0 });
+    // A ray that would call it blocked: only the exemption keeps the plane verdict from asking it.
+    let casts = 0;
+    const hidden = rule({ x: 0, y: -r * Math.cos(11.25 * Math.PI / 180), z: 1 }, { x: 0, y: -1, z: 0 },
+      () => { casts++; return { hit: 0, depth: 10 }; });
     const v = at(33.75);
-    assert.equal(hidden(v.x, v.y, v.z, 1), false);
+    assert.equal(hidden(v.x, v.y, v.z, 1), false, 'the column\'s own vertex behind the hit facet was hidden');
+    assert.equal(casts, 0, 'a ray was spent on the hit element\'s own vertex');
   });
 
   it('offers a coplanar corner beyond the depth slack only when a ray through it reaches it', () => {

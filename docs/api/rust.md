@@ -1039,7 +1039,7 @@ let request = ProcessingRequest::full_pass().quality(TessellationQuality::High);
 let result = process(&bytes, &request, &mut ());
 ```
 
-### Storeys, georeferencing and material layers from the pass; grids and annotations from one symbolic walk
+### One pass, plus a symbolic walk for grids and annotations
 
 A downstream consumer does not need to scan the file again for the model's
 structure. `Features::model_structure` (off by default) makes the pass emit

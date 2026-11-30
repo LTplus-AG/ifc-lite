@@ -1,0 +1,48 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Exact reading of the numeric flags of `ifc-lite create`.
+ *
+ * `parseFloat('3,5')` is 3, `parseFloat('12abc')` is 12 and `Number('')` is 0:
+ * each is a finite value the IFC writer would happily save. A flag is a number
+ * only when the WHOLE trimmed text is decimal notation, and anything else is
+ * refused so the user sees the typo instead of a wall of the wrong size.
+ */
+
+import { fatal } from '../output.js';
+
+const DECIMAL = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
+
+export function parseNumberText(flag: string, raw: string): number {
+  const text = raw.trim();
+  const value = DECIMAL.test(text) ? Number(text) : Number.NaN;
+  if (!Number.isFinite(value)) {
+    throw new Error(`${flag} must be a decimal number (use "." as the decimal separator), got ${JSON.stringify(raw)}`);
+  }
+  return value;
+}
+
+export function parseIntegerText(flag: string, raw: string): number {
+  const text = raw.trim();
+  const value = /^\d+$/.test(text) ? Number(text) : Number.NaN;
+  if (!Number.isSafeInteger(value)) {
+    throw new Error(`${flag} must be a whole number, got ${JSON.stringify(raw)}`);
+  }
+  return value;
+}
+
+/** `x,y,z` with every component a number; an empty component is refused, not read as 0. */
+export function parseNumberListText(flag: string, raw: string): number[] {
+  return raw.split(',').map((part) => parseNumberText(flag, part));
+}
+
+/** Run a flag parser; a refused value ends the command with its message. */
+export function orFatal<T>(parse: () => T): T {
+  try {
+    return parse();
+  } catch (err) {
+    return fatal(err instanceof Error ? err.message : String(err));
+  }
+}

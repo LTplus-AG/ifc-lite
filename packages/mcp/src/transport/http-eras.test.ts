@@ -12,7 +12,7 @@
 import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMCPServer, ToolRegistry, buildDefaultPromptRegistry, buildDefaultResourceRegistry, type MCPServer, type Tool } from '../index.js';
 import type { AuthScope } from '../auth/scope.js';
 import { BearerTokenAuth, HttpTransport, type SessionFactory } from './http.js';
@@ -62,7 +62,7 @@ interface Fixture {
   builds: Array<{ scope: AuthScope; sessionId: string; server: MCPServer }>;
 }
 
-async function start(opts: { maxSessions?: number; dir?: string; tools?: () => ToolRegistry } = {}): Promise<Fixture> {
+async function start(opts: { maxSessions?: number; sessionIdleMs?: number; dir?: string; tools?: () => ToolRegistry } = {}): Promise<Fixture> {
   const builds: Fixture['builds'] = [];
   const factory: SessionFactory = {
     build: (scope, sessionId) => {
@@ -79,6 +79,7 @@ async function start(opts: { maxSessions?: number; dir?: string; tools?: () => T
     authenticator: new BearerTokenAuth(new Map([['alice-token', ALICE], ['mallory-token', MALLORY], ['a-token', TOKEN_A], ['b-token', TOKEN_B], ['nobody-token', NOBODY]])),
     sessionFactory: factory,
     maxSessions: opts.maxSessions,
+    sessionIdleMs: opts.sessionIdleMs,
   });
   await transport.listen();
   return { transport, port: transport.port() as number, builds };
@@ -296,22 +297,24 @@ describe('HttpTransport: 2026-07-28 principal servers', () => {
   });
 
   it('a principal whose server fails to detach when reclaimed gets a fresh one', async () => {
-    const f = await start({ maxSessions: 1 });
+    // Only Date is faked, so idle time is stepped while sockets run for real.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const f = await start({ maxSessions: 1, sessionIdleMs: 1000 });
+    const idle = () => vi.setSystemTime(Date.now() + 2000);
     try {
-      // Reclaim only takes idle servers: make Alice's idle, and make its cleanup fail.
       expect((await post(f.port, 'alice-token', modernBody('tools/list'))).status).toBe(200);
-      const alice = f.builds[0].server;
-      alice.detach = () => { throw new Error('dispose failed'); };
-      // @ts-expect-error -- test reaches into the table to age the session past the idle window
-      for (const s of f.transport.sessions.sessions.values()) s.lastSeen = 0;
+      f.builds[0].server.detach = () => { throw new Error('dispose failed'); };
+      idle();
       // Mallory's first request reclaims Alice's server; its detach throws, Mallory is still served.
       expect((await post(f.port, 'mallory-token', modernBody('tools/list'))).status).toBe(200);
-      // @ts-expect-error -- same
-      for (const s of f.transport.sessions.sessions.values()) s.lastSeen = 0;
+      idle();
       const again = await post(f.port, 'alice-token', modernBody('tools/list'));
       expect(again.status).toBe(200);
       expect(((await again.json()) as Json).result?.tools).toBeDefined();
-    } finally { await f.transport.close(); }
+    } finally {
+      await f.transport.close();
+      vi.useRealTimers();
+    }
   });
 
   it('a principal server whose build finishes after close() is never attached', async () => {

@@ -55,8 +55,8 @@ export interface EraHeaders {
 
 type EraRoute =
   | { era: Era }
-  /** Refused before dispatch. `response` has id null for a notification. */
-  | { era: 'rejected'; response: JsonRpcResponse; httpStatus: number };
+  /** Refused before dispatch. `response` is null for a notification. */
+  | { era: 'rejected'; response: JsonRpcResponse | null; httpStatus: number };
 
 const LEGACY: EraRoute = { era: 'legacy' };
 const MODERN: EraRoute = { era: 'modern' };
@@ -81,14 +81,16 @@ export function classifyEra(message: JsonRpcMessage, headers: EraHeaders = {}): 
   });
   if (outcome.kind === 'legacy') return LEGACY;
   const id = isJSONRPCRequest(message) ? message.id : null;
+  // A notification is refused without a body: JSON-RPC never answers one.
+  const answer = (response: JsonRpcResponse) => (isJSONRPCRequest(message) ? response : null);
   if (outcome.kind === 'reject') {
-    return { era: 'rejected', response: errorResponse(id, outcome.code, outcome.message, outcome.data), httpStatus: outcome.httpStatus };
+    return { era: 'rejected', response: answer(errorResponse(id, outcome.code, outcome.message, outcome.data)), httpStatus: outcome.httpStatus };
   }
   // An envelope claiming a revision we do not serve, a 2025 one included:
   // those never had an envelope. `supported` lists only what an envelope may
   // name (as the SDK's own entry does); 2025 clients find theirs through initialize.
   const requested = outcome.classification.revision;
-  if (!isModernVersion(requested)) return { era: 'rejected', response: unsupported(id, MODERN_VERSIONS, requested ?? 'unknown'), httpStatus: 400 };
+  if (!isModernVersion(requested)) return { era: 'rejected', response: answer(unsupported(id, MODERN_VERSIONS, requested ?? 'unknown')), httpStatus: 400 };
   return MODERN;
 }
 

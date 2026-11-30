@@ -16,7 +16,7 @@
  */
 
 import type { JsonRpcMessage, JsonRpcResponse } from '../protocol/index.js';
-import { isJsonRpcNotification, isJsonRpcRequest } from '../protocol/jsonrpc.js';
+import { isJsonRpcNotification } from '../protocol/jsonrpc.js';
 import { classifyEra } from './era.js';
 import type { LoopbackSink } from './loopback-transport.js';
 import { ProtocolSession, type ProtocolDomain } from './protocol-session.js';
@@ -47,7 +47,7 @@ export class ProtocolConnection {
   /** One inbound message; resolves with the response, or null for notifications. */
   deliver(message: JsonRpcMessage): Promise<JsonRpcResponse | null> {
     const route = classifyEra(message);
-    if (route.era === 'rejected') return Promise.resolve(isJsonRpcRequest(message) ? route.response : null);
+    if (route.era === 'rejected') return Promise.resolve(route.response);
     if (route.era === 'modern') {
       this.modern ??= new ProtocolSession(this.domain, this.sink, 'modern');
       return this.modern.deliver(message);

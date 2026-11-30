@@ -187,6 +187,11 @@ pub(crate) fn check_index_blocks(
     Ok(())
 }
 
+/// `MeshData::geometry_class` of an orphan type-product RepresentationMap (no
+/// occurrence instantiates it), meshed in its own unplaced frame.
+#[cfg(feature = "parquet-bos")]
+pub(crate) const GEOM_CLASS_ORPHAN_TYPE: u8 = 1;
+
 /// `MeshData::geometry_class` of an instanced type-product map: the type-library
 /// shape, whose occurrences already draw the real geometry. Every exporter skips it.
 pub(crate) const GEOM_CLASS_INSTANCED_TYPE: u8 = 2;

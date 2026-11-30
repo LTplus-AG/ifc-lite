@@ -8,7 +8,7 @@
  * takes the path of its source file and returns the region body. The paths
  * stay spelled in generate-docs-sections.mjs, the gate's own source, which
  * is what the CI path-coverage census (scripts/check-ci-path-coverage.mjs)
- * reads; it records them as `rust/**`.
+ * reads.
  */
 
 import { readFileSync } from 'node:fs';
@@ -52,7 +52,7 @@ export function genRustWorkedExample(source) {
   // string can make it skip (`ignore`), expect failure, or not be Rust.
   const open = lines.indexOf('```');
   const close = lines.indexOf('```', open + 1);
-  if (open === -1 || close === -1) throw new Error(`${source} has no bare \`\`\` fenced example`);
+  if (close === -1) throw new Error(`${source} has no bare-fenced example`);
   // Rustdoc's rule: a line whose trimmed text is `#` or starts `# ` is
   // hidden; a leading `##` is the escape for a shown `#`.
   const visible = lines

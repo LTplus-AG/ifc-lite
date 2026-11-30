@@ -1137,7 +1137,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 `ifc_lite_processing::scan::ScanClass::classify(keyword)` is the one table of STEP
 keywords a scan loop reacts to (styled items, relationships, project / site /
-building, mapped items, property records, ...). The native scan, `PrepassSpans::stash`
+building, mapped items, property records, ...). The one exception is
+`IFCBUILDINGSTOREY` under `Features::model_structure`, tested only in that
+pass's own copy of the native scan loop so the default loop pays nothing for
+it. The native scan, `PrepassSpans::stash`
 and the sharded scan's `classify_type_name` all match on it; `u8::from(class)`
 is the shard wire code.
 

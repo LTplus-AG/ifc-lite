@@ -183,3 +183,13 @@ FILE_SCHEMA(('IFC4'));ENDSEC;\nDATA;\n#1=IFCPROJECT('0PrOjEcTpRoJeCtPrOjEc',$,'P
     assert_eq!(structure.storeys, Vec::<BuildingStorey>::new());
     assert!(structure.materials.is_empty() && structure.materials_refused.is_none());
 }
+
+/// STEP keywords are case-insensitive: a storey spelled in mixed case is
+/// still a storey.
+#[test]
+fn a_storey_keyword_in_any_case_is_found() {
+    let mixed = MM_MODEL.replacen("IFCBUILDINGSTOREY(", "IfcBuildingStorey(", 1).replacen("IFCBUILDINGSTOREY(", "ifcbuildingstorey(", 1);
+    assert_ne!(mixed, MM_MODEL, "the fixture spells its storeys in uppercase");
+    let ids: Vec<u32> = structure_of(mixed.as_bytes()).storeys.iter().map(|s| s.express_id).collect();
+    assert_eq!(ids, [50, 60, 70]);
+}

@@ -302,16 +302,24 @@ function genPythonApi() {
 /**
  * rust-worked-example: the doctest in `rust/processing/src/worked_example.md`,
  * which `rust/processing/src/lib.rs` includes as crate docs, so
- * `cargo test --doc` compiles and runs the example the page shows. Rustdoc's
- * hidden lines (`#` alone or `# ` first) are left out, as rustdoc renders it.
+ * `cargo test --doc` compiles and runs the example the page shows, with
+ * rustdoc's hidden lines left out as rustdoc renders it.
  */
 function genRustWorkedExample() {
   const source = 'rust/processing/src/worked_example.md';
-  const lines = readFileSync(join(ROOT, source), 'utf-8').split('\n');
+  const lines = readFileSync(join(ROOT, source), 'utf-8').split(/\r?\n/);
   const open = lines.indexOf('```');
   const close = open === -1 ? -1 : lines.indexOf('```', open + 1);
   if (close === -1) throw new Error(`${source} has no fenced example`);
-  const visible = lines.slice(open + 1, close).filter((line) => line !== '#' && !line.startsWith('# '));
+  // Rustdoc's rule: a line whose trimmed text is `#` or starts `# ` is
+  // hidden; a leading `##` is the escape for a shown `#`.
+  const visible = lines
+    .slice(open + 1, close)
+    .filter((line) => {
+      const trimmed = line.trimStart();
+      return trimmed !== '#' && !trimmed.startsWith('# ');
+    })
+    .map((line) => line.replace(/^(\s*)##/, '$1#'));
   return ['```rust', ...visible, '```'].join('\n');
 }
 

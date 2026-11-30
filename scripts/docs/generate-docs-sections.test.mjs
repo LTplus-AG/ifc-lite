@@ -121,7 +121,7 @@ test('python-api drops the README title and points ./examples links at GitHub (#
   }
 });
 
-test('rust-worked-example stamps the doctest without its hidden lines', () => {
+test('rust-worked-example stamps the doctest as rustdoc shows it: hidden lines out, ## escaped, CRLF read', () => {
   const root = makeTree('# ifclite-geom\n\nbody\n');
   try {
     const example = [
@@ -133,10 +133,12 @@ test('rust-worked-example stamps the doctest without its hidden lines', () => {
       '#',
       'let shown = 1;',
       '#     assert_eq!(shown, 1);',
+      '    # let indented_hidden = 2;',
+      '##[derive(Debug)]',
       '# }',
       '```',
       '',
-    ].join('\n');
+    ].join('\r\n');
     writeFileSync(join(root, 'rust', 'processing', 'src', 'worked_example.md'), example);
     generate(root);
     const page = readFileSync(join(root, 'docs', 'api', 'rust.md'), 'utf-8');
@@ -146,7 +148,7 @@ test('rust-worked-example stamps the doctest without its hidden lines', () => {
     );
     assert.equal(
       region,
-      '<!-- BEGIN GENERATED: rust-worked-example -->\n```rust\nuse ifc_lite_processing::process;\nlet shown = 1;\n```\n',
+      '<!-- BEGIN GENERATED: rust-worked-example -->\n```rust\nuse ifc_lite_processing::process;\nlet shown = 1;\n#[derive(Debug)]\n```\n',
     );
   } finally {
     rmSync(root, { recursive: true, force: true });

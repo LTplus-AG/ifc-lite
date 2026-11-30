@@ -116,16 +116,11 @@ pub(super) fn scan_entities(
         discovery: crate::discovery::Discovery::new(req.instancing),
     };
 
-    let mut scanner = EntityScanner::new(content);
     // One loop per value of the flag, so the default pass carries no storey
     // test at all: as a `ScanClass` arm, every 17-byte keyword
     // (`IFCCARTESIANPOINT`) paid a failed compare, +1.47% entity-scan Ir on
     // FZK-Haus (perf ratchet, #12097).
-    if req.features.model_structure {
-        scan.walk::<true>(&mut scanner);
-    } else {
-        scan.walk::<false>(&mut scanner);
-    }
+    let scanner = if req.features.model_structure { scan.walk::<true>() } else { scan.walk::<false>() };
     // The whole-file scan: refused ids (#3395) + a malformed stop (#3695).
     ifc_lite_core::report_scan_diagnostics(scanner.skipped_oversized_ids(), scanner.malformed_record_start().is_some());
 
@@ -160,14 +155,17 @@ pub(super) fn scan_entities(
     scan.out
 }
 
-impl Scan<'_, '_> {
-    /// Every record of the file through [`Self::visit`]. Out of line, one
-    /// copy per `STOREYS`, so each loop keeps the shape of a single one.
+impl<'a> Scan<'a, '_> {
+    /// Every record of the file through [`Self::visit`], on a scanner local
+    /// to the loop as it was before the split; returned for its diagnostics.
+    /// Out of line, one copy per `STOREYS`.
     #[inline(never)]
-    fn walk<const STOREYS: bool>(&mut self, scanner: &mut EntityScanner<'_>) {
+    fn walk<const STOREYS: bool>(&mut self) -> EntityScanner<'a> {
+        let mut scanner = EntityScanner::new(self.content);
         while let Some((id, type_name, start, end)) = scanner.next_entity() {
             self.visit::<STOREYS>(id, type_name, start, end);
         }
+        scanner
     }
 
     /// One record: index it, feed the quick collector, then either stash its

@@ -18,14 +18,14 @@ export function isPerfFlagOff(raw: unknown): boolean {
 /**
  * Huge-geometry umbrella, OFF by default: `?perf.huge=1` or
  * `globalThis.__IFC_LITE_HUGE = 1` turns on the recommended render paths
- * together, the draw stream with shared arenas, far-field HLOD and the
- * highlight index (`drawStreamConfig.ts`) and GPU-driven instancing
+ * together, the draw stream's shared arenas and far-field HLOD
+ * (`drawStreamConfig.ts`) and GPU-driven instancing
  * (`gpuInstancingConfig.ts`). Read once at renderer init.
  *
  * Precedence for each path: its own global or URL param, then this
- * umbrella, then its PostHog ramp, then off. An explicit `?perf.huge=1`
- * therefore beats a ramp that is not (yet) on for this user, and
- * `?perf.huge=1&m6.hlod=0` or `&perf.gpuInstancing=0` turns one part off.
+ * umbrella, then its PostHog ramp (if it has one), then off. An explicit
+ * `?perf.huge=1` therefore beats a ramp that is not (yet) on for this user,
+ * and `?perf.huge=1&m6.hlod=0` or `&perf.gpuInstancing=0` turns one part off.
  */
 export function isHugeGeometryEnabled(): boolean {
   return isPerfFlagOn(readPerfFlag('hugeGeometry'));
@@ -45,6 +45,5 @@ export function readRampFlag(id: PerfFlagId, umbrellaOn: boolean, readFeatureFla
  * session's arms. The next renderer records its own again.
  */
 export function forgetAppliedRenderPaths(): void {
-  recordAppliedPerfFlag('drawStream', undefined);
   recordAppliedPerfFlag('gpuInstancing', undefined);
 }

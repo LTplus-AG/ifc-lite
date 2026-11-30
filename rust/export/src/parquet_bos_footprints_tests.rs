@@ -13,6 +13,10 @@ use arrow::array::{Array, AsArray};
 use arrow::datatypes::{Float64Type, UInt32Type};
 use serde_json::Value;
 
+#[path = "../tests/support/wkb.rs"]
+mod wkb_reader;
+use wkb_reader::{parse_wkb, Polygon};
+
 use super::footprints::{ogc_valid, wkb, BBOX_COLUMN, COLUMN};
 use super::tests::read_table_with_metadata;
 use super::*;
@@ -23,8 +27,6 @@ const WALL: u32 = 50;
 const SLAB: u32 = 51;
 const ROOM: u32 = 52;
 const OPENING: u32 = 53;
-
-type Polygon = Vec<Vec<[f64; 2]>>;
 
 struct Entities {
     batches: Vec<RecordBatch>,
@@ -81,51 +83,6 @@ fn export(ifc: &[u8], footprints: bool, opts: &ParquetBosOptions) -> Entities {
         geo,
         meta: serde_json::from_str(&meta).unwrap(),
     }
-}
-
-/// Parse ISO WKB (little endian, 2D Polygon / MultiPolygon).
-fn parse_wkb(b: &[u8]) -> Vec<Polygon> {
-    let mut at = 0;
-    let u32_next = |at: &mut usize| {
-        let v = u32::from_le_bytes(b[*at..*at + 4].try_into().unwrap());
-        *at += 4;
-        v
-    };
-    let header = |at: &mut usize| {
-        assert_eq!(b[*at], 1, "little endian");
-        *at += 1;
-        (u32_next(at), u32_next(at))
-    };
-    let polygon = |at: &mut usize, rings: u32| -> Polygon {
-        (0..rings)
-            .map(|_| {
-                let n = u32::from_le_bytes(b[*at..*at + 4].try_into().unwrap());
-                *at += 4;
-                (0..n)
-                    .map(|_| {
-                        let f = |k: usize| f64::from_le_bytes(b[k..k + 8].try_into().unwrap());
-                        let p = [f(*at), f(*at + 8)];
-                        *at += 16;
-                        p
-                    })
-                    .collect()
-            })
-            .collect()
-    };
-    let (kind, count) = header(&mut at);
-    let polys = match kind {
-        3 => vec![polygon(&mut at, count)],
-        6 => (0..count)
-            .map(|_| {
-                let (k, rings) = header(&mut at);
-                assert_eq!(k, 3, "MultiPolygon member is a Polygon");
-                polygon(&mut at, rings)
-            })
-            .collect(),
-        other => panic!("WKB type {other}"),
-    };
-    assert_eq!(at, b.len(), "no trailing bytes");
-    polys
 }
 
 fn row(e: &Entities, id: u32) -> usize {
@@ -354,126 +311,6 @@ fn wkb_writes_a_multipolygon_with_holes_and_closed_rings() {
     );
 }
 
-/// Whether segments `ab` and `cd` cross at a point interior to both (exact
-/// predicates, so a crossing at a grazing angle is not missed).
-fn properly_cross(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> bool {
-    use geometry_predicates::orient2d;
-    // Not `f64::signum`, which is 1 for 0: a shared endpoint is no crossing.
-    let side =
-        |p: [f64; 2], q: [f64; 2], r: [f64; 2]| orient2d(p, q, r).partial_cmp(&0.0).unwrap() as i8;
-    let (d1, d2) = (side(a, b, c), side(a, b, d));
-    let (d3, d4) = (side(c, d, a), side(c, d, b));
-    d1 * d2 < 0 && d3 * d4 < 0
-}
-
-/// Crossing-number point-in-ring, strict enough for a vertex test.
-fn inside(p: [f64; 2], ring: &[[f64; 2]]) -> bool {
-    let mut odd = false;
-    for w in ring.windows(2) {
-        let (a, b) = (w[0], w[1]);
-        if (a[1] > p[1]) != (b[1] > p[1])
-            && p[0] < a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0])
-        {
-            odd = !odd;
-        }
-    }
-    odd
-}
-
-/// Whether `p` lies on segment `ab`, strictly between its endpoints.
-fn on_segment(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> bool {
-    let within = |k: usize| a[k].min(b[k]) <= p[k] && p[k] <= a[k].max(b[k]);
-    p != a && p != b && geometry_predicates::orient2d(a, b, p) == 0.0 && within(0) && within(1)
-}
-
-/// The defects GEOS reported on these footprints before the final OGC pass:
-/// rings that touch themselves, edges that cross, parts of a MultiPolygon
-/// that overlap, and holes outside their exterior.
-fn assert_ogc_valid(id: u32, polys: &[Polygon]) {
-    let rings: Vec<&Vec<[f64; 2]>> = polys.iter().flatten().collect();
-    for ring in &rings {
-        let open = &ring[..ring.len() - 1];
-        let mut seen: Vec<[u64; 2]> = open
-            .iter()
-            .map(|p| [p[0].to_bits(), p[1].to_bits()])
-            .collect();
-        seen.sort_unstable();
-        assert!(
-            seen.windows(2).all(|w| w[0] != w[1]),
-            "entity {id}: a ring touches itself at a vertex"
-        );
-        for &p in open {
-            assert!(
-                !ring.windows(2).any(|w| on_segment(p, w[0], w[1])),
-                "entity {id}: a ring touches itself at {p:?}"
-            );
-        }
-    }
-    for poly in polys {
-        for hole in &poly[1..] {
-            let inner = hole.windows(2).all(|w| {
-                let m = [(w[0][0] + w[1][0]) / 2.0, (w[0][1] + w[1][1]) / 2.0];
-                inside(m, &poly[0]) || poly[0].windows(2).any(|e| on_segment(m, e[0], e[1]))
-            });
-            assert!(inner, "entity {id}: a hole leaves its exterior");
-        }
-    }
-    let edges: Vec<([f64; 2], [f64; 2])> = rings
-        .iter()
-        .flat_map(|r| r.windows(2).map(|w| (w[0], w[1])))
-        .collect();
-    for (i, e) in edges.iter().enumerate() {
-        for f in &edges[i + 1..] {
-            assert!(
-                !properly_cross(e.0, e.1, f.0, f.1),
-                "entity {id}: edges cross {e:?} {f:?}"
-            );
-        }
-    }
-    for (i, p) in polys.iter().enumerate() {
-        for (j, q) in polys.iter().enumerate() {
-            // A vertex may lie on another part's boundary (parts may touch);
-            // an edge midpoint inside its area (inside the exterior, outside
-            // every hole: an island in a hole is valid) means they overlap.
-            let in_area = |m: [f64; 2]| {
-                inside(m, &q[0])
-                    && !q[1..]
-                        .iter()
-                        .any(|h| inside(m, h) && !h.windows(2).any(|e| on_segment(m, e[0], e[1])))
-            };
-            let overlap = i != j
-                && p[0]
-                    .windows(2)
-                    .any(|w| in_area([(w[0][0] + w[1][0]) / 2.0, (w[0][1] + w[1][1]) / 2.0]));
-            assert!(!overlap, "entity {id}: parts {i} and {j} overlap");
-        }
-    }
-}
-
-/// The bridge's railing (entity 156) is a rail with posts whose edges lie along
-/// the rail's: the outline simplification, run per ring, used to leave the
-/// posts overlapping the rail. Every footprint of the georeferenced bridge
-/// is checked, in its map coordinates.
-#[test]
-fn bridge_footprints_are_ogc_valid_in_map_coordinates() {
-    let ifc = fixture_or_skip!("buildingsmart/Infra-Bridge.ifc");
-    let opts = ParquetBosOptions {
-        include_geometry: false,
-        ..Default::default()
-    };
-    let e = export(&ifc, true, &opts);
-    assert_eq!(e.meta["footprints"]["crs"], "EPSG:32760");
-    let mut checked = 0;
-    for &id in &e.ids {
-        if let Some(polys) = footprint_of(&e, id) {
-            assert_ogc_valid(id, &polys);
-            checked += 1;
-        }
-    }
-    assert!(checked > 40, "{checked} footprints");
-    assert!(footprint_of(&e, 156).is_some(), "the railing");
-}
-
 /// A hole that the ring simplification pushed past its exterior: the part of
 /// the hole outside the outline winds -1. It is dropped, not filled (as
 /// `FillRule::NonZero` would: 64 m² instead of 52).
@@ -538,13 +375,4 @@ fn an_element_without_plan_area_is_counted_not_written() {
             .starts_with("2 element(s) with geometry have no")),
         "{warnings:?}"
     );
-}
-
-/// The validity check accepts an island inside another part's hole (CodeRabbit).
-#[test]
-fn an_island_in_a_hole_is_valid() {
-    let square = |o: f64, s: f64| vec![[o, o], [o + s, o], [o + s, o + s], [o, o + s], [o, o]];
-    let mut hole = square(2.0, 6.0);
-    hole.reverse();
-    assert_ogc_valid(0, &[vec![square(0.0, 10.0), hole], vec![square(3.0, 1.0)]]);
 }

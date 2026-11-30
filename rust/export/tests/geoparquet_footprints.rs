@@ -1,0 +1,214 @@
+// SPDX-License-Identifier: MPL-2.0
+//! `export_bos_with_footprints` on a real georeferenced model, through the
+//! public API: the GeoParquet footprints of `buildingsmart/Infra-Bridge.ifc`
+//! are in its map CRS (EPSG:32760, eastings near 729 km) and every one is
+//! OGC-valid.
+//!
+//! The bridge's railing (entity 156) is a rail with posts whose edges lie
+//! along the rail's. The shared outline code simplifies ring by ring, which
+//! left the posts overlapping the rail until the footprint writer's final
+//! OGC pass. Exact predicates, so a crossing at a grazing angle is not
+//! missed. The revert oracle reaches these through the declared mutations in
+//! `tests/evidence/geoparquet-footprints-*`: the module tests behind the
+//! `parquet-bos` gate are not attributable to a cargo target.
+#![cfg(feature = "parquet-bos")]
+
+use std::io::Read;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use arrow::array::{Array, AsArray};
+use arrow::datatypes::UInt32Type;
+use ifc_lite_export::{export_bos_with_footprints, ParquetBosOptions};
+use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
+use serde_json::Value;
+
+#[path = "../src/test_support.rs"]
+#[allow(dead_code, unused_macros)]
+mod test_support;
+#[path = "support/wkb.rs"]
+mod wkb;
+use wkb::{parse_wkb, Polygon};
+
+/// `(express id, footprint)` per Entities row with a footprint, and
+/// `Metadata.json`.
+fn footprints(ifc: &[u8]) -> (Vec<(u32, Vec<Polygon>)>, Value) {
+    let opts = ParquetBosOptions {
+        include_geometry: false,
+        ..Default::default()
+    };
+    let bos = export_bos_with_footprints(ifc, &opts).expect("bos export");
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bos)).expect("zip");
+    let mut entities = Vec::new();
+    archive
+        .by_name("Entities.parquet")
+        .unwrap()
+        .read_to_end(&mut entities)
+        .unwrap();
+    let mut meta = String::new();
+    archive
+        .by_name("Metadata.json")
+        .unwrap()
+        .read_to_string(&mut meta)
+        .unwrap();
+    // Through a file: `std::fs::File` is the ChunkReader this crate's
+    // dependency set has.
+    static N: AtomicUsize = AtomicUsize::new(0);
+    let path = std::env::temp_dir().join(format!(
+        "ifc-lite-geoparquet-{}-{}.parquet",
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::write(&path, entities).unwrap();
+    let batches = ParquetRecordBatchReaderBuilder::try_new(std::fs::File::open(&path).unwrap())
+        .unwrap()
+        .build()
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    let _ = std::fs::remove_file(&path);
+    let mut out = Vec::new();
+    for batch in &batches {
+        let ids = batch
+            .column_by_name("ExpressId")
+            .unwrap()
+            .as_primitive::<UInt32Type>();
+        let wkb = batch
+            .column_by_name("Footprint")
+            .expect("Footprint column")
+            .as_binary::<i32>();
+        for r in 0..batch.num_rows() {
+            if wkb.is_valid(r) {
+                out.push((ids.value(r), parse_wkb(wkb.value(r))));
+            }
+        }
+    }
+    (out, serde_json::from_str(&meta).unwrap())
+}
+
+#[test]
+fn bridge_footprints_are_ogc_valid_in_map_coordinates() {
+    let Some(ifc) = test_support::fixture_opt("buildingsmart/Infra-Bridge.ifc") else {
+        return;
+    };
+    let (rows, meta) = footprints(&ifc);
+    assert_eq!(meta["footprints"]["crs"], "EPSG:32760");
+    assert!(rows.len() > 40, "{} footprints", rows.len());
+    assert!(rows.iter().any(|(id, _)| *id == 156), "the railing");
+    for (id, polys) in &rows {
+        // Map coordinates: the conversion's eastings and northings, not the
+        // model's local metres.
+        for p in polys.iter().flatten().flatten() {
+            assert!(
+                (700_000.0..760_000.0).contains(&p[0])
+                    && (9_000_000.0..9_100_000.0).contains(&p[1]),
+                "entity {id}: {p:?} is not in EPSG:32760 near the bridge"
+            );
+        }
+        assert_ogc_valid(*id, polys);
+    }
+}
+
+/// Whether segments `ab` and `cd` cross at a point interior to both (exact
+/// predicates, so a crossing at a grazing angle is not missed).
+fn properly_cross(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> bool {
+    use geometry_predicates::orient2d;
+    // Not `f64::signum`, which is 1 for 0: a shared endpoint is no crossing.
+    let side =
+        |p: [f64; 2], q: [f64; 2], r: [f64; 2]| orient2d(p, q, r).partial_cmp(&0.0).unwrap() as i8;
+    let (d1, d2) = (side(a, b, c), side(a, b, d));
+    let (d3, d4) = (side(c, d, a), side(c, d, b));
+    d1 * d2 < 0 && d3 * d4 < 0
+}
+
+/// Crossing-number point-in-ring, strict enough for a vertex test.
+fn inside(p: [f64; 2], ring: &[[f64; 2]]) -> bool {
+    let mut odd = false;
+    for w in ring.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        if (a[1] > p[1]) != (b[1] > p[1])
+            && p[0] < a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0])
+        {
+            odd = !odd;
+        }
+    }
+    odd
+}
+
+/// Whether `p` lies on segment `ab`, strictly between its endpoints.
+fn on_segment(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> bool {
+    let within = |k: usize| a[k].min(b[k]) <= p[k] && p[k] <= a[k].max(b[k]);
+    p != a && p != b && geometry_predicates::orient2d(a, b, p) == 0.0 && within(0) && within(1)
+}
+
+/// The defects GEOS reported on these footprints before the final OGC pass:
+/// rings that touch themselves, edges that cross, parts of a MultiPolygon
+/// that overlap, and holes outside their exterior.
+fn assert_ogc_valid(id: u32, polys: &[Polygon]) {
+    let rings: Vec<&Vec<[f64; 2]>> = polys.iter().flatten().collect();
+    for ring in &rings {
+        let open = &ring[..ring.len() - 1];
+        let mut seen: Vec<[u64; 2]> = open
+            .iter()
+            .map(|p| [p[0].to_bits(), p[1].to_bits()])
+            .collect();
+        seen.sort_unstable();
+        assert!(
+            seen.windows(2).all(|w| w[0] != w[1]),
+            "entity {id}: a ring touches itself at a vertex"
+        );
+        for &p in open {
+            assert!(
+                !ring.windows(2).any(|w| on_segment(p, w[0], w[1])),
+                "entity {id}: a ring touches itself at {p:?}"
+            );
+        }
+    }
+    for poly in polys {
+        for hole in &poly[1..] {
+            let inner = hole.windows(2).all(|w| {
+                let m = [(w[0][0] + w[1][0]) / 2.0, (w[0][1] + w[1][1]) / 2.0];
+                inside(m, &poly[0]) || poly[0].windows(2).any(|e| on_segment(m, e[0], e[1]))
+            });
+            assert!(inner, "entity {id}: a hole leaves its exterior");
+        }
+    }
+    let edges: Vec<([f64; 2], [f64; 2])> = rings
+        .iter()
+        .flat_map(|r| r.windows(2).map(|w| (w[0], w[1])))
+        .collect();
+    for (i, e) in edges.iter().enumerate() {
+        for f in &edges[i + 1..] {
+            assert!(
+                !properly_cross(e.0, e.1, f.0, f.1),
+                "entity {id}: edges cross {e:?} {f:?}"
+            );
+        }
+    }
+    for (i, p) in polys.iter().enumerate() {
+        for (j, q) in polys.iter().enumerate() {
+            // A vertex may lie on another part's boundary (parts may touch);
+            // an edge midpoint inside its area (inside the exterior, outside
+            // every hole: an island in a hole is valid) means they overlap.
+            let in_area = |m: [f64; 2]| {
+                inside(m, &q[0])
+                    && !q[1..]
+                        .iter()
+                        .any(|h| inside(m, h) && !h.windows(2).any(|e| on_segment(m, e[0], e[1])))
+            };
+            let overlap = i != j
+                && p[0]
+                    .windows(2)
+                    .any(|w| in_area([(w[0][0] + w[1][0]) / 2.0, (w[0][1] + w[1][1]) / 2.0]));
+            assert!(!overlap, "entity {id}: parts {i} and {j} overlap");
+        }
+    }
+}
+
+/// The validity check accepts an island inside another part's hole (CodeRabbit).
+#[test]
+fn an_island_in_a_hole_is_valid() {
+    let square = |o: f64, s: f64| vec![[o, o], [o + s, o], [o + s, o + s], [o, o + s], [o, o]];
+    let mut hole = square(2.0, 6.0);
+    hole.reverse();
+    assert_ogc_valid(0, &[vec![square(0.0, 10.0), hole], vec![square(3.0, 1.0)]]);
+}

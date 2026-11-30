@@ -17,8 +17,11 @@ import { multiply4 } from './copc/copcLodCamera.js';
  * any capture). A GLB that also has mesh primitives stays a mesh model, as before
  * splat import. Phase 1 refuses, with a reason: SPZ compression, a
  * `lin_rec709_display` colour space, more than one splat primitive or instance,
- * buffers outside the GLB BIN chunk, sparse accessors and indexed or morphed
- * primitives. An unknown kernel falls back to ellipse, as the spec says.
+ * buffers outside the GLB BIN chunk, sparse accessors, indexed or morphed
+ * primitives, and malformed shapes (non-array lists, a node reached twice). An
+ * unknown kernel falls back to ellipse, as the spec says. Only the splat node's
+ * ancestor chain is evaluated for its transform; there a matrix wins over TRS, as
+ * common loaders do.
  */
 
 export const KHR_GAUSSIAN_SPLATTING = 'KHR_gaussian_splatting';
@@ -123,6 +126,8 @@ export async function probeGltfSplat(file: Blob): Promise<GltfSplatProbe> {
     return { kind: 'none' };
   }
   if (!isObject(json)) return { kind: 'none' };
+  // Claiming stays lenient: a file without a recognisable splat primitive goes to the generic GLB loader,
+  // which reports its own defects. Admission of a claimed file is strict (`array()` below).
   const splats: Array<{ mesh: number; primitive: Json }> = [];
   let meshPrimitives = 0;
   list(json.meshes).forEach((mesh, index) => {
@@ -249,10 +254,7 @@ function localMatrix(node: Json): number[] {
   const finite = (value: unknown, length: number): value is number[] =>
     Array.isArray(value) && value.length === length && value.every(Number.isFinite);
   // In the node hierarchy null is treated as absent, as for the scene and child lists.
-  if (node.matrix != null) {
-    if (node.translation != null || node.rotation != null || node.scale != null) refuse('a node has both a matrix and translation, rotation or scale.');
-    return finite(node.matrix, 16) ? [...node.matrix] : refuse('a node matrix is malformed.');
-  }
+  if (node.matrix != null) return finite(node.matrix, 16) ? [...node.matrix] : refuse('a node matrix is malformed.');
   const [tx, ty, tz] = node.translation == null ? [0, 0, 0] : finite(node.translation, 3) ? node.translation : refuse('a node translation is malformed.');
   const [x, y, z, w] = node.rotation == null ? [0, 0, 0, 1] : finite(node.rotation, 4) ? node.rotation : refuse('a node rotation is malformed.');
   const [sx, sy, sz] = node.scale == null ? [1, 1, 1] : finite(node.scale, 3) ? node.scale : refuse('a node scale is malformed.');
@@ -267,17 +269,24 @@ function localMatrix(node: Json): number[] {
 /** Global transform of the one node of the default scene that instances `mesh`. */
 function instanceTransform(json: Json, mesh: number): number[] {
   if (json.scene != null && !isIndex(json.scene)) refuse('the scene index is malformed.');
-  const scene = array(json.scenes, 'scenes')[json.scene ?? 0];
-  if (!isObject(scene)) refuse(json.scene == null ? 'the file has no scene.' : `the scene index ${json.scene} names a missing scene.`);
+  const scenes = array(json.scenes, 'scenes');
+  const at = json.scene ?? 0;
+  const scene = scenes[at];
+  if (!isObject(scene)) {
+    refuse(at < scenes.length ? `the scene at index ${at} is malformed.` : json.scene != null ? `the scene index ${at} names a missing scene.` : 'the file has no scene.');
+  }
   const nodes = array(json.nodes, 'nodes');
-  const found: number[][] = [];
+  // Entries link to their parent; a transform is composed only for the splat node's ancestor chain, so an
+  // unrelated node (a camera, an empty) with an odd transform cannot refuse the capture.
+  type Entry = { node: Json; parent?: Entry };
+  const found: Entry[] = [];
   // glTF nodes have at most one parent: a node reached twice (including a cycle) is invalid, and
   // refusing it bounds the walk to one visit per node.
   const seen = new Set<number>();
   // An explicit work list, not recursion: a deep chain in a 16 MiB JSON chunk must not overflow the stack.
   // Nodes are marked when queued, so the list never holds more entries than there are distinct nodes.
-  const work: Array<{ node: Json; parent: readonly number[] }> = [];
-  const enqueueAll = (indices: unknown, parent: readonly number[], what: string) => {
+  const work: Entry[] = [];
+  const enqueueAll = (indices: unknown, parent: Entry | undefined, what: string) => {
     for (const index of array(indices, what)) {
       const node = isIndex(index) ? nodes[index] : undefined;
       if (!isIndex(index) || !isObject(node)) refuse(`the ${what} list names a missing node.`);
@@ -286,19 +295,19 @@ function instanceTransform(json: Json, mesh: number): number[] {
       work.push({ node, parent });
     }
   };
-  enqueueAll(scene.nodes, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], 'scene nodes');
+  enqueueAll(scene.nodes, undefined, 'scene nodes');
   for (let next = work.pop(); next; next = work.pop()) {
-    const { node, parent } = next;
-    const world = multiply4(parent, localMatrix(node));
-    if (node.mesh === mesh) {
-      if (isObject(node.extensions) && 'EXT_mesh_gpu_instancing' in node.extensions) refuse('GPU-instanced splat nodes are not supported.');
-      found.push(world);
+    if (next.node.mesh === mesh) {
+      if (isObject(next.node.extensions) && 'EXT_mesh_gpu_instancing' in next.node.extensions) refuse('GPU-instanced splat nodes are not supported.');
+      found.push(next);
     }
-    enqueueAll(node.children, world, 'node children');
+    enqueueAll(next.node.children, next, 'node children');
   }
   if (found.length !== 1) refuse(`the splat primitive is instanced by ${found.length} nodes of the scene; one is supported.`);
-  assertSimilarity(found[0]);
-  return found[0];
+  let world = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  for (let entry: Entry | undefined = found[0]; entry; entry = entry.parent) world = multiply4(localMatrix(entry.node), world);
+  assertSimilarity(world);
+  return world;
 }
 
 /**

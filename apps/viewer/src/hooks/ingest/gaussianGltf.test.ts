@@ -133,7 +133,11 @@ const refusals: Array<[string, FixtureOptions['mutate'], RegExp]> = [
   ['a non-array scenes list', json => { json.scenes = { 0: json.scenes[0] }; }, /the scenes list is malformed/],
   ['a scene index past the scenes', json => { json.scene = 3; }, /scene index 3 names a missing scene/],
   ['a non-array extensionsRequired', json => { json.extensionsRequired = { 0: 'EXT_meshopt_compression' }; }, /extensionsRequired list is malformed/],
-  ['a node with a matrix and a translation', json => { Object.assign(json.nodes[0], { matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], translation: [10, 0, 0] }); }, /both a matrix and/],
+  ['a non-array accessors list', json => { json.accessors = { ...json.accessors }; }, /the accessors list is malformed/],
+  ['a non-array bufferViews list', json => { json.bufferViews = { ...json.bufferViews }; }, /the bufferViews list is malformed/],
+  ['a non-array buffers list', json => { json.buffers = { ...json.buffers }; }, /the buffers list is malformed/],
+  ['a malformed scene entry', json => { json.scenes = [null]; }, /scene at index 0 is malformed/],
+  ['a malformed matrix on the splat chain', json => { json.nodes = [{ children: [1], matrix: [1, 2] }, { mesh: 0 }]; }, /node matrix is malformed/],
   ['a missing child node', json => { json.nodes = [{ children: [7] }, { mesh: 0 }]; }, /node children list names a missing node/],
   ['a repeated child', json => { json.nodes = [{ children: Array(1000).fill(1) }, { mesh: 0 }]; }, /reached more than once/],
   ['a node with two parents', json => { json.nodes = [{ children: [2] }, { children: [2] }, { mesh: 0 }]; json.scenes[0].nodes = [0, 1]; }, /reached more than once/],
@@ -268,4 +272,20 @@ it('#12083: keeps a mesh GLB with non-ASCII escapes in its names on the byte-sca
 it('#12083: treats a null scene index or child list as absent', async () => {
   const admission = await inspect(glbOf(0, { mutate: json => { json.scene = null; Object.assign(json.nodes[0], { children: null, translation: null, rotation: null, scale: null, matrix: null }); } }));
   assert.equal(admission.kind, 'capture');
+});
+
+it('#12083: evaluates only the splat node chain, where a matrix wins over TRS', async () => {
+  const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  const splat = glbOf(0, {
+    mutate: json => {
+      Object.assign(json.nodes[0], { matrix: [...identity.slice(0, 12), 5, 0, 0, 1], translation: [10, 0, 0] });
+      // A sibling camera with a malformed transform is not on the chain.
+      json.nodes.push({ camera: 0, matrix: [1, 2, 3], rotation: [0, 0, 0] });
+      json.scenes[0].nodes.push(1);
+    },
+  });
+  assert.equal((await inspect(splat)).kind, 'capture');
+  const stream = await openGaussianDecodeStream(splat, 4);
+  try { assert.deepEqual(stream.summary.sourceTransform, [...identity.slice(0, 12), 5, 0, 0, 1]); }
+  finally { await stream.close(); }
 });

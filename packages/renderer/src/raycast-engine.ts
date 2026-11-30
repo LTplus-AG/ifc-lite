@@ -18,7 +18,7 @@ import type { PickClipState, PickOptions } from './types.js';
 import { pointClipped } from './scene-raycaster.js';
 import { CornerMarkerChannel } from './screen-corner-markers.js';
 import { ScreenCornerIndex } from './snap-screen-corners.js';
-import { withScreenCorner } from './raycast-screen-corner.js';
+import { visibilityProbe, withScreenCorner } from './raycast-screen-corner.js';
 import type { SourceSnapCurve } from './source-curve-snap.js';
 import { querySourceCurves } from './raycast-source-curve-query.js';
 import type { CpuGeometryVisitor } from './cpu-geometry-visit.js';
@@ -272,6 +272,7 @@ export class RaycastEngine {
             // to the point-cloud query below instead of returning a hard
             // miss.
             const meshesToTest = this.meshesForRay(options, ray, { x, y });
+            const unclipped = (hit: Intersection) => !pointClipped(entityClip(clip, hit.expressId), hit.point.x, hit.point.y, hit.point.z);
 
             const cameraPos = this.camera.getPosition();
             const cameraFov = this.camera.getFOV();
@@ -281,8 +282,7 @@ export class RaycastEngine {
 
             if (meshesToTest.length > 0) {
                 // Same clip policy as raycastScene: what the section removed cannot be hit (#8659).
-                intersection = this.raycaster.raycast(ray, meshesToTest,
-                    hit => !pointClipped(entityClip(clip, hit.expressId), hit.point.x, hit.point.y, hit.point.z));
+                intersection = this.raycaster.raycast(ray, meshesToTest, unclipped);
 
                 // Use magnetic snap detection
                 magneticResult = this.snapDetector.detectMagneticSnap(
@@ -300,8 +300,11 @@ export class RaycastEngine {
             const ordinaryTarget = magneticResult.snapTarget;
             magneticResult = withScreenCorner(this.screenCorners,
                 { camera: this.camera, viewKey: () => [this.readbackViewKey(), this.scene.getPickGeometryRevision?.(), this.scene.getInstancedEntityRevision?.()].join('|'),
-                  snapOccurrences: this.scene.snapOccurrences?.bind(this.scene), getPieces: () => this.piecesForCorners(x, y), snapDetector: this.snapDetector },
-                magneticResult, x, y, ray, viewport, options, clip, intersection?.distance ?? null);
+                  snapOccurrences: this.scene.snapOccurrences?.bind(this.scene), getPieces: () => this.piecesForCorners(x, y), snapDetector: this.snapDetector,
+                  // Released geometry read back for the cursor ray alone cannot answer another ray: unknown, not a resident-only hit.
+                  probe: visibilityProbe(this.camera, viewport, (probeRay, at) => this.readbackCoverage !== null && !this.readbackCovers(at.x, at.y) ? null
+                      : this.raycaster.raycast(probeRay, this.meshesForRay(options, probeRay, at), unclipped)?.distance ?? null) },
+                magneticResult, x, y, ray, viewport, options, clip, intersection);
 
             const source = querySourceCurves(this.sourceSnapCurves, magneticResult.snapTarget,
                 this.camera, ray, x, y, viewport, options, clip);

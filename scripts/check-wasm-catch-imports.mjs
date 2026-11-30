@@ -22,6 +22,7 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
 import { isMainEntry } from './lib/is-main-entry.mjs';
 
 const EXTERNREF = 0x6f;
@@ -150,15 +151,14 @@ function rustFiles(dir) {
   });
 }
 
-function option(argv, name) {
-  return argv.flatMap((arg, index) => (arg === name && index + 1 < argv.length ? [argv[index + 1]] : []));
-}
-
 function main(argv) {
   const repo = join(dirname(fileURLToPath(import.meta.url)), '..');
-  const sources = option(argv, '--sources');
+  const { values } = parseArgs({ args: argv, options: {
+    bundles: { type: 'string', default: join(repo, 'packages', 'wasm') },
+    sources: { type: 'string', multiple: true, default: SOURCES },
+  } });
   let failed = false;
-  for (const path of (sources.length ? sources : SOURCES).flatMap(dir => rustFiles(resolve(repo, dir)))) {
+  for (const path of values.sources.flatMap(dir => rustFiles(resolve(repo, dir)))) {
     const file = relative(repo, path);
     if (EXEMPT.test(file)) continue;
     for (const hit of directCalls(readFileSync(path, 'utf8'))) {
@@ -166,7 +166,7 @@ function main(argv) {
       failed = true;
     }
   }
-  const root = resolve(option(argv, '--bundles')[0] ?? join(repo, 'packages', 'wasm'));
+  const root = resolve(values.bundles);
   const bundles = readdirSync(root).filter(dir => dir.startsWith('pkg')).flatMap(dir => {
     const wasm = readdirSync(join(root, dir)).find(file => file.endsWith('_bg.wasm'));
     const glue = wasm && join(root, dir, wasm.replace(/_bg\.wasm$/, '.js'));

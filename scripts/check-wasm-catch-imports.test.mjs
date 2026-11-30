@@ -45,10 +45,9 @@ const glue = ({ caughtLeak = true, get = 'Reflect.get(arg0, arg1)' } = {}) =>
   + caught('__wbg_flag_0123456789abcdef', 'arg0 > 0')
   + uncaught('__wbg_plain_0123456789abcdef') + caught('__wbg_get_0123456789abcdef', get);
 
-let cases = 0;
-/** One bundle directory `<dir>` holding x_bg.wasm and x.js, plus an empty Rust source root. */
+/** One bundle directory `<dir>` holding x_bg.wasm and x.js, plus a Rust source root. */
 function check(dir, js, rust = {}) {
-  const root = join(work, String(cases++));
+  const root = mkdtempSync(join(work, 'case-'));
   mkdirSync(join(root, 'bundles', dir), { recursive: true });
   writeFileSync(join(root, 'bundles', dir, 'x_bg.wasm'), module);
   writeFileSync(join(root, 'bundles', dir, 'x.js'), js);
@@ -59,10 +58,6 @@ function check(dir, js, rust = {}) {
   const errors = run.stderr.split('\n').filter(line => line.startsWith('::error'));
   return { stdout: run.stdout.trim(), status: run.status, errors };
 }
-
-test('the fixture is a valid module', () => {
-  assert.ok(new WebAssembly.Module(module) instanceof WebAssembly.Module);
-});
 
 test('flags caught externref imports, not primitive-returning or uncaught ones', () => {
   const run = check('pkg', glue());

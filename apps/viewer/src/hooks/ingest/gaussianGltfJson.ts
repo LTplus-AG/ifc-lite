@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MPL-2.0
+
+/** JSON-shape helpers and the refusal of the glTF splat reader (`gaussianGltf`, `gaussianGltfNodes`). */
+
+export type Json = Record<string, unknown>;
+export const isObject = (value: unknown): value is Json => typeof value === 'object' && value !== null && !Array.isArray(value);
+export const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+export const isIndex = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
+
+/** A refusal with a user-facing reason; `probeGltfSplat` turns it into an invalid admission. */
+export class GltfSplatError extends Error {}
+export function refuse(reason: string): never { throw new GltfSplatError(`glTF Gaussian splats: ${reason}`); }
+/** A glTF list of a splat file: missing (or null, as common loaders treat it) is empty; any other non-array is refused. */
+export function array(value: unknown, what: string): unknown[] {
+  if (value != null && !Array.isArray(value)) refuse(`the ${what} list is malformed.`);
+  return list(value);
+}

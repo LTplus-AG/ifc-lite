@@ -54,6 +54,19 @@ export function parseNumberListText(flag: string, raw: string): number[] {
   return raw.split(',').map((part) => parseNumberText(flag, part));
 }
 
+/** The `--color` flag of `args`: undefined when absent; an explicitly empty value is refused, not skipped. */
+export function parseColorArg(args: string[]): [number, number, number] | undefined {
+  const raw = numericFlag(args, '--color');
+  return raw === undefined ? undefined : parseColorFlag(raw);
+}
+
+/** `--color r,g,b`: every component a number; an empty or non-numeric one is refused, not read as 0 or NaN. */
+export function parseColorFlag(raw: string): [number, number, number] {
+  const parts = parseNumberListText('--color', raw);
+  if (parts.length !== 3) throw new Error(`--color needs three numbers r,g,b, got ${JSON.stringify(raw)}`);
+  return parts as [number, number, number];
+}
+
 /** Run a flag parser; a refused value ends the command with its message. */
 export function orFatal<T>(parse: () => T): T {
   try {

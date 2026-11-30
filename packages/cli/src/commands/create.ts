@@ -19,7 +19,9 @@
 
 import { writeFile } from 'node:fs/promises';
 import { IfcCreator } from '@ifc-lite/create';
-import { numericFlag, orFatal, parseIntegerText, parseNumberListText, parseNumberText } from './number-flags.js';
+import {
+  numericFlag, orFatal, parseColorArg, parseIntegerText, parseNumberListText, parseNumberText,
+} from './number-flags.js';
 import { viewerUrl } from '@ifc-lite/viewer-core/url';
 import type {
   WallParams, SlabParams, ColumnParams, BeamParams, StairParams, RoofParams, GableRoofParams,
@@ -437,19 +439,6 @@ export function addElement(creator: IfcCreator, storey: number, elementType: str
     default:
       fatal(`Unknown element type: ${elementType}\n\nSupported: ${ELEMENT_TYPES.join(', ')}`);
   }
-}
-
-/** The `--color` flag of `args`: undefined when absent; an explicitly empty value is refused, not skipped. */
-export function parseColorArg(args: string[]): [number, number, number] | undefined {
-  const raw = numericFlag(args, '--color');
-  return raw === undefined ? undefined : parseColorFlag(raw);
-}
-
-/** `--color r,g,b`: every component a number; an empty or non-numeric one is refused, not read as 0 or NaN. */
-export function parseColorFlag(raw: string): [number, number, number] {
-  const parts = parseNumberListText('--color', raw);
-  if (parts.length !== 3) throw new Error(`--color needs three numbers r,g,b, got ${JSON.stringify(raw)}`);
-  return parts as [number, number, number];
 }
 
 export function parseElementParams(args: string[]): Record<string, unknown> {

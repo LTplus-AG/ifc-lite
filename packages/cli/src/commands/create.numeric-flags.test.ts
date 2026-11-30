@@ -3,7 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, it, expect, vi } from 'vitest';
-import { parseColorArg, parseColorFlag, parseElementParams } from './create.js';
+import { parseElementParams } from './create.js';
+import { parseColorArg, parseColorFlag } from './number-flags.js';
 
 // parseElementParams never touches the creator or the viewer URL; stub them so
 // the test does not depend on built workspace dists.

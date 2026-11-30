@@ -54,11 +54,12 @@ const NAMED_COLORS: Record<string, [number, number, number, number]> = {
   gray: [0.5, 0.5, 0.5, 1],
 };
 
-function resolveColor(c: string | undefined): [number, number, number, number] {
+export function resolveColor(c: string | undefined): [number, number, number, number] {
   if (!c) return [1, 0, 0, 1];
   if (NAMED_COLORS[c.toLowerCase()]) return NAMED_COLORS[c.toLowerCase()];
-  const parts = c.split(',').map(Number);
-  if (parts.length >= 3) return [parts[0], parts[1], parts[2], parts[3] ?? 1];
+  const parts = c.split(',').map(exactNumber);
+  // A component that is blank or not a number (`1,abc,0`, `,0.5,0`) falls back to red like a malformed list.
+  if (parts.length >= 3 && parts.every((p) => !Number.isNaN(p))) return [parts[0], parts[1], parts[2], parts[3] ?? 1];
   return [1, 0, 0, 1];
 }
 

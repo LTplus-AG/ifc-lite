@@ -91,10 +91,8 @@ export async function createCommand(args: string[]): Promise<void> {
 
   const colorStr = getFlag(args, '--color');
   if (colorStr) {
-    const parts = colorStr.split(',').map(Number);
-    if (parts.length === 3) {
-      creator.setColor(elementId, 'CustomColor', parts as [number, number, number]);
-    }
+    const color = orFatal(() => parseColorFlag(colorStr));
+    if (color) creator.setColor(elementId, 'CustomColor', color);
   }
 
   const result = creator.toIfc();
@@ -442,6 +440,12 @@ export function addElement(creator: IfcCreator, storey: number, elementType: str
     default:
       fatal(`Unknown element type: ${elementType}\n\nSupported: ${ELEMENT_TYPES.join(', ')}`);
   }
+}
+
+/** `--color r,g,b`: every component a number; an empty or non-numeric one is refused, not read as 0 or NaN. */
+export function parseColorFlag(raw: string): [number, number, number] | undefined {
+  const parts = parseNumberListText('--color', raw);
+  return parts.length === 3 ? (parts as [number, number, number]) : undefined;
 }
 
 export function parseElementParams(args: string[]): Record<string, unknown> {

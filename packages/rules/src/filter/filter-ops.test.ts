@@ -71,6 +71,12 @@ describe('filter-ops — tolerance opt (#5138, bSI #418)', () => {
 });
 
 describe('filter-ops — a blank is not the number 0 under strict numeric mode (#12128)', () => {
+  it('an undefined value is false, not a TypeError', () => {
+    for (const op of ['lt', 'lte', 'gt', 'gte'] as const) {
+      assert.equal(valueOpMatches(op, undefined as unknown as string, '5', undefined, { numericMode: 'strict' }), false, op);
+    }
+  });
+
   it.each([['', '5'], ['  ', '5'], ['3', ''], ['3', '  ']])('lt/lte/gte %j vs %j is false', (cand, rule) => {
     for (const op of ['lt', 'lte', 'gte'] as const) {
       assert.equal(valueOpMatches(op, cand, rule, undefined, { numericMode: 'strict' }), false, op);

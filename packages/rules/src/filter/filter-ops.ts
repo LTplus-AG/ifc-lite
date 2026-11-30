@@ -192,9 +192,13 @@ export function matchStringAnyNone(
   }
 }
 
-/** `Number(text)`, except that blank text is NaN: `Number('')` is 0, which made an empty value satisfy `< 5`. */
+/**
+ * `Number(text)`, except that blank text is NaN: `Number('')` is 0, which made an empty value satisfy `< 5`.
+ * Only strings are checked: callers can hand an undefined value here at runtime (see `isSet`),
+ * and that must stay `Number(undefined)` = NaN rather than throw.
+ */
 export function strictNumber(text: string): number {
-  return text.trim() === '' ? Number.NaN : Number(text);
+  return typeof text === 'string' && text.trim() === '' ? Number.NaN : Number(text);
 }
 
 /**

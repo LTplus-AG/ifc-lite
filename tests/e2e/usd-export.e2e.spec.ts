@@ -21,23 +21,27 @@
 
 import { test, expect, type Page } from '@playwright/test';
 import { existsSync, readFileSync } from 'fs';
-import { dirname, join } from 'path';
+import { dirname, join, relative, resolve } from 'path';
 import { fileURLToPath } from 'url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../..');
 const WASM_JS = join(ROOT, 'packages/wasm/pkg/ifc-lite.js');
 const WASM_BIN = join(ROOT, 'packages/wasm/pkg/ifc-lite_bg.wasm');
+// The glue imports wasm-bindgen's inline JS from snippets/ next to it.
+const WASM_PKG = join(ROOT, 'packages/wasm/pkg');
 // Git-tracked (unlike tests/models/*), so this runs on any checkout with a
 // built wasm runtime — no `pnpm fixtures` needed.
 const SAMPLE_IFC = join(ROOT, 'apps/landing/samples/hello-wall.ifc');
 
 // A minimal page that imports the real wasm ESM, runs exportUsd, and parks the
-// decoded stage (or the error) on window for the test to read.
+// decoded stage (or the error) on window for the test to read. The import is
+// dynamic so a missing runtime file lands in __USD_ERR__ instead of leaving
+// the page silent until the wait times out.
 const HARNESS = `<!doctype html><html><head><meta charset="utf-8"><title>usd-export</title></head>
 <body><script type="module">
-  import init, { IfcAPI } from './ifc-lite.js';
   (async () => {
     try {
+      const { default: init, IfcAPI } = await import('./ifc-lite.js');
       await init();
       const api = new IfcAPI();
       const res = await fetch('./hello-wall.ifc');
@@ -63,6 +67,14 @@ async function serveRuntime(page: Page): Promise<void> {
     }
     if (url.endsWith('/ifc-lite.js')) {
       return route.fulfill({ contentType: 'text/javascript', body: wasmJs });
+    }
+    const snippet = new URL(url).pathname.match(/^\/snippets\/(.+)$/);
+    if (snippet) {
+      const path = resolve(WASM_PKG, 'snippets', snippet[1]);
+      const inside = !relative(join(WASM_PKG, 'snippets'), path).startsWith('..');
+      return inside && existsSync(path)
+        ? route.fulfill({ contentType: 'text/javascript', body: readFileSync(path) })
+        : route.fulfill({ status: 404, body: 'not found' });
     }
     if (url.endsWith('/ifc-lite_bg.wasm')) {
       // application/wasm lets instantiateStreaming take the fast path.

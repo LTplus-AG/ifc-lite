@@ -285,7 +285,21 @@ describe('clash runs submitted on request: the review decisions ride along', () 
     useViewerStore.setState({ clashRawResult: result, clashResult: result });
     // "Ignored" in the panel: accepted + disposition 'ignored'.
     useViewerStore.getState().setClashReview(LEGACY_KEY, { ...reviewOfChoice('ignored'), comment: 'sleeve' });
-    assert.equal(await submitClashRunToHost(), 'submitted');
+    // A clock that moves on every read, so two copies built from two readings would differ
+    // (mock.timers would freeze it and hand both readings the same instant).
+    const RealDate = Date;
+    let tick = 0;
+    globalThis.Date = class extends RealDate {
+      constructor(...args: unknown[]) {
+        if (args.length === 0) super(RealDate.UTC(2026, 10, 30) + tick++);
+        else super(...(args as [string]));
+      }
+    } as unknown as DateConstructor;
+    try {
+      assert.equal(await submitClashRunToHost(), 'submitted');
+    } finally {
+      globalThis.Date = RealDate;
+    }
     const ignored = submitted[0];
     assert.ok(ignored.ok);
     // Existing callbacks see the version 1 document they always got: the decision, as accepted.
@@ -297,6 +311,7 @@ describe('clash runs submitted on request: the review decisions ride along', () 
     assert.equal(ignored.documentV2.version, 2);
     assert.equal(ignored.documentV2.findings[0].review?.disposition, 'ignored');
     assert.equal(ignored.documentV2.findings[0].id, ignored.document.findings[0].id, 'the same run');
+    assert.equal(ignored.documentV2.createdAt, ignored.document.createdAt, 'one creation time for both copies');
     assert.equal(validateAnyClashRunDocument(JSON.parse(JSON.stringify(ignored.documentV2))).ok, true);
     // Plain Accepted: the decision rides along in version 1, and there is no documentV2.
     useViewerStore.getState().setClashReview(LEGACY_KEY, reviewOfChoice('accepted'));

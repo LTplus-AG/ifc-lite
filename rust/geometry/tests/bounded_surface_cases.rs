@@ -299,6 +299,27 @@ fn periodic_trims_past_one_turn_take_the_equivalent_angle() {
     assert!((area(&ring) - expected).abs() < 0.005, "torus area {}", area(&ring));
 }
 
+#[test]
+fn trims_written_to_rounding_reach_a_full_turn_and_the_poles() {
+    // A turn or a pole written to six or eight significant digits, in
+    // radians or through an eight-digit degree factor, is the exact turn or
+    // pole: not a sliver past a whole turn, not a latitude off the sphere.
+    const DEGREE_8: f64 = 0.017453293;
+    let cylinder = "IFCCYLINDRICALSURFACE(#94,1.)";
+    let full = 2.0 * TAU;
+    for (trim, scale) in [([0.0, 0.0, 6.2831854, 2.0], 1.0), ([0.0, 0.0, 360.0, 2.0], DEGREE_8)] {
+        let mesh = mesh(&trimmed(cylinder, "", trim, [true, true]), 102, scale);
+        assert!((area(&mesh) - full).abs() < 0.005 * full, "cylinder {trim:?}: area {}", area(&mesh));
+        assert_near(bbox(&mesh), [[13.0, -1.0, 0.0], [15.0, 1.0, 2.0]], 1e-4, "full turn");
+    }
+    let sphere = "IFCSPHERICALSURFACE(#94,1.)";
+    for (trim, scale) in [([0.0, -1.570797, 1.570796, 1.570797], 1.0), ([0.0, -90.0, 90.0, 90.0], DEGREE_8)] {
+        let mesh = mesh(&trimmed(sphere, "", trim, [true, true]), 102, scale);
+        assert!((area(&mesh) - PI).abs() < 0.005 * PI, "sphere {trim:?}: area {}", area(&mesh));
+        assert_near(bbox(&mesh), [[14.0, 0.0, -1.0], [15.0, 1.0, 1.0]], 1e-4, "pole to pole");
+    }
+}
+
 /// A face on trimmed surface #96 whose outer loop runs `n` segments along each
 /// side of the basis parameter rectangle `uv`, counter-clockwise in the basis
 /// parameters, with `holes` of the same kind; `point` maps parameters into
@@ -463,6 +484,20 @@ fn face_loops_of_any_density_mesh_like_the_patch_they_bound() {
         assert!(triangles <= 2048, "{n} segments: {triangles} triangles");
         assert!((facing(&face, &radial) - 1.0).abs() < 1e-9, "{n} segments faces inward");
     }
+}
+
+#[test]
+fn face_with_no_outer_bound_takes_its_largest_bound_as_the_outer() {
+    // IFC lets a face give every loop as a plain IfcFaceBound; the loop
+    // enclosing the most area is its outer boundary, the others its holes.
+    let source = trimmed("IFCCYLINDRICALSURFACE(#94,1.)", "", [0.0, 0.0, FRAC_PI_2, 1.0], [true, true]);
+    let hole = [[0.5, 1.0], [0.25, 0.75]];
+    let face = face_source(&source, &cylinder_point, [[0.0, FRAC_PI_2], [0.0, 1.0]], &[hole], 8, true, true)
+        .replace("IFCFACEOUTERBOUND", "IFCFACEBOUND");
+    let face = mesh(&face, 102, 1.0);
+    let expected = FRAC_PI_2 - 0.25;
+    assert!((area(&face) - expected).abs() < 0.005, "area {}", area(&face));
+    assert!((facing(&face, &radial) - 1.0).abs() < 1e-9, "faces inward");
 }
 
 const PLANE: &str = "#86=IFCCURVEBOUNDEDPLANE(#79,#85,());";

@@ -180,13 +180,12 @@ pub(super) fn lower_topological(
     rtc: (f64, f64, f64),
 ) -> Result<Option<BoundedPatch>> {
     let mut bounds = super::bounds::read_bounds(face, decoder, quality)?;
-    // An explicit outer ring, or the sole bound of a simply connected face.
+    // An explicit outer ring, else the bound enclosing the most area (IFC
+    // lets a face omit its IfcFaceOuterBound), as on every other face.
     // Project each point into a common parameter chart before triangulation.
-    let Some(index) = bounds
-        .iter()
-        .position(|(outer, _)| *outer)
-        .or_else(|| (bounds.len() == 1).then_some(0))
-    else {
+    let Some(index) = bounds.iter().position(|(outer, _)| *outer).or_else(|| {
+        super::bounds::largest_ring(bounds.iter().map(|(_, ring)| ring.as_slice()))
+    }) else {
         return Ok(None);
     };
     let (_, outer) = bounds.remove(index);

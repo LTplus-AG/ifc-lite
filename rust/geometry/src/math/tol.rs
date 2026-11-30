@@ -285,9 +285,12 @@ pub const BSPLINE_INVERT_STEP_CONVERGED: f64 = 1e-13;
 /// Unit: radians.
 pub const ANGLE_EPS: f64 = 1e-6;
 
-/// Allow roundoff in the angle-unit conversion at a full turn or sphere pole.
+/// A trim angle within this of a full turn is a full turn, and a latitude
+/// within this past a pole is the pole: about a millionth of a turn, the
+/// rounding of an angle written to six significant digits or converted by an
+/// eight-digit degree factor (360 x 0.017453293 is 1.7e-7 past a turn).
 /// Unit: radians.
-pub(crate) const SURFACE_ANGLE_LIMIT_EPS: f64 = 1e-12;
+pub(crate) const SURFACE_ANGLE_LIMIT_EPS: f64 = std::f64::consts::TAU * 1e-6;
 
 /// Arc end points closer than this fraction of `max(radius, 1)` are
 /// coincident, so the arc is a full circle. Unit: relative.

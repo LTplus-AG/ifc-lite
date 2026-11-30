@@ -125,15 +125,23 @@ fn classify_bounds(bounds: Vec<(bool, Vec<Point3<f64>>)>) -> FaceBounds {
     }
     if outer.is_some() {
         holes.extend(unclassified);
-    } else if let Some((outer_index, _)) = unclassified.iter().enumerate().max_by(|a, b| {
-        projected_area(a.1)
-            .total_cmp(&projected_area(b.1))
-            .then_with(|| compare_ring_key(a.1, b.1))
-    }) {
+    } else if let Some(outer_index) = largest_ring(unclassified.iter().map(Vec::as_slice)) {
         outer = Some(unclassified.swap_remove(outer_index));
         holes.extend(unclassified);
     }
     FaceBounds { outer, holes }
+}
+
+/// The ring taken as a face's outer boundary when no bound is an
+/// `IfcFaceOuterBound`: the one enclosing the most area, ties broken by the
+/// lowest point, so the choice does not follow file order.
+pub(super) fn largest_ring<'a>(rings: impl Iterator<Item = &'a [Point3<f64>]>) -> Option<usize> {
+    rings
+        .enumerate()
+        .max_by(|a, b| {
+            projected_area(a.1).total_cmp(&projected_area(b.1)).then_with(|| compare_ring_key(a.1, b.1))
+        })
+        .map(|(index, _)| index)
 }
 
 /// A face's regions, its bounds read once: when every bound is an

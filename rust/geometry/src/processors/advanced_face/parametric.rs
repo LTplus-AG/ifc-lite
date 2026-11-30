@@ -222,12 +222,14 @@ fn directed_range([start, end]: Range, forward: bool, periodic: bool) -> Result<
             "Empty or inconsistent rectangular surface trim",
         ));
     }
-    if !periodic || (span > 0.0 && span <= TAU + SURFACE_ANGLE_LIMIT_EPS) {
+    if !periodic || (span > 0.0 && span < TAU - SURFACE_ANGLE_LIMIT_EPS) {
         return Ok([start, end]);
     }
     // A circular parameter is cyclic, so 370 degrees is 10 degrees (IFC4.3
     // IfcRectangularTrimmedSurface): the trim runs from its start, the way
-    // its sense gives, round to the end angle. Whole turns are one turn.
+    // its sense gives, round to the end angle. Whole turns, to the rounding
+    // of a written angle, are one turn, so a turn written a little long is
+    // not cut down to a sliver.
     let span = span.rem_euclid(TAU);
     let span = if span <= SURFACE_ANGLE_LIMIT_EPS || TAU - span <= SURFACE_ANGLE_LIMIT_EPS {
         TAU
@@ -252,14 +254,14 @@ impl Rectangle {
             let range = uv[axis].map(|v| v * scale[axis]);
             uv[axis] = directed_range(range, senses[axis], periodic)?;
         }
-        if matches!(basis, Basis::Elementary(Elementary::Sphere(_), _))
-            && uv[1]
-                .iter()
-                .any(|v| v.abs() > FRAC_PI_2 + SURFACE_ANGLE_LIMIT_EPS)
-        {
-            return Err(Error::geometry(
-                "Spherical trim latitude outside basis domain",
-            ));
+        if matches!(basis, Basis::Elementary(Elementary::Sphere(_), _)) {
+            if uv[1].iter().any(|v| v.abs() > FRAC_PI_2 + SURFACE_ANGLE_LIMIT_EPS) {
+                return Err(Error::geometry(
+                    "Spherical trim latitude outside basis domain",
+                ));
+            }
+            // A latitude rounded just past a pole is the pole.
+            uv[1] = uv[1].map(|v| v.clamp(-FRAC_PI_2, FRAC_PI_2));
         }
         Ok(Self {
             uv,

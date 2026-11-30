@@ -20,7 +20,7 @@ function captureSdkProperty(key: string, value: unknown): boolean {
 // ./analytics-export-events.ts, so it is unit-testable without posthog-js.
 
 export const CAPTURE_LOAD_OUTCOMES = ['completed', 'failed', 'cancelled', 'refused'] as const;
-export const CAPTURE_FORMATS = ['gaussian-ply', 'splat'] as const;
+export const CAPTURE_FORMATS = ['gaussian-ply', 'splat', 'gltf-splat'] as const;
 /** Fixed failure ids; `refused` ones end before decoding, `failed` ones after. */
 export const CAPTURE_FAILURE_CODES = [
   'gaussian_disabled', 'gaussian_invalid_input', 'gaussian_limit_capture_bytes', 'gaussian_limit_capture_splats',

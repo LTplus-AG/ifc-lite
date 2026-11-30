@@ -18,6 +18,7 @@ use super::job::{geometry_priority_score, EntityJob};
 use super::opening_filter::apply_opening_filter;
 use super::phase_marks::{mark, Clock, Mark};
 use super::properties::resolve_space_zone_properties_lazy;
+use super::quick_collector::QuickCollector;
 use super::scan;
 use super::{detect_schema_version, OpeningFilterMode, ProcessingRequest, ProcessingSink};
 use crate::mesh_frame::MeshFrame;
@@ -92,7 +93,7 @@ struct Scanned<'c> {
     rel_defines_spans: Vec<(usize, usize)>,
     georef_candidates: Vec<(u32, IfcType)>,
     mapped_item_plan: FxHashMap<u32, (u32, u32)>,
-    quick: Option<super::quick_collector::QuickCollector>,
+    quick: Option<QuickCollector>,
     total_entities: usize,
     site_pos: Option<(usize, usize)>,
     building_pos: Option<(usize, usize)>,
@@ -267,12 +268,11 @@ fn scan_phase<'c>(content: &'c [u8], req: &ProcessingRequest) -> Scanned<'c> {
         rel_defines_spans,
         georeferencing_candidates,
         mapped_item_plan,
-        quick,
+        mut quick,
         total_entities,
         site_entity_pos,
         building_entity_pos,
         omitted_type_records,
-        storey_spans,
     } = scan::scan_entities(
         content,
         req,
@@ -281,6 +281,9 @@ fn scan_phase<'c>(content: &'c [u8], req: &ProcessingRequest) -> Scanned<'c> {
         building_index,
     );
 
+    // Also run for `Features::model_structure` (see `scan`); kept for the bootstrap only.
+    let storey_spans = quick.as_mut().map(QuickCollector::take_storey_spans).unwrap_or_default();
+    let quick = quick.filter(|_| req.features.quick_metadata_bootstrap);
     let defer_style_updates = req.batching.fast_first
         && req.opening_filter == OpeningFilterMode::Default
         && !req.features.presentation_layers;

@@ -57,9 +57,6 @@ pub(super) struct ScanOutput {
     pub(super) building_entity_pos: Option<(usize, usize)>,
     /// F2 (#8341): type records dropped from the type plan, distinct, ascending.
     pub(super) omitted_type_records: Vec<u32>,
-    /// `IFCBUILDINGSTOREY` spans `(id, start, end)` in file order, collected
-    /// only under `Features::model_structure`.
-    pub(super) storey_spans: Vec<(u32, usize, usize)>,
 }
 
 /// The scan loop's state: what it reads, what it fills, and the inline index.
@@ -99,12 +96,15 @@ pub(super) fn scan_entities(
         // The min-id occurrence is the deterministic template that materializes; the
         // rest instance against it. Filtered to count >= 2 after the scan.
         mapped_item_plan: FxHashMap::default(),
-        quick: req.features.quick_metadata_bootstrap.then(QuickCollector::new),
+        // Also for `Features::model_structure`: the collector already sees
+        // every spatial record, so it picks up the storeys there and the scan
+        // loop itself carries no storey test (perf ratchet, #12097).
+        quick: (req.features.quick_metadata_bootstrap || req.features.model_structure)
+            .then(QuickCollector::new),
         total_entities: 0,
         site_entity_pos: None,
         building_entity_pos: None,
         omitted_type_records: Vec::new(),
-        storey_spans: Vec::new(),
     };
     let mut scan = Scan {
         content,
@@ -116,11 +116,10 @@ pub(super) fn scan_entities(
         discovery: crate::discovery::Discovery::new(req.instancing),
     };
 
-    // One loop per value of the flag, so the default pass carries no storey
-    // test at all: as a `ScanClass` arm, every 17-byte keyword
-    // (`IFCCARTESIANPOINT`) paid a failed compare, +1.47% entity-scan Ir on
-    // FZK-Haus (perf ratchet, #12097).
-    let scanner = if req.features.model_structure { scan.walk::<true>() } else { scan.walk::<false>() };
+    let mut scanner = EntityScanner::new(content);
+    while let Some((id, type_name, start, end)) = scanner.next_entity() {
+        scan.visit(id, type_name, start, end);
+    }
     // The whole-file scan: refused ids (#3395) + a malformed stop (#3695).
     ifc_lite_core::report_scan_diagnostics(scanner.skipped_oversized_ids(), scanner.malformed_record_start().is_some());
 
@@ -155,23 +154,11 @@ pub(super) fn scan_entities(
     scan.out
 }
 
-impl<'a> Scan<'a, '_> {
-    /// Every record of the file through [`Self::visit`], on a scanner it
-    /// returns for the diagnostics. Out of line, one copy per `STOREYS`.
-    #[inline(never)]
-    fn walk<const STOREYS: bool>(&mut self) -> EntityScanner<'a> {
-        let mut scanner = EntityScanner::new(self.content);
-        while let Some((id, type_name, start, end)) = scanner.next_entity() {
-            self.visit::<STOREYS>(id, type_name, start, end);
-        }
-        scanner
-    }
-
+impl Scan<'_, '_> {
     /// One record: index it, feed the quick collector, then either stash its
-    /// span for a later phase or schedule it. `STOREYS` mirrors
-    /// `Features::model_structure`.
+    /// span for a later phase or schedule it.
     #[inline(always)]
-    fn visit<const STOREYS: bool>(&mut self, id: u32, type_name: &str, start: usize, end: usize) {
+    fn visit(&mut self, id: u32, type_name: &str, start: usize, end: usize) {
         self.out.total_entities += 1;
         if let Some(ifc_type) = crate::georeferencing::georeferencing_candidate_type(type_name) {
             self.out.georeferencing_candidates.push((id, ifc_type));
@@ -181,9 +168,6 @@ impl<'a> Scan<'a, '_> {
         }
         if let Some(quick) = self.out.quick.as_mut() {
             quick.observe(self.content, id, type_name, start, end);
-        }
-        if STOREYS && ifc_lite_core::keyword_eq(type_name, "IFCBUILDINGSTOREY") {
-            self.out.storey_spans.push((id, start, end));
         }
         let class = ScanClass::classify(type_name);
         if self.stash_span(class, start, end) {

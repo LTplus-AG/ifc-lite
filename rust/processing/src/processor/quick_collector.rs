@@ -30,6 +30,9 @@ pub(super) struct QuickCollector {
     // only ever contributes elements, never parent/child node ownership (#1075).
     referenced_links: Vec<(u32, Vec<u32>)>,
     element_summaries: HashMap<u32, QuickMetadataEntitySummary>,
+    /// `IFCBUILDINGSTOREY` spans `(id, start, end)` in file order, for
+    /// `Features::model_structure`.
+    storey_spans: Vec<(u32, usize, usize)>,
 }
 
 impl QuickCollector {
@@ -40,7 +43,13 @@ impl QuickCollector {
             containment_links: Vec::new(),
             referenced_links: Vec::new(),
             element_summaries: HashMap::new(),
+            storey_spans: Vec::new(),
         }
+    }
+
+    /// The storey spans seen so far, leaving none behind.
+    pub(super) fn take_storey_spans(&mut self) -> Vec<(u32, usize, usize)> {
+        std::mem::take(&mut self.storey_spans)
     }
 
     /// One scanned record: a spatial container becomes a node, a spatial
@@ -48,6 +57,9 @@ impl QuickCollector {
     pub(super) fn observe(&mut self, content: &[u8], id: u32, type_name: &str, start: usize, end: usize) {
         // Case-insensitive check without allocating a new uppercase string.
         if is_quick_spatial_type_ci(type_name) {
+            if keyword_eq(type_name, "IFCBUILDINGSTOREY") {
+                self.storey_spans.push((id, start, end));
+            }
             self.nodes
                 .entry(id)
                 .or_insert_with(|| spatial_node_entry(&content[start..end], type_name, id));
@@ -87,6 +99,7 @@ impl QuickCollector {
             containment_links: quick_containment_links,
             referenced_links: quick_referenced_links,
             element_summaries: quick_element_summaries,
+            storey_spans: _,
         } = self;
         // A refused unit has no metre scale; its elevation stays in file units.
         spatial_nodes.values_mut().for_each(|n| n.finish_elevation(length_unit_scale));

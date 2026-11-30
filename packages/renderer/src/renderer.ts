@@ -190,7 +190,7 @@ import { recordSelectionSource } from './selection-hydration-order.js';
 import { SelectionHighlight, SelectionSnapshot } from './selection-highlight.js';
 import { InteractionEffectsGovernor } from './interaction-effects-governor.js';
 import { resolveOpaqueDrawMode } from './opaque-draw-variants.js'; import { sortOpaqueFrontToBack } from './opaque-draw-order.js'; import { renderTargetBytes, type RenderTargetBytes } from './render-target-bytes.js';
-import { VisibilityEpochTracker } from './visibility-epoch.js';
+import { LastingVisibility, VisibilityEpochTracker } from './visibility-epoch.js';
 import { isEntityVisible } from './entity-visibility.js';
 import { ModelBoundsTracker, type ModelBoundsBox } from './model-bounds-tracker.js';
 import { resolveContributionThresholdPx, projectedAabbRadiusPx, projectedInstancedRadiusPx, type CullCameraState } from './contribution-cull.js';
@@ -501,7 +501,7 @@ export class Renderer {
     // `_visibilityVersion` drives the per-batch visibility cache;
     // `_partialBatchEpoch` additionally folds colour-override and X-Ray changes
     // so the partial sub-batch cache fast path stays correct.
-    private readonly _visibilityEpochs = new VisibilityEpochTracker();
+    private readonly _visibilityEpochs = new VisibilityEpochTracker(); private readonly _markerVisibility = new LastingVisibility(); // corner markers ignore capture frames (#12126)
     private readonly _xrayEpochs = new XRayEpochTracker();
     private _visibilityVersion: number = 0;
     private _partialBatchEpoch: number = 0;
@@ -1676,7 +1676,7 @@ export class Renderer {
         // shows up as a stale subset on screen, not as an extra rebuild.
         const newVisibilityVersion = this._visibilityEpochs.update(options.hiddenIds, options.isolatedIds);
         const visibilityChanged = newVisibilityVersion !== this._visibilityVersion;
-        this._visibilityVersion = newVisibilityVersion; if (visibilityChanged) this.raycastEngine.cornerMarkers.set(null); // hide, isolate, model, class and storey all resolve here; a resting pointer runs no pick to retire them (#12126)
+        this._visibilityVersion = newVisibilityVersion; if (this._markerVisibility.changed(newVisibilityVersion, options.hiddenIds, options.isolatedIds, options.restoreEvictedForCapture === true)) this.raycastEngine.cornerMarkers.set(null); // hide, isolate, model, class and storey all resolve here; a resting pointer runs no pick to retire them (#12126)
         const colorOverrideGen = this.scene.getColorOverrideGeneration();
         const xrayVersion = this._xrayEpochs.update(options, selectedExpressIds, this._selection.getVersion());
         const partialEpochChanged =

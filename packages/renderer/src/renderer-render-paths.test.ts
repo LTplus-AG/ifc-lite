@@ -641,6 +641,17 @@ describe('corner markers follow what the frame shows (#12126)', () => {
         assert.strictEqual(channel.get(), null, 'a real cut change after a capture kept them');
     });
 
+    it('an isolation capture frame, and the return from it, keep them', () => {
+        const h = makeHarness();
+        const channel = drawn(h, { isolatedIds: new Set([1, 2]) });
+        h.renderer.renderWithResult({ isolatedIds: new Set([7]), restoreEvictedForCapture: true, visualEnhancement: { enabled: false } });
+        assert.ok(channel.get(), 'an isolation capture withdrew the markers');
+        h.render({ isolatedIds: new Set([2, 1]) });
+        assert.ok(channel.get(), 'returning from an isolation capture withdrew the markers');
+        h.render({ isolatedIds: new Set([2]) });
+        assert.strictEqual(channel.get(), null, 'a lasting isolate change after a capture kept them');
+    });
+
     it('a frame that changes nothing keeps them', () => {
         const h = makeHarness();
         const options: RenderOptions = { hiddenIds: new Set([1]), isolatedIds: new Set([2]), sectionPlane: { axis: 'side', position: 50, enabled: true, normal: [0, 1, 0], distance: 2 } };

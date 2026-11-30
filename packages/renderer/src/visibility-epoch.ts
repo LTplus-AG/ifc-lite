@@ -65,3 +65,26 @@ export function entityIdSetsEqual(
   }
   return true;
 }
+
+/**
+ * Whether a frame changed the hide/isolate sets for good (#12126): a capture
+ * frame swaps them for that frame only, and the next normal frame that shows
+ * the sets from before the capture is no change either. Only frames whose
+ * epoch moved pay for a content comparison.
+ */
+export class LastingVisibility {
+  private version = 0;
+  private hidden: ReadonlySet<number> | null = null;
+  private isolated: ReadonlySet<number> | null = null;
+
+  changed(version: number, hiddenIds: ReadonlySet<number> | null | undefined,
+    isolatedIds: ReadonlySet<number> | null | undefined, transient: boolean): boolean {
+    if (transient || version === this.version) return false;
+    this.version = version;
+    const hidden = hiddenIds && hiddenIds.size > 0 ? hiddenIds : null, isolated = isolatedIds ?? null;
+    if (entityIdSetsEqual(hidden, this.hidden) && entityIdSetsEqual(isolated, this.isolated)) return false;
+    this.hidden = hidden && new Set(hidden);
+    this.isolated = isolated && new Set(isolated);
+    return true;
+  }
+}

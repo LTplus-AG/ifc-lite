@@ -40,7 +40,7 @@ export function withScreenCorner(
     if (!config || (snap.snapToVertices === false && snap.snapToEdges === false)) return current;
     const hit = index.query({
         x, y, ray, camera: ctx.camera, viewKey: ctx.viewKey(), liveViewKey: ctx.viewKey, viewport,
-        snapOccurrences: ctx.snapOccurrences, pieces: ctx.getPieces(), geometryFor: mesh => ctx.snapDetector.getGeometryCache(mesh),
+        snapOccurrences: ctx.snapOccurrences, pieces: ctx.getPieces(), refreshPieces: () => ctx.getPieces(), geometryFor: mesh => ctx.snapDetector.getGeometryCache(mesh),
         startGeometry: mesh => ctx.snapDetector.startGeometryCache(mesh),
         options: config, hiddenIds: options?.hiddenIds, isolatedIds: options?.isolatedIds, clip, hitDistance,
         // Only the enabled kinds are searched: a disabled kind must not win the grid and then be dropped below.

@@ -104,6 +104,12 @@ export class ScreenCornerIndex {
 
   private pipeline: CornerBuildPipeline | null = null;
 
+  /** A model was moved, not replaced: keep the candidates of the others (see `CornerBuildPipeline.modelMoved`). */
+  modelMoved(modelIndex: number): boolean {
+    this.dropLive();
+    return this.pipeline?.modelMoved(modelIndex) ?? false;
+  }
+
   /** Drop everything built from geometry (call with the snap detector's cache) and stop the idle work. */
   clear(): void {
     this.dropLive();
@@ -132,6 +138,8 @@ export class ScreenCornerIndex {
     viewport: { width: number; height: number };
     snapOccurrences?: import('./snap-corner-instances.js').SnapOccurrences;
     pieces: readonly MeshData[];
+    /** The scene's pieces as they are now (see `modelMoved`). */
+    refreshPieces?: () => readonly MeshData[];
     geometryFor: (mesh: MeshData) => MeshGeometryCache;
     /** Optional: the same cache built in bounded steps. The idle build prefers it, so one huge piece spans several slices. */
     startGeometry?: (mesh: MeshData) => StepBuild<MeshGeometryCache>;
@@ -160,7 +168,7 @@ export class ScreenCornerIndex {
     const liveViewKey = args.liveViewKey;
     const { settleMs, maxSliceMs } = options;
     pipeline.observe({
-      snapOccurrences: args.snapOccurrences, pieces: args.pieces, geometryFor: args.geometryFor, startGeometry: args.startGeometry, camera: args.camera, viewport,
+      snapOccurrences: args.snapOccurrences, pieces: args.pieces, refreshPieces: args.refreshPieces, geometryFor: args.geometryFor, startGeometry: args.startGeometry, camera: args.camera, viewport,
       liveViewKey: liveViewKey ? () => liveViewKey() : () => args.viewKey,
       hiddenIds: args.hiddenIds, isolatedIds: args.isolatedIds, eligible, clip: args.clip, cell,
       settleMs: settleMs !== undefined && Number.isFinite(settleMs) && settleMs >= 0 ? settleMs : DEFAULT_SETTLE_MS,

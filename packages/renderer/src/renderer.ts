@@ -1105,7 +1105,7 @@ export class Renderer {
         this.scene.setModelTranslation(modelIndex, translation);
         this.pointCloudRenderer?.setModelTranslation(modelIndex, translation);
         this.gaussianLayer.setModelTranslation(modelIndex);
-        this.clearCaches();
+        this.raycastEngine.modelMoved(modelIndex);
         this.refreshPlacementBounds();
     }
 

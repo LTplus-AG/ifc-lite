@@ -1139,8 +1139,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 keywords a scan loop reacts to (styled items, relationships, project / site /
 building, mapped items, property records, ...). The native scan, `PrepassSpans::stash`
 and the sharded scan's `classify_type_name` all match on it; `u8::from(class)`
-is the shard wire code. `IFCBUILDINGSTOREY` is not in the table: only a pass
-with `Features::model_structure` on tests for it.
+is the shard wire code. `IFCBUILDINGSTOREY` is not in the table: the native
+scan collects storey spans only when `Features::model_structure` is on.
 
 `ParseResponse::from_result(cache_key, result)` is the one mapping from a
 `ProcessingResult` to the serialised response. The FFI buffer is exactly that

@@ -316,7 +316,7 @@ function genRustWorkedExample() {
   const visible = lines
     .slice(open + 1, close)
     .filter((line) => {
-      const trimmed = line.trimStart();
+      const trimmed = line.trim();
       return trimmed !== '#' && !trimmed.startsWith('# ');
     })
     .map((line) => line.replace(/^(\s*)##/, '$1#'));

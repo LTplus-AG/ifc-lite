@@ -134,6 +134,7 @@ test('rust-worked-example stamps the doctest as rustdoc shows it: hidden lines o
       'let shown = 1;',
       '#     assert_eq!(shown, 1);',
       '    # let indented_hidden = 2;',
+      '#\t',
       '##[derive(Debug)]',
       '# }',
       '```',

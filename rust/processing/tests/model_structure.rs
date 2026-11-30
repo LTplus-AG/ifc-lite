@@ -189,7 +189,10 @@ FILE_SCHEMA(('IFC4'));ENDSEC;\nDATA;\n#1=IFCPROJECT('0PrOjEcTpRoJeCtPrOjEc',$,'P
 #[test]
 fn a_storey_keyword_in_any_case_is_found() {
     let mixed = MM_MODEL.replacen("IFCBUILDINGSTOREY(", "IfcBuildingStorey(", 1).replacen("IFCBUILDINGSTOREY(", "ifcbuildingstorey(", 1);
-    assert_ne!(mixed, MM_MODEL, "the fixture spells its storeys in uppercase");
+    assert!(
+        mixed.contains("IfcBuildingStorey(") && mixed.contains("ifcbuildingstorey("),
+        "two of the fixture's uppercase storeys were respelled"
+    );
     let ids: Vec<u32> = structure_of(mixed.as_bytes()).storeys.iter().map(|s| s.express_id).collect();
     assert_eq!(ids, [50, 60, 70]);
 }

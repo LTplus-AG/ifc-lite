@@ -1,3 +1,7 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
 /**
  * Clock seam for scripts/verify-npm-publish.js.
  *
@@ -5,7 +9,7 @@
  * the real per-query timeout, exactly as before.
  *
  * Tests only: setting VERIFY_NPM_PUBLISH_TEST_QUERY_MS=<n> swaps in a virtual
- * clock that starts at 0, advances <n> ms per npm query and by the requested
+ * clock that starts at 0, advances <n> (> 0) ms per npm query and by the requested
  * wait per sleep (which then resolves at once). `--budget` is then measured in
  * virtual time, so whether the budget ends the polling no longer depends on how
  * fast the machine runs the stub npm (#12078 follow-up).
@@ -24,7 +28,7 @@ export function createClock(env = process.env) {
     };
   }
   const cost = Number(raw);
-  if (!Number.isFinite(cost) || cost < 0) throw new Error(`${TEST_QUERY_MS_ENV} must be a non-negative number, got: ${raw}`);
+  if (!Number.isFinite(cost) || cost <= 0) throw new Error(`${TEST_QUERY_MS_ENV} must be a positive number, got: ${raw}`);
   let virtualNow = 0;
   return {
     now: () => virtualNow,

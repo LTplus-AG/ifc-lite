@@ -60,7 +60,7 @@ Every client method has the same signature on both versions. What differs on 3.0
 - `getExtensions` returns 3.0's `users` under 2.1's `user_id_type` as well, and the reverse on 2.1, so callers read either name.
 - Topics carry `server_assigned_id` (mapped to `BCFTopic.serverAssignedId`); comments carry no `reply_to_comment_guid`.
 
-Not covered on either version: 3.0's `files_information`, topic files, documents, document references, related topics and events services, and viewpoint bitmaps. The client never called the 2.1 equivalents either. Creates leave GUIDs to the server; 3.0 also accepts a client-proposed `guid`, which this client does not send.
+Not covered on either version: 3.0's `files_information`, topic files, documents, document references, related topics and events services, and viewpoint bitmaps. The client never called the 2.1 equivalents either. Topic and comment creates send no `guid`, so the server assigns one; 3.0 would also accept a proposed one, which this client does not send. Viewpoint creates do send one: `viewpointToApi` writes the viewpoint's own `guid`, so a comment's `viewpoint_guid` can point at it. BCF API 3.0 defines that field and answers 409 when the GUID is taken. 2.1's viewpoint POST does not define it, so a 2.1 server may assign its own; the created viewpoint in the response carries the GUID to use.
 
 ### Servers that ignore `$skip`
 

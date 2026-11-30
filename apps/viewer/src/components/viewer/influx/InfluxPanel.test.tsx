@@ -11,7 +11,7 @@ import { MutablePropertyView } from '@ifc-lite/mutations';
 import { cleanup, click, render, type, waitFor } from '@/test/render';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { useViewerStore } from '@/store';
-import { DEFAULT_INFLUX_CONFIG, INFLUX_CONFIG_KEY, saveInfluxConfig } from '@/lib/influx/config';
+import { DEFAULT_INFLUX_CONFIG, INFLUX_CONFIG_KEY, readInfluxConfig, saveInfluxConfig } from '@/lib/influx/config';
 import { InfluxPanel } from './InfluxPanel';
 
 const originalFetch = globalThis.fetch;
@@ -35,7 +35,7 @@ test('#8090 selected real IFC space shows latest/history, ambiguity stays explic
   const ui = render(<InfluxPanel />);
   const values = ['http://localhost:8086', 'spike', 'monitoring', 'environment', 'temperature', 'ifc_guid', '°C', token];
   const inputs = ui.querySelectorAll('input');
-  assert.equal(inputs.length, values.length);
+  assert.equal(inputs.length, values.length + 2, 'connection fields, token, then the match-attribute radios');
   values.forEach((value, index) => type(inputs[index], value));
   assert.equal(inputs[7].type, 'password');
   click(ui.querySelector('button')!);
@@ -118,6 +118,85 @@ test('#8297 Load accepts the default blank display unit', async () => {
   assert.match(ui.querySelector('output')?.textContent ?? '', /Loaded 0 samples/);
   assert.equal(ui.querySelector('[role="alert"]'), null);
   assert.equal(JSON.parse(localStorage.getItem(INFLUX_CONFIG_KEY)!).unit, '');
+});
+
+test('#11991 a series tagged by room name matches the selected space by Name; shared names stay ambiguous', async () => {
+  const source = await readFile(new URL('../../../../public/samples/building-architecture.ifc', import.meta.url));
+  const parsed = await new IfcParser().parseColumnar(new Uint8Array(source).buffer);
+  const roomId = parsed.entities.getExpressIdByGlobalId('0xY$LvXaDEswJDk_VU74C_');
+  const model = { ...fixtureModel('building'), ifcDataStore: parsed, maxExpressId: parsed.entities.expressId.reduce((max, id) => Math.max(max, id), 0) };
+  useViewerStore.setState({ ...fixtureModels(model), selectedEntityId: roomId, mutationViews: new Map() });
+  const header = ',result,table,_time,_value,_measurement,_field,room\n';
+  const line = (value: string, room: string) => `,,0,2026-10-24T10:00:00.000000001Z,${value},environment,temperature,${room}\n`;
+  let csv = header + line('21.5', 'living room') + line('30', 'no such room');
+  globalThis.fetch = async () => new Response(csv);
+  const ui = render(<InfluxPanel />);
+  const inputs = ui.querySelectorAll('input');
+  ['http://localhost:8086', 'spike', 'monitoring', 'environment', 'temperature', 'room'].forEach((value, index) => type(inputs[index], value));
+  type(inputs[7], 'valid-token-11991');
+  const load = async (expected: RegExp) => { click(ui.querySelector('button')!); await waitFor(() => expected.test(ui.textContent ?? ''), String(expected)); };
+  // Default attribute is GlobalId: a room-name tag matches nothing.
+  await load(/Unmatched series \(2\)/);
+  assert.doesNotMatch(ui.textContent ?? '', /Latest:/);
+  click(ui.querySelector('input[type="radio"][value="Name"]')!);
+  await load(/Latest: 21.5/);
+  assert.match(ui.textContent ?? '', /Unmatched series \(1\)/);
+  assert.match(ui.textContent ?? '', /no such room/);
+  assert.equal(JSON.parse(localStorage.getItem(INFLUX_CONFIG_KEY)!).matchAttribute, 'Name');
+  // Two series for one name stay ambiguous; nothing is chosen.
+  csv = ',result,table,_time,_value,_measurement,_field,room,device\n'
+    + ',,0,2026-10-24T10:00:00.000000001Z,21.5,environment,temperature,living room,a\n'
+    + ',,0,2026-10-24T10:00:00.000000001Z,22,environment,temperature,living room,b\n';
+  await load(/Ambiguous series \(2\)/);
+  assert.doesNotMatch(ui.textContent ?? '', /Latest:/);
+});
+
+test('#11991 an unknown saved matchAttribute falls back to GlobalId', () => {
+  localStorage.setItem(INFLUX_CONFIG_KEY, JSON.stringify({ ...DEFAULT_INFLUX_CONFIG, matchAttribute: 'Description' }));
+  assert.equal(readInfluxConfig().matchAttribute, 'GlobalId');
+  localStorage.setItem(INFLUX_CONFIG_KEY, JSON.stringify({ ...DEFAULT_INFLUX_CONFIG, matchAttribute: 'Name' }));
+  assert.equal(readInfluxConfig().matchAttribute, 'Name');
+});
+
+test('#11991 the closed matchAttribute choice is not scanned for the token', () => {
+  const config = { ...DEFAULT_INFLUX_CONFIG, url: 'https://influx.example.com', org: 'o', bucket: 'b', measurement: 'm', field: 'f', matchAttribute: 'Name' as const };
+  saveInfluxConfig(config, 'Name');
+  assert.equal(JSON.parse(localStorage.getItem(INFLUX_CONFIG_KEY)!).matchAttribute, 'Name');
+});
+
+test('#11991 a token equal to a matchAttribute value does not block Load', async () => {
+  useViewerStore.setState({ ...fixtureModels(), ifcDataStore: null, selectedEntityId: null, mutationViews: new Map() });
+  let requests = 0;
+  globalThis.fetch = async () => { requests++; return new Response(''); };
+  const ui = render(<InfluxPanel />);
+  const inputs = ui.querySelectorAll('input');
+  ['http://localhost:8086', 'spike', 'monitoring', 'environment', 'temperature', 'ifc_guid'].forEach((value, index) => type(inputs[index], value));
+  type(inputs[7], 'GlobalId');
+  click(ui.querySelector('button')!);
+  await waitFor(() => Boolean(ui.querySelector('output')), 'Load with a token equal to the default attribute');
+  assert.equal(requests, 1);
+  assert.equal(ui.querySelector('[role="alert"]'), null);
+});
+
+test('#11991 renaming an element after Load re-evaluates Name matches', async () => {
+  const source = await readFile(new URL('../../../../public/samples/building-architecture.ifc', import.meta.url));
+  const parsed = await new IfcParser().parseColumnar(new Uint8Array(source).buffer);
+  const roomId = parsed.entities.getExpressIdByGlobalId('0xY$LvXaDEswJDk_VU74C_')!;
+  const model = { ...fixtureModel('building'), ifcDataStore: parsed, maxExpressId: parsed.entities.expressId.reduce((max, id) => Math.max(max, id), 0) };
+  const view = new MutablePropertyView(null, 'building');
+  useViewerStore.setState({ ...fixtureModels(model), selectedEntityId: roomId, mutationViews: new Map([['building', view]]) });
+  globalThis.fetch = async () => new Response(',result,table,_time,_value,_measurement,_field,room\n,,0,2026-10-24T10:00:00.000000001Z,21.5,environment,temperature,living room\n');
+  const ui = render(<InfluxPanel />);
+  const inputs = ui.querySelectorAll('input');
+  ['http://localhost:8086', 'spike', 'monitoring', 'environment', 'temperature', 'room'].forEach((value, index) => type(inputs[index], value));
+  type(inputs[7], 'valid-token-rename');
+  click(ui.querySelector('input[type="radio"][value="Name"]')!);
+  click(ui.querySelector('button')!);
+  await waitFor(() => /Latest: 21.5/.test(ui.textContent ?? ''), 'match before the rename');
+  view.setAttribute(roomId, 'Name', 'renamed room');
+  await act(async () => { useViewerStore.setState({ mutationVersion: useViewerStore.getState().mutationVersion + 1 }); });
+  await waitFor(() => !/Latest: 21.5/.test(ui.textContent ?? ''), 'the series no longer matches the renamed element');
+  assert.match(ui.textContent ?? '', /Unmatched series \(1\)/);
 });
 
 const guid = (n: number) => String(n).padStart(22, '0');

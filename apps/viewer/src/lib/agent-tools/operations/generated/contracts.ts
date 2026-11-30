@@ -5937,6 +5937,14 @@ export const operationContracts: readonly OperationContract[] = [
           "type": "string",
           "maxLength": 1000
         },
+        "matchAttribute": {
+          "type": "string",
+          "enum": [
+            "GlobalId",
+            "Name"
+          ],
+          "nullable": true
+        },
         "unit": {
           "type": "string",
           "maxLength": 1000

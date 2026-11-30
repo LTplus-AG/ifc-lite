@@ -2,12 +2,18 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { iterateEffectiveEntityIds } from '@ifc-lite/mutations';
+import type { MatchAttribute } from './config';
 import type { useViewerStore } from '@/store';
 import { effectiveTreeEntityName } from '@/components/viewer/hierarchy/effectiveTypeEntities';
 import { resolveEntityRefGlobalIdFromState } from '@/store/resolveEntityRef';
 
 type ViewerState = ReturnType<typeof useViewerStore.getState>;
-export interface InfluxTarget { modelId: string; expressId: number; GlobalId: string; Name: string; type: 'IFCSPACE' | 'IFCSENSOR' }
+export interface InfluxTarget { modelId: string; expressId: number; GlobalId: string; Name: string; attributeName: string; type: 'IFCSPACE' | 'IFCSENSOR' }
+
+/** The value a series tag is compared with. */
+export function influxMatchKey(attribute: MatchAttribute) {
+  return (target: InfluxTarget) => attribute === 'Name' ? target.attributeName : target.GlobalId;
+}
 
 /** The loaded models' data stores, or the single legacy store. */
 export function influxStores(state: ViewerState) {
@@ -25,7 +31,10 @@ export function influxTargets(state: ViewerState) {
     for (const { expressId, type } of iterateEffectiveEntityIds(store, view, ['IFCSPACE', 'IFCSENSOR'])) {
       const ref = { modelId, expressId };
       const GlobalId = resolveEntityRefGlobalIdFromState(state, ref);
-      if (GlobalId) targets.push({ ...ref, GlobalId, Name: effectiveTreeEntityName(store, view, expressId, GlobalId), type: type === 'IFCSPACE' ? 'IFCSPACE' : 'IFCSENSOR' });
+      if (!GlobalId) continue;
+      // Empty when the entity has no Name: display falls back to the GlobalId, matching must not.
+      const attributeName = effectiveTreeEntityName(store, view, expressId, '');
+      targets.push({ ...ref, GlobalId, Name: attributeName || GlobalId, attributeName, type: type === 'IFCSPACE' ? 'IFCSPACE' : 'IFCSENSOR' });
     }
   }
   return targets;

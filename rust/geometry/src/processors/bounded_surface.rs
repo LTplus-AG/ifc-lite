@@ -47,10 +47,13 @@ impl BoundedSurfaceProcessor {
             }
             // The generator's first point, placed: on the surface at zero
             // sweep, wherever the axis or the extrusion runs from there.
-            // A generator the sampler cannot read (a circle, line or trimmed
-            // curve) falls back to the surface's own placement.
+            // The point the trimmed-surface mesher evaluates at (0, 0), so any
+            // generator it can mesh (line, circle, polyline) is probed; the
+            // vertex sampler, then the surface placement, for anything else.
             IfcType::IfcSurfaceOfLinearExtrusion | IfcType::IfcSurfaceOfRevolution => {
-                if let Some(point) = super::SurfaceOfLinearExtrusionProcessor::first_vertex(&basis, decoder) {
+                if let Some(point) = super::advanced_face::swept_surface_probe(&basis, decoder)
+                    .or_else(|| super::SurfaceOfLinearExtrusionProcessor::first_vertex(&basis, decoder))
+                {
                     return Some(point);
                 }
                 basis.ref_at(slot::IfcSweptSurface::POSITION)

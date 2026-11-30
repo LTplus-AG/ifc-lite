@@ -50,6 +50,17 @@ pub(crate) use bspline_budget::take_curve_capped;
 pub(crate) use bounds::take_face_refused;
 pub(super) use bounds::note_face_refused;
 
+/// A point on a swept surface (linear extrusion or revolution) at
+/// parameters (0, 0), placed, from the same generator evaluation the
+/// trimmed-surface mesher uses: the RTC probe for bounded swept surfaces.
+pub(crate) fn swept_surface_probe(
+    surface: &ifc_lite_core::DecodedEntity,
+    decoder: &mut ifc_lite_core::EntityDecoder,
+) -> Option<(f64, f64, f64)> {
+    let point = swept_basis::SweptBasis::lower(surface, decoder).ok()?.point(0.0, 0.0).ok()?;
+    Some((point.x, point.y, point.z))
+}
+
 /// Restore reports captured by an owner between synchronous slices without
 /// discarding reports already pending for the caller on this thread.
 pub(crate) fn restore_reports(curve_capped: bool, face_types: &[ifc_lite_core::IfcType]) {

@@ -36,7 +36,7 @@ export function uniqueSplitGuids(store: IfcDataStore, editor: StoreEditor, guids
 }
 
 export function writeNativeSplit(batch: ModelAuthoringBatch, op: Split, store: IfcDataStore, editor: StoreEditor, id: number,
-  scopes: Parameters<typeof splitElementsInStore>[3] = {}) {
+  scopes: Parameters<typeof splitElementsInStore>[3] = {}): ReturnType<typeof splitElementsInStore>[number] {
   const current = readSplitSnapshot(store, editor, id, batch.units);
   if (!sameSplitSnapshot(current, op.expected)) throw new Error('The native split source differs from the expected shape or placement');
   return splitElementsInStore(store, editor, [{ expressId: id, cut: splitCutInMetres(op.cut, batch.units) }], scopes)[0];

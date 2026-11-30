@@ -616,7 +616,7 @@ export function Viewport({
 
     renderer.init().then(() => {
       if (aborted) return;
-      configureDrawStream(renderer); // flat-batch draw stream (m6.* flags), OFF by default
+      configureDrawStream(renderer); // draw stream tuning (m6.* debug params, perf.huge); the stream itself is always on
       configureGpuInstancing(renderer); configureKeyedInstancing(renderer.getScene()); // GPU-driven instancing OFF by default; keyed joins ON
       // Spatial chunk bucketing (issue #1682 phase 2) — must be configured
       // before any geometry streams into the scene. ON by default since the

@@ -6,8 +6,8 @@
 //! its projected mesh triangles, computed by the CityJSON LoD0 footprint code
 //! (convex hull for an element too dense to outline, counted in
 //! `Metadata.json`). WKB Polygon or MultiPolygon, 2D; null for an entity with
-//! no mesh, one that projects to no area, or one left with only a sliver
-//! that the OGC pass below removes (counted in `Metadata.json` warnings). `FootprintBbox` is its
+//! no mesh, or one whose meshes project to no area or only to slivers under
+//! the outline tolerance (counted in `Metadata.json` warnings). `FootprintBbox` is its
 //! `{xmin, ymin, xmax, ymax}` covering struct, null exactly when it is.
 //!
 //! Coordinates are map coordinates when the model's `IfcMapConversion`
@@ -88,11 +88,15 @@ impl Footprints {
             by_element.entry(m.express_id).or_default().push(m);
         }
         let mut approximated = 0;
-        let mut emptied = 0;
+        // Elements with meshes but no footprint written.
+        let mut unwritten = 0;
         let shapes = entities
             .filter_map(|id| by_element.remove(&id).map(|ms| (id, ms)))
             .filter_map(|(id, ms)| {
-                let fp = footprint(&ms, world, TOLERANCE)?;
+                let Some(fp) = footprint(&ms, world, TOLERANCE) else {
+                    unwritten += 1;
+                    return None;
+                };
                 let hull = fp.approximated > 0;
                 let rings: Vec<Vec<[f64; 2]>> = fp
                     .shapes
@@ -109,16 +113,16 @@ impl Footprints {
                     .collect();
                 let shapes = ogc_valid(&rings);
                 if shapes.is_empty() {
-                    emptied += 1;
+                    unwritten += 1;
                     return None;
                 }
                 approximated += usize::from(hull);
                 Some((id, shapes))
             })
             .collect();
-        if emptied > 0 {
+        if unwritten > 0 {
             warnings.push(format!(
-                "{emptied} elements have an outline that vanished when made OGC-valid (slivers on the output grid); their Footprint is null"
+                "{unwritten} elements with geometry have no area seen from above beyond slivers under {TOLERANCE} m (vertical surfaces, foils); their Footprint is null"
             ));
         }
         Self {

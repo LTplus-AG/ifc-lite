@@ -362,6 +362,7 @@ describe('HttpTransport: 2026-07-28 principal servers', () => {
     let release: () => void = () => undefined;
     const gate = new Promise<void>((resolve) => { release = resolve; });
     let attached = 0;
+    let detached = 0;
     let building = false;
     const transport = new HttpTransport({
       port: 0, host: '127.0.0.1',
@@ -373,6 +374,8 @@ describe('HttpTransport: 2026-07-28 principal servers', () => {
           const server = createMCPServer({ version: '0', scope, sessionId });
           const attach = server.attach.bind(server);
           server.attach = (sink) => { attached++; attach(sink); };
+          const detach = server.detach.bind(server);
+          server.detach = () => { detached++; detach(); };
           return server;
         },
       },
@@ -384,6 +387,8 @@ describe('HttpTransport: 2026-07-28 principal servers', () => {
     release();
     await Promise.all([closed, pending]);
     expect(attached).toBe(0);
+    // What the factory opened is released, as end() would.
+    expect(detached).toBe(1);
   });
 
   it('streams progress and the response over SSE when asked for progress, and cancels on disconnect', async () => {

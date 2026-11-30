@@ -138,8 +138,16 @@ export class SessionTable {
     // on the shared local layer workspace (cross-session reads/writes,
     // no disposal) — refuse the deployment bug instead of running unsafe.
     if (server.sessionId !== id) return 'bad-factory';
-    // The transport closed while the factory ran: never attach a server nothing will end.
-    if (this.closed) return 'closed';
+    // The transport closed while the factory ran: never attach a server nothing
+    // will end, and release what the factory opened, as end() would.
+    if (this.closed) {
+      try {
+        server.detach();
+      } catch (err) {
+        console.error('[ifc-lite-mcp http] session cleanup failed', err);
+      }
+      return 'closed';
+    }
     // Reserved until the caller has resumed and marked it busy (both callers
     // do so in the same microtask chain): with sessionIdleMs 0 a fresh session
     // is reclaimable at once, so another request's makeRoom could end it there.

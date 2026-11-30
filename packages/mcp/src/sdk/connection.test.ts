@@ -136,13 +136,14 @@ describe('2026-07-28 requests without initialize', () => {
   });
 
   it('a sessionless request whose client already left is not run and settles at once', async () => {
-    const { server, aborted } = build();
+    const { server, started } = build();
     const gone = new AbortController();
     gone.abort();
     const reply = await server.handleStateless({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'wait', arguments: {}, _meta: envelope() } }, null, gone.signal);
     expect(reply).toBeNull();
     // The tool never started, so nothing was left running for nobody.
-    expect(aborted()).toBe(false);
+    const entered = await Promise.race([started.then(() => true), new Promise((r) => setTimeout(() => r(false), 50))]);
+    expect(entered).toBe(false);
   });
 
   it('detach ends 2026-07-28 calls in flight, and the tool sees the abort', async () => {

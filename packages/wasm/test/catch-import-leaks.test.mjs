@@ -115,7 +115,7 @@ for (const [name, dir] of bundles) {
     const encode = input => wasm.encodeInstancedShard([input], ['1'.repeat(64)], Float64Array.of(0, 0, 0));
     const stepsReturning = step => ({ [Symbol.iterator]() { return { next: step }; } });
 
-    it('a throwing sequence iterator releases its slot at get, call and next', async () => {
+    it('a throwing or malformed sequence iterator releases its slot at get, call, next and step', async () => {
       await load();
       const raised = new Error('iterator');
       const cases = {
@@ -155,7 +155,8 @@ for (const [name, dir] of bundles) {
       assert.throws(() => encode(mesh({ indices: values([0, 'x', 2]) })), /invalid type: string "x", expected u32/);
       // As in serde-wasm-bindgen 0.6.5: a primitive step reads `done` and `value`
       // as undefined, so the element is deserialized, not rejected as a step.
-      assert.throws(() => encode(mesh({ positions: stepsReturning(() => 1) })), /^Error: invalid type: unit value, expected f32$/);
+      assertNoLeak(table, 'encodeInstancedShard primitive step', () =>
+        assert.throws(() => encode(mesh({ positions: stepsReturning(() => 1) })), /invalid type: unit value, expected f32/));
     });
   });
 }

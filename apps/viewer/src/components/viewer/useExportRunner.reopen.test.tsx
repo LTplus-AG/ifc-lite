@@ -13,12 +13,12 @@ import { afterEach, it } from 'node:test';
 import { act, type ReactNode } from 'react';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { cleanup, render } from '@/test/render';
-import { useViewerStore } from '@/store';
-import { useExportRunner } from './useExportRunner';
+import { useViewerStore, type ViewerState } from '@/store';
+import { selectModelIds, useExportRunner } from './useExportRunner';
 
 afterEach(() => {
   cleanup();
-  useViewerStore.setState({ models: new Map(), activeModelId: null, ifcDataStore: null });
+  useViewerStore.setState({ models: new Map(), activeModelId: null, ifcDataStore: null, geometryResult: null });
 });
 
 it('drops the requested export dialog once the models it was opened over are gone, not when one is added', () => {
@@ -39,4 +39,14 @@ it('drops the requested export dialog once the models it was opened over are gon
   assert.ok(runner!.dialog, 'requested again over the model now loaded');
   act(() => useViewerStore.setState(fixtureModels(fixtureModel('reopened'))));
   assert.equal(runner!.dialog, null, 'a reopen drops it');
+});
+
+it('keys each legacy single-model load by its own geometry, so a legacy reopen is another model', () => {
+  const load = (): ViewerState['geometryResult'] => ({ meshes: [], totalTriangles: 0, totalVertices: 0 }) as unknown as ViewerState['geometryResult'];
+  const state = (geometryResult: ViewerState['geometryResult']) => ({ ...useViewerStore.getState(), models: new Map(), geometryResult }) as ViewerState;
+  const first = load();
+  assert.equal(selectModelIds(state(first)), selectModelIds(state(first)), 'the same load keeps one id');
+  assert.notEqual(selectModelIds(state(first)), selectModelIds(state(load())), 'a reopen (new geometryResult) is a different id, so the runner drops a dialog opened over the previous load');
+  assert.equal(selectModelIds(state(null)), '', 'no model: no id');
+  assert.equal(selectModelIds({ ...useViewerStore.getState(), ...fixtureModels(fixtureModel('a'), fixtureModel('b')) } as ViewerState), 'a\nb', 'federated models keep their own ids');
 });

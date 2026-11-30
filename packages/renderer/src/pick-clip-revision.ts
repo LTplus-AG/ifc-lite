@@ -24,8 +24,10 @@ export class PickClipRevision {
    * pick made against its clip is told apart; the next normal frame that shows
    * the clip from before the capture returns to that frame's revision, so a
    * reading taken before the capture survives it. Any other clip is a change.
+   * True when the revision moved.
    */
-  note(clip: PickClipState, transient = false): void {
+  note(clip: PickClipState, transient = false): boolean {
+    const before = this.revision;
     const key = JSON.stringify([clip.sectionPlane, clip.extraPlanes, clip.clipBox, [...(clip.sectionExcludedIds ?? [])]]);
     if (transient) this.settled ??= { key: this.key, revision: this.revision };
     else if (this.settled) {
@@ -34,11 +36,12 @@ export class PickClipRevision {
       if (key === settled.key) {
         this.key = key;
         this.revision = settled.revision;
-        return;
+        return this.revision !== before;
       }
     }
-    if (key === this.key) return;
+    if (key === this.key) return false;
     this.key = key;
     this.revision = ++this.last;
+    return true;
   }
 }

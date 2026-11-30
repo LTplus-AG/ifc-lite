@@ -1,0 +1,59 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * `lod --level 0 --json` with no `--out` wrote the LOD0 document to stdout and
+ * then a second `{level, file, output, elementCount}` summary after it: two
+ * JSON documents back to back, which no JSON parser accepts, exit 0. With
+ * `--out` the document goes to the file and the summary is the only stdout.
+ */
+
+import { describe, it, expect, afterEach, vi } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+// Committed viewer demo sample, so this never needs `pnpm fixtures`.
+const SAMPLE_IFC = resolve(__dirname, '../../../../apps/viewer/public/samples/building-architecture.ifc');
+const CASE_TIMEOUT_MS = 300_000;
+
+let outDir: string | undefined;
+afterEach(() => {
+  vi.restoreAllMocks();
+  if (outDir) rmSync(outDir, { recursive: true, force: true });
+  outDir = undefined;
+});
+
+async function stdoutOf(args: string[]): Promise<string> {
+  const chunks: string[] = [];
+  vi.spyOn(process.stdout, 'write').mockImplementation((chunk: unknown) => {
+    chunks.push(String(chunk));
+    return true;
+  });
+  vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+  const { lodCommand } = await import('./lod.js');
+  await lodCommand(args);
+  return chunks.join('');
+}
+
+describe('lod --level 0 --json keeps stdout to one JSON document', () => {
+  it('without --out, stdout parses and is the LOD0 document', async () => {
+    const text = await stdoutOf([SAMPLE_IFC, '--level', '0', '--json']);
+    const parsed = JSON.parse(text) as { schema?: string; lod?: number };
+    expect(parsed.schema).toBe('ifc-lite-geometry');
+    expect(parsed.lod).toBe(0);
+  }, CASE_TIMEOUT_MS);
+
+  it('with --out, stdout is the summary and the document went to the file', async () => {
+    outDir = mkdtempSync(join(tmpdir(), 'ifc-lite-lod-'));
+    const out = join(outDir, 'l0.json');
+    const text = await stdoutOf([SAMPLE_IFC, '--level', '0', '--out', out, '--json']);
+    const parsed = JSON.parse(text) as { level?: number; output?: string; elementCount?: number };
+    expect(parsed.level).toBe(0);
+    expect(parsed.output).toBe(out);
+    expect(parsed.elementCount).toBeGreaterThan(0);
+  }, CASE_TIMEOUT_MS);
+});

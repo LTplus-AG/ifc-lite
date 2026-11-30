@@ -54,7 +54,9 @@ export async function lodCommand(args: string[]): Promise<void> {
     if (outPath) await writeOutput(content, outPath);
     else process.stdout.write(content + '\n');
 
-    if (jsonOutput) {
+    // Without --out the LOD0 document itself is stdout's JSON; a second
+    // summary document after it would make the stream unparseable.
+    if (jsonOutput && outPath) {
       printJson({
         level: 0,
         file: filePath,

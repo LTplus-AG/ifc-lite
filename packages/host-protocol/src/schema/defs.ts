@@ -49,9 +49,8 @@ export const SHARED_DEFS = {
   capability: { enum: [...CAPABILITY_IDS] },
   // Strings, not the enum: a peer of a newer minor may list capabilities this one does not know (they are dropped).
   capabilities: { type: 'array', items: { type: 'string' } },
-  protocolVersion: closed({ major: { type: 'integer', minimum: 1 }, minor: { type: 'integer', minimum: 0 } }, ['major', 'minor']),
-  /** A version as the viewer reads it from a hello: members it does not know are ignored. */
-  protocolVersionIn: { type: 'object', required: ['major', 'minor'], properties: { major: { type: 'integer', minimum: 1 }, minor: { type: 'integer', minimum: 0 } } },
+  /** Open in every direction: a reader ignores version members it does not know (a newer minor may add some). */
+  protocolVersion: { type: 'object', required: ['major', 'minor'], properties: { major: { type: 'integer', minimum: 1 }, minor: { type: 'integer', minimum: 0 } } },
   clashRunDelivery: { enum: ['on-submit', 'every-run'] },
   requestType: { enum: [...REQUEST_TYPES] },
   eventType: { enum: [...EVENT_TYPES] },

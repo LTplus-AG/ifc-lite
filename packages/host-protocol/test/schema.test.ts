@@ -102,8 +102,22 @@ describe('JSON Schemas match the types', () => {
     it(`refuse ${name}`, () => { expect(schemaErrors(version, from, message)).not.toBeNull(); });
   }
 
-  it('accept an inbound hello whose version carries a member it does not know (the viewer ignores it)', () => {
-    expect(schemaErrors(2, 'host', { target: VIEWER_TAG, type: 'hello', protocol: { major: 2, minor: 1, build: 'dev' }, connectionId: '\u{1F600}'.repeat(128) })).toBeNull();
+  // A newer minor may add version or hello members; every reader ignores them, so no handshake schema may refuse them.
+  const newer = { major: 2, minor: 1, build: 'dev' };
+  const handshakes: Array<[string, 1 | 2, 'host' | 'viewer', unknown]> = [
+    ['a host hello', 2, 'host', { target: VIEWER_TAG, type: 'hello', protocol: newer, connectionId: '\u{1F600}'.repeat(128), resumeFrom: 7 }],
+    ['a panel hello', 2, 'host', { type: 'hello', protocol: newer, wants: ['clash.run'], extra: true }],
+    ['a refusal from the host side', 2, 'host', { type: 'hello-refused', reason: 'unsupported-major', protocol: newer, detail: 'x' }],
+    ['a viewer hello', 2, 'viewer', { type: 'hello', protocol: newer, capabilities: ['view.apply', 'from.a.newer.minor'], clashRuns: 'on-submit', extra: true }],
+    ['a viewer offer to a panel', 2, 'viewer', { source: VIEWER_TAG, type: 'hello', protocol: newer, capabilities: [], clashRuns: 'every-run', extra: true }],
+    ['a refusal from the viewer', 2, 'viewer', { type: 'hello-refused', reason: 'malformed-hello', protocol: newer, detail: 'x' }],
+  ];
+  for (const [name, version, from, message] of handshakes) {
+    it(`accept ${name} carrying members a newer minor added`, () => { expect(schemaErrors(version, from, message)).toBeNull(); });
+  }
+  it('still refuse a handshake version without its minor, or with a major below 1', () => {
+    expect(schemaErrors(2, 'viewer', { type: 'hello', protocol: { major: 2 }, capabilities: [], clashRuns: 'on-submit' })).not.toBeNull();
+    expect(schemaErrors(2, 'host', { target: VIEWER_TAG, type: 'hello', protocol: { major: 0, minor: 0 } })).not.toBeNull();
   });
 
   it('give no message a field for credentials (no token, cookie, session or authorization crosses the bridge)', () => {

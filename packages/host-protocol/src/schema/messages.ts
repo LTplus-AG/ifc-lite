@@ -53,7 +53,12 @@ export const V1_HOST_SCHEMA = {
   $defs: SHARED_DEFS,
 } as const;
 
-const refused = closed({ type: { const: 'hello-refused' }, reason: { enum: ['unsupported-major', 'already-connected', 'malformed-hello'] }, protocol: ref('protocolVersion') }, ['type', 'reason', 'protocol']);
+/**
+ * The handshake messages are open in both directions: every reader ignores members it does not
+ * know, and a minor release may add optional ones, so a schema must not refuse them.
+ */
+const open = (properties: Record<string, unknown>, required: string[]) => ({ type: 'object', required, properties });
+const refused = open({ type: { const: 'hello-refused' }, reason: { enum: ['unsupported-major', 'already-connected', 'malformed-hello'] }, protocol: ref('protocolVersion') }, ['type', 'reason', 'protocol']);
 const bye = closed({ type: { const: 'bye' } }, ['type']);
 
 export const V2_VIEWER_SCHEMA = {
@@ -62,8 +67,8 @@ export const V2_VIEWER_SCHEMA = {
   title: 'ifc-lite host protocol v2: viewer to host or panel',
   description: 'The offer is a window message to a panel frame, with a MessagePort transferred; everything else travels on that port.',
   oneOf: [
-    closed({ source: { const: VIEWER_TAG }, type: { const: 'hello' }, protocol: ref('protocolVersion'), capabilities: ref('capabilities'), clashRuns: ref('clashRunDelivery') }, ['source', 'type', 'protocol', 'capabilities', 'clashRuns']),
-    closed({ type: { const: 'hello' }, protocol: ref('protocolVersion'), capabilities: ref('capabilities'), clashRuns: ref('clashRunDelivery') }, ['type', 'protocol', 'capabilities', 'clashRuns']),
+    open({ source: { const: VIEWER_TAG }, type: { const: 'hello' }, protocol: ref('protocolVersion'), capabilities: ref('capabilities'), clashRuns: ref('clashRunDelivery') }, ['source', 'type', 'protocol', 'capabilities', 'clashRuns']),
+    open({ source: false, type: { const: 'hello' }, protocol: ref('protocolVersion'), capabilities: ref('capabilities'), clashRuns: ref('clashRunDelivery') }, ['type', 'protocol', 'capabilities', 'clashRuns']),
     refused,
     ref('replyOnPort'),
     ...EVENT_TYPES.map((type) => event(type, {}, [])),
@@ -86,8 +91,8 @@ export const V2_HOST_SCHEMA = {
   title: 'ifc-lite host protocol v2: host or panel to viewer',
   description: 'The hello is a window message to the viewer with a MessagePort transferred; everything else travels on that port.',
   oneOf: [
-    { type: 'object', required: ['target', 'type', 'protocol'], properties: { target: { const: VIEWER_TAG }, type: { const: 'hello' }, protocol: ref('protocolVersionIn'), wants: ref('capabilities'), connectionId: { type: 'string', minLength: 1, maxLength: 128 } } },
-    { type: 'object', required: ['type', 'protocol'], properties: { target: false, type: { const: 'hello' }, protocol: ref('protocolVersionIn'), wants: ref('capabilities') } },
+    { type: 'object', required: ['target', 'type', 'protocol'], properties: { target: { const: VIEWER_TAG }, type: { const: 'hello' }, protocol: ref('protocolVersion'), wants: ref('capabilities'), connectionId: { type: 'string', minLength: 1, maxLength: 128 } } },
+    { type: 'object', required: ['type', 'protocol'], properties: { target: false, type: { const: 'hello' }, protocol: ref('protocolVersion'), wants: ref('capabilities') } },
     refused,
     ...REQUEST_TYPES.map((type) => request(type, {}, [])),
     bye,

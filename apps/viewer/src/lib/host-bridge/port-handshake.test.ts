@@ -91,6 +91,8 @@ describe('host bridge v2: who may open a connection', () => {
     { name: 'version 1 as a major', data: { ...HELLO, protocol: { major: 1, minor: 0 } }, reason: 'unsupported-major' },
     { name: 'no protocol', data: { target: 'ifc-lite-viewer', type: 'hello' }, reason: 'malformed-hello' },
     { name: 'wants that is not a list', data: { ...HELLO, wants: 'all' }, reason: 'malformed-hello' },
+    { name: 'a wants entry that is not a string', data: { ...HELLO, wants: ['clash.run', 42] }, reason: 'malformed-hello' },
+    { name: 'a version with extra members but no minor', data: { ...HELLO, protocol: { major: 2, build: 'dev' } }, reason: 'malformed-hello' },
   ];
   for (const row of refused) {
     it(`refuses a hello with ${row.name} on its own port, then closes it`, async () => {
@@ -103,9 +105,9 @@ describe('host bridge v2: who may open a connection', () => {
     });
   }
 
-  it('answers a hello of the same major (any minor) with its version and capabilities', async () => {
+  it('answers a hello of the same major (any minor, unknown members ignored) with its version and capabilities', async () => {
     const ch = channel();
-    hello(ch, { ...HELLO, protocol: { major: 2, minor: 7 } });
+    hello(ch, { ...HELLO, protocol: { major: 2, minor: 7, build: 'dev' }, fromANewerMinor: true });
     assert.deepEqual(await ch.next(1), { type: 'hello', protocol: { major: 2, minor: 0 }, capabilities: ALL, clashRuns: 'on-submit' });
   });
 

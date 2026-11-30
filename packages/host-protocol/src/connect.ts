@@ -137,7 +137,11 @@ function sendHello(options: EmbedderOptions): Promise<ViewerConnection> {
       unanswered++;
       port.onmessage = ({ data }) => {
         unanswered--;
-        if (settled) { port.onmessage = null; port.close(); return; }
+        if (settled) {
+          // A late answer: if the viewer accepted this attempt, tell it the connection is not wanted.
+          if (isRecord(data) && data.type === 'hello') { try { port.postMessage({ type: 'bye' }); } catch (error) { console.warn('[host-protocol] could not say bye', error); } }
+          port.onmessage = null; port.close(); return;
+        }
         attempts.delete(port);
         if (isRecord(data) && data.type === 'hello-refused') {
           port.onmessage = null; port.close();

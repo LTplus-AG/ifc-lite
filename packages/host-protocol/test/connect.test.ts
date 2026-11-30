@@ -109,6 +109,18 @@ describe('connectViewer: handshake', () => {
     expect(heard).toEqual([{ type: 'bye' }]);
   });
 
+  it('says bye when aborted after the viewer accepted a hello but before its answer was read', async () => {
+    const viewer = fakeViewer();
+    const controller = new AbortController();
+    const pending = connect(viewer, { signal: controller.signal, retryMs: 1000 });
+    expect(viewer.connected).toBe(true); // the fake accepted synchronously; its answer is still queued on the port
+    controller.abort();
+    expect(await refusal(pending)).toBe('aborted');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(viewer.log.at(-1)).toEqual({ type: 'bye' });
+    expect(viewer.connected).toBe(false);
+  });
+
   it('reads a refusal reason it does not know as malformed-hello, never through the prototype', async () => {
     const answering = { postMessage: (_m: unknown, _o: string, t?: unknown[]) => { const port = t?.[0] as { postMessage(m: unknown): void } | undefined; port?.postMessage({ type: 'hello-refused', reason: 'toString', protocol: { major: 2, minor: 0 } }); } };
     expect(await refusal(connect(fakeViewer(), { viewer: answering }))).toBe('malformed-hello');

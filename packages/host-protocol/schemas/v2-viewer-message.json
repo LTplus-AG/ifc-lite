@@ -6,7 +6,6 @@
   "oneOf": [
     {
       "type": "object",
-      "additionalProperties": false,
       "required": [
         "source",
         "type",
@@ -34,7 +33,6 @@
     },
     {
       "type": "object",
-      "additionalProperties": false,
       "required": [
         "type",
         "protocol",
@@ -42,6 +40,7 @@
         "clashRuns"
       ],
       "properties": {
+        "source": false,
         "type": {
           "const": "hello"
         },
@@ -58,7 +57,6 @@
     },
     {
       "type": "object",
-      "additionalProperties": false,
       "required": [
         "type",
         "reason",
@@ -189,24 +187,6 @@
       }
     },
     "protocolVersion": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "major",
-        "minor"
-      ],
-      "properties": {
-        "major": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "minor": {
-          "type": "integer",
-          "minimum": 0
-        }
-      }
-    },
-    "protocolVersionIn": {
       "type": "object",
       "required": [
         "major",

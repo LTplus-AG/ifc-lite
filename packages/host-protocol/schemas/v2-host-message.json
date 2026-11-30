@@ -19,7 +19,7 @@
           "const": "hello"
         },
         "protocol": {
-          "$ref": "#/$defs/protocolVersionIn"
+          "$ref": "#/$defs/protocolVersion"
         },
         "wants": {
           "$ref": "#/$defs/capabilities"
@@ -43,7 +43,7 @@
           "const": "hello"
         },
         "protocol": {
-          "$ref": "#/$defs/protocolVersionIn"
+          "$ref": "#/$defs/protocolVersion"
         },
         "wants": {
           "$ref": "#/$defs/capabilities"
@@ -52,7 +52,6 @@
     },
     {
       "type": "object",
-      "additionalProperties": false,
       "required": [
         "type",
         "reason",
@@ -173,24 +172,6 @@
       }
     },
     "protocolVersion": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "major",
-        "minor"
-      ],
-      "properties": {
-        "major": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "minor": {
-          "type": "integer",
-          "minimum": 0
-        }
-      }
-    },
-    "protocolVersionIn": {
       "type": "object",
       "required": [
         "major",

@@ -103,24 +103,6 @@
     },
     "protocolVersion": {
       "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "major",
-        "minor"
-      ],
-      "properties": {
-        "major": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "minor": {
-          "type": "integer",
-          "minimum": 0
-        }
-      }
-    },
-    "protocolVersionIn": {
-      "type": "object",
       "required": [
         "major",
         "minor"

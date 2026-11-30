@@ -10,15 +10,20 @@
  */
 
 import { capHighlightKey, type RenderOptions } from '@ifc-lite/renderer';
+import type { ThemeMode } from '@/store/slices/uiSlice';
+import { OVERLAY_PALETTES, tokenToRgba } from '@/lib/viewport-ui/overlay-theme';
 
 type Rgba = readonly [number, number, number, number];
 
-/** The selection blue of the surface outline, as the cap fill takes it (sRGB-direct). */
-export const CAP_SELECTION_COLOR: Rgba = [0.30, 0.62, 1.0, 1];
-/** A lighter wash of it for the hovered element. */
-export const CAP_HOVER_COLOR: Rgba = [0.62, 0.80, 1.0, 1];
+/** The cap fills per theme (sRGB-direct): the selection takes `highlight-primary`,
+ *  the hovered element the lighter `highlight-muted` wash. */
+function capHighlightColors(theme: ThemeMode): { selection: Rgba; hover: Rgba } {
+  const palette = OVERLAY_PALETTES[theme];
+  return { selection: tokenToRgba(palette['highlight-primary']), hover: tokenToRgba(palette['highlight-muted']) };
+}
 
 interface CapHighlightState {
+  theme: ThemeMode;
   activeTool: string | null;
   hoverHighlightEnabled: boolean;
   hoverState: { entityId: number | null; modelIndex?: number };
@@ -37,6 +42,7 @@ export function sectionCapHighlight(
   selectedModelIndex?: number,
 ): NonNullable<RenderOptions['capHighlight']> | null {
   if (state.activeTool !== 'section') return null;
+  const { selection: CAP_SELECTION_COLOR, hover: CAP_HOVER_COLOR } = capHighlightColors(state.theme);
   const out = new Map<string, Rgba>();
   const hovered = state.hoverHighlightEnabled ? state.hoverState.entityId : null;
   // An element that is also selected (in the hovered element's model, or in any model when the

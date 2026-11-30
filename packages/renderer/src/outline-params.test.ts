@@ -50,6 +50,15 @@ describe('packOutlineUniforms (#5390)', () => {
     assert.ok(Math.abs(out[c + 3] - HOVER_VISIBLE_ALPHA) < 1e-6);
     assert.ok(HOVER_VISIBLE_ALPHA < SELECTION_VISIBLE_ALPHA, 'hover is a pre-highlight, dimmer than an active selection');
   });
+
+  it('takes the overlay theme\'s outline colours and keeps its own alphas', () => {
+    const out = new Float32Array(OUTLINE_UNIFORM_BYTES / 4);
+    packOutlineUniforms(out, { width: 800, height: 500, selectionColor: [0.1, 0.2, 0.3, 0.5], hoverColor: [0.4, 0.5, 0.6, 0.5] });
+    const s = OUTLINE_UNIFORM_LAYOUT.selectionColor;
+    const h = OUTLINE_UNIFORM_LAYOUT.hoverColor;
+    approxEqual(Array.from(out.subarray(s, s + 4)), [0.1, 0.2, 0.3, SELECTION_VISIBLE_ALPHA]);
+    approxEqual(Array.from(out.subarray(h, h + 4)), [0.4, 0.5, 0.6, HOVER_VISIBLE_ALPHA]);
+  });
 });
 
 /**

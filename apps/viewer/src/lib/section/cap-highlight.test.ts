@@ -4,14 +4,26 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { CAP_HOVER_COLOR, CAP_SELECTION_COLOR, sectionCapHighlight } from './cap-highlight.js';
+import { sectionCapHighlight } from './cap-highlight.js';
+import { OVERLAY_PALETTES, tokenToRgba } from '@/lib/viewport-ui/overlay-theme';
 import { capOverlayInput } from './cap-overlay.js';
 
 const state = (over: Partial<Parameters<typeof sectionCapHighlight>[0]> = {}) => ({
-  activeTool: 'section', hoverHighlightEnabled: true, hoverState: { entityId: null as number | null }, ...over,
+  theme: 'light' as const, activeTool: 'section', hoverHighlightEnabled: true, hoverState: { entityId: null as number | null }, ...over,
 });
+/** The light theme's 3D highlight groups: selection and the hovered wash. */
+const CAP_SELECTION_COLOR = tokenToRgba(OVERLAY_PALETTES.light['highlight-primary']);
+const CAP_HOVER_COLOR = tokenToRgba(OVERLAY_PALETTES.light['highlight-muted']);
 
 describe('sectionCapHighlight (#7950)', () => {
+  it('takes its colours from the theme\'s highlight groups', () => {
+    for (const theme of ['light', 'dark'] as const) {
+      const map = sectionCapHighlight(state({ theme, hoverState: { entityId: 9 } }), 5, undefined)!;
+      assert.deepEqual(map.get('*:5'), tokenToRgba(OVERLAY_PALETTES[theme]['highlight-primary']), `${theme} selection`);
+      assert.deepEqual(map.get('*:9'), tokenToRgba(OVERLAY_PALETTES[theme]['highlight-muted']), `${theme} hover`);
+    }
+  });
+
   it('paints the selected element and every multi-selected one in the selection colour', () => {
     const map = sectionCapHighlight(state(), 5, new Set([6, 7]))!;
     assert.deepEqual([...map.keys()].sort(), ['*:5', '*:6', '*:7']);

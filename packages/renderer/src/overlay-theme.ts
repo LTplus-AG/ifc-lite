@@ -71,6 +71,18 @@ export interface OverlayTheme {
    * is called without a `color`. sRGB-direct RGBA.
    */
   clashOverlap: Rgba;
+  /**
+   * Selection outline (#5390). sRGB-direct RGBA; the alpha is ignored, the
+   * outline keeps its own visible/hidden alphas. Omitted: the historic
+   * selection blue `SELECTION_OUTLINE_COLOR`.
+   */
+  selectionOutline?: Rgba;
+  /**
+   * Hover pre-highlight outline (#5390). sRGB-direct RGBA; the alpha is
+   * ignored, hover keeps its lower visible alpha. Omitted:
+   * `HOVER_OUTLINE_COLOR`.
+   */
+  hoverOutline?: Rgba;
 }
 
 /**

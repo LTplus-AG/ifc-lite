@@ -56,6 +56,7 @@ const GRAPHICS_TOKENS: OverlayToken[] = [
   'axis-x', 'axis-y', 'axis-z',
   'status-danger', 'status-warn', 'status-ok', 'status-info',
   'clash-a', 'clash-b', 'clash-overlap',
+  'highlight-primary', 'highlight-secondary',
 ];
 
 const THEMES: ThemeMode[] = ['light', 'dark'];

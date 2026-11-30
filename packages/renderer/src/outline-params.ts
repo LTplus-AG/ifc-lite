@@ -53,6 +53,10 @@ export const OUTLINE_UNIFORM_BYTES = (OUTLINE_UNIFORM_LAYOUT.hoverColor + 4) * 4
 export interface OutlineFrameParams {
   width: number;
   height: number;
+  /** Selection outline rgb (sRGB-direct), from `OverlayTheme.selectionOutline`; default `SELECTION_OUTLINE_COLOR`. */
+  selectionColor?: readonly number[];
+  /** Hover outline rgb (sRGB-direct), from `OverlayTheme.hoverOutline`; default `HOVER_OUTLINE_COLOR`. */
+  hoverColor?: readonly number[];
 }
 
 /** Pack one frame's `OutlineParams` into `out` (`OUTLINE_UNIFORM_BYTES / 4` floats). */
@@ -62,6 +66,8 @@ export function packOutlineUniforms(out: Float32Array, frame: OutlineFrameParams
   out[L.viewport + 1] = frame.height;
   out[L.viewport + 2] = 0;
   out[L.viewport + 3] = 0;
-  out.set([...SELECTION_OUTLINE_COLOR, SELECTION_VISIBLE_ALPHA], L.selectionColor);
-  out.set([...HOVER_OUTLINE_COLOR, HOVER_VISIBLE_ALPHA], L.hoverColor);
+  const selection = frame.selectionColor ?? SELECTION_OUTLINE_COLOR;
+  const hover = frame.hoverColor ?? HOVER_OUTLINE_COLOR;
+  out.set([selection[0], selection[1], selection[2], SELECTION_VISIBLE_ALPHA], L.selectionColor);
+  out.set([hover[0], hover[1], hover[2], HOVER_VISIBLE_ALPHA], L.hoverColor);
 }

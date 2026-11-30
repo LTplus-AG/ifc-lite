@@ -1,5 +1,16 @@
 # @ifc-lite/viewer
 
+## 7.2.1
+
+### Patch Changes
+
+- [#11907](https://github.com/LTplus-AG/ifc-lite/pull/11907) [`a217848`](https://github.com/LTplus-AG/ifc-lite/commit/a217848a4dc9870299308f78f7cde98caa06d0db) Thanks [@louistrue](https://github.com/louistrue)! - Compact geometry (`compactGeom`, off by default) only applies to sources of at least 10 MiB, the tier at which the global instance plan and out-of-core already start. A smaller file loads on the exact f32 path, exactly as with the flag off: it takes the small-file fast path and the mesh cache, fetches no compact code, and reports `compactGeom` off as its telemetry arm.
+- Updated dependencies [[`a217848`](https://github.com/LTplus-AG/ifc-lite/commit/a217848a4dc9870299308f78f7cde98caa06d0db), [`a217848`](https://github.com/LTplus-AG/ifc-lite/commit/a217848a4dc9870299308f78f7cde98caa06d0db), [`a217848`](https://github.com/LTplus-AG/ifc-lite/commit/a217848a4dc9870299308f78f7cde98caa06d0db)]:
+  - @ifc-lite/wasm@14.0.1
+  - @ifc-lite/renderer@7.5.1
+  - @ifc-lite/geometry@9.0.1
+  - @ifc-lite/diff@0.13.6
+
 ## 7.2.0
 
 ### Minor Changes

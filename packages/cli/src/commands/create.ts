@@ -446,9 +446,10 @@ export function parseColorArg(args: string[]): [number, number, number] | undefi
 }
 
 /** `--color r,g,b`: every component a number; an empty or non-numeric one is refused, not read as 0 or NaN. */
-export function parseColorFlag(raw: string): [number, number, number] | undefined {
+export function parseColorFlag(raw: string): [number, number, number] {
   const parts = parseNumberListText('--color', raw);
-  return parts.length === 3 ? (parts as [number, number, number]) : undefined;
+  if (parts.length !== 3) throw new Error(`--color needs three numbers r,g,b, got ${JSON.stringify(raw)}`);
+  return parts as [number, number, number];
 }
 
 export function parseElementParams(args: string[]): Record<string, unknown> {

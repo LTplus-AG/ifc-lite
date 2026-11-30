@@ -44,6 +44,10 @@ describe('parseElementParams numeric flags are read exactly (#12129)', () => {
     expect(() => parseColorFlag(raw)).toThrow(/--color/);
   });
 
+  it.each(['1,0.5', '1,0.5,0,1'])('refuses --color %j: it needs exactly three numbers', (raw) => {
+    expect(() => parseColorFlag(raw)).toThrow(/--color needs three numbers/);
+  });
+
   it('reads a whole r,g,b colour', () => {
     expect(parseColorFlag('1, 0.5,0')).toEqual([1, 0.5, 0]);
   });

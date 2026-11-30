@@ -2430,7 +2430,8 @@ The maintainer approved raising the engine WASM bytes ceiling and the four
 FZK-Haus instruction ceilings to the #11971 measurement; values and provenance
 are in `tests/perf-ratchets/bundle.json` and `native-instructions.json`. The
 WASM growth is the new curved-face trimming, surface meshing, swept-disk joint
-and body-tier selection code, plus the #12087 member code merged from main.
+and body-tier selection code, the retained face-set warp refusal, and the
+#12087 member code merged from main.
 The instruction growth is context classification and body-tier prediction in
 preprocess, and operand-style and swept-disk work in geometry. Tolerances are
 unchanged.

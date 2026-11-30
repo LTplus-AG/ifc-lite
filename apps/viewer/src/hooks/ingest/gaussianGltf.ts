@@ -76,9 +76,12 @@ export type GltfSplatProbe =
   | { kind: 'invalid'; reason: string }
   | { kind: 'splat'; layout: GltfSplatLayout };
 
+/** GLB framing: the `glTF` magic and container version 2. The magic alone is not enough: a headerless
+ * `.splat` whose first X coordinate has those bits (and whose Y is not 2's bits) stays a `.splat`. */
 export function isGlbHead(head: ArrayBuffer | Uint8Array): boolean {
   const bytes = head instanceof Uint8Array ? head : new Uint8Array(head);
-  return bytes.length >= 4 && bytes[0] === 0x67 && bytes[1] === 0x6c && bytes[2] === 0x54 && bytes[3] === 0x46;
+  return bytes.length >= 8 && bytes[0] === 0x67 && bytes[1] === 0x6c && bytes[2] === 0x54 && bytes[3] === 0x46
+    && bytes[4] === 2 && bytes[5] === 0 && bytes[6] === 0 && bytes[7] === 0;
 }
 
 function containsAscii(bytes: Uint8Array, needle: string): boolean {
@@ -102,7 +105,7 @@ function hasNameEscape(bytes: Uint8Array): boolean {
 /** GLB header and JSON chunk only; `none` when the file is not a splat glTF this module should claim. */
 export async function probeGltfSplat(file: Blob): Promise<GltfSplatProbe> {
   const header = new DataView(await file.slice(0, 20).arrayBuffer());
-  if (header.byteLength < 20 || !isGlbHead(new Uint8Array(header.buffer, 0, 4))) return { kind: 'none' };
+  if (header.byteLength < 20 || !isGlbHead(new Uint8Array(header.buffer))) return { kind: 'none' };
   const jsonLength = header.getUint32(12, true);
   // Malformed or oversized containers stay with the generic GLB loader, which reports them.
   if (header.getUint32(4, true) !== 2 || header.getUint32(16, true) !== GLB_JSON

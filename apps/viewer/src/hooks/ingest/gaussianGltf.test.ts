@@ -347,3 +347,23 @@ it('#12083: decodes a GLB whose BIN chunk carries padding past buffer 0 exactly 
     for (const name of Object.keys(plain.columns)) close(decoded.columns[name], plain.columns[name], 0, `${name} (gap ${gap})`);
   }
 });
+
+it('#12083: a headerless .splat whose first bytes spell glTF stays a .splat capture', async () => {
+  const record = new Uint8Array(32);
+  const view = new DataView(record.buffer);
+  view.setUint32(0, 0x46546c67, true); // X: the bytes 'glTF'; Y = 0 is not GLB version 2
+  view.setFloat32(12, 0.5, true);
+  record[27] = 255;
+  const admission = await inspect(new File([record], 'capture.splat'));
+  assert.equal(admission.kind === 'capture' && admission.format, 'splat');
+  // A framed GLB named .splat is still read as a GLB (here an ordinary one).
+  assert.deepEqual(await inspect(file(glb({ asset: { version: '2.0' } }), 'mesh.splat')), { kind: 'ordinary' });
+});
+
+it('#12083: the SH fixture gives every basis and channel a distinct payload', () => {
+  const sh = splatRows(3, 3).sh;
+  for (let i = 0; i < 3; i++) {
+    const perRow = sh.map(basis => basis[i].join(','));
+    assert.equal(new Set(perRow).size, perRow.length, `row ${i}: two SH bases share a payload`);
+  }
+});

@@ -25,7 +25,9 @@ export function splatRows(count: number, shDegree: number): SplatRows {
     rotations: rows.map(i => { const q = [0.1 * i, -0.2, 0.3 + 0.05 * i, 0.9]; const n = Math.hypot(...q); return q.map(v => v / n); }),
     scales: rows.map(i => [0.02 + 0.01 * i, 0.05, 0.1 + 0.02 * i]),
     opacities: rows.map(i => 0.15 + 0.7 * (i % 5) / 4),
-    sh: Array.from({ length: (shDegree + 1) ** 2 }, (_, b) => rows.map(i => [0, 1, 2].map(c => ((b * 7 + i * 3 + c) % 11) / 20 - 0.25))),
+    // Non-periodic, so every SH basis (and channel) carries a distinct payload: a decoder that swaps two
+    // bases fails the parity tests.
+    sh: Array.from({ length: (shDegree + 1) ** 2 }, (_, b) => rows.map(i => [0, 1, 2].map(c => 0.3 * Math.sin(1.3 * b + 0.7 * i + 0.37 * c + 0.1)))),
   };
 }
 

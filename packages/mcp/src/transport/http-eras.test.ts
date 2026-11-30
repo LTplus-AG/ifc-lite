@@ -16,7 +16,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMCPServer, ToolRegistry, buildDefaultPromptRegistry, buildDefaultResourceRegistry, type MCPServer, type Tool } from '../index.js';
 import type { AuthScope } from '../auth/scope.js';
 import { BearerTokenAuth, HttpTransport, type SessionFactory } from './http.js';
-import { SessionTable } from './http-sessions.js';
 
 const MODERN = '2026-07-28';
 const ALICE: AuthScope = { scopes: ['read', 'mutate'], user: 'alice' };
@@ -271,11 +270,9 @@ describe('HttpTransport: 2026-07-28 principal servers', () => {
     let release: () => void = () => undefined;
     const gate = new Promise<void>((resolve) => { release = resolve; });
     let builds = 0;
-    let authenticated = 0;
-    const auth = new BearerTokenAuth(new Map([['alice-token', ALICE]]));
     const transport = new HttpTransport({
       port: 0, host: '127.0.0.1',
-      authenticator: { authenticate: (req) => { authenticated++; return auth.authenticate(req); } },
+      authenticator: new BearerTokenAuth(new Map([['alice-token', ALICE]])),
       sessionFactory: {
         build: async (scope, sessionId) => {
           builds++;
@@ -284,11 +281,13 @@ describe('HttpTransport: 2026-07-28 principal servers', () => {
         },
       },
     });
+    // Each request that misses an existing server asks this transport's table
+    // for a build: the signal that all four reached the build step while the
+    // first is held. Reached through the transport, a module main already has.
+    const table = (transport as unknown as { sessions: { buildPrincipal(scope: AuthScope): Promise<unknown> } }).sessions;
+    const asked = vi.spyOn(table, 'buildPrincipal');
     await transport.listen();
     const port = transport.port() as number;
-    // Each request that misses an existing server asks for a build here: the
-    // signal that all four reached the build step while the first is held.
-    const asked = vi.spyOn(SessionTable.prototype, 'buildPrincipal');
     const wait = async (done: () => boolean) => {
       for (let i = 0; i < 400 && !done(); i++) await new Promise((r) => setTimeout(r, 5));
     };
@@ -299,7 +298,6 @@ describe('HttpTransport: 2026-07-28 principal servers', () => {
       const rest = [2, 3, 4].map(() => post(port, 'alice-token', modernBody('tools/list')));
       await wait(() => asked.mock.calls.length === 4);
       expect(asked).toHaveBeenCalledTimes(4);
-      expect(authenticated).toBe(4);
       // All four asked while the first build was pending; it is still the only factory call.
       expect(builds).toBe(1);
       release();

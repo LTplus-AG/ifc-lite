@@ -339,6 +339,14 @@ export class RaycastEngine {
         this.cornerMarkers.set(null);
     }
 
+    /** A model was moved: the ray index and snap geometry are stale, the OTHER models' corner candidates are not. */
+    modelMoved(modelIndex: number): void {
+        this.cornerInventory = null;
+        this.flatIndex.invalidate();
+        this.snapDetector.clearCache();
+        if (this.screenCorners.modelMoved(modelIndex)) this.cornerMarkers.set(null);
+    }
+
     /** Diagnostic (#10264): CPU geometry the raycast index and its BVH still reference. */
     visitCpuGeometry(visit: CpuGeometryVisitor): void {
         this.flatIndex.visitCpuGeometry(visit);

@@ -62,8 +62,12 @@ fn request(on: bool) -> ProcessingRequest {
 }
 
 fn structure_of(content: &[u8]) -> ModelStructure {
+    structure_with(content, &request(true))
+}
+
+fn structure_with(content: &[u8], request: &ProcessingRequest) -> ModelStructure {
     let mut sink = Collect::default();
-    process(content, &request(true), &mut sink);
+    process(content, request, &mut sink);
     sink.structure.expect("on_model_structure fired")
 }
 
@@ -280,13 +284,9 @@ fn the_structure_and_the_bootstrap_each_fire_only_when_asked() {
 #[test]
 fn an_injected_index_reports_the_storeys_the_inline_one_does() {
     for content in [MM_MODEL.to_string(), with_records(DUPLICATED_STOREY_ID)] {
-        let ids = |request: ProcessingRequest| {
-            let mut sink = Collect::default();
-            process(content.as_bytes(), &request, &mut sink);
-            storey_ids(&sink.structure.unwrap())
-        };
         let index = std::sync::Arc::new(ifc_lite_core::build_entity_index(content.as_bytes()));
-        assert_eq!(ids(request(true).index(index)), ids(request(true)));
+        let injected = structure_with(content.as_bytes(), &request(true).index(index));
+        assert_eq!(storey_ids(&injected), storey_ids(&structure_of(content.as_bytes())));
     }
 }
 
@@ -297,7 +297,6 @@ fn an_injected_index_reports_the_storeys_the_inline_one_does() {
 fn an_injected_span_past_the_content_is_skipped() {
     let mut index = ifc_lite_core::build_entity_index(MM_MODEL.as_bytes());
     index.insert(999_999, (MM_MODEL.len() - 4, MM_MODEL.len() + 100));
-    let mut sink = Collect::default();
-    process(MM_MODEL.as_bytes(), &request(true).index(std::sync::Arc::new(index)), &mut sink);
-    assert_eq!(storey_ids(&sink.structure.unwrap()), [50, 60, 70]);
+    let structure = structure_with(MM_MODEL.as_bytes(), &request(true).index(std::sync::Arc::new(index)));
+    assert_eq!(storey_ids(&structure), [50, 60, 70]);
 }

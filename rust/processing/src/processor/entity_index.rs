@@ -52,7 +52,7 @@ impl ProcessingIndex {
                 let start = start as usize;
                 f((start, start.saturating_add(length as usize)));
             }),
-            Self::Dense(index) => index.ids().filter_map(|id| index.lookup(id)).for_each(f),
+            Self::Dense(index) => index.spans().for_each(f),
         }
     }
 

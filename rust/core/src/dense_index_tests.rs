@@ -41,10 +41,12 @@ fn dense_decoder_resolves_real_step_references() {
 }
 
 #[test]
-fn ids_lists_every_present_slot_in_order_across_bitset_words() {
+fn spans_lists_every_present_slot_in_order_across_bitset_words() {
     // Dense enough to build, with holes on either side of a word boundary.
     let ids: Vec<u32> = (0..130).filter(|id| ![5, 63, 64, 100].contains(id)).collect();
-    let n = ids.len();
-    let index = DenseEntityIndex::try_from_columns(&ids, &vec![0; n], &vec![1; n]).unwrap();
-    assert_eq!(index.ids().collect::<Vec<_>>(), ids);
+    let starts: Vec<u32> = ids.iter().map(|id| id * 10).collect();
+    let lengths: Vec<u32> = ids.iter().map(|id| id % 7 + 1).collect();
+    let index = DenseEntityIndex::try_from_columns(&ids, &starts, &lengths).unwrap();
+    let expected: Vec<(usize, usize)> = ids.iter().map(|&id| index.lookup(id).unwrap()).collect();
+    assert_eq!(index.spans().collect::<Vec<_>>(), expected);
 }

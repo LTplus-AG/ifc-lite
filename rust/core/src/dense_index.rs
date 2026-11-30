@@ -46,15 +46,17 @@ impl DenseEntityIndex {
         Some(index)
     }
 
-    /// Every indexed id, ascending.
-    pub fn ids(&self) -> impl Iterator<Item = u32> + '_ {
-        self.present.iter().enumerate().flat_map(|(word, &bits)| {
+    /// Every indexed `(start, end)` span, by ascending id, as
+    /// [`Self::lookup`] returns it.
+    pub fn spans(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
+        self.present.iter().enumerate().flat_map(move |(word, &bits)| {
             let mut bits = bits;
             std::iter::from_fn(move || {
                 (bits != 0).then(|| {
-                    let bit = bits.trailing_zeros();
+                    let slot = word * 64 + bits.trailing_zeros() as usize;
                     bits &= bits - 1;
-                    word as u32 * 64 + bit
+                    let start = self.starts[slot] as usize;
+                    (start, start.saturating_add(self.lengths[slot] as usize))
                 })
             })
         })

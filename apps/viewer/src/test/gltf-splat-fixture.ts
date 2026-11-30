@@ -34,8 +34,10 @@ export interface FixtureOptions {
   quantized?: boolean;
   /** One interleaved bufferView with a byteStride for every attribute. */
   interleaved?: boolean;
-  /** Extra bytes at the end of buffer 0 (glb() then pads the BIN chunk to 4). */
+  /** Extra bytes at the end of buffer 0 (glb() then pads the BIN chunk to 4): a padding gap of 0-3. */
   binTail?: number;
+  /** Extra bytes in the BIN chunk outside buffer 0 (its byteLength is unchanged): a padding gap of exactly this many. */
+  binPadding?: number;
   node?: Record<string, unknown>;
   /** Edit the JSON after it is built (refusal cases). */
   mutate?: (json: Record<string, any>) => void;
@@ -112,7 +114,8 @@ export function gltfSplatGlb(rows: SplatRows, options: FixtureOptions = {}): Uin
     accessors, bufferViews, buffers: [{ byteLength: bin.byteLength + (options.binTail ?? 0) }],
   };
   options.mutate?.(json);
-  if (options.binTail) { const tail = new Uint8Array(bin.byteLength + options.binTail); tail.set(bin); bin = tail; }
+  const extra = (options.binTail ?? 0) + (options.binPadding ?? 0);
+  if (extra) { const tail = new Uint8Array(bin.byteLength + extra); tail.set(bin); bin = tail; }
   return glb(json, bin);
 }
 

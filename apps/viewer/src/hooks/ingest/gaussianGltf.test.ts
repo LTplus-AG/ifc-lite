@@ -334,11 +334,15 @@ it('#12083: refuses a GLB whose declared length ends before its JSON chunk', asy
 it('#12083: decodes a GLB whose BIN chunk carries padding past buffer 0 exactly like an unpadded one', async () => {
   const rows = splatRows(2, 0);
   const plain = await decodeGaussianFile(file(gltfSplatGlb(rows)));
-  // 1-3 bytes is the spec's padding; 9 bytes (BIN padded to 8) is past it, a validator warning loaders accept.
-  for (const binTail of [1, 2, 3, 9]) {
-    const padded = file(gltfSplatGlb(rows, { binTail }));
-    assert.equal((await inspect(padded)).kind, 'capture', `buffer tail ${binTail}`);
+  // Gaps of 3, 2 and 1 bytes are the spec's padding; 4 and 8 are past it, a validator warning loaders accept.
+  for (const [options, gap] of [[{ binTail: 1 }, 3], [{ binTail: 2 }, 2], [{ binTail: 3 }, 1], [{ binPadding: 4 }, 4], [{ binPadding: 8 }, 8]] as const) {
+    const bytes = gltfSplatGlb(rows, options);
+    const view = new DataView(bytes.buffer);
+    const json = JSON.parse(new TextDecoder().decode(bytes.subarray(20, 20 + view.getUint32(12, true))));
+    assert.equal(view.getUint32(20 + view.getUint32(12, true), true) - json.buffers[0].byteLength, gap, 'fixture gap');
+    const padded = file(bytes);
+    assert.equal((await inspect(padded)).kind, 'capture', `padding gap ${gap}`);
     const decoded = await decodeGaussianFile(padded);
-    for (const name of Object.keys(plain.columns)) close(decoded.columns[name], plain.columns[name], 0, `${name} (tail ${binTail})`);
+    for (const name of Object.keys(plain.columns)) close(decoded.columns[name], plain.columns[name], 0, `${name} (gap ${gap})`);
   }
 });

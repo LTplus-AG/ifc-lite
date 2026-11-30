@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-import { array, GltfSplatError, isIndex, isObject, list, refuse, type Json } from './gaussianGltfJson.js';
+import { array, GltfSplatError, isIndex, isObject, list, refuse, shown, type Json } from './gaussianGltfJson.js';
 import { instanceTransform } from './gaussianGltfNodes.js';
 
 /**
@@ -130,6 +130,7 @@ export async function probeGltfSplat(file: Blob): Promise<GltfSplatProbe> {
   try {
     const declared = header.getUint32(8, true);
     if (declared > file.size) refuse(`the GLB header declares ${declared} bytes but the file has ${file.size}.`);
+    if (declared < 20 + jsonLength) refuse(`the GLB header declares ${declared} bytes, which ends before its JSON chunk.`);
     const bin = await binChunk(file, 20 + jsonLength, declared);
     return { kind: 'splat', layout: resolveLayout(json, splats, bin) };
   } catch (error) {
@@ -150,7 +151,7 @@ async function binChunk(file: Blob, at: number, end: number): Promise<{ start: n
 function resolveLayout(json: Json, splats: Array<{ mesh: number; primitive: Json }>,
   bin: { start: number; length: number } | undefined): GltfSplatLayout {
   const unsupported = array(json.extensionsRequired, 'extensionsRequired').find(name => typeof name !== 'string' || !SUPPORTED_REQUIRED.has(name));
-  if (unsupported !== undefined) refuse(`the file requires the unsupported extension ${String(unsupported)}.`);
+  if (unsupported !== undefined) refuse(`the file requires the unsupported extension ${shown(unsupported)}.`);
   if (splats.length > 1) refuse(`the file has ${splats.length} splat primitives; one is supported.`);
   const { mesh, primitive } = splats[0];
   const extension = (primitive.extensions as Json)[KHR_GAUSSIAN_SPLATTING];
@@ -217,10 +218,10 @@ function accessor(json: Json, bin: { start: number; length: number } | undefined
   const { count, componentType, normalized = false, sparse, bufferView, byteOffset = 0 } = acc;
   if (!isIndex(count) || count < 1) refuse(`${semantic} has an invalid count.`);
   if (sparse !== undefined) refuse(`${semantic} is a sparse accessor (not supported).`);
-  if (acc.type !== type) refuse(`${semantic} must be ${type}, not ${String(acc.type)}.`);
+  if (acc.type !== type) refuse(`${semantic} must be ${type}, not ${shown(acc.type)}.`);
   const rule = typeof componentType === 'number' ? components[componentType] : undefined;
   if (typeof componentType !== 'number' || rule === undefined || typeof normalized !== 'boolean' || (rule !== 'any' && rule !== normalized)) {
-    refuse(`${semantic} has an unsupported component type ${String(componentType)}${normalized ? ' (normalized)' : ''}.`);
+    refuse(`${semantic} has an unsupported component type ${shown(componentType)}${normalized ? ' (normalized)' : ''}.`);
   }
   const size = TYPE_SIZE[type];
   const element = size * COMPONENT_BYTES[componentType];
@@ -231,10 +232,13 @@ function accessor(json: Json, bin: { start: number; length: number } | undefined
   const { buffer, byteOffset: viewOffset = 0, byteLength, byteStride = element } = view;
   const store = isIndex(buffer) ? array(json.buffers, 'buffers')[buffer] : undefined;
   if (buffer !== 0 || !isObject(store) || store.uri !== undefined || !bin) refuse('only buffers stored in the GLB BIN chunk are supported.');
-  if (!isIndex(viewOffset) || !isIndex(byteLength) || !isIndex(byteOffset) || viewOffset + byteLength > bin.length) {
-    refuse(`the bufferView of ${semantic} lies outside the BIN chunk.`);
+  // Bound views by the declared buffer, not the BIN chunk: its up to 3 padding bytes are not attribute data.
+  if (!isIndex(store.byteLength) || store.byteLength > bin.length) refuse('buffer 0 declares more bytes than the BIN chunk holds.');
+  if (!isIndex(viewOffset) || !isIndex(byteLength) || !isIndex(byteOffset) || viewOffset + byteLength > store.byteLength) {
+    refuse(`the bufferView of ${semantic} lies outside buffer 0.`);
   }
-  if (!isIndex(byteStride) || byteStride < element) refuse(`the bufferView of ${semantic} has an invalid byteStride.`);
+  // glTF caps vertex strides at 252 bytes; a larger one would make each window read mostly gap bytes.
+  if (!isIndex(byteStride) || byteStride < element || byteStride > 252) refuse(`the bufferView of ${semantic} has an invalid byteStride.`);
   if (byteOffset + (count - 1) * byteStride + element > byteLength) refuse(`${semantic} extends past its bufferView.`);
   return { count, layout: { ...base, stride: byteStride, offset: bin.start + viewOffset + byteOffset } };
 }

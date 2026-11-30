@@ -148,7 +148,15 @@ const refusals: Array<[string, FixtureOptions['mutate'], RegExp]> = [
   ['an unnormalized integer rotation', json => { json.accessors[1].componentType = 5122; }, /component type/],
   ['a short accessor', json => { json.accessors[2].count = 3; }, /3 elements/],
   ['an unsupported required extension', json => { json.extensionsRequired = ['EXT_meshopt_compression']; }, /EXT_meshopt_compression/],
-  ['a bufferView past the BIN chunk', json => { json.bufferViews.at(-1).byteLength += 64; }, /outside the BIN chunk/],
+  ['a bufferView past the BIN chunk', json => { json.bufferViews.at(-1).byteLength += 64; }, /outside buffer 0/],
+  // #12083 CodeRabbit round: framing, strides, buffer bounds and composed transforms.
+  ['a bufferView ending in BIN padding past buffer 0', json => { json.buffers[0].byteLength -= 4; }, /outside buffer 0/],
+  ['buffer 0 larger than the BIN chunk', json => { json.buffers[0].byteLength += 64; }, /declares more bytes than the BIN chunk/],
+  ['a byteStride above the glTF maximum of 252', json => { json.bufferViews[0].byteStride = 256; }, /invalid byteStride/],
+  ['an object in extensionsRequired with a non-callable toString', json => { json.extensionsRequired = [{ toString: 1 }]; }, /unsupported extension a value of type object/],
+  ['an accessor type that is an object with a non-callable toString', json => { json.accessors[0].type = { toString: 1 }; }, /must be VEC3, not a value of type object/],
+  ['a node chain whose translations overflow', json => { json.nodes = [{ children: [1], translation: [1e308, 0, 0] }, { mesh: 0, translation: [1e308, 0, 0] }]; }, /composed node transform is not finite/],
+  ['a node scale below the float32 normal range', json => { json.nodes[0].scale = [1e-39, 1e-39, 1e-39]; }, /outside the renderer's float32 range/],
 ];
 for (const [name, mutate, reason] of refusals) it(`refuses ${name} before decoding, as a glTF capture`, async () => {
   const admission = await inspect(glbOf(2, { mutate }));
@@ -222,7 +230,9 @@ it('reads only the window rows of attributes stored as blocks in one bufferView'
     for (const name of Object.keys(expected.columns)) close(window[name], expected.columns[name].subarray(16, 32), 0, name);
   } finally { await stream.close(); }
   // 16 rows of 25 floats at most per read (one attribute block), never the whole 64-row BIN chunk.
-  assert.ok(reads.length > 0 && Math.max(...reads) < 64 * 4 * 25 / 2, `largest row read ${Math.max(...reads)}`);
+  // Each read covers at most one 16-row window of one attribute block: the widest, ROTATION, is
+  // 16 rows x 16 bytes. Reading a whole 64-row block (up to 1,024 bytes) fails this.
+  assert.ok(reads.length > 0 && Math.max(...reads) <= 16 * 16, `largest row read ${Math.max(...reads)}`);
 });
 
 it('r4736570726: a known summary cannot give a capture a node transform its file does not have', async () => {
@@ -310,4 +320,11 @@ it('#12083: refuses a malformed matrix beside TRS without claiming to use it', a
   try { admission = await inspect(glbOf(0, { node: { matrix: [1, 2], translation: [0, 0, 0] } })); } finally { console.warn = warn; }
   assert.equal(admission.kind === 'invalid' && /node matrix is malformed/.test(admission.reason), true);
   assert.deepEqual(warnings, []);
+});
+
+it('#12083: refuses a GLB whose declared length ends before its JSON chunk', async () => {
+  const bytes = gltfSplatGlb(splatRows(2, 0), { mutate: json => { for (const accessor of json.accessors) delete accessor.bufferView; } });
+  new DataView(bytes.buffer).setUint32(8, 12, true);
+  const admission = await inspect(file(bytes));
+  assert.equal(admission.kind === 'invalid' && /ends before its JSON chunk/.test(admission.reason), true);
 });

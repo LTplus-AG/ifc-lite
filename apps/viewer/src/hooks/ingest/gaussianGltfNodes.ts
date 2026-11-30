@@ -78,6 +78,8 @@ export function instanceTransform(json: Json, mesh: number): number[] {
  * apply is refused before decoding, without loading the renderer's Gaussian module.
  */
 function assertSimilarity(m: readonly number[]): void {
+  // Finite locals can still compose to an infinite translation (two 1e308 shifts).
+  if (!m.every(Number.isFinite)) refuse('the composed node transform is not finite.');
   if (m[3] !== 0 || m[7] !== 0 || m[11] !== 0 || m[15] !== 1) refuse('the node transform is not affine.');
   const magnitude = Math.max(...[0, 1, 2, 4, 5, 6, 8, 9, 10].map(i => Math.abs(m[i])));
   if (!(magnitude > 0)) refuse('the node transform has no linear part.');
@@ -90,4 +92,7 @@ function assertSimilarity(m: readonly number[]): void {
   const determinant = c[0][0] * (c[1][1] * c[2][2] - c[1][2] * c[2][1]) - c[1][0] * (c[0][1] * c[2][2] - c[0][2] * c[2][1])
     + c[2][0] * (c[0][1] * c[1][2] - c[0][2] * c[1][1]);
   if (determinant < 0) refuse('the node transform mirrors the splats, which is not supported.');
+  // The renderer's uniform-scale range (normal float32).
+  const scale = magnitude * Math.sqrt(unit2);
+  if (!(scale >= 2 ** -126 && scale <= 3.4028234663852886e38)) refuse(`the node transform's scale ${scale} is outside the renderer's float32 range.`);
 }

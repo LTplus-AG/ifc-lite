@@ -5,7 +5,7 @@ import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { IfcParser } from '@ifc-lite/parser';
-import { matchInfluxSeries } from '@ifc-lite/flow-nodes/influx';
+import { matchInfluxSeries, parseInfluxCsv } from '@ifc-lite/flow-nodes/influx';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { useViewerStore } from '@/store';
 import { influxMatchKey, influxTargets } from './targets';
@@ -28,10 +28,11 @@ test('#11991 a nameless element keeps a display Name but never matches by Name',
   assert.ok(nameless && targets.length === 2);
   assert.equal(nameless.Name, 'nameless-space-guid', 'display falls back to the GlobalId');
   assert.equal(nameless.attributeName, '');
-  const latest = {
-    key: 'ifc_guid', columns: [],
-    rows: [{ ifc_guid: 'nameless-space-guid', _value: 1 }, { ifc_guid: 'Kitchen', _value: 2 }],
-  } as unknown as Parameters<typeof matchInfluxSeries>[0];
+  const selection = { url: 'https://influx.example.com', org: 'o', bucket: 'b', measurement: 'm', field: 'f', guidTag: 'ifc_guid', unit: '' };
+  const csv = ',result,table,_time,_value,_measurement,_field,ifc_guid\n'
+    + ',,0,2026-10-24T10:00:00.000000001Z,1,m,f,nameless-space-guid\n'
+    + ',,0,2026-10-24T10:00:00.000000001Z,2,m,f,Kitchen\n';
+  const latest = parseInfluxCsv(csv, selection, 'unrelated-token').latest;
   const byName = matchInfluxSeries(latest, targets, influxMatchKey('Name'));
   assert.deepEqual(byName.matched.map(item => item.target.GlobalId), ['named-space-guid']);
   assert.equal(byName.unmatched.length, 1);

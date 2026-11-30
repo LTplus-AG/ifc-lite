@@ -48,8 +48,11 @@ describe('InfluxDB shared adapters (#8090)', () => {
     expect(result.unmatched).toHaveLength(1);
     // Keying on the display Name would match: the bug the empty attribute and guard prevent.
     expect(matchInfluxSeries(latest, targets, target => target.Name).matched).toHaveLength(1);
-    // The parser rejects an empty tag, so build the table directly: an empty key must not pair a nameless target with an untagged row.
-    const untagged = { columns: [], key: 'ifc_guid', rows: [{ ifc_guid: '', _value: 1 }] } as unknown as typeof latest;
+  });
+  it('#11991 an empty target key never pairs with an untagged series', () => {
+    // The parser rejects an empty tag, so build the table directly.
+    const targets = [{ GlobalId: 'g-nameless', attributeName: '' }];
+    const untagged = { columns: [], key: 'ifc_guid', rows: [{ ifc_guid: '', _value: 1 }] } as unknown as Parameters<typeof matchInfluxSeries>[0];
     const direct = matchInfluxSeries(untagged, targets, target => target.attributeName);
     expect(direct.matched).toHaveLength(0);
     expect(direct.unmatched).toHaveLength(1);

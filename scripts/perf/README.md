@@ -2424,6 +2424,16 @@ the existing bundle allowance without changing any shader operation or raising
 a ceiling. The rebuilt viewer and all six GPU witnesses passed. This is a
 bundle-size correction, with no model-load or frame-time speed claim.
 
+## Accepted geometry spec parity growth (#11971)
+
+The maintainer approved raising the engine WASM bytes ceiling and the four
+FZK-Haus instruction ceilings to the #11971 measurement; values and provenance
+are in `tests/perf-ratchets/bundle.json` and `native-instructions.json`. The
+WASM growth is the new curved-face trimming, surface meshing, swept-disk joint
+and body-tier selection code. The instruction growth is context classification
+and body-tier prediction in preprocess, and operand-style and swept-disk work in
+geometry. Tolerances are unchanged.
+
 ## Accepted eager viewer JS growth (#7759)
 
 The maintainer approved resetting only the eager viewer JS ceiling to the

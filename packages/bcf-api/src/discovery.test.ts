@@ -264,7 +264,9 @@ describe('discoverBcfService', () => {
       }
       return pathname === '/foundation/1.0/auth' ? json(NEXUS_AUTH) : new Response('', { status: 404 });
     };
-    expect((await discoverBcfService({ baseUrl: 'https://cde.example.com/bcf', version: '', fetchFn })).version).toBe('3.0');
+    for (const version of ['', '  ']) {
+      expect((await discoverBcfService({ baseUrl: 'https://cde.example.com/bcf', version, fetchFn })).version).toBe('3.0');
+    }
   });
 
   it('negotiates 3.0 and returns the Foundation API /auth document', async () => {
@@ -298,9 +300,12 @@ describe('resolveBcfService', () => {
 
   it('names no version, and makes no request, for an address that already names a path', async () => {
     const { fetchFn, urls } = nexusFetch();
-    expect(await resolveBcfService({ baseUrl: 'https://myspace.bimcollab.com/bcf', fetchFn }))
-      .toEqual({ baseUrl: 'https://myspace.bimcollab.com/bcf' });
+    const resolved = await resolveBcfService({ baseUrl: 'https://myspace.bimcollab.com/bcf', fetchFn });
+    expect(resolved).toStrictEqual({ baseUrl: 'https://myspace.bimcollab.com/bcf' });
     expect(urls).toEqual([]);
+    // A given version is kept, trimmed; a blank one is none.
+    expect((await resolveBcfService({ baseUrl: 'https://host/bcf', version: ' 3.0 ', fetchFn })).version).toBe('3.0');
+    expect(await resolveBcfService({ baseUrl: 'https://host/bcf', version: '  ', fetchFn })).toStrictEqual({ baseUrl: 'https://host/bcf' });
   });
 });
 

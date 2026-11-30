@@ -9,6 +9,7 @@ import { startLocalBcfServer, LOCAL_BCF_PROJECT, LOCAL_BCF_TOKEN, LOCAL_BCF_USER
 import { clearBcfServerConfig, createConnectedClient, loadBcfServerConfig, pullBcfServerProject,
   saveBcfServerConfig, signInWithToken } from './bcf-server';
 import { jsonResponse } from '@/test/fetch-stub';
+import { completeSignIn } from './bcf-server-session';
 
 async function serve(t: TestContext, bcfVersions: readonly ('2.1' | '3.0')[]) {
   clearBcfServerConfig();
@@ -112,6 +113,16 @@ test('a pathless token sign-in keeps the version discovery negotiated', async t 
   assert.equal(signedIn.serverUrl, 'https://cde.example/bcf');
   assert.equal(signedIn.bcfVersion, '3.0');
   assert.equal(signedIn.userId, LOCAL_BCF_USER);
+});
+
+// Review #12098: a blank version names none, so completeSignIn negotiates rather than speaking 2.1.
+test('completeSignIn negotiates when handed a blank version', async t => {
+  const server = await serve(t, ['3.0']);
+  for (const version of ['', '  ']) {
+    const config = await completeSignIn({ baseUrl: server.baseUrl, version }, { access_token: LOCAL_BCF_TOKEN });
+    assert.equal(config.bcfVersion, '3.0');
+    assert.equal(config.userId, LOCAL_BCF_USER);
+  }
 });
 
 // Review #12098: a blank stored version is no version; the session reads as 2.1, as one saved before negotiation.

@@ -45,6 +45,11 @@ export interface BcfApiClientOptions extends FoundationApiClientOptions {
 /** What a client speaks when not told otherwise, and what negotiation falls back to. */
 export const DEFAULT_BCF_VERSION = '2.1';
 
+/** A caller-given version, trimmed; `undefined` when none or blank. */
+export function givenBcfVersion(version: string | undefined): string | undefined {
+  return version?.trim() || undefined;
+}
+
 /**
  * The server base a BCF base URL sits under. BCF API paths are
  * `/bcf/{version}` and Foundation API paths `/foundation/...` under the same
@@ -114,7 +119,8 @@ export class BcfApiClient extends FoundationApiClient {
   private foundationBase?: string;
 
   constructor(options: BcfApiClientOptions) {
-    super({ ...options, version: options.version ?? DEFAULT_BCF_VERSION, errorLabel: 'BCF', errorNamespace: 'Bcf' });
+    // A blank version names none; speaking it would build `{base}//projects`.
+    super({ ...options, version: givenBcfVersion(options.version) ?? DEFAULT_BCF_VERSION, errorLabel: 'BCF', errorNamespace: 'Bcf' });
   }
 
   /** OAuth2 discovery document: `/bcf/2.1/auth`, or the Foundation API's `/auth` on 3.0. */

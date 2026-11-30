@@ -5,7 +5,7 @@
 /** Resolving what a user typed into the base URL of a BCF API service. */
 
 import { apiBaseUrlFor, getFoundationVersions, resolveApiBaseUrl, type FoundationVersion } from '@ifc-lite/opencde-foundation';
-import { BcfApiClient, bcfServerRoot, DEFAULT_BCF_VERSION, foundationRoots, normalizeBcfBaseUrl } from './client.js';
+import { BcfApiClient, bcfServerRoot, DEFAULT_BCF_VERSION, foundationRoots, givenBcfVersion, normalizeBcfBaseUrl } from './client.js';
 import type { BcfAuthInfo, FetchLike } from './types.js';
 
 /** BCF API versions this client speaks, most preferred first. */
@@ -120,7 +120,7 @@ export function bcfBaseUrlCandidates(input: string): string[] {
 export interface DiscoverBcfServiceOptions {
   /** Server URL as the user entered it; normalized here. */
   baseUrl: string;
-  /** BCF API version to use; negotiated per candidate with {@link negotiateBcfVersion} when omitted or empty. */
+  /** BCF API version to use; negotiated per candidate with {@link negotiateBcfVersion} when omitted or blank. */
   version?: string;
   fetchFn?: FetchLike;
 }
@@ -168,8 +168,8 @@ export function resolveBcfBaseUrl<T>(
 export function discoverBcfService(
   options: DiscoverBcfServiceOptions,
 ): Promise<BcfServiceDiscovery> {
-  // An empty version names none: negotiate rather than speak '' (read as 2.1).
-  const given = options.version || undefined;
+  // A blank version names none: negotiate rather than speak it.
+  const given = givenBcfVersion(options.version);
   let candidates = bcfBaseUrlCandidates(options.baseUrl);
   // A given 3.0 reads /auth from the Foundation API at the server base, which
   // answers alike for every candidate and so cannot tell them apart: a
@@ -202,7 +202,10 @@ export interface BcfServiceResolution {
  */
 export async function resolveBcfService(options: DiscoverBcfServiceOptions): Promise<BcfServiceResolution> {
   const candidates = bcfBaseUrlCandidates(options.baseUrl);
-  if (candidates.length === 1) return { baseUrl: candidates[0], version: options.version || undefined };
+  if (candidates.length === 1) {
+    const version = givenBcfVersion(options.version);
+    return version === undefined ? { baseUrl: candidates[0] } : { baseUrl: candidates[0], version };
+  }
   const { baseUrl, version } = await discoverBcfService(options);
   return { baseUrl, version };
 }

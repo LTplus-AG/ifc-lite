@@ -304,6 +304,12 @@ describe('BcfApiClient on BCF API 3.0', () => {
     expect(requests[0].url).toBe('https://host/foundation/versions');
   });
 
+  it('speaks a blank version as the default rather than building an empty segment (review #12098)', async () => {
+    const { fetchFn, requests } = mockFetch(() => jsonResponse([]));
+    await new BcfApiClient({ baseUrl: 'https://host/bcf', version: ' ', fetchFn }).getProjects();
+    expect(requests[0].url).toBe('https://host/bcf/2.1/projects');
+  });
+
   it('keeps /auth and /current-user under the version segment on 2.1', async () => {
     const { fetchFn, requests } = mockFetch(() => jsonResponse(user));
     const client = new BcfApiClient({ baseUrl: 'https://host/bcf', fetchFn });

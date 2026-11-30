@@ -11,7 +11,7 @@
  */
 
 import type { StartViewOutcome } from '@ifc-lite/host-protocol';
-import { parseHostSavedView, type HostSavedView } from './host-view';
+import { assertSavable, parseHostSavedView, type HostSavedView } from './host-view';
 import type { HostViewApplyReport } from './host-view-apply';
 import type { StartViewScope } from '../processed-model';
 
@@ -116,7 +116,11 @@ function deliver(listener: HostViewSavedListener, event: HostViewSavedEvent): vo
 /** The "Save view" action: capture the current view and hand it to every listener. */
 export async function saveViewToHost(): Promise<HostViewSavedEvent> {
   let event: HostViewSavedEvent;
-  try { event = { ok: true, ...(await runtime().then(({ captureHostView }) => captureHostView())) }; } catch (err) {
+  try {
+    const captured = await runtime().then(({ captureHostView }) => captureHostView());
+    assertSavable(captured.view);
+    event = { ok: true, ...captured };
+  } catch (err) {
     console.error('[host view] the view could not be captured', err);
     event = { ok: false, error: asError(err) };
   }

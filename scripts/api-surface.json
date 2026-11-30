@@ -7407,6 +7407,7 @@
     "WindowLike: interface",
     "WindowMessage: interface",
     "capabilityOf: function",
+    "codePointLength: function",
     "connectViewer: function",
     "isCompatible: function",
     "isExactOrigin: function",
@@ -7415,7 +7416,8 @@
     "isRequestId: function",
     "judgeHello: function",
     "readCapabilities: function",
-    "readRequest: function"
+    "readRequest: function",
+    "withinCodePoints: function"
   ],
   "@ifc-lite/host-protocol/schema": [
     "getHostProtocolSchemas: const",

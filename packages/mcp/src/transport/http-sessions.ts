@@ -103,11 +103,7 @@ export class SessionTable {
     if (!session) return;
     this.sessions.delete(id);
     for (const sse of session.sseClients) sse.end();
-    try {
-      session.server.detach();
-    } catch (err) {
-      console.error('[ifc-lite-mcp http] session cleanup failed', err);
-    }
+    release(session.server);
   }
 
   /** Accepts sessions again after `close` (a transport that listens again). */
@@ -137,15 +133,13 @@ export class SessionTable {
     // A factory that drops the session id would put every HTTP session
     // on the shared local layer workspace (cross-session reads/writes,
     // no disposal) — refuse the deployment bug instead of running unsafe.
+    // Not released: its sessionId names no session of ours, so detach() would
+    // dispose resources under an id we did not hand out.
     if (server.sessionId !== id) return 'bad-factory';
     // The transport closed while the factory ran: never attach a server nothing
     // will end, and release what the factory opened, as end() would.
     if (this.closed) {
-      try {
-        server.detach();
-      } catch (err) {
-        console.error('[ifc-lite-mcp http] session cleanup failed', err);
-      }
+      release(server);
       return 'closed';
     }
     // Reserved until the caller has resumed and marked it busy (both callers
@@ -170,6 +164,15 @@ export class SessionTable {
     const idleMs = this.limits.sessionIdleMs ?? DEFAULT_SESSION_IDLE_MS;
     for (const id of pickReclaimable(this.sessions, idleMs, need, draftCount)) this.end(id);
     return this.sessions.size + this.building < max;
+  }
+}
+
+/** Releases what a server opened; a failure is logged, never thrown at the caller. */
+function release(server: MCPServer): void {
+  try {
+    server.detach();
+  } catch (err) {
+    console.error('[ifc-lite-mcp http] session cleanup failed', err);
   }
 }
 

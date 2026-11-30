@@ -124,8 +124,9 @@ export class SessionTable {
     if (server.sessionId !== id) return 'bad-factory';
     // The transport closed while the factory ran: never attach a server nothing will end.
     if (this.closed) return 'closed';
-    // Reserved until the caller has resumed and marked it busy: resuming
-    // takes a microtask, in which another request's makeRoom could end it.
+    // Reserved until the caller has resumed and marked it busy (both callers
+    // do so in the same microtask chain): with sessionIdleMs 0 a fresh session
+    // is reclaimable at once, so another request's makeRoom could end it there.
     const session: Session = { id, server, scope, sseClients: new Set(), lastSeen: Date.now(), inFlight: 1, stateless };
     setImmediate(() => { session.inFlight--; });
     server.attach(this.sinkFor(session));

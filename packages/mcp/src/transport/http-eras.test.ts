@@ -268,6 +268,15 @@ describe('HttpTransport: 2026-07-28 principal servers', () => {
     } finally { await f.transport.close(); }
   });
 
+  it('serves again after close() and listen()', async () => {
+    const f = await start();
+    await f.transport.close();
+    await f.transport.listen();
+    const res = await post(f.transport.port() as number, 'alice-token', modernBody('tools/list'));
+    expect(res.status).toBe(200);
+    await f.transport.close();
+  });
+
   it('a principal server whose build finishes after close() is never attached', async () => {
     let release: () => void = () => undefined;
     const gate = new Promise<void>((resolve) => { release = resolve; });

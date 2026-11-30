@@ -5,7 +5,7 @@ use super::bspline_plan::BSplinePlan;
 use super::bspline_trim::TrimmedBSplinePlan;
 use super::extrusion::ExtrusionMesh;
 use super::{bounds, note_untrimmed_bspline_face, parse_rational_weights};
-use crate::{Error, Point3, Result, TessellationQuality};
+use crate::{Error, Mesh, Point3, Result, TessellationQuality};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
 
 #[derive(Debug, Clone)]
@@ -87,6 +87,23 @@ impl FacePlan {
             }
         }
         result
+    }
+
+    /// The face as a closed slab `thickness` thick, centred on it
+    /// (`planar_slab`). Only a planar face has one.
+    pub(crate) fn evaluate_slab(self, thickness: f64) -> Result<Mesh> {
+        match self.geometry {
+            FaceGeometry::Empty => Ok(Mesh::new()),
+            FaceGeometry::Planar(plan) => plan.evaluate_slab(thickness),
+            FaceGeometry::PlanarRegions(plans) => {
+                let mut mesh = Mesh::new();
+                for plan in plans {
+                    mesh.merge(&plan.evaluate_slab(thickness)?);
+                }
+                Ok(mesh)
+            }
+            _ => Err(Error::geometry("a structural slab needs a planar face")),
+        }
     }
 }
 

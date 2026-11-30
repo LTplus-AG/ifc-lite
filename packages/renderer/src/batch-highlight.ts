@@ -26,6 +26,7 @@
  * rebuild destroys or replaces the buffers they borrow.
  */
 
+import type { BatchesHolding } from './full-detail-batches.js';
 import { batchEntityIdAnchor } from './entity-color-table.js';
 import { batchEntities } from './batch-entities.js';
 import { MathUtils } from './math.js';
@@ -41,8 +42,6 @@ export interface BatchHighlightResources {
   pipeline: Pick<RenderPipeline, 'getUniformBufferSize' | 'getBindGroupLayout' | 'getBatchSelectionPipeline'>;
   /** Asks for a frame once a highlight pipeline that was still being built is ready. */
   onPipelineReady?: () => void;
-  /** Resolve wanted ids through the entity -> batch index instead of scanning every batch (`DrawStreamConfig.hlIndex`). */
-  entityIndex?: boolean;
 }
 
 /** What {@link BatchHighlight.sync} decided. */
@@ -94,10 +93,8 @@ export function batchesHolding(
   const blocked = new Set<number>();
   const found = new Set<number>();
   const list = scene.getBatchedMeshes();
-  const candidates = resources.entityIndex ? indexedCandidates(scene, list, ids) : null;
-  const count = candidates ? candidates.length : list.length;
-  for (let k = 0; k < count; k++) {
-    const index = candidates ? candidates[k]! : k;
+  // Only the batches the entity -> batch index says hold a wanted id, in list order.
+  for (const index of indexedCandidates(scene, list, ids)) {
     const batch = list[index]!;
     const models = batch.modelIndices;
     let holds = false;
@@ -130,11 +127,10 @@ export function batchesHolding(
 }
 
 /**
- * Entity -> batch-index reverse index, so a selection
- * or hover resync visits only the batches that hold a wanted id instead of
- * every entry of every batch (O(selected) instead of O(elements) per resync).
+ * Entity -> batch-index reverse index, so a selection or hover resync visits
+ * only the batches that hold a wanted id instead of every entry of every batch
+ * (O(selected) instead of O(elements) per resync).
  * Rebuilt when the batch list, its length or the pick-geometry revision moves.
- * Used when `BatchHighlightResources.entityIndex` is set.
  */
 class EntityBatchIndex {
   private readonly byId = new Map<number, number | number[]>();
@@ -168,7 +164,7 @@ class EntityBatchIndex {
     }
     return true;
   }
-  /** Ascending, de-duplicated batch indices holding any of `ids` (the full scan's visiting order). */
+  /** Ascending, de-duplicated batch indices holding any of `ids`, in list order. */
   candidates(ids: ReadonlySet<number>): number[] {
     const out: number[] = [];
     for (const id of ids) {
@@ -202,6 +198,11 @@ function indexedCandidates(scene: BatchHighlightScene, list: readonly BatchedMes
     indexByScene.set(scene, index);
   }
   return index.candidates(ids);
+}
+
+/** `full-detail-batches.ts`'s lookup over this scene's entity -> batch index: the one the highlight's resync keeps. */
+export function indexedBatchesHolding(scene: BatchHighlightScene): BatchesHolding {
+  return (list, ids) => indexedCandidates(scene, list, ids).map((index) => [list[index]!, index] as const);
 }
 
 /** Whether the quantized highlight pipeline a batch waited for exists now (only quantized pipelines are built late). */

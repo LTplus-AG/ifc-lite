@@ -1,6 +1,6 @@
 {
   "name": "@ifc-lite/viewer-embed",
-  "version": "1.15.31",
+  "version": "1.15.35",
   "private": true,
   "description": "Embeddable IFC-Lite 3D viewer for iframes (Power BI, Superset, etc.)",
   "type": "module",
@@ -45,6 +45,7 @@
     "@ifc-lite/merge": "workspace:^",
     "@ifc-lite/mutations": "workspace:^",
     "@ifc-lite/oauth-pkce": "workspace:^",
+    "@ifc-lite/oci": "workspace:^",
     "@ifc-lite/parser": "workspace:^",
     "@ifc-lite/plugin-api": "workspace:^",
     "@ifc-lite/pointcloud": "workspace:^",

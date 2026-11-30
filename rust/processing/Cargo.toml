@@ -16,7 +16,10 @@ readme = "../../README.md"
 build = "build.rs"
 
 [features]
-default = ["native-result-cache"]
+default = ["native-result-cache", "ifczip"]
+# `.ifcZIP` input (`unwrap_ifczip`). Native only: the zip reader is not built
+# for wasm32, where the browser unwraps containers in TypeScript.
+ifczip = ["dep:zip"]
 # Opt-in on-disk warm-load cache of complete processing results
 # (`result_cache`). Compiled only for non-wasm targets; the runtime mode is
 # off unless a caller builds a `ResultCache` with a read mode. The build
@@ -71,6 +74,9 @@ rustc-hash.workspace = true
 tracing = { workspace = true, features = ["std", "attributes"] }
 sha2.workspace = true
 nalgebra.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+zip = { workspace = true, optional = true }
 
 [target.'cfg(unix)'.dependencies]
 # O_NOFOLLOW / geteuid for the result cache's private-directory checks.

@@ -55,7 +55,7 @@ impl<'j, 'a> JobBuckets<'j, 'a> {
 /// Jobs a decoder serves before its entity cache is dropped. A fresh decoder
 /// per job kept memory flat; a decoder per split must too, and an all-entity
 /// pass would otherwise cache every record it decodes.
-const CACHE_JOBS: u32 = 1024;
+pub(super) const CACHE_JOBS: u32 = 1024;
 
 /// One decoder for the jobs of one rayon split (`map_init`).
 ///

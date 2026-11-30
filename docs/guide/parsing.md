@@ -98,7 +98,11 @@ that still need the older eager `ParseResult` shape.
 
 For schema detection without building the entity store, pass the STEP bytes and
 their parsed header to `detectSchemaVersion(bytes, parseSourceHeader(bytes))`.
-Both functions are exported by `@ifc-lite/parser`.
+`schemaFromIdentifier(identifier)` maps one `FILE_SCHEMA` identifier to its
+family (`IFC4X3_ADD2` -> `IFC4X3`). IFC 4.4 drafts (`IFC4X4_DEV_*`,
+`IFC4X4_PREVIEW_*`) read as `IFC4X3`, which 4.4 extends, and the parser reports
+a `schema:` line on `onDiagnostic` for them. All three are exported by
+`@ifc-lite/parser`.
 
 ### Columnar Parsing (Recommended)
 
@@ -188,7 +192,8 @@ worker and hydrate spans) and `waitForEntityIndex`. With `waitForEntityIndex`,
 the worker waits for `parser.setEntityIndex(ids, starts, lengths,
 oversizedIdCount?, malformedRecordCount?)` instead of running its own WASM scan;
 pass both counts from the geometry pre-pass so refused records stay reported.
-To use a custom worker script, pass `new WorkerParser({ workerUrl })`.
+To use a custom worker script, pass `new WorkerParser({ workerUrl })`, or
+`workerUrl` in a single call's `WorkerParserOptions` (the per-call value wins).
 `@ifc-lite/parser/browser` also exports `prepareSpareParser`,
 `hasSpareParserWorker`, `isSpareParserWorkerWarming` and
 `releaseSpareParserWorker`. A prepared spare worker is taken by the next
@@ -268,6 +273,12 @@ console.log(`Name: ${attrs.name}`);
 console.log(`GlobalId: ${attrs.globalId}`);
 console.log(`Description: ${attrs.description}`);
 ```
+
+`extractAllEntityAttributes(store, wallId, { includeDisplaySkipped: true })`
+includes populated attributes such as `GlobalId`, `OwnerHistory`,
+`ObjectPlacement`, and `Representation` in the named attribute list. Entity
+references are returned as numeric STEP IDs. Omit the option to use the
+default display list.
 
 ### Type-Inherited Properties
 

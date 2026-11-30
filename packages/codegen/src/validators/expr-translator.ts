@@ -11,33 +11,7 @@
 import type { BinaryOp, EntityDecl, Expr, TypeSpec } from '../express/ast.js';
 import { functionIdentifier, Scope, TranslateContext, UnsupportedConstruct } from './translate-context.js';
 
-export const BUILTINS: Record<string, { fn: string; arity: number; model?: boolean }> = {
-  SIZEOF: { fn: 'sizeof', arity: 1 },
-  HIINDEX: { fn: 'hiindex', arity: 1 },
-  LOINDEX: { fn: 'loindex', arity: 1 },
-  EXISTS: { fn: 'exists', arity: 1 },
-  NVL: { fn: 'nvl', arity: 2 },
-  TYPEOF: { fn: 'typeOf', arity: 1, model: true },
-  USEDIN: { fn: 'usedIn', arity: 2, model: true },
-  ABS: { fn: 'abs', arity: 1 },
-  SQRT: { fn: 'sqrt', arity: 1 },
-  SIN: { fn: 'sin', arity: 1 },
-  COS: { fn: 'cos', arity: 1 },
-  TAN: { fn: 'tan', arity: 1 },
-  ASIN: { fn: 'asin', arity: 1 },
-  ACOS: { fn: 'acos', arity: 1 },
-  ATAN: { fn: 'atan', arity: 2 },
-  EXP: { fn: 'exp', arity: 1 },
-  LOG: { fn: 'log', arity: 1 },
-  LOG2: { fn: 'log2', arity: 1 },
-  LOG10: { fn: 'log10', arity: 1 },
-  ODD: { fn: 'odd', arity: 1 },
-  BLENGTH: { fn: 'blength', arity: 1 },
-  LENGTH: { fn: 'length', arity: 1 },
-};
-
-// HIBOUND/LOBOUND are the declared bounds, not HIINDEX/LOINDEX; no bundled schema calls them.
-const UNSUPPORTED_BUILTINS = new Set(['HIBOUND', 'LOBOUND', 'VALUE', 'VALUE_IN', 'VALUE_UNIQUE', 'ROLESOF', 'FORMAT', 'INSERT', 'REMOVE']);
+import { enumQualifier, resolveCall, resolveIdentifier } from './symbols.js';
 
 const BINARY: Partial<Record<BinaryOp, string>> = {
   '=': 'eq', '<>': 'ne', ':=:': 'same', ':<>:': 'notSame', '<': 'lt', '>': 'gt', '<=': 'le', '>=': 'ge', IN: 'isIn',
@@ -60,7 +34,7 @@ export class ExpressionTranslator {
 
   translate(e: Expr, scope: Scope): string {
     switch (e.k) {
-      case 'num': return String(e.value);
+      case 'num': return !e.int && Number.isInteger(e.value) ? `new r.StepReal(${e.value})` : String(e.value);
       case 'str': return JSON.stringify(e.value);
       case 'logical': return e.value === 'TRUE' ? 'true' : e.value === 'FALSE' ? 'false' : 'r.UNKNOWN';
       case 'indeterminate': return 'undefined';
@@ -102,24 +76,25 @@ export class ExpressionTranslator {
 
   private attributeType(owner: EntityDecl | undefined, name: string): TypeSpec | undefined {
     if (!owner) return undefined;
-    for (const level of this.index.chain(owner).reverse()) {
-      const attr = [...level.explicit, ...level.derived, ...level.inverse].find(a => a.name.toUpperCase() === name.toUpperCase());
-      if (!attr) continue;
-      if ('type' in attr) return attr.type;
-      const of: TypeSpec = { k: 'named', name: attr.entity };
-      return attr.aggregate ? { k: 'aggregate', kind: attr.aggregate, of, optional: false, unique: false } : of;
-    }
-    return undefined;
+    const attr = this.index.attribute(owner, name)?.attribute;
+    if (!attr) return undefined;
+    if ('type' in attr) return attr.type;
+    const of: TypeSpec = { k: 'named', name: attr.entity };
+    return attr.aggregate ? { k: 'aggregate', kind: attr.aggregate, of, optional: false, unique: false } : of;
   }
 
-  private expressionType(e: Expr, scope: Scope): TypeSpec | undefined {
+  expressionType(e: Expr, scope: Scope): TypeSpec | undefined {
     switch (e.k) {
       case 'self': return scope.entity && { k: 'named', name: scope.entity.name };
       case 'group': return { k: 'named', name: e.entity };
-      case 'call': return this.index.function(e.name)?.returns ?? { k: 'named', name: e.name };
+      case 'call': {
+        const target = resolveCall(this.index, e.name);
+        if (target?.kind === 'function') return target.fn.returns;
+        return target?.kind === 'type' || target?.kind === 'entity' ? { k: 'named', name: e.name } : undefined;
+      }
       case 'id': {
-        const variable = scope.lookup(e.name);
-        return variable ? variable.type : this.attributeType(scope.entity, e.name);
+        const symbol = resolveIdentifier(this.index, e.name, scope);
+        return symbol?.kind === 'variable' ? symbol.variable.type : this.attributeType(scope.entity, e.name);
       }
       case 'attr': return this.attributeType(this.receiver(e.base, scope), e.name);
       case 'index': return e.upper ? this.expressionType(e.base, scope) : this.queryElement(e.base, scope);
@@ -153,45 +128,40 @@ export class ExpressionTranslator {
   }
 
   private identifier(name: string, scope: Scope): string {
-    const v = scope.lookup(name);
-    if (v) return v.js;
+    const symbol = resolveIdentifier(this.index, name, scope);
     const upper = name.toUpperCase();
-    if (scope.entity) {
-      const kind = this.index.attributesOf(scope.entity).get(upper);
-      if (kind) {
-        if (kind === 'derived') this.ctx.checkDerived(upper, scope.entity);
-        return `r.attr(self, ${JSON.stringify(upper)})`;
+    switch (symbol?.kind) {
+      case 'variable': return symbol.variable.js;
+      case 'attribute': {
+        if ('expr' in symbol.role.attribute) this.ctx.checkDerived(upper, scope.entity);
+        return `r.attr(self, ${JSON.stringify(upper)}${this.groupArgument(name, { k: 'self' }, scope)})`;
       }
+      case 'constant': return String(symbol.constant);
+      case 'enum': return this.ctx.enumLiteral(upper);
     }
-    if (this.index.enumItems.has(upper)) return this.ctx.enumLiteral(upper);
     throw new UnsupportedConstruct(`unresolved identifier ${name}`);
   }
 
   private attribute(e: Extract<Expr, { k: 'attr' }>, scope: Scope): string {
-    if (e.base.k === 'id' && !scope.lookup(e.base.name) && this.index.isEnumeration(e.base.name)) {
-      const decl = this.index.type(e.base.name)!;
-      const items = decl.spec.k === 'enumeration' ? decl.spec.items.map((i) => i.toUpperCase()) : [];
-      if (!items.includes(e.name.toUpperCase())) throw new UnsupportedConstruct(`${e.base.name} has no item ${e.name}`);
+    const items = e.base.k === 'id' ? enumQualifier(this.index, e.base.name, scope) : undefined;
+    if (items && e.base.k === 'id') {
+      if (!items.some(item => item.toUpperCase() === e.name.toUpperCase())) throw new UnsupportedConstruct(`${e.base.name} has no item ${e.name}`);
       return this.ctx.enumLiteral(e.name);
     }
     const upper = e.name.toUpperCase();
     if (!this.index.attributeNames.has(upper)) throw new UnsupportedConstruct(`no entity declares attribute ${e.name}`);
     const owner = this.receiver(e.base, scope);
     const concrete = e.base.k === 'group' ? this.receiver(e.base.base, scope) : undefined;
-    if (e.base.k === 'group' && concrete) {
-      const group = e.base.entity.toUpperCase();
-      for (const level of this.index.chain(concrete).reverse()) {
-        const override = [...level.explicit, ...level.derived].find(a =>
-          a.redeclares?.entity.toUpperCase() === group && a.redeclares.attribute.toUpperCase() === upper);
-        if (override) {
-          this.ctx.checkDerived(override.name.toUpperCase(), level);
-          break;
-        }
-      }
-    }
-    this.ctx.checkDerived(upper, owner);
-    const group = e.base.k === 'group' ? `, ${JSON.stringify(e.base.entity.toUpperCase())}` : '';
+    if (e.base.k === 'group' && concrete) this.ctx.checkDerived(upper, concrete, e.base.entity);
+    else this.ctx.checkDerived(upper, owner);
+    const group = this.groupArgument(e.name, e.base, scope);
     return `r.attr(${this.translate(e.base, scope)}, ${JSON.stringify(upper)}${group})`;
+  }
+
+  groupArgument(name: string, receiver: Expr, scope: Scope): string {
+    const owner = this.receiver(receiver, scope);
+    const group = receiver.k === 'group' ? receiver.entity : owner && this.index.accessGroup(owner, name);
+    return group ? `, ${JSON.stringify(group.toUpperCase())}` : '';
   }
 
   private call(name: string, args: Expr[], scope: Scope): string {
@@ -202,23 +172,23 @@ export class ExpressionTranslator {
       }
       return this.translate(arg, scope);
     });
-    const builtin = BUILTINS[upper];
-    if (builtin) {
+    const target = resolveCall(this.index, name);
+    if (target?.kind === 'builtin') {
+      const { builtin } = target;
       if (js.length !== builtin.arity) throw new UnsupportedConstruct(`${upper} called with ${js.length} arguments`);
       return `r.${builtin.fn}(${builtin.model ? ['m', ...js].join(', ') : js.join(', ')})`;
     }
-    if (UNSUPPORTED_BUILTINS.has(upper)) throw new UnsupportedConstruct(`built-in ${upper} is not implemented`);
-    const fn = this.index.function(name);
-    if (fn) {
+    if (target?.kind === 'unsupported') throw new UnsupportedConstruct(`built-in ${upper} is not implemented`);
+    if (target?.kind === 'function') {
+      const { fn } = target;
       const reason = this.ctx.unsupportedFunctions.get(fn.name.toUpperCase());
       if (reason !== undefined) throw new UnsupportedConstruct(`calls ${fn.name}, which did not compile: ${reason}`);
       this.ctx.calls.add(fn.name.toUpperCase());
       return `${functionIdentifier(fn.name)}(${['m', ...js].join(', ')})`;
     }
-    const entity = this.index.entity(name);
-    if (entity) return `r.construct(m, ${JSON.stringify(entity.name)}, [${js.join(', ')}])`;
-    const type = this.index.type(name);
-    if (type) {
+    if (target?.kind === 'entity') return `r.construct(m, ${JSON.stringify(target.entity.name)}, [${js.join(', ')}])`;
+    if (target?.kind === 'type') {
+      const { type } = target;
       if (js.length !== 1) throw new UnsupportedConstruct(`type constructor ${name} with ${js.length} arguments`);
       return `r.typed(m, ${JSON.stringify(type.name)}, ${js[0]})`;
     }

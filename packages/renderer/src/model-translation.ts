@@ -23,10 +23,8 @@ const ZERO: Offset = [0, 0, 0];
  * cleared rotation and a never-set one compare equal and restore bit-exact. */
 export interface ModelYaw { angle: number; px: number; pz: number }
 
-function yawEqual(a: ModelYaw | null, b: ModelYaw | null): boolean {
-  if (!a && !b) return true;
-  if (!a || !b) return false;
-  return a.angle === b.angle && a.px === b.px && a.pz === b.pz;
+export function yawEqual(a: ModelYaw | null, b: ModelYaw | null): boolean {
+  return a === b || (!!a && !!b && a.angle === b.angle && a.px === b.px && a.pz === b.pz);
 }
 
 /** Validate before storing an offset, including when no drawables exist yet. */
@@ -34,6 +32,12 @@ export function assertModelTranslation(modelIndex: number, offset: Offset): void
   if (!Number.isSafeInteger(modelIndex) || modelIndex < 0 || !renderableCoordinates(offset)) {
     throw new Error('Model translation requires a model index and three finite coordinates.');
   }
+}
+
+/** Validate a heading before storing it (see `ModelTranslations.setYaw`). */
+export function assertModelYaw(yaw: ModelYaw | null): void {
+  const f32Finite = (v: number) => Number.isFinite(Math.fround(v)); // also rejects NaN/Infinity before rounding
+  if (yaw && !(Number.isFinite(yaw.angle) && f32Finite(yaw.px) && f32Finite(yaw.pz))) throw new Error('Model rotation requires a finite angle and pivot.');
 }
 
 function sum(a: Offset, b: Offset): [number, number, number] {
@@ -103,11 +107,7 @@ export class ModelTranslations {
    * writes it through `DataView.setFloat32`, so a pivot like `1e100` would
    * otherwise round to `Infinity` and poison every occurrence's bounds. */
   setYaw(modelIndex: number, yaw: ModelYaw | null): boolean {
-    if (yaw && (!Number.isFinite(yaw.angle)
-      || !Number.isFinite(yaw.px) || !Number.isFinite(Math.fround(yaw.px))
-      || !Number.isFinite(yaw.pz) || !Number.isFinite(Math.fround(yaw.pz)))) {
-      throw new Error('Model rotation requires a finite angle and pivot.');
-    }
+    assertModelYaw(yaw);
     const next = yaw && yaw.angle !== 0 ? { angle: yaw.angle, px: yaw.px, pz: yaw.pz } : null;
     if (yawEqual(this.getYaw(modelIndex), next)) return false;
     if (next) this.yaws.set(modelIndex, next); else this.yaws.delete(modelIndex);

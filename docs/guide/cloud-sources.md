@@ -1,6 +1,6 @@
-# Cloud sources
+# Cloud storage
 
-Open **Open from cloud** in the viewer to choose a source. On a hosted deployment with vendor sign-in enabled, select **Sign in** beside Autodesk, Dropbox or OneDrive. Complete the vendor's account selection and consent screen, then return to IFClite to browse and load files. End users do not enter access tokens, client IDs or app secrets.
+Cloud storage covers Dropbox, OneDrive and the other connected file sources. Open **Open from cloud storage** in the viewer to choose one. On a hosted deployment with vendor sign-in enabled, select **Sign in** beside Autodesk, Dropbox or OneDrive. Complete the vendor's account selection and consent screen, then return to IFClite to browse and load files. End users do not enter access tokens, client IDs or app secrets.
 
 Click a connected source's name to expand its browser. Star a provider to pin it above other sources; the first connected pinned provider opens automatically when the panel returns. Provider pins stay in this browser. Favorite folders and files remain scoped to the signed-in account and appear above the sources, with favorite folders also available at the top of their file area.
 
@@ -29,20 +29,28 @@ Two more sources are built in:
 - **BIMcollab Documents** opens models from the BIMcollab space you connected for BCF, with no second sign-in. The saved BCF connection must point at a BIMcollab server and its access token must carry the space ID; any other BCF server or an opaque token leaves the source disconnected. Requests go through the same-origin `/api/bimcollab` relay. Set `VITE_SOURCE_BIMCOLLAB=false` to hide it on a deployment without that relay. See the [BIMcollab package](https://github.com/LTplus-AG/ifc-lite/blob/main/packages/source-bimcollab/README.md).
 - **buildagil** appears only when the build sets `VITE_BUILDAGIL_CLIENT_ID`. Sign-in also needs the `/api/buildagil` relay to hold the matching `BUILDAGIL_CLIENT_ID`. See the [buildagil package](https://github.com/LTplus-AG/ifc-lite/blob/main/packages/source-buildagil/README.md) for the relay variables.
 
-## Local OCI registry demo
+## OCI Registry
 
-For a local sign-in, pull, edit and publish walkthrough, see the
-[local registry guide](local-registry.md).
+Turn on **OCI Registry** in **Settings → Feature Flags** to add OCI file stores
+in Cloud storage and open registry links. The choice is saved in this browser.
+See the [registry guide](local-registry.md) for hosted file-store setup and a
+local pull, edit and publish walkthrough.
 
 ## Saving back to a source
 
-No source can be written to from the viewer yet, and the access IFClite requests stays read-only. The provider contract (`@ifc-lite/plugin-api`) now lets a provider declare `capabilities.writeBack` with the modes it supports and implement `uploadFile`:
+For a loaded IFC file from a writable source, use **Save to source** on its model row, or open **Sources → Save loaded IFC models**. Sources without write-back support show no save action. Choose a new revision, a new filename in the same folder, or browse to another folder. Review the destination and explicitly confirm before any upload begins.
+
+The viewer sends the current edited model and binds new-version uploads to the revision that model loaded. A remote revision change or an existing destination name produces a conflict; choose another name or reload and reconcile your edits. The provider checks this just before it sends the bytes, and the check is not atomic with the write: a revision someone adds in the source while the upload runs is not detected. Uploads are never retried automatically. Your mutation history and edits made while an upload runs are kept. After a successful save with a verified revision, the model follows the returned file and the dialog displays its revision history. If the model was unloaded or replaced during upload, the remote result is shown without attaching its provenance to the replacement. When the provider cannot verify the saved revision, reload the saved file from the source before uploading again.
+
+The provider contract (`@ifc-lite/plugin-api`) lets a provider declare `capabilities.writeBack` with the modes it supports and implement `uploadFile`:
 
 - `new-version` adds a revision to an existing file.
 - `new-file` creates a file with a new name, typically in the original's folder.
 - `new-location` creates a file in a different folder.
 
-`uploadFile` never overwrites. When the file has changed since it was loaded (`stale-base`), or the name is taken (`name-exists`), it returns a conflict instead of writing, so the host can offer a new name or a reload. Providers that omit `writeBack` stay read-only. `@ifc-lite/source-fixture` implements it for tests, and the Dalux provider implements it on Dalux's upload API (see the `@ifc-lite/source-dalux` README for its limits, including that in the browser it needs the relay upload routes from [#9524](https://github.com/LTplus-AG/ifc-lite/pull/9524)). The viewer's save action is tracked in [#9522](https://github.com/LTplus-AG/ifc-lite/issues/9522).
+A committed upload returns `ok: true` even if its revision could not be verified. In that case `revision` is `null`, so the host can show the completed save and avoid attaching an unverified revision to the model.
+
+`uploadFile` never overwrites. When the file has changed since it was loaded (`stale-base`), or the name is taken (`name-exists`), it returns a conflict instead of writing, so the host can offer a new name or a reload. A destination the provider cannot write to at all comes back as `destination-refused` with a reason for the user, and a container a provider lists with `acceptsUploads: false` is never offered as a destination. Providers can also implement `canCreateFileIn(containerId)` to omit the same-folder option for a loaded file in a container that cannot accept new files. Providers that omit `writeBack` stay read-only. `@ifc-lite/source-fixture` implements it for tests, and the Dalux provider implements it on Dalux's upload API (see the `@ifc-lite/source-dalux` README for its limits, including that in the browser it needs the relay upload routes from [#9524](https://github.com/LTplus-AG/ifc-lite/pull/9524)). Dalux does not yet accept a file area's root as a destination; choose a folder inside it ([#11609](https://github.com/LTplus-AG/ifc-lite/issues/11609)). Live Dalux uploads still require an API identity permitted to upload to the selected folder; the viewer does not grant additional scopes or bypass provider/relay permission and audit rules.
 
 ### Dalux revision history
 

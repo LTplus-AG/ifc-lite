@@ -96,6 +96,8 @@ test('the REAL test.yml derives the lane names the REAL rollup publishes', () =>
     'Build packages + WASM',
     'Changed tests observe production',
     'Typecheck',
+    // The TypeScript 7 shadow of Typecheck: report only, not in the aggregate.
+    'Typecheck (TS7 shadow)',
     'Lint',
     // Package suites in four shards, so the 19.5 min single lane stops being
     // the frontend PR's critical path. Each shard publishes its own check run.
@@ -155,10 +157,15 @@ test('the REAL test.yml derives the lane names the REAL rollup publishes', () =>
     // The SMLib lane on merge-queue batches (geometry-platform.yml via
     // workflow_call). Every PR this gate reads publishes it as `skipped`.
     'Native adapter (merge-queue batch)',
+    // Native-adapter verdict reuse (#12012): `skipped` unless NATIVE_ADAPTER_REUSE is set.
+    'Native adapter reuse',
+    'Native adapter reuse (shadow)',
+    'Native adapter reuse (shadow decision)',
+    'Native adapter verdict',
   ]) {
     assert.ok(names.includes(observed), `derived set is missing the observed lane "${observed}"`);
   }
-  assert.equal(names.length, 60);
+  assert.equal(names.length, 65);
 });
 
 test('FAIL CLOSED: an empty workflow file is NO_WORKFLOW_TEXT, not an empty lane set', () => {

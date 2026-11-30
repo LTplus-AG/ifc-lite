@@ -5,6 +5,7 @@
 /** EXPRESS statements, FUNCTION and RULE bodies -> TypeScript. */
 
 import type { Expr, FunctionDecl, LocalVariable, RuleDecl, Stmt, TypeSpec } from '../express/ast.js';
+import { literalInt } from './meta-emitter.js';
 import { ExpressionTranslator } from './expr-translator.js';
 import { functionIdentifier, jsIdentifier, Scope, UnsupportedConstruct } from './translate-context.js';
 
@@ -25,11 +26,37 @@ export class StatementTranslator {
         if (!variable) throw new UnsupportedConstruct(`assignment to undeclared ${target.name}`);
         return `${variable.js} = ${this.coerce(v, variable.type, scope)};`;
       }
-      case 'index':
-        if (target.upper) throw new UnsupportedConstruct('assignment to an aggregate slice');
-        return `r.setIndex(${this.t(target.base, scope)}, ${this.t(target.index, scope)}, ${v});`;
+      case 'index': {
+        const indices: string[] = [];
+        let root: Expr = target;
+        while (root.k === 'index') {
+          if (root.upper) throw new UnsupportedConstruct('assignment to an aggregate slice');
+          indices.unshift(this.t(root.index, scope));
+          root = root.base;
+        }
+        const path = `[${indices.join(', ')}]`;
+        if (root.k === 'attr') {
+          const name = JSON.stringify(root.name.toUpperCase());
+          const group = this.expr.groupArgument(root.name, root.base, scope);
+          return `{ const owner = ${this.t(root.base, scope)}; r.setAttr(owner, ${name}, r.withIndex(r.attr(owner, ${name}${group}), ${path}, ${v})${group}); }`;
+        }
+        const type = this.resolveType(this.expr.expressionType(target.base, scope));
+        // The SELECT member's tag supplies its element constraints. Validate the
+        // candidate against that member before replacing the original local.
+        if (root.k === 'id' && (indices.length > 1 || type?.k === 'select')) {
+          const variable = scope.lookup(root.name);
+          if (!variable?.type) throw new UnsupportedConstruct(`assignment to untyped aggregate ${root.name}`);
+          return `${variable.js} = r.assign(r.withIndex(${variable.js}, ${path}, ${v}), ${this.storageType(variable.type, scope)}, m);`;
+        }
+        const optional = type?.k === 'aggregate' && type.kind === 'ARRAY' && type.optional;
+        const unique = type?.k === 'aggregate' && (type.unique || type.kind === 'SET');
+        const elementArgs = type?.k === 'aggregate'
+          ? `, ${optional}, ${this.storageType(type.of, scope)}, m${unique ? ', true' : ''}`
+          : '';
+        return `r.setIndex(${this.t(target.base, scope)}, ${this.t(target.index, scope)}, ${v}${elementArgs});`;
+      }
       case 'attr':
-        return `r.setAttr(${this.t(target.base, scope)}, ${JSON.stringify(target.name.toUpperCase())}, ${v});`;
+        return `r.setAttr(${this.t(target.base, scope)}, ${JSON.stringify(target.name.toUpperCase())}, ${v}${this.expr.groupArgument(target.name, target.base, scope)});`;
       case 'group':
         return this.assignment(target.base, value, scope);
       default:
@@ -48,7 +75,8 @@ export class StatementTranslator {
       case 'assign': return [pad + this.assignment(s.target, s.value, scope)];
       case 'return': {
         const value = s.value ? this.t(s.value, scope) : 'undefined';
-        return [`${pad}return ${scope.returnsSet ? `r.assignSet(${value})` : value};`];
+        const result = this.resolveType(scope.returnType)?.k === 'aggregate' ? this.coerce(value, scope.returnType, scope) : value;
+        return [`${pad}return ${result};`];
       }
       case 'escape':
         if (!scope.loop) throw new UnsupportedConstruct('ESCAPE outside REPEAT');
@@ -124,12 +152,29 @@ export class StatementTranslator {
     return type;
   }
 
-  /** Value semantics of assignment to a variable of `type`: ARRAY bounds and SET uniqueness carry over. */
+  /** A local declaration's bounds may depend on FUNCTION arguments. */
+  private storageType(type: TypeSpec, scope: Scope): string {
+    const bound = (name: string, expr?: Expr) => {
+      if (!expr || expr.k === 'indeterminate') return '';
+      const value = literalInt(expr) ?? `r.int(${this.t(expr, scope)})`;
+      return `, ${name}: ${value}`;
+    };
+    switch (type.k) {
+      case 'named': return `{ k: 'named', name: ${JSON.stringify(type.name)} }`;
+      case 'simple': return `{ k: 'simple', name: '${type.name}'${bound('width', type.width)}${type.fixed ? ', fixed: true' : ''} }`;
+      case 'aggregate': {
+        return `{ k: 'aggregate', kind: '${type.kind}'${bound('low', type.low)}${bound('high', type.high)}, optional: ${type.optional}, unique: ${type.unique}, of: ${this.storageType(type.of, scope)} }`;
+      }
+      default: return "{ k: 'generic' }";
+    }
+  }
+
   private coerce(value: string, type: TypeSpec | undefined, scope: Scope): string {
-    type = this.resolveType(type);
-    if (type?.k === 'aggregate' && type.kind === 'ARRAY' && type.low) return `r.assignArray(${value}, ${this.t(type.low, scope)})`;
-    if (type?.k === 'aggregate' && type.kind === 'SET') return `r.assignSet(${value})`;
-    return `r.assign(${value})`;
+    const resolved = this.resolveType(type);
+    if (resolved?.k === 'select') return `r.assign(${value}, undefined, m)`;
+    if (!type || resolved?.k !== 'aggregate') return `r.assign(${value})`;
+    const assign = resolved.kind === 'SET' ? 'assignSet' : 'assign';
+    return `r.${assign}(${value}, ${this.storageType(type, scope)}, m)`;
   }
 
   private locals(locals: LocalVariable[], scope: Scope, depth: number): string[] {
@@ -141,17 +186,41 @@ export class StatementTranslator {
     });
   }
 
+  /** LIST addition needs the declared member type even when the argument is empty. */
+  private parameterAggregate(value: string, declaration: TypeSpec | undefined, scope: Scope): string {
+    const type = this.resolveType(declaration);
+    if (type?.k === 'aggregate' || type?.k === 'select') return this.coerce(value, declaration, scope);
+    return this.aggregateResult(value, declaration);
+  }
+
+  /** A derived UNIQUE key needs its declared kind even when the expression returns an untagged initializer. */
+  aggregateResult(value: string, declaration?: TypeSpec, derived = false): string {
+    const kinds: string[] = [];
+    const seen = new Set<TypeSpec>();
+    let type = this.resolveType(declaration);
+    while (type?.k === 'aggregate' && !seen.has(type)) {
+      seen.add(type);
+      kinds.push(type.kind);
+      type = this.resolveType(type.of);
+    }
+    if (!kinds.length) return value;
+    if (!derived) {
+      if (!kinds.some(kind => kind === 'SET' || kind === 'BAG')) return value;
+      if (kinds.length === 1 && kinds[0] === 'SET') return `r.assignSet(${value})`;
+    }
+    return `r.aggregateResult(${value}, ${JSON.stringify(kinds)})`;
+  }
+
   functionSource(fn: FunctionDecl): string {
-    const result = this.resolveType(fn.returns);
-    const scope = new Scope('function', undefined, undefined, undefined, result?.k === 'aggregate' && result.kind === 'SET');
+    const scope = new Scope('function', undefined, undefined, undefined, fn.returns);
     const params = fn.params.map((p) => `${scope.define(p.name, jsIdentifier('p_', p.name), p.type).js}: r.Value`);
-    const setParams = fn.params
-      .filter((p) => {
-        const type = this.resolveType(p.type);
-        return type?.k === 'aggregate' && type.kind === 'SET';
-      })
-      .map((p) => `  ${scope.lookup(p.name)!.js} = r.assignSet(${scope.lookup(p.name)!.js});`);
-    const body = [...setParams, ...this.locals(fn.locals, scope, 1), ...this.statements(fn.body, scope, 1)];
+    const initializers: string[] = [];
+    for (const p of fn.params) {
+      const name = scope.lookup(p.name)!.js;
+      const value = this.parameterAggregate(name, p.type, scope);
+      if (value !== name) initializers.push(`  ${name} = ${value};`);
+    }
+    const body = [...initializers, ...this.locals(fn.locals, scope, 1), ...this.statements(fn.body, scope, 1)];
     return [
       `function ${functionIdentifier(fn.name)}(${['m: r.Model', ...params].join(', ')}): r.Value {`,
       ...body,
@@ -170,9 +239,9 @@ export class StatementTranslator {
       return `    const ${js}: r.Value = m.population(${JSON.stringify(entity.name)});`;
     });
     const body = [...this.locals(rule.locals, scope, 2), ...this.statements(rule.body, scope, 2)];
-    const results = rule.where.flatMap(w => emitWhere(w, () => `[${JSON.stringify(w.label)}, ${this.t(w.expr, scope)}]`));
+    const results = rule.where.flatMap(w => emitWhere(w, () => `evaluate(${JSON.stringify(w.label)}, () => ${this.t(w.expr, scope)})`));
     return [
-      '(m: r.Model): Array<[string, r.Value]> => {',
+      '(m: r.Model, evaluate = (label: string, check: () => r.Value): [string, r.Value] => [label, check()]): Array<[string, r.Value]> => {',
       ...pops,
       ...body,
       `    return [${results.join(', ')}];`,

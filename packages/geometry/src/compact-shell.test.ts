@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { beforeEach, describe, expect, it } from 'vitest';
-import { COMPACT_RECORD_BYTES, COMPACT_TABLE_STRIDE, compactBounds, type CompactPayload } from './compact-geometry.js';
+import { COMPACT_FLAT_NORMAL_BIT, COMPACT_RECORD_BYTES, COMPACT_TABLE_STRIDE, compactBounds, type CompactPayload } from './compact-geometry.js';
 import { adoptCompactMeshes, boundsView, decodeCompactMesh, processBatchBounds } from './compact-shell.js';
 import * as compactMesh from './compact-mesh.js';
 import { compactHydrationStats, copyMeshShell, loadCompactGeometry, materializeCompactMesh, meshTriangleCount, meshVertexCount } from './compact-mesh.js';
@@ -131,6 +131,82 @@ describe('decodeCompactMesh', () => {
     const decoded = decodeCompactMesh({ payload: buildTestCompactPayload([inward]), row: 0 });
     // First triangle is the z = 0 face: its normal still points to -z although the winding now says +z.
     expect(Array.from(decoded.normals.subarray(0, 3), (v) => v + 0)).toEqual([0, 0, -1]); // + 0: no negative zero
+  });
+
+  it('orients a face by its leading vertex alone under the flat bit, as the shader does across a hard edge', () => {
+    // The z = 0 face's first triangle [0, 2, 1]: its leading vertex stores -z with the flat bit; the other
+    // two store a neighbouring face's +z (a welded vertex shared across a hard edge), which outvotes it.
+    const box = testCompactBox(1, [0, 0, 0], 1);
+    const tri = box.triangles[0];
+    const normals = box.normals.map((n, i) => (i === tri[0] ? [0, 0, -1] : i === tri[1] || i === tri[2] ? [0, 0, 1] : n) as [number, number, number]);
+    const payload = buildTestCompactPayload([{ ...box, normals }]);
+    const view = new DataView(payload.records.buffer);
+    const lead = tri[0] * COMPACT_RECORD_BYTES + 6;
+    view.setUint16(lead, view.getUint16(lead, true) | COMPACT_FLAT_NORMAL_BIT, true);
+    for (const v of [tri[1], tri[2]]) view.setUint16(v * COMPACT_RECORD_BYTES + 6, view.getUint16(v * COMPACT_RECORD_BYTES + 6, true) & ~COMPACT_FLAT_NORMAL_BIT, true);
+    const decoded = decodeCompactMesh({ payload: { ...payload, normalModes: true }, row: 0 });
+    // Under the flat bit all three corners take the leading vertex's normal.
+    for (let k = 0; k < 3; k++) expect(Array.from(decoded.normals.subarray(decoded.indices[k] * 3, decoded.indices[k] * 3 + 3), (v) => v + 0)).toEqual([0, 0, -1]);
+    // A payload without orientation modes (an older encoder) reads the same records as welded sums.
+    expect(decodeCompactMesh({ payload, row: 0 }).normals[2]).toBe(1);
+  });
+
+  it('gives each corner of an interpolated triangle its own authored normal, as the f32 source shaded it', () => {
+    // A smooth triangle: three different corner normals and no flat bit. The face normal would flatten them.
+    const box = testCompactBox(1, [0, 0, 0], 1);
+    const tri = box.triangles[0];
+    const own: [number, number, number][] = [[0.6, 0, -0.8], [0, 0.6, -0.8], [0, 0, -1]];
+    const normals = box.normals.map((n, i) => (tri.includes(i) ? own[tri.indexOf(i)] : n) as [number, number, number]);
+    const payload = buildTestCompactPayload([{ ...box, normals }]);
+    const view = new DataView(payload.records.buffer);
+    for (const v of tri) view.setUint16(v * COMPACT_RECORD_BYTES + 6, view.getUint16(v * COMPACT_RECORD_BYTES + 6, true) & ~COMPACT_FLAT_NORMAL_BIT, true);
+    const decoded = decodeCompactMesh({ payload: { ...payload, normalModes: true }, row: 0 });
+    for (let k = 0; k < 3; k++) {
+      const n = decoded.normals.subarray(decoded.indices[k] * 3, decoded.indices[k] * 3 + 3);
+      expect(Math.hypot(n[0], n[1], n[2])).toBeCloseTo(1, 6);
+      for (let axis = 0; axis < 3; axis++) expect(n[axis]).toBeCloseTo(own[k][axis], 1); // within the oct code's error
+    }
+  });
+});
+
+describe('decodeCompactMesh with orientation modes', () => {
+  // #11907: a demoted page group decodes to buckets. Unwelded (three vertices per triangle) it took more GPU memory
+  // than its f32 source, so corners that read the same record and the same normal share a vertex.
+  const modesBox = (flat: boolean) => {
+    const box = testCompactBox(1, [0.5, 1, -2], 1);
+    const payload = buildTestCompactPayload([box]);
+    const view = new DataView(payload.records.buffer);
+    for (let v = 0; v < box.vertices.length; v++) {
+      const at = v * COMPACT_RECORD_BYTES + 6, code = view.getUint16(at, true);
+      view.setUint16(at, flat ? code | COMPACT_FLAT_NORMAL_BIT : code & ~COMPACT_FLAT_NORMAL_BIT, true);
+    }
+    return { box, payload: { ...payload, normalModes: true as const } };
+  };
+  const cornerOf = (d: { positions: Float32Array; normals: Float32Array; indices: Uint32Array }, i: number) => ({
+    p: Array.from(d.positions.subarray(d.indices[i] * 3, d.indices[i] * 3 + 3)), n: Array.from(d.normals.subarray(d.indices[i] * 3, d.indices[i] * 3 + 3)),
+  });
+
+  it('shares a vertex between corners of one record and normal: a smooth box decodes to its eight corners', () => {
+    const { box, payload } = modesBox(false);
+    const decoded = decodeCompactMesh({ payload, row: 0 });
+    expect(decoded.indices.length).toBe(36);
+    expect(decoded.positions.length).toBe(8 * 3);
+    expect(decoded.normals.length).toBe(8 * 3);
+    box.triangles.flat().forEach((record, i) => expect(cornerOf(decoded, i).p).toEqual(box.vertices[record]));
+  });
+
+  it('gives every corner of a flat triangle its leading record\'s normal, sharing only within that pairing', () => {
+    const { box, payload } = modesBox(true);
+    const decoded = decodeCompactMesh({ payload, row: 0 });
+    const pairs = new Set(box.triangles.flatMap(([a, b, c]) => [`${a}/${a}`, `${b}/${a}`, `${c}/${a}`]));
+    expect(decoded.positions.length).toBe(pairs.size * 3);
+    for (let t = 0; t < 36; t += 3) {
+      const lead = cornerOf(decoded, t).n;
+      for (let k = 0; k < 3; k++) {
+        expect(cornerOf(decoded, t + k).p).toEqual(box.vertices[box.triangles[t / 3][k]]);
+        expect(cornerOf(decoded, t + k).n).toEqual(lead);
+      }
+    }
   });
 });
 

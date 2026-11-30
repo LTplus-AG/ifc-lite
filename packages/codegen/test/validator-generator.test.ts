@@ -35,6 +35,11 @@ function loadRules(source: string, runtime: Record<string, unknown>, entity = 'M
 }
 
 const setRuntime = {
+  assign: (items: number[]) => [...items],
+  assignSet: (items: number[]) => {
+    if (new Set(items).size !== items.length) throw new Error('duplicate SET member');
+    return items;
+  },
   typeOf: (_model: unknown, names: string[]) => names,
   aggregate: (items: string[][]) => items.flat(),
   mul: (left: string[], right: string[]) => left.filter(name => right.includes(name)),
@@ -46,7 +51,7 @@ const setRuntime = {
 };
 
 describe('generateValidators', () => {
-  it('normalizes named and inline SET parameters and keeps LIST duplicates (#11646)', () => {
+  it('applies declared kinds to named and inline SET parameters and keeps LIST duplicates (#11646)', () => {
     const { files, coverage } = generateValidators(mini(
       'Named : CountTags([1,1]) = 1; InlineSet : CountSet([1,1]) = 1; Ordered : CountList([1,1]) = 2',
       `TYPE Tags = SET [1:?] OF INTEGER; END_TYPE;
@@ -55,8 +60,11 @@ describe('generateValidators', () => {
        FUNCTION CountList(X : LIST [1:?] OF INTEGER) : INTEGER; RETURN(SIZEOF(X)); END_FUNCTION;`,
     ));
     expect(coverage.unsupported).toEqual([]);
-    const rules = loadRules(files['rules.ts'], { ...setRuntime, assignSet: (items: number[]) => [...new Set(items)] });
-    expect(rules.map(rule => rule.check({}, {}))).toEqual([true, true, true]);
+    const rules = loadRules(files['rules.ts'], setRuntime);
+    const [named, inline, ordered] = rules;
+    expect(() => named.check({}, {})).toThrow('duplicate SET member');
+    expect(() => inline.check({}, {})).toThrow('duplicate SET member');
+    expect(ordered.check({}, {})).toBe(true);
   });
 
   // Totals cross-checked against IfcOpenShell's compiled rule modules (#11559): every
@@ -214,16 +222,17 @@ REPEAT UNTIL N > 1; N := N + 1; IF N = 2 THEN SKIP; END_IF; END_REPEAT; RETURN (
     expect(rule.check(['MINI.MINITHING'], {})).toBe(false);
   });
 
-  it('runs a supertype rule as a zod refinement only where the attribute is still explicit', () => {
+  it('runs a supertype rule as a zod refinement only where its value is independent of the population', () => {
     const schema = `SCHEMA MINI;
 ENTITY Base; Size : REAL; WHERE Positive : Size > 0.; END_ENTITY;
-ENTITY Fixed SUBTYPE OF (Base); DERIVE SELF\\Base.Size : REAL := 1.; END_ENTITY;
+ENTITY Fixed SUBTYPE OF (Base); DERIVE SELF\\Base.Size : REAL := 1. + SIZEOF(USEDIN(SELF,'')); END_ENTITY;
 ENTITY Free SUBTYPE OF (Base); END_ENTITY;
 ENTITY Opt; Tag : OPTIONAL REAL; END_ENTITY;
 ENTITY Req SUBTYPE OF (Opt); SELF\\Opt.Tag : REAL; END_ENTITY;
 END_SCHEMA;`;
     const { files } = generateValidators(schema);
     const rules = loadRules(files['rules.ts'], {
+      StepReal: Number,
       attr: (self: { Size: number }, key: string) => key === 'SIZE' ? self.Size : undefined,
       gt: (left: number, right: number) => left > right,
     }, 'Base');
@@ -359,10 +368,10 @@ TYPE More = SELECT BASED_ON Sel WITH (B); END_TYPE; END_SCHEMA;`);
   });
 
   it('applies declared SET return semantics (#11646)', () => {
-    const { files } = generateValidators(mini('W : SIZEOF(F()) = 1',
+    const { files } = generateValidators(mini('W : SIZEOF(F()) = 2',
       'FUNCTION F : SET [1:?] OF INTEGER; RETURN([1,1]); END_FUNCTION;'));
-    const [rule] = loadRules(files['rules.ts'], { ...setRuntime, assignSet: (items: number[]) => [...new Set(items)] });
-    expect(rule.check({}, {})).toBe(true);
+    const [rule] = loadRules(files['rules.ts'], setRuntime);
+    expect(() => rule.check({}, {})).toThrow('duplicate SET member');
   });
 
   it('rejects a qualified enumeration item the enumeration does not declare', () => {

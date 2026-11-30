@@ -7,7 +7,7 @@ import { mainShaderSource } from './shaders/main.wgsl.js';
 import { opaqueFastShaderSource } from './shaders/main-opaque-fast.wgsl.js';
 import { streamShaderSource } from './shaders/main-stream.wgsl.js';
 import { guardedMeshShader, unbiasedMeshShader } from './shaders/opaque-visibility.wgsl.js';
-import { DEFAULT_DRAW_STREAM_CONFIG, drawStreamUsesHighlightIndex, resolveDrawStreamConfig } from './draw-stream-config.js';
+import { DEFAULT_DRAW_STREAM_CONFIG, resolveDrawStreamConfig } from './draw-stream-config.js';
 import { PROXY_WORKER_SOURCE } from './draw-stream-proxy-worker.js';
 
 describe('draw stream shader derivation', () => {
@@ -28,25 +28,23 @@ describe('draw stream shader derivation', () => {
 });
 
 describe('draw stream config', () => {
-  it('defaults every path off', () => {
+  it('defaults to bundles with a 1.5 s settle, and arenas, HLOD and the frame budget off', () => {
     const c = resolveDrawStreamConfig();
     assert.deepEqual(c, { ...DEFAULT_DRAW_STREAM_CONFIG });
-    assert.deepEqual([c.stream, c.hlod, c.arena, c.hlIndex, c.budgetMs], [false, false, false, false, 0]);
-    assert.equal(drawStreamUsesHighlightIndex(c), false);
+    assert.deepEqual([c.bundles, c.settleMs, c.hlod, c.arena, c.budgetMs], [true, 1500, false, false, 0]);
   });
   it('parses boolean and numeric spellings from flags', () => {
-    const c = resolveDrawStreamConfig({ stream: '1', hlod: 'true', hlodPx: '3', bundles: '0', arena: 1, budgetMs: 16 });
-    assert.deepEqual([c.stream, c.hlod, c.hlodPx, c.bundles, c.arena, c.budgetMs], [true, true, 3, false, true, 16]);
-    assert.equal(drawStreamUsesHighlightIndex(c), true, 'the stream implies the highlight index');
+    const c = resolveDrawStreamConfig({ hlod: 'true', hlodPx: '3', bundles: '0', arena: 1, budgetMs: 16 });
+    assert.deepEqual([c.hlod, c.hlodPx, c.bundles, c.arena, c.budgetMs], [true, 3, false, true, 16]);
   });
   it('keeps the base value for malformed overrides', () => {
-    const c = resolveDrawStreamConfig({ stream: 'yes', hlodPx: 'abc', settleMs: -5, nodeCell: Number.NaN });
-    assert.deepEqual([c.stream, c.hlodPx, c.settleMs, c.nodeCell], [false, 2, 1500, 0]);
+    const c = resolveDrawStreamConfig({ arena: 'yes', hlodPx: 'abc', settleMs: -5, nodeCell: Number.NaN });
+    assert.deepEqual([c.arena, c.hlodPx, c.settleMs, c.nodeCell], [false, 2, 1500, 0]);
   });
   it('layers overrides over a base config', () => {
-    const base = resolveDrawStreamConfig({ stream: true, arena: true, hlod: true });
+    const base = resolveDrawStreamConfig({ arena: true, hlod: true });
     const c = resolveDrawStreamConfig({ hlod: '0' }, base);
-    assert.deepEqual([c.stream, c.arena, c.hlod], [true, true, false]);
+    assert.deepEqual([c.arena, c.hlod], [true, false]);
   });
 });
 

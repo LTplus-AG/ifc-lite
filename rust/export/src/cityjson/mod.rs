@@ -22,15 +22,15 @@
 #![cfg(feature = "cityjson")]
 
 mod attributes;
-mod footprint;
+pub(crate) mod footprint;
 mod geometry;
-mod georef;
+pub(crate) mod georef;
 mod structure;
 mod vertices;
 
 #[cfg(test)]
 #[path = "../cityjson_tests.rs"]
-mod tests;
+pub(crate) mod tests;
 #[cfg(test)]
 #[path = "../cityjson_fixture_tests.rs"]
 mod fixture_tests;

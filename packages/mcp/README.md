@@ -194,6 +194,7 @@ The same `npx` command works as a stdio server in any MCP-aware client.
 | Draft layers and review | `create_draft_layer`, `draft_apply_ops`, `diff_layer`, `dry_run_merge`, `list_conflicts`, `publish_layer`, `request_review`, `respond_to_review`, `add_review_topic`, `add_review_feedback`, `get_review_feedback` |
 | Flow | `describe_flow`, `run_flow`, `propose_flow`, `resume_flow` |
 | Export | `export_ifc`, `export_csv`, `export_json`, `export_glb`, `export_obj`, `export_ifcx`, `export_usd`, `export_3dm`, `export_gltf`, `export_jsonld`, `export_cityjson`, `export_cityjsonseq`, `export_hbjson`, `export_dfjson` |
+| Scripting | `script_run` (read-only), `script_run_mutate` (hidden under `--read-only`): JavaScript against the `bim` SDK in the QuickJS sandbox, with time and memory limits. Both tools require `read`. `script_run_mutate` also requires `mutate`, and its `bim.export` and `bim.create` namespaces require `export`. Script code runs on the server's event loop, so other requests wait while it runs |
 | Model transforms | `model_merge`, `model_convert`, `model_extract`, `model_anonymize`, `model_simplify`, `model_lod`: write to `file_path` and leave the loaded model alone. An existing file there is replaced (a loaded model's source never is). `model_merge` and `model_anonymize` refuse a model with unsaved edits |
 | Viewer | `viewer_ask`, `viewer_open`, `viewer_close`, `viewer_status`, `viewer_select`, `viewer_colorize`, `viewer_isolate`, `viewer_hide`, `viewer_show`, `viewer_reset`, `viewer_fly_to`, `viewer_set_section`, `viewer_clear_section`, `viewer_color_by_storey`, `viewer_color_by_property`, `viewer_get_selection`, `viewer_wait_for_selection`, `viewer_describe_selection` |
 
@@ -315,7 +316,10 @@ const initResp = await transport.send({
 ## Errors
 
 Domain errors come back inside the tool result with `isError: true` and a
-stable `structuredContent.code`:
+stable `structuredContent.code`. Tools whose `outputSchema` only describes success
+(`script_run`, `script_run_mutate`) put that envelope as JSON in the last
+text block instead, since clients validate `structuredContent` against the
+schema:
 
 ```jsonc
 {
@@ -349,9 +353,7 @@ tab's `model_audit` is `tab_model_audit`, next to this server's own
 `model_audit`) and removed when it disconnects, each time with
 `notifications/tools/list_changed`. `tab_*` calls go over a WebSocket on
 `127.0.0.1` to the paired tab, which runs them against its model. `viewer_*`
-tools drive this process's local viewer page, with two compatibility exceptions:
-the unlisted aliases `viewer_show_ui` and `viewer_ui_events` target the paired tab
-as `tab_show_ui` and `tab_ui_events` until 0.34. `--transport http` is refused. With the default port, nothing is bound
+tools drive this process's local viewer page. `--transport http` is refused. With the default port, nothing is bound
 until the agent first calls `bridge_status`, so a session that never pairs
 holds none; an explicit `--bridge-port` is bound at start. The bridge
 stops, freeing its port, when stdin ends, closes or errors, and on SIGINT or
@@ -617,8 +619,8 @@ record one complete Undo batch. Model removal and session termination free
 retained native layout handles. Unsupported schema/storey planes return
 `INVALID_INPUT`; unavailable native initialization returns
 `UNSUPPORTED_OPERATION`. Unexpected export, parse, processing or runtime
-import failures return `INTERNAL_ERROR`; cancellation and state conflicts
-retain their distinct retryable codes.
+import failures return `INTERNAL_ERROR`; state conflicts return the retryable
+`STATE_CHANGED`, and a cancelled request gets no response (MCP cancellation).
 
 AI Flow nodes use explicit host environment configuration (`IFC_LITE_AI_MODEL`,
 `IFC_LITE_AI_API_KEY`, optional `IFC_LITE_AI_BASE_URL`). Review-capable runs require

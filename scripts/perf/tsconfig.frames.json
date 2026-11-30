@@ -15,7 +15,7 @@
     ],
     "paths": {
       "@ifc-lite/renderer": [
-        "packages/renderer/dist/index.d.ts"
+        "../../packages/renderer/dist/index.d.ts"
       ]
     }
   },

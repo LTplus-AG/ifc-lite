@@ -48,7 +48,7 @@ import {
 } from './scene-raycaster.js';
 import { selectBoundingBoxesInRect, type RectangleRteFrame } from './scene-rect-select.js';
 import { splitMeshDataForBufferLimit, cachedWorldAabb, worldAabbFromPieces, worldAabbOfPieceLists, unionOfBoxes, destroyGpuResources, topologySafeBatchOrigin } from './scene-geometry.js';
-import { TopologyMemo } from './scene-precision.js';
+import { MODEL_FRAME, meshesNearFrame, TopologyMemo } from './scene-precision.js';
 import { StreamAssembly } from './scene-stream-assembly.js';
 import { mergeSameColorPieces } from './scene-mesh-pieces.js';
 import type { ColdResidencyHost } from './scene-cold-residency.js';
@@ -70,7 +70,7 @@ import { BatchUseFrames, residentCpuBytes, selectEvictions, type ResidencyShell,
 import { SubsetParentResidency, type SceneSubsetResidencyHost } from './scene-subset-residency.js';
 import { OPAQUE_ALPHA_CUTOFF } from './overlay-routing.js';
 import { translateSceneModel, rotateSceneModelInstances, releaseInstanceVertices, refreshTexturedBounds } from './scene-model-translation.js';
-import { ModelTranslations, type ModelYaw } from './model-translation.js';
+import { ModelTranslations, assertModelTranslation, assertModelYaw, yawEqual, type ModelYaw } from './model-translation.js';
 import { unionInstancedWorldAabb as unionInstanceBounds } from './scene-instance-bounds.js';
 import { DerivedMeshProvenance } from './scene-derived-mesh-provenance.js';
 import { forgetEmptyModelFrames, rebuildSceneBatches } from './scene-batch-rebuild.js';
@@ -428,12 +428,13 @@ export class Scene {
   }
 
   /** The shared local-frame origin all batches relativize against (null until
-   *  the first batch is built). Per-mesh highlight/picker VBOs replicate the
+   *  the first batch is built, unless `meshData` lies within the model frame's
+   *  reach: `sharedFrame`). Per-mesh highlight/picker VBOs replicate the
    *  batch's exact f32 path against this so they render bit-coincident. */
   getSharedFrameOrigin(modelIndex = 0, meshData?: MeshData): [number, number, number] | null {
     const placed = meshData ? this.derivedMeshProvenance.placedSourceFor(meshData, this.modelTranslations) : undefined;
     const bucket = placed ? this.meshDataBucket.get(placed) : undefined;
-    return bucket?.batchedMesh?.origin ?? bucket?.frameOrigin ?? this.modelTranslations.frameOrigin(this.sharedFrameOrigins.get(modelIndex) ?? null, modelIndex) ?? null;
+    return bucket?.batchedMesh?.origin ?? bucket?.frameOrigin ?? this.sharedFrame(modelIndex, placed ?? meshData ? [placed ?? meshData!] : []) ?? null;
   }
   /**
    * Enable/disable spatial chunk bucketing (issue #1682 phase 2). When set,
@@ -629,12 +630,12 @@ export class Scene {
     return { sharedOrigin: this.getSharedFrameOrigin(meshData.modelIndex, meshData), quantized: this.isMeshQuantized(meshData) };
   }
 
-  /** Whether THIS mesh's source batch renders quantized — drives the hydrated-mesh
-   *  lattice snap in createMeshFromData (an f32 batch must NOT snap). Same rule
-   *  as overlay/partial batches; global flag while unbucketed. */
+  /** Whether the batch drawing THIS mesh renders quantized — drives the hydrated-mesh lattice snap in createMeshFromData (an f32 batch must NOT
+   *  snap): its streaming fragment while one draws it (a fragment past the lattice range or #9068's collapse stays f32), else its bucket's batch.
+   *  Same rule as overlay/partial batches; global flag while neither exists. */
   isMeshQuantized(meshData: MeshData): boolean {
     const source = this.derivedMeshProvenance.placedSourceFor(meshData, this.modelTranslations);
-    return inheritedQuantization(this.quantizedBatchesEnabled, this.meshDataBucket.get(source)?.batchedMesh) !== 'off';
+    return inheritedQuantization(this.quantizedBatchesEnabled, this.fragmentPieces.fragmentOf(source) ?? this.meshDataBucket.get(source)?.batchedMesh) !== 'off';
   }
 
   /** Set (or clear) the HOST budget in bytes for bucket CPU geometry. */
@@ -1079,11 +1080,22 @@ export class Scene {
     return !this.bucketFrame(meshData, topology);
   }
 
+  /**
+   * The shared frame `meshes` of `modelIndex` are framed in: the one its batches use, else, while it has none,
+   * the model's own (`MODEL_FRAME`, arrival-independent) when they lie within its reach, else none (the first
+   * batch's own frame becomes it, as before). Its translation added.
+   */
+  private sharedFrame(modelIndex: number, meshes: readonly MeshData[]): [number, number, number] | undefined {
+    const shared = this.sharedFrameOrigins.get(modelIndex);
+    if (shared) return this.modelTranslations.frameOrigin(shared, modelIndex);
+    const own = this.modelTranslations.frameOrigin(MODEL_FRAME, modelIndex)!;
+    return meshesNearFrame(meshes, own) ? own : undefined;
+  }
+
   /** The f32 frame a new bucket would give `meshData`, or undefined when none holds it. */
   private bucketFrame(meshData: MeshData, topology: TopologyMemo): [number, number, number] | undefined {
     const modelIndex = meshData.modelIndex ?? 0;
-    const shared = this.modelTranslations.frameOrigin(this.sharedFrameOrigins.get(modelIndex) ?? null, modelIndex);
-    return topologySafeBatchOrigin([meshData], undefined, shared, undefined, topology);
+    return topologySafeBatchOrigin([meshData], undefined, this.sharedFrame(modelIndex, [meshData]), undefined, topology);
   }
 
   /**
@@ -1130,7 +1142,9 @@ export class Scene {
       }
     }
 
-    if (this.quantizedBatchesEnabled) markOffLattice(renderable, (mesh) => {
+    // Also while the pipeline probe is pending: the probe resolves when it resolves, and a mesh routed before it
+    // must land in the bucket it would have joined after it (requantizeEarlyBatches rebuilds those buckets).
+    if (this.quantizedBatchesEnabled || this.quantizedBatchesPending) markOffLattice(renderable, (mesh) => {
       const base = this.bucketBaseKey(mesh), joining = this.buckets.get(this.activeBucketKey.get(base) ?? base);
       const frame = joining?.frameOrigin ?? joining?.batchedMesh?.origin ?? this.bucketFrame(mesh, topology);
       return frame && { base, frame };
@@ -1202,7 +1216,7 @@ export class Scene {
       dropPartial: batch => this.dropPartialCacheForBatch(batch),
     }, device, pipeline);
     this.batchedMeshes = [...this.buckets.values()].flatMap(bucket => bucket.batchedMesh ? [bucket.batchedMesh] : []);
-    forgetEmptyModelFrames(this.buckets, this.sharedFrameOrigins);
+    forgetEmptyModelFrames(this.buckets, this.sharedFrameOrigins, this.compact?.pagedModels());
   }
 
   /**
@@ -1633,8 +1647,12 @@ export class Scene {
   /** Absolute workspace translation, renderer Y-up metres (#4226). */
   getModelTranslation(modelIndex: number) { return this.modelTranslations.get(modelIndex); }
   setModelTranslation(modelIndex: number, translation: readonly [number, number, number]): boolean {
-    this.compact?.demote({ modelIndex }); // pages cannot follow this: the model draws from buckets first
-    if (translation.some((v, i) => v !== this.modelTranslations.get(modelIndex)[i])) this.keyedInstancing.seal(this as unknown as InstanceUploadHost, modelIndex); // placement sizes records from instanceData
+    assertModelTranslation(modelIndex, translation); // a refused placement moves nothing, not even pages
+    // The viewer re-sends every model's placement on each geometry update: an unchanged one moves nothing, so its pages stay.
+    if (translation.some((v, i) => v !== this.modelTranslations.get(modelIndex)[i])) {
+      this.compact?.demote({ modelIndex }); // pages cannot follow this: the model draws from buckets first
+      this.keyedInstancing.seal(this as unknown as InstanceUploadHost, modelIndex); // placement sizes records from instanceData
+    }
     const changed = translateSceneModel(this.translationScope(), modelIndex, translation);
     this.dropOrphanedSuppressedBounds(); if (changed) this.bumpPickGeometryRevision();
     return changed;
@@ -1646,9 +1664,12 @@ export class Scene {
    *  is rotated by the viewer's bake, not here. */
   getModelRotation(modelIndex: number): ModelYaw | null { return this.modelTranslations.getYaw(modelIndex); }
   setModelRotation(modelIndex: number, angle: number, pivot: readonly [number, number, number]): boolean {
-    this.compact?.demote({ modelIndex }); // pages cannot follow this: the model draws from buckets first
     const yaw: ModelYaw | null = angle === 0 ? null : { angle, px: pivot[0], pz: pivot[2] };
-    const was = this.modelTranslations.getYaw(modelIndex); if (was?.angle !== yaw?.angle || was?.px !== yaw?.px || was?.pz !== yaw?.pz) this.keyedInstancing.seal(this as unknown as InstanceUploadHost, modelIndex);
+    assertModelYaw(yaw); // a refused heading turns nothing, not even pages
+    if (!yawEqual(this.modelTranslations.getYaw(modelIndex), yaw)) { // unchanged: nothing turns, its pages stay
+      this.compact?.demote({ modelIndex }); // pages cannot follow this: the model draws from buckets first
+      this.keyedInstancing.seal(this as unknown as InstanceUploadHost, modelIndex);
+    }
     const changed = rotateSceneModelInstances(this.translationScope(), modelIndex, yaw);
     this.dropOrphanedSuppressedBounds(); if (changed) this.bumpPickGeometryRevision();
     return changed;
@@ -1872,7 +1893,7 @@ export class Scene {
         const modelIndex = chunk[0].modelIndex ?? 0;
         const fragment = this.createBatchedMesh(
           chunk, color, device, pipeline, undefined, undefined,
-          this.modelTranslations.frameOrigin(this.sharedFrameOrigins.get(modelIndex) ?? null, modelIndex) ?? this.buckets.get(key)?.frameOrigin, key,
+          this.sharedFrame(modelIndex, chunk) ?? this.buckets.get(key)?.frameOrigin, key,
         );
         this.batchedMeshes.push(fragment);
         this.streamingFragments.push(fragment); this.bumpPickGeometryRevision();
@@ -1926,7 +1947,7 @@ export class Scene {
       freshFrameOrigin: (md) => {
         const modelIndex = md.modelIndex ?? 0;
         return topologySafeBatchOrigin([md], undefined,
-          this.modelTranslations.frameOrigin(this.sharedFrameOrigins.get(modelIndex) ?? null, modelIndex),
+          this.sharedFrame(modelIndex, [md]),
           undefined, this.streamWork.topology ?? undefined);
       },
     });
@@ -2402,13 +2423,19 @@ export class Scene {
    * Without it the batch is derived, and its `colorKey` is `ownerKey` (the bucket a
    * streaming fragment's pieces live in, with model/cell/id-page/`#N`) or else the bare
    * colour key (overlay / partial batches).
-   * @param quantization - 'auto' for bucket batches; derived batches pass `inheritedQuantization(source)` (#4832).
+   * @param quantization - Overrides the bucket policy for derived batches that inherit their source (#4832).
    */
   private createBatchedMesh(
     meshes: MeshData[], color: [number, number, number, number],
     device: GPUDevice, pipeline: RenderPipeline, bucketKey?: string,
-    quantization: BatchQuantization = this.quantizedBatchesEnabled ? 'auto' : 'off', frameOrigin?: [number, number, number], ownerKey?: string,
+    quantization?: BatchQuantization, frameOrigin?: [number, number, number], ownerKey?: string,
   ): BatchedMesh {
+    const key = bucketKey ?? ownerKey;
+    if (quantization === undefined) {
+      quantization = key && this.baseColorKey(key).endsWith(LATTICE_KEY_SUFFIX)
+        ? 'exact'
+        : this.quantizedBatchesEnabled ? 'auto' : 'off';
+    }
     // Keep main's model-local frame and translation registration while staging
     // every GPU allocation before publishing Scene state.
     const modelIndex = meshes[0]?.modelIndex ?? 0;
@@ -2416,7 +2443,7 @@ export class Scene {
     const origin = topologySafeBatchOrigin(
       meshes,
       frameOrigin ?? this.meshDataBucket.get(meshes[0])?.batchedMesh?.origin,
-      this.modelTranslations.frameOrigin(this.sharedFrameOrigins.get(modelIndex) ?? null, modelIndex),
+      this.sharedFrame(modelIndex, meshes),
       this.meshDataBucket.get(meshes[0])?.frameOrigin,
       this.ephemeralStreamingMode ? undefined : this.streamWork.topology ?? undefined,
     );
@@ -2470,9 +2497,7 @@ export class Scene {
       activeKeys: this.activeBucketKey,
       coldKeys: this.coldBuckets,
       maxBufferSize: this.cachedMaxBufferSize,
-      sharedOrigin: this.modelTranslations.frameOrigin(
-        this.sharedFrameOrigins.get(modelIndex) ?? null, modelIndex,
-      ),
+      sharedOrigin: this.sharedFrame(modelIndex, [meshData]),
       nextSplitKey: () => `${baseColorKey}#${this.nextSplitId++}`,
     }, baseColorKey, meshData, topology);
   }

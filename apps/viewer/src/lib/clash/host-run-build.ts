@@ -9,10 +9,12 @@
  */
 
 import {
+  buildAnyClashRunDocument,
   buildClashRunDocument,
   CLASH_RUN_BROWSER_SUBMITTED,
   type ClashResult,
   type ClashRunDocument,
+  type ClashRunDocumentV2,
   type ClashRunExclusionRule,
   type ClashRunSlotBinding,
 } from '@ifc-lite/clash';
@@ -94,10 +96,16 @@ export interface ClashRunPinnedInputs {
   ruleRevisions: Readonly<Record<string, string>> | undefined;
 }
 
-/** Build one frozen run document from inputs pinned at publish, so a host's later edits cannot leak in. */
-export function buildRunDocument(result: ClashResult, context: ClashRunHostContext, pinned: ClashRunPinnedInputs): ClashRunDocument {
+/**
+ * Build the frozen run documents from inputs pinned at publish, so a host's later edits cannot leak in.
+ * The viewer's review decisions ride along on their findings (matched by `legacyKey`, the key the viewer
+ * stores them under). `document` is version 1, as it always was: a disposition is left out there, so an
+ * Ignored decision reads as accepted. `documentV2` is the same run as version 2, built only when a
+ * decision carries a disposition (`buildAnyClashRunDocument`), so an Ignored decision reaches the host.
+ */
+export function buildRunDocuments(result: ClashResult, context: ClashRunHostContext, pinned: ClashRunPinnedInputs): { document: ClashRunDocument; documentV2?: ClashRunDocumentV2 } {
   const { slots } = pinned;
-  return deepFreeze(buildClashRunDocument({
+  const input = {
     result,
     slots,
     engine: buildInfo(),
@@ -108,5 +116,16 @@ export function buildRunDocument(result: ClashResult, context: ClashRunHostConte
     elementTypes: context.elementTypes,
     rules: context.rules,
     labels: [CLASH_RUN_BROWSER_SUBMITTED],
-  }));
+    // One creation time for the run: `document` and `documentV2` are two copies of it.
+    createdAt: new Date().toISOString(),
+  };
+  // The viewer keeps decisions by `clashReviewKey`, the key the clash panel reads them with; the writers
+  // look a finding's review up the same way (`legacyReviews`), so no decision is left out, a finding
+  // without a slot-qualified key included.
+  if (!context.reviews || context.reviews.size === 0) return { document: deepFreeze(buildClashRunDocument(input)) };
+  const reviewed = { ...input, legacyReviews: Object.fromEntries(context.reviews) };
+  const any = buildAnyClashRunDocument(reviewed);
+  return any.version === 2
+    ? { document: deepFreeze(buildClashRunDocument(reviewed)), documentV2: deepFreeze(any) }
+    : { document: deepFreeze(any) };
 }

@@ -80,34 +80,18 @@ jobs:
           updater_exit=0
           pnpm exec tsx apps/report-service/scripts/scan-public-once.ts update-signatures || updater_exit=$?
           echo "scanner_signature_update_exit=$updater_exit"
-          node --input-type=module <<'JS'
-          import { open } from 'node:fs/promises';
-          import { join } from 'node:path';
-
-          try {
-            const file = await open(join(process.env.REPORT_SCANNER_SIGNATURE_DIRECTORY, 'daily.cvd'), 'r');
-            const header = Buffer.alloc(512);
-            let bytesRead;
-            try {
-              ({ bytesRead } = await file.read(header, 0, header.length, 0));
-            } finally {
-              await file.close();
-            }
-            const [magic, , version, , , , , , timestamp] = header.toString('ascii').trim().split(':');
-            const epoch = Number(timestamp);
-            if (bytesRead !== header.length || magic !== 'ClamAV-VDB' || !/^\d{1,12}$/.test(version)
-                || !/^\d{1,12}$/.test(timestamp)) {
-              console.log('scanner_daily_cvd=invalid_header');
-            } else {
-              const now = Math.floor(Date.now() / 1000);
-              console.log(JSON.stringify({ scannerDailyCvdVersion: Number(version),
-                scannerDailyCvdEpoch: epoch, scannerPreparedAtEpoch: now, scannerDailyCvdAgeSeconds: now - epoch }));
-            }
-          } catch (error) {
-            console.log(error.code === 'ENOENT' ? 'scanner_daily_cvd=missing' : 'scanner_daily_cvd=unreadable');
-          }
-          JS
-          exit "$updater_exit"
+          qualification_exit=0
+          pnpm exec tsx apps/report-service/scripts/scan-public-once.ts qualify-signatures || qualification_exit=$?
+          # Fail here, naming the cause, so a signature problem is not reported
+          # as many scanner test failures (stale DB, container never starting).
+          if [ "$updater_exit" -ne 0 ]; then
+            echo "::error title=ClamAV signature preparation failed::update-signatures exited $updater_exit. The scanner_* line above names the cause (for example scanner_signature_update_failed when FreshClam could not fetch databases). Scanner tests not run."
+            exit "$updater_exit"
+          fi
+          if [ "$qualification_exit" -ne 0 ]; then
+            echo "::error title=ClamAV signatures not fresh::daily.cvd does not match ClamAV's published daily version, or is too old. See the JSON line above. Scanner tests not run."
+          fi
+          exit "$qualification_exit"
       - name: Real engine, database and storage qualification
         env:
           MERGIFY_TOKEN: ${{ secrets.MERGIFY_TOKEN }}

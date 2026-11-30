@@ -9,6 +9,8 @@ pub(crate) struct StructuralFacePlan {
     /// One plan for an ordinary face; one per region for a member face.
     faces: smallvec::SmallVec<[FacePlan; 1]>,
     rtc_applied: bool,
+    /// A surface member's `Thickness` in file units: each face becomes a slab.
+    thickness: Option<f64>,
 }
 
 fn face_surface(entity: &DecodedEntity, decoder: &mut EntityDecoder) -> Result<DecodedEntity> {
@@ -21,7 +23,7 @@ fn face_surface(entity: &DecodedEntity, decoder: &mut EntityDecoder) -> Result<D
 }
 
 fn empty() -> StructuralFacePlan {
-    StructuralFacePlan { faces: smallvec::SmallVec::new(), rtc_applied: false }
+    StructuralFacePlan { faces: smallvec::SmallVec::new(), rtc_applied: false, thickness: None }
 }
 
 /// Standalone faces on a plane or bounded parametric surface.
@@ -43,6 +45,7 @@ pub(crate) fn lower(
     Ok(StructuralFacePlan {
         faces: smallvec::smallvec![lower_face(entity, decoder, quality, rtc_file_units)?],
         rtc_applied: rtc_file_units.is_some(),
+        thickness: None,
     })
 }
 
@@ -51,11 +54,13 @@ pub(crate) fn lower(
 /// face surface on an `IfcCurveBoundedPlane` over a plane, and several
 /// `IfcFaceOuterBound`s as separate regions (AxisVM). Only the product walk
 /// reaches it, for a structural member; every other product keeps [`lower`].
+/// With a `thickness` each face becomes a slab of it, centred on the face.
 pub(crate) fn lower_member_face(
     entity: &DecodedEntity,
     decoder: &mut EntityDecoder,
     quality: TessellationQuality,
     rtc_file_units: Option<(f64, f64, f64)>,
+    thickness: Option<f64>,
 ) -> Result<StructuralFacePlan> {
     if entity.ifc_type != IfcType::IfcFace {
         let surface = face_surface(entity, decoder)?;
@@ -71,6 +76,7 @@ pub(crate) fn lower_member_face(
     Ok(StructuralFacePlan {
         faces: lower_planar_regions(entity, decoder, quality, rtc_file_units)?.into(),
         rtc_applied: rtc_file_units.is_some(),
+        thickness,
     })
 }
 
@@ -85,6 +91,7 @@ pub(super) fn lower_bounded(
             entity, decoder, quality, rtc_file_units.unwrap_or_default()
         )?],
         rtc_applied: rtc_file_units.is_some(),
+        thickness: None,
     })
 }
 
@@ -92,6 +99,10 @@ impl StructuralFacePlan {
     pub(crate) fn evaluate(self) -> Result<Mesh> {
         let mut mesh = Mesh::new();
         for face in self.faces {
+            if let Some(thickness) = self.thickness {
+                mesh.merge(&face.evaluate_slab(thickness)?);
+                continue;
+            }
             let (positions, indices) = face.evaluate()?;
             let base = (mesh.positions.len() / 3) as u32;
             mesh.positions.extend(positions);

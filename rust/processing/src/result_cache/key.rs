@@ -118,8 +118,9 @@ pub(super) fn request_digest(req: &ProcessingRequest) -> Result<[u8; 32], Bypass
     h.u64(*initial as u64);
     h.u64(*throughput as u64);
     h.u8(u8::from(*fast_first));
-    let Features { properties, presentation_layers, quick_metadata_bootstrap, finishes } = features;
-    for flag in [properties, presentation_layers, quick_metadata_bootstrap, finishes] {
+    let Features { properties, presentation_layers, quick_metadata_bootstrap, finishes, model_structure } =
+        features;
+    for flag in [properties, presentation_layers, quick_metadata_bootstrap, finishes, model_structure] {
         h.u8(u8::from(*flag));
     }
     h.u8(u8::from(*instancing));

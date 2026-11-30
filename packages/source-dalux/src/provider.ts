@@ -76,6 +76,8 @@ export class DaluxBuildProvider implements FileSourceProvider {
         items: fileAreas.map((fileArea) => ({
           id: fileAreaContainerId(fileArea.fileAreaId),
           name: fileArea.fileAreaName,
+          // Uploading into the area root is unverified against the live API (#11609).
+          acceptsUploads: false,
           meta: { kind: 'file-area' },
         })),
         cursor: page.cursor,
@@ -220,7 +222,7 @@ export class DaluxBuildProvider implements FileSourceProvider {
     return client.getBinary(downloadLink, options, metadata.data.fileSize);
   }
 
-  /** Write bytes back to Dalux. The flow and its conflict rules live in `upload.ts`. */
+  canCreateFileIn = (containerId: string): boolean => !!decodeContainerId(containerId).folderId;
   async uploadFile(
     ctx: PluginContext,
     target: UploadTarget,

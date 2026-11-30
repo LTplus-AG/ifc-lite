@@ -33,6 +33,7 @@ mod extrusion;
 mod parametric;
 mod pcurve_bounds;
 mod plan;
+mod planar_slab;
 mod polyline;
 mod revolution;
 mod surfaces;

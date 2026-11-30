@@ -89,6 +89,7 @@ export const clashPanelEn = {
   'clashPanel.reviewStatus.open': 'Open',
   'clashPanel.reviewStatus.resolved': 'Resolved',
   'clashPanel.reviewStatus.accepted': 'Accepted',
+  'clashPanel.reviewStatus.ignored': 'Ignored',
   'clashPanel.action.hide': 'Hide',
   'clashPanel.action.show': 'Show',
   'clashPanel.statusFilterTooltip': '{action} {status} clashes',

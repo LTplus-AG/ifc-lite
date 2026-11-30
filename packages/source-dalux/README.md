@@ -114,15 +114,23 @@ Dalux itself accepts parts up to 100 MiB (`DALUX_MAX_PART_BYTES`).
 | `new-file` | `folderId` | In the container the caller chooses. |
 | `new-location` | `folderId` | Same call; a separate mode because `shared` and `published` file areas refuse uploads. |
 
-Refusals are decided before any byte is sent: `stale-base` (the file's current
-revision is not the `baseRevisionId`), `name-exists` (case-insensitive, same
-folder; this sweeps the file area like `listFiles` does), a `shared` or
-`published` file area, and a folder whose file properties are required (ifc-lite
-cannot fill them in yet). Check-then-write is not atomic: Dalux has no
+The provider checks for conflicts before the first upload POST. `stale-base`
+reports a revision mismatch, and `name-exists` reports a case-insensitive name
+match in the same folder. `destination-refused` covers shared or published file
+areas, folders with required properties for new files, unverifiable base
+revisions and invalid file names. It also covers saving a new file into a
+file area's root. Adding a revision to a deleted file rejects with
+`DaluxUploadError`. File areas are listed with
+`acceptsUploads: false` until the root mapping is verified live (#11609).
+Check-then-write is not atomic: Dalux has no
 conditional write, so a concurrent writer can still win the gap.
 
-Not verified against the live API: that the area root accepts its own file area
-id as `folderId`, which `fileType` Dalux files non-IFC extensions under, and
+The revision identity comes from the finalize response. If that response omits
+the revision ID and content hash, the upload still succeeds with
+`revision: null`. A later lookup could show a different writer's revision.
+
+Not verified against the live API: whether the area root accepts its own file
+area id as `folderId` (refused until it is), which `fileType` Dalux files non-IFC extensions under, and
 which API-identity permissions allow uploads.
 
 **Relay.** In the browser, uploads go through the same-origin relay

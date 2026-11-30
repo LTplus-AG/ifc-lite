@@ -202,6 +202,11 @@ impl EdgeLedger {
         self.uses.is_empty()
     }
 
+    /// The undirected edges recorded by this walk.
+    pub(crate) fn edges(&self) -> impl Iterator<Item = (Key3, Key3)> + '_ {
+        self.uses.keys().copied()
+    }
+
     /// The walk stopped at a degenerate triangle under [`Degenerate::Reject`].
     pub fn rejected(&self) -> bool {
         self.rejected
@@ -246,9 +251,21 @@ impl EdgeLedger {
 
     /// Whether an edge now has more than two uses and its use count grew.
     pub(crate) fn overuse_increased_from(&self, before: &Self) -> bool {
-        self.uses.iter().any(|(edge, &(forward, reverse))| {
+        self.increased_overuse_edges(before).next().is_some()
+    }
+
+    /// An unmatched use on an edge shared by multiple faces in both directions.
+    pub(crate) fn has_unbalanced_shared_edge(&self) -> bool {
+        self.uses.values().any(|&(f, r)| f > 0 && r > 0 && f != r)
+    }
+
+    /// Edges whose new excess uses would join otherwise distinct face interiors.
+    pub(crate) fn increased_overuse_edges<'a>(
+        &'a self, before: &'a Self,
+    ) -> impl Iterator<Item = (Key3, Key3)> + 'a {
+        self.uses.iter().filter_map(move |(edge, &(forward, reverse))| {
             let uses = forward + reverse;
-            uses > 2 && before.uses.get(edge).is_none_or(|&(f, r)| f + r < uses)
+            (uses > 2 && before.uses.get(edge).is_none_or(|&(f, r)| f + r < uses)).then_some(*edge)
         })
     }
 

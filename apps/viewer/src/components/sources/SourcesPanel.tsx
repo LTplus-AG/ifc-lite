@@ -2,10 +2,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { Suspense, useState, useCallback, useEffect, useMemo, useRef } from 'react';
-import { lazyChunk } from '@/lib/lazy-chunk';
+import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import type { ConnectionTestResult } from '@ifc-lite/plugin-api';
 import { useSourceHost } from '@/services/sources/SourceHostProvider';
+import { RegistrationFailureMessage } from './SourceRegistrationFailureMessage';
+import { SourceWriteBackModels } from './SourceWriteBackAction';
 import { SourceSettingsDialog } from './SourceSettingsDialog';
 import { SourceBrowser } from './SourceBrowser';
 import { SourceProviderRow } from './SourceProviderRow';
@@ -24,17 +25,17 @@ import { useViewerStore } from '@/store';
 import { loadResolvedSourcePrefs, saveSourcePrefs } from '@/lib/sources/preferences';
 import { useSourceProviderPins } from './useSourceProviderPins';
 import { clearAllSourceData } from '@/lib/sources/persistence';
+import { useRegistryEnabled } from '@/lib/features/registry';
 import {
   claimRevisionWatchSlot,
   watchSourceRevisions,
   type SourceRevisionUpdate,
 } from '@/lib/sources/revisionWatch';
 
-const RegistrySource = lazyChunk(() => import('./RegistrySource').then(module => ({ default: module.RegistrySource })));
+import { RegistrySources } from './RegistrySources';
 
 interface SourcesPanelProps {
   onClose: () => void;
-  registryEnabled?: boolean;
 }
 
 type Translate = ReturnType<typeof useTranslation>['t'];
@@ -88,20 +89,9 @@ export function notifyRevisionSync(t: Translate, updates: readonly SourceRevisio
   toast.info(revisionSyncMessage(t, getLocale(), changed, deleted));
 }
 
-export function RegistrationFailureMessage({ provider, reason }: { provider: string; reason: string }) {
+export function SourcesPanel({ onClose }: SourcesPanelProps) {
   const { t } = useTranslation();
-  let marker = '\uE000provider\uE001';
-  while (reason.includes(marker)) marker += '\uE002';
-  const message = t('sources.sourcesPanel.failedToRegister', { provider: marker, reason });
-  const segments = message.split(marker);
-  if (segments.length === 1) return message;
-  return segments.flatMap((segment, index) => index === segments.length - 1
-    ? [segment]
-    : [segment, <span key={index} className="font-medium">{provider}</span>]);
-}
-
-export function SourcesPanel({ onClose, registryEnabled = import.meta.env?.VITE_REGISTRY_ENABLED === 'true' }: SourcesPanelProps) {
-  const { t } = useTranslation();
+  const registryEnabled = useRegistryEnabled();
   const sourceHost = useSourceHost();
   const providers = useMemo(() => sourceHost.list(), [sourceHost]);
   const registrationFailures = useMemo(
@@ -298,6 +288,7 @@ export function SourcesPanel({ onClose, registryEnabled = import.meta.env?.VITE_
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto p-2">
+        <SourceWriteBackModels />
         <p className="px-1 pb-3 text-xs text-muted-foreground">{t('sources.workspace.intro')}</p>
         {providers.length === 0 && registrationFailures.length === 0 && (
           <div className="flex flex-col items-center gap-2 px-4 py-8 text-center text-sm text-muted-foreground">
@@ -324,10 +315,8 @@ export function SourcesPanel({ onClose, registryEnabled = import.meta.env?.VITE_
         />
 
         <ul className="space-y-2">
-          {registryEnabled && <Suspense fallback={null}>
-            <RegistrySource expanded={browsing === 'oci-registry'} navigationDisabled={downloading} onBusyChange={setRegistryBusy}
-              onToggle={() => { if (navigationLock.current.busy) return; didAutoOpen.current = true; setBrowseTarget(null); setBrowsing(previous => previous === 'oci-registry' ? null : 'oci-registry'); }} />
-          </Suspense>}
+          {registryEnabled && <RegistrySources expanded={browsing === 'oci-registry'} navigationDisabled={downloading} onBusyChange={setRegistryBusy}
+            onToggle={() => { if (navigationLock.current.busy) return; didAutoOpen.current = true; setBrowseTarget(null); setBrowsing(previous => previous === 'oci-registry' ? null : 'oci-registry'); }} />}
           {[...providers].sort((a, b) => Number(pins.ids.includes(b.manifest.name)) - Number(pins.ids.includes(a.manifest.name))).map((p) => (
             <SourceProviderRow
               key={p.manifest.name}

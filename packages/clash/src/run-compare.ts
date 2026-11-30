@@ -31,6 +31,7 @@ import {
   type ClashRunFinding,
 } from './run-document.js';
 import type { ClashReview } from './types.js';
+import type { AnyClashRunDocument } from './run-document-v2.js';
 
 /** Why a finding cannot be placed in added / persistent / no longer detected. */
 export type ClashRunNotComparableReason =
@@ -121,7 +122,12 @@ function groupByKey(findings: readonly ClashRunFinding[]): { keyed: Map<string, 
  * Compare a previous run with a next one. Pure and deterministic; every
  * output list is sorted by finding id.
  */
-export function compareClashRunDocuments(previous: ClashRunDocument, next: ClashRunDocument): ClashRunComparison {
+export function compareClashRunDocuments(previous: ClashRunDocument, next: ClashRunDocument): ClashRunComparison;
+/** Either document version (version 2 differs only in review dispositions, which comparison never reads). */
+export function compareClashRunDocuments(previous: AnyClashRunDocument, next: AnyClashRunDocument): ClashRunComparison;
+export function compareClashRunDocuments(anyPrevious: AnyClashRunDocument, anyNext: AnyClashRunDocument): ClashRunComparison {
+  const previous = anyPrevious as ClashRunDocument;
+  const next = anyNext as ClashRunDocument;
   const slots = slotChanges(previous, next);
   const rules = ruleChanges(previous, next);
   const out: ClashRunComparison = { added: [], persistent: [], noLongerDetected: [], notComparable: [], slots, rules,
@@ -288,6 +294,19 @@ export interface ClashReviewCarryForward {
 export function carryForwardReviews(
   previous: ClashRunDocument,
   next: ClashRunDocument,
+  decisions?: Readonly<Record<string, ClashReview>>,
+  comparison?: ClashRunComparison,
+): ClashReviewCarryForward;
+/** Either document version: a version 2 review carries its disposition forward with it. */
+export function carryForwardReviews(
+  previous: AnyClashRunDocument,
+  next: AnyClashRunDocument,
+  decisions?: Readonly<Record<string, ClashReview>>,
+  comparison?: ClashRunComparison,
+): ClashReviewCarryForward;
+export function carryForwardReviews(
+  previous: AnyClashRunDocument,
+  next: AnyClashRunDocument,
   decisions?: Readonly<Record<string, ClashReview>>,
   comparison: ClashRunComparison = compareClashRunDocuments(previous, next),
 ): ClashReviewCarryForward {

@@ -53,3 +53,14 @@ export function isWhollyNumeric(v: string): boolean {
   // Anchored at the end: trailing anything, including a newline, disqualifies.
   return i === n;
 }
+
+/**
+ * `Number(value)`, except that blank text is NaN, so it compares false both
+ * ways: `Number('')` and `Number('  ')` are 0, which made an empty property
+ * satisfy `< 5` or `<= 0` in Lists and in strict Rules filters (#12128).
+ * Anything that is not a string keeps `Number`'s reading, so `undefined` stays
+ * NaN rather than throwing.
+ */
+export function numberUnlessBlank(value: unknown): number {
+  return typeof value === 'string' && value.trim() === '' ? Number.NaN : Number(value);
+}

@@ -11,13 +11,16 @@
 
 import { writeFile } from 'node:fs/promises';
 import { loadIfcFile } from '../loader.js';
-import { getFlag, hasFlag, fatal, printJson } from '../output.js';
+import { getFlag, hasFlag, fatal, printJson, positionals } from '../output.js';
 import { exportToStep, analyzeConversionLoss, type IfcSchemaVersion } from '@ifc-lite/export';
 
 const VALID_SCHEMAS = ['IFC2X3', 'IFC4', 'IFC4X3', 'IFC5'];
 
+/** Flags that take a value: the value is never the model path (`--out x.ifc m.ifc`). */
+const CONVERT_VALUE_FLAGS = new Set(['--out', '--schema']);
+
 export async function convertCommand(args: string[]): Promise<void> {
-  const filePath = args.find(a => !a.startsWith('-'));
+  const [filePath] = positionals(args, CONVERT_VALUE_FLAGS);
   if (!filePath) fatal('Usage: ifc-lite convert <file.ifc> --schema IFC4 --out output.ifc');
 
   const targetSchema = getFlag(args, '--schema');

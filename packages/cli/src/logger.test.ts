@@ -64,6 +64,13 @@ describe('parseVerbosity', () => {
     spy.mockRestore();
   });
 
+  it('keeps a global flag that sits where the --out path belongs (#12143)', () => {
+    const v = parseVerbosity(['m.ifc', '--out', '--quiet', 'result.json']);
+    expect(v.rest).toEqual(['m.ifc', '--out', '--quiet', 'result.json']);
+    expect(v.level).toBe('info');
+    expect(parseVerbosity(['m.ifc', '--out', 'result.json', '--quiet']).rest).toEqual(['m.ifc', '--out', 'result.json']);
+  });
+
   it('leaves command-local flags untouched', () => {
     const v = parseVerbosity(['generate-spaces', 'm.ifc', '--json', '--out', 'x.json']);
     expect(v.rest).toEqual(['generate-spaces', 'm.ifc', '--json', '--out', 'x.json']);

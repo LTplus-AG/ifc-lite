@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * `lod --level 0 --json` with no `--out` wrote the LOD0 document to stdout and
+ * #12144: `lod --level 0 --json` with no `--out` wrote the LOD0 document to stdout and
  * then a second `{level, file, output, elementCount}` summary after it: two
  * JSON documents back to back, which no JSON parser accepts, exit 0. With
  * `--out` the document goes to the file and the summary is the only stdout.

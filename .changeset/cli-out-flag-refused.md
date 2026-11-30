@@ -4,6 +4,8 @@
 
 Commands that take `--out` now refuse an `--out` that cannot be what was meant,
 with exit 1 and nothing written: no path (`export m.ifc --out`, which wrote to
-stdout), a path that is the next flag (`--out --type IfcWall`, which wrote a
-file named `--type` and dropped the filter), and a repeated `--out`, which
-kept the first. Previously all three exited 0.
+stdout), an empty path (`--out "$UNSET"`, which also wrote to stdout), a path
+that is the next flag (`--out --type IfcWall`, which wrote a file named
+`--type` and dropped the filter; likewise `--out -v`), and a repeated `--out`,
+which kept the first. Previously all of these exited 0. `storey --json`
+reports these refusals as JSON, like its other refusals.

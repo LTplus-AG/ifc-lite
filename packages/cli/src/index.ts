@@ -12,7 +12,7 @@
 
 import { logger, parseVerbosity } from './logger.js';
 import { fatal, routeConsoleDiagnosticsToStderr } from './output.js';
-import { COMMANDS_WITH_OUT, checkOutFlag } from './out-flag-commands.js';
+import { COMMANDS_CHECKING_OUT_THEMSELVES, COMMANDS_WITH_OUT, checkOutFlag } from './out-flag-commands.js';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { buildHelp, buildCommandHelp } from './help.js';
@@ -98,7 +98,7 @@ async function main(): Promise<void> {
     );
   }
 
-  const outProblem = checkOutFlag(commandArgs);
+  const outProblem = COMMANDS_CHECKING_OUT_THEMSELVES.has(command) ? null : checkOutFlag(commandArgs);
   if (outProblem) fatal(`\`${command}\`: ${outProblem}`);
 
   // Keep diagnostics available when IFC command dependencies are broken.

@@ -28,6 +28,12 @@ export const COMMANDS_WITH_OUT = new Set([
  * wrote to stdout as though it had not been given, and a repeated `--out` kept
  * the first, all three exiting 0. Checked once here, before any handler runs.
  */
+/**
+ * Commands that run `checkOutFlag` themselves so a refusal keeps their own
+ * output contract (`storey --json` reports refusals as JSON on stdout).
+ */
+export const COMMANDS_CHECKING_OUT_THEMSELVES = new Set(['storey']);
+
 export function checkOutFlag(args: string[]): string | null {
   const outIndexes = args.flatMap((arg, i) => (arg === '--out' ? [i] : []));
   if (outIndexes.length === 0) return null;
@@ -36,6 +42,7 @@ export function checkOutFlag(args: string[]): string | null {
   }
   const value = args[outIndexes[0] + 1];
   if (value === undefined) return '--out needs a file path, but it is the last argument.';
+  if (value.trim() === '') return '--out needs a file path, but it is empty.';
   if (value.startsWith('-')) return `--out needs a file path, but is followed by ${value}.`;
   return null;
 }

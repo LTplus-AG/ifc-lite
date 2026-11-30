@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * An `--out` that cannot be what the user meant has to be refused before any
+ * #12143: an `--out` that cannot be what the user meant has to be refused before any
  * handler runs. Each case below exited 0 and did something else:
  *
  *   export m.ifc --format csv --out --type IfcWall   wrote a file named `--type`
@@ -29,6 +29,9 @@ describe('checkOutFlag refuses an --out that is not a path', () => {
   });
   it('a following short flag is not swallowed as the path either', () => {
     expect(check([model, '--format', 'csv', '--out', '-v'])).toMatch(/followed by -v/);
+  });
+  it('an empty --out, such as an unset shell variable', () => {
+    expect(check([model, '--format', 'csv', '--out', ''])).toMatch(/empty/);
   });
   it('a trailing --out', () => {
     expect(check([model, '--format', 'csv', '--out'])).toMatch(/last argument/);

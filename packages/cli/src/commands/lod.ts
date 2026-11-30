@@ -60,7 +60,7 @@ export async function lodCommand(args: string[]): Promise<void> {
       printJson({
         level: 0,
         file: filePath,
-        output: outPath ?? null,
+        output: outPath,
         elementCount: lod0.elements.length,
       });
     } else {

@@ -45,7 +45,7 @@ function addPackage(root, parent, dir, pkg) {
  * it was asked for, so a package reads as published. `missing` names the one
  * spec it should 404 on, for the negative control.
  */
-function stubNpm(root, { missing = null, flaky = null, erroring = null, slowSeconds = 0 } = {}) {
+function stubNpm(root, { missing = null, colorMissing = null, flaky = null, erroring = null, slowSeconds = 0 } = {}) {
   const bin = join(root, 'bin');
   mkdirSync(bin, { recursive: true });
   const npm = join(bin, 'npm');
@@ -58,6 +58,10 @@ function stubNpm(root, { missing = null, flaky = null, erroring = null, slowSeco
   // `missing`: one spec or a list, answered E404 every time.
   for (const m of [missing].flat().filter(Boolean)) {
     lines.push(`if [ "$spec" = "${m}" ]; then echo "npm error code E404" >&2; exit 1; fi`);
+  }
+  // `colorMissing`: answered E404 with npm's colour codes, as with --color=always.
+  for (const m of [colorMissing].flat().filter(Boolean)) {
+    lines.push(`if [ "$spec" = "${m}" ]; then printf '\\033[31mnpm\\033[39m \\033[31merror\\033[39m \\033[35mcode\\033[39m E404\\n' >&2; exit 1; fi`);
   }
   // `erroring`: one spec or a list, answered with a registry 503 every time.
   for (const e of [erroring].flat().filter(Boolean)) {
@@ -615,5 +619,18 @@ test('#12078: a package still missing when the budget ends the polling is unveri
   );
   assert.doesNotMatch(out, /NOT found on npm/);
   assert.doesNotMatch(out, /missing from npm after publish/);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test('#12078: a colourised E404 still means "not on npm"', () => {
+  const root = makeTree();
+  fillToFloor(root);
+  const { status, out } = run(root, {
+    bin: stubNpm(root, { colorMissing: '@x/p6@1.0.0' }),
+    env: { NPM_PUBLISH_RESULT: JSON.stringify({ schema: 1, exitCode: 0, published: [], failed: [] }), PUBLISH_OUTCOME: 'success' },
+  });
+  assert.equal(status, 1, out);
+  assert.match(out, /::error title=npm package missing::@x\/p6@1\.0\.0/);
+  assert.doesNotMatch(out, /npm package unverified/);
   rmSync(root, { recursive: true, force: true });
 });

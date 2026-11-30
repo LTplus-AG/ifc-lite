@@ -166,7 +166,9 @@ const budgetSpent = () => Date.now() >= deadline;
  * prerelease `1.0.0-E404`), so a 503 on it would read as "not on npm".
  */
 function isNotFound(error) {
-  const stderr = error.stderr ? error.stderr.toString() : '';
+  // Colour codes (npm --color=always, or FORCE_COLOR) would split the line.
+  // eslint-disable-next-line no-control-regex
+  const stderr = (error.stderr ? error.stderr.toString() : '').replace(/\x1b\[[0-9;]*m/g, '');
   return /^npm (?:error|ERR!) code E404\b/m.test(stderr);
 }
 

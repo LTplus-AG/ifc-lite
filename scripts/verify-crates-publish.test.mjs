@@ -456,3 +456,27 @@ test('#12078: runMain reports unverified crates apart from missing ones, still e
     }
   }
 });
+
+test('#12078: a crate the budget skips in the LAST round is unverified, not missing', async () => {
+  const [a, b] = SEVEN_CRATES;
+  let now = 0;
+  const asked = [];
+  const failed = await verifyAll([a, b], {
+    retries: 2,
+    delay: 0,
+    budgetMs: 25000,
+    nowFn: () => now,
+    // Each check takes 10 s: round 1 asks A and B, round 2 asks A, then the budget is spent.
+    checkFn: async (name) => {
+      asked.push(name);
+      now += 10000;
+      return false;
+    },
+    sleepFn: async () => {},
+  });
+  assert.deepEqual(asked, [a.name, b.name, a.name]);
+  const byName = Object.fromEntries(failed.map((f) => [f.name, f]));
+  assert.equal(byName[a.name].unverified, undefined, 'A got its final answer in the last round: missing');
+  assert.equal(byName[b.name].unverified, true, 'B was skipped in the last round: unverified');
+  assert.match(byName[b.name].error, /--budget was spent while still polling/);
+});

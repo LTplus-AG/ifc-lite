@@ -118,6 +118,8 @@ export async function verifyAll(
   const spent = () => nowFn() >= deadline;
   const lastError = new Map();
   const asked = new Set();
+  /** Crates a round passed over because the budget was spent. */
+  const skipped = new Set();
   let pending = [...toCheck];
   let roundsRun = 0;
   for (let round = 1; round <= retries && pending.length > 0 && !spent(); round++) {
@@ -125,6 +127,7 @@ export async function verifyAll(
     const still = [];
     for (const crate of pending) {
       if (spent()) {
+        skipped.add(crate);
         still.push(crate);
         continue;
       }
@@ -169,7 +172,9 @@ export async function verifyAll(
       const error = lastError.get(crate).message;
       log(`  ❌  ${name}@${version} — could not be verified (${error})`);
       failed.push({ name, version, error, unverified: true });
-    } else if (cutShort) {
+    } else if (cutShort || skipped.has(crate)) {
+      // `skipped`: the budget ran out partway through a round, the last one
+      // included, so this crate's earlier "absent" is not its final answer.
       const error = 'not verified: the --budget was spent while still polling (last answer: not on crates.io)';
       log(`  ❌  ${name}@${version} — ${error}`);
       failed.push({ name, version, error, unverified: true });

@@ -93,7 +93,11 @@ export class SessionTable {
     return entry.session;
   }
 
-  /** Ends one session; it leaves the table even if its cleanup fails, which is logged, not thrown. */
+  /**
+   * Ends one session. It leaves the table even if its cleanup fails (logged,
+   * not thrown): a principal is found by scope, so a dead one left behind
+   * would answer every later request.
+   */
   end(id: string): void {
     const session = this.sessions.get(id);
     if (!session) return;

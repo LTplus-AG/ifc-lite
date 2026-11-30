@@ -76,6 +76,8 @@ export const SHARED_DEFS = {
           viewToWorldScale: { type: 'number', exclusiveMinimum: 0 },
         },
         if: { properties: { projection: { const: 'orthographic' } } },
+        // JSON Schema's if/then keyword, plain data that is never awaited.
+        // eslint-disable-next-line unicorn/no-thenable
         then: { required: ['viewToWorldScale'] },
       },
       models: {
@@ -157,6 +159,8 @@ export const SHARED_DEFS = {
       disposition: { const: 'ignored' },
     },
     if: { required: ['disposition'] },
+    // JSON Schema's if/then keyword, plain data that is never awaited.
+    // eslint-disable-next-line unicorn/no-thenable
     then: { properties: { status: { const: 'accepted' } } },
   },
   reply: {

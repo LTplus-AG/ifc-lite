@@ -1,0 +1,6 @@
+{
+  "why": "Keep the version 2 endpoint loadable but let a second hello replace the open connection: the duplicate-hello row of the handshake test must go red.",
+  "key": "apps/viewer/src/lib/host-bridge/port-endpoint.ts",
+  "mutation": "tests/evidence/host-port-handshake/behaviour.oracle.patch",
+  "test": "apps/viewer/src/lib/host-bridge/port-handshake.test.ts"
+}

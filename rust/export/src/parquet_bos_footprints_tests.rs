@@ -34,8 +34,13 @@ struct Entities {
     meta: Value,
 }
 
-fn export(ifc: &str, opts: &ParquetBosOptions) -> Entities {
-    let bos = export_bos(ifc.as_bytes(), opts).expect("bos export");
+fn export(ifc: &str, footprints: bool, opts: &ParquetBosOptions) -> Entities {
+    let write = if footprints {
+        export_bos_with_footprints
+    } else {
+        export_bos
+    };
+    let bos = write(ifc.as_bytes(), opts).expect("bos export");
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bos)).expect("zip");
     let mut bytes = Vec::new();
     archive
@@ -75,13 +80,6 @@ fn export(ifc: &str, opts: &ParquetBosOptions) -> Entities {
         ids,
         geo,
         meta: serde_json::from_str(&meta).unwrap(),
-    }
-}
-
-fn footprints_on() -> ParquetBosOptions {
-    ParquetBosOptions {
-        footprints: true,
-        ..Default::default()
     }
 }
 
@@ -170,7 +168,11 @@ fn area(ring: &[[f64; 2]]) -> f64 {
 
 #[test]
 fn georeferenced_footprints_are_map_polygons_with_geoparquet_metadata() {
-    let e = export(&model("IFC4", MAP_IFC4, None), &footprints_on());
+    let e = export(
+        &model("IFC4", MAP_IFC4, None),
+        true,
+        &ParquetBosOptions::default(),
+    );
 
     // GeoParquet 1.1 `geo` metadata.
     let geo = e.geo.as_ref().expect("geo key");
@@ -262,7 +264,11 @@ fn georeferenced_footprints_are_map_polygons_with_geoparquet_metadata() {
 
 #[test]
 fn unreferenced_model_writes_local_metres_with_no_crs() {
-    let e = export(&model("IFC4", "", None), &footprints_on());
+    let e = export(
+        &model("IFC4", "", None),
+        true,
+        &ParquetBosOptions::default(),
+    );
     // `null`, not omitted: an omitted `crs` means OGC:CRS84 (lon/lat).
     assert_eq!(
         e.geo.as_ref().unwrap()["columns"][COLUMN].get("crs"),
@@ -288,7 +294,7 @@ fn unreferenced_model_writes_local_metres_with_no_crs() {
 #[test]
 fn footprints_are_opt_in_and_leave_the_bos_columns_alone() {
     let ifc = model("IFC4", MAP_IFC4, None);
-    let plain = export(&ifc, &ParquetBosOptions::default());
+    let plain = export(&ifc, false, &ParquetBosOptions::default());
     assert!(plain.geo.is_none());
     assert!(plain.meta.get("footprints").is_none());
     let names = |e: &Entities| {
@@ -299,7 +305,7 @@ fn footprints_are_opt_in_and_leave_the_bos_columns_alone() {
             .map(|f| f.name().clone())
             .collect::<Vec<_>>()
     };
-    let with = export(&ifc, &footprints_on());
+    let with = export(&ifc, true, &ParquetBosOptions::default());
     let mut expect = names(&plain);
     expect.extend([COLUMN.to_string(), BBOX_COLUMN.to_string()]);
     assert_eq!(names(&with), expect, "appended after the BOS columns");
@@ -317,10 +323,9 @@ fn footprints_are_opt_in_and_leave_the_bos_columns_alone() {
 fn footprints_without_the_mesh_tables_still_run_the_geometry_pass() {
     let opts = ParquetBosOptions {
         include_geometry: false,
-        footprints: true,
         ..Default::default()
     };
-    let e = export(&model("IFC4", MAP_IFC4, None), &opts);
+    let e = export(&model("IFC4", MAP_IFC4, None), true, &opts);
     assert_eq!(
         e.meta["tables"],
         serde_json::json!(["Entities", "Properties", "Quantities"])
@@ -429,10 +434,9 @@ fn bridge_footprints_are_ogc_valid_in_map_coordinates() {
     let ifc = fixture_or_skip!("buildingsmart/Infra-Bridge.ifc");
     let opts = ParquetBosOptions {
         include_geometry: false,
-        footprints: true,
         ..Default::default()
     };
-    let e = export(std::str::from_utf8(&ifc).expect("utf-8 IFC"), &opts);
+    let e = export(std::str::from_utf8(&ifc).expect("utf-8 IFC"), true, &opts);
     assert_eq!(e.meta["footprints"]["crs"], "EPSG:32760");
     let mut checked = 0;
     for &id in &e.ids {

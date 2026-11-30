@@ -453,18 +453,19 @@ print(wall_areas)
 
 ### GeoParquet footprints (native export)
 
-The Rust `.bos` writer (`ifc_lite_export::export_bos`, feature `parquet-bos`)
-can add two columns to `Entities.parquet` with
-`ParquetBosOptions { footprints: true, .. }`. They are off by default.
+The Rust `.bos` writer (feature `parquet-bos`) adds two columns to
+`Entities.parquet` when called as `export_bos_with_footprints` instead of
+`export_bos`:
 
 - `Footprint`: each element's outline seen from above, as WKB Polygon or
   MultiPolygon (2D, OGC-valid). Null for an entity without geometry.
 - `FootprintBbox`: its `{xmin, ymin, xmax, ymax}` struct.
 
-The table then carries GeoParquet 1.1 `geo` metadata, so DuckDB, GDAL and
-GeoPandas read `Footprint` as a geometry column. Coordinates are map
-coordinates (easting, northing) when the model has an `IfcMapConversion` to
-an EPSG `IfcProjectedCRS`, else IFC world metres. The CRS is not in the
+The table then carries GeoParquet 1.1 `geo` metadata, so GeoParquet readers
+such as DuckDB and GeoPandas read `Footprint` as a geometry column. Coordinates are map
+coordinates (easting, northing, in the CRS's map unit: metres for a metric
+CRS) when the model has an `IfcMapConversion` to an EPSG `IfcProjectedCRS`,
+else IFC world metres. The CRS is not in the
 Parquet file: GeoParquet requires PROJJSON there, which the exporter cannot
 produce from an EPSG code, so `geo.crs` is `null`. `Metadata.json` names it
 under `footprints.crs`:
@@ -472,13 +473,13 @@ under `footprints.crs`:
 ```sql
 -- DuckDB, after unzipping model.bos
 LOAD spatial;
-SELECT Type, ST_Area(Footprint) AS area_m2,
+SELECT Type, ST_Area(Footprint) AS area,
        ST_SetCRS(Footprint, 'EPSG:2056') AS geom
 FROM 'Entities.parquet' WHERE Footprint IS NOT NULL;
 ```
 
 The column is a plain BYTE_ARRAY, not Parquet's native GEOMETRY logical type
-(GeoParquet 2.0): pyarrow 19 and older cannot open a file that uses it.
+(GeoParquet 2.0): pyarrow 17 to 19 cannot open a file that uses it.
 
 ## JSON-LD Export
 

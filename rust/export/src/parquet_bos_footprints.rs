@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! The opt-in GeoParquet footprint columns of the BOS `Entities` table
-//! ([`super::ParquetBosOptions::footprints`]).
+//! ([`super::export_bos_with_footprints`]).
 //!
 //! `Footprint` is each element's outline seen from above: the exact union of
 //! its projected mesh triangles, computed by the CityJSON LoD0 footprint code
@@ -22,17 +22,17 @@
 //!
 //! GeoParquet 1.1: the `geo` file key (`version` 1.1.0, WKB, a
 //! `covering.bbox`), on a plain BYTE_ARRAY column. Not Parquet's native
-//! GEOMETRY logical type (GeoParquet 2.0's encoding): readers on Arrow C++
-//! 19 and older (pyarrow <= 19) refuse to open a file that carries it, the
-//! whole table and not only the column, while 2.0-era readers still read a
-//! 1.1 file.
+//! GEOMETRY logical type (GeoParquet 2.0's encoding): pyarrow 17, 18 and 19
+//! refuse to open a file that carries it ("Thrift LogicalType that is not
+//! recognized"), the whole table and not only the column; pyarrow 20 and
+//! DuckDB 2.0 read a 1.1 file as geometry.
 //!
 //! `geo.crs` is always `null`: GeoParquet requires PROJJSON there, and this
 //! crate has no CRS database to write a valid one from an EPSG code. A
 //! partial PROJJSON is rejected by pyproj (GeoPandas), an `EPSG:` string by
 //! DuckDB. The EPSG code is in `Metadata.json` (`footprints.crs`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use arrow::array::{ArrayRef, BinaryArray, Float64Array, StructArray};
@@ -65,9 +65,15 @@ pub(super) struct Footprints {
 }
 
 impl Footprints {
-    /// Outline every element of `meshes` (in `frame`, as the pipeline baked
-    /// them) and place it in the model's map frame when it has one.
-    pub(super) fn build(content: &[u8], meshes: &[MeshData], frame: MeshFrame) -> Self {
+    /// Outline every element of `meshes` that is one of the entity rows
+    /// `entities` (in `frame`, as the pipeline baked them) and place it in
+    /// the model's map frame when it has one.
+    pub(super) fn build(
+        content: &[u8],
+        meshes: &[MeshData],
+        frame: MeshFrame,
+        entities: &HashSet<u32>,
+    ) -> Self {
         let mut warnings = Vec::new();
         let out = try_resolve(content, &mut warnings).unwrap_or_else(|reason| {
             warnings.push(format!(
@@ -77,7 +83,10 @@ impl Footprints {
         });
         let world = frame.world_mapper();
         let mut by_element: HashMap<u32, Vec<&MeshData>> = HashMap::new();
-        for m in meshes.iter().filter(|m| mesh_emittable(m)) {
+        for m in meshes
+            .iter()
+            .filter(|m| entities.contains(&m.express_id) && mesh_emittable(m))
+        {
             by_element.entry(m.express_id).or_default().push(m);
         }
         let mut approximated = 0;
@@ -85,7 +94,7 @@ impl Footprints {
             .into_iter()
             .filter_map(|(id, ms)| {
                 let fp = footprint(&ms, world, TOLERANCE)?;
-                approximated += fp.approximated;
+                let hull = fp.approximated > 0;
                 let rings: Vec<Vec<[f64; 2]>> = fp
                     .shapes
                     .into_iter()
@@ -104,7 +113,11 @@ impl Footprints {
                     OverlayOptions::ogc(),
                     Solver::default(),
                 );
-                (!shapes.is_empty()).then_some((id, shapes))
+                if shapes.is_empty() {
+                    return None;
+                }
+                approximated += usize::from(hull);
+                Some((id, shapes))
             })
             .collect();
         Self {

@@ -18,6 +18,7 @@
 //! don't target wasm32 cleanly, and `.bos` isn't a browser-exposed format, so this stays
 //! out of the wasm bundle. Server / CLI builds opt in.
 
+use std::collections::HashSet;
 use std::io::Write;
 use std::sync::Arc;
 
@@ -52,10 +53,6 @@ pub struct ParquetBosOptions {
     pub layer_slicing: bool,
     /// Include the geometry tables (VertexBuffer / IndexBuffer / Meshes).
     pub include_geometry: bool,
-    /// Add the GeoParquet `Footprint` (WKB) and `FootprintBbox` columns to
-    /// `Entities.parquet`, in map coordinates when the model is
-    /// georeferenced. Default false: the table is unchanged without it.
-    pub footprints: bool,
 }
 
 impl Default for ParquetBosOptions {
@@ -63,7 +60,6 @@ impl Default for ParquetBosOptions {
         Self {
             layer_slicing: false,
             include_geometry: true,
-            footprints: false,
         }
     }
 }
@@ -313,11 +309,27 @@ fn geometry_tables_from_meshes(meshes: &[MeshData]) -> Result<GeometryTables, Ex
 /// writer, Parquet writer, zip container, or the metadata JSON serializer)
 /// rejects the data — no encoder failure here panics the caller.
 pub fn export_bos(content: &[u8], opts: &ParquetBosOptions) -> Result<Vec<u8>, ExportError> {
+    write_bos(content, opts, false)
+}
+
+/// [`export_bos`] plus the GeoParquet `Footprint` (WKB) and `FootprintBbox`
+/// columns on `Entities.parquet`, in map coordinates when the model is
+/// georeferenced; `Metadata.json` gains a `footprints` entry with the CRS.
+/// A separate entry point rather than an option field, which would break
+/// struct-literal construction of [`ParquetBosOptions`].
+pub fn export_bos_with_footprints(content: &[u8], opts: &ParquetBosOptions) -> Result<Vec<u8>, ExportError> {
+    write_bos(content, opts, true)
+}
+
+fn write_bos(content: &[u8], opts: &ParquetBosOptions, with_footprints: bool) -> Result<Vec<u8>, ExportError> {
     let model = build_export_model(content);
     // One geometry pass for both the mesh tables and the footprints.
-    let pass = (opts.include_geometry || opts.footprints)
+    let pass = (opts.include_geometry || with_footprints)
         .then(|| process(content, &ProcessingRequest::full_pass().layer_slicing(opts.layer_slicing), &mut ()));
-    let footprints = pass.as_ref().filter(|_| opts.footprints).map(|r| Footprints::build(content, &r.meshes, r.frame));
+    let footprints = pass.as_ref().filter(|_| with_footprints).map(|r| {
+        let ids: HashSet<u32> = model.entities.iter().map(|e| e.express_id).collect();
+        Footprints::build(content, &r.meshes, r.frame, &ids)
+    });
 
     let cursor = std::io::Cursor::new(Vec::new());
     let mut zip = zip::ZipWriter::new(cursor);

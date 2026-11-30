@@ -1488,9 +1488,9 @@ the file's own frame and not the frame the glTF or OBJ exporters emit.
 ```rust
 
 // Behind the `parquet-bos` feature (native only; kept out of the wasm bundle).
-// `ParquetBosOptions::footprints` (default false) adds GeoParquet 1.1
-// `Footprint` / `FootprintBbox` columns to Entities.parquet.
-pub use parquet_bos::{export_bos, ParquetBosOptions};
+// `export_bos_with_footprints` also writes GeoParquet 1.1 `Footprint` /
+// `FootprintBbox` columns to Entities.parquet.
+pub use parquet_bos::{export_bos, export_bos_with_footprints, ParquetBosOptions};
 ```
 
 ### Features

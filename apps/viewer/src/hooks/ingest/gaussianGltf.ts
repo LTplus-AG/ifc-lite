@@ -235,7 +235,8 @@ function accessor(json: Json, bin: { start: number; length: number } | undefined
   const store = isIndex(buffer) ? array(json.buffers, 'buffers')[buffer] : undefined;
   if (buffer !== 0 || !isObject(store) || store.uri !== undefined || !bin) refuse('only buffers stored in the GLB BIN chunk are supported.');
   // Bound views by the declared buffer, not the BIN chunk: its up to 3 padding bytes are not attribute data.
-  if (!isIndex(store.byteLength) || store.byteLength > bin.length) refuse('buffer 0 declares more bytes than the BIN chunk holds.');
+  if (!isIndex(store.byteLength)) refuse('buffer 0 has no valid byteLength.');
+  if (store.byteLength > bin.length) refuse('buffer 0 declares more bytes than the BIN chunk holds.');
   if (!isIndex(viewOffset) || !isIndex(byteLength) || !isIndex(byteOffset) || viewOffset + byteLength > store.byteLength) {
     refuse(`the bufferView of ${semantic} lies outside buffer 0.`);
   }

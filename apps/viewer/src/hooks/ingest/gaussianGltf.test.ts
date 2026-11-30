@@ -150,7 +150,8 @@ const refusals: Array<[string, FixtureOptions['mutate'], RegExp]> = [
   ['an unsupported required extension', json => { json.extensionsRequired = ['EXT_meshopt_compression']; }, /EXT_meshopt_compression/],
   ['a bufferView past the BIN chunk', json => { json.bufferViews.at(-1).byteLength += 64; }, /outside buffer 0/],
   // #12083 CodeRabbit round: framing, strides, buffer bounds and composed transforms.
-  ['a bufferView ending in BIN padding past buffer 0', json => { json.buffers[0].byteLength -= 4; }, /outside buffer 0/],
+  ['a bufferView reaching 2 bytes into BIN padding past buffer 0', json => { json.buffers[0].byteLength -= 2; }, /outside buffer 0/],
+  ['buffer 0 without a byteLength', json => { delete json.buffers[0].byteLength; }, /buffer 0 has no valid byteLength/],
   ['buffer 0 larger than the BIN chunk', json => { json.buffers[0].byteLength += 64; }, /declares more bytes than the BIN chunk/],
   ['a byteStride above the glTF maximum of 252', json => { json.bufferViews[0].byteStride = 256; }, /invalid byteStride/],
   ['an object in extensionsRequired with a non-callable toString', json => { json.extensionsRequired = [{ toString: 1 }]; }, /unsupported extension a value of type object/],

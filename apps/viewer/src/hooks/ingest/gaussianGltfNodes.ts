@@ -2,7 +2,9 @@
 import { multiply4 } from './copc/copcLodCamera.js';
 import { array, isIndex, isObject, refuse, type Json } from './gaussianGltfJson.js';
 
-/** The renderer's uniform placement-scale range (normal float32, as gaussian-placement's decomposeSimilarity). */
+/** The renderer's uniform placement-scale range (normal float32, as gaussian-placement's decomposeSimilarity).
+ * Admission checks the node transform alone; the final placement (with any user placement) and per-row
+ * covariance and anchor range are the renderer's to refuse, with its own message. */
 const FLOAT32_MIN_NORMAL = 2 ** -126;
 const FLOAT32_MAX = 3.4028234663852886e38;
 

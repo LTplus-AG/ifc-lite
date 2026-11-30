@@ -576,6 +576,6 @@ test('#12078: a public package under examples/ is verified like one under packag
   assert.equal(status, 1, out);
   assert.match(out, /Verifying 26 package\(s\)/);
   assert.match(out, /::error title=npm package missing::@x\/demo@1\.0\.0/);
-  assert.ok(!npmCalls(root).includes('@x/private-demo@1.0.0'), 'private examples are skipped');
+  assert.equal(npmCalls(root).filter((c) => c === '@x/private-demo@1.0.0').length, 0, 'private examples are skipped');
   rmSync(root, { recursive: true, force: true });
 });

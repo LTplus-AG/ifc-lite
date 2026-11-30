@@ -34,6 +34,15 @@ interface CommonOptions {
   requestTimeoutMs?: number;
   /** Where window messages arrive. Default: `globalThis` (the page's window). */
   window?: MessageSourceLike;
+  /** Aborting stops the handshake (it rejects with `aborted`) or, once connected, closes the connection. */
+  signal?: AbortSignalLike;
+}
+
+/** The part of an `AbortSignal` this uses. */
+export interface AbortSignalLike {
+  readonly aborted: boolean;
+  addEventListener(type: 'abort', listener: () => void, options?: { once?: boolean }): void;
+  removeEventListener(type: 'abort', listener: () => void): void;
 }
 
 export interface EmbedderOptions extends CommonOptions {
@@ -55,7 +64,15 @@ export interface PanelOptions extends CommonOptions {
 export type ConnectViewerOptions = EmbedderOptions | PanelOptions;
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-const refusalCodes: Record<HelloRefusal, HelloRefusal> = { 'unsupported-major': 'unsupported-major', 'already-connected': 'already-connected', 'malformed-hello': 'malformed-hello' };
+const REFUSALS: readonly HelloRefusal[] = ['unsupported-major', 'already-connected', 'malformed-hello'];
+/** A refusal reason as sent, or `malformed-hello` for anything else (never a lookup through the prototype). */
+const refusalOf = (reason: unknown): HelloRefusal => (REFUSALS as readonly unknown[]).includes(reason) ? reason as HelloRefusal : 'malformed-hello';
+
+/** One id per connection attempt, sent with each of its hellos (see `HostHello.connectionId`). */
+function newConnectionId(): string {
+  const crypto = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
+  return crypto?.randomUUID ? crypto.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+}
 
 /** Read the viewer's side of the handshake; null when it is not a usable hello. */
 function viewerHello(data: unknown): { protocol: { major: number; minor: number }; capabilities: Capability[]; clashRuns: ClashRunDelivery } | null {
@@ -69,14 +86,27 @@ function viewerHello(data: unknown): { protocol: { major: number; minor: number 
 /** Connect to a viewer. Rejects with a `HostProtocolError` (`timeout`, `unsupported-major`, `already-connected`, `bad-origin`). */
 export function connectViewer(options: ConnectViewerOptions): Promise<ViewerConnection> {
   if (!isExactOrigin(options.origin)) return Promise.reject(new HostProtocolError('bad-origin', `origin must be exactly an origin, got ${JSON.stringify(options.origin)}`));
-  return options.role === 'panel' ? awaitOffer(options) : sendHello(options);
+  const { signal } = options;
+  if (signal?.aborted) return Promise.reject(aborted());
+  const pending = options.role === 'panel' ? awaitOffer(options) : sendHello(options);
+  if (!signal) return pending;
+  // Once connected, aborting closes the connection; the handshakes stop themselves on abort.
+  return pending.then((connection) => {
+    const close = () => connection.close();
+    if (signal.aborted) close();
+    else { signal.addEventListener('abort', close, { once: true }); connection.onClose(() => signal.removeEventListener('abort', close)); }
+    return connection;
+  });
 }
+
+const aborted = () => new HostProtocolError('aborted', 'connectViewer was aborted');
 
 function sendHello(options: EmbedderOptions): Promise<ViewerConnection> {
   const { origin, viewer } = options;
   const window = options.window ?? defaultWindow();
   const makeChannel = options.channel ?? defaultChannel;
-  const hello: HostHello = { target: VIEWER_TAG, type: 'hello', protocol: { ...PROTOCOL_VERSION }, ...(options.wants ? { wants: [...options.wants] } : {}) };
+  // One connectionId for every retry: the viewer refuses a repeat instead of letting it replace the connection it made.
+  const hello: HostHello = { target: VIEWER_TAG, type: 'hello', protocol: { ...PROTOCOL_VERSION }, connectionId: newConnectionId(), ...(options.wants ? { wants: [...options.wants] } : {}) };
   return new Promise((resolve, reject) => {
     const attempts = new Set<PortLike>();
     let settled = false;
@@ -87,6 +117,7 @@ function sendHello(options: EmbedderOptions): Promise<ViewerConnection> {
       settled = true;
       clearInterval(retry); clearTimeout(deadline);
       window?.removeEventListener('message', onWindowMessage);
+      options.signal?.removeEventListener('abort', onAbort);
       const kept = outcome instanceof HostProtocolError ? null : outcome.port;
       for (const port of attempts) if (port !== kept) { port.onmessage = null; port.close(); }
       if (outcome instanceof HostProtocolError) reject(outcome); else resolve(outcome.connection);
@@ -104,7 +135,7 @@ function sendHello(options: EmbedderOptions): Promise<ViewerConnection> {
         attempts.delete(port);
         if (isRecord(data) && data.type === 'hello-refused') {
           port.onmessage = null; port.close();
-          lastRefusal = refusalCodes[data.reason as HelloRefusal] ?? 'malformed-hello';
+          lastRefusal = refusalOf(data.reason);
           // Another of our hellos may still be answered; once none is, the refusal is the answer.
           if (lastRefusal !== 'already-connected' || unanswered === 0) finish(new HostProtocolError(lastRefusal, `the viewer refused the handshake: ${lastRefusal}`));
           return;
@@ -128,6 +159,8 @@ function sendHello(options: EmbedderOptions): Promise<ViewerConnection> {
     const onWindowMessage = (event: WindowMessage) => {
       if (event.source === viewer && event.origin === origin && isRecord(event.data) && event.data.source === VIEWER_TAG && event.data.type === 'ready') attempt();
     };
+    const onAbort = () => finish(aborted());
+    options.signal?.addEventListener('abort', onAbort, { once: true });
     window?.addEventListener('message', onWindowMessage);
     const retry = setInterval(attempt, options.retryMs ?? 500);
     const deadline = setTimeout(() => finish(new HostProtocolError(lastRefusal ?? 'timeout', lastRefusal ? `the viewer refused the handshake: ${lastRefusal}` : 'the viewer did not answer the hello')), options.timeoutMs ?? 10_000);
@@ -156,6 +189,7 @@ function awaitOffer(options: PanelOptions): Promise<ViewerConnection> {
       port.postMessage(answer);
       settled = true;
       clearTimeout(deadline);
+      options.signal?.removeEventListener('abort', onAbort);
       // Keep listening: a later offer is refused as already connected rather than left unanswered.
       const connection = openConnection(port, offer, options.requestTimeoutMs ?? 60_000);
       connection.onClose(() => window.removeEventListener('message', onMessage));
@@ -166,8 +200,11 @@ function awaitOffer(options: PanelOptions): Promise<ViewerConnection> {
       settled = true;
       clearTimeout(deadline);
       window.removeEventListener('message', onMessage);
+      options.signal?.removeEventListener('abort', onAbort);
       reject(error);
     };
+    const onAbort = () => stop(aborted());
+    options.signal?.addEventListener('abort', onAbort, { once: true });
     window.addEventListener('message', onMessage);
     const deadline = setTimeout(() => stop(new HostProtocolError('timeout', 'the viewer made no offer')), options.timeoutMs ?? 10_000);
   });

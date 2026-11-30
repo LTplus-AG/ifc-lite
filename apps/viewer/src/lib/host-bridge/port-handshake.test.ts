@@ -109,15 +109,56 @@ describe('host bridge v2: who may open a connection', () => {
     assert.deepEqual(await ch.next(1), { type: 'hello', protocol: { major: 2, minor: 0 }, capabilities: ALL, clashRuns: 'on-submit' });
   });
 
-  it('refuses a duplicate hello while a connection is open, and keeps the first connection', async () => {
+  it('lets a new hello from the host window replace the open connection: the old port hears bye and is closed', async () => {
+    const first = channel();
+    hello(first, { ...HELLO, connectionId: 'page-1' });
+    await first.next(1);
+    const second = channel();
+    hello(second, { ...HELLO, connectionId: 'page-2' });
+    assert.equal((await second.next(1)).type, 'hello');
+    assert.deepEqual(await first.next(2), { type: 'bye' });
+    await first.waitClosed();
+    second.host.postMessage({ type: 'apply-clash-decisions', id: 1, payload: [] });
+    assert.deepEqual(await second.next(2), { type: 'reply', id: 1, ok: true, result: { written: 0 } });
+  });
+
+  it('refuses a retry of the hello that opened the connection (same connectionId) and keeps the connection', async () => {
+    const first = channel();
+    hello(first, { ...HELLO, connectionId: 'attempt-1' });
+    await first.next(1);
+    const retry = channel();
+    hello(retry, { ...HELLO, connectionId: 'attempt-1' });
+    assert.deepEqual(await retry.next(1), { type: 'hello-refused', reason: 'already-connected', protocol: { major: 2, minor: 0 } });
+    first.host.postMessage({ type: 'apply-clash-decisions', id: 1, payload: [] });
+    assert.deepEqual(await first.next(2), { type: 'reply', id: 1, ok: true, result: { written: 0 } });
+  });
+
+  it('reconnects a reloaded host whose old port never reports closing (no close event, as in Firefox and Safari)', async () => {
+    // The old page is gone without a bye; its port has no addEventListener, so the viewer cannot notice.
+    const dead = channel();
+    const silent: PortLike = { postMessage: (m) => dead.viewerEnd.postMessage(m), close: () => dead.viewerEnd.close(), onmessage: null };
+    deliver({ origin: HOST, source: parent, data: HELLO, ports: [silent] });
+    await dead.next(1);
+    const reloaded = channel();
+    hello(reloaded);
+    assert.equal((await reloaded.next(1)).type, 'hello', 'not refused as already connected');
+    decisionListener!(DECISION);
+    assert.deepEqual(await reloaded.next(2), { type: 'clash-decision', payload: DECISION });
+  });
+
+  it('hands the backlog only to the first connection; after one ends, events go to the window alone', async () => {
     const first = channel();
     hello(first);
     await first.next(1);
+    first.host.postMessage({ type: 'bye' });
+    await first.settle();
+    decisionListener!(DECISION); // no connection open: the window gets it
     const second = channel();
     hello(second);
-    assert.deepEqual(await second.next(1), { type: 'hello-refused', reason: 'already-connected', protocol: { major: 2, minor: 0 } });
-    first.host.postMessage({ type: 'apply-clash-decisions', id: 1, payload: [] });
-    assert.deepEqual(await first.next(2), { type: 'reply', id: 1, ok: true, result: { written: 0 } });
+    await second.next(1);
+    await second.settle();
+    assert.equal(second.inbox.length, 1, 'only the hello: the decision is not delivered a second time');
+    assert.deepEqual(posted.map((p) => p.type), ['ready', 'clash-decision']);
   });
 
   it('answers a hello without a port on the window with an error', async () => {

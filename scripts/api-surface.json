@@ -7325,6 +7325,7 @@
     "georeferencingLevels: function"
   ],
   "@ifc-lite/host-protocol": [
+    "AbortSignalLike: interface",
     "Bye: interface",
     "CAPABILITIES: const",
     "CAPABILITY_IDS: const",

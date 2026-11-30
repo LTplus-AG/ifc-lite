@@ -86,6 +86,9 @@ describe('JSON Schemas match the types', () => {
   const refusals: Array<[string, 1 | 2, 'host' | 'viewer', unknown]> = [
     ['an orthographic camera without its scale', 1, 'host', { target: VIEWER_TAG, id: 1, type: 'apply-view', payload: { ...VIEW, camera: { ...VIEW.camera, viewToWorldScale: undefined } } }],
     ['a blank GlobalId', 2, 'host', { id: 1, type: 'apply-view', payload: { ...VIEW, hidden: [{ globalId: '  ' }] } }],
+    ['a GlobalId with a control character inside', 2, 'host', { id: 1, type: 'apply-view', payload: { ...VIEW, hidden: [{ globalId: 'a\u0001b' }] } }],
+    ['a GlobalId that is only a control character', 1, 'host', { target: VIEWER_TAG, id: 1, type: 'apply-view', payload: { ...VIEW, isolated: [{ model: '\u0001', globalId: 'x' }] } }],
+    ['a hello with an empty connectionId', 2, 'host', { target: VIEWER_TAG, type: 'hello', protocol: { major: 2, minor: 0 }, connectionId: '' }],
     ['ignored without accepted', 2, 'host', { id: 1, type: 'apply-clash-decisions', payload: [{ legacyKey: 'k', status: 'open', disposition: 'ignored' }] }],
     ['capture-view with a payload', 1, 'host', { target: VIEWER_TAG, id: 1, type: 'capture-view', payload: {} }],
     ['an empty id', 2, 'host', { id: '', type: 'capture-view' }],

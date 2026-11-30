@@ -55,11 +55,48 @@ describe('connectViewer: handshake', () => {
     expect(new Set(dropped.map((d) => d.targetOrigin))).toEqual(new Set([ORIGIN]));
   });
 
-  it('refuses a second connection to the same viewer (duplicate hello) and keeps the first', async () => {
+  it('lets a new connection (a reloaded host page) replace the open one, which hears bye', async () => {
     const viewer = fakeViewer({ handlers: { 'apply-clash-decisions': (list) => ({ written: list.length }) } });
     const first = await connect(viewer);
-    expect(await refusal(connect(viewer))).toBe('already-connected');
-    expect(await first.request('apply-clash-decisions', [])).toEqual({ written: 0 });
+    const reasons: string[] = [];
+    first.onClose((reason) => reasons.push(reason));
+    const second = await connect(viewer);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(reasons).toEqual(['viewer-closed']);
+    expect(await second.request('apply-clash-decisions', [])).toEqual({ written: 0 });
+  });
+
+  it('never lets its own retried hellos replace the connection they made (one connectionId per attempt)', async () => {
+    const viewer = fakeViewer();
+    // Every hello is delivered, several times: the retries repeat the connectionId and are refused as already connected.
+    const echo = { postMessage: (m: unknown, o: string, t?: unknown[]) => { viewer.window.postMessage(m, o, t); } };
+    const connection = await connect(viewer, { viewer: echo, retryMs: 5 });
+    await new Promise((r) => setTimeout(r, 40));
+    expect(connection.closed).toBe(false);
+    const hellos = viewer.log.filter((m): m is { type: string; connectionId: string } => (m as { type?: string }).type === 'hello');
+    expect(new Set(hellos.map((h) => h.connectionId)).size).toBe(1);
+  });
+
+  it('reads a refusal reason it does not know as malformed-hello, never through the prototype', async () => {
+    const answering = { postMessage: (_m: unknown, _o: string, t?: unknown[]) => { const port = t?.[0] as { postMessage(m: unknown): void } | undefined; port?.postMessage({ type: 'hello-refused', reason: 'toString', protocol: { major: 2, minor: 0 } }); } };
+    expect(await refusal(connect(fakeViewer(), { viewer: answering }))).toBe('malformed-hello');
+  });
+
+  it('stops the handshake when aborted, and closes the connection when aborted later', async () => {
+    const early = new AbortController();
+    early.abort();
+    expect(await refusal(connect(fakeViewer(), { signal: early.signal }))).toBe('aborted');
+    const pending = new AbortController();
+    const waiting = connect(fakeViewer({ origin: 'https://other.example' }), { signal: pending.signal });
+    pending.abort();
+    expect(await refusal(waiting)).toBe('aborted');
+    const later = new AbortController();
+    const viewer = fakeViewer();
+    const connection = await connect(viewer, { signal: later.signal });
+    later.abort();
+    expect(connection.closed).toBe(true);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(viewer.log.at(-1)).toEqual({ type: 'bye' });
   });
 
   it('accepts a hello the viewer missed: it is resent until answered', async () => {

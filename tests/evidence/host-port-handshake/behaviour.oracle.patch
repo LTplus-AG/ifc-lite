@@ -1,12 +1,11 @@
 diff --git a/apps/viewer/src/lib/host-bridge/port-endpoint.ts b/apps/viewer/src/lib/host-bridge/port-endpoint.ts
 --- a/apps/viewer/src/lib/host-bridge/port-endpoint.ts
 +++ b/apps/viewer/src/lib/host-bridge/port-endpoint.ts
-@@ -89,7 +89,7 @@
- 
-   return {
-     hello(data, port) {
--      const verdict = judgeHello(data, false);
-+      const verdict = judgeHello(data, open !== null);
-       if (!verdict.ok) {
-         post(port, { type: 'hello-refused', reason: verdict.reason, protocol: { ...PROTOCOL_VERSION } });
+@@ -103,6 +103,7 @@
          port.close();
+         return;
+       }
++      if (open) end(open, true);
+       const connection: Connection = { port, wants: verdict.wants, connectionId: verdict.connectionId };
+       open = connection;
+       port.onmessage = (event) => receive(connection, event.data);

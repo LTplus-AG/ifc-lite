@@ -21,8 +21,15 @@
  * After the handshake every message goes over the port: requests
  * `{ type, id, payload? }`, replies `{ type: 'reply', id, ok, result | error }`,
  * events `{ type, payload }`, and `{ type: 'bye' }` from either side before it
- * closes. The payloads are version 1's (`messages.ts`). One connection per
- * endpoint: a second hello while one is open is refused (`already-connected`).
+ * closes. The payloads are version 1's (`messages.ts`).
+ *
+ * One connection per endpoint. A new hello from the verified window replaces
+ * the open connection (the old port gets `bye` and is closed): a host page
+ * that reloads must be able to connect again, and not every browser fires
+ * the port's `close` event to say the old page is gone. Only a hello that
+ * repeats the open connection's `connectionId` is refused (`already-connected`):
+ * that is a retry of the same `connectViewer()` call, which must not replace
+ * the connection it already made.
  */
 
 import type { ClashRunDelivery } from './clash.js';
@@ -37,6 +44,12 @@ export interface HostHello {
   protocol: ProtocolVersion;
   /** The capabilities whose events the host wants. Omitted: all of them. Requests are not limited by it. */
   wants?: Capability[];
+  /**
+   * The same for every hello one connection attempt sends (it retries), and
+   * different for every attempt: a repeat is refused instead of replacing the
+   * connection it made. At most 128 characters.
+   */
+  connectionId?: string;
 }
 
 /** Viewer to host, on the port: the handshake accepted. */
@@ -65,8 +78,8 @@ export interface PanelHello {
 
 /**
  * The handshake refused, on the port; the sender closes it afterwards.
- * `unsupported-major`: the majors differ. `already-connected`: this endpoint
- * already has an open connection. `malformed-hello`: the hello is not in this shape.
+ * `unsupported-major`: the majors differ. `already-connected`: a retry of the
+ * hello that opened the current connection (the same `connectionId`). `malformed-hello`: the hello is not in this shape.
  */
 export type HelloRefusal = 'unsupported-major' | 'already-connected' | 'malformed-hello';
 export interface HelloRefused { type: 'hello-refused'; reason: HelloRefusal; protocol: ProtocolVersion }
@@ -98,21 +111,26 @@ export function readCapabilities(value: unknown): Capability[] | null {
 }
 
 export type HelloVerdict =
-  | { ok: true; protocol: ProtocolVersion; wants: Capability[] | null }
+  | { ok: true; protocol: ProtocolVersion; wants: Capability[] | null; connectionId: string | null; replaces: boolean }
   | { ok: false; reason: HelloRefusal };
+
+const MAX_CONNECTION_ID_LENGTH = 128;
 
 /**
  * The viewer's verdict on a hello (a {@link HostHello}, or a {@link PanelHello}
- * on the port): `connected` says whether this endpoint already has a connection.
- * Shared by the viewer and `fakeViewer`, so both refuse the same hellos.
+ * on the port). `open`: the endpoint's open connection, if any, with the
+ * connectionId its hello named. Shared by the viewer and `fakeViewer`, so both
+ * judge the same hellos the same way.
  */
-export function judgeHello(hello: unknown, connected: boolean, local: ProtocolVersion = PROTOCOL_VERSION): HelloVerdict {
+export function judgeHello(hello: unknown, open: { connectionId: string | null } | null, local: ProtocolVersion = PROTOCOL_VERSION): HelloVerdict {
   if (!isRecord(hello) || hello.type !== 'hello' || !isProtocolVersion(hello.protocol)) return { ok: false, reason: 'malformed-hello' };
   if (!isCompatible(hello.protocol, local)) return { ok: false, reason: 'unsupported-major' };
   const wants = hello.wants === undefined ? null : readCapabilities(hello.wants);
   if (wants === null && hello.wants !== undefined) return { ok: false, reason: 'malformed-hello' };
-  if (connected) return { ok: false, reason: 'already-connected' };
-  return { ok: true, protocol: { major: hello.protocol.major, minor: hello.protocol.minor }, wants };
+  const connectionId = hello.connectionId === undefined ? null : hello.connectionId;
+  if (connectionId !== null && (typeof connectionId !== 'string' || connectionId.length === 0 || connectionId.length > MAX_CONNECTION_ID_LENGTH)) return { ok: false, reason: 'malformed-hello' };
+  if (open && connectionId !== null && open.connectionId === connectionId) return { ok: false, reason: 'already-connected' };
+  return { ok: true, protocol: { major: hello.protocol.major, minor: hello.protocol.minor }, wants, connectionId, replaces: open !== null };
 }
 
 /** Whether a window message is a host's hello addressed to the viewer (its port is checked separately). */

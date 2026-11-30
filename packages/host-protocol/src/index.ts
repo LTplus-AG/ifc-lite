@@ -16,7 +16,7 @@ export { readRequest, REQUEST_PAYLOAD_CHECKS, type ReadRequest } from './request
 export * from './v1.js';
 export * from './v2.js';
 export * from './version.js';
-export { connectViewer, type ConnectViewerOptions, type EmbedderOptions, type PanelOptions } from './connect.js';
+export { connectViewer, type AbortSignalLike, type ConnectViewerOptions, type EmbedderOptions, type PanelOptions } from './connect.js';
 export type { ViewerConnection } from './connection.js';
 export {
   HostProtocolError, isExactOrigin,

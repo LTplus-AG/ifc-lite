@@ -41,7 +41,8 @@ export type HostProtocolErrorCode =
   | 'closed'
   | 'missing-capability'
   | 'refused'
-  | 'bad-origin';
+  | 'bad-origin'
+  | 'aborted';
 
 export class HostProtocolError extends Error {
   constructor(readonly code: HostProtocolErrorCode, message: string) {

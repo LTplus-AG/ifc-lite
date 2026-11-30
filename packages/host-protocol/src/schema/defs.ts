@@ -51,7 +51,7 @@ export const SHARED_DEFS = {
   clashRunDelivery: { enum: ['on-submit', 'every-run'] },
   requestType: { enum: [...REQUEST_TYPES] },
   eventType: { enum: [...EVENT_TYPES] },
-  viewRef: { type: 'string', minLength: 1, maxLength: MAX_VIEW_REF_LENGTH, pattern: '^[^\\u0000-\\u001f\\u007f]*\\S[^\\u0000-\\u001f\\u007f]*$' },
+  viewRef: { type: 'string', minLength: 1, maxLength: MAX_VIEW_REF_LENGTH, pattern: '^[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f][^\\u0000-\\u001f\\u007f]*$' },
   viewElement: {
     type: 'object',
     required: ['globalId'],

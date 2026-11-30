@@ -35,6 +35,7 @@ try {
     console.log(view.camera.position);
   }
   window.addEventListener('pagehide', () => viewer.close());
+  // Or pass `signal` (an AbortSignal): aborting stops the handshake, or closes the connection once made.
 } catch (error) {
   if (error instanceof HostProtocolError && error.code === 'unsupported-major') {
     console.warn('this viewer speaks another protocol major');
@@ -90,7 +91,7 @@ viewer.on('clash-decision', (decision) => console.log(decision.attribution));
 ## The handshake (version 2)
 
 1. The host creates a `MessageChannel` and posts
-   `{ target: 'ifc-lite-viewer', type: 'hello', protocol: { major, minor }, wants? }`
+   `{ target: 'ifc-lite-viewer', type: 'hello', protocol: { major, minor }, wants?, connectionId? }`
    to the viewer window at exactly the viewer's origin, transferring one port.
 2. The viewer reads it only from its embedding window (the parent frame, else
    the opener) at exactly its configured `host.origin`. Anything else is
@@ -98,8 +99,14 @@ viewer.on('clash-decision', (decision) => console.log(decision.attribution));
 3. On that port the viewer answers
    `{ type: 'hello', protocol, capabilities, clashRuns }`, or
    `{ type: 'hello-refused', reason, protocol }` and closes the port. Reasons:
-   `unsupported-major`, `already-connected` (one connection per endpoint) and
-   `malformed-hello`.
+   `unsupported-major`, `malformed-hello`, and `already-connected` (below).
+   There is one connection per endpoint, and a new hello **replaces** the open
+   one: the old port gets `bye` and is closed. A host page that reloads must
+   be able to reach the viewer again, and not every browser fires a port's
+   `close` event, so the viewer cannot tell a dead connection from a live one.
+   Only a hello that repeats the open connection's `connectionId` is refused
+   as `already-connected`: `connectViewer()` sends one `connectionId` with all
+   its retries, so they never replace the connection they made.
 4. After that, everything goes over the port: requests `{ type, id, payload? }`,
    replies `{ type: 'reply', id, ok, result | error }` (exactly one per
    request), events `{ type, payload }`, and `{ type: 'bye' }` from either
@@ -108,9 +115,12 @@ viewer.on('clash-decision', (decision) => console.log(decision.attribution));
 
 While a connection is open, the viewer sends the events the host wants on
 the port instead of the window; an event the host did not ask for still goes
-out as a version 1 window message, so mixing both is safe. Events sent while
-no connection was open (at most 32) are handed to the next connection right
-after its hello.
+out as a version 1 window message, so mixing both loses nothing. Events sent
+before the first connection opened (at most 32) are handed to it right after
+its hello. They also went out as window messages, so **a host that listens to
+both version 1 window messages and a connection sees those early events
+twice**; deduplicate, or listen to one. After a connection ends, events go
+only to the window until the next one opens.
 
 A panel gets the mirror image: the viewer posts
 `{ source: 'ifc-lite-viewer', type: 'hello', protocol, capabilities, clashRuns }`

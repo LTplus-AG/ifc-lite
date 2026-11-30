@@ -5,7 +5,7 @@
 /**
  * `fakeViewer()`: a scriptable stand-in for the viewer's version 2 endpoint,
  * for host and panel contract tests. It judges hellos with the same rules
- * as the viewer (`judgeHello`), reads requests as it does (`readRequest`),
+ * as the viewer (`judgeHello`; a new hello replaces the open connection), reads requests as it does (`readRequest`),
  * answers them with your handlers (one without a handler gets an error reply),
  * and sends events you emit, filtered by the host's `wants`.
  *
@@ -56,6 +56,7 @@ export function fakeViewer(options: FakeViewerOptions = {}): FakeViewer {
   const handlers = options.handlers ?? {};
   const log: unknown[] = [];
   let port: PortLike | null = null;
+  let connectionId: string | null = null;
   let wants: Capability[] | null = null;
 
   const end = () => { if (port) { port.onmessage = null; port.close(); port = null; } };
@@ -84,13 +85,16 @@ export function fakeViewer(options: FakeViewerOptions = {}): FakeViewer {
       log.push(message);
       const offered = transfer?.[0] as PortLike | undefined;
       if (!offered || !isRecord(message) || message.type !== 'hello') return;
-      const verdict = options.refuse ? { ok: false as const, reason: options.refuse } : judgeHello(message, port !== null, protocol);
+      const verdict = options.refuse ? { ok: false as const, reason: options.refuse } : judgeHello(message, port ? { connectionId } : null, protocol);
       if (!verdict.ok) {
         offered.postMessage({ type: 'hello-refused', reason: verdict.reason, protocol: { ...protocol } });
         offered.close();
         return;
       }
+      // As the viewer: a new hello replaces the open connection, which hears bye.
+      if (port) { port.postMessage({ type: 'bye' }); end(); }
       wants = verdict.wants;
+      connectionId = verdict.connectionId;
       offered.postMessage({ type: 'hello', protocol: { ...protocol }, capabilities: [...capabilities], clashRuns });
       serve(offered);
     },
@@ -111,9 +115,11 @@ export function fakeViewer(options: FakeViewerOptions = {}): FakeViewer {
       const mine = channel.port1;
       mine.onmessage = ({ data }) => {
         log.push(data);
-        const verdict = options.refuse ? { ok: false as const, reason: options.refuse } : judgeHello(data, port !== null, protocol);
+        const verdict = options.refuse ? { ok: false as const, reason: options.refuse } : judgeHello(data, port ? { connectionId } : null, protocol);
         if (!verdict.ok) { mine.onmessage = null; mine.close(); return; }
+        if (port) { port.postMessage({ type: 'bye' }); end(); }
         wants = verdict.wants;
+        connectionId = verdict.connectionId;
         serve(mine);
       };
       return { origin, source: window, data: { source: 'ifc-lite-viewer', type: 'hello', protocol: { ...protocol }, capabilities: [...capabilities], clashRuns }, ports: [channel.port2] };

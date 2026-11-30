@@ -56,3 +56,38 @@ test('a 2.1 server keeps 2.1, and a session saved before negotiation keeps speak
   // The peer serves 2.1 only, so this succeeds only on the 2.1 routes.
   assert.equal((await (await createConnectedClient()).getProjects())[0]?.project_id, LOCAL_BCF_PROJECT);
 });
+
+// Independent review: on 3.0 the refresh must rediscover /auth through the Foundation API,
+// never /bcf/2.1/auth, or a 3.0-only session expires at its first refresh.
+test('a 3.0 session refreshes its token through the Foundation API /auth', async t => {
+  clearBcfServerConfig();
+  const realFetch = globalThis.fetch;
+  const requested: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input));
+    requested.push(url.pathname);
+    const json = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+    if (url.pathname === '/foundation/versions') {
+      return json({ versions: [{ api_id: 'foundation', version_id: '1.0' }, { api_id: 'bcf', version_id: '3.0' }] });
+    }
+    if (url.pathname === '/foundation/1.0/auth') return json({ oauth2_token_url: 'https://cde.example/oauth/token' });
+    if (url.pathname === '/oauth/token') return json({ access_token: 'fresh', expires_in: 3600, refresh_token: 'refresh-2' });
+    if (url.pathname === '/bcf/3.0/projects' && new Headers(init?.headers).get('Authorization') === 'Bearer fresh') {
+      return json([{ project_id: LOCAL_BCF_PROJECT, name: 'Local coordination' }]);
+    }
+    return json({ message: `unhandled ${url.pathname}` }, 404);
+  }) as typeof fetch;
+  t.after(() => { globalThis.fetch = realFetch; clearBcfServerConfig(); });
+  saveBcfServerConfig({
+    serverUrl: 'https://cde.example/bcf', bcfVersion: '3.0', userId: LOCAL_BCF_USER, accessToken: 'expired',
+    refreshToken: 'refresh-1', tokenExpiresAt: Date.now() - 1000, clientId: '', clientSecret: '', tokenRelay: '',
+    projectId: '', projectName: '',
+  });
+  const projects = await (await createConnectedClient()).getProjects();
+  assert.equal(projects[0]?.project_id, LOCAL_BCF_PROJECT);
+  assert.ok(requested.includes('/foundation/1.0/auth'));
+  assert.ok(!requested.some(path => path.startsWith('/bcf/2.1/')), `no 2.1 route: ${requested.join(', ')}`);
+  assert.equal(loadBcfServerConfig()?.accessToken, 'fresh');
+  assert.equal(loadBcfServerConfig()?.bcfVersion, '3.0');
+});

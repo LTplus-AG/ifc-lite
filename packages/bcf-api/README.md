@@ -52,7 +52,7 @@ const { project, warnings } = await fetchProjectAsBCF(client, projects[0].projec
 
 ## BCF API 3.0 and 2.1
 
-`discoverBcfService` picks the version per server and returns it as `version`; pass it to every `BcfApiClient` for that server. `negotiateBcfVersion({ baseUrl })` does the same on its own, for callers that resolve the base URL some other way. It reads the server's `{base}/versions` and the Foundation API's `/foundation/versions` (beside a trailing `/bcf`, else at the origin), and picks 3.0 when either lists it for this base and the server has a Foundation listing, since 3.0 signs in through the Foundation API. With a given `version: '3.0'`, a pathless address resolves to `/bcf`, because the Foundation `/auth` answers alike for every candidate. A server that lists neither version, or nothing at all, gets 2.1. Both listings are public, so negotiation sends no credentials.
+`discoverBcfService` picks the version per server and returns it as `version`; pass it to every `BcfApiClient` for that server. `negotiateBcfVersion({ baseUrl })` does the same on its own, for callers that resolve the base URL some other way. It reads the server's `{base}/versions` and the Foundation API's `/foundation/versions` (beside a trailing `/bcf`, else at the origin), and picks 3.0 when either lists it for this base and that Foundation listing names the Foundation API itself, since 3.0 signs in through it. With a given `version: '3.0'`, a pathless address resolves to `/bcf`, because the Foundation `/auth` answers alike for every candidate. A server that lists neither version, or nothing at all, gets 2.1. Both listings are public, so negotiation sends no credentials.
 
 Every client method has the same signature on both versions. What differs on 3.0:
 

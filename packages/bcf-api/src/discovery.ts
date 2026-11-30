@@ -41,7 +41,7 @@ function sameUrl(a: string, b: string): boolean {
  * BCF version ids in the Foundation API's `/foundation/versions`, where a
  * 3.0 server lists itself and need not serve `{base}/versions` (BCF API 3.0
  * §1.1, Foundation API §2.1), read from the first of {@link foundationRoots}
- * that answers; `undefined` when none does. Only entries whose base is this
+ * whose listing names the Foundation API itself; `undefined` when none does. Only entries whose base is this
  * one count: `apiBaseUrlFor` resolves each to where the server serves it
  * (its `api_base_url`, else `{root}/bcf/{version}`), so an entry for another
  * mount, or a guessed root's default, cannot claim this base.
@@ -55,6 +55,9 @@ async function foundationListing(baseUrl: string, fetchFn: FetchLike | undefined
       // No Foundation listing at this root (404, an SPA's HTML, CORS); try the next.
       continue;
     }
+    // Without the Foundation API's own entry this root gives the client no
+    // /auth to sign in through (its lookup would fall back elsewhere).
+    if (!versions.some((entry) => entry.api_id === 'foundation')) continue;
     return versions
       .filter((entry) => entry.api_id === 'bcf' && sameUrl(apiBaseUrlFor(root, entry), `${baseUrl}/${entry.version_id}`))
       .map((entry) => entry.version_id);

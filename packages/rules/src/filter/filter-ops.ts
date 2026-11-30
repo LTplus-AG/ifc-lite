@@ -192,6 +192,11 @@ export function matchStringAnyNone(
   }
 }
 
+/** `Number(text)`, except that blank text is NaN: `Number('')` is 0, which made an empty value satisfy `< 5`. */
+export function strictNumber(text: string): number {
+  return text.trim() === '' ? Number.NaN : Number(text);
+}
+
 /**
  * `opts.tolerance` (relative, bSI #418 — e.g. `1e-6`) replaces the absolute
  * `1e-9` epsilon below for `eq`/`ne` and widens `gte`/`lte` to accept a value
@@ -258,7 +263,7 @@ export function valueOpMatches(
     case 'gte':
     case 'lt':
     case 'lte': {
-      const parse = opts?.numericMode === 'strict' ? Number : Number.parseFloat;
+      const parse = opts?.numericMode === 'strict' ? strictNumber : Number.parseFloat;
       const cv = parse(psetVal);
       const rv = parse(ruleVal);
       if (!Number.isFinite(cv) || !Number.isFinite(rv)) return false;

@@ -8,7 +8,7 @@
  */
 import { IfcTypeEnumFromString, isSpatialStructureType, walkPlacementChain } from '@ifc-lite/data';
 import { decodeStepStringLiteral } from '@ifc-lite/encoding';
-import { expandTypes } from '@ifc-lite/parser';
+import { expandTypes, schemaFromIdentifier } from '@ifc-lite/parser';
 import { slotRef, stepString } from './schema-converter-structural-source.js';
 import { refsOutsideStrings, splitTopLevelArgs, STRUCTURE_RELATION_ATTRS, SubsetSelectionError } from './step-subset-relations.js';
 import { structureParents } from './step-subset-spatial-ancestors.js';
@@ -22,7 +22,7 @@ function placementParents(parsed: ParsedStep, schemaVersion?: string): Map<numbe
   const parents = new Map<number, number | null>();
   for (const inst of parsed.instances.values()) {
     if (!PLACEMENT_TYPES.has(inst.type)) continue;
-    if (inst.type !== 'IFCLOCALPLACEMENT' && !schemaVersion?.toUpperCase().startsWith('IFC4X3')) {
+    if (inst.type !== 'IFCLOCALPLACEMENT' && schemaFromIdentifier(schemaVersion ?? '') !== 'IFC4X3') {
       parents.set(inst.id, null);
       continue;
     }

@@ -31,9 +31,14 @@ export function eraHeaders(req: IncomingMessage): EraHeaders {
   return { protocolVersion: header(req, 'mcp-protocol-version'), method: header(req, 'mcp-method'), name: header(req, 'mcp-name') };
 }
 
-/** Which principal a request belongs to: a digest of its credential ('' without one, e.g. loopback dev). */
+/**
+ * Which principal a request belongs to: a digest of its credential ('' without
+ * one, e.g. loopback dev). The scheme's case and the spacing do not count, as
+ * `BearerTokenAuth` ignores them too.
+ */
 export function credentialOf(req: IncomingMessage): string {
-  return createHash('sha256').update(req.headers.authorization ?? '').digest('hex');
+  const [scheme = '', ...rest] = (req.headers.authorization ?? '').trim().split(/\s+/);
+  return createHash('sha256').update(`${scheme.toLowerCase()} ${rest.join(' ')}`).digest('hex');
 }
 
 /** The 2026-07-28 header/body mismatch error (the SDK's internal HEADER_MISMATCH_ERROR_CODE). */
@@ -41,7 +46,23 @@ const HEADER_MISMATCH = -32020;
 
 /** The body field `Mcp-Name` mirrors, per method (SEP-2243). */
 const NAME_FIELD: Record<string, string> = { 'tools/call': 'name', 'prompts/get': 'name', 'resources/read': 'uri' };
-const BASE64_NAME = /^=\?base64\?([A-Za-z0-9+/]*={0,2})\?=$/;
+const BASE64_PREFIX = '=?base64?';
+const BASE64_SUFFIX = '?=';
+const STRICT_UTF8 = new TextDecoder('utf-8', { fatal: true });
+
+/** An `Mcp-Name` value, Base64 sentinel decoded; undefined when the sentinel is not canonical Base64 of UTF-8. */
+function decodeName(raw: string): string | undefined {
+  if (!(raw.startsWith(BASE64_PREFIX) && raw.endsWith(BASE64_SUFFIX))) return raw;
+  const b64 = raw.slice(BASE64_PREFIX.length, raw.length - BASE64_SUFFIX.length);
+  const bytes = Buffer.from(b64, 'base64');
+  if (bytes.toString('base64') !== b64) return undefined;
+  try {
+    return STRICT_UTF8.decode(bytes);
+  } catch {
+    // Not UTF-8: the caller answers 400, as for any other bad encoding.
+    return undefined;
+  }
+}
 
 /**
  * The standard-header rule for a 2026-07-28 HTTP request: `MCP-Protocol-Version`
@@ -60,8 +81,8 @@ export function headerMismatch(message: JsonRpcRequest, headers: EraHeaders): Js
   if (typeof value !== 'string') return undefined;
   if (headers.name === undefined) return fail('(missing)', `the body carries params.${field}="${value}" but the required Mcp-Name header is absent`);
   const raw = headers.name.trim();
-  const encoded = BASE64_NAME.exec(raw);
-  const name = encoded ? Buffer.from(encoded[1], 'base64').toString('utf8') : raw;
+  const name = decodeName(raw);
+  if (name === undefined) return fail(raw, 'the Mcp-Name header carries an invalid Base64 sentinel value');
   return name === value ? undefined : fail(raw, `the body carries params.${field}="${value}" but the Mcp-Name header names "${name}"`);
 }
 

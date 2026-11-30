@@ -144,7 +144,7 @@ export function sendSessionCapacity(res: ServerResponse): void {
   res.setHeader('Content-Type', 'application/json');
   res.end(JSON.stringify({
     error: 'session-capacity',
-    message: 'The server is at its session limit and no session can be ended safely: every one is recently active, has a request in flight or an open event stream, or holds unpublished layer drafts. No session was ended. End a session you no longer need with DELETE, or retry later.',
+    message: 'The server is at its session limit and no session can be ended safely: every one is recently active, has a request in flight or an open event stream, or holds unpublished layer drafts. No session was ended. End a session you no longer need with DELETE, or retry later (servers held for MCP 2026-07-28 tokens also count and free up only when idle).',
   }));
 }
 

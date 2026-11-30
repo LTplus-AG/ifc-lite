@@ -161,9 +161,15 @@ describe('HttpTransport: 2026-07-28 requests', () => {
     const call = modernBody('tools/call', { name: 'model_list', arguments: {} });
     expect(await code(await post(f.port, 'alice-token', call, { 'Mcp-Name': '' }))).toEqual(expectRefused);
     expect(await code(await post(f.port, 'alice-token', call, { 'Mcp-Name': 'model_info' }))).toEqual(expectRefused);
-    // The Base64 form of the same name is accepted.
+    // The Base64 form of the same name is accepted; a non-canonical or non-UTF-8 one is not.
     const encoded = `=?base64?${Buffer.from('model_list').toString('base64')}?=`;
     expect((await post(f.port, 'alice-token', call, { 'Mcp-Name': encoded })).status).toBe(200);
+    const fo = modernBody('tools/call', { name: 'fo', arguments: {} });
+    expect(await code(await post(f.port, 'alice-token', fo, { 'Mcp-Name': '=?base64?Zm9=?=' }))).toEqual(expectRefused);
+    expect(await code(await post(f.port, 'alice-token', fo, { 'Mcp-Name': '=?base64?/w==?=' }))).toEqual(expectRefused);
+    // The scheme's case does not make the same token another principal.
+    expect((await post(f.port, 'alice-token', modernBody('tools/list'), { Authorization: 'bearer  alice-token' })).status).toBe(200);
+    expect(f.builds).toHaveLength(1);
   });
 
   it('a 2025 session and a principal server are separate, and 2025 still works', async () => {
@@ -256,6 +262,32 @@ describe('HttpTransport: 2026-07-28 principal servers', () => {
       expect((await post(f.port, 'alice-token', modernBody('tools/list'))).status).toBe(200);
       expect(f.builds).toHaveLength(1);
     } finally { await f.transport.close(); }
+  });
+
+  it('a principal server whose build finishes after close() is never attached', async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let attached = 0;
+    const transport = new HttpTransport({
+      port: 0, host: '127.0.0.1',
+      authenticator: new BearerTokenAuth(new Map([['alice-token', ALICE]])),
+      sessionFactory: {
+        build: async (scope, sessionId) => {
+          await gate;
+          const server = createMCPServer({ version: '0', scope, sessionId });
+          const attach = server.attach.bind(server);
+          server.attach = (sink) => { attached++; attach(sink); };
+          return server;
+        },
+      },
+    });
+    await transport.listen();
+    const pending = post(transport.port() as number, 'alice-token', modernBody('tools/list')).catch(() => null);
+    await new Promise((r) => setTimeout(r, 50));
+    const closed = transport.close();
+    release();
+    await Promise.all([closed, pending]);
+    expect(attached).toBe(0);
   });
 
   it('streams progress and the response over SSE when asked for progress, and cancels on disconnect', async () => {

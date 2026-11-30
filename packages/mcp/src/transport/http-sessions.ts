@@ -42,6 +42,8 @@ export class SessionTable {
   private readonly sessions = new Map<string, Session>();
   /** Sessions whose factory call is in flight: not yet in `sessions`, but already spoken for. */
   private building = 0;
+  /** Set by endAll: a build that finishes afterwards is not admitted. */
+  private closed = false;
   /** Principal servers being built: concurrent first requests of one principal share the build. */
   private principalBuilds: Array<{ scope: AuthScope; credential: string; session: Promise<Session | Refusal> }> = [];
 
@@ -95,6 +97,7 @@ export class SessionTable {
   }
 
   endAll(): void {
+    this.closed = true;
     for (const id of this.sessions.keys()) this.end(id);
   }
 
@@ -114,6 +117,8 @@ export class SessionTable {
     // on the shared local layer workspace (cross-session reads/writes,
     // no disposal) — refuse the deployment bug instead of running unsafe.
     if (server.sessionId !== id) return 'bad-factory';
+    // The transport closed while the factory ran: never attach a server nothing will end.
+    if (this.closed) return 'capacity';
     const session: Session = { id, server, scope, sseClients: new Set(), lastSeen: Date.now(), inFlight: 0, credential };
     server.attach(this.sinkFor(session));
     this.sessions.set(id, session);

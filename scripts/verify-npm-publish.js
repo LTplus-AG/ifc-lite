@@ -140,7 +140,6 @@ function parseArgs(argv) {
 
 // Real clock in production; a virtual one only when a test asks (lib/verify-npm-clock.mjs).
 const clock = createClock();
-const sleep = clock.sleep;
 
 /**
  * Per-query ceiling. A healthy `npm view` answers in about a second; without a
@@ -190,9 +189,7 @@ function queryPublished(name, version) {
     return { ok: false, unverified: true, error: new Error('not checked: the verification --budget was spent') };
   }
   clock.queryCost();
-  // Cut off at the budget, too: a query must not run on past it.
-  // (A virtual clock keeps the real timeout: its `remaining` says nothing about real time.)
-  const timeout = clock.virtual ? QUERY_TIMEOUT_MS : Math.max(1, Math.min(QUERY_TIMEOUT_MS, remaining));
+  const timeout = clock.queryTimeout(remaining, QUERY_TIMEOUT_MS);
   try {
     const result = execSync(`npm view ${name}@${version} version`, {
       stdio: 'pipe',
@@ -470,7 +467,7 @@ async function main() {
       // Never sleep past the budget: the next round could not run anyway.
       const wait = Math.max(0, Math.min(delay, deadline - clock.now()));
       console.log(`  ⏳  ${pending.length} package(s) not yet visible — waiting ${wait / 1000}s (round ${round}/${retries})…`);
-      await sleep(wait);
+      await clock.sleep(wait);
     }
   }
   // The budget ended the polling with rounds still to go: a last "not on

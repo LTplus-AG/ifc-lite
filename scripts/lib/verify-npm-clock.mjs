@@ -16,17 +16,17 @@ export function createClock(env = process.env) {
   const raw = env[TEST_QUERY_MS_ENV];
   if (raw === undefined || raw === '') {
     return {
-      virtual: false,
       now: () => Date.now(),
       sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
       queryCost: () => {},
+      // Cut a query off at the budget left, too: it must not run on past it.
+      queryTimeout: (remaining, max) => Math.max(1, Math.min(max, remaining)),
     };
   }
   const cost = Number(raw);
   if (!Number.isFinite(cost) || cost < 0) throw new Error(`${TEST_QUERY_MS_ENV} must be a non-negative number, got: ${raw}`);
   let virtualNow = 0;
   return {
-    virtual: true,
     now: () => virtualNow,
     sleep: async (ms) => {
       virtualNow += ms;
@@ -34,5 +34,7 @@ export function createClock(env = process.env) {
     queryCost: () => {
       virtualNow += cost;
     },
+    // `remaining` is virtual time and says nothing about real time: keep the real ceiling.
+    queryTimeout: (_remaining, max) => max,
   };
 }

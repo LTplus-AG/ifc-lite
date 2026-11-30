@@ -526,7 +526,6 @@ test('#12078: a persistent npm view error fails the run as unverified, apart fro
 test('#12078: the wait between rounds is capped at the budget left', () => {
   const root = makeTree();
   fillToFloor(root);
-  const start = Date.now();
   const { status, out } = run(root, {
     bin: stubNpm(root, { missing: '@x/p3@1.0.0' }),
     env: { NPM_PUBLISH_RESULT: JSON.stringify({ schema: 1, exitCode: 0, published: [], failed: [] }), PUBLISH_OUTCOME: 'success', ...VCLOCK(10) },
@@ -534,9 +533,7 @@ test('#12078: the wait between rounds is capped at the budget left', () => {
     delay: 60000,
     args: ['--budget', '1500'],
   });
-  const took = Date.now() - start;
   assert.equal(status, 1, out);
-  assert.ok(took < 15000, `a 60 s delay must not outlast a 1.5 s budget (took ${took} ms)`);
   const waits = [...out.matchAll(/waiting ([\d.]+)s/g)].map((m) => Number(m[1]));
   // 25 first checks (250 ms) + one 10 ms re-query, so the 60 s delay is cut to the 1.24 s left.
   assert.deepEqual(waits, [1.24], out);

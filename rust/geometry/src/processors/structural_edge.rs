@@ -32,7 +32,6 @@ pub(crate) const TUBE_HALF_WIDTH_M: f64 = 0.05;
 /// The item types an edge plan meshes.
 pub(crate) const EDGE_TYPES: [IfcType; 3] = [IfcType::IfcEdge, IfcType::IfcEdgeCurve, IfcType::IfcOrientedEdge];
 
-
 /// Invalid IFC can chain `IfcOrientedEdge.EdgeElement` cyclically. Bound and
 /// cycle-check that file-authored reference walk rather than recursing forever.
 const MAX_EDGE_REFERENCE_DEPTH: usize = 64;

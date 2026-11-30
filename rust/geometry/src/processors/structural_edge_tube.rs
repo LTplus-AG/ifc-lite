@@ -6,18 +6,15 @@
 use crate::Mesh;
 use nalgebra::{Point3, Vector3};
 
-// Below this magnitude a normalized direction vector's cross product with
-// a candidate "up" vector is treated as parallel (degenerate cross
-// product), so the fallback axis is used instead. Both vectors involved
-// are already unit-length, so this is a fixed, scale-invariant bound
-// (the sine of the angle between them), not a tolerance that must be
-// re-checked against coordinate magnitude.
+// Unit vectors closer than this sine are parallel (scale-invariant).
 use crate::math::tol::PARALLEL_EPS as PARALLEL_EPSILON;
 
 /// Corner signs (local y, local z) of the square tube section, counter-clockwise
-/// about local x. Side `k` runs from corner `k` to corner `k + 1`, and its
-/// outward normal is the mean of the two.
+/// about local x. Side `k` runs from corner `k` to corner `k + 1`.
 const CORNERS: [(f64, f64); 4] = [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)];
+
+/// Outward normal (local y, local z) of side `k`.
+const SIDE_NORMALS: [(f64, f64); 4] = [(0.0, 1.0), (-1.0, 0.0), (0.0, -1.0), (1.0, 0.0)];
 
 /// Longest miter, in half-widths, a shared joint section may take.
 const MAX_MITER_SCALE: f64 = 4.0;
@@ -83,18 +80,18 @@ pub(super) fn tube_mesh(points: &[Point3<f64>], axis: Option<Vector3<f64>>, half
     let bounds: Vec<usize> = if closed {
         splits.iter().copied().chain([splits[0] + n]).collect()
     } else {
-        [0].into_iter().chain(splits).chain([n - 1]).collect()
+        [0].into_iter().chain(splits.iter().copied()).chain([n - 1]).collect()
     };
-    let (first, last) = (bounds[0], bounds[bounds.len() - 1]);
+    let is_split = |bound: usize| splits.contains(&(bound % n));
     for piece in bounds.windows(2) {
         let mut piece_points: Vec<_> = (piece[0]..=piece[1]).map(|i| points[i % n]).collect();
         let piece_frames: Vec<_> = (piece[0]..piece[1]).map(|i| frames[i % n]).collect();
         // A piece ending at a split runs on past the joint, covering the
         // outside of the turn that its square end would leave open.
-        if closed || piece[0] != first {
+        if is_split(piece[0]) {
             piece_points[0] -= piece_frames[0].x * half_width;
         }
-        if closed || piece[1] != last {
+        if is_split(piece[1]) {
             let end = piece_points.len() - 1;
             piece_points[end] += piece_frames[end - 1].x * half_width;
         }
@@ -151,27 +148,19 @@ struct Section {
 /// the two spans, an exact miter when the frame is carried across the bend
 /// (a residual twist, bounded by [`splits_at`], runs along the outgoing span).
 fn section(index: usize, points: &[Point3<f64>], frames: &[SpanFrame], closed: bool, half_width: f64) -> Section {
-    let offset = |frame: &SpanFrame, (sy, sz): (f64, f64)| (frame.y * sy + frame.z * sz) * half_width;
-    let side_normal = |frame: &SpanFrame, k: usize| {
-        let (from, to) = (CORNERS[k], CORNERS[(k + 1) % 4]);
-        frame.y * ((from.0 + to.0) / 2.0) + frame.z * ((from.1 + to.1) / 2.0)
-    };
+    let side_normal = |frame: &SpanFrame, k: usize| frame.y * SIDE_NORMALS[k].0 + frame.z * SIDE_NORMALS[k].1;
     let point = points[index];
-    let end = (!closed && index == 0).then_some(0).or((!closed && index == frames.len()).then(|| index - 1));
-    if let Some(span) = end {
-        let frame = &frames[span];
+    if !closed && (index == 0 || index == frames.len()) {
+        let frame = &frames[index.min(frames.len() - 1)];
         return Section {
-            corners: CORNERS.map(|signs| point + offset(frame, signs)),
+            corners: CORNERS.map(|(sy, sz)| point + (frame.y * sy + frame.z * sz) * half_width),
             normals: [0, 1, 2, 3].map(|k| side_normal(frame, k)),
         };
     }
     let (before, after) = (&frames[(index + frames.len() - 1) % frames.len()], &frames[index]);
-    let (bisector, cos_half) = bisector(before, after).expect("a joint without a bisector is split (`splits_at`)");
+    let offsets = mitered_offsets(before, after, half_width).expect("an unmitered joint is split (`splits_at`)");
     Section {
-        corners: CORNERS.map(|signs| {
-            let corner = offset(before, signs);
-            point + corner - before.x * (corner.dot(&bisector) / cos_half)
-        }),
+        corners: offsets.map(|offset| point + offset),
         normals: [0, 1, 2, 3].map(|k| {
             let incoming = side_normal(before, k);
             (incoming + side_normal(after, k)).try_normalize(PARALLEL_EPSILON).unwrap_or(incoming)
@@ -219,53 +208,67 @@ fn transport(vector: &Vector3<f64>, from: &Vector3<f64>, to: &Vector3<f64>) -> O
 /// curved member does not twist), else the default: the frame's Z, or X for
 /// a span along Z.
 ///
-/// After the first span, an `Axis` frame that turns more than a quarter turn
-/// from the previous one (the projected `Axis` crossed over) takes (-y, -z):
-/// the same square on the same axis line, so the tube does not twist.
+/// After the first span an `Axis` frame takes, of its four quarter turns
+/// about x (the same square, sides still facing ±y and ±z), the one nearest
+/// the previous frame carried across the bend, so the tube does not twist
+/// when the projected `Axis` crosses over.
 fn span_frame(x: Vector3<f64>, axis: Option<&Vector3<f64>>, previous: Option<&SpanFrame>) -> SpanFrame {
     if let Some(z) = axis.and_then(|axis| reject(axis, &x)) {
         let y = z.cross(&x);
-        let crossed = previous.is_some_and(|previous| previous.y.dot(&y) + previous.z.dot(&z) < 0.0);
-        return if crossed { SpanFrame { x, y: -y, z: -z } } else { SpanFrame { x, y, z } };
+        let Some(previous) = previous else {
+            return SpanFrame { x, y, z };
+        };
+        let carried = |v: &Vector3<f64>| transport(v, &previous.x, &x).unwrap_or(*v);
+        let (carried_y, carried_z) = (carried(&previous.y), carried(&previous.z));
+        let (y, z) = [(y, z), (z, -y), (-y, -z), (-z, y)]
+            .into_iter()
+            .max_by(|a, b| {
+                let score = |(y, z): &(Vector3<f64>, Vector3<f64>)| carried_y.dot(y) + carried_z.dot(z);
+                score(a).total_cmp(&score(b))
+            })
+            .expect("four candidates");
+        return SpanFrame { x, y, z };
     }
+    // On a reversal there is no rotation to carry z by; z is still square to
+    // the reversed span. Z fails only for a span along Z, where X holds.
     let z = previous
-        .and_then(|previous| transport(&previous.z, &previous.x, &x).and_then(|z| reject(&z, &x)))
-        .or_else(|| previous.and_then(|previous| reject(&previous.z, &x)))
-        .or_else(|| previous.and_then(|previous| reject(&previous.y, &x).map(|y| x.cross(&y))))
+        .and_then(|previous| reject(&transport(&previous.z, &previous.x, &x).unwrap_or(previous.z), &x))
         .or_else(|| reject(&Vector3::z(), &x))
-        .unwrap_or_else(|| reject(&Vector3::x(), &x).unwrap_or_else(Vector3::x));
+        .or_else(|| reject(&Vector3::x(), &x))
+        .expect("a unit span is not parallel to both Z and X");
     SpanFrame { x, y: z.cross(&x), z }
 }
 
-/// The plane bisecting the two spans at a joint: its unit normal and the
-/// cosine of half the turn, or `None` when the spans reverse.
-fn bisector(before: &SpanFrame, after: &SpanFrame) -> Option<(Vector3<f64>, f64)> {
-    let normal = (before.x + after.x).try_normalize(PARALLEL_EPSILON)?;
-    Some((normal, before.x.dot(&normal)))
+/// The four corner offsets of the incoming square cut by the plane bisecting
+/// the two spans at a joint, in [`CORNERS`] order; `None` when the turn is so
+/// sharp the miter would run over [`MAX_MITER_SCALE`] half-widths (a fold,
+/// or a reversal with no bisector at all).
+fn mitered_offsets(before: &SpanFrame, after: &SpanFrame, half_width: f64) -> Option<[Vector3<f64>; 4]> {
+    let bisector = (before.x + after.x).try_normalize(PARALLEL_EPSILON)?;
+    let cos_half = before.x.dot(&bisector);
+    (cos_half * MAX_MITER_SCALE >= 1.0).then(|| {
+        CORNERS.map(|(sy, sz)| {
+            let corner = (before.y * sy + before.z * sz) * half_width;
+            corner - before.x * (corner.dot(&bisector) / cos_half)
+        })
+    })
 }
 
 /// Whether the tube splits at interior joint `index`: no shared section
-/// serves both spans when the frame twists about the span there (an `Axis`
-/// frame turning past [`MIN_JOINT_TWIST_COS`]), when the turn is so sharp the
-/// miter runs over [`MAX_MITER_SCALE`] half-widths (a fold, or a reversal),
-/// or when a mitered corner reaches past half an adjacent span (a short leg
-/// after a bend would turn inside out).
+/// serves both spans when the miter is refused ([`mitered_offsets`]), when
+/// the frame twists about the span there (an `Axis` frame turning past
+/// [`MIN_JOINT_TWIST_COS`]), or when a mitered corner reaches past half an
+/// adjacent span (a short leg after a bend would turn inside out).
 fn splits_at(index: usize, frames: &[SpanFrame], lengths: &[f64], half_width: f64) -> bool {
     let previous = (index + frames.len() - 1) % frames.len();
     let (before, after) = (&frames[previous], &frames[index]);
-    let carried = transport(&before.z, &before.x, &after.x);
-    if carried.is_none_or(|z| z.dot(&after.z) < MIN_JOINT_TWIST_COS) {
-        return true;
-    }
-    let Some((bisector, cos_half)) = bisector(before, after) else {
+    let Some(offsets) = mitered_offsets(before, after, half_width) else {
         return true;
     };
-    if cos_half * MAX_MITER_SCALE < 1.0 {
+    if transport(&before.z, &before.x, &after.x).is_none_or(|z| z.dot(&after.z) < MIN_JOINT_TWIST_COS) {
         return true;
     }
-    CORNERS.into_iter().any(|(sy, sz)| {
-        let corner = (before.y * sy + before.z * sz) * half_width;
-        let back = corner.dot(&bisector) / cos_half;
-        back.abs() > lengths[previous] / 2.0 || (corner - before.x * back).dot(&after.x).abs() > lengths[index] / 2.0
+    offsets.into_iter().any(|offset| {
+        offset.dot(&before.x).abs() > lengths[previous] / 2.0 || offset.dot(&after.x).abs() > lengths[index] / 2.0
     })
 }

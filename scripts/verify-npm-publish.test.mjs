@@ -538,7 +538,8 @@ test('#12078: the wait between rounds is capped at the budget left', () => {
   assert.equal(status, 1, out);
   assert.ok(took < 15000, `a 60 s delay must not outlast a 1.5 s budget (took ${took} ms)`);
   const waits = [...out.matchAll(/waiting ([\d.]+)s/g)].map((m) => Number(m[1]));
-  assert.ok(waits.length >= 1 && waits.every((w) => w <= 1.5), out);
+  // 25 first checks (250 ms) + one 10 ms re-query, so the 60 s delay is cut to the 1.24 s left.
+  assert.deepEqual(waits, [1.24], out);
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -625,6 +626,9 @@ test('#12078: a package still missing when the budget ends the polling is unveri
   );
   assert.doesNotMatch(out, /NOT found on npm/);
   assert.doesNotMatch(out, /missing from npm after publish/);
+  // Virtual time: 250 ms of first checks, then 10 ms + 200 ms per round, the sixth wait cut to the 190 ms left.
+  const waits = [...out.matchAll(/waiting ([\d.]+)s/g)].map((m) => Number(m[1]));
+  assert.deepEqual(waits, [0.2, 0.2, 0.2, 0.2, 0.2, 0.19], out);
   rmSync(root, { recursive: true, force: true });
 });
 

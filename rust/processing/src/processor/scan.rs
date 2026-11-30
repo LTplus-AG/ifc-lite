@@ -156,9 +156,9 @@ pub(super) fn scan_entities(
 }
 
 impl<'a> Scan<'a, '_> {
-    /// Every record of the file through [`Self::visit`], on a scanner local
-    /// to the loop as it was before the split; returned for its diagnostics.
-    /// Out of line, one copy per `STOREYS`.
+    /// Every record of the file through [`Self::visit`]. The scanner is a
+    /// local so its cursor can live in registers across the loop; it is
+    /// returned for its diagnostics. Out of line, one copy per `STOREYS`.
     #[inline(never)]
     fn walk<const STOREYS: bool>(&mut self) -> EntityScanner<'a> {
         let mut scanner = EntityScanner::new(self.content);

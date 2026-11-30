@@ -50,10 +50,9 @@ export function diagnosticLocations(output) {
  * The keys one program contributes, each prefixed with the program: a file in
  * two programs (viewer-embed includes the viewer's sources) is checked twice,
  * and a divergence in one of them must not hide behind the other. An error
- * without a position (a missing
- * global type, a config error) gets one key per program. A failed run with no
- * error at all (a crash, an OOM kill) gets a key naming the compiler, so it is
- * always a difference, even when both compilers crash.
+ * without a position (a missing global type, a config error) gets one key per
+ * program. A failed run with no error at all (a crash, an OOM kill) gets a key
+ * naming the compiler, so it is always a difference, even when both crash.
  */
 export function programKeys(program, compiler, { code, output }) {
   const keys = new Set([...diagnosticLocations(output)].map((loc) => `${program}: ${loc}`));

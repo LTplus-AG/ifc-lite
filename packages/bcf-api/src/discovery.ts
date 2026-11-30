@@ -28,6 +28,15 @@ async function bcfListing(baseUrl: string, fetchFn: FetchLike | undefined): Prom
   }
 }
 
+/** Same absolute URL once canonicalized (host case, default port); an unparseable one matches nothing. */
+function sameUrl(a: string, b: string): boolean {
+  try {
+    return new URL(a).href === new URL(b).href;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * BCF version ids in the Foundation API's `/foundation/versions`, where a
  * 3.0 server lists itself and need not serve `{base}/versions` (BCF API 3.0
@@ -44,7 +53,7 @@ async function foundationListing(baseUrl: string, fetchFn: FetchLike | undefined
     // An entry relocated elsewhere by `api_base_url` (Foundation API §2.1)
     // is not this base's to claim: `{baseUrl}/{version}` would 404 there.
     return versions
-      .filter((entry) => entry.api_id === 'bcf' && apiBaseUrlFor(root, entry) === `${baseUrl}/${entry.version_id}`)
+      .filter((entry) => entry.api_id === 'bcf' && sameUrl(apiBaseUrlFor(root, entry), `${baseUrl}/${entry.version_id}`))
       .map((entry) => entry.version_id);
   } catch {
     // No Foundation listing (404, an SPA's HTML, CORS).

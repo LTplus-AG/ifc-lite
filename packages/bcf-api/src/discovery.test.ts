@@ -372,6 +372,9 @@ describe('negotiateBcfVersion', () => {
     }).fetchFn;
     expect(await negotiateBcfVersion({ baseUrl: 'https://host/bcf', fetchFn: relocated('https://host/new/bcf/3.0') })).toBe('2.1');
     expect(await negotiateBcfVersion({ baseUrl: 'https://host/bcf', fetchFn: relocated('https://host/bcf/3.0/') })).toBe('3.0');
+    // Host case and a default port do not make it another base (CodeRabbit, local).
+    expect(await negotiateBcfVersion({ baseUrl: 'https://HOST/bcf', fetchFn: relocated('https://host:443/bcf/3.0') })).toBe('3.0');
+    expect(await negotiateBcfVersion({ baseUrl: 'https://host/bcf', fetchFn: relocated('not a url') })).toBe('2.1');
   });
 
   it('ignores other APIs at 3.0 in /foundation/versions', async () => {

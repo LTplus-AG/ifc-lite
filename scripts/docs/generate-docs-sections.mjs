@@ -35,6 +35,7 @@
 import { readdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { genPythonApi, genRustWorkedExample } from './rust-doc-regions.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const CHECK = process.argv.includes('--check');
@@ -271,58 +272,6 @@ function genLandingBench() {
   ].join('\n');
 }
 
-/**
- * python-api: the whole `rust/python/README.md` body (everything after its
- * own `# ifclite-geom` title), stamped into `docs/api/python.md` so the docs
- * site, the GitHub README and the PyPI project page — which renders the same
- * README — cannot drift apart (#4899). Only the relative `./examples/...`
- * links are rewritten, since this page is not sitting next to
- * `rust/python/examples` the way the README is.
- */
-function genPythonApi() {
-  const readmePath = join(ROOT, 'rust', 'python', 'README.md');
-  const readme = readFileSync(readmePath, 'utf-8');
-  const lines = readme.split('\n');
-  const firstHeading = lines.findIndex((line) => line.startsWith('# '));
-  if (firstHeading === -1) {
-    throw new Error('rust/python/README.md has no top-level `# ` heading to strip');
-  }
-  let body = lines.slice(firstHeading + 1).join('\n').trim();
-
-  const EXAMPLES_DIR =
-    'https://github.com/LTplus-AG/ifc-lite/tree/main/rust/python/examples';
-  const EXAMPLES_FILE =
-    'https://github.com/LTplus-AG/ifc-lite/blob/main/rust/python/examples';
-  body = body.replace(/\]\(\.\/examples\/([^)]+)\)/g, `](${EXAMPLES_FILE}/$1)`);
-  body = body.replace(/\]\(\.\/examples\)/g, `](${EXAMPLES_DIR})`);
-
-  return body;
-}
-
-/**
- * rust-worked-example: the doctest in `rust/processing/src/worked_example.md`,
- * which `rust/processing/src/lib.rs` includes as crate docs, so
- * `cargo test --doc` compiles and runs the example the page shows, with
- * rustdoc's hidden lines left out as rustdoc renders it.
- */
-function genRustWorkedExample() {
-  const source = 'rust/processing/src/worked_example.md';
-  const lines = readFileSync(join(ROOT, source), 'utf-8').split(/\r?\n/);
-  const open = lines.indexOf('```');
-  const close = open === -1 ? -1 : lines.indexOf('```', open + 1);
-  if (close === -1) throw new Error(`${source} has no fenced example`);
-  // Rustdoc's rule: a line whose trimmed text is `#` or starts `# ` is
-  // hidden; a leading `##` is the escape for a shown `#`.
-  const visible = lines
-    .slice(open + 1, close)
-    .filter((line) => {
-      const trimmed = line.trim();
-      return trimmed !== '#' && !trimmed.startsWith('# ');
-    })
-    .map((line) => line.replace(/^(\s*)##/, '$1#'));
-  return ['```rust', ...visible, '```'].join('\n');
-}
-
 const REGIONS = [
   {
     name: 'package-index',
@@ -332,7 +281,7 @@ const REGIONS = [
   {
     name: 'python-api',
     file: 'docs/api/python.md',
-    generate: () => genPythonApi(),
+    generate: () => genPythonApi(ROOT),
   },
   {
     name: 'cli-commands',
@@ -352,7 +301,7 @@ const REGIONS = [
   {
     name: 'rust-worked-example',
     file: 'docs/api/rust.md',
-    generate: () => genRustWorkedExample(),
+    generate: () => genRustWorkedExample(ROOT),
   },
 ];
 

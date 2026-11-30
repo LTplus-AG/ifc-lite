@@ -43,6 +43,7 @@ function copyLf(rel, root) {
 function makeTree(readme) {
   const root = mkdtempSync(join(tmpdir(), 'generate-docs-sections-'));
   copyLf('scripts/docs/generate-docs-sections.mjs', root);
+  copyLf('scripts/docs/rust-doc-regions.mjs', root);
   for (const dir of readdirSync(join(REPO, 'packages'))) {
     if (existsSync(join(REPO, 'packages', dir, 'package.json'))) {
       copyLf(`packages/${dir}/package.json`, root);
@@ -141,15 +142,13 @@ test('rust-worked-example stamps the doctest as rustdoc shows it: hidden lines o
       '',
     ].join('\r\n');
     writeFileSync(join(root, 'rust', 'processing', 'src', 'worked_example.md'), example);
+    const rustBegin = '<!-- BEGIN GENERATED: rust-worked-example -->';
+    const rustEnd = '<!-- END GENERATED: rust-worked-example -->';
+    writeFileSync(join(root, 'docs', 'api', 'rust.md'), `# Rust\n\n${rustBegin}\nstale\n${rustEnd}\n`);
     generate(root);
-    const page = readFileSync(join(root, 'docs', 'api', 'rust.md'), 'utf-8');
-    const region = page.slice(
-      page.indexOf('<!-- BEGIN GENERATED: rust-worked-example -->'),
-      page.indexOf('<!-- END GENERATED: rust-worked-example -->'),
-    );
     assert.equal(
-      region,
-      '<!-- BEGIN GENERATED: rust-worked-example -->\n```rust\nuse ifc_lite_processing::process;\nlet shown = 1;\n#[derive(Debug)]\n```\n',
+      readFileSync(join(root, 'docs', 'api', 'rust.md'), 'utf-8'),
+      `# Rust\n\n${rustBegin}\n\`\`\`rust\nuse ifc_lite_processing::process;\nlet shown = 1;\n#[derive(Debug)]\n\`\`\`\n${rustEnd}\n`,
     );
   } finally {
     rmSync(root, { recursive: true, force: true });

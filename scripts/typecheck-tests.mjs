@@ -75,11 +75,7 @@ import { isMainEntry } from './lib/is-main-entry.mjs';
 const execFileAsync = promisify(execFile);
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SCRIPT_NAME = 'typecheck-tests.mjs';
-// TSC_BIN swaps the compiler, e.g. the TypeScript 7 shadow run
-// (scripts/typecheck-native-shadow.mjs). Unset means the repo's TS6.
-const TSC = process.env.TSC_BIN
-  ? path.resolve(process.env.TSC_BIN)
-  : path.join(REPO_ROOT, 'node_modules', 'typescript', 'bin', 'tsc');
+const TSC = path.join(REPO_ROOT, 'node_modules', 'typescript', 'bin', 'tsc');
 const TEST_FILE_RE = /\.test\.(ts|tsx|mts|cts)$/;
 // `target` is Rust's build directory (apps/server is a crate). Nothing under
 // it matches TEST_FILE_RE, so skipping it fixes no false positive — it stops
@@ -583,14 +579,20 @@ async function audit({
   return 0;
 }
 
-/** Repo-wide mode used by `pnpm typecheck:tests`: check every package. */
-async function checkAll() {
-  const dirs = workspaceDirs().filter((d) => toPosix(path.relative(REPO_ROOT, d)).startsWith('packages/'));
+/** The generated test program of every `packages/*` package that has tests. */
+function packageTestPrograms() {
   const targets = [];
-  for (const dir of dirs) {
+  for (const dir of workspaceDirs()) {
+    if (!toPosix(path.relative(REPO_ROOT, dir)).startsWith('packages/')) continue;
     const program = writeTestProgram(dir);
     if (program) targets.push({ dir, config: program.config });
   }
+  return targets;
+}
+
+/** Repo-wide mode used by `pnpm typecheck:tests`: check every package. */
+async function checkAll() {
+  const targets = packageTestPrograms();
   let failures = 0;
   let next = 0;
   const worker = async () => {
@@ -659,7 +661,7 @@ export function parseCliMode(args) {
   return { error: `expected at most one argument, got ${args.map((a) => JSON.stringify(a)).join(' ')}` };
 }
 
-export { audit, writeTestProgram, GENERATED_CONFIG, relativeExtends };
+export { audit, writeTestProgram, packageTestPrograms, GENERATED_CONFIG, relativeExtends };
 
 // Only run the CLI when invoked as one: importing this must not typecheck the
 // repo and call process.exit. isMainEntry, not a path compare: through a

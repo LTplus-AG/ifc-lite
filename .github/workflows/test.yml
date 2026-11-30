@@ -1382,10 +1382,11 @@ jobs:
   # diffed against TS6 by error location (scripts/typecheck-native-shadow.mjs).
   # Report only: continue-on-error, absent from the aggregate's `needs:`, and
   # not a ruleset or Mergify context. The required Typecheck stays on TS6.
+  # Skipped in the merge queue, which gets no signal from it.
   typecheck-native:
     name: Typecheck (TS7 shadow)
     needs: [changes, build]
-    if: (needs.changes.outputs.frontend == 'true') && needs.changes.outputs.replay != 'true'
+    if: (needs.changes.outputs.frontend == 'true') && needs.changes.outputs.replay != 'true' && github.event_name != 'merge_group'
     continue-on-error: true
     runs-on: ${{ ((vars.SELF_HOSTED_QUEUE == 'true' && github.event_name == 'merge_group') || (vars.SELF_HOSTED_CI == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft == false && !contains(github.event.pull_request.labels.*.name, 'ci:hosted'))))) && fromJSON('["self-hosted","linux","x64","ifclite"]') || 'ubuntu-latest' }}
     timeout-minutes: 25

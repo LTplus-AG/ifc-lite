@@ -10,30 +10,21 @@ import {
   renderSummary,
 } from './typecheck-native-shadow.mjs';
 
-test('keys a diagnostic by file and position, not by code or message', () => {
-  const ts6 = diagnosticLocations(
-    "apps/viewer/src/a.ts(3,7): error TS2322: Type 'string' is not assignable to type 'number'.\n",
-  );
-  const ts7 = diagnosticLocations(
-    "apps/viewer/src/a.ts(3,7): error TS2741: Property 'x' is missing.\r\n",
-  );
-  assert.deepEqual([...ts6], ['apps/viewer/src/a.ts(3,7)']);
-  assert.deepEqual(compareLocations(ts6, ts7), { onlyA: [], onlyB: [] });
-});
-
-test('ignores continuation lines and normalises Windows separators', () => {
-  const keys = diagnosticLocations([
-    'packages\\x\\src\\b.ts(10,1): error TS2883: The inferred type cannot be named.',
+test('keys a diagnostic by file and position only, skipping continuation lines', () => {
+  const ts6 = diagnosticLocations([
+    "packages\\x\\src\\a.ts(3,7): error TS2322: Type 'string' is not assignable to type 'number'.",
     "  Type 'A' is not assignable to type 'B'.",
     'Found 1 error.',
   ].join('\n'));
-  assert.deepEqual([...keys], ['packages/x/src/b.ts(10,1)']);
+  const ts7 = diagnosticLocations("packages/x/src/a.ts(3,7): error TS2741: Property 'x' is missing.\r\n");
+  assert.deepEqual([...ts6], ['packages/x/src/a.ts(3,7)']);
+  assert.deepEqual(compareLocations(ts6, ts7), { onlyA: [], onlyB: [], agree: true });
 });
 
 test('a location reported by only one compiler is a difference', () => {
   const a = new Set(['a.ts(1,1)', 'b.ts(2,2)']);
   const b = new Set(['b.ts(2,2)', 'c.ts(3,3)']);
-  assert.deepEqual(compareLocations(a, b), { onlyA: ['a.ts(1,1)'], onlyB: ['c.ts(3,3)'] });
+  assert.deepEqual(compareLocations(a, b), { onlyA: ['a.ts(1,1)'], onlyB: ['c.ts(3,3)'], agree: false });
 });
 
 test('a failed run without a located error cannot match a clean run', () => {
@@ -51,7 +42,7 @@ test('summary reports both timings and lists the differing locations', () => {
       { name: 'TS6', ms: 74_200, keys: new Set(['a.ts(1,1)']) },
       { name: 'TS7', ms: 13_800, keys: new Set(['b.ts(2,2)']) },
     ],
-    diff: { onlyA: ['a.ts(1,1)'], onlyB: ['b.ts(2,2)'] },
+    diff: { onlyA: ['a.ts(1,1)'], onlyB: ['b.ts(2,2)'], agree: false },
   });
   assert.match(summary, /\| TS6 \| 74\.2s \| 1 \|/);
   assert.match(summary, /\| TS7 \| 13\.8s \| 1 \|/);
@@ -66,7 +57,7 @@ test('summary says when the compilers agree', () => {
       { name: 'TS6', ms: 1000, keys: new Set() },
       { name: 'TS7', ms: 500, keys: new Set() },
     ],
-    diff: { onlyA: [], onlyB: [] },
+    diff: { onlyA: [], onlyB: [], agree: true },
   });
   assert.match(summary, /Diagnostics agree/);
 });

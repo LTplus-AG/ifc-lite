@@ -26,6 +26,9 @@ const VIEW = {
   section: { planes: [{ location: [0, 0, 3], direction: [0, 0, 1] }] },
 };
 
+/** A copy of `values` with a hole at `index` (a sparse array, as a host can send one). */
+const withHole = <T>(values: T[], index: number): T[] => { const copy = [...values]; delete copy[index]; return copy; };
+
 const refused = (value: unknown): ViewerConfigError => {
   try { parseViewerRuntimeConfig(value, PAGE); } catch (error) {
     assert.ok(error instanceof ViewerConfigError, `expected a ViewerConfigError, got ${String(error)}`);
@@ -81,10 +84,10 @@ describe('open.view', () => {
     ['a section plane without a direction', { ...VIEW, section: { planes: [{ location: [0, 0, 0] }] } }],
     // Sparse arrays: `every` and `map` skip a hole, so each is read by index and a hole refuses the view.
     ['a sparse camera position', { ...VIEW, camera: { ...VIEW.camera, position: new Array(3) } }],
-    ['a camera direction with a hole', { ...VIEW, camera: { ...VIEW.camera, direction: [0, , -1] } }],
-    ['a models.visible list with a hole', { ...VIEW, models: { visible: ['arch', , 'struct'] } }],
+    ['a camera direction with a hole', { ...VIEW, camera: { ...VIEW.camera, direction: withHole([0, 0, -1], 1) } }],
+    ['a models.visible list with a hole', { ...VIEW, models: { visible: withHole(['arch', 'x', 'struct'], 1) } }],
     ['a models.hidden list with a hole', { ...VIEW, models: { visible: ['arch'], hidden: new Array(1) } }],
-    ['a section with a missing plane', { ...VIEW, section: { planes: [VIEW.section.planes[0], , VIEW.section.planes[0]] } }],
+    ['a section with a missing plane', { ...VIEW, section: { planes: withHole([VIEW.section.planes[0], VIEW.section.planes[0], VIEW.section.planes[0]], 1) } }],
     ['a hidden list with a hole', { ...VIEW, hidden: new Array(2) }],
   ] as const) {
     it(`opens the models without the view, and keeps why, for ${label}`, () => {

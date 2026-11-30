@@ -1102,10 +1102,10 @@ export class Renderer {
     /** Absolute workspace translation in renderer Y-up metres (#4226). */
     setModelTranslation(modelIndex: number, translation: readonly [number, number, number]): void {
         this.pointCloudRenderer?.validateModelTranslation(modelIndex, translation);
-        this.scene.setModelTranslation(modelIndex, translation);
+        const moved = this.scene.setModelTranslation(modelIndex, translation);
         this.pointCloudRenderer?.setModelTranslation(modelIndex, translation);
         this.gaussianLayer.setModelTranslation(modelIndex);
-        this.raycastEngine.modelMoved(modelIndex);
+        if (moved) this.raycastEngine.modelMoved(modelIndex); // the viewer re-sends unchanged placements
         this.refreshPlacementBounds();
     }
 
@@ -1677,7 +1677,8 @@ export class Renderer {
         // shows up as a stale subset on screen, not as an extra rebuild.
         const newVisibilityVersion = this._visibilityEpochs.update(options.hiddenIds, options.isolatedIds);
         const visibilityChanged = newVisibilityVersion !== this._visibilityVersion;
-        if (visibilityChanged) { this._visibilityVersion = newVisibilityVersion; this.raycastEngine.cornerMarkers.set(null); } // hide, isolate, model, class and storey all resolve here; a resting pointer runs no pick to retire them
+        this._visibilityVersion = newVisibilityVersion;
+        if (visibilityChanged) this.raycastEngine.cornerMarkers.set(null); // hide, isolate, model, class and storey all resolve here; a resting pointer runs no pick to retire them (#12126)
         const colorOverrideGen = this.scene.getColorOverrideGeneration();
         const xrayVersion = this._xrayEpochs.update(options, selectedExpressIds, this._selection.getVersion());
         const partialEpochChanged =

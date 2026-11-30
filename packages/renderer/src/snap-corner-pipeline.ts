@@ -158,7 +158,7 @@ export class CornerBuildPipeline {
     const cand = this.candidates.get(piece);
     if (cand) {
       this.candidatePieces--;
-      this.candidateBytes -= 8 * (cand.corners.length + cand.edges.length);
+      this.candidateBytes -= candidateBytes(cand);
       this.candidates.delete(piece);
     }
     this.building.delete(piece);
@@ -289,7 +289,7 @@ export class CornerBuildPipeline {
         this.building.delete(piece);
         this.candidates.set(piece, cand);
         this.candidatePieces++; this.candidateBuilds++;
-        this.candidateBytes += 8 * (cand.corners.length + cand.edges.length);
+        this.candidateBytes += candidateBytes(cand);
       }
       while (!run.grid.addPieceStep(piece, cand)) if (over()) break;
       if (!run.grid.has(piece)) break;
@@ -303,4 +303,8 @@ export class CornerBuildPipeline {
     this.gridsStarted++;
     return new CornerGrid(key, ctx.camera, ctx.viewport, ctx.cell, ctx.clip);
   }
+}
+
+function candidateBytes(cand: PieceCandidates): number {
+  return 8 * (cand.corners.length + cand.edges.length);
 }

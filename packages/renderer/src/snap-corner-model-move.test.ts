@@ -75,6 +75,8 @@ describe('screen-corner search while another model is moved (#12125)', () => {
     assert.equal(pick().snapTarget?.expressId, 1000, 'the corner is found once its grid is built');
     assert.ok(renderer.cornerMarkers.get(), 'and its markers are published');
 
+    renderer.setModelTranslation(1, [0, 0, 0]);
+    assert.ok(renderer.cornerMarkers.get(), 'an unchanged placement (re-sent on every geometry update) is not a move');
     // The moving model (model 0) is previewed to a new place, as a Reposition hover does.
     renderer.setModelTranslation(0, [3, 0, 0]);
     assert.ok(renderer.cornerMarkers.get(), 'moving another model leaves the reference corner markers alone');

@@ -333,18 +333,21 @@ export class RaycastEngine {
      * Invalidate BVH cache (call when geometry changes)
      */
     invalidateBVHCache(): void {
-        this.cornerInventory = null;
-        this.flatIndex.invalidate();
+        this.invalidateRayIndex();
         this.screenCorners.clear();
         this.cornerMarkers.set(null);
     }
 
     /** A model was moved: the ray index and snap geometry are stale, the OTHER models' corner candidates are not. */
     modelMoved(modelIndex: number): void {
-        this.cornerInventory = null;
-        this.flatIndex.invalidate();
+        this.invalidateRayIndex();
         this.snapDetector.clearCache();
         if (this.screenCorners.modelMoved(modelIndex)) this.cornerMarkers.set(null);
+    }
+
+    private invalidateRayIndex(): void {
+        this.cornerInventory = null;
+        this.flatIndex.invalidate();
     }
 
     /** Diagnostic (#10264): CPU geometry the raycast index and its BVH still reference. */
@@ -360,8 +363,7 @@ export class RaycastEngine {
     /** Release this engine before discarding it; create a new engine to resume picking. */
     dispose(): void {
         this.unsubscribeEviction?.();
-        this.cornerInventory = null;
-        this.flatIndex.invalidate();
+        this.invalidateRayIndex();
         this.snapDetector.clearCache();
         this.screenCorners.clear();
         this.cornerMarkers.set(null);

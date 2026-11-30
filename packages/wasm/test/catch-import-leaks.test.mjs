@@ -76,12 +76,13 @@ for (const [name, dir] of bundles) {
       await load();
       const { parseMeshesViaPrePass } = await import(pathToFileURL(join(rootDir, 'scripts', 'lib', 'mesh-via-prepass.mjs')).href);
       const content = readFileSync(join(rootDir, 'rust', 'geometry', 'tests', 'fixtures', 'issue_4560_wall_roof_polygonal_cutters.ifc'), 'utf8');
-      let calls = 0;
       const warn = console.warn;
       console.warn = () => {}; // the engine logs each caught callback error
       try {
         // Installing a callback resets its rate limit, so each batch reports once.
+        // The fixture meshes in one batch, so every run calls the callback once.
         assertNoLeak(table, 'setGeometryProgressCallback', () => {
+          let calls = 0;
           wasm.setGeometryProgressCallback(() => { calls++; throw new Error('progress'); });
           const engine = new wasm.IfcAPI();
           try {
@@ -90,11 +91,11 @@ for (const [name, dir] of bundles) {
             engine.free();
             wasm.setGeometryProgressCallback(undefined);
           }
+          assert.equal(calls, 1, 'the batch invoked the throwing callback');
         });
       } finally {
         console.warn = warn;
       }
-      assert.equal(calls, 36, 'every batch invoked the throwing callback');
     });
 
     it('successful calls release their slots', async () => {

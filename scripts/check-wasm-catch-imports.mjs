@@ -133,10 +133,11 @@ function leakingImports(glue, wasm, allowed = []) {
   }).map(({ name }) => ({ name, statement: caught.get(name) }));
 }
 
-// js-sys catch functions that return a value, called directly, or imported
-// under another name the call pattern would miss. Test files, whose bundles
-// never ship, and the two modules that wrap them are exempt.
-const DIRECT = /\bReflect::(?:get\w*|apply|construct)\(|\.call[0-9]\(|\bJSON::(?:parse|stringify\w*)\(|\btry_iter\(|\b(?:Reflect|JSON|try_iter)\s+as\s+\w/;
+// js-sys catch functions that return a value: any use of their path (a call,
+// a `use ... as` of the function, a function pointer), any alias of their
+// owner, and method-syntax calls. Test files, whose bundles never ship, and
+// the two modules that wrap them are exempt.
+const DIRECT = /\bReflect::(?:get\w*|apply|construct)\b|\bJSON::(?:parse|stringify\w*)\b|\btry_iter\b|\b(?:Reflect|JSON)\s+as\b|\.call[0-9]\(/;
 const SOURCES = ['rust/wasm-bindings/src', 'rust/diff-wasm/src', 'rust/rhino-wasm/src', 'rust/geometry/src', 'rust/processing/src'];
 const EXEMPT = /(?:^|\/)(?:js_catch|js_sequence)\.rs$|_tests?\.rs$|(?:^|\/)tests?\.rs$|\/tests?\//;
 

@@ -88,6 +88,14 @@ test('a bundle without caught externref imports passes', () => {
   assert.equal(run.status, 0);
 });
 
+test('fails closed on a glue layout it cannot parse', () => {
+  const run = check('pkg', 'function handleError(f, args) { try { return f.apply(this, args); } catch (e) {} }\n'
+    + 'export function __wbg_leak_0123456789abcdef() { return handleError(function (arg0) { return host(arg0); }, arguments); }\n');
+  assert.equal(run.stdout, '');
+  assert.equal(run.status, 1);
+  assert.match(run.errors.join('\n'), /no caught import parsed/);
+});
+
 test('fails on direct js-sys catch calls in Rust source, not comments, lookalikes or exempt files', () => {
   const direct = [
     'let a = js_sys::Reflect::get(&o, &k)?;',

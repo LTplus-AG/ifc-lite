@@ -312,6 +312,14 @@ describe('BcfApiClient.getExtensions', () => {
     expect(fromV21).toEqual({ users: ['b@example.com'], user_id_type: ['b@example.com'] });
   });
 
+  it("prefers the version's own name when a server sends both", async () => {
+    const both = { users: [], user_id_type: ['legacy@example.com'] };
+    const v3 = mockFetch(() => jsonResponse(both));
+    expect((await new BcfApiClient({ baseUrl: 'https://host/bcf', version: '3.0', fetchFn: v3.fetchFn }).getExtensions('p1')).user_id_type).toEqual([]);
+    const v21 = mockFetch(() => jsonResponse(both));
+    expect((await new BcfApiClient({ baseUrl: 'https://host/bcf', fetchFn: v21.fetchFn }).getExtensions('p1')).users).toEqual(['legacy@example.com']);
+  });
+
   it('leaves extensions that name no users as the server sent them', async () => {
     const { fetchFn } = mockFetch(() => jsonResponse({ topic_type: ['Issue'] }));
     expect(await new BcfApiClient({ baseUrl: 'https://host/bcf', fetchFn }).getExtensions('p1')).toEqual({ topic_type: ['Issue'] });

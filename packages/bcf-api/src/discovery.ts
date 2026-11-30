@@ -17,42 +17,47 @@ export interface NegotiateBcfVersionOptions {
   fetchFn?: FetchLike;
 }
 
-/**
- * BCF API version ids a server lists. 2.1 servers list theirs at
- * `{base}/versions` (BCF API 2.1 §3.1). A 3.0 server need not serve that
- * resource: it lists every OpenCDE API it hosts in the Foundation API's
- * `/foundation/versions` (BCF API 3.0 §1.1, Foundation API §2.1), consulted
- * only when `{base}/versions` gave no answer. Both are public resources, so
- * no credentials are sent.
- */
-async function listedBcfVersions(baseUrl: string, fetchFn: FetchLike | undefined): Promise<string[]> {
+/** Version ids at `{base}/versions`, where 2.1 servers list theirs (BCF API 2.1 §3.1). */
+async function bcfListing(baseUrl: string, fetchFn: FetchLike | undefined): Promise<string[]> {
   try {
-    const versions = await new BcfApiClient({ baseUrl, fetchFn }).getVersions();
-    return versions.map((entry) => entry.version_id);
+    return (await new BcfApiClient({ baseUrl, fetchFn }).getVersions()).map((entry) => entry.version_id);
   } catch {
-    // No BCF listing here (404, an SPA's HTML, CORS); try the Foundation one.
+    // Any failure means "lists nothing here": a 404, an SPA's HTML, CORS, and
+    // also a 5xx, which 2.1 servers without this optional resource send too.
+    return [];
   }
-  // Guessing a server base for a base not ending in `/bcf` would match the
-  // server's 3.0 entry to a base it does not serve.
+}
+
+/**
+ * BCF version ids in the Foundation API's `/foundation/versions`, where a
+ * 3.0 server lists itself and need not serve `{base}/versions` (BCF API 3.0
+ * §1.1, Foundation API §2.1). Only read beside a base ending in `/bcf`:
+ * guessing a server base for any other base would match the server's 3.0
+ * entry to a base it does not serve.
+ */
+async function foundationListing(baseUrl: string, fetchFn: FetchLike | undefined): Promise<string[]> {
   const root = bcfServerRoot(baseUrl);
   if (root === undefined) return [];
   try {
     const versions = await getFoundationVersions({ baseUrl: root, fetchFn });
     return versions.filter((entry) => entry.api_id === 'bcf').map((entry) => entry.version_id);
   } catch {
-    // Neither listing answered: the caller falls back to the default version.
+    // No Foundation listing: the default version applies.
     return [];
   }
 }
 
 /**
- * Pick the BCF API version to speak to a server: 3.0 when it lists 3.0,
- * otherwise 2.1. A server that lists neither, or no versions at all, gets
- * 2.1, the version this client spoke before it negotiated. Pass the result
- * as `BcfApiClient`'s `version`.
+ * Pick the BCF API version to speak to a server: 3.0 when either listing
+ * names it, otherwise 2.1. A server that lists neither, or no versions at
+ * all, gets 2.1, the version this client spoke before it negotiated. Both
+ * listings are public, so no credentials are sent. Pass the result as
+ * `BcfApiClient`'s `version`.
  */
 export async function negotiateBcfVersion(options: NegotiateBcfVersionOptions): Promise<string> {
-  const listed = await listedBcfVersions(normalizeBcfBaseUrl(options.baseUrl), options.fetchFn);
+  const baseUrl = normalizeBcfBaseUrl(options.baseUrl);
+  const listed = await bcfListing(baseUrl, options.fetchFn);
+  if (!listed.includes('3.0')) listed.push(...(await foundationListing(baseUrl, options.fetchFn)));
   return SUPPORTED_BCF_VERSIONS.find((version) => listed.includes(version)) ?? DEFAULT_BCF_VERSION;
 }
 
@@ -140,7 +145,14 @@ export function resolveBcfBaseUrl<T>(
 export function discoverBcfService(
   options: DiscoverBcfServiceOptions,
 ): Promise<BcfServiceDiscovery> {
-  return resolveBcfBaseUrl(options.baseUrl, async (baseUrl) => {
+  let candidates = bcfBaseUrlCandidates(options.baseUrl);
+  // A given 3.0 reads /auth from the Foundation API at the server base, which
+  // answers alike for every candidate and so cannot tell them apart: a
+  // pathless address then means the conventional /bcf mount.
+  if (options.version === '3.0' && candidates.length > 1) {
+    candidates = candidates.filter((candidate) => bcfServerRoot(candidate) !== undefined);
+  }
+  return resolveApiBaseUrl(candidates, async (baseUrl) => {
     const version =
       options.version ?? (await negotiateBcfVersion({ baseUrl, fetchFn: options.fetchFn }));
     const client = new BcfApiClient({ baseUrl, version, fetchFn: options.fetchFn });

@@ -90,7 +90,7 @@ export interface LocalBcfQuirks {
   /** Serve at most this many topics per list request, whatever `$top` asks for (a silent server-side cap). */
   maxTop?: number;
   /**
-   * BCF API versions served under `/bcf/{version}` and listed at `/bcf/versions` (default `['2.1']`).
+   * BCF API versions served under `/bcf/{version}` (default `['2.1']`), listed at `/bcf/versions` when 2.1 is among them.
    * 3.0 moves `/auth` and `/current-user` to the Foundation API (`/foundation/1.0/...`), names the
    * extensions' users `users`, and gives topics a `server_assigned_id`.
    */
@@ -165,7 +165,10 @@ export async function startLocalBcfServer(options: LocalBcfQuirks & { port?: num
     if (authPaths.has(url.pathname)) {
       json(response, { oauth2_auth_url: `${baseUrl}/oauth/authorize`, oauth2_token_url: `${baseUrl}/oauth/token` }); return;
     }
-    if (url.pathname === '/bcf/versions') { json(response, { versions: versions.map(version_id => ({ version_id })) }); return; }
+    // `/bcf/versions` is 2.1's (BCF API 2.1 §3.1); a 3.0-only server lists itself in /foundation/versions alone.
+    if (url.pathname === '/bcf/versions' && versions.includes('2.1')) {
+      json(response, { versions: versions.map(version_id => ({ version_id })) }); return;
+    }
     if (speaks30 && url.pathname === '/foundation/versions') {
       json(response, { versions: [{ api_id: 'foundation', version_id: '1.0' }, ...versions.map(version_id => ({ api_id: 'bcf', version_id }))] }); return;
     }

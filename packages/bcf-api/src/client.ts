@@ -130,8 +130,11 @@ export class BcfApiClient extends FoundationApiClient {
       `/projects/${encodeURIComponent(projectId)}/extensions`,
       request,
     );
-    // 2.1 names the assignable users `user_id_type`, 3.0 `users`.
-    const users = extensions.users ?? extensions.user_id_type;
+    // 2.1 names the assignable users `user_id_type`, 3.0 `users`; the
+    // version's own name wins when a server sends both.
+    const users = this.version === '3.0'
+      ? extensions.users ?? extensions.user_id_type
+      : extensions.user_id_type ?? extensions.users;
     return users === undefined ? extensions : { ...extensions, users, user_id_type: users };
   }
 

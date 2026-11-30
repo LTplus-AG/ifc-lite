@@ -196,6 +196,7 @@ describe('discoverBcfService', () => {
       'https://myspace.bimcollab.com/versions',
       'https://myspace.bimcollab.com/2.1/auth',
       'https://myspace.bimcollab.com/bcf/versions',
+      'https://myspace.bimcollab.com/foundation/versions',
       'https://myspace.bimcollab.com/bcf/2.1/auth',
     ]);
   });
@@ -209,6 +210,7 @@ describe('discoverBcfService', () => {
     expect(discovered.baseUrl).toBe('https://myspace.bimcollab.com/bcf');
     expect(urls).toEqual([
       'https://myspace.bimcollab.com/bcf/versions',
+      'https://myspace.bimcollab.com/foundation/versions',
       'https://myspace.bimcollab.com/bcf/2.1/auth',
     ]);
   });
@@ -239,6 +241,17 @@ describe('discoverBcfService', () => {
       'https://myspace.bimcollab.com/foundation/versions',
       'https://myspace.bimcollab.com/foundation/1.0/auth',
     ]);
+  });
+
+  it('settles a pathless address on /bcf for a given 3.0, whose /auth cannot tell candidates apart', async () => {
+    const urls: string[] = [];
+    const fetchFn: FetchLike = async (url) => {
+      urls.push(url);
+      return new URL(url).pathname === '/foundation/1.0/auth' ? json(NEXUS_AUTH) : new Response('', { status: 404 });
+    };
+    const discovered = await discoverBcfService({ baseUrl: 'https://cde.example.com', version: '3.0', fetchFn });
+    expect(discovered.baseUrl).toBe('https://cde.example.com/bcf');
+    expect(urls).toEqual(['https://cde.example.com/foundation/versions', 'https://cde.example.com/foundation/1.0/auth']);
   });
 
   it('negotiates 3.0 and returns the Foundation API /auth document', async () => {
@@ -275,6 +288,7 @@ describe('resolveBcfServiceBaseUrl', () => {
       'https://myspace.bimcollab.com/versions',
       'https://myspace.bimcollab.com/2.1/auth',
       'https://myspace.bimcollab.com/bcf/versions',
+      'https://myspace.bimcollab.com/foundation/versions',
       'https://myspace.bimcollab.com/bcf/2.1/auth',
     ]);
   });
@@ -308,10 +322,25 @@ describe('negotiateBcfVersion', () => {
     expect(urls).toEqual(['https://host/bcf/versions']);
   });
 
-  it('keeps 2.1 when /bcf/versions lists only 2.1 (BIMcollab Nexus)', async () => {
+  it('keeps 2.1 when /bcf/versions lists only 2.1 and no Foundation listing names 3.0 (BIMcollab Nexus)', async () => {
     const { fetchFn, urls } = nexusFetch();
     expect(await negotiateBcfVersion({ baseUrl: 'https://myspace.bimcollab.com/bcf', fetchFn })).toBe('2.1');
-    expect(urls).toEqual(['https://myspace.bimcollab.com/bcf/versions']);
+    expect(urls).toEqual(['https://myspace.bimcollab.com/bcf/versions', 'https://myspace.bimcollab.com/foundation/versions']);
+  });
+
+  it('finds 3.0 in /foundation/versions when /bcf/versions answers with nothing usable', async () => {
+    for (const bcfVersions of [{}, { versions: [] }, { versions: [{ version_id: '2.1' }] }]) {
+      const { fetchFn } = listings({
+        '/bcf/versions': bcfVersions,
+        '/foundation/versions': { versions: [{ api_id: 'bcf', version_id: '3.0' }] },
+      });
+      expect(await negotiateBcfVersion({ baseUrl: 'https://host/bcf', fetchFn })).toBe('3.0');
+    }
+  });
+
+  it('treats a 5xx listing as no listing, as 2.1 servers without /versions send one', async () => {
+    const fetchFn: FetchLike = async () => new Response('unhandled', { status: 500 });
+    expect(await negotiateBcfVersion({ baseUrl: 'https://host/bcf', fetchFn })).toBe('2.1');
   });
 
   it('finds a 3.0 server that lists itself only in /foundation/versions', async () => {

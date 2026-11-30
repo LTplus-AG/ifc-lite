@@ -53,7 +53,8 @@ function defaultEnvironment(): BridgeEnvironment {
   return {
     target,
     listen: (listener) => {
-      const handler = (event: MessageEvent) => listener(event);
+      // A DOM MessagePort is a PortLike at runtime; its handler's event type is wider than the protocol needs.
+      const handler = (event: MessageEvent) => listener({ origin: event.origin, source: event.source, data: event.data, ports: event.ports as readonly unknown[] as readonly PortLike[] });
       window.addEventListener('message', handler);
       return () => window.removeEventListener('message', handler);
     },

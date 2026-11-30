@@ -70,9 +70,14 @@ fn ignores_a_macos_sidecar_beside_the_model() {
 /// Set the "encrypted" general-purpose flag (bit 0) on the entry named
 /// `name`, in its local header (flags at +6) and central record (flags at +8).
 fn mark_encrypted(mut zip: Vec<u8>, name: &str) -> Vec<u8> {
-    for (sig, flags_at, name_at) in [([0x50u8, 0x4b, 0x03, 0x04], 6, 30), ([0x50, 0x4b, 0x01, 0x02], 8, 46)] {
-        let pos = (0..zip.len() - 4)
-            .find(|&p| zip[p..p + 4] == sig && zip.get(p + name_at..).is_some_and(|s| s.starts_with(name.as_bytes())))
+    // (signature, flags offset, name-length offset, name offset)
+    for (sig, flags_at, len_at, name_at) in [([0x50u8, 0x4b, 0x03, 0x04], 6, 26, 30), ([0x50, 0x4b, 0x01, 0x02], 8, 28, 46)] {
+        let names = |p: usize| {
+            let len = usize::from(u16::from_le_bytes([zip[p + len_at], zip[p + len_at + 1]]));
+            zip.get(p + name_at..p + name_at + len) == Some(name.as_bytes())
+        };
+        let pos = (0..zip.len().saturating_sub(name_at))
+            .find(|&p| zip[p..p + 4] == sig && names(p))
             .expect("record for the entry");
         zip[pos + flags_at] |= 1;
     }
@@ -85,10 +90,12 @@ fn mark_encrypted(mut zip: Vec<u8>, name: &str) -> Vec<u8> {
 /// what they accept.
 #[test]
 fn an_encrypted_entry_refuses_the_archive_as_the_browser_does() {
-    let zip = mark_encrypted(make_zip(&[("model.ifc", STEP), ("docs/private.pdf", "secret")]), "docs/private.pdf");
-    assert!(matches!(unwrap_ifczip(&zip, BIG).unwrap_err(), IfcZipError::Corrupt(_)));
-    let locked = mark_encrypted(make_zip(&[("model.ifc", STEP)]), "model.ifc");
-    assert!(matches!(unwrap_ifczip(&locked, BIG).unwrap_err(), IfcZipError::Corrupt(_)));
+    let refused = |zip: &[u8]| {
+        let err = unwrap_ifczip(zip, BIG).unwrap_err();
+        assert!(matches!(&err, IfcZipError::Corrupt(m) if m.contains("Password required")), "{err:?}");
+    };
+    refused(&mark_encrypted(make_zip(&[("model.ifc", STEP), ("docs/private.pdf", "secret")]), "docs/private.pdf"));
+    refused(&mark_encrypted(make_zip(&[("model.ifc", STEP)]), "model.ifc"));
 }
 
 #[test]

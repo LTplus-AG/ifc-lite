@@ -11,6 +11,7 @@ import { writeFile } from 'node:fs/promises';
 import { logger } from '../logger.js';
 import { createHeadlessContext } from '../loader.js';
 import { getFlag, getAllFlags, hasFlag, fatal, printJson } from '../output.js';
+import { orFatal, parseNumberText } from './create-number-flags.js';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { StepExporter } from '@ifc-lite/export';
 import { extractPropertiesOnDemand, extractQuantitiesOnDemand } from '@ifc-lite/parser';
@@ -47,8 +48,8 @@ export async function generateSpacesCommand(args: string[]): Promise<void> {
   const storeyArg = getFlag(args, '--storey');
   const snapArg = getFlag(args, '--snap') ?? 'auto';
   const heightArg = getFlag(args, '--height') ?? 'auto';
-  const minArea = Number(getFlag(args, '--min-area') ?? '0.5');
-  const topHeight = Number(getFlag(args, '--top-height') ?? '3');
+  const minArea = orFatal(() => parseNumberText('--min-area', getFlag(args, '--min-area') ?? '0.5'));
+  const topHeight = orFatal(() => parseNumberText('--top-height', getFlag(args, '--top-height') ?? '3'));
   const namePattern = getFlag(args, '--name-pattern');
   const predefinedType = getFlag(args, '--predefined-type');
   const boundaryArg = (getFlag(args, '--boundary') ?? 'inner') as 'center' | 'inner' | 'outer';
@@ -88,10 +89,9 @@ export async function generateSpacesCommand(args: string[]): Promise<void> {
     }
   }
 
-  const snap = snapArg === 'auto' ? 'auto' : Number(snapArg);
-  const height = heightArg === 'auto' ? 'auto' : Number(heightArg);
-  if (snap !== 'auto' && !Number.isFinite(snap)) fatal('--snap must be a number (metres) or "auto"');
-  if (height !== 'auto' && !Number.isFinite(height)) fatal('--height must be a number (metres) or "auto"');
+  // Exact numbers only: `Number('')` is 0 and a decimal comma is not a number.
+  const snap = snapArg === 'auto' ? 'auto' : orFatal(() => parseNumberText('--snap (metres, or "auto")', snapArg));
+  const height = heightArg === 'auto' ? 'auto' : orFatal(() => parseNumberText('--height (metres, or "auto")', heightArg));
   if (!Number.isFinite(minArea) || minArea < 0) fatal('--min-area must be a non-negative number');
   if (!Number.isFinite(topHeight) || topHeight <= 0) fatal('--top-height must be a positive number (metres)');
 

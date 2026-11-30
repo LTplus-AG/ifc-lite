@@ -12,15 +12,15 @@
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { MessagePort } from 'node:worker_threads';
-import { PROTOCOL_VERSION, type PortLike } from '@ifc-lite/host-protocol';
+import type { PortLike } from '@ifc-lite/host-protocol';
 import { resetHostViewsForTests } from '@/lib/host-view/host-view-bridge';
 import { startHostBridge, type BridgedHandle, type BridgeEnvironment } from './post-message-bridge';
 
 const HOST = 'https://host.example';
 const HELLO = { target: 'ifc-lite-viewer', type: 'hello', protocol: { major: 2, minor: 0 } };
 const ALL = ['view.apply', 'view.capture', 'view.saved', 'clash.run', 'clash.decisions', 'connection.resume'];
-/** The viewer's own version, as it answers. */
-const OWN = { ...PROTOCOL_VERSION };
+/** The version the viewer answers with, pinned on the wire (not read from the package constant, so a wrong constant fails here). */
+const OWN = { major: 2, minor: 1 };
 
 let posted: Array<{ type: string; payload: unknown }>;
 let deliver: (event: { origin: string; source: unknown; data: unknown; ports?: readonly PortLike[] }) => void;

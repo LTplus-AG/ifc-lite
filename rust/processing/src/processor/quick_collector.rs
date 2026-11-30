@@ -73,14 +73,21 @@ impl QuickCollector {
     /// for the bootstrap a spatial container becomes a node and a spatial
     /// relationship becomes a link; anything else is ignored.
     pub(super) fn observe(&mut self, content: &[u8], id: u32, type_name: &str, start: usize, end: usize) {
-        if self.storeys && keyword_eq(type_name, "IFCBUILDINGSTOREY") {
-            self.storey_spans.push((id, start, end));
-        }
+        let storey = |name| keyword_eq(name, "IFCBUILDINGSTOREY");
         if !self.bootstrap {
+            // Storeys only (`for_features` builds no collector for neither).
+            if storey(type_name) {
+                self.storey_spans.push((id, start, end));
+            }
             return;
         }
         // Case-insensitive check without allocating a new uppercase string.
         if is_quick_spatial_type_ci(type_name) {
+            // A storey is a spatial container, so with the bootstrap on the
+            // storey test runs only on those records.
+            if self.storeys && storey(type_name) {
+                self.storey_spans.push((id, start, end));
+            }
             self.nodes
                 .entry(id)
                 .or_insert_with(|| spatial_node_entry(&content[start..end], type_name, id));

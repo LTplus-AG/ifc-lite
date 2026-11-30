@@ -281,7 +281,7 @@ fn scan_phase<'c>(content: &'c [u8], req: &ProcessingRequest) -> Scanned<'c> {
         building_index,
     );
 
-    // Also run for `Features::model_structure` (see `scan`); kept for the bootstrap only.
+    // Also run for `Features::model_structure` (`QuickCollector::for_features`); kept for the bootstrap only.
     let storey_spans = quick.as_mut().map(QuickCollector::take_storey_spans).unwrap_or_default();
     let quick = quick.filter(QuickCollector::builds_bootstrap);
     let defer_style_updates = req.batching.fast_first

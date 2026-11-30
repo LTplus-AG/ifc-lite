@@ -57,11 +57,16 @@ export class SessionTable {
     return this.build(scope, false);
   }
 
-  /** The 2026-07-28 server for this principal, built on first use. */
-  principal(scope: AuthScope): Promise<Session | Refusal> {
+  /** This principal's 2026-07-28 server, if it has one; synchronous, so nothing can reclaim it before the caller marks it busy. */
+  existingPrincipal(scope: AuthScope): Session | undefined {
     for (const session of this.sessions.values()) {
-      if (session.stateless && sameScope(session.scope, scope)) return Promise.resolve(session);
+      if (session.stateless && sameScope(session.scope, scope)) return session;
     }
+    return undefined;
+  }
+
+  /** Builds this principal's 2026-07-28 server; concurrent first requests share the build. */
+  buildPrincipal(scope: AuthScope): Promise<Session | Refusal> {
     const pending = this.principalBuilds.find((b) => sameScope(b.scope, scope));
     if (pending) return pending.session;
     const entry = { scope, session: this.build(scope, true) };
@@ -131,7 +136,11 @@ export async function busy<R>(session: Session, run: () => Promise<R>): Promise<
   }
 }
 
-export function refuseSession(res: ServerResponse, why: Refusal): void {
+export function refuseSession(res: ServerResponse, why: Refusal, stateless = false): void {
+  if (why === 'capacity' && stateless) {
+    // No session to DELETE on this revision: the client can only wait.
+    return sendJson(res, 503, { error: 'session-capacity', message: 'The server is at its session limit and no idle server can be ended safely. Retry later.' });
+  }
   if (why === 'capacity') return sendSessionCapacity(res);
   sendJson(res, 500, { error: 'sessionFactory must construct the MCPServer with the provided sessionId (createMCPServer({ sessionId }))' });
 }

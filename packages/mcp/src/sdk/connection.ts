@@ -21,10 +21,11 @@ import { classifyEra } from './era.js';
 import type { LoopbackSink } from './loopback-transport.js';
 import { ProtocolSession, type ProtocolDomain } from './protocol-session.js';
 
-function isCancelFor(message: JsonRpcMessage, session: ProtocolSession): boolean {
-  if (!isJsonRpcNotification(message) || message.method !== 'notifications/cancelled') return false;
+/** The request id an envelope-less `notifications/cancelled` names, if it is one. */
+function cancelledId(message: JsonRpcMessage): string | number | undefined {
+  if (!isJsonRpcNotification(message) || message.method !== 'notifications/cancelled') return undefined;
   const id = (message.params as { requestId?: unknown } | undefined)?.requestId;
-  return (typeof id === 'string' || typeof id === 'number') && session.isWaiting(id);
+  return typeof id === 'string' || typeof id === 'number' ? id : undefined;
 }
 
 export class ProtocolConnection {
@@ -51,8 +52,11 @@ export class ProtocolConnection {
       this.modern ??= new ProtocolSession(this.domain, this.sink, 'modern');
       return this.modern.deliver(message);
     }
-    // A cancel without an envelope goes to whichever session runs the request it names.
-    return (this.modern && isCancelFor(message, this.modern) ? this.modern : this.legacy).deliver(message);
+    // A cancel without an envelope is a 2025 client's, unless only a
+    // 2026-07-28 request on this connection has the id it names.
+    const id = cancelledId(message);
+    const toModern = id !== undefined && this.modern?.isWaiting(id) && !this.legacy.isWaiting(id);
+    return (toModern && this.modern ? this.modern : this.legacy).deliver(message);
   }
 
   /**

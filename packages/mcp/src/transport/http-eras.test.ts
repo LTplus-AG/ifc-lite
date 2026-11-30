@@ -20,6 +20,9 @@ import { BearerTokenAuth, HttpTransport, type SessionFactory } from './http.js';
 const MODERN = '2026-07-28';
 const ALICE: AuthScope = { scopes: ['read', 'mutate'], user: 'alice' };
 const MALLORY: AuthScope = { scopes: ['read', 'mutate'], user: 'mallory' };
+// Two CLI-style tokens: identical permissions, told apart only by the per-token session the CLI assigns.
+const TOKEN_A: AuthScope = { scopes: ['read', 'mutate'], session: 'token-a' };
+const TOKEN_B: AuthScope = { scopes: ['read', 'mutate'], session: 'token-b' };
 
 const MODEL = `ISO-10303-21;
 HEADER;
@@ -71,7 +74,7 @@ async function start(opts: { maxSessions?: number; dir?: string; tools?: () => T
   const transport = new HttpTransport({
     port: 0,
     host: '127.0.0.1',
-    authenticator: new BearerTokenAuth(new Map([['alice-token', ALICE], ['mallory-token', MALLORY]])),
+    authenticator: new BearerTokenAuth(new Map([['alice-token', ALICE], ['mallory-token', MALLORY], ['a-token', TOKEN_A], ['b-token', TOKEN_B]])),
     sessionFactory: factory,
     maxSessions: opts.maxSessions,
   });
@@ -140,6 +143,15 @@ describe('HttpTransport: 2026-07-28 requests', () => {
     expect(f.builds.map((b) => b.scope.user)).toEqual(['alice', 'mallory']);
   });
 
+  it('tokens with the same permissions but their own session id never share a server', async () => {
+    const file = join(dir, 'building.ifc');
+    await writeFile(file, MODEL, 'utf-8');
+    expect((await call(f.port, 'a-token', 'model_load', { file_path: file, model_id: 'a-model' })).result?.isError).not.toBe(true);
+    const other = await call(f.port, 'b-token', 'model_list');
+    expect(JSON.stringify(other.result?.structuredContent)).not.toContain('a-model');
+    expect(f.builds.map((b) => b.scope.session)).toEqual(['token-a', 'token-b']);
+  });
+
   it('a 2025 session and a principal server are separate, and 2025 still works', async () => {
     const init = await post(f.port, 'alice-token', JSON.stringify({
       jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'old', version: '0' } },
@@ -193,6 +205,9 @@ describe('HttpTransport: 2026-07-28 requests', () => {
       const res = await fetch(`http://127.0.0.1:${f.port}/`, { method, headers: { Authorization: 'Bearer alice-token', 'MCP-Protocol-Version': MODERN } });
       expect(res.status, method).toBe(405);
     }
+    // A version we do not serve is not a 2026-07-28 client: the 2025 answer stands.
+    const junk = await fetch(`http://127.0.0.1:${f.port}/`, { method: 'GET', headers: { Authorization: 'Bearer alice-token', 'MCP-Protocol-Version': 'latest' } });
+    expect(junk.status).toBe(400);
   });
 
   it('refuses without a token, before building anything', async () => {
@@ -218,7 +233,10 @@ describe('HttpTransport: 2026-07-28 principal servers', () => {
       expect((await post(f.port, 'alice-token', modernBody('tools/list'))).status).toBe(200);
       const refused = await post(f.port, 'mallory-token', modernBody('tools/list'));
       expect(refused.status).toBe(503);
-      expect(((await refused.json()) as { error: string }).error).toBe('session-capacity');
+      const body = (await refused.json()) as { error: string; message: string };
+      expect(body.error).toBe('session-capacity');
+      // No DELETE advice: this revision has no session to end.
+      expect(body.message).not.toContain('DELETE');
       // Alice's server is still there.
       expect((await post(f.port, 'alice-token', modernBody('tools/list'))).status).toBe(200);
       expect(f.builds).toHaveLength(1);
@@ -255,6 +273,9 @@ describe('HttpTransport: 2026-07-28 principal servers', () => {
       // Without a progress token the answer is plain JSON even though SSE is accepted.
       const plain = await post(f.port, 'alice-token', modernBody('tools/call', { name: 'step', arguments: {} }));
       expect(plain.headers.get('content-type')).toContain('application/json');
+      // Any other method stays JSON, so its error keeps its HTTP status.
+      const unknown = await post(f.port, 'alice-token', modernBody('logging/setLevel', { level: 'debug' }, { progressToken: 'q' }));
+      expect(unknown.status).toBe(404);
 
       const abort = new AbortController();
       const pending = post(f.port, 'alice-token', modernBody('tools/call', { name: 'wait', arguments: {} }), {}, abort.signal).catch(() => null);

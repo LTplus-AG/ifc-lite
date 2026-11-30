@@ -117,6 +117,21 @@ describe('2026-07-28 requests without initialize', () => {
     }
   });
 
+  it('an envelope-less cancel whose id both eras use goes to the 2025 request', async () => {
+    const { server, aborted } = build();
+    await server.handleMessage({ jsonrpc: '2.0', id: 'i', method: 'initialize', params: { protocolVersion: PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: 't', version: '0' } } });
+    const modernCall = server.handleMessage({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'wait', arguments: {}, _meta: envelope() } });
+    const legacyCall = server.handleMessage({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'wait', arguments: {} } });
+    await server.handleMessage({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 7 } });
+    expect(await legacyCall).toBeNull();
+    expect(aborted()).toBe(true);
+    // The 2026-07-28 call is still running; its own enveloped cancel ends it.
+    const still = await Promise.race([modernCall.then(() => 'settled'), new Promise((r) => setTimeout(() => r('pending'), 20))]);
+    expect(still).toBe('pending');
+    await server.handleMessage({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 7, _meta: envelope() } });
+    expect(await modernCall).toBeNull();
+  });
+
   it('detach ends 2026-07-28 calls in flight', async () => {
     const { server, modern } = build();
     const pending = modern('tools/call', { name: 'wait', arguments: {} });

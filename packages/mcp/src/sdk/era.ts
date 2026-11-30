@@ -27,7 +27,7 @@ import { errorResponse } from '../protocol/jsonrpc.js';
 
 const FIRST_MODERN_VERSION = '2026-07-28';
 /** Whether `version` is a revision without the initialize handshake. */
-export const isModern = (version: string) => version >= FIRST_MODERN_VERSION;
+const isModern = (version: string) => version >= FIRST_MODERN_VERSION;
 const newestFirst = (versions: string[]) => versions.sort().reverse();
 
 /** Revisions served per request, newest first: `server/discover` lists these. */

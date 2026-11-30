@@ -215,10 +215,12 @@ export class HttpTransport {
     }
 
     // A POST still uploading its body counts as in flight for the session it
-    // names (same scope only), so an `initialize` at the cap cannot reclaim it
-    // between the headers and the last byte.
+    // names (same scope only), or for its principal's server when it names
+    // 2026-07-28, so an `initialize` at the cap cannot reclaim either between
+    // the headers and the last byte.
     const named = this.sessions.legacy(sessionId);
-    const body = await readBody(req, this.opts.maxBodyBytes ?? 32 * 1024 * 1024, named && sameScope(named.scope, scope) ? named : undefined);
+    const holder = isModernHeader(req) ? this.sessions.existingPrincipal(scope) : named && sameScope(named.scope, scope) ? named : undefined;
+    const body = await readBody(req, this.opts.maxBodyBytes ?? 32 * 1024 * 1024, holder);
     const message = parseMessage(body);
     if (!message) {
       res.statusCode = 400;
@@ -233,9 +235,8 @@ export class HttpTransport {
       // A 2026-07-28 notification needs nothing from us: cancelling is closing the request's stream.
       if (!('id' in message)) { res.statusCode = 202; res.end(); return; }
       // Any Mcp-Session-Id is ignored: this revision has no sessions.
-      const principal = await this.sessions.principal(scope);
-      if (typeof principal === 'string') return refuseSession(res, principal);
-      principal.lastSeen = Date.now();
+      const principal = this.sessions.existingPrincipal(scope) ?? await this.sessions.buildPrincipal(scope);
+      if (typeof principal === 'string') return refuseSession(res, principal, true);
       return serveStateless(principal.server, message, req, res, (run) => busy(principal, run));
     }
 

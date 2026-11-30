@@ -38,6 +38,9 @@ struct SpanFrame {
 /// local ±y and ±z of each span. Open paths get flat end caps. Where a shared
 /// joint section cannot serve both spans ([`splits_at`]), the tube splits into
 /// capped pieces, each run on by a half-width so they overlap at that joint.
+/// Splits happen only on degenerate input (a leg shorter than the tube is
+/// wide, a fold, a twisting `Axis` frame); there the run-on shows as a short
+/// stub on a gentle turn, and a turn past 90° keeps a small notch outside.
 pub(super) fn tube_mesh(points: &[Point3<f64>], axis: Option<Vector3<f64>>, half_width: f64) -> Mesh {
     let mut points: Vec<_> = points
         .iter()
@@ -83,9 +86,8 @@ pub(super) fn tube_mesh(points: &[Point3<f64>], axis: Option<Vector3<f64>>, half
     } else {
         [0].into_iter().chain(splits.iter().copied()).chain([n - 1]).collect()
     };
-    // A piece ending at a split runs on a half-width past the joint, covering
-    // the outside of the turn its square end would leave open (a gentle turn
-    // shows the run-on as a short stub instead).
+    // A piece ending at a split runs on a half-width past the joint, so the
+    // pieces overlap there (see the trade-off on `tube_mesh`).
     let run_on = |joint: usize| if splits.contains(&(joint % n)) { half_width } else { 0.0 };
     for piece in bounds.windows(2) {
         let mut piece_points: Vec<_> = (piece[0]..=piece[1]).map(|i| points[i % n]).collect();

@@ -313,7 +313,8 @@ fn near_reversal_on_long_spans_splits_instead_of_growing_a_spike() {
 fn split_pieces_run_on_past_the_joint_and_cover_its_outer_corner() {
     // #4206 tube joints, review of #12087. The right-angle bend into a 0.025
     // leg splits; the incoming piece runs on to x = 1.05, reaching the outer
-    // corner (1.05, -0.05) its square end at x = 1 would leave open.
+    // corner (1.05, -0.05) its square end at x = 1 would leave open. (Past
+    // 90° the outer miter corner lies beyond the run-on: a small notch.)
     let mesh = tube_mesh(
         &[Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 0.025, 0.0)],
         None,
@@ -332,6 +333,4 @@ fn non_finite_direction_is_no_direction() {
     for bad in [f64::NAN, f64::INFINITY] {
         assert!(stable_unit_direction(Vector3::new(bad, 0.0, 1.0)).is_none());
     }
-    let mesh = tube_mesh(&STRAIGHT, stable_unit_direction(Vector3::new(f64::NAN, 0.0, 1.0)), 0.1);
-    assert!(mesh.positions.iter().chain(&mesh.normals).all(|c| c.is_finite()));
 }

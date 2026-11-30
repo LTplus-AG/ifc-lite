@@ -56,7 +56,7 @@ const { project, warnings } = await fetchProjectAsBCF(client, projects[0].projec
 
 Every client method has the same signature on both versions. What differs on 3.0:
 
-- `getAuthInfo` and `getCurrentUser` read the Foundation API (`/foundation/{version}/auth`, `/current-user`) instead of `/bcf/2.1/...`. The Foundation version comes from `/foundation/versions` and falls back to `1.0`. A relocated Foundation `api_base_url` is followed only on the same origin.
+- `getAuthInfo` and `getCurrentUser` read the Foundation API (`/foundation/{version}/auth`, `/current-user`) instead of `/bcf/2.1/...`. The Foundation version comes from `/foundation/versions` and falls back to `1.0`. A relocated Foundation `api_base_url` is followed on the same origin, or over https to another one.
 - `getExtensions` returns 3.0's `users` under 2.1's `user_id_type` as well, and the reverse on 2.1, so callers read either name.
 - Topics carry `server_assigned_id` (mapped to `BCFTopic.serverAssignedId`); comments carry no `reply_to_comment_guid`.
 

@@ -31,13 +31,14 @@ async function bcfListing(baseUrl: string, fetchFn: FetchLike | undefined): Prom
 /**
  * BCF version ids in the Foundation API's `/foundation/versions`, where a
  * 3.0 server lists itself and need not serve `{base}/versions` (BCF API 3.0
- * §1.1, Foundation API §2.1). Only read beside a base ending in `/bcf`:
- * guessing a server base for any other base would match the server's 3.0
- * entry to a base it does not serve.
+ * §1.1, Foundation API §2.1); `undefined` when the server has no Foundation
+ * listing. Only read beside a base ending in `/bcf`: guessing a server base
+ * for any other base would match the server's 3.0 entry to a base it does
+ * not serve.
  */
-async function foundationListing(baseUrl: string, fetchFn: FetchLike | undefined): Promise<string[]> {
+async function foundationListing(baseUrl: string, fetchFn: FetchLike | undefined): Promise<string[] | undefined> {
   const root = bcfServerRoot(baseUrl);
-  if (root === undefined) return [];
+  if (root === undefined) return undefined;
   try {
     const versions = await getFoundationVersions({ baseUrl: root, fetchFn });
     // An entry relocated elsewhere by `api_base_url` (Foundation API §2.1)
@@ -46,23 +47,28 @@ async function foundationListing(baseUrl: string, fetchFn: FetchLike | undefined
       .filter((entry) => entry.api_id === 'bcf' && apiBaseUrlFor(root, entry) === `${baseUrl}/${entry.version_id}`)
       .map((entry) => entry.version_id);
   } catch {
-    // No Foundation listing: the default version applies.
-    return [];
+    // No Foundation listing (404, an SPA's HTML, CORS).
+    return undefined;
   }
 }
 
 /**
  * Pick the BCF API version to speak to a server: 3.0 when either listing
- * names it, otherwise 2.1. A server that lists neither, or no versions at
- * all, gets 2.1, the version this client spoke before it negotiated. Both
- * listings are public, so no credentials are sent. Pass the result as
- * `BcfApiClient`'s `version`.
+ * names it and the server has a Foundation listing, otherwise 2.1. On 3.0
+ * `/auth` and `/current-user` are the Foundation API's (BCF API 3.0 §1.1),
+ * so a server listing 3.0 without one keeps the 2.1 routes it signed in
+ * over before negotiation existed. A server that lists neither version, or
+ * nothing at all, gets 2.1 too. Both listings are public, so no
+ * credentials are sent. Pass the result as `BcfApiClient`'s `version`.
  */
 export async function negotiateBcfVersion(options: NegotiateBcfVersionOptions): Promise<string> {
   const baseUrl = normalizeBcfBaseUrl(options.baseUrl);
-  const listed = await bcfListing(baseUrl, options.fetchFn);
-  if (!listed.includes('3.0')) listed.push(...(await foundationListing(baseUrl, options.fetchFn)));
-  return SUPPORTED_BCF_VERSIONS.find((version) => listed.includes(version)) ?? DEFAULT_BCF_VERSION;
+  const [listed, foundation] = await Promise.all([
+    bcfListing(baseUrl, options.fetchFn),
+    foundationListing(baseUrl, options.fetchFn),
+  ]);
+  const usable = foundation === undefined ? SUPPORTED_BCF_VERSIONS.filter((version) => version !== '3.0') : SUPPORTED_BCF_VERSIONS;
+  return usable.find((version) => listed.includes(version) || foundation?.includes(version)) ?? DEFAULT_BCF_VERSION;
 }
 
 /** The one path worth guessing: what vendors mount the BCF API at. */

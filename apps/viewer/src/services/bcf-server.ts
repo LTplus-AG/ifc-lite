@@ -167,7 +167,7 @@ async function refreshStoredToken(config: BcfServerConfig): Promise<string> {
     const profile = bcfServerProfile(config.serverUrl);
     const { authInfo } = profile
       ? { authInfo: profile.authInfo }
-      : await api.discoverBcfService({ baseUrl: config.serverUrl, version: config.bcfVersion ?? '2.1' });
+      : await api.discoverBcfService({ baseUrl: config.serverUrl, version: config.bcfVersion });
     const tokenUrl = requireSecureTokenUrl(authInfo.oauth2_token_url);
     const profileFetch = profile ? { fetchFn: relayedFetch(profile) } : {};
     // OAuth-app sessions must present the app credentials on the refresh

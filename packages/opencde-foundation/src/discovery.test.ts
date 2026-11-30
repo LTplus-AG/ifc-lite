@@ -110,11 +110,13 @@ describe('findFoundationApiBaseUrl', () => {
     expect(await findFoundationApiBaseUrl({ baseUrl: 'https://host/', fetchFn })).toBe('https://host/foundation/1.1');
   });
 
-  it('follows a relocated api_base_url on the same origin only', async () => {
-    const here = listing([{ api_id: 'foundation', version_id: '1.0', api_base_url: 'https://host/cde/foundation/1.0/' }]);
-    expect(await findFoundationApiBaseUrl({ baseUrl: 'https://host', fetchFn: here })).toBe('https://host/cde/foundation/1.0');
-    const elsewhere = listing([{ api_id: 'foundation', version_id: '1.0', api_base_url: 'https://other.example/foundation/1.0' }]);
-    expect(await findFoundationApiBaseUrl({ baseUrl: 'https://host', fetchFn: elsewhere })).toBeUndefined();
+  it('follows a relocated api_base_url on the same origin or over https, never to plain http elsewhere', async () => {
+    const at = (apiBaseUrl: string) => listing([{ api_id: 'foundation', version_id: '1.0', api_base_url: apiBaseUrl }]);
+    expect(await findFoundationApiBaseUrl({ baseUrl: 'http://localhost:8080', fetchFn: at('http://localhost:8080/cde/foundation/1.0/') }))
+      .toBe('http://localhost:8080/cde/foundation/1.0');
+    expect(await findFoundationApiBaseUrl({ baseUrl: 'https://host', fetchFn: at('https://identity.example/foundation/1.0') }))
+      .toBe('https://identity.example/foundation/1.0');
+    expect(await findFoundationApiBaseUrl({ baseUrl: 'https://host', fetchFn: at('http://identity.example/foundation/1.0') })).toBeUndefined();
   });
 
   it('returns undefined when the listing fails or names no Foundation entry', async () => {

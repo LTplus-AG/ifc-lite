@@ -268,7 +268,7 @@ describe('BcfApiClient on BCF API 3.0', () => {
     ]);
   });
 
-  it('follows a relocated Foundation api_base_url on the same origin only', async () => {
+  it('follows a relocated Foundation api_base_url on the same origin or over https only', async () => {
     const listing = (apiBaseUrl: string) => mockFetch((url) =>
       new URL(url).pathname === '/foundation/versions'
         ? jsonResponse({ versions: [{ api_id: 'foundation', version_id: '1.0', api_base_url: apiBaseUrl }] })
@@ -277,8 +277,8 @@ describe('BcfApiClient on BCF API 3.0', () => {
     const sameOrigin = listing('https://host/cde/foundation/1.0/');
     await new BcfApiClient({ baseUrl: 'https://host/bcf', version: '3.0', fetchFn: sameOrigin.fetchFn }).getCurrentUser();
     expect(sameOrigin.requests[1].url).toBe('https://host/cde/foundation/1.0/current-user');
-    // The bearer token must not follow a listing to another host.
-    const elsewhere = listing('https://attacker.example/foundation/1.0');
+    // The bearer token must not follow a listing to plain http on another host.
+    const elsewhere = listing('http://identity.example/foundation/1.0');
     await new BcfApiClient({ baseUrl: 'https://host/bcf', version: '3.0', fetchFn: elsewhere.fetchFn }).getCurrentUser();
     expect(elsewhere.requests[1].url).toBe('https://host/foundation/1.0/current-user');
   });

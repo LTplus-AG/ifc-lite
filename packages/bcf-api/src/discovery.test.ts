@@ -266,8 +266,10 @@ describe('discoverBcfService', () => {
     };
     const discovered = await discoverBcfService({ baseUrl: 'https://cde.example.com/bcf', fetchFn });
     expect(discovered).toEqual({ baseUrl: 'https://cde.example.com/bcf', version: '3.0', authInfo: NEXUS_AUTH });
+    // Negotiation and the client's Foundation lookup each read the listing.
     expect(urls).toEqual([
       'https://cde.example.com/bcf/versions',
+      'https://cde.example.com/foundation/versions',
       'https://cde.example.com/foundation/versions',
       'https://cde.example.com/foundation/1.0/auth',
     ]);
@@ -316,10 +318,18 @@ describe('negotiateBcfVersion', () => {
     return { fetchFn, urls };
   }
 
-  it('prefers 3.0 when /bcf/versions lists it, without asking the Foundation API', async () => {
-    const { fetchFn, urls } = listings({ '/bcf/versions': { versions: [{ version_id: '2.1' }, { version_id: '3.0' }] } });
+  it('prefers 3.0 when /bcf/versions lists it and the server has a Foundation listing', async () => {
+    const { fetchFn, urls } = listings({
+      '/bcf/versions': { versions: [{ version_id: '2.1' }, { version_id: '3.0' }] },
+      '/foundation/versions': { versions: [{ api_id: 'foundation', version_id: '1.0' }] },
+    });
     expect(await negotiateBcfVersion({ baseUrl: 'https://host/bcf/', fetchFn })).toBe('3.0');
-    expect(urls).toEqual(['https://host/bcf/versions']);
+    expect(urls).toEqual(['https://host/bcf/versions', 'https://host/foundation/versions']);
+  });
+
+  it('keeps 2.1 for a server listing 3.0 without a Foundation API, whose 3.0 /auth would 404', async () => {
+    const { fetchFn } = listings({ '/bcf/versions': { versions: [{ version_id: '2.1' }, { version_id: '3.0' }] } });
+    expect(await negotiateBcfVersion({ baseUrl: 'https://host/bcf', fetchFn })).toBe('2.1');
   });
 
   it('keeps 2.1 when /bcf/versions lists only 2.1 and no Foundation listing names 3.0 (BIMcollab Nexus)', async () => {

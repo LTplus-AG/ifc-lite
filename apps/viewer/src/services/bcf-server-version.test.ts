@@ -52,7 +52,7 @@ test('a 2.1 server keeps 2.1, and a session saved before negotiation keeps speak
   assert.equal(signedIn.bcfVersion, '2.1');
   const { bcfVersion: _negotiated, ...legacy } = signedIn;
   saveBcfServerConfig(legacy);
-  assert.equal(loadBcfServerConfig()?.bcfVersion, undefined);
+  assert.equal(loadBcfServerConfig()?.bcfVersion, '2.1');
   // The peer serves 2.1 only, so this succeeds only on the 2.1 routes.
   assert.equal((await (await createConnectedClient()).getProjects())[0]?.project_id, LOCAL_BCF_PROJECT);
 });

@@ -11,7 +11,7 @@ import { writeFile } from 'node:fs/promises';
 import { logger } from '../logger.js';
 import { createHeadlessContext } from '../loader.js';
 import { getFlag, getAllFlags, hasFlag, fatal, printJson } from '../output.js';
-import { orFatal, parseNumberText } from './create-number-flags.js';
+import { orFatal, parseNumberText } from './number-flags.js';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { StepExporter } from '@ifc-lite/export';
 import { extractPropertiesOnDemand, extractQuantitiesOnDemand } from '@ifc-lite/parser';
@@ -90,10 +90,10 @@ export async function generateSpacesCommand(args: string[]): Promise<void> {
   }
 
   // Exact numbers only: `Number('')` is 0 and a decimal comma is not a number.
-  const snap = snapArg === 'auto' ? 'auto' : orFatal(() => parseNumberText('--snap (metres, or "auto")', snapArg));
-  const height = heightArg === 'auto' ? 'auto' : orFatal(() => parseNumberText('--height (metres, or "auto")', heightArg));
-  if (!Number.isFinite(minArea) || minArea < 0) fatal('--min-area must be a non-negative number');
-  if (!Number.isFinite(topHeight) || topHeight <= 0) fatal('--top-height must be a positive number (metres)');
+  const snap = snapArg === 'auto' ? 'auto' : orFatal(() => parseNumberText('--snap', snapArg));
+  const height = heightArg === 'auto' ? 'auto' : orFatal(() => parseNumberText('--height', heightArg));
+  if (minArea < 0) fatal('--min-area must be a non-negative number');
+  if (topHeight <= 0) fatal('--top-height must be a positive number (metres)');
 
   // ── mutation overlay + editor ──
   const view = new MutablePropertyView(null, 'default');

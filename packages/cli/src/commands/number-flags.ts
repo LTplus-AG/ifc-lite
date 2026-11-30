@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Exact reading of the numeric flags of `ifc-lite create`.
+ * Exact reading of numeric CLI text (`create`, `generate-spaces`, `analyze --where`).
  *
  * `parseFloat('3,5')` is 3, `parseFloat('12abc')` is 12 and `Number('')` is 0:
  * each is a finite value the IFC writer would happily save. A flag is a number
@@ -14,10 +14,16 @@
 import { isWhollyNumeric } from '@ifc-lite/encoding';
 import { fatal } from '../output.js';
 
-export function parseNumberText(flag: string, raw: string): number {
+/** The number the whole trimmed text spells, or NaN when it is not a finite decimal. */
+export function exactNumber(raw: string): number {
   const text = raw.trim();
   const value = isWhollyNumeric(text) ? Number(text) : Number.NaN;
-  if (!Number.isFinite(value)) {
+  return Number.isFinite(value) ? value : Number.NaN;
+}
+
+export function parseNumberText(flag: string, raw: string): number {
+  const value = exactNumber(raw);
+  if (Number.isNaN(value)) {
     throw new Error(`${flag} must be a decimal number (use "." as the decimal separator), got ${JSON.stringify(raw)}`);
   }
   return value;

@@ -19,7 +19,7 @@
 
 import { writeFile } from 'node:fs/promises';
 import { IfcCreator } from '@ifc-lite/create';
-import { orFatal, parseIntegerText, parseNumberListText, parseNumberText } from './create-number-flags.js';
+import { orFatal, parseIntegerText, parseNumberListText, parseNumberText } from './number-flags.js';
 import { viewerUrl } from '@ifc-lite/viewer-core/url';
 import type {
   WallParams, SlabParams, ColumnParams, BeamParams, StairParams, RoofParams, GableRoofParams,
@@ -468,7 +468,10 @@ export function parseElementParams(args: string[]): Record<string, unknown> {
     '--predefined-type', '--operation-type', '--partitioning-type', '--proxy-type'];
   for (const flag of strFlags) {
     const val = getFlag(args, flag);
-    if (val != null) params[flagToKey(flag)] = val;
+    if (val != null) {
+      const key = flagToKey(flag);
+      params[key] = val;
+    }
   }
 
   // Boolean flags

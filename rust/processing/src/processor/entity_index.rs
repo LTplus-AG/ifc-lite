@@ -47,7 +47,11 @@ impl ProcessingIndex {
     pub(super) fn for_each_span(&self, mut f: impl FnMut((usize, usize))) {
         match self {
             Self::Hash(index) => index.spans.values().for_each(|&span| f(span)),
-            Self::Columnar(index) => index.ids().iter().filter_map(|&id| index.lookup(id)).for_each(f),
+            // Parallel columns: no binary search per id, as `lookup` would do.
+            Self::Columnar(index) => index.starts().iter().zip(index.lengths()).for_each(|(&start, &length)| {
+                let start = start as usize;
+                f((start, start.saturating_add(length as usize)));
+            }),
             Self::Dense(index) => index.ids().filter_map(|id| index.lookup(id)).for_each(f),
         }
     }

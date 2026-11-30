@@ -52,7 +52,10 @@ function check(dir, js, rust = {}) {
   writeFileSync(join(root, 'bundles', dir, 'x_bg.wasm'), module);
   writeFileSync(join(root, 'bundles', dir, 'x.js'), js);
   mkdirSync(join(root, 'src'));
-  for (const [file, text] of Object.entries(rust)) writeFileSync(join(root, 'src', file), text);
+  for (const [file, text] of Object.entries(rust)) {
+    mkdirSync(dirname(join(root, 'src', file)), { recursive: true });
+    writeFileSync(join(root, 'src', file), text);
+  }
   const run = spawnSync(process.execPath, [script, '--bundles', join(root, 'bundles'), '--sources', join(root, 'src')],
     { encoding: 'utf8' });
   const errors = run.stderr.split('\n').filter(line => line.startsWith('::error'));
@@ -114,7 +117,7 @@ test('fails on direct js-sys catch calls in Rust source, not comments, lookalike
     'use js_sys::JSON::*;',
   ].join('\n');
   const run = check('pkg-diff', glue({ caughtLeak: false }),
-    { 'host.rs': direct, 'js_catch.rs': direct, 'host_tests.rs': direct });
+    { 'host.rs': direct, 'js_catch.rs': direct, 'host_tests.rs': direct, 'tests/case.rs': direct, 'nested/tests/case.rs': direct });
   assert.equal(run.stdout, 'pkg-diff: no leaking caught imports');
   assert.equal(run.status, 1);
   assert.deepEqual(run.errors.map(line => line.match(/\((\d+): /)[1]), ['1', '2', '3', '4', '5', '10', '11', '12', '13', '14']);

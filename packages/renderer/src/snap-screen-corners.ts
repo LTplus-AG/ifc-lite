@@ -72,7 +72,10 @@ export interface ScreenCornerSnapOptions {
    * hides are skipped (`snap-corner-occlusion.ts`, #12130).
    */
   ignoreOcclusion?: boolean;
-  /** Depth slack, in world units, for the occlusion rule (`snap-corner-occlusion.ts`). Default 0.05 + 1 % of the hit distance. */
+  /**
+   * Depth slack, in world units, for the occlusion rule (`snap-corner-occlusion.ts`). Default 0.05 + 1 % of the hit distance.
+   * Off the plane of the surface under the cursor it only widens a floor of 0.005 + 0.1 % (float error).
+   */
   occlusionTolerance?: number;
   markers?: boolean;
   markerRadiusPx?: number;

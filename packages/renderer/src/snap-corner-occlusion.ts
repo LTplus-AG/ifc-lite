@@ -31,7 +31,11 @@ export interface CursorHit {
 
 export interface CornerOcclusionOptions {
   ignoreOcclusion?: boolean;
-  /** Slack along the ray, in world units (default 0.05 + 1 % of the hit distance). */
+  /**
+   * Slack along the ray, in world units (default 0.05 + 1 % of the hit distance).
+   * Off the hit plane it can only widen the floor of 0.005 + 0.1 % of the hit
+   * distance that float error needs: a smaller value, even 0, leaves that floor.
+   */
   occlusionTolerance?: number;
 }
 
@@ -53,7 +57,7 @@ export function cornerOcclusion(ray: Ray, hit: CursorHit | null | undefined, opt
   const given = options.occlusionTolerance;
   const explicit = given !== undefined && Number.isFinite(given) && given >= 0;
   const maxDepth = distance + (explicit ? given : 0.05 + 0.01 * distance);
-  // Off the plane only float error and finish layers need room; an explicit slack can only widen it.
+  // Off the plane only float error and finish layers need room; an explicit slack can only widen that floor.
   const planeSlack = Math.max(explicit ? given : 0, 0.005 + 0.001 * distance);
   const o = ray.origin, d = ray.direction;
   const depth = (x: number, y: number, z: number) => (x - o.x) * d.x + (y - o.y) * d.y + (z - o.z) * d.z;

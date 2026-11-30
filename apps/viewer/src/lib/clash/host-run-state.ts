@@ -21,13 +21,9 @@
 import type { ClashRunDocument } from '@ifc-lite/clash';
 import type { ClashRunListenerOptions } from './host-run-listeners';
 
-/**
- * What a decision is attributed to. `run`: the current run's findings.
- * `run-pending`: a newer run is on screen whose document the host has not
- * been handed (still building, or an `on-submit` run not submitted yet).
- * `no-run`: no document is current (none delivered, or the latest could not be built).
- */
-export type ClashDecisionAttribution = 'run' | 'run-pending' | 'no-run';
+/** What a decision is attributed to (`run`, `run-pending` or `no-run`); the host contract defines it. */
+import type { ClashDecisionAttribution } from '@ifc-lite/host-protocol';
+export type { ClashDecisionAttribution };
 
 interface RunState {
   generation: number;

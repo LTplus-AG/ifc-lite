@@ -96,7 +96,6 @@ export interface ClashRunPinnedInputs {
   ruleRevisions: Readonly<Record<string, string>> | undefined;
 }
 
-/** Build one frozen run document from inputs pinned at publish, so a host's later edits cannot leak in. */
 /**
  * Build the frozen run documents from inputs pinned at publish, so a host's later edits cannot leak in.
  * The viewer's review decisions ride along on their findings (matched by `legacyKey`, the key the viewer
@@ -117,6 +116,8 @@ export function buildRunDocuments(result: ClashResult, context: ClashRunHostCont
     elementTypes: context.elementTypes,
     rules: context.rules,
     labels: [CLASH_RUN_BROWSER_SUBMITTED],
+    // One creation time for the run: `document` and `documentV2` are two copies of it.
+    createdAt: new Date().toISOString(),
   };
   // The viewer keeps decisions by `clashReviewKey`, the key the clash panel reads them with; the writers
   // look a finding's review up the same way (`legacyReviews`), so no decision is left out, a finding

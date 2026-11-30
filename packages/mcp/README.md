@@ -594,11 +594,14 @@ per-request `_meta`) next to the 2025 revisions; query, geometry (bbox, volume,
 area), clash, IDS validation, mutation, BCF, bSDD, diff, export (IFC, CSV, JSON,
 GLB, OBJ, IFCX), and live viewer control.
 
-Planned: `subscriptions/listen` for 2026-07-28 clients, mesh geometry (`geometry_get`) and `raycast` (both need the WASM
+Planned: mesh geometry (`geometry_get`) and `raycast` (both need the WASM
 geometry pipeline). These tools are registered but currently return
-`UNSUPPORTED_OPERATION`. Also planned: OAuth 2.1 with PKCE and hosted
-multi-tenant deployment, sampling for natural-language descriptions, and public
-registry listing.
+`UNSUPPORTED_OPERATION`. For 2026-07-28 clients, planned: the
+`subscriptions/listen` protocol method (until then they get no change
+notifications) and log forwarding (the per-request
+`io.modelcontextprotocol/logLevel` is ignored for now). Also planned: OAuth
+2.1 with PKCE and hosted multi-tenant deployment, sampling for
+natural-language descriptions, and public registry listing.
 
 ## Docs
 

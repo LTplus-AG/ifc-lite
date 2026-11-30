@@ -19,6 +19,7 @@
 
 import { writeFile } from 'node:fs/promises';
 import { IfcCreator } from '@ifc-lite/create';
+import { orFatal, parseIntegerText, parseNumberListText, parseNumberText } from './create-number-flags.js';
 import { viewerUrl } from '@ifc-lite/viewer-core/url';
 import type {
   WallParams, SlabParams, ColumnParams, BeamParams, StairParams, RoofParams, GableRoofParams,
@@ -48,7 +49,7 @@ export async function createCommand(args: string[]): Promise<void> {
 
   const projectName = getFlag(args, '--project') ?? 'CLI Project';
   const storeyName = getFlag(args, '--storey') ?? 'Ground Floor';
-  const storeyElevation = parseFloat(getFlag(args, '--elevation') ?? '0');
+  const storeyElevation = orFatal(() => parseNumberText('--elevation', getFlag(args, '--elevation') ?? '0'));
   const jsonInput = hasFlag(args, '--from-json');
   const jsonOutput = hasFlag(args, '--json');
 
@@ -64,7 +65,7 @@ export async function createCommand(args: string[]): Promise<void> {
     }
     params = JSON.parse(input);
   } else {
-    params = parseElementParams(args);
+    params = orFatal(() => parseElementParams(args));
   }
 
   const elementId = addElement(creator, storey, elementType, params);
@@ -459,7 +460,7 @@ export function parseElementParams(args: string[]): Record<string, unknown> {
     const val = getFlag(args, flag);
     if (val != null) {
       const key = flagToKey(flag);
-      params[key] = parseFloat(val);
+      params[key] = parseNumberText(flag, val);
     }
   }
 
@@ -467,10 +468,7 @@ export function parseElementParams(args: string[]): Record<string, unknown> {
     '--predefined-type', '--operation-type', '--partitioning-type', '--proxy-type'];
   for (const flag of strFlags) {
     const val = getFlag(args, flag);
-    if (val != null) {
-      const key = flagToKey(flag);
-      params[key] = val;
-    }
+    if (val != null) params[flagToKey(flag)] = val;
   }
 
   // Boolean flags
@@ -478,17 +476,17 @@ export function parseElementParams(args: string[]): Record<string, unknown> {
 
   // Integer flags
   const wallId = getFlag(args, '--wall-id');
-  if (wallId) params.WallId = parseInt(wallId, 10);
+  if (wallId !== undefined) params.WallId = parseIntegerText('--wall-id', wallId);
 
   // Parse coordinate flags
   const start = getFlag(args, '--start');
-  if (start) params.Start = start.split(',').map(Number);
+  if (start !== undefined) params.Start = parseNumberListText('--start', start);
 
   const end = getFlag(args, '--end');
-  if (end) params.End = end.split(',').map(Number);
+  if (end !== undefined) params.End = parseNumberListText('--end', end);
 
   const position = getFlag(args, '--position');
-  if (position) params.Position = position.split(',').map(Number);
+  if (position !== undefined) params.Position = parseNumberListText('--position', position);
 
   return params;
 }

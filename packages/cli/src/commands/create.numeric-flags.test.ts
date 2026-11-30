@@ -1,0 +1,42 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import { describe, it, expect, vi } from 'vitest';
+import { parseElementParams } from './create.js';
+
+// parseElementParams never touches the creator or the viewer URL; stub them so
+// the test does not depend on built workspace dists.
+vi.mock('@ifc-lite/create', () => ({ IfcCreator: class {} }));
+vi.mock('@ifc-lite/viewer-core/url', () => ({ viewerUrl: () => '' }));
+
+// A numeric flag that is not exactly a number must be refused: `parseFloat`
+// and `.map(Number)` turn the text into a different, finite value, and that
+// value is written into the IFC file.
+describe('parseElementParams numeric flags are read exactly', () => {
+  it.each([
+    ['3,5', 'decimal comma'],
+    ['12abc', 'trailing junk'],
+    ['', 'empty'],
+    ['1e999', 'overflow'],
+    ['0x10', 'hex'],
+  ])('refuses --height %j (%s)', (raw) => {
+    expect(() => parseElementParams(['wall', '--height', raw])).toThrow(/--height/);
+  });
+
+  it('still reads plain decimals, signs and exponents', () => {
+    const p = parseElementParams(['wall', '--height', '-2.5e1', '--thickness', ' .5 ']);
+    expect(p.Height).toBe(-25);
+    expect(p.Thickness).toBe(0.5);
+  });
+
+  it('refuses an empty coordinate component instead of reading it as 0', () => {
+    expect(() => parseElementParams(['column', '--position', '10,20,'])).toThrow(/--position/);
+    expect(() => parseElementParams(['wall', '--start', '1,,3'])).toThrow(/--start/);
+  });
+
+  it('refuses a wall id that is not an integer', () => {
+    expect(() => parseElementParams(['wall-door', '--wall-id', '42abc'])).toThrow(/--wall-id/);
+    expect(() => parseElementParams(['wall-door', '--wall-id', '4.2'])).toThrow(/--wall-id/);
+  });
+});

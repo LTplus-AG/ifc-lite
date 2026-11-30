@@ -42,6 +42,20 @@ impl ProcessingIndex {
         decoder
     }
 
+    /// Every indexed span, in no particular order: for each id, the last
+    /// record declaring it (#7682).
+    pub(super) fn for_each_span(&self, mut f: impl FnMut((usize, usize))) {
+        match self {
+            Self::Hash(index) => index.spans.values().for_each(|&span| f(span)),
+            // Parallel columns: no binary search per id, as `lookup` would do.
+            Self::Columnar(index) => index.starts().iter().zip(index.lengths()).for_each(|(&start, &length)| {
+                let start = start as usize;
+                f((start, start.saturating_add(length as usize)));
+            }),
+            Self::Dense(index) => index.spans().for_each(f),
+        }
+    }
+
     pub(super) fn install(&self, decoder: &mut EntityDecoder<'_>) {
         match self {
             Self::Hash(index) => {

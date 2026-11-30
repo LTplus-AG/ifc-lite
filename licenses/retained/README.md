@@ -7,7 +7,7 @@ Nested Rust standard-library components are enumerated in its preserved COPYRIGH
 
 | Component | Version/pin | Licence declaration | Preserved texts |
 |---|---|---|---|
-| NVIDIA usd-brep SMLib + SM_API | c9c5979f04cea8c38213004d4f04df0dcfb40d05 | Apache-2.0 (kernel/API) | [1](texts/83ab8ebac4587a65c32ed2dbdba3c00a86c315a6562929ddff3ec17a175e6065.txt), [2](texts/9fcacebdd1d3e2559959cc504331b0f58d3b3f460b9da5caea4efc84fd20eb7b.txt) |
+| NVIDIA usd-brep SMLib + SM_API | 9701dd0cf4b8f4fe379290b3032e9407deb220df | Apache-2.0 (kernel/API) | [1](texts/83ab8ebac4587a65c32ed2dbdba3c00a86c315a6562929ddff3ec17a175e6065.txt), [2](texts/0230f21e1917ca9f1c71c4301efad1f50d7989d2e6b1f065f778d2d5cb082993.txt) |
 | Emscripten runtime (including Node path portions) | 4.0.15 | MIT OR NCSA (elected MIT) | [1](texts/620a78084fc7ca97c0b5dea9abf891f3ffcadfdbf305276f099c9c4e12fc1d86.txt), [2](texts/56f7df65203d4858dac19cafe3a84a8c49abaff56b67d32d2d463d5fef6e440b.txt) |
 | musl | bundled with Emscripten 4.0.15 | MIT AND BSD variants (see text) | [1](texts/f9bc4423732350eb0b3f7ed7e91d530298476f8fec0c6c427a1c04ade22655af.txt) |
 | libc++ | bundled with Emscripten 4.0.15 | Apache-2.0 WITH LLVM-exception AND legacy notices | [1](texts/539dd7aed86e8a4f12cbdd0e6c50c189c7d74847e4fecc64ce2c6ee3a01da38b.txt) |

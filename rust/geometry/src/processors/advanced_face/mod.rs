@@ -24,6 +24,7 @@ mod conics;
 mod curves;
 pub(super) mod edge_loop;
 mod plan;
+mod planar_slab;
 mod polyline;
 mod revolution;
 mod surfaces;

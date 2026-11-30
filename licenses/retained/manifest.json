@@ -1,6 +1,6 @@
 {
   "format": 2,
-  "manifestSha256": "55f0d1994a32a0cdaad8acad10424cb5240a3598c6c9b7612ce5dd1abcf58cf5",
+  "manifestSha256": "561fe70d9b2eec12d5921f5e46283222482d9b35009cc9532fc5eda0bd41c54f",
   "inputs": {
     "cargoClosures": {
       "ifc-lite-wasm": [
@@ -2716,7 +2716,7 @@
         }
       ]
     },
-    "smlibRevision": "c9c5979f04cea8c38213004d4f04df0dcfb40d05",
+    "smlibRevision": "9701dd0cf4b8f4fe379290b3032e9407deb220df",
     "emsdkRef": "3b3963d86a5c97adaf6eaa845cdfe0b811c2f960",
     "emscriptenVersion": "4.0.15",
     "rustChannel": "nightly-2025-11-15",
@@ -2984,9 +2984,9 @@
   "components": [
     {
       "name": "NVIDIA usd-brep SMLib + SM_API",
-      "version": "c9c5979f04cea8c38213004d4f04df0dcfb40d05",
+      "version": "9701dd0cf4b8f4fe379290b3032e9407deb220df",
       "license": "Apache-2.0 (kernel/API)",
-      "source": "https://github.com/NVIDIA-Omniverse/usd-brep/tree/c9c5979f04cea8c38213004d4f04df0dcfb40d05",
+      "source": "https://github.com/NVIDIA-Omniverse/usd-brep/tree/9701dd0cf4b8f4fe379290b3032e9407deb220df",
       "scope": "native worker and Emscripten SDK module; full upstream notices retained conservatively",
       "notices": [
         {
@@ -2996,8 +2996,8 @@
         },
         {
           "origin": "THIRD_PARTY_NOTICES.md",
-          "file": "texts/9fcacebdd1d3e2559959cc504331b0f58d3b3f460b9da5caea4efc84fd20eb7b.txt",
-          "sha256": "9fcacebdd1d3e2559959cc504331b0f58d3b3f460b9da5caea4efc84fd20eb7b"
+          "file": "texts/0230f21e1917ca9f1c71c4301efad1f50d7989d2e6b1f065f778d2d5cb082993.txt",
+          "sha256": "0230f21e1917ca9f1c71c4301efad1f50d7989d2e6b1f065f778d2d5cb082993"
         }
       ]
     },

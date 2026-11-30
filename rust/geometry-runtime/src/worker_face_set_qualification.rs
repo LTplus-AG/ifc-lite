@@ -12,9 +12,9 @@ impl SmlibWorker {
         }
         let solid = self.create_sweep(&recipe(), 3, 1, 4)?;
         let result = (|| {
-            // A tenth of the 1e-6 band (see worker_qualification.rs).
-            let volume = self.volume(solid, 1e-7)?;
-            if !self.is_manifold(solid)? || (volume - 1. / 6.).abs() > 1e-6 {
+            let band = 1e-6; // accuracy: see worker_qualification.rs
+            let volume = self.volume(solid, band / 10.)?;
+            if !self.is_manifold(solid)? || (volume - 1. / 6.).abs() > band {
                 return Err(WorkerError::Unqualified("face-set volume/manifold witness failed"));
             }
             Ok(volume)

@@ -156,10 +156,11 @@ std::unique_ptr<SmBrep> create_authored_sweep(const std::vector<uint8_t>& bytes,
     SmTArray<SmFace*> faces; solid->GetFaces(faces);
     require(faces.GetSize()>0,"empty authored solid faces");
     SmBoolean manifold=FALSE; checked(SmApiBrepIsManifoldSolid(solid.get(),manifold));
-    // Half the 1e-5 band below, so an honest solid cannot fail it. usd-brep
-    // >= 1.0.1 honours the requested accuracy; 1e-8 made this check ~10x slower.
-    double volume=0; checked(SmApiBrepComputeVolume(solid.get(),5e-6,volume));
-    require(manifold && std::isfinite(volume) && volume>0 && std::abs(volume-expected)<=expected*1e-5,
+    // usd-brep >= 1.0.1 meets the requested accuracy, so ask for half the band:
+    // an honest solid stays inside it at a fraction of 1e-8's cost.
+    constexpr double band=1e-5;
+    double volume=0; checked(SmApiBrepComputeVolume(solid.get(),band/2,volume));
+    require(manifold && std::isfinite(volume) && volume>0 && std::abs(volume-expected)<=expected*band,
         "authored sweep failed manifold/volume invariant",IFCLITE_SMLIB_KERNEL_ERROR);
     return solid;
 }

@@ -17,7 +17,8 @@ if [[ $# -gt 1 || ( -n "$consumers" && "$consumers" != --rust-consumers ) ]]; th
   printf 'usage: qualify.sh [--rust-consumers]\n' >&2
   exit 2
 fi
-revision=9701dd0cf4b8f4fe379290b3032e9407deb220df
+revision=$(sed -n 's/^set(IFCLITE_SMLIB_REVISION \([0-9a-f]\{40\}\))$/\1/p' native/smlib-adapter/CMakeLists.txt)
+[[ -n "$revision" ]] || { printf 'no IFCLITE_SMLIB_REVISION in native/smlib-adapter/CMakeLists.txt\n' >&2; exit 2; }
 sdk=${SMLIB_SOURCE:-}
 if [[ -z "$sdk" ]]; then
   cache=${IFCLITE_SDK_CACHE:-${TMPDIR:-/tmp}/ifclite-smlib-sdk}

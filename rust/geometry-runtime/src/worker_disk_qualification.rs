@@ -18,10 +18,10 @@ impl SmlibWorker {
             let bytes = recipe(curved);
             let solid = self.create_sweep(&bytes, 2, 1, 1)?;
             let result = (|| {
-                // A tenth of the 1e-4 band (see worker_qualification.rs).
-                let volume = self.volume(solid, 1e-5)?;
+                let band = 1e-4; // accuracy: see worker_qualification.rs
+                let volume = self.volume(solid, band / 10.)?;
                 let expected = PI * 0.25 * 0.25 * if curved { 2. * PI } else { 5. };
-                if !self.is_manifold(solid)? || (volume - expected).abs() > expected * 1e-4 {
+                if !self.is_manifold(solid)? || (volume - expected).abs() > expected * band {
                     return Err(WorkerError::Unqualified(
                         "rational pipe volume/manifold witness failed",
                     ));

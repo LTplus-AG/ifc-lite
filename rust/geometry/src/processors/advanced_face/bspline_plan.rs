@@ -85,6 +85,7 @@ impl BSplinePlan {
         (rectangular && self.is_evaluable()).then(|| SpanSurface {
             degrees: (self.u_degree, self.v_degree),
             control_points: &self.control_points,
+            columns,
             knots: (&self.u_knots, &self.v_knots),
             weights: self.weights.as_deref(),
         })

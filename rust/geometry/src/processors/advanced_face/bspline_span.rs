@@ -103,6 +103,9 @@ fn span_basis<const W: usize>(knots: &[f64], degree: usize, count: usize, t: f64
 pub(super) struct SpanSurface<'a> {
     pub(super) degrees: (usize, usize),
     pub(super) control_points: &'a [Vec<Point3<f64>>],
+    /// Control points in every row (`n_v`), checked equal when the plan
+    /// built this, so an evaluation never rescans the rows.
+    pub(super) columns: usize,
     pub(super) knots: (&'a [f64], &'a [f64]),
     pub(super) weights: Option<&'a [Vec<f64>]>,
 }
@@ -115,11 +118,6 @@ pub(super) struct Jet {
 }
 
 impl SpanSurface<'_> {
-    /// Columns of the control net (`n_v`, the longest row).
-    fn rows(&self) -> usize {
-        self.control_points.iter().map(Vec::len).max().unwrap_or(0)
-    }
-
     fn narrow(&self) -> bool {
         self.degrees.0 < NARROW && self.degrees.1 < NARROW
     }
@@ -129,7 +127,7 @@ impl SpanSurface<'_> {
     }
 
     fn v_basis<const W: usize>(&self, v: f64) -> SpanBasis<W> {
-        span_basis(self.knots.1, self.degrees.1, self.rows(), v)
+        span_basis(self.knots.1, self.degrees.1, self.columns, v)
     }
 
     /// Work units one evaluation costs: the two basis builds and the sum.

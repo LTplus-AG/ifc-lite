@@ -121,6 +121,7 @@ test('(b) positive: listed public packages and unlisted PRIVATE packages pass; a
 test('(b) the list is seeded with the packages configured on 2026-11-29', () => {
   const list = JSON.parse(readFileSync(join(HERE, 'npm-trusted-publishers.json'), 'utf8')).packages;
   for (const name of ['@ifc-lite/a2ui', '@ifc-lite/validate', '@ifc-lite/source-bimcollab']) {
+    // @source-text-assertion-ok data-file pin: the subject IS the parsed JSON list guard (b) reads, not source text
     assert.ok(list.includes(name), name);
   }
   assert.deepEqual(list, [...list].sort(), 'keep scripts/npm-trusted-publishers.json sorted');

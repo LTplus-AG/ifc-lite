@@ -72,3 +72,13 @@ it('a transient (capture) clip moves the revision for its frame only (#9002)', (
   clip.note(cut(3));
   assert.ok(![moved, during3].includes(clip.revision), 'a normal frame after the run reused a revision');
 });
+
+it('the same section-excluded ids in another order are not a clip change (#12126 review)', () => {
+  const clip = new PickClipRevision();
+  const plane = { normal: [0, 1, 0] as [number, number, number], distance: 2, flipped: false };
+  clip.note({ sectionPlane: plane, extraPlanes: null, clipBox: null, sectionExcludedIds: new Set([1, 2]) });
+  const before = clip.revision;
+  assert.equal(clip.note({ sectionPlane: plane, extraPlanes: null, clipBox: null, sectionExcludedIds: new Set([2, 1]) }), false);
+  assert.equal(clip.revision, before, 'reordered excluded ids moved the revision');
+  assert.equal(clip.note({ sectionPlane: plane, extraPlanes: null, clipBox: null, sectionExcludedIds: new Set([2]) }), true, 'a membership change was missed');
+});

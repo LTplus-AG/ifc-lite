@@ -367,6 +367,20 @@ pub const RETAINED_RIGID_DOT_EPS: f64 = 1e-10;
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) const RETAINED_DEPENDENCY_RIGID_EPS: f64 = 1e-12;
 
+/// How far a retained face set's published facet may turn from its authored row's plane
+/// before the row counts as warped and the face set is refused: the normal gate's
+/// `normalPlanarRadians` (tests/fixtures/cli-retained/tolerances.d/m11-n.json).
+/// Unit: radians.
+#[cfg(any(all(test, any(not(target_arch = "wasm32"), feature = "wasm_source_capture")), feature = "retained-runtime"))]
+pub(crate) const RETAINED_ROW_PLANE_RADIANS: f64 = 1e-9;
+
+/// A retained face-set triangle whose doubled area is at most this times its longest edge is a
+/// sliver: its facet direction is noise, so it does not decide whether its row is planar. Same
+/// rule as the normal gate's `is_sliver` (rust/retained-native/src/oracle/normals_check.rs).
+/// Unit: metres (area per length).
+#[cfg(any(all(test, any(not(target_arch = "wasm32"), feature = "wasm_source_capture")), feature = "retained-runtime"))]
+pub(crate) const RETAINED_SLIVER_AREA_PER_LENGTH: f64 = 1e-12;
+
 /// A loop point farther than this fraction of its loops' size from an
 /// `IfcSurfaceOfLinearExtrusion` is not on it, and the face keeps its planar
 /// boundary. Unit: relative. Same reasoning as `BSPLINE_TRIM_OFF_SURFACE_REL`.

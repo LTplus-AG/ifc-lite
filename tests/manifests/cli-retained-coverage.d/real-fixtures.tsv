@@ -15,9 +15,9 @@ apps/viewer/public/samples/building-architecture.ifc	501	published
 apps/viewer/public/samples/building-architecture.ifc	52	published	
 apps/viewer/public/samples/building-architecture.ifc	89	refused	operation_unsupported
 apps/viewer/public/samples/hello-wall.ifc	1222	published	
-apps/viewer/public/samples/hello-wall.ifc	1262	refused	operation_unsupported
+apps/viewer/public/samples/hello-wall.ifc	1262	published	
 apps/viewer/public/samples/hello-wall.ifc	1299	published	
-apps/viewer/public/samples/hello-wall.ifc	1407	refused	operation_unsupported
+apps/viewer/public/samples/hello-wall.ifc	1407	published	
 apps/viewer/public/samples/hello-wall.ifc	1443	published	
 apps/viewer/public/samples/hello-wall.ifc	1494	published	
 rust/geometry/tests/fixtures/issue_098_wall_V5C.ifc	1512699	refused	opening_unsupported

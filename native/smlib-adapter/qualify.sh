@@ -22,8 +22,9 @@ revision=$(sed -n 's/^set(IFCLITE_SMLIB_REVISION \([0-9a-f]\{40\}\))$/\1/p' nati
 sdk=${SMLIB_SOURCE:-}
 if [[ -z "$sdk" ]]; then
   cache=${IFCLITE_SDK_CACHE:-${TMPDIR:-/tmp}/ifclite-smlib-sdk}
-  sdk=$cache/usd-brep
-  # Re-fetch whenever the cache is not at the pin: after a bump or a failed fetch.
+  # One directory per pin, so runs at different pins never share a tree;
+  # re-fetched when not at the pin (a failed earlier fetch).
+  sdk=$cache/usd-brep-$revision
   if [[ $(git -C "$sdk" rev-parse HEAD 2>/dev/null) != "$revision" ]]; then
     mkdir -p "$sdk"
     git -C "$sdk" init -q

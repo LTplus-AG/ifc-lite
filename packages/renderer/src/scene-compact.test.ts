@@ -1162,6 +1162,35 @@ describe('compact pages take the decisions of the bucket batches they stand in f
     assert.equal(on.getCompactStats()?.decodes.shared ?? 0, 0);
   });
 
+  it('come back after a device loss with every page an edit left, not judged afresh against the edit (L16)', async () => {
+    const on = await lodScene(true), gpu = fakeGpu();
+    upload(on, gpu, compactBatch([{ expressId: 1, at: [2, 0, 0], size: 1, color: GREY }, { expressId: 2, at: [4, 0, 0], size: 1, color: GREY }, { expressId: 3, at: [2, 0, 0], size: 1, color: RED }]));
+    settle(on, gpu);
+    assert.equal(on.translateMeshesForEntity(1, [0.25, 0, 0]), true); // an edit: entity 1 leaves its page for the bucket of its group
+    flushAll(on, gpu);
+    assert.deepEqual(entitiesOf(pages(on)), [2, 3]);
+    on.prepareDeviceRecovery();
+    const next = fakeGpu();
+    flushAll(on, next);
+    assert.deepEqual(entitiesOf(pages(on)), [2, 3], 'the edited bucket decodes no other mesh of its group on the new device');
+    assert.deepEqual(entitiesOf(buckets(on)), [1]);
+    assert.equal(on.getCompactStats()?.decodes.shared ?? 0, 0);
+  });
+
+  it('judge pages lost mid-stream afresh at their upload to the next device (L16)', async () => {
+    const on = await lodScene(true), gpu = fakeGpu();
+    const flat: MeshData = {
+      expressId: 9, modelIndex: 0, color: GREY,
+      positions: new Float32Array([2, 0, 0, 3, 0, 0, 2, 1, 0]), normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]), indices: new Uint32Array([0, 1, 2]),
+    };
+    upload(on, gpu, [...compactBatch([{ expressId: 1, at: [2, 0, 0], size: 1, color: GREY }, { expressId: 3, at: [2, 0, 0], size: 1, color: RED }]), flat]);
+    on.prepareDeviceRecovery(); // before the stream end judged its groups
+    const next = fakeGpu();
+    settle(on, next);
+    assert.deepEqual(entitiesOf(pages(on)), [3], 'the grey group still joins the bucket its f32 mesh opened');
+    assert.equal(on.getCompactStats()?.decodes.shared, 1);
+  });
+
   it('leave a group paged at the end of a stream an edit of it ran during (#11606)', async () => {
     const on = await lodScene(true), gpu = fakeGpu();
     upload(on, gpu, compactBatch([{ expressId: 1, at: [2, 0, 0], size: 1, color: GREY }, { expressId: 2, at: [4, 0, 0], size: 1, color: GREY }, { expressId: 3, at: [2, 0, 0], size: 1, color: RED }]));

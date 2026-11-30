@@ -13,7 +13,7 @@ use serde_json::Value;
 use super::georef::epsg_code;
 use super::*;
 
-const MAP_IFC4: &str = "#90=IFCPROJECTEDCRS('EPSG:2056',$,'CH1903+','LN02',$,$,#91);\n#91=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n#92=IFCMAPCONVERSION(#5,#90,2600000.,1200000.,400.,0.8660254037844387,0.5,0.001);";
+pub(crate) const MAP_IFC4: &str = "#90=IFCPROJECTEDCRS('EPSG:2056',$,'CH1903+','LN02',$,$,#91);\n#91=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n#92=IFCMAPCONVERSION(#5,#90,2600000.,1200000.,400.,0.8660254037844387,0.5,0.001);";
 const MAP_IFC4X3_SCALED: &str = "#90=IFCPROJECTEDCRS('EPSG:2056',$,'CH1903+','LN02',$,$,#91);\n#91=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n#92=IFCMAPCONVERSIONSCALED(#5,#90,2600000.,1200000.,400.,0.8660254037844387,0.5,0.001,0.9996,0.999,1.002);";
 
 /// A box `[x0,x1] x [y0,y1] x [0,h]` (mm, element-local) as an extruded
@@ -32,7 +32,7 @@ fn boxed(base: u32, x0: f64, y0: f64, x1: f64, y1: f64, h: f64) -> (String, u32)
 /// The test model. `georef` is a map conversion block (or empty);
 /// `extra_building` adds a second building as a `BuildingPart` of the first
 /// when `part`, else beside it under the site.
-fn model(schema: &str, georef: &str, second: Option<bool>) -> String {
+pub(crate) fn model(schema: &str, georef: &str, second: Option<bool>) -> String {
     let (wall, wall_shape) = boxed(200, 0.0, 0.0, 10000.0, 4000.0, 3000.0);
     let (slab, slab_shape) = boxed(220, 0.0, 4000.0, 4000.0, 8000.0, 6000.0);
     let (space, space_shape) = boxed(240, 1000.0, 1000.0, 3000.0, 3000.0, 2500.0);

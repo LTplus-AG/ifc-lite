@@ -26,6 +26,7 @@ import type {
   PartOfRelation,
 } from '../types.js';
 
+import { schemaFromIdentifier } from '@ifc-lite/parser';
 import {
   getChildElement,
   getChildElements,
@@ -267,25 +268,14 @@ function parseSpecification(el: Element, index: number): IDSSpecification {
 }
 
 /**
- * Normalize IFC version string
+ * Normalize an IFC version string by the parser's FILE_SCHEMA family rule, so
+ * `IFC4X3_ADD2` and an IFC 4.4 draft (`IFC4X4_DEV_*`) are IFC4X3 here as they
+ * are for a model. IDS has no IFC5 version.
  */
 function normalizeIfcVersion(version: string): IFCVersion | null {
-  const upper = version.toUpperCase().replace(/[^A-Z0-9]/g, '');
-  switch (upper) {
-    case 'IFC2X3':
-      return 'IFC2X3';
-    case 'IFC4':
-      return 'IFC4';
-    case 'IFC4X3':
-    case 'IFC4X3ADD2':
-      return 'IFC4X3';
-    default:
-      // Try to match common patterns
-      if (upper.startsWith('IFC4X3')) return 'IFC4X3';
-      if (upper.startsWith('IFC4')) return 'IFC4';
-      if (upper.startsWith('IFC2X3')) return 'IFC2X3';
-      return null;
-  }
+  // No `toUpperCase()`: `schemaFromIdentifier` folds ASCII only, as the model parser does.
+  const family = schemaFromIdentifier(version.replace(/[^A-Za-z0-9]/g, ''));
+  return family === undefined || family === 'IFC5' ? null : family;
 }
 
 /**

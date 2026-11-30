@@ -229,7 +229,13 @@ export function startViewScope(
   request: FiledProcessedRequest,
   models: Iterable<{ id: string; processedModel?: { sha256: string }; loadState?: string }>,
 ): StartViewScope {
-  const list = [...models];
+  let list = [...models];
+  if (isFederationRequest(request)) {
+    // A slot that failed before its stored result was read carries no hash to prove it is the request's.
+    // It holds nothing a view could apply to, so it is left out here and listed among the missing slots.
+    const slots = new Set(request.slots.map(slot => slot.slot));
+    list = list.filter(model => !(model.loadState === 'error' && !model.processedModel && slots.has(model.id)));
+  }
   if (!requestStillShown(request, list)) return { state: 'none' };
   // A single model whose load failed gets no view: the autoload reports it as failed.
   if (!isFederationRequest(request)) return list.some(model => model.loadState === 'error') ? { state: 'none' } : { state: 'complete' };

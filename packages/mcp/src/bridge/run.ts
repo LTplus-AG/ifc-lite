@@ -96,8 +96,7 @@ ${TAB_SHOW_UI_TOOL} when listed to deliver an A2UI surface to the tab, and ${BRI
 
 /** Only when headless tools are served next to the tab. */
 const HEADLESS_INSTRUCTIONS = `
-  • viewer_* tools (no tab_ prefix) drive this process's own local viewer page, not the user's tab (except the
-    deprecated aliases viewer_show_ui and viewer_ui_events, which are tab_show_ui and tab_ui_events).
+  • viewer_* tools (no tab_ prefix) drive this process's own local viewer page, not the user's tab.
   • model_id, export_ifc and model_save above apply to models loaded in this process. tab_* tools take the tab's own
     model ids, and their edits stay in the tab until the user saves there.
 `.trimEnd();

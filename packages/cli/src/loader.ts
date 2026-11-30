@@ -110,10 +110,12 @@ export async function parseIfcBytes(
       // detail: every command would otherwise answer, and `mutate`/`export`
       // write, from a model missing records with nothing said (#7610). So
       // those go to stderr at warn level, which keeps stdout clean for
-      // payloads; the rest stays debug.
+      // payloads; the rest stays debug. A `schema:` line (an IFC 4.4 draft
+      // read as IFC4X3) is a warning too, but the model is not short.
       onDiagnostic: (m: string) => {
-        if (!m.startsWith('scan: ')) return logger.debug(`parser: ${m}`);
-        scanWarnings.push(m);
+        const short = m.startsWith('scan: ');
+        if (!short && !m.startsWith('schema: ')) return logger.debug(`parser: ${m}`);
+        if (short) scanWarnings.push(m);
         logger.warn(`Warning: ${label}: ${m}`);
       },
     });

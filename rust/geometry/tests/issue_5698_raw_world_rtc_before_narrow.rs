@@ -241,7 +241,7 @@ fn fixture(shape: Shape, frame: Frame, textured: bool) -> String {
     let (rep, element) = if matches!(shape, Shape::Structural) {
         (
             "IFCTOPOLOGYREPRESENTATION",
-            "IFCSTRUCTURALSURFACEMEMBER('0000000000000000000000',$,'Surface',$,$,#3,#1001,.SHELL.,0.2)",
+            "IFCSTRUCTURALSURFACEMEMBER('0000000000000000000000',$,'Surface',$,$,#3,#1001,.SHELL.,$)",
         )
     } else {
         (

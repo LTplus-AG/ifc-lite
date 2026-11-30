@@ -59,7 +59,8 @@ export async function updateScannerSignatures(
       ],
       signal,
     );
-    if (updated.code !== 0) throw new Error("scanner_signature_update_failed");
+    if (updated.code !== 0)
+      throw Object.assign(new Error("scanner_signature_update_failed"), { freshclamExit: updated.code });
     // FreshClam's tracking metadata is not a signature and must not enter a scan.
     await rm(join(destination, "freshclam.dat"), { force: true });
   } finally {

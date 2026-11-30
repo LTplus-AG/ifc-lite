@@ -10,7 +10,7 @@ import { openRuntimeJournal } from "../src/journal-runtime.js";
 import { ScannerSource } from "../src/scanner-source.js";
 import { scanPublicOnce } from "../src/scanner-worker.js";
 import { updateScannerSignatures } from "../src/scanner-signatures.js";
-import { getPublishedDailyVersion, isDailySignatureFresh, readDailySignatureHeader } from "../src/scanner-freshness.js";
+import { describeSignatureFailure, getPublishedDailyVersion, isDailySignatureFresh, readDailySignatureHeader } from "../src/scanner-freshness.js";
 
 function required(name: string): string {
   const value = process.env[name];
@@ -82,7 +82,9 @@ async function main(): Promise<void> {
   }
 }
 if (isMainEntry(import.meta.url))
-  void main().catch(() => {
-    console.error("scanner_operation_failed");
+  void main().catch((error: unknown) => {
+    // Signature commands never see a model, so they name their failure for CI.
+    const signatureCommand = ["update-signatures", "qualify-signatures"].includes(process.argv[2] ?? "");
+    console.error(signatureCommand ? describeSignatureFailure(error) : "scanner_operation_failed");
     process.exitCode = 1;
   });

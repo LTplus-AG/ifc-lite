@@ -247,3 +247,57 @@ fn mem_budget_env_reaches_the_resolver() {
         cfg(&[]).mem_budget_mb
     );
 }
+
+/// `@ifc-lite/server-bin` turns `--kebab-case` flags into the variables listed
+/// in `packages/server-bin/server-env-vars.json`. Observe the lookups
+/// `from_lookup` actually performs and require the two to agree, so a new
+/// `Config` variable cannot ship without a flag (or an explicit env-only
+/// entry), and the wrapper cannot offer a flag nothing reads.
+#[test]
+fn server_bin_flag_list_matches_config_lookups() {
+    use std::cell::RefCell;
+    use std::collections::BTreeSet;
+
+    let listed: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../packages/server-bin/server-env-vars.json"
+    ))
+    .expect("server-env-vars.json parses");
+    let names = |field: &str| -> BTreeSet<String> {
+        listed[field]
+            .as_array()
+            .unwrap_or_else(|| panic!("server-env-vars.json has no `{field}` array"))
+            .iter()
+            .map(|v| v.as_str().expect("variable names are strings").to_string())
+            .collect()
+    };
+    let flags = names("flags");
+    let env_only = names("envOnly");
+
+    let looked_up = RefCell::new(BTreeSet::new());
+    let _ = Config::from_lookup(|key| {
+        looked_up.borrow_mut().insert(key.to_string());
+        None
+    });
+    let looked_up = looked_up.into_inner();
+
+    // Read in main.rs before Config exists (log filter set up first).
+    let read_outside_config: BTreeSet<String> = ["RUST_LOG".to_string()].into();
+
+    let without_flag: Vec<_> = looked_up
+        .iter()
+        .filter(|k| !flags.contains(*k) && !env_only.contains(*k))
+        .collect();
+    assert!(
+        without_flag.is_empty(),
+        "Config reads {without_flag:?} but server-env-vars.json lists no flag or env-only entry for it"
+    );
+    let unread: Vec<_> = flags
+        .iter()
+        .chain(env_only.iter())
+        .filter(|k| !looked_up.contains(*k) && !read_outside_config.contains(*k))
+        .collect();
+    assert!(
+        unread.is_empty(),
+        "server-env-vars.json lists {unread:?}, which Config never looks up"
+    );
+}

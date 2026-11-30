@@ -34,6 +34,7 @@ const envelope = (extra: Record<string, unknown> = {}) => ({
 function build() {
   const tools = new ToolRegistry();
   let aborted = false;
+  let started = false;
   tools.register({
     name: 'step', description: 'Reports progress, then answers.', scope: 'read', inputSchema: { type: 'object' },
     handler: (_input, ctx) => {
@@ -44,6 +45,7 @@ function build() {
   tools.register({
     name: 'wait', description: 'Waits until cancelled.', scope: 'read', inputSchema: { type: 'object' },
     handler: (_input, ctx) => new Promise((resolve) => {
+      started = true;
       ctx.signal.addEventListener('abort', () => {
         aborted = true;
         resolve({ content: [{ type: 'text', text: 'aborted' }] });
@@ -58,7 +60,7 @@ function build() {
     server.handleMessage({ jsonrpc: '2.0', id: id++, method, ...(params !== undefined ? { params } : {}) }) as Promise<Reply>;
   const modern = (method: string, params: Record<string, unknown> = {}, meta: Record<string, unknown> = envelope()) =>
     server.handleMessage({ jsonrpc: '2.0', id: id++, method, params: { ...params, _meta: meta } }) as Promise<Reply>;
-  return { server, sent, legacy, modern, aborted: () => aborted };
+  return { server, sent, legacy, modern, aborted: () => aborted, started: () => started };
 }
 
 describe('2026-07-28 requests without initialize', () => {
@@ -142,11 +144,14 @@ describe('2026-07-28 requests without initialize', () => {
     expect(aborted()).toBe(false);
   });
 
-  it('detach ends 2026-07-28 calls in flight', async () => {
-    const { server, modern } = build();
+  it('detach ends 2026-07-28 calls in flight, and the tool sees the abort', async () => {
+    const { server, modern, aborted, started } = build();
     const pending = modern('tools/call', { name: 'wait', arguments: {} });
+    while (!started()) await new Promise((r) => setTimeout(r, 1));
     server.detach();
     expect((await pending)?.error?.code).toBe(-32603);
+    for (let i = 0; i < 50 && !aborted(); i++) await new Promise((r) => setTimeout(r, 5));
+    expect(aborted()).toBe(true);
   });
 });
 

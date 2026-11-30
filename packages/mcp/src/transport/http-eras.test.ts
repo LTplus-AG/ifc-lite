@@ -152,6 +152,8 @@ describe('HttpTransport: 2026-07-28 requests', () => {
     const file = join(dir, 'building.ifc');
     await writeFile(file, MODEL, 'utf-8');
     expect((await call(f.port, 'a-token', 'model_load', { file_path: file, model_id: 'a-model' })).result?.isError).not.toBe(true);
+    // The model really is there for A, so B not seeing it means something.
+    expect(JSON.stringify((await call(f.port, 'a-token', 'model_list')).result?.structuredContent)).toContain('a-model');
     const other = await call(f.port, 'b-token', 'model_list');
     expect(JSON.stringify(other.result?.structuredContent)).not.toContain('a-model');
     expect(f.builds).toHaveLength(2);

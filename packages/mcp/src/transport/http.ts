@@ -244,10 +244,10 @@ export class HttpTransport {
       const mismatch = headerMismatch(message, headers);
       if (mismatch) return sendJson(res, 400, mismatch);
       // Any Mcp-Session-Id is ignored: this revision has no sessions.
-      // Looked up again only on a miss: another request may have built it during the upload.
       let principal: Awaited<ReturnType<SessionTable['buildPrincipal']>>;
       try {
-        principal = principalHeld ?? this.sessions.existingPrincipal(scope) ?? await this.sessions.buildPrincipal(scope);
+        // Looked up again, not reused: close() may have ended it during the upload.
+        principal = this.sessions.existingPrincipal(scope) ?? await this.sessions.buildPrincipal(scope);
       } catch (err) {
         console.error('[ifc-lite-mcp http] session factory failed', err);
         return sendJson(res, 500, errorResponse(message.id, JsonRpcErrorCode.InternalError, 'The session factory failed'));

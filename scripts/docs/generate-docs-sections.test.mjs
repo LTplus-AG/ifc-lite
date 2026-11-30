@@ -3,13 +3,12 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * The python-api region of generate-docs-sections.mjs (#4899, #4926).
- *
- * The generator derives its root from its own location and exports nothing,
- * so the reproduction is a copy of the real script into a synthetic tree,
- * next to copies of the real inputs of the OTHER regions (every region runs
- * on each invocation) plus a synthetic rust/python/README.md, run as a child
- * process. Inputs are copied with CRLF folded to LF so a Windows checkout
+ * The python-api (#4899, #4926) and rust-worked-example regions of
+ * generate-docs-sections.mjs, end to end: a copy of the real generator (and
+ * the rust-doc-regions.mjs it imports) in a synthetic tree, next to copies of
+ * the real inputs of the OTHER regions (every region runs on each
+ * invocation) plus a synthetic source for the region under test, run as a
+ * child process. Inputs are copied with CRLF folded to LF so a Windows checkout
  * sees the same bytes as CI.
  *
  * The README deliberately carries every String.prototype.replace
@@ -128,7 +127,7 @@ test('rust-worked-example stamps the doctest as rustdoc shows it: hidden lines o
     const example = [
       '# One pass',
       '',
-      '```',
+      '```rust',
       'use ifc_lite_processing::process;',
       '# fn main() {',
       '#',

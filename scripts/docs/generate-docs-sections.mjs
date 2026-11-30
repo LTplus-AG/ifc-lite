@@ -281,7 +281,7 @@ const REGIONS = [
   {
     name: 'python-api',
     file: 'docs/api/python.md',
-    generate: () => genPythonApi(ROOT),
+    generate: () => genPythonApi(join(ROOT, 'rust', 'python', 'README.md')),
   },
   {
     name: 'cli-commands',
@@ -301,7 +301,7 @@ const REGIONS = [
   {
     name: 'rust-worked-example',
     file: 'docs/api/rust.md',
-    generate: () => genRustWorkedExample(ROOT),
+    generate: () => genRustWorkedExample(join(ROOT, 'rust', 'processing', 'src', 'worked_example.md')),
   },
 ];
 

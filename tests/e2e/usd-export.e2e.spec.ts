@@ -20,7 +20,7 @@
  */
 
 import { test, expect, type Page } from '@playwright/test';
-import { existsSync, readFileSync } from 'fs';
+import { existsSync, readFileSync, statSync } from 'fs';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 
@@ -69,10 +69,11 @@ async function serveRuntime(page: Page): Promise<void> {
       return route.fulfill({ contentType: 'text/javascript', body: wasmJs });
     }
     // URL parsing has already collapsed any `..`, so the path stays in snippets/.
-    const snippet = new URL(url).pathname.match(/^\/snippets\/(.+)$/);
+    // Names are left encoded: wasm-bindgen's are hex directories and inlineN.js.
+    const snippet = new URL(url).pathname.match(/\/snippets\/(.+)$/);
     if (snippet) {
       const path = join(WASM_PKG, 'snippets', snippet[1]);
-      return existsSync(path)
+      return statSync(path, { throwIfNoEntry: false })?.isFile()
         ? route.fulfill({ contentType: 'text/javascript', body: readFileSync(path) })
         : route.fulfill({ status: 404, body: 'not found' });
     }
@@ -132,6 +133,8 @@ test.describe('OpenUSD export (real wasm, real browser)', () => {
     await page.waitForFunction(() => '__USD__' in window || '__USD_ERR__' in window, undefined, {
       timeout: 60000,
     });
+    const err = await page.evaluate(() => (window as Record<string, unknown>).__USD_ERR__);
+    expect(err, `browser exportUsd threw: ${err}`).toBeUndefined();
     const first = (await page.evaluate(() => (window as Record<string, unknown>).__USD__)) as string;
     // Re-run the export in-page against the same bytes (the wasm module is
     // already initialised; a fresh IfcAPI must yield byte-identical output).

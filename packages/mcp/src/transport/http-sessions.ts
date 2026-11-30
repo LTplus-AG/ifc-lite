@@ -130,18 +130,18 @@ export class SessionTable {
     } finally {
       this.building--;
     }
-    // A factory that drops the session id would put every HTTP session
-    // on the shared local layer workspace (cross-session reads/writes,
-    // no disposal) — refuse the deployment bug instead of running unsafe.
-    // Not released: its sessionId names no session of ours, so detach() would
-    // dispose resources under an id we did not hand out.
-    if (server.sessionId !== id) return 'bad-factory';
     // The transport closed while the factory ran: never attach a server nothing
     // will end, and release what the factory opened, as end() would.
     if (this.closed) {
       release(server);
       return 'closed';
     }
+    // A factory that drops the session id would put every HTTP session
+    // on the shared local layer workspace (cross-session reads/writes,
+    // no disposal) — refuse the deployment bug instead of running unsafe.
+    // (Not released, as before this change: such a factory may hand back a
+    // server it shares.)
+    if (server.sessionId !== id) return 'bad-factory';
     // Reserved until the caller has resumed and marked it busy (both callers
     // do so in the same microtask chain): with sessionIdleMs 0 a fresh session
     // is reclaimable at once, so another request's makeRoom could end it there.

@@ -257,34 +257,40 @@ function localMatrix(node: Json): number[] {
 
 /** Global transform of the one node of the default scene that instances `mesh`. */
 function instanceTransform(json: Json, mesh: number): number[] {
-  const scenes = list(json.scenes);
-  const scene = scenes[isIndex(json.scene) ? json.scene : 0];
+  if (json.scene !== undefined && !isIndex(json.scene)) refuse('the scene index is malformed.');
+  const scene = list(json.scenes)[json.scene ?? 0];
   if (!isObject(scene)) refuse('the file has no scene.');
   const nodes = list(json.nodes);
+  /** A missing array is empty; any other non-array is a malformed file, not an empty list. */
+  const children = (owner: Json, key: string): unknown[] => {
+    const value = owner[key];
+    if (value !== undefined && !Array.isArray(value)) refuse(`a ${key} list is malformed.`);
+    return list(value);
+  };
   const found: number[][] = [];
   // glTF nodes have at most one parent: a node reached twice (including a cycle) is invalid, and
   // refusing it bounds the walk to one visit per node.
   const seen = new Set<number>();
   // An explicit work list, not recursion: a deep chain in a 16 MiB JSON chunk must not overflow the stack.
   // Nodes are marked when queued, so the list never holds more entries than there are distinct nodes.
-  const work: Array<{ index: number; parent: readonly number[] }> = [];
+  const work: Array<{ node: Json; parent: readonly number[] }> = [];
   const enqueue = (index: unknown, parent: readonly number[]) => {
-    if (!isIndex(index) || !isObject(nodes[index])) refuse('the scene names a missing node.');
+    const node = isIndex(index) ? nodes[index] : undefined;
+    if (!isIndex(index) || !isObject(node)) refuse('the scene names a missing node.');
     if (seen.has(index)) refuse('a node is reached more than once in the scene hierarchy.');
     seen.add(index);
-    work.push({ index, parent });
+    work.push({ node, parent });
   };
   const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
-  for (const root of list(scene.nodes)) enqueue(root, identity);
+  for (const root of children(scene, 'nodes')) enqueue(root, identity);
   for (let next = work.pop(); next; next = work.pop()) {
-    const { index, parent } = next;
-    const node = nodes[index] as Json;
+    const { node, parent } = next;
     const world = multiply4(parent, localMatrix(node));
     if (node.mesh === mesh) {
       if (isObject(node.extensions) && 'EXT_mesh_gpu_instancing' in node.extensions) refuse('GPU-instanced splat nodes are not supported.');
       found.push(world);
     }
-    for (const child of list(node.children)) enqueue(child, world);
+    for (const child of children(node, 'children')) enqueue(child, world);
   }
   if (found.length !== 1) refuse(`the splat primitive is instanced by ${found.length} nodes of the scene; one is supported.`);
   assertSimilarity(found[0]);

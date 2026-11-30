@@ -363,15 +363,19 @@ describe('HttpTransport: 2026-07-28 principal servers', () => {
       await stale;
       await transport.close();
       await transport.listen();
+      // Alice again: a build of her own, not the stale one still held at the gate.
+      const again = post(transport.port() as number, 'alice-token', modernBody('tools/list'));
+      for (let i = 0; i < 400 && builds < 2; i++) await new Promise((r) => setTimeout(r, 5));
+      expect(builds).toBe(2);
       release();
+      expect((await again).status).toBe(200);
       // The stale build has returned and its caller has run the generation check.
       await staleReturned;
       await new Promise((r) => setImmediate(r));
-      // The stale build took no slot: with maxSessions 1 a new principal still fits.
-      expect(attached).toBe(0);
-      const fresh = await post(transport.port() as number, 'mallory-token', modernBody('tools/list'));
-      expect(fresh.status).toBe(200);
+      // Only Alice's fresh server was attached; the stale build took no slot.
       expect(attached).toBe(1);
+      // And it gave none back that it never took: Alice holds the only slot.
+      expect((await post(transport.port() as number, 'mallory-token', modernBody('tools/list'))).status).toBe(503);
     } finally {
       release();
       await transport.close();

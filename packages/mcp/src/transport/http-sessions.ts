@@ -120,6 +120,9 @@ export class SessionTable {
   close(): void {
     this.closed = true;
     this.generation++;
+    // Builds in flight now belong to the old generation: they take no slot in
+    // a reopened table (each decrements only while its generation is current).
+    this.building = 0;
     // Not joinable after reopen: those builds will be refused as 'closed'.
     this.principalBuilds = [];
     for (const id of this.sessions.keys()) this.end(id);
@@ -137,7 +140,7 @@ export class SessionTable {
     try {
       server = await this.factory.build(scope, id);
     } finally {
-      this.building--;
+      if (generation === this.generation) this.building--;
     }
     // A factory that drops the session id would put every HTTP session
     // on the shared local layer workspace (cross-session reads/writes,

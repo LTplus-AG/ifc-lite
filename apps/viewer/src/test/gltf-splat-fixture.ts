@@ -36,7 +36,8 @@ export interface FixtureOptions {
   interleaved?: boolean;
   /** Extra bytes at the end of buffer 0 (glb() then pads the BIN chunk to 4): a padding gap of 0-3. */
   binTail?: number;
-  /** Extra bytes in the BIN chunk outside buffer 0 (its byteLength is unchanged): a padding gap of exactly this many. */
+  /** Extra bytes in the BIN chunk outside buffer 0 (its byteLength is unchanged). A multiple of 4 gives a gap of
+   * exactly this many; glb() rounds any other value up to the next multiple of 4. */
   binPadding?: number;
   node?: Record<string, unknown>;
   /** Edit the JSON after it is built (refusal cases). */

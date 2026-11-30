@@ -335,7 +335,8 @@ it('#12083: decodes a GLB whose BIN chunk carries padding past buffer 0 exactly 
   const rows = splatRows(2, 0);
   const plain = await decodeGaussianFile(file(gltfSplatGlb(rows)));
   // Gaps of 3, 2 and 1 bytes are the spec's padding; 4 and 8 are past it, a validator warning loaders accept.
-  for (const [options, gap] of [[{ binTail: 1 }, 3], [{ binTail: 2 }, 2], [{ binTail: 3 }, 1], [{ binPadding: 4 }, 4], [{ binPadding: 8 }, 8]] as const) {
+  // binTail 9 also leaves 9 unused bytes inside buffer 0 past its last view.
+  for (const [options, gap] of [[{ binTail: 1 }, 3], [{ binTail: 2 }, 2], [{ binTail: 3 }, 1], [{ binTail: 9 }, 3], [{ binPadding: 4 }, 4], [{ binPadding: 8 }, 8]] as const) {
     const bytes = gltfSplatGlb(rows, options);
     const view = new DataView(bytes.buffer);
     const json = JSON.parse(new TextDecoder().decode(bytes.subarray(20, 20 + view.getUint32(12, true))));

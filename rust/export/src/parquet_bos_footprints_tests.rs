@@ -359,11 +359,17 @@ fn an_element_without_plan_area_is_counted_not_written() {
         vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0],
     );
     broken.normals.truncate(3);
+    // An orphan type's map is not placed: no footprint, and not counted.
+    let mut orphan_type = quad(
+        4,
+        vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0],
+    );
+    orphan_type.geometry_class = 1;
     let fp = footprints::Footprints::build(
         b"",
-        &[vertical, flat, broken],
+        &[vertical, flat, broken, orphan_type],
         MeshFrame::RawIfc,
-        [1, 2, 3].into_iter(),
+        [1, 2, 3, 4].into_iter(),
     );
     let summary = fp.summary();
     assert_eq!(summary["elements"], 1);

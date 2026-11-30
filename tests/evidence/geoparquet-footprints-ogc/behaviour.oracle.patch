@@ -1,7 +1,7 @@
 diff --git a/rust/export/src/parquet_bos_footprints.rs b/rust/export/src/parquet_bos_footprints.rs
 --- a/rust/export/src/parquet_bos_footprints.rs
 +++ b/rust/export/src/parquet_bos_footprints.rs
-@@ -100,23 +100,20 @@
+@@ -109,23 +109,20 @@
                      return None;
                  };
                  let hull = fp.approximated > 0;

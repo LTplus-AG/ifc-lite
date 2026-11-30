@@ -6,7 +6,7 @@
 //! its projected mesh triangles, computed by the CityJSON LoD0 footprint code
 //! (convex hull for a mesh too dense to outline; elements with one are
 //! counted in `Metadata.json`). WKB Polygon or MultiPolygon, 2D; null for an entity with
-//! no mesh, or one whose meshes cannot be exported or project to no area or
+//! no placed mesh, or one whose meshes cannot be exported or project to no area or
 //! only to slivers (counted in `Metadata.json` warnings). `FootprintBbox` is its
 //! `{xmin, ymin, xmax, ymax}` covering struct, null exactly when it is.
 //!
@@ -53,6 +53,10 @@ use crate::scene_input::mesh_emittable;
 pub(super) const COLUMN: &str = "Footprint";
 pub(super) const BBOX_COLUMN: &str = "FootprintBbox";
 
+/// `MeshData::geometry_class` of an orphan type-product RepresentationMap
+/// (no occurrence instantiates it), meshed in its own unplaced frame.
+const GEOM_CLASS_ORPHAN_TYPE: u8 = 1;
+
 /// Collinearity tolerance of the outline, metres: the CityJSON default
 /// (half its 1 mm grid).
 const TOLERANCE: f64 = 0.0005;
@@ -84,7 +88,12 @@ impl Footprints {
         });
         let world = frame.world_mapper();
         let mut by_element: HashMap<u32, Vec<&MeshData>> = HashMap::new();
-        for m in meshes {
+        // Occurrence geometry only: an orphan type's RepresentationMap has no
+        // placement, so its outline would sit at the map origin.
+        for m in meshes
+            .iter()
+            .filter(|m| m.geometry_class != GEOM_CLASS_ORPHAN_TYPE)
+        {
             by_element.entry(m.express_id).or_default().push(m);
         }
         let mut approximated = 0;

@@ -22,7 +22,7 @@ revision=$(sed -n 's/^set(IFCLITE_SMLIB_REVISION \([0-9a-f]\{40\}\))$/\1/p' nati
 sdk=${SMLIB_SOURCE:-}
 if [[ -z "$sdk" ]]; then
   cache=${IFCLITE_SDK_CACHE:-${TMPDIR:-/tmp}/ifclite-smlib-sdk}
-  sdk=$cache/usd-brep
+  sdk=$cache/usd-brep-$revision
   if [[ ! -d "$sdk" ]]; then
     mkdir -p "$sdk"
     git -C "$sdk" init -q

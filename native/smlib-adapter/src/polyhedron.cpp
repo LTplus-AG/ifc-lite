@@ -85,7 +85,7 @@ std::unique_ptr<SmBrep> create_authored_polyhedron(const std::vector<uint8_t>& b
     checked(SmApiStitchIntoSolid(solid.get(),closed,stitched,vertex_gap,edge_gap),"polyhedron stitch failed");
     require(closed,"open or non-manifold shell has no solid",IFCLITE_SMLIB_UNSUPPORTED);
     SmBoolean manifold=FALSE; checked(SmApiBrepIsManifoldSolid(solid.get(),manifold),"polyhedron manifold query failed");
-    constexpr double band=1e-5; // accuracy: see sweep.cpp
+    constexpr double band=1e-5; // accuracy a tenth of the band; see sweep.cpp
     double volume=0; checked(SmApiBrepComputeVolume(solid.get(),band/10,volume),"polyhedron volume query failed");
     require(manifold && std::isfinite(volume) && std::abs(std::abs(volume)-expected)<=expected*band,
         "polyhedron failed manifold/volume invariant",IFCLITE_SMLIB_KERNEL_ERROR);

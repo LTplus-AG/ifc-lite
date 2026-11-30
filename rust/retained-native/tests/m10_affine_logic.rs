@@ -46,8 +46,9 @@ fn m10_preregistered_chord_table() {
 }
 #[test]
 fn m10_sdk_sweep_surface_class_table() {
-    // Pinned SDK c9c5979 CreateLinearSweep: plane iff |dot(line, sweep)| < 1e-12,
-    // cylinder iff full circle; otherwise SmSurfOfExtrusion (no opcode-18 certificate).
+    // Pinned SDK 9701dd0 CreateLinearSweep: plane iff |dot(line, unit sweep)| < 1e-12,
+    // cylinder iff full circle with its cap in tolerance; otherwise SmSurfOfExtrusion
+    // (no opcode-18 certificate).
     for (partial_arc,sweep,expected) in [(false,[0.,0.,1.],true),(false,[0.,0.,-2.],true),(true,[0.,0.,1.],false),
         (false,[0.1,0.,1.],false),(false,[0.,1e-13,1.],true),(false,[0.,2e-12,1.],false),(false,[0.,0.,0.],false),(false,[f64::NAN,0.,1.],false)] {
         assert_eq!(affine_sweep_surfaces_certifiable(partial_arc,sweep),expected,"arc={partial_arc} sweep={sweep:?}");

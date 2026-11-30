@@ -42,16 +42,17 @@ async function scanned(run: () => Promise<unknown>): Promise<number> {
 }
 
 describe('consumeParquetStream line reading', () => {
-  // A long event line (an ignored `progress` event padded to 300k characters), between ordinary events.
-  const long = frame({ type: 'progress', processed: 1, total: 1, pad: 'x'.repeat(300_000) });
-  const text = frame({ type: 'start', cache_key: 'k', total_estimate: 1 }) + long
+  // A long event line whose content the result reports (a 300k-character cache key), between ordinary events.
+  const key = 'k'.repeat(300_000);
+  const text = frame({ type: 'start', cache_key: key, total_estimate: 1 })
+    + frame({ type: 'progress', processed: 1, total: 1 })
     + frame({ type: 'complete', stats: { total_meshes: 0 }, metadata: { schema: 'IFC4' } });
 
   it('reads every event whatever the chunk size', async () => {
     for (const size of [1, 13, 4096, text.length]) {
       const batches: ParquetBatch[] = [];
       const result = await consumeParquetStream(chunkedResponse(text, size), (b) => batches.push(b), 0);
-      expect(result.cache_key).toBe('k');
+      expect(result.cache_key).toBe(key); // the long line arrived whole, not cut at a chunk boundary
       expect(result.metadata).toEqual({ schema: 'IFC4' });
       expect(batches).toEqual([]);
     }
@@ -62,5 +63,7 @@ describe('consumeParquetStream line reading', () => {
     // 300 chunks of 1000 characters. Re-splitting the growing buffer on every read scans about
     // 300 * 300k / 2 = 45M characters; reading linearly scans each character a few times.
     expect(chars).toBeLessThan(5 * text.length);
+    // And it did scan the input: a reader that stopped using split/indexOf would pass the upper bound at zero.
+    expect(chars).toBeGreaterThanOrEqual(text.length);
   });
 });

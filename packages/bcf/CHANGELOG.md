@@ -1,5 +1,19 @@
 # @ifc-lite/bcf
 
+## 6.1.0
+
+### Minor Changes
+
+- [`bba0340`](https://github.com/LTplus-AG/ifc-lite/commit/bba03408b8b8108dd3f339481d57f31bb431503e) Thanks [@louistrue](https://github.com/louistrue)! - BCF API 3.0 support. `discoverBcfService` now negotiates the version (3.0 preferred, 2.1 fallback) and returns it as `version`; pass it to `BcfApiClient`. New `negotiateBcfVersion`, and `resolveBcfService`, which resolves an address without credentials and keeps the version discovery negotiated; `resolveBcfServiceBaseUrl` is deprecated in its favour. On 3.0 the client reads `/auth` and `/current-user` from the Foundation API, `getExtensions` returns `users` and `user_id_type` on both versions, and topics map `server_assigned_id` to the new optional `BCFTopic.serverAssignedId`. New `findFoundationApiBaseUrl` and `foundationApiBaseUrlFrom` in `@ifc-lite/opencde-foundation` read the Foundation API base from `/foundation/versions`.
+
+### Patch Changes
+
+- [#12139](https://github.com/LTplus-AG/ifc-lite/pull/12139) [`40affb8`](https://github.com/LTplus-AG/ifc-lite/commit/40affb80857d2d0ce7562a235c1fc25bb4d22a75) Thanks [@louistrue](https://github.com/louistrue)! - A BCF viewpoint number that is not exactly a decimal (`1,5`, `12abc`, `0x10`)
+  is now treated as unusable, so the camera is dropped as for any other broken
+  coordinate, instead of being read as its leading digits and placed elsewhere.
+- Updated dependencies [[`40affb8`](https://github.com/LTplus-AG/ifc-lite/commit/40affb80857d2d0ce7562a235c1fc25bb4d22a75)]:
+  - @ifc-lite/encoding@2.5.0
+
 ## 6.0.0
 
 ### Major Changes

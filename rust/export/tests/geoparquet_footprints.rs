@@ -140,6 +140,18 @@ fn on_segment(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> bool {
     p != a && p != b && geometry_predicates::orient2d(a, b, p) == 0.0 && within(0) && within(1)
 }
 
+/// Whether `p` is on the closed `ring`: one of its vertices or on an edge.
+fn on_boundary(p: [f64; 2], ring: &[[f64; 2]]) -> bool {
+    ring.windows(2)
+        .any(|e| p == e[0] || on_segment(p, e[0], e[1]))
+}
+
+/// Strictly inside `ring`: points on it are not inside, whatever the
+/// crossing count says.
+fn interior(p: [f64; 2], ring: &[[f64; 2]]) -> bool {
+    inside(p, ring) && !on_boundary(p, ring)
+}
+
 /// The defects GEOS reported on these footprints before the final OGC pass:
 /// rings that touch themselves, edges that cross, parts of a MultiPolygon
 /// that overlap, and holes outside their exterior.
@@ -167,7 +179,7 @@ fn assert_ogc_valid(id: u32, polys: &[Polygon]) {
         for hole in &poly[1..] {
             let inner = hole.windows(2).all(|w| {
                 let m = [(w[0][0] + w[1][0]) / 2.0, (w[0][1] + w[1][1]) / 2.0];
-                inside(m, &poly[0]) || poly[0].windows(2).any(|e| on_segment(m, e[0], e[1]))
+                inside(m, &poly[0]) || on_boundary(m, &poly[0])
             });
             assert!(inner, "entity {id}: a hole leaves its exterior");
         }
@@ -186,15 +198,11 @@ fn assert_ogc_valid(id: u32, polys: &[Polygon]) {
     }
     for (i, p) in polys.iter().enumerate() {
         for (j, q) in polys.iter().enumerate() {
-            // A vertex may lie on another part's boundary (parts may touch);
-            // an edge midpoint inside its area (inside the exterior, outside
-            // every hole: an island in a hole is valid) means they overlap.
-            let in_area = |m: [f64; 2]| {
-                inside(m, &q[0])
-                    && !q[1..]
-                        .iter()
-                        .any(|h| inside(m, h) && !h.windows(2).any(|e| on_segment(m, e[0], e[1])))
-            };
+            // Parts may touch at points; an edge midpoint strictly inside
+            // another part's area (inside its exterior, not inside a hole:
+            // an island in a hole is valid) means they overlap.
+            let in_area =
+                |m: [f64; 2]| interior(m, &q[0]) && !q[1..].iter().any(|h| interior(m, h));
             let overlap = i != j
                 && p[0]
                     .windows(2)
@@ -211,4 +219,13 @@ fn an_island_in_a_hole_is_valid() {
     let mut hole = square(2.0, 6.0);
     hole.reverse();
     assert_ogc_valid(0, &[vec![square(0.0, 10.0), hole], vec![square(3.0, 1.0)]]);
+}
+
+/// Parts touching at one point, where one part's edge midpoint is the
+/// other's vertex, do not overlap (CodeRabbit).
+#[test]
+fn parts_touching_at_a_vertex_are_valid() {
+    let square = vec![[0.0, 0.0], [2.0, 0.0], [2.0, 2.0], [0.0, 2.0], [0.0, 0.0]];
+    let diamond = vec![[2.0, 1.0], [3.0, 0.0], [4.0, 1.0], [3.0, 2.0], [2.0, 1.0]];
+    assert_ogc_valid(0, &[vec![square], vec![diamond]]);
 }

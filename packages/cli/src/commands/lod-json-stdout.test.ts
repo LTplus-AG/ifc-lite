@@ -10,7 +10,7 @@
  */
 
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -65,5 +65,8 @@ describe('lod --level 0 --json keeps stdout to one JSON document', () => {
     expect(parsed?.level).toBe(0);
     expect(parsed?.output).toBe(out);
     expect(parsed?.elementCount).toBeGreaterThan(0);
+    const written = JSON.parse(readFileSync(out, 'utf8')) as { schema?: string; lod?: number };
+    expect(written.schema).toBe('ifc-lite-geometry');
+    expect(written.lod).toBe(0);
   }, CASE_TIMEOUT_MS);
 });

@@ -43,8 +43,8 @@ collected before a future native worker binary release. No claim of a complete f
 | dlmalloc | 2.8.6 bundled with Emscripten 4.0.15 | Actual source licence/version header: public-domain/CC0 dedication, with full source-file hash | Default SMLib WASM allocator; generated bundle |
 | musl libc | bundled with Emscripten 4.0.15 | `system/lib/libc/musl/COPYRIGHT`: MIT and individual BSD-style portions | SMLib WASM; complete copyright text retained |
 | libc++, libc++abi, libunwind, compiler-rt, llvm-libc | bundled with Emscripten 4.0.15 | Each `system/lib/*/LICENSE.TXT`: Apache-2.0 with LLVM exceptions and legacy portions as printed | Conservative SMLib WASM runtime inventory; final link map determines used portions |
-| wasm-bindgen runtime/glue + macro/shared crates | 0.2.126 | Actual Cargo archives' `LICENSE-MIT` and `LICENSE-APACHE` | `pkg`/`pkg-retained`/`pkg-diff` JS/WASM; generated bundle |
-| js-sys / web-sys / wasm-bindgen-futures | 0.3.103 / 0.3.103 / 0.4.76 | Actual archives' MIT/Apache texts | `pkg`/`pkg-retained`/`pkg-diff`; generated bundle |
+| wasm-bindgen runtime/glue + macro/shared crates | 0.2.130 | Actual Cargo archives' `LICENSE-MIT` and `LICENSE-APACHE` | `pkg`/`pkg-retained`/`pkg-diff` JS/WASM; generated bundle |
+| js-sys / web-sys / wasm-bindgen-futures | 0.3.107 / 0.3.107 / 0.4.80 | Actual archives' MIT/Apache texts | `pkg`/`pkg-retained`/`pkg-diff`; generated bundle |
 | Rust standard library | nightly-2025-11-15, exact rustc identity in inventory | Installed `COPYRIGHT-library.html` and complete `licenses/` directory | All WASM packages; complete upstream library inventory retained |
 | Rust transitive packages | Exact name/version rows in inventory | Cargo archive texts, including embedded subordinate notices | All WASM packages, per-root conservative production closures; no SDK inside source crates |
 | Native C/C++ runtime | Final compiler/OS pin **unresolved** | Must inspect final `DT_NEEDED`/link map and compiler runtime licences | Native worker; collect before distributing per-platform binaries |

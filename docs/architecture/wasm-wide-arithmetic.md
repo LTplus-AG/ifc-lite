@@ -183,8 +183,8 @@ cleared; blocker 2 still gates shipping.
    2026-07-31.** The production wasm goes through `wasm-bindgen` for the `IfcAPI`
    glue. At `=0.2.106` (the pin when this was written) building `pkg-wide` failed
    in the bindgen step — `failed to parse code section: wide arithmetic support is
-   not enabled`, its `walrus` parser rejecting the new opcodes. The pin is now
-   `=0.2.126` and `pkg-wide` builds; see the bump note below. (The benches always
+   not enabled`, its `walrus` parser rejecting the new opcodes. The pin moved to
+   `=0.2.126`, where `pkg-wide` built (pin now `=0.2.130`); see the bump note below. (The benches always
    sidestepped this: plain `cdylib`, no bindgen — which is why they built and ran
    throughout.)
 2. **The V8 builds we tested do not support it.** V8 12.4 (Node 22) and V8 14.6
@@ -418,7 +418,7 @@ says which gate tripped:
    actually contains wide ops). This is **blocker 1** (wasm-bindgen/walrus):
    it failed until 2026-07-31 because `rust/wasm-bindings/Cargo.toml` pinned
    `wasm-bindgen = "=0.2.106"`, whose bundled `walrus` predates the parser fix;
-   the pin is now `=0.2.126` and this gate passes.
+   the pin moved to `=0.2.126` and this gate passed (pin now `=0.2.130`).
    `wasm-bindgen-cli` first depends on `walrus ^0.26.0` in **0.2.115** (0.2.114
    and earlier are still on `walrus ^0.25.1`; verified against the crates.io
    dependency data per release), so 0.2.115 is the floor for a bump that can

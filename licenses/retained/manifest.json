@@ -1,6 +1,6 @@
 {
   "format": 2,
-  "manifestSha256": "3d0133b49018278561e2312b913a5d6507fe861f2a3fa41e7f0914896a997998",
+  "manifestSha256": "55f0d1994a32a0cdaad8acad10424cb5240a3598c6c9b7612ce5dd1abcf58cf5",
   "inputs": {
     "cargoClosures": {
       "ifc-lite-wasm": [
@@ -305,6 +305,12 @@
           "checksum": "877a4ace8713b0bcf2a4e7eec82529c029f1d0619886d18145fea96c3ffe5c0f"
         },
         {
+          "name": "errno",
+          "version": "0.3.14",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
+        },
+        {
           "name": "fast-float2",
           "version": "0.2.4",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -540,9 +546,9 @@
         },
         {
           "name": "js-sys",
-          "version": "0.3.103",
+          "version": "0.3.107",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "53b44bfcdb3f8d5837a46dae1ca9660a837176eee74a28b229bc626816589102"
+          "checksum": "8dc09d2154098bbf4ef54eab6b117a3c24cbbffe94046b16ee6d6d4510584d3a"
         },
         {
           "name": "leb128fmt",
@@ -599,6 +605,12 @@
           "checksum": "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
         },
         {
+          "name": "lock_api",
+          "version": "0.4.14",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "224399e74b87b5f3557511d98dff8b14089b3dadafcab6bb93eab67d3aace965"
+        },
+        {
           "name": "log",
           "version": "0.4.29",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -639,6 +651,12 @@
           "version": "0.9.1",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
           "checksum": "b63fbc4a50860e98e7b2aa7804ded1db5cbc3aff9193adaff57a6931bf7c4b4c"
+        },
+        {
+          "name": "mio",
+          "version": "1.2.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "50b7e5b27aa02a74bac8c3f23f448f8d87ff11f92d3aac1a6ed369ee08cc56c1"
         },
         {
           "name": "nalgebra",
@@ -699,6 +717,18 @@
           "version": "1.21.4",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
           "checksum": "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
+        },
+        {
+          "name": "parking_lot",
+          "version": "0.12.5",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "93857453250e3077bd71ff98b6a65ea6621a19bb0f559a85248955ac12c45a1a"
+        },
+        {
+          "name": "parking_lot_core",
+          "version": "0.9.12",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "2621685985a2ebf1c516881c026032ac7deafcda1a2c9b7850dc81e3dfcb64c1"
         },
         {
           "name": "parquet",
@@ -785,6 +815,12 @@
           "checksum": "22e18b0f0062d30d4230b2e85ff77fdfe4326feb054b9783a3460d8435c8ab91"
         },
         {
+          "name": "redox_syscall",
+          "version": "0.5.18",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "ed2bf2547551a7053d6fdfafda3f938979645c44812fbfcda098faae3f1a362d"
+        },
+        {
           "name": "regex",
           "version": "1.12.3",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -831,6 +867,12 @@
           "version": "1.0.0",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
           "checksum": "1f7caad094bd561859bcd467734a720c3c1f5d1f338995351fefe2190c45efed"
+        },
+        {
+          "name": "scopeguard",
+          "version": "1.2.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
         },
         {
           "name": "semver",
@@ -887,6 +929,12 @@
           "checksum": "0fda2ff0d084019ba4d7c6f371c95d8fd75ce3524c3cb8fb653a3023f6323e64"
         },
         {
+          "name": "signal-hook-registry",
+          "version": "1.4.8",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "c4db69cba1110affc0e9f7bcd48bbf87b3f4fc7c61fc9155afd4c469eb3d6c1b"
+        },
+        {
           "name": "simba",
           "version": "0.10.0",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -917,6 +965,12 @@
           "checksum": "1b6b67fb9a61334225b5b790716f609cd58395f895b3fe8b328786812a40bc3b"
         },
         {
+          "name": "socket2",
+          "version": "0.6.3",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "3a766e1110788c36f4fa1c2b71b387a7815aa65f88ce0229841826633d93723e"
+        },
+        {
           "name": "syn",
           "version": "2.0.117",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -945,6 +999,18 @@
           "version": "2.0.2",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
           "checksum": "2c9d3793400a45f954c52e73d068316d76b6f4e36977e3fcebb13a2721e80237"
+        },
+        {
+          "name": "tokio",
+          "version": "1.54.1",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "b52fd3255258d26fac7264ab5a76b53c13367136dc011d3d6ad4f8ed070396a3"
+        },
+        {
+          "name": "tokio-macros",
+          "version": "2.7.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "385a6cb71ab9ab790c5fe8d67f1645e6c450a7ce006a33de03daa956cf70a496"
         },
         {
           "name": "tracing",
@@ -1032,27 +1098,27 @@
         },
         {
           "name": "wasm-bindgen",
-          "version": "0.2.126",
+          "version": "0.2.130",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "4b067c0c11094aef6b7a801c1e34a26affafdf3d051dba08456b868789aaf9a4"
+          "checksum": "a0181c14ddd6c7b8b0b0132a5f1ea2f32be0d893cd3ea97b6e3b28886b8a3d1c"
         },
         {
           "name": "wasm-bindgen-futures",
-          "version": "0.4.76",
+          "version": "0.4.80",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "c62df1340f32221cb9c54d6a27b030e3dba64361d4a95bed55f9aacb44da291d"
+          "checksum": "5e14e0327cb5368ad60ccb22d04a9827a693c95a926d8d125e9fa39e0baec501"
         },
         {
           "name": "wasm-bindgen-macro",
-          "version": "0.2.126",
+          "version": "0.2.130",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "167ce5e579f6bcf889c4f7175a8a5a585de84e8ff93976ce393efa5f2837aab1"
+          "checksum": "6e931a02a39abdbf66966fc35902b5ed58344750a70885bed4ebb3d8eaf28ed9"
         },
         {
           "name": "wasm-bindgen-macro-support",
-          "version": "0.2.126",
+          "version": "0.2.130",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "f3997c7839262f4ef12cf90b818d6340c18e80f263f1a94bf157d0ec4420380e"
+          "checksum": "2ca4b54280e455bd831e33a6b8e734baf432fe63fbc35c42ac14ce67a043a53a"
         },
         {
           "name": "wasm-bindgen-rayon",
@@ -1062,9 +1128,9 @@
         },
         {
           "name": "wasm-bindgen-shared",
-          "version": "0.2.126",
+          "version": "0.2.130",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "dc1b4cb0cc549fcf58d7dfc081778139b3d283a081644e833e84682ad71cea24"
+          "checksum": "3b1f9c3798725016c6ee5f2f57869ec0831e8bbc0ab0310a86e787e97f41389e"
         },
         {
           "name": "wasm-encoder",
@@ -1092,9 +1158,9 @@
         },
         {
           "name": "web-sys",
-          "version": "0.3.103",
+          "version": "0.3.107",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "8622dcb61c0bcc9fffa6938bed81210af2da9a7e4a1a834b2e37a59b6dfb6141"
+          "checksum": "d7d179596ff5ec0f6de4db64d54011bde6289cc49603d3a6e4ce3f329207ab88"
         },
         {
           "name": "wide",
@@ -1316,21 +1382,15 @@
         },
         {
           "name": "js-sys",
-          "version": "0.3.103",
+          "version": "0.3.107",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "53b44bfcdb3f8d5837a46dae1ca9660a837176eee74a28b229bc626816589102"
+          "checksum": "8dc09d2154098bbf4ef54eab6b117a3c24cbbffe94046b16ee6d6d4510584d3a"
         },
         {
           "name": "memchr",
           "version": "2.8.3",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
           "checksum": "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
-        },
-        {
-          "name": "once_cell",
-          "version": "1.21.4",
-          "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
         },
         {
           "name": "pin-project-lite",
@@ -1400,12 +1460,6 @@
         },
         {
           "name": "syn",
-          "version": "2.0.117",
-          "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "e665b8803e7b1d2a727f4023456bbbbe74da67099c585258af0ad9c5013b9b99"
-        },
-        {
-          "name": "syn",
           "version": "3.0.2",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
           "checksum": "a207d6d6a2b7fc470b80443726053f18a2481b7e1eee970597051596567987a3"
@@ -1418,27 +1472,27 @@
         },
         {
           "name": "wasm-bindgen",
-          "version": "0.2.126",
+          "version": "0.2.130",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "4b067c0c11094aef6b7a801c1e34a26affafdf3d051dba08456b868789aaf9a4"
+          "checksum": "a0181c14ddd6c7b8b0b0132a5f1ea2f32be0d893cd3ea97b6e3b28886b8a3d1c"
         },
         {
           "name": "wasm-bindgen-macro",
-          "version": "0.2.126",
+          "version": "0.2.130",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "167ce5e579f6bcf889c4f7175a8a5a585de84e8ff93976ce393efa5f2837aab1"
+          "checksum": "6e931a02a39abdbf66966fc35902b5ed58344750a70885bed4ebb3d8eaf28ed9"
         },
         {
           "name": "wasm-bindgen-macro-support",
-          "version": "0.2.126",
+          "version": "0.2.130",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "f3997c7839262f4ef12cf90b818d6340c18e80f263f1a94bf157d0ec4420380e"
+          "checksum": "2ca4b54280e455bd831e33a6b8e734baf432fe63fbc35c42ac14ce67a043a53a"
         },
         {
           "name": "wasm-bindgen-shared",
-          "version": "0.2.126",
+          "version": "0.2.130",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "dc1b4cb0cc549fcf58d7dfc081778139b3d283a081644e833e84682ad71cea24"
+          "checksum": "3b1f9c3798725016c6ee5f2f57869ec0831e8bbc0ab0310a86e787e97f41389e"
         },
         {
           "name": "zmij",
@@ -1972,9 +2026,9 @@
         },
         {
           "name": "js-sys",
-          "version": "0.3.103",
+          "version": "0.3.107",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "53b44bfcdb3f8d5837a46dae1ca9660a837176eee74a28b229bc626816589102"
+          "checksum": "8dc09d2154098bbf4ef54eab6b117a3c24cbbffe94046b16ee6d6d4510584d3a"
         },
         {
           "name": "leb128fmt",
@@ -2452,27 +2506,27 @@
         },
         {
           "name": "wasm-bindgen",
-          "version": "0.2.126",
+          "version": "0.2.130",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "4b067c0c11094aef6b7a801c1e34a26affafdf3d051dba08456b868789aaf9a4"
+          "checksum": "a0181c14ddd6c7b8b0b0132a5f1ea2f32be0d893cd3ea97b6e3b28886b8a3d1c"
         },
         {
           "name": "wasm-bindgen-macro",
-          "version": "0.2.126",
+          "version": "0.2.130",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "167ce5e579f6bcf889c4f7175a8a5a585de84e8ff93976ce393efa5f2837aab1"
+          "checksum": "6e931a02a39abdbf66966fc35902b5ed58344750a70885bed4ebb3d8eaf28ed9"
         },
         {
           "name": "wasm-bindgen-macro-support",
-          "version": "0.2.126",
+          "version": "0.2.130",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "f3997c7839262f4ef12cf90b818d6340c18e80f263f1a94bf157d0ec4420380e"
+          "checksum": "2ca4b54280e455bd831e33a6b8e734baf432fe63fbc35c42ac14ce67a043a53a"
         },
         {
           "name": "wasm-bindgen-shared",
-          "version": "0.2.126",
+          "version": "0.2.130",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "dc1b4cb0cc549fcf58d7dfc081778139b3d283a081644e833e84682ad71cea24"
+          "checksum": "3b1f9c3798725016c6ee5f2f57869ec0831e8bbc0ab0310a86e787e97f41389e"
         },
         {
           "name": "wasm-encoder",
@@ -2500,9 +2554,9 @@
         },
         {
           "name": "web-sys",
-          "version": "0.3.103",
+          "version": "0.3.107",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "8622dcb61c0bcc9fffa6938bed81210af2da9a7e4a1a834b2e37a59b6dfb6141"
+          "checksum": "d7d179596ff5ec0f6de4db64d54011bde6289cc49603d3a6e4ce3f329207ab88"
         },
         {
           "name": "wide",
@@ -4028,6 +4082,25 @@
       ]
     },
     {
+      "name": "errno",
+      "version": "0.3.14",
+      "license": "MIT OR Apache-2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "scope": "default pkg + pkg-retained (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "notices": [
+        {
+          "origin": "LICENSE-APACHE",
+          "file": "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+        },
+        {
+          "origin": "LICENSE-MIT",
+          "file": "texts/8764a597675778ddfd4e25f81b08a05dbcf089ac05662df7613fe67f150e3aa2.txt",
+          "sha256": "8764a597675778ddfd4e25f81b08a05dbcf089ac05662df7613fe67f150e3aa2"
+        }
+      ]
+    },
+    {
       "name": "fast-float2",
       "version": "0.2.4",
       "license": "MIT OR Apache-2.0",
@@ -4730,7 +4803,7 @@
     },
     {
       "name": "js-sys",
-      "version": "0.3.103",
+      "version": "0.3.107",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
@@ -4939,6 +5012,25 @@
       ]
     },
     {
+      "name": "lock_api",
+      "version": "0.4.14",
+      "license": "MIT OR Apache-2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "scope": "default pkg + pkg-retained (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "notices": [
+        {
+          "origin": "LICENSE-APACHE",
+          "file": "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+        },
+        {
+          "origin": "LICENSE-MIT",
+          "file": "texts/c9a75f18b9ab2927829a208fc6aa2cf4e63b8420887ba29cdb265d6619ae82d5.txt",
+          "sha256": "c9a75f18b9ab2927829a208fc6aa2cf4e63b8420887ba29cdb265d6619ae82d5"
+        }
+      ]
+    },
+    {
       "name": "log",
       "version": "0.4.29",
       "license": "MIT OR Apache-2.0",
@@ -5088,6 +5180,20 @@
           "origin": "LICENSE-ZLIB.md",
           "file": "texts/0a54e647fe54104658b5e563c04c6f9edf251710e47bce692e0bd990a4ddaa39.txt",
           "sha256": "0a54e647fe54104658b5e563c04c6f9edf251710e47bce692e0bd990a4ddaa39"
+        }
+      ]
+    },
+    {
+      "name": "mio",
+      "version": "1.2.0",
+      "license": "MIT",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "scope": "default pkg + pkg-retained (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "notices": [
+        {
+          "origin": "LICENSE",
+          "file": "texts/07919255c7e04793d8ea760d6c2ce32d19f9ff02bdbdde3ce90b1e1880929a9b.txt",
+          "sha256": "07919255c7e04793d8ea760d6c2ce32d19f9ff02bdbdde3ce90b1e1880929a9b"
         }
       ]
     },
@@ -5252,7 +5358,7 @@
       "version": "1.21.4",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -5263,6 +5369,44 @@
           "origin": "LICENSE-MIT",
           "file": "texts/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3.txt",
           "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        }
+      ]
+    },
+    {
+      "name": "parking_lot_core",
+      "version": "0.9.12",
+      "license": "MIT OR Apache-2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "scope": "default pkg + pkg-retained (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "notices": [
+        {
+          "origin": "LICENSE-APACHE",
+          "file": "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+        },
+        {
+          "origin": "LICENSE-MIT",
+          "file": "texts/c9a75f18b9ab2927829a208fc6aa2cf4e63b8420887ba29cdb265d6619ae82d5.txt",
+          "sha256": "c9a75f18b9ab2927829a208fc6aa2cf4e63b8420887ba29cdb265d6619ae82d5"
+        }
+      ]
+    },
+    {
+      "name": "parking_lot",
+      "version": "0.12.5",
+      "license": "MIT OR Apache-2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "scope": "default pkg + pkg-retained (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "notices": [
+        {
+          "origin": "LICENSE-APACHE",
+          "file": "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+        },
+        {
+          "origin": "LICENSE-MIT",
+          "file": "texts/c9a75f18b9ab2927829a208fc6aa2cf4e63b8420887ba29cdb265d6619ae82d5.txt",
+          "sha256": "c9a75f18b9ab2927829a208fc6aa2cf4e63b8420887ba29cdb265d6619ae82d5"
         }
       ]
     },
@@ -5525,6 +5669,20 @@
       ]
     },
     {
+      "name": "redox_syscall",
+      "version": "0.5.18",
+      "license": "MIT",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "scope": "default pkg + pkg-retained (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "notices": [
+        {
+          "origin": "LICENSE",
+          "file": "texts/efcfee7981ff72431fffb06925cad00a23dce079ed4354f61030ad5abdb78829.txt",
+          "sha256": "efcfee7981ff72431fffb06925cad00a23dce079ed4354f61030ad5abdb78829"
+        }
+      ]
+    },
+    {
       "name": "regex-automata",
       "version": "0.4.14",
       "license": "MIT OR Apache-2.0",
@@ -5720,6 +5878,25 @@
       ]
     },
     {
+      "name": "scopeguard",
+      "version": "1.2.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "scope": "default pkg + pkg-retained (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "notices": [
+        {
+          "origin": "LICENSE-APACHE",
+          "file": "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+        },
+        {
+          "origin": "LICENSE-MIT",
+          "file": "texts/fb77f0a9c53e473abe5103c8632ef9f0f2874d4fb3f17cb2d8c661aab9cee9d7.txt",
+          "sha256": "fb77f0a9c53e473abe5103c8632ef9f0f2874d4fb3f17cb2d8c661aab9cee9d7"
+        }
+      ]
+    },
+    {
       "name": "semver",
       "version": "1.0.28",
       "license": "MIT OR Apache-2.0",
@@ -5886,6 +6063,25 @@
       ]
     },
     {
+      "name": "signal-hook-registry",
+      "version": "1.4.8",
+      "license": "MIT OR Apache-2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "scope": "default pkg + pkg-retained (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "notices": [
+        {
+          "origin": "LICENSE-APACHE",
+          "file": "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+        },
+        {
+          "origin": "LICENSE-MIT",
+          "file": "texts/503558bfefe66ca15e4e3f7955b3cb0ec87fd52f29bf24b336af7bd00e946d5c.txt",
+          "sha256": "503558bfefe66ca15e4e3f7955b3cb0ec87fd52f29bf24b336af7bd00e946d5c"
+        }
+      ]
+    },
+    {
       "name": "simba",
       "version": "0.10.0",
       "license": "Apache-2.0",
@@ -5961,11 +6157,30 @@
       ]
     },
     {
+      "name": "socket2",
+      "version": "0.6.3",
+      "license": "MIT OR Apache-2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "scope": "default pkg + pkg-retained (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "notices": [
+        {
+          "origin": "LICENSE-APACHE",
+          "file": "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+        },
+        {
+          "origin": "LICENSE-MIT",
+          "file": "texts/378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397.txt",
+          "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
+        }
+      ]
+    },
+    {
       "name": "syn",
       "version": "2.0.117",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -6047,6 +6262,34 @@
           "origin": "LICENSE",
           "file": "texts/a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499.txt",
           "sha256": "a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499"
+        }
+      ]
+    },
+    {
+      "name": "tokio-macros",
+      "version": "2.7.0",
+      "license": "MIT",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "scope": "default pkg + pkg-retained (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "notices": [
+        {
+          "origin": "LICENSE",
+          "file": "texts/0b83dc40cba89b9922bb84b0a9c7d2768ce37c1d7e138b7424fd4549915778c9.txt",
+          "sha256": "0b83dc40cba89b9922bb84b0a9c7d2768ce37c1d7e138b7424fd4549915778c9"
+        }
+      ]
+    },
+    {
+      "name": "tokio",
+      "version": "1.54.1",
+      "license": "MIT",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "scope": "default pkg + pkg-retained (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "notices": [
+        {
+          "origin": "LICENSE",
+          "file": "texts/253cd04c6714889df2d32f3f64d669179a1c95c76ac43c40882c52eb06bc3552.txt",
+          "sha256": "253cd04c6714889df2d32f3f64d669179a1c95c76ac43c40882c52eb06bc3552"
         }
       ]
     },
@@ -6344,7 +6587,7 @@
     },
     {
       "name": "wasm-bindgen-futures",
-      "version": "0.4.76",
+      "version": "0.4.80",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "default pkg + pkg-retained (locked production closure, includes optional/target-specific dependencies and build tools)",
@@ -6363,7 +6606,7 @@
     },
     {
       "name": "wasm-bindgen-macro-support",
-      "version": "0.2.126",
+      "version": "0.2.130",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
@@ -6382,7 +6625,7 @@
     },
     {
       "name": "wasm-bindgen-macro",
-      "version": "0.2.126",
+      "version": "0.2.130",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
@@ -6415,7 +6658,7 @@
     },
     {
       "name": "wasm-bindgen-shared",
-      "version": "0.2.126",
+      "version": "0.2.130",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
@@ -6434,7 +6677,7 @@
     },
     {
       "name": "wasm-bindgen",
-      "version": "0.2.126",
+      "version": "0.2.130",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
@@ -6535,7 +6778,7 @@
     },
     {
       "name": "web-sys",
-      "version": "0.3.103",
+      "version": "0.3.107",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",

@@ -63,14 +63,18 @@ export function headerMismatch(message: JsonRpcRequest, headers: EraHeaders): Js
   const fail = (header: string, body: string) => errorResponse(message.id, HEADER_MISMATCH, `Bad Request: the request headers and body disagree: ${body}`, { mismatch: { header, body } });
   if (headers.protocolVersion === undefined) return fail('(missing)', 'the required MCP-Protocol-Version header is absent');
   if (headers.method === undefined) return fail('(missing)', `the body names method ${message.method} but the required Mcp-Method header is absent`);
+  if (!Object.hasOwn(NAME_FIELD, message.method)) return undefined;
   const field = NAME_FIELD[message.method];
-  const value = field ? (message.params as Record<string, unknown> | undefined)?.[field] : undefined;
-  if (typeof value !== 'string') return undefined;
-  if (headers.name === undefined) return fail('(missing)', `the body carries params.${field}="${value}" but the required Mcp-Name header is absent`);
+  const bodyValue = (message.params as Record<string, unknown> | undefined)?.[field];
+  const value = typeof bodyValue === 'string' ? bodyValue : undefined;
+  // The SDK's order: a missing header matters only with a body value; a bad sentinel always does.
+  if (headers.name === undefined) {
+    return value === undefined ? undefined : fail('(missing)', `the body carries params.${field}="${value}" but the required Mcp-Name header is absent`);
+  }
   const raw = headers.name.trim();
   const name = decodeName(raw);
   if (name === undefined) return fail(raw, 'the Mcp-Name header carries an invalid Base64 sentinel value');
-  return name === value ? undefined : fail(raw, `the body carries params.${field}="${value}" but the Mcp-Name header names "${name}"`);
+  return value === undefined || name === value ? undefined : fail(raw, `the body carries params.${field}="${value}" but the Mcp-Name header names "${name}"`);
 }
 
 /** Whether `MCP-Protocol-Version` names a revision we serve without a session. */

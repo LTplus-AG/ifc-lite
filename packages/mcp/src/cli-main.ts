@@ -304,7 +304,7 @@ async function runHttp(opts: CliOptions, tag: string): Promise<RunningHttpCli | 
   );
   if (tokens.size === 0 && !isLoopback) {
     // MCP 2026-07-28 has no sessions: every anonymous caller is one principal.
-    process.stderr.write(`${tag} warning: without a token, every MCP 2026-07-28 client shares one server (loaded models and layer drafts). Pass --token to separate them.\n`);
+    process.stderr.write(`${tag} warning: without a token, every MCP 2026-07-28 client shares one server (loaded models, layer drafts, the viewer and review state). Pass --token to separate them.\n`);
   }
   return { port, close: () => transport.close() };
 }

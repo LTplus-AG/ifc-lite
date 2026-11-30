@@ -177,6 +177,9 @@ describe('HttpTransport: 2026-07-28 requests', () => {
     const fo = modernBody('tools/call', { name: 'fo', arguments: {} });
     expect(await code(await post(f.port, 'alice-token', fo, { 'Mcp-Name': '=?base64?Zm9=?=' }))).toEqual(expectRefused);
     expect(await code(await post(f.port, 'alice-token', fo, { 'Mcp-Name': '=?base64?/w==?=' }))).toEqual(expectRefused);
+    // A bad sentinel is refused even when the body has no name to compare.
+    const nameless = modernBody('tools/call', { arguments: {} });
+    expect(await code(await post(f.port, 'alice-token', nameless, { 'Mcp-Name': '=?base64?!!!?=' }))).toEqual(expectRefused);
   });
 
   it('a 2025 session and a principal server are separate, and 2025 still works', async () => {

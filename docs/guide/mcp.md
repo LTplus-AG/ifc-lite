@@ -44,8 +44,9 @@ ifc-lite mcp --transport http --port 8765 --token $API_TOKEN --allow ./models
     In `--transport http` mode every 2025-era session (`Mcp-Session-Id`) gets
     its own fresh, empty model registry, so sessions never share edits.
     MCP 2026-07-28 has no sessions: those requests are served by one server
-    per token, so requests with the same token share loaded models and layer
-    drafts, and requests with different tokens never see each other's. With
+    per token, so requests with the same token share loaded models, layer
+    drafts, the viewer and review state, and requests with different tokens
+    never see each other's. With
     no token (loopback, or a public bind with `--insecure`) every 2026-07-28
     client shares one server; the CLI warns about the public case.
     Embedders: the server is keyed on the scope your authenticator returns,

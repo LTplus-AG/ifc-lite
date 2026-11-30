@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import { afterEach, it } from 'node:test';
 import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
-import { act } from 'react';
+import { act, useState } from 'react';
 import { fixtureDataStore, fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { cleanup, render } from '@/test/render';
 import { useViewerStore } from '@/store';
@@ -26,7 +26,10 @@ afterEach(() => {
 
 it('a render kept from before a reopen holds neither the previous models nor their data store', async () => {
   let kept: ReturnType<typeof useExportCommands> | undefined;
+  let rerender = () => {};
   function Harness() {
+    const [, setTick] = useState(0);
+    rerender = () => setTick((tick) => tick + 1);
     const commands = useExportCommands('palette');
     kept ??= commands; // the first render's callbacks, as a subscribed render that outlived the reopen keeps them
     return null;
@@ -39,6 +42,7 @@ it('a render kept from before a reopen holds neither the previous models nor the
     return { models: new WeakRef(first.models), store: new WeakRef(store) };
   })();
   act(() => useViewerStore.setState({ ...fixtureModels(fixtureModel('second')), ifcDataStore: null })); // the reopen
+  act(() => rerender()); act(() => rerender()); // so React's previous fiber of the first render is gone too
   assert.ok(kept, 'rendered');
   setFlagsFromString('--expose-gc');
   const gc = runInNewContext('gc') as () => void;

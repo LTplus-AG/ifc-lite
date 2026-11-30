@@ -23,8 +23,9 @@
  *   --retries <n>   Number of polling ROUNDS (default: 3), shared by every
  *                    crate still pending, not spent per crate.
  *   --delay <ms>    Milliseconds to wait between rounds (default: 5000).
- *   --budget <ms>   Wall-clock cap on the whole check (default: none). Each
- *                    crates.io GET is also capped at 30 s (lib/crates-io.mjs).
+ *   --budget <ms>   Wall-clock cap on the whole check (default: none, at most
+ *                    6 h). Each crates.io GET is also capped at 30 s
+ *                    (lib/crates-io.mjs) and at the time left in the budget.
  *
  * Environment (set by release.yml; all optional): CRATES_PUBLISH_RESULT, the
  * crates.io half's record from release-all.mjs ({ exitCode, stage });
@@ -42,6 +43,9 @@ import { CRATES, readWorkspaceVersion, isFullyPublished, sleep } from './lib/cra
 import { isMainEntry } from './lib/is-main-entry.mjs';
 
 const rootDir = join(dirname(fileURLToPath(import.meta.url)), '..');
+
+/** Upper bound on `--budget`: GitHub ends any job after 6 h anyway. */
+export const MAX_BUDGET_MS = 6 * 60 * 60 * 1000;
 
 /**
  * Parse `--retries` / `--delay`, THROWING on anything that is not a positive
@@ -85,6 +89,12 @@ export function parseArgs(argv) {
   if (!(parsed.budget > 0)) {
     throw new Error(`--budget must be greater than 0 ms (omit it for no budget), got: ${parsed.budget}`);
   }
+  // A long enough digit string parses to Infinity, passes the check above and
+  // switches the deadline off; absent is the only way to ask for no budget
+  // (#12078).
+  if (argv.includes('--budget') && !(Number.isFinite(parsed.budget) && parsed.budget <= MAX_BUDGET_MS)) {
+    throw new Error(`--budget must be at most ${MAX_BUDGET_MS} ms (6 h, GitHub's job limit), got: ${parsed.budget}`);
+  }
   return parsed;
 }
 
@@ -108,17 +118,26 @@ export async function verifyAll(
   const spent = () => nowFn() >= deadline;
   const lastError = new Map();
   const asked = new Set();
+  /** Crates a round passed over because the budget was spent. */
+  const skipped = new Set();
   let pending = [...toCheck];
+  let roundsRun = 0;
   for (let round = 1; round <= retries && pending.length > 0 && !spent(); round++) {
+    roundsRun = round;
     const still = [];
     for (const crate of pending) {
       if (spent()) {
+        skipped.add(crate);
         still.push(crate);
         continue;
       }
       asked.add(crate);
       try {
-        if (await checkFn(crate.name, crate.version)) {
+        // The deadline goes into the check itself: one crate is up to three
+        // GETs of up to three 30 s tries each, so a budget checked only here
+        // could overrun by ~4.7 min and let the job timeout end the run
+        // without this report (#12078).
+        if (await checkFn(crate.name, crate.version, undefined, { deadline, nowFn })) {
           log(`  ✅  ${crate.name}@${crate.version}`);
           continue;
         }
@@ -131,27 +150,45 @@ export async function verifyAll(
     }
     pending = still;
     if (pending.length > 0 && round < retries && !spent()) {
-      log(`  ⏳  ${pending.length} crate(s) not yet visible — waiting ${delay / 1000}s (round ${round}/${retries})…`);
-      await sleepFn(delay);
+      // Never sleep past the budget: the next round could not run anyway.
+      const wait = Math.max(0, Math.min(delay, deadline - nowFn()));
+      log(`  ⏳  ${pending.length} crate(s) not yet visible — waiting ${wait / 1000}s (round ${round}/${retries})…`);
+      await sleepFn(wait);
     }
   }
+  // The budget ended the polling with rounds still to go: a crate's last
+  // "not there" is then not the final answer the rounds exist to give.
+  const cutShort = roundsRun < retries;
   const failed = [];
   for (const crate of pending) {
     const { name, version } = crate;
+    // `unverified`: crates.io gave no final answer (budget spent, or the
+    // query itself failed), as opposed to answering "not published".
     if (!asked.has(crate)) {
       const error = 'not checked: the verification --budget was spent';
       log(`  ❌  ${name}@${version} — ${error}`);
-      failed.push({ name, version, error });
+      failed.push({ name, version, error, unverified: true });
     } else if (lastError.has(crate)) {
       const error = lastError.get(crate).message;
       log(`  ❌  ${name}@${version} — could not be verified (${error})`);
-      failed.push({ name, version, error });
+      failed.push({ name, version, error, unverified: true });
+    } else if (cutShort || skipped.has(crate)) {
+      // `skipped`: the budget ran out partway through a round, the last one
+      // included, so this crate's earlier "absent" is not its final answer.
+      const error = 'not verified: the --budget was spent while still polling (last answer: not on crates.io)';
+      log(`  ❌  ${name}@${version} — ${error}`);
+      failed.push({ name, version, error, unverified: true });
     } else {
       log(`  ❌  ${name}@${version} — NOT found on crates.io`);
       failed.push({ name, version });
     }
   }
   return failed;
+}
+
+/** Split `verifyAll`'s failures into "not on crates.io" and "no answer". */
+function splitFailed(failed) {
+  return { missing: failed.filter((f) => !f.unverified), unverified: failed.filter((f) => f.unverified) };
 }
 
 /**
@@ -249,10 +286,17 @@ export async function runMain({
     // so the log still says which crates are on crates.io and which are not.
     for (const message of plan.fatal) log(`::error title=Verify crates.io publish::${message}`);
     log(`\nChecking each of ${toCheck.length} crate(s) once (no polling) to report the release's state:\n`);
-    const missing = await verifyAll(toCheck, { retries: 1, delay: 0, checkFn, sleepFn, log, budgetMs: budget, nowFn });
-    log(`\nRelease state: ${toCheck.length - missing.length} crate(s) on crates.io, ${missing.length} missing.`);
+    const failed = await verifyAll(toCheck, { retries: 1, delay: 0, checkFn, sleepFn, log, budgetMs: budget, nowFn });
+    const { missing, unverified } = splitFailed(failed);
+    log(
+      `\nRelease state: ${toCheck.length - failed.length} crate(s) on crates.io, ${missing.length} missing, ` +
+        `${unverified.length} could not be verified.`,
+    );
     if (missing.length > 0) {
       log(`::error title=crates missing::${missing.map((c) => `${c.name}@${c.version}`).join(', ')}`);
+    }
+    if (unverified.length > 0) {
+      log(`::error title=crates unverified::${unverified.map((c) => `${c.name}@${c.version}`).join(', ')}`);
     }
     logError(
       '\nNot polling crates.io: the publish step already gave the verdict. Fix the cause and re-run\n' +
@@ -267,9 +311,17 @@ export async function runMain({
 
   log('');
 
-  if (failed.length > 0) {
-    logError(`${failed.length} crate(s) missing from crates.io after publish:\n`);
-    for (const entry of failed) {
+  const { missing, unverified } = splitFailed(failed);
+  if (unverified.length > 0) {
+    logError(`${unverified.length} crate(s) could not be verified (the --budget ran out or crates.io failed to answer):\n`);
+    for (const entry of unverified) logError(`  • ${entry.name}@${entry.version} (${entry.error})`);
+    log(`::error title=crates unverified::${unverified.map((c) => `${c.name}@${c.version}`).join(', ')}`);
+    logError('\ncrates.io gave no answer for these; re-run this job once the registry responds.\n');
+  }
+  if (missing.length > 0) {
+    log(`::error title=crates missing::${missing.map((c) => `${c.name}@${c.version}`).join(', ')}`);
+    logError(`${missing.length} crate(s) missing from crates.io after publish:\n`);
+    for (const entry of missing) {
       logError(`  • ${entry.name}@${entry.version}${entry.error ? ` (${entry.error})` : ''}`);
     }
     logError(
@@ -278,8 +330,8 @@ export async function runMain({
       'Re-running `pnpm release:crates` is safe — it skips crates already\n' +
       'published and only publishes what is missing.\n'
     );
-    return 1;
   }
+  if (failed.length > 0) return 1;
 
   log('All crates are published. 🎉');
   return 0;

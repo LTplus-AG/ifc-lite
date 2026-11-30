@@ -327,7 +327,9 @@ test('verifyAll --budget: past the wall-clock budget no query runs and the rest 
   });
   assert.equal(calls.length, 3, 'only the queries that started inside the budget ran');
   assert.equal(failed.length, SEVEN_CRATES.length);
-  assert.equal(failed.filter((f) => /budget was spent/.test(f.error ?? '')).length, SEVEN_CRATES.length - 3);
+  assert.equal(failed.filter((f) => /^not checked: .*budget was spent/.test(f.error ?? '')).length, SEVEN_CRATES.length - 3);
+  // The 3 that were asked had rounds left when the budget ran out (#12078).
+  assert.ok(failed.every((f) => f.unverified), 'none of them got a final answer');
 });
 
 test('runMain exits 2 on a bad --budget, before any crates.io query', async () => {
@@ -349,4 +351,132 @@ test('runMain exits 2 on a bad --budget, before any crates.io query', async () =
     assert.equal(queried, 0, argv.join(' '));
     assert.match(errors.join('\n'), /Usage: node scripts\/verify-crates-publish\.js .*--budget <ms>/);
   }
+});
+
+// ── #12078: budget follow-ups ───────────────────────────────────────────────
+
+test('#12078: verifyAll hands its deadline to every check, so one check cannot overrun it', async () => {
+  const seen = [];
+  await verifyAll(SEVEN_CRATES.slice(0, 2), {
+    retries: 1,
+    delay: 0,
+    budgetMs: 25000,
+    nowFn: () => 1000,
+    checkFn: async (_name, _version, _fetchImpl, opts) => {
+      seen.push(opts);
+      return true;
+    },
+    sleepFn: async () => {},
+  });
+  assert.equal(seen.length, 2);
+  for (const opts of seen) {
+    assert.equal(opts.deadline, 26000);
+    assert.equal(opts.nowFn(), 1000, 'the same clock as the budget');
+  }
+});
+
+test('#12078: the wait between rounds never runs past the budget', async () => {
+  let now = 0;
+  const sleeps = [];
+  await verifyAll(SEVEN_CRATES.slice(0, 1), {
+    retries: 12,
+    delay: 20000,
+    budgetMs: 25000,
+    nowFn: () => now,
+    checkFn: async () => {
+      now += 10000;
+      return false;
+    },
+    sleepFn: async (ms) => {
+      sleeps.push(ms);
+      now += ms;
+    },
+  });
+  assert.deepEqual(sleeps, [15000], 'the 20 s delay is cut to the 15 s left, then no round runs');
+});
+
+test('#12078: --budget must be finite and at most 6 h', async () => {
+  const { MAX_BUDGET_MS } = await import('./verify-crates-publish.js');
+  assert.equal(MAX_BUDGET_MS, 6 * 60 * 60 * 1000);
+  assert.equal(parseArgs(['--budget', String(MAX_BUDGET_MS)]).budget, MAX_BUDGET_MS);
+  assert.throws(() => parseArgs(['--budget', String(MAX_BUDGET_MS + 1)]), /--budget must be at most 21600000 ms/);
+  // Parses to Infinity, which used to pass `> 0` and switch the deadline off.
+  assert.equal(Number('9'.repeat(400)), Infinity);
+  assert.throws(() => parseArgs(['--budget', '9'.repeat(400)]), /--budget must be at most/);
+});
+
+test('#12078: a crate still missing when the budget ends the polling is unverified, not missing', async () => {
+  let now = 0;
+  const failed = await verifyAll(SEVEN_CRATES.slice(0, 1), {
+    retries: 12,
+    delay: 20000,
+    budgetMs: 25000,
+    nowFn: () => now,
+    checkFn: async () => {
+      now += 10000;
+      return false;
+    },
+    sleepFn: async (ms) => {
+      now += ms;
+    },
+  });
+  assert.equal(failed.length, 1);
+  assert.equal(failed[0].unverified, true);
+  assert.match(failed[0].error, /--budget was spent while still polling/);
+  // With every round run, the same answer IS final: missing.
+  const final = await verifyAll(SEVEN_CRATES.slice(0, 1), { retries: 2, delay: 0, checkFn: async () => false, sleepFn: async () => {} });
+  assert.deepEqual(final, [{ name: SEVEN_CRATES[0].name, version: '6.0.0' }]);
+});
+
+test('#12078: runMain reports unverified crates apart from missing ones, still exiting 1', async () => {
+  const [a, b] = CRATES;
+  for (const env of [{}, { CRATES_PUBLISH_RESULT: JSON.stringify({ exitCode: 1, stage: 'publish' }) }]) {
+    const out = [];
+    const code = await runMain({
+      version: '6.0.0',
+      env,
+      checkFn: async (name) => {
+        if (name === a) throw new Error('crates.io returned 503');
+        return name !== b;
+      },
+      sleepFn: async () => {},
+      log: (l) => out.push(l),
+      logError: (l) => out.push(l),
+      argv: ['--retries', '1'],
+    });
+    const text = out.join('\n');
+    assert.equal(code, 1, text);
+    assert.match(text, new RegExp(`::error title=crates missing::${b}@6\\.0\\.0$`, 'm'));
+    assert.match(text, new RegExp(`::error title=crates unverified::${a}@6\\.0\\.0$`, 'm'));
+    if (env.CRATES_PUBLISH_RESULT) {
+      assert.match(text, new RegExp(`${CRATES.length - 2} crate\\(s\\) on crates\\.io, 1 missing, 1 could not be verified\\.`));
+    } else {
+      assert.match(text, /^1 crate\(s\) could not be verified/m);
+      assert.match(text, /^1 crate\(s\) missing from crates\.io after publish/m);
+    }
+  }
+});
+
+test('#12078: a crate the budget skips in the LAST round is unverified, not missing', async () => {
+  const [a, b] = SEVEN_CRATES;
+  let now = 0;
+  const asked = [];
+  const failed = await verifyAll([a, b], {
+    retries: 2,
+    delay: 0,
+    budgetMs: 25000,
+    nowFn: () => now,
+    // Each check takes 10 s: round 1 asks A and B, round 2 asks A, then the budget is spent.
+    checkFn: async (name) => {
+      asked.push(name);
+      now += 10000;
+      return false;
+    },
+    sleepFn: async () => {},
+  });
+  assert.deepEqual(asked, [a.name, b.name, a.name]);
+  const byName = Object.fromEntries(failed.map((f) => [f.name, f]));
+  assert.equal(byName[a.name].unverified, undefined, 'A got its final answer in the last round: missing');
+  assert.equal(byName[b.name].unverified, true, 'B was skipped in the last round: unverified');
+  assert.match(byName[b.name].error, /--budget was spent while still polling/);
 });

@@ -77,6 +77,17 @@ describe('connectViewer: handshake', () => {
     expect(new Set(hellos.map((h) => h.connectionId)).size).toBe(1);
   });
 
+  for (const [name, answer] of [
+    ['string version numbers', { type: 'hello', protocol: { major: '2', minor: '0' }, capabilities: [], clashRuns: 'on-submit' }],
+    ['no clashRuns', { type: 'hello', protocol: { major: 2, minor: 0 }, capabilities: [] }],
+    ['an unknown clashRuns', { type: 'hello', protocol: { major: 2, minor: 0 }, capabilities: [], clashRuns: 'sometimes' }],
+  ] as const) {
+    it(`refuses a viewer hello with ${name} as malformed, never coercing or defaulting it`, async () => {
+      const answering = { postMessage: (_m: unknown, _o: string, t?: unknown[]) => { (t?.[0] as { postMessage(m: unknown): void } | undefined)?.postMessage(answer); } };
+      expect(await refusal(connect(fakeViewer(), { viewer: answering }))).toBe('malformed-hello');
+    });
+  }
+
   it('reads a refusal reason it does not know as malformed-hello, never through the prototype', async () => {
     const answering = { postMessage: (_m: unknown, _o: string, t?: unknown[]) => { const port = t?.[0] as { postMessage(m: unknown): void } | undefined; port?.postMessage({ type: 'hello-refused', reason: 'toString', protocol: { major: 2, minor: 0 } }); } };
     expect(await refusal(connect(fakeViewer(), { viewer: answering }))).toBe('malformed-hello');

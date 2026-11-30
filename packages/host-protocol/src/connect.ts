@@ -21,7 +21,7 @@ import {
 } from './transport.js';
 import { VIEWER_TAG } from './v1.js';
 import { readCapabilities, type HelloRefusal, type HostHello, type PanelHello } from './v2.js';
-import { isCompatible, PROTOCOL_VERSION, type Capability } from './version.js';
+import { isCompatible, isProtocolVersion, PROTOCOL_VERSION, type Capability, type ProtocolVersion } from './version.js';
 
 interface CommonOptions {
   /** Exactly the viewer's origin, e.g. `https://viewer.example`. */
@@ -74,13 +74,13 @@ function newConnectionId(): string {
   return crypto?.randomUUID ? crypto.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 }
 
-/** Read the viewer's side of the handshake; null when it is not a usable hello. */
-function viewerHello(data: unknown): { protocol: { major: number; minor: number }; capabilities: Capability[]; clashRuns: ClashRunDelivery } | null {
-  if (!isRecord(data) || data.type !== 'hello' || !isRecord(data.protocol)) return null;
+/** Read the viewer's side of the handshake; null when it is not exactly a hello's shape (nothing is coerced or defaulted). */
+function viewerHello(data: unknown): { protocol: ProtocolVersion; capabilities: Capability[]; clashRuns: ClashRunDelivery } | null {
+  if (!isRecord(data) || data.type !== 'hello' || !isProtocolVersion(data.protocol)) return null;
   const capabilities = readCapabilities(data.capabilities);
   if (!capabilities) return null;
-  const clashRuns = data.clashRuns === 'every-run' ? 'every-run' : 'on-submit';
-  return { protocol: { major: Number(data.protocol.major), minor: Number(data.protocol.minor) }, capabilities, clashRuns };
+  if (data.clashRuns !== 'on-submit' && data.clashRuns !== 'every-run') return null;
+  return { protocol: { major: data.protocol.major, minor: data.protocol.minor }, capabilities, clashRuns: data.clashRuns };
 }
 
 /** Connect to a viewer. Rejects with a `HostProtocolError` (`timeout`, `unsupported-major`, `already-connected`, `bad-origin`). */

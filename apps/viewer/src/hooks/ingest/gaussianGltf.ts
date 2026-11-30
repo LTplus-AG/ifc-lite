@@ -266,20 +266,25 @@ function instanceTransform(json: Json, mesh: number): number[] {
   // refusing it bounds the walk to one visit per node.
   const seen = new Set<number>();
   // An explicit work list, not recursion: a deep chain in a 16 MiB JSON chunk must not overflow the stack.
-  const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
-  const work: Array<{ index: unknown; parent: readonly number[] }> = list(scene.nodes).map(index => ({ index, parent: identity }));
-  for (let next = work.pop(); next; next = work.pop()) {
-    const { index, parent } = next;
-    const node = isIndex(index) ? nodes[index] : undefined;
-    if (!isIndex(index) || !isObject(node)) refuse('the scene names a missing node.');
+  // Nodes are marked when queued, so the list never holds more entries than there are distinct nodes.
+  const work: Array<{ index: number; parent: readonly number[] }> = [];
+  const enqueue = (index: unknown, parent: readonly number[]) => {
+    if (!isIndex(index) || !isObject(nodes[index])) refuse('the scene names a missing node.');
     if (seen.has(index)) refuse('a node is reached more than once in the scene hierarchy.');
     seen.add(index);
+    work.push({ index, parent });
+  };
+  const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  for (const root of list(scene.nodes)) enqueue(root, identity);
+  for (let next = work.pop(); next; next = work.pop()) {
+    const { index, parent } = next;
+    const node = nodes[index] as Json;
     const world = multiply4(parent, localMatrix(node));
     if (node.mesh === mesh) {
       if (isObject(node.extensions) && 'EXT_mesh_gpu_instancing' in node.extensions) refuse('GPU-instanced splat nodes are not supported.');
       found.push(world);
     }
-    for (const child of list(node.children)) work.push({ index: child, parent: world });
+    for (const child of list(node.children)) enqueue(child, world);
   }
   if (found.length !== 1) refuse(`the splat primitive is instanced by ${found.length} nodes of the scene; one is supported.`);
   assertSimilarity(found[0]);

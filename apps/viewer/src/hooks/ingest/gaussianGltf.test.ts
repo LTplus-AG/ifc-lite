@@ -50,6 +50,18 @@ it('dequantizes normalized accessors and reads an interleaved bufferView once pe
   assert.equal(reads.length, 1);
 });
 
+it('#12083: refuses a repeated child as it is queued, not after queueing every repeat', async () => {
+  const repeated = glbOf(0, { mutate: json => { json.nodes = [{ children: Array(100_000).fill(1) }, { mesh: 0 }]; } });
+  // Watch array growth during the probe only: the work list must never grow past the two distinct nodes.
+  let largest = 0;
+  const push = Array.prototype.push;
+  Array.prototype.push = function (this: unknown[], ...items: unknown[]) { largest = Math.max(largest, this.length + items.length); return push.apply(this, items); };
+  let admission;
+  try { admission = await inspect(repeated); } finally { Array.prototype.push = push; }
+  assert.equal(admission.kind === 'invalid' && /reached more than once/.test(admission.reason), true);
+  assert.ok(largest < 1000, `an array grew to ${largest} entries during the probe`);
+});
+
 it('#12083: walks a node chain deeper than the call stack without overflowing', async () => {
   const depth = 50_000;
   const admission = await inspect(glbOf(0, {

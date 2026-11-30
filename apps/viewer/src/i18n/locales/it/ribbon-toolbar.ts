@@ -91,6 +91,8 @@ export const ribbonToolbarIt = {
   'ribbon.view.saveHostViewTooltip': 'Invia la vista corrente all’applicazione che incorpora questo visualizzatore',
   'ribbon.view.saveHostViewDone': 'Vista inviata per il salvataggio',
   'ribbon.view.saveHostViewFailed': 'Impossibile salvare la vista: {reason}',
+  'ribbon.view.saveHostViewTooManyHidden': 'La vista nasconde {count} elementi; una vista salvata ne contiene al massimo {max}. Mostrane di nuovo alcuni e salva di nuovo.',
+  'ribbon.view.saveHostViewTooManyIsolated': 'La vista isola {count} elementi; una vista salvata ne contiene al massimo {max}. Isolane meno e salva di nuovo.',
   'ribbon.view.saveHostViewNoModel': 'Apri un modello prima di salvare una vista',
   'ribbon.view.settings': 'Impostazioni',
   'ribbon.view.settingsTooltip': 'Tema, descrizioni, dispositivi di navigazione e altre preferenze',

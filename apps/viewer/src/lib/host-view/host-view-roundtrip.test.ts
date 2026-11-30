@@ -341,7 +341,7 @@ describe('host saved views', () => {
     }
   });
 
-  it('never hands over as saved a view with more named elements than a saved view holds (#12110)', async () => {
+  it('never hands over as saved a view with more named elements than a saved view holds, and says so in the user\'s words (#12110)', async () => {
     const MAX = 200_000;
     const big = {
       id: 'big', name: 'big.ifc', visible: true, idOffset: 0, maxExpressId: MAX + 10, loadState: 'complete',
@@ -352,14 +352,22 @@ describe('host saved views', () => {
     for (let id = 1; id <= MAX + 1; id++) ids.add(id);
     const received: HostViewSavedEvent[] = [];
     const off = onViewSaved((event) => { received.push(event); });
+    const before = new Set(getToasts().map((item) => item.id));
     const consoleError = console.error;
     console.error = () => {};
     try {
       useViewerStore.getState().setHiddenEntities(ids);
-      const event = await saveViewToHost();
-      assert.equal(event.ok, false);
-      assert.match(!event.ok ? event.error.message : '', /200001 hidden elements; a saved view holds at most 200000/);
+      // captureView() is unchanged: it returns the view as it is.
+      assert.equal((await captureView()).hidden?.length, MAX + 1);
+      const command = RIBBON_VIEW_SURFACE_COMMANDS.find((entry) => entry.id === 'view:save-host-view');
+      assert.ok(command);
+      command.run({} as Parameters<typeof command.run>[0]);
+      for (let i = 0; i < 200 && received.length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+      await new Promise((resolve) => setTimeout(resolve, 0));
       assert.deepEqual(received.map((e) => e.ok), [false]);
+      assert.match(!received[0].ok ? received[0].error.message : '', /200001 hidden elements; a saved view holds at most 200000/);
+      const shown = getToasts().filter((item) => !before.has(item.id));
+      assert.deepEqual(shown.map((item) => [item.type, item.message]), [['error', resolveEnglish('ribbon.view.saveHostViewTooManyHidden', { count: (MAX + 1).toLocaleString(), max: MAX.toLocaleString() })]]);
       // At the limit it is handed over.
       ids.delete(MAX + 1);
       useViewerStore.getState().setHiddenEntities(ids);
@@ -368,6 +376,7 @@ describe('host saved views', () => {
     } finally {
       off();
       console.error = consoleError;
+      for (const item of getToasts()) if (!before.has(item.id)) dismiss(item.id);
     }
   });
 

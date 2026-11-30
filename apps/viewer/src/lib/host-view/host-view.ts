@@ -34,6 +34,26 @@ export class HostViewError extends Error {
 }
 
 const bad = (what: string): never => { throw new HostViewError(what); };
+
+/** A view with more elements in one list than a saved view holds: Save view refuses it (#12110). */
+export class HostViewTooLargeError extends Error {
+  constructor(readonly list: 'hidden' | 'isolated', readonly count: number, readonly max: number = MAX_VIEW_ELEMENTS) {
+    super(`The view has ${count} ${list} elements; a saved view holds at most ${max}`);
+    this.name = 'HostViewTooLargeError';
+  }
+}
+
+/**
+ * Throws a {@link HostViewTooLargeError} for a view {@link parseHostSavedView} would refuse for its size, so "Save
+ * view" never hands over as saved a view that would not apply again. `captureView()` does not check: it returns the
+ * view as it is.
+ */
+export function assertSavable(view: HostSavedView): void {
+  for (const list of ['hidden', 'isolated'] as const) {
+    const count = view[list]?.length ?? 0;
+    if (count > MAX_VIEW_ELEMENTS) throw new HostViewTooLargeError(list, count);
+  }
+}
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 function ref(value: unknown): value is string {

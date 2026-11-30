@@ -14,7 +14,7 @@ import { useViewerStore } from '@/store';
 import { captureNativeBcfViewpoint } from '@/hooks/bcf/capture-viewpoint';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { resolveEntityRefGlobalIdFromState } from '@/store/resolveEntityRef';
-import { MAX_VIEW_ELEMENTS, type HostSavedView, type HostViewCamera, type HostViewElement, type HostViewVec3 } from './host-view';
+import type { HostSavedView, HostViewCamera, HostViewElement, HostViewVec3 } from './host-view';
 
 const vec = ({ x, y, z }: { x: number; y: number; z: number }): HostViewVec3 => [x, y, z];
 
@@ -61,10 +61,6 @@ export async function captureHostView(): Promise<{ view: HostSavedView; unnamedE
   const models = [...state.models.values()];
   const hidden = elementsOf(state.hiddenEntities);
   const isolated = state.isolatedEntities ? elementsOf(state.isolatedEntities) : null;
-  // A view the viewer's own parser would refuse to apply is never handed over as saved.
-  for (const [what, list] of [['hidden', hidden.elements], ['isolated', isolated?.elements ?? []]] as const) {
-    if (list.length > MAX_VIEW_ELEMENTS) throw new Error(`The view has ${list.length} ${what} elements; a saved view holds at most ${MAX_VIEW_ELEMENTS}`);
-  }
   const viewpoint = await captureNativeBcfViewpoint(renderer, null, { includeSnapshot: false, includeSelection: false, includeHidden: false });
   if (!viewpoint) throw new Error('The viewer has no camera to save');
   const view: HostSavedView = { version: 1, camera: cameraOf(viewpoint) };

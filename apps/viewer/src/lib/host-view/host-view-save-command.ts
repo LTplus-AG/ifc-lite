@@ -11,6 +11,7 @@ import { resolve as t } from '@/i18n/registry';
 import { toast } from '@/components/ui/toast';
 import { useViewerStore } from '@/store';
 import { saveViewToHost } from './host-view-bridge';
+import { HostViewTooLargeError } from './host-view';
 
 export async function runSaveHostView(): Promise<void> {
   const state = useViewerStore.getState();
@@ -20,5 +21,8 @@ export async function runSaveHostView(): Promise<void> {
   }
   const event = await saveViewToHost();
   if (event.ok) toast.info(t('ribbon.view.saveHostViewDone'));
-  else toast.error(t('ribbon.view.saveHostViewFailed', { reason: event.error.message }));
+  else if (event.error instanceof HostViewTooLargeError) {
+    const { list, count, max } = event.error;
+    toast.error(t(list === 'hidden' ? 'ribbon.view.saveHostViewTooManyHidden' : 'ribbon.view.saveHostViewTooManyIsolated', { count: count.toLocaleString(), max: max.toLocaleString() }));
+  } else toast.error(t('ribbon.view.saveHostViewFailed', { reason: event.error.message }));
 }

@@ -102,6 +102,8 @@ export const ribbonToolbarEn = {
   'ribbon.view.saveHostViewTooltip': 'Send the current view to the app that embeds this viewer',
   'ribbon.view.saveHostViewDone': 'View handed over for saving',
   'ribbon.view.saveHostViewFailed': 'The view could not be saved: {reason}',
+  'ribbon.view.saveHostViewTooManyHidden': 'The view hides {count} elements; a saved view holds at most {max}. Show some of them again and save once more.',
+  'ribbon.view.saveHostViewTooManyIsolated': 'The view isolates {count} elements; a saved view holds at most {max}. Isolate fewer and save once more.',
   'ribbon.view.saveHostViewNoModel': 'Open a model before saving a view',
   'ribbon.view.settings': 'Settings',
   'ribbon.view.settingsTooltip': 'Theme, tooltips, navigation devices and other preferences',

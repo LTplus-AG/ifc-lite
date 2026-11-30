@@ -103,7 +103,7 @@ An entry that mounts the viewer itself has the same calls on the handle `mountVi
 
 - `applyView(view)` shows a view, after any load in progress has settled, and resolves with `{ missingModels, missingElements }`. It rejects on a malformed view, before changing anything.
 - `captureView()` resolves with the current view in this shape.
-- `onViewSaved(listener)` registers a listener and returns its unsubscribe. While one is registered, the View tab shows **Save view**; choosing it calls every listener with `{ ok: true, view, unnamedElements }`, or `{ ok: false, error }` when the view could not be read (for example when the code that reads it could not be loaded) or would not apply again (more than 200,000 named hidden or isolated elements). The viewer then says the view was handed over for saving, not that it was saved: storing it is the host's, which may still ask the person for a name, or refuse.
+- `onViewSaved(listener)` registers a listener and returns its unsubscribe. While one is registered, the View tab shows **Save view**; choosing it calls every listener with `{ ok: true, view, unnamedElements }`, or `{ ok: false, error }` when the view could not be read (for example when the code that reads it could not be loaded) or would not apply again (more than 200,000 named hidden or isolated elements; the viewer then names the list in its failure message). Only for `ok: true` does the viewer say the view was handed over for saving, not that it was saved: storing it is the host's, which may still ask the person for a name, or refuse. `captureView()` returns the view as it is, without that limit.
 
 ## Clash runs and decisions
 

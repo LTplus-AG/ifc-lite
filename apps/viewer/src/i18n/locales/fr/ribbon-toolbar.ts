@@ -91,6 +91,8 @@ export const ribbonToolbarFr = {
   'ribbon.view.saveHostViewTooltip': 'Envoyer la vue actuelle à l’application qui intègre cette visionneuse',
   'ribbon.view.saveHostViewDone': 'Vue transmise pour enregistrement',
   'ribbon.view.saveHostViewFailed': 'La vue n’a pas pu être enregistrée : {reason}',
+  'ribbon.view.saveHostViewTooManyHidden': 'La vue masque {count} éléments ; une vue enregistrée en contient au plus {max}. Réaffichez-en certains et enregistrez à nouveau.',
+  'ribbon.view.saveHostViewTooManyIsolated': 'La vue isole {count} éléments ; une vue enregistrée en contient au plus {max}. Isolez-en moins et enregistrez à nouveau.',
   'ribbon.view.saveHostViewNoModel': 'Ouvrez un modèle avant d’enregistrer une vue',
   'ribbon.view.settings': 'Paramètres',
   'ribbon.view.settingsTooltip': 'Thème, info-bulles, périphériques de navigation et autres préférences',

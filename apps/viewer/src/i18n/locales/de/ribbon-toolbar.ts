@@ -91,6 +91,8 @@ export const ribbonToolbarDe = {
   'ribbon.view.saveHostViewTooltip': 'Die aktuelle Ansicht an die Anwendung senden, die diesen Viewer einbettet',
   'ribbon.view.saveHostViewDone': 'Ansicht zum Speichern übergeben',
   'ribbon.view.saveHostViewFailed': 'Die Ansicht konnte nicht gespeichert werden: {reason}',
+  'ribbon.view.saveHostViewTooManyHidden': 'Die Ansicht blendet {count} Elemente aus; eine gespeicherte Ansicht fasst höchstens {max}. Einige wieder einblenden und erneut speichern.',
+  'ribbon.view.saveHostViewTooManyIsolated': 'Die Ansicht isoliert {count} Elemente; eine gespeicherte Ansicht fasst höchstens {max}. Weniger isolieren und erneut speichern.',
   'ribbon.view.saveHostViewNoModel': 'Öffnen Sie ein Modell, bevor Sie eine Ansicht speichern',
   'ribbon.view.settings': 'Einstellungen',
   'ribbon.view.settingsTooltip': 'Design, Tooltips, Navigationsgeräte und weitere Einstellungen',

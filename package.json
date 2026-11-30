@@ -97,6 +97,7 @@
     "typecheck": "turbo typecheck && pnpm run typecheck:tail",
     "typecheck:ci": "turbo typecheck --only && pnpm run typecheck:tail",
     "typecheck:tail": "node scripts/typecheck-tests.mjs --audit && tsc --project scripts/perf/tsconfig.frames.json && tsc --project tests/e2e/projection-depth.tsconfig.json",
+    "typecheck:native": "node scripts/typecheck-native-shadow.mjs",
     "check:test-typecheck": "node scripts/typecheck-tests.mjs --audit",
     "lint": "node scripts/check-changesets.mjs && node scripts/check-test-glob-coverage.mjs && node scripts/check-main-entry-guards.mjs && node scripts/check-unused-locals.mjs && node scripts/check-i18n-literals.mjs && node scripts/check-jsx-a11y.mjs && node scripts/check-type-scale.mjs && node scripts/check-lint-ran.mjs",
     "lint:baseline": "node scripts/check-unused-locals.mjs --update",
@@ -150,6 +151,7 @@
     "turbo": "^2.11.11",
     "typedoc": "^0.28.20",
     "typescript": "^6.0.3",
+    "typescript-7": "npm:typescript@7.0.2",
     "yaml": "^2.9.1"
   },
   "engines": {
@@ -209,7 +211,8 @@
       "@luma.gl/splats@9.4.2": "patches/@luma.gl__splats@9.4.2.patch",
       "@a2ui/web_core@0.16.1": "patches/@a2ui__web_core@0.16.1.patch",
       "@a2ui/agent@0.2.1": "patches/@a2ui__agent@0.2.1.patch",
-      "@a2ui/react@0.16.1": "patches/@a2ui__react@0.16.1.patch"
+      "@a2ui/react@0.16.1": "patches/@a2ui__react@0.16.1.patch",
+      "typescript@7.0.2": "patches/typescript@7.0.2.patch"
     }
   }
 }

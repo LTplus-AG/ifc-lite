@@ -6,8 +6,8 @@
 //! its projected mesh triangles, computed by the CityJSON LoD0 footprint code
 //! (convex hull for an element too dense to outline, counted in
 //! `Metadata.json`). WKB Polygon or MultiPolygon, 2D; null for an entity with
-//! no mesh, or one whose meshes project to no area or only to slivers under
-//! the outline tolerance (counted in `Metadata.json` warnings). `FootprintBbox` is its
+//! no mesh, or one whose meshes project to no area or only to slivers
+//! (counted in `Metadata.json` warnings). `FootprintBbox` is its
 //! `{xmin, ymin, xmax, ymax}` covering struct, null exactly when it is.
 //!
 //! Coordinates are map coordinates when the model's `IfcMapConversion`
@@ -122,7 +122,7 @@ impl Footprints {
             .collect();
         if unwritten > 0 {
             warnings.push(format!(
-                "{unwritten} elements with geometry have no area seen from above beyond slivers under {TOLERANCE} m (vertical surfaces, foils); their Footprint is null"
+                "{unwritten} elements with geometry have no area seen from above, or only slivers thinner than the {TOLERANCE} m outline tolerance or the output grid (vertical surfaces, foils); their Footprint is null"
             ));
         }
         Self {

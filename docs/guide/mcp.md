@@ -46,8 +46,10 @@ ifc-lite mcp --transport http --port 8765 --token $API_TOKEN --allow ./models
     MCP 2026-07-28 has no sessions: those requests are served by one server
     per token, so requests with the same token share loaded models and layer
     drafts, and requests with different tokens never see each other's, even
-    when an embedder's authenticator maps them to equal scopes. With no token
-    (loopback only) every 2026-07-28 client shares one server. That
+    when an embedder's authenticator maps them to equal scopes. The token is
+    the `Authorization` header; an authenticator that reads another header
+    gets one server per scope. With no token (loopback only) every 2026-07-28
+    client shares one server. That
     server counts against the session limit and is reclaimed by the same idle
     rule; after that its models are gone and must be loaded again. The agent loads a model with
     `model_load`, which needs only `read` scope, so it also works under

@@ -148,13 +148,20 @@ export async function busy<R>(session: Session, run: () => Promise<R>): Promise<
 
 const BAD_FACTORY = 'sessionFactory must construct the MCPServer with the provided sessionId (createMCPServer({ sessionId }))';
 
+/** Each refusal for a 2026-07-28 request; there is no session to DELETE, so capacity says retry. */
+const REFUSALS: Record<Refusal, { status: number; message: string }> = {
+  capacity: { status: 503, message: 'The server is at its session limit and no idle server can be ended safely. Retry later.' },
+  'bad-factory': { status: 500, message: BAD_FACTORY },
+};
+
+/** A refusal for a 2025 request, in the body shape 2025 clients already get. */
 export function refuseSession(res: ServerResponse, why: Refusal): void {
   if (why === 'capacity') return sendSessionCapacity(res);
-  sendJson(res, 500, { error: BAD_FACTORY });
+  sendJson(res, REFUSALS[why].status, { error: BAD_FACTORY });
 }
 
-/** The same refusals for a 2026-07-28 request, as a JSON-RPC error for its id: there is no session to DELETE. */
+/** A refusal for a 2026-07-28 request, as a JSON-RPC error for its id. */
 export function refuseRequest(res: ServerResponse, why: Refusal, id: JsonRpcId): void {
-  const message = why === 'capacity' ? 'The server is at its session limit and no idle server can be ended safely. Retry later.' : BAD_FACTORY;
-  sendJson(res, why === 'capacity' ? 503 : 500, errorResponse(id, JsonRpcErrorCode.InternalError, message, { error: why === 'capacity' ? 'session-capacity' : 'bad-factory' }));
+  const { status, message } = REFUSALS[why];
+  sendJson(res, status, errorResponse(id, JsonRpcErrorCode.InternalError, message, { error: why === 'capacity' ? 'session-capacity' : why }));
 }

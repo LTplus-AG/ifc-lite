@@ -232,12 +232,13 @@ export class HttpTransport {
       return;
     }
 
-    const route = classifyEra(message, eraHeaders(req));
+    const headers = eraHeaders(req);
+    const route = classifyEra(message, headers);
     if (route.era === 'rejected') return sendJson(res, route.httpStatus, route.response);
     if (route.era === 'modern') {
       // A 2026-07-28 notification needs nothing from us: cancelling is closing the request's stream.
       if (!isJsonRpcRequest(message)) { res.statusCode = 202; res.end(); return; }
-      const mismatch = headerMismatch(message, req);
+      const mismatch = headerMismatch(message, headers);
       if (mismatch) return sendJson(res, 400, mismatch);
       // Any Mcp-Session-Id is ignored: this revision has no sessions.
       // Looked up again only on a miss: another request may have built it during the upload.

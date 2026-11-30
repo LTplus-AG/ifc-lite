@@ -69,8 +69,7 @@ export class ProtocolConnection {
     const exchange = new ProtocolSession(this.domain, () => sink, 'modern');
     this.exchanges.add(exchange);
     const cancel = () => exchange.close();
-    if (signal.aborted) cancel();
-    else signal.addEventListener('abort', cancel, { once: true });
+    signal.addEventListener('abort', cancel, { once: true });
     try {
       return await exchange.deliver(message);
     } finally {

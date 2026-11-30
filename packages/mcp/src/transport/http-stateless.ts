@@ -8,7 +8,8 @@
  * The protocol keeps no state between requests, but this server does:
  * `model_load` puts a model in a registry that later calls name by
  * `model_id`. That state lives in one `MCPServer` per authenticated
- * principal, one credential (the `Authorization` header) with one scope:
+ * principal, one credential (the `Authorization` header; an authenticator
+ * that reads another header gets one principal per scope) with one scope:
  * requests with the same token share loaded models and layer drafts, and
  * different tokens never see each other's, even when an authenticator maps
  * them to equal scopes.
@@ -35,6 +36,9 @@ export function credentialOf(req: IncomingMessage): string {
   return createHash('sha256').update(req.headers.authorization ?? '').digest('hex');
 }
 
+/** The 2026-07-28 header/body mismatch error (the SDK's internal HEADER_MISMATCH_ERROR_CODE). */
+const HEADER_MISMATCH = -32020;
+
 /** The body field `Mcp-Name` mirrors, per method (SEP-2243). */
 const NAME_FIELD: Record<string, string> = { 'tools/call': 'name', 'prompts/get': 'name', 'resources/read': 'uri' };
 const BASE64_NAME = /^=\?base64\?([A-Za-z0-9+/]*={0,2})\?=$/;
@@ -47,9 +51,8 @@ const BASE64_NAME = /^=\?base64\?([A-Za-z0-9+/]*={0,2})\?=$/;
  * the SDK's `validateStandardRequestHeaders`, which 2.4 does not export.
  * Answers 400 with -32020, or undefined when the headers are fine.
  */
-export function headerMismatch(message: JsonRpcRequest, req: IncomingMessage): JsonRpcResponse | undefined {
-  const headers = eraHeaders(req);
-  const fail = (header: string, body: string) => errorResponse(message.id, -32020, `Bad Request: the request headers and body disagree: ${body}`, { mismatch: { header, body } });
+export function headerMismatch(message: JsonRpcRequest, headers: EraHeaders): JsonRpcResponse | undefined {
+  const fail = (header: string, body: string) => errorResponse(message.id, HEADER_MISMATCH, `Bad Request: the request headers and body disagree: ${body}`, { mismatch: { header, body } });
   if (headers.protocolVersion === undefined) return fail('(missing)', 'the required MCP-Protocol-Version header is absent');
   if (headers.method === undefined) return fail('(missing)', `the body names method ${message.method} but the required Mcp-Method header is absent`);
   const field = NAME_FIELD[message.method];

@@ -26,6 +26,9 @@ const VIEW = {
   section: { planes: [{ location: [0, 0, 3], direction: [0, 0, 1] }] },
 };
 
+/** A copy of `values` with a hole at `index` (a sparse array, as a host can send one). */
+const withHole = <T>(values: T[], index: number): T[] => { const copy = [...values]; delete copy[index]; return copy; };
+
 const refused = (value: unknown): ViewerConfigError => {
   try { parseViewerRuntimeConfig(value, PAGE); } catch (error) {
     assert.ok(error instanceof ViewerConfigError, `expected a ViewerConfigError, got ${String(error)}`);
@@ -50,7 +53,9 @@ describe('open.view in a shape this viewer cannot read', () => {
 describe('open.view', () => {
   it('keeps the view beside a federation, as checked and copied data', () => {
     const parsed = parseViewerRuntimeConfig({ version: 1, open: { federation: { id: 'f', slots: [slot('arch'), slot('struct')] }, view: { ...VIEW, extra: true } } }, PAGE);
-    assert.deepEqual(parsed.open?.view, VIEW);
+    // The direction is kept normalised; everything else as given.
+    const [x, y, z] = VIEW.camera.direction, length = Math.hypot(x, y, z);
+    assert.deepEqual(parsed.open?.view, { ...VIEW, camera: { ...VIEW.camera, direction: [x / length, y / length, z / length] } });
     assert.notEqual(parsed.open?.view?.camera.position, VIEW.camera.position, 'copied, not shared with the host object');
     assert.equal(parsed.open?.federation?.slots.length, 2);
   });
@@ -77,12 +82,35 @@ describe('open.view', () => {
     ['an element whose model id has a control character', { ...VIEW, isolated: [{ model: 'a\u0000', globalId: 'x' }] }],
     ['a models list that is not ids', { ...VIEW, models: { visible: [1] } }],
     ['a section plane without a direction', { ...VIEW, section: { planes: [{ location: [0, 0, 0] }] } }],
+    // Sparse arrays: `every` and `map` skip a hole, so each is read by index and a hole refuses the view.
+    ['a sparse camera position', { ...VIEW, camera: { ...VIEW.camera, position: new Array(3) } }],
+    ['a camera direction with a hole', { ...VIEW, camera: { ...VIEW.camera, direction: withHole([0, 0, -1], 1) } }],
+    ['a models.visible list with a hole', { ...VIEW, models: { visible: withHole(['arch', 'x', 'struct'], 1) } }],
+    ['a models.hidden list with a hole', { ...VIEW, models: { visible: ['arch'], hidden: new Array(1) } }],
+    ['a section with a missing plane', { ...VIEW, section: { planes: withHole([VIEW.section.planes[0], VIEW.section.planes[0], VIEW.section.planes[0]], 1) } }],
+    ['a hidden list with a hole', { ...VIEW, hidden: new Array(2) }],
   ] as const) {
     it(`opens the models without the view, and keeps why, for ${label}`, () => {
       const parsed = parseViewerRuntimeConfig({ version: 1, open: { processedModel: { sha256: SHA, bytes: 0, name: 'a.ifc' }, view } }, PAGE);
       assert.deepEqual(parsed.open?.processedModel, { sha256: SHA, bytes: 0, name: 'a.ifc' }, 'the model still opens');
       assert.equal(parsed.open?.view, undefined);
       assert.match(parsed.open?.viewError ?? '', /^Invalid saved view: /);
+    });
+  }
+});
+
+describe('open.view camera direction', () => {
+  for (const [label, direction, expected] of [
+    ['a long one', [0, 0, -50], [0, 0, -1]],
+    ['a short one', [3e-4, 0, -4e-4], [0.6, 0, -0.8]],
+    ['one whose length overflows', [1.2e308, 0, -1.6e308], [0.6, 0, -0.8]],
+    ['one whose length underflows', [3e-310, 0, -4e-310], [0.6, 0, -0.8]],
+  ] as const) {
+    it(`is kept at unit length for ${label}, so the orbit target lands at the camera's distance along it`, () => {
+      const parsed = parseViewerRuntimeConfig({ version: 1, open: { processedModel: { sha256: SHA, bytes: 0, name: 'a.ifc' }, view: { ...VIEW, camera: { ...VIEW.camera, direction } } } }, PAGE);
+      const got = parsed.open?.view?.camera.direction ?? [];
+      assert.equal(got.length, 3);
+      got.forEach((value, i) => assert.ok(Math.abs(value - expected[i]) < 1e-12, `direction[${i}]: ${value} != ${expected[i]}`));
     });
   }
 });

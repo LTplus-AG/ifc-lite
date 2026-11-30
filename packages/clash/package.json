@@ -63,6 +63,7 @@
     "@ifc-lite/export": "workspace:^",
     "@ifc-lite/world-frame-fixtures": "workspace:^",
     "@mergifyio/vitest": "^2026.11.8",
+    "ajv": "^8.17.1",
     "typescript": "^6.0.3",
     "vitest": "^5.1.0"
   },

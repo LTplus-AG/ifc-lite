@@ -1,0 +1,200 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * The version 2 handshake on the real window-message bridge, over Node's
+ * real MessageChannel: who may open a connection, what is refused on its own
+ * port, and how a connection ends. Table-driven; the handle is a stub,
+ * because these rules are about the transport.
+ */
+
+import { afterEach, beforeEach, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import type { MessagePort } from 'node:worker_threads';
+import type { PortLike } from '@ifc-lite/host-protocol';
+import { resetHostViewsForTests } from '@/lib/host-view/host-view-bridge';
+import { startHostBridge, type BridgedHandle, type BridgeEnvironment } from './post-message-bridge';
+
+const HOST = 'https://host.example';
+const HELLO = { target: 'ifc-lite-viewer', type: 'hello', protocol: { major: 2, minor: 0 } };
+const ALL = ['view.apply', 'view.capture', 'view.saved', 'clash.run', 'clash.decisions'];
+
+let posted: Array<{ type: string; payload: unknown }>;
+let deliver: (event: { origin: string; source: unknown; data: unknown; ports?: readonly PortLike[] }) => void;
+let stop: () => void;
+let decisionListener: ((event: unknown) => void) | null;
+const parent = { postMessage: (message: unknown) => { posted.push(message as { type: string; payload: unknown }); } };
+const env: BridgeEnvironment = { target: parent, listen: (listener) => { deliver = listener; return () => {}; } };
+const handle: BridgedHandle = {
+  applyView: async () => ({ applied: { models: [], hidden: 0, isolated: null }, missingModels: [], missingElements: 0, skippedElements: [] }),
+  captureView: async () => { throw new Error('no renderer'); },
+  onViewSaved: () => () => {},
+  onClashRunComplete: () => () => {},
+  onClashDecision: (listener) => { decisionListener = listener as (event: unknown) => void; return () => { decisionListener = null; }; },
+  applyClashDecisions: (decisions) => decisions.length,
+};
+const DECISION = { legacyKey: 'r1|a|b', review: { status: 'accepted' }, attribution: 'no-run', findings: [], run: null };
+
+/** The host's end of a fresh channel, with everything the viewer sends on it. */
+function channel() {
+  const { port1, port2 } = new MessageChannel();
+  const inbox: Array<Record<string, unknown>> = [];
+  let closed = false;
+  (port1 as unknown as MessagePort).on?.('close', () => { closed = true; });
+  port1.onmessage = (event) => { inbox.push(event.data as Record<string, unknown>); };
+  const until = async (test: () => boolean) => { for (let i = 0; i < 100 && !test(); i++) await new Promise((r) => setTimeout(r, 5)); };
+  return {
+    host: port1, viewerEnd: port2 as unknown as PortLike, inbox,
+    get closed() { return closed; },
+    /** Wait for the n-th message (or a little while, when none should come). */
+    next: async (n = inbox.length + 1) => { await until(() => inbox.length >= n); return inbox[n - 1]; },
+    settle: () => new Promise((r) => setTimeout(r, 30)),
+    waitClosed: () => until(() => closed),
+  };
+}
+
+function hello(ch: ReturnType<typeof channel>, data: unknown = HELLO, from: { origin?: string; source?: unknown } = {}) {
+  deliver({ origin: from.origin ?? HOST, source: 'source' in from ? from.source : parent, data, ports: [ch.viewerEnd] });
+}
+
+beforeEach(() => {
+  posted = [];
+  resetHostViewsForTests();
+  stop = startHostBridge({ origin: HOST }, handle, undefined, () => null, env);
+});
+afterEach(() => { stop(); resetHostViewsForTests(); });
+
+describe('host bridge v2: who may open a connection', () => {
+  const ignored: Array<{ name: string; origin?: string; source?: unknown; data?: unknown }> = [
+    { name: 'another origin', origin: 'https://evil.example' },
+    { name: 'the right origin with a trailing slash', origin: `${HOST}/` },
+    { name: 'another window at the right origin', source: {} },
+    { name: 'a hello not addressed to the viewer', data: { type: 'hello', protocol: { major: 2, minor: 0 } } },
+  ];
+  for (const row of ignored) {
+    it(`ignores a hello from ${row.name}: nothing on the port, nothing on the window`, async () => {
+      const ch = channel();
+      hello(ch, row.data ?? HELLO, row);
+      await ch.settle();
+      assert.deepEqual(ch.inbox, []);
+      assert.deepEqual(posted.map((p) => p.type), ['ready']);
+    });
+  }
+
+  const refused: Array<{ name: string; data: unknown; reason: string }> = [
+    { name: 'another major', data: { ...HELLO, protocol: { major: 3, minor: 0 } }, reason: 'unsupported-major' },
+    { name: 'version 1 as a major', data: { ...HELLO, protocol: { major: 1, minor: 0 } }, reason: 'unsupported-major' },
+    { name: 'no protocol', data: { target: 'ifc-lite-viewer', type: 'hello' }, reason: 'malformed-hello' },
+    { name: 'wants that is not a list', data: { ...HELLO, wants: 'all' }, reason: 'malformed-hello' },
+  ];
+  for (const row of refused) {
+    it(`refuses a hello with ${row.name} on its own port, then closes it`, async () => {
+      const ch = channel();
+      hello(ch, row.data);
+      assert.deepEqual(await ch.next(1), { type: 'hello-refused', reason: row.reason, protocol: { major: 2, minor: 0 } });
+      await ch.waitClosed();
+      assert.equal(ch.closed, true);
+      assert.equal(ch.inbox.length, 1, 'nothing else is posted');
+    });
+  }
+
+  it('answers a hello of the same major (any minor) with its version and capabilities', async () => {
+    const ch = channel();
+    hello(ch, { ...HELLO, protocol: { major: 2, minor: 7 } });
+    assert.deepEqual(await ch.next(1), { type: 'hello', protocol: { major: 2, minor: 0 }, capabilities: ALL, clashRuns: 'on-submit' });
+  });
+
+  it('refuses a duplicate hello while a connection is open, and keeps the first connection', async () => {
+    const first = channel();
+    hello(first);
+    await first.next(1);
+    const second = channel();
+    hello(second);
+    assert.deepEqual(await second.next(1), { type: 'hello-refused', reason: 'already-connected', protocol: { major: 2, minor: 0 } });
+    first.host.postMessage({ type: 'apply-clash-decisions', id: 1, payload: [] });
+    assert.deepEqual(await first.next(2), { type: 'reply', id: 1, ok: true, result: { written: 0 } });
+  });
+
+  it('answers a hello without a port on the window with an error', async () => {
+    deliver({ origin: HOST, source: parent, data: HELLO });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(posted.at(-1), { source: 'ifc-lite-viewer', version: 1, type: 'reply', payload: { id: null, ok: false, error: 'hello: transfer a MessagePort with it' } });
+  });
+});
+
+describe('host bridge v2: the connection', () => {
+  it('sends events on the port instead of the window, and hands over events sent before the hello', async () => {
+    decisionListener!(DECISION); // before any connection: the window gets it, and so will the next connection
+    const ch = channel();
+    hello(ch);
+    await ch.next(1);
+    assert.deepEqual(await ch.next(2), { type: 'clash-decision', payload: DECISION });
+    decisionListener!({ ...DECISION, legacyKey: 'r2|a|b' });
+    assert.deepEqual((await ch.next(3)).payload, { ...DECISION, legacyKey: 'r2|a|b' });
+    assert.deepEqual(posted.map((p) => p.type), ['ready', 'clash-decision'], 'the window got only the decision made before the connection');
+  });
+
+  it('sends on the port only what the host wants; the rest still reaches the window', async () => {
+    const ch = channel();
+    hello(ch, { ...HELLO, wants: ['view.apply'] });
+    await ch.next(1);
+    decisionListener!(DECISION);
+    await ch.settle();
+    assert.equal(ch.inbox.length, 1);
+    assert.deepEqual(posted.map((p) => p.type), ['ready', 'clash-decision']);
+  });
+
+  it('answers requests on the port, refusing malformed and unknown ones with the same words as version 1', async () => {
+    const ch = channel();
+    hello(ch);
+    await ch.next(1);
+    const requests: Array<[unknown, unknown]> = [
+      [{ type: 'apply-clash-decisions', id: 'a', payload: [{ legacyKey: 'k', status: 'open' }] }, { type: 'reply', id: 'a', ok: true, result: { written: 1 } }],
+      [{ type: 'capture-view', id: 2 }, { type: 'reply', id: 2, ok: false, error: 'no renderer' }],
+      [{ type: 'capture-view', id: 3, payload: {} }, { type: 'reply', id: 3, ok: false, error: 'capture-view: takes no payload' }],
+      [{ type: 'select', id: 4 }, { type: 'reply', id: 4, ok: false, error: 'unknown message type "select"' }],
+      [{ type: 'capture-view' }, { type: 'reply', id: null, ok: false, error: 'id must be a non-empty string (at most 128 characters) or a finite number' }],
+      ['capture-view', { type: 'reply', id: null, ok: false, error: 'a message must be an object' }],
+    ];
+    for (const [i, [request, reply]] of requests.entries()) {
+      ch.host.postMessage(request);
+      assert.deepEqual(await ch.next(i + 2), reply, JSON.stringify(request));
+    }
+  });
+
+  it('ends on the host\'s bye, and then accepts a new hello', async () => {
+    const first = channel();
+    hello(first);
+    await first.next(1);
+    first.host.postMessage({ type: 'bye' });
+    await first.settle();
+    const second = channel();
+    hello(second);
+    assert.equal((await second.next(1)).type, 'hello');
+  });
+
+  it('ends when the host closes its port without a bye, and then accepts a new hello', async () => {
+    const first = channel();
+    hello(first);
+    await first.next(1);
+    first.host.close();
+    await first.settle();
+    const second = channel();
+    hello(second);
+    assert.equal((await second.next(1)).type, 'hello');
+    decisionListener!(DECISION);
+    assert.equal((await second.next(2)).type, 'clash-decision');
+  });
+
+  it('says bye and closes the port when the viewer stops', async () => {
+    const ch = channel();
+    hello(ch);
+    await ch.next(1);
+    stop();
+    assert.deepEqual(await ch.next(2), { type: 'bye' });
+    await ch.waitClosed();
+    assert.equal(ch.closed, true);
+    stop = () => {};
+  });
+});

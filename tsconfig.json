@@ -172,6 +172,12 @@
       "@ifc-lite/plugin-api": [
         "packages/plugin-api/dist/index.d.ts"
       ],
+      "@ifc-lite/host-protocol": [
+        "packages/host-protocol/dist/index.d.ts"
+      ],
+      "@ifc-lite/host-protocol/*": [
+        "packages/host-protocol/dist/*"
+      ],
       "@ifc-lite/source-dalux": [
         "packages/source-dalux/dist/index.d.ts"
       ],

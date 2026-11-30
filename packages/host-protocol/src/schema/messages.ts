@@ -1,0 +1,104 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * The message schemas of both versions: one document per direction and
+ * version, each a `oneOf` over its message types, sharing `$defs`.
+ */
+
+import { REQUEST_TYPES, EVENT_TYPES } from '../messages.js';
+import { VIEWER_TAG } from '../v1.js';
+import { closed, PAYLOAD_REFS, ref, SHARED_DEFS } from './defs.js';
+
+const BASE = 'https://ifclite.dev/schemas/host-protocol';
+const DRAFT = 'https://json-schema.org/draft/2020-12/schema';
+
+type Payloads = typeof PAYLOAD_REFS;
+const payload = (type: keyof Payloads) => PAYLOAD_REFS[type];
+
+/** A request as the viewer reads it; `extra` adds the envelope's own members. */
+function request(type: (typeof REQUEST_TYPES)[number], extra: Record<string, unknown>, required: string[]) {
+  const body = payload(type);
+  return {
+    type: 'object',
+    required: [...required, 'type', 'id', ...(body ? ['payload'] : [])],
+    properties: { ...extra, type: { const: type }, id: ref('requestId'), ...(body ? { payload: body } : { payload: false }) },
+  };
+}
+
+const event = (type: (typeof EVENT_TYPES)[number], extra: Record<string, unknown>, required: string[]) =>
+  closed({ ...extra, type: { const: type }, payload: payload(type) }, [...required, 'type', 'payload']);
+
+const v1Out = { source: { const: VIEWER_TAG }, version: { const: 1 } };
+const v1In = { target: { const: VIEWER_TAG } };
+
+export const V1_VIEWER_SCHEMA = {
+  $schema: DRAFT,
+  $id: `${BASE}/v1/viewer-message.json`,
+  title: 'ifc-lite host protocol v1: viewer to host (window message)',
+  oneOf: [
+    closed({ ...v1Out, type: { const: 'ready' }, payload: closed({ clashRuns: ref('clashRunDelivery') }, ['clashRuns']) }, ['source', 'version', 'type', 'payload']),
+    ...EVENT_TYPES.map((type) => event(type, v1Out, ['source', 'version'])),
+    closed({ ...v1Out, type: { const: 'reply' }, payload: ref('reply') }, ['source', 'version', 'type', 'payload']),
+  ],
+  $defs: SHARED_DEFS,
+} as const;
+
+export const V1_HOST_SCHEMA = {
+  $schema: DRAFT,
+  $id: `${BASE}/v1/host-message.json`,
+  title: 'ifc-lite host protocol v1: host to viewer (window message)',
+  oneOf: REQUEST_TYPES.map((type) => request(type, v1In, ['target'])),
+  $defs: SHARED_DEFS,
+} as const;
+
+const refused = closed({ type: { const: 'hello-refused' }, reason: { enum: ['unsupported-major', 'already-connected', 'malformed-hello'] }, protocol: ref('protocolVersion') }, ['type', 'reason', 'protocol']);
+const bye = closed({ type: { const: 'bye' } }, ['type']);
+
+export const V2_VIEWER_SCHEMA = {
+  $schema: DRAFT,
+  $id: `${BASE}/v2/viewer-message.json`,
+  title: 'ifc-lite host protocol v2: viewer to host or panel',
+  description: 'The offer is a window message to a panel frame, with a MessagePort transferred; everything else travels on that port.',
+  oneOf: [
+    closed({ source: { const: VIEWER_TAG }, type: { const: 'hello' }, protocol: ref('protocolVersion'), capabilities: ref('capabilities'), clashRuns: ref('clashRunDelivery') }, ['source', 'type', 'protocol', 'capabilities', 'clashRuns']),
+    closed({ type: { const: 'hello' }, protocol: ref('protocolVersion'), capabilities: ref('capabilities'), clashRuns: ref('clashRunDelivery') }, ['type', 'protocol', 'capabilities', 'clashRuns']),
+    refused,
+    ref('replyOnPort'),
+    ...EVENT_TYPES.map((type) => event(type, {}, [])),
+    bye,
+  ],
+  $defs: {
+    ...SHARED_DEFS,
+    replyOnPort: {
+      oneOf: [
+        closed({ type: { const: 'reply' }, id: { anyOf: [ref('requestId'), { type: 'null' }] }, ok: { const: true }, result: {} }, ['type', 'id', 'ok', 'result']),
+        closed({ type: { const: 'reply' }, id: { anyOf: [ref('requestId'), { type: 'null' }] }, ok: { const: false }, error: { type: 'string' } }, ['type', 'id', 'ok', 'error']),
+      ],
+    },
+  },
+} as const;
+
+export const V2_HOST_SCHEMA = {
+  $schema: DRAFT,
+  $id: `${BASE}/v2/host-message.json`,
+  title: 'ifc-lite host protocol v2: host or panel to viewer',
+  description: 'The hello is a window message to the viewer with a MessagePort transferred; everything else travels on that port.',
+  oneOf: [
+    { type: 'object', required: ['target', 'type', 'protocol'], properties: { target: { const: VIEWER_TAG }, type: { const: 'hello' }, protocol: ref('protocolVersion'), wants: ref('capabilities') } },
+    { type: 'object', required: ['type', 'protocol'], properties: { target: false, type: { const: 'hello' }, protocol: ref('protocolVersion'), wants: ref('capabilities') } },
+    refused,
+    ...REQUEST_TYPES.map((type) => request(type, {}, [])),
+    bye,
+  ],
+  $defs: SHARED_DEFS,
+} as const;
+
+/** Every schema, by the file name it is committed under in `schemas/`. */
+export const HOST_PROTOCOL_SCHEMAS = {
+  'v1-viewer-message': V1_VIEWER_SCHEMA,
+  'v1-host-message': V1_HOST_SCHEMA,
+  'v2-viewer-message': V2_VIEWER_SCHEMA,
+  'v2-host-message': V2_HOST_SCHEMA,
+} as const;

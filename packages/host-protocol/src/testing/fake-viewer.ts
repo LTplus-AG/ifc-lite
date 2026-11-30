@@ -1,0 +1,127 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * `fakeViewer()`: a scriptable stand-in for the viewer's version 2 endpoint,
+ * for host and panel contract tests. It judges hellos with the same rules
+ * as the viewer (`judgeHello`), reads requests as it does (`readRequest`),
+ * answers them with your handlers (one without a handler gets an error reply),
+ * and sends events you emit, filtered by the host's `wants`.
+ *
+ *     const viewer = fakeViewer({ origin: 'https://viewer.example', handlers: { 'capture-view': () => VIEW } });
+ *     const connection = await connectViewer({ viewer: viewer.window, origin: viewer.origin });
+ */
+
+import type { ClashRunDelivery } from '../clash.js';
+import type { EventPayloads, EventType, RequestPayloads, RequestResults, RequestType } from '../messages.js';
+import { readRequest } from '../requests.js';
+import type { PortLike, WindowLike } from '../transport.js';
+import { judgeHello, type HelloRefusal, type ViewerOffer } from '../v2.js';
+import { CAPABILITY_IDS, capabilityOf, PROTOCOL_VERSION, type Capability, type ProtocolVersion } from '../version.js';
+
+export type FakeHandlers = { [T in RequestType]?: (payload: RequestPayloads[T]) => RequestResults[T] | Promise<RequestResults[T]> };
+
+export interface FakeViewerOptions {
+  origin?: string;
+  protocol?: ProtocolVersion;
+  capabilities?: Capability[];
+  clashRuns?: ClashRunDelivery;
+  handlers?: FakeHandlers;
+  /** Refuse every hello with this reason, whatever it says. */
+  refuse?: HelloRefusal;
+}
+
+export interface FakeViewer {
+  readonly origin: string;
+  /** Pass as `viewer` to `connectViewer`. Posts to any other origin are dropped and counted in `log`. */
+  readonly window: WindowLike;
+  /** Everything that reached the fake, in order: hellos, requests, byes, and `{ dropped }` posts. */
+  readonly log: unknown[];
+  readonly connected: boolean;
+  emit<T extends EventType>(type: T, payload: EventPayloads[T]): void;
+  /** Make a panel offer: returns the window message to dispatch to the panel's window (it carries the port). */
+  offer(): { origin: string; source: unknown; data: ViewerOffer; ports: PortLike[] };
+  /** Say bye and close the connection. */
+  close(): void;
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+export function fakeViewer(options: FakeViewerOptions = {}): FakeViewer {
+  const origin = options.origin ?? 'https://viewer.example';
+  const protocol = options.protocol ?? PROTOCOL_VERSION;
+  const capabilities = options.capabilities ?? [...CAPABILITY_IDS];
+  const clashRuns = options.clashRuns ?? 'on-submit';
+  const handlers = options.handlers ?? {};
+  const log: unknown[] = [];
+  let port: PortLike | null = null;
+  let wants: Capability[] | null = null;
+
+  const end = () => { if (port) { port.onmessage = null; port.close(); port = null; } };
+  const serve = (open: PortLike) => {
+    port = open;
+    open.onmessage = ({ data }) => {
+      log.push(data);
+      if (!isRecord(data)) return;
+      if (data.type === 'bye') { end(); return; }
+      const request = readRequest(data, (type) => capabilities.includes(capabilityOf(type)));
+      const reply = (body: { ok: true; result: unknown } | { ok: false; error: string }) => { if (port === open) open.postMessage({ type: 'reply', id: request.id, ...body }); };
+      if (!request.ok) return reply({ ok: false, error: request.error });
+      const handler = handlers[request.type] as ((payload: unknown) => unknown) | undefined;
+      if (!handler) return reply({ ok: false, error: `${request.type}: no handler in this fakeViewer` });
+      void Promise.resolve().then(() => handler(request.payload)).then(
+        (result) => reply({ ok: true, result }),
+        (error: unknown) => reply({ ok: false, error: error instanceof Error ? error.message : String(error) }),
+      );
+    };
+    open.addEventListener?.('close', () => { if (port === open) port = null; });
+  };
+
+  const window: WindowLike = {
+    postMessage(message, targetOrigin, transfer) {
+      if (targetOrigin !== origin) { log.push({ dropped: message, targetOrigin }); return; }
+      log.push(message);
+      const offered = transfer?.[0] as PortLike | undefined;
+      if (!offered || !isRecord(message) || message.type !== 'hello') return;
+      const verdict = options.refuse ? { ok: false as const, reason: options.refuse } : judgeHello(message, port !== null, protocol);
+      if (!verdict.ok) {
+        offered.postMessage({ type: 'hello-refused', reason: verdict.reason, protocol: { ...protocol } });
+        offered.close();
+        return;
+      }
+      wants = verdict.wants;
+      offered.postMessage({ type: 'hello', protocol: { ...protocol }, capabilities: [...capabilities], clashRuns });
+      serve(offered);
+    },
+  };
+
+  return {
+    origin,
+    window,
+    log,
+    get connected() { return port !== null; },
+    emit(type, payload) {
+      const capability = capabilityOf(type);
+      if (!port || !capabilities.includes(capability) || (wants && !wants.includes(capability))) return;
+      port.postMessage({ type, payload });
+    },
+    offer() {
+      const channel = new (globalThis as unknown as { MessageChannel: new () => { port1: PortLike; port2: PortLike } }).MessageChannel();
+      const mine = channel.port1;
+      mine.onmessage = ({ data }) => {
+        log.push(data);
+        const verdict = options.refuse ? { ok: false as const, reason: options.refuse } : judgeHello(data, port !== null, protocol);
+        if (!verdict.ok) { mine.onmessage = null; mine.close(); return; }
+        wants = verdict.wants;
+        serve(mine);
+      };
+      return { origin, source: window, data: { source: 'ifc-lite-viewer', type: 'hello', protocol: { ...protocol }, capabilities: [...capabilities], clashRuns }, ports: [channel.port2] };
+    },
+    close() {
+      if (!port) return;
+      port.postMessage({ type: 'bye' });
+      end();
+    },
+  };
+}

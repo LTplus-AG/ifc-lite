@@ -1,0 +1,174 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * `connectViewer()`: the version 2 handshake from the host's or the panel's side.
+ *
+ * A host that embeds the viewer passes the viewer's window; the helper sends
+ * the hello (at once, again whenever the viewer posts `ready`, and every
+ * `retryMs` until answered, because the viewer starts listening only once
+ * its configuration has loaded). A panel the viewer loads in a frame passes
+ * `role: 'panel'` and waits for the viewer's offer instead. Either way
+ * everything is sent to exactly `origin`, and only that origin is read.
+ */
+
+import type { ClashRunDelivery } from './clash.js';
+import { openConnection, type ViewerConnection } from './connection.js';
+import {
+  defaultChannel, defaultWindow, HostProtocolError, isExactOrigin,
+  type ChannelLike, type MessageSourceLike, type PortLike, type WindowLike, type WindowMessage,
+} from './transport.js';
+import { VIEWER_TAG } from './v1.js';
+import { readCapabilities, type HelloRefusal, type HostHello, type PanelHello } from './v2.js';
+import { isCompatible, PROTOCOL_VERSION, type Capability } from './version.js';
+
+interface CommonOptions {
+  /** Exactly the viewer's origin, e.g. `https://viewer.example`. */
+  origin: string;
+  /** The capabilities whose events you want; omitted: all. */
+  wants?: Capability[];
+  /** How long the handshake may take. Default 10 000 ms. */
+  timeoutMs?: number;
+  /** How long a request may wait for its reply. Default 60 000 ms (applying a view waits for loads). */
+  requestTimeoutMs?: number;
+  /** Where window messages arrive. Default: `globalThis` (the page's window). */
+  window?: MessageSourceLike;
+}
+
+export interface EmbedderOptions extends CommonOptions {
+  role?: 'embedder';
+  /** The viewer's window: `iframe.contentWindow`, or what `window.open` returned. */
+  viewer: WindowLike;
+  /** Resend the hello this often until it is answered. Default 500 ms. */
+  retryMs?: number;
+  /** For tests: makes the channel. Default: `new MessageChannel()`. */
+  channel?: () => ChannelLike;
+}
+
+export interface PanelOptions extends CommonOptions {
+  role: 'panel';
+  /** The viewer's window (`window.parent`); when given, offers from any other window are ignored. */
+  viewer?: unknown;
+}
+
+export type ConnectViewerOptions = EmbedderOptions | PanelOptions;
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const refusalCodes: Record<HelloRefusal, HelloRefusal> = { 'unsupported-major': 'unsupported-major', 'already-connected': 'already-connected', 'malformed-hello': 'malformed-hello' };
+
+/** Read the viewer's side of the handshake; null when it is not a usable hello. */
+function viewerHello(data: unknown): { protocol: { major: number; minor: number }; capabilities: Capability[]; clashRuns: ClashRunDelivery } | null {
+  if (!isRecord(data) || data.type !== 'hello' || !isRecord(data.protocol)) return null;
+  const capabilities = readCapabilities(data.capabilities);
+  if (!capabilities) return null;
+  const clashRuns = data.clashRuns === 'every-run' ? 'every-run' : 'on-submit';
+  return { protocol: { major: Number(data.protocol.major), minor: Number(data.protocol.minor) }, capabilities, clashRuns };
+}
+
+/** Connect to a viewer. Rejects with a `HostProtocolError` (`timeout`, `unsupported-major`, `already-connected`, `bad-origin`). */
+export function connectViewer(options: ConnectViewerOptions): Promise<ViewerConnection> {
+  if (!isExactOrigin(options.origin)) return Promise.reject(new HostProtocolError('bad-origin', `origin must be exactly an origin, got ${JSON.stringify(options.origin)}`));
+  return options.role === 'panel' ? awaitOffer(options) : sendHello(options);
+}
+
+function sendHello(options: EmbedderOptions): Promise<ViewerConnection> {
+  const { origin, viewer } = options;
+  const window = options.window ?? defaultWindow();
+  const makeChannel = options.channel ?? defaultChannel;
+  const hello: HostHello = { target: VIEWER_TAG, type: 'hello', protocol: { ...PROTOCOL_VERSION }, ...(options.wants ? { wants: [...options.wants] } : {}) };
+  return new Promise((resolve, reject) => {
+    const attempts = new Set<PortLike>();
+    let settled = false;
+    let lastRefusal: HelloRefusal | null = null;
+    let unanswered = 0;
+    const finish = (outcome: { connection: ViewerConnection; port: PortLike } | HostProtocolError) => {
+      if (settled) return;
+      settled = true;
+      clearInterval(retry); clearTimeout(deadline);
+      window?.removeEventListener('message', onWindowMessage);
+      const kept = outcome instanceof HostProtocolError ? null : outcome.port;
+      for (const port of attempts) if (port !== kept) { port.onmessage = null; port.close(); }
+      if (outcome instanceof HostProtocolError) reject(outcome); else resolve(outcome.connection);
+    };
+    const attempt = () => {
+      if (settled) return;
+      let channel: ChannelLike;
+      try { channel = makeChannel(); } catch (error) { finish(error instanceof HostProtocolError ? error : new HostProtocolError('closed', String(error))); return; }
+      const port = channel.port1;
+      attempts.add(port);
+      unanswered++;
+      port.onmessage = ({ data }) => {
+        unanswered--;
+        if (settled) { port.onmessage = null; port.close(); return; }
+        attempts.delete(port);
+        if (isRecord(data) && data.type === 'hello-refused') {
+          port.onmessage = null; port.close();
+          lastRefusal = refusalCodes[data.reason as HelloRefusal] ?? 'malformed-hello';
+          // Another of our hellos may still be answered; once none is, the refusal is the answer.
+          if (lastRefusal !== 'already-connected' || unanswered === 0) finish(new HostProtocolError(lastRefusal, `the viewer refused the handshake: ${lastRefusal}`));
+          return;
+        }
+        const answer = viewerHello(data);
+        if (!answer || !isCompatible(answer.protocol)) {
+          try { port.postMessage({ type: 'bye' }); } catch (error) { console.warn('[host-protocol] could not say bye', error); }
+          port.onmessage = null; port.close();
+          finish(new HostProtocolError(answer ? 'unsupported-major' : 'malformed-hello', answer ? `the viewer speaks protocol ${answer.protocol.major}, this host ${PROTOCOL_VERSION.major}` : 'the viewer answered with a malformed hello'));
+          return;
+        }
+        finish({ port, connection: openConnection(port, answer, options.requestTimeoutMs ?? 60_000) });
+      };
+      try {
+        viewer.postMessage(hello, origin, [channel.port2]);
+      } catch (error) {
+        console.warn('[host-protocol] could not post hello', error);
+      }
+    };
+    // The viewer posts `ready` (version 1) once its bridge listens: answer it with a hello at once.
+    const onWindowMessage = (event: WindowMessage) => {
+      if (event.source === viewer && event.origin === origin && isRecord(event.data) && event.data.source === VIEWER_TAG && event.data.type === 'ready') attempt();
+    };
+    window?.addEventListener('message', onWindowMessage);
+    const retry = setInterval(attempt, options.retryMs ?? 500);
+    const deadline = setTimeout(() => finish(new HostProtocolError(lastRefusal ?? 'timeout', lastRefusal ? `the viewer refused the handshake: ${lastRefusal}` : 'the viewer did not answer the hello')), options.timeoutMs ?? 10_000);
+    attempt();
+  });
+}
+
+function awaitOffer(options: PanelOptions): Promise<ViewerConnection> {
+  const window = options.window ?? defaultWindow();
+  if (!window) return Promise.reject(new HostProtocolError('closed', 'no window to receive the viewer\'s offer on'));
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const onMessage = (event: WindowMessage) => {
+      if (event.origin !== options.origin || (options.viewer !== undefined && event.source !== options.viewer)) return;
+      const port = event.ports?.[0];
+      if (!port || !isRecord(event.data) || event.data.source !== VIEWER_TAG || event.data.type !== 'hello') return;
+      const offer = viewerHello(event.data);
+      if (settled) { port.postMessage({ type: 'hello-refused', reason: 'already-connected', protocol: { ...PROTOCOL_VERSION } }); port.close(); return; }
+      if (!offer || !isCompatible(offer.protocol)) {
+        port.postMessage({ type: 'hello-refused', reason: offer ? 'unsupported-major' : 'malformed-hello', protocol: { ...PROTOCOL_VERSION } });
+        port.close();
+        stop(new HostProtocolError(offer ? 'unsupported-major' : 'malformed-hello', 'the viewer\'s offer is not one this panel can accept'));
+        return;
+      }
+      const answer: PanelHello = { type: 'hello', protocol: { ...PROTOCOL_VERSION }, ...(options.wants ? { wants: [...options.wants] } : {}) };
+      port.postMessage(answer);
+      settled = true;
+      clearTimeout(deadline);
+      // Keep listening: a later offer is refused as already connected rather than left unanswered.
+      const connection = openConnection(port, offer, options.requestTimeoutMs ?? 60_000);
+      connection.onClose(() => window.removeEventListener('message', onMessage));
+      resolve(connection);
+    };
+    const stop = (error: HostProtocolError) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(deadline);
+      window.removeEventListener('message', onMessage);
+      reject(error);
+    };
+    window.addEventListener('message', onMessage);
+    const deadline = setTimeout(() => stop(new HostProtocolError('timeout', 'the viewer made no offer')), options.timeoutMs ?? 10_000);
+  });
+}

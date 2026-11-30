@@ -1,0 +1,18 @@
+{
+  "name": "v1-requests",
+  "description": "Version 1 window messages: the viewer says it is ready, answers a request, and refuses malformed or unknown ones with an error reply carrying the same id.",
+  "version": 1,
+  "steps": [
+    {"via": "window", "from": "viewer", "message": {"source": "ifc-lite-viewer", "version": 1, "type": "ready", "payload": {"clashRuns": "on-submit"}}},
+    {"via": "window", "from": "host", "message": {"target": "ifc-lite-viewer", "id": 1, "type": "apply-clash-decisions", "payload": []}},
+    {"via": "window", "from": "viewer", "message": {"source": "ifc-lite-viewer", "version": 1, "type": "reply", "payload": {"id": 1, "ok": true, "result": {"written": 0}}}},
+    {"via": "window", "from": "host", "message": {"target": "ifc-lite-viewer", "id": "c1", "type": "capture-view", "payload": {}}, "outsideSchema": true},
+    {"via": "window", "from": "viewer", "message": {"source": "ifc-lite-viewer", "version": 1, "type": "reply", "payload": {"id": "c1", "ok": false, "error": "capture-view: takes no payload"}}},
+    {"via": "window", "from": "host", "message": {"target": "ifc-lite-viewer", "id": 3, "type": "delete-everything"}, "outsideSchema": true},
+    {"via": "window", "from": "viewer", "message": {"source": "ifc-lite-viewer", "version": 1, "type": "reply", "payload": {"id": 3, "ok": false, "error": "unknown message type \"delete-everything\""}}},
+    {"via": "window", "from": "host", "message": {"target": "ifc-lite-viewer", "id": 4, "type": "apply-view", "payload": {"version": 1}}, "outsideSchema": true},
+    {"via": "window", "from": "viewer", "message": {"source": "ifc-lite-viewer", "version": 1, "type": "reply", "payload": {"id": 4, "ok": false, "error": "Invalid saved view: camera"}}, "note": "The viewer checks the whole view; fakeViewer checks only the payload's shape."},
+    {"via": "window", "from": "host", "message": {"target": "ifc-lite-viewer", "type": "capture-view"}, "outsideSchema": true},
+    {"via": "window", "from": "viewer", "message": {"source": "ifc-lite-viewer", "version": 1, "type": "reply", "payload": {"id": null, "ok": false, "error": "id must be a non-empty string (at most 128 characters) or a finite number"}}}
+  ]
+}

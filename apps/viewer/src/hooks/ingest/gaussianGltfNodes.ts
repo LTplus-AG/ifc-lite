@@ -2,6 +2,10 @@
 import { multiply4 } from './copc/copcLodCamera.js';
 import { array, isIndex, isObject, refuse, type Json } from './gaussianGltfJson.js';
 
+/** The renderer's uniform placement-scale range (normal float32, as gaussian-placement's decomposeSimilarity). */
+const FLOAT32_MIN_NORMAL = 2 ** -126;
+const FLOAT32_MAX = 3.4028234663852886e38;
+
 // The node transform of a glTF splat primitive: its one instancing node's global matrix, checked placeable.
 
 function localMatrix(node: Json): number[] {
@@ -92,7 +96,6 @@ function assertSimilarity(m: readonly number[]): void {
   const determinant = c[0][0] * (c[1][1] * c[2][2] - c[1][2] * c[2][1]) - c[1][0] * (c[0][1] * c[2][2] - c[0][2] * c[2][1])
     + c[2][0] * (c[0][1] * c[1][2] - c[0][2] * c[1][1]);
   if (determinant < 0) refuse('the node transform mirrors the splats, which is not supported.');
-  // The renderer's uniform-scale range (normal float32).
   const scale = magnitude * Math.sqrt(unit2);
-  if (!(scale >= 2 ** -126 && scale <= 3.4028234663852886e38)) refuse(`the node transform's scale ${scale} is outside the renderer's float32 range.`);
+  if (!(scale >= FLOAT32_MIN_NORMAL && scale <= FLOAT32_MAX)) refuse(`the node transform's scale ${scale} is outside the renderer's float32 range.`);
 }

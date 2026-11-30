@@ -37,6 +37,8 @@ const GLB_BIN = 0x004e4942;
 const FLOAT = 5126, BYTE = 5120, UNSIGNED_BYTE = 5121, SHORT = 5122, UNSIGNED_SHORT = 5123;
 const COMPONENT_BYTES: Readonly<Record<number, number>> = { [BYTE]: 1, [UNSIGNED_BYTE]: 1, [SHORT]: 2, [UNSIGNED_SHORT]: 2, [FLOAT]: 4 };
 const TYPE_SIZE: Readonly<Record<string, number>> = { SCALAR: 1, VEC3: 3, VEC4: 4 };
+/** glTF's cap on a vertex attribute stride; a larger one would make each window read mostly gap bytes. */
+const MAX_VERTEX_STRIDE = 252;
 /** Scales below this, including 0 (legal, common when quantized) and collapsed trained splats, are raised to
  * it: a flat splat whose f32 variance (1e-20) is a normal float, and stays one under placement scales down to
  * ~1e-9 (the renderer refuses it below ~3.7e-13, where the placed variance rounds to 0).
@@ -237,8 +239,7 @@ function accessor(json: Json, bin: { start: number; length: number } | undefined
   if (!isIndex(viewOffset) || !isIndex(byteLength) || !isIndex(byteOffset) || viewOffset + byteLength > store.byteLength) {
     refuse(`the bufferView of ${semantic} lies outside buffer 0.`);
   }
-  // glTF caps vertex strides at 252 bytes; a larger one would make each window read mostly gap bytes.
-  if (!isIndex(byteStride) || byteStride < element || byteStride > 252) refuse(`the bufferView of ${semantic} has an invalid byteStride.`);
+  if (!isIndex(byteStride) || byteStride < element || byteStride > MAX_VERTEX_STRIDE) refuse(`the bufferView of ${semantic} has an invalid byteStride.`);
   if (byteOffset + (count - 1) * byteStride + element > byteLength) refuse(`${semantic} extends past its bufferView.`);
   return { count, layout: { ...base, stride: byteStride, offset: bin.start + viewOffset + byteOffset } };
 }

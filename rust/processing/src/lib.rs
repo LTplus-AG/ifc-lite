@@ -34,22 +34,22 @@
 //!     }
 //! }
 //!
-//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
-//! # let path = "tests/fixtures/model_structure_mm.ifc"; // doctests run from the crate root
-//! let raw = std::fs::read(path)?;
-//! // `.ifc` passes through; an `.ifcZIP` yields its one model entry.
-//! let bytes = unwrap_ifczip(&raw, IFCZIP_MAX_MODEL_BYTES)?;
+//! fn main() -> Result<(), Box<dyn std::error::Error>> {
+//!     let path = "tests/fixtures/model_structure_mm.ifc"; // or an .ifcZIP
+//!     let raw = std::fs::read(path)?;
+//!     // `.ifc` passes through; an `.ifcZIP` yields its one model entry.
+//!     let bytes = unwrap_ifczip(&raw, IFCZIP_MAX_MODEL_BYTES)?;
 //!
-//! let request = ProcessingRequest::full_pass()
-//!     .features(Features::default().model_structure(true));
-//! let mut sink = Structure::default();
-//! let result = process(&bytes, &request, &mut sink);
-//! let structure = sink.0.expect("Features::model_structure is on");
+//!     let request = ProcessingRequest::full_pass()
+//!         .features(Features::default().model_structure(true));
+//!     let mut sink = Structure::default();
+//!     let result = process(&bytes, &request, &mut sink);
+//!     let structure = sink.0.expect("Features::model_structure is on");
 //!
-//! // Metres throughout. `elevation` is the authored attribute, `placement_z`
-//! // the resolved placement, in the frame of `result.site_transform`.
-//! for storey in &structure.storeys {
-//!     println!("{:?}: elevation {:?}, placement Z {:?}", storey.name, storey.elevation, storey.placement_z);
+//!     // Metres throughout. `elevation` is the authored attribute, `placement_z`
+//!     // the resolved placement, in the frame of `result.site_transform`.
+//!     for storey in &structure.storeys {
+//!         println!("{:?}: elevation {:?}, placement Z {:?}", storey.name, storey.elevation, storey.placement_z);
 //! }
 //! # assert_eq!(structure.storeys[1].elevation, Some(3.0));
 //! # assert_eq!(structure.storeys[1].placement_z, Some(4.5));
@@ -73,8 +73,8 @@
 //!     println!("grid {} {:?}", axis.tag, axis.endpoints);
 //! }
 //! # assert_eq!(symbolic.data().grid_axes.len(), 2);
-//! # Ok(())
-//! # }
+//! Ok(())
+//! }
 //! ```
 
 pub mod appearance;

@@ -96,7 +96,7 @@ pub fn unwrap_ifczip(bytes: &[u8], max_bytes: u64) -> Result<Cow<'_, [u8]>, IfcZ
     let index = match candidates.as_slice() {
         [] => return Err(IfcZipError::NoModel),
         [(index, name)] => {
-            tracing::debug!(entry = %name, "Unwrapping .ifcZIP model entry");
+            tracing::info!(entry = %name, "Unwrapping .ifcZIP model entry");
             *index
         }
         _ => return Err(IfcZipError::MultipleModels(candidates.into_iter().map(|(_, name)| name).collect())),

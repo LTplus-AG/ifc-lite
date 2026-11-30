@@ -27,8 +27,10 @@ pub struct ModelStructure {
     /// `IfcRelAssociatesMaterial`, one row per related element per material,
     /// layer, constituent or profile: the rows of
     /// [`DataModel::materials`](crate::data_model::DataModel::materials).
-    /// Layer thickness is in metres at the pass's length unit. Material layer
-    /// sets are the rows whose `kind` is `"IfcMaterialLayerSet"`.
+    /// Material layer sets are the rows whose `kind` is `"IfcMaterialLayerSet"`.
+    /// Layer thickness is in metres at the pass's one length unit; a federated
+    /// file whose projects declare different length units differs from the
+    /// data model, which resolves a unit per project.
     pub materials: Vec<MaterialAssociation>,
     /// Set when the material rows passed their size budget (elements x
     /// layers, see `DataModel::refused`); `materials` is then empty.
@@ -46,7 +48,10 @@ pub struct BuildingStorey {
     /// `Name`, trimmed; `None` when absent or blank.
     pub name: Option<String>,
     /// `Elevation` in metres, as authored. `None` when the file leaves it
-    /// unset; [`extract_elevation_if_storey`](crate::data_model::extract_elevation_if_storey)
+    /// unset. Under a refused length unit
+    /// ([`ModelMetadata::length_unit_refused`](crate::ModelMetadata::length_unit_refused))
+    /// it carries the data path's value, as the data model and the material
+    /// thicknesses do; [`extract_elevation_if_storey`](crate::data_model::extract_elevation_if_storey)
     /// is the data model's reading, which then falls back to the placement.
     pub elevation: Option<f64>,
     /// Z of the storey's resolved `ObjectPlacement` origin, in metres, in

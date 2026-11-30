@@ -46,3 +46,9 @@ test('#11990 an explicit empty start reaches the validator instead of becoming t
   assert.equal(selection.start, '');
   assert.equal(selection.minutes, undefined);
 });
+
+test('#11990 years the query refuses show the range error, not a connection error', () => {
+  assert.deepEqual(parseLocalRange('0999-12-31T10:00', ''), { error: 'influx.error.range' });
+  assert.deepEqual(parseLocalRange('2026-01-01T10:00', '+010000-06-01T00:00'), { error: 'influx.error.range' });
+  assert.ok('range' in parseLocalRange('1000-01-02T10:00', '1000-01-03T10:00'));
+});

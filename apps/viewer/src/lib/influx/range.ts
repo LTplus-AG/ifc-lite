@@ -14,7 +14,13 @@ export function parseLocalRange(start: string, end: string, bad: { start?: boole
   if (!start && !end) return { range: {} };
   const from = start ? new Date(start) : null;
   const to = end ? new Date(end) : null;
-  if (!from || Number.isNaN(from.getTime()) || (to && Number.isNaN(to.getTime()))) return { error: 'influx.error.range' };
+  if (!from || !queryable(from) || (to && !queryable(to))) return { error: 'influx.error.range' };
   if (from.getTime() >= (to ? to.getTime() : Date.now())) return { error: 'influx.error.rangeEmpty' };
   return { range: { start: from.toISOString(), ...(to ? { end: to.toISOString() } : {}) } };
+}
+
+/** Mirrors `instant()` in flow-nodes influx-query.ts (UTC years 1000..9999), so the user sees the range error instead of a config error. */
+function queryable(date: Date): boolean {
+  const year = date.getUTCFullYear();
+  return year >= 1000 && year <= 9999;
 }

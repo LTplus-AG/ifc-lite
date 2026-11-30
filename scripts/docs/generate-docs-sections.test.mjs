@@ -121,13 +121,13 @@ test('python-api drops the README title and points ./examples links at GitHub (#
   }
 });
 
-test('rust-worked-example stamps the doctest as rustdoc shows it: hidden lines out, ## escaped, CRLF read', () => {
+test('rust-worked-example stamps the bare-fenced doctest as rustdoc shows it: hidden lines out, ## escaped, CRLF read', () => {
   const root = makeTree('# ifclite-geom\n\nbody\n');
   try {
     const example = [
       '# One pass',
       '',
-      '```rust',
+      '```',
       'use ifc_lite_processing::process;',
       '# fn main() {',
       '#',

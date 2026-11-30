@@ -6,8 +6,9 @@
  * The generate-docs-sections.mjs regions stamped from files under `rust/`:
  * the Python wheel's README and the processing crate's worked example. Each
  * takes the path of its source file and returns the region body. The paths
- * stay spelled in generate-docs-sections.mjs, where the CI path-coverage
- * census (scripts/check-ci-path-coverage.mjs) reads a gate's inputs.
+ * stay spelled in generate-docs-sections.mjs, the gate's own source, which
+ * is what the CI path-coverage census (scripts/check-ci-path-coverage.mjs)
+ * reads; it records them as `rust/**`.
  */
 
 import { readFileSync } from 'node:fs';
@@ -47,10 +48,11 @@ export function genPythonApi(readmePath) {
  */
 export function genRustWorkedExample(source) {
   const lines = readFileSync(source, 'utf-8').split(/\r?\n/);
-  // The opening fence may carry an info string (```rust); the closing one is bare.
-  const open = lines.findIndex((line) => /^```\w*\s*$/.test(line));
-  const close = lines.findIndex((line, i) => i > open && /^```\s*$/.test(line));
-  if (close === -1) throw new Error(`${source} has no fenced example`);
+  // A bare fence only: rustdoc compiles and runs it as Rust, where an info
+  // string can make it skip (`ignore`), expect failure, or not be Rust.
+  const open = lines.indexOf('```');
+  const close = lines.indexOf('```', open + 1);
+  if (open === -1 || close === -1) throw new Error(`${source} has no bare \`\`\` fenced example`);
   // Rustdoc's rule: a line whose trimmed text is `#` or starts `# ` is
   // hidden; a leading `##` is the escape for a shown `#`.
   const visible = lines

@@ -12,8 +12,9 @@
 
 import { SelectorUnsupportedError } from '@ifc-lite/sdk';
 import { createHeadlessContext } from '../loader.js';
-import { printJson, getFlag, hasFlag, fatal, validateLimit } from '../output.js';
+import { printJson, getFlag, hasFlag, fatal, validateLimit, positionals } from '../output.js';
 import { STANDARD_QTO_MAP, sortEntities } from './query-aggregation.js';
+import { QUERY_VALUE_FLAGS } from './query-flags.js';
 import { resolveStoreyIds } from './query-storey.js';
 import { VALID_GROUP_BY_KEYS, outputCount, outputSum, outputAggregation, outputGroupBy, outputEntities, computeUniqueValues } from './query-output.js';
 import { applyWhereFilter, parseWhereFilter, compareValues, normalizeBooleanValue } from './where-filter.js';
@@ -38,8 +39,7 @@ export function normalizeTypeName(typeStr: string): string {
 }
 
 export async function queryCommand(args: string[]): Promise<void> {
-  const filePath = args.find(a => !a.startsWith('-'));
-  if (!filePath) fatal('Usage: ifc-lite query <file.ifc> --type IfcWall [--props] [--limit N]');
+  const filePath = positionals(args, QUERY_VALUE_FLAGS)[0] ?? fatal('Usage: ifc-lite query <file.ifc> --type IfcWall [--props] [--limit N]');
 
   let type = getFlag(args, '--type');
   const limit = getFlag(args, '--limit');

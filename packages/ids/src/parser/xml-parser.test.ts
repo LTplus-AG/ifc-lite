@@ -95,6 +95,20 @@ describe('parseIDS — valid documents', () => {
     ]);
   });
 
+  it('reads an IFC 4.4 draft version as IFC4X3 and IFC4X1 as IFC4, like a model FILE_SCHEMA', () => {
+    const xml = `<ids xmlns="http://standards.buildingsmart.org/IDS">
+  <info><title>T</title></info>
+  <specifications>
+    <specification name="Test" ifcVersion="IFC4X4_DEV_20250101 IFC4X1 IFC5">
+      <applicability></applicability>
+      <requirements></requirements>
+    </specification>
+  </specifications>
+</ids>`;
+
+    expect(parseIDS(xml).specifications[0].ifcVersions).toEqual(['IFC4X3', 'IFC4']);
+  });
+
   it('defaults to IFC4 when version is unrecognized', () => {
     const xml = `<ids xmlns="http://standards.buildingsmart.org/IDS">
   <info><title>T</title></info>

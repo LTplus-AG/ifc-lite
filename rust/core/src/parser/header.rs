@@ -118,7 +118,7 @@ pub fn declared_schema_bounded(content: &[u8]) -> Option<String> {
 /// THE schema-selection rule: the first RECOGNISED identifier wins, so
 /// `FILE_SCHEMA(('IFC2X3','IFC4X3'))` is IFC2X3 and an unrecognised leading
 /// identifier is skipped rather than ending the search. It mirrors the TS
-/// parser's `detectSchemaVersion` (`packages/parser/src/source-header.ts`).
+/// parser's `detectSchemaVersion` (`packages/parser/src/schema-family.ts`).
 /// Every Rust reader of the declared schema goes through it with its own
 /// recogniser: the decoder's attribute layout (`SchemaVersion::from_file_schema`)
 /// and processing's reported `schema_version` (#7691).

@@ -1759,6 +1759,7 @@ dependencies = [
  "sha2",
  "tracing",
  "tracing-subscriber",
+ "zip",
 ]
 
 [[package]]

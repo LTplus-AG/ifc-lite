@@ -6,7 +6,8 @@
 //! its projected mesh triangles, computed by the CityJSON LoD0 footprint code
 //! (convex hull for an element too dense to outline, counted in
 //! `Metadata.json`). WKB Polygon or MultiPolygon, 2D; null for an entity with
-//! no mesh or one that projects to no area. `FootprintBbox` is its
+//! no mesh, one that projects to no area, or one left with only a sliver
+//! that the OGC pass below removes (counted in `Metadata.json` warnings). `FootprintBbox` is its
 //! `{xmin, ymin, xmax, ymax}` covering struct, null exactly when it is.
 //!
 //! Coordinates are map coordinates when the model's `IfcMapConversion`
@@ -86,6 +87,9 @@ impl Footprints {
         for m in meshes.iter().filter(|m| mesh_emittable(m)) {
             by_element.entry(m.express_id).or_default().push(m);
         }
+        // A map frame that mirrors (a negative axis factor) flips every winding.
+        let [o, x, y] = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]].map(|[a, b]| out.apply([a, b, 0.0]));
+        let mirrored = (x[0] - o[0]) * (y[1] - o[1]) - (x[1] - o[1]) * (y[0] - o[0]) < 0.0;
         let mut approximated = 0;
         let mut emptied = 0;
         let shapes = entities
@@ -106,11 +110,7 @@ impl Footprints {
                             .collect()
                     })
                     .collect();
-                let shapes = rings.simplify_shape_custom(
-                    FillRule::NonZero,
-                    OverlayOptions::ogc(),
-                    Solver::default(),
-                );
+                let shapes = ogc_valid(&rings, mirrored);
                 if shapes.is_empty() {
                     emptied += 1;
                     return None;
@@ -218,6 +218,20 @@ impl Footprints {
             "warnings": self.warnings,
         })
     }
+}
+
+/// `rings` (exteriors wound +1, holes -1, as `footprint()` orients them;
+/// the reverse when `mirrored`) as OGC-valid shapes, exteriors
+/// counter-clockwise. `Positive` rather than `NonZero`: a hole edge that the
+/// ring simplification pushed past its exterior winds -1 outside the outline,
+/// which `NonZero` would fill.
+pub(super) fn ogc_valid(rings: &[Vec<[f64; 2]>], mirrored: bool) -> Vec<Shape> {
+    let fill = if mirrored {
+        FillRule::Negative
+    } else {
+        FillRule::Positive
+    };
+    rings.simplify_shape_custom(fill, OverlayOptions::ogc(), Solver::default())
 }
 
 /// ISO WKB, little endian, 2D: a Polygon for one shape, else a MultiPolygon.

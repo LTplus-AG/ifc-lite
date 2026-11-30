@@ -13,10 +13,10 @@ use arrow::array::{Array, AsArray};
 use arrow::datatypes::{Float64Type, UInt32Type};
 use serde_json::Value;
 
-use super::footprints::{wkb, BBOX_COLUMN, COLUMN};
+use super::footprints::{ogc_valid, wkb, BBOX_COLUMN, COLUMN};
 use super::tests::read_table_with_metadata;
 use super::*;
-use crate::cityjson::footprint::signed_area2;
+use crate::cityjson::footprint::{signed_area2, Shape};
 use crate::cityjson::tests::{model, MAP_IFC4};
 
 const WALL: u32 = 50;
@@ -34,13 +34,13 @@ struct Entities {
     meta: Value,
 }
 
-fn export(ifc: &str, footprints: bool, opts: &ParquetBosOptions) -> Entities {
+fn export(ifc: &[u8], footprints: bool, opts: &ParquetBosOptions) -> Entities {
     let write = if footprints {
         export_bos_with_footprints
     } else {
         export_bos
     };
-    let bos = write(ifc.as_bytes(), opts).expect("bos export");
+    let bos = write(ifc, opts).expect("bos export");
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bos)).expect("zip");
     let mut bytes = Vec::new();
     archive
@@ -169,7 +169,7 @@ fn area(ring: &[[f64; 2]]) -> f64 {
 #[test]
 fn georeferenced_footprints_are_map_polygons_with_geoparquet_metadata() {
     let e = export(
-        &model("IFC4", MAP_IFC4, None),
+        model("IFC4", MAP_IFC4, None).as_bytes(),
         true,
         &ParquetBosOptions::default(),
     );
@@ -265,7 +265,7 @@ fn georeferenced_footprints_are_map_polygons_with_geoparquet_metadata() {
 #[test]
 fn unreferenced_model_writes_local_metres_with_no_crs() {
     let e = export(
-        &model("IFC4", "", None),
+        model("IFC4", "", None).as_bytes(),
         true,
         &ParquetBosOptions::default(),
     );
@@ -294,7 +294,7 @@ fn unreferenced_model_writes_local_metres_with_no_crs() {
 #[test]
 fn footprints_are_opt_in_and_leave_the_bos_columns_alone() {
     let ifc = model("IFC4", MAP_IFC4, None);
-    let plain = export(&ifc, false, &ParquetBosOptions::default());
+    let plain = export(ifc.as_bytes(), false, &ParquetBosOptions::default());
     assert!(plain.geo.is_none());
     assert!(plain.meta.get("footprints").is_none());
     let names = |e: &Entities| {
@@ -305,7 +305,7 @@ fn footprints_are_opt_in_and_leave_the_bos_columns_alone() {
             .map(|f| f.name().clone())
             .collect::<Vec<_>>()
     };
-    let with = export(&ifc, true, &ParquetBosOptions::default());
+    let with = export(ifc.as_bytes(), true, &ParquetBosOptions::default());
     let mut expect = names(&plain);
     expect.extend([COLUMN.to_string(), BBOX_COLUMN.to_string()]);
     assert_eq!(names(&with), expect, "appended after the BOS columns");
@@ -325,7 +325,7 @@ fn footprints_without_the_mesh_tables_still_run_the_geometry_pass() {
         include_geometry: false,
         ..Default::default()
     };
-    let e = export(&model("IFC4", MAP_IFC4, None), true, &opts);
+    let e = export(model("IFC4", MAP_IFC4, None).as_bytes(), true, &opts);
     assert_eq!(
         e.meta["tables"],
         serde_json::json!(["Entities", "Properties", "Quantities"])
@@ -380,9 +380,15 @@ fn inside(p: [f64; 2], ring: &[[f64; 2]]) -> bool {
     odd
 }
 
+/// Whether `p` lies on segment `ab`, strictly between its endpoints.
+fn on_segment(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> bool {
+    let within = |k: usize| a[k].min(b[k]) <= p[k] && p[k] <= a[k].max(b[k]);
+    p != a && p != b && geometry_predicates::orient2d(a, b, p) == 0.0 && within(0) && within(1)
+}
+
 /// The defects GEOS reported on these footprints before the final OGC pass:
-/// rings that touch themselves, edges that cross, and parts of a
-/// MultiPolygon that overlap.
+/// rings that touch themselves, edges that cross, parts of a MultiPolygon
+/// that overlap, and holes outside their exterior.
 fn assert_ogc_valid(id: u32, polys: &[Polygon]) {
     let rings: Vec<&Vec<[f64; 2]>> = polys.iter().flatten().collect();
     for ring in &rings {
@@ -394,8 +400,23 @@ fn assert_ogc_valid(id: u32, polys: &[Polygon]) {
         seen.sort_unstable();
         assert!(
             seen.windows(2).all(|w| w[0] != w[1]),
-            "#{id}: a ring touches itself"
+            "entity {id}: a ring touches itself at a vertex"
         );
+        for &p in open {
+            assert!(
+                !ring.windows(2).any(|w| on_segment(p, w[0], w[1])),
+                "entity {id}: a ring touches itself at {p:?}"
+            );
+        }
+    }
+    for poly in polys {
+        for hole in &poly[1..] {
+            let inner = hole.windows(2).all(|w| {
+                let m = [(w[0][0] + w[1][0]) / 2.0, (w[0][1] + w[1][1]) / 2.0];
+                inside(m, &poly[0]) || poly[0].windows(2).any(|e| on_segment(m, e[0], e[1]))
+            });
+            assert!(inner, "entity {id}: a hole leaves its exterior");
+        }
     }
     let edges: Vec<([f64; 2], [f64; 2])> = rings
         .iter()
@@ -405,7 +426,7 @@ fn assert_ogc_valid(id: u32, polys: &[Polygon]) {
         for f in &edges[i + 1..] {
             assert!(
                 !properly_cross(e.0, e.1, f.0, f.1),
-                "#{id}: edges cross {e:?} {f:?}"
+                "entity {id}: edges cross {e:?} {f:?}"
             );
         }
     }
@@ -420,7 +441,7 @@ fn assert_ogc_valid(id: u32, polys: &[Polygon]) {
                         &q[0],
                     )
                 });
-            assert!(!overlap, "#{id}: parts {i} and {j} overlap");
+            assert!(!overlap, "entity {id}: parts {i} and {j} overlap");
         }
     }
 }
@@ -436,7 +457,7 @@ fn bridge_footprints_are_ogc_valid_in_map_coordinates() {
         include_geometry: false,
         ..Default::default()
     };
-    let e = export(std::str::from_utf8(&ifc).expect("utf-8 IFC"), true, &opts);
+    let e = export(&ifc, true, &opts);
     assert_eq!(e.meta["footprints"]["crs"], "EPSG:32760");
     let mut checked = 0;
     for &id in &e.ids {
@@ -447,4 +468,29 @@ fn bridge_footprints_are_ogc_valid_in_map_coordinates() {
     }
     assert!(checked > 40, "{checked} footprints");
     assert!(footprint_of(&e, 156).is_some(), "the railing");
+}
+
+/// A hole that the ring simplification pushed past its exterior: the part of
+/// the hole outside the outline winds -1. It is dropped, not filled (as
+/// `FillRule::NonZero` would), in both map-frame orientations.
+#[test]
+fn a_hole_poking_out_of_its_exterior_adds_no_area() {
+    let exterior = vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]];
+    let hole = vec![[2.0, 2.0], [2.0, 8.0], [12.0, 8.0], [12.0, 2.0]];
+    // Exteriors counter-clockwise, holes clockwise: the signed sum is the area.
+    let total =
+        |shapes: &[Shape]| -> f64 { shapes.iter().flatten().map(|r| signed_area2(r) / 2.0).sum() };
+    let shapes = ogc_valid(&[exterior.clone(), hole.clone()], false);
+    assert!(
+        (total(&shapes) - (100.0 - 48.0)).abs() < 1e-9,
+        "area {}",
+        total(&shapes)
+    );
+    let flip = |r: &Vec<[f64; 2]>| r.iter().map(|p| [-p[0], p[1]]).collect::<Vec<_>>();
+    let mirrored = ogc_valid(&[flip(&exterior), flip(&hole)], true);
+    assert!(
+        (total(&mirrored) - 52.0).abs() < 1e-9,
+        "mirrored area {}",
+        total(&mirrored)
+    );
 }

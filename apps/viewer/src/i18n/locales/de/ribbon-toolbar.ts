@@ -89,7 +89,7 @@ export const ribbonToolbarDe = {
   'ribbon.view.followWorkTooltip': 'Bei Auswahl die Registerkarte Bauteile und im Bearbeitungsmodus Erstellen öffnen und danach zur vorherigen Registerkarte zurückkehren',
   'ribbon.view.saveHostView': 'Ansicht speichern',
   'ribbon.view.saveHostViewTooltip': 'Die aktuelle Ansicht an die Anwendung senden, die diesen Viewer einbettet',
-  'ribbon.view.saveHostViewDone': 'Ansicht gespeichert',
+  'ribbon.view.saveHostViewDone': 'Ansicht zum Speichern übergeben',
   'ribbon.view.saveHostViewFailed': 'Die Ansicht konnte nicht gespeichert werden: {reason}',
   'ribbon.view.saveHostViewNoModel': 'Öffnen Sie ein Modell, bevor Sie eine Ansicht speichern',
   'ribbon.view.settings': 'Einstellungen',

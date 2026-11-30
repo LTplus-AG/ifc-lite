@@ -89,7 +89,7 @@ export const ribbonToolbarFr = {
   'ribbon.view.followWorkTooltip': 'Ouvrir l’onglet Éléments lors d’une sélection et Créer en mode édition, puis revenir à l’onglet précédent',
   'ribbon.view.saveHostView': 'Enregistrer la vue',
   'ribbon.view.saveHostViewTooltip': 'Envoyer la vue actuelle à l’application qui intègre cette visionneuse',
-  'ribbon.view.saveHostViewDone': 'Vue enregistrée',
+  'ribbon.view.saveHostViewDone': 'Vue transmise pour enregistrement',
   'ribbon.view.saveHostViewFailed': 'La vue n’a pas pu être enregistrée : {reason}',
   'ribbon.view.saveHostViewNoModel': 'Ouvrez un modèle avant d’enregistrer une vue',
   'ribbon.view.settings': 'Paramètres',

@@ -93,7 +93,7 @@ A saved view is plain JSON. The host keeps it; the viewer shows it and hands it 
 | `isolated` | When present, only these elements are shown. When none of them is loaded (their slot failed), isolation is skipped and reported (`isolationSkipped`) rather than hiding everything. Omitted: nothing is isolated. |
 | `section.planes` | Clipping planes, as BCF clipping planes: the side `direction` points to is cut away. Omitted: no section. |
 
-Up to 200,000 elements or model ids per list and 64 planes. Lists are read by index: a list with a hole (a sparse array) refuses the view. Unknown members are dropped.
+Up to 200,000 elements or model ids per list and 64 planes. A model id or GlobalId has at most 128 characters, counted in code points as the JSON Schemas count them (an emoji is one, not two). Lists are read by index: a list with a hole (a sparse array) refuses the view. Unknown members are dropped.
 
 Applying a view reports what it did: `applied` (`models` whose visibility it set, how many elements it `hidden` as named and `isolated` once assemblies expand to their parts), `missingModels` (model ids it names that are not open), `missingElements` (how many elements resolved to nothing) and `skippedElements` (the first 100 of them, each with its list and reason: `model-not-loaded`, `not-in-model` or `ambiguous`), plus `isolationSkipped` when no isolated element resolved.
 
@@ -103,7 +103,7 @@ An entry that mounts the viewer itself has the same calls on the handle `mountVi
 
 - `applyView(view)` shows a view, after any load in progress has settled, and resolves with `{ missingModels, missingElements }`. It rejects on a malformed view, before changing anything.
 - `captureView()` resolves with the current view in this shape.
-- `onViewSaved(listener)` registers a listener and returns its unsubscribe. While one is registered, the View tab shows **Save view**; choosing it calls every listener with `{ ok: true, view, unnamedElements }`, or `{ ok: false, error }` when the view could not be read (for example when the code that reads it could not be loaded).
+- `onViewSaved(listener)` registers a listener and returns its unsubscribe. While one is registered, the View tab shows **Save view**; choosing it calls every listener with `{ ok: true, view, unnamedElements }`, or `{ ok: false, error }` when the view could not be read (for example when the code that reads it could not be loaded) or would not apply again (more than 200,000 named hidden or isolated elements). The viewer then says the view was handed over for saving, not that it was saved: storing it is the host's, which may still ask the person for a name, or refuse.
 
 ## Clash runs and decisions
 

@@ -2,7 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/** The "Save view" command (lazy): hand the current view to the host and say how it went. */
+/**
+ * The "Save view" command (lazy): hand the current view to the host and say how it went. The host stores it (it may
+ * first ask for a name, or refuse), so success here is "handed over", never "saved": the host reports its own outcome.
+ */
 
 import { resolve as t } from '@/i18n/registry';
 import { toast } from '@/components/ui/toast';
@@ -16,6 +19,6 @@ export async function runSaveHostView(): Promise<void> {
     return;
   }
   const event = await saveViewToHost();
-  if (event.ok) toast.success(t('ribbon.view.saveHostViewDone'));
+  if (event.ok) toast.info(t('ribbon.view.saveHostViewDone'));
   else toast.error(t('ribbon.view.saveHostViewFailed', { reason: event.error.message }));
 }

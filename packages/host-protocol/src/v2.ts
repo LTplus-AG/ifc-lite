@@ -34,6 +34,7 @@
 
 import type { ClashRunDelivery } from './clash.js';
 import type { EventPayloads, EventType, Reply, RequestId, RequestPayloads, RequestType } from './messages.js';
+import { withinCodePoints } from './text.js';
 import { VIEWER_TAG } from './v1.js';
 import { CAPABILITY_IDS, isCompatible, isProtocolVersion, PROTOCOL_VERSION, type Capability, type ProtocolVersion } from './version.js';
 
@@ -133,7 +134,7 @@ export function judgeHello(hello: unknown, open: { connectionId: string | null }
   if (wants === null && hello.wants !== undefined) return { ok: false, reason: 'malformed-hello' };
   // Omitted is the only way to send no id; an explicit null is malformed, as in the schema.
   const connectionId = hello.connectionId === undefined ? null : hello.connectionId;
-  if (hello.connectionId === null || (connectionId !== null && (typeof connectionId !== 'string' || connectionId.length === 0 || [...connectionId].length > MAX_CONNECTION_ID_LENGTH))) return { ok: false, reason: 'malformed-hello' };
+  if (hello.connectionId === null || (connectionId !== null && (typeof connectionId !== 'string' || connectionId.length === 0 || !withinCodePoints(connectionId, MAX_CONNECTION_ID_LENGTH)))) return { ok: false, reason: 'malformed-hello' };
   if (open && connectionId !== null && open.connectionId === connectionId) return { ok: false, reason: 'already-connected' };
   return { ok: true, protocol: { major: hello.protocol.major, minor: hello.protocol.minor }, wants, connectionId, replaces: open !== null };
 }

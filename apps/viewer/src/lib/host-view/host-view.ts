@@ -18,7 +18,7 @@
  * and the shape check only. Applying and capturing are lazy chunks.
  */
 
-import { MAX_VIEW_ELEMENTS, MAX_VIEW_PLANES, MAX_VIEW_REF_LENGTH, type HostSavedView, type HostViewCamera, type HostViewElement, type HostViewVec3 } from '@ifc-lite/host-protocol';
+import { MAX_VIEW_ELEMENTS, MAX_VIEW_PLANES, MAX_VIEW_REF_LENGTH, withinCodePoints, type HostSavedView, type HostViewCamera, type HostViewElement, type HostViewVec3 } from '@ifc-lite/host-protocol';
 
 // The shape is the host contract's (`@ifc-lite/host-protocol`); this module checks it.
 export type { HostSavedView, HostViewCamera, HostViewElement, HostViewPlane, HostViewVec3 } from '@ifc-lite/host-protocol';
@@ -37,7 +37,8 @@ const bad = (what: string): never => { throw new HostViewError(what); };
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 function ref(value: unknown): value is string {
-  if (typeof value !== 'string' || value.trim() === '' || value.length > MAX_REF_LENGTH) return false;
+  // In code points, as the published schema counts (`maxLength`): an id of astral characters is not refused early.
+  if (typeof value !== 'string' || value.trim() === '' || !withinCodePoints(value, MAX_REF_LENGTH)) return false;
   for (let i = 0; i < value.length; i++) { const c = value.charCodeAt(i); if (c < 32 || c === 127) return false; }
   return true;
 }

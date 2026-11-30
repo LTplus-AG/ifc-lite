@@ -88,7 +88,7 @@ export const ribbonToolbarRu = {
   "ribbon.view.followWorkTooltip": "При выборе открывать вкладку Элементы, а в режиме редактирования открывать Создание, затем возвращаться к прежней вкладке",
   "ribbon.view.saveHostView": "Сохранить вид",
   "ribbon.view.saveHostViewTooltip": "Отправить текущий вид приложению, в которое встроен этот просмотрщик",
-  "ribbon.view.saveHostViewDone": "Вид сохранён",
+  "ribbon.view.saveHostViewDone": "Вид передан для сохранения",
   "ribbon.view.saveHostViewFailed": "Не удалось сохранить вид: {reason}",
   "ribbon.view.saveHostViewNoModel": "Откройте модель, прежде чем сохранять вид",
   "ribbon.view.settings": "Настройки",

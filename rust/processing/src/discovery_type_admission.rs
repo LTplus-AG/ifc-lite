@@ -63,8 +63,24 @@ impl TypeGeometryPlan {
     /// The native twin for a plan built from scan-time spans
     /// ([`Self::from_scan`]): drop every product with planned maps whose record
     /// the full decoder rejects, and return their distinct ids (ascending).
-    /// Use decoded representations to filter the retained map lists.
-    pub fn retain_decodable_products(&mut self, decoder: &mut EntityDecoder) -> Vec<u32> {
+    /// The read is uncached; `decoder` needs only the source bytes. Map lists
+    /// are kept as planned; [`Self::retain_decodable_body_products`] also keeps
+    /// only each type's Body maps.
+    pub fn retain_decodable_products(&mut self, decoder: &EntityDecoder) -> Vec<u32> {
+        let mut omitted = Vec::new();
+        self.products.retain(|(id, start, end, _, maps)| {
+            let keep = maps.is_empty() || decoder.decode_at_uncached(*start, *end).is_ok();
+            if !keep {
+                omitted.push(*id);
+            }
+            keep
+        });
+        distinct(omitted)
+    }
+
+    /// [`Self::retain_decodable_products`], and each kept product's map list
+    /// narrowed to its Body maps through the decoded representations.
+    pub fn retain_decodable_body_products(&mut self, decoder: &mut EntityDecoder) -> Vec<u32> {
         let mut omitted = Vec::new();
         self.products.retain_mut(|(id, start, end, _, maps)| {
             if maps.is_empty() {

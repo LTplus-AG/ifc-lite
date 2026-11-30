@@ -116,7 +116,7 @@ impl TypeGeometryPlan {
     /// Browser spans are decoded with the full decoder. A type record rejected
     /// there is intentionally omitted, even if the scan-time parser accepts it
     /// ([`Self::decode_products_reporting`] reports it; native drops the same
-    /// records via [`Self::retain_decodable_products`]).
+    /// records via [`Self::retain_decodable_body_products`]).
     pub fn from_spans(
         content: &[u8],
         mapped: &[(u32, usize, usize)],

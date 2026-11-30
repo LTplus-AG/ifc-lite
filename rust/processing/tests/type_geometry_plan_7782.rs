@@ -28,7 +28,7 @@ fn compare(content: &[u8], mode: TypeGeometryMode) -> TypeGeometryPlan {
         }
     }
     let mut native = TypeGeometryPlan::from_scan(discovery.types, discovery.mapped_item_plan, mode);
-    let native_omitted = native.retain_decodable_products(&mut EntityDecoder::new(content).with_strict_reals());
+    let native_omitted = native.retain_decodable_body_products(&mut EntityDecoder::new(content).with_strict_reals());
     let index = build_entity_index(content);
     let mut decoder = EntityDecoder::with_index(content, index.clone());
     let mut browser = TypeGeometryPlan::from_spans(content, &mapped, &defines, &[], &mut decoder, mode);

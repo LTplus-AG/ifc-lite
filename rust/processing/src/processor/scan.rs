@@ -127,7 +127,7 @@ pub(super) fn scan_entities(
     );
     // F2 (#8341): the browser's full-decoder admission, so neither side
     // schedules a type job that can only fail, and both report the record.
-    scan.out.omitted_type_records = type_plan.retain_decodable_products(scan.decoder);
+    scan.out.omitted_type_records = type_plan.retain_decodable_body_products(scan.decoder);
     for (id, start, end, ty, maps) in type_plan.products {
         for (map, _) in maps {
             scan.out

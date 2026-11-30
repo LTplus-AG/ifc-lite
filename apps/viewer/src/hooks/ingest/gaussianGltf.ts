@@ -81,7 +81,7 @@ export type GltfSplatProbe =
 export function isGlbHead(head: ArrayBuffer | Uint8Array): boolean {
   const bytes = head instanceof Uint8Array ? head : new Uint8Array(head);
   return bytes.length >= 8 && bytes[0] === 0x67 && bytes[1] === 0x6c && bytes[2] === 0x54 && bytes[3] === 0x46
-    && bytes[4] === 2 && bytes[5] === 0 && bytes[6] === 0 && bytes[7] === 0;
+    && new DataView(bytes.buffer, bytes.byteOffset, 8).getUint32(4, true) === 2;
 }
 
 function containsAscii(bytes: Uint8Array, needle: string): boolean {
@@ -108,7 +108,7 @@ export async function probeGltfSplat(file: Blob): Promise<GltfSplatProbe> {
   if (header.byteLength < 20 || !isGlbHead(new Uint8Array(header.buffer))) return { kind: 'none' };
   const jsonLength = header.getUint32(12, true);
   // Malformed or oversized containers stay with the generic GLB loader, which reports them.
-  if (header.getUint32(4, true) !== 2 || header.getUint32(16, true) !== GLB_JSON
+  if (header.getUint32(16, true) !== GLB_JSON
     || jsonLength > MAX_JSON_BYTES || 20 + jsonLength > file.size) return { kind: 'none' };
   const bytes = new Uint8Array(await file.slice(20, 20 + jsonLength).arrayBuffer());
   // Most GLBs are meshes: find the extension name in the bytes before building a string. JSON may

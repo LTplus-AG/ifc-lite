@@ -339,6 +339,25 @@ describe('connectViewer: resume after the host page reloaded (#12106)', () => {
     expect(reloaded.read).toEqual(['as-posted']);
   });
 
+  it('reads a payload once: a getter that changes or throws on a second read never makes the resend differ, nor takes a number', async () => {
+    const viewer = fakeViewer({ origin: ORIGIN });
+    const ports = channels();
+    const first = await page(viewer, { channel: ports.channel });
+    const point = first.connection.resumePoint;
+    ports.last().onmessage = null;
+    let reads = 0;
+    const shifty = { ...decision('x'), get legacyKey() { reads += 1; return reads === 1 ? 'first-read' : 'second-read'; } } as unknown as ClashDecisionEvent;
+    viewer.emit('clash-decision', shifty);
+    const throwing = { ...decision('y'), get legacyKey(): string { throw new Error('no second read'); } } as unknown as ClashDecisionEvent;
+    expect(() => viewer.emit('clash-decision', throwing)).toThrow('no second read');
+    viewer.emit('clash-decision', decision('after'));
+    const reloaded = await page(viewer, { resumeFrom: point });
+    await tick();
+    expect(reads).toBe(1);
+    expect(reloaded.read).toEqual(['first-read', 'after']);
+    expect(reloaded.connection.resumePoint?.seq).toBe(point!.seq + 2);
+  });
+
   it('a page that names no point, or a point of another stream (the viewer started again), gets nothing again', async () => {
     const viewer = fakeViewer({ origin: ORIGIN });
     const first = await page(viewer);

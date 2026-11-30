@@ -91,9 +91,13 @@ export function createPortEndpoint(options: {
     // Only a message the port took counts as delivered; otherwise the caller still sends it to the window. One the
     // port took is kept (whether or not this connection numbers its events: the page replacing it may resume); one it
     // refused takes no number and is not kept.
+    // One snapshot, read once, posted and kept, so a resend is exactly what was posted. A payload that cannot be
+    // snapshotted is refused like a failed post: no number, not kept, and the caller falls back to the window.
+    let snapshot: unknown;
+    try { snapshot = structuredClone(payload); } catch (error) { console.error('[host bridge] could not copy the event', error); return false; }
     const seq = events.head + 1;
-    if (!post(connection.port, connection.numbered ? { type, payload, seq } : { type, payload })) return false;
-    events.record(type, payload);
+    if (!post(connection.port, connection.numbered ? { type, payload: snapshot, seq } : { type, payload: snapshot })) return false;
+    events.record(type, snapshot);
     return true;
   };
 

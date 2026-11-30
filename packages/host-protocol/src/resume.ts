@@ -65,13 +65,14 @@ export function createEventLog(stream: string = randomId()) {
     /** The number of the last event recorded; 0 before the first. The next event gets `head + 1`. */
     get head(): number { return last; },
     /**
-     * Keep an event the port took, as the number `head + 1`; returns that number. The payload is kept as a copy (as
-     * the port's structured clone made one), so a later change to the caller's object never reaches a resend. Record
-     * only after the post succeeded: a post that failed takes no number and is not kept.
+     * Keep an event the port took, as the number `head + 1`; returns that number. Pass the snapshot that was posted
+     * (`structuredClone` of the caller's payload, taken once before posting), so a resend is exactly the event as
+     * posted, whatever the caller's object does later. Record only after the post succeeded: a post that failed
+     * (or a payload that could not be snapshotted) takes no number and is not kept.
      */
-    record(type: string, payload: unknown): number {
+    record(type: string, snapshot: unknown): number {
       last += 1;
-      kept.push({ seq: last, type, payload: structuredClone(payload) });
+      kept.push({ seq: last, type, payload: snapshot });
       if (kept.length > MAX_RESUME_EVENTS) kept.shift();
       return last;
     },

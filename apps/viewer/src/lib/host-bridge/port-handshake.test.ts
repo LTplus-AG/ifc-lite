@@ -197,6 +197,34 @@ describe('host bridge v2: who may open a connection', () => {
     assert.deepEqual(reloaded.inbox.slice(1), [{ type: 'clash-decision', payload: { ...DECISION, legacyKey: 'k2' }, seq: 2 }]);
   });
 
+  it('a payload that cannot be copied takes no number and goes to the window; the next event keeps the count', async () => {
+    const ch = channel();
+    hello(ch, { ...HELLO, resume: true });
+    await ch.next(1);
+    const throwing = { ...DECISION, get legacyKey(): string { throw new Error('unreadable'); } };
+    const logged = console.error;
+    console.error = () => {};
+    try { decisionListener!(throwing); } finally { console.error = logged; }
+    assert.deepEqual(posted.map((p) => p.type), ['ready', 'clash-decision'], 'the window got it instead');
+    decisionListener!({ ...DECISION, legacyKey: 'k1' });
+    assert.deepEqual(await ch.next(2), { type: 'clash-decision', payload: { ...DECISION, legacyKey: 'k1' }, seq: 1 });
+  });
+
+  it('reads a payload once: a resend after a reload is the event as posted, even if a getter changes on a later read', async () => {
+    const dead = channel();
+    const silent: PortLike = { postMessage: (m) => dead.viewerEnd.postMessage(m), close: () => dead.viewerEnd.close(), onmessage: null };
+    deliver({ origin: HOST, source: parent, data: { ...HELLO, resume: true }, ports: [silent] });
+    const welcome = await dead.next(1);
+    dead.host.onmessage = null;
+    let reads = 0;
+    decisionListener!({ ...DECISION, get legacyKey() { reads += 1; return reads === 1 ? 'first-read' : 'later-read'; } });
+    await dead.settle();
+    const reloaded = channel();
+    hello(reloaded, { ...HELLO, resume: { stream: welcome.stream, seq: welcome.seq } });
+    assert.equal(((await reloaded.next(2)).payload as { legacyKey: string }).legacyKey, 'first-read');
+    assert.equal(reads, 1);
+  });
+
   it('numbers nothing for a host that does not ask (a 2.0 host), and resumes nothing for another stream', async () => {
     const plain = channel();
     hello(plain);

@@ -122,10 +122,12 @@ export function fakeViewer(options: FakeViewerOptions = {}): FakeViewer {
     get connected() { return port !== null; },
     emit(type, payload) {
       if (!port || !wanted(capabilityOf(type))) return;
-      // Numbered and kept only once the port took it (a payload it cannot clone throws here, as from the viewer).
+      // One snapshot, posted and kept (a payload that cannot be cloned throws here, as the port would); numbered and
+      // kept only once the port took it.
+      const snapshot = structuredClone(payload);
       const seq = events.head + 1;
-      port.postMessage(numbered ? { type, payload, seq } : { type, payload });
-      events.record(type, payload);
+      port.postMessage(numbered ? { type, payload: snapshot, seq } : { type, payload: snapshot });
+      events.record(type, snapshot);
     },
     offer() {
       const channel = new (globalThis as unknown as { MessageChannel: new () => { port1: PortLike; port2: PortLike } }).MessageChannel();

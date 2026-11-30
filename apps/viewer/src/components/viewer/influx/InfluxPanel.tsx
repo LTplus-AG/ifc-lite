@@ -11,6 +11,7 @@ import { useViewerStore } from '@/store';
 import { resolveEntityRef } from '@/store/resolveEntityRef';
 import { configFields, readInfluxConfig, saveInfluxConfig, type InfluxConfig } from '@/lib/influx/config';
 import { loadInfluxReadings } from '@/lib/influx/load-readings';
+import { parseLocalRange } from '@/lib/influx/range';
 import { influxTargets } from '@/lib/influx/targets';
 import { InfluxHistory } from './InfluxHistory';
 
@@ -24,6 +25,10 @@ export function InfluxPanel() {
   const [config, setConfig] = useState(readInfluxConfig);
   // Deliberately local state: never enters the persisted viewer store or Flow.
   const [token, setToken] = useState('');
+  // Local datetime-local values; both blank means the default last hour.
+  const [rangeStart, setRangeStart] = useState('');
+  const [rangeEnd, setRangeEnd] = useState('');
+  const [rangeBad, setRangeBad] = useState({ start: false, end: false });
   const [data, setData] = useState<Readings | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<TranslationKey | null>(null);
@@ -53,6 +58,8 @@ export function InfluxPanel() {
   }
   async function load() {
     invalidate();
+    const parsed = parseLocalRange(rangeStart, rangeEnd, rangeBad);
+    if ('error' in parsed) { setError(parsed.error); return; }
     const current = generation.current;
     const controller = new AbortController();
     request.current = controller;
@@ -60,7 +67,7 @@ export function InfluxPanel() {
     try {
       try { saveInfluxConfig(config, token); }
       catch { setError('influx.error.storage'); return; }
-      const readings = await loadInfluxReadings(config, token, controller.signal);
+      const readings = await loadInfluxReadings(config, token, controller.signal, parsed.range);
       if (current === generation.current) setData(readings);
     } catch (cause) {
       if (current === generation.current) setError(errorKeys[cause instanceof InfluxRequestError ? cause.kind : 'data']);
@@ -80,11 +87,16 @@ export function InfluxPanel() {
         <label className="grid gap-1">{t('influx.token')}<Input type="password" value={token} onChange={event => { invalidate(); setToken(event.target.value); }} autoComplete="off" /></label>
       </div>
     </details>
+    <div className="grid grid-cols-1 gap-2">
+              <label className="grid gap-1">{t('influx.rangeStart')}<Input type="datetime-local" value={rangeStart} onChange={event => { invalidate(); setRangeStart(event.target.value); setRangeBad(previous => ({ ...previous, start: event.target.validity.badInput })); }} /></label>
+              <label className="grid gap-1">{t('influx.rangeEnd')}<Input type="datetime-local" value={rangeEnd} onChange={event => { invalidate(); setRangeEnd(event.target.value); setRangeBad(previous => ({ ...previous, end: event.target.validity.badInput })); }} /></label>
+    </div>
     <p className="text-xs text-muted-foreground">{t('influx.bounds')}</p>
     <Button onClick={() => void load()} disabled={busy}>{t(busy ? 'influx.loading' : 'influx.load')}</Button>
     {error && <p role="alert" className="text-destructive">{t(error)}</p>}
     {data && <>
       <output className="block">{t('influx.loaded', { samples: data.history.rows.length })}</output>
+      {data.history.rows.length === 0 && <p>{t('influx.noSamples')}</p>}
       {match ? <div className="rounded border p-3 space-y-2">
         <h3 className="font-semibold break-words">{match.target.Name}</h3>
         <p className="text-lg font-semibold">{t('influx.latest', { value: Number(match.row._value).toLocaleString(locale), unit: config.unit })}</p>

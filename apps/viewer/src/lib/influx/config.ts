@@ -37,6 +37,9 @@ function isQueryable(config: InfluxConfig): boolean {
   try { queryRequest(influxSelection(config)); return true; } catch { return false; }
 }
 
-export function influxSelection(config: InfluxConfig): InfluxSelection {
-  return { ...config, minutes: 60, maxSamples: 10000 };
+/** Optional absolute range as RFC 3339 instants. Empty means the last hour. */
+export interface InfluxRange { start?: string; end?: string }
+
+export function influxSelection(config: InfluxConfig, range: InfluxRange = {}): InfluxSelection {
+  return { ...config, ...(range.start !== undefined || range.end !== undefined ? range : { minutes: 60 }), maxSamples: 10000 };
 }

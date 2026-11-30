@@ -21,7 +21,6 @@ extern "C" {
     fn take() -> JsValue;
     #[wasm_bindgen(catch, js_name = hostReflectGet)]
     fn reflect_get_into(target: &JsValue, key: &JsValue) -> Result<(), JsValue>;
-    #[cfg(all(test, feature = "retained-browser", target_arch = "wasm32"))]
     #[wasm_bindgen(catch, js_name = hostCall0)]
     fn call0_into(callee: &JsValue, receiver: &JsValue) -> Result<(), JsValue>;
     #[wasm_bindgen(catch, js_name = hostCall1)]
@@ -42,7 +41,6 @@ pub(crate) fn reflect_get(target: &JsValue, key: &JsValue) -> Result<JsValue, Js
 }
 
 /// `callee.call(receiver)`, as `js_sys::Function::call0` calls it.
-#[cfg(all(test, feature = "retained-browser", target_arch = "wasm32"))]
 pub(crate) fn call0(callee: &JsValue, receiver: &JsValue) -> Result<JsValue, JsValue> {
     taken(call0_into(callee, receiver), take)
 }

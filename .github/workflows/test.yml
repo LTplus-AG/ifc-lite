@@ -985,6 +985,12 @@ jobs:
           fi
           echo "✅ committed wasm types match the Rust source"
 
+      # A caught import returning an externref leaks a table slot whenever JS
+      # throws (wasm-bindgen#5493); see rust/wasm-bindings/src/js_catch.rs.
+      - name: No leaking caught imports in the wasm glue
+        if: needs.changes.outputs.wasm_prebuilt != 'true'
+        run: node scripts/check-wasm-catch-imports.mjs
+
       # The generated IFCX imported-geometry kernel must match the Rust crate it
       # is built from. Regenerates into a temp dir and diffs; not a build gate for
       # packages (their --verify is Rust-free). Needs cargo, so 'Setup WASM build toolchain'
@@ -3448,6 +3454,7 @@ jobs:
           RUST_CI_CACHE_HIT: ${{ env.CARGO_TARGET_DIR != '' && 'warm-target' || steps.retained_cache.outputs.cache-hit }}
         run: |
           BUILD_RETAINED=1 node scripts/ci-rust-metrics.mjs retained-wasm-build command bash scripts/build-wasm.sh
+          node scripts/check-wasm-catch-imports.mjs
           node scripts/ci-rust-metrics.mjs retained-cli-build command pnpm build --filter=@ifc-lite/cli
           node scripts/ci-rust-metrics.mjs retained-cli-report command node --test --test-reporter=tap --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=mergify-junit.xml scripts/retained-compare/inert.test.mjs scripts/retained-compare/metrics.test.mjs scripts/retained-compare/tolerances.test.mjs scripts/retained-compare/browser-metrics.test.mjs scripts/retained-compare/browser-corpus-pages.test.mjs scripts/retained-compare/real-authoring-support.test.mjs scripts/retained-compare/corpus-shards.test.mjs packages/wasm/test/catch-import-leaks.test.mjs
       - name: Mergify CI Upload

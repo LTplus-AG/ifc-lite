@@ -1,0 +1,150 @@
+#!/usr/bin/env node
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Fails when a built wasm bundle has a caught (`handleError`) import whose wasm
+ * signature returns an externref. Under wasm-bindgen's externref ABI such an
+ * import leaks one table slot every time JS throws (wasm-bindgen#5493), so our
+ * shims return nothing and park their value for a `take` import instead
+ * (rust/wasm-bindings/src/js_catch.rs). Run after `bash scripts/build-wasm.sh`;
+ * checks every bundle present under packages/wasm.
+ */
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { isMainEntry } from './lib/is-main-entry.mjs';
+
+const EXTERNREF = 0x6f;
+
+// js-sys imports we cannot route through a take shim, per bundle (a prefix
+// match, so the diff decode-test bundle shares pkg-diff's). An allowed import is
+// matched by name and statement, so our own code calling the same js-sys
+// function would pass unnoticed in these two bundles only.
+const TRY_ITER = [
+  // js_sys::try_iter, linked through serde-wasm-bindgen's generic deserializer.
+  // No decoded type of ours reaches it: sequence fields use
+  // rust/wasm-bindings/src/js_sequence.rs.
+  ['get', 'Reflect.get(arg0, arg1)'],
+  ['call', 'arg0.call(arg1)'],
+  ['next', 'arg0.next()'],
+];
+export const ALLOWED = Object.freeze({
+  'pkg-retained': [
+    ...TRY_ITER,
+    // js_sys::futures::future_to_promise settles each async export's Promise
+    // through its resolving functions, which never throw.
+    ['call', 'arg0.call(arg1, arg2)'],
+  ],
+  'pkg-diff': TRY_ITER,
+});
+const allowedFor = dir => Object.entries(ALLOWED).find(([prefix]) => dir.startsWith(prefix))?.[1] ?? [];
+
+function reader(bytes) {
+  let at = 0;
+  const u32 = () => {
+    let value = 0, shift = 0, byte;
+    do {
+      byte = bytes[at++];
+      value += (byte & 0x7f) * 2 ** shift;
+      shift += 7;
+    } while (byte & 0x80);
+    return value;
+  };
+  const name = () => {
+    const length = u32();
+    const text = new TextDecoder().decode(bytes.subarray(at, at + length));
+    at += length;
+    return text;
+  };
+  const skipLimits = () => { const flags = u32(); u32(); if (flags & 1) u32(); };
+  return { u32, name, skipLimits, byte: () => bytes[at++], get at() { return at; }, set at(next) { at = next; } };
+}
+
+/** `{ module, name, returnsExternref }` for every imported function. */
+export function functionImports(bytes) {
+  const r = reader(bytes);
+  r.at = 8; // magic + version
+  const results = [];
+  const imports = [];
+  while (r.at < bytes.length) {
+    const id = r.byte();
+    const size = r.u32();
+    const end = r.at + size;
+    if (id === 1) {
+      for (let count = r.u32(); count > 0; count--) {
+        if (r.byte() !== 0x60) throw new Error('unsupported wasm type form');
+        for (let params = r.u32(); params > 0; params--) r.byte();
+        const types = [];
+        for (let n = r.u32(); n > 0; n--) types.push(r.byte());
+        results.push(types);
+      }
+    } else if (id === 2) {
+      for (let count = r.u32(); count > 0; count--) {
+        const module = r.name();
+        const name = r.name();
+        const kind = r.byte();
+        if (kind === 0) {
+          const type = r.u32();
+          imports.push({ module, name, returnsExternref: results[type].includes(EXTERNREF) });
+        } else if (kind === 1) { r.byte(); r.skipLimits(); }
+        else if (kind === 2) r.skipLimits();
+        else if (kind === 3) { r.byte(); r.byte(); }
+        else if (kind === 4) { r.byte(); r.u32(); }
+        else throw new Error(`unsupported wasm import kind ${kind}`);
+      }
+      return imports;
+    }
+    r.at = end;
+  }
+  return imports;
+}
+
+/** Caught imports in the glue, keyed by name, with the JS statement they run. */
+export function caughtImports(glue) {
+  const caught = new Map();
+  for (const match of glue.matchAll(/(__wbg_[A-Za-z0-9_]+): function\(\) \{ return handleError\(function \([^)]*\) \{\n\s*const ret = (.*);\n/g)) {
+    caught.set(match[1], match[2]);
+  }
+  for (const match of glue.matchAll(/(__wbg_[A-Za-z0-9_]+): function\(\) \{ return handleError\(/g)) {
+    if (!caught.has(match[1])) caught.set(match[1], '');
+  }
+  return caught;
+}
+
+/** Leaking imports of one bundle: caught, externref-returning and not allowed. */
+export function leakingImports(glue, wasm, allowed = []) {
+  const caught = caughtImports(glue);
+  return functionImports(wasm).filter(({ name, returnsExternref }) => {
+    if (!returnsExternref || !caught.has(name)) return false;
+    const base = name.replace(/^__wbg_/, '').replace(/_[0-9a-f]{16}$/, '');
+    return !allowed.some(([allowedBase, statement]) => allowedBase === base && statement === caught.get(name));
+  }).map(({ name }) => ({ name, statement: caught.get(name) }));
+}
+
+function main() {
+  const root = join(dirname(fileURLToPath(import.meta.url)), '..', 'packages', 'wasm');
+  const bundles = readdirSync(root).filter(dir => dir.startsWith('pkg')).flatMap(dir => {
+    const wasm = readdirSync(join(root, dir)).find(file => file.endsWith('_bg.wasm'));
+    const glue = wasm && join(root, dir, wasm.replace(/_bg\.wasm$/, '.js'));
+    return wasm && existsSync(glue) ? [{ dir, glue, wasm: join(root, dir, wasm) }] : [];
+  });
+  if (!bundles.length) {
+    console.error('check-wasm-catch-imports: no built bundle under packages/wasm; run bash scripts/build-wasm.sh');
+    process.exitCode = 1;
+    return;
+  }
+  let failed = false;
+  for (const { dir, glue, wasm } of bundles) {
+    const leaks = leakingImports(readFileSync(glue, 'utf8'), readFileSync(wasm), allowedFor(dir));
+    for (const { name, statement } of leaks) {
+      console.error(`::error::${dir}: caught import ${name} returns an externref and leaks a table slot when JS throws (${statement || 'see glue'}). Park the value for a take import (rust/wasm-bindings/src/js_catch.rs).`);
+    }
+    failed ||= leaks.length > 0;
+    console.log(`${dir}: ${leaks.length ? `${leaks.length} leaking caught import(s)` : 'no leaking caught imports'}`);
+  }
+  if (failed) process.exitCode = 1;
+}
+
+if (isMainEntry(import.meta.url)) main();

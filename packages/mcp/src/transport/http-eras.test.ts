@@ -20,9 +20,8 @@ import { BearerTokenAuth, HttpTransport, type SessionFactory } from './http.js';
 const MODERN = '2026-07-28';
 const ALICE: AuthScope = { scopes: ['read', 'mutate'], user: 'alice' };
 const MALLORY: AuthScope = { scopes: ['read', 'mutate'], user: 'mallory' };
-// Two CLI-style tokens: identical permissions, told apart only by the per-token session the CLI assigns.
-const TOKEN_A: AuthScope = { scopes: ['read', 'mutate'], session: 'token-a' };
-const TOKEN_B: AuthScope = { scopes: ['read', 'mutate'], session: 'token-b' };
+// Two tokens an embedder mapped to the very same scope object.
+const SHARED: AuthScope = { scopes: ['read', 'mutate'] };
 
 const MODEL = `ISO-10303-21;
 HEADER;
@@ -74,7 +73,7 @@ async function start(opts: { maxSessions?: number; dir?: string; tools?: () => T
   const transport = new HttpTransport({
     port: 0,
     host: '127.0.0.1',
-    authenticator: new BearerTokenAuth(new Map([['alice-token', ALICE], ['mallory-token', MALLORY], ['a-token', TOKEN_A], ['b-token', TOKEN_B]])),
+    authenticator: new BearerTokenAuth(new Map([['alice-token', ALICE], ['mallory-token', MALLORY], ['a-token', SHARED], ['b-token', SHARED]])),
     sessionFactory: factory,
     maxSessions: opts.maxSessions,
   });
@@ -82,19 +81,21 @@ async function start(opts: { maxSessions?: number; dir?: string; tools?: () => T
   return { transport, port: transport.port() as number, builds };
 }
 
+/** The standard headers a 2026-07-28 client sends for `body`; `headers` overrides them (`''` drops one). */
 function post(port: number, token: string, body: string, headers: Record<string, string> = {}, signal?: AbortSignal): Promise<Response> {
-  return fetch(`http://127.0.0.1:${port}/`, {
-    method: 'POST',
-    body,
-    signal,
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-      Accept: 'application/json, text/event-stream',
-      'MCP-Protocol-Version': MODERN,
-      ...headers,
-    },
-  });
+  const parsed = JSON.parse(body) as { method?: string; params?: { name?: unknown; uri?: unknown } };
+  const name = parsed.params?.name ?? parsed.params?.uri;
+  const all: Record<string, string> = {
+    Authorization: `Bearer ${token}`,
+    'Content-Type': 'application/json',
+    Accept: 'application/json, text/event-stream',
+    'MCP-Protocol-Version': MODERN,
+    ...(parsed.method ? { 'Mcp-Method': parsed.method } : {}),
+    ...(typeof name === 'string' ? { 'Mcp-Name': name } : {}),
+    ...headers,
+  };
+  for (const key of Object.keys(all)) if (all[key] === '') delete all[key];
+  return fetch(`http://127.0.0.1:${port}/`, { method: 'POST', body, signal, headers: all });
 }
 
 type Json = { result?: Record<string, unknown> & { structuredContent?: Record<string, unknown> }; error?: { code: number; message: string; data?: unknown } };
@@ -143,13 +144,26 @@ describe('HttpTransport: 2026-07-28 requests', () => {
     expect(f.builds.map((b) => b.scope.user)).toEqual(['alice', 'mallory']);
   });
 
-  it('tokens with the same permissions but their own session id never share a server', async () => {
+  it('two tokens mapped to the same scope still never share a server', async () => {
     const file = join(dir, 'building.ifc');
     await writeFile(file, MODEL, 'utf-8');
     expect((await call(f.port, 'a-token', 'model_load', { file_path: file, model_id: 'a-model' })).result?.isError).not.toBe(true);
     const other = await call(f.port, 'b-token', 'model_list');
     expect(JSON.stringify(other.result?.structuredContent)).not.toContain('a-model');
-    expect(f.builds.map((b) => b.scope.session)).toEqual(['token-a', 'token-b']);
+    expect(f.builds).toHaveLength(2);
+  });
+
+  it('requires the standard headers, and an Mcp-Name that matches the body', async () => {
+    const code = async (res: Response) => ({ status: res.status, code: ((await res.json()) as Json).error?.code });
+    const expectRefused = { status: 400, code: -32020 };
+    expect(await code(await post(f.port, 'alice-token', modernBody('tools/list'), { 'MCP-Protocol-Version': '' }))).toEqual(expectRefused);
+    expect(await code(await post(f.port, 'alice-token', modernBody('tools/list'), { 'Mcp-Method': '' }))).toEqual(expectRefused);
+    const call = modernBody('tools/call', { name: 'model_list', arguments: {} });
+    expect(await code(await post(f.port, 'alice-token', call, { 'Mcp-Name': '' }))).toEqual(expectRefused);
+    expect(await code(await post(f.port, 'alice-token', call, { 'Mcp-Name': 'model_info' }))).toEqual(expectRefused);
+    // The Base64 form of the same name is accepted.
+    const encoded = `=?base64?${Buffer.from('model_list').toString('base64')}?=`;
+    expect((await post(f.port, 'alice-token', call, { 'Mcp-Name': encoded })).status).toBe(200);
   });
 
   it('a 2025 session and a principal server are separate, and 2025 still works', async () => {
@@ -233,10 +247,11 @@ describe('HttpTransport: 2026-07-28 principal servers', () => {
       expect((await post(f.port, 'alice-token', modernBody('tools/list'))).status).toBe(200);
       const refused = await post(f.port, 'mallory-token', modernBody('tools/list'));
       expect(refused.status).toBe(503);
-      const body = (await refused.json()) as { error: string; message: string };
-      expect(body.error).toBe('session-capacity');
-      // No DELETE advice: this revision has no session to end.
-      expect(body.message).not.toContain('DELETE');
+      // A JSON-RPC error for the request, without DELETE advice: this revision has no session to end.
+      const body = (await refused.json()) as { id: unknown; error: { message: string; data: { error: string } } };
+      expect(body.id).toBe(nextId - 1);
+      expect(body.error.data.error).toBe('session-capacity');
+      expect(body.error.message).not.toContain('DELETE');
       // Alice's server is still there.
       expect((await post(f.port, 'alice-token', modernBody('tools/list'))).status).toBe(200);
       expect(f.builds).toHaveLength(1);

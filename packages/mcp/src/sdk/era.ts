@@ -73,10 +73,11 @@ export function classifyEra(message: JsonRpcMessage, headers: EraHeaders = {}): 
     return { era: 'rejected', response: errorResponse(id, outcome.code, outcome.message, outcome.data), httpStatus: outcome.httpStatus };
   }
   // An envelope claiming a revision we do not serve, a 2025 one included:
-  // those never had an envelope. The client picks from `supported` and retries.
+  // those never had an envelope. `supported` lists only what an envelope may
+  // name (as the SDK's own entry does); 2025 clients find theirs through initialize.
   const requested = outcome.classification.revision;
   if (requested === undefined || !MODERN_VERSIONS.includes(requested)) {
-    const error = new UnsupportedProtocolVersionError({ supported: [...MODERN_VERSIONS, ...LEGACY_VERSIONS], requested: requested ?? 'unknown' });
+    const error = new UnsupportedProtocolVersionError({ supported: [...MODERN_VERSIONS], requested: requested ?? 'unknown' });
     return { era: 'rejected', response: errorResponse(id, error.code, error.message, error.data), httpStatus: 400 };
   }
   return MODERN;

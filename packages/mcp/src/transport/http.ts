@@ -15,8 +15,8 @@
  * assigned on `initialize`; each session has its own `MCPServer`. A
  * 2026-07-28 request names its revision in `params._meta` and carries no
  * session: it is served by one `MCPServer` per authenticated principal
- * (`sameScope`): equal scopes share loaded models, unequal ones never do
- * (see `http-stateless.ts`).
+ * (one token with one scope): the same token shares loaded models, different
+ * tokens never do (see `http-stateless.ts`).
  *
  * Auth is intentionally pluggable via the `authenticator` option — the spec
  * says callers must support both bearer tokens and OAuth 2.1; this layer
@@ -25,14 +25,14 @@
 
 import { createServer, IncomingMessage, Server, ServerResponse } from 'node:http';
 import { JsonRpcMessage } from '../protocol/index.js';
-import { errorResponse, parseMessage } from '../protocol/jsonrpc.js';
+import { errorResponse, isJsonRpcRequest, parseMessage } from '../protocol/jsonrpc.js';
 import { JsonRpcErrorCode } from '../protocol/index.js';
 import { MCPServer, OutgoingMessageSink } from '../server.js';
 import { AuthScope } from '../auth/scope.js';
 import { classifyEra } from '../sdk/era.js';
 import { acceptsSse, assertSessionLimits, jsonAnswer, parseHostHeader, readBody, sameScope, sendJson, sendUnknownSession, startSse, writeSse, setCors, type SessionCapacityOptions } from './http-helpers.js';
-import { busy, refuseSession, SessionTable, type Session } from './http-sessions.js';
-import { eraHeaders, isModernHeader, serveStateless } from './http-stateless.js';
+import { busy, refuseRequest, refuseSession, SessionTable, type Session } from './http-sessions.js';
+import { credentialOf, eraHeaders, headerMismatch, isModernHeader, serveStateless } from './http-stateless.js';
 
 export interface HttpAuthenticator {
   /**
@@ -219,8 +219,9 @@ export class HttpTransport {
     // 2026-07-28, so an `initialize` at the cap cannot reclaim either between
     // the headers and the last byte.
     const named = this.sessions.legacy(sessionId);
-    // Held whether or not the request names 2026-07-28 in a header: the body decides, and is not read yet.
-    const principalHeld = named ? undefined : this.sessions.existingPrincipal(scope);
+    const credential = credentialOf(req);
+    // 2026-07-28 requests must name their revision in the header too (checked below).
+    const principalHeld = isModernHeader(req) ? this.sessions.existingPrincipal(scope, credential) : undefined;
     const holder = principalHeld ?? (named && sameScope(named.scope, scope) ? named : undefined);
     const body = await readBody(req, this.opts.maxBodyBytes ?? 32 * 1024 * 1024, holder);
     const message = parseMessage(body);
@@ -235,11 +236,13 @@ export class HttpTransport {
     if (route.era === 'rejected') return sendJson(res, route.httpStatus, route.response);
     if (route.era === 'modern') {
       // A 2026-07-28 notification needs nothing from us: cancelling is closing the request's stream.
-      if (!('id' in message)) { res.statusCode = 202; res.end(); return; }
+      if (!isJsonRpcRequest(message)) { res.statusCode = 202; res.end(); return; }
+      const mismatch = headerMismatch(message, req);
+      if (mismatch) return sendJson(res, 400, mismatch);
       // Any Mcp-Session-Id is ignored: this revision has no sessions.
       // Looked up again only on a miss: another request may have built it during the upload.
-      const principal = principalHeld ?? this.sessions.existingPrincipal(scope) ?? await this.sessions.buildPrincipal(scope);
-      if (typeof principal === 'string') return refuseSession(res, principal, true);
+      const principal = principalHeld ?? this.sessions.existingPrincipal(scope, credential) ?? await this.sessions.buildPrincipal(scope, credential);
+      if (typeof principal === 'string') return refuseRequest(res, principal, message.id);
       return serveStateless(principal.server, message, req, res, (run) => busy(principal, run));
     }
 

@@ -99,7 +99,7 @@ describe('2026-07-28 requests without initialize', () => {
     expect(incomplete?.error?.code).toBe(-32602);
     expect(incomplete?.error?.message).toContain('clientCapabilities');
     const unknown = await modern('tools/list', {}, envelope({ 'io.modelcontextprotocol/protocolVersion': '2099-01-01' }));
-    expect(unknown?.error).toMatchObject({ code: -32022, data: { requested: '2099-01-01', supported: [MODERN, '2025-11-25', '2025-06-18', '2025-03-26'] } });
+    expect(unknown?.error).toMatchObject({ code: -32022, data: { requested: '2099-01-01', supported: [MODERN] } });
     // A 2025 revision never had an envelope.
     const legacyClaim = await modern('tools/list', {}, envelope({ 'io.modelcontextprotocol/protocolVersion': '2025-11-25' }));
     expect(legacyClaim?.error?.code).toBe(-32022);

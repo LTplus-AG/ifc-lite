@@ -139,14 +139,12 @@ export function pickReclaimable(
 }
 
 /** 503 for an `initialize` at the session limit when no session can be ended safely. */
-export function sendSessionCapacity(res: ServerResponse, opts: { canDelete: boolean } = { canDelete: true }): void {
-  // A 2026-07-28 client has no session to DELETE: it can only wait.
-  const remedy = opts.canDelete ? 'End a session you no longer need with DELETE, or retry later.' : 'Retry later.';
+export function sendSessionCapacity(res: ServerResponse): void {
   res.statusCode = 503;
   res.setHeader('Content-Type', 'application/json');
   res.end(JSON.stringify({
     error: 'session-capacity',
-    message: `The server is at its session limit and no session can be ended safely: every one is recently active, has a request in flight or an open event stream, or holds unpublished layer drafts. No session was ended. ${remedy}`,
+    message: 'The server is at its session limit and no session can be ended safely: every one is recently active, has a request in flight or an open event stream, or holds unpublished layer drafts. No session was ended. End a session you no longer need with DELETE, or retry later.',
   }));
 }
 

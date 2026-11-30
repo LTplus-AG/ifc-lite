@@ -12,6 +12,8 @@
 import { randomUUID } from 'node:crypto';
 import type { ServerResponse } from 'node:http';
 import type { AuthScope } from '../auth/scope.js';
+import { JsonRpcErrorCode, type JsonRpcId } from '../protocol/index.js';
+import { errorResponse } from '../protocol/jsonrpc.js';
 import type { MCPServer, OutgoingMessageSink } from '../server.js';
 import { draftCount } from '../tools/layer-store.js';
 import { pickReclaimable, sameScope, sendJson, sendSessionCapacity, DEFAULT_MAX_SESSIONS, DEFAULT_SESSION_IDLE_MS, type SessionCapacityOptions } from './http-helpers.js';
@@ -26,8 +28,11 @@ export interface Session {
   lastSeen: number;
   /** Requests being handled right now: a session mid-call is never idle. */
   inFlight: number;
-  /** A principal's 2026-07-28 server: it has no id on the wire, and no 2025 request reaches it. */
-  stateless: boolean;
+  /**
+   * Set on a principal's 2026-07-28 server: a digest of the credential it
+   * serves. Such a server has no id on the wire, and no 2025 request reaches it.
+   */
+  credential?: string;
 }
 
 /** Why no session was opened: the session cap (503), or a factory that dropped the session id (500). */
@@ -38,7 +43,7 @@ export class SessionTable {
   /** Sessions whose factory call is in flight: not yet in `sessions`, but already spoken for. */
   private building = 0;
   /** Principal servers being built: concurrent first requests of one principal share the build. */
-  private principalBuilds: Array<{ scope: AuthScope; session: Promise<Session | Refusal> }> = [];
+  private principalBuilds: Array<{ scope: AuthScope; credential: string; session: Promise<Session | Refusal> }> = [];
 
   constructor(
     private readonly factory: SessionFactory,
@@ -49,27 +54,32 @@ export class SessionTable {
   /** A 2025 session by id; a principal's 2026-07-28 server is never reachable that way. */
   legacy(id: string | undefined): Session | undefined {
     const session = id ? this.sessions.get(id) : undefined;
-    return session?.stateless ? undefined : session;
+    return session?.credential !== undefined ? undefined : session;
   }
 
   /** A new 2025 session for `initialize`. */
   open(scope: AuthScope): Promise<Session | Refusal> {
-    return this.build(scope, false);
+    return this.build(scope);
   }
 
-  /** This principal's 2026-07-28 server, if it has one; synchronous, so nothing can reclaim it before the caller marks it busy. */
-  existingPrincipal(scope: AuthScope): Session | undefined {
+  /**
+   * This principal's 2026-07-28 server, if it has one. A principal is one
+   * credential with one scope: two tokens never share a server, even when an
+   * authenticator maps them to equal scopes. Synchronous, so nothing can
+   * reclaim the server before the caller marks it busy.
+   */
+  existingPrincipal(scope: AuthScope, credential: string): Session | undefined {
     for (const session of this.sessions.values()) {
-      if (session.stateless && sameScope(session.scope, scope)) return session;
+      if (session.credential === credential && sameScope(session.scope, scope)) return session;
     }
     return undefined;
   }
 
   /** Builds this principal's 2026-07-28 server; concurrent first requests share the build. */
-  buildPrincipal(scope: AuthScope): Promise<Session | Refusal> {
-    const pending = this.principalBuilds.find((b) => sameScope(b.scope, scope));
+  buildPrincipal(scope: AuthScope, credential: string): Promise<Session | Refusal> {
+    const pending = this.principalBuilds.find((b) => b.credential === credential && sameScope(b.scope, scope));
     if (pending) return pending.session;
-    const entry = { scope, session: this.build(scope, true) };
+    const entry = { scope, credential, session: this.build(scope, credential) };
     this.principalBuilds.push(entry);
     const done = () => { this.principalBuilds = this.principalBuilds.filter((b) => b !== entry); };
     entry.session.then(done, done);
@@ -88,7 +98,7 @@ export class SessionTable {
     for (const id of this.sessions.keys()) this.end(id);
   }
 
-  private async build(scope: AuthScope, stateless: boolean): Promise<Session | Refusal> {
+  private async build(scope: AuthScope, credential?: string): Promise<Session | Refusal> {
     if (!this.makeRoom()) return 'capacity';
     const id = randomUUID();
     // The factory may await, so concurrent opens would each pass the
@@ -104,7 +114,7 @@ export class SessionTable {
     // on the shared local layer workspace (cross-session reads/writes,
     // no disposal) — refuse the deployment bug instead of running unsafe.
     if (server.sessionId !== id) return 'bad-factory';
-    const session: Session = { id, server, scope, sseClients: new Set(), lastSeen: Date.now(), inFlight: 0, stateless };
+    const session: Session = { id, server, scope, sseClients: new Set(), lastSeen: Date.now(), inFlight: 0, credential };
     server.attach(this.sinkFor(session));
     this.sessions.set(id, session);
     return session;
@@ -136,7 +146,15 @@ export async function busy<R>(session: Session, run: () => Promise<R>): Promise<
   }
 }
 
-export function refuseSession(res: ServerResponse, why: Refusal, stateless = false): void {
-  if (why === 'capacity') return sendSessionCapacity(res, { canDelete: !stateless });
-  sendJson(res, 500, { error: 'sessionFactory must construct the MCPServer with the provided sessionId (createMCPServer({ sessionId }))' });
+const BAD_FACTORY = 'sessionFactory must construct the MCPServer with the provided sessionId (createMCPServer({ sessionId }))';
+
+export function refuseSession(res: ServerResponse, why: Refusal): void {
+  if (why === 'capacity') return sendSessionCapacity(res);
+  sendJson(res, 500, { error: BAD_FACTORY });
+}
+
+/** The same refusals for a 2026-07-28 request, as a JSON-RPC error for its id: there is no session to DELETE. */
+export function refuseRequest(res: ServerResponse, why: Refusal, id: JsonRpcId): void {
+  const message = why === 'capacity' ? 'The server is at its session limit and no idle server can be ended safely. Retry later.' : BAD_FACTORY;
+  sendJson(res, why === 'capacity' ? 503 : 500, errorResponse(id, JsonRpcErrorCode.InternalError, message, { error: why === 'capacity' ? 'session-capacity' : 'bad-factory' }));
 }

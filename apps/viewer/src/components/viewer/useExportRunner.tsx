@@ -67,8 +67,16 @@ function AutoOpenTrigger({ ref, ...props }: React.ComponentProps<'button'>) {
   );
 }
 
-/** The loaded models' ids, as one primitive (no store object reaches this hook's render scope). */
-const selectModelIds = (s: ViewerState): string => [...s.models.keys()].join('\n');
+const legacyIds = new WeakMap<object, string>();
+let nextLegacyId = 0;
+/** The loaded models' ids (the legacy single model's geometry, numbered) as one primitive: no store object reaches this hook's render scope. */
+function selectModelIds(s: ViewerState): string {
+  if (s.models.size > 0 || !s.geometryResult) return [...s.models.keys()].join('\n');
+  let id = legacyIds.get(s.geometryResult);
+  if (id === undefined) legacyIds.set(s.geometryResult, id = `legacy${++nextLegacyId}`);
+  return id;
+}
+const overlaps = (a: string, b: string): boolean => { const ids = new Set(a.split('\n')); return b.split('\n').some((id) => id !== '' && ids.has(id)); };
 
 export function useExportRunner(surface: ExportSurface = 'palette') {
   const { t } = useTranslation();
@@ -76,15 +84,12 @@ export function useExportRunner(surface: ExportSurface = 'palette') {
     commands, handleExportCSV, runExportAction, extensionExporters, extensionExportRunning, runExtensionExporter,
   } = useExportCommands(surface);
   // `nonce` remounts the dialog so a repeat request opens it again.
-  const [requested, setRequested] = useState<{ Dialog: ExportDialogComponent; nonce: number } | null>(null);
+  const [requested, setRequested] = useState<{ Dialog: ExportDialogComponent; nonce: number; over: string } | null>(null);
   // A dialog stays mounted, closed, after its export, and its render keeps the model it exported (#12073): once
   // none of the models it was opened over is loaded (a reopen, a reset), it goes.
-  const modelIds = useViewerStore(selectModelIds), shownOver = useRef(modelIds);
-  useEffect(() => {
-    const before = shownOver.current;
-    shownOver.current = modelIds;
-    if (before && !modelIds.split('\n').some((id) => id && before.split('\n').includes(id))) setRequested(null);
-  }, [modelIds]);
+  const modelIds = useViewerStore(selectModelIds);
+  const stale = requested !== null && requested.over !== '' && !overlaps(requested.over, modelIds);
+  useEffect(() => { if (stale) setRequested(null); }, [stale]);
 
   const runExport = useCallback((request: ExportRequest) => {
     if (request.id === 'extension') {
@@ -104,7 +109,7 @@ export function useExportRunner(surface: ExportSurface = 'palette') {
     const { command } = resolved;
     if (command.kind === 'dialog') {
       const { Dialog } = command;
-      setRequested((prev) => ({ Dialog, nonce: (prev?.nonce ?? 0) + 1 }));
+      setRequested((prev) => ({ Dialog, nonce: (prev?.nonce ?? 0) + 1, over: selectModelIds(useViewerStore.getState()) }));
     } else if (command.kind === 'table-menu') {
       if (request.id === 'csv') void handleExportCSV(request.table);
     } else {
@@ -112,7 +117,7 @@ export function useExportRunner(surface: ExportSurface = 'palette') {
     }
   }, [commands, handleExportCSV, runExportAction, extensionExportRunning, runExtensionExporter, t]);
 
-  const dialog = requested
+  const dialog = requested && !stale
     ? <requested.Dialog key={requested.nonce} surface={surface} trigger={<AutoOpenTrigger />} />
     : null;
 

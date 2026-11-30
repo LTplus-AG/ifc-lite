@@ -21,7 +21,7 @@ afterEach(() => {
   useViewerStore.setState({ models: new Map(), activeModelId: null, ifcDataStore: null });
 });
 
-it('drops the requested export dialog when its models are replaced, not when one is added', () => {
+it('drops the requested export dialog once the models it was opened over are gone, not when one is added', () => {
   let runner: ReturnType<typeof useExportRunner> | undefined;
   function Host(): ReactNode {
     runner = useExportRunner('palette');
@@ -33,6 +33,10 @@ it('drops the requested export dialog when its models are replaced, not when one
   assert.ok(runner!.dialog, 'the GLB dialog is requested');
   act(() => useViewerStore.setState(fixtureModels(fixtureModel('first'), fixtureModel('beside'))));
   assert.ok(runner!.dialog, 'a federated addition keeps it');
+  act(() => useViewerStore.setState(fixtureModels(fixtureModel('beside'))));
+  assert.equal(runner!.dialog, null, 'once the model it was opened over is gone, it goes with the render that held it');
+  act(() => runner!.runExport({ id: 'glb' }));
+  assert.ok(runner!.dialog, 'requested again over the model now loaded');
   act(() => useViewerStore.setState(fixtureModels(fixtureModel('reopened'))));
-  assert.equal(runner!.dialog, null, 'a reopen drops it with the render that held the previous model');
+  assert.equal(runner!.dialog, null, 'a reopen drops it');
 });

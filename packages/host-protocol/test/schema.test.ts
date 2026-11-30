@@ -115,6 +115,23 @@ describe('JSON Schemas match the types', () => {
   for (const [name, version, from, message] of handshakes) {
     it(`accept ${name} carrying members a newer minor added`, () => { expect(schemaErrors(version, from, message)).toBeNull(); });
   }
+  // The published pattern is `\u0000-\u001f` escapes, not caret notation: ordinary and real GlobalIds must pass it in every schema.
+  const viewRefs = ['Hello', '0K7w7JN4X3Ae9wq8z_zF2v', '3$qwq2Bj1EzgHZ0ZWkfpXP', 'arch', 'processed:' + 'a'.repeat(64)];
+  for (const name of Object.keys(HOST_PROTOCOL_SCHEMAS) as Array<keyof typeof HOST_PROTOCOL_SCHEMAS>) {
+    it(`accept ordinary and real GlobalIds with capitals and underscores in ${name}'s viewRef pattern`, () => {
+      const { pattern } = HOST_PROTOCOL_SCHEMAS[name].$defs.viewRef as { pattern: string };
+      const regex = new RegExp(pattern, 'u');
+      for (const value of viewRefs) expect(regex.test(value), value).toBe(true);
+      for (const value of ['', '   ', 'a\u0001b', '\u007f']) expect(regex.test(value), JSON.stringify(value)).toBe(false);
+    });
+  }
+  it('accept "Hello" and a real GlobalId through a whole saved view, both versions', () => {
+    const view = { ...VIEW, models: { visible: ['Hello'] }, hidden: [{ model: 'Hello', globalId: '0K7w7JN4X3Ae9wq8z_zF2v' }] };
+    expect(schemaErrors(1, 'host', { target: VIEWER_TAG, id: 1, type: 'apply-view', payload: view })).toBeNull();
+    expect(schemaErrors(2, 'host', { id: 1, type: 'apply-view', payload: view })).toBeNull();
+    expect(schemaErrors(2, 'viewer', { type: 'view-saved', payload: { ok: true, view, unnamedElements: 0 } })).toBeNull();
+  });
+
   it('still refuse a handshake version without its minor, or with a major below 1', () => {
     expect(schemaErrors(2, 'viewer', { type: 'hello', protocol: { major: 2 }, capabilities: [], clashRuns: 'on-submit' })).not.toBeNull();
     expect(schemaErrors(2, 'host', { target: VIEWER_TAG, type: 'hello', protocol: { major: 0, minor: 0 } })).not.toBeNull();

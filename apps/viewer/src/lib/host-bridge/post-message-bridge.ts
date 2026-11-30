@@ -130,12 +130,10 @@ export function startHostBridge(
       const data = event.data;
       // Only messages addressed to the viewer are answered; everything else on the window is someone else's.
       if (!isRecord(data) || data.target !== BRIDGE_SOURCE) return;
-      if (data.type === 'hello') {
-        // Version 2: the connection runs on the port the hello transferred, checked here for origin and window.
-        const port = event.ports?.[0];
-        if (port) { endpoint.hello(data, port); return; }
-        return post('reply', { id: null, ok: false, error: 'hello: transfer a MessagePort with it' });
-      }
+      // Version 2: the connection runs on the port the hello transferred, checked here for origin and window.
+      // A hello without a port is a version 1 request and is answered exactly as before (an unknown type).
+      const port = data.type === 'hello' ? event.ports?.[0] : undefined;
+      if (port) { endpoint.hello(data, port); return; }
       const request = readRequest(data);
       if (!request.ok) return post('reply', { id: request.id, ok: false, error: request.error });
       if (!warnedV1) { warnedV1 = true; console.warn('[host bridge] protocol version 1 window requests are deprecated; connect with connectViewer() from @ifc-lite/host-protocol'); }

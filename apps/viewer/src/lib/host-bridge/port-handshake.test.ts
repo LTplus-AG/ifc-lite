@@ -163,10 +163,14 @@ describe('host bridge v2: who may open a connection', () => {
     assert.deepEqual(posted.map((p) => p.type), ['ready', 'clash-decision']);
   });
 
-  it('answers a hello without a port on the window with an error', async () => {
-    deliver({ origin: HOST, source: parent, data: HELLO });
+  it('answers a hello without a port exactly as version 1 always did: an unknown type, with its id echoed', async () => {
+    deliver({ origin: HOST, source: parent, data: { ...HELLO, id: 7 } });
+    deliver({ origin: HOST, source: parent, data: HELLO }); // no id either: the version 1 id error
     await new Promise((r) => setTimeout(r, 10));
-    assert.deepEqual(posted.at(-1), { source: 'ifc-lite-viewer', version: 1, type: 'reply', payload: { id: null, ok: false, error: 'hello: transfer a MessagePort with it' } });
+    assert.deepEqual(posted.slice(1), [
+      { source: 'ifc-lite-viewer', version: 1, type: 'reply', payload: { id: 7, ok: false, error: 'unknown message type "hello"' } },
+      { source: 'ifc-lite-viewer', version: 1, type: 'reply', payload: { id: null, ok: false, error: 'id must be a non-empty string (at most 128 characters) or a finite number' } },
+    ]);
   });
 });
 

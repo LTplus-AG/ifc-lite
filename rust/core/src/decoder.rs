@@ -539,7 +539,7 @@ impl<'a> EntityDecoder<'a> {
     pub fn inject_shared_cache(&mut self, shared: &FxHashMap<u32, Arc<DecodedEntity>>) {
         self.revoke_cache_authority();
         self.execution_owner.changed();
-        self.representation_contexts.clear();
+        self.clear_derived_state();
         self.cache.reserve(shared.len());
         for (&id, entity) in shared.iter() {
             self.cache.insert(id, Arc::clone(entity));

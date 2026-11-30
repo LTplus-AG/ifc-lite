@@ -3,6 +3,13 @@ use super::EntityDecoder;
 use crate::{slot, DecodedEntity, IfcType};
 
 impl EntityDecoder<'_> {
+    /// Forget what was memoized from decoded records (the context
+    /// dimensions below). Every index, source cache or entity cache swap calls
+    /// this, since the replacement may answer the same id differently.
+    pub(crate) fn clear_derived_state(&mut self) {
+        self.representation_contexts.clear();
+    }
+
     /// Whether this representation context can carry 3D geometry. Read
     /// context kind and dimension even if an unrelated REAL (e.g. Precision)
     /// overflows. An absent or unreadable context keeps legacy admission.
@@ -48,3 +55,7 @@ fn local_context_is_3d(context: &DecodedEntity) -> bool {
             == Some(2);
     !plan && !planar
 }
+
+#[cfg(test)]
+#[path = "representation_context_tests.rs"]
+mod tests;

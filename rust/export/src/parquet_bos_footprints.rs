@@ -87,9 +87,6 @@ impl Footprints {
         for m in meshes.iter().filter(|m| mesh_emittable(m)) {
             by_element.entry(m.express_id).or_default().push(m);
         }
-        // A map frame that mirrors (a negative axis factor) flips every winding.
-        let [o, x, y] = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]].map(|[a, b]| out.apply([a, b, 0.0]));
-        let mirrored = (x[0] - o[0]) * (y[1] - o[1]) - (x[1] - o[1]) * (y[0] - o[0]) < 0.0;
         let mut approximated = 0;
         let mut emptied = 0;
         let shapes = entities
@@ -110,7 +107,7 @@ impl Footprints {
                             .collect()
                     })
                     .collect();
-                let shapes = ogc_valid(&rings, mirrored);
+                let shapes = ogc_valid(&rings);
                 if shapes.is_empty() {
                     emptied += 1;
                     return None;
@@ -220,18 +217,14 @@ impl Footprints {
     }
 }
 
-/// `rings` (exteriors wound +1, holes -1, as `footprint()` orients them;
-/// the reverse when `mirrored`) as OGC-valid shapes, exteriors
-/// counter-clockwise. `Positive` rather than `NonZero`: a hole edge that the
-/// ring simplification pushed past its exterior winds -1 outside the outline,
-/// which `NonZero` would fill.
-pub(super) fn ogc_valid(rings: &[Vec<[f64; 2]>], mirrored: bool) -> Vec<Shape> {
-    let fill = if mirrored {
-        FillRule::Negative
-    } else {
-        FillRule::Positive
-    };
-    rings.simplify_shape_custom(fill, OverlayOptions::ogc(), Solver::default())
+/// `rings` (exteriors wound +1, holes -1, as `footprint()` orients them) as
+/// OGC-valid shapes, exteriors counter-clockwise. The map frame keeps that
+/// winding: the resolver refuses a non-positive Scale or axis factor, so it
+/// never mirrors. `Positive` rather than `NonZero`: a hole edge that the
+/// ring simplification pushed past its exterior winds -1 outside the
+/// outline, which `NonZero` would fill.
+pub(super) fn ogc_valid(rings: &[Vec<[f64; 2]>]) -> Vec<Shape> {
+    rings.simplify_shape_custom(FillRule::Positive, OverlayOptions::ogc(), Solver::default())
 }
 
 /// ISO WKB, little endian, 2D: a Polygon for one shape, else a MultiPolygon.

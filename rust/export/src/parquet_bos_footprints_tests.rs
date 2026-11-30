@@ -472,7 +472,7 @@ fn bridge_footprints_are_ogc_valid_in_map_coordinates() {
 
 /// A hole that the ring simplification pushed past its exterior: the part of
 /// the hole outside the outline winds -1. It is dropped, not filled (as
-/// `FillRule::NonZero` would), in both map-frame orientations.
+/// `FillRule::NonZero` would: 64 m² instead of 52).
 #[test]
 fn a_hole_poking_out_of_its_exterior_adds_no_area() {
     let exterior = vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]];
@@ -480,17 +480,10 @@ fn a_hole_poking_out_of_its_exterior_adds_no_area() {
     // Exteriors counter-clockwise, holes clockwise: the signed sum is the area.
     let total =
         |shapes: &[Shape]| -> f64 { shapes.iter().flatten().map(|r| signed_area2(r) / 2.0).sum() };
-    let shapes = ogc_valid(&[exterior.clone(), hole.clone()], false);
+    let shapes = ogc_valid(&[exterior, hole]);
     assert!(
         (total(&shapes) - (100.0 - 48.0)).abs() < 1e-9,
         "area {}",
         total(&shapes)
-    );
-    let flip = |r: &Vec<[f64; 2]>| r.iter().map(|p| [-p[0], p[1]]).collect::<Vec<_>>();
-    let mirrored = ogc_valid(&[flip(&exterior), flip(&hole)], true);
-    assert!(
-        (total(&mirrored) - 52.0).abs() < 1e-9,
-        "mirrored area {}",
-        total(&mirrored)
     );
 }

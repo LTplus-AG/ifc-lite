@@ -177,6 +177,7 @@ pub(super) struct ProductControl<'a> {
     styled: Option<Styled<'a>>,
     plan: Option<AdmittedProduct>,
     allowance: u32,
+    fallback: Option<Box<crate::representation::ProductFallback>>,
     /// The next representation index the cursor examines.
     next_rep: usize,
     items: std::vec::IntoIter<DecodedEntity>,
@@ -208,6 +209,7 @@ impl<'a> ProductControl<'a> {
             styled,
             plan: None,
             allowance: crate::representation::MAX_WALK_LEVELS,
+            fallback: None,
             next_rep: 0,
             items: Vec::new().into_iter(),
             fill_only: false,

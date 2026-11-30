@@ -305,6 +305,7 @@ pub(super) fn build_color_updates_for_jobs(
 ) -> Vec<(u32, [f32; 4])> {
     let mut decoder = entity_index.decoder(content).with_strict_reals();
     let mut updates: Vec<(u32, [f32; 4])> = Vec::new();
+    let operand_styles = crate::element::BooleanOperandStyles::default();
 
     for job in jobs {
         // #957: synthetic type-only-geometry jobs resolve their colour from the
@@ -330,11 +331,17 @@ pub(super) fn build_color_updates_for_jobs(
         let Some(product_definition_shape_id) = entity.get_ref(6) else {
             continue;
         };
+        // The element-level walk ignores operand styles so they cannot reach a
+        // sibling item; the item path still colours a boolean by its styled
+        // FirstOperand, which one element-wide update can follow only when
+        // every drawn item agrees.
         let Some(color) = resolve_element_color_for_product_definition_shape(
             product_definition_shape_id,
             geometry_styles,
             &mut decoder,
-        ) else {
+        )
+        .or_else(|| crate::element::drawn_items_color(&entity, geometry_styles, &operand_styles, &mut decoder))
+        else {
             continue;
         };
         if color != job.element_color {

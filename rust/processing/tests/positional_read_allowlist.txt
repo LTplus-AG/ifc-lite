@@ -54,7 +54,7 @@
 2 rust/geometry/src/processors/tessellated/mod.rs
 14 rust/geometry/src/processors/texture/mod.rs
 10 rust/geometry/src/profiles/curves_2d.rs
-11 rust/geometry/src/profiles/curves_3d.rs
+8 rust/geometry/src/profiles/curves_3d.rs
 4 rust/geometry/src/profiles/directrix.rs
 16 rust/geometry/src/profiles/mod.rs
 1 rust/geometry/src/profiles/placement.rs

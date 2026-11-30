@@ -231,8 +231,10 @@ fn extract_product(
     results: &mut Vec<ExtractedProfile>,
     skipped: &mut Vec<SkippedProfile>,
 ) -> crate::Result<()> {
-    let plan =
-        crate::representation::product_budget::admit_product(entity, decoder, allowance, router);
+    // Only the body tier predicted to draw, like the other readers that cannot
+    // mesh: a later tier never supplies the profile of a product whose drawn
+    // tier yields none, such as a Body Brep.
+    let plan = crate::representation::product_budget::admit_drawn_product(entity, decoder, allowance, router);
     plan.validate(router, decoder)?;
     let mut sink = ProfileSink {
         router,

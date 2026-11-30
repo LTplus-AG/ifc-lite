@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 //! One opening's per-item probe. The meshed representation items are reached
 //! in order; each is meshed by a canonical item child and placed by an owned
-//! numerical packet. Bounds probes read the authored extrusion direction first.
+//! numerical packet. Bounds probes make the raw-item choice first, then read
+//! the authored extrusion direction.
 use super::openings::ready::ProbePlacement;
 use super::openings::requests::{OpeningReady, OpeningReply, OpeningSource};
 use super::openings::{protocol, OpeningOutput, OpeningPoll};
@@ -95,11 +96,9 @@ impl OpeningProgram {
                 Some(item) => {
                     self.item = Some(item);
                     self.offset = None;
-                    OpeningPoll::Source(if self.meshes {
-                        OpeningSource::RawChoice
-                    } else {
-                        OpeningSource::Direction
-                    })
+                    // Both probes rebase a raw item by the same element-frame
+                    // RTC; the bounds probe reads the extrusion direction next.
+                    OpeningPoll::Source(OpeningSource::RawChoice)
                 }
                 None => {
                     self.phase = Phase::Complete;
@@ -180,7 +179,11 @@ impl OpeningProgram {
             OpeningReply::RawChoice(reply) => match reply {
                 Ok(offset) => {
                     self.offset = offset;
-                    self.next = Some(OpeningPoll::Geometry);
+                    self.next = Some(if self.meshes {
+                        OpeningPoll::Geometry
+                    } else {
+                        OpeningPoll::Source(OpeningSource::Direction)
+                    });
                 }
                 Err(stop @ Error::ProgramStopped(_)) => return Err(stop),
                 Err(_) => self.phase = Phase::Item,

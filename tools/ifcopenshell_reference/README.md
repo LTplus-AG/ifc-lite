@@ -111,6 +111,29 @@ Regenerating the committed reference (engine update or intentional acceptance):
 .venv/bin/python dump_reference.py <models...> --out-dir reference/
 ```
 
+## IFC geometry spec probes
+
+`spec_probes/` contains minimal IFC4 and IFC4X3 files. The
+`expectations.json` entries join by IFC GlobalId and document the IFC
+definition or analytic derivation behind each expected result. One probe
+passes when all checks for its element pass. Bounds, volume and area use
+world metres, cubic metres and square metres. The volume and outward
+orientation checks require a coherently wound closed mesh. Colour checks
+compare the RGB(A) values actually used by faces, independent of palette order.
+
+```bash
+.venv/bin/python -m unittest test_score_probes
+.venv/bin/python score_probes.py --json /tmp/spec-probes.json
+.venv/bin/python score_probes.py --reference
+```
+
+The geometry-gated quick lane scores the installed native wheel at medium
+tessellation quality. The scorer unsets `IFC_LITE_LOCAL_FRAME` before loading
+the binding and checks the opening fixture's RTC offset. A failed control or
+promoted probe fails CI. An `xfail` probe that passes also fails CI until its
+tag is removed. Each defect class has its own kebab-case tag. IfcOpenShell
+provides an optional advisory comparison with the same expected values.
+
 ## CI
 
 Both lanes live in the `IfcOpenShell parity` workflow

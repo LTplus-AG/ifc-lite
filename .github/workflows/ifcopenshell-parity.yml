@@ -140,7 +140,11 @@ jobs:
       - name: Unit tests (canonical stats + comparator)
         if: steps.filter.outputs.geometry == 'true'
         working-directory: tools/ifcopenshell_reference
-        run: python -m unittest test_harness test_reference_validation -v
+        run: python -m unittest test_harness test_reference_validation test_score_probes -v
+      - name: IFC geometry spec probe ratchet
+        if: steps.filter.outputs.geometry == 'true'
+        working-directory: tools/ifcopenshell_reference
+        run: python score_probes.py
       - name: Differential vs committed reference (in-tree fixtures)
         if: steps.filter.outputs.geometry == 'true'
         working-directory: tools/ifcopenshell_reference

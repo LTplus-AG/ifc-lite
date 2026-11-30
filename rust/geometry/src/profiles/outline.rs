@@ -4,7 +4,7 @@
 
 use crate::math::tol;
 use crate::tessellation::TessellationQuality;
-use crate::{Point2, Point3};
+use crate::{Point2, Point3, Vector3};
 use std::f64::consts::PI;
 
 /// Trim a sampled polyline (>=2 points) to its local parameter range
@@ -50,16 +50,18 @@ pub(super) fn trim_polyline(points: &[Point3<f64>], start: f64, end: f64) -> Vec
 
 /// Approximate a 3-point arc as a polyline by fitting a circumcircle in the
 /// plane spanned by the three points and sampling it uniformly in angle.
+/// `emit` receives each sample with the arc's unit tangent there.
 ///
-/// Falls back to the bare 3-point polyline when the points are colinear or the
-/// fitted circle is degenerate (radius is unreasonably large compared to the
-/// arc span — same threshold the 2D sibling uses).
+/// Falls back to the bare 3-point polyline, without tangents, when the points
+/// are colinear or the fitted circle is degenerate (radius is unreasonably
+/// large compared to the arc span — same threshold the 2D sibling uses).
 pub(super) fn approximate_arc_3pt_3d(
     p1: Point3<f64>,
     p2: Point3<f64>,
     p3: Point3<f64>,
     num_segments: usize,
-) -> Vec<Point3<f64>> {
+    mut emit: impl FnMut(Point3<f64>, Option<Vector3<f64>>),
+) {
     let a = p2 - p1;
     let b = p3 - p1;
     let normal = a.cross(&b);
@@ -68,7 +70,10 @@ pub(super) fn approximate_arc_3pt_3d(
     // |a × b|² = 2 * (twice triangle area)² — colinear ⇒ ≈ 0.
     let collinear_tol = 1e-12_f64.max(arc_span.powi(4) * 1e-12);
     if normal_len_sq < collinear_tol {
-        return vec![p1, p2, p3];
+        for point in [p1, p2, p3] {
+            emit(point, None);
+        }
+        return;
     }
     let n_hat = normal / normal_len_sq.sqrt();
 
@@ -78,14 +83,20 @@ pub(super) fn approximate_arc_3pt_3d(
     let d12 = a.dot(&b);
     let denom = 2.0 * (d11 * d22 - d12 * d12);
     if denom.abs() < 1e-20 {
-        return vec![p1, p2, p3];
+        for point in [p1, p2, p3] {
+            emit(point, None);
+        }
+        return;
     }
     let u = (d22 * (d11 - d12)) / denom;
     let v = (d11 * (d22 - d12)) / denom;
     let center = p1 + a * u + b * v;
     let radius = (p1 - center).norm();
     if radius > arc_span * 100.0 {
-        return vec![p1, p2, p3];
+        for point in [p1, p2, p3] {
+            emit(point, None);
+        }
+        return;
     }
 
     // Local 2D frame in the arc plane: u_axis = (p1 - center) normalised,
@@ -127,14 +138,13 @@ pub(super) fn approximate_arc_3pt_3d(
         diff13 + 2.0 * std::f64::consts::PI
     };
 
-    let mut out = Vec::with_capacity(num_segments + 1);
     for i in 0..=num_segments {
         let t = i as f64 / num_segments as f64;
         let angle = a1 + t * sweep;
         let pt = center + (u_axis * radius * angle.cos()) + (v_axis * radius * angle.sin());
-        out.push(pt);
+        let tangent = (v_axis * angle.cos() - u_axis * angle.sin()) * sweep.signum();
+        emit(pt, Some(tangent));
     }
-    out
 }
 
 /// Cheap dedup helper for 3D point sequences — used to avoid duplicating the

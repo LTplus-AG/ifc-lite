@@ -125,15 +125,26 @@ fn classify_bounds(bounds: Vec<(bool, Vec<Point3<f64>>)>) -> FaceBounds {
     }
     if outer.is_some() {
         holes.extend(unclassified);
-    } else if let Some((outer_index, _)) = unclassified.iter().enumerate().max_by(|a, b| {
-        projected_area(a.1)
-            .total_cmp(&projected_area(b.1))
-            .then_with(|| compare_ring_key(a.1, b.1))
-    }) {
+    } else if let Some(outer_index) = largest_ring(unclassified.iter().map(Vec::as_slice)) {
         outer = Some(unclassified.swap_remove(outer_index));
         holes.extend(unclassified);
     }
     FaceBounds { outer, holes }
+}
+
+/// The ring taken as a face's outer boundary when no bound is an
+/// `IfcFaceOuterBound`: the one enclosing the most area, ties broken by the
+/// greatest minimum point (x, then y, then z), so the choice does not follow
+/// file order. `pcurve_bounds::lower_topological` ranks a face on an
+/// elementary surface by area in its parameter chart instead, unless a loop
+/// winds round a periodic axis or a chart area is not finite.
+pub(super) fn largest_ring<'a>(rings: impl Iterator<Item = &'a [Point3<f64>]>) -> Option<usize> {
+    rings
+        .enumerate()
+        .max_by(|a, b| {
+            projected_area(a.1).total_cmp(&projected_area(b.1)).then_with(|| compare_ring_key(a.1, b.1))
+        })
+        .map(|(index, _)| index)
 }
 
 /// A face's regions, its bounds read once: when every bound is an
@@ -157,7 +168,7 @@ pub(super) fn face_regions(
 }
 
 /// Even-odd point-in-polygon in 2D.
-fn inside_2d(p: &Point2<f64>, ring: &[Point2<f64>]) -> bool {
+pub(super) fn inside_2d(p: &Point2<f64>, ring: &[Point2<f64>]) -> bool {
     let mut hit = false;
     let mut j = ring.len() - 1;
     for i in 0..ring.len() {
@@ -171,17 +182,21 @@ fn inside_2d(p: &Point2<f64>, ring: &[Point2<f64>]) -> bool {
 }
 
 /// Distance from `p` to the nearest edge of `ring`.
-fn edge_distance_2d(p: &Point2<f64>, ring: &[Point2<f64>]) -> f64 {
+pub(super) fn edge_distance_2d(p: &Point2<f64>, ring: &[Point2<f64>]) -> f64 {
     let mut best = f64::INFINITY;
     let mut j = ring.len() - 1;
     for i in 0..ring.len() {
-        let (a, b) = (ring[j], ring[i]);
-        let e = b - a;
-        let t = (((p.x - a.x) * e.x + (p.y - a.y) * e.y) / (e.norm_squared().max(f64::MIN_POSITIVE))).clamp(0.0, 1.0);
-        best = best.min((p - (a + e * t)).norm());
+        best = best.min(segment_distance_2d(p, ring[j], ring[i]));
         j = i;
     }
     best
+}
+
+/// Distance from `p` to the segment `ab`.
+pub(super) fn segment_distance_2d(p: &Point2<f64>, a: Point2<f64>, b: Point2<f64>) -> f64 {
+    let e = b - a;
+    let t = (((p.x - a.x) * e.x + (p.y - a.y) * e.y) / (e.norm_squared().max(f64::MIN_POSITIVE))).clamp(0.0, 1.0);
+    (p - (a + e * t)).norm()
 }
 
 /// Whether segments `ab` and `cd` cross at a point interior to both (touching and overlapping do not count).
@@ -317,7 +332,7 @@ fn outer_bound_regions(rings: &[&Vec<Point3<f64>>]) -> Option<Vec<FaceBounds>> {
 
 /// Every bound of `face` with at least three points, oriented, in order, with
 /// whether it is an `IfcFaceOuterBound`.
-fn read_bounds(
+pub(super) fn read_bounds(
     face: &DecodedEntity,
     decoder: &mut EntityDecoder,
     quality: TessellationQuality,
@@ -361,7 +376,7 @@ fn projected_area(points: &[Point3<f64>]) -> f64 {
         * 0.5
 }
 
-fn compare_ring_key(a: &[Point3<f64>], b: &[Point3<f64>]) -> std::cmp::Ordering {
+pub(super) fn compare_ring_key(a: &[Point3<f64>], b: &[Point3<f64>]) -> std::cmp::Ordering {
     let point_cmp = |left: &&Point3<f64>, right: &&Point3<f64>| {
         left.x
             .total_cmp(&right.x)

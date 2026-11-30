@@ -82,15 +82,14 @@ fn compact_eligible(content_len: usize) -> bool {
 }
 
 impl IndexBuilder {
-    pub(super) fn new(content_len: usize, build: bool) -> Self {
-        if build && compact_eligible(content_len) {
+    pub(super) fn new(content_len: usize) -> Self {
+        if compact_eligible(content_len) {
             // Reuse the old hash path's source-based capacity estimate as a
             // hard staging budget. Short duplicate-heavy records must not
             // retain one compact row per record indefinitely (#3921).
             Self::Compact { pages: Vec::new(), len: 0, max_rows: content_len / 50 }
         } else {
-            Self::Hash(FxHashMap::with_capacity_and_hasher(
-                if build { content_len / 50 } else { 0 }, Default::default()))
+            Self::Hash(FxHashMap::with_capacity_and_hasher(content_len / 50, Default::default()))
         }
     }
 

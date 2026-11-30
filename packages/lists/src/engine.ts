@@ -10,6 +10,7 @@
 
 import type { PropertySet, Property, QuantitySet, Quantity } from '@ifc-lite/data';
 import { isWhollyNumeric, parsePropertyValue } from '@ifc-lite/encoding';
+import { comparableNumber } from './comparable-number.js';
 import { resolveSourceSet } from './source-set.js';
 import { compileNameMatcher } from './name-pattern.js';
 import { getWorldCoordinateValue, extractGeometryColumnValue } from './geometry-column.js';
@@ -278,14 +279,10 @@ export function matchesCondition(
       return !equalsIgnoringBooleanCase(actualValue, condition.value);
     case 'contains':
       return String(actualValue).toLowerCase().includes(String(condition.value).toLowerCase());
-    case 'gt':
-      return Number(actualValue) > Number(condition.value);
-    case 'lt':
-      return Number(actualValue) < Number(condition.value);
-    case 'gte':
-      return Number(actualValue) >= Number(condition.value);
-    case 'lte':
-      return Number(actualValue) <= Number(condition.value);
+    case 'gt': return comparableNumber(actualValue) > comparableNumber(condition.value);
+    case 'lt': return comparableNumber(actualValue) < comparableNumber(condition.value);
+    case 'gte': return comparableNumber(actualValue) >= comparableNumber(condition.value);
+    case 'lte': return comparableNumber(actualValue) <= comparableNumber(condition.value);
     default:
       return false;
   }

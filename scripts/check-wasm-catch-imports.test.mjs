@@ -93,7 +93,7 @@ test('fails closed on a glue layout it cannot parse', () => {
     + 'export function __wbg_leak_0123456789abcdef() { return handleError(function (arg0) { return host(arg0); }, arguments); }\n');
   assert.equal(run.stdout, '');
   assert.equal(run.status, 1);
-  assert.match(run.errors.join('\n'), /no caught import parsed/);
+  assert.match(run.errors.join('\n'), /parsed 0 of 1 caught imports/);
 });
 
 test('fails on direct js-sys catch calls in Rust source, not comments, lookalikes or exempt files', () => {

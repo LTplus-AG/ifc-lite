@@ -126,8 +126,7 @@ function caughtImports(glue) {
 }
 
 /** Leaking imports of one bundle: caught, externref-returning and not allowed. */
-function leakingImports(glue, wasm, allowed = []) {
-  const caught = caughtImports(glue);
+function leakingImports(caught, wasm, allowed = []) {
   return functionImports(wasm).filter(({ name, returnsExternref }) => {
     if (!returnsExternref || !caught.has(name)) return false;
     const base = name.replace(/^__wbg_/, '').replace(/_[0-9a-f]{16}$/, '');
@@ -194,13 +193,15 @@ function main(argv) {
   }
   for (const { dir, glue, wasm } of bundles) {
     const text = readFileSync(glue, 'utf8');
+    const caught = caughtImports(text);
     // A glue layout this parser does not know would read as "nothing caught".
-    if (/function handleError\(/.test(text) && caughtImports(text).size === 0) {
-      console.error(`::error::${dir}: the glue defines handleError but no caught import parsed; update caughtImports for this wasm-bindgen output.`);
+    const callSites = text.match(/return handleError\(/g)?.length ?? 0;
+    if (caught.size !== callSites) {
+      console.error(`::error::${dir}: parsed ${caught.size} of ${callSites} caught imports; update caughtImports for this wasm-bindgen output.`);
       failed = true;
       continue;
     }
-    const leaks = leakingImports(text, readFileSync(wasm), allowedFor(dir));
+    const leaks = leakingImports(caught, readFileSync(wasm), allowedFor(dir));
     for (const { name, statement } of leaks) {
       console.error(`::error::${dir}: caught import ${name} returns an externref and leaks a table slot when JS throws (${statement || 'see glue'}). Park the value for a take import (rust/wasm-bindings/src/js_catch.rs).`);
     }

@@ -19,7 +19,7 @@ import { selectHasModelsLoaded, selectModelCount } from '@/hooks/model-presence'
 import { useChangedModels } from '@/hooks/useUnexportedChanges';
 import { totalChangeCount } from '@/lib/export/model-changes';
 import { useExtensionExporters } from '@/components/extensions/useExtensionExporters';
-import { useViewerStore } from '@/store';
+import { useViewerStore, type FederatedModel, type ViewerState } from '@/store';
 import { listIonExportModels } from '../export-model-selection';
 import { buildCommandPaletteJsonEntities } from '../commandPaletteJsonExport';
 import { MESH_DERIVED_EXPORTS, EXACT_ONLY_EXPORTS } from '@/lib/export/native-policy';
@@ -76,14 +76,21 @@ function activeModelExportNote(modelCount: number): string {
     : '';
 }
 
+/** Per `models` map (replaced on every change), so the selector, run on every store update, lists them once. */
+const ionModels = new WeakMap<ReadonlyMap<string, FederatedModel>, boolean>();
+function selectHasIonModel(s: ViewerState): boolean {
+  if (s.models.size === 0) return listIonExportModels(s.models, s.ifcDataStore).length > 0;
+  let has = ionModels.get(s.models);
+  if (has === undefined) ionModels.set(s.models, has = listIonExportModels(s.models, null).length > 0);
+  return has;
+}
+
 export function useExportCommands(surface: ExportSurface) {
   const { t } = useTranslation();
   // Flags, not the store's objects: a closure made in this hook shares its render's scope, and the palette's
-  // subscribed render outlives a reopen, so a captured `models` or `ifcDataStore` held the previous model (L16).
+  // subscribed render outlives a reopen, so a captured `models` or `ifcDataStore` held the previous model (#12073).
   const hasDataStore = useViewerStore((s) => Boolean(s.ifcDataStore));
-  const hasCsvSource = useViewerStore((s) => (s.ifcDataStore?.source.byteLength ?? 0) > 0);
-  const hasIonModel = useViewerStore((s) => listIonExportModels(s.models, s.ifcDataStore).length > 0);
-  const modelCount = useViewerStore(selectModelCount);
+  const hasIonModel = useViewerStore(selectHasIonModel);
   // Same rule as `useFileCommands.hasModelsLoaded`: federated sessions fill
   // `models` and leave the legacy single-model `geometryResult` null.
   const hasModelsLoaded = useViewerStore(selectHasModelsLoaded);
@@ -109,8 +116,6 @@ export function useExportCommands(surface: ExportSurface) {
    * are unaffected — they go through their own dialogs, which handle the
    * federation themselves.
    */
-  const activeModelOnlyNote = activeModelExportNote(modelCount);
-
   const handleExportCSV = useCallback(async (type: CsvExportType) => {
     const state = useViewerStore.getState();
     const sourceStore = state.ifcDataStore;
@@ -137,21 +142,23 @@ export function useExportCommands(surface: ExportSurface) {
   }, [surface]);
 
   const handleExportJSON = useCallback(() => {
-    const { ifcDataStore, activeModelId, getMutationView } = useViewerStore.getState();
+    const state = useViewerStore.getState();
+    const { ifcDataStore, activeModelId, getMutationView } = state;
     if (!ifcDataStore) return;
     try {
+      const activeModelOnlyNote = activeModelExportNote(selectModelCount(state));
       // One row builder for both JSON exports; the model as edited (#5249).
       const entities = buildCommandPaletteJsonEntities(ifcDataStore, activeModelId ? getMutationView(activeModelId) : null);
 
       const json = JSON.stringify({ entities }, null, 2);
-      downloadFile(json, modelExportFilename(activeModelName(useViewerStore.getState()), 'json', '_data'), 'application/json');
+      downloadFile(json, modelExportFilename(activeModelName(state), 'json', '_data'), 'application/json');
       trackExportCompleted({ format: 'json', surface, row_count: entities.length });
       toast.success(`Exported ${entities.length} entities as JSON${activeModelOnlyNote}`);
     } catch (err) {
       console.error('JSON export failed:', err);
       toast.error(`JSON export failed: ${err instanceof Error ? err.message : 'Unknown error'}`);
     }
-  }, [activeModelOnlyNote, surface]);
+  }, [surface]);
 
   const handleScreenshot = useCallback(async () => {
     try {
@@ -194,8 +201,6 @@ export function useExportCommands(surface: ExportSurface) {
   );
 
   return {
-    /** The CSV exports' source bytes are there (`handleExportCSV` returns silently without them). */
-    hasCsvSource,
     canExport,
     commands,
     handleExportCSV,

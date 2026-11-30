@@ -5,7 +5,7 @@
 /**
  * The drain's queue listener outlives the render that subscribed it (until the next device recovery).
  * Made inside the hook it shared that render's scope and kept its `params` alive: the geometry of the
- * model shown at the last recovery stayed in memory across every reopen after it (lane L16 heap
+ * model shown at the last recovery stayed in memory across every reopen after it (#12073: heap
  * snapshot: instanced shard listener -> hook scope -> params.geometry).
  */
 import '@/test/setup-dom.js';
@@ -26,7 +26,8 @@ const renderer = {
   requestRender: () => {},
 } as unknown as Renderer;
 
-function Viewport({ epoch, geometry }: { epoch: number; geometry: MeshData[] | null }) {
+type Props = { epoch: number; geometry: MeshData[] | null };
+function Viewport({ epoch, geometry }: Props) {
   useInstancedShardDrain({
     rendererRef: useRef(renderer), isInitialized: true, gpuRecoveryEpoch: epoch, geometryKernel: 'exact', geometry,
     cameraFittedRef: useRef(false), cameraSnapshotRef: useRef(null),
@@ -36,7 +37,6 @@ function Viewport({ epoch, geometry }: { epoch: number; geometry: MeshData[] | n
   return null;
 }
 
-type Props = { epoch: number; geometry: MeshData[] | null };
 let show: (props: Props) => void = () => { throw new Error('not mounted'); };
 function Host() {
   const [props, setProps] = useState<Props>({ epoch: 0, geometry: null });

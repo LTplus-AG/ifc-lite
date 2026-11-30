@@ -25,6 +25,7 @@ import { useTranslation } from '@/i18n';
 import { toast } from '@/components/ui/toast';
 import type { ExportSurface } from '@/lib/analytics-export-events';
 import type { CsvExportType, ExportCommandId, ExportDialogComponent } from './toolbar/export-commands';
+import { useViewerStore } from '@/store';
 import { useExportCommands } from './toolbar/useExportCommands';
 
 /**
@@ -69,7 +70,7 @@ function AutoOpenTrigger({ ref, ...props }: React.ComponentProps<'button'>) {
 export function useExportRunner(surface: ExportSurface = 'palette') {
   const { t } = useTranslation();
   const {
-    hasCsvSource, commands, handleExportCSV, runExportAction, extensionExporters, extensionExportRunning, runExtensionExporter,
+    commands, handleExportCSV, runExportAction, extensionExporters, extensionExportRunning, runExtensionExporter,
   } = useExportCommands(surface);
   // `nonce` remounts the dialog so a repeat request opens it again.
   const [requested, setRequested] = useState<{ Dialog: ExportDialogComponent; nonce: number } | null>(null);
@@ -84,7 +85,7 @@ export function useExportRunner(surface: ExportSurface = 'palette') {
     if (!resolved) throw new Error(`Unregistered export command: ${request.id}`);
     // The toolbars disable these rows; the palette cannot, so it says why instead.
     // CSV also needs source bytes: `handleExportCSV` returns silently without them.
-    const noCsvSource = request.id === 'csv' && !hasCsvSource;
+    const noCsvSource = request.id === 'csv' && !useViewerStore.getState().ifcDataStore?.source?.byteLength;
     if (resolved.disabled || noCsvSource) {
       toast.info(t(resolved.disabledReasonKey ?? 'commandPalette.export.unavailable'));
       return;
@@ -98,7 +99,7 @@ export function useExportRunner(surface: ExportSurface = 'palette') {
     } else {
       runExportAction(command.action);
     }
-  }, [hasCsvSource, commands, handleExportCSV, runExportAction, extensionExportRunning, runExtensionExporter, t]);
+  }, [commands, handleExportCSV, runExportAction, extensionExportRunning, runExtensionExporter, t]);
 
   const dialog = requested
     ? <requested.Dialog key={requested.nonce} surface={surface} trigger={<AutoOpenTrigger />} />

@@ -1162,7 +1162,7 @@ describe('compact pages take the decisions of the bucket batches they stand in f
     assert.equal(on.getCompactStats()?.decodes.shared ?? 0, 0);
   });
 
-  it('come back after a device loss with every page an edit left, not judged afresh against the edit (L16)', async () => {
+  it('come back after a device loss with every page an edit left, not judged afresh against the edit (#12073)', async () => {
     const on = await lodScene(true), gpu = fakeGpu();
     upload(on, gpu, compactBatch([{ expressId: 1, at: [2, 0, 0], size: 1, color: GREY }, { expressId: 2, at: [4, 0, 0], size: 1, color: GREY }, { expressId: 3, at: [2, 0, 0], size: 1, color: RED }]));
     settle(on, gpu);
@@ -1177,7 +1177,7 @@ describe('compact pages take the decisions of the bucket batches they stand in f
     assert.equal(on.getCompactStats()?.decodes.shared ?? 0, 0);
   });
 
-  it('judge pages lost mid-stream afresh at their upload to the next device (L16)', async () => {
+  it('judge pages lost mid-stream afresh at their upload to the next device (#12073)', async () => {
     const on = await lodScene(true), gpu = fakeGpu();
     const flat: MeshData = {
       expressId: 9, modelIndex: 0, color: GREY,
@@ -1189,6 +1189,34 @@ describe('compact pages take the decisions of the bucket batches they stand in f
     settle(on, next);
     assert.deepEqual(entitiesOf(pages(on)), [3], 'the grey group still joins the bucket its f32 mesh opened');
     assert.equal(on.getCompactStats()?.decodes.shared, 1);
+  });
+
+  it('judge an all-compact stream lost before its end when that stream ends on the next device (#12073)', async () => {
+    const on = await lodScene(true), gpu = fakeGpu();
+    on.setSpatialChunking(null); // 66 m apart: one bucket batch, wider than the u16 lattice range
+    upload(on, gpu, [...compactBatch([{ expressId: 1, at: [-10, 0, 0], size: 1, color: GREY }]), ...compactBatch([{ expressId: 2, at: [55, 0, 0], size: 1, color: GREY }], 1)]);
+    on.prepareDeviceRecovery(); // pages drawn, not yet judged: no fragment marks the stream
+    const next = fakeGpu();
+    settle(on, next);
+    assert.equal(pages(on).length, 0, 'the stream end still moves the exact group');
+    assert.equal(on.getCompactStats()?.decodes.exact, 2);
+  });
+
+  it('still restore the judged pages when the first upload to the next device dies part-way (#12073)', async () => {
+    const on = await lodScene(true), gpu = fakeGpu();
+    upload(on, gpu, compactBatch([{ expressId: 1, at: [2, 0, 0], size: 1, color: GREY }, { expressId: 2, at: [4, 0, 0], size: 1, color: GREY }, { expressId: 3, at: [2, 0, 0], size: 1, color: RED }]));
+    settle(on, gpu);
+    assert.equal(on.translateMeshesForEntity(1, [0.25, 0, 0]), true);
+    flushAll(on, gpu);
+    on.prepareDeviceRecovery();
+    const next = fakeGpu(), write = next.device.queue.writeBuffer;
+    next.device.queue.writeBuffer = () => { throw new Error('device lost'); };
+    assert.throws(() => on.flushPending(next.device, next.pipeline, 0), /device lost/);
+    on.prepareDeviceRecovery();
+    next.device.queue.writeBuffer = write;
+    flushAll(on, next);
+    assert.deepEqual(entitiesOf(pages(on)), [2, 3], 'the edited bucket decodes no other mesh of its group');
+    assert.equal(on.getCompactStats()?.decodes.shared ?? 0, 0);
   });
 
   it('leave a group paged at the end of a stream an edit of it ran during (#11606)', async () => {

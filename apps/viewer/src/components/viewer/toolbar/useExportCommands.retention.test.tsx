@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * The command palette keeps `useExportCommands` mounted, and a render of it can outlive a reopen (lane L16
+ * The command palette keeps `useExportCommands` mounted, and a render of it can outlive a reopen (#12073:
  * heap snapshot after a GLB export and a reopen: settled store listener -> palette selector -> the hook's
  * render scope -> `models` -> the previous model's geometry). The hook's closures share that scope, so it
  * must hold flags only, never the store's models or data store.

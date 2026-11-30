@@ -47,7 +47,7 @@ export class SceneCompact {
   /** The pages' LOD build under way (compact-lod.ts), a slice per `drain`; null when none. */
   private lod: PageLodBuild | null = null;
   private retired: Set<MeshData> | 'all' | null = null; // retired since the last build ('all': one was dropped): a drain builds their pages again
-  /** Pages fill outside a stream (a device loss, a queue that outlived its stream): trimmed at the drain that uploads them ('restore': as judged before, `onDeviceLost`). */
+  /** Pages fill outside a stream (a device loss, a queue that outlived its stream): trimmed at the drain that uploads them ('restore': as judged before, `requeuePages`). */
   private trimAfterDrain: false | 'judge' | 'restore' = false;
   private editPieces = new WeakSet<MeshData>();
   private arrivals = new Set<string>();
@@ -148,7 +148,7 @@ export class SceneCompact {
     for (const mesh of this.queue) (this.pageable(mesh, mode) ? queue : decoded).push(mesh);
     this.queue = [];
     if (queue.length === 0) {
-      const trim = this.store.untrimmed ? this.trimAfterDrain : false; // nothing paged: this stream's pages are trimmed now
+      const trim = this.store.untrimmed && this.trimAfterDrain; // nothing paged: this stream's pages are trimmed now
       this.trimAfterDrain = false; // (a later stream's are its own to trim)
       this.toBuckets(decoded);
       if (trim) this.trim(device, trim === 'restore' ? 'all' : undefined);
@@ -179,8 +179,7 @@ export class SceneCompact {
     // After the pages: a throw here (a bucket's GPU build) leaves these in their buckets, pending, and the pages drawn.
     // Before the trim: its shared-bucket check (compact-lod.ts) must find them.
     this.toBuckets(decoded);
-    const owed = this.trimAfterDrain;
-    if (owed) { this.trimAfterDrain = false; this.trim(device, owed === 'restore' ? 'all' : undefined); }
+    const owed = this.trimAfterDrain; if (owed) { this.trimAfterDrain = false; this.trim(device, owed === 'restore' ? 'all' : undefined); }
     return true;
   }
   /** The models drawn from pages, or queued for them (a requeue after a device loss): they keep the frame their pages draw in (compact-frames.ts). */
@@ -360,20 +359,19 @@ export class SceneCompact {
   }
 
   /**
-   * The GPU device is lost, and every page with it. The paged meshes are queued again, still compact, and upload to
-   * the next device at its first `drain`. Nothing here touches the lost device. Settled pages (no stream, nothing
-   * queued or owed a judgment) keep their verdicts: judged afresh, an edit since (a recolour, a move) that put a mesh
-   * in its bucket would decode the rest of its group, which the edit itself never does.
+   * The GPU device is lost, and every page with it. The paged meshes are
+   * queued again, still compact, and upload to the next device at its first
+   * `drain`. Nothing here touches the lost device.
    */
   onDeviceLost(): void {
     if (this.members.size === 0 && this.store.size === 0) return;
-    const settled = this.trimAfterDrain === 'restore' || (!this.streaming && !this.trimAfterDrain && this.queue.length === 0);
     this.requeuePages(false);
-    if (settled) this.trimAfterDrain = 'restore';
   }
 
-  /** Every paged mesh back in the queue, still compact, and no page left. */
+  /** Every paged mesh back in the queue, still compact, and no page left. Settled pages (trimmed, no stream, nothing queued or owed a judgment) come back
+   *  with their verdicts: judged afresh, an edit since (a recolour, a move) that put a mesh in its bucket would decode the rest of its group. */
   private requeuePages(release: boolean): void {
+    const settled = this.trimAfterDrain === 'restore' || (!this.streaming && !this.trimAfterDrain && this.queue.length === 0 && !this.store.untrimmed);
     forgetRegistrations(this.scene.meshDataMap, new Set(this.members.values()));
     this.queue = [...this.members.keys()].concat(this.queue);
     this.members.clear();
@@ -383,7 +381,7 @@ export class SceneCompact {
     this.gpu = null;
     this.demotionPages.clear(); // it was asked of pages that no longer exist
     this.refused = new WeakSet(); // judged again on the pages they come back to
-    this.trimAfterDrain = 'judge';
+    this.trimAfterDrain = settled ? 'restore' : 'judge';
     this.scene.bumpPickGeometryRevision();
   }
 

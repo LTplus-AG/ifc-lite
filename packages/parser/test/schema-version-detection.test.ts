@@ -4,14 +4,10 @@
 
 /**
  * Coverage for `detectSchemaVersion()` (schema-family.ts), which reads the
- * `FILE_SCHEMA` token out of the STEP header and classifies it via an
- * ordered ladder of `.includes()` checks:
- *
- *   if (headerText.includes('IFC5'))    return 'IFC5';
- *   if (headerText.includes('IFC4X3'))  return 'IFC4X3';
- *   if (headerText.includes('IFC4'))    return 'IFC4';
- *   if (headerText.includes('IFC2X3'))  return 'IFC2X3';
- *   return 'IFC4'; // default fallback
+ * `FILE_SCHEMA` token out of the STEP header and classifies it by an ordered
+ * prefix table (`SCHEMA_PREFIXES`): IFC5, IFC4X4 (an IFC 4.4 draft, read as
+ * IFC4X3), IFC4X3, IFC4, IFC2X3. With no recognised declaration it searches
+ * the first 2000 bytes for the same tokens, else answers IFC4.
  *
  * The ORDER is load-bearing: 'IFC4X3'.includes('IFC4') is true, so the
  * IFC4X3 check must run before the IFC4 check or every IFC4X3 file
@@ -26,7 +22,7 @@
  * `ColumnarParser.parseLite()` entry point, because the whole point of the
  * ladder is what schemaVersion a real caller observes on the resulting store.
  * That is a choice, not a constraint: the function is exported, and
- * `source-header.test.ts` calls it directly.
+ * `schema-family.test.ts` calls it directly.
  *
  * `buildStep()` always emits a FILE_SCHEMA record, but not always a RESOLVABLE
  * one: the `IFC2X2` case below declares a token no prefix matches, so it falls

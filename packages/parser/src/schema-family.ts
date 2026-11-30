@@ -75,7 +75,7 @@ function asciiUpper(text: string): string {
  * sit past the first 2 KB: ISO 10303-21 puts `FILE_SCHEMA` *after* `FILE_NAME`,
  * and a long author or organisation list pushes it out of a small fixed window.
  *
- * Free on the hot path: {@link parseSourceHeader} already runs on every parse,
+ * Free on the hot path: `parseSourceHeader` (`source-header.ts`) already runs on every parse,
  * so nothing extra is scanned. The raw decode below now happens only for a file
  * that declares no schema at all.
  *
@@ -96,13 +96,13 @@ export function detectSchemaVersion(
 
   const src = asSourceBytes(buffer);
   const headerEnd = Math.min(src.byteLength, 2000);
-  // ASCII-only, for the same reason `matchesKeywordAt` is. `toUpperCase()`
-  // maps `ı` (dotless i) to `I`, so a FILE_DESCRIPTION mentioning `ıFC5` chose
-  // IFC5 for a file that never said so. This scan is already a loose
-  // last-resort substring match -- it only runs when no FILE_SCHEMA identifier
-  // resolved at all -- but loose is not a reason to accept a fold 10303-21
-  // does not use. Offsets are not taken from this copy, so a copy is fine here
-  // where it was not in the record scan.
+  // ASCII-only, as the header reader's keyword match (`matchesKeywordAt` in
+  // `step-lexing.ts`) is. `toUpperCase()` maps `ı` (dotless i) to `I`, so a
+  // FILE_DESCRIPTION mentioning `ıFC5` chose IFC5 for a file that never said
+  // so. This scan is a loose last resort -- it only runs when no FILE_SCHEMA
+  // identifier resolved -- but loose is not a reason to accept a fold 10303-21
+  // does not use. No offsets are taken from this text, so folding a copy is
+  // fine.
   const headerText = asciiUpper(src.decodeUtf8(0, headerEnd));
 
   return SCHEMA_PREFIXES.find(([prefix]) => headerText.includes(prefix))?.[1] ?? 'IFC4';

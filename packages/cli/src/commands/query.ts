@@ -39,7 +39,7 @@ export function normalizeTypeName(typeStr: string): string {
 }
 
 export async function queryCommand(args: string[]): Promise<void> {
-  const filePath = positionals(args, QUERY_VALUE_FLAGS)[0] ?? fatal('Usage: ifc-lite query <file.ifc> --type IfcWall [--props] [--limit N]');
+  const filePath = positionals(args, QUERY_VALUE_FLAGS)[0] || fatal('Usage: ifc-lite query <file.ifc> --type IfcWall [--props] [--limit N]');
 
   let type = getFlag(args, '--type');
   const limit = getFlag(args, '--limit');

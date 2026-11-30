@@ -16,7 +16,8 @@ const CORNERS: [(f64, f64); 4] = [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -
 /// Outward normal (local y, local z) of side `k`.
 const SIDE_NORMALS: [(f64, f64); 4] = [(0.0, 1.0), (-1.0, 0.0), (0.0, -1.0), (1.0, 0.0)];
 
-/// Longest miter, in half-widths, a shared joint section may take.
+/// Largest stretch of a shared joint section along its miter (one over the
+/// cosine of half the turn: a turn of about 151°).
 const MAX_MITER_SCALE: f64 = 4.0;
 
 /// Cosine of the largest turn about the span (30°) a member's frame may take
@@ -82,19 +83,23 @@ pub(super) fn tube_mesh(points: &[Point3<f64>], axis: Option<Vector3<f64>>, half
     } else {
         [0].into_iter().chain(splits.iter().copied()).chain([n - 1]).collect()
     };
-    let is_split = |bound: usize| splits.contains(&(bound % n));
+    // A piece ending at a split runs on past the joint by the reach of the
+    // turn's outer corner, half_width x tan(turn / 2) (at most a half-width),
+    // covering the outside of the turn its square end would leave open.
+    let run_on = |joint: usize| {
+        if !splits.contains(&(joint % n)) {
+            return 0.0;
+        }
+        let cos = frames[(joint + n - 1) % n].x.dot(&frames[joint % n].x);
+        let tan_half = if 1.0 + cos <= PARALLEL_EPSILON { 1.0 } else { ((1.0 - cos) / (1.0 + cos)).sqrt() };
+        half_width * tan_half.min(1.0)
+    };
     for piece in bounds.windows(2) {
         let mut piece_points: Vec<_> = (piece[0]..=piece[1]).map(|i| points[i % n]).collect();
         let piece_frames: Vec<_> = (piece[0]..piece[1]).map(|i| frames[i % n]).collect();
-        // A piece ending at a split runs on past the joint, covering the
-        // outside of the turn that its square end would leave open.
-        if is_split(piece[0]) {
-            piece_points[0] -= piece_frames[0].x * half_width;
-        }
-        if is_split(piece[1]) {
-            let end = piece_points.len() - 1;
-            piece_points[end] += piece_frames[end - 1].x * half_width;
-        }
+        let end = piece_points.len() - 1;
+        piece_points[0] -= piece_frames[0].x * run_on(piece[0]);
+        piece_points[end] += piece_frames[end - 1].x * run_on(piece[1]);
         add_tube_piece(&mut mesh, &piece_points, &piece_frames, false, half_width);
     }
     mesh
@@ -158,7 +163,11 @@ fn section(index: usize, points: &[Point3<f64>], frames: &[SpanFrame], closed: b
         };
     }
     let (before, after) = (&frames[(index + frames.len() - 1) % frames.len()], &frames[index]);
-    let offsets = mitered_offsets(before, after, half_width).expect("an unmitered joint is split (`splits_at`)");
+    let Some(offsets) = mitered_offsets(before, after, half_width) else {
+        // An unmitered joint is split (`splits_at`); degrade, never abort.
+        debug_assert!(false, "an unmitered joint reached `section`");
+        return section(0, &[point], std::slice::from_ref(before), false, half_width);
+    };
     Section {
         corners: offsets.map(|offset| point + offset),
         normals: [0, 1, 2, 3].map(|k| {
@@ -178,7 +187,7 @@ pub(super) fn stable_unit_direction(direction: Vector3<f64>) -> Option<Vector3<f
         .abs()
         .max(direction.y.abs())
         .max(direction.z.abs());
-    if scale == 0.0 || !scale.is_finite() {
+    if scale == 0.0 || !direction.iter().all(|c| c.is_finite()) {
         return None;
     }
     let scaled = direction / scale;
@@ -235,7 +244,7 @@ fn span_frame(x: Vector3<f64>, axis: Option<&Vector3<f64>>, previous: Option<&Sp
         .and_then(|previous| reject(&transport(&previous.z, &previous.x, &x).unwrap_or(previous.z), &x))
         .or_else(|| reject(&Vector3::z(), &x))
         .or_else(|| reject(&Vector3::x(), &x))
-        .expect("a unit span is not parallel to both Z and X");
+        .unwrap_or_else(Vector3::x); // unreachable: no unit span is parallel to both Z and X
     SpanFrame { x, y: z.cross(&x), z }
 }
 

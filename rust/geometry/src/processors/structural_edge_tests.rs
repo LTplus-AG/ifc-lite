@@ -183,6 +183,7 @@ fn closed_edge_curve_sense_survives_oriented_edge_resolution() {
 
 #[test]
 fn axis_crossing_keeps_the_square_continuous_along_a_polyline() {
+    // #4206 tube joints, review of #12087.
     // Axis +X projects to (1,-1,0) on the first span and (1,1,0) on the
     // second, so the plain projection turns y from +Z to -Z: the tube would
     // twist half a turn and its outgoing sides would face both ways.
@@ -201,6 +202,7 @@ fn axis_crossing_keeps_the_square_continuous_along_a_polyline() {
 
 #[test]
 fn short_span_after_a_bend_does_not_reverse_its_inside_wall() {
+    // #4206 tube joints, review of #12087.
     // A right-angle bend into a 0.025 leg, and a 150° turn into a 0.1 leg:
     // the miter at the bend reaches past the short leg's end, so mitered its
     // inside wall would run backwards against its normal.
@@ -219,6 +221,7 @@ fn short_span_after_a_bend_does_not_reverse_its_inside_wall() {
 
 #[test]
 fn closed_path_splits_only_at_the_joints_a_short_chamfer_cannot_serve() {
+    // #4206 tube joints, review of #12087.
     // A 2 m square loop with one 0.028 m chamfer at a corner: the two joints
     // of the chamfer split (the loop is walked from the first one), the three
     // square corners stay mitered.
@@ -242,6 +245,7 @@ fn closed_path_splits_only_at_the_joints_a_short_chamfer_cannot_serve() {
 
 #[test]
 fn bends_past_a_quarter_turn_and_reversals_stay_closed_and_outward() {
+    // #4206 tube joints, review of #12087.
     let (c, s) = (100f64.to_radians().cos(), 100f64.to_radians().sin());
     let (c2, s2) = (135f64.to_radians().cos(), 135f64.to_radians().sin());
     let o = Point3::new(0.0, 0.0, 0.0);
@@ -262,6 +266,7 @@ fn bends_past_a_quarter_turn_and_reversals_stay_closed_and_outward() {
 
 #[test]
 fn random_polylines_mesh_closed_outward_tubes() {
+    // #4206 tube joints, review of #12087.
     // A fixed-seed sweep of short polylines (spans 0.02 to 1.02, any turn,
     // with and without an Axis): every tube must be closed with each
     // triangle wound the way its normals face.
@@ -290,6 +295,7 @@ fn random_polylines_mesh_closed_outward_tubes() {
 
 #[test]
 fn near_reversal_on_long_spans_splits_instead_of_growing_a_spike() {
+    // #4206 tube joints, review of #12087.
     // A 177° turn between 10 m spans: the miter would run about 38
     // half-widths past the joint (x near 11.9); split, nothing passes
     // x = 10 by more than the run-on and the section.

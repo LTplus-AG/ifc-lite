@@ -21,6 +21,7 @@ npx @ifc-lite/mcp ./model.ifc --read-only
 
 # HTTP / Streamable HTTP for remote agents. Files are not preloaded over HTTP:
 # each session starts empty and the agent loads models with model_load.
+# MCP 2026-07-28 clients have no session: one server per token holds their models.
 npx @ifc-lite/mcp --transport http --port 8765 --token $API_TOKEN --allow ./models
 
 # Auto-open the WebGL viewer at startup. Add --open to also pop the URL in
@@ -66,7 +67,8 @@ minutes). At capacity it admits a new session only if a slot is free or an
 idle session can be reclaimed without unpublished drafts, active requests,
 or open event streams. Otherwise initialization returns `503
 session-capacity`; an unknown session returns `404 unknown-session` and must
-initialize again. See the [embedding guide](https://github.com/LTplus-AG/ifc-lite/blob/main/docs/guide/mcp.md#programmatic-embedding)
+initialize again. A token's 2026-07-28 server counts toward the same limit
+and follows the same reclaim rule. See the [embedding guide](https://github.com/LTplus-AG/ifc-lite/blob/main/docs/guide/mcp.md#programmatic-embedding)
 for the idle-window and response contract.
 
 `loadIfcModel` returns a model whose `bim.store` supports the existing
@@ -587,11 +589,12 @@ over-limit unpaired connection closes without an error frame (1006).
 
 ## Roadmap
 
-Shipped: stdio + Streamable HTTP transports; query, geometry (bbox, volume,
+Shipped: stdio + Streamable HTTP transports, MCP 2026-07-28 (`server/discover`,
+per-request `_meta`) next to the 2025 revisions; query, geometry (bbox, volume,
 area), clash, IDS validation, mutation, BCF, bSDD, diff, export (IFC, CSV, JSON,
 GLB, OBJ, IFCX), and live viewer control.
 
-Planned: mesh geometry (`geometry_get`) and `raycast` (both need the WASM
+Planned: `subscriptions/listen` for 2026-07-28 clients, mesh geometry (`geometry_get`) and `raycast` (both need the WASM
 geometry pipeline). These tools are registered but currently return
 `UNSUPPORTED_OPERATION`. Also planned: OAuth 2.1 with PKCE and hosted
 multi-tenant deployment, sampling for natural-language descriptions, and public

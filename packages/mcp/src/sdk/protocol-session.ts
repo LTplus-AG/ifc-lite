@@ -7,7 +7,8 @@
  * low-level `Server`, dispatching into the domain module (`MCPServer`).
  *
  * The SDK owns the wire: JSON-RPC framing, the initialize handshake and
- * version negotiation, spec schema validation of every request,
+ * version negotiation (2025 revisions), `server/discover` and the per-request
+ * `_meta` envelope (2026-07-28), spec schema validation of every request,
  * cancellation, and notification encoding. The domain owns what the server
  * means: tool scope and read-only gates, input validation, the error
  * envelope, resources and prompts. This file is the seam between them; the
@@ -27,8 +28,6 @@ import {
 } from '@modelcontextprotocol/server';
 import {
   JsonRpcErrorCode,
-  SUPPORTED_PROTOCOL_VERSIONS,
-  PROTOCOL_VERSION,
   type CallToolParams,
   type CallToolResult,
   type GetPromptParams,
@@ -48,6 +47,7 @@ import { RequestError } from '../protocol/jsonrpc.js';
 import type { Logger, ProgressReporter } from '../context.js';
 import { describeThrown, ToolErrorCode, toolError } from '../errors.js';
 import { LoopbackTransport, type LoopbackSink } from './loopback-transport.js';
+import { LEGACY_VERSIONS, MODERN_VERSIONS, modernCapabilities, type Era } from './era.js';
 
 /** What one tool call gets from the connection that carries it. */
 export interface ToolCallChannel {
@@ -75,9 +75,6 @@ export interface ProtocolDomain {
   getPrompt(params: GetPromptParams): Promise<GetPromptResult>;
   setLogLevel(level: LoggingLevel): void;
 }
-
-/** Oldest last: the SDK offers the first entry when a client asks for a version we do not speak. */
-const NEGOTIABLE_VERSIONS = [PROTOCOL_VERSION, ...[...SUPPORTED_PROTOCOL_VERSIONS].filter((v) => v !== PROTOCOL_VERSION).sort().reverse()];
 
 /** An error our own handler raised (see `guard`): answered with its code as is. */
 class HandlerError extends ProtocolError {}
@@ -114,8 +111,11 @@ class IfcProtocolServer extends Server {
       initializeSettled(): Promise<void>;
       release(id: string | number): (() => void) | undefined;
     },
+    /** A 2026-07-28 instance has no handshake: it is bound to that revision from the start. */
+    revision?: string,
   ) {
     super(info, options);
+    if (revision) this._negotiatedProtocolVersion = revision;
   }
 
   protected override _wrapHandler(
@@ -228,8 +228,9 @@ async function withPlainAbort<T>(source: AbortSignal, fn: (signal: AbortSignal) 
 }
 
 /**
- * One connection. Holds the per-connection protocol state (handshake,
- * resource subscriptions) and forwards domain events to the client.
+ * One connection, or for 2026-07-28 over HTTP one request. Holds the
+ * protocol state (handshake, resource subscriptions; legacy era only) and
+ * forwards domain events to the client.
  */
 export class ProtocolSession {
   private readonly server: IfcProtocolServer;
@@ -237,17 +238,20 @@ export class ProtocolSession {
   private readonly subscriptions = new Set<string>();
   private closed = false;
 
-  constructor(private readonly domain: ProtocolDomain, sink: () => LoopbackSink | null) {
-    const capabilities = domain.capabilities;
-    this.transport = new LoopbackTransport(sink);
+  constructor(private readonly domain: ProtocolDomain, sink: () => LoopbackSink | null, era: Era = 'legacy') {
+    const modern = era === 'modern';
+    const capabilities = modern ? modernCapabilities(domain.capabilities) : domain.capabilities;
+    this.transport = new LoopbackTransport(sink, { handshake: !modern });
     this.server = new IfcProtocolServer(
       { name: domain.name, version: domain.version },
       {
         capabilities: capabilities as Record<string, unknown>,
         instructions: domain.instructions,
-        supportedProtocolVersions: NEGOTIABLE_VERSIONS,
+        // A modern list makes the SDK answer server/discover; it lists only those.
+        supportedProtocolVersions: [...(modern ? MODERN_VERSIONS : LEGACY_VERSIONS)],
       },
       this.transport,
+      modern ? MODERN_VERSIONS[0] : undefined,
     );
     this.server.onerror = (err) => domain.baseLogger.log('warning', 'MCP protocol error', { error: describeThrown(err) });
     this.register(capabilities);
@@ -311,8 +315,9 @@ export class ProtocolSession {
       on('prompts/get', (request) => this.domain.getPrompt(request.params as GetPromptParams));
     }
     if (capabilities.logging) {
-      // Replaces the SDK's handler, which keeps the level per HTTP session id;
-      // ours is one level per connection, and the domain's logger reads it.
+      // Legacy era only (2026-07-28 removed it). Replaces the SDK's handler,
+      // which keeps the level per HTTP session id; ours is one level per
+      // connection, and the domain's logger reads it.
       on('logging/setLevel', (request) => { this.domain.setLogLevel(request.params.level as LoggingLevel); return {}; });
     }
   }

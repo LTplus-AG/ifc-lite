@@ -1,0 +1,268 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Streamable HTTP serving both protocol eras on one endpoint. A 2026-07-28
+ * request carries no session: it is served by one MCPServer per principal,
+ * so the same token sees the models it loaded and another token never does.
+ * 2025 clients keep their Mcp-Session-Id sessions.
+ */
+
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createMCPServer, ToolRegistry, buildDefaultPromptRegistry, buildDefaultResourceRegistry, type MCPServer, type Tool } from '../index.js';
+import type { AuthScope } from '../auth/scope.js';
+import { BearerTokenAuth, HttpTransport, type SessionFactory } from './http.js';
+
+const MODERN = '2026-07-28';
+const ALICE: AuthScope = { scopes: ['read', 'mutate'], user: 'alice' };
+const MALLORY: AuthScope = { scopes: ['read', 'mutate'], user: 'mallory' };
+
+const MODEL = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('m','2026',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1= IFCPROJECT('PROJ00000000000000000X',$,'Proj',$,$,$,$,(#20),#30);
+#20= IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#21,$);
+#21= IFCAXIS2PLACEMENT3D(#22,$,$);
+#22= IFCCARTESIANPOINT((0.,0.,0.));
+#30= IFCUNITASSIGNMENT((#31));
+#31= IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#70= IFCWALL('WALL00000000000000000X',$,'Wall',$,$,$,$,'tag',$);
+ENDSEC;
+END-ISO-10303-21;
+`;
+
+const meta = (extra: Record<string, unknown> = {}) => ({
+  'io.modelcontextprotocol/protocolVersion': MODERN,
+  'io.modelcontextprotocol/clientCapabilities': {},
+  'io.modelcontextprotocol/clientInfo': { name: 'http-modern', version: '1' },
+  ...extra,
+});
+
+let nextId = 1;
+function modernBody(method: string, params: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) {
+  return JSON.stringify({ jsonrpc: '2.0', id: nextId++, method, params: { ...params, _meta: meta(extra) } });
+}
+
+interface Fixture {
+  transport: HttpTransport;
+  port: number;
+  builds: Array<{ scope: AuthScope; sessionId: string; server: MCPServer }>;
+}
+
+async function start(opts: { maxSessions?: number; dir?: string; tools?: () => ToolRegistry } = {}): Promise<Fixture> {
+  const builds: Fixture['builds'] = [];
+  const factory: SessionFactory = {
+    build: (scope, sessionId) => {
+      const server = opts.tools
+        ? createMCPServer({ version: '0', scope, sessionId, tools: opts.tools(), resources: buildDefaultResourceRegistry(), prompts: buildDefaultPromptRegistry() })
+        : createMCPServer({ version: '0', scope, sessionId, config: opts.dir ? { allowedPaths: [opts.dir] } : undefined });
+      builds.push({ scope, sessionId, server });
+      return server;
+    },
+  };
+  const transport = new HttpTransport({
+    port: 0,
+    host: '127.0.0.1',
+    authenticator: new BearerTokenAuth(new Map([['alice-token', ALICE], ['mallory-token', MALLORY]])),
+    sessionFactory: factory,
+    maxSessions: opts.maxSessions,
+  });
+  await transport.listen();
+  return { transport, port: transport.port() as number, builds };
+}
+
+function post(port: number, token: string, body: string, headers: Record<string, string> = {}, signal?: AbortSignal): Promise<Response> {
+  return fetch(`http://127.0.0.1:${port}/`, {
+    method: 'POST',
+    body,
+    signal,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+      Accept: 'application/json, text/event-stream',
+      'MCP-Protocol-Version': MODERN,
+      ...headers,
+    },
+  });
+}
+
+type Json = { result?: Record<string, unknown> & { structuredContent?: Record<string, unknown> }; error?: { code: number; message: string; data?: unknown } };
+
+async function call(port: number, token: string, name: string, args: Record<string, unknown> = {}): Promise<Json> {
+  const res = await post(port, token, modernBody('tools/call', { name, arguments: args }), { 'Mcp-Method': 'tools/call', 'Mcp-Name': name });
+  expect(res.status).toBe(200);
+  return res.json() as Promise<Json>;
+}
+
+describe('HttpTransport: 2026-07-28 requests', () => {
+  let f: Fixture;
+  let dir: string;
+
+  beforeEach(async () => {
+    dir = await realpath(await mkdtemp(join(tmpdir(), 'mcp-http-eras-')));
+    f = await start({ dir });
+  });
+  afterEach(async () => {
+    await f.transport.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it('answers server/discover without a session and mints no Mcp-Session-Id', async () => {
+    const res = await post(f.port, 'alice-token', modernBody('server/discover'), { 'Mcp-Method': 'server/discover' });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('mcp-session-id')).toBeNull();
+    expect(res.headers.get('content-type')).toContain('application/json');
+    const body = await res.json() as Json;
+    expect(body.result?.supportedVersions).toEqual([MODERN]);
+  });
+
+  it('the same token shares loaded models across requests; another token never sees them', async () => {
+    const file = join(dir, 'building.ifc');
+    await writeFile(file, MODEL, 'utf-8');
+    const loaded = await call(f.port, 'alice-token', 'model_load', { file_path: file, model_id: 'alice-model' });
+    expect(loaded.result?.isError).not.toBe(true);
+    // A later request of the same principal finds the model by id.
+    const again = await call(f.port, 'alice-token', 'model_list');
+    expect(JSON.stringify(again.result?.structuredContent)).toContain('alice-model');
+    // A different principal has its own server: no model, and no way to name Alice's.
+    const other = await call(f.port, 'mallory-token', 'model_list');
+    expect(JSON.stringify(other.result?.structuredContent)).not.toContain('alice-model');
+    const peek = await call(f.port, 'mallory-token', 'model_info', { model_id: 'alice-model' });
+    expect(peek.result?.isError).toBe(true);
+    expect(f.builds.map((b) => b.scope.user)).toEqual(['alice', 'mallory']);
+  });
+
+  it('a 2025 session and a principal server are separate, and 2025 still works', async () => {
+    const init = await post(f.port, 'alice-token', JSON.stringify({
+      jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'old', version: '0' } },
+    }), { 'MCP-Protocol-Version': '2025-11-25', Accept: 'application/json' });
+    expect(init.status).toBe(200);
+    const sid = init.headers.get('mcp-session-id');
+    expect(sid).toBeTruthy();
+    expect(((await init.json()) as Json).result?.protocolVersion).toBe('2025-11-25');
+    const setLevel = await post(f.port, 'alice-token', JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'logging/setLevel', params: { level: 'info' } }), {
+      'Mcp-Session-Id': sid as string, 'MCP-Protocol-Version': '2025-11-25', Accept: 'application/json',
+    });
+    expect(((await setLevel.json()) as Json).result).toEqual({});
+    // A 2026-07-28 request that carries the session id anyway is served statelessly, by a different server.
+    const modern = await post(f.port, 'alice-token', modernBody('tools/list'), { 'Mcp-Session-Id': sid as string });
+    expect(modern.status).toBe(200);
+    expect(modern.headers.get('mcp-session-id')).toBeNull();
+    expect(f.builds).toHaveLength(2);
+    expect(f.builds[0].server).not.toBe(f.builds[1].server);
+  });
+
+  it('answers logging/setLevel with HTTP 404 and -32601', async () => {
+    const res = await post(f.port, 'alice-token', modernBody('logging/setLevel', { level: 'debug' }), { 'Mcp-Method': 'logging/setLevel' });
+    expect(res.status).toBe(404);
+    expect(((await res.json()) as Json).error?.code).toBe(-32601);
+  });
+
+  it('rejects mismatched headers, incomplete envelopes and unknown revisions with 400', async () => {
+    const mismatch = await post(f.port, 'alice-token', modernBody('tools/list'), { 'Mcp-Method': 'tools/call' });
+    expect(mismatch.status).toBe(400);
+    expect(((await mismatch.json()) as Json).error?.code).toBe(-32020);
+    const versionMismatch = await post(f.port, 'alice-token', modernBody('tools/list'), { 'MCP-Protocol-Version': '2025-11-25' });
+    expect(versionMismatch.status).toBe(400);
+    const incomplete = await post(f.port, 'alice-token', JSON.stringify({ jsonrpc: '2.0', id: 9, method: 'tools/list', params: {} }));
+    expect(incomplete.status).toBe(400);
+    expect(((await incomplete.json()) as Json).error?.code).toBe(-32602);
+    const unknown = await post(f.port, 'alice-token', modernBody('tools/list', {}, { 'io.modelcontextprotocol/protocolVersion': '2099-01-01' }), { 'MCP-Protocol-Version': '2099-01-01' });
+    expect(unknown.status).toBe(400);
+    expect(((await unknown.json()) as Json).error).toMatchObject({ code: -32022, data: { requested: '2099-01-01' } });
+    expect(f.builds).toHaveLength(0);
+  });
+
+  it('accepts a notification with 202 and builds nothing', async () => {
+    const res = await post(f.port, 'alice-token', JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 1, _meta: meta() } }));
+    expect(res.status).toBe(202);
+    expect(await res.text()).toBe('');
+    expect(f.builds).toHaveLength(0);
+  });
+
+  it('answers GET and DELETE without a session with 405', async () => {
+    for (const method of ['GET', 'DELETE']) {
+      const res = await fetch(`http://127.0.0.1:${f.port}/`, { method, headers: { Authorization: 'Bearer alice-token', 'MCP-Protocol-Version': MODERN } });
+      expect(res.status, method).toBe(405);
+    }
+  });
+
+  it('refuses without a token, before building anything', async () => {
+    const res = await post(f.port, 'nobody', modernBody('server/discover'));
+    expect(res.status).toBe(401);
+    expect(f.builds).toHaveLength(0);
+  });
+});
+
+describe('HttpTransport: 2026-07-28 principal servers', () => {
+  it('concurrent first requests of one principal build one server', async () => {
+    const f = await start();
+    try {
+      const replies = await Promise.all([1, 2, 3, 4].map(() => post(f.port, 'alice-token', modernBody('tools/list'))));
+      expect(replies.map((r) => r.status)).toEqual([200, 200, 200, 200]);
+      expect(f.builds).toHaveLength(1);
+    } finally { await f.transport.close(); }
+  });
+
+  it('counts against maxSessions: at the cap with nothing idle, a new principal gets 503', async () => {
+    const f = await start({ maxSessions: 1 });
+    try {
+      expect((await post(f.port, 'alice-token', modernBody('tools/list'))).status).toBe(200);
+      const refused = await post(f.port, 'mallory-token', modernBody('tools/list'));
+      expect(refused.status).toBe(503);
+      expect(((await refused.json()) as { error: string }).error).toBe('session-capacity');
+      // Alice's server is still there.
+      expect((await post(f.port, 'alice-token', modernBody('tools/list'))).status).toBe(200);
+      expect(f.builds).toHaveLength(1);
+    } finally { await f.transport.close(); }
+  });
+
+  it('streams progress and the response over SSE when asked for progress, and cancels on disconnect', async () => {
+    let aborted = false;
+    let started: () => void = () => undefined;
+    const running = new Promise<void>((resolve) => { started = resolve; });
+    const tools = () => {
+      const registry = new ToolRegistry();
+      registry.register({
+        name: 'step', description: 'Progress, then done.', scope: 'read', inputSchema: { type: 'object' },
+        handler: (_input, ctx) => { ctx.progress.report(1, 'half', 2); return { content: [{ type: 'text', text: 'done' }] }; },
+      } satisfies Tool);
+      registry.register({
+        name: 'wait', description: 'Waits until cancelled.', scope: 'read', inputSchema: { type: 'object' },
+        handler: (_input, ctx) => new Promise((resolve) => {
+          started();
+          ctx.signal.addEventListener('abort', () => { aborted = true; resolve({ content: [] }); });
+        }),
+      } satisfies Tool);
+      return registry;
+    };
+    const f = await start({ tools });
+    try {
+      const res = await post(f.port, 'alice-token', modernBody('tools/call', { name: 'step', arguments: {} }, { progressToken: 'p' }));
+      expect(res.headers.get('content-type')).toContain('text/event-stream');
+      const events = (await res.text()).trim().split('\n\n').map((frame) => JSON.parse(frame.replace(/^data: /, '')) as { method?: string; result?: { content: unknown } });
+      expect(events[0]).toMatchObject({ method: 'notifications/progress', params: { progressToken: 'p', progress: 1 } });
+      expect(events[1].result?.content).toEqual([{ type: 'text', text: 'done' }]);
+
+      // Without a progress token the answer is plain JSON even though SSE is accepted.
+      const plain = await post(f.port, 'alice-token', modernBody('tools/call', { name: 'step', arguments: {} }));
+      expect(plain.headers.get('content-type')).toContain('application/json');
+
+      const abort = new AbortController();
+      const pending = post(f.port, 'alice-token', modernBody('tools/call', { name: 'wait', arguments: {} }), {}, abort.signal).catch(() => null);
+      await running;
+      abort.abort();
+      await pending;
+      for (let i = 0; i < 50 && !aborted; i++) await new Promise((r) => setTimeout(r, 10));
+      expect(aborted).toBe(true);
+    } finally { await f.transport.close(); }
+  });
+});

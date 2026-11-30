@@ -3,18 +3,20 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Streamable HTTP transport (MCP 2025-11).
+ * Streamable HTTP transport (MCP 2025-03-26 .. 2025-11-25 and 2026-07-28).
  *
  * Single endpoint behaviour:
  *   - POST  /          → submit a JSON-RPC request, return a JSON response
  *                        OR upgrade to SSE for long-running ops with progress.
- *   - GET   /          → open an SSE channel for server-initiated events.
- *   - DELETE /         → end the session.
+ *   - GET   /          → open an SSE channel for server-initiated events (2025).
+ *   - DELETE /         → end the session (2025).
  *
- * Stateless workers identify the session with the `Mcp-Session-Id` header,
- * assigned on first `initialize`. We keep a per-session `MCPServer` instance
- * here in v0.1 (process-local), with hooks to swap in a Redis-backed cache
- * for horizontally scaled deployments.
+ * 2025-era clients identify their session with the `Mcp-Session-Id` header,
+ * assigned on `initialize`; each session has its own `MCPServer`. A
+ * 2026-07-28 request names its revision in `params._meta` and carries no
+ * session: it is served by one `MCPServer` per authenticated principal
+ * (`sameScope`), so requests with the same token share loaded models and
+ * requests with different tokens never do (see `http-stateless.ts`).
  *
  * Auth is intentionally pluggable via the `authenticator` option — the spec
  * says callers must support both bearer tokens and OAuth 2.1; this layer
@@ -22,14 +24,15 @@
  */
 
 import { createServer, IncomingMessage, Server, ServerResponse } from 'node:http';
-import { randomUUID } from 'node:crypto';
 import { JsonRpcMessage } from '../protocol/index.js';
 import { errorResponse, parseMessage } from '../protocol/jsonrpc.js';
 import { JsonRpcErrorCode } from '../protocol/index.js';
 import { MCPServer, OutgoingMessageSink } from '../server.js';
 import { AuthScope } from '../auth/scope.js';
-import { draftCount } from '../tools/layer-store.js';
-import { assertSessionLimits, jsonAnswer, parseHostHeader, pickReclaimable, readBody, sameScope, sendSessionCapacity, sendUnknownSession, writeSse, setCors, DEFAULT_MAX_SESSIONS, DEFAULT_SESSION_IDLE_MS, type SessionCapacityOptions } from './http-helpers.js';
+import { classifyEra } from '../sdk/era.js';
+import { assertSessionLimits, jsonAnswer, parseHostHeader, readBody, sameScope, sendUnknownSession, writeSse, setCors, type SessionCapacityOptions } from './http-helpers.js';
+import { busy, refuseSession, SessionTable, type Session } from './http-sessions.js';
+import { eraHeaders, isModernHeader, serveStateless } from './http-stateless.js';
 
 export interface HttpAuthenticator {
   /**
@@ -41,7 +44,8 @@ export interface HttpAuthenticator {
 
 export interface SessionFactory {
   /**
-   * Build a fresh MCPServer for this session. Called on `initialize`.
+   * Build a fresh MCPServer for this session. Called on `initialize`, and
+   * for the first 2026-07-28 request of a principal that has no server yet.
    *
    * The server MUST be constructed with `sessionId` (i.e.
    * `createMCPServer({ ..., sessionId })`): it keys per-session state —
@@ -68,22 +72,9 @@ export interface HttpTransportOptions extends SessionCapacityOptions {
   allowedOrigins?: string[];
 }
 
-interface Session {
-  id: string;
-  server: MCPServer;
-  scope: AuthScope;
-  sseClients: Set<ServerResponse>;
-  /** Wall-clock ms of the last authorised request, SSE open or close, or request completion. */
-  lastSeen: number;
-  /** Requests being handled right now: a session mid-call is never idle. */
-  inFlight: number;
-}
-
 export class HttpTransport {
   private server: Server;
-  private sessions = new Map<string, Session>();
-  /** Sessions whose factory call is in flight: not yet in `sessions`, but already spoken for. */
-  private building = 0;
+  private sessions: SessionTable;
   private opts: HttpTransportOptions;
   /** Browser Origins permitted to read responses (empty = none). */
   private allowedOrigins: Set<string>;
@@ -113,6 +104,7 @@ export class HttpTransport {
         (h): h is string => Boolean(h),
       ),
     );
+    this.sessions = new SessionTable(opts.sessionFactory, opts, (session) => this.makeSinkFor(session));
     this.server = createServer((req, res) => {
       // Surface unhandled rejections via console.error rather than crashing
       // the process — one bad request must not take down the worker.
@@ -142,11 +134,7 @@ export class HttpTransport {
 
   close(): Promise<void> {
     return new Promise((resolve) => {
-      for (const session of this.sessions.values()) {
-        for (const sseClient of session.sseClients) sseClient.end();
-        session.server.detach();
-      }
-      this.sessions.clear();
+      this.sessions.endAll();
       this.server.close(() => resolve());
     });
   }
@@ -177,13 +165,19 @@ export class HttpTransport {
     }
 
     const sessionId = (req.headers['mcp-session-id'] as string | undefined)?.trim();
+    // 2026-07-28 has no session to stream or end.
+    if ((req.method === 'GET' || req.method === 'DELETE') && !sessionId && isModernHeader(req)) {
+      res.statusCode = 405;
+      res.end('Method Not Allowed');
+      return;
+    }
 
     if (req.method === 'GET') {
       // Open an SSE channel for an existing session. Same identity rule as
       // POST: a leaked Mcp-Session-Id must not let a differently-scoped
       // token attach to the victim's event stream.
       if (!sessionId) { res.statusCode = 400; res.end('Mcp-Session-Id required'); return; }
-      const session = this.sessions.get(sessionId);
+      const session = this.sessions.legacy(sessionId);
       if (!session) return sendUnknownSession(res);
       if (!sameScope(session.scope, scope)) {
         res.statusCode = 403;
@@ -201,13 +195,13 @@ export class HttpTransport {
       // to; a leaked session id alone must not destroy another principal's
       // unpublished work.
       if (sessionId) {
-        const session = this.sessions.get(sessionId);
+        const session = this.sessions.legacy(sessionId);
         if (session && !sameScope(session.scope, scope)) {
           res.statusCode = 403;
           res.end('session scope mismatch');
           return;
         }
-        this.endSession(sessionId);
+        if (session) this.sessions.end(session.id);
       }
       res.statusCode = 204;
       res.end();
@@ -223,7 +217,7 @@ export class HttpTransport {
     // A POST still uploading its body counts as in flight for the session it
     // names (same scope only), so an `initialize` at the cap cannot reclaim it
     // between the headers and the last byte.
-    const named = sessionId ? this.sessions.get(sessionId) : undefined;
+    const named = this.sessions.legacy(sessionId);
     const body = await readBody(req, this.opts.maxBodyBytes ?? 32 * 1024 * 1024, named && sameScope(named.scope, scope) ? named : undefined);
     const message = parseMessage(body);
     if (!message) {
@@ -233,9 +227,27 @@ export class HttpTransport {
       return;
     }
 
+    const route = classifyEra(message, eraHeaders(req));
+    if (route.era === 'rejected') {
+      res.statusCode = route.httpStatus;
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify(route.response));
+      return;
+    }
+    if (route.era === 'modern') {
+      // A 2026-07-28 notification needs nothing from us: cancelling is closing the request's stream.
+      if (!('id' in message)) { res.statusCode = 202; res.end(); return; }
+      // Any Mcp-Session-Id is ignored: this revision has no sessions.
+      const principal = await this.sessions.principal(scope);
+      if (typeof principal === 'string') return refuseSession(res, principal);
+      principal.lastSeen = Date.now();
+      return serveStateless(principal.server, message, req, res, (run) => busy(principal, run));
+    }
+
     let session: Session;
-    if (sessionId && this.sessions.has(sessionId)) {
-      session = this.sessions.get(sessionId) as Session;
+    const live = this.sessions.legacy(sessionId);
+    if (live) {
+      session = live;
       // The session was bound to a specific scope/principal at initialize.
       // A leaked Mcp-Session-Id must NOT be reusable by a caller whose
       // current token has different (narrower OR wider) access — accepting
@@ -262,32 +274,10 @@ export class HttpTransport {
         res.end('Mcp-Session-Id required');
         return;
       }
-      if (!this.makeRoomForSession()) return sendSessionCapacity(res);
-      const newId = randomUUID();
-      // The factory may await, so concurrent initializes would each pass the
-      // capacity check above; count the ones still building.
-      this.building++;
-      let server: MCPServer;
-      try {
-        server = await this.opts.sessionFactory.build(scope, newId);
-      } finally {
-        this.building--;
-      }
-      // A factory that drops the session id would put every HTTP session
-      // on the shared local layer workspace (cross-session reads/writes,
-      // no disposal) — refuse the deployment bug instead of running unsafe.
-      if (server.sessionId !== newId) {
-        res.statusCode = 500;
-        res.setHeader('Content-Type', 'application/json');
-        res.end(JSON.stringify({
-          error: 'sessionFactory must construct the MCPServer with the provided sessionId (createMCPServer({ sessionId }))',
-        }));
-        return;
-      }
-      session = { id: newId, server, scope, sseClients: new Set(), lastSeen: Date.now(), inFlight: 0 };
-      session.server.attach(this.makeSinkFor(session));
-      this.sessions.set(newId, session);
-      res.setHeader('Mcp-Session-Id', newId);
+      const opened = await this.sessions.open(scope);
+      if (typeof opened === 'string') return refuseSession(res, opened);
+      session = opened;
+      res.setHeader('Mcp-Session-Id', session.id);
     }
 
     const accept = (req.headers.accept ?? '').toLowerCase();
@@ -299,7 +289,7 @@ export class HttpTransport {
       res.setHeader('Connection', 'keep-alive');
       // Tracked before the dispatch so a client that leaves mid-call is removed.
       this.trackSse(session, res);
-      const response = await this.dispatch(session, message);
+      const response = await busy(session, () => session.server.handleMessage(message));
       if (res.writableEnded) return;
       if (response) writeSse(res, response);
       else res.end(); // a notification, or a cancelled request: nothing to stream
@@ -307,21 +297,10 @@ export class HttpTransport {
     }
 
     // Plain JSON response (the common case).
-    const response = jsonAnswer(message, await this.dispatch(session, message));
+    const response = jsonAnswer(message, await busy(session, () => session.server.handleMessage(message)));
     res.statusCode = 200;
     res.setHeader('Content-Type', 'application/json');
     res.end(response ? JSON.stringify(response) : '{}');
-  }
-
-  /** Run one message; the session counts as busy until it settles, and active when it does. */
-  private async dispatch(session: Session, message: JsonRpcMessage): Promise<Awaited<ReturnType<MCPServer['handleMessage']>>> {
-    session.inFlight++;
-    try {
-      return await session.server.handleMessage(message);
-    } finally {
-      session.inFlight--;
-      session.lastSeen = Date.now();
-    }
   }
 
   private openSse(session: Session, res: ServerResponse): void {
@@ -342,28 +321,6 @@ export class HttpTransport {
       session.sseClients.delete(res);
       session.lastSeen = Date.now();
     });
-  }
-
-  /**
-   * Whether a new session fits. Live sessions and pending builds both count.
-   * At the cap, only a session that is safe to end (see `pickReclaimable`)
-   * makes room; with none, the answer is no and nothing is ended.
-   */
-  private makeRoomForSession(): boolean {
-    const max = this.opts.maxSessions ?? DEFAULT_MAX_SESSIONS;
-    const need = this.sessions.size + this.building - max + 1;
-    if (need <= 0) return true;
-    const idleMs = this.opts.sessionIdleMs ?? DEFAULT_SESSION_IDLE_MS;
-    for (const id of pickReclaimable(this.sessions, idleMs, need, draftCount)) this.endSession(id);
-    return this.sessions.size + this.building < max;
-  }
-
-  private endSession(sessionId: string): void {
-    const session = this.sessions.get(sessionId);
-    if (!session) return;
-    for (const sse of session.sseClients) sse.end();
-    session.server.detach();
-    this.sessions.delete(sessionId);
   }
 
   private makeSinkFor(session: Session): OutgoingMessageSink {

@@ -10,7 +10,9 @@
  * envelope, the model registry and the viewer. The wire protocol (JSON-RPC
  * framing, initialize and version negotiation, spec schema validation,
  * cancellation, notification encoding) is the official MCP SDK's, reached
- * through the adapter in `sdk/protocol-session.ts`.
+ * through the adapter in `sdk/connection.ts`, which serves each message on
+ * the protocol era it claims (2025 revisions after initialize, 2026-07-28
+ * per request).
  *
  * Transport-agnostic: a transport calls `attach(sink)`, pushes each inbound
  * message through `handleMessage`, writes the returned response, and gets
@@ -35,27 +37,16 @@ import {
   ServerCapabilities,
 } from './protocol/index.js';
 import { errorResponse, isJsonRpcRequest, RequestError } from './protocol/jsonrpc.js';
-import {
-  AuthScope,
-  fullScope,
-  modelAllowed,
-} from './auth/scope.js';
+import { AuthScope, fullScope, modelAllowed } from './auth/scope.js';
 import { ClientLogForwarder } from './client-logging.js';
 import { SERVER_INSTRUCTIONS } from './server-instructions.js';
 import { fitOutputSchema, missingToolScope, toCatalogEntry, toToolDefinition, visibleTools } from './tool-catalog.js';
-import {
-  DEFAULT_CONFIG,
-  InMemoryModelRegistry,
-  Logger,
-  ModelRegistry,
-  SILENT_LOGGER,
-  ServerConfig,
-  ToolContext,
-} from './context.js';
+import { DEFAULT_CONFIG, InMemoryModelRegistry, Logger, ModelRegistry, SILENT_LOGGER, ServerConfig, ToolContext } from './context.js';
 import { ToolExecutionError, ToolErrorCode, toolError } from './errors.js';
 import { PromptRegistry } from './prompts/types.js';
 import { ResourceRegistry } from './resources/types.js';
-import { ProtocolSession, type ProtocolDomain, type ToolCallChannel } from './sdk/protocol-session.js';
+import { ProtocolConnection } from './sdk/connection.js';
+import type { ProtocolDomain, ToolCallChannel } from './sdk/protocol-session.js';
 import { disposeSessionResources } from './session-cleanup.js';
 import { ToolRegistry } from './tools/types.js';
 import { withScanHint } from './tools/util.js';
@@ -113,8 +104,8 @@ export class MCPServer implements ProtocolDomain {
   private sink: OutgoingMessageSink | null = null;
   /** Set by detach until the next attach: a detached server opens no new connection. */
   private detached = false;
-  /** The live MCP connection; built on first use. */
-  private session: ProtocolSession | null = null;
+  /** The live MCP connection, both protocol eras; built on first use. */
+  private session: ProtocolConnection | null = null;
   /** Models resources/list last showed; list_changed goes out only when they change. */
   private listedModels = '';
   private unsubscribeRegistry: (() => void) | undefined;
@@ -229,14 +220,18 @@ export class MCPServer implements ProtocolDomain {
    * through the attached sink, not the return value.
    */
   async handleMessage(message: JsonRpcMessage): Promise<JsonRpcResponse | null> {
-    // A request racing detach (an HTTP session ended mid-POST) must not reopen the connection.
-    if (!this.detached) return this.protocol().deliver(message);
-    return isJsonRpcRequest(message) ? errorResponse(message.id, JsonRpcErrorCode.InternalError, 'The server was detached from its connection') : null;
+    return this.serve((connection) => connection.deliver(message), message);
   }
 
-  private protocol(): ProtocolSession {
-    this.session ??= new ProtocolSession(this, () => this.sink);
-    return this.session;
+  /** A sessionless 2026-07-28 request (HTTP): its progress goes to `sink`, aborting `signal` cancels it. */
+  async handleStateless(message: JsonRpcMessage, sink: OutgoingMessageSink | null, signal: AbortSignal): Promise<JsonRpcResponse | null> {
+    return this.serve((connection) => connection.deliverStateless(message, sink, signal), message);
+  }
+
+  private serve(run: (connection: ProtocolConnection) => Promise<JsonRpcResponse | null>, message: JsonRpcMessage): Promise<JsonRpcResponse | null> | JsonRpcResponse | null {
+    // A request racing detach (an HTTP session ended mid-POST) must not reopen the connection.
+    if (!this.detached) return run(this.session ??= new ProtocolConnection(this, () => this.sink));
+    return isJsonRpcRequest(message) ? errorResponse(message.id, JsonRpcErrorCode.InternalError, 'The server was detached from its connection') : null;
   }
 
   // ────────────────────────────────────────────────────────────────────────

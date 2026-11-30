@@ -1,0 +1,141 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * The `MCPServer`s the HTTP transport holds: 2025 sessions by
+ * `Mcp-Session-Id`, and one 2026-07-28 server per principal (see
+ * `http-stateless.ts`). Both kinds count against `maxSessions` and are
+ * reclaimed by the same idle rule.
+ */
+
+import { randomUUID } from 'node:crypto';
+import type { ServerResponse } from 'node:http';
+import type { AuthScope } from '../auth/scope.js';
+import type { MCPServer, OutgoingMessageSink } from '../server.js';
+import { draftCount } from '../tools/layer-store.js';
+import { pickReclaimable, sameScope, sendSessionCapacity, DEFAULT_MAX_SESSIONS, DEFAULT_SESSION_IDLE_MS, type SessionCapacityOptions } from './http-helpers.js';
+import type { SessionFactory } from './http.js';
+
+export interface Session {
+  id: string;
+  server: MCPServer;
+  scope: AuthScope;
+  sseClients: Set<ServerResponse>;
+  /** Wall-clock ms of the last authorised request, SSE open or close, or request completion. */
+  lastSeen: number;
+  /** Requests being handled right now: a session mid-call is never idle. */
+  inFlight: number;
+  /** A principal's 2026-07-28 server: it has no id on the wire, and no 2025 request reaches it. */
+  stateless: boolean;
+}
+
+/** Why no session was opened: the session cap (503), or a factory that dropped the session id (500). */
+type Refusal = 'capacity' | 'bad-factory';
+
+export class SessionTable {
+  private readonly sessions = new Map<string, Session>();
+  /** Sessions whose factory call is in flight: not yet in `sessions`, but already spoken for. */
+  private building = 0;
+  /** Principal servers being built: concurrent first requests of one principal share the build. */
+  private principalBuilds: Array<{ scope: AuthScope; session: Promise<Session | Refusal> }> = [];
+
+  constructor(
+    private readonly factory: SessionFactory,
+    private readonly limits: SessionCapacityOptions,
+    private readonly sinkFor: (session: Session) => OutgoingMessageSink,
+  ) {}
+
+  /** A 2025 session by id; a principal's 2026-07-28 server is never reachable that way. */
+  legacy(id: string | undefined): Session | undefined {
+    const session = id ? this.sessions.get(id) : undefined;
+    return session?.stateless ? undefined : session;
+  }
+
+  /** A new 2025 session for `initialize`. */
+  open(scope: AuthScope): Promise<Session | Refusal> {
+    return this.build(scope, false);
+  }
+
+  /** The 2026-07-28 server for this principal, built on first use. */
+  principal(scope: AuthScope): Promise<Session | Refusal> {
+    for (const session of this.sessions.values()) {
+      if (session.stateless && sameScope(session.scope, scope)) return Promise.resolve(session);
+    }
+    const pending = this.principalBuilds.find((b) => sameScope(b.scope, scope));
+    if (pending) return pending.session;
+    const entry = { scope, session: this.build(scope, true) };
+    this.principalBuilds.push(entry);
+    const done = () => { this.principalBuilds = this.principalBuilds.filter((b) => b !== entry); };
+    entry.session.then(done, done);
+    return entry.session;
+  }
+
+  end(id: string): void {
+    const session = this.sessions.get(id);
+    if (!session) return;
+    for (const sse of session.sseClients) sse.end();
+    session.server.detach();
+    this.sessions.delete(id);
+  }
+
+  endAll(): void {
+    for (const id of this.sessions.keys()) this.end(id);
+  }
+
+  private async build(scope: AuthScope, stateless: boolean): Promise<Session | Refusal> {
+    if (!this.makeRoom()) return 'capacity';
+    const id = randomUUID();
+    // The factory may await, so concurrent opens would each pass the
+    // capacity check above; count the ones still building.
+    this.building++;
+    let server: MCPServer;
+    try {
+      server = await this.factory.build(scope, id);
+    } finally {
+      this.building--;
+    }
+    // A factory that drops the session id would put every HTTP session
+    // on the shared local layer workspace (cross-session reads/writes,
+    // no disposal) — refuse the deployment bug instead of running unsafe.
+    if (server.sessionId !== id) return 'bad-factory';
+    const session: Session = { id, server, scope, sseClients: new Set(), lastSeen: Date.now(), inFlight: 0, stateless };
+    server.attach(this.sinkFor(session));
+    this.sessions.set(id, session);
+    return session;
+  }
+
+  /**
+   * Whether a new session fits. Live sessions and pending builds both count.
+   * At the cap, only a session that is safe to end (see `pickReclaimable`)
+   * makes room; with none, the answer is no and nothing is ended.
+   */
+  private makeRoom(): boolean {
+    const max = this.limits.maxSessions ?? DEFAULT_MAX_SESSIONS;
+    const need = this.sessions.size + this.building - max + 1;
+    if (need <= 0) return true;
+    const idleMs = this.limits.sessionIdleMs ?? DEFAULT_SESSION_IDLE_MS;
+    for (const id of pickReclaimable(this.sessions, idleMs, need, draftCount)) this.end(id);
+    return this.sessions.size + this.building < max;
+  }
+}
+
+/** Run one request; the session counts as busy until it settles, and active when it does. */
+export async function busy<R>(session: Session, run: () => Promise<R>): Promise<R> {
+  session.inFlight++;
+  try {
+    return await run();
+  } finally {
+    session.inFlight--;
+    session.lastSeen = Date.now();
+  }
+}
+
+export function refuseSession(res: ServerResponse, why: Refusal): void {
+  if (why === 'capacity') return sendSessionCapacity(res);
+  res.statusCode = 500;
+  res.setHeader('Content-Type', 'application/json');
+  res.end(JSON.stringify({
+    error: 'sessionFactory must construct the MCPServer with the provided sessionId (createMCPServer({ sessionId }))',
+  }));
+}

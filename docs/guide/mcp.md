@@ -41,8 +41,14 @@ ifc-lite mcp --transport http --port 8765 --token $API_TOKEN --allow ./models
 ```
 
 !!! note "HTTP sessions start empty"
-    In `--transport http` mode every session gets its own fresh, empty model
-    registry, so sessions never share edits. The agent loads a model with
+    In `--transport http` mode every 2025-era session (`Mcp-Session-Id`) gets
+    its own fresh, empty model registry, so sessions never share edits.
+    MCP 2026-07-28 has no sessions: those requests are served by one server
+    per token, so requests with the same token share loaded models and layer
+    drafts, and requests with different tokens never see each other's. With
+    no token (loopback only) every 2026-07-28 client shares one server. That
+    server counts against the session limit and is reclaimed by the same idle
+    rule; after that its models are gone and must be loaded again. The agent loads a model with
     `model_load`, which needs only `read` scope, so it also works under
     `--read-only` and with a read-only token. `--allow` bounds which files it
     can open. File arguments load nothing over HTTP (the server warns and
@@ -825,9 +831,12 @@ const initResp = await transport.send({
 });
 ```
 
-The server negotiates MCP protocol version `2025-11-25` and accepts the earlier published revisions `2025-06-18` and `2025-03-26`. Any other requested version gets `2025-11-25`.
+The server speaks MCP `2026-07-28` and the 2025 revisions `2025-11-25`, `2025-06-18` and `2025-03-26`, chosen per message:
 
-Besides tools, resources and prompts, the server answers `resources/templates/list` (the entity URI template) and `logging/setLevel` (server log lines at or above the level arrive as `notifications/message`). A tool's required scope is at `_meta["ifc-lite/scope"]` in `tools/list`. `notifications/resources/list_changed` follows the loaded models: a custom `ModelRegistry` that implements the optional `onChange` gets it for every change, one without it only for changes made by a tool call.
+- A request whose `params._meta` carries `io.modelcontextprotocol/protocolVersion: "2026-07-28"` (with `io.modelcontextprotocol/clientCapabilities`) is served on its own, with no `initialize`. `server/discover` lists `2026-07-28` and the capabilities. `logging/setLevel`, `ping`, `initialize` and `resources/subscribe` answer `-32601` there, and no `list_changed`, `resources/updated` or log notifications are sent (`subscriptions/listen` is not served yet). Over HTTP such a request carries no `Mcp-Session-Id`, GET and DELETE answer `405`, and a JSON-RPC error goes out as `400` (bad envelope, header mismatch, `-32022` unknown revision), `404` (unknown method) or `200` (anything else). The response is SSE only when the request asks for progress.
+- Anything else is a 2025 client and opens with `initialize`, which never negotiates `2026-07-28`: an unknown requested version gets `2025-11-25`.
+
+Besides tools, resources and prompts, the server answers `resources/templates/list` (the entity URI template) and, for 2025 clients, `logging/setLevel` (server log lines at or above the level arrive as `notifications/message`). A tool's required scope is at `_meta["ifc-lite/scope"]` in `tools/list`. `notifications/resources/list_changed` follows the loaded models: a custom `ModelRegistry` that implements the optional `onChange` gets it for every change, one without it only for changes made by a tool call.
 
 ## Why agents plus BIM
 

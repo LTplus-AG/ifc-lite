@@ -1,5 +1,5 @@
 ---
-"@ifc-lite/wasm": patch
+"@ifc-lite/wasm": minor
 ---
 
 Built with wasm-bindgen 0.2.130. The glue now keeps JS values in the externref

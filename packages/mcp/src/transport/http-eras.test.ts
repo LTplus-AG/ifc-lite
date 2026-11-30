@@ -272,6 +272,40 @@ describe('HttpTransport: 2026-07-28 principal servers', () => {
     } finally { await f.transport.close(); }
   });
 
+  it('overlapping first requests of two tokens never share a pending build', async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const built: Array<{ user?: string; server: MCPServer }> = [];
+    const transport = new HttpTransport({
+      port: 0, host: '127.0.0.1',
+      authenticator: new BearerTokenAuth(new Map([['alice-token', ALICE], ['mallory-token', MALLORY]])),
+      sessionFactory: {
+        build: async (scope, sessionId) => {
+          const server = createMCPServer({ version: '0', scope, sessionId });
+          built.push({ user: scope.user, server });
+          await gate;
+          return server;
+        },
+      },
+    });
+    await transport.listen();
+    const port = transport.port() as number;
+    try {
+      const alice = post(port, 'alice-token', modernBody('tools/list'));
+      while (built.length === 0) await new Promise((r) => setTimeout(r, 2));
+      const mallory = post(port, 'mallory-token', modernBody('tools/list'));
+      // Mallory's request must start a build of its own while Alice's is still pending.
+      for (let i = 0; i < 100 && built.length < 2; i++) await new Promise((r) => setTimeout(r, 5));
+      release();
+      expect((await alice).status).toBe(200);
+      expect((await mallory).status).toBe(200);
+      expect(built.map((b) => b.user)).toEqual(['alice', 'mallory']);
+    } finally {
+      release();
+      await transport.close();
+    }
+  });
+
   it('counts against maxSessions: at the cap with nothing idle, a new principal gets 503', async () => {
     const f = await start({ maxSessions: 1 });
     try {

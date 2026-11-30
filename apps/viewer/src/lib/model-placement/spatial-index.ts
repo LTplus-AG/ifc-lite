@@ -5,7 +5,7 @@ import { useViewerStore, type ViewerState } from '@/store';
 import { instancedShardRevision } from '@/store/instancedShardModels';
 import { hasPendingInstancedShards, type InstancedShardQueueEvent } from '@/store/instancedShardQueue';
 import { invalidateSpatialIndex, buildSpatialIndexForModel } from '@/utils/loadingUtils';
-import { withInstancedMeshes, withReleasedExportGeometry } from '@/utils/instancedExport';
+import { instancedEntityBoxes, withInstancedMeshes, withReleasedExportGeometry } from '@/utils/instancedExport';
 import { modelIndices } from './model-indices';
 import { displayedTranslation } from './state';
 import { equalTranslation } from './translation';
@@ -37,9 +37,11 @@ export function buildPlacedSpatialIndex(state: ViewerState, modelId: string): Pr
     // The export queue can outlive this capture: never build from geometry the model replaced meanwhile (r4653239427).
     if (useViewerStore.getState().models.get(modelId)?.geometryResult !== geometryResult) return Promise.resolve(false);
     return tracePhaseOnce(modelLoadTrace(modelId), 'bvh.build').span('bvh.build', () => {
-    const geometry = withInstancedMeshes(geometryResult, { modelId, idOffset: model.idOffset,
-      maxExpressId: model.maxExpressId, rendererModelIndex: modelIndices(state.models).get(modelId) }, context);
-    return buildSpatialIndexForModel(geometry.meshes, modelId, ifcDataStore, 'placed');
+    const range = { modelId, idOffset: model.idOffset, maxExpressId: model.maxExpressId, rendererModelIndex: modelIndices(state.models).get(modelId) };
+    // Instanced entities go in as the scene's world boxes; only those it cannot answer for are materialized.
+    const instanced = instancedEntityBoxes(range);
+    const geometry = withInstancedMeshes(geometryResult, range, context, instanced?.fallbackIds);
+    return buildSpatialIndexForModel(geometry.meshes, modelId, ifcDataStore, 'placed', instanced?.boxes);
     });
   }, [modelId]);
 }

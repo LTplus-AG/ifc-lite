@@ -36,6 +36,12 @@ describe('generate-spaces numeric flags are read exactly (#12129)', () => {
     expect(generateSpaces).not.toHaveBeenCalled();
   });
 
+  it.each(['--snap', '--height', '--min-area', '--top-height'])('refuses a trailing %s with no value', async (flag) => {
+    await expect(generateSpacesCommand(['m.ifc', '--dry-run', flag])).rejects.toThrow('exit');
+    expect(String(stderr.mock.calls.join(''))).toContain(`${flag} needs a value`);
+    expect(generateSpaces).not.toHaveBeenCalled();
+  });
+
   it('still accepts auto and plain decimals', async () => {
     await generateSpacesCommand(['m.ifc', '--dry-run', '--snap', '0.05', '--height', 'auto', '--min-area', '0.5']);
     expect(generateSpaces).toHaveBeenCalledOnce();

@@ -47,4 +47,13 @@ describe('parseElementParams numeric flags are read exactly (#12129)', () => {
   it('reads a whole r,g,b colour', () => {
     expect(parseColorFlag('1, 0.5,0')).toEqual([1, 0.5, 0]);
   });
+
+  it('refuses a numeric flag that is the last argument and has no value', () => {
+    expect(() => parseElementParams(['wall', '--height'])).toThrow(/--height needs a value/);
+    expect(() => parseElementParams(['wall', '--start'])).toThrow(/--start needs a value/);
+  });
+
+  it('accepts a signed operand', () => {
+    expect(parseElementParams(['wall', '--rise', '-2']).Rise).toBe(-2);
+  });
 });

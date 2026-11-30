@@ -11,7 +11,7 @@ import { writeFile } from 'node:fs/promises';
 import { logger } from '../logger.js';
 import { createHeadlessContext } from '../loader.js';
 import { getFlag, getAllFlags, hasFlag, fatal, printJson } from '../output.js';
-import { orFatal, parseNumberText } from './number-flags.js';
+import { numericFlag, orFatal, parseNumberText } from './number-flags.js';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { StepExporter } from '@ifc-lite/export';
 import { extractPropertiesOnDemand, extractQuantitiesOnDemand } from '@ifc-lite/parser';
@@ -46,10 +46,10 @@ export async function generateSpacesCommand(args: string[]): Promise<void> {
 
   const out = getFlag(args, '--out');
   const storeyArg = getFlag(args, '--storey');
-  const snapArg = getFlag(args, '--snap') ?? 'auto';
-  const heightArg = getFlag(args, '--height') ?? 'auto';
-  const minArea = orFatal(() => parseNumberText('--min-area', getFlag(args, '--min-area') ?? '0.5'));
-  const topHeight = orFatal(() => parseNumberText('--top-height', getFlag(args, '--top-height') ?? '3'));
+  const snapArg = orFatal(() => numericFlag(args, '--snap')) ?? 'auto';
+  const heightArg = orFatal(() => numericFlag(args, '--height')) ?? 'auto';
+  const minArea = orFatal(() => parseNumberText('--min-area', numericFlag(args, '--min-area') ?? '0.5'));
+  const topHeight = orFatal(() => parseNumberText('--top-height', numericFlag(args, '--top-height') ?? '3'));
   const namePattern = getFlag(args, '--name-pattern');
   const predefinedType = getFlag(args, '--predefined-type');
   const boundaryArg = (getFlag(args, '--boundary') ?? 'inner') as 'center' | 'inner' | 'outer';

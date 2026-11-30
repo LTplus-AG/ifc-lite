@@ -12,7 +12,7 @@
  */
 
 import { isWhollyNumeric } from '@ifc-lite/encoding';
-import { fatal } from '../output.js';
+import { fatal, getFlag } from '../output.js';
 
 /** The number the whole trimmed text spells, or NaN when it is not a finite decimal. */
 export function exactNumber(raw: string): number {
@@ -36,6 +36,17 @@ export function parseIntegerText(flag: string, raw: string): number {
     throw new Error(`${flag} must be a whole number, got ${JSON.stringify(raw)}`);
   }
   return value;
+}
+
+/**
+ * The text of a numeric flag: `undefined` when the flag is absent, but an error when it is the
+ * last argument and has no value (`getFlag` reports both as `undefined`, so a trailing
+ * `--elevation` used to fall back to its default instead of being refused).
+ */
+export function numericFlag(args: string[], flag: string): string | undefined {
+  const text = getFlag(args, flag);
+  if (text === undefined && args.includes(flag)) throw new Error(`${flag} needs a value`);
+  return text;
 }
 
 /** `x,y,z` with every component a number; an empty component is refused, not read as 0. */

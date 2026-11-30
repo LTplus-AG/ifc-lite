@@ -1,5 +1,14 @@
 # @ifc-lite/viewer
 
+## 7.3.1
+
+### Patch Changes
+
+- Updated dependencies [[`ea6a034`](https://github.com/LTplus-AG/ifc-lite/commit/ea6a0348dc7b05fd5282be053a59a4fb3b0a13a5), [`48e1e1c`](https://github.com/LTplus-AG/ifc-lite/commit/48e1e1c0332ea391127ef2690bdf16a6a0eaf5d9)]:
+  - @ifc-lite/flow-nodes@0.14.0
+  - @ifc-lite/server-client@6.2.1
+  - @ifc-lite/mcp@0.34.2
+
 ## 7.3.0
 
 ### Minor Changes

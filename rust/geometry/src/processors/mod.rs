@@ -33,6 +33,7 @@ mod helpers;
 pub(crate) mod sectioned;
 pub(crate) mod structural_edge;
 mod structural_face;
+mod structural_member;
 pub(crate) mod structural_face_plan;
 pub(crate) mod surface;
 pub(crate) mod swept;
@@ -64,7 +65,8 @@ pub use extrusion_tapered::ExtrudedAreaSolidTaperedProcessor;
 pub use sectioned::SectionedSolidHorizontalProcessor;
 pub use structural_edge::IfcEdgeProcessor;
 pub use structural_face::IfcFaceSurfaceProcessor;
-pub(crate) use structural_face::{StructuralMemberFaceProcessor, MEMBER_FACE_TYPES};
+pub(crate) use structural_face::MEMBER_FACE_TYPES;
+pub(crate) use structural_member::{StructuralMemberItem, StructuralMemberProcessor};
 pub use surface::SurfaceOfLinearExtrusionProcessor;
 pub use swept::{
     RevolvedAreaSolidProcessor, SurfaceCurveSweptAreaSolidProcessor, SweptDiskSolidProcessor,

@@ -19,6 +19,7 @@ import type {
   ClashProgress,
   ClashReview,
   ClashReviewStatus,
+  ClashReviewDisposition,
   ClashSortBy,
 } from '@ifc-lite/clash';
 import { CLASH_REVIEW_STATUSES, DEFAULT_CLASH_REVIEW_STATUS } from '@ifc-lite/clash';
@@ -67,6 +68,7 @@ import {
 } from '@/lib/clash/persistence';
 import { deriveGroups } from './clash-result-projection';
 import { reportClashSettingsSaveFailure } from '@/lib/clash/settings-save-notice';
+import { notifyClashDecision } from '@/lib/clash/host-decisions';
 
 export type ClashGroupBy = ClashSettingsGroupBy;
 export type { ClashPreset, ClashGlobalSettings, SaveResult };
@@ -355,7 +357,8 @@ export interface ClashSlice {
   importClashPresets: (presets: ClashPreset[]) => SaveResult;
   /** Merge a patch into a clash's review (status and/or comment) and persist.
    *  Resetting to the default (open, empty comment) drops the entry. (#1468) */
-  setClashReview: (key: string, patch: { status?: ClashReviewStatus; comment?: string }) => SaveResult;
+  /** `disposition` (accepted only): `'ignored'` records an ignored clash; `null` clears it; omitted keeps it unless the status changes. */
+  setClashReview: (key: string, patch: { status?: ClashReviewStatus; comment?: string; disposition?: ClashReviewDisposition | null }) => SaveResult;
   /** Toggle whether a review status is shown in the list. */
   toggleClashStatusFilter: (status: ClashReviewStatus) => void;
   // Exclusion CRUD (persisted). Gated on the write landing, like preset CRUD:
@@ -741,12 +744,17 @@ export const createClashSlice: StateCreator<ClashSlice, [], [], ClashSlice> = (s
       const prev = map.get(key);
       const status = patch.status ?? prev?.status ?? DEFAULT_CLASH_REVIEW_STATUS;
       const comment = (patch.comment ?? prev?.comment ?? '').trim();
+      // A disposition belongs to an accepted clash. Omitted, it is kept while the status stays the same,
+      // and cleared by a change of status; `null` clears it explicitly.
+      const kept = patch.disposition !== undefined ? patch.disposition : patch.status === undefined || patch.status === prev?.status ? prev?.disposition ?? null : null;
+      const disposition = status === 'accepted' ? kept : null;
       // Default state (open, no comment) carries no information: drop the entry
       // so storage and the filter counts only reflect real decisions. (#1468)
       if (status === DEFAULT_CLASH_REVIEW_STATUS && comment.length === 0) {
         map.delete(key);
       } else {
         const review: ClashReview = { status, updatedAt: Date.now() };
+        if (disposition) review.disposition = disposition;
         if (comment.length > 0) review.comment = comment;
         map.set(key, review);
       }
@@ -754,6 +762,8 @@ export const createClashSlice: StateCreator<ClashSlice, [], [], ClashSlice> = (s
       // Reflect the edit optimistically even if persistence hit quota, so the UI
       // stays responsive; the SaveResult lets the caller surface the failure.
       set({ clashReviews: map, clashReviewsSaveRefused: !result.ok });
+      // A host that files decisions (ViewerHandle.onClashDecision) hears of it; no-op otherwise.
+      notifyClashDecision(key, map.get(key) ?? { status, updatedAt: Date.now() });
       return result;
     },
 

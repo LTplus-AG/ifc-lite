@@ -127,9 +127,9 @@ export function batchesHolding(
 }
 
 /**
- * Entity -> batch-index reverse index, so a selection
- * or hover resync visits only the batches that hold a wanted id instead of
- * every entry of every batch (O(selected) instead of O(elements) per resync).
+ * Entity -> batch-index reverse index, so a selection or hover resync visits
+ * only the batches that hold a wanted id instead of every entry of every batch
+ * (O(selected) instead of O(elements) per resync).
  * Rebuilt when the batch list, its length or the pick-geometry revision moves.
  */
 class EntityBatchIndex {
@@ -164,7 +164,7 @@ class EntityBatchIndex {
     }
     return true;
   }
-  /** Ascending, de-duplicated batch indices holding any of `ids` (the full scan's visiting order). */
+  /** Ascending, de-duplicated batch indices holding any of `ids`, in list order. */
   candidates(ids: ReadonlySet<number>): number[] {
     const out: number[] = [];
     for (const id of ids) {

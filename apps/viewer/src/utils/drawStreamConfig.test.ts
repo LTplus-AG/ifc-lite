@@ -16,12 +16,6 @@ afterEach(() => {
   Reflect.deleteProperty(globalThis, 'location');
 });
 
-const quietly = (run: () => boolean): boolean => {
-  const log = console.log;
-  console.log = () => {};
-  try { return run(); } finally { console.log = log; }
-};
-
 describe('draw stream tuning', () => {
   it('leaves the renderer at its defaults with no param set', () => {
     assert.deepEqual(getDrawStreamConfig(), { ...DEFAULT_DRAW_STREAM_CONFIG });
@@ -30,12 +24,13 @@ describe('draw stream tuning', () => {
     assert.deepEqual(applied, [], 'the renderer is left untouched');
   });
 
-  it('reads one m6.<key> URL param per key', () => {
+  it('reads one m6.<key> URL param per key', (t) => {
+    t.mock.method(console, 'log', () => {});
     setSearch('?m6.hlod=1&m6.hlodPx=3&m6.bundles=0');
     const config = getDrawStreamConfig();
     assert.deepEqual([config.hlod, config.hlodPx, config.bundles, config.arena], [true, 3, false, false]);
     const applied: DrawStreamConfig[] = [];
-    assert.equal(quietly(() => configureDrawStream({ setDrawStreamConfig: (c) => applied.push(c) })), true);
+    assert.equal(configureDrawStream({ setDrawStreamConfig: (c) => applied.push(c) }), true);
     assert.deepEqual(applied, [config]);
   });
 

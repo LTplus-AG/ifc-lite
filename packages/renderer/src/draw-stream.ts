@@ -19,7 +19,7 @@
  *    agree replays its pre-recorded bundle (LOD0 or LOD1), kept until the batch
  *    set, pipeline mode or bound groups change, and a mixed node draws directly;
  *  - batches that are not plain opaque whole draws (partly hidden, X-Ray,
- *    transparent, evicted, split) stay on the legacy per-batch loop, which
+ *    transparent, evicted, split) stay on the per-batch loop, which
  *    also draws everything until the batch set settles. Arenas and HLOD are
  *    opt-in (`Renderer.setDrawStreamConfig`, `draw-stream-config.ts`).
  */

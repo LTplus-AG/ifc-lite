@@ -187,18 +187,11 @@ describe('renderer draw stream glue', () => {
   const pipeline = {} as Parameters<RendererDrawStream['begin']>[1];
   const inputs = { visibility: () => 'all', alpha: () => 1, colorOverrides: null, colorOverrideGen: 0, emphasize: false, xrayActive: false };
 
-  it('hands every batch to the per-batch loop until the batch set has settled (default config)', () => {
+  it('hands every batch to the per-batch loop until the batch set has settled', () => {
     const glue = new RendererDrawStream();
     assert.equal(glue.begin(device, pipeline, batches, 0, 'e', 32, inputs, BASE_OPAQUE_MODE), batches);
     assert.equal(glue.engaged, false);
     assert.throws(() => glue.encode(new Float32Array(4), {} as Parameters<RendererDrawStream['encode']>[1], frame(), () => {}));
-  });
-
-  it('waits for the batch set to settle before engaging', () => {
-    const glue = new RendererDrawStream();
-    glue.configure(resolveDrawStreamConfig({ settleMs: 60_000 }));
-    assert.equal(glue.begin(device, pipeline, batches, 0, 'e', 32, inputs, BASE_OPAQUE_MODE), batches);
-    assert.equal(glue.engaged, false);
   });
 });
 

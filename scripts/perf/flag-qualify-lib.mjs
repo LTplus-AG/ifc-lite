@@ -42,8 +42,8 @@ function parseGlobalValue(raw) {
 }
 
 /**
- * `"m6.stream=1,__IFC_LITE_M6__={\"arena\":1}"` (or a preset or registry flag id) ->
- * `{ name, params: { 'm6.stream': '1' }, globals: { __IFC_LITE_M6__: { arena: 1 } } }`.
+ * `"m6.arena=1,__IFC_LITE_HUGE=1"` (or a preset or registry flag id) ->
+ * `{ name, params: { 'm6.arena': '1' }, globals: { __IFC_LITE_HUGE: 1 } }`.
  * A `__IFC_LITE_*` name is a page global (its value parsed as JSON when it
  * parses); any other name is a URL query param. Commas inside a JSON value
  * are kept: an entry ends at the next `,name=`.

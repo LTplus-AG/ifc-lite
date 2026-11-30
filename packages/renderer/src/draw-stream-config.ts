@@ -11,7 +11,7 @@
  * in (the arena needs COPY_SRC on batch buffers at upload).
  */
 export interface DrawStreamConfig {
-  /** Replay per-node render bundles (default on with the stream); off = direct draws. */
+  /** Replay per-node render bundles (default on); off = direct draws. */
   bundles: boolean;
   /** Node cell edge in metres (0 = the scene's chunk cell size). */
   nodeCell: number;

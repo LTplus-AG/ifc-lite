@@ -5,7 +5,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { FullDetailBatches, type BatchesHolding } from './full-detail-batches.js';
-import { indexedBatchesHolding, type BatchHighlightScene } from './batch-highlight.js';
 import { buildStreamNodes, linkHlodLeaves } from './draw-stream-nodes.js';
 import { collectStreamItems } from './draw-stream-cull.js';
 import { nodeKey, type HlodNode, type HlodTree } from './draw-stream-hlod.js';
@@ -16,8 +15,9 @@ function batch(id: number, ids: number[], x = 0): BatchedMesh {
   return { id, colorKey: `k${id}`, expressIds: ids, bounds: { min: [x, 0, 0], max: [x + 1, 1, 1] } } as unknown as BatchedMesh;
 }
 
-/** The renderer's lookup: the entity -> batch index of one scene (the lists are passed in). */
-const holding = indexedBatchesHolding({ getPickGeometryRevision: () => 0 } as unknown as BatchHighlightScene);
+/** Every batch whose entries or lane ids hold a wanted id, uncached (the renderer passes the entity -> batch index). */
+const holding: BatchesHolding = (list, ids) =>
+  list.flatMap((b, index) => (b.expressIds.some((id) => ids.has(id)) || b.laneIds?.some((id) => ids.has(id)) ? [[b, index] as const] : []));
 
 /** `holding`, counting the ids it is asked for. */
 function countingLookup(): { lookup: BatchesHolding; asked: number[][] } {

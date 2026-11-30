@@ -21,6 +21,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert';
 import type { MeshData } from '@ifc-lite/geometry';
 import { latticeCollapsesGeometry } from './quantize.js';
+import { requantizeEarlyBatches } from './quantized-requantize.js';
 import { mergeGeometry } from './scene-geometry.js';
 import { Scene } from './scene.js';
 
@@ -265,6 +266,20 @@ describe('lattice turn guard (#11444)', () => {
       assert.equal(scene.getMeshDataPieces(1)?.length, 2);
     });
   }
+
+  it('routes the bar apart while the quantized pipeline probe is pending, so early batches end as a later load\'s', () => {
+    const bar = sweptBar(1, metres, 0.006, 24, [0.00031, 0.00047, 0.00013]);
+    const scene = new Scene(), device = fakeDevice();
+    const settle = scene.beginQuantizedProbe();
+    scene.appendToBatches([bar, wall(2)], device, fakePipeline); // a first load's meshes arrive before the probe resolves
+    scene.setQuantizedBatches(true);
+    settle();
+    assert.equal(requantizeEarlyBatches(scene, () => device, fakePipeline), 1, 'the wall\'s batch waited for the probe; the bar\'s is f32 by its key');
+    const routing = scene.getBatchedMeshes()
+      .map((batch) => ({ ids: [...batch.expressIds].sort((a, b) => a - b), quantized: batch.quantized !== undefined }))
+      .sort((a, b) => a.ids[0] - b.ids[0]);
+    assert.deepStrictEqual(routing, sceneRouting([bar, wall(2)]), 'the same batches as meshes routed after the probe');
+  });
 
   it('keeps the bar in an f32 batch of its own after a recolour', () => {
     const bar = sweptBar(1, metres, 0.006, 24, [0.00031, 0.00047, 0.00013]);

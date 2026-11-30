@@ -732,6 +732,19 @@ describe('compact meshes in the scene', () => {
     assert.equal(decoded(), 0);
   });
 
+  it('count a decode once when an upload dies part-way and the queue is drained again (#12073)', async () => {
+    const gpu = fakeGpu(), scene = await newScene();
+    const meshes = compactBatch([{ expressId: 181, at: [0, 0, 0], size: 1, color: GREY }, { expressId: 182, at: [2, 0, 0], size: 1, color: RED }]); // separate buckets: no shared group
+    scene.queueMeshes(meshes);
+    meshes[1].origin = [1, 0, 0]; // moved after it was queued: the drain decodes it
+    const write = gpu.device.queue.writeBuffer;
+    gpu.device.queue.writeBuffer = () => { throw new Error('device lost'); };
+    assert.throws(() => scene.flushPending(gpu.device, gpu.pipeline, 0), /device lost/);
+    gpu.device.queue.writeBuffer = write;
+    flushAll(scene, gpu);
+    assert.deepEqual(pagedAndDecodes(scene), { paged: 1, decodes: { moved: 1 } }, 'the retried drain does not count the moved mesh a second time');
+  });
+
   it('draw in the frame the bucket path gives the same meshes, at bit-identical local positions (#11907)', async () => {
     // The f32 path draws a model in its shared frame (`Scene.sharedFrame`); pages used to
     // draw in a store origin of their own, and `(local + high) + low` (relative-to-eye.wgsl.ts) then rounds
@@ -1160,6 +1173,94 @@ describe('compact pages take the decisions of the bucket batches they stand in f
     settle(on, gpu);
     assert.deepEqual(entitiesOf(pages(on)), [2, 3], 'its end decodes no group whose bucket it did not write');
     assert.equal(on.getCompactStats()?.decodes.shared ?? 0, 0);
+  });
+
+  it('come back after a device loss with every page an edit left, not judged afresh against the edit (#12073)', async () => {
+    const on = await lodScene(true), gpu = fakeGpu();
+    upload(on, gpu, compactBatch([{ expressId: 1, at: [2, 0, 0], size: 1, color: GREY }, { expressId: 2, at: [4, 0, 0], size: 1, color: GREY }, { expressId: 3, at: [2, 0, 0], size: 1, color: RED }]));
+    settle(on, gpu);
+    assert.equal(on.translateMeshesForEntity(1, [0.25, 0, 0]), true); // an edit: entity 1 leaves its page for the bucket of its group
+    flushAll(on, gpu);
+    assert.deepEqual(entitiesOf(pages(on)), [2, 3]);
+    on.prepareDeviceRecovery();
+    const next = fakeGpu();
+    flushAll(on, next);
+    assert.deepEqual(entitiesOf(pages(on)), [2, 3], 'the edited bucket decodes no other mesh of its group on the new device');
+    assert.deepEqual(entitiesOf(buckets(on)), [1]);
+    assert.equal(on.getCompactStats()?.decodes.shared ?? 0, 0);
+  });
+
+  it('judge pages lost mid-stream afresh at their upload to the next device (#12073)', async () => {
+    const on = await lodScene(true), gpu = fakeGpu();
+    const flat: MeshData = {
+      expressId: 9, modelIndex: 0, color: GREY,
+      positions: new Float32Array([2, 0, 0, 3, 0, 0, 2, 1, 0]), normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]), indices: new Uint32Array([0, 1, 2]),
+    };
+    upload(on, gpu, [...compactBatch([{ expressId: 1, at: [2, 0, 0], size: 1, color: GREY }, { expressId: 3, at: [2, 0, 0], size: 1, color: RED }]), flat]);
+    on.prepareDeviceRecovery(); // before the stream end judged its groups
+    const next = fakeGpu();
+    settle(on, next);
+    assert.deepEqual(entitiesOf(pages(on)), [3], 'the grey group still joins the bucket its f32 mesh opened');
+    assert.equal(on.getCompactStats()?.decodes.shared, 1);
+  });
+
+  it('judge an all-compact stream lost before its end when that stream ends on the next device (#12073)', async () => {
+    const on = await lodScene(true), gpu = fakeGpu();
+    on.setSpatialChunking(null); // 66 m apart: one bucket batch, wider than the u16 lattice range
+    upload(on, gpu, [...compactBatch([{ expressId: 1, at: [-10, 0, 0], size: 1, color: GREY }]), ...compactBatch([{ expressId: 2, at: [55, 0, 0], size: 1, color: GREY }], 1)]);
+    on.prepareDeviceRecovery(); // pages drawn, not yet judged: no fragment marks the stream
+    const next = fakeGpu();
+    settle(on, next);
+    assert.equal(pages(on).length, 0, 'the stream end still moves the exact group');
+    assert.equal(on.getCompactStats()?.decodes.exact, 2);
+  });
+
+  it('still restore the judged pages when the first upload to the next device dies part-way (#12073)', async () => {
+    const on = await lodScene(true), gpu = fakeGpu();
+    upload(on, gpu, compactBatch([{ expressId: 1, at: [2, 0, 0], size: 1, color: GREY }, { expressId: 2, at: [4, 0, 0], size: 1, color: GREY }, { expressId: 3, at: [2, 0, 0], size: 1, color: RED }]));
+    settle(on, gpu);
+    assert.equal(on.translateMeshesForEntity(1, [0.25, 0, 0]), true);
+    flushAll(on, gpu);
+    on.prepareDeviceRecovery();
+    const next = fakeGpu(), write = next.device.queue.writeBuffer;
+    next.device.queue.writeBuffer = () => { throw new Error('device lost'); };
+    assert.throws(() => on.flushPending(next.device, next.pipeline, 0), /device lost/);
+    on.prepareDeviceRecovery();
+    next.device.queue.writeBuffer = write;
+    flushAll(on, next);
+    assert.deepEqual(entitiesOf(pages(on)), [2, 3], 'the edited bucket decodes no other mesh of its group');
+    assert.equal(on.getCompactStats()?.decodes.shared ?? 0, 0);
+  });
+
+  it('keep restoring when a stream end runs while the next device\'s pipeline probe is pending (#12073)', async () => {
+    const on = await lodScene(true), gpu = fakeGpu();
+    upload(on, gpu, compactBatch([{ expressId: 1, at: [2, 0, 0], size: 1, color: GREY }, { expressId: 2, at: [4, 0, 0], size: 1, color: GREY }, { expressId: 3, at: [2, 0, 0], size: 1, color: RED }]));
+    settle(on, gpu);
+    assert.equal(on.translateMeshesForEntity(1, [0.25, 0, 0]), true);
+    flushAll(on, gpu);
+    on.prepareDeviceRecovery();
+    on.setQuantizedBatches(false);
+    const probe = on.beginQuantizedProbe(), next = fakeGpu();
+    on.finalizeStreaming(next.device, next.pipeline); // e.g. a placement edit's finalize: the queue still waits
+    on.setQuantizedBatches(true);
+    probe();
+    flushAll(on, next);
+    assert.deepEqual(entitiesOf(pages(on)), [2, 3]);
+    assert.equal(on.getCompactStats()?.decodes.shared ?? 0, 0);
+  });
+
+  it('judge a stream that arrives while a restore is owed (#12073)', async () => {
+    const on = await lodScene(true), gpu = fakeGpu();
+    on.setSpatialChunking(null);
+    upload(on, gpu, compactBatch([{ expressId: 7, at: [0, 5, 0], size: 1, color: RED }]));
+    settle(on, gpu);
+    on.prepareDeviceRecovery();
+    const next = fakeGpu();
+    // A second model's stream: 66 m apart, one bucket batch wider than the u16 lattice range.
+    on.queueMeshes([...compactBatch([{ expressId: 1, at: [-10, 0, 0], size: 1, color: GREY }]), ...compactBatch([{ expressId: 2, at: [55, 0, 0], size: 1, color: GREY }], 1)]);
+    settle(on, next);
+    assert.deepEqual(entitiesOf(pages(on)), [7], 'the new exact group moves; the restored page stays');
+    assert.equal(on.getCompactStats()?.decodes.exact, 2);
   });
 
   it('leave a group paged at the end of a stream an edit of it ran during (#11606)', async () => {

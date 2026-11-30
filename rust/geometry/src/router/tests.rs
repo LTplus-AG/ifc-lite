@@ -562,7 +562,7 @@ END-ISO-10303-21;
     /// Two origin-placed elements whose `'Body','SurfaceOrSolidModel'` rep
     /// holds only a far rectangular trimmed plane, beside one far brep. The
     /// probe reads no vertex from the trimmed surfaces, and they used to cast
-    /// the (0,0,0) placement vote and outvote the brep (CodeRabbit review).
+    /// the (0,0,0) placement vote and outvote the brep (#11971 review).
     /// Surfaces the probe cannot read now abstain, as a surface rep does.
     #[test]
     fn unread_surface_items_do_not_outvote_far_elements() {

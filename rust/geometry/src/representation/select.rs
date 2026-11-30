@@ -69,7 +69,12 @@ fn is_rtc_votable_representation(rep_type: &str) -> bool {
 /// B-spline) carries its own coordinates, which the vertex probe does not
 /// read, so a rep of surfaces alone abstains as a surface rep type does.
 pub(crate) fn casts_origin_vote(rep: &DecodedEntity, decoder: &mut EntityDecoder) -> bool {
-    super::rep_item_ids(rep).any(|id| {
+    let mut items = super::rep_item_ids(rep).peekable();
+    // A rep with no items votes as before; only all-surface reps abstain.
+    if items.peek().is_none() {
+        return true;
+    }
+    items.any(|id| {
         decoder.decode_by_id(id).map_or(true, |item| {
             !(item.ifc_type.is_subtype_of(IfcType::IfcSurface)
                 || item.ifc_type.as_str().eq_ignore_ascii_case("IFCCONICALSURFACE"))

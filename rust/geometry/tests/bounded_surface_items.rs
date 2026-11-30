@@ -147,7 +147,7 @@ fn curve_bounded_surface_evaluates_pcurves_and_implicit_outer() {
 }
 
 /// IFC4 and IFC4.3 type `IfcPcurve.ReferenceCurve` as the 2D curve itself,
-/// not a representation wrapping it (CodeRabbit review): a p-curve on the
+/// not a representation wrapping it (#11971 review): a p-curve on the
 /// closed polyline directly bounds the same unit square.
 #[test]
 fn curve_bounded_surface_reads_a_pcurve_on_a_direct_curve() {
@@ -278,7 +278,7 @@ fn bounded_plane_rebases_at_large_placement_before_narrowing() {
 /// A revolution placed at the origin whose generator and axis sit a
 /// thousand kilometres out: the RTC probe read the placement's location,
 /// (0, 0, 0), so the trimmed surface was not rebased before narrowing to
-/// f32 and its 0.01 radius collapsed (CodeRabbit review). The probe now
+/// f32 and its 0.01 radius collapsed (#11971 review). The probe now
 /// reads the generator's first point on the surface.
 #[test]
 fn far_revolution_on_an_identity_placement_rebases_before_narrowing() {

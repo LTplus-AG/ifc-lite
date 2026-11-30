@@ -24,7 +24,7 @@ fn columns() -> Columns {
 }
 
 /// Every index install and cache swap forgets the memoized context
-/// dimensions through one method (CodeRabbit review).
+/// dimensions through one method (#11971 review).
 #[test]
 fn index_and_cache_swaps_forget_representation_contexts() {
     let swaps: [(&str, Swap); 7] = [

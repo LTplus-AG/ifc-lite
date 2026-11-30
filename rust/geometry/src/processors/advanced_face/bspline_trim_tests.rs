@@ -654,7 +654,7 @@ fn trim_past_the_work_budget_keeps_the_untrimmed_patch() {
 /// A curved degree-(1, 1) net whose second row is longer than its first:
 /// its knots cover the first row, which the untrimmed grid reads by, but
 /// not the long row the span evaluator would index, so seeding the trim
-/// sampler read past the V knots and panicked (CodeRabbit review). The
+/// sampler read past the V knots and panicked (#11971 review). The
 /// face keeps the untrimmed grid instead.
 #[test]
 fn ragged_net_keeps_the_untrimmed_grid() {

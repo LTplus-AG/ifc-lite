@@ -311,7 +311,7 @@ use super::*;
     /// `triangulate_pslg_within_budget` (the curved B-spline trim's band
     /// triangulation) gives `triangulate_pslg`'s triangles while the build
     /// fits its allowance and declines once it is spent, so the trim falls
-    /// back rather than run an unbounded build (CodeRabbit review).
+    /// back rather than run an unbounded build (#11971 review).
     #[test]
     fn pslg_build_is_bounded_by_its_work_allowance() {
         let mut points = vec![pt(0.0, 0.0), pt(40.0, 0.0), pt(40.0, 40.0), pt(0.0, 40.0)];

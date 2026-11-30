@@ -128,6 +128,12 @@ Messages from the viewer are `{ "source": "ifc-lite-viewer", "version": 1, "type
 
 Requests to the viewer are `{ "target": "ifc-lite-viewer", "id", "type", "payload" }`. `id` is a non-empty string or a number and is echoed in the reply. Every request is checked before anything runs: a missing or malformed `id`, an unknown `type` or a payload of the wrong shape gets an error reply, never an empty default. `type` is `apply-view` (payload: a saved view; result: the apply report above), `capture-view` (no payload; result: the current view) or `apply-clash-decisions` (payload: `[{ legacyKey, status, comment?, disposition? }]`; result: `{ written }`). Decisions are all or nothing: if any entry is malformed none is written, and the error names each bad entry.
 
+These are protocol version 1, unchanged and now deprecated: the viewer keeps serving them for at least three months or twelve weekly releases after version 2, and logs a console warning the first time a version 1 request arrives.
+
+### Version 2: a handshake and a private port
+
+New hosts use [`@ifc-lite/host-protocol`](https://github.com/LTplus-AG/ifc-lite/tree/main/packages/host-protocol#readme), the versioned contract: the message types and JSON Schemas above, `connectViewer()`, a `fakeViewer()` for tests, and recorded transcripts. The host posts `{ "target": "ifc-lite-viewer", "type": "hello", "protocol": { "major": 2, "minor": 0 } }` to the viewer window at exactly the viewer's origin, transferring a `MessagePort`. The viewer accepts it only from the embedding window at exactly `host.origin`, and answers on that port with its version and capabilities (`view.apply`, `view.capture`, `view.saved`, `clash.run`, `clash.decisions`), or refuses it there (another major, a malformed hello). A new hello replaces the open connection, whose port gets `bye`, so a host page that reloads can connect again. The same requests, replies and events then travel on the port. A host enables a feature by its capability, never by comparing versions; a minor release only adds. Events the host asked for go on the port instead of the window; the rest still go out as window messages.
+
 ## The feature catalogue
 
 Every production build contains `features.json` next to `index.html`. The dev server answers the same path. It lists each switchable feature with a stable id, a group, an English label and a description of what the user loses:

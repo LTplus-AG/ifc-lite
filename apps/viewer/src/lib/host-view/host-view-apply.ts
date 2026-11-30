@@ -15,31 +15,14 @@ import { useViewerStore } from '@/store';
 import { applyNativeBcfViewpoint } from '@/hooks/bcf/apply-viewpoint';
 import { getGlobalRenderer, subscribeGlobalRenderer } from '@/lib/renderer-ref';
 import { resolvePresentationIds } from '@/lib/presentation/resolvePresentationIds';
+import type { HostViewApplyReport } from '@ifc-lite/host-protocol';
 import type { HostSavedView, HostViewVec3 } from './host-view';
 import { resolveElements, resolveModelVisibility, type SkippedElement } from './host-view-resolve';
 
 /** The most skipped elements a report lists one by one; `missingElements` counts them all. */
 const MAX_REPORTED_SKIPS = 100;
 
-/** What a view did: what it applied, and what it skipped and why. */
-export interface HostViewApplyReport {
-  applied: {
-    /** Open models whose visibility the view set. */
-    models: string[];
-    /** Elements hidden. */
-    hidden: number;
-    /** Elements isolated; null when the view isolates nothing or isolation was skipped. */
-    isolated: number | null;
-  };
-  /** Model ids the view names that are not open. */
-  missingModels: string[];
-  /** How many hidden or isolated elements resolved to nothing. */
-  missingElements: number;
-  /** The first of them, each with its list and reason (`model-not-loaded`, `not-in-model`, `ambiguous`). */
-  skippedElements: Array<SkippedElement & { list: 'hidden' | 'isolated' }>;
-  /** The view isolates elements but none resolved: isolating nothing would hide everything, so isolation was not applied. */
-  isolationSkipped?: true;
-}
+export type { HostViewApplyReport } from '@ifc-lite/host-protocol';
 
 const point = ([x, y, z]: HostViewVec3) => ({ x, y, z });
 /** BCF's default when a perspective view does not say. */

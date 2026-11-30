@@ -877,3 +877,55 @@ fn bare_face_of_a_member_votes_the_file_rtc_issue_9668() {
     // The same bare face on another product is not read, as on main.
     assert!(!matches!(detect(&proxy_with(&large)), Some(ifc_lite_core::RtcVerdict::Large { .. })));
 }
+
+/// The distinct vertex normals of `mesh`, rounded.
+fn rounded_normals(mesh: &crate::Mesh) -> std::collections::BTreeSet<[i64; 3]> {
+    mesh.normals.chunks_exact(3).map(|n| [0, 1, 2].map(|axis| (n[axis] as f64 * 1e4).round() as i64)).collect()
+}
+
+#[test]
+fn members_sharing_one_topology_item_keep_their_own_axis_and_thickness() {
+    // Two curve members and two surface members each share ONE representation
+    // (one item id), with different Axis and Thickness, through one router
+    // with the shared item-dedup cache armed: no cache may hand the second
+    // member the first one's mesh.
+    let curves = member("(0.,0.,0.)", "(10.,0.,0.)", "Edge")
+        .replace(".RIGID_JOINED_MEMBER.,$);", ".RIGID_JOINED_MEMBER.,#20);")
+        + "#20=IFCDIRECTION((0.,0.,1.));#21=IFCDIRECTION((0.,1.,1.));\
+           #22=IFCSTRUCTURALCURVEMEMBER('0000000000000000000001',$,'Twin',$,$,$,#7,.RIGID_JOINED_MEMBER.,#21);";
+    let surfaces = surface_member(true, false).replace(".SHELL.,$);", ".SHELL.,0.2);")
+        + "#19=IFCSTRUCTURALSURFACEMEMBER('0000000000000000000001',$,'Twin',$,$,$,#17,.SHELL.,0.25);";
+    let mut router = GeometryRouter::new();
+    router.enable_content_dedup_shared(GeometryRouter::new_dedup_cache());
+    let mesh = |source: &str, id: u32| {
+        let mut decoder = EntityDecoder::new(source);
+        let entity = decoder.decode_by_id(id).unwrap();
+        router.process_element(&entity, &mut decoder).unwrap()
+    };
+    let (upright, turned) = (mesh(&curves, 8), mesh(&curves, 22));
+    let (thin, thick) = (mesh(&surfaces, 18), mesh(&surfaces, 19));
+
+    let r = (std::f64::consts::FRAC_1_SQRT_2 * 1e4).round() as i64;
+    assert!(rounded_normals(&upright).contains(&[0, 0, 10_000]), "Axis Z: a side faces +Z");
+    assert!(rounded_normals(&turned).contains(&[0, r, r]), "Axis (0,1,1): a side faces it");
+    assert!(!rounded_normals(&turned).contains(&[0, 0, 10_000]), "the twin must not reuse the upright tube");
+    let z_extent = |mesh: &crate::Mesh| {
+        let (min, max) = mesh.bounds();
+        (min.z, max.z)
+    };
+    assert_eq!(z_extent(&thin), (-0.1, 0.1));
+    assert_eq!(z_extent(&thick), (-0.125, 0.125));
+}
+
+#[test]
+fn thick_member_face_with_a_non_finite_point_is_refused_not_meshed() {
+    // A bound corner that overflows f64 never reaches the slab: the loop is
+    // refused (D14), so no NaN wall or cap can be built from it.
+    let source = surface_member(true, true)
+        .replace("#7=IFCCARTESIANPOINT((4.,4.,0.));", "#7=IFCCARTESIANPOINT((1.E400,4.,0.));")
+        .replace(".SHELL.,$);", ".SHELL.,0.2);");
+    let mut decoder = EntityDecoder::new(&source);
+    let entity = decoder.decode_by_id(18).unwrap();
+    let error = GeometryRouter::new().process_element(&entity, &mut decoder).unwrap_err();
+    assert!(error.to_string().contains("does not resolve"), "{error}");
+}

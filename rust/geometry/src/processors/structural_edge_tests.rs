@@ -97,8 +97,9 @@ fn axis_turns_the_section_about_the_edge() {
 
 #[test]
 fn axis_not_orthogonal_to_the_edge_is_projected_and_a_parallel_one_falls_back() {
-    let tilted = tube_mesh(&STRAIGHT, Some(Vector3::new(1.0, 0.0, 1.0).normalize()), 0.1);
-    assert_eq!(rounded(normal(&tilted, 0).into()), rounded([0., 0., 1.]));
+    // Tilted towards Y, so its projection (+Y) differs from the default +Z.
+    let tilted = tube_mesh(&STRAIGHT, Some(Vector3::new(1.0, 1.0, 0.0).normalize()), 0.1);
+    assert_eq!(rounded(normal(&tilted, 0).into()), rounded([0., 1., 0.]));
     let parallel = tube_mesh(&STRAIGHT, Some(Vector3::x()), 0.1);
     assert_eq!(rounded(normal(&parallel, 0).into()), rounded([0., 0., 1.]));
 }

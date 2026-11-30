@@ -12,6 +12,9 @@ export interface InfluxSelection {
   guidTag: string;
   tags?: Record<string, string>;
   minutes?: number;
+  /** Absolute range, RFC 3339 instants. When set it replaces `minutes`; `end` defaults to now. */
+  start?: string;
+  end?: string;
   maxSamples?: number;
   unit: string;
 }
@@ -32,6 +35,45 @@ export function influxSampleCap(selection: InfluxSelection): number {
   return maxSamples;
 }
 
+/** Flux `range(...)` arguments. Instants must match strict RFC 3339 and are then emitted verbatim,
+ * which keeps nanosecond digits and offsets that a Date would round or rewrite. */
+function rangeArguments(selection: InfluxSelection): string {
+  const { start, end } = selection;
+  if (start === undefined && end === undefined) {
+    const minutes = selection.minutes ?? 60;
+    if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440) throw new Error('minutes must be 1..1440');
+    return `start: -${minutes}m`;
+  }
+  if (start === undefined) throw new Error('A range end requires a start');
+  const from = instant(start, 'start');
+  if (end === undefined) {
+    // Without an end the range runs until now, so a start in the future is empty.
+    if (from.ms >= Date.now()) throw new Error('Range start must be before its end (now)');
+    return `start: ${start}`;
+  }
+  const to = instant(end, 'end');
+  if (from.ms > to.ms || (from.ms === to.ms && from.sub >= to.sub)) throw new Error('Range start must be before its end');
+  return `start: ${start}, stop: ${end}`;
+}
+
+const RFC3339 = /^(\d{4})-(\d{2})-(\d{2})T([01]\d|2[0-3]):([0-5]\d):([0-5]\d)(?:\.(\d{1,9}))?(?:Z|([+-])([01]\d|2[0-3]):([0-5]\d))$/;
+/** Parsed instant: whole milliseconds plus the sub-millisecond digits, so nanosecond bounds still order. */
+function instant(value: string, name: string): { ms: number; sub: number } {
+  const match = RFC3339.exec(value);
+  if (match) {
+    const [, y, mo, d, h, mi, s, fraction = '', sign, oh = '0', om = '0'] = match;
+    const date = Date.UTC(+y, +mo - 1, +d, +h, +mi, +s);
+    // Date.UTC rolls impossible dates (Feb 30, month 13) forward; require month and day to survive.
+    const rolled = new Date(date);
+    if (+y >= 1000 && rolled.getUTCMonth() === +mo - 1 && rolled.getUTCDate() === +d) {
+      const nanos = fraction.padEnd(9, '0');
+      const offset = (sign === '-' ? -1 : 1) * ((+oh) * 60 + (+om)) * 60000;
+      return { ms: date - offset + Number(nanos.slice(0, 3)), sub: Number(nanos.slice(3)) };
+    }
+  }
+  throw new Error(`Range ${name} must be an RFC 3339 timestamp with seconds and a UTC offset`);
+}
+
 export function queryRequest(selection: InfluxSelection) {
   let url: URL;
   try { url = new URL(selection.url); }
@@ -41,9 +83,8 @@ export function queryRequest(selection: InfluxSelection) {
   }
   literal(selection.org);
   // unit is a display label, never interpolated into the Flux query.
-  const minutes = selection.minutes ?? 60;
   const maxSamples = influxSampleCap(selection);
-  if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440) throw new Error('minutes must be 1..1440');
+  const range = rangeArguments(selection);
   const tags = Object.entries(selection.tags ?? {});
   if (tags.length > 16) throw new Error('At most 16 tag predicates are supported');
   const guidTag = literal(selection.guidTag);
@@ -52,7 +93,7 @@ export function queryRequest(selection: InfluxSelection) {
   }
   const query = [
     `from(bucket: ${literal(selection.bucket)})`,
-    `  |> range(start: -${minutes}m)`,
+    `  |> range(${range})`,
     `  |> filter(fn: (r) => r._measurement == ${literal(selection.measurement)} and r._field == ${literal(selection.field)})`,
     `  |> filter(fn: (r) => exists r[${guidTag}])`,
     ...tags.map(([key, value]) => `  |> filter(fn: (r) => r[${literal(key)}] == ${literal(value)})`),

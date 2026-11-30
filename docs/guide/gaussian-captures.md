@@ -10,8 +10,11 @@ Captures are a released feature with disclosed limits. They are not perfect, and
 | --- | --- | --- |
 | Gaussian PLY | `.ply` | Binary little- or big-endian, with the standard `x y z`, `f_dc_*`, `opacity`, `scale_*` and `rot_*` vertex properties. Spherical-harmonics bands `f_rest_*` up to degree 3. |
 | Antimatter15 `.splat` | `.splat` | 32-byte records (position, scale, colour, rotation), degree 0. |
+| glTF `KHR_gaussian_splatting` | `.glb` | Binary glTF with one `POINTS` primitive carrying the ratified Khronos extension, uncompressed, `colorSpace` `srgb_rec709_display`. Float or quantized (normalized integer) accessors, spherical harmonics up to degree 3. |
 
 A `.ply` file is told apart by its content, not its name: an ordinary point-cloud PLY (positions and colours) still opens as a point cloud, and a Gaussian PLY opens as a capture whatever it is called. Compressed PLY (`packed_position`), SPZ, SOG and KSPLAT files are not supported.
+
+A `.glb` opens as a capture when one of its primitives carries `KHR_gaussian_splatting`, whether or not the file lists the extension in `extensionsRequired`. Any other GLB opens as a mesh model as before. A splat GLB is refused, with the reason, when it uses SPZ compression (`KHR_gaussian_splatting_compression_spz`), the `lin_rec709_display` colour space, more than one splat primitive or node instance, splats mixed with mesh primitives, buffers outside the GLB, sparse accessors, a scale of zero or less, or an opacity outside 0 to 1. `.gltf` files with separate buffers are not read as captures.
 
 ## Opening a capture
 
@@ -23,7 +26,7 @@ Select the capture in the model list to see its details in the properties panel:
 
 ## Orientation and model origin
 
-Captures without an explicit placement default to **Z up**, like point clouds: `(x, y, z)` becomes `(x, z, −y)` in the viewer. The supported Gaussian PLY and `.splat` formats do not declare a standard up-axis. Select a capture in the model list and change **Source up-axis** to **Y up** if its authoring tool already exported Y-up coordinates. The setting affects the whole Gaussian, including its covariance and spherical harmonics. Earlier versions displayed captures without explicit placement using raw identity coordinates. Old saved setups without a placement or axis override now reopen with the Z-up rotation; choose **Source up-axis → Y up** to recover their earlier orientation, then save the setup again. BCF viewpoints saved on capture-only scenes before #8778 may no longer line up after this rotation; switch the capture to **Y up** to restore their earlier orientation.
+Captures without an explicit placement default to **Z up**, like point clouds: `(x, y, z)` becomes `(x, z, −y)` in the viewer. The supported Gaussian PLY and `.splat` formats do not declare a standard up-axis. A glTF capture defaults to **Y up**, the glTF convention, and is placed by the global transform of the node that holds it. That transform must be a uniform scale, rotation and translation without mirroring; any other node transform is refused before decoding. Select a capture in the model list and change **Source up-axis** to **Y up** if its authoring tool already exported Y-up coordinates. The setting affects the whole Gaussian, including its covariance and spherical harmonics. Earlier versions displayed captures without explicit placement using raw identity coordinates. Old saved setups without a placement or axis override now reopen with the Z-up rotation; choose **Source up-axis → Y up** to recover their earlier orientation, then save the setup again. BCF viewpoints saved on capture-only scenes before #8778 may no longer line up after this rotation; switch the capture to **Y up** to restore their earlier orientation.
 
 Ingest subtracts the current IFC/federation render-frame offset after orientation and placement. This includes both the IFC origin shift and WASM RTC offset, through the same shared frame helpers used by IFC and scans. Resident captures follow changes to the shared frame, including when the IFC reference loads after the capture or is removed. Load order in a saved setup does not affect capture placement. This reconciles the render origin; it does not register unrelated coordinate systems, infer units, or fit a reconstruction to the model.
 
@@ -41,7 +44,7 @@ These limits are checked before a capture is decoded, so an oversized file is re
 | Splats in one scene (all captures together) | 1,000,000 |
 | Spherical-harmonics degree | 3 |
 | Graphics | A WebGPU device, as for the rest of the 3D view ([Browser Requirements](browser-requirements.md)) |
-| Decoded size estimate | 512 MiB: splat count × vertex property columns × 4 bytes (14 columns for `.splat`). A wide PLY can pass the limits above and still be refused here. |
+| Decoded size estimate | 512 MiB: splat count × vertex property columns × 4 bytes (14 columns for `.splat`; 14 plus the SH coefficient columns for glTF). A wide PLY can pass the limits above and still be refused here. |
 
 The scene limit bounds **logical scene splats**: one share per capture, loaded or still loading. A reload counts once at the larger of its old and replacement counts until the swap commits or rolls back. Temporary renderer allocations can overlap during reload; this is not a strict bound on simultaneous renderer allocations. If opening a capture would take the scene past 1,000,000 splats, it is refused and the message gives the total it would have reached; remove a capture and try again. Removing a capture frees its share straight away.
 

@@ -66,7 +66,7 @@ export function GaussianCaptureMetadataPanel({ model, capture }: { model: Federa
           </div>
         </div>
         <span className="text-2xs font-mono bg-primary/10 border border-primary/30 px-2 py-1 text-primary font-bold uppercase">
-          {t(capture.format === 'splat' ? 'gaussianCapture.format.splat' : 'gaussianCapture.format.gaussianPly')}
+          {t(capture.format === 'splat' ? 'gaussianCapture.format.splat' : capture.format === 'gltf-splat' ? 'gaussianCapture.format.gltf' : 'gaussianCapture.format.gaussianPly')}
         </span>
       </div>
       <ScrollArea className="flex-1 min-h-0">

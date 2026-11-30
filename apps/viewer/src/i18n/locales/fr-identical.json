@@ -799,6 +799,10 @@
     "value": ".splat",
     "reason": "Reviewed shared technical symbol, unit, format, proper name, schema example or French label; exact displayed value is pinned."
   },
+  "gaussianCapture.format.gltf": {
+    "value": "glTF",
+    "reason": "Reviewed shared technical symbol, unit, format, proper name, schema example or French label; exact displayed value is pinned."
+  },
   "gaussianCapture.heading.capture": {
     "value": "Capture",
     "reason": "French uses the same spelling « Capture » for this contextual label; reviewed against its feature meaning."

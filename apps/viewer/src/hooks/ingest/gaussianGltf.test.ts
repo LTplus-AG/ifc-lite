@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: MPL-2.0
+import { it } from 'node:test';
+import assert from 'node:assert/strict';
+import { glb, gltfSplatGlb, plyOf, splatRows, type FixtureOptions } from '../../test/gltf-splat-fixture.js';
+import { inspectGaussianAdmission } from './gaussianAdmission.js';
+import { gaussianUploadPlacement } from './gaussianCaptureFrame.js';
+import { decodeGaussianFile } from './gaussianDecode.js';
+import { openGaussianDecodeStream } from './gaussianDecodeStream.js';
+
+const file = (bytes: Uint8Array, name = 'capture.glb') => new File([bytes as BlobPart], name);
+const inspect = async (f: File) => inspectGaussianAdmission(f, await f.slice(0, 4096).arrayBuffer());
+const glbOf = (degree: number, options?: FixtureOptions, count = 4) => file(gltfSplatGlb(splatRows(count, degree), options));
+
+function close(actual: ArrayLike<number>, expected: ArrayLike<number>, tolerance: number, what: string) {
+  assert.equal(actual.length, expected.length, what);
+  for (let i = 0; i < actual.length; i++) assert.ok(Math.abs(actual[i] - expected[i]) <= tolerance, `${what}[${i}]: ${actual[i]} vs ${expected[i]}`);
+}
+
+for (const degree of [0, 3]) it(`decodes KHR_gaussian_splatting SH${degree} to the same channels as the equivalent PLY`, async () => {
+  const rows = splatRows(5, degree);
+  const [gltf, ply] = await Promise.all([decodeGaussianFile(file(gltfSplatGlb(rows))), decodeGaussianFile(file(plyOf(rows), 'same.ply'))]);
+  assert.equal(gltf.count, 5);
+  assert.equal(gltf.shDegree, degree);
+  assert.deepEqual(Object.keys(gltf.columns).sort(), Object.keys(ply.columns).sort());
+  for (const name of Object.keys(ply.columns)) close(gltf.columns[name], ply.columns[name], 1e-5, name);
+  close(gltf.decodeOrigin, ply.decodeOrigin, 1e-6, 'decodeOrigin');
+  close(gltf.centerBounds.min, ply.centerBounds.min, 1e-6, 'min');
+  assert.deepEqual(gltf.sourceTransform, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+});
+
+it('dequantizes normalized accessors and reads an interleaved bufferView once per window', async () => {
+  const rows = splatRows(5, 1);
+  const float = await decodeGaussianFile(file(gltfSplatGlb(rows)));
+  for (const options of [{ quantized: true }, { quantized: true, interleaved: true }, { interleaved: true }]) {
+    const quantized = await decodeGaussianFile(file(gltfSplatGlb(rows, options)));
+    for (const name of ['x', 'y', 'z']) close(quantized.columns[name], float.columns[name], 1 / 32767, name);
+    for (const name of ['rot_0', 'rot_1', 'rot_2', 'rot_3']) close(quantized.columns[name], float.columns[name], 1 / 32767, name);
+    // log(s) of a unorm16 scale; logit of a unorm8 opacity (half a step in linear terms).
+    for (const name of ['scale_0', 'scale_1', 'scale_2']) close(quantized.columns[name], float.columns[name], 1e-3, name);
+    close(quantized.columns.opacity, float.columns.opacity, 0.02, 'opacity');
+    close(quantized.columns.f_rest_8, float.columns.f_rest_8, 0, 'f_rest_8');
+  }
+});
+
+it('streams windows that split rows and carries the node transform into the summary', async () => {
+  const rows = splatRows(7, 2);
+  const node = { translation: [10, 20, 30], rotation: [0, Math.SQRT1_2, 0, Math.SQRT1_2], scale: [2, 2, 2] };
+  const whole = await decodeGaussianFile(file(gltfSplatGlb(rows, { node })));
+  const stream = await openGaussianDecodeStream(file(gltfSplatGlb(rows, { node })), 3);
+  try {
+    assert.equal(stream.summary.count, 7);
+    assert.equal(stream.summary.effectiveShDegree, 2);
+    const transform = stream.summary.sourceTransform!;
+    close(transform, [0, 0, -2, 0, 0, 2, 0, 0, 2, 0, 0, 0, 10, 20, 30, 1], 1e-12, 'sourceTransform');
+    const part = await stream.rows(2, 4);
+    for (const name of Object.keys(whole.columns)) close(part[name], whole.columns[name].subarray(2, 6), 0, name);
+  } finally { await stream.close(); }
+  // placement · node · T(origin): rows go to world = node · source position.
+  const upload = gaussianUploadPlacement([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, 0, 0, 1], whole);
+  const [x, y, z] = [0, 1, 2].map(axis => whole.columns[['x', 'y', 'z'][axis]][1]);
+  const world = [0, 1, 2].map(r => upload[r] * x + upload[4 + r] * y + upload[8 + r] * z + upload[12 + r]);
+  const [sx, sy, sz] = rows.positions[1];
+  close(world, [5 + 10 + 2 * sz, 20 + 2 * sy, 30 - 2 * sx], 1e-6, 'world');
+});
+
+it('composes a node hierarchy and refuses node transforms the renderer cannot place', async () => {
+  const hierarchy = glbOf(0, { mutate: json => { json.nodes = [{ children: [1], translation: [1, 2, 3] }, { mesh: 0, scale: [3, 3, 3] }]; } });
+  assert.deepEqual(await inspect(hierarchy), { kind: 'capture', format: 'gltf-splat', count: 4, shDegree: 0 });
+  const stream = await openGaussianDecodeStream(hierarchy, 4);
+  try { assert.deepEqual(stream.summary.sourceTransform, [3, 0, 0, 0, 0, 3, 0, 0, 0, 0, 3, 0, 1, 2, 3, 1]); }
+  finally { await stream.close(); }
+  for (const [node, reason] of [[{ scale: [1, 2, 1] }, /shear or non-uniform/], [{ scale: [-1, 1, 1] }, /mirrors/],
+    [{ matrix: [1, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] }, /not affine/]] as const) {
+    const admission = await inspect(glbOf(0, { node }));
+    assert.equal(admission.kind === 'invalid' && admission.reason.match(reason) !== null, true, JSON.stringify(node));
+  }
+});
+
+it('keeps an ordinary GLB ordinary and admits the extension whether or not it is required', async () => {
+  const mesh = glb({ asset: { version: '2.0' }, scenes: [{ nodes: [] }], meshes: [{ primitives: [{ attributes: {} }] }] });
+  assert.deepEqual(await inspect(file(mesh)), { kind: 'ordinary' });
+  // Mentions the extension name but no primitive carries it.
+  assert.deepEqual(await inspect(file(glb({ asset: { version: '2.0' }, extensionsUsed: ['KHR_gaussian_splatting'] }))), { kind: 'ordinary' });
+  for (const required of [false, true]) {
+    const admission = await inspect(glbOf(3, { mutate: json => { if (required) json.extensionsRequired = ['KHR_gaussian_splatting']; } }));
+    assert.equal(admission.kind === 'capture' && admission.format, 'gltf-splat');
+  }
+});
+
+const refusals: Array<[string, FixtureOptions['mutate'], RegExp]> = [
+  ['a missing degree-2 coefficient', json => { delete json.meshes[0].primitives[0].attributes['KHR_gaussian_splatting:SH_DEGREE_2_COEF_3']; }, /degree 2 is incomplete/],
+  ['a missing DC term', json => { delete json.meshes[0].primitives[0].attributes['KHR_gaussian_splatting:SH_DEGREE_0_COEF_0']; }, /SH_DEGREE_0_COEF_0/],
+  ['an unknown splat attribute', json => { json.meshes[0].primitives[0].attributes['KHR_gaussian_splatting:SH_DEGREE_1_COEF_5'] = 0; }, /unknown attribute/],
+  ['SPZ compression', json => { json.meshes[0].primitives[0].extensions.KHR_gaussian_splatting.extensions = { KHR_gaussian_splatting_compression_spz: {} }; }, /SPZ/],
+  ['a linear colour space', json => { json.meshes[0].primitives[0].extensions.KHR_gaussian_splatting.colorSpace = 'lin_rec709_display'; }, /colorSpace/],
+  ['another kernel', json => { json.meshes[0].primitives[0].extensions.KHR_gaussian_splatting.kernel = 'box'; }, /kernel/],
+  ['a TRIANGLES primitive', json => { json.meshes[0].primitives[0].mode = 4; }, /POINTS/],
+  ['two splat primitives', json => { json.meshes[0].primitives.push(json.meshes[0].primitives[0]); }, /2 splat primitives/],
+  ['mesh content', json => { json.meshes.push({ primitives: [{ attributes: { POSITION: 0 } }] }); }, /mixed with mesh/],
+  ['two instances', json => { json.nodes.push({ mesh: 0 }); json.scenes[0].nodes.push(1); }, /instanced by 2 nodes/],
+  ['an external buffer', json => { json.buffers[0].uri = 'splats.bin'; }, /BIN chunk/],
+  ['a sparse accessor', json => { json.accessors[0].sparse = { count: 1 }; }, /sparse/],
+  ['an unnormalized integer rotation', json => { json.accessors[1].componentType = 5122; }, /component type/],
+  ['a short accessor', json => { json.accessors[2].count = 3; }, /3 elements/],
+  ['an unsupported required extension', json => { json.extensionsRequired = ['EXT_meshopt_compression']; }, /EXT_meshopt_compression/],
+  ['a bufferView past the BIN chunk', json => { json.bufferViews.at(-1).byteLength += 64; }, /outside the BIN chunk/],
+];
+for (const [name, mutate, reason] of refusals) it(`refuses ${name} before decoding, as a glTF capture`, async () => {
+  const admission = await inspect(glbOf(2, { mutate }));
+  assert.equal(admission.kind, 'invalid', name);
+  assert.ok(admission.kind === 'invalid');
+  assert.match(admission.reason, reason);
+  assert.equal(admission.format, 'gltf-splat');
+  await assert.rejects(decodeGaussianFile(glbOf(2, { mutate })), reason);
+});
+
+it('reports launch-limit breaches from the declared counts without reading rows', async () => {
+  const zeros = (count: number, degree: number) => file(gltfSplatGlb(splatRows(1, degree), {
+    mutate: json => { for (const accessor of json.accessors) { delete accessor.bufferView; accessor.count = count; } },
+  }));
+  const splats = await inspect(zeros(1_000_001, 0));
+  assert.equal(splats.kind === 'invalid' && splats.breach?.limit, 'capture-splats');
+  const sh = await inspect(file(gltfSplatGlb(splatRows(1, 3), {
+    mutate: json => {
+      const attributes = json.meshes[0].primitives[0].attributes;
+      for (let n = 0; n <= 8; n++) attributes[`KHR_gaussian_splatting:SH_DEGREE_4_COEF_${n}`] = attributes['KHR_gaussian_splatting:SH_DEGREE_0_COEF_0'];
+    },
+  })));
+  assert.equal(sh.kind === 'invalid' && sh.breach?.limit, 'sh-degree');
+});
+
+it('rejects non-positive scale and out-of-range opacity rows in the decoder', async () => {
+  const scale = splatRows(3, 0);
+  scale.scales[1][2] = 0;
+  await assert.rejects(decodeGaussianFile(file(gltfSplatGlb(scale))), /scale 0 at row 1/);
+  const opacity = splatRows(3, 0);
+  opacity.opacities[2] = 1.5;
+  await assert.rejects(decodeGaussianFile(file(gltfSplatGlb(opacity))), /opacity 1.5 at row 2/);
+  // Exactly 0 and 1 are legal and decode to the PLY path's saturated logits.
+  const edges = splatRows(2, 0);
+  edges.opacities = [0, 1];
+  const decoded = await decodeGaussianFile(file(gltfSplatGlb(edges)));
+  close(decoded.columns.opacity, [-Math.log((1 - 1e-6) / 1e-6), Math.log((1 - 1e-6) / 1e-6)], 1e-4, 'opacity');
+});

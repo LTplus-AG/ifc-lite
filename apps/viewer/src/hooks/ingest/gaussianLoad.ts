@@ -44,7 +44,7 @@ export interface GaussianLoadContext {
 }
 
 /**
- * Gaussian PLY/.splat through the canonical loader (#8565/#8568): admission
+ * Gaussian PLY/.splat/glTF (KHR_gaussian_splatting) through the canonical loader (#8565/#8568): admission
  * and launch limits -> renderer readiness -> scene budget -> worker decode ->
  * normalized upload -> store publication. Every exit before adoption leaves no
  * worker, renderer asset, budget hold or model-index reservation; a superseded
@@ -116,7 +116,7 @@ async function decodeAndPublish(
 ): Promise<GaussianLoadOutcome> {
   const store = useViewerStore.getState();
   const splats = renderer.gaussianSplats;
-  store.setProgress({ phase: `Decoding ${format === 'splat' ? '.splat' : 'Gaussian PLY'} capture`, percent: 10 });
+  store.setProgress({ phase: `Decoding ${{ splat: '.splat', 'gaussian-ply': 'Gaussian PLY', 'gltf-splat': 'glTF Gaussian' }[format]} capture`, percent: 10 });
   let upload: Awaited<ReturnType<typeof uploadGaussianCapture>>;
   let closeCapture = () => {};
   try {
@@ -134,7 +134,8 @@ async function decodeAndPublish(
       modelId: ctx.modelId, format, capture, splats, generation,
       currentGeneration: () => blockedGeneration(renderer), models: () => useViewerStore.getState().models,
       visible: ctx.target.visible ?? true, signal: ctx.signal, isCurrent: ctx.isCurrent,
-      upAxis: ctx.options?.gaussianUpAxis,
+      // glTF is Y-up by definition; PLY and .splat keep the shared capture default.
+      upAxis: ctx.options?.gaussianUpAxis ?? (format === 'gltf-splat' ? 'y' : undefined),
       frame,
       placement: ctx.options?.gaussianPlacement ?? showcaseGaussianPlacement(), attribution: ctx.options?.gaussianAttribution,
     }));

@@ -3,12 +3,20 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   compareLocations,
   diagnosticLocations,
   programKeys,
   renderSummary,
+  ts7Executable,
 } from './typecheck-native-shadow.mjs';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 test('keys a diagnostic by file and position only, skipping continuation lines', () => {
   const ts6 = diagnosticLocations([
@@ -27,12 +35,21 @@ test('a location reported by only one compiler is a difference', () => {
   assert.deepEqual(compareLocations(a, b), { onlyA: ['a.ts(1,1)'], onlyB: ['c.ts(3,3)'], agree: false });
 });
 
-test('a failed run without a located error cannot match a clean run', () => {
-  const failed = programKeys('apps/viewer/tsconfig.json', { code: 1, output: 'error TS5102: Option baseUrl has been removed.' });
-  const clean = programKeys('apps/viewer/tsconfig.json', { code: 0, output: '' });
-  assert.deepEqual([...failed], ['apps/viewer/tsconfig.json: failed without a located error']);
-  assert.equal(clean.size, 0);
-  assert.equal(compareLocations(failed, clean).onlyA.length, 1);
+test('a crash is always a difference, even when both compilers crash', () => {
+  const crash = { code: 134, output: 'FATAL ERROR: Reached heap limit' };
+  const ts6 = programKeys('apps/viewer/tsconfig.json', 'TS6', crash);
+  const ts7 = programKeys('apps/viewer/tsconfig.json', 'TS7', crash);
+  assert.deepEqual([...ts6], ['apps/viewer/tsconfig.json: TS6 exited 134 without reporting an error']);
+  assert.equal(compareLocations(ts6, ts7).agree, false);
+  assert.equal(programKeys('apps/viewer/tsconfig.json', 'TS6', { code: 0, output: '' }).size, 0);
+});
+
+test('an error without a location is keyed per program next to located ones', () => {
+  const keys = programKeys('packages/x/tsconfig.tests.json', 'TS7', {
+    code: 1,
+    output: "error TS2318: Cannot find global type 'Disposable'.\npackages/x/src/a.ts(1,1): error TS2322: x\n",
+  });
+  assert.deepEqual([...keys].sort(), ['packages/x/src/a.ts(1,1)', 'packages/x/tsconfig.tests.json: error without a location']);
 });
 
 test('summary reports both timings and lists the differing locations', () => {
@@ -60,4 +77,13 @@ test('summary says when the compilers agree', () => {
     diff: { onlyA: [], onlyB: [], agree: true },
   });
   assert.match(summary, /Diagnostics agree/);
+});
+
+test('root tsc stays TypeScript 6 and TS7 runs from its native executable', () => {
+  // Without the patch, TS7 (also named `typescript`) wins root `.bin/tsc`.
+  const ts7 = JSON.parse(readFileSync(path.join(ROOT, 'node_modules/typescript-7/package.json'), 'utf8'));
+  assert.equal(ts7.bin, undefined, 'patches/typescript@7.0.2.patch must drop the TS7 bin entry');
+  const ts6 = createRequire(path.join(ROOT, 'package.json'))('typescript/package.json');
+  assert.match(ts6.version, /^6\./);
+  assert.match(execFileSync(ts7Executable(), ['--version'], { encoding: 'utf8' }), /^Version 7\./);
 });

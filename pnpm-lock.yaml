@@ -62,6 +62,9 @@ patchedDependencies:
   typedoc@0.28.20:
     hash: 132a9df57b9948dd361c8ab0ad250d090d17ea21dbf8b90bb165425a5328213e
     path: patches/typedoc@0.28.20.patch
+  typescript@7.0.2:
+    hash: 6863eaef0559bc1745a2d1bc049159aa818e0bb5c128674fce6f912d7bd630b4
+    path: patches/typescript@7.0.2.patch
   vite-plugin-top-level-await@1.6.0:
     hash: 623974a52d27420c80972a0c5b93427d3208cc4bc31d93b1505d3fc59fb430ce
     path: patches/vite-plugin-top-level-await@1.6.0.patch
@@ -123,8 +126,8 @@ importers:
         specifier: ^6.0.3
         version: 6.0.3
       typescript-7:
-        specifier: npm:typescript@^7.0.2
-        version: typescript@7.0.2
+        specifier: npm:typescript@7.0.2
+        version: typescript@7.0.2(patch_hash=6863eaef0559bc1745a2d1bc049159aa818e0bb5c128674fce6f912d7bd630b4)
       yaml:
         specifier: ^2.9.1
         version: 2.9.1
@@ -13143,7 +13146,7 @@ snapshots:
 
   typescript@6.0.3: {}
 
-  typescript@7.0.2:
+  typescript@7.0.2(patch_hash=6863eaef0559bc1745a2d1bc049159aa818e0bb5c128674fce6f912d7bd630b4):
     optionalDependencies:
       '@typescript/typescript-aix-ppc64': 7.0.2
       '@typescript/typescript-darwin-arm64': 7.0.2

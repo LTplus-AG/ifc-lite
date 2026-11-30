@@ -1378,8 +1378,9 @@ jobs:
         env:
           NODE_OPTIONS: --max-old-space-size=8192
 
-  # SHADOW: the native TypeScript 7 compiler on the Typecheck lane's programs,
-  # diffed against TS6 by error location (scripts/typecheck-native-shadow.mjs).
+  # SHADOW: the native TypeScript 7 compiler on the Typecheck lane's programs
+  # (apps, package test programs, typecheck:tail), diffed against TS6 by error
+  # location (scripts/typecheck-native-shadow.mjs).
   # Report only: continue-on-error, absent from the aggregate's `needs:`, and
   # not a ruleset or Mergify context. The required Typecheck stays on TS6.
   # Skipped in the merge queue, which gets no signal from it.

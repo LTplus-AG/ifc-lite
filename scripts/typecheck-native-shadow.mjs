@@ -7,6 +7,12 @@
  * TypeScript 7 shadow typecheck: run the repo's TS6 `tsc` and the native TS7
  * `tsc` (root dev dep `typescript-7`) over the same programs and compare.
  *
+ * patches/typescript@7.0.2.patch drops TS7's `bin` entry: both packages are
+ * named `typescript`, so pnpm let the newer one own root `.bin/tsc`, which
+ * moved `typecheck:tail` and docs:check-samples onto TS7. TS7's own launcher
+ * refuses to run without that entry, so this script starts the native
+ * executable directly, found the way the launcher finds it.
+ *
  * Programs: every app whose `typecheck` script is a plain `tsc --noEmit`, plus
  * the package test programs `typecheck-tests.mjs --all` checks. Needs the
  * built dists, as the required Typecheck lane does.
@@ -19,17 +25,15 @@
  */
 
 import { spawn } from 'node:child_process';
-import { appendFileSync, existsSync, readFileSync, readdirSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMainEntry } from './lib/is-main-entry.mjs';
 import { packageTestPrograms } from './typecheck-tests.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const TS6 = { name: 'TS6', bin: path.join(REPO_ROOT, 'node_modules', 'typescript', 'bin', 'tsc'), args: [] };
-// TS7 runs 4 checkers per program by default, which took the viewer to 9.7 GB
-// peak RSS; 2 holds it at 8.3 GB (TS6: 6.1 GB). Measured 2026-11-30.
-const TS7 = { name: 'TS7', bin: path.join(REPO_ROOT, 'node_modules', 'typescript-7', 'bin', 'tsc'), args: ['--checkers', '2'] };
+const TS7_PACKAGE = path.join(REPO_ROOT, 'node_modules', 'typescript-7', 'package.json');
 const PACKAGE_JOBS = 2;
 const DIAGNOSTIC_RE = /^(.+?)\((\d+),(\d+)\): error TS\d+:/;
 // `tsc --noEmit` or `node ... node_modules/typescript/bin/tsc --noEmit`.
@@ -47,13 +51,16 @@ export function diagnosticLocations(output) {
 }
 
 /**
- * The keys one program contributes. A failed run with no located error (a
- * crash, a config error without a position) still gets a key, so it cannot
- * read as agreement with a clean run.
+ * The keys one program contributes. An error without a position (a missing
+ * global type, a config error) gets one key per program. A failed run with no
+ * error at all (a crash, an OOM kill) gets a key naming the compiler, so it is
+ * always a difference, even when both compilers crash.
  */
-export function programKeys(program, { code, output }) {
+export function programKeys(program, compiler, { code, output }) {
   const keys = diagnosticLocations(output);
-  if (code !== 0 && keys.size === 0) keys.add(`${program}: failed without a located error`);
+  const unlocated = /^error TS\d+:/m.test(output);
+  if (unlocated) keys.add(`${program}: error without a location`);
+  if (code !== 0 && keys.size === 0) keys.add(`${program}: ${compiler} exited ${code} without reporting an error`);
   return keys;
 }
 
@@ -91,9 +98,13 @@ export function renderSummary({ programs, passes: [a, b], diff }) {
   return `${lines.join('\n')}\n`;
 }
 
-/** Apps typechecked by a plain `tsc --noEmit` on their own tsconfig. */
+/**
+ * Apps typechecked by a plain `tsc --noEmit` on their own tsconfig, plus the
+ * `tsc --project` programs of the root `typecheck:tail`.
+ */
 function appPrograms() {
-  const out = [];
+  const tail = JSON.parse(readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8')).scripts['typecheck:tail'];
+  const out = [...tail.matchAll(/\btsc --project (\S+)/g)].map((m) => m[1]);
   for (const dir of readdirSync(path.join(REPO_ROOT, 'apps')).sort()) {
     const pkgFile = path.join(REPO_ROOT, 'apps', dir, 'package.json');
     if (!existsSync(pkgFile)) continue;
@@ -103,11 +114,27 @@ function appPrograms() {
   return out;
 }
 
+/** TS7's native `tsc`, from its per-platform optional dependency. Throws if absent. */
+export function ts7Executable(packageJson = TS7_PACKAGE, platform = process.platform, arch = process.arch) {
+  const require = createRequire(realpathSync(packageJson));
+  const platformPackage = require.resolve(`@typescript/typescript-${platform}-${arch}/package.json`);
+  return path.join(path.dirname(platformPackage), 'lib', platform === 'win32' ? 'tsc.exe' : 'tsc');
+}
+
+function compilers() {
+  return [
+    // The viewer needs ~5 GB of TS6 heap.
+    { name: 'TS6', command: process.execPath, args: ['--max-old-space-size=8192', path.join(REPO_ROOT, 'node_modules', 'typescript', 'bin', 'tsc')] },
+    // TS7 runs 4 checkers per program by default, which took the viewer to 9.7 GB
+    // peak RSS; 2 holds it at 8.3 GB (TS6: 6.1 GB). Measured 2026-11-30.
+    { name: 'TS7', command: ts7Executable(), args: ['--checkers', '2'] },
+  ];
+}
+
 function runTsc(compiler, program) {
-  const args = [compiler.bin, '-p', program, '--noEmit', '--pretty', 'false', ...compiler.args];
+  const args = [...compiler.args, '-p', program, '--noEmit', '--pretty', 'false'];
   return new Promise((resolve, reject) => {
-    // TS6 needs the heap for the viewer; TS7's `tsc` is a launcher for a native binary.
-    const child = spawn(process.execPath, ['--max-old-space-size=8192', ...args], { cwd: REPO_ROOT });
+    const child = spawn(compiler.command, args, { cwd: REPO_ROOT });
     let output = '';
     child.stdout.on('data', (d) => { output += d; });
     child.stderr.on('data', (d) => { output += d; });
@@ -121,7 +148,7 @@ async function runPool(compiler, programs, jobs, keys) {
   const worker = async () => {
     while (next < programs.length) {
       const program = programs[next++];
-      for (const k of programKeys(program, await runTsc(compiler, program))) keys.add(k);
+      for (const k of programKeys(program, compiler.name, await runTsc(compiler, program))) keys.add(k);
     }
   };
   await Promise.all(Array.from({ length: Math.min(jobs, programs.length) }, worker));
@@ -137,11 +164,12 @@ async function runPass(compiler, { apps, packages }) {
 }
 
 async function main() {
-  for (const c of [TS6, TS7]) {
-    if (!existsSync(c.bin)) {
-      console.error(`typecheck-native-shadow: ${c.name} not installed at ${path.relative(REPO_ROOT, c.bin)}; run pnpm install`);
-      return 2;
-    }
+  let toRun;
+  try {
+    toRun = compilers();
+  } catch (err) {
+    console.error(`typecheck-native-shadow: TypeScript 7 is not installed (${err.message}); run pnpm install`);
+    return 2;
   }
   const programs = {
     apps: appPrograms(),
@@ -153,7 +181,7 @@ async function main() {
   }
   const total = programs.apps.length + programs.packages.length;
   const passes = [];
-  for (const compiler of [TS6, TS7]) {
+  for (const compiler of toRun) {
     console.log(`typecheck-native-shadow: ${compiler.name} over ${programs.apps.join(', ')} and ${programs.packages.length} package test programs...`);
     passes.push(await runPass(compiler, programs));
   }

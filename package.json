@@ -151,7 +151,7 @@
     "turbo": "^2.11.11",
     "typedoc": "^0.28.20",
     "typescript": "^6.0.3",
-    "typescript-7": "npm:typescript@^7.0.2",
+    "typescript-7": "npm:typescript@7.0.2",
     "yaml": "^2.9.1"
   },
   "engines": {
@@ -211,7 +211,8 @@
       "@luma.gl/splats@9.4.2": "patches/@luma.gl__splats@9.4.2.patch",
       "@a2ui/web_core@0.16.1": "patches/@a2ui__web_core@0.16.1.patch",
       "@a2ui/agent@0.2.1": "patches/@a2ui__agent@0.2.1.patch",
-      "@a2ui/react@0.16.1": "patches/@a2ui__react@0.16.1.patch"
+      "@a2ui/react@0.16.1": "patches/@a2ui__react@0.16.1.patch",
+      "typescript@7.0.2": "patches/typescript@7.0.2.patch"
     }
   }
 }

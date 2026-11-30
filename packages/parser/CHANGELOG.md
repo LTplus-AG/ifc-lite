@@ -1,5 +1,16 @@
 # @ifc-lite/parser
 
+## 11.1.1
+
+### Patch Changes
+
+- [#11230](https://github.com/LTplus-AG/ifc-lite/pull/11230) [`136e57c`](https://github.com/LTplus-AG/ifc-lite/commit/136e57c5344406699a0ae715cf34ecf1b85c4c37) Thanks [@louistrue](https://github.com/louistrue)! - IDS attribute facets can now find `GlobalId` through patterns and enumerations, and check the presence of `OwnerHistory`, `ObjectPlacement`, and `Representation` on parsed and newly created entities. The parser's `extractAllEntityAttributes` accepts `{ includeDisplaySkipped: true }` to include populated attributes that the default display extraction omits. ([#10543](https://github.com/LTplus-AG/ifc-lite/issues/10543))
+
+- [#11933](https://github.com/LTplus-AG/ifc-lite/pull/11933) [`82ec67a`](https://github.com/LTplus-AG/ifc-lite/commit/82ec67a330192ed20395dedfbf3496a7e4d00fab) Thanks [@louistrue](https://github.com/louistrue)! - `WorkerParser.parseColumnar` now honours the per-call `workerUrl` option. It was
+  declared on `WorkerParserOptions` but never read, so the call spawned the default
+  bundled (or spare) worker instead. A per-call URL takes precedence over the
+  constructor's `workerUrl`.
+
 ## 11.1.0
 
 ### Minor Changes

@@ -89,11 +89,8 @@ export async function createCommand(args: string[]): Promise<void> {
     creator.addIfcMaterial(elementId, mat);
   }
 
-  const colorStr = orFatal(() => numericFlag(args, '--color'));
-  if (colorStr) {
-    const color = orFatal(() => parseColorFlag(colorStr));
-    if (color) creator.setColor(elementId, 'CustomColor', color);
-  }
+  const color = orFatal(() => parseColorArg(args));
+  if (color) creator.setColor(elementId, 'CustomColor', color);
 
   const result = creator.toIfc();
 
@@ -440,6 +437,12 @@ export function addElement(creator: IfcCreator, storey: number, elementType: str
     default:
       fatal(`Unknown element type: ${elementType}\n\nSupported: ${ELEMENT_TYPES.join(', ')}`);
   }
+}
+
+/** The `--color` flag of `args`: undefined when absent; an explicitly empty value is refused, not skipped. */
+export function parseColorArg(args: string[]): [number, number, number] | undefined {
+  const raw = numericFlag(args, '--color');
+  return raw === undefined ? undefined : parseColorFlag(raw);
 }
 
 /** `--color r,g,b`: every component a number; an empty or non-numeric one is refused, not read as 0 or NaN. */

@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, it, expect, vi } from 'vitest';
-import { parseColorFlag, parseElementParams } from './create.js';
+import { parseColorArg, parseColorFlag, parseElementParams } from './create.js';
 
 // parseElementParams never touches the creator or the viewer URL; stub them so
 // the test does not depend on built workspace dists.
@@ -55,5 +55,12 @@ describe('parseElementParams numeric flags are read exactly (#12129)', () => {
 
   it('accepts a signed operand', () => {
     expect(parseElementParams(['wall', '--rise', '-2']).Rise).toBe(-2);
+  });
+
+  it('refuses an explicitly empty --color and keeps an absent one optional', () => {
+    expect(() => parseColorArg(['wall', '--color', ''])).toThrow(/--color/);
+    expect(() => parseColorArg(['wall', '--color'])).toThrow(/--color needs a value/);
+    expect(parseColorArg(['wall'])).toBeUndefined();
+    expect(parseColorArg(['wall', '--color', '0,1,0'])).toEqual([0, 1, 0]);
   });
 });

@@ -140,15 +140,22 @@ fn sample_boundary(
                 "Boundary curve requires a p-curve on the same basis surface",
             ));
         }
+        // IFC4 and IFC4.3 type ReferenceCurve as the 2D IfcCurve itself;
+        // files that wrap it in an IfcDefinitionalRepresentation, as the
+        // ISO 10303-42 pcurve does, still read through its one item.
         let reference = resolve(pcurve.attr(slot::IfcPcurve::REFERENCE_CURVE), decoder)?;
-        let [item] = reference
-            .get(slot::IfcRepresentation::ITEMS.index())
-            .and_then(AttributeValue::as_list)
-            .unwrap_or_default()
-        else {
-            return Err(Error::geometry("P-curve reference requires one curve"));
+        let curve = if reference.ifc_type.is_subtype_of(IfcType::IfcCurve) {
+            reference
+        } else {
+            let [item] = reference
+                .get(slot::IfcRepresentation::ITEMS.index())
+                .and_then(AttributeValue::as_list)
+                .unwrap_or_default()
+            else {
+                return Err(Error::geometry("P-curve reference requires one curve"));
+            };
+            resolve(Some(item), decoder)?
         };
-        let curve = resolve(Some(item), decoder)?;
         let mut points = sampler.get_curve_points(&curve, decoder, quality)?;
         if points.len() < 2 {
             return Err(Error::geometry(

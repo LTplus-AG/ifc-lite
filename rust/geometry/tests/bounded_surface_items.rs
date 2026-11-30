@@ -146,6 +146,21 @@ fn curve_bounded_surface_evaluates_pcurves_and_implicit_outer() {
     assert!((area(&element_mesh(&implicit, 92, 1.0)) - 3.0).abs() < 1e-6);
 }
 
+/// IFC4 and IFC4.3 type `IfcPcurve.ReferenceCurve` as the 2D curve itself,
+/// not a representation wrapping it (CodeRabbit review): a p-curve on the
+/// closed polyline directly bounds the same unit square.
+#[test]
+fn curve_bounded_surface_reads_a_pcurve_on_a_direct_curve() {
+    let direct = PROBES.replace(
+        "#86=IFCCURVEBOUNDEDPLANE(#79,#85,());",
+        "#86=IFCCURVEBOUNDEDSURFACE(#79,(#213),.F.);
+         #211=IFCPCURVE(#79,#85);
+         #212=IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.T.,#211);
+         #213=IFCOUTERBOUNDARYCURVE((#212),.F.);",
+    );
+    assert!((area(&element_mesh(&direct, 92, 1.0)) - 1.0).abs() < 1e-6);
+}
+
 #[test]
 fn bounded_basis_faces_keep_their_topological_extent_in_surface_models() {
     let source = PROBES.replace(

@@ -3,10 +3,10 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! Topological edge processor (#4206 layer 4) — renders a structural curve
-//! member's `IfcEdge`, `IfcEdgeCurve`, or `IfcOrientedEdge` as a thin
-//! triangulated ribbon. Curved edges reuse the advanced-face sampler so circle,
-//! ellipse, B-spline, trimmed, composite, and polyline sense handling cannot
-//! drift.
+//! member's `IfcEdge`, `IfcEdgeCurve`, or `IfcOrientedEdge` as a thin square
+//! tube whose sides face the member's local y and z. Curved edges reuse the
+//! advanced-face sampler so circle, ellipse, B-spline, trimmed, composite, and
+//! polyline sense handling cannot drift.
 
 use crate::router::GeometryProcessor;
 use crate::{Mesh, Result};
@@ -19,12 +19,15 @@ use super::advanced_face::edge_loop::sample_edge_curve_points;
 mod plan;
 pub(crate) use plan::EdgePlan;
 
-/// Half-width of the rendered ribbon, in file length units. Matches the
-/// convention documented at `alignment::RIBBON_HALF_WIDTH_FILE_UNITS`
-/// (0.25 there); a structural curve member is typically a much shorter,
-/// more slender element than an infrastructure alignment, so this uses a
-/// visibly thinner 0.1.
-const RIBBON_HALF_WIDTH_FILE_UNITS: f64 = 0.1;
+/// Half-width of the tube, in metres: a 10 cm square at any file unit. A
+/// structural curve member is an analysis axis; its section lives elsewhere
+/// (`IfcRelAssociatesProfileProperties`), so the tube only has to be visible
+/// and show the member's local axes. A bare [`IfcEdgeProcessor`] call has no
+/// unit scale and reads it in file units.
+pub(crate) const TUBE_HALF_WIDTH_M: f64 = 0.05;
+
+/// The item types an edge plan meshes.
+pub(crate) const EDGE_TYPES: [IfcType; 3] = [IfcType::IfcEdge, IfcType::IfcEdgeCurve, IfcType::IfcOrientedEdge];
 
 // Below this magnitude a normalized direction vector's cross product with
 // a candidate "up" vector is treated as parallel (degenerate cross
@@ -45,17 +48,34 @@ impl IfcEdgeProcessor {
         Self
     }
 
-    /// Own sampled f64 edge points before the existing ribbon frame/output
-    /// arithmetic. The plan retains no decoder or file-supplied references.
+    /// Own sampled f64 edge points with the default frame and half-width.
+    /// The plan retains no decoder or file-supplied references.
     pub(crate) fn lower(
         &self,
         entity: &DecodedEntity,
         decoder: &mut EntityDecoder,
         quality: crate::TessellationQuality,
     ) -> Result<EdgePlan> {
-        let points = resolve_edge_points(entity, decoder, quality, 0, &mut HashSet::new())?;
-        Ok(EdgePlan { points })
+        lower_member_edge(entity, decoder, quality, None, TUBE_HALF_WIDTH_M)
     }
+}
+
+/// An edge of a structural curve member: framed by the member's `Axis`
+/// (`axis`, an `IfcDirection` id; IFC2X3 has none) and `half_width` file
+/// units wide. An `Axis` that does not read as a 3D direction falls back to
+/// the default frame, as IFC2X3 does.
+pub(crate) fn lower_member_edge(
+    entity: &DecodedEntity,
+    decoder: &mut EntityDecoder,
+    quality: crate::TessellationQuality,
+    axis: Option<u32>,
+    half_width: f64,
+) -> Result<EdgePlan> {
+    let points = resolve_edge_points(entity, decoder, quality, 0, &mut HashSet::new())?;
+    let axis = axis
+        .and_then(|id| decoder.direction3(id).ok())
+        .and_then(|ratios| stable_unit_direction(Vector3::from(ratios)));
+    Ok(EdgePlan { points, axis, half_width })
 }
 
 impl Default for IfcEdgeProcessor {
@@ -84,11 +104,7 @@ impl GeometryProcessor for IfcEdgeProcessor {
     }
 
     fn supported_types(&self) -> Vec<IfcType> {
-        vec![
-            IfcType::IfcEdge,
-            IfcType::IfcEdgeCurve,
-            IfcType::IfcOrientedEdge,
-        ]
+        EDGE_TYPES.to_vec()
     }
 }
 
@@ -150,7 +166,24 @@ fn resolve_edge_points(
     }
 }
 
-fn ribbon_mesh(points: &[Point3<f64>]) -> Mesh {
+/// Corner signs (local y, local z) of the square tube section, counter-clockwise
+/// about local x. Side `k` runs from corner `k` to corner `k + 1`, and its
+/// outward normal is the mean of the two.
+const CORNERS: [(f64, f64); 4] = [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)];
+
+/// One span's local frame, as IFC4 defines it for `IfcStructuralCurveMember`:
+/// x along the span, z in the plane of x and `Axis` orthogonal to x, and
+/// y = z × x so (x, y, z) is right-handed.
+#[derive(Clone, Copy)]
+struct SpanFrame {
+    x: Vector3<f64>,
+    y: Vector3<f64>,
+    z: Vector3<f64>,
+}
+
+/// A closed square tube of `half_width` along `points`, its sides facing the
+/// local ±y and ±z of each span. Open paths get flat end caps.
+fn tube_mesh(points: &[Point3<f64>], axis: Option<Vector3<f64>>, half_width: f64) -> Mesh {
     let mut points: Vec<_> = points
         .iter()
         .copied()
@@ -170,30 +203,64 @@ fn ribbon_mesh(points: &[Point3<f64>]) -> Mesh {
     } else {
         points.len() - 1
     };
-    let mut rights = Vec::with_capacity(span_count);
-    let mut normals = Vec::with_capacity(span_count);
+    let mut frames: Vec<SpanFrame> = Vec::with_capacity(span_count);
     for span in 0..span_count {
         let direction = points[(span + 1) % points.len()] - points[span];
-        let Some(direction) = stable_unit_direction(direction) else {
+        let Some(x) = stable_unit_direction(direction) else {
             return Mesh::new();
         };
-        let (right, normal) = transported_frame(direction, rights.last(), normals.last());
-        rights.push(right);
-        normals.push(normal);
+        let frame = span_frame(x, axis.as_ref(), frames.last());
+        frames.push(frame);
     }
 
-    let mut mesh = Mesh::with_capacity(points.len() * 2, span_count * 6);
-    for index in 0..points.len() {
-        let offset = join_offset(index, &rights, closed);
-        let normal = join_normal(index, &normals, closed);
-        mesh.add_vertex(points[index] - offset, normal);
-        mesh.add_vertex(points[index] + offset, normal);
+    // Mitered local y and z at every point; a corner offset combines them.
+    let joins: Vec<(Vector3<f64>, Vector3<f64>)> = (0..points.len())
+        .map(|index| {
+            (
+                join_axis(index, &frames, closed, |frame| frame.y),
+                join_axis(index, &frames, closed, |frame| frame.z),
+            )
+        })
+        .collect();
+    let corner = |index: usize, (sy, sz): (f64, f64)| {
+        let (y, z) = joins[index];
+        points[index] + (y * sy + z * sz) * half_width
+    };
+
+    let caps = if closed { 0 } else { 2 };
+    let mut mesh = Mesh::with_capacity(points.len() * 8 + caps * 4, span_count * 24 + caps * 6);
+    for side in 0..4 {
+        let (from, to) = (CORNERS[side], CORNERS[(side + 1) % 4]);
+        let (ny, nz) = ((from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0);
+        let base = mesh.vertex_count() as u32;
+        for index in 0..points.len() {
+            let (y, z) = joins[index];
+            let normal = (y * ny + z * nz).normalize();
+            mesh.add_vertex(corner(index, from), normal);
+            mesh.add_vertex(corner(index, to), normal);
+        }
+        for span in 0..span_count {
+            let start = base + (span * 2) as u32;
+            let end = base + (((span + 1) % points.len()) * 2) as u32;
+            mesh.add_triangle(start, start + 1, end + 1);
+            mesh.add_triangle(start, end + 1, end);
+        }
     }
-    for span in 0..span_count {
-        let base = (span * 2) as u32;
-        let next = (((span + 1) % points.len()) * 2) as u32;
-        mesh.add_triangle(base, base + 1, next + 1);
-        mesh.add_triangle(base, next + 1, next);
+    if !closed {
+        // The start cap faces -x, so it walks CORNERS backwards.
+        let mut reversed = CORNERS;
+        reversed.reverse();
+        for (index, normal, corners) in [
+            (0, -frames[0].x, reversed),
+            (points.len() - 1, frames[span_count - 1].x, CORNERS),
+        ] {
+            let base = mesh.vertex_count() as u32;
+            for signs in corners {
+                mesh.add_vertex(corner(index, signs), normal);
+            }
+            mesh.add_triangle(base, base + 1, base + 2);
+            mesh.add_triangle(base, base + 2, base + 3);
+        }
     }
     mesh
 }
@@ -215,71 +282,54 @@ fn stable_unit_direction(direction: Vector3<f64>) -> Option<Vector3<f64>> {
     Some(scaled / scaled.norm())
 }
 
-fn transported_frame(
-    direction: Vector3<f64>,
-    previous_right: Option<&Vector3<f64>>,
-    previous_normal: Option<&Vector3<f64>>,
-) -> (Vector3<f64>, Vector3<f64>) {
-    let Some(previous_normal) = previous_normal else {
-        let right = perpendicular(direction);
-        return (right, right.cross(&direction));
-    };
-    if let Some(normal) = (*previous_normal - direction * previous_normal.dot(&direction))
-        .try_normalize(PARALLEL_EPSILON)
-    {
-        return (direction.cross(&normal).normalize(), normal);
-    }
-    if let Some(right) = previous_right.and_then(|previous| {
-        (*previous - direction * previous.dot(&direction)).try_normalize(PARALLEL_EPSILON)
-    }) {
-        return (right, right.cross(&direction));
-    }
-    let right = perpendicular(direction);
-    (right, right.cross(&direction))
+/// `vector` with its component along the unit `x` removed, normalized; `None`
+/// when the two are parallel.
+fn reject(vector: &Vector3<f64>, x: &Vector3<f64>) -> Option<Vector3<f64>> {
+    (vector - x * vector.dot(x)).try_normalize(PARALLEL_EPSILON)
 }
 
-fn perpendicular(direction: Vector3<f64>) -> Vector3<f64> {
-    let cross_z = direction.cross(&Vector3::new(0.0, 0.0, 1.0));
-    if cross_z.norm() > PARALLEL_EPSILON {
-        cross_z.normalize()
-    } else {
-        direction.cross(&Vector3::new(1.0, 0.0, 0.0)).normalize()
-    }
+/// The span's frame: z from `Axis` when it is not parallel to the span, else
+/// carried over from the previous span (parallel transport, so a curved
+/// member does not twist), else the default: global Z, or global X for a
+/// span along Z.
+fn span_frame(x: Vector3<f64>, axis: Option<&Vector3<f64>>, previous: Option<&SpanFrame>) -> SpanFrame {
+    let z = axis
+        .and_then(|axis| reject(axis, &x))
+        .or_else(|| previous.and_then(|previous| reject(&previous.z, &x)))
+        .or_else(|| previous.and_then(|previous| reject(&previous.y, &x).map(|y| x.cross(&y))))
+        .or_else(|| reject(&Vector3::z(), &x))
+        .unwrap_or_else(|| reject(&Vector3::x(), &x).unwrap_or_else(Vector3::x));
+    SpanFrame { x, y: z.cross(&x), z }
 }
 
-fn join_offset(index: usize, rights: &[Vector3<f64>], closed: bool) -> Vector3<f64> {
-    let width = RIBBON_HALF_WIDTH_FILE_UNITS;
+/// One frame axis at point `index`: the span's own at an open end, else the
+/// miter of the incoming and outgoing spans' axes, scaled so the offset stays
+/// a unit distance from both spans.
+fn join_axis(
+    index: usize,
+    frames: &[SpanFrame],
+    closed: bool,
+    axis: impl Fn(&SpanFrame) -> Vector3<f64>,
+) -> Vector3<f64> {
     if !closed && index == 0 {
-        return rights[0] * width;
+        return axis(&frames[0]);
     }
-    if !closed && index == rights.len() {
-        return rights[index - 1] * width;
+    if !closed && index == frames.len() {
+        return axis(&frames[index - 1]);
     }
 
-    let incoming = rights[(index + rights.len() - 1) % rights.len()];
-    let outgoing = rights[index];
+    let incoming = axis(&frames[(index + frames.len() - 1) % frames.len()]);
+    let outgoing = axis(&frames[index]);
     let Some(miter) = (incoming + outgoing).try_normalize(PARALLEL_EPSILON) else {
-        return incoming * width;
+        return incoming;
     };
     let projection = miter.dot(&incoming).abs();
     if projection <= PARALLEL_EPSILON {
-        return incoming * width;
+        return incoming;
     }
-    // Bound near-reversal miters: a diagnostic ribbon must not grow a spike
-    // many times longer than its authored half-width.
-    miter * (width / projection).min(width * 4.0)
-}
-
-fn join_normal(index: usize, normals: &[Vector3<f64>], closed: bool) -> Vector3<f64> {
-    if !closed && index == 0 {
-        return normals[0];
-    }
-    if !closed && index == normals.len() {
-        return normals[index - 1];
-    }
-    (normals[(index + normals.len() - 1) % normals.len()] + normals[index])
-        .try_normalize(PARALLEL_EPSILON)
-        .unwrap_or(normals[(index + normals.len() - 1) % normals.len()])
+    // Bound near-reversal miters: the tube must not grow a spike many times
+    // longer than its half-width.
+    miter * (1.0 / projection).min(4.0)
 }
 
 /// Resolve `IfcEdge`'s `EdgeStart` (attribute 0) or `EdgeEnd` (attribute 1)

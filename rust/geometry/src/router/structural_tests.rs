@@ -888,7 +888,8 @@ fn members_sharing_one_topology_item_keep_their_own_axis_and_thickness() {
     // Two curve members and two surface members each share ONE representation
     // (one item id), with different Axis and Thickness, through one router
     // with the shared item-dedup cache armed: no cache may hand the second
-    // member the first one's mesh.
+    // member the first one's mesh. Today that cache keys no edge or face type
+    // (`brep_signatures.rs`), so this guards a future change that adds them.
     let curves = member("(0.,0.,0.)", "(10.,0.,0.)", "Edge")
         .replace(".RIGID_JOINED_MEMBER.,$);", ".RIGID_JOINED_MEMBER.,#20);")
         + "#20=IFCDIRECTION((0.,0.,1.));#21=IFCDIRECTION((0.,1.,1.));\
@@ -974,4 +975,21 @@ fn georeferenced_edge_keeps_its_member_axis_and_position_in_the_rtc_frame() {
     // Known limit (deferred): the edge is narrowed to f32 at 5e6 before the
     // offset, so its y offsets (0.035 m) round away; z survives at 0.
     assert!((max.z - 0.05 * std::f32::consts::SQRT_2).abs() < 1e-6, "{max:?}");
+}
+
+#[test]
+fn slab_with_collinear_mid_edge_nodes_stays_closed() {
+    // FE exports put a node mid-edge; every cap edge along a collinear
+    // corner must still meet its wall, with no T-junction.
+    let source = surface_member(true, false)
+        .replace(
+            "#5=IFCPOLYLOOP((#1,#2,#3,#4));",
+            "#30=IFCCARTESIANPOINT((5.,0.,0.));#31=IFCCARTESIANPOINT((10.,5.,0.));\
+             #32=IFCCARTESIANPOINT((5.,10.,0.));#33=IFCCARTESIANPOINT((0.,5.,0.));\
+             #5=IFCPOLYLOOP((#1,#30,#2,#31,#3,#32,#4,#33));",
+        )
+        .replace(".SHELL.,$);", ".SHELL.,0.2);");
+    let mesh = meshed(&source, 18);
+    assert!(crate::mesh_check::directed_closed_exact(&mesh), "T-junction at a mid-edge node");
+    assert!((crate::mesh_check::signed_volume(&mesh) - 20.0).abs() < 1e-5);
 }

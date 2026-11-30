@@ -164,7 +164,8 @@ describe('2025 clients next to 2026-07-28', () => {
     await modern('tools/list');
     expect((await legacy('tools/list'))?.error?.code).toBe(-32600);
     const init = await legacy('initialize', { protocolVersion: MODERN, capabilities: {}, clientInfo: { name: 't', version: '0' } });
-    expect(init?.result?.protocolVersion).toBe(PROTOCOL_VERSION);
+    // A literal, not PROTOCOL_VERSION: the fallback must stay a 2025 revision whatever that constant says.
+    expect(init?.result?.protocolVersion).toBe('2025-11-25');
     expect(init?.result?.capabilities).toMatchObject({ tools: { listChanged: true }, resources: { subscribe: true, listChanged: true }, logging: {} });
     expect((await legacy('tools/list'))?.result?.tools).toHaveLength(2);
   });
@@ -200,7 +201,7 @@ describe('both eras over stdio', () => {
       const byId = new Map(replies().map((r) => [r.id, r]));
       expect(byId.get('d')?.result?.supportedVersions).toEqual([MODERN]);
       expect(byId.get('m')?.result?.content).toEqual([{ type: 'text', text: 'done' }]);
-      expect(byId.get('i')?.result?.protocolVersion).toBe(PROTOCOL_VERSION);
+      expect(byId.get('i')?.result?.protocolVersion).toBe('2025-11-25');
       expect(byId.get('l')?.result?.tools).toHaveLength(2);
     } finally {
       transport.close();

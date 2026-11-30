@@ -217,6 +217,7 @@ describe('HttpTransport: 2026-07-28 requests', () => {
     expect(((await mismatch.json()) as Json).error?.code).toBe(-32020);
     const versionMismatch = await post(f.port, 'alice-token', modernBody('tools/list'), { 'MCP-Protocol-Version': '2025-11-25' });
     expect(versionMismatch.status).toBe(400);
+    expect(((await versionMismatch.json()) as Json).error?.code).toBe(-32020);
     const incomplete = await post(f.port, 'alice-token', JSON.stringify({ jsonrpc: '2.0', id: 9, method: 'tools/list', params: {} }));
     expect(incomplete.status).toBe(400);
     expect(((await incomplete.json()) as Json).error?.code).toBe(-32602);

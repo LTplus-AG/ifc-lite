@@ -175,22 +175,21 @@ describe('one server: headless and tab', () => {
     });
   });
 
-  it('still answers the 0.32 surface tool names, without listing them', async () => {
-    const agent = await start();
-    const { tab } = await pairTab({ port: agent.r.bridge.port, code: agent.r.bridge.pairingCode(), a2uiSurface: true });
-    tabs.push(tab);
-    const names = await agent.tools();
-    expect(names).toContain('tab_ui_events');
-    expect(names).not.toContain('viewer_ui_events');
-    expect(names).not.toContain('viewer_show_ui');
-    expect((await agent.call('viewer_ui_events')).structuredContent?.events).toEqual([]);
-  });
-
   it('refuses a headless registration that takes a bridge name', async () => {
     const { r } = await start();
     const tool = buildDefaultToolRegistry().list()[0];
     expect(() => r.server.tools.register({ ...tool, name: BRIDGE_STATUS_TOOL })).toThrow(/reserved/);
     expect(() => r.server.tools.register({ ...tool, name: `${TAB_TOOL_PREFIX}anything` })).toThrow(/reserved/);
+  });
+
+  it('treats the removed 0.32 surface names as unknown tools with a tab paired (#11545)', async () => {
+    const agent = await start();
+    const { tab } = await pairTab({ port: agent.r.bridge.port, code: agent.r.bridge.pairingCode(), a2uiSurface: true });
+    tabs.push(tab);
+    for (const name of ['viewer_show_ui', 'viewer_ui_events']) {
+      expect((await agent.call(name)).structuredContent?.code).toBe('UNSUPPORTED_OPERATION');
+    }
+    expect((await agent.call('tab_ui_events')).structuredContent?.events).toEqual([]);
   });
 
   it('skips a tab tool whose tab_ name would shadow a bridge tool, without failing the hello', async () => {

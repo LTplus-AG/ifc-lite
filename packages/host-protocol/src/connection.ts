@@ -86,9 +86,11 @@ export function openConnection(
     if (!(EVENT_TYPES as readonly string[]).includes(data.type)) return;
     const type = data.type as EventType;
     // Numbered (connection.resume): an event at or before the last one read was read already (resent), so it is dropped.
-    if (seq !== null && typeof data.seq === 'number') {
-      if (data.seq <= seq) return;
-      seq = data.seq;
+    // Only a whole number of 1 or more counts; any other seq (NaN, Infinity, a fraction) is ignored and moves nothing,
+    // so a malformed one can neither stop the guard nor end up in resumePoint.
+    if (seq !== null && Number.isSafeInteger(data.seq) && (data.seq as number) >= 1) {
+      if ((data.seq as number) <= seq) return;
+      seq = data.seq as number;
     }
     const set = listeners.get(type);
     if (set && set.size > 0) { for (const listener of [...set]) deliver(listener, data.payload); return; }

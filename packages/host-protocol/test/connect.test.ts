@@ -424,4 +424,24 @@ describe('connectViewer: resume after the host page reloaded (#12106)', () => {
     expect(read).toEqual(['k1', 'k2']);
     expect(connection.resumePoint).toEqual({ stream: 's1', seq: 2 });
   });
+
+  it('ignores a seq that is not a whole number of 1 or more: the event is read, and the count and the guard stay sound', async () => {
+    const viewerWindow = {
+      postMessage(_message: unknown, _origin: string, transfer?: unknown[]) {
+        const port = transfer?.[0] as PortLike;
+        port.postMessage({ type: 'hello', protocol: { ...PROTOCOL_VERSION }, capabilities: ['clash.decisions', 'connection.resume'], clashRuns: 'on-submit', stream: 's1', seq: 0 });
+        port.postMessage({ type: 'clash-decision', payload: decision('k1'), seq: 1 });
+        for (const seq of [Number.NaN, Number.POSITIVE_INFINITY, 1.5, 0, -1]) port.postMessage({ type: 'clash-decision', payload: decision(`odd-${seq}`), seq });
+        port.postMessage({ type: 'clash-decision', payload: decision('k1-again'), seq: 1 });
+        port.postMessage({ type: 'clash-decision', payload: decision('k2'), seq: 2 });
+      },
+    };
+    const connection = await connectViewer({ viewer: viewerWindow, origin: ORIGIN, timeoutMs: 300, window: pageWindow().window });
+    open.push(connection);
+    const read: string[] = [];
+    connection.on('clash-decision', (d) => { read.push(d.legacyKey); });
+    await tick();
+    expect(read).toEqual(['k1', 'odd-NaN', 'odd-Infinity', 'odd-1.5', 'odd-0', 'odd--1', 'k2']);
+    expect(connection.resumePoint).toEqual({ stream: 's1', seq: 2 });
+  });
 });

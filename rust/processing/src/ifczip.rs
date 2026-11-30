@@ -37,6 +37,7 @@ pub enum IfcZipError {
     MultipleModels(Vec<String>),
     /// The model entry decompresses past `max_bytes`, by its declared size
     /// or by the bytes actually read.
+    #[non_exhaustive]
     TooLarge {
         /// The ceiling the caller passed.
         max_bytes: u64,

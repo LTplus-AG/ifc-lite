@@ -22,7 +22,7 @@ use ifc_lite_geometry::GeometryRouter;
 #[non_exhaustive]
 #[derive(Debug, Clone, Default)]
 pub struct ModelStructure {
-    /// Every `IfcBuildingStorey`, in file order.
+    /// Every `IfcBuildingStorey` record that decodes, in file order.
     pub storeys: Vec<BuildingStorey>,
     /// `IfcRelAssociatesMaterial`, one row per related element per material,
     /// layer, constituent or profile: the rows of

@@ -7,7 +7,8 @@
 //! This crate extracts the core processing logic so it can be used by both
 //! the HTTP server and the native FFI library.
 //!
-#![doc = include_str!("worked_example.md")]
+// The example unwraps an .ifcZIP, so it exists where `unwrap_ifczip` does.
+#![cfg_attr(all(feature = "ifczip", not(target_arch = "wasm32")), doc = include_str!("worked_example.md"))]
 
 pub mod appearance;
 pub mod data_model;

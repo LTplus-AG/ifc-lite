@@ -25,8 +25,9 @@ import { isMainEntry } from './lib/is-main-entry.mjs';
 import { findMissingTrustedPublishers, findUnresolvedCatalogSpecs, parseWorkspaceCatalogs } from './lib/publish-guards.mjs';
 
 export const LIST_FILE = 'scripts/npm-trusted-publishers.json';
-// The same parents verify-npm-publish.js walks after a release.
-const PARENTS = ['packages', 'apps'];
+// Every pnpm-workspace.yaml package glob (`packages/*`, `apps/*`, `examples/*`):
+// changesets publishes any non-private workspace package, wherever it sits.
+export const PARENTS = ['packages', 'apps', 'examples'];
 
 export function readManifests(root) {
   const manifests = [];

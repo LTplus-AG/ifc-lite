@@ -70,6 +70,7 @@ jobs:
       # max` group ~60 minutes each that way). See scripts/lib/npm-publish-result.mjs.
       publish_outcome: ${{ steps.changesets.outcome }}
       npm_result: ${{ steps.npm-result.outputs.result }}
+      crates_result: ${{ steps.npm-result.outputs.crates_result }}
     env:
       # Both `pnpm build` and `pnpm release` (changesets) build the published
       # artifacts: the published @ifc-lite/wasm carries the geometry-core
@@ -487,6 +488,9 @@ jobs:
           # scripts/release-all.mjs writes the npm half's outcome here: exit
           # code, published packages, failed packages with npm's reason.
           NPM_PUBLISH_RESULT_FILE: ${{ runner.temp }}/npm-publish-result.json
+          # And the crates.io half's: exit code, and whether its precondition
+          # (check:rust-semver) or the publish itself produced it.
+          CRATES_PUBLISH_RESULT_FILE: ${{ runner.temp }}/crates-publish-result.json
 
       # Hand that record to the npm verifier as a job output. Runs after a
       # FAILED publish too (that is the case it exists for), not after a
@@ -494,17 +498,25 @@ jobs:
       # test:esm in `pnpm release` failed first, or this was the version-PR
       # path); the output is then empty and the verifier decides from
       # `publish_outcome`.
-      - name: Record the npm publish result
+      - name: Record the npm and crates.io publish results
         id: npm-result
         if: ${{ !cancelled() && steps.changesets.outcome != 'skipped' }}
         env:
           RESULT_FILE: ${{ runner.temp }}/npm-publish-result.json
+          CRATES_RESULT_FILE: ${{ runner.temp }}/crates-publish-result.json
         run: |
+          compact() { node -e 'process.stdout.write(JSON.stringify(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))))' "$1"; }
           if [ -s "$RESULT_FILE" ]; then
             cat "$RESULT_FILE"
-            echo "result=$(node -e 'process.stdout.write(JSON.stringify(JSON.parse(require("fs").readFileSync(process.env.RESULT_FILE, "utf8"))))')" >> "$GITHUB_OUTPUT"
+            echo "result=$(compact "$RESULT_FILE")" >> "$GITHUB_OUTPUT"
           else
             echo "No npm publish result recorded."
+          fi
+          if [ -s "$CRATES_RESULT_FILE" ]; then
+            cat "$CRATES_RESULT_FILE"
+            echo "crates_result=$(compact "$CRATES_RESULT_FILE")" >> "$GITHUB_OUTPUT"
+          else
+            echo "No crates.io publish result recorded."
           fi
 
       - name: Identify private version bumps in the release PR
@@ -847,13 +859,14 @@ jobs:
     # ordinary non-release push writes the explicit literal `false`.
     if: ${{ !cancelled() && needs.release.outputs.verify != 'false' }}
     runs-on: ubuntu-latest
-    # A failed publish no longer waits at all: the verifier reads the publish
-    # step's record and exits at once, naming the failed packages. What is
-    # left to wait on is propagation of the packages THIS run published, and
-    # that budget is now one shared deadline (rounds over all pending
-    # packages), not ~4 minutes per package walked in turn. Worst case with
-    # npm down: ~1 minute of single checks for 70 packages, plus 16 rounds of
-    # 15 s, plus the queries inside those rounds, plus setup — well under 15.
+    # A failed publish no longer waits: the verifier reads the publish step's
+    # record, asks npm about each package ONCE to report what went out, what
+    # failed and what was never attempted, and exits 1. What is left to wait
+    # on is propagation of the packages THIS run published, and that is one
+    # shared deadline (rounds over all pending packages), not ~4 minutes per
+    # package walked in turn. Every `npm view` is capped at 30 s and the whole
+    # verification at `--budget 600000` (10 min), so even a registry that
+    # hangs on every call ends inside this cap with setup to spare.
     timeout-minutes: 15
     steps:
       - name: Checkout Repo
@@ -879,13 +892,13 @@ jobs:
         # Packages published by this run are polled in rounds for up to ~4
         # minutes in total (16 x 15 s), the same window each package had under
         # the old per-package budget, since they all went out within seconds
-        # of each other. Everything else is checked once; a failed publish
-        # exits before any query.
+        # of each other. Everything else is asked once, and a miss joins the
+        # same rounds; a failed publish is asked once per package, never polled.
         env:
           PUBLISH_OUTCOME: ${{ needs.release.outputs.publish_outcome }}
           RELEASE_RESULT: ${{ needs.release.result }}
           NPM_PUBLISH_RESULT: ${{ needs.release.outputs.npm_result }}
-        run: node scripts/verify-npm-publish.js --retries 16 --delay 15000
+        run: node scripts/verify-npm-publish.js --retries 16 --delay 15000 --budget 600000
 
   verify-scaffold-cohort:
     name: Verify published scaffold cohorts
@@ -906,10 +919,13 @@ jobs:
     needs: release
     if: ${{ !cancelled() && needs.release.outputs.verify != 'false' }}
     runs-on: ubuntu-latest
-    # Same reasoning as the npm job: 7 crates x 11 waits x 20s is ~26 minutes
-    # of pure waiting during a registry outage, plus an artifact download per
-    # crate. Cap it rather than holding a runner for the 6-hour default.
-    timeout-minutes: 35
+    # Same shape as the npm job (review r4735927928): a failed crates.io half
+    # is asked about once per crate, reported, and exits 1 without polling.
+    # Otherwise the 12 x 20 s rounds are SHARED by all pending crates (it was
+    # 12 x 20 s per crate, in turn: ~26 minutes for seven missing). Every
+    # crates.io GET is capped at 30 s and the whole check at
+    # `--budget 600000`, so a hung registry still ends inside this cap.
+    timeout-minutes: 15
     steps:
       - name: Checkout Repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -931,4 +947,8 @@ jobs:
       - name: Verify all crates on crates.io
         # Crates.io propagation is normally fast, but give it the same
         # ~4-minute retry budget as the npm check for a slow moment.
-        run: node scripts/verify-crates-publish.js --retries 12 --delay 20000
+        env:
+          PUBLISH_OUTCOME: ${{ needs.release.outputs.publish_outcome }}
+          RELEASE_RESULT: ${{ needs.release.result }}
+          CRATES_PUBLISH_RESULT: ${{ needs.release.outputs.crates_result }}
+        run: node scripts/verify-crates-publish.js --retries 12 --delay 20000 --budget 600000

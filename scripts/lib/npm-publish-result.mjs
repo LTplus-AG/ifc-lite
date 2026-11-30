@@ -20,15 +20,18 @@
  * the packages changesets reported as published, the ones it reported as
  * failed, with npm's reason) and the verifier reads it:
  *
- *   - a failed publish fails at once, naming the packages;
- *   - only the packages THIS run published are polled, since they are the
- *     only ones whose metadata can still be propagating;
- *   - everything else is checked exactly once. It was either already on npm
- *     before this run (changesets skips those), or it is missing and no
- *     amount of waiting will publish it.
+ *   - a failed publish is never polled: each package is asked about once, so
+ *     the report can say which went out, which failed and which were never
+ *     attempted, and the verifier exits 1;
+ *   - otherwise only the packages THIS run published are polled up front,
+ *     since they are the only ones whose metadata can still be propagating;
+ *   - everything else is asked once. It was either already on npm before this
+ *     run (changesets skips those), or it is missing; a miss joins the same
+ *     shared polling deadline, so one transient registry error cannot fail a
+ *     healthy release.
  *
  * The #3181 recovery re-run still gets a full check: npm has nothing left to
- * publish by then, the result says so, and every package is checked once.
+ * publish by then, the result says so, and every package is asked once.
  */
 
 /** Strip ANSI escape sequences (colours, cursor moves, the spinner's ESC[1G ESC[J). */
@@ -125,11 +128,25 @@ const fmt = (p) => `${p.name}@${p.version}`;
  * @param {string} [input.outcome]        `steps.changesets.outcome` from the Release job ('' when unknown)
  * @param {string} [input.releaseResult]  `needs.release.result` ('' when unknown)
  * @param {string} [input.resultJson]     the recorded publish result, as a JSON string ('' when absent)
- * @returns {{ fatal: string[], failedPackages: Array<object>, poll: Array<object>, checkOnce: Array<object>, notes: string[] }}
- *   A non-empty `fatal` means: exit now, without polling.
+ * @returns {{ fatal: string[], failedPackages: Array<object>, publishedNow: Array<object>, poll: Array<object>, checkOnce: Array<object>, notes: string[] }}
+ *   A non-empty `fatal` means the release has already failed: nothing is
+ *   polled, but every package is still asked about ONCE (`checkOnce` holds them
+ *   all) so the report can say which went out, which failed and which were
+ *   never attempted, and the verifier then exits 1.
+ *   Otherwise `poll` is what this run published, and a `checkOnce` package
+ *   that misses its single query joins the same shared polling deadline.
  */
-export function planNpmVerification({ packages, outcome = '', releaseResult = '', resultJson = '' }) {
-  const plan = { fatal: [], failedPackages: [], poll: [], checkOnce: [], notes: [] };
+export function planNpmVerification(input) {
+  const plan = planInner(input);
+  if (plan.fatal.length > 0) {
+    plan.poll = [];
+    plan.checkOnce = [...input.packages];
+  }
+  return plan;
+}
+
+function planInner({ packages, outcome = '', releaseResult = '', resultJson = '' }) {
+  const plan = { fatal: [], failedPackages: [], publishedNow: [], poll: [], checkOnce: [], notes: [] };
   let result = null;
   if (resultJson && resultJson.trim() !== '') {
     try {
@@ -145,6 +162,7 @@ export function planNpmVerification({ packages, outcome = '', releaseResult = ''
   }
 
   if (result) {
+    plan.publishedNow = result.published;
     if (result.failed.length > 0) {
       plan.failedPackages = result.failed;
       plan.fatal.push(
@@ -172,6 +190,13 @@ export function planNpmVerification({ packages, outcome = '', releaseResult = ''
     return plan;
   }
 
+  if (outcome === 'skipped') {
+    plan.fatal.push(
+      'the Release publish step did not run (outcome "skipped": an earlier step of the Release job failed, ' +
+        'or this run was superseded), so nothing was published by this run',
+    );
+    return plan;
+  }
   if (outcome && outcome !== 'success') {
     plan.fatal.push(
       `the Release publish step ended "${outcome}" and recorded no npm publish result, so npm publish never ` +

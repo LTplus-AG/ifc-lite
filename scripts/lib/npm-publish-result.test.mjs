@@ -119,8 +119,9 @@ test('plan: failed packages are fatal and named, nothing is polled', () => {
   assert.equal(plan.fatal.length, 1);
   assert.match(plan.fatal[0], /failed for 3 package\(s\): @ifc-lite\/a2ui@0\.3\.0, @ifc-lite\/source-bimcollab@0\.2\.2/);
   assert.equal(plan.failedPackages.length, 3);
-  assert.deepEqual(plan.poll, []);
-  assert.deepEqual(plan.checkOnce, []);
+  assert.equal(plan.publishedNow.length, 3);
+  assert.deepEqual(plan.poll, [], 'nothing is polled on a failed release');
+  assert.deepEqual(plan.checkOnce, PKGS, 'but every package is asked once, for the report');
 });
 
 test('plan: a non-zero npm exit with no parsed failure is still fatal', () => {
@@ -132,10 +133,15 @@ test('plan: a non-zero npm exit with no parsed failure is still fatal', () => {
 });
 
 test('plan: a failed or skipped publish step with no result is fatal', () => {
-  for (const outcome of ['failure', 'skipped', 'cancelled']) {
+  for (const outcome of ['failure', 'cancelled']) {
     const plan = planNpmVerification({ packages: PKGS, outcome });
     assert.match(plan.fatal[0] ?? '', new RegExp(`ended "${outcome}"`), outcome);
+    assert.deepEqual(plan.poll, []);
   }
+  // A skipped step did not "end" anything: it never ran.
+  const skipped = planNpmVerification({ packages: PKGS, outcome: 'skipped' });
+  assert.match(skipped.fatal[0], /did not run \(outcome "skipped": an earlier step .* failed, or this run was superseded\)/);
+  assert.doesNotMatch(skipped.fatal[0], /ended/);
   const noOutcome = planNpmVerification({ packages: PKGS, releaseResult: 'failure' });
   assert.match(noOutcome.fatal[0], /Release job ended "failure"/);
 });

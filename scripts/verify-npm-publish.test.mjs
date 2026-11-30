@@ -45,15 +45,23 @@ function addPackage(root, parent, dir, pkg) {
  * it was asked for, so a package reads as published. `missing` names the one
  * spec it should 404 on, for the negative control.
  */
-function stubNpm(root, { missing = null } = {}) {
+function stubNpm(root, { missing = null, flaky = null } = {}) {
   const bin = join(root, 'bin');
   mkdirSync(bin, { recursive: true });
   const npm = join(bin, 'npm');
-  // Every query is appended to npm-calls.log, so a test can prove the gate
-  // asked npm nothing (fail fast) or asked about exactly the expected specs.
-  const lines = ['#!/bin/sh', 'spec="$2"', `echo "$spec" >> "${join(root, 'npm-calls.log')}"`];
-  if (missing) {
-    lines.push(`if [ "$spec" = "${missing}" ]; then echo "npm error code E404" >&2; exit 1; fi`);
+  // Every query is appended to npm-calls.log, so a test can count exactly
+  // which specs the gate asked about, and how often.
+  const log = join(root, 'npm-calls.log');
+  const lines = ['#!/bin/sh', 'spec="$2"', `echo "$spec" >> "${log}"`];
+  // `missing`: one spec or a list, answered E404 every time.
+  for (const m of [missing].flat().filter(Boolean)) {
+    lines.push(`if [ "$spec" = "${m}" ]; then echo "npm error code E404" >&2; exit 1; fi`);
+  }
+  // `flaky`: answered with a transient 503 on its FIRST query only.
+  if (flaky) {
+    lines.push(
+      `if [ "$spec" = "${flaky}" ] && [ "$(grep -cx "${flaky}" "${log}")" = 1 ]; then echo "npm error code E503" >&2; exit 1; fi`,
+    );
   }
   // `sed` rather than a `${spec##*@}` expansion: the literal `${` in a
   // JavaScript single-quoted string trips eslint(no-template-curly-in-string).
@@ -63,7 +71,7 @@ function stubNpm(root, { missing = null } = {}) {
   return bin;
 }
 
-function run(root, { bin = null, env: extra = {}, retries = 1 } = {}) {
+function run(root, { bin = null, env: extra = {}, retries = 1, args = [] } = {}) {
   const env = { ...process.env };
   // Hermetic: the release.yml inputs must come from the test, never the host.
   delete env.NPM_PUBLISH_RESULT;
@@ -73,7 +81,7 @@ function run(root, { bin = null, env: extra = {}, retries = 1 } = {}) {
   if (bin) env.PATH = `${bin}:${env.PATH}`;
   const res = spawnSync(
     process.execPath,
-    [join(root, 'scripts', 'verify-npm-publish.js'), '--retries', String(retries), '--delay', '1'],
+    [join(root, 'scripts', 'verify-npm-publish.js'), '--retries', String(retries), '--delay', '1', ...args],
     { encoding: 'utf-8', env },
   );
   return { status: res.status, out: `${res.stdout ?? ''}${res.stderr ?? ''}` };
@@ -258,7 +266,7 @@ function npmCalls(root) {
 // ── Fail fast on a failed publish (Release runs 46256234582, 46261481714,
 //    46307768159 polled ~60 minutes after the publish step had failed) ──────
 
-test('fail fast: a publish result naming failed packages exits 1 at once, naming them, asking npm nothing', () => {
+test('fail fast: a failed publish names the failures, asks each package ONCE, never polls, exits 1', () => {
   const root = makeTree();
   fillToFloor(root);
   const result = {
@@ -271,7 +279,7 @@ test('fail fast: a publish result naming failed packages exits 1 at once, naming
     ],
   };
   const { status, out } = run(root, {
-    bin: stubNpm(root),
+    bin: stubNpm(root, { missing: ['@x/p3@1.0.0', '@x/p4@1.0.0'] }),
     env: { NPM_PUBLISH_RESULT: JSON.stringify(result), PUBLISH_OUTCOME: 'failure', RELEASE_RESULT: 'failure' },
     retries: 50,
   });
@@ -279,7 +287,36 @@ test('fail fast: a publish result naming failed packages exits 1 at once, naming
   assert.match(out, /::error title=npm publish failed::@x\/p3@1\.0\.0 — E404/);
   assert.match(out, /::error title=npm publish failed::@x\/p4@1\.0\.0/);
   assert.match(out, /npm publish failed for 2 package\(s\): @x\/p3@1\.0\.0, @x\/p4@1\.0\.0/);
-  assert.deepEqual(npmCalls(root), [], 'a failed publish must not poll npm');
+  const calls = npmCalls(root);
+  assert.equal(calls.length, 25, 'every package asked about once');
+  assert.equal(new Set(calls).size, 25, 'no package asked twice: no polling');
+  assert.doesNotMatch(out, /waiting/);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test('fail fast, run 46256234582 shape: 11 published, 3 E404, 21 never attempted are each reported', () => {
+  const root = makeTree();
+  for (let i = 0; i < 35; i++) addPackage(root, 'packages', `p${i}`, { name: `@x/p${i}`, version: '1.0.0' });
+  const spec = (i) => ({ name: `@x/p${i}`, version: '1.0.0' });
+  const published = Array.from({ length: 11 }, (_, i) => spec(i));
+  const failed = [11, 12, 13].map((i) => ({ ...spec(i), reason: `E404: Not Found - PUT https://registry.npmjs.org/@x%2fp${i} - Not found` }));
+  const neverAttempted = Array.from({ length: 21 }, (_, i) => `@x/p${14 + i}@1.0.0`);
+  const { status, out } = run(root, {
+    bin: stubNpm(root, { missing: [...failed.map((p) => `${p.name}@1.0.0`), ...neverAttempted] }),
+    env: {
+      NPM_PUBLISH_RESULT: JSON.stringify({ schema: 1, exitCode: 1, published, failed }),
+      PUBLISH_OUTCOME: 'failure',
+      RELEASE_RESULT: 'failure',
+    },
+    retries: 50,
+  });
+  assert.equal(status, 1, out);
+  assert.match(out, /11 published this run, 0 already on npm, 0 published but not visible yet, 3 failed, 21 never attempted/);
+  assert.match(out, /✅ {2}@x\/p0@1\.0\.0 \(published this run\)/);
+  assert.match(out, /❌ {2}@x\/p12@1\.0\.0 — failed to publish: E404/);
+  assert.match(out, /❌ {2}@x\/p20@1\.0\.0 — not on npm and never attempted by this run/);
+  assert.match(out, /::error title=npm packages never attempted::21 package\(s\)/);
+  assert.equal(npmCalls(root).length, 35, 'each of the 35 asked once, none polled');
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -293,11 +330,13 @@ test('fail fast: a failed publish step with no recorded result exits 1 without p
   });
   assert.equal(status, 1, out);
   assert.match(out, /::error title=Verify npm publish::the Release publish step ended "failure"/);
-  assert.deepEqual(npmCalls(root), []);
+  const calls = npmCalls(root);
+  assert.equal(calls.length, 25);
+  assert.equal(new Set(calls).size, 25, 'no polling');
   rmSync(root, { recursive: true, force: true });
 });
 
-test('only packages this run published are polled; the rest are asked once', () => {
+test('only packages this run published are polled up front; the rest are asked once', () => {
   const root = makeTree();
   fillToFloor(root);
   const result = { schema: 1, exitCode: 0, published: [{ name: '@x/p1', version: '1.0.0' }], failed: [] };
@@ -316,17 +355,32 @@ test('only packages this run published are polled; the rest are asked once', () 
   rmSync(root, { recursive: true, force: true });
 });
 
-test('a package this run did not publish and npm lacks fails after ONE query, not a retry budget', () => {
+test('a transient error on a single check does not fail a healthy release: the miss joins the polling', () => {
+  const root = makeTree();
+  fillToFloor(root);
+  const result = { schema: 1, exitCode: 0, published: [], failed: [] };
+  const { status, out } = run(root, {
+    bin: stubNpm(root, { flaky: '@x/p9@1.0.0' }),
+    env: { NPM_PUBLISH_RESULT: JSON.stringify(result), PUBLISH_OUTCOME: 'success' },
+    retries: 3,
+  });
+  assert.equal(status, 0, out);
+  assert.equal(npmCalls(root).filter((c) => c === '@x/p9@1.0.0').length, 2, 'one miss, then found in the first round');
+  assert.match(out, /All packages are published/);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test('a package this run did not publish and npm lacks fails once the shared polling deadline is spent', () => {
   const root = makeTree();
   fillToFloor(root);
   const result = { schema: 1, exitCode: 0, published: [], failed: [] };
   const { status, out } = run(root, {
     bin: stubNpm(root, { missing: '@x/p9@1.0.0' }),
     env: { NPM_PUBLISH_RESULT: JSON.stringify(result), PUBLISH_OUTCOME: 'success' },
-    retries: 50,
+    retries: 3,
   });
   assert.equal(status, 1, out);
-  assert.equal(npmCalls(root).filter((c) => c === '@x/p9@1.0.0').length, 1);
+  assert.equal(npmCalls(root).filter((c) => c === '@x/p9@1.0.0').length, 1 + 3);
   assert.match(out, /@x\/p9@1\.0\.0 — NOT found on npm, and this run did not publish it/);
   rmSync(root, { recursive: true, force: true });
 });
@@ -344,5 +398,22 @@ test('positive control: a recovery re-run (nothing left to publish) checks every
   assert.equal(status, 0, out);
   assert.equal(npmCalls(root).length, 25);
   assert.match(out, /All packages are published/);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test('--budget: once the wall-clock budget is spent no further npm query runs, and the run fails unverified', () => {
+  const root = makeTree();
+  fillToFloor(root);
+  const result = { schema: 1, exitCode: 0, published: [], failed: [] };
+  const { status, out } = run(root, {
+    bin: stubNpm(root),
+    env: { NPM_PUBLISH_RESULT: JSON.stringify(result), PUBLISH_OUTCOME: 'success' },
+    retries: 50,
+    args: ['--budget', '0'],
+  });
+  assert.equal(status, 1, out);
+  assert.deepEqual(npmCalls(root), [], 'a spent budget makes no query, hung registry or not');
+  assert.match(out, /not checked: the verification --budget was spent/);
+  assert.doesNotMatch(out, /waiting/, 'and does not sleep through rounds it cannot use');
   rmSync(root, { recursive: true, force: true });
 });

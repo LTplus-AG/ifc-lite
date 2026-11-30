@@ -182,3 +182,28 @@ test('this repository: every public package has a listed trusted publisher', () 
   assert.doesNotMatch(out, /No npm trusted publisher/, out);
   assert.notEqual(status, 2, out);
 });
+
+test('CLI: examples/* is walked too — it is a workspace glob, so a public example would be published', () => {
+  const root = tree({ listed: ['@x/a'], packages: [{ name: '@x/a', version: '1.0.0' }] });
+  const dir = join(root, 'examples', 'demo');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: '@x/demo', version: '1.0.0', dependencies: { y: 'catalog:' } }));
+  const { status, out } = cli(root);
+  assert.equal(status, 1, out);
+  assert.match(out, /examples\/demo\/package\.json dependencies\.y = "catalog:"/);
+  assert.match(out, /No npm trusted publisher::examples\/demo\/package\.json: @x\/demo/);
+  // A private example (the repo's real case) is ignored by both guards.
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: '@x/demo', private: true, dependencies: { y: 'catalog:' } }));
+  assert.equal(cli(root).status, 0);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test('the walk covers every pnpm-workspace.yaml package glob', async () => {
+  const { PARENTS } = await import('./check-publish-guards.mjs');
+  const globs = readFileSync(join(HERE, '..', 'pnpm-workspace.yaml'), 'utf8')
+    .split('\n')
+    .map((l) => /^\s*-\s*'?([\w-]+)\/\*'?\s*$/.exec(l)?.[1])
+    .filter(Boolean);
+  assert.ok(globs.length > 0);
+  for (const g of globs) assert.ok(PARENTS.includes(g), `workspace glob ${g}/* is not walked`);
+});

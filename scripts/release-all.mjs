@@ -44,7 +44,7 @@ const STEPS = [
   // `record`: tee this half's output and write what it published/failed to
   // $NPM_PUBLISH_RESULT_FILE, which release.yml hands to verify-npm-publish.js
   // so a failed publish fails the verifier at once (scripts/lib/npm-publish-result.mjs).
-  { name: 'npm', script: 'release:npm', record: process.env.NPM_PUBLISH_RESULT_FILE || null },
+  { name: 'npm', script: 'release:npm', record: process.env.NPM_PUBLISH_RESULT_FILE || null, parse: true },
   // `check:rust-semver` (issue #3216) is the crates.io half's precondition, not
   // the release's. The Cargo version is derived from the highest npm package
   // version, so a change that is additive in TypeScript and breaking in Rust
@@ -54,8 +54,30 @@ const STEPS = [
   // wrong, and making npm a hostage of the Rust half is the exact defect this
   // file exists to remove — read the header. So a semver violation strands the
   // crates half on purpose, with a named reason, and npm goes out as versioned.
-  { name: 'crates.io', script: 'release:crates', precondition: 'check:rust-semver' },
+  //
+  // `record` (no `parse`): the exit code, and whether it came from the
+  // precondition or the publish, go to $CRATES_PUBLISH_RESULT_FILE for
+  // verify-crates-publish.js, which then fails at once instead of polling.
+  {
+    name: 'crates.io',
+    script: 'release:crates',
+    precondition: 'check:rust-semver',
+    record: process.env.CRATES_PUBLISH_RESULT_FILE || null,
+  },
 ];
+
+/** Write a half's record for its verifier; never fatal to the publish itself. */
+function writeRecord(step, record, summary) {
+  if (!step.record) return;
+  try {
+    writeFileSync(step.record, `${JSON.stringify(record)}\n`);
+    console.log(`📝 release: ${step.name} result recorded — ${summary}`);
+  } catch (error) {
+    // The verifier then fails closed on a failed step with no record, and
+    // verifies normally on a green one.
+    console.error(`⚠️  release: could not write ${step.record}: ${error.message}`);
+  }
+}
 
 /**
  * Run `pnpm <script>` with its output passed straight through AND kept, so the
@@ -104,11 +126,12 @@ for (const step of STEPS) {
         `❌ release: ${step.name} SKIPPED — its precondition \`pnpm ${step.precondition}\` ` +
           `failed (exit ${gateCode}). Nothing was published to ${step.name}.`
       );
+      writeRecord(step, { schema: 1, exitCode: gateCode, stage: 'precondition' }, `precondition exit ${gateCode}`);
       continue;
     }
   }
   console.log(`\n▶️  release: ${step.name} (pnpm ${step.script})`);
-  const result = step.record
+  const result = step.parse
     ? await runTee(step.script)
     : spawnSync('pnpm', [step.script], {
         cwd: rootDir,
@@ -118,19 +141,11 @@ for (const step of STEPS) {
   // A signal-killed child reports status null; treat anything that is not a
   // clean 0 as a failure rather than letting `null !== 0` decide it silently.
   const code = result.status ?? (result.error ? 1 : 1);
-  if (step.record) {
+  if (step.parse) {
     const record = buildPublishResult({ exitCode: code, output: result.output });
-    try {
-      writeFileSync(step.record, `${JSON.stringify(record)}\n`);
-      console.log(
-        `📝 release: ${step.name} result recorded — ${record.published.length} published, ` +
-          `${record.failed.length} failed, exit ${code}`,
-      );
-    } catch (error) {
-      // Not fatal for the publish itself; the verifier then fails closed on a
-      // failed step with no record, and polls everything on a green one.
-      console.error(`⚠️  release: could not write ${step.record}: ${error.message}`);
-    }
+    writeRecord(step, record, `${record.published.length} published, ${record.failed.length} failed, exit ${code}`);
+  } else {
+    writeRecord(step, { schema: 1, exitCode: code, stage: 'publish' }, `exit ${code}`);
   }
   if (code === 0) {
     console.log(`✅ release: ${step.name} finished`);

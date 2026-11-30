@@ -105,6 +105,12 @@ export function isTransientStatus(status) {
 
 const REQUEST_RETRIES = 3;
 const REQUEST_RETRY_DELAY_MS = 2000;
+/**
+ * Per-attempt ceiling on one GET. A request that never answers used to hang
+ * until the job's own timeout-minutes; aborted, it becomes a transport error
+ * that the retry budget below handles like any other.
+ */
+export const REQUEST_TIMEOUT_MS = 30_000;
 
 /**
  * One crates.io GET, retried on transient statuses and on transport-level
@@ -119,13 +125,19 @@ const REQUEST_RETRY_DELAY_MS = 2000;
  */
 async function cratesIoGet(
   url,
-  { fetchImpl = fetch, retries = REQUEST_RETRIES, retryDelayMs = REQUEST_RETRY_DELAY_MS, sleepFn = sleep } = {}
+  {
+    fetchImpl = fetch,
+    retries = REQUEST_RETRIES,
+    retryDelayMs = REQUEST_RETRY_DELAY_MS,
+    sleepFn = sleep,
+    timeoutMs = REQUEST_TIMEOUT_MS,
+  } = {}
 ) {
   let lastError;
   for (let attempt = 1; attempt <= retries; attempt++) {
     let res;
     try {
-      res = await fetchImpl(url, { headers: { 'User-Agent': USER_AGENT } });
+      res = await fetchImpl(url, { headers: { 'User-Agent': USER_AGENT }, signal: AbortSignal.timeout(timeoutMs) });
     } catch (err) {
       lastError = new Error(`crates.io request to ${url} failed: ${err.message}`, { cause: err });
       res = null;

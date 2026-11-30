@@ -1,4 +1,4 @@
-# One pass, plus a symbolic walk for grids and annotations
+# One pass, plus a symbolic walk for grids
 
 [`process`] meshes the model and reads what it needs on the way: the
 storeys and material associations ([`Features::model_structure`], on

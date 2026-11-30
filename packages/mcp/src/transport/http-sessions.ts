@@ -35,14 +35,14 @@ export interface Session {
   credential?: string;
 }
 
-/** Why no session was opened: the session cap (503), or a factory that dropped the session id (500). */
-type Refusal = 'capacity' | 'bad-factory';
+/** Why no session was opened: the session cap (503), a factory that dropped the session id (500), or shutdown (503). */
+type Refusal = 'capacity' | 'bad-factory' | 'closed';
 
 export class SessionTable {
   private readonly sessions = new Map<string, Session>();
   /** Sessions whose factory call is in flight: not yet in `sessions`, but already spoken for. */
   private building = 0;
-  /** Set by endAll: a build that finishes afterwards is not admitted. */
+  /** Set by close. */
   private closed = false;
   /** Principal servers being built: concurrent first requests of one principal share the build. */
   private principalBuilds: Array<{ scope: AuthScope; credential: string; session: Promise<Session | Refusal> }> = [];
@@ -96,7 +96,8 @@ export class SessionTable {
     this.sessions.delete(id);
   }
 
-  endAll(): void {
+  /** Ends every session for good: a build that finishes afterwards is refused. */
+  close(): void {
     this.closed = true;
     for (const id of this.sessions.keys()) this.end(id);
   }
@@ -118,7 +119,7 @@ export class SessionTable {
     // no disposal) — refuse the deployment bug instead of running unsafe.
     if (server.sessionId !== id) return 'bad-factory';
     // The transport closed while the factory ran: never attach a server nothing will end.
-    if (this.closed) return 'capacity';
+    if (this.closed) return 'closed';
     const session: Session = { id, server, scope, sseClients: new Set(), lastSeen: Date.now(), inFlight: 0, credential };
     server.attach(this.sinkFor(session));
     this.sessions.set(id, session);
@@ -157,12 +158,13 @@ const BAD_FACTORY = 'sessionFactory must construct the MCPServer with the provid
 const REFUSALS: Record<Refusal, { status: number; message: string }> = {
   capacity: { status: 503, message: 'The server is at its session limit and no idle server can be ended safely. Retry later.' },
   'bad-factory': { status: 500, message: BAD_FACTORY },
+  closed: { status: 503, message: 'The server is shutting down.' },
 };
 
 /** A refusal for a 2025 request, in the body shape 2025 clients already get. */
 export function refuseSession(res: ServerResponse, why: Refusal): void {
   if (why === 'capacity') return sendSessionCapacity(res);
-  sendJson(res, REFUSALS[why].status, { error: BAD_FACTORY });
+  sendJson(res, REFUSALS[why].status, { error: REFUSALS[why].message });
 }
 
 /** A refusal for a 2026-07-28 request, as a JSON-RPC error for its id. */

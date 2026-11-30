@@ -268,11 +268,13 @@ describe('HttpTransport: 2026-07-28 principal servers', () => {
     let release: () => void = () => undefined;
     const gate = new Promise<void>((resolve) => { release = resolve; });
     let attached = 0;
+    let building = false;
     const transport = new HttpTransport({
       port: 0, host: '127.0.0.1',
       authenticator: new BearerTokenAuth(new Map([['alice-token', ALICE]])),
       sessionFactory: {
         build: async (scope, sessionId) => {
+          building = true;
           await gate;
           const server = createMCPServer({ version: '0', scope, sessionId });
           const attach = server.attach.bind(server);
@@ -283,7 +285,7 @@ describe('HttpTransport: 2026-07-28 principal servers', () => {
     });
     await transport.listen();
     const pending = post(transport.port() as number, 'alice-token', modernBody('tools/list')).catch(() => null);
-    await new Promise((r) => setTimeout(r, 50));
+    while (!building) await new Promise((r) => setTimeout(r, 5));
     const closed = transport.close();
     release();
     await Promise.all([closed, pending]);

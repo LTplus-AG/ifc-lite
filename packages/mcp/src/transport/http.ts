@@ -134,7 +134,7 @@ export class HttpTransport {
 
   close(): Promise<void> {
     return new Promise((resolve) => {
-      this.sessions.endAll();
+      this.sessions.close();
       this.server.close(() => resolve());
     });
   }

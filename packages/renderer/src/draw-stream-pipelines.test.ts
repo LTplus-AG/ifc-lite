@@ -109,7 +109,7 @@ describe('draw stream pipelines', () => {
 
   it('prewarm records the other discard mode only once its pipelines are built off the frame', async () => {
     const { device, pipeline, log, finish } = rig();
-    const stream = new DrawStream(device, pipeline, resolveDrawStreamConfig({ stream: true }));
+    const stream = new DrawStream(device, pipeline, resolveDrawStreamConfig());
     stream.sync(cell(), 'g', 'k', 32, () => ({ alpha: 1, anchor: null, overrideBits: 0 }));
     stream.prepareFrame(new Float32Array(4), rte);
     const f = frame(DISCARD_FREE);
@@ -128,7 +128,7 @@ describe('draw stream pipelines', () => {
   it('engaging and an edge-pass switch at gesture start never compile on the frame (orbit-start stall)', async () => {
     const { device, pipeline, log, finish } = rig();
     const ds = new RendererDrawStream();
-    ds.configure(resolveDrawStreamConfig({ stream: true, settleMs: 0 }));
+    ds.configure(resolveDrawStreamConfig({ settleMs: 0 }));
     const batches = cell();
     const inputs = { visibility: () => 'all', alpha: () => 1, colorOverrides: null, colorOverrideGen: 0, emphasize: false, xrayActive: false };
     const begin = (mode: StreamFrameInputs['mode']) => ds.begin(device, pipeline, batches, 0, 'e', 32, inputs, mode);

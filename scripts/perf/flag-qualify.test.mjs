@@ -43,7 +43,7 @@ describe('parseFlagSet', () => {
 
   it('expands a preset', () => {
     assert.ok(Object.keys(FLAG_PRESETS).every((name) => parseFlagSet(name).name === name));
-    assert.deepEqual(parseFlagSet('drawStream-full').globals, { __IFC_LITE_M6__: { stream: 1, arena: 1, hlod: 1 } });
+    assert.deepEqual(parseFlagSet('drawStream-full'), { name: 'drawStream-full', params: { 'm6.arena': '1', 'm6.hlod': '1' }, globals: {} });
   });
 
   it('splits URL params from __IFC_LITE_* globals and keeps commas inside a JSON value', () => {

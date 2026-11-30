@@ -18,9 +18,9 @@
  *    culled and LOD-picked per batch like the legacy loop; a node whose members
  *    agree replays its pre-recorded bundle (LOD0 or LOD1), kept until the batch
  *    set, pipeline mode or bound groups change, and a mixed node draws directly;
- *  - batches that are not plain opaque whole draws (partly hidden, X-Ray,
- *    transparent, evicted, split) stay on the legacy path. Off by default
- *    (`Renderer.setDrawStreamConfig`, `draw-stream-config.ts`).
+ *  - other batches (partly hidden, X-Ray, transparent, evicted, split, u16
+ *    compact pages), and every batch until the set settles, stay on the
+ *    per-batch loop. Arenas and HLOD are opt-in (`draw-stream-config.ts`).
  */
 import type { BatchedMesh } from './types.js';
 import type { RenderPipeline } from './pipeline.js';

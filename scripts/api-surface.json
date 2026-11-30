@@ -7411,6 +7411,7 @@
     "WindowLike: interface",
     "WindowMessage: interface",
     "capabilityOf: function",
+    "codePointLength: function",
     "connectViewer: function",
     "createEventLog: function",
     "isCompatible: function",
@@ -7421,7 +7422,8 @@
     "judgeHello: function",
     "readCapabilities: function",
     "readRequest: function",
-    "readResume: function"
+    "readResume: function",
+    "withinCodePoints: function"
   ],
   "@ifc-lite/host-protocol/schema": [
     "getHostProtocolSchemas: const",

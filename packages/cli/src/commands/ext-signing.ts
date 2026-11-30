@@ -34,7 +34,10 @@ import {
   type SerialisedPublicKey,
 } from '@ifc-lite/extensions';
 import { loadBundleFromDirectory } from '@ifc-lite/extensions/node';
-import { hasFlag, fatal } from '../output.js';
+import { hasFlag, fatal, positionals } from '../output.js';
+
+/** Flags that take a value: the value is never the bundle or key prefix (`sign --out s.iflx dir`). */
+const EXT_VALUE_FLAGS = new Set(['--out', '--key', '--label']);
 
 // ---------------------------------------------------------------------------
 // keygen
@@ -42,7 +45,7 @@ import { hasFlag, fatal } from '../output.js';
 
 export async function extKeygenCommand(args: string[]): Promise<void> {
   const outPrefix = getArg(args, '--out')
-    ?? args.find((a) => !a.startsWith('-'))
+    ?? positionals(args, EXT_VALUE_FLAGS)[0]
     ?? fatal('Usage: ifc-lite ext keygen --out <prefix> [--label <name>]');
   const label = getArg(args, '--label');
 
@@ -85,7 +88,7 @@ export async function extKeygenCommand(args: string[]): Promise<void> {
 // ---------------------------------------------------------------------------
 
 export async function extPackCommand(args: string[]): Promise<void> {
-  const dir = args.find((a) => !a.startsWith('-'))
+  const dir = positionals(args, EXT_VALUE_FLAGS)[0]
     ?? fatal('Usage: ifc-lite ext pack <bundle-dir> [--out <bundle.iflx>] [--sign --key <private.iflk>]');
   const out = getArg(args, '--out');
   const keyPath = getArg(args, '--key');
@@ -121,7 +124,7 @@ export async function extPackCommand(args: string[]): Promise<void> {
 // ---------------------------------------------------------------------------
 
 export async function extSignCommand(args: string[]): Promise<void> {
-  const target = args.find((a) => !a.startsWith('-'))
+  const target = positionals(args, EXT_VALUE_FLAGS)[0]
     ?? fatal('Usage: ifc-lite ext sign <bundle-dir-or-iflx> --key <private.iflk> [--out <bundle.iflx>]');
   const keyPath = getArg(args, '--key') ?? fatal('--key <private.iflk> is required');
   const out = getArg(args, '--out');
@@ -145,7 +148,7 @@ export async function extSignCommand(args: string[]): Promise<void> {
 // ---------------------------------------------------------------------------
 
 export async function extVerifyCommand(args: string[]): Promise<void> {
-  const target = args.find((a) => !a.startsWith('-'))
+  const target = positionals(args, EXT_VALUE_FLAGS)[0]
     ?? fatal('Usage: ifc-lite ext verify <bundle.iflx> [--key <public.iflk>]');
   const keyPath = getArg(args, '--key');
   const json = hasFlag(args, '--json');

@@ -1,5 +1,21 @@
 # @ifc-lite/cli
 
+## 0.49.1
+
+### Patch Changes
+
+- [#11933](https://github.com/LTplus-AG/ifc-lite/pull/11933) [`82ec67a`](https://github.com/LTplus-AG/ifc-lite/commit/82ec67a330192ed20395dedfbf3496a7e4d00fab) Thanks [@louistrue](https://github.com/louistrue)! - `ifc-lite analyze` no longer takes a `--name` value as the input file when
+  `--name <label>` is written before the file path. Positional detection now
+  skips the value of every flag `analyze` reads, in any order.
+- Updated dependencies [[`11be9e6`](https://github.com/LTplus-AG/ifc-lite/commit/11be9e67c77e4ec58b3d5fd95dda136082120eac), [`136e57c`](https://github.com/LTplus-AG/ifc-lite/commit/136e57c5344406699a0ae715cf34ecf1b85c4c37), [`475783a`](https://github.com/LTplus-AG/ifc-lite/commit/475783a7941d4cf0b656214c8d702565e5de1b9d), [`e04d0e4`](https://github.com/LTplus-AG/ifc-lite/commit/e04d0e4514d26b129318316011364378c53c42ce), [`5faf4ef`](https://github.com/LTplus-AG/ifc-lite/commit/5faf4ef2aed6723e880f185da364d97534e9e5d2), [`82ec67a`](https://github.com/LTplus-AG/ifc-lite/commit/82ec67a330192ed20395dedfbf3496a7e4d00fab)]:
+  - @ifc-lite/clash@3.2.0
+  - @ifc-lite/ids@4.0.4
+  - @ifc-lite/parser@11.1.1
+  - @ifc-lite/flow-nodes@0.13.0
+  - @ifc-lite/mcp@0.34.1
+  - @ifc-lite/ids-authoring@0.3.12
+  - @ifc-lite/rules@0.8.8
+
 ## 0.49.0
 
 ### Minor Changes

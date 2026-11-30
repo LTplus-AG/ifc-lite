@@ -1487,7 +1487,9 @@ the file's own frame and not the frame the glTF or OBJ exporters emit.
 
 ```rust
 
-// Behind the `parquet-bos` feature (native only; kept out of the wasm bundle):
+// Behind the `parquet-bos` feature (native only; kept out of the wasm bundle).
+// `ParquetBosOptions::footprints` (default false) adds GeoParquet 1.1
+// `Footprint` / `FootprintBbox` columns to Entities.parquet.
 pub use parquet_bos::{export_bos, ParquetBosOptions};
 ```
 
@@ -1499,7 +1501,7 @@ gltf-textures = ["dep:png"] # textured glTF/GLB export (TEXCOORD_0 + PNG images)
                       # (default-features = false, as the wasm engine does) requesting
                       # textures returns ExportError::UnsupportedOption
 cityjson = ["dep:i_overlay"] # CityJSON writer; the engine wasm leaves it out, rust/rhino-wasm enables it
-parquet-bos = [...]   # Parquet/.bos export (arrow + parquet + zip; not wasm32-safe)
+parquet-bos = [...]   # Parquet/.bos export (arrow + parquet + zip + cityjson; not wasm32-safe)
 observability = [...] # surface faceted-brep phase timing for profiling examples
 ```
 

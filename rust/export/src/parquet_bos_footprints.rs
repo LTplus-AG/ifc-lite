@@ -1,0 +1,254 @@
+// SPDX-License-Identifier: MPL-2.0
+//! The opt-in GeoParquet footprint columns of the BOS `Entities` table
+//! ([`super::ParquetBosOptions::footprints`]).
+//!
+//! `Footprint` is each element's outline seen from above: the exact union of
+//! its projected mesh triangles, computed by the CityJSON LoD0 footprint code
+//! (convex hull for an element too dense to outline, counted in
+//! `Metadata.json`). WKB Polygon or MultiPolygon, 2D; null for an entity with
+//! no mesh or one that projects to no area. `FootprintBbox` is its
+//! `{xmin, ymin, xmax, ymax}` covering struct, null exactly when it is.
+//!
+//! Coordinates are map coordinates when the model's `IfcMapConversion`
+//! resolves to an EPSG `IfcProjectedCRS` (the CityJSON resolver, so the same
+//! refusals apply), else IFC world metres with no CRS claimed.
+//!
+//! The rings are extracted once more by i_overlay in its OGC mode, in output
+//! coordinates, so the parts of a MultiPolygon touch at most at points. The
+//! footprint code drops near-collinear vertices ring by ring, which can push
+//! one part's edge across another's (a bridge railing whose posts line the
+//! rail did); GEOS rejected 153 of 102,716 footprints over 40 test models
+//! without this pass, none with it.
+//!
+//! GeoParquet 1.1: the `geo` file key (`version` 1.1.0, WKB, a
+//! `covering.bbox`), on a plain BYTE_ARRAY column. Not Parquet's native
+//! GEOMETRY logical type (GeoParquet 2.0's encoding): readers on Arrow C++
+//! 19 and older (pyarrow <= 19) refuse to open a file that carries it, the
+//! whole table and not only the column, while 2.0-era readers still read a
+//! 1.1 file.
+//!
+//! `geo.crs` is always `null`: GeoParquet requires PROJJSON there, and this
+//! crate has no CRS database to write a valid one from an EPSG code. A
+//! partial PROJJSON is rejected by pyproj (GeoPandas), an `EPSG:` string by
+//! DuckDB. The EPSG code is in `Metadata.json` (`footprints.crs`).
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use arrow::array::{ArrayRef, BinaryArray, Float64Array, StructArray};
+use arrow::buffer::NullBuffer;
+use arrow::datatypes::{DataType, Field, Fields};
+use i_overlay::core::fill_rule::FillRule;
+use i_overlay::core::solver::Solver;
+use i_overlay::float::overlay::OverlayOptions;
+use i_overlay::float::simplify::SimplifyShape;
+use ifc_lite_processing::{MeshData, MeshFrame};
+use serde_json::{json, Value};
+
+use crate::cityjson::footprint::{footprint, Shape};
+use crate::cityjson::georef::{try_resolve, OutputFrame};
+use crate::scene_input::mesh_emittable;
+
+pub(super) const COLUMN: &str = "Footprint";
+pub(super) const BBOX_COLUMN: &str = "FootprintBbox";
+
+/// Collinearity tolerance of the outline, metres: the CityJSON default
+/// (half its 1 mm grid).
+const TOLERANCE: f64 = 0.0005;
+
+/// Per-element footprints in output coordinates.
+pub(super) struct Footprints {
+    shapes: HashMap<u32, Vec<Shape>>,
+    epsg: Option<u32>,
+    approximated: usize,
+    warnings: Vec<String>,
+}
+
+impl Footprints {
+    /// Outline every element of `meshes` (in `frame`, as the pipeline baked
+    /// them) and place it in the model's map frame when it has one.
+    pub(super) fn build(content: &[u8], meshes: &[MeshData], frame: MeshFrame) -> Self {
+        let mut warnings = Vec::new();
+        let out = try_resolve(content, &mut warnings).unwrap_or_else(|reason| {
+            warnings.push(format!(
+                "footprints are in local IFC world coordinates (metres, no CRS): {reason}"
+            ));
+            OutputFrame::Local
+        });
+        let world = frame.world_mapper();
+        let mut by_element: HashMap<u32, Vec<&MeshData>> = HashMap::new();
+        for m in meshes.iter().filter(|m| mesh_emittable(m)) {
+            by_element.entry(m.express_id).or_default().push(m);
+        }
+        let mut approximated = 0;
+        let shapes = by_element
+            .into_iter()
+            .filter_map(|(id, ms)| {
+                let fp = footprint(&ms, world, TOLERANCE)?;
+                approximated += fp.approximated;
+                let rings: Vec<Vec<[f64; 2]>> = fp
+                    .shapes
+                    .into_iter()
+                    .flatten()
+                    .map(|ring| {
+                        ring.into_iter()
+                            .map(|[x, y]| {
+                                let [e, n, _] = out.apply([x, y, 0.0]);
+                                [e, n]
+                            })
+                            .collect()
+                    })
+                    .collect();
+                let shapes = rings.simplify_shape_custom(
+                    FillRule::NonZero,
+                    OverlayOptions::ogc(),
+                    Solver::default(),
+                );
+                (!shapes.is_empty()).then_some((id, shapes))
+            })
+            .collect();
+        Self {
+            shapes,
+            epsg: out.epsg(),
+            approximated,
+            warnings,
+        }
+    }
+
+    /// The `Footprint` and `FootprintBbox` columns for the entity rows `ids`,
+    /// and the `geo` file metadata describing them.
+    pub(super) fn columns(
+        &self,
+        ids: impl Iterator<Item = u32>,
+    ) -> (Vec<(Field, ArrayRef)>, String) {
+        let rows: Vec<Option<&Vec<Shape>>> = ids.map(|id| self.shapes.get(&id)).collect();
+        let wkb: Vec<Option<Vec<u8>>> = rows.iter().map(|r| r.map(|s| wkb(s))).collect();
+        let boxes: Vec<Option<[f64; 4]>> = rows.iter().map(|r| r.map(|s| bbox(s))).collect();
+
+        let geom_field = Field::new(COLUMN, DataType::Binary, true);
+        let geom = BinaryArray::from_iter(wkb.iter().map(|w| w.as_deref()));
+
+        let names = ["xmin", "ymin", "xmax", "ymax"];
+        let fields: Fields = names
+            .iter()
+            .map(|n| Field::new(*n, DataType::Float64, true))
+            .collect();
+        let children: Vec<ArrayRef> = (0..4)
+            .map(|k| {
+                Arc::new(Float64Array::from_iter(
+                    boxes.iter().map(|b| b.map(|b| b[k])),
+                )) as ArrayRef
+            })
+            .collect();
+        let valid = NullBuffer::from(boxes.iter().map(Option::is_some).collect::<Vec<_>>());
+        let bbox_field = Field::new(BBOX_COLUMN, DataType::Struct(fields.clone()), true);
+        let bbox_col = StructArray::new(fields, children, Some(valid));
+
+        let geo = self.geo_metadata(&rows, &boxes);
+        (
+            vec![
+                (geom_field, Arc::new(geom) as ArrayRef),
+                (bbox_field, Arc::new(bbox_col) as ArrayRef),
+            ],
+            geo,
+        )
+    }
+
+    fn geo_metadata(&self, rows: &[Option<&Vec<Shape>>], boxes: &[Option<[f64; 4]>]) -> String {
+        let mut types: Vec<&str> = rows
+            .iter()
+            .flatten()
+            .map(|s| {
+                if s.len() == 1 {
+                    "Polygon"
+                } else {
+                    "MultiPolygon"
+                }
+            })
+            .collect();
+        types.sort_unstable();
+        types.dedup();
+        let mut column = json!({
+            "encoding": "WKB",
+            "geometry_types": types,
+            "crs": Value::Null,
+            "covering": { "bbox": {
+                "xmin": [BBOX_COLUMN, "xmin"], "ymin": [BBOX_COLUMN, "ymin"],
+                "xmax": [BBOX_COLUMN, "xmax"], "ymax": [BBOX_COLUMN, "ymax"],
+            }},
+        });
+        if let Some(all) = boxes.iter().flatten().copied().reduce(|a, b| {
+            [
+                a[0].min(b[0]),
+                a[1].min(b[1]),
+                a[2].max(b[2]),
+                a[3].max(b[3]),
+            ]
+        }) {
+            column["bbox"] = json!(all);
+        }
+        json!({ "version": "1.1.0", "primary_column": COLUMN, "columns": { COLUMN: column } })
+            .to_string()
+    }
+
+    /// The `footprints` entry of `Metadata.json`.
+    pub(super) fn summary(&self) -> Value {
+        json!({
+            "column": COLUMN,
+            "crs": self.epsg.map(|code| format!("EPSG:{code}")),
+            "elements": self.shapes.len(),
+            "approximated": self.approximated,
+            "warnings": self.warnings,
+        })
+    }
+}
+
+/// ISO WKB, little endian, 2D: a Polygon for one shape, else a MultiPolygon.
+/// Rings are closed here (the outline's are open).
+pub(super) fn wkb(shapes: &[Shape]) -> Vec<u8> {
+    fn polygon(b: &mut Vec<u8>, shape: &Shape) {
+        header(b, 3, shape.len());
+        for ring in shape {
+            b.extend((ring.len() as u32 + 1).to_le_bytes());
+            for p in ring.iter().chain(ring.first()) {
+                b.extend(p[0].to_le_bytes());
+                b.extend(p[1].to_le_bytes());
+            }
+        }
+    }
+    fn header(b: &mut Vec<u8>, kind: u32, count: usize) {
+        b.push(1);
+        b.extend(kind.to_le_bytes());
+        b.extend((count as u32).to_le_bytes());
+    }
+    let mut b = Vec::new();
+    if let [one] = shapes {
+        polygon(&mut b, one);
+    } else {
+        header(&mut b, 6, shapes.len());
+        for s in shapes {
+            polygon(&mut b, s);
+        }
+    }
+    b
+}
+
+/// `[xmin, ymin, xmax, ymax]` over the exterior rings.
+fn bbox(shapes: &[Shape]) -> [f64; 4] {
+    shapes.iter().filter_map(|s| s.first()).flatten().fold(
+        [
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        ],
+        |b, p| {
+            [
+                b[0].min(p[0]),
+                b[1].min(p[1]),
+                b[2].max(p[0]),
+                b[3].max(p[1]),
+            ]
+        },
+    )
+}

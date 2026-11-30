@@ -50,22 +50,8 @@ export class FullDetailPart implements Iterable<BatchedMesh> {
 
 const NO_PART = new FullDetailPart([]);
 
-/**
- * The batches (and their list index) holding one of `ids`: from the scene's entity -> batch index when the
- * caller keeps one (`batch-highlight.ts`), else one scan of the batch entries.
- */
+/** The batches (and their list index) holding one of `ids`: the scene's entity -> batch index (`batch-highlight.ts`). */
 export type BatchesHolding = (list: readonly BatchedMesh[], ids: ReadonlySet<number>) => Iterable<readonly [BatchedMesh, number]>;
-
-/** Scan every batch's entries and lane ids: O(entries), the fallback without an index. */
-export function scanBatchesHolding(list: readonly BatchedMesh[], ids: ReadonlySet<number>): Array<[BatchedMesh, number]> {
-  const out: Array<[BatchedMesh, number]> = [];
-  const has = (id: number): boolean => ids.has(id);
-  for (let index = 0; index < list.length; index++) {
-    const batch = list[index]!;
-    if (batch.expressIds.some(has) || batch.laneIds?.some(has)) out.push([batch, index]);
-  }
-  return out;
-}
 
 /** One cached source: looked up again when its ids, the batch list or the pick geometry moved, or a held batch was swapped in place. */
 class Source {
@@ -97,7 +83,7 @@ export class FullDetailBatches {
    * They are kept apart, so moving the pointer never looks up a large selection again, and each part keeps
    * its identity while unchanged. Returns this, for its `has` and `parts`.
    */
-  resolve(list: readonly BatchedMesh[], revision: number, selected: ReadonlySet<number>, hovered: number | null, lookup: BatchesHolding = scanBatchesHolding): this {
+  resolve(list: readonly BatchedMesh[], revision: number, selected: ReadonlySet<number>, hovered: number | null, lookup: BatchesHolding): this {
     if (hovered !== this.hoveredId) { this.hoveredId = hovered; this.hoveredIds = hovered === null ? NO_IDS : new Set([hovered]); }
     this.selection.update(list, revision, selected, lookup);
     this.hover.update(list, revision, this.hoveredIds, lookup);

@@ -1142,7 +1142,9 @@ export class Scene {
       }
     }
 
-    if (this.quantizedBatchesEnabled) markOffLattice(renderable, (mesh) => {
+    // Also while the pipeline probe is pending: the probe resolves when it resolves, and a mesh routed before it
+    // must land in the bucket it would have joined after it (requantizeEarlyBatches rebuilds those buckets).
+    if (this.quantizedBatchesEnabled || this.quantizedBatchesPending) markOffLattice(renderable, (mesh) => {
       const base = this.bucketBaseKey(mesh), joining = this.buckets.get(this.activeBucketKey.get(base) ?? base);
       const frame = joining?.frameOrigin ?? joining?.batchedMesh?.origin ?? this.bucketFrame(mesh, topology);
       return frame && { base, frame };

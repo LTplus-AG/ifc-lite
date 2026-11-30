@@ -4,7 +4,6 @@
     "jsx": "react-jsx",
     "outDir": "./dist",
     "rootDir": "../..",
-    "baseUrl": ".",
     "paths": {
       "@/*": ["./src/*"],
       "@ifc-lite/viewer-retained": ["./src/lib/retained/index.ts"],

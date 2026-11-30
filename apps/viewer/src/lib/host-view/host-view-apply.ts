@@ -80,7 +80,7 @@ export function applyHostView(view: HostSavedView): HostViewApplyReport {
     else {
       // Assemblies resolve to their parts, as every isolate does (#3338).
       isolated = new Set(resolvePresentationIds(state.cameraCallbacks.resolveHighlightIds, resolved.ids));
-      report.applied.isolated = new Set(resolved.ids).size;
+      report.applied.isolated = isolated.size;
     }
   }
   // Both channels in one write: the single setters clear each other.
@@ -102,31 +102,46 @@ const nextFrame = () => new Promise<void>((resolve) => {
   else setTimeout(resolve, 16);
 });
 
+/** Resolve once loads have settled; reject when they have not by `deadline`. */
+function settled(deadline: number): Promise<void> {
+  if (loadsSettled()) return Promise.resolve();
+  return new Promise<void>((resolve, reject) => {
+    let unsubscribeStore = () => {};
+    let unsubscribeRenderer = () => {};
+    const done = (error?: Error) => {
+      clearTimeout(timer);
+      unsubscribeStore();
+      unsubscribeRenderer();
+      if (error) reject(error); else resolve();
+    };
+    const check = () => { if (loadsSettled()) done(); };
+    const timer = setTimeout(() => done(new Error('The models did not finish loading in time')), Math.max(0, deadline - Date.now()));
+    unsubscribeStore = useViewerStore.subscribe(check);
+    unsubscribeRenderer = subscribeGlobalRenderer(check);
+    check();
+  });
+}
+
 /**
  * Apply once every model has loaded and the renderer is mounted, after the
  * frame in which the load's own camera fit runs, so that fit cannot replace
- * the view's camera.
+ * the view's camera. A load that starts during those frames is waited for
+ * too, within the same time limit.
  */
 export async function applyHostViewAfterLoad(view: HostSavedView, isCurrent: () => boolean = () => true, timeoutMs = 120_000): Promise<HostViewApplyReport | null> {
-  if (!loadsSettled()) {
-    await new Promise<void>((resolve, reject) => {
-      let unsubscribeStore = () => {};
-      let unsubscribeRenderer = () => {};
-      const done = (error?: Error) => {
-        clearTimeout(timer);
-        unsubscribeStore();
-        unsubscribeRenderer();
-        if (error) reject(error); else resolve();
-      };
-      const check = () => { if (loadsSettled()) done(); };
-      const timer = setTimeout(() => done(new Error('The models did not finish loading in time')), timeoutMs);
-      unsubscribeStore = useViewerStore.subscribe(check);
-      unsubscribeRenderer = subscribeGlobalRenderer(check);
-      check();
-    });
-  }
-  await nextFrame();
-  await nextFrame();
+  const deadline = Date.now() + timeoutMs;
+  do {
+    try {
+      if (Date.now() >= deadline) throw new Error('The models did not finish loading in time');
+      await settled(deadline);
+    } catch (err) {
+      // A model opened meanwhile that is still loading: the view is no longer this one's to apply (dropped, not failed).
+      if (!isCurrent()) return null;
+      throw err;
+    }
+    await nextFrame();
+    await nextFrame();
+  } while (!loadsSettled());
   // Checked again after the wait: a model opened meanwhile must not get this view.
   return isCurrent() ? applyHostView(view) : null;
 }

@@ -243,10 +243,11 @@ function accessor(json: Json, bin: { start: number; length: number } | undefined
 function localMatrix(node: Json): number[] {
   const finite = (value: unknown, length: number): value is number[] =>
     Array.isArray(value) && value.length === length && value.every(Number.isFinite);
-  if (node.matrix !== undefined) return finite(node.matrix, 16) ? [...node.matrix] : refuse('a node matrix is malformed.');
-  const [tx, ty, tz] = node.translation === undefined ? [0, 0, 0] : finite(node.translation, 3) ? node.translation : refuse('a node translation is malformed.');
-  const [x, y, z, w] = node.rotation === undefined ? [0, 0, 0, 1] : finite(node.rotation, 4) ? node.rotation : refuse('a node rotation is malformed.');
-  const [sx, sy, sz] = node.scale === undefined ? [1, 1, 1] : finite(node.scale, 3) ? node.scale : refuse('a node scale is malformed.');
+  // null is treated as absent, as for the scene and child lists.
+  if (node.matrix != null) return finite(node.matrix, 16) ? [...node.matrix] : refuse('a node matrix is malformed.');
+  const [tx, ty, tz] = node.translation == null ? [0, 0, 0] : finite(node.translation, 3) ? node.translation : refuse('a node translation is malformed.');
+  const [x, y, z, w] = node.rotation == null ? [0, 0, 0, 1] : finite(node.rotation, 4) ? node.rotation : refuse('a node rotation is malformed.');
+  const [sx, sy, sz] = node.scale == null ? [1, 1, 1] : finite(node.scale, 3) ? node.scale : refuse('a node scale is malformed.');
   return [
     (1 - 2 * (y * y + z * z)) * sx, 2 * (x * y + z * w) * sx, 2 * (x * z - y * w) * sx, 0,
     2 * (x * y - z * w) * sy, (1 - 2 * (x * x + z * z)) * sy, 2 * (y * z + x * w) * sy, 0,
@@ -257,16 +258,15 @@ function localMatrix(node: Json): number[] {
 
 /** Global transform of the one node of the default scene that instances `mesh`. */
 function instanceTransform(json: Json, mesh: number): number[] {
-  // null is treated as absent, as common loaders do; any other non-index is malformed.
-  if (json.scene != null && !isIndex(json.scene)) refuse('the scene index is malformed.');
-  const scene = list(json.scenes)[json.scene ?? 0];
-  if (!isObject(scene)) refuse('the file has no scene.');
-  const nodes = list(json.nodes);
-  /** A missing (or null) list is empty; any other non-array is a malformed file, not an empty list. */
-  const children = (value: unknown, what: string): unknown[] => {
+  /** A missing (or null, as common loaders treat it) list is empty; any other non-array is malformed. */
+  const array = (value: unknown, what: string): unknown[] => {
     if (value != null && !Array.isArray(value)) refuse(`the ${what} list is malformed.`);
     return list(value);
   };
+  if (json.scene != null && !isIndex(json.scene)) refuse('the scene index is malformed.');
+  const scene = array(json.scenes, 'scenes')[json.scene ?? 0];
+  if (!isObject(scene)) refuse('the file has no scene.');
+  const nodes = array(json.nodes, 'nodes');
   const found: number[][] = [];
   // glTF nodes have at most one parent: a node reached twice (including a cycle) is invalid, and
   // refusing it bounds the walk to one visit per node.
@@ -274,15 +274,16 @@ function instanceTransform(json: Json, mesh: number): number[] {
   // An explicit work list, not recursion: a deep chain in a 16 MiB JSON chunk must not overflow the stack.
   // Nodes are marked when queued, so the list never holds more entries than there are distinct nodes.
   const work: Array<{ node: Json; parent: readonly number[] }> = [];
-  const enqueue = (index: unknown, parent: readonly number[], what: string) => {
-    const node = isIndex(index) ? nodes[index] : undefined;
-    if (!isIndex(index) || !isObject(node)) refuse(`the ${what} list names a missing node.`);
-    if (seen.has(index)) refuse('a node is reached more than once in the scene hierarchy.');
-    seen.add(index);
-    work.push({ node, parent });
+  const enqueueAll = (indices: unknown, parent: readonly number[], what: string) => {
+    for (const index of array(indices, what)) {
+      const node = isIndex(index) ? nodes[index] : undefined;
+      if (!isIndex(index) || !isObject(node)) refuse(`the ${what} list names a missing node.`);
+      if (seen.has(index)) refuse('a node is reached more than once in the scene hierarchy.');
+      seen.add(index);
+      work.push({ node, parent });
+    }
   };
-  const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
-  for (const root of children(scene.nodes, 'scene nodes')) enqueue(root, identity, 'scene nodes');
+  enqueueAll(scene.nodes, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], 'scene nodes');
   for (let next = work.pop(); next; next = work.pop()) {
     const { node, parent } = next;
     const world = multiply4(parent, localMatrix(node));
@@ -290,7 +291,7 @@ function instanceTransform(json: Json, mesh: number): number[] {
       if (isObject(node.extensions) && 'EXT_mesh_gpu_instancing' in node.extensions) refuse('GPU-instanced splat nodes are not supported.');
       found.push(world);
     }
-    for (const child of children(node.children, 'node children')) enqueue(child, world, 'node children');
+    enqueueAll(node.children, world, 'node children');
   }
   if (found.length !== 1) refuse(`the splat primitive is instanced by ${found.length} nodes of the scene; one is supported.`);
   assertSimilarity(found[0]);

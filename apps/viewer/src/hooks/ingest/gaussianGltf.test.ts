@@ -128,6 +128,8 @@ const refusals: Array<[string, FixtureOptions['mutate'], RegExp]> = [
   // #12083 review rounds: malformed hierarchy shapes are refused, not defaulted.
   ['a malformed scene index', json => { json.scene = '0'; }, /scene index is malformed/],
   ['a non-array children list', json => { json.nodes = [{ children: { 0: 1 } }, { mesh: 0 }]; }, /node children list is malformed/],
+  ['a missing root node', json => { json.scenes[0].nodes = [7]; }, /scene nodes list names a missing node/],
+  ['a non-array nodes list', json => { json.nodes = { 0: { mesh: 0 } }; }, /the nodes list is malformed/],
   ['a missing child node', json => { json.nodes = [{ children: [7] }, { mesh: 0 }]; }, /node children list names a missing node/],
   ['a repeated child', json => { json.nodes = [{ children: Array(1000).fill(1) }, { mesh: 0 }]; }, /reached more than once/],
   ['a node with two parents', json => { json.nodes = [{ children: [2] }, { children: [2] }, { mesh: 0 }]; json.scenes[0].nodes = [0, 1]; }, /reached more than once/],
@@ -260,6 +262,6 @@ it('#12083: keeps a mesh GLB with non-ASCII escapes in its names on the byte-sca
 });
 
 it('#12083: treats a null scene index or child list as absent', async () => {
-  const admission = await inspect(glbOf(0, { mutate: json => { json.scene = null; json.nodes[0].children = null; } }));
+  const admission = await inspect(glbOf(0, { mutate: json => { json.scene = null; Object.assign(json.nodes[0], { children: null, translation: null, matrix: null }); } }));
   assert.equal(admission.kind, 'capture');
 });

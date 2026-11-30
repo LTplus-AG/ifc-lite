@@ -64,6 +64,19 @@ fn is_rtc_votable_representation(rep_type: &str) -> bool {
         && is_body_representation(rep_type)
 }
 
+/// Whether an RTC-votable `rep` may cast that vote: it holds an item other
+/// than a bare surface. A surface item (bounded, elementary, swept or
+/// B-spline) carries its own coordinates, which the vertex probe does not
+/// read, so a rep of surfaces alone abstains as a surface rep type does.
+pub(crate) fn casts_origin_vote(rep: &DecodedEntity, decoder: &mut EntityDecoder) -> bool {
+    super::rep_item_ids(rep).any(|id| {
+        decoder.decode_by_id(id).map_or(true, |item| {
+            !(item.ifc_type.is_subtype_of(IfcType::IfcSurface)
+                || item.ifc_type.as_str().eq_ignore_ascii_case("IFCCONICALSURFACE"))
+        })
+    })
+}
+
 /// The string that should drive body-representation filtering for an
 /// `IfcShapeRepresentation`: `RepresentationType` (attribute 2) when present
 /// and non-blank, else the `RepresentationIdentifier` (attribute 1).

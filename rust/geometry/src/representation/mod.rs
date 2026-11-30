@@ -30,7 +30,7 @@ pub(crate) use walk::ProductFallback;
 pub use walk::{Flow, MappedLevel, NestedMaps, RepresentationWalk, WalkCtx, WalkBudgetRefusal, WalkRefusal, WalkVisitor, MAX_WALK_LEVELS};
 
 pub(crate) use select::{
-    effective_element_rep_type, effective_rep_type, is_body_representation,
+    casts_origin_vote, effective_element_rep_type, effective_rep_type, is_body_representation,
     is_drawing_camera_annotation,
 };
 

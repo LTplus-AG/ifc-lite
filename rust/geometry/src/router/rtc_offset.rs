@@ -128,7 +128,7 @@ impl GeometryRouter {
     /// True when the element carries at least one RTC-votable body shape or
     /// structural Face topology representation, as opposed to only
     /// curve/axis/footprint reps (e.g. an IfcAlignmentSegment) or surface
-    /// reps whose coordinates the vertex probe cannot read. Used to decide
+    /// reps or surface items whose coordinates the vertex probe cannot read. Used to decide
     /// whether an origin-placed element with no cheaply-samplable vertex may
     /// still cast a "no shift" (0,0,0) vote during RTC detection.
     ///
@@ -143,8 +143,8 @@ impl GeometryRouter {
         let Ok(Some(shape)) = product_shape(entity, decoder) else {
             return false;
         };
-        let votable = shape.select(entity, Select::RtcVotable).next().is_some();
-        votable
+        let mut votable = shape.select(entity, Select::RtcVotable);
+        votable.any(|rep| crate::representation::casts_origin_vote(rep, decoder))
     }
 
     /// Read the first geometry vertex (f64) from an element's representation.

@@ -559,6 +559,40 @@ END-ISO-10303-21;
         }
     }
 
+    /// Two origin-placed elements whose `'Body','SurfaceOrSolidModel'` rep
+    /// holds only a far rectangular trimmed plane, beside one far brep. The
+    /// probe reads no vertex from the trimmed surfaces, and they used to cast
+    /// the (0,0,0) placement vote and outvote the brep (CodeRabbit review).
+    /// Surfaces the probe cannot read now abstain, as a surface rep does.
+    #[test]
+    fn unread_surface_items_do_not_outvote_far_elements() {
+        let mut content = infra_model_ifc().replace(
+            "(#42),#39);",
+            "(#42,#50,#60),#39);",
+        );
+        let surfaces = "#50=IFCBUILDINGELEMENTPROXY('0B4ZDNpNbAmgBIf2T3D4e1',$,'Plane A',$,$,#13,#51,$,$);\n\
+             #51=IFCPRODUCTDEFINITIONSHAPE($,$,(#52));\n\
+             #52=IFCSHAPEREPRESENTATION(#12,'Body','SurfaceOrSolidModel',(#53));\n\
+             #53=IFCRECTANGULARTRIMMEDSURFACE(#54,0.,0.,1.,1.,.T.,.T.);\n\
+             #54=IFCPLANE(#55);#55=IFCAXIS2PLACEMENT3D(#56,$,$);#56=IFCCARTESIANPOINT((280964.,6214442.,145.));\n\
+             #60=IFCBUILDINGELEMENTPROXY('1B4ZDNpNbAmgBIf2T3D4e2',$,'Plane B',$,$,#13,#61,$,$);\n\
+             #61=IFCPRODUCTDEFINITIONSHAPE($,$,(#62));\n\
+             #62=IFCSHAPEREPRESENTATION(#12,'Body','SurfaceOrSolidModel',(#53));\n\
+             ENDSEC;";
+        content = content.replacen("ENDSEC;\nEND-ISO", &format!("{surfaces}\nEND-ISO"), 1);
+        let entity_index = ifc_lite_core::build_entity_index(&content);
+        let mut decoder = EntityDecoder::with_index(&content, entity_index);
+        let router = GeometryRouter::with_units(&content, &mut decoder);
+        let verdict = router.detect_rtc_offset_for_file(content.as_bytes(), &mut decoder);
+        let Some(ifc_lite_core::RtcVerdict::Large { anchor: offset }) = verdict else {
+            panic!("the far brep must decide the RTC offset, got {verdict:?}");
+        };
+        assert!(
+            (offset.0 - 280964.0).abs() < 100.0 && (offset.1 - 6214442.0).abs() < 100.0,
+            "offset should sit at the brep, got {offset:?}"
+        );
+    }
+
     /// A building near the origin beside an origin-placed `IfcAnnotation`
     /// whose items sit at survey coordinates (~2 600 000, ~1 200 000). The
     /// annotation's `Annotation2D` shape is meshed beside bodies but is not

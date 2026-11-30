@@ -51,6 +51,8 @@ describe('main() applies the --out rule to what the user typed (#12143)', () => 
   it('a help request is still answered by a command that writes its own help', () => {
     const result = run('georef', SAMPLE, '--out', '-h');
     expect(result.status).toBe(0);
-    expect(result.stdout).toMatch(/georef/);
+    // georef's own page (GEOREF_HELP), not the global help that also lists georef.
+    expect(result.stdout).toMatch(/read and write georeferencing/);
+    expect(result.stdout).not.toMatch(/BIM toolkit for the terminal/);
   }, 90_000);
 });

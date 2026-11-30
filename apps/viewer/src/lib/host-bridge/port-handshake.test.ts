@@ -291,7 +291,7 @@ describe('host bridge v2: the connection', () => {
     assert.deepEqual(posted.map((p) => p.type), ['ready', 'clash-decision']);
   });
 
-  it('sends an event to the window when posting it on the port throws (a detached port, a payload it cannot clone)', async () => {
+  it('sends an event to the window when posting it on the port throws (a detached port); a payload nothing can clone is the next test', async () => {
     const onPort: unknown[] = [];
     const throwing: PortLike = {
       onmessage: null,

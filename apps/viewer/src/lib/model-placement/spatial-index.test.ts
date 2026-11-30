@@ -452,3 +452,49 @@ it('builds only after the viewport has drawn the settled scene, and nothing when
     sync.dispose(); setGlobalRendererRef({ current: null } as RefObject<Renderer | null>);
   }
 });
+
+/**
+ * The placed index takes instanced entities as the scene's world boxes (#S5): it used to materialize every
+ * occurrence as a full mesh just to read its AABB, which re-allocated each model's whole instanced
+ * geometry after its load and kept a federation of large instanced models in garbage collection for
+ * minutes. Only an entity the boxes cannot answer for alone (its id also used by another model's
+ * occurrences) is materialized, and only that one.
+ */
+it('indexes instanced entities from their scene boxes, materializing only an entity shared with another model', async () => {
+  const emptyGeometry = { meshes: [], totalTriangles: 0, totalVertices: 0, coordinateInfo: { originShift: { x: 0, y: 0, z: 0 } } } as unknown as GeometryResult;
+  const modelA = { ...fixtureModel('a'), idOffset: 0, maxExpressId: 1000, geometryResult: emptyGeometry, loadState: 'complete' } as FederatedModel;
+  const modelB = { ...fixtureModel('b'), idOffset: 0, maxExpressId: 1000, geometryResult: emptyGeometry, loadState: 'complete' } as FederatedModel;
+  useViewerStore.setState({ ...fixtureModels(modelA, modelB), modelPlacement: emptyPlacementState() });
+  const indices = modelIndices(useViewerStore.getState().models);
+  const a = indices.get('a')!, b = indices.get('b')!;
+  const box = (x: number) => ({ min: { x, y: 0, z: 0 }, max: { x: x + 1, y: 1, z: 1 } });
+  // 10, 11: model a's alone; 12: model b's alone; 20: both models' occurrences under one id (overlapping ranges);
+  // 30: suppressed (no box, and materialization skips it); 31: no cached box but drawn (non-finite template box).
+  const owners: Record<number, number[]> = { 10: [a], 11: [a], 12: [b], 20: [a, b], 30: [a], 31: [a] };
+  const boxes: Record<number, ReturnType<typeof box> | null> = { 10: box(0), 11: box(5), 12: box(9), 20: box(40), 30: null, 31: null };
+  const materialized: number[] = [];
+  const piece = (id: number, x: number, modelIndex: number) => ({ expressId: id, modelIndex, color: [1, 1, 1, 1],
+    positions: new Float32Array([x, 0, 0, x + 1, 0, 0, x, 1, 0]), normals: new Float32Array(9), indices: new Uint32Array([0, 1, 2]) } as MeshData);
+  const scene = {
+    ...SETTLED_SCENE,
+    getAllInstancedMeshData: () => { throw new Error('the placed index must not materialize the whole scene'); },
+    getInstancedEntityIds: () => Object.keys(owners).map(Number)[Symbol.iterator](),
+    getInstancedEntityBounds: (id: number) => boxes[id] ?? null,
+    getInstancedTemplatesOf: (id: number, modelIndex?: number) => (owners[id] ?? []).filter((m) => modelIndex === undefined || m === modelIndex),
+    getInstancedMeshDataPieces: (id: number) => { materialized.push(id); return id === 20 ? [piece(20, 40, a), piece(20, 60, b)] : id === 31 ? [piece(31, 70, a)] : undefined; },
+  };
+  setGlobalRendererRef({ current: { getScene: () => scene } as unknown as Renderer } as RefObject<Renderer | null>);
+  try {
+    buildPlacedSpatialIndex(useViewerStore.getState(), 'a');
+    const index = await waitForPublication(() => useViewerStore.getState().models.get('a')!.ifcDataStore!.spatialIndex, "model a's index");
+    assert.deepEqual(index.queryAABB({ min: [0, 0, 0], max: [1, 1, 1] }), [10]);
+    assert.deepEqual(index.queryAABB({ min: [5, 0, 0], max: [6, 1, 1] }), [11]);
+    assert.deepEqual(index.queryAABB({ min: [9, 0, 0], max: [10, 1, 1] }), [], 'another model\'s entity stays out');
+    assert.deepEqual(index.queryAABB({ min: [40, 0, 0], max: [41, 1, 0] }), [20], 'the shared id keeps its own occurrence');
+    assert.deepEqual(index.queryAABB({ min: [60, 0, 0], max: [61, 1, 0] }), [], 'and not the other model\'s');
+    assert.deepEqual(index.queryAABB({ min: [70, 0, 0], max: [71, 1, 0] }), [31], 'an entity without a cached box is still indexed, from its pieces');
+    assert.deepEqual(materialized.sort((x, y) => x - y), [20, 30, 31], 'only the entities the boxes cannot answer for are materialized');
+  } finally {
+    setGlobalRendererRef({ current: null } as RefObject<Renderer | null>);
+  }
+});

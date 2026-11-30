@@ -503,3 +503,35 @@ test('isFullyPublished is false while the version is API-visible but absent from
   };
   assert.equal(await isFullyPublished('ifc-lite-core', '6.0.1', fetchImpl, NO_SLEEP), false);
 });
+
+test('every crates.io request carries an abort signal, so a hung registry fails the attempt instead of the job', async () => {
+  const { fetchVersionRecord, REQUEST_TIMEOUT_MS } = await import('./crates-io.mjs');
+  let init;
+  await fetchVersionRecord('ifc-lite-core', '1.0.0', async (_url, i) => {
+    init = i;
+    return new Response('{"errors":[]}', { status: 404 });
+  });
+  assert.ok(init?.signal instanceof AbortSignal, 'fetch got no signal');
+  assert.equal(REQUEST_TIMEOUT_MS, 30_000);
+});
+
+test('a GET that never answers is aborted at timeoutMs and retried as a transport error', async () => {
+  const { fetchVersionRecord } = await import('./crates-io.mjs');
+  let attempts = 0;
+  const hang = (_url, init) =>
+    new Promise((_resolve, reject) => {
+      attempts++;
+      init.signal.addEventListener('abort', () => reject(init.signal.reason));
+    });
+  // AbortSignal.timeout's timer is unref'd: keep the loop alive while it fires.
+  const keepAlive = setInterval(() => {}, 1000);
+  try {
+    await assert.rejects(
+      fetchVersionRecord('ifc-lite-core', '1.0.0', hang, { timeoutMs: 20, retries: 2, retryDelayMs: 0, sleepFn: async () => {} }),
+      /crates\.io request to .* failed/,
+    );
+  } finally {
+    clearInterval(keepAlive);
+  }
+  assert.equal(attempts, 2);
+});

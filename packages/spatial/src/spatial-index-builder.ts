@@ -57,11 +57,14 @@ export function buildSpatialIndex(meshes: MeshData[]): BVH {
  *
  * @param meshes  All mesh data
  * @param budgetMs  Max ms per chunk (finite and non-negative; default 4 — quarter of a 60fps frame)
+ * @param boxes  Entries already reduced to a world box, added to the index as they are
  * @returns Promise that resolves to the BVH
  */
 export async function buildSpatialIndexAsync(
   meshes: MeshData[],
   budgetMs: number = 4,
+  /** Entries whose world box is already known (no geometry to read), indexed beside `meshes`. */
+  boxes: readonly MeshWithBounds[] = [],
 ): Promise<BVH> {
   if (!Number.isFinite(budgetMs) || budgetMs < 0) {
     throw new RangeError('budgetMs must be a finite, non-negative number');
@@ -84,6 +87,8 @@ export async function buildSpatialIndexAsync(
       }
     }
   }
+
+  for (const box of boxes) meshesWithBounds.push(box);
 
   // Phase 2 also yields: its index partition and tree construction scale with
   // the number of meshes, even after the bounds pass is complete.

@@ -1,6 +1,6 @@
 {
   "name": "@ifc-lite/mcp",
-  "version": "0.33.0",
+  "version": "0.34.0",
   "mcpName": "io.github.LTplus-AG/ifc-lite",
   "description": "Model Context Protocol server for ifc-lite — agent-native BIM via MCP (stdio + Streamable HTTP)",
   "type": "module",
@@ -78,6 +78,7 @@
     "@ifc-lite/sdk": "workspace:^",
     "@ifc-lite/viewer-core": "workspace:^",
     "@ifc-lite/wasm": "workspace:^",
+    "@modelcontextprotocol/server": "^2.4.0",
     "cross-spawn": "^7.0.6",
     "ws": "^8.23.0",
     "yjs": "^13.6.33"
@@ -95,7 +96,7 @@
     "vitest": "^5.1.0"
   },
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=20.0.0"
   },
   "license": "MPL-2.0",
   "author": "Louis True",

@@ -14,12 +14,12 @@ use super::{Refusal, Q_MAX};
 pub(super) mod orient;
 use orient::{lead_vertex, orient, Corner, Position};
 
-/// Share of a mesh's area that may collapse on the lattice before it moves to
-/// a finer level (the renderer's `MAX_COLLAPSED_AREA_FRACTION`, #9068).
+/// Share of a mesh's area that may collapse on the lattice before it stays on
+/// the f32 path (the renderer's `MAX_COLLAPSED_AREA_FRACTION`, #9068).
 const MAX_COLLAPSED_AREA_FRACTION: f64 = 0.01;
 
 /// Share of a mesh's area whose face may flip or turn past 20° on the lattice (without
-/// collapsing) before it moves to a finer level (the renderer's `MAX_TURNED_AREA_FRACTION`,
+/// collapsing) before it stays on the f32 path (the renderer's `MAX_TURNED_AREA_FRACTION`,
 /// #11444). The shader shades a face by its snapped normal: a Ø12 mm rebar collapses nothing on
 /// the 1 mm lattice but turns at least 10% of its area past 20°; chamfered pieces stay under 5%.
 const MAX_TURNED_AREA_FRACTION: f64 = 0.05;
@@ -292,7 +292,7 @@ fn triangles(mesh: &MeshDataJs, s: &mut Scratch) -> Result<(), Refusal> {
     if s.tris.is_empty() {
         return Err(Refusal::Empty);
     }
-    // Counted under `Collapse` too: the lattice crumples it, and a finer level is the remedy.
+    // Counted under `Collapse` too: the lattice crumples it.
     if turned > area * MAX_TURNED_AREA_FRACTION {
         return Err(Refusal::Collapse);
     }

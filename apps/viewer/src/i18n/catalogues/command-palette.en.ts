@@ -76,6 +76,7 @@ export const commandPaletteEn = {
   "commandPalette.paths.settings.display": "Settings Display → navigation preset Default Navisworks Trackpad, SpaceMouse, performance statistics",
   "commandPalette.paths.settings.performance": "Settings Performance → worker overrides, workers tier, reset overrides; kernel only in supported builds",
   "commandPalette.paths.settings.collaboration": "Settings Collaboration → display name, save name",
+  "commandPalette.paths.settings.feature-flags": "Settings Feature Flags → OCI Registry",
   "commandPalette.paths.settings.privacy": "Settings → Privacy → analytics consent, local action log export and clear, personal prompt overlay",
   "commandPalette.paths.measure": "Measure toolbar → Distance Polyline Angle Radius Point; Angle → points edges faces; Geo XYZ → geographic reference",
   "commandPalette.paths.measurePanel": "Measurements panel → List Point Qty Centreline; List → clear all confirmation; Point → coordinates reference offset; Qty → selection quantities area volume weight",

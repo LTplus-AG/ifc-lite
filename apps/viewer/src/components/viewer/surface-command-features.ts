@@ -55,6 +55,7 @@ export const COMMAND_FEATURE: Readonly<Partial<Record<SurfaceCommandId, FeatureI
   'panel:agentBridge': 'ai.assistant',
   'file:share': 'collab.sessions',
   'settings:collaboration': 'collab.sessions',
+  'settings:feature-flags': ['files.sources', 'files.oci-registry'],
   'context:export-anonymized': 'export.files',
   // 3D world context streams imagery and terrain from an outside service.
   'view:world': 'privacy.third-party',

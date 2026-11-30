@@ -11486,6 +11486,7 @@
     "Platform: type",
     "PlatformInfo: interface",
     "ProgressCallback: type",
+    "RunBinaryOptions: interface",
     "downloadBinary: function",
     "ensureBinary: function",
     "getBinaryInfo: function",

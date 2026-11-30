@@ -137,8 +137,13 @@ fn each_host_preserves_merge_base() {
                 .expect("missing merge-base measurement");
             let (mesh, _) = fixture_host(&content, false);
             let now = Cut::measure(&mesh, expected);
-            if route == "default" && id == "wall/0.17/-0.3/ToInterfaceAtTop" {
+            // Pin each repaired witness at stored precision as well as at 1 mm.
+            if route == "default" && id.starts_with("wall/") && prior.edges[2] > 0 {
                 assert_eq!([now.edges[0], now.edges[2]], [0, 0], "{id}: {now:?}");
+            }
+            if route == "default" && matches!(id.as_str(),
+                "wall/0.5/-0.1/FromInterface" | "wall/0.17/0.1/FromInterface") {
+                assert_eq!(now.edges, [0; 4], "{id}: {now:?}");
             }
             if id.starts_with("wall/") {
                 turned_hosts += 1;
@@ -155,10 +160,11 @@ fn each_host_preserves_merge_base() {
         });
         // #11604 counts directed edge imbalances at 1 mm on the 90 turned hosts.
         let ceiling = match (route, cfg!(feature = "csg_manifold_gate")) {
-            ("default", _) => 15,
+            ("default", _) => 0,
             ("exact", true) => 46,
             _ => 13,
         };
+        eprintln!("{route}: {} torn of {turned_hosts}", torn.len());
         assert_eq!(turned_hosts, 90);
         assert!(torn.len() <= ceiling, "{route}: {} torn, ceiling {ceiling}: {torn:?}", torn.len());
         assert!(

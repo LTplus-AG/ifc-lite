@@ -37,7 +37,7 @@ pub use batch_subtract::BatchSubtract;
 pub(crate) const SNAP_GRID: f64 = 1.0 / 65536.0;
 
 #[inline]
-fn snap(c: f64) -> f64 {
+pub(crate) fn snap(c: f64) -> f64 {
     (c / SNAP_GRID).round() * SNAP_GRID
 }
 

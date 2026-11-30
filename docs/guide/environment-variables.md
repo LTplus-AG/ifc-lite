@@ -140,7 +140,7 @@ Each `0` switch turns off one fast path, and its cases go to the general path in
 | Cloud storage (`VITE_CLOUD_HOSTED`, `VITE_AUTODESK_HOSTED`) | [Cloud storage](./cloud-sources.md) |
 | Analytics (`VITE_POSTHOG_*`) | [Privacy](./privacy.md) |
 | BCF token relay (`BCF_*`) | [BCF Collaboration](./bcf.md) |
-| Local registry (`VITE_REGISTRY_ENABLED`, `IFC_REGISTRY_TARGET`; the build derives `VITE_REGISTRY_ADDRESS` from them) | [Model Registry](./local-registry.md) |
+| Local registry demo (`IFC_REGISTRY_TARGET`; the build derives `VITE_REGISTRY_ADDRESS` from it) | [Model Registry](./local-registry.md) |
 | BCF outbox (`IFCLITE_BCF_OUTBOX_DIR`) | [MCP for AI Agents](./mcp.md), [CLI Toolkit](./cli.md) |
 | Retained engine (`IFCLITE_RETAINED_ENGINE`) | [CLI Toolkit](./cli.md) |
 | Source packages (`VITE_AUTODESK_CLIENT_ID`, `VITE_BUILDAGIL_CLIENT_ID`, ...) | Each `packages/source-*` README |

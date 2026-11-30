@@ -935,7 +935,7 @@ plus network transfer, so repeat loads are much faster than the first load.
 | `IFC_STREAM_IDLE_TIMEOUT_SECS` | 600 | Close a streaming connection after this many seconds with no socket-write progress; `0` disables |
 | `INITIAL_BATCH_SIZE` | 100 | Geometry jobs in the first streamed batch |
 | `MAX_BATCH_SIZE` | 1000 | Geometry jobs in every later streamed batch |
-| `CACHE_MAX_AGE_DAYS` | 7 | Read but not applied: the server does not expire cache entries by age |
+| `CACHE_MAX_AGE_DAYS` | 7 | Days after it was written that a cache entry expires: expired entries are misses on read and are deleted by a sweep at startup and then hourly. `0` keeps entries until deleted |
 | `CORS_ORIGINS` | localhost dev origins | Allowed CORS origins (comma-separated, `*` for all) |
 | `IFC_SERVER_API_TOKEN` | unset | Optional bearer token for parse/cache routes (falls back to `API_TOKEN`) |
 | `IFC_MAX_CONCURRENT_PARSES` | `WORKER_THREADS` | Parse jobs admitted at once (CPU gate) |

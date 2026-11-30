@@ -236,7 +236,7 @@ describe('Settings on a phone (#8802)', () => {
   });
 
   it('shows its sections as one row of 44 px tabs with an obvious selection', { skip: CONTRAST_BROWSER_SKIP }, async () => {
-    for (const section of ['general', 'collaboration'] as const) {
+    for (const section of ['general', 'collaboration', 'feature-flags'] as const) {
       const html = await dialogHtml(section);
       for (const theme of THEMES) {
         for (const { width, height } of PHONES) {
@@ -245,7 +245,7 @@ describe('Settings on a phone (#8802)', () => {
             return probeTabs(page);
           });
           const where = `${section} in ${theme} at ${width}x${height}`;
-          assert.equal(probe.tabs, 5, `${where}: five section tabs`);
+          assert.equal(probe.tabs, 6, `${where}: six section tabs`);
           assert.equal(probe.activeCount, 1, `${where}: one selected tab`);
           assert.equal(probe.rows, 1, `${where}: the tabs sit in one row, not ${probe.rows}`);
           assert.ok(probe.minHeight >= MIN_TAB_PX, `${where}: every tab is at least ${MIN_TAB_PX}px tall (smallest ${probe.minHeight}px)`);

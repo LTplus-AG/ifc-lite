@@ -57,7 +57,7 @@ function fileStoreForm(ui: HTMLElement, label: string) {
 function CloudSourcesHarness() {
   const [open, setOpen] = useState(true);
   return <SourceHostProvider>{open
-    ? <SourcesPanel registryEnabled onClose={() => setOpen(false)} />
+    ? <SourcesPanel onClose={() => setOpen(false)} />
     : <button type="button" onClick={() => setOpen(true)}>Open Cloud Sources</button>}
   </SourceHostProvider>;
 }
@@ -98,6 +98,7 @@ test('Push to confirms ambiguous uploads after target changes and remount withou
   saveRegistryConnection(connection);
   saveRegistryConnection({ ...connection, name: 'Other store', registry: 'https://other-store.example.test' });
   useHandoffWorkspace.setState({ repositorySession: session });
+  localStorage.setItem('ifc-lite:feature:oci-registry', 'true');
   const ui = render(<CloudSourcesHarness />);
   await waitFor(() => ui.textContent?.includes('Push to…') === true, 'the file-store controls should load');
   const button = (label: string) => {
@@ -438,14 +439,9 @@ test('OCI handoff requires callback issuer identification when advertised or whe
     const viewCallback = new URL(callback(new URL(authorization)));
     viewCallback.pathname += '/';
     window.history.replaceState(null, '', viewCallback.href);
-    const globals = globalThis as { __VITE_ENV__?: Record<string, unknown> };
-    const environment = (globals.__VITE_ENV__ ??= {});
-    const previousFlag = environment.VITE_REGISTRY_ENABLED;
-    environment.VITE_REGISTRY_ENABLED = 'true';
-    t.after(() => {
-      environment.VITE_REGISTRY_ENABLED = previousFlag;
-      window.history.replaceState(null, '', '/');
-    });
+    // A browser opt-in permits the authenticated callback on the stock viewer (#11948).
+    localStorage.setItem('ifc-lite:feature:oci-registry', 'true');
+    t.after(() => window.history.replaceState(null, '', '/'));
     const { default: RegistryLaunchRoute } = await import('./RegistryLaunchRoute');
     const route = render(<RegistryLaunchRoute renderViewer={() => <><p>Viewer opened</p><OciPushTo onBusyChange={() => {}} /></>} />);
     await waitFor(() => route.textContent?.includes('Viewer opened') === true, 'the trailing-slash callback should open the viewer');

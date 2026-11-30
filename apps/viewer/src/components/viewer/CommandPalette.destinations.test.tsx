@@ -64,6 +64,14 @@ test('#8947 Settings destinations expose navigation, helpers, override reset and
   const checked = analytics.getAttribute('aria-checked'); click(analytics);
   assert.notEqual(analytics.getAttribute('aria-checked'), checked);
 });
+
+test('searching for OCI Registry opens its switch in Feature Flags (#11948)', async () => {
+  mount();
+  await launchDestination('settings:feature-flags', 'OCI Registry');
+  assert.equal(dialog().querySelector('[role="tab"][aria-selected="true"]')?.textContent, 'Feature Flags');
+  assert.equal(dialog().querySelector('[role="tabpanel"][data-state="active"] [role="switch"]')?.getAttribute('aria-checked'), 'false');
+});
+
 for (const tab of ['filter', 'libraries'] as const) test(`#8947 unloaded Search ${tab} opens the named tab again after user switches`, async () => {
   hosts.push(mountDestinations(<SearchModal />));
   for (let i = 0; i < 2; i++) {

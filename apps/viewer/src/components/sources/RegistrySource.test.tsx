@@ -10,15 +10,21 @@ import { render, click, cleanup, type, waitFor } from '@/test/render';
 import { SourceHostProvider } from '@/services/sources/SourceHostProvider';
 import { clearRegistrySession, useRegistryWorkspace } from '@/lib/registry/workspace';
 import { OCI_MANIFEST_TYPE, sha256 } from '@/lib/registry/artifacts';
+import { resetFeaturesForTest } from '@/lib/features';
 import { HANDOFF_PROTOCOL, saveRegistryConnection } from '@/lib/registry/handoff-contract';
 import { SourcesPanel } from './SourcesPanel';
 import { resolveEnglish } from '@/i18n/registry';
 import { installRegistryPopup, registryCallback, registryOAuthConfig, registryTokenReply } from '@/test/registry-oauth-fixture';
 const initialFetch = globalThis.fetch;
+const { __VITE_ENV__: environment } = globalThis as typeof globalThis & { __VITE_ENV__: Record<string, unknown> };
+const flagKey = 'ifc-lite:feature:oci-registry';
 
 async function mount(enabled = true): Promise<HTMLElement> {
+  environment.VITE_REGISTRY_ADDRESS = 'http://127.0.0.1:5000';
+  if (enabled) localStorage.setItem(flagKey, 'true');
+  else localStorage.removeItem(flagKey);
   let ui!: HTMLElement;
-  await act(async () => { ui = render(<SourceHostProvider><SourcesPanel onClose={() => {}} registryEnabled={enabled} /></SourceHostProvider>); });
+  await act(async () => { ui = render(<SourceHostProvider><SourcesPanel onClose={() => {}} /></SourceHostProvider>); });
   if (enabled) await waitFor(() => Boolean(ui.textContent?.includes('Model registry (experimental)')), 'the lazy registry source should load');
   return ui;
 }
@@ -27,9 +33,15 @@ function button(ui: HTMLElement, name: string): HTMLButtonElement {
   assert(found, `Missing ${name} button`);
   return found;
 }
-afterEach(async () => { await act(async () => { cleanup(); clearRegistrySession(); }); globalThis.fetch = initialFetch; });
+afterEach(async () => {
+  await act(async () => { cleanup(); clearRegistrySession(); });
+  globalThis.fetch = initialFetch;
+  delete environment.VITE_REGISTRY_ADDRESS;
+  localStorage.removeItem(flagKey);
+  resetFeaturesForTest();
+});
 
-test('the registry flag gates file-store controls and handoff authorization (#9638)', async t => {
+test('the registry flag gates file-store controls and handoff authorization (#9638, #11948)', async t => {
   const registry = 'https://files.example.test';
   saveRegistryConnection({ registry, authorization_server: 'https://issuer.example.test', client_id: 'viewer' });
   t.after(() => { localStorage.clear(); window.history.replaceState(null, '', '/'); });
@@ -41,20 +53,26 @@ test('the registry flag gates file-store controls and handoff authorization (#96
   const enabled = await mount();
   await waitFor(() => Boolean(enabled.textContent?.includes('Add file store')), 'the enabled viewer offers file-store setup');
   cleanup();
+  localStorage.removeItem(flagKey);
 
   const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({}));
   const handoff = { protocol: HANDOFF_PROTOCOL, intent: 'view', source: { registry, repository: 'project/model', digest: 'sha256:' + 'a'.repeat(64) } };
   const { App } = await import('@/App');
-  for (const path of [
-    '/open-artifact/#handoff=' + Buffer.from(JSON.stringify(handoff)).toString('base64url'),
-    '/open-artifact/callback/?code=issued&state=pending',
-  ]) {
+  const expectRefusal = async (path: string, message: string) => {
     window.history.replaceState(null, '', path);
     const ui = render(<App />);
-    await waitFor(() => ui.textContent?.includes('Registry access is not enabled in this viewer') === true, 'the handoff route should recognize a trailing slash');
+    await waitFor(() => ui.textContent?.includes(message) === true, message);
     assert.equal(window.location.search, '', 'the route removes callback credentials from the address bar');
     cleanup();
-  }
+  };
+  await expectRefusal(
+    '/open-artifact/#handoff=' + Buffer.from(JSON.stringify(handoff)).toString('base64url'),
+    'Go to Settings → Feature Flags',
+  );
+
+  localStorage.setItem(flagKey, 'true');
+  resetFeaturesForTest({ default: 'all', disable: ['files.oci-registry'] });
+  await expectRefusal('/open-artifact/callback/?code=issued&state=pending', 'OCI Registry is disabled by this deployment.');
   assert.equal(fetch.mock.callCount(), 0);
 });
 

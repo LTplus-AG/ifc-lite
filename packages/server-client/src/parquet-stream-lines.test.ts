@@ -12,15 +12,16 @@
  * characters `String.prototype.split` and `indexOf` are asked to scan.
  */
 
-import { afterEach, describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import { consumeParquetStream } from './parquet-stream-events.js';
 import type { ParquetBatch } from './types.js';
 
+/** `text` encoded once and delivered `size` BYTES at a time, so multi-byte characters straddle chunk boundaries. */
 function chunkedResponse(text: string, size: number): Response {
-  const encoder = new TextEncoder();
+  const bytes = new TextEncoder().encode(text);
   const body = new ReadableStream<Uint8Array>({
     start(controller) {
-      for (let at = 0; at < text.length; at += size) controller.enqueue(encoder.encode(text.slice(at, at + size)));
+      for (let at = 0; at < bytes.length; at += size) controller.enqueue(bytes.slice(at, at + size));
       controller.close();
     },
   });
@@ -42,25 +43,40 @@ async function scanned(run: () => Promise<unknown>): Promise<number> {
 }
 
 describe('consumeParquetStream line reading', () => {
-  // A long event line whose content the result reports (a 300k-character cache key), between ordinary events.
-  const key = 'k'.repeat(300_000);
-  const text = frame({ type: 'start', cache_key: key, total_estimate: 1 })
+  afterEach(() => { vi.restoreAllMocks(); });
+  const stream = (key: string) => frame({ type: 'start', cache_key: key, total_estimate: 1 })
     + frame({ type: 'progress', processed: 1, total: 1 })
-    + frame({ type: 'complete', stats: { total_meshes: 0 }, metadata: { schema: 'IFC4' } });
+    + frame({ type: 'complete', stats: { total_meshes: 0, note: key.slice(0, 40) }, metadata: { schema: 'IFC4', name: 'Haus €' } });
 
-  it('reads every event whatever the chunk size', async () => {
-    for (const size of [1, 13, 4096, text.length]) {
-      const batches: ParquetBatch[] = [];
-      const result = await consumeParquetStream(chunkedResponse(text, size), (b) => batches.push(b), 0);
-      expect(result.cache_key).toBe(key); // the long line arrived whole, not cut at a chunk boundary
-      expect(result.metadata).toEqual({ schema: 'IFC4' });
-      expect(batches).toEqual([]);
-    }
+  /** Read `text` in `size`-byte chunks; every event the result reports must be intact and nothing may be skipped as malformed. */
+  async function readsIntact(key: string, size: number) {
+    const warn = vi.spyOn(console, 'warn');
+    const batches: ParquetBatch[] = [];
+    const result = await consumeParquetStream(chunkedResponse(stream(key), size), (b) => batches.push(b), performance.now());
+    expect(result.cache_key, `start event, ${size}-byte chunks`).toBe(key);
+    expect(result.stats, `complete event, ${size}-byte chunks`).toEqual({ total_meshes: 0, note: key.slice(0, 40) });
+    expect(result.metadata, `complete event, ${size}-byte chunks`).toEqual({ schema: 'IFC4', name: 'Haus €' });
+    expect(batches).toEqual([]);
+    expect(warn, `no event skipped as malformed with ${size}-byte chunks`).not.toHaveBeenCalled();
+    warn.mockRestore();
+  }
+
+  it('reassembles every event intact at every split point, multi-byte characters included', async () => {
+    // é (2 bytes), € (3 bytes) and 😀 (4 bytes, a surrogate pair): chunks of 1..13 bytes cut each of them at every offset.
+    const key = 'Haus-é-€-😀-'.repeat(8);
+    for (let size = 1; size <= 13; size++) await readsIntact(key, size);
+  });
+
+  it('reassembles a long line intact at network-sized chunks', async () => {
+    // 300k characters with a multi-byte character every 1000, so many chunk boundaries fall inside one.
+    const key = Array.from({ length: 300 }, (_, i) => 'k'.repeat(997) + (i % 2 ? '€' : '😀')).join('');
+    for (const size of [997, 4096, 65_536]) await readsIntact(key, size);
   });
 
   it('scans a long line a bounded number of times, not once per chunk', async () => {
-    const chars = await scanned(() => consumeParquetStream(chunkedResponse(text, 1000), () => {}, 0));
-    // 300 chunks of 1000 characters. Re-splitting the growing buffer on every read scans about
+    const text = stream('k'.repeat(300_000));
+    const chars = await scanned(() => consumeParquetStream(chunkedResponse(text, 1000), () => {}, performance.now()));
+    // 300 chunks of 1000 bytes. Re-splitting the growing buffer on every read scans about
     // 300 * 300k / 2 = 45M characters; reading linearly scans each character a few times.
     expect(chars).toBeLessThan(5 * text.length);
     // And it did scan the input: a reader that stopped using split/indexOf would pass the upper bound at zero.

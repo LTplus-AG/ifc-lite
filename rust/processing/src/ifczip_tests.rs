@@ -72,20 +72,21 @@ fn ignores_a_macos_sidecar_beside_the_model() {
 fn mark_encrypted(mut zip: Vec<u8>, name: &str) -> Vec<u8> {
     for (sig, flags_at, name_at) in [([0x50u8, 0x4b, 0x03, 0x04], 6, 30), ([0x50, 0x4b, 0x01, 0x02], 8, 46)] {
         let pos = (0..zip.len() - 4)
-            .find(|&p| zip[p..p + 4] == sig && zip[p + name_at..].starts_with(name.as_bytes()))
+            .find(|&p| zip[p..p + 4] == sig && zip.get(p + name_at..).is_some_and(|s| s.starts_with(name.as_bytes())))
             .expect("record for the entry");
         zip[pos + flags_at] |= 1;
     }
     zip
 }
 
-/// A resource the unwrap never reads must not decide the archive: only the
-/// selected model entry is opened.
+/// An encrypted entry refuses the archive even when it is a resource the
+/// unwrap would never read: the browser's JSZip refuses any encrypted entry
+/// while reading the central directory, and the two loaders must agree on
+/// what they accept.
 #[test]
-fn an_encrypted_resource_beside_the_model_is_not_opened() {
+fn an_encrypted_entry_refuses_the_archive_as_the_browser_does() {
     let zip = mark_encrypted(make_zip(&[("model.ifc", STEP), ("docs/private.pdf", "secret")]), "docs/private.pdf");
-    assert_eq!(model(&zip, BIG), STEP);
-    // The model itself encrypted is still refused, by the zip reader.
+    assert!(matches!(unwrap_ifczip(&zip, BIG).unwrap_err(), IfcZipError::Corrupt(_)));
     let locked = mark_encrypted(make_zip(&[("model.ifc", STEP)]), "model.ifc");
     assert!(matches!(unwrap_ifczip(&locked, BIG).unwrap_err(), IfcZipError::Corrupt(_)));
 }

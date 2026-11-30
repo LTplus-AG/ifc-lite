@@ -1,5 +1,11 @@
 # @ifc-lite/spatial
 
+## 1.16.0
+
+### Minor Changes
+
+- [#12023](https://github.com/LTplus-AG/ifc-lite/pull/12023) [`1a8e265`](https://github.com/LTplus-AG/ifc-lite/commit/1a8e2652a9940b4aeeedd22699a2a024e994a10c) Thanks [@louistrue](https://github.com/louistrue)! - `buildSpatialIndexAsync` takes an optional third argument: entries whose world box is already known (`MeshWithBounds`), indexed beside the meshes without reading any geometry. The viewer uses it to put a model's GPU-instanced entities into its placed spatial index from the scene's per-entity boxes, instead of materializing every occurrence as a full mesh to compute the same box.
+
 ## 1.15.2
 
 ### Patch Changes

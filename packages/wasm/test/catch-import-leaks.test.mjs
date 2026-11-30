@@ -126,6 +126,12 @@ for (const [name, dir] of bundles) {
         assertNoLeak(table, `encodeInstancedShard ${where}`, () =>
           assert.throws(() => encode(mesh({ positions })), new RegExp(`^Error: iterator$`), where));
       }
+      // A next() result that is not an object fails reading `done`, as js-sys's
+      // getter did, but is now caught instead of unwinding through wasm.
+      const nullStep = { [Symbol.iterator]() { return { next() { return null; } }; } };
+      assertNoLeak(table, 'encodeInstancedShard null step', () =>
+        assert.throws(() => encode(mesh({ positions: nullStep })),
+          /^TypeError: Cannot read properties of null \(reading 'done'\)$/));
     });
 
     it('sequence fields still accept arrays, typed arrays and any iterable', async () => {
@@ -149,6 +155,10 @@ for (const [name, dir] of bundles) {
       assert.throws(() => encode(mesh({ positions: {} })), /invalid type: JsValue\(Object\(\{\}\)\), expected a sequence/);
       assert.throws(() => encode(mesh({ color: values([1, 0]) })), /invalid length 2, expected an array of length 4/);
       assert.throws(() => encode(mesh({ indices: values([0, 'x', 2]) })), /invalid type: string "x", expected u32/);
+      // As in serde-wasm-bindgen 0.6.5: a primitive step reads `done` and `value`
+      // as undefined, so the element is deserialized, not rejected as a step.
+      const numberSteps = { [Symbol.iterator]() { return { next() { return 1; } }; } };
+      assert.throws(() => encode(mesh({ positions: numberSteps })), /^Error: invalid type: unit value, expected f32$/);
     });
   });
 }

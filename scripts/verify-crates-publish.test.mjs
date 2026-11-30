@@ -16,7 +16,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { verifyAll, parseArgs, runMain } from './verify-crates-publish.js';
+import { verifyAll, parseArgs, runMain, planCratesVerification } from './verify-crates-publish.js';
 import { CRATES } from './lib/crates-io.mjs';
 
 // Imported, never hand-copied: a hand-written list is the exact drift the
@@ -148,8 +148,13 @@ test('runMain exits 2 on an invalid --retries / --delay instead of silently mis-
 });
 
 test('parseArgs accepts valid values and rejects every silent-misconfiguration shape', () => {
-  assert.deepEqual(parseArgs([]), { retries: 3, delay: 5000 });
-  assert.deepEqual(parseArgs(['--retries', '12', '--delay', '20000']), { retries: 12, delay: 20000 });
+  assert.deepEqual(parseArgs([]), { retries: 3, delay: 5000, budget: Infinity });
+  assert.deepEqual(parseArgs(['--retries', '12', '--delay', '20000']), { retries: 12, delay: 20000, budget: Infinity });
+  assert.deepEqual(parseArgs(['--budget', '600000']), { retries: 3, delay: 5000, budget: 600000 });
+  assert.throws(() => parseArgs(['--budget', '10m']), /--budget expects a non-negative integer/);
+  assert.throws(() => parseArgs(['--budget', '0']), /--budget must be greater than 0 ms/);
+  assert.throws(() => parseArgs(['--budget']), /--budget requires a value/);
+  assert.throws(() => parseArgs(['--delay', '-1']), /--delay expects a non-negative integer/);
 
   // NaN: the loop `attempt <= NaN` never runs, so EVERY crate is reported
   // missing — fail-closed, but pointing at crates.io instead of the typo.
@@ -210,4 +215,138 @@ test('runMain exits 1 when the registry is unreachable throughout', async () => 
     logError: () => {},
   });
   assert.equal(code, 1, 'an outage must not be reported as a verified release');
+});
+
+// ── Fail fast and the shared deadline (review r4735927928) ─────────────────
+//
+// Under `!cancelled()` this job also runs after a FAILED release, and it used
+// to walk every crate through its own 12 x 20 s, in turn, while the Release run
+// held its `queue: max` concurrency group.
+
+const quiet = { log: () => {}, logError: () => {} };
+
+test('fail fast: a failed crates.io half asks each crate ONCE, reports it, never sleeps, exits 1', async () => {
+  const calls = [];
+  const lines = [];
+  let slept = 0;
+  const code = await runMain({
+    argv: ['--retries', '12', '--delay', '20000'],
+    version: '6.0.0',
+    env: { CRATES_PUBLISH_RESULT: JSON.stringify({ schema: 1, exitCode: 1, stage: 'publish' }), PUBLISH_OUTCOME: 'failure' },
+    checkFn: async (name) => {
+      calls.push(name);
+      return name === 'ifc-lite-core';
+    },
+    sleepFn: async () => {
+      slept++;
+    },
+    log: (l) => lines.push(l),
+    logError: () => {},
+  });
+  assert.equal(code, 1);
+  assert.deepEqual(calls, CRATES, 'every crate asked about exactly once, in order');
+  assert.equal(slept, 0, 'no polling');
+  const out = lines.join('\n');
+  assert.match(out, /::error title=Verify crates\.io publish::the crates\.io half of the release failed \(release:crates exit 1\)/);
+  assert.match(out, new RegExp(`1 crate\\(s\\) on crates\\.io, ${CRATES.length - 1} missing`));
+  assert.match(out, /✅ {2}ifc-lite-core@6\.0\.0/);
+});
+
+test('fail fast: a failed crates.io half exits 1 even when every crate is already on the registry', async () => {
+  const code = await runMain({
+    argv: [],
+    version: '6.0.0',
+    env: { CRATES_PUBLISH_RESULT: JSON.stringify({ schema: 1, exitCode: 1, stage: 'precondition' }) },
+    checkFn: async () => true,
+    sleepFn: async () => {},
+    ...quiet,
+  });
+  assert.equal(code, 1);
+});
+
+test('a clean crates.io half verifies normally even when the npm half failed the step', async () => {
+  const code = await runMain({
+    argv: ['--retries', '1', '--delay', '0'],
+    version: '6.0.0',
+    env: { CRATES_PUBLISH_RESULT: JSON.stringify({ schema: 1, exitCode: 0, stage: 'publish' }), PUBLISH_OUTCOME: 'failure' },
+    checkFn: async () => true,
+    sleepFn: async () => {},
+    ...quiet,
+  });
+  assert.equal(code, 0);
+});
+
+test('planCratesVerification: every branch', () => {
+  assert.deepEqual(planCratesVerification({}).fatal, [], 'no record at all (local run): verify normally');
+  assert.deepEqual(planCratesVerification({ resultJson: '{"exitCode":0}' }).fatal, []);
+  assert.match(planCratesVerification({ resultJson: '{"exitCode":1,"stage":"precondition"}' }).fatal[0], /refused by its precondition/);
+  assert.match(planCratesVerification({ resultJson: '{"exitCode":2}' }).fatal[0], /failed \(release:crates exit 2\)/);
+  assert.match(planCratesVerification({ resultJson: '{nope' }).fatal[0], /not valid JSON/);
+  assert.match(planCratesVerification({ resultJson: '{}' }).fatal[0], /no exit code/);
+  assert.match(planCratesVerification({ outcome: 'failure' }).fatal[0], /ended "failure"/);
+  const skipped = planCratesVerification({ outcome: 'skipped' }).fatal[0];
+  assert.match(skipped, /did not run \(outcome "skipped"/);
+  assert.doesNotMatch(skipped, /ended/);
+  assert.match(planCratesVerification({ releaseResult: 'failure' }).fatal[0], /Release job ended "failure"/);
+});
+
+test('verifyAll polls in SHARED rounds: one wait per round for all pending crates, not one per crate', async () => {
+  let slept = 0;
+  const seen = new Map();
+  const failed = await verifyAll(SEVEN_CRATES, {
+    retries: 3,
+    delay: 1,
+    checkFn: async (name) => {
+      seen.set(name, (seen.get(name) ?? 0) + 1);
+      return false;
+    },
+    sleepFn: async () => {
+      slept++;
+    },
+  });
+  assert.equal(failed.length, SEVEN_CRATES.length);
+  assert.equal(slept, 2, 'retries - 1 waits in total, shared by every missing crate');
+  for (const [name, n] of seen) assert.equal(n, 3, name);
+});
+
+test('verifyAll --budget: past the wall-clock budget no query runs and the rest is reported unverified', async () => {
+  let now = 0;
+  const calls = [];
+  const failed = await verifyAll(SEVEN_CRATES, {
+    retries: 12,
+    delay: 20000,
+    budgetMs: 25000,
+    nowFn: () => now,
+    // Every query "hangs" for 10 s of fake time, as a hung registry would.
+    checkFn: async (name) => {
+      calls.push(name);
+      now += 10000;
+      return false;
+    },
+    sleepFn: async () => {},
+  });
+  assert.equal(calls.length, 3, 'only the queries that started inside the budget ran');
+  assert.equal(failed.length, SEVEN_CRATES.length);
+  assert.equal(failed.filter((f) => /budget was spent/.test(f.error ?? '')).length, SEVEN_CRATES.length - 3);
+});
+
+test('runMain exits 2 on a bad --budget, before any crates.io query', async () => {
+  for (const argv of [['--budget', '0'], ['--budget', 'abc'], ['--retries', '0']]) {
+    let queried = 0;
+    const errors = [];
+    const code = await runMain({
+      argv,
+      version: '6.0.0',
+      checkFn: async () => {
+        queried++;
+        return true;
+      },
+      sleepFn: async () => {},
+      log: () => {},
+      logError: (l) => errors.push(l),
+    });
+    assert.equal(code, 2, argv.join(' '));
+    assert.equal(queried, 0, argv.join(' '));
+    assert.match(errors.join('\n'), /Usage: node scripts\/verify-crates-publish\.js .*--budget <ms>/);
+  }
 });

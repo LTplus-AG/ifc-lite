@@ -13,10 +13,29 @@
  *   node scripts/verify-npm-publish.js --retries 5 --delay 10000
  *
  * Options:
- *   --retries <n>   Number of retry attempts per package (default: 3).
- *                   Useful after a fresh publish where npm propagation takes
- *                   a few seconds.
- *   --delay <ms>    Milliseconds to wait between retries (default: 5000).
+ *   --retries <n>   Number of polling ROUNDS (default: 3). Each round queries
+ *                   every package still waiting; the budget is shared by all
+ *                   of them, not spent per package.
+ *   --delay <ms>    Milliseconds to wait between rounds (default: 5000).
+ *   --budget <ms>   Wall-clock cap on the whole verification (default: none).
+ *                   Each `npm view` is also capped at 30 s. Past the budget no
+ *                   further query runs and what is left is reported unverified.
+ *
+ * Environment (set by release.yml; all optional, see
+ * scripts/lib/npm-publish-result.mjs for what each one decides):
+ *   NPM_PUBLISH_RESULT  JSON that scripts/release-all.mjs recorded for the npm
+ *                       half: exit code, published packages, failed packages.
+ *   PUBLISH_OUTCOME     `steps.changesets.outcome` of the Release job.
+ *   RELEASE_RESULT      `needs.release.result`.
+ *
+ * FAIL FAST. A publish that reported failed packages, or that failed without
+ * recording a result, is never polled: each package is asked about once, the
+ * log reports which were published, which failed and which were never
+ * attempted, an ::error names them, and the run exits 1. Otherwise only the
+ * packages this run published are polled up front (their metadata may still
+ * be propagating); every other package is asked once, and one that misses
+ * that single query (a transient registry error, say) joins the same shared
+ * polling deadline rather than failing the release on one blip.
  *
  * ANTI-VACUITY (#3200, finding 7). This runs in release.yml AFTER publish, so
  * its exit code is the last thing standing between a half-published release
@@ -41,12 +60,13 @@ import { execSync } from 'child_process';
 import { readFileSync, readdirSync, statSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
+import { planNpmVerification } from './lib/npm-publish-result.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 // Derived from this file's own location, with no argv override: the regression
-// harness (verify-npm-publish.test.mjs) copies this one file into a synthetic
-// tree, so the floors below are driven over real input without this release-lane
+// harness (verify-npm-publish.test.mjs) copies this file (and the lib module it
+// imports) into a synthetic tree, so the floors below are driven over real input without this release-lane
 // gate growing a scan-root flag anyone could point somewhere else (#3200).
 const rootDir = join(__dirname, '..');
 
@@ -74,15 +94,28 @@ function refuse(message) {
 
 // ── CLI option parsing ────────────────────────────────────────────────────────
 
-function parseArgs() {
-  const args = process.argv.slice(2);
-  let retries = 3;
-  let delay = 5000;
-  for (let i = 0; i < args.length; i++) {
-    if (args[i] === '--retries' && args[i + 1]) retries = parseInt(args[++i], 10);
-    if (args[i] === '--delay'   && args[i + 1]) delay   = parseInt(args[++i], 10);
+/**
+ * Parse `--retries` / `--delay` / `--budget`, THROWING on anything else.
+ *
+ * A bare `parseInt` made typos silent: `--retries 0` or `--retries abc` never
+ * entered the round loop, and `--budget abc` gave NaN, so `Date.now() >= NaN`
+ * was always false and the budget switched itself off. retries must be an
+ * integer >= 1, delay an integer >= 0, budget an integer > 0 (absent: none).
+ */
+function parseArgs(argv) {
+  const parsed = { retries: 3, delay: 5000, budget: Infinity };
+  const KEYS = { '--retries': 'retries', '--delay': 'delay', '--budget': 'budget' };
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (!(arg in KEYS)) throw new Error(`Unknown argument: ${arg}`);
+    if (i + 1 >= argv.length) throw new Error(`${arg} requires a value`);
+    const raw = argv[++i];
+    if (!/^\d+$/.test(raw)) throw new Error(`${arg} expects a non-negative integer, got: ${raw}`);
+    parsed[KEYS[arg]] = Number(raw);
   }
-  return { retries, delay };
+  if (parsed.retries < 1) throw new Error(`--retries must be at least 1, got: ${parsed.retries}`);
+  if (!(parsed.budget > 0)) throw new Error(`--budget must be greater than 0 ms (omit it for no budget), got: ${parsed.budget}`);
+  return parsed;
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -101,11 +134,39 @@ function sleep(ms) {
  * made a registry outage read exactly like a missing publish, so the failure
  * text is carried out and printed with the ❌ line instead of discarded.
  */
+/**
+ * Per-query ceiling. A healthy `npm view` answers in about a second; without a
+ * bound, one hung registry connection would hold the job until its own
+ * timeout-minutes. 30 s fails such a query (as a reported error) long before
+ * that, and a following round asks again.
+ */
+const QUERY_TIMEOUT_MS = 30_000;
+
+/**
+ * Wall-clock end of the whole verification (`--budget <ms>` from the start).
+ * The per-query timeout bounds ONE call; with a registry that hangs on every
+ * call, 70 packages x 30 s would still outlast the job. Past the deadline no
+ * further query is made: the package is reported unverified, which fails the
+ * run, so a hung registry costs at most the budget plus one query.
+ */
+let deadline = Infinity;
+const budgetSpent = () => Date.now() >= deadline;
+
 function queryPublished(name, version) {
+  if (budgetSpent()) {
+    return { ok: false, error: new Error('not checked: the verification --budget was spent') };
+  }
   try {
-    const result = execSync(`npm view ${name}@${version} version`, { stdio: 'pipe' });
+    const result = execSync(`npm view ${name}@${version} version`, {
+      stdio: 'pipe',
+      timeout: QUERY_TIMEOUT_MS,
+      killSignal: 'SIGKILL',
+    });
     return { ok: result.toString().trim() === version, error: null };
   } catch (error) {
+    if (error.code === 'ETIMEDOUT' || error.signal === 'SIGKILL') {
+      return { ok: false, error: new Error(`npm view timed out after ${QUERY_TIMEOUT_MS / 1000}s`) };
+    }
     return { ok: false, error };
   }
 }
@@ -186,10 +247,67 @@ function getWorkspacePackages() {
   return packages;
 }
 
+// ── Failed-release report ────────────────────────────────────────────────────
+
+/**
+ * The release already failed, so nothing is polled, but each package is still
+ * asked about ONCE so the log says what state npm is actually in: which went
+ * out (this run or earlier), which failed to publish, and which were never
+ * attempted (changesets stops after a failure, e.g. 21 of 35 on run
+ * 46256234582). A package this run published can still be propagating; it is
+ * reported as such, not as missing.
+ */
+function reportFailedRelease(plan) {
+  const key = (p) => `${p.name}@${p.version}`;
+  const failedNow = new Map(plan.failedPackages.map((p) => [key(p), p]));
+  const publishedNow = new Set(plan.publishedNow.map(key));
+  const groups = { published: [], visibleEarlier: [], notYetVisible: [], failed: [], neverAttempted: [] };
+  console.log(`\nChecking each of ${plan.checkOnce.length} package(s) once (no polling) to report the release's state:\n`);
+  for (const pkg of plan.checkOnce) {
+    const k = key(pkg);
+    const res = queryPublished(pkg.name, pkg.version);
+    if (res.ok) {
+      (publishedNow.has(k) ? groups.published : groups.visibleEarlier).push(k);
+      console.log(`  ✅  ${k}${publishedNow.has(k) ? ' (published this run)' : ''}`);
+    } else if (failedNow.has(k)) {
+      const reason = failedNow.get(k).reason;
+      groups.failed.push(k);
+      console.log(`  ❌  ${k} — failed to publish${reason ? `: ${reason}` : ''}`);
+    } else if (publishedNow.has(k)) {
+      groups.notYetVisible.push(k);
+      console.log(`  ⏳  ${k} — published this run, not visible yet (not polled: the release already failed)`);
+    } else {
+      const reason = npmReason(res.error);
+      groups.neverAttempted.push(k);
+      console.log(`  ❌  ${k} — not on npm and never attempted by this run${reason ? ` (npm said: ${reason})` : ''}`);
+    }
+  }
+  console.log(
+    `\nRelease state: ${groups.published.length} published this run, ${groups.visibleEarlier.length} already on npm, ` +
+      `${groups.notYetVisible.length} published but not visible yet, ${groups.failed.length} failed, ` +
+      `${groups.neverAttempted.length} never attempted.`,
+  );
+  if (groups.neverAttempted.length > 0) {
+    console.log(
+      `::error title=npm packages never attempted::${groups.neverAttempted.length} package(s) not on npm and not attempted ` +
+        `by this run: ${groups.neverAttempted.join(', ')}`,
+    );
+  }
+  return groups;
+}
+
 // ── Main ─────────────────────────────────────────────────────────────────────
 
 async function main() {
-  const { retries, delay } = parseArgs();
+  let retries;
+  let delay;
+  let budget;
+  try {
+    ({ retries, delay, budget } = parseArgs(process.argv.slice(2)));
+  } catch (error) {
+    refuse(`${error.message}\nUsage: node scripts/verify-npm-publish.js [--retries <n>] [--delay <ms>] [--budget <ms>]`);
+  }
+  deadline = Date.now() + budget;
 
   const packagePaths = getWorkspacePackages();
   // Distinct from "every package is private": finding no package.json at all
@@ -221,31 +339,82 @@ async function main() {
     );
   }
 
-  console.log(`\nVerifying ${toCheck.length} package(s) on npm (up to ${retries} retries each)…\n`);
+  const plan = planNpmVerification({
+    packages: toCheck,
+    outcome: process.env.PUBLISH_OUTCOME ?? '',
+    releaseResult: process.env.RELEASE_RESULT ?? '',
+    resultJson: process.env.NPM_PUBLISH_RESULT ?? '',
+  });
+  for (const note of plan.notes) console.log(`note: ${note}`);
+
+  if (plan.fatal.length > 0) {
+    for (const { name, version, reason } of plan.failedPackages) {
+      console.log(`::error title=npm publish failed::${name}@${version}${reason ? ` — ${reason}` : ''}`);
+    }
+    for (const message of plan.fatal) console.log(`::error title=Verify npm publish::${message}`);
+    reportFailedRelease(plan);
+    console.error(
+      '\nNot polling npm: the publish step already gave the verdict. Fix the cause and re-run the\n' +
+        'Release job; `changeset publish` skips what is already on npm. A package that 404s on PUT\n' +
+        'usually has no npm trusted publisher yet: see scripts/npm-trusted-publishers.json.\n',
+    );
+    process.exit(1);
+  }
+
+  console.log(
+    `\nVerifying ${toCheck.length} package(s) on npm: ${plan.poll.length} published this run ` +
+      `(polled for up to ${retries} round(s), ${delay / 1000}s apart), ${plan.checkOnce.length} checked once ` +
+      '(a miss joins the same polling deadline).\n',
+  );
 
   const failed = [];
+  const report = (pkg, res, extra = '') => {
+    if (res.ok) {
+      console.log(`  ✅  ${pkg.name}@${pkg.version}`);
+      return;
+    }
+    const reason = npmReason(res.error);
+    console.log(`  ❌  ${pkg.name}@${pkg.version} — NOT found on npm${extra}${reason ? ` (npm said: ${reason})` : ''}`);
+    failed.push({ ...pkg, reason });
+  };
 
-  for (const { name, version } of toCheck) {
-    let published = false;
-    let lastError = null;
-    for (let attempt = 1; attempt <= retries; attempt++) {
-      const res = queryPublished(name, version);
-      published = res.ok;
-      lastError = res.error;
-      if (published) break;
-      if (attempt < retries) {
-        console.log(`  ⏳  ${name}@${version} not yet visible — waiting ${delay / 1000}s (attempt ${attempt}/${retries})…`);
-        await sleep(delay);
+  // One query for each package this run did not publish. It should already be
+  // there, but a single transient registry error must not fail a healthy
+  // release, so a miss is not final: it joins the polled set below.
+  let pending = [...plan.poll];
+  const notPublishedNow = new Set();
+  // Seeded for every package, so a package no round got to (budget spent
+  // first) is still reported with a reason rather than read as undefined.
+  const notChecked = { ok: false, error: new Error('not checked: no polling round reached it') };
+  const lastResults = new Map([...plan.poll, ...plan.checkOnce].map((pkg) => [pkg, notChecked]));
+  for (const pkg of plan.checkOnce) {
+    const res = queryPublished(pkg.name, pkg.version);
+    if (res.ok) report(pkg, res);
+    else {
+      notPublishedNow.add(pkg);
+      lastResults.set(pkg, res);
+      pending.push(pkg);
+    }
+  }
+
+  for (let round = 1; round <= retries && pending.length > 0 && !budgetSpent(); round++) {
+    const still = [];
+    for (const pkg of pending) {
+      const res = queryPublished(pkg.name, pkg.version);
+      if (res.ok) report(pkg, res);
+      else {
+        still.push(pkg);
+        lastResults.set(pkg, res);
       }
     }
-
-    if (published) {
-      console.log(`  ✅  ${name}@${version}`);
-    } else {
-      const reason = npmReason(lastError);
-      console.log(`  ❌  ${name}@${version} — NOT found on npm${reason ? ` (npm said: ${reason})` : ''}`);
-      failed.push({ name, version, reason });
+    pending = still;
+    if (pending.length > 0 && round < retries && !budgetSpent()) {
+      console.log(`  ⏳  ${pending.length} package(s) not yet visible — waiting ${delay / 1000}s (round ${round}/${retries})…`);
+      await sleep(delay);
     }
+  }
+  for (const pkg of pending) {
+    report(pkg, lastResults.get(pkg), notPublishedNow.has(pkg) ? ', and this run did not publish it' : '');
   }
 
   console.log();
@@ -254,6 +423,7 @@ async function main() {
     console.error(`${failed.length} package(s) missing from npm after publish:\n`);
     for (const { name, version, reason } of failed) {
       console.error(`  • ${name}@${version}${reason ? ` — ${reason}` : ''}`);
+      console.log(`::error title=npm package missing::${name}@${version}${reason ? ` — ${reason}` : ''}`);
     }
     console.error(
       '\nThis usually means the package was not included in the changeset or\n' +

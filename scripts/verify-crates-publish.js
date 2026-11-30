@@ -20,10 +20,17 @@
  *   node scripts/verify-crates-publish.js --retries 5 --delay 10000
  *
  * Options:
- *   --retries <n>   Number of retry attempts per crate (default: 3).
- *                    Useful right after a fresh publish while the index is
- *                    still propagating.
- *   --delay <ms>    Milliseconds to wait between retries (default: 5000).
+ *   --retries <n>   Number of polling ROUNDS (default: 3), shared by every
+ *                    crate still pending, not spent per crate.
+ *   --delay <ms>    Milliseconds to wait between rounds (default: 5000).
+ *   --budget <ms>   Wall-clock cap on the whole check (default: none). Each
+ *                    crates.io GET is also capped at 30 s (lib/crates-io.mjs).
+ *
+ * Environment (set by release.yml; all optional): CRATES_PUBLISH_RESULT, the
+ * crates.io half's record from release-all.mjs ({ exitCode, stage });
+ * PUBLISH_OUTCOME, the publish step's outcome; RELEASE_RESULT, the Release
+ * job's result. When they say the crates.io half failed, each crate is asked
+ * about ONCE, reported, and the run exits 1 without polling.
  *
  * Exit codes: 0 all crates verified, 1 at least one crate missing/yanked/
  * unverifiable, 2 bad arguments or nothing to verify.
@@ -51,13 +58,14 @@ const rootDir = join(dirname(fileURLToPath(import.meta.url)), '..');
  * `argv[i + 1]` truthiness test, quietly keeping the default.
  */
 export function parseArgs(argv) {
-  const parsed = { retries: 3, delay: 5000 };
+  const parsed = { retries: 3, delay: 5000, budget: Infinity };
+  const KEYS = { '--retries': 'retries', '--delay': 'delay', '--budget': 'budget' };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg !== '--retries' && arg !== '--delay') {
+    if (!(arg in KEYS)) {
       throw new Error(`Unknown argument: ${arg}`);
     }
-    const key = arg === '--retries' ? 'retries' : 'delay';
+    const key = KEYS[arg];
     if (i + 1 >= argv.length) {
       throw new Error(`${arg} requires a value`);
     }
@@ -72,51 +80,120 @@ export function parseArgs(argv) {
   if (parsed.retries < 1) {
     throw new Error(`--retries must be at least 1, got: ${parsed.retries}`);
   }
+  // `--budget 0` would spend the budget before the first query and report
+  // every crate unverified; absent means no budget.
+  if (!(parsed.budget > 0)) {
+    throw new Error(`--budget must be greater than 0 ms (omit it for no budget), got: ${parsed.budget}`);
+  }
   return parsed;
 }
 
 /**
- * Checks every `{ name, version }` in `toCheck` against `checkFn`, retrying
- * up to `retries` times with `delay` between attempts. Returns the list that
- * never came back published. Pure of `process.exit`/console noise so tests
- * can drive it with a stub registry and a fake clock.
+ * Checks every `{ name, version }` in `toCheck` against `checkFn` in ROUNDS:
+ * each round asks about every crate still pending, then waits `delay` once
+ * for all of them, for up to `retries` rounds. The budget is shared: before,
+ * each crate walked its own `retries x delay` in turn, so seven missing crates
+ * cost ~26 minutes in sequence. `budgetMs` caps the whole call on the wall
+ * clock (`nowFn`): past it, no further query runs and what is left is reported
+ * unverified, so a registry that hangs on every request still ends in time.
+ * Returns the crates that never came back published. Pure of
+ * `process.exit`/console noise so tests can drive it with a stub registry and
+ * a fake clock.
  */
-export async function verifyAll(toCheck, { retries = 3, delay = 5000, checkFn = isFullyPublished, sleepFn = sleep, log = () => {} } = {}) {
-  const failed = [];
-  for (const { name, version } of toCheck) {
-    let published = false;
-    let lastError = null;
-    for (let attempt = 1; attempt <= retries; attempt++) {
+export async function verifyAll(
+  toCheck,
+  { retries = 3, delay = 5000, checkFn = isFullyPublished, sleepFn = sleep, log = () => {}, budgetMs = Infinity, nowFn = Date.now } = {},
+) {
+  const deadline = nowFn() + budgetMs;
+  const spent = () => nowFn() >= deadline;
+  const lastError = new Map();
+  const asked = new Set();
+  let pending = [...toCheck];
+  for (let round = 1; round <= retries && pending.length > 0 && !spent(); round++) {
+    const still = [];
+    for (const crate of pending) {
+      if (spent()) {
+        still.push(crate);
+        continue;
+      }
+      asked.add(crate);
       try {
-        published = await checkFn(name, version);
-        lastError = null;
+        if (await checkFn(crate.name, crate.version)) {
+          log(`  ✅  ${crate.name}@${crate.version}`);
+          continue;
+        }
+        lastError.delete(crate);
       } catch (err) {
-        // A registry error is one failed LOOK, not a verdict. Letting it
-        // propagate made the retry budget theatre: the loop exists for
-        // propagation delay, and the first transient error ended it and
-        // surfaced as `Unexpected error:` — which reads as a bug in this
-        // script rather than a blip at crates.io.
-        published = false;
-        lastError = err;
-        log(`  ⚠️   ${name}@${version} — crates.io error on attempt ${attempt}/${retries}: ${err.message}`);
+        lastError.set(crate, err);
+        log(`  ⚠️   ${crate.name}@${crate.version} — crates.io error on attempt ${round}/${retries}: ${err.message}`);
       }
-      if (published) break;
-      if (attempt < retries) {
-        log(`  ⏳  ${name}@${version} not yet visible — waiting ${delay / 1000}s (attempt ${attempt}/${retries})…`);
-        await sleepFn(delay);
-      }
+      still.push(crate);
     }
-    if (published) {
-      log(`  ✅  ${name}@${version}`);
-    } else if (lastError) {
-      log(`  ❌  ${name}@${version} — could not be verified (${lastError.message})`);
-      failed.push({ name, version, error: lastError.message });
+    pending = still;
+    if (pending.length > 0 && round < retries && !spent()) {
+      log(`  ⏳  ${pending.length} crate(s) not yet visible — waiting ${delay / 1000}s (round ${round}/${retries})…`);
+      await sleepFn(delay);
+    }
+  }
+  const failed = [];
+  for (const crate of pending) {
+    const { name, version } = crate;
+    if (!asked.has(crate)) {
+      const error = 'not checked: the verification --budget was spent';
+      log(`  ❌  ${name}@${version} — ${error}`);
+      failed.push({ name, version, error });
+    } else if (lastError.has(crate)) {
+      const error = lastError.get(crate).message;
+      log(`  ❌  ${name}@${version} — could not be verified (${error})`);
+      failed.push({ name, version, error });
     } else {
       log(`  ❌  ${name}@${version} — NOT found on crates.io`);
       failed.push({ name, version });
     }
   }
   return failed;
+}
+
+/**
+ * Decide, before asking crates.io anything, whether the crates.io half of the
+ * release has already failed. `resultJson` is what scripts/release-all.mjs
+ * recorded for that half ({ exitCode, stage }); `outcome` is the Release
+ * publish step's outcome and `releaseResult` the Release job's result, both
+ * '' when unknown. A non-empty `fatal` means: check each crate once, report
+ * it, exit 1, never poll. Mirrors scripts/lib/npm-publish-result.mjs.
+ */
+export function planCratesVerification({ outcome = '', releaseResult = '', resultJson = '' } = {}) {
+  const fatal = [];
+  if (resultJson && resultJson.trim() !== '') {
+    let result;
+    try {
+      result = JSON.parse(resultJson);
+    } catch (error) {
+      return { fatal: [`the recorded crates.io publish result is not valid JSON (${error.message})`] };
+    }
+    if (!result || typeof result.exitCode !== 'number') {
+      return { fatal: ['the recorded crates.io publish result has no exit code'] };
+    }
+    if (result.exitCode !== 0) {
+      fatal.push(
+        result.stage === 'precondition'
+          ? `the crates.io half was refused by its precondition (check:rust-semver, exit ${result.exitCode}), so nothing was published to crates.io`
+          : `the crates.io half of the release failed (release:crates exit ${result.exitCode})`,
+      );
+    }
+    return { fatal };
+  }
+  if (outcome === 'skipped') {
+    fatal.push(
+      'the Release publish step did not run (outcome "skipped": an earlier step of the Release job failed, ' +
+        'or this run was superseded), so nothing was published by this run',
+    );
+  } else if (outcome && outcome !== 'success') {
+    fatal.push(`the Release publish step ended "${outcome}" and recorded no crates.io result, so release:crates never reported`);
+  } else if (!outcome && releaseResult && releaseResult !== 'success') {
+    fatal.push(`the Release job ended "${releaseResult}" without recording a publish outcome`);
+  }
+  return { fatal };
 }
 
 /**
@@ -134,14 +211,17 @@ export async function runMain({
   sleepFn = sleep,
   log = console.log,
   logError = console.error,
+  env = process.env,
+  nowFn = Date.now,
 } = {}) {
   let retries;
   let delay;
+  let budget;
   try {
-    ({ retries, delay } = parseArgs(argv));
+    ({ retries, delay, budget } = parseArgs(argv));
   } catch (err) {
     logError(`${err.message}\n`);
-    logError('Usage: node scripts/verify-crates-publish.js [--retries <n>] [--delay <ms>]');
+    logError('Usage: node scripts/verify-crates-publish.js [--retries <n>] [--delay <ms>] [--budget <ms>]');
     return 2;
   }
 
@@ -159,9 +239,31 @@ export async function runMain({
     return 2;
   }
 
-  log(`\nVerifying ${toCheck.length} crate(s) on crates.io (up to ${retries} retries each)…\n`);
+  const plan = planCratesVerification({
+    outcome: env.PUBLISH_OUTCOME ?? '',
+    releaseResult: env.RELEASE_RESULT ?? '',
+    resultJson: env.CRATES_PUBLISH_RESULT ?? '',
+  });
+  if (plan.fatal.length > 0) {
+    // The release already failed: no polling. Each crate is asked about once,
+    // so the log still says which crates are on crates.io and which are not.
+    for (const message of plan.fatal) log(`::error title=Verify crates.io publish::${message}`);
+    log(`\nChecking each of ${toCheck.length} crate(s) once (no polling) to report the release's state:\n`);
+    const missing = await verifyAll(toCheck, { retries: 1, delay: 0, checkFn, sleepFn, log, budgetMs: budget, nowFn });
+    log(`\nRelease state: ${toCheck.length - missing.length} crate(s) on crates.io, ${missing.length} missing.`);
+    if (missing.length > 0) {
+      log(`::error title=crates missing::${missing.map((c) => `${c.name}@${c.version}`).join(', ')}`);
+    }
+    logError(
+      '\nNot polling crates.io: the publish step already gave the verdict. Fix the cause and re-run\n' +
+        'the Release job; `pnpm release:crates` skips crates already published.\n',
+    );
+    return 1;
+  }
 
-  const failed = await verifyAll(toCheck, { retries, delay, checkFn, sleepFn, log });
+  log(`\nVerifying ${toCheck.length} crate(s) on crates.io (up to ${retries} shared round(s), ${delay / 1000}s apart)…\n`);
+
+  const failed = await verifyAll(toCheck, { retries, delay, checkFn, sleepFn, log, budgetMs: budget, nowFn });
 
   log('');
 

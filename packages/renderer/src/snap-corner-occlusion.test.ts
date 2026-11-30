@@ -178,6 +178,9 @@ describe('the occlusion rule itself (#12130 review cases)', () => {
   it('casts at most four rays per pick and each point once; past that the depth rule stands', () => {
     let casts = 0;
     const hidden = rule({ x: 0, y: 2, z: 0 }, up, () => { casts++; return { hit: 10, depth: 10 }; });
+    assert.equal(hidden(0, 3.5, 0, 2), false);
+    assert.equal(hidden(0, 3.5, 0, 2), false);
+    assert.equal(casts, 1, 'a repeated point cast a second ray');
     const verdicts = Array.from({ length: 7 }, (_, i) => hidden(0, 3.5 + i, 0, 2));
     hidden(0, 3.5, 0, 2);
     assert.equal(casts, 4, 'the cap is four rays per pick');

@@ -171,10 +171,11 @@ function resolveLayout(json: Json, splats: Array<{ mesh: number; primitive: Json
   if (primitive.targets != null) refuse('morph targets are not supported.');
   const attributes = isObject(primitive.attributes) ? primitive.attributes : refuse('the primitive has no attributes.');
   const shDegree = shDegreeOf(attributes);
-  const position = accessor(json, bin, attributes, 'POSITION', 'VEC3', { [FLOAT]: false, [BYTE]: 'any', [UNSIGNED_BYTE]: 'any', [SHORT]: 'any', [UNSIGNED_SHORT]: 'any' });
+  const embedded = embeddedBuffer(json, bin);
+  const position = accessor(json, embedded, attributes, 'POSITION', 'VEC3', { [FLOAT]: false, [BYTE]: 'any', [UNSIGNED_BYTE]: 'any', [SHORT]: 'any', [UNSIGNED_SHORT]: 'any' });
   const count = position.count;
   const take = (semantic: string, type: string, components: ComponentRule) => {
-    const resolved = accessor(json, bin, attributes, semantic, type, components);
+    const resolved = accessor(json, embedded, attributes, semantic, type, components);
     if (resolved.count !== count) refuse(`${semantic} has ${resolved.count} elements, POSITION has ${count}.`);
     return resolved.layout;
   };
@@ -211,7 +212,20 @@ function shDegreeOf(attributes: Json): number {
 /** Allowed component types: `false` must not be normalized, `true` must be, `'any'` either. */
 type ComponentRule = Partial<Record<number, boolean | 'any'>>;
 
-function accessor(json: Json, bin: { start: number; length: number } | undefined, attributes: Json, semantic: string,
+/**
+ * Buffer 0 as stored in the BIN chunk, bounded by its declared byteLength: the chunk may add padding
+ * (the validator warns past 3 bytes but loaders accept it), which is never attribute data. Undefined
+ * when buffer 0 is not embedded; validated once, whether or not an accessor uses it.
+ */
+function embeddedBuffer(json: Json, bin: { start: number; length: number } | undefined): { start: number; length: number } | undefined {
+  const store = array(json.buffers, 'buffers')[0];
+  if (!bin || !isObject(store) || store.uri !== undefined) return undefined;
+  if (!isIndex(store.byteLength) || store.byteLength < 1) refuse('buffer 0 has no valid byteLength.');
+  if (store.byteLength > bin.length) refuse('buffer 0 declares more bytes than the BIN chunk holds.');
+  return { start: bin.start, length: store.byteLength };
+}
+
+function accessor(json: Json, embedded: { start: number; length: number } | undefined, attributes: Json, semantic: string,
   type: string, components: ComponentRule): { count: number; layout: GltfSplatAccessor } {
   const index = attributes[semantic];
   if (index === undefined) refuse(`the ${semantic} attribute is missing.`);
@@ -232,18 +246,13 @@ function accessor(json: Json, bin: { start: number; length: number } | undefined
   const view = isIndex(bufferView) ? array(json.bufferViews, 'bufferViews')[bufferView] : undefined;
   if (!isIndex(bufferView) || !isObject(view)) refuse(`${semantic} names a missing bufferView.`);
   const { buffer, byteOffset: viewOffset = 0, byteLength, byteStride = element } = view;
-  const store = isIndex(buffer) ? array(json.buffers, 'buffers')[buffer] : undefined;
-  if (buffer !== 0 || !isObject(store) || store.uri !== undefined || !bin) refuse('only buffers stored in the GLB BIN chunk are supported.');
-  // Bound views by the declared buffer, not the BIN chunk: its up to 3 padding bytes are not attribute data.
-  if (!isIndex(store.byteLength) || store.byteLength < 1) refuse('buffer 0 has no valid byteLength.');
-  if (store.byteLength > bin.length) refuse('buffer 0 declares more bytes than the BIN chunk holds.');
-  if (bin.length - store.byteLength > 3) refuse('the BIN chunk is longer than buffer 0 plus its at most 3 padding bytes.');
-  if (!isIndex(viewOffset) || !isIndex(byteLength) || !isIndex(byteOffset) || viewOffset + byteLength > store.byteLength) {
+  if (buffer !== 0 || !embedded) refuse('only buffers stored in the GLB BIN chunk are supported.');
+  if (!isIndex(viewOffset) || !isIndex(byteLength) || !isIndex(byteOffset) || viewOffset + byteLength > embedded.length) {
     refuse(`the bufferView of ${semantic} lies outside buffer 0.`);
   }
   if (!isIndex(byteStride) || byteStride < element || byteStride > MAX_VERTEX_STRIDE) refuse(`the bufferView of ${semantic} has an invalid byteStride.`);
   if (byteOffset + (count - 1) * byteStride + element > byteLength) refuse(`${semantic} extends past its bufferView.`);
-  return { count, layout: { ...base, stride: byteStride, offset: bin.start + viewOffset + byteOffset } };
+  return { count, layout: { ...base, stride: byteStride, offset: embedded.start + viewOffset + byteOffset } };
 }
 
 /** A dequantizing element reader per component type (glTF normalized-integer rules). */

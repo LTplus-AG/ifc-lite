@@ -153,7 +153,6 @@ const refusals: Array<[string, FixtureOptions['mutate'], RegExp]> = [
   ['a bufferView reaching 2 bytes into BIN padding past buffer 0', json => { json.buffers[0].byteLength -= 2; }, /outside buffer 0/],
   ['buffer 0 without a byteLength', json => { delete json.buffers[0].byteLength; }, /buffer 0 has no valid byteLength/],
   ['buffer 0 with a zero byteLength', json => { json.buffers[0].byteLength = 0; }, /buffer 0 has no valid byteLength/],
-  ['a BIN chunk more than 3 bytes longer than buffer 0', json => { json.buffers[0].byteLength -= 4; }, /at most 3 padding bytes/],
   ['buffer 0 larger than the BIN chunk', json => { json.buffers[0].byteLength += 64; }, /declares more bytes than the BIN chunk/],
   ['a byteStride above the glTF maximum of 252', json => { json.bufferViews[0].byteStride = 256; }, /invalid byteStride/],
   ['an object in extensionsRequired with a non-callable toString', json => { json.extensionsRequired = [{ toString: 1 }]; }, /unsupported extension a value of type object/],
@@ -332,9 +331,14 @@ it('#12083: refuses a GLB whose declared length ends before its JSON chunk', asy
   assert.equal(admission.kind === 'invalid' && /ends before its JSON chunk/.test(admission.reason), true);
 });
 
-it('#12083: admits a GLB whose BIN chunk pads buffer 0 by 1 to 3 bytes', async () => {
-  for (const binTail of [1, 2, 3]) {
-    const admission = await inspect(file(gltfSplatGlb(splatRows(2, 0), { binTail })));
-    assert.equal(admission.kind, 'capture', `buffer tail ${binTail}`);
+it('#12083: decodes a GLB whose BIN chunk carries padding past buffer 0 exactly like an unpadded one', async () => {
+  const rows = splatRows(2, 0);
+  const plain = await decodeGaussianFile(file(gltfSplatGlb(rows)));
+  // 1-3 bytes is the spec's padding; 9 bytes (BIN padded to 8) is past it, a validator warning loaders accept.
+  for (const binTail of [1, 2, 3, 9]) {
+    const padded = file(gltfSplatGlb(rows, { binTail }));
+    assert.equal((await inspect(padded)).kind, 'capture', `buffer tail ${binTail}`);
+    const decoded = await decodeGaussianFile(padded);
+    for (const name of Object.keys(plain.columns)) close(decoded.columns[name], plain.columns[name], 0, `${name} (tail ${binTail})`);
   }
 });

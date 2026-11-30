@@ -4,8 +4,8 @@
 //!
 //! `Footprint` is each element's outline seen from above: the exact union of
 //! its projected mesh triangles, computed by the CityJSON LoD0 footprint code
-//! (convex hull for an element too dense to outline, counted in
-//! `Metadata.json`). WKB Polygon or MultiPolygon, 2D; null for an entity with
+//! (convex hull for a mesh too dense to outline; elements with one are
+//! counted in `Metadata.json`). WKB Polygon or MultiPolygon, 2D; null for an entity with
 //! no mesh, or one whose meshes cannot be exported or project to no area or
 //! only to slivers (counted in `Metadata.json` warnings). `FootprintBbox` is its
 //! `{xmin, ymin, xmax, ymax}` covering struct, null exactly when it is.

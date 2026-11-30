@@ -123,7 +123,7 @@ fn entities_table(model: &ExportModel, footprints: Option<&Footprints>) -> Resul
         fields.push(Arc::new(field));
         columns.push(column);
     }
-    let batch = RecordBatch::try_new(Arc::new(Schema::new(fields)), columns).map_err(ser_err("entities batch"))?;
+    let batch = RecordBatch::try_new(Arc::new(Schema::new(fields)), columns).map_err(ser_err("entities footprint batch"))?;
     let props = WriterProperties::builder().set_key_value_metadata(Some(vec![KeyValue::new("geo".to_string(), geo)])).build();
     to_parquet_with(&batch, Some(props))
 }

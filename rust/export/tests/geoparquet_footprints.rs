@@ -140,6 +140,21 @@ fn on_segment(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> bool {
     p != a && p != b && geometry_predicates::orient2d(a, b, p) == 0.0 && within(0) && within(1)
 }
 
+/// Whether segments `ab` and `cd` lie on one line and share a stretch of
+/// positive length (parts sharing an edge, a hole along its exterior, a
+/// spike); touching at one point is not that.
+fn collinear_overlap(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> bool {
+    use geometry_predicates::orient2d;
+    if orient2d(a, b, c) != 0.0 || orient2d(a, b, d) != 0.0 {
+        return false;
+    }
+    // Project on the axis along which `ab` runs furthest.
+    let k = usize::from((b[1] - a[1]).abs() > (b[0] - a[0]).abs());
+    let (lo, hi) = (a[k].min(b[k]), a[k].max(b[k]));
+    let (lo2, hi2) = (c[k].min(d[k]), c[k].max(d[k]));
+    lo.max(lo2) < hi.min(hi2)
+}
+
 /// Whether `p` is on the closed `ring`: one of its vertices or on an edge.
 fn on_boundary(p: [f64; 2], ring: &[[f64; 2]]) -> bool {
     ring.windows(2)
@@ -194,6 +209,10 @@ fn assert_ogc_valid(id: u32, polys: &[Polygon]) {
                 !properly_cross(e.0, e.1, f.0, f.1),
                 "entity {id}: edges cross {e:?} {f:?}"
             );
+            assert!(
+                !collinear_overlap(e.0, e.1, f.0, f.1),
+                "entity {id}: edges share a segment {e:?} {f:?}"
+            );
         }
     }
     for (i, p) in polys.iter().enumerate() {
@@ -228,4 +247,13 @@ fn parts_touching_at_a_vertex_are_valid() {
     let square = vec![[0.0, 0.0], [2.0, 0.0], [2.0, 2.0], [0.0, 2.0], [0.0, 0.0]];
     let diamond = vec![[2.0, 1.0], [3.0, 0.0], [4.0, 1.0], [3.0, 2.0], [2.0, 1.0]];
     assert_ogc_valid(0, &[vec![square], vec![diamond]]);
+}
+
+/// Parts sharing an edge are one polygon written as two: invalid
+/// (CodeRabbit).
+#[test]
+#[should_panic(expected = "share a segment")]
+fn parts_sharing_an_edge_are_invalid() {
+    let unit = |x: f64| vec![[x, 0.0], [x + 1.0, 0.0], [x + 1.0, 1.0], [x, 1.0], [x, 0.0]];
+    assert_ogc_valid(0, &[vec![unit(0.0)], vec![unit(1.0)]]);
 }

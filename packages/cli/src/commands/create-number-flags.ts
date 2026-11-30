@@ -11,13 +11,12 @@
  * refused so the user sees the typo instead of a wall of the wrong size.
  */
 
+import { isWhollyNumeric } from '@ifc-lite/encoding';
 import { fatal } from '../output.js';
-
-const DECIMAL = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
 
 export function parseNumberText(flag: string, raw: string): number {
   const text = raw.trim();
-  const value = DECIMAL.test(text) ? Number(text) : Number.NaN;
+  const value = isWhollyNumeric(text) ? Number(text) : Number.NaN;
   if (!Number.isFinite(value)) {
     throw new Error(`${flag} must be a decimal number (use "." as the decimal separator), got ${JSON.stringify(raw)}`);
   }

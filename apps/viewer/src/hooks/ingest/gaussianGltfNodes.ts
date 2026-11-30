@@ -10,8 +10,9 @@ function localMatrix(node: Json): number[] {
   // In the node hierarchy null is treated as absent, as for the scene and child lists.
   if (node.matrix != null) {
     // glTF forbids both; like common loaders the matrix wins, but say so.
+    if (!finite(node.matrix, 16)) refuse('a node matrix is malformed.');
     if (node.translation != null || node.rotation != null || node.scale != null) console.warn('[gaussian] glTF node has a matrix and TRS; using the matrix.');
-    return finite(node.matrix, 16) ? [...node.matrix] : refuse('a node matrix is malformed.');
+    return [...node.matrix];
   }
   const [tx, ty, tz] = node.translation == null ? [0, 0, 0] : finite(node.translation, 3) ? node.translation : refuse('a node translation is malformed.');
   const [x, y, z, w] = node.rotation == null ? [0, 0, 0, 1] : finite(node.rotation, 4) ? node.rotation : refuse('a node rotation is malformed.');
@@ -57,6 +58,8 @@ export function instanceTransform(json: Json, mesh: number): number[] {
   for (let next = work.pop(); next; next = work.pop()) {
     if (next.node.mesh === mesh) {
       if (isObject(next.node.extensions) && 'EXT_mesh_gpu_instancing' in next.node.extensions) refuse('GPU-instanced splat nodes are not supported.');
+      // glTF places a skinned mesh by its skeleton, not its node: not a capture placement.
+      if (next.node.skin != null) refuse('skinned splat nodes are not supported.');
       found.push(next);
     }
     enqueueAll(next.node.children, next, 'node children');

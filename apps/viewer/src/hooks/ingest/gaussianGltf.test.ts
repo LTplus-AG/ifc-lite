@@ -136,6 +136,7 @@ const refusals: Array<[string, FixtureOptions['mutate'], RegExp]> = [
   ['a non-array accessors list', json => { json.accessors = { ...json.accessors }; }, /the accessors list is malformed/],
   ['a non-array bufferViews list', json => { json.bufferViews = { ...json.bufferViews }; }, /the bufferViews list is malformed/],
   ['a non-array buffers list', json => { json.buffers = { ...json.buffers }; }, /the buffers list is malformed/],
+  ['a skinned splat node', json => { json.nodes[0].skin = 0; }, /skinned splat nodes/],
   ['no scene at all', json => { delete json.scene; json.scenes = []; }, /file has no scene/],
   ['a malformed scene entry', json => { json.scenes = [null]; }, /scene at index 0 is malformed/],
   ['a malformed matrix on the splat chain', json => { json.nodes = [{ children: [1], matrix: [1, 2] }, { mesh: 0 }]; }, /node matrix is malformed/],

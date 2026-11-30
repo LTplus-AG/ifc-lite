@@ -75,7 +75,11 @@ import { isMainEntry } from './lib/is-main-entry.mjs';
 const execFileAsync = promisify(execFile);
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SCRIPT_NAME = 'typecheck-tests.mjs';
-const TSC = path.join(REPO_ROOT, 'node_modules', 'typescript', 'bin', 'tsc');
+// TSC_BIN swaps the compiler, e.g. the TypeScript 7 shadow run
+// (scripts/typecheck-native-shadow.mjs). Unset means the repo's TS6.
+const TSC = process.env.TSC_BIN
+  ? path.resolve(process.env.TSC_BIN)
+  : path.join(REPO_ROOT, 'node_modules', 'typescript', 'bin', 'tsc');
 const TEST_FILE_RE = /\.test\.(ts|tsx|mts|cts)$/;
 // `target` is Rust's build directory (apps/server is a crate). Nothing under
 // it matches TEST_FILE_RE, so skipping it fixes no false positive — it stops

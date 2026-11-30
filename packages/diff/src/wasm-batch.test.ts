@@ -72,6 +72,9 @@ test.skipIf(!existsSync(binary))('#8042 bounded dense batches snapshot all adapt
   let calls = 0;
   const instrument = vi.spyOn(Model, 'buildFingerprintBatch').mockImplementation(bytes => {
     expect(observed).toBe(inputs.length);
+    // The glue also accepts number[]; the facade always packs a Uint8Array.
+    expect(bytes).toBeInstanceOf(Uint8Array);
+    if (!(bytes instanceof Uint8Array)) throw new Error('expected packed bytes');
     const rows = unpackDocument(bytes);
     expect(Array.isArray(rows)).toBe(true);
     if (!Array.isArray(rows)) throw new Error('expected native row array');

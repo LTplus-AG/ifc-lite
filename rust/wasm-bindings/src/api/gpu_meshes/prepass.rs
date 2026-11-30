@@ -82,7 +82,7 @@ impl IfcAPI {
             let key = super::source_fingerprint::source_fingerprint(data);
             crate::api::set_js_prop(&done, "sourceContentKey", &key.into());
         }
-        on_event.call1(&JsValue::NULL, &done.into())?;
+        crate::js_catch::call1(on_event, &JsValue::NULL, &done.into())?;
         Ok(JsValue::UNDEFINED)
     }
 }

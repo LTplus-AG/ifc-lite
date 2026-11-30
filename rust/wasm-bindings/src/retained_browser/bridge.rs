@@ -12,12 +12,10 @@ use wasm_bindgen_futures::JsFuture;
 extern "C" {
     #[wasm_bindgen(js_name = RetainedDriver)]
     pub(super) type Driver;
-    #[cfg(not(test))]
-    #[wasm_bindgen(constructor, catch, js_class = RetainedDriver)]
-    fn new() -> Result<Driver, JsValue>;
-    #[cfg(test)]
-    #[wasm_bindgen(constructor, catch, js_class = RetainedDriver)]
-    fn new(observe_for_tests: bool) -> Result<Driver, JsValue>;
+    #[wasm_bindgen(catch, js_name = constructRetainedDriver)]
+    fn construct(observe_for_tests: bool) -> Result<(), JsValue>;
+    #[wasm_bindgen(js_name = takeRetainedDriver)]
+    fn take_constructed() -> JsValue;
     #[wasm_bindgen(method)]
     pub(super) fn live(this: &Driver) -> bool;
     #[wasm_bindgen(method)]
@@ -67,9 +65,13 @@ extern "C" {
 
 #[derive(serde::Deserialize)]
 pub(super) struct Mesh {
+    #[serde(deserialize_with = "crate::js_sequence::sequence")]
     pub(super) positions: Vec<f64>,
+    #[serde(deserialize_with = "crate::js_sequence::sequence")]
     pub(super) indices: Vec<u32>,
+    #[serde(deserialize_with = "crate::js_sequence::sequence")]
     pub(super) flat_corner_normals: Vec<f64>,
+    #[serde(deserialize_with = "crate::js_sequence::sequence")]
     pub(super) revision_local_faces: Vec<u32>,
     pub(super) source_face_count: u32,
     pub(super) boundary_edges: u32,
@@ -82,7 +84,7 @@ pub(super) fn driver_error(error: JsValue) -> BrowserError {
         .map(|error| String::from(error.message()))
         .or_else(|| error.as_string())
         .unwrap_or_else(|| "unknown driver failure".into());
-    if let Ok(status) = js_sys::Reflect::get(&error, &JsValue::from_str("kernelStatus")) {
+    if let Ok(status) = crate::js_catch::reflect_get(&error, &JsValue::from_str("kernelStatus")) {
         if let Some(status) = status
             .as_f64()
             .filter(|s| s.fract() == 0. && *s >= i32::MIN as f64 && *s <= i32::MAX as f64)
@@ -93,7 +95,7 @@ pub(super) fn driver_error(error: JsValue) -> BrowserError {
             };
         }
     }
-    if js_sys::Reflect::get(&error, &JsValue::from_str("resourceLimit"))
+    if crate::js_catch::reflect_get(&error, &JsValue::from_str("resourceLimit"))
         .ok()
         .and_then(|value| value.as_bool())
         == Some(true)
@@ -108,10 +110,8 @@ impl BrowserWorker {
     /// loaded by this call, never by importing or initializing the package.
     pub fn new() -> Result<Self, BrowserError> {
         let identity = next_identity()?;
-        #[cfg(not(test))]
-        let driver = Driver::new();
-        #[cfg(test)]
-        let driver = Driver::new(true);
+        // Only the cfg(test) driver enables handle observation.
+        let driver = crate::js_catch::taken::<Driver>(construct(cfg!(test)), take_constructed);
         Ok(Self {
             owner: Arc::new(Owner {
                 identity,
@@ -221,10 +221,10 @@ impl BrowserWorker {
         };
         self.owner.validate()?;
         let object =
-            js_sys::Reflect::get(&value, &JsValue::from_str("object")).map_err(driver_error)?;
+            crate::js_catch::reflect_get(&value, &JsValue::from_str("object")).map_err(driver_error)?;
         let mesh =
-            js_sys::Reflect::get(&value, &JsValue::from_str("mesh")).map_err(driver_error)?;
-        let mesh: Mesh = serde_wasm_bindgen::from_value(mesh)
+            crate::js_catch::reflect_get(&value, &JsValue::from_str("mesh")).map_err(driver_error)?;
+        let mesh: Mesh = crate::js_sequence::from_value(mesh)
             .map_err(|error| BrowserError::Driver(error.to_string()))?;
         let (source_from_evaluation, evaluation_from_source) = (
             payload.source_from_evaluation,

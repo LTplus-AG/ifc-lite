@@ -732,6 +732,19 @@ describe('compact meshes in the scene', () => {
     assert.equal(decoded(), 0);
   });
 
+  it('count a decode once when an upload dies part-way and the queue is drained again (#12073)', async () => {
+    const gpu = fakeGpu(), scene = await newScene();
+    const meshes = compactBatch([{ expressId: 181, at: [0, 0, 0], size: 1, color: GREY }, { expressId: 182, at: [2, 0, 0], size: 1, color: RED }]); // separate buckets: no shared group
+    scene.queueMeshes(meshes);
+    meshes[1].origin = [1, 0, 0]; // moved after it was queued: the drain decodes it
+    const write = gpu.device.queue.writeBuffer;
+    gpu.device.queue.writeBuffer = () => { throw new Error('device lost'); };
+    assert.throws(() => scene.flushPending(gpu.device, gpu.pipeline, 0), /device lost/);
+    gpu.device.queue.writeBuffer = write;
+    flushAll(scene, gpu);
+    assert.deepEqual(pagedAndDecodes(scene), { paged: 1, decodes: { moved: 1 } }, 'the retried drain does not count the moved mesh a second time');
+  });
+
   it('draw in the frame the bucket path gives the same meshes, at bit-identical local positions (#11907)', async () => {
     // The f32 path draws a model in its shared frame (`Scene.sharedFrame`); pages used to
     // draw in a store origin of their own, and `(local + high) + low` (relative-to-eye.wgsl.ts) then rounds

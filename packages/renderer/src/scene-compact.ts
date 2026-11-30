@@ -144,6 +144,7 @@ export class SceneCompact {
     if (mode === 'wait') return demoted;
     // A queued mesh may have changed since `take`: its geometry written, or its id, colour, origin or
     // model placement set. Judged again here, it goes to the bucket queue when a page no longer draws it.
+    const counted = { ...this.decodes }; // a part-way failure requeues every mesh: its decodes are counted again at the next drain
     const queue: MeshData[] = [], decoded: MeshData[] = [];
     for (const mesh of this.queue) (this.pageable(mesh, mode) ? queue : decoded).push(mesh);
     this.queue = [];
@@ -165,6 +166,7 @@ export class SceneCompact {
       // The upload died part-way (a device lost inside a GPU call): some pages hold some of these meshes.
       // Queue them all again and drop every page, so the next drain rebuilds from a known state.
       this.queue = queue.concat(decoded); // judged again at the next drain
+      this.decodes = counted; // so this drain's decodes are not counted twice
       this.requeuePages(true);
       throw error;
     }

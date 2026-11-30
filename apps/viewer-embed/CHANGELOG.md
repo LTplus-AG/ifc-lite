@@ -1,5 +1,17 @@
 # @ifc-lite/viewer-embed
 
+## 1.15.33
+
+### Patch Changes
+
+- Updated dependencies [[`8121dc1`](https://github.com/LTplus-AG/ifc-lite/commit/8121dc1f7a72090ac32f03f02cbf1e7643381007), [`a3a495b`](https://github.com/LTplus-AG/ifc-lite/commit/a3a495bdf03e23aa29cb3040016a545831089857)]:
+  - @ifc-lite/ids@4.0.3
+  - @ifc-lite/ids-authoring@0.3.11
+  - @ifc-lite/mcp@0.34.0
+  - @ifc-lite/ids-agent@0.3.6
+  - @ifc-lite/rules@0.8.7
+  - @ifc-lite/lists@3.3.6
+
 ## 1.15.32
 
 ### Patch Changes

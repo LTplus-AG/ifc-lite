@@ -2,7 +2,7 @@
 import { multiply4 } from './copc/copcLodCamera.js';
 import { array, isIndex, isObject, refuse, type Json } from './gaussianGltfJson.js';
 
-/** The node transform of a glTF splat primitive: its one instancing node's global matrix, checked placeable. */
+// The node transform of a glTF splat primitive: its one instancing node's global matrix, checked placeable.
 
 function localMatrix(node: Json): number[] {
   const finite = (value: unknown, length: number): value is number[] =>

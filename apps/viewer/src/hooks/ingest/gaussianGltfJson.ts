@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-/** JSON-shape helpers and the refusal of the glTF splat reader (`gaussianGltf`, `gaussianGltfNodes`). */
+// Shared by the glTF splat reader (`gaussianGltf`, `gaussianGltfNodes`): JSON-shape helpers and its refusal type.
 
 export type Json = Record<string, unknown>;
 export const isObject = (value: unknown): value is Json => typeof value === 'object' && value !== null && !Array.isArray(value);

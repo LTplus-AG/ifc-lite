@@ -190,10 +190,11 @@ describe('discoverBcfService', () => {
     expect(discovered.baseUrl).toBe('https://myspace.bimcollab.com/bcf');
     expect(discovered.version).toBe('2.1');
     expect(discovered.authInfo.oauth2_token_url).toBe(NEXUS_AUTH.oauth2_token_url);
-    // Each candidate negotiates first; the bare host's HTML 404 /versions
-    // falls back to 2.1, and no /foundation lookup is made off a non-/bcf base.
+    // Each candidate negotiates first; the bare host's HTML 404 listings
+    // fall back to 2.1.
     expect(urls).toEqual([
       'https://myspace.bimcollab.com/versions',
+      'https://myspace.bimcollab.com/foundation/versions',
       'https://myspace.bimcollab.com/2.1/auth',
       'https://myspace.bimcollab.com/bcf/versions',
       'https://myspace.bimcollab.com/foundation/versions',
@@ -288,6 +289,7 @@ describe('resolveBcfServiceBaseUrl', () => {
     // and the caller sends its secret to the one resolved address.
     expect(urls).toEqual([
       'https://myspace.bimcollab.com/versions',
+      'https://myspace.bimcollab.com/foundation/versions',
       'https://myspace.bimcollab.com/2.1/auth',
       'https://myspace.bimcollab.com/bcf/versions',
       'https://myspace.bimcollab.com/foundation/versions',
@@ -382,10 +384,31 @@ describe('negotiateBcfVersion', () => {
     expect(await negotiateBcfVersion({ baseUrl: 'https://host/bcf', fetchFn })).toBe('2.1');
   });
 
-  it('falls back to 2.1 when nothing answers, and only asks /foundation beside a /bcf base', async () => {
+  it("does not let the origin's default /bcf entry claim another base", async () => {
     const { fetchFn, urls } = listings({ '/foundation/versions': { versions: [{ api_id: 'bcf', version_id: '3.0' }] } });
     expect(await negotiateBcfVersion({ baseUrl: 'https://host/api/v1', fetchFn })).toBe('2.1');
-    expect(urls).toEqual(['https://host/api/v1/versions']);
+    expect(urls).toEqual(['https://host/api/v1/versions', 'https://host/foundation/versions']);
+  });
+
+  it('finds 3.0 for a relocated BCF base in the origin listing (CodeRabbit, local)', async () => {
+    const { fetchFn, urls } = listings({
+      '/api/issues/versions': { versions: [{ version_id: '3.0' }] },
+      '/foundation/versions': { versions: [{ api_id: 'bcf', version_id: '3.0', api_base_url: 'https://host/api/issues/3.0' }] },
+    });
+    expect(await negotiateBcfVersion({ baseUrl: 'https://host/api/issues', fetchFn })).toBe('3.0');
+    expect(urls).toEqual(['https://host/api/issues/versions', 'https://host/foundation/versions']);
+  });
+
+  it('tries the origin when nothing answers beside a prefixed /bcf (CodeRabbit, local)', async () => {
+    const { fetchFn, urls } = listings({
+      '/foundation/versions': { versions: [{ api_id: 'bcf', version_id: '3.0', api_base_url: 'https://host/somepath/bcf/3.0' }] },
+    });
+    expect(await negotiateBcfVersion({ baseUrl: 'https://host/somepath/bcf', fetchFn })).toBe('3.0');
+    expect(urls).toEqual([
+      'https://host/somepath/bcf/versions',
+      'https://host/somepath/foundation/versions',
+      'https://host/foundation/versions',
+    ]);
   });
 
   it('falls back to 2.1 when the server lists only versions this client does not speak', async () => {

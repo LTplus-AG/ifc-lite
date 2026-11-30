@@ -55,6 +55,26 @@ export function bcfServerRoot(baseUrl: string): string | undefined {
   return baseUrl.endsWith('/bcf') ? baseUrl.slice(0, -'/bcf'.length) : undefined;
 }
 
+/**
+ * Server bases whose `/foundation/...` may serve a BCF base URL's Foundation
+ * API, in the order to try them: beside a trailing `/bcf` (a server mounted
+ * under a shared prefix, `https://host/cde/bcf` -> `https://host/cde`), then
+ * the origin, where Foundation API §2.1 serves `/foundation/versions` however
+ * the BCF API itself is relocated (`https://host/somepath/bcf`).
+ */
+export function foundationRoots(baseUrl: string): string[] {
+  const roots: string[] = [];
+  const sibling = bcfServerRoot(baseUrl);
+  if (sibling !== undefined) roots.push(sibling);
+  try {
+    const { origin } = new URL(baseUrl);
+    if (!roots.includes(origin)) roots.push(origin);
+  } catch {
+    // An unparseable base has no origin to add; its requests fail on their own.
+  }
+  return roots;
+}
+
 /** Foundation API version BCF API 3.0 was released against; used when the server does not say. */
 const FOUNDATION_FALLBACK_VERSION = '1.0';
 
@@ -288,17 +308,22 @@ export class BcfApiClient extends FoundationApiClient {
   }
 
   /**
-   * The Foundation API base the server lists (anonymously, it is public),
-   * or `/foundation/1.0` when it lists none. Only a listed base is cached,
-   * so a failed lookup is retried on the next call. A base not ending in
-   * `/bcf` names no server base, so its origin is used.
+   * The Foundation API base the server lists (read anonymously: the listing
+   * is public), tried at each of {@link foundationRoots}; `/foundation/1.0`
+   * under the first root when none lists one. Only a listed base is cached,
+   * so a failed lookup is retried on the next call.
    */
   private async foundationBaseUrl(): Promise<string> {
     if (this.foundationBase !== undefined) return this.foundationBase;
-    const root = bcfServerRoot(this.baseUrl) ?? new URL(this.baseUrl).origin;
-    const listed = await findFoundationApiBaseUrl({ baseUrl: root, fetchFn: this.fetchFn });
-    if (listed !== undefined) this.foundationBase = listed;
-    return listed ?? `${root}/foundation/${FOUNDATION_FALLBACK_VERSION}`;
+    const roots = foundationRoots(this.baseUrl);
+    for (const root of roots) {
+      const listed = await findFoundationApiBaseUrl({ baseUrl: root, fetchFn: this.fetchFn });
+      if (listed !== undefined) {
+        this.foundationBase = listed;
+        return listed;
+      }
+    }
+    return `${roots[0] ?? this.baseUrl}/foundation/${FOUNDATION_FALLBACK_VERSION}`;
   }
 
   private topicPath(projectId: string, topicGuid: string): string {

@@ -4,8 +4,8 @@
 
 /** Resolving what a user typed into the base URL of a BCF API service. */
 
-import { apiBaseUrlFor, getFoundationVersions, resolveApiBaseUrl } from '@ifc-lite/opencde-foundation';
-import { BcfApiClient, bcfServerRoot, DEFAULT_BCF_VERSION, normalizeBcfBaseUrl } from './client.js';
+import { apiBaseUrlFor, getFoundationVersions, resolveApiBaseUrl, type FoundationVersion } from '@ifc-lite/opencde-foundation';
+import { BcfApiClient, bcfServerRoot, DEFAULT_BCF_VERSION, foundationRoots, normalizeBcfBaseUrl } from './client.js';
 import type { BcfAuthInfo, FetchLike } from './types.js';
 
 /** BCF API versions this client speaks, most preferred first. */
@@ -40,25 +40,26 @@ function sameUrl(a: string, b: string): boolean {
 /**
  * BCF version ids in the Foundation API's `/foundation/versions`, where a
  * 3.0 server lists itself and need not serve `{base}/versions` (BCF API 3.0
- * §1.1, Foundation API §2.1); `undefined` when the server has no Foundation
- * listing. Only read beside a base ending in `/bcf`: guessing a server base
- * for any other base would match the server's 3.0 entry to a base it does
- * not serve.
+ * §1.1, Foundation API §2.1), read from the first of {@link foundationRoots}
+ * that answers; `undefined` when none does. Only entries whose base is this
+ * one count: `apiBaseUrlFor` resolves each to where the server serves it
+ * (its `api_base_url`, else `{root}/bcf/{version}`), so an entry for another
+ * mount, or a guessed root's default, cannot claim this base.
  */
 async function foundationListing(baseUrl: string, fetchFn: FetchLike | undefined): Promise<string[] | undefined> {
-  const root = bcfServerRoot(baseUrl);
-  if (root === undefined) return undefined;
-  try {
-    const versions = await getFoundationVersions({ baseUrl: root, fetchFn });
-    // An entry relocated elsewhere by `api_base_url` (Foundation API §2.1)
-    // is not this base's to claim: `{baseUrl}/{version}` would 404 there.
+  for (const root of foundationRoots(baseUrl)) {
+    let versions: FoundationVersion[];
+    try {
+      versions = await getFoundationVersions({ baseUrl: root, fetchFn });
+    } catch {
+      // No Foundation listing at this root (404, an SPA's HTML, CORS); try the next.
+      continue;
+    }
     return versions
       .filter((entry) => entry.api_id === 'bcf' && sameUrl(apiBaseUrlFor(root, entry), `${baseUrl}/${entry.version_id}`))
       .map((entry) => entry.version_id);
-  } catch {
-    // No Foundation listing (404, an SPA's HTML, CORS).
-    return undefined;
   }
+  return undefined;
 }
 
 /**

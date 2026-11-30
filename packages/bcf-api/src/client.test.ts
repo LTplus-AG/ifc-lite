@@ -283,6 +283,21 @@ describe('BcfApiClient on BCF API 3.0', () => {
     expect(elsewhere.requests[1].url).toBe('https://host/foundation/1.0/current-user');
   });
 
+  it('reads the origin Foundation API when none sits beside a relocated /bcf (CodeRabbit, local)', async () => {
+    const { fetchFn, requests } = mockFetch((url) => {
+      const { pathname } = new URL(url);
+      if (pathname === '/foundation/versions') return jsonResponse({ versions: [{ api_id: 'foundation', version_id: '1.0' }] });
+      if (pathname === '/foundation/1.0/current-user') return jsonResponse(user);
+      return jsonResponse({}, 404);
+    });
+    await new BcfApiClient({ baseUrl: 'https://host/somepath/bcf', version: '3.0', fetchFn }).getCurrentUser();
+    expect(requests.map((request) => request.url)).toEqual([
+      'https://host/somepath/foundation/versions',
+      'https://host/foundation/versions',
+      'https://host/foundation/1.0/current-user',
+    ]);
+  });
+
   it('reads the Foundation API at the origin when the base does not end in /bcf', async () => {
     const { fetchFn, requests } = mockFetch(() => jsonResponse(user));
     await new BcfApiClient({ baseUrl: 'https://host/api/v1', version: '3.0', fetchFn }).getCurrentUser();

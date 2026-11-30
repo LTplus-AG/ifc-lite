@@ -31,7 +31,7 @@ export class LoopbackTransport implements Transport {
   private syncFailure: { error: unknown } | null = null;
   /** Initialize requests not answered yet. */
   private pendingInitialize = new Set<JsonRpcId>();
-  private sentHandshake = false;
+  private sentHandshake: boolean;
   /** Callers waiting for every pending initialize to be answered. */
   private initializeWaiters: Array<() => void> = [];
   /** Whether an initialize result has gone out; requests and notifications wait for it. */
@@ -53,7 +53,10 @@ export class LoopbackTransport implements Transport {
     for (const resolve of waiters) resolve();
   }
 
-  constructor(private readonly sink: () => LoopbackSink | null) {}
+  /** `handshake: false` (2026-07-28) opens the connection at once: there is no initialize to wait for. */
+  constructor(private readonly sink: () => LoopbackSink | null, options: { handshake: boolean } = { handshake: true }) {
+    this.sentHandshake = !options.handshake;
+  }
 
   async start(): Promise<void> { /* nothing to open */ }
 
@@ -90,6 +93,11 @@ export class LoopbackTransport implements Transport {
       this.syncFailure = { error };
       return Promise.reject(error);
     }
+  }
+
+  /** Whether request `id` is waiting for its response. */
+  isWaiting(id: JsonRpcId): boolean {
+    return this.waiting.has(id);
   }
 
   /**

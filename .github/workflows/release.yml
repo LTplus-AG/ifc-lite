@@ -487,14 +487,34 @@ jobs:
       # label. Not a protected label (label-authority.yml guards only the
       # ready and `unqueued` labels), so the bot may apply it. A failure here
       # must not fail the release run: it only delays queueing.
+      #
+      # THE CADENCE (CI_RELEASE_CADENCE=on, scripts/ci-release-cadence.mjs):
+      # every label is a queue entry, and the `release` queue interrupts the
+      # checks running for everything queued, so labelling on every
+      # regeneration interrupted the queue five times on 2026-11-29. With the
+      # cadence on, a regeneration takes the label OFF instead (leaving the queue),
+      # and release-pr-cadence.yml queues the PR at 09:00 and 17:00 UTC. Unset
+      # or any other value: this labelling step, exactly as before.
+      # ROLLBACK: set CI_RELEASE_CADENCE to `off` or delete it.
       - name: Queue the release PR (CI_RELEASE_LANE=on)
-        if: steps.changesets.outputs.pr-number != '' && vars.CI_RELEASE_LANE == 'on'
+        if: steps.changesets.outputs.pr-number != '' && vars.CI_RELEASE_LANE == 'on' && vars.CI_RELEASE_CADENCE != 'on'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ steps.changesets.outputs.pr-number }}
           REPO: ${{ github.repository }}
         run: gh pr edit "$PR" --repo "$REPO" --add-label mergify-trial
+
+      - name: Hold the release PR for the cadence (CI_RELEASE_CADENCE=on)
+        if: steps.changesets.outputs.pr-number != '' && vars.CI_RELEASE_LANE == 'on' && vars.CI_RELEASE_CADENCE == 'on'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ steps.changesets.outputs.pr-number }}
+          REPO: ${{ github.repository }}
+          CI_RELEASE_LANE: ${{ vars.CI_RELEASE_LANE }}
+          CI_RELEASE_CADENCE: ${{ vars.CI_RELEASE_CADENCE }}
+        run: node scripts/ci-release-cadence.mjs --regenerated
 
       # Whether to create this version's release artifacts.
       #

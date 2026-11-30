@@ -50,8 +50,6 @@ pub enum ScanClass {
     Site,
     /// `IFCBUILDING` (a geometry job only when its `Representation` is set, #1910).
     Building,
-    /// `IFCBUILDINGSTOREY` (a geometry job only when its `Representation` is set).
-    BuildingStorey,
     /// `IFCMATERIALLAYERSET` / `IFCMATERIALLAYERSETUSAGE`.
     MaterialLayerSet,
     /// `IFCPRESENTATIONLAYERASSIGNMENT`.
@@ -87,7 +85,6 @@ impl ScanClass {
             13 if is(raw, "IFCMAPPEDITEM") => Self::MappedItem,
             14 if is(raw, "IFCPROPERTYSET") => Self::PropertySet,
             16 if is(raw, "IFCRELAGGREGATES") => Self::RelAggregates,
-            17 if is(raw, "IFCBUILDINGSTOREY") => Self::BuildingStorey,
             18 if is(raw, "IFCRELVOIDSELEMENT") => Self::RelVoidsElement,
             18 if is(raw, "IFCRELFILLSELEMENT") => Self::RelFillsElement,
             19 if is(raw, "IFCINDEXEDCOLOURMAP") => Self::IndexedColourMap,
@@ -126,7 +123,6 @@ impl ScanClass {
             Self::RelDefinesByType => w::PREPASS_CLASS_REL_DEFINES_BY_TYPE,
             Self::MaterialLayerSet => w::PREPASS_CLASS_MATERIAL_LAYER_SET,
             Self::Building
-            | Self::BuildingStorey
             | Self::PresentationLayerAssignment
             | Self::PropertySet
             | Self::RelDefinesByProperties

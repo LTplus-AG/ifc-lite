@@ -117,8 +117,18 @@ pub(super) fn scan_entities(
     };
 
     let mut scanner = EntityScanner::new(content);
-    while let Some((id, type_name, start, end)) = scanner.next_entity() {
-        scan.visit(id, type_name, start, end);
+    // One loop per value of the flag, so the default pass carries no storey
+    // test at all: as a `ScanClass` arm, every 17-byte keyword
+    // (`IFCCARTESIANPOINT`) paid a failed compare, +1.47% entity-scan Ir on
+    // FZK-Haus (perf ratchet, #12097).
+    if req.features.model_structure {
+        while let Some((id, type_name, start, end)) = scanner.next_entity() {
+            scan.visit::<true>(id, type_name, start, end);
+        }
+    } else {
+        while let Some((id, type_name, start, end)) = scanner.next_entity() {
+            scan.visit::<false>(id, type_name, start, end);
+        }
     }
     // The whole-file scan: refused ids (#3395) + a malformed stop (#3695).
     ifc_lite_core::report_scan_diagnostics(scanner.skipped_oversized_ids(), scanner.malformed_record_start().is_some());
@@ -156,9 +166,10 @@ pub(super) fn scan_entities(
 
 impl Scan<'_, '_> {
     /// One record: index it, feed the quick collector, then either stash its
-    /// span for a later phase or schedule it.
+    /// span for a later phase or schedule it. `STOREYS` is
+    /// `Features::model_structure`, a const so the default loop has no test.
     #[inline(always)]
-    fn visit(&mut self, id: u32, type_name: &str, start: usize, end: usize) {
+    fn visit<const STOREYS: bool>(&mut self, id: u32, type_name: &str, start: usize, end: usize) {
         self.out.total_entities += 1;
         if let Some(ifc_type) = crate::georeferencing::georeferencing_candidate_type(type_name) {
             self.out.georeferencing_candidates.push((id, ifc_type));
@@ -169,10 +180,10 @@ impl Scan<'_, '_> {
         if let Some(quick) = self.out.quick.as_mut() {
             quick.observe(self.content, id, type_name, start, end);
         }
-        let class = ScanClass::classify(type_name);
-        if class == ScanClass::BuildingStorey && self.req.features.model_structure {
+        if STOREYS && ifc_lite_core::keyword_eq(type_name, "IFCBUILDINGSTOREY") {
             self.out.storey_spans.push((id, start, end));
         }
+        let class = ScanClass::classify(type_name);
         if self.stash_span(class, start, end) {
             return;
         }

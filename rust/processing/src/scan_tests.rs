@@ -36,8 +36,6 @@ fn chain(type_name: &str) -> ScanClass {
         ScanClass::Site
     } else if keyword_eq(type_name, "IFCBUILDING") {
         ScanClass::Building
-    } else if keyword_eq(type_name, "IFCBUILDINGSTOREY") {
-        ScanClass::BuildingStorey
     } else if keyword_eq(type_name, "IFCMAPPEDITEM") {
         ScanClass::MappedItem
     } else if keyword_eq(type_name, "IFCRELDEFINESBYTYPE") {
@@ -67,7 +65,6 @@ const KEYWORDS: &[&str] = &[
     "IFCPROJECT",
     "IFCSITE",
     "IFCBUILDING",
-    "IFCBUILDINGSTOREY",
     "IFCMAPPEDITEM",
     "IFCRELDEFINESBYTYPE",
     "IFCMATERIALLAYERSET",
@@ -130,7 +127,6 @@ fn every_keyword_reaches_its_class() {
         ("IFCPROJECT", ScanClass::Project),
         ("IFCSITE", ScanClass::Site),
         ("IFCBUILDING", ScanClass::Building),
-        ("IFCBUILDINGSTOREY", ScanClass::BuildingStorey),
         ("IFCMAPPEDITEM", ScanClass::MappedItem),
         ("IFCRELDEFINESBYTYPE", ScanClass::RelDefinesByType),
         ("IFCMATERIALLAYERSET", ScanClass::MaterialLayerSet),
@@ -167,7 +163,7 @@ fn wire_codes_round_trip() {
         assert_ne!(code, crate::PREPASS_CLASS_NONE, "{class:?}");
         assert_eq!(ScanClass::try_from(code), Ok(class));
     }
-    for class in [ScanClass::Building, ScanClass::BuildingStorey, ScanClass::PropertySet, ScanClass::Property, ScanClass::Other] {
+    for class in [ScanClass::Building, ScanClass::PropertySet, ScanClass::Property, ScanClass::Other] {
         assert_eq!(u8::from(class), crate::PREPASS_CLASS_NONE, "{class:?}");
     }
     assert_eq!(ScanClass::try_from(crate::PREPASS_CLASS_NONE), Err(crate::PREPASS_CLASS_NONE));

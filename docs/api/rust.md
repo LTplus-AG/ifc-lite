@@ -1075,11 +1075,12 @@ checked on the declared size before inflating and again on the bytes read;
 fail, and the calls after it need the same bytes, so the unwrap stays a step
 of its own. The `ifczip` feature is on by default and not built for wasm32.
 
-The worked example below is the crate-level doctest in
-`rust/processing/src/lib.rs`, compiled and run by `cargo test --doc`
-(`tests/docs_worked_example.rs` fails if the two copies differ):
+The worked example below is the crate-level doctest
+(`rust/processing/src/worked_example.md`, included by `src/lib.rs`), compiled
+and run by `cargo test --doc`; `tests/docs_worked_example.rs` fails if the two
+copies differ:
 
-<!-- BEGIN worked example: rust/processing/src/lib.rs -->
+<!-- BEGIN worked example: rust/processing/src/worked_example.md -->
 ```rust
 use ifc_lite_processing::{
     extract_symbolic_data_with_provenance_in_frame, process, unwrap_ifczip, Features,

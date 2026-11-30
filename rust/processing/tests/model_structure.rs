@@ -18,7 +18,7 @@ use ifc_lite_processing::{
 /// Millimetre units; site at +1000, building +500 on it, storeys on the
 /// building at +0 and +3000; a third storey with nothing authored. One wall
 /// carries a two-layer set through a usage. Also the input of the crate-level
-/// worked example (`src/lib.rs`).
+/// worked example (`src/worked_example.md`).
 const MM_MODEL: &str = include_str!("fixtures/model_structure_mm.ifc");
 
 /// Committed fixtures with storeys and material layer sets.

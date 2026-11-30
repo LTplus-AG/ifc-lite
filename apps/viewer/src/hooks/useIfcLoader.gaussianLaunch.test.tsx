@@ -191,7 +191,7 @@ it('malformed Gaussian captures leave no renderer asset or model and report a fi
 describe('Gaussian capture diagnostics are content-free (#8568)', () => {
   const ALLOWED: Record<string, readonly string[]> = {
     outcome: ['completed', 'failed', 'cancelled', 'refused'],
-    format: ['gaussian-ply', 'splat'],
+    format: ['gaussian-ply', 'splat', 'gltf-splat'],
     size_bucket: ['lt_10mb', '10_50mb', '50_200mb', '200_500mb', 'gt_500mb'],
     splat_bucket: ['unknown', 'lt_100k', '100k_500k', '500k_1m', 'gt_1m'],
   };

@@ -228,7 +228,7 @@ async function reanchorGaussianCapture(
   const splats = asset.splats;
   if (!splats.remove(asset.handle)) return null;
   const add = (matrix: readonly number[]) => splats.add({
-    rows: retained, placement: { matrix: gaussianUploadPlacement(matrix, capture.decodeOrigin) },
+    rows: retained, placement: { matrix: gaussianUploadPlacement(matrix, capture) },
     modelIndex: asset.handle.modelIndex, visible: current.visible,
   }, { qualification: 'internal-unqualified' });
   try {
@@ -304,7 +304,7 @@ export function reframeGaussianCapture(modelId: string, upAxis?: CaptureUpAxis):
       return true;
     }
     try {
-      if (!await asset.splats.setPlacement(capture.handle, { matrix: gaussianUploadPlacement(framed.placement, capture.decodeOrigin) })) return false;
+      if (!await asset.splats.setPlacement(capture.handle, { matrix: gaussianUploadPlacement(framed.placement, capture) })) return false;
     } catch (error) {
       if (upAxis === undefined || !(error instanceof Error) || error.name !== 'GaussianSplatError'
         || !('code' in error) || error.code !== 'anchor-extent') throw error;

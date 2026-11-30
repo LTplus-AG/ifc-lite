@@ -10,6 +10,9 @@ export interface GaussianDecoded {
   centerBounds: { min: [number, number, number]; max: [number, number, number] };
   /** Source-space centre removed in f64 before narrowing position columns. */
   decodeOrigin: readonly [number, number, number];
+  /** Column-major source-local -> capture-frame transform (a glTF node's global matrix).
+   * Applied with the placement, never baked into the columns (SH would need rotating). */
+  sourceTransform?: readonly number[];
 }
 
 const BASE = ['x', 'y', 'z', 'rot_0', 'rot_1', 'rot_2', 'rot_3',

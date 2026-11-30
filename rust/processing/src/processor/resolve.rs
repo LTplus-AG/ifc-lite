@@ -99,6 +99,7 @@ struct Scanned<'c> {
     defer_style_updates: bool,
     prepass: ResolvedPrepass,
     omitted_type_records: Vec<u32>,
+    storey_spans: Vec<(u32, usize, usize)>,
 }
 
 pub(super) fn resolve<'c>(
@@ -164,6 +165,12 @@ pub(super) fn resolve<'c>(
     let refused_unit_jobs = diagnostics::refuse_jobs_for_unit(&unit_scales, &mut scanned.jobs);
     let (router, site_transform, building_transform, frame) =
         placement_phase(content, req, sink, &mut scanned, &unit_scales);
+    if req.features.model_structure {
+        let s = &mut scanned;
+        let (storeys, materials) = (&s.storey_spans, &s.spans.rel_associates_material);
+        let structure = super::model_structure::collect(content, &s.entity_index, storeys, materials, &mut s.decoder, &router, &unit_scales);
+        sink.on_model_structure(structure);
+    }
     let preprocess_time = mark(Mark::PreprocessEnd, preprocess_start.elapsed());
     preprocess_span.record("phase_ms", preprocess_time.as_millis() as u64);
     drop(preprocess_span);
@@ -265,6 +272,7 @@ fn scan_phase<'c>(content: &'c [u8], req: &ProcessingRequest) -> Scanned<'c> {
         site_entity_pos,
         building_entity_pos,
         omitted_type_records,
+        storey_spans,
     } = scan::scan_entities(
         content,
         req,
@@ -310,6 +318,7 @@ fn scan_phase<'c>(content: &'c [u8], req: &ProcessingRequest) -> Scanned<'c> {
         defer_style_updates,
         prepass,
         omitted_type_records,
+        storey_spans,
     }
 }
 

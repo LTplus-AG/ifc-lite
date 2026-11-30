@@ -57,6 +57,9 @@ pub(super) struct ScanOutput {
     pub(super) building_entity_pos: Option<(usize, usize)>,
     /// F2 (#8341): type records dropped from the type plan, distinct, ascending.
     pub(super) omitted_type_records: Vec<u32>,
+    /// `IFCBUILDINGSTOREY` spans `(id, start, end)` in file order, collected
+    /// only under `Features::model_structure`.
+    pub(super) storey_spans: Vec<(u32, usize, usize)>,
 }
 
 /// The scan loop's state: what it reads, what it fills, and the inline index.
@@ -101,6 +104,7 @@ pub(super) fn scan_entities(
         site_entity_pos: None,
         building_entity_pos: None,
         omitted_type_records: Vec::new(),
+        storey_spans: Vec::new(),
     };
     let mut scan = Scan {
         content,
@@ -166,6 +170,9 @@ impl Scan<'_, '_> {
             quick.observe(self.content, id, type_name, start, end);
         }
         let class = ScanClass::classify(type_name);
+        if class == ScanClass::BuildingStorey && self.req.features.model_structure {
+            self.out.storey_spans.push((id, start, end));
+        }
         if self.stash_span(class, start, end) {
             return;
         }

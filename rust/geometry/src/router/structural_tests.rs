@@ -929,3 +929,49 @@ fn thick_member_face_with_a_non_finite_point_is_refused_not_meshed() {
     let error = GeometryRouter::new().process_element(&entity, &mut decoder).unwrap_err();
     assert!(error.to_string().contains("does not resolve"), "{error}");
 }
+
+#[test]
+fn zero_area_hole_leaves_a_closed_slab_of_full_volume() {
+    // A hole ring with no area (collinear, or a repeated corner) is not cut
+    // by the triangulation, so the caps have no boundary there: the slab is
+    // closed, and that ring gets no wall (one would be a zero-volume sliver
+    // inside the slab). Only the outer bound's four sides are walls.
+    for hole in [
+        "#7=IFCCARTESIANPOINT((4.,4.,0.));#8=IFCCARTESIANPOINT((5.,4.,0.));#9=IFCCARTESIANPOINT((6.,4.,0.));#10=IFCCARTESIANPOINT((5.,4.,0.));",
+        "#7=IFCCARTESIANPOINT((4.,4.,0.));#8=IFCCARTESIANPOINT((6.,4.,0.));#9=IFCCARTESIANPOINT((6.,4.,0.));#10=IFCCARTESIANPOINT((4.,4.,0.));",
+    ] {
+        let source = surface_member(true, true)
+            .replace("#7=IFCCARTESIANPOINT((4.,4.,0.));#8=IFCCARTESIANPOINT((6.,4.,0.));", "")
+            .replace("#9=IFCCARTESIANPOINT((6.,6.,0.));#10=IFCCARTESIANPOINT((4.,6.,0.));", hole)
+            .replace(".SHELL.,$);", ".SHELL.,0.2);");
+        let mesh = meshed(&source, 18);
+        assert!(crate::mesh_check::directed_closed_exact(&mesh), "slab must stay closed: {hole}");
+        let volume = crate::mesh_check::signed_volume(&mesh);
+        assert!((volume - 10.0 * 10.0 * 0.2).abs() < 1e-5, "volume {volume}: {hole}");
+        let wall_vertices = mesh.normals.chunks_exact(3).filter(|n| n[2].abs() < 1e-6).count();
+        assert_eq!(wall_vertices, 4 * 4, "walls only along the outer bound: {hole}");
+    }
+}
+
+#[test]
+fn georeferenced_edge_keeps_its_member_axis_and_position_in_the_rtc_frame() {
+    // With a model RTC the edge still takes the member rule: the raw-coordinate
+    // probe has no edge arm, so no rebase is offered and the member processor
+    // lowers it in the plain frame. Axis survives and the offset applies once.
+    let source = member("(5000000.,5000000.,0.)", "(5000004.,5000000.,0.)", "Edge")
+        .replace(".RIGID_JOINED_MEMBER.,$);", ".RIGID_JOINED_MEMBER.,#20);")
+        + "#20=IFCDIRECTION((0.,1.,1.));";
+    let mut decoder = EntityDecoder::new(&source);
+    let entity = decoder.decode_by_id(8).unwrap();
+    let mut router = GeometryRouter::new();
+    router.set_rtc_offset((5_000_000.0, 5_000_000.0, 0.0));
+    let mesh = router.process_element(&entity, &mut decoder).unwrap();
+
+    let (min, max) = mesh.bounds();
+    assert_eq!((min.x, max.x), (0.0, 4.0), "the RTC offset applies exactly once");
+    let r = (std::f64::consts::FRAC_1_SQRT_2 * 1e4).round() as i64;
+    assert!(rounded_normals(&mesh).contains(&[0, r, r]), "Axis (0,1,1) survives under a model RTC");
+    // Known limit (deferred): the edge is narrowed to f32 at 5e6 before the
+    // offset, so its y offsets (0.035 m) round away; z survives at 0.
+    assert!((max.z - 0.05 * std::f32::consts::SQRT_2).abs() < 1e-6, "{max:?}");
+}

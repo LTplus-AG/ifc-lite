@@ -18,6 +18,7 @@
 import { readFile } from 'node:fs/promises';
 import { viewerUrl } from '@ifc-lite/viewer-core/url';
 import { createStreamingContext } from '../loader.js';
+import { parseNumberText } from './create-number-flags.js';
 import { fatal, getFlag, hasFlag, positionals, printJson, validateViewerPort, writeOutput } from '../output.js';
 import type { BimContext, EntityRef, EntityData } from '@ifc-lite/sdk';
 
@@ -138,7 +139,9 @@ function getNumericValue(
   return getQuantityValue(bim, ref, undefined, path);
 }
 
-function evaluateWhere(
+const warnedThresholds = new Set<string>();
+
+export function evaluateWhere(
   bim: BimContext,
   ref: EntityRef,
   whereClause: string,
@@ -163,7 +166,17 @@ function evaluateWhere(
     }
   }
 
-  const numExpected = parseFloat(expected);
+  // The whole threshold must be a number: `parseFloat('3,5')` is 3, so a
+  // decimal comma matched against the wrong limit.
+  let numExpected = Number.NaN;
+  try {
+    numExpected = parseNumberText('--where', expected);
+  } catch {
+    if (!warnedThresholds.has(expected)) {
+      warnedThresholds.add(expected);
+      process.stderr.write(`Warning: --where threshold ${JSON.stringify(expected)} is not a decimal number (use "." as the decimal separator); it matches nothing.\n`);
+    }
+  }
   if (value === undefined || isNaN(numExpected)) return false;
   switch (op) {
     case '>': return value > numExpected;

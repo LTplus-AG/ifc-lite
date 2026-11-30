@@ -96,6 +96,16 @@ export function classifyEra(message: JsonRpcMessage, headers: EraHeaders = {}): 
 }
 
 /**
+ * The answer to a 2026-07-28 request this deployment will not serve without a
+ * session: -32022 listing the 2025 revisions, so the client falls back to
+ * initialize (the spec's fallback on a recognised modern error).
+ */
+export function legacyOnly(id: string | number, why: string): JsonRpcResponse {
+  const error = new UnsupportedProtocolVersionError({ supported: [...LEGACY_VERSIONS], requested: MODERN_VERSIONS[0] }, why);
+  return errorResponse(id, error.code, error.message, error.data);
+}
+
+/**
  * What a 2026-07-28 client may rely on. Change notifications reach such
  * clients only through `subscriptions/listen`, which is not served yet, and
  * logging has no per-connection level any more (log lines are not forwarded

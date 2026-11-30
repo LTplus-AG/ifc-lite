@@ -10,9 +10,10 @@
  * `model_id`. That state lives in one `MCPServer` per principal: the scope
  * the authenticator returned, compared with `sameScope`. Requests whose
  * scopes compare equal share loaded models and layer drafts; any others
- * never see each other's. An authenticator that gives two credentials equal
- * scopes makes them one principal, so give each its own `user` or `session`
- * (the CLI does). With no token (loopback dev) every caller is one principal.
+ * never see each other's. A scope with neither `user` nor `session` names
+ * nobody, so http.ts sends that caller back to 2025 sessions rather than
+ * risk merging two credentials. The CLI gives every token its own session,
+ * and anonymous callers the session 'anonymous' (one shared server).
  * The server counts against `maxSessions` and is reclaimed by the same idle
  * rule as a 2025 session; after that its models are gone and the client
  * loads them again.

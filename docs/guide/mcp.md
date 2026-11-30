@@ -49,9 +49,10 @@ ifc-lite mcp --transport http --port 8765 --token $API_TOKEN --allow ./models
     no token (loopback, or a public bind with `--insecure`) every 2026-07-28
     client shares one server; the CLI warns about the public case.
     Embedders: the server is keyed on the scope your authenticator returns,
-    compared like a 2025 session's. Two credentials that get equal scopes
-    (same user, session, scopes and model ids) share one server, so give
-    each its own `user` or `session`, as the CLI does for every token. That
+    compared like a 2025 session's, so give each credential its own `user`
+    or `session` (the CLI does for every token). A scope with neither is
+    answered `400` / `-32022` listing only the 2025 revisions, and the
+    client falls back to an `initialize` session. That
     server counts against the session limit and is reclaimed by the same idle
     rule; after that its models are gone and must be loaded again. The agent loads a model with
     `model_load`, which needs only `read` scope, so it also works under
@@ -838,7 +839,7 @@ const initResp = await transport.send({
 
 The server speaks MCP `2026-07-28` and the 2025 revisions `2025-11-25`, `2025-06-18` and `2025-03-26`, chosen per message:
 
-- A request whose `params._meta` carries `io.modelcontextprotocol/protocolVersion: "2026-07-28"` (with `io.modelcontextprotocol/clientCapabilities`) is served on its own, with no `initialize`. `server/discover` lists `2026-07-28` and the capabilities. `logging/setLevel`, `ping`, `initialize` and `resources/subscribe` answer `-32601` there, and no `list_changed`, `resources/updated` or log notifications are sent (`subscriptions/listen` is not served yet). Over HTTP such a request carries no `Mcp-Session-Id` and must send `MCP-Protocol-Version`, `Mcp-Method` and, for `tools/call`, `prompts/get` and `resources/read`, an `Mcp-Name` equal to the body's name or uri. GET and DELETE without `Mcp-Session-Id` answer `405`. A JSON-RPC error goes out as `400` (bad envelope, header mismatch, `-32022` unknown revision, `-32021` missing client capability), `404` (unknown method), `503` (session limit, shutdown), `500` (a session factory that drops the session id) or `200` (anything else). The response is SSE only for a `tools/call` that asks for progress.
+- A request whose `params._meta` carries `io.modelcontextprotocol/protocolVersion: "2026-07-28"` (with `io.modelcontextprotocol/clientCapabilities`) is served on its own, with no `initialize`. `server/discover` lists `2026-07-28` and the capabilities. `logging/setLevel`, `ping`, `initialize` and `resources/subscribe` answer `-32601` there, and no `list_changed`, `resources/updated` or log notifications are sent (`subscriptions/listen` is not served yet). Over HTTP such a request carries no `Mcp-Session-Id` and must send `MCP-Protocol-Version`, `Mcp-Method` and, for `tools/call`, `prompts/get` and `resources/read`, an `Mcp-Name` equal to the body's name or uri. GET and DELETE with a 2026-07-28 `MCP-Protocol-Version` and no `Mcp-Session-Id` answer `405`. A JSON-RPC error goes out as `400` (bad envelope, header mismatch, `-32022` unknown revision, `-32021` missing client capability), `404` (unknown method), `503` (session limit, shutdown), `500` (a session factory that drops the session id) or `200` (anything else). The response is SSE only for a `tools/call` that asks for progress.
 - Anything else is a 2025 client and opens with `initialize`, which never negotiates `2026-07-28`: an unknown requested version gets `2025-11-25`.
 
 Besides tools, resources and prompts, the server answers `resources/templates/list` (the entity URI template) and, for 2025 clients, `logging/setLevel` (server log lines at or above the level arrive as `notifications/message`). A tool's required scope is at `_meta["ifc-lite/scope"]` in `tools/list`. `notifications/resources/list_changed` follows the loaded models: a custom `ModelRegistry` that implements the optional `onChange` gets it for every change, one without it only for changes made by a tool call.

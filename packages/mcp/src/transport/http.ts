@@ -29,7 +29,7 @@ import { errorResponse, isJsonRpcRequest, parseMessage } from '../protocol/jsonr
 import { JsonRpcErrorCode } from '../protocol/index.js';
 import { MCPServer, OutgoingMessageSink } from '../server.js';
 import { AuthScope } from '../auth/scope.js';
-import { classifyEra } from '../sdk/era.js';
+import { classifyEra, legacyOnly } from '../sdk/era.js';
 import { acceptsSse, assertSessionLimits, jsonAnswer, parseHostHeader, readBody, sameScope, sendJson, sendUnknownSession, startSse, writeSse, setCors, type SessionCapacityOptions } from './http-helpers.js';
 import { busy, refuseRequest, refuseSession, SessionTable, type Session } from './http-sessions.js';
 import { eraHeaders, headerMismatch, isModernHeader, serveStateless } from './http-stateless.js';
@@ -244,9 +244,21 @@ export class HttpTransport {
       if (!isJsonRpcRequest(message)) { res.statusCode = 202; res.end(); return; }
       const mismatch = headerMismatch(message, headers);
       if (mismatch) return sendJson(res, 400, mismatch);
+      // Principals are told apart by the scope's identity. Without one, two
+      // credentials could land on one server, so such a caller stays on 2025
+      // sessions, which a session id keeps apart.
+      if (scope.user === undefined && scope.session === undefined) {
+        return sendJson(res, 400, legacyOnly(message.id, 'The authenticator gave this caller no user or session, so it cannot be told apart from other callers without a session. Use initialize (2025-11-25).'));
+      }
       // Any Mcp-Session-Id is ignored: this revision has no sessions.
       // Looked up again only on a miss: another request may have built it during the upload.
-      const principal = principalHeld ?? this.sessions.existingPrincipal(scope) ?? await this.sessions.buildPrincipal(scope);
+      let principal: Awaited<ReturnType<SessionTable['buildPrincipal']>>;
+      try {
+        principal = principalHeld ?? this.sessions.existingPrincipal(scope) ?? await this.sessions.buildPrincipal(scope);
+      } catch (err) {
+        console.error('[ifc-lite-mcp http] session factory failed', err);
+        return sendJson(res, 500, errorResponse(message.id, JsonRpcErrorCode.InternalError, 'The session factory failed'));
+      }
       if (typeof principal === 'string') return refuseRequest(res, principal, message.id);
       return serveStateless(principal.server, message, req, res, (run) => busy(principal, run));
     }

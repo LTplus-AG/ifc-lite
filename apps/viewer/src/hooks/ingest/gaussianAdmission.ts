@@ -23,7 +23,7 @@ export type GaussianAdmission =
   | { kind: 'ordinary' }
   | { kind: 'capture'; format: GaussianCaptureFormat; count: number; shDegree: number }
   /** `breach` names the launch limit a well-formed capture exceeds, for a translated refusal.
-   * `format` is what the content claimed to be (PLY magic, glTF magic or neither), for diagnostics. */
+   * `format` is what the content claimed to be (PLY magic, GLB framing or neither), for diagnostics. */
   | { kind: 'invalid'; reason: string; breach?: GaussianLimitBreach; format?: GaussianCaptureFormat };
 
 type Invalid = Extract<GaussianAdmission, { kind: 'invalid' }>;

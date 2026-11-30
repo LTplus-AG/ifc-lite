@@ -365,5 +365,6 @@ it('#12083: the SH fixture gives every basis and channel a distinct payload', ()
   for (let i = 0; i < 3; i++) {
     const perRow = sh.map(basis => basis[i].join(','));
     assert.equal(new Set(perRow).size, perRow.length, `row ${i}: two SH bases share a payload`);
+    for (const [b, basis] of sh.entries()) assert.equal(new Set(basis[i]).size, 3, `row ${i} basis ${b}: two channels match`);
   }
 });

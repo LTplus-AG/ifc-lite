@@ -596,8 +596,8 @@ describe('pick clip revision wiring (#9002)', () => {
 
 // The corner markers belong to the surfaces a pick could hit. Hiding a model or a class, isolating a
 // storey, or cutting a section changes those surfaces while the pointer rests, so no new pick runs to
-// retire them: render() sees every resolved input and must withdraw them (#11746 follow-up).
-describe('corner markers follow what the frame shows', () => {
+// retire them: render() sees every resolved input and must withdraw them (#12126).
+describe('corner markers follow what the frame shows (#12126)', () => {
     const markers = (renderer: Renderer) => ({ viewKey: renderer.readbackRaycastViewKey(), activeIndex: 0,
         candidates: [{ screen: { x: 10, y: 10 }, position: { x: 0, y: 0, z: 0 }, expressId: 1, distancePx: 1 }] });
     const drawn = (h: Harness, options: RenderOptions) => {

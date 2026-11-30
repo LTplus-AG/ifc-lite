@@ -6,10 +6,10 @@
  * A Reposition target pick previews the move on every hover: the moving model's
  * placement changes under the cursor while the pick snaps to the REFERENCE
  * model's corners. Moving one model must not throw away what the screen-corner
- * search built for the others (#11504, #11517).
+ * search built for the others (#11504, #11517, #12125).
  */
 
-import { describe, it } from 'node:test';
+import { describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import type { MeshData } from '@ifc-lite/geometry';
 import { Renderer } from './index.js';
@@ -45,18 +45,22 @@ function addRegular(scene: Scene, piece: MeshData): void {
   scene.addMesh(mesh);
 }
 
-describe('screen-corner search while another model is moved', () => {
+function makeRenderer() {
+  const canvas = { width: 800, height: 600, getBoundingClientRect: () => ({ width: 800, height: 600 }) } as unknown as HTMLCanvasElement;
+  const renderer = new Renderer(canvas);
+  const camera = renderer.getCamera();
+  camera.setAspect(800 / 600);
+  camera.setProjectionMode('orthographic');
+  camera.setOrthoSize(20);
+  camera.setPosition(0, 0, 50);
+  camera.setTarget(0, 0, 0);
+  camera.setUp(0, 1, 0);
+  return { renderer, camera, scene: renderer.getScene() as Scene };
+}
+
+describe('screen-corner search while another model is moved (#12125)', () => {
   it('keeps the reference model corner markers and snaps again after one idle pause', () => {
-    const canvas = { width: 800, height: 600, getBoundingClientRect: () => ({ width: 800, height: 600 }) } as unknown as HTMLCanvasElement;
-    const renderer = new Renderer(canvas);
-    const camera = renderer.getCamera();
-    camera.setAspect(800 / 600);
-    camera.setProjectionMode('orthographic');
-    camera.setOrthoSize(20);
-    camera.setPosition(0, 0, 50);
-    camera.setTarget(0, 0, 0);
-    camera.setUp(0, 1, 0);
-    const scene = renderer.getScene();
+    const { renderer, camera, scene } = makeRenderer();
     addRegular(scene, box(1, 0, [-10, -10, 0], [-9, -9, 1]));
     addRegular(scene, box(1000, 1, [0, 0, 0], [1, 1, 1]));
     const idle = new ManualIdleHost();
@@ -76,5 +80,35 @@ describe('screen-corner search while another model is moved', () => {
     assert.ok(renderer.cornerMarkers.get(), 'moving another model leaves the reference corner markers alone');
     idle.drain();
     assert.equal(pick().snapTarget?.expressId, 1000, 'one idle pause after the move is enough to snap again');
+  });
+
+  for (const paused of [false, true]) it(`the moved model snaps at its new place, never at the old one${paused ? ' (moved long after the last pick)' : ''}`, () => {
+    let clock = 1000;
+    const now = mock.method(performance, 'now', () => clock);
+    const { renderer, camera, scene } = makeRenderer();
+    addRegular(scene, box(1000, 1, [0, 0, 0], [1, 1, 1]));
+    const idle = new ManualIdleHost();
+    const options = { isolatedIds: new Set([1000]), snapOptions: { snapToVertices: true, snapToEdges: true,
+      screenCornerSnap: { markers: true, settleMs: 0, idleHost: idle } } };
+    const near = (x: number) => {
+      const corner = camera.projectToScreen({ x, y: 1, z: 1 }, 800, 600)!;
+      const pick = () => renderer.raycastSceneMagnetic(corner.x + 3, corner.y + 3,
+        { edge: null, meshExpressId: null, lockStrength: 0 }, options).snapTarget;
+      pick(); idle.drain();
+      return pick();
+    };
+    assert.equal(near(1)?.position.x, 1, 'the corner is found where the model starts');
+    // Two moves: the scene keeps the moved pieces as the same objects, so per-piece results must not be reused.
+    for (const x of [3, 6]) {
+      if (paused) clock += 10_000; // past the picking window: the move does not restart the build itself
+      renderer.setModelTranslation(1, [x, 0, 0]);
+      idle.drain();
+      const target = near(1 + x);
+      assert.equal(target?.expressId, 1000, `snaps to the moved corner at x=${1 + x}`);
+      assert.ok(Math.abs(target!.position.x - (1 + x)) < 1e-4, `the moved corner is at x=${target!.position.x}, not ${1 + x}`);
+      const stale = near(1);
+      assert.ok(!stale || Math.abs(stale.position.x - 1) > 1e-4, 'no corner is offered where the model was');
+    }
+    now.mock.restore();
   });
 });

@@ -123,9 +123,6 @@ export class CornerBuildPipeline {
       // Revisionless adapters can collect the same pieces into a fresh array on every pick.
       if (previous.length === ctx.pieces.length && previous.every((piece, i) => piece === ctx.pieces[i])) {
         this.run.pieces = ctx.pieces;
-      } else if (sameMembers(this.run.active, this.activeOf(ctx))) {
-        // Only pieces the grid never held changed (a model outside this pick moved): the grid stands.
-        this.run.pieces = ctx.pieces;
       } else {
         this.run = null; // Removed pieces (including a partial projection) cannot serve another pick.
       }
@@ -138,19 +135,34 @@ export class CornerBuildPipeline {
   }
 
   /**
-   * A model's pieces were replaced by a placement change (a Reposition hover
-   * moves one on every pointer move). Candidates are kept per piece object, so
-   * the other models' are still good: while the user is picking, carry the new
-   * pieces into the pending build and rebuild the grid for the new view from
-   * them. True when the grid being served held a piece of that model.
+   * A model was placed somewhere else (a Reposition hover moves one on every
+   * pointer move). Its pieces keep their identity and only their placement
+   * changes, so what was built from them is stale and goes. The grid key holds
+   * the pick geometry revision, so the next pick starts a new grid anyway; the
+   * other models' candidates are kept per piece and fill it fast. While the user
+   * is picking, the pending build continues from the scene's current pieces.
+   * True when the grid being served held that model.
    */
   modelMoved(modelIndex: number): boolean {
     const ctx = this.ctx;
     if (!ctx) return false;
-    const held = this.run?.grid.pieces.some((p) => (p.modelIndex ?? 0) === modelIndex) ?? false;
+    const moved = (p: MeshData) => (p.modelIndex ?? 0) === modelIndex;
+    const held = this.run?.grid.pieces.some(moved) ?? false;
     const pieces = ctx.now() - this.lastPickAt < PICKING_WINDOW_MS ? ctx.refreshPieces?.() : undefined;
+    for (const piece of pieces ?? ctx.pieces) if (moved(piece)) this.forget(piece);
     if (pieces) { this.ctx = { ...ctx, pieces }; this.schedule(); }
     return held;
+  }
+
+  private forget(piece: MeshData): void {
+    const cand = this.candidates.get(piece);
+    if (cand) {
+      this.candidatePieces--;
+      this.candidateBytes -= 8 * (cand.corners.length + cand.edges.length);
+      this.candidates.delete(piece);
+    }
+    this.building.delete(piece);
+    this.geometry.delete(piece);
   }
 
   stats(): BuildStats {
@@ -291,8 +303,4 @@ export class CornerBuildPipeline {
     this.gridsStarted++;
     return new CornerGrid(key, ctx.camera, ctx.viewport, ctx.cell, ctx.clip);
   }
-}
-
-function sameMembers(a: readonly MeshData[], b: readonly MeshData[]): boolean {
-  return a.length === b.length && a.every((piece, i) => piece === b[i]);
 }

@@ -108,3 +108,11 @@ fn a_row_warped_past_the_normal_gate_refuses_as_unsupported() {
     collinear.rows = vec![0, 0, 0];
     assert!(collinear.lower().is_ok(), "a sliver does not decide its row");
 }
+
+/// #11971 review: the warp check sizes nothing by the declared `row_count`.
+#[test]
+fn a_huge_declared_row_count_allocates_nothing_for_the_warp_check() {
+    let mut set = sheet();
+    set.row_count = u32::MAX;
+    assert!(set.lower().is_ok());
+}

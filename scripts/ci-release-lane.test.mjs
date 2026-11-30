@@ -726,7 +726,8 @@ test('WIRING: release.yml queues the release PR only while CI_RELEASE_LANE is ex
   const step = steps.find((s) => s.name === 'Queue the release PR (CI_RELEASE_LANE=on)');
   assert.ok(step, 'the labelling step exists');
   assert.ok(steps.indexOf(step) > at, 'it runs after changesets/action has opened or updated the PR'); // @source-text-assertion-ok workflow wiring pin: the subject IS the YAML
-  assert.equal(step.if, "steps.changesets.outputs.pr-number != '' && vars.CI_RELEASE_LANE == 'on'");
+  // Held off only by the release cadence (scripts/ci-release-cadence.test.mjs pins that half).
+  assert.equal(step.if, "steps.changesets.outputs.pr-number != '' && vars.CI_RELEASE_LANE == 'on' && vars.CI_RELEASE_CADENCE != 'on'");
   assert.equal(step['continue-on-error'], true, 'a labelling failure never fails a release run');
   // The output names must be ones the pinned changesets/action declares: a
   // name it never sets reads as empty, and the step silently never runs

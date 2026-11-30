@@ -42,7 +42,8 @@ import {
     SECONDARY_REL_TYPE_MAP,
 } from './columnar-parser-indexes.js';
 import { extractRelFast, extractPropertyRelFast } from './columnar-parser-relationships.js';
-import { detectSchemaVersion, ifc4x4DraftIdentifier, parseSourceHeader } from './source-header.js';
+import { parseSourceHeader } from './source-header.js';
+import { detectSchemaVersion, ifc4x4DraftIdentifier } from './schema-family.js';
 
 import type { EntityByIdIndex } from './columnar-parser-indexes.js';
 

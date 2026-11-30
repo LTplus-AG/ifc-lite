@@ -19,7 +19,8 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { detectSchemaVersion, ifc4x4DraftIdentifier, parseSourceHeader, schemaFromIdentifier } from '../src/source-header.js';
+import { parseSourceHeader } from '../src/source-header.js';
+import { detectSchemaVersion, ifc4x4DraftIdentifier, schemaFromIdentifier } from '../src/schema-family.js';
 import { StepTextScan } from '../src/step-lexing.js';
 import { contiguousSourceBytes, type IfcSourceBytes } from '../src/source-bytes.js';
 

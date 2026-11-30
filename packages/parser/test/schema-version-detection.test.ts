@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Coverage for `detectSchemaVersion()` (source-header.ts), which reads the
+ * Coverage for `detectSchemaVersion()` (schema-family.ts), which reads the
  * `FILE_SCHEMA` token out of the STEP header and classifies it via an
  * ordered ladder of `.includes()` checks:
  *

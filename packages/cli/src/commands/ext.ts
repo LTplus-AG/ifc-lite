@@ -177,8 +177,7 @@ async function runValidate(path: string): Promise<ValidationError[]> {
 const EXT_INIT_VALUE_FLAGS = new Set(['--id', '--name']);
 
 async function extInitCommand(args: string[]): Promise<void> {
-  // A flag given with no value would make getArg and positionals disagree on
-  // which token is the directory (`--id --name Foo bundle` scaffolded ./Foo).
+  // No value would make getArg and positionals disagree on the directory (`--id --name Foo d`).
   for (const flag of EXT_INIT_VALUE_FLAGS) {
     if (args.includes(flag) && getArg(args, flag) === undefined) fatal(`${flag} needs a value`);
   }

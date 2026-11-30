@@ -25,7 +25,7 @@ import { useTranslation } from '@/i18n';
 import { toast } from '@/components/ui/toast';
 import type { ExportSurface } from '@/lib/analytics-export-events';
 import type { CsvExportType, ExportCommandId, ExportDialogComponent } from './toolbar/export-commands';
-import { useViewerStore } from '@/store';
+import { useViewerStore, type ViewerState } from '@/store';
 import { useExportCommands } from './toolbar/useExportCommands';
 
 /**
@@ -67,6 +67,9 @@ function AutoOpenTrigger({ ref, ...props }: React.ComponentProps<'button'>) {
   );
 }
 
+/** The loaded models' ids, as one primitive (no store object reaches this hook's render scope). */
+const selectModelIds = (s: ViewerState): string => [...s.models.keys()].join('\n');
+
 export function useExportRunner(surface: ExportSurface = 'palette') {
   const { t } = useTranslation();
   const {
@@ -74,6 +77,14 @@ export function useExportRunner(surface: ExportSurface = 'palette') {
   } = useExportCommands(surface);
   // `nonce` remounts the dialog so a repeat request opens it again.
   const [requested, setRequested] = useState<{ Dialog: ExportDialogComponent; nonce: number } | null>(null);
+  // A dialog stays mounted, closed, after its export, and its render keeps the model it exported (#12073): once
+  // none of the models it was opened over is loaded (a reopen, a reset), it goes.
+  const modelIds = useViewerStore(selectModelIds), shownOver = useRef(modelIds);
+  useEffect(() => {
+    const before = shownOver.current;
+    shownOver.current = modelIds;
+    if (before && !modelIds.split('\n').some((id) => id && before.split('\n').includes(id))) setRequested(null);
+  }, [modelIds]);
 
   const runExport = useCallback((request: ExportRequest) => {
     if (request.id === 'extension') {

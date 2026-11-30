@@ -1219,6 +1219,37 @@ describe('compact pages take the decisions of the bucket batches they stand in f
     assert.equal(on.getCompactStats()?.decodes.shared ?? 0, 0);
   });
 
+  it('keep restoring when a stream end runs while the next device\'s pipeline probe is pending (#12073)', async () => {
+    const on = await lodScene(true), gpu = fakeGpu();
+    upload(on, gpu, compactBatch([{ expressId: 1, at: [2, 0, 0], size: 1, color: GREY }, { expressId: 2, at: [4, 0, 0], size: 1, color: GREY }, { expressId: 3, at: [2, 0, 0], size: 1, color: RED }]));
+    settle(on, gpu);
+    assert.equal(on.translateMeshesForEntity(1, [0.25, 0, 0]), true);
+    flushAll(on, gpu);
+    on.prepareDeviceRecovery();
+    on.setQuantizedBatches(false);
+    const probe = on.beginQuantizedProbe(), next = fakeGpu();
+    on.finalizeStreaming(next.device, next.pipeline); // e.g. a placement edit's finalize: the queue still waits
+    on.setQuantizedBatches(true);
+    probe();
+    flushAll(on, next);
+    assert.deepEqual(entitiesOf(pages(on)), [2, 3]);
+    assert.equal(on.getCompactStats()?.decodes.shared ?? 0, 0);
+  });
+
+  it('judge a stream that arrives while a restore is owed (#12073)', async () => {
+    const on = await lodScene(true), gpu = fakeGpu();
+    on.setSpatialChunking(null);
+    upload(on, gpu, compactBatch([{ expressId: 7, at: [0, 5, 0], size: 1, color: RED }]));
+    settle(on, gpu);
+    on.prepareDeviceRecovery();
+    const next = fakeGpu();
+    // A second model's stream: 66 m apart, one bucket batch wider than the u16 lattice range.
+    on.queueMeshes([...compactBatch([{ expressId: 1, at: [-10, 0, 0], size: 1, color: GREY }]), ...compactBatch([{ expressId: 2, at: [55, 0, 0], size: 1, color: GREY }], 1)]);
+    settle(on, next);
+    assert.deepEqual(entitiesOf(pages(on)), [7], 'the new exact group moves; the restored page stays');
+    assert.equal(on.getCompactStats()?.decodes.exact, 2);
+  });
+
   it('leave a group paged at the end of a stream an edit of it ran during (#11606)', async () => {
     const on = await lodScene(true), gpu = fakeGpu();
     upload(on, gpu, compactBatch([{ expressId: 1, at: [2, 0, 0], size: 1, color: GREY }, { expressId: 2, at: [4, 0, 0], size: 1, color: GREY }, { expressId: 3, at: [2, 0, 0], size: 1, color: RED }]));

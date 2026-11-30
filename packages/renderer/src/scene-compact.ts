@@ -82,7 +82,7 @@ export class SceneCompact {
     const mode = pageMode(this.scene);
     const rest: MeshData[] = [];
     for (const mesh of meshes) {
-      if (mesh.compact && this.pageable(mesh, mode)) { this.queue.push(mesh); continue; }
+      if (mesh.compact && this.pageable(mesh, mode)) { this.queue.push(mesh); if (this.trimAfterDrain === 'restore') this.trimAfterDrain = 'judge'; continue; } // a new mesh needs its judgment
       materializeCompactMesh(mesh);
       rest.push(mesh);
     }
@@ -164,7 +164,7 @@ export class SceneCompact {
     } catch (error) {
       // The upload died part-way (a device lost inside a GPU call): some pages hold some of these meshes.
       // Queue them all again and drop every page, so the next drain rebuilds from a known state.
-      this.queue = queue;
+      this.queue = queue.concat(decoded); // judged again at the next drain
       this.requeuePages(true);
       throw error;
     }
@@ -199,7 +199,7 @@ export class SceneCompact {
   /** Stream end: upload what is queued and trim the pages to size (after the upload, when the queue waits for a pipeline probe). */
   settle(device: GPUDevice, pipeline: RenderPipeline): void {
     this.drain(device, pipeline);
-    if (this.queue.length > 0) this.trimAfterDrain = 'judge';
+    if (this.queue.length > 0 && this.trimAfterDrain !== 'restore') this.trimAfterDrain = 'judge'; // a restore waiting for the probe stays one
     else if (this.store.untrimmed) this.trim(device);
     // A stream that grew no page may have written f32 meshes into a page's bucket.
     else if (this.members.size > 0 && (this.scene.streamedBucketKeys.size > 0 || this.scene.meshQueue.length > 0)) this.trim(device, undefined, true);
@@ -371,7 +371,7 @@ export class SceneCompact {
   /** Every paged mesh back in the queue, still compact, and no page left. Settled pages (trimmed, no stream, nothing queued or owed a judgment) come back
    *  with their verdicts: judged afresh, an edit since (a recolour, a move) that put a mesh in its bucket would decode the rest of its group. */
   private requeuePages(release: boolean): void {
-    const settled = this.trimAfterDrain === 'restore' || (!this.streaming && !this.trimAfterDrain && this.queue.length === 0 && !this.store.untrimmed);
+    const settled = this.trimAfterDrain === 'restore' || (!this.streaming && !this.trimAfterDrain && !this.unsettled && this.scene.meshQueue.length === 0);
     forgetRegistrations(this.scene.meshDataMap, new Set(this.members.values()));
     this.queue = [...this.members.keys()].concat(this.queue);
     this.members.clear();

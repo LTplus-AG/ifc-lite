@@ -99,11 +99,12 @@ test('fails on direct js-sys catch calls in Rust source, not comments, lookalike
     'hygiene.apply(&mut mesh);',
     'let d = crate::js_catch::reflect_get(&o, &k)?;',
     'Reflect::set(&o, &k, &v)?;',
+    'use js_sys::{Array, Reflect as HostReflect};',
   ].join('\n');
   const run = check('pkg-diff', glue({ caughtLeak: false }),
     { 'host.rs': direct, 'js_catch.rs': direct, 'host_tests.rs': direct });
   assert.equal(run.stdout, 'pkg-diff: no leaking caught imports');
   assert.equal(run.status, 1);
-  assert.deepEqual(run.errors.map(line => line.match(/\((\d+): /)[1]), ['1', '2', '3', '4', '5']);
+  assert.deepEqual(run.errors.map(line => line.match(/\((\d+): /)[1]), ['1', '2', '3', '4', '5', '10']);
   assert.ok(run.errors.every(line => line.includes('host.rs')), 'only the non-exempt file is reported');
 });

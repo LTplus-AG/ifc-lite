@@ -371,7 +371,7 @@ it('#12083: the SH fixture gives every basis and channel a distinct payload', ()
 });
 
 it('#12083: a .gltf picked with its .bin opens as a capture (the bundle step packs a GLB first)', async () => {
-  const bytes = gltfSplatGlb(splatRows(4, 0));
+  const bytes = gltfSplatGlb(splatRows(4, 0), { node: { translation: [1, 2, 3] } });
   const view = new DataView(bytes.buffer);
   const jsonLength = view.getUint32(12, true);
   const json = JSON.parse(new TextDecoder().decode(bytes.subarray(20, 20 + jsonLength)));
@@ -387,5 +387,6 @@ it('#12083: a .gltf picked with its .bin opens as a capture (the bundle step pac
   assert.deepEqual(Object.keys(fromBundle.columns).sort(), Object.keys(direct.columns).sort());
   for (const name of Object.keys(direct.columns)) close(fromBundle.columns[name], direct.columns[name], 0, name);
   close(fromBundle.decodeOrigin, direct.decodeOrigin, 0, 'decodeOrigin');
-  close(fromBundle.sourceTransform!, direct.sourceTransform!, 0, 'sourceTransform');
+  assert.deepEqual(direct.sourceTransform, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1, 2, 3, 1]);
+  assert.deepEqual(fromBundle.sourceTransform, direct.sourceTransform);
 });

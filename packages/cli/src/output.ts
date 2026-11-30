@@ -201,6 +201,25 @@ export function firstNonBlank(...candidates: Array<string | undefined | null>): 
 }
 
 /**
+ * Positionals, skipping the value that follows each flag in `valueFlags`.
+ * Unlike `getPositionalArgs`, a boolean flag never swallows the next token,
+ * so a command that mixes boolean and value flags gets the right positionals
+ * whatever order the user writes them in.
+ */
+export function positionals(args: readonly string[], valueFlags: ReadonlySet<string>): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg.startsWith('-')) {
+      if (valueFlags.has(arg)) i++;
+      continue;
+    }
+    out.push(arg);
+  }
+  return out;
+}
+
+/**
  * Get positional arguments (non-flag arguments).
  */
 export function getPositionalArgs(args: string[]): string[] {

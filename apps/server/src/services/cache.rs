@@ -55,6 +55,11 @@ pub struct DiskCache {
     /// The last index time [`Self::set_bytes`] stamped, so every write of a
     /// key gets a time of its own (see `cache_entry`'s eviction rule).
     write_clock: Arc<std::sync::atomic::AtomicU64>,
+    /// `CACHE_MAX_AGE_DAYS` in milliseconds, `None` when expiry is off
+    /// (`0`). An index row written longer ago than this is a miss on read
+    /// (`cache_entry`'s lookup) and is removed by the sweep in
+    /// `cache_expiry`.
+    pub(super) max_age_ms: Option<u128>,
     /// Test seam (#7676, SERVER-6): how many entry CONTENTS this cache has
     /// read, so a test can tell an existence check from a whole-blob read.
     #[cfg(test)]
@@ -80,9 +85,18 @@ impl DiskCache {
             write_gc_lock: Arc::new(RwLock::new(())),
             index_walk: Arc::new(Semaphore::new(1)),
             write_clock: Arc::default(),
+            max_age_ms: None,
             #[cfg(test)]
             content_reads: Arc::default(),
         }
+    }
+
+    /// Expire entries written more than `days` days ago
+    /// (`CACHE_MAX_AGE_DAYS`); `0` keeps entries forever, as a cache built
+    /// with [`Self::new`] alone does.
+    pub fn with_max_age_days(mut self, days: u64) -> Self {
+        self.max_age_ms = (days > 0).then(|| u128::from(days) * 24 * 60 * 60 * 1000);
+        self
     }
 
     /// Test seam (#7676): the directory this cache stores its entries in, so

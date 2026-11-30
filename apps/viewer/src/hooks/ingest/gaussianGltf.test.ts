@@ -3,6 +3,7 @@ import { it } from 'node:test';
 import assert from 'node:assert/strict';
 import { glb, gltfSplatGlb, plyOf, splatRows, type FixtureOptions } from '../../test/gltf-splat-fixture.js';
 import { inspectGaussianAdmission } from './gaussianAdmission.js';
+import { resolveGltfModelFiles } from '../../services/gltf-bundle.js';
 import { gaussianUploadPlacement } from './gaussianCaptureFrame.js';
 import { decodeGaussianFile } from './gaussianDecode.js';
 import { openGaussianDecodeStream } from './gaussianDecodeStream.js';
@@ -367,4 +368,18 @@ it('#12083: the SH fixture gives every basis and channel a distinct payload', ()
     assert.equal(new Set(perRow).size, perRow.length, `row ${i}: two SH bases share a payload`);
     for (const [b, basis] of sh.entries()) assert.equal(new Set(basis[i]).size, 3, `row ${i} basis ${b}: two channels match`);
   }
+});
+
+it('#12083: a .gltf picked with its .bin opens as a capture (the bundle step packs a GLB first)', async () => {
+  const bytes = gltfSplatGlb(splatRows(4, 0));
+  const view = new DataView(bytes.buffer);
+  const jsonLength = view.getUint32(12, true);
+  const json = JSON.parse(new TextDecoder().decode(bytes.subarray(20, 20 + jsonLength)));
+  const bin = bytes.subarray(28 + jsonLength, 28 + jsonLength + view.getUint32(20 + jsonLength, true));
+  json.buffers[0].uri = 'capture.bin';
+  const [packed, ...rest] = await resolveGltfModelFiles([
+    new File([JSON.stringify(json)], 'capture.gltf'), new File([bin as BlobPart], 'capture.bin'),
+  ]);
+  assert.equal(rest.length, 0);
+  assert.deepEqual(await inspect(packed), { kind: 'capture', format: 'gltf-splat', count: 4, shDegree: 0 });
 });

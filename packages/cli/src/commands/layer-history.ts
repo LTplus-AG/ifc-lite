@@ -117,8 +117,12 @@ export function bakeRef(store: LayerStore, refName: string): IfcxFile {
 
 export async function layerBakeCommand(args: string[]): Promise<void> {
   const refName = args[0];
-  const outPath = getFlag(args, '-o') ?? getFlag(args, '--out');
-  if (!refName || refName.startsWith('-') || !outPath) {
+  const short = getFlag(args, '-o');
+  const long = getFlag(args, '--out');
+  // Both given, one would be silently ignored (#12143).
+  if (short !== undefined && long !== undefined) throw new Error('layer bake: give -o or --out, not both');
+  const outPath = short ?? long;
+  if (!refName || refName.startsWith('-') || !outPath || outPath.startsWith('-')) {
     throw new Error('Usage: ifc-lite layer bake <ref> -o <out.ifcx> [--json]');
   }
   const store = storeFromArgs(args);

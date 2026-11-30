@@ -31,7 +31,9 @@ import {
 
 export async function layerCommand(args: string[]): Promise<void> {
   const sub = args[0];
-  if (!sub || sub === '--help' || sub === '-h') {
+  // Help wherever it appears: the subcommands do not look for it, so
+  // `keygen --out k --help` used to write keys instead of answering (#12143).
+  if (!sub || args.includes('--help') || args.includes('-h')) {
     printUsage();
     return;
   }

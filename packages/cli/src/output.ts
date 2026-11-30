@@ -116,6 +116,28 @@ export function fatal(message: string): never {
 }
 
 /**
+ * `--out=path` as the two tokens `--out path`, so every reader of `--out`
+ * (`getFlag`, the `--out` checks in `main()`) sees it. Without this
+ * `--out=x.csv` was not `--out` at all: the command wrote to stdout, created
+ * nothing and exited 0 (#12143). Only `--out`, which always takes a value: a
+ * general `--name=value` split would turn `--force=false` into `--force`.
+ * A bare `--` ends the flags; what follows it is passed through untouched.
+ */
+export function splitInlineOut(args: readonly string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--') {
+      out.push(...args.slice(i));
+      break;
+    }
+    if (arg.startsWith('--out=')) out.push('--out', arg.slice('--out='.length));
+    else out.push(arg);
+  }
+  return out;
+}
+
+/**
  * Parse a CLI flag value from argv.
  */
 export function getFlag(args: string[], flag: string): string | undefined {

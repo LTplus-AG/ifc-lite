@@ -19,7 +19,7 @@
 import { writeFile } from 'node:fs/promises';
 import { readGeometryDiagnostics, filterWorstHosts } from '@ifc-lite/export';
 export { filterWorstHosts };
-import { getFlag, hasFlag, fatal } from '../output.js';
+import { getFlag, hasFlag, fatal, positionals } from '../output.js';
 import { logger } from '../logger.js';
 import { loadIfcBytes } from '../loader.js';
 import { readModelInput } from '../model-input.js';
@@ -30,8 +30,11 @@ export function isExpressId(raw: string): boolean {
   return /^\d+$/.test(raw);
 }
 
+/** Flags that take a value: the value is never the model path (`--out x.ifc m.ifc`). */
+const DIAGNOSE_GEOMETRY_VALUE_FLAGS = new Set(['--out', '--product', '--type']);
+
 export async function diagnoseGeometryCommand(args: string[]): Promise<void> {
-  const filePath = args.find((a) => !a.startsWith('-'));
+  const [filePath] = positionals(args, DIAGNOSE_GEOMETRY_VALUE_FLAGS);
   if (!filePath) {
     fatal(
       'Usage: ifc-lite diagnose-geometry <file.ifc> [--json] [--out file.json] ' +

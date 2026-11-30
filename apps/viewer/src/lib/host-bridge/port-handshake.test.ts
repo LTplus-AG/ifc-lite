@@ -196,6 +196,26 @@ describe('host bridge v2: the connection', () => {
     assert.deepEqual(posted.map((p) => p.type), ['ready', 'clash-decision']);
   });
 
+  it('sends an event to the window when posting it on the port throws (a detached port, a payload it cannot clone)', async () => {
+    const onPort: unknown[] = [];
+    const throwing: PortLike = {
+      onmessage: null,
+      close() {},
+      postMessage(data) {
+        if ((data as { type?: string }).type === 'clash-decision') throw new Error('DataCloneError');
+        onPort.push(data);
+      },
+    };
+    deliver({ origin: HOST, source: parent, data: HELLO, ports: [throwing] });
+    assert.equal((onPort[0] as { type: string }).type, 'hello');
+    const logged = console.error;
+    console.error = () => {};
+    try { decisionListener!(DECISION); } finally { console.error = logged; }
+    assert.deepEqual(posted.map((p) => p.type), ['ready', 'clash-decision'], 'the window got the event the port refused');
+    assert.deepEqual(posted[1].payload, DECISION);
+    assert.equal(onPort.length, 1, 'nothing else reached the port');
+  });
+
   it('answers requests on the port, refusing malformed and unknown ones with the same words as version 1', async () => {
     const ch = channel();
     hello(ch);

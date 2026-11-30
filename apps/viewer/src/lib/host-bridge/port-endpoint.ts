@@ -39,8 +39,9 @@ export interface PortEndpoint {
   /** A hello that arrived with a port; the caller has checked its origin and window. */
   hello(message: unknown, port: PortLike): void;
   /**
-   * Send an event; true when it went to an open connection that wants it (the host then reads it from
-   * the port, not the window). False otherwise, so it still goes out as a window message.
+   * Send an event; true when an open connection that wants it took it (the host then reads it from
+   * the port, not the window). False otherwise, including when posting on the port threw, so it
+   * still goes out as a window message.
    */
   send<T extends EventType>(type: T, payload: EventPayloads[T]): boolean;
   stop(): void;
@@ -51,8 +52,9 @@ interface Connection { port: PortLike; wants: Capability[] | null; connectionId:
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
-function post(port: PortLike, data: unknown): void {
-  try { port.postMessage(data); } catch (error) { console.error('[host bridge] could not post on the port', error); }
+/** True when the port took the message; a port that throws (detached, or a payload it cannot clone) gives false. */
+function post(port: PortLike, data: unknown): boolean {
+  try { port.postMessage(data); return true; } catch (error) { console.error('[host bridge] could not post on the port', error); return false; }
 }
 
 export function createPortEndpoint(options: {
@@ -75,8 +77,8 @@ export function createPortEndpoint(options: {
 
   const deliver = (connection: Connection, type: EventType, payload: unknown): boolean => {
     const wanted = !connection.wants || connection.wants.includes(capabilityOf(type));
-    if (wanted) post(connection.port, { type, payload });
-    return wanted;
+    // Only a message the port took counts as delivered; otherwise the caller still sends it to the window.
+    return wanted && post(connection.port, { type, payload });
   };
 
   const receive = (connection: Connection, data: unknown) => {

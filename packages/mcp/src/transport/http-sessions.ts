@@ -137,10 +137,6 @@ export async function busy<R>(session: Session, run: () => Promise<R>): Promise<
 }
 
 export function refuseSession(res: ServerResponse, why: Refusal, stateless = false): void {
-  if (why === 'capacity' && stateless) {
-    // No session to DELETE on this revision: the client can only wait.
-    return sendJson(res, 503, { error: 'session-capacity', message: 'The server is at its session limit and no idle server can be ended safely. Retry later.' });
-  }
-  if (why === 'capacity') return sendSessionCapacity(res);
+  if (why === 'capacity') return sendSessionCapacity(res, { canDelete: !stateless });
   sendJson(res, 500, { error: 'sessionFactory must construct the MCPServer with the provided sessionId (createMCPServer({ sessionId }))' });
 }

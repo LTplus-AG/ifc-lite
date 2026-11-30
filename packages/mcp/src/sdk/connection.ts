@@ -55,8 +55,8 @@ export class ProtocolConnection {
     // A cancel without an envelope is a 2025 client's, unless only a
     // 2026-07-28 request on this connection has the id it names.
     const id = cancelledId(message);
-    const toModern = id !== undefined && this.modern?.isWaiting(id) && !this.legacy.isWaiting(id);
-    return (toModern && this.modern ? this.modern : this.legacy).deliver(message);
+    const modern = id !== undefined && !this.legacy.isWaiting(id) && this.modern?.isWaiting(id) ? this.modern : undefined;
+    return (modern ?? this.legacy).deliver(message);
   }
 
   /**

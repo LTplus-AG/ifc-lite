@@ -219,7 +219,8 @@ export class HttpTransport {
     // 2026-07-28, so an `initialize` at the cap cannot reclaim either between
     // the headers and the last byte.
     const named = this.sessions.legacy(sessionId);
-    const holder = isModernHeader(req) ? this.sessions.existingPrincipal(scope) : named && sameScope(named.scope, scope) ? named : undefined;
+    const principalHeld = isModernHeader(req) ? this.sessions.existingPrincipal(scope) : undefined;
+    const holder = principalHeld ?? (named && sameScope(named.scope, scope) ? named : undefined);
     const body = await readBody(req, this.opts.maxBodyBytes ?? 32 * 1024 * 1024, holder);
     const message = parseMessage(body);
     if (!message) {
@@ -235,7 +236,8 @@ export class HttpTransport {
       // A 2026-07-28 notification needs nothing from us: cancelling is closing the request's stream.
       if (!('id' in message)) { res.statusCode = 202; res.end(); return; }
       // Any Mcp-Session-Id is ignored: this revision has no sessions.
-      const principal = this.sessions.existingPrincipal(scope) ?? await this.sessions.buildPrincipal(scope);
+      // Looked up again only on a miss: another request may have built it during the upload.
+      const principal = principalHeld ?? this.sessions.existingPrincipal(scope) ?? await this.sessions.buildPrincipal(scope);
       if (typeof principal === 'string') return refuseSession(res, principal, true);
       return serveStateless(principal.server, message, req, res, (run) => busy(principal, run));
     }

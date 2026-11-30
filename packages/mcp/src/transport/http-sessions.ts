@@ -14,6 +14,7 @@ import type { ServerResponse } from 'node:http';
 import type { AuthScope } from '../auth/scope.js';
 import { JsonRpcErrorCode, type JsonRpcId } from '../protocol/index.js';
 import { errorResponse } from '../protocol/jsonrpc.js';
+import { legacyOnly } from '../sdk/era.js';
 import type { MCPServer, OutgoingMessageSink } from '../server.js';
 import { draftCount } from '../tools/layer-store.js';
 import { pickReclaimable, sameScope, sendJson, sendSessionCapacity, DEFAULT_MAX_SESSIONS, DEFAULT_SESSION_IDLE_MS, type SessionCapacityOptions } from './http-helpers.js';
@@ -33,7 +34,7 @@ export interface Session {
 }
 
 /** Why no session was opened: the session cap (503), a factory that dropped the session id (500), or shutdown (503). */
-type Refusal = 'capacity' | 'bad-factory' | 'closed';
+type Refusal = 'capacity' | 'bad-factory' | 'closed' | 'unnamed';
 
 export class SessionTable {
   private readonly sessions = new Map<string, Session>();
@@ -75,8 +76,14 @@ export class SessionTable {
     return undefined;
   }
 
-  /** Builds this principal's 2026-07-28 server; concurrent first requests share the build. */
+  /**
+   * Builds this principal's 2026-07-28 server; concurrent first requests share
+   * the build. A scope with neither user nor session names nobody: two
+   * credentials could land on one server, so it is refused ('unnamed') and
+   * the caller goes back to 2025 sessions, which a session id keeps apart.
+   */
   buildPrincipal(scope: AuthScope): Promise<Session | Refusal> {
+    if (scope.user === undefined && scope.session === undefined) return Promise.resolve('unnamed');
     const pending = this.principalBuilds.find((b) => sameScope(b.scope, scope));
     if (pending) return pending.session;
     const entry = { scope, session: this.build(scope, true) };
@@ -167,6 +174,7 @@ const REFUSALS: Record<Refusal, { status: number; message: string }> = {
   capacity: { status: 503, message: 'The server is at its session limit and no idle server can be ended safely. Retry later.' },
   'bad-factory': { status: 500, message: BAD_FACTORY },
   closed: { status: 503, message: 'The server is shutting down.' },
+  unnamed: { status: 400, message: 'The authenticator gave this caller no user or session, so it cannot be told apart from other callers without a session. Use initialize (2025-11-25).' },
 };
 
 /** A refusal for a 2025 request, in the body shape 2025 clients already get. */
@@ -179,5 +187,6 @@ export function refuseSession(res: ServerResponse, why: Refusal): void {
 /** A refusal for a 2026-07-28 request, as a JSON-RPC error for its id. */
 export function refuseRequest(res: ServerResponse, why: Refusal, id: JsonRpcId): void {
   const { status, message } = REFUSALS[why];
+  if (why === 'unnamed') return sendJson(res, status, legacyOnly(id, message));
   sendJson(res, status, errorResponse(id, JsonRpcErrorCode.InternalError, message, { error: why === 'capacity' ? 'session-capacity' : why }));
 }

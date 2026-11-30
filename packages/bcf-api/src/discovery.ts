@@ -4,9 +4,60 @@
 
 /** Resolving what a user typed into the base URL of a BCF API service. */
 
-import { resolveApiBaseUrl } from '@ifc-lite/opencde-foundation';
+import { getFoundationVersions, resolveApiBaseUrl } from '@ifc-lite/opencde-foundation';
 import { BcfApiClient, normalizeBcfBaseUrl } from './client.js';
 import type { BcfAuthInfo, FetchLike } from './types.js';
+
+/** BCF API versions this client speaks, most preferred first. */
+const SUPPORTED_BCF_VERSIONS = ['3.0', '2.1'];
+
+/** What a server that lists no supported version is spoken to as, as before negotiation existed. */
+const DEFAULT_BCF_VERSION = '2.1';
+
+export interface NegotiateBcfVersionOptions {
+  /** Base URL up to but excluding the version segment, e.g. `https://example.com/bcf`. */
+  baseUrl: string;
+  fetchFn?: FetchLike;
+}
+
+/**
+ * BCF API version ids a server lists. 2.1 servers list theirs at
+ * `{base}/versions` (BCF API 2.1 §3.1). A 3.0 server need not serve that
+ * resource: it lists every OpenCDE API it hosts in the Foundation API's
+ * `/foundation/versions` (BCF API 3.0 §1.1, Foundation API §2.1), consulted
+ * only when `{base}/versions` gave no answer. Both are public resources, so
+ * no credentials are sent.
+ */
+async function listedBcfVersions(baseUrl: string, fetchFn: FetchLike | undefined): Promise<string[]> {
+  try {
+    const versions = await new BcfApiClient({ baseUrl, fetchFn }).getVersions();
+    return versions.map((entry) => entry.version_id);
+  } catch {
+    // No BCF listing here (404, an SPA's HTML, CORS); try the Foundation one.
+  }
+  // `/foundation` sits beside `/bcf` under the server base. A base not
+  // ending in `/bcf` says nothing about where that is, and guessing its
+  // origin would match a server's 3.0 entry to a base it does not serve.
+  if (!baseUrl.endsWith('/bcf')) return [];
+  try {
+    const versions = await getFoundationVersions({ baseUrl: baseUrl.slice(0, -'/bcf'.length), fetchFn });
+    return versions.filter((entry) => entry.api_id === 'bcf').map((entry) => entry.version_id);
+  } catch {
+    // Neither listing answered: the caller falls back to the default version.
+    return [];
+  }
+}
+
+/**
+ * Pick the BCF API version to speak to a server: 3.0 when it lists 3.0,
+ * otherwise 2.1. A server that lists neither, or no versions at all, gets
+ * 2.1, the version this client spoke before it negotiated. Pass the result
+ * as `BcfApiClient`'s `version`.
+ */
+export async function negotiateBcfVersion(options: NegotiateBcfVersionOptions): Promise<string> {
+  const listed = await listedBcfVersions(normalizeBcfBaseUrl(options.baseUrl), options.fetchFn);
+  return SUPPORTED_BCF_VERSIONS.find((version) => listed.includes(version)) ?? DEFAULT_BCF_VERSION;
+}
 
 /** The one path worth guessing: what vendors mount the BCF API at. */
 const CONVENTIONAL_BCF_PATH = '/bcf';
@@ -44,7 +95,7 @@ export function bcfBaseUrlCandidates(input: string): string[] {
 export interface DiscoverBcfServiceOptions {
   /** Server URL as the user entered it; normalized here. */
   baseUrl: string;
-  /** BCF API version segment; defaults to '2.1'. */
+  /** BCF API version to use; negotiated per candidate with {@link negotiateBcfVersion} when omitted. */
   version?: string;
   fetchFn?: FetchLike;
 }
@@ -52,6 +103,8 @@ export interface DiscoverBcfServiceOptions {
 export interface BcfServiceDiscovery {
   /** Resolved base URL, to construct every later client with. */
   baseUrl: string;
+  /** BCF API version the service is spoken to as, to construct every later client with. */
+  version: string;
   /** The service's `/auth` document. */
   authInfo: BcfAuthInfo;
 }
@@ -83,19 +136,18 @@ export function resolveBcfBaseUrl<T>(
 }
 
 /**
- * Find the BCF service behind a user-entered address by fetching the `/auth`
- * discovery document from each candidate base URL.
+ * Find the BCF service behind a user-entered address: for each candidate
+ * base URL, negotiate the version (unless one is given) and fetch that
+ * version's `/auth` discovery document.
  */
 export function discoverBcfService(
   options: DiscoverBcfServiceOptions,
 ): Promise<BcfServiceDiscovery> {
   return resolveBcfBaseUrl(options.baseUrl, async (baseUrl) => {
-    const client = new BcfApiClient({
-      baseUrl,
-      version: options.version,
-      fetchFn: options.fetchFn,
-    });
-    return { baseUrl, authInfo: await client.getAuthInfo() };
+    const version =
+      options.version ?? (await negotiateBcfVersion({ baseUrl, fetchFn: options.fetchFn }));
+    const client = new BcfApiClient({ baseUrl, version, fetchFn: options.fetchFn });
+    return { baseUrl, version, authInfo: await client.getAuthInfo() };
   });
 }
 

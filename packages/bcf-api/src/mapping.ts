@@ -214,6 +214,7 @@ export function commentFromApi(dto: BcfCommentDto): BCFComment {
 export function topicFromApi(dto: BcfTopicDto): BCFTopic {
   return {
     guid: dto.guid,
+    serverAssignedId: orUndefined(dto.server_assigned_id),
     title: dto.title ?? 'Untitled topic',
     description: orUndefined(dto.description),
     topicType: orUndefined(dto.topic_type),
@@ -247,7 +248,8 @@ export function extensionsFromApi(dto: BcfExtensionsDto): BCFExtensions | undefi
     topicStatuses: orUndefined(dto.topic_status),
     priorities: orUndefined(dto.priority),
     topicLabels: orUndefined(dto.topic_label),
-    users: orUndefined(dto.user_id_type),
+    // 2.1 names the assignable users `user_id_type`, 3.0 `users`.
+    users: orUndefined(dto.users ?? dto.user_id_type),
     stages: orUndefined(dto.stage),
   };
   // Array.isArray, not a truthiness check: each value is string[] | undefined,

@@ -16,8 +16,12 @@ export { topicToApiWrite, viewpointToApi } from './write-mapping.js';
 // bcfBaseUrlCandidates and resolveBcfBaseUrl stay module-local: the
 // candidate list and probe order are implementation details of the two
 // entry points below, not a public contract.
-export { discoverBcfService, resolveBcfServiceBaseUrl } from './discovery.js';
-export type { BcfServiceDiscovery, DiscoverBcfServiceOptions } from './discovery.js';
+export { discoverBcfService, negotiateBcfVersion, resolveBcfServiceBaseUrl } from './discovery.js';
+export type {
+  BcfServiceDiscovery,
+  DiscoverBcfServiceOptions,
+  NegotiateBcfVersionOptions,
+} from './discovery.js';
 
 export {
   exchangeAuthorizationCode,

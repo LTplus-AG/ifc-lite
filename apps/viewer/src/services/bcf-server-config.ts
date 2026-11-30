@@ -7,6 +7,12 @@
 export interface BcfServerConfig {
   /** Normalized base URL, e.g. https://host/bcf (no version segment). */
   serverUrl: string;
+  /**
+   * BCF API version negotiated at sign-in ('3.0', '2.1'). Absent on
+   * sessions saved before negotiation existed, which were all 2.1, the
+   * client's default.
+   */
+  bcfVersion?: string;
   /** Signed-in user id (email) from `current-user`. */
   userId: string;
   accessToken: string;
@@ -41,6 +47,7 @@ function sanitize(value: unknown): BcfServerConfig | null {
   if (typeof parsed.accessToken !== 'string' || parsed.accessToken.length === 0) return null;
   return {
     serverUrl: parsed.serverUrl,
+    ...(typeof parsed.bcfVersion === 'string' && parsed.bcfVersion ? { bcfVersion: parsed.bcfVersion } : {}),
     userId: typeof parsed.userId === 'string' ? parsed.userId : '',
     accessToken: parsed.accessToken,
     refreshToken: typeof parsed.refreshToken === 'string' ? parsed.refreshToken : '',

@@ -174,6 +174,15 @@ it('reports launch-limit breaches from the declared counts without reading rows'
   assert.equal(sh.kind === 'invalid' && sh.breach?.limit, 'sh-degree');
 });
 
+it('#12083: refuses a splat GLB over the capture byte limit, and leaves a large mesh GLB ordinary', async () => {
+  const huge = (bytes: Uint8Array) => { const f = file(bytes); Object.defineProperty(f, 'size', { value: 612_300_000 }); return f; };
+  const splats = await inspect(huge(gltfSplatGlb(splatRows(4, 0))));
+  assert.deepEqual(splats.kind === 'invalid' && splats.breach, { limit: 'capture-bytes', bytes: 612_300_000 });
+  assert.equal(splats.kind === 'invalid' && splats.format, 'gltf-splat');
+  const mesh = await inspect(huge(glb({ asset: { version: '2.0' }, meshes: [{ primitives: [{ attributes: {} }] }] })));
+  assert.deepEqual(mesh, { kind: 'ordinary' });
+});
+
 it('rejects negative scale and out-of-range opacity rows in the decoder, and draws a zero scale flat', async () => {
   const scale = splatRows(3, 0);
   scale.scales[1][2] = -0.5;

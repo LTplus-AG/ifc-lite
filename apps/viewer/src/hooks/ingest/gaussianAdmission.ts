@@ -67,10 +67,9 @@ async function inspectGltfLayout(file: File): Promise<GaussianDecodeAdmission> {
   if (probe.kind === 'none') return { kind: 'ordinary' };
   if (probe.kind === 'invalid') return { ...probe, format: 'gltf-splat' };
   const { layout } = probe;
-  const oversize = captureLimitBreach(file.size, 0, 0);
-  // PLY-named decoded columns: 14 base plus the SH rest coefficients.
-  const refused = oversize ? { kind: 'invalid' as const, reason: BREACH_REASON[oversize.limit], breach: oversize }
-    : limits(file.size, layout.count, 14 + 3 * ((layout.shDegree + 1) ** 2 - 1), layout.shDegree);
+  // File bytes, then splat count, then SH degree (captureLimitBreach order); columns are the PLY-named
+  // decoded channels: 14 base plus the SH rest coefficients.
+  const refused = limits(file.size, layout.count, 14 + 3 * ((layout.shDegree + 1) ** 2 - 1), layout.shDegree);
   return refused ? { ...refused, format: 'gltf-splat' } : { kind: 'capture', format: 'gltf-splat', count: layout.count, shDegree: layout.shDegree, layout };
 }
 

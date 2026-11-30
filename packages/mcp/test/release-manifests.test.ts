@@ -15,7 +15,14 @@ import { mcpbManifest, serverJson, type McpPackage } from '../src/release/manife
 
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf-8')) as McpPackage & {
   bin: Record<string, string>;
+  devDependencies: Record<string, string>;
 };
+
+describe('publishable package manifest', () => {
+  it('uses a concrete esbuild range instead of an unresolved workspace catalog entry', () => {
+    expect(pkg.devDependencies.esbuild).toMatch(/^\^\d+\.\d+\.\d+$/);
+  });
+});
 
 describe('server.json for the MCP Registry', () => {
   const server = serverJson(pkg);

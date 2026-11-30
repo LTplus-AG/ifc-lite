@@ -274,7 +274,7 @@ describe('lattice turn guard (#11444)', () => {
     scene.appendToBatches([bar, wall(2)], device, fakePipeline); // a first load's meshes arrive before the probe resolves
     scene.setQuantizedBatches(true);
     settle();
-    assert.equal(requantizeEarlyBatches(scene, () => device, fakePipeline), 2);
+    assert.equal(requantizeEarlyBatches(scene, () => device, fakePipeline), 1, 'the wall\'s batch waited for the probe; the bar\'s is f32 by its key');
     const routing = scene.getBatchedMeshes()
       .map((batch) => ({ ids: [...batch.expressIds].sort((a, b) => a - b), quantized: batch.quantized !== undefined }))
       .sort((a, b) => a.ids[0] - b.ids[0]);

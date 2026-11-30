@@ -125,6 +125,9 @@ for (const [name, dir] of bundles) {
         // A next() result that is not an object fails reading `done`, as js-sys's
         // getter did, but is now caught instead of unwinding through wasm.
         'null step': [stepsReturning(() => null), /^TypeError: /],
+        // As in serde-wasm-bindgen 0.6.5: a primitive step reads `done` and
+        // `value` as undefined, so the element is deserialized and rejected.
+        'primitive step': [stepsReturning(() => 1), /^Error: invalid type: unit value, expected f32$/],
       };
       for (const [where, [positions, expected]] of Object.entries(cases)) {
         assertNoLeak(table, `encodeInstancedShard ${where}`, () =>
@@ -153,10 +156,6 @@ for (const [name, dir] of bundles) {
       assert.throws(() => encode(mesh({ positions: {} })), /invalid type: JsValue\(Object\(\{\}\)\), expected a sequence/);
       assert.throws(() => encode(mesh({ color: values([1, 0]) })), /invalid length 2, expected an array of length 4/);
       assert.throws(() => encode(mesh({ indices: values([0, 'x', 2]) })), /invalid type: string "x", expected u32/);
-      // As in serde-wasm-bindgen 0.6.5: a primitive step reads `done` and `value`
-      // as undefined, so the element is deserialized, not rejected as a step.
-      assertNoLeak(table, 'encodeInstancedShard primitive step', () =>
-        assert.throws(() => encode(mesh({ positions: stepsReturning(() => 1) })), /invalid type: unit value, expected f32/));
     });
   });
 }

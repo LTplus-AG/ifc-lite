@@ -182,11 +182,14 @@ describe('one server: headless and tab', () => {
     expect(() => r.server.tools.register({ ...tool, name: `${TAB_TOOL_PREFIX}anything` })).toThrow(/reserved/);
   });
 
-  it('treats removed surface names as unknown tools', async () => {
+  it('treats the removed 0.32 surface names as unknown tools with a tab paired (#11545)', async () => {
     const agent = await start();
+    const { tab } = await pairTab({ port: agent.r.bridge.port, code: agent.r.bridge.pairingCode(), a2uiSurface: true });
+    tabs.push(tab);
     for (const name of ['viewer_show_ui', 'viewer_ui_events']) {
       expect((await agent.call(name)).structuredContent?.code).toBe('UNSUPPORTED_OPERATION');
     }
+    expect((await agent.call('tab_ui_events')).structuredContent?.events).toEqual([]);
   });
 
   it('skips a tab tool whose tab_ name would shadow a bridge tool, without failing the hello', async () => {

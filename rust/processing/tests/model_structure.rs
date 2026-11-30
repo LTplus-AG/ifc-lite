@@ -290,8 +290,9 @@ fn an_injected_index_reports_the_storeys_the_inline_one_does() {
     }
 }
 
-/// The storey sweep reads every span an injected index holds; one that runs
-/// past the content is skipped, never sliced (a panic aborts a release build).
+/// The storey sweep (#12097) reads every span an injected index holds; one
+/// that runs past the content is skipped, never sliced (a panic aborts a
+/// release build).
 #[test]
 fn an_injected_span_past_the_content_is_skipped() {
     let mut index = ifc_lite_core::build_entity_index(MM_MODEL.as_bytes());

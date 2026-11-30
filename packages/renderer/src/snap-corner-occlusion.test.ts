@@ -182,7 +182,7 @@ describe('the occlusion rule itself (#12130 review cases)', () => {
     assert.equal(hidden(0, 3.5, 0, 2), false);
     assert.equal(casts, 1, 'a repeated point cast a second ray');
     const verdicts = Array.from({ length: 7 }, (_, i) => hidden(0, 3.5 + i, 0, 2));
-    hidden(0, 3.5, 0, 2);
+    assert.equal(hidden(0, 3.5, 0, 2), false, 'a point rayed before the cap lost its verdict once the rays ran out');
     assert.equal(casts, 4, 'the cap is four rays per pick');
     assert.deepEqual(verdicts, [false, false, false, false, true, true, true], 'the fifth candidate on has no ray left');
     // 2 cm under the floor plane but inside the depth slack: main showed it, and so does a pick out of rays.

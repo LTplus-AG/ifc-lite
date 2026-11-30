@@ -197,7 +197,7 @@ export function matchStringAnyNone(
  * Only strings are checked: callers can hand an undefined value here at runtime (see `isSet`),
  * and that must stay `Number(undefined)` = NaN rather than throw.
  */
-export function strictNumber(text: string): number {
+function strictNumber(text: string): number {
   return typeof text === 'string' && text.trim() === '' ? Number.NaN : Number(text);
 }
 

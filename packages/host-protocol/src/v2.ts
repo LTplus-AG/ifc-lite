@@ -107,7 +107,9 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 /** A capability list as sent: known ids only (unknown ones, from a newer minor, are dropped), each once. */
 export function readCapabilities(value: unknown): Capability[] | null {
   // Unknown strings are a newer minor's and are dropped; anything but a string makes the list malformed.
-  if (!Array.isArray(value) || !value.every((id) => typeof id === 'string')) return null;
+  // By index: `every()` skips holes, and a sparse array (`new Array(1)`) survives structured clone.
+  if (!Array.isArray(value)) return null;
+  for (let i = 0; i < value.length; i++) if (typeof value[i] !== 'string') return null;
   return [...new Set(value.filter((id): id is Capability => typeof id === 'string' && (CAPABILITY_IDS as string[]).includes(id)))];
 }
 
@@ -129,8 +131,9 @@ export function judgeHello(hello: unknown, open: { connectionId: string | null }
   if (!isCompatible(hello.protocol, local)) return { ok: false, reason: 'unsupported-major' };
   const wants = hello.wants === undefined ? null : readCapabilities(hello.wants);
   if (wants === null && hello.wants !== undefined) return { ok: false, reason: 'malformed-hello' };
+  // Omitted is the only way to send no id; an explicit null is malformed, as in the schema.
   const connectionId = hello.connectionId === undefined ? null : hello.connectionId;
-  if (connectionId !== null && (typeof connectionId !== 'string' || connectionId.length === 0 || [...connectionId].length > MAX_CONNECTION_ID_LENGTH)) return { ok: false, reason: 'malformed-hello' };
+  if (hello.connectionId === null || (connectionId !== null && (typeof connectionId !== 'string' || connectionId.length === 0 || [...connectionId].length > MAX_CONNECTION_ID_LENGTH))) return { ok: false, reason: 'malformed-hello' };
   if (open && connectionId !== null && open.connectionId === connectionId) return { ok: false, reason: 'already-connected' };
   return { ok: true, protocol: { major: hello.protocol.major, minor: hello.protocol.minor }, wants, connectionId, replaces: open !== null };
 }

@@ -58,7 +58,8 @@ export function isCompatible(value: unknown, local: ProtocolVersion = PROTOCOL_V
 }
 
 export function isProtocolVersion(value: unknown): value is ProtocolVersion {
-  if (typeof value !== 'object' || value === null) return false;
+  // An array is an object too; the schema wants a plain one, so `Object.assign([], { major: 2, minor: 0 })` is refused.
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
   const { major, minor } = value as Record<string, unknown>;
   return Number.isInteger(major) && (major as number) >= 1 && Number.isInteger(minor) && (minor as number) >= 0;
 }

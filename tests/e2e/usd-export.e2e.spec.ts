@@ -20,7 +20,7 @@
  */
 
 import { test, expect, type Page } from '@playwright/test';
-import { existsSync, readFileSync, statSync } from 'fs';
+import { existsSync, readFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 
@@ -62,20 +62,24 @@ async function serveRuntime(page: Page): Promise<void> {
   const ifc = readFileSync(SAMPLE_IFC);
   await page.route('**/*', (route) => {
     const url = route.request().url();
+    // Snippets first, so no suffix rule below can shadow one. URL parsing has
+    // already collapsed any `..`, so the path stays in snippets/. Names are left
+    // encoded: wasm-bindgen's are hex directories and inlineN.js.
+    const snippet = new URL(url).pathname.match(/\/snippets\/(.+)$/);
+    if (snippet) {
+      try {
+        return route.fulfill({ contentType: 'text/javascript', body: readFileSync(join(WASM_PKG, 'snippets', snippet[1])) });
+      } catch (error) {
+        // Any fs error (missing, a directory, unreadable) answers 404 with its
+        // reason, so the import fails into __USD_ERR__ instead of hanging.
+        return route.fulfill({ status: 404, body: String(error) });
+      }
+    }
     if (url.endsWith('/usd-harness.html')) {
       return route.fulfill({ contentType: 'text/html', body: HARNESS });
     }
     if (url.endsWith('/ifc-lite.js')) {
       return route.fulfill({ contentType: 'text/javascript', body: wasmJs });
-    }
-    // URL parsing has already collapsed any `..`, so the path stays in snippets/.
-    // Names are left encoded: wasm-bindgen's are hex directories and inlineN.js.
-    const snippet = new URL(url).pathname.match(/\/snippets\/(.+)$/);
-    if (snippet) {
-      const path = join(WASM_PKG, 'snippets', snippet[1]);
-      return statSync(path, { throwIfNoEntry: false })?.isFile()
-        ? route.fulfill({ contentType: 'text/javascript', body: readFileSync(path) })
-        : route.fulfill({ status: 404, body: 'not found' });
     }
     if (url.endsWith('/ifc-lite_bg.wasm')) {
       // application/wasm lets instantiateStreaming take the fast path.

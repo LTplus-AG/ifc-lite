@@ -16,6 +16,7 @@ use serde_json::Value;
 use super::footprints::{wkb, BBOX_COLUMN, COLUMN};
 use super::tests::read_table_with_metadata;
 use super::*;
+use crate::cityjson::footprint::signed_area2;
 use crate::cityjson::tests::{model, MAP_IFC4};
 
 const WALL: u32 = 50;
@@ -27,6 +28,8 @@ type Polygon = Vec<Vec<[f64; 2]>>;
 
 struct Entities {
     batches: Vec<RecordBatch>,
+    /// `ExpressId` per row of the single batch.
+    ids: Vec<u32>,
     geo: Option<Value>,
     meta: Value,
 }
@@ -60,8 +63,16 @@ fn export(ifc: &str, opts: &ParquetBosOptions) -> Entities {
     {
         assert_eq!(c.logical_type_ref(), None, "{COLUMN} is plain BYTE_ARRAY");
     }
+    assert_eq!(batches.len(), 1, "one batch");
+    let ids = batches[0]
+        .column_by_name("ExpressId")
+        .unwrap()
+        .as_primitive::<UInt32Type>()
+        .values()
+        .to_vec();
     Entities {
         batches,
+        ids,
         geo,
         meta: serde_json::from_str(&meta).unwrap(),
     }
@@ -120,19 +131,8 @@ fn parse_wkb(b: &[u8]) -> Vec<Polygon> {
 }
 
 fn row(e: &Entities, id: u32) -> usize {
-    let ids: Vec<u32> = e
-        .batches
+    e.ids
         .iter()
-        .flat_map(|b| {
-            b.column_by_name("ExpressId")
-                .unwrap()
-                .as_primitive::<UInt32Type>()
-                .values()
-                .to_vec()
-        })
-        .collect();
-    assert_eq!(e.batches.len(), 1, "one batch");
-    ids.iter()
         .position(|&x| x == id)
         .unwrap_or_else(|| panic!("entity #{id}"))
 }
@@ -163,13 +163,9 @@ fn bbox_of(e: &Entities, id: u32) -> Option<[f64; 4]> {
     })
 }
 
-/// Shoelace area of a closed ring, relative to its first vertex.
+/// Signed area of a closed WKB ring (positive counter-clockwise).
 fn area(ring: &[[f64; 2]]) -> f64 {
-    let o = ring[0];
-    ring.windows(2)
-        .map(|w| (w[0][0] - o[0]) * (w[1][1] - o[1]) - (w[1][0] - o[0]) * (w[0][1] - o[1]))
-        .sum::<f64>()
-        / 2.0
+    signed_area2(&ring[..ring.len() - 1]) / 2.0
 }
 
 #[test]
@@ -438,14 +434,8 @@ fn bridge_footprints_are_ogc_valid_in_map_coordinates() {
     };
     let e = export(std::str::from_utf8(&ifc).expect("utf-8 IFC"), &opts);
     assert_eq!(e.meta["footprints"]["crs"], "EPSG:32760");
-    let ids: Vec<u32> = e.batches[0]
-        .column_by_name("ExpressId")
-        .unwrap()
-        .as_primitive::<UInt32Type>()
-        .values()
-        .to_vec();
     let mut checked = 0;
-    for id in ids {
+    for &id in &e.ids {
         if let Some(polys) = footprint_of(&e, id) {
             assert_ogc_valid(id, &polys);
             checked += 1;

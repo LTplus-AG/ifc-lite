@@ -101,7 +101,7 @@ fn point(m: &MeshData, p: &[f32]) -> [f64; 3] {
 /// Twice the signed area (positive counter-clockwise), relative to the
 /// first vertex: products of large absolute coordinates (map-scale IFC
 /// world positions) would cancel a small ring's area away.
-pub(super) fn signed_area2(ring: &[[f64; 2]]) -> f64 {
+pub(crate) fn signed_area2(ring: &[[f64; 2]]) -> f64 {
     let n = ring.len();
     let Some(&o) = ring.first() else { return 0.0 };
     (0..n).map(|i| {

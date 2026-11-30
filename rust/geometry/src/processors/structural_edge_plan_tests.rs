@@ -13,7 +13,7 @@ fn lower(source: String, id: u32) -> EdgePlan {
 }
 
 #[test]
-fn owned_oriented_edge_retains_endpoint_sense_and_ribbon_width_after_source_disposal() {
+fn owned_oriented_edge_retains_endpoint_sense_and_tube_width_after_source_disposal() {
     let plan = lower(
         "#1=IFCCARTESIANPOINT((0.,0.,0.));\n\
         #2=IFCCARTESIANPOINT((4.,0.,0.));\n\
@@ -23,37 +23,18 @@ fn owned_oriented_edge_retains_endpoint_sense_and_ribbon_width_after_source_disp
         6,
     );
     let mesh = plan.evaluate();
-    assert_eq!(mesh.positions.len(), 12);
-    assert_eq!(mesh.indices.len(), 6);
+    assert_eq!(mesh.vertex_count(), 4 * 2 * 2 + 2 * 4);
     assert_eq!(
         mesh.positions[0], 4.0,
         "oriented edge must start at its reversed endpoint"
     );
     assert_eq!(mesh.positions[6], 0.0);
+    // Without a unit scale the tube half-width is read in file units.
+    let half = super::super::TUBE_HALF_WIDTH_M as f32;
     for position in mesh.positions.chunks_exact(3) {
-        assert!((position[1].abs() - 0.1).abs() < 1e-7);
-        assert_eq!(position[2], 0.0);
+        assert!((position[1].abs() - half).abs() < 1e-7);
+        assert!((position[2].abs() - half).abs() < 1e-7);
     }
-    // Two triangles cover a four-by-0.2 diagnostic ribbon, independently of
-    // which side the reversed edge calls right.
-    let area: f64 = mesh
-        .indices
-        .chunks_exact(3)
-        .map(|triangle| {
-            let p = |id: u32| {
-                nalgebra::Vector3::new(
-                    mesh.positions[id as usize * 3] as f64,
-                    mesh.positions[id as usize * 3 + 1] as f64,
-                    mesh.positions[id as usize * 3 + 2] as f64,
-                )
-            };
-            (p(triangle[1]) - p(triangle[0]))
-                .cross(&(p(triangle[2]) - p(triangle[0])))
-                .norm()
-                * 0.5
-        })
-        .sum();
-    assert!((area - 0.8).abs() < 1e-7);
 }
 
 #[test]

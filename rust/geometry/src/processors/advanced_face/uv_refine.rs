@@ -31,8 +31,12 @@ pub(super) fn refine(
     let split = |a: &Point3<f64>, b: &Point3<f64>| -> Option<f64> {
         if let Some(axis) = crease {
             let (low, high) = (a[axis].min(b[axis]), a[axis].max(b[axis]));
-            let vertex = (low + SURFACE_CREASE_EPS).floor() + 1.0;
-            if vertex < high - SURFACE_CREASE_EPS {
+            let first = (low + SURFACE_CREASE_EPS).floor() + 1.0;
+            let last = (high - SURFACE_CREASE_EPS).ceil() - 1.0;
+            if first <= last {
+                // The crossed vertex nearest the middle, so an edge across
+                // many vertices halves each pass rather than losing one.
+                let vertex = low.midpoint(high).round().clamp(first, last);
                 return Some((vertex - a[axis]) / (b[axis] - a[axis]));
             }
         }

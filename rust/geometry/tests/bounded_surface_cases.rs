@@ -674,3 +674,46 @@ fn half_turn_faces_on_a_full_turn_trim_stay_on_their_own_half() {
         assert_near(bbox(&face), [[13.0, side.min(0.0), 0.0], [15.0, side.max(0.0), 1.0]], 1e-4, "half turn");
     }
 }
+
+#[test]
+fn curve_bounded_surface_on_a_long_zigzag_extrusion_keeps_every_profile_corner() {
+    // A 101-point zigzag profile extruded along z, bounded by a triangle in
+    // its parameter space whose base runs the whole profile. Each edge must
+    // be cut at every profile vertex it crosses within the pass limit; taking
+    // the first crossed vertex each pass reached only 32 of 99 (CodeRabbit
+    // review).
+    let mut profile = String::new();
+    let mut ids = Vec::new();
+    for k in 0..=100u32 {
+        profile += &format!("#{}=IFCCARTESIANPOINT(({:?},{:?}));", 5000 + k, k as f64, (k % 2) as f64);
+        ids.push(format!("#{}", 5000 + k));
+    }
+    let source = PROBES
+        .replace(
+            CYLINDER,
+            &format!(
+                "#95=IFCSURFACEOFLINEAREXTRUSION(#209,#94,#210,4.);{profile}
+                 #208=IFCPOLYLINE(({}));#209=IFCARBITRARYOPENPROFILEDEF(.CURVE.,$,#208);
+                 #210=IFCDIRECTION((0.,0.,1.));",
+                ids.join(",")
+            ),
+        )
+        .replace(
+            PLANE,
+            "#86=IFCCURVEBOUNDEDSURFACE(#95,(#4000),.F.);
+             #4011=IFCCARTESIANPOINT((0.,0.));#4012=IFCCARTESIANPOINT((100.,0.));
+             #4013=IFCCARTESIANPOINT((50.,1.));#4014=IFCCARTESIANPOINT((0.,0.));
+             #4010=IFCPOLYLINE((#4011,#4012,#4013,#4014));#4002=IFCPCURVE(#95,#4010);
+             #4003=IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.T.,#4002);#4000=IFCOUTERBOUNDARYCURVE((#4003),.F.);",
+        );
+    let mesh = mesh(&source, 92, 1.0);
+    let missing: Vec<u32> = (0..=100u32)
+        .filter(|&k| {
+            let corner = Point3::new(ORIGIN[0] + k as f64, (k % 2) as f64, 0.0);
+            !mesh.positions.chunks_exact(3).any(|p| {
+                (Point3::new(p[0] as f64, p[1] as f64, p[2] as f64) - corner).norm() < 1e-4
+            })
+        })
+        .collect();
+    assert!(missing.is_empty(), "profile corners missing from the mesh: {missing:?}");
+}

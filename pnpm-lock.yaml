@@ -732,6 +732,9 @@ importers:
       '@ifc-lite/geometry':
         specifier: workspace:^
         version: link:../../packages/geometry
+      '@ifc-lite/host-protocol':
+        specifier: workspace:^
+        version: link:../../packages/host-protocol
       '@ifc-lite/ids':
         specifier: workspace:^
         version: link:../../packages/ids

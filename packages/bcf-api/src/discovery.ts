@@ -4,7 +4,7 @@
 
 /** Resolving what a user typed into the base URL of a BCF API service. */
 
-import { getFoundationVersions, resolveApiBaseUrl } from '@ifc-lite/opencde-foundation';
+import { apiBaseUrlFor, getFoundationVersions, resolveApiBaseUrl } from '@ifc-lite/opencde-foundation';
 import { BcfApiClient, bcfServerRoot, DEFAULT_BCF_VERSION, normalizeBcfBaseUrl } from './client.js';
 import type { BcfAuthInfo, FetchLike } from './types.js';
 
@@ -40,7 +40,11 @@ async function foundationListing(baseUrl: string, fetchFn: FetchLike | undefined
   if (root === undefined) return [];
   try {
     const versions = await getFoundationVersions({ baseUrl: root, fetchFn });
-    return versions.filter((entry) => entry.api_id === 'bcf').map((entry) => entry.version_id);
+    // An entry relocated elsewhere by `api_base_url` (Foundation API §2.1)
+    // is not this base's to claim: `{baseUrl}/{version}` would 404 there.
+    return versions
+      .filter((entry) => entry.api_id === 'bcf' && apiBaseUrlFor(root, entry) === `${baseUrl}/${entry.version_id}`)
+      .map((entry) => entry.version_id);
   } catch {
     // No Foundation listing: the default version applies.
     return [];

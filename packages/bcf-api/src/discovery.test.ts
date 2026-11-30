@@ -355,6 +355,15 @@ describe('negotiateBcfVersion', () => {
     expect(urls).toEqual(['https://host/bcf/versions', 'https://host/foundation/versions']);
   });
 
+  it('ignores a 3.0 entry relocated off this base, and accepts one relocated onto it (CodeRabbit)', async () => {
+    const relocated = (apiBaseUrl: string) => listings({
+      '/bcf/versions': { versions: [{ version_id: '2.1' }] },
+      '/foundation/versions': { versions: [{ api_id: 'bcf', version_id: '3.0', api_base_url: apiBaseUrl }] },
+    }).fetchFn;
+    expect(await negotiateBcfVersion({ baseUrl: 'https://host/bcf', fetchFn: relocated('https://host/new/bcf/3.0') })).toBe('2.1');
+    expect(await negotiateBcfVersion({ baseUrl: 'https://host/bcf', fetchFn: relocated('https://host/bcf/3.0/') })).toBe('3.0');
+  });
+
   it('ignores other APIs at 3.0 in /foundation/versions', async () => {
     const { fetchFn } = listings({ '/foundation/versions': { versions: [{ api_id: 'documents', version_id: '3.0' }] } });
     expect(await negotiateBcfVersion({ baseUrl: 'https://host/bcf', fetchFn })).toBe('2.1');

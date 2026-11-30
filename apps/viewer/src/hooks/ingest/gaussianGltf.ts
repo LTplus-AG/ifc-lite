@@ -33,7 +33,8 @@ const FLOAT = 5126, BYTE = 5120, UNSIGNED_BYTE = 5121, SHORT = 5122, UNSIGNED_SH
 const COMPONENT_BYTES: Readonly<Record<number, number>> = { [BYTE]: 1, [UNSIGNED_BYTE]: 1, [SHORT]: 2, [UNSIGNED_SHORT]: 2, [FLOAT]: 4 };
 const TYPE_SIZE: Readonly<Record<string, number>> = { SCALAR: 1, VEC3: 3, VEC4: 4 };
 /** Scales below this, including 0 (legal, common when quantized) and collapsed trained splats, are raised to
- * it: a flat splat whose f32 variance (1e-20) stays a normal float, also under a placement scale down to ~1e-12.
+ * it: a flat splat whose f32 variance (1e-20) is a normal float, and stays one under placement scales down to
+ * ~1e-9 (the renderer refuses it below ~3.7e-13, where the placed variance rounds to 0).
  * Scales at or above it are kept as they are. */
 const MIN_SCALE = 1e-10;
 /** Same opacity clamp as the PLY path (`gaussianMaterialize`): finite logits at exactly 0 and 1. */
@@ -109,7 +110,7 @@ export async function probeGltfSplat(file: Blob): Promise<GltfSplatProbe> {
     || jsonLength > MAX_JSON_BYTES || 20 + jsonLength > file.size) return { kind: 'none' };
   const bytes = new Uint8Array(await file.slice(20, 20 + jsonLength).arrayBuffer());
   // Most GLBs are meshes: find the extension name in the bytes before building a string. JSON may
-  // spell it with \u escapes, so any escape also goes on to the parse, which decides.
+  // spell it with \u escapes, so an escape that could spell it (\u0040-\u007f) goes on to the parse.
   if (!containsAscii(bytes, KHR_GAUSSIAN_SPLATTING) && !hasNameEscape(bytes)) return { kind: 'none' };
   let json: unknown;
   try { json = JSON.parse(new TextDecoder().decode(bytes)); } catch (error) {

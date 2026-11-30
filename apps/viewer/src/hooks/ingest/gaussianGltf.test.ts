@@ -221,9 +221,14 @@ it('r4736608959: keeps small positive scales, and raises collapsed ones so the c
   assert.equal(decoded.columns.scale_1[1], Math.fround(Math.log(1e-10)));
 });
 
-it('keeps a mesh GLB with non-ASCII escapes in its names on the byte-scan early-out', async () => {
-  // \u00e9 cannot spell the extension name, so the probe never parses this JSON.
+it('#12083: keeps a mesh GLB with non-ASCII escapes in its names on the byte-scan early-out', async () => {
+  // \u00e9 cannot spell the extension name, so the probe never parses this JSON. JSON.stringify
+  // doubles the backslash; make it a real escape, with a space after the string to keep the length.
   const mesh = glb({ asset: { version: '2.0' }, nodes: [{ name: 'Caf\\u00e9' }] });
+  const jsonEnd = 20 + new DataView(mesh.buffer).getUint32(12, true);
+  const text = new TextDecoder().decode(mesh.subarray(20, jsonEnd)).replace(/\\\\u00e9([^"]*)"/g, '\\u00e9$1" ');
+  assert.ok(text.includes('Caf\\u00e9"') && !text.includes('\\\\'));
+  mesh.set(new TextEncoder().encode(text), 20);
   const parse = JSON.parse;
   let parsed = 0;
   JSON.parse = ((...args: Parameters<typeof JSON.parse>) => { parsed++; return parse(...args); }) as typeof JSON.parse;

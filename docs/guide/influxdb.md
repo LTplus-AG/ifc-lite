@@ -48,7 +48,7 @@ Connect; it also takes the token for that call and `expected_config_json`, the
 changed since. `influx.query` runs the saved selection with the token passed in
 its `value` field for that call only, and returns the readings with their model
 matches. It reads the last hour unless `start` (and optionally `end`) are given
-as RFC 3339 timestamps with seconds and an offset, such as `2026-01-01T00:00:00Z`. A start in the future, or a malformed value (including an empty string), is refused rather than replaced by the default. The
+as RFC 3339 timestamps with seconds and an offset, such as `2026-01-01T00:00:00Z`. An empty range (a start not before its end, where the end defaults to now) or a malformed value, including an empty string, is refused rather than replaced by the default. The
 10,000-sample bound applies either way.
 
 This MVP supports InfluxDB 2 / generated Flux and IFC GlobalId tags only. It

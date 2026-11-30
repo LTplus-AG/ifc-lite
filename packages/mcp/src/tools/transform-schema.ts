@@ -162,11 +162,12 @@ export async function writeTransformOutput(
           throw invalid('The output destination changed during the transform.');
         }
       }
-      // Create every destination directory before the first write, so a bad
-      // sidecar location fails before the primary file is replaced.
-      for (const path of paths) await mkdir(dirname(path), { recursive: true });
       beforeWrite(ctx, ...models);
       beforePrimary?.();
+      // Create every destination directory before the first file is touched,
+      // after the cancel and scope checks. A directory that cannot be created
+      // (ENOTDIR, EACCES) then fails before the primary is replaced.
+      for (const path of paths) await mkdir(dirname(path), { recursive: true });
       // Invalidate the previous map before replacing the IFC. A revoked
       // request or failed map write after that point cannot leave a stale map.
       if (sidecar) {

@@ -99,6 +99,11 @@ function hasNameEscape(bytes: Uint8Array): boolean {
 
 class GltfSplatError extends Error {}
 function refuse(reason: string): never { throw new GltfSplatError(`glTF Gaussian splats: ${reason}`); }
+/** A glTF list of a splat file: missing (or null, as common loaders treat it) is empty; any other non-array is refused. */
+function array(value: unknown, what: string): unknown[] {
+  if (value != null && !Array.isArray(value)) refuse(`the ${what} list is malformed.`);
+  return list(value);
+}
 
 /** GLB header and JSON chunk only; `none` when the file is not a splat glTF this module should claim. */
 export async function probeGltfSplat(file: Blob): Promise<GltfSplatProbe> {
@@ -150,7 +155,7 @@ async function binChunk(file: Blob, at: number, end: number): Promise<{ start: n
 
 function resolveLayout(json: Json, splats: Array<{ mesh: number; primitive: Json }>,
   bin: { start: number; length: number } | undefined): GltfSplatLayout {
-  const unsupported = list(json.extensionsRequired).find(name => typeof name !== 'string' || !SUPPORTED_REQUIRED.has(name));
+  const unsupported = array(json.extensionsRequired, 'extensionsRequired').find(name => typeof name !== 'string' || !SUPPORTED_REQUIRED.has(name));
   if (unsupported !== undefined) refuse(`the file requires the unsupported extension ${String(unsupported)}.`);
   if (splats.length > 1) refuse(`the file has ${splats.length} splat primitives; one is supported.`);
   const { mesh, primitive } = splats[0];
@@ -213,7 +218,7 @@ function accessor(json: Json, bin: { start: number; length: number } | undefined
   type: string, components: ComponentRule): { count: number; layout: GltfSplatAccessor } {
   const index = attributes[semantic];
   if (index === undefined) refuse(`the ${semantic} attribute is missing.`);
-  const acc = isIndex(index) ? list(json.accessors)[index] : undefined;
+  const acc = isIndex(index) ? array(json.accessors, 'accessors')[index] : undefined;
   if (!isObject(acc)) refuse(`${semantic} names a missing accessor.`);
   const { count, componentType, normalized = false, sparse, bufferView, byteOffset = 0 } = acc;
   if (!isIndex(count) || count < 1) refuse(`${semantic} has an invalid count.`);
@@ -227,10 +232,10 @@ function accessor(json: Json, bin: { start: number; length: number } | undefined
   const element = size * COMPONENT_BYTES[componentType];
   const base = { componentType, normalized, size };
   if (bufferView === undefined) return { count, layout: { ...base, stride: element } };
-  const view = isIndex(bufferView) ? list(json.bufferViews)[bufferView] : undefined;
+  const view = isIndex(bufferView) ? array(json.bufferViews, 'bufferViews')[bufferView] : undefined;
   if (!isIndex(bufferView) || !isObject(view)) refuse(`${semantic} names a missing bufferView.`);
   const { buffer, byteOffset: viewOffset = 0, byteLength, byteStride = element } = view;
-  const store = isIndex(buffer) ? list(json.buffers)[buffer] : undefined;
+  const store = isIndex(buffer) ? array(json.buffers, 'buffers')[buffer] : undefined;
   if (buffer !== 0 || !isObject(store) || store.uri !== undefined || !bin) refuse('only buffers stored in the GLB BIN chunk are supported.');
   if (!isIndex(viewOffset) || !isIndex(byteLength) || !isIndex(byteOffset) || viewOffset + byteLength > bin.length) {
     refuse(`the bufferView of ${semantic} lies outside the BIN chunk.`);
@@ -243,8 +248,11 @@ function accessor(json: Json, bin: { start: number; length: number } | undefined
 function localMatrix(node: Json): number[] {
   const finite = (value: unknown, length: number): value is number[] =>
     Array.isArray(value) && value.length === length && value.every(Number.isFinite);
-  // null is treated as absent, as for the scene and child lists.
-  if (node.matrix != null) return finite(node.matrix, 16) ? [...node.matrix] : refuse('a node matrix is malformed.');
+  // In the node hierarchy null is treated as absent, as for the scene and child lists.
+  if (node.matrix != null) {
+    if (node.translation != null || node.rotation != null || node.scale != null) refuse('a node has both a matrix and translation, rotation or scale.');
+    return finite(node.matrix, 16) ? [...node.matrix] : refuse('a node matrix is malformed.');
+  }
   const [tx, ty, tz] = node.translation == null ? [0, 0, 0] : finite(node.translation, 3) ? node.translation : refuse('a node translation is malformed.');
   const [x, y, z, w] = node.rotation == null ? [0, 0, 0, 1] : finite(node.rotation, 4) ? node.rotation : refuse('a node rotation is malformed.');
   const [sx, sy, sz] = node.scale == null ? [1, 1, 1] : finite(node.scale, 3) ? node.scale : refuse('a node scale is malformed.');
@@ -258,14 +266,9 @@ function localMatrix(node: Json): number[] {
 
 /** Global transform of the one node of the default scene that instances `mesh`. */
 function instanceTransform(json: Json, mesh: number): number[] {
-  /** A missing (or null, as common loaders treat it) list is empty; any other non-array is malformed. */
-  const array = (value: unknown, what: string): unknown[] => {
-    if (value != null && !Array.isArray(value)) refuse(`the ${what} list is malformed.`);
-    return list(value);
-  };
   if (json.scene != null && !isIndex(json.scene)) refuse('the scene index is malformed.');
   const scene = array(json.scenes, 'scenes')[json.scene ?? 0];
-  if (!isObject(scene)) refuse('the file has no scene.');
+  if (!isObject(scene)) refuse(json.scene == null ? 'the file has no scene.' : `the scene index ${json.scene} names a missing scene.`);
   const nodes = array(json.nodes, 'nodes');
   const found: number[][] = [];
   // glTF nodes have at most one parent: a node reached twice (including a cycle) is invalid, and

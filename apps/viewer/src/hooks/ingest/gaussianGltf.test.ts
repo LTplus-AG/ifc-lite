@@ -130,6 +130,10 @@ const refusals: Array<[string, FixtureOptions['mutate'], RegExp]> = [
   ['a non-array children list', json => { json.nodes = [{ children: { 0: 1 } }, { mesh: 0 }]; }, /node children list is malformed/],
   ['a missing root node', json => { json.scenes[0].nodes = [7]; }, /scene nodes list names a missing node/],
   ['a non-array nodes list', json => { json.nodes = { 0: { mesh: 0 } }; }, /the nodes list is malformed/],
+  ['a non-array scenes list', json => { json.scenes = { 0: json.scenes[0] }; }, /the scenes list is malformed/],
+  ['a scene index past the scenes', json => { json.scene = 3; }, /scene index 3 names a missing scene/],
+  ['a non-array extensionsRequired', json => { json.extensionsRequired = { 0: 'EXT_meshopt_compression' }; }, /extensionsRequired list is malformed/],
+  ['a node with a matrix and a translation', json => { Object.assign(json.nodes[0], { matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], translation: [10, 0, 0] }); }, /both a matrix and/],
   ['a missing child node', json => { json.nodes = [{ children: [7] }, { mesh: 0 }]; }, /node children list names a missing node/],
   ['a repeated child', json => { json.nodes = [{ children: Array(1000).fill(1) }, { mesh: 0 }]; }, /reached more than once/],
   ['a node with two parents', json => { json.nodes = [{ children: [2] }, { children: [2] }, { mesh: 0 }]; json.scenes[0].nodes = [0, 1]; }, /reached more than once/],
@@ -262,6 +266,6 @@ it('#12083: keeps a mesh GLB with non-ASCII escapes in its names on the byte-sca
 });
 
 it('#12083: treats a null scene index or child list as absent', async () => {
-  const admission = await inspect(glbOf(0, { mutate: json => { json.scene = null; Object.assign(json.nodes[0], { children: null, translation: null, matrix: null }); } }));
+  const admission = await inspect(glbOf(0, { mutate: json => { json.scene = null; Object.assign(json.nodes[0], { children: null, translation: null, rotation: null, scale: null, matrix: null }); } }));
   assert.equal(admission.kind, 'capture');
 });

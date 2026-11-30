@@ -25,7 +25,7 @@ export function genPythonApi(readmePath) {
   const lines = readme.split('\n');
   const firstHeading = lines.findIndex((line) => line.startsWith('# '));
   if (firstHeading === -1) {
-    throw new Error('rust/python/README.md has no top-level `# ` heading to strip');
+    throw new Error(`${readmePath} has no top-level \`# \` heading to strip`);
   }
   let body = lines.slice(firstHeading + 1).join('\n').trim();
 
@@ -49,7 +49,7 @@ export function genRustWorkedExample(source) {
   const lines = readFileSync(source, 'utf-8').split(/\r?\n/);
   // The opening fence may carry an info string (```rust); the closing one is bare.
   const open = lines.findIndex((line) => /^```\w*\s*$/.test(line));
-  const close = open === -1 ? -1 : lines.findIndex((line, i) => i > open && /^```\s*$/.test(line));
+  const close = lines.findIndex((line, i) => i > open && /^```\s*$/.test(line));
   if (close === -1) throw new Error(`${source} has no fenced example`);
   // Rustdoc's rule: a line whose trimmed text is `#` or starts `# ` is
   // hidden; a leading `##` is the escape for a shown `#`.

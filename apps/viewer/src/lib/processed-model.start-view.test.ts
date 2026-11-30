@@ -63,6 +63,15 @@ describe('startViewScope', () => {
   it('is partial, naming the slots that failed or never started, when the primary loaded but others did not', () => {
     assert.deepEqual(startViewScope(federation, [arch, { id: 'struct', processedModel: { sha256: B }, loadState: 'error' }]), { state: 'partial', missingSlots: ['struct', 'hvac'] });
   });
+  it('names a failed secondary slot that never got its hash among the missing slots, and applies to the rest', () => {
+    // The slot failed before its stored result was read: no processedModel hash on its row.
+    assert.deepEqual(startViewScope(federation, [arch, { id: 'struct', loadState: 'error' }, { id: 'hvac', processedModel: { sha256: C }, loadState: 'complete' }]), { state: 'partial', missingSlots: ['struct'] });
+    // Not for a model that loaded without a hash, nor for a failed primary: identity stays slot id plus hash.
+    assert.deepEqual(startViewScope(federation, [arch, { id: 'struct', loadState: 'complete' }]), { state: 'none' });
+    assert.deepEqual(startViewScope(federation, [{ id: 'arch', loadState: 'error' }, { id: 'struct', processedModel: { sha256: B }, loadState: 'complete' }]), { state: 'none' });
+    // A failed row without a hash under an id that is not a slot is another model: not the request's.
+    assert.deepEqual(startViewScope(federation, [arch, { id: 'user-file', loadState: 'error' }]), { state: 'none' });
+  });
   it('is none when the request is no longer what is open', () => {
     assert.deepEqual(startViewScope(federation, [arch, { id: 'user-file', loadState: 'complete' }]), { state: 'none' });
   });

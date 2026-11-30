@@ -84,11 +84,33 @@ function ref(value: unknown): value is string {
   return true;
 }
 
+/**
+ * A host's array, read by index: a hole reads as undefined and fails the entry's check, where
+ * `every`/`map` would skip it. No host iterator decides what is read.
+ */
+function entries(value: unknown, where: string, maxLength: number): unknown[] {
+  const length = Array.isArray(value) ? value.length : -1; // read once
+  if (length < 0 || length > maxLength) return bad(where);
+  const out: unknown[] = [];
+  for (let i = 0; i < length; i++) out.push((value as unknown[])[i]);
+  return out;
+}
+
 function vec3(value: unknown, where: string, nonZero = false): HostViewVec3 {
-  if (!Array.isArray(value) || value.length !== 3 || !value.every((n) => typeof n === 'number' && Number.isFinite(n))) bad(where);
-  const v = value as number[];
-  if (nonZero && v[0] === 0 && v[1] === 0 && v[2] === 0) bad(where);
-  return [v[0], v[1], v[2]];
+  const v = entries(value, where, 3);
+  if (v.length !== 3 || !v.every((n) => typeof n === 'number' && Number.isFinite(n))) bad(where);
+  const [x, y, z] = v as HostViewVec3;
+  if (nonZero && x === 0 && y === 0 && z === 0) bad(where);
+  return [x, y, z];
+}
+
+/** A non-zero direction scaled to unit length. Scaled by its largest component first, so no length over- or underflows. */
+function unit(value: unknown, where: string): HostViewVec3 {
+  const [x, y, z] = vec3(value, where, true);
+  const largest = Math.max(Math.abs(x), Math.abs(y), Math.abs(z));
+  const [a, b, c] = [x / largest, y / largest, z / largest];
+  const length = Math.hypot(a, b, c); // between 1 and √3
+  return [a / length, b / length, c / length];
 }
 
 function positive(value: unknown, where: string): number {
@@ -103,7 +125,8 @@ function camera(value: unknown): HostViewCamera {
   const out: HostViewCamera = {
     projection: projection as HostViewCamera['projection'],
     position: vec3(value.position, 'camera.position'),
-    direction: vec3(value.direction, 'camera.direction', true),
+    // Normalised: the apply path puts the orbit target at position + direction × the camera's distance.
+    direction: unit(value.direction, 'camera.direction'),
     up: vec3(value.up, 'camera.up', true),
   };
   if (value.fieldOfView !== undefined) {
@@ -116,10 +139,10 @@ function camera(value: unknown): HostViewCamera {
 }
 
 function elements(value: unknown, where: string): HostViewElement[] {
-  if (!Array.isArray(value) || value.length > MAX_VIEW_ELEMENTS) return bad(where);
+  const list = entries(value, where, MAX_VIEW_ELEMENTS);
   const out: HostViewElement[] = [];
-  for (let i = 0; i < value.length; i++) {
-    const entry: unknown = value[i];
+  for (let i = 0; i < list.length; i++) {
+    const entry = list[i];
     if (!isRecord(entry) || !ref(entry.globalId) || (entry.model !== undefined && !ref(entry.model))) bad(`${where}[${i}]`);
     const e = entry as { model?: string; globalId: string };
     out.push(e.model === undefined ? { globalId: e.globalId } : { model: e.model, globalId: e.globalId });
@@ -137,7 +160,7 @@ export function parseHostSavedView(value: unknown): HostSavedView {
   if (value.version !== 1) bad('version');
   const view: HostSavedView = { version: 1, camera: camera(value.camera) };
   if (value.models !== undefined) {
-    const ids = (list: unknown, where: string) => (Array.isArray(list) && list.every(ref) ? [...new Set(list as string[])] : bad(where));
+    const ids = (value: unknown, where: string) => { const list = entries(value, where, MAX_VIEW_ELEMENTS); return list.every(ref) ? [...new Set(list)] : bad(where); };
     const models = isRecord(value.models) ? value.models : {};
     view.models = { visible: ids(models.visible, 'models.visible') };
     if (models.hidden !== undefined) view.models.hidden = ids(models.hidden, 'models.hidden');
@@ -145,10 +168,9 @@ export function parseHostSavedView(value: unknown): HostSavedView {
   if (value.hidden !== undefined) view.hidden = elements(value.hidden, 'hidden');
   if (value.isolated !== undefined) view.isolated = elements(value.isolated, 'isolated');
   if (value.section !== undefined) {
-    const planes = isRecord(value.section) ? value.section.planes : undefined;
-    if (!Array.isArray(planes) || planes.length > MAX_VIEW_PLANES) bad('section.planes');
+    const planes = entries(isRecord(value.section) ? value.section.planes : undefined, 'section.planes', MAX_VIEW_PLANES);
     view.section = {
-      planes: (planes as unknown[]).map((plane, i) => {
+      planes: planes.map((plane, i) => {
         if (!isRecord(plane)) return bad(`section.planes[${i}]`);
         return { location: vec3(plane.location, `section.planes[${i}].location`), direction: vec3(plane.direction, `section.planes[${i}].direction`, true) };
       }),

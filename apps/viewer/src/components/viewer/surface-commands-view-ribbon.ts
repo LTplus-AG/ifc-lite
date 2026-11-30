@@ -6,6 +6,8 @@
 import { BookmarkPlus, LocateFixed, Move, RotateCcw, RotateCw, ZoomIn, ZoomOut } from 'lucide-react';
 import { Spatial } from '@/icons';
 import { useViewerStore } from '@/store';
+import { resolve as t } from '@/i18n/registry';
+import { toast } from '@/components/ui/toast-store';
 import { hostViewSaveAvailable, saveViewFromCommand } from '@/lib/host-view/host-view-bridge';
 import type { CameraCommandId } from './toolbar/camera-commands';
 import type { SurfaceCommandDefinition, SurfaceCommandState } from './surface-commands';
@@ -26,7 +28,13 @@ export const RIBBON_VIEW_SURFACE_COMMANDS: readonly (SurfaceCommandDefinition & 
     // Ribbon only: the View tab shows it only while a host listens; a palette row would be there without a host.
     surfaces: ['ribbon'],
     enabled: () => hostViewSaveAvailable(),
-    run: () => { void saveViewFromCommand(); },
+    // The saved-view chunk can fail to load (a network error, a deploy that replaced it): a failed save, said so.
+    run: () => {
+      saveViewFromCommand().catch((err: unknown) => {
+        console.error('[host view] Save view failed', err);
+        toast.error(t('ribbon.view.saveHostViewFailed', { reason: err instanceof Error ? err.message : String(err) }));
+      });
+    },
   },
   {
     id: 'view:centreline', labelKey: 'ribbon.view.centreline',

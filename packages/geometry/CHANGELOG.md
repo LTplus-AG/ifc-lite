@@ -1,5 +1,13 @@
 # @ifc-lite/geometry
 
+## 9.0.1
+
+### Patch Changes
+
+- [#11907](https://github.com/LTplus-AG/ifc-lite/pull/11907) [`a217848`](https://github.com/LTplus-AG/ifc-lite/commit/a217848a4dc9870299308f78f7cde98caa06d0db) Thanks [@louistrue](https://github.com/louistrue)! - A compact mesh decoded back to f32 (a page group moved to the bucket path, or a consumer reading its arrays) shares a vertex between corners that read the same record and the same normal, instead of returning three vertices per triangle. Positions and normals are unchanged, so it shades and picks the same, but it no longer takes more memory than its f32 source did. Records from encoders without orientation modes still decode unwelded.
+- Updated dependencies [[`a217848`](https://github.com/LTplus-AG/ifc-lite/commit/a217848a4dc9870299308f78f7cde98caa06d0db)]:
+  - @ifc-lite/wasm@14.0.1
+
 ## 9.0.0
 
 ### Major Changes

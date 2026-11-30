@@ -198,3 +198,76 @@ test('#11991 renaming an element after Load re-evaluates Name matches', async ()
   await waitFor(() => !/Latest: 21.5/.test(ui.textContent ?? ''), 'the series no longer matches the renamed element');
   assert.match(ui.textContent ?? '', /Unmatched series \(1\)/);
 });
+
+const guid = (n: number) => String(n).padStart(22, '0');
+const spaceModel = `ISO-10303-21;
+HEADER;FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');FILE_NAME('t.ifc','2026-01-01T00:00:00',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;
+DATA;
+#1=IFCPROJECT('${guid(1)}',$,'P',$,$,$,$,$,$);
+#2=IFCSITE('${guid(2)}',$,'S',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);
+#3=IFCBUILDING('${guid(3)}',$,'B',$,$,$,$,$,.ELEMENT.,$,$,$);
+#4=IFCBUILDINGSTOREY('${guid(4)}',$,'L1',$,$,$,$,$,.ELEMENT.,$);
+#5=IFCSPACE('${guid(5)}',$,'Office',$,$,$,$,$,.ELEMENT.,.INTERNAL.,$);
+#6=IFCSENSOR('${guid(6)}',$,'T-in-office',$,$,$,$,$,.TEMPERATURESENSOR.);
+#7=IFCSENSOR('${guid(7)}',$,'T-on-storey',$,$,$,$,$,.TEMPERATURESENSOR.);
+#9=IFCSENSOR('${guid(9)}',$,'T-no-series',$,$,$,$,$,.TEMPERATURESENSOR.);
+#8=IFCSPACE('${guid(8)}',$,'Empty room',$,$,$,$,$,.ELEMENT.,.INTERNAL.,$);
+#10=IFCRELAGGREGATES('${guid(10)}',$,$,$,#1,(#2));
+#11=IFCRELAGGREGATES('${guid(11)}',$,$,$,#2,(#3));
+#12=IFCRELAGGREGATES('${guid(12)}',$,$,$,#3,(#4));
+#13=IFCRELAGGREGATES('${guid(13)}',$,$,$,#4,(#5,#8));
+#14=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid(14)}',$,$,$,(#6,#9),#5);
+#15=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid(15)}',$,$,$,(#7),#4);
+ENDSEC;
+END-ISO-10303-21;
+`;
+
+test('#11992 selecting an IfcSpace also lists readings of sensors contained in it', async () => {
+  const parsed = await new IfcParser().parseColumnar(new TextEncoder().encode(spaceModel).buffer);
+  const idOf = (n: number) => parsed.entities.getExpressIdByGlobalId(guid(n))!;
+  const model = { ...fixtureModel('building'), ifcDataStore: parsed, maxExpressId: 20 };
+  useViewerStore.setState({ ...fixtureModels(model), selectedEntityId: idOf(5), mutationViews: new Map() });
+  const row = (n: number, value: string) => `,,0,2026-10-24T10:00:00.000000001Z,${value},environment,temperature,${guid(n)}\n`;
+  globalThis.fetch = async () => new Response(',result,table,_time,_value,_measurement,_field,ifc_guid\n' + row(5, '20') + row(6, '23.5') + row(7, '31'));
+  const ui = render(<InfluxPanel />);
+  const inputs = ui.querySelectorAll('input');
+  ['http://localhost:8086', 'spike', 'monitoring', 'environment', 'temperature', 'ifc_guid'].forEach((value, index) => type(inputs[index], value));
+  type(inputs[7], 'valid-token-11992');
+  click(ui.querySelector('button')!);
+  await waitFor(() => /Sensors in this space \(2\)/.test(ui.textContent ?? ''), 'contained sensor readings');
+  const text = ui.textContent ?? '';
+  assert.match(text, /Office/);
+  assert.match(text, /T-in-office/);
+  assert.match(text, /Latest: 23.5/);
+  assert.match(text, /Without a unique reading: 1/, 'a contained sensor with no series is counted, not dropped');
+  assert.doesNotMatch(text, /T-on-storey/, 'a sensor on the storey is not inside the space');
+  assert.doesNotMatch(text, /Latest: 31/);
+
+  // A space with no sensors shows no sensor section; selecting a sensor shows only its own reading.
+  act(() => useViewerStore.setState({ selectedEntityId: idOf(8) }));
+  assert.doesNotMatch(ui.textContent ?? '', /Sensors in this space/);
+  act(() => useViewerStore.setState({ selectedEntityId: idOf(6) }));
+  assert.doesNotMatch(ui.textContent ?? '', /Sensors in this space/);
+  assert.match(ui.textContent ?? '', /Latest: 23.5/);
+});
+
+test('#11992 deleting a contained sensor refreshes the list without reselecting', async () => {
+  const parsed = await new IfcParser().parseColumnar(new TextEncoder().encode(spaceModel).buffer);
+  const idOf = (n: number) => parsed.entities.getExpressIdByGlobalId(guid(n))!;
+  const model = { ...fixtureModel('building'), ifcDataStore: parsed, maxExpressId: 20 };
+  const view = new MutablePropertyView(null, 'building');
+  useViewerStore.setState({ ...fixtureModels(model), selectedEntityId: idOf(5), mutationViews: new Map([['building', view]]) });
+  const row = (n: number, value: string) => `,,0,2026-10-24T10:00:00.000000001Z,${value},environment,temperature,${guid(n)}\n`;
+  globalThis.fetch = async () => new Response(',result,table,_time,_value,_measurement,_field,ifc_guid\n' + row(6, '23.5') + row(9, '24'));
+  const ui = render(<InfluxPanel />);
+  const inputs = ui.querySelectorAll('input');
+  ['http://localhost:8086', 'spike', 'monitoring', 'environment', 'temperature', 'ifc_guid'].forEach((value, index) => type(inputs[index], value));
+  type(inputs[7], 'valid-token-11992b');
+  click(ui.querySelector('button')!);
+  await waitFor(() => /Sensors in this space \(2\)/.test(ui.textContent ?? ''), 'both contained sensors');
+  view.deleteEntity(idOf(6));
+  await act(async () => { useViewerStore.setState({ mutationVersion: useViewerStore.getState().mutationVersion + 1 }); });
+  await waitFor(() => /Sensors in this space \(1\)/.test(ui.textContent ?? ''), 'list after the delete');
+  assert.doesNotMatch(ui.textContent ?? '', /T-in-office/);
+  assert.match(ui.textContent ?? '', /T-no-series/);
+});

@@ -79,8 +79,10 @@ pub(super) fn collect(
     let storeys = storey_spans
         .iter()
         // A storey a later record of the same id shadows (#7682) is not the
-        // record the id names, nor one the data model reports.
-        .filter(|&&(id, start, end)| index.span(id) == Some((start, end)))
+        // record the id names, nor one the data model reports. Starts only:
+        // two records cannot share one, and an injected index may end a span
+        // differently.
+        .filter(|&&(id, start, _)| index.span(id).is_some_and(|(at, _)| at == start))
         .filter_map(|&(_, start, end)| {
             // At its own bytes, never through the id cache, as in
             // `material_rows::association_rows`.

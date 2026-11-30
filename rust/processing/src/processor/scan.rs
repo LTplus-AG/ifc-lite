@@ -51,6 +51,7 @@ pub(super) struct ScanOutput {
     pub(super) georeferencing_candidates: Vec<(u32, IfcType)>,
     /// #1623 don't-bake plan: representation map => (occurrences, min mapped-item id).
     pub(super) mapped_item_plan: FxHashMap<u32, (u32, u32)>,
+    /// The bootstrap's and the model structure's scan-time state.
     pub(super) quick: Option<QuickCollector>,
     pub(super) total_entities: usize,
     pub(super) site_entity_pos: Option<(usize, usize)>,
@@ -96,11 +97,10 @@ pub(super) fn scan_entities(
         // The min-id occurrence is the deterministic template that materializes; the
         // rest instance against it. Filtered to count >= 2 after the scan.
         mapped_item_plan: FxHashMap::default(),
-        // Also for `Features::model_structure`: the collector already sees
-        // every spatial record, so it picks up the storeys there and the scan
-        // loop itself carries no storey test (perf ratchet, #12097).
-        quick: (req.features.quick_metadata_bootstrap || req.features.model_structure)
-            .then(QuickCollector::new),
+        quick: QuickCollector::for_features(
+            req.features.quick_metadata_bootstrap,
+            req.features.model_structure,
+        ),
         total_entities: 0,
         site_entity_pos: None,
         building_entity_pos: None,

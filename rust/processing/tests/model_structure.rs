@@ -12,7 +12,7 @@ use common::entry_trace::result_digest;
 use ifc_lite_processing::data_model::extract_data_model;
 use ifc_lite_processing::{
     process, BuildingStorey, Features, FrameEvent, MeshData, ModelStructure, ProcessingRequest,
-    ProcessingSink,
+    ProcessingSink, QuickMetadataBootstrap,
 };
 
 /// Millimetre units; site at +1000, building +500 on it, storeys on the
@@ -29,6 +29,7 @@ const FIXTURES: &[&str] = &[
 
 #[derive(Debug, PartialEq)]
 enum Seen {
+    Bootstrap,
     Frame,
     Structure,
     Batch,
@@ -41,6 +42,9 @@ struct Collect {
 }
 
 impl ProcessingSink for Collect {
+    fn on_bootstrap(&mut self, _bootstrap: &QuickMetadataBootstrap) {
+        self.seen.push(Seen::Bootstrap);
+    }
     fn on_frame(&mut self, _frame: &FrameEvent) {
         self.seen.push(Seen::Frame);
     }
@@ -235,7 +239,7 @@ fn a_duplicated_relationship_id_resolves_as_the_index_does() {
     assert_eq!(elements_with(&structure, "Concrete"), [80], "the shadowed #300 relationship still counts");
 }
 
-/// The same rule for a storey: a later `#70` (an `IfcMaterial`, which `#303`
+/// The same rule for a storey (#7682): a later `#70` (an `IfcMaterial`, which `#303`
 /// associates) is the record the id names. The shadowed storey neither hides
 /// it through the id cache nor is reported, as the data model does not report
 /// it. `rows_match_the_data_model` also runs it.
@@ -250,4 +254,22 @@ fn a_duplicated_storey_id_does_not_hide_the_record_the_index_names() {
     assert_eq!(elements_with(&structure, "Glass"), [81]);
     let ids: Vec<u32> = structure.storeys.iter().map(|s| s.express_id).collect();
     assert_eq!(ids, [50, 60], "the shadowed #70 is not a storey");
+}
+
+/// The model structure and the quick bootstrap share their scan-time state
+/// (#12097); each event still fires only when its own flag asks for it.
+#[test]
+fn the_structure_and_the_bootstrap_each_fire_only_when_asked() {
+    for (bootstrap, structure) in [(false, true), (true, false), (true, true)] {
+        let mut sink = Collect::default();
+        let features = Features::default().quick_metadata_bootstrap(bootstrap).model_structure(structure);
+        process(MM_MODEL.as_bytes(), &ProcessingRequest::full_pass().features(features), &mut sink);
+        let count = |what: Seen| sink.seen.iter().filter(|s| **s == what).count();
+        assert_eq!(count(Seen::Bootstrap), usize::from(bootstrap), "bootstrap {bootstrap}, structure {structure}");
+        assert_eq!(count(Seen::Structure), usize::from(structure), "bootstrap {bootstrap}, structure {structure}");
+        if structure {
+            let ids: Vec<u32> = sink.structure.as_ref().unwrap().storeys.iter().map(|s| s.express_id).collect();
+            assert_eq!(ids, [50, 60, 70], "bootstrap {bootstrap}");
+        }
+    }
 }

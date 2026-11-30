@@ -124,10 +124,9 @@ export async function startLocalBcfServer(options: LocalBcfQuirks & { port?: num
   const speaks30 = versions.includes('3.0');
   let topicOrdinal = 0;
   // 2.1 serves /auth and /current-user under its version segment; 3.0 leaves them to the Foundation API.
-  const identityPaths = (resource: 'auth' | 'current-user'): string[] => [
-    ...(versions.includes('2.1') ? [`/bcf/2.1/${resource}`] : []),
-    ...(speaks30 ? [`/foundation/1.0/${resource}`] : []),
-  ];
+  const identityRoots = [...(versions.includes('2.1') ? ['/bcf/2.1'] : []), ...(speaks30 ? ['/foundation/1.0'] : [])];
+  const authPaths = new Set(identityRoots.map(root => `${root}/auth`));
+  const currentUserPaths = new Set(identityRoots.map(root => `${root}/current-user`));
   const kept = (fields: Record<string, unknown>): Record<string, unknown> =>
     options.statusOnlyForTypes && !options.statusOnlyForTypes.includes(String(fields.topic_type))
       ? options.droppedStatus === 'omit' ? (({ topic_status: _dropped, ...kept }) => kept)(fields) : { ...fields, topic_status: null }
@@ -163,7 +162,7 @@ export async function startLocalBcfServer(options: LocalBcfQuirks & { port?: num
     const method = request.method ?? 'GET';
     if ((method === 'POST' || method === 'PUT') && url.pathname.includes('/topics')) state.receivedWriteAttempts += 1;
     if (method === 'OPTIONS') { response.writeHead(204); response.end(); return; }
-    if (identityPaths('auth').includes(url.pathname)) {
+    if (authPaths.has(url.pathname)) {
       json(response, { oauth2_auth_url: `${baseUrl}/oauth/authorize`, oauth2_token_url: `${baseUrl}/oauth/token` }); return;
     }
     if (url.pathname === '/bcf/versions') { json(response, { versions: versions.map(version_id => ({ version_id })) }); return; }
@@ -180,7 +179,7 @@ export async function startLocalBcfServer(options: LocalBcfQuirks & { port?: num
     if (!anonymousAllowed && (!state.tokenValid || request.headers.authorization !== `Bearer ${token}`)) {
       json(response, { message: options.echoWriteToken ? `Server echoed ${token}` : 'Local test token rejected' }, 401); return;
     }
-    if (identityPaths('current-user').includes(url.pathname)) {
+    if (currentUserPaths.has(url.pathname)) {
       json(response, { id: LOCAL_BCF_USER, name: 'Local coordinator' }); return;
     }
     const project = { project_id: LOCAL_BCF_PROJECT, name: 'Local coordination',

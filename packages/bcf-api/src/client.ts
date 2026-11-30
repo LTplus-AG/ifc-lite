@@ -3,12 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import {
-  apiBaseUrlFor,
   FoundationApiClient,
-  findApiVersion,
+  findFoundationApiBaseUrl,
   type FoundationApiClientOptions,
   type FoundationRequestOptions,
-  type FoundationVersion,
 } from '@ifc-lite/opencde-foundation';
 import type {
   BcfApiVersion,
@@ -44,31 +42,21 @@ export interface BcfApiClientOptions extends FoundationApiClientOptions {
   version?: string;
 }
 
+/** What a client speaks when not told otherwise, and what negotiation falls back to. */
+export const DEFAULT_BCF_VERSION = '2.1';
+
 /**
- * Where a BCF server's Foundation API lives. BCF API 3.0 paths sit at
- * `/bcf/{version}` and Foundation API paths at `/foundation/...` under the
- * same server base, so a base ending in `/bcf` names that server base; any
- * other base gives no such hint and falls back to its origin.
+ * The server base a BCF base URL sits under. BCF API paths are
+ * `/bcf/{version}` and Foundation API paths `/foundation/...` under the same
+ * server base, so a base ending in `/bcf` names it; any other base does not
+ * say, and `undefined` is returned.
  */
-export function bcfFoundationRoot(baseUrl: string): string {
-  if (baseUrl.endsWith('/bcf')) return baseUrl.slice(0, -'/bcf'.length);
-  try {
-    return new URL(baseUrl).origin;
-  } catch {
-    return baseUrl;
-  }
+export function bcfServerRoot(baseUrl: string): string | undefined {
+  return baseUrl.endsWith('/bcf') ? baseUrl.slice(0, -'/bcf'.length) : undefined;
 }
 
 /** Foundation API version BCF API 3.0 was released against; used when the server does not say. */
 const FOUNDATION_FALLBACK_VERSION = '1.0';
-
-function sameOrigin(a: string, b: string): boolean {
-  try {
-    return new URL(a).origin === new URL(b).origin;
-  } catch {
-    return false;
-  }
-}
 
 /**
  * Per-request transport controls. A write rejected after dispatch (abort,
@@ -106,7 +94,7 @@ export class BcfApiClient extends FoundationApiClient {
   private foundationBase?: string;
 
   constructor(options: BcfApiClientOptions) {
-    super({ ...options, version: options.version ?? '2.1', errorLabel: 'BCF', errorNamespace: 'Bcf' });
+    super({ ...options, version: options.version ?? DEFAULT_BCF_VERSION, errorLabel: 'BCF', errorNamespace: 'Bcf' });
   }
 
   /** OAuth2 discovery document: `/bcf/2.1/auth`, or the Foundation API's `/auth` on 3.0. */
@@ -297,26 +285,17 @@ export class BcfApiClient extends FoundationApiClient {
   }
 
   /**
-   * The Foundation API base from `/foundation/versions` (Foundation API
-   * §2.1), or `/foundation/1.0` when the server does not list one. Only a
-   * listing that was read is cached, so a failed lookup is retried on the
-   * next call. A relocated `api_base_url` is followed only on the same
-   * origin, since `/current-user` carries the access token.
+   * The Foundation API base the server lists (anonymously, it is public),
+   * or `/foundation/1.0` when it lists none. Only a listed base is cached,
+   * so a failed lookup is retried on the next call. A base not ending in
+   * `/bcf` names no server base, so its origin is used.
    */
   private async foundationBaseUrl(): Promise<string> {
     if (this.foundationBase !== undefined) return this.foundationBase;
-    const root = bcfFoundationRoot(this.baseUrl);
-    const fallback = `${root}/foundation/${FOUNDATION_FALLBACK_VERSION}`;
-    let listing: { versions?: FoundationVersion[] };
-    try {
-      listing = await this.requestJson<{ versions?: FoundationVersion[] }>(`${root}/foundation/versions`);
-    } catch {
-      return fallback;
-    }
-    const entry = findApiVersion(listing.versions ?? [], 'foundation');
-    const relocated = entry ? apiBaseUrlFor(root, entry) : fallback;
-    this.foundationBase = sameOrigin(relocated, root) ? relocated : fallback;
-    return this.foundationBase;
+    const root = bcfServerRoot(this.baseUrl) ?? new URL(this.baseUrl).origin;
+    const listed = await findFoundationApiBaseUrl({ baseUrl: root, fetchFn: this.fetchFn });
+    if (listed !== undefined) this.foundationBase = listed;
+    return listed ?? `${root}/foundation/${FOUNDATION_FALLBACK_VERSION}`;
   }
 
   private topicPath(projectId: string, topicGuid: string): string {

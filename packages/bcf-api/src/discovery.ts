@@ -5,14 +5,11 @@
 /** Resolving what a user typed into the base URL of a BCF API service. */
 
 import { getFoundationVersions, resolveApiBaseUrl } from '@ifc-lite/opencde-foundation';
-import { BcfApiClient, normalizeBcfBaseUrl } from './client.js';
+import { BcfApiClient, bcfServerRoot, DEFAULT_BCF_VERSION, normalizeBcfBaseUrl } from './client.js';
 import type { BcfAuthInfo, FetchLike } from './types.js';
 
 /** BCF API versions this client speaks, most preferred first. */
 const SUPPORTED_BCF_VERSIONS = ['3.0', '2.1'];
-
-/** What a server that lists no supported version is spoken to as, as before negotiation existed. */
-const DEFAULT_BCF_VERSION = '2.1';
 
 export interface NegotiateBcfVersionOptions {
   /** Base URL up to but excluding the version segment, e.g. `https://example.com/bcf`. */
@@ -35,12 +32,12 @@ async function listedBcfVersions(baseUrl: string, fetchFn: FetchLike | undefined
   } catch {
     // No BCF listing here (404, an SPA's HTML, CORS); try the Foundation one.
   }
-  // `/foundation` sits beside `/bcf` under the server base. A base not
-  // ending in `/bcf` says nothing about where that is, and guessing its
-  // origin would match a server's 3.0 entry to a base it does not serve.
-  if (!baseUrl.endsWith('/bcf')) return [];
+  // Guessing a server base for a base not ending in `/bcf` would match the
+  // server's 3.0 entry to a base it does not serve.
+  const root = bcfServerRoot(baseUrl);
+  if (root === undefined) return [];
   try {
-    const versions = await getFoundationVersions({ baseUrl: baseUrl.slice(0, -'/bcf'.length), fetchFn });
+    const versions = await getFoundationVersions({ baseUrl: root, fetchFn });
     return versions.filter((entry) => entry.api_id === 'bcf').map((entry) => entry.version_id);
   } catch {
     // Neither listing answered: the caller falls back to the default version.

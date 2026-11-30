@@ -88,6 +88,35 @@ export function findApiVersion(
 }
 
 /**
+ * Base URL of the Foundation API itself (`https://host/foundation/1.0`), as
+ * the server's `/foundation/versions` lists it, for the OpenCDE APIs that
+ * leave `/auth` and `/current-user` to it (BCF API 3.0). Returns `undefined`
+ * when the listing is unavailable or names no `foundation` entry, for the
+ * caller to apply its own default. A relocated `api_base_url` is accepted
+ * only on the server's own origin: `/current-user` is sent the access token.
+ */
+export async function findFoundationApiBaseUrl(
+  options: FoundationVersionsOptions,
+): Promise<string | undefined> {
+  let versions: FoundationVersion[];
+  try {
+    versions = await getFoundationVersions(options);
+  } catch {
+    // No listing (404, an SPA's HTML, CORS): the caller's default applies.
+    return undefined;
+  }
+  const entry = findApiVersion(versions, 'foundation');
+  if (!entry) return undefined;
+  const base = apiBaseUrlFor(options.baseUrl, entry);
+  try {
+    return new URL(base).origin === new URL(normalizeApiBaseUrl(options.baseUrl)).origin ? base : undefined;
+  } catch {
+    // An unparseable relocation is no safer to follow than a foreign one.
+    return undefined;
+  }
+}
+
+/**
  * Resolve the base URL to use for `apiId` from a `/foundation/versions`
  * entry: its own `api_base_url` when the server relocated the API, otherwise
  * `{serverBaseUrl}/{apiId}/{version_id}` (Foundation API §2.1: `api_base_url`

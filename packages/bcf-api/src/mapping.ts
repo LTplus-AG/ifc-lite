@@ -248,8 +248,7 @@ export function extensionsFromApi(dto: BcfExtensionsDto): BCFExtensions | undefi
     topicStatuses: orUndefined(dto.topic_status),
     priorities: orUndefined(dto.priority),
     topicLabels: orUndefined(dto.topic_label),
-    // 2.1 names the assignable users `user_id_type`, 3.0 `users`.
-    users: orUndefined(dto.users ?? dto.user_id_type),
+    users: orUndefined(dto.user_id_type),
     stages: orUndefined(dto.stage),
   };
   // Array.isArray, not a truthiness check: each value is string[] | undefined,

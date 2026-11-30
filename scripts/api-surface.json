@@ -8574,6 +8574,7 @@
     "fetchAndValidate: function",
     "fetchJson: function",
     "findApiVersion: function",
+    "findFoundationApiBaseUrl: function",
     "getFoundationVersions: function",
     "normalizeApiBaseUrl: function",
     "refreshAccessToken: function",

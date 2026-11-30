@@ -248,6 +248,8 @@ describe('BcfApiClient on BCF API 3.0', () => {
       'https://host/foundation/1.1/auth',
       'https://host/bcf/3.0/projects',
     ]);
+    // The listing is public and read without the token; the identity request carries it.
+    expect(new Headers(requests[0].init?.headers).get('Authorization')).toBeNull();
     expect(new Headers(requests[1].init?.headers).get('Authorization')).toBe('Bearer tok');
   });
 

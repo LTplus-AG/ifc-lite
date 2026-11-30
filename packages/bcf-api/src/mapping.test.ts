@@ -305,10 +305,6 @@ describe('extensionsFromApi', () => {
     });
   });
 
-  it("reads BCF API 3.0's `users` vocabulary", () => {
-    expect(extensionsFromApi({ users: ['bob@example.com'] })).toEqual({ users: ['bob@example.com'] });
-  });
-
   it('returns undefined for an empty extensions document', () => {
     expect(extensionsFromApi({})).toBeUndefined();
     expect(extensionsFromApi({ topic_type: [] })).toBeUndefined();

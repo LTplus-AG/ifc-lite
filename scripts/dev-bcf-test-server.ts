@@ -8,11 +8,12 @@ import { startLocalBcfServer, LOCAL_BCF_PROJECT, LOCAL_BCF_TOKEN } from '../apps
 // `--bcf-versions 2.1,3.0` serves both API versions (the viewer negotiates 3.0); default 2.1 only.
 const flag = process.argv.indexOf('--bcf-versions');
 const requested = flag === -1 ? ['2.1'] : (process.argv[flag + 1] ?? '').split(',').map(version => version.trim());
-const bcfVersions = requested.filter((version): version is '2.1' | '3.0' => version === '2.1' || version === '3.0');
-if (bcfVersions.length === 0 || bcfVersions.length !== requested.length) {
+const isBcfVersion = (version: string): version is '2.1' | '3.0' => version === '2.1' || version === '3.0';
+if (requested.length === 0 || !requested.every(isBcfVersion)) {
   console.error('--bcf-versions takes a comma-separated list of 2.1 and 3.0');
   process.exit(2);
 }
+const bcfVersions = requested.filter(isBcfVersion);
 const server = await startLocalBcfServer({ bcfVersions });
 console.log(`Local BCF test URL: ${server.baseUrl} (BCF API ${bcfVersions.join(', ')})`);
 console.log(`Local project ID: ${LOCAL_BCF_PROJECT}`);

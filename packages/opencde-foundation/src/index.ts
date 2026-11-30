@@ -30,6 +30,7 @@ export {
 export {
   apiBaseUrlFor,
   findApiVersion,
+  findFoundationApiBaseUrl,
   getFoundationVersions,
   resolveApiBaseUrl,
   type FoundationVersionsOptions,

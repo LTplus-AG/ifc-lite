@@ -27,6 +27,9 @@ describe('checkOutFlag refuses an --out that is not a path', () => {
   it('a following flag is not swallowed as the path', () => {
     expect(check([model, '--format', 'csv', '--out', '--type', 'IfcWall'])).toMatch(/followed by --type/);
   });
+  it('a following short flag is not swallowed as the path either', () => {
+    expect(check([model, '--format', 'csv', '--out', '-v'])).toMatch(/followed by -v/);
+  });
   it('a trailing --out', () => {
     expect(check([model, '--format', 'csv', '--out'])).toMatch(/last argument/);
   });

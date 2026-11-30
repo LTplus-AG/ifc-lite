@@ -36,6 +36,6 @@ export function checkOutFlag(args: string[]): string | null {
   }
   const value = args[outIndexes[0] + 1];
   if (value === undefined) return '--out needs a file path, but it is the last argument.';
-  if (value.startsWith('--')) return `--out needs a file path, but is followed by ${value}.`;
+  if (value.startsWith('-')) return `--out needs a file path, but is followed by ${value}.`;
   return null;
 }

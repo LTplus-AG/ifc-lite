@@ -112,7 +112,8 @@ export function getClashRunDocumentV2JsonSchema(): Schema {
   const finding = (schema.properties.findings as { items: { properties: { review: Schema & { properties: Record<string, unknown> } } } }).items;
   const review = finding.properties.review;
   review.properties.disposition = { enum: ['ignored'] };
-  review.anyOf = [{ not: { required: ['disposition'] } }, { properties: { status: { const: 'accepted' } } }];
+  // `disposition` is declared beside its `required`, so the schema compiles under ajv's strict mode (`strictRequired`).
+  review.anyOf = [{ not: { properties: { disposition: true }, required: ['disposition'] } }, { properties: { status: { const: 'accepted' } } }];
   v2Schema = schema;
   return schema;
 }

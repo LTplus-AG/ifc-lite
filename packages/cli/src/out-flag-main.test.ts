@@ -10,6 +10,10 @@
  *   leave `x.ifc` looking like the path.
  * - `georef m.ifc --out -h` must still print georef's own help: georef answers
  *   `--help` itself, so `main()` reaches the `--out` check with `-h` in argv.
+ * - `--out=x.csv` is `--out x.csv`; `--out=` is an empty path and refused.
+ * - `ext keygen --out k` is accepted: `ext` reads `--out` in a module it hands
+ *   the subcommand to, and was missing from the list of commands that take it.
+ * - `convert --out new.ifc m.ifc` reads m.ifc: the `--out` value is never the model.
  */
 
 import { describe, it, expect } from 'vitest';
@@ -54,5 +58,27 @@ describe('main() applies the --out rule to what the user typed (#12143)', () => 
     // georef's own page (GEOREF_HELP), not the global help that also lists georef.
     expect(result.stdout).toMatch(/read and write georeferencing/);
     expect(result.stdout).not.toMatch(/BIM toolkit for the terminal/);
+  }, 90_000);
+
+  it('--out=path is --out path, and --out= is an empty path', () => {
+    const written = run('export', SAMPLE, '--format=csv', '--out=walls.csv');
+    expect(written.status, written.stderr).toBe(0);
+    expect(written.written).toEqual(['walls.csv']);
+    const empty = run('export', SAMPLE, '--format=csv', '--out=');
+    expect(empty.status).toBe(1);
+    expect(empty.stderr).toMatch(/--out needs a file path, but it is empty/);
+  }, 90_000);
+
+  it('ext keygen takes its documented --out', () => {
+    const result = run('ext', 'keygen', '--out', 'k');
+    expect(result.stderr).not.toMatch(/has no --out/);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.written.sort()).toEqual(['k.private.iflk', 'k.public.iflk']);
+  }, 90_000);
+
+  it('an --out value written before the model is not read as the model', () => {
+    const result = run('convert', '--out', 'converted.ifc', SAMPLE, '--schema', 'IFC4');
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.written).toEqual(['converted.ifc']);
   }, 90_000);
 });

@@ -10,7 +10,7 @@
 import { writeFile } from 'node:fs/promises';
 import { logger } from '../logger.js';
 import { createHeadlessContext } from '../loader.js';
-import { getFlag, getAllFlags, hasFlag, fatal, printJson } from '../output.js';
+import { getFlag, getAllFlags, hasFlag, fatal, printJson, positionals } from '../output.js';
 import { numericFlag, orFatal, parseNumberText } from './number-flags.js';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { StepExporter } from '@ifc-lite/export';
@@ -40,8 +40,14 @@ Options:
   --list-storeys          List storeys (id, name, elevation) and exit
   --json                  Machine-readable output`;
 
+/** Flags that take a value: the value is never the model path (`--out x.ifc m.ifc`). */
+const GENERATE_SPACES_VALUE_FLAGS = new Set([
+  '--boundary', '--divider-type', '--height', '--min-area', '--name-pattern',
+  '--out', '--predefined-type', '--snap', '--storey', '--top-height',
+]);
+
 export async function generateSpacesCommand(args: string[]): Promise<void> {
-  const filePath = args.find((a) => !a.startsWith('-'));
+  const [filePath] = positionals(args, GENERATE_SPACES_VALUE_FLAGS);
   if (!filePath) fatal(USAGE);
 
   const out = getFlag(args, '--out');

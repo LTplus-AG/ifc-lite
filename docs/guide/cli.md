@@ -85,6 +85,9 @@ takes it, a missing path, a path that is really the next flag (`--out --type
 IfcWall`) and a second `--out` are refused with exit 1 before anything is
 written.
 
+Every long flag also takes the `--name=value` form (`--out=walls.csv`,
+`--format=csv`); a bare `--` ends the flags.
+
 ### Models in OCI registries
 
 Commands that read an IFC model (all but `view` and the IFCX `layer`/`ref`

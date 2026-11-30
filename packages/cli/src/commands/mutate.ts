@@ -11,7 +11,7 @@
 
 import { writeFile } from 'node:fs/promises';
 import { loadIfcFile, createHeadlessContext, scanCompletenessWarnings } from '../loader.js';
-import { getFlag, getAllFlags, hasFlag, fatal, printJson } from '../output.js';
+import { getFlag, getAllFlags, hasFlag, fatal, printJson, positionals } from '../output.js';
 import { createSourceMutationView } from './mutation-base.js';
 import { StepExporter } from '@ifc-lite/export';
 import { PropertyValueType, findAttribute, type IfcSchemaVersion } from '@ifc-lite/data';
@@ -135,8 +135,11 @@ export function missingEntityMessage(expressId: number, scanWarnings: readonly s
     `so #${expressId} may be one of them; fix the record in the source file and retry.`;
 }
 
+/** Flags that take a value: the value is never the model path (`--out x.ifc m.ifc`). */
+const MUTATE_VALUE_FLAGS = new Set(['--id', '--out', '--set', '--type', '--where']);
+
 export async function mutateCommand(args: string[]): Promise<void> {
-  const filePath = args.find(a => !a.startsWith('-'));
+  const [filePath] = positionals(args, MUTATE_VALUE_FLAGS);
   if (!filePath) fatal('Usage: ifc-lite mutate <file.ifc> --id <N> --set PsetName.PropName=Value --out output.ifc');
 
   const idStr = getFlag(args, '--id');

@@ -69,4 +69,12 @@ describe('lod --level 0 --json keeps stdout to one JSON document', () => {
     expect(written.schema).toBe('ifc-lite-geometry');
     expect(written.lod).toBe(0);
   }, CASE_TIMEOUT_MS);
+
+  it('an --out written before the model is not read as the model (#12144)', async () => {
+    outDir = mkdtempSync(join(tmpdir(), 'ifc-lite-lod-'));
+    const out = join(outDir, 'first.json');
+    await stdoutOf(['--out', out, SAMPLE_IFC, '--level', '0']);
+    const written = JSON.parse(readFileSync(out, 'utf8')) as { schema?: string; lod?: number };
+    expect(written.lod).toBe(0);
+  }, CASE_TIMEOUT_MS);
 });

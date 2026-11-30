@@ -15,15 +15,18 @@
  */
 
 import { writeFile } from 'node:fs/promises';
-import { getFlag, hasFlag, fatal, printJson, routeConsoleDiagnosticsToStderr } from '../output.js';
+import { getFlag, hasFlag, fatal, printJson, routeConsoleDiagnosticsToStderr, positionals } from '../output.js';
 import { readModelInput } from '../model-input.js';
 import { DemeshSession } from '@ifc-lite/export';
+
+/** Flags that take a value: the value is never the model path (`--out x.ifc m.ifc`). */
+const SIMPLIFY_VALUE_FLAGS = new Set(['--ids', '--level', '--out']);
 
 export async function simplifyCommand(args: string[]): Promise<void> {
   // stdout carries this command's payload, so redirect console diagnostics
   // BEFORE the first parse/geometry init (see the function's own docstring).
   routeConsoleDiagnosticsToStderr();
-  const filePath = args.find((a) => !a.startsWith('-'));
+  const [filePath] = positionals(args, SIMPLIFY_VALUE_FLAGS);
   if (!filePath) {
     fatal('Usage: ifc-lite simplify <file.ifc> --out light.ifc [--level 1..5] [--ids 1,2,3] [--json]');
   }

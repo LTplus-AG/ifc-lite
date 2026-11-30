@@ -21,7 +21,7 @@
 
 import { test, expect, type Page } from '@playwright/test';
 import { existsSync, readFileSync } from 'fs';
-import { dirname, join, relative, resolve } from 'path';
+import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -68,11 +68,11 @@ async function serveRuntime(page: Page): Promise<void> {
     if (url.endsWith('/ifc-lite.js')) {
       return route.fulfill({ contentType: 'text/javascript', body: wasmJs });
     }
+    // URL parsing has already collapsed any `..`, so the path stays in snippets/.
     const snippet = new URL(url).pathname.match(/^\/snippets\/(.+)$/);
     if (snippet) {
-      const path = resolve(WASM_PKG, 'snippets', snippet[1]);
-      const inside = !relative(join(WASM_PKG, 'snippets'), path).startsWith('..');
-      return inside && existsSync(path)
+      const path = join(WASM_PKG, 'snippets', snippet[1]);
+      return existsSync(path)
         ? route.fulfill({ contentType: 'text/javascript', body: readFileSync(path) })
         : route.fulfill({ status: 404, body: 'not found' });
     }

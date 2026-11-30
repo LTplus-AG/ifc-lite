@@ -12,7 +12,7 @@ impl SmlibWorker {
         }
         let solid = self.create_sweep(&recipe(), 3, 1, 4)?;
         let result = (|| {
-            // Absolute band on V = 1/6; band/10 as a relative accuracy is stricter still.
+            // Absolute tolerance on V = 1/6; the accuracy request is band/10.
             let band = 1e-6;
             let volume = self.volume(solid, band / 10.)?;
             if !self.is_manifold(solid)? || (volume - 1. / 6.).abs() > band {

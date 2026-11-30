@@ -120,6 +120,7 @@ export class HttpTransport {
   }
 
   listen(): Promise<void> {
+    this.sessions.reopen();
     return new Promise((resolve, reject) => {
       this.server.once('error', reject);
       this.server.listen(this.opts.port, this.opts.host ?? '0.0.0.0', () => resolve());
@@ -233,7 +234,11 @@ export class HttpTransport {
 
     const headers = eraHeaders(req);
     const route = classifyEra(message, headers);
-    if (route.era === 'rejected') return sendJson(res, route.httpStatus, route.response);
+    if (route.era === 'rejected') {
+      // A notification is never answered with a JSON-RPC body.
+      if (!isJsonRpcRequest(message)) { res.statusCode = route.httpStatus; res.end(); return; }
+      return sendJson(res, route.httpStatus, route.response);
+    }
     if (route.era === 'modern') {
       // A 2026-07-28 notification needs nothing from us: cancelling is closing the request's stream.
       if (!isJsonRpcRequest(message)) { res.statusCode = 202; res.end(); return; }

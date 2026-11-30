@@ -94,7 +94,12 @@ export class SessionTable {
     this.sessions.delete(id);
   }
 
-  /** Ends every session for good: a build that finishes afterwards is refused. */
+  /** Accepts sessions again after `close` (a transport that listens again). */
+  reopen(): void {
+    this.closed = false;
+  }
+
+  /** Ends every session: a build that finishes afterwards is refused until `reopen`. */
   close(): void {
     this.closed = true;
     for (const id of this.sessions.keys()) this.end(id);
@@ -119,7 +124,10 @@ export class SessionTable {
     if (server.sessionId !== id) return 'bad-factory';
     // The transport closed while the factory ran: never attach a server nothing will end.
     if (this.closed) return 'closed';
-    const session: Session = { id, server, scope, sseClients: new Set(), lastSeen: Date.now(), inFlight: 0, stateless };
+    // Reserved until the caller has resumed and marked it busy: resuming
+    // takes a microtask, in which another request's makeRoom could end it.
+    const session: Session = { id, server, scope, sseClients: new Set(), lastSeen: Date.now(), inFlight: 1, stateless };
+    setImmediate(() => { session.inFlight--; });
     server.attach(this.sinkFor(session));
     this.sessions.set(id, session);
     return session;

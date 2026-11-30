@@ -40,6 +40,8 @@ const BASE64_SUFFIX = '?=';
 /** An `Mcp-Name` value, Base64 sentinel decoded; undefined when the sentinel is not canonical Base64 of UTF-8. */
 function decodeName(raw: string): string | undefined {
   if (!(raw.startsWith(BASE64_PREFIX) && raw.endsWith(BASE64_SUFFIX))) return raw;
+  // '=?base64?=' overlaps prefix and suffix: not a sentinel.
+  if (raw.length < BASE64_PREFIX.length + BASE64_SUFFIX.length) return undefined;
   const b64 = raw.slice(BASE64_PREFIX.length, raw.length - BASE64_SUFFIX.length);
   const bytes = Buffer.from(b64, 'base64');
   if (bytes.toString('base64') !== b64) return undefined;

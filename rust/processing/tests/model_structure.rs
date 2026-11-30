@@ -126,6 +126,7 @@ fn rows_match_the_data_model() {
     let mut inputs: Vec<(String, Vec<u8>)> = FIXTURES.iter().map(|f| (f.to_string(), load(f))).collect();
     inputs.push(("mm model".into(), MM_MODEL.as_bytes().to_vec()));
     inputs.push(("duplicated relationship id".into(), with_records(DUPLICATED_RELATIONSHIP_ID).into_bytes()));
+    inputs.push(("duplicated storey id".into(), with_records(DUPLICATED_STOREY_ID).into_bytes()));
     for (name, content) in inputs {
         let structure = structure_of(&content);
         let model = extract_data_model(&content);
@@ -234,16 +235,19 @@ fn a_duplicated_relationship_id_resolves_as_the_index_does() {
     assert_eq!(elements_with(&structure, "Concrete"), [80], "the shadowed #300 relationship still counts");
 }
 
-/// The same rule for a storey: storey `#70` read through the id cache would
-/// hide the `IfcMaterial` a later `#70` declares, the record `#303` names.
+/// The same rule for a storey: a later `#70` (an `IfcMaterial`, which `#303`
+/// associates) is the record the id names. The shadowed storey neither hides
+/// it through the id cache nor is reported, as the data model does not report
+/// it. `rows_match_the_data_model` also runs it.
+const DUPLICATED_STOREY_ID: &str = "\
+#70=IFCMATERIAL('Glass',$,$);
+#303=IFCRELASSOCIATESMATERIAL('0ReLaSsOcIaTeS000000303',$,$,$,(#81),#70);
+";
+
 #[test]
 fn a_duplicated_storey_id_does_not_hide_the_record_the_index_names() {
-    let structure = structure_of(
-        with_records(
-            "#70=IFCMATERIAL('Glass',$,$);\n\
-#303=IFCRELASSOCIATESMATERIAL('0ReLaSsOcIaTeS000000303',$,$,$,(#81),#70);\n",
-        )
-        .as_bytes(),
-    );
+    let structure = structure_of(with_records(DUPLICATED_STOREY_ID).as_bytes());
     assert_eq!(elements_with(&structure, "Glass"), [81]);
+    let ids: Vec<u32> = structure.storeys.iter().map(|s| s.express_id).collect();
+    assert_eq!(ids, [50, 60], "the shadowed #70 is not a storey");
 }

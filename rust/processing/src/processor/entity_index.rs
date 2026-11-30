@@ -42,6 +42,15 @@ impl ProcessingIndex {
         decoder
     }
 
+    /// The span the index resolves `id` to: the last record declaring it (#7682).
+    pub(super) fn span(&self, id: u32) -> Option<(usize, usize)> {
+        match self {
+            Self::Hash(index) => index.spans.get(&id).copied(),
+            Self::Columnar(index) => index.lookup(id),
+            Self::Dense(index) => index.lookup(id),
+        }
+    }
+
     pub(super) fn install(&self, decoder: &mut EntityDecoder<'_>) {
         match self {
             Self::Hash(index) => {

@@ -78,9 +78,12 @@ pub(super) fn collect(
     let mut data = index.decoder(content);
     let storeys = storey_spans
         .iter()
+        // A storey a later record of the same id shadows (#7682) is not the
+        // record the id names, nor one the data model reports.
+        .filter(|&&(id, start, end)| index.span(id) == Some((start, end)))
         .filter_map(|&(_, start, end)| {
-            // At its own bytes, never through the id cache (#7682, as in
-            // `material_rows::association_rows`).
+            // At its own bytes, never through the id cache, as in
+            // `material_rows::association_rows`.
             let entity = data.decode_at_uncached(start, end).ok()?;
             // An absent ObjectPlacement would resolve to the identity; that
             // is no placement, not one at Z = 0. Column-major: Z is element 14.

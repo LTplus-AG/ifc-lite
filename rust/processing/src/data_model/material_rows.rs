@@ -167,7 +167,8 @@ pub(crate) fn extract_materials_from_spans(
     let budget = Budget::new(content_len);
     let mut rows = Vec::new();
     for (i, &span) in spans.iter().enumerate() {
-        // Bounded as `SplitDecoder` bounds a split: a relationship is read once.
+        // Bounded as `SplitDecoder` bounds a split: the cache holds the
+        // material records `resolve_material` follows, never the relationships.
         if i > 0 && i % CACHE_JOBS as usize == 0 {
             decoder.clear_entity_cache();
         }

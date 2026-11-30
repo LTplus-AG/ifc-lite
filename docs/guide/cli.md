@@ -655,6 +655,9 @@ ifc-lite lod model.ifc --level 1 --out model.glb --meta model.lod1.json
 ifc-lite lod model.ifc --level 1 --out model.glb --json
 ```
 
+With `--level 0` and no `--out`, `--json` prints just the LOD0 document on stdout;
+the summary is printed only when `--out` names where the document went.
+
 `LOD0` produces JSON with:
 - world-space bounding boxes
 - transforms

@@ -202,6 +202,7 @@ test('the walk covers every pnpm-workspace.yaml package glob', async () => {
   const { PARENTS } = await import('./check-publish-guards.mjs');
   const globs = readFileSync(join(HERE, '..', 'pnpm-workspace.yaml'), 'utf8')
     .split('\n')
+    // @source-text-assertion-ok config-data pin: the subject IS pnpm-workspace.yaml's package globs, which the walk must cover
     .map((l) => /^\s*-\s*'?([\w-]+)\/\*'?\s*$/.exec(l)?.[1])
     .filter(Boolean);
   assert.ok(globs.length > 0);

@@ -1,5 +1,17 @@
 # @ifc-lite/flow-nodes
 
+## 0.13.0
+
+### Minor Changes
+
+- [#11995](https://github.com/LTplus-AG/ifc-lite/pull/11995) [`e04d0e4`](https://github.com/LTplus-AG/ifc-lite/commit/e04d0e4514d26b129318316011364378c53c42ce) Thanks [@louistrue](https://github.com/louistrue)! - InfluxDB query selections accept an optional absolute `start` and `end` (RFC 3339) in place of the relative `minutes` lookback.
+
+### Patch Changes
+
+- Updated dependencies [[`136e57c`](https://github.com/LTplus-AG/ifc-lite/commit/136e57c5344406699a0ae715cf34ecf1b85c4c37), [`475783a`](https://github.com/LTplus-AG/ifc-lite/commit/475783a7941d4cf0b656214c8d702565e5de1b9d)]:
+  - @ifc-lite/ids@4.0.4
+  - @ifc-lite/ids-authoring@0.3.12
+
 ## 0.12.6
 
 ### Patch Changes

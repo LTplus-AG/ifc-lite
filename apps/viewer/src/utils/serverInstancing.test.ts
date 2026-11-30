@@ -162,3 +162,28 @@ test('a flat fallback mesh equals the decoder\'s own flat mesh for the row', () 
   assert.notEqual(mesh.positions, s.positions, 'the block is copied, never aliased');
   assert.equal(mesh.geometry_item_id, 5);
 });
+
+test('flat occurrences of a batch share three buffers, each with its own exact copy', () => {
+  // Below the gate: every occurrence stays flat. Rotated and unrotated ones mixed, two shapes.
+  const a = shape(Array.from({ length: 4 }, (_, i) => occ(100 + i, [i, 0, 0], i % 2 ? YAW : undefined)));
+  const b = shape([occ(200, [0, 5, 0], TILT), occ(201, [0, 6, 0])], {
+    vertex_start: 0, positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]), indices: new Uint32Array([0, 1, 2]),
+  });
+  const { flat } = new SharedShapeRouting().split([a, b]);
+  assert.equal(flat.length, 6);
+  for (const kind of ['positions', 'normals', 'indices'] as const) {
+    assert.equal(new Set(flat.map((m) => m[kind].buffer)).size, 1, `one ${kind} buffer for the batch, not one per occurrence`);
+  }
+  // Each copy is what occurrenceMesh alone produces for its row, and writing one leaves the others intact.
+  const expected = [...a.occurrences.map((o) => occurrenceMesh(a, o)), ...b.occurrences.map((o) => occurrenceMesh(b, o))];
+  flat.forEach((m, i) => {
+    assert.deepEqual(Array.from(m.positions), Array.from(expected[i].positions), `positions of ${m.express_id}`);
+    assert.deepEqual(Array.from(m.normals), Array.from(expected[i].normals), `normals of ${m.express_id}`);
+    assert.deepEqual(Array.from(m.indices), Array.from(expected[i].indices), `indices of ${m.express_id}`);
+  });
+  flat[1].positions.fill(-9); flat[1].indices.fill(9);
+  assert.deepEqual(Array.from(flat[0].positions), Array.from(expected[0].positions));
+  assert.deepEqual(Array.from(flat[2].positions), Array.from(expected[2].positions));
+  assert.deepEqual(Array.from(flat[2].indices), Array.from(expected[2].indices));
+  assert.deepEqual(Array.from(a.positions), Array.from(shape([]).positions), 'the shape block itself is never written');
+});

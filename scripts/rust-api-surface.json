@@ -718,6 +718,7 @@
     "entity_count": "external re-export",
     "escape_step_string": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "export_bos": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
+    "export_bos_with_footprints": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "export_csv": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "export_dfjson": "fn",
     "export_dfjson_with_stats": "fn",

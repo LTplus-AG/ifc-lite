@@ -459,9 +459,9 @@ The Rust `.bos` writer (feature `parquet-bos`) adds two columns to
 
 - `Footprint`: each element's outline seen from above, as WKB Polygon or
   MultiPolygon (2D, OGC-valid). Null for an entity without geometry, or
-  whose geometry has no area seen from above (a vertical surface without
-  thickness) or only slivers under 0.5 mm (these are counted in
-  `Metadata.json` warnings).
+  whose meshes cannot be exported (non-finite values, broken indices), have
+  no area seen from above (a vertical surface without thickness) or only
+  slivers under 0.5 mm (these are counted in `Metadata.json` warnings).
 - `FootprintBbox`: its `{xmin, ymin, xmax, ymax}` struct.
 
 The table then carries GeoParquet 1.1 `geo` metadata, so GeoParquet readers

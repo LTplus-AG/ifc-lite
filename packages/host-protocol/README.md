@@ -94,6 +94,7 @@ viewer.on('clash-decision', (decision) => console.log(decision.attribution));
 | `view.saved` | | `view-saved` |
 | `clash.run` | | `clash-run` |
 | `clash.decisions` | `apply-clash-decisions` | `clash-decision` |
+| `connection.resume` | | (numbers the events; see below) |
 
 ## The handshake (version 2)
 
@@ -133,6 +134,34 @@ A panel gets the mirror image: the viewer posts
 `{ source: 'ifc-lite-viewer', type: 'hello', protocol, capabilities, clashRuns }`
 with a port to the frame at exactly the frame's origin, and the panel answers
 on the port with `{ type: 'hello', protocol, wants? }`.
+
+## Resuming after the host page reloads
+
+Not every browser fires a port's `close` event, so the viewer cannot tell that
+a host page is gone until the reloaded page's hello replaces the connection.
+An event posted in that gap went to the dead port. With `connection.resume`
+(protocol 2.1) nothing is lost:
+
+```ts
+const viewer = await connectViewer({
+  viewer: frame.contentWindow!,
+  origin: 'https://viewer.example',
+  resumeFrom: JSON.parse(sessionStorage.getItem('viewer-resume') ?? 'null'),
+});
+window.addEventListener('pagehide', () => {
+  sessionStorage.setItem('viewer-resume', JSON.stringify(viewer.resumePoint));
+});
+```
+
+`connectViewer` asks for numbered events (`resume: true` in its hello; with
+`resumeFrom`, the point the previous page reached). The viewer answers with its
+`stream` and gives every event on the port a `seq`, from 1. It keeps the last
+64 events it posted; a hello that names a point of the same stream gets the
+newer ones again, each once and with its own number, right after the viewer's
+hello, filtered by the new connection's `wants`. A point of another stream (the
+viewer itself was reloaded) gets nothing. The connection drops an event at or
+before the last number it read, and keeps `resumePoint` current. A host that
+does not ask sees neither `stream` nor `seq`, so a 2.0 host is unchanged.
 
 ## Schemas
 

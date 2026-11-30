@@ -16,6 +16,7 @@
 import type { ClashRunDelivery } from '../clash.js';
 import type { EventPayloads, EventType, RequestPayloads, RequestResults, RequestType } from '../messages.js';
 import { readRequest } from '../requests.js';
+import { createEventLog } from '../resume.js';
 import { VIEWER_TAG } from '../v1.js';
 import type { PortLike, WindowLike } from '../transport.js';
 import { judgeHello, type HelloRefusal, type ViewerOffer } from '../v2.js';
@@ -59,6 +60,11 @@ export function fakeViewer(options: FakeViewerOptions = {}): FakeViewer {
   let port: PortLike | null = null;
   let connectionId: string | null = null;
   let wants: Capability[] | null = null;
+  /** Events posted on a port, numbered, for a host that resumes (as the viewer: resume.ts); and whether the open connection asked for numbers. */
+  const events = createEventLog();
+  const resumable = capabilities.includes('connection.resume');
+  let numbered = false;
+  const wanted = (capability: Capability) => capabilities.includes(capability) && (!wants || wants.includes(capability));
 
   const end = () => { if (port) { port.onmessage = null; port.close(); port = null; } };
   const serve = (open: PortLike) => {
@@ -97,8 +103,15 @@ export function fakeViewer(options: FakeViewerOptions = {}): FakeViewer {
       if (port) { port.postMessage({ type: 'bye' }); end(); }
       wants = verdict.wants;
       connectionId = verdict.connectionId;
-      offered.postMessage({ type: 'hello', protocol: { ...protocol }, capabilities: [...capabilities], clashRuns });
+      numbered = resumable && verdict.resume !== null;
+      offered.postMessage({ type: 'hello', protocol: { ...protocol }, capabilities: [...capabilities], clashRuns, ...(numbered ? { stream: events.stream } : {}) });
       serve(offered);
+      // The events the host's previous page missed, each once, with its own number.
+      if (numbered && verdict.resume !== true && verdict.resume !== null) {
+        for (const event of events.after(verdict.resume)) {
+          if (wanted(capabilityOf(event.type as EventType))) offered.postMessage({ type: event.type, payload: event.payload, seq: event.seq });
+        }
+      }
     },
   };
 
@@ -108,9 +121,9 @@ export function fakeViewer(options: FakeViewerOptions = {}): FakeViewer {
     log,
     get connected() { return port !== null; },
     emit(type, payload) {
-      const capability = capabilityOf(type);
-      if (!port || !capabilities.includes(capability) || (wants && !wants.includes(capability))) return;
-      port.postMessage({ type, payload });
+      if (!port || !wanted(capabilityOf(type))) return;
+      const seq = events.record(type, payload);
+      port.postMessage(numbered ? { type, payload, seq } : { type, payload });
     },
     offer() {
       const channel = new (globalThis as unknown as { MessageChannel: new () => { port1: PortLike; port2: PortLike } }).MessageChannel();
@@ -122,6 +135,8 @@ export function fakeViewer(options: FakeViewerOptions = {}): FakeViewer {
         if (port) { port.postMessage({ type: 'bye' }); end(); }
         wants = verdict.wants;
         connectionId = verdict.connectionId;
+        // A panel connection is not resumed (the viewer makes the offer): its events are not numbered.
+        numbered = false;
         serve(mine);
       };
       return { origin, source: window, data: { source: 'ifc-lite-viewer', type: 'hello', protocol: { ...protocol }, capabilities: [...capabilities], clashRuns }, ports: [channel.port2] };

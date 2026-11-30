@@ -12,13 +12,15 @@
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { MessagePort } from 'node:worker_threads';
-import type { PortLike } from '@ifc-lite/host-protocol';
+import { PROTOCOL_VERSION, type PortLike } from '@ifc-lite/host-protocol';
 import { resetHostViewsForTests } from '@/lib/host-view/host-view-bridge';
 import { startHostBridge, type BridgedHandle, type BridgeEnvironment } from './post-message-bridge';
 
 const HOST = 'https://host.example';
 const HELLO = { target: 'ifc-lite-viewer', type: 'hello', protocol: { major: 2, minor: 0 } };
-const ALL = ['view.apply', 'view.capture', 'view.saved', 'clash.run', 'clash.decisions'];
+const ALL = ['view.apply', 'view.capture', 'view.saved', 'clash.run', 'clash.decisions', 'connection.resume'];
+/** The viewer's own version, as it answers. */
+const OWN = { ...PROTOCOL_VERSION };
 
 let posted: Array<{ type: string; payload: unknown }>;
 let deliver: (event: { origin: string; source: unknown; data: unknown; ports?: readonly PortLike[] }) => void;
@@ -98,7 +100,7 @@ describe('host bridge v2: who may open a connection', () => {
     it(`refuses a hello with ${row.name} on its own port, then closes it`, async () => {
       const ch = channel();
       hello(ch, row.data);
-      assert.deepEqual(await ch.next(1), { type: 'hello-refused', reason: row.reason, protocol: { major: 2, minor: 0 } });
+      assert.deepEqual(await ch.next(1), { type: 'hello-refused', reason: row.reason, protocol: OWN });
       await ch.waitClosed();
       assert.equal(ch.closed, true);
       assert.equal(ch.inbox.length, 1, 'nothing else is posted');
@@ -108,7 +110,7 @@ describe('host bridge v2: who may open a connection', () => {
   it('answers a hello of the same major (any minor, unknown members ignored) with its version and capabilities', async () => {
     const ch = channel();
     hello(ch, { ...HELLO, protocol: { major: 2, minor: 7, build: 'dev' }, fromANewerMinor: true });
-    assert.deepEqual(await ch.next(1), { type: 'hello', protocol: { major: 2, minor: 0 }, capabilities: ALL, clashRuns: 'on-submit' });
+    assert.deepEqual(await ch.next(1), { type: 'hello', protocol: OWN, capabilities: ALL, clashRuns: 'on-submit' });
   });
 
   it('lets a new hello from the host window replace the open connection: the old port hears bye and is closed', async () => {
@@ -130,7 +132,7 @@ describe('host bridge v2: who may open a connection', () => {
     await first.next(1);
     const retry = channel();
     hello(retry, { ...HELLO, connectionId: 'attempt-1' });
-    assert.deepEqual(await retry.next(1), { type: 'hello-refused', reason: 'already-connected', protocol: { major: 2, minor: 0 } });
+    assert.deepEqual(await retry.next(1), { type: 'hello-refused', reason: 'already-connected', protocol: OWN });
     first.host.postMessage({ type: 'apply-clash-decisions', id: 1, payload: [] });
     assert.deepEqual(await first.next(2), { type: 'reply', id: 1, ok: true, result: { written: 0 } });
   });
@@ -146,6 +148,46 @@ describe('host bridge v2: who may open a connection', () => {
     assert.equal((await reloaded.next(1)).type, 'hello', 'not refused as already connected');
     decisionListener!(DECISION);
     assert.deepEqual(await reloaded.next(2), { type: 'clash-decision', payload: DECISION });
+  });
+
+  it('resumes a reloaded host: an event posted to the old page\'s dead port reaches the new page exactly once (#12106)', async () => {
+    // The old page asked for numbered events; its port never reports closing, so the viewer cannot notice it is gone.
+    const dead = channel();
+    const silent: PortLike = { postMessage: (m) => dead.viewerEnd.postMessage(m), close: () => dead.viewerEnd.close(), onmessage: null };
+    deliver({ origin: HOST, source: parent, data: { ...HELLO, resume: true }, ports: [silent] });
+    const welcome = await dead.next(1);
+    assert.equal(typeof welcome.stream, 'string');
+    decisionListener!({ ...DECISION, legacyKey: 'k1' });
+    assert.deepEqual(await dead.next(2), { type: 'clash-decision', payload: { ...DECISION, legacyKey: 'k1' }, seq: 1 });
+    // The page reloads: nothing reads the old port any more. An event in the gap goes there, and not to the window.
+    dead.host.onmessage = null;
+    decisionListener!({ ...DECISION, legacyKey: 'k2' });
+    await dead.settle();
+    // The reloaded page names where the old one left off and gets the missed event once, after the viewer's hello.
+    const reloaded = channel();
+    hello(reloaded, { ...HELLO, resume: { stream: welcome.stream, seq: 1 } });
+    assert.equal((await reloaded.next(1)).stream, welcome.stream);
+    assert.deepEqual(await reloaded.next(2), { type: 'clash-decision', payload: { ...DECISION, legacyKey: 'k2' }, seq: 2 });
+    decisionListener!({ ...DECISION, legacyKey: 'k3' });
+    assert.deepEqual(await reloaded.next(3), { type: 'clash-decision', payload: { ...DECISION, legacyKey: 'k3' }, seq: 3 });
+    await reloaded.settle();
+    assert.equal(reloaded.inbox.length, 3, 'nothing sent twice');
+    assert.deepEqual(posted.map((p) => p.type), ['ready'], 'the window got none of them');
+  });
+
+  it('numbers nothing for a host that does not ask (a 2.0 host), and resumes nothing for another stream', async () => {
+    const plain = channel();
+    hello(plain);
+    const welcome = await plain.next(1);
+    assert.equal('stream' in welcome, false);
+    assert.ok((welcome.capabilities as string[]).includes('connection.resume'));
+    decisionListener!(DECISION);
+    assert.deepEqual(await plain.next(2), { type: 'clash-decision', payload: DECISION });
+    const other = channel();
+    hello(other, { ...HELLO, resume: { stream: 'a-viewer-that-started-again', seq: 0 } });
+    await other.next(1);
+    await other.settle();
+    assert.equal(other.inbox.length, 1, 'only the hello');
   });
 
   it('hands the backlog only to the first connection; after one ends, events go to the window alone', async () => {

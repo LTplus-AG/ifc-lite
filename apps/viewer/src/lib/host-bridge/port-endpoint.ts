@@ -26,10 +26,17 @@
  *   connection ends, events go only to the window until the next one opens.
  * - The connection ends on the host's `bye`, when its port closes, or when the
  *   viewer stops (which says `bye` first).
+ * - Resume (`connection.resume`, #12106): a hello with `resume` gets the
+ *   endpoint's `stream` and numbered events (`seq`); the endpoint keeps the
+ *   last events it posted on a port, and a hello that names a point of this
+ *   stream gets those after it again, each once, with its own number, if the
+ *   new connection wants them. So an event posted to the dead port of a host
+ *   page that reloaded (in browsers that never report the port closing) reaches
+ *   the reloaded page. A hello without `resume` sees neither member.
  */
 
 import {
-  capabilityOf, judgeHello, PROTOCOL_VERSION, readRequest,
+  capabilityOf, createEventLog, judgeHello, PROTOCOL_VERSION, readRequest,
   type Capability, type ClashRunDelivery, type EventPayloads, type EventType, type PortLike, type RequestType,
 } from '@ifc-lite/host-protocol';
 
@@ -47,7 +54,7 @@ export interface PortEndpoint {
   stop(): void;
 }
 
-interface Connection { port: PortLike; wants: Capability[] | null; connectionId: string | null }
+interface Connection { port: PortLike; wants: Capability[] | null; connectionId: string | null; numbered: boolean }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
@@ -66,6 +73,10 @@ export function createPortEndpoint(options: {
   let open: Connection | null = null;
   /** Events from before the first connection; null once one has opened. */
   let backlog: Array<{ type: EventType; payload: unknown }> | null = [];
+  /** Every event posted on a port, numbered in this endpoint's stream, for a host page that resumes. */
+  const events = createEventLog();
+  const resumable = capabilities.includes('connection.resume');
+  const wants = (connection: Connection, type: EventType) => !connection.wants || connection.wants.includes(capabilityOf(type));
 
   const end = (connection: Connection, sayBye: boolean) => {
     if (open !== connection) return;
@@ -76,9 +87,11 @@ export function createPortEndpoint(options: {
   };
 
   const deliver = (connection: Connection, type: EventType, payload: unknown): boolean => {
-    const wanted = !connection.wants || connection.wants.includes(capabilityOf(type));
+    if (!wants(connection, type)) return false;
+    // Kept whether or not this connection numbers its events: the page that replaces it may resume.
+    const seq = events.record(type, payload);
     // Only a message the port took counts as delivered; otherwise the caller still sends it to the window.
-    return wanted && post(connection.port, { type, payload });
+    return post(connection.port, connection.numbered ? { type, payload, seq } : { type, payload });
   };
 
   const receive = (connection: Connection, data: unknown) => {
@@ -106,11 +119,18 @@ export function createPortEndpoint(options: {
         return;
       }
       if (open) end(open, true);
-      const connection: Connection = { port, wants: verdict.wants, connectionId: verdict.connectionId };
+      const numbered = resumable && verdict.resume !== null;
+      const connection: Connection = { port, wants: verdict.wants, connectionId: verdict.connectionId, numbered };
       open = connection;
       port.onmessage = (event) => receive(connection, event.data);
       port.addEventListener?.('close', () => end(connection, false));
-      post(port, { type: 'hello', protocol: { ...PROTOCOL_VERSION }, capabilities: [...capabilities], clashRuns });
+      post(port, { type: 'hello', protocol: { ...PROTOCOL_VERSION }, capabilities: [...capabilities], clashRuns, ...(numbered ? { stream: events.stream } : {}) });
+      // The events the host's previous page missed (posted to its dead port), each once, with its own number.
+      if (numbered && verdict.resume !== true && verdict.resume !== null) {
+        for (const event of events.after(verdict.resume)) {
+          if (wants(connection, event.type as EventType)) post(port, { type: event.type, payload: event.payload, seq: event.seq });
+        }
+      }
       const early = backlog ?? [];
       backlog = null;
       for (const event of early) deliver(connection, event.type, event.payload);

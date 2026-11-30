@@ -25,7 +25,7 @@ import type { EventType, RequestType } from './messages.js';
 export interface ProtocolVersion { major: number; minor: number }
 
 export const PROTOCOL_MAJOR = 2;
-export const PROTOCOL_MINOR = 0;
+export const PROTOCOL_MINOR = 1;
 export const PROTOCOL_VERSION: Readonly<ProtocolVersion> = Object.freeze({ major: PROTOCOL_MAJOR, minor: PROTOCOL_MINOR });
 
 /** What a viewer can do; each names the requests it answers and the events it sends. */
@@ -38,6 +38,8 @@ export const CAPABILITIES = {
   'clash.run': { requests: [], events: ['clash-run'] },
   /** Decisions both ways: `clash-decision` out, `apply-clash-decisions` in. */
   'clash.decisions': { requests: ['apply-clash-decisions'], events: ['clash-decision'] },
+  /** A host that reloads gets the events its previous page missed (`resume` in the hello; see resume.ts). */
+  'connection.resume': { requests: [], events: [] },
 } as const satisfies Record<string, { requests: readonly RequestType[]; events: readonly EventType[] }>;
 
 export type Capability = keyof typeof CAPABILITIES;

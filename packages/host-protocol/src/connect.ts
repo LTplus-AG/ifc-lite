@@ -19,6 +19,8 @@ import {
   defaultChannel, defaultWindow, HostProtocolError, isExactOrigin,
   type ChannelLike, type MessageSourceLike, type PortLike, type WindowLike, type WindowMessage,
 } from './transport.js';
+import { MAX_STREAM_LENGTH, randomId, type ResumePoint } from './resume.js';
+import { withinCodePoints } from './text.js';
 import { VIEWER_TAG } from './v1.js';
 import { readCapabilities, type HelloRefusal, type HostHello, type PanelHello } from './v2.js';
 import { isCompatible, isProtocolVersion, PROTOCOL_VERSION, type Capability, type ProtocolVersion } from './version.js';
@@ -53,6 +55,11 @@ export interface EmbedderOptions extends CommonOptions {
   retryMs?: number;
   /** For tests: makes the channel. Default: `new MessageChannel()`. */
   channel?: () => ChannelLike;
+  /**
+   * Where the previous page of this host left off (`ViewerConnection.resumePoint`, kept across the reload): a viewer
+   * with `connection.resume` sends the events that page missed again. Events are numbered whether or not it is given.
+   */
+  resumeFrom?: ResumePoint | null;
 }
 
 export interface PanelOptions extends CommonOptions {
@@ -68,19 +75,16 @@ const REFUSALS: readonly HelloRefusal[] = ['unsupported-major', 'already-connect
 /** A refusal reason as sent, or `malformed-hello` for anything else (never a lookup through the prototype). */
 const refusalOf = (reason: unknown): HelloRefusal => (REFUSALS as readonly unknown[]).includes(reason) ? reason as HelloRefusal : 'malformed-hello';
 
-/** One id per connection attempt, sent with each of its hellos (see `HostHello.connectionId`). */
-function newConnectionId(): string {
-  const crypto = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
-  return crypto?.randomUUID ? crypto.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-}
 
 /** Read the viewer's side of the handshake; null when it is not exactly a hello's shape (nothing is coerced or defaulted). */
-function viewerHello(data: unknown): { protocol: ProtocolVersion; capabilities: Capability[]; clashRuns: ClashRunDelivery } | null {
+function viewerHello(data: unknown): { protocol: ProtocolVersion; capabilities: Capability[]; clashRuns: ClashRunDelivery; stream?: string } | null {
   if (!isRecord(data) || data.type !== 'hello' || !isProtocolVersion(data.protocol)) return null;
   const capabilities = readCapabilities(data.capabilities);
   if (!capabilities) return null;
   if (data.clashRuns !== 'on-submit' && data.clashRuns !== 'every-run') return null;
-  return { protocol: { major: data.protocol.major, minor: data.protocol.minor }, capabilities, clashRuns: data.clashRuns };
+  // A stream only with the capability, and only as a non-empty string; anything else is a newer minor's and ignored.
+  const stream = capabilities.includes('connection.resume') && typeof data.stream === 'string' && data.stream.length > 0 && withinCodePoints(data.stream, MAX_STREAM_LENGTH) ? data.stream : undefined;
+  return { protocol: { major: data.protocol.major, minor: data.protocol.minor }, capabilities, clashRuns: data.clashRuns, ...(stream ? { stream } : {}) };
 }
 
 /** Connect to a viewer. Rejects with a `HostProtocolError` (`timeout`, `unsupported-major`, `already-connected`, `bad-origin`). */
@@ -106,7 +110,8 @@ function sendHello(options: EmbedderOptions): Promise<ViewerConnection> {
   const window = options.window ?? defaultWindow();
   const makeChannel = options.channel ?? defaultChannel;
   // One connectionId for every retry: the viewer refuses a repeat instead of letting it replace the connection it made.
-  const hello: HostHello = { target: VIEWER_TAG, type: 'hello', protocol: { ...PROTOCOL_VERSION }, connectionId: newConnectionId(), ...(options.wants ? { wants: [...options.wants] } : {}) };
+  const resume = options.resumeFrom ?? true;
+  const hello: HostHello = { target: VIEWER_TAG, type: 'hello', protocol: { ...PROTOCOL_VERSION }, connectionId: randomId(), resume: resume === true ? true : { ...resume }, ...(options.wants ? { wants: [...options.wants] } : {}) };
   return new Promise((resolve, reject) => {
     const attempts = new Set<PortLike>();
     let settled = false;
@@ -157,7 +162,9 @@ function sendHello(options: EmbedderOptions): Promise<ViewerConnection> {
           finish(new HostProtocolError(answer ? 'unsupported-major' : 'malformed-hello', answer ? `the viewer speaks protocol ${answer.protocol.major}, this host ${PROTOCOL_VERSION.major}` : 'the viewer answered with a malformed hello'));
           return;
         }
-        finish({ port, connection: openConnection(port, answer, options.requestTimeoutMs ?? 60_000) });
+        // A resumed stream counts on from where the previous page left off; another stream (the viewer started again) from 0.
+        const from = resume !== true && answer.stream === resume.stream ? resume.seq : 0;
+        finish({ port, connection: openConnection(port, { ...answer, seq: from }, options.requestTimeoutMs ?? 60_000) });
       };
       try {
         viewer.postMessage(hello, origin, [channel.port2]);

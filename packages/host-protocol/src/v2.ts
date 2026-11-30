@@ -34,6 +34,7 @@
 
 import type { ClashRunDelivery } from './clash.js';
 import type { EventPayloads, EventType, Reply, RequestId, RequestPayloads, RequestType } from './messages.js';
+import { readResume, type ResumePoint } from './resume.js';
 import { VIEWER_TAG } from './v1.js';
 import { CAPABILITY_IDS, isCompatible, isProtocolVersion, PROTOCOL_VERSION, type Capability, type ProtocolVersion } from './version.js';
 
@@ -50,6 +51,11 @@ export interface HostHello {
    * connection it made. At most 128 characters.
    */
   connectionId?: string;
+  /**
+   * With `connection.resume`: `true` to have the events numbered, or the point the host's previous page reached, to
+   * get the events it missed again. A viewer without the capability ignores it.
+   */
+  resume?: true | ResumePoint;
 }
 
 /** Viewer to host, on the port: the handshake accepted. */
@@ -58,6 +64,8 @@ export interface ViewerHello {
   protocol: ProtocolVersion;
   capabilities: Capability[];
   clashRuns: ClashRunDelivery;
+  /** With `connection.resume`, when the hello asked for it: the stream the events' numbers count in. */
+  stream?: string;
 }
 
 /** Viewer to panel frame, as a window message with a `MessagePort` transferred. */
@@ -95,7 +103,8 @@ export type V2Request = {
 
 export type V2Reply = { type: 'reply' } & Reply;
 
-export type V2Event = { [T in EventType]: { type: T; payload: EventPayloads[T] } }[EventType];
+/** `seq`: with `connection.resume`, when the host's hello asked for it, the event's number in the viewer's stream. */
+export type V2Event = { [T in EventType]: { type: T; payload: EventPayloads[T]; seq?: number } }[EventType];
 
 /** Everything the viewer sends on the port. */
 export type V2ViewerMessage = ViewerHello | HelloRefused | V2Reply | V2Event | Bye;
@@ -114,7 +123,7 @@ export function readCapabilities(value: unknown): Capability[] | null {
 }
 
 export type HelloVerdict =
-  | { ok: true; protocol: ProtocolVersion; wants: Capability[] | null; connectionId: string | null; replaces: boolean }
+  | { ok: true; protocol: ProtocolVersion; wants: Capability[] | null; connectionId: string | null; replaces: boolean; resume: true | ResumePoint | null }
   | { ok: false; reason: HelloRefusal };
 
 /** In code points, as JSON Schema's `maxLength` counts. */
@@ -135,7 +144,9 @@ export function judgeHello(hello: unknown, open: { connectionId: string | null }
   const connectionId = hello.connectionId === undefined ? null : hello.connectionId;
   if (hello.connectionId === null || (connectionId !== null && (typeof connectionId !== 'string' || connectionId.length === 0 || [...connectionId].length > MAX_CONNECTION_ID_LENGTH))) return { ok: false, reason: 'malformed-hello' };
   if (open && connectionId !== null && open.connectionId === connectionId) return { ok: false, reason: 'already-connected' };
-  return { ok: true, protocol: { major: hello.protocol.major, minor: hello.protocol.minor }, wants, connectionId, replaces: open !== null };
+  const resume = readResume(hello.resume);
+  if (resume === null) return { ok: false, reason: 'malformed-hello' };
+  return { ok: true, protocol: { major: hello.protocol.major, minor: hello.protocol.minor }, wants, connectionId, replaces: open !== null, resume: resume ?? null };
 }
 
 /** Whether a window message is a host's hello addressed to the viewer (its port is checked separately). */

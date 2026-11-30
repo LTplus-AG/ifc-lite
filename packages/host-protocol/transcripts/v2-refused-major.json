@@ -4,6 +4,6 @@
   "version": 2,
   "steps": [
     { "via": "window", "from": "host", "message": { "target": "ifc-lite-viewer", "type": "hello", "protocol": { "major": 3, "minor": 0 } }, "note": "Transfers a MessagePort." },
-    { "via": "port", "from": "viewer", "message": { "type": "hello-refused", "reason": "unsupported-major", "protocol": { "major": 2, "minor": 0 } } }
+    { "via": "port", "from": "viewer", "message": { "type": "hello-refused", "reason": "unsupported-major", "protocol": { "major": 2, "minor": 1 } } }
   ]
 }

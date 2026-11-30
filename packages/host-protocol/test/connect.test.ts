@@ -8,7 +8,7 @@
  */
 
 import { afterEach, describe, expect, it } from 'vitest';
-import { connectViewer, HostProtocolError, type MessageSourceLike, type ViewerConnection, type WindowMessage } from '../src/index.js';
+import { connectViewer, HostProtocolError, MAX_RESUME_EVENTS, PROTOCOL_VERSION, VIEWER_TAG, type ChannelLike, type ClashDecisionEvent, type MessageSourceLike, type PortLike, type ViewerConnection, type WindowMessage } from '../src/index.js';
 import { fakeViewer, type FakeViewerOptions } from '../src/testing/index.js';
 
 const ORIGIN = 'https://viewer.example';
@@ -253,7 +253,7 @@ describe('connectViewer: a panel the viewer loads', () => {
     const connection = await pending;
     open.push(connection);
     expect(await connection.request('apply-clash-decisions', [])).toEqual({ written: 0 });
-    expect(viewer.log[0]).toEqual({ type: 'hello', protocol: { major: 2, minor: 0 }, wants: ['clash.decisions'] });
+    expect(viewer.log[0]).toEqual({ type: 'hello', protocol: { ...PROTOCOL_VERSION }, wants: ['clash.decisions'] });
   });
 
   it('refuses an offer of another major on its port', async () => {
@@ -262,5 +262,115 @@ describe('connectViewer: a panel the viewer loads', () => {
     const pending = connectViewer({ role: 'panel', origin: ORIGIN, window: page.window, timeoutMs: 300 });
     page.dispatch(viewer.offer());
     expect(await refusal(pending)).toBe('unsupported-major');
+  });
+});
+
+describe('connectViewer: resume after the host page reloaded (#12106)', () => {
+  const decision = (legacyKey: string) => ({ legacyKey, review: { status: 'resolved' }, attribution: 'no-run', findings: [], run: null }) as ClashDecisionEvent;
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
+  /** Channels whose host ends the test can reach, to let one go dead as a reloaded page's does. */
+  function channels() {
+    const made: PortLike[] = [];
+    const channel = () => { const c = new MessageChannel() as unknown as ChannelLike; made.push(c.port1); opened.push(c.port1, c.port2); return c; };
+    return { channel, last: () => made.at(-1)! };
+  }
+  /** A page: its connection and the decisions it read. */
+  async function page(viewer: ReturnType<typeof fakeViewer>, extra: Partial<Parameters<typeof connectViewer>[0]> = {}) {
+    const connection = await connect(viewer, extra);
+    const read: string[] = [];
+    connection.on('clash-decision', (d) => { read.push(d.legacyKey); });
+    return { connection, read };
+  }
+
+  it('an event posted to the dead port between a reload and the new hello reaches the new page exactly once', async () => {
+    const viewer = fakeViewer({ origin: ORIGIN });
+    const ports = channels();
+    const first = await page(viewer, { channel: ports.channel });
+    viewer.emit('clash-decision', decision('k1'));
+    viewer.emit('clash-decision', decision('k2'));
+    await tick();
+    expect(first.read).toEqual(['k1', 'k2']);
+    const point = first.connection.resumePoint;
+    expect(point).toEqual({ stream: expect.any(String), seq: 2 });
+    // The page reloads: its port stops being read, without a bye and without a close event the viewer hears.
+    ports.last().onmessage = null;
+    viewer.emit('clash-decision', decision('k3'));
+    await tick();
+    expect(first.read).toEqual(['k1', 'k2']);
+    // The reloaded page names where the old one left off.
+    const second = await page(viewer, { channel: ports.channel, resumeFrom: point });
+    await tick();
+    expect(second.read).toEqual(['k3']);
+    viewer.emit('clash-decision', decision('k4'));
+    await tick();
+    expect(second.read).toEqual(['k3', 'k4']);
+    expect(second.connection.resumePoint).toEqual({ stream: point!.stream, seq: 4 });
+  });
+
+  it('a page that names no point, or a point of another stream (the viewer started again), gets nothing again', async () => {
+    const viewer = fakeViewer({ origin: ORIGIN });
+    const first = await page(viewer);
+    viewer.emit('clash-decision', decision('k1'));
+    await tick();
+    const fresh = await page(viewer);
+    await tick();
+    expect(fresh.read).toEqual([]);
+    const other = await page(viewer, { resumeFrom: { stream: 'another-viewer-start', seq: 0 } });
+    await tick();
+    expect(other.read).toEqual([]);
+    expect(first.read).toEqual(['k1']);
+  });
+
+  it('a resume sends only what the new page wants, and only the last MAX_RESUME_EVENTS', async () => {
+    const viewer = fakeViewer({ origin: ORIGIN });
+    const first = await page(viewer);
+    const point = { stream: '', seq: 0 };
+    viewer.emit('clash-decision', decision('k0'));
+    await tick();
+    Object.assign(point, first.connection.resumePoint, { seq: 0 });
+    for (let i = 1; i <= MAX_RESUME_EVENTS + 5; i++) viewer.emit('clash-decision', decision(`k${i}`));
+    const narrow = await connect(viewer, { wants: ['view.saved'], resumeFrom: point });
+    const read: string[] = [];
+    narrow.on('clash-decision', (d) => { read.push(d.legacyKey); });
+    await tick();
+    expect(read).toEqual([]);
+    const wide = await page(viewer, { resumeFrom: point });
+    await tick();
+    expect(wide.read).toHaveLength(MAX_RESUME_EVENTS);
+    expect(wide.read.at(-1)).toBe(`k${MAX_RESUME_EVENTS + 5}`);
+  });
+
+  it('a host that does not ask for it (a 2.0 host) sees no stream and no event numbers', async () => {
+    const viewer = fakeViewer({ origin: ORIGIN });
+    const channel = new MessageChannel();
+    opened.push(channel.port1, channel.port2);
+    const inbox: unknown[] = [];
+    channel.port1.onmessage = ({ data }) => { inbox.push(data); };
+    viewer.window.postMessage({ target: VIEWER_TAG, type: 'hello', protocol: { major: 2, minor: 0 } }, ORIGIN, [channel.port2 as unknown as PortLike]);
+    await tick();
+    viewer.emit('clash-decision', decision('k1'));
+    await tick();
+    expect(inbox).toEqual([
+      { type: 'hello', protocol: { ...PROTOCOL_VERSION }, capabilities: expect.arrayContaining(['connection.resume']), clashRuns: 'on-submit' },
+      { type: 'clash-decision', payload: decision('k1') },
+    ]);
+  });
+
+  it('drops an event at or before the last number it read, so an event sent twice is read once', async () => {
+    // A viewer that answers with a stream and then sends event 1 twice, then 2.
+    const viewerWindow = {
+      postMessage(message: unknown, _origin: string, transfer?: unknown[]) {
+        const port = transfer?.[0] as PortLike;
+        port.postMessage({ type: 'hello', protocol: { ...PROTOCOL_VERSION }, capabilities: ['clash.decisions', 'connection.resume'], clashRuns: 'on-submit', stream: 's1' });
+        for (const seq of [1, 1, 2]) port.postMessage({ type: 'clash-decision', payload: decision(`k${seq}`), seq });
+      },
+    };
+    const connection = await connectViewer({ viewer: viewerWindow, origin: ORIGIN, timeoutMs: 300, window: pageWindow().window });
+    open.push(connection);
+    const read: string[] = [];
+    connection.on('clash-decision', (d) => { read.push(d.legacyKey); });
+    await tick();
+    expect(read).toEqual(['k1', 'k2']);
+    expect(connection.resumePoint).toEqual({ stream: 's1', seq: 2 });
   });
 });

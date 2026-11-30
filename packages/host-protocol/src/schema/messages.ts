@@ -8,6 +8,7 @@
  */
 
 import { REQUEST_TYPES, EVENT_TYPES } from '../messages.js';
+import { MAX_STREAM_LENGTH } from '../resume.js';
 import { VIEWER_TAG } from '../v1.js';
 import { closed, payloadRefs, ref, sharedDefs } from './defs.js';
 
@@ -61,6 +62,10 @@ function build() {
   const open = (properties: Record<string, unknown>, required: string[]) => ({ type: 'object', required, properties });
   const refused = open({ type: { const: 'hello-refused' }, reason: { enum: ['unsupported-major', 'already-connected', 'malformed-hello'] }, protocol: ref('protocolVersion') }, ['type', 'reason', 'protocol']);
   const bye = closed({ type: { const: 'bye' } }, ['type']);
+  // connection.resume (resume.ts): the host asks for numbered events, or names where its previous page left off.
+  const stream = { type: 'string', minLength: 1, maxLength: MAX_STREAM_LENGTH };
+  const resume = { anyOf: [{ const: true }, closed({ stream, seq: { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER } }, ['stream', 'seq'])] };
+  const seq = { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER };
 
   const V2_VIEWER_SCHEMA = {
     $schema: DRAFT,
@@ -69,10 +74,10 @@ function build() {
     description: 'The offer is a window message to a panel frame, with a MessagePort transferred; everything else travels on that port.',
     oneOf: [
       open({ source: { const: VIEWER_TAG }, type: { const: 'hello' }, protocol: ref('protocolVersion'), capabilities: ref('capabilities'), clashRuns: ref('clashRunDelivery') }, ['source', 'type', 'protocol', 'capabilities', 'clashRuns']),
-      open({ source: false, type: { const: 'hello' }, protocol: ref('protocolVersion'), capabilities: ref('capabilities'), clashRuns: ref('clashRunDelivery') }, ['type', 'protocol', 'capabilities', 'clashRuns']),
+      open({ source: false, type: { const: 'hello' }, protocol: ref('protocolVersion'), capabilities: ref('capabilities'), clashRuns: ref('clashRunDelivery'), stream }, ['type', 'protocol', 'capabilities', 'clashRuns']),
       refused,
       ref('replyOnPort'),
-      ...EVENT_TYPES.map((type) => event(type, {}, [])),
+      ...EVENT_TYPES.map((type) => event(type, { seq }, [])),
       bye,
     ],
     $defs: {
@@ -92,7 +97,7 @@ function build() {
     title: 'ifc-lite host protocol v2: host or panel to viewer',
     description: 'The hello is a window message to the viewer with a MessagePort transferred; everything else travels on that port.',
     oneOf: [
-      { type: 'object', required: ['target', 'type', 'protocol'], properties: { target: { const: VIEWER_TAG }, type: { const: 'hello' }, protocol: ref('protocolVersion'), wants: ref('capabilities'), connectionId: { type: 'string', minLength: 1, maxLength: 128 } } },
+      { type: 'object', required: ['target', 'type', 'protocol'], properties: { target: { const: VIEWER_TAG }, type: { const: 'hello' }, protocol: ref('protocolVersion'), wants: ref('capabilities'), connectionId: { type: 'string', minLength: 1, maxLength: 128 }, resume } },
       { type: 'object', required: ['type', 'protocol'], properties: { target: false, type: { const: 'hello' }, protocol: ref('protocolVersion'), wants: ref('capabilities') } },
       refused,
       ...REQUEST_TYPES.map((type) => request(type, {}, [])),

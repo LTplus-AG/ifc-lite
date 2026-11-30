@@ -13,6 +13,7 @@
  * is what makes them testable without a model.
  */
 
+import { numberUnlessBlank } from '@ifc-lite/encoding';
 import { compileNameMatcher, isNamePattern } from '@ifc-lite/regex-guard';
 import type { NumericOp, SetOp, StringOp, TextKind, ValueComparison, ValueOp } from './filter-rules.js';
 
@@ -193,15 +194,6 @@ export function matchStringAnyNone(
 }
 
 /**
- * `Number(text)`, except that blank text is NaN: `Number('')` is 0, which made an empty value satisfy `< 5`.
- * Only strings are checked: callers can hand an undefined value here at runtime (see `isSet`),
- * and that must stay `Number(undefined)` = NaN rather than throw.
- */
-function strictNumber(text: string): number {
-  return typeof text === 'string' && text.trim() === '' ? Number.NaN : Number(text);
-}
-
-/**
  * `opts.tolerance` (relative, bSI #418 — e.g. `1e-6`) replaces the absolute
  * `1e-9` epsilon below for `eq`/`ne` and widens `gte`/`lte` to accept a value
  * within tolerance of the boundary; `gt`/`lt` stay strict (a tolerant strict
@@ -267,7 +259,7 @@ export function valueOpMatches(
     case 'gte':
     case 'lt':
     case 'lte': {
-      const parse = opts?.numericMode === 'strict' ? strictNumber : Number.parseFloat;
+      const parse = opts?.numericMode === 'strict' ? numberUnlessBlank : Number.parseFloat;
       const cv = parse(psetVal);
       const rv = parse(ruleVal);
       if (!Number.isFinite(cv) || !Number.isFinite(rv)) return false;

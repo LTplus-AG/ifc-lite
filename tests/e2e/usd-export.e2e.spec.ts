@@ -70,9 +70,11 @@ async function serveRuntime(page: Page): Promise<void> {
       try {
         return route.fulfill({ contentType: 'text/javascript', body: readFileSync(join(WASM_PKG, 'snippets', snippet[1])) });
       } catch (error) {
-        // Any fs error (missing, a directory, unreadable) answers 404 with its
-        // reason, so the import fails into __USD_ERR__ instead of hanging.
-        return route.fulfill({ status: 404, body: String(error) });
+        // Any fs error (missing, a directory, unreadable) answers 404, so the
+        // import fails into __USD_ERR__ instead of hanging. The browser does not
+        // surface the body, so the reason goes to the test log.
+        console.warn(`usd harness: snippet ${snippet[1]} not served: ${error}`);
+        return route.fulfill({ status: 404, body: 'not found' });
       }
     }
     if (url.endsWith('/usd-harness.html')) {

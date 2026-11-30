@@ -433,14 +433,18 @@ fn assert_ogc_valid(id: u32, polys: &[Polygon]) {
     for (i, p) in polys.iter().enumerate() {
         for (j, q) in polys.iter().enumerate() {
             // A vertex may lie on another part's boundary (parts may touch);
-            // an edge midpoint strictly inside it means they overlap.
+            // an edge midpoint inside its area (inside the exterior, outside
+            // every hole: an island in a hole is valid) means they overlap.
+            let in_area = |m: [f64; 2]| {
+                inside(m, &q[0])
+                    && !q[1..]
+                        .iter()
+                        .any(|h| inside(m, h) && !h.windows(2).any(|e| on_segment(m, e[0], e[1])))
+            };
             let overlap = i != j
-                && p[0].windows(2).any(|w| {
-                    inside(
-                        [(w[0][0] + w[1][0]) / 2.0, (w[0][1] + w[1][1]) / 2.0],
-                        &q[0],
-                    )
-                });
+                && p[0]
+                    .windows(2)
+                    .any(|w| in_area([(w[0][0] + w[1][0]) / 2.0, (w[0][1] + w[1][1]) / 2.0]));
             assert!(!overlap, "entity {id}: parts {i} and {j} overlap");
         }
     }
@@ -528,4 +532,13 @@ fn an_element_without_plan_area_is_counted_not_written() {
             .starts_with("1 elements with geometry have no area")),
         "{warnings:?}"
     );
+}
+
+/// The validity check accepts an island inside another part's hole (CodeRabbit).
+#[test]
+fn an_island_in_a_hole_is_valid() {
+    let square = |o: f64, s: f64| vec![[o, o], [o + s, o], [o + s, o + s], [o, o + s], [o, o]];
+    let mut hole = square(2.0, 6.0);
+    hole.reverse();
+    assert_ogc_valid(0, &[vec![square(0.0, 10.0), hole], vec![square(3.0, 1.0)]]);
 }

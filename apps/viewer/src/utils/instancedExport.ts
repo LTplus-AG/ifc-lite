@@ -107,8 +107,9 @@ export interface InstancedEntityBox { expressId: number; bounds: { min: [number,
  * collections that followed kept the page busy for minutes.
  *
  * `fallbackIds` lists the entities the boxes cannot answer for alone: an id whose occurrences also
- * belong to another model (overlapping-id collab models share a global-id range) or whose owner the
- * scene cannot show. Pass them to {@link withInstancedMeshes} as `instancedIds` to materialize just those.
+ * belong to another model (overlapping-id collab models share a global-id range), whose owner the
+ * scene cannot show, or that has no cached box (a suppressed entity, which materialization then
+ * skips as before, or one whose template boxes are not finite). Pass them to {@link withInstancedMeshes} as `instancedIds` to materialize just those.
  * `null` when the scene has no per-entity bounds (callers materialize as before).
  */
 export function instancedEntityBoxes(modelRange: InstancedModelRange): { boxes: InstancedEntityBox[]; fallbackIds: Set<number> } | null {
@@ -120,12 +121,12 @@ export function instancedEntityBoxes(modelRange: InstancedModelRange): { boxes: 
   const fallbackIds = new Set<number>();
   for (const id of scene.getInstancedEntityIds()) {
     if (id <= lo || id > hi) continue;
-    const box = scene.getInstancedEntityBounds(id);
-    if (!box) continue; // suppressed: materialization would skip it too
     const all = scene.getInstancedTemplatesOf(id).length;
     const own = owner === undefined ? all : scene.getInstancedTemplatesOf(id, owner).length;
     if (own === 0 && all > 0) continue; // another model's entity in the shared range
-    if (all === 0 || own !== all) { fallbackIds.add(id); continue; }
+    const box = scene.getInstancedEntityBounds(id);
+    // No cached box (suppressed, or no occurrence with a finite template box): materialization decides, as before.
+    if (!box || all === 0 || own !== all) { fallbackIds.add(id); continue; }
     boxes.push({ expressId: id, bounds: { min: [box.min.x, box.min.y, box.min.z], max: [box.max.x, box.max.y, box.max.z] } });
   }
   return { boxes, fallbackIds };

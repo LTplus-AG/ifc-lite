@@ -169,6 +169,8 @@ function resolveLayout(json: Json, splats: Array<{ mesh: number; primitive: Json
     refuse(`colorSpace ${JSON.stringify(ext.colorSpace)} is not supported (srgb_rec709_display only).`);
   }
   if ((ext.projection ?? 'perspective') !== 'perspective') refuse(`projection ${JSON.stringify(ext.projection)} is not supported.`);
+  // cameraDistance (the only defined method) is accepted although the shared renderer sorts every capture by
+  // projected depth; the guide's Limitations disclose the difference (#12083).
   if ((ext.sortingMethod ?? 'cameraDistance') !== 'cameraDistance') refuse(`sortingMethod ${JSON.stringify(ext.sortingMethod)} is not supported.`);
   if (primitive.indices != null) refuse('indexed splat primitives are not supported.');
   if (primitive.targets != null) refuse('morph targets are not supported.');

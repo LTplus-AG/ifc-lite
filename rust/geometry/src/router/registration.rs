@@ -50,9 +50,9 @@ impl GeometryRouter {
 
     /// The structural member rule `item` of `element` takes, if any: a face of
     /// a structural member (see [`Self::member_face_selected`]) with a surface
-    /// member's `Thickness`, or an edge of a curve member with its `Axis` and
-    /// the tube half-width in file units. Both admit as
-    /// [`Self::member_rule_admitted`].
+    /// member's `Thickness`, or an edge of a structural member with the tube
+    /// half-width in file units and, on a curve member, its `Axis`. Both admit
+    /// as [`Self::member_rule_admitted`].
     pub(crate) fn structural_member_item(&self, item: &DecodedEntity, element: &DecodedEntity)
         -> Option<StructuralMemberItem> {
         if self.member_face_selected(item, element) {
@@ -65,13 +65,17 @@ impl GeometryRouter {
             return Some(StructuralMemberItem::Face { thickness });
         }
         let edge = crate::processors::structural_edge::EDGE_TYPES.contains(&item.ifc_type)
-            && element.ifc_type.is_subtype_of(IfcType::IfcStructuralCurveMember)
+            && element.ifc_type.is_subtype_of(IfcType::IfcStructuralMember)
             && self.member_rule_admitted(&item.ifc_type);
         edge.then(|| {
             let scale = self.unit_scale();
             let scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
             StructuralMemberItem::Edge {
-                axis: element.get_ref(slot::IfcStructuralCurveMember::AXIS.index()),
+                axis: element
+                    .ifc_type
+                    .is_subtype_of(IfcType::IfcStructuralCurveMember)
+                    .then(|| element.get_ref(slot::IfcStructuralCurveMember::AXIS.index()))
+                    .flatten(),
                 half_width: crate::processors::structural_edge::TUBE_HALF_WIDTH_M / scale,
             }
         })

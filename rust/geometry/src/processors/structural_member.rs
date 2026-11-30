@@ -15,9 +15,9 @@ use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcSchema, IfcType};
 /// What an item of a structural member takes from its member.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum StructuralMemberItem {
-    /// An edge of an `IfcStructuralCurveMember`.
+    /// An edge of any `IfcStructuralMember`.
     Edge {
-        /// The member's `Axis` (`IfcDirection` id); IFC2X3 has none.
+        /// A curve member's `Axis` (`IfcDirection` id); IFC2X3 has none.
         axis: Option<u32>,
         /// The tube's half-width, in file units.
         half_width: f64,

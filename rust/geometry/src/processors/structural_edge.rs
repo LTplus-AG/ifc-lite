@@ -290,7 +290,7 @@ fn reject(vector: &Vector3<f64>, x: &Vector3<f64>) -> Option<Vector3<f64>> {
 
 /// The span's frame: z from `Axis` when it is not parallel to the span, else
 /// carried over from the previous span (parallel transport, so a curved
-/// member does not twist), else the default: global Z, or global X for a
+/// member does not twist), else the default: the frame's Z, or X for a
 /// span along Z.
 fn span_frame(x: Vector3<f64>, axis: Option<&Vector3<f64>>, previous: Option<&SpanFrame>) -> SpanFrame {
     let z = axis

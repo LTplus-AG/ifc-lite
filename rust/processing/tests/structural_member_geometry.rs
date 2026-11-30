@@ -163,10 +163,25 @@ fn curve_member_tube_size_is_in_metres_at_any_length_unit() {
 }
 
 #[test]
+fn edge_of_any_structural_member_takes_the_metric_tube() {
+    // AxisVM types every member topology 'Undefined', so a surface member's
+    // representation can hold an edge; it has no Axis.
+    let source = curve_member(&Curve { unit: MILLIMETRE, length: 4000.0, ..CURVE })
+        .replace("'Reference','Edge'", "'Reference','Undefined'")
+        .replace(
+            "IFCSTRUCTURALCURVEMEMBER('0000000000000000000001',$,'Beam',$,$,#18,#16,.RIGID_JOINED_MEMBER.,#19)",
+            "IFCSTRUCTURALSURFACEMEMBER('0000000000000000000001',$,'Edge only',$,$,#18,#16,.SHELL.,$)",
+        );
+    let mesh = only_mesh(&source, 20);
+    assert_closed_outward(&mesh);
+    assert_bounds(&mesh, [0., -0.05, -0.05], [4., 0.05, 0.05]);
+}
+
+#[test]
 fn ifc2x3_curve_member_has_no_axis_and_takes_the_default_frame() {
     let mesh = only_mesh(&curve_member(&Curve { schema: "IFC2X3", unit: MILLIMETRE, length: 4000.0, ..CURVE }), 20);
     assert_closed_outward(&mesh);
-    // Global Z up, y = Z × X = Y.
+    // The placement's Z up (identity here), y = Z × X = Y.
     assert_frame(&mesh, [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]);
     assert_bounds(&mesh, [0., -0.05, -0.05], [4., 0.05, 0.05]);
 }

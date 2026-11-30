@@ -39,21 +39,31 @@ async function stdoutOf(args: string[]): Promise<string> {
   return chunks.join('');
 }
 
+/** One JSON document, or `undefined` when the text is not exactly one. */
+function parseSingle<T>(text: string): T | undefined {
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    return undefined;
+  }
+}
+
 describe('lod --level 0 --json keeps stdout to one JSON document', () => {
   it('without --out, stdout parses and is the LOD0 document', async () => {
     const text = await stdoutOf([SAMPLE_IFC, '--level', '0', '--json']);
-    const parsed = JSON.parse(text) as { schema?: string; lod?: number };
-    expect(parsed.schema).toBe('ifc-lite-geometry');
-    expect(parsed.lod).toBe(0);
+    const parsed = parseSingle<{ schema?: string; lod?: number }>(text);
+    expect(parsed, 'stdout is exactly one JSON document').toBeDefined();
+    expect(parsed?.schema).toBe('ifc-lite-geometry');
+    expect(parsed?.lod).toBe(0);
   }, CASE_TIMEOUT_MS);
 
   it('with --out, stdout is the summary and the document went to the file', async () => {
     outDir = mkdtempSync(join(tmpdir(), 'ifc-lite-lod-'));
     const out = join(outDir, 'l0.json');
     const text = await stdoutOf([SAMPLE_IFC, '--level', '0', '--out', out, '--json']);
-    const parsed = JSON.parse(text) as { level?: number; output?: string; elementCount?: number };
-    expect(parsed.level).toBe(0);
-    expect(parsed.output).toBe(out);
-    expect(parsed.elementCount).toBeGreaterThan(0);
+    const parsed = parseSingle<{ level?: number; output?: string; elementCount?: number }>(text);
+    expect(parsed?.level).toBe(0);
+    expect(parsed?.output).toBe(out);
+    expect(parsed?.elementCount).toBeGreaterThan(0);
   }, CASE_TIMEOUT_MS);
 });

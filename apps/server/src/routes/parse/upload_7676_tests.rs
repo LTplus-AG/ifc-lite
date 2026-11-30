@@ -16,7 +16,7 @@ use axum::extract::FromRequest;
 use axum::http::{header, Request, StatusCode};
 use axum::response::IntoResponse;
 use futures::StreamExt;
-use std::io::Write;
+use std::io::{Cursor, Write};
 use std::sync::Arc;
 use std::time::Duration;
 

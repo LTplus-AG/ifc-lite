@@ -146,6 +146,23 @@ test('#11990 a start/end range reaches the query; an empty range is refused befo
   assert.match(ui.textContent ?? '', /No samples in this range/);
 });
 
+test('#11990 a half-typed range control (badInput, blank value, no event) shows the range error and does not query', async () => {
+  useViewerStore.setState({ ...fixtureModels(), ifcDataStore: null, selectedEntityId: null, mutationViews: new Map() });
+  let requests = 0;
+  globalThis.fetch = async () => { requests++; return new Response(''); };
+  const ui = render(<InfluxPanel />);
+  const inputs = ui.querySelectorAll('input');
+  ['http://localhost:8086', 'spike', 'monitoring', 'environment', 'temperature', 'ifc_guid'].forEach((value, index) => type(inputs[index], value));
+  type(inputs[7], 'valid-token-11990');
+  // Chromium: date typed but not the time. value stays '' and no input event fires.
+  Object.defineProperty(inputs[8], 'validity', { configurable: true, value: { badInput: true } });
+  assert.equal(inputs[8].value, '');
+  click(ui.querySelector('button')!);
+  await waitFor(() => Boolean(ui.querySelector('[role="alert"]')), 'range error');
+  assert.match(ui.querySelector('[role="alert"]')?.textContent ?? '', /Enter a valid start date and time/);
+  assert.equal(requests, 0);
+});
+
 const guid = (n: number) => String(n).padStart(22, '0');
 const spaceModel = `ISO-10303-21;
 HEADER;FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');FILE_NAME('t.ifc','2026-01-01T00:00:00',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;

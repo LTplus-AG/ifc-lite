@@ -80,15 +80,16 @@ struct Descent {
 }
 
 impl<'a> Sampler<'a> {
-    /// The sampler of `plan`, or `None` when the plan has no usable domain.
+    /// The sampler of `plan`, or `None` when the plan has no usable domain or
+    /// its net is not one the span evaluator can index.
     pub(super) fn new(plan: &'a BSplinePlan) -> Option<Self> {
         let (u0, u1, v0, v1) = plan.domain()?;
         if !(u0.is_finite() && u1.is_finite() && v0.is_finite() && v1.is_finite() && u1 > u0 && v1 > v0) {
             return None;
         }
+        let net = plan.net()?;
         let (nu, nv) = plan.segments();
         let (nu, nv) = (nu.max(1), nv.max(1));
-        let net = plan.net();
         let mut sampler = Self {
             net,
             u_range: (u0, u1),

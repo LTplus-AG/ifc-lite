@@ -650,3 +650,19 @@ fn trim_past_the_work_budget_keeps_the_untrimmed_patch() {
     let source = polyloop_face(&bezier_patch(&rows), &[ring]);
     assert_eq!(mesh(&source, None), untrimmed(&source));
 }
+
+/// A curved degree-(1, 1) net whose second row is longer than its first:
+/// its knots cover the first row, which the untrimmed grid reads by, but
+/// not the long row the span evaluator would index, so seeding the trim
+/// sampler read past the V knots and panicked (CodeRabbit review). The
+/// face keeps the untrimmed grid instead.
+#[test]
+fn ragged_net_keeps_the_untrimmed_grid() {
+    let mut surface = String::from("#10=IFCBSPLINESURFACEWITHKNOTS(1,1,((#11,#12),(#13,#14,#15,#16,#17,#18,#19)),.UNSPECIFIED.,.F.,.F.,.F.,(2,2),(2,2),(0.,1.),(0.,1.),.UNSPECIFIED.);\n");
+    let points = [[0., 0., 0.], [0., 1., 0.], [1., 0., 1.], [1., 1., 0.], [1., 2., 0.], [1., 3., 0.], [1., 4., 0.], [1., 5., 0.], [1., 6., 0.]];
+    for (k, p) in points.iter().enumerate() {
+        surface.push_str(&format!("#{}=IFCCARTESIANPOINT(({:?},{:?},{:?}));\n", 11 + k, p[0], p[1], p[2]));
+    }
+    let source = polyloop_face(&surface, &[vec![[0.25, 0.25, 0.25], [0.75, 0.25, 0.75], [0.75, 0.75, 0.5], [0.25, 0.75, 0.2]]]);
+    assert_eq!(mesh(&source, None), untrimmed(&source));
+}

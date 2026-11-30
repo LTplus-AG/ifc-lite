@@ -45,7 +45,7 @@ fn patch(rational: bool) -> super::super::bspline_plan::BSplinePlan {
 fn span_evaluator_matches_the_tessellation_evaluator_and_its_differences() {
     for rational in [false, true] {
         let plan = patch(rational);
-        let net = plan.net();
+        let net = plan.net().unwrap();
         let (u0, u1, v0, v1) = plan.domain().unwrap();
         // The untrimmed grid's vertices, away from its last row and column
         // (held inside the domain's end by the tessellation evaluator).

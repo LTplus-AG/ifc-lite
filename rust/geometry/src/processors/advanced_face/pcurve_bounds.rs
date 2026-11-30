@@ -3,11 +3,13 @@
 use super::bounded::{close_ring, resolve};
 use super::parametric::{push, rectangle_input, Basis, Range, Rectangle};
 use crate::math::tol::{SURFACE_BOUNDARY_JOIN_EPS, SURFACE_RECTANGLE_REL};
+use crate::math::v2::signed_area_by;
 use crate::profiles::ProfileProcessor;
 use crate::triangulation::triangulate_planar_face;
 use crate::{Error, Point3, Result, TessellationQuality};
 use ifc_lite_core::{slot, AttributeValue, DecodedEntity, EntityDecoder, IfcSchema, IfcType};
-use std::f64::consts::TAU;
+use super::bounds::{compare_ring_key, largest_ring};
+use std::f64::consts::{PI, TAU};
 
 const MAX_BOUNDARY_POINTS: usize = 65_536;
 
@@ -180,15 +182,6 @@ pub(super) fn lower_topological(
     rtc: (f64, f64, f64),
 ) -> Result<Option<BoundedPatch>> {
     let mut bounds = super::bounds::read_bounds(face, decoder, quality)?;
-    // An explicit outer ring, else the bound enclosing the most area (IFC
-    // lets a face omit its IfcFaceOuterBound), as on every other face.
-    // Project each point into a common parameter chart before triangulation.
-    let Some(index) = bounds.iter().position(|(outer, _)| *outer).or_else(|| {
-        super::bounds::largest_ring(bounds.iter().map(|(_, ring)| ring.as_slice()))
-    }) else {
-        return Ok(None);
-    };
-    let (_, outer) = bounds.remove(index);
     let periodic = basis.periodic_axes();
     // Each ring is unwrapped point to point, so it stays connected across the
     // seam, then moved by whole turns to centre nearest `targets`: a vertex
@@ -211,6 +204,50 @@ pub(super) fn lower_topological(
         Ok(ring)
     };
     let targets = uv.map_or([None; 2], |ranges| ranges.map(|[a, b]| Some(a.midpoint(b))));
+    // An explicit outer ring, else the bound enclosing the most area (IFC
+    // lets a face omit its IfcFaceOuterBound). On a curved basis that area is
+    // measured in the unwrapped parameter chart: a 3D projected area shrinks
+    // towards the chord once a face wraps past half a turn. A loop wound once
+    // round a periodic axis is an open line in the chart, with no area there,
+    // so faces with such a loop keep the 3D ranking every other face uses.
+    let explicit = bounds.iter().position(|(outer, _)| *outer);
+    let index = match explicit {
+        Some(index) => index,
+        None => {
+            let mut charts = Vec::with_capacity(bounds.len());
+            for (_, ring) in &bounds {
+                charts.push(project(ring.clone(), targets)?);
+            }
+            let wound = charts.iter().any(|chart| {
+                (0..2).filter(|&axis| periodic[axis]).any(|axis| match (chart.first(), chart.last()) {
+                    (Some(first), Some(last)) => (last[axis] - first[axis]).abs() > PI,
+                    _ => false,
+                })
+            });
+            let areas: Vec<f64> = charts
+                .iter()
+                .map(|chart| signed_area_by(chart.len(), |i| [chart[i][0], chart[i][1]]).abs())
+                .collect();
+            // The chart ranking is only trusted when every ring has a finite
+            // area there; otherwise the face keeps the 3D ranking.
+            let best = if wound || areas.iter().any(|area| !area.is_finite()) {
+                largest_ring(bounds.iter().map(|(_, ring)| ring.as_slice()))
+            } else {
+                areas
+                    .iter()
+                    .enumerate()
+                    .max_by(|(a, area_a), (b, area_b)| {
+                        area_a.total_cmp(area_b).then_with(|| compare_ring_key(&bounds[*a].1, &bounds[*b].1))
+                    })
+                    .map(|(index, _)| index)
+            };
+            match best {
+                Some(index) => index,
+                None => return Ok(None),
+            }
+        }
+    };
+    let (_, outer) = bounds.remove(index);
     let outer = project(outer, targets)?;
     let hole_targets = if uv.is_some() {
         targets

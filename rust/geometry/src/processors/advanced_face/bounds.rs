@@ -134,7 +134,10 @@ fn classify_bounds(bounds: Vec<(bool, Vec<Point3<f64>>)>) -> FaceBounds {
 
 /// The ring taken as a face's outer boundary when no bound is an
 /// `IfcFaceOuterBound`: the one enclosing the most area, ties broken by the
-/// lowest point, so the choice does not follow file order.
+/// greatest minimum point (x, then y, then z), so the choice does not follow
+/// file order. `pcurve_bounds::lower_topological` ranks a face on an
+/// elementary surface by area in its parameter chart instead, unless a loop
+/// winds round a periodic axis or a chart area is not finite.
 pub(super) fn largest_ring<'a>(rings: impl Iterator<Item = &'a [Point3<f64>]>) -> Option<usize> {
     rings
         .enumerate()
@@ -373,7 +376,7 @@ fn projected_area(points: &[Point3<f64>]) -> f64 {
         * 0.5
 }
 
-fn compare_ring_key(a: &[Point3<f64>], b: &[Point3<f64>]) -> std::cmp::Ordering {
+pub(super) fn compare_ring_key(a: &[Point3<f64>], b: &[Point3<f64>]) -> std::cmp::Ordering {
     let point_cmp = |left: &&Point3<f64>, right: &&Point3<f64>| {
         left.x
             .total_cmp(&right.x)

@@ -500,6 +500,23 @@ fn face_with_no_outer_bound_takes_its_largest_bound_as_the_outer() {
     assert!((facing(&face, &radial) - 1.0).abs() < 1e-9, "faces inward");
 }
 
+#[test]
+fn face_wrapping_past_half_a_turn_ranks_its_bounds_by_parameter_area() {
+    // Every loop is a plain IfcFaceBound on a 300 degree cylinder face. Measured
+    // in 3D the hole would enclose more area than the outer loop, whose chord
+    // shrinks as it wraps; measured on the surface the outer loop is larger.
+    let span = 5.0 * std::f64::consts::PI / 3.0;
+    let source = trimmed("IFCCYLINDRICALSURFACE(#94,1.)", "", [0.0, 0.0, span, 1.0], [true, true]);
+    let middle = 150f64.to_radians();
+    let hole = [[middle - 0.6, middle + 0.6], [0.05, 0.95]];
+    let face = face_source(&source, &cylinder_point, [[0.0, span], [0.0, 1.0]], &[hole], 32, true, true)
+        .replace("IFCFACEOUTERBOUND", "IFCFACEBOUND");
+    let face = mesh(&face, 102, 1.0);
+    let expected = span - 1.2 * 0.9;
+    assert!((area(&face) - expected).abs() < 0.03, "area {}, expected {expected}", area(&face));
+    assert!((facing(&face, &radial) - 1.0).abs() < 1e-9, "faces inward");
+}
+
 const PLANE: &str = "#86=IFCCURVEBOUNDEDPLANE(#79,#85,());";
 
 #[test]

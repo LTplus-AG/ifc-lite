@@ -11,8 +11,9 @@ use crate::error::ApiError;
 use crate::AppState;
 use axum::extract::Multipart;
 use flate2::read::GzDecoder;
-use ifc_lite_processing::TessellationQuality;
-use std::io::{Cursor, Read};
+use ifc_lite_processing::{IfcZipError, TessellationQuality};
+use std::borrow::Cow;
+use std::io::Read;
 use std::time::Duration;
 use tokio::time::Instant;
 
@@ -184,10 +185,14 @@ pub(crate) async fn extract_file_holding<H: Send + 'static>(
 /// (#7676, SERVER-35), as a corrupt zip directory already was.
 fn decode_upload(bytes: bytes::Bytes, max_bytes: usize, max_file_size_mb: usize) -> Result<bytes::Bytes, ApiError> {
     let original_size = bytes.len();
-    // A zip container (.ifcZIP; local-file-header magic: 50 4b 03 04).
-    if bytes.starts_with(&[0x50, 0x4b, 0x03, 0x04]) {
-        tracing::debug!("Detected .ifcZIP container, unwrapping...");
-        return unwrap_ifczip(&bytes, max_bytes, max_file_size_mb);
+    // A zip container (.ifcZIP) yields its model entry; anything else comes back borrowed.
+    if let Cow::Owned(model) = unwrap_ifczip(&bytes, max_bytes, max_file_size_mb)? {
+        tracing::info!(
+            compressed_size = original_size,
+            model_size = model.len(),
+            "Unwrapped .ifcZIP container"
+        );
+        return Ok(bytes::Bytes::from(model));
     }
     // ...or gzip (magic bytes: 1f 8b).
     if !bytes.starts_with(&[0x1f, 0x8b]) {
@@ -218,121 +223,20 @@ fn decode_upload(bytes: bytes::Bytes, max_bytes: usize, max_file_size_mb: usize)
     Ok(bytes::Bytes::from(decompressed))
 }
 
-/// Unwrap a buildingSMART `.ifcZIP` container (issue #1494): a plain zip
-/// archive wrapping a single `.ifc`/`.ifcxml` model file (optionally alongside
-/// referenced resources like textures — those are ignored, not extracted).
-/// Returns the model entry's bytes so the rest of the pipeline never has to
-/// know zip existed. Mirrors the TypeScript `unwrapIfcZip` semantics
-/// (`packages/parser/src/ifczip.ts`): rejects an archive with zero or more than
-/// one candidate rather than silently guessing which model to load, and bounds
-/// the decompressed size (zip-bomb guard) against the same `max_bytes` ceiling
-/// the raw/gzip paths use.
-/// Whether an archive entry is a macOS AppleDouble sidecar rather than content.
-///
-/// Compressing in macOS Finder writes `__MACOSX/._<name>` beside each entry,
-/// carrying resource forks and extended attributes. It keeps the original
-/// extension, so `__MACOSX/._model.ifc` counted as a second model and every
-/// Mac-made archive was rejected as ambiguous (#2812, reported from
-/// production).
-///
-/// The test is the BASENAME, not the directory. `._` is what makes a file a
-/// sidecar; `__MACOSX/` is merely where macOS puts them, so matching on it is
-/// redundant (every entry inside is already `._`-prefixed) and wrong for a user
-/// whose archive genuinely contains a folder of that name. The basename form
-/// also covers a sidecar left beside its original by a rezip that flattens the
-/// directory away.
-///
-/// Mirrors `APPLE_DOUBLE_RE` in `packages/parser/src/ifczip.ts`. The two must
-/// agree, or an archive the browser accepts is rejected by the server.
-fn is_apple_double(name: &str) -> bool {
-    name.rsplit('/')
-        .next()
-        .is_some_and(|base| base.starts_with("._"))
-}
-
+/// Unwrap a buildingSMART `.ifcZIP` container (issue #1494) with
+/// [`ifc_lite_processing::unwrap_ifczip`], the one home of the zip signature,
+/// the single-model rule and the zip-bomb bound, against the same `max_bytes`
+/// ceiling the raw/gzip paths use. Bytes that are not a zip come back
+/// borrowed. An oversized entry is a `413`, any other refusal a `400`.
 fn unwrap_ifczip(
     bytes: &[u8],
     max_bytes: usize,
     max_file_size_mb: usize,
-) -> Result<bytes::Bytes, ApiError> {
-    let mut archive = zip::ZipArchive::new(Cursor::new(bytes))
-        .map_err(|e| ApiError::BadRequest(format!("Failed to read .ifcZIP archive: {e}")))?;
-
-    // Collect the model-file entries (case-insensitive .ifc/.ifcxml, non-dir).
-    // Owned names so the >1 error can list them without holding a borrow of the
-    // archive across iterations.
-    let mut candidates: Vec<(usize, String)> = Vec::new();
-    for i in 0..archive.len() {
-        let entry = archive
-            .by_index(i)
-            .map_err(|e| ApiError::BadRequest(format!("Corrupt .ifcZIP entry: {e}")))?;
-        if entry.is_dir() {
-            continue;
-        }
-        // zip 9 decodes the name on demand (UTF-8, else CP437) and can refuse it.
-        let name = entry
-            .name()
-            .map_err(|e| ApiError::BadRequest(format!("Corrupt .ifcZIP entry name: {e}")))?;
-        let lower = name.to_ascii_lowercase();
-        if (lower.ends_with(".ifc") || lower.ends_with(".ifcxml")) && !is_apple_double(&name) {
-            candidates.push((i, name.to_string()));
-        }
-    }
-
-    match candidates.len() {
-        0 => {
-            return Err(ApiError::BadRequest(
-                "This .ifcZIP archive contains no .ifc/.ifcxml entry — nothing to parse."
-                    .to_string(),
-            ))
-        }
-        1 => {}
-        n => {
-            let names = candidates
-                .iter()
-                .map(|(_, name)| name.as_str())
-                .collect::<Vec<_>>()
-                .join(", ");
-            return Err(ApiError::BadRequest(format!(
-                "This .ifcZIP archive contains {n} model files ({names}) — expected exactly one."
-            )));
-        }
-    }
-
-    let index = candidates[0].0;
-    let mut entry = archive
-        .by_index(index)
-        .map_err(|e| ApiError::BadRequest(format!("Corrupt .ifcZIP entry: {e}")))?;
-
-    // Reject up front on the uncompressed size declared in the central
-    // directory (no decompression yet), then bound the actual read as a
-    // belt-and-braces guard against a lying header — same shape as the gzip
-    // path above.
-    if entry.size() > max_bytes as u64 {
-        return Err(ApiError::FileTooLarge {
-            max_mb: max_file_size_mb,
-        });
-    }
-
-    let mut model = Vec::new();
-    entry
-        .by_ref()
-        .take(max_bytes as u64 + 1)
-        .read_to_end(&mut model)
-        .map_err(|e| ApiError::BadRequest(format!("Failed to decompress .ifcZIP entry: {e}")))?;
-    if model.len() > max_bytes {
-        return Err(ApiError::FileTooLarge {
-            max_mb: max_file_size_mb,
-        });
-    }
-
-    tracing::info!(
-        entry = %candidates[0].1,
-        compressed_size = bytes.len(),
-        model_size = model.len(),
-        "Unwrapped .ifcZIP container"
-    );
-    Ok(bytes::Bytes::from(model))
+) -> Result<Cow<'_, [u8]>, ApiError> {
+    ifc_lite_processing::unwrap_ifczip(bytes, max_bytes as u64).map_err(|e| match e {
+        IfcZipError::TooLarge { .. } => ApiError::FileTooLarge { max_mb: max_file_size_mb },
+        other => ApiError::BadRequest(other.to_string()),
+    })
 }
 
 #[cfg(test)]
@@ -342,10 +246,6 @@ mod extract_file_tests;
 #[cfg(test)]
 #[path = "ifczip_tests.rs"]
 mod ifczip_tests;
-
-#[cfg(test)]
-#[path = "apple_double_tests.rs"]
-mod apple_double_tests;
 
 #[cfg(test)]
 #[path = "upload_7676_tests.rs"]

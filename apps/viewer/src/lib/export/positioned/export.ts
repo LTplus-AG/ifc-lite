@@ -24,7 +24,7 @@ export async function exportPositionedFile(snapshot: ReturnType<typeof positione
   const decoded = await decodeGaussianInWorker(snapshot.file, signal);
   const ply = new PositionedPly();
   let count = 0;
-  const matrix = restoreGaussianOrigin(snapshot.matrix, decoded.decodeOrigin);
+  const matrix = restoreGaussianOrigin(snapshot.matrix, decoded);
   for await (const columns of positionedGaussianChunks(decoded, matrix)) {
     signal.throwIfAborted();
     ply.add(columns);

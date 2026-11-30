@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, expect, it } from 'vitest';
-import { apiBaseUrlFor, findApiVersion, getFoundationVersions, resolveApiBaseUrl } from './discovery.js';
+import { apiBaseUrlFor, findApiVersion, findFoundationApiBaseUrl, getFoundationVersions, resolveApiBaseUrl } from './discovery.js';
 import { FoundationApiError } from './errors.js';
 import type { FetchLike, FoundationVersion } from './types.js';
 
@@ -98,5 +98,29 @@ describe('apiBaseUrlFor', () => {
   it('derives {serverBaseUrl}/{api_id}/{version_id} when no api_base_url is given', () => {
     const url = apiBaseUrlFor('https://server.example/', { api_id: 'documents', version_id: '1.0' });
     expect(url).toBe('https://server.example/documents/1.0');
+  });
+});
+
+describe('findFoundationApiBaseUrl', () => {
+  const listing = (versions: unknown, status = 200): FetchLike => async () =>
+    new Response(JSON.stringify({ versions }), { status, headers: { 'Content-Type': 'application/json' } });
+
+  it('returns the highest listed Foundation version under the server base', async () => {
+    const fetchFn = listing([{ api_id: 'foundation', version_id: '1.0' }, { api_id: 'foundation', version_id: '1.1' }]);
+    expect(await findFoundationApiBaseUrl({ baseUrl: 'https://host/', fetchFn })).toBe('https://host/foundation/1.1');
+  });
+
+  it('follows a relocated api_base_url on the same origin or over https, never to plain http elsewhere', async () => {
+    const at = (apiBaseUrl: string) => listing([{ api_id: 'foundation', version_id: '1.0', api_base_url: apiBaseUrl }]);
+    expect(await findFoundationApiBaseUrl({ baseUrl: 'http://localhost:8080', fetchFn: at('http://localhost:8080/cde/foundation/1.0/') }))
+      .toBe('http://localhost:8080/cde/foundation/1.0');
+    expect(await findFoundationApiBaseUrl({ baseUrl: 'https://host', fetchFn: at('https://identity.example/foundation/1.0') }))
+      .toBe('https://identity.example/foundation/1.0');
+    expect(await findFoundationApiBaseUrl({ baseUrl: 'https://host', fetchFn: at('http://identity.example/foundation/1.0') })).toBeUndefined();
+  });
+
+  it('returns undefined when the listing fails or names no Foundation entry', async () => {
+    expect(await findFoundationApiBaseUrl({ baseUrl: 'https://host', fetchFn: listing([], 404) })).toBeUndefined();
+    expect(await findFoundationApiBaseUrl({ baseUrl: 'https://host', fetchFn: listing([{ api_id: 'bcf', version_id: '3.0' }]) })).toBeUndefined();
   });
 });

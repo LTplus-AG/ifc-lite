@@ -36,6 +36,7 @@
     "@ifc-lite/geodata-ch",
     "@ifc-lite/geometry",
     "@ifc-lite/georef-check",
+    "@ifc-lite/host-protocol",
     "@ifc-lite/ids",
     "@ifc-lite/ids-agent",
     "@ifc-lite/ids-authoring",

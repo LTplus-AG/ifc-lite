@@ -17,6 +17,7 @@ import { decodeParquetGeometry, readFlatTables } from './parquet-decoder.js';
 import { decodeCrossBatch, decodeCrossBatchShapes, StreamShapeStore } from './parquet-stream-shapes.js';
 import { buildSharedShapesFromTables, SharedShapeTracker, type SharedShapeGeometry } from './parquet-shared-shapes.js';
 import type { ParseRequestOptions } from './parse-options.js';
+import { SseLineBuffer } from './sse-lines.js';
 import type {
   ModelMetadata,
   ParquetBatch,
@@ -66,7 +67,8 @@ export async function consumeParquetStream(
 
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
-  let buffer = '';
+  // Linear in the line length: one `Batch` line can be hundreds of MB (`sse-lines.ts`).
+  const lineBuffer = new SseLineBuffer();
   let cache_key = '';
   let total_meshes = 0;
   let stats: ProcessingStats | null = null;
@@ -86,11 +88,8 @@ export async function consumeParquetStream(
       const { done, value } = await reader.read();
       if (done) break;
 
-      buffer += decoder.decode(value, { stream: true });
-
-      // Process complete SSE events
-      const lines = buffer.split('\n');
-      buffer = lines.pop() || ''; // Keep incomplete line in buffer
+      // Process complete SSE events; an incomplete line waits for the next chunk.
+      const lines = lineBuffer.push(decoder.decode(value, { stream: true }));
 
       for (const line of lines) {
         if (!line.startsWith('data:')) continue;

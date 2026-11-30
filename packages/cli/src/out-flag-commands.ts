@@ -17,3 +17,25 @@ export const COMMANDS_WITH_OUT = new Set([
   'merge', 'convert', 'rekey', 'mutate', 'generate-spaces', 'derive-structural', 'analyze', 'lod',
   'simplify', 'delivery', 'flow', 'semantic', 'storey', 'georef', 'site-context',
 ]);
+
+/**
+ * Why an `--out` on this command line cannot be what the user meant, or `null`
+ * when it can.
+ *
+ * Each handler reads `--out` with `getFlag`, which returns the very next token
+ * whatever it is. So `export m.ifc --format csv --out --type IfcWall` wrote a
+ * file literally named `--type` and dropped the filter, a trailing `--out`
+ * wrote to stdout as though it had not been given, and a repeated `--out` kept
+ * the first, all three exiting 0. Checked once here, before any handler runs.
+ */
+export function checkOutFlag(args: string[]): string | null {
+  const outIndexes = args.flatMap((arg, i) => (arg === '--out' ? [i] : []));
+  if (outIndexes.length === 0) return null;
+  if (outIndexes.length > 1) {
+    return `--out was given ${outIndexes.length} times; a command writes one output file, so say which.`;
+  }
+  const value = args[outIndexes[0] + 1];
+  if (value === undefined) return '--out needs a file path, but it is the last argument.';
+  if (value.startsWith('--')) return `--out needs a file path, but is followed by ${value}.`;
+  return null;
+}

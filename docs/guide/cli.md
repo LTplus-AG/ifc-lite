@@ -80,6 +80,11 @@ Available on every command:
 | `--debug` | Verbose plus stack traces on error |
 | `--log-level <level>` | `error`, `warn`, `info`, or `debug` (explicit level wins over the shorthands) |
 
+`--out` is per command (see each command's usage line). Wherever a command
+takes it, a missing path, a path that is really the next flag (`--out --type
+IfcWall`) and a second `--out` are refused with exit 1 before anything is
+written.
+
 ### Models in OCI registries
 
 Commands that read an IFC model (all but `view` and the IFCX `layer`/`ref`
@@ -654,6 +659,9 @@ ifc-lite lod model.ifc --level 1 --out model.glb --meta model.lod1.json
 # Machine-readable summary
 ifc-lite lod model.ifc --level 1 --out model.glb --json
 ```
+
+With `--level 0` and no `--out`, `--json` prints just the LOD0 document on stdout;
+the summary is printed only when `--out` names where the document went.
 
 `LOD0` produces JSON with:
 - world-space bounding boxes

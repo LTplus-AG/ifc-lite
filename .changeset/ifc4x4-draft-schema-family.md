@@ -1,6 +1,7 @@
 ---
 "@ifc-lite/parser": patch
 "@ifc-lite/ids": patch
+"@ifc-lite/export": patch
 "@ifc-lite/cli": patch
 "@ifc-lite/wasm": patch
 ---

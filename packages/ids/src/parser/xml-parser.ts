@@ -273,7 +273,8 @@ function parseSpecification(el: Element, index: number): IDSSpecification {
  * are for a model. IDS has no IFC5 version.
  */
 function normalizeIfcVersion(version: string): IFCVersion | null {
-  const family = schemaFromIdentifier(version.toUpperCase().replace(/[^A-Z0-9]/g, ''));
+  // No `toUpperCase()`: `schemaFromIdentifier` folds ASCII only, as the model parser does.
+  const family = schemaFromIdentifier(version.replace(/[^A-Za-z0-9]/g, ''));
   return family === undefined || family === 'IFC5' ? null : family;
 }
 

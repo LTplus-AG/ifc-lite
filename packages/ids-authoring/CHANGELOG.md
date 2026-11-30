@@ -1,5 +1,13 @@
 # @ifc-lite/ids-authoring
 
+## 0.3.11
+
+### Patch Changes
+
+- [#11229](https://github.com/LTplus-AG/ifc-lite/pull/11229) [`8121dc1`](https://github.com/LTplus-AG/ifc-lite/commit/8121dc1f7a72090ac32f03f02cbf1e7643381007) Thanks [@louistrue](https://github.com/louistrue)! - Match IDS entity-name patterns and enumerations case-sensitively against uppercase IFC class names. This applies to entity facets, their IFC2X3 occurrence/type aliases, and the entity within a partOf facet. ([#10544](https://github.com/LTplus-AG/ifc-lite/issues/10544))
+- Updated dependencies [[`8121dc1`](https://github.com/LTplus-AG/ifc-lite/commit/8121dc1f7a72090ac32f03f02cbf1e7643381007)]:
+  - @ifc-lite/ids@4.0.3
+
 ## 0.3.10
 
 ### Patch Changes

@@ -10,6 +10,7 @@ import { click, cleanup, mouseDown, press, render, waitFor } from '@/test/render
 import { resolve } from '@/i18n/registry';
 import { posthog } from '@/lib/analytics';
 import { setCollabEnabledOverride } from '@/lib/collab/config';
+import { onViewSaved } from '@/lib/host-view/host-view-bridge';
 import { fixtureDataStore, fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { useViewerStore, type RibbonTabId } from '@/store';
 import { SURFACE_COMMANDS, type SurfaceCommandDefinition } from '../surface-commands.js';
@@ -90,8 +91,11 @@ it('#5878 File Share invokes its mounted host once through the registry', () => 
   ]);
 });
 
-it('#5870/#5878 mounts every ribbon command with its registry name across the header and all tabs', () => {
+it('#5870/#5878 mounts every ribbon command with its registry name across the header and all tabs', (t) => {
   setCollabEnabledOverride(true);
+  // A host listening for saved views: the View tab mounts Save view only then.
+  const offViewSaved = onViewSaved(() => {});
+  t.after(offViewSaved);
   act(() => useViewerStore.setState({
     ribbonTab: 'home', ribbonCollapsed: false,
     selectedEntityId: 11, selectedEntityIds: new Set([11]),

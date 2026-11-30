@@ -1,6 +1,6 @@
-# Cloud sources
+# Cloud storage
 
-Open **Open from cloud** in the viewer to choose a source. On a hosted deployment with vendor sign-in enabled, select **Sign in** beside Autodesk, Dropbox or OneDrive. Complete the vendor's account selection and consent screen, then return to IFClite to browse and load files. End users do not enter access tokens, client IDs or app secrets.
+Cloud storage covers Dropbox, OneDrive and the other connected file sources. Open **Open from cloud storage** in the viewer to choose one. On a hosted deployment with vendor sign-in enabled, select **Sign in** beside Autodesk, Dropbox or OneDrive. Complete the vendor's account selection and consent screen, then return to IFClite to browse and load files. End users do not enter access tokens, client IDs or app secrets.
 
 Click a connected source's name to expand its browser. Star a provider to pin it above other sources; the first connected pinned provider opens automatically when the panel returns. Provider pins stay in this browser. Favorite folders and files remain scoped to the signed-in account and appear above the sources, with favorite folders also available at the top of their file area.
 
@@ -29,10 +29,12 @@ Two more sources are built in:
 - **BIMcollab Documents** opens models from the BIMcollab space you connected for BCF, with no second sign-in. The saved BCF connection must point at a BIMcollab server and its access token must carry the space ID; any other BCF server or an opaque token leaves the source disconnected. Requests go through the same-origin `/api/bimcollab` relay. Set `VITE_SOURCE_BIMCOLLAB=false` to hide it on a deployment without that relay. See the [BIMcollab package](https://github.com/LTplus-AG/ifc-lite/blob/main/packages/source-bimcollab/README.md).
 - **buildagil** appears only when the build sets `VITE_BUILDAGIL_CLIENT_ID`. Sign-in also needs the `/api/buildagil` relay to hold the matching `BUILDAGIL_CLIENT_ID`. See the [buildagil package](https://github.com/LTplus-AG/ifc-lite/blob/main/packages/source-buildagil/README.md) for the relay variables.
 
-## Local OCI registry demo
+## OCI Registry
 
-For a local sign-in, pull, edit and publish walkthrough, see the
-[local registry guide](local-registry.md).
+Turn on **OCI Registry** in **Settings → Feature Flags** to add OCI file stores
+in Cloud storage and open registry links. The choice is saved in this browser.
+See the [registry guide](local-registry.md) for hosted file-store setup and a
+local pull, edit and publish walkthrough.
 
 ## Saving back to a source
 

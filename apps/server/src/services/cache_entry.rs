@@ -62,6 +62,12 @@ impl DiskCache {
         let Some(meta) = cacache::metadata(&self.cache_dir, key).await? else {
             return Ok(None);
         };
+        // Older than `CACHE_MAX_AGE_DAYS`: a miss, without touching the row
+        // (the expiry sweep removes it; a re-parse overwrites it first).
+        if self.is_expired_at(meta.time, super::cache_expiry::now_ms()) {
+            tracing::debug!(cache_key = %key, "Cache entry expired (CACHE_MAX_AGE_DAYS); treating it as a miss");
+            return Ok(None);
+        }
         if !cacache::exists(&self.cache_dir, &meta.integrity).await {
             let entry = CacheEntry { integrity: meta.integrity, written: meta.time, size: meta.size as u64 };
             self.evict_unusable(key, &entry, true, "its content blob is missing").await;

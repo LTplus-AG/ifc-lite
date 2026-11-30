@@ -263,3 +263,17 @@ export class Model {
     return index;
   }
 }
+
+const detachedModels = new WeakSet<Model>();
+
+/** Internal construction path for authoring refinements without a STEP population. */
+export function createDetachedModel(schema: SchemaRuntime): Model {
+  const model = new Model(schema, { ids: () => [], type: () => undefined, text: () => undefined });
+  detachedModels.add(model);
+  return model;
+}
+
+/** Whether a model intentionally has no records for local authoring checks. */
+export function isDetachedModel(model: Model): boolean {
+  return detachedModels.has(model);
+}

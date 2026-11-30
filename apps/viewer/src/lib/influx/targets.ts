@@ -6,18 +6,26 @@ import type { useViewerStore } from '@/store';
 import { effectiveTreeEntityName } from '@/components/viewer/hierarchy/effectiveTypeEntities';
 import { resolveEntityRefGlobalIdFromState } from '@/store/resolveEntityRef';
 
-export function influxTargets(state: ReturnType<typeof useViewerStore.getState>) {
-  const stores = state.models.size ? [...state.models].map(([modelId, model]) => ({ modelId, store: model.ifcDataStore }))
+type ViewerState = ReturnType<typeof useViewerStore.getState>;
+export interface InfluxTarget { modelId: string; expressId: number; GlobalId: string; Name: string; type: 'IFCSPACE' | 'IFCSENSOR' }
+
+/** The loaded models' data stores, or the single legacy store. */
+export function influxStores(state: ViewerState) {
+  return state.models.size ? [...state.models].map(([modelId, model]) => ({ modelId, store: model.ifcDataStore }))
     : [{ modelId: 'legacy', store: state.ifcDataStore }];
-  const targets: Array<{ modelId: string; expressId: number; GlobalId: string; Name: string }> = [];
+}
+
+export function influxTargets(state: ViewerState) {
+  const stores = influxStores(state);
+  const targets: InfluxTarget[] = [];
   for (const { modelId, store } of stores) {
     if (!store) continue;
     // Effective enumeration: skips deleted spaces/sensors and includes ones created in the mutation overlay (#5236).
     const view = state.mutationViews.get(modelId);
-    for (const { expressId } of iterateEffectiveEntityIds(store, view, ['IFCSPACE', 'IFCSENSOR'])) {
+    for (const { expressId, type } of iterateEffectiveEntityIds(store, view, ['IFCSPACE', 'IFCSENSOR'])) {
       const ref = { modelId, expressId };
       const GlobalId = resolveEntityRefGlobalIdFromState(state, ref);
-      if (GlobalId) targets.push({ ...ref, GlobalId, Name: effectiveTreeEntityName(store, view, expressId, GlobalId) });
+      if (GlobalId) targets.push({ ...ref, GlobalId, Name: effectiveTreeEntityName(store, view, expressId, GlobalId), type: type === 'IFCSPACE' ? 'IFCSPACE' : 'IFCSENSOR' });
     }
   }
   return targets;

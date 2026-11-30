@@ -71,16 +71,20 @@ export const BATCH_KEEP = [
 /** On a batch, the paths list less `exclude`, plus `keep`. */
 export const batchGlobs = (pr, exclude = BATCH_EXCLUDE, keep = BATCH_KEEP) => [...pr.filter((g) => !exclude.includes(g)), ...keep];
 
-/** `entries` and every `scripts/` module they import, transitively; a missing file ends its branch. */
-export function scriptImports(root, entries) {
+/**
+ * `entries` and every `scripts/` module they import, transitively; a missing file ends its branch.
+ * `read` returns a file's text or null (default: from disk under `root`); the reuse hash reads git trees with it.
+ */
+export function scriptImports(root, entries, read = (rel) => (existsSync(join(root, rel)) ? readFileSync(join(root, rel), 'utf8') : null)) {
   const queue = [...entries];
   const seen = new Set();
   while (queue.length > 0) {
     const script = queue.pop();
     if (seen.has(script)) continue;
     seen.add(script);
-    if (!existsSync(join(root, script))) continue;
-    for (const m of readFileSync(join(root, script), 'utf8').matchAll(/from '(\.{1,2}\/[^']+\.mjs)'/g)) {
+    const text = read(script);
+    if (text === null) continue;
+    for (const m of text.matchAll(/from '(\.{1,2}\/[^']+\.mjs)'/g)) {
       const next = posix.normalize(posix.join(posix.dirname(script), m[1]));
       if (next.startsWith('scripts/')) queue.push(next);
     }

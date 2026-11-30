@@ -1,5 +1,33 @@
 # @ifc-lite/clash
 
+## 3.2.0
+
+### Minor Changes
+
+- [#11940](https://github.com/LTplus-AG/ifc-lite/pull/11940) [`11be9e6`](https://github.com/LTplus-AG/ifc-lite/commit/11be9e67c77e4ec58b3d5fd95dda136082120eac) Thanks [@louistrue](https://github.com/louistrue)! - Saved views and clash decisions for a host that embeds the viewer. `ClashReview` gains an optional `disposition`: `accepted` with `disposition: 'ignored'` records a clash the team decided is not a real clash. The review statuses are unchanged, so readers that do not know the field still see `accepted`. Run documents stay version 1 exactly as before: `ClashRunDocument`, `buildClashRunDocument`, `validateClashRunDocument` and `CLASH_RUN_DOCUMENT_JSON_SCHEMA` are unchanged, and the version 1 writer leaves a disposition out. Version 2 is a document format version, not a package major, and is additive: `buildAnyClashRunDocument` writes the same version 1 document unless a review carries a disposition, and then a `ClashRunDocumentV2`; `validateAnyClashRunDocument`, `getClashRunDocumentV2JsonSchema()` and the `AnyClashRunDocument` union read both, and `compareClashRunDocuments` and `carryForwardReviews` gain overloads that accept either version. In the viewer, the clash panel offers "Ignored" and stores it that way. The host configuration's `open.view` names a saved view (camera, visible models, hidden and isolated elements, section planes) shown once the configured models have loaded; `ViewerHandle.applyView` and `captureView` apply and read one in the same shape, and while a host listens with `onViewSaved` the View tab offers "Save view", which hands it the current view. Its run event keeps `document` exactly a version 1 `ClashRunDocument` (an Ignored decision appears there as accepted) and adds an optional `documentV2`, present only when a review decision carries a disposition: Ignored is visible only in `documentV2`. `onClashRunComplete` takes `delivery: 'on-submit'`, so a run reaches the host only when the user chooses "Submit to host" in the clash panel; `onClashDecision` hands the host each review decision with the findings of the run document it received, and `applyClashDecisions` shows the decisions a host stored without echoing them. A stock build embedded by a host reaches all of this through window messages once the configuration names `host.origin`; messages go to exactly that origin and only that window's messages are read.
+
+### Patch Changes
+
+- Updated dependencies [[`136e57c`](https://github.com/LTplus-AG/ifc-lite/commit/136e57c5344406699a0ae715cf34ecf1b85c4c37), [`82ec67a`](https://github.com/LTplus-AG/ifc-lite/commit/82ec67a330192ed20395dedfbf3496a7e4d00fab), [`1a8e265`](https://github.com/LTplus-AG/ifc-lite/commit/1a8e2652a9940b4aeeedd22699a2a024e994a10c)]:
+  - @ifc-lite/parser@11.1.1
+  - @ifc-lite/spatial@1.16.0
+
+## 3.1.0
+
+### Minor Changes
+
+- [#11810](https://github.com/LTplus-AG/ifc-lite/pull/11810) [`bf3bb2b`](https://github.com/LTplus-AG/ifc-lite/commit/bf3bb2b17a576b74195b6a01dda72f69dcfd7ece) Thanks [@louistrue](https://github.com/louistrue)! - Store and compare clash runs per coordination round. `clashSlotReviewKey(clash, { slotOf, ruleRevision })` qualifies each element by its federation slot and the rule's semantic revision (`clashRuleRevision`), returning `null` for a GlobalId repeated within a slot; `parseClashReviewKey` reads old and new keys. `buildClashRunDocument` produces a versioned, JSON-serialisable run (slot → sha256 manifest, rules with revisions, engine, settings, per-slot coverage, findings with slot-qualified keys and bounding boxes, the pairs and user rules it excluded), with a closed `CLASH_RUN_DOCUMENT_JSON_SCHEMA` and `validateClashRunDocument`, which also checks each finding's key against its elements and rule. `compareClashRunDocuments` sorts findings into added / persistent / no longer detected / not comparable (with reasons), separate from review status, and `carryForwardReviews` applies decisions to a new run and reports the ones it could not carry. The viewer's `ViewerHandle.onClashRunComplete` hands a host each finished run as `{ ok: true, document }` (a frozen `browser-submitted` document, built off the publish path) or `{ ok: false, error }`; nothing is loaded or built without a registered listener.
+
+### Patch Changes
+
+- Updated dependencies [[`6e8b8a0`](https://github.com/LTplus-AG/ifc-lite/commit/6e8b8a0bc0213c76bbc0641862a80413f641039e), [`f9ad478`](https://github.com/LTplus-AG/ifc-lite/commit/f9ad4788b243aec5025e77288592692026261d5c), [`cfbec1d`](https://github.com/LTplus-AG/ifc-lite/commit/cfbec1d35a0e4b8d732b4250e6f75bfe4a5117a7), [`8b794d8`](https://github.com/LTplus-AG/ifc-lite/commit/8b794d852d7dafe16eacbd5509c38c145582140d), [`8b794d8`](https://github.com/LTplus-AG/ifc-lite/commit/8b794d852d7dafe16eacbd5509c38c145582140d), [`bfd1425`](https://github.com/LTplus-AG/ifc-lite/commit/bfd142593721305eb6ad2485350c8d6b07321782), [`001b137`](https://github.com/LTplus-AG/ifc-lite/commit/001b137c5ebcef02d7653d3a97df718e392716a9), [`067f438`](https://github.com/LTplus-AG/ifc-lite/commit/067f43899c99d80373a11d5b61ebfa74cba43595), [`74b0c13`](https://github.com/LTplus-AG/ifc-lite/commit/74b0c13f5ee7c94c991b14c3f649c0a76d28f7a6), [`80cf23b`](https://github.com/LTplus-AG/ifc-lite/commit/80cf23b6d390effcd2abc25ec67d5d71212499c0), [`18ca598`](https://github.com/LTplus-AG/ifc-lite/commit/18ca598650c170bee482979eddc287669f155f41), [`9b9980f`](https://github.com/LTplus-AG/ifc-lite/commit/9b9980f0718a68e95a7a435b8d82355cbd92892f), [`4a3cc54`](https://github.com/LTplus-AG/ifc-lite/commit/4a3cc54080f81d1ddd6e291661d4ae503e013f4d), [`5b10823`](https://github.com/LTplus-AG/ifc-lite/commit/5b108238fd16733b401dc080b744fc51e522ca6a), [`3dfc9d0`](https://github.com/LTplus-AG/ifc-lite/commit/3dfc9d0be7fb8c0c4fdd639afdfbd0d1252af092), [`73932d9`](https://github.com/LTplus-AG/ifc-lite/commit/73932d9ef6e2798f35fdbe9234f1d4303eb5d9be), [`1933a79`](https://github.com/LTplus-AG/ifc-lite/commit/1933a79c74a9bc218d39241fdfe8eb719fb9d0d7), [`7f1c9e9`](https://github.com/LTplus-AG/ifc-lite/commit/7f1c9e9e528a6eeab0c17014253a1eaea9697b16), [`fd6e711`](https://github.com/LTplus-AG/ifc-lite/commit/fd6e711848eb8a1bb73ecacbab23ab796c0cdb90)]:
+  - @ifc-lite/bcf@6.0.0
+  - @ifc-lite/wasm@14.0.0
+  - @ifc-lite/geometry@9.0.0
+  - @ifc-lite/spatial@1.15.2
+  - @ifc-lite/parser@11.1.0
+  - @ifc-lite/query@2.5.7
+
 ## 3.0.1
 
 ### Patch Changes

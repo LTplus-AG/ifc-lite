@@ -25,6 +25,7 @@ import { useViewerStore } from '@/store';
 import { loadResolvedSourcePrefs, saveSourcePrefs } from '@/lib/sources/preferences';
 import { useSourceProviderPins } from './useSourceProviderPins';
 import { clearAllSourceData } from '@/lib/sources/persistence';
+import { useRegistryEnabled } from '@/lib/features/registry';
 import {
   claimRevisionWatchSlot,
   watchSourceRevisions,
@@ -35,7 +36,6 @@ import { RegistrySources } from './RegistrySources';
 
 interface SourcesPanelProps {
   onClose: () => void;
-  registryEnabled?: boolean;
 }
 
 type Translate = ReturnType<typeof useTranslation>['t'];
@@ -89,8 +89,9 @@ export function notifyRevisionSync(t: Translate, updates: readonly SourceRevisio
   toast.info(revisionSyncMessage(t, getLocale(), changed, deleted));
 }
 
-export function SourcesPanel({ onClose, registryEnabled = import.meta.env?.VITE_REGISTRY_ENABLED === 'true' }: SourcesPanelProps) {
+export function SourcesPanel({ onClose }: SourcesPanelProps) {
   const { t } = useTranslation();
+  const registryEnabled = useRegistryEnabled();
   const sourceHost = useSourceHost();
   const providers = useMemo(() => sourceHost.list(), [sourceHost]);
   const registrationFailures = useMemo(

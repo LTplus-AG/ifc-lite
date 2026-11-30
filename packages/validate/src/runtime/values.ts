@@ -73,7 +73,8 @@ export type AggregateKind = 'BAG' | 'SET' | 'LIST' | 'ARRAY' | 'AGGREGATE';
 const KIND: unique symbol = Symbol('AGGREGATE_KIND');
 
 export const ELEMENT_TYPE: unique symbol = Symbol('ELEMENT_TYPE');
-interface ElementDeclaration { type: TypeRef; schema?: Pick<SchemaRuntime, 'type' | 'aggregateType'> }
+type AggregateSchema = Pick<SchemaRuntime, 'type' | 'aggregateType'> & Partial<Pick<SchemaRuntime, 'selectMembers'>>;
+interface ElementDeclaration { type: TypeRef; schema?: AggregateSchema }
 
 export interface Aggregate extends Array<Value> {
   [LOWER_BOUND]?: number;
@@ -86,9 +87,17 @@ export function isSet(v: Value): boolean {
   return Array.isArray(v) && v[IS_SET] === true;
 }
 
-export function aggregateKind(v: Value): AggregateKind | undefined {
+/** An AGGREGATE declaration takes its concrete kind from the actual value. */
+export function aggregateKind(v: Value, declared?: AggregateKind): AggregateKind | undefined {
   if (!isAggregate(v)) return undefined;
+  if (declared && declared !== 'AGGREGATE') return declared;
   return v[IS_SET] ? 'SET' : v[KIND];
+}
+
+/** SET and BAG values compare as multisets, including when a generic declaration supplies either kind. */
+export function aggregateComparisonKind(value: Value, declared?: AggregateKind) {
+  const kind = aggregateKind(value, declared);
+  return kind === 'SET' ? 'BAG' : kind;
 }
 
 /** Apply the declared ordering without changing member order or multiplicity. */
@@ -130,7 +139,11 @@ export function copyValue(v: Value): Value {
 
 /** Copy an aggregate keeping its index base, so EXPRESS value semantics hold on assignment. */
 export function copyAggregate(a: Aggregate): Aggregate {
-  const out: Aggregate = a.map(copyValue);
+  return copyAggregateMetadata(a, a.map(copyValue));
+}
+
+/** Preserve the EXPRESS declaration when a copy replaces any members. */
+export function copyAggregateMetadata(a: Aggregate, out: Aggregate): Aggregate {
   const low = a[LOWER_BOUND];
   if (low !== undefined) out[LOWER_BOUND] = low;
   return markAggregate(out, aggregateKind(a), a[ELEMENT_TYPE]);

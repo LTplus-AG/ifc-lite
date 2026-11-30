@@ -21,7 +21,7 @@ import { RIBBON_VIEW_SURFACE_COMMANDS } from '@/components/viewer/surface-comman
 import { dismiss, getToasts } from '@/components/ui/toast-store';
 import { resolveEnglish } from '@/i18n/registry';
 import { applyHostViewAfterLoad, viewpointOf } from './host-view-apply';
-import type { HostSavedView } from './host-view';
+import { HostViewError, parseHostSavedView, type HostSavedView } from './host-view';
 
 const SHARED = '3vB2YO$MX4xv5uCqZZG05x';
 const ARCH_ONLY = '0K7w7JN4X3Ae9wq8z_zF2v';
@@ -319,6 +319,73 @@ describe('host saved views', () => {
     assert.ok(received[0].ok);
     assert.equal(received[0].ok && received[0].unnamedElements, 1);
     assert.deepEqual(received[0].ok && received[0].view.hidden, [{ model: 'struct', globalId: SHARED }]);
+  });
+
+  it('says the view was handed over, not saved: the host stores it, and may still ask or refuse (#12169)', async () => {
+    const before = new Set(getToasts().map((item) => item.id));
+    const received: HostViewSavedEvent[] = [];
+    const off = onViewSaved((event) => { received.push(event); });
+    try {
+      const command = RIBBON_VIEW_SURFACE_COMMANDS.find((entry) => entry.id === 'view:save-host-view');
+      assert.ok(command);
+      command.run({} as Parameters<typeof command.run>[0]);
+      for (let i = 0; i < 20 && received.length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assert.equal(received.length === 1 && received[0].ok, true);
+      const shown = getToasts().filter((item) => !before.has(item.id));
+      assert.deepEqual(shown.map((item) => [item.type, item.message]), [['info', resolveEnglish('ribbon.view.saveHostViewDone')]]);
+      assert.equal(resolveEnglish('ribbon.view.saveHostViewDone'), 'View handed over for saving');
+    } finally {
+      off();
+      for (const item of getToasts()) if (!before.has(item.id)) dismiss(item.id);
+    }
+  });
+
+  it('never hands over as saved a view with more named elements than a saved view holds, and says so in the user\'s words (#12110)', async () => {
+    const MAX = 200_000;
+    const big = {
+      id: 'big', name: 'big.ifc', visible: true, idOffset: 0, maxExpressId: MAX + 10, loadState: 'complete',
+      ifcDataStore: { entities: { getExpressIdByGlobalId: () => undefined, getGlobalId: (local: number) => `G${local}` } },
+    } as unknown as FederatedModel;
+    useViewerStore.setState({ models: new Map([['big', big]]) });
+    const ids = new Set<number>();
+    for (let id = 1; id <= MAX + 1; id++) ids.add(id);
+    const received: HostViewSavedEvent[] = [];
+    const off = onViewSaved((event) => { received.push(event); });
+    const before = new Set(getToasts().map((item) => item.id));
+    const consoleError = console.error;
+    console.error = () => {};
+    try {
+      useViewerStore.getState().setHiddenEntities(ids);
+      // captureView() is unchanged: it returns the view as it is.
+      assert.equal((await captureView()).hidden?.length, MAX + 1);
+      const command = RIBBON_VIEW_SURFACE_COMMANDS.find((entry) => entry.id === 'view:save-host-view');
+      assert.ok(command);
+      command.run({} as Parameters<typeof command.run>[0]);
+      for (let i = 0; i < 200 && received.length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assert.deepEqual(received.map((e) => e.ok), [false]);
+      assert.match(!received[0].ok ? received[0].error.message : '', /200001 hidden elements; a saved view holds at most 200000/);
+      const shown = getToasts().filter((item) => !before.has(item.id));
+      assert.deepEqual(shown.map((item) => [item.type, item.message]), [['error', resolveEnglish('ribbon.view.saveHostViewTooManyHidden', { count: (MAX + 1).toLocaleString(), max: MAX.toLocaleString() })]]);
+      // At the limit it is handed over.
+      ids.delete(MAX + 1);
+      useViewerStore.getState().setHiddenEntities(ids);
+      const atLimit = await saveViewToHost();
+      assert.equal(atLimit.ok && atLimit.view.hidden?.length, MAX);
+    } finally {
+      off();
+      console.error = consoleError;
+      for (const item of getToasts()) if (!before.has(item.id)) dismiss(item.id);
+    }
+  });
+
+  it('counts a model id or GlobalId in code points, as the published schema does (#12110)', () => {
+    const emoji = '\u{1F600}';
+    const view = (globalId: string) => ({ version: 1, camera: { projection: 'perspective', position: [0, 0, 10], direction: [0, 0, -1], up: [0, 1, 0] }, hidden: [{ model: emoji.repeat(128), globalId }] });
+    // 128 emoji: 256 UTF-16 code units, 128 code points, the schema's maxLength.
+    assert.deepEqual(parseHostSavedView(view(emoji.repeat(128))).hidden, [{ model: emoji.repeat(128), globalId: emoji.repeat(128) }]);
+    assert.throws(() => parseHostSavedView(view(emoji.repeat(129))), HostViewError);
   });
 
   it('rejects a malformed view before touching the viewer', async () => {

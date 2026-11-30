@@ -15,7 +15,7 @@
  */
 
 import type { ClashReview, ClashReviewDisposition, ClashReviewStatus } from '@ifc-lite/clash';
-import { MAX_DECISION_COMMENT_LENGTH, MAX_DECISION_KEY_LENGTH, type ClashDecisionEvent as HostClashDecisionEvent, type ClashDecisionInput } from '@ifc-lite/host-protocol';
+import { MAX_DECISION_COMMENT_LENGTH, MAX_DECISION_KEY_LENGTH, withinCodePoints, type ClashDecisionEvent as HostClashDecisionEvent, type ClashDecisionInput } from '@ifc-lite/host-protocol';
 import { deliverClashRunEvent, NO_OPTIONS, type ClashRunListenerOptions } from './host-run-listeners';
 import { attributeDecision } from './host-run-state';
 
@@ -63,9 +63,9 @@ const MAX_COMMENT_LENGTH = MAX_DECISION_COMMENT_LENGTH;
 function decisionError(decision: unknown, statuses: readonly ClashReviewStatus[]): string | null {
   if (typeof decision !== 'object' || decision === null || Array.isArray(decision)) return 'not an object';
   const { legacyKey, status, comment, disposition } = decision as Record<string, unknown>;
-  if (typeof legacyKey !== 'string' || legacyKey.trim() === '' || legacyKey.length > MAX_KEY_LENGTH) return 'legacyKey must be a non-empty string';
+  if (typeof legacyKey !== 'string' || legacyKey.trim() === '' || !withinCodePoints(legacyKey, MAX_KEY_LENGTH)) return 'legacyKey must be a non-empty string';
   if (typeof status !== 'string' || !statuses.includes(status as ClashReviewStatus)) return `status must be one of ${statuses.join(', ')}`;
-  if (comment !== undefined && (typeof comment !== 'string' || comment.length > MAX_COMMENT_LENGTH)) return `comment must be a string of at most ${MAX_COMMENT_LENGTH} characters`;
+  if (comment !== undefined && (typeof comment !== 'string' || !withinCodePoints(comment, MAX_COMMENT_LENGTH))) return `comment must be a string of at most ${MAX_COMMENT_LENGTH} characters`;
   if (disposition !== undefined && (disposition !== 'ignored' || status !== 'accepted')) return "disposition must be 'ignored', with status 'accepted'";
   return null;
 }

@@ -25,6 +25,11 @@ const TOKEN_A: AuthScope = { scopes: ['read', 'mutate'], session: 'token-a' };
 const TOKEN_B: AuthScope = { scopes: ['read', 'mutate'], session: 'token-b' };
 // A scope that names nobody: two such credentials could not be told apart.
 const NOBODY: AuthScope = { scopes: ['read'] };
+// Blank identity strings name nobody either: two such tokens must not share a server.
+const BLANK_USER: AuthScope = { scopes: ['read'], user: '' };
+const BLANK_SESSION: AuthScope = { scopes: ['read'], user: '  ', session: '' };
+// What an untyped authenticator might return: not a string, so not an identity.
+const NUMERIC_USER = { scopes: ['read'], user: 0 } as unknown as AuthScope;
 
 const MODEL = `ISO-10303-21;
 HEADER;
@@ -76,7 +81,7 @@ async function start(opts: { maxSessions?: number; sessionIdleMs?: number; dir?:
   const transport = new HttpTransport({
     port: 0,
     host: '127.0.0.1',
-    authenticator: new BearerTokenAuth(new Map([['alice-token', ALICE], ['mallory-token', MALLORY], ['a-token', TOKEN_A], ['b-token', TOKEN_B], ['nobody-token', NOBODY]])),
+    authenticator: new BearerTokenAuth(new Map([['alice-token', ALICE], ['mallory-token', MALLORY], ['a-token', TOKEN_A], ['b-token', TOKEN_B], ['nobody-token', NOBODY], ['blank-user-token', BLANK_USER], ['blank-session-token', BLANK_SESSION], ['numeric-user-token', NUMERIC_USER]])),
     sessionFactory: factory,
     maxSessions: opts.maxSessions,
     sessionIdleMs: opts.sessionIdleMs,
@@ -159,12 +164,14 @@ describe('HttpTransport: 2026-07-28 requests', () => {
     expect(f.builds).toHaveLength(2);
   });
 
-  it('sends a caller whose scope names nobody back to 2025 sessions', async () => {
-    const res = await post(f.port, 'nobody-token', modernBody('tools/list'));
-    expect(res.status).toBe(400);
-    expect(((await res.json()) as Json).error).toMatchObject({ code: -32022, data: { supported: ['2025-11-25', '2025-06-18', '2025-03-26'] } });
-    expect(f.builds).toHaveLength(0);
-  });
+  for (const token of ['nobody-token', 'blank-user-token', 'blank-session-token', 'numeric-user-token']) {
+    it(`sends a caller whose scope names nobody back to 2025 sessions (${token}; PR #12105 review)`, async () => {
+      const res = await post(f.port, token, modernBody('tools/list'));
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as Json).error).toMatchObject({ code: -32022, data: { supported: ['2025-11-25', '2025-06-18', '2025-03-26'] } });
+      expect(f.builds).toHaveLength(0);
+    });
+  }
 
   it('requires the standard headers, and an Mcp-Name that matches the body', async () => {
     const code = async (res: Response) => ({ status: res.status, code: ((await res.json()) as Json).error?.code });

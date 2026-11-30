@@ -120,6 +120,15 @@ describe('2026-07-28 requests without initialize', () => {
     }
   });
 
+  it('an envelope-less cancel for request id 0 reaches the 2026-07-28 request (PR #12105 review)', async () => {
+    const { server, aborted, started } = build();
+    const pending = server.handleMessage({ jsonrpc: '2.0', id: 0, method: 'tools/call', params: { name: 'wait', arguments: {}, _meta: envelope() } });
+    await started;
+    await server.handleMessage({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 0 } });
+    expect(await pending).toBeNull();
+    expect(aborted()).toBe(true);
+  });
+
   it('an envelope-less cancel whose id both eras use goes to the 2025 request', async () => {
     const { server, aborted } = build();
     await server.handleMessage({ jsonrpc: '2.0', id: 'i', method: 'initialize', params: { protocolVersion: PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: 't', version: '0' } } });

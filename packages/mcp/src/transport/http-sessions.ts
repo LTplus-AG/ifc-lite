@@ -86,9 +86,10 @@ export class SessionTable {
    * the build. A scope with neither user nor session names nobody: two
    * credentials could land on one server, so it is refused ('unnamed') and
    * the caller goes back to 2025 sessions, which a session id keeps apart.
+   * A blank string names nobody either.
    */
   buildPrincipal(scope: AuthScope): Promise<Session | Refusal> {
-    if (scope.user === undefined && scope.session === undefined) return Promise.resolve('unnamed');
+    if (!names(scope.user) && !names(scope.session)) return Promise.resolve('unnamed');
     const pending = this.principalBuilds.find((b) => sameScope(b.scope, scope));
     if (pending) return pending.session;
     const entry = { scope, session: this.build(scope, true) };
@@ -180,6 +181,15 @@ export class SessionTable {
   }
 }
 
+/**
+ * Whether an identity field says who the caller is: a non-blank string, as
+ * `AuthScope` types it. Anything else from an untyped authenticator (absent,
+ * '' or whitespace, null, false, a number) names nobody and fails closed.
+ */
+function names(value: unknown): boolean {
+  return typeof value === 'string' && value.trim() !== '';
+}
+
 /** Releases what a server opened; a failure is logged, never thrown at the caller. */
 function release(server: MCPServer): void {
   try {
@@ -207,7 +217,7 @@ const REFUSALS: Record<Refusal, { status: number; message: string }> = {
   capacity: { status: 503, message: 'The server is at its session limit and no idle server can be ended safely. Retry later.' },
   'bad-factory': { status: 500, message: BAD_FACTORY },
   closed: { status: 503, message: 'The server is shutting down.' },
-  unnamed: { status: 400, message: 'The authenticator gave this caller no user or session, so it cannot be told apart from other callers without a session. Use initialize (2025-11-25).' },
+  unnamed: { status: 400, message: 'The authenticator gave this caller no non-blank user or session, so it cannot be told apart from other callers without a session. Use initialize (2025-11-25).' },
 };
 
 /** A refusal for a 2025 request, in the body shape 2025 clients already get. */

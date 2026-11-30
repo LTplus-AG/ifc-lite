@@ -42,26 +42,26 @@ ifc-lite mcp --transport http --port 8765 --token $API_TOKEN --allow ./models
 
 !!! note "HTTP sessions start empty"
     In `--transport http` mode every 2025-era session (`Mcp-Session-Id`) gets
-    its own fresh, empty model registry, so sessions never share edits.
-    MCP 2026-07-28 has no sessions: those requests are served by one server
-    per token, so requests with the same token share loaded models, layer
-    drafts, the viewer and review state, and requests with different tokens
-    never see each other's. With
-    no token (loopback, or a public bind with `--insecure`) every 2026-07-28
-    client shares one server; the CLI warns about the public case.
-    Embedders: the server is keyed on the scope your authenticator returns,
-    compared like a 2025 session's, so give each credential its own `user`
-    or `session` (the CLI does for every token). A scope with neither is
-    answered `400` / `-32022` listing only the 2025 revisions, and the
-    client falls back to an `initialize` session. That
-    server counts against the session limit and is reclaimed by the same idle
-    rule; after that its models are gone and must be loaded again. The agent loads a model with
+    its own fresh, empty model registry, so sessions never share edits. MCP
+    2026-07-28 has no sessions: those requests are served by one server per
+    token, so requests with the same token share loaded models, layer drafts,
+    the viewer and review state, and requests with different tokens never see
+    each other's. With no token (loopback, or a public bind with `--insecure`)
+    every 2026-07-28 client shares one server; the CLI warns about the public
+    case. Each 2026-07-28 server counts against the session limit and is
+    reclaimed by the same idle rule; after that its models are gone and must
+    be loaded again. Embedders: the server is keyed on the scope your
+    authenticator returns, compared like a 2025 session's, so give each
+    credential its own `user` or `session` (the CLI does for every token). A
+    scope with neither (a blank or non-string value counts as none) is
+    answered `400` / `-32022` listing only the 2025 revisions, and the client
+    falls back to an `initialize` session. The agent loads a model with
     `model_load`, which needs only `read` scope, so it also works under
     `--read-only` and with a read-only token. `--allow` bounds which files it
     can open. File arguments load nothing over HTTP (the server warns and
-    starts): preloading would cost one parse and one resident copy per session.
-    Without `--allow`, `model_load` reads, and tools that write files write,
-    under the working directory, the system temp directory and the
+    starts): preloading would cost one parse and one resident copy per
+    session. Without `--allow`, `model_load` reads, and tools that write files
+    write, under the working directory, the system temp directory and the
     directories of loaded models.
 
 By default the server binds `127.0.0.1`. Binding a non-loopback host requires either a token (`--token` gets full scope, or the `--read-only` preset under `--read-only`; `--read-only-token` always gets the `--read-only` preset, see the option table) or the `--insecure` flag for development only. The token travels as a plaintext `Authorization` header: the CLI itself serves plain HTTP, so any non-loopback deployment must sit behind a TLS-terminating reverse proxy (nginx, Caddy, a cloud load balancer), or the bearer token is readable by anyone on the network path.

@@ -86,8 +86,8 @@ export const V2_HOST_SCHEMA = {
   title: 'ifc-lite host protocol v2: host or panel to viewer',
   description: 'The hello is a window message to the viewer with a MessagePort transferred; everything else travels on that port.',
   oneOf: [
-    { type: 'object', required: ['target', 'type', 'protocol'], properties: { target: { const: VIEWER_TAG }, type: { const: 'hello' }, protocol: ref('protocolVersion'), wants: ref('capabilities'), connectionId: { type: 'string', minLength: 1, maxLength: 128 } } },
-    { type: 'object', required: ['type', 'protocol'], properties: { target: false, type: { const: 'hello' }, protocol: ref('protocolVersion'), wants: ref('capabilities') } },
+    { type: 'object', required: ['target', 'type', 'protocol'], properties: { target: { const: VIEWER_TAG }, type: { const: 'hello' }, protocol: ref('protocolVersionIn'), wants: ref('capabilities'), connectionId: { type: 'string', minLength: 1, maxLength: 128 } } },
+    { type: 'object', required: ['type', 'protocol'], properties: { target: false, type: { const: 'hello' }, protocol: ref('protocolVersionIn'), wants: ref('capabilities') } },
     refused,
     ...REQUEST_TYPES.map((type) => request(type, {}, [])),
     bye,

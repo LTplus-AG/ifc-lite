@@ -13,7 +13,8 @@ import { fakeViewer, type FakeViewerOptions } from '../src/testing/index.js';
 
 const ORIGIN = 'https://viewer.example';
 const open: ViewerConnection[] = [];
-afterEach(() => { for (const c of open.splice(0)) c.close(); });
+const opened: Array<{ close(): void }> = [];
+afterEach(() => { for (const c of open.splice(0)) c.close(); for (const p of opened.splice(0)) p.close(); });
 
 /** A page window the test dispatches messages to. */
 function pageWindow() {
@@ -69,11 +70,19 @@ describe('connectViewer: handshake', () => {
   it('never lets its own retried hellos replace the connection they made (one connectionId per attempt)', async () => {
     const viewer = fakeViewer();
     // Every hello is delivered, several times: the retries repeat the connectionId and are refused as already connected.
-    const echo = { postMessage: (m: unknown, o: string, t?: unknown[]) => { viewer.window.postMessage(m, o, t); } };
+    // Hold the first hello until a retry is posted, so the viewer receives both.
+    const held: Array<[unknown, string, unknown[] | undefined]> = [];
+    const echo = { postMessage: (m: unknown, o: string, t?: unknown[]) => {
+      held.push([m, o, t]);
+      if (held.length < 2) return;
+      for (const [hm, ho, ht] of held.splice(0)) viewer.window.postMessage(hm, ho, ht);
+    } };
     const connection = await connect(viewer, { viewer: echo, retryMs: 5 });
     await new Promise((r) => setTimeout(r, 40));
     expect(connection.closed).toBe(false);
     const hellos = viewer.log.filter((m): m is { type: string; connectionId: string } => (m as { type?: string }).type === 'hello');
+    expect(hellos.length).toBeGreaterThanOrEqual(2);
+    expect(hellos.every((h) => typeof h.connectionId === 'string' && h.connectionId.length > 0)).toBe(true);
     expect(new Set(hellos.map((h) => h.connectionId)).size).toBe(1);
   });
 
@@ -81,12 +90,24 @@ describe('connectViewer: handshake', () => {
     ['string version numbers', { type: 'hello', protocol: { major: '2', minor: '0' }, capabilities: [], clashRuns: 'on-submit' }],
     ['no clashRuns', { type: 'hello', protocol: { major: 2, minor: 0 }, capabilities: [] }],
     ['an unknown clashRuns', { type: 'hello', protocol: { major: 2, minor: 0 }, capabilities: [], clashRuns: 'sometimes' }],
+    ['a capability that is not a string', { type: 'hello', protocol: { major: 2, minor: 0 }, capabilities: ['view.apply', 42], clashRuns: 'on-submit' }],
   ] as const) {
     it(`refuses a viewer hello with ${name} as malformed, never coercing or defaulting it`, async () => {
       const answering = { postMessage: (_m: unknown, _o: string, t?: unknown[]) => { (t?.[0] as { postMessage(m: unknown): void } | undefined)?.postMessage(answer); } };
       expect(await refusal(connect(fakeViewer(), { viewer: answering }))).toBe('malformed-hello');
     });
   }
+
+  it('says bye on every attempt it gives up, so a viewer that accepted one silently is not left holding it', async () => {
+    const heard: unknown[] = [];
+    const silent = { postMessage: (_m: unknown, _o: string, t?: unknown[]) => {
+      const port = t?.[0] as { onmessage: ((e: { data: unknown }) => void) | null } | undefined;
+      if (port) { port.onmessage = ({ data }) => { heard.push(data); }; opened.push(port as unknown as { close(): void }); }
+    } };
+    expect(await refusal(connect(fakeViewer(), { viewer: silent, timeoutMs: 60, retryMs: 1000 }))).toBe('timeout');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(heard).toEqual([{ type: 'bye' }]);
+  });
 
   it('reads a refusal reason it does not know as malformed-hello, never through the prototype', async () => {
     const answering = { postMessage: (_m: unknown, _o: string, t?: unknown[]) => { const port = t?.[0] as { postMessage(m: unknown): void } | undefined; port?.postMessage({ type: 'hello-refused', reason: 'toString', protocol: { major: 2, minor: 0 } }); } };
@@ -169,6 +190,18 @@ describe('connectViewer: the connection', () => {
     connection.on('view-saved', (o) => seen.push(o));
     await new Promise((r) => setTimeout(r, 20));
     expect(seen).toEqual([{ state: 'dropped' }]);
+  });
+
+  it('buffers events only until the first listener: after it unsubscribed, an event is dropped, not kept for a later one', async () => {
+    const viewer = fakeViewer();
+    const connection = await connect(viewer);
+    const seen: unknown[] = [];
+    connection.on('start-view', () => {})();
+    viewer.emit('start-view', { state: 'dropped' });
+    await new Promise((r) => setTimeout(r, 20));
+    connection.on('start-view', (o) => seen.push(o));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(seen).toEqual([]);
   });
 
   it('ends when the viewer closes the port: close listeners run and pending requests reject', async () => {

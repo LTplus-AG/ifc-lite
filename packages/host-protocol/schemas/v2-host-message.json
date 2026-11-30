@@ -19,7 +19,7 @@
           "const": "hello"
         },
         "protocol": {
-          "$ref": "#/$defs/protocolVersion"
+          "$ref": "#/$defs/protocolVersionIn"
         },
         "wants": {
           "$ref": "#/$defs/capabilities"
@@ -43,7 +43,7 @@
           "const": "hello"
         },
         "protocol": {
-          "$ref": "#/$defs/protocolVersion"
+          "$ref": "#/$defs/protocolVersionIn"
         },
         "wants": {
           "$ref": "#/$defs/capabilities"
@@ -190,6 +190,23 @@
         }
       }
     },
+    "protocolVersionIn": {
+      "type": "object",
+      "required": [
+        "major",
+        "minor"
+      ],
+      "properties": {
+        "major": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "minor": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
     "clashRunDelivery": {
       "enum": [
         "on-submit",
@@ -278,7 +295,14 @@
                 "type": "number"
               },
               "minItems": 3,
-              "maxItems": 3
+              "maxItems": 3,
+              "not": {
+                "const": [
+                  0,
+                  0,
+                  0
+                ]
+              }
             },
             "up": {
               "type": "array",
@@ -286,7 +310,14 @@
                 "type": "number"
               },
               "minItems": 3,
-              "maxItems": 3
+              "maxItems": 3,
+              "not": {
+                "const": [
+                  0,
+                  0,
+                  0
+                ]
+              }
             },
             "fieldOfView": {
               "type": "number",
@@ -367,7 +398,14 @@
                       "type": "number"
                     },
                     "minItems": 3,
-                    "maxItems": 3
+                    "maxItems": 3,
+                    "not": {
+                      "const": [
+                        0,
+                        0,
+                        0
+                      ]
+                    }
                   }
                 }
               }

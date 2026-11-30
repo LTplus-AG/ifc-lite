@@ -119,7 +119,13 @@ function sendHello(options: EmbedderOptions): Promise<ViewerConnection> {
       window?.removeEventListener('message', onWindowMessage);
       options.signal?.removeEventListener('abort', onAbort);
       const kept = outcome instanceof HostProtocolError ? null : outcome.port;
-      for (const port of attempts) if (port !== kept) { port.onmessage = null; port.close(); }
+      // Every other attempt says bye before it closes: the viewer may have accepted it, and not every browser tells it the port closed.
+      for (const port of attempts) {
+        if (port === kept) continue;
+        try { port.postMessage({ type: 'bye' }); } catch (error) { console.warn('[host-protocol] could not say bye', error); }
+        port.onmessage = null;
+        port.close();
+      }
       if (outcome instanceof HostProtocolError) reject(outcome); else resolve(outcome.connection);
     };
     const attempt = () => {

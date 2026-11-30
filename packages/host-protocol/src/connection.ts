@@ -77,6 +77,8 @@ export function openConnection(
     const type = data.type as EventType;
     const set = listeners.get(type);
     if (set && set.size > 0) { for (const listener of [...set]) deliver(listener, data.payload); return; }
+    // Buffered only until the first listener of the type; after its listeners left, an event is dropped.
+    if (set) return;
     const queue = buffered.get(type) ?? [];
     queue.push(data.payload);
     if (queue.length > MAX_BUFFERED_EVENTS) queue.shift();

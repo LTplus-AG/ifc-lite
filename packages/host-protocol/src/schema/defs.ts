@@ -21,6 +21,8 @@ import { MAX_VIEW_ELEMENTS, MAX_VIEW_PLANES, MAX_VIEW_REF_LENGTH } from '../view
 
 const ref = (name: string) => ({ $ref: `#/$defs/${name}` });
 const vec3 = { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3 };
+/** A direction: the viewer refuses the zero vector. */
+const direction = { ...vec3, not: { const: [0, 0, 0] } };
 const strings = { type: 'array', items: { type: 'string' } };
 const count = { type: 'integer', minimum: 0 };
 const closed = (properties: Record<string, unknown>, required: string[]) => ({ type: 'object', additionalProperties: false, required, properties });
@@ -48,6 +50,8 @@ export const SHARED_DEFS = {
   // Strings, not the enum: a peer of a newer minor may list capabilities this one does not know (they are dropped).
   capabilities: { type: 'array', items: { type: 'string' } },
   protocolVersion: closed({ major: { type: 'integer', minimum: 1 }, minor: { type: 'integer', minimum: 0 } }, ['major', 'minor']),
+  /** A version as the viewer reads it from a hello: members it does not know are ignored. */
+  protocolVersionIn: { type: 'object', required: ['major', 'minor'], properties: { major: { type: 'integer', minimum: 1 }, minor: { type: 'integer', minimum: 0 } } },
   clashRunDelivery: { enum: ['on-submit', 'every-run'] },
   requestType: { enum: [...REQUEST_TYPES] },
   eventType: { enum: [...EVENT_TYPES] },
@@ -70,8 +74,8 @@ export const SHARED_DEFS = {
         properties: {
           projection: { enum: ['perspective', 'orthographic'] },
           position: vec3,
-          direction: vec3,
-          up: vec3,
+          direction,
+          up: direction,
           fieldOfView: { type: 'number', exclusiveMinimum: 0, exclusiveMaximum: 180 },
           viewToWorldScale: { type: 'number', exclusiveMinimum: 0 },
         },
@@ -94,7 +98,7 @@ export const SHARED_DEFS = {
           planes: {
             type: 'array',
             maxItems: MAX_VIEW_PLANES,
-            items: { type: 'object', required: ['location', 'direction'], properties: { location: vec3, direction: vec3 } },
+            items: { type: 'object', required: ['location', 'direction'], properties: { location: vec3, direction } },
           },
         },
       },

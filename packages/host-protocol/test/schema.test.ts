@@ -88,6 +88,9 @@ describe('JSON Schemas match the types', () => {
     ['a blank GlobalId', 2, 'host', { id: 1, type: 'apply-view', payload: { ...VIEW, hidden: [{ globalId: '  ' }] } }],
     ['a GlobalId with a control character inside', 2, 'host', { id: 1, type: 'apply-view', payload: { ...VIEW, hidden: [{ globalId: 'a\u0001b' }] } }],
     ['a GlobalId that is only a control character', 1, 'host', { target: VIEWER_TAG, id: 1, type: 'apply-view', payload: { ...VIEW, isolated: [{ model: '\u0001', globalId: 'x' }] } }],
+    ['a zero camera direction', 2, 'host', { id: 1, type: 'apply-view', payload: { ...VIEW, camera: { ...VIEW.camera, direction: [0, 0, 0] } } }],
+    ['a zero camera up', 1, 'host', { target: VIEWER_TAG, id: 1, type: 'apply-view', payload: { ...VIEW, camera: { ...VIEW.camera, up: [0, 0, 0] } } }],
+    ['a zero section plane direction', 2, 'host', { id: 1, type: 'apply-view', payload: { ...VIEW, section: { planes: [{ location: [0, 0, 0], direction: [0, 0, 0] }] } } }],
     ['a hello with an empty connectionId', 2, 'host', { target: VIEWER_TAG, type: 'hello', protocol: { major: 2, minor: 0 }, connectionId: '' }],
     ['ignored without accepted', 2, 'host', { id: 1, type: 'apply-clash-decisions', payload: [{ legacyKey: 'k', status: 'open', disposition: 'ignored' }] }],
     ['capture-view with a payload', 1, 'host', { target: VIEWER_TAG, id: 1, type: 'capture-view', payload: {} }],
@@ -98,6 +101,10 @@ describe('JSON Schemas match the types', () => {
   for (const [name, version, from, message] of refusals) {
     it(`refuse ${name}`, () => { expect(schemaErrors(version, from, message)).not.toBeNull(); });
   }
+
+  it('accept an inbound hello whose version carries a member it does not know (the viewer ignores it)', () => {
+    expect(schemaErrors(2, 'host', { target: VIEWER_TAG, type: 'hello', protocol: { major: 2, minor: 1, build: 'dev' }, connectionId: '\u{1F600}'.repeat(128) })).toBeNull();
+  });
 
   it('give no message a field for credentials (no token, cookie, session or authorization crosses the bridge)', () => {
     const names = new Set<string>();

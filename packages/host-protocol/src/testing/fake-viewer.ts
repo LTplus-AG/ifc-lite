@@ -16,6 +16,7 @@
 import type { ClashRunDelivery } from '../clash.js';
 import type { EventPayloads, EventType, RequestPayloads, RequestResults, RequestType } from '../messages.js';
 import { readRequest } from '../requests.js';
+import { VIEWER_TAG } from '../v1.js';
 import type { PortLike, WindowLike } from '../transport.js';
 import { judgeHello, type HelloRefusal, type ViewerOffer } from '../v2.js';
 import { CAPABILITY_IDS, capabilityOf, PROTOCOL_VERSION, type Capability, type ProtocolVersion } from '../version.js';
@@ -84,7 +85,8 @@ export function fakeViewer(options: FakeViewerOptions = {}): FakeViewer {
       if (targetOrigin !== origin) { log.push({ dropped: message, targetOrigin }); return; }
       log.push(message);
       const offered = transfer?.[0] as PortLike | undefined;
-      if (!offered || !isRecord(message) || message.type !== 'hello') return;
+      // As the viewer: only a hello addressed to it.
+      if (!offered || !isRecord(message) || message.target !== VIEWER_TAG || message.type !== 'hello') return;
       const verdict = options.refuse ? { ok: false as const, reason: options.refuse } : judgeHello(message, port ? { connectionId } : null, protocol);
       if (!verdict.ok) {
         offered.postMessage({ type: 'hello-refused', reason: verdict.reason, protocol: { ...protocol } });

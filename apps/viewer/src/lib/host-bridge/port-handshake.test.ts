@@ -225,10 +225,13 @@ describe('host bridge v2: the connection', () => {
     await first.next(1);
     first.host.close();
     await first.settle();
+    // Before any new hello: the closed connection is gone, so the decision falls back to the window.
+    decisionListener!(DECISION);
+    assert.deepEqual(posted.map((p) => p.type), ['ready', 'clash-decision'], 'a closed port is noticed without a replacing hello');
     const second = channel();
     hello(second);
     assert.equal((await second.next(1)).type, 'hello');
-    decisionListener!(DECISION);
+    decisionListener!({ ...DECISION, legacyKey: 'r2|a|b' });
     assert.equal((await second.next(2)).type, 'clash-decision');
   });
 

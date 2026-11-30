@@ -45,10 +45,11 @@ impl BoundedSurfaceProcessor {
                     .as_entity_ref()?;
                 return decoder.get_cartesian_point_fast(point);
             }
-            IfcType::IfcSurfaceOfLinearExtrusion => {
+            // The generator's first point, placed: on the surface at zero
+            // sweep, wherever the axis or the extrusion runs from there.
+            IfcType::IfcSurfaceOfLinearExtrusion | IfcType::IfcSurfaceOfRevolution => {
                 return super::SurfaceOfLinearExtrusionProcessor::first_vertex(&basis, decoder);
             }
-            IfcType::IfcSurfaceOfRevolution => basis.ref_at(slot::IfcSweptSurface::POSITION),
             kind if kind.is_subtype_of(IfcType::IfcElementarySurface)
                 || kind.as_str().eq_ignore_ascii_case("IFCCONICALSURFACE") =>
             {

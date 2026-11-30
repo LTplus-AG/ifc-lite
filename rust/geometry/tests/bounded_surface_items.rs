@@ -274,3 +274,33 @@ fn bounded_plane_rebases_at_large_placement_before_narrowing() {
         area(&mesh)
     );
 }
+
+/// A revolution placed at the origin whose generator and axis sit a
+/// thousand kilometres out: the RTC probe read the placement's location,
+/// (0, 0, 0), so the trimmed surface was not rebased before narrowing to
+/// f32 and its 0.01 radius collapsed (CodeRabbit review). The probe now
+/// reads the generator's first point on the surface.
+#[test]
+fn far_revolution_on_an_identity_placement_rebases_before_narrowing() {
+    let source = PROBES
+        .replace(
+            "#95=IFCCYLINDRICALSURFACE(#94,1.);",
+            "#95=IFCSURFACEOFREVOLUTION(#3009,#3006,#3010);
+             #3001=IFCCARTESIANPOINT((1000000.01,0.));#3002=IFCCARTESIANPOINT((1000000.01,1.));
+             #3008=IFCPOLYLINE((#3001,#3002));#3009=IFCARBITRARYOPENPROFILEDEF(.CURVE.,$,#3008);
+             #3005=IFCCARTESIANPOINT((0.,0.,0.));#3006=IFCAXIS2PLACEMENT3D(#3005,$,$);
+             #3010=IFCAXIS1PLACEMENT(#3007,#3011);#3007=IFCCARTESIANPOINT((1000000.,0.,0.));#3011=IFCDIRECTION((0.,1.,0.));",
+        )
+        .replace(
+            "#96=IFCRECTANGULARTRIMMEDSURFACE(#95,0.,0.,1.5707963267948966,2.,.T.,.T.);",
+            "#96=IFCRECTANGULARTRIMMEDSURFACE(#95,0.,0.,1.5707963267948966,1.,.T.,.T.);",
+        );
+    let mut decoder = EntityDecoder::new(&source);
+    let entity = decoder.decode_by_id(102).unwrap();
+    let mut router = GeometryRouter::new();
+    router.set_rtc_offset((1000000.0, 0.0, 0.0));
+    let mesh = router.process_element(&entity, &mut decoder).unwrap();
+    // A quarter turn of radius 0.01, one unit long.
+    let expected = std::f64::consts::FRAC_PI_2 * 0.01;
+    assert!((area(&mesh) - expected).abs() < 1e-4, "area after RTC: {}, expected {expected}", area(&mesh));
+}

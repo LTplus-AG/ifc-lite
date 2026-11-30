@@ -58,13 +58,14 @@ export function instanceTransform(json: Json, mesh: number): number[] {
   for (let next = work.pop(); next; next = work.pop()) {
     if (next.node.mesh === mesh) {
       if (isObject(next.node.extensions) && 'EXT_mesh_gpu_instancing' in next.node.extensions) refuse('GPU-instanced splat nodes are not supported.');
-      // glTF places a skinned mesh by its skeleton, not its node: not a capture placement.
-      if (next.node.skin != null) refuse('skinned splat nodes are not supported.');
       found.push(next);
     }
     enqueueAll(next.node.children, next, 'node children');
   }
   if (found.length !== 1) refuse(`the splat primitive is instanced by ${found.length} nodes of the scene; one is supported.`);
+  // glTF places a skinned mesh by its skeleton, not its node: not a capture placement.
+  if (found[0].node.skin != null) refuse('skinned splat nodes are not supported.');
+  // Animations are ignored: a capture is placed by its static (rest) transform.
   let world = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
   for (let entry: Entry | undefined = found[0]; entry; entry = entry.parent) world = multiply4(localMatrix(entry.node), world);
   assertSimilarity(world);

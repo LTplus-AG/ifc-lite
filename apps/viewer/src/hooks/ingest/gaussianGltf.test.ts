@@ -272,7 +272,7 @@ it('#12083: keeps a mesh GLB with non-ASCII escapes in its names on the byte-sca
 });
 
 it('#12083: treats a null scene index or child list as absent', async () => {
-  const admission = await inspect(glbOf(0, { mutate: json => { json.scene = null; Object.assign(json.nodes[0], { children: null, translation: null, rotation: null, scale: null, matrix: null }); } }));
+  const admission = await inspect(glbOf(0, { mutate: json => { json.scene = null; Object.assign(json.nodes[0], { children: null, translation: null, rotation: null, scale: null, matrix: null, skin: null }); } }));
   assert.equal(admission.kind, 'capture');
 });
 
@@ -290,4 +290,14 @@ it('#12083: evaluates only the splat node chain, where a matrix wins over TRS', 
   const stream = await openGaussianDecodeStream(splat, 4);
   try { assert.deepEqual(stream.summary.sourceTransform, [...identity.slice(0, 12), 5, 0, 0, 1]); }
   finally { await stream.close(); }
+});
+
+it('#12083: refuses a malformed matrix beside TRS without claiming to use it', async () => {
+  const warn = console.warn;
+  const warnings: unknown[] = [];
+  console.warn = (...args: unknown[]) => { warnings.push(args); };
+  let admission;
+  try { admission = await inspect(glbOf(0, { node: { matrix: [1, 2], translation: [0, 0, 0] } })); } finally { console.warn = warn; }
+  assert.equal(admission.kind === 'invalid' && /node matrix is malformed/.test(admission.reason), true);
+  assert.deepEqual(warnings, []);
 });

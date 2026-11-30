@@ -163,8 +163,8 @@ function resolveLayout(json: Json, splats: Array<{ mesh: number; primitive: Json
   }
   if ((ext.projection ?? 'perspective') !== 'perspective') refuse(`projection ${JSON.stringify(ext.projection)} is not supported.`);
   if ((ext.sortingMethod ?? 'cameraDistance') !== 'cameraDistance') refuse(`sortingMethod ${JSON.stringify(ext.sortingMethod)} is not supported.`);
-  if (primitive.indices !== undefined) refuse('indexed splat primitives are not supported.');
-  if (primitive.targets !== undefined) refuse('morph targets are not supported.');
+  if (primitive.indices != null) refuse('indexed splat primitives are not supported.');
+  if (primitive.targets != null) refuse('morph targets are not supported.');
   const attributes = isObject(primitive.attributes) ? primitive.attributes : refuse('the primitive has no attributes.');
   const shDegree = shDegreeOf(attributes);
   const position = accessor(json, bin, attributes, 'POSITION', 'VEC3', { [FLOAT]: false, [BYTE]: 'any', [UNSIGNED_BYTE]: 'any', [SHORT]: 'any', [UNSIGNED_SHORT]: 'any' });

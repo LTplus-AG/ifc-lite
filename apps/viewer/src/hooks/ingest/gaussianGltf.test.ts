@@ -67,8 +67,13 @@ it('composes a node hierarchy and refuses node transforms the renderer cannot pl
   const hierarchy = glbOf(0, { mutate: json => { json.nodes = [{ children: [1], translation: [1, 2, 3] }, { mesh: 0, scale: [3, 3, 3] }]; } });
   assert.deepEqual(await inspect(hierarchy), { kind: 'capture', format: 'gltf-splat', count: 4, shDegree: 0 });
   const stream = await openGaussianDecodeStream(hierarchy, 4);
-  try { assert.deepEqual(stream.summary.sourceTransform, [3, 0, 0, 0, 0, 3, 0, 0, 0, 0, 3, 0, 1, 2, 3, 1]); }
+  const { sourceTransform, ...withoutTransform } = stream.summary;
+  try { assert.deepEqual(sourceTransform, [3, 0, 0, 0, 0, 3, 0, 0, 0, 0, 3, 0, 1, 2, 3, 1]); }
   finally { await stream.close(); }
+  // A known summary without the transform (e.g. merged from helper parts) still places by the file's node.
+  const reopened = await openGaussianDecodeStream(hierarchy, 4, withoutTransform);
+  try { assert.deepEqual(reopened.summary.sourceTransform, sourceTransform); }
+  finally { await reopened.close(); }
   for (const [node, reason] of [[{ scale: [1, 2, 1] }, /shear or non-uniform/], [{ scale: [-1, 1, 1] }, /mirrors/],
     [{ matrix: [1, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] }, /not affine/]] as const) {
     const admission = await inspect(glbOf(0, { node }));

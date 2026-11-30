@@ -594,6 +594,50 @@ describe('pick clip revision wiring (#9002)', () => {
     });
 });
 
+// The corner markers belong to the surfaces a pick could hit. Hiding a model or a class, isolating a
+// storey, or cutting a section changes those surfaces while the pointer rests, so no new pick runs to
+// retire them: render() sees every resolved input and must withdraw them (#11746 follow-up).
+describe('corner markers follow what the frame shows', () => {
+    const markers = (renderer: Renderer) => ({ viewKey: renderer.readbackRaycastViewKey(), activeIndex: 0,
+        candidates: [{ screen: { x: 10, y: 10 }, position: { x: 0, y: 0, z: 0 }, expressId: 1, distancePx: 1 }] });
+    const drawn = (h: Harness, options: RenderOptions) => {
+        const channel = h.renderer.cornerMarkers;
+        h.render(options);
+        channel.set(markers(h.renderer));
+        assert.ok(channel.get(), 'the markers are published');
+        return channel;
+    };
+
+    it('hiding entities (a model or a class resolves to these ids) withdraws them', () => {
+        const h = makeHarness();
+        const channel = drawn(h, {});
+        h.render({ hiddenIds: new Set([1]) });
+        assert.strictEqual(channel.get(), null);
+    });
+
+    it('isolating (a storey resolves to these ids) withdraws them', () => {
+        const h = makeHarness();
+        const channel = drawn(h, {});
+        h.render({ isolatedIds: new Set([2]) });
+        assert.strictEqual(channel.get(), null);
+    });
+
+    it('a section cut withdraws them', () => {
+        const h = makeHarness();
+        const channel = drawn(h, {});
+        h.render({ sectionPlane: { axis: 'side', position: 50, enabled: true, normal: [0, 1, 0], distance: 2 } });
+        assert.strictEqual(channel.get(), null);
+    });
+
+    it('a frame that changes nothing keeps them', () => {
+        const h = makeHarness();
+        const options: RenderOptions = { hiddenIds: new Set([1]), isolatedIds: new Set([2]), sectionPlane: { axis: 'side', position: 50, enabled: true, normal: [0, 1, 0], distance: 2 } };
+        const channel = drawn(h, options);
+        h.render({ ...options, hiddenIds: new Set([1]) });
+        assert.ok(channel.get(), 'an identical frame withdrew the markers');
+    });
+});
+
 describe('render() error-scope balance', () => {
     it('pops the scope on a null-current-texture frame', async () => {
         const h = makeHarness();

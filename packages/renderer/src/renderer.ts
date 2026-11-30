@@ -1677,7 +1677,7 @@ export class Renderer {
         // shows up as a stale subset on screen, not as an extra rebuild.
         const newVisibilityVersion = this._visibilityEpochs.update(options.hiddenIds, options.isolatedIds);
         const visibilityChanged = newVisibilityVersion !== this._visibilityVersion;
-        this._visibilityVersion = newVisibilityVersion;
+        if (visibilityChanged) { this._visibilityVersion = newVisibilityVersion; this.raycastEngine.cornerMarkers.set(null); } // hide, isolate, model, class and storey all resolve here; a resting pointer runs no pick to retire them
         const colorOverrideGen = this.scene.getColorOverrideGeneration();
         const xrayVersion = this._xrayEpochs.update(options, selectedExpressIds, this._selection.getVersion());
         const partialEpochChanged =
@@ -1880,7 +1880,7 @@ export class Renderer {
                     max: [...options.clipBox.max] as [number, number, number],
                 }
                 : null;
-            this._pickClipRevision.note(this.activePickClip(), options.restoreEvictedForCapture === true); // a capture's clip lasts one frame (#9002)
+            if (this._pickClipRevision.note(this.activePickClip(), options.restoreEvictedForCapture === true)) this.raycastEngine.cornerMarkers.set(null); // a capture's clip lasts one frame (#9002); a cut exposes other surfaces
 
             // Meshes this camera's RTE frame cannot represent (#6128). Nothing
             // culls individual meshes before this point, so a far-off mesh (a

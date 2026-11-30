@@ -16,7 +16,10 @@ import { Camera, type Renderer } from '@ifc-lite/renderer';
 import { useViewerStore } from '@/store';
 import type { FederatedModel } from '@/store/types';
 import { setGlobalRendererRef } from '@/lib/renderer-ref';
-import { applyStartView, applyView, captureView, onStartView, onViewSaved, resetHostViewsForTests, saveViewToHost, hostViewSaveAvailable, type HostViewSavedEvent, type StartViewOutcome } from './host-view-bridge';
+import { applyStartView, applyView, captureView, onStartView, onViewSaved, resetHostViewsForTests, saveViewToHost, hostViewSaveAvailable, setHostViewRuntimeLoaderForTests, type HostViewSavedEvent, type StartViewOutcome } from './host-view-bridge';
+import { RIBBON_VIEW_SURFACE_COMMANDS } from '@/components/viewer/surface-commands-view-ribbon';
+import { dismiss, getToasts } from '@/components/ui/toast-store';
+import { resolveEnglish } from '@/i18n/registry';
 import { applyHostViewAfterLoad, viewpointOf } from './host-view-apply';
 import type { HostSavedView } from './host-view';
 
@@ -226,6 +229,85 @@ describe('host saved views', () => {
     useViewerStore.setState({ loading: false });
     await applying;
     assert.deepEqual([...useViewerStore.getState().hiddenEntities], [1005]);
+  });
+
+  it('waits again for a load that starts during the frames before the view applies', async () => {
+    let done = false;
+    const view: HostSavedView = { version: 1, camera: { projection: 'perspective', position: [5, 5, 5], direction: [-1, -1, -1], up: [0, 0, 1] }, hidden: [{ model: 'struct', globalId: SHARED }] };
+    // Settled when called, so it goes straight to the frame wait; the load starts inside it.
+    const applying = applyHostViewAfterLoad(view).then(() => { done = true; });
+    useViewerStore.setState({ loading: true });
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      assert.equal(done, false, 'not applied while the new load runs');
+      assert.deepEqual([...useViewerStore.getState().hiddenEntities], []);
+    } finally {
+      useViewerStore.setState({ loading: false });
+    }
+    await applying;
+    assert.deepEqual([...useViewerStore.getState().hiddenEntities], [1005]);
+  });
+
+  it('reports a start view as dropped, not failed, when a model opened meanwhile is still loading at the time limit', async () => {
+    const view: HostSavedView = { version: 1, camera: { projection: 'perspective', position: [0, 0, 10], direction: [0, 0, -1], up: [0, 1, 0] }, hidden: [{ model: 'struct', globalId: SHARED }] };
+    let current = true;
+    const applying = applyHostViewAfterLoad(view, () => current, 150);
+    useViewerStore.setState({ loading: true }); // the user's file, inside the frame wait
+    current = false;
+    try {
+      assert.equal(await applying, null);
+    } finally {
+      useViewerStore.setState({ loading: false });
+    }
+    assert.deepEqual([...useViewerStore.getState().hiddenEntities], [], 'not applied');
+    // Still the request's at the time limit: that is a failure.
+    useViewerStore.setState({ loading: true });
+    try {
+      await assert.rejects(applyHostViewAfterLoad(view, () => true, 50), /did not finish loading in time/);
+    } finally {
+      useViewerStore.setState({ loading: false });
+    }
+  });
+
+  it('reports the isolated count after assemblies expand to their parts', async () => {
+    // ARCH_ONLY (6) is an assembly of parts 60 and 61: all three are isolated, as every isolate does.
+    const cameraCallbacks = useViewerStore.getState().cameraCallbacks;
+    useViewerStore.setState({ cameraCallbacks: { ...cameraCallbacks, resolveHighlightIds: (ids: number[]) => ids.flatMap((id) => (id === 6 ? [60, 61] : [id])) } });
+    try {
+      const report = await applyView({ version: 1, camera: { projection: 'perspective', position: [0, 0, 10], direction: [0, 0, -1], up: [0, 1, 0] },
+        isolated: [{ model: 'arch', globalId: ARCH_ONLY }] });
+      const isolated = useViewerStore.getState().isolatedEntities;
+      assert.deepEqual([...(isolated ?? [])].sort((a, b) => a - b), [6, 60, 61]);
+      assert.equal(report.applied.isolated, isolated?.size);
+    } finally {
+      useViewerStore.setState({ cameraCallbacks });
+    }
+  });
+
+  it('shows the save-failed toast when the Save view chunk cannot load', async () => {
+    const failure = new Error('Failed to fetch dynamically imported module');
+    setHostViewRuntimeLoaderForTests(() => Promise.reject(failure));
+    const errors: unknown[][] = [];
+    const consoleError = console.error;
+    console.error = (...args: unknown[]) => { errors.push(args); };
+    const before = new Set(getToasts().map((item) => item.id));
+    const received: HostViewSavedEvent[] = [];
+    const off = onViewSaved((event) => { received.push(event); });
+    try {
+      const command = RIBBON_VIEW_SURFACE_COMMANDS.find((entry) => entry.id === 'view:save-host-view');
+      assert.ok(command);
+      command.run({} as Parameters<typeof command.run>[0]); // this command reads no context
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const shown = getToasts().filter((item) => !before.has(item.id));
+      assert.deepEqual(shown.map((item) => [item.type, item.message]), [['error', resolveEnglish('ribbon.view.saveHostViewFailed', { reason: failure.message })]]);
+      assert.equal(errors.length, 1, 'logged once, not left unhandled');
+      // The host hears it too: every Save view ends in one view-saved event.
+      assert.deepEqual(received.map((event) => [event.ok, !event.ok && event.error.message]), [[false, failure.message]]);
+    } finally {
+      off();
+      console.error = consoleError;
+      for (const item of getToasts()) if (!before.has(item.id)) dismiss(item.id);
+    }
   });
 
   it('tells the host how many elements Save view had to leave out', async () => {

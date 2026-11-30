@@ -87,15 +87,15 @@ A saved view is plain JSON. The host keeps it; the viewer shows it and hands it 
 
 | Member | Meaning |
 |---|---|
-| `camera` | `projection` is `perspective` or `orthographic`. `position`, `direction` and `up` are in the IFC world frame of the loaded models: project coordinates in metres, Z up, as in a BCF viewpoint. `fieldOfView` (degrees, perspective; 60 when omitted) or `viewToWorldScale` (the view height in metres, required for orthographic). |
+| `camera` | `projection` is `perspective` or `orthographic`. `position`, `direction` and `up` are in the IFC world frame of the loaded models: project coordinates in metres, Z up, as in a BCF viewpoint; `direction` need not be unit length (the viewer normalises it). `fieldOfView` (degrees, perspective; 60 when omitted) or `viewToWorldScale` (the view height in metres, required for orthographic). |
 | `models` | `visible`: the model ids shown; `hidden`: the model ids hidden. A model id is a federation's slot id, or `processed:<sha256>` for a single processed model, so it is the same every time the model opens. A loaded model in neither list keeps its visibility, so a slot that was not loaded when the view was saved is not hidden on reopen. Without `hidden` (views from before it existed) every loaded model not in `visible` is hidden. Omitted: model visibility stays as the federation's `visible` flags left it. |
 | `hidden` | Elements hidden. `globalId` is the IFC GlobalId; `model` is the id of the model it belongs to, always written because discipline models may share a GlobalId. An element resolves only in the model it names, never in another; when that model is not open (a slot failed or never started) it is skipped. An element without `model` (older views) resolves only when exactly one open model has that GlobalId. Omitted: nothing is hidden. |
 | `isolated` | When present, only these elements are shown. When none of them is loaded (their slot failed), isolation is skipped and reported (`isolationSkipped`) rather than hiding everything. Omitted: nothing is isolated. |
 | `section.planes` | Clipping planes, as BCF clipping planes: the side `direction` points to is cut away. Omitted: no section. |
 
-Up to 200,000 elements per list and 64 planes. Unknown members are dropped.
+Up to 200,000 elements or model ids per list and 64 planes. Lists are read by index: a list with a hole (a sparse array) refuses the view. Unknown members are dropped.
 
-Applying a view reports what it did: `applied` (`models` whose visibility it set, how many elements it `hidden` and `isolated`), `missingModels` (model ids it names that are not open), `missingElements` (how many elements resolved to nothing) and `skippedElements` (the first 100 of them, each with its list and reason: `model-not-loaded`, `not-in-model` or `ambiguous`), plus `isolationSkipped` when no isolated element resolved.
+Applying a view reports what it did: `applied` (`models` whose visibility it set, how many elements it `hidden` as named and `isolated` once assemblies expand to their parts), `missingModels` (model ids it names that are not open), `missingElements` (how many elements resolved to nothing) and `skippedElements` (the first 100 of them, each with its list and reason: `model-not-loaded`, `not-in-model` or `ambiguous`), plus `isolationSkipped` when no isolated element resolved.
 
 A view in `open.view` is applied once every model of the request has loaded or failed, after the load's own camera fit, so the fit does not replace it. When some slots of a federation failed or never started, the view is applied to the slots that loaded; the others keep their failure row and Retry, and a slot loaded later by Retry does not move the camera again. A host that talks to the viewer through window messages gets the outcome as a `start-view` message (`complete`, `partial` with `missingSlots`, `dropped`, `failed` or `refused`). A file the user opens before then, whether it replaces the models or joins them, or another `openProcessedModel`, drops it.
 
@@ -103,7 +103,7 @@ An entry that mounts the viewer itself has the same calls on the handle `mountVi
 
 - `applyView(view)` shows a view, after any load in progress has settled, and resolves with `{ missingModels, missingElements }`. It rejects on a malformed view, before changing anything.
 - `captureView()` resolves with the current view in this shape.
-- `onViewSaved(listener)` registers a listener and returns its unsubscribe. While one is registered, the View tab shows **Save view**; choosing it calls every listener with `{ ok: true, view, unnamedElements }`, or `{ ok: false, error }` when the view could not be read (for example an isolate of elements without a GlobalId).
+- `onViewSaved(listener)` registers a listener and returns its unsubscribe. While one is registered, the View tab shows **Save view**; choosing it calls every listener with `{ ok: true, view, unnamedElements }`, or `{ ok: false, error }` when the view could not be read (for example when the code that reads it could not be loaded).
 
 ## Clash runs and decisions
 

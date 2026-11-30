@@ -81,16 +81,28 @@ export function subscribeHostViewSave(notify: () => void): () => void {
 }
 
 /** The only dynamic import here, through a trampoline that keeps the runtime's preload list out of the eager chunk. */
-const runtime = () => import('./host-view-load').then(({ loadHostViewRuntime }) => loadHostViewRuntime());
+const loadRuntime = () => import('./host-view-load').then(({ loadHostViewRuntime }) => loadHostViewRuntime());
+let runtime = loadRuntime;
+/** Tests stand in a runtime chunk that fails to load. */
+export function setHostViewRuntimeLoaderForTests(loader: typeof loadRuntime | null): void {
+  runtime = loader ?? loadRuntime;
+}
 
 /** The current view, in the shape `applyView` and `open.view` accept. Rejects before the renderer is ready. */
 export function captureView(): Promise<HostSavedView> {
   return runtime().then(({ captureHostView }) => captureHostView()).then(({ view }) => view);
 }
 
-/** The "Save view" command. */
+/**
+ * The "Save view" command. When its chunk cannot load, every listener hears the failure (as from
+ * `saveViewToHost`) and the promise rejects, which the command shows as a failed save.
+ */
 export function saveViewFromCommand(): Promise<void> {
-  return runtime().then(({ runSaveHostView }) => runSaveHostView());
+  return runtime().then(({ runSaveHostView }) => runSaveHostView(), (err: unknown) => {
+    const error = asError(err);
+    deliverSaved({ ok: false, error });
+    throw error;
+  });
 }
 
 /**
@@ -122,6 +134,10 @@ export async function saveViewToHost(): Promise<HostViewSavedEvent> {
     console.error('[host view] the view could not be captured', err);
     event = { ok: false, error: asError(err) };
   }
+  return deliverSaved(event);
+}
+
+function deliverSaved(event: HostViewSavedEvent): HostViewSavedEvent {
   const frozen = Object.freeze(event);
   for (const listener of [...listeners]) deliver(listener, frozen);
   return frozen;
@@ -178,6 +194,7 @@ export function applyStartView(view: HostSavedView, scope: () => StartViewScope)
 }
 
 export function resetHostViewsForTests(): void {
+  runtime = loadRuntime;
   listeners.clear();
   startViewListener = null;
   undelivered.length = 0;

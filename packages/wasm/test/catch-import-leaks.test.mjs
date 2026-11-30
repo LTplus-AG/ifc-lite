@@ -107,7 +107,9 @@ for (const [name, dir] of bundles) {
     if (dir !== 'pkg-retained') return;
 
     // encodeInstancedShard reads sequence fields through rust/wasm-bindings/src/js_sequence.rs,
-    // not serde-wasm-bindgen's js_sys::try_iter.
+    // not serde-wasm-bindgen's js_sys::try_iter. It throws its errors as strings
+    // (`JsValue::from_str(&e.to_string())`, unchanged here), so the patterns below
+    // match that text, whose `Error: ` prefix comes from the error's Display.
     const mesh = fields => ({ expressId: 1, ifcType: 'IfcBeam', color: [1, 0, 0, 1],
       positions: Float32Array.of(0, 0, 0, 1, 0, 0, 0, 1, 0), normals: Float32Array.of(0, 1, 0, 0, 1, 0, 0, 1, 0),
       indices: Uint32Array.of(0, 1, 2), origin: [0, 0, 0],

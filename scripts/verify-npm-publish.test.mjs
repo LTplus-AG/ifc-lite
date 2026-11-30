@@ -630,14 +630,13 @@ test('#12078: a package still missing when the budget ends the polling is unveri
 });
 
 test('the test clock seam needs a strictly positive query cost, so a virtual budget always advances', () => {
+  const root = makeTree();
   for (const bad of ['0', '-5', 'abc']) {
-    const root = makeTree();
-    fillToFloor(root);
-    const { status, out } = run(root, { bin: stubNpm(root), env: VCLOCK(bad), args: ['--budget', '500'] });
+    const { status, out } = run(root, { env: VCLOCK(bad) });
     assert.notEqual(status, 0, out);
     assert.match(out, /VERIFY_NPM_PUBLISH_TEST_QUERY_MS must be a positive number/);
-    rmSync(root, { recursive: true, force: true });
   }
+  rmSync(root, { recursive: true, force: true });
 });
 
 test('#12078: a colourised E404 still means "not on npm"', () => {

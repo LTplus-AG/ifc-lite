@@ -15,6 +15,7 @@
 import { normalizeProcessedModelHash } from '@ifc-lite/server-client/processed-model';
 import { isLoopbackHostname } from '../loopback.js';
 import { yawTransform } from '../model-placement/matrix-placement.js';
+import { HostViewError, parseHostSavedView, type HostSavedView } from '../host-view/host-view.js';
 import type { FeatureSelection } from './index';
 
 export interface ViewerRuntimeConfig {
@@ -27,9 +28,23 @@ export interface ViewerRuntimeConfig {
   server?: { url: string };
   /**
    * What to open at start, without the IFC reaching the browser. `federation`, when present,
-   * wins: `processedModel` is then only for viewers that predate federations.
+   * wins: `processedModel` is then only for viewers that predate federations. `view` is the
+   * saved view to show once those models have loaded.
    */
-  open?: { processedModel?: ProcessedModelStart; federation?: ProcessedFederationStart };
+  open?: {
+    processedModel?: ProcessedModelStart; federation?: ProcessedFederationStart; view?: HostSavedView;
+    /** Why `open.view` was set aside: a view in another shape never blocks the models; the host is told instead. */
+    viewError?: string;
+  };
+  /** The embedding window's origin: saved views, clash runs and decisions go to it as window messages. */
+  host?: ViewerHostBridgeConfig;
+}
+
+export interface ViewerHostBridgeConfig {
+  /** Exactly the embedding page's origin (`https://…`, `http:` only for a loopback host). */
+  origin: string;
+  /** `'on-submit'` (default): a clash run is sent when the user submits it. `'every-run'`: every finished run. */
+  clashRuns?: 'every-run' | 'on-submit';
 }
 
 /** A model the processing server already processed. */
@@ -55,6 +70,9 @@ export interface ProcessedFederationStart {
   id: string;
   slots: ProcessedFederationSlot[];
 }
+
+/** Model ids the viewer gives a meaning of their own (the single-model store): no slot may use one. */
+const RESERVED_SLOT_IDS = new Set(['default', 'legacy', '__legacy__']);
 
 /** The most slots one federation may name. */
 export const MAX_FEDERATION_SLOTS = 64;
@@ -153,6 +171,8 @@ function parseFederation(value: unknown): ProcessedFederationStart {
   const slots = entries.map((entry: unknown, index): ProcessedFederationSlot => {
     const where = `${BAD_FEDERATION}.slots[${index}]`;
     if (!isRecord(entry) || !isId(entry.slot) || seen.has(entry.slot)) invalid(where);
+    // These ids name the single-model store, not a model: a slot under one would resolve as unfederated ids.
+    if (RESERVED_SLOT_IDS.has(entry.slot)) invalid(`${where}.slot: ${JSON.stringify(entry.slot)} is reserved`);
     if (typeof entry.label !== 'string' || entry.label.trim() === '' || entry.label.length > MAX_LABEL_LENGTH || typeof entry.visible !== 'boolean') invalid(where);
     seen.add(entry.slot);
     const slot: ProcessedFederationSlot = { slot: entry.slot, label: entry.label, ...parseProcessedModel(entry, where), visible: entry.visible };
@@ -165,12 +185,33 @@ function parseFederation(value: unknown): ProcessedFederationStart {
   return { id: value.id, slots };
 }
 
+/** Lenient, unlike the rest: a view this viewer cannot read is set aside with its reason, and the models still open. */
+function parseView(value: unknown): { view: HostSavedView } | { viewError: string } {
+  try {
+    return { view: parseHostSavedView(value) };
+  } catch (error) {
+    if (error instanceof HostViewError) return { viewError: error.message };
+    throw error;
+  }
+}
+
 /** The start model or federation. A present member is checked even when another wins: a malformed one is a host bug either way. */
 function parseOpen(value: unknown): NonNullable<ViewerRuntimeConfig['open']> {
   if (!isRecord(value) || (value.processedModel === undefined && value.federation === undefined)) invalid(BAD_OPEN);
   const processedModel = value.processedModel === undefined ? undefined : parseProcessedModel(value.processedModel, BAD_OPEN);
-  if (value.federation !== undefined) return { federation: parseFederation(value.federation) };
-  return { processedModel: processedModel ?? invalid(BAD_OPEN) };
+  const view = value.view === undefined ? undefined : parseView(value.view);
+  if (value.federation !== undefined) return { federation: parseFederation(value.federation), ...view };
+  return { processedModel: processedModel ?? invalid(BAD_OPEN), ...view };
+}
+
+/** An exact origin: what `postMessage` targets and what an incoming message's `origin` is compared with. */
+function parseHost(value: unknown): ViewerHostBridgeConfig {
+  if (!isRecord(value) || typeof value.origin !== 'string') invalid('host.origin');
+  let url: URL;
+  try { url = new URL(value.origin); } catch { invalid('host.origin'); }
+  if (url.origin !== value.origin || !(url.protocol === 'https:' || (url.protocol === 'http:' && isLoopbackHostname(url.hostname)))) invalid('host.origin');
+  if (value.clashRuns !== undefined && value.clashRuns !== 'every-run' && value.clashRuns !== 'on-submit') invalid('host.clashRuns');
+  return { origin: url.origin, ...(value.clashRuns !== undefined ? { clashRuns: value.clashRuns } : {}) };
 }
 
 function parseFeatures(value: unknown): FeatureSelection {
@@ -202,6 +243,7 @@ export function parseViewerRuntimeConfig(
   }
   if (value.server !== undefined) config.server = parseServer(value.server, pageUrl);
   if (value.open !== undefined) config.open = parseOpen(value.open);
+  if (value.host !== undefined) config.host = parseHost(value.host);
   return config;
 }
 

@@ -237,6 +237,8 @@ export function decodeStoredReviews(value: unknown, guarded = false): Map<string
     const comment = normalizeComment(row.comment);
     const review: ClashReview = {
       status: row.status, ...(comment ? { comment } : {}),
+      // Only an accepted clash carries a disposition; anything else stored there is dropped.
+      ...(row.status === 'accepted' && row.disposition === 'ignored' ? { disposition: 'ignored' as const } : {}),
       ...(typeof row.updatedAt === 'number' && Number.isFinite(row.updatedAt) ? { updatedAt: row.updatedAt } : {}),
     };
     if (isMeaningfulReview(review)) map.set(key, review);

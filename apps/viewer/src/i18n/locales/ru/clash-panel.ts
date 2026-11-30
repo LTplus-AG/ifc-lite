@@ -64,6 +64,7 @@ export const clashPanelRu = {
   "clashPanel.reviewStatus.open": "Открыто",
   "clashPanel.reviewStatus.resolved": "Устранено",
   "clashPanel.reviewStatus.accepted": "Принято",
+  "clashPanel.reviewStatus.ignored": "Игнорируется",
   "clashPanel.action.hide": "Скрыть",
   "clashPanel.action.show": "Показать",
   "clashPanel.statusFilterTooltip": "{action} коллизии со статусом {status}",

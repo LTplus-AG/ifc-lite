@@ -8,8 +8,9 @@ import type { ConversionLossEntry, IfcSchemaVersion } from '@ifc-lite/export';
 import type { JsonSchema, ToolAnnotations } from '../protocol/index.js';
 import type { LoadedModel, ToolContext } from '../context.js';
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';
-import { rm, stat, writeFile } from 'node:fs/promises';
-import { resolveSafePath, writeOutputFile } from '../safe-path.js';
+import { mkdir, rm, stat, writeFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
+import { resolveSafePath } from '../safe-path.js';
 import { withSourceWriteLock } from '../source-write-lock.js';
 import { modelAllowed, scopeAllows } from '../auth/scope.js';
 import { resolveModel } from './util.js';
@@ -161,6 +162,9 @@ export async function writeTransformOutput(
           throw invalid('The output destination changed during the transform.');
         }
       }
+      // Create every destination directory before the first write, so a bad
+      // sidecar location fails before the primary file is replaced.
+      for (const path of paths) await mkdir(dirname(path), { recursive: true });
       beforeWrite(ctx, ...models);
       beforePrimary?.();
       // Invalidate the previous map before replacing the IFC. A revoked
@@ -170,7 +174,7 @@ export async function writeTransformOutput(
         beforeWrite(ctx, ...models);
         beforePrimary?.();
       }
-      await writeOutputFile(primary, content);
+      await writeFile(primary, content);
       if (!sidecar) return;
       try {
         beforeWrite(ctx, ...models);

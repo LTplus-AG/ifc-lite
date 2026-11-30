@@ -108,8 +108,11 @@ function appPrograms() {
   for (const dir of readdirSync(path.join(REPO_ROOT, 'apps')).sort()) {
     const pkgFile = path.join(REPO_ROOT, 'apps', dir, 'package.json');
     if (!existsSync(pkgFile)) continue;
-    const script = JSON.parse(readFileSync(pkgFile, 'utf8')).scripts?.typecheck ?? '';
-    if (PLAIN_TSC_RE.test(script)) out.push(`apps/${dir}/tsconfig.json`);
+    const script = JSON.parse(readFileSync(pkgFile, 'utf8')).scripts?.typecheck;
+    if (script === undefined) continue;
+    // Fail loudly rather than drop an app from the comparison in silence.
+    if (!PLAIN_TSC_RE.test(script)) throw new Error(`apps/${dir} typecheck script is not a plain \`tsc --noEmit\`: ${script}`);
+    out.push(`apps/${dir}/tsconfig.json`);
   }
   return out;
 }
@@ -171,10 +174,16 @@ async function main() {
     console.error(`typecheck-native-shadow: TypeScript 7 is not installed (${err.message}); run pnpm install`);
     return 2;
   }
-  const programs = {
-    apps: appPrograms(),
-    packages: packageTestPrograms().map((p) => path.relative(REPO_ROOT, p.config).replaceAll('\\', '/')),
-  };
+  let programs;
+  try {
+    programs = {
+      apps: appPrograms(),
+      packages: packageTestPrograms().map((p) => path.relative(REPO_ROOT, p.config).replaceAll('\\', '/')),
+    };
+  } catch (err) {
+    console.error(`typecheck-native-shadow: ${err.message}`);
+    return 2;
+  }
   if (programs.apps.length === 0 || programs.packages.length === 0) {
     console.error(`typecheck-native-shadow: found ${programs.apps.length} app and ${programs.packages.length} package programs; expected both`);
     return 2;

@@ -15,8 +15,8 @@
  * assigned on `initialize`; each session has its own `MCPServer`. A
  * 2026-07-28 request names its revision in `params._meta` and carries no
  * session: it is served by one `MCPServer` per authenticated principal
- * (one token with one scope): the same token shares loaded models, different
- * tokens never do (see `http-stateless.ts`).
+ * (`sameScope`): equal scopes share loaded models, unequal ones never do
+ * (see `http-stateless.ts`).
  *
  * Auth is intentionally pluggable via the `authenticator` option — the spec
  * says callers must support both bearer tokens and OAuth 2.1; this layer
@@ -32,7 +32,7 @@ import { AuthScope } from '../auth/scope.js';
 import { classifyEra } from '../sdk/era.js';
 import { acceptsSse, assertSessionLimits, jsonAnswer, parseHostHeader, readBody, sameScope, sendJson, sendUnknownSession, startSse, writeSse, setCors, type SessionCapacityOptions } from './http-helpers.js';
 import { busy, refuseRequest, refuseSession, SessionTable, type Session } from './http-sessions.js';
-import { credentialOf, eraHeaders, headerMismatch, isModernHeader, serveStateless } from './http-stateless.js';
+import { eraHeaders, headerMismatch, isModernHeader, serveStateless } from './http-stateless.js';
 
 export interface HttpAuthenticator {
   /**
@@ -219,9 +219,8 @@ export class HttpTransport {
     // 2026-07-28, so an `initialize` at the cap cannot reclaim either between
     // the headers and the last byte.
     const named = this.sessions.legacy(sessionId);
-    const credential = credentialOf(req);
     // 2026-07-28 requests must name their revision in the header too (checked below).
-    const principalHeld = isModernHeader(req) ? this.sessions.existingPrincipal(scope, credential) : undefined;
+    const principalHeld = isModernHeader(req) ? this.sessions.existingPrincipal(scope) : undefined;
     const holder = principalHeld ?? (named && sameScope(named.scope, scope) ? named : undefined);
     const body = await readBody(req, this.opts.maxBodyBytes ?? 32 * 1024 * 1024, holder);
     const message = parseMessage(body);
@@ -242,7 +241,7 @@ export class HttpTransport {
       if (mismatch) return sendJson(res, 400, mismatch);
       // Any Mcp-Session-Id is ignored: this revision has no sessions.
       // Looked up again only on a miss: another request may have built it during the upload.
-      const principal = principalHeld ?? this.sessions.existingPrincipal(scope, credential) ?? await this.sessions.buildPrincipal(scope, credential);
+      const principal = principalHeld ?? this.sessions.existingPrincipal(scope) ?? await this.sessions.buildPrincipal(scope);
       if (typeof principal === 'string') return refuseRequest(res, principal, message.id);
       return serveStateless(principal.server, message, req, res, (run) => busy(principal, run));
     }

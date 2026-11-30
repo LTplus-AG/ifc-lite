@@ -7,19 +7,17 @@
  *
  * The protocol keeps no state between requests, but this server does:
  * `model_load` puts a model in a registry that later calls name by
- * `model_id`. That state lives in one `MCPServer` per authenticated
- * principal, one credential (the `Authorization` header; an authenticator
- * that reads another header gets one principal per scope) with one scope:
- * requests with the same token share loaded models and layer drafts, and
- * different tokens never see each other's, even when an authenticator maps
- * them to equal scopes.
- * With no authenticator (loopback dev) every caller is the same principal.
+ * `model_id`. That state lives in one `MCPServer` per principal: the scope
+ * the authenticator returned, compared with `sameScope`. Requests whose
+ * scopes compare equal share loaded models and layer drafts; any others
+ * never see each other's. An authenticator that gives two credentials equal
+ * scopes makes them one principal, so give each its own `user` or `session`
+ * (the CLI does). With no token (loopback dev) every caller is one principal.
  * The server counts against `maxSessions` and is reclaimed by the same idle
  * rule as a 2025 session; after that its models are gone and the client
  * loads them again.
  */
 
-import { createHash } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { JsonRpcMessage, JsonRpcRequest, JsonRpcResponse } from '../protocol/index.js';
 import { errorResponse } from '../protocol/jsonrpc.js';
@@ -31,16 +29,6 @@ export function eraHeaders(req: IncomingMessage): EraHeaders {
   return { protocolVersion: header(req, 'mcp-protocol-version'), method: header(req, 'mcp-method'), name: header(req, 'mcp-name') };
 }
 
-/**
- * Which principal a request belongs to: a digest of its credential ('' without
- * one, e.g. loopback dev). The scheme's case and the spacing do not count, as
- * `BearerTokenAuth` ignores them too.
- */
-export function credentialOf(req: IncomingMessage): string {
-  const [scheme = '', ...rest] = (req.headers.authorization ?? '').trim().split(/\s+/);
-  return createHash('sha256').update(`${scheme.toLowerCase()} ${rest.join(' ')}`).digest('hex');
-}
-
 /** The 2026-07-28 header/body mismatch error (the SDK's internal HEADER_MISMATCH_ERROR_CODE). */
 const HEADER_MISMATCH = -32020;
 
@@ -48,7 +36,6 @@ const HEADER_MISMATCH = -32020;
 const NAME_FIELD: Record<string, string> = { 'tools/call': 'name', 'prompts/get': 'name', 'resources/read': 'uri' };
 const BASE64_PREFIX = '=?base64?';
 const BASE64_SUFFIX = '?=';
-const STRICT_UTF8 = new TextDecoder('utf-8', { fatal: true });
 
 /** An `Mcp-Name` value, Base64 sentinel decoded; undefined when the sentinel is not canonical Base64 of UTF-8. */
 function decodeName(raw: string): string | undefined {
@@ -56,12 +43,9 @@ function decodeName(raw: string): string | undefined {
   const b64 = raw.slice(BASE64_PREFIX.length, raw.length - BASE64_SUFFIX.length);
   const bytes = Buffer.from(b64, 'base64');
   if (bytes.toString('base64') !== b64) return undefined;
-  try {
-    return STRICT_UTF8.decode(bytes);
-  } catch {
-    // Not UTF-8: the caller answers 400, as for any other bad encoding.
-    return undefined;
-  }
+  // Valid UTF-8 survives a round trip; replaced sequences do not.
+  const text = bytes.toString('utf8');
+  return Buffer.from(text, 'utf8').equals(bytes) ? text : undefined;
 }
 
 /**

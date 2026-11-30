@@ -28,11 +28,8 @@ export interface Session {
   lastSeen: number;
   /** Requests being handled right now: a session mid-call is never idle. */
   inFlight: number;
-  /**
-   * Set on a principal's 2026-07-28 server: a digest of the credential it
-   * serves. Such a server has no id on the wire, and no 2025 request reaches it.
-   */
-  credential?: string;
+  /** A principal's 2026-07-28 server: it has no id on the wire, and no 2025 request reaches it. */
+  stateless: boolean;
 }
 
 /** Why no session was opened: the session cap (503), a factory that dropped the session id (500), or shutdown (503). */
@@ -45,7 +42,7 @@ export class SessionTable {
   /** Set by close. */
   private closed = false;
   /** Principal servers being built: concurrent first requests of one principal share the build. */
-  private principalBuilds: Array<{ scope: AuthScope; credential: string; session: Promise<Session | Refusal> }> = [];
+  private principalBuilds: Array<{ scope: AuthScope; session: Promise<Session | Refusal> }> = [];
 
   constructor(
     private readonly factory: SessionFactory,
@@ -56,32 +53,33 @@ export class SessionTable {
   /** A 2025 session by id; a principal's 2026-07-28 server is never reachable that way. */
   legacy(id: string | undefined): Session | undefined {
     const session = id ? this.sessions.get(id) : undefined;
-    return session?.credential !== undefined ? undefined : session;
+    return session?.stateless ? undefined : session;
   }
 
   /** A new 2025 session for `initialize`. */
   open(scope: AuthScope): Promise<Session | Refusal> {
-    return this.build(scope);
+    return this.build(scope, false);
   }
 
   /**
-   * This principal's 2026-07-28 server, if it has one. A principal is one
-   * credential with one scope: two tokens never share a server, even when an
-   * authenticator maps them to equal scopes. Synchronous, so nothing can
-   * reclaim the server before the caller marks it busy.
+   * This principal's 2026-07-28 server, if it has one. A principal is the
+   * scope the authenticator returned, compared with `sameScope` (the rule a
+   * 2025 session id is checked with): the authenticator says who a caller is,
+   * so token rotation and per-request signatures keep one server. Synchronous,
+   * so nothing can reclaim the server before the caller marks it busy.
    */
-  existingPrincipal(scope: AuthScope, credential: string): Session | undefined {
+  existingPrincipal(scope: AuthScope): Session | undefined {
     for (const session of this.sessions.values()) {
-      if (session.credential === credential && sameScope(session.scope, scope)) return session;
+      if (session.stateless && sameScope(session.scope, scope)) return session;
     }
     return undefined;
   }
 
   /** Builds this principal's 2026-07-28 server; concurrent first requests share the build. */
-  buildPrincipal(scope: AuthScope, credential: string): Promise<Session | Refusal> {
-    const pending = this.principalBuilds.find((b) => b.credential === credential && sameScope(b.scope, scope));
+  buildPrincipal(scope: AuthScope): Promise<Session | Refusal> {
+    const pending = this.principalBuilds.find((b) => sameScope(b.scope, scope));
     if (pending) return pending.session;
-    const entry = { scope, credential, session: this.build(scope, credential) };
+    const entry = { scope, session: this.build(scope, true) };
     this.principalBuilds.push(entry);
     const done = () => { this.principalBuilds = this.principalBuilds.filter((b) => b !== entry); };
     entry.session.then(done, done);
@@ -102,7 +100,8 @@ export class SessionTable {
     for (const id of this.sessions.keys()) this.end(id);
   }
 
-  private async build(scope: AuthScope, credential?: string): Promise<Session | Refusal> {
+  private async build(scope: AuthScope, stateless: boolean): Promise<Session | Refusal> {
+    if (this.closed) return 'closed';
     if (!this.makeRoom()) return 'capacity';
     const id = randomUUID();
     // The factory may await, so concurrent opens would each pass the
@@ -120,7 +119,7 @@ export class SessionTable {
     if (server.sessionId !== id) return 'bad-factory';
     // The transport closed while the factory ran: never attach a server nothing will end.
     if (this.closed) return 'closed';
-    const session: Session = { id, server, scope, sseClients: new Set(), lastSeen: Date.now(), inFlight: 0, credential };
+    const session: Session = { id, server, scope, sseClients: new Set(), lastSeen: Date.now(), inFlight: 0, stateless };
     server.attach(this.sinkFor(session));
     this.sessions.set(id, session);
     return session;
@@ -164,6 +163,7 @@ const REFUSALS: Record<Refusal, { status: number; message: string }> = {
 /** A refusal for a 2025 request, in the body shape 2025 clients already get. */
 export function refuseSession(res: ServerResponse, why: Refusal): void {
   if (why === 'capacity') return sendSessionCapacity(res);
+  if (why === 'closed') return sendJson(res, 503, { error: 'shutting-down', message: REFUSALS.closed.message });
   sendJson(res, REFUSALS[why].status, { error: REFUSALS[why].message });
 }
 

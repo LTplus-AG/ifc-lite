@@ -57,9 +57,16 @@ const LEGACY: EraRoute = { era: 'legacy' };
 const MODERN: EraRoute = { era: 'modern' };
 
 export function classifyEra(message: JsonRpcMessage, headers: EraHeaders = {}): EraRoute {
-  // Malformed envelopes and client responses keep the legacy path, which
-  // answers them as it always has (see LoopbackTransport.deliver).
-  if (!isJSONRPCRequest(message) && !isJSONRPCNotification(message)) return LEGACY;
+  if (!isJSONRPCRequest(message) && !isJSONRPCNotification(message)) {
+    // Named 2026-07-28 in the header: a sessionless client, so it gets a JSON-RPC answer.
+    if (headers.protocolVersion !== undefined && MODERN_VERSIONS.includes(headers.protocolVersion.trim())) {
+      const id = 'id' in message && (typeof message.id === 'string' || typeof message.id === 'number') ? message.id : null;
+      return { era: 'rejected', response: errorResponse(id, ProtocolErrorCode.InvalidRequest, 'Invalid JSON-RPC request'), httpStatus: 400 };
+    }
+    // Otherwise malformed envelopes and client responses keep the legacy
+    // path, which answers them as it always has (see LoopbackTransport.deliver).
+    return LEGACY;
+  }
   const outcome = classifyInboundRequest({
     httpMethod: 'POST',
     body: message,

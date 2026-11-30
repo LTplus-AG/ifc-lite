@@ -20,8 +20,9 @@ import { BearerTokenAuth, HttpTransport, type SessionFactory } from './http.js';
 const MODERN = '2026-07-28';
 const ALICE: AuthScope = { scopes: ['read', 'mutate'], user: 'alice' };
 const MALLORY: AuthScope = { scopes: ['read', 'mutate'], user: 'mallory' };
-// Two tokens an embedder mapped to the very same scope object.
-const SHARED: AuthScope = { scopes: ['read', 'mutate'] };
+// Two CLI-style tokens: equal permissions, told apart by the per-token session the CLI assigns (cli-support.ts tokenScopes).
+const TOKEN_A: AuthScope = { scopes: ['read', 'mutate'], session: 'token-a' };
+const TOKEN_B: AuthScope = { scopes: ['read', 'mutate'], session: 'token-b' };
 
 const MODEL = `ISO-10303-21;
 HEADER;
@@ -73,7 +74,7 @@ async function start(opts: { maxSessions?: number; dir?: string; tools?: () => T
   const transport = new HttpTransport({
     port: 0,
     host: '127.0.0.1',
-    authenticator: new BearerTokenAuth(new Map([['alice-token', ALICE], ['mallory-token', MALLORY], ['a-token', SHARED], ['b-token', SHARED]])),
+    authenticator: new BearerTokenAuth(new Map([['alice-token', ALICE], ['mallory-token', MALLORY], ['a-token', TOKEN_A], ['b-token', TOKEN_B]])),
     sessionFactory: factory,
     maxSessions: opts.maxSessions,
   });
@@ -144,7 +145,7 @@ describe('HttpTransport: 2026-07-28 requests', () => {
     expect(f.builds.map((b) => b.scope.user)).toEqual(['alice', 'mallory']);
   });
 
-  it('two tokens mapped to the same scope still never share a server', async () => {
+  it('CLI-style tokens with equal permissions never share a server', async () => {
     const file = join(dir, 'building.ifc');
     await writeFile(file, MODEL, 'utf-8');
     expect((await call(f.port, 'a-token', 'model_load', { file_path: file, model_id: 'a-model' })).result?.isError).not.toBe(true);
@@ -167,7 +168,7 @@ describe('HttpTransport: 2026-07-28 requests', () => {
     const fo = modernBody('tools/call', { name: 'fo', arguments: {} });
     expect(await code(await post(f.port, 'alice-token', fo, { 'Mcp-Name': '=?base64?Zm9=?=' }))).toEqual(expectRefused);
     expect(await code(await post(f.port, 'alice-token', fo, { 'Mcp-Name': '=?base64?/w==?=' }))).toEqual(expectRefused);
-    // The scheme's case does not make the same token another principal.
+    // Another spelling of the same credential is the same principal.
     expect((await post(f.port, 'alice-token', modernBody('tools/list'), { Authorization: 'bearer  alice-token' })).status).toBe(200);
     expect(f.builds).toHaveLength(1);
   });
@@ -211,6 +212,12 @@ describe('HttpTransport: 2026-07-28 requests', () => {
     expect(unknown.status).toBe(400);
     expect(((await unknown.json()) as Json).error).toMatchObject({ code: -32022, data: { requested: '2099-01-01' } });
     expect(f.builds).toHaveLength(0);
+  });
+
+  it('answers a malformed body that names 2026-07-28 with a JSON-RPC Invalid Request', async () => {
+    const res = await post(f.port, 'alice-token', JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: { _meta: meta() }, extra: true }));
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as Json).error?.code).toBe(-32600);
   });
 
   it('accepts a notification with 202 and builds nothing', async () => {

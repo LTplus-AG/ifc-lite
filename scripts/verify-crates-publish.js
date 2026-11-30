@@ -119,7 +119,9 @@ export async function verifyAll(
   const lastError = new Map();
   const asked = new Set();
   let pending = [...toCheck];
+  let roundsRun = 0;
   for (let round = 1; round <= retries && pending.length > 0 && !spent(); round++) {
+    roundsRun = round;
     const still = [];
     for (const crate of pending) {
       if (spent()) {
@@ -151,23 +153,37 @@ export async function verifyAll(
       await sleepFn(wait);
     }
   }
+  // The budget ended the polling with rounds still to go: a crate's last
+  // "not there" is then not the final answer the rounds exist to give.
+  const cutShort = roundsRun < retries;
   const failed = [];
   for (const crate of pending) {
     const { name, version } = crate;
+    // `unverified`: crates.io gave no final answer (budget spent, or the
+    // query itself failed), as opposed to answering "not published".
     if (!asked.has(crate)) {
       const error = 'not checked: the verification --budget was spent';
       log(`  ❌  ${name}@${version} — ${error}`);
-      failed.push({ name, version, error });
+      failed.push({ name, version, error, unverified: true });
     } else if (lastError.has(crate)) {
       const error = lastError.get(crate).message;
       log(`  ❌  ${name}@${version} — could not be verified (${error})`);
-      failed.push({ name, version, error });
+      failed.push({ name, version, error, unverified: true });
+    } else if (cutShort) {
+      const error = 'not verified: the --budget was spent while still polling (last answer: not on crates.io)';
+      log(`  ❌  ${name}@${version} — ${error}`);
+      failed.push({ name, version, error, unverified: true });
     } else {
       log(`  ❌  ${name}@${version} — NOT found on crates.io`);
       failed.push({ name, version });
     }
   }
   return failed;
+}
+
+/** Split `verifyAll`'s failures into "not on crates.io" and "no answer". */
+function splitFailed(failed) {
+  return { missing: failed.filter((f) => !f.unverified), unverified: failed.filter((f) => f.unverified) };
 }
 
 /**
@@ -265,10 +281,17 @@ export async function runMain({
     // so the log still says which crates are on crates.io and which are not.
     for (const message of plan.fatal) log(`::error title=Verify crates.io publish::${message}`);
     log(`\nChecking each of ${toCheck.length} crate(s) once (no polling) to report the release's state:\n`);
-    const missing = await verifyAll(toCheck, { retries: 1, delay: 0, checkFn, sleepFn, log, budgetMs: budget, nowFn });
-    log(`\nRelease state: ${toCheck.length - missing.length} crate(s) on crates.io, ${missing.length} missing.`);
+    const failed = await verifyAll(toCheck, { retries: 1, delay: 0, checkFn, sleepFn, log, budgetMs: budget, nowFn });
+    const { missing, unverified } = splitFailed(failed);
+    log(
+      `\nRelease state: ${toCheck.length - failed.length} crate(s) on crates.io, ${missing.length} missing, ` +
+        `${unverified.length} could not be verified.`,
+    );
     if (missing.length > 0) {
       log(`::error title=crates missing::${missing.map((c) => `${c.name}@${c.version}`).join(', ')}`);
+    }
+    if (unverified.length > 0) {
+      log(`::error title=crates unverified::${unverified.map((c) => `${c.name}@${c.version}`).join(', ')}`);
     }
     logError(
       '\nNot polling crates.io: the publish step already gave the verdict. Fix the cause and re-run\n' +
@@ -283,9 +306,17 @@ export async function runMain({
 
   log('');
 
-  if (failed.length > 0) {
-    logError(`${failed.length} crate(s) missing from crates.io after publish:\n`);
-    for (const entry of failed) {
+  const { missing, unverified } = splitFailed(failed);
+  if (unverified.length > 0) {
+    logError(`${unverified.length} crate(s) could not be verified (the --budget ran out or crates.io failed to answer):\n`);
+    for (const entry of unverified) logError(`  • ${entry.name}@${entry.version} (${entry.error})`);
+    log(`::error title=crates unverified::${unverified.map((c) => `${c.name}@${c.version}`).join(', ')}`);
+    logError('\ncrates.io gave no answer for these; re-run this job once the registry responds.\n');
+  }
+  if (missing.length > 0) {
+    log(`::error title=crates missing::${missing.map((c) => `${c.name}@${c.version}`).join(', ')}`);
+    logError(`${missing.length} crate(s) missing from crates.io after publish:\n`);
+    for (const entry of missing) {
       logError(`  • ${entry.name}@${entry.version}${entry.error ? ` (${entry.error})` : ''}`);
     }
     logError(
@@ -294,8 +325,8 @@ export async function runMain({
       'Re-running `pnpm release:crates` is safe — it skips crates already\n' +
       'published and only publishes what is missing.\n'
     );
-    return 1;
   }
+  if (failed.length > 0) return 1;
 
   log('All crates are published. 🎉');
   return 0;

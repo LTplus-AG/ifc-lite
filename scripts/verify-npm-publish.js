@@ -159,10 +159,15 @@ const QUERY_TIMEOUT_MS = 30_000;
 let deadline = Infinity;
 const budgetSpent = () => Date.now() >= deadline;
 
-/** Whether an `npm view` failure is npm's answer "no such package/version". */
+/**
+ * Whether an `npm view` failure is npm's answer "no such package/version":
+ * npm's own error-code line on stderr, and nothing else. `error.message`
+ * echoes the command, whose version may itself contain the token (a valid
+ * prerelease `1.0.0-E404`), so a 503 on it would read as "not on npm".
+ */
 function isNotFound(error) {
-  const text = `${error.stderr ? error.stderr.toString() : ''}\n${error.message ?? ''}`;
-  return /\bE404\b/.test(text);
+  const stderr = error.stderr ? error.stderr.toString() : '';
+  return /^npm (?:error|ERR!) code E404\b/m.test(stderr);
 }
 
 /**
@@ -443,7 +448,9 @@ async function main() {
     }
   }
 
+  let roundsRun = 0;
   for (let round = 1; round <= retries && pending.length > 0 && !budgetSpent(); round++) {
+    roundsRun = round;
     const still = [];
     for (const pkg of pending) {
       const res = queryPublished(pkg.name, pkg.version);
@@ -461,8 +468,16 @@ async function main() {
       await sleep(wait);
     }
   }
+  // The budget ended the polling with rounds still to go: a last "not on
+  // npm" is then not the final answer the rounds exist to give.
+  const cutShort = roundsRun < retries;
   for (const pkg of pending) {
-    report(pkg, lastResults.get(pkg), notPublishedNow.has(pkg) ? ', and this run did not publish it' : '');
+    let res = lastResults.get(pkg);
+    if (cutShort && !res.unverified) {
+      const last = npmReason(res.error) ?? 'not on npm';
+      res = { ok: false, unverified: true, error: new Error(`not verified: the --budget was spent while still polling (last answer: ${last})`) };
+    }
+    report(pkg, res, notPublishedNow.has(pkg) ? ', and this run did not publish it' : '');
   }
 
   console.log();

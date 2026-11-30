@@ -579,3 +579,41 @@ test('#12078: a public package under examples/ is verified like one under packag
   assert.equal(npmCalls(root).filter((c) => c === '@x/private-demo@1.0.0').length, 0, 'private examples are skipped');
   rmSync(root, { recursive: true, force: true });
 });
+
+test('#12078: only npm\'s own E404 code line means "not on npm"; E404 in a prerelease version does not', () => {
+  const root = makeTree();
+  for (let i = 0; i < 24; i++) addPackage(root, 'packages', `p${i}`, { name: `@x/p${i}`, version: '1.0.0' });
+  addPackage(root, 'packages', 'pre', { name: '@x/pre', version: '1.0.0-E404' });
+  addPackage(root, 'packages', 'gone', { name: '@x/gone', version: '1.0.0-E404' });
+  const { status, out } = run(root, {
+    // `@x/pre` fails with a 503 while the echoed command carries `E404`;
+    // `@x/gone` gets npm's real E404 answer.
+    bin: stubNpm(root, { erroring: '@x/pre@1.0.0-E404', missing: '@x/gone@1.0.0-E404' }),
+    env: { NPM_PUBLISH_RESULT: JSON.stringify({ schema: 1, exitCode: 0, published: [], failed: [] }), PUBLISH_OUTCOME: 'success' },
+  });
+  assert.equal(status, 1, out);
+  assert.match(out, /::error title=npm package unverified::@x\/pre@1\.0\.0-E404 — npm error code E503/);
+  assert.doesNotMatch(out, /@x\/pre@1\.0\.0-E404 — NOT found on npm/);
+  assert.match(out, /::error title=npm package missing::@x\/gone@1\.0\.0-E404/);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test('#12078: a package still missing when the budget ends the polling is unverified, not "NOT found"', () => {
+  const root = makeTree();
+  fillToFloor(root);
+  const { status, out } = run(root, {
+    bin: stubNpm(root, { missing: '@x/p3@1.0.0' }),
+    env: { NPM_PUBLISH_RESULT: JSON.stringify({ schema: 1, exitCode: 0, published: [], failed: [] }), PUBLISH_OUTCOME: 'success' },
+    retries: 50,
+    delay: 200,
+    args: ['--budget', '1500'],
+  });
+  assert.equal(status, 1, out);
+  assert.match(
+    out,
+    /::error title=npm package unverified::@x\/p3@1\.0\.0 — not verified: the --budget was spent while still polling \(last answer: npm error code E404\)/,
+  );
+  assert.doesNotMatch(out, /NOT found on npm/);
+  assert.doesNotMatch(out, /missing from npm after publish/);
+  rmSync(root, { recursive: true, force: true });
+});

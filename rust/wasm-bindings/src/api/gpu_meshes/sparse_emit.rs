@@ -52,6 +52,6 @@ pub(super) fn emit_sparse_facts(
     if let Some(reason) = facts.refusal(index.len()) {
         crate::api::set_js_prop(&event, "unsupported", &reason.into());
     }
-    on_event.call1(&JsValue::NULL, &event.into())?;
+    crate::js_catch::call1(on_event, &JsValue::NULL, &event.into())?;
     Ok(())
 }

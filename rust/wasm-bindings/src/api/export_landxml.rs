@@ -6,7 +6,7 @@
 
 use super::IfcAPI;
 use ifc_lite_export::{LandXmlLinearUnit, LandXmlTerrainOptions};
-use js_sys::{Array, Reflect};
+use js_sys::Array;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
@@ -36,7 +36,7 @@ export interface LandXmlTerrainOptionsJs {
 // are a handful of scalars, and the derive cost 734 B of brotli (measured) in
 // an engine bundle held by the perf ratchet (#7618).
 fn field(options: &JsValue, name: &str) -> Result<Option<JsValue>, JsError> {
-    let value = Reflect::get(options, &JsValue::from_str(name))
+    let value = crate::js_catch::reflect_get(options, &JsValue::from_str(name))
         .map_err(|_| JsError::new(&format!("exportLandXmlTerrain options.{name} cannot be read")))?;
     Ok((!value.is_undefined() && !value.is_null()).then_some(value))
 }

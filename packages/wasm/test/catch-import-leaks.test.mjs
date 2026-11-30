@@ -1,0 +1,128 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+// A caught host throw must not strand an externref table slot. wasm-bindgen's
+// `catch` import that returns a JsValue leaks the slot of its discarded return
+// when JS throws, so the engine's host calls go through
+// rust/wasm-bindings/src/js_catch.rs. A freed slot is set to null, so the count
+// of non-null table entries is the live count plus a constant for the
+// reserved slots. rust/diff-wasm has its own gate (test:diff-decode-leaks).
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { describe, it } from 'node:test';
+
+const packageDir = dirname(dirname(fileURLToPath(import.meta.url)));
+const bundles = [['engine', 'pkg'], ['retained engine', 'pkg-retained']];
+const ifc = new TextEncoder().encode([
+  'ISO-10303-21;', 'HEADER;', "FILE_DESCRIPTION((''),'2;1');", "FILE_NAME('','',(''),(''),'','','');",
+  "FILE_SCHEMA(('IFC4'));", 'ENDSEC;', 'DATA;',
+  "#1=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',$,'P',$,$,$,$,$,$);", 'ENDSEC;', 'END-ISO-10303-21;', '',
+].join('\n'));
+
+function live(table) {
+  let count = 0;
+  for (let i = 0; i < table.length; i++) if (table.get(i) !== null) count++;
+  return count;
+}
+
+// Warm one-time caches first, then every throw must leave the count unchanged.
+function assertNoLeak(table, label, run) {
+  for (let i = 0; i < 4; i++) run();
+  const baseline = live(table);
+  for (let i = 0; i < 32; i++) {
+    run();
+    assert.equal(live(table), baseline, `${label}: iteration ${i} stranded an externref slot`);
+  }
+}
+
+function throwsOriginal(call, raised, label) {
+  assert.throws(call, error => error === raised, label);
+}
+
+for (const [name, dir] of bundles) {
+  const js = join(packageDir, dir, 'ifc-lite.js');
+  const wasmPath = join(packageDir, dir, 'ifc-lite_bg.wasm');
+  describe(`${name} caught host throws`, { skip: !existsSync(wasmPath) && `${dir} not built` }, () => {
+    let wasm, table, api;
+    const load = async () => {
+      if (wasm) return;
+      wasm = await import(pathToFileURL(js).href);
+      table = wasm.initSync({ module: readFileSync(wasmPath) }).__wbindgen_externrefs;
+      assert.ok(table instanceof WebAssembly.Table, 'externref glue exposes its table');
+      api = new wasm.IfcAPI();
+    };
+
+    it('a throwing frame getter (Reflect.get) releases its slot', async () => {
+      await load();
+      const raised = new Error('frame getter');
+      const frame = { get x() { throw raised; }, y: 0, z: 0, needsShift: false };
+      assertNoLeak(table, 'parseAlignmentLinesInFrame', () =>
+        throwsOriginal(() => api.parseAlignmentLinesInFrame('', frame), raised, 'frame getter error'));
+    });
+
+    it('a throwing prepass callback (Function.call) releases its slot', async () => {
+      await load();
+      const raised = new Error('event callback');
+      assertNoLeak(table, 'buildPrePassStreaming', () =>
+        throwsOriginal(() => api.buildPrePassStreaming(ifc, () => { throw raised; }, 64, undefined, false),
+          raised, 'callback error'));
+    });
+
+    it('successful calls release their slots', async () => {
+      await load();
+      const frame = { x: 1, y: 2, z: 3, needsShift: true };
+      assertNoLeak(table, 'parseAlignmentLinesInFrame ok', () => api.parseAlignmentLinesInFrame('', frame));
+      assertNoLeak(table, 'buildPrePassStreaming ok', () => api.buildPrePassStreaming(ifc, () => {}, 64, undefined, false));
+    });
+
+    if (dir !== 'pkg-retained') return;
+
+    // encodeInstancedShard reads sequence fields through rust/wasm-bindings/src/js_sequence.rs,
+    // not serde-wasm-bindgen's js_sys::try_iter.
+    const mesh = fields => ({ expressId: 1, ifcType: 'IfcBeam', color: [1, 0, 0, 1],
+      positions: Float32Array.of(0, 0, 0, 1, 0, 0, 0, 1, 0), normals: Float32Array.of(0, 1, 0, 0, 1, 0, 0, 1, 0),
+      indices: Uint32Array.of(0, 1, 2), origin: [0, 0, 0],
+      worldFromObject: Float64Array.of(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1), ...fields });
+    const encode = input => wasm.encodeInstancedShard([input], ['1'.repeat(64)], Float64Array.of(0, 0, 0));
+
+    it('a throwing sequence iterator releases its slot at get, call and next', async () => {
+      await load();
+      const raised = new Error('iterator');
+      const cases = {
+        get: { get [Symbol.iterator]() { throw raised; } },
+        call: { [Symbol.iterator]() { throw raised; } },
+        next: { [Symbol.iterator]() { return { next() { throw raised; } }; } },
+      };
+      for (const [where, positions] of Object.entries(cases)) {
+        assertNoLeak(table, `encodeInstancedShard ${where}`, () =>
+          assert.throws(() => encode(mesh({ positions })), new RegExp(`^Error: iterator$`), where));
+      }
+    });
+
+    it('sequence fields still accept arrays, typed arrays and any iterable', async () => {
+      await load();
+      const expected = encode(mesh({}));
+      function* values(items) { yield* items; }
+      const forever = function* () { for (;;) yield 1; };
+      for (const [label, fields] of Object.entries({
+        arrays: { positions: [0, 0, 0, 1, 0, 0, 0, 1, 0], indices: [0, 1, 2], worldFromObject: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] },
+        generators: { positions: values([0, 0, 0, 1, 0, 0, 0, 1, 0]), normals: values([0, 1, 0, 0, 1, 0, 0, 1, 0]) },
+        set: { indices: new Set([0, 1, 2]), origin: new Float64Array(3) },
+        // As before, an iterator-backed tuple reads only its length.
+        'unbounded tuple iterator': { color: (function* () { yield* [1, 0, 0, 1]; yield* forever(); })() },
+      })) {
+        assert.deepEqual(encode(mesh(fields)), expected, label);
+      }
+      const withoutOrigin = mesh({});
+      delete withoutOrigin.origin;
+      assert.deepEqual(encode(withoutOrigin), expected, 'absent origin defaults');
+      assert.throws(() => encode(mesh({ indices: new ArrayBuffer(4) })), /invalid type: byte array, expected a sequence/);
+      assert.throws(() => encode(mesh({ positions: {} })), /invalid type: JsValue\(Object\(\{\}\)\), expected a sequence/);
+      assert.throws(() => encode(mesh({ color: values([1, 0]) })), /invalid length 2, expected an array of length 4/);
+      assert.throws(() => encode(mesh({ indices: values([0, 'x', 2]) })), /invalid type: string "x", expected u32/);
+    });
+  });
+}

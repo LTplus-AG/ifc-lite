@@ -88,10 +88,13 @@ export function createPortEndpoint(options: {
 
   const deliver = (connection: Connection, type: EventType, payload: unknown): boolean => {
     if (!wants(connection, type)) return false;
-    // Kept whether or not this connection numbers its events: the page that replaces it may resume.
-    const seq = events.record(type, payload);
-    // Only a message the port took counts as delivered; otherwise the caller still sends it to the window.
-    return post(connection.port, connection.numbered ? { type, payload, seq } : { type, payload });
+    // Only a message the port took counts as delivered; otherwise the caller still sends it to the window. One the
+    // port took is kept (whether or not this connection numbers its events: the page replacing it may resume); one it
+    // refused takes no number and is not kept.
+    const seq = events.head + 1;
+    if (!post(connection.port, connection.numbered ? { type, payload, seq } : { type, payload })) return false;
+    events.record(type, payload);
+    return true;
   };
 
   const receive = (connection: Connection, data: unknown) => {
@@ -124,7 +127,7 @@ export function createPortEndpoint(options: {
       open = connection;
       port.onmessage = (event) => receive(connection, event.data);
       port.addEventListener?.('close', () => end(connection, false));
-      post(port, { type: 'hello', protocol: { ...PROTOCOL_VERSION }, capabilities: [...capabilities], clashRuns, ...(numbered ? { stream: events.stream } : {}) });
+      post(port, { type: 'hello', protocol: { ...PROTOCOL_VERSION }, capabilities: [...capabilities], clashRuns, ...(numbered ? { stream: events.stream, seq: events.head } : {}) });
       // The events the host's previous page missed (posted to its dead port), each once, with its own number.
       if (numbered && verdict.resume !== true && verdict.resume !== null) {
         for (const event of events.after(verdict.resume)) {

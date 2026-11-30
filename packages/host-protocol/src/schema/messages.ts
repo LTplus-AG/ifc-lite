@@ -74,7 +74,7 @@ function build() {
     description: 'The offer is a window message to a panel frame, with a MessagePort transferred; everything else travels on that port.',
     oneOf: [
       open({ source: { const: VIEWER_TAG }, type: { const: 'hello' }, protocol: ref('protocolVersion'), capabilities: ref('capabilities'), clashRuns: ref('clashRunDelivery') }, ['source', 'type', 'protocol', 'capabilities', 'clashRuns']),
-      open({ source: false, type: { const: 'hello' }, protocol: ref('protocolVersion'), capabilities: ref('capabilities'), clashRuns: ref('clashRunDelivery'), stream }, ['type', 'protocol', 'capabilities', 'clashRuns']),
+      open({ source: false, type: { const: 'hello' }, protocol: ref('protocolVersion'), capabilities: ref('capabilities'), clashRuns: ref('clashRunDelivery'), stream, seq: { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER } }, ['type', 'protocol', 'capabilities', 'clashRuns']),
       refused,
       ref('replyOnPort'),
       ...EVENT_TYPES.map((type) => event(type, { seq }, [])),

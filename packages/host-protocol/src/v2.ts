@@ -66,6 +66,8 @@ export interface ViewerHello {
   clashRuns: ClashRunDelivery;
   /** With `connection.resume`, when the hello asked for it: the stream the events' numbers count in. */
   stream?: string;
+  /** With `stream`: the number of the last event the viewer posted so far, where this connection starts. */
+  seq?: number;
 }
 
 /** Viewer to panel frame, as a window message with a `MessagePort` transferred. */

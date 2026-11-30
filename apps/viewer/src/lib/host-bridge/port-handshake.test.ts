@@ -157,6 +157,7 @@ describe('host bridge v2: who may open a connection', () => {
     deliver({ origin: HOST, source: parent, data: { ...HELLO, resume: true }, ports: [silent] });
     const welcome = await dead.next(1);
     assert.equal(typeof welcome.stream, 'string');
+    assert.equal(welcome.seq, 0, 'the head: nothing posted on a port yet');
     decisionListener!({ ...DECISION, legacyKey: 'k1' });
     assert.deepEqual(await dead.next(2), { type: 'clash-decision', payload: { ...DECISION, legacyKey: 'k1' }, seq: 1 });
     // The page reloads: nothing reads the old port any more. An event in the gap goes there, and not to the window.
@@ -173,6 +174,27 @@ describe('host bridge v2: who may open a connection', () => {
     await reloaded.settle();
     assert.equal(reloaded.inbox.length, 3, 'nothing sent twice');
     assert.deepEqual(posted.map((p) => p.type), ['ready'], 'the window got none of them');
+  });
+
+  it('a host page that reloads before reading anything resumes from the head it was given, not from before it', async () => {
+    const earlier = channel();
+    hello(earlier, { ...HELLO, resume: true });
+    await earlier.next(1);
+    decisionListener!({ ...DECISION, legacyKey: 'k1' });
+    await earlier.next(2);
+    const quiet = channel();
+    const silent: PortLike = { postMessage: (m) => quiet.viewerEnd.postMessage(m), close: () => quiet.viewerEnd.close(), onmessage: null };
+    deliver({ origin: HOST, source: parent, data: { ...HELLO, resume: true }, ports: [silent] });
+    const welcome = await quiet.next(1);
+    assert.equal(welcome.seq, 1);
+    quiet.host.onmessage = null;
+    decisionListener!({ ...DECISION, legacyKey: 'k2' });
+    await quiet.settle();
+    const reloaded = channel();
+    hello(reloaded, { ...HELLO, resume: { stream: welcome.stream, seq: welcome.seq } });
+    await reloaded.next(2);
+    await reloaded.settle();
+    assert.deepEqual(reloaded.inbox.slice(1), [{ type: 'clash-decision', payload: { ...DECISION, legacyKey: 'k2' }, seq: 2 }]);
   });
 
   it('numbers nothing for a host that does not ask (a 2.0 host), and resumes nothing for another stream', async () => {

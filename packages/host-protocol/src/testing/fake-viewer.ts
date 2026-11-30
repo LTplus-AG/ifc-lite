@@ -104,7 +104,7 @@ export function fakeViewer(options: FakeViewerOptions = {}): FakeViewer {
       wants = verdict.wants;
       connectionId = verdict.connectionId;
       numbered = resumable && verdict.resume !== null;
-      offered.postMessage({ type: 'hello', protocol: { ...protocol }, capabilities: [...capabilities], clashRuns, ...(numbered ? { stream: events.stream } : {}) });
+      offered.postMessage({ type: 'hello', protocol: { ...protocol }, capabilities: [...capabilities], clashRuns, ...(numbered ? { stream: events.stream, seq: events.head } : {}) });
       serve(offered);
       // The events the host's previous page missed, each once, with its own number.
       if (numbered && verdict.resume !== true && verdict.resume !== null) {
@@ -122,8 +122,10 @@ export function fakeViewer(options: FakeViewerOptions = {}): FakeViewer {
     get connected() { return port !== null; },
     emit(type, payload) {
       if (!port || !wanted(capabilityOf(type))) return;
-      const seq = events.record(type, payload);
+      // Numbered and kept only once the port took it (a payload it cannot clone throws here, as from the viewer).
+      const seq = events.head + 1;
       port.postMessage(numbered ? { type, payload, seq } : { type, payload });
+      events.record(type, payload);
     },
     offer() {
       const channel = new (globalThis as unknown as { MessageChannel: new () => { port1: PortLike; port2: PortLike } }).MessageChannel();

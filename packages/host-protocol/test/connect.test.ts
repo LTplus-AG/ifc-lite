@@ -307,6 +307,38 @@ describe('connectViewer: resume after the host page reloaded (#12106)', () => {
     expect(second.connection.resumePoint).toEqual({ stream: point!.stream, seq: 4 });
   });
 
+  it('a page that reloads before reading any event still gets what went to its dead port, and nothing from before it connected', async () => {
+    const viewer = fakeViewer({ origin: ORIGIN });
+    const ports = channels();
+    // An earlier page read k1; then a new page connects and reads nothing before it reloads.
+    const earlier = await page(viewer);
+    viewer.emit('clash-decision', decision('k1'));
+    await tick();
+    expect(earlier.read).toEqual(['k1']);
+    const quiet = await page(viewer, { channel: ports.channel });
+    const point = quiet.connection.resumePoint;
+    expect(point).toEqual({ stream: expect.any(String), seq: 1 });
+    ports.last().onmessage = null;
+    viewer.emit('clash-decision', decision('k2'));
+    const reloaded = await page(viewer, { resumeFrom: point });
+    await tick();
+    expect(reloaded.read).toEqual(['k2']);
+  });
+
+  it('resends an event as it was posted, not as the caller changed its object afterwards', async () => {
+    const viewer = fakeViewer({ origin: ORIGIN });
+    const ports = channels();
+    const first = await page(viewer, { channel: ports.channel });
+    const point = first.connection.resumePoint;
+    ports.last().onmessage = null;
+    const payload = decision('as-posted');
+    viewer.emit('clash-decision', payload);
+    payload.legacyKey = 'changed-later';
+    const reloaded = await page(viewer, { resumeFrom: point });
+    await tick();
+    expect(reloaded.read).toEqual(['as-posted']);
+  });
+
   it('a page that names no point, or a point of another stream (the viewer started again), gets nothing again', async () => {
     const viewer = fakeViewer({ origin: ORIGIN });
     const first = await page(viewer);

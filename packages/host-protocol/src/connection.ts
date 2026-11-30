@@ -31,8 +31,8 @@ export interface ViewerConnection {
   on<T extends EventType>(type: T, listener: (payload: EventPayloads[T]) => void): () => void;
   onClose(listener: (reason: 'closed' | 'viewer-closed') => void): () => void;
   /**
-   * With `connection.resume`: the viewer's stream and the number of the last event this connection read; null
-   * before the first, or from a viewer without the capability. Keep it where a reloaded page finds it (say
+   * With `connection.resume`: the viewer's stream and the number of the last event this connection read, or the
+   * viewer's head when it connected (before the first event); null from a viewer without the capability. Keep it where a reloaded page finds it (say
    * `sessionStorage`, on `pagehide`) and pass it as `resumeFrom` to get the events this page missed.
    */
   readonly resumePoint: ResumePoint | null;
@@ -106,7 +106,7 @@ export function openConnection(
     capabilities,
     clashRuns: hello.clashRuns,
     get closed() { return closed; },
-    get resumePoint() { return stream !== undefined && seq !== null && seq > 0 ? { stream, seq } : null; },
+    get resumePoint() { return stream !== undefined && seq !== null ? { stream, seq } : null; },
     has: (capability) => capabilities.includes(capability),
     request(type, ...args) {
       if (closed) return Promise.reject(new HostProtocolError('closed', 'the connection to the viewer is closed'));

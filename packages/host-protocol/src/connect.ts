@@ -77,14 +77,16 @@ const refusalOf = (reason: unknown): HelloRefusal => (REFUSALS as readonly unkno
 
 
 /** Read the viewer's side of the handshake; null when it is not exactly a hello's shape (nothing is coerced or defaulted). */
-function viewerHello(data: unknown): { protocol: ProtocolVersion; capabilities: Capability[]; clashRuns: ClashRunDelivery; stream?: string } | null {
+function viewerHello(data: unknown): { protocol: ProtocolVersion; capabilities: Capability[]; clashRuns: ClashRunDelivery; stream?: string; seq?: number } | null {
   if (!isRecord(data) || data.type !== 'hello' || !isProtocolVersion(data.protocol)) return null;
   const capabilities = readCapabilities(data.capabilities);
   if (!capabilities) return null;
   if (data.clashRuns !== 'on-submit' && data.clashRuns !== 'every-run') return null;
   // A stream only with the capability, and only as a non-empty string; anything else is a newer minor's and ignored.
   const stream = capabilities.includes('connection.resume') && typeof data.stream === 'string' && data.stream.length > 0 && withinCodePoints(data.stream, MAX_STREAM_LENGTH) ? data.stream : undefined;
-  return { protocol: { major: data.protocol.major, minor: data.protocol.minor }, capabilities, clashRuns: data.clashRuns, ...(stream ? { stream } : {}) };
+  // The viewer's head comes only with a stream, as a whole number of 0 or more.
+  const seq = stream && typeof data.seq === 'number' && Number.isSafeInteger(data.seq) && data.seq >= 0 ? data.seq : undefined;
+  return { protocol: { major: data.protocol.major, minor: data.protocol.minor }, capabilities, clashRuns: data.clashRuns, ...(stream ? { stream } : {}), ...(seq !== undefined ? { seq } : {}) };
 }
 
 /** Connect to a viewer. Rejects with a `HostProtocolError` (`timeout`, `unsupported-major`, `already-connected`, `bad-origin`). */
@@ -162,8 +164,9 @@ function sendHello(options: EmbedderOptions): Promise<ViewerConnection> {
           finish(new HostProtocolError(answer ? 'unsupported-major' : 'malformed-hello', answer ? `the viewer speaks protocol ${answer.protocol.major}, this host ${PROTOCOL_VERSION.major}` : 'the viewer answered with a malformed hello'));
           return;
         }
-        // A resumed stream counts on from where the previous page left off; another stream (the viewer started again) from 0.
-        const from = resume !== true && answer.stream === resume.stream ? resume.seq : 0;
+        // A resumed stream counts on from where the previous page left off; a new one (or another stream: the viewer
+        // started again) from the viewer's head, so this page's point never names an event from before it connected.
+        const from = resume !== true && answer.stream === resume.stream ? resume.seq : answer.seq ?? 0;
         finish({ port, connection: openConnection(port, { ...answer, seq: from }, options.requestTimeoutMs ?? 60_000) });
       };
       try {

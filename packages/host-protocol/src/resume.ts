@@ -10,8 +10,11 @@
  *
  * A host opts in with `resume` in its hello: `true` to start, or the
  * {@link ResumePoint} its previous page reached. The viewer then answers with
- * its `stream` and numbers every event on the port (`seq`, from 1, per
- * stream). It keeps the last {@link MAX_RESUME_EVENTS} it posted on a port;
+ * its `stream` and the number of the last event it posted so far (`seq`, its
+ * head: where this connection starts), and numbers every event on the port
+ * (`seq`, counting on from 1 per stream). A page that reloads before it read
+ * any event resumes from that head, so it never gets events from before its
+ * own connection. It keeps the last {@link MAX_RESUME_EVENTS} it posted on a port;
  * a hello that resumes the same stream gets those newer than `seq` again,
  * each once, with its own number, right after the viewer's hello. A host that
  * does not opt in sees neither `stream` nor `seq` (a 2.0 host's schema has
@@ -59,10 +62,16 @@ export function createEventLog(stream: string = randomId()) {
   const kept: LoggedEvent[] = [];
   return {
     stream,
-    /** Number an event posted on a port and keep it; returns its number. */
+    /** The number of the last event recorded; 0 before the first. The next event gets `head + 1`. */
+    get head(): number { return last; },
+    /**
+     * Keep an event the port took, as the number `head + 1`; returns that number. The payload is kept as a copy (as
+     * the port's structured clone made one), so a later change to the caller's object never reaches a resend. Record
+     * only after the post succeeded: a post that failed takes no number and is not kept.
+     */
     record(type: string, payload: unknown): number {
       last += 1;
-      kept.push({ seq: last, type, payload });
+      kept.push({ seq: last, type, payload: structuredClone(payload) });
       if (kept.length > MAX_RESUME_EVENTS) kept.shift();
       return last;
     },

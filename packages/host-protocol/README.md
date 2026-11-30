@@ -143,6 +143,9 @@ An event posted in that gap went to the dead port. With `connection.resume`
 (protocol 2.1) nothing is lost:
 
 ```ts
+import { connectViewer } from '@ifc-lite/host-protocol';
+
+const frame = document.querySelector('iframe')!;
 const viewer = await connectViewer({
   viewer: frame.contentWindow!,
   origin: 'https://viewer.example',
@@ -155,7 +158,10 @@ window.addEventListener('pagehide', () => {
 
 `connectViewer` asks for numbered events (`resume: true` in its hello; with
 `resumeFrom`, the point the previous page reached). The viewer answers with its
-`stream` and gives every event on the port a `seq`, from 1. It keeps the last
+`stream` and its head (`seq`, the number of the last event it posted so far,
+where a new connection starts), and gives every event on the port a `seq`. A
+page that reloads before it read any event resumes from that head, so it never
+gets events from before its own connection. It keeps the last
 64 events it posted; a hello that names a point of the same stream gets the
 newer ones again, each once and with its own number, right after the viewer's
 hello, filtered by the new connection's `wants`. A point of another stream (the

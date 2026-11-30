@@ -31,7 +31,9 @@ function makeTree() {
   const root = mkdtempSync(join(tmpdir(), 'verify-npm-publish-'));
   mkdirSync(join(root, 'scripts', 'lib'), { recursive: true });
   copyFileSync(GATE, join(root, 'scripts', 'verify-npm-publish.js'));
-  copyFileSync(join(HERE, 'lib', 'npm-publish-result.mjs'), join(root, 'scripts', 'lib', 'npm-publish-result.mjs'));
+  for (const lib of ['npm-publish-result.mjs', 'verify-npm-clock.mjs']) {
+    copyFileSync(join(HERE, 'lib', lib), join(root, 'scripts', 'lib', lib));
+  }
   return root;
 }
 
@@ -96,6 +98,8 @@ function run(root, { bin = null, env: extra = {}, retries = 1, delay = 1, args =
   );
   return { status: res.status, out: `${res.stdout ?? ''}${res.stderr ?? ''}` };
 }
+
+const VCLOCK = (ms) => ({ VERIFY_NPM_PUBLISH_TEST_QUERY_MS: String(ms) });
 
 /** 25 publishable packages — PUBLISHABLE_FLOOR exactly, the healthy shape. */
 function fillToFloor(root) {
@@ -415,16 +419,16 @@ test('--budget: once the wall-clock budget is spent no further npm query runs, a
   const root = makeTree();
   fillToFloor(root);
   const result = { schema: 1, exitCode: 0, published: [], failed: [] };
-  // Every query takes 0.3 s; a 0.5 s budget lets at most a couple start.
+  // Virtual clock: every query takes 300 ms of it, so a 500 ms budget lets exactly two start.
   const { status, out } = run(root, {
-    bin: stubNpm(root, { slowSeconds: 0.3 }),
-    env: { NPM_PUBLISH_RESULT: JSON.stringify(result), PUBLISH_OUTCOME: 'success' },
+    bin: stubNpm(root),
+    env: { NPM_PUBLISH_RESULT: JSON.stringify(result), PUBLISH_OUTCOME: 'success', ...VCLOCK(300) },
     retries: 50,
     args: ['--budget', '500'],
   });
   assert.equal(status, 1, out);
   const calls = npmCalls(root).length;
-  assert.ok(calls >= 1 && calls <= 3, `queries stop once the budget is spent (made ${calls} of 25)`);
+  assert.equal(calls, 2, `queries stop once the budget is spent (made ${calls} of 25)`);
   assert.match(out, /not checked: the verification --budget was spent/);
   assert.doesNotMatch(out, /TypeError|undefined/, 'every unverified package is reported with a reason');
   assert.doesNotMatch(out, /waiting/, 'and does not sleep through rounds it cannot use');
@@ -490,15 +494,15 @@ test('#12078 fail fast: packages the budget never reached are unverified, not "n
   const root = makeTree();
   fillToFloor(root);
   const { status, out } = run(root, {
-    bin: stubNpm(root, { slowSeconds: 0.3 }),
-    env: FAILED_RELEASE,
+    bin: stubNpm(root),
+    env: { ...FAILED_RELEASE, ...VCLOCK(300) },
     args: ['--budget', '500'],
   });
   assert.equal(status, 1, out);
   assert.doesNotMatch(out, /never attempted by this run/);
   assert.match(out, /could not be verified: not checked: the verification --budget was spent/);
   const m = out.match(/0 never attempted, (\d+) could not be verified\./);
-  assert.ok(m && Number(m[1]) >= 20, out);
+  assert.ok(m && Number(m[1]) === 23, out);
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -525,7 +529,7 @@ test('#12078: the wait between rounds is capped at the budget left', () => {
   const start = Date.now();
   const { status, out } = run(root, {
     bin: stubNpm(root, { missing: '@x/p3@1.0.0' }),
-    env: { NPM_PUBLISH_RESULT: JSON.stringify({ schema: 1, exitCode: 0, published: [], failed: [] }), PUBLISH_OUTCOME: 'success' },
+    env: { NPM_PUBLISH_RESULT: JSON.stringify({ schema: 1, exitCode: 0, published: [], failed: [] }), PUBLISH_OUTCOME: 'success', ...VCLOCK(10) },
     retries: 50,
     delay: 60000,
     args: ['--budget', '1500'],
@@ -607,7 +611,9 @@ test('#12078: a package still missing when the budget ends the polling is unveri
   fillToFloor(root);
   const { status, out } = run(root, {
     bin: stubNpm(root, { missing: '@x/p3@1.0.0' }),
-    env: { NPM_PUBLISH_RESULT: JSON.stringify({ schema: 1, exitCode: 0, published: [], failed: [] }), PUBLISH_OUTCOME: 'success' },
+    // Virtual clock (10 ms per query, sleeps advance it): the budget ends the
+    // polling after a fixed number of rounds however loaded the runner is.
+    env: { NPM_PUBLISH_RESULT: JSON.stringify({ schema: 1, exitCode: 0, published: [], failed: [] }), PUBLISH_OUTCOME: 'success', ...VCLOCK(10) },
     retries: 50,
     delay: 200,
     args: ['--budget', '1500'],

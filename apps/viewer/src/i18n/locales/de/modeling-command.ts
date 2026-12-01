@@ -28,7 +28,7 @@ export const modelingCommandDe = {
   "modelingCommand.wall.angle": "Winkel",
   "modelingCommand.wall.hintStart": "Klicken, um die Wand zu beginnen · Länge eingeben, um sie festzulegen",
   "modelingCommand.wall.hintNext": "Klicken oder Enter zum Platzieren · Länge eingeben, Tab für Winkel · Backspace entfernt einen Punkt · Esc beendet",
-  "modelingCommand.noPlane": "Kein Geschoss zum Zeichnen: Wählen Sie eines über die Geschossanzeige oder fügen Sie dem Modell ein IfcBuildingStorey hinzu",
+  "modelingCommand.noPlane": "Kein Geschoss zum Zeichnen: Eines über die Geschossanzeige wählen oder dem Modell ein IfcBuildingStorey hinzufügen",
   "modelingCommand.wall.tooShort": "Die Wand benötigt eine Länge",
   "modelingCommand.wall.align": "Lage der gezeichneten Linie",
   "modelingCommand.wall.alignLeft": "Links",
@@ -73,7 +73,7 @@ export const modelingCommandDe = {
   "modelingCommand.beam.tooShort": "Der Träger benötigt eine Länge",
   "modelingCommand.wallEnd.label": "Wandende",
   "modelingCommand.wallEnd.hint": "Loslassen, um das Wandende festzulegen · Esc bricht ab",
-  "modelingCommand.split.noTarget": "Wählen Sie zuerst das zu teilende Bauteil",
+  "modelingCommand.split.noTarget": "Zuerst das zu teilende Bauteil wählen",
   "modelingCommand.split.noPlane": "Die Platzierung des Geschosses dieses Bauteils lässt sich nicht im Grundriss auflösen",
   "modelingCommand.split.needLine": "Zwei Punkte anklicken, um die Schnittlinie zu zeichnen",
   "modelingCommand.split.outOfRange": "Auf das Bauteil zeigen oder einen Abstand entlang des Bauteils eingeben"

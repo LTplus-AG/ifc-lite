@@ -14,8 +14,8 @@ export const spaceEnvelopeDe = {
   'spaceEnvelope.left': 'Traufhöhe links',
   'spaceEnvelope.right': 'Traufhöhe rechts',
   'spaceEnvelope.ridge': 'Firsthöhe',
-  'spaceEnvelope.pick': 'Verwenden Sie eine Vorder- oder Schnittansicht. Klicken Sie auf einen Boden-, Trauf- oder Firstgriff; bewegen und klicken Sie, um die Änderung anzuwenden. Enter übernimmt eingegebene Höhen. Alt setzt das Fangen aus.',
-  'spaceEnvelope.move': 'Bewegen Sie den Zeiger zu einer Dachkante oder einem Eckpunkt, um zu fangen; Klicken oder Enter wendet eine Änderung an. Escape bricht ab.',
-  'spaceEnvelope.refused': 'Wählen Sie einen Raum mit vertikaler Rechteck- oder Polygonextrusion. Verwenden Sie eine vertikale Ansicht entlang der Dachneigung. Netz-, gemappte, gelochte, geneigte und nicht lesbare Geometrie kann nicht bearbeitet werden.',
+  'spaceEnvelope.pick': 'Eine Vorder- oder Schnittansicht verwenden. Auf einen Boden-, Trauf- oder Firstgriff klicken; zum Anwenden der Änderung bewegen und klicken. Enter übernimmt eingegebene Höhen. Alt setzt das Fangen aus.',
+  'spaceEnvelope.move': 'Zeiger zu einer Dachkante oder einem Eckpunkt bewegen, um zu fangen; Klicken oder Enter wendet eine Änderung an. Escape bricht ab.',
+  'spaceEnvelope.refused': 'Einen Raum mit vertikaler Rechteck- oder Polygonextrusion wählen. Eine vertikale Ansicht entlang der Dachneigung verwenden. Netz-, gemappte, gelochte, geneigte und nicht lesbare Geometrie kann nicht bearbeitet werden.',
   'spaceEnvelope.invalid': 'Die Decke muss über dem Boden und der First zwischen den Traufen liegen. Eine Satteldachdecke muss zum First hin ansteigen.',
 } satisfies Catalogue;

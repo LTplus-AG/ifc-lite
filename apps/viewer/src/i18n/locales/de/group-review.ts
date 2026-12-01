@@ -5,12 +5,12 @@
 import type { Catalogue } from '../../registry';
 
 export const groupReviewDe = {
-  "groupReview.title": "Überprüfen Sie Gruppenänderungen",
-  "groupReview.hint": "Wählen Sie Änderungen und prüfen Sie Gruppennamen und vollständige Mitgliederlisten. Beim Entfernen einer Gruppe bleiben ihre Mitglieder und deren andere Gruppenzugehörigkeiten erhalten.",
-  "groupReview.prepare": "Überprüfen Sie ausgewählte Gruppenänderungen",
+  "groupReview.title": "Gruppenänderungen überprüfen",
+  "groupReview.hint": "Änderungen wählen und Gruppennamen sowie vollständige Mitgliederlisten prüfen. Beim Entfernen einer Gruppe bleiben ihre Mitglieder und deren andere Gruppenzugehörigkeiten erhalten.",
+  "groupReview.prepare": "Ausgewählte Gruppenänderungen überprüfen",
   "groupReview.acknowledgement": "Ich habe die vollständige Mitgliedschaft und die geteilten Referenzen überprüft.",
   "groupReview.population": "Native Datensätze: {created} erstellt · {modified} geändert · {deleted} gelöscht",
-  "groupReview.nativeChanges": "Überprüfen Sie Gruppenänderungen und gemeinsame Referenzen",
+  "groupReview.nativeChanges": "Gruppenänderungen und gemeinsame Referenzen überprüfen",
   "groupReview.receiptProblem": "Die Änderungen wurden übernommen, ihre Beleg konnte jedoch nicht gespeichert werden. „Rückgängig“ bleibt im Bearbeitungsverlauf verfügbar.",
   "groupReview.op.group.create": "Gruppe erstellen",
   "groupReview.op.group.update": "Gruppe aktualisieren und komplette Mitgliedschaft ersetzen",

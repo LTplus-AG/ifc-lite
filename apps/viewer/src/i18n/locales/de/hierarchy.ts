@@ -5,7 +5,7 @@
 import type { Catalogue } from '../../registry';
 
 export const hierarchyDe = {
-  "hierarchy.layerGrouping.label": "Elemente im Layer gruppieren",
+  "hierarchy.layerGrouping.label": "Bauteile im Layer gruppieren",
   "hierarchy.layerGrouping.noCode": "{source} (ohne Code)",
   "hierarchy.layerGrouping.none": "Keine",
   "hierarchy.layerGrouping.class": "Klasse",
@@ -94,7 +94,7 @@ export const hierarchyDe = {
   "hierarchy.modelTagEditor.create": "Erstellen",
   "hierarchy.modelTagEditor.matchingTagsAriaLabel": "Passende Tags",
   "hierarchy.modelTagEditor.allTagsAriaLabel": "Alle Tags",
-  "hierarchy.modelTagEditor.emptyState": "Noch keine Tags — geben Sie oben eines ein.",
+  "hierarchy.modelTagEditor.emptyState": "Noch keine Tags — oben eines eingeben.",
   "hierarchy.modelTagEditor.removeTagAriaLabel": "Tag {name} entfernen",
   "hierarchy.modelTagEditor.assignTagAriaLabel": "Tag {name} zuweisen",
   "hierarchy.modelTagEditor.renameAriaLabel": "Tag {name} umbenennen",

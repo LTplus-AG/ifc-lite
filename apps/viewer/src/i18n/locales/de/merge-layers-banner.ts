@@ -7,7 +7,7 @@ import type { Catalogue } from '../../registry';
 export const mergeLayersBannerDe = {
   'mergeLayersBanner.titleEnabled': 'Mehrschichtige Wände zusammenführen ist aktiviert',
   'mergeLayersBanner.titleDisabled': 'Mehrschichtige Wände zusammenführen ist deaktiviert',
-  'mergeLayersBanner.subtitle': 'Laden Sie das Modell neu, um die neue Einstellung anzuwenden.',
+  'mergeLayersBanner.subtitle': 'Das Modell neu laden, um die neue Einstellung anzuwenden.',
   'mergeLayersBanner.reloadButton': 'Neu laden',
   'mergeLayersBanner.dismissAriaLabel': 'Hinweis zum Neuladen schließen',
   'mergeLayersBanner.serverProcessed': 'Dieses Modell wurde auf dem Server verarbeitet. Geometrie-Einstellungen beim Laden ändern es nicht.',

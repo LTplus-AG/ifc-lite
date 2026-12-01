@@ -6,12 +6,12 @@ import type { Catalogue } from '../../registry';
 
 export const splitToolDe = {
   'splitTool.barLabel': 'Teilen',
-  'splitTool.hint': 'Zeigen Sie auf das ausgewählte Bauteil, um den Schnitt zu setzen · Abstand oder % eingeben · Esc zum Beenden',
+  'splitTool.hint': 'Auf das ausgewählte Bauteil zeigen, um den Schnitt zu setzen · Abstand oder % eingeben · Esc zum Beenden',
   'splitTool.unitMetres': 'm',
   'splitTool.cutDistanceAria': 'Schnittabstand in Metern oder als Prozentsatz der Bauteillänge',
   'splitTool.unavailable.type': 'Teilen funktioniert bei Wänden, Balken, Stützen, Stäben, Decken, Dächern, Platten und Räumen',
   'splitTool.unavailable.storey': 'Teilen nicht möglich: Das Bauteil ist keinem Geschoss zugeordnet',
-  'splitTool.unavailable.container': 'Teilen nicht möglich: Das Bauteil liegt direkt im Gebäude oder Grundstück, nicht in einem Geschoss. Verschieben Sie es zuerst in ein Geschoss',
+  'splitTool.unavailable.container': 'Teilen nicht möglich: Das Bauteil liegt direkt im Gebäude oder Grundstück, nicht in einem Geschoss. Zuerst in ein Geschoss verschieben',
   'splitTool.unavailable.noBody': 'Teilen nicht möglich: Das Bauteil hat keine Körpergeometrie',
   'splitTool.unavailable.mesh': 'Teilen nicht möglich: Die Geometrie ist ein Netz oder B-Rep, keine Profilextrusion',
   'splitTool.unavailable.mapped': 'Teilen nicht möglich: Die Geometrie wird mit dem Typ geteilt (gemappte Darstellung)',

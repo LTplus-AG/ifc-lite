@@ -26,6 +26,6 @@ export const hostedPlaceDe = {
   "modelInspector.hosting.offset": "Versatz",
   "modelInspector.hosting.sill": "Brüstungshöhe",
   "modelInspector.hosting.none": "Nicht eingebaut: Dieses Bauteil füllt keine Wandöffnung.",
-  "modelInspector.hosting.invalid": "Geben Sie eine Länge in Metern ein",
+  "modelInspector.hosting.invalid": "Länge in Metern eingeben",
   "modelInspector.type.noClass": "{schema} hat kein {typeClass}, daher behält dieses Bauteil keinen Typ.",
 } satisfies Catalogue;

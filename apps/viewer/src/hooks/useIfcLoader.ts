@@ -106,7 +106,7 @@ import { toast } from '../components/ui/toast.js';
 import { posthog } from '../lib/analytics.js';
 import { failedPlaceholderDiscard, loadFailureReporter, settleKernelRefusal } from './ingest/loadFailureReport.js';
 import { revalidateServedCache, type ServedCacheHit } from './ingest/cacheRevalidation.js';
-import { reportRenderStats } from '../utils/renderStatsReport.js';
+import { createStepScanOutcome } from './ingest/stepScanOutcome.js'; import { reportRenderStats } from '../utils/renderStatsReport.js';
 import { nextFrameOrTimeout } from '../utils/frameWait.js'; import { configureOutOfCore, resetOutOfCoreArm } from '../utils/outOfCoreConfig.js';
 import { compactCellSizeForLoad } from '../utils/compactGeometryFlag.js'; import { configureGlobalInstancing, resetGlobalInstancingArm } from '../utils/gpuInstancingConfig.js';
 import { isCompactCellSize, meshTriangleCount, meshVertexCount } from '@ifc-lite/geometry/compact';
@@ -1351,7 +1351,7 @@ export function useIfcLoader() {
       // Fall back to main-thread parsing when isolation or worker startup fails.
       modelCompletion = createModelLoadCompletion(metadataAbort.signal,
         err => console.error('[useIfc] Data model parsing failed:', err));
-      const dataStorePromise = modelCompletion.metadata;
+      const dataStorePromise = modelCompletion.metadata, scanOutcome = createStepScanOutcome(file.name);
       if (target.kind === 'primary') void appearanceLoad?.finishAfter(dataStorePromise, () => useViewerStore.getState().models.get(modelId));
 
       const onPartialDataStore = (partialStore: IfcDataStore) => {
@@ -1396,7 +1396,7 @@ export function useIfcLoader() {
         const parserWasmApi = geometryProcessor.getApi();
         return trace.span('parser.mainThread', () => new IfcParser().parseColumnar(buffer, {
           wasmApi: parserWasmApi ?? undefined,
-          onSpatialReady: onPartialDataStore,
+          onSpatialReady: onPartialDataStore, onDiagnostic: scanOutcome.onDiagnostic,
         }));
       };
 
@@ -1443,7 +1443,7 @@ export function useIfcLoader() {
             signal: metadataAbort.signal,
             trace, // #6979: parser-worker phase spans
             sourceFingerprint,
-            onSpatialReady: onPartialDataStore,
+            onSpatialReady: onPartialDataStore, onDiagnostic: scanOutcome.onDiagnostic,
             // Hold the parser's WASM scan until the pre-pass hands over
             // the entity index — but only when we know the geometry
             // path will actually emit one (parallel-streaming branch).
@@ -1467,7 +1467,7 @@ export function useIfcLoader() {
             memoryAccounting.recordPhase({ phase: 'parser-worker-fallback' });
             return runMainThreadParser();
           })
-          .then(onFullDataStore)
+          .then(dataStore => { if (!isStale()) scanOutcome.settle(dataStore, toast.info); onFullDataStore(dataStore); })
           .catch((err) => {
             if (metadataAbort.signal.aborted || isStale()) return;
             metadataFailedMs = trace.milestone('parser.failed');
@@ -1564,7 +1564,7 @@ export function useIfcLoader() {
       // addModel for federated). Primary leaves it running in the background
       // for a fast first frame; federated MUST await it so the model is
       // registered before loadFile resolves (loadFilesSequentially relies on it).
-      let finalizePromise: Promise<void> | null = null;
+      let finalizePromise: Promise<void> | null = null, contentRefused = false; // the parser refused the content (no entity)
 
       try {
         loadStage = 'geometry-stream';
@@ -1834,7 +1834,7 @@ export function useIfcLoader() {
                 }
               }
 
-              setProgress({ phase: 'Complete', percent: 100 });
+              setProgress({ phase: 'Finalizing model', percent: 100 }); // 'Complete' only once metadata is accepted (#12226 review)
               memoryAccounting.endPhase('geometry');
               memoryAccounting.recordPhase({ phase: 'geometry-complete' });
               console.log(memoryAccounting.formatSummary());
@@ -1874,13 +1874,13 @@ export function useIfcLoader() {
 
                 // Textured models are NOT cached (#1781): the binary cache format
                 // doesn't persist UVs/textures yet, so a hit would silently strip
-                // every texture. A recovered load is missing elements (#4884) and
-                // omitted type records (#8341) keep no count: a hit would serve
-                // either silently, without the notice, so re-process instead.
+                // every texture. A recovered load is missing elements (#4884), and
+                // omitted type records (#8341) and dropped scan records keep no count:
+                // a hit would serve them silently, without the notice, so re-process instead.
                 const hasTexturedMeshes = allMeshes.some((m) => m.texture || m.textureRef);
                 if (hasTexturedMeshes) console.log('[useIfc] Skipping cache write: model carries surface textures the cache format does not persist yet (#1781)');
                 const cacheCoordinateInfo = finalCoordinateInfo;
-                const cacheable = cachePlan.shouldCache && !hasTexturedMeshes && !isCompactCellSize(geometryProcessor.compactCellSize) && !(target.kind === 'primary' && useViewerStore.getState().boundedGeometryMode) && !skippedHungElements && !omittedTypeRecords && allMeshes.length > 0 && !!cacheCoordinateInfo;
+                const cacheable = cachePlan.shouldCache && !hasTexturedMeshes && !isCompactCellSize(geometryProcessor.compactCellSize) && !(target.kind === 'primary' && useViewerStore.getState().boundedGeometryMode) && !skippedHungElements && !omittedTypeRecords && !scanOutcome.droppedRecords() && allMeshes.length > 0 && !!cacheCoordinateInfo;
                 const writeCache = (meshes: MeshData[]) => cacheCoordinateInfo && trace.span('cache.write', () => saveToCache(cacheKey, dataStore, {
                   meshes, coordinateInfo: cacheCoordinateInfo,
                   totalVertices: meshes.reduce((sum, m) => sum + m.positions.length / 3, 0),
@@ -1962,18 +1962,18 @@ export function useIfcLoader() {
                 }
                 // Data model parsing failed; no query index or cache can be built.
                 console.warn('[useIfc] Skipping spatial index/cache - data model unavailable:', err);
+                const message = formatLoadError(err, file.name, 'geometry_processing');
+                // Content the parser refused (a STEP file with no entity) left nothing to show: say why on the card.
+                const refused = contentRefused = classifyLoadError(err, 'geometry_processing') === 'invalid_input';
                 if (target.kind === 'federated') {
                   // No placeholder model exists for a federated add (it is only
                   // registered on success via finalizeModel→addModel), so
                   // updateModel would no-op and addModel returns null. Keep
                   // the same retryable load error used by every other path.
-                  showLoadError(formatLoadError(err, file.name, 'geometry_processing'), 'geometry_processing');
+                  showLoadError(message, refused ? 'invalid_input' : 'geometry_processing');
                 } else {
-                  activity.error = formatLoadError(err, file.name, 'geometry_processing');
-                  updateModel(modelId, {
-                    loadState: 'error',
-                    loadError: formatLoadError(err, file.name, 'geometry_processing'),
-                  });
+                  updateModel(modelId, { loadState: 'error', loadError: message });
+                  if (refused) showLoadError(message, 'invalid_input'); else activity.error = message;
                 }
               }).finally(() => { coldSceneCapture?.entryWritten(null); modelCompletion?.settleModel(); }); // null: no-op after a committed write
               if (target.kind === 'federated') void appearanceLoad?.finishAfter(finalizePromise, () => useViewerStore.getState().models.get(modelId));
@@ -2034,7 +2034,7 @@ export function useIfcLoader() {
       } else if (finalizePromise) {
         await modelCompletion.modelReady;
       }
-      if (isStale()) return;
+      if (isStale()) return; if (contentRefused) { settleLoadUi(); return; } // the error card ends a refused load, not success telemetry
 
       if (firstVisibleGeometryMs === null && firstAppendGeometryBatchMs !== null) {
         const how = await nextPaintOrTimeout(250);

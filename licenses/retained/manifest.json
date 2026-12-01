@@ -1,6 +1,6 @@
 {
   "format": 2,
-  "manifestSha256": "fe43562b4dc6289fa10052a14a308685a0e411526716a79ac52aaa3b089795e4",
+  "manifestSha256": "0075e9183afb2690fed171ca3e708648861e167c6dedc5f34ea3fc774bd17642",
   "inputs": {
     "cargoClosures": {
       "ifc-lite-wasm": [
@@ -924,9 +924,9 @@
         },
         {
           "name": "sha2",
-          "version": "0.11.3",
+          "version": "0.11.1",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
+          "checksum": "47d7069beb7d6ac7b9acd1039986e73443f24234f41074da099d6f994ac9ad19"
         },
         {
           "name": "shlex",
@@ -963,12 +963,6 @@
           "version": "1.16.6",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
           "checksum": "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
-        },
-        {
-          "name": "snap",
-          "version": "1.1.1",
-          "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "1b6b67fb9a61334225b5b790716f609cd58395f895b3fe8b328786812a40bc3b"
         },
         {
           "name": "socket2",
@@ -2362,9 +2356,9 @@
         },
         {
           "name": "sha2",
-          "version": "0.11.3",
+          "version": "0.11.1",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
+          "checksum": "47d7069beb7d6ac7b9acd1039986e73443f24234f41074da099d6f994ac9ad19"
         },
         {
           "name": "shlex",
@@ -2397,10 +2391,1218 @@
           "checksum": "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
         },
         {
-          "name": "snap",
-          "version": "1.1.1",
+          "name": "syn",
+          "version": "2.0.117",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "1b6b67fb9a61334225b5b790716f609cd58395f895b3fe8b328786812a40bc3b"
+          "checksum": "e665b8803e7b1d2a727f4023456bbbbe74da67099c585258af0ad9c5013b9b99"
+        },
+        {
+          "name": "syn",
+          "version": "3.0.2",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "a207d6d6a2b7fc470b80443726053f18a2481b7e1eee970597051596567987a3"
+        },
+        {
+          "name": "thiserror",
+          "version": "2.0.21",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
+        },
+        {
+          "name": "thiserror-impl",
+          "version": "2.0.21",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524"
+        },
+        {
+          "name": "tiny-keccak",
+          "version": "2.0.2",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "2c9d3793400a45f954c52e73d068316d76b6f4e36977e3fcebb13a2721e80237"
+        },
+        {
+          "name": "tracing",
+          "version": "0.1.44",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "63e71662fa4b2a2c3a26f570f037eb95bb1f85397f3cd8076caed2f026a6d100"
+        },
+        {
+          "name": "tracing-attributes",
+          "version": "0.1.31",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "7490cfa5ec963746568740651ac6781f701c9c5ea257c58e057f3ba8cf69e8da"
+        },
+        {
+          "name": "tracing-core",
+          "version": "0.1.36",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "db97caf9d906fbde555dd62fa95ddba9eecfd14cb388e4f491a66d74cd5fb79a"
+        },
+        {
+          "name": "twox-hash",
+          "version": "2.1.5",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "86a801b3cea342a06d468c8710662aa29e5e05e4f5c0d62f00bbb7f2ad7941c2"
+        },
+        {
+          "name": "typed-path",
+          "version": "0.13.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "9ce898823d8cd0f028662d2f349694b1af0a5cc9be83f1d213a00d3147445e1e"
+        },
+        {
+          "name": "typenum",
+          "version": "1.20.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "40ce102ab67701b8526c123c1bab5cbe42d7040ccfd0f64af1a385808d2f43de"
+        },
+        {
+          "name": "unicode-ident",
+          "version": "1.0.24",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "e6e4313cd5fcd3dad5cafa179702e2b244f760991f45397d14d4ebf38247da75"
+        },
+        {
+          "name": "unicode-xid",
+          "version": "0.2.6",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "ebc1c04c71510c7f702b52b7c350734c9ff1295c464a03335b00bb84fc54f853"
+        },
+        {
+          "name": "valuable",
+          "version": "0.1.1",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "ba73ea9cf16a25df0c8caa16c51acb937d5712a8429db78a3ee29d5dcacd3a65"
+        },
+        {
+          "name": "value-bag",
+          "version": "1.12.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "7ba6f5989077681266825251a52748b8c1d8a4ad098cc37e440103d0ea717fc0"
+        },
+        {
+          "name": "version_check",
+          "version": "0.9.5",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
+        },
+        {
+          "name": "wasi",
+          "version": "0.11.1+wasi-snapshot-preview1",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "ccf3ec651a847eb01de73ccad15eb7d99f80485de043efb2f370cd654f4ea44b"
+        },
+        {
+          "name": "wasip2",
+          "version": "1.0.3+wasi-0.2.9",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "20064672db26d7cdc89c7798c48a0fdfac8213434a1186e5ef29fd560ae223d6"
+        },
+        {
+          "name": "wasip3",
+          "version": "0.4.0+wasi-0.3.0-rc-2026-01-06",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "5428f8bf88ea5ddc08faddef2ac4a67e390b88186c703ce6dbd955e1c145aca5"
+        },
+        {
+          "name": "wasm-bindgen",
+          "version": "0.2.130",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "a0181c14ddd6c7b8b0b0132a5f1ea2f32be0d893cd3ea97b6e3b28886b8a3d1c"
+        },
+        {
+          "name": "wasm-bindgen-macro",
+          "version": "0.2.130",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "6e931a02a39abdbf66966fc35902b5ed58344750a70885bed4ebb3d8eaf28ed9"
+        },
+        {
+          "name": "wasm-bindgen-macro-support",
+          "version": "0.2.130",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "2ca4b54280e455bd831e33a6b8e734baf432fe63fbc35c42ac14ce67a043a53a"
+        },
+        {
+          "name": "wasm-bindgen-shared",
+          "version": "0.2.130",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "3b1f9c3798725016c6ee5f2f57869ec0831e8bbc0ab0310a86e787e97f41389e"
+        },
+        {
+          "name": "wasm-encoder",
+          "version": "0.244.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "990065f2fe63003fe337b932cfb5e3b80e0b4d0f5ff650e6985b1048f62c8319"
+        },
+        {
+          "name": "wasm-metadata",
+          "version": "0.244.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "bb0e353e6a2fbdc176932bbaab493762eb1255a7900fe0fea1a2f96c296cc909"
+        },
+        {
+          "name": "wasm_sync",
+          "version": "0.1.2",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "cff360cade7fec41ff0e9d2cda57fe58258c5f16def0e21302394659e6bbb0ea"
+        },
+        {
+          "name": "wasmparser",
+          "version": "0.244.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "47b807c72e1bac69382b3a6fb3dbe8ea4c0ed87ff5629b8685ae6b9a611028fe"
+        },
+        {
+          "name": "web-sys",
+          "version": "0.3.107",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "d7d179596ff5ec0f6de4db64d54011bde6289cc49603d3a6e4ce3f329207ab88"
+        },
+        {
+          "name": "wide",
+          "version": "1.4.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "9a7714cd0430a663154667c74da5d09325c2387695bee18b3f7f72825aa3693a"
+        },
+        {
+          "name": "windows-core",
+          "version": "0.62.2",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "b8e83a14d34d0623b51dce9581199302a221863196a1dde71a7663a4c2be9deb"
+        },
+        {
+          "name": "windows-implement",
+          "version": "0.60.2",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "053e2e040ab57b9dc951b72c264860db7eb3b0200ba345b4e4c3b14f67855ddf"
+        },
+        {
+          "name": "windows-interface",
+          "version": "0.59.3",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "3f316c4a2570ba26bbec722032c4099d8c8bc095efccdc15688708623367e358"
+        },
+        {
+          "name": "windows-link",
+          "version": "0.2.1",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5"
+        },
+        {
+          "name": "windows-result",
+          "version": "0.4.1",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "7781fa89eaf60850ac3d2da7af8e5242a5ea78d1a11c49bf2910bb5a73853eb5"
+        },
+        {
+          "name": "windows-strings",
+          "version": "0.5.1",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "7837d08f69c77cf6b07689544538e017c1bfcf57e34b4c0ff58e6c2cd3b37091"
+        },
+        {
+          "name": "windows-sys",
+          "version": "0.61.2",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
+        },
+        {
+          "name": "wit-bindgen",
+          "version": "0.51.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "d7249219f66ced02969388cf2bb044a09756a083d0fab1e566056b04d9fbcaa5"
+        },
+        {
+          "name": "wit-bindgen",
+          "version": "0.57.1",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
+        },
+        {
+          "name": "wit-bindgen-core",
+          "version": "0.51.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "ea61de684c3ea68cb082b7a88508a8b27fcc8b797d738bfc99a82facf1d752dc"
+        },
+        {
+          "name": "wit-bindgen-rust",
+          "version": "0.51.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "b7c566e0f4b284dd6561c786d9cb0142da491f46a9fbed79ea69cdad5db17f21"
+        },
+        {
+          "name": "wit-bindgen-rust-macro",
+          "version": "0.51.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "0c0f9bfd77e6a48eccf51359e3ae77140a7f50b1e2ebfe62422d8afdaffab17a"
+        },
+        {
+          "name": "wit-component",
+          "version": "0.244.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "9d66ea20e9553b30172b5e831994e35fbde2d165325bec84fc43dbf6f4eb9cb2"
+        },
+        {
+          "name": "wit-parser",
+          "version": "0.244.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "ecc8ac4bc1dc3381b7f59c34f00b67e18f910c2c0f50015669dde7def656a736"
+        },
+        {
+          "name": "zerocopy",
+          "version": "0.8.48",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "eed437bf9d6692032087e337407a86f04cd8d6a16a37199ed57949d415bd68e9"
+        },
+        {
+          "name": "zerocopy-derive",
+          "version": "0.8.48",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "70e3cd084b1788766f53af483dd21f93881ff30d7320490ec3ef7526d203bad4"
+        },
+        {
+          "name": "zeroize",
+          "version": "1.9.1",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "e13084392c5e4bc371903e2935a5eaeed24905a7511356b883835e18a78f6879"
+        },
+        {
+          "name": "zeroize_derive",
+          "version": "1.5.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "3c50655cbb0fe3fc43170059e702f1ce5e19b84cec58dc87b037a09935c2f328"
+        },
+        {
+          "name": "zip",
+          "version": "9.8.1",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "a9534624d547e3f516ecde0ed9a70d37788f01d340efcfdd03bf3ea8e163c1d0"
+        },
+        {
+          "name": "zlib-rs",
+          "version": "0.6.8",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "b268e58e7c693d7c271f93ffc4ba3b380412554231c85bf61ca7af91042a4112"
+        },
+        {
+          "name": "zmij",
+          "version": "1.0.21",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "b8848ee67ecc8aedbaf3e4122217aff892639231befc6a1b58d29fff4c2cabaa"
+        },
+        {
+          "name": "zopfli",
+          "version": "0.8.3",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "f05cd8797d63865425ff89b5c4a48804f35ba0ce8d125800027ad6017d2b5249"
+        },
+        {
+          "name": "zstd",
+          "version": "0.14.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "bf06bd8162af0734b344780deb55b42a2429ae430870d13fcc12f238e880fe6e"
+        },
+        {
+          "name": "zstd-safe",
+          "version": "8.0.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "ae42c0555055784c70058d19ba8e275528e8a99a706684868ace5da4e716a4ab"
+        },
+        {
+          "name": "zstd-sys",
+          "version": "2.1.0+zstd.1.5.7",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "0ef0a8027ec3ee71300ab3bcbcd0393f434aa72b91ca6d635a39941deae8eea0"
+        }
+      ],
+      "ifc-lite-geoparquet-wasm": [
+        {
+          "name": "adler2",
+          "version": "2.0.1",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
+        },
+        {
+          "name": "ahash",
+          "version": "0.8.12",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "5a15f179cd60c4584b8a8c596927aadc462e27f2ca70c04e0071964a73ba7a75"
+        },
+        {
+          "name": "aho-corasick",
+          "version": "1.1.4",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "ddd31a130427c27518df266943a5308ed92d4b226cc639f5a8f1002816174301"
+        },
+        {
+          "name": "android_system_properties",
+          "version": "0.1.5",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "819e7219dbd41043ac279b19830f2efc897156490d7fd6ea916720117ee66311"
+        },
+        {
+          "name": "anyhow",
+          "version": "1.0.104",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
+        },
+        {
+          "name": "approx",
+          "version": "0.5.1",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "cab112f0a86d568ea0e627cc1d6be74a1e9cd55214684db5561995f6dad897c6"
+        },
+        {
+          "name": "arrow",
+          "version": "60.1.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "d965156f2220e94dcf676e04322b7b0b41c97e85cb3e1c365b8e56d0f70be999"
+        },
+        {
+          "name": "arrow-arith",
+          "version": "60.1.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "ca16fdd1daeb1eccefb42df52ec65448ef33eec72488598675d46dfa9ce58923"
+        },
+        {
+          "name": "arrow-array",
+          "version": "60.1.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "0f3d22a41d3df78b71df0b685af219ae3a94188ab98d6fb29c958eb55c3247f4"
+        },
+        {
+          "name": "arrow-buffer",
+          "version": "60.1.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "7bd46a530bc1a8e763102fc36c1dc0f51f3ffa150c78e7f5658ccb54b1458ade"
+        },
+        {
+          "name": "arrow-cast",
+          "version": "60.1.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "baa83a0752814a1922d5ee75032524ca9bbfb7f60ee35a67ed4ab8b275260aaf"
+        },
+        {
+          "name": "arrow-cmp",
+          "version": "60.1.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "1913e57a64fbf2c4502fa6d54b547d6a1ae59e3146cbc15321d47468c937abd1"
+        },
+        {
+          "name": "arrow-data",
+          "version": "60.1.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "415b7fbc4cf56b080bb5677a4ae74211b5c79e571ed37a1d547633ec07f3b43b"
+        },
+        {
+          "name": "arrow-ipc",
+          "version": "60.1.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "45f3e766bccf5a0cb57a5de52a4cba450dea5171547c2cb5939b486d08887cba"
+        },
+        {
+          "name": "arrow-ord",
+          "version": "60.1.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "4c58f2ae6dd1480fc413f7320a547e39dcc499c23d4f36ca19572b685811e6e4"
+        },
+        {
+          "name": "arrow-row",
+          "version": "60.1.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "68f9db8345b0638416d3b56d117d262d13070fdef788c6d75b53a180215c477e"
+        },
+        {
+          "name": "arrow-schema",
+          "version": "60.1.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "de2c8e714b466404cdc1189e89f892426efea614d938e16c15518c340cd43ba3"
+        },
+        {
+          "name": "arrow-select",
+          "version": "60.1.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "a5af3f6656c5f2c6944f93d9a357a7f204c93d5f349385a44cf46c4a26fbcf30"
+        },
+        {
+          "name": "arrow-string",
+          "version": "60.1.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "ab1be9306b9a413b5b004e2a5a19caac728870d76e8891b351f040d554c93862"
+        },
+        {
+          "name": "atoi",
+          "version": "3.1.1",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "d12c37257553c19e9aee6cba77814fdc9e07844abfc8b3a2c377cd920ee5a993"
+        },
+        {
+          "name": "autocfg",
+          "version": "1.5.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "c08606f8c3cbf4ce6ec8e28fb0014a2c086708fe954eaa885384a6165172e7e8"
+        },
+        {
+          "name": "base64",
+          "version": "0.23.1",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
+        },
+        {
+          "name": "bitflags",
+          "version": "2.11.1",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "c4512299f36f043ab09a583e57bceb5a5aab7a73db1805848e8fef3c9e8c78b3"
+        },
+        {
+          "name": "block-buffer",
+          "version": "0.12.1",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "d2f6c7dbe95a6ed67ad9f18e57daf93a2f034c524b99fd2b76d18fdfeb6660aa"
+        },
+        {
+          "name": "bnum",
+          "version": "0.14.4",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "b1b08cb4ecbb540b940016b0a0f35b7e48ab0cc372ab88150c351de4cc469959"
+        },
+        {
+          "name": "bumpalo",
+          "version": "3.20.2",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "5d20789868f4b01b2f2caec9f5c4e0213b41e3e5702a50157d699ae31ced2fcb"
+        },
+        {
+          "name": "bytemuck",
+          "version": "1.25.2",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "95832e849adfb21180ccb6826a99da14e5d266ae5c2e668e1602cf234f153797"
+        },
+        {
+          "name": "bytes",
+          "version": "1.12.2",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
+        },
+        {
+          "name": "cc",
+          "version": "1.2.62",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "a1dce859f0832a7d088c4f1119888ab94ef4b5d6795d1ce05afb7fe159d79f98"
+        },
+        {
+          "name": "cfg-if",
+          "version": "1.0.4",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "9330f8b2ff13f34540b44e946ef35111825727b38d33286ef986142615121801"
+        },
+        {
+          "name": "cfg_aliases",
+          "version": "0.2.2",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "f079e83a288787bcd14a6aea84cee5c87a67c5a3e660c30f557a3d24761b3527"
+        },
+        {
+          "name": "chrono",
+          "version": "0.4.44",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "c673075a2e0e5f4a1dde27ce9dee1ea4558c7ffe648f576438a20ca1d2acc4b0"
+        },
+        {
+          "name": "const-oid",
+          "version": "0.10.3",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
+        },
+        {
+          "name": "const-random",
+          "version": "0.1.18",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "87e00182fe74b066627d63b85fd550ac2998d4b0bd86bfed477a0ae4c7c71359"
+        },
+        {
+          "name": "const-random-macro",
+          "version": "0.1.16",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "f9d839f2a20b0aee515dc581a6172f2321f96cab76c1a38a4c584a194955390e"
+        },
+        {
+          "name": "constant_time_eq",
+          "version": "0.6.1",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "9eb6feb175df65d0a3ccd3e73484e940d0ac664e8034f0519fd49a93db3071d9"
+        },
+        {
+          "name": "core-foundation-sys",
+          "version": "0.8.7",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
+        },
+        {
+          "name": "cpufeatures",
+          "version": "0.3.1",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "5ca28b0ae3115b884660db4118d803791fd6756b6e88f39c0f3f7859060d7566"
+        },
+        {
+          "name": "crc32fast",
+          "version": "1.5.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "9481c1c90cbf2ac953f07c8d4a58aa3945c425b7185c9154d67a65e4230da511"
+        },
+        {
+          "name": "crossbeam-deque",
+          "version": "0.8.6",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "9dd111b7b7f7d55b72c0a6ae361660ee5853c9af73f70c3c2ef6858b950e2e51"
+        },
+        {
+          "name": "crossbeam-epoch",
+          "version": "0.9.18",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "5b82ac4a3c2ca9c3460964f020e1402edd5753411d7737aa39c3714ad1b5420e"
+        },
+        {
+          "name": "crossbeam-utils",
+          "version": "0.8.21",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "d0a5c400df2834b80a4c3327b3aad3a4c4cd4de0629063962b03235697506a28"
+        },
+        {
+          "name": "crunchy",
+          "version": "0.2.4",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "460fbee9c2c2f33933d720630a6a0bac33ba7053db5344fac858d4b8952d77d5"
+        },
+        {
+          "name": "crypto-common",
+          "version": "0.2.2",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "ce6e4c961d6cd6c9a86db418387425e8bdeaf05b3c8bc1411e6dca4c252f1453"
+        },
+        {
+          "name": "digest",
+          "version": "0.11.3",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "f1dd6dbb5841937940781866fa1281a1ff7bd3bf827091440879f9994983d5c2"
+        },
+        {
+          "name": "earcut",
+          "version": "0.4.12",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "beecb4bee051769371e9fd229b2168782e484bd50fc5f48e9ccce4172a0037d7"
+        },
+        {
+          "name": "earcutr",
+          "version": "0.5.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "afc28d89ac6cb489f679fcf51aaa62b4667bb0fb73a30f1d4d23949069707c07"
+        },
+        {
+          "name": "either",
+          "version": "1.15.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "48c757948c5ede0e46177b7add2e67155f70e33c07fea8284df6576da70b3719"
+        },
+        {
+          "name": "equivalent",
+          "version": "1.0.2",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "877a4ace8713b0bcf2a4e7eec82529c029f1d0619886d18145fea96c3ffe5c0f"
+        },
+        {
+          "name": "fast-float2",
+          "version": "0.2.4",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "c6e8948ce679d00a02a94739ea185595dca7118ed04feb991127e443bd3d761f"
+        },
+        {
+          "name": "fdeflate",
+          "version": "0.3.7",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "1e6853b52649d4ac5c0bd02320cddc5ba956bdb407c4b75a2c6b75bf51500f8c"
+        },
+        {
+          "name": "find-msvc-tools",
+          "version": "0.1.9",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "5baebc0774151f905a1a2cc41989300b1e6fbb29aff0ceffa1064fdd3088d582"
+        },
+        {
+          "name": "flatbuffers",
+          "version": "25.12.19",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "35f6839d7b3b98adde531effaf34f0c2badc6f4735d26fe74709d8e513a96ef3"
+        },
+        {
+          "name": "flate2",
+          "version": "1.1.11",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "626d4928326b646e70f65ed36fc7cf9f206bdb68a0019ee7c6b4709da4e084c4"
+        },
+        {
+          "name": "foldhash",
+          "version": "0.1.5",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "d9c4f5dac5e15c24eb999c26181a6ca40b39fe946cbe4c263c7209467bc83af2"
+        },
+        {
+          "name": "futures-channel",
+          "version": "0.3.34",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "b1f9e3d69d39e4862ffed03ed071a76f9a13ba1d9109d355b0f0aa6b15e393c4"
+        },
+        {
+          "name": "futures-core",
+          "version": "0.3.34",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "92d699e522242e69e3003b94ecc1f960f3a5e015aa7c5d7486e65ad01dd94f5e"
+        },
+        {
+          "name": "futures-io",
+          "version": "0.3.34",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "53c0fa8157de1303bfffdaa1cc2a673bfffb60102f76b0ef4441659124373fed"
+        },
+        {
+          "name": "futures-macro",
+          "version": "0.3.34",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "9fb9654ba8355388abeb8dcb4fc62f511300867002afc858860463bdd9fe0c44"
+        },
+        {
+          "name": "futures-sink",
+          "version": "0.3.34",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "1944426bf7d03f1d14f708785e4b33efd750b36d48a157b836b3efc15ede8e1d"
+        },
+        {
+          "name": "futures-task",
+          "version": "0.3.34",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "cd417de3d1d015fc3bfd2b1ea46dfc7bab72ef86f1cc7cc9c78e728b34a6d1fd"
+        },
+        {
+          "name": "futures-util",
+          "version": "0.3.34",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "0d50a92467f8ba5dd6e3ee5d4bd04d73ab2e4e1c44474a0674821dfce14b79bc"
+        },
+        {
+          "name": "geometry-predicates",
+          "version": "0.3.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "8dba84198cf199c11b83f1cb9243eaeb70dc50b719d2835ebf34bf2481bca010"
+        },
+        {
+          "name": "getrandom",
+          "version": "0.2.17",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "ff2abc00be7fca6ebc474524697ae276ad847ad0a6b3faa4bcb027e9a4614ad0"
+        },
+        {
+          "name": "getrandom",
+          "version": "0.3.4",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "899def5c37c4fd7b2664648c28120ecec138e4d395b459e5ca34f9cce2dd77fd"
+        },
+        {
+          "name": "getrandom",
+          "version": "0.4.2",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "0de51e6874e94e7bf76d726fc5d13ba782deca734ff60d5bb2fb2607c7406555"
+        },
+        {
+          "name": "glam",
+          "version": "0.30.10",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "19fc433e8437a212d1b6f1e68c7824af3aed907da60afa994e7f542d18d12aa9"
+        },
+        {
+          "name": "glam",
+          "version": "0.31.1",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "556f6b2ea90b8d15a74e0e7bb41671c9bdf38cd9f78c284d750b9ce58a2b5be7"
+        },
+        {
+          "name": "glam",
+          "version": "0.32.1",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "f70749695b063ecbf6b62949ccccde2e733ec3ecbbd71d467dca4e5c6c97cca0"
+        },
+        {
+          "name": "glam",
+          "version": "0.33.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "8fb167719045debebe9f532320accc7b5c993c5a3b813f5696a11d5ca7bdc57b"
+        },
+        {
+          "name": "half",
+          "version": "2.7.1",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "6ea2d84b969582b4b1864a92dc5d27cd2b77b622a8d79306834f1be5ba20d84b"
+        },
+        {
+          "name": "hashbrown",
+          "version": "0.15.5",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "9229cfe53dfd69f0609a49f65461bd93001ea1ef889cd5529dd176593f5338a1"
+        },
+        {
+          "name": "hashbrown",
+          "version": "0.17.1",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
+        },
+        {
+          "name": "heck",
+          "version": "0.5.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
+        },
+        {
+          "name": "hybrid-array",
+          "version": "0.4.15",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "27f864f10dfb56725ce5ce5472bc52252c8f93a4ab86327122cebf62c5f59a17"
+        },
+        {
+          "name": "i_float",
+          "version": "5.0.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "9ecaff1ce29bcacd72cdf581ba6fce636ef4c4e0b2da7e7846dd0137d98141e2"
+        },
+        {
+          "name": "i_key_sort",
+          "version": "0.12.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "14269ee362009550495e20650ff3c2bca14a8147fe251e216760381ffed90b6f"
+        },
+        {
+          "name": "i_overlay",
+          "version": "9.2.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "e19f30f6631721dcdfdd424da135bde0ffb0f6aca1036947eff2137527f5e926"
+        },
+        {
+          "name": "i_shape",
+          "version": "5.0.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "fa1878f91ef7921feaf1b2346253ebc5e661878b22d5715195c1d5dcf0f20ae5"
+        },
+        {
+          "name": "i_tree",
+          "version": "0.20.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "048af31de955890c62a8506fec511335a5089e91e1c516537add16f96c507d84"
+        },
+        {
+          "name": "iana-time-zone",
+          "version": "0.1.65",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "e31bc9ad994ba00e440a8aa5c9ef0ec67d5cb5e5cb0cc7f8b744a35b389cc470"
+        },
+        {
+          "name": "iana-time-zone-haiku",
+          "version": "0.1.2",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "f31827a206f56af32e590ba56d5d2d085f558508192593743f16b2306495269f"
+        },
+        {
+          "name": "id-arena",
+          "version": "2.3.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "3d3067d79b975e8844ca9eb072e16b31c3c1c36928edf9c6789548c524d0d954"
+        },
+        {
+          "name": "indexmap",
+          "version": "2.14.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "d466e9454f08e4a911e14806c24e16fba1b4c121d1ea474396f396069cf949d9"
+        },
+        {
+          "name": "itertools",
+          "version": "0.14.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "2b192c782037fadd9cfa75548310488aabdbf3d2da73885b31bd0abd03351285"
+        },
+        {
+          "name": "itoa",
+          "version": "1.0.18",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
+        },
+        {
+          "name": "jobserver",
+          "version": "0.1.34",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "9afb3de4395d6b3e67a780b6de64b51c978ecf11cb9a462c66be7d4ca9039d33"
+        },
+        {
+          "name": "jpeg-decoder",
+          "version": "0.3.2",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "00810f1d8b74be64b13dbf3db89ac67740615d6c891f0e7b6179326533011a07"
+        },
+        {
+          "name": "js-sys",
+          "version": "0.3.107",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "8dc09d2154098bbf4ef54eab6b117a3c24cbbffe94046b16ee6d6d4510584d3a"
+        },
+        {
+          "name": "leb128fmt",
+          "version": "0.1.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "09edd9e8b54e49e587e4f6295a7d29c3ea94d469cb40ab8ca70b288248a81db2"
+        },
+        {
+          "name": "lexical-core",
+          "version": "1.0.6",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "7d8d125a277f807e55a77304455eb7b1cb52f2b18c143b60e766c120bd64a594"
+        },
+        {
+          "name": "lexical-parse-float",
+          "version": "1.0.6",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "52a9f232fbd6f550bc0137dcb5f99ab674071ac2d690ac69704593cb4abbea56"
+        },
+        {
+          "name": "lexical-parse-integer",
+          "version": "1.0.6",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "9a7a039f8fb9c19c996cd7b2fcce303c1b2874fe1aca544edc85c4a5f8489b34"
+        },
+        {
+          "name": "lexical-util",
+          "version": "1.0.7",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "2604dd126bb14f13fb5d1bd6a66155079cb9fa655b37f875b3a742c705dbed17"
+        },
+        {
+          "name": "lexical-write-float",
+          "version": "1.0.6",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "50c438c87c013188d415fbabbb1dceb44249ab81664efbd31b14ae55dabb6361"
+        },
+        {
+          "name": "lexical-write-integer",
+          "version": "1.0.6",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "409851a618475d2d5796377cad353802345cba92c867d9fbcde9cf4eac4e14df"
+        },
+        {
+          "name": "libc",
+          "version": "0.2.191",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
+        },
+        {
+          "name": "libm",
+          "version": "0.2.16",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
+        },
+        {
+          "name": "log",
+          "version": "0.4.29",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "5e5032e24019045c762d3c0f28f5b6b8bbf38563a65908389bf7978758920897"
+        },
+        {
+          "name": "lz4_flex",
+          "version": "0.14.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "ecbdfe44b1bd960b68170b417450a628c43f7cf56bb3c5317e61cb230ee7f226"
+        },
+        {
+          "name": "matrixmultiply",
+          "version": "0.3.10",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "a06de3016e9fae57a36fd14dba131fccf49f74b40b7fbdb472f96e361ec71a08"
+        },
+        {
+          "name": "memchr",
+          "version": "2.8.3",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
+        },
+        {
+          "name": "minimal-lexical",
+          "version": "0.2.1",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a"
+        },
+        {
+          "name": "miniz_oxide",
+          "version": "0.8.9",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "1fa76a2c86f704bdb222d66965fb3d63269ce38518b83cb0575fca855ebb6316"
+        },
+        {
+          "name": "miniz_oxide",
+          "version": "0.9.1",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "b63fbc4a50860e98e7b2aa7804ded1db5cbc3aff9193adaff57a6931bf7c4b4c"
+        },
+        {
+          "name": "nalgebra",
+          "version": "0.35.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "adc43a60c217b0c6ff46e47f26911015ad8d2e5a8be1af668c67e370d99a4346"
+        },
+        {
+          "name": "nix",
+          "version": "0.32.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "77730ed34f01f4990cb2ea67fec715ecebc6fab9a6396cf83c5529b13f581bdc"
+        },
+        {
+          "name": "nom",
+          "version": "7.1.3",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "d273983c5a657a70a3e8f2a01329822f3b8c8172b73826411a55751e404a0a4a"
+        },
+        {
+          "name": "num-bigint",
+          "version": "0.4.6",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "a5e44f723f1133c9deac646763579fdb3ac745e418f2a7af9cd0c431da1f20b9"
+        },
+        {
+          "name": "num-bigint",
+          "version": "0.5.1",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "93e7820bc0a80a0238e650327316f929ba18d5be054b647490a3a6a339f3e7c0"
+        },
+        {
+          "name": "num-complex",
+          "version": "0.4.6",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "73f88a1307638156682bada9d7604135552957b7818057dcef22705b4d509495"
+        },
+        {
+          "name": "num-integer",
+          "version": "0.1.46",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "7969661fd2958a5cb096e56c8e1ad0444ac2bbcd0061bd28660485a44879858f"
+        },
+        {
+          "name": "num-rational",
+          "version": "0.4.2",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "f83d14da390562dca69fc84082e73e548e1ad308d24accdedd2720017cb37824"
+        },
+        {
+          "name": "num-traits",
+          "version": "0.2.19",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "071dfc062690e90b734c0b2273ce72ad0ffa95f0c74596bc250dcfd960262841"
+        },
+        {
+          "name": "once_cell",
+          "version": "1.21.4",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
+        },
+        {
+          "name": "parquet",
+          "version": "60.1.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "806eaa0f1c0436dcb43bee8e6a82bf2efff90521a60172f8281cb9ef577b43a4"
+        },
+        {
+          "name": "pin-project-lite",
+          "version": "0.2.17",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
+        },
+        {
+          "name": "pkg-config",
+          "version": "0.3.33",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "19f132c84eca552bf34cab8ec81f1c1dcc229b811638f9d283dceabe58c5569e"
+        },
+        {
+          "name": "png",
+          "version": "0.18.1",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "60769b8b31b2a9f263dae2776c37b1b28ae246943cf719eb6946a1db05128a61"
+        },
+        {
+          "name": "prettyplease",
+          "version": "0.2.37",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "479ca8adacdd7ce8f1fb39ce9ecccbfe93a3f1344b3d0d97f20bc0196208f62b"
+        },
+        {
+          "name": "proc-macro2",
+          "version": "1.0.106",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "8fd00f0bb2e90d81d1044c2b32617f68fcb9fa3bb7640c23e9c748e53fb30934"
+        },
+        {
+          "name": "quote",
+          "version": "1.0.45",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "41f2619966050689382d2b44f664f4bc593e129785a36d6ee376ddf37259b924"
+        },
+        {
+          "name": "r-efi",
+          "version": "5.3.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "69cdb34c158ceb288df11e18b4bd39de994f6657d83847bdffdbd7f346754b0f"
+        },
+        {
+          "name": "r-efi",
+          "version": "6.0.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
+        },
+        {
+          "name": "rand_core",
+          "version": "0.10.1",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
+        },
+        {
+          "name": "rawpointer",
+          "version": "0.2.1",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "60a357793950651c4ed0f3f52338f53b2f809f32d83a07f72909fa13e4c6c1e3"
+        },
+        {
+          "name": "rayon",
+          "version": "1.12.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "fb39b166781f92d482534ef4b4b1b2568f42613b53e5b6c160e24cfbfa30926d"
+        },
+        {
+          "name": "rayon-core",
+          "version": "1.13.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "22e18b0f0062d30d4230b2e85ff77fdfe4326feb054b9783a3460d8435c8ab91"
+        },
+        {
+          "name": "regex",
+          "version": "1.12.3",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "e10754a14b9137dd7b1e3e5b0493cc9171fdd105e0ab477f51b72e7f3ac0e276"
+        },
+        {
+          "name": "regex-automata",
+          "version": "0.4.14",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "6e1dd4122fc1595e8162618945476892eefca7b88c52820e74af6262213cae8f"
+        },
+        {
+          "name": "regex-syntax",
+          "version": "0.8.10",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "dc897dd8d9e8bd1ed8cdad82b5966c3e0ecae09fb1907d58efaa013543185d0a"
+        },
+        {
+          "name": "rustc-hash",
+          "version": "2.1.3",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "6b1e7f9a428571be2dc5bc0505c13fb6bf936822b894ec87abf8a08a4e51742d"
+        },
+        {
+          "name": "rustc_version",
+          "version": "0.4.1",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "cfcb3a22ef46e85b45de6ee7e79d063319ebb6594faafcf1c225ea92ab6e9b92"
+        },
+        {
+          "name": "rustversion",
+          "version": "1.0.22",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "b39cdef0fa800fc44525c84ccb54a029961a8215f9619753635a9c0d2538d46d"
+        },
+        {
+          "name": "ryu",
+          "version": "1.0.23",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
+        },
+        {
+          "name": "safe_arch",
+          "version": "1.0.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "1f7caad094bd561859bcd467734a720c3c1f5d1f338995351fefe2190c45efed"
+        },
+        {
+          "name": "semver",
+          "version": "1.0.28",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
+        },
+        {
+          "name": "seq-macro",
+          "version": "0.3.6",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "1bc711410fbe7399f390ca1c3b60ad0f53f80e95c5eb935e52268a0e2cd49acc"
+        },
+        {
+          "name": "serde",
+          "version": "1.0.229",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba"
+        },
+        {
+          "name": "serde_core",
+          "version": "1.0.229",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48"
+        },
+        {
+          "name": "serde_derive",
+          "version": "1.0.229",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348"
+        },
+        {
+          "name": "serde_json",
+          "version": "1.0.154",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
+        },
+        {
+          "name": "sha2",
+          "version": "0.11.1",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "47d7069beb7d6ac7b9acd1039986e73443f24234f41074da099d6f994ac9ad19"
+        },
+        {
+          "name": "shlex",
+          "version": "1.3.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "0fda2ff0d084019ba4d7c6f371c95d8fd75ce3524c3cb8fb653a3023f6323e64"
+        },
+        {
+          "name": "simba",
+          "version": "0.10.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "8f45c644a9f3a386f9288625d9f0c1e999e1acf07a37df35d0516c7f199d9cb2"
+        },
+        {
+          "name": "simd-adler32",
+          "version": "0.3.9",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "703d5c7ef118737c72f1af64ad2f6f8c5e1921f818cdcb97b8fe6fc69bf66214"
+        },
+        {
+          "name": "slab",
+          "version": "0.4.12",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
+        },
+        {
+          "name": "smallvec",
+          "version": "1.16.6",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
         },
         {
           "name": "syn",
@@ -3136,7 +4338,7 @@
       "version": "2.0.1",
       "license": "0BSD OR MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-0BSD",
@@ -3160,7 +4362,7 @@
       "version": "0.8.12",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -3179,7 +4381,7 @@
       "version": "1.1.4",
       "license": "Unlicense OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "COPYING",
@@ -3198,7 +4400,7 @@
       "version": "0.1.5",
       "license": "MIT/Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -3217,7 +4419,7 @@
       "version": "1.0.104",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -3236,7 +4438,7 @@
       "version": "0.5.1",
       "license": "Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE",
@@ -3250,7 +4452,7 @@
       "version": "60.1.0",
       "license": "Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE.txt",
@@ -3269,7 +4471,7 @@
       "version": "60.1.0",
       "license": "Apache-2.0 AND MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-MIT",
@@ -3293,7 +4495,7 @@
       "version": "60.1.0",
       "license": "Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE.txt",
@@ -3312,7 +4514,7 @@
       "version": "60.1.0",
       "license": "Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE.txt",
@@ -3331,7 +4533,7 @@
       "version": "60.1.0",
       "license": "Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE.txt",
@@ -3350,7 +4552,7 @@
       "version": "60.1.0",
       "license": "Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE.txt",
@@ -3369,7 +4571,7 @@
       "version": "60.1.0",
       "license": "Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE.txt",
@@ -3388,7 +4590,7 @@
       "version": "60.1.0",
       "license": "Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE.txt",
@@ -3407,7 +4609,7 @@
       "version": "60.1.0",
       "license": "Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE.txt",
@@ -3426,7 +4628,7 @@
       "version": "60.1.0",
       "license": "Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE.txt",
@@ -3445,7 +4647,7 @@
       "version": "60.1.0",
       "license": "Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE.txt",
@@ -3464,7 +4666,7 @@
       "version": "60.1.0",
       "license": "Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE.txt",
@@ -3483,7 +4685,7 @@
       "version": "60.1.0",
       "license": "Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE.txt",
@@ -3502,7 +4704,7 @@
       "version": "3.1.1",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE",
@@ -3516,7 +4718,7 @@
       "version": "1.5.0",
       "license": "Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -3535,7 +4737,7 @@
       "version": "0.23.1",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -3554,7 +4756,7 @@
       "version": "2.11.1",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -3573,7 +4775,7 @@
       "version": "0.12.1",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -3592,7 +4794,7 @@
       "version": "0.14.4",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "COPYRIGHT",
@@ -3621,7 +4823,7 @@
       "version": "3.20.2",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -3640,7 +4842,7 @@
       "version": "1.25.2",
       "license": "Zlib OR Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -3664,7 +4866,7 @@
       "version": "1.12.2",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE",
@@ -3678,7 +4880,7 @@
       "version": "1.2.62",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -3697,7 +4899,7 @@
       "version": "0.2.2",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE",
@@ -3716,7 +4918,7 @@
       "version": "1.0.4",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -3735,7 +4937,7 @@
       "version": "0.4.44",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE.txt",
@@ -3768,7 +4970,7 @@
       "version": "0.10.3",
       "license": "Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -3787,7 +4989,7 @@
       "version": "0.1.16",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -3806,7 +5008,7 @@
       "version": "0.1.18",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -3825,7 +5027,7 @@
       "version": "0.6.1",
       "license": "CC0-1.0 OR MIT-0 OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -3851,7 +5053,7 @@
       "version": "0.8.7",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -3870,7 +5072,7 @@
       "version": "0.3.1",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -3889,7 +5091,7 @@
       "version": "1.5.0",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -3932,7 +5134,7 @@
       "version": "0.8.6",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -3951,7 +5153,7 @@
       "version": "0.9.18",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -3970,7 +5172,7 @@
       "version": "0.8.21",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -3989,7 +5191,7 @@
       "version": "0.2.4",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE",
@@ -4003,7 +5205,7 @@
       "version": "0.2.2",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -4022,7 +5224,7 @@
       "version": "0.11.3",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -4041,7 +5243,7 @@
       "version": "0.4.12",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -4065,7 +5267,7 @@
       "version": "0.5.0",
       "license": "ISC",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE",
@@ -4079,7 +5281,7 @@
       "version": "1.15.0",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -4098,7 +5300,7 @@
       "version": "1.0.2",
       "license": "Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -4136,7 +5338,7 @@
       "version": "0.2.4",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -4155,7 +5357,7 @@
       "version": "0.3.7",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -4174,7 +5376,7 @@
       "version": "0.1.9",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -4193,7 +5395,7 @@
       "version": "25.12.19",
       "license": "Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "https://raw.githubusercontent.com/google/flatbuffers/7e163021e59cca4f8e1e35a7c828b5c6b7915953/LICENSE",
@@ -4207,7 +5409,7 @@
       "version": "1.1.11",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -4226,7 +5428,7 @@
       "version": "0.1.5",
       "license": "Zlib",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE",
@@ -4240,7 +5442,7 @@
       "version": "0.3.34",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -4259,7 +5461,7 @@
       "version": "0.3.34",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -4278,7 +5480,7 @@
       "version": "0.3.34",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -4297,7 +5499,7 @@
       "version": "0.3.34",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -4316,7 +5518,7 @@
       "version": "0.3.34",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -4335,7 +5537,7 @@
       "version": "0.3.34",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -4354,7 +5556,7 @@
       "version": "0.3.34",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -4373,7 +5575,7 @@
       "version": "0.3.0",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE",
@@ -4387,7 +5589,7 @@
       "version": "0.2.17",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -4406,7 +5608,7 @@
       "version": "0.3.4",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -4425,7 +5627,7 @@
       "version": "0.4.2",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -4444,7 +5646,7 @@
       "version": "0.30.10",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -4463,7 +5665,7 @@
       "version": "0.31.1",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -4482,7 +5684,7 @@
       "version": "0.32.1",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -4501,7 +5703,7 @@
       "version": "0.33.0",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -4520,7 +5722,7 @@
       "version": "2.7.1",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -4539,7 +5741,7 @@
       "version": "0.15.5",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -4558,7 +5760,7 @@
       "version": "0.17.1",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -4577,7 +5779,7 @@
       "version": "0.5.0",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -4596,7 +5798,7 @@
       "version": "0.4.15",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -4615,7 +5817,7 @@
       "version": "5.0.0",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE",
@@ -4629,7 +5831,7 @@
       "version": "0.12.0",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "https://raw.githubusercontent.com/iShape-Rust/iKeySort/688424e09b7758d04e62e350160d164c7384f54b/LICENSE",
@@ -4643,7 +5845,7 @@
       "version": "9.2.0",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "https://raw.githubusercontent.com/iShape-Rust/iOverlay/955096214d8c0d54bcd4a650ab0b117be9928018/LICENSE-APACHE",
@@ -4662,7 +5864,7 @@
       "version": "5.0.0",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE",
@@ -4676,7 +5878,7 @@
       "version": "0.20.0",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE",
@@ -4690,7 +5892,7 @@
       "version": "0.1.2",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -4709,7 +5911,7 @@
       "version": "0.1.65",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -4728,7 +5930,7 @@
       "version": "2.3.0",
       "license": "MIT/Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -4747,7 +5949,7 @@
       "version": "2.14.0",
       "license": "Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -4766,7 +5968,7 @@
       "version": "0.14.0",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -4785,7 +5987,7 @@
       "version": "1.0.18",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -4804,7 +6006,7 @@
       "version": "0.1.34",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -4823,7 +6025,7 @@
       "version": "0.3.2",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -4842,7 +6044,7 @@
       "version": "0.3.107",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -4861,7 +6063,7 @@
       "version": "0.1.0",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -4880,7 +6082,7 @@
       "version": "1.0.6",
       "license": "MIT/Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -4904,7 +6106,7 @@
       "version": "1.0.6",
       "license": "MIT/Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -4928,7 +6130,7 @@
       "version": "1.0.6",
       "license": "MIT/Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -4952,7 +6154,7 @@
       "version": "1.0.7",
       "license": "MIT/Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -4971,7 +6173,7 @@
       "version": "1.0.6",
       "license": "MIT/Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -4995,7 +6197,7 @@
       "version": "1.0.6",
       "license": "MIT/Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -5019,7 +6221,7 @@
       "version": "0.2.191",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -5038,7 +6240,7 @@
       "version": "0.2.16",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE.txt",
@@ -5071,7 +6273,7 @@
       "version": "0.4.29",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -5090,7 +6292,7 @@
       "version": "0.14.0",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE",
@@ -5104,7 +6306,7 @@
       "version": "0.3.10",
       "license": "MIT/Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -5123,7 +6325,7 @@
       "version": "2.8.3",
       "license": "Unlicense OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "COPYING",
@@ -5142,7 +6344,7 @@
       "version": "0.2.1",
       "license": "MIT/Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -5166,7 +6368,7 @@
       "version": "0.8.9",
       "license": "MIT OR Zlib OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE",
@@ -5195,7 +6397,7 @@
       "version": "0.9.1",
       "license": "MIT OR Zlib OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE",
@@ -5238,7 +6440,7 @@
       "version": "0.35.0",
       "license": "Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE",
@@ -5252,7 +6454,7 @@
       "version": "0.32.0",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE",
@@ -5266,7 +6468,7 @@
       "version": "7.1.3",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE",
@@ -5280,7 +6482,7 @@
       "version": "0.4.6",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -5299,7 +6501,7 @@
       "version": "0.5.1",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -5318,7 +6520,7 @@
       "version": "0.4.6",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -5337,7 +6539,7 @@
       "version": "0.1.46",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -5356,7 +6558,7 @@
       "version": "0.4.2",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -5375,7 +6577,7 @@
       "version": "0.2.19",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -5394,7 +6596,7 @@
       "version": "1.21.4",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -5451,7 +6653,7 @@
       "version": "60.1.0",
       "license": "Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE.txt",
@@ -5470,7 +6672,7 @@
       "version": "0.2.17",
       "license": "Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -5489,7 +6691,7 @@
       "version": "0.3.33",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -5508,7 +6710,7 @@
       "version": "0.18.1",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -5527,7 +6729,7 @@
       "version": "0.2.37",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -5546,7 +6748,7 @@
       "version": "1.0.106",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -5579,7 +6781,7 @@
       "version": "1.0.45",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -5598,7 +6800,7 @@
       "version": "5.3.0",
       "license": "MIT OR Apache-2.0 OR LGPL-2.1-or-later",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "AUTHORS",
@@ -5614,7 +6816,7 @@
       "version": "6.0.0",
       "license": "MIT OR Apache-2.0 OR LGPL-2.1-or-later",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "AUTHORS",
@@ -5628,7 +6830,7 @@
       "version": "0.10.1",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "COPYRIGHT",
@@ -5652,7 +6854,7 @@
       "version": "0.2.1",
       "license": "MIT/Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -5671,7 +6873,7 @@
       "version": "1.13.0",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -5690,7 +6892,7 @@
       "version": "1.12.0",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -5723,7 +6925,7 @@
       "version": "0.4.14",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -5742,7 +6944,7 @@
       "version": "0.8.10",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -5766,7 +6968,7 @@
       "version": "1.12.3",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -5785,7 +6987,7 @@
       "version": "0.4.1",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -5804,7 +7006,7 @@
       "version": "2.1.3",
       "license": "Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -5823,7 +7025,7 @@
       "version": "1.0.22",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -5868,7 +7070,7 @@
       "version": "1.0.23",
       "license": "Apache-2.0 OR BSL-1.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -5894,7 +7096,7 @@
       "version": "1.0.0",
       "license": "Zlib OR Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE.md",
@@ -5937,7 +7139,7 @@
       "version": "1.0.28",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -5956,7 +7158,7 @@
       "version": "0.3.6",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -5975,7 +7177,7 @@
       "version": "1.0.229",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -5994,7 +7196,7 @@
       "version": "1.0.229",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -6013,7 +7215,7 @@
       "version": "1.0.154",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -6046,7 +7248,7 @@
       "version": "1.0.229",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -6062,10 +7264,10 @@
     },
     {
       "name": "sha2",
-      "version": "0.11.3",
+      "version": "0.11.1",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -6084,7 +7286,7 @@
       "version": "1.3.0",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -6122,7 +7324,7 @@
       "version": "0.10.0",
       "license": "Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE",
@@ -6136,7 +7338,7 @@
       "version": "0.3.9",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE.md",
@@ -6150,7 +7352,7 @@
       "version": "0.4.12",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE",
@@ -6164,7 +7366,7 @@
       "version": "1.16.6",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -6175,20 +7377,6 @@
           "origin": "LICENSE-MIT",
           "file": "texts/0b28172679e0009b655da42797c03fd163a3379d5cfa67ba1f1655e974a2a1a9.txt",
           "sha256": "0b28172679e0009b655da42797c03fd163a3379d5cfa67ba1f1655e974a2a1a9"
-        }
-      ]
-    },
-    {
-      "name": "snap",
-      "version": "1.1.1",
-      "license": "BSD-3-Clause",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
-      "notices": [
-        {
-          "origin": "COPYING",
-          "file": "texts/7ca1297d23644e30bd489193a82a33f324e5fe33f25df4195649b91b883df967.txt",
-          "sha256": "7ca1297d23644e30bd489193a82a33f324e5fe33f25df4195649b91b883df967"
         }
       ]
     },
@@ -6216,7 +7404,7 @@
       "version": "2.0.117",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -6235,7 +7423,7 @@
       "version": "3.0.2",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -6254,7 +7442,7 @@
       "version": "2.0.21",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -6273,7 +7461,7 @@
       "version": "2.0.21",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -6292,7 +7480,7 @@
       "version": "2.0.2",
       "license": "CC0-1.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE",
@@ -6334,7 +7522,7 @@
       "version": "0.1.31",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE",
@@ -6348,7 +7536,7 @@
       "version": "0.1.36",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE",
@@ -6367,7 +7555,7 @@
       "version": "0.1.44",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE",
@@ -6381,7 +7569,7 @@
       "version": "2.1.5",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE.txt",
@@ -6395,7 +7583,7 @@
       "version": "0.13.0",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -6414,7 +7602,7 @@
       "version": "1.20.0",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE",
@@ -6438,7 +7626,7 @@
       "version": "1.0.24",
       "license": "(MIT OR Apache-2.0) AND Unicode-3.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -6462,7 +7650,7 @@
       "version": "0.2.6",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "COPYRIGHT",
@@ -6486,7 +7674,7 @@
       "version": "0.1.1",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "https://raw.githubusercontent.com/tokio-rs/valuable/9efc29b6e58cef28f6566a47aa7e142a55fead77/LICENSE",
@@ -6500,7 +7688,7 @@
       "version": "1.12.0",
       "license": "Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -6519,7 +7707,7 @@
       "version": "0.9.5",
       "license": "MIT/Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -6538,7 +7726,7 @@
       "version": "0.11.1+wasi-snapshot-preview1",
       "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -6562,7 +7750,7 @@
       "version": "1.0.3+wasi-0.2.9",
       "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -6586,7 +7774,7 @@
       "version": "0.4.0+wasi-0.3.0-rc-2026-01-06",
       "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "https://raw.githubusercontent.com/bytecodealliance/wasi-rs/06ce201370fcde0d1b0d47cac8ecb1b0b312c9f9/LICENSE-APACHE",
@@ -6610,7 +7798,7 @@
       "version": "0.1.2",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/Apache-2.0.txt",
@@ -6645,7 +7833,7 @@
       "version": "0.2.130",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -6664,7 +7852,7 @@
       "version": "0.2.130",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -6697,7 +7885,7 @@
       "version": "0.2.130",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -6716,7 +7904,7 @@
       "version": "0.2.130",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -6735,7 +7923,7 @@
       "version": "0.244.0",
       "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "https://raw.githubusercontent.com/bytecodealliance/wasm-tools/d4e317f22c3bace76cb3205003bcc34b4929037d/LICENSE-APACHE",
@@ -6759,7 +7947,7 @@
       "version": "0.244.0",
       "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "src/oci_annotations/authors.rs",
@@ -6793,7 +7981,7 @@
       "version": "0.244.0",
       "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "https://raw.githubusercontent.com/bytecodealliance/wasm-tools/d4e317f22c3bace76cb3205003bcc34b4929037d/LICENSE-APACHE",
@@ -6817,7 +8005,7 @@
       "version": "0.3.107",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -6836,7 +8024,7 @@
       "version": "1.4.0",
       "license": "Zlib OR Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-ZLIB.md",
@@ -6852,7 +8040,7 @@
       "version": "0.62.2",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "license-apache-2.0",
@@ -6871,7 +8059,7 @@
       "version": "0.60.2",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "license-apache-2.0",
@@ -6890,7 +8078,7 @@
       "version": "0.59.3",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "license-apache-2.0",
@@ -6909,7 +8097,7 @@
       "version": "0.2.1",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "license-apache-2.0",
@@ -6928,7 +8116,7 @@
       "version": "0.4.1",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "license-apache-2.0",
@@ -6947,7 +8135,7 @@
       "version": "0.5.1",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "license-apache-2.0",
@@ -6966,7 +8154,7 @@
       "version": "0.61.2",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "license-apache-2.0",
@@ -6985,7 +8173,7 @@
       "version": "0.51.0",
       "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -7009,7 +8197,7 @@
       "version": "0.51.0",
       "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -7033,7 +8221,7 @@
       "version": "0.51.0",
       "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -7057,7 +8245,7 @@
       "version": "0.51.0",
       "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -7081,7 +8269,7 @@
       "version": "0.57.1",
       "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -7105,7 +8293,7 @@
       "version": "0.244.0",
       "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "https://raw.githubusercontent.com/bytecodealliance/wasm-tools/d4e317f22c3bace76cb3205003bcc34b4929037d/LICENSE-APACHE",
@@ -7129,7 +8317,7 @@
       "version": "0.244.0",
       "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "https://raw.githubusercontent.com/bytecodealliance/wasm-tools/d4e317f22c3bace76cb3205003bcc34b4929037d/LICENSE-APACHE",
@@ -7153,7 +8341,7 @@
       "version": "0.8.48",
       "license": "BSD-2-Clause OR Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -7177,7 +8365,7 @@
       "version": "0.8.48",
       "license": "BSD-2-Clause OR Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -7201,7 +8389,7 @@
       "version": "1.5.0",
       "license": "Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -7220,7 +8408,7 @@
       "version": "1.9.1",
       "license": "Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-APACHE",
@@ -7239,7 +8427,7 @@
       "version": "9.8.1",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE",
@@ -7253,7 +8441,7 @@
       "version": "0.6.8",
       "license": "Zlib",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE",
@@ -7267,7 +8455,7 @@
       "version": "1.0.21",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-diff; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE-MIT",
@@ -7281,7 +8469,7 @@
       "version": "0.8.3",
       "license": "Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "COPYING",
@@ -7295,7 +8483,7 @@
       "version": "8.0.0",
       "license": "BSD-3-Clause",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE",
@@ -7309,7 +8497,7 @@
       "version": "2.1.0+zstd.1.5.7",
       "license": "BSD-3-Clause",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE",
@@ -7338,7 +8526,7 @@
       "version": "0.14.0",
       "license": "BSD-3-Clause",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scope": "default pkg + pkg-retained; pkg-rhino (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",
       "notices": [
         {
           "origin": "LICENSE",

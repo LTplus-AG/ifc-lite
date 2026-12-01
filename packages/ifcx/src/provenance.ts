@@ -129,9 +129,14 @@ export interface ProvenanceInit {
 }
 
 export function createProvenanceManifest(init: ProvenanceInit): ProvenanceManifest {
+  // A blank principal names nobody: record `unknown` rather than a blank
+  // name. Stored manifests are not rewritten.
+  const author = typeof init.author?.principal === 'string' && init.author.principal.trim().length === 0
+    ? { ...init.author, principal: 'unknown' }
+    : init.author;
   const manifest: ProvenanceManifest = {
     v: PROVENANCE_VERSION,
-    author: init.author,
+    author,
     intent: init.intent,
     created: init.created ?? new Date().toISOString(),
     base: init.base,

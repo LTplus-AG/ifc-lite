@@ -170,14 +170,13 @@ Nested Rust standard-library components are enumerated in its preserved COPYRIGH
 | serde_json | 1.0.154 | MIT OR Apache-2.0 (elected MIT) | [1](texts/62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a.txt), [2](texts/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3.txt) |
 | serde-wasm-bindgen | 0.6.5 | MIT | [1](texts/62a81c033fcf173693b50f068939cd903d8a414d915776ff1fef5d5869aabcb7.txt) |
 | serde | 1.0.229 | MIT OR Apache-2.0 (elected MIT) | [1](texts/62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a.txt), [2](texts/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3.txt) |
-| sha2 | 0.11.3 | MIT OR Apache-2.0 (elected MIT) | [1](texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt), [2](texts/831e0f43ad0bf014c1c4fec5767aae470434c1d66d6e671be2d823e729063e25.txt) |
+| sha2 | 0.11.1 | MIT OR Apache-2.0 (elected MIT) | [1](texts/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt), [2](texts/831e0f43ad0bf014c1c4fec5767aae470434c1d66d6e671be2d823e729063e25.txt) |
 | shlex | 1.3.0 | MIT OR Apache-2.0 (elected MIT) | [1](texts/553fffcd9b1cb158bc3e9edc35da85ca5c3b3d7d2e61c883ebcfa8a65814b583.txt), [2](texts/4455bf75a91154108304cb283e0fea9948c14f13e20d60887cf2552449dea3b1.txt) |
 | signal-hook-registry | 1.4.8 | MIT OR Apache-2.0 (elected MIT) | [1](texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt), [2](texts/503558bfefe66ca15e4e3f7955b3cb0ec87fd52f29bf24b336af7bd00e946d5c.txt) |
 | simba | 0.10.0 | Apache-2.0 | [1](texts/ceacfa4d7fa67df64ab09a56fe248c50a3bfc9bc00374d69bd74ad763b14b89c.txt) |
 | simd-adler32 | 0.3.9 | MIT | [1](texts/42a35170233e83e18856792e748de4c1ce4a63b2afce9a370c89ef3fe23f9f2d.txt) |
 | slab | 0.4.12 | MIT | [1](texts/8ce0830173fdac609dfb4ea603fdc002c2f4af0dc9b1a005653f5da9cf534b18.txt) |
 | smallvec | 1.16.6 | MIT OR Apache-2.0 (elected MIT) | [1](texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt), [2](texts/0b28172679e0009b655da42797c03fd163a3379d5cfa67ba1f1655e974a2a1a9.txt) |
-| snap | 1.1.1 | BSD-3-Clause | [1](texts/7ca1297d23644e30bd489193a82a33f324e5fe33f25df4195649b91b883df967.txt) |
 | socket2 | 0.6.3 | MIT OR Apache-2.0 (elected MIT) | [1](texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt), [2](texts/378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397.txt) |
 | syn | 2.0.117 | MIT OR Apache-2.0 (elected MIT) | [1](texts/62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a.txt), [2](texts/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3.txt) |
 | syn | 3.0.2 | MIT OR Apache-2.0 (elected MIT) | [1](texts/62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a.txt), [2](texts/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3.txt) |

@@ -251,7 +251,7 @@ export function buildMergeLayer(init: MergeLayerInit): PublishedMergeLayer {
       id: '',
       ifcxVersion: init.ifcxVersion ?? IFCX_VERSION,
       dataVersion: init.dataVersion ?? '1.0.0',
-      author: init.author.principal,
+      author: manifest.author.principal,
       timestamp: manifest.created,
     },
     imports: [],

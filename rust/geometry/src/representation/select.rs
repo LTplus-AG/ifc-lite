@@ -77,11 +77,15 @@ pub(crate) fn casts_origin_vote(rep: &DecodedEntity, decoder: &mut EntityDecoder
     if items.peek().is_none() {
         return true;
     }
+    // Edges, loops and paths sit only in a topology rep: one compare spares
+    // every body rep their three parent-chain walks (fzk-haus preprocess Ir).
+    let topology = rep.ifc_type == IfcType::IfcTopologyRepresentation;
     items.any(|id| {
         decoder.decode_by_id(id).map_or(true, |item| {
             !(item.ifc_type.is_subtype_of(IfcType::IfcSurface)
                 || item.ifc_type.as_str().eq_ignore_ascii_case("IFCCONICALSURFACE")
-                || [IfcType::IfcEdge, IfcType::IfcLoop, IfcType::IfcPath].into_iter().any(|t| item.ifc_type.is_subtype_of(t)))
+                || topology
+                    && [IfcType::IfcEdge, IfcType::IfcLoop, IfcType::IfcPath].into_iter().any(|t| item.ifc_type.is_subtype_of(t)))
         })
     })
 }

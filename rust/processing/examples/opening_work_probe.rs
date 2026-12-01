@@ -158,6 +158,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -211,8 +215,4 @@ mod tests {
         assert_eq!(hex(&writer.sha256.finalize()),
             hex(&Sha256::digest(&writer.inner)));
     }
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }

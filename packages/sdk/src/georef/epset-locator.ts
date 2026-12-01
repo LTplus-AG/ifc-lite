@@ -208,9 +208,11 @@ export function locateConventionSets(store: IfcDataStore, view: MutablePropertyV
 
   // The sets the reader can place the model by: the written pair and, by its own rule, the operation sets it uses.
   // Copies of a set it ignores neither make the reading ambiguous nor touch it (#12262).
-  // From the source's sets too: removing a set the reader used is a change to what it reads.
-  const relevant = relevance([...sets.named.values(), ...copies.map((c) => c.name)]);
-  const isRelevant = relevant.covers;
+  // What the export will contain decides the ambiguity checks; a change touches the reading when either the source's
+  // reading or the export's uses the set (removing a set the reader used changes what it reads).
+  const relevant = relevance(copies.map((c) => c.name));
+  const before = relevance(sets.named.values());
+  const isRelevant = (name: string | undefined) => relevant.covers(name) || before.covers(name);
 
   const ambiguous: string[] = [];
   const pick = (kind: GeorefPsetKey): EPSetLocation | null => {

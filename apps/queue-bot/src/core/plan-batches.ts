@@ -140,11 +140,13 @@ export function evaluateBatches(ctx: PlanContext): BatchMemory[] {
     }
 
     const timeoutMs = policy.queueRef.batchTimeoutMin * 60_000;
-    if (b.testingSince !== null && world.now - b.testingSince > timeoutMs) {
+    // A batch stuck in `building` (the runtime never recorded the build) times out from creation.
+    const since = b.testingSince ?? b.createdAt;
+    if (world.now - since > timeoutMs) {
       ctx.emit({
         kind: 'alert',
         severity: 'info',
-        text: `${b.ref} timed out after ${policy.queueRef.batchTimeoutMin} min; rebuilding (PRs keep their place)`,
+        text: `${b.ref} ${b.status === 'building' ? 'never finished building' : 'timed out'} after ${policy.queueRef.batchTimeoutMin} min; rebuilding (PRs keep their place)`,
       });
       discard(ctx, b);
       broken = true;

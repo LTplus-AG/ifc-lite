@@ -56,7 +56,7 @@ A PR moves through these states: WAITING → admit hook → QUEUED → TESTING �
 - **No ejection.** In these cases the batch is dropped and the PR goes back to WAITING without an eject:
   - a head push or `queue:hold` mid-test;
   - unlabelling or closing the PR (its `Queue` check gets one closing update);
-  - a timeout (`batch_timeout_min`, which also sends an info alert);
+  - a timeout (`batch_timeout_min`, counted from the start of testing, or from creation for a batch stuck in `building`; it also sends an info alert);
   - a stale base.
 
   Transient readiness signals, such as GitHub recomputing mergeability or a check going back to pending, never eject a tested PR.
@@ -115,7 +115,7 @@ The failure policy that acts on these classes is C-5: reruns, the circuit breake
 
 ## Tests
 
-- `test/fixtures/plan-transitions.ts`: 59 single-tick transition fixtures.
+- `test/fixtures/plan-transitions.ts`: 60 single-tick transition fixtures.
 - `test/plan.test.ts` runs those fixtures and checks invariants across all of them:
   - every `mergeEntry` has an `expectTree`;
   - report-only mode emits no mutating action;

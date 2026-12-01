@@ -558,6 +558,20 @@ export const PLAN_FIXTURES: PlanFixture[] = [
     excludes: ['eject'],
   },
   {
+    name: 'a batch stuck in building past batch_timeout_min is rebuilt',
+    world: () =>
+      world({
+        now: T0 + 91 * 60_000,
+        prs: [p1],
+        memory: testing((m) => Object.assign(m.batches[0], { status: 'building', refSha: null, testingSince: null, createdAt: T0 })),
+      }),
+    includes: [
+      { kind: 'alert', severity: 'info', text: 'queue/main/b-0001 never finished building after 90 min; rebuilding (PRs keep their place)' },
+      { kind: 'deleteRef', name: 'queue/main/b-0001' },
+      { kind: 'buildBatch', batchId: 'b-0002', prs: [1] },
+    ],
+  },
+  {
     name: 'a batch built on a stale base is rebuilt on the current main',
     world: () => world({ prs: [p1], memory: testing((m) => (m.batches[0].baseSha = sha('old'))) }),
     includes: [{ kind: 'deleteRef', name: 'queue/main/b-0001' }, { kind: 'buildBatch', base: MAIN, prs: [1] }],

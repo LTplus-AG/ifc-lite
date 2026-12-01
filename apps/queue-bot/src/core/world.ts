@@ -56,6 +56,23 @@ export interface PrState {
    * was pushed. A later push therefore voids it.
    */
   workflowApproval: WorkflowApproval | null;
+  /**
+   * Recent commits on the PR branch that carry a `Grok-Bot-Run:` trailer,
+   * newest or oldest first (order does not matter), at least the last 24 h.
+   * Filled by the GitHub layer; budgets (`budgets.ts`, G-5) count them.
+   * Missing means "not read", which counts as none.
+   */
+  grokCommits?: GrokCommit[];
+}
+
+export interface GrokCommit {
+  sha: string;
+  /** Committer date. */
+  at: Millis;
+  /** Value of the `Grok-Bot-Run:` trailer. */
+  grokRun: string;
+  /** Value of the optional `Grok-Bot-Finding:` trailer: what the commit tries to fix. */
+  finding: string | null;
 }
 
 export interface WorkflowApproval {
@@ -112,6 +129,12 @@ export interface Command {
   /** Value of the hidden `grok-bot-run` marker, or null for an unmarked comment. */
   grokRun: string | null;
   createdAt: Millis;
+  /**
+   * PR head sha when the comment was made (GitHub layer, from the timeline).
+   * `/queue approve-workflows` needs it: the approval binds to that head.
+   * Null or missing for the control issue or when unknown.
+   */
+  prHeadSha?: string | null;
 }
 
 export type Hook =
@@ -176,6 +199,14 @@ export type Action =
   | { kind: 'pause' | 'resume'; scope: PauseKind; reason: string }
   | { kind: 'startTrain'; train: 'weekly' | 'hotfix' }
   | { kind: 'alert'; severity: 'page' | 'info'; text: string }
+  /** Add / remove labels on a PR (`/queue hold`, `/queue release`, budget holds). */
+  | { kind: 'label'; pr: number; add: string[]; remove: string[] }
+  /**
+   * Post a comment: a reply to a `/queue` command (`inReplyTo` = its comment
+   * id) or a notice such as a budget hold. Never shadowed: replies say when
+   * report-only mode kept the effect from happening.
+   */
+  | { kind: 'comment'; target: number | 'control'; inReplyTo: number | null; body: string }
   /** QUEUE_ENABLED off: what the bot would have done. Never executed; logged for the replay diff. */
   | { kind: 'shadow'; would: MutatingAction };
 
@@ -184,7 +215,9 @@ export type ActionKind = Action['kind'];
 /** Actions that change refs, merges, runs or PR state. Suppressed in report-only mode. */
 export type MutatingAction = Extract<
   Action,
-  { kind: 'buildBatch' | 'mergeEntry' | 'rerunFailed' | 'eject' | 'deleteRef' | 'pause' | 'resume' | 'startTrain' }
+  {
+    kind: 'buildBatch' | 'mergeEntry' | 'rerunFailed' | 'eject' | 'deleteRef' | 'pause' | 'resume' | 'startTrain' | 'label';
+  }
 >;
 
 // ---------------------------------------------------------------------------
@@ -295,6 +328,20 @@ export interface DoMemory {
   /** Last `Queue` check posted per PR, so unchanged checks are not reposted. */
   lastCheck: Record<string, { headSha: string; status: QueueCheckStatus; title: string }>;
   counters: { batchSeq: number; decisionSeq: number; consecutiveInfra: number };
+  /** Grok budgets and retries (G-5, C-6). Optional so older stored memory still loads. */
+  grok?: GrokMemory;
+}
+
+export interface GrokMemory {
+  /** PRs on a budget hold: the reason, when it started. Re-applied while over budget. */
+  budgetHolds: Record<string, { reason: string; since: Millis }>;
+  /**
+   * An unmarked `/queue release` by a writer on a budget-held PR: Grok commits
+   * up to this time no longer count for that PR.
+   */
+  budgetAcks: Record<string, Millis>;
+  /** Marker-carrying `/queue retry` per PR head, limited by `max_attempts_per_finding`. */
+  retries: Record<string, { headSha: string; count: number }>;
 }
 
 export interface World {
@@ -323,7 +370,12 @@ export function emptyMemory(): DoMemory {
     priorities: {},
     lastCheck: {},
     counters: { batchSeq: 0, decisionSeq: 0, consecutiveInfra: 0 },
+    grok: emptyGrokMemory(),
   };
+}
+
+export function emptyGrokMemory(): GrokMemory {
+  return { budgetHolds: {}, budgetAcks: {}, retries: {} };
 }
 
 /** The pause that governs this tick: safety wins over manual. */

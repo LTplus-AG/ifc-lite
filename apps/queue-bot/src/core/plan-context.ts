@@ -28,6 +28,15 @@ export class PlanContext {
     this.grokAvailable = world.switches.grokKill === 'off';
   }
 
+  /**
+   * Replaces this tick's copy of a PR (a hold label or a workflow approval a
+   * command just applied). `world` itself is never mutated.
+   */
+  patchPr(n: number, fn: (p: PrState) => PrState): void {
+    const pr = this.prs.get(n);
+    if (pr) this.prs.set(n, fn(pr));
+  }
+
   emit(a: Action): void {
     this.actions.push(a);
   }

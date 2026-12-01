@@ -2552,6 +2552,7 @@ jobs:
             scripts/ids-conformance/*.test.mjs \
             scripts/ids-conformance/lib/*.test.mjs \
             scripts/ids-conformance/lib/adapters/*.test.mjs \
+            scripts/grok-bot/*.test.mjs \
             | sort -u)
       - name: Mergify CI Upload
         if: (success() || failure()) && env.HAS_MERGIFY_TOKEN == 'true' && hashFiles('mergify-junit.xml') != ''

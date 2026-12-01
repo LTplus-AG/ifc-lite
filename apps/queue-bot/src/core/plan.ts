@@ -18,6 +18,7 @@
 
 import { cloneMemory } from './memory.js';
 import { evaluateBatches } from './plan-batches.js';
+import { applyBudgets, applyCommands } from './plan-commands.js';
 import { PlanContext } from './plan-context.js';
 import { compareQueued, isQueueLabelled, isSingleton } from './order.js';
 import { readiness, waitingTitle } from './readiness.js';
@@ -51,6 +52,10 @@ export function step(world: World): StepResult {
   const ctx = new PlanContext(world, cloneMemory(world.memory));
   const { mem } = ctx;
 
+  // Commands first: a safety resume adopts main before checkBase looks at it,
+  // and a hold or approval counts in this tick's readiness.
+  applyCommands(ctx);
+  applyBudgets(ctx);
   checkBase(ctx);
 
   // Report-only mode never builds, so batches only exist if the queue was
@@ -64,7 +69,7 @@ export function step(world: World): StepResult {
   active.forEach((b, i) => b.entries.forEach((e) => !e.merged && inBatch.set(e.pr, { batch: b, ahead: i })));
 
   const queued: PrState[] = [];
-  for (const pr of [...world.prs].sort((a, b) => a.number - b.number)) {
+  for (const pr of [...ctx.prs.values()].sort((a, b) => a.number - b.number)) {
     if (!isQueueLabelled(pr, ctx.policy)) continue;
     const slot = inBatch.get(pr.number);
     if (slot && slot.batch.entries.some((e) => e.pr === pr.number && e.headSha === pr.headSha)) {
@@ -115,10 +120,24 @@ function checkBase(ctx: PlanContext): void {
   ctx.emit({ kind: 'alert', severity: 'page', text: `${reason}. Queue paused; nothing merges until a maintainer resumes.` });
 }
 
+/**
+ * Staging namespace the tree builder builds batches in before publishing them
+ * once to the queue prefix: `queue/main/` → `queue-build/main/`. Null when the
+ * prefix does not start with `queue/` (no staging namespace to sweep).
+ */
+export function stagingPrefix(queuePrefix: string): string | null {
+  return queuePrefix.startsWith('queue/') ? `queue-build/${queuePrefix.slice('queue/'.length)}` : null;
+}
+
+/** Deletes refs under the queue and staging prefixes that no active batch owns. */
 function sweepStrayRefs(ctx: PlanContext, active: readonly BatchMemory[]): void {
+  const prefix = ctx.policy.queueRef.prefix;
+  const staging = stagingPrefix(prefix);
   const live = new Set(active.map((b) => b.ref));
+  if (staging) for (const b of active) if (b.ref.startsWith(prefix)) live.add(staging + b.ref.slice(prefix.length));
   for (const ref of ctx.world.queueRefs) {
-    if (ref.name.startsWith(ctx.policy.queueRef.prefix) && !live.has(ref.name)) ctx.deleteRef(ref.name);
+    const ours = ref.name.startsWith(prefix) || (staging !== null && ref.name.startsWith(staging));
+    if (ours && !live.has(ref.name)) ctx.deleteRef(ref.name);
   }
 }
 
@@ -296,6 +315,12 @@ function cleanup(ctx: PlanContext): void {
   for (const pr of ctx.world.prs) if (isQueueLabelled(pr, ctx.policy)) live.add(pr.number);
   for (const b of mem.batches) for (const e of b.entries) live.add(e.pr);
   for (const key of Object.keys(mem.entries)) if (!live.has(Number(key))) delete mem.entries[key];
+  const g = mem.grok;
+  if (g) {
+    for (const m of [g.budgetHolds, g.budgetAcks, g.retries]) {
+      for (const key of Object.keys(m)) if (!live.has(Number(key))) delete m[key];
+    }
+  }
   const referenced = new Set(Object.values(mem.entries).map((e) => e.admitDecisionId));
   mem.decisions = mem.decisions.filter((d) => d.subject === 'queue' || referenced.has(d.id));
 }

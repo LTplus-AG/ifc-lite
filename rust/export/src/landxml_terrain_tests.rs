@@ -238,6 +238,36 @@ fn refuses_terrains_in_different_coordinate_systems() {
     assert!(refusal(&model, &[18, 55]).contains("one coordinate system"));
 }
 
+/// Two IfcProjectedCRS with the same Name and datums are one coordinate
+/// system, as on main: the shared resolver never refuses such a selection
+/// (#12200). It only decides `epsgCode`, written when every terrain states
+/// the same non-compound code and omitted otherwise, in either order.
+#[test]
+fn same_name_and_datums_export_and_epsg_code_needs_every_terrain_to_agree() {
+    let with_crs = |crs: &str| format!("#50=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#3,$);\n\
+#51=IFCPROJECTEDCRS({crs},#21);\n#52=IFCMAPCONVERSION(#50,#51,0.,0.,0.,1.,0.,1.);\n\
+#53=IFCSHAPEREPRESENTATION(#50,'Body','Tessellation',(#15));\n#54=IFCPRODUCTDEFINITIONSHAPE($,$,(#53));\n\
+#55=IFCGEOGRAPHICELEMENT('0Terrain00000000000003',$,'Other',$,$,#9,#54,$,.TERRAIN.);\n");
+    // DEFAULT's terrain #18 is in Name 'EPSG:3006' (code 3006, not compound).
+    for (crs, code) in [
+        // Another Description: the same code.
+        ("'EPSG:3006','another description','SWEREF99','EPSG:5613',$,$", Some("3006")),
+        // MapZone overruled by the Name's code: the same code.
+        ("'EPSG:3006','SWEREF99 TM','SWEREF99','EPSG:5613','EPSG','3008'", Some("3006")),
+        // Compound on one side only: exported, no epsgCode.
+        ("'EPSG:3006','EPSG:3006+5613','SWEREF99','EPSG:5613',$,$", None),
+    ] {
+        // DEFAULT's own (empty) `extra` slot sits before ENDSEC.
+        let step = DEFAULT.step().replace("ENDSEC;\nEND-ISO", &format!("{}ENDSEC;\nEND-ISO", with_crs(crs)));
+        for order in [[18, 55], [55, 18]] {
+            let written = try_export_landxml_terrain(step.as_bytes(), &order, &options()).unwrap_or_else(|reason| panic!("{crs} {order:?}: {reason}"));
+            let document = read_back(&written);
+            assert_eq!(document.surfaces.len(), 2, "{crs}");
+            assert_eq!(document.coordinate_system.expect("CRS written").epsg_code.as_deref(), code, "{crs} {order:?}");
+        }
+    }
+}
+
 /// The bonsai-topo control pair: the same synthetic terrain authored as IFC4X3
 /// and as LandXML 1.2 by the same producer. Exporting the IFC must reproduce
 /// the LandXML's TIN point for point and face for face.
@@ -357,4 +387,27 @@ fn refuses_a_precision_that_collapses_a_face() {
     options.decimals = 3;
     let error = try_export_landxml_terrain(step.as_bytes(), &[18], &options).unwrap_err().to_string();
     assert!(error.contains("face 1 of #18 collapses onto a line or point at 3 decimal places"), "{error}");
+}
+
+/// `epsgCode` is what the shared CRS resolver reads: the OpenRoads form
+/// (fixture AB22, the code in MapZone) states one; a label alone, a compound
+/// name or, without a Name code, two codes that disagree state none, and the
+/// name is still written. A code the Name spells wins over another place.
+#[test]
+fn epsg_code_is_written_only_when_the_crs_states_one() {
+    let authored = "'EPSG:3006','SWEREF99 TM','SWEREF99','EPSG:5613','Transverse Mercator','TM'";
+    for (crs, code) in [
+        ("'SWEREF','SWEREF99 TM','SWEREF99','EPSG:5613','EPSG','3006'", Some("3006")),
+        ("'urn:ogc:def:crs:EPSG::3006','SWEREF99 TM','SWEREF99','EPSG:5613',$,$", Some("3006")),
+        ("'SWEREF','SWEREF99 TM','SWEREF99','EPSG:5613','Transverse Mercator','TM'", None),
+        ("'EPSG:3006+5613','SWEREF99 TM','SWEREF99',$,$,$", None),
+        ("'EPSG:3006','SWEREF99 TM','SWEREF99','EPSG:5613','EPSG','3008'", Some("3006")),
+        ("'SWEREF','EPSG:3008','SWEREF99','EPSG:5613','EPSG','3006'", None),
+    ] {
+        let content = DEFAULT.step().replace(authored, crs);
+        assert!(content.contains(crs));
+        let export = try_export_landxml_terrain(content.as_bytes(), &[18], &options()).expect("terrain exports");
+        let written = read_back(&export).coordinate_system.expect("CRS written");
+        assert_eq!(written.epsg_code.as_deref(), code, "{crs}");
+    }
 }

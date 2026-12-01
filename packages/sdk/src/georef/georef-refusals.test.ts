@@ -308,6 +308,22 @@ describe('bim.georef refusals', () => {
     } finally { model.close(); }
   });
 
+  it('after an edit, get() reads an ePSet_ProjectedCRS Name the way the reader does when a later copy is empty (#12262)', async () => {
+    const model = await open('IFC2X3', `${WITH_CONTEXT}
+#10=IFCPROPERTYSINGLEVALUE('Eastings',$,IFCLENGTHMEASURE(2600000.),$);
+#13=IFCPROPERTYSET('2If4Y3Lpv6dgTDkC5x_dnr',$,'ePSet_MapConversion',$,(#10));
+#14=IFCRELDEFINESBYPROPERTIES('3eMryiQHj84vNzfI1G88R1',$,$,$,(#6),#13);
+#20=IFCPROPERTYSINGLEVALUE('Name',$,IFCLABEL('EPSG:2056'),$);
+#23=IFCPROPERTYSINGLEVALUE('Name',$,IFCLABEL(''),$);
+#21=IFCPROPERTYSET('27AKTMp8j58fBEhvkJkcNJ',$,'ePSet_ProjectedCRS',$,(#20,#23));
+#22=IFCRELDEFINESBYPROPERTIES('0AUnylrXbCLgALz5UN_kQ2',$,$,$,(#6),#21);`);
+    try {
+      expect(model.bim.georef.get().ProjectedCRS?.Name).toBe('EPSG:2056');
+      model.bim.mutate.setProperty({ modelId: 'model', expressId: 6 }, 'ePSet_MapConversion', 'Eastings', 2600100);
+      expect(model.bim.georef.get().ProjectedCRS?.Name).toBe('EPSG:2056');
+    } finally { model.close(); }
+  });
+
   it('refuses an update with nothing in it, or with an attribute it does not know', async () => {
     const model = await open('IFC4', WITH_CONTEXT);
     try {

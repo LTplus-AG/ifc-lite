@@ -95,6 +95,8 @@ interface PrimaryLoadEnd {
   cancelled: boolean;
   modelId: string;
   file: File | undefined;
+  /** Resolves once the failed load's geometry processor is freed, which a still-running parse defers. */
+  freed?: Promise<void>;
 }
 
 /** Whether a primary that reset the viewer failed with nothing else loaded, so its scene should be reopened. */
@@ -178,6 +180,15 @@ export function planReplacedSceneRestore(
     // Called right after the failed row's discard: a row still here that the user removes later was removed on purpose.
     const kept = useViewerStore.getState().models.has(end.modelId);
     await new Promise((resolve) => setTimeout(resolve, 0)); // the failed load's caller reads its failure first
+    // The failed load's processor is freed first (a main-thread parse still holding it defers that), so this
+    // path never holds two; a newer primary or a Cancel stops the wait.
+    if (end.freed) await new Promise<void>((resolve) => {
+      const unsubscribe = useViewerStore.subscribe((state) => { if (state.loadCancelSeq !== cancels) done(); });
+      const done = () => { unsubscribe(); resolve(); };
+      meanwhile.signal.addEventListener('abort', done, { once: true });
+      void end.freed!.then(done);
+      if (overruled()) done();
+    });
     // A federated add that joined the failed primary may still be loading: it decides first. Wait until
     // nothing is in flight, then one more task so the last load's caller reads its own outcome first.
     while (isModelLoadPending() && !overruled()) {

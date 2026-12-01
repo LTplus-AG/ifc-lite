@@ -181,3 +181,40 @@ it('a resource retry of the reopened primary does not stop the restore; a newer 
   assert.deepEqual(await restoreWithPrimaryStartedDuringReopen('newer, same id, finished'), { reopened: ['terrain'], error: null },
     'a newer primary that reused the id and finished is not mistaken for the retry');
 });
+
+it('the restore reopens only after the failed load freed its geometry processor (#12218 review)', async () => {
+  const store = useViewerStore.getState();
+  store.clearAllModels();
+  store.addModel({ ...landXml({ linearUnit: 'meter', assumed: false }), id: 'replacement', loadState: 'error' } as unknown as FederatedModel);
+  let free!: () => void;
+  const freed = new Promise<void>((resolve) => { free = resolve; });
+  const reopened: string[] = [];
+  const restore = planReplacedSceneRestore(captureReplacedScene(new Map([['terrain', landXml({ linearUnit: 'meter', assumed: false })]])),
+    { initialized: true, current: true, cancelled: false, modelId: 'replacement', file: undefined, freed },
+    async (_source, target) => { reopened.push(target.modelId); });
+  try {
+    const restoring = restore!();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(reopened, [], 'a parse still holding the failed processor holds the reopen');
+    free();
+    await restoring;
+    assert.deepEqual(reopened, ['terrain']);
+  } finally { free(); store.setError(null); store.clearAllModels(); }
+});
+
+it('a Cancel while the restore waits for the free stops it (#12218 review)', async () => {
+  const store = useViewerStore.getState();
+  store.clearAllModels();
+  store.addModel({ ...landXml({ linearUnit: 'meter', assumed: false }), id: 'replacement', loadState: 'error' } as unknown as FederatedModel);
+  const reopened: string[] = [];
+  const restore = planReplacedSceneRestore(captureReplacedScene(new Map([['terrain', landXml({ linearUnit: 'meter', assumed: false })]])),
+    { initialized: true, current: true, cancelled: false, modelId: 'replacement', file: undefined, freed: new Promise<void>(() => {}) },
+    async (_source, target) => { reopened.push(target.modelId); });
+  try {
+    const restoring = restore!();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    useViewerStore.setState({ loadCancelSeq: useViewerStore.getState().loadCancelSeq + 1 });
+    await restoring; // settles although the free never comes
+    assert.deepEqual(reopened, []);
+  } finally { store.setError(null); store.clearAllModels(); }
+});

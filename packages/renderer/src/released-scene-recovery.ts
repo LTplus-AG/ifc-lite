@@ -98,13 +98,13 @@ export async function recoverReleasedScene(
     await host.initOnce(generation, { clearDeviceLost: false, publishReady: false });
     if (pointCloudOptions) host.pointCloudRenderer?.setOptions(pointCloudOptions);
     if (superseded()) return invalidated();
-    if (!current()) return failed(new Error('Replacement GPU device was lost during initialization'));
+    if (!current()) return failed(new Error('Replacement GPU device was lost, or the scene changed, during initialization'));
     let pipeline = host.pipeline;
     if (!pipeline) throw new Error('Replacement render pipeline was not initialized');
     if (host.recovery.quantizedBatchesRequested) {
       const quantized = await pipeline.ensureQuantizedPipelines();
       if (superseded() || host.pipeline !== pipeline) return invalidated();
-      if (!current()) return failed(new Error('Replacement GPU device was lost during quantized pipeline validation'));
+      if (!current()) return failed(new Error('Replacement GPU device was lost, or the scene changed, during quantized pipeline validation'));
       scene.setQuantizedBatches(quantized);
       pipeline = host.pipeline;
     }

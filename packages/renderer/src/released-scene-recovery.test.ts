@@ -227,7 +227,7 @@ describe('released scene device recovery (#10264)', () => {
   });
 
   for (const change of ['removal', 'clear'] as const) {
-    it(`a template ${change} while the replacement device initializes: the captured membership is stale, so no restage and no readiness`, async () => {
+    it(`#10937 a template ${change} while the replacement device initializes: the captured membership is stale, so no restage and no readiness`, async () => {
       const { renderer } = lostReleasedRenderer();
       const scene = renderer.getScene();
       (scene as unknown as { getInstancedModelIndices: () => number[] }).getInstancedModelIndices = () => [0, 2];

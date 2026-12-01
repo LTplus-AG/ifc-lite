@@ -323,22 +323,18 @@ export function createIo({ repo, cwd = process.cwd(), cache = null, now = () => 
   }
 
   /**
-   * Open, labelled, non-draft PRs on main, with their head SHA. `capped`:
-   * the list reached the limit, so a PR may be missing from it and the
-   * sweep that read it is not complete (see saveCache in ci-base-stale.mjs).
+   * Open, non-draft PRs on main with any of `labels` and their head SHA,
+   * one `gh pr list` per label (repeated --label ANDs) merged by number.
+   * `capped`: a list hit the limit, so a PR may be missing and the sweep is
+   * not complete (see saveCache in ci-base-stale.mjs).
    */
   function queueCandidates(labels) {
-    // `gh pr list --label` ANDs repeated labels, so ask once per label and
-    // merge by PR number; any list at its limit marks the whole sweep capped.
     const byNumber = new Map();
     let capped = false;
     for (const label of [labels].flat()) {
       spend(`open PRs labelled ${label}`);
-      const list = ghCall(
-        ['pr', 'list', '--repo', repo, '--label', label, '--state', 'open', '--base', 'main', '--limit', String(CANDIDATE_LIMIT), '--json', 'number,headRefOid,isDraft,isCrossRepository,baseRefName'],
-        `open PRs labelled ${label}`,
-      );
-      const found = candidateList(list);
+      const args = ['pr', 'list', '--repo', repo, '--label', label, '--state', 'open', '--base', 'main', '--limit', String(CANDIDATE_LIMIT), '--json', 'number,headRefOid,isDraft,isCrossRepository,baseRefName'];
+      const found = candidateList(ghCall(args, `open PRs labelled ${label}`));
       capped ||= found.capped;
       for (const pr of found.prs) if (!byNumber.has(pr.number)) byNumber.set(pr.number, pr);
     }

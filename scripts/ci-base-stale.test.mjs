@@ -784,17 +784,20 @@ ct('io: a candidate list at the limit is reported as capped', () => {
   assert.equal(candidateList(many.slice(1)).capped, false);
 });
 
+// The value after `--label` in a gh argv.
+const labelArg = (args) => args[args.findIndex((a) => a === '--label') + 1];
+
 ct('io: queueCandidates asks once per label, merges by PR number and caps if any list is capped', () => {
   const calls = [];
   const pr = (number, extra = {}) => ({ number, headRefOid: `h${number}`, isDraft: false, isCrossRepository: false, ...extra });
   const lists = { queue: [pr(1), pr(2, { isDraft: true })], 'mergify-trial': [pr(1), pr(3)] };
-  const io = createIo({ repo: 'o/r', gh: (args) => { calls.push(args[args.indexOf('--label') + 1]); return lists[args[args.indexOf('--label') + 1]]; } });
+  const io = createIo({ repo: 'o/r', gh: (args) => { calls.push(labelArg(args)); return lists[labelArg(args)]; } });
   const found = io.queueCandidates(['queue', 'mergify-trial']);
   assert.deepEqual(calls, ['queue', 'mergify-trial']);
   assert.deepEqual(found.prs.map((p) => p.number), [1, 3], 'a PR carrying both labels is judged once; drafts are dropped');
   assert.equal(found.capped, false);
   const big = Array.from({ length: CANDIDATE_LIMIT }, (_, i) => pr(i + 10));
-  const capped = createIo({ repo: 'o/r', gh: (args) => (args[args.indexOf('--label') + 1] === 'queue' ? [] : big) }).queueCandidates(['queue', 'mergify-trial']);
+  const capped = createIo({ repo: 'o/r', gh: (args) => (labelArg(args) === 'queue' ? [] : big) }).queueCandidates(['queue', 'mergify-trial']);
   assert.equal(capped.capped, true);
 });
 

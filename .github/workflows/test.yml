@@ -4689,24 +4689,6 @@ jobs:
     with:
       batch: true
 
-  # QUEUE_REF_CI OFF: the one job a `queue/**` push runs while the switch is not
-  # `on`. It tests nothing and says so; `changes` and the aggregate are skipped,
-  # so no `Build + WASM + Rust + Node` success and no tested-tree artifact exist
-  # for the commit, and neither push replay nor native-adapter reuse can take
-  # this run as evidence. Not in the aggregate's `needs:` (no pull_request runs it).
-  queue-ref-ci-off:
-    name: Queue ref CI off (nothing tested)
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/') && vars.QUEUE_REF_CI != 'on'
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    permissions: {}
-    steps:
-      - name: Report that no lane ran
-        run: |
-          msg="QUEUE_REF_CI is not 'on': this queue/** push ran no lane, and its commit is untested."
-          echo "::notice::${msg}"
-          echo "${msg}" >> "$GITHUB_STEP_SUMMARY"
-
   test:
     name: Build + WASM + Rust + Node
     needs: [changes, build, revert-oracle, typecheck, lint, node-guards, scripts-tests, node-tests, provenance-tests, viewer-tests, viewer-e2e, rust-tests, rust-retained, rust-full, rust-semver, geometry-census, csg-accept-gates, plato-check, docs-checks, docs-site, agents-md, license-headers, silent-revert, native-instructions, perf-ratchet, release-pr, native-adapter, native-adapter-reuse, native-adapter-verdict]
@@ -4985,3 +4967,21 @@ jobs:
         run: |
           echo "native adapter: ${NATIVE_ADAPTER_RESULT} on native inputs ${INPUTS_HASH}"
           [ "$NATIVE_ADAPTER_RESULT" = success ]
+
+  # QUEUE_REF_CI OFF: the one job a `queue/**` push runs while the switch is not
+  # `on`. It tests nothing and says so; `changes` and the aggregate are skipped,
+  # so no `Build + WASM + Rust + Node` success and no tested-tree artifact exist
+  # for the commit, and neither push replay nor native-adapter reuse can take
+  # this run as evidence. Not in the aggregate's `needs:` (no pull_request runs it).
+  queue-ref-ci-off:
+    name: Queue ref CI off (nothing tested)
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/') && vars.QUEUE_REF_CI != 'on'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Report that no lane ran
+        run: |
+          msg="QUEUE_REF_CI is not 'on': this queue/** push ran no lane, and its commit is untested."
+          echo "::notice::${msg}"
+          echo "${msg}" >> "$GITHUB_STEP_SUMMARY"

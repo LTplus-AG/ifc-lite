@@ -11,8 +11,9 @@
  * `scripts/single-load-path-reviewed-files.txt` calls an IFC/IFCX parser entry
  * point: `new IfcParser(`, `new ColumnarParser(`, `.parseColumnar(`,
  * `parseModel(`, `parseAuto(`, `parseIfcx(`, `parseFederatedIfcx(`,
- * `parseIfcxViewerModel(`. A listed file that no longer calls one is stale and
- * fails too, so the list only shrinks.
+ * `parseIfcxViewerModel(`. Each row carries the file's reviewed call count: a
+ * new call in a listed file fails the same way, and a count above the file's
+ * real calls is stale and fails too, so the list only shrinks.
  *
  * Stated holes: it cannot tell a load from a non-load parse, which is why the
  * list carries a reviewed reason per file; and the decoders of other formats
@@ -42,11 +43,11 @@ for (const path of files) {
 const reviewed = parseReviewedList(readFileSync(join(ROOT, REVIEWED), 'utf8'));
 const { unreviewed, stale } = judgeSingleLoadPath(hitsByFile, reviewed);
 for (const site of unreviewed) console.error(`unreviewed parser entry call: ${site}`);
-for (const path of stale) console.error(`stale ${REVIEWED} row (no parser entry call left, or file gone): ${path}`);
+for (const path of stale) console.error(`stale ${REVIEWED} row: ${path}`);
 if (unreviewed.length > 0) {
   console.error(`Load models through useIfcLoader.loadFile(file, target), never a second parse-and-publish pipeline. `
-    + `If this parse is not a model load (an export round-trip, a validation worker, a scratch re-parse), add the file to ${REVIEWED} with that reason.`);
+    + `If this parse is not a model load (an export round-trip, a validation worker, a scratch re-parse), add or raise the file's row in ${REVIEWED} with that reason.`);
 }
-if (stale.length > 0) console.error(`Remove the stale rows from ${REVIEWED}.`);
+if (stale.length > 0) console.error(`Lower or delete the stale rows in ${REVIEWED}.`);
 if (unreviewed.length > 0 || stale.length > 0) process.exitCode = 1;
 else console.log(`check-single-load-path: OK (${files.length} viewer production files, ${hitsByFile.size} reviewed files call a parser entry point)`);

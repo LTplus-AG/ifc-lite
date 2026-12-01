@@ -18,28 +18,30 @@ test('#12216 every parser entry point is detected, by constructor, function and 
   assert.deepEqual(calls(`
     const a = new IfcParser();
     const b = new ColumnarParser(x);
+    const c = new parserModule.IfcParser();
     await worker.parseColumnar(buffer);
     await parseModel(buffer); await parseAuto(buffer);
     await parseIfcx(buffer); await parseFederatedIfcx(buffers);
     await parseIfcxViewerModel(buffer);
     await ingest.parseIfcxViewerModel(buffer);
-  `), ['.parseColumnar(', '.parseIfcxViewerModel(', 'new ColumnarParser(', 'new IfcParser(',
-    'parseAuto(', 'parseFederatedIfcx(', 'parseIfcx(', 'parseIfcxViewerModel(', 'parseModel(']);
+    await ifcx.parseIfcx(buffer);
+    await deps.parseIfcx(buffer);
+  `), ['.parseColumnar(', '.parseIfcx(', '.parseIfcx(', '.parseIfcxViewerModel(', 'new ColumnarParser(', 'new IfcParser(',
+    'new IfcParser(', 'parseAuto(', 'parseFederatedIfcx(', 'parseIfcx(', 'parseIfcxViewerModel(', 'parseModel(']);
 });
 
-test('#12216 comments, strings, type references and the injected collab dep do not count', () => {
+test('#12216 comments, strings and type references do not count', () => {
   assert.deepEqual(calls(`
     // new IfcParser().parseColumnar(buffer)
     const s = 'parseIfcx(buffer)';
     type P = typeof parseFederatedIfcx;
     import { IfcParser } from '@ifc-lite/parser';
-    const payload = await deps.parseIfcx(buffer);
   `), []);
 });
 
-test('#12216 tsx files parse, and the hit carries its line', () => {
-  const hits = lib().scanParserEntryCalls('apps/viewer/src/x.tsx', 'const v = <div />;\nconst s = new IfcParser();');
-  assert.deepEqual(hits, [{ line: 2, call: 'new IfcParser(' }]);
+test('#12216 tsx files parse, and a method hit carries the line of the method name', () => {
+  const hits = lib().scanParserEntryCalls('apps/viewer/src/x.tsx', 'const v = <div />;\nconst s = new IfcParser();\nawait worker\n  .ready()\n  .parseColumnar(b);');
+  assert.deepEqual(hits, [{ line: 2, call: 'new IfcParser(' }, { line: 5, call: '.parseColumnar(' }]);
 });
 
 test('#12216 only viewer production files are gated', () => {
@@ -48,28 +50,42 @@ test('#12216 only viewer production files are gated', () => {
     assert.equal(isViewerProductionFile(path), true, path);
   }
   for (const path of ['apps/viewer/src/lib/a.test.ts', 'apps/viewer/src/B.spec.tsx', 'apps/viewer/src/x.d.ts',
-    'apps/viewer/src/test/fixture.ts', 'apps/viewer/src/lib/__fixtures__/m.ts', 'apps/viewer/src/lib/a.test-support.ts',
-    'apps/viewer/src/lib/a.fixture.ts', 'apps/viewer/src/test/a.harness.tsx', 'apps/viewer/src/styles.css']) {
+    'apps/viewer/src/test/fixture.ts', 'apps/viewer/src/lib/__fixtures__/m.ts', 'apps/viewer/src/i18n/__tests__/helper.ts',
+    'apps/viewer/src/lib/a.test-support.ts', 'apps/viewer/src/lib/a.fixture.ts', 'apps/viewer/src/test/a.harness.tsx',
+    'apps/viewer/src/styles.css']) {
     assert.equal(isViewerProductionFile(path), false, path);
   }
 });
 
-test('#12216 an unreviewed file fails with its call sites; a reviewed one passes; a row with no call left is stale', () => {
+test('#12216 calls must equal the reviewed count: a new file or an extra call fails, a lower count is stale', () => {
   const { judgeSingleLoadPath, parseReviewedList } = lib();
+  const call = (line) => ({ line, call: 'new IfcParser(' });
   const hits = new Map([
-    ['apps/viewer/src/hooks/useIfcLoader.ts', [{ line: 10, call: 'new IfcParser(' }]],
-    ['apps/viewer/src/lib/new-pipeline.ts', [{ line: 3, call: 'parseIfcx(' }]],
+    ['apps/viewer/src/hooks/useIfcLoader.ts', [call(10)]],
+    ['apps/viewer/src/hooks/useIfcFederation.ts', [call(4), call(9)]],
+    ['apps/viewer/src/lib/new-pipeline.ts', [call(3)]],
+    ['apps/viewer/src/lib/shrunk.ts', [call(1)]],
   ]);
-  const reviewed = parseReviewedList('# header\napps/viewer/src/hooks/useIfcLoader.ts  # loadFile itself\napps/viewer/src/lib/gone.ts  # was an export re-parse\n');
+  const reviewed = parseReviewedList(`# header
+1 apps/viewer/src/hooks/useIfcLoader.ts  # loadFile itself
+1 apps/viewer/src/hooks/useIfcFederation.ts  # known second pipeline
+2 apps/viewer/src/lib/shrunk.ts  # export re-parse
+1 apps/viewer/src/lib/gone.ts  # was an export re-parse
+`);
   assert.deepEqual(judgeSingleLoadPath(hits, reviewed), {
-    unreviewed: ['apps/viewer/src/lib/new-pipeline.ts:3: parseIfcx('],
-    stale: ['apps/viewer/src/lib/gone.ts'],
+    unreviewed: [
+      'apps/viewer/src/hooks/useIfcFederation.ts: 2 call(s), 1 reviewed (4: new IfcParser(, 9: new IfcParser()',
+      'apps/viewer/src/lib/new-pipeline.ts: 1 call(s), 0 reviewed (3: new IfcParser()',
+    ],
+    stale: ['apps/viewer/src/lib/shrunk.ts: 1 call(s), row says 2', 'apps/viewer/src/lib/gone.ts: 0 call(s), row says 1'],
   });
 });
 
-test('#12216 a reviewed row needs a reason and may appear once', () => {
+test('#12216 a reviewed row needs a count and a reason, and may appear once', () => {
   const { parseReviewedList } = lib();
-  assert.throws(() => parseReviewedList('apps/viewer/src/lib/a.ts\n'), /expected "<path>  # <reason>"/);
-  assert.throws(() => parseReviewedList('apps/viewer/src/lib/a.ts  #\n'), /expected/);
-  assert.throws(() => parseReviewedList('a.ts  # one\na.ts  # two\n'), /duplicate row a\.ts/);
+  assert.throws(() => parseReviewedList('apps/viewer/src/lib/a.ts  # reason\n'), /expected "<count> <path>  # <reason>"/);
+  assert.throws(() => parseReviewedList('1 apps/viewer/src/lib/a.ts\n'), /expected/);
+  assert.throws(() => parseReviewedList('1 apps/viewer/src/lib/a.ts  #\n'), /expected/);
+  assert.throws(() => parseReviewedList('0 apps/viewer/src/lib/a.ts  # none\n'), /expected/);
+  assert.throws(() => parseReviewedList('1 a.ts  # one\n2 a.ts  # two\n'), /duplicate row a\.ts/);
 });

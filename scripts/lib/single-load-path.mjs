@@ -12,16 +12,21 @@ import ts from 'typescript';
 
 const CONSTRUCTORS = new Set(['IfcParser', 'ColumnarParser']);
 const FUNCTIONS = new Set(['parseModel', 'parseAuto', 'parseIfcx', 'parseFederatedIfcx', 'parseIfcxViewerModel']);
-// `x.parseIfcx(` is the injected collab dependency; its wiring site calls `parseIfcxViewerModel(`.
 const METHODS = new Set([...FUNCTIONS, 'parseColumnar']);
-METHODS.delete('parseIfcx');
-const MENTIONS = new RegExp(`\\b(?:${[...CONSTRUCTORS, ...METHODS, ...FUNCTIONS].join('|')})\\b`);
+const MENTIONS = new RegExp(`\\b(?:${[...CONSTRUCTORS, ...METHODS].join('|')})\\b`);
 
 /** Test code, fixtures and harnesses may parse freely; only production files are gated. */
 export function isViewerProductionFile(path) {
   return /\.tsx?$/.test(path)
     && !/(?:\.test|\.spec|\.d|\.test-support|\.fixture|\.harness)\.tsx?$/.test(path)
-    && !/\/(?:test|__fixtures__)\//.test(path);
+    && !/\/(?:test|__tests__|__fixtures__)\//.test(path);
+}
+
+/** `Name` or `ns.Name`, the callee shapes a named or namespace/dynamic import produces. */
+function calleeName(node) {
+  if (ts.isIdentifier(node)) return { name: node.text, at: node, member: false };
+  if (ts.isPropertyAccessExpression(node)) return { name: node.name.text, at: node.name, member: true };
+  return null;
 }
 
 /** @returns {{ line: number, call: string }[]} */
@@ -31,12 +36,10 @@ export function scanParserEntryCalls(path, text) {
   const hits = [];
   const hit = (node, call) => hits.push({ line: source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1, call });
   const visit = (node) => {
-    if (ts.isNewExpression(node) && ts.isIdentifier(node.expression) && CONSTRUCTORS.has(node.expression.text)) {
-      hit(node, `new ${node.expression.text}(`);
-    } else if (ts.isCallExpression(node)) {
-      const callee = node.expression;
-      if (ts.isIdentifier(callee) && FUNCTIONS.has(callee.text)) hit(node, `${callee.text}(`);
-      else if (ts.isPropertyAccessExpression(callee) && METHODS.has(callee.name.text)) hit(node, `.${callee.name.text}(`);
+    const callee = (ts.isNewExpression(node) || ts.isCallExpression(node)) ? calleeName(node.expression) : null;
+    if (callee && ts.isNewExpression(node) && CONSTRUCTORS.has(callee.name)) hit(callee.at, `new ${callee.name}(`);
+    else if (callee && ts.isCallExpression(node) && (callee.member ? METHODS : FUNCTIONS).has(callee.name)) {
+      hit(callee.at, `${callee.member ? '.' : ''}${callee.name}(`);
     }
     ts.forEachChild(node, visit);
   };
@@ -45,34 +48,42 @@ export function scanParserEntryCalls(path, text) {
 }
 
 /**
- * Rows are `<repo path>  # <reason>`; `#` lines are comments. A row without a
- * reason is rejected, since the reason is the review.
- * @returns {Set<string>} reviewed paths
+ * Rows are `<count> <repo path>  # <reason>`; `#` lines are comments. A row
+ * without a reason is rejected, since the reason is the review.
+ * @returns {Map<string, number>} reviewed path -> reviewed call count
  */
 export function parseReviewedList(text) {
-  const rows = new Set();
+  const rows = new Map();
   for (const [index, raw] of text.split(/\r?\n/).entries()) {
     const line = raw.trim();
     if (!line || line.startsWith('#')) continue;
-    const match = /^(\S+)\s+#\s*\S/.exec(line);
-    if (!match) throw new Error(`single-load-path reviewed list line ${index + 1}: expected "<path>  # <reason>", got "${line}"`);
-    if (rows.has(match[1])) throw new Error(`single-load-path reviewed list: duplicate row ${match[1]}`);
-    rows.add(match[1]);
+    const match = /^([1-9]\d*)\s+(\S+)\s+#\s*\S/.exec(line);
+    if (!match) throw new Error(`single-load-path reviewed list line ${index + 1}: expected "<count> <path>  # <reason>", got "${line}"`);
+    if (rows.has(match[2])) throw new Error(`single-load-path reviewed list: duplicate row ${match[2]}`);
+    rows.set(match[2], Number(match[1]));
   }
   return rows;
 }
 
 /**
+ * A file's calls must equal its reviewed count: more is an unreviewed call,
+ * fewer (or a row for a file with none) is a stale row to lower or delete.
  * @param {Map<string, {line: number, call: string}[]>} hitsByFile production files with at least one call
- * @param {Set<string>} reviewed
+ * @param {Map<string, number>} reviewed
  * @returns {{ unreviewed: string[], stale: string[] }}
  */
 export function judgeSingleLoadPath(hitsByFile, reviewed) {
   const unreviewed = [];
   for (const [path, hits] of hitsByFile) {
-    if (reviewed.has(path)) continue;
-    for (const { line, call } of hits) unreviewed.push(`${path}:${line}: ${call}`);
+    const allowed = reviewed.get(path) ?? 0;
+    if (hits.length <= allowed) continue;
+    const sites = hits.map(({ line, call }) => `${line}: ${call}`).join(', ');
+    unreviewed.push(`${path}: ${hits.length} call(s), ${allowed} reviewed (${sites})`);
   }
-  const stale = [...reviewed].filter((path) => !hitsByFile.has(path));
+  const stale = [];
+  for (const [path, allowed] of reviewed) {
+    const count = hitsByFile.get(path)?.length ?? 0;
+    if (count < allowed) stale.push(`${path}: ${count} call(s), row says ${allowed}`);
+  }
   return { unreviewed, stale };
 }

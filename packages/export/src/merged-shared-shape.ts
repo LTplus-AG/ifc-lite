@@ -30,10 +30,13 @@
  */
 
 import type { IfcDataStore } from '@ifc-lite/parser';
-import { PRODUCT_TYPES } from './entity-type-sets.js';
+import { stepStringLiteralEnd } from '@ifc-lite/encoding';
+import { getProductTypes } from './entity-type-sets.js';
 import { WCS_TOLERANCE_M, unitScalesEqual } from './merged-context.js';
 import { decodeEntity } from './merged-subcontext.js';
 import { readStepSlots, replaceStepArgument, splitTopLevelStepArguments } from './step-argument-parser.js';
+import { withoutComments } from './step-comment-skip.js';
+import { isStepSpaceCode } from './step-slot-grammar.js';
 
 /** `IfcProduct.ObjectPlacement` and `.Representation`, the same slots in IFC2X3, IFC4 and IFC4X3. */
 const PLACEMENT_SLOT = 5;
@@ -80,7 +83,8 @@ const IDENTITY: Frame = { o: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1]
 function recordOf(ds: IfcDataStore, id: number): Rec | null {
   const text = decodeEntity(ds, id);
   const parsed = text === null ? null : readStepSlots(text);
-  return parsed === null ? null : { type: parsed.type, slots: parsed.slots.map(slot => slot.trim()) };
+  // Comments go here, once, so every `$`, `#N` and number test below reads the bare token.
+  return parsed === null ? null : { type: parsed.type, slots: parsed.slots.map(withoutComments) };
 }
 
 const refOf = (raw: string | undefined): number | null => {
@@ -164,7 +168,7 @@ function digest(text: string): string {
   return (a >>> 0).toString(16).padStart(8, '0') + (b >>> 0).toString(16).padStart(8, '0');
 }
 
-/** A record's content as a key: type and slots, numbers canonical, each reference replaced by its target's key. */
+/** A record's content as a key: type and slots, numbers canonical, comments and spacing outside literals dropped, each reference replaced by its target's key. */
 function contentKey(ds: IfcDataStore, id: number, depth = 0): string {
   let memo = keys.get(ds);
   if (memo === undefined) keys.set(ds, memo = new Map());
@@ -184,10 +188,13 @@ function slotKey(ds: IfcDataStore, slot: string, depth: number): string {
   for (let i = 0; i < slot.length;) {
     const c = slot[i];
     if (c === "'") {
-      let j = i + 1;
-      while (j < slot.length && !(slot[j] === "'" && slot[j + 1] !== "'")) j += slot[j] === "'" ? 2 : 1;
-      out += slot.slice(i, j + 1);
-      i = j + 1;
+      // A literal is kept exactly, its spaces included; outside one, spacing is not content.
+      const end = stepStringLiteralEnd(slot, i);
+      const stop = end === -1 ? slot.length : end;
+      out += slot.slice(i, stop);
+      i = stop;
+    } else if (isStepSpaceCode(slot.charCodeAt(i))) {
+      i++;
     } else if (c === '#' && /\d/.test(slot[i + 1] ?? '')) {
       let j = i + 1;
       while (/\d/.test(slot[j] ?? '')) j++;
@@ -233,7 +240,7 @@ export class SharedProductShapes {
       if (prior === undefined || prior.modelId === undefined || prior.localId === undefined || prior.metres === undefined || plan.sharedRemap.get(id) !== prior.finalId) continue;
       if (input.included !== null && !input.included.has(id)) continue; // not written, so nothing of it is unused
       const later = recordOf(model.dataStore, id);
-      if (later === null || !PRODUCT_TYPES.has(later.type) || later.slots.length <= REPRESENTATION_SLOT) continue;
+      if (later === null || !getProductTypes().has(later.type) || later.slots.length <= REPRESENTATION_SLOT) continue;
       const kept = this.keptOf(prior as Required<EmittedRecord>);
       if (kept === null) continue;
       const lateRep = later.slots[REPRESENTATION_SLOT], latePlacement = later.slots[PLACEMENT_SLOT];
@@ -258,7 +265,7 @@ export class SharedProductShapes {
     const known = this.kept.get(prior.finalId);
     if (known !== undefined) return known;
     const ds = this.stores.get(prior.modelId), record = ds === undefined ? null : recordOf(ds, prior.localId);
-    if (ds === undefined || record === null || !PRODUCT_TYPES.has(record.type) || record.slots.length <= REPRESENTATION_SLOT) return null;
+    if (ds === undefined || record === null || !getProductTypes().has(record.type) || record.slots.length <= REPRESENTATION_SLOT) return null;
     const kept: Kept = {
       repSet: record.slots[REPRESENTATION_SLOT] !== '$', placementSet: record.slots[PLACEMENT_SLOT] !== '$',
       rep: this.owned(ds, record.slots[REPRESENTATION_SLOT], prior.metres), placement: this.owned(ds, record.slots[PLACEMENT_SLOT], prior.metres),
@@ -286,6 +293,8 @@ export class SharedProductShapes {
     const { model, plan } = input;
     // Only the unified contexts: a shape in a context the merge kept apart would sit in another frame.
     const representations = [...(recordOf(model.dataStore, rep.id)?.slots[2] ?? '').matchAll(/#(\d+)/g)].map(match => Number(match[1]));
+    // No representation read means no context checked: refuse rather than call it safe.
+    if (representations.length === 0) return null;
     for (const n of representations) {
       const context = refOf(recordOf(model.dataStore, n)?.slots[0]);
       if (context === null || !plan.sharedRemap.has(context)) return null;

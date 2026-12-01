@@ -223,6 +223,31 @@ describe('the kept product adopts the repeat\'s shape (#12265)', () => {
   });
 });
 
+describe('a comment around a slot token does not change what it reads (#12265)', () => {
+  const edit = (lines: string[], id: string, from: string, to: string) => lines.map(line => (line.startsWith(`#${id}=`) ? line.replace(from, to) : line));
+
+  it('adopts a shape whose reference is wrapped in comments', async () => {
+    const repeat = edit(file({ height: 3 }), '40', ',#30,#50,', ',/* at */ #30 /* here */,/* shape */ #50 /* end */,');
+    const { content, warnings } = await merge([{ height: null }, repeat]);
+    expect(wall(content)).toMatchObject({ height: 3, at: [0, 0, 0] });
+    expect(warnings).toEqual([]);
+  });
+
+  it('reads a commented `$` as no shape on the kept product', async () => {
+    const kept = edit(file({ height: null }), '40', ',#30,$,', ',#30,/* none */ $,');
+    const { content } = await merge([kept, { height: 3 }]);
+    expect(wall(content).height).toBe(3);
+  });
+});
+
+describe('a repeat whose shape cannot be checked is not adopted (#12265)', () => {
+  it('refuses a shape with no representation to check the context of', async () => {
+    const empty = file({ height: 3 }).map(line => (line.startsWith('#50=') ? '#50=IFCPRODUCTDEFINITIONSHAPE($,$,());' : line));
+    const { content } = await merge([{ height: null }, empty]);
+    expect(wall(content).height).toBeNull();
+  });
+});
+
 describe('a shared record that cannot take a shape is left alone (#12265)', () => {
   it('does not patch a product type that is not a product (the kept record is a wall type)', async () => {
     const type = file({ at: null }).map(line => (line.startsWith('#40=') ? `#40=IFCWALLTYPE('${WALL}',$,'T',$,$,$,$,$,$,.STANDARD.);` : line));
@@ -284,6 +309,16 @@ describe('a repeat that differs and goes unused is reported once (#12265)', () =
   it('does not warn when the shapes are equal by content, ids and number spelling aside', async () => {
     const { warnings } = await merge([{ height: 3 }, { height: 3, width: '1.0' }]);
     expect(warnings).toEqual([]);
+  });
+
+  it('does not warn when the shapes differ only in spacing and comments outside literals', async () => {
+    const spaced = file({ height: 3 }).map(line => (line.startsWith('#54=') ? '#54=IFCDIRECTION(( 0., /* up */ 0.,\t1. ));' : line));
+    expect((await merge([{ height: 3 }, spaced])).warnings).toEqual([]);
+  });
+
+  it('warns when the shapes differ only in spacing inside a string literal', async () => {
+    const spaced = file({ height: 3 }).map(line => (line.startsWith('#51=') ? line.replace("'SweptSolid'", "'Swept Solid'") : line));
+    expect((await merge([{ height: 3 }, spaced])).warnings).toHaveLength(1);
   });
 
   it('does not warn when the repeat has no shape or no placement of its own', async () => {

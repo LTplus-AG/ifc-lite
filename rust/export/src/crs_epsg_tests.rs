@@ -312,4 +312,7 @@ fn inputs_that_gave_a_wrong_code_give_none() {
     let got = crs(["Grid", "urn:ogc:def:crs:EPSG: retired grid, see code:21781", "", "EPSG", "2056"]).epsg().unwrap();
     assert_eq!((got.code, got.overruled.len()), (2056, 0));
     assert_eq!(crs(["Grid", "urn:ogc:def:crs:EPSG:9.9.1:2056", "", "", ""]).epsg().unwrap().code, 2056);
+    // The same remark in a Name, whose code would win: no code (main: 21781).
+    let got = crs(["urn:ogc:def:crs:EPSG:2056 (was:21781)", "", "", "EPSG", "2056"]).epsg().unwrap();
+    assert_eq!((got.code, got.from_name), (2056, false));
 }

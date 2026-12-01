@@ -255,10 +255,11 @@ fn identifier(text: &str, anchored: bool) -> Option<(u32, bool)> {
         }
         // `crs:EPSG:<version>:<code>`: the version may be empty (`EPSG::2056`),
         // given (`EPSG:0:2056`, `EPSG:9.9.1:2056`) or left out (`EPSG:2056`).
-        // In a Description or MapZone the version must be one, not a remark.
+        // The version must be one, not a remark (`EPSG:2056 (was:21781)`
+        // would otherwise read the remark's 21781).
         let rest = &lower[at + "crs:epsg:".len()..];
         let (version, code) = rest.split_once(':').unwrap_or(("", rest));
-        if anchored && !version.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+        if !version.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
             return None;
         }
         return code_at(code, anchored);

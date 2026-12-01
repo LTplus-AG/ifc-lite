@@ -1204,6 +1204,11 @@ and the same rules as [map units](#map-units-for-interoperability). Coordinates 
 for a metric map unit (in the map unit itself, with a warning, otherwise) and
 `metadata.referenceSystem` is `https://www.opengis.net/def/crs/EPSG/0/<code>`. A compound code
 (`EPSG:2056+5728`, or a compound OGC URN whose first part is EPSG) writes its horizontal code with a warning.
+A compound OGC URN gives its first, horizontal component: `urn:ogc:def:crs,crs:EPSG::2056,crs:EPSG::5728`
+is EPSG:2056. Earlier versions wrote the last, vertical component (EPSG:5728) as the map CRS. A
+compound URN whose horizontal component is not EPSG, such as
+`urn:ogc:def:crs,crs:IGNF::LAMB93,crs:EPSG::5720`, states no code, and the warning says so; earlier
+versions claimed the vertical EPSG:5720.
 
 #### Reading the EPSG code
 

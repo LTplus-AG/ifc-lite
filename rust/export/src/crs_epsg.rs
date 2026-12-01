@@ -59,6 +59,7 @@ struct Reading<'a> {
 /// Why a place states no code.
 enum Note<'a> {
     BareName(&'a str),
+    CompoundNotEpsg(&'a str),
     ZoneNotCode(&'a str),
     UtmZone(&'a str),
     UtmNoDatum,
@@ -72,6 +73,7 @@ enum Note<'a> {
 impl std::fmt::Display for Note<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::CompoundNotEpsg(name) => write!(f, "Name '{name}' is a compound URN whose first (horizontal) component is not an EPSG CRS; its EPSG component is the vertical CRS, which is not a map CRS"),
             Self::BareName(name) => write!(f, "Name '{name}' is a bare number and neither MapProjection nor Description says it is an EPSG code"),
             Self::ZoneNotCode(zone) => write!(f, "MapProjection is 'EPSG' but MapZone '{zone}' is not a code"),
             Self::UtmZone(zone) => write!(f, "MapProjection is UTM but zone '{zone}' is not an unsigned zone number with hemisphere N or S"),
@@ -146,6 +148,8 @@ impl CrsDeclaration {
         let named = explicit_code(&self.name);
         if let Some((code, plus)) = named {
             add(code, "Name", plus);
+        } else if self.name.trim().to_ascii_lowercase().starts_with("urn:ogc:def:crs,") {
+            notes.push(Note::CompoundNotEpsg(&self.name));
         } else if let Some(code) = positive(&self.name) {
             if is_epsg(self.map_projection.as_deref()) || says_epsg(self.description.as_deref()) {
                 add(code, "Name, with MapProjection or Description 'EPSG'", false);

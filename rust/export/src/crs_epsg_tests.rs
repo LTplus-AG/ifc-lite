@@ -273,3 +273,11 @@ fn coderabbit_cli_findings() {
     assert_eq!(crs(["Grid", "", "", "", "EPSG:2056+EPSG:5728"]).epsg().map(|e| (e.code, e.compound)), Ok((2056, true)));
     assert!(crs(["Grid", "urn:ogc:def:crs,crs:EPSG::2056,crs:EPSG::junk", "", "", ""]).epsg().is_err());
 }
+
+/// #12200: a compound URN whose horizontal part is not EPSG states no code,
+/// and the reason says why (main read its vertical EPSG:5720 as the map CRS).
+#[test]
+fn a_compound_urn_led_by_another_authority_says_why_it_states_no_code() {
+    let err = crs(["urn:ogc:def:crs,crs:IGNF::LAMB93,crs:EPSG::5720", "", "", "", ""]).epsg().unwrap_err();
+    assert!(err.contains("compound URN whose first (horizontal) component is not an EPSG CRS"), "{err}");
+}

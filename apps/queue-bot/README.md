@@ -13,6 +13,7 @@ Nothing here is deployed or switched on. `.github/queue-bot.yml` is inert, and M
 | C-3 | `src/core/plan.ts`, `plan-batches.ts`, `plan-context.ts`, `order.ts`, `glob.ts` | The state machine. |
 | C-3 | `src/core/memory.ts` | Pure reducers for outcomes that only the runtime learns. |
 | C-4 | `src/core/classify.ts` | Maps a failed job to `pr`, `flake-suspect`, `infra` or `unknown`. |
+| C-5 | `src/core/plan-failure.ts`, `plan-eject.ts` | Failure policy: rerun a flake suspect once, infra circuit breaker, `classify_unknown` decision, eject a real failure. |
 
 `src/core` is pure: it does no network calls and uses no GitHub client and no Cloudflare APIs.
 The GitHub side lives in `src/github/` (client, tree builder, merge path). It comes in a separate PR stacked on this one.
@@ -98,6 +99,18 @@ ifc-lite is public, so a push ruleset cannot block changes to `.github/workflows
   - `grokRun` is null, meaning the comment carries no hidden `<!-- grok-bot-run: ... -->` marker;
   - `atHeadSha` equals the current head, meaning the comment came after that head was pushed. A later push voids it.
 - **Not here.** Reading the comment from GitHub is the GitHub layer's job, and parsing the command is C-6. `src/core` only consumes the field.
+- **Tested end to end** through `runTick` (step, journal, apply against a fake GitHub) in `test/runtime/workflow-gate.test.ts`. The live sandbox cannot exercise it: its push ruleset blocks workflow edits and the App has no `workflows` permission.
+
+### Review signal
+
+Readiness reads what Mergify gates on today (`.mergify.yml` `merge_protections_settings.auto_merge_conditions`): `PR review signal` green, zero unresolved review threads, and `PR viewer selection` neither failing nor pending. `CLA` and `PR review signal` are `readiness.required_pr_checks`; both are also required by the `main` ruleset.
+
+`readiness.require_review_posted_at_head` (optional, default `false`) additionally waits for the `Review posted` check run (job `review-posted` in `.github/workflows/claude-review.yml`) to be green on the PR's current head. It is off on ifc-lite because Mergify does not require it either; turn it on to make the queue stricter than Mergify. The check is bound to the head because it is read from the head commit's `statusCheckRollup` and a rollup for any other commit is ignored.
+
+Verified read-only against ifc-lite PRs #12207, #12190 and #12193 (2026-12-01): `Review posted`, `PR review signal` and `Claude review` are check runs on the head sha from `github-actions`. Two findings changed the reader:
+
+- `CLA` reports two check runs on every head, one `SKIPPED` and one `SUCCESS`. Duplicates fold to the worst state, and `skipped` now ranks below `success`, so a skipped duplicate no longer hides the success (before, no ifc-lite PR could ever become ready). `skipped` alone is still not green.
+- Heads carry 120 to 180 check contexts, more than the query's first page of 100. The reader pages the rest (`MAX_CONTEXT_PAGES`, 4 extra pages). A check it never reads stays missing, which is not green.
 
 ### Failure classes (C-4)
 
@@ -107,11 +120,26 @@ Each signature is a case-insensitive regex. It is tested against `"<job>:<failed
 |---|---|
 | `infra` | An `infra_signatures` match, a failure in one of the `setup_steps`, or `cancelled` with no failed step |
 | `flake-suspect` | A `flake_signatures` match |
-| `pr` | A named step failed and nothing points at the runner |
+| `pr` | A named step failed and nothing points at the runner (a `flake-suspect` instead when `failure.rerun_unclassified_once` is on) |
 | `unknown` | Everything else, for example `timed_out`, or a failure with no step information |
 
 For a whole batch, the strongest class across its failed jobs wins, in this order: `pr`, then `unknown`, then `flake-suspect`, then `infra`. A batch is therefore `infra` only when every failure is infra.
-The failure policy that acts on these classes is C-5: reruns, the circuit breaker, and the `classify_unknown` decision. Today `plan` ejects on any red required check.
+The failure policy that acts on these classes is C-5, below.
+
+### Failure policy (C-5)
+
+`src/core/plan-failure.ts` runs when a required check on a batch tip is red. The reader fetches a log excerpt for the failed jobs, required jobs first (`src/github/job-logs.ts`: 40 lines from 10 above the first failure marker). The batch is then classified and:
+
+| Class | What happens |
+|---|---|
+| `flake-suspect` | `rerunFailed` for each failed run, once per (batch, run). The batch stays TESTING. A green next attempt merges; a red one is `pr` ("failed again after one rerun"). With `rerun_flake_once: false` it ejects at once. |
+| `infra` | Never ejects. `counters.consecutiveInfra` goes up. At `infra_breaker_consecutive` the breaker sets a safety pause (cause `breaker`), pages, and drops the batch; every PR keeps its place and is rebuilt after the human safety resume. Below the threshold the failed jobs are rerun once; infra again after that rebuilds the batch (PRs keep their place). A merge or a `pr` failure resets the count. |
+| `unknown` | A `classify_unknown` decision with the policy default (`[300, pr]` on ifc-lite). The batch waits. The answer, the default at the deadline, or the default at once when the kill switch is on, is acted on as its class (`flake` → rerun once, `infra` → infra path, anything else → `pr`). |
+| `pr` | Eject the culprit with evidence; batches above are rebuilt without it. |
+
+Each failed run attempt is acted on once: `BatchMemory.failures` records the action under `<runId>#<attempt>`, so the same red attempt read on the next tick, before GitHub shows the rerun, changes nothing. `BatchMemory.reruns` holds the runs already rerun. Both are optional, so older stored memory loads.
+
+**`failure.rerun_unclassified_once`** (optional, default `false`). The live sandbox run found that a job failing on attempt 1 only was ejected: the sandbox CI mirror's `flake` mode prints `::error::simulated flake …` in a generic `run:` step, which no general rule can tell from a real test failure without overfitting to the sandbox. With the switch on, a failure that only the catch-all rule calls `pr` (a named step failed, no signature matched) is a flake suspect, so it is rerun once and ejected if it fails again. ifc-lite keeps it off, so a real failure still ejects on its first red attempt; the sandbox policy turns it on.
 
 ## Data model changes from the build plan
 
@@ -206,7 +234,7 @@ The Cloudflare side (build plan D-2, D-5, D-6, D-8, D-9). Nothing is deployed: `
 | `src/github/read-world.ts`, `read-world-query.ts` | Builds a `World`: `main` and its tree, `.github/queue-bot.yml` at that sha, one paginated GraphQL query for labelled PRs (plus batch PRs by number and the control issue), refs under `queue/main/` and `queue-build/main/`, Actions runs and jobs for batches under test, and the switches. About 10 requests on a quiet repo, most of them 304s. Also fills `PrState.grokCommits`, `PrState.workflowApproval` and `Command.prHeadSha`, and skips bot comments (including its own replies) as commands. |
 | `src/github/apply.ts`, `apply-types.ts`, `apply-recover.ts` | Executes planner actions through `tree-builder.ts` and `merge.ts`, plus `label` and `comment`. Keys each mutating action `(batchId, pr, headSha, kind)`, and a command reply by the comment it answers. `shadow` actions are logged, never executed. Outcomes come back as memory effects that go through the core reducers. A tree mismatch, `main` moving, or an unknown merge outcome sets a safety pause. |
 | `src/runtime/tick.ts`, `state.ts` | One tick: finish an interrupted journal, read, `step`, journal the prepared actions, apply them one at a time, persist. |
-| `src/runtime/queue-do.ts` | Durable Object `queue:main`: alarm tick (60 s idle, 5 s while work is pending), single flight, `/control` under the same lock. |
+| `src/runtime/queue-do.ts` | Durable Object `queue:main`: alarm tick (60 s idle, 5 s while work is pending), single flight, `/control` under the same lock, applied before it answers. |
 | `src/runtime/worker.ts`, `auth.ts`, `status-page.ts`, `control.ts` | Routes `/webhook`, `/status`, `/control`, `/healthz`. |
 | `src/runtime/telemetry.ts`, `migrations/` | D1 tables `ticks`, `ci_runs`, `decisions`, `ejections`, `merges`, `grok_events`. |
 
@@ -238,12 +266,12 @@ A tick writes a journal to DO storage before its first side effect and after eac
 
 - `POST /webhook` verifies `X-Hub-Signature-256` in constant time. It returns 401 on a bad signature and 503 without a secret. A verified delivery is queued as a pointer (event, action, PR number) and pokes the object. Webhooks only make the next tick come sooner, and a tick always reads GitHub itself.
 - `GET /status` serves JSON by default and HTML when the request accepts `text/html`.
+- `POST /control` applies the command inside the Durable Object before it answers: the change is written to storage and to the `/status` snapshot, an audit row goes to the D1 decision log inside the same lock (so a pause and a resume land as two rows, in order), and a state change brings the next tick forward to now. A maintainer's pause that arrives while a tick runs is seen by that tick before its next action: from then on it starts no new batch or train (a manual pause still lets running batches merge). A pause is also accepted while an interrupted journal awaits recovery; it is folded into the journal's memory, so the recovery keeps it and starts none of the journal's pending builds. Other state changes get 409 until the recovery is done.
 - `POST /control` takes a bearer token from `CONTROL_TOKENS` (`name:token` pairs, tokens of at least 32 characters). The verbs are `status`, `tick`, `hold`, `release`, `priority`, `decide`, `pause`, `resume`, `grok-halt` and `grok-enable`. There is no merge verb. `resume` lifts the manual pause. `{"command": "resume", "scope": "safety"}` is the explicit human lift of a safety pause, and it adopts the current `main`. `retry` and `train` return 501 until C-5 and C-9 land. A token whose name starts with `grok` may only hold, release, set priority, decide and read status, and only while `grokManagerEnabled` is true.
 
 ### Not yet built
 
 - The relay to Grok Bot (D-7). `emitEvent` and `requestDecision` are recorded in D1 with `relayed = 0`.
-- Log excerpts for classification. Jobs carry the failed step and the log URL.
 - The nightly export of the decision log to a `queue-log` branch. See the TODO in `src/runtime/telemetry.ts`.
 
 ### First sandbox deploy (needs a maintainer)

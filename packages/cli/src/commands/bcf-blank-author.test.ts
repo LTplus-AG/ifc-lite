@@ -3,15 +3,21 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** `bcf create` / `bcf add-comment` exit with a usage error on a blank --author. */
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { bcfCommand } from './bcf.js';
 
 afterEach(() => vi.restoreAllMocks());
 
+// A scratch path: without the guard (main), `bcf create` really writes --out.
+const out = join(mkdtempSync(join(tmpdir(), 'ifc-lite-bcf-author-')), 'never.bcf');
+
 describe('bcf --author', () => {
   it.each([
-    ['create', ['--title', 'X', '--out', 'never.bcf']],
-    ['add-comment', ['--file', 'never.bcf', '--text', 'x', '--out', 'never.bcf']],
+    ['create', ['--title', 'X', '--out', out]],
+    ['add-comment', ['--file', out, '--text', 'x', '--out', out]],
   ])('%s refuses a blank author', async (sub, rest) => {
     vi.spyOn(process, 'exit').mockImplementation((() => { throw new Error('__fatal__'); }) as unknown as (code?: string | number | null) => never);
     const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);

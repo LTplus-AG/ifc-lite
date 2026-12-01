@@ -30,7 +30,7 @@ import {
 } from '@ifc-lite/merge';
 import { getFlag, hasFlag, printJson } from '../output.js';
 import {
-  defaultPrincipal,
+  defaultPrincipal, principalFlag,
   loadLayer,
   loadRefLayers,
   requireRef,
@@ -222,7 +222,7 @@ export async function layerRevertCommand(args: string[]): Promise<void> {
   }
   const store = storeFromArgs(args);
   const options: { principal?: string; resolve?: 'ours' | 'theirs' } = {};
-  const principal = getFlag(args, '--principal');
+  const principal = principalFlag(args);
   if (principal !== undefined) options.principal = principal;
   const resolve = getFlag(args, '--resolve');
   if (resolve !== undefined) {
@@ -342,7 +342,7 @@ export async function layerRebaseCommand(args: string[]): Promise<void> {
   }
   const store = storeFromArgs(args);
   const options: { principal?: string } = {};
-  const principal = getFlag(args, '--principal');
+  const principal = principalFlag(args);
   if (principal !== undefined) options.principal = principal;
   await initDiff();
   const outcome = rebaseLayerOnto(store, layerId, ontoRef, options);

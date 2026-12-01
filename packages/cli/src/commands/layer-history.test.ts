@@ -263,7 +263,7 @@ describe('rebase of a layer with a blank stored principal', () => {
       delta: makeDelta([{ path: 'wall-1', attributes: { [FIRE]: 'REI90' } }]),
       baseRef: 'main', intent: 'Bump fire rating', principal: 'bob',
     });
-    // A layer from before blank principals were refused at creation.
+    // A layer stored with a blank principal (legacy or hand-built).
     const original = loadLayer(store, published.layerId);
     const manifest = getProvenance(original);
     if (!manifest) throw new Error('no manifest');
@@ -293,10 +293,10 @@ describe('rebase of a layer with a blank stored principal', () => {
     const bareId = storeLayer(store, { ...bare, header: { ...bare.header, id: computeLayerId(bare) } });
 
     const env = { USER: process.env.USER, USERNAME: process.env.USERNAME };
-    process.env.USER = ' ';
     process.env.USERNAME = 'carol';
     try {
-      for (const id of [legacyId, bareId]) {
+      for (const [id, user] of [[legacyId, ' '], [bareId, '   ']]) {
+        process.env.USER = user;
         const outcome = rebaseLayerOnto(store, id, 'main');
         if (outcome.status !== 'rebased') throw new Error(`expected rebased, got ${outcome.status}`);
         expect(getProvenance(loadLayer(store, outcome.layerId))?.author.principal).toBe('carol');

@@ -29,7 +29,7 @@ import { join, resolve } from 'node:path';
 import type { IfcxFile } from '@ifc-lite/ifcx';
 import { blake3Digest, computeLayerId, computeStackHash } from '@ifc-lite/ifcx';
 import type { RefEntry } from '@ifc-lite/merge';
-import { getFlag } from '../output.js';
+import { fatal, getFlag } from '../output.js';
 
 let atomicWriteSeq = 0;
 
@@ -328,6 +328,13 @@ export function resolveSide(store: LayerStore, spec: string): ResolvedSide {
 /** Short display form of a `blake3:<hex>` id. */
 export function shortId(layerId: string): string {
   return hexOf(layerId).slice(0, 12);
+}
+
+/** `--principal`, refused when blank: a blank principal names nobody. */
+export function principalFlag(args: string[]): string | undefined {
+  const principal = getFlag(args, '--principal');
+  if (principal !== undefined && !principal.trim()) fatal('--principal must name someone');
+  return principal;
 }
 
 /** Default principal for provenance authorship; a blank env value names nobody. */

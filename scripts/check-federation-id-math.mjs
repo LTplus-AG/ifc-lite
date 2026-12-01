@@ -85,6 +85,9 @@ function readsIdOffset(node) {
 
 /** Every hand-rolled offset site in one file: `{ path, line, text }`. */
 export function scanSource(path, src) {
+  // Every hit spells `idOffset`; skipping the parse for the ~99% of files that
+  // never mention it takes the gate from ~25 s to ~4 s.
+  if (!src.includes('idOffset')) return [];
   const kind = path.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
   const file = ts.createSourceFile(path, src, ts.ScriptTarget.Latest, true, kind);
   const hits = [];

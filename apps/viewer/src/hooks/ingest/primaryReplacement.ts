@@ -23,7 +23,7 @@
 
 import type { SourceTag } from '@ifc-lite/plugin-api';
 import { useViewerStore } from '@/store';
-import { getReportPrompt, offerErrorReport } from '@/lib/error-reports/context';
+import { clearLoadReport, getReportPrompt, offerErrorReport, type ReportPrompt } from '@/lib/error-reports/context';
 import { chooseSharedRtcOffset } from '@ifc-lite/geometry/world-frame';
 import { isModelLoadPending, watchLoadSupersession, whenNoLoadPending } from '../modelLoadCanceller.js';
 import { convergeFederationRtcFrame } from './federationRtcRebase.js';
@@ -116,21 +116,25 @@ type ReopenTarget =
 function failureUi() {
   const { error, lastLoadRetry, landXmlUnitsRefusal, landXmlAssumptionRefusal } = useViewerStore.getState();
   const report = getReportPrompt();
-  return () => {
+  /** `reopenOffer`: the offer a failed reopen raised, if any. It goes, so the offer names the failure the card shows. */
+  return (reopenOffer: ReportPrompt | null) => {
     const state = useViewerStore.getState();
     state.setError(error);
     state.setLastLoadRetry(lastLoadRetry);
     state.setLandXmlUnitsRefusal(landXmlUnitsRefusal);
     state.setLandXmlAssumptionRefusal(landXmlAssumptionRefusal);
-    if (report && getReportPrompt() === null) offerErrorReport(report.context);
+    const replaceable = reopenOffer !== null && getReportPrompt() === reopenOffer;
+    if (replaceable) clearLoadReport(); // a file's offer would refuse a context without one
+    // An unrelated offer raised meanwhile (a lost device, say) stays; a dismissed original stays dismissed.
+    if (report && (getReportPrompt() === null || replaceable)) offerErrorReport(report.context);
   };
 }
 
 /**
  * Decide, in a primary load's `finally` and before anything drops its failed
- * row, whether the scene it replaced comes back. Returns the restore to start
- * once the failed load has settled (so a caller reading the store after
- * `await loadFile` still sees the failure), or undefined.
+ * row, whether the scene it replaced comes back. Returns the restore to call
+ * right after that drop, or undefined. The restore defers its work by a task,
+ * so a caller reading the store after `await loadFile` still sees the failure.
  *
  * The restore reopens the recorded scene, its first model as the primary and
  * the rest federated, in order, then puts the failure that caused it back on
@@ -149,6 +153,9 @@ export function planReplacedSceneRestore(
   const cancels = useViewerStore.getState().loadCancelSeq;
   const overruled = () => meanwhile.signal.aborted || useViewerStore.getState().loadCancelSeq !== cancels;
   return async () => {
+    // Called right after the failed row's discard: a row still here that the user removes later was removed on purpose.
+    const kept = useViewerStore.getState().models.has(end.modelId);
+    await new Promise((resolve) => setTimeout(resolve, 0)); // the failed load's caller reads its failure first
     // A federated add that joined the failed primary may still be loading: it decides first. Wait until
     // nothing is in flight, then one more task so the last load's caller reads its own outcome first.
     while (isModelLoadPending() && !overruled()) {
@@ -156,9 +163,11 @@ export function planReplacedSceneRestore(
       await new Promise((resolve) => setTimeout(resolve, 0));
     }
     meanwhile.stop();
-    if (overruled() || [...useViewerStore.getState().models.values()].some(loaded)) return; // something else is the scene now
+    const { models } = useViewerStore.getState();
+    if (overruled() || (kept && !models.has(end.modelId)) || [...models.values()].some(loaded)) return; // something else is the scene now
     // Read now, not when planned: after a wait, the card shows the latest failure.
     const restoreFailureUi = failureUi();
+    let reopenOffer: ReportPrompt | null = null;
     // Aborted by a newer primary only. Created right after our own primary reopen installed its
     // canceller, so that reopen (and the federated siblings a site-context GLB starts) never abort it.
     let newer: ReturnType<typeof watchLoadSupersession> | undefined;
@@ -166,6 +175,7 @@ export function planReplacedSceneRestore(
     try {
       for (const [index, model] of scene.entries()) {
         if (takenOver()) return;
+        const offeredBefore = getReportPrompt();
         // A federated model joins the reopened scene's shared RTC origin, as `useIfcFederation.addModel` does.
         const reopening = reopen(model.source, index === 0 ? { kind: 'primary', modelId: model.id }
           : { kind: 'federated', modelId: model.id, name: model.name, visible: model.visible, collapsed: model.collapsed, loadedAt: model.loadedAt,
@@ -175,6 +185,7 @@ export function planReplacedSceneRestore(
         if (takenOver()) return;
         const state = useViewerStore.getState(), reopened = state.models.get(model.id);
         if (!reopened || !loaded(reopened)) {
+          if (getReportPrompt() !== offeredBefore) reopenOffer = getReportPrompt();
           if (index === 0) break; // the primary did not come back: no federated models without it
           continue;
         }
@@ -189,10 +200,10 @@ export function planReplacedSceneRestore(
           if (!model.visible) state.setModelVisibility(model.id, false);
         }
       }
-      restoreFailureUi();
+      restoreFailureUi(reopenOffer);
     } catch (error) {
       console.warn('[primaryReplacement] reopening the replaced scene failed:', error);
-      if (!takenOver()) restoreFailureUi();
+      if (!takenOver()) restoreFailureUi(reopenOffer);
     } finally {
       newer?.stop();
     }

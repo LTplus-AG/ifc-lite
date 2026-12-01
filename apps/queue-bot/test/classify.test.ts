@@ -3,9 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Synthetic fixtures shaped like queue-run failures. The build plan asks for
- * fixtures from 30 hand-labelled real runs (B-1); those labels do not exist
- * yet, so these cover each rule and are to be extended from B-1's set.
+ * One small synthetic case per classifier rule. The agreement with hand
+ * labels on real failed queue runs is measured in test/classify/.
  */
 
 import { describe, expect, it } from 'vitest';

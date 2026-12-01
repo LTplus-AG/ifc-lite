@@ -1,0 +1,17 @@
+{
+  "id": "141409161775",
+  "runId": 46281715470,
+  "date": "2026-11-29",
+  "queuePr": 11229,
+  "job": "Node scripts tests (shard 2/2)",
+  "failedStep": "Run every scripts/ test file (glob catch-all)",
+  "conclusion": "failure",
+  "logExcerpt": "# frame-gpu-chrome: startup attempt 1/1: Error: wslpath failed within 1000ms:\n# Subtest: \\#7036 a responding endpoint without proved process/profile ownership never returns a browser\nnot ok 3806 - \\#7036 a responding endpoint without proved process/profile ownership never returns a browser\n  ---\n  duration_ms: 2122.686423\n  type: 'test'\n  location: '<repo>/scripts/perf/frame-gpu-chrome-lifecycle.test.mjs:140:1'\n  failureType: 'testCodeFailure'\n  error: \"ENOENT: no such file or directory, open '/tmp/7036-lifecycle-maqptl/responses'\"\n  code: 'ENOENT'\n  stack: |-\n    readFileSync (node:fs:440:20)\n    TestContext.<anonymous> (file://<repo>/scripts/perf/frame-gpu-chrome-lifecycle.test.mjs:145:19)\n    runNextTicks (node:internal/process/task_queues:64:5)\n    process.processTimers (node:internal/timers:518:9)\n    async Test.run (node:internal/test_runner/test:1054:7)\n    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)\n  ...\n# Subtest: \\#7036 failure after profile allocation but before browser spawn removes the actual directory\n…\n  ---\n  duration_ms: 0.231785\n  type: 'test'\n  ...\n# Subtest: a re-quoted PAGE value stays one literal and keeps the record framing (\\#7609)\nok 5494 - a re-quoted PAGE value stays one literal and keeps the record framing (\\#7609)\n  ---\n  duration_ms: 0.722216\n  type: 'test'\n  ...\n1..5494\n# tests 5628\n# suites 30\n# pass 5609\n# fail 1\n# cancelled 0\n# skipped 18\n# todo 0\n# duration_ms 291780.47732\n##[error]Process completed with exit code 1.",
+  "aggregate": {
+    "job": "Build + WASM + Rust + Node",
+    "failedStep": "Gate on dependencies"
+  },
+  "label": "flake-suspect",
+  "reason": "ENOENT on a temp file the lifecycle test creates itself (race on /tmp); same run also lost an artifact download to a timeout, i.e. an unhealthy runner window.",
+  "evidence": "temp-file race"
+}

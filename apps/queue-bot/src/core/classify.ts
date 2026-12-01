@@ -16,6 +16,20 @@
 import type { QueuePolicy } from './policy.js';
 import type { JobState } from './world.js';
 
+/**
+ * Steps that only aggregate other jobs (`needs:` gates). They fail whenever a
+ * dependency failed, so their own step and log say nothing about the cause.
+ * 103 of the 128 failed `Test` runs on queue heads in the week of 2026-11-24
+ * carry one next to the job that really failed (the other 25 are the verdict
+ * replay gate).
+ */
+export const AGGREGATE_STEPS: readonly string[] = ['Gate on dependencies'];
+
+function isAggregate(job: JobState): boolean {
+  const step = (job.failedStep ?? '').toLowerCase();
+  return AGGREGATE_STEPS.some((s) => s.toLowerCase() === step);
+}
+
 export type FailureClass = 'pr' | 'flake-suspect' | 'infra' | 'unknown';
 
 export interface Classification {
@@ -38,6 +52,7 @@ export function classifyJob(job: JobState, policy: QueuePolicy): Classification 
     throw new Error(`classifyJob: ${job.name} did not fail (${job.status}/${String(job.conclusion)})`);
   }
   const step = job.failedStep ?? '';
+  if (isAggregate(job)) return { class: 'unknown', rule: `aggregate step "${step}": the cause is in a dependency job` };
   const haystacks = [`${job.name}:${step}`, job.logExcerpt ?? ''];
 
   const infra = firstMatch(policy.failure.infraSignatures, haystacks);
@@ -63,13 +78,17 @@ export function classifyJob(job: JobState, policy: QueuePolicy): Classification 
 const SEVERITY: Record<FailureClass, number> = { pr: 0, unknown: 1, 'flake-suspect': 2, infra: 3 };
 
 /**
- * Classifies a failed batch from its failed jobs. Any `pr` failure makes the
- * batch `pr`; otherwise `unknown` beats `flake-suspect` beats `infra`, so a
- * batch is only `infra` when every failure is infra.
+ * Classifies a failed batch from its failed jobs, ignoring aggregate gates when
+ * a real job failed too. Any `pr` failure makes the batch `pr`; otherwise
+ * `unknown` beats `flake-suspect` beats `infra`, so a batch is only `infra`
+ * when every failure is infra.
  */
 export function classifyBatch(failed: readonly JobState[], policy: QueuePolicy): Classification & { jobs: Classification[] } {
   if (failed.length === 0) throw new Error('classifyBatch: no failed jobs');
-  const jobs = failed.map((j) => classifyJob(j, policy));
+  // An aggregate gate carries no cause of its own; judge the jobs behind it. If it is
+  // all that failed, its `unknown` stands (the dependency's result was not read).
+  const real = failed.filter((j) => !isAggregate(j));
+  const jobs = (real.length > 0 ? real : failed).map((j) => classifyJob(j, policy));
   const worst = jobs.reduce((a, b) => (SEVERITY[b.class] < SEVERITY[a.class] ? b : a));
   return { ...worst, jobs };
 }

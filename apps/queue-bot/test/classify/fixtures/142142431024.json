@@ -1,0 +1,17 @@
+{
+  "id": "142142431024",
+  "runId": 46501990052,
+  "date": "2026-11-30",
+  "queuePr": 11971,
+  "job": "Native adapter (merge-queue batch) / native-adapter",
+  "failedStep": "Upload native comparison evidence",
+  "conclusion": "failure",
+  "logExcerpt": "Multiple search paths detected. Calculating the least common ancestor of all paths\nThe least common ancestor is <runner> This will be the root directory of the artifact\nWith the provided path, there will be 1 file uploaded\nArtifact name is valid!\nRoot directory input is valid!\nUploading artifact: retained-viewer-comparison.zip\nBeginning upload of artifact content to blob storage\nUploaded bytes 113389\nFinished uploading artifact content to blob storage!\nSHA256 digest of uploaded artifact is bae86d736999c82898fb1a798a4a35a4dc12bdfab737f514548d1ef7db32c754\nFinalizing artifact upload\nArtifact retained-viewer-comparison successfully finalized. Artifact ID 15419669229\nArtifact retained-viewer-comparison has been successfully uploaded! Final size is 113389 bytes. Artifact ID is 15419669229\nArtifact download URL: https://github.com/LTplus-AG/ifc-lite/actions/runs/46501990052/artifacts/15419669229\n##[group]Run failed=0\nfailed=0\nfor lane in HALFSPACE_GENERATED HALFSPACE_FETCH M3_NATIVE M3_BROWSER NATIVE_COMPARE NATIVE_CTEST NATIVE_CONSUMERS WASM_CTEST BROWSER_WORKERS BROWSER_RUNTIME BROWSER_API GENERATED_TYPES PACKAGE_BOUNDAR\n  printf '%s=%s\\n' \"$lane\" \"${!lane}\"\n  if [[ \"${!lane}\" != success ]]; then failed=1; fi\ndone\nexit \"$failed\"\nshell: /usr/bin/bash -e {0}\nHALFSPACE_GENERATED=success\nHALFSPACE_FETCH=success\nM3_NATIVE=success\nM3_BROWSER=skipped\nNATIVE_COMPARE=failure\nNATIVE_CTEST=success\nNATIVE_CONSUMERS=success\nWASM_CTEST=skipped\nBROWSER_WORKERS=skipped\nBROWSER_RUNTIME=skipped\nBROWSER_API=skipped\nGENERATED_TYPES=skipped\nPACKAGE_BOUNDARY=skipped\nRETAINED_CLIPPY=skipped\nCLI_RETAINED=skipped\nVIEWER_RETAINED=skipped\nOPEN_TESSELLATION=skipped\n##[error]Process completed with exit code 1.",
+  "aggregate": {
+    "job": "Build + WASM + Rust + Node",
+    "failedStep": "Gate on dependencies"
+  },
+  "label": "pr",
+  "reason": "Native test target m11_n_native fails deterministically.",
+  "evidence": "deterministic"
+}

@@ -4,8 +4,9 @@
 
 /**
  * Detector for `check-single-load-path.mjs` (#12216). Matches parser entry
- * points by name on the AST, so comments and strings never count. An import
- * alias (`import { parseIfcx as p }`) is not followed.
+ * points by name on the AST, so comments and strings never count. Not
+ * followed: a renamed binding (`import { parseIfcx as p }`, `{ parseIfcx: p }`,
+ * `const p = ifcx.parseIfcx`), `x['parseColumnar'](`, and `.call`/`.apply`.
  */
 
 import ts from 'typescript';
@@ -17,8 +18,8 @@ const MENTIONS = new RegExp(`\\b(?:${[...CONSTRUCTORS, ...PARSE_CALLS].join('|')
 
 /** Test code, fixtures and harnesses may parse freely; only production files are gated. */
 export function isViewerProductionFile(path) {
-  return /\.tsx?$/.test(path)
-    && !/(?:\.test|\.spec|\.d|\.test-support|\.fixture|\.harness)\.tsx?$/.test(path)
+  return /\.[cm]?[jt]sx?$/.test(path)
+    && !/(?:\.test|\.spec|\.d|\.test-support|\.fixture|\.harness)\.[cm]?[jt]sx?$/.test(path)
     && !/\/(?:test|__tests__|__fixtures__)\//.test(path);
 }
 

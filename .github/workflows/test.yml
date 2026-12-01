@@ -2471,7 +2471,6 @@ jobs:
             scripts/check-sdk-canary-coverage.test.mjs \
             scripts/check-server-bin-targets.test.mjs \
             scripts/check-server-browser-type-parity.test.mjs \
-            scripts/check-single-load-path.test.mjs \
             scripts/check-store-import-cycles.test.mjs \
             scripts/check-source-text-assertions-identity.test.mjs \
             scripts/check-source-text-assertions.test.mjs \

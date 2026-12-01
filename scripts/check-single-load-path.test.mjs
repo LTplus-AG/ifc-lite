@@ -46,10 +46,10 @@ test('#12216 tsx files parse, and a method hit carries the line of the method na
 
 test('#12216 only viewer production files are gated', () => {
   const { isViewerProductionFile } = lib();
-  for (const path of ['apps/viewer/src/lib/a.ts', 'apps/viewer/src/components/B.tsx', 'apps/viewer/src/workers/c.worker.ts', 'apps/viewer/src/lib/testing.ts']) {
+  for (const path of ['apps/viewer/src/lib/a.ts', 'apps/viewer/src/components/B.tsx', 'apps/viewer/src/workers/c.worker.ts', 'apps/viewer/src/lib/testing.ts', 'apps/viewer/src/lib/d.mjs']) {
     assert.equal(isViewerProductionFile(path), true, path);
   }
-  for (const path of ['apps/viewer/src/lib/a.test.ts', 'apps/viewer/src/B.spec.tsx', 'apps/viewer/src/x.d.ts',
+  for (const path of ['apps/viewer/src/lib/a.test.ts', 'apps/viewer/src/B.spec.tsx', 'apps/viewer/src/x.d.ts', 'apps/viewer/src/lib/d.d.mts', 'apps/viewer/src/lib/e.test.mjs',
     'apps/viewer/src/test/fixture.ts', 'apps/viewer/src/lib/__fixtures__/m.ts', 'apps/viewer/src/i18n/__tests__/helper.ts',
     'apps/viewer/src/lib/a.test-support.ts', 'apps/viewer/src/lib/a.fixture.ts', 'apps/viewer/src/test/a.harness.tsx',
     'apps/viewer/src/styles.css']) {

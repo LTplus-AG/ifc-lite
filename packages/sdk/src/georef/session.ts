@@ -19,7 +19,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import { isExpressibleMapUnit } from '@ifc-lite/export';
 import { PropertyValueType } from '@ifc-lite/data';
 import { recordCompoundMutation, recordSessionMutation, StoreEditor, type MutablePropertyView } from '@ifc-lite/mutations';
-import { collectGeorefModelFacts, EPSET_MAP_CONVERSION, EPSET_PROJECTED_CRS, storageForSchema, type GeorefModelFacts } from './model-facts.js';
+import { collectGeorefModelFacts, storageForSchema, WRITTEN_EPSET_NAMES, type GeorefModelFacts } from './model-facts.js';
 import { conventionSetsOf, decodeNumber, sourceOrderConflicts } from './epset-locator.js';
 import { CRS_FIELDS, MC_FIELDS, exporterKey, planRemove, planSet, stateAfter, type GeorefWritePlan, type PropertySetOp, type StepGeorefMutations } from './plan.js';
 import { withAttributeEdits } from './attribute-overlay.js';
@@ -29,8 +29,9 @@ import { compact, readSourceGeoreferencing, readWithoutGeoreferencing, rotationO
 import { planSiteWrite, withSiteEdits } from './site-write.js';
 import { GeoreferencingError, type GeorefSiteInput, type GeorefSiteWriteResult, type GeorefMapConversionAttributes, type GeorefProjectedCRSAttributes, type GeoreferencingState, type GeoreferencingWriteRequest, type GeoreferencingWriteResult } from './types.js';
 
-/** The convention sets `liveEPSetState` reads back (the ones bim.georef writes). */
-const WRITTEN_SETS: ReadonlySet<string> = new Set([EPSET_MAP_CONVERSION, EPSET_PROJECTED_CRS].map((name) => name.toLowerCase()));
+/** An IfcMapConversion or IfcRigidOperation entity governs: the reader never reaches the convention sets. */
+const governedByEntity = (state: GeoreferencingState) =>
+  (state.MapConversion && state.MapConversion.type !== 'ePSet_MapConversion') || (state.RigidOperation && state.source !== 'ePSet_MapConversion');
 
 export interface GeoreferencingSessionDeps {
   store: IfcDataStore;
@@ -69,12 +70,11 @@ export class GeoreferencingSession {
     const state = withSiteEdits(structuredClone(this.read()), this.deps.store, this.deps.view());
     const view = this.deps.view();
     if (!view) {
-      const native = (state.MapConversion && state.MapConversion.type !== 'ePSet_MapConversion') || state.RigidOperation;
-      const why = native ? [] : sourceOrderConflicts(this.deps.store);
+      const why = governedByEntity(state) ? [] : sourceOrderConflicts(this.deps.store);
       return why.length > 0 ? { ...state, untrusted: why } : state;
     }
     const { reasons, foreign } = this.trust(state, view);
-    const untrusted = Object.entries(reasons).filter(([part]) => part !== 'site' || state.site).flatMap(([, why]) => why);
+    const untrusted = [...(state.untrusted ?? []), ...Object.entries(reasons).filter(([part]) => part !== 'site' || state.site).flatMap(([, why]) => why)];
     if (untrusted.length === 0) return state;
     // A unit read from an untrusted CRS (or unit record) is not carried into a write: the existing unresolved-unit refusal applies.
     const unitUnsettled = !!(reasons.ProjectedCRS || reasons.MapUnit || reasons.ePSet || foreign.length) && state.ProjectedCRS?.MapUnit !== undefined;
@@ -89,8 +89,7 @@ export class GeoreferencingSession {
     // Which copy the reader takes is known only while the session left the copies alone.
     const sets = conventionSetsOf(this.deps.store, view);
     const why = [...sets.ambiguous, ...(storageForSchema(String(this.deps.store.schemaVersion ?? '')) === 'entities' && sets.touched ? ['convention sets were changed outside bim.georef, which is not read back in this schema'] : [])];
-    // An IfcMapConversion or IfcRigidOperation governs: the reader never reaches the sets.
-    if (why.length > 0 && !(state.MapConversion && state.MapConversion.type !== 'ePSet_MapConversion') && !state.RigidOperation) trust.reasons.ePSet = why;
+    if (why.length > 0 && !governedByEntity(state)) trust.reasons.ePSet = why;
     return trust;
   }
 
@@ -187,22 +186,17 @@ export class GeoreferencingSession {
     const none = () => readWithoutGeoreferencing(this.deps.store, this.deps.modelId, true, view ? (id) => view.isDeleted(id) : undefined);
     if (!view) return none();
     const facts = collectGeorefModelFacts(this.deps.store, view);
-    // The IFC4X3 operation sets (ePSet_RigidOperation & co) place the model too, but are not read back here:
-    // report the file's own reading and say it may be stale, rather than "not georeferenced".
-    const unread = facts.ePSets.filter((set) => !WRITTEN_SETS.has(set.name.toLowerCase()));
-    if (unread.length > 0) {
-      return {
-        ...(source ?? readSourceGeoreferencing(this.deps.store, this.deps.modelId, (id) => view.isDeleted(id))),
-        untrusted: [`${unread.map((set) => set.name).join(', ')} may have changed outside bim.georef, which does not read them back`],
-      };
-    }
+    // The IFC4X3 operation sets (ePSet_RigidOperation & co) place the model too, but are not read back here.
+    const unread = facts.ePSets.filter((set) => !WRITTEN_EPSET_NAMES.has(set.name.toLowerCase()));
+    const note = unread.length > 0 ? [`${unread.map((set) => set.name).join(', ')} also place the model; bim.georef does not read them back`] : [];
     const text = (value: unknown) => typeof value === 'number' ? String(value)
       : typeof value === 'string' && value.length > 0 ? value : undefined;
     const pick = (loc: GeorefModelFacts['ePSetMapConversion'], fields: readonly string[], numeric = false) =>
       loc ? Object.fromEntries(fields.map((f) => [f, numeric ? decodeNumber(loc.values[f]) : text(loc.values[f])]).filter(([, value]) => value !== undefined)) : null;
     const mc = pick(facts.ePSetMapConversion, MC_FIELDS, true);
     const crs = pick(facts.ePSetProjectedCRS, CRS_FIELDS);
-    if (!mc) return none();
+    // With no ePSet_MapConversion an operation set places the model: report the file's own reading, untrusted.
+    if (!mc) return note.length > 0 ? { ...(source ?? readSourceGeoreferencing(this.deps.store, this.deps.modelId, (id) => view.isDeleted(id))), untrusted: note } : none();
     const state = stateAfter({ modelId: this.deps.modelId, facts }, 'propertySets', crs as GeorefProjectedCRSAttributes | null, mc as unknown as GeorefMapConversionAttributes);
     // The unit's resolution is the source reading's while the label is the file's own; a label the session
     // wrote or an edit changed is resolved only when the writer can express it. Never marked resolved by presence alone.
@@ -211,7 +205,7 @@ export class GeoreferencingSession {
       const fromFile = readSourceGeoreferencing(this.deps.store, this.deps.modelId).ProjectedCRS;
       state.ProjectedCRS.mapUnitResolved = unit === fromFile?.MapUnit ? fromFile.mapUnitResolved !== false : isExpressibleMapUnit(String(unit));
     }
-    return state;
+    return note.length > 0 ? { ...state, untrusted: note } : state;
   }
 
   /** `StepExportOptions.georefMutations` for an export of this session, if any. */

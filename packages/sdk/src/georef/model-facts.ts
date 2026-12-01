@@ -20,6 +20,8 @@ import type { GeorefStorage } from './types.js';
 /** The two IFC2X3 convention property sets, matched case-insensitively like the reader. */
 export const EPSET_MAP_CONVERSION = 'ePSet_MapConversion';
 export const EPSET_PROJECTED_CRS = 'ePSet_ProjectedCRS';
+/** The convention sets bim.georef writes and reads back, lower-cased. The reader's IFC4X3 operation sets are not among them. */
+export const WRITTEN_EPSET_NAMES: ReadonlySet<string> = new Set([EPSET_MAP_CONVERSION, EPSET_PROJECTED_CRS].map((name) => name.toLowerCase()));
 
 /** An IFC2X3 convention set as found on its host. */
 export interface EPSetLocation {

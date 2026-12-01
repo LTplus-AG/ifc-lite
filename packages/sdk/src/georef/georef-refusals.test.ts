@@ -194,6 +194,49 @@ describe('bim.georef refusals', () => {
     } finally { model.close(); }
   });
 
+  it('says an IFC4 ePset_RigidOperation reading is untrusted after a property edit in it', async () => {
+    const model = await open('IFC4', RIGID_EPSETS);
+    try {
+      expect(model.bim.georef.get().RigidOperation).not.toBeNull();
+      model.bim.mutate.setProperty({ modelId: 'model', expressId: 6 }, 'ePset_RigidOperation', 'Height', 401);
+      expect(model.bim.georef.get().untrusted?.length).toBeGreaterThan(0);
+    } finally { model.close(); }
+  });
+
+  // An ePSet_MapConversion pair beside an ePset_MapConversionScaled that supplies the factors.
+  const SCALED_EPSETS = `${WITH_CONTEXT}
+#10=IFCPROPERTYSINGLEVALUE('Eastings',$,IFCLENGTHMEASURE(2600000.),$);
+#11=IFCPROPERTYSINGLEVALUE('Northings',$,IFCLENGTHMEASURE(1200000.),$);
+#12=IFCPROPERTYSINGLEVALUE('OrthogonalHeight',$,IFCLENGTHMEASURE(400.),$);
+#13=IFCPROPERTYSET('2If4Y3Lpv6dgTDkC5x_dnr',$,'ePSet_MapConversion',$,(#10,#11,#12));
+#14=IFCRELDEFINESBYPROPERTIES('3eMryiQHj84vNzfI1G88R1',$,$,$,(#6),#13);
+#20=IFCPROPERTYSINGLEVALUE('Name',$,IFCLABEL('EPSG:2056'),$);
+#23=IFCPROPERTYSINGLEVALUE('MapUnit',$,IFCLABEL('METRE'),$);
+#21=IFCPROPERTYSET('27AKTMp8j58fBEhvkJkcNJ',$,'ePSet_ProjectedCRS',$,(#20,#23));
+#22=IFCRELDEFINESBYPROPERTIES('0AUnylrXbCLgALz5UN_kQ2',$,$,$,(#6),#21);
+#30=IFCPROPERTYSINGLEVALUE('FactorX',$,IFCREAL(0.9996),$);
+#31=IFCPROPERTYSET('1If4Y3Lpv6dgTDkC5x_dnr',$,'ePset_MapConversionScaled',$,(#30));
+#32=IFCRELDEFINESBYPROPERTIES('1AUnylrXbCLgALz5UN_kQ2',$,$,$,(#6),#31);`;
+
+  it('refuses an IFC2X3 update beside an ePset_MapConversionScaled, naming it', async () => {
+    const model = await open('IFC2X3', SCALED_EPSETS);
+    try {
+      const err = refusedCleanly(model, () => model.bim.georef.update({ MapConversion: { Eastings: 2600100 } }));
+      expect(err.code).toBe('UNSUPPORTED_RECORD');
+      expect(err.message).toMatch(/ePset_MapConversionScaled/);
+    } finally { model.close(); }
+  });
+
+  it('reads an edit of ePSet_MapConversion back beside an ePset_MapConversionScaled, and says what it does not read', async () => {
+    const model = await open('IFC2X3', SCALED_EPSETS);
+    try {
+      model.bim.mutate.setProperty({ modelId: 'model', expressId: 6 }, 'ePSet_MapConversion', 'Eastings', 2600100);
+      const state = model.bim.georef.get();
+      expect(state.MapConversion?.Eastings).toBe(2600100);
+      expect(state.untrusted?.join(' ')).toMatch(/ePset_MapConversionScaled/);
+    } finally { model.close(); }
+  });
+
   it('refuses an update with nothing in it, or with an attribute it does not know', async () => {
     const model = await open('IFC4', WITH_CONTEXT);
     try {

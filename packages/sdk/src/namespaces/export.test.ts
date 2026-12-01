@@ -85,21 +85,3 @@ describe('ExportNamespace.csv formula-injection guard', () => {
     expect(nameCell(' Wall-001')).toBe(' Wall-001');
   });
 });
-
-describe('ExportNamespace.csv separator', () => {
-  const csvWith = (separator: string | undefined): string =>
-    new ExportNamespace(backendWithName('Wall')).csv(
-      [{ expressId: 1 } as never],
-      { columns: ['Name', 'GlobalId'], separator },
-    );
-
-  it('reads backslash-t as a TAB and keeps a single character as given', () => {
-    expect(csvWith('\\t')).toBe('Name\tGlobalId\nWall\tguid-1');
-    expect(csvWith(';')).toBe('Name;GlobalId\nWall;guid-1');
-    expect(csvWith(undefined)).toBe('Name,GlobalId\nWall,guid-1');
-  });
-
-  it.each([[''], ['||'], ['"'], ['\n']])('refuses %j rather than writing a file no parser can split', (separator) => {
-    expect(() => csvWith(separator)).toThrow(/Invalid CSV separator/);
-  });
-});

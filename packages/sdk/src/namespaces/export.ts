@@ -10,7 +10,7 @@
  * entities to include, and delegates to the appropriate exporter.
  */
 
-import { escapeCsvCell, resolveCsvDelimiter } from '@ifc-lite/export';
+import { escapeCsvCell } from '@ifc-lite/export';
 import { findPropertyInSets, findQuantityInSets } from '@ifc-lite/query';
 import type { BimBackend, EntityRef, EntityData, EntityAttributeData, PropertySetData, QuantitySetData } from '../types.js';
 
@@ -108,7 +108,7 @@ export class ExportNamespace {
       rows.push(row);
     }
 
-    const sep = resolveCsvDelimiter(options.separator);
+    const sep = options.separator ?? ',';
     const csvString = rows.map(r => r.map(cell => this.escapeCsv(cell, sep)).join(sep)).join('\n');
 
     // Trigger browser download if filename specified

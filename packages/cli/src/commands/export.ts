@@ -12,7 +12,8 @@
 
 import { writeFile } from 'node:fs/promises';
 import { basename } from 'node:path';
-import { escapeCsvCell, resolveCsvDelimiter } from '@ifc-lite/export';
+import { escapeCsvCell } from '@ifc-lite/export';
+import { resolveCsvDelimiter } from '../csv-separator.js';
 import { findPropertyInSets, findQuantityInSets } from '@ifc-lite/query';
 import { createHeadlessContext } from '../loader.js';
 import { getFlag, fatal, writeOutput, validateLimit } from '../output.js';
@@ -168,8 +169,11 @@ export async function exportCommand(args: string[], internal?: { retainedChild: 
   const outPath = getFlag(args, '--out');
   let type = getFlag(args, '--type');
   const columnsStr = getFlag(args, '--columns');
-  let separator: string;
-  try { separator = resolveCsvDelimiter(getFlag(args, '--separator')); } catch (e) { fatal((e as Error).message); }
+  // Only the CSV branch reads it, so another format keeps ignoring it.
+  let separator = ',';
+  if (format === 'csv') {
+    try { separator = resolveCsvDelimiter(getFlag(args, '--separator')); } catch (e) { fatal((e as Error).message); }
+  }
   const limit = getFlag(args, '--limit');
   const propFilter = getFlag(args, '--where');
   const storeyFilter = getFlag(args, '--storey');

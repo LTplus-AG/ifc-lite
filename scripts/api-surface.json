@@ -6243,7 +6243,6 @@
     "readGeometryDiagnostics: function",
     "remeshContextRoots: function",
     "renumberStepIds: function",
-    "resolveCsvDelimiter: function",
     "sanitizeSheetName: function",
     "selectSubsetSeeds: function",
     "serializeEntityArgs: function",

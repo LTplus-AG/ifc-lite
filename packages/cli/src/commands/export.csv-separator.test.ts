@@ -37,7 +37,7 @@ async function run(args: string[]): Promise<{ out: string | null; stderr: string
   vi.spyOn(process.stderr, 'write').mockImplementation((chunk: unknown) => { stderr += String(chunk); return true; });
   vi.spyOn(process, 'exit').mockImplementation((() => { throw new ProcessExited(); }) as never);
   try {
-    await exportCommand([SAMPLE_IFC, '--format', 'csv', '--type', 'IfcWall', ...args, '--out', out]);
+    await exportCommand([SAMPLE_IFC, ...(args.includes('--format') ? [] : ['--format', 'csv']), '--type', 'IfcWall', ...args, '--out', out]);
   } catch (e) {
     if (!(e instanceof ProcessExited)) throw e;
     return { out: existsSync(out) ? readFileSync(out, 'utf8') : null, stderr, exited: true };
@@ -76,4 +76,10 @@ describe.each(COLUMN_PATHS)('export --format csv --separator, %s', (_label, colu
       expect(stderr).toMatch(/Invalid CSV separator/);
     },
   );
+});
+
+it('a format that has no separator still ignores the flag', async () => {
+  const { out, exited } = await run(['--format', 'json', '--separator', '||']);
+  expect(exited).toBe(false);
+  expect(Array.isArray(JSON.parse(out!))).toBe(true);
 });

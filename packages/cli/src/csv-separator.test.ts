@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, expect, it } from 'vitest';
-import { resolveCsvDelimiter } from './csv-cell.js';
+import { resolveCsvDelimiter } from './csv-separator.js';
 
 describe('resolveCsvDelimiter', () => {
   it('defaults to a comma and keeps a single character as given', () => {

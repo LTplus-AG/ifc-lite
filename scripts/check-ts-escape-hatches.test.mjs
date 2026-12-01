@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 // #12211: real source snippets, and CLI runs over committed temporary git trees.
-import { test } from 'node:test';
+import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
@@ -68,8 +68,10 @@ test('#12211 empty and comment-only catch blocks count; a swallow-ok reason sanc
       // swallow-ok: storage is blocked in private mode
     }
     try { a(); } catch { /* swallow-ok: */ }
+    try { a(); } catch { // swallow-ok:
+    }
   `);
-  assert.equal(counts['catch-swallow'], 4);
+  assert.equal(counts['catch-swallow'], 5);
 });
 
 test('#12211 promise handlers that drop the rejection count; named and working handlers do not', () => {
@@ -129,59 +131,63 @@ function tree(t, source, branch = 'main') {
 
 const twoCasts = 'const a = x as unknown as A;\nconst b = y as unknown as B;\n';
 
-test('#12211 a rise fails and names the fix; a fall passes and asks to lock it in', (t) => {
-  const { write, run, baselinePath } = tree(t, twoCasts);
-  assert.equal(run('--update').status, 0);
-  assert.equal(JSON.parse(readFileSync(baselinePath, 'utf8')).totals['as-unknown-as'], 2);
-  assert.equal(run().status, 0);
+// Each CLI run pays a TypeScript import (~1.7s) and has its own temp tree, so they run concurrently.
+describe('#12211 CLI', { concurrency: true }, () => {
+  test('#12211 a rise fails and names the fix; a fall passes and asks to lock it in', (t) => {
+    const { write, run, baselinePath } = tree(t, twoCasts);
+    assert.equal(run('--update').status, 0);
+    assert.equal(JSON.parse(readFileSync(baselinePath, 'utf8')).totals['as-unknown-as'], 2);
+    assert.equal(run().status, 0);
 
-  write(sourcePath, `${twoCasts}const c = z as unknown as C;\n`);
-  const rose = run();
-  assert.equal(rose.status, 1);
-  assert.match(rose.stderr, /as-unknown-as: baseline 2, current 3 \(\+1\)\. Fix: narrow with a type guard/);
-  // The fixture's branch is main, so the merge base is HEAD and the uncommitted edit is "this change".
-  assert.match(rose.stderr, /sites in files changed since main \([0-9a-f]{9}\):\n  packages\/example\/src\/example\.ts:1\n  packages\/example\/src\/example\.ts:2\n  packages\/example\/src\/example\.ts:3\n/);
-  assert.equal(run('--update').status, 1, '--update alone must not raise a total');
-  assert.equal(run('--update', '--allow-increase').status, 0);
-  assert.equal(JSON.parse(readFileSync(baselinePath, 'utf8')).totals['as-unknown-as'], 3);
+    write(sourcePath, `${twoCasts}const c = z as unknown as C;\n`);
+    const rose = run();
+    assert.equal(rose.status, 1);
+    assert.match(rose.stderr, /as-unknown-as: baseline 2, current 3 \(\+1\)\. Fix: narrow with a type guard/);
+    // The fixture's branch is main, so the merge base is HEAD and the uncommitted edit is "this change".
+    assert.match(rose.stderr, /sites in files changed since main \([0-9a-f]{9}\):\n  packages\/example\/src\/example\.ts:1\n  packages\/example\/src\/example\.ts:2\n  packages\/example\/src\/example\.ts:3\n/);
+    assert.equal(run('--update').status, 1, '--update alone must not raise a total');
+    assert.equal(run('--update', '--allow-increase').status, 0);
+    assert.equal(JSON.parse(readFileSync(baselinePath, 'utf8')).totals['as-unknown-as'], 3);
 
-  write(sourcePath, 'export const none = 1;\n');
-  const fell = run();
-  assert.equal(fell.status, 0, fell.stderr);
-  assert.match(fell.stdout, /as-unknown-as went down by 3; lock it in with `pnpm ts-escape-hatches:update`/);
-});
+    write(sourcePath, 'export const none = 1;\n');
+    const fell = run();
+    assert.equal(fell.status, 0, fell.stderr);
+    assert.match(fell.stdout, /as-unknown-as went down by 3; lock it in with `pnpm ts-escape-hatches:update`/);
+  });
 
-test('#12211 a banned form fails with its site even under --update --allow-increase', (t) => {
-  const { write, run } = tree(t, 'export const n = 1;\n');
-  assert.equal(run('--update').status, 0);
-  write(sourcePath, 'export const n = 1;\n// @ts-ignore\nexport const m = (n as any).x;\n');
-  for (const args of [[], ['--update', '--allow-increase']]) {
-    const result = run(...args);
+  test('#12211 a banned form fails with its site even under --update --allow-increase', (t) => {
+    const { write, run } = tree(t, 'export const n = 1;\n');
+    assert.equal(run('--update').status, 0);
+    write(sourcePath, 'export const n = 1;\n// @ts-ignore\nexport const m = (n as any).x;\n');
+    for (const args of [[], ['--update', '--allow-increase']]) {
+      const result = run(...args);
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /as-any is banned \(1 found\): narrow with a type guard/);
+      assert.match(result.stderr, /packages\/example\/src\/example\.ts:3/);
+      assert.match(result.stderr, /ts-ignore is banned \(1 found\): fix the type error or add a `\.d\.ts`/);
+    }
+  });
+
+  test('#12211 a swallowing catch fails with the log-or-rethrow fix, and swallow-ok clears it', (t) => {
+    const { write, run } = tree(t, 'export const n = 1;\n', 'trunk');
+    assert.equal(run('--update').status, 0);
+    write(sourcePath, 'try { go(); } catch { /* fine */ }\npromise.catch(() => {});\n');
+    const result = run();
     assert.equal(result.status, 1);
-    assert.match(result.stderr, /as-any is banned \(1 found\): narrow with a type guard/);
-    assert.match(result.stderr, /packages\/example\/src\/example\.ts:3/);
-    assert.match(result.stderr, /ts-ignore is banned \(1 found\): fix the type error or add a `\.d\.ts`/);
-  }
-});
+    assert.match(result.stderr, /catch-swallow: baseline 0, current 1 \(\+1\)\. Fix: log or rethrow the error/);
+    assert.match(result.stderr, /promise-swallow: baseline 0, current 1 \(\+1\)\. Fix: log or rethrow in the handler/);
+    // No main to diff against: fall back to the files holding the most.
+    assert.match(result.stderr, /\(no merge base to narrow by: no merge base with .*\) files with the most:\n  1\tpackages\/example\/src\/example\.ts/);
+    write(sourcePath, 'try { go(); } catch { /* swallow-ok: fine */ }\npromise.catch(() => { /* swallow-ok: awaited below */ });\n');
+    assert.equal(run().status, 0);
+  });
 
-test('#12211 a swallowing catch fails with the log-or-rethrow fix, and swallow-ok clears it', (t) => {
-  const { write, run } = tree(t, 'export const n = 1;\n', 'trunk');
-  assert.equal(run('--update').status, 0);
-  write(sourcePath, 'try { go(); } catch { /* fine */ }\npromise.catch(() => {});\n');
-  const result = run();
-  assert.equal(result.status, 1);
-  assert.match(result.stderr, /catch-swallow: baseline 0, current 1 \(\+1\)\. Fix: log or rethrow the error/);
-  assert.match(result.stderr, /promise-swallow: baseline 0, current 1 \(\+1\)\. Fix: log or rethrow in the handler/);
-  // No main to diff against: fall back to the files holding the most.
-  assert.match(result.stderr, /\(no merge base to narrow by: no merge base with .*\) files with the most:\n  1\tpackages\/example\/src\/example\.ts/);
-  write(sourcePath, 'try { go(); } catch { /* swallow-ok: fine */ }\npromise.catch(() => { /* swallow-ok: awaited below */ });\n');
-  assert.equal(run().status, 0);
-});
-
-test('#12211 a baseline whose categories differ from the scanner fails', (t) => {
-  const { run, baselinePath } = tree(t, 'export const n = 1;\n');
-  writeFileSync(baselinePath, JSON.stringify({ version: 1, totals: { 'as-unknown-as': 0 } }));
-  const result = run();
-  assert.equal(result.status, 1);
-  assert.match(result.stderr, /Baseline categories \[as-unknown-as\] differ from the scanner's/);
+  test('#12211 a category missing from the baseline is allowed zero; a stale extra one reads as a fall', (t) => {
+    const { run, baselinePath } = tree(t, 'try { go(); } catch {}\n');
+    writeFileSync(baselinePath, JSON.stringify({ version: 1, totals: { 'as-unknown-as': 0, retired: 2 } }));
+    const result = run();
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /catch-swallow: baseline 0, current 1 \(\+1\)/);
+    assert.match(result.stdout, /retired went down by 2/);
+  });
 });

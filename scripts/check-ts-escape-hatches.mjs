@@ -42,6 +42,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { compareToBaseline } from './lib/count-ratchet.mjs';
 import { changedFiles, describeBase } from './lib/module-size-git.mjs';
 import { BANNED, RATCHETED, scanTree } from './lib/ts-escape-hatches.mjs';
 
@@ -51,16 +52,16 @@ const FIX = {
   'any-type': 'write the real type, or use `unknown` and narrow it with a type guard',
   'as-unknown-as': 'narrow with a type guard, or fix the source type (a `.d.ts` for an untyped module) instead of double-casting',
   'catch-swallow': 'log or rethrow the error; if dropping it is correct, put `// swallow-ok: <reason>` inside the catch block',
-  'promise-swallow': 'log or rethrow in the handler; if dropping it is correct, put `/* swallow-ok: <reason> */` inside the handler',
+  'promise-swallow': 'log or rethrow in the handler; if dropping it is correct, put the reason inside the handler: `() => { /* swallow-ok: <reason> */ }`',
 };
 
 function run() {
   const { values } = parseArgs({ options: {
     root: { type: 'string', default: resolve(dirname(fileURLToPath(import.meta.url)), '..') },
-    report: { type: 'boolean' }, json: { type: 'boolean' },
+    report: { type: 'boolean' },
     update: { type: 'boolean' }, 'allow-increase': { type: 'boolean' },
   } });
-  if (values.update && (values.report || values.json)) throw new Error('--update cannot be combined with --report or --json');
+  if (values.update && values.report) throw new Error('--update cannot be combined with --report');
   const root = resolve(values.root);
   const { totals, files } = scanTree(root);
   const sitesOf = (category, inPath = () => true) => Object.entries(files).filter(([path]) => inPath(path))
@@ -69,10 +70,6 @@ function run() {
     .map(([path, { counts }]) => ({ path, count: counts[category] }))
     .filter(({ count }) => count > 0).sort((a, b) => b.count - a.count || a.path.localeCompare(b.path)).slice(0, limit);
 
-  if (values.json) {
-    console.log(JSON.stringify({ totals, topFiles: Object.fromEntries(Object.keys(totals).map((c) => [c, topFiles(c, 20)])) }, null, 2));
-    return 0;
-  }
   if (values.report) {
     for (const [category, count] of Object.entries(totals)) console.log(`${category}: ${count}`);
     for (const category of RATCHETED) {
@@ -96,36 +93,31 @@ function run() {
   if (baseline && (baseline.version !== 1 || !baseline.totals || Object.values(baseline.totals)
     .some((count) => !Number.isSafeInteger(count) || count < 0))) throw new Error('Invalid TS escape-hatch baseline (expected version 1 and nonnegative integer totals)');
   const override = values.update && values['allow-increase'];
-  const recorded = Object.keys(baseline?.totals ?? {});
-  if (baseline && !override && (recorded.length !== RATCHETED.length || RATCHETED.some((c) => !recorded.includes(c)))) {
-    console.error(`Baseline categories [${recorded.sort()}] differ from the scanner's [${RATCHETED}]. Only a change to scripts/lib/ts-escape-hatches.mjs causes this; regenerate with node scripts/check-ts-escape-hatches.mjs --update --allow-increase in that same change.`);
+  // A category missing from the baseline is allowed 0; one only the baseline has reads as a fall.
+  const ratcheted = Object.fromEntries(RATCHETED.map((category) => [category, totals[category]]));
+  const { regressions, improvements } = compareToBaseline(ratcheted, baseline?.totals ?? {});
+  let changed;
+  for (const { key: category, count, allowed } of baseline && !override ? regressions : []) {
+    console.error(`${category}: baseline ${allowed}, current ${count} (+${count - allowed}). Fix: ${FIX[category]}.`);
+    // Totals cannot say which site is new; the files this change touched usually can.
+    changed ??= changedFiles(root);
+    if (changed.error === undefined) {
+      console.error(`  sites in files changed since ${describeBase(changed.base)}:`);
+      for (const site of sitesOf(category, (path) => changed.changed.has(path))) console.error(`  ${site}`);
+    } else {
+      console.error(`  (no merge base to narrow by: ${changed.error}) files with the most:`);
+      for (const { path, count: n } of topFiles(category, 15)) console.error(`  ${n}\t${path}`);
+    }
     failed = true;
   }
-  let changed;
-  for (const category of RATCHETED) {
-    const previous = baseline?.totals[category];
-    if (previous === undefined) continue;
-    const current = totals[category];
-    if (current > previous && !override) {
-      console.error(`${category}: baseline ${previous}, current ${current} (+${current - previous}). Fix: ${FIX[category]}.`);
-      // Totals cannot say which site is new; the files this change touched usually can.
-      changed ??= changedFiles(root);
-      if (changed.error === undefined) {
-        console.error(`  sites in files changed since ${describeBase(changed.base)}:`);
-        for (const site of sitesOf(category, (path) => changed.changed.has(path))) console.error(`  ${site}`);
-      } else {
-        console.error(`  (no merge base to narrow by: ${changed.error}) files with the most:`);
-        for (const { path, count } of topFiles(category, 15)) console.error(`  ${count}\t${path}`);
-      }
-      failed = true;
-    } else if (current < previous && !values.update) {
-      console.log(`${category} went down by ${previous - current}; lock it in with \`pnpm ts-escape-hatches:update\``);
+  if (!values.update) {
+    for (const { key, count, allowed } of improvements) {
+      console.log(`${key} went down by ${allowed - count}; lock it in with \`pnpm ts-escape-hatches:update\``);
     }
   }
   if (failed) return 1;
   if (values.update) {
-    const next = Object.fromEntries(RATCHETED.map((category) => [category, totals[category]]));
-    writeFileSync(baselinePath, `${JSON.stringify({ version: 1, totals: next }, null, 2)}\n`);
+    writeFileSync(baselinePath, `${JSON.stringify({ version: 1, totals: ratcheted }, null, 2)}\n`);
     console.log('Updated TS escape-hatch baseline.');
   } else console.log(`TS escape-hatch ratchet passed (${RATCHETED.map((c) => `${c} ${totals[c]}`).join(', ')}).`);
   return 0;

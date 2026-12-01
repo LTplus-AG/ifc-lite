@@ -472,7 +472,7 @@ export function useIfcLoader() {
             schemaVersion: 'IFC4',
             loadedAt: Date.now(),
             fileSize,
-            ...(processedModel ? { processedModel } : { sourceFile: file }),
+            ...(processedModel ? { processedModel } : options?.ifcxOverlays ? {} : { sourceFile: file }), // a composition's source is its whole stack, not the base file (#12217)
             sourceHandle: options?.sourceHandle,
             idOffset: 0,
             maxExpressId: 0,

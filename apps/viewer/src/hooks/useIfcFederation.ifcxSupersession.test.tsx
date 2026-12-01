@@ -274,18 +274,24 @@ it('#10591 a federated IFCX load keeps its layer stack and path map, with path I
 });
 
 it('#12217 a composition during a running workflow is refused with an error, not an unhandled rejection', async () => {
+  await act(async () => hookApi!.loadFederatedIfcx([ifcxFile('base.ifcx')]));
+  const composed = [...useViewerStore.getState().models.keys()];
+  assert.equal(composed.length, 1, 'precondition: a composed base to overlay');
   const { startWorkflowRun } = await import('@/lib/flow/run-session');
   const run = startWorkflowRun();
   cleanups.push(() => run.release());
-  useViewerStore.getState().addModel(fixtureModel('keep'));
 
-  await act(async () => hookApi!.loadFederatedIfcx([ifcxFile('base.ifcx')]));
-  await act(async () => hookApi!.addIfcxOverlays([ifcxFile('overlay.ifcx')]));
-
-  const after = useViewerStore.getState();
-  assert.match(after.error ?? '', /workflow is running/);
-  assert.ok(after.lastLoadRetry, 'with a Retry for after the workflow');
-  assert.deepEqual([...after.models.keys()], ['keep'], 'the scene is not replaced');
+  for (const attempt of [
+    () => hookApi!.loadFederatedIfcx([ifcxFile('other.ifcx')]),
+    () => hookApi!.addIfcxOverlays([ifcxFile('overlay.ifcx')]),
+  ]) {
+    act(() => useViewerStore.getState().setError(null));
+    await act(async () => attempt());
+    const after = useViewerStore.getState();
+    assert.match(after.error ?? '', /workflow is running/);
+    assert.ok(after.lastLoadRetry, 'with a Retry for after the workflow');
+    assert.deepEqual([...after.models.keys()], composed, 'the scene is not replaced');
+  }
 });
 
 it('#12217 the admission guard runs again where loadFile commits, and its refusal rejects the composition', async () => {

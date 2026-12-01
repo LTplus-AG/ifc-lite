@@ -358,7 +358,6 @@ export function useIfcFederation(
       reportError('No files provided for federated loading', 'ifcx_federated_no_files', null); // no retry: empty list
       return;
     }
-    if (refuseWhileWorkflowRuns(() => { void loadFederatedIfcx(files, beforePrimaryReset); })) return;
 
     // Check that all files are IFCX format and read buffers.
     // IFCX is JSON; SAB streaming would force a SAB→scratch copy in
@@ -377,6 +376,7 @@ export function useIfcFederation(
       if (index > 0) overlays.push({ buffer, name: file.name });
     }
 
+    if (refuseWhileWorkflowRuns(() => { void loadFederatedIfcx(files, beforePrimaryReset); })) return;
     beforePrimaryReset?.();
     // Checked again where loadFile commits to replacing the scene, after its
     // own reads; a refusal there rejects this call like the check above.
@@ -394,13 +394,11 @@ export function useIfcFederation(
    * Also handles adding overlays to a single IFCX file that wasn't loaded via federated loading
    */
   const addIfcxOverlays = useCallback(async (files: File[]): Promise<void> => {
-    if (refuseWhileWorkflowRuns(() => { void addIfcxOverlays(files); })) return;
     const currentStore = useViewerStore.getState().ifcDataStore as IfcxDataStore | null;
     const currentModels = useViewerStore.getState().models;
 
-    // The base layer and the overlays already above it. The base is the
-    // loaded file when the model has one, so re-composing copies no bytes.
-    const baseFile = [...currentModels.values()].find((model) => model.ifcDataStore === currentStore)?.sourceFile;
+    // The base layer and the overlays already above it, from the bytes the
+    // model retains: the file on disk may have changed or gone since it loaded.
     const asFile = (bytes: BlobPart, name: string) => new File([bytes], name, { type: 'application/json' });
     let base: File;
     let existingOverlays: Array<{ buffer: ArrayBuffer; name: string }> = [];
@@ -408,7 +406,7 @@ export function useIfcFederation(
     if (currentStore?._federatedBuffers) {
       // Already federated - use stored buffers
       const [stored, ...rest] = currentStore._federatedBuffers;
-      base = baseFile ?? asFile(stored.buffer, stored.name);
+      base = asFile(stored.buffer, stored.name);
       existingOverlays = rest;
     } else if (currentStore?.source && currentStore.schemaVersion === 'IFC5') {
       // Single IFCX file loaded via loadFile() - reconstruct buffer from source
@@ -421,8 +419,7 @@ export function useIfcFederation(
           break;
         }
       }
-      // Fallback copy (no loaded file): the re-composition must never alias the live store's bytes.
-      base = baseFile ?? currentStore.source.withMaterialized((bytes) => asFile(bytes.slice(), modelName));
+      base = currentStore.source.withMaterialized((bytes) => asFile(bytes.slice(), modelName));
     } else {
       reportError('Cannot add overlays: no IFCX model loaded', 'ifcx_overlay_no_base',
         () => { void addIfcxOverlays(files); }); // a base model may load before a retry
@@ -452,6 +449,7 @@ export function useIfcFederation(
     // overlay the WEAKEST layer, silently shadowed by the model it was
     // meant to override (#1717 V2).
     // Re-composing resets viewer state; see loadFederatedIfcx for why.
+    if (refuseWhileWorkflowRuns(() => { void addIfcxOverlays(files); })) return;
     await loadFile(base, { kind: 'primary' }, { ifcxOverlays: [...existingOverlays, ...newBuffers] });
   }, [loadFile]);
 

@@ -72,6 +72,7 @@ describe('federated IFCX composition id range (#12217)', { skip: !FIXTURES_AVAIL
     const [composed] = [...state.models.values()];
     assert.equal(state.layerStack.length, 2, 'the Layers panel still lists both layers');
     assert.equal(state.layerStackModelId, composed.id, 'the stack belongs to the composed model');
+    assert.equal(composed.sourceFile, undefined, 'the base file alone is not the composition\'s source');
     assert.equal(composed.idOffset, 0);
     assert.ok(composed.maxExpressId > 0, 'the composition owns a parse range');
     const mesh = composed.geometryResult?.meshes[0];
@@ -100,7 +101,7 @@ describe('federated IFCX composition id range (#12217)', { skip: !FIXTURES_AVAIL
       'selecting a composed entity resolves to the composition, not the added model');
   });
 
-  it('an overlay added to a single loaded IFCX recomposes it as one model over the same base file', async () => {
+  it('an overlay added to a single loaded IFCX recomposes it as one model with no single-file source', async () => {
     const base = ifcx(BASE_PATH, 'hello-wall.ifcx');
     await act(async () => loaderApi!.loadFile(base));
     await act(async () => hookApi!.addIfcxOverlays([ifcx(OVERLAY_PATH, 'fire-rating.ifcx')]));
@@ -110,7 +111,7 @@ describe('federated IFCX composition id range (#12217)', { skip: !FIXTURES_AVAIL
     assert.equal(state.models.size, 1);
     const [composed] = [...state.models.values()];
     assert.deepEqual(state.layerStack.map((layer) => layer.name), ['hello-wall.ifcx', 'fire-rating.ifcx']);
-    assert.equal(composed.sourceFile, base, 'the recomposition reuses the loaded file instead of a copy of its bytes');
+    assert.equal(composed.sourceFile, undefined, 'the base file alone is not the composition\'s source: a reload of it would drop the overlay');
     assert.ok(composed.maxExpressId > 0);
   });
 });

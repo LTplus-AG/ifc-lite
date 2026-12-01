@@ -222,7 +222,6 @@ export const propertiesFr = {
   "properties.taskEdit.foreignProductsSkipped": {
     one: "{countDisplay} objet sélectionné appartient à un autre modèle et a été ignoré. Une tâche ne peut référencer que des objets de son propre modèle.",
     other: "{countDisplay} objets sélectionnés appartiennent à un autre modèle et ont été ignorés. Une tâche ne peut référencer que des objets de son propre modèle.",
-    many: "{countDisplay} objets sélectionnés appartiennent à un autre modèle et ont été ignorés. Une tâche ne peut référencer que des objets de son propre modèle.",
   },
   "properties.taskEdit.detailsToggle": "Détails",
   "properties.taskEdit.globalIdLabel": "Global ID",

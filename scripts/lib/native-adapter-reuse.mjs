@@ -342,5 +342,13 @@ export function reuseWiringProblems(testText) {
   const needs = aggregate.match(/^ {4}needs: \[([^\]]*)\]/m)?.[1].split(',').map((x) => x.trim()) ?? [];
   for (const id of [REUSE_JOB_ID, VERDICT_JOB_ID]) if (!needs.includes(id)) bad(`the Build + WASM + Rust + Node aggregate must need ${id}, so a reuse is reported and checked`);
   for (const line of AGGREGATE_LINES) if (!has(aggregate, line)) bad(`the aggregate must carry: ${line.trim()}`);
+  // PR-time screen for the usual exemptions (a second `continue`, `break`, fall-through, a narrowed failure arm);
+  // the authority is the test's bash probe, which runs the real loop with each job failed.
+  const loopBody = aggregate.match(/^( +)for j in "\$\{!results\[@\]\}"; do\n([\s\S]*?)^\1done$/m)?.[2] ?? '';
+  const loop = loopBody.split('\n').filter((l) => !l.trim().startsWith('#')).join('\n');
+  const continues = loop.match(/\bcontinue\b/g)?.length ?? 0;
+  const evidenceArm = loop.includes(`${AGGREGATE_LINES[0]}\n                continue ;;\n`);
+  const judged = loop.includes('            case "$r" in\n              success|skipped) ;;\n              *) fail=1 ;;\n            esac\n');
+  if (continues !== 1 || !evidenceArm || !judged || /;;&|;&|\bbreak\b/.test(loop)) bad(`the aggregate may exempt exactly ${REUSE_JOB_ID} and ${VERDICT_JOB_ID} from judgement, in one arm and with the only continue of its results loop`);
   return out;
 }

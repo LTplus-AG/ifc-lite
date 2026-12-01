@@ -176,7 +176,6 @@ Nested Rust standard-library components are enumerated in its preserved COPYRIGH
 | simd-adler32 | 0.3.9 | MIT | [1](texts/42a35170233e83e18856792e748de4c1ce4a63b2afce9a370c89ef3fe23f9f2d.txt) |
 | slab | 0.4.12 | MIT | [1](texts/8ce0830173fdac609dfb4ea603fdc002c2f4af0dc9b1a005653f5da9cf534b18.txt) |
 | smallvec | 1.16.6 | MIT OR Apache-2.0 (elected MIT) | [1](texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt), [2](texts/0b28172679e0009b655da42797c03fd163a3379d5cfa67ba1f1655e974a2a1a9.txt) |
-| snap | 1.1.1 | BSD-3-Clause | [1](texts/7ca1297d23644e30bd489193a82a33f324e5fe33f25df4195649b91b883df967.txt) |
 | socket2 | 0.6.3 | MIT OR Apache-2.0 (elected MIT) | [1](texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt), [2](texts/378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397.txt) |
 | syn | 2.0.117 | MIT OR Apache-2.0 (elected MIT) | [1](texts/62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a.txt), [2](texts/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3.txt) |
 | syn | 3.0.2 | MIT OR Apache-2.0 (elected MIT) | [1](texts/62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a.txt), [2](texts/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3.txt) |

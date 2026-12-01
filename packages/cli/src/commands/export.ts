@@ -20,6 +20,7 @@ import { exportKernel, exportRetained } from './export-retained.js';
 import { export3dm, validateRhinoArgs } from './export-3dm.js';
 import { exportRustFormat } from './export-rust-formats.js';
 import { exportCityJson } from './export-cityjson.js';
+import { exportGeoParquet, geoParquetOutPath } from './export-geoparquet.js';
 import type { ComparisonOp } from '@ifc-lite/sdk';
 
 /**
@@ -179,10 +180,11 @@ export async function exportCommand(args: string[], internal?: { retainedChild: 
   // NOT abort an export the filter never applied to) and say so once, below.
   const wholeModelFormat =
     format === 'ifcx' || format === 'usd' || format === 'hbjson' || format === 'dfjson' ||
-    format === 'cityjson' || format === 'cityjsonseq';
+    format === 'cityjson' || format === 'cityjsonseq' || format === 'geoparquet';
   const filterRequested = !!(type || propFilter || storeyFilter || limit);
 
-  if (!filePath) fatal('Usage: ifc-lite export <file.ifc> --format csv|json|ifc|obj|gltf|glb|jsonld|step|ifcx|usd|3dm|hbjson|dfjson|cityjson|cityjsonseq [--type IfcWall] [--columns Name,Type,GlobalId] [--where PsetName.Prop=Value] [--storey Name] [--name Model] [--out file]');
+  if (!filePath) fatal('Usage: ifc-lite export <file.ifc> --format csv|json|ifc|obj|gltf|glb|jsonld|step|ifcx|usd|3dm|hbjson|dfjson|cityjson|cityjsonseq|geoparquet [--type IfcWall] [--columns Name,Type,GlobalId] [--where PsetName.Prop=Value] [--storey Name] [--name Model] [--out file]');
+  const geoParquetOut = format === 'geoparquet' ? geoParquetOutPath(args) : undefined;
 
   // B9/F6: Auto-prefix Ifc
   if (type) {
@@ -364,6 +366,9 @@ export async function exportCommand(args: string[], internal?: { retainedChild: 
     case 'cityjsonseq':
       await exportCityJson(format, args, store);
       break;
+    case 'geoparquet':
+      await exportGeoParquet(geoParquetOut! /* validated before the model load */, store);
+      break;
     case 'hbjson': {
       // Honeybee/Ladybug energy-model export via the SDK (the headless backend meshes
       // analytically through the wasm engine; the data-only SDK delegates to it).
@@ -380,6 +385,6 @@ export async function exportCommand(args: string[], internal?: { retainedChild: 
       break;
     }
     default:
-      fatal(`Unknown format: ${format}. Supported: csv, json, ifc, obj, gltf, glb, jsonld, step, ifcx, usd, 3dm, hbjson, dfjson, cityjson, cityjsonseq`);
+      fatal(`Unknown format: ${format}. Supported: csv, json, ifc, obj, gltf, glb, jsonld, step, ifcx, usd, 3dm, hbjson, dfjson, cityjson, cityjsonseq, geoparquet`);
   }
 }

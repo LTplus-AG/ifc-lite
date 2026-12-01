@@ -33,7 +33,7 @@ afterEach(() => {
 });
 
 describe('geometry-stream failure leaves the model in a terminal state', () => {
-  it('marks a non-stale geometry failure as error, so a stale reload does not resume it', { skip }, async () => {
+  it('a non-stale geometry failure leaves no model row, so a stale reload does not resume it', { skip }, async () => {
     assert.ok(hook);
     failGeometryWith(new Error('geometry kernel exploded on element 42'));
     const file = blankFile('METRE');
@@ -41,9 +41,10 @@ describe('geometry-stream failure leaves the model in a terminal state', () => {
     const modelId = crypto.randomUUID();
     await act(async () => hook!.loadFile(file, { kind: 'primary', modelId }));
 
-    const model = useViewerStore.getState().models.get(modelId);
-    assert.equal(model?.loadState, 'error', 'not left in streaming-geometry');
-    assert.match(model?.loadError ?? '', /exploded/);
+    // Nothing was published, so the failed placeholder is dropped rather than left
+    // in streaming-geometry or as an empty error row; the error card keeps the reason.
+    assert.equal(useViewerStore.getState().models.has(modelId), false);
+    assert.match(useViewerStore.getState().error ?? '', /exploded/);
     assert.equal(useViewerStore.getState().loading, false);
     assert.deepEqual(resumableFiles(useViewerStore.getState().models.values()), []);
   });
@@ -99,7 +100,7 @@ describe('geometry-stream failure leaves the model in a terminal state', () => {
     const modelId = crypto.randomUUID();
     await act(async () => hook!.loadFile(blankFile('METRE'), { kind: 'primary', modelId }));
 
-    assert.equal(useViewerStore.getState().models.get(modelId)?.loadState, 'error');
+    assert.equal(useViewerStore.getState().models.has(modelId), false);
     assert.deepEqual([...armed.values()], [], 'a stall watchdog is still armed after the stream failed');
   });
 });

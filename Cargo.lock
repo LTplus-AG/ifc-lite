@@ -1705,6 +1705,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ifc-lite-geoparquet-wasm"
+version = "31.1.1"
+dependencies = [
+ "ifc-lite-export",
+ "js-sys",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "ifc-lite-git"
 version = "31.1.1"
 dependencies = [
@@ -2400,7 +2409,6 @@ dependencies = [
  "num-integer",
  "num-traits",
  "seq-macro",
- "snap",
  "twox-hash",
  "zstd",
 ]
@@ -2954,12 +2962,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 
 [[package]]
-name = "snap"
-version = "1.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1b6b67fb9a61334225b5b790716f609cd58395f895b3fe8b328786812a40bc3b"
-
-[[package]]
 name = "socket2"
 version = "0.6.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3027,7 +3029,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.2",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
  "windows-sys",

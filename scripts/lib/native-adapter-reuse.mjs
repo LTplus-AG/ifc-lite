@@ -54,6 +54,7 @@ import { BATCH_KEEP, scriptImports } from './native-adapter-batch.mjs';
 import { matchesAny } from './ci-path-coverage.mjs';
 import { jobBlock, WORKFLOW } from './native-adapter-nightly.mjs';
 import { jobCondition } from './workflow-job-condition.mjs';
+import { QUEUE_REF_PREFIXES, queueRefExpression } from './queue-ref.mjs';
 
 export const TEST_WORKFLOW = '.github/workflows/test.yml';
 export const TRIGGERS_CLI = 'scripts/check-native-adapter-triggers.mjs';
@@ -74,7 +75,7 @@ export const TOOLCHAIN_PINS = ['rust-toolchain.toml', 'pnpm-lock.yaml', 'package
 export const HASH_VERSION = 'native-adapter-inputs v1';
 /** A queue candidate's run ahead is minutes old; a day-old verdict is not the one ahead of it. */
 export const MAX_AGE_MS = 12 * 60 * 60 * 1000;
-const BATCH_BRANCH_PREFIX = 'mergify/merge-queue/';
+const BATCH_BRANCH_PREFIX = QUEUE_REF_PREFIXES[0]; // reuse trust stays Mergify-only until B-7
 const SHA256 = /^[0-9a-f]{64}$/;
 
 /**
@@ -294,7 +295,7 @@ export const REUSE_CONDITIONS = {
   [VERDICT_JOB_ID]: "needs.changes.outputs.batch == 'true' && needs.changes.outputs.native_inputs != '' && !cancelled() && needs.native-adapter.result != 'skipped'",
 };
 /** The `changes` step that hashes the inputs; only a set switch runs it. */
-export const HASH_STEP_IF = `(vars.${REUSE_VAR} == 'on' || vars.${REUSE_VAR} == 'shadow') && (steps.lane.outputs.batch == 'true' || startsWith(github.head_ref, 'mergify/merge-queue/')) && steps.noop.outputs.noop != 'true' && steps.nativeadapter.outputs.native_adapter != 'false'`;
+export const HASH_STEP_IF = `(vars.${REUSE_VAR} == 'on' || vars.${REUSE_VAR} == 'shadow') && (steps.lane.outputs.batch == 'true' || ${queueRefExpression('github.head_ref')}) && steps.noop.outputs.noop != 'true' && steps.nativeadapter.outputs.native_adapter != 'false'`;
 /** A literal GitHub expression, built so no string holds a template-looking `${`. */
 const gh = (e) => '$' + '{{ ' + e + ' }}';
 /** Lines the aggregate must carry: reuse and verdict are evidence, the adapter is judged, a skip needs a numeric reused run. */

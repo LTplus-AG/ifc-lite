@@ -67,7 +67,7 @@ import { appendFileSync } from 'node:fs';
 import { execFileSync, spawnSync } from 'node:child_process';
 
 import { gh, GhError } from './lib/gh.mjs';
-import { isBatchBranch } from './ci-pr-lane.mjs';
+import { isMergifyBatchRef } from './lib/queue-ref.mjs';
 import { isMainEntry } from './lib/is-main-entry.mjs';
 import { KEYING_LIST_PATH, isListed, parseKeyingList, validKeyingList } from './lib/cache-keying-list.mjs';
 
@@ -122,7 +122,9 @@ const isGreenBatchRun = (r, repo) =>
   r.status === 'completed' &&
   r.conclusion === 'success' &&
   isTestWorkflow(r) &&
-  isBatchBranch(r.head_branch) &&
+  // Trust, so Mergify's exact prefix only: a `pull_request` run from `queue/`
+  // is a human PR (the queue bot pushes refs, opens no PRs), not a batch.
+  isMergifyBatchRef(r.head_branch) &&
   typeof repo === 'string' &&
   r.head_repository?.full_name === repo;
 

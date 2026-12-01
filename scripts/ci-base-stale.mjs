@@ -27,7 +27,7 @@
  *      from that run's own measurement. This is what refreshes a PR after its
  *      author merges main or pushes.
  *   2. `--sweep`: every push to main (.github/workflows/base-stale.yml)
- *      re-evaluates every open, non-draft PR labelled `mergify-trial`.
+ *      re-evaluates every open, non-draft PR labelled `queue` or `mergify-trial`.
  *   3. `--pr N`: the label being added (the moment a PR asks for the queue),
  *      or a manual dispatch.
  * An unlabelled PR is therefore judged against the main of its last run until
@@ -50,7 +50,7 @@
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { gatingFilters, parseFilterBlock, splitJobs } from './lib/ci-path-coverage.mjs';
 import { readInRunMeasurement } from './lib/base-stale-artifacts.mjs';
-import { QUEUE_LABEL, STATUS_CONTEXT, rollbackStatus, summaryLine } from './lib/base-stale.mjs';
+import { QUEUE_LABELS, STATUS_CONTEXT, rollbackStatus, summaryLine } from './lib/base-stale.mjs';
 import { evaluatePr } from './lib/base-stale-evaluate.mjs';
 import { BudgetError, createIo } from './lib/base-stale-io.mjs';
 import { isMainEntry } from './lib/is-main-entry.mjs';
@@ -239,7 +239,7 @@ export function run(opts, env = process.env, makeIo = createIo) {
   try {
     mainTip ??= io.mainTip();
     ceilings = io.ceilingsAt(mainTip);
-    if (sweep) candidates = io.queueCandidates(QUEUE_LABEL);
+    if (sweep) candidates = io.queueCandidates(QUEUE_LABELS);
     if (candidates?.capped) console.log(`::warning title=base-stale::the labelled PR list reached its limit; PRs past it are not judged and this sweep does not count as complete`);
   } catch (err) {
     // Spent before any PR was judged: the same honest skip as the floor.

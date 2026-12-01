@@ -128,7 +128,6 @@ export async function applyRetention(decision: RetentionDecision): Promise<numbe
       freed += stat.size;
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
-        // eslint-disable-next-line no-console
         console.error('[collab-server] retention unlink failed:', err);
       }
     }

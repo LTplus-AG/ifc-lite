@@ -181,7 +181,7 @@ export function ZoneOverlay() {
   const projected = useMemo(() => {
     if (!projectToScreen || !anyVisible) return [];
     return projectZones(projectToScreen as Project, zoneSets);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- frameTick is the
+    // frameTick is the
     // camera-motion signal: it isn't read inside, but a new tick means the
     // same world corners project to new screen positions.
   }, [zoneSets, projectToScreen, anyVisible, frameTick]);

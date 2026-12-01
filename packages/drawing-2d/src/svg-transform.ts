@@ -81,7 +81,7 @@ export function computeTransform(
   let effectivePadding = padding;
   if (padding > maxPadding) {
     effectivePadding = Math.max(0, maxPadding);
-    // eslint-disable-next-line no-console -- deliberate: caller-visible, not a silent fallback
+    // deliberate: caller-visible, not a silent fallback
     console.warn(
       `[drawing-2d] SVGExportOptions.padding (${padding}mm) leaves no usable area on a ` +
         `${paperSize.width}x${paperSize.height}mm sheet; clamped to ${effectivePadding.toFixed(2)}mm.`

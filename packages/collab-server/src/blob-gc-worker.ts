@@ -101,14 +101,12 @@ export class BlobGcWorker {
     // and a failure here is counted and logged like any other sweep.
     void this.runOnce().catch((err) => {
       this.opts.counters?.failure?.();
-      // eslint-disable-next-line no-console
       console.error('[blob-gc] initial sweep failed:', err);
     });
     this.timer = setInterval(
       () => {
         void this.runOnce().catch((err) => {
           this.opts.counters?.failure?.();
-          // eslint-disable-next-line no-console
           console.error('[blob-gc] sweep failed:', err);
         });
       },
@@ -162,14 +160,12 @@ export class BlobGcWorker {
     const safe = plan.deleteHashes.filter((h) => !recheck.has(h));
     const skipped = plan.deleteHashes.length - safe.length;
     if (skipped > 0) {
-      // eslint-disable-next-line no-console
       console.log(`[blob-gc] ${skipped} blob(s) became referenced mid-sweep; keeping them`);
     }
     const result = await applyBlobGc(this.opts.storage, { ...plan, deleteHashes: safe }, now - graceMs);
 
     this.opts.counters?.sweep?.();
     if (result.deletedBlobs > 0) this.opts.counters?.deleted?.(result.deletedBlobs);
-    // eslint-disable-next-line no-console
     console.log(
       `[blob-gc] swept ${plan.roomLogs} room log(s): deleted ${result.deletedBlobs} blob(s), ` +
         `${result.deletedTmp} stale upload(s), kept ${result.kept}`,

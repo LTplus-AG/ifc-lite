@@ -183,7 +183,6 @@ function ensureRoomParse(
       result = await parseAnnotations(store, elevationRebase, undefined, await roomFlat(roomSource), spatial);
       recordLastParse(store, frameOf('standalone', elevationRebase), result, parseOrder);
     } catch (error) {
-      // eslint-disable-next-line no-console
       console.warn('[useSymbolicAnnotations] room parse failed:', error);
       result = completeSymbolicParse(createEmptyParseResult(), { kind: 'failure' });
     }
@@ -271,7 +270,6 @@ export function ensureParseFor(stores: Array<IfcDataStore | SymbolicParseStoreBi
         // (matches useAlignmentLines3D — a model whose annotation section is
         // malformed would otherwise re-run the full-source WASM walk on
         // every `stores` dependency change).
-        // eslint-disable-next-line no-console
         console.warn('[useSymbolicAnnotations] parse failed:', error);
         cacheParseResult(key, completeSymbolicParse(createEmptyParseResult(), { kind: 'failure' }));
         notifyCacheChange();

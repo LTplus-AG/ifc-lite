@@ -51,16 +51,18 @@ impl IfcEdgeProcessor {
         decoder: &mut EntityDecoder,
         quality: crate::TessellationQuality,
     ) -> Result<EdgePlan> {
-        lower_member_edge(entity, decoder, quality, None, None, TUBE_HALF_WIDTH_M)
+        lower_member_edge(entity, decoder, quality, None, None, TUBE_HALF_WIDTH_M, None)
     }
 }
 
 /// An edge of a structural curve member: framed by the member's `Axis`
 /// (`axis`, an `IfcDirection` id; IFC2X3 has none) and `half_width` file
 /// units wide. An `Axis` that does not read as a 3D direction falls back to
-/// the default frame, as IFC2X3 does. `rtc_file_units` is subtracted from the
-/// sampled points in f64, so the tube is built near the origin and keeps its
-/// width at national-grid coordinates (#12087 review).
+/// the default frame, as IFC2X3 does. `to_source` takes `Axis` from the
+/// member's frame into a mapped source's (`StructuralMemberItem::through_mapping`).
+/// `rtc_file_units` is subtracted from the sampled points in f64, so the tube
+/// is built near the origin and keeps its width at national-grid coordinates
+/// (#12087 review).
 pub(crate) fn lower_member_edge(
     entity: &DecodedEntity,
     decoder: &mut EntityDecoder,
@@ -68,6 +70,7 @@ pub(crate) fn lower_member_edge(
     rtc_file_units: Option<(f64, f64, f64)>,
     axis: Option<u32>,
     half_width: f64,
+    to_source: Option<nalgebra::Matrix3<f64>>,
 ) -> Result<EdgePlan> {
     let mut points = resolve_edge_points(entity, decoder, quality, 0, &mut HashSet::new())?;
     if let Some((x, y, z)) = rtc_file_units {
@@ -76,7 +79,8 @@ pub(crate) fn lower_member_edge(
     }
     let axis = axis
         .and_then(|id| decoder.direction3(id).ok())
-        .and_then(|ratios| stable_unit_direction(Vector3::from(ratios)));
+        .map(|ratios| to_source.map_or(Vector3::from(ratios), |to_source| to_source * Vector3::from(ratios)))
+        .and_then(stable_unit_direction);
     Ok(EdgePlan { points, axis, half_width, rtc_applied: rtc_file_units.is_some() })
 }
 
@@ -111,7 +115,7 @@ impl GeometryProcessor for IfcEdgeProcessor {
         quality: crate::TessellationQuality, rtc_file_units: Option<(f64, f64, f64)>)
         -> Option<crate::Result<crate::program::OwnedConstructor>> {
         use crate::program::constructor::Constructor;
-        let plan = lower_member_edge(entity, decoder, quality, rtc_file_units, None, TUBE_HALF_WIDTH_M);
+        let plan = lower_member_edge(entity, decoder, quality, rtc_file_units, None, TUBE_HALF_WIDTH_M, None);
         Some(plan.map(|plan| crate::program::OwnedConstructor::new(Constructor::Edge(plan))))
     }
 

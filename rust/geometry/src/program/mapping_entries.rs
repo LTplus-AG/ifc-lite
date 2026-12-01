@@ -28,7 +28,33 @@ impl<'a> MappingControl<'a> {
             budget: super::super::mapping_budget::LogicalBudget::default(),
             logical_stopped: false,
             probe: false,
+            member: None,
         }
+    }
+
+    /// Mesh for `element`: a structural member's items take its rule.
+    pub(in crate::program) fn for_element(mut self, element: &'a DecodedEntity) -> Self {
+        self.member = element.ifc_type.is_subtype_of(ifc_lite_core::IfcType::IfcStructuralMember).then_some(element);
+        self
+    }
+
+    /// Whether the walk's source meshes are the map's alone, so it may read
+    /// and publish the map-keyed source cache and instance. A member's walk
+    /// may not: its meshes depend on the member. Deliberately coarse: it also
+    /// covers maps holding no edge or face, as structural members are few.
+    pub(super) fn shares_sources(&self) -> bool {
+        self.member.is_none()
+    }
+
+    /// The member rule (`GeometryRouter::structural_member_item`) for a plain
+    /// item of the walk's member, carried into the innermost source's frame.
+    pub(super) fn member_item(&self, item: &ifc_lite_core::DecodedEntity, router: &GeometryRouter)
+        -> Option<crate::processors::StructuralMemberItem> {
+        let member = router.structural_member_item(item, self.member?)?;
+        // Outermost level first: the composed mapping is their product in order.
+        let linear = self.levels.iter().filter_map(|level| level.transform.as_ref())
+            .fold(nalgebra::Matrix3::identity(), |linear, transform| linear * transform.fixed_view::<3, 3>(0, 0));
+        member.through_mapping(&linear)
     }
 
     pub(in crate::program) fn occurrence(item: Reached<'a>) -> Self {

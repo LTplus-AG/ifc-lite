@@ -279,9 +279,15 @@ impl Select {
                 IfcType::IfcTopologyRepresentation => structural::accepts(element, rep_type),
                 _ => false,
             },
+            // A member's topology votes; a mapped face votes through its map,
+            // as a direct one does. A mapped curve member does not: the
+            // origin-vote abstain reads the rep's IfcMappedItem, not its edge.
             Self::RtcVotable => {
-                rep.ifc_type == IfcType::IfcTopologyRepresentation
+                (rep.ifc_type == IfcType::IfcTopologyRepresentation
                     && element.ifc_type.is_subtype_of(IfcType::IfcStructuralMember)
+                    || rep.ifc_type == IfcType::IfcShapeRepresentation
+                        && rep_type == "MappedRepresentation"
+                        && element.ifc_type.is_subtype_of(IfcType::IfcStructuralSurfaceMember))
                     && structural::accepts(element, rep_type)
             }
             _ => false,

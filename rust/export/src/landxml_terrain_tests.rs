@@ -238,35 +238,36 @@ fn refuses_terrains_in_different_coordinate_systems() {
     assert!(refusal(&model, &[18, 55]).contains("one coordinate system"));
 }
 
-/// Two IfcProjectedCRS with the same name, datums and EPSG code are one
-/// coordinate system, whatever their Description says; a MapZone code the
-/// Name overrules does not make them two.
+/// Two IfcProjectedCRS with the same Name and datums are one coordinate
+/// system, as on main: the shared resolver never refuses such a selection
+/// (#12200). It only decides `epsgCode`, written when every terrain states
+/// the same non-compound code and omitted otherwise, in either order.
 #[test]
-fn same_name_and_datums_with_other_descriptions_are_one_coordinate_system() {
+fn same_name_and_datums_export_and_epsg_code_needs_every_terrain_to_agree() {
     let second = |crs: &'static str| Model {
         extra: crs,
         ..DEFAULT
     };
-    let same = second("#50=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#3,$);\n\
-#51=IFCPROJECTEDCRS('EPSG:3006','another description','SWEREF99','EPSG:5613',$,$,#21);\n#52=IFCMAPCONVERSION(#50,#51,0.,0.,0.,1.,0.,1.);\n\
+    let with_crs = |crs: &str| format!("#50=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#3,$);\n\
+#51=IFCPROJECTEDCRS({crs},#21);\n#52=IFCMAPCONVERSION(#50,#51,0.,0.,0.,1.,0.,1.);\n\
 #53=IFCSHAPEREPRESENTATION(#50,'Body','Tessellation',(#15));\n#54=IFCPRODUCTDEFINITIONSHAPE($,$,(#53));\n\
 #55=IFCGEOGRAPHICELEMENT('0Terrain00000000000003',$,'Other',$,$,#9,#54,$,.TERRAIN.);\n");
-    assert_eq!(read_back(&export(&same, &[18, 55]).expect("one coordinate system")).surfaces.len(), 2);
-    // MapZone states another code, but the Name's EPSG:3006 wins: still one.
-    let overruled = second("#50=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#3,$);\n\
-#51=IFCPROJECTEDCRS('EPSG:3006','SWEREF99 TM','SWEREF99','EPSG:5613','EPSG','3008',#21);\n#52=IFCMAPCONVERSION(#50,#51,0.,0.,0.,1.,0.,1.);\n\
-#53=IFCSHAPEREPRESENTATION(#50,'Body','Tessellation',(#15));\n#54=IFCPRODUCTDEFINITIONSHAPE($,$,(#53));\n\
-#55=IFCGEOGRAPHICELEMENT('0Terrain00000000000003',$,'Other',$,$,#9,#54,$,.TERRAIN.);\n");
-    assert_eq!(read_back(&export(&overruled, &[18, 55]).expect("one coordinate system")).surfaces.len(), 2);
-    // #12200 review: the same code, compound on one side only, is refused in
-    // either selection order rather than writing epsgCode for one order.
-    let compound = second("#50=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#3,$);\n\
-#51=IFCPROJECTEDCRS('EPSG:3006','EPSG:3006+5613','SWEREF99','EPSG:5613',$,$,#21);\n#52=IFCMAPCONVERSION(#50,#51,0.,0.,0.,1.,0.,1.);\n\
-#53=IFCSHAPEREPRESENTATION(#50,'Body','Tessellation',(#15));\n#54=IFCPRODUCTDEFINITIONSHAPE($,$,(#53));\n\
-#55=IFCGEOGRAPHICELEMENT('0Terrain00000000000003',$,'Other',$,$,#9,#54,$,.TERRAIN.);\n");
-    for order in [[18, 55], [55, 18]] {
-        let reason = refusal(&compound, &order);
-        assert!(reason.contains("one coordinate system") && reason.contains("compound, EPSG:3006+…") && reason.contains("EPSG:3006 (EPSG:3006)"), "{reason}");
+    // DEFAULT's terrain #18 is in Name 'EPSG:3006' (code 3006, not compound).
+    for (crs, code) in [
+        // Another Description: the same code.
+        ("'EPSG:3006','another description','SWEREF99','EPSG:5613',$,$", Some("3006")),
+        // MapZone overruled by the Name's code: the same code.
+        ("'EPSG:3006','SWEREF99 TM','SWEREF99','EPSG:5613','EPSG','3008'", Some("3006")),
+        // Compound on one side only: exported, no epsgCode.
+        ("'EPSG:3006','EPSG:3006+5613','SWEREF99','EPSG:5613',$,$", None),
+    ] {
+        let model = second(Box::leak(with_crs(crs).into_boxed_str()));
+        for order in [[18, 55], [55, 18]] {
+            let export = export(&model, &order).unwrap_or_else(|reason| panic!("{crs} {order:?}: {reason}"));
+            let document = read_back(&export);
+            assert_eq!(document.surfaces.len(), 2, "{crs}");
+            assert_eq!(document.coordinate_system.expect("CRS written").epsg_code.as_deref(), code, "{crs} {order:?}");
+        }
     }
 }
 

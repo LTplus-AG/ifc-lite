@@ -38,15 +38,26 @@ test('queueRefExpression spells both prefixes for a workflow', () => {
 });
 
 test('every workflow that names the Mergify prefix names the queue/ prefix on the same ref', () => {
+  // Exact per-file counts of paired guards: a guard dropped (or added) in any
+  // workflow fails here, not only an unpaired prefix.
+  const expected = {
+    'claude-review.yml': 1,
+    'issue-queue.yml': 1,
+    'pr-agent-review.yml': 2,
+    'pr-review-signal.yml': 1,
+    'pr-risk-label.yml': 1,
+    'pr-unresolved-threads.yml': 1,
+    'test.yml': 7,
+  };
   const dir = join(ROOT, '.github', 'workflows');
-  let seen = 0;
+  const seen = {};
   for (const f of readdirSync(dir).filter((n) => /\.ya?ml$/.test(n))) {
     for (const line of readFileSync(join(dir, f), 'utf8').split('\n')) {
       for (const m of line.matchAll(/startsWith\(([^,()]+), 'mergify\/merge-queue\/'\)/g)) {
-        seen += 1;
+        seen[f] = (seen[f] ?? 0) + 1;
         assert.ok(line.includes(`startsWith(${m[1]}, 'queue/')`), `${f}: ${line.trim()}`);
       }
     }
   }
-  assert.ok(seen >= 13, `expected the known guards, saw ${seen}`);
+  assert.deepEqual(seen, expected);
 });

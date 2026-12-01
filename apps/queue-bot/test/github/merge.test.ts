@@ -38,7 +38,7 @@ function setup(gh: FakeGitHub, opts: { main?: string; pull?: object; merge?: Fak
 }
 
 describe('mergeEntry', () => {
-  it('squash-merges the tested head with the PR title, body and Co-authored-by trailers only', async () => {
+  it('squash-merges the tested head with the PR title and body, crediting commit authors only (not the body trailer)', async () => {
     const { gh, client } = harness();
     setup(gh);
     const result = await mergeEntry(client, INPUT);
@@ -49,7 +49,8 @@ describe('mergeEntry', () => {
       merge_method: 'squash',
       sha: HEAD,
       commit_title: 'feat(viewer): faster load (#42)',
-      commit_message: 'Loads faster.\n\nCo-authored-by: Agent <noreply@example.com>\nCo-authored-by: Helper <helper@example.com>',
+      // Agent (a Co-Authored-By line in the PR body) is not credited; Dev is the PR author.
+      commit_message: 'Loads faster.\n\nCo-authored-by: Helper <helper@example.com>',
     });
     // The base position and the PR are read fresh, not from the ETag store.
     expect(gh.calls('GET', `${API}/git/ref/heads/main`)[0].headers['if-none-match']).toBeUndefined();
@@ -77,7 +78,7 @@ describe('mergeEntry', () => {
     });
   });
 
-  it('returns treeMismatch when main moved between the check and the merge', async () => {
+  it('returns treeMismatch on a parent mismatch even when the tree matches (strict on purpose: main moved outside the queue)', async () => {
     const { gh, client } = harness();
     setup(gh, { commit: { status: 200, body: { sha: MERGED, tree: { sha: TREE }, parents: [{ sha: sha('sneaky') }] } } });
     expect(await mergeEntry(client, INPUT)).toMatchObject({ kind: 'treeMismatch', actualParents: [sha('sneaky')] });

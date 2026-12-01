@@ -10,7 +10,7 @@
  *    entry's merge, or the batch base). Otherwise `mainMoved`, nothing sent.
  * 2. The PR must be open, target the base branch and still have `headSha`.
  * 3. `PUT /pulls/{n}/merge`, squash, `sha` = the tested head, title and body
- *    from the PR with `Co-authored-by` trailers only. Sent once: no retry on
+ *    from the PR; the only trailers credit the PR's commit authors. Sent once: no retry on
  *    any failure, because a resent merge can land twice or land untested.
  * 4. The new commit's tree must equal `expectTree` and its parent must be
  *    `expectedBaseSha`. Otherwise `treeMismatch`.
@@ -142,6 +142,9 @@ export async function mergeEntry(client: GitHubClient, input: MergeEntryInput): 
     return { kind: 'unknown', pr, mergeSha, message: `merged but not verified: ${errorMessage(error)}` };
   }
   const actualParents = commit.parents.map((p) => p.sha);
+  // Intentionally strict: a parent other than `expectedBaseSha` is a
+  // treeMismatch even when the tree matches. It means main moved outside the
+  // queue between step 1 and the merge, and the queue must pause, not proceed.
   if (commit.tree.sha !== input.expectTree || actualParents.length !== 1 || actualParents[0] !== input.expectedBaseSha) {
     return {
       kind: 'treeMismatch',

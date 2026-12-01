@@ -64,3 +64,29 @@ fn an_unreadable_archive_is_a_400_naming_the_reader() {
     let err = unwrap_ifczip(&zip[..zip.len() / 2], BIG, 512).unwrap_err();
     assert!(matches!(err, ApiError::BadRequest(m) if m.starts_with("Failed to read .ifcZIP archive")));
 }
+
+/// IfcOpenShell's `wall-with-opening-and-window_ifcxml_format.ifczip` wraps an
+/// ifcXML model. The unwrap accepts it as the model entry (as the browser
+/// does), and nothing here reads XML: parsed as STEP it came back as a 200
+/// with zero entities. The upload is refused instead, as the browser's
+/// `parseModel` refuses it.
+#[test]
+fn an_ifcxml_model_entry_is_a_400_not_an_empty_model() {
+    let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<ifcXML xmlns="http://www.buildingsmart-tech.org/ifcXML/IFC4/final"><IfcProject id="i1"/></ifcXML>"#;
+    let zip = make_zip(&[("wall-with-opening-and-window.ifcxml", xml)]);
+    let err = decode_upload(bytes::Bytes::from(zip), BIG, 512).unwrap_err();
+    assert!(matches!(&err, ApiError::BadRequest(m) if m.contains("is ifcXML, which is not supported")), "{err:?}");
+}
+
+/// Only XML is refused: a STEP entry, even behind a BOM and a long comment,
+/// and anything else, parse as the same bytes uploaded unzipped do.
+#[test]
+fn a_model_entry_that_is_not_xml_is_decoded() {
+    let banner = format!("/* {} */", "exporter banner ".repeat(40));
+    for content in [format!("\u{feff}\n\n{banner}\n{STEP}"), STEP.to_lowercase(), "DATA;\nENDSEC;".to_string()] {
+        let zip = make_zip(&[("model.ifc", &content)]);
+        let out = decode_upload(bytes::Bytes::from(zip), BIG, 512).unwrap();
+        assert_eq!(out.as_ref(), content.as_bytes());
+    }
+}

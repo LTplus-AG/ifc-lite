@@ -309,6 +309,44 @@ describe('released scene device recovery (#10264)', () => {
     assert.deepStrictEqual([...(seen ?? [])].sort(), [2, 5], 'captured before the discard, so a hidden model stays out');
   });
 
+  // The window between the released verdict and recoverReleasedScene is the lazy import in device-recovery.ts.
+  // A microtask queued from inside prepareDeviceRecovery runs at that await, before the import's continuation
+  // can (FIFO), so the mutation lands in the window without any timer; `calls` proves the recovery had not begun.
+  for (const change of ['removal', 'clear'] as const) {
+    it(`#10937 a template ${change} while the recovery module loads`, async () => {
+      const { renderer, calls } = lostReleasedRenderer();
+      const scene = renderer.getScene();
+      const host = scene as unknown as { geometryReleased: boolean; getInstancedModelIndices: () => number[] };
+      host.geometryReleased = true;
+      let templates = [0, 2];
+      host.getInstancedModelIndices = () => templates;
+      const remove = scene.removeInstancedTemplatesForModel.bind(scene);
+      scene.removeInstancedTemplatesForModel = (index) => { templates = templates.filter((t) => t !== index); return remove(index); };
+      let callsAtMutation: string[] | undefined;
+      renderer['scene']['prepareDeviceRecovery'] = () => {
+        if (!callsAtMutation) queueMicrotask(() => {
+          callsAtMutation = [...calls];
+          if (change === 'removal') scene.removeInstancedTemplatesForModel(2); else { scene.clear(); templates = []; }
+        });
+        return (host.geometryReleased ? { ok: false, reason: 'cpu-geometry-released' } : { ok: true }) as never;
+      };
+      let cpuRestores = 0;
+      renderer['scene']['restoreGpuResourcesAfterRecovery'] = () => { cpuRestores++; throw new Error('fixture: no CPU restore'); };
+      const seen: number[][] = [];
+      renderer.setReleasedSceneRebuild(async (context) => { seen.push([...context.instancedModelIndices].sort()); return true; });
+      const result = await renderer.recoverDevice();
+      assert.deepStrictEqual(callsAtMutation, [], 'the mutation landed before the released recovery began');
+      if (change === 'removal') {
+        assert.equal(result.ok, true, 'a removal is read live: the scene is still released');
+        assert.deepStrictEqual(seen, [[0]], 'model 2 is not restaged');
+      } else {
+        assert.deepStrictEqual(seen, [], 'a cleared scene is no longer released: the backing is never replayed onto it');
+        assert.equal(cpuRestores, 1, 'the verdict is re-taken, so the cleared scene takes the ordinary CPU restore');
+        assert.equal(renderer.isReady(), false);
+      }
+    });
+  }
+
   it('clearing the rebuild refuses again', async () => {
     const { renderer } = lostReleasedRenderer();
     renderer.setReleasedSceneRebuild(async () => true);

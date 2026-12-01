@@ -54,23 +54,17 @@ test('#12216 only viewer production files are gated', () => {
   }
 });
 
-test('#12216 an unreviewed file fails with its call sites; a reviewed one passes', () => {
+test('#12216 an unreviewed file fails with its call sites; a reviewed one passes; a row with no call left is stale', () => {
   const { judgeSingleLoadPath, parseReviewedList } = lib();
   const hits = new Map([
     ['apps/viewer/src/hooks/useIfcLoader.ts', [{ line: 10, call: 'new IfcParser(' }]],
     ['apps/viewer/src/lib/new-pipeline.ts', [{ line: 3, call: 'parseIfcx(' }]],
   ]);
-  const reviewed = parseReviewedList('# header\napps/viewer/src/hooks/useIfcLoader.ts  # loadFile itself\n');
+  const reviewed = parseReviewedList('# header\napps/viewer/src/hooks/useIfcLoader.ts  # loadFile itself\napps/viewer/src/lib/gone.ts  # was an export re-parse\n');
   assert.deepEqual(judgeSingleLoadPath(hits, reviewed), {
     unreviewed: ['apps/viewer/src/lib/new-pipeline.ts:3: parseIfcx('],
-    stale: [],
+    stale: ['apps/viewer/src/lib/gone.ts'],
   });
-});
-
-test('#12216 a reviewed row whose file no longer parses is stale', () => {
-  const { judgeSingleLoadPath, parseReviewedList } = lib();
-  const reviewed = parseReviewedList('apps/viewer/src/lib/gone.ts  # was an export re-parse\n');
-  assert.deepEqual(judgeSingleLoadPath(new Map(), reviewed), { unreviewed: [], stale: ['apps/viewer/src/lib/gone.ts'] });
 });
 
 test('#12216 a reviewed row needs a reason and may appear once', () => {

@@ -1,8 +1,7 @@
-# #12216 viewer production files reviewed to call an IFC/IFCX parser entry point.
-# Gate: scripts/check-single-load-path.mjs. Row format: <path>  # <reason>.
-# A model load goes through useIfcLoader.loadFile(file, target). A row here is
-# either that path or a parse that publishes no model. A row stays only while
-# the file still calls a parser entry point; the gate fails on a stale row.
+# #12216 viewer production files reviewed to call an IFC/IFCX parser entry
+# point. Gate and rules: scripts/check-single-load-path.mjs. Row format:
+# <path>  # <reason>. A reason says why this parse is the loadFile path or
+# publishes no model.
 apps/viewer/src/hooks/useIfcLoader.ts  # loadFile itself: main-thread and worker STEP parse, IFCX branch
 apps/viewer/src/hooks/ingest/viewerModelIngest.ts  # parseIfcxViewerModel, the IFCX parse loadFile's IFCX branch calls
 apps/viewer/src/hooks/useIfcFederation.ts  # KNOWN SECOND PIPELINE: federated IFCX layer composition publishes models without loadFile (#12217)

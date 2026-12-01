@@ -3,36 +3,31 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Detector behind `check-single-load-path.mjs` (#12216). Finds calls to an
- * IFC/IFCX data-model parser entry point in one viewer source file:
- *
- *   - `new IfcParser(...)`, `new ColumnarParser(...)`
- *   - `x.parseColumnar(...)` (the parser and its worker client)
- *   - `parseModel(`, `parseAuto(`, `parseIfcx(`, `parseFederatedIfcx(`,
- *     `parseIfcxViewerModel(` called by name, or as `x.<name>(` except
- *     `x.parseIfcx(`, which is the injected collab dependency, not the parser
- *
- * Matching is by name on the AST, so comments and strings never count. An
- * import alias (`import { parseIfcx as p }`) is not followed.
+ * Detector for `check-single-load-path.mjs` (#12216). Matches parser entry
+ * points by name on the AST, so comments and strings never count. An import
+ * alias (`import { parseIfcx as p }`) is not followed.
  */
 
 import ts from 'typescript';
 
 const CONSTRUCTORS = new Set(['IfcParser', 'ColumnarParser']);
 const FUNCTIONS = new Set(['parseModel', 'parseAuto', 'parseIfcx', 'parseFederatedIfcx', 'parseIfcxViewerModel']);
-const METHODS = new Set(['parseColumnar', 'parseModel', 'parseAuto', 'parseFederatedIfcx', 'parseIfcxViewerModel']);
+// `x.parseIfcx(` is the injected collab dependency; its wiring site calls `parseIfcxViewerModel(`.
+const METHODS = new Set([...FUNCTIONS, 'parseColumnar']);
+METHODS.delete('parseIfcx');
+const MENTIONS = new RegExp(`\\b(?:${[...CONSTRUCTORS, ...METHODS, ...FUNCTIONS].join('|')})\\b`);
 
 /** Test code, fixtures and harnesses may parse freely; only production files are gated. */
 export function isViewerProductionFile(path) {
   return /\.tsx?$/.test(path)
     && !/(?:\.test|\.spec|\.d|\.test-support|\.fixture|\.harness)\.tsx?$/.test(path)
-    && !/(?:^|\/)(?:test|__fixtures__)\//.test(path.replace(/^apps\/viewer\/src\//, ''));
+    && !/\/(?:test|__fixtures__)\//.test(path);
 }
 
 /** @returns {{ line: number, call: string }[]} */
 export function scanParserEntryCalls(path, text) {
-  const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true,
-    path.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  if (!MENTIONS.test(text)) return [];
+  const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest);
   const hits = [];
   const hit = (node, call) => hits.push({ line: source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1, call });
   const visit = (node) => {
@@ -50,26 +45,26 @@ export function scanParserEntryCalls(path, text) {
 }
 
 /**
- * Reviewed-list format: `<repo path>  # <reason>`, one per line; `#` lines are
- * comments. A row without a reason is rejected, since the reason is the review.
- * @returns {Map<string, string>} path -> reason
+ * Rows are `<repo path>  # <reason>`; `#` lines are comments. A row without a
+ * reason is rejected, since the reason is the review.
+ * @returns {Set<string>} reviewed paths
  */
 export function parseReviewedList(text) {
-  const rows = new Map();
+  const rows = new Set();
   for (const [index, raw] of text.split(/\r?\n/).entries()) {
     const line = raw.trim();
     if (!line || line.startsWith('#')) continue;
-    const match = /^(\S+)\s+#\s*(\S.*)$/.exec(line);
+    const match = /^(\S+)\s+#\s*\S/.exec(line);
     if (!match) throw new Error(`single-load-path reviewed list line ${index + 1}: expected "<path>  # <reason>", got "${line}"`);
     if (rows.has(match[1])) throw new Error(`single-load-path reviewed list: duplicate row ${match[1]}`);
-    rows.set(match[1], match[2]);
+    rows.add(match[1]);
   }
   return rows;
 }
 
 /**
  * @param {Map<string, {line: number, call: string}[]>} hitsByFile production files with at least one call
- * @param {Map<string, string>} reviewed
+ * @param {Set<string>} reviewed
  * @returns {{ unreviewed: string[], stale: string[] }}
  */
 export function judgeSingleLoadPath(hitsByFile, reviewed) {
@@ -78,6 +73,6 @@ export function judgeSingleLoadPath(hitsByFile, reviewed) {
     if (reviewed.has(path)) continue;
     for (const { line, call } of hits) unreviewed.push(`${path}:${line}: ${call}`);
   }
-  const stale = [...reviewed.keys()].filter((path) => !hitsByFile.has(path));
+  const stale = [...reviewed].filter((path) => !hitsByFile.has(path));
   return { unreviewed, stale };
 }

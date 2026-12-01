@@ -9,8 +9,10 @@
  * and publishes it drifts from `loadFile` and silently skips its load-time
  * features. This gate fails when a viewer production file not on
  * `scripts/single-load-path-reviewed-files.txt` calls an IFC/IFCX parser entry
- * point (see `lib/single-load-path.mjs` for the list). A listed file that no
- * longer calls one is stale and fails too, so the list only shrinks.
+ * point: `new IfcParser(`, `new ColumnarParser(`, `.parseColumnar(`,
+ * `parseModel(`, `parseAuto(`, `parseIfcx(`, `parseFederatedIfcx(`,
+ * `parseIfcxViewerModel(`. A listed file that no longer calls one is stale and
+ * fails too, so the list only shrinks.
  *
  * Stated holes: it cannot tell a load from a non-load parse, which is why the
  * list carries a reviewed reason per file; and the decoders of other formats
@@ -18,7 +20,7 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isViewerProductionFile, judgeSingleLoadPath, parseReviewedList, scanParserEntryCalls } from './lib/single-load-path.mjs';
@@ -28,19 +30,12 @@ const REVIEWED = 'scripts/single-load-path-reviewed-files.txt';
 
 const files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '--', 'apps/viewer/src'], { cwd: ROOT, encoding: 'utf8' })
   .split('\n')
-  .filter(isViewerProductionFile);
+  .filter((path) => isViewerProductionFile(path) && existsSync(join(ROOT, path)));
 if (files.length === 0) throw new Error('check-single-load-path: no viewer production files found under apps/viewer/src');
 
 const hitsByFile = new Map();
 for (const path of files) {
-  let text;
-  try {
-    text = readFileSync(join(ROOT, path), 'utf8');
-  } catch (error) {
-    if (error.code === 'ENOENT') continue; // deleted in the working tree, still in the index
-    throw error;
-  }
-  const hits = scanParserEntryCalls(path, text);
+  const hits = scanParserEntryCalls(path, readFileSync(join(ROOT, path), 'utf8'));
   if (hits.length > 0) hitsByFile.set(path, hits);
 }
 

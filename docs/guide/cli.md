@@ -434,7 +434,7 @@ ifc-lite export model.ifc --format csv --out walls.csv
 | `--where <filter>` | Property filter: `PsetName.PropName=Value` |
 | `--storey <name>` | Filter to elements in a storey |
 | `--columns <cols>` | Comma-separated columns (supports `PsetName.PropName`) |
-| `--separator <sep>` | CSV separator (default: `,`) |
+| `--separator <sep>` | CSV separator: one character (default: `,`); `\t` for tab |
 | `--schema <ver>` | IFC schema for STEP export (`IFC2X3`, `IFC4`, `IFC4X3`) |
 | `--name <str>` | Model name for geometry exports |
 | `--limit <N>` | Limit result count |

@@ -93,7 +93,7 @@ export { columnsToParquet, isParquet } from './columns-to-parquet.js';
 // `INVISIBLE_PREFIX_RE` / `PADDING_RE` are deliberately NOT re-exported: they
 // are the guard's internals, and the parity suite imports them from the module
 // directly. Callers need the two functions and the options type.
-export { escapeCsvCell, guardSpreadsheetFormula, type CsvCellOptions } from './csv-cell.js';
+export { escapeCsvCell, guardSpreadsheetFormula, resolveCsvDelimiter, type CsvCellOptions } from './csv-cell.js';
 export { sanitizeSheetName, clampXlsxCellText } from './xlsx-limits.js';
 // THE CSV table writer: header + rows of row objects through the escaper above.
 export { tableToCsv, csvCellOf, type TableToCsvOptions, type TableColumn } from './csv-table.js';

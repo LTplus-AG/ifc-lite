@@ -138,3 +138,26 @@ export function escapeCsvCell(value: string, options: CsvCellOptions = {}): stri
   }
   return s;
 }
+
+/**
+ * The column delimiter a user typed (`--separator`, MCP `separator`), made safe
+ * to hand to {@link escapeCsvCell}.
+ *
+ * A delimiter is ONE character. `\t` (backslash, `t`) is what a shell hands over
+ * for `--separator '\t'`, so it is read as TAB; without that the file used the
+ * two characters `\t` as its "delimiter" and every reader saw one column.
+ * Anything that is not a single character a reader can split on is refused
+ * rather than written: an empty string quoted every cell and joined them with
+ * nothing, `"` and a line break cannot delimit a record's fields, and a longer
+ * string is not a delimiter any CSV parser accepts.
+ */
+export function resolveCsvDelimiter(raw: string | undefined): string {
+  if (raw === undefined) return ',';
+  const delimiter = raw === '\\t' ? '\t' : raw;
+  if (Array.from(delimiter).length !== 1 || delimiter === '"' || delimiter === '\n' || delimiter === '\r') {
+    throw new Error(
+      `Invalid CSV separator ${JSON.stringify(raw)}: use a single character such as "," ";" or "\\t" (tab); not a quote or a line break.`,
+    );
+  }
+  return delimiter;
+}

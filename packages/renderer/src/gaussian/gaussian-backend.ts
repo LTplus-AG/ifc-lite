@@ -8,7 +8,7 @@
  * world coordinates relative to the layer's RTE anchor.
  *
  * #9018: the heavy columns live only on the GPU. The CPU keeps just what the
- * upstream depth sort and the centre clip read (`GaussianSortColumns`).
+ * upstream camera-distance sort and the centre clip read (`GaussianSortColumns`).
  */
 export interface GaussianPackedLayout {
   readonly rows: number;

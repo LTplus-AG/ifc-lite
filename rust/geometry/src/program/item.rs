@@ -64,8 +64,10 @@ pub(super) struct ItemControl {
     pub(super) retained: Option<RetainedSelection>,
     offset: (f64, f64, f64),
     /// `GeometryRouter::structural_member_item` for this item, decided by the
-    /// product walk: the item takes `StructuralMemberProcessor` (#9668).
-    /// Callers must not set it any other way; nothing here re-checks it.
+    /// product walk, or by the mapping walk carried through its mapping
+    /// (`StructuralMemberItem::through_mapping`): the item takes
+    /// `StructuralMemberProcessor` (#9668). Callers must not set it any other
+    /// way; nothing here re-checks it.
     member: Option<StructuralMemberItem>,
     step: Option<ItemStep>,
 }

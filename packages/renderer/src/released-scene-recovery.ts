@@ -39,7 +39,7 @@ export interface ReleasedRecoveryDeps {
 export interface ReleasedSceneRebuildContext {
   readonly device: GPUDevice;
   readonly pipeline: RenderPipeline;
-  /** Model indices that had instanced templates before the loss: restage exactly these, no others. */
+  /** Model indices that had instanced templates before the loss, less any removed or reshaped away since: restage exactly these. */
   readonly instancedModelIndices: ReadonlySet<number>;
   readonly scene: Scene;
   /** False once this recovery is superseded (newer init/destroy, replacement device lost). */
@@ -59,11 +59,15 @@ export async function recoverReleasedScene(
   // From now on the scene's reshapes keep the released template membership (`released-template-membership.ts`).
   (scene as unknown as { releasedMembership?: typeof releasedMembershipHooks }).releasedMembership = releasedMembershipHooks;
   // The scene's content epoch right after this recovery's reset: a clear() or reshape during the rebuild
-  // replaces the content it restores (same object, device and init), so the rebuild is stale.
+  // replaces the content it restores (same object, device and init), so the rebuild is stale. Before the
+  // reset, only a clear() (new content) is: the membership hooks apply a removal or reshape to the kept set.
   let contentAt: number | undefined, membershipAt: number | undefined;
   const contentEpoch = () => (scene as unknown as { replayEpoch: number }).replayEpoch;
+  const clearEpoch = () => (scene as unknown as { clearEpoch: number }).clearEpoch;
+  const clearedAt = clearEpoch();
   const current = () => generation === host.initGeneration && !host.destroyed
-    && host.deviceLossSequence === lossSequence && host.scene === scene && (contentAt === undefined || contentEpoch() === contentAt)
+    && host.deviceLossSequence === lossSequence && host.scene === scene && clearEpoch() === clearedAt
+    && (contentAt === undefined || contentEpoch() === contentAt)
     && (membershipAt === undefined || releasedMembershipRevision(scene) === membershipAt);
   const failed = (error?: unknown): DeviceRecoveryResult => {
     if (!ownsLifecycle(host, generation)) return { ok: false, reason: 'renderer-destroyed', superseded: true };
@@ -86,27 +90,28 @@ export async function recoverReleasedScene(
   const pointCloudOptions = host.pointCloudRenderer?.getOptions() ?? host.recovery.pointCloudOptions;
   host.recovery.pointCloudOptions = pointCloudOptions ?? null;
   try {
-    // Captured before the discard empties the template list: the rebuild restores exactly this membership.
-    // An unsuccessful attempt already reset the templates, so a retry keeps the pre-loss set, as every
-    // reshape since has updated it (`released-template-membership.ts`); a clear() (new content) drops it.
-    const instancedModelIndices = new Set(keptReleasedMembership(scene) ?? scene.getInstancedModelIndices());
-    keepReleasedMembership(scene, instancedModelIndices);
+    // Kept before the discard empties the template list: the rebuild restores this membership, as every
+    // removal or reshape since has updated it (`released-template-membership.ts`), so it is read back only
+    // after the awaits below. An unsuccessful attempt already reset the templates, so a retry keeps the
+    // pre-loss set; a clear() (new content) drops it.
+    keepReleasedMembership(scene, keptReleasedMembership(scene) ?? scene.getInstancedModelIndices());
     scene.discardGpuResourcesForRecovery();
     host.teardown(false);
     host.device = new WebGPUDevice();
     await host.initOnce(generation, { clearDeviceLost: false, publishReady: false });
     if (pointCloudOptions) host.pointCloudRenderer?.setOptions(pointCloudOptions);
     if (superseded()) return invalidated();
-    if (!current()) return failed(new Error('Replacement GPU device was lost during initialization'));
+    if (!current()) return failed(new Error('Replacement GPU device was lost, or the scene changed, during initialization'));
     let pipeline = host.pipeline;
     if (!pipeline) throw new Error('Replacement render pipeline was not initialized');
     if (host.recovery.quantizedBatchesRequested) {
       const quantized = await pipeline.ensureQuantizedPipelines();
       if (superseded() || host.pipeline !== pipeline) return invalidated();
-      if (!current()) return failed(new Error('Replacement GPU device was lost during quantized pipeline validation'));
+      if (!current()) return failed(new Error('Replacement GPU device was lost, or the scene changed, during quantized pipeline validation'));
       scene.setQuantizedBatches(quantized);
       pipeline = host.pipeline;
     }
+    const instancedModelIndices: ReadonlySet<number> = new Set(keptReleasedMembership(scene));
     // Placements, ids and per-model translations stay; every GPU-derived flat and instanced piece goes.
     scene.resetReleasedForRebuild();
     contentAt = contentEpoch();

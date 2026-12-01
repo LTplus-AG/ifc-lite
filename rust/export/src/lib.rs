@@ -21,6 +21,10 @@ mod collada_document;
 mod collada_fmt;
 mod color_space;
 mod constructions;
+// The EPSG resolver: CityJSON and the GeoParquet footprints only. The
+// LandXML terrain export (in the default engine) keeps its own Name-only
+// `epsgCode` rule, which its LandXML -> IFC round trip depends on (#7604).
+#[cfg(feature = "cityjson")]
 mod crs_epsg;
 mod csv;
 /// The single CSV cell escaper for this crate — RFC 4180 quoting plus the

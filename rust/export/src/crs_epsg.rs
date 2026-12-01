@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
-//! The EPSG code an `IfcProjectedCRS` declares, for every exporter that
-//! writes one (CityJSON `referenceSystem`, the GeoParquet footprints' CRS,
-//! LandXML `epsgCode`).
+//! The EPSG code an `IfcProjectedCRS` declares, for CityJSON's
+//! `referenceSystem` and the GeoParquet footprints' CRS. The LandXML terrain
+//! export keeps its Name-only `epsgCode` (`landxml_terrain`, #7604).
 //!
 //! Authoring tools spell the code in many places: `Name` as `EPSG:2056`, an
 //! OGC URN or URL; `MapProjection 'EPSG'` with the code in `MapZone` (Bentley
@@ -14,18 +14,7 @@
 //! the CRS unresolved with both named, never one picked. Nothing is guessed
 //! from a label such as `NC83` that is not itself an EPSG name.
 
-/// The CRS attributes the code is read from, trimmed, blank as `None`.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct CrsDeclaration {
-    pub name: String,
-    pub description: Option<String>,
-    pub geodetic_datum: Option<String>,
-    pub vertical_datum: Option<String>,
-    pub map_projection: Option<String>,
-    pub map_zone: Option<String>,
-    /// `IfcWellKnownText.WellKnownText` attached to the CRS (IFC4X3).
-    pub well_known_text: Option<String>,
-}
+pub(crate) use crate::landxml_terrain::georef::CrsDeclaration;
 
 /// A resolved code and where it was read.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,17 +26,13 @@ pub(crate) struct Epsg {
     /// horizontal part.
     pub compound: bool,
     /// `Name` spells the code itself, so no note on where it was read is due.
-    #[cfg_attr(not(feature = "cityjson"), allow(dead_code))]
     pub from_name: bool,
     /// Other places that state a different code, overruled by the code the
     /// Name spells, as `MapZone says EPSG:21781`; a warning is due.
-    #[cfg_attr(not(feature = "cityjson"), allow(dead_code))]
     pub overruled: Vec<String>,
 }
 
-/// What the places of a declaration state, before any message is written:
-/// the engine's LandXML export reads only the code, so formatting the
-/// reasons stays out of the default wasm (`epsg` formats them).
+/// What the places of a declaration state, before any message is written.
 struct Reading<'a> {
     /// `(code, source, compound)`; the Name's own code, when it spells one,
     /// is first. Each place is read once, so no source label repeats.
@@ -101,21 +86,11 @@ impl Reading<'_> {
 }
 
 impl CrsDeclaration {
-    /// The EPSG code and whether it was stated as a compound, without the
-    /// messages [`Self::epsg`] writes. A code the Name spells wins; without
-    /// one, the places must agree.
-    pub(crate) fn epsg_code(&self) -> Option<(u32, bool)> {
-        let reading = self.read();
-        let code = reading.decision()?;
-        Some((code, reading.compound(code)))
-    }
-
     /// The EPSG code the declaration states and where, or why there is none.
     ///
     /// A code the Name spells (`EPSG:2056`, a URN or URL) wins: any other
     /// place stating another code is reported in `overruled`. Without one,
     /// the places must agree or the CRS is unresolved.
-    #[cfg_attr(not(feature = "cityjson"), allow(dead_code))]
     pub(crate) fn epsg(&self) -> Result<Epsg, String> {
         let reading = self.read();
         let claim = |(c, source, _): &(u32, &str, bool)| format!("{source} says EPSG:{c}");

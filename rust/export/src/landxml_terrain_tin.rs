@@ -8,8 +8,7 @@
 use ifc_lite_core::{slot, AttributeValue, DecodedEntity, EntityDecoder, IfcType};
 use ifc_lite_geometry::{placement::ChainValidator, GeometryRouter};
 
-use super::georef::{decode, text, ModelFacts};
-use crate::crs_epsg::CrsDeclaration;
+use super::georef::{decode, text, CrsDeclaration, ModelFacts};
 use crate::step_map_transform::preflight;
 
 pub(super) struct Terrain {

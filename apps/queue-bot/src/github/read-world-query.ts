@@ -219,8 +219,7 @@ export function foldMergeable(mergeable: RawPr['mergeable'], mergeStateStatus: s
     case 'CLEAN':
     case 'HAS_HOOKS':
     case 'UNSTABLE':
-    // Behind main is fine: the queue rebuilds every PR on the current main.
-    case 'BEHIND':
+    case 'BEHIND': // behind main is fine: the queue rebuilds every PR on the current main
       return 'clean';
     default:
       // UNKNOWN, DRAFT and anything new: trust `mergeable` only when GitHub has computed it.

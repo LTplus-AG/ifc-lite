@@ -305,6 +305,13 @@ it('#12217 the admission guard runs again where loadFile commits, and its refusa
   assert.equal(calls, 2, 'once before handing off, once at loadFile\'s commit');
   assert.deepEqual([...useViewerStore.getState().models.keys()], ['keep'], 'the refused composition replaced nothing');
   assert.deepEqual([...useViewerStore.getState().layerStack], []);
+
+  // The refusal's card offers Retry; it must not replace the protected scene without the guard.
+  const retry = useViewerStore.getState().lastLoadRetry;
+  assert.ok(retry);
+  await act(async () => { retry(); });
+  await waitFor(() => calls > 2, 'Retry ran the guard again');
+  assert.deepEqual([...useViewerStore.getState().models.keys()], ['keep'], 'the guarded Retry replaced nothing');
 });
 
 it('#12217 a composition whose overlay fails to parse leaves no dead model row', async () => {

@@ -390,8 +390,9 @@ export function useIfcFederation(
     const guard = beforePrimaryReset && (() => {
       try { beforePrimaryReset(); } catch (error) { refusal = { error }; throw error; }
     });
-    // A user's Retry re-composes the same files; the caller's one-shot guard described the scene it replaced.
-    await loadFile(files[0], { kind: 'primary' }, { ifcxOverlays: overlays, beforePrimaryReset: guard, retryOperation: retryComposition(() => loadFederatedIfcx(files)) });
+    // A user's Retry re-composes the same files. After a guard refusal it keeps the guard (the scene it
+    // protects is still there); after a later failure the guard described a scene that is already gone.
+    await loadFile(files[0], { kind: 'primary' }, { ifcxOverlays: overlays, beforePrimaryReset: guard, retryOperation: retryComposition(() => loadFederatedIfcx(files, refusal ? beforePrimaryReset : undefined)) });
     if (refusal) throw refusal.error;
   }, [loadFile]);
 

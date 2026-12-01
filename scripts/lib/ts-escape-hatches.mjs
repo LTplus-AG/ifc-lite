@@ -21,9 +21,6 @@ const CATEGORIES = [...BANNED, ...RATCHETED];
 // A swallow carrying this comment inside its handler is sanctioned and not counted. The handler is
 // an empty block or a bare `undefined`/`null`/`void 0`, so its text holds no strings to misread.
 const SANCTION_RE = /(?:\/\/|\/\*)\s*swallow-ok:[ \t]*[^\s*]/;
-// TypeScript's own directive patterns (scanner.ts): a block comment is read from its last line only.
-const IGNORE_LINE_RE = /^\/\/\/?\s*@ts-ignore\b/;
-const IGNORE_BLOCK_RE = /^(?:\/|\*)*\s*@ts-ignore\b/;
 // The whole-file opt-out is a pragma: it only works as a `//` comment before the first token.
 const NOCHECK_RE = /^\/\/\/?\s*@ts-nocheck\b/;
 
@@ -36,35 +33,6 @@ export const isScanned = (path) => SOURCE_RE.test(path) && !EXCLUDED_RE.test(pat
 // Every category needs one of these words in the text; most files have none, and parsing is the cost.
 const MAYBE_HATCH_RE = /\bany\b|\bunknown\b|\bcatch\b|@ts-/;
 const emptyCounts = () => Object.fromEntries(CATEGORIES.map((category) => [category, 0]));
-
-/** Every comment in the file, found as leading/trailing trivia of each token. */
-function collectComments(sourceFile) {
-  const text = sourceFile.text;
-  const seen = new Map();
-  // JSX text and literals are not trivia, but a neighbour's trailing-trivia scan can run into them.
-  const opaque = [];
-  const add = (ranges) => {
-    for (const range of ranges ?? []) if (!seen.has(range.pos)) seen.set(range.pos, { ...range, text: text.slice(range.pos, range.end) });
-  };
-  const visit = (node) => {
-    // A JSDoc node's children sit inside the comment text, where trivia scanning would misread it.
-    if (node.kind >= ts.SyntaxKind.FirstJSDocNode && node.kind <= ts.SyntaxKind.LastJSDocNode) return;
-    if (ts.isJsxText(node) || ts.isLiteralKind(node.kind) || ts.isTemplateLiteralKind(node.kind)) {
-      opaque.push([node.getStart(sourceFile), node.end]);
-      return;
-    }
-    add(ts.getLeadingCommentRanges(text, node.pos));
-    add(ts.getTrailingCommentRanges(text, node.end));
-    for (const child of node.getChildren(sourceFile)) visit(child);
-  };
-  visit(sourceFile);
-  return [...seen.values()].filter(({ pos }) => !opaque.some(([start, end]) => pos >= start && pos < end));
-}
-
-function isIgnoreDirective({ kind, text }) {
-  if (kind === ts.SyntaxKind.SingleLineCommentTrivia) return IGNORE_LINE_RE.test(text);
-  return IGNORE_BLOCK_RE.test(text.split(/\r?\n/).at(-1).trim());
-}
 
 const unwrap = (node) => (ts.isParenthesizedExpression(node) ? unwrap(node.expression) : node);
 const outerOf = (node) => (ts.isParenthesizedExpression(node.parent) ? outerOf(node.parent) : node.parent);
@@ -96,12 +64,13 @@ export function scanSource(text, { path }) {
   };
   const sanctioned = (node) => SANCTION_RE.test(node.getText(sourceFile));
 
-  // Walking every token for trivia is the slow part, so only files that mention a directive pay for it.
-  if (/@ts-(?:ignore|nocheck)/.test(text)) {
-    for (const comment of collectComments(sourceFile)) if (isIgnoreDirective(comment)) record('ts-ignore', comment.pos);
-    for (const { pos, end } of ts.getLeadingCommentRanges(text, 0) ?? []) {
-      if (NOCHECK_RE.test(text.slice(pos, end))) record('ts-ignore', pos);
-    }
+  // The parser records the `@ts-ignore` / `@ts-expect-error` directives tsc honours (`commentDirectives`
+  // is internal; the self-test pins it, so a TypeScript upgrade that drops it fails there).
+  for (const { type, range } of sourceFile.commentDirectives ?? []) {
+    if (type === ts.CommentDirectiveType.Ignore) record('ts-ignore', range.pos);
+  }
+  for (const { pos, end } of ts.getLeadingCommentRanges(text, 0) ?? []) {
+    if (NOCHECK_RE.test(text.slice(pos, end))) record('ts-ignore', pos);
   }
 
   const visit = (node) => {

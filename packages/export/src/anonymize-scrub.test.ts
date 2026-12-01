@@ -364,14 +364,67 @@ describe('applyScrub: owner history', () => {
     expect(args[3]).toBe('.NOCHANGE.'); // ChangeAction untouched
   });
 
-  it("blanks IfcApplication.Version (regional build string) but keeps the tool's name and identifier", async () => {
+  it("replaces IfcApplication.Version (regional build string) with a valid label but keeps the tool's name and identifier", async () => {
     const { store, view, index } = await freshFixture();
     applyScrub(store, index, INCLUDED_IDS, view, { guidRandom: seededRandom(1) });
     const args = lineArgs(exportFixture(store, view), 14);
-    expect(args[1]).toBe('$');
+    // Version is MANDATORY (IfcLabel) in IFC2X3, IFC4 and IFC4X3: `$` there is
+    // an "Attribute not optional" error in every reader that validates.
+    expect(args[1]).not.toBe('$');
+    expect(args[1]).toMatch(/^'[^']+'$/);
+    expect(args[1]).not.toContain('NOR FULL');
     expect(args[2]).toBe("'ifc-lite'");
     expect(args[3]).toBe("'ifc-lite-export'");
   });
+
+  it.each(['IFC2X3', 'IFC4', 'IFC4X3'] as const)(
+    'keeps (ApplicationFullName, Version) unique across applications of one tool, %s (UR2)',
+    async (schema) => {
+      const model = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('apps-fixture.ifc','2024-01-01T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('${schema}'));
+ENDSEC;
+DATA;
+#5=IFCWALL('${guid(5)}',#10,'Wall A',$,$,$,$,'TAG-A');
+#16=IFCWALL('${guid(16)}',#18,'Wall B',$,$,$,$,'TAG-B');
+#10=IFCOWNERHISTORY(#13,#14,$,.NOCHANGE.,$,$,$,1700000000);
+#18=IFCOWNERHISTORY(#13,#15,$,.NOCHANGE.,$,$,$,1700000000);
+#11=IFCPERSON('IDENT-1','Doe','Jane',$,$,$,$,$);
+#12=IFCORGANIZATION($,'Acme Consulting','Structural Engineering',$,$);
+#13=IFCPERSONANDORGANIZATION(#11,#12,$);
+#14=IFCAPPLICATION(#12,'2023 NOR FULL','Tool','tool-a');
+#15=IFCAPPLICATION(#12,'2024 SWE FULL','Tool','tool-b');
+ENDSEC;
+END-ISO-10303-21;`;
+      const store = await parse(model);
+      const view = new MutablePropertyView(null, 'anonymize');
+      const index = getEffectiveEntityIndex(store, view, true);
+      const ids = new Set([5, 16]);
+      applyScrub(store, index, ids, view, { guidRandom: seededRandom(1) });
+      const content = decode(
+        new StepExporter(store, view).export({
+          schema,
+          subsetEntityIds: ids,
+          author: '',
+          organization: '',
+          authorization: '',
+          timeStamp: '2024-01-01T00:00:00',
+        }).content,
+      );
+
+      const a = lineArgs(content, 14);
+      const b = lineArgs(content, 15);
+      for (const args of [a, b]) {
+        expect(args[1]).toMatch(/^'[^']+'$/);
+        expect(args[2]).toBe("'Tool'");
+      }
+      expect(a[1]).not.toBe(b[1]);
+      expect(content).not.toContain('NOR FULL');
+      expect(content).not.toContain('SWE FULL');
+    },
+  );
 
   it('rewrites IfcMonetaryUnit.Currency to USD in the schema\'s own spelling, and keeps it when neutralizeCurrency is false', async () => {
     const a = await freshFixture();

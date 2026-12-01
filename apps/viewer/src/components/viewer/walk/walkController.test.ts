@@ -125,6 +125,36 @@ describe('createWalkController', () => {
     assert.ok(moved.x / flat < -0.999, `toward -X, the top of the screen (${JSON.stringify(moved)})`);
   });
 
+  it('starts at a placed spot, levelled and facing the way the pick looked (#12224)', async () => {
+    const { pose, renderer } = rig();
+    // Picked from above and behind, on the ground floor at (6, 0, -4).
+    const look = { x: 6 - 0, y: 0 - 10, z: -4 - (-14) };
+    controller = createWalkController(renderer, () => true, () => 0, undefined, {
+      point: { x: 6, y: 0, z: -4 }, normal: { x: 0, y: 1, z: 0 }, look,
+    });
+    await frames(5);
+    const state = hook()!;
+    assert.equal(state.spawn!.outcome, 'placed');
+    assert.ok(Math.abs(state.feet!.x - 6) < 0.05 && Math.abs(state.feet!.z + 4) < 0.05 && Math.abs(state.feet!.y) < 0.05,
+      `stands at the pick (${JSON.stringify(state.feet)})`);
+    const view = { x: pose.target.x - pose.position.x, y: pose.target.y - pose.position.y, z: pose.target.z - pose.position.z };
+    const flat = Math.hypot(view.x, view.z);
+    assert.ok(Math.abs(view.y) < 1e-6, `level view (${JSON.stringify(view)})`);
+    assert.ok(Math.abs(view.x / flat - look.x / Math.hypot(look.x, look.z)) < 1e-6 && Math.abs(view.z / flat - look.z / Math.hypot(look.x, look.z)) < 1e-6,
+      `faces the pick's heading (${JSON.stringify(view)})`);
+  });
+
+  it('C crouches like Z (#12224)', async () => {
+    const { pose, renderer } = rig();
+    controller = createWalkController(renderer, () => true, () => 0);
+    await frames(5);
+    const standing = pose.position.y;
+    controller.setKey('c', true);
+    for (let i = 0; i < 10; i++) { await new Promise((r) => setTimeout(r, 20)); await frame(); }
+    assert.ok(pose.position.y < standing - 0.2, `the eye dropped (${standing} -> ${pose.position.y})`);
+    controller.setKey('c', false);
+  });
+
   it('stops writing to the camera and removes its hook on dispose', async () => {
     const { writes, renderer } = rig();
     controller = createWalkController(renderer, () => true, () => 0);

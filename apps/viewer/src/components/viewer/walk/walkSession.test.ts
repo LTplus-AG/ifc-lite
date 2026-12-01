@@ -377,6 +377,55 @@ describe('WalkSession', () => {
     assert.ok(session.character.feetZ > 10, 'passed the wall');
   });
 
+  it('floating, Shift goes up like Space and Z goes down (#12224)', () => {
+    const scene = new TestScene();
+    room(scene);
+    const session = new WalkSession(new WalkCollisionWorld(scene));
+    session.spawn({ x: 0, y: 2.5, z: 0 }, FORWARD_Z);
+    session.physics = false;
+    run(session, 1, { ...NO_INPUT, run: true });
+    const raised = session.character.feetY;
+    assert.ok(raised > 2.5, `Shift raised the walker (${raised})`);
+    assert.ok(Math.abs(session.character.feetX) < 1e-9 && Math.abs(session.character.feetZ) < 1e-9, 'straight up, no forward drift');
+    run(session, 1, { ...NO_INPUT, crouch: true });
+    assert.ok(Math.abs(session.character.feetY) < 0.05, `Z lowered it back (${session.character.feetY})`);
+  });
+
+  it('a placed start on a floor stands on that floor at eye height (#12224)', () => {
+    const scene = new TestScene();
+    room(scene);
+    // A second storey over half the room: the pick on the ground floor must not climb to it.
+    scene.box([-10, 3, -10], [0, 3.3, 10], 'IfcSlab');
+    const session = new WalkSession(new WalkCollisionWorld(scene));
+    assert.equal(session.spawnAt({ x: -5, y: 0, z: 2 }, { x: 0, y: 1, z: 0 }), 'placed');
+    const eye = run(session, 1);
+    const c = session.character;
+    assert.ok(Math.abs(c.feetX + 5) < 1e-6 && Math.abs(c.feetZ - 2) < 1e-6, `at the pick (${c.feetX}, ${c.feetZ})`);
+    assert.ok(Math.abs(eye.y - WALK_STAND_EYE) < 0.02, `eye at standing height above the ground floor (${eye.y})`);
+  });
+
+  it('a placed start on a roof stands on the roof: the user chose it', () => {
+    const scene = new TestScene();
+    room(scene);
+    scene.box([-10, 3, -10], [10, 3.3, 10], 'IfcRoof');
+    const session = new WalkSession(new WalkCollisionWorld(scene));
+    session.spawnAt({ x: 0, y: 3.3, z: 0 }, { x: 0, y: 1, z: 0 });
+    assert.ok(Math.abs(session.character.feetY - 3.3) < 0.05, `on the roof (${session.character.feetY})`);
+  });
+
+  it('a placed start on a wall stands on the floor in front of it, on the picked side', () => {
+    const scene = new TestScene();
+    room(scene);
+    // Picked on the inside face of the +Z wall at chest height; normal faces the viewer (-Z).
+    const session = new WalkSession(new WalkCollisionWorld(scene));
+    session.spawnAt({ x: 0, y: 1.2, z: 9.8 }, { x: 0, y: 0, z: -1 });
+    const c = session.character;
+    assert.ok(c.feetZ < 9.8 - WALK_RADIUS && c.feetZ > 8.5, `in front of the wall, inside the room (${c.feetZ})`);
+    assert.ok(Math.abs(c.feetY) < 0.05, `on the floor (${c.feetY})`);
+    run(session, 1);
+    assert.ok(c.feetZ < 9.8 - WALK_RADIUS + 1e-3, 'not pushed through the wall');
+  });
+
   it('interpolates between ticks: the eye never jumps a whole tick on a fast frame rate', () => {
     const scene = new TestScene();
     room(scene);

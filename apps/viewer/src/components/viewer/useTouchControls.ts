@@ -19,7 +19,7 @@ import { toast } from '@/components/ui/toast';
 import { pickViewportAppearanceFace, viewportFacePickError } from './appearance/face-mask/viewport-face-picker.js';
 import { resolve as translate } from '@/i18n/registry';
 import { beginMeasurePress, canvasTouches, notePenTouches, routeMeasureTap, viewportHandlerContext } from './touchRouting.js';
-import { placesOnTap, routeToolTap } from './toolTap.js';
+import { isWalkStartPick, placesOnTap, routeToolTap } from './toolTap.js';
 import { createCommandTouchPress } from './commandTouchPress.js';
 import { applyDragNavigation, dragNavigationFor, type DragNavigation } from './dragNavigation.js';
 import { openContextMenuAt } from './contextMenuSelection.js';
@@ -336,11 +336,11 @@ export function useTouchControls(params: UseTouchControlsParams): void {
               renderer.raycastScene(x, y, getPickOptions())?.intersection ?? null,
             ));
             if (message) toast.error(translate(message));
-          } else if (tool === 'select') {
+          } else if (tool === 'select' && !isWalkStartPick(tool)) {
             markTouchSelection(canvas, x, y);
             await selectViewportTarget({ canvas, renderer, x, y, getTool: () => activeToolRef.current,
               getPickOptions, onIfc: handlePickForSelection });
-          } else if (!routeToolTap(viewportHandlerContext(canvas), tool, x, y)) { // Section face-pick (#9042), an Annotate pin (#9123)
+          } else if (!routeToolTap(viewportHandlerContext(canvas), tool, x, y)) { // Section face-pick (#9042), an Annotate pin (#9123), a walk start (#12224)
             handlePickForSelection(await renderer.pick(x, y, getPickOptions()));
           }
         }

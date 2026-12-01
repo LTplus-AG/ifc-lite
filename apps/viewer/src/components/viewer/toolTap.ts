@@ -13,6 +13,7 @@ import type { MouseHandlerContext } from './mouseHandlerTypes.js';
 import { markTouchSelection } from './referenceSelection.js';
 import { useViewerStore } from '@/store';
 import { fromGlobalIdFromModels } from '@/store/globalId';
+import { disarmWalkStartPick, startWalkAt, walkStartStore } from './walk/walkStart.js';
 
 /**
  * Section-tool face-pick (issue #243): a click or a tap on any visible face
@@ -81,12 +82,39 @@ function dropAnnotationPin(ctx: MouseHandlerContext, x: number, y: number): void
 }
 
 /**
- * Section with face-pick armed picks the face, the command tool runs
+ * Walk from a point (#12224): the clicked or tapped spot is where the Walk
+ * tool starts, facing the way the camera looked at it. A miss disarms, as a
+ * Section face-pick miss does, so a stray click does not leave the pick armed.
+ */
+/** True while "Walk from a point" waits for its spot on the Select tool. */
+export function isWalkStartPick(tool: string): boolean {
+  return tool === 'select' && walkStartStore.isArmed();
+}
+
+function pickWalkStart(ctx: MouseHandlerContext, x: number, y: number): void {
+  const hit = ctx.renderer.raycastScene(x, y, ctx.getPickOptions())?.intersection;
+  if (!hit) {
+    disarmWalkStartPick();
+    return;
+  }
+  const p = hit.point, n = hit.normal;
+  const cam = ctx.renderer.getCamera().getPosition();
+  const look = { x: p.x - cam.x, y: p.y - cam.y, z: p.z - cam.z };
+  // Winding is unreliable: turn the normal toward the viewer, so a wall pick
+  // backs off on the side it was clicked from.
+  const sign = look.x * n.x + look.y * n.y + look.z * n.z > 0 ? -1 : 1;
+  startWalkAt({ point: { x: p.x, y: p.y, z: p.z }, normal: { x: sign * n.x, y: sign * n.y, z: sign * n.z }, look });
+}
+
+/**
+ * A walk-start pick armed on Select takes the point, Section with face-pick
+ * armed picks the face, the command tool runs
  * `command` (a click's down, a tap's press), Annotate drops a pin: true when
  * one of them took the point, so it selects nothing.
  */
 export function runToolAt(ctx: MouseHandlerContext, tool: string, x: number, y: number, command: () => void): boolean {
-  if (tool === 'section' && ctx.sectionPickModeRef?.current) pickSectionFaceAt(ctx, x, y);
+  if (isWalkStartPick(tool)) pickWalkStart(ctx, x, y);
+  else if (tool === 'section' && ctx.sectionPickModeRef?.current) pickSectionFaceAt(ctx, x, y);
   else if (tool === 'command') command();
   else if (tool === 'annotate') dropAnnotationPin(ctx, x, y);
   else return false;
@@ -100,6 +128,7 @@ export function runToolAt(ctx: MouseHandlerContext, tool: string, x: number, y: 
  */
 export function placesOnTap(ctx: MouseHandlerContext | null, tool: string): boolean {
   return tool === 'command' || tool === 'annotate' || tool === 'measure'
+    || isWalkStartPick(tool)
     || (tool === 'section' && ctx?.sectionPickModeRef?.current === true);
 }
 

@@ -89,6 +89,24 @@ saved in this browser and applies to the 3D view, the Drawing panel and plans.
 Line and page wheel deltas (some Firefox and device setups) zoom as far as the
 pixel deltas other browsers report.
 
+## Walk mode
+
+**Walk** (C) starts a first-person walk from the current view. **Walk from
+point** on the Home ribbon (also in the command palette) starts it from a spot
+you pick: orbit or pan to it, then click it. You stand there at eye height,
+facing the way you looked at it. A click on a wall stands you on the floor in
+front of it. A click on empty space cancels the pick.
+
+| Key | Walking | Floating (G, collision off) |
+|-----|---------|-----------------------------|
+| W A S D, arrows | Move | Move |
+| Shift | Run | Up |
+| Space | Jump | Up |
+| Z or C | Crouch while held | Down |
+| G | Collision and gravity off | Collision and gravity on |
+
+Drag to look around.
+
 ## Zone volume results
 
 Each zone-set volume report states its cached processed entity outcomes and the native proved-split and refusal counts. Whole-set runs and incremental per-element cache updates have distinct coverage; cached counts describe the evaluated boundary-crossing entities. Missing geometry, unproved solids and volumes invalidated by federation alignment retain separate reasons. Captured model names and IFC `GlobalId` evidence stay with older rows through later updates and panel remounts; unknown cache history shows **Outcome unknown**, and older native revisions show **Stale**. Evidence samples show their displayed and total counts. The native split, authoring, writeback and export controls remain available in their existing locations.

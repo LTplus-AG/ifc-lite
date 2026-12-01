@@ -112,7 +112,9 @@ describe('C-5 infra: never ejected; the breaker pauses with every PR kept', () =
     const next = tick(world({ prs: [p1], memory: r.memory, now: T0 + 60_000 }));
     expect(kinds(next.actions)).not.toContain('buildBatch');
     expect(kinds(next.actions)).not.toContain('eject');
-    expect(next.actions).toContainEqual(expect.objectContaining({ kind: 'queueCheck', pr: 1, status: 'queued' }));
+    // The breaker tick already posted the queued check naming the pause; unchanged, so not reposted.
+    expect(r.actions).toContainEqual(expect.objectContaining({ kind: 'queueCheck', pr: 1, status: 'queued', title: expect.stringContaining('circuit breaker') }));
+    expect(next.memory.lastCheck['1']).toMatchObject({ status: 'queued' });
   });
 
   it('an infra failure again after its rerun, below the breaker, rebuilds with PRs in place', () => {

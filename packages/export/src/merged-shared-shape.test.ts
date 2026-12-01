@@ -145,6 +145,15 @@ describe('the kept product adopts the repeat\'s shape (#12265)', () => {
     expect(warnings).toEqual([]);
   });
 
+  it('adopts a grid placement with the shape and does not report it as unused', async () => {
+    const grid = edit(file({ height: 3, extra: [`#33=IFCVIRTUALGRIDINTERSECTION($,(0.,0.));`] }), '30', 'IFCLOCALPLACEMENT($,#31)', 'IFCGRIDPLACEMENT(#33,$)');
+    const { content, warnings } = await merge([{ at: null, height: null }, grid]);
+    const placed = /^#(\d+)=IFCGRIDPLACEMENT\(/m.exec(content);
+    expect(placed).not.toBeNull();
+    expect(content).toMatch(new RegExp(`=IFCWALL\\('${WALL}',\\$,'W',\\$,\\$,#${placed![1]},#\\d+,`));
+    expect(warnings).toEqual([]);
+  });
+
   it('adopts nothing when both have no placement', async () => {
     const { content, warnings } = await merge([{ at: null, height: null }, { at: null, height: 3 }]);
     expect(wall(content)).toMatchObject({ height: 3, at: null });
@@ -310,6 +319,8 @@ describe('a repeat that differs and goes unused is reported once (#12265)', () =
     expect(warnings).toHaveLength(1);
     expect(warnings[0]).toMatch(/^5 products/);
     expect(warnings[0]).toContain('and 2 more');
+    for (const n of [1, 2, 3]) expect(warnings[0]).toContain(`0000000000000000000B0${n}`);
+    for (const n of [4, 5]) expect(warnings[0]).not.toContain(`0000000000000000000B0${n}`);
   });
 
   it('does not warn when the shapes are equal by content, ids and number spelling aside', async () => {

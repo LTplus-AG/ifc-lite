@@ -43,21 +43,21 @@ function recordingRenderer() {
 const BOUNDS = { min: { x: -3, y: -1, z: -13 }, max: { x: 15, y: 6.3, z: 5 } };
 
 function Probe({ renderer, bounds }: { renderer: Renderer; bounds?: typeof BOUNDS }) {
-  const ref = <T,>(v: T) => useRef(v);
+  const useRefOf = <T,>(v: T) => useRef(v);
   const s = useViewerStore();
   useRenderUpdates({
-    rendererRef: ref<Renderer | null>(renderer), isInitialized: true, theme: 'light',
-    clearColorRef: ref<[number, number, number, number]>([0, 0, 0, 1]),
-    visualEnhancementRef: ref({} as VisualEnhancementOptions),
+    rendererRef: useRefOf<Renderer | null>(renderer), isInitialized: true, theme: 'light',
+    clearColorRef: useRefOf<[number, number, number, number]>([0, 0, 0, 1]),
+    visualEnhancementRef: useRefOf({} as VisualEnhancementOptions),
     hiddenEntities: new Set(), isolatedEntities: null, ghostExceptEntities: null,
     selectedEntityId: null, selectedEntityIds: undefined, selectedModelIndex: undefined,
     activeTool: s.activeTool, sectionPlane: s.sectionPlane, sectionRange: null,
-    hiddenEntitiesRef: ref(new Set<number>()), isolatedEntitiesRef: ref<Set<number> | null>(null),
-    selectedEntityIdRef: ref<number | null>(null), selectedModelIndexRef: ref<number | undefined>(undefined),
-    selectedEntityIdsRef: ref<Set<number> | undefined>(undefined), sectionPlaneRef: ref(s.sectionPlane),
+    hiddenEntitiesRef: useRefOf(new Set<number>()), isolatedEntitiesRef: useRefOf<Set<number> | null>(null),
+    selectedEntityIdRef: useRefOf<number | null>(null), selectedModelIndexRef: useRefOf<number | undefined>(undefined),
+    selectedEntityIdsRef: useRefOf<Set<number> | undefined>(undefined), sectionPlaneRef: useRefOf(s.sectionPlane),
     // The ACTIVE plane's range: along the active plane's axis, not the other planes'.
-    sectionRangeRef: ref<{ min: number; max: number } | null>(bounds ? { min: BOUNDS.min.y, max: BOUNDS.max.y } : null),
-    sectionBoundsRef: ref(bounds ?? null), activeToolRef: ref(s.activeTool),
+    sectionRangeRef: useRefOf<{ min: number; max: number } | null>(bounds ? { min: BOUNDS.min.y, max: BOUNDS.max.y } : null),
+    sectionBoundsRef: useRefOf(bounds ?? null), activeToolRef: useRefOf(s.activeTool),
     drawing2D: s.drawing2D, show3DOverlay: s.drawing2DDisplayOptions.show3DOverlay, showHiddenLines: false,
   });
   return null;

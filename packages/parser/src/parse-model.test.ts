@@ -133,6 +133,9 @@ describe('developer loading contract (DX1)', () => {
     // parseAuto has no footer check of its own: a file cut off inside DATA is truncated, not empty (#12230 review).
     const cut = text("ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n/* cut off");
     await expect(parseAuto(buffer(cut), { disableWorkerScan: true })).rejects.toMatchObject({ code: 'TRUNCATED_STEP' });
+    // Nor does it check for a DATA section: a complete file without one has no entities to show (#12230 review).
+    const noData = text("ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nEND-ISO-10303-21;\n");
+    await expect(parseAuto(buffer(noData), { disableWorkerScan: true })).rejects.toMatchObject({ code: 'MISSING_DATA', message: /no DATA section/ });
   });
 
   it('keeps an empty DATA section (comments and whitespace only) as an empty model (#12226 follow-up)', async () => {

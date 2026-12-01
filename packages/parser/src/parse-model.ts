@@ -93,6 +93,7 @@ export function assertParsedEntities(store: Pick<IfcDataStore, 'entityCount'>, b
   if (!envelope.footer) {
     throw new IfcInputError('TRUNCATED_STEP', `${label} is truncated: it has no END-ISO-10303-21; terminator, and no IFC entity was read from it.`);
   }
+  if (!envelope.data) throw new IfcInputError('MISSING_DATA', `${label} has no DATA section, so it contains no IFC entities.`);
   if (envelope.dataContent) {
     throw new IfcInputError('MISSING_DATA', `${label} has no record the parser can read in its DATA section, so it contains no IFC entities.`);
   }

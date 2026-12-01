@@ -235,4 +235,21 @@ describe('runTick', () => {
     await runTick(deps(storage, h, stubRead(() => ({ commands: [command] }))));
     expect(storage.data.get('cursor')).toEqual({ since: T0 - 1, seen: [99] });
   });
+  it('a pause accepted mid-tick stops new batches but lets a green batch merge (manual pause semantics)', async () => {
+    const storage = new MemoryStorage();
+    const h = harness();
+    scriptMerge(h.gh);
+    const p2 = pr(43);
+    seed(storage, admitted(greenBatchMemory(), p2));
+    const reports: TickReport[] = [];
+    const d = { ...deps(storage, h, stubRead(() => ({ prs: [P, p2], runs: [greenRun(batch('b-0001', P).refSha ?? '')] })), reports), pauseRequested: () => true };
+    await runTick(d);
+    expect(merges(h.gh)).toBe(1);
+    const build = reports[0].actions.find((a) => a.kind === 'buildBatch');
+    expect(build).toMatchObject({ status: 'skipped', detail: 'queue paused after this tick was planned: not started' });
+    expect(h.gh.calls('POST', /\/git\/refs$/)).toHaveLength(0);
+    const m = storage.data.get('memory') as DoMemory;
+    expect(m.batches.some((b) => b.entries.some((e) => e.pr === 43))).toBe(false);
+    expect(m.entries['43']).toMatchObject({ admitted: true });
+  });
 });

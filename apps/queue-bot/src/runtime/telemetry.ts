@@ -138,10 +138,15 @@ function firstLine(body: string): string {
   return (body.split('\n').find((l) => l.trim().startsWith('/queue')) ?? '').trim();
 }
 
-/** One row per `/control` call: verb, token name (never the token) and the HTTP status returned. */
-export async function auditControl(db: D1Like, at: number, verb: string, by: string, status: number): Promise<void> {
+/**
+ * One row per `/control` call: verb, token name (never the token), the HTTP
+ * status returned and what it changed. Written inside the Durable Object's
+ * lock before the response, so a pause and a resume land as two rows in the
+ * order they were applied (the row id is the order).
+ */
+export async function auditControl(db: D1Like, at: number, verb: string, by: string, status: number, effect = ''): Promise<void> {
   await db
     .prepare(`INSERT INTO decisions (tick_id, at, kind, status, detail) VALUES ('control', ?, ?, ?, ?)`)
-    .bind(at, `control:${verb}`, String(status), `by ${by}`)
+    .bind(at, `control:${verb}`, String(status), clip(`by ${by}${effect ? `: ${effect}` : ''}`) ?? '')
     .run();
 }

@@ -117,6 +117,8 @@ export interface ControlResult {
   overrides?: Overrides;
   /** Run a tick soon (state changed). */
   poke?: boolean;
+  /** What changed, for the audit row in the decision log. */
+  effect?: string;
 }
 
 export async function executeControl(cmd: ControlCommand, d: ControlDeps): Promise<ControlResult> {
@@ -152,18 +154,28 @@ export async function executeControl(cmd: ControlCommand, d: ControlDeps): Promi
       if (!r.accepted) return { status: 409, body: { ok: false, error: `decision ${cmd.id} is closed or unknown; answer ignored` } };
       return { status: 200, body: { ok: true, id: cmd.id, verdict: cmd.verdict, by }, memory: r.memory, poke: true };
     }
-    case 'pause':
-      return { status: 200, body: { ok: true, by }, memory: pauseQueue(d.memory, { kind: 'manual', source: 'command', reason: `paused by ${by}: ${cmd.reason}` }, d.now) };
+    case 'pause': {
+      // Written before the response; the Durable Object then ticks at once.
+      const memory = pauseQueue(d.memory, { kind: 'manual', source: 'command', reason: `paused by ${by}: ${cmd.reason}` }, d.now);
+      const already = d.memory.pause.manual !== null;
+      return {
+        status: 200,
+        body: { ok: true, by, paused: memory.pause.manual, ...(already ? { note: 'queue was already manually paused' } : {}), safety: memory.pause.safety },
+        memory,
+        poke: true,
+        effect: already ? 'already paused' : `manual pause set: ${cmd.reason}`,
+      };
+    }
     case 'resume': {
       if (cmd.scope === 'manual') {
-        if (!d.memory.pause.manual) return { status: 200, body: { ok: true, note: 'queue was not manually paused', safety: d.memory.pause.safety } };
-        return { status: 200, body: { ok: true, by, safety: d.memory.pause.safety }, memory: resumeQueue(d.memory, { scope: 'manual' }), poke: true };
+        if (!d.memory.pause.manual) return { status: 200, body: { ok: true, note: 'queue was not manually paused', safety: d.memory.pause.safety }, effect: 'no manual pause to lift' };
+        return { status: 200, body: { ok: true, by, safety: d.memory.pause.safety }, memory: resumeQueue(d.memory, { scope: 'manual' }), poke: true, effect: 'manual pause lifted' };
       }
-      if (!d.memory.pause.safety) return { status: 200, body: { ok: true, note: 'there is no safety pause' } };
+      if (!d.memory.pause.safety) return { status: 200, body: { ok: true, note: 'there is no safety pause' }, effect: 'no safety pause to lift' };
       // The explicit human lift of a safety pause: adopt main as it is now.
       const ref = await needClient().get<{ object: { sha: string } }>(`${api}/git/ref/heads/main`, { cache: false });
       const baseSha = ref.data.object.sha;
-      return { status: 200, body: { ok: true, adopted: baseSha, by }, memory: resumeQueue(d.memory, { scope: 'safety', baseSha }), poke: true };
+      return { status: 200, body: { ok: true, adopted: baseSha, by }, memory: resumeQueue(d.memory, { scope: 'safety', baseSha }), poke: true, effect: `safety pause lifted; main adopted at ${baseSha.slice(0, 7)}` };
     }
     case 'grok-halt':
       return { status: 200, body: { ok: true, grokManagerEnabled: false, by }, overrides: { ...d.overrides, grokHalted: true } };

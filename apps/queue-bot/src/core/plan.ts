@@ -20,6 +20,7 @@ import { cloneMemory } from './memory.js';
 import { evaluateBatches } from './plan-batches.js';
 import { applyBudgets, applyCommands } from './plan-commands.js';
 import { PlanContext } from './plan-context.js';
+import { pendingFailureDecisions } from './plan-failure.js';
 import { compareQueued, isQueueLabelled, isSingleton } from './order.js';
 import { readiness, waitingTitle } from './readiness.js';
 import type { HookPolicy } from './policy.js';
@@ -321,6 +322,6 @@ function cleanup(ctx: PlanContext): void {
       for (const key of Object.keys(m)) if (!live.has(Number(key))) delete m[key];
     }
   }
-  const referenced = new Set(Object.values(mem.entries).map((e) => e.admitDecisionId));
+  const referenced = new Set<string | null>([...Object.values(mem.entries).map((e) => e.admitDecisionId), ...pendingFailureDecisions(mem.batches)]);
   mem.decisions = mem.decisions.filter((d) => d.subject === 'queue' || referenced.has(d.id));
 }

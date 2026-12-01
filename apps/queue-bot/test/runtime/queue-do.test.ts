@@ -10,7 +10,7 @@ import type { Env } from '../../src/runtime/cf.js';
 import { BUSY_MS, IDLE_MS, POKE_MS, QueueDurableObject, UNCONFIGURED_MS, configError, type QueueDoDeps } from '../../src/runtime/queue-do.js';
 import { API, harness } from '../github/fake-github.js';
 import { T0, admitted, batch, memory, pr, world } from '../helpers.js';
-import { MemoryStorage, doState } from './doubles.js';
+import { MemoryStorage, RecordingD1, doState } from './doubles.js';
 
 const TOKEN = 'm'.repeat(40);
 const GROK_TOKEN = 'g'.repeat(40);
@@ -227,10 +227,113 @@ describe('/control', () => {
     expect(status.grokHaltReasons).toContain('halted through /control');
   });
 
-  it('refuses commands while an interrupted tick awaits recovery', async () => {
+  it('refuses state changes other than pause while an interrupted tick awaits recovery', async () => {
     const r = rig();
     r.storage.data.set('journal', { tickId: 't', startedAt: T0, controlIssue: 0, memory: memory(), items: [] });
-    expect((await r.object.fetch(control({ command: 'pause' }))).status).toBe(409);
+    expect((await r.object.fetch(control({ command: 'priority', pr: 5, level: 'high' }))).status).toBe(409);
+    expect((await r.object.fetch(control({ command: 'resume' }))).status).toBe(409);
+  });
+});
+
+describe('/control pause is immediate (live sandbox finding)', () => {
+  const p = pr(42);
+  /** #42 admitted and ready, queue enabled: a tick plans `buildBatch`. */
+  const readyQueue = () => memory((m) => admitted(m, p));
+  const auditRows = (db: RecordingD1) =>
+    db.executed.filter((e) => e.sql.includes("'control'")).map((e) => ({ kind: e.values[1], status: e.values[2], detail: e.values[3] }));
+
+  it('pause is written, shown on /status, audited and ticked at once, before the response', async () => {
+    const db = new RecordingD1();
+    const r = rig({ env: { TELEMETRY_DB: db } });
+    await r.object.alarm(); // a status snapshot exists, next alarm in 60 s
+    expect(r.storage.alarm).toBe(T0 + IDLE_MS);
+    const res = await r.object.fetch(control({ command: 'pause', reason: 'sandbox check' }));
+    expect(res.status).toBe(200);
+    expect((r.storage.data.get('memory') as DoMemory).pause.manual?.reason).toBe('paused by louis: sandbox check');
+    // Not at the next idle tick: the alarm is now.
+    expect(r.storage.alarm).toBe(T0);
+    const status = await (await r.object.fetch(new Request('https://queue/status'))).json();
+    expect(status.pause.manual.reason).toBe('paused by louis: sandbox check');
+    expect(auditRows(db)).toEqual([{ kind: 'control:pause', status: '200', detail: 'by louis: manual pause set: sandbox check' }]);
+  });
+
+  it('pause then resume inside one idle window: two decisions, in order, nothing lost', async () => {
+    const db = new RecordingD1();
+    const r = rig({ env: { TELEMETRY_DB: db } });
+    await r.object.alarm();
+    const a = await r.object.fetch(control({ command: 'pause', reason: 'one' }));
+    const b = await r.object.fetch(control({ command: 'resume' }));
+    expect([a.status, b.status]).toEqual([200, 200]);
+    expect(auditRows(db)).toEqual([
+      { kind: 'control:pause', status: '200', detail: 'by louis: manual pause set: one' },
+      { kind: 'control:resume', status: '200', detail: 'by louis: manual pause lifted' },
+    ]);
+    expect((r.storage.data.get('memory') as DoMemory).pause.manual).toBeNull();
+  });
+
+  it('a pause accepted while a tick is running: that tick starts no new batch', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const storage = new MemoryStorage();
+    storage.data.set('memory', readyQueue());
+    storage.data.set('cursor', { since: T0 - 1, seen: [] });
+    const r = rig({
+      storage,
+      read: async (o) => {
+        await gate;
+        return { world: world({ memory: o.memory, now: o.now, prs: [p] }), meta: new Map(), grokCommits: [], requests: 0 };
+      },
+    });
+    const tick = r.object.alarm();
+    await new Promise((resolve) => setTimeout(resolve, 5)); // the tick is inside readWorld
+    const pausing = r.object.fetch(control({ command: 'pause', reason: 'mid-tick' }));
+    await new Promise((resolve) => setTimeout(resolve, 5)); // the pause is accepted, waiting for the lock
+    release();
+    await tick;
+    expect((await pausing).status).toBe(200);
+    // The planner had planned b-0001; the tick saw the accepted pause and never started it.
+    expect(r.gh.calls('POST', /\/git\//)).toHaveLength(0);
+    const m = r.storage.data.get('memory') as DoMemory;
+    expect(m.batches).toEqual([]);
+    expect(m.entries['42']).toMatchObject({ admitted: true });
+    expect(m.pause.manual?.reason).toBe('paused by louis: mid-tick');
+
+    // The next tick plans nothing new under the pause.
+    r.gh.requests.length = 0;
+    await r.object.alarm();
+    expect(r.gh.calls('POST', /\/git\//)).toHaveLength(0);
+    expect((r.storage.data.get('memory') as DoMemory).batches).toEqual([]);
+  });
+
+  it('a pause folded into an interrupted journal survives its recovery and blocks its pending build', async () => {
+    const storage = new MemoryStorage();
+    const planned = readyQueue();
+    planned.batches.push({ ...batch('b-0001', p), status: 'building', refSha: null, entries: [{ pr: 42, headSha: p.headSha, tree: null, merged: false }] });
+    storage.data.set('memory', readyQueue());
+    storage.data.set('cursor', { since: T0 - 1, seen: [] });
+    storage.data.set('journal', {
+      tickId: 't-old',
+      startedAt: T0 - 1000,
+      controlIssue: 0,
+      memory: planned,
+      items: [
+        {
+          prepared: {
+            key: 'b-0001|42|' + p.headSha + '|buildBatch',
+            action: { kind: 'buildBatch', batchId: 'b-0001', ref: 'queue/main/b-0001', base: planned.baseSha, prs: [42] },
+            entries: [{ pr: 42, headSha: p.headSha, title: 't', body: null }],
+          },
+          state: 'pending',
+        },
+      ],
+    });
+    const r = rig({ storage, read: async (o) => ({ world: world({ memory: o.memory, now: o.now, prs: [p] }), meta: new Map(), grokCommits: [], requests: 0 }) });
+    expect((await r.object.fetch(control({ command: 'pause', reason: 'during recovery' }))).status).toBe(200);
+    await r.object.alarm();
+    expect(r.gh.calls('POST', /\/git\//)).toHaveLength(0);
+    const m = r.storage.data.get('memory') as DoMemory;
+    expect(m.pause.manual?.reason).toBe('paused by louis: during recovery');
+    expect(m.batches).toEqual([]);
   });
 
   it('answers not-yet-built verbs with 501', async () => {

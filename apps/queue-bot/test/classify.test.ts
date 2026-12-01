@@ -63,6 +63,17 @@ describe('classifyJob', () => {
     expect(classifyJob(job('X', 'failure', { failedStep: 'Set up job' }), p).class).toBe('pr');
   });
 
+  it('rerun_unclassified_once turns only the catch-all "step failed" into a flake suspect', () => {
+    const p = policy((x) => (x.failure.rerunUnclassifiedOnce = true));
+    const plain = job('Viewer tests (shard 0)', 'failure', { failedStep: 'Run .sandbox/job.sh', logExcerpt: '##[error]simulated flake' });
+    expect(classifyJob(plain, POLICY)).toMatchObject({ class: 'pr' });
+    expect(classifyJob(plain, p)).toMatchObject({ class: 'flake-suspect', rule: expect.stringContaining('rerun_unclassified_once') });
+    // Signatures still decide first: infra stays infra, and no step stays unknown.
+    expect(classifyJob(job('X', 'failure', { failedStep: 'Run', logExcerpt: 'exit code 137' }), p).class).toBe('infra');
+    expect(classifyJob(job('X', 'failure'), p).class).toBe('unknown');
+    expect(classifyJob(job('X', 'timed_out', { failedStep: 'Run' }), p).class).toBe('unknown');
+  });
+
   it('refuses a job that did not fail', () => {
     expect(() => classifyJob(job('X', 'success'), POLICY)).toThrow(/did not fail/);
     expect(() => classifyJob(job('X', null), POLICY)).toThrow(/did not fail/);

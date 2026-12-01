@@ -17,7 +17,7 @@
  */
 
 import { step } from '../core/plan.js';
-import type { Action, Millis, RunState, World } from '../core/world.js';
+import { activePause, type Action, type ActionKind, type Millis, type RunState, type World } from '../core/world.js';
 import { executeAction, prepareActions, type ExecuteContext } from '../github/apply.js';
 import { recoverAction } from '../github/apply-recover.js';
 import { applyEffect, type ApplyOutcome, type OutcomeFact, type PreparedAction } from '../github/apply-types.js';
@@ -72,7 +72,20 @@ export interface TickDeps {
   telemetry?: TelemetrySink;
   readWorld?: typeof defaultReadWorld;
   newId?: () => string;
+  /**
+   * True once a `/control` pause has been accepted (it waits for this tick to
+   * end before it is written). Checked before every action: from then on no
+   * action a pause forbids is started.
+   */
+  pauseRequested?: () => boolean;
 }
+
+/**
+ * Actions a pause forbids from starting. A manual pause stops new batches and
+ * trains; running batches still finish and merge. A safety pause also stops
+ * merges, which `haltMerges` and the planner already cover.
+ */
+export const STARTS_NEW_WORK: ReadonlySet<ActionKind> = new Set<ActionKind>(['buildBatch', 'startTrain']);
 
 export interface TickResult {
   report: TickReport;
@@ -183,6 +196,19 @@ async function finishJournal(state: RuntimeState, journal: Journal, deps: TickDe
     if (haltMerges && p.action.kind === 'mergeEntry') {
       item.state = 'skipped';
       item.detail = 'merges halted earlier in this tick';
+      record(report, p, item.state, item.detail);
+      await deps.storage.put({ journal });
+      continue;
+    }
+    // The planner never plans a build under a pause, so a pause seen here was
+    // accepted after planning (a `/control` pause waiting on this tick, one
+    // written into an interrupted journal, or a safety pause from an earlier
+    // action): do not start the build. The batch is forgotten and rebuilt
+    // once the queue is resumed; its PRs keep their place.
+    if (item.state === 'pending' && STARTS_NEW_WORK.has(p.action.kind) && (deps.pauseRequested?.() === true || activePause(journal.memory) !== null)) {
+      item.state = 'skipped';
+      item.detail = 'queue paused after this tick was planned: not started';
+      if (p.action.kind === 'buildBatch') journal.memory = applyEffect(journal.memory, { kind: 'abandonBatch', batchId: p.action.batchId }, deps.now());
       record(report, p, item.state, item.detail);
       await deps.storage.put({ journal });
       continue;

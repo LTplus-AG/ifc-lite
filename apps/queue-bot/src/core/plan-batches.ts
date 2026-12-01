@@ -10,13 +10,17 @@
 
 import { isQueueLabelled } from './order.js';
 import type { PlanContext } from './plan-context.js';
+import { eject } from './plan-eject.js';
+import { handleFailure } from './plan-failure.js';
 import { readiness } from './readiness.js';
-import type { BatchMemory, EjectReason, JobState, RunState } from './world.js';
+import type { BatchMemory, JobState, RunState } from './world.js';
+
+export { failureEvidence } from './plan-eject.js';
 
 export type BatchResult =
   | { state: 'pending' }
   | { state: 'passed' }
-  | { state: 'failed'; failed: JobState[]; runId: number };
+  | { state: 'failed'; failed: JobState[]; runId: number; runs: Array<{ runId: number; attempt: number }> };
 
 const PASSING = new Set(['success', 'skipped', 'neutral']);
 const FAILING = new Set(['failure', 'timed_out', 'cancelled']);
@@ -34,6 +38,7 @@ export function evaluateRuns(refSha: string, runs: readonly RunState[], required
     }
   }
   const failed: JobState[] = [];
+  const failedRuns = new Map<number, number>();
   let runId = 0;
   let pending = false;
   for (const name of required) {
@@ -45,41 +50,20 @@ export function evaluateRuns(refSha: string, runs: readonly RunState[], required
     if (FAILING.has(hit.job.conclusion)) {
       failed.push(hit.job);
       runId = hit.run.runId;
+      failedRuns.set(hit.run.runId, hit.run.attempt);
     } else if (!PASSING.has(hit.job.conclusion)) {
       pending = true;
     }
   }
-  if (failed.length > 0) return { state: 'failed', failed, runId };
+  if (failed.length > 0) {
+    const runs = [...failedRuns.entries()].map(([id, attempt]) => ({ runId: id, attempt })).sort((a, b) => a.runId - b.runId);
+    return { state: 'failed', failed, runId, runs };
+  }
   return pending ? { state: 'pending' } : { state: 'passed' };
-}
-
-export function failureEvidence(failed: readonly JobState[]): string {
-  return failed
-    .map((j) => `${j.name}${j.failedStep ? ` (step: ${j.failedStep})` : ''}${j.url ? ` ${j.url}` : ''}`)
-    .join('; ');
 }
 
 function discard(ctx: PlanContext, b: BatchMemory): void {
   ctx.deleteRef(b.ref);
-}
-
-function eject(ctx: PlanContext, pr: number, headSha: string, reason: EjectReason, evidence: string): void {
-  ctx.mutate({ kind: 'eject', pr, reason, evidence });
-  ctx.event({
-    kind: reason === 'conflict' ? 'pr.conflict' : 'pr.ejected',
-    pr,
-    headSha,
-    reason,
-    detail: evidence,
-  });
-  ctx.mem.entries[String(pr)] = {
-    headSha,
-    readySince: null,
-    admitted: false,
-    admitDecisionId: null,
-    ejectedHead: reason === 'not-ready' ? null : headSha,
-  };
-  ctx.notes.set(pr, `Ejected: ${reason === 'not-ready' ? evidence : reason}`);
 }
 
 /** Validates and advances every active batch. Returns the batches still active, in stack order. */
@@ -156,11 +140,14 @@ export function evaluateBatches(ctx: PlanContext): BatchMemory[] {
     if (b.status === 'testing' && b.refSha !== null) {
       const result = evaluateRuns(b.refSha, world.runs, policy.queueRef.requiredChecks);
       if (result.state === 'failed') {
-        // Batch size 1: the only unmerged entry is the culprit. Bisect (C-8) replaces this.
-        const culprit = b.entries.find((e) => !e.merged);
-        if (culprit) eject(ctx, culprit.pr, culprit.headSha, 'ci-failure', failureEvidence(result.failed));
-        discard(ctx, b);
-        broken = true;
+        // C-5: rerun a flake suspect once, trip the breaker on repeated infra,
+        // ask about `unknown`, eject a real failure (plan-failure.ts).
+        if (handleFailure(ctx, b, result) === 'discard') {
+          discard(ctx, b);
+          broken = true;
+          continue;
+        }
+        kept.push(b);
         continue;
       }
       // Only a safety pause stops a merge; a manual pause lets green batches land in order.

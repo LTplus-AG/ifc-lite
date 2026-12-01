@@ -206,4 +206,71 @@ describe('readWorld', () => {
     const r = await readWorld({ client, repo: REPO, memory: emptyMemory(), now: NOW, cursor: CURSOR });
     expect(r.world.queueRefs.map((q) => q.name)).toEqual(['queue/main/b-0002', 'queue-build/main/b-0001']);
   });
+  it('pages check contexts past the first 100, so CLA and Review posted beyond page one are read', async () => {
+    // ifc-lite heads carry 120-180 check contexts (live, 2026-12-01).
+    const { gh, client } = harness();
+    const pr = rawPr(5);
+    const contexts = pr.head.nodes[0].commit.statusCheckRollup?.contexts;
+    if (!contexts) throw new Error('fixture');
+    contexts.pageInfo = { hasNextPage: true, endCursor: 'c1' };
+    contexts.nodes = [{ __typename: 'CheckRun', name: 'CLA', status: 'COMPLETED', conclusion: 'SKIPPED' }];
+    scriptRepo(gh, {
+      prs: [pr],
+      contextPages: {
+        c1: {
+          pageInfo: { hasNextPage: true, endCursor: 'c2' },
+          nodes: [
+            { __typename: 'CheckRun', name: 'CLA', status: 'COMPLETED', conclusion: 'SUCCESS' },
+            { __typename: 'CheckRun', name: 'PR review signal', status: 'COMPLETED', conclusion: 'SUCCESS' },
+          ],
+        },
+        c2: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [{ __typename: 'CheckRun', name: 'Review posted', status: 'COMPLETED', conclusion: 'SUCCESS' }] },
+      },
+    });
+    const r = await readWorld({ client, repo: REPO, memory: emptyMemory(), now: NOW, cursor: CURSOR });
+    const s = r.world.prs[0];
+    expect(s.checks).toMatchObject({ CLA: 'success', 'PR review signal': 'success', 'Review posted': 'success' });
+    expect(s.reviewPostedAtHead).toBe(true);
+    const pages = gh.calls('POST', '/graphql').filter((c) => (c.body as { query: string }).query.includes('QueueContexts'));
+    expect(pages.map((c) => (c.body as { variables: Record<string, unknown> }).variables)).toEqual([
+      { owner: REPO.owner, name: REPO.repo, oid: pr.headRefOid, after: 'c1' },
+      { owner: REPO.owner, name: REPO.repo, oid: pr.headRefOid, after: 'c2' },
+    ]);
+  });
+
+  it('a head whose contexts cannot be paged keeps unread checks missing (fail closed)', async () => {
+    const { gh, client } = harness();
+    const pr = rawPr(5);
+    const contexts = pr.head.nodes[0].commit.statusCheckRollup?.contexts;
+    if (!contexts) throw new Error('fixture');
+    contexts.pageInfo = { hasNextPage: true, endCursor: 'gone' };
+    contexts.nodes = [{ __typename: 'CheckRun', name: 'CLA', status: 'COMPLETED', conclusion: 'SUCCESS' }];
+    scriptRepo(gh, { prs: [pr] });
+    const r = await readWorld({ client, repo: REPO, memory: emptyMemory(), now: NOW, cursor: CURSOR });
+    expect(r.world.prs[0].checks['PR review signal']).toBeUndefined();
+  });
+
+  it('spends log excerpts on failed required jobs before other failed jobs', async () => {
+    const { gh, client } = harness();
+    const tip = sha('tip1');
+    scriptRepo(gh, { queueRefs: [{ name: 'queue/main/b-0001', sha: tip }] });
+    gh.on('GET', `${API}/actions/runs`, { status: 200, body: { workflow_runs: [{ id: 31, head_sha: tip, head_branch: 'queue/main/b-0001', run_attempt: 1, status: 'completed' }] } });
+    const other = (id: number) => ({ id, name: `Docs ${id}`, status: 'completed', conclusion: 'failure', steps: [{ name: 'Run', conclusion: 'failure' }] });
+    gh.on('GET', `${API}/actions/runs/31/jobs`, {
+      status: 200,
+      body: { jobs: [other(1), other(2), other(3), { id: 904, name: 'Viewer tests (shard 0)', status: 'completed', conclusion: 'failure', steps: [{ name: 'Run tests', conclusion: 'failure' }] }] },
+    });
+    for (const id of [1, 2, 3, 904]) gh.on('GET', `${API}/actions/jobs/${id}/logs`, { status: 200, body: `log ${id}` });
+    const memory = emptyMemory();
+    memory.batches.push({
+      id: 'b-0001', ref: 'queue/main/b-0001', baseSha: MAIN_SHA, status: 'testing',
+      entries: [{ pr: 5, headSha: sha('h5'), tree: sha('t'), merged: false }],
+      refSha: tip, createdAt: NOW, testingSince: NOW, singleton: false, conflict: null,
+    });
+    const r = await readWorld({ client, repo: REPO, memory, now: NOW, cursor: CURSOR });
+    const jobs = r.world.runs[0].jobs;
+    expect(jobs.find((j) => j.name === 'Viewer tests (shard 0)')?.logExcerpt).toBe('log 904');
+    expect(jobs.filter((j) => j.logExcerpt !== undefined)).toHaveLength(3);
+    expect(jobs.find((j) => j.name === 'Docs 3')?.logExcerpt).toBeUndefined();
+  });
 });

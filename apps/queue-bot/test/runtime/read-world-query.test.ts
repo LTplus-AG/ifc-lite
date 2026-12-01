@@ -47,6 +47,29 @@ describe('PR mapping', () => {
     expect(s.checks['PR review signal']).toBe('pending');
   });
 
+  it('a skipped duplicate never hides a success: CLA reports SKIPPED and SUCCESS on every ifc-lite head', () => {
+    // Read live from ifc-lite PR heads (2026-12-01): two CLA check runs, one
+    // SKIPPED and one SUCCESS. GitHub's required-check rule passes this; so must we.
+    const pr = rawPr(1);
+    const nodes = pr.head.nodes[0].commit.statusCheckRollup?.contexts.nodes ?? [];
+    nodes.unshift({ __typename: 'CheckRun', name: 'CLA', status: 'COMPLETED', conclusion: 'SKIPPED' });
+    expect(toPrState(pr).checks.CLA).toBe('success');
+    const onlySkipped = rawPr(2);
+    const n2 = onlySkipped.head.nodes[0].commit.statusCheckRollup?.contexts.nodes ?? [];
+    n2.splice(0, 1, { __typename: 'CheckRun', name: 'CLA', status: 'COMPLETED', conclusion: 'SKIPPED' });
+    // Skipped alone is not green: readiness reports it as not reported.
+    expect(toPrState(onlySkipped).checks.CLA).toBe('skipped');
+  });
+
+  it('binds Review posted to the current head only', () => {
+    const pr = rawPr(1);
+    expect(toPrState(pr).reviewPostedAtHead).toBe(true);
+    const failed = rawPr(2);
+    const n = failed.head.nodes[0].commit.statusCheckRollup?.contexts.nodes ?? [];
+    n.splice(2, 1, { __typename: 'CheckRun', name: 'Review posted', status: 'COMPLETED', conclusion: 'FAILURE' });
+    expect(toPrState(failed).reviewPostedAtHead).toBe(false);
+  });
+
   it('ignores a rollup that belongs to an older head', () => {
     const pr = rawPr(1);
     pr.head.nodes[0].commit.oid = 'old'.padEnd(40, '0');

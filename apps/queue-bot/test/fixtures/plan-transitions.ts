@@ -465,7 +465,7 @@ export const PLAN_FIXTURES: PlanFixture[] = [
     world: () =>
       world({
         prs: [p1, p2],
-        runs: [run(b1.refSha ?? '', [job(REQUIRED[0], 'failure')])],
+        runs: [run(b1.refSha ?? '', [job(REQUIRED[0], 'failure', { failedStep: 'Run build' })])],
         memory: testing((m) => {
           admitted(m, p2);
           m.batches.push(structuredClone(b2));

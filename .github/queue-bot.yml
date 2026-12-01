@@ -12,7 +12,11 @@ control_issue: 0            # set in G-6
 maintainers: [louistrue]    # may confirm gated actions (workflow changes)
 readiness:
   required_pr_checks: ["CLA", "PR review signal"]
-  require_review_posted_at_head: true
+  # false matches Mergify today (.mergify.yml auto_merge_conditions: "PR review
+  # signal" green, 0 unresolved threads, "PR viewer selection" not failing or
+  # pending). `Review posted` (claude-review.yml) is not in Mergify's gate nor in
+  # the main ruleset; true would also wait for that check run at the PR head.
+  require_review_posted_at_head: false
   require_zero_unresolved_threads: true
   viewer_selection_status: "PR viewer selection"   # not failing, not pending
   coderabbit_blocking: risk_high_only
@@ -33,6 +37,9 @@ singletons: { paths: ["tests/perf-ratchets/**"] }
 # jobs of real queue runs, 2026-11-24..2026-12-01).
 failure:
   rerun_flake_once: true
+  # Off: a failure no signature explains ejects at once. The sandbox turns it on
+  # because its CI mirror's flake prints nothing recognisable (see the README).
+  rerun_unclassified_once: false
   infra_breaker_consecutive: 2
   infra_signatures:
     - "Detect changes:runner"                       # the change-detection job died before it could report

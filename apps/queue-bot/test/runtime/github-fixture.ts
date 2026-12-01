@@ -4,7 +4,7 @@
 
 /** Raw GitHub fixtures and a scripted repository for the read and apply tests. */
 
-import type { RawComment, RawPr } from '../../src/github/read-world-query.js';
+import type { RawComment, RawContexts, RawPr } from '../../src/github/read-world-query.js';
 import { API, sha, type FakeGitHub, type FakeResponse } from '../github/fake-github.js';
 import { POLICY_TEXT } from '../helpers.js';
 
@@ -65,6 +65,8 @@ export interface RepoScript {
   queueEnabled?: FakeResponse;
   killSwitch?: FakeResponse;
   halted?: FakeResponse;
+  /** Follow-up check-context pages, keyed by the `after` cursor the reader sends. */
+  contextPages?: Record<string, RawContexts>;
 }
 
 export const MAIN_SHA = sha('main');
@@ -77,7 +79,11 @@ export function scriptRepo(gh: FakeGitHub, s: RepoScript = {}): void {
   gh.on('GET', `${API}/git/commits/${main}`, { status: 200, body: { sha: main, tree: { sha: s.tree ?? MAIN_TREE_SHA } } });
   gh.on('GET', `${API}/contents/.github/queue-bot.yml`, s.policy ?? { status: 200, body: POLICY_TEXT });
   gh.on('POST', '/graphql', (req) => {
-    const query = (req.body as { query: string }).query;
+    const { query, variables } = req.body as { query: string; variables?: Record<string, unknown> };
+    if (query.includes('QueueContexts')) {
+      const page = s.contextPages?.[String(variables?.after)];
+      return { status: 200, body: { data: { repository: { object: page ? { statusCheckRollup: { contexts: page } } : null } } } };
+    }
     const repository: Record<string, unknown> = {
       pullRequests: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: s.prs ?? [] },
     };

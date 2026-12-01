@@ -10,7 +10,13 @@
  *
  * Single flight: a tick and a `/control` command never overlap (one mutex);
  * a poke or alarm that arrives during a tick is coalesced into one follow-up
- * tick about a second later. A redeploy only ever loses the in-memory mutex;
+ * tick about a second later.
+ *
+ * `/control` applies before it answers: the change is written to storage and
+ * the status snapshot inside the lock, its audit row is written in the same
+ * order, and a state change brings the next tick forward to now. A pause
+ * that arrives during a tick raises `pausesPending` at once; the running tick
+ * checks it before every action and starts no new batch from then on. A redeploy only ever loses the in-memory mutex;
  * the next alarm finds the journal and resumes it (`tick.ts`).
  *
  * Internal routes (the Worker forwards to them; the object is not reachable
@@ -20,9 +26,9 @@
 import { GitHubClient } from '../github/client.js';
 import type { RepoRef } from '../github/commit-message.js';
 import type { readWorld } from '../github/read-world.js';
-import { authenticateControl } from './auth.js';
+import { authenticateControl, type ControlIdentity } from './auth.js';
 import type { DoState, Env } from './cf.js';
-import { executeControl, parseControl } from './control.js';
+import { executeControl, parseControl, type ControlCommand } from './control.js';
 import { loadState } from './state.js';
 import { statusBody, statusResponse } from './status-page.js';
 import { D1Telemetry, auditControl } from './telemetry.js';
@@ -90,6 +96,8 @@ export class QueueDurableObject {
   private readonly mutex = new Mutex();
   private ticking: Promise<void> | null = null;
   private again = false;
+  /** `/control` pauses accepted but not yet written (waiting for the lock). */
+  private pausesPending = 0;
   private client: GitHubClient | null | undefined;
 
   constructor(
@@ -169,6 +177,7 @@ export class QueueDurableObject {
           ...(telemetry ? { telemetry } : {}),
           ...(this.deps.readWorld ? { readWorld: this.deps.readWorld } : {}),
           ...(this.deps.newId ? { newId: this.deps.newId } : {}),
+          pauseRequested: () => this.pausesPending > 0,
         });
         next = !result.report.ok ? ERROR_MS : result.pendingWork ? BUSY_MS : IDLE_MS;
       } catch {
@@ -211,38 +220,67 @@ export class QueueDurableObject {
     }
     if (!parsed.ok) return Response.json({ error: parsed.error }, { status: parsed.status });
     const command = parsed.command;
+    const db = this.env.TELEMETRY_DB;
 
-    const result = await this.mutex.run(async () => {
-      const now = this.deps.now();
-      const s = await loadState(this.state.storage, now);
-      if (s.journal && command.verb !== 'status') {
-        return { status: 409, body: { error: 'an interrupted tick is being recovered; retry in a few seconds' } as Record<string, unknown> };
-      }
-      const status = await this.status();
-      try {
-        const r = await executeControl(command, {
-          identity,
-          grokManagerEnabled: status.grokManagerEnabled,
-          envGrokEnabled: this.grokEnvEnabled(),
-          memory: s.memory,
-          overrides: s.overrides,
-          client: this.getClient(),
-          repo: repoOf(this.env),
-          holdLabel: s.status?.holdLabel ?? 'queue:hold',
-          now,
-        });
-        const writes: Record<string, unknown> = {};
-        if (r.memory) writes.memory = r.memory;
-        if (r.overrides) writes.overrides = r.overrides;
-        if (Object.keys(writes).length > 0) await this.state.storage.put(writes);
-        if (r.poke) await this.schedule(POKE_MS, false);
-        const body = command.verb === 'status' ? { ...r.body, status: await this.status() } : r.body;
-        return { status: r.status, body };
-      } catch (error) {
-        return { status: 502, body: { error: error instanceof Error ? error.message : String(error) } as Record<string, unknown> };
-      }
-    });
-    if (this.env.TELEMETRY_DB) await auditControl(this.env.TELEMETRY_DB, this.deps.now(), command.verb, identity.name, result.status).catch(() => undefined);
+    // A maintainer's pause takes effect for a tick already running before it
+    // waits for the lock. (A Grok token is refused the verb, so it does not count.)
+    const signalsPause = command.verb === 'pause' && !identity.isGrok;
+    if (signalsPause) this.pausesPending++;
+    let result: { status: number; body: Record<string, unknown> };
+    try {
+      result = await this.mutex.run(async () => {
+        const now = this.deps.now();
+        const r = await this.applyControl(command, identity, now);
+        // Inside the lock: audit rows land in the order the commands were applied.
+        if (db) await auditControl(db, now, command.verb, identity.name, r.status, r.effect).catch(() => undefined);
+        return { status: r.status, body: r.body };
+      });
+    } finally {
+      if (signalsPause) this.pausesPending--;
+    }
     return Response.json(result.body, { status: result.status });
+  }
+
+  /** Runs one command under the lock and persists what it changed before returning. */
+  private async applyControl(
+    command: ControlCommand,
+    identity: ControlIdentity,
+    now: number,
+  ): Promise<{ status: number; body: Record<string, unknown>; effect?: string }> {
+    const s = await loadState(this.state.storage, now);
+    // An interrupted tick is replayed from its journal, whose memory replaces
+    // `memory` when it finishes. Only a pause is safe to fold into it (it only
+    // stops new work); anything else waits until the recovery is done.
+    if (s.journal && command.verb !== 'status' && command.verb !== 'pause') {
+      return { status: 409, body: { error: 'an interrupted tick is being recovered; retry in a few seconds' } };
+    }
+    const status = await this.status();
+    try {
+      const r = await executeControl(command, {
+        identity,
+        grokManagerEnabled: status.grokManagerEnabled,
+        envGrokEnabled: this.grokEnvEnabled(),
+        memory: s.journal ? s.journal.memory : s.memory,
+        overrides: s.overrides,
+        client: this.getClient(),
+        repo: repoOf(this.env),
+        holdLabel: s.status?.holdLabel ?? 'queue:hold',
+        now,
+      });
+      const writes: Record<string, unknown> = {};
+      if (r.memory) {
+        writes.memory = r.memory;
+        if (s.journal) writes.journal = { ...s.journal, memory: r.memory };
+        // `/status` shows the pause now, not after the next tick.
+        if (s.status) writes.status = { ...s.status, pause: r.memory.pause };
+      }
+      if (r.overrides) writes.overrides = r.overrides;
+      if (Object.keys(writes).length > 0) await this.state.storage.put(writes);
+      if (r.poke) await this.schedule(0, false);
+      const body = command.verb === 'status' ? { ...r.body, status: await this.status() } : r.body;
+      return { status: r.status, body, ...(r.effect ? { effect: r.effect } : {}) };
+    } catch (error) {
+      return { status: 502, body: { error: error instanceof Error ? error.message : String(error) } };
+    }
   }
 }

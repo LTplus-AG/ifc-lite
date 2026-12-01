@@ -27,6 +27,12 @@ export interface QueuePolicy {
   maintainers: string[];
   readiness: {
     requiredPrChecks: string[];
+    /**
+     * Optional (default false). Also require the `Review posted` check run to be
+     * green on the PR's current head. Mergify's gate today does not: it asks for
+     * `PR review signal`, zero unresolved threads and `PR viewer selection` not
+     * failing or pending, so false matches it.
+     */
     requireReviewPostedAtHead: boolean;
     requireZeroUnresolvedThreads: boolean;
     viewerSelectionStatus: string | null;
@@ -43,6 +49,14 @@ export interface QueuePolicy {
   singletons: { paths: string[] };
   failure: {
     rerunFlakeOnce: boolean;
+    /**
+     * Optional (default false). A failure that only the catch-all rule ("a
+     * named step failed") calls `pr`, with no signature behind it, is treated
+     * as a flake suspect: its failed jobs are rerun once, and a second failure
+     * is `pr`. For CI whose flakes print nothing recognisable (the sandbox
+     * mirror); ifc-lite keeps it off so a real failure ejects at once.
+     */
+    rerunUnclassifiedOnce: boolean;
     infraBreakerConsecutive: number;
     infraSignatures: string[];
     /** Optional (default []). Regexes marking a failure as a flake suspect. */
@@ -205,8 +219,8 @@ export function parsePolicyData(data: unknown): QueuePolicy {
   const readiness = obj(
     root.readiness,
     '$.readiness',
-    ['required_pr_checks', 'require_review_posted_at_head', 'require_zero_unresolved_threads'],
-    ['viewer_selection_status', 'coderabbit_blocking', 'workflow_changes'],
+    ['required_pr_checks', 'require_zero_unresolved_threads'],
+    ['require_review_posted_at_head', 'viewer_selection_status', 'coderabbit_blocking', 'workflow_changes'],
   );
   const queueRef = obj(root.queue_ref, '$.queue_ref', ['prefix', 'required_checks', 'batch_timeout_min']);
   const batching = obj(root.batching, '$.batching', ['max_size', 'adaptive_below_failure_rate', 'parallel']);
@@ -215,7 +229,7 @@ export function parsePolicyData(data: unknown): QueuePolicy {
     root.failure,
     '$.failure',
     ['rerun_flake_once', 'infra_breaker_consecutive', 'infra_signatures'],
-    ['flake_signatures', 'setup_steps'],
+    ['flake_signatures', 'setup_steps', 'rerun_unclassified_once'],
   );
   const hooks = obj(root.hooks, '$.hooks', [
     'admit',
@@ -266,10 +280,10 @@ export function parsePolicyData(data: unknown): QueuePolicy {
     maintainers,
     readiness: {
       requiredPrChecks: strList(readiness.required_pr_checks, '$.readiness.required_pr_checks'),
-      requireReviewPostedAtHead: bool(
-        readiness.require_review_posted_at_head,
-        '$.readiness.require_review_posted_at_head',
-      ),
+      requireReviewPostedAtHead:
+        readiness.require_review_posted_at_head === undefined
+          ? false
+          : bool(readiness.require_review_posted_at_head, '$.readiness.require_review_posted_at_head'),
       requireZeroUnresolvedThreads: bool(
         readiness.require_zero_unresolved_threads,
         '$.readiness.require_zero_unresolved_threads',
@@ -301,6 +315,10 @@ export function parsePolicyData(data: unknown): QueuePolicy {
     singletons: { paths: strList(singletons.paths, '$.singletons.paths') },
     failure: {
       rerunFlakeOnce: bool(failure.rerun_flake_once, '$.failure.rerun_flake_once'),
+      rerunUnclassifiedOnce:
+        failure.rerun_unclassified_once === undefined
+          ? false
+          : bool(failure.rerun_unclassified_once, '$.failure.rerun_unclassified_once'),
       infraBreakerConsecutive: int(failure.infra_breaker_consecutive, '$.failure.infra_breaker_consecutive', 1),
       infraSignatures: regexList(failure.infra_signatures, '$.failure.infra_signatures'),
       flakeSignatures:

@@ -10,7 +10,14 @@
  *
  * Folding rules, all fail-closed:
  * - Duplicate check contexts with one name (reruns, two workflows) fold to
- *   the worst state: failure > pending > missing > skipped > success.
+ *   the worst state: failure > pending > missing > success > skipped. A
+ *   skipped duplicate never hides a success: ifc-lite's `CLA` reports one
+ *   skipped and one successful run on every head (two workflows, one name),
+ *   and GitHub's required-check rule passes it. Only skipped alone stays
+ *   `skipped`, which readiness does not count as green.
+ * - More than 100 check contexts: the reader pages the rest (heads carry 120
+ *   to 180 check runs); if paging stops early the head is treated as having
+ *   unread checks and every required check that was not seen stays missing.
  * - More than 100 review threads with none unresolved in the first page
  *   counts as one unresolved thread: the queue never admits a PR it could not
  *   read fully. A truncated file list is completed by REST in the reader.
@@ -52,6 +59,7 @@ fragment QueuePr on PullRequest {
   commits(last: 50) { nodes { commit { oid message committedDate } } }
   head: commits(last: 1) {
     nodes { commit { oid checkSuites(first: 10) { nodes { createdAt } } statusCheckRollup { contexts(first: 100) {
+      pageInfo { hasNextPage endCursor }
       nodes {
         __typename
         ... on CheckRun { name status conclusion }
@@ -111,7 +119,12 @@ export interface RawComment {
   author: { login: string; __typename?: string } | null;
 }
 
-type RawContext =
+export interface RawContexts {
+  pageInfo?: { hasNextPage: boolean; endCursor: string | null };
+  nodes: Array<RawContext | Record<string, never>>;
+}
+
+export type RawContext =
   | { __typename: 'CheckRun'; name: string; status: string; conclusion: string | null }
   | { __typename: 'StatusContext'; context: string; state: string };
 
@@ -132,9 +145,29 @@ export interface RawPr {
   reviewThreads: { pageInfo: { hasNextPage: boolean }; nodes: Array<{ isResolved: boolean }> };
   commits: { nodes: Array<{ commit: { oid: string; message: string; committedDate?: string } }> };
   head: {
-    nodes: Array<{ commit: { oid: string; checkSuites?: { nodes: Array<{ createdAt: string }> }; statusCheckRollup: { contexts: { nodes: Array<RawContext | Record<string, never>> } } | null } }>;
+    nodes: Array<{ commit: { oid: string; checkSuites?: { nodes: Array<{ createdAt: string }> }; statusCheckRollup: { contexts: RawContexts } | null } }>;
   };
   comments: { nodes: RawComment[] };
+}
+
+/** Follow-up page of a head's check contexts, for heads with more than 100. */
+export const CONTEXTS_PAGE_QUERY = `query QueueContexts($owner: String!, $name: String!, $oid: GitObjectID!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    object(oid: $oid) {
+      ... on Commit { statusCheckRollup { contexts(first: 100, after: $after) {
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          __typename
+          ... on CheckRun { name status conclusion }
+          ... on StatusContext { context state }
+        }
+      } } }
+    }
+  }
+}`;
+
+export interface RawContextsPage {
+  repository: { object: { statusCheckRollup?: { contexts: RawContexts } | null } | null } | null;
 }
 
 export interface RawWorldPage {
@@ -150,7 +183,7 @@ export interface RawWorldPage {
 // Mapping
 // ---------------------------------------------------------------------------
 
-const RANK: Record<CheckState, number> = { success: 0, skipped: 1, missing: 2, pending: 3, failure: 4 };
+const RANK: Record<CheckState, number> = { skipped: 0, success: 1, missing: 2, pending: 3, failure: 4 };
 
 function worst(a: CheckState | undefined, b: CheckState): CheckState {
   return a === undefined || RANK[b] > RANK[a] ? b : a;

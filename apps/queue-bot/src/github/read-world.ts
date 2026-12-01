@@ -32,6 +32,7 @@ import type { RepoRef } from './commit-message.js';
 import { GitHubApiError } from './errors.js';
 import { readJobExcerpt } from './job-logs.js';
 import {
+  CONTEXTS_PAGE_QUERY,
   buildWorldQuery,
   grokMarker,
   headAtComment,
@@ -39,6 +40,7 @@ import {
   isQueueCommand,
   toPrState,
   type RawComment,
+  type RawContextsPage,
   type RawPr,
   type RawWorldPage,
 } from './read-world-query.js';
@@ -105,6 +107,7 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
   const prs: PrState[] = [];
   const commits: ReadWorldResult['grokCommits'] = [];
   for (const raw of raws.prs) {
+    await completeContexts(client, repo, raw);
     const state = toPrState(raw);
     if (raw.files.pageInfo.hasNextPage) state.changesFiles = await listFiles(client, api, raw.number);
     if (state.headRepoIsFork) state.forkWorkflowsApproved = await forkRunsApproved(client, api, state.headSha);
@@ -119,7 +122,7 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
     ...(await listQueueRefs(client, api, policy.queueRef.prefix)),
     ...(staging ? await listQueueRefs(client, api, staging) : []),
   ];
-  const runs = await readRuns(client, api, memory);
+  const runs = await readRuns(client, api, memory, policy.queueRef.requiredChecks);
   const switches = await readSwitches(client, api, policy);
 
   const world: World = { now, base: { ref: 'main', ...base }, policy, switches, prs, queueRefs, runs, commands, memory };
@@ -184,6 +187,30 @@ async function queryPrs(client: GitHubClient, repo: RepoRef, policy: QueuePolicy
     after = r.pullRequests.pageInfo.endCursor;
   }
   return { prs: [...byNumber.values()].sort((a, b) => a.number - b.number), comments };
+}
+
+/** Extra pages of check contexts read per PR head (100 each); ifc-lite heads carry 120-180. */
+export const MAX_CONTEXT_PAGES = 4;
+
+/**
+ * Appends the check contexts beyond the first 100 to the head commit of `raw`,
+ * so `Review posted`, `PR review signal` or a failing duplicate past the first
+ * page is not missed. Stops after `MAX_CONTEXT_PAGES`; a check never read
+ * stays missing, which readiness treats as not reported (fail closed).
+ */
+async function completeContexts(client: GitHubClient, repo: RepoRef, raw: RawPr): Promise<void> {
+  const commit = raw.head.nodes[0]?.commit;
+  const contexts = commit?.statusCheckRollup?.contexts;
+  if (!commit || !contexts || commit.oid !== raw.headRefOid) return;
+  let info = contexts.pageInfo;
+  for (let page = 0; page < MAX_CONTEXT_PAGES && info?.hasNextPage && info.endCursor; page++) {
+    const data: RawContextsPage = await client.graphql<RawContextsPage>(CONTEXTS_PAGE_QUERY, { owner: repo.owner, name: repo.repo, oid: commit.oid, after: info.endCursor });
+    const more = data.repository?.object?.statusCheckRollup?.contexts;
+    if (!more) break;
+    contexts.nodes.push(...more.nodes);
+    info = more.pageInfo;
+  }
+  contexts.pageInfo = info ?? { hasNextPage: false, endCursor: null };
 }
 
 async function listFiles(client: GitHubClient, api: string, pr: number): Promise<string[]> {
@@ -283,8 +310,13 @@ function toJob(j: RawJob): JobState {
 const MAX_EXCERPTS = 3;
 const FAILED = new Set(['failure', 'timed_out']);
 
-/** Runs and jobs for each batch tip under test, with a log excerpt for the first few failed jobs. */
-async function readRuns(client: GitHubClient, api: string, memory: DoMemory): Promise<RunState[]> {
+/**
+ * Runs and jobs for each batch tip under test, with a log excerpt for the
+ * first few failed jobs. Failed jobs the queue requires get excerpts first:
+ * `classify()` decides the failure policy (rerun, breaker, eject) from them,
+ * and a non-required job's log is only context.
+ */
+async function readRuns(client: GitHubClient, api: string, memory: DoMemory, required: readonly string[]): Promise<RunState[]> {
   const out: RunState[] = [];
   let excerpts = 0;
   for (const b of memory.batches) {
@@ -299,21 +331,34 @@ async function readRuns(client: GitHubClient, api: string, memory: DoMemory): Pr
         ref: run.head_branch ?? b.ref,
         attempt: run.run_attempt ?? 1,
         status: runStatus(run.status),
-        jobs: await Promise.all(
-          jobs.data.jobs.map(async (raw) => {
-            const job = toJob(raw);
-            if (raw.id !== undefined && raw.conclusion !== null && FAILED.has(raw.conclusion) && excerpts < MAX_EXCERPTS) {
-              excerpts++;
-              const excerpt = await readJobExcerpt(client, api, raw.id);
-              if (excerpt !== undefined) job.logExcerpt = excerpt;
-            }
-            return job;
-          }),
-        ),
+        jobs: await withExcerpts(jobs.data.jobs, required, () => excerpts < MAX_EXCERPTS, async (id) => {
+          excerpts++;
+          return readJobExcerpt(client, api, id);
+        }),
       });
     }
   }
   return out;
+}
+
+/** Maps raw jobs in order; failed jobs get an excerpt while `canRead()` allows, required ones first. */
+async function withExcerpts(
+  raws: readonly RawJob[],
+  required: readonly string[],
+  canRead: () => boolean,
+  read: (jobId: number) => Promise<string | undefined>,
+): Promise<JobState[]> {
+  const jobs = raws.map(toJob);
+  const failed = raws
+    .map((raw, i) => ({ raw, i }))
+    .filter(({ raw }) => raw.id !== undefined && raw.conclusion !== null && FAILED.has(raw.conclusion));
+  failed.sort((a, b) => Number(!required.includes(a.raw.name)) - Number(!required.includes(b.raw.name)) || a.i - b.i);
+  for (const { raw, i } of failed) {
+    if (!canRead() || raw.id === undefined) break;
+    const excerpt = await read(raw.id);
+    if (excerpt !== undefined) jobs[i].logExcerpt = excerpt;
+  }
+  return jobs;
 }
 
 async function readVariable(client: GitHubClient, api: string, name: string): Promise<string | null> {

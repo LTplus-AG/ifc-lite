@@ -69,8 +69,14 @@ export function classifyJob(job: JobState, policy: QueuePolicy): Classification 
   // runner lost before reporting). Nothing to blame on the PR.
   if (job.conclusion === 'cancelled' && !step) return { class: 'infra', rule: 'cancelled before any step failed' };
 
-  // A named step failed and nothing points at the runner: the PR's code did it.
-  if (step && job.conclusion === 'failure') return { class: 'pr', rule: `step "${step}" failed` };
+  // A named step failed and nothing points at the runner: the PR's code did it,
+  // unless the policy asks for one rerun of failures no signature explains.
+  if (step && job.conclusion === 'failure') {
+    if (policy.failure.rerunUnclassifiedOnce) {
+      return { class: 'flake-suspect', rule: `step "${step}" failed with no signature (rerun_unclassified_once)` };
+    }
+    return { class: 'pr', rule: `step "${step}" failed` };
+  }
 
   return { class: 'unknown', rule: step ? `${String(job.conclusion)} in step "${step}"` : `${String(job.conclusion)} with no failed step` };
 }

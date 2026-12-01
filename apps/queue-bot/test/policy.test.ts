@@ -45,7 +45,7 @@ describe('parsePolicy: the committed .github/queue-bot.yml', () => {
     expect(p.controlIssue).toBe(0);
     expect(p.readiness).toEqual({
       requiredPrChecks: ['CLA', 'PR review signal'],
-      requireReviewPostedAtHead: true,
+      requireReviewPostedAtHead: false,
       requireZeroUnresolvedThreads: true,
       viewerSelectionStatus: 'PR viewer selection',
       coderabbitBlocking: 'risk_high_only',
@@ -57,6 +57,8 @@ describe('parsePolicy: the committed .github/queue-bot.yml', () => {
     expect(p.batching).toEqual({ maxSize: 1, adaptiveBelowFailureRate: 0.15, parallel: 2 });
     expect(p.singletons.paths).toEqual(['tests/perf-ratchets/**']);
     expect(p.failure.infraBreakerConsecutive).toBe(2);
+    expect(p.failure.rerunFlakeOnce).toBe(true);
+    expect(p.failure.rerunUnclassifiedOnce).toBe(false); // a real failure ejects at once on ifc-lite
     expect(p.failure.flakeSignatures.length).toBeGreaterThan(0); // tuned on real queue failures, see test/classify
     expect(p.failure.setupSteps).toEqual([...DEFAULT_SETUP_STEPS]);
     expect(p.hooks.admit).toEqual({ deadlineS: 120, default: 'admit' });
@@ -81,6 +83,15 @@ describe('parsePolicy: strictness', () => {
   it('rejects another version', () => rejects(mutate('version', 2), '$.version'));
   it('rejects a string where a boolean is expected', () =>
     rejects(mutate('readiness.require_review_posted_at_head', 'yes'), '$.readiness.require_review_posted_at_head'));
+  it('rejects a string for rerun_unclassified_once', () =>
+    rejects(mutate('failure.rerun_unclassified_once', 'true'), '$.failure.rerun_unclassified_once'));
+  it('defaults the optional switches when absent', () => {
+    const data = mutate('readiness.require_review_posted_at_head', DELETE) as { failure: Record<string, unknown> };
+    delete data.failure.rerun_unclassified_once;
+    const p = parsePolicyData(data);
+    expect(p.readiness.requireReviewPostedAtHead).toBe(false);
+    expect(p.failure.rerunUnclassifiedOnce).toBe(false);
+  });
   it('rejects parallel 0', () => rejects(mutate('batching.parallel', 0), '$.batching.parallel'));
   it('rejects a fractional timeout', () => rejects(mutate('queue_ref.batch_timeout_min', 1.5), '$.queue_ref.batch_timeout_min'));
   it('rejects a failure rate above 1', () =>
@@ -115,9 +126,11 @@ describe('parsePolicy: strictness', () => {
   it('accepts the optional failure keys', () => {
     const data = mutate('failure.flake_signatures', ['ECONNRESET']) as { failure: Record<string, unknown> };
     data.failure.setup_steps = ['Set up job'];
+    data.failure.rerun_unclassified_once = true;
     const p = parsePolicyData(data);
     expect(p.failure.flakeSignatures).toEqual(['ECONNRESET']);
     expect(p.failure.setupSteps).toEqual(['Set up job']);
+    expect(p.failure.rerunUnclassifiedOnce).toBe(true);
   });
 
   it('rejects duplicate keys and broken YAML text', () => {

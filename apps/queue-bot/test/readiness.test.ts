@@ -8,6 +8,11 @@ import { WORKFLOW_HOLD_REASON, readiness, waitingTitle, type ReadinessRule } fro
 import type { PrState } from '../src/core/world.js';
 import { POLICY, policy, pr } from './helpers.js';
 
+/** The shipped policy with the optional `Review posted` rule switched on. */
+const STRICT_REVIEW = policy((p) => {
+  p.readiness.requireReviewPostedAtHead = true;
+});
+
 const cases: { name: string; pr: Partial<PrState>; rule: ReadinessRule; reason: string; pending: boolean }[] = [
   { name: 'draft', pr: { draft: true }, rule: 'draft', reason: 'PR is a draft', pending: false },
   {
@@ -38,13 +43,6 @@ const cases: { name: string; pr: Partial<PrState>; rule: ReadinessRule; reason: 
     pr: { checks: { CLA: 'success' } },
     rule: 'required-check',
     reason: 'PR review signal has not reported',
-    pending: true,
-  },
-  {
-    name: 'review not posted at head',
-    pr: { reviewPostedAtHead: false, headSha: 'abcdef1234' },
-    rule: 'review-posted',
-    reason: 'review not yet posted at abcdef1',
     pending: true,
   },
   { name: 'one unresolved thread', pr: { unresolvedThreads: 1 }, rule: 'unresolved-threads', reason: '1 unresolved review thread', pending: false },
@@ -93,10 +91,27 @@ describe('readiness: one fixture per rule', () => {
       POLICY,
     );
     expect(r).toMatchObject({ rule: 'draft' });
-    const r2 = readiness(pr(1, { unresolvedThreads: 3, mergeable: 'dirty', reviewPostedAtHead: false }), POLICY);
+    const r2 = readiness(pr(1, { unresolvedThreads: 3, mergeable: 'dirty', reviewPostedAtHead: false }), STRICT_REVIEW);
     expect(r2).toMatchObject({ rule: 'review-posted' });
     const r3 = readiness(pr(1, { unresolvedThreads: 3, mergeable: 'dirty' }), POLICY);
     expect(r3).toMatchObject({ rule: 'unresolved-threads' });
+  });
+
+  it('review posted: the shipped policy matches Mergify and does not require it', () => {
+    // Mergify's auto_merge_conditions: PR review signal green, no unresolved
+    // threads, PR viewer selection not failing or pending. No `Review posted`.
+    expect(POLICY.readiness.requireReviewPostedAtHead).toBe(false);
+    expect(readiness(pr(1, { reviewPostedAtHead: false }), POLICY)).toEqual({ ready: true });
+  });
+
+  it('review posted: switched on, a head without it waits (pending)', () => {
+    expect(readiness(pr(1, { reviewPostedAtHead: false, headSha: 'abcdef1234' }), STRICT_REVIEW)).toEqual({
+      ready: false,
+      rule: 'review-posted',
+      reason: 'review not yet posted at abcdef1',
+      pending: true,
+    });
+    expect(readiness(pr(1, { reviewPostedAtHead: true }), STRICT_REVIEW)).toEqual({ ready: true });
   });
 
   it('policy switches turn rules off', () => {

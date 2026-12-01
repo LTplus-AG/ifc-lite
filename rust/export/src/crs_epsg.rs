@@ -224,9 +224,9 @@ fn identifier(text: &str, anchored: bool) -> Option<(u32, bool)> {
     if let Some(components) = lower.strip_prefix("urn:ogc:def:crs,") {
         // A compound URN (`urn:ogc:def:crs,crs:EPSG::2056,crs:EPSG::5728`):
         // every component is `crs:<authority>:[<version>:]<code>` and the
-        // first, the horizontal CRS, is EPSG's. Nothing may follow the last
-        // in a Description or MapZone; a Name may go on with a remark.
-        let components = if anchored { components } else { components.split(char::is_whitespace).next()? };
+        // first, the horizontal CRS, is EPSG's. Nothing may follow the last,
+        // in a Name as after any other spelling: a Name code wins, so a
+        // remark naming an earlier CRS must not overrule a correct MapZone.
         let mut parts = components.split(',');
         let horizontal = urn_component(parts.next()?)?;
         let mut rest = parts.peekable();
@@ -271,7 +271,8 @@ fn urn_component(part: &str) -> Option<(&str, &str)> {
 
 /// The code at the start of `tail`, which must then end or continue with a
 /// compound `+<vertical>`. `strict` (a Description or MapZone) requires the
-/// vertical part to be a whole positive code with nothing after it; a Name
+/// vertical part to be a whole positive code (`+5728` or `+EPSG:5728`) with
+/// nothing after it; a Name
 /// keeps main's reading, which took any `+` suffix.
 fn code_at(tail: &str, strict: bool) -> Option<(u32, bool)> {
     let digits = &tail[..tail.find(|c: char| !c.is_ascii_digit()).unwrap_or(tail.len())];

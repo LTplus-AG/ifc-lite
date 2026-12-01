@@ -255,10 +255,14 @@ fn coderabbit_cli_findings() {
     assert_eq!((got.code, got.overruled.len()), (2056, 0));
     assert_eq!(crs(["Grid", "urn:ogc:def:crs,crs:EPSG::21781,crs:EPSG::5728", "", "", ""]).epsg().map(|e| (e.code, e.compound)), Ok((21781, true)));
     assert_eq!(explicit_code("urn:ogc:def:crs,crs:EPSG::2056,"), None);
-    // The version slot is optional, a Name may add a remark, the vertical
-    // part may carry its authority, and an EPSG component needs a code.
+    // The version slot is optional, the vertical part may carry its
+    // authority, and an EPSG component needs a code. No spelling, in a Name
+    // either, may be followed by a remark: a Name that mentions an earlier
+    // CRS does not overrule a correct MapZone.
     assert_eq!(explicit_code("urn:ogc:def:crs,crs:EPSG:2056,crs:EPSG:5728"), Some((2056, true)));
-    assert_eq!(explicit_code("urn:ogc:def:crs,crs:EPSG::2056,crs:EPSG::5728 (LV95/LN02)"), Some((2056, true)));
+    assert_eq!(explicit_code("urn:ogc:def:crs,crs:EPSG::2056,crs:EPSG::5728 x"), None);
+    let got = crs(["urn:ogc:def:crs,crs:EPSG::21781,crs:EPSG::5728 used previously", "", "", "EPSG", "2056"]).epsg().unwrap();
+    assert_eq!((got.code, got.from_name), (2056, false));
     assert_eq!(crs(["Grid", "", "", "", "EPSG:2056+EPSG:5728"]).epsg().map(|e| (e.code, e.compound)), Ok((2056, true)));
     assert!(crs(["Grid", "urn:ogc:def:crs,crs:EPSG::2056,crs:EPSG::junk", "", "", ""]).epsg().is_err());
 }

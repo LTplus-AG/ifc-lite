@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Standalone planar `IfcFaceSurface` processing for structural surface topology.
+//! Standalone `IfcFaceSurface` processing for planar and bounded geometry.
 
 use crate::router::GeometryProcessor;
 use crate::{Mesh, Result, TessellationQuality};
@@ -15,7 +15,7 @@ impl IfcFaceSurfaceProcessor {
         Self
     }
 
-    fn process_planar(
+    fn process_face(
         &self,
         entity: &DecodedEntity,
         decoder: &mut EntityDecoder,
@@ -47,9 +47,7 @@ impl GeometryProcessor for IfcFaceSurfaceProcessor {
         _schema: &IfcSchema,
         quality: TessellationQuality,
     ) -> Result<Mesh> {
-        // Non-planar direct faces remain intentionally empty until their
-        // arbitrary bounds can clip the analytic surface safely.
-        self.process_planar(entity, decoder, quality, None)
+        self.process_face(entity, decoder, quality, None)
     }
 
     fn process_in_rtc_frame(
@@ -60,7 +58,7 @@ impl GeometryProcessor for IfcFaceSurfaceProcessor {
         quality: TessellationQuality,
         rtc_file_units: (f64, f64, f64),
     ) -> Option<Result<Mesh>> {
-        Some(self.process_planar(entity, decoder, quality, Some(rtc_file_units)))
+        Some(self.process_face(entity, decoder, quality, Some(rtc_file_units)))
     }
 
     fn supported_types(&self) -> Vec<IfcType> {

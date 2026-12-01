@@ -62,6 +62,9 @@ impl GeometryRouter {
             IfcType::IfcSurfaceOfLinearExtrusion => {
                 crate::processors::SurfaceOfLinearExtrusionProcessor::first_vertex(item, decoder)
             }
+            IfcType::IfcCurveBoundedPlane | IfcType::IfcCurveBoundedSurface | IfcType::IfcRectangularTrimmedSurface => {
+                crate::processors::BoundedSurfaceProcessor::precision_probe(item, decoder)
+            }
             IfcType::IfcFaceBasedSurfaceModel | IfcType::IfcShellBasedSurfaceModel => {
                 let shells = item.get(0)?.as_list()?;
                 let shell_id = shells.first()?.as_entity_ref()?;

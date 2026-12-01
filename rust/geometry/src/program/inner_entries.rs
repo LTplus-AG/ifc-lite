@@ -51,6 +51,10 @@ impl<'a> GeometryProgram<'a> {
         Self::with_control(Control::Mapping(MappingControl::type_map(rep_map, textures)))
     }
 
+    pub(crate) fn type_map_probe(rep_map: &'a DecodedEntity) -> Self {
+        Self::with_control(Control::Mapping(MappingControl::type_map_probe(rep_map)))
+    }
+
     pub(crate) fn type_map_for_product(rep_map: &'a DecodedEntity,
         textures: &'a rustc_hash::FxHashMap<u32, crate::ResolvedTextureMap>,
         product: &'a DecodedEntity) -> Self {

@@ -91,11 +91,14 @@ fn select_names_its_list() {
     let mut d = EntityDecoder::new(MODEL);
     let wall = d.decode_by_id(10).unwrap();
     let shape = product_shape(&wall, &mut d).unwrap().unwrap();
-    // The mapped duplicate is not rendered while direct geometry carries the body.
-    assert_eq!(ids(shape.select(&wall, Select::Meshed)), [20, 23]);
+    // The direct Bodies hold only points, which no processor meshes, so the
+    // mapped Body set aside beside them is the tier predicted to draw. Without
+    // item types (`meshed_representations`, below) the direct pair is kept and
+    // the mapped duplicate is not rendered.
+    assert_eq!(ids(shape.select(&wall, Select::Meshed)), [21]);
     assert_eq!(ids(shape.select(&wall, Select::Body)), [20, 21, 23]);
-    // Surface3D is meshable but not RTC-votable.
-    assert_eq!(ids(shape.select(&wall, Select::RtcVotable)), [20, 21]);
+    // Surface3D is meshable but not RTC-votable; the drawn tier votes first.
+    assert_eq!(ids(shape.select(&wall, Select::RtcVotable)), [21, 20]);
     assert_eq!(ids(shape.select(&wall, Select::Any)), [20, 21, 22, 23]);
     fn axis(_: &DecodedEntity, _: &DecodedEntity, ty: Option<&str>) -> bool {
         ty == Some("Curve3D")
@@ -526,4 +529,139 @@ fn transform_refusal_and_skipped_item_list_are_observable() {
         }
         assert_eq!((visitor.left, visitor.refused), (1, 0));
     }
+}
+
+#[test]
+fn body_selection_respects_identifier_and_context() {
+    let src = "
+        #1=IFCCARTESIANPOINT((0.,0.,0.));
+        #2=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,$,$);
+        #3=IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,#2,$,.MODEL_VIEW.,$);
+        #4=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Plan',2,1.E-5,$,$);
+        #5=IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,#4,$,.PLAN_VIEW.,$);
+        #6=IFCGEOMETRICREPRESENTATIONCONTEXT($,$,2,1.E-5,$,$);
+        #10=IFCWALL('g',$,$,$,$,$,#11,$);
+        #11=IFCPRODUCTDEFINITIONSHAPE($,$,(#22,#21,#23,#20,#24,#26));
+        #12=IFCWALL('g',$,$,$,$,$,#13,$);
+        #13=IFCPRODUCTDEFINITIONSHAPE($,$,(#23,#21,#24,#25));
+        #14=IFCWALL('g',$,$,$,$,$,#15,$);
+        #15=IFCPRODUCTDEFINITIONSHAPE($,$,(#23,#26,#27,#28));
+        #20=IFCSHAPEREPRESENTATION(#3,'Body','MappedRepresentation',(#30));
+        #21=IFCSHAPEREPRESENTATION(#2,'Body-FallBack','SweptSolid',(#1));
+        #22=IFCSHAPEREPRESENTATION(#2,'Clearance','SweptSolid',(#1));
+        #23=IFCSHAPEREPRESENTATION(#5,'Body','SweptSolid',(#1));
+        #24=IFCSHAPEREPRESENTATION(#2,'Reference','SweptSolid',(#1));
+        #25=IFCSHAPEREPRESENTATION(#6,'Body','SweptSolid',(#1));
+        #26=IFCSHAPEREPRESENTATION(#2,$,'SweptSolid',(#1));
+        #27=IFCSHAPEREPRESENTATION(#3,'','SweptSolid',(#1));
+        #28=IFCSHAPEREPRESENTATION($,$,$,(#1));
+        #30=IFCMAPPEDITEM(#31,$);
+        #31=IFCREPRESENTATIONMAP($,#32);
+        #32=IFCSHAPEREPRESENTATION(#3,'Body','SweptSolid',(#1));
+        #33=IFCSHAPEASPECT((#20),'Frame',$,.T.,#11);
+        #34=IFCSHAPEASPECT((#22),'Clearance',$,.F.,#11);
+        #35=IFCSHAPEASPECT((#32),'Unlisted component',$,.T.,#11);";
+    let mut d = EntityDecoder::new(src);
+    // The RTC vote reads every body tier, the drawn one first: #10's mapped
+    // Body, then its Body-FallBack. An unnamed shape beside a Body is no tier.
+    let cases: [(u32, &[u32], &[u32], &[u32]); 3] = [
+        (10, &[20], &[20], &[20, 21]),
+        (12, &[21], &[21], &[21]),
+        (14, &[26, 27, 28], &[26, 27], &[26, 27]),
+    ];
+    for (id, expected, strict, rtc) in cases {
+        let wall = d.decode_by_id(id).unwrap();
+        let shape = product_shape(&wall, &mut d).unwrap().unwrap();
+        assert_eq!(ids(shape.select(&wall, Select::Meshed)), expected, "mesh for #{id}");
+        assert_eq!(ids(shape.select(&wall, Select::Body)), strict, "body for #{id}");
+        assert_eq!(ids(shape.select(&wall, Select::RtcVotable)), rtc, "RTC for #{id}");
+    }
+}
+
+#[test]
+fn body_admits_ifc43_surface_representation_types() {
+    let src = "
+        #1=IFCCARTESIANPOINT((0.,0.,0.));
+        #2=IFCCARTESIANPOINT((5.,0.,0.));
+        #3=IFCPOLYLINE((#1,#2));
+        #4=IFCCARTESIANPOINT((0.,0.));
+        #5=IFCCARTESIANPOINT((0.,2.));
+        #6=IFCPOLYLINE((#4,#5));
+        #7=IFCARBITRARYOPENPROFILEDEF(.CURVE.,$,#6);
+        #8=IFCPOINTBYDISTANCEEXPRESSION(IFCLENGTHMEASURE(0.),$,$,$,#3);
+        #9=IFCPOINTBYDISTANCEEXPRESSION(IFCLENGTHMEASURE(5.),$,$,$,#3);
+        #10=IFCAXIS2PLACEMENTLINEAR(#8,$,$);
+        #11=IFCAXIS2PLACEMENTLINEAR(#9,$,$);
+        #12=IFCSECTIONEDSURFACE(#3,(#10,#11),(#7,#7));
+        #13=IFCBSPLINESURFACEWITHKNOTS(1,1,((#1,#2),(#16,#17)),.UNSPECIFIED.,.F.,.F.,.F.,(2,2),(2,2),(0.,1.),(0.,1.),.UNSPECIFIED.);
+        #14=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(0.,1.,0.)));
+        #15=IFCTRIANGULATEDFACESET(#14,$,.F.,((1,2,3)),$);
+        #16=IFCCARTESIANPOINT((0.,2.,0.));
+        #17=IFCCARTESIANPOINT((5.,2.,0.));
+        #20=IFCWALL('g',$,$,$,$,$,#21,$);
+        #21=IFCPRODUCTDEFINITIONSHAPE($,$,(#22,#23,#24));
+        #22=IFCSHAPEREPRESENTATION($,'Body','SectionedSurface',(#12));
+        #23=IFCSHAPEREPRESENTATION($,'Body','AdvancedSurface',(#13));
+        #24=IFCSHAPEREPRESENTATION($,'Body','SurfaceOrSolidModel',(#15));";
+    let mut d = EntityDecoder::new(src);
+    let wall = d.decode_by_id(20).unwrap();
+    let mut trace = Trace::default();
+    let walk = RepresentationWalk { select: Select::Meshed, nested: NestedMaps::Leaf };
+    walk.product(&wall, &mut d, &mut trace).unwrap();
+    assert_eq!(trace.events, ["item 12 depth 0", "item 13 depth 0", "item 15 depth 0"]);
+    assert!(trace.refused.is_empty());
+}
+
+/// IFC4.3 IfcShapeRepresentation Table 1: Axis, FootPrint, Profile, CoG,
+/// Annotation and Lighting name point, curve, 2D or light geometry, so a solid
+/// or surface type paired with one of them is admitted by its type. Clearance,
+/// Box and Reference are 3D volumes that are never the body, and a mapped type
+/// does not contradict its identifier.
+#[test]
+fn curve_identifier_with_a_solid_type_draws_by_its_type() {
+    let src = "
+        #1=IFCCARTESIANPOINT((0.,0.,0.));
+        #2=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,$,$);
+        #20=IFCSHAPEREPRESENTATION(#2,'Axis','SweptSolid',(#1));
+        #21=IFCSHAPEREPRESENTATION(#2,'Clearance','SweptSolid',(#1));
+        #22=IFCSHAPEREPRESENTATION(#2,'Box','SweptSolid',(#1));
+        #23=IFCSHAPEREPRESENTATION(#2,'Reference','SweptSolid',(#1));
+        #24=IFCSHAPEREPRESENTATION(#2,'Body','SweptSolid',(#1));
+        #25=IFCSHAPEREPRESENTATION(#2,'Axis','Curve3D',(#1));
+        #26=IFCSHAPEREPRESENTATION(#2,'FootPrint','MappedRepresentation',(#30));
+        #27=IFCSHAPEREPRESENTATION(#2,'FootPrint','Tessellation',(#1));
+        #28=IFCSHAPEREPRESENTATION(#2,'Profile','Brep',(#1));
+        #30=IFCMAPPEDITEM(#31,$);
+        #31=IFCREPRESENTATIONMAP($,#32);
+        #32=IFCSHAPEREPRESENTATION(#2,'Body','SweptSolid',(#1));";
+    let cases: [(&str, &[u32]); 9] = [
+        ("#20", &[20]),
+        ("#21", &[]),
+        ("#22", &[]),
+        ("#23", &[]),
+        ("#24,#20", &[24]),
+        ("#20,#24", &[24]),
+        ("#25,#26", &[]),
+        ("#27,#21", &[27]),
+        ("#28,#25", &[28]),
+    ];
+    for (reps, expected) in cases {
+        let model = format!("{src}#10=IFCWALL('g',$,$,$,$,$,#11,$);#11=IFCPRODUCTDEFINITIONSHAPE($,$,({reps}));");
+        let mut d = EntityDecoder::new(&model);
+        let wall = d.decode_by_id(10).unwrap();
+        let shape = product_shape(&wall, &mut d).unwrap().unwrap();
+        assert_eq!(ids(shape.select(&wall, Select::Meshed)), expected, "mesh for ({reps})");
+        assert_eq!(ids(shape.select(&wall, Select::Body)), expected, "body for ({reps})");
+        let decoded: Vec<_> = rep_ids_of(&mut d, reps);
+        assert_eq!(ids(meshed_representations(&wall, &decoded)), expected, "attributes only for ({reps})");
+        assert_eq!(
+            ids(meshed_representations_with_context(&wall, &decoded, &mut d)),
+            expected,
+            "with context for ({reps})"
+        );
+    }
+}
+
+fn rep_ids_of(d: &mut EntityDecoder, reps: &str) -> Vec<DecodedEntity> {
+    reps.split(',').map(|id| d.decode_by_id(id.trim_start_matches('#').parse().unwrap()).unwrap()).collect()
 }

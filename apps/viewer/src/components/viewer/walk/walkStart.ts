@@ -25,12 +25,21 @@ export interface WalkStart {
 
 let armed = false;
 let pending: WalkStart | null = null;
+let stopWatchingTool: (() => void) | null = null;
 const listeners = new Set<() => void>();
 const notify = (): void => listeners.forEach((l) => l());
 
 function setArmed(next: boolean): void {
   if (next === armed) return;
   armed = next;
+  stopWatchingTool?.();
+  stopWatchingTool = null;
+  // The pick lives on the Select tool: leaving it disarms.
+  if (armed) {
+    stopWatchingTool = useViewerStore.subscribe((state) => {
+      if (state.activeTool !== 'select') setArmed(false);
+    });
+  }
   notify();
 }
 
@@ -44,8 +53,7 @@ export const walkStartStore = {
 
 /**
  * Arm the pick. Picking needs orbit and pan to find the spot, so this leaves
- * the Walk tool for Select; switching to any other tool disarms it
- * (`useKeyboardControls` watches the tool).
+ * the Walk tool for Select; switching to any other tool disarms it.
  */
 export function armWalkStartPick(): void {
   useViewerStore.getState().setActiveTool('select');

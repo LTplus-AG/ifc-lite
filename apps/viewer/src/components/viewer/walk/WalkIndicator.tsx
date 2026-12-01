@@ -20,12 +20,17 @@ export function WalkIndicator() {
   const picking = useSyncExternalStore(walkStartStore.subscribe, walkStartStore.isArmed);
   const { t } = useTranslation();
   if (!active && !picking) return null;
-  const state = !active
-    ? t('viewportLighting.walk.pickStart')
-    : !physics
-      ? t('viewportLighting.walk.floating')
-      : crouching ? t('viewportLighting.walk.crouching') : t('viewportLighting.walk.walking');
-  const hint = !active ? null : physics ? t('viewportLighting.walk.hint') : t('viewportLighting.walk.floatHint');
+  let state: string, hint: string | null;
+  if (!active) {
+    state = t('viewportLighting.walk.pickStart');
+    hint = null;
+  } else if (!physics) {
+    state = t('viewportLighting.walk.floating');
+    hint = t('viewportLighting.walk.floatHint');
+  } else {
+    state = crouching ? t('viewportLighting.walk.crouching') : t('viewportLighting.walk.walking');
+    hint = t('viewportLighting.walk.hint');
+  }
   return (
     <HudItem region="bottom-center" order={11}>
       <HudHint className="rounded-md bg-popover/80 px-2.5 py-1 backdrop-blur-sm">

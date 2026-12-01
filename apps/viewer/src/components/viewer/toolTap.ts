@@ -25,6 +25,17 @@ import { disarmWalkStartPick, startWalkAt, walkStartStore } from './walk/walkSta
  * way the existing Flip button still works). This addresses the
  * CodeRabbit minor on PR #581 about face-pick not being camera-aware.
  */
+interface Vec3 { x: number; y: number; z: number }
+
+/**
+ * A hit normal turned toward the camera: winding is unreliable, so the stored
+ * normal may face away from the side that was clicked.
+ */
+function facingCamera(n: Vec3, p: Vec3, cam: Vec3): Vec3 {
+  const sign = (cam.x - p.x) * n.x + (cam.y - p.y) * n.y + (cam.z - p.z) * n.z < 0 ? -1 : 1;
+  return { x: sign * n.x, y: sign * n.y, z: sign * n.z };
+}
+
 export function pickSectionFaceAt(ctx: MouseHandlerContext, x: number, y: number): void {
   const { renderer } = ctx;
   const hit = renderer.raycastScene(x, y, {
@@ -32,18 +43,12 @@ export function pickSectionFaceAt(ctx: MouseHandlerContext, x: number, y: number
     isolatedIds: ctx.isolatedEntitiesRef.current,
   });
   if (hit?.intersection) {
-    const n = hit.intersection.normal;
     const p = hit.intersection.point;
-    const cam = renderer.getCamera().getPosition();
-    // View vector = camera → hit. If `dot(view, normal) > 0` the normal
-    // points away from the camera; invert so the cut keeps the side
-    // facing the user.
-    const vx = cam.x - p.x, vy = cam.y - p.y, vz = cam.z - p.z;
-    const dot = vx * n.x + vy * n.y + vz * n.z;
-    const sign = dot < 0 ? -1 : 1;
+    // The cut keeps the side facing the user.
+    const n = facingCamera(hit.intersection.normal, p, renderer.getCamera().getPosition());
     const bounds = ctx.modelBoundsRef?.current;
     ctx.setSectionPlaneFromFace?.(
-      [sign * n.x, sign * n.y, sign * n.z],
+      [n.x, n.y, n.z],
       [p.x, p.y, p.z],
       bounds ? {
         min: [bounds.min.x, bounds.min.y, bounds.min.z],
@@ -81,29 +86,30 @@ function dropAnnotationPin(ctx: MouseHandlerContext, x: number, y: number): void
   );
 }
 
+/** True while "Walk from a point" waits for its spot on the Select tool. */
+function isWalkStartPick(tool: string): boolean {
+  return tool === 'select' && walkStartStore.isArmed();
+}
+
 /**
  * Walk from a point (#12224): the clicked or tapped spot is where the Walk
  * tool starts, facing the way the camera looked at it. A miss disarms, as a
  * Section face-pick miss does, so a stray click does not leave the pick armed.
  */
-/** True while "Walk from a point" waits for its spot on the Select tool. */
-export function isWalkStartPick(tool: string): boolean {
-  return tool === 'select' && walkStartStore.isArmed();
-}
-
 function pickWalkStart(ctx: MouseHandlerContext, x: number, y: number): void {
   const hit = ctx.renderer.raycastScene(x, y, ctx.getPickOptions())?.intersection;
   if (!hit) {
     disarmWalkStartPick();
     return;
   }
-  const p = hit.point, n = hit.normal;
+  const p = hit.point;
   const cam = ctx.renderer.getCamera().getPosition();
-  const look = { x: p.x - cam.x, y: p.y - cam.y, z: p.z - cam.z };
-  // Winding is unreliable: turn the normal toward the viewer, so a wall pick
-  // backs off on the side it was clicked from.
-  const sign = look.x * n.x + look.y * n.y + look.z * n.z > 0 ? -1 : 1;
-  startWalkAt({ point: { x: p.x, y: p.y, z: p.z }, normal: { x: sign * n.x, y: sign * n.y, z: sign * n.z }, look });
+  // A wall pick backs off on the side it was clicked from.
+  startWalkAt({
+    point: { x: p.x, y: p.y, z: p.z },
+    normal: facingCamera(hit.normal, p, cam),
+    look: { x: p.x - cam.x, y: p.y - cam.y, z: p.z - cam.z },
+  });
 }
 
 /**

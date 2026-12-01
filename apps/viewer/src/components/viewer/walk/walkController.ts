@@ -78,7 +78,7 @@ export function createWalkController(
   editVersion: () => number,
   entityType?: (id: number) => string | undefined,
   /** A spot picked on the model to start at, instead of the current view. */
-  start?: WalkStart | null,
+  start?: WalkStart,
 ): WalkController {
   const camera = renderer.getCamera();
   const scene = renderer.getScene();
@@ -89,7 +89,6 @@ export function createWalkController(
   let builtAt = -Infinity;
   let lastEye: Vec3 | null = null;
   let lastSpawn: { outcome: WalkSpawn | 'float'; eye: Vec3; look: Vec3 } | null = null;
-  let placedStart = start ?? null;
   /** While someone else moves the camera: where it was last frame. */
   let movingFrom: Vec3 | null = null;
   let lastTime = performance.now();
@@ -116,7 +115,7 @@ export function createWalkController(
       return;
     }
     lastSpawn = { outcome: session.spawn(eye, dir), eye: { ...eye }, look: dir };
-    standLevel(dir);
+    standLevel(session, dir);
   };
 
   /** Stand at a spot picked on the model, facing the way the pick looked. */
@@ -124,12 +123,11 @@ export function createWalkController(
     if (!session) return;
     const outcome = session.spawnAt(placed.point, placed.normal);
     lastSpawn = { outcome, eye: camera.getPosition(), look: placed.look };
-    standLevel(placed.look);
+    standLevel(session, placed.look);
   };
 
   /** Put the eye where the walker stands, looking level along `dir`'s heading. */
-  const standLevel = (dir: Vec3): void => {
-    if (!session) return;
+  const standLevel = (session: WalkSession, dir: Vec3): void => {
     // Straight down from a top preset (#9501) the heading is the screen's up,
     // and the levelled view needs world Y up again.
     const { x: hx, z: hz } = flyHeading(dir, camera.getUp());
@@ -186,9 +184,9 @@ export function createWalkController(
 
     if (!world) {
       build();
-      if (placedStart) spawnPlaced(placedStart);
+      // `world` stays set until dispose, so this branch runs once.
+      if (start) spawnPlaced(start);
       else spawn();
-      placedStart = null;
     } else if (frame % SCENE_CHECK_FRAMES === 0 && now - builtAt > MIN_REBUILD_MS && sceneSignature(scene, editVersion()) !== signature) {
       // Geometry was added, removed or edited: re-index in place.
       build();

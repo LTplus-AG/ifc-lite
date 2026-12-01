@@ -19,7 +19,7 @@ import { getEntityBounds } from '../../utils/viewportUtils.js';
 import { flySpeedStore } from './flySpeedStore.js';
 import { createWalkController, type WalkController } from './walk/walkController.js';
 import { viewerEntityType } from './walk/walkEntityType.js';
-import { disarmWalkStartPick, takeWalkStart } from './walk/walkStart.js';
+import { takeWalkStart } from './walk/walkStart.js';
 
 export interface UseKeyboardControlsParams {
   rendererRef: MutableRefObject<Renderer | null>;
@@ -87,23 +87,15 @@ export function useKeyboardControls(params: UseKeyboardControlsParams): void {
           (id) => isEntityVisible(id, hiddenEntitiesRef.current, isolatedEntitiesRef.current),
           () => useViewerStore.getState().mutationVersion,
           viewerEntityType,
-          takeWalkStart(),
+          takeWalkStart() ?? undefined,
         );
       } else if (tool !== 'walk' && walk) {
         walk.dispose();
         walk = null;
       }
-      // An armed walk-start pick lives on the Select tool only.
-      if (tool !== 'select') disarmWalkStartPick();
     };
     syncWalk(useViewerStore.getState().activeTool);
     const unsubscribeTool = useViewerStore.subscribe((state) => syncWalk(state.activeTool));
-    /** Hold the pressed key itself, so its key-up releases it (Z and C both crouch). */
-    const holdWalkKey = (event: KeyboardEvent) => {
-      const key = eventKey(event);
-      if (!walk || event.repeat || key === null) return;
-      walk.setKey(key, true);
-    };
 
     const startMovement = (event: KeyboardEvent) => {
       const key = eventKey(event);
@@ -201,8 +193,8 @@ export function useKeyboardControls(params: UseKeyboardControlsParams): void {
       registerKeyboardCommand('camera.pan', startMovement, { active: () => !isWalkMode(), ignoreModifiers: true }),
       registerKeyboardBinding({ id: 'walk.sprint', when: 'tool.walk', layer: 'tool', keys: [{ key: 'shift', shift: true }], active: isWalkMode, run: startMovement }),
       // A tap can start and end between two physics ticks: queue it, as well as holding it.
-      registerKeyboardCommand('walk.jump', (event) => { if (!event.repeat) walk?.queueJump(); holdWalkKey(event); }, { active: isWalkMode, ignoreModifiers: true }),
-      registerKeyboardCommand('walk.crouch', holdWalkKey, { active: isWalkMode, ignoreModifiers: true }),
+      registerKeyboardCommand('walk.jump', (event) => { if (!event.repeat) walk?.queueJump(); startMovement(event); }, { active: isWalkMode, ignoreModifiers: true }),
+      registerKeyboardCommand('walk.crouch', startMovement, { active: isWalkMode, ignoreModifiers: true }),
       registerKeyboardCommand('walk.toggleCollision', (event) => { if (!event.repeat) walk?.togglePhysics(); }, { active: isWalkMode }),
       registerKeyboardCommand('camera.viewTop', () => { setViewAndRender('top'); }),
       registerKeyboardCommand('camera.viewBottom', () => { setViewAndRender('bottom'); }),

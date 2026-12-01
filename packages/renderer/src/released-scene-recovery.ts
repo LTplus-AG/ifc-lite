@@ -39,7 +39,7 @@ export interface ReleasedRecoveryDeps {
 export interface ReleasedSceneRebuildContext {
   readonly device: GPUDevice;
   readonly pipeline: RenderPipeline;
-  /** Model indices that had instanced templates before the loss: restage exactly these, no others. */
+  /** Model indices that had instanced templates before the loss, less any removed or reshaped away since: restage exactly these. */
   readonly instancedModelIndices: ReadonlySet<number>;
   readonly scene: Scene;
   /** False once this recovery is superseded (newer init/destroy, replacement device lost). */

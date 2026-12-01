@@ -251,21 +251,15 @@ export interface BatchMemory {
   singleton: boolean;
   /** Set by `recordBuild` when an entry did not apply onto the batch base. */
   conflict: { pr: number; detail: string } | null;
-  /**
-   * C-5 failure policy: what was done about each failed run attempt, keyed
-   * `<runId>#<attempt>`, so a red result seen on several ticks is acted on
-   * once. Optional so older stored memory still loads.
-   */
+  /** C-5: the action taken per failed run attempt (`<runId>#<attempt>`), so it is taken once. Optional for older memory. */
   failures?: Record<string, FailureRecord>;
   /** Runs whose failed jobs were rerun: at most once per (batch, run). */
   reruns?: number[];
 }
 
-/** What the failure policy did about one failed run attempt of a batch. */
+/** What the failure policy did about one failed run attempt. `rerun`/`decide` keep the batch waiting. */
 export interface FailureRecord {
-  /** The class it acted on (after a `classify_unknown` answer, the answer's class). */
   class: 'pr' | 'flake-suspect' | 'infra' | 'unknown';
-  /** `rerun`: failed jobs rerun, waiting for the next attempt. `decide`: waiting on `decisionId`. */
   action: 'rerun' | 'decide' | 'eject' | 'breaker' | 'rebuild';
   rule: string;
   decisionId?: string;

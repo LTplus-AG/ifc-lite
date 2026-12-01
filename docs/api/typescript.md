@@ -1190,7 +1190,7 @@ Model Context Protocol server for ifc-lite: agent-native BIM via MCP over stdio 
 
 ## @ifc-lite/cli
 
-CLI toolkit for IFC files (binary name `ifc-lite`): query, validate (IDS), export (CSV/JSON/IFC/glTF/Parquet), create, merge, convert, diff, clash-check, and script the SDK.
+CLI toolkit for IFC files (binary name `ifc-lite`): query, validate (IDS), export (CSV/JSON/IFC/glTF/GeoParquet/Parquet), create, merge, convert, diff, clash-check, and script the SDK.
 
 ## @ifc-lite/collab
 

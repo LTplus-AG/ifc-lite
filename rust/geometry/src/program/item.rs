@@ -167,6 +167,16 @@ fn execute_source(
     router: &GeometryRouter,
     decoder: &mut EntityDecoder,
 ) -> ItemStep {
+    // A mapped member edge is meshed in its source's frame (#12194): pull the
+    // model RTC into that frame and carry it in the mesh origin (anchored),
+    // so a rotating MappingTarget still rebases it (#12201 review).
+    let (offset, anchor) = match member {
+        Some(StructuralMemberItem::Edge { to_source: Some(to_source), .. }) => {
+            let source = to_source * nalgebra::Vector3::new(offset.0, offset.1, offset.2);
+            ((source.x, source.y, source.z), true)
+        }
+        _ => (offset, false),
+    };
     let member = member.map(StructuralMemberProcessor);
     let selected: Option<&dyn crate::router::GeometryProcessor> = match &member {
         Some(member) => Some(member),
@@ -199,7 +209,7 @@ fn execute_source(
             // Raw-coordinate items rebase by `offset` (model RTC in the item's
             // own frame) in f64 before f32 narrowing, only when that reduces
             // their coordinate magnitude (#5684, #5698).
-            ItemPhase::LowerRtc => match router.raw_item_rebase(item, decoder, offset) {
+            ItemPhase::LowerRtc => match router.raw_item_rebase(item, decoder, offset).map(|rebase| rebase.anchored_if(anchor)) {
                 Some(rebase) => match processor.lower_owned(item, decoder, quality, Some(rebase.file_units)) {
                     Some(plan) => Lowered::Plan(plan, Some(rebase)),
                     None => Lowered::Next(ItemPhase::RtcExtension(rebase)),

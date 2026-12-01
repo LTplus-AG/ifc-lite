@@ -68,10 +68,11 @@ fn is_rtc_votable_representation(rep_type: &str) -> bool {
 /// than a bare surface. A surface item (bounded, elementary, swept or
 /// B-spline) carries its own coordinates, which the vertex probe does not
 /// read, so a rep of surfaces alone abstains as a surface rep type does.
-/// So does a topology rep of edges, loops or paths alone (a structural
-/// member's): the probe reads an edge's vertex when it can, so one reaching
-/// this fallback carries coordinates it could not read (#12087 review). A
-/// body shape rep of bare edges still votes, as before that review.
+/// So does a topology rep of edges, loops, paths or mapped items alone (a
+/// structural member's): the probe reads an edge's vertex, through a map too,
+/// when it can, so one reaching this fallback carries coordinates it could
+/// not read (#12087 review). A body shape rep of bare edges still votes, as
+/// before that review.
 pub(crate) fn casts_origin_vote(rep: &DecodedEntity, decoder: &mut EntityDecoder) -> bool {
     let mut items = super::rep_item_ids(rep).peekable();
     // A rep with no items votes as before; only all-surface reps and
@@ -87,7 +88,8 @@ pub(crate) fn casts_origin_vote(rep: &DecodedEntity, decoder: &mut EntityDecoder
             !(item.ifc_type.is_subtype_of(IfcType::IfcSurface)
                 || item.ifc_type.as_str().eq_ignore_ascii_case("IFCCONICALSURFACE")
                 || topology
-                    && [IfcType::IfcEdge, IfcType::IfcLoop, IfcType::IfcPath].into_iter().any(|t| item.ifc_type.is_subtype_of(t)))
+                    && (item.ifc_type == IfcType::IfcMappedItem
+                        || [IfcType::IfcEdge, IfcType::IfcLoop, IfcType::IfcPath].into_iter().any(|t| item.ifc_type.is_subtype_of(t))))
         })
     })
 }
@@ -280,13 +282,11 @@ impl Select {
                 _ => false,
             },
             // A member's topology votes; a mapped face votes through its map,
-            // as a direct one does. A mapped curve member does not, in either
-            // rep class: the origin-vote abstain reads the rep's IfcMappedItem,
-            // not its edge, so an unreadable one would vote the origin.
+            // as a direct one does. A mapped curve member's shape rep does not:
+            // the origin-vote abstain reads its IfcMappedItem, not the edge.
             Self::RtcVotable => {
                 (rep.ifc_type == IfcType::IfcTopologyRepresentation
-                    && (element.ifc_type.is_subtype_of(IfcType::IfcStructuralSurfaceMember)
-                        || element.ifc_type.is_subtype_of(IfcType::IfcStructuralMember) && rep_type != "MappedRepresentation")
+                    && element.ifc_type.is_subtype_of(IfcType::IfcStructuralMember)
                     || rep.ifc_type == IfcType::IfcShapeRepresentation
                         && rep_type == "MappedRepresentation"
                         && element.ifc_type.is_subtype_of(IfcType::IfcStructuralSurfaceMember))

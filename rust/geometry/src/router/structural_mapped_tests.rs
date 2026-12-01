@@ -200,11 +200,38 @@ fn georeferenced_mapped_curve_member_tube_keeps_its_width() {
 /// would vote (0,0,0) against georeferenced bodies (#12087 review).
 #[test]
 fn mapped_curve_member_with_an_unreadable_edge_does_not_vote_the_origin() {
-    let topology_rep = mapped_edges()
-        .replace("#2=IFCVERTEXPOINT(#1);", "#2=IFCVERTEXPOINT(#99);")
-        .replace("IFCSHAPEREPRESENTATION($,'Reference','MappedRepresentation',(#12))", "IFCTOPOLOGYREPRESENTATION($,'Reference','MappedRepresentation',(#12))")
-        .replace("#32=IFCBUILDINGELEMENTPROXY('0000000000000000000002',$,'Proxy',$,$,$,#14,$,$);", "");
-    let mut decoder = EntityDecoder::new(&topology_rep);
-    let anchor = GeometryRouter::new().detect_rtc_anchor_for_file(topology_rep.as_bytes(), &mut decoder);
-    assert_eq!(anchor, None, "no readable vertex, no vote");
+    // Whatever the topology rep's type spelling ('Undefined' is AxisVM's).
+    for rep_type in ["MappedRepresentation", "Undefined"] {
+        let topology_rep = mapped_edges()
+            .replace("#2=IFCVERTEXPOINT(#1);", "#2=IFCVERTEXPOINT(#99);")
+            .replace(
+                "IFCSHAPEREPRESENTATION($,'Reference','MappedRepresentation',(#12))",
+                &format!("IFCTOPOLOGYREPRESENTATION($,'Reference','{rep_type}',(#12))"),
+            )
+            .replace("#32=IFCBUILDINGELEMENTPROXY('0000000000000000000002',$,'Proxy',$,$,$,#14,$,$);", "");
+        let mut decoder = EntityDecoder::new(&topology_rep);
+        let anchor = GeometryRouter::new().detect_rtc_anchor_for_file(topology_rep.as_bytes(), &mut decoder);
+        assert_eq!(anchor, None, "{rep_type}: no readable vertex, no vote");
+    }
+}
+
+/// Under a rotating MappingTarget the source frame is not the model frame:
+/// the model RTC is pulled into the source (#12201 review), so the tube keeps
+/// its width and lands where the mapping puts it. The 90° target takes source
+/// (5e6, 5e6) to world (-5e6, 5e6); the edge runs along +Y there.
+#[test]
+fn georeferenced_mapped_curve_member_under_a_rotating_target_keeps_its_width() {
+    let source = mapped_edges()
+        .replace("#2=IFCVERTEXPOINT(#1);", "#40=IFCCARTESIANPOINT((5000000.,5000000.,0.));#2=IFCVERTEXPOINT(#40);")
+        .replace("#3=IFCCARTESIANPOINT((4.,0.,0.));", "#3=IFCCARTESIANPOINT((5000004.,5000000.,0.));");
+    let router = GeometryRouter::with_rtc((-5_000_000.0, 5_000_000.0, 0.0));
+    for (mesh, what) in [(merged(&router, &source, 31), "merged"), (styled(&router, &source, 31), "styled")] {
+        assert!(!mesh.is_empty(), "{what}");
+        let (min, max) = mesh.bounds();
+        let world = |p: nalgebra::Point3<f32>| [0, 1, 2].map(|axis| p[axis] as f64 + mesh.origin[axis]);
+        let (low, high) = (world(min), world(max));
+        assert!((low[1]).abs() < 1e-3 && (high[1] - 4.0).abs() < 1e-3, "{what}: along +Y from the RTC: {low:?} {high:?}");
+        assert!((low[0] + 0.05).abs() < 1e-4 && (high[0] - 0.05).abs() < 1e-4, "{what}: 10 cm across x at x = 0: {low:?} {high:?}");
+        assert!((high[2] - low[2] - 0.1).abs() < 1e-4, "{what}: tube height: {low:?} {high:?}");
+    }
 }

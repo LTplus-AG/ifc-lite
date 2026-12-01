@@ -247,7 +247,7 @@ describe('a comment around a slot token does not change what it reads (#12265)',
 
 describe('a repeat whose shape cannot be checked is not adopted (#12265)', () => {
   it('refuses a shape with no representation to check the context of', async () => {
-    const empty = file({ height: 3 }).map(line => (line.startsWith('#50=') ? '#50=IFCPRODUCTDEFINITIONSHAPE($,$,());' : line));
+    const empty = edit(file({ height: 3 }), '50', '(#51)', '()');
     const { content, warnings } = await merge([{ height: null }, empty]);
     expect(wall(content).height).toBeNull();
     expect(warnings).toHaveLength(1); // the shape it did not use is reported

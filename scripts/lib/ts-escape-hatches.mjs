@@ -32,7 +32,9 @@ export const isScanned = (path) => SOURCE_RE.test(path) && !EXCLUDED_RE.test(pat
 const MAYBE_HATCH_RE = /\bany\b|\bunknown\b|\bcatch\b|@ts-/i;
 const emptyCounts = () => Object.fromEntries(CATEGORIES.map((category) => [category, 0]));
 
-const unwrap = (node) => (ts.isParenthesizedExpression(node) ? unwrap(node.expression) : node);
+/** Strip parentheses around an expression or a type: `((x))`, `(unknown)`. */
+const unwrap = (node) => (ts.isParenthesizedExpression(node) ? unwrap(node.expression)
+  : ts.isParenthesizedTypeNode(node) ? unwrap(node.type) : node);
 /** The outermost parenthesised wrapper of `node` (itself when unwrapped): `(x as unknown)`, `(any)`. */
 const topOf = (node) => (ts.isParenthesizedExpression(node.parent) || ts.isParenthesizedTypeNode(node.parent) ? topOf(node.parent) : node);
 const isAssertion = (node) => ts.isAsExpression(node) || ts.isTypeAssertionExpression(node);
@@ -101,7 +103,7 @@ export function scanSource(text, { path }) {
       const type = topOf(node);
       // `x as any` / `<any>x` is the banned form; every other written `any` is ratcheted.
       record(isAssertion(type.parent) && type.parent.type === type ? 'as-any' : 'any-type', node.getStart(sourceFile));
-    } else if (isAssertion(node) && node.type.kind === ts.SyntaxKind.UnknownKeyword && isAssertion(topOf(node).parent)) {
+    } else if (isAssertion(node) && unwrap(node.type).kind === ts.SyntaxKind.UnknownKeyword && isAssertion(topOf(node).parent)) {
       record('as-unknown-as', topOf(node).parent.getStart(sourceFile));
     } else if (ts.isCatchClause(node) && isEmptyBlock(node.block) && !hasSanction(sourceFile, node.block, node.block.getStart(sourceFile))) {
       record('catch-swallow', node.getStart(sourceFile));

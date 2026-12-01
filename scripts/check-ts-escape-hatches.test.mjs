@@ -63,10 +63,11 @@ test('#12211 a double cast through unknown counts once, in every spelling', () =
   const counts = scan(`
     const a = value as unknown as Foo;
     const b = (value as unknown) as Foo;
+    const p = value as (unknown) as Foo;
     const c = <Foo><unknown>value;
     const d = value as unknown;
   `);
-  assert.equal(counts['as-unknown-as'], 3);
+  assert.equal(counts['as-unknown-as'], 4);
 });
 
 test('#12211 empty and comment-only catch blocks count; a swallow-ok reason sanctions one', () => {

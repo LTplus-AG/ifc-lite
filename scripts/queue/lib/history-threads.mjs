@@ -39,3 +39,23 @@ export function resolveTime(pr, thread, queuedTimes) {
   if (candidates.length) return Math.min(...candidates);
   return pr.mergedAt ?? pr.closedAt ?? thread.openedAt;
 }
+
+/**
+ * Some older PRs have no check suite left on any commit (GitHub no longer
+ * returns them), so no head was found. Each gets one synthetic head at its
+ * last commit, pushed when Mergify first queued it (else at creation), with
+ * no checks; the replay's lenient mode fills `CLA` / `PR review signal`.
+ * Mutates `prs`; drops the `lastCommit` helper field. Returns the count.
+ */
+export function fillMissingHeads(prs, drafts) {
+  let filled = 0;
+  for (const pr of prs) {
+    if (!pr.heads.length && pr.lastCommit) {
+      const queued = drafts.filter((d) => d.prUnderTest === pr.number).map((d) => d.createdAt);
+      pr.heads = [{ sha: pr.lastCommit, t: queued.length ? Math.min(...queued) : pr.createdAt, checks: {}, synthetic: true }];
+      filled += 1;
+    }
+    delete pr.lastCommit;
+  }
+  return filled;
+}

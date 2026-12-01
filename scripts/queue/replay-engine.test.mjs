@@ -73,7 +73,10 @@ test('divergence classes and the report', () => {
   const { markdown, mergify, rows } = renderReport(TL, result, { classify: classifierFor(core, policy) });
   const cls = Object.fromEntries(divergences(TL, result, mergify).map((r) => [r.pr, r.cls]));
   assert.equal(cls[102], 'earlier: Mergify ejected it on a late-changeset false positive');
-  assert.match(cls[104], /^bot did not merge in window: Ejected/);
+  // #104's infra failure at d1 was followed by a green run at d1 on a later draft: a flake Mergify retried.
+  assert.match(cls[104], /^bot did not merge in window: the bot ejected a head that Mergify later retried green/);
+  assert.equal(result.ejections.find((e) => e.pr === 104).retriedGreen, true);
+  assert.equal(result.ejections.find((e) => e.pr === 103).retriedGreen, false);
   assert.equal(cls[103], 'bot merged, Mergify did not merge in window');
   assert.equal(rows.length, 5);
   assert.match(markdown, /\| Runs per merge \| 2\.00 \|/);

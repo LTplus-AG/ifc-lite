@@ -8,6 +8,7 @@
  */
 
 import { iso } from './history-normalize.mjs';
+import { headAt, headNeedsLeniency } from './replay-world.mjs';
 import { botMetrics, fmtH, fmtMin, mergifyMetrics, pct, percentile } from './queue-metrics.mjs';
 
 const SAME_MS = 15 * 60_000;
@@ -41,8 +42,13 @@ export function divergences(timeline, result, mergify) {
     const b = bMerge.get(n) ?? null;
     const delta = m !== null && b !== null ? b - m : null;
     const entryDelta = firstDraft.has(n) && firstBuild.has(n) ? firstBuild.get(n) - firstDraft.get(n) : null;
+    const admitDelta = firstDraft.has(n) && result.admittedAt.has(n) ? result.admittedAt.get(n) - firstDraft.get(n) : null;
     let cls;
-    if (m !== null && b === null) {
+    const flake = botEjected.get(n)?.retriedGreen === true;
+    const FLAKE = 'the bot ejected a head that Mergify later retried green at the same head (a flake; C-5 `rerun_flake_once` is not in plan yet)';
+    if (m !== null && b === null && flake) {
+      cls = `bot did not merge in window: ${FLAKE}`;
+    } else if (m !== null && b === null) {
       const title = result.lastTitle.get(n);
       cls = title ? `bot did not merge in window: ${title.replace(/\d+[a-f0-9]{6}\b/g, '…')}` : 'bot did not merge in window';
     } else if (m === null) {
@@ -57,16 +63,22 @@ export function divergences(timeline, result, mergify) {
       cls = 'earlier: Mergify ejected it on a late-changeset false positive';
     } else if (delta < 0 && aheadPrs.has(n)) {
       cls = 'earlier: Mergify lost its run when a PR ahead failed';
+    } else if (delta > 0 && flake) {
+      cls = `later: ${FLAKE}`;
     } else if (delta > 0 && botEjected.has(n)) {
       cls = `later: the bot ejected it (${botEjected.get(n).cls})`;
+    } else if (delta > 0 && admitDelta !== null && admitDelta > SAME_MS) {
+      cls = 'later: readiness (the bot admitted it only after Mergify had started testing it)';
     } else if (delta > 0 && entryDelta !== null && entryDelta > SAME_MS) {
-      cls = 'later: readiness (the bot first tested it more than 15 min after Mergify did)';
+      cls = 'later: waited in line (first tested more than 15 min after Mergify)';
     } else if (delta < 0 && entryDelta !== null && entryDelta < -SAME_MS) {
-      cls = 'earlier: readiness (the bot first tested it more than 15 min before Mergify did)';
+      cls = 'earlier: started testing sooner (shorter line ahead of it)';
+    } else if (delta < 0) {
+      cls = 'earlier: same start, verdict sooner (Mergify restarted or re-ran its draft)';
     } else {
-      cls = delta < 0 ? 'earlier: queue order / knock-on' : 'later: queue order / knock-on';
+      cls = 'later: same start, verdict later';
     }
-    rows.push({ pr: n, mergify: m, bot: b, delta, entryDelta, cls });
+    rows.push({ pr: n, mergify: m, bot: b, delta, entryDelta, admitDelta, cls });
   }
   rows.sort((a, b) => (a.mergify ?? a.bot) - (b.mergify ?? b.bot));
   return rows;
@@ -86,6 +98,7 @@ const fmtDelta = (d) => (d === null ? '' : `${d > 0 ? '+' : ''}${Math.round(d / 
 const fmtT = (t) => (t === null ? '—' : iso(t).slice(5, 16).replace('T', ' '));
 
 export function renderReport(timeline, result, { classify } = {}) {
+  const prs = new Map(timeline.prs.map((p) => [p.number, p]));
   const mergify = mergifyMetrics(timeline, { classify });
   const bot = botMetrics(result);
   const rows = divergences(timeline, result, mergify);
@@ -98,6 +111,14 @@ export function renderReport(timeline, result, { classify } = {}) {
   out.push(`# Queue replay: ${iso(timeline.window.from).slice(0, 10)} .. ${iso(timeline.window.to).slice(0, 16)}Z`);
   out.push('');
   out.push(`Recorded ${timeline.prs.length} queue-labelled PRs, ${timeline.queueDrafts.length} Mergify queue drafts, ${mergify.runs} queue \`Test\` run attempts. Replay: batch size 1, parallel ${result.parallel}, tick ${result.tickMs / 1000} s.`);
+  const mergedHeads = timeline.mergifyMerges.map((m) => prs.get(m.pr)).filter(Boolean).map((p) => headAt(p, p.mergedAt));
+  const lenientHeads = mergedHeads.filter((h) => h && headNeedsLeniency(h)).length;
+  out.push('');
+  out.push(
+    result.lenientChecks
+      ? `PR checks: lenient (as Mergify judged them). ${lenientHeads} of ${mergedHeads.length} heads Mergify merged have \`CLA\` or \`PR review signal\` only \`skipped\` or not recorded; the replay counts those as green. \`--strict-checks\` applies the core's readiness to the record as it is.`
+      : `PR checks: strict (the core's readiness on the record as it is). ${lenientHeads} of ${mergedHeads.length} heads Mergify merged have \`CLA\` or \`PR review signal\` only \`skipped\` or not recorded.`,
+  );
   out.push('');
   out.push('## Headline');
   out.push('');
@@ -125,6 +146,7 @@ export function renderReport(timeline, result, { classify } = {}) {
   out.push(`Mergify draft outcomes: ${Object.entries(mergify.draftOutcomes).map(([k, v]) => `${k} ${v}`).join(', ')}.`);
   out.push('');
   out.push(`Bot ejections by class: ${Object.entries(bot.ejectionsByClass).map(([k, v]) => `${k} ${v}`).join(', ') || 'none'} (by reason: ${Object.entries(bot.ejectionsByReason).map(([k, v]) => `${k} ${v}`).join(', ') || 'none'}).`);
+  out.push(`Bot ejections of a head the record later shows green at the same head (flakes Mergify retried): ${result.ejections.filter((e) => e.retriedGreen).length}.`);
   out.push(`Bot batches dropped for another PR's sake: ${Object.entries(bot.rebuildsByWhy).map(([k, v]) => `${k} ${v}`).join(', ') || 'none'}.`);
   out.push(`Bot run outcomes by basis: ${Object.entries(bot.runBasis).map(([k, v]) => `${k} ${v}`).join(', ')}.`);
   out.push('');
@@ -138,8 +160,10 @@ export function renderReport(timeline, result, { classify } = {}) {
   out.push('');
   out.push(`${both.length} PRs merged on both sides: bot earlier ${both.filter((r) => r.delta < -SAME_MS).length}, within 15 min ${both.filter((r) => Math.abs(r.delta) <= SAME_MS).length}, later ${both.filter((r) => r.delta > SAME_MS).length}.`);
   out.push('');
+  const pctl = (xs) => `p10 ${fmtDelta(percentile(xs, 10))}, p50 ${fmtDelta(percentile(xs, 50))}, p90 ${fmtDelta(percentile(xs, 90))}`;
+  const admits = rows.filter((r) => r.admitDelta !== null && r.delta !== null).map((r) => r.admitDelta);
   const entries = rows.filter((r) => r.entryDelta !== null && r.delta !== null).map((r) => r.entryDelta);
-  out.push(`Queue entry (bot's first build − Mergify's first draft, PRs merged by both): p50 ${fmtDelta(percentile(entries, 50))}, p10 ${fmtDelta(percentile(entries, 10))}, p90 ${fmtDelta(percentile(entries, 90))}.`);
+  out.push(`PRs merged by both, relative to Mergify's first queue draft (when Mergify started testing; it opens a draft only once a slot is free): bot first build ${pctl(entries)}; bot admission ${pctl(admits)}.`);
   out.push('');
   out.push(table(['Divergence class', 'PRs'], classCounts(rows).map(([k, v]) => [k, v])));
   out.push('');

@@ -33,7 +33,7 @@ function answerFor(hook, fallback) {
  * @param {object} timeline  collect-history.mjs output
  * @param {object} core      queue-bot core functions
  * @param {object} policy    parsed `.github/queue-bot.yml` (QueuePolicy)
- * @param {{ tickMs?: number, parallel?: number, reviewPostedFallback?: boolean }} opts
+ * @param {{ tickMs?: number, parallel?: number, reviewPostedFallback?: boolean, lenientChecks?: boolean }} opts
  */
 export function replay(timeline, core, policy, opts = {}) {
   const tickMs = opts.tickMs ?? DEFAULT_TICK_MS;
@@ -52,6 +52,7 @@ export function replay(timeline, core, policy, opts = {}) {
   const rebuilds = [];
   const alerts = [];
   const lastTitle = new Map(); // pr -> last `Queue` check title other than the closing one
+  const admittedAt = new Map(); // pr -> first tick it was admitted (QUEUED)
   let runSeq = 0;
 
   const { from, to } = timeline.window;
@@ -59,7 +60,11 @@ export function replay(timeline, core, policy, opts = {}) {
     const prs = [];
     for (const p of timeline.prs) {
       if (merged.has(p.number)) continue;
-      const s = prStateAt(p, t, { reviewPostedFallback: opts.reviewPostedFallback ?? true });
+      const s = prStateAt(p, t, {
+        reviewPostedFallback: opts.reviewPostedFallback ?? true,
+        lenientChecks: opts.lenientChecks ?? true,
+        replayFrom: from,
+      });
       if (s) prs.push(s);
     }
     const liveRuns = [];
@@ -82,6 +87,9 @@ export function replay(timeline, core, policy, opts = {}) {
     };
     const res = core.step(world);
     memory = res.memory;
+    for (const [key, e] of Object.entries(memory.entries)) {
+      if (e.admitted && !admittedAt.has(Number(key))) admittedAt.set(Number(key), t);
+    }
     const ejectedNow = new Set();
     for (const a of res.actions) {
       switch (a.kind) {
@@ -127,7 +135,9 @@ export function replay(timeline, core, policy, opts = {}) {
             cls = c.class;
             rule = c.rule;
           }
-          ejections.push({ pr: a.pr, t, reason: a.reason, cls, rule, basis: r?.outcome.basis ?? null, sourceRunId: r?.outcome.runId ?? null });
+          // `retriedGreen`: the record holds a later green run at this same head (Mergify retried it), i.e. a flake.
+          const retriedGreen = r ? ci.attempts.some((x) => x.pr === r.pr && x.headSha === r.headSha && x.verdict === 'success') : false;
+          ejections.push({ pr: a.pr, headSha: r?.headSha ?? null, t, reason: a.reason, cls, rule, retriedGreen, basis: r?.outcome.basis ?? null, sourceRunId: r?.outcome.runId ?? null });
           break;
         }
         case 'deleteRef': {
@@ -160,6 +170,7 @@ export function replay(timeline, core, policy, opts = {}) {
     window: timeline.window,
     tickMs,
     parallel: pol.batching.parallel,
+    lenientChecks: opts.lenientChecks ?? true,
     merges: [...merged.entries()].map(([pr, t]) => ({ pr, t, labelAt: labelTimes.get(pr) })).sort((a, b) => a.t - b.t),
     runs: [...runs.values()],
     ejections,
@@ -167,6 +178,7 @@ export function replay(timeline, core, policy, opts = {}) {
     alerts,
     ci,
     lastTitle,
+    admittedAt,
     finalMemory: memory,
   };
 }

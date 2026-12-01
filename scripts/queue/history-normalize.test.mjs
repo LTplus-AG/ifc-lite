@@ -22,7 +22,7 @@ import {
   requiredSettledAt,
   requiredVerdict,
 } from './lib/history-normalize.mjs';
-import { closeThreads } from './lib/history-threads.mjs';
+import { closeThreads, fillMissingHeads } from './lib/history-threads.mjs';
 
 test('REQUIRED_JOBS matches queue_ref.required_checks in .github/queue-bot.yml', () => {
   const yml = readFileSync(new URL('../../.github/queue-bot.yml', import.meta.url), 'utf8');
@@ -174,4 +174,18 @@ test('closeThreads: resolved at the first of next queue draft, next push, last c
     { openedAt: 600, resolvedAt: 2000 },
     { openedAt: 700, resolvedAt: null },
   ]);
+});
+
+test('fillMissingHeads: one synthetic head at the first queue entry, else creation', () => {
+  const prs = [
+    { number: 1, createdAt: 10, heads: [], lastCommit: 'x' },
+    { number: 2, createdAt: 20, heads: [], lastCommit: 'y' },
+    { number: 3, createdAt: 30, heads: [{ sha: 'z', t: 31, checks: {} }], lastCommit: 'z' },
+  ];
+  const n = fillMissingHeads(prs, [{ prUnderTest: 1, createdAt: 500 }, { prUnderTest: 1, createdAt: 400 }]);
+  assert.equal(n, 2);
+  assert.deepEqual(prs[0].heads, [{ sha: 'x', t: 400, checks: {}, synthetic: true }]);
+  assert.equal(prs[1].heads[0].t, 20);
+  assert.equal(prs[2].heads.length, 1);
+  assert.ok(prs.every((p) => !('lastCommit' in p)));
 });

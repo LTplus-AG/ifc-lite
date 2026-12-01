@@ -8,7 +8,7 @@
  *
  *   node scripts/queue/collect-history.mjs \
  *     [--repo LTplus-AG/ifc-lite] [--from 2026-11-24] [--to 2026-12-01|2026-12-01T15:21:02Z] \
- *     [--out apps/queue-bot/test/replay/week-2026-11-24.json] [--cache-dir DIR] [--offline]
+ *     [--out apps/queue-bot/test/replay/week-2026-11-24.json.gz] [--cache-dir DIR] [--offline]
  *
  * Collects, for the window:
  * - every PR that carried a queue label (`mergify-trial`/`queue`) or that
@@ -30,7 +30,7 @@
  * comment. See the replay report's "Approximations" section.
  */
 
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -38,14 +38,15 @@ import { parseArgs } from 'node:util';
 import { GhCache } from './lib/gh-cache.mjs';
 import { collectPrs, collectQueueDrafts, collectQueueRuns } from './lib/history-fetch.mjs';
 import { QUEUE_DRAFT_PREFIX, iso, ms } from './lib/history-normalize.mjs';
-import { closeThreads } from './lib/history-threads.mjs';
+import { closeThreads, fillMissingHeads } from './lib/history-threads.mjs';
+import { DEFAULT_TIMELINE, writeTimeline } from './lib/timeline-io.mjs';
 
 const { values: args } = parseArgs({
   options: {
     repo: { type: 'string', default: 'LTplus-AG/ifc-lite' },
     from: { type: 'string', default: '2026-11-24' },
     to: { type: 'string', default: '2026-12-01' },
-    out: { type: 'string', default: 'apps/queue-bot/test/replay/week-2026-11-24.json' },
+    out: { type: 'string', default: DEFAULT_TIMELINE },
     'cache-dir': { type: 'string', default: join(tmpdir(), 'ifc-lite-queue-history-cache') },
     offline: { type: 'boolean', default: false },
   },
@@ -74,6 +75,8 @@ for (const d of drafts) d.runs.sort((a, b) => a.startedAt - b.startedAt || a.att
 
 const prs = await collectPrs(gh, { owner, name, from, to, log });
 log(`queue-labelled or Mergify-merged PRs: ${prs.length}`);
+const synthetic = fillMissingHeads(prs, drafts);
+if (synthetic) log(`PRs with no recoverable head (synthetic head at first queue entry): ${synthetic}`);
 closeThreads(prs, drafts);
 
 const mergifyMerges = prs
@@ -94,5 +97,5 @@ const timeline = {
 
 const outPath = resolve(args.out);
 mkdirSync(dirname(outPath), { recursive: true });
-writeFileSync(outPath, `${JSON.stringify(timeline)}\n`);
+writeTimeline(outPath, timeline);
 log(`wrote ${outPath} (${prs.length} PRs, ${drafts.length} drafts, ${mergifyMerges.length} Mergify merges); gh calls ${gh.calls}, cache hits ${gh.hits}`);

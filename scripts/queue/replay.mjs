@@ -8,8 +8,8 @@
  * compares it with what Mergify did (build plan C-10).
  *
  *   node scripts/queue/replay.mjs \
- *     [--timeline apps/queue-bot/test/replay/week-2026-11-24.json] \
- *     [--parallel 2] [--tick-s 60] [--strict-review-posted] [--out report.md] [--json result.json]
+ *     [--timeline apps/queue-bot/test/replay/week-2026-11-24.json.gz] \
+ *     [--parallel 2] [--tick-s 60] [--strict-checks] [--strict-review-posted] [--out report.md] [--json result.json]
  *
  * The timeline comes from scripts/queue/collect-history.mjs. Every tick
  * builds a `World` from the timeline, calls the core's `step()` and applies
@@ -18,31 +18,34 @@
  * report to `--out` (default: stdout).
  */
 
-import { readFileSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 
 import { classifierFor, loadCoreAndPolicy } from './lib/load-core.mjs';
 import { replay } from './lib/replay-engine.mjs';
 import { renderReport } from './lib/replay-report.mjs';
+import { DEFAULT_TIMELINE, readTimeline } from './lib/timeline-io.mjs';
 
 const { values: args } = parseArgs({
   options: {
-    timeline: { type: 'string', default: 'apps/queue-bot/test/replay/week-2026-11-24.json' },
+    timeline: { type: 'string', default: DEFAULT_TIMELINE },
     parallel: { type: 'string', default: '2' },
     'tick-s': { type: 'string', default: '60' },
     'strict-review-posted': { type: 'boolean', default: false },
+    'strict-checks': { type: 'boolean', default: false },
     out: { type: 'string' },
     json: { type: 'string' },
   },
 });
 
-const timeline = JSON.parse(readFileSync(args.timeline, 'utf8'));
+const timeline = readTimeline(args.timeline);
 const { core, policy } = await loadCoreAndPolicy();
 const started = Date.now();
 const result = replay(timeline, core, policy, {
   parallel: Number(args.parallel),
   tickMs: Number(args['tick-s']) * 1000,
   reviewPostedFallback: !args['strict-review-posted'],
+  lenientChecks: !args['strict-checks'],
 });
 const { markdown, mergify, bot, rows } = renderReport(timeline, result, { classify: classifierFor(core, policy) });
 process.stderr.write(`replay: ${result.merges.length} bot merges, ${result.runs.length} runs, ${Date.now() - started} ms\n`);

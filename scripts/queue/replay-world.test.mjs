@@ -73,7 +73,9 @@ test('prStateAt reproduces readiness inputs at a moment', () => {
 });
 
 test('prStateAt is null outside the PR lifetime and honours the review-posted fallback', () => {
-  assert.equal(prStateAt(pr(101), T0 + 70 * M), null, 'merged');
+  assert.equal(prStateAt(pr(101), T0 - 61 * M), null, 'not yet created');
+  assert.notEqual(prStateAt(pr(101), T0 + 70 * M), null, 'Mergify merged it, but in the replay only the bot merges');
+  assert.equal(prStateAt(pr(101), T0 + 70 * M, { mergedStaysOpen: false }), null);
   const p = structuredClone(pr(101));
   delete p.heads[0].checks['Review posted'];
   assert.equal(prStateAt(p, T0 + 10 * M).reviewPostedAtHead, true);

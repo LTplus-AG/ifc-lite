@@ -151,7 +151,8 @@ async function checksQuery(gh, owner, name, chunk, body) {
     return (await gh.graphql(`query{${repoSel(owner, name)}{${body}}}`)).data.repository;
   } catch (err) {
     const text = `${err?.message ?? ''}${err?.stdout ?? ''}`;
-    if (chunk.length === 1 || !/Resource limits/.test(text)) throw err;
+    // Offline replays of a collection that fell back hit the per-commit cache entries.
+    if (chunk.length === 1 || !/Resource limits|offline and not cached/.test(text)) throw err;
     const out = {};
     for (let j = 0; j < chunk.length; j += 1) {
       const one = await gh.graphql(`query{${repoSel(owner, name)}{${commitBody(chunk[j], 0)}}}`);
@@ -236,6 +237,7 @@ async function deepPr(gh, owner, name, n) {
     labels: labels.sort((a, b) => a.t - b.t),
     draft: draftHistory(ms(pr.createdAt), pr.isDraft, toggles),
     heads,
+    lastCommit: unique[unique.length - 1] ?? null,
     threads: pr.reviewThreads.nodes.map((t) => ({
       openedAt: ms(t.first.nodes[0]?.createdAt),
       resolved: t.isResolved,

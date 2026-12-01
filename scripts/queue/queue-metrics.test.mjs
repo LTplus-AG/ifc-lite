@@ -80,3 +80,13 @@ test('botMetrics from a replay result', () => {
   assert.deepEqual(b.rebuildsByWhy, { 'ahead-ejected': 1, 'new-head': 1 });
   assert.deepEqual(b.runBasis, { recorded: 3, 'no-record': 1 });
 });
+
+test('the recorded week reproduces the PR #12251 counts (129 failed queue runs, 51 late-changeset false positives)', async () => {
+  const { readTimeline } = await import('./lib/timeline-io.mjs');
+  const week = readTimeline(new URL('../../apps/queue-bot/test/replay/week-2026-11-24.json.gz', import.meta.url).pathname);
+  const m = mergifyMetrics(week);
+  assert.equal(m.failedAttempts, 129);
+  assert.equal(m.lateChangesetFp.length, 51);
+  assert.equal(new Set(m.lateChangesetFp.map((a) => a.draft)).size, 27);
+  assert.equal(m.merges, 276);
+});

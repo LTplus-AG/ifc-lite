@@ -58,6 +58,8 @@ const SELF = 'node scripts/check-lint-ratchets.mjs';
 const VIEWER_SRC = 'apps/viewer/src';
 
 const SEE_THEM = 'See them with: pnpm exec oxlint --config .oxlintrc.json <file>\n';
+/** Per-file rows only: a pure move shows up as a new path with no allowance. */
+const MOVED = `\nA moved or renamed file keeps its old row; re-record with: ${SELF} --update --allow-raise`;
 
 /** Diagnostics whose oxlint `code` matches, counted per repo-relative file. */
 function perFile(diagnostics, matches) {
@@ -78,7 +80,7 @@ const RATCHETS = [
     fix:
       SEE_THEM +
       'Give icon-only buttons an aria-label, associate labels with their controls, and use\n' +
-      'a <button> rather than a clickable <div>.',
+      'a <button> rather than a clickable <div>.' + MOVED,
   },
   {
     id: 'exhaustive-deps',
@@ -91,7 +93,7 @@ const RATCHETS = [
       'the hook is usually deriving state (compute it during render or in a store selector)\n' +
       'or reacting to an event (do it in the handler). A deliberate omission takes\n' +
       '`// eslint-disable-next-line react-hooks/exhaustive-deps` on the line directly above\n' +
-      'the one oxlint reports, with the reason.',
+      'the one oxlint reports, with the reason.' + MOVED,
   },
   {
     id: 'viewer-use-effect',
@@ -188,7 +190,7 @@ function lint(root) {
 }
 
 const isViewerProductionFile = (rel) =>
-  /\.tsx?$/.test(rel) && !rel.endsWith('.d.ts') && !/\.(test|spec)\.tsx?$/.test(rel) && !/(^|\/)(test|__tests__)\//.test(rel);
+  /\.tsx?$/.test(rel) && !rel.endsWith('.d.ts') && !/\.(test|spec)\.tsx?$/.test(rel) && !/(^|\/)(test|__tests?__|__fixtures__|fixtures)\//.test(rel);
 
 /**
  * `useEffect(...)` and `React.useEffect(...)` calls in viewer production
@@ -257,6 +259,8 @@ if (args.update) {
         `re-run with --allow-raise.\n\nNothing was written.`,
     );
   }
+  // Printed even when allowed, so one --allow-raise cannot hide another ratchet's rise.
+  for (const row of raised) console.log(`raised: ${row}`);
   for (const { ratchet, path, counts } of results) {
     writeFileSync(path, `${JSON.stringify(sortedObject(counts), null, 2)}\n`);
     console.log(`check-lint-ratchets: wrote ${Object.keys(counts).length} row(s) to ${ratchet.baseline} (${total(counts)} ${ratchet.what}).`);
@@ -274,10 +278,7 @@ for (const { ratchet, path, baseline, counts } of results) {
     for (const { key, count, allowed } of regressions) {
       console.error(`  ${key}: ${count} (baseline ${allowed}, +${count - allowed})`);
     }
-    console.error(
-      `\n${ratchet.fix}\nA moved or renamed file keeps its old row; re-record with: ${SELF} --update --allow-raise\n` +
-        `Same for an increase that is genuinely intentional.\n`,
-    );
+    console.error(`\n${ratchet.fix}\nIf the increase is genuinely intentional: ${SELF} --update --allow-raise\n`);
   }
   // Reported, never failed: see the header for why a decrease must not turn
   // main red.

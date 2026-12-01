@@ -90,7 +90,7 @@
     // #12212: the one real hit (FederationAlignmentControls) is fixed, and
     // non-React functions named `use*` were renamed so the rule cannot misread them.
     "react/rules-of-hooks": "error",
-    // #12212: 379 hits, many judgement calls. scripts/check-lint-ratchets.mjs
+    // #12212: 378 hits, many judgement calls. scripts/check-lint-ratchets.mjs
     // fails a per-file RISE (scripts/exhaustive-deps-baseline.json). Directives
     // spelled `eslint-disable-next-line react-hooks/exhaustive-deps` suppress it.
     "react/exhaustive-deps": "warn",

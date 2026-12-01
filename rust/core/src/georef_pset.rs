@@ -36,8 +36,17 @@ fn pset_value_string(prop: &DecodedEntity) -> Option<String> {
     let nominal = slot::IfcPropertySingleValue::NOMINAL_VALUE;
     match prop.string_at(nominal) {
         Some(value) => (!value.is_empty()).then(|| value.to_owned()),
-        // A number reads as its text, as the TS twin's `asString` reads one.
         None => prop.real_at(nominal).map(|value| value.to_string()),
+    }
+}
+
+/// Whether a property copy has a value that counts: a number or a non-empty
+/// label, the copies the TS twin's `scalarValues` keeps.
+fn pset_value_present(prop: &DecodedEntity) -> bool {
+    let nominal = slot::IfcPropertySingleValue::NOMINAL_VALUE;
+    match prop.string_at(nominal) {
+        Some(value) => !value.is_empty(),
+        None => prop.real_at(nominal).is_some(),
     }
 }
 
@@ -140,7 +149,7 @@ impl GeoRefExtractor {
                         && prop.real_at(nominal).is_some_and(|v| !v.is_finite());
                     // A copy with no value (nor an empty label) does not hide an earlier one: the
                     // copies that count are the TS twin's `scalarValues`, a number or a label.
-                    if pset_value_string(&prop).is_some() {
+                    if pset_value_present(&prop) {
                         props.insert(name.to_owned(), prop);
                     }
                 }

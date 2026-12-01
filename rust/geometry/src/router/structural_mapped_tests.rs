@@ -139,3 +139,21 @@ fn scaled_mapping_scales_the_face_but_not_the_member_thickness() {
     assert_eq!((min.x, max.x, min.y, max.y), (0.0, 20.0, 0.0, 20.0), "the mapping scales the face");
     assert!(((max.z - min.z) - 0.2).abs() < 1e-6 && ((max.z + min.z) / 2.0 - 5.0).abs() < 1e-6, "{min:?} {max:?}");
 }
+
+#[test]
+fn georeferenced_mapped_surface_member_votes_its_face_for_the_rtc_anchor() {
+    // A mapped face far from the origin must anchor the model RTC as the
+    // same face does when represented directly; otherwise its f32 mesh sits
+    // millions of metres from the anchor.
+    let source = mapped_face().replace("#2=IFCCARTESIANPOINT((10.,0.,0.));", "#2=IFCCARTESIANPOINT((5000010.,0.,0.));")
+        .replace("#1=IFCCARTESIANPOINT((0.,0.,0.));", "#1=IFCCARTESIANPOINT((5000000.,0.,0.));#18=IFCCARTESIANPOINT((0.,0.,0.));")
+        .replace("#3=IFCCARTESIANPOINT((10.,10.,0.));#4=IFCCARTESIANPOINT((0.,10.,0.));",
+            "#3=IFCCARTESIANPOINT((5000010.,10.,0.));#4=IFCCARTESIANPOINT((5000000.,10.,0.));")
+        .replace("#11=IFCREPRESENTATIONMAP(#7,#10);", "#19=IFCAXIS2PLACEMENT3D(#18,$,$);#11=IFCREPRESENTATIONMAP(#19,#10);");
+    let content = format!("ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;DATA;\n{source}\nENDSEC;END-ISO-10303-21;");
+    let mut decoder = EntityDecoder::with_index(&content, ifc_lite_core::build_entity_index(&content));
+    let router = GeometryRouter::with_units(&content, &mut decoder);
+    let verdict = router.detect_rtc_offset_for_file(content.as_bytes(), &mut decoder);
+    // The face's first vertex, lifted to z = 5 by the map.
+    assert_eq!(verdict, Some(ifc_lite_core::RtcVerdict::Large { anchor: (5_000_000.0, 0.0, 5.0) }));
+}

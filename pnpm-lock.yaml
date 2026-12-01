@@ -1365,6 +1365,12 @@ importers:
       ajv:
         specifier: ^8.17.1
         version: 8.20.0
+      apache-arrow:
+        specifier: ^21.2.0
+        version: 21.2.0
+      parquet-wasm:
+        specifier: ^0.9.0
+        version: 0.9.0
       rhino3dm:
         specifier: 8.35.0
         version: 8.35.0

@@ -4,13 +4,13 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
-description = "Independent WebAssembly entry point for on-demand exporters (Rhino .3dm scene builder, CityJSON)"
+description = "Independent WebAssembly entry point for on-demand exporters (Rhino .3dm scene builder, CityJSON, GeoParquet)"
 
 [lib]
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-ifc-lite-export = { workspace = true, default-features = false, features = ["cityjson"] }
+ifc-lite-export = { workspace = true, default-features = false, features = ["cityjson", "parquet-bos"] }
 serde_json.workspace = true
 js-sys = "=0.3.107"
 wasm-bindgen = "=0.2.130"

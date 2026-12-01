@@ -1,10 +1,10 @@
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
-//! Independently loaded exporters: the Rhino scene builder and CityJSON 2.0.
+//! Independently loaded exporters: the Rhino scene builder, CityJSON 2.0 and GeoParquet.
 //! Kept out of the default geometry engine (`ifc-lite-wasm`) so these rarely
 //! used exporters never grow the download every viewer load pays for; the
-//! payload is fetched only when a .3dm or CityJSON export runs.
+//! payload is fetched only when a .3dm, CityJSON or GeoParquet export runs.
 use js_sys::{Array, Object, Reflect};
 use wasm_bindgen::prelude::*;
 
@@ -104,5 +104,42 @@ pub fn export_cityjson(content: &[u8], options_json: &str) -> Result<CityJsonExp
     set(&out, "buildings", export.buildings as f64)?;
     set(&out, "cityObjects", export.city_objects as f64)?;
     set(&out, "vertices", export.vertices as f64)?;
+    Ok(JsValue::from(out).into())
+}
+
+#[wasm_bindgen(typescript_custom_section)]
+const GEOPARQUET_TYPES: &str = r#"
+export interface GeoParquetExportJs {
+  /** The GeoParquet 1.1 file: one row per entity, WKB `Footprint` column. */
+  parquet: Uint8Array;
+  /** `EPSG:<code>` when the footprints are in map coordinates, else null. */
+  crs: string | null;
+  warnings: string[];
+  /** Entities with a footprint. */
+  elements: number;
+  /** Footprints written as a convex hull (mesh too dense to outline). */
+  approximated: number;
+}
+"#;
+
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(typescript_type = "GeoParquetExportJs")]
+    pub type GeoParquetExportJs;
+}
+
+/// Export `content`'s entities with their plan footprints as one GeoParquet
+/// file. Georeferencing that cannot be resolved is not an error: the
+/// footprints are then in IFC world metres and `warnings` says why.
+#[wasm_bindgen(js_name = exportGeoParquet)]
+pub fn export_geoparquet(content: &[u8]) -> Result<GeoParquetExportJs, JsValue> {
+    let export = ifc_lite_export::export_geoparquet(content, &ifc_lite_export::ParquetBosOptions::default())
+        .map_err(|e| js_error(&e.to_string()))?;
+    let out = Object::new();
+    set(&out, "parquet", js_sys::Uint8Array::from(export.parquet.as_slice()))?;
+    set(&out, "crs", export.crs.map_or(JsValue::NULL, JsValue::from))?;
+    set(&out, "warnings", export.warnings.into_iter().map(JsValue::from).collect::<Array>())?;
+    set(&out, "elements", export.elements as f64)?;
+    set(&out, "approximated", export.approximated as f64)?;
     Ok(JsValue::from(out).into())
 }

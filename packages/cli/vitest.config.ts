@@ -22,12 +22,13 @@ export default defineConfig({
     server: { deps: { external: [BUILT_SIBLING] } },
   },
   resolve: {
-    alias: {
+    alias: [
       // parquet-wasm is an optional dependency dynamically imported by
       // @ifc-lite/export. It is never exercised in CLI unit tests, but
       // Vite's import-analysis plugin still tries to resolve it. Alias
-      // it to a no-op module so the test suite can load.
-      'parquet-wasm': '/dev/null',
-    },
+      // it to a no-op module so the test suite can load. Bare specifier
+      // only: the GeoParquet test reads its output with `parquet-wasm/node`.
+      { find: /^parquet-wasm$/, replacement: '/dev/null' },
+    ],
   },
 });

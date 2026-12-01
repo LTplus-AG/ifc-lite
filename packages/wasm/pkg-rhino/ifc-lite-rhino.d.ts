@@ -13,6 +13,20 @@ export interface CityJsonExportJs {
 
 
 
+export interface GeoParquetExportJs {
+    /** The GeoParquet 1.1 file: one row per entity, WKB `Footprint` column. */
+    parquet: Uint8Array;
+    /** `EPSG:<code>` when the footprints are in map coordinates, else null. */
+    crs: string | null;
+    warnings: string[];
+    /** Entities with a footprint. */
+    elements: number;
+    /** Footprints written as a convex hull (mesh too dense to outline). */
+    approximated: number;
+}
+
+
+
 /**
  * Encoded Rhino scene. Getters copy data out so the handle can be freed immediately.
  */
@@ -34,6 +48,13 @@ export class RhinoSceneJs {
 export function exportCityJson(content: Uint8Array | number[], options_json: string): CityJsonExportJs;
 
 /**
+ * Export `content`'s entities with their plan footprints as one GeoParquet
+ * file. Georeferencing that cannot be resolved is not an error: the
+ * footprints are then in IFC world metres and `warnings` says why.
+ */
+export function exportGeoParquet(content: Uint8Array | number[]): GeoParquetExportJs;
+
+/**
  * Build the shared Rhino scene; archive writing belongs to the adapter.
  * A model with no render geometry throws an `Error` whose message starts with
  * `NO_RENDER_GEOMETRY`, like the default engine's `exportUsd`.
@@ -46,6 +67,7 @@ export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly __wbg_rhinoscenejs_free: (a: number, b: number) => void;
     readonly exportCityJson: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly exportGeoParquet: (a: number, b: number, c: number) => void;
     readonly exportRhinoScene: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly rhinoscenejs_blob: (a: number) => any;
     readonly rhinoscenejs_manifest: (a: number) => any;

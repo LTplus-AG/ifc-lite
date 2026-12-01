@@ -38,6 +38,9 @@ import { isModelStreaming } from '@/lib/streaming-refresh';
 import { TriangleCountRow } from './TriangleCountRow';
 import { GaussianCaptureMetadataPanel } from './GaussianCaptureMetadataPanel';
 
+/** IFC loads (STEP, IFCX, a processed model), and records written before `loadFormat` existed. */
+const IFC_LOAD_FORMATS = new Set([undefined, 'ifc', 'ifcx', 'unknown']);
+
 /** Model metadata. A Gaussian capture is a different component type, so
  * switching between it and an IFC model remounts rather than reorders hooks. */
 export function ModelMetadataPanel({ model }: { model: FederatedModel }) {
@@ -192,6 +195,9 @@ function IfcModelMetadataPanel({ model }: { model: FederatedModel }) {
     };
   }, [model.landXmlDocument]);
 
+  // A non-IFC load registers the placeholder schema IFC4, so it is named by its source format instead.
+  const sourceFormat = model.sourceSchema ?? (IFC_LOAD_FORMATS.has(model.loadFormat) ? undefined : model.loadFormat?.toUpperCase());
+
   return (
     <div className="h-full flex flex-col bg-background">
       {/* Header: the model's name in real case, its kind and schema quietly below */}
@@ -201,9 +207,9 @@ function IfcModelMetadataPanel({ model }: { model: FederatedModel }) {
         </h3>
         <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-2xs text-muted-foreground">
           <FileBox className="h-3 w-3 shrink-0" />
-          <span className="truncate">{model.sourceSchema ? t('properties.modelMetadata.sourceModel') : t('properties.modelMetadata.ifcModel')}</span>
+          <span className="truncate">{sourceFormat ? t('properties.modelMetadata.sourceModel') : t('properties.modelMetadata.ifcModel')}</span>
           <span aria-hidden="true">·</span>
-          <span className="shrink-0 font-mono">{model.sourceSchema ?? model.schemaVersion}</span>
+          <span className="shrink-0 font-mono">{sourceFormat ?? model.schemaVersion}</span>
         </div>
       </div>
 

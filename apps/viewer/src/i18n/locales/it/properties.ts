@@ -243,6 +243,7 @@ export const propertiesIt = {
   "properties.taskEdit.foreignProductsSkipped": {
     one: "{countDisplay} oggetto selezionato appartiene a un altro modello ed è stato ignorato. Un'attività può fare riferimento solo a oggetti del proprio modello.",
     other: "{countDisplay} oggetti selezionati appartengono a un altro modello e sono stati ignorati. Un'attività può fare riferimento solo a oggetti del proprio modello.",
+    many: "{countDisplay} oggetti selezionati appartengono a un altro modello e sono stati ignorati. Un'attività può fare riferimento solo a oggetti del proprio modello.",
   },
   "properties.taskEdit.detailsToggle": "Dettagli",
   "properties.taskEdit.globalIdLabel": "Global ID",

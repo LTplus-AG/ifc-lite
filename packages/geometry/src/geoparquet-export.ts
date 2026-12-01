@@ -11,24 +11,7 @@
  * export payload.
  */
 
-import { initWasmWithRetry } from './wasm-init-retry.js';
-import { readNodeWasmBytes } from './node-wasm-bytes.js';
-
-type GeoParquetPayload = typeof import('@ifc-lite/wasm/geoparquet');
-let engine: Promise<GeoParquetPayload> | null = null;
-
-/** Import and initialize the GeoParquet wasm once. A failed load is not
- * cached, so a later export retries. */
-function loadGeoParquetPayload(): Promise<GeoParquetPayload> {
-  engine ??= (async () => {
-    const module = await import('@ifc-lite/wasm/geoparquet');
-    const bytes = await readNodeWasmBytes('@ifc-lite/wasm/geoparquet_bg.wasm');
-    await initWasmWithRetry(async () => { await module.default(bytes ? { module_or_path: bytes } : undefined); }, { label: 'geoparquet-export' });
-    return module;
-  })();
-  engine.catch(() => { engine = null; });
-  return engine;
-}
+import { loadGeoParquetPayload } from './export-payload.js';
 
 /** A finished GeoParquet export. */
 export interface GeoParquetExport {

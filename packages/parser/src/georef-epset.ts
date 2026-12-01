@@ -117,7 +117,28 @@ function readPsetSingleValues(entities: Map<number, IfcEntity>, pset: IfcEntity)
   return scalarValues(readPsetNominalValues(entities, pset));
 }
 
-type GeorefPsetKey = keyof typeof GEOREF_PSET_NAMES;
+export type GeorefPsetKey = keyof typeof GEOREF_PSET_NAMES;
+
+/**
+ * Which of the present georeferencing property sets the reader takes: the
+ * operation sets (`mapConversionScaled` then `mapConversion`, else
+ * `rigidOperation`), and the CRS set (`projectedCRS`, else `geographicCRS`)
+ * when there is an operation to place by. The one statement of that rule, so a
+ * caller that knows which sets a model carries (the SDK, over its edits) agrees
+ * with `extractEPSetMapConversion`.
+ */
+export function georefPsetsInUse(present: Partial<Record<GeorefPsetKey, unknown>>): {
+  operation: GeorefPsetKey[];
+  crs: GeorefPsetKey | undefined;
+} {
+  const has = (key: GeorefPsetKey) => present[key] !== undefined;
+  const operation: GeorefPsetKey[] = has('mapConversion') || has('mapConversionScaled')
+    ? (['mapConversionScaled', 'mapConversion'] as const).filter(has)
+    : has('rigidOperation') ? ['rigidOperation'] : [];
+  const crs = operation.length === 0 ? undefined
+    : has('projectedCRS') ? 'projectedCRS' : has('geographicCRS') ? 'geographicCRS' : undefined;
+  return { operation, crs };
+}
 
 const PSET_KEY_BY_LOWER_NAME: ReadonlyMap<string, GeorefPsetKey> = new Map(
   (Object.entries(GEOREF_PSET_NAMES) as [GeorefPsetKey, string][]).map(([key, name]) => [name.toLowerCase(), key]),
@@ -223,10 +244,9 @@ export function extractEPSetMapConversion(
   // A scaled set may carry all of IfcMapConversionScaled's attributes or only
   // the FactorX/Y/Z beside an ePSet_MapConversion. It is read first, so
   // ePSet_MapConversion wins where both name a property.
-  const rigidPset = found.mapConversion || found.mapConversionScaled ? undefined : found.rigidOperation;
-  const operationPsets = rigidPset
-    ? [rigidPset]
-    : [found.mapConversionScaled, found.mapConversion].filter((p): p is IfcEntity => p !== undefined);
+  const used = georefPsetsInUse(found);
+  const operationPsets = used.operation.flatMap((key) => found[key] ?? []);
+  const rigidPset = used.operation[0] === 'rigidOperation' ? found.rigidOperation : undefined;
   const pset = operationPsets[operationPsets.length - 1];
   if (!pset) return null;
   const copies = operationPsets.flatMap((p) => readPsetNominalValues(entities, p).map(([name, nominal]) => ({ p, name, nominal })));
@@ -236,9 +256,9 @@ export function extractEPSetMapConversion(
   // operation's TargetCRS (the ifc-georeferencer tool writes both as the
   // same EPSG label). Without this the EPSG code in the file was never
   // surfaced on the property-set path.
-  const crsPset = found.projectedCRS ?? found.geographicCRS;
+  const crsPset = used.crs && found[used.crs];
   const crs: CrsPset | null = crsPset
-    ? { pset: crsPset, values: readPsetSingleValues(entities, crsPset), geographic: !found.projectedCRS }
+    ? { pset: crsPset, values: readPsetSingleValues(entities, crsPset), geographic: used.crs === 'geographicCRS' }
     : null;
   const crsName = asString(crs?.values['Name']) ?? asString(values['TargetCRS']);
   const projectedCRS = crsFromPset(crs, crsName, pset.expressId);

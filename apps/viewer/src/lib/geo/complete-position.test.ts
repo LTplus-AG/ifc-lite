@@ -4,10 +4,9 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { IfcParser } from '@ifc-lite/parser';
+import { parseIfcBytes } from '@/test/georef-check-fixture.js';
 import { positionCompletion } from './complete-position';
 
-const parseIfcBytes = (bytes: Uint8Array) => new IfcParser().parseColumnar(bytes.buffer as ArrayBuffer, { disableWorkerScan: true });
 const ifc = (data: string) => new TextEncoder().encode(`ISO-10303-21;
 HEADER;
 FILE_DESCRIPTION((''),'2;1');

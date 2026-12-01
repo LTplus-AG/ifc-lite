@@ -96,15 +96,19 @@ export const TaskEditCard = memo(function TaskEditCard({ taskGlobalId }: TaskEdi
   const [durationDraft, setDurationDraft] = useState<string>('');
 
   // Sync drafts from authoritative state whenever the task changes or an
-  // undo/redo snaps back to a different value.
-  useMemo(() => {
+  // undo/redo snaps back to a different value. A conditional setState during
+  // render (React's "adjust state when a prop changes"), not a side effect in
+  // useMemo, which React may re-run or skip at will (#12220).
+  const syncKey = [taskGlobalId, task?.name, task?.identification, startLocal, finishLocal, durationDays, scheduleUndoDepth];
+  const [syncedKey, setSyncedKey] = useState<readonly unknown[] | null>(null);
+  if (syncedKey === null || syncKey.some((value, i) => !Object.is(value, syncedKey[i]))) {
+    setSyncedKey(syncKey);
     setNameDraft(task?.name ?? '');
     setIdentDraft(task?.identification ?? '');
     setStartDraft(startLocal);
     setFinishDraft(finishLocal);
     setDurationDraft(durationDays === 0 ? '' : String(durationDays));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [taskGlobalId, task?.name, task?.identification, startLocal, finishLocal, durationDays, scheduleUndoDepth]);
+  }
 
   // Debounce handle shared across the three time fields. Flush on unmount
   // or when the user switches tasks so no edit is silently dropped.

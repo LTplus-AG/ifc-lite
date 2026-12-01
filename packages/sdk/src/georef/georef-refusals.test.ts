@@ -415,8 +415,10 @@ describe('bim.georef refusals', () => {
 #32=IFCRELDEFINESBYPROPERTIES('1AUnylrXbCLgALz5UN_kQ2',$,$,$,(#6),#31);`);
     try {
       expect(refusedCleanly(model, () => model.bim.georef.remove()).code).toBe('NOT_GEOREFERENCED');
-      model.bim.georef.set(VALID);
+      expect(model.bim.georef.set(VALID).removed).toEqual([]);
       expect(model.bim.georef.get().MapConversion?.Eastings).toBe(2600000);
+      // Not georeferencing, not replaced: the set stays in the file.
+      expect(String(model.bim.export.ifc())).toMatch(/ePset_GeographicCRS/);
     } finally { model.close(); }
   });
 

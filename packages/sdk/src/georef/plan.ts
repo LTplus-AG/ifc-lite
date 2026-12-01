@@ -325,7 +325,8 @@ export function planSet(input: GeoreferencingSetInput, ctx: PlanContext): Georef
     next: stateAfter(ctx, storage, crs, mc),
     removed: [...records.map((r) => r.label), ...epsets],
   };
-  // A replace removes every copy of the convention sets (any host, or none). IFC2X3 then has one pair under the
+  // A replace removes every copy of the convention sets the reader can place by (any host, or none); a set it
+  // ignores is left as it is, and is not listed (#12262). IFC2X3 then has one pair under the
   // convention's own spelling: a lone copy on the anchor is rewritten in place, otherwise a fresh pair is written
   // (an explicit `createSet` after the delete: the view keeps a deleted set's name masked otherwise).
   const lone = (canonical: string) => {
@@ -333,7 +334,7 @@ export function planSet(input: GeoreferencingSetInput, ctx: PlanContext): Georef
     return here.length === 1 ? here[0] : null;
   };
   const keep = storage === 'propertySets' ? [lone(EPSET_MAP_CONVERSION), lone(EPSET_PROJECTED_CRS)] : [];
-  const gone = deleteCopyOps(ctx.facts.ePSets.filter((p) => !keep.includes(p)));
+  const gone = deleteCopyOps(relevantSetsOf(ctx.facts).filter((p) => !keep.includes(p)));
   if (storage === 'entities') {
     return { ...base, tombstone: [...records.map((r) => r.id), ...gone.tombstone], georefMutations: withSourceCrs(toExporterMutations(crs, mc), ctx.facts), propertySetOps: gone.ops };
   }

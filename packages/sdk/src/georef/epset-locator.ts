@@ -23,8 +23,8 @@ import type { EPSetLocation } from './model-facts.js';
 
 /**
  * Every set name the reader can place a model by (`georefPsetKey`). Writes edit only `ePSet_MapConversion` /
- * `ePSet_ProjectedCRS`; the IFC4X3 operation sets are copies too, so remove/replace delete them instead of leaving a
- * set the reader would go on using (and update refuses beside the ones the reader uses, `relevantSetsOf`).
+ * `ePSet_ProjectedCRS`; the IFC4X3 operation sets are copies too: remove deletes every copy, and the
+ * ones the reader uses (`relevance`) block update and are deleted by replace.
  */
 const isConvention = (name: string | undefined) => georefPsetKey(name) !== undefined;
 const NUMERIC = Object.freeze(['Eastings', 'Northings', 'OrthogonalHeight', 'XAxisAbscissa', 'XAxisOrdinate', 'Scale', 'FactorX', 'FactorY', 'FactorZ']);

@@ -181,6 +181,8 @@ export interface BatchEntry {
   headSha: string;
   /** Tree after squash-applying this entry, recorded by the tree builder. */
   tree: string | null;
+  /** Merged into `main` (set by `recordMerge` after the tree check passed). */
+  merged: boolean;
 }
 
 export interface BatchMemory {
@@ -197,6 +199,8 @@ export interface BatchMemory {
   testingSince: Millis | null;
   /** Contains a singleton (ceilings) PR: nothing runs beside it. */
   singleton: boolean;
+  /** Set by `recordBuild` when an entry did not apply onto the batch base. */
+  conflict: { pr: number; detail: string } | null;
 }
 
 export interface EntryMemory {
@@ -208,6 +212,8 @@ export interface EntryMemory {
   admitted: boolean;
   /** Pending or answered admit decision for this head, if any. */
   admitDecisionId: string | null;
+  /** Head that was ejected for a CI failure or conflict; not re-admitted until the head changes. */
+  ejectedHead: string | null;
 }
 
 export interface DecisionMemory {
@@ -228,6 +234,12 @@ export type PauseKind = 'base-moved' | 'manual' | 'breaker' | 'tree-mismatch';
 export interface DoMemory {
   /** `main` as of the queue's last merge or adoption. Null until first tick. */
   baseSha: string | null;
+  /**
+   * Queue tip whose tree `main` is known to equal after the queue's last merge
+   * (the squash commit differs from the tip, the tree does not). A batch
+   * stacked on that tip stays valid. Cleared when `main` is adopted afresh.
+   */
+  baseEquivalent: string | null;
   paused: { kind: PauseKind; reason: string; since: Millis } | null;
   /** Active batches, in stack order (index 0 sits on `main`). */
   batches: BatchMemory[];
@@ -258,6 +270,7 @@ export interface World {
 export function emptyMemory(): DoMemory {
   return {
     baseSha: null,
+    baseEquivalent: null,
     paused: null,
     batches: [],
     entries: {},

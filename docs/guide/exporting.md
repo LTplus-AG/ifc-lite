@@ -487,6 +487,12 @@ FROM 'Entities.parquet' WHERE Footprint IS NOT NULL;
 The column is a plain BYTE_ARRAY, not Parquet's native GEOMETRY logical type
 (GeoParquet 2.0): pyarrow 17 to 19 cannot open a file that uses it.
 
+From the CLI, `ifc-lite export model.ifc --format geoparquet --out footprints.parquet`
+writes the same `Entities` table with these columns as a standalone GeoParquet file
+(no `.bos` around it). The CRS, or the warning saying why there is none, is printed
+on stderr instead of `Metadata.json`; `@ifc-lite/geometry`'s `exportGeoParquet`
+returns it as `crs` and `warnings`.
+
 ## JSON-LD Export
 
 Export as linked data for semantic web applications:

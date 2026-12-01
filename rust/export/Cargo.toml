@@ -49,7 +49,7 @@ gltf-textures = ["dep:png"]
 # (rust/rhino-wasm, `@ifc-lite/wasm/rhino`) enables it.
 cityjson = ["dep:i_overlay"]
 # `cityjson` for the opt-in GeoParquet footprint column, which reuses its
-# footprint outline and map-frame resolver (native only, like this feature).
+# footprint outline and map-frame resolver.
 parquet-bos = ["dep:arrow", "dep:parquet", "dep:zip", "cityjson"]
 # Surfaces the processing crate's faceted-brep phase timing (Instant-gated, native
 # only) so `--example glb_export_profile` can attribute per-part brep wall time.

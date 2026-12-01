@@ -30,7 +30,7 @@ export async function exportGeoParquet(out: string, store: IfcDataStore): Promis
   const result = await runGeoParquetExport(store.source.materialize());
   for (const warning of result.warnings) process.stderr.write(`Warning: ${warning}\n`);
   if (result.elements === 0) {
-    fatal('GeoParquet export produced 0 footprints — the model has no placed render geometry.');
+    fatal('GeoParquet export produced 0 footprints: no element has placed geometry with a plan outline (see any warnings above).');
   }
   await writeOutput(result.parquet, out);
   process.stderr.write(

@@ -418,7 +418,7 @@ ifc-lite export model.ifc --format usd --out model.usda
 # in the model's EPSG CRS when its IfcMapConversion resolves (whole model)
 ifc-lite export model.ifc --format cityjson --out model.city.json
 
-# GeoParquet 1.1 — one row per entity with its plan footprint (WKB), in map coordinates
+# GeoParquet 1.1: one row per entity with its plan footprint (WKB), in map coordinates
 # when the model's IfcMapConversion resolves to an EPSG CRS (whole model, requires --out)
 ifc-lite export model.ifc --format geoparquet --out footprints.parquet
 

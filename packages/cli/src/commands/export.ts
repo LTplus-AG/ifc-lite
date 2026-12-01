@@ -161,7 +161,6 @@ export async function exportCommand(args: string[], internal?: { retainedChild: 
   const filePath = exportFilePath(args);
   const format = getFlag(args, '--format') ?? 'csv';
   const rhinoArgs = format === '3dm' ? validateRhinoArgs(args) : undefined;
-  const geoParquetOut = format === 'geoparquet' ? geoParquetOutPath(args) : undefined;
   const retainedEngine = await exportKernel(args, format);
   if (retainedEngine && !internal?.retainedChild) {
     const { exportRetainedIsolated } = await import('../retained/process.js');
@@ -185,6 +184,7 @@ export async function exportCommand(args: string[], internal?: { retainedChild: 
   const filterRequested = !!(type || propFilter || storeyFilter || limit);
 
   if (!filePath) fatal('Usage: ifc-lite export <file.ifc> --format csv|json|ifc|obj|gltf|glb|jsonld|step|ifcx|usd|3dm|hbjson|dfjson|cityjson|cityjsonseq|geoparquet [--type IfcWall] [--columns Name,Type,GlobalId] [--where PsetName.Prop=Value] [--storey Name] [--name Model] [--out file]');
+  const geoParquetOut = format === 'geoparquet' ? geoParquetOutPath(args) : undefined;
 
   // B9/F6: Auto-prefix Ifc
   if (type) {

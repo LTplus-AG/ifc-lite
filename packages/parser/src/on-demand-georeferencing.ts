@@ -18,7 +18,7 @@ import {
 } from './georef-extractor.js';
 import { extractGeoreferenceCandidates, type GeoreferenceCandidates } from './georef-candidates.js';
 import { oncePerStore } from './on-demand-cache.js';
-import { GEOREF_PSET_NAMES } from './georef-epset.js';
+import { georefPsetKey, type GeorefPsetKey } from './georef-epset.js';
 
 /**
  * Extract georeferencing info from on-demand store (source buffer + entityIndex).
@@ -197,10 +197,6 @@ function loadProjectPlaneAngleUnit(store: IfcDataStore, loaded: LoadedGeorefEnti
     loaded.include(typeof unitsAttr === 'number' ? unitsAttr : null, 4);
 }
 
-const GEOREF_PSET_NAMES_LOWER: ReadonlySet<string> = new Set(
-    Object.values(GEOREF_PSET_NAMES).map((name) => name.toLowerCase()),
-);
-
 /** Pull the georeferencing property sets (`GEOREF_PSET_NAMES`) and their values into `loaded`. */
 function loadGeorefPropertySets(store: IfcDataStore, loaded: LoadedGeorefEntities): void {
     const source = store.source;
@@ -210,7 +206,7 @@ function loadGeorefPropertySets(store: IfcDataStore, loaded: LoadedGeorefEntitie
     const psetIds = byType.get('IFCPROPERTYSET');
     if (!psetIds?.length) return;
     const georefPsetIds: number[] = [];
-    const names = new Set<string>();
+    const names = new Set<GeorefPsetKey>();
     const childIds = new Set<number>();
     for (const id of psetIds) {
         const ref = byId.get(id);
@@ -222,8 +218,9 @@ function loadGeorefPropertySets(store: IfcDataStore, loaded: LoadedGeorefEntitie
         const name = typeof entity.attributes[2] === 'string'
             ? (entity.attributes[2] as string).toLowerCase()
             : '';
-        if (!GEOREF_PSET_NAMES_LOWER.has(name)) continue;
-        names.add(name);
+        const key = georefPsetKey(name);
+        if (key === undefined) continue;
+        names.add(key);
         entityMap.set(id, entity);
         georefPsetIds.push(id);
         const props = entity.attributes[4];
@@ -247,7 +244,7 @@ function loadGeorefPropertySets(store: IfcDataStore, loaded: LoadedGeorefEntitie
         typeMap.set('IfcPropertySet', georefPsetIds);
     }
     // A plane-angle ePSet_RigidOperation may be in the project's unit.
-    if (names.has(GEOREF_PSET_NAMES.rigidOperation.toLowerCase()) && names.has(GEOREF_PSET_NAMES.geographicCRS.toLowerCase())) {
+    if (names.has('rigidOperation') && names.has('geographicCRS')) {
         loadProjectPlaneAngleUnit(store, loaded);
     }
 }

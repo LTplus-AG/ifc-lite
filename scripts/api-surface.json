@@ -9961,6 +9961,7 @@
     "findSourceProjectLengthUnit: function",
     "generateHeader: function",
     "generateStepFile: function",
+    "georefPsetKey: function",
     "georefPsetsInUse: function",
     "getAllAttributesForEntity: function",
     "getAttributeNameAt: function",

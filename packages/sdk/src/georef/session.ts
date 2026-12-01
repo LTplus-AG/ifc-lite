@@ -15,11 +15,11 @@
  * mutation, so `mutation_undo` takes it back whole.
  */
 
-import { GEOREF_PSET_NAMES, georefPsetsInUse, type GeorefPsetKey, type IfcDataStore } from '@ifc-lite/parser';
+import { georefPsetKey, georefPsetsInUse, type GeorefPsetKey, type IfcDataStore } from '@ifc-lite/parser';
 import { isExpressibleMapUnit } from '@ifc-lite/export';
 import { PropertyValueType } from '@ifc-lite/data';
 import { recordCompoundMutation, recordSessionMutation, StoreEditor, type MutablePropertyView } from '@ifc-lite/mutations';
-import { collectGeorefModelFacts, governedByEntity, storageForSchema, type GeorefModelFacts } from './model-facts.js';
+import { collectGeorefModelFacts, governedByEntity, storageForSchema, WRITTEN_PSET_KEYS, type GeorefModelFacts } from './model-facts.js';
 import { conventionSetsOf, decodeNumber, sourceOrderConflicts } from './epset-locator.js';
 import { CRS_FIELDS, MC_FIELDS, exporterKey, planRemove, planSet, stateAfter, type GeorefWritePlan, type PropertySetOp, type StepGeorefMutations } from './plan.js';
 import { withAttributeEdits } from './attribute-overlay.js';
@@ -28,10 +28,6 @@ import { planUpdate } from './plan-update.js';
 import { compact, readSourceGeoreferencing, readWithoutGeoreferencing, rotationOf } from './read.js';
 import { planSiteWrite, withSiteEdits } from './site-write.js';
 import { GeoreferencingError, type GeorefSiteInput, type GeorefSiteWriteResult, type GeorefMapConversionAttributes, type GeorefProjectedCRSAttributes, type GeoreferencingState, type GeoreferencingWriteRequest, type GeoreferencingWriteResult } from './types.js';
-
-const PSET_KEY_BY_LOWER_NAME = new Map((Object.entries(GEOREF_PSET_NAMES) as [GeorefPsetKey, string][]).map(([key, name]) => [name.toLowerCase(), key]));
-/** The sets `liveEPSetState` reads back itself: the ones bim.georef writes. */
-const WRITTEN_KEYS: ReadonlySet<GeorefPsetKey> = new Set(['mapConversion', 'projectedCRS']);
 
 export interface GeoreferencingSessionDeps {
   store: IfcDataStore;
@@ -191,11 +187,11 @@ export class GeoreferencingSession {
     // The operation sets the reader uses, by the reader's own rule, named as the file spells them.
     const present: Partial<Record<GeorefPsetKey, string>> = {};
     for (const set of facts.ePSets) {
-      const key = PSET_KEY_BY_LOWER_NAME.get(set.name.toLowerCase());
+      const key = georefPsetKey(set.name);
       if (key) present[key] ??= set.name;
     }
     const inUse = georefPsetsInUse(present);
-    const used = [...inUse.operation, inUse.crs].flatMap((key) => key && !WRITTEN_KEYS.has(key) ? [present[key] ?? GEOREF_PSET_NAMES[key]] : []);
+    const used = [...inUse.operation, inUse.crs].flatMap((key) => key && !WRITTEN_PSET_KEYS.has(key) ? present[key] ?? [] : []);
     const note = used.length > 0 ? [`${used.join(', ')} also place the model; bim.georef does not read them back`] : [];
     const text = (value: unknown) => typeof value === 'number' ? String(value)
       : typeof value === 'string' && value.length > 0 ? value : undefined;
@@ -205,7 +201,8 @@ export class GeoreferencingSession {
     const crs = pick(facts.ePSetProjectedCRS, CRS_FIELDS);
     if (!mc) {
       if (note.length === 0) return none();
-      // Unless the file's reading came from the ePSet_MapConversion now gone, which no longer says anything.
+      // An operation set places the model: the file's own reading, untrusted, unless it came from the
+      // ePSet_MapConversion now gone, which no longer says anything.
       const file = source ?? readSourceGeoreferencing(this.deps.store, this.deps.modelId, (id) => view.isDeleted(id));
       return { ...(file.MapConversion?.type === 'ePSet_MapConversion' ? none() : file), untrusted: note };
     }

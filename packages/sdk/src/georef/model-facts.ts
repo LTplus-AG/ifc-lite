@@ -11,7 +11,7 @@
  */
 
 import { declaresMapConversionScaled } from '@ifc-lite/export';
-import { parseSourceHeader, type IfcDataStore } from '@ifc-lite/parser';
+import { georefPsetKey, parseSourceHeader, type GeorefPsetKey, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { effectiveEntities } from './effective-entities.js';
 import { locateConventionSets } from './epset-locator.js';
@@ -20,12 +20,15 @@ import type { GeorefStorage, GeoreferencingState } from './types.js';
 /** The two IFC2X3 convention property sets, matched case-insensitively like the reader. */
 export const EPSET_MAP_CONVERSION = 'ePSet_MapConversion';
 export const EPSET_PROJECTED_CRS = 'ePSet_ProjectedCRS';
-/** The convention sets bim.georef writes and reads back, lower-cased. The reader's IFC4X3 operation sets are not among them. */
-export const WRITTEN_EPSET_NAMES: ReadonlySet<string> = new Set([EPSET_MAP_CONVERSION, EPSET_PROJECTED_CRS].map((name) => name.toLowerCase()));
+/** The convention sets bim.georef writes and reads back. The reader's IFC4X3 operation sets are not among them. */
+export const WRITTEN_PSET_KEYS: ReadonlySet<GeorefPsetKey> = new Set(['mapConversion', 'projectedCRS']);
 
 /** The convention copies bim.georef neither writes nor reads back: the reader's IFC4X3 operation sets. */
 export const operationSetsOf = (facts: Pick<GeorefModelFacts, 'ePSets'>): EPSetLocation[] =>
-  facts.ePSets.filter((set) => !WRITTEN_EPSET_NAMES.has(set.name.toLowerCase()));
+  facts.ePSets.filter((set) => {
+    const key = georefPsetKey(set.name);
+    return key !== undefined && !WRITTEN_PSET_KEYS.has(key);
+  });
 
 /**
  * An entity reading governs (an IfcMapConversion, IfcRigidOperation or named IfcProjectedCRS / IfcGeographicCRS): the

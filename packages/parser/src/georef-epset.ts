@@ -144,6 +144,11 @@ const PSET_KEY_BY_LOWER_NAME: ReadonlyMap<string, GeorefPsetKey> = new Map(
   (Object.entries(GEOREF_PSET_NAMES) as [GeorefPsetKey, string][]).map(([key, name]) => [name.toLowerCase(), key]),
 );
 
+/** The `GEOREF_PSET_NAMES` key a property-set name reads as (any casing), or `undefined` for any other set. */
+export function georefPsetKey(name: string | undefined): GeorefPsetKey | undefined {
+  return name === undefined ? undefined : PSET_KEY_BY_LOWER_NAME.get(name.toLowerCase());
+}
+
 /**
  * The first `IfcPropertySet` of each `GEOREF_PSET_NAMES` name, matched
  * case-insensitively, in one pass. buildingSMART's geo-referencing guide
@@ -159,7 +164,7 @@ function findGeorefPsets(
   const found: Partial<Record<GeorefPsetKey, IfcEntity>> = {};
   for (const psetId of entitiesByType.get('IfcPropertySet') || []) {
     const pset = entities.get(psetId);
-    const key = PSET_KEY_BY_LOWER_NAME.get(getString(pset?.attributes[2])?.toLowerCase() ?? '');
+    const key = georefPsetKey(getString(pset?.attributes[2]));
     if (pset && key && !found[key]) found[key] = pset;
   }
   return found;

@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Read and maybe rewrite the alarm on every poke, even while an early alarm is already due.",
+  "key": "apps/queue-bot/src/runtime/queue-do.ts",
+  "mutation": "tests/evidence/queue-bot-poke-coalesce/behaviour.oracle.patch",
+  "test": "apps/queue-bot/test/runtime/queue-do.test.ts"
+}

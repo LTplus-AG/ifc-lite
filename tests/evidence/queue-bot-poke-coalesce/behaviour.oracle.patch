@@ -1,0 +1,15 @@
+diff --git b/apps/queue-bot/src/runtime/queue-do.ts a/apps/queue-bot/src/runtime/queue-do.ts
+index 156a7426d0..fe59ed9740 100644
+--- b/apps/queue-bot/src/runtime/queue-do.ts
++++ a/apps/queue-bot/src/runtime/queue-do.ts
+@@ -154,6 +154,10 @@ export class QueueDurableObject {
+       this.again = true;
+       return;
+     }
++    if (this.alarmAt !== null && this.alarmAt <= this.deps.now() + POKE_MS) {
++      this.pokesCoalesced++;
++      return;
++    }
+     await this.schedule(POKE_MS, false);
+   }
+ 

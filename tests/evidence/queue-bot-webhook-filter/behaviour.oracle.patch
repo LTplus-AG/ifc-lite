@@ -1,0 +1,15 @@
+diff --git b/apps/queue-bot/src/runtime/worker.ts a/apps/queue-bot/src/runtime/worker.ts
+index 4e054b760b..63bb76a94f 100644
+--- b/apps/queue-bot/src/runtime/worker.ts
++++ a/apps/queue-bot/src/runtime/worker.ts
+@@ -117,6 +117,10 @@ export async function handleWebhook(req: Request, env: Env, ctx: WaitUntil, now:
+   const event = req.headers.get('x-github-event') ?? 'unknown';
+   if (event === 'ping') return new Response('pong', { status: 200 });
+   const verdict = classifyDelivery(event, parsePayload(body), labelSet(env.WEBHOOK_LABELS));
++  if (!verdict.relevant) {
++    gate.stats.dropped++;
++    return new Response(null, { status: 202, headers: { 'x-queue-bot': 'ignored' } });
++  }
+   if (!gate.admit(now)) return new Response(null, { status: 202, headers: { 'x-queue-bot': 'coalesced' } });
+   const attempt = (async () => {
+     try {

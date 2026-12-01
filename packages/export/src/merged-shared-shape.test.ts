@@ -123,7 +123,7 @@ function wall(content: string, guid = WALL, type = 'IFCWALL'): { height: number 
 
 /** `lines` with `from` replaced by `to` in record `#id`; throws when nothing changed, so a stale edit cannot pass as a test. */
 function edit(lines: string[], id: string, from: string, to: string): string[] {
-  const out = lines.map(line => (line.startsWith(`#${id}=`) ? line.replace(from, to) : line));
+  const out = lines.map(line => (line.startsWith(`#${id}=`) ? line.replace(from, () => to) : line));
   if (out.every((line, index) => line === lines[index])) throw new Error(`edit: #${id} has no ${from}`);
   return out;
 }

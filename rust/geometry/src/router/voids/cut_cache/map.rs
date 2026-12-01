@@ -15,12 +15,18 @@
 //! relative to an origin gets the moved origin snapped to the kernel grid, the
 //! same snap `transform_mesh_world` gives a fresh origin, and its positions
 //! relative to that.
+//!
+//! The void path cuts in the RTC frame, so a representative's cut carries the
+//! f32 rounding of where it sits, however its output is stored. Moved to a copy
+//! nearer the RTC origin that rounding would show (~1 mm at 36 km), so a
+//! representative with a vertex at least [`LARGE_MAPPED_ORIGIN_M`] out is not
+//! moved: its copies are cut afresh.
 
 use crate::kernel::mesh_bridge::SNAP_GRID;
 use crate::math::{mat4, tol};
 use crate::mesh::SubMesh;
 use crate::styled_parts::{StyledPart, StyledParts};
-use crate::router::transforms::FAR_RTC_FRAME_M;
+use crate::router::transforms::{FAR_RTC_FRAME_M, LARGE_MAPPED_ORIGIN_M};
 use crate::Mesh;
 use ifc_lite_core::{express_id::parse_express_id, step_encoding::step_string_literal_end, EntityDecoder};
 use nalgebra::{Matrix3, Matrix4, Vector3};
@@ -109,15 +115,20 @@ fn snap(v: f64) -> f64 {
     (v / SNAP_GRID).round() * SNAP_GRID
 }
 
-/// `mesh` moved by `map`, or `None` when a vertex is not finite or an absolute
-/// mesh would land beyond the RTC distance at which the router stores a mesh
-/// in a local frame (the copy is then cut afresh).
+/// `mesh` moved by `map`, or `None` (the copy is then cut afresh) when a vertex
+/// is not finite, the representative has a vertex at least
+/// [`LARGE_MAPPED_ORIGIN_M`] from the RTC origin, or an absolute mesh would land
+/// beyond the RTC distance at which the router stores a mesh in a local frame.
 ///
 /// Under a local-frame router an absolute representative only means its
 /// snapped AABB centre fell on the RTC origin; the moved copy is re-framed on
 /// its own snapped AABB centre, as `transform_mesh_world` frames a fresh one,
 /// rather than stored as absolute f32 wherever it lands.
 pub(super) fn move_mesh(mesh: &Mesh, map: &RigidMap) -> Option<Mesh> {
+    let far = |p: &[f32]| (0..3).any(|k| (mesh.origin[k] + f64::from(p[k])).abs() >= LARGE_MAPPED_ORIGIN_M);
+    if mesh.positions.chunks_exact(3).any(far) {
+        return None;
+    }
     let r = &map.rotation;
     let absolute = mesh.origin == [0.0; 3];
     // Each moved vertex is `R·p + offset`, stored relative to `origin`.

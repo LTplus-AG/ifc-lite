@@ -8,11 +8,18 @@
 //! the two copies, served by moving its cut, must match their own fresh cuts
 //! within 1e-6 relative (vertex sets, surface area and volume).
 //!
-//! One test in its own binary: the on/off switch is process-global.
+//! A second model puts the representative 36 km out and its copies near the
+//! RTC origin: its absolute f32 rounding must not be moved onto them.
+//!
+//! The on/off switch and the stats are process-global, so the tests hold
+//! [`SWITCH`] while they run.
 
 use ifc_lite_geometry::{cut_cache_set_enabled_override, take_cut_cache_stats};
 use ifc_lite_processing::{process, MeshData, ProcessingRequest, TessellationQuality};
 use std::collections::BTreeMap;
+use std::sync::Mutex;
+
+static SWITCH: Mutex<()> = Mutex::new(());
 
 const HEADER: &str = "ISO-10303-21;
 HEADER;
@@ -71,15 +78,29 @@ fn plate(base: u32, location: [f64; 3], axis: [f64; 3], ref_dir: [f64; 3]) -> St
     )
 }
 
-fn model() -> String {
+const Z: [f64; 3] = [0.0, 0.0, 1.0];
+const X: [f64; 3] = [1.0, 0.0, 0.0];
+const QUARTER_TURN: [f64; 3] = [0.0, 1.0, 0.0];
+const TILT_AXIS: [f64; 3] = [0.0, 0.6, 0.8];
+const TILT_REF: [f64; 3] = [0.6, 0.48, -0.36];
+
+fn model_of(plates: &[(u32, [f64; 3], [f64; 3], [f64; 3])]) -> String {
     let mut ifc = HEADER.to_string();
-    ifc += &plate(100, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
-    // A quarter turn about Z, moved.
-    ifc += &plate(200, [10.0, 5.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]);
-    // A general rotation: tilted about X, then turned about the new Z.
-    ifc += &plate(300, [-4.0, 7.0, 3.0], [0.0, 0.6, 0.8], [0.6, 0.48, -0.36]);
+    for &(base, location, axis, ref_dir) in plates {
+        ifc += &plate(base, location, axis, ref_dir);
+    }
     ifc += "ENDSEC;\nEND-ISO-10303-21;\n";
     ifc
+}
+
+fn model() -> String {
+    model_of(&[
+        (100, [0.0, 0.0, 0.0], Z, X),
+        // A quarter turn about Z, moved.
+        (200, [10.0, 5.0, 0.0], Z, QUARTER_TURN),
+        // A general rotation: tilted about X, then turned about the new Z.
+        (300, [-4.0, 7.0, 3.0], TILT_AXIS, TILT_REF),
+    ])
 }
 
 const PLATES: [u32; 3] = [110, 210, 310];
@@ -136,6 +157,7 @@ fn nearest(from: &[[f64; 3]], to: &[[f64; 3]]) -> f64 {
 
 #[test]
 fn copies_of_a_voided_plate_match_their_fresh_cuts() {
+    let _switch = SWITCH.lock().unwrap_or_else(|e| e.into_inner());
     let bytes = model().into_bytes();
     let _ = take_cut_cache_stats();
     let fresh = meshes(&bytes, false);
@@ -174,5 +196,41 @@ fn copies_of_a_voided_plate_match_their_fresh_cuts() {
         assert!((area_a - area_b).abs() <= 1e-6 * area_a, "#{id}: area {area_a} vs {area_b}");
         assert!((volume_a - volume_b).abs() <= 1e-6 * volume_a, "#{id}: volume {volume_a} vs {volume_b}");
         assert!((area_b - rep_area).abs() <= 1e-6 * rep_area, "#{id}: same area as the representative");
+    }
+}
+
+/// The representative (lowest id) 36 km from the others, stored absolute: at
+/// that distance an f32 coordinate is rounded to ~4 mm steps. Its copies near
+/// the RTC origin must be cut afresh, not handed that rounding.
+#[test]
+fn a_far_representative_does_not_hand_its_rounding_to_near_copies() {
+    let _switch = SWITCH.lock().unwrap_or_else(|e| e.into_inner());
+    let bytes = model_of(&[
+        (100, [30000.0, 20000.0, 450.0], Z, X),
+        (200, [7.0, 3.0, 0.5], TILT_AXIS, TILT_REF),
+        (300, [14.0, 6.0, 1.0], Z, QUARTER_TURN),
+        (400, [21.0, 0.0, 1.5], TILT_AXIS, TILT_REF),
+        (500, [28.0, 3.0, 2.0], Z, X),
+        (600, [35.0, 6.0, 2.5], Z, QUARTER_TURN),
+    ])
+    .into_bytes();
+    let _ = take_cut_cache_stats();
+    let fresh = meshes(&bytes, false);
+    let _ = take_cut_cache_stats();
+    let cached = meshes(&bytes, true);
+    let on = take_cut_cache_stats();
+    cut_cache_set_enabled_override(None);
+    assert_eq!((on.groups, on.grouped_hosts), (1, 6), "one group of six plates: {on:?}");
+    assert_eq!(on.declined, 5, "every copy is cut afresh: {on:?}");
+
+    for id in [110, 210, 310, 410, 510, 610] {
+        let (a, b) = (&fresh[&id], &cached[&id]);
+        assert_eq!(a.len(), b.len(), "#{id}: mesh count");
+        let (wa, wb) = (world(a), world(b));
+        let gap = nearest(&wa, &wb).max(nearest(&wb, &wa));
+        assert!(gap <= 1e-5, "#{id}: vertex sets {gap:e} m apart");
+        let ((area_a, volume_a), (area_b, volume_b)) = (area_volume(a), area_volume(b));
+        assert!((area_a - area_b).abs() <= 1e-6 * area_a, "#{id}: area {area_a} vs {area_b}");
+        assert!((volume_a - volume_b).abs() <= 1e-6 * volume_a, "#{id}: volume {volume_a} vs {volume_b}");
     }
 }

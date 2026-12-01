@@ -6,7 +6,7 @@
 use ifc_lite_processing::{process, ProcessingRequest};
 
 use super::footprints::Footprints;
-use super::{entities_table, ParquetBosOptions};
+use super::entities_table;
 use crate::error::ExportError;
 use crate::model::build_export_model;
 
@@ -26,10 +26,9 @@ pub struct GeoParquetExport {
 }
 
 /// Export `content`'s entities with their footprints as one GeoParquet file.
-/// Only `opts.layer_slicing` applies; the geometry tables are not written.
-pub fn export_geoparquet(content: &[u8], opts: &ParquetBosOptions) -> Result<GeoParquetExport, ExportError> {
+pub fn export_geoparquet(content: &[u8]) -> Result<GeoParquetExport, ExportError> {
     let model = build_export_model(content);
-    let pass = process(content, &ProcessingRequest::full_pass().layer_slicing(opts.layer_slicing), &mut ());
+    let pass = process(content, &ProcessingRequest::full_pass(), &mut ());
     let footprints = Footprints::build(content, &pass.meshes, pass.frame, model.entities.iter().map(|e| e.express_id));
     drop(pass);
     let parquet = entities_table(&model, Some(&footprints))?;
@@ -52,6 +51,7 @@ mod tests {
     use std::io::Read;
 
     use super::super::export_bos_with_footprints;
+    use super::super::ParquetBosOptions;
     use super::*;
     use crate::cityjson::tests::{model, MAP_IFC4};
 
@@ -61,7 +61,7 @@ mod tests {
     fn matches_the_bos_entities_table_and_footprint_summary() {
         let ifc = model("IFC4", MAP_IFC4, None);
         let opts = ParquetBosOptions { include_geometry: false, ..Default::default() };
-        let export = export_geoparquet(ifc.as_bytes(), &opts).expect("geoparquet export");
+        let export = export_geoparquet(ifc.as_bytes()).expect("geoparquet export");
         let bos = export_bos_with_footprints(ifc.as_bytes(), &opts).expect("bos export");
         let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bos)).expect("zip");
         let mut entities = Vec::new();

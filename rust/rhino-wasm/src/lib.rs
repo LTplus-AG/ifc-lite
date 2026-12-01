@@ -133,7 +133,7 @@ extern "C" {
 /// footprints are then in IFC world metres and `warnings` says why.
 #[wasm_bindgen(js_name = exportGeoParquet)]
 pub fn export_geoparquet(content: &[u8]) -> Result<GeoParquetExportJs, JsValue> {
-    let export = ifc_lite_export::export_geoparquet(content, &ifc_lite_export::ParquetBosOptions::default())
+    let export = ifc_lite_export::export_geoparquet(content)
         .map_err(|e| js_error(&e.to_string()))?;
     let out = Object::new();
     set(&out, "parquet", js_sys::Uint8Array::from(export.parquet.as_slice()))?;

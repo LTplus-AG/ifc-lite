@@ -14,9 +14,7 @@
  */
 
 import { exportGeoParquet as runGeoParquetExport } from '@ifc-lite/geometry';
-import { writeFile } from 'node:fs/promises';
-import { getFlag, fatal } from '../output.js';
-import { logger } from '../logger.js';
+import { getFlag, fatal, writeOutput } from '../output.js';
 import type { IfcDataStore } from '@ifc-lite/parser';
 
 /** The `--out` path, checked before the model loads: Parquet is binary, so
@@ -24,7 +22,6 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 export function geoParquetOutPath(args: string[]): string {
   const out = getFlag(args, '--out');
   if (!out) fatal('--out is required for GeoParquet export (binary output)');
-  if (out.startsWith('--')) fatal(`--out needs a file path, got the option ${out}`);
   return out;
 }
 
@@ -35,8 +32,7 @@ export async function exportGeoParquet(out: string, store: IfcDataStore): Promis
   if (result.elements === 0) {
     fatal('GeoParquet export produced 0 footprints — the model has no placed render geometry.');
   }
-  await writeFile(out, result.parquet);
-  logger.info(`Written to ${out}`);
+  await writeOutput(result.parquet, out);
   process.stderr.write(
     `GeoParquet: ${result.elements} footprint(s)` +
       (result.approximated > 0 ? ` (${result.approximated} convex hull)` : '') +

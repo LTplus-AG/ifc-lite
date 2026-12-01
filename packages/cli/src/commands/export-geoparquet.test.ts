@@ -114,9 +114,6 @@ describe('export --format geoparquet', () => {
     const { stderr, exited } = await run([missing, '--format', 'geoparquet']);
     expect(exited).toBe(true);
     expect(stderr).toContain('--out is required for GeoParquet export');
-    const flagAsPath = await run([missing, '--format', 'geoparquet', '--out', '--type']);
-    expect(flagAsPath.exited).toBe(true);
-    expect(flagAsPath.stderr).toContain('--out needs a file path');
   });
 
   it('refuses a model without placed geometry and writes no file', { timeout: 60_000 }, async () => {

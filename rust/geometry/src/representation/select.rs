@@ -73,7 +73,7 @@ fn is_rtc_votable_representation(rep_type: &str) -> bool {
 /// (#12087 review).
 pub(crate) fn casts_origin_vote(rep: &DecodedEntity, decoder: &mut EntityDecoder) -> bool {
     let mut items = super::rep_item_ids(rep).peekable();
-    // A rep with no items votes as before; only all-surface reps abstain.
+    // A rep with no items votes as before; only all-surface or all-edge reps abstain.
     if items.peek().is_none() {
         return true;
     }

@@ -415,6 +415,10 @@ fn structural_topology_participates_in_mixed_rtc_sampling() {
     assert_eq!(anchor, Some((5_000_000.0, 5_000_000.0, 0.0)));
 }
 
+/// `#33`: a placement turned 90° about Z.
+const ROTATED_PLACEMENT: &str = "#30=IFCCARTESIANPOINT((0.,0.,0.));#31=IFCDIRECTION((0.,0.,1.));\
+     #32=IFCDIRECTION((0.,1.,0.));#34=IFCAXIS2PLACEMENT3D(#30,#31,#32);#33=IFCLOCALPLACEMENT($,#34);";
+
 #[test]
 fn rotated_structural_surface_rebases_in_world_frame() {
     let source = format!(
@@ -425,9 +429,7 @@ fn rotated_structural_surface_rebases_in_world_frame() {
             .replace("(10.,10.,0.)", "(5000000.125,5000000.125,0.)")
             .replace("(0.,10.,0.)", "(5000000.,5000000.125,0.)")
             .replace("$,$,#17", "$,#33,#17"),
-        "#30=IFCCARTESIANPOINT((0.,0.,0.));#31=IFCDIRECTION((0.,0.,1.));\
-         #32=IFCDIRECTION((0.,1.,0.));#34=IFCAXIS2PLACEMENT3D(#30,#31,#32);\
-         #33=IFCLOCALPLACEMENT($,#34);"
+        ROTATED_PLACEMENT
     );
     let mut decoder = EntityDecoder::new(&source);
     let entity = decoder.decode_by_id(18).unwrap();
@@ -519,9 +521,7 @@ fn structural_face_rtc_path_honors_registered_processor_in_element_frame() {
             .replace("(10.,10.,0.)", "(5000001.,5000001.,0.)")
             .replace("(0.,10.,0.)", "(5000000.,5000001.,0.)")
             .replace("$,$,#17", "$,#33,#17"),
-        "#30=IFCCARTESIANPOINT((0.,0.,0.));#31=IFCDIRECTION((0.,0.,1.));\
-         #32=IFCDIRECTION((0.,1.,0.));#34=IFCAXIS2PLACEMENT3D(#30,#31,#32);\
-         #33=IFCLOCALPLACEMENT($,#34);"
+        ROTATED_PLACEMENT
     );
     let mut decoder = EntityDecoder::new(&source);
     let entity = decoder.decode_by_id(18).unwrap();
@@ -1072,15 +1072,12 @@ fn unreadable_curve_member_edge_does_not_vote_the_origin() {
 /// 10 cm width at 5e6 m (#12087 review).
 #[test]
 fn georeferenced_curve_member_tube_rebases_in_element_frame_and_units() {
-    let rotated = format!(
-        "{}#30=IFCCARTESIANPOINT((0.,0.,0.));#31=IFCDIRECTION((0.,0.,1.));\
-         #32=IFCDIRECTION((0.,1.,0.));#34=IFCAXIS2PLACEMENT3D(#30,#31,#32);#33=IFCLOCALPLACEMENT($,#34);",
-        member("(5000000.,5000000.,0.)", "(5000010.,5000000.,0.)", "Edge").replace("$,$,#7", "$,#33,#7")
-    );
+    let rotated = member("(5000000.,5000000.,0.)", "(5000010.,5000000.,0.)", "Edge").replace("$,$,#7", "$,#33,#7")
+        + ROTATED_PLACEMENT;
     let millimetres = member("(5000000000.,5000000000.,0.)", "(5000010000.,5000000000.,0.)", "Edge");
-    for (source, rtc, scale, along) in [
-        (rotated, (-5_000_000.0, 5_000_000.0, 0.0), 1.0, 1),
-        (millimetres, (5_000_000.0, 5_000_000.0, 0.0), 0.001, 0),
+    for (source, rtc, scale, spans) in [
+        (rotated, (-5_000_000.0, 5_000_000.0, 0.0), 1.0, [0.1, 10.0, 0.1]),
+        (millimetres, (5_000_000.0, 5_000_000.0, 0.0), 0.001, [10.0, 0.1, 0.1]),
     ] {
         let mut decoder = EntityDecoder::new(&source);
         let entity = decoder.decode_by_id(8).unwrap();
@@ -1090,10 +1087,11 @@ fn georeferenced_curve_member_tube_rebases_in_element_frame_and_units() {
         let mesh = router.process_element(&entity, &mut decoder).unwrap();
 
         let (min, max) = mesh.bounds();
-        let across = 1 - along;
-        assert!((min[along].abs() < 1e-3) && (max[along] - 10.0).abs() < 1e-3, "scale {scale}: {min:?} {max:?}");
-        for axis in [across, 2] {
-            assert!((max[axis] - min[axis] - 0.1).abs() < 1e-4, "scale {scale}: axis {axis} {min:?} {max:?}");
+        for (axis, span) in spans.into_iter().enumerate() {
+            // Centred on the RTC origin: the offset applied exactly once.
+            let low = if span > 1.0 { 0.0 } else { -span / 2.0 };
+            assert!((min[axis] - low).abs() < 1e-3 && (max[axis] - min[axis] - span).abs() < 1e-4,
+                "scale {scale}: axis {axis} {min:?} {max:?}");
         }
     }
 }

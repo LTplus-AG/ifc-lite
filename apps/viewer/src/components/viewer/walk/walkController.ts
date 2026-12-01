@@ -207,7 +207,9 @@ export function createWalkController(
     }
 
     const current = input();
-    const moving = current.forward !== 0 || current.right !== 0 || current.jump || current.crouch;
+    // Floating, Shift alone moves (up), so it counts too.
+    const moving = current.forward !== 0 || current.right !== 0 || current.jump || current.crouch
+      || (current.run && !session.physics);
     if (!moving && session.isSettled() && lastEye) return;
     apply(session.frame(elapsed, current, look(), camera.getUp()));
     prefetchAround(world, session.character, PREFETCH_MS);

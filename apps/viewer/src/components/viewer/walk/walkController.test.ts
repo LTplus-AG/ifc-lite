@@ -144,6 +144,19 @@ describe('createWalkController', () => {
       `faces the pick's heading (${JSON.stringify(view)})`);
   });
 
+  it('floating, Shift alone raises the walker (#12224)', async () => {
+    const { pose, renderer } = rig();
+    controller = createWalkController(renderer, () => true, () => 0);
+    await frames(5);
+    controller.togglePhysics();
+    await frames(2);
+    const start = pose.position.y;
+    controller.setKey('shift', true);
+    for (let i = 0; i < 10; i++) { await new Promise((r) => setTimeout(r, 20)); await frame(); }
+    controller.setKey('shift', false);
+    assert.ok(pose.position.y > start + 0.1, `rose (${start} -> ${pose.position.y})`);
+  });
+
   it('C crouches like Z (#12224)', async () => {
     const { pose, renderer } = rig();
     controller = createWalkController(renderer, () => true, () => 0);

@@ -58,6 +58,13 @@ describe('walk start pick', () => {
     assert.equal(takeWalkStart(), null, 'taken once');
   });
 
+  it('a normal already facing the camera is kept, not negated', () => {
+    armWalkStartPick();
+    const ctx = ctxWith({ point: { x: 1, y: 1.2, z: 5 }, normal: { x: 0, y: 0, z: -1 } }, { x: 1, y: 1.6, z: 0 });
+    runToolAt(ctx, 'select', 10, 10, () => {});
+    assert.equal(takeWalkStart()?.normal.z, -1);
+  });
+
   it('a miss disarms and stays on Select, with nothing pending', () => {
     armWalkStartPick();
     assert.equal(runToolAt(ctxWith(null, { x: 0, y: 0, z: 0 }), 'select', 10, 10, () => {}), true);
@@ -79,7 +86,8 @@ describe('walk start pick', () => {
   it('with Walk switched off by the host, a pick leaves no start pending', () => {
     armWalkStartPick();
     resetFeaturesForTest({ default: 'all', disable: ['tools.walk'] });
-    runToolAt(ctxWith({ point: { x: 0, y: 0, z: 0 }, normal: { x: 0, y: 1, z: 0 } }, { x: 0, y: 5, z: -5 }), 'select', 1, 1, () => {});
+    assert.equal(runToolAt(ctxWith({ point: { x: 0, y: 0, z: 0 }, normal: { x: 0, y: 1, z: 0 } }, { x: 0, y: 5, z: -5 }), 'select', 1, 1, () => {}), true);
+    assert.equal(walkStartStore.isArmed(), false, 'the pick was taken, then refused');
     assert.equal(useViewerStore.getState().activeTool, 'select');
     assert.equal(takeWalkStart(), null, 'nothing left for a later Walk entry');
   });

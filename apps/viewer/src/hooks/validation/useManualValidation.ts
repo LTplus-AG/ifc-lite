@@ -20,15 +20,18 @@ import {
   addRecentChecklist, loadRecentChecklists, removeRecentChecklist, type RecentChecklist,
 } from '@/lib/validation/manual/recent-checklists';
 
+interface OpenChecklistResult { ok: boolean; superseded?: boolean }
+
 export interface UseManualValidationResult {
   checklist: ChecklistTemplate | null;
   newChecklist: () => void;
   /**
    * Parse a picked file; `ok: false` also lands in `error`. A pick overtaken
-   * by a later pick, "New", a recent entry or `close` is dropped
-   * (`superseded`): its file never replaces what the user moved on to.
+   * by a later pick, `close` or another checklist becoming the active one
+   * (New, Recent, the library) is dropped (`superseded`): its file never
+   * replaces what the user moved on to.
    */
-  openFromFile: (file: File) => Promise<{ ok: boolean; superseded?: boolean }>;
+  openFromFile: (file: File) => Promise<OpenChecklistResult>;
   loadFromRecent: (entry: RecentChecklist) => void;
   /** Download the current checklist and cache it under "Recent". */
   save: () => void;
@@ -50,20 +53,22 @@ export function useManualValidation(): UseManualValidationResult {
     [t],
   );
 
-  // One file read at a time owns the tab; every other way of choosing a checklist ends it.
-  const opening = useAsyncRun({ label: 'manual checklist open' });
+  // A later pick and `close` end a file read still in flight. Every other way of
+  // choosing a checklist (New, Recent, the library, the agent tools) changes the
+  // active id in the store, which the read compares before it lands.
+  const opening = useAsyncRun<OpenChecklistResult>({ label: 'manual checklist open' });
   const { restart: restartOpen, reset: resetOpen } = opening;
 
   const newChecklist = useCallback(() => {
-    resetOpen();
     newManualChecklist();
     setError(null);
-  }, [newManualChecklist, resetOpen]);
+  }, [newManualChecklist]);
 
   const openFromFile = useCallback(async (file: File) => {
+    const activeId = useViewerStore.getState().manualLibrary.activeId;
     const outcome = await restartOpen(async ({ isCurrent }) => {
       const result = await importChecklistFile(file);
-      if (!isCurrent()) return { ok: false, superseded: true };
+      if (!isCurrent() || useViewerStore.getState().manualLibrary.activeId !== activeId) return { ok: false, superseded: true };
       if (!result.ok) {
         setError(t('manualValidation.error.invalidFile', { name: file.name, detail: result.error }));
         return { ok: false };
@@ -77,7 +82,6 @@ export function useManualValidation(): UseManualValidationResult {
   }, [recentName, restartOpen, setChecklist, t]);
 
   const loadFromRecent = useCallback((entry: RecentChecklist) => {
-    resetOpen();
     const result = parseChecklistText(entry.content);
     if (!result.ok) {
       setError(t('manualValidation.error.corruptRecent', { name: entry.name }));
@@ -86,7 +90,7 @@ export function useManualValidation(): UseManualValidationResult {
     }
     setChecklist(result.template);
     setError(null);
-  }, [resetOpen, setChecklist, t]);
+  }, [setChecklist, t]);
 
   const save = useCallback(() => {
     if (!checklist) return;

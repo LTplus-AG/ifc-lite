@@ -18,6 +18,7 @@ import { deferred } from '@/test/race.js';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
 import { useViewerStore, type FederatedModel } from '@/store';
 import { setValidationSourceChoice } from '@/lib/validation/validation-source-choice';
+import { emptyManualLibrary } from '@/lib/validation/manual/library';
 import { addRecentChecklist, loadRecentChecklists } from '@/lib/validation/manual/recent-checklists';
 import { ValidationPanel } from './ValidationPanel.js';
 
@@ -51,7 +52,7 @@ beforeEach(() => {
   setValidationSourceChoice('manual');
   useViewerStore.setState({
     ...fixtureModels({ ...fixtureModel('m1'), name: 'm1.ifc', sourceFingerprint: 'fp-1' } as FederatedModel),
-    manualChecklist: null, manualAnswers: {}, manualSaveError: null,
+    manualLibrary: emptyManualLibrary(), manualChecklist: null, manualAnswers: {}, manualSaveError: null,
   });
 });
 
@@ -138,5 +139,35 @@ describe('Manual validation: opening a file while an earlier pick is still readi
     assert.equal(storeName(), null);
     await land(a.read, checklistJson('Alpha'));
     assert.equal(storeName(), null, 'closing the checklist abandons the pending file');
+  });
+
+  it('a slow file A that lands after a library entry was selected does not replace it', async () => {
+    const ui = render(<ValidationPanel />);
+    await act(async () => { useViewerStore.getState().newManualChecklist(); });
+    await act(async () => { useViewerStore.getState().renameManualChecklist('Delta'); });
+    const delta = useViewerStore.getState().manualLibrary.activeId;
+    await act(async () => { useViewerStore.getState().setManualChecklist(null); });
+    const a = slowFile('a');
+    await pick(ui.querySelector<HTMLInputElement>('[data-testid="manual-checklist-input"]')!, a.file);
+    const library = ui.querySelector<HTMLSelectElement>('[data-manual-checklist-library] select')!;
+    await act(async () => {
+      library.value = delta!;
+      library.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    assert.equal(storeName(), 'Delta');
+    await land(a.read, checklistJson('Alpha'));
+    assert.equal(storeName(), 'Delta', 'the selected library entry stays open');
+    assert.deepEqual(loadRecentChecklists().map((e) => e.name), [], 'A is not listed under Recent');
+  });
+
+  it('a corrupt Recent entry does not drop a file still being read', async () => {
+    addRecentChecklist('Broken', 'not json');
+    const ui = render(<ValidationPanel />);
+    const a = slowFile('a');
+    await pick(ui.querySelector<HTMLInputElement>('[data-testid="manual-checklist-input"]')!, a.file);
+    click([...ui.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Broken')!);
+    assert.equal(storeName(), null);
+    await land(a.read, checklistJson('Alpha'));
+    assert.equal(storeName(), 'Alpha');
   });
 });

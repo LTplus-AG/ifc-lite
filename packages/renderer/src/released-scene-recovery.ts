@@ -58,19 +58,19 @@ export async function recoverReleasedScene(
   const scene = host.scene;
   // From now on the scene's reshapes keep the released template membership (`released-template-membership.ts`).
   (scene as unknown as { releasedMembership?: typeof releasedMembershipHooks }).releasedMembership = releasedMembershipHooks;
-  // The scene's content epoch, from before the first await and again right after this recovery's own reset:
-  // a clear(), reshape or flat clear replaces (and un-releases) the content it restores, so the rebuild is stale.
-  let contentAt: number | undefined, membershipAt: number | undefined, restaging = false;
+  // The scene's content epoch right after this recovery's reset: a clear() or reshape during the rebuild
+  // replaces the content it restores (same object, device and init), so the rebuild is stale.
+  let contentAt: number | undefined, membershipAt: number | undefined;
   const contentEpoch = () => (scene as unknown as { replayEpoch: number }).replayEpoch;
   const current = () => generation === host.initGeneration && !host.destroyed
-    && host.deviceLossSequence === lossSequence && host.scene === scene && contentEpoch() === contentAt
+    && host.deviceLossSequence === lossSequence && host.scene === scene && (contentAt === undefined || contentEpoch() === contentAt)
     && releasedMembershipRevision(scene) === membershipAt;
   const failed = (error?: unknown): DeviceRecoveryResult => {
     if (!ownsLifecycle(host, generation)) return { ok: false, reason: 'renderer-destroyed', superseded: true };
     host.deviceLost = true; host.ready = false;
     // Drop what a failed rebuild restaged, but only while the scene is still this attempt's: a clear() or
     // reshape (replay epoch) or template change since its reset hands the scene to newer content.
-    if (restaging && host.scene === scene && contentEpoch() === contentAt && releasedMembershipRevision(scene) === membershipAt) scene.resetReleasedForRebuild();
+    if (contentAt !== undefined && host.scene === scene && contentEpoch() === contentAt && releasedMembershipRevision(scene) === membershipAt) scene.resetReleasedForRebuild();
     host.teardown(false);
     return { ok: false, reason: 'scene-restore-failed', ...(error === undefined ? {} : { error }) };
   };
@@ -92,7 +92,6 @@ export async function recoverReleasedScene(
     const instancedModelIndices = new Set(keptReleasedMembership(scene) ?? scene.getInstancedModelIndices());
     keepReleasedMembership(scene, instancedModelIndices);
     membershipAt = releasedMembershipRevision(scene); // before any await: a change while the replacement device initializes makes the set stale
-    contentAt = contentEpoch();
     scene.discardGpuResourcesForRecovery();
     host.teardown(false);
     host.device = new WebGPUDevice();
@@ -111,7 +110,7 @@ export async function recoverReleasedScene(
     }
     // Placements, ids and per-model translations stay; every GPU-derived flat and instanced piece goes.
     scene.resetReleasedForRebuild();
-    contentAt = contentEpoch(); restaging = true;
+    contentAt = contentEpoch();
     const whole = await rebuild({ device: host.device.getDevice(), pipeline, scene, instancedModelIndices, isCurrent: current, requestRender: () => host.requestRender() });
     if (superseded()) return invalidated();
     if (!current() || !whole) return failed(new Error(whole ? 'Released scene rebuild was superseded' : 'Released scene rebuild was incomplete'));

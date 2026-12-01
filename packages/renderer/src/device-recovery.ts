@@ -174,12 +174,13 @@ async function recoverRendererDeviceOnce(
   if (!prepared.ok) {
     const rebuild = host.recovery.releasedRebuild;
     if (prepared.reason !== 'cpu-geometry-released' || !rebuild) return prepared;
-    // Loaded on first use (released scenes only). A clear() or reshape while it loads moves the replay
-    // epoch and un-releases the scene, so the verdict above is re-taken.
-    const scene = host.scene, contentAt = (scene as unknown as { replayEpoch: number }).replayEpoch;
+    // Loaded on first use (released scenes only). A clear() while it loads replaces the released content
+    // (its templates destroyed, new content keeps CPU geometry), so the verdict above is re-taken. A flat
+    // clear or reshape keeps the released templates: the released rebuild below still owns that scene.
+    const scene = host.scene, clearedAt = (scene as unknown as { clearEpoch: number }).clearEpoch;
     const { recoverReleasedScene } = await import('./released-scene-recovery.js');
     if (generation !== host.initGeneration || host.destroyed || host.deviceLossSequence !== lossSequence) return invalidatedRecovery(host);
-    if (host.scene !== scene || (scene as unknown as { replayEpoch: number }).replayEpoch !== contentAt) return recoverRendererDeviceOnce(host, generation);
+    if (host.scene !== scene || (scene as unknown as { clearEpoch: number }).clearEpoch !== clearedAt) return recoverRendererDeviceOnce(host, generation);
     return recoverReleasedScene(host, generation, rebuild, { WebGPUDevice, ownsLifecycle, releaseInstanceVertices });
   }
   if (generation !== host.initGeneration || host.destroyed) {

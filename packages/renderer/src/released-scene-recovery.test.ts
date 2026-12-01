@@ -226,8 +226,8 @@ describe('released scene device recovery (#10264)', () => {
     assert.deepEqual(restaged, [0]);
   });
 
-  for (const change of ['removal', 'clear', 'flat clear'] as const) {
-    it(`#10937 a template ${change} while the replacement device initializes: the captured state is stale, so no restage and no readiness`, async () => {
+  for (const change of ['removal', 'clear'] as const) {
+    it(`#10937 a template ${change} while the replacement device initializes: the captured membership is stale, so no restage and no readiness`, async () => {
       const { renderer } = lostReleasedRenderer();
       const scene = renderer.getScene();
       (scene as unknown as { getInstancedModelIndices: () => number[] }).getInstancedModelIndices = () => [0, 2];
@@ -238,12 +238,10 @@ describe('released scene device recovery (#10264)', () => {
       renderer.setReleasedSceneRebuild(async () => { rebuilds++; return true; });
       const recovering = renderer.recoverDevice();
       await replacement.arrived; // membership captured, the replacement device not yet up
-      if (change === 'removal') scene.removeInstancedTemplatesForModel(2);
-      else if (change === 'clear') scene.clear();
-      else scene.clearFlatGeometry(); // un-releases the scene, no template touched (snapshot hydrate/abandon)
+      if (change === 'removal') scene.removeInstancedTemplatesForModel(2); else scene.clear();
       replacement.open();
       const result = await recovering;
-      assert.equal(result.ok, false, 'the recovery over the stale state fails');
+      assert.equal(result.ok, false, 'the recovery over the stale membership fails');
       assert.equal(rebuilds, 0, 'nothing is restaged from the stale set, model 2 least of all');
       assert.equal(renderer.isReady(), false, 'never published ready');
     });
@@ -314,7 +312,7 @@ describe('released scene device recovery (#10264)', () => {
   // The window between the released verdict and recoverReleasedScene is the lazy import in device-recovery.ts.
   // A microtask queued from inside prepareDeviceRecovery runs at that await, before the import's continuation
   // can (FIFO), so the mutation lands in the window without any timer; `calls` proves the recovery had not begun.
-  for (const change of ['removal', 'clear'] as const) {
+  for (const change of ['removal', 'clear', 'flat clear'] as const) {
     it(`#10937 a template ${change} while the recovery module loads`, async () => {
       const { renderer, calls } = lostReleasedRenderer();
       const scene = renderer.getScene();
@@ -328,8 +326,11 @@ describe('released scene device recovery (#10264)', () => {
       renderer['scene']['prepareDeviceRecovery'] = () => {
         if (!callsAtMutation) queueMicrotask(() => {
           callsAtMutation = [...calls];
-          if (change === 'removal') scene.removeInstancedTemplatesForModel(2); else { scene.clear(); templates = []; }
+          if (change === 'removal') scene.removeInstancedTemplatesForModel(2);
+          else if (change === 'clear') { scene.clear(); templates = []; }
+          else scene.clearFlatGeometry(); // snapshot hydrate/abandon: flat only, the released templates stay
         });
+        // As prepareSceneDeviceRecovery reads it. A flat clear resets the flag although its templates keep no CPU vertices.
         return (host.geometryReleased ? { ok: false, reason: 'cpu-geometry-released' } : { ok: true }) as never;
       };
       let cpuRestores = 0;
@@ -341,6 +342,10 @@ describe('released scene device recovery (#10264)', () => {
       if (change === 'removal') {
         assert.equal(result.ok, true, 'a removal is read live: the scene is still released');
         assert.deepStrictEqual(seen, [[0]], 'model 2 is not restaged');
+      } else if (change === 'flat clear') {
+        assert.equal(result.ok, true, 'the released rebuild still owns a flat-cleared scene: its reset clears flat state anyway');
+        assert.deepStrictEqual(seen, [[0, 2]]);
+        assert.equal(cpuRestores, 0, 'never the CPU restore, which would upload the released templates empty');
       } else {
         assert.deepStrictEqual(seen, [], 'a cleared scene is no longer released: the backing is never replayed onto it');
         assert.equal(cpuRestores, 1, 'the verdict is re-taken, so the cleared scene takes the ordinary CPU restore');

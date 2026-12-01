@@ -51,25 +51,28 @@ impl IfcEdgeProcessor {
         decoder: &mut EntityDecoder,
         quality: crate::TessellationQuality,
     ) -> Result<EdgePlan> {
-        lower_member_edge(entity, decoder, quality, None, TUBE_HALF_WIDTH_M)
+        lower_member_edge(entity, decoder, quality, None, TUBE_HALF_WIDTH_M, None)
     }
 }
 
 /// An edge of a structural curve member: framed by the member's `Axis`
 /// (`axis`, an `IfcDirection` id; IFC2X3 has none) and `half_width` file
 /// units wide. An `Axis` that does not read as a 3D direction falls back to
-/// the default frame, as IFC2X3 does.
+/// the default frame, as IFC2X3 does. `to_source` takes `Axis` from the
+/// member's frame into a mapped source's (`StructuralMemberItem::through_mapping`).
 pub(crate) fn lower_member_edge(
     entity: &DecodedEntity,
     decoder: &mut EntityDecoder,
     quality: crate::TessellationQuality,
     axis: Option<u32>,
     half_width: f64,
+    to_source: Option<nalgebra::Matrix3<f64>>,
 ) -> Result<EdgePlan> {
     let points = resolve_edge_points(entity, decoder, quality, 0, &mut HashSet::new())?;
     let axis = axis
         .and_then(|id| decoder.direction3(id).ok())
-        .and_then(|ratios| stable_unit_direction(Vector3::from(ratios)));
+        .map(|ratios| to_source.map_or(Vector3::from(ratios), |to_source| to_source * Vector3::from(ratios)))
+        .and_then(stable_unit_direction);
     Ok(EdgePlan { points, axis, half_width })
 }
 

@@ -180,11 +180,11 @@ describe('useIfcLoader - the IFC/STEP path keeps SAB streaming (#600)', () => {
     });
 
     // Reachability: an assertion about how a load read its bytes is worthless
-    // if `loadFile` returned before it got that far.
-    assert.equal(
-      useViewerStore.getState().models.size,
-      1,
-      'loadFile must have registered the model - otherwise it never reached byte acquisition and the counters below are vacuous',
+    // if `loadFile` returned before it got that far. (The load fails later here,
+    // without a wasm engine, so its placeholder row is gone and cannot be the witness.)
+    assert.ok(
+      probe.stream + probe.arrayBuffer > 0,
+      'loadFile must have read the file - otherwise it never reached byte acquisition and the counters below are vacuous',
     );
 
     assert.equal(

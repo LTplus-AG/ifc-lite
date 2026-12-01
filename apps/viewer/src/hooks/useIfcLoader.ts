@@ -104,7 +104,7 @@ import { computePointCloudAlignment, unregisterPointCloudAlignment, hasRegistere
 import { realignPointCloudsToAnchor } from './ingest/pointCloudAlignmentRealign.js';
 import { toast } from '../components/ui/toast.js';
 import { posthog } from '../lib/analytics.js';
-import { loadFailureReporter, settleKernelRefusal } from './ingest/loadFailureReport.js';
+import { failedPlaceholderDiscard, loadFailureReporter, settleKernelRefusal } from './ingest/loadFailureReport.js';
 import { revalidateServedCache, type ServedCacheHit } from './ingest/cacheRevalidation.js';
 import { reportRenderStats } from '../utils/renderStatsReport.js';
 import { nextFrameOrTimeout } from '../utils/frameWait.js'; import { configureOutOfCore, resetOutOfCoreArm } from '../utils/outOfCoreConfig.js';
@@ -405,7 +405,7 @@ export function useIfcLoader() {
       return true;
     };
 
-    const settleResumable = file && beginResumableLoad(file);
+    const settleResumable = file && beginResumableLoad(file); const discardPhantom = failedPlaceholderDiscard(modelId); // before this load's shards
     try {
       const fileSize = processedModel?.bytes ?? file?.size ?? 0;
       if (target.kind === 'primary' && gpuOnlyRequested(fileSize)) {
@@ -789,7 +789,7 @@ export function useIfcLoader() {
       format = pointCloudFormat ?? detectFormat(buffer instanceof ArrayBuffer ? buffer : headBuf);
 
       if (!serverUploadsEnabled() && format === 'ifc' && !await localAdmission.admit(buffer.byteLength)) return;
-      if (geometryKernel.refuseSource(format, buffer.byteLength, { modelId, activity })) { settleLoadUi(); return; }
+      if (geometryKernel.refuseSource(format, buffer.byteLength, { modelId, activity, onLoadError: options?.onLoadError })) { settleLoadUi(); return; }
 
       // LAS / LAZ point clouds: stream chunks straight to the renderer.
       // No on-disk cache, no server upload — the data goes worker → GPU.
@@ -2147,7 +2147,7 @@ export function useIfcLoader() {
       // for the parser to stop using the raw handle (geometryHandleDisposal).
       releaseCanceller();
       try { appearanceLoad?.finishForModel(useViewerStore.getState().models.get(modelId)); }
-      finally { geometryHandle?.release(); }
+      finally { geometryHandle?.release(); if (target.kind === 'primary') discardPhantom(file); } // a refused file leaves no row
     }
   }, [setLoading, setGeometryStreamingActive, setError, setProgress, setIfcDataStore, setGeometryResult, appendGeometryBatch, updateMeshColors, updateCoordinateInfo, loadFromCache, saveToCache, loadFromServer, revalidateServedCacheHit]);
 

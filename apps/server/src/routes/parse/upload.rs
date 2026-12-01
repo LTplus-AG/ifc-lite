@@ -179,6 +179,21 @@ pub(crate) async fn extract_file_holding<H: Send + 'static>(
     Err(ApiError::MissingFile)
 }
 
+/// Refuse an unwrapped `.ifcZIP` model entry that is XML. The container may
+/// hold ifcXML, which nothing here reads: parsed as STEP it came back as an
+/// empty model with a 200. Only XML is refused, so every other entry parses
+/// exactly as the same bytes uploaded unzipped do.
+fn refuse_xml_entry(model: &[u8]) -> Result<(), ApiError> {
+    let body = model.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(model);
+    let start = ifc_lite_core::parser::skip_step_trivia(body, 0);
+    if start.is_some_and(|at| body.get(at) == Some(&b'<')) {
+        return Err(ApiError::BadRequest(
+            "The .ifcZIP model entry is ifcXML, which is not supported. Export the model as IFC-SPF (.ifc).".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Undo the upload's transport compression, if any: a `.ifcZIP` container or
 /// a gzip stream, recognised by their magic bytes. Blocking; call it on the
 /// blocking pool. A stream that does not decode is the client's error, `400`
@@ -187,6 +202,7 @@ fn decode_upload(bytes: bytes::Bytes, max_bytes: usize, max_file_size_mb: usize)
     let original_size = bytes.len();
     // A zip container (.ifcZIP) yields its model entry; anything else comes back borrowed.
     if let Cow::Owned(model) = unwrap_ifczip(&bytes, max_bytes, max_file_size_mb)? {
+        refuse_xml_entry(&model)?;
         tracing::info!(
             compressed_size = original_size,
             model_size = model.len(),

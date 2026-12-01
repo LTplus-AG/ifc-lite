@@ -15,6 +15,8 @@ import { useViewerStore } from '@/store';
 import { showLoadError as reportLoadError } from '@/lib/analytics';
 import { classifyLoadError } from '@/lib/load-errors';
 import { formatLoadError } from '@/lib/load-error-message';
+import { isStaleDeploymentLoadFailure } from '@/lib/reload-resume';
+import { instancedShardRevision } from '@/store/instancedShardModels';
 
 /**
  * Show `message` as this load's failure; `retry` defaults to re-running this
@@ -59,4 +61,28 @@ export async function settleKernelRefusal(
 ): Promise<void> {
   const refusal = await refused;
   if (refusal) onLoadError?.(refusal);
+}
+
+/**
+ * A primary load of `file` registers a placeholder model before it knows the
+ * file is loadable. When the load fails having published nothing (no geometry,
+ * no data store, no instanced shards), that row is a phantom: an "IFC Model"
+ * with 0 entities. Drop it; the error card already carries the refusal. Kept:
+ * a stale-deployment failure (reload-resume reopens it), a cancel (callers
+ * read `loadError: 'cancelled'` to tell it from a failure) and a processed
+ * model, which has no `sourceFile` and whose host start view reads the record.
+ *
+ * Call as the load starts: shards are counted from then, since a model id can
+ * be reused and the shard registry remembers every id that ever had shards.
+ */
+export function failedPlaceholderDiscard(modelId: string): (file: File | undefined) => void {
+  const shardsAtStart = instancedShardRevision(modelId);
+  return (file) => {
+    const state = useViewerStore.getState();
+    const model = state.models.get(modelId);
+    if (!file || model?.sourceFile !== file || model.loadState !== 'error') return;
+    if (model.geometryResult || model.ifcDataStore || instancedShardRevision(modelId) !== shardsAtStart) return;
+    if (model.loadError === 'cancelled' || isStaleDeploymentLoadFailure(file)) return;
+    state.removeModel(modelId);
+  };
 }

@@ -34,6 +34,11 @@ const CAMERA: [number, number, number] = [0, 0, 0];
 /** Reverse-Z as the viewer draws it: 60 degree vertical FOV, aspect 3, so 120 degrees across. */
 const PROJECTION = MathUtils.perspectiveReverseZ(Math.PI / 3, 3, 0.1, 1000).m;
 
+/** The adapter's per-frame choice; undefined (projected depth) if the adapter does not choose. */
+function metricFor(modelViewProjection: ArrayLike<number>): SplatRendererProps['sortMetric'] {
+  return (lumaBackend as { sortMetricFor?: (matrix: ArrayLike<number>) => SplatRendererProps['sortMetric'] }).sortMetricFor?.(modelViewProjection);
+}
+
 function sortedRows(props: SplatRendererProps): number[] {
   const renderer = new SplatRenderer({ type: 'webgpu' } as unknown as Device, {
     modelViewProjectionMatrix: PROJECTION, cameraPosition: CAMERA, depthConvention: 'reverse', ...props,
@@ -63,7 +68,7 @@ test('projected depth (upstream default) draws the edge splat last although it i
 
 test('the viewer sorts by KHR_gaussian_splatting cameraDistance, back to front', () => {
   // Distances 20, 17.5, 10. The depth convention only feeds projected depth, so it must not matter.
-  const { SORT_METRIC: sortMetric } = lumaBackend as { SORT_METRIC?: SplatRendererProps['sortMetric'] };
+  const sortMetric = metricFor(PROJECTION);
   assert.equal(sortMetric, 'camera-distance');
   assert.deepEqual(sortedRows({ sortMetric }), [2, 1, 0]);
   assert.deepEqual(sortedRows({ sortMetric, depthConvention: 'standard' }), [2, 1, 0]);
@@ -72,6 +77,18 @@ test('the viewer sorts by KHR_gaussian_splatting cameraDistance, back to front',
 test('camera-distance is measured from the camera position, not the origin', () => {
   // From z = -30: row 1 is 25.8 away, row 0 is 20, row 2 is 10.
   assert.deepEqual(sortedRows({ sortMetric: 'camera-distance', cameraPosition: [0, 0, -30] }), [1, 0, 2]);
+});
+
+test('an orthographic view keeps exact view-axis order, including splats behind the eye', () => {
+  // Ortho near can be negative, so splats behind `cameraPosition` are drawn. Eye at z = -15,
+  // looking down -Z: row 1 (z -9) is behind it, row 0 (z -10) too, row 2 (z -20) in front.
+  // View-axis order is 2, 0, 1; distance from the eye (5, 16.2, 5) would draw row 1 first.
+  const orthographic = MathUtils.orthographicReverseZ(-30, 30, -10, 10, -50, 50).m;
+  const sortMetric = metricFor(orthographic);
+  assert.equal(sortMetric, 'projected-depth');
+  const cameraPosition: [number, number, number] = [0, 0, -15];
+  assert.deepEqual(sortedRows({ sortMetric, modelViewProjectionMatrix: orthographic, cameraPosition }), [2, 0, 1]);
+  assert.deepEqual(sortedRows({ sortMetric: 'camera-distance', modelViewProjectionMatrix: orthographic, cameraPosition }), [1, 0, 2]);
 });
 
 test('a camera-position-only change re-sorts under camera-distance, and only then', () => {

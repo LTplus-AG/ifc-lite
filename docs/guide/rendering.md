@@ -1689,7 +1689,9 @@ The workspace applies luma.gl #3619 (`depthConvention`) to `@luma.gl/splats@9.4.
 through `patches/@luma.gl__splats@9.4.2.patch` until an upstream release includes it.
 The same patch adds `sortMetric: 'camera-distance'`, which sorts splats back to front
 by distance from `cameraPosition`, KHR_gaussian_splatting's `cameraDistance` method.
-The adapter sets it on every renderer and reports `upstream: 'missing'` without it.
+The adapter uses it for perspective views and reports `upstream: 'missing'` without it.
+Orthographic views keep projected depth: they have no eye point, and their near plane
+can sit behind `cameraPosition`.
 The same patch adds an opt-in depth-interval hook (a proposal for upstream): a
 renderer built with `depthIntervalSamples` writes only the samples whose depth
 compares to a bound depth texture as requested (`greater`, or its complement

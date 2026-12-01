@@ -27,7 +27,17 @@ import type {
 import { shBasisCount, shWords } from './gaussian-pack.js';
 
 /** KHR_gaussian_splatting defines one sorting method, `cameraDistance`: back to front by distance to the camera. */
-export const SORT_METRIC = 'camera-distance';
+const SORT_METRIC = 'camera-distance';
+
+/**
+ * The spec's `cameraDistance` is defined for its `perspective` projection. An orthographic
+ * view has no eye point (its near plane can sit behind `cameraPosition`), and there
+ * projected depth is the exact back-to-front order. Orthographic: clip w ignores position.
+ */
+export function sortMetricFor(modelViewProjection: ArrayLike<number>): 'camera-distance' | 'projected-depth' {
+  const orthographic = modelViewProjection[3] === 0 && modelViewProjection[7] === 0 && modelViewProjection[11] === 0;
+  return orthographic ? 'projected-depth' : SORT_METRIC;
+}
 
 export const createLumaGaussianBackend: GaussianBackendFactory = async (raw, adapter, onError) => {
   const info = adapter?.info;
@@ -175,6 +185,7 @@ class LumaGaussianScene implements GaussianBackendScene {
       modelViewProjectionMatrix: camera.modelViewProjection,
       viewportSize: [target.width, target.height],
       cameraPosition: camera.cameraPosition,
+      sortMetric: sortMetricFor(camera.modelViewProjection),
       ...(interval && { depthInterval: { bound: this.wrap(interval.bound), compare: interval.compare } }),
     });
     const model = renderer.model;

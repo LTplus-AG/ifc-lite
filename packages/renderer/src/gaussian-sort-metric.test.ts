@@ -60,20 +60,14 @@ test('projected depth (upstream default) draws the edge splat last although it i
 });
 
 test('camera-distance sort follows KHR_gaussian_splatting cameraDistance, back to front', () => {
-  const expected = [0, 1, 2].sort((left, right) => distance(right, CAMERA) - distance(left, CAMERA));
-  assert.deepEqual(expected, [2, 1, 0]);
-  assert.deepEqual(sortedRows({ sortMetric: 'camera-distance' }), expected);
-});
-
-test('camera-distance order does not depend on the depth convention', () => {
+  // Distances 20, 17.5, 10. The depth convention only feeds projected depth, so it must not matter.
+  assert.deepEqual(sortedRows({ sortMetric: 'camera-distance' }), [2, 1, 0]);
   assert.deepEqual(sortedRows({ sortMetric: 'camera-distance', depthConvention: 'standard' }), [2, 1, 0]);
 });
 
 test('camera-distance is measured from the camera position, not the origin', () => {
-  const camera: [number, number, number] = [0, 0, -30];
-  const expected = [0, 1, 2].sort((left, right) => distance(right, camera) - distance(left, camera));
-  assert.deepEqual(expected, [1, 0, 2]);
-  assert.deepEqual(sortedRows({ sortMetric: 'camera-distance', cameraPosition: camera }), expected);
+  // From z = -30: row 1 is 25.8 away, row 0 is 20, row 2 is 10.
+  assert.deepEqual(sortedRows({ sortMetric: 'camera-distance', cameraPosition: [0, 0, -30] }), [1, 0, 2]);
 });
 
 test('a camera-position-only change re-sorts under camera-distance, and only then', () => {
@@ -88,8 +82,3 @@ test('a camera-position-only change re-sorts under camera-distance, and only the
     assert.equal(sorts, resorts, sortMetric);
   }
 });
-
-function distance(row: number, camera: readonly [number, number, number]): number {
-  const [x, y, z] = [POSITIONS[row * 3] - camera[0], POSITIONS[row * 3 + 1] - camera[1], POSITIONS[row * 3 + 2] - camera[2]];
-  return Math.sqrt(x * x + y * y + z * z);
-}

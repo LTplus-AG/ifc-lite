@@ -12,7 +12,7 @@ index 74ac68030eb8cc140385833d88a82fd96dbb7eb6..722f6bb9fb95c5006123c1bd9a8a8ecc
      clearColor?: [number, number, number, number];
      /** Optional final row count used to reserve one persistent progressively populated graph. */
 diff --git a/dist/index.cjs b/dist/index.cjs
-index 1b44b3289d9901e1fc82342e79a0df6496bb8e3c..1f403799c03b53a9fa6c20b13b8299af539fff45 100644
+index 1b44b3289d9901e1fc82342e79a0df6496bb8e3c..30941e2e22b0c8bba7a756e167ce0bf171e4b572 100644
 --- a/dist/index.cjs
 +++ b/dist/index.cjs
 @@ -168,7 +168,8 @@ var GPUSplatData = class {
@@ -359,7 +359,18 @@ index 1b44b3289d9901e1fc82342e79a0df6496bb8e3c..1f403799c03b53a9fa6c20b13b8299af
        return;
      }
      if (propertyName === "gaussianSupportRadius" || propertyName === "exposure" || propertyName === "toneMapping" || propertyName === "radiusScale" && this.props.screenSizeCutoffPixels <= 0 && typeof previousValue === "number" && previousValue >= 0 && typeof value === "number" && value >= 0 || (propertyName === "kernel2DSize" || propertyName === "maxScreenSpaceSplatSize") && this.props.screenSizeCutoffPixels <= 0 || propertyName === "viewportSize" && this.props.sortMode !== "tile" && this.props.screenSizeCutoffPixels <= 0) {
-@@ -3755,7 +3942,8 @@ var SplatRenderer = class {
+@@ -3747,6 +3934,10 @@ var SplatRenderer = class {
+     const requiresTileProjection = this.props.sortMode === "tile";
+     const tileColumns = Math.max(Math.ceil(this.props.viewportSize[0] / SPLAT_TILE_SIZE_PIXELS), 1);
+     const matrix = this.props.modelViewProjectionMatrix;
++    // ifc-lite KHR cameraDistance >>>
++    const byCameraDistance = this.props.sortMetric === "camera-distance";
++    const [cameraX, cameraY, cameraZ] = this.props.cameraPosition;
++    // <<< ifc-lite KHR cameraDistance
+     for (const [batchIndex, batch] of this.batches.entries()) {
+       const { positions, scales, rotations, colors, opacities } = batch.source;
+       const colorAlphaScale = colors instanceof Float32Array ? 1 : 1 / 255;
+@@ -3755,7 +3946,8 @@ var SplatRenderer = class {
          if (!acceptsSplatSemantic(this.props.semanticFilter, batch, batchRowIndex)) {
            continue;
          }
@@ -369,25 +380,24 @@ index 1b44b3289d9901e1fc82342e79a0df6496bb8e3c..1f403799c03b53a9fa6c20b13b8299af
          if (!Number.isFinite(opacity) || opacity < this.props.alphaCutoff) {
            continue;
          }
-@@ -3805,7 +3993,16 @@ var SplatRenderer = class {
+@@ -3805,7 +3997,15 @@ var SplatRenderer = class {
            const tileRow = Math.max(0, Math.floor(screenPositionY / SPLAT_TILE_SIZE_PIXELS));
            tileIndex = tileRow * tileColumns + tileColumn;
          }
 -        const depth = clipPositionW !== 0 ? clipPositionZ / clipPositionW : clipPositionZ;
-+        const projectedDepth = clipPositionW !== 0 ? clipPositionZ / clipPositionW : clipPositionZ;
 +        // ifc-lite KHR cameraDistance >>>
-+        const depth = this.props.sortMetric === "camera-distance"
-+          ? Math.sqrt(
-+              (positionX - this.props.cameraPosition[0]) ** 2 +
-+              (positionY - this.props.cameraPosition[1]) ** 2 +
-+              (positionZ - this.props.cameraPosition[2]) ** 2
-+            )
-+          : this.props.depthConvention === "reverse" ? -projectedDepth : projectedDepth;
++        let depth;
++        if (byCameraDistance) {
++          depth = Math.sqrt((positionX - cameraX) ** 2 + (positionY - cameraY) ** 2 + (positionZ - cameraZ) ** 2);
++        } else {
++          const projectedDepth = clipPositionW !== 0 ? clipPositionZ / clipPositionW : clipPositionZ;
++          depth = this.props.depthConvention === "reverse" ? -projectedDepth : projectedDepth;
++        }
 +        // <<< ifc-lite KHR cameraDistance
          let reference = cachedBatchReferences[batchRowIndex];
          if (reference) {
            reference.depth = depth;
-@@ -3920,6 +4117,11 @@ var SplatRenderer = class {
+@@ -3920,6 +4120,11 @@ var SplatRenderer = class {
      if (!this.model || !this.table) {
        return false;
      }
@@ -399,7 +409,7 @@ index 1b44b3289d9901e1fc82342e79a0df6496bb8e3c..1f403799c03b53a9fa6c20b13b8299af
      let drawSuccess = true;
      for (const run of this.drawRuns) {
        const batch = this.table.batches[run.batchIndex];
-@@ -3936,6 +4138,11 @@ var SplatRenderer = class {
+@@ -3936,6 +4141,11 @@ var SplatRenderer = class {
          splatSortedIndices: run.indexBuffer,
          splatSphericalHarmonics: ((_b = (_a = this.batches[run.batchIndex].sphericalHarmonics) == null ? void 0 : _a.data[0]) == null ? void 0 : _b.buffer) ?? this.placeholderSphericalHarmonicsBuffer
        });
@@ -659,7 +669,7 @@ index 04d6f844d1ec123a7d732e533ef5d137cf208078..d61c0f819fa1b55bd83c0959ea81c366
      setProps(props: Partial<SplatRendererProps>): void;
      /** Recomputes camera-dependent ordering and flushes managed uniforms before a render pass. */
 diff --git a/dist/splat-renderer.js b/dist/splat-renderer.js
-index bca4d1df87c1919d837be4698304941ccad2c897..9183419505689b4642efe13ef29476a41adb692d 100644
+index bca4d1df87c1919d837be4698304941ccad2c897..34651f85dfe9b1dfd4d3db7b6651906386141200 100644
 --- a/dist/splat-renderer.js
 +++ b/dist/splat-renderer.js
 @@ -11,6 +11,9 @@ import { acceptsSplatSemantic } from "./splat-filter.js";
@@ -791,7 +801,18 @@ index bca4d1df87c1919d837be4698304941ccad2c897..9183419505689b4642efe13ef29476a4
              return;
          }
          if (propertyName === 'gaussianSupportRadius' ||
-@@ -504,9 +570,9 @@ export class SplatRenderer {
+@@ -496,6 +562,10 @@ export class SplatRenderer {
+         const requiresTileProjection = this.props.sortMode === 'tile';
+         const tileColumns = Math.max(Math.ceil(this.props.viewportSize[0] / SPLAT_TILE_SIZE_PIXELS), 1);
+         const matrix = this.props.modelViewProjectionMatrix;
++        // ifc-lite KHR cameraDistance >>>
++        const byCameraDistance = this.props.sortMetric === 'camera-distance';
++        const [cameraX, cameraY, cameraZ] = this.props.cameraPosition;
++        // <<< ifc-lite KHR cameraDistance
+         for (const [batchIndex, batch] of this.batches.entries()) {
+             const { positions, scales, rotations, colors, opacities } = batch.source;
+             const colorAlphaScale = colors instanceof Float32Array ? 1 : 1 / 255;
+@@ -504,9 +574,9 @@ export class SplatRenderer {
                  if (!acceptsSplatSemantic(this.props.semanticFilter, batch, batchRowIndex)) {
                      continue;
                  }
@@ -803,25 +824,24 @@ index bca4d1df87c1919d837be4698304941ccad2c897..9183419505689b4642efe13ef29476a4
                      this.props.alphaScale;
                  if (!Number.isFinite(opacity) || opacity < this.props.alphaCutoff) {
                      continue;
-@@ -558,7 +624,16 @@ export class SplatRenderer {
+@@ -558,7 +628,15 @@ export class SplatRenderer {
                      const tileRow = Math.max(0, Math.floor(screenPositionY / SPLAT_TILE_SIZE_PIXELS));
                      tileIndex = tileRow * tileColumns + tileColumn;
                  }
 -                const depth = clipPositionW !== 0 ? clipPositionZ / clipPositionW : clipPositionZ;
-+                const projectedDepth = clipPositionW !== 0 ? clipPositionZ / clipPositionW : clipPositionZ;
 +                // ifc-lite KHR cameraDistance >>>
-+                const depth = this.props.sortMetric === 'camera-distance'
-+                  ? Math.sqrt(
-+                      (positionX - this.props.cameraPosition[0]) ** 2 +
-+                      (positionY - this.props.cameraPosition[1]) ** 2 +
-+                      (positionZ - this.props.cameraPosition[2]) ** 2
-+                    )
-+                  : this.props.depthConvention === 'reverse' ? -projectedDepth : projectedDepth;
++                let depth;
++                if (byCameraDistance) {
++                  depth = Math.sqrt((positionX - cameraX) ** 2 + (positionY - cameraY) ** 2 + (positionZ - cameraZ) ** 2);
++                } else {
++                  const projectedDepth = clipPositionW !== 0 ? clipPositionZ / clipPositionW : clipPositionZ;
++                  depth = this.props.depthConvention === 'reverse' ? -projectedDepth : projectedDepth;
++                }
 +                // <<< ifc-lite KHR cameraDistance
                  let reference = cachedBatchReferences[batchRowIndex];
                  if (reference) {
                      reference.depth = depth;
-@@ -681,6 +756,11 @@ export class SplatRenderer {
+@@ -681,6 +759,11 @@ export class SplatRenderer {
          if (!this.model || !this.table) {
              return false;
          }
@@ -833,7 +853,7 @@ index bca4d1df87c1919d837be4698304941ccad2c897..9183419505689b4642efe13ef29476a4
          let drawSuccess = true;
          for (const run of this.drawRuns) {
              const batch = this.table.batches[run.batchIndex];
-@@ -698,6 +778,11 @@ export class SplatRenderer {
+@@ -698,6 +781,11 @@ export class SplatRenderer {
                  splatSphericalHarmonics: this.batches[run.batchIndex].sphericalHarmonics?.data[0]?.buffer ??
                      this.placeholderSphericalHarmonicsBuffer
              });
@@ -1027,7 +1047,7 @@ index 6630501ec6e971174383bf8c2513ea2bfa359262..8ef9191805aa56bc653d4cc812d73d3f
    /** Color used when the graph opens its single default-framebuffer render pass. */
    clearColor?: [number, number, number, number];
 diff --git a/src/splat-renderer.ts b/src/splat-renderer.ts
-index e12c6dd98458f576a1dbea210d60f0d1ffb68a99..0bc753dbad295fb898e7d10414dc0e2edf57724a 100644
+index e12c6dd98458f576a1dbea210d60f0d1ffb68a99..5686ff5e1d732a66e79548d57e85bad07a8458cb 100644
 --- a/src/splat-renderer.ts
 +++ b/src/splat-renderer.ts
 @@ -11,6 +11,9 @@ import {
@@ -1225,25 +1245,35 @@ index e12c6dd98458f576a1dbea210d60f0d1ffb68a99..0bc753dbad295fb898e7d10414dc0e2e
        return;
      }
      if (
-@@ -777,7 +881,16 @@ export class SplatRenderer {
+@@ -702,6 +806,10 @@ export class SplatRenderer {
+     const requiresTileProjection = this.props.sortMode === 'tile';
+     const tileColumns = Math.max(Math.ceil(this.props.viewportSize[0] / SPLAT_TILE_SIZE_PIXELS), 1);
+     const matrix = this.props.modelViewProjectionMatrix;
++    // ifc-lite KHR cameraDistance >>>
++    const byCameraDistance = this.props.sortMetric === 'camera-distance';
++    const [cameraX, cameraY, cameraZ] = this.props.cameraPosition;
++    // <<< ifc-lite KHR cameraDistance
+ 
+     for (const [batchIndex, batch] of this.batches.entries()) {
+       const {positions, scales, rotations, colors, opacities} = batch.source;
+@@ -777,7 +885,15 @@ export class SplatRenderer {
            const tileRow = Math.max(0, Math.floor(screenPositionY / SPLAT_TILE_SIZE_PIXELS));
            tileIndex = tileRow * tileColumns + tileColumn;
          }
 -        const depth = clipPositionW !== 0 ? clipPositionZ / clipPositionW : clipPositionZ;
-+        const projectedDepth = clipPositionW !== 0 ? clipPositionZ / clipPositionW : clipPositionZ;
 +        // ifc-lite KHR cameraDistance >>>
-+        const depth = this.props.sortMetric === 'camera-distance'
-+          ? Math.sqrt(
-+              (positionX - this.props.cameraPosition[0]) ** 2 +
-+              (positionY - this.props.cameraPosition[1]) ** 2 +
-+              (positionZ - this.props.cameraPosition[2]) ** 2
-+            )
-+          : this.props.depthConvention === 'reverse' ? -projectedDepth : projectedDepth;
++        let depth: number;
++        if (byCameraDistance) {
++          depth = Math.sqrt((positionX - cameraX) ** 2 + (positionY - cameraY) ** 2 + (positionZ - cameraZ) ** 2);
++        } else {
++          const projectedDepth = clipPositionW !== 0 ? clipPositionZ / clipPositionW : clipPositionZ;
++          depth = this.props.depthConvention === 'reverse' ? -projectedDepth : projectedDepth;
++        }
 +        // <<< ifc-lite KHR cameraDistance
          let reference = cachedBatchReferences[batchRowIndex];
          if (reference) {
            reference.depth = depth;
-@@ -909,6 +1022,11 @@ export class SplatRenderer {
+@@ -909,6 +1025,11 @@ export class SplatRenderer {
      if (!this.model || !this.table) {
        return false;
      }
@@ -1255,7 +1285,7 @@ index e12c6dd98458f576a1dbea210d60f0d1ffb68a99..0bc753dbad295fb898e7d10414dc0e2e
      let drawSuccess = true;
      for (const run of this.drawRuns) {
        const batch = this.table.batches[run.batchIndex];
-@@ -927,6 +1045,11 @@ export class SplatRenderer {
+@@ -927,6 +1048,11 @@ export class SplatRenderer {
            this.batches[run.batchIndex].sphericalHarmonics?.data[0]?.buffer ??
            this.placeholderSphericalHarmonicsBuffer!
        });

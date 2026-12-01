@@ -95,7 +95,7 @@ export interface GaussianBackendScene {
 }
 
 export interface GaussianBackend {
-  /** True only when upstream sorts reverse-Z depth back to front (luma.gl #3619). */
+  /** True only when upstream orders splats back to front: reverse-Z (luma.gl #3619) and KHR `cameraDistance` sorting. */
   readonly upstreamReverseZ: boolean;
   /** True when upstream has the per-sample depth-interval hook the nearest-glass split needs (#8564). */
   readonly upstreamDepthInterval?: boolean;

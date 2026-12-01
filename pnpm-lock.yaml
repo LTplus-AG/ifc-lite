@@ -51,7 +51,7 @@ patchedDependencies:
     hash: 58a269f7cd35870b59e649d312f81e86d0df52e91dd91520b61c754bd93ec6c1
     path: patches/@a2ui__web_core@0.16.1.patch
   '@luma.gl/splats@9.4.2':
-    hash: 578d1f5ea90d21836c9cdf4aeb8b39f8cadd9fa1c5321fc3af09ba9c1433387a
+    hash: 62063d8da0f897f01d71589c2e5bab67e35eb0a4a096313aa2ca4a6c28883ea2
     path: patches/@luma.gl__splats@9.4.2.patch
   '@radix-ui/react-popover@1.1.23':
     hash: fe213643c8f6f0681916d1b1e8e6853f5c4f70f0b6b2b9a8f27de5eb8a3a2506
@@ -935,7 +935,7 @@ importers:
         version: 9.4.2
       '@luma.gl/splats':
         specifier: 9.4.2
-        version: 9.4.2(patch_hash=578d1f5ea90d21836c9cdf4aeb8b39f8cadd9fa1c5321fc3af09ba9c1433387a)(@luma.gl/webgpu@9.4.2(@luma.gl/core@9.4.2)(@luma.gl/shadertools@9.4.2(@luma.gl/core@9.4.2)))
+        version: 9.4.2(patch_hash=62063d8da0f897f01d71589c2e5bab67e35eb0a4a096313aa2ca4a6c28883ea2)(@luma.gl/webgpu@9.4.2(@luma.gl/core@9.4.2)(@luma.gl/shadertools@9.4.2(@luma.gl/core@9.4.2)))
       '@luma.gl/webgpu':
         specifier: 9.4.2
         version: 9.4.2(@luma.gl/core@9.4.2)(@luma.gl/shadertools@9.4.2(@luma.gl/core@9.4.2))
@@ -2533,7 +2533,7 @@ importers:
         version: 9.4.2
       '@luma.gl/splats':
         specifier: 9.4.2
-        version: 9.4.2(patch_hash=578d1f5ea90d21836c9cdf4aeb8b39f8cadd9fa1c5321fc3af09ba9c1433387a)(@luma.gl/webgpu@9.4.2(@luma.gl/core@9.4.2)(@luma.gl/shadertools@9.4.2(@luma.gl/core@9.4.2)))
+        version: 9.4.2(patch_hash=62063d8da0f897f01d71589c2e5bab67e35eb0a4a096313aa2ca4a6c28883ea2)(@luma.gl/webgpu@9.4.2(@luma.gl/core@9.4.2)(@luma.gl/shadertools@9.4.2(@luma.gl/core@9.4.2)))
       '@luma.gl/webgpu':
         specifier: 9.4.2
         version: 9.4.2(@luma.gl/core@9.4.2)(@luma.gl/shadertools@9.4.2(@luma.gl/core@9.4.2))
@@ -9200,7 +9200,7 @@ snapshots:
       '@math.gl/core': 4.1.0
       '@math.gl/types': 4.1.0
 
-  '@luma.gl/splats@9.4.2(patch_hash=578d1f5ea90d21836c9cdf4aeb8b39f8cadd9fa1c5321fc3af09ba9c1433387a)(@luma.gl/webgpu@9.4.2(@luma.gl/core@9.4.2)(@luma.gl/shadertools@9.4.2(@luma.gl/core@9.4.2)))':
+  '@luma.gl/splats@9.4.2(patch_hash=62063d8da0f897f01d71589c2e5bab67e35eb0a4a096313aa2ca4a6c28883ea2)(@luma.gl/webgpu@9.4.2(@luma.gl/core@9.4.2)(@luma.gl/shadertools@9.4.2(@luma.gl/core@9.4.2)))':
     dependencies:
       '@luma.gl/core': 9.4.2
       '@luma.gl/engine': 9.4.2(@luma.gl/core@9.4.2)(@luma.gl/shadertools@9.4.2(@luma.gl/core@9.4.2))

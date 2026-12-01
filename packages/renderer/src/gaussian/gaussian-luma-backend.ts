@@ -36,18 +36,14 @@ export const createLumaGaussianBackend: GaussianBackendFactory = async (raw, ada
   }
   // Returning true marks the error handled, so luma does not log it a second time.
   const device = new WebGPUDevice({ id: 'ifc-lite-gaussian-borrowed', onError: (error) => { onError(error); return true; } }, raw, adapter, info);
-  // The installed renderer must order reverse-Z depth back to front (luma.gl #3619,
-  // applied as patches/@luma.gl__splats@9.4.2.patch). Unpatched builds ignore the prop.
+  // The installed renderer must order reverse-Z depth back to front (luma.gl #3619) and
+  // sort by KHR_gaussian_splatting `cameraDistance`, both applied as
+  // patches/@luma.gl__splats@9.4.2.patch. Unpatched builds ignore the props.
   // The nearest-glass split also needs the depth-interval hook of that patch (#8564).
-  // Splats are ordered by KHR_gaussian_splatting `cameraDistance`, also from that patch.
   const probe = new SplatRenderer(device, { depthConvention: 'reverse', depthIntervalSamples: 4, sortMetric: SORT_METRIC });
-  const upstreamReverseZ = probe.props.depthConvention === 'reverse';
+  const upstreamReverseZ = probe.props.depthConvention === 'reverse' && probe.props.sortMetric === SORT_METRIC;
   const upstreamDepthInterval = probe.props.depthIntervalSamples === 4;
-  const upstreamCameraDistance = probe.props.sortMetric === SORT_METRIC;
   probe.destroy();
-  if (!upstreamCameraDistance) {
-    throw new GaussianSplatError('upstream-capability-missing', 'Installed @luma.gl/splats lacks camera-distance sorting (KHR_gaussian_splatting cameraDistance).');
-  }
   return { upstreamReverseZ, upstreamDepthInterval, createScene: () => new LumaGaussianScene(device, raw) };
 };
 

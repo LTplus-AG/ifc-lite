@@ -23,6 +23,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { useViewerStore } from '@/store';
 import { useActivityJournal } from '@/lib/activity/activity-journal';
 import { fixtureModel } from '@/test/store-fixture.js';
+import { waitFor } from '@/test/render.js';
 import { useIfcFederation } from './useIfcFederation.js';
 import { useIfcLoader } from './useIfcLoader.js';
 
@@ -326,7 +327,8 @@ it('#12217 Retry of a failed guarded composition re-composes without the caller\
   assert.ok(retry, 'the failure offers Retry');
 
   act(() => useViewerStore.getState().setError(null));
-  await act(async () => { retry(); await new Promise((resolve) => setTimeout(resolve, 50)); });
+  await act(async () => { retry(); });
+  await waitFor(() => useViewerStore.getState().error !== null, 'Retry re-composed and failed again');
 
   assert.equal(guardCalls, 2, 'the agent guard, written for the replaced scene, does not run on Retry');
   assert.match(useViewerStore.getState().error ?? '', /Federated IFCX loading failed/, 'Retry re-composed the same stack');

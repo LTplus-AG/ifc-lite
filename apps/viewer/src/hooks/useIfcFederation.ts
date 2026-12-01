@@ -34,6 +34,8 @@ import type { FiledProcessedModelRequest } from '@/lib/processed-model';
 import type { ModelLoadSource } from './ingest/processedModel.js';
 
 const refuseProcessedModel = async (): Promise<void> => { throw new Error('This federation was given no processed-model loader'); };
+/** A Retry button's re-run of a composition; a refusal it meets already showed its own error card. */
+const retryComposition = (run: () => Promise<void>) => () => { run().catch((error: unknown) => console.warn('[useIfc] composition retry refused:', error)); };
 
 /**
  * Hook providing multi-model federation operations
@@ -86,7 +88,7 @@ export function useIfcFederation(
   const refuseWhileWorkflowRuns = (retry: () => Promise<void>): void => {
     if (!isNativeWorkflowBusy()) return;
     const message = 'A workflow is running; wait or cancel it first';
-    reportError(message, 'workflow_busy', () => { retry().catch((error: unknown) => console.warn('[useIfc] composition retry refused:', error)); });
+    reportError(message, 'workflow_busy', retryComposition(retry));
     throw new Error(message);
   };
 
@@ -389,8 +391,7 @@ export function useIfcFederation(
       try { beforePrimaryReset(); } catch (error) { refusal = { error }; throw error; }
     });
     // A user's Retry re-composes the same files; the caller's one-shot guard described the scene it replaced.
-    const retryOperation = () => { loadFederatedIfcx(files).catch((error: unknown) => console.warn('[useIfc] composition retry refused:', error)); };
-    await loadFile(files[0], { kind: 'primary' }, { ifcxOverlays: overlays, beforePrimaryReset: guard, retryOperation });
+    await loadFile(files[0], { kind: 'primary' }, { ifcxOverlays: overlays, beforePrimaryReset: guard, retryOperation: retryComposition(() => loadFederatedIfcx(files)) });
     if (refusal) throw refusal.error;
   }, [loadFile]);
 

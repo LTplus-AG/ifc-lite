@@ -29,7 +29,7 @@
     "README.md"
   ],
   "dependencies": {
-    "tar": "^7.5.23"
+    "tar": "^8.0.0"
   },
   "devDependencies": {
     "@mergifyio/vitest": "^2026.11.8",

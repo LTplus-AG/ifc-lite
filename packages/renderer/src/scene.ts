@@ -93,6 +93,7 @@ import {
   INSTANCE_FLAG_HIDDEN,
 } from './instanced-render.js';
 import { translateInstanceRecord } from './scene-instance-translation.js';
+import { yieldToTask } from '@ifc-lite/data/yield';
 import { tombstoneInstanceRecords } from './instanced-tombstones.js';
 import { discardSceneGpuResourcesForRecovery, prepareSceneDeviceRecovery, repartitionHydratedRecoveryBucket, restoreSceneGpuResourcesAfterRecovery, type SceneDeviceRecoveryPreparation, type SceneRecoveryHost } from './scene-device-recovery.js';
 
@@ -121,18 +122,6 @@ export type { InstancedTemplateGPU } from './scene-instance-types.js';
 const EMPTY_INSTANCED_TEMPLATES: readonly InstancedTemplateGPU[] = [];
 
 export { computeFlushChunkEnd } from './scene-flush.js';
-
-/** Run `task` in a fresh macrotask with no timer clamp (see finalizeStreamingAsync). */
-function yieldTask(task: () => void): void {
-  const channel = new MessageChannel();
-  channel.port1.onmessage = () => {
-    // An open port keeps a Node process alive.
-    channel.port1.close();
-    channel.port2.close();
-    task();
-  };
-  channel.port2.postMessage(null);
-}
 
 export class Scene {
   private meshes: Mesh[] = [];
@@ -2122,7 +2111,7 @@ export class Scene {
             // setTimeout(0): nested timers clamp to >= 4 ms, idling a third of
             // every 8 ms slice; rAF and input still run between slices.
             if (performance.now() - chunkStart >= budgetMs) {
-              yieldTask(processChunk);
+              void yieldToTask().then(processChunk).catch(reject); // a throw from its own catch still settles
               return;
             }
           }

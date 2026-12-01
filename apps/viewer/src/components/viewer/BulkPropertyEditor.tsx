@@ -44,7 +44,7 @@ import {
 import { Separator } from '@/components/ui/separator';
 import { useViewerStore } from '@/store';
 import { canMutateData, mutationDenialKey, dataMutationPermissionForModels } from '@/store/mutation-permission';
-import { PropertyValueType } from '@ifc-lite/data';
+import { PropertyValueType, yieldForPaint } from '@ifc-lite/data';
 import {
   BulkQueryEngine,
   type BulkAction,
@@ -310,7 +310,7 @@ export function BulkPropertyEditor(props: ToolDialogProps) {
     const acceptsResults = () => ownsOperation() && runTargets.isCurrent();
     const activity = startBulkOperationActivity(controller, executeAbortRef, executeCancelRef, t);
 
-    await new Promise(r => setTimeout(r, 0));
+    await yieldForPaint();
 
     try {
       const ids = targetSource === 'query'

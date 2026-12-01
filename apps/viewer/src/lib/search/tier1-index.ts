@@ -6,7 +6,7 @@
  * Tier-1 search index — a per-model inverted token index built AFTER
  * the IFC load completes (triggered by useSearchIndex once the store
  * is present). Zero work on the load hot path; the build itself yields
- * to the event loop every `chunkSize` rows via MessageChannel so a
+ * to the event loop every `chunkSize` rows (`yieldToEventLoop`) so a
  * 4M-entity index never blocks input.
  *
  * Tier-1 replaces the Tier-0 linear scan transparently for any model
@@ -24,6 +24,7 @@
  */
 
 import type { IfcDataStore } from '@ifc-lite/parser';
+import { yieldToEventLoop } from '@ifc-lite/data';
 import type { SearchResult, MatchField } from './tier0-scan.js';
 import { tokenizeSearchText } from './search-tokens.js';
 import { SCORE, prepareSearchQuery, resolveModelMatches, substringMatches, type SearchQuery } from './search-match.js';
@@ -77,37 +78,6 @@ const DEFAULT_CHUNK_SIZE = 20_000;
 // Scores and the match rule are shared with Tier-0 (search-match.ts).
 
 const tokenize = tokenizeSearchText;
-
-/** Yield control back to the event loop between chunks.
- *
- *  Mirrors the pattern used by `packages/parser/src/columnar-parser.ts`
- *  but closes the MessageChannel ports in the fallback path — an unclosed
- *  port keeps Node's event loop alive and hangs the test runner on
- *  shutdown. `scheduler.yield` (when present) and `setImmediate` (Node)
- *  don't have this problem.
- */
-function yieldToEventLoop(): Promise<void> {
-  const maybeScheduler = (globalThis as typeof globalThis & {
-    scheduler?: { yield?: () => Promise<void> };
-  }).scheduler;
-  if (typeof maybeScheduler?.yield === 'function') {
-    return maybeScheduler.yield();
-  }
-  if (typeof setImmediate === 'function') {
-    return new Promise<void>((resolve) => {
-      setImmediate(() => resolve());
-    });
-  }
-  return new Promise<void>((resolve) => {
-    const channel = new MessageChannel();
-    channel.port1.onmessage = () => {
-      channel.port1.close();
-      channel.port2.close();
-      resolve();
-    };
-    channel.port2.postMessage(null);
-  });
-}
 
 /**
  * Build a Tier-1 index over one model. Runs on the main thread but yields

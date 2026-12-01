@@ -28,6 +28,7 @@ import { publishCompareResult, isUncachedCompareResult } from '@/lib/compare/pub
 import { prepareComparison } from '@/lib/compare/run-comparison';
 import { buildAtCurrentVersion } from '@/lib/compare/versionedBuild';
 import { isCurrentFor, readGeometryContentVersion, type BuiltPair } from './compare/comparePairCache';
+import { yieldForPaint } from '@ifc-lite/data';
 
 // Re-exported so existing consumers (`useCompare.test.ts`) see no change —
 // the cache key itself moved to `compare/comparePairCache.ts` for the
@@ -162,7 +163,7 @@ export function useCompare() {
     store.setCompareRunning(true);
     // Yield a frame so the "Comparing..." state paints before the (sync,
     // potentially heavy) fingerprint extraction blocks the main thread.
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await yieldForPaint();
 
     try {
       if (!stillWanted()) return;

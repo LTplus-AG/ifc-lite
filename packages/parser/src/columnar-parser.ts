@@ -24,7 +24,6 @@ import { readOccurrenceQuantities } from './current-occurrence-quantities.js';
 import type { MetadataReadView } from './effective-metadata-record.js';
 import { prepareColumnarEntities, type ColumnarEntityInput } from './columnar-entity-preparation.js';
 import type { DropCensus } from './drop-census.js';
-import { yieldToEventLoop } from './yield-to-event-loop.js';
 import {
     StringTable,
     EntityTableBuilder,
@@ -33,6 +32,7 @@ import {
     RelationshipGraphBuilder,
     RelationshipType,
     createLogger,
+    yieldToEventLoop,
 } from '@ifc-lite/data';
 import type { SpatialHierarchy, QuantityTable, PropertySet, QuantitySet, IfcStoreBase, DerivedEntities } from '@ifc-lite/data';
 import { BufferEntitySource } from './entity-source.js';

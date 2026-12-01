@@ -15,6 +15,7 @@ import type { IfcxFile } from '@ifc-lite/ifcx';
 import { diffLayerStacks } from '@ifc-lite/merge';
 import type { StackDiff } from '@ifc-lite/merge';
 import type { LayerAuthorKind, LayerStackEntry } from '@/store/slices/layerStackSlice';
+import { yieldForPaint } from '@ifc-lite/data';
 
 /** Federation-parser layer shape we consume (subset of `IfcxLayer`). */
 export interface FederationLayerLike {
@@ -77,7 +78,7 @@ export async function computeLayerContribution(
   const index = stack.findIndex((entry) => entry.id === layerId);
   if (index < 0) return null;
   // Yield so the busy state paints before the synchronous fold.
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  await yieldForPaint();
   const files = stack.map((entry) => entry.file);
   await initDiff();
   return diffLayerStacks(files.slice(0, index), files.slice(0, index + 1));

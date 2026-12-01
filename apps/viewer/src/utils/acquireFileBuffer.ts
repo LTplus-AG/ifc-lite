@@ -18,6 +18,8 @@
  * or `fetch`.
  */
 
+import { yieldToTask } from '@ifc-lite/data';
+
 // `STREAM_SAB_THRESHOLD` lives in `ifcConfig`, but importing that module
 // eagerly drags in `import.meta.env.*` (Vite-only) and breaks Node-based
 // unit tests. We dereference it lazily inside the public `acquireFileBuffer`
@@ -26,16 +28,6 @@
 
 /** Bytes copied between returns to the event loop while streaming a large file into its buffer. */
 export const READ_YIELD_BYTES = 8 * 1024 * 1024;
-
-/** One macrotask turn without timer clamping (setTimeout nests to >= 4 ms). */
-function yieldToEventLoop(): Promise<void> {
-  if (typeof MessageChannel === 'undefined') return new Promise((resolve) => setTimeout(resolve, 0));
-  return new Promise((resolve) => {
-    const channel = new MessageChannel();
-    channel.port1.onmessage = () => { channel.port1.close(); resolve(); };
-    channel.port2.postMessage(null);
-  });
-}
 
 export interface AcquiredBuffer {
   /**
@@ -111,7 +103,7 @@ export async function __acquireFileBufferWithThreshold(
       sinceYield += value.byteLength;
       if (sinceYield >= READ_YIELD_BYTES) {
         sinceYield = 0;
-        await yieldToEventLoop();
+        await yieldToTask();
       }
     }
   } finally {

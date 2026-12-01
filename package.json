@@ -79,6 +79,7 @@
     "check:csv-escapers": "node scripts/check-csv-escaper-copies.mjs",
     "check:step-escapers": "node scripts/check-step-escaper-copies.mjs",
     "check:rtc-frame-copies": "node scripts/check-rtc-frame-copies.mjs",
+    "check:yield-copies": "node scripts/check-yield-copies.mjs",
     "check:vitest-timeout-audit": "git ls-files -z '*.test.ts' '*.test.tsx' | xargs -0 node scripts/lib/vitest-timeout-audit.mjs --summary-only",
     "check:api-surface": "node scripts/check-api-surface.mjs",
     "check:rust-semver": "node scripts/check-rust-semver.mjs",

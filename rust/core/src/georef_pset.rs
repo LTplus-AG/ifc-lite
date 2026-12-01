@@ -159,9 +159,10 @@ impl GeoRefExtractor {
         let mut georef = GeoReference::new();
         // `ePSet_ProjectedCRS`, else `ePSet_GeographicCRS` for a rigid operation only: a geographic set is
         // lon/lat and never places a conversion set (TS `georefPsetsInUse`).
-        let geographic = rigid && found.projected_crs.is_none() && found.geographic_crs.is_some();
+        let geographic_crs = found.geographic_crs.filter(|_| rigid && found.projected_crs.is_none());
+        let geographic = geographic_crs.is_some();
         let mut crs = PsetCrs::default();
-        if let Some(crs_id) = found.projected_crs.or(found.geographic_crs.filter(|_| rigid)) {
+        if let Some(crs_id) = found.projected_crs.or(geographic_crs) {
             let crs_entity = decoder.decode_by_id(crs_id)?;
             crs = Self::parse_pset_crs(decoder, &crs_entity, geographic, &mut georef);
         }

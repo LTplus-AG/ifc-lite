@@ -11752,7 +11752,8 @@ export const operationContracts: readonly OperationContract[] = [
       "properties": {
         "value": {
           "type": "string",
-          "maxLength": 1000000
+          "maxLength": 1000000,
+          "pattern": "\\S"
         }
       },
       "required": [

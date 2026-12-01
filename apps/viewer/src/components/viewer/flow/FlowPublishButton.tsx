@@ -34,7 +34,7 @@ function storedAuthor(): string {
   // Blocked storage throws (e.g. a SecurityError); an unreadable author name
   // must not fail the whole publish.
   try {
-    return window.localStorage.getItem(AUTHOR_STORAGE_KEY) || 'viewer-user';
+    return window.localStorage.getItem(AUTHOR_STORAGE_KEY)?.trim() || 'viewer-user';
   } catch {
     return 'viewer-user';
   }

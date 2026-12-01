@@ -464,8 +464,9 @@ The Rust `.bos` writer (feature `parquet-bos`) adds two columns to
   (they cut, not build), when the entity has no placed geometry (a type
   without occurrences included), or when its meshes are all unexportable
   (non-finite values, broken indices), have no plan area (a vertical
-  surface without thickness) or project only to slivers under 0.5 mm. Elements with meshes but no footprint are counted in
-  `Metadata.json` `footprints.warnings`.
+  surface without thickness) or project only to slivers under 0.5 mm.
+  Elements with meshes but no footprint are counted in `Metadata.json`
+  `footprints.warnings`.
 - `FootprintBbox`: its `{xmin, ymin, xmax, ymax}` struct.
 
 The table then carries GeoParquet 1.1 `geo` metadata, so GeoParquet readers

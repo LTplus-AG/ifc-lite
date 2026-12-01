@@ -460,12 +460,11 @@ The Rust `.bos` writer (feature `parquet-bos`) adds two columns to
 - `Footprint`: each element's outline seen from above, as a WKB
   MultiPolygon (2D, OGC-valid), one part or several. The `geo` metadata
   lists `MultiPolygon` as the only geometry type, so GDAL writes the
-  column to GeoPackage without `-nlt PROMOTE_TO_MULTI`. Null for openings (they cut, not build),
-  when the entity has no placed geometry (a type without occurrences
-  included), or when its meshes are
-  all unexportable (non-finite values, broken indices), have no plan area
-  (a vertical surface without thickness) or project only to slivers under
-  0.5 mm. Elements with meshes but no footprint are counted in
+  column to GeoPackage without `-nlt PROMOTE_TO_MULTI`. Null for openings
+  (they cut, not build), when the entity has no placed geometry (a type
+  without occurrences included), or when its meshes are all unexportable
+  (non-finite values, broken indices), have no plan area (a vertical
+  surface without thickness) or project only to slivers under 0.5 mm. Elements with meshes but no footprint are counted in
   `Metadata.json` `footprints.warnings`.
 - `FootprintBbox`: its `{xmin, ymin, xmax, ymax}` struct.
 

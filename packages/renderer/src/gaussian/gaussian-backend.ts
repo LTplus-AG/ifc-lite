@@ -8,7 +8,7 @@
  * world coordinates relative to the layer's RTE anchor.
  *
  * #9018: the heavy columns live only on the GPU. The CPU keeps just what the
- * upstream depth sort and the centre clip read (`GaussianSortColumns`).
+ * upstream camera-distance sort and the centre clip read (`GaussianSortColumns`).
  */
 export interface GaussianPackedLayout {
   readonly rows: number;
@@ -95,7 +95,7 @@ export interface GaussianBackendScene {
 }
 
 export interface GaussianBackend {
-  /** True only when upstream sorts reverse-Z depth back to front (luma.gl #3619). */
+  /** True only when upstream orders splats back to front: reverse-Z (luma.gl #3619) and KHR `cameraDistance` sorting. */
   readonly upstreamReverseZ: boolean;
   /** True when upstream has the per-sample depth-interval hook the nearest-glass split needs (#8564). */
   readonly upstreamDepthInterval?: boolean;

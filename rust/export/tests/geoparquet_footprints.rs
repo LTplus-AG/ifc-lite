@@ -23,7 +23,8 @@ use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 use serde_json::Value;
 
 #[path = "../src/test_support.rs"]
-#[allow(dead_code, unused_macros)]
+#[allow(dead_code)]
+#[macro_use]
 mod test_support;
 #[path = "support/wkb.rs"]
 mod wkb;
@@ -87,9 +88,7 @@ fn footprints(ifc: &[u8]) -> (Vec<(u32, Vec<Polygon>)>, Value) {
 
 #[test]
 fn bridge_footprints_are_ogc_valid_in_map_coordinates() {
-    let Some(ifc) = test_support::fixture_opt("buildingsmart/Infra-Bridge.ifc") else {
-        return;
-    };
+    let ifc = fixture_or_skip!("buildingsmart/Infra-Bridge.ifc");
     let (rows, meta) = footprints(&ifc);
     assert_eq!(meta["footprints"]["crs"], "EPSG:32760");
     assert!(rows.len() > 40, "{} footprints", rows.len());
@@ -113,9 +112,7 @@ fn bridge_footprints_are_ogc_valid_in_map_coordinates() {
 /// that CRS; before, the frame did not resolve and they were local metres.
 #[test]
 fn openroads_map_zone_code_is_the_footprint_crs() {
-    let Some(ifc) = test_support::fixture_opt("AB22.ifc") else {
-        return;
-    };
+    let ifc = fixture_or_skip!("AB22.ifc");
     let (rows, meta) = footprints(&ifc);
     assert_eq!(meta["footprints"]["crs"], "EPSG:32119", "{meta}");
     assert!(!rows.is_empty());

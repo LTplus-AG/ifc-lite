@@ -7,6 +7,7 @@
 
 use super::GeometryRouter;
 use crate::coord_is_large;
+use crate::processors::structural_edge::{self, EDGE_TYPES};
 use crate::representation::{is_drawing_camera_annotation, product_shape, Select};
 use ifc_lite_core::{is_geometry_job, DecodedEntity, EntityDecoder, IfcType, RtcVerdict};
 
@@ -230,7 +231,7 @@ impl GeometryRouter {
             }
             // Structural topology; edges reach here only from a member's `Edge` rep (#12087).
             IfcType::IfcFaceSurface | IfcType::IfcAdvancedFace => self.face_first_vertex(item, decoder),
-            IfcType::IfcEdge | IfcType::IfcEdgeCurve | IfcType::IfcOrientedEdge => crate::processors::structural_edge::first_vertex(item, decoder),
+            _ if EDGE_TYPES.contains(&item.ifc_type) => structural_edge::first_vertex(item, decoder),
             _ => None,
         }
     }

@@ -50,8 +50,9 @@ impl IfcEdgeProcessor {
         entity: &DecodedEntity,
         decoder: &mut EntityDecoder,
         quality: crate::TessellationQuality,
+        rtc_file_units: Option<(f64, f64, f64)>,
     ) -> Result<EdgePlan> {
-        lower_member_edge(entity, decoder, quality, None, None, TUBE_HALF_WIDTH_M)
+        lower_member_edge(entity, decoder, quality, rtc_file_units, None, TUBE_HALF_WIDTH_M)
     }
 }
 
@@ -84,17 +85,18 @@ pub(crate) fn lower_member_edge(
 /// `EdgeStart` point, through `IfcOrientedEdge.EdgeElement`. The RTC vote and
 /// the rebase probe read it; orientation does not matter to either.
 pub(crate) fn first_vertex(edge: &DecodedEntity, decoder: &mut EntityDecoder) -> Option<(f64, f64, f64)> {
-    let mut edge = edge.clone();
+    let mut underlying;
+    let mut edge = edge;
     for _ in 0..MAX_EDGE_REFERENCE_DEPTH {
         if edge.ifc_type != IfcType::IfcOrientedEdge {
             if !edge.ifc_type.is_subtype_of(IfcType::IfcEdge) {
                 return None;
             }
-            let point = resolve_vertex_point(&edge, slot::IfcEdge::EDGE_START.index(), decoder).ok()?;
-            return Some((point.x, point.y, point.z));
+            let vertex = decoder.decode_by_id(edge.get_ref(slot::IfcEdge::EDGE_START.index())?).ok()?;
+            return decoder.get_cartesian_point_fast(vertex.get_ref(slot::IfcVertexPoint::VERTEX_GEOMETRY.index())?);
         }
-        let id = edge.get_ref(slot::IfcOrientedEdge::EDGE_ELEMENT.index())?;
-        edge = decoder.decode_by_id(id).ok()?;
+        underlying = decoder.decode_by_id(edge.get_ref(slot::IfcOrientedEdge::EDGE_ELEMENT.index())?).ok()?;
+        edge = &underlying;
     }
     None
 }
@@ -110,7 +112,7 @@ impl GeometryProcessor for IfcEdgeProcessor {
         quality: crate::TessellationQuality, rtc_file_units: Option<(f64, f64, f64)>)
         -> Option<crate::Result<crate::program::OwnedConstructor>> {
         use crate::program::constructor::Constructor;
-        Some(lower_member_edge(entity, decoder, quality, rtc_file_units, None, TUBE_HALF_WIDTH_M).map(|plan| crate::program::OwnedConstructor::new(Constructor::Edge(plan))))
+        Some(self.lower(entity, decoder, quality, rtc_file_units).map(|plan| crate::program::OwnedConstructor::new(Constructor::Edge(plan))))
     }
 
     fn process(
@@ -120,7 +122,7 @@ impl GeometryProcessor for IfcEdgeProcessor {
         _schema: &IfcSchema,
         quality: crate::TessellationQuality,
     ) -> Result<Mesh> {
-        Ok(self.lower(entity, decoder, quality)?.evaluate())
+        Ok(self.lower(entity, decoder, quality, None)?.evaluate())
     }
 
     fn supported_types(&self) -> Vec<IfcType> {

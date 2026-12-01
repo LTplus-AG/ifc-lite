@@ -2,7 +2,7 @@
 
 REST client for [buildingSMART BCF API](https://github.com/buildingSMART/BCF-API) (OpenCDE) servers. Connects to a BCF server, authenticates via OAuth2, and pulls projects, topics, comments and viewpoints into the [`@ifc-lite/bcf`](https://www.npmjs.com/package/@ifc-lite/bcf) in-memory model — so server-hosted topics flow through the same code paths as imported `.bcfzip` files.
 
-Works in the browser and in Node (uses the global `fetch`; injectable for tests). Implements the BCF API 2.1 routes.
+Works in the browser and in Node (uses the global `fetch`; injectable for tests). Speaks BCF API 3.0 and 2.1, negotiated per server.
 
 ## Install
 
@@ -20,11 +20,12 @@ import {
   fetchProjectAsBCF,
 } from '@ifc-lite/bcf-api';
 
-// Normalizes the address and fetches `/auth`. Vendors tell users to enter the
-// bare space or instance URL (BIMcollab: https://myspace.bimcollab.com) while
-// serving the API under a path, so a pathless address also gets tried at
-// `/bcf`; `baseUrl` below is whichever one answered.
-const { baseUrl, authInfo } = await discoverBcfService({
+// Normalizes the address, negotiates the BCF API version and fetches `/auth`.
+// Vendors tell users to enter the bare space or instance URL (BIMcollab:
+// https://myspace.bimcollab.com) while serving the API under a path, so a
+// pathless address also gets tried at `/bcf`; `baseUrl` below is whichever
+// one answered.
+const { baseUrl, version, authInfo } = await discoverBcfService({
   baseUrl: 'https://example.com/bcf',
 });
 
@@ -37,6 +38,7 @@ const token = await requestPasswordToken({
 
 const client = new BcfApiClient({
   baseUrl,
+  version,
   getAccessToken: () => token.access_token,
 });
 
@@ -47,6 +49,18 @@ const { project, warnings } = await fetchProjectAsBCF(client, projects[0].projec
 ```
 
 `fetchProjectAsBCF` pages the topics collection (`$top`/`$skip`), fetches each topic's comments and viewpoints concurrently, resolves viewpoint components (inline or via the `/selection`, `/coloring`, `/visibility` subresources), and downloads snapshots. Non-authentication per-item failures (one topic's details, a components resource, a snapshot) degrade to entries in `warnings`; authentication failures (401) and an unreachable topics collection reject the whole pull.
+
+## BCF API 3.0 and 2.1
+
+`discoverBcfService` picks the version per server and returns it as `version`; pass it to every `BcfApiClient` for that server. `negotiateBcfVersion({ baseUrl })` does the same on its own, for callers that resolve the base URL some other way. It reads the server's `{base}/versions` and the Foundation API's `/foundation/versions` (beside a trailing `/bcf`, else at the origin), and picks 3.0 when either lists it for this base and that Foundation listing names the Foundation API itself, since 3.0 signs in through it. With a given `version: '3.0'`, a pathless address resolves to `/bcf`, because the Foundation `/auth` answers alike for every candidate. A server that lists neither version, or nothing at all, gets 2.1. Both listings are public, so negotiation sends no credentials.
+
+Every client method has the same signature on both versions. What differs on 3.0:
+
+- `getAuthInfo` and `getCurrentUser` read the Foundation API (`/foundation/{version}/auth`, `/current-user`) instead of `/bcf/2.1/...`. The Foundation version comes from `/foundation/versions` (beside a trailing `/bcf`, then at the origin) and falls back to `1.0`. A relocated Foundation `api_base_url` is followed on the same origin, or over https to another one.
+- `getExtensions` returns 3.0's `users` under 2.1's `user_id_type` as well, and the reverse on 2.1, so callers read either name.
+- Topics carry `server_assigned_id` (mapped to `BCFTopic.serverAssignedId`); comments carry no `reply_to_comment_guid`.
+
+Not covered on either version: 3.0's `files_information`, topic files, documents, document references, related topics and events services, and viewpoint bitmaps. The client never called the 2.1 equivalents either. Topic and comment creates send no `guid`, so the server assigns one; 3.0 would also accept a proposed one, which this client does not send. Viewpoint creates do send one: `viewpointToApi` writes the viewpoint's own `guid`, so a comment's `viewpoint_guid` can point at it. BCF API 3.0 defines that field and answers 409 when the GUID is taken. 2.1's viewpoint POST does not define it, so a 2.1 server may assign its own; the created viewpoint in the response carries the GUID to use.
 
 ### Servers that ignore `$skip`
 

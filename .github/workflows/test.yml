@@ -202,13 +202,20 @@ jobs:
       # changesets, and Release runs once per push, on its tip. So a push that
       # carries a Version Packages commit AND a pending changeset publishes
       # nothing: a stale version PR squashed onto a main that gained a
-      # changeset since its last refresh, or a changeset entry landing in the
-      # same queue push as the version PR (up to five entries land at once).
+      # changeset since its last refresh, or a version commit landing with a
+      # changeset it did not consume.
       #
       # The base is therefore the start of what can land in ONE push: on
       # merge_group the CURRENT main tip, fetched here (entries ahead of this
       # one are not on main yet and may land with it); on push, the commit
-      # main moved from; on a PR, the merge ref's parent. A failing entry is
+      # main moved from; on a PR, the merge ref's parent. EXCEPT on a queue
+      # PR (`mergify/merge-queue/*`, `queue/*`): Mergify lands ONE entry per
+      # push, so the base is the entries stacked ahead of this one, the
+      # queue head's first parent (`--queue-ref`; see the script header: all
+      # 51 queue failures of 2026-11-24..12-01 were an ordinary changeset PR
+      # stacked behind the version PR, none a hazard). These prefixes match
+      # QUEUE_REF_PREFIXES in the script; a miss leaves `<head>^1` unfetched
+      # and the script exits 2, the closed direction. A failing entry is
       # kicked from the queue, and a failing PR cannot be queued (the
       # aggregate is required).
       #
@@ -229,7 +236,10 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
+          QUEUE=()
           case "${EVENT}" in
             merge_group)
               git fetch --no-tags --depth=1 origin refs/heads/main
@@ -238,13 +248,18 @@ jobs:
               git fetch --no-tags --depth=1 origin "${BEFORE}"
               BASE="${BEFORE}"; CONTEXT=push ;;
             *)
-              BASE=HEAD~1; CONTEXT=merge ;;
+              BASE=HEAD~1; CONTEXT=merge
+              case "${HEAD_REF}" in
+                mergify/merge-queue/*|queue/*)
+                  git fetch --no-tags --depth=2 origin "${HEAD_SHA}"
+                  QUEUE=(--queue-ref "${HEAD_REF}" --queue-head "${HEAD_SHA}") ;;
+              esac ;;
           esac
           if [ "${EVENT}" = push ]; then
             node scripts/check-release-late-changesets.mjs --context "${CONTEXT}" --base "${BASE}" \
               || echo "Late-changeset gate reported on push (annotation above); not failing 'changes' so the lanes still run."
           else
-            node scripts/check-release-late-changesets.mjs --context "${CONTEXT}" --base "${BASE}"
+            node scripts/check-release-late-changesets.mjs --context "${CONTEXT}" --base "${BASE}" "${QUEUE[@]}"
           fi
       # PRE-MERGE PUBLISH GUARDS (scripts/check-publish-guards.mjs): a published
       # package with a `catalog:` spec pnpm-workspace.yaml cannot resolve
@@ -994,13 +1009,19 @@ jobs:
       - name: Verify committed wasm types are in sync
         if: needs.changes.outputs.wasm_prebuilt != 'true'
         run: |
-          dts="packages/wasm/pkg/ifc-lite.d.ts packages/wasm/pkg-diff/ifc-lite-diff.d.ts packages/wasm/pkg-rhino/ifc-lite-rhino.d.ts"
+          dts="packages/wasm/pkg/ifc-lite.d.ts packages/wasm/pkg-diff/ifc-lite-diff.d.ts packages/wasm/pkg-rhino/ifc-lite-rhino.d.ts packages/wasm/pkg-geoparquet/ifc-lite-geoparquet.d.ts"
           if ! git diff --quiet -- $dts; then
             echo "::error::Committed wasm types are out of sync with the Rust source. Run 'bash scripts/build-wasm.sh' and commit the regenerated declarations shown below ($dts)."
             git diff -- $dts
             exit 1
           fi
           echo "✅ committed wasm types match the Rust source"
+
+      # A caught import returning an externref leaks a table slot whenever JS
+      # throws (wasm-bindgen#5493); see rust/wasm-bindings/src/js_catch.rs.
+      - name: No leaking caught imports in the wasm glue
+        if: needs.changes.outputs.wasm_prebuilt != 'true'
+        run: node scripts/check-wasm-catch-imports.mjs
 
       # The generated IFCX imported-geometry kernel must match the Rust crate it
       # is built from. Regenerates into a temp dir and diffs; not a build gate for
@@ -1110,13 +1131,14 @@ jobs:
           name: build-output
           # Downstream packed-package checks, actual-WASM diff tests and the
           # CLI/MCP .3dm export need the geometry runtime and the independent
-          # diff and Rhino payloads.
+          # diff, Rhino and GeoParquet payloads.
           path: |
             packages/*/dist
             packages/*/wasm
             packages/*/pkg
             packages/*/pkg-diff
             packages/*/pkg-rhino
+            packages/*/pkg-geoparquet
           retention-days: 1
           if-no-files-found: error
 
@@ -1276,8 +1298,11 @@ jobs:
         run: |
           set -euo pipefail
           sdk="$RUNNER_TEMP/usd-brep"
+          # The SDK pin lives in CMakeLists.txt; CMake rejects any other checkout.
+          revision=$(sed -n 's/^set(IFCLITE_SMLIB_REVISION \([0-9a-f]\{40\}\))$/\1/p' native/smlib-adapter/CMakeLists.txt)
+          test -n "$revision" || { echo "::error::no IFCLITE_SMLIB_REVISION in native/smlib-adapter/CMakeLists.txt"; exit 1; }
           git init -q "$sdk"
-          git -C "$sdk" fetch -q --depth 1 https://github.com/NVIDIA-Omniverse/usd-brep.git c9c5979f04cea8c38213004d4f04df0dcfb40d05
+          git -C "$sdk" fetch -q --depth 1 https://github.com/NVIDIA-Omniverse/usd-brep.git "$revision"
           git -C "$sdk" checkout -q FETCH_HEAD
           python3 -m venv "$RUNNER_TEMP/smlib-tools"
           "$RUNNER_TEMP/smlib-tools/bin/pip" install -q cmake==3.31.6 ninja==1.11.1.4
@@ -2006,6 +2031,10 @@ jobs:
         run: node scripts/check-float-sort-comparators.mjs
       - name: Check for new raw entity enumeration
         run: node scripts/check-raw-entity-enumeration.mjs
+      - name: Check viewer parser calls stay on the single load path
+        run: node scripts/check-single-load-path.mjs
+      - name: Check for hand-rolled federation id arithmetic
+        run: node scripts/check-federation-id-math.mjs
       - name: Check perf-flag registry and global-read ratchet
         run: node scripts/check-perf-flags.mjs
       # AGENTS.md has asked for TypeScript modules under ~400 lines since long
@@ -2031,6 +2060,10 @@ jobs:
       # Totals ratchet down as styling migrates to tokens and primitives.
       - name: Check UI style drift ratchet
         run: node scripts/check-ui-drift.mjs
+      # #12211: `as any` and `@ts-ignore` are banned outright; `as unknown as`,
+      # written `any` and error-swallowing catches are totals that may only fall.
+      - name: Check TypeScript escape-hatch ratchet
+        run: node scripts/check-ts-escape-hatches.mjs
       - name: Check for hardcoded viewer UI literals
         run: node scripts/check-i18n-literals.mjs
       # Five favicon variants sat in apps/viewer/public unreferenced for
@@ -2438,12 +2471,13 @@ jobs:
             scripts/check-collab-room-model-target.test.mjs \
             scripts/check-css-vars.test.mjs \
             scripts/check-csv-escaper-copies.test.mjs \
+            scripts/check-federation-id-math.test.mjs \
             scripts/check-float-sort-comparators.test.mjs \
             scripts/check-i18n-literals.test.mjs \
             scripts/check-icon-button-adoption.test.mjs \
             scripts/check-isolate-expansion-routing.test.mjs \
-            scripts/check-jsx-a11y.test.mjs \
             scripts/check-lint-ran.test.mjs \
+            scripts/check-lint-ratchets.test.mjs \
             scripts/check-loader-hook-specifier-match.test.mjs \
             scripts/check-module-size.test.mjs \
             scripts/check-operation-refusals.test.mjs \
@@ -3496,8 +3530,9 @@ jobs:
           RUST_CI_CACHE_HIT: ${{ env.CARGO_TARGET_DIR != '' && 'warm-target' || steps.retained_cache.outputs.cache-hit }}
         run: |
           BUILD_RETAINED=1 node scripts/ci-rust-metrics.mjs retained-wasm-build command bash scripts/build-wasm.sh
+          node scripts/check-wasm-catch-imports.mjs
           node scripts/ci-rust-metrics.mjs retained-cli-build command pnpm build --filter=@ifc-lite/cli
-          node scripts/ci-rust-metrics.mjs retained-cli-report command node --test --test-reporter=tap --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=mergify-junit.xml scripts/retained-compare/inert.test.mjs scripts/retained-compare/metrics.test.mjs scripts/retained-compare/tolerances.test.mjs scripts/retained-compare/browser-metrics.test.mjs scripts/retained-compare/browser-corpus-pages.test.mjs scripts/retained-compare/real-authoring-support.test.mjs scripts/retained-compare/corpus-shards.test.mjs
+          node scripts/ci-rust-metrics.mjs retained-cli-report command node --test --test-reporter=tap --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=mergify-junit.xml scripts/retained-compare/inert.test.mjs scripts/retained-compare/metrics.test.mjs scripts/retained-compare/tolerances.test.mjs scripts/retained-compare/browser-metrics.test.mjs scripts/retained-compare/browser-corpus-pages.test.mjs scripts/retained-compare/real-authoring-support.test.mjs scripts/retained-compare/corpus-shards.test.mjs packages/wasm/test/catch-import-leaks.test.mjs
       - name: Mergify CI Upload
         if: (success() || failure()) && matrix.leg == 'cli' && env.HAS_MERGIFY_TOKEN == 'true' && hashFiles('mergify-junit.xml') != ''
         continue-on-error: true

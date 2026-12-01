@@ -139,7 +139,6 @@ export class ViewerManager {
     if (this.server) {
       try { this.server.close(); } catch (err) {
         // Server already disposed — surface for diagnostics, then move on.
-        // eslint-disable-next-line no-console
         console.error('[viewer-manager] close error', err);
       }
     }
@@ -189,7 +188,6 @@ export class ViewerManager {
     const signal = this.sseAbort.signal;
     void this.consumeSse(signal).catch((err: unknown) => {
       if ((err as { name?: string }).name === 'AbortError') return;
-      // eslint-disable-next-line no-console
       console.error('[viewer-manager] SSE error', err);
     }).finally(() => {
       if (this.sseAbort?.signal === signal) this.listeningToEvents = false;
@@ -204,7 +202,6 @@ export class ViewerManager {
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buf = '';
-    // eslint-disable-next-line no-constant-condition
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
@@ -237,7 +234,6 @@ export class ViewerManager {
       // is server-controlled and can repeat at frame frequency.
       if (!this.sseParseWarned) {
         this.sseParseWarned = true;
-        // eslint-disable-next-line no-console
         console.warn(
           '[viewer-manager] SSE frame failed to parse as JSON; dropping it (further occurrences this session are suppressed)',
           err,
@@ -267,7 +263,6 @@ export class ViewerManager {
         // viewer-client controlled and can repeat quickly.
         if (!this.globalIdWarned) {
           this.globalIdWarned = true;
-          // eslint-disable-next-line no-console
           console.warn(
             '[viewer-manager] globalId enrichment failed; reporting selection without globalId (further occurrences this session are suppressed)',
             err,
@@ -284,7 +279,6 @@ export class ViewerManager {
     for (const listener of this.listeners) {
       try { listener(this.currentSelection, model); }
       catch (err) {
-        // eslint-disable-next-line no-console
         console.error('[viewer-manager] listener error', err);
       }
     }

@@ -20,7 +20,7 @@
 //! `refused_input_elements` or `refused_prepass_records`, and reading these
 //! records records no refusal on a strict decoder.
 use super::{record_refs_at, TypeGeometryPlan};
-use ifc_lite_core::{EntityDecoder, IfcType};
+use ifc_lite_core::{slot, EntityDecoder, IfcType};
 
 fn distinct(mut ids: Vec<u32>) -> Vec<u32> {
     ids.sort_unstable();
@@ -48,10 +48,12 @@ impl TypeGeometryPlan {
             if authored.is_empty() {
                 continue;
             }
-            let maps = self.maps_for(*id, &authored);
             match decoded {
-                Ok(_) => self.products.push((*id, *start, *end, ty.clone(), maps)),
-                Err(_) if !maps.is_empty() => omitted.push(*id),
+                Ok(_) => {
+                    let maps = self.body_maps_for(*id, &authored, decoder);
+                    self.products.push((*id, *start, *end, ty.clone(), maps));
+                }
+                Err(_) if !self.maps_for(*id, &authored).is_empty() => omitted.push(*id),
                 Err(_) => {}
             }
         }
@@ -61,7 +63,9 @@ impl TypeGeometryPlan {
     /// The native twin for a plan built from scan-time spans
     /// ([`Self::from_scan`]): drop every product with planned maps whose record
     /// the full decoder rejects, and return their distinct ids (ascending).
-    /// The read is uncached; `decoder` needs only the source bytes.
+    /// The read is uncached; `decoder` needs only the source bytes. Map lists
+    /// are kept as planned; [`Self::retain_decodable_body_products`] also keeps
+    /// only each type's Body maps.
     pub fn retain_decodable_products(&mut self, decoder: &EntityDecoder) -> Vec<u32> {
         let mut omitted = Vec::new();
         self.products.retain(|(id, start, end, _, maps)| {
@@ -70,6 +74,26 @@ impl TypeGeometryPlan {
                 omitted.push(*id);
             }
             keep
+        });
+        distinct(omitted)
+    }
+
+    /// [`Self::retain_decodable_products`], and each kept product's map list
+    /// narrowed to its Body maps through the decoded representations.
+    pub fn retain_decodable_body_products(&mut self, decoder: &mut EntityDecoder) -> Vec<u32> {
+        let mut omitted = Vec::new();
+        self.products.retain_mut(|(id, start, end, _, maps)| {
+            if maps.is_empty() {
+                return true;
+            }
+            let Ok(product) = decoder.decode_at_uncached(*start, *end) else {
+                omitted.push(*id);
+                return false;
+            };
+            let authored = product.get_refs(slot::IfcTypeProduct::REPRESENTATION_MAPS.index())
+                .unwrap_or_default();
+            ifc_lite_geometry::representation::retain_body_type_maps(&authored, maps, decoder);
+            true
         });
         distinct(omitted)
     }

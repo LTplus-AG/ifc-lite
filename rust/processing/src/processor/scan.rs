@@ -7,7 +7,7 @@
 //! later phase resolves.
 
 use super::color_layer::collect_presentation_layer_assignments;
-use super::entity_index::IndexBuilder;
+use super::entity_index::{IndexBuilder, ProcessingIndex};
 use super::quick_collector::QuickCollector;
 use super::{EntityJob, ProcessingRequest};
 use crate::scan::ScanClass;
@@ -64,21 +64,19 @@ struct Scan<'a, 'd> {
     content: &'a [u8],
     req: &'a ProcessingRequest,
     decoder: &'a mut EntityDecoder<'d>,
-    inline_index: &'a mut IndexBuilder,
-    building_index: bool,
+    inline_index: Option<IndexBuilder>,
     out: ScanOutput,
     discovery: crate::discovery::Discovery,
 }
 
-/// Walk `content` once. `building_index` says whether `inline_index` is being
-/// filled (no index was injected); `decoder` only needs local bytes here.
+/// Walk `content` once, installing the inline index before type-map admission
+/// resolves references. A decoder with an existing index needs no builder.
 pub(super) fn scan_entities(
     content: &[u8],
     req: &ProcessingRequest,
     decoder: &mut EntityDecoder,
-    inline_index: &mut IndexBuilder,
-    building_index: bool,
-) -> ScanOutput {
+    inline_index: Option<IndexBuilder>,
+) -> (ScanOutput, Option<ProcessingIndex>) {
     let out = ScanOutput {
         entity_jobs: Vec::with_capacity(2000),
         // Styled items / indexed colour maps / material chain / voids / fills /
@@ -107,7 +105,6 @@ pub(super) fn scan_entities(
         req,
         decoder,
         inline_index,
-        building_index,
         out,
         discovery: crate::discovery::Discovery::new(req.instancing),
     };
@@ -119,6 +116,10 @@ pub(super) fn scan_entities(
     // The whole-file scan: refused ids (#3395) + a malformed stop (#3695).
     ifc_lite_core::report_scan_diagnostics(scanner.skipped_oversized_ids(), scanner.malformed_record_start().is_some());
 
+    let index = scan.inline_index.take().map(IndexBuilder::finish);
+    if let Some(index) = &index {
+        index.install(scan.decoder);
+    }
     let discovery = scan.discovery;
     let mut type_plan = crate::discovery::TypeGeometryPlan::from_scan(
         discovery.types, discovery.mapped_item_plan,
@@ -126,7 +127,7 @@ pub(super) fn scan_entities(
     );
     // F2 (#8341): the browser's full-decoder admission, so neither side
     // schedules a type job that can only fail, and both report the record.
-    scan.out.omitted_type_records = type_plan.retain_decodable_products(scan.decoder);
+    scan.out.omitted_type_records = type_plan.retain_decodable_body_products(scan.decoder);
     for (id, start, end, ty, maps) in type_plan.products {
         for (map, _) in maps {
             scan.out
@@ -147,7 +148,7 @@ pub(super) fn scan_entities(
             u8::from(j.representation_map_id.is_some()),
         )
     }));
-    scan.out
+    (scan.out, index)
 }
 
 impl Scan<'_, '_> {
@@ -159,8 +160,8 @@ impl Scan<'_, '_> {
         if let Some(ifc_type) = crate::georeferencing::georeferencing_candidate_type(type_name) {
             self.out.georeferencing_candidates.push((id, ifc_type));
         }
-        if self.building_index {
-            self.inline_index.insert(id, (start, end));
+        if let Some(index) = &mut self.inline_index {
+            index.insert(id, (start, end));
         }
         if let Some(quick) = self.out.quick.as_mut() {
             quick.observe(self.content, id, type_name, start, end);

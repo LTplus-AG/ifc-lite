@@ -27,13 +27,14 @@ nalgebra.workspace = true
 # native glTF exports available; the workspace WASM consumer disables it.
 png = { workspace = true, optional = true }
 
-# Parquet/.bos export pulls native compression (zstd/snap) + a zip writer that do
-# NOT target wasm32 cleanly, so it is gated behind the `parquet-bos` feature and
-# kept OUT of the default set — the wasm bundle (which uses default features) stays
-# lean, while native server/CLI builds opt in. arrow/parquet/zip versions come from
-# `[workspace.dependencies]`, shared with the server.
+# Parquet/.bos export (Arrow + Parquet + a zip writer) is gated behind the
+# `parquet-bos` feature and kept OUT of the default set, so the default engine
+# wasm stays lean. The writer emits uncompressed Parquet, so no codec feature
+# (zstd's C build does not target wasm32): the separate GeoParquet payload
+# (rust/geoparquet-wasm) opts in for the CLI's GeoParquet export. arrow/parquet/zip
+# versions come from `[workspace.dependencies]`, shared with the server.
 arrow = { workspace = true, optional = true }
-parquet = { workspace = true, optional = true, features = ["snap", "zstd"] }
+parquet = { workspace = true, optional = true }
 zip = { workspace = true, optional = true }
 
 [features]
@@ -47,7 +48,9 @@ gltf-textures = ["dep:png"]
 # grew the viewer download), while the separate export payload
 # (rust/rhino-wasm, `@ifc-lite/wasm/rhino`) enables it.
 cityjson = ["dep:i_overlay"]
-parquet-bos = ["dep:arrow", "dep:parquet", "dep:zip"]
+# `cityjson` for the opt-in GeoParquet footprint column, which reuses its
+# footprint outline and map-frame resolver.
+parquet-bos = ["dep:arrow", "dep:parquet", "dep:zip", "cityjson"]
 # Surfaces the processing crate's faceted-brep phase timing (Instant-gated, native
 # only) so `--example glb_export_profile` can attribute per-part brep wall time.
 observability = ["ifc-lite-processing/observability"]

@@ -24,9 +24,9 @@ use ifc_lite_processing::MeshData;
 
 /// One polygon of a footprint: the exterior ring (counter-clockwise seen
 /// from above) followed by its holes (clockwise), in IFC world XY metres.
-pub(super) type Shape = Vec<Vec<[f64; 2]>>;
+pub(crate) type Shape = Vec<Vec<[f64; 2]>>;
 
-pub(super) struct Footprint {
+pub(crate) struct Footprint {
     pub shapes: Vec<Shape>,
     /// Lowest and highest world Z over the outlined meshes, metres.
     pub z_min: f64,
@@ -38,7 +38,7 @@ pub(super) struct Footprint {
 /// The footprint of `meshes`, or `None` when none of them projects to an area.
 /// `world` maps a baked mesh point (`origin + position`) to IFC world metres;
 /// `tolerance` is the collinearity tolerance in metres.
-pub(super) fn footprint(meshes: &[&MeshData], world: impl Fn([f64; 3]) -> [f64; 3], tolerance: f64) -> Option<Footprint> {
+pub(crate) fn footprint(meshes: &[&MeshData], world: impl Fn([f64; 3]) -> [f64; 3], tolerance: f64) -> Option<Footprint> {
     let anchor = meshes.iter().find_map(|m| m.positions.get(..3).map(|p| world(point(m, p))))?;
     let mut z_min = f64::INFINITY;
     let mut z_max = f64::NEG_INFINITY;
@@ -101,7 +101,7 @@ fn point(m: &MeshData, p: &[f32]) -> [f64; 3] {
 /// Twice the signed area (positive counter-clockwise), relative to the
 /// first vertex: products of large absolute coordinates (map-scale IFC
 /// world positions) would cancel a small ring's area away.
-pub(super) fn signed_area2(ring: &[[f64; 2]]) -> f64 {
+pub(crate) fn signed_area2(ring: &[[f64; 2]]) -> f64 {
     let n = ring.len();
     let Some(&o) = ring.first() else { return 0.0 };
     (0..n).map(|i| {

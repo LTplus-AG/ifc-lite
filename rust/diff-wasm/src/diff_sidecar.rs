@@ -8,12 +8,24 @@ use wasm_bindgen::prelude::*;
 use js_sys::JsString;
 use std::fmt::Write as _;
 
-#[wasm_bindgen]
+// Parsed values go through `out`/take (see crate::taken); the validity check
+// returns nothing at all.
+#[wasm_bindgen(inline_js = r#"
+let out;
+export function sidecarTake() { const value = out; out = undefined; return value; }
+export function sidecarCheckJson(text) { JSON.parse(text); }
+export function sidecarParseJson(text) { out = JSON.parse(text); }
+"#)]
 extern "C" {
     // js_sys::JSON::parse accepts &str, which would already replace lone units.
-    #[wasm_bindgen(js_namespace = JSON, js_name = parse, catch)]
-    fn parse_original_json(text: &JsString) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(catch, js_name = sidecarCheckJson)]
+    fn check_original_json(text: &JsString) -> Result<(), JsValue>;
+    #[wasm_bindgen(catch, js_name = sidecarParseJson)]
+    fn parse_json_into(text: &str) -> Result<(), JsValue>;
+    #[wasm_bindgen(js_name = sidecarTake)]
+    fn take() -> JsValue;
 }
+fn parse_json(text: &str) -> Result<JsValue, JsValue> { crate::taken(parse_json_into(text), take) }
 
 fn normalize_json(text: &JsString) -> Result<String, JsValue> {
     // Ordinary scalar JSON can use wasm-bindgen's bulk UTF-8 copy. Verify the
@@ -32,7 +44,7 @@ fn normalize_json(text: &JsString) -> Result<String, JsValue> {
                 // Otherwise an invalid backslash + raw surrogate could become
                 // a valid escaped backslash followed by ordinary "uXXXX" text.
                 if !checked_original {
-                    parse_original_json(text)?;
+                    check_original_json(text)?;
                     checked_original = true;
                 }
                 // Standard JSON escaping, distinct from a literal backslash-u.
@@ -47,7 +59,7 @@ fn normalize_json(text: &JsString) -> Result<String, JsValue> {
 fn kind(lineage: bool) -> SidecarKind { if lineage { SidecarKind::Lineage } else { SidecarKind::Identity } }
 fn valid_date(text: &str) -> bool { js_sys::Date::parse(text).is_finite() }
 fn document_error(error: SidecarDocumentError) -> JsValue {
-    match js_sys::JSON::parse(&error.to_json()) { Ok(message) => message, Err(error) => error }
+    match parse_json(&error.to_json()) { Ok(message) => message, Err(error) => error }
 }
 /// Normalize, deduplicate and validate an identity or lineage sidecar.
 #[wasm_bindgen(js_name = diffCreateSidecar)]
@@ -63,7 +75,7 @@ pub fn diff_validate_sidecar(text: JsString, lineage: bool) -> Result<js_sys::Ar
     let value = parse_ordered_json(&normalize_json(&text)?)
         .map_err(|error| JsValue::from_str(&error.to_string()))?;
     let errors = validate_sidecar_document(&value, kind(lineage), valid_date);
-    Ok(js_sys::JSON::parse(&serialize_sidecar(&errors))?.unchecked_into())
+    Ok(parse_json(&serialize_sidecar(&errors))?.unchecked_into())
 }
 /// Emit JSON.stringify-compatible pretty bytes and the trailing newline.
 #[wasm_bindgen(js_name = diffSerializeSidecar)]

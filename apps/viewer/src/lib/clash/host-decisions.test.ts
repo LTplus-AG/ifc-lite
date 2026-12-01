@@ -218,6 +218,14 @@ describe('clash decisions to the host', () => {
     });
   }
 
+  it('counts a legacyKey and a comment in code points, as the published schema does (#12110)', () => {
+    const emoji = '\u{1F600}';
+    // 1024 emoji are 2048 UTF-16 code units, but 1024 code points: within the schema's maxLength, so taken.
+    assert.equal(applyClashDecisions([{ legacyKey: emoji.repeat(1024), status: 'resolved', comment: emoji.repeat(2000) }]), 1);
+    assert.throws(() => applyClashDecisions([{ legacyKey: emoji.repeat(1025), status: 'resolved' }]), /\[0\] legacyKey/);
+    assert.throws(() => applyClashDecisions([{ legacyKey: 'r a b', status: 'open', comment: emoji.repeat(2001) }]), /\[0\] comment/);
+  });
+
   it('a listener that throws does not stop the decision or the other listeners', () => {
     const decisions: ClashDecisionEvent[] = [];
     offs.push(onClashDecision(() => { throw new Error('host bug'); }));

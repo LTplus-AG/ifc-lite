@@ -27,17 +27,21 @@ import { fileURLToPath } from 'url';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../..');
 const WASM_JS = join(ROOT, 'packages/wasm/pkg/ifc-lite.js');
 const WASM_BIN = join(ROOT, 'packages/wasm/pkg/ifc-lite_bg.wasm');
+// The glue imports wasm-bindgen's inline JS from snippets/ next to it.
+const WASM_PKG = join(ROOT, 'packages/wasm/pkg');
 // Git-tracked (unlike tests/models/*), so this runs on any checkout with a
 // built wasm runtime — no `pnpm fixtures` needed.
 const SAMPLE_IFC = join(ROOT, 'apps/landing/samples/hello-wall.ifc');
 
 // A minimal page that imports the real wasm ESM, runs exportUsd, and parks the
-// decoded stage (or the error) on window for the test to read.
+// decoded stage (or the error) on window for the test to read. The import is
+// dynamic so a missing runtime file lands in __USD_ERR__ instead of leaving
+// the page silent until the wait times out.
 const HARNESS = `<!doctype html><html><head><meta charset="utf-8"><title>usd-export</title></head>
 <body><script type="module">
-  import init, { IfcAPI } from './ifc-lite.js';
   (async () => {
     try {
+      const { default: init, IfcAPI } = await import('./ifc-lite.js');
       await init();
       const api = new IfcAPI();
       const res = await fetch('./hello-wall.ifc');
@@ -58,6 +62,21 @@ async function serveRuntime(page: Page): Promise<void> {
   const ifc = readFileSync(SAMPLE_IFC);
   await page.route('**/*', (route) => {
     const url = route.request().url();
+    // Snippets first, so no suffix rule below can shadow one. URL parsing has
+    // already collapsed any `..`, so the path stays in snippets/. Names are left
+    // encoded: wasm-bindgen's are hex directories and inlineN.js.
+    const snippet = new URL(url).pathname.match(/\/snippets\/(.+)$/);
+    if (snippet) {
+      try {
+        return route.fulfill({ contentType: 'text/javascript', body: readFileSync(join(WASM_PKG, 'snippets', snippet[1])) });
+      } catch (error) {
+        // Any fs error (missing, a directory, unreadable) answers 404, so the
+        // import fails into __USD_ERR__ instead of hanging. The browser does not
+        // surface the body, so the reason goes to the test log.
+        console.warn(`usd harness: snippet ${snippet[1]} not served: ${error}`);
+        return route.fulfill({ status: 404, body: 'not found' });
+      }
+    }
     if (url.endsWith('/usd-harness.html')) {
       return route.fulfill({ contentType: 'text/html', body: HARNESS });
     }
@@ -120,6 +139,8 @@ test.describe('OpenUSD export (real wasm, real browser)', () => {
     await page.waitForFunction(() => '__USD__' in window || '__USD_ERR__' in window, undefined, {
       timeout: 60000,
     });
+    const err = await page.evaluate(() => (window as Record<string, unknown>).__USD_ERR__);
+    expect(err, `browser exportUsd threw: ${err}`).toBeUndefined();
     const first = (await page.evaluate(() => (window as Record<string, unknown>).__USD__)) as string;
     // Re-run the export in-page against the same bytes (the wasm module is
     // already initialised; a fresh IfcAPI must yield byte-identical output).

@@ -353,5 +353,8 @@ build_payload() { # <label> <crate dir> <package dir> <out name>
 build_payload diff rust/diff-wasm pkg-diff ifc-lite-diff
 # @ifc-lite/wasm/rhino: the .3dm scene builder, fetched only when a .3dm export runs.
 build_payload "Rhino scene" rust/rhino-wasm pkg-rhino ifc-lite-rhino
+# @ifc-lite/wasm/geoparquet: the GeoParquet footprint writer (Arrow + Parquet),
+# fetched only when a GeoParquet export runs.
+build_payload GeoParquet rust/geoparquet-wasm pkg-geoparquet ifc-lite-geoparquet
 
 echo "✨ Build complete!"

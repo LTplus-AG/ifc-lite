@@ -38,6 +38,7 @@ fn values_are_the_shipped_literals() {
         ("SAMPLE_COINCIDENT_SQ", SAMPLE_COINCIDENT_SQ, 1e-12),
         ("SAMPLE_END_COINCIDENT_SQ", SAMPLE_END_COINCIDENT_SQ, 1e-18),
         ("TRIM_SPAN_MIN", TRIM_SPAN_MIN, 1e-12),
+        ("EDGE_SEGMENT_ANGLE", EDGE_SEGMENT_ANGLE, std::f64::consts::TAU / 30.0),
         ("PARAM_END_MARGIN", PARAM_END_MARGIN, 1e-6),
         ("BASIS_EPS", BASIS_EPS, 1e-10),
         ("ANGLE_EPS", ANGLE_EPS, 1e-6),

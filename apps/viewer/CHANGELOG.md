@@ -1,5 +1,57 @@
 # @ifc-lite/viewer
 
+## 7.5.0
+
+### Minor Changes
+
+- [#12172](https://github.com/LTplus-AG/ifc-lite/pull/12172) [`275e5e6`](https://github.com/LTplus-AG/ifc-lite/commit/275e5e6928ac3b156d0987f609e029ce4741fabc) Thanks [@louistrue](https://github.com/louistrue)! - Host protocol 2.1: a host page that reloads no longer loses the viewer's events from the gap before its new hello (in browsers that never report a port closing, the viewer posted them to the old page's dead port). New capability `connection.resume`: a hello with `resume` gets the viewer's `stream` and numbered events (`seq`); the viewer keeps the last 64 events it posted, and a hello that names the point its previous page reached (`resume: { stream, seq }`) gets the newer ones again, each once, filtered by its `wants`. `connectViewer` always asks for numbering, takes `resumeFrom`, drops an event it already read, and exposes `ViewerConnection.resumePoint` for the page to keep across a reload. A host that does not ask sees no new members, so 2.0 hosts are unchanged. The package exports `createEventLog`, `readResume`, `MAX_RESUME_EVENTS` and the `ResumePoint` type ([#12106](https://github.com/LTplus-AG/ifc-lite/issues/12106)).
+
+### Patch Changes
+
+- Updated dependencies [[`fd38ecf`](https://github.com/LTplus-AG/ifc-lite/commit/fd38ecf0965f47b7e4e388e66597674aa6f5fd97), [`275e5e6`](https://github.com/LTplus-AG/ifc-lite/commit/275e5e6928ac3b156d0987f609e029ce4741fabc)]:
+  - @ifc-lite/wasm@14.1.1
+  - @ifc-lite/host-protocol@2.1.0
+  - @ifc-lite/diff@0.13.8
+
+## 7.4.0
+
+### Minor Changes
+
+- [#12084](https://github.com/LTplus-AG/ifc-lite/pull/12084) [`92ab6fb`](https://github.com/LTplus-AG/ifc-lite/commit/92ab6fba0d3431a0b54074176b86218e669828b6) Thanks [@louistrue](https://github.com/louistrue)! - New package `@ifc-lite/host-protocol`: the versioned contract between the viewer and the app that embeds it or a panel it loads. It is dependency-free and holds the message types and JSON Schemas of the window-message bridge (protocol version 1, unchanged), protocol version 2 (a `hello` with the protocol version and a capability list, then every message over a `MessagePort`), the compatibility rules (same major required; features by capability, never by comparing minors; the viewer keeps the previous major for at least three months or twelve weekly releases), `connectViewer()` for host and panel code, `fakeViewer()` for contract tests, and recorded transcripts both sides replay. The package's major follows the protocol's, so its first release is 2.0.0. In the viewer, the bridge reads its types and request checks from the package and accepts a version 2 hello from the embedding window at exactly `host.origin`: it answers on the transferred port, refuses another major or a malformed hello there, lets a new hello replace the open connection (so a reloaded host page can connect again), and then sends the events the host wants on the port instead of the window. Version 1 window messages behave exactly as before and are deprecated; the first version 1 request logs a console warning.
+
+### Patch Changes
+
+- [#12073](https://github.com/LTplus-AG/ifc-lite/pull/12073) [`ce212fb`](https://github.com/LTplus-AG/ifc-lite/commit/ce212fb4ee11c73e114ff506803f1279c241b255) Thanks [@louistrue](https://github.com/louistrue)! - Compact geometry (`?compactGeom`) no longer depends on when the quantized pipeline probe resolves. A mesh the 1 mm lattice would crumple is now routed to its own f32 bucket while the probe is still pending, as it is after the probe, so a first load (whose probe usually resolves mid-stream) builds the same buckets as a reopen and its compact pages stay paged instead of being decoded beside those meshes. After a GPU device loss, compact pages that a stream end had already judged come back with that judgment: an edit since (a recolour, a move) no longer decodes the rest of its group on the new device.
+  
+  Viewer: a reopen no longer keeps the previous model in memory after a GPU device recovery (the instanced-shard drain's listener held the geometry of the recovery's render).
+
+- [#12072](https://github.com/LTplus-AG/ifc-lite/pull/12072) [`57393d7`](https://github.com/LTplus-AG/ifc-lite/commit/57393d7f5f8397006a22a073bedbbbc3857d2cb6) Thanks [@louistrue](https://github.com/louistrue)! - The flat-batch draw stream is no longer optional: every renderer draws its plain opaque whole batches through the stream once the batch set has settled, and selection and hover highlights always find their batches through the entity -> batch index. The per-batch loop still draws everything while a load streams in or the batch set is changing, while the stream's pipelines compile, and every flat batch the stream does not take (partly hidden, X-Ray, transparent, colour overrides that turn a batch transparent, u16 compact pages, evicted batches, and batches outside the eye envelope). Instanced and textured geometry has its own passes, as before.
+  
+  Breaking: `DrawStreamConfig` loses `stream` and `hlIndex`, and `DRAW_STREAM_CONFIG_KEYS` and `resolveDrawStreamConfig` no longer accept them. `Renderer.setDrawStreamConfig` now only tunes the stream (render bundles, settle delay, node cell, shared arenas, far-field HLOD, frame budget); arenas and HLOD stay off by default. A host that passed `{ stream: true }` can drop the call.
+  
+  Viewer: the `drawStream` perf flag is gone, with its `perf-draw-stream` PostHog binding, the `m6.stream` URL param, the `__IFC_LITE_M6__` global and the `drawStream` telemetry arm. The ramp was at 100%, so sessions that got its value already drew this way. Sessions that got no value from PostHog (analytics opted out, flags not yet loaded when the renderer started, or a build without a PostHog key) drew through the per-batch loop and now get the stream too. There is no runtime switch back to the per-batch loop: `?m6.stream=0` is ignored, and a rollback is a revert. The `m6.<key>` URL params for the remaining keys (`m6.arena=1`, `m6.hlod=1`, ...) and the `perf.huge` umbrella still tune it.
+
+- [#12170](https://github.com/LTplus-AG/ifc-lite/pull/12170) [`87da05e`](https://github.com/LTplus-AG/ifc-lite/commit/87da05ed8ce48a3747b6eedba885e13cabf97b0c) Thanks [@louistrue](https://github.com/louistrue)! - Hosts: the viewer and the published JSON Schemas now accept the same strings. A saved view's model ids and GlobalIds, and a clash decision's `legacyKey` and `comment`, are counted in code points as the schemas' `maxLength` counts them, so an id or comment with characters outside the Basic Multilingual Plane is no longer refused by the viewer after passing the schema. The package exports `codePointLength()` and `withinCodePoints()` for hosts that check lengths themselves. "Save view" reports `{ ok: false, error }` instead of handing over a view with more than 200,000 named hidden or isolated elements, which the viewer would refuse to apply again. With a host attached, its toast now says the view was handed over for saving rather than saved, since the host stores it and may still ask for a name or refuse ([#12110](https://github.com/LTplus-AG/ifc-lite/issues/12110), [#12169](https://github.com/LTplus-AG/ifc-lite/issues/12169)).
+- Updated dependencies [[`bba0340`](https://github.com/LTplus-AG/ifc-lite/commit/bba03408b8b8108dd3f339481d57f31bb431503e), [`40affb8`](https://github.com/LTplus-AG/ifc-lite/commit/40affb80857d2d0ce7562a235c1fc25bb4d22a75), [`12c103b`](https://github.com/LTplus-AG/ifc-lite/commit/12c103b17d792e139a260b973124f0247dbb90a5), [`15a15c6`](https://github.com/LTplus-AG/ifc-lite/commit/15a15c6c3d309794510550dcbbf8d32db132162a), [`ce212fb`](https://github.com/LTplus-AG/ifc-lite/commit/ce212fb4ee11c73e114ff506803f1279c241b255), [`57393d7`](https://github.com/LTplus-AG/ifc-lite/commit/57393d7f5f8397006a22a073bedbbbc3857d2cb6), [`40affb8`](https://github.com/LTplus-AG/ifc-lite/commit/40affb80857d2d0ce7562a235c1fc25bb4d22a75), [`87da05e`](https://github.com/LTplus-AG/ifc-lite/commit/87da05ed8ce48a3747b6eedba885e13cabf97b0c), [`92ab6fb`](https://github.com/LTplus-AG/ifc-lite/commit/92ab6fba0d3431a0b54074176b86218e669828b6), [`de44ef4`](https://github.com/LTplus-AG/ifc-lite/commit/de44ef4ee5e9aaee8452261029452bbd7e5217c8), [`282fc7d`](https://github.com/LTplus-AG/ifc-lite/commit/282fc7da4fd238969c25b5b39791d1495432c242), [`40affb8`](https://github.com/LTplus-AG/ifc-lite/commit/40affb80857d2d0ce7562a235c1fc25bb4d22a75), [`de8a02d`](https://github.com/LTplus-AG/ifc-lite/commit/de8a02d1c646d9e33bc3f186bbbd5c40e7c1af90), [`54da88c`](https://github.com/LTplus-AG/ifc-lite/commit/54da88c54fc5fd90456cdb927d149778793b68cc), [`f5813dd`](https://github.com/LTplus-AG/ifc-lite/commit/f5813ddc520d451ac9f8bf55d586ae4c6826fd8b), [`40affb8`](https://github.com/LTplus-AG/ifc-lite/commit/40affb80857d2d0ce7562a235c1fc25bb4d22a75), [`c1e5af4`](https://github.com/LTplus-AG/ifc-lite/commit/c1e5af4d8f5ae05b664f8f193cb08a2601f34a8e), [`45a84c7`](https://github.com/LTplus-AG/ifc-lite/commit/45a84c74919a0576fe327639a0981b6e56bbf6fc), [`c1e5af4`](https://github.com/LTplus-AG/ifc-lite/commit/c1e5af4d8f5ae05b664f8f193cb08a2601f34a8e), [`7ed3cef`](https://github.com/LTplus-AG/ifc-lite/commit/7ed3cef12e318236109543c00a69cd791cc4684e), [`b2cf69d`](https://github.com/LTplus-AG/ifc-lite/commit/b2cf69d832a8ee2d4bc2b138d979d4ab031a4953), [`4765d03`](https://github.com/LTplus-AG/ifc-lite/commit/4765d03cb2489488aeb7b633090b8c3c47e8cf6b)]:
+  - @ifc-lite/bcf-api@0.5.0
+  - @ifc-lite/bcf@6.1.0
+  - @ifc-lite/clash@3.2.1
+  - @ifc-lite/mcp@0.35.0
+  - @ifc-lite/renderer@8.0.0
+  - @ifc-lite/encoding@2.5.0
+  - @ifc-lite/host-protocol@2.0.0
+  - @ifc-lite/ids@4.0.5
+  - @ifc-lite/parser@11.2.0
+  - @ifc-lite/export@7.0.1
+  - @ifc-lite/wasm@14.1.0
+  - @ifc-lite/lists@3.3.8
+  - @ifc-lite/rules@0.8.9
+  - @ifc-lite/flow-nodes@0.14.1
+  - @ifc-lite/flow@0.9.1
+  - @ifc-lite/ids-agent@0.3.8
+  - @ifc-lite/ids-authoring@0.3.13
+  - @ifc-lite/diff@0.13.7
+
 ## 7.3.1
 
 ### Patch Changes

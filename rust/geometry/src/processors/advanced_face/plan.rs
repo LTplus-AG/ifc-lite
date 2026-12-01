@@ -2,8 +2,10 @@
 //! Owned face surface inputs; curve sampling precedes triangle evaluation.
 use super::analytic_plan::{CylinderPlan, PlanarPlan, RevolutionPlan};
 use super::bspline_plan::BSplinePlan;
+use super::bspline_trim::TrimmedBSplinePlan;
+use super::extrusion::ExtrusionMesh;
 use super::{bounds, note_untrimmed_bspline_face, parse_rational_weights};
-use crate::{Error, Result, TessellationQuality};
+use crate::{Error, Mesh, Point3, Result, TessellationQuality};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
 
 #[derive(Debug, Clone)]
@@ -23,8 +25,13 @@ pub(super) enum FaceGeometry {
     /// A planar face of several disjoint outer-bound regions (#9945), meshed region by region.
     PlanarRegions(Vec<PlanarPlan>),
     BSpline(BSplinePlan),
+    /// A curved B-spline face and its loops, trimmed in parameter space.
+    TrimmedBSpline(TrimmedBSplinePlan),
     Cylinder(CylinderPlan),
+    Patch(Box<super::parametric::Patch>),
     Revolution(RevolutionPlan),
+    /// A face on a surface of linear extrusion, meshed on that surface.
+    Extrusion(ExtrusionMesh),
 }
 impl FaceGeometry {
     pub(super) fn evaluate(self) -> Result<(Vec<f32>, Vec<u32>)> {
@@ -42,8 +49,11 @@ impl FaceGeometry {
                 Ok((positions, indices))
             }
             Self::BSpline(plan) => plan.evaluate(),
+            Self::TrimmedBSpline(plan) => plan.evaluate(),
             Self::Cylinder(plan) => Ok(plan.evaluate()),
+            Self::Patch(plan) => plan.evaluate(),
             Self::Revolution(plan) => Ok(plan.evaluate()),
+            Self::Extrusion(mesh) => Ok(mesh.evaluate()),
         }
     }
 }
@@ -78,6 +88,23 @@ impl FacePlan {
         }
         result
     }
+
+    /// The face as a closed slab `thickness` thick, centred on it
+    /// (`planar_slab`). Only a planar face has one.
+    pub(crate) fn evaluate_slab(self, thickness: f64) -> Result<Mesh> {
+        match self.geometry {
+            FaceGeometry::Empty => Ok(Mesh::new()),
+            FaceGeometry::Planar(plan) => plan.evaluate_slab(thickness),
+            FaceGeometry::PlanarRegions(plans) => {
+                let mut mesh = Mesh::new();
+                for plan in plans {
+                    mesh.merge(&plan.evaluate_slab(thickness)?);
+                }
+                Ok(mesh)
+            }
+            _ => Err(Error::geometry("a structural slab needs a planar face")),
+        }
+    }
 }
 
 pub(crate) fn lower_face(
@@ -96,8 +123,55 @@ pub(crate) fn lower_face(
         .resolve_ref(surface_attr)?
         .ok_or_else(|| Error::geometry("Failed to resolve FaceSurface".to_string()))?;
     let surface_type = surface.ifc_type.as_str().to_uppercase();
+    let (geometry, parameterized, flipped) = lower_surface(face, &surface, &surface_type, decoder, quality, rtc_file_units)?;
+    Ok(FacePlan {
+        geometry,
+        // SameSense is relative to the face's own surface, whose normal a
+        // bounded surface may reverse against the basis it is meshed on.
+        reverse: parameterized
+            && face
+                .get(slot::IfcFaceSurface::SAME_SENSE.index())
+                .and_then(|value| value.as_bool())
+                .unwrap_or(true)
+                == flipped,
+        #[cfg(any(feature = "debug_geometry", feature = "observability"))]
+        face_id: face.id,
+        #[cfg(any(feature = "debug_geometry", feature = "observability"))]
+        surface_type,
+    })
+}
+
+/// The face's geometry on `surface`, whether its triangles follow the
+/// surface's parameterisation (so `SameSense` applies), and whether a bounded
+/// surface reverses the normal of the basis the face is meshed on.
+fn lower_surface(
+    face: &DecodedEntity,
+    surface: &DecodedEntity,
+    surface_type: &str,
+    decoder: &mut EntityDecoder,
+    quality: TessellationQuality,
+    rtc_file_units: Option<(f64, f64, f64)>,
+) -> Result<(FaceGeometry, bool, bool)> {
     let rtc = rtc_file_units.unwrap_or((0.0, 0.0, 0.0));
-    let (geometry, parameterized) = match surface_type.as_str() {
+    let (geometry, parameterized) = match surface_type {
+        // The face's own loops bound it. On an elementary curved basis they
+        // are projected into its parameters and the sheet follows the basis
+        // normal, so SameSense applies as on a curved face directly on its
+        // surface; on any other basis the face meshes as a face directly on
+        // it does. A basis that is itself bounded is not unwrapped again.
+        "IFCCURVEBOUNDEDPLANE" | "IFCCURVEBOUNDEDSURFACE" | "IFCRECTANGULARTRIMMEDSURFACE" => {
+            let Some(basis) = bounds::noting_refusal(face, super::bounded::face_basis(surface, decoder))? else {
+                return Ok((FaceGeometry::Empty, false, false));
+            };
+            let elementary = super::bounded::lower_elementary_face(face, &basis, decoder, quality, rtc);
+            if let Some(geometry) = bounds::noting_refusal(face, elementary)? {
+                return Ok((geometry, true, basis.flipped()));
+            }
+            let basis_type = basis.surface.ifc_type.as_str().to_uppercase();
+            let (geometry, parameterized, _) =
+                lower_surface(face, &basis.surface, &basis_type, decoder, quality, rtc_file_units)?;
+            return Ok((geometry, parameterized, basis.flipped()));
+        }
         "IFCPLANE" => (
             super::surfaces::lower_planar(face, decoder, quality, rtc_file_units)?,
             false,
@@ -105,38 +179,60 @@ pub(crate) fn lower_face(
         "IFCBSPLINESURFACEWITHKNOTS" | "IFCRATIONALBSPLINESURFACEWITHKNOTS" => {
             // Every B-spline face is admitted first, flat or not, so the flat
             // case refuses exactly what the surface path refuses (#10590).
-            let plan = admit_bspline(face, &surface, &surface_type, decoder, quality, rtc)?;
+            let plan = admit_bspline(face, surface, surface_type, decoder, quality, rtc)?;
             // A flat B-spline is its plane: triangulate its bounds, as for an
             // `IfcPlane`, rather than the whole untrimmed control patch. The
             // bounds' winding carries the face's sense, so nothing reverses
             // it, and bounds it cannot read refuse the face (`?`) as they
             // refuse a plane face. Bounds with no outer ring trim nothing, so
-            // the face keeps the surface's own extent, as a curved one does.
+            // the face keeps the surface's own extent.
             // Knots the evaluator cannot use keep it a B-spline plan, which
             // draws nothing, as on every B-spline face before.
-            let trimmed = if has_bounds(face) && plan.is_evaluable() && plan.is_planar() {
+            let bound_count = bound_count(face);
+            let planar = bound_count > 0 && plan.is_evaluable() && plan.is_planar();
+            let trimmed = if planar {
                 super::surfaces::lower_planar(face, decoder, quality, rtc_file_units)?
             } else {
                 FaceGeometry::Empty
             };
-            if matches!(trimmed, FaceGeometry::Empty) {
-                note_untrimmed_bspline_face(face);
-                (FaceGeometry::BSpline(plan), true)
-            } else {
+            if !matches!(trimmed, FaceGeometry::Empty) {
                 (trimmed, false)
+            } else if bound_count > 0 && plan.is_evaluable() && !planar {
+                // A curved face is trimmed in its surface's parameter space
+                // (`bspline_trim.rs`). Its loops are read as a plane face's
+                // are, so loops that do not read refuse it the same way.
+                let rings = super::bounds::face_regions(face, decoder, quality)?
+                    .into_iter()
+                    .flat_map(|region| region.outer.into_iter().chain(region.holes))
+                    .map(|ring| ring.into_iter().map(|p| Point3::new(p.x - rtc.0, p.y - rtc.1, p.z - rtc.2)).collect())
+                    .collect();
+                let plan = TrimmedBSplinePlan { surface: plan, rings, face_id: face.id, bound_count };
+                (FaceGeometry::TrimmedBSpline(plan), true)
+            } else {
+                note_untrimmed_bspline_face(face.id, bound_count);
+                (FaceGeometry::BSpline(plan), true)
             }
         }
         "IFCCYLINDRICALSURFACE" => (
-            super::surfaces::lower_cylindrical(face, &surface, decoder, quality, rtc)?
+            super::surfaces::lower_cylindrical(face, surface, decoder, quality, rtc)?
                 .map_or(FaceGeometry::Empty, FaceGeometry::Cylinder),
             true,
         ),
         "IFCSURFACEOFREVOLUTION" => (
-            super::revolution::lower_revolution(face, &surface, decoder, quality, rtc)?,
+            super::revolution::lower_revolution(face, surface, decoder, quality, rtc)?,
             true,
         ),
-        "IFCSURFACEOFLINEAREXTRUSION"
-        | "IFCCONICALSURFACE"
+        // Curved along its swept curve, or the planar boundary when the
+        // curve or loops cannot be placed. Either way the loops' winding
+        // carries the face's sense, so nothing reverses it.
+        "IFCSURFACEOFLINEAREXTRUSION" => (
+            match super::extrusion::lower_extrusion(face, surface, decoder, quality, rtc)? {
+                Some(mesh) => FaceGeometry::Extrusion(mesh),
+                None => super::surfaces::lower_planar(face, decoder, quality, rtc_file_units)?,
+            },
+            false,
+        ),
+        "IFCCONICALSURFACE"
         | "IFCSPHERICALSURFACE"
         | "IFCTOROIDALSURFACE" => (
             super::surfaces::lower_planar(face, decoder, quality, rtc_file_units)?,
@@ -154,18 +250,7 @@ pub(crate) fn lower_face(
             (FaceGeometry::Empty, false)
         }
     };
-    Ok(FacePlan {
-        geometry,
-        reverse: parameterized
-            && !face
-                .get(slot::IfcFaceSurface::SAME_SENSE.index())
-                .and_then(|value| value.as_bool())
-                .unwrap_or(true),
-        #[cfg(any(feature = "debug_geometry", feature = "observability"))]
-        face_id: face.id,
-        #[cfg(any(feature = "debug_geometry", feature = "observability"))]
-        surface_type,
-    })
+    Ok((geometry, parameterized, false))
 }
 
 /// A planar structural face (on an `IfcPlane`, or a bare `IfcFace`), one plan
@@ -190,11 +275,11 @@ pub(crate) fn lower_planar_regions(
         .collect())
 }
 
-/// Whether the face lists any bounds to trim its surface by.
-fn has_bounds(face: &DecodedEntity) -> bool {
+/// How many bounds the face lists to trim its surface by.
+fn bound_count(face: &DecodedEntity) -> usize {
     face.get(slot::IfcFaceSurface::BOUNDS.index())
         .and_then(|a| a.as_list())
-        .is_some_and(|bounds| !bounds.is_empty())
+        .map_or(0, <[_]>::len)
 }
 
 /// The face's B-spline surface, admitted by every check the surface path
@@ -219,4 +304,20 @@ fn admit_bspline(
             super::bspline_plan::lower_bspline(surface, decoder, weights, quality, rtc)
         })(),
     )
+}
+
+pub(in crate::processors) fn lower_bounded_item(
+    surface: &DecodedEntity,
+    decoder: &mut EntityDecoder,
+    quality: TessellationQuality,
+    rtc: (f64, f64, f64),
+) -> Result<FacePlan> {
+    Ok(FacePlan {
+        geometry: super::bounded::lower_item_geometry(surface, decoder, quality, rtc)?,
+        reverse: false,
+        #[cfg(any(feature = "debug_geometry", feature = "observability"))]
+        face_id: surface.id,
+        #[cfg(any(feature = "debug_geometry", feature = "observability"))]
+        surface_type: surface.ifc_type.as_str().to_owned(),
+    })
 }

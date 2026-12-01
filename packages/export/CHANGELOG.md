@@ -1,5 +1,19 @@
 # @ifc-lite/export
 
+## 7.0.1
+
+### Patch Changes
+
+- [#12080](https://github.com/LTplus-AG/ifc-lite/pull/12080) [`282fc7d`](https://github.com/LTplus-AG/ifc-lite/commit/282fc7da4fd238969c25b5b39791d1495432c242) Thanks [@louistrue](https://github.com/louistrue)! - Files declaring an IFC 4.4 draft schema (`IFC4X4_DEV_*`, `IFC4X4_PREVIEW_*`)
+  now read as IFC4X3, the family 4.4 extends, instead of IFC4. TS and Rust share
+  the rule and its parity vectors. The parser reports a `schema:` diagnostic for
+  such files (a warning in the CLI), and re-export without conversion keeps the
+  original `FILE_SCHEMA` token. An IDS `ifcVersion` spelled that way maps the
+  same way. `schemaFromIdentifier` is now exported from `@ifc-lite/parser`.
+- Updated dependencies [[`40affb8`](https://github.com/LTplus-AG/ifc-lite/commit/40affb80857d2d0ce7562a235c1fc25bb4d22a75), [`282fc7d`](https://github.com/LTplus-AG/ifc-lite/commit/282fc7da4fd238969c25b5b39791d1495432c242)]:
+  - @ifc-lite/encoding@2.5.0
+  - @ifc-lite/parser@11.2.0
+
 ## 7.0.0
 
 ### Major Changes

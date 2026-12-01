@@ -81,7 +81,7 @@ impl<'de, T: DeserializeOwned> Deserialize<'de> for Sparse<T> {
         for index in 0..length {
             let key = JsValue::from_f64(f64::from(index));
             if !js_sys::Reflect::has(&original, &key).map_err(raise::<D::Error>)? { slots.push_holes(1); continue; }
-            let element = js_sys::Reflect::get(&original, &key).map_err(raise::<D::Error>)?;
+            let element = crate::diff_transport::reflect_get(&original, &key).map_err(raise::<D::Error>)?;
             if element.is_null() || element.is_undefined() {
                 return Err(null_record(element.is_null()));
             }

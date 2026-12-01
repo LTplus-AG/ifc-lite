@@ -31,9 +31,9 @@ impl MappingControl<'_> {
                 return;
             }
         };
-        if self.retained.is_some() {
-            // Retained transactions return this refusal to their caller; their
-            // model-lifetime router must not accumulate an unread duplicate log.
+        if self.retained.is_some() || self.probe {
+            // A probe cannot decide that a truncated Body is meshless.
+            // Retained transactions also return the refusal to their caller.
             self.action = Action::Complete(Err(error));
             return;
         }

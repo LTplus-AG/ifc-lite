@@ -16,8 +16,6 @@
  * failing the export.
  */
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
-
 /**
  * @param columns column name to values, all arrays the same length
  * @param floatColumns names that must be Float64 even when every value in the
@@ -41,7 +39,6 @@ export async function columnsToParquet(
         // TS5's strict resolver, so the import is typed `any` here
         // and consumers fall back to runtime checks. See:
         // https://github.com/apache/arrow/issues/35835
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const arrow: any = await import('apache-arrow');
 
         // Build Arrow vectors from column data

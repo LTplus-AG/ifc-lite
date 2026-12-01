@@ -17,16 +17,19 @@ if [[ $# -gt 1 || ( -n "$consumers" && "$consumers" != --rust-consumers ) ]]; th
   printf 'usage: qualify.sh [--rust-consumers]\n' >&2
   exit 2
 fi
-revision=c9c5979f04cea8c38213004d4f04df0dcfb40d05
+revision=$(sed -n 's/^set(IFCLITE_SMLIB_REVISION \([0-9a-f]\{40\}\))$/\1/p' native/smlib-adapter/CMakeLists.txt)
+[[ -n "$revision" ]] || { printf 'no IFCLITE_SMLIB_REVISION in native/smlib-adapter/CMakeLists.txt\n' >&2; exit 2; }
 sdk=${SMLIB_SOURCE:-}
 if [[ -z "$sdk" ]]; then
   cache=${IFCLITE_SDK_CACHE:-${TMPDIR:-/tmp}/ifclite-smlib-sdk}
-  sdk=$cache/usd-brep
-  if [[ ! -d "$sdk" ]]; then
+  # One directory per pin, so runs at different pins never share a tree;
+  # re-fetched when not at the pin (a failed earlier fetch).
+  sdk=$cache/usd-brep-$revision
+  if [[ $(git -C "$sdk" rev-parse HEAD 2>/dev/null) != "$revision" ]]; then
     mkdir -p "$sdk"
     git -C "$sdk" init -q
     git -C "$sdk" fetch -q --depth 1 https://github.com/NVIDIA-Omniverse/usd-brep.git "$revision"
-    git -C "$sdk" checkout -q --detach FETCH_HEAD
+    git -C "$sdk" checkout -q -f --detach FETCH_HEAD
   fi
 fi
 [[ $(git -C "$sdk" rev-parse HEAD) == "$revision" ]] || {

@@ -1,0 +1,11 @@
+{
+  "name": "v2-wants",
+  "description": "Version 2: a host that wants only clash decisions still gets the full capability list, and its requests are not limited by what it wants.",
+  "version": 2,
+  "steps": [
+    { "via": "window", "from": "host", "message": { "target": "ifc-lite-viewer", "type": "hello", "protocol": { "major": 2, "minor": 3 }, "wants": ["clash.decisions", "a.capability.from.a.newer.minor"] }, "note": "A newer minor of the same major is accepted; an unknown capability is dropped." },
+    { "via": "port", "from": "viewer", "message": { "type": "hello", "protocol": { "major": 2, "minor": 1 }, "capabilities": ["view.apply", "view.capture", "view.saved", "clash.run", "clash.decisions", "connection.resume"], "clashRuns": "on-submit" } },
+    { "via": "port", "from": "host", "message": { "type": "apply-clash-decisions", "id": "x", "payload": [] } },
+    { "via": "port", "from": "viewer", "message": { "type": "reply", "id": "x", "ok": true, "result": { "written": 0 } } }
+  ]
+}

@@ -5,7 +5,7 @@
 //! Product-scoped polygonal annotation fills (#4406). Deliberately not a
 //! registry processor: type-level FootPrint/Annotation maps must remain absent.
 use crate::{Error, Mesh, Result};
-use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 use nalgebra::Point3;
 
 const MAX_VERTICES: usize = 2048;
@@ -13,6 +13,19 @@ const MAX_RINGS: usize = 64;
 
 pub(crate) fn accepts(product: &DecodedEntity, rep_type: &str) -> bool {
     product.ifc_type == IfcType::IfcAnnotation && matches!(rep_type, "Annotation2D" | "Surface2D")
+}
+
+/// Image annotations authored by the native appearance tools (#4308) are
+/// tessellated panels. Render them on the annotation path.
+pub(crate) fn accepts_tessellated_panel(
+    product: &DecodedEntity,
+    rep: &DecodedEntity,
+    rep_type: &str,
+) -> bool {
+    product.ifc_type == IfcType::IfcAnnotation
+        && rep_type == "Tessellation"
+        && rep.string_at(slot::IfcRepresentation::REPRESENTATION_IDENTIFIER)
+            .is_some_and(|id| id.trim().eq_ignore_ascii_case("Annotation"))
 }
 
 /// Whether `shape_rep` reaches the mesher only for its fill areas: an

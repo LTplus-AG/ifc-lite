@@ -92,7 +92,7 @@ export function publishLayer(doc: Y.Doc, options: PublishLayerOptions): Publishe
     ...delta,
     header: {
       ...delta.header,
-      author: options.author.principal,
+      author: manifest.author.principal,
       timestamp: manifest.created,
     },
   };

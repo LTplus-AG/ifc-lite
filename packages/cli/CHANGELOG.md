@@ -1,5 +1,85 @@
 # @ifc-lite/cli
 
+## 0.49.4
+
+### Patch Changes
+
+- [#11971](https://github.com/LTplus-AG/ifc-lite/pull/11971) [`fd38ecf`](https://github.com/LTplus-AG/ifc-lite/commit/fd38ecf0965f47b7e4e388e66597674aa6f5fd97) Thanks [@louistrue](https://github.com/louistrue)! - Geometry and colour now follow the IFC definitions in several places where they did not:
+  
+  - `IfcSweptDiskSolid` corners get a half-angle mitre, so bars and pipes keep their full section on both legs instead of tapering towards each bend. Near-reversals (rebar hooks and stirrups) are skipped or capped locally.
+  - A style on the `FirstOperand` of an `IfcBooleanResult` / `IfcBooleanClippingResult` colours the result. Clipped Revit walls and beams show their authored colour instead of the material or type default.
+  - Body selection follows the representation identifier: `Body` wins, `Body-FallBack` is used when there is no usable `Body`, and `Clearance`, `Box` and `Reference` are never drawn as body. `AdvancedSurface`, `SurfaceOrSolidModel` and `SectionedSurface` representations are drawn.
+  - Raw-coordinate opening cutters (B-reps, face sets, surface models) are applied far from the origin in the native pass, with the local frame on or off.
+  - Curved B-spline faces are trimmed to their bounds, faces on `IfcSurfaceOfLinearExtrusion` are meshed on the surface, and `IfcCurveBoundedPlane`, `IfcRectangularTrimmedSurface` and `IfcCurveBoundedSurface` body items are drawn.
+  
+  Mesh output changes for models that use these constructs.
+  
+  Rust: `TypeGeometryPlan::retain_decodable_products` keeps its signature and behaviour; the new `retain_decodable_body_products` also narrows each type's maps to Body.
+- Updated dependencies [[`fd38ecf`](https://github.com/LTplus-AG/ifc-lite/commit/fd38ecf0965f47b7e4e388e66597674aa6f5fd97)]:
+  - @ifc-lite/wasm@14.1.1
+  - @ifc-lite/diff@0.13.8
+
+## 0.49.3
+
+### Patch Changes
+
+- [#12139](https://github.com/LTplus-AG/ifc-lite/pull/12139) [`40affb8`](https://github.com/LTplus-AG/ifc-lite/commit/40affb80857d2d0ce7562a235c1fc25bb4d22a75) Thanks [@louistrue](https://github.com/louistrue)! - Numeric flags are read whole ([#12129](https://github.com/LTplus-AG/ifc-lite/issues/12129)). `ifc-lite create` and `ifc-lite generate-spaces`
+  refuse a value that is not exactly a decimal number (`--height 3,5`, `--elevation 12abc`,
+  `--snap ""`, an empty `--position` component, a `--color` component that is not a number, a `--wall-id` that is not a whole number)
+  with an error naming the flag (a numeric flag given last with no value is refused too, not defaulted), instead of writing the value its leading digits spell
+  (or 0) into the IFC file. `ifc-lite analyze --where` compares against the whole
+  threshold: `>3,5` used to compare against 3; an unreadable threshold now warns and
+  matches nothing, and a rule colour with an unreadable component falls back to red.
+
+- [#12139](https://github.com/LTplus-AG/ifc-lite/pull/12139) [`40affb8`](https://github.com/LTplus-AG/ifc-lite/commit/40affb80857d2d0ce7562a235c1fc25bb4d22a75) Thanks [@louistrue](https://github.com/louistrue)! - `ifc-lite lod --level 0 --json` without `--out` now prints one JSON document on
+  stdout, the LOD0 geometry. It used to print that document followed by a second
+  summary document, which no JSON parser accepts.
+
+- [#12139](https://github.com/LTplus-AG/ifc-lite/pull/12139) [`40affb8`](https://github.com/LTplus-AG/ifc-lite/commit/40affb80857d2d0ce7562a235c1fc25bb4d22a75) Thanks [@louistrue](https://github.com/louistrue)! - Commands that take `--out` now refuse an `--out` that cannot be what was meant,
+  with exit 1 and nothing written: no path (`export m.ifc --out`, which wrote to
+  stdout), an empty path (`--out "$UNSET"`, which also wrote to stdout), a path
+  that is the next flag (`--out --type IfcWall`, which wrote a file named
+  `--type` and dropped the filter; any value starting with `-` counts as the
+  next option, including a global flag such as `--out --quiet x.ifc`), and a
+  repeated `--out`, which kept the first. Previously all of these exited 0.
+  `storey --json` reports these refusals as JSON, like its other refusals.
+  `--help`/`-h` and `--version`/`-v` are still answered first wherever they
+  appear, so `--out -v` prints the version and writes nothing.
+  
+  `--out=path` now means `--out path`: it used to be ignored, so `--out=x.csv`
+  wrote to stdout and created nothing. `ext keygen`, `ext pack`, `ext sign` and
+  `layer bake` accept their documented `--out` instead of refusing it; the other
+  `ext`/`layer` subcommands still refuse it, as they write no file. `lod`,
+  `convert`, `mutate`, `simplify`, `anonymize`, `diagnose-geometry`,
+  `generate-spaces`, `delivery`, `create`, `bcf` and `ext keygen|pack|sign` no
+  longer read a flag's value as their input when the flag comes first
+  (`convert --out new.ifc m.ifc` read `new.ifc`, `create --out w.ifc wall` read
+  `w.ifc` as the element type); the other commands that take `--out` already
+  skipped value flags.
+
+- [#12080](https://github.com/LTplus-AG/ifc-lite/pull/12080) [`282fc7d`](https://github.com/LTplus-AG/ifc-lite/commit/282fc7da4fd238969c25b5b39791d1495432c242) Thanks [@louistrue](https://github.com/louistrue)! - Files declaring an IFC 4.4 draft schema (`IFC4X4_DEV_*`, `IFC4X4_PREVIEW_*`)
+  now read as IFC4X3, the family 4.4 extends, instead of IFC4. TS and Rust share
+  the rule and its parity vectors. The parser reports a `schema:` diagnostic for
+  such files (a warning in the CLI), and re-export without conversion keeps the
+  original `FILE_SCHEMA` token. An IDS `ifcVersion` spelled that way maps the
+  same way. `schemaFromIdentifier` is now exported from `@ifc-lite/parser`.
+
+- [#12120](https://github.com/LTplus-AG/ifc-lite/pull/12120) [`b2cf69d`](https://github.com/LTplus-AG/ifc-lite/commit/b2cf69d832a8ee2d4bc2b138d979d4ab031a4953) Thanks [@louistrue](https://github.com/louistrue)! - Retained-engine THIRD_PARTY_NOTICES now name usd-brep 1.0.2 (9701dd0) and carry its updated upstream notices.
+- Updated dependencies [[`bba0340`](https://github.com/LTplus-AG/ifc-lite/commit/bba03408b8b8108dd3f339481d57f31bb431503e), [`40affb8`](https://github.com/LTplus-AG/ifc-lite/commit/40affb80857d2d0ce7562a235c1fc25bb4d22a75), [`12c103b`](https://github.com/LTplus-AG/ifc-lite/commit/12c103b17d792e139a260b973124f0247dbb90a5), [`15a15c6`](https://github.com/LTplus-AG/ifc-lite/commit/15a15c6c3d309794510550dcbbf8d32db132162a), [`40affb8`](https://github.com/LTplus-AG/ifc-lite/commit/40affb80857d2d0ce7562a235c1fc25bb4d22a75), [`de44ef4`](https://github.com/LTplus-AG/ifc-lite/commit/de44ef4ee5e9aaee8452261029452bbd7e5217c8), [`282fc7d`](https://github.com/LTplus-AG/ifc-lite/commit/282fc7da4fd238969c25b5b39791d1495432c242), [`de8a02d`](https://github.com/LTplus-AG/ifc-lite/commit/de8a02d1c646d9e33bc3f186bbbd5c40e7c1af90), [`54da88c`](https://github.com/LTplus-AG/ifc-lite/commit/54da88c54fc5fd90456cdb927d149778793b68cc), [`f5813dd`](https://github.com/LTplus-AG/ifc-lite/commit/f5813ddc520d451ac9f8bf55d586ae4c6826fd8b), [`40affb8`](https://github.com/LTplus-AG/ifc-lite/commit/40affb80857d2d0ce7562a235c1fc25bb4d22a75), [`7ed3cef`](https://github.com/LTplus-AG/ifc-lite/commit/7ed3cef12e318236109543c00a69cd791cc4684e), [`b2cf69d`](https://github.com/LTplus-AG/ifc-lite/commit/b2cf69d832a8ee2d4bc2b138d979d4ab031a4953), [`4765d03`](https://github.com/LTplus-AG/ifc-lite/commit/4765d03cb2489488aeb7b633090b8c3c47e8cf6b)]:
+  - @ifc-lite/bcf@6.1.0
+  - @ifc-lite/clash@3.2.1
+  - @ifc-lite/mcp@0.35.0
+  - @ifc-lite/encoding@2.5.0
+  - @ifc-lite/ids@4.0.5
+  - @ifc-lite/parser@11.2.0
+  - @ifc-lite/export@7.0.1
+  - @ifc-lite/wasm@14.1.0
+  - @ifc-lite/rules@0.8.9
+  - @ifc-lite/flow-nodes@0.14.1
+  - @ifc-lite/flow@0.9.1
+  - @ifc-lite/ids-authoring@0.3.13
+  - @ifc-lite/diff@0.13.7
+
 ## 0.49.2
 
 ### Patch Changes

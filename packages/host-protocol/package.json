@@ -1,0 +1,60 @@
+{
+  "name": "@ifc-lite/host-protocol",
+  "version": "2.1.0",
+  "description": "Versioned message contract between the ifc-lite viewer and the app or panel that hosts it",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./schema": {
+      "types": "./dist/schema/index.d.ts",
+      "import": "./dist/schema/index.js",
+      "default": "./dist/schema/index.js"
+    },
+    "./testing": {
+      "types": "./dist/testing/index.d.ts",
+      "import": "./dist/testing/index.js",
+      "default": "./dist/testing/index.js"
+    },
+    "./schemas/*.json": "./schemas/*.json",
+    "./transcripts/*.json": "./transcripts/*.json"
+  },
+  "scripts": {
+    "build": "pnpm exec tsc",
+    "typecheck": "node ../../scripts/typecheck-tests.mjs",
+    "dev": "pnpm exec tsc --watch",
+    "test": "vitest run",
+    "schema:write": "HOST_PROTOCOL_WRITE_SCHEMAS=1 vitest run test/schema-drift.test.ts"
+  },
+  "devDependencies": {
+    "@mergifyio/vitest": "^2026.11.8",
+    "ajv": "^8.17.1",
+    "typescript": "^6.0.3",
+    "vitest": "^5.1.0"
+  },
+  "license": "MPL-2.0",
+  "author": "Louis True",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/LTplus-AG/ifc-lite.git",
+    "directory": "packages/host-protocol"
+  },
+  "homepage": "https://ifclite.dev/docs/",
+  "bugs": "https://github.com/LTplus-AG/ifc-lite/issues",
+  "keywords": ["ifc", "bim", "viewer", "embed", "postmessage", "messageport"],
+  "publishConfig": {
+    "access": "public"
+  },
+  "files": [
+    "dist",
+    "schemas",
+    "transcripts",
+    "README.md"
+  ]
+}

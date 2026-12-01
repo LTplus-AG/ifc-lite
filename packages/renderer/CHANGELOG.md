@@ -1,5 +1,39 @@
 # @ifc-lite/renderer
 
+## 8.0.0
+
+### Major Changes
+
+- [#12072](https://github.com/LTplus-AG/ifc-lite/pull/12072) [`57393d7`](https://github.com/LTplus-AG/ifc-lite/commit/57393d7f5f8397006a22a073bedbbbc3857d2cb6) Thanks [@louistrue](https://github.com/louistrue)! - The flat-batch draw stream is no longer optional: every renderer draws its plain opaque whole batches through the stream once the batch set has settled, and selection and hover highlights always find their batches through the entity -> batch index. The per-batch loop still draws everything while a load streams in or the batch set is changing, while the stream's pipelines compile, and every flat batch the stream does not take (partly hidden, X-Ray, transparent, colour overrides that turn a batch transparent, u16 compact pages, evicted batches, and batches outside the eye envelope). Instanced and textured geometry has its own passes, as before.
+  
+  Breaking: `DrawStreamConfig` loses `stream` and `hlIndex`, and `DRAW_STREAM_CONFIG_KEYS` and `resolveDrawStreamConfig` no longer accept them. `Renderer.setDrawStreamConfig` now only tunes the stream (render bundles, settle delay, node cell, shared arenas, far-field HLOD, frame budget); arenas and HLOD stay off by default. A host that passed `{ stream: true }` can drop the call.
+  
+  Viewer: the `drawStream` perf flag is gone, with its `perf-draw-stream` PostHog binding, the `m6.stream` URL param, the `__IFC_LITE_M6__` global and the `drawStream` telemetry arm. The ramp was at 100%, so sessions that got its value already drew this way. Sessions that got no value from PostHog (analytics opted out, flags not yet loaded when the renderer started, or a build without a PostHog key) drew through the per-batch loop and now get the stream too. There is no runtime switch back to the per-batch loop: `?m6.stream=0` is ignored, and a rollback is a revert. The `m6.<key>` URL params for the remaining keys (`m6.arena=1`, `m6.hlod=1`, ...) and the `perf.huge` umbrella still tune it.
+
+### Patch Changes
+
+- [#12073](https://github.com/LTplus-AG/ifc-lite/pull/12073) [`ce212fb`](https://github.com/LTplus-AG/ifc-lite/commit/ce212fb4ee11c73e114ff506803f1279c241b255) Thanks [@louistrue](https://github.com/louistrue)! - Compact geometry (`?compactGeom`) no longer depends on when the quantized pipeline probe resolves. A mesh the 1 mm lattice would crumple is now routed to its own f32 bucket while the probe is still pending, as it is after the probe, so a first load (whose probe usually resolves mid-stream) builds the same buckets as a reopen and its compact pages stay paged instead of being decoded beside those meshes. After a GPU device loss, compact pages that a stream end had already judged come back with that judgment: an edit since (a recolour, a move) no longer decodes the rest of its group on the new device.
+  
+  Viewer: a reopen no longer keeps the previous model in memory after a GPU device recovery (the instanced-shard drain's listener held the geometry of the recovery's render).
+
+- [#12137](https://github.com/LTplus-AG/ifc-lite/pull/12137) [`c1e5af4`](https://github.com/LTplus-AG/ifc-lite/commit/c1e5af4d8f5ae05b664f8f193cb08a2601f34a8e) Thanks [@louistrue](https://github.com/louistrue)! - The snap corner markers are withdrawn as soon as a frame changes what a pick can
+  hit: hiding a model or an IFC class, isolating a storey or elements, or cutting a
+  section. They used to stay drawn over geometry that was no longer shown until the
+  pointer moved, because only a raw hide or isolate change in the viewer cleared them.
+
+- [#12140](https://github.com/LTplus-AG/ifc-lite/pull/12140) [`45a84c7`](https://github.com/LTplus-AG/ifc-lite/commit/45a84c74919a0576fe327639a0981b6e56bbf6fc) Thanks [@louistrue](https://github.com/louistrue)! - The screen-corner snap no longer offers corners behind a wall thinner than its
+  depth slack, and no longer rejects corners of the floor under the cursor at a
+  flat viewing angle. The plane of the surface under the cursor gives a second
+  verdict next to the depth along the cursor ray; where the two disagree, a ray
+  through the candidate decides (at most four per pick, nearest candidates
+  first). Without a clear answer from such a ray the previous depth rule stands.
+
+- [#12137](https://github.com/LTplus-AG/ifc-lite/pull/12137) [`c1e5af4`](https://github.com/LTplus-AG/ifc-lite/commit/c1e5af4d8f5ae05b664f8f193cb08a2601f34a8e) Thanks [@louistrue](https://github.com/louistrue)! - Moving one model no longer discards the screen-corner candidates, grid and
+  markers built for the other models. A Reposition target pick previews the move
+  on every pointer move, and each preview used to clear them all, so the corner
+  snap and its markers only appeared when the cursor happened to stay on the same
+  snapped point. The moved model's own corners are rebuilt at its new place.
+
 ## 7.5.1
 
 ### Patch Changes

@@ -93,7 +93,7 @@ A saved view is plain JSON. The host keeps it; the viewer shows it and hands it 
 | `isolated` | When present, only these elements are shown. When none of them is loaded (their slot failed), isolation is skipped and reported (`isolationSkipped`) rather than hiding everything. Omitted: nothing is isolated. |
 | `section.planes` | Clipping planes, as BCF clipping planes: the side `direction` points to is cut away. Omitted: no section. |
 
-Up to 200,000 elements or model ids per list and 64 planes. Lists are read by index: a list with a hole (a sparse array) refuses the view. Unknown members are dropped.
+Up to 200,000 elements or model ids per list and 64 planes. A model id or GlobalId has at most 128 characters, counted in code points as the JSON Schemas count them (an emoji is one, not two). Lists are read by index: a list with a hole (a sparse array) refuses the view. Unknown members are dropped.
 
 Applying a view reports what it did: `applied` (`models` whose visibility it set, how many elements it `hidden` as named and `isolated` once assemblies expand to their parts), `missingModels` (model ids it names that are not open), `missingElements` (how many elements resolved to nothing) and `skippedElements` (the first 100 of them, each with its list and reason: `model-not-loaded`, `not-in-model` or `ambiguous`), plus `isolationSkipped` when no isolated element resolved.
 
@@ -103,7 +103,7 @@ An entry that mounts the viewer itself has the same calls on the handle `mountVi
 
 - `applyView(view)` shows a view, after any load in progress has settled, and resolves with `{ missingModels, missingElements }`. It rejects on a malformed view, before changing anything.
 - `captureView()` resolves with the current view in this shape.
-- `onViewSaved(listener)` registers a listener and returns its unsubscribe. While one is registered, the View tab shows **Save view**; choosing it calls every listener with `{ ok: true, view, unnamedElements }`, or `{ ok: false, error }` when the view could not be read (for example when the code that reads it could not be loaded).
+- `onViewSaved(listener)` registers a listener and returns its unsubscribe. While one is registered, the View tab shows **Save view**; choosing it calls every listener with `{ ok: true, view, unnamedElements }`, or `{ ok: false, error }` when the view could not be read (for example when the code that reads it could not be loaded) or would not apply again (more than 200,000 named hidden or isolated elements; the viewer then names the list in its failure message). Only for `ok: true` does the viewer say the view was handed over for saving, not that it was saved: storing it is the host's, which may still ask the person for a name, or refuse. `captureView()` returns the view as it is, without that limit.
 
 ## Clash runs and decisions
 
@@ -127,6 +127,12 @@ Messages from the viewer are `{ "source": "ifc-lite-viewer", "version": 1, "type
 | `reply` | `{ id, ok, result }` or `{ id, ok: false, error }`, answering a request. |
 
 Requests to the viewer are `{ "target": "ifc-lite-viewer", "id", "type", "payload" }`. `id` is a non-empty string or a number and is echoed in the reply. Every request is checked before anything runs: a missing or malformed `id`, an unknown `type` or a payload of the wrong shape gets an error reply, never an empty default. `type` is `apply-view` (payload: a saved view; result: the apply report above), `capture-view` (no payload; result: the current view) or `apply-clash-decisions` (payload: `[{ legacyKey, status, comment?, disposition? }]`; result: `{ written }`). Decisions are all or nothing: if any entry is malformed none is written, and the error names each bad entry.
+
+These are protocol version 1, unchanged and now deprecated: the viewer keeps serving them for at least three months or twelve weekly releases after version 2, and logs a console warning the first time a version 1 request arrives.
+
+### Version 2: a handshake and a private port
+
+New hosts use [`@ifc-lite/host-protocol`](https://github.com/LTplus-AG/ifc-lite/tree/main/packages/host-protocol#readme), the versioned contract: the message types and JSON Schemas above, `connectViewer()`, a `fakeViewer()` for tests, and recorded transcripts. The host posts `{ "target": "ifc-lite-viewer", "type": "hello", "protocol": { "major": 2, "minor": 0 } }` to the viewer window at exactly the viewer's origin, transferring a `MessagePort`. The viewer accepts it only from the embedding window at exactly `host.origin`, and answers on that port with its version and capabilities (`view.apply`, `view.capture`, `view.saved`, `clash.run`, `clash.decisions`), or refuses it there (another major, a malformed hello). A new hello replaces the open connection, whose port gets `bye`, so a host page that reloads can connect again; with `connection.resume` (protocol 2.1) the reloaded page also gets the events its previous page missed, when it names where that page left off (see the package's README). The same requests, replies and events then travel on the port. A host enables a feature by its capability, never by comparing versions; a minor release only adds. Events the host asked for go on the port instead of the window; the rest still go out as window messages.
 
 ## The feature catalogue
 

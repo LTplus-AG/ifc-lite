@@ -75,6 +75,9 @@ mod retained_browser;
 mod opening_perf_trace;
 #[cfg(feature = "console-tracing")]
 mod tracing_console;
+mod js_catch;
+#[cfg(all(feature = "retained-browser", target_arch = "wasm32"))]
+mod js_sequence;
 mod utils;
 mod zero_copy;
 

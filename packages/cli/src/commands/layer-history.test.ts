@@ -6,13 +6,13 @@
 
 import { initDiff } from '@ifc-lite/diff';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { IFCLITE_ATTR, computeStackHash } from '@ifc-lite/ifcx';
+import { IFCLITE_ATTR, computeLayerId, computeStackHash, getProvenance, setProvenance } from '@ifc-lite/ifcx';
 import { extractStackState } from '@ifc-lite/merge';
-import { getRef, loadLayer, loadRefLayers } from './layer-store.js';
+import { getRef, loadLayer, loadRefLayers, storeLayer } from './layer-store.js';
 import { publishLayer } from './layer-publish.js';
 import { diffLayerStacks } from './layer-diff.js';
 import { mergeIntoRef } from './layer-merge.js';
-import { bakeRef, logRef, rebaseLayerOnto, revertInRef } from './layer-history.js';
+import { bakeRef, layerBakeCommand, logRef, rebaseLayerOnto, revertInRef } from './layer-history.js';
 import { createRef, listRefs, protectRef } from './ref.js';
 import { CLASS, FIRE, makeDelta, setupMain, tmpStore } from './layer-test-helpers.js';
 
@@ -20,6 +20,11 @@ import { CLASS, FIRE, makeDelta, setupMain, tmpStore } from './layer-test-helper
 beforeAll(async () => { await initDiff(); });
 
 describe('bake', () => {
+  it('refuses -o and --out together, and a flag as the -o path, before reading the store (#12143)', async () => {
+    await expect(layerBakeCommand(['main', '-o', 'a.ifcx', '--out', 'b.ifcx'])).rejects.toThrow(/-o or --out, not both/);
+    await expect(layerBakeCommand(['main', '-o', '--json'])).rejects.toThrow(/Usage: ifc-lite layer bake/);
+  });
+
   it('writes tombstone-free output', () => {
     const store = tmpStore();
     setupMain(store);
@@ -247,5 +252,57 @@ describe('refs', () => {
       approvedBy: 'alice',
     });
     expect(approved.status).toBe('fast-forward');
+  });
+});
+
+describe('rebase of a layer with a blank stored principal', () => {
+  it('authors the rebased layer as the rebasing principal instead of failing', () => {
+    const store = tmpStore();
+    setupMain(store);
+    const published = publishLayer(store, {
+      delta: makeDelta([{ path: 'wall-1', attributes: { [FIRE]: 'REI90' } }]),
+      baseRef: 'main', intent: 'Bump fire rating', principal: 'bob',
+    });
+    // A layer stored with a blank principal (legacy or hand-built).
+    const original = loadLayer(store, published.layerId);
+    const manifest = getProvenance(original);
+    if (!manifest) throw new Error('no manifest');
+    const blank = setProvenance({ ...original, header: { ...original.header, id: '' } }, { ...manifest, author: { ...manifest.author, principal: '   ' } });
+    const legacyId = storeLayer(store, { ...blank, header: { ...blank.header, id: computeLayerId(blank) } });
+
+    const outcome = rebaseLayerOnto(store, legacyId, 'main', { principal: 'carol' });
+    if (outcome.status !== 'rebased') throw new Error(`expected rebased, got ${outcome.status}`);
+    expect(getProvenance(loadLayer(store, outcome.layerId))?.author.principal).toBe('carol');
+  });
+  it('skips a blank USER when choosing the default principal (PR #12203 review)', () => {
+    const store = tmpStore();
+    setupMain(store);
+    const published = publishLayer(store, {
+      delta: makeDelta([{ path: 'wall-1', attributes: { [FIRE]: 'REI90' } }]),
+      baseRef: 'main', intent: 'Bump fire rating', principal: 'bob',
+    });
+    const original = loadLayer(store, published.layerId);
+    const manifest = getProvenance(original);
+    if (!manifest) throw new Error('no manifest');
+    // A legacy manifest with no author object at all must not crash the rebase either.
+    const authorless: Record<string, unknown> = { ...manifest };
+    delete authorless.author;
+    const legacy = setProvenance({ ...original, header: { ...original.header, id: '' } }, { ...manifest, author: { ...manifest.author, principal: '   ' } });
+    const legacyId = storeLayer(store, { ...legacy, header: { ...legacy.header, id: computeLayerId(legacy) } });
+    const bare = { ...original, header: { ...original.header, id: '', 'ifclite::provenance': authorless } };
+    const bareId = storeLayer(store, { ...bare, header: { ...bare.header, id: computeLayerId(bare) } });
+
+    const env = { USER: process.env.USER, USERNAME: process.env.USERNAME };
+    process.env.USERNAME = 'carol';
+    try {
+      for (const [id, user] of [[legacyId, ' '], [bareId, '   ']]) {
+        process.env.USER = user;
+        const outcome = rebaseLayerOnto(store, id, 'main');
+        if (outcome.status !== 'rebased') throw new Error(`expected rebased, got ${outcome.status}`);
+        expect(getProvenance(loadLayer(store, outcome.layerId))?.author.principal).toBe('carol');
+      }
+    } finally {
+      for (const [k, v] of Object.entries(env)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    }
   });
 });

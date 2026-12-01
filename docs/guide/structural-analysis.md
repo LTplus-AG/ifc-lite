@@ -27,6 +27,15 @@ reinforcement lists and optional shear ratio retain the file's values. A result
 referenced by a load configuration also appears on the owning activity's card;
 it can be inspected directly by its model-local express id.
 
+Analytical members are drawn from their topology. A curve member is a 10 cm
+square tube along its edge, its sides facing the member's local y and z axes:
+z follows `Axis`, projected square to the edge. Without a usable `Axis` (IFC2X3
+has none) z starts as the member placement's Z, or its X for a vertical
+member, and is carried along a curved edge without twisting. A surface member
+with a `Thickness` is a slab of that thickness centred on its face; without
+one it is the bare face. Cross-section profiles and eccentricities are not
+drawn.
+
 Supports and loads appear as clickable glyphs when their geometry and values
 can be resolved. Use **Supports & loads** in the command palette to toggle them. The palette's
 **Structural view: both models**, **Structural view: analytical model only** and

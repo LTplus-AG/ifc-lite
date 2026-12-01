@@ -51,7 +51,7 @@ fn native_wide_offsets_keep_the_hash_representation() {
 fn duplicate_heavy_input_bounds_rows_and_keeps_the_last_authored_span() {
     let source_len = 32 * 1024 * 1024;
     let budget = source_len / 50;
-    let mut builder = IndexBuilder::new(source_len, true);
+    let mut builder = IndexBuilder::new(source_len);
     for row in 0..budget * 2 {
         builder.insert((row % 3) as u32, (row * 10, row * 10 + 5));
         if let IndexBuilder::Compact { len, pages, .. } = &builder {
@@ -78,4 +78,37 @@ fn staging_budget_transition_preserves_unique_and_sparse_ids() {
     assert_eq!(index.get(&0), Some(&(0, 0)));
     assert_eq!(index.get(&42), Some(&(20, 24)));
     assert_eq!(index.get(&u32::MAX), Some(&(30, 38)));
+}
+
+/// `for_each_span` lists, for every id, the span the index resolves it to (the
+/// last declaration, #7682), on each index kind: the model structure's storey
+/// sweep reads it instead of the scan loop (#12097).
+#[test]
+fn for_each_span_lists_every_canonical_span_on_every_index_kind() {
+    let mut kinds = Vec::new();
+    for source in [
+        "DATA;#2=IFCWALL('old');#0=IFCWALL();#1=IFCWALL();#2=IFCBEAM('last');",
+        "DATA;#4294967295=IFCWALL();#3=IFCBEAM('old');#3=IFCBEAM('last');",
+    ] {
+        let mut expected: Vec<(usize, usize)> = ifc_lite_core::build_entity_index(source).into_values().collect();
+        expected.sort_unstable();
+        let mut builder = IndexBuilder::Compact { pages: Vec::new(), len: 0, max_rows: PAGE_ROWS * 2 };
+        let mut scan = ifc_lite_core::EntityScanner::new(source);
+        while let Some((id, _, start, end)) = scan.next_entity() { builder.insert(id, (start, end)); }
+        let hash = ProcessingIndex::hash(Arc::new(ifc_lite_core::build_entity_index(source)));
+        for index in [builder.finish(), hash] {
+            kinds.push(match &index {
+                ProcessingIndex::Hash(_) => "hash",
+                ProcessingIndex::Columnar(_) => "columnar",
+                ProcessingIndex::Dense(_) => "dense",
+            });
+            let mut spans = Vec::new();
+            index.for_each_span(|span| spans.push(span));
+            spans.sort_unstable();
+            assert_eq!(spans, expected, "{source}");
+        }
+    }
+    kinds.sort_unstable();
+    kinds.dedup();
+    assert_eq!(kinds, ["columnar", "dense", "hash"], "every kind was exercised");
 }

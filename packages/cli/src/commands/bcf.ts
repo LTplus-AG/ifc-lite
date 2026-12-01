@@ -10,10 +10,13 @@
 
 import { readFile, writeFile } from 'node:fs/promises';
 import { BCFNamespace } from '@ifc-lite/sdk';
-import { printJson, getFlag, fatal } from '../output.js';
+import { printJson, getFlag, fatal, positionals } from '../output.js';
+
+/** Flags that take a value: the value is never the subcommand or file (`bcf --out x.bcf create`). */
+const BCF_VALUE_FLAGS = new Set(['--author', '--description', '--file', '--out', '--text', '--title', '--topic']);
 
 export async function bcfCommand(args: string[]): Promise<void> {
-  const subcommand = args.find(a => !a.startsWith('-'));
+  const [subcommand, listPath] = positionals(args, BCF_VALUE_FLAGS);
   if (!subcommand) fatal('Usage: ifc-lite bcf <list|create|add-comment> [options]');
 
   const bcf = new BCFNamespace();
@@ -24,6 +27,7 @@ export async function bcfCommand(args: string[]): Promise<void> {
       const description = getFlag(args, '--description');
       const author = getFlag(args, '--author') ?? 'cli@ifc-lite.com';
       const outPath = getFlag(args, '--out');
+      if (!author.trim()) fatal('--author must name someone');
       if (!title) fatal('Usage: ifc-lite bcf create --title "Missing door" [--description "..."] [--author email] --out file.bcf');
       if (!outPath) fatal('--out is required for BCF creation');
 
@@ -39,7 +43,7 @@ export async function bcfCommand(args: string[]): Promise<void> {
     }
 
     case 'list': {
-      const bcfPath = args.find(a => !a.startsWith('-') && a !== 'list');
+      const bcfPath = listPath;
       if (!bcfPath) fatal('Usage: ifc-lite bcf list <file.bcf>');
 
       const data = await readFile(bcfPath);
@@ -57,6 +61,7 @@ export async function bcfCommand(args: string[]): Promise<void> {
       const text = getFlag(args, '--text');
       const author = getFlag(args, '--author') ?? 'cli@ifc-lite.com';
       const outPath = getFlag(args, '--out');
+      if (!author.trim()) fatal('--author must name someone');
       if (!bcfPath || !text) fatal('Usage: ifc-lite bcf add-comment --file <file.bcf> --text "..." [--topic id] --out <file.bcf>');
       if (!outPath) fatal('--out is required');
 

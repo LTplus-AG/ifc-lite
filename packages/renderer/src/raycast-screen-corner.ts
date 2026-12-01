@@ -7,6 +7,7 @@
 import type { MeshData } from '@ifc-lite/geometry';
 import type { Camera } from './camera.js';
 import type { Ray } from './raycaster.js';
+import type { CursorHit, VisibilityProbe } from './snap-corner-occlusion.js';
 import { SnapType, type SnapDetector, type SnapOptions, type MagneticSnapResult } from './snap-detector.js';
 import type { PickClipState, PickOptions } from './types.js';
 import type { ScreenCornerIndex } from './snap-screen-corners.js';
@@ -19,6 +20,8 @@ export interface ScreenCornerContext {
     viewKey: () => string;
     snapOccurrences?: import('./snap-corner-instances.js').SnapOccurrences;
     getPieces(): readonly MeshData[];
+    /** A ray through a candidate's screen point under the pick's own filters and clip (#12130). */
+    probe?: VisibilityProbe;
     snapDetector: SnapDetector;
 }
 
@@ -32,7 +35,7 @@ export function withScreenCorner(
     index: ScreenCornerIndex, ctx: ScreenCornerContext,
     current: MagneticSnapResult, x: number, y: number, ray: Ray, viewport: { width: number; height: number },
     options: (PickOptions & { snapOptions?: Partial<SnapOptions> }) | undefined, clip?: PickClipState | null,
-    hitDistance: number | null = null,
+    cursorHit: CursorHit | null = null,
 ): MagneticSnapResult {
     const snap = options?.snapOptions;
     index.dropLive();
@@ -40,9 +43,9 @@ export function withScreenCorner(
     if (!config || (snap.snapToVertices === false && snap.snapToEdges === false)) return current;
     const hit = index.query({
         x, y, ray, camera: ctx.camera, viewKey: ctx.viewKey(), liveViewKey: ctx.viewKey, viewport,
-        snapOccurrences: ctx.snapOccurrences, pieces: ctx.getPieces(), geometryFor: mesh => ctx.snapDetector.getGeometryCache(mesh),
+        snapOccurrences: ctx.snapOccurrences, pieces: ctx.getPieces(), refreshPieces: () => ctx.getPieces(), geometryFor: mesh => ctx.snapDetector.getGeometryCache(mesh),
         startGeometry: mesh => ctx.snapDetector.startGeometryCache(mesh),
-        options: config, hiddenIds: options?.hiddenIds, isolatedIds: options?.isolatedIds, clip, hitDistance,
+        options: config, hiddenIds: options?.hiddenIds, isolatedIds: options?.isolatedIds, clip, hitDistance: cursorHit?.distance ?? null, hitNormal: cursorHit?.normal, hitExpressId: cursorHit?.expressId, probe: ctx.probe,
         // Only the enabled kinds are searched: a disabled kind must not win the grid and then be dropped below.
         kinds: { corners: snap.snapToVertices !== false, edges: snap.snapToEdges !== false },
     });
@@ -57,5 +60,17 @@ export function withScreenCorner(
             metadata: hit.edge ? { vertices: [hit.edge.v0, hit.edge.v1] } : undefined,
         },
         edgeLock: releasedEdgeLock(),
+    };
+}
+
+/** A ray through a candidate's own screen position (#12130): `cast` returns its first unclipped hit distance. */
+export function visibilityProbe(camera: Pick<Camera, 'projectToScreen' | 'unprojectToRay'>, viewport: { width: number; height: number },
+    cast: (ray: Ray, at: { x: number; y: number }) => number | null): VisibilityProbe {
+    return (point) => {
+        const at = camera.projectToScreen(point, viewport.width, viewport.height);
+        if (!at) return null;
+        const ray = camera.unprojectToRay(at.x, at.y, viewport.width, viewport.height);
+        const o = ray.origin, d = ray.direction;
+        return { hit: cast(ray, at), depth: (point.x - o.x) * d.x + (point.y - o.y) * d.y + (point.z - o.z) * d.z };
     };
 }

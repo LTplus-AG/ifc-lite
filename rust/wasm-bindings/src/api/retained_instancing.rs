@@ -19,12 +19,17 @@ pub fn instance_min_occurrences() -> u32 {
 struct Input {
     express_id: u32,
     ifc_type: String,
+    #[serde(deserialize_with = "crate::js_sequence::sequence")]
     positions: Vec<f32>,
+    #[serde(deserialize_with = "crate::js_sequence::sequence")]
     normals: Vec<f32>,
+    #[serde(deserialize_with = "crate::js_sequence::sequence")]
     indices: Vec<u32>,
+    #[serde(deserialize_with = "crate::js_sequence::sequence")]
     color: [f32; 4],
+    #[serde(deserialize_with = "crate::js_sequence::sequence")]
     world_from_object: [f64; 16],
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::js_sequence::sequence")]
     origin: [f64; 3],
     #[serde(default)]
     geometry_class: u8,
@@ -53,7 +58,7 @@ pub fn encode_instanced_shard(
     let mut finishes = Vec::new();
     let mut identities = std::collections::BTreeMap::new();
     for (input, key) in meshes.iter().zip(keys.iter()) {
-        let mut input: Input = serde_wasm_bindgen::from_value(input).map_err(|e| JsValue::from_str(&e.to_string()))?;
+        let mut input: Input = crate::js_sequence::from_value(input).map_err(|e| JsValue::from_str(&e.to_string()))?;
         let key = key.as_string().filter(|k| k.len() == 64 && k.bytes().all(|b| b.is_ascii_hexdigit()))
             .ok_or_else(|| JsValue::from_str("Invalid retained instance key"))?;
         let next_id = identities.len() as u128;

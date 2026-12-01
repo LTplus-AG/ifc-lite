@@ -635,6 +635,10 @@
     "value": ".splat",
     "reason": "gaussianCapture.format.splat: This is the literal file-extension choice used by the export/import control, not a translatable description."
   },
+  "gaussianCapture.format.gltf": {
+    "value": "glTF",
+    "reason": "gaussianCapture.format.gltf: glTF is the Khronos format name, not a translatable description."
+  },
   "geometryExport.editCard.axisX": {
     "value": "X",
     "reason": "geometryExport.editCard.axisX: Cartesian axis letter must identify the same coordinate axis in every locale."

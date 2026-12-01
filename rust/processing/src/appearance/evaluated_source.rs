@@ -23,6 +23,10 @@ pub(super) fn body(source: &mut Source<'_>, product_id: u32) -> Result<(DecodedE
     if pds.ifc_type != IfcType::IfcProductDefinitionShape || !source.single_parent(pds_id, product_id) {
         return Err("Evaluated appearance requires an occurrence-owned ProductDefinitionShape".into());
     }
+    // Body only, by design: any other renderable representation, Body-FallBack
+    // included, is refused below, so the one Body replaced here is the one the
+    // mesh path draws. Unlike colour edits (`Source::product_items`), there is
+    // no drawn Body-FallBack to retarget.
     let mut found = None;
     for id in refs(pds.get(2))? {
         let rep = source.entity(id)?;

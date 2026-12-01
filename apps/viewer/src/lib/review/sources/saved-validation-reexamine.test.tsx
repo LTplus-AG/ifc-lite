@@ -55,7 +55,7 @@ const savedRuns = () => captureReviewSnapshot().runs.filter(run => run.id.starts
 const failingGlobalIds = (report: ValidationReport) =>
   report.specificationResults.flatMap(spec => spec.entityResults.filter(entity => !entity.passed).map(entity => entity.globalId));
 
-function useModels(...models: LoadedModel[]) {
+function setModels(...models: LoadedModel[]) {
   useViewerStore.setState({ models: new Map(models.map(model => [model.id, model])), idsValidationReport: null, currentValidationReport: null,
     clashResult: null, clashRawResult: null, compareResult: null, compareReconciliation: null, compareRunCaptures: [], savedComparisons: [] });
 }
@@ -78,7 +78,7 @@ async function save(report: ValidationReport, name: string) {
 
 async function savedHeadRun(t: TestContext) {
   const pair = await revisionPair(t); if (!pair) return null;
-  useModels(pair.head);
+  setModels(pair.head);
   const baseline = await runIds(pair, 'B');
   assert.ok(failingGlobalIds(baseline).includes(PLUMBING_WALL), 'the real model fails the committed IDS on the plumbing wall');
   const saved = await save(baseline, 'Saved native IDS run');
@@ -233,12 +233,12 @@ test('#7371 incompatible, unknown or older evidence stays explicitly not evaluat
   refused('runStale');
 
   // The same file name loaded from a different source is a changed scope.
-  useModels({ ...pair.head, sourceFingerprint: 'another-source-7371' });
+  setModels({ ...pair.head, sourceFingerprint: 'another-source-7371' });
   publish(await runIds(pair, 'B', { view }));
   refused('scopeDiffers');
 
   // An older snapshot without the recorded definition cannot be re-examined.
-  useModels(pair.head);
+  setModels(pair.head);
   const older = structuredClone(saved);
   if (older.snapshot.kind !== 'ids-report' || !older.snapshot.elementEvidence) assert.fail();
   delete older.snapshot.elementEvidence.definition;
@@ -316,7 +316,7 @@ async function rulesRun(pair: RevisionPair, ruleSet: RuleSetFile, views: Partial
 
 test('#7371 an N-model information-rule run keeps shared GlobalIds separated by their own model source', async t => {
   const pair = await revisionPair(t); if (!pair) return;
-  useModels(pair.base, pair.head);
+  setModels(pair.base, pair.head);
   const baseline = await rulesRun(pair, wallsNamed);
   const shared = failingGlobalIds(baseline).find((id, index, all) => all.indexOf(id) !== index);
   assert.ok(shared, 'the revision pair preserves wall GlobalIds across both models');

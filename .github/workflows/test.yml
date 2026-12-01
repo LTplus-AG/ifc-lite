@@ -202,13 +202,20 @@ jobs:
       # changesets, and Release runs once per push, on its tip. So a push that
       # carries a Version Packages commit AND a pending changeset publishes
       # nothing: a stale version PR squashed onto a main that gained a
-      # changeset since its last refresh, or a changeset entry landing in the
-      # same queue push as the version PR (up to five entries land at once).
+      # changeset since its last refresh, or a version commit landing with a
+      # changeset it did not consume.
       #
       # The base is therefore the start of what can land in ONE push: on
       # merge_group the CURRENT main tip, fetched here (entries ahead of this
       # one are not on main yet and may land with it); on push, the commit
-      # main moved from; on a PR, the merge ref's parent. A failing entry is
+      # main moved from; on a PR, the merge ref's parent. EXCEPT on a queue
+      # PR (`mergify/merge-queue/*`, `queue/*`): Mergify lands ONE entry per
+      # push, so the base is the entries stacked ahead of this one, the
+      # queue head's first parent (`--queue-ref`; see the script header: all
+      # 51 queue failures of 2026-11-24..12-01 were an ordinary changeset PR
+      # stacked behind the version PR, none a hazard). These prefixes match
+      # QUEUE_REF_PREFIXES in the script; a miss leaves `<head>^1` unfetched
+      # and the script exits 2, the closed direction. A failing entry is
       # kicked from the queue, and a failing PR cannot be queued (the
       # aggregate is required).
       #
@@ -229,7 +236,10 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
+          QUEUE=()
           case "${EVENT}" in
             merge_group)
               git fetch --no-tags --depth=1 origin refs/heads/main
@@ -238,13 +248,18 @@ jobs:
               git fetch --no-tags --depth=1 origin "${BEFORE}"
               BASE="${BEFORE}"; CONTEXT=push ;;
             *)
-              BASE=HEAD~1; CONTEXT=merge ;;
+              BASE=HEAD~1; CONTEXT=merge
+              case "${HEAD_REF}" in
+                mergify/merge-queue/*|queue/*)
+                  git fetch --no-tags --depth=2 origin "${HEAD_SHA}"
+                  QUEUE=(--queue-ref "${HEAD_REF}" --queue-head "${HEAD_SHA}") ;;
+              esac ;;
           esac
           if [ "${EVENT}" = push ]; then
             node scripts/check-release-late-changesets.mjs --context "${CONTEXT}" --base "${BASE}" \
               || echo "Late-changeset gate reported on push (annotation above); not failing 'changes' so the lanes still run."
           else
-            node scripts/check-release-late-changesets.mjs --context "${CONTEXT}" --base "${BASE}"
+            node scripts/check-release-late-changesets.mjs --context "${CONTEXT}" --base "${BASE}" "${QUEUE[@]}"
           fi
       # PRE-MERGE PUBLISH GUARDS (scripts/check-publish-guards.mjs): a published
       # package with a `catalog:` spec pnpm-workspace.yaml cannot resolve

@@ -197,3 +197,14 @@ fn compound_outside_name_and_description_that_only_mentions_epsg() {
     assert!(crs(["2056", "local grid, not EPSG", "", "", ""]).epsg().is_err());
     assert!(crs(["2056", "converted from EPSG 21781", "", "", ""]).epsg().is_err());
 }
+
+/// #12200 review: an identifier inside a Description or MapZone remark is
+/// not a CRS claim; only a value that is wholly an identifier is.
+#[test]
+fn a_remark_mentioning_an_identifier_is_not_a_claim() {
+    let got = crs(["EPSG:2056", "Converted from urn:ogc:def:crs:EPSG::21781", "", "", ""]).epsg().unwrap();
+    assert_eq!((got.code, got.overruled.len()), (2056, 0));
+    let got = crs(["NC83", "see https://www.opengis.net/def/crs/EPSG/0/2056", "", "EPSG", "32119"]).epsg().unwrap();
+    assert_eq!((got.code, got.overruled.len()), (32119, 0));
+    assert_eq!(crs(["Grid", "urn:ogc:def:crs:EPSG::2056", "", "", ""]).epsg().unwrap().code, 2056);
+}

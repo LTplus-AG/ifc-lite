@@ -67,11 +67,11 @@ impl CrsDeclaration {
                 notes.push(format!("Name '{}' is a bare number and neither MapProjection nor Description says it is an EPSG code", self.name));
             }
         }
-        if let Some((code, plus)) = self.description.as_deref().and_then(explicit_code) {
+        if let Some((code, plus)) = self.description.as_deref().and_then(whole_code) {
             add(code, "Description", plus);
         }
         if let Some(zone) = self.map_zone.as_deref() {
-            if let Some((code, plus)) = explicit_code(zone) {
+            if let Some((code, plus)) = whole_code(zone) {
                 add(code, "MapZone", plus);
             } else if is_epsg(self.map_projection.as_deref()) {
                 match positive(zone) {
@@ -174,6 +174,14 @@ pub(crate) fn explicit_code(text: &str) -> Option<(u32, bool)> {
         return None;
     }
     Some((positive(digits)?, !rest.is_empty()))
+}
+
+/// [`explicit_code`] of a Description or MapZone that is only an identifier:
+/// `Converted from urn:ogc:def:crs:EPSG::21781` is a remark, not a claim.
+/// (A Name keeps the embedded URN or URL it was read with before.)
+fn whole_code(text: &str) -> Option<(u32, bool)> {
+    let lower = text.trim().to_ascii_lowercase();
+    ["epsg", "urn:ogc:def:crs", "http://", "https://"].iter().any(|start| lower.starts_with(start)).then(|| explicit_code(text)).flatten()
 }
 
 /// A text that is only a positive number.

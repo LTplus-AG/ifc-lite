@@ -1229,7 +1229,10 @@ place that states a code must state the same one; if two disagree, for example `
 warning names both. A label that is
 none of the above, such as `NC83` on its own, is not looked up, and a UTM zone with no hemisphere,
 a latitude band (`32U`) or another datum (`NAD83(2011)`) states nothing. When the code is not
-spelled out in `Name`, a warning says where it was read.
+spelled out in `Name`, CityJSON and GeoParquet warn with where it was read. LandXML has no warnings:
+it writes the resolved code, or omits `epsgCode` when there is none, without saying why. A
+`Description` or `MapZone` counts only when its whole value is an identifier; a remark such as
+`Converted from urn:ogc:def:crs:EPSG::21781` is not a claim.
 
 Without a resolvable conversion (none, several, a CRS that states no EPSG code or conflicting ones, a unit that
 cannot be converted exactly) the model is written in local IFC world coordinates in metres, Z up,

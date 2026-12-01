@@ -12,7 +12,8 @@ import { it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { FederatedModel } from '@/store/types';
 import { useViewerStore } from '@/store';
-import { clearLoadReport, getReportPrompt, offerErrorReport, type ReportContext } from '@/lib/error-reports/context';
+import { attachLoadCorrelation, clearLoadReport, dismissErrorReport, getReportPrompt, offerErrorReport, openErrorReport, type ReportContext } from '@/lib/error-reports/context';
+import type { ReportCorrelation } from '@ifc-lite/report-contract';
 import { installModelLoadCanceller } from '../modelLoadCanceller.js';
 import { captureReplacedScene, planReplacedSceneRestore } from './primaryReplacement.js';
 
@@ -66,7 +67,7 @@ it('a kept failed row the user removes while a joined add loads is not answered 
  * A failed primary whose card offers `original` (none when null), then a restore whose reopen raises
  * `during` (given the reopened file) and then loads or fails. Returns the offer left on screen.
  */
-async function restoreOffering(original: ReportContext | null, during: (reopened: File) => ReportContext, reopenLoads = false) {
+async function restoreOffering(original: ReportContext | null, during: (reopened: File) => ReportContext | null, { reopenLoads = false, processed = false, loadFailure = !reopenLoads, after }: { reopenLoads?: boolean; processed?: boolean; loadFailure?: boolean; after?: () => Promise<void> | void } = {}) {
   const store = useViewerStore.getState();
   store.clearAllModels();
   store.setError('the new file could not be read');
@@ -75,13 +76,19 @@ async function restoreOffering(original: ReportContext | null, during: (reopened
   if (original) offerErrorReport(original, true);
   assert.equal(getReportPrompt()?.context ?? null, original, 'the card starts with the original offer');
   store.addModel({ ...landXml({ linearUnit: 'meter', assumed: false }), id: 'replacement', loadState: 'error' } as unknown as FederatedModel);
-  const scene = captureReplacedScene(new Map([['terrain', landXml({ linearUnit: 'meter', assumed: false })]]));
+  const open = landXml({ linearUnit: 'meter', assumed: false });
+  const scene = captureReplacedScene(new Map([['terrain', processed ? { ...open, sourceFile: undefined, processedModel: {} } as unknown as FederatedModel : open]]));
   const restore = planReplacedSceneRestore(scene, { initialized: true, current: true, cancelled: false, modelId: 'replacement', file: undefined },
-    async (source) => {
+    async (source, _target, options) => {
       const state = useViewerStore.getState();
       state.clearAllModels();
-      clearLoadReport(); // the reopen's reset clears the offer
-      offerErrorReport(during('file' in source ? source.file : new File([], 'none')), true);
+      clearLoadReport(); // the reopen's reset clears the card and the offer
+      state.setError(null);
+      // As reportLoadFailure: the load's onLoadError, its card, then its offer, in one turn.
+      if (loadFailure) { options.onLoadError?.('the new file could not be read'); state.setError('the new file could not be read'); }
+      const offer = during('file' in source ? source.file : new File([], 'none'));
+      if (offer) offerErrorReport(offer, true);
+      await after?.();
       if (reopenLoads) state.addModel(landXml({ linearUnit: 'meter', assumed: false }));
     });
   try {
@@ -96,11 +103,37 @@ it('the restored card offers the report for its own failure, over the one a fail
   const processed = { errorCode: 'case-b' }; // no source file: the offer guard must not keep the reopen's
   assert.equal(await restoreOffering(processed, (file) => ({ errorCode: 'reopen-b', sourceFile: file })), processed);
   const overProcessedReopen = { errorCode: 'case-c', sourceFile: new File(['x'], 'broken.ply') };
-  assert.equal(await restoreOffering(overProcessedReopen, () => ({ errorCode: 'reopen-c' })), overProcessedReopen, 'a processed reopen offers no file');
+  assert.equal(await restoreOffering(overProcessedReopen, () => ({ errorCode: 'reopen-c' }), { processed: true }), overProcessedReopen, 'a processed reopen offers no file');
   assert.equal(await restoreOffering(null, (file) => ({ errorCode: 'reopen-d', sourceFile: file })), null, 'with no original offer, the reopen\'s goes too');
+  assert.equal(await restoreOffering(null, () => ({ errorCode: 'reopen-f' }), { processed: true }), null, 'a fileless one as well');
+  // The card text is the same as the original's (both say the file could not be read): still the reopen's.
+  const sameText = { errorCode: 'case-i', sourceFile: new File(['x'], 'broken.ply') };
+  assert.equal(await restoreOffering(sameText, (file) => ({ errorCode: 'reopen-i', sourceFile: file })), sameText);
+  // A correlation attached to the reopen's offer later keeps it the reopen's.
+  const correlatedLater = { errorCode: 'case-j', sourceFile: new File(['x'], 'broken.ply') };
+  assert.equal(await restoreOffering(correlatedLater, (file) => ({ errorCode: 'reopen-j', sourceFile: file }),
+    { after: () => attachLoadCorrelation(getReportPrompt()!.context.sourceFile!, {} as ReportCorrelation) }), correlatedLater);
+});
+
+it('a reopen offer the user opened stays open (#12218 review)', async () => {
+  const opened = await restoreOffering({ errorCode: 'case-k', sourceFile: new File(['x'], 'broken.ply') },
+    (file) => ({ errorCode: 'reopen-k', sourceFile: file }), { after: () => openErrorReport() });
+  assert.equal(opened?.errorCode, 'reopen-k');
+  assert.equal(getReportPrompt()?.open, true);
+  dismissErrorReport();
 });
 
 it('an unrelated report offered while the scene reopens stays (#12218 review)', async () => {
   const deviceLoss = { errorCode: 'renderer_device_lost' };
-  assert.equal(await restoreOffering({ errorCode: 'case-e', sourceFile: new File(['x'], 'broken.ply') }, () => deviceLoss, true), deviceLoss);
+  assert.equal(await restoreOffering({ errorCode: 'case-e', sourceFile: new File(['x'], 'broken.ply') }, () => deviceLoss, { reopenLoads: true }), deviceLoss);
+  // Raised during a reopen that fails: it is not that reopen's load failure, so it stays too.
+  const correlated = { errorCode: 'renderer_device_lost_2', correlation: {} as ReportContext['correlation'] };
+  assert.equal(await restoreOffering({ errorCode: 'case-g', sourceFile: new File(['x'], 'broken.ply') }, () => correlated, { loadFailure: false }), correlated);
+  // An uncorrelated one during a failed processed reopen (device loss offers before its correlation arrives).
+  const uncorrelated = { errorCode: 'renderer_device_lost_3' };
+  assert.equal(await restoreOffering({ errorCode: 'case-h', sourceFile: new File(['x'], 'broken.ply') }, () => uncorrelated, { processed: true, loadFailure: false }), uncorrelated);
+  // The reopen fails but its own offer is suppressed (a dismissal cooldown); a renderer offer raised after it stays.
+  const afterSuppressed = { errorCode: 'renderer_device_lost_4' };
+  assert.equal(await restoreOffering({ errorCode: 'case-l', sourceFile: new File(['x'], 'broken.ply') }, () => null,
+    { after: async () => { await Promise.resolve(); offerErrorReport(afterSuppressed, true); } }), afterSuppressed);
 });

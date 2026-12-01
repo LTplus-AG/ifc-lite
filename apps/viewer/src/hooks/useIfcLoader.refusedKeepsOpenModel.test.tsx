@@ -96,3 +96,22 @@ for (const [label, file, reason] of refused) it(`${label} refused as the primary
   assert.equal(state.ifcDataStore, ifcDataStore);
   assert.equal(state.loading, false);
 });
+
+// #12218 review: a primary that reuses the open model's id and fails before the reset (here the
+// admission probe's read) must not mark that still-open model as errored.
+it('a failure before the reset leaves an open model with the same id loaded, not errored', async () => {
+  await act(async () => loader!.loadFile(gaussianPly('open.ply', [[0, 0, 0], [1, 1, 1]]), { kind: 'primary', modelId: 'open' }));
+  const open = useViewerStore.getState().models.get('open');
+  const file = new File([gltfSplatGlb(splatRows(4, 1)) as BlobPart], 'unreadable.glb');
+  const slice = file.slice.bind(file);
+  let refusedReads = 0;
+  file.slice = ((start?: number, end?: number) => start === 20 // the admission probe's JSON chunk read
+    ? { arrayBuffer: () => { refusedReads++; return Promise.reject(new Error('the file could not be read')); } } as Blob
+    : slice(start, end)) as typeof file.slice;
+  await act(async () => loader!.loadFile(file, { kind: 'primary', modelId: 'open' }));
+  assert.equal(refusedReads, 1, 'the load failed at the admission probe, before the reset');
+  const state = useViewerStore.getState();
+  assert.match(state.error ?? '', /./, 'the failure reaches the error card');
+  assert.equal(state.models.get('open'), open, 'the open model is untouched');
+  assert.equal(state.models.get('open')?.loadState, 'complete');
+});

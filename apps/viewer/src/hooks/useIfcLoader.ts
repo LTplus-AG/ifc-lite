@@ -2122,7 +2122,7 @@ export function useIfcLoader() {
 
       const friendly = formatLoadError(err, fileName, 'ifc_model_load');
       activity.error = friendly;
-      updateModel(modelId, {
+      if (target.kind === 'federated' || initialized) updateModel(modelId, { // a primary that failed before its reset left the open model alone
         loadState: 'error',
         loadError: friendly,
       });

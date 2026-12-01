@@ -23,7 +23,7 @@
 
 import type { SourceTag } from '@ifc-lite/plugin-api';
 import { useViewerStore } from '@/store';
-import { clearLoadReport, getReportPrompt, offerErrorReport, type ReportPrompt } from '@/lib/error-reports/context';
+import { getReportPrompt, offerErrorReport, subscribeReportPrompt, withdrawErrorReport, type ReportPrompt } from '@/lib/error-reports/context';
 import { chooseSharedRtcOffset } from '@ifc-lite/geometry/world-frame';
 import { isModelLoadPending, watchLoadSupersession, whenNoLoadPending } from '../modelLoadCanceller.js';
 import { convergeFederationRtcFrame } from './federationRtcRebase.js';
@@ -108,6 +108,28 @@ function shouldRestore(end: PrimaryLoadEnd, models: ReadonlyMap<string, Federate
   return ![...models.values()].some((model) => model.id !== end.modelId && loaded(model));
 }
 
+/**
+ * The report offer a failed reopen raised. Each reopen carries `onLoadError`, which the loader calls right
+ * before that load's error card and offer (`reportLoadFailure`), so the offer emitted in the same turn is
+ * the reopen's; other loads and renderer offers never are. A correlation attached to it later keeps it so.
+ */
+function watchReopenOffers() {
+  let expecting = false, latest: ReportPrompt | null = null, previous = getReportPrompt();
+  const correlates = (offer: ReportPrompt, next: ReportPrompt) => !next.open && next.context.errorCode === offer.context.errorCode
+    && next.context.sourceFile === offer.context.sourceFile && !offer.context.correlation && !!next.context.correlation;
+  const stop = subscribeReportPrompt(() => {
+    const prompt = getReportPrompt();
+    if (prompt && (expecting || (latest !== null && previous === latest && correlates(latest, prompt)))) latest = prompt;
+    expecting = false;
+    previous = prompt;
+  });
+  return {
+    stop,
+    onLoadError: () => { expecting = true; queueMicrotask(() => { expecting = false; }); }, // a suppressed offer emits nothing
+    current: () => (latest !== null && getReportPrompt() === latest ? latest : null),
+  };
+}
+
 type ReopenTarget =
   | { kind: 'primary'; modelId: string }
   | { kind: 'federated'; modelId: string; name: string; visible: boolean; collapsed: boolean; loadedAt: number; sharedRtcOffset?: { x: number; y: number; z: number } };
@@ -124,7 +146,7 @@ function failureUi() {
     state.setLandXmlUnitsRefusal(landXmlUnitsRefusal);
     state.setLandXmlAssumptionRefusal(landXmlAssumptionRefusal);
     const replaceable = reopenOffer !== null && getReportPrompt() === reopenOffer;
-    if (replaceable) clearLoadReport(); // a file's offer would refuse a context without one
+    if (replaceable) withdrawErrorReport(reopenOffer); // also a fileless one, and a file's offer would refuse a context without one
     // An unrelated offer raised meanwhile (a lost device, say) stays; a dismissed original stays dismissed.
     if (report && (getReportPrompt() === null || replaceable)) offerErrorReport(report.context);
   };
@@ -145,7 +167,7 @@ function failureUi() {
 export function planReplacedSceneRestore(
   scene: ReplacedScene | undefined,
   end: PrimaryLoadEnd,
-  reopen: (source: ModelSource, target: ReopenTarget, options: ReplacedModel['options']) => Promise<void>,
+  reopen: (source: ModelSource, target: ReopenTarget, options: ReplacedModel['options'] & Pick<ModelLoadOptions, 'onLoadError'>) => Promise<void>,
 ): (() => Promise<void>) | undefined {
   if (!scene || !shouldRestore(end, useViewerStore.getState().models)) return undefined;
   // From the decision on: a newer primary that replaces the scene (any path) or a user Cancel ends it.
@@ -167,7 +189,7 @@ export function planReplacedSceneRestore(
     if (overruled() || (kept && !models.has(end.modelId)) || [...models.values()].some(loaded)) return; // something else is the scene now
     // Read now, not when planned: after a wait, the card shows the latest failure.
     const restoreFailureUi = failureUi();
-    let reopenOffer: ReportPrompt | null = null;
+    const reopenOffers = watchReopenOffers();
     // Aborted by a newer primary only. Created right after our own primary reopen installed its
     // canceller, so that reopen (and the federated siblings a site-context GLB starts) never abort it.
     let newer: ReturnType<typeof watchLoadSupersession> | undefined;
@@ -175,17 +197,15 @@ export function planReplacedSceneRestore(
     try {
       for (const [index, model] of scene.entries()) {
         if (takenOver()) return;
-        const offeredBefore = getReportPrompt();
         // A federated model joins the reopened scene's shared RTC origin, as `useIfcFederation.addModel` does.
         const reopening = reopen(model.source, index === 0 ? { kind: 'primary', modelId: model.id }
           : { kind: 'federated', modelId: model.id, name: model.name, visible: model.visible, collapsed: model.collapsed, loadedAt: model.loadedAt,
-            sharedRtcOffset: chooseSharedRtcOffset(useViewerStore.getState().models.values()) }, model.options);
+            sharedRtcOffset: chooseSharedRtcOffset(useViewerStore.getState().models.values()) }, { ...model.options, onLoadError: reopenOffers.onLoadError });
         newer ??= watchLoadSupersession('primary');
         await reopening;
         if (takenOver()) return;
         const state = useViewerStore.getState(), reopened = state.models.get(model.id);
         if (!reopened || !loaded(reopened)) {
-          if (getReportPrompt() !== offeredBefore) reopenOffer = getReportPrompt();
           if (index === 0) break; // the primary did not come back: no federated models without it
           continue;
         }
@@ -200,12 +220,13 @@ export function planReplacedSceneRestore(
           if (!model.visible) state.setModelVisibility(model.id, false);
         }
       }
-      restoreFailureUi(reopenOffer);
+      restoreFailureUi(reopenOffers.current());
     } catch (error) {
       console.warn('[primaryReplacement] reopening the replaced scene failed:', error);
-      if (!takenOver()) restoreFailureUi(reopenOffer);
+      if (!takenOver()) restoreFailureUi(reopenOffers.current());
     } finally {
       newer?.stop();
+      reopenOffers.stop();
     }
   };
 }

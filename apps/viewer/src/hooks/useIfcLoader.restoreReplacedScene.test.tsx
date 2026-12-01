@@ -21,6 +21,7 @@ import { chooseGeometryKernel } from '@/store/geometryKernel';
 import { buildTriangleGlb } from '@/test/triangle-glb.js';
 import { useIfcLoader } from './useIfcLoader.js';
 import { isModelLoadPending } from './modelLoadCanceller.js';
+import { getReportPrompt } from '@/lib/error-reports/context';
 
 /** The restore runs after the failed load settles: wait until no load is in flight. */
 async function settled() {
@@ -210,10 +211,12 @@ it('when the replaced primary cannot be reopened, the restore stops and the orig
   openFile.arrayBuffer = unreadable;
   const slice = openFile.slice.bind(openFile);
   openFile.slice = (...args: Parameters<File['slice']>) => Object.assign(slice(...args), { arrayBuffer: unreadable });
-  await replaceWith(new File(['ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nend_header\n0\n'], 'broken.ply'));
+  const broken = new File(['ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nend_header\n0\n'], 'broken.ply');
+  await replaceWith(broken);
   const state = useViewerStore.getState();
   assert.equal(state.models.has('added'), false, 'no federated model is reopened without its primary');
   assert.match(state.error ?? '', /broken\.ply|Renderer/, 'the card keeps the failure the user caused, not the restore\'s');
+  assert.equal(getReportPrompt()?.context.sourceFile, broken, 'and the report offer is for that failure, not the failed reopen');
 });
 
 it('the caller reads the failure right after the load resolves; the scene comes back after that', async () => {

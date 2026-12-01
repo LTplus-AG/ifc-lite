@@ -23,10 +23,13 @@ export type ModelSource =
   /** Format never recorded: still loading, or failed before it was. Neither IFC nor a schema can be claimed. */
   | { kind: 'unknown'; loading: boolean };
 
-type SourceFields = { schemaVersion: string; sourceSchema?: string; loadFormat?: string; loadState?: FederatedModel['loadState'] };
+type SourceFields = { schemaVersion: string; sourceSchema?: string; loadFormat?: string; loadState?: FederatedModel['loadState']; gaussianSplat?: { format: string } };
 
 export function modelSource(model: SourceFields): ModelSource {
   if (model.sourceSchema) return { kind: 'source', format: model.sourceSchema };
+  // A capture is published with the loader's generic format ('unknown') and gets its own only after
+  // its fingerprint is read: its record already says what it is.
+  if (model.gaussianSplat) return { kind: 'source', format: model.gaussianSplat.format.toUpperCase() };
   if (!IFC_LOAD_FORMATS.has(model.loadFormat)) return { kind: 'source', format: model.loadFormat!.toUpperCase() };
   if (model.loadFormat === undefined && (LOADING.has(model.loadState) || model.loadState === 'error')) {
     return { kind: 'unknown', loading: model.loadState !== 'error' };

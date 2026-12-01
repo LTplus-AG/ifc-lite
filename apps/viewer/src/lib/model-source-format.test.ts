@@ -16,4 +16,8 @@ it('names a model by its source, never by the IFC4 placeholder', () => {
   assert.equal(key({ schemaVersion: 'IFC4' }), 'properties.modelMetadata.ifcModel', 'a record from before loadFormat existed');
   assert.equal(key({ schemaVersion: 'IFC4', loadState: 'streaming-geometry' }), 'properties.modelMetadata.loadingModel');
   assert.equal(key({ schemaVersion: 'IFC4', loadState: 'error' }), 'properties.modelMetadata.unknownModel');
+  // CodeRabbit on #12221: a capture's loadFormat is 'unknown' until its fingerprint is read.
+  const capture = { schemaVersion: 'IFC4', loadFormat: 'unknown', loadState: 'complete' as const, gaussianSplat: { format: 'gaussian-ply' } };
+  assert.equal(key(capture), 'properties.modelMetadata.sourceModel');
+  assert.deepEqual(modelSource(capture), { kind: 'source', format: 'GAUSSIAN-PLY' });
 });

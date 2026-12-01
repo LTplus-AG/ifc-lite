@@ -62,7 +62,8 @@ export interface GeometryKernelLoad {
    * here. The refusal is reported and the model record marked; the caller ends
    * its load UI and returns.
    */
-  refuseSource(format: string, byteLength: number, request: Pick<GeometryEventRequest, 'modelId' | 'activity'>): boolean;
+  /** The refusal goes to the error card and to `onLoadError`, this load's caller (#9497): the failed row is dropped. */
+  refuseSource(format: string, byteLength: number, request: Pick<GeometryEventRequest, 'modelId' | 'activity'> & { onLoadError?: (message: string) => void }): boolean;
   /** The kernel's own event stream; absent for exact, which streams through `processAdaptive`. */
   events?(request: GeometryEventRequest): AsyncIterable<StreamingGeometryEvent>;
   /** A geometry failure this kernel words itself; `retry` replaces the load's own (a retained run out of memory retries exact). */

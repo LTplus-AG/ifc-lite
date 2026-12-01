@@ -100,13 +100,14 @@ export function beginRetainedLoad(
 
   return {
     ...RETAINED_POLICY,
-    refuseSource(format, byteLength, { modelId, activity }) {
+    refuseSource(format, byteLength, { modelId, activity, onLoadError }) {
       const key = outOfScope(format, byteLength);
       if (!key) return false;
       const text = activity.fail(message(key, byteLength));
       const state = useViewerStore.getState();
       state.updateModel(modelId, { loadState: 'error', loadError: text });
       reportRefusal(text, exactRetry);
+      onLoadError?.(text);
       return true;
     },
     events: (request) => interruptible(runner, request),

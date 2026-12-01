@@ -6,7 +6,7 @@
  * KHR_gaussian_splatting `sortingMethod: "cameraDistance"` orders splats back to
  * front by the length of the vector from the splat to the camera position. These
  * tests drive the installed (patched) `SplatRenderer`'s own visible-row and sort
- * code, with no GPU: only the CPU sort path runs.
+ * code, with no GPU: only the CPU sort path runs. Deferred from #12083.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

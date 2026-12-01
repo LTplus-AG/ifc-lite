@@ -1566,7 +1566,7 @@ transparent layers, and splats in X-ray, remain approximate. The reasons describ
 what the adapter does not prove; since the 2026-11-03 release decision they are
 disclosed limitations, not launch gates.
 `upstream` is `missing` once the backend has loaded and found that the installed
-upstream renderer cannot order reverse-Z depth, normally on the first valid
+upstream renderer cannot order reverse-Z depth or sort by camera distance, normally on the first valid
 `add()`. Before that check it is `unknown`.
 
 `normalizeGaussianAttributes({ count, shDegree, columns })` converts upstream
@@ -1687,6 +1687,9 @@ renderer.gaussianSplats.remove(handle);
 
 The workspace applies luma.gl #3619 (`depthConvention`) to `@luma.gl/splats@9.4.2`
 through `patches/@luma.gl__splats@9.4.2.patch` until an upstream release includes it.
+The same patch adds `sortMetric: 'camera-distance'`, which sorts splats back to front
+by distance from `cameraPosition`, KHR_gaussian_splatting's `cameraDistance` method.
+The adapter sets it on every renderer and reports `upstream: 'missing'` without it.
 The same patch adds an opt-in depth-interval hook (a proposal for upstream): a
 renderer built with `depthIntervalSamples` writes only the samples whose depth
 compares to a bound depth texture as requested (`greater`, or its complement

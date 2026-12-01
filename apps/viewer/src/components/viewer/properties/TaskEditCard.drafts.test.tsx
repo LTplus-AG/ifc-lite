@@ -45,6 +45,7 @@ beforeEach(() => {
     editEnabled: true,
     scheduleData: { tasks: [task('t1', 'Foundations'), task('t2', 'Walls')], workSchedules: [] } as unknown as ScheduleData,
     scheduleUndoStack: [],
+    selectedEntityIds: new Set(),
   });
 });
 

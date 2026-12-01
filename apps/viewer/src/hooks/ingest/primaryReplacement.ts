@@ -24,7 +24,9 @@
 import type { SourceTag } from '@ifc-lite/plugin-api';
 import { useViewerStore } from '@/store';
 import { getReportPrompt, offerErrorReport } from '@/lib/error-reports/context';
+import { chooseSharedRtcOffset } from '@ifc-lite/geometry/world-frame';
 import { isModelLoadPending, watchLoadSupersession, whenNoLoadPending } from '../modelLoadCanceller.js';
+import { convergeFederationRtcFrame } from './federationRtcRebase.js';
 import type { ModelLoadOptions } from '../modelLoadOptions.js';
 import type { FederatedModel } from '@/store/types';
 import type { ProcessedModelRecord } from '@/lib/processed-model';
@@ -108,7 +110,7 @@ function shouldRestore(end: PrimaryLoadEnd, models: ReadonlyMap<string, Federate
 
 type ReopenTarget =
   | { kind: 'primary'; modelId: string }
-  | { kind: 'federated'; modelId: string; name: string; visible: boolean; collapsed: boolean; loadedAt: number };
+  | { kind: 'federated'; modelId: string; name: string; visible: boolean; collapsed: boolean; loadedAt: number; sharedRtcOffset?: { x: number; y: number; z: number } };
 
 /** The failure UI a reopen's reset clears: the card, its Retry, the LandXML prompts and the error-report offer. */
 function failureUi() {
@@ -164,8 +166,10 @@ export function planReplacedSceneRestore(
     try {
       for (const [index, model] of scene.entries()) {
         if (takenOver()) return;
+        // A federated model joins the reopened scene's shared RTC origin, as `useIfcFederation.addModel` does.
         const reopening = reopen(model.source, index === 0 ? { kind: 'primary', modelId: model.id }
-          : { kind: 'federated', modelId: model.id, name: model.name, visible: model.visible, collapsed: model.collapsed, loadedAt: model.loadedAt }, model.options);
+          : { kind: 'federated', modelId: model.id, name: model.name, visible: model.visible, collapsed: model.collapsed, loadedAt: model.loadedAt,
+            sharedRtcOffset: chooseSharedRtcOffset(useViewerStore.getState().models.values()) }, model.options);
         newer ??= watchLoadSupersession('primary');
         await reopening;
         if (takenOver()) return;
@@ -174,6 +178,7 @@ export function planReplacedSceneRestore(
           if (index === 0) break; // the primary did not come back: no federated models without it
           continue;
         }
+        if (index > 0) convergeFederationRtcFrame(); // then the frame converges, as after any federated add (#4897)
         // clearAllModels emptied the source tags; revision checks need them back (as realign-loaded-models does).
         if (model.sourceTag) state.setSourceTag(model.id, model.sourceTag);
         if (index === 0) {

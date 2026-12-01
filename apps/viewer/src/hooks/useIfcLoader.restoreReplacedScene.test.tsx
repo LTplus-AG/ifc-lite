@@ -186,9 +186,17 @@ it('a load superseded by a newer one is not reopened', async () => {
 
 it('a newer load started while the scene is being reopened wins, and its scene stays clean', async () => {
   await openScene();
+  // Hold the reopen of open.glb (its whole-file read), so the newer load starts mid-restore.
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  const read = openFile.arrayBuffer.bind(openFile);
+  openFile.arrayBuffer = async () => { await held; return read(); };
   await act(async () => loader!.loadFile(new File(['ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nend_header\n0\n'], 'broken.ply'), { kind: 'primary', modelId: 'replacement' }));
-  // The restore has started reopening open.glb; the user opens another file meanwhile.
-  await act(async () => loader!.loadFile(new File([buildTriangleGlb(13)], 'newest.glb'), { kind: 'primary', modelId: 'newest' }));
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)); });
+  assert.ok(useViewerStore.getState().models.has('open'), 'the reopen of the primary is under way');
+  // The user opens another file meanwhile; then the held reopen read completes, stale.
+  const newest = loader!.loadFile(new File([buildTriangleGlb(13)], 'newest.glb'), { kind: 'primary', modelId: 'newest' });
+  await act(async () => { release(); await newest; });
   await settled();
   const state = useViewerStore.getState();
   assert.deepEqual([...state.models.keys()], ['newest'], 'no reopened model joins the newer scene');

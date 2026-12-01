@@ -9,12 +9,17 @@ version: 1
 base: main
 labels: { queue: [queue, mergify-trial], hold: "queue:hold", hotfix: "queue:hotfix", halt: "grok-bot:halt" }
 control_issue: 0            # set in G-6
+maintainers: [louistrue]    # may confirm gated actions (workflow changes)
 readiness:
   required_pr_checks: ["CLA", "PR review signal"]
   require_review_posted_at_head: true
   require_zero_unresolved_threads: true
   viewer_selection_status: "PR viewer selection"   # not failing, not pending
   coderabbit_blocking: risk_high_only
+  # ifc-lite is public, so GitHub cannot block workflow-file pushes. A PR that
+  # changes .github/workflows/** waits for "/queue approve-workflows" from a
+  # maintainer, unmarked (no grok-bot-run marker), after its current head.
+  workflow_changes: require_maintainer_confirm
 queue_ref:
   prefix: "queue/main/"
   required_checks: ["Build + WASM + Rust + Node", "Viewer tests (shard 0)", "Rust tests (feature builds)"]

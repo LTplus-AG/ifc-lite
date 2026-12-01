@@ -9,7 +9,9 @@
  * memory to persist once they were applied; `plan(world)` is just the actions.
  *
  * Safety properties every fixture leans on:
- * - `main` moving outside the queue pauses and pages; nothing merges while paused.
+ * - `main` moving outside the queue is a safety pause and pages. Nothing merges
+ *   and nothing starts while safety-paused.
+ * - A manual pause only stops new batches; green batches still merge in order.
  * - `mergeEntry` always carries the tree the batch tested (`expectTree`).
  * - QUEUE_ENABLED off: every mutating action is reported as `shadow`, never run.
  */
@@ -20,7 +22,17 @@ import { PlanContext } from './plan-context.js';
 import { compareQueued, isQueueLabelled, isSingleton } from './order.js';
 import { readiness, waitingTitle } from './readiness.js';
 import type { HookPolicy } from './policy.js';
-import type { Action, BatchMemory, DoMemory, EntryMemory, PrState, QueueCheckStatus, Verdict, World } from './world.js';
+import {
+  activePause,
+  type Action,
+  type BatchMemory,
+  type DoMemory,
+  type EntryMemory,
+  type PrState,
+  type QueueCheckStatus,
+  type Verdict,
+  type World,
+} from './world.js';
 
 export const HIGH_RISK_LABEL = 'risk:high';
 
@@ -79,7 +91,11 @@ export function step(world: World): StepResult {
   return { actions: ctx.actions, memory: mem };
 }
 
-/** Adopts `main` on first sight; pauses and pages if it moved outside the queue. */
+/**
+ * Adopts `main` on first sight; a safety pause and a page if it moved outside
+ * the queue. Checked on every tick, so a resume that adopted a stale `main`
+ * pauses again at once. An existing safety pause is not paged twice.
+ */
 function checkBase(ctx: PlanContext): void {
   const { mem, world } = ctx;
   if (!ctx.enabled) {
@@ -92,10 +108,10 @@ function checkBase(ctx: PlanContext): void {
     mem.baseSha = world.base.sha;
     return;
   }
-  if (world.base.sha === mem.baseSha || mem.paused?.kind === 'base-moved') return;
+  if (world.base.sha === mem.baseSha || mem.pause.safety) return;
   const reason = `main moved outside the queue: expected ${mem.baseSha.slice(0, 7)}, found ${world.base.sha.slice(0, 7)}`;
-  mem.paused = { kind: 'base-moved', reason, since: world.now };
-  ctx.mutate({ kind: 'pause', reason });
+  mem.pause.safety = { kind: 'safety', cause: 'base-moved', reason, since: world.now };
+  ctx.mutate({ kind: 'pause', scope: 'safety', reason });
   ctx.emit({ kind: 'alert', severity: 'page', text: `${reason}. Queue paused; nothing merges until a maintainer resumes.` });
 }
 
@@ -127,7 +143,8 @@ function candidate(ctx: PlanContext, pr: PrState): Display | 'queued' {
     e.admitted = false;
     e.admitDecisionId = null;
     const title = waitingTitle(r);
-    return { status: r.rule === 'hold' ? 'held' : 'waiting', title: note ? `${note}. ${title}` : title };
+    const held = r.rule === 'hold' || r.rule === 'workflow-change';
+    return { status: held ? 'held' : 'waiting', title: note ? `${note}. ${title}` : title };
   }
   if (e.ejectedHead === pr.headSha) {
     return { status: 'waiting', title: `${note ?? 'Ejected'}. Push a fix to requeue` };
@@ -183,10 +200,13 @@ function admission(ctx: PlanContext, pr: PrState, e: EntryMemory): Verdict | nul
   return null;
 }
 
-/** Starts batches for the head of the queue, up to `parallel`, honouring singletons. */
+/**
+ * Starts batches for the head of the queue, up to `parallel`, honouring
+ * singletons. Any pause, manual or safety, stops new batches.
+ */
 function build(ctx: PlanContext, queued: readonly PrState[], active: BatchMemory[]): void {
   const { mem, policy, world } = ctx;
-  if (ctx.mem.paused) return;
+  if (activePause(mem)) return;
   const shadow: BatchMemory[] = [];
   for (const pr of queued) {
     const stack = ctx.enabled ? active : shadow;
@@ -226,15 +246,21 @@ function testingDisplay(ctx: PlanContext, b: BatchMemory, ahead: number): Displa
   const behind = ahead > 0 ? ` (${ahead} ahead)` : '';
   if (!ctx.enabled) return { status: 'testing', title: `Testing in ${b.ref}: merges suspended (queue disabled)` };
   if (b.status === 'building') return { status: 'testing', title: `Building ${b.ref}${behind}` };
-  const paused = ctx.mem.paused ? ` (queue paused: ${ctx.mem.paused.reason})` : '';
-  return { status: 'testing', title: `Testing in ${b.ref}${behind}${paused}` };
+  return { status: 'testing', title: `Testing in ${b.ref}${behind}${pauseNote(ctx.mem, true)}` };
 }
 
 function queuedDisplay(ctx: PlanContext, index: number, total: number): Display {
   const where = `position ${index + 1} of ${total}`;
   if (!ctx.enabled) return { status: 'queued', title: `Queued (report-only): ${where}` };
-  if (ctx.mem.paused) return { status: 'queued', title: `Queued: ${where} (queue paused: ${ctx.mem.paused.reason})` };
-  return { status: 'queued', title: `Queued: ${where}` };
+  return { status: 'queued', title: `Queued: ${where}${pauseNote(ctx.mem, false)}` };
+}
+
+/** Check-title suffix naming the governing pause. A manual pause still merges running batches. */
+function pauseNote(mem: DoMemory, running: boolean): string {
+  const p = activePause(mem);
+  if (!p) return '';
+  if (p.kind === 'safety') return ` (queue safety-paused: ${p.reason}; nothing merges until a maintainer resumes)`;
+  return ` (queue paused: ${p.reason}${running ? '; merges when green' : ''})`;
 }
 
 /** Posts a `Queue` check only when it changed since the last one. */

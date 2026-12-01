@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 
 import { globToRegExp, matchesAny } from '../src/core/glob.js';
 import { answerDecision, pauseQueue, recordBuild, recordMerge, resumeQueue, setPriority } from '../src/core/memory.js';
+import { activePause } from '../src/core/world.js';
 import { T0, batch, memory, pr, sha } from './helpers.js';
 
 describe('glob', () => {
@@ -51,13 +52,36 @@ describe('memory reducers', () => {
     expect(next.lastCheck['1']).toBeUndefined();
   });
 
-  it('pause, resume and priority', () => {
-    const paused = pauseQueue(memory(), 'tree-mismatch', 'tree differs', T0);
-    expect(paused.paused).toEqual({ kind: 'tree-mismatch', reason: 'tree differs', since: T0 });
-    expect(pauseQueue(paused, 'manual', 'later', T0 + 1).paused?.kind).toBe('tree-mismatch');
-    const resumed = resumeQueue(paused, sha('new'));
-    expect(resumed.paused).toBeNull();
-    expect(resumed.baseSha).toBe(sha('new'));
+  it('manual and safety pauses are tracked apart and keep their first reason', () => {
+    const safety = pauseQueue(memory(), { kind: 'safety', cause: 'tree-mismatch', reason: 'tree differs' }, T0);
+    expect(safety.pause).toEqual({ manual: null, safety: { kind: 'safety', cause: 'tree-mismatch', reason: 'tree differs', since: T0 } });
+    expect(activePause(safety)?.kind).toBe('safety');
+    const both = pauseQueue(safety, { kind: 'manual', source: 'command', reason: 'freeze' }, T0 + 1);
+    expect(both.pause.manual).toEqual({ kind: 'manual', source: 'command', reason: 'freeze', since: T0 + 1 });
+    expect(activePause(both)?.kind).toBe('safety');
+    const again = pauseQueue(both, { kind: 'safety', cause: 'merge-unknown', reason: 'later' }, T0 + 2);
+    expect(again.pause.safety).toEqual(safety.pause.safety);
+    expect(pauseQueue(both, { kind: 'manual', source: 'grok', reason: 'x' }, T0 + 3).pause.manual?.since).toBe(T0 + 1);
+  });
+
+  it('a manual resume lifts only the manual pause; the safety resume lifts safety and adopts main', () => {
+    const both = memory((x) => {
+      x.pause.manual = { kind: 'manual', source: 'command', reason: 'freeze', since: T0 };
+      x.pause.safety = { kind: 'safety', cause: 'base-moved', reason: 'moved', since: T0 };
+      x.baseEquivalent = sha('eq');
+    });
+    const manual = resumeQueue(both, { scope: 'manual' });
+    expect(manual.pause).toEqual({ manual: null, safety: both.pause.safety });
+    expect(manual.baseSha).toBe(both.baseSha);
+    expect(activePause(manual)?.kind).toBe('safety');
+    const safety = resumeQueue(both, { scope: 'safety', baseSha: sha('new') });
+    expect(safety.pause).toEqual({ manual: both.pause.manual, safety: null });
+    expect(safety.baseSha).toBe(sha('new'));
+    expect(safety.baseEquivalent).toBeNull();
+    expect(activePause(resumeQueue(safety, { scope: 'manual' }))).toBeNull();
+  });
+
+  it('priority overrides', () => {
     expect(setPriority(memory(), 5, 'high').priorities).toEqual({ '5': 'high' });
     expect(setPriority(setPriority(memory(), 5, 'high'), 5, 'normal').priorities).toEqual({});
   });

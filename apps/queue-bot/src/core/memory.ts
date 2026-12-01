@@ -4,13 +4,13 @@
 
 /**
  * Pure reducers for outcomes that only the runtime learns: what the tree
- * builder produced, whether a merge passed its tree check, a pause from the
- * merge path, a resume, an answered decision. `plan` never assumes a
+ * builder produced, whether a merge passed its tree check, a manual or safety
+ * pause, a resume, an answered decision. `plan` never assumes a
  * mutating action succeeded; the runtime records success here, and the next
  * tick plans from the result. Each reducer returns a new object.
  */
 
-import type { DoMemory, Millis, PauseKind, Priority, Verdict } from './world.js';
+import type { DoMemory, ManualPauseSource, Millis, Priority, SafetyCause, Verdict } from './world.js';
 
 export function cloneMemory(m: DoMemory): DoMemory {
   return structuredClone(m);
@@ -43,7 +43,9 @@ export function recordBuild(memory: DoMemory, batchId: string, result: BuildResu
 
 /**
  * `pr` from `batchId` merged and `main`'s new tree equalled `expectTree`.
- * Call only after that check passed; a mismatch goes to `pauseQueue` instead.
+ * Call only after that check passed; a mismatch goes to `pauseQueue` (safety,
+ * `tree-mismatch`) instead, and an unknown outcome to `pauseQueue` (safety,
+ * `merge-unknown`).
  */
 export function recordMerge(memory: DoMemory, batchId: string, pr: number, newBaseSha: string): DoMemory {
   const m = cloneMemory(memory);
@@ -68,21 +70,46 @@ export function recordMerge(memory: DoMemory, batchId: string, pr: number, newBa
   return m;
 }
 
-export function pauseQueue(memory: DoMemory, kind: PauseKind, reason: string, now: Millis): DoMemory {
+export type PauseRequest =
+  | { kind: 'manual'; source: ManualPauseSource; reason: string }
+  | { kind: 'safety'; cause: SafetyCause; reason: string };
+
+/**
+ * Sets a manual or safety pause. A kind that is already set keeps its first
+ * reason and time, so a repeated pause never resets `since`. Manual and safety
+ * pauses are independent: setting one leaves the other alone.
+ */
+export function pauseQueue(memory: DoMemory, request: PauseRequest, now: Millis): DoMemory {
   const m = cloneMemory(memory);
-  if (!m.paused) m.paused = { kind, reason, since: now };
+  if (request.kind === 'manual') {
+    m.pause.manual ??= { kind: 'manual', source: request.source, reason: request.reason, since: now };
+  } else {
+    m.pause.safety ??= { kind: 'safety', cause: request.cause, reason: request.reason, since: now };
+  }
   return m;
 }
 
 /**
- * Lifts a pause. `main` is adopted as it is now; batches built on an older
- * base are rebuilt by the next tick.
+ * What a resume lifts.
+ * - `manual`: `/queue resume` or a Grok decision. Lifts only the manual pause;
+ *   an active safety pause stays, whoever asks.
+ * - `safety`: the explicit human resume of a safety pause. The runtime calls it
+ *   only for an unmarked comment by a maintainer, never for a Grok decision.
+ *   `main` is adopted as it is now (`baseSha`), so batches built on an older
+ *   base are rebuilt by the next tick. If `baseSha` is not the real `main`
+ *   (main still diverged), the next tick pauses for safety again.
  */
-export function resumeQueue(memory: DoMemory, baseSha: string): DoMemory {
+export type ResumeRequest = { scope: 'manual' } | { scope: 'safety'; baseSha: string };
+
+export function resumeQueue(memory: DoMemory, request: ResumeRequest): DoMemory {
   const m = cloneMemory(memory);
-  m.paused = null;
-  if (m.baseSha !== baseSha) {
-    m.baseSha = baseSha;
+  if (request.scope === 'manual') {
+    m.pause.manual = null;
+    return m;
+  }
+  m.pause.safety = null;
+  if (m.baseSha !== request.baseSha) {
+    m.baseSha = request.baseSha;
     m.baseEquivalent = null;
   }
   return m;

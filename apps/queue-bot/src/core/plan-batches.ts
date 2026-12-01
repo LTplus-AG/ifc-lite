@@ -163,7 +163,8 @@ export function evaluateBatches(ctx: PlanContext): BatchMemory[] {
         broken = true;
         continue;
       }
-      if (result.state === 'passed' && !prev && !mem.paused) {
+      // Only a safety pause stops a merge; a manual pause lets green batches land in order.
+      if (result.state === 'passed' && !prev && !mem.pause.safety) {
         const next = b.entries.find((e) => !e.merged);
         if (next && next.tree !== null) {
           ctx.mutate({ kind: 'mergeEntry', batchId: b.id, pr: next.pr, headSha: next.headSha, expectTree: next.tree });

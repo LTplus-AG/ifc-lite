@@ -186,9 +186,21 @@ fn export(content: &[u8], product_ids: &[u32], options: &LandXmlTerrainOptions) 
         .map(|id| tin::read_terrain(*id, &facts, &router, &mut validator))
         .collect::<Result<Vec<_>, _>>()?;
     let crs = terrains[0].crs.clone();
-    if let Some(other) = terrains.iter().find(|terrain| terrain.crs != crs) {
+    // One coordinate system is one Name and datum pair, exactly as before the
+    // shared CRS resolver (#12200): the resolver only decides `epsgCode`
+    // below and never refuses a selection this check accepts.
+    let system = |c: &crate::crs_epsg::CrsDeclaration| (c.name.clone(), c.geodetic_datum.clone(), c.vertical_datum.clone());
+    if let Some(other) = terrains.iter().find(|terrain| system(&terrain.crs) != system(&crs)) {
         return Err(format!("#{} is in {} while #{} is in {}; one LandXML file carries one coordinate system", other.product_id, other.crs.name, terrains[0].product_id, crs.name));
     }
+    // `epsgCode` only when every terrain's CRS states the same code and none
+    // is compound: a compound CRS's horizontal code alone would drop its
+    // height system, and one terrain's code must not label another's points.
+    let first_code = crs.epsg_code();
+    let epsg_code = match first_code {
+        Some((code, false)) if terrains.iter().all(|terrain| terrain.crs.epsg_code() == first_code) => Some(code),
+        _ => None,
+    };
 
     let names = unique_names(terrains.iter().map(|terrain| {
         options.surface_names.get(&terrain.product_id).map(|name| name.trim())
@@ -199,7 +211,7 @@ fn export(content: &[u8], product_ids: &[u32], options: &LandXmlTerrainOptions) 
     let _ = write!(xml, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<LandXML xmlns=\"{LANDXML_NAMESPACE}\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:schemaLocation=\"{LANDXML_NAMESPACE} {LANDXML_NAMESPACE}/LandXML-1.2.xsd\" version=\"1.2\" date=\"{}\" time=\"{}\">\n", options.date, options.time);
     let _ = write!(xml, "  <Units>\n    {}\n  </Units>\n", options.linear_unit.units_element());
     let _ = write!(xml, "  <CoordinateSystem name=\"{}\"", escape(&crs.name));
-    if let Some(code) = crs.name.strip_prefix("EPSG:").filter(|code| !code.is_empty() && code.bytes().all(|b| b.is_ascii_digit())) {
+    if let Some(code) = epsg_code {
         let _ = write!(xml, " epsgCode=\"{code}\"");
     }
     for (attribute, value) in [("horizontalDatum", &crs.geodetic_datum), ("verticalDatum", &crs.vertical_datum)] {

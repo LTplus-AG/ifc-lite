@@ -18,7 +18,7 @@ pub(super) fn utm_zone(text: &str) -> Option<(u32, bool)> {
     // One unsigned zone number, then the hemisphere joined to it or as the
     // next word: `3.2N` is not zone 32, and `-32N` is no zone at all (the
     // word split would drop its sign).
-    if text.as_bytes().windows(2).any(|w| matches!(w[0], b'-' | b'+') && w[1].is_ascii_digit()) {
+    if signed_number(text) {
         return None;
     }
     let tokens: Vec<String> = words(text).filter(|w| w != "utm" && w != "zone").collect();
@@ -33,6 +33,15 @@ pub(super) fn utm_zone(text: &str) -> Option<(u32, bool)> {
         "south" => Some((zone, false)),
         _ => None,
     }
+}
+
+/// Whether the first number in `text` carries a sign: a `-`, `+`, `−` or
+/// `–` that starts a word (`-32N`, `- 32N`, `zone −32N`), not one that joins
+/// two (`UTM-32N`).
+fn signed_number(text: &str) -> bool {
+    let Some(digit) = text.find(|c: char| c.is_ascii_digit()) else { return false };
+    let mut before = text[..digit].trim_end().chars().rev();
+    matches!(before.next(), Some('-' | '+' | '\u{2212}' | '\u{2013}')) && !before.next().is_some_and(char::is_alphanumeric)
 }
 
 /// The datums whose UTM CRSs EPSG numbers in one block.

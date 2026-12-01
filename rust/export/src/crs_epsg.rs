@@ -74,7 +74,7 @@ impl std::fmt::Display for Note<'_> {
         match self {
             Self::BareName(name) => write!(f, "Name '{name}' is a bare number and neither MapProjection nor Description says it is an EPSG code"),
             Self::ZoneNotCode(zone) => write!(f, "MapProjection is 'EPSG' but MapZone '{zone}' is not a code"),
-            Self::UtmZone(zone) => write!(f, "MapProjection is UTM but zone '{zone}' is not a zone number with hemisphere N or S"),
+            Self::UtmZone(zone) => write!(f, "MapProjection is UTM but zone '{zone}' is not an unsigned zone number with hemisphere N or S"),
             Self::UtmNoDatum => f.write_str("MapProjection is UTM but GeodeticDatum is not given"),
             Self::UtmDatum(datum) => write!(f, "MapProjection is UTM but GeodeticDatum '{datum}' is not WGS 84, ETRS89 or NAD83"),
             Self::UtmNoCode(datum, zone, north) => write!(f, "{} has no EPSG UTM CRS for zone {zone}{}", datum.label(), if *north { 'N' } else { 'S' }),

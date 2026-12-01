@@ -249,8 +249,12 @@ fn coderabbit_cli_findings() {
     // A zone is one number: `3.2N` is not zone 32.
     assert!(crs(["Grid", "", "WGS84", "UTM", "3.2N"]).epsg().is_err());
     // #12200 review: a signed zone is no zone.
-    assert!(crs(["Grid", "", "WGS84", "UTM", "-32N"]).epsg().is_err());
-    assert!(crs(["Grid", "", "WGS84", "UTM", "+32N"]).epsg().is_err());
+    for signed in ["-32N", "+32N", "zone -32N", "- 32N", "\u{2212}32N", "\u{2013}32N"] {
+        assert!(crs(["Grid", "", "WGS84", "UTM", signed]).epsg().unwrap_err().contains("unsigned"), "{signed}");
+    }
+    // A hyphen joining words is no sign.
+    assert_eq!(crs(["Grid", "", "WGS84", "UTM", "Zone-32N"]).epsg().unwrap().code, 32632);
+    assert_eq!(crs(["Grid", "", "WGS84", "UTM-32N", ""]).epsg().unwrap().code, 32632);
     assert_eq!(crs(["Grid", "", "WGS84", "UTM", "32 N"]).epsg().unwrap().code, 32632);
     assert_eq!(crs(["Grid", "", "WGS84", "UTM", "zone 32 north"]).epsg().unwrap().code, 32632);
     // A compound URN is checked to its end.

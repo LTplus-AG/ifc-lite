@@ -1481,7 +1481,23 @@ pub(crate) fn triangulate_pslg(
     segments: &[(usize, usize)],
 ) -> Option<(Vec<Point2<f64>>, Vec<usize>)> {
     let pts: Vec<P2> = points.iter().map(p2).collect();
-    let cdt = Cdt::build_from(pts, segments, 0)?;
+    pslg_triangles(&Cdt::build_from(pts, segments, 0)?)
+}
+
+/// [`triangulate_pslg`] built under [`build_work_budget`]: the same
+/// triangles while the build fits it, `None` once it is spent, as for any
+/// PSLG the builder declines, so a caller with untrusted constraints falls
+/// back instead of running on.
+pub(crate) fn triangulate_pslg_within_budget(
+    points: &[Point2<f64>],
+    segments: &[(usize, usize)],
+) -> Option<(Vec<Point2<f64>>, Vec<usize>)> {
+    let pts: Vec<P2> = points.iter().map(p2).collect();
+    pslg_triangles(&build_within_budget(pts, segments, 0)?)
+}
+
+/// Every CCW triangle of `cdt` off its super-triangle, over the input points.
+fn pslg_triangles(cdt: &Cdt) -> Option<(Vec<Point2<f64>>, Vec<usize>)> {
     let keep_upto = cdt.super_base;
     let mut indices: Vec<usize> = Vec::new();
     for tri in &cdt.tris {

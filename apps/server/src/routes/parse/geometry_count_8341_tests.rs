@@ -110,3 +110,24 @@ async fn metadata_geometry_count_skips_omitted_type_records_8341() {
     let json = metadata_json("geometry-count-f2-8341", MALFORMED).await;
     assert_eq!(geometry_count(&json), native.metadata.geometry_entity_count as u64);
 }
+
+/// A type's Body map representation holds an overflowing REAL. The native scan
+/// reads type maps with strict reals, so that representation is unreadable
+/// and both maps stay scheduled for their own diagnostics; a lenient read
+/// would see a Body with a mesh and drop the Body-FallBack map.
+#[tokio::test]
+async fn metadata_geometry_count_reads_type_maps_with_strict_reals_8341() {
+    let overflowing = FIXTURE.replace(
+        "#341=IFCMAPPEDITEM(#333,#340);",
+        "#341=IFCMAPPEDITEM(#333,#340);\n\
+         #350=IFCWALLTYPE('WallType000000000002',$,'Overflow',$,$,$,(#351,#352),$,$,.STANDARD.);\n\
+         #351=IFCREPRESENTATIONMAP(#5,#353);\n\
+         #352=IFCREPRESENTATIONMAP(#5,#354);\n\
+         #353=IFCSHAPEREPRESENTATION(#2,'Body',1.E999,(#304));\n\
+         #354=IFCSHAPEREPRESENTATION(#2,'Body-FallBack','SweptSolid',(#304));",
+    );
+    let native = ifc_lite_processing::process_geometry(overflowing.as_bytes());
+    assert_eq!(native.metadata.geometry_entity_count as u64, SCHEDULED_JOB_COUNT + 2, "both #350 maps are scheduled");
+    let json = metadata_json("geometry-count-strict-reals-8341", &overflowing).await;
+    assert_eq!(geometry_count(&json), native.metadata.geometry_entity_count as u64);
+}

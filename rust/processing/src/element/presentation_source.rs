@@ -27,6 +27,7 @@ pub(super) fn submeshes(
     ids_are_materials: bool,
     fallback: ([f32; 4], StyleSource),
     ctx: &MeshProductionContext<'_>,
+    operand_styles: &BooleanOperandStyles,
     decoder: &mut EntityDecoder,
     hasher: &mut Option<GeometryHasher>,
     class: u8,
@@ -50,7 +51,7 @@ pub(super) fn submeshes(
             // Empty non-instances read no source and do not advance the cursor.
             if let Some(meta) = mesh.instance_meta.as_ref().filter(|meta| meta.instanceable) {
                 let (color, _, style) = color(job, sub.geometry_id, &occurrence_chain, fallback, materials,
-                    &mut next_material, ctx, decoder, false);
+                    &mut next_material, ctx, operand_styles, decoder, false);
                 occurrences.push(ProducedOccurrence { occurrence: occurrence(job, source, meta, color), style });
             }
             continue;
@@ -64,7 +65,7 @@ pub(super) fn submeshes(
             calculate_normals(&mut mesh);
         }
         let (color, material_name, style) =
-            color(job, sub.geometry_id, &occurrence_chain, fallback, materials, &mut next_material, ctx, decoder, true);
+            color(job, sub.geometry_id, &occurrence_chain, fallback, materials, &mut next_material, ctx, operand_styles, decoder, true);
         // #7955 J5: judged from source here, so the funnel stays source-free.
         let uv_authority =
             (job.provenance() && sub.texture.is_some()).then(|| judge_uv_authority(sub.geometry_id, ctx, decoder));
@@ -138,7 +139,8 @@ fn recompute_reason(mesh: &Mesh, flipped: bool) -> NormalProvenance {
     }
 }
 
-/// Direct style wins; else chase IfcMappedItem so mapped sub-geometry
+/// Direct style wins, including a style inherited privately from a boolean's
+/// first operand; else chase IfcMappedItem so mapped sub-geometry
 /// inherits its underlying style (#913 §2.7); else, when the element has
 /// material colours, the style on the `IfcMappedItem` occurrence this sub-mesh
 /// was produced under (`occurrence_style_source`); else the material cursor;
@@ -159,15 +161,17 @@ pub(super) fn color(
     materials: Option<&[[f32; 4]]>,
     next: &mut usize,
     ctx: &MeshProductionContext<'_>,
+    operand_styles: &BooleanOperandStyles,
     decoder: &mut EntityDecoder,
     material_name: bool,
 ) -> ([f32; 4], Option<String>, StyleSource) {
     let style = ctx.geometry_style_index.get(&id);
     let styles = ctx.geometry_style_index;
-    let direct_source = find_geometry_item_style_source(id, &|item| styles.contains_key(&item), decoder).or_else(|| {
-        materials?;
-        occurrence_style_source(occurrences, ctx)
-    });
+    let direct_source = find_geometry_item_style_source(id, &|item| styles.contains_key(&item), Some(operand_styles), decoder)
+        .or_else(|| {
+            materials?;
+            occurrence_style_source(occurrences, ctx)
+        });
     let direct = direct_source.and_then(|source| styles.get(&source)).map(|style| style.color);
     let (color, branch) = crate::style::resolve_submesh_color_branch(direct, materials, next, fallback.0);
     let source = match branch {
@@ -294,7 +298,7 @@ pub(super) fn submeshes_plain(
     let ids = collection.ids_are_materials;
     let parts = collection.sub_meshes.into_iter().map(|sub| (sub, Vec::new()));
     let (meshes, occurrences) =
-        submeshes(job, parts, ids, (fallback, StyleSource::Unavailable), ctx, decoder, hasher, class, topology);
+        submeshes(job, parts, ids, (fallback, StyleSource::Unavailable), ctx, &BooleanOperandStyles::default(), decoder, hasher, class, topology);
     (meshes.into_iter().map(|m| m.mesh).collect(), occurrences.into_iter().map(|o| o.occurrence).collect())
 }
 

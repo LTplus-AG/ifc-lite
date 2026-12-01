@@ -43,6 +43,16 @@ pub(super) fn surfaces(decoder: &mut EntityDecoder<'_>, maps: &[(u32,u8)]) -> Re
                 result.extend(extrusion(&extract_analytic_extrusion(&item,decoder),&n.frame).ok_or("unresolved orphan prism normals")?);
                 continue;
             }
+            // As in the product walk: each authored face is one flat source
+            // surface, whichever way it faces; winding is the capture's to prove.
+            IfcType::IfcTriangulatedFaceSet | IfcType::IfcTriangulatedIrregularNetwork | IfcType::IfcPolygonalFaceSet => {
+                let set = super::super::face_sets::authored(&item,decoder,1.).ok_or("unreadable orphan face set")?;
+                for (origin,normal) in super::super::face_sets::world_planes(&set,|p| super::super::math::transform(&n.frame,p)) {
+                    result.push(Surface::Plane {origin,normal});
+                    result.push(Surface::Plane {origin,normal:normal.map(|v| -v)});
+                }
+                continue;
+            }
             _ => return Err("unresolved orphan normal source".into()),
         };
         if stack.len().saturating_add(children.len())>100_000 {return Err("orphan source frontier exceeded bounds".into());}

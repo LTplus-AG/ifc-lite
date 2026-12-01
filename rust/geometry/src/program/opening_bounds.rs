@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Source-free per-frame AABB calculation; preserves world/RTC arithmetic.
 use crate::math::aabb::Aabb3;
+use crate::router::transforms::WorldFrame;
 use crate::{Mesh, Point3};
 use nalgebra::Matrix4;
 
-/// The bounds of `mesh` once placed by `placement_transform`, less `rtc`.
+/// The bounds of `mesh` once placed by `placement_transform`, in `frame`.
 ///
 /// Every vertex is placed and the box taken of the result. Placing the eight
 /// corners of the item-frame box instead gives a box of a box: for an item
@@ -14,7 +15,7 @@ use nalgebra::Matrix4;
 pub(crate) fn evaluate(
     mesh: &Mesh,
     placement_transform: &Matrix4<f64>,
-    rtc: (f64, f64, f64),
+    frame: WorldFrame,
 ) -> (Point3<f64>, Point3<f64>) {
     // Mapped items can carry a large f64 origin that must be folded in before
     // the element placement, or the cutter box lands near zero.
@@ -31,8 +32,10 @@ pub(crate) fn evaluate(
     let placed = Aabb3::from_points(vertices.chunks_exact(3).map(|vertex| place(vertex).coords.into()));
     let (world_min, world_max) = (Point3::from(placed.min), Point3::from(placed.max));
 
-    // Apply RTC offset to opening bounds so they match wall mesh coordinate system
-    // Wall mesh positions have RTC subtracted during transform_mesh, so opening bounds must match
+    // Match the host mesh's RTC frame. A raw item rebased by the model RTC
+    // before narrowing (#5698) is already RTC-relative: subtracting it again
+    // moved the cutter box one RTC away and dropped the cut.
+    let rtc = frame.pending_rtc_offset(mesh);
     let rtc_min = Point3::new(
         world_min.x - rtc.0,
         world_min.y - rtc.1,
@@ -50,6 +53,7 @@ pub(crate) fn evaluate(
 #[cfg(test)]
 mod tests {
     use super::evaluate;
+    use crate::router::transforms::WorldFrame;
     use crate::{Mesh, Point3};
     use nalgebra::{Matrix4, Vector3};
 
@@ -77,7 +81,7 @@ mod tests {
         let angle = 30.0_f64.to_radians();
         let mesh = turned_box(angle);
         let back = Matrix4::new_rotation(Vector3::z() * -angle);
-        let (min, max) = evaluate(&mesh, &back, (0.0, 0.0, 0.0));
+        let (min, max) = evaluate(&mesh, &back, WorldFrame { rtc_offset: (0.0, 0.0, 0.0) });
         // Placed, the box is axis-aligned again: 2 x 0.4 x 1 at the origin.
         // The eight corners of its item-frame box gave 2.27 x 1.87.
         for (got, want) in [(min.x, 0.0), (min.y, 0.0), (min.z, 0.0), (max.x, 2.0), (max.y, 0.4), (max.z, 1.0)] {
@@ -90,7 +94,7 @@ mod tests {
         let mut mesh = turned_box(0.0);
         mesh.origin = [100.0, 200.0, 300.0];
         let moved = Matrix4::new_translation(&Vector3::new(1.0, 2.0, 3.0));
-        let (min, max) = evaluate(&mesh, &moved, (0.5, 0.5, 0.5));
+        let (min, max) = evaluate(&mesh, &moved, WorldFrame { rtc_offset: (0.5, 0.5, 0.5) });
         assert_eq!((min.x, min.y, min.z), (100.5, 201.5, 302.5));
         assert!((max.x - 102.5).abs() < 1.0e-6 && (max.y - 201.9).abs() < 1.0e-6 && (max.z - 303.5).abs() < 1.0e-6);
     }

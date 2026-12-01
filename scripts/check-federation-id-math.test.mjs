@@ -107,10 +107,9 @@ test('#12215 a reviewed file that gains a site fails', (t) => {
 test('#12215 a broken walker fails loudly instead of passing an empty tree', (t) => {
   const { runCheck } = api();
   const root = tree({ 'apps/viewer/src/a.ts': 'export {};' });
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const empty = tree({});
+  t.after(() => { for (const dir of [root, empty]) rmSync(dir, { recursive: true, force: true }); });
   assert.match(runCheck(root).errors.join('\n'), /suspiciously small/);
   assert.match(runCheck(root, { roots: ['apps/missing/src'], fileFloor: 0 }).errors.join('\n'), /scan root missing/);
-  const empty = tree({});
-  t.after(() => rmSync(empty, { recursive: true, force: true }));
   assert.match(runCheck(empty, { fileFloor: 0 }).errors.join('\n'), /no packages/);
 });

@@ -28,6 +28,7 @@ scripts/release-version-changed.test.mjs README.md # synthetic .changeset filena
 scripts/check-workflow-report-paths.mjs .github/* # `.github` is a conservative prefix fragment; the real audit input `.github/workflows/**` is carried by frontend
 scripts/check-workflow-report-paths.test.mjs .github/* # same prefix fragment, produced by the synthetic-tree harness
 scripts/lib/module-size-ratchet.test.mjs tests/* # `tests` fragment from a fixture path; the ratchet walks packages/ and apps/
+scripts/check-federation-id-math.mjs tests/* # `tests` is a directory name the walk SKIPS (SKIP_DIRS), not a tree it reads; the gate walks packages/*/src and apps/*/src
 scripts/native-adapter-nightly.mjs api # the `gh api` subcommand, not the repo's api/ directory; the script reads only the run history and git log
 scripts/native-adapter-nightly.mjs scripts/native-adapter-nightly.mjs # runs only in geometry-platform.yml's nightly-range job, gated to schedule/dispatch on main, never on a PR; on the paths list it would make every edit a merge-queue batch trigger
 scripts/ai-eval/check-ai-eval-manifest.mjs tests/* # `tests` fragment of join(root, 'tests', 'ai-eval' | 'models', ...); the real inputs are tests/ai-eval/** and tests/models/manifest.json, both in the node-tests filter
@@ -72,6 +73,7 @@ scripts/generate-plato-clash.mjs tools/* # `tools` fragment; the generator reads
 # ---------------------------------------------------------------------------
 scripts/check-module-size.mjs apps/landing/** # walks apps/ for .ts/.tsx; apps/landing has none -- see the trade above
 scripts/check-module-size.test.mjs apps/landing/** # same walk, in the harness
+scripts/check-federation-id-math.mjs apps/landing/** # walks apps/<app>/src for .ts/.tsx; apps/landing has no src/ and no TypeScript
 scripts/check-wasm-disposal.mjs apps/landing/** # walks apps/ for WASM handles; apps/landing holds none
 scripts/check-source-text-assertions.mjs apps/landing/** # walks apps/ for test files; apps/landing has none
 scripts/check-source-text-assertions.test.mjs apps/landing/** # `apps` is a synthetic mkdtemp directory name (['packages', 'apps', 'scripts']), not a real read; the walk after mkdir hits the real apps/ tree, same walk as above

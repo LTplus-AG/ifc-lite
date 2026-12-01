@@ -7,6 +7,7 @@ import assert from 'node:assert';
 import { Renderer } from './index.js';
 import type { DecodedInstancedShard } from '@ifc-lite/geometry';
 import type { ReleasedSceneRebuildContext } from './released-scene-recovery.js';
+import type { Scene } from './scene.js';
 
 (globalThis as Record<string, unknown>).GPUShaderStage = { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 };
 
@@ -445,6 +446,20 @@ describe('released recovery retry and device-init templates (deferred from #1221
     assert.equal(cpuRestores(), 0);
   });
 
+  it('a rebuild with no flat fragment leaves the scene released for the next loss; a rebuild may still release its own CPU pieces', async () => {
+    const { renderer } = lostReleasedRealScene();
+    const scene = renderer.getScene() as unknown as Scene;
+    let releasedDuringRebuild: boolean | undefined;
+    renderer.setReleasedSceneRebuild(async ({ device }) => {
+      releasedDuringRebuild = scene.isGeometryDataReleased();
+      scene.addInstancedShard(fakeGpu(), oneTemplateShard(42), 0); // instancing only
+      return device !== undefined;
+    });
+    assert.equal((await renderer.recoverDevice()).ok, true);
+    assert.equal(releasedDuringRebuild, false, 'a host that re-adds CPU meshes can still call releaseGeometryData()');
+    assert.equal(scene.isGeometryDataReleased(), true, 'no CPU piece kept: the next loss is a released recovery, not a CPU restore of vertex-less templates');
+  });
+
   it('a clear() after a failed attempt hands the scene to new content: the retry takes the ordinary restore', async () => {
     const { renderer, cpuRestores } = lostReleasedRealScene();
     let attempts = 0;
@@ -488,7 +503,6 @@ describe('Scene.resetReleasedForRebuild (#10264)', () => {
     scene.resetReleasedForRebuild();
     assert.equal(JSON.stringify(scene.getModelTranslation(2)), before, 'placements survive: the rebuild re-places by model index');
     assert.equal(scene.isEphemeralStreaming(), false, 'the rebuild starts its own streaming pass');
-    assert.equal(scene.isGeometryDataReleased(), true, 'no CPU piece: a rebuild with no flat fragment stays released for the next loss');
     assert.deepStrictEqual(scene.getInstancedModelIndices(), []);
     scene.clear();
     assert.notEqual(JSON.stringify(scene.getModelTranslation(2)), before, 'whereas a full clear forgets them');

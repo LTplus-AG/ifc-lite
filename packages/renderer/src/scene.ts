@@ -3554,7 +3554,7 @@ export class Scene {
     this.instancedDevice = undefined;
   }
 
-  resetReleasedForRebuild(): void { this.destroyAllInstancedTemplates(); this.clearFlatGeometry(); this.setEphemeralStreamingMode(false); this.geometryReleased = true; } // released device recovery (#10264): no flat or instanced piece, placements kept; still released (no CPU piece), even if the rebuild replays no flat fragment
+  resetReleasedForRebuild(): void { this.destroyAllInstancedTemplates(); this.clearFlatGeometry(); this.setEphemeralStreamingMode(false); } // released device recovery (#10264): no flat or instanced piece, placements kept
   clear(): void {
     this.clearEpoch++; this.modelTranslations.clear(); this.releasedMembership?.forget(this); // new content; clearFlatGeometry() moves replayEpoch
     this.destroyAllInstancedTemplates(); // templates own their buffers; freed slots are already-destroyed holes (no double-destroy)

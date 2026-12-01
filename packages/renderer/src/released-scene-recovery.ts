@@ -123,7 +123,11 @@ export async function recoverReleasedScene(
     if (superseded()) return invalidated();
     if (!current() || !whole) return failed(new Error(whole ? 'Released scene rebuild was superseded' : 'Released scene rebuild was incomplete'));
     // Restaged templates carry CPU vertices; a released scene keeps only occurrence transforms.
-    releaseInstanceVertices((scene as unknown as SceneRecoveryHost).instancedTemplateCpu);
+    const rebuilt = scene as unknown as SceneRecoveryHost & { meshDataMap: ReadonlyMap<number, unknown> };
+    releaseInstanceVertices(rebuilt.instancedTemplateCpu);
+    // A replay with no flat fragment never finishes released, and the reset cleared the flag: with no CPU piece
+    // kept, the scene is released again, so the next loss rebuilds instead of restoring vertex-less templates.
+    if (rebuilt.meshDataMap.size === 0) rebuilt.geometryReleased = true;
     host.refreshPlacementBounds();
     host.deviceLost = false;
     host.deviceLostInfo = null;

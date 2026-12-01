@@ -13,9 +13,18 @@ import { applyThemeToRoot, subscribeSystemTheme } from '@/lib/theme-preference';
  * index.html. The subscription reconciles the current system preference on mount.
  */
 export function useThemeDocumentClass(): void {
-  const theme = useViewerStore((s) => s.theme);
   useEffect(() => {
-    applyThemeToRoot(document.documentElement, theme);
-  }, [theme]);
-  useEffect(() => subscribeSystemTheme((prefersDark) => useViewerStore.getState().syncSystemTheme(prefersDark)), []);
+    const root = document.documentElement;
+    const unsubscribeSystem = subscribeSystemTheme((prefersDark) =>
+      useViewerStore.getState().syncSystemTheme(prefersDark));
+    applyThemeToRoot(root, useViewerStore.getState().theme);
+
+    const unsubscribeStore = useViewerStore.subscribe((state, previous) => {
+      if (state.theme !== previous.theme) applyThemeToRoot(root, state.theme);
+    });
+    return () => {
+      unsubscribeStore();
+      unsubscribeSystem();
+    };
+  }, []);
 }

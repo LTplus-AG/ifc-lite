@@ -25,7 +25,7 @@ describe('useThemeDocumentClass', () => {
   });
 
   it('puts the store theme on the root as the dark class and data-theme', () => {
-    useViewerStore.setState({ theme: 'dark' });
+    useViewerStore.setState({ themePreference: 'dark', theme: 'dark' });
     render(<Probe />);
     const root = document.documentElement;
     assert.equal(root.classList.contains('dark'), true);
@@ -44,9 +44,10 @@ describe('useThemeDocumentClass', () => {
       addEventListener: (_type: string, cb: (event: { matches: boolean }) => void) => { fire = cb; },
       removeEventListener: () => { fire = undefined; },
     })) as unknown as typeof window.matchMedia;
-    useViewerStore.setState({ themePreference: 'system', theme: 'light' });
+    useViewerStore.setState({ themePreference: 'system', theme: 'dark' });
     render(<Probe />);
     assert.ok(fire, 'subscribed to the system theme');
+    assert.equal(document.documentElement.dataset.theme, 'light', 'reconciles the system theme on mount');
 
     act(() => fire?.({ matches: true }));
     assert.equal(useViewerStore.getState().theme, 'dark');

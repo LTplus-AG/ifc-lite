@@ -1230,7 +1230,7 @@ Before #5750 those used a `text/plain` body or no body at all.
 
 | `code` | Status | Meaning |
 |--------|--------|---------|
-| `BAD_REQUEST` | 400 | Malformed request: bad query value, bad path key, not multipart, or a gzip / `.ifcZIP` upload that does not decompress |
+| `BAD_REQUEST` | 400 | Malformed request: bad query value, bad path key, not multipart, a gzip / `.ifcZIP` upload that does not decompress, or an upload that is not IFC-SPF once decompressed (ifcXML, an empty file, other bytes, or no leading signature: after an optional UTF-8 BOM, whitespace and `/* */` comments, `ISO-10303-21`, `ISO 10303-21` or `ISO10303-21` in any letter case, then optional whitespace or comments and `;`) |
 | `MISSING_FILE` | 400 | Multipart upload with no `file` field |
 | `MULTIPART_ERROR` | 400 | The multipart body could not be read |
 | `UNAUTHORIZED` | 401 | Bearer token missing or wrong |

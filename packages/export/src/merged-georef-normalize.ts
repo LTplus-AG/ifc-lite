@@ -234,7 +234,8 @@ function planViewerEPSet(dataStore: IfcDataStore, conversion: MapConversion, crs
     return true;
   };
   const hasCrsSet = crs !== undefined && crs.id !== conversion.id;
-  const unitExplicit = hasCrsSet && (crs.mapUnit !== undefined || write(crs.id, 'MapUnit', "IFCLABEL('METRE')"));
+  // A geographic CRS set (lon/lat) has no length map unit: its DEGREE is the reader's, and none is written into it.
+  const unitExplicit = hasCrsSet && crs.kind !== 'geographic' && (crs.mapUnit !== undefined || write(crs.id, 'MapUnit', "IFCLABEL('METRE')"));
   if (!unitExplicit) implicitUnit.push(conversion.id);
   const choice = chooseScale(conversion, crs?.mapUnitScale, modelScale, primaryScale);
   if (choice.scale === undefined) return;

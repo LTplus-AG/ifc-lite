@@ -31,11 +31,14 @@ use crate::slot;
 /// seeing through the typed-value wrapper `IFCLABEL('…')` / `IFCIDENTIFIER('…')`.
 /// Property values in the IFC2x3 ePSets are always typed, so without this the
 /// CRS `Name`/`TargetCRS` labels came back empty. An empty label reads as
-/// absent, as the TS twin's `asString` reads it.
+/// absent, as the TS twin's `asString` reads it; a number reads as its text.
 fn pset_value_string(prop: &DecodedEntity) -> Option<String> {
-    prop.string_at(slot::IfcPropertySingleValue::NOMINAL_VALUE)
-        .filter(|value| !value.is_empty())
-        .map(str::to_owned)
+    let nominal = slot::IfcPropertySingleValue::NOMINAL_VALUE;
+    match prop.string_at(nominal) {
+        Some(value) => (!value.is_empty()).then(|| value.to_owned()),
+        // A number reads as its text, as the TS twin's `asString` reads one.
+        None => prop.real_at(nominal).map(|value| value.to_string()),
+    }
 }
 
 /// The members that place the model, mirroring the TS twin's
@@ -135,8 +138,9 @@ impl GeoRefExtractor {
                 if let Some(name) = prop.string_at(slot::IfcPropertySingleValue::NAME) {
                     placement_refused |= EPSET_PLACEMENT_FIELDS.contains(&name)
                         && prop.real_at(nominal).is_some_and(|v| !v.is_finite());
-                    // A copy with no value does not hide an earlier one (TS parity).
-                    if prop.attr(nominal).is_some_and(|value| !value.is_null()) {
+                    // A copy with no value (nor an empty label) does not hide an earlier one: the
+                    // copies that count are the TS twin's `scalarValues`, a number or a label.
+                    if pset_value_string(&prop).is_some() {
                         props.insert(name.to_owned(), prop);
                     }
                 }

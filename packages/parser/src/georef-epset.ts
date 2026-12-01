@@ -362,9 +362,8 @@ function readRigidOperation(
   // A copy with no value does not hide an earlier one (as in `scalarValues`).
   const nominal = new Map(readPsetNominalValues(entities, pset).filter(([, value]) => value !== null && value !== undefined));
   const geographic = crs?.geographic ?? false;
-  // A label only, as the Rust twin reads it: a number there is no unit name.
-  const angleUnitValue = crs?.values['AngleUnit'];
-  const angleUnit = typeof angleUnitValue === 'string' ? angleUnitValue : undefined;
+  // A number there reads as its text, an unknown label: refused, as in the Rust twin.
+  const angleUnit = asString(crs?.values['AngleUnit']);
   const angleUnitToDegrees = !geographic
     ? undefined
     : angleUnit === undefined

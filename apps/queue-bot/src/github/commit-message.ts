@@ -3,12 +3,15 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Squash commit message rules (#10273, carried over from `.mergify.yml`):
- * title and body from the PR, and the only trailers are `Co-authored-by`
- * lines crediting the PR's actual commit authors. Trailers inherited from
- * individual commit messages (agent credits included) are not copied, and
- * any trailer block at the end of the PR body other than `Co-authored-by`
- * is dropped.
+ * Squash commit message rules (#10273, carried over from `.mergify.yml`,
+ * which uses `trailers: [co-authored-by]`): title and body from the PR, and
+ * the only trailers are `Co-authored-by` lines crediting the PR's actual
+ * commit authors (the caller's `coAuthors`, from `collectCoAuthors`).
+ *
+ * Nothing in the PR body is credited: any `Co-authored-by:` line in it,
+ * anywhere, is removed (PR descriptions omit agent credits, #10273), and a
+ * trailer block at the end of the body is dropped. Trailers inherited from
+ * individual commit messages are not copied either.
  */
 
 import type { GitHubClient } from './client.js';
@@ -22,7 +25,10 @@ export interface SquashMessageInput {
   number: number;
   title: string;
   body: string | null | undefined;
-  /** `Name <email>` strings. Deduplicated case-insensitively by email. */
+  /**
+   * The PR's commit authors other than the PR author, as `Name <email>`.
+   * Deduplicated case-insensitively by email. The only source of credit.
+   */
   coAuthors?: readonly string[];
 }
 
@@ -32,39 +38,42 @@ export interface SquashMessage {
 }
 
 const TRAILER_LINE = /^([A-Za-z][A-Za-z0-9-]*):\s+\S/;
-const CO_AUTHOR = /^co-authored-by$/i;
+const CO_AUTHOR_LINE = /^\s*co-authored-by:/i;
 
 function emailOf(coAuthor: string): string {
   const match = /<([^>]+)>/.exec(coAuthor);
   return (match ? match[1] : coAuthor).trim().toLowerCase();
 }
 
-/** Splits a trailing git trailer block (after the last blank line) off a body. */
-function splitTrailers(body: string): { text: string; trailers: string[] } {
-  const lines = body.replace(/\r\n/g, '\n').replace(/\s+$/, '').split('\n');
+/**
+ * The PR body as commit text: every `Co-authored-by:` line removed, then a
+ * trailing git trailer block (after the last blank line) dropped.
+ */
+function bodyText(body: string): string {
+  const lines = body
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .filter((line) => !CO_AUTHOR_LINE.test(line))
+    .join('\n')
+    .replace(/\s+$/, '')
+    .split('\n');
   let start = lines.length;
   while (start > 0 && TRAILER_LINE.test(lines[start - 1])) start--;
   const isBlock = start < lines.length && (start === 0 || lines[start - 1].trim() === '');
-  if (!isBlock) return { text: lines.join('\n'), trailers: [] };
-  return { text: lines.slice(0, start).join('\n').replace(/\s+$/, ''), trailers: lines.slice(start) };
+  return (isBlock ? lines.slice(0, start) : lines).join('\n').replace(/\s+$/, '');
 }
 
 export function buildSquashMessage(input: SquashMessageInput): SquashMessage {
   const title = `${input.title.trim()} (#${input.number})`;
-  const { text, trailers } = splitTrailers(input.body ?? '');
+  const text = bodyText(input.body ?? '');
   const seen = new Set<string>();
   const coAuthors: string[] = [];
-  const addCoAuthor = (value: string) => {
-    const email = emailOf(value);
-    if (email.length === 0 || seen.has(email)) return;
+  for (const author of input.coAuthors ?? []) {
+    const email = emailOf(author);
+    if (email.length === 0 || seen.has(email)) continue;
     seen.add(email);
-    coAuthors.push(value.trim());
-  };
-  for (const line of trailers) {
-    const match = TRAILER_LINE.exec(line);
-    if (match && CO_AUTHOR.test(match[1])) addCoAuthor(line.slice(line.indexOf(':') + 1));
+    coAuthors.push(author.trim());
   }
-  for (const author of input.coAuthors ?? []) addCoAuthor(author);
   const trailerBlock = coAuthors.map((author) => `Co-authored-by: ${author}`).join('\n');
   const body = [text, trailerBlock].filter((part) => part.length > 0).join('\n\n');
   return { title, body };

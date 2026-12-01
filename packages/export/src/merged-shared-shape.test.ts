@@ -121,8 +121,12 @@ function wall(content: string, guid = WALL, type = 'IFCWALL'): { height: number 
   return { height, at };
 }
 
-/** `lines` with `from` replaced by `to` in record `#id`. */
-const edit = (lines: string[], id: string, from: string, to: string) => lines.map(line => (line.startsWith(`#${id}=`) ? line.replace(from, to) : line));
+/** `lines` with `from` replaced by `to` in record `#id`; throws when nothing changed, so a stale edit cannot pass as a test. */
+function edit(lines: string[], id: string, from: string, to: string): string[] {
+  const out = lines.map(line => (line.startsWith(`#${id}=`) ? line.replace(from, to) : line));
+  if (out.every((line, index) => line === lines[index])) throw new Error(`edit: #${id} has no ${from}`);
+  return out;
+}
 
 describe('the kept product adopts the repeat\'s shape (#12265)', () => {
   it('adopts a shape the kept product lacks, at the placement both share', async () => {
@@ -244,8 +248,9 @@ describe('a comment around a slot token does not change what it reads (#12265)',
 describe('a repeat whose shape cannot be checked is not adopted (#12265)', () => {
   it('refuses a shape with no representation to check the context of', async () => {
     const empty = file({ height: 3 }).map(line => (line.startsWith('#50=') ? '#50=IFCPRODUCTDEFINITIONSHAPE($,$,());' : line));
-    const { content } = await merge([{ height: null }, empty]);
+    const { content, warnings } = await merge([{ height: null }, empty]);
     expect(wall(content).height).toBeNull();
+    expect(warnings).toHaveLength(1); // the shape it did not use is reported
   });
 });
 

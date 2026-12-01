@@ -11,9 +11,12 @@
     "typescript",
     "oxc",
     // #5607: the plugin's correctness rules run at the default WARN, so none
-    // is a gate here. scripts/check-jsx-a11y.mjs ratchets their per-file
+    // is a gate here. scripts/check-lint-ratchets.mjs ratchets their per-file
     // counts against scripts/jsx-a11y-baseline.json instead.
-    "jsx-a11y"
+    "jsx-a11y",
+    // #12212: for the hook rules below. The rest of its correctness set runs
+    // at warn, except the React Compiler rules switched off below.
+    "react"
   ],
   "categories": {},
   "rules": {
@@ -84,6 +87,27 @@
     "eslint/no-loss-of-precision": "error",
     "oxc/erasing-op": "off",
     "oxc/only-used-in-recursion": "warn",
+    // #12212: the one real hit (FederationAlignmentControls) is fixed, and
+    // non-React functions named `use*` were renamed so the rule cannot misread them.
+    "react/rules-of-hooks": "error",
+    // #12212: 378 hits, many judgement calls. scripts/check-lint-ratchets.mjs
+    // fails a per-file RISE (scripts/exhaustive-deps-baseline.json). Directives
+    // spelled `eslint-disable-next-line react-hooks/exhaustive-deps` suppress it.
+    "react/exhaustive-deps": "warn",
+    // The React Compiler rules oxlint ships in its react correctness set:
+    // ~870 hits, untriaged. At warn they would quadruple lint's warning output
+    // and bury everything else, so they stay off until #12220 triages them.
+    "react/globals": "off",
+    "react/immutability": "off",
+    "react/incompatible-library": "off",
+    "react/preserve-manual-memoization": "off",
+    "react/purity": "off",
+    "react/refs": "off",
+    "react/set-state-in-effect": "off",
+    "react/set-state-in-render": "off",
+    "react/static-components": "off",
+    "react/use-memo": "off",
+    "react/void-use-memo": "off",
     // #5204: `@ifc-lite/data`'s raw ENTITIES_IFC4 lists 24 entities IFC4 does
     // not declare and a `TagList` IFC4 never had. Production code reads the
     // checked table instead; the overrides below are the files allowed the

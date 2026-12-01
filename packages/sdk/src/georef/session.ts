@@ -22,7 +22,7 @@ import { recordCompoundMutation, recordSessionMutation, StoreEditor, type Mutabl
 import { collectGeorefModelFacts, governedByEntity, operationSetsOf, storageForSchema, type GeorefModelFacts } from './model-facts.js';
 import { conventionSetsOf, decodeNumber, sourceOrderConflicts } from './epset-locator.js';
 import { CRS_FIELDS, MC_FIELDS, exporterKey, planRemove, planSet, stateAfter, type GeorefWritePlan, type PropertySetOp, type StepGeorefMutations } from './plan.js';
-import { withAttributeEdits } from './attribute-overlay.js';
+import { SCALED_ONLY_MC_FIELDS, withAttributeEdits } from './attribute-overlay.js';
 import { assertWritable, assessTrust } from './trust.js';
 import { planUpdate } from './plan-update.js';
 import { compact, readSourceGeoreferencing, readWithoutGeoreferencing, rotationOf } from './read.js';
@@ -197,13 +197,16 @@ export class GeoreferencingSession {
     }
     const text = (value: unknown) => typeof value === 'number' ? String(value)
       : typeof value === 'string' && value.length > 0 ? value : undefined;
+    // A zero factor is no factor to the reader (it applies 1).
+    const number = (field: string, value: unknown) => {
+      const n = decodeNumber(value);
+      return n === 0 && SCALED_ONLY_MC_FIELDS.includes(field) ? undefined : n;
+    };
     const pick = (loc: GeorefModelFacts['ePSetMapConversion'], fields: readonly string[], numeric = false) =>
-      loc ? Object.fromEntries(fields.map((f) => [f, numeric ? decodeNumber(loc.values[f]) : text(loc.values[f])]).filter(([, value]) => value !== undefined)) : null;
+      loc ? Object.fromEntries(fields.map((f) => [f, numeric ? number(f, loc.values[f]) : text(loc.values[f])]).filter(([, value]) => value !== undefined)) : null;
     const mc = pick(facts.ePSetMapConversion, MC_FIELDS, true);
     const crs = pick(facts.ePSetProjectedCRS, CRS_FIELDS);
     if (!mc) return none();
-    // A zero factor is no factor to the reader (it applies 1).
-    for (const factor of ['FactorX', 'FactorY', 'FactorZ']) if (mc[factor] === 0) delete mc[factor];
     const state = stateAfter({ modelId: this.deps.modelId, facts }, 'propertySets', crs as GeorefProjectedCRSAttributes | null, mc as unknown as GeorefMapConversionAttributes);
     // The unit's resolution is the source reading's while the label is the file's own; a label the session
     // wrote or an edit changed is resolved only when the writer can express it. Never marked resolved by presence alone.

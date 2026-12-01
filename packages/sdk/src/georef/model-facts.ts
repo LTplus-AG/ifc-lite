@@ -21,7 +21,7 @@ import type { GeorefStorage, GeoreferencingState } from './types.js';
 export const EPSET_MAP_CONVERSION = GEOREF_PSET_NAMES.mapConversion;
 export const EPSET_PROJECTED_CRS = GEOREF_PSET_NAMES.projectedCRS;
 /** The convention sets bim.georef writes and reads back. The reader's IFC4X3 operation sets are not among them. */
-export const WRITTEN_PSET_KEYS: ReadonlySet<GeorefPsetKey> = new Set(['mapConversion', 'projectedCRS']);
+const WRITTEN_PSET_KEYS: ReadonlySet<GeorefPsetKey> = new Set(['mapConversion', 'projectedCRS']);
 
 /** The convention copies bim.georef neither writes nor reads back: the reader's IFC4X3 operation sets. */
 export const operationSetsOf = (facts: Pick<GeorefModelFacts, 'ePSets'>): EPSetLocation[] =>

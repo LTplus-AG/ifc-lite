@@ -10,7 +10,6 @@
 
 import { extractGeoreferencingOnDemand, type GeoreferenceInfo, type IfcDataStore } from '@ifc-lite/parser';
 import { storageForSchema } from './model-facts.js';
-import { sourceConventionSetName } from './epset-locator.js';
 import { degreesOf } from './validate.js';
 import type {
   GeorefMapConversionState,
@@ -147,7 +146,9 @@ function fromGeoreferenceInfo(state: GeoreferencingState, info: GeoreferenceInfo
   if (crs) {
     // A CRS a convention set carries (an ePset_GeographicCRS too, or beside a refused operation) is typed as a set,
     // so its id is never taken for an entity's.
-    const type: GeorefProjectedCRSState['type'] = sourceConventionSetName(store, crs.id) !== undefined
+    // @raw-entity-enumeration-ok point read of the one source record the reading names
+    const fromSet = String(store.entityIndex.byId.get(crs.id)?.type ?? '').toUpperCase() === 'IFCPROPERTYSET';
+    const type: GeorefProjectedCRSState['type'] = fromSet
       ? 'ePSet_ProjectedCRS'
       : crs.kind === 'geographic' ? 'IfcGeographicCRS' : 'IfcProjectedCRS';
     state.ProjectedCRS = compact({

@@ -75,11 +75,6 @@ function sourceSets(store: IfcDataStore): SourceSets {
   return sets;
 }
 
-/** The Name of source convention set `id` (cached per store), or `undefined` when `id` is no convention set. */
-export function sourceConventionSetName(store: IfcDataStore, id: number): string | undefined {
-  return sourceSets(store).named.get(id);
-}
-
 /** The source IfcRelDefinesByProperties indexed by the set each names, built once per store, so a call looks up the few sets it cares about. */
 function sourceRels(store: IfcDataStore, sets: SourceSets): NonNullable<SourceSets['rels']> {
   if (sets.rels) return sets.rels;

@@ -30,78 +30,92 @@ pub(crate) struct Epsg {
     pub code: u32,
     /// The attributes that state it, e.g. `Name` or `MapProjection and MapZone`.
     pub source: String,
-    /// The Name is a compound `EPSG:<h>+<v>`; `code` is its horizontal part.
+    /// The code was stated as a compound `EPSG:<h>+<v>`; `code` is its
+    /// horizontal part.
     pub compound: bool,
     /// `Name` spells the code itself, so no note on where it was read is due.
     #[cfg_attr(not(feature = "cityjson"), allow(dead_code))]
     pub from_name: bool,
+    /// Other places that state a different code, overruled by the code the
+    /// Name spells, as `MapZone says EPSG:21781`; a warning is due.
+    #[cfg_attr(not(feature = "cityjson"), allow(dead_code))]
+    pub overruled: Vec<String>,
 }
 
 impl CrsDeclaration {
-    /// The one EPSG code the declaration states, or why there is none.
+    /// The EPSG code the declaration states, or why there is none.
+    ///
+    /// A code the Name spells (`EPSG:2056`, a URN or URL) wins: any other
+    /// place stating another code is reported in `overruled`. Without one,
+    /// the places must agree or the CRS is unresolved.
     pub(crate) fn epsg(&self) -> Result<Epsg, String> {
-        // Each place is read once, so no source label repeats.
-        let mut found: Vec<(u32, &'static str)> = Vec::new();
+        // `(code, source, compound)`; each place is read once, so no source
+        // label repeats.
+        let mut found: Vec<(u32, &'static str, bool)> = Vec::new();
         let mut notes: Vec<String> = Vec::new();
-        let mut compound = false;
-        let mut add = |code: u32, source: &'static str| found.push((code, source));
+        let mut add = |code: u32, source: &'static str, plus: bool| found.push((code, source, plus));
 
         let named = explicit_code(&self.name);
         if let Some((code, plus)) = named {
-            compound |= plus;
-            add(code, "Name");
+            add(code, "Name", plus);
         } else if let Some(code) = positive(&self.name) {
             if is_epsg(self.map_projection.as_deref()) || says_epsg(self.description.as_deref()) {
-                add(code, "Name, with MapProjection or Description 'EPSG'");
+                add(code, "Name, with MapProjection or Description 'EPSG'", false);
             } else {
                 notes.push(format!("Name '{}' is a bare number and neither MapProjection nor Description says it is an EPSG code", self.name));
             }
         }
         if let Some((code, plus)) = self.description.as_deref().and_then(explicit_code) {
-            compound |= plus;
-            add(code, "Description");
+            add(code, "Description", plus);
         }
         if let Some(zone) = self.map_zone.as_deref() {
             if let Some((code, plus)) = explicit_code(zone) {
-                compound |= plus;
-                add(code, "MapZone");
+                add(code, "MapZone", plus);
             } else if is_epsg(self.map_projection.as_deref()) {
                 match positive(zone) {
-                    Some(code) => add(code, "MapProjection and MapZone"),
+                    Some(code) => add(code, "MapProjection and MapZone", false),
                     None => notes.push(format!("MapProjection is 'EPSG' but MapZone '{zone}' is not a code")),
                 }
             }
         }
         if let Some(code) = named_code(&self.name) {
-            add(code, "Name (an EPSG CRS name)");
+            add(code, "Name (an EPSG CRS name)", false);
         }
         if let Some(projection) = self.map_projection.as_deref().filter(|p| is_utm(p)) {
             match self.attribute_utm(projection) {
-                Ok(code) => add(code, "MapProjection, MapZone and GeodeticDatum (UTM)"),
+                Ok(code) => add(code, "MapProjection, MapZone and GeodeticDatum (UTM)", false),
                 Err(note) => notes.push(note),
             }
         }
         if let Some(wkt) = self.well_known_text.as_deref() {
             match wkt_code(wkt) {
-                Ok(Some(code)) => add(code, "IfcWellKnownText"),
+                Ok(Some(code)) => add(code, "IfcWellKnownText", false),
                 Ok(None) => {}
                 Err(note) => notes.push(note),
             }
         }
 
-        let Some(&(code, _)) = found.first() else {
+        // The Name's own code, when it spells one, is pushed first.
+        let Some(&(code, _, _)) = found.first() else {
             let notes: String = notes.iter().map(|note| format!("; {note}")).collect();
             return Err(format!(
                 "the target IfcProjectedCRS '{}' does not state an EPSG code{notes}. Write Name as EPSG:<code>, or MapProjection 'EPSG' with the code in MapZone",
                 self.name
             ));
         };
-        if found.iter().any(|(other, _)| *other != code) {
-            let claims: Vec<String> = found.iter().map(|(c, source)| format!("{source} says EPSG:{c}")).collect();
+        let claim = |(c, source, _): &(u32, &str, bool)| format!("{source} says EPSG:{c}");
+        let (agree, differ): (Vec<_>, Vec<_>) = found.iter().copied().partition(|(other, _, _)| *other == code);
+        if !differ.is_empty() && named.is_none() {
+            let claims: Vec<String> = found.iter().map(claim).collect();
             return Err(format!("the target IfcProjectedCRS '{}' states conflicting EPSG codes ({}); none is picked", self.name, claims.join(", ")));
         }
-        let source = found.iter().map(|(_, source)| *source).collect::<Vec<_>>().join(", ");
-        Ok(Epsg { code, source, compound, from_name: named.is_some() })
+        Ok(Epsg {
+            code,
+            source: agree.iter().map(|(_, source, _)| *source).collect::<Vec<_>>().join(", "),
+            compound: agree.iter().any(|(_, _, plus)| *plus),
+            from_name: named.is_some(),
+            overruled: differ.iter().map(claim).collect(),
+        })
     }
 
     /// The UTM code of `MapProjection 'UTM'`, its zone (from MapZone, else

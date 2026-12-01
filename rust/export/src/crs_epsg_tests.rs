@@ -95,18 +95,41 @@ fn nothing_is_guessed_from_a_label_or_an_incomplete_utm() {
     }
 }
 
+/// Without a code spelled in the Name, places that disagree leave the CRS
+/// unresolved: none is picked.
 #[test]
-fn places_that_disagree_leave_the_crs_unresolved() {
+fn places_that_disagree_without_a_name_code_leave_the_crs_unresolved() {
     let cases: &[[&str; 5]] = &[
-        ["EPSG:2056", "", "", "EPSG", "21781"],
-        ["EPSG:32632", "", "ETRS89", "UTM", "32N"],
         ["WGS 84 / UTM zone 32N", "", "ETRS89", "UTM", "32N"],
-        ["EPSG:2056", "EPSG:21781", "", "", ""],
+        ["Grid", "EPSG:32632", "ETRS89", "UTM", "32N"],
+        ["Grid", "EPSG:2056", "", "EPSG", "21781"],
+        ["2056", "", "", "EPSG", "21781"],
+        ["CH1903+ / LV95", "EPSG:21781", "", "", ""],
     ];
     for fields in cases {
         let err = crs(*fields).epsg().map(|e| e.code).expect_err(&format!("{fields:?}"));
         assert!(err.contains("conflicting EPSG codes") && err.contains("none is picked"), "{fields:?}: {err}");
     }
+}
+
+/// A code the Name spells wins over every other place: the export keeps the
+/// CRS it had when only the Name was read, and the other codes are reported.
+#[test]
+fn a_code_spelled_in_the_name_wins_and_reports_the_others() {
+    let cases: &[([&str; 5], u32, &[&str])] = &[
+        (["EPSG:2056", "", "", "EPSG", "21781"], 2056, &["MapProjection and MapZone says EPSG:21781"]),
+        (["EPSG:25832", "", "WGS84", "UTM", "32N"], 25832, &["MapProjection, MapZone and GeodeticDatum (UTM) says EPSG:32632"]),
+        (["urn:ogc:def:crs:EPSG::6339", "", "NAD83", "UTM", "10N"], 6339, &["MapProjection, MapZone and GeodeticDatum (UTM) says EPSG:26910"]),
+        (["EPSG:2056", "EPSG:21781", "", "", "EPSG:4326"], 2056, &["Description says EPSG:21781", "MapZone says EPSG:4326"]),
+        (["EPSG:2056+5728", "", "", "", "EPSG:21781+5728"], 2056, &["MapZone says EPSG:21781"]),
+    ];
+    for (fields, code, overruled) in cases {
+        let got = crs(*fields).epsg().unwrap_or_else(|reason| panic!("{fields:?}: {reason}"));
+        assert_eq!((got.code, got.from_name, got.source.as_str()), (*code, true, "Name"), "{fields:?}");
+        assert_eq!(got.overruled, *overruled, "{fields:?}");
+    }
+    // Agreeing places are not reported.
+    assert!(crs(["EPSG:32632", "", "WGS 84", "UTM", "32N"]).epsg().unwrap().overruled.is_empty());
 }
 
 #[test]
@@ -124,8 +147,14 @@ fn well_known_text_states_its_own_top_level_code() {
     // No top-level identifier: nothing from the nested ones.
     let bare = r#"PROJCS["x",GEOGCS["y",AUTHORITY["EPSG","4326"]]]"#;
     assert!(with("Site", bare).epsg().is_err());
-    // A WKT whose own code differs from the Name.
-    assert!(with("EPSG:21781", wkt2).epsg().unwrap_err().contains("conflicting"));
+    // A WKT whose own code differs from the Name: the Name wins.
+    let named = with("EPSG:21781", wkt2).epsg().unwrap();
+    assert_eq!((named.code, named.overruled), (21781, vec!["IfcWellKnownText says EPSG:2056".to_string()]));
+    // From a label, it does not.
+    assert!(with("Site", wkt2).epsg().is_ok());
+    let mut labelled = with("Site", wkt2);
+    labelled.map_zone = Some("EPSG:21781".to_string());
+    assert!(labelled.epsg().unwrap_err().contains("conflicting"));
     // A compound or geographic WKT is not a projected CRS.
     let compound = r#"COMPOUNDCRS["CH1903+ / LV95 + LN02 height",PROJCRS["x",ID["EPSG",2056]],ID["EPSG",2056]]"#;
     assert!(with("Site", compound).epsg().unwrap_err().contains("not a projected CRS"));

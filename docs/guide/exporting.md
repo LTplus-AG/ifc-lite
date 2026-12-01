@@ -1220,8 +1220,11 @@ resolver. Each of these states a code:
 | `Name` that is an EPSG CRS name: `<WGS 84, ETRS89 or NAD83> / UTM zone <n><N or S>`, or one of a short list of others (`CH1903+ / LV95`, `LV95`, `CH1903 / LV03`, `Amersfoort / RD New`, `OSGB36 / British National Grid`, `NAD83 / North Carolina`, `WGS 84 / Pseudo-Mercator`, `NZGD2000 / New Zealand Transverse Mercator 2000`) | `ETRS89 / UTM zone 32N` |
 | The top-level `ID` or `AUTHORITY` of an IFC4X3 `IfcWellKnownText` projected CRS | `PROJCRS[…,ID["EPSG",2056]]` |
 
-Every place that states a code must state the same one. If two disagree, for example `Name
-'EPSG:2056'` with `MapZone '21781'`, no CRS is claimed and the warning names both. A label that is
+A code spelled in `Name` (an EPSG identifier, URN or URL) wins: if another place states a
+different one, for example `Name 'EPSG:2056'` with `MapProjection 'EPSG'` and `MapZone '21781'`,
+EPSG:2056 is claimed and a warning names the other code and where it was read. Without one, every
+place that states a code must state the same one; if two disagree, for example `MapZone '2056'`
+with an `IfcWellKnownText` saying 21781, no CRS is claimed and the warning names both. A label that is
 none of the above, such as `NC83` on its own, is not looked up, and a UTM zone with no hemisphere,
 a latitude band (`32U`) or another datum (`NAD83(2011)`) states nothing. When the code is not
 spelled out in `Name`, a warning says where it was read.

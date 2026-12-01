@@ -103,6 +103,13 @@ pub(crate) fn try_resolve(content: &[u8], warnings: &mut Vec<String>) -> Result<
     if !resolved.from_name {
         warnings.push(format!("the target IfcProjectedCRS '{}' is read as EPSG:{epsg} from its {}", frame.crs.name, resolved.source));
     }
+    if !resolved.overruled.is_empty() {
+        warnings.push(format!(
+            "the target IfcProjectedCRS '{}' spells EPSG:{epsg} in its Name, which is used, but {}",
+            frame.crs.name,
+            resolved.overruled.join(", ")
+        ));
+    }
     if resolved.compound {
         warnings.push(format!(
             "the target CRS '{}' is compound ({}); only its horizontal part EPSG:{epsg} is claimed, heights are as authored",

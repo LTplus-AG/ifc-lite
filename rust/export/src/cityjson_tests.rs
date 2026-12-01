@@ -254,8 +254,14 @@ fn the_epsg_code_is_read_from_map_projection_and_map_zone() {
     assert_eq!(out.reference_system.as_deref(), Some("https://www.opengis.net/def/crs/EPSG/0/2056"));
     assert_eq!(doc["metadata"]["referenceSystem"], "https://www.opengis.net/def/crs/EPSG/0/2056");
     assert!(out.warnings.iter().any(|w| w.contains("read as EPSG:2056 from its MapProjection and MapZone")), "{:?}", out.warnings);
-    // Two places stating different codes: none is claimed.
-    let conflicting = MAP_IFC4.replace("'EPSG:2056',$,'CH1903+','LN02',$,$", "'EPSG:2056',$,'CH1903+','LN02','EPSG','21781'");
+    // A Name code and another place disagreeing: the Name's code is
+    // claimed, as it was when only the Name was read, with a warning.
+    let overruled = MAP_IFC4.replace("'EPSG:2056',$,'CH1903+','LN02',$,$", "'EPSG:2056',$,'CH1903+','LN02','EPSG','21781'");
+    let (out, _) = export(&model("IFC4", &overruled, None), &CityJsonOptions::default());
+    assert_eq!(out.reference_system.as_deref(), Some("https://www.opengis.net/def/crs/EPSG/0/2056"));
+    assert!(out.warnings.iter().any(|w| w.contains("spells EPSG:2056 in its Name, which is used, but MapProjection and MapZone says EPSG:21781")), "{:?}", out.warnings);
+    // Without a Name code, the disagreement leaves the export local.
+    let conflicting = MAP_IFC4.replace("'EPSG:2056',$,'CH1903+','LN02',$,$", "'LV',$,'CH1903+','LN02','EPSG','2056'").replace(",#91);", ",#91);\n#93=IFCWELLKNOWNTEXT('PROJCS[\"x\",AUTHORITY[\"EPSG\",\"21781\"]]',#90);");
     let (out, _) = export(&model("IFC4", &conflicting, None), &CityJsonOptions::default());
     assert!(out.reference_system.is_none());
     assert!(out.warnings.iter().any(|w| w.contains("conflicting EPSG codes")), "{:?}", out.warnings);

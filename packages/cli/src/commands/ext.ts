@@ -31,7 +31,8 @@ import {
   type ValidationError,
 } from '@ifc-lite/extensions';
 import { loadBundleFromDirectory } from '@ifc-lite/extensions/node';
-import { hasFlag, fatal, positionals } from '../output.js';
+import { hasFlag, fatal } from '../output.js';
+import { extInitTarget } from './ext-init-args.js';
 import {
   extKeygenCommand,
   extPackCommand,
@@ -173,16 +174,8 @@ async function runValidate(path: string): Promise<ValidationError[]> {
 // init
 // ---------------------------------------------------------------------------
 
-/** `ext init` flags that take a value: the value is never the directory (`init --id my.ext dir`). */
-const EXT_INIT_VALUE_FLAGS = new Set(['--id', '--name']);
-
 async function extInitCommand(args: string[]): Promise<void> {
-  // No value would make getArg and positionals disagree on the directory (`--id --name Foo d`).
-  for (const flag of EXT_INIT_VALUE_FLAGS) {
-    if (args.includes(flag) && getArg(args, flag) === undefined) fatal(`${flag} needs a value`);
-  }
-  const [target] = positionals(args, EXT_INIT_VALUE_FLAGS);
-  if (!target) fatal('Usage: ifc-lite ext init <directory> [--id <id>] [--name <name>]');
+  const target = extInitTarget(args);
   const dir = resolve(target);
 
   const id = getArg(args, '--id') ?? defaultIdFromPath(target);

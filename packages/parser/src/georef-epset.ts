@@ -132,9 +132,10 @@ export type GeorefPsetKey = keyof typeof GEOREF_PSET_NAMES;
  * Which of the present georeferencing property sets the reader takes: the
  * operation sets (`mapConversionScaled` then `mapConversion`, else
  * `rigidOperation`), and the CRS set (`projectedCRS`, else `geographicCRS` for
- * a rigid operation) when there is an operation to place by. The one statement of that rule.
+ * a rigid operation) when there is an operation to place by. The one statement of that rule, so a caller
+ * that knows which sets a model carries (the SDK, over its edits) agrees with `extractEPSetMapConversion`.
  */
-function georefPsetsInUse(present: Partial<Record<GeorefPsetKey, unknown>>): {
+export function georefPsetsInUse(present: Partial<Record<GeorefPsetKey, unknown>>): {
   operation: GeorefPsetKey[];
   crs: GeorefPsetKey | undefined;
 } {

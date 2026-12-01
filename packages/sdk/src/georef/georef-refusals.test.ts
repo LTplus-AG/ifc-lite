@@ -337,6 +337,27 @@ describe('bim.georef refusals', () => {
     expect(readSourceGeoreferencing(store, 'model').ProjectedCRS?.type).toBe('ePSet_ProjectedCRS');
   });
 
+  it('updates an IFC2X3 pair beside an ePset_GeographicCRS the reader ignores (#12262)', async () => {
+    const model = await open('IFC2X3', `${WITH_CONTEXT}
+#10=IFCPROPERTYSINGLEVALUE('Eastings',$,IFCLENGTHMEASURE(2600000.),$);
+#11=IFCPROPERTYSINGLEVALUE('Northings',$,IFCLENGTHMEASURE(1200000.),$);
+#12=IFCPROPERTYSINGLEVALUE('OrthogonalHeight',$,IFCLENGTHMEASURE(400.),$);
+#13=IFCPROPERTYSET('2If4Y3Lpv6dgTDkC5x_dnr',$,'ePSet_MapConversion',$,(#10,#11,#12));
+#14=IFCRELDEFINESBYPROPERTIES('3eMryiQHj84vNzfI1G88R1',$,$,$,(#6),#13);
+#20=IFCPROPERTYSINGLEVALUE('Name',$,IFCLABEL('EPSG:2056'),$);
+#23=IFCPROPERTYSINGLEVALUE('MapUnit',$,IFCLABEL('METRE'),$);
+#21=IFCPROPERTYSET('27AKTMp8j58fBEhvkJkcNJ',$,'ePSet_ProjectedCRS',$,(#20,#23));
+#22=IFCRELDEFINESBYPROPERTIES('0AUnylrXbCLgALz5UN_kQ2',$,$,$,(#6),#21);
+#30=IFCPROPERTYSINGLEVALUE('Name',$,IFCLABEL('EPSG:4326'),$);
+#31=IFCPROPERTYSET('1If4Y3Lpv6dgTDkC5x_dnr',$,'ePset_GeographicCRS',$,(#30));
+#32=IFCRELDEFINESBYPROPERTIES('1AUnylrXbCLgALz5UN_kQ2',$,$,$,(#6),#31);`);
+    try {
+      model.bim.georef.update({ MapConversion: { Eastings: 2600010 } });
+      expect(model.bim.georef.get().MapConversion?.Eastings).toBe(2600010);
+      expect(model.bim.georef.get().untrusted).toBeUndefined();
+    } finally { model.close(); }
+  });
+
   it('refuses an update with nothing in it, or with an attribute it does not know', async () => {
     const model = await open('IFC4', WITH_CONTEXT);
     try {

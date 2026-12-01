@@ -12,7 +12,7 @@
  */
 
 import { GEOREF_PSET_NAMES } from '@ifc-lite/parser';
-import { EPSET_MAP_CONVERSION, EPSET_PROJECTED_CRS, governedByEntity, operationSetsOf } from './model-facts.js';
+import { EPSET_MAP_CONVERSION, EPSET_PROJECTED_CRS, governedByEntity, isWrittenSet, operationSetsOf } from './model-facts.js';
 import { describeSet } from './epset-locator.js';
 import {
   CRS_FIELDS,
@@ -83,8 +83,9 @@ export function planUpdate(input: GeoreferencingUpdateInput, ctx: PlanContext): 
   if (operationSets.length > 0 && !governedByEntity(cur)) {
     throw new GeoreferencingError('UNSUPPORTED_RECORD', `The model carries ${operationSets.map(describeSet).join(', ')}, which also place it and which update does not edit. Use set with replace: it removes them.`, ['replace']);
   }
-  if (storage === 'propertySets' && ctx.facts.ePSets.length > [ctx.facts.ePSetMapConversion, ctx.facts.ePSetProjectedCRS].filter(Boolean).length) {
-    throw new GeoreferencingError('AMBIGUOUS', `The model carries more than one copy of the convention sets (${ctx.facts.ePSets.map(describeSet).join(', ')}); update would not know which to edit. Use set with replace.`);
+  const writtenSets = ctx.facts.ePSets.filter(isWrittenSet);
+  if (storage === 'propertySets' && writtenSets.length > [ctx.facts.ePSetMapConversion, ctx.facts.ePSetProjectedCRS].filter(Boolean).length) {
+    throw new GeoreferencingError('AMBIGUOUS', `The model carries more than one copy of the convention sets (${writtenSets.map(describeSet).join(', ')}); update would not know which to edit. Use set with replace.`);
   }
   if (storage === 'entities' && ctx.facts.ePSets.length > 0 && ctx.facts.mapConversions.length === 0 && ctx.facts.projectedCRS.length === 0) {
     throw new GeoreferencingError('UNSUPPORTED_RECORD', `This ${ctx.facts.schema} model is georeferenced by convention property sets (${ctx.facts.ePSets.map(describeSet).join(', ')}), which update does not edit in an IFC4+ file. Use set with replace to write IfcMapConversion and replace them.`, ['replace']);

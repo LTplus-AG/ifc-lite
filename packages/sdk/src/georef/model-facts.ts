@@ -11,7 +11,7 @@
  */
 
 import { declaresMapConversionScaled } from '@ifc-lite/export';
-import { GEOREF_PSET_NAMES, georefPsetKey, parseSourceHeader, type GeorefPsetKey, type IfcDataStore } from '@ifc-lite/parser';
+import { GEOREF_PSET_NAMES, georefPsetKey, georefPsetsInUse, parseSourceHeader, type GeorefPsetKey, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { effectiveEntities } from './effective-entities.js';
 import { locateConventionSets } from './epset-locator.js';
@@ -23,12 +23,26 @@ export const EPSET_PROJECTED_CRS = GEOREF_PSET_NAMES.projectedCRS;
 /** The convention sets bim.georef writes and reads back. The reader's IFC4X3 operation sets are not among them. */
 const WRITTEN_PSET_KEYS: ReadonlySet<GeorefPsetKey> = new Set(['mapConversion', 'projectedCRS']);
 
-/** The convention copies bim.georef neither writes nor reads back: the reader's IFC4X3 operation sets. */
-export const operationSetsOf = (facts: Pick<GeorefModelFacts, 'ePSets'>): EPSetLocation[] =>
-  facts.ePSets.filter((set) => {
+/** Whether a convention copy is one of the two sets bim.georef writes. */
+export function isWrittenSet(set: Pick<EPSetLocation, 'name'>): boolean {
+  const key = georefPsetKey(set.name);
+  return key !== undefined && WRITTEN_PSET_KEYS.has(key);
+}
+
+/**
+ * The convention copies the reader places the model by that bim.georef neither writes nor reads back: the IFC4X3
+ * operation sets the reader uses, by its own rule (`georefPsetsInUse`). A set it ignores is not among them.
+ */
+export function operationSetsOf(facts: Pick<GeorefModelFacts, 'ePSets'>): EPSetLocation[] {
+  const present: Partial<Record<GeorefPsetKey, true>> = {};
+  for (const set of facts.ePSets) {
     const key = georefPsetKey(set.name);
-    return key !== undefined && !WRITTEN_PSET_KEYS.has(key);
-  });
+    if (key) present[key] = true;
+  }
+  const inUse = georefPsetsInUse(present);
+  const used = new Set<GeorefPsetKey | undefined>([...inUse.operation, inUse.crs]);
+  return facts.ePSets.filter((set) => used.has(georefPsetKey(set.name)) && !isWrittenSet(set));
+}
 
 /**
  * An entity reading governs (an IfcMapConversion, IfcRigidOperation or named IfcProjectedCRS / IfcGeographicCRS): the

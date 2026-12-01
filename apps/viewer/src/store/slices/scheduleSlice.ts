@@ -27,7 +27,6 @@ import {
   reconcileTaskTime,
   cloneExtraction,
   resolveWorkScheduleFilter,
-  resolveSingleModelId,
   resolveScheduleProducts,
   addTaskInputProducts,
   dropTaskProducts,
@@ -653,10 +652,7 @@ export const createScheduleSlice: StateCreator<
     const idx = current?.tasks.findIndex(t => t.globalId === taskGlobalId) ?? -1;
     if (!current || idx < 0) return { skippedForeign: 0 };
 
-    // When there's no source yet (purely parsed schedule) fall back to the
-    // single-model assumption.
-    const { products, skippedForeign } = resolveScheduleProducts(
-      s, s.scheduleSourceModelId ?? resolveSingleModelId(s), globalProductIds);
+    const { products, skippedForeign } = resolveScheduleProducts(s, globalProductIds);
     if (products.length === 0) return { skippedForeign };
 
     pushScheduleSnapshot(get, set, `Assign ${products.length} product(s)`);
@@ -672,8 +668,7 @@ export const createScheduleSlice: StateCreator<
     const idx = current?.tasks.findIndex(t => t.globalId === taskGlobalId) ?? -1;
     if (!current || idx < 0) return { skippedForeign: 0 };
 
-    const { products, skippedForeign } = resolveScheduleProducts(
-      s, s.scheduleSourceModelId ?? resolveSingleModelId(s), globalProductIds);
+    const { products, skippedForeign } = resolveScheduleProducts(s, globalProductIds);
     if (products.length === 0) return { skippedForeign };
 
     pushScheduleSnapshot(get, set, `Remove ${products.length} product(s)`);

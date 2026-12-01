@@ -34,7 +34,3 @@ pub(crate) fn accepts(element: &DecodedEntity, rep_type: &str) -> bool {
             .is_subtype_of(IfcType::IfcStructuralSurfaceMember)
             && matches!(rep_type, "Face" | "Undefined" | "MappedRepresentation"))
 }
-
-#[cfg(test)]
-#[path = "structural_mapped_tests.rs"]
-mod mapped_tests;

@@ -7,6 +7,7 @@
 
 use super::GeometryRouter;
 use crate::coord_is_large;
+use crate::processors::structural_edge;
 use crate::representation::{is_drawing_camera_annotation, product_shape, Select};
 use ifc_lite_core::{is_geometry_job, DecodedEntity, EntityDecoder, IfcType, RtcVerdict};
 
@@ -126,7 +127,7 @@ impl GeometryRouter {
     }
 
     /// True when the element carries at least one RTC-votable body shape or
-    /// structural Face topology representation, as opposed to only
+    /// structural Face or Edge topology representation, as opposed to only
     /// curve/axis/footprint reps (e.g. an IfcAlignmentSegment) or surface
     /// reps or surface items whose coordinates the vertex probe cannot read. Used to decide
     /// whether an origin-placed element with no cheaply-samplable vertex may
@@ -228,10 +229,9 @@ impl GeometryRouter {
                 let shell = decoder.decode_by_id(shell_id).ok()?;
                 self.shell_first_vertex(&shell, decoder)
             }
-            // Structural topology
-            IfcType::IfcFaceSurface | IfcType::IfcAdvancedFace => {
-                self.face_first_vertex(item, decoder)
-            }
+            // Structural topology: faces, and a member's edges (#12087).
+            IfcType::IfcFaceSurface | IfcType::IfcAdvancedFace => self.face_first_vertex(item, decoder),
+            IfcType::IfcEdge | IfcType::IfcEdgeCurve | IfcType::IfcOrientedEdge => structural_edge::first_vertex(item, decoder),
             _ => None,
         }
     }

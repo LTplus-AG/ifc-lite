@@ -144,3 +144,12 @@ fn explicit_codes() {
     assert_eq!(explicit_code("urn:ogc:def:crs:EPSG:0:2056"), Some((2056, false)));
     assert_eq!(explicit_code("EPSG:2056 (LV95)"), None);
 }
+
+/// Only a Name that spells the code counts as read from the Name: a bare
+/// number qualified by MapProjection still gets a note on where it came from.
+#[test]
+fn from_name_is_only_an_explicit_name() {
+    assert!(crs(["EPSG:2056", "", "", "EPSG", "2056"]).epsg().unwrap().from_name);
+    assert!(!crs(["2056", "", "", "EPSG", ""]).epsg().unwrap().from_name);
+    assert!(!crs(["NC83", "", "", "EPSG", "32119"]).epsg().unwrap().from_name);
+}

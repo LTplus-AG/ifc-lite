@@ -100,7 +100,7 @@ pub(crate) fn try_resolve(content: &[u8], warnings: &mut Vec<String>) -> Result<
     let frame = facts.frame(context, &mut decoder).map_err(|reason| explain_scale(reason, &facts, context, &mut decoder))?;
     let resolved = frame.crs.epsg()?;
     let epsg = resolved.code;
-    if !resolved.is_explicit_name() {
+    if !resolved.from_name {
         warnings.push(format!("the target IfcProjectedCRS '{}' is read as EPSG:{epsg} from its {}", frame.crs.name, resolved.source));
     }
     if resolved.compound {

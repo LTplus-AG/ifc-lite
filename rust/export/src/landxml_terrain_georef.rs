@@ -15,15 +15,14 @@ use ifc_lite_core::{
 
 use crate::step_map_transform::preflight;
 
-/// The target CRS a terrain's coordinates are written in.
-pub(crate) use crate::crs_epsg::CrsDeclaration as Crs;
+use crate::crs_epsg::CrsDeclaration;
 
 /// Local (project-unit) coordinates to map metres for one context.
 pub(crate) struct MapFrame {
     georef: GeoReference,
     /// Metres per map unit (`IfcProjectedCRS.MapUnit`, else the project unit).
     map_metres: f64,
-    pub crs: Crs,
+    pub crs: CrsDeclaration,
 }
 
 impl MapFrame {
@@ -124,7 +123,7 @@ impl ModelFacts {
             .map_err(|error| error.to_string())?
             .filter(|(georef, _)| georef.has_map_conversion)
             .ok_or_else(|| format!("IfcMapConversion #{conversion_id} cannot be resolved exactly"))?;
-        let crs = Crs {
+        let crs = CrsDeclaration {
             name,
             description: text(&target, slot::IfcProjectedCRS::DESCRIPTION),
             geodetic_datum: text(&target, slot::IfcProjectedCRS::GEODETIC_DATUM),

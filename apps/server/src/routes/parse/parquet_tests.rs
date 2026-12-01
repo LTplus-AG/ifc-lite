@@ -70,7 +70,8 @@ async fn test_state(label: &str) -> AppState {
 #[tokio::test]
 async fn parquet_cache_hit_does_not_swap_body_and_metadata() {
     let state = test_state("swap").await;
-    let content = b"not-a-real-ifc-file-cache-hit-probe";
+    // STEP-signed so the upload is admitted; never parsed, the cache answers.
+    let content = b"ISO-10303-21;/* cache-hit probe */";
     let query = ParseQuery::default();
     let cache_key = request_cache_key(content, &query, TessellationQuality::default());
     let parquet_key = format!("{cache_key}-parquet-v8");
@@ -231,7 +232,8 @@ async fn the_symbolic_sidecar_is_encoded_off_the_async_worker() {
 #[tokio::test]
 async fn issue_5542_parquet_cache_hit_reports_from_cache() {
     let state = test_state("5542-from-cache").await;
-    let content = b"not-a-real-ifc-file-5542-from-cache-probe";
+    // STEP-signed so the upload is admitted; never parsed, the cache answers.
+    let content = b"ISO-10303-21;/* 5542 from-cache probe */";
     let cache_key = request_cache_key(content, &ParseQuery::default(), TessellationQuality::default());
     let stored = super::parquet::ParquetMetadataHeader {
         cache_key: cache_key.clone(),

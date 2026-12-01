@@ -827,18 +827,17 @@ export const createScheduleSlice: StateCreator<
     }
     next.hasSchedule = true;
 
-    // The first task creates the schedule: pin the model it belongs to, as
-    // setScheduleData does for an extracted one, so product resolution
-    // (#12219) and the dirty flag do not follow later active-model switches.
-    if (!current) {
-      const s = get();
-      set({ scheduleSourceModelId: resolveScheduleSourceModelId(s.models ?? new Map(), s.activeModelId) || null });
-    }
-
     // Auto-select the new task so the Inspector's Task card lights up
-    // for immediate rename.
+    // for immediate rename. The first task creates the schedule: pin the
+    // model it belongs to, as setScheduleData does for an extracted one, so
+    // product resolution (#12219) and the dirty flag do not follow later
+    // active-model switches.
     const nextSelected = new Set<string>([newGid]);
-    commitEdit(get, set, next, { selectedTaskGlobalIds: nextSelected });
+    const { models, activeModelId } = get();
+    commitEdit(get, set, next, {
+      selectedTaskGlobalIds: nextSelected,
+      ...(current ? {} : { scheduleSourceModelId: resolveScheduleSourceModelId(models ?? new Map(), activeModelId) || null }),
+    });
 
     return newGid;
   },
@@ -1054,7 +1053,7 @@ function commitEdit(
 ): void {
   const range = computeScheduleRange(next);
   set(state => {
-    const sourceModelId = state.scheduleSourceModelId;
+    const sourceModelId = extra?.scheduleSourceModelId ?? state.scheduleSourceModelId;
     const newDirty = new Set(state.dirtyModels);
     if (sourceModelId) newDirty.add(sourceModelId);
     const bump = (state.mutationVersion ?? 0) + 1;

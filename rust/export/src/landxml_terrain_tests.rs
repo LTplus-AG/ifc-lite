@@ -244,10 +244,6 @@ fn refuses_terrains_in_different_coordinate_systems() {
 /// the same non-compound code and omitted otherwise, in either order.
 #[test]
 fn same_name_and_datums_export_and_epsg_code_needs_every_terrain_to_agree() {
-    let second = |crs: &'static str| Model {
-        extra: crs,
-        ..DEFAULT
-    };
     let with_crs = |crs: &str| format!("#50=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#3,$);\n\
 #51=IFCPROJECTEDCRS({crs},#21);\n#52=IFCMAPCONVERSION(#50,#51,0.,0.,0.,1.,0.,1.);\n\
 #53=IFCSHAPEREPRESENTATION(#50,'Body','Tessellation',(#15));\n#54=IFCPRODUCTDEFINITIONSHAPE($,$,(#53));\n\
@@ -261,10 +257,11 @@ fn same_name_and_datums_export_and_epsg_code_needs_every_terrain_to_agree() {
         // Compound on one side only: exported, no epsgCode.
         ("'EPSG:3006','EPSG:3006+5613','SWEREF99','EPSG:5613',$,$", None),
     ] {
-        let model = second(Box::leak(with_crs(crs).into_boxed_str()));
+        // DEFAULT's own (empty) `extra` slot sits before ENDSEC.
+        let step = DEFAULT.step().replace("ENDSEC;\nEND-ISO", &format!("{}ENDSEC;\nEND-ISO", with_crs(crs)));
         for order in [[18, 55], [55, 18]] {
-            let export = export(&model, &order).unwrap_or_else(|reason| panic!("{crs} {order:?}: {reason}"));
-            let document = read_back(&export);
+            let written = try_export_landxml_terrain(step.as_bytes(), &order, &options()).unwrap_or_else(|reason| panic!("{crs} {order:?}: {reason}"));
+            let document = read_back(&written);
             assert_eq!(document.surfaces.len(), 2, "{crs}");
             assert_eq!(document.coordinate_system.expect("CRS written").epsg_code.as_deref(), code, "{crs} {order:?}");
         }

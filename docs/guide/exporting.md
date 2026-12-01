@@ -1227,7 +1227,7 @@ CityJSON and the GeoParquet footprints in local coordinates.
 A code spelled in `Name` (an EPSG identifier, URN or URL) wins: if another place states a
 different one, for example `Name 'EPSG:2056'` with `MapProjection 'EPSG'` and `MapZone '21781'`,
 EPSG:2056 is claimed, and CityJSON and the GeoParquet footprints warn with the other code and where
-it was read (the LandXML export has no warnings and writes the Name's code). Without one, every
+it was read (the LandXML export has no warnings; its `epsgCode` rule is below). Without one, every
 place that states a code must state the same one; if two disagree, for example `MapProjection
 'EPSG'` with `MapZone '2056'` and an `IfcWellKnownText` saying 21781, no CRS is claimed and the
 warning names both. A label that is

@@ -125,7 +125,7 @@ Reports the CLI runtime, resolved versions of its declared first-party dependenc
 - `structural` - read structural analysis models, members, connections, loads, reactions and physical links (`--json` for the full model)
 - `query` - query entities by type, properties, quantities; supports `--sum`, `--group-by`, `--spatial`
 - `props` - all properties for a single entity (`--id N`)
-- `export` - export to `csv`, `json`, `ifc`, `obj`, `gltf`, `glb`, `jsonld`, `ifcx`, `usd`, `3dm`, `step`, `hbjson`, `dfjson`, `cityjson`, or `cityjsonseq`
+- `export` - export to `csv`, `json`, `ifc`, `obj`, `gltf`, `glb`, `jsonld`, `ifcx`, `usd`, `3dm`, `step`, `hbjson`, `dfjson`, `cityjson`, `cityjsonseq`, or `geoparquet`
 - `ids` - validate a model against buildingSMART IDS rules; `ids audit|lint|fmt|diff|explain` check, format, compare and explain IDS files
 - `validate` - structural validation checks
 - `check` - run a `.rules.json` information-validation rule set (same engine as the viewer)

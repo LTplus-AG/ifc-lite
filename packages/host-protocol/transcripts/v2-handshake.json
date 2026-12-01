@@ -4,7 +4,7 @@
   "version": 2,
   "steps": [
     {"via": "window", "from": "host", "message": {"target": "ifc-lite-viewer", "type": "hello", "protocol": {"major": 2, "minor": 0}}, "note": "Transfers a MessagePort."},
-    {"via": "port", "from": "viewer", "message": {"type": "hello", "protocol": {"major": 2, "minor": 0}, "capabilities": ["view.apply", "view.capture", "view.saved", "clash.run", "clash.decisions"], "clashRuns": "on-submit"}},
+    {"via": "port", "from": "viewer", "message": {"type": "hello", "protocol": {"major": 2, "minor": 1}, "capabilities": ["view.apply", "view.capture", "view.saved", "clash.run", "clash.decisions", "connection.resume"], "clashRuns": "on-submit"}},
     {"via": "port", "from": "host", "message": {"type": "apply-clash-decisions", "id": 1, "payload": []}},
     {"via": "port", "from": "viewer", "message": {"type": "reply", "id": 1, "ok": true, "result": {"written": 0}}},
     {"via": "port", "from": "host", "message": {"type": "capture-view", "id": 2, "payload": {}}, "outsideSchema": true},

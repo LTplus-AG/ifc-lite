@@ -52,6 +52,16 @@
         },
         "clashRuns": {
           "$ref": "#/$defs/clashRunDelivery"
+        },
+        "stream": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
         }
       }
     },
@@ -89,6 +99,11 @@
         "payload"
       ],
       "properties": {
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
         "type": {
           "const": "start-view"
         },
@@ -105,6 +120,11 @@
         "payload"
       ],
       "properties": {
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
         "type": {
           "const": "view-saved"
         },
@@ -121,6 +141,11 @@
         "payload"
       ],
       "properties": {
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
         "type": {
           "const": "clash-run"
         },
@@ -137,6 +162,11 @@
         "payload"
       ],
       "properties": {
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
         "type": {
           "const": "clash-decision"
         },
@@ -177,7 +207,8 @@
         "view.capture",
         "view.saved",
         "clash.run",
-        "clash.decisions"
+        "clash.decisions",
+        "connection.resume"
       ]
     },
     "capabilities": {

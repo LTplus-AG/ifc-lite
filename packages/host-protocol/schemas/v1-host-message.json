@@ -92,7 +92,8 @@
         "view.capture",
         "view.saved",
         "clash.run",
-        "clash.decisions"
+        "clash.decisions",
+        "connection.resume"
       ]
     },
     "capabilities": {

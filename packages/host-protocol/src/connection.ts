@@ -12,6 +12,7 @@ import type { ClashRunDelivery } from './clash.js';
 import { EVENT_TYPES, type EventPayloads, type EventType, type RequestPayloads, type RequestResults, type RequestType } from './messages.js';
 import type { PortLike } from './transport.js';
 import { HostProtocolError } from './transport.js';
+import type { ResumePoint } from './resume.js';
 import { capabilityOf, type Capability, type ProtocolVersion } from './version.js';
 
 /** Events kept per type while nobody listens for them yet; the oldest goes first. */
@@ -29,6 +30,12 @@ export interface ViewerConnection {
   /** Events reached before the first listener of their type are handed to it (at most 32 per type). */
   on<T extends EventType>(type: T, listener: (payload: EventPayloads[T]) => void): () => void;
   onClose(listener: (reason: 'closed' | 'viewer-closed') => void): () => void;
+  /**
+   * With `connection.resume`: the viewer's stream and the number of the last event this connection read, or the
+   * viewer's head when it connected (before the first event); null from a viewer without the capability. Keep it where a reloaded page finds it (say
+   * `sessionStorage`, on `pagehide`) and pass it as `resumeFrom` to get the events this page missed.
+   */
+  readonly resumePoint: ResumePoint | null;
   /** Says bye and closes the port; pending requests reject with `closed`. */
   close(): void;
 }
@@ -39,7 +46,7 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 
 export function openConnection(
   port: PortLike,
-  hello: { protocol: ProtocolVersion; capabilities: readonly Capability[]; clashRuns: ClashRunDelivery },
+  hello: { protocol: ProtocolVersion; capabilities: readonly Capability[]; clashRuns: ClashRunDelivery; stream?: string; seq?: number },
   requestTimeoutMs: number,
 ): ViewerConnection {
   let nextId = 1;
@@ -49,6 +56,9 @@ export function openConnection(
   const buffered = new Map<EventType, unknown[]>();
   const closeListeners = new Set<(reason: 'closed' | 'viewer-closed') => void>();
   const capabilities = Object.freeze([...hello.capabilities]);
+  const stream = hello.stream;
+  /** The number of the last event read in `stream`; a resumed connection starts where the last page left off. */
+  let seq = stream === undefined ? null : hello.seq ?? 0;
 
   const end = (reason: 'closed' | 'viewer-closed') => {
     if (closed) return;
@@ -75,6 +85,13 @@ export function openConnection(
     // Unknown types come from a newer minor: ignored, as the compatibility rules say.
     if (!(EVENT_TYPES as readonly string[]).includes(data.type)) return;
     const type = data.type as EventType;
+    // Numbered (connection.resume): an event at or before the last one read was read already (resent), so it is dropped.
+    // Only a whole number of 1 or more counts; any other seq (NaN, Infinity, a fraction) is ignored and moves nothing,
+    // so a malformed one can neither stop the guard nor end up in resumePoint.
+    if (seq !== null && Number.isSafeInteger(data.seq) && (data.seq as number) >= 1) {
+      if ((data.seq as number) <= seq) return;
+      seq = data.seq as number;
+    }
     const set = listeners.get(type);
     if (set && set.size > 0) { for (const listener of [...set]) deliver(listener, data.payload); return; }
     // Buffered only until the first listener of the type; after its listeners left, an event is dropped.
@@ -91,6 +108,7 @@ export function openConnection(
     capabilities,
     clashRuns: hello.clashRuns,
     get closed() { return closed; },
+    get resumePoint() { return stream !== undefined && seq !== null ? { stream, seq } : null; },
     has: (capability) => capabilities.includes(capability),
     request(type, ...args) {
       if (closed) return Promise.reject(new HostProtocolError('closed', 'the connection to the viewer is closed'));

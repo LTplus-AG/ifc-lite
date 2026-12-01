@@ -48,8 +48,10 @@ const payloads = [
 });
 // Left in a payload's directory when this version's tarball did not publish
 // it, so the early exit below does not re-fetch on every run until it does.
+// Only while the payload is still absent: a built one is checked as usual.
 const UNPUBLISHED = '.unpublished';
-const skippedAtThisVersion = (p) => existsSync(join(p.out, UNPUBLISHED))
+const skippedAtThisVersion = (p) => !existsSync(join(p.out, `${p.stem}_bg.wasm`))
+  && existsSync(join(p.out, UNPUBLISHED))
   && readFileSync(join(p.out, UNPUBLISHED), 'utf8').trim() === version;
 const installedPayloads = payloads.filter((p) => !skippedAtThisVersion(p));
 
@@ -136,18 +138,19 @@ const pkgDir = join(extractDir, 'package/pkg');
 
 // A payload this checkout declares but the published package does not (one
 // added since the last publish) cannot come from npm: skip it, say so, and
-// install the rest rather than nothing. A tarball without a manifest counts
-// as publishing everything, so the checks below still name what is missing.
+// install the rest rather than nothing. A tarball without a manifest or an
+// `exports` map counts as publishing everything, so the checks below still
+// name what is missing.
 const publishedManifest = join(extractDir, 'package/package.json');
 const publishedExports = existsSync(publishedManifest)
-  ? JSON.parse(readFileSync(publishedManifest, 'utf8')).exports ?? {}
+  ? JSON.parse(readFileSync(publishedManifest, 'utf8')).exports ?? null
   : null;
 const isPublished = (p) => !publishedExports || Boolean(publishedExports[p.exportKey]);
 const fetchable = payloads.filter(isPublished);
 const unpublished = payloads.filter((p) => !isPublished(p));
 for (const payload of unpublished) {
   console.warn(`Warning: ${tarball} does not publish ${payload.exportKey} yet; ${payload.dir} is not installed. ` +
-    'Build from source (pnpm build:wasm) to use it.');
+    'Using it, or bundling a package that imports it (@ifc-lite/geometry, the viewer), needs a source build: pnpm build:wasm.');
 }
 let fetchedParity, runtimeFiles;
 const fetchedPayloads = [];

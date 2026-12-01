@@ -110,6 +110,12 @@ test('a payload the published package does not declare yet is skipped with a war
   const again = run(root);
   assert.equal(again.status, 0, again.stdout + again.stderr);
   assert.match(again.stdout, /already present/);
+  // A marker from an older version no longer excuses the payload.
+  writeFileSync(join(root, 'packages/wasm/pkg-geoparquet/.unpublished'), '1.2.2\n');
+  const stale = run(root);
+  assert.equal(stale.status, 0, stale.stdout + stale.stderr);
+  assert.doesNotMatch(stale.stdout, /already present/);
+  assert.match(stale.stderr, /does not publish/);
 });
 
 test('an already-installed runtime that matches the committed d.ts exits 0 without fetching', () => {

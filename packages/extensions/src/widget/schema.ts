@@ -200,7 +200,6 @@ function walkValidate(node: unknown, path: string, errors: ValidationError[], de
   validateNodeShape(type, node, path, errors, depth);
 }
 
-// eslint-disable-next-line max-lines-per-function
 function validateNodeShape(
   type: string,
   node: Record<string, unknown>,

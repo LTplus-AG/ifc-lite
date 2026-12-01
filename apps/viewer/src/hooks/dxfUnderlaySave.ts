@@ -65,7 +65,6 @@ function drain(hash: string): Promise<void> {
 
   const task = (async () => {
     try {
-      // eslint-disable-next-line no-constant-condition
       while (true) {
         const value = pendingByHash.get(hash);
         if (value === undefined) break;
@@ -74,7 +73,6 @@ function drain(hash: string): Promise<void> {
       }
     } catch (err) {
       // Only the import can throw here; the store itself warns and resolves.
-      // eslint-disable-next-line no-console
       console.warn('[drawing2D] failed to load the dxfUnderlays store', err);
     } finally {
       drainsByHash.delete(hash);

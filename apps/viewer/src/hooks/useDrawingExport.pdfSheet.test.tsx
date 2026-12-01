@@ -67,7 +67,7 @@ import { sheetTransformCacheKeyOf, type CachedSheetTransform } from '@/lib/drawi
 type CacheRef = { current: CachedSheetTransform | null };
 
 process.on('unhandledRejection', (reason) => {
-  // eslint-disable-next-line no-console -- test-only diagnostic
+  // test-only diagnostic
   console.error('[unhandledRejection]', reason);
 });
 

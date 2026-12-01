@@ -470,7 +470,6 @@ export async function handleTokenMintRequest(
       mint: { jti, exp: expSec },
     });
   } catch (err) {
-    // eslint-disable-next-line no-console
     console.error('[collab-server] token authorize threw:', err);
     res.writeHead(500, { ...cors, 'content-type': 'application/json' });
     res.end(JSON.stringify({ error: 'authorize-error' }));

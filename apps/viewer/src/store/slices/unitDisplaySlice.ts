@@ -48,13 +48,11 @@ function loadFromStorage(): Record<string, string> {
     if (!raw) return {};
     const parsed = JSON.parse(raw);
     if (!isValidOverrides(parsed)) {
-      // eslint-disable-next-line no-console
       console.warn(`[unitDisplay] discarding malformed entry from ${STORAGE_KEY}`, parsed);
       return {};
     }
     return parsed;
   } catch (err) {
-    // eslint-disable-next-line no-console
     console.warn(`[unitDisplay] failed to load from ${STORAGE_KEY}`, err);
     return {};
   }
@@ -67,7 +65,6 @@ function saveToStorage(overrides: Record<string, string>): void {
   } catch (err) {
     // Quota exceeded / private mode - overrides stay in memory but the
     // warning makes the failure debuggable.
-    // eslint-disable-next-line no-console
     console.warn(`[unitDisplay] failed to persist to ${STORAGE_KEY}`, err);
   }
 }

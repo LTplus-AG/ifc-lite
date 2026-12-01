@@ -19,6 +19,7 @@ import {
 import { extractGeoreferenceCandidates, type GeoreferenceCandidates } from './georef-candidates.js';
 import { oncePerStore } from './on-demand-cache.js';
 import { georefPsetKey, type GeorefPsetKey } from './georef-epset.js';
+import { getString } from './attribute-helpers.js';
 
 /**
  * Extract georeferencing info from on-demand store (source buffer + entityIndex).
@@ -215,8 +216,7 @@ function loadGeorefPropertySets(store: IfcDataStore, loaded: LoadedGeorefEntitie
         const entity = extractor.extractEntity(ref);
         if (!entity?.attributes) continue;
         // IfcPropertySet: Name (2), HasProperties (4)
-        const name = entity.attributes[2];
-        const key = georefPsetKey(typeof name === 'string' ? name : undefined);
+        const key = georefPsetKey(getString(entity.attributes[2]));
         if (key === undefined) continue;
         names.add(key);
         entityMap.set(id, entity);

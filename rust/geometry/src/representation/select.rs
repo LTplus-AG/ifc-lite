@@ -68,17 +68,19 @@ fn is_rtc_votable_representation(rep_type: &str) -> bool {
 /// than a bare surface. A surface item (bounded, elementary, swept or
 /// B-spline) carries its own coordinates, which the vertex probe does not
 /// read, so a rep of surfaces alone abstains as a surface rep type does.
-/// So does a rep of edges, loops or paths alone: the probe reads an edge's
-/// vertex when it can, so a curve member's topology reaching this fallback
-/// carries coordinates it could not read (#12087 review).
+/// So does a topology rep of edges, loops or paths alone (a structural
+/// member's): the probe reads an edge's vertex when it can, so one reaching
+/// this fallback carries coordinates it could not read (#12087 review). A
+/// body shape rep of bare edges still votes, as before that review.
 pub(crate) fn casts_origin_vote(rep: &DecodedEntity, decoder: &mut EntityDecoder) -> bool {
     let mut items = super::rep_item_ids(rep).peekable();
-    // A rep with no items votes as before; only all-surface or all-edge reps abstain.
+    // A rep with no items votes as before; only all-surface reps and
+    // all-edge topology reps abstain.
     if items.peek().is_none() {
         return true;
     }
-    // Edges, loops and paths sit only in a topology rep: one compare spares
-    // every body rep their three parent-chain walks (fzk-haus preprocess Ir).
+    // Only a topology rep's edges abstain; the one compare also spares every
+    // body rep three parent-chain walks (fzk-haus preprocess Ir).
     let topology = rep.ifc_type == IfcType::IfcTopologyRepresentation;
     items.any(|id| {
         decoder.decode_by_id(id).map_or(true, |item| {

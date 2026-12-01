@@ -125,7 +125,7 @@ export function FederationAlignmentControls({ modelId }: FederationAlignmentCont
     } finally {
       setBusy(false);
     }
-  }, [realignFederation]);
+  }, [realignFederation, t]);
 
   const thisModel = models.get(modelId);
   if (!thisModel) return null;

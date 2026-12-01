@@ -14,7 +14,8 @@
     // is a gate here. scripts/check-lint-ratchets.mjs ratchets their per-file
     // counts against scripts/jsx-a11y-baseline.json instead.
     "jsx-a11y",
-    // #12212: hook rules. See the react rules below.
+    // #12212: for the hook rules below. The rest of its correctness set runs
+    // at warn, except the React Compiler rules switched off below.
     "react"
   ],
   "categories": {},

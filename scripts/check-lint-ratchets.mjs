@@ -18,7 +18,9 @@
  *   them judgement calls, so the rule stays at WARN and only a rise fails.
  * - `viewer-use-effect` (#12212): the total number of `useEffect` calls in
  *   viewer production code, one row. Most effects there sync state that could
- *   be derived during render or read from the store.
+ *   be derived during render or read from the store. A total, not per file, so
+ *   moving an effect is free; it matches the name `useEffect` (bare or as a
+ *   property), so an aliased import is a stated hole.
  *
  * One-way on purpose. A key that FALLS below its row is reported with a note
  * to lower it, and `--update` records that with no `--allow-raise`, but it
@@ -272,7 +274,10 @@ for (const { ratchet, path, baseline, counts } of results) {
     for (const { key, count, allowed } of regressions) {
       console.error(`  ${key}: ${count} (baseline ${allowed}, +${count - allowed})`);
     }
-    console.error(`\n${ratchet.fix}\nIf the increase is genuinely intentional: ${SELF} --update --allow-raise\n`);
+    console.error(
+      `\n${ratchet.fix}\nA moved or renamed file keeps its old row; re-record with: ${SELF} --update --allow-raise\n` +
+        `Same for an increase that is genuinely intentional.\n`,
+    );
   }
   // Reported, never failed: see the header for why a decrease must not turn
   // main red.

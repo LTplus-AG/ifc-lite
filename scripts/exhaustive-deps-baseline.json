@@ -91,7 +91,6 @@
   "apps/viewer/src/components/viewer/plan/usePlanGridAxes.ts": 1,
   "apps/viewer/src/components/viewer/plan/usePlanViewport.ts": 3,
   "apps/viewer/src/components/viewer/properties/BsddCard.tsx": 2,
-  "apps/viewer/src/components/viewer/properties/FederationAlignmentControls.tsx": 1,
   "apps/viewer/src/components/viewer/properties/MaterialTotalsPanel.tsx": 2,
   "apps/viewer/src/components/viewer/properties/ModelMetadataPanel.tsx": 6,
   "apps/viewer/src/components/viewer/properties/TaskEditCard.tsx": 5,

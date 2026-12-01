@@ -71,8 +71,19 @@ const step = (data: string) => new File([
 const PROJECT = "#1=IFCPROJECT('0Project0000000000000a',$,'P',$,$,$,$,$,$);\n";
 const WALL = (id: number) => `#${id}=IFCWALL('${`0Wall${id}`.padEnd(22, '0')}',$,'W',$,$,$,$,$,$);\n`;
 
+/** Every progress phase the load published, in order (#12226 review: no 'Complete' before a refusal). */
+let phases: string[] = [];
+
 async function loadPrimary(file: File) {
-  await act(async () => loader!.loadFile(file, { kind: 'primary', modelId: 'm' }));
+  phases = [];
+  const unsubscribe = useViewerStore.subscribe((state, prev) => {
+    if (state.progress !== prev.progress && state.progress) phases.push(state.progress.phase);
+  });
+  try {
+    await act(async () => loader!.loadFile(file, { kind: 'primary', modelId: 'm' }));
+  } finally {
+    unsubscribe();
+  }
   // Metadata finalizes after the geometry stream; let it settle.
   for (let i = 0; i < 50 && useViewerStore.getState().models.get('m')?.loadState !== 'complete'
     && useViewerStore.getState().models.get('m')?.loadState !== 'error'; i++) {
@@ -93,6 +104,7 @@ for (const [label, data] of [
   assert.match(useViewerStore.getState().error ?? '', /invalid or is not in the expected format/, 'the error card shows it');
   assert.equal(useViewerStore.getState().loading, false);
   assert.notEqual(useViewerStore.getState().progress?.percent, 100, 'a refused load does not end as Complete');
+  assert.ok(!phases.includes('Complete'), `a refused load never shows Complete (${phases.join(' > ')})`);
 });
 
 it('good records next to one the parser dropped still load, with a warning', { skip }, async () => {
@@ -100,6 +112,7 @@ it('good records next to one the parser dropped still load, with a warning', { s
   const model = await loadPrimary(step(PROJECT + "#2=IFCWALL('0Wall20000000000000000',$,'W2',$,$,$,$,$,$)\n" + WALL(3)));
   assert.equal(model?.loadState, 'complete', model?.loadError ?? '');
   assert.equal(model?.ifcDataStore?.entityCount, 2);
+  assert.equal(phases.at(-1), 'Complete', 'an accepted load still ends at Complete');
   assert.ok(notices.some(n => /model\.ifc/.test(n) && /incomplete|dropped/i.test(n)), `a warning names the file (${notices.join(' | ')})`);
 });
 

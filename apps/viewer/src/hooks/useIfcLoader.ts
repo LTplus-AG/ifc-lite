@@ -1834,7 +1834,7 @@ export function useIfcLoader() {
                 }
               }
 
-              setProgress({ phase: 'Complete', percent: 100 });
+              setProgress({ phase: 'Finalizing model', percent: 100 }); // 'Complete' only once metadata is accepted (#12226 review)
               memoryAccounting.endPhase('geometry');
               memoryAccounting.recordPhase({ phase: 'geometry-complete' });
               console.log(memoryAccounting.formatSummary());
@@ -1874,13 +1874,13 @@ export function useIfcLoader() {
 
                 // Textured models are NOT cached (#1781): the binary cache format
                 // doesn't persist UVs/textures yet, so a hit would silently strip
-                // every texture. A recovered load is missing elements (#4884) and
-                // omitted type records (#8341) keep no count: a hit would serve
-                // either silently, without the notice, so re-process instead.
+                // every texture. A recovered load is missing elements (#4884), and
+                // omitted type records (#8341) and dropped scan records keep no count:
+                // a hit would serve them silently, without the notice, so re-process instead.
                 const hasTexturedMeshes = allMeshes.some((m) => m.texture || m.textureRef);
                 if (hasTexturedMeshes) console.log('[useIfc] Skipping cache write: model carries surface textures the cache format does not persist yet (#1781)');
                 const cacheCoordinateInfo = finalCoordinateInfo;
-                const cacheable = cachePlan.shouldCache && !hasTexturedMeshes && !isCompactCellSize(geometryProcessor.compactCellSize) && !(target.kind === 'primary' && useViewerStore.getState().boundedGeometryMode) && !skippedHungElements && !omittedTypeRecords && allMeshes.length > 0 && !!cacheCoordinateInfo;
+                const cacheable = cachePlan.shouldCache && !hasTexturedMeshes && !isCompactCellSize(geometryProcessor.compactCellSize) && !(target.kind === 'primary' && useViewerStore.getState().boundedGeometryMode) && !skippedHungElements && !omittedTypeRecords && !scanOutcome.droppedRecords() && allMeshes.length > 0 && !!cacheCoordinateInfo;
                 const writeCache = (meshes: MeshData[]) => cacheCoordinateInfo && trace.span('cache.write', () => saveToCache(cacheKey, dataStore, {
                   meshes, coordinateInfo: cacheCoordinateInfo,
                   totalVertices: meshes.reduce((sum, m) => sum + m.positions.length / 3, 0),

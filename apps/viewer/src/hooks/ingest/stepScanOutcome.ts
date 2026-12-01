@@ -20,6 +20,8 @@ export function createStepScanOutcome(fileName: string) {
     onDiagnostic(message: string): void {
       if (/^scan: (dropped|skipped) /.test(message)) dropped ??= message.slice('scan: '.length);
     },
+    /** The scan reported dropped records: a cache hit would restore the store without the warning. */
+    droppedRecords: (): boolean => dropped !== undefined,
     /** Throws when the scan found no entity; otherwise warns once if it dropped records. */
     settle(store: IfcDataStore, warn: (message: string) => void): void {
       if (store.entityCount === 0) {

@@ -174,8 +174,8 @@ async function recoverRendererDeviceOnce(
   if (!prepared.ok) {
     const rebuild = host.recovery.releasedRebuild;
     if (prepared.reason !== 'cpu-geometry-released' || !rebuild) return prepared;
-    // Loaded on first use (released scenes only); nothing may have moved while it loaded. A clear() or
-    // reshape moves the replay epoch and un-releases the scene, so the verdict above is re-taken.
+    // Loaded on first use (released scenes only). A clear() or reshape while it loads moves the replay
+    // epoch and un-releases the scene, so the verdict above is re-taken.
     const scene = host.scene, contentAt = (scene as unknown as { replayEpoch: number }).replayEpoch;
     const { recoverReleasedScene } = await import('./released-scene-recovery.js');
     if (generation !== host.initGeneration || host.destroyed || host.deviceLossSequence !== lossSequence) return invalidatedRecovery(host);

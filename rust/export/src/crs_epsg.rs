@@ -61,7 +61,7 @@ impl std::fmt::Display for Note<'_> {
             Self::CompoundNotEpsg(name) => write!(f, "Name '{name}' is a compound URN whose first (horizontal) component is not an EPSG CRS; its EPSG component is the vertical CRS, which is not a map CRS"),
             Self::BareName(name) => write!(f, "Name '{name}' is a bare number and neither MapProjection nor Description says it is an EPSG code"),
             Self::ZoneNotCode(zone) => write!(f, "MapProjection is 'EPSG' but MapZone '{zone}' is not a code"),
-            Self::UtmZone(zone) => write!(f, "MapProjection is UTM but zone '{zone}' is not an unsigned zone number with hemisphere N or S"),
+            Self::UtmZone(zone) => write!(f, "MapProjection is UTM but zone '{zone}' is not an unsigned zone number with hemisphere N, north or south"),
             Self::UtmNoDatum => f.write_str("MapProjection is UTM but GeodeticDatum is not given"),
             Self::UtmDatum(datum) => write!(f, "MapProjection is UTM but GeodeticDatum '{datum}' is not WGS 84, ETRS89 or NAD83"),
             Self::UtmNoCode(datum, zone, north) => write!(f, "{} has no EPSG UTM CRS for zone {zone}{}", datum.label(), if *north { 'N' } else { 'S' }),

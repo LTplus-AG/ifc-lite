@@ -8,8 +8,9 @@
 //! The key is everything the cut reads that a copy could change, by value:
 //! the host's IFC type and its whole `IfcProductDefinitionShape`, and for each
 //! opening its IFC type, its `PredefinedType`, its whole shape and its
-//! `RelativePlacement`. The openings are a sorted multiset, so two copies whose
-//! voids relations were written in a different order still share a key. A host
+//! `RelativePlacement`. The openings are taken in the order the cut takes them
+//! (the void index's id order, whatever order the voids relations were written
+//! in): a cut whose CSG budget runs out partway depends on that order. A host
 //! has no key when any opening is placed other than by an `IfcLocalPlacement`
 //! whose `PlacementRelTo` is the host's own `ObjectPlacement`: only then is the
 //! opening's frame in the host's frame the `RelativePlacement` alone. A
@@ -76,7 +77,6 @@ pub(super) fn host_key(decoder: &mut EntityDecoder, hasher: &mut Hasher, host_id
     for &opening in openings {
         sigs.push(opening_signature(decoder, hasher, opening, host_placement)?);
     }
-    sigs.sort_unstable();
     let mut key = fold_bytes(fold(0, KEY_TAG), host.ifc_type.to_string().as_bytes());
     key = fold_u128(key, hasher.signature(decoder, shape));
     key = fold(key, sigs.len() as u64);

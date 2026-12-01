@@ -88,6 +88,29 @@ fn an_opening_not_placed_relative_to_its_host_has_no_key() {
 }
 
 #[test]
+fn the_order_the_openings_are_cut_in_is_part_of_the_key() {
+    // Holes A and B; the even plates' holes are placed relative to the plate
+    // before them, so hosts 110, 310 and 510 each have two openings.
+    let (a, b) = ("(0.5,0.,-0.5)", "(-0.4,0.,-0.5)");
+    let plates = [
+        plate(100, "(0.,0.,0.)", a, None, "0.2"),
+        plate(200, "(0.,0.,0.)", b, Some(104), "0.2"),
+        plate(300, "(5.,0.,0.)", b, None, "0.2"),
+        plate(400, "(0.,0.,0.)", a, Some(304), "0.2"),
+        plate(500, "(9.,0.,0.)", a, None, "0.2"),
+        plate(600, "(0.,0.,0.)", b, Some(504), "0.2"),
+    ];
+    let content = format!("{PREAMBLE}{}", plates.concat());
+    let mut decoder = EntityDecoder::new(content.as_bytes());
+    let mut hasher = Hasher::new();
+    let mut key = |host: u32, openings: [u32; 2]| host_key(&mut decoder, &mut hasher, host, &openings);
+    let (ab, ba, ab_again) = (key(110, [118, 218]), key(310, [318, 418]), key(510, [518, 618]));
+    assert!(ab.is_some());
+    assert_eq!(ab, ab_again, "the same openings in the same order");
+    assert_ne!(ab, ba, "the same openings cut in the other order");
+}
+
+#[test]
 fn groups_take_their_lowest_id_as_representative() {
     let cache = CutCache::from_keys(&[(3, Some(7)), (5, Some(9)), (8, Some(7)), (11, None), (12, Some(7))]);
     assert_eq!(cache.group_count(), 1, "a key held by one host is no group");

@@ -2042,6 +2042,10 @@ jobs:
       # Totals ratchet down as styling migrates to tokens and primitives.
       - name: Check UI style drift ratchet
         run: node scripts/check-ui-drift.mjs
+      # #12211: `as any` and `@ts-ignore` are banned outright; `as unknown as`,
+      # written `any` and error-swallowing catches are totals that may only fall.
+      - name: Check TypeScript escape-hatch ratchet
+        run: node scripts/check-ts-escape-hatches.mjs
       - name: Check for hardcoded viewer UI literals
         run: node scripts/check-i18n-literals.mjs
       # Five favicon variants sat in apps/viewer/public unreferenced for

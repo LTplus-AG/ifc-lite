@@ -137,7 +137,7 @@ fn georeferenced_footprints_are_map_polygons_with_geoparquet_metadata() {
     assert_eq!(geo["primary_column"], COLUMN);
     let col = &geo["columns"][COLUMN];
     assert_eq!(col["encoding"], "WKB");
-    assert_eq!(col["geometry_types"], serde_json::json!(["Polygon"]));
+    assert_eq!(col["geometry_types"], serde_json::json!(["MultiPolygon"]));
     assert_eq!(
         col.get("crs"),
         Some(&Value::Null),
@@ -291,7 +291,7 @@ fn footprints_without_the_mesh_tables_still_run_the_geometry_pass() {
 }
 
 #[test]
-fn wkb_writes_a_multipolygon_with_holes_and_closed_rings() {
+fn wkb_is_always_a_multipolygon_with_closed_rings() {
     let square = |o: f64, s: f64| vec![[o, o], [o + s, o], [o + s, o + s], [o, o + s]];
     let mut hole = square(1.0, 1.0);
     hole.reverse();
@@ -304,13 +304,9 @@ fn wkb_writes_a_multipolygon_with_holes_and_closed_rings() {
         assert_eq!(ring.first(), ring.last());
     }
     assert!((area(&polys[0][0]) - 9.0).abs() < 1e-12 && (area(&polys[0][1]) + 1.0).abs() < 1e-12);
-    let single = wkb(&shapes[1..]);
-    assert_eq!(
-        single[1..5],
-        3u32.to_le_bytes(),
-        "one shape is a Polygon, not a MultiPolygon of one"
-    );
-    assert_eq!(parse_wkb(&single).len(), 1);
+    // `parse_wkb` accepts only a MultiPolygon: one shape is a MultiPolygon
+    // of one, so the column has a single geometry type.
+    assert_eq!(parse_wkb(&wkb(&shapes[1..])).len(), 1);
 }
 
 /// A hole that the ring simplification pushed past its exterior: the part of

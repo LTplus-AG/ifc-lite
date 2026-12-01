@@ -68,9 +68,9 @@ fn is_rtc_votable_representation(rep_type: &str) -> bool {
 /// than a bare surface. A surface item (bounded, elementary, swept or
 /// B-spline) carries its own coordinates, which the vertex probe does not
 /// read, so a rep of surfaces alone abstains as a surface rep type does.
-/// So does a rep of structural edges alone: the probe reads an edge's vertex
-/// when it can, so an edge reaching this fallback is one it could not read
-/// (#12087 review).
+/// So does a rep of edges, loops or paths alone: the probe reads an edge's
+/// vertex when it can, so a curve member's topology reaching this fallback
+/// carries coordinates it could not read (#12087 review).
 pub(crate) fn casts_origin_vote(rep: &DecodedEntity, decoder: &mut EntityDecoder) -> bool {
     let mut items = super::rep_item_ids(rep).peekable();
     // A rep with no items votes as before; only all-surface or all-edge reps abstain.
@@ -81,7 +81,7 @@ pub(crate) fn casts_origin_vote(rep: &DecodedEntity, decoder: &mut EntityDecoder
         decoder.decode_by_id(id).map_or(true, |item| {
             !(item.ifc_type.is_subtype_of(IfcType::IfcSurface)
                 || item.ifc_type.as_str().eq_ignore_ascii_case("IFCCONICALSURFACE")
-                || crate::processors::structural_edge::EDGE_TYPES.contains(&item.ifc_type))
+                || [IfcType::IfcEdge, IfcType::IfcLoop, IfcType::IfcPath].into_iter().any(|t| item.ifc_type.is_subtype_of(t)))
         })
     })
 }

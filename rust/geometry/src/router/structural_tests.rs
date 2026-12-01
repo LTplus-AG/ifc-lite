@@ -1032,6 +1032,9 @@ fn georeferenced_curve_member_tube_keeps_its_width() {
         let (min, max) = mesh.bounds();
         assert!((max.z - min.z - 0.1).abs() < 1e-4, "#{id} tube height {}", max.z - min.z);
         assert!(min.x.abs() < 0.1 && max.x < 10.1, "#{id} rebased: {min:?} {max:?}");
+        // Both start along a span with a y component, so y collapsed first.
+        let start_y = if id == 8 { 0.05 } else { 0.05 * std::f32::consts::FRAC_1_SQRT_2 };
+        assert!((min.y + start_y).abs() < 1e-4, "#{id} tube width in y: {min:?}");
         // Each cap of the straight tube is a 10 cm square in y and z.
         if id == 8 {
             let (start, _) = midpoints(&mesh);
@@ -1060,11 +1063,15 @@ fn georeferenced_curve_member_votes_the_rtc_anchor() {
 /// rather than voting (0,0,0) against georeferenced bodies (#12087 review).
 #[test]
 fn unreadable_curve_member_edge_does_not_vote_the_origin() {
-    let unreadable = member("(0.,0.,0.)", "(10.,0.,0.)", "Edge").replace("#2=IFCVERTEXPOINT(#1);", "#2=IFCVERTEXPOINT(#99);");
-    let mut decoder = EntityDecoder::new(&unreadable);
-    let anchor = GeometryRouter::new().detect_rtc_anchor_for_file(unreadable.as_bytes(), &mut decoder);
-
-    assert_eq!(anchor, None, "no readable vertex, no vote");
+    let source = member("(0.,0.,0.)", "(10.,0.,0.)", "Edge");
+    let unreadable = source.replace("#2=IFCVERTEXPOINT(#1);", "#2=IFCVERTEXPOINT(#99);");
+    // An edge type the probe has no arm for (IfcSubedge) abstains as well.
+    let subedge = source.replace("#5=IFCEDGE(#2,#4);", "#9=IFCEDGE(#2,#4);#5=IFCSUBEDGE(#2,#4,#9);");
+    for source in [unreadable, subedge] {
+        let mut decoder = EntityDecoder::new(&source);
+        let anchor = GeometryRouter::new().detect_rtc_anchor_for_file(source.as_bytes(), &mut decoder);
+        assert_eq!(anchor, None, "no readable vertex, no vote: {source}");
+    }
 }
 
 /// The tube rebase goes through the element frame and the unit scale: a

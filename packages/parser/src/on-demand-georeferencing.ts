@@ -215,10 +215,8 @@ function loadGeorefPropertySets(store: IfcDataStore, loaded: LoadedGeorefEntitie
         const entity = extractor.extractEntity(ref);
         if (!entity?.attributes) continue;
         // IfcPropertySet: Name (2), HasProperties (4)
-        const name = typeof entity.attributes[2] === 'string'
-            ? (entity.attributes[2] as string).toLowerCase()
-            : '';
-        const key = georefPsetKey(name);
+        const name = entity.attributes[2];
+        const key = georefPsetKey(typeof name === 'string' ? name : undefined);
         if (key === undefined) continue;
         names.add(key);
         entityMap.set(id, entity);

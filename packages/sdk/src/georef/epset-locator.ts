@@ -16,7 +16,7 @@
  * created, which one the reader takes is not known: that is reported in `ambiguous`, never guessed.
  */
 
-import { EntityExtractor, georefPsetKey, type IfcDataStore } from '@ifc-lite/parser';
+import { EntityExtractor, georefPsetKey, type GeorefPsetKey, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { effectiveEntities, type EffectiveEntities } from './effective-entities.js';
 import type { EPSetLocation } from './model-facts.js';
@@ -204,8 +204,8 @@ export function locateConventionSets(store: IfcDataStore, view: MutablePropertyV
   }
 
   const ambiguous: string[] = [];
-  const pick = (kind: string): EPSetLocation | null => {
-    const of = copies.filter((c) => c.name.toLowerCase() === kind).sort((a, b) => a.order - b.order);
+  const pick = (kind: GeorefPsetKey): EPSetLocation | null => {
+    const of = copies.filter((c) => georefPsetKey(c.name) === kind).sort((a, b) => a.order - b.order);
     if (of.length > 1 && of.some((c) => c.edited || c.order === Infinity)) {
       ambiguous.push(`${of.length} copies of ${of[0].name} (${of.map(describeSet).join(', ')}) and one was edited or created, so which one the file reads first is not known`);
     }
@@ -221,8 +221,8 @@ export function locateConventionSets(store: IfcDataStore, view: MutablePropertyV
     const gid = sets.gidOf.get(id);
     if (gid === undefined || sets.dupGids.has(gid)) ambiguous.push(`set #${id} has ${gid === undefined ? 'no GlobalId' : 'a GlobalId another set shares'}, so its removal cannot be matched to the view's entry`);
   }
-  const mapConversion = pick('epset_mapconversion');
-  const projectedCRS = pick('epset_projectedcrs');
+  const mapConversion = pick('mapConversion');
+  const projectedCRS = pick('projectedCRS');
   // A value the reader would not read as a number (`abc` where Eastings belongs) is not a state anyone can state.
   for (const [field, value] of Object.entries(mapConversion?.values ?? {})) {
     if (NUMERIC.includes(field) && decodeNumber(value) === undefined) ambiguous.push(`${field} of ${describeSet(mapConversion!)} is ${JSON.stringify(value)}, which is not a number`);

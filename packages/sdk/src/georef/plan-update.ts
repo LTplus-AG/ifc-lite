@@ -11,7 +11,7 @@
  * datum or unit — those go through `set` with `replace`.
  */
 
-import { EPSET_MAP_CONVERSION, EPSET_PROJECTED_CRS, WRITTEN_EPSET_NAMES } from './model-facts.js';
+import { EPSET_MAP_CONVERSION, EPSET_PROJECTED_CRS, governedByEntity, operationSetsOf } from './model-facts.js';
 import { describeSet } from './epset-locator.js';
 import {
   CRS_FIELDS,
@@ -75,9 +75,9 @@ export function planUpdate(input: GeoreferencingUpdateInput, ctx: PlanContext): 
   if (storage === 'propertySets' && strays.length > 0) {
     throw new GeoreferencingError('AMBIGUOUS', `The model carries convention sets on objects the convention does not name (${strays.map(describeSet).join(', ')}); update would not know which to edit. Use set with replace: it removes them.`, ['replace']);
   }
-  const operationSets = ctx.facts.ePSets.filter((p) => !WRITTEN_EPSET_NAMES.has(p.name.toLowerCase()));
-  // They matter only where the reader reaches the sets: IFC2X3, or a model no entity georeferences.
-  if (operationSets.length > 0 && (storage === 'propertySets' || cur.source === 'ePSet_MapConversion')) {
+  // The IFC4X3 operation sets matter only where the reader reaches the sets.
+  const operationSets = operationSetsOf(ctx.facts);
+  if (operationSets.length > 0 && !governedByEntity(cur)) {
     throw new GeoreferencingError('UNSUPPORTED_RECORD', `The model carries ${operationSets.map(describeSet).join(', ')}, which also place it and which update does not edit. Use set with replace: it removes them.`, ['replace']);
   }
   if (storage === 'propertySets' && ctx.facts.ePSets.length > [ctx.facts.ePSetMapConversion, ctx.facts.ePSetProjectedCRS].filter(Boolean).length) {

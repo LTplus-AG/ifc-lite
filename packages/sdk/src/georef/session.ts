@@ -19,7 +19,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import { isExpressibleMapUnit } from '@ifc-lite/export';
 import { PropertyValueType } from '@ifc-lite/data';
 import { recordCompoundMutation, recordSessionMutation, StoreEditor, type MutablePropertyView } from '@ifc-lite/mutations';
-import { collectGeorefModelFacts, storageForSchema, WRITTEN_EPSET_NAMES, type GeorefModelFacts } from './model-facts.js';
+import { collectGeorefModelFacts, governedByEntity, operationSetsOf, storageForSchema, type GeorefModelFacts } from './model-facts.js';
 import { conventionSetsOf, decodeNumber, sourceOrderConflicts } from './epset-locator.js';
 import { CRS_FIELDS, MC_FIELDS, exporterKey, planRemove, planSet, stateAfter, type GeorefWritePlan, type PropertySetOp, type StepGeorefMutations } from './plan.js';
 import { withAttributeEdits } from './attribute-overlay.js';
@@ -29,9 +29,6 @@ import { compact, readSourceGeoreferencing, readWithoutGeoreferencing, rotationO
 import { planSiteWrite, withSiteEdits } from './site-write.js';
 import { GeoreferencingError, type GeorefSiteInput, type GeorefSiteWriteResult, type GeorefMapConversionAttributes, type GeorefProjectedCRSAttributes, type GeoreferencingState, type GeoreferencingWriteRequest, type GeoreferencingWriteResult } from './types.js';
 
-/** An IfcMapConversion or IfcRigidOperation entity governs: the reader never reaches the convention sets. */
-const governedByEntity = (state: GeoreferencingState) =>
-  (state.MapConversion && state.MapConversion.type !== 'ePSet_MapConversion') || (state.RigidOperation && state.source !== 'ePSet_MapConversion');
 
 export interface GeoreferencingSessionDeps {
   store: IfcDataStore;
@@ -187,7 +184,7 @@ export class GeoreferencingSession {
     if (!view) return none();
     const facts = collectGeorefModelFacts(this.deps.store, view);
     // The IFC4X3 operation sets (ePSet_RigidOperation & co) place the model too, but are not read back here.
-    const unread = facts.ePSets.filter((set) => !WRITTEN_EPSET_NAMES.has(set.name.toLowerCase()));
+    const unread = operationSetsOf(facts);
     const note = unread.length > 0 ? [`${unread.map((set) => set.name).join(', ')} also place the model; bim.georef does not read them back`] : [];
     const text = (value: unknown) => typeof value === 'number' ? String(value)
       : typeof value === 'string' && value.length > 0 ? value : undefined;

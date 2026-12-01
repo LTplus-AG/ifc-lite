@@ -13,6 +13,8 @@ import assert from 'node:assert/strict';
 import type { CommandEncoder, Device } from '@luma.gl/core';
 import { SplatRenderer, sortSplatReferences, type SplatRendererProps, type SplatSortReference } from '@luma.gl/splats';
 import { MathUtils } from './math.js';
+// Namespace import: the adapter's metric is what the viewer draws with, so the tests use exactly it.
+import * as lumaBackend from './gaussian/gaussian-luma-backend.js';
 
 /** The CPU sort internals the tests drive; the batches are stand-ins for GPU data. */
 interface SortInternals {
@@ -59,10 +61,12 @@ test('projected depth (upstream default) draws the edge splat last although it i
   assert.deepEqual(sortedRows({}), [2, 0, 1]);
 });
 
-test('camera-distance sort follows KHR_gaussian_splatting cameraDistance, back to front', () => {
+test('the viewer sorts by KHR_gaussian_splatting cameraDistance, back to front', () => {
   // Distances 20, 17.5, 10. The depth convention only feeds projected depth, so it must not matter.
-  assert.deepEqual(sortedRows({ sortMetric: 'camera-distance' }), [2, 1, 0]);
-  assert.deepEqual(sortedRows({ sortMetric: 'camera-distance', depthConvention: 'standard' }), [2, 1, 0]);
+  const { SORT_METRIC: sortMetric } = lumaBackend as { SORT_METRIC?: SplatRendererProps['sortMetric'] };
+  assert.equal(sortMetric, 'camera-distance');
+  assert.deepEqual(sortedRows({ sortMetric }), [2, 1, 0]);
+  assert.deepEqual(sortedRows({ sortMetric, depthConvention: 'standard' }), [2, 1, 0]);
 });
 
 test('camera-distance is measured from the camera position, not the origin', () => {

@@ -27,7 +27,7 @@ import type {
 import { shBasisCount, shWords } from './gaussian-pack.js';
 
 /** KHR_gaussian_splatting defines one sorting method, `cameraDistance`: back to front by distance to the camera. */
-const SORT_METRIC = 'camera-distance';
+export const SORT_METRIC = 'camera-distance';
 
 export const createLumaGaussianBackend: GaussianBackendFactory = async (raw, adapter, onError) => {
   const info = adapter?.info;

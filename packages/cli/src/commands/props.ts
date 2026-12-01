@@ -9,7 +9,7 @@
  */
 
 import { createHeadlessContext } from '../loader.js';
-import { printJson, getFlag, fatal, positionals } from '../output.js';
+import { printJson, getFlag, fatal, positionals, parseExpressId } from '../output.js';
 
 /** Flags that take a value: the value is never the model path (`--id 5 m.ifc`). */
 const PROPS_VALUE_FLAGS = new Set(['--id']);
@@ -19,8 +19,8 @@ export async function propsCommand(args: string[]): Promise<void> {
   const idStr = getFlag(args, '--id');
   if (!filePath || !idStr) fatal('Usage: ifc-lite props <file.ifc> --id <expressId>');
 
-  const expressId = parseInt(idStr, 10);
-  if (isNaN(expressId)) fatal('--id must be a number');
+  const expressId = parseExpressId(idStr);
+  if (expressId === undefined) fatal(`--id must be an express ID such as 42 or #42, got "${idStr}" (a GlobalId is not accepted)`);
 
   const { bim } = await createHeadlessContext(filePath);
 

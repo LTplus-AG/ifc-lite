@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { QUEUE_REF_PREFIXES, isQueueRef, queueRefExpression } from './queue-ref.mjs';
+import { QUEUE_REF_PREFIXES, isMergifyBatchRef, isQueueRef, queueRefExpression } from './queue-ref.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -71,5 +71,12 @@ test('PR gates exempt only Mergify-authored batch PRs, never a branch name alone
     const guards = text.split('\n').filter((l) => l.includes("'mergify/merge-queue/'"));
     assert.equal(guards.length, 1, f);
     assert.ok(guards[0].includes("github.event.pull_request.user.login == 'mergify[bot]'"), `${f}: ${guards[0].trim()}`);
+  }
+});
+
+test('isMergifyBatchRef is exactly Mergify\'s prefix, for trust decisions', () => {
+  assert.equal(isMergifyBatchRef('mergify/merge-queue/abc'), true);
+  for (const no of ['queue/main/1', 'Queue/x', 'Mergify/Merge-Queue/abc', 'fix/mergify/merge-queue/x', '', null, undefined]) {
+    assert.equal(isMergifyBatchRef(no), false, String(no));
   }
 });

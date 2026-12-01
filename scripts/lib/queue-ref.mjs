@@ -25,6 +25,14 @@ export const isQueueRef = (ref) => {
   return QUEUE_REF_PREFIXES.some((p) => s.startsWith(p));
 };
 
+/**
+ * Exactly Mergify's batch-draft prefix, for TRUST decisions (a run accepted as
+ * evidence). The self-built queue bot pushes `queue/**` refs and opens no PRs,
+ * so a `pull_request` run from a `queue/` branch is a human PR, never a batch.
+ * Lane choices may use the wider `isQueueRef` (wider only runs more CI).
+ */
+export const isMergifyBatchRef = (ref) => String(ref ?? '').startsWith(QUEUE_REF_PREFIXES[0]);
+
 /** The GitHub expression for "`refExpr` is a queue ref", e.g. `github.head_ref`. */
 export const queueRefExpression = (refExpr) =>
   '(' + QUEUE_REF_PREFIXES.map((p) => `startsWith(${refExpr}, '${p}')`).join(' || ') + ')';

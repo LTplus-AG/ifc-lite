@@ -55,7 +55,13 @@ export const MODES = ['full', 'shadow', 'fast'];
 export const BATCH_BRANCH_PREFIXES = QUEUE_REF_PREFIXES;
 export const BATCH_BRANCH_PREFIX = QUEUE_REF_PREFIXES[0];
 
-/** A merge-queue batch PR (Mergify or `queue/**`) is the queue's full gate, whatever the switch says. */
+/**
+ * A merge-queue batch PR (Mergify or `queue/**`) is the queue's full gate, whatever the switch says.
+ * Wider than Mergify's prefix on purpose, and only used where wider means MORE CI:
+ * the lane choice here and in ci-viewer-select.mjs (full suite), and check-silent-revert.mjs,
+ * which also requires `mergify[bot]` as author and this repo as head. Trust decisions
+ * (ci-push-replay.mjs, lib/native-adapter-reuse.mjs) use Mergify's exact prefix instead.
+ */
 export const isBatchBranch = isQueueRef;
 
 /**

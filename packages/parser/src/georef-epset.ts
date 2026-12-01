@@ -359,8 +359,11 @@ function readRigidOperation(
   pset: IfcEntity,
   crs: CrsPset | null,
 ): MapConversion | null {
-  // A copy with no value does not hide an earlier one (as in `scalarValues`).
-  const nominal = new Map(readPsetNominalValues(entities, pset).filter(([, value]) => value !== null && value !== undefined));
+  // Only a copy that counts in `scalarValues` (a number or a non-empty label) hides an earlier one.
+  const nominal = new Map(readPsetNominalValues(entities, pset).filter(([, value]) => {
+    const raw = unwrapNominalValue(value);
+    return typeof raw === 'number' || (typeof raw === 'string' && raw !== '');
+  }));
   const geographic = crs?.geographic ?? false;
   // A number there reads as its text, an unknown label: refused, as in the Rust twin.
   const angleUnit = asString(crs?.values['AngleUnit']);

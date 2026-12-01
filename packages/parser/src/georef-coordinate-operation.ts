@@ -135,7 +135,8 @@ export function wellKnownTextFor(
  * label this reader does not know, so the angles are refused, not guessed.
  */
 export function planeAngleLabelToDegrees(label: string): number | undefined {
-  switch (label.toUpperCase().replace(/[^A-Z]/g, '')) {
+  // ASCII letters only, then upper case: the Rust twin's fold, so no label resolves in one and not the other.
+  switch (label.replace(/[^A-Za-z]/g, '').toUpperCase()) {
     case 'DEGREE': case 'DEGREES': return 1;
     case 'RADIAN': case 'RADIANS': return DEGREES_PER_RADIAN;
     case 'GRAD': case 'GRADS': case 'GON': return 0.9;

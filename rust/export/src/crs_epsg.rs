@@ -43,10 +43,12 @@ impl CrsDeclaration {
         // Each place is read once, so no source label repeats.
         let mut found: Vec<(u32, &'static str)> = Vec::new();
         let mut notes: Vec<String> = Vec::new();
+        let mut compound = false;
         let mut add = |code: u32, source: &'static str| found.push((code, source));
 
         let named = explicit_code(&self.name);
-        if let Some((code, _)) = named {
+        if let Some((code, plus)) = named {
+            compound |= plus;
             add(code, "Name");
         } else if let Some(code) = positive(&self.name) {
             if is_epsg(self.map_projection.as_deref()) || says_epsg(self.description.as_deref()) {
@@ -55,11 +57,13 @@ impl CrsDeclaration {
                 notes.push(format!("Name '{}' is a bare number and neither MapProjection nor Description says it is an EPSG code", self.name));
             }
         }
-        if let Some((code, _)) = self.description.as_deref().and_then(explicit_code) {
+        if let Some((code, plus)) = self.description.as_deref().and_then(explicit_code) {
+            compound |= plus;
             add(code, "Description");
         }
         if let Some(zone) = self.map_zone.as_deref() {
-            if let Some((code, _)) = explicit_code(zone) {
+            if let Some((code, plus)) = explicit_code(zone) {
+                compound |= plus;
                 add(code, "MapZone");
             } else if is_epsg(self.map_projection.as_deref()) {
                 match positive(zone) {
@@ -97,7 +101,7 @@ impl CrsDeclaration {
             return Err(format!("the target IfcProjectedCRS '{}' states conflicting EPSG codes ({}); none is picked", self.name, claims.join(", ")));
         }
         let source = found.iter().map(|(_, source)| *source).collect::<Vec<_>>().join(", ");
-        Ok(Epsg { code, source, compound: named.is_some_and(|(_, plus)| plus), from_name: named.is_some() })
+        Ok(Epsg { code, source, compound, from_name: named.is_some() })
     }
 
     /// The UTM code of `MapProjection 'UTM'`, its zone (from MapZone, else
@@ -123,8 +127,15 @@ pub(crate) fn explicit_code(text: &str) -> Option<(u32, bool)> {
     let tail = if let Some(at) = lower.find("crs:epsg:") {
         // `urn:ogc:def:crs:EPSG:<version>:<code>`: the version may be empty
         // (`EPSG::2056`) or given (`EPSG:0:2056`, `EPSG:9.9.1:2056`).
+        // A compound URN (`urn:ogc:def:crs,crs:EPSG::2056,crs:EPSG::5728`)
+        // lists its horizontal part first: stop at the next component.
         let rest = &lower[at + "crs:epsg:".len()..];
-        rest.rsplit_once(':').map_or(rest, |(_, code)| code)
+        let (first, more) = rest.split_once(',').map_or((rest, None), |(first, more)| (first, Some(more)));
+        let code = first.rsplit_once(':').map_or(first, |(_, code)| code);
+        if more.is_some() {
+            return Some((positive(code)?, true));
+        }
+        code
     } else if let Some(at) = lower.find("/crs/epsg/") {
         let rest = &lower[at + "/crs/epsg/".len()..];
         rest.split_once('/').map(|(_, code)| code)?
@@ -157,9 +168,10 @@ fn is_epsg(projection: Option<&str>) -> bool {
     projection.is_some_and(|p| p.trim().eq_ignore_ascii_case("EPSG"))
 }
 
-/// Whether a Description names EPSG as a word.
+/// Whether a Description opens with the word EPSG (`EPSG`, `EPSG code`),
+/// not merely mentions it (`not EPSG`, `converted from EPSG 21781`).
 fn says_epsg(text: Option<&str>) -> bool {
-    text.is_some_and(|t| words(t).any(|w| w == "epsg"))
+    text.is_some_and(|t| words(t).next().is_some_and(|w| w == "epsg"))
 }
 
 fn words(text: &str) -> impl Iterator<Item = String> + '_ {

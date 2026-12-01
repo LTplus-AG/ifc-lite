@@ -1213,7 +1213,7 @@ resolver. Each of these states a code:
 | Where | Example |
 |---|---|
 | `Name` as an EPSG identifier | `EPSG:2056`, `epsg:2056`, `EPSG 2056`, `EPSG::2056`, `urn:ogc:def:crs:EPSG::2056`, `https://www.opengis.net/def/crs/EPSG/0/2056` |
-| `Name` as a bare number, when `MapProjection` or `Description` says `EPSG` | `Name '2056'`, `MapProjection 'EPSG'` |
+| `Name` as a bare number, when `MapProjection` is `EPSG` or `Description` starts with the word `EPSG` | `Name '2056'`, `MapProjection 'EPSG'` |
 | `MapProjection 'EPSG'` with the code in `MapZone` (Bentley OpenRoads) | `Name 'NC83'`, `MapProjection 'EPSG'`, `MapZone '32119'` |
 | `Description` or `MapZone` that is only an EPSG identifier | `Description 'EPSG:2056'` |
 | `MapProjection 'UTM'`, a `MapZone` with hemisphere N or S, and a `GeodeticDatum` of WGS 84, ETRS89 or NAD83 | `UTM`, `32N`, `ETRS89` is EPSG:25832 |

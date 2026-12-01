@@ -238,6 +238,21 @@ fn refuses_terrains_in_different_coordinate_systems() {
     assert!(refusal(&model, &[18, 55]).contains("one coordinate system"));
 }
 
+/// /code-review: two IfcProjectedCRS with the same name and datums are one
+/// coordinate system, whatever their Description or MapProjection say.
+#[test]
+fn same_name_and_datums_with_other_descriptions_are_one_coordinate_system() {
+    let model = Model {
+        extra: "#50=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#3,$);\n\
+#51=IFCPROJECTEDCRS('EPSG:3006','another description','SWEREF99','EPSG:5613',$,$,#21);\n#52=IFCMAPCONVERSION(#50,#51,0.,0.,0.,1.,0.,1.);\n\
+#53=IFCSHAPEREPRESENTATION(#50,'Body','Tessellation',(#15));\n#54=IFCPRODUCTDEFINITIONSHAPE($,$,(#53));\n\
+#55=IFCGEOGRAPHICELEMENT('0Terrain00000000000003',$,'Other',$,$,#9,#54,$,.TERRAIN.);\n",
+        ..DEFAULT
+    };
+    let export = export(&model, &[18, 55]).expect("one coordinate system");
+    assert_eq!(read_back(&export).surfaces.len(), 2);
+}
+
 /// The bonsai-topo control pair: the same synthetic terrain authored as IFC4X3
 /// and as LandXML 1.2 by the same producer. Exporting the IFC must reproduce
 /// the LandXML's TIN point for point and face for face.

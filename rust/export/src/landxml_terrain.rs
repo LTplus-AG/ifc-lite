@@ -186,7 +186,10 @@ fn export(content: &[u8], product_ids: &[u32], options: &LandXmlTerrainOptions) 
         .map(|id| tin::read_terrain(*id, &facts, &router, &mut validator))
         .collect::<Result<Vec<_>, _>>()?;
     let crs = terrains[0].crs.clone();
-    if let Some(other) = terrains.iter().find(|terrain| terrain.crs != crs) {
+    // One coordinate system is one name and datum pair; descriptive
+    // attributes of two IfcProjectedCRS entities may differ.
+    let system = |c: &crate::crs_epsg::CrsDeclaration| (c.name.clone(), c.geodetic_datum.clone(), c.vertical_datum.clone());
+    if let Some(other) = terrains.iter().find(|terrain| system(&terrain.crs) != system(&crs)) {
         return Err(format!("#{} is in {} while #{} is in {}; one LandXML file carries one coordinate system", other.product_id, other.crs.name, terrains[0].product_id, crs.name));
     }
 

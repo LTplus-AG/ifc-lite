@@ -153,3 +153,14 @@ fn from_name_is_only_an_explicit_name() {
     assert!(!crs(["2056", "", "", "EPSG", ""]).epsg().unwrap().from_name);
     assert!(!crs(["NC83", "", "", "EPSG", "32119"]).epsg().unwrap().from_name);
 }
+
+/// /code-review: a compound URN, or a compound code outside Name, is still
+/// compound; a Description that only mentions EPSG does not qualify a bare Name.
+#[test]
+fn compound_outside_name_and_description_that_only_mentions_epsg() {
+    assert_eq!(explicit_code("urn:ogc:def:crs,crs:EPSG::2056,crs:EPSG::5728"), Some((2056, true)));
+    let got = crs(["SWEREF", "", "", "", "EPSG:3006+5613"]).epsg().unwrap();
+    assert_eq!((got.code, got.compound), (3006, true));
+    assert!(crs(["2056", "local grid, not EPSG", "", "", ""]).epsg().is_err());
+    assert!(crs(["2056", "converted from EPSG 21781", "", "", ""]).epsg().is_err());
+}

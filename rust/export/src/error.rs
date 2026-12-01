@@ -154,3 +154,27 @@ pub(crate) fn require_render_geometry(meshes_written: usize) -> Result<(), Expor
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::ExportError;
+
+    /// The wasm payloads (`exportGeoParquet`, `exportCityJson`) pass the
+    /// Display text as the JS `Error` message, and the TS side matches the
+    /// code prefix (`packages/geometry/src/export-errors.ts`), so every
+    /// message must start with `code()` (#12231 review).
+    #[test]
+    fn every_message_starts_with_its_code() {
+        let errors = [
+            ExportError::NoRenderGeometry,
+            ExportError::TooLarge { bytes: 1 },
+            ExportError::Serialization { stage: "stage", detail: "detail".into() },
+            ExportError::MalformedMeshInput { detail: "detail".into() },
+            ExportError::UnsupportedOption { option: "option", detail: "detail" },
+            ExportError::IncompleteAppearance { detail: "detail".into() },
+        ];
+        for error in errors {
+            assert!(error.to_string().starts_with(&format!("{}: ", error.code())), "{error}");
+        }
+    }
+}

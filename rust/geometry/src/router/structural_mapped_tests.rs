@@ -194,3 +194,17 @@ fn georeferenced_mapped_curve_member_tube_keeps_its_width() {
         assert!((max.z - min.z - 0.1).abs() < 1e-4, "{what}: tube height: {min:?} {max:?}");
     }
 }
+
+/// A curve member's mapped topology does not vote: the origin-vote abstain
+/// reads its IfcMappedItem, not the edge behind it, so an unreadable edge
+/// would vote (0,0,0) against georeferenced bodies (#12087 review).
+#[test]
+fn mapped_curve_member_with_an_unreadable_edge_does_not_vote_the_origin() {
+    let topology_rep = mapped_edges()
+        .replace("#2=IFCVERTEXPOINT(#1);", "#2=IFCVERTEXPOINT(#99);")
+        .replace("IFCSHAPEREPRESENTATION($,'Reference','MappedRepresentation',(#12))", "IFCTOPOLOGYREPRESENTATION($,'Reference','MappedRepresentation',(#12))")
+        .replace("#32=IFCBUILDINGELEMENTPROXY('0000000000000000000002',$,'Proxy',$,$,$,#14,$,$);", "");
+    let mut decoder = EntityDecoder::new(&topology_rep);
+    let anchor = GeometryRouter::new().detect_rtc_anchor_for_file(topology_rep.as_bytes(), &mut decoder);
+    assert_eq!(anchor, None, "no readable vertex, no vote");
+}

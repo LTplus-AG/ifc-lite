@@ -55,6 +55,8 @@ const REPO_ROOT = join(SCRIPTS_DIR, '..');
 const SELF = 'node scripts/check-lint-ratchets.mjs';
 const VIEWER_SRC = 'apps/viewer/src';
 
+const SEE_THEM = 'See them with: pnpm exec oxlint --config .oxlintrc.json <file>\n';
+
 /** Diagnostics whose oxlint `code` matches, counted per repo-relative file. */
 function perFile(diagnostics, matches) {
   const counts = {};
@@ -72,7 +74,7 @@ const RATCHETS = [
     // oxlint reports a plugin rule as `jsx-a11y(<rule>)`.
     count: ({ diagnostics }) => perFile(diagnostics, (code) => code.startsWith('jsx-a11y(')),
     fix:
-      'See them with: pnpm exec oxlint --config .oxlintrc.json <file>\n' +
+      SEE_THEM +
       'Give icon-only buttons an aria-label, associate labels with their controls, and use\n' +
       'a <button> rather than a clickable <div>.',
   },
@@ -82,7 +84,7 @@ const RATCHETS = [
     what: 'react-hooks(exhaustive-deps) warnings',
     count: ({ diagnostics }) => perFile(diagnostics, (code) => code === 'react-hooks(exhaustive-deps)'),
     fix:
-      'See them with: pnpm exec oxlint --config .oxlintrc.json <file>\n' +
+      SEE_THEM +
       'List every value the hook reads in its dependency array. If that re-runs it too often,\n' +
       'the hook is usually deriving state (compute it during render or in a store selector)\n' +
       'or reacting to an event (do it in the handler). A deliberate omission takes\n' +
@@ -200,13 +202,17 @@ function countViewerEffects(root) {
     const rel = String(entry).split('\\').join('/');
     if (!isViewerProductionFile(rel)) continue;
     const path = join(dir, rel);
-    const source = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, false,
+    const text = readFileSync(path, 'utf8');
+    // Most files never mention it; only the rest pay for a parse.
+    if (!text.includes('useEffect')) continue;
+    const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, false,
       rel.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
     const visit = (node) => {
       if (ts.isCallExpression(node)) {
         const callee = node.expression;
-        if ((ts.isIdentifier(callee) && callee.text === 'useEffect')
-          || (ts.isPropertyAccessExpression(callee) && callee.name.text === 'useEffect')) count += 1;
+        const name = ts.isIdentifier(callee) ? callee.text
+          : ts.isPropertyAccessExpression(callee) ? callee.name.text : '';
+        if (name === 'useEffect') count += 1;
       }
       ts.forEachChild(node, visit);
     };
@@ -233,12 +239,14 @@ const args = parseArgs(process.argv.slice(2));
 const measured = lint(args.root);
 const results = RATCHETS.map((ratchet) => {
   const path = join(args.root, ratchet.baseline);
-  return { ratchet, path, counts: ratchet.count({ ...measured, root: args.root }) };
+  // null = no baseline yet: --update starts from {}, a check fails.
+  const baseline = existsSync(path) ? readBaseline(path) : null;
+  return { ratchet, path, baseline, counts: ratchet.count({ ...measured, root: args.root }) };
 });
 
 if (args.update) {
-  const raised = results.flatMap(({ ratchet, path, counts }) =>
-    compareToBaseline(counts, existsSync(path) ? readBaseline(path) : {}).regressions
+  const raised = results.flatMap(({ ratchet, baseline, counts }) =>
+    compareToBaseline(counts, baseline ?? {}).regressions
       .map(({ key, count, allowed }) => `${ratchet.id}: ${key}: ${allowed} -> ${count}`));
   if (raised.length > 0 && !args.allowRaise) {
     fail(
@@ -255,9 +263,9 @@ if (args.update) {
 }
 
 let failed = false;
-for (const { ratchet, path, counts } of results) {
-  if (!existsSync(path)) fail(`no baseline at ${path}. Run: ${SELF} --update`);
-  const { regressions, improvements } = compareToBaseline(counts, readBaseline(path));
+for (const { ratchet, path, baseline, counts } of results) {
+  if (baseline === null) fail(`no baseline at ${path}. Run: ${SELF} --update`);
+  const { regressions, improvements } = compareToBaseline(counts, baseline);
   if (regressions.length > 0) {
     failed = true;
     console.error(`check-lint-ratchets: ${ratchet.what} increased:\n`);

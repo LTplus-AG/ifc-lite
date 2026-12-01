@@ -95,7 +95,7 @@
     "react/exhaustive-deps": "warn",
     // The React Compiler rules oxlint ships in its react correctness set:
     // ~870 hits, untriaged. At warn they would quadruple lint's warning output
-    // and bury everything else, so they stay off until an issue triages them.
+    // and bury everything else, so they stay off until #12220 triages them.
     "react/globals": "off",
     "react/immutability": "off",
     "react/incompatible-library": "off",

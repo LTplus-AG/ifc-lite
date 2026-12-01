@@ -13,6 +13,7 @@ import { parseModel } from '@ifc-lite/parser';
 import { HeadlessBackend, openModel, type HeadlessModelSession } from '../headless.js';
 import { BimContext } from '../context.js';
 import { GeoreferencingError, type GeoreferencingSetInput } from './types.js';
+import { readSourceGeoreferencing } from './read.js';
 
 function step(schema: string, data: string): Uint8Array {
   return new TextEncoder().encode(`ISO-10303-21;
@@ -269,7 +270,8 @@ describe('bim.georef refusals', () => {
 #21=IFCPROPERTYSET('27AKTMp8j58fBEhvkJkcNJ',$,'ePset_GeographicCRS',$,(#20,#23));
 #22=IFCRELDEFINESBYPROPERTIES('0AUnylrXbCLgALz5UN_kQ2',$,$,$,(#6),#21);`);
     try {
-      expect(model.bim.georef.get().ProjectedCRS).toMatchObject({ type: 'ePSet_ProjectedCRS', Name: 'EPSG:4326' });
+      // Its DEGREE is an angle unit: never carried into a write as a map unit.
+      expect(model.bim.georef.get().ProjectedCRS).toMatchObject({ type: 'ePSet_ProjectedCRS', Name: 'EPSG:4326', mapUnitResolved: false });
     } finally { model.close(); }
   });
 
@@ -322,6 +324,17 @@ describe('bim.georef refusals', () => {
       model.bim.mutate.setProperty({ modelId: 'model', expressId: 6 }, 'ePSet_MapConversion', 'Eastings', 2600100);
       expect(model.bim.georef.get().ProjectedCRS?.Name).toBe('EPSG:2056');
     } finally { model.close(); }
+  });
+
+  it('types an ePSet reading carried precomputed (no record behind its ids) as a convention set (#12262)', async () => {
+    const { store } = await parseModel(step('IFC2X3', WITH_CONTEXT), { disableWorkerScan: true });
+    store.georeferencing = {
+      hasGeoreference: true,
+      source: 'ePSetMapConversion',
+      mapConversion: { id: 0, sourceCRS: 0, targetCRS: 0, eastings: 2600000, northings: 1200000, orthogonalHeight: 400 },
+      projectedCRS: { id: 0, name: 'EPSG:2056' },
+    };
+    expect(readSourceGeoreferencing(store, 'model').ProjectedCRS?.type).toBe('ePSet_ProjectedCRS');
   });
 
   it('refuses an update with nothing in it, or with an attribute it does not know', async () => {

@@ -36,6 +36,14 @@ function lostReleasedRenderer() {
   return { renderer, calls };
 }
 
+/** A gate the test opens, and a signal that the code under test reached it. */
+function gate() {
+  let open!: () => void, reached!: () => void;
+  const opened = new Promise<void>((done) => { open = done; });
+  const arrived = new Promise<void>((done) => { reached = done; });
+  return { open, arrived, wait: () => { reached(); return opened; } };
+}
+
 describe('released scene device recovery (#10264)', () => {
   it('is refused without a registered rebuild, as before', async () => {
     const { renderer } = lostReleasedRenderer();
@@ -128,11 +136,10 @@ describe('released scene device recovery (#10264)', () => {
   for (const whole of [true, false]) {
     it(`#10937 a stale recovery (rebuild ${whole ? 'whole' : 'incomplete'}) whose newer init already built never tears that init down`, async () => {
       const { renderer } = lostReleasedRenderer();
-      let resume!: () => void;
-      const gate = new Promise<void>((done) => { resume = done; });
-      renderer.setReleasedSceneRebuild(async () => { await gate; return whole; });
+      const backing = gate();
+      renderer.setReleasedSceneRebuild(async () => { await backing.wait(); return whole; });
       const recovering = renderer.recoverDevice();
-      await new Promise((done) => setTimeout(done, 0)); // the rebuild awaits its backing
+      await backing.arrived; // the rebuild awaits its backing
       // A newer public init starts and completes while the old recovery waits.
       const newer = ++renderer['initGeneration'];
       await renderer['initOnce'](newer);
@@ -142,7 +149,7 @@ describe('released scene device recovery (#10264)', () => {
       renderer['ready'] = true;
       let teardowns = 0;
       renderer['teardown'] = () => { teardowns++; renderer['ready'] = false; renderer['pipeline'] = null; };
-      resume();
+      backing.open();
       const result = await recovering;
       assert.equal(result.ok, false, 'the stale recovery is superseded');
       assert.equal(teardowns, 0, "it never tears down the newer init's state");
@@ -154,20 +161,19 @@ describe('released scene device recovery (#10264)', () => {
 
   it('#10937 scene.clear() during the awaited instanced read: no restage, no readiness, and the successor content is never torn down', async () => {
     const { renderer } = lostReleasedRenderer();
-    let resume!: () => void;
-    const gate = new Promise<void>((done) => { resume = done; });
+    const backing = gate();
     let restaged = 0, clearingTeardowns = 0;
     renderer['teardown'] = (clearScene = true) => { if (clearScene) clearingTeardowns++; renderer['ready'] = false; renderer['pipeline'] = null; };
     renderer.setReleasedSceneRebuild(async (context) => {
-      await gate; // reading the backing's instanced shards
+      await backing.wait(); // reading the backing's instanced shards
       if (!context.isCurrent()) return false; // the host stops at the fence
       restaged++;
       return true;
     });
     const recovering = renderer.recoverDevice();
-    await new Promise((done) => setTimeout(done, 0));
+    await backing.arrived;
     renderer.getScene().clear(); // a new load (successor content) clears the same scene object
-    resume();
+    backing.open();
     const result = await recovering;
     assert.equal(result.ok, false, 'the rebuild of the old content is stale');
     assert.equal(restaged, 0, 'the removed model is never restaged');
@@ -197,21 +203,20 @@ describe('released scene device recovery (#10264)', () => {
     const { renderer } = lostReleasedRenderer();
     const scene = renderer.getScene() as unknown as { getInstancedModelIndices: () => number[] };
     scene.getInstancedModelIndices = () => [0, 2];
-    let resume!: () => void;
-    const gate = new Promise<void>((done) => { resume = done; });
+    const backing = gate();
     const restaged: number[] = [];
     const seen: number[][] = [];
     let attempt = 0;
     renderer.setReleasedSceneRebuild(async (context) => {
       seen.push([...context.instancedModelIndices].sort());
-      if (++attempt === 1) await gate; // storing / reading the backed shards
+      if (++attempt === 1) await backing.wait(); // storing / reading the backed shards
       for (const index of context.instancedModelIndices) { if (!context.isCurrent()) return false; restaged.push(index); }
       return true;
     });
     const recovering = renderer.recoverDevice();
-    await new Promise((done) => setTimeout(done, 0));
+    await backing.arrived;
     renderer.getScene().removeInstancedTemplatesForModel(2); // model 2 removed while the rebuild awaits
-    resume();
+    backing.open();
     const result = await recovering;
     assert.equal(result.ok, false, 'the rebuild over the stale membership is not whole');
     assert.equal(renderer.isReady(), false, 'never published ready');
@@ -220,6 +225,30 @@ describe('released scene device recovery (#10264)', () => {
     assert.deepEqual(seen.at(-1), [0], 'and never resurrects model 2');
     assert.deepEqual(restaged, [0]);
   });
+
+  for (const change of ['removal', 'clear'] as const) {
+    it(`a template ${change} while the replacement device initializes: the captured membership is stale, so no restage and no readiness`, async () => {
+      const { renderer } = lostReleasedRenderer();
+      const scene = renderer.getScene();
+      (scene as unknown as { getInstancedModelIndices: () => number[] }).getInstancedModelIndices = () => [0, 2];
+      const init = renderer['initOnce'];
+      const replacement = gate();
+      renderer['initOnce'] = async (generation: number) => { await replacement.wait(); return init(generation); };
+      const seen: number[][] = [];
+      renderer.setReleasedSceneRebuild(async (context) => {
+        if (context.isCurrent()) seen.push([...context.instancedModelIndices].sort());
+        return context.isCurrent();
+      });
+      const recovering = renderer.recoverDevice();
+      await replacement.arrived; // membership captured, the replacement device not yet up
+      if (change === 'removal') scene.removeInstancedTemplatesForModel(2); else scene.clear();
+      replacement.open();
+      const result = await recovering;
+      assert.equal(result.ok, false, 'the recovery over the stale membership fails');
+      assert.deepStrictEqual(seen, [], 'model 2 is never restaged from the stale set');
+      assert.equal(renderer.isReady(), false, 'never published ready');
+    });
+  }
 
   it('an incomplete rebuild leaves the renderer lost and reports a retryable failure', async () => {
     const { renderer } = lostReleasedRenderer();

@@ -272,3 +272,30 @@ it('#10591 a federated IFCX load keeps its layer stack and path map, with path I
   assert.equal(selected, mesh.expressId);
   assert.equal(state.resolveGlobalIdFromModels(selected)?.modelId, model.id);
 });
+
+it('#12217 a composition during a running workflow is refused with an error, not an unhandled rejection', async () => {
+  const { startWorkflowRun } = await import('@/lib/flow/run-session');
+  const run = startWorkflowRun();
+  cleanups.push(() => run.release());
+  useViewerStore.getState().addModel(fixtureModel('keep'));
+
+  await act(async () => hookApi!.loadFederatedIfcx([ifcxFile('base.ifcx')]));
+  await act(async () => hookApi!.addIfcxOverlays([ifcxFile('overlay.ifcx')]));
+
+  const after = useViewerStore.getState();
+  assert.match(after.error ?? '', /workflow is running/);
+  assert.ok(after.lastLoadRetry, 'with a Retry for after the workflow');
+  assert.deepEqual([...after.models.keys()], ['keep'], 'the scene is not replaced');
+});
+
+it('#12217 the admission guard runs again where loadFile commits, and its refusal rejects the composition', async () => {
+  useViewerStore.getState().addModel(fixtureModel('keep'));
+  let calls = 0;
+  const guard = () => { if (++calls > 1) throw new Error('federation changed before the reset'); };
+
+  await act(async () => assert.rejects(hookApi!.loadFederatedIfcx([ifcxFile('base.ifcx')], guard), /federation changed before the reset/));
+
+  assert.equal(calls, 2, 'once before handing off, once at loadFile\'s commit');
+  assert.deepEqual([...useViewerStore.getState().models.keys()], ['keep'], 'the refused composition replaced nothing');
+  assert.deepEqual([...useViewerStore.getState().layerStack], []);
+});

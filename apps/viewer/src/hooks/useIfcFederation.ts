@@ -10,7 +10,7 @@
  * Extracted from useIfc.ts for better separation of concerns
  */
 
-import { assertWorkflowOwner } from '@/lib/flow/run-session';
+import { assertWorkflowOwner, isNativeWorkflowBusy } from '@/lib/flow/run-session';
 import type { ModelLoadOptions, FederationAddModelOptions } from './modelLoadOptions.js';
 import { commitRealignmentFrame } from '@/lib/model-placement/realignment-frame';
 import { useCallback, useRef } from 'react';
@@ -80,6 +80,8 @@ export function useIfcFederation(
 
   const reportError = (message: string, code: string, retry: (() => void) | null) => // #5851: retry required
     showLoadError(setError, useViewerStore.getState().setLastLoadRetry, message, code, retry);
+  // A composition is a primary load, which a running workflow refuses: say so instead of rejecting a fire-and-forget call.
+  const refuseWhileWorkflowRuns = (retry: () => void) => isNativeWorkflowBusy() && (reportError('A workflow is running; wait or cancel it first', 'workflow_busy', retry), true);
 
   /**
    * Add a model to the federation (multi-model support)
@@ -352,25 +354,34 @@ export function useIfcFederation(
       reportError('No files provided for federated loading', 'ifcx_federated_no_files', null); // no retry: empty list
       return;
     }
+    if (refuseWhileWorkflowRuns(() => { void loadFederatedIfcx(files, beforePrimaryReset); })) return;
 
     // Check that all files are IFCX format and read buffers.
     // IFCX is JSON; SAB streaming would force a SAB→scratch copy in
     // safeUtf8Decode on top of the JSON string (net worse peak than
     // ArrayBuffer). Keep on file.arrayBuffer(). The copy is no longer
     // *retained* since #2183, but the ArrayBuffer path avoids it.
-    const buffers: Array<{ buffer: ArrayBuffer; name: string }> = [];
-    for (const file of files) {
+    // The base's bytes are dropped after the check: loadFile reads the base itself.
+    const overlays: Array<{ buffer: ArrayBuffer; name: string }> = [];
+    for (const [index, file] of files.entries()) {
       const buffer = await file.arrayBuffer();
       const format = detectFormat(buffer);
       if (format !== 'ifcx') {
         reportError(`File "${file.name}" is not an IFCX file. Federated loading only supports IFCX files.`, 'ifcx_federated_not_ifcx', null); // no retry: still not IFCX
         return;
       }
-      buffers.push({ buffer, name: file.name });
+      if (index > 0) overlays.push({ buffer, name: file.name });
     }
 
     beforePrimaryReset?.();
-    await loadFile(files[0], { kind: 'primary' }, { ifcxOverlays: buffers.slice(1) });
+    // Checked again where loadFile commits to replacing the scene, after its
+    // own reads; a refusal there rejects this call like the check above.
+    let refusal: { error: unknown } | undefined;
+    const guard = beforePrimaryReset && (() => {
+      try { beforePrimaryReset(); } catch (error) { refusal = { error }; throw error; }
+    });
+    await loadFile(files[0], { kind: 'primary' }, { ifcxOverlays: overlays, beforePrimaryReset: guard });
+    if (refusal) throw refusal.error;
   }, [loadFile]);
 
   /**
@@ -379,11 +390,14 @@ export function useIfcFederation(
    * Also handles adding overlays to a single IFCX file that wasn't loaded via federated loading
    */
   const addIfcxOverlays = useCallback(async (files: File[]): Promise<void> => {
+    if (refuseWhileWorkflowRuns(() => { void addIfcxOverlays(files); })) return;
     const currentStore = useViewerStore.getState().ifcDataStore as IfcxDataStore | null;
     const currentModels = useViewerStore.getState().models;
 
     // Get existing buffers - either from federated loading or from single file load
     let existingBuffers: Array<{ buffer: ArrayBuffer; name: string }> = [];
+    // The loaded base file, reused so re-composing does not copy its bytes into a new File.
+    const baseFile = [...currentModels.values()].find((model) => (model.ifcDataStore as unknown) === currentStore)?.sourceFile;
 
     if (currentStore?._federatedBuffers) {
       // Already federated - use stored buffers
@@ -436,7 +450,7 @@ export function useIfcFederation(
     // meant to override (#1717 V2).
     // Re-composing resets viewer state; see loadFederatedIfcx for why.
     const [base, ...overlays] = [...existingBuffers, ...newBuffers];
-    await loadFile(new File([base.buffer], base.name, { type: 'application/json' }), { kind: 'primary' }, { ifcxOverlays: overlays });
+    await loadFile(baseFile ?? new File([base.buffer], base.name, { type: 'application/json' }), { kind: 'primary' }, { ifcxOverlays: overlays });
   }, [loadFile]);
 
   // Both resolvers below go through the store's canonical

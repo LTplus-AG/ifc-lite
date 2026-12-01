@@ -77,6 +77,10 @@ describe('a value flag before the input is not read as the input (#12143 follow-
     expect(result.status).toBe(1);
     expect(result.stderr).toMatch(/--id needs a value/);
     expect(result.written).toEqual([]);
+    const repeated = run('ext', 'init', '--id', 'my.ext', '--id', '--name', 'Foo', 'bundle');
+    expect(repeated.status).toBe(1);
+    expect(repeated.stderr).toMatch(/--id needs a value/);
+    expect(repeated.written).toEqual([]);
   }, 150_000);
 
   it('ext init --id my.ext dir', () => {

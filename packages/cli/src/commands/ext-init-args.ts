@@ -13,11 +13,11 @@ const EXT_INIT_VALUE_FLAGS = new Set(['--id', '--name']);
  * so `--id --name Foo bundle` would otherwise scaffold `./Foo`.
  */
 export function extInitTarget(args: readonly string[]): string {
-  for (const flag of EXT_INIT_VALUE_FLAGS) {
-    const index = args.indexOf(flag);
-    const value = index === -1 ? 'absent' : args[index + 1];
-    if (!value || value.startsWith('-')) fatal(`${flag} needs a value`);
-  }
+  // Every occurrence: a repeated flag with no value would also shift the directory.
+  args.forEach((arg, i) => {
+    const value = args[i + 1];
+    if (EXT_INIT_VALUE_FLAGS.has(arg) && (!value || value.startsWith('-'))) fatal(`${arg} needs a value`);
+  });
   return positionals(args, EXT_INIT_VALUE_FLAGS)[0]
     || fatal('Usage: ifc-lite ext init <directory> [--id <id>] [--name <name>]');
 }

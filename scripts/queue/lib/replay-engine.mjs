@@ -1,0 +1,176 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Tick-by-tick replay of a recorded timeline through the queue-bot core
+ * (build plan C-10). The core is passed in (`core`: `step`, `emptyMemory`,
+ * `recordBuild`, `recordMerge`, `answerDecision`, `classifyBatch`), so the
+ * engine is plain JS and the tests drive it with the real core.
+ *
+ * The engine plays the runtime's part:
+ * - builds always succeed (merge conflicts are not in the record) and record
+ *   a synthetic tip `ref-<batch>` / tree `tree-<batch>`;
+ * - each build starts one simulated CI run (`SimulatedCi`);
+ * - `mergeEntry` merges at once: the simulated `main` advances and the PR
+ *   leaves the world;
+ * - decision requests are answered at once (`admit` for both admit hooks,
+ *   the default otherwise), standing in for Grok Bot / the maintainer;
+ * - the queue is enabled (the bot is primary); Mergify's merges are not
+ *   applied, the bot's are.
+ */
+
+import { prStateAt, queueLabelTime } from './replay-world.mjs';
+import { SimulatedCi, jobsAt, rootCauseJobs } from './sim-ci.mjs';
+
+export const DEFAULT_TICK_MS = 60_000;
+
+function answerFor(hook, fallback) {
+  return hook === 'admit' || hook === 'admit_high_risk' ? 'admit' : fallback;
+}
+
+/**
+ * @param {object} timeline  collect-history.mjs output
+ * @param {object} core      queue-bot core functions
+ * @param {object} policy    parsed `.github/queue-bot.yml` (QueuePolicy)
+ * @param {{ tickMs?: number, parallel?: number, reviewPostedFallback?: boolean }} opts
+ */
+export function replay(timeline, core, policy, opts = {}) {
+  const tickMs = opts.tickMs ?? DEFAULT_TICK_MS;
+  const pol = structuredClone(policy);
+  if (opts.parallel) pol.batching.parallel = opts.parallel;
+  pol.batching.maxSize = 1;
+  const ci = new SimulatedCi(timeline);
+  const prsByNumber = new Map(timeline.prs.map((p) => [p.number, p]));
+
+  let memory = core.emptyMemory();
+  let mainN = 0;
+  const mainSha = () => `sim-main-${mainN}`;
+  const runs = new Map(); // batchId -> run
+  const merged = new Map(); // pr -> t
+  const ejections = [];
+  const rebuilds = [];
+  const alerts = [];
+  const lastTitle = new Map(); // pr -> last `Queue` check title other than the closing one
+  let runSeq = 0;
+
+  const { from, to } = timeline.window;
+  for (let t = from; t <= to; t += tickMs) {
+    const prs = [];
+    for (const p of timeline.prs) {
+      if (merged.has(p.number)) continue;
+      const s = prStateAt(p, t, { reviewPostedFallback: opts.reviewPostedFallback ?? true });
+      if (s) prs.push(s);
+    }
+    const liveRuns = [];
+    for (const r of runs.values()) {
+      if (r.discardedAt !== null) continue;
+      const jobs = jobsAt(r.outcome, r.startedAt, t);
+      const done = jobs.every((j) => j.status === 'completed');
+      liveRuns.push({ runId: r.runId, headSha: r.refSha, ref: r.ref, attempt: 1, status: done ? 'completed' : 'in_progress', jobs });
+    }
+    const world = {
+      now: t,
+      base: { ref: 'main', sha: mainSha(), tree: `tree-${mainSha()}` },
+      policy: pol,
+      switches: { queueEnabled: true, grokKill: 'off' },
+      prs,
+      queueRefs: [],
+      runs: liveRuns,
+      commands: [],
+      memory,
+    };
+    const res = core.step(world);
+    memory = res.memory;
+    const ejectedNow = new Set();
+    for (const a of res.actions) {
+      switch (a.kind) {
+        case 'requestDecision':
+          memory = core.answerDecision(memory, a.decisionId, answerFor(a.hook, a.default), t).memory;
+          break;
+        case 'buildBatch': {
+          const refSha = `ref-${a.batchId}`;
+          memory = core.recordBuild(memory, a.batchId, { ok: true, refSha, trees: a.prs.map(() => `tree-${a.batchId}`) }, t);
+          const b = memory.batches.find((x) => x.id === a.batchId);
+          const entry = b.entries[0];
+          runSeq += 1;
+          runs.set(a.batchId, {
+            runId: runSeq,
+            batchId: a.batchId,
+            ref: a.ref,
+            refSha,
+            pr: entry.pr,
+            headSha: entry.headSha,
+            startedAt: t,
+            outcome: ci.next(entry.pr, entry.headSha),
+            discardedAt: null,
+            mergedAt: null,
+            stackDepth: memory.batches.indexOf(b),
+          });
+          break;
+        }
+        case 'mergeEntry': {
+          mainN += 1;
+          memory = core.recordMerge(memory, a.batchId, a.pr, mainSha());
+          merged.set(a.pr, t);
+          const r = runs.get(a.batchId);
+          if (r) r.mergedAt = t;
+          break;
+        }
+        case 'eject': {
+          ejectedNow.add(a.pr);
+          const r = [...runs.values()].find((x) => x.pr === a.pr && x.discardedAt === null && x.mergedAt === null);
+          let cls = a.reason;
+          let rule = a.evidence;
+          if (a.reason === 'ci-failure' && r) {
+            const c = core.classifyBatch(rootCauseJobs(r.outcome.failed).map(toJobState), pol);
+            cls = c.class;
+            rule = c.rule;
+          }
+          ejections.push({ pr: a.pr, t, reason: a.reason, cls, rule, basis: r?.outcome.basis ?? null, sourceRunId: r?.outcome.runId ?? null });
+          break;
+        }
+        case 'deleteRef': {
+          const r = [...runs.values()].find((x) => x.ref === a.name && x.discardedAt === null);
+          if (r) r.discardedAt = t;
+          break;
+        }
+        case 'queueCheck':
+          if (!a.title.startsWith('Not queued')) lastTitle.set(a.pr, a.title);
+          break;
+        case 'alert':
+          alerts.push({ t, severity: a.severity, text: a.text });
+          break;
+        default:
+          break;
+      }
+    }
+    // Batches dropped this tick for a PR that was not itself ejected or changed: stack collateral.
+    for (const r of runs.values()) {
+      if (r.discardedAt !== t || ejectedNow.has(r.pr)) continue;
+      const pr = prs.find((p) => p.number === r.pr);
+      const why = !pr ? 'pr-closed' : pr.headSha !== r.headSha ? 'new-head' : ejectedNow.size ? 'ahead-ejected' : 'other';
+      rebuilds.push({ pr: r.pr, t, why });
+    }
+  }
+
+  const labelTimes = new Map();
+  for (const [pr, t] of merged) labelTimes.set(pr, queueLabelTime(prsByNumber.get(pr), t));
+  return {
+    window: timeline.window,
+    tickMs,
+    parallel: pol.batching.parallel,
+    merges: [...merged.entries()].map(([pr, t]) => ({ pr, t, labelAt: labelTimes.get(pr) })).sort((a, b) => a.t - b.t),
+    runs: [...runs.values()],
+    ejections,
+    rebuilds,
+    alerts,
+    ci,
+    lastTitle,
+    finalMemory: memory,
+  };
+}
+
+function toJobState(f) {
+  return { name: f.name, status: 'completed', conclusion: f.conclusion, failedStep: f.failedStep ?? undefined };
+}

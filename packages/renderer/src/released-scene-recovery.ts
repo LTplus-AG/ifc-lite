@@ -60,8 +60,6 @@ export async function recoverReleasedScene(
   (scene as unknown as { releasedMembership?: typeof releasedMembershipHooks }).releasedMembership = releasedMembershipHooks;
   // The scene's content epoch right after this recovery's reset: a clear() or reshape during the rebuild
   // replaces the content it restores (same object, device and init), so the rebuild is stale.
-  // The membership revision is captured with the membership itself, before the first await: a removal,
-  // reshape or clear() while the replacement device initializes leaves the captured set stale too.
   let contentAt: number | undefined, membershipAt: number | undefined;
   const contentEpoch = () => (scene as unknown as { replayEpoch: number }).replayEpoch;
   const current = () => generation === host.initGeneration && !host.destroyed
@@ -93,7 +91,7 @@ export async function recoverReleasedScene(
     // reshape since has updated it (`released-template-membership.ts`); a clear() (new content) drops it.
     const instancedModelIndices = new Set(keptReleasedMembership(scene) ?? scene.getInstancedModelIndices());
     keepReleasedMembership(scene, instancedModelIndices);
-    membershipAt = releasedMembershipRevision(scene);
+    membershipAt = releasedMembershipRevision(scene); // before any await: a change while the replacement device initializes makes the set stale
     scene.discardGpuResourcesForRecovery();
     host.teardown(false);
     host.device = new WebGPUDevice();

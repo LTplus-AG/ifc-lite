@@ -234,18 +234,15 @@ describe('released scene device recovery (#10264)', () => {
       const init = renderer['initOnce'];
       const replacement = gate();
       renderer['initOnce'] = async (generation: number) => { await replacement.wait(); return init(generation); };
-      const seen: number[][] = [];
-      renderer.setReleasedSceneRebuild(async (context) => {
-        if (context.isCurrent()) seen.push([...context.instancedModelIndices].sort());
-        return context.isCurrent();
-      });
+      let rebuilds = 0;
+      renderer.setReleasedSceneRebuild(async () => { rebuilds++; return true; });
       const recovering = renderer.recoverDevice();
       await replacement.arrived; // membership captured, the replacement device not yet up
       if (change === 'removal') scene.removeInstancedTemplatesForModel(2); else scene.clear();
       replacement.open();
       const result = await recovering;
       assert.equal(result.ok, false, 'the recovery over the stale membership fails');
-      assert.deepStrictEqual(seen, [], 'model 2 is never restaged from the stale set');
+      assert.equal(rebuilds, 0, 'nothing is restaged from the stale set, model 2 least of all');
       assert.equal(renderer.isReady(), false, 'never published ready');
     });
   }

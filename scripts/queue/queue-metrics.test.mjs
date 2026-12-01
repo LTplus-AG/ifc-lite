@@ -57,11 +57,13 @@ test('botMetrics from a replay result', () => {
       { pr: 2, t: 200 * M, labelAt: 20 * M },
       { pr: 3, t: 300 * M, labelAt: null },
     ],
+    window: { from: 0, to: 1000 * M },
     runs: [
-      { mergedAt: 100 * M, outcome: { basis: 'recorded' } },
-      { mergedAt: null, outcome: { basis: 'recorded' } },
-      { mergedAt: 200 * M, outcome: { basis: 'no-record' } },
-      { mergedAt: 300 * M, outcome: { basis: 'recorded' } },
+      { startedAt: 50 * M, discardedAt: null, mergedAt: 100 * M, outcome: { basis: 'recorded', durationMs: 40 * M } },
+      // Dropped 10 min in, before its 40-minute verdict: started, no verdict.
+      { startedAt: 60 * M, discardedAt: 70 * M, mergedAt: null, outcome: { basis: 'recorded', durationMs: 40 * M } },
+      { startedAt: 150 * M, discardedAt: null, mergedAt: 200 * M, outcome: { basis: 'no-record', durationMs: 40 * M } },
+      { startedAt: 250 * M, discardedAt: null, mergedAt: 300 * M, outcome: { basis: 'recorded', durationMs: 40 * M } },
     ],
     ejections: [{ cls: 'pr', reason: 'ci-failure' }],
     rebuilds: [{ why: 'ahead-ejected' }, { why: 'new-head' }],
@@ -70,6 +72,9 @@ test('botMetrics from a replay result', () => {
   assert.equal(b.merges, 3);
   assert.deepEqual(b.labelToMerge.map((x) => x / M), [60, 180]);
   assert.equal(b.runsNotMerged, 1);
+  assert.equal(b.verdictRuns, 3);
+  assert.equal(b.verdictRunsNotMerged, 0);
+  assert.equal(b.runHours, (3 * 40 + 10) / 60);
   assert.equal(b.runsPerMerge, 4 / 3);
   assert.deepEqual(b.ejectionsByClass, { pr: 1 });
   assert.deepEqual(b.rebuildsByWhy, { 'ahead-ejected': 1, 'new-head': 1 });

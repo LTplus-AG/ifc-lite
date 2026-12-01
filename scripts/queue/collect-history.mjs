@@ -7,7 +7,7 @@
  * Reconstructs a merge-queue timeline from GitHub, read-only (build plan C-10).
  *
  *   node scripts/queue/collect-history.mjs \
- *     [--repo LTplus-AG/ifc-lite] [--from 2026-11-24] [--to 2026-12-01] \
+ *     [--repo LTplus-AG/ifc-lite] [--from 2026-11-24] [--to 2026-12-01|2026-12-01T15:21:02Z] \
  *     [--out apps/queue-bot/test/replay/week-2026-11-24.json] [--cache-dir DIR] [--offline]
  *
  * Collects, for the window:
@@ -54,7 +54,8 @@ const { values: args } = parseArgs({
 const log = (s) => process.stderr.write(`${s}\n`);
 const [owner, name] = args.repo.split('/');
 const from = ms(`${args.from}T00:00:00Z`);
-const to = Math.min(ms(`${args.to}T23:59:59Z`), Date.now());
+// `--to` is a day (inclusive) or an exact ISO instant; never later than now.
+const to = Math.min(args.to.includes('T') ? ms(args.to) : ms(`${args.to}T23:59:59Z`), Date.now());
 const gh = new GhCache({ cacheDir: args['cache-dir'], log, offline: args.offline });
 
 log(`collect-history: ${args.repo} ${iso(from)} .. ${iso(to)} (cache ${args['cache-dir']})`);

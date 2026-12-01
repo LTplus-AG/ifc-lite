@@ -69,14 +69,17 @@ export class GhCache {
   }
 
   async waitForBudget(resource) {
+    // GraphQL calls cost several points each, so the local count is only a
+    // hint: the real budget is re-read every 50 calls.
     const b = this.budget[resource];
-    if (b && b.remaining > this.reserve) {
+    if (b && b.remaining > this.reserve && b.calls < 50) {
       b.remaining -= 1;
+      b.calls += 1;
       return;
     }
     const out = JSON.parse(await this.run(['api', 'rate_limit']));
     const r = out.resources[resource];
-    this.budget[resource] = { remaining: r.remaining, reset: r.reset };
+    this.budget[resource] = { remaining: r.remaining, reset: r.reset, calls: 0 };
     if (r.remaining <= this.reserve) {
       const waitMs = Math.max(0, r.reset * 1000 - Date.now()) + 5_000;
       this.log(`rate limit: ${resource} has ${r.remaining} left; sleeping ${Math.round(waitMs / 1000)} s until reset`);
@@ -98,13 +101,32 @@ export class GhCache {
         return await fn();
       } catch (err) {
         const text = String(err?.stderr ?? err?.message ?? err);
-        const retryable = /HTTP 403|HTTP 429|HTTP 50[0-9]|secondary rate limit|timeout|stream error|ECONNRESET|EOF|connection reset/i.test(text);
+        const retryable = /HTTP 403|HTTP 429|HTTP 50[0-9]|rate limit|timeout|stream error|ECONNRESET|EOF|connection reset/i.test(text);
         if (!retryable || attempt >= 5) throw err;
+        if (/rate limit/i.test(text) && !/secondary/i.test(text)) {
+          await this.sleepUntilReset();
+          continue;
+        }
         const waitMs = 2 ** attempt * 15_000;
         this.log(`gh api retry ${attempt + 1} in ${waitMs / 1000} s: ${text.split('\n')[0].slice(0, 160)}`);
         await sleep(waitMs);
       }
     }
+  }
+
+  /**
+   * A rate limit refused the call (the budget is shared with other tools):
+   * sleep until the exhausted hourly resource resets, or a minute when the
+   * hourly budget is intact (GitHub's per-minute GraphQL point limit).
+   */
+  async sleepUntilReset() {
+    const out = JSON.parse(await this.run(['api', 'rate_limit']));
+    const resets = ['core', 'graphql'].map((k) => out.resources[k]).filter((r) => r.remaining < this.reserve).map((r) => r.reset * 1000);
+    // Hourly budget intact: it was the per-minute GraphQL point limit, so a minute is enough.
+    const waitMs = resets.length ? Math.max(...resets) - Date.now() + 5_000 : 65_000;
+    this.log(`rate limit exhausted; sleeping ${Math.round(waitMs / 1000)} s until reset`);
+    this.budget = { core: null, graphql: null };
+    await sleep(Math.max(waitMs, 5_000));
   }
 
   /** GET `endpoint` (relative REST path, query string included). */

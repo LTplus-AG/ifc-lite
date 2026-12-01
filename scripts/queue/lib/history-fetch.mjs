@@ -111,32 +111,70 @@ const DEEP = `query($owner:String!,$name:String!,$n:Int!,$after:String){reposito
       ... on HeadRefForcePushedEvent{createdAt afterCommit{oid}}
       ... on PullRequestCommit{commit{oid}}}}}}}`;
 
+/**
+ * Check runs per PR check, aliased under each check suite. (`checkSuites`'
+ * own `filterBy.checkName` matches nothing here; the run-level filter works.)
+ */
 function checkAliases() {
-  return PR_CHECKS.map(
-    (c, i) => `k${i}:checkSuites(first:3,filterBy:{checkName:${JSON.stringify(c)}}){nodes{checkRuns(first:3,filterBy:{checkName:${JSON.stringify(c)}}){nodes{status conclusion startedAt completedAt}}}}`,
-  ).join('\n');
+  return PR_CHECKS.map((c, i) => `k${i}:checkRuns(first:3,filterBy:{checkName:${JSON.stringify(c)}}){nodes{status conclusion startedAt completedAt}}`).join('\n');
 }
 
-async function commitChecks(gh, owner, name, oids) {
-  const out = [];
-  for (let i = 0; i < oids.length; i += 12) {
-    const chunk = oids.slice(i, i + 12);
+const repoSel = (owner, name) => `repository(owner:${JSON.stringify(owner)},name:${JSON.stringify(name)})`;
+
+/** Pass 1 (cheap): which commits CI saw at all, i.e. were a PR head at some point. */
+async function seenByCi(gh, owner, name, oids) {
+  const seen = [];
+  for (let i = 0; i < oids.length; i += 25) {
+    const chunk = oids.slice(i, i + 25);
     const body = chunk
-      .map(
-        (oid, j) => `c${j}:object(oid:${JSON.stringify(oid)}){... on Commit{oid
-          suites:checkSuites(first:3){nodes{createdAt}}
-          status{contexts{context state createdAt}}
-          ${checkAliases()}}}`,
-      )
+      .map((oid, j) => `c${j}:object(oid:${JSON.stringify(oid)}){... on Commit{checkSuites(first:1){totalCount} status{state}}}`)
       .join('\n');
-    const res = await gh.graphql(`query{repository(owner:${JSON.stringify(owner)},name:${JSON.stringify(name)}){${body}}}`);
+    const res = await gh.graphql(`query{${repoSel(owner, name)}{${body}}}`);
     chunk.forEach((oid, j) => {
       const c = res.data.repository[`c${j}`];
+      if (c && (c.checkSuites.totalCount > 0 || c.status)) seen.push(oid);
+    });
+  }
+  return seen;
+}
+
+const commitBody = (oid, j) => `c${j}:object(oid:${JSON.stringify(oid)}){... on Commit{oid
+  suites:checkSuites(first:60){nodes{createdAt ${checkAliases()}}}
+  status{contexts{context state createdAt}}}}`;
+
+/**
+ * Runs the pass-2 query for `chunk`; when GitHub refuses it for its resource
+ * limits, asks again one commit at a time. Returns `{ c0, c1, ... }`.
+ */
+async function checksQuery(gh, owner, name, chunk, body) {
+  try {
+    return (await gh.graphql(`query{${repoSel(owner, name)}{${body}}}`)).data.repository;
+  } catch (err) {
+    const text = `${err?.message ?? ''}${err?.stdout ?? ''}`;
+    if (chunk.length === 1 || !/Resource limits/.test(text)) throw err;
+    const out = {};
+    for (let j = 0; j < chunk.length; j += 1) {
+      const one = await gh.graphql(`query{${repoSel(owner, name)}{${commitBody(chunk[j], 0)}}}`);
+      out[`c${j}`] = one.data.repository.c0;
+    }
+    return out;
+  }
+}
+
+/** Pass 2: for head commits, the first CI reaction and the PR checks readiness reads. */
+async function commitChecks(gh, owner, name, oids) {
+  const out = [];
+  for (let i = 0; i < oids.length; i += 3) {
+    const chunk = oids.slice(i, i + 3);
+    const body = chunk.map(commitBody).join('\n');
+    const res = await checksQuery(gh, owner, name, chunk, body);
+    chunk.forEach((oid, j) => {
+      const c = res[`c${j}`];
       if (!c) return;
       const statuses = c.status?.contexts ?? [];
       const checks = {};
       PR_CHECKS.forEach((check, k) => {
-        const runs = (c[`k${k}`]?.nodes ?? []).flatMap((s) => s.checkRuns.nodes).map((r) => ({
+        const runs = (c.suites?.nodes ?? []).flatMap((s) => s[`k${k}`]?.nodes ?? []).map((r) => ({
           startedAt: ms(r.startedAt),
           completedAt: r.status === 'COMPLETED' ? ms(r.completedAt) : null,
           conclusion: foldConclusion(r.status, r.conclusion),
@@ -184,7 +222,7 @@ async function deepPr(gh, owner, name, n) {
     if (x.__typename === 'HeadRefForcePushedEvent' && x.afterCommit) oids.push(x.afterCommit.oid);
   }
   const unique = [...new Set(oids)].slice(-80);
-  const heads = headsFromCommits(await commitChecks(gh, owner, name, unique));
+  const heads = headsFromCommits(await commitChecks(gh, owner, name, await seenByCi(gh, owner, name, unique)));
   return {
     number: pr.number,
     headRef: pr.headRefName,
@@ -214,7 +252,7 @@ export async function collectPrs(gh, { owner, name, from, to, log }) {
   for (let i = 0; i < candidates.length; i += 25) {
     const chunk = candidates.slice(i, i + 25);
     const body = chunk.map((n) => `p${n}:pullRequest(number:${n}){${LIGHT_FIELDS}}`).join('\n');
-    const res = await gh.graphql(`query{repository(owner:${JSON.stringify(owner)},name:${JSON.stringify(name)}){${body}}}`);
+    const res = await gh.graphql(`query{${repoSel(owner, name)}{${body}}}`);
     for (const n of chunk) {
       const p = res.data.repository[`p${n}`];
       const labelled = p.timelineItems.nodes.some((x) => x.label && QUEUE_LABELS.includes(x.label.name));
@@ -222,7 +260,8 @@ export async function collectPrs(gh, { owner, name, from, to, log }) {
     }
   }
   let done = 0;
-  return pool(keep, 4, async (n) => {
+  // One PR at a time: the commit-check queries are heavy, and GitHub caps GraphQL points per minute.
+  return pool(keep, 1, async (n) => {
     const pr = await deepPr(gh, owner, name, n);
     done += 1;
     if (done % 25 === 0) log(`  deep-read ${done}/${keep.length} PRs`);

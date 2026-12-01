@@ -8,7 +8,7 @@
  */
 
 import { iso } from './history-normalize.mjs';
-import { botMetrics, fmtH, fmtMin, mergifyMetrics, pct } from './queue-metrics.mjs';
+import { botMetrics, fmtH, fmtMin, mergifyMetrics, pct, percentile } from './queue-metrics.mjs';
 
 const SAME_MS = 15 * 60_000;
 
@@ -22,6 +22,15 @@ export function divergences(timeline, result, mergify) {
   const bMerge = new Map(result.merges.map((m) => [m.pr, m.t]));
   const fpPrs = new Set(mergify.attempts.filter((a) => a.cls === 'late-changeset-fp').map((a) => a.pr));
   const aheadPrs = new Set(mergify.attempts.filter((a) => a.cls === 'ahead-collateral').map((a) => a.pr));
+  // Queue entry: Mergify's first draft for the PR vs the bot's first build, both before the merge.
+  const firstDraft = new Map();
+  for (const d of timeline.queueDrafts) {
+    if (d.prUnderTest === null) continue;
+    const t = firstDraft.get(d.prUnderTest);
+    if (t === undefined || d.createdAt < t) firstDraft.set(d.prUnderTest, d.createdAt);
+  }
+  const firstBuild = new Map();
+  for (const r of result.runs) if (!firstBuild.has(r.pr) || r.startedAt < firstBuild.get(r.pr)) firstBuild.set(r.pr, r.startedAt);
   const botEjected = new Map();
   for (const e of result.ejections) botEjected.set(e.pr, e);
 
@@ -31,6 +40,7 @@ export function divergences(timeline, result, mergify) {
     const m = mMerge.get(n) ?? null;
     const b = bMerge.get(n) ?? null;
     const delta = m !== null && b !== null ? b - m : null;
+    const entryDelta = firstDraft.has(n) && firstBuild.has(n) ? firstBuild.get(n) - firstDraft.get(n) : null;
     let cls;
     if (m !== null && b === null) {
       const title = result.lastTitle.get(n);
@@ -49,10 +59,14 @@ export function divergences(timeline, result, mergify) {
       cls = 'earlier: Mergify lost its run when a PR ahead failed';
     } else if (delta > 0 && botEjected.has(n)) {
       cls = `later: the bot ejected it (${botEjected.get(n).cls})`;
+    } else if (delta > 0 && entryDelta !== null && entryDelta > SAME_MS) {
+      cls = 'later: readiness (the bot first tested it more than 15 min after Mergify did)';
+    } else if (delta < 0 && entryDelta !== null && entryDelta < -SAME_MS) {
+      cls = 'earlier: readiness (the bot first tested it more than 15 min before Mergify did)';
     } else {
       cls = delta < 0 ? 'earlier: queue order / knock-on' : 'later: queue order / knock-on';
     }
-    rows.push({ pr: n, mergify: m, bot: b, delta, cls });
+    rows.push({ pr: n, mergify: m, bot: b, delta, entryDelta, cls });
   }
   rows.sort((a, b) => (a.mergify ?? a.bot) - (b.mergify ?? b.bot));
   return rows;
@@ -123,6 +137,9 @@ export function renderReport(timeline, result, { classify } = {}) {
   out.push('## Per-PR merge time');
   out.push('');
   out.push(`${both.length} PRs merged on both sides: bot earlier ${both.filter((r) => r.delta < -SAME_MS).length}, within 15 min ${both.filter((r) => Math.abs(r.delta) <= SAME_MS).length}, later ${both.filter((r) => r.delta > SAME_MS).length}.`);
+  out.push('');
+  const entries = rows.filter((r) => r.entryDelta !== null && r.delta !== null).map((r) => r.entryDelta);
+  out.push(`Queue entry (bot's first build − Mergify's first draft, PRs merged by both): p50 ${fmtDelta(percentile(entries, 50))}, p10 ${fmtDelta(percentile(entries, 10))}, p90 ${fmtDelta(percentile(entries, 90))}.`);
   out.push('');
   out.push(table(['Divergence class', 'PRs'], classCounts(rows).map(([k, v]) => [k, v])));
   out.push('');

@@ -68,16 +68,28 @@ fn is_rtc_votable_representation(rep_type: &str) -> bool {
 /// than a bare surface. A surface item (bounded, elementary, swept or
 /// B-spline) carries its own coordinates, which the vertex probe does not
 /// read, so a rep of surfaces alone abstains as a surface rep type does.
+/// So does a topology rep of edges, loops, paths or mapped items alone (a
+/// structural member's): the probe reads an edge's vertex, through a map too,
+/// when it can, so one reaching this fallback carries coordinates it could
+/// not read (#12087 review). A body shape rep of bare edges still votes, as
+/// before that review.
 pub(crate) fn casts_origin_vote(rep: &DecodedEntity, decoder: &mut EntityDecoder) -> bool {
     let mut items = super::rep_item_ids(rep).peekable();
-    // A rep with no items votes as before; only all-surface reps abstain.
+    // A rep with no items votes as before; only all-surface reps and
+    // topology reps of edges, loops, paths or mapped items alone abstain.
     if items.peek().is_none() {
         return true;
     }
+    // Only a topology rep's items abstain this way; the one compare also spares every
+    // body rep three parent-chain walks (fzk-haus preprocess Ir).
+    let topology = rep.ifc_type == IfcType::IfcTopologyRepresentation;
     items.any(|id| {
         decoder.decode_by_id(id).map_or(true, |item| {
             !(item.ifc_type.is_subtype_of(IfcType::IfcSurface)
-                || item.ifc_type.as_str().eq_ignore_ascii_case("IFCCONICALSURFACE"))
+                || item.ifc_type.as_str().eq_ignore_ascii_case("IFCCONICALSURFACE")
+                || topology
+                    && (item.ifc_type == IfcType::IfcMappedItem
+                        || [IfcType::IfcEdge, IfcType::IfcLoop, IfcType::IfcPath].into_iter().any(|t| item.ifc_type.is_subtype_of(t))))
         })
     })
 }
@@ -137,7 +149,8 @@ pub enum Select {
     /// mapped-duplicate exclusion (material-layer slicing).
     Body,
     /// What may cast an RTC vote: `IfcShapeRepresentation`s of an
-    /// RTC-votable body type, plus a structural `Face` topology representation.
+    /// RTC-votable body type, plus a structural member's `Face` or `Edge`
+    /// topology representation.
     /// Every body tier, the predicted one first: all tiers describe the same
     /// object, so a later tier's vertex is evidence when the drawn tier has
     /// none the probe can read.
@@ -268,12 +281,20 @@ impl Select {
                 IfcType::IfcTopologyRepresentation => structural::accepts(element, rep_type),
                 _ => false,
             },
-            // A mapped face votes through its map, as a direct one does.
+            // A member's topology votes; a mapped face votes through its map,
+            // as a direct one does. A mapped curve member's shape rep does not:
+            // the origin-vote abstain reads its IfcMappedItem, not the edge.
             Self::RtcVotable => {
-                (rep.ifc_type == IfcType::IfcTopologyRepresentation
-                    || (rep.ifc_type == IfcType::IfcShapeRepresentation && rep_type == "MappedRepresentation"))
-                    && element.ifc_type.is_subtype_of(IfcType::IfcStructuralSurfaceMember)
-                    && structural::accepts(element, rep_type)
+                // One subtype walk per rep: the arm runs for every rep of
+                // every sampled element (fzk-haus preprocess Ir).
+                let member = match rep.ifc_type {
+                    IfcType::IfcTopologyRepresentation => IfcType::IfcStructuralMember,
+                    IfcType::IfcShapeRepresentation if rep_type == "MappedRepresentation" => {
+                        IfcType::IfcStructuralSurfaceMember
+                    }
+                    _ => return false,
+                };
+                element.ifc_type.is_subtype_of(member) && structural::accepts(element, rep_type)
             }
             _ => false,
         }

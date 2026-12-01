@@ -10,11 +10,15 @@ pub(crate) struct EdgePlan {
     pub(super) axis: Option<Vector3<f64>>,
     /// In file units.
     pub(super) half_width: f64,
+    /// `points` were rebased by the model RTC in f64 (`Mesh::rtc_applied`).
+    pub(super) rtc_applied: bool,
 }
 
 impl EdgePlan {
     pub(crate) fn evaluate(&self) -> Mesh {
-        super::tube_mesh(&self.points, self.axis, self.half_width)
+        let mut mesh = super::tube_mesh(&self.points, self.axis, self.half_width);
+        mesh.rtc_applied = self.rtc_applied;
+        mesh
     }
 }
 

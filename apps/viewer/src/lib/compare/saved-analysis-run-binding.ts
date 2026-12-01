@@ -27,6 +27,7 @@
 import type { Clash, ClashElementRef, ClashResult } from '@ifc-lite/clash';
 import type { ValidationReport } from '@ifc-lite/ids';
 import type { ViewerState } from '@/store';
+import { toGlobalIdFromModels } from '@/store/globalId';
 import { analysisStampFrom, isAnalysisStale, type AnalysisStamp } from '@/hooks/useAnalysisStaleness';
 import { displayedTranslation, placementFor } from '@/lib/model-placement/state';
 import { equalTranslation } from '@/lib/model-placement/translation';
@@ -178,7 +179,7 @@ export function bindSavedAnalysisRun(saved: SavedAnalysisRun, state: BindingStat
     const ref = (element: SavedClashRef): ClashElementRef => {
       const { expressId, model, ...rest } = element;
       const modelId = id(model);
-      return { ...rest, key: rekey(rest.key, k => bound.ids.get(k)), model: modelId, ref: expressId + state.models.get(modelId)!.idOffset };
+      return { ...rest, key: rekey(rest.key, k => bound.ids.get(k)), model: modelId, ref: toGlobalIdFromModels(state.models, modelId, expressId) };
     };
     const copy = structuredClone(saved.result);
     const result: ClashResult = { ...copy,

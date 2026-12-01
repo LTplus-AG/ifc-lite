@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: MPL-2.0
+use super::{explicit_code, CrsDeclaration};
+
+/// `name, description, datum, projection, zone` with blanks as absent.
+fn crs(fields: [&str; 5]) -> CrsDeclaration {
+    let opt = |s: &str| (!s.is_empty()).then(|| s.to_string());
+    CrsDeclaration {
+        name: fields[0].to_string(),
+        description: opt(fields[1]),
+        geodetic_datum: opt(fields[2]),
+        map_projection: opt(fields[3]),
+        map_zone: opt(fields[4]),
+        ..CrsDeclaration::default()
+    }
+}
+
+#[test]
+fn every_spelling_that_states_a_code_resolves() {
+    let cases: &[([&str; 5], u32, &str)] = &[
+        // Name spelled as an EPSG identifier.
+        (["EPSG:2056", "", "", "", ""], 2056, "Name"),
+        (["epsg:2056", "", "", "", ""], 2056, "Name"),
+        (["EPSG: 28992", "", "", "", ""], 28992, "Name"),
+        (["EPSG 2056", "", "", "", ""], 2056, "Name"),
+        (["EPSG::2056", "", "", "", ""], 2056, "Name"),
+        (["urn:ogc:def:crs:EPSG::2056", "", "", "", ""], 2056, "Name"),
+        (["urn:ogc:def:crs:EPSG:9.9.1:2056", "", "", "", ""], 2056, "Name"),
+        (["http://www.opengis.net/def/crs/EPSG/0/2056", "", "", "", ""], 2056, "Name"),
+        (["https://www.opengis.net/def/crs/EPSG/0/7415", "", "", "", ""], 7415, "Name"),
+        // A bare number, qualified by MapProjection or Description.
+        (["2056", "", "", "EPSG", ""], 2056, "Name, with MapProjection or Description 'EPSG'"),
+        (["2056", "EPSG code", "", "", ""], 2056, "Name, with MapProjection or Description 'EPSG'"),
+        // Bentley OpenRoads (fixture AB22): the code is in MapZone.
+        (["NC83", "NAD83 North Carolina State Plane, Meter", "NAD83", "EPSG", "32119"], 32119, "MapProjection and MapZone"),
+        (["NC83", "", "", "epsg", " 32119 "], 32119, "MapProjection and MapZone"),
+        (["Local", "", "", "", "EPSG:2056"], 2056, "MapZone"),
+        (["Local", "EPSG:2056", "", "", ""], 2056, "Description"),
+        // UTM from projection, zone and datum.
+        (["Site grid", "", "WGS84", "UTM", "32N"], 32632, "MapProjection, MapZone and GeodeticDatum (UTM)"),
+        (["Site grid", "", "WGS 84", "UTM", "60 S"], 32760, "MapProjection, MapZone and GeodeticDatum (UTM)"),
+        (["Site grid", "", "World Geodetic System 1984", "Universal Transverse Mercator", "zone 1 north"], 32601, "MapProjection, MapZone and GeodeticDatum (UTM)"),
+        (["Site grid", "", "ETRS89", "UTM", "32N"], 25832, "MapProjection, MapZone and GeodeticDatum (UTM)"),
+        (["Site grid", "", "EPSG:4258", "UTM zone 33N", ""], 25833, "MapProjection, MapZone and GeodeticDatum (UTM)"),
+        (["Site grid", "", "NAD83", "UTM", "17N"], 26917, "MapProjection, MapZone and GeodeticDatum (UTM)"),
+        // EPSG CRS names.
+        (["WGS 84 / UTM zone 32N", "", "", "", ""], 32632, "Name (an EPSG CRS name)"),
+        (["ETRS89 / UTM zone 32N", "", "", "", ""], 25832, "Name (an EPSG CRS name)"),
+        (["nad83 /  utm zone 18n", "", "", "", ""], 26918, "Name (an EPSG CRS name)"),
+        (["CH1903+ / LV95", "", "", "", ""], 2056, "Name (an EPSG CRS name)"),
+        (["NAD83 / North Carolina", "", "", "", ""], 32119, "Name (an EPSG CRS name)"),
+        // Several places stating the same code agree.
+        (["EPSG:32632", "", "WGS 84", "UTM", "32N"], 32632, "Name, MapProjection, MapZone and GeodeticDatum (UTM)"),
+        // Fixture linear-placement-of-signal: GeodeticDatum 'EPSG:4670' is
+        // not one of the UTM datums, so only the Name states a code.
+        (["EPSG:3065", "Istituto Geografico Militare 1995 (IGM95)", "EPSG:4670", "UTM", "33N"], 3065, "Name"),
+        // buildingSMART samples: a Description that only starts with the code.
+        (["EPSG:32760", "EPSG:32760 - WGS 84 / UTM zone 60S", "WGS 84", "", ""], 32760, "Name"),
+    ];
+    for (fields, code, source) in cases {
+        let got = crs(*fields).epsg().unwrap_or_else(|reason| panic!("{fields:?}: {reason}"));
+        assert_eq!((got.code, got.source.as_str()), (*code, *source), "{fields:?}");
+    }
+}
+
+#[test]
+fn nothing_is_guessed_from_a_label_or_an_incomplete_utm() {
+    let cases: &[([&str; 5], &str)] = &[
+        // AB22's Name alone: a label, not an EPSG name.
+        (["NC83", "", "", "", ""], "does not state an EPSG code"),
+        (["NC83", "NAD83 North Carolina State Plane, Meter", "NAD83", "", ""], "does not state an EPSG code"),
+        (["2056", "", "", "", ""], "bare number"),
+        (["EPSG2056", "", "", "", ""], "does not state"),
+        (["EPSG:", "", "", "", ""], "does not state"),
+        (["EPSG:12ab", "", "", "", ""], "does not state"),
+        (["EPSG:0", "", "", "", ""], "does not state"),
+        (["NC83", "", "", "EPSG", "North Carolina"], "MapZone 'North Carolina' is not a code"),
+        // UTM without an unambiguous datum, hemisphere or EPSG code.
+        (["Grid", "", "", "UTM", "32N"], "GeodeticDatum is not given"),
+        (["Grid", "", "NAD83(2011)", "UTM", "17N"], "is not WGS 84, ETRS89 or NAD83"),
+        (["Grid", "", "WSG84", "UTM", "33N"], "is not WGS 84, ETRS89 or NAD83"),
+        (["Grid", "", "WGS84", "UTM", "32"], "hemisphere"),
+        (["Grid", "", "WGS84", "UTM", "32U"], "hemisphere"),
+        (["Grid", "", "WGS84", "UTM", "61N"], "hemisphere"),
+        (["Grid", "", "ETRS89", "UTM", "32S"], "ETRS89 has no EPSG UTM CRS for zone 32S"),
+        (["Grid", "", "ETRS89", "UTM", "38N"], "ETRS89 has no EPSG UTM CRS"),
+        (["Grid", "", "NAD83", "UTM", "24N"], "NAD83 has no EPSG UTM CRS"),
+        (["ETRS89 / UTM zone 32N (N-E)", "", "", "", ""], "does not state"),
+        (["Grid", "", "WGS84", "Transverse Mercator", "33N"], "does not state"),
+    ];
+    for (fields, reason) in cases {
+        let err = crs(*fields).epsg().map(|e| e.code).expect_err(&format!("{fields:?}"));
+        assert!(err.contains(reason), "{fields:?}: {err}");
+    }
+}
+
+#[test]
+fn places_that_disagree_leave_the_crs_unresolved() {
+    let cases: &[[&str; 5]] = &[
+        ["EPSG:2056", "", "", "EPSG", "21781"],
+        ["EPSG:32632", "", "ETRS89", "UTM", "32N"],
+        ["WGS 84 / UTM zone 32N", "", "ETRS89", "UTM", "32N"],
+        ["EPSG:2056", "EPSG:21781", "", "", ""],
+    ];
+    for fields in cases {
+        let err = crs(*fields).epsg().map(|e| e.code).expect_err(&format!("{fields:?}"));
+        assert!(err.contains("conflicting EPSG codes") && err.contains("none is picked"), "{fields:?}: {err}");
+    }
+}
+
+#[test]
+fn well_known_text_states_its_own_top_level_code() {
+    let with = |name: &str, wkt: &str| CrsDeclaration { name: name.to_string(), well_known_text: Some(wkt.to_string()), ..CrsDeclaration::default() };
+    let wkt2 = r#"PROJCRS["CH1903+ / LV95",BASEGEOGCRS["CH1903+",DATUM["CH1903+",ELLIPSOID["Bessel 1841",6377397.155,299.1528128],ID["EPSG",6150]],ID["EPSG",4150]],CONVERSION["Swiss Oblique Mercator 1995",METHOD["Hotine Oblique Mercator (variant B)",ID["EPSG",9815]]],CS[Cartesian,2],ID["EPSG",2056]]"#;
+    let wkt1 = r#"PROJCS["NAD83 / North Carolina",GEOGCS["NAD83",DATUM["North_American_Datum_1983",AUTHORITY["EPSG","6269"]],AUTHORITY["EPSG","4269"]],PROJECTION["Lambert_Conformal_Conic_2SP"],UNIT["metre",1,AUTHORITY["EPSG","9001"]],AUTHORITY["EPSG","32119"]]"#;
+    let got = with("Site", wkt2).epsg().unwrap();
+    assert_eq!((got.code, got.source.as_str()), (2056, "IfcWellKnownText"));
+    // AB22's Name with a WKT1 definition beside its MapZone: they agree.
+    let mut ab22 = with("NC83", wkt1);
+    ab22.map_projection = Some("EPSG".to_string());
+    ab22.map_zone = Some("32119".to_string());
+    assert_eq!(ab22.epsg().unwrap().code, 32119);
+    // No top-level identifier: nothing from the nested ones.
+    let bare = r#"PROJCS["x",GEOGCS["y",AUTHORITY["EPSG","4326"]]]"#;
+    assert!(with("Site", bare).epsg().is_err());
+    // A WKT whose own code differs from the Name.
+    assert!(with("EPSG:21781", wkt2).epsg().unwrap_err().contains("conflicting"));
+    // A compound or geographic WKT is not a projected CRS.
+    let compound = r#"COMPOUNDCRS["CH1903+ / LV95 + LN02 height",PROJCRS["x",ID["EPSG",2056]],ID["EPSG",2056]]"#;
+    assert!(with("Site", compound).epsg().unwrap_err().contains("not a projected CRS"));
+}
+
+#[test]
+fn compound_names_resolve_to_their_horizontal_part() {
+    let got = crs(["EPSG:2056+5728", "", "", "", ""]).epsg().unwrap();
+    assert_eq!((got.code, got.compound), (2056, true));
+    // `+` in a datum name is not a compound.
+    let got = crs(["CH1903+ / LV95", "", "", "", ""]).epsg().unwrap();
+    assert_eq!((got.code, got.compound), (2056, false));
+}
+
+#[test]
+fn explicit_codes() {
+    assert_eq!(explicit_code("EPSG:2056+5728"), Some((2056, true)));
+    assert_eq!(explicit_code("urn:ogc:def:crs:EPSG:0:2056"), Some((2056, false)));
+    assert_eq!(explicit_code("EPSG:2056 (LV95)"), None);
+}

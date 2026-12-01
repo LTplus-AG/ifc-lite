@@ -199,8 +199,9 @@ fn export(content: &[u8], product_ids: &[u32], options: &LandXmlTerrainOptions) 
     let _ = write!(xml, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<LandXML xmlns=\"{LANDXML_NAMESPACE}\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:schemaLocation=\"{LANDXML_NAMESPACE} {LANDXML_NAMESPACE}/LandXML-1.2.xsd\" version=\"1.2\" date=\"{}\" time=\"{}\">\n", options.date, options.time);
     let _ = write!(xml, "  <Units>\n    {}\n  </Units>\n", options.linear_unit.units_element());
     let _ = write!(xml, "  <CoordinateSystem name=\"{}\"", escape(&crs.name));
-    if let Some(code) = crs.name.strip_prefix("EPSG:").filter(|code| !code.is_empty() && code.bytes().all(|b| b.is_ascii_digit())) {
-        let _ = write!(xml, " epsgCode=\"{code}\"");
+    // A compound CRS's horizontal code alone would drop its height system.
+    if let Some(epsg) = crs.epsg().ok().filter(|epsg| !epsg.compound) {
+        let _ = write!(xml, " epsgCode=\"{}\"", epsg.code);
     }
     for (attribute, value) in [("horizontalDatum", &crs.geodetic_datum), ("verticalDatum", &crs.vertical_datum)] {
         if let Some(value) = value {

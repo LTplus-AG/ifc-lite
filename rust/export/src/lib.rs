@@ -21,6 +21,7 @@ mod collada_document;
 mod collada_fmt;
 mod color_space;
 mod constructions;
+mod crs_epsg;
 mod csv;
 /// The single CSV cell escaper for this crate — RFC 4180 quoting plus the
 /// CWE-1236 formula-injection guard, pinned to the TypeScript half by

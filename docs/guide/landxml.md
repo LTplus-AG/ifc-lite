@@ -267,7 +267,7 @@ unit, as IFC defines it, instead of being refused.
 | `IfcTriangulatedFaceSet.Coordinates`, through `PnIndex` when present | `<Pnts>`, one `<P>` per vertex in authored order, ids from 1 |
 | `CoordIndex` | `<Faces>`, one `<F>` per triangle, unchanged |
 | Vertex, through the product placement and then the context's `IfcMapConversion` / `IfcMapConversionScaled` | `<P>` text as **northing easting elevation**, in the chosen unit (metres by default) |
-| `IfcProjectedCRS.Name` | `CoordinateSystem@name`, plus `epsgCode` when the name is `EPSG:<n>` |
+| `IfcProjectedCRS.Name` | `CoordinateSystem@name`, plus `epsgCode` when the CRS states one non-compound EPSG code (read as in [CityJSON export](exporting.md#reading-the-epsg-code), e.g. from `MapProjection 'EPSG'` and `MapZone`) |
 | `IfcProjectedCRS.GeodeticDatum` / `VerticalDatum` | `CoordinateSystem@horizontalDatum` / `@verticalDatum` |
 | `IfcProject.Name` (else `LongName`) | `Project@name` |
 

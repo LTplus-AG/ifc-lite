@@ -358,3 +358,24 @@ fn refuses_a_precision_that_collapses_a_face() {
     let error = try_export_landxml_terrain(step.as_bytes(), &[18], &options).unwrap_err().to_string();
     assert!(error.contains("face 1 of #18 collapses onto a line or point at 3 decimal places"), "{error}");
 }
+
+/// `epsgCode` is what the shared CRS resolver reads: the OpenRoads form
+/// (fixture AB22, the code in MapZone) states one; a label alone, a compound
+/// name or two codes that disagree state none, and the name is still written.
+#[test]
+fn epsg_code_is_written_only_when_the_crs_states_one() {
+    let authored = "'EPSG:3006','SWEREF99 TM','SWEREF99','EPSG:5613','Transverse Mercator','TM'";
+    for (crs, code) in [
+        ("'SWEREF','SWEREF99 TM','SWEREF99','EPSG:5613','EPSG','3006'", Some("3006")),
+        ("'urn:ogc:def:crs:EPSG::3006','SWEREF99 TM','SWEREF99','EPSG:5613',$,$", Some("3006")),
+        ("'SWEREF','SWEREF99 TM','SWEREF99','EPSG:5613','Transverse Mercator','TM'", None),
+        ("'EPSG:3006+5613','SWEREF99 TM','SWEREF99',$,$,$", None),
+        ("'EPSG:3006','SWEREF99 TM','SWEREF99','EPSG:5613','EPSG','3008'", None),
+    ] {
+        let content = DEFAULT.step().replace(authored, crs);
+        assert!(content.contains(crs));
+        let export = try_export_landxml_terrain(content.as_bytes(), &[18], &options()).expect("terrain exports");
+        let written = read_back(&export).coordinate_system.expect("CRS written");
+        assert_eq!(written.epsg_code.as_deref(), code, "{crs}");
+    }
+}

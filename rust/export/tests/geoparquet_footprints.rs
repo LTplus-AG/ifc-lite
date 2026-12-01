@@ -108,6 +108,19 @@ fn bridge_footprints_are_ogc_valid_in_map_coordinates() {
     }
 }
 
+/// Bentley OpenRoads (AB22) states its CRS as Name 'NC83', MapProjection
+/// 'EPSG', MapZone '32119'. The footprints claim that code: they were in map
+/// coordinates before, with no CRS named.
+#[test]
+fn openroads_map_zone_code_is_the_footprint_crs() {
+    let Some(ifc) = test_support::fixture_opt("AB22.ifc") else {
+        return;
+    };
+    let (rows, meta) = footprints(&ifc);
+    assert_eq!(meta["footprints"]["crs"], "EPSG:32119", "{meta}");
+    assert!(!rows.is_empty());
+}
+
 /// Whether segments `ab` and `cd` cross at a point interior to both (exact
 /// predicates, so a crossing at a grazing angle is not missed).
 fn properly_cross(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> bool {

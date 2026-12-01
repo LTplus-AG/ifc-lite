@@ -1,0 +1,334 @@
+// SPDX-License-Identifier: MPL-2.0
+//! The EPSG code an `IfcProjectedCRS` declares, for every exporter that
+//! writes one (CityJSON `referenceSystem`, the GeoParquet footprints' CRS,
+//! LandXML `epsgCode`).
+//!
+//! Authoring tools spell the code in many places: `Name` as `EPSG:2056`, an
+//! OGC URN or URL; `MapProjection 'EPSG'` with the code in `MapZone` (Bentley
+//! OpenRoads writes `Name 'NC83'` that way); a UTM projection, zone and datum;
+//! an EPSG CRS name; or an IFC4X3 `IfcWellKnownText`. Each place that states a
+//! code is read on its own. They must agree: two different codes leave the
+//! CRS unresolved with both named, never one picked. Nothing is guessed from a
+//! label such as `NC83` that is not itself an EPSG name.
+
+/// The CRS attributes the code is read from, trimmed, blank as `None`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct CrsDeclaration {
+    pub name: String,
+    pub description: Option<String>,
+    pub geodetic_datum: Option<String>,
+    pub vertical_datum: Option<String>,
+    pub map_projection: Option<String>,
+    pub map_zone: Option<String>,
+    /// `IfcWellKnownText.WellKnownText` attached to the CRS (IFC4X3).
+    pub well_known_text: Option<String>,
+}
+
+/// A resolved code and where it was read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Epsg {
+    pub code: u32,
+    /// The attributes that state it, e.g. `Name` or `MapProjection and MapZone`.
+    pub source: String,
+    /// The Name is a compound `EPSG:<h>+<v>`; `code` is its horizontal part.
+    pub compound: bool,
+}
+
+impl Epsg {
+    /// Whether `Name` spells the code itself, so no note on its origin is due.
+    #[cfg(feature = "cityjson")]
+    pub(crate) fn is_explicit_name(&self) -> bool {
+        self.source.split(", ").any(|source| source == NAME)
+    }
+}
+
+const NAME: &str = "Name";
+
+impl CrsDeclaration {
+    /// The one EPSG code the declaration states, or why there is none.
+    pub(crate) fn epsg(&self) -> Result<Epsg, String> {
+        let mut found: Vec<(u32, String)> = Vec::new();
+        let mut notes: Vec<String> = Vec::new();
+        let mut compound = false;
+        let mut add = |code: u32, source: &str| found.push((code, source.to_string()));
+
+        if let Some((code, plus)) = explicit_code(&self.name) {
+            compound = plus;
+            add(code, NAME);
+        } else if let Some(code) = bare_code(&self.name) {
+            if says_epsg(self.map_projection.as_deref()) || says_epsg(self.description.as_deref()) {
+                add(code, "Name, with MapProjection or Description 'EPSG'");
+            } else {
+                notes.push(format!("Name '{}' is a bare number and neither MapProjection nor Description says it is an EPSG code", self.name));
+            }
+        }
+        if let Some((code, _)) = self.description.as_deref().and_then(explicit_code) {
+            add(code, "Description");
+        }
+        if let Some(zone) = self.map_zone.as_deref() {
+            if let Some((code, _)) = explicit_code(zone) {
+                add(code, "MapZone");
+            } else if self.map_projection.as_deref().is_some_and(|p| p.eq_ignore_ascii_case("EPSG")) {
+                match bare_code(zone) {
+                    Some(code) => add(code, "MapProjection and MapZone"),
+                    None => notes.push(format!("MapProjection is 'EPSG' but MapZone '{zone}' is not a code")),
+                }
+            }
+        }
+        if let Some(code) = named_code(&self.name) {
+            add(code, "Name (an EPSG CRS name)");
+        }
+        if let Some(projection) = self.map_projection.as_deref().filter(|p| is_utm(p)) {
+            match self.attribute_utm(projection) {
+                Ok(code) => add(code, "MapProjection, MapZone and GeodeticDatum (UTM)"),
+                Err(note) => notes.push(note),
+            }
+        }
+        if let Some(wkt) = self.well_known_text.as_deref() {
+            match wkt_code(wkt) {
+                Ok(Some(code)) => add(code, "IfcWellKnownText"),
+                Ok(None) => {}
+                Err(note) => notes.push(note),
+            }
+        }
+
+        let Some((code, _)) = found.first().cloned() else {
+            let mut reason = format!("the target IfcProjectedCRS '{}' does not state an EPSG code", self.name);
+            for note in &notes {
+                reason.push_str("; ");
+                reason.push_str(note);
+            }
+            reason.push_str(". Write Name as EPSG:<code>, or MapProjection 'EPSG' with the code in MapZone");
+            return Err(reason);
+        };
+        if found.iter().any(|(other, _)| *other != code) {
+            let claims: Vec<String> = found.iter().map(|(c, source)| format!("{source} says EPSG:{c}")).collect();
+            return Err(format!("the target IfcProjectedCRS '{}' states conflicting EPSG codes ({}); none is picked", self.name, claims.join(", ")));
+        }
+        let mut sources: Vec<String> = Vec::new();
+        for (_, source) in found {
+            if !sources.contains(&source) {
+                sources.push(source);
+            }
+        }
+        Ok(Epsg { code, source: sources.join(", "), compound })
+    }
+
+    /// The UTM code of `MapProjection 'UTM'`, its zone (from MapZone, else
+    /// the projection text) and GeodeticDatum.
+    fn attribute_utm(&self, projection: &str) -> Result<u32, String> {
+        let zone_text = self.map_zone.as_deref().unwrap_or(projection);
+        let (zone, north) = utm_zone(zone_text).ok_or_else(|| {
+            format!("MapProjection is UTM but zone '{zone_text}' is not a zone number with hemisphere N or S")
+        })?;
+        let datum_text = self.geodetic_datum.as_deref().ok_or("MapProjection is UTM but GeodeticDatum is not given")?;
+        let datum = Datum::parse(datum_text)
+            .ok_or_else(|| format!("MapProjection is UTM but GeodeticDatum '{datum_text}' is not WGS 84, ETRS89 or NAD83"))?;
+        datum.utm(zone, north).ok_or_else(|| format!("{} has no EPSG UTM CRS for zone {zone}{}", datum.label(), if north { 'N' } else { 'S' }))
+    }
+}
+
+/// A code spelled out as EPSG's: `EPSG:2056`, `EPSG 2056`, `EPSG::2056`, an
+/// OGC URN (`urn:ogc:def:crs:EPSG::2056`, any version) or URL
+/// (`…/def/crs/EPSG/0/2056`). `true` when it is a compound `<h>+<v>`, whose
+/// horizontal code is returned.
+pub(crate) fn explicit_code(text: &str) -> Option<(u32, bool)> {
+    let lower = text.trim().to_ascii_lowercase();
+    let tail = if let Some(at) = lower.find("crs:epsg:") {
+        // `urn:ogc:def:crs:EPSG:<version>:<code>`: the version may be empty
+        // (`EPSG::2056`) or given (`EPSG:0:2056`, `EPSG:9.9.1:2056`).
+        let rest = &lower[at + "crs:epsg:".len()..];
+        rest.rsplit_once(':').map_or(rest, |(_, code)| code)
+    } else if let Some(at) = lower.find("/crs/epsg/") {
+        let rest = &lower[at + "/crs/epsg/".len()..];
+        rest.split_once('/').map(|(_, code)| code)?
+    } else if let Some(rest) = lower.strip_prefix("epsg") {
+        // `EPSG:2056`, `EPSG: 2056`, `EPSG::2056`, `EPSG 2056`; not `EPSG2056`.
+        let rest = rest.strip_prefix(|c: char| c == ':' || c.is_whitespace())?;
+        rest.trim_start_matches(|c: char| c == ':' || c.is_whitespace())
+    } else {
+        return None;
+    };
+    let digits = &tail[..tail.find(|c: char| !c.is_ascii_digit()).unwrap_or(tail.len())];
+    let rest = &tail[digits.len()..];
+    if !(rest.is_empty() || rest.starts_with('+')) {
+        return None;
+    }
+    Some((positive(digits)?, !rest.is_empty()))
+}
+
+/// A text that is only a positive number.
+fn bare_code(text: &str) -> Option<u32> {
+    positive(text.trim())
+}
+
+fn positive(digits: &str) -> Option<u32> {
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok().filter(|code| *code > 0)
+}
+
+/// Whether a MapProjection or Description names EPSG as a word.
+fn says_epsg(text: Option<&str>) -> bool {
+    text.is_some_and(|t| words(t).any(|w| w == "epsg"))
+}
+
+fn words(text: &str) -> impl Iterator<Item = String> + '_ {
+    text.split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_ascii_lowercase)
+}
+
+fn is_utm(projection: &str) -> bool {
+    let lower = projection.to_ascii_lowercase();
+    words(projection).any(|w| w == "utm") || lower.contains("universal transverse mercator")
+}
+
+/// `32N`, `32 N`, `Zone 32N`, `UTM zone 32 north`: the zone and whether it is
+/// northern. N and S are read as hemispheres, the EPSG naming convention; a
+/// latitude band letter (`32U`) or a missing hemisphere is not a zone here.
+fn utm_zone(text: &str) -> Option<(u32, bool)> {
+    let compact: String = words(text).filter(|w| w != "utm" && w != "zone").collect();
+    let digits = &compact[..compact.find(|c: char| !c.is_ascii_digit()).unwrap_or(compact.len())];
+    let zone: u32 = digits.parse().ok().filter(|z| (1..=60).contains(z))?;
+    match &compact[digits.len()..] {
+        "n" | "north" => Some((zone, true)),
+        "s" | "south" => Some((zone, false)),
+        _ => None,
+    }
+}
+
+/// The datums whose UTM CRSs EPSG numbers in one block.
+#[derive(Clone, Copy)]
+enum Datum {
+    Wgs84,
+    Etrs89,
+    Nad83,
+}
+
+impl Datum {
+    /// The datum a name or code unambiguously means. A realization such as
+    /// `NAD83(2011)` or `ETRS89-ITA` is a different datum and is not matched.
+    fn parse(text: &str) -> Option<Self> {
+        let key: String = text.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_ascii_uppercase();
+        match key.as_str() {
+            // EPSG datum names, and the geographic CRS / datum codes
+            // (4326/6326, 4258/6258, 4269/6269) some tools write instead.
+            "WGS84" | "WGS1984" | "WORLDGEODETICSYSTEM1984" | "EPSG4326" | "EPSG6326" => Some(Self::Wgs84),
+            "ETRS89" | "ETRS1989" | "EUROPEANTERRESTRIALREFERENCESYSTEM1989" | "EPSG4258" | "EPSG6258" => Some(Self::Etrs89),
+            "NAD83" | "NAD1983" | "NORTHAMERICANDATUM1983" | "EPSG4269" | "EPSG6269" => Some(Self::Nad83),
+            _ => None,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Wgs84 => "WGS 84",
+            Self::Etrs89 => "ETRS89",
+            Self::Nad83 => "NAD83",
+        }
+    }
+
+    /// EPSG `<datum> / UTM zone <n><N|S>`, as numbered in the EPSG dataset
+    /// (12.054, the one `packages/data` indexes): WGS 84 32601-32660 (N) and
+    /// 32701-32760 (S), ETRS89 25828-25837 (zones 28N-37N), NAD83
+    /// 26901-26923 (zones 1N-23N). Outside those blocks there is no code.
+    fn utm(self, zone: u32, north: bool) -> Option<u32> {
+        match (self, north) {
+            (Self::Wgs84, true) => Some(32600 + zone),
+            (Self::Wgs84, false) => Some(32700 + zone),
+            (Self::Etrs89, true) if (28..=37).contains(&zone) => Some(25800 + zone),
+            (Self::Nad83, true) if (1..=23).contains(&zone) => Some(26900 + zone),
+            _ => None,
+        }
+    }
+}
+
+/// EPSG CRS names and aliases (EPSG dataset 12.054, as indexed in
+/// `packages/data/src/generated/epsg-index.generated.ts`), matched whole,
+/// ignoring case and repeated spaces. Deliberately short: a name absent here
+/// stays unresolved rather than looked up by similarity.
+const EPSG_NAMES: &[(&str, u32)] = &[
+    ("CH1903+ / LV95", 2056),                                   // EPSG:2056 name
+    ("LV95", 2056),                                             // EPSG:2056 alias
+    ("CH1903 / LV03", 21781),                                   // EPSG:21781 name
+    ("LV03", 21781),                                            // EPSG:21781 alias
+    ("Amersfoort / RD New", 28992),                             // EPSG:28992 alias
+    ("OSGB36 / British National Grid", 27700),                  // EPSG:27700 name
+    ("OSGB 1936 / British National Grid", 27700),               // EPSG:27700 alias
+    ("NAD83 / North Carolina", 32119),                          // EPSG:32119 name
+    ("NAD83 / North Carolina (m)", 32119),                      // EPSG:32119 alias
+    ("WGS 84 / Pseudo-Mercator", 3857),                         // EPSG:3857 name
+    ("NZGD2000 / New Zealand Transverse Mercator 2000", 2193),  // EPSG:2193 name
+];
+
+/// The code of an EPSG CRS name: one in [`EPSG_NAMES`], or
+/// `<WGS 84|ETRS89|NAD83> / UTM zone <n><N|S>` exactly.
+fn named_code(name: &str) -> Option<u32> {
+    let normal = name.split_whitespace().collect::<Vec<_>>().join(" ").to_ascii_lowercase();
+    if let Some((_, code)) = EPSG_NAMES.iter().find(|(n, _)| n.eq_ignore_ascii_case(&normal)) {
+        return Some(*code);
+    }
+    let (datum, projection) = normal.split_once(" / ")?;
+    let datum = match datum {
+        "wgs 84" => Datum::Wgs84,
+        "etrs89" => Datum::Etrs89,
+        "nad83" => Datum::Nad83,
+        _ => return None,
+    };
+    let zone = projection.strip_prefix("utm zone ")?;
+    let hemisphere = zone.chars().last()?;
+    let zone = positive(&zone[..zone.len() - hemisphere.len_utf8()]).filter(|z| (1..=60).contains(z))?;
+    match hemisphere {
+        'n' => datum.utm(zone, true),
+        's' => datum.utm(zone, false),
+        _ => None,
+    }
+}
+
+/// The EPSG code a WKT CRS gives itself: the `ID["EPSG",n]` (WKT2) or
+/// `AUTHORITY["EPSG","n"]` (WKT1) at its top level, not one of a nested datum
+/// or projection. `Ok(None)` when it has none; a compound or non-projected
+/// CRS is refused, since its own code is not a projected CRS.
+fn wkt_code(wkt: &str) -> Result<Option<u32>, String> {
+    let open = wkt.find(['[', '(']).ok_or("the IfcWellKnownText is not WKT")?;
+    let keyword = wkt[..open].trim().to_ascii_uppercase();
+    if !matches!(keyword.as_str(), "PROJCRS" | "PROJECTEDCRS" | "PROJCS") {
+        return Err(format!("the IfcWellKnownText is a {keyword}, not a projected CRS"));
+    }
+    let mut codes = Vec::new();
+    let (mut depth, mut quoted, mut word_start) = (0usize, false, 0usize);
+    for (i, c) in wkt.char_indices() {
+        match c {
+            '"' => quoted = !quoted,
+            _ if quoted => {}
+            '[' | '(' => {
+                depth += 1;
+                let word = wkt[word_start..i].trim().to_ascii_uppercase();
+                if depth == 2 && (word == "ID" || word == "AUTHORITY") {
+                    codes.extend(authority_code(&wkt[i + 1..]));
+                }
+            }
+            ']' | ')' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        if !quoted && matches!(c, '[' | '(' | ']' | ')' | ',') {
+            word_start = i + c.len_utf8();
+        }
+    }
+    match codes[..] {
+        [] => Ok(None),
+        [code] => Ok(Some(code)),
+        _ => Err("the IfcWellKnownText carries several top-level identifiers".to_string()),
+    }
+}
+
+/// `"EPSG",2056]` / `"EPSG","2056"]` → 2056.
+fn authority_code(args: &str) -> Option<u32> {
+    let mut parts = args.split([',', ']', ')']).map(|p| p.trim().trim_matches('"').trim());
+    let authority = parts.next()?;
+    authority.eq_ignore_ascii_case("EPSG").then(|| bare_code(parts.next()?)).flatten()
+}
+
+#[cfg(test)]
+#[path = "crs_epsg_tests.rs"]
+mod tests;

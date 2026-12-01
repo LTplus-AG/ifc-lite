@@ -128,6 +128,8 @@ describe('developer loading contract (DX1)', () => {
     const buffer = (bytes: Uint8Array) => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
     await expect(parseAuto(buffer(withData('#1=garbage;')), { disableWorkerScan: true })).rejects.toMatchObject({ name: 'IfcInputError', code: 'MISSING_DATA' });
     expect((await parseAuto(buffer(withData('')), { disableWorkerScan: true })).format).toBe('ifc');
+    // An unterminated quote stops the lexical scan, but it is still content (local CodeRabbit review).
+    await expect(parseAuto(buffer(withData("'never closed")), { disableWorkerScan: true })).rejects.toMatchObject({ code: 'MISSING_DATA' });
   });
 
   it('keeps an empty DATA section (comments and whitespace only) as an empty model (#12226 follow-up)', async () => {

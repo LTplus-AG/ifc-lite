@@ -128,8 +128,11 @@ describe('developer loading contract (DX1)', () => {
     const buffer = (bytes: Uint8Array) => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
     await expect(parseAuto(buffer(withData('#1=garbage;')), { disableWorkerScan: true })).rejects.toMatchObject({ name: 'IfcInputError', code: 'MISSING_DATA' });
     expect((await parseAuto(buffer(withData('')), { disableWorkerScan: true })).format).toBe('ifc');
-    // An unterminated quote stops the lexical scan, but it is still content (local CodeRabbit review).
-    await expect(parseAuto(buffer(withData("'never closed")), { disableWorkerScan: true })).rejects.toMatchObject({ code: 'MISSING_DATA' });
+    // An unterminated quote swallows the terminator: truncated, as parseModel reports it (local CodeRabbit review).
+    await expect(parseAuto(buffer(withData("'never closed")), { disableWorkerScan: true })).rejects.toMatchObject({ code: 'TRUNCATED_STEP' });
+    // parseAuto has no footer check of its own: a file cut off inside DATA is truncated, not empty (#12230 review).
+    const cut = text("ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n/* cut off");
+    await expect(parseAuto(buffer(cut), { disableWorkerScan: true })).rejects.toMatchObject({ code: 'TRUNCATED_STEP' });
   });
 
   it('keeps an empty DATA section (comments and whitespace only) as an empty model (#12226 follow-up)', async () => {

@@ -86,7 +86,14 @@ export async function validateStepInput(input: Uint8Array | ArrayBuffer, label =
  * for a store with no entity.
  */
 export function assertParsedEntities(store: Pick<IfcDataStore, 'entityCount'>, bytes: Uint8Array, label = 'input'): void {
-  if (store.entityCount === 0 && inspectStepEnvelope(bytes).dataContent) {
+  if (store.entityCount !== 0) return;
+  const envelope = inspectStepEnvelope(bytes);
+  // A caller without validateStepInput's footer check (parseAuto, the delivery loader) can hold a file cut
+  // off inside DATA, say mid-comment: it is not an empty model either.
+  if (!envelope.footer) {
+    throw new IfcInputError('TRUNCATED_STEP', `${label} is truncated: it has no END-ISO-10303-21; terminator, and no IFC entity was read from it.`);
+  }
+  if (envelope.dataContent) {
     throw new IfcInputError('MISSING_DATA', `${label} has no record the parser can read in its DATA section, so it contains no IFC entities.`);
   }
 }

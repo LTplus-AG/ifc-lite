@@ -20,6 +20,11 @@ describe('loadModelForDelivery refuses an unreadable DATA section', () => {
     expect(await load(withData('#1=garbage;\n'))).toMatchObject({ path: 'm.ifc', error: expect.stringMatching(/no record the parser can read/) });
   });
 
+  it('reports a file cut off inside DATA as an error entry, not an empty model (#12230 review)', async () => {
+    const cut = new TextEncoder().encode("ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n/* cut off");
+    expect(await load(cut)).toMatchObject({ path: 'm.ifc', error: expect.stringMatching(/truncated/) });
+  });
+
   it('still loads an empty DATA section and a model with an unreadable record among good ones', async () => {
     expect(await load(withData(''))).toHaveProperty('store');
     const loaded = await load(withData("#1=IFCPROJECT('0Project0000000000000a',$,'P',$,$,$,$,$,$);\n#2=garbage;\n"));

@@ -11,7 +11,7 @@
 //! each face's reports and then triangulates, so the report order is the
 //! authored face order, exactly as the single-pass walk produced it.
 
-use super::super::advanced_face::note_face_refused;
+use super::super::advanced_face::{bounded::is_bounded_surface, note_face_refused};
 use super::super::advanced_face::{lower_face, FacePlan};
 use super::super::diagnostic_capture;
 use super::super::helpers::FaceData;
@@ -19,7 +19,7 @@ use super::faceted::FacetedBrepProcessor;
 use super::super::helpers::PointMemo;
 use super::surface_model::{read_simple_face_bounds_memo, trace_capped_face};
 use crate::{construction::ConstructionReports, Error, Mesh, Point3, Result, TessellationQuality};
-use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 
 #[derive(Debug, Clone)]
 enum SurfaceFace {
@@ -111,7 +111,12 @@ fn lower_entry(
         IfcType::IfcFace
     } else {
         let face = decoder.decode_by_id(face_id).ok()?;
-        if face.ifc_type == IfcType::IfcAdvancedFace {
+        let bounded = face.ifc_type == IfcType::IfcFaceSurface
+            && face.attr(slot::IfcFaceSurface::FACE_SURFACE)
+                .and_then(|value| value.as_entity_ref())
+                .and_then(|id| decoder.decode_by_id(id).ok())
+                .is_some_and(|surface| is_bounded_surface(&surface.ifc_type));
+        if face.ifc_type == IfcType::IfcAdvancedFace || bounded {
             // A capped B-spline curve EDGE (#4901) inside a still-OK face is
             // deliberately NOT drained here: the router owns the single
             // authoritative drain, and the captured report is replayed in order.

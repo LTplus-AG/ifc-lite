@@ -7,7 +7,7 @@ use ifc_lite_core::EntityDecoder;
 impl ProductControl<'_> {
     #[inline(always)]
     pub(super) fn admit(
-        &self,
+        &mut self,
         router: &GeometryRouter,
         decoder: &mut EntityDecoder,
     ) -> Result<ProductItems> {
@@ -26,11 +26,12 @@ impl ProductControl<'_> {
                 roots,
             )
         } else {
-            crate::representation::product_budget::admit_product(
+            crate::representation::product_budget::admit_product_pass(
                 self.element,
                 decoder,
                 self.allowance,
                 router,
+                self.fallback.take(),
             )
         };
         plan.strict()?;

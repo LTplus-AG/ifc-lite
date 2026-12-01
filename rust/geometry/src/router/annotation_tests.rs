@@ -215,7 +215,7 @@ fn annotation_symbolic_items_5389_body_representation_still_reports() {
     // Bounding control: the same curve set in a Body representation IS a
     // dropped mesh item, so the skip is scoped to the fill-only representation.
     let source = with_symbolic_items(&fixture("IFCANNOTATION", "Annotation2D"))
-        .replace("'Annotation2D',(#12,#50,#52,#10))", "'Body',(#50))");
+        .replace("'Annotation','Annotation2D',(#12,#50,#52,#10))", "'Body','Body',(#50))");
     let mut decoder = EntityDecoder::new(&source);
     let entity = decoder.decode_by_id(40).unwrap();
     let router = GeometryRouter::new();

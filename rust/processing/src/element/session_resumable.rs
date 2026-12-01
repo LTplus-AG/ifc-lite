@@ -240,7 +240,8 @@ impl<'j> OwnedProductExecution<'j> {
     ) -> Result<Self, WorkError> {
         context.validate_source().map_err(|_| WorkError::StaleSource)?;
         let admission = Admission { inherited: None, context: Some(context.id()) };
-        let state = ProductState::plan(job, &context.borrowed(), opts, decoder, router, admission)?;
+        let mut state = ProductState::plan(job, &context.borrowed(), opts, decoder, router, admission)?;
+        state.operand_styles = Some(&context.operand_styles);
         Ok(Self { state, context })
     }
 

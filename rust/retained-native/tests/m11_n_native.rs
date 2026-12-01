@@ -358,3 +358,15 @@ fn m11_n_7955_committed_corpus_source_normals() {
         violations.len(),violations.join("\n"),coverage_errors.len(),coverage_errors.join("\n"));
     println!("sdk witness executed: m11_n_corpus_normals");
 }
+
+/// #11971: a type published from its one tessellated body map (its `Annotation2D`
+/// map is not body) traces its normals to the authored faces, with no SDK.
+#[test]
+fn m11_n_orphan_type_face_set_has_source_normals() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let bytes = std::fs::read(root.join("rust/geometry/tests/fixtures/issue_4560_wall_roof_polygonal_cutters.ifc")).unwrap();
+    let sources = ifc_lite_processing::extract_analytic_quantity_sources(&bytes,None);
+    let surfaces = normals::surfaces(&bytes,&sources,360).unwrap();
+    // #332 (20 faces) and #339 (6 faces), each face both ways.
+    assert_eq!(surfaces.len(),52);
+}

@@ -90,3 +90,29 @@ fn issue_8291_only_a_closed_bounded_shell_admits_a_solid() {
     }
     assert!(!large.admits_solid(), "past the adapter's triangle limit");
 }
+
+/// #11971: a row the 1e-9 rad normal gate cannot prove planar refuses; slivers do not decide.
+#[test]
+fn a_row_warped_past_the_normal_gate_refuses_as_unsupported() {
+    // One corner of the 100 mm quad lifted: its two triangles turn ~lift/100 mm apart.
+    let lifted = |lift: f64| { let mut set = sheet(); set.positions[11] += lift; set };
+    assert_eq!(lifted(1e-5).lower().map(|_| ()), Err(RetainedRefusal::UnsupportedSource("face_set_row_off_normal_gate".into())),
+        "1e-7 rad, like an f32-authored row: no single plane carries it");
+    assert!(lifted(1e-9).lower().is_ok(), "1e-11 rad is planar for a 1e-9 rad gate");
+    assert!(sheet().lower().is_ok());
+    assert!(tetrahedron().lower().is_ok(), "rows in different planes are each planar");
+    // A collinear point on the first edge, off by noise: its sliver's direction is noise too.
+    let mut collinear = sheet();
+    collinear.positions.extend([1050., 2000., 5. + 1e-10]);
+    collinear.triangles = vec![0, 4, 1, 0, 1, 2, 0, 2, 3];
+    collinear.rows = vec![0, 0, 0];
+    assert!(collinear.lower().is_ok(), "a sliver does not decide its row");
+}
+
+/// #11971 review: the warp check sizes nothing by the declared `row_count`.
+#[test]
+fn a_huge_declared_row_count_allocates_nothing_for_the_warp_check() {
+    let mut set = sheet();
+    set.row_count = u32::MAX;
+    assert!(set.lower().is_ok());
+}

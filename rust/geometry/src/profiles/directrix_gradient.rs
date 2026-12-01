@@ -12,7 +12,6 @@
 use crate::profiles::ProfileProcessor;
 use crate::alignment::AlignmentCurve;
 use crate::alignment_arc_length::ArcLengthMap;
-use crate::math::tol::CHORD_TOL_M;
 use crate::tessellation::TessellationQuality;
 use crate::{Error, Point3, Result, Vector3};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
@@ -99,7 +98,7 @@ impl ProfileProcessor {
     ///
     /// Samples fall on every plan vertex and vertical segment boundary. Each
     /// span between them is halved until no chord strays more than
-    /// [`CHORD_TOL_M`] (scaled by the quality) from the profile, or until the
+    /// [`TessellationQuality::chord_tolerance`] from the profile, or until the
     /// span has used [`MAX_SPAN_SPLITS`]. `Ok(None)` also when the vertical
     /// profile cannot be read; the caller then keeps the plain-curve path.
     pub(super) fn get_gradient_directrix(
@@ -132,8 +131,7 @@ impl ProfileProcessor {
         breaks.extend(alignment.station_breaks().into_iter().filter(|s| *s > start && *s < end));
         breaks.push(end);
 
-        let density = self.quality().density_factor();
-        let tolerance = CHORD_TOL_M / decoder.length_unit_scale() / (density * density);
+        let tolerance = self.quality().chord_tolerance(decoder.length_unit_scale());
         let mut stations = vec![start];
         let mut coarse = 0usize;
         for span in breaks.windows(2) {

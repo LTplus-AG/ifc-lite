@@ -43,11 +43,10 @@ impl StructuralMemberItem {
     /// applied once. A non-uniform scale is taken at its mean (cube root of
     /// the determinant); a singular mapping takes no rule.
     pub(crate) fn through_mapping(self, linear: &Matrix3<f64>) -> Option<Self> {
-        let scale = linear.determinant().abs().cbrt();
-        let inverse = linear.try_inverse().filter(|_| scale.is_finite() && scale > 0.0)?;
+        let scale = Some(linear.determinant().abs().cbrt()).filter(|scale| scale.is_finite() && *scale > 0.0)?;
         Some(match self {
             Self::Edge { axis, half_width, .. } => {
-                Self::Edge { axis, half_width: half_width / scale, to_source: Some(inverse) }
+                Self::Edge { axis, half_width: half_width / scale, to_source: Some(linear.try_inverse()?) }
             }
             Self::Face { thickness } => Self::Face { thickness: thickness.map(|thickness| thickness / scale) },
         })

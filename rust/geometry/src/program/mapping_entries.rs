@@ -38,6 +38,14 @@ impl<'a> MappingControl<'a> {
         self
     }
 
+    /// Whether the walk's source meshes are the map's alone, so it may read
+    /// and publish the map-keyed source cache and instance. A member's walk
+    /// may not: its meshes depend on the member. Deliberately coarse: it also
+    /// covers maps holding no edge or face, as structural members are few.
+    pub(super) fn shares_sources(&self) -> bool {
+        self.member.is_none()
+    }
+
     /// The member rule (`GeometryRouter::structural_member_item`) for a plain
     /// item of the walk's member, carried into the innermost source's frame.
     pub(super) fn member_item(&self, item: &ifc_lite_core::DecodedEntity, router: &GeometryRouter)

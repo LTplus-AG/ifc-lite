@@ -42,28 +42,15 @@ fn ifczip(content: &[u8]) -> Vec<u8> {
     buffer.into_inner()
 }
 
-/// Bytes that are no format at all, deterministic so a failure reproduces.
-fn noise() -> Vec<u8> {
-    let mut x: u32 = 0x9e37_79b9;
-    (0..4096)
-        .map(|_| {
-            x ^= x << 13;
-            x ^= x >> 17;
-            x ^= x << 5;
-            x as u8
-        })
-        .collect()
-}
-
 #[tokio::test]
 async fn every_upload_route_refuses_input_that_is_not_step() {
     let state = test_state("non-step-refused").await;
     let cases: [(&str, Vec<u8>); 5] = [
         ("ifcXML", IFCXML.as_bytes().to_vec()),
         ("gzipped ifcXML", gzip(IFCXML.as_bytes())),
-        ("random bytes", noise()),
+        ("arbitrary bytes", (0..=255u8).cycle().take(4096).collect()),
         ("empty file", Vec::new()),
-        ("STEP signature past trivia", format!("HEADER;\nISO-10303-21;\n{FIXTURE}").into_bytes()),
+        ("signature not first", format!("HEADER;\nISO-10303-21;\n{FIXTURE}").into_bytes()),
     ];
     for uri in UPLOAD_ROUTES {
         for (label, content) in &cases {

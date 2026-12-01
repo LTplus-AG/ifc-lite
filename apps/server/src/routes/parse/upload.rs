@@ -250,9 +250,7 @@ const SIGNATURE_WINDOW: usize = 64 * 1024;
 /// Refuse a decoded upload that is not IFC-SPF, with the signature rule the
 /// CLI and browser loaders apply (`validateStepInput` in
 /// `packages/parser/src/parse-model.ts`): after an optional UTF-8 BOM and any
-/// STEP trivia, `ISO-10303-21`, trivia, `;`. Nothing here reads another
-/// format, so ifcXML, arbitrary bytes and an empty file used to parse as STEP
-/// into an empty model and come back as a `200`.
+/// STEP trivia, `ISO-10303-21`, trivia, `;`. Nothing here reads another format.
 fn refuse_non_step(model: &[u8]) -> Result<(), ApiError> {
     const SIGNATURE: &[u8] = b"ISO-10303-21";
     let head = &model[..model.len().min(SIGNATURE_WINDOW)];

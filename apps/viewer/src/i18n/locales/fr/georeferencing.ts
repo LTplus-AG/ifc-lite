@@ -51,9 +51,9 @@ export const georeferencingFr = {
   'properties.georef.coordinateOperationReadOnlyNotice': 'Géoréférencé par une IfcRigidOperation IFC4X3 ou une définition de SRC IfcWellKnownText. Cette vue est en lecture seule.',
   'properties.georef.noProjectedCrs': 'Aucun SRC projeté',
   'properties.georef.epsgButton': 'EPSG',
-  'properties.georef.doubleGeorefHeading': 'Ce modèle est géoréférencé deux fois. ifc-lite l’a corrigé.',
+  'properties.georef.doubleGeorefHeading': 'Ce modèle est géoréférencé deux fois. IFClite l’a corrigé.',
   'properties.georef.doubleGeorefBody':
-    'La géométrie se trouve déjà aux coordonnées cartographiques (E {eastingValue} N {northingValue}), et cette IfcMapConversion répète le même décalage. ifc-lite place la géométrie là où elle se trouve déjà ; un outil qui appliquerait la conversion en plus placerait le modèle à {displacement}.',
+    'La géométrie se trouve déjà aux coordonnées cartographiques (E {eastingValue} N {northingValue}), et cette IfcMapConversion répète le même décalage. IFClite place la géométrie là où elle se trouve déjà ; un outil qui appliquerait la conversion en plus placerait le modèle à {displacement}.',
   'properties.georef.rotationOverrideNote':
     'Ce fichier définit également une rotation cartographique incompatible avec ses propres coordonnées ; le modèle est donc placé aligné sur la grille. Vérifiez l’orientation et réglez manuellement la rotation du modèle en coordonnées cartographiques si elle semble incorrecte.',
   'properties.georef.distanceUnknown': 'une distance inconnue',
@@ -71,7 +71,7 @@ export const georeferencingFr = {
   'properties.georef.rawValuesSiteAnchorFix': 'Les valeurs du fichier sont affichées ci-dessous telles quelles. Corrigez le placement de l’IfcSite dans l’outil auteur pour qu’il utilise l’unité de longueur du fichier ; aucune modification de l’IfcMapConversion ici ne peut exprimer cette correction.',
   'properties.georef.correctionOffsets': 'réglez Eastings et Northings sur 0',
   'properties.georef.siteAnchorUnitNote':
-    'Le placement de son IfcSite écrit ces coordonnées dans l’unité de la carte au lieu de l’unité de longueur du fichier (facteur {ratio}) ; ifc-lite met donc l’ancrage du site à l’échelle.',
+    'Le placement de son IfcSite écrit ces coordonnées dans l’unité de la carte au lieu de l’unité de longueur du fichier (facteur {ratio}) ; IFClite met donc l’ancrage du site à l’échelle.',
   'properties.georef.siteAnchorHeightCorrected': 'Sa hauteur est corrigée de la même manière.',
   'properties.georef.siteAnchorHeightUncorrected': 'La hauteur de ce placement n’est pas corrigée ; vérifiez l’altitude.',
   'properties.georef.correctionAngle': 'réglez la rotation du modèle en coordonnées cartographiques sur 0',
@@ -79,8 +79,8 @@ export const georeferencingFr = {
   'properties.georef.rawValuesCorrection':
     'Les valeurs propres au fichier sont affichées ci-dessous exactement telles qu’elles ont été saisies. Il vaut la peine de corriger l’export à la source ; pour intégrer la correction ici, {edits}, puis utilisez Exporter en IFC (avec les modifications).',
   'properties.georef.rawValuesCorrectionFactor': {
-    one: 'Les valeurs propres au fichier sont affichées ci-dessous exactement telles qu’elles ont été saisies. Il vaut la peine de corriger l’export à la source ; pour intégrer la correction ici, {edits}, puis utilisez Exporter en IFC (avec les modifications). {factors} n’est pas modifiable dans ifc-lite ; réglez-le sur 1 dans l’outil de création, sinon le fichier exporté reste mis à l’échelle par ce facteur.',
-    other: 'Les valeurs propres au fichier sont affichées ci-dessous exactement telles qu’elles ont été saisies. Il vaut la peine de corriger l’export à la source ; pour intégrer la correction ici, {edits}, puis utilisez Exporter en IFC (avec les modifications). {factors} ne sont pas modifiables dans ifc-lite ; réglez-les sur 1 dans l’outil de création, sinon le fichier exporté reste mis à l’échelle par ces facteurs.',
+    one: 'Les valeurs propres au fichier sont affichées ci-dessous exactement telles qu’elles ont été saisies. Il vaut la peine de corriger l’export à la source ; pour intégrer la correction ici, {edits}, puis utilisez Exporter en IFC (avec les modifications). {factors} n’est pas modifiable dans IFClite ; réglez-le sur 1 dans l’outil de création, sinon le fichier exporté reste mis à l’échelle par ce facteur.',
+    other: 'Les valeurs propres au fichier sont affichées ci-dessous exactement telles qu’elles ont été saisies. Il vaut la peine de corriger l’export à la source ; pour intégrer la correction ici, {edits}, puis utilisez Exporter en IFC (avec les modifications). {factors} ne sont pas modifiables dans IFClite ; réglez-les sur 1 dans l’outil de création, sinon le fichier exporté reste mis à l’échelle par ces facteurs.',
   },
   'properties.georef.projectedCrsHeading': 'SRC projeté',
   'properties.georef.missingCrsNotice': 'Une opération de coordonnées existe, mais le SRC projeté est manquant.',
@@ -93,7 +93,7 @@ export const georeferencingFr = {
   'properties.georef.scaleCompensatedNote':
     'Selon le schéma IFC, IfcMapConversion.Scale (multiplié par le facteur IfcMapConversionScaled sur chaque axe) doit compenser la différence entre l’unité de longueur du projet et l’unité du SRC cartographique. Valeur actuelle de {attribute} = {authoredValue} ; valeur attendue ≈ {expectedValue}.',
   'properties.georef.scaleCompensatedDetail':
-    'ifc-lite compense et place la géométrie à 1× — aucune action n’est nécessaire ici, mais un outil qui suit strictement le schéma affichera ce fichier à {specEffectiveScale}× sa taille physique.',
+    'IFClite compense et place la géométrie à 1× — aucune action n’est nécessaire ici, mais un outil qui suit strictement le schéma affichera ce fichier à {specEffectiveScale}× sa taille physique.',
   'properties.georef.scaleUncompensatedDetail':
     'La géométrie est placée à {effectiveScale}× sa taille physique — ajustez {fixAttribute} pour corriger.',
   'properties.georef.scaleFixAttributeScale': 'Scale (ou MapUnit)',

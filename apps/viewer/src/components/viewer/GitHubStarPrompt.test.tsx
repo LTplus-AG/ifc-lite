@@ -16,7 +16,7 @@ const KEY = 'ifc-lite:github-star';
 const original = useViewerStore.getState();
 let now = 100;
 let callbacks: Set<() => void>;
-const invitation = () => document.querySelector('aside[aria-label="Enjoying IFC Lite?"]');
+const invitation = () => document.querySelector('aside[aria-label="Enjoying IFClite?"]');
 function tick(seconds: number, interact = true) {
   for (let i = 0; i < seconds; i++) {
     act(() => {

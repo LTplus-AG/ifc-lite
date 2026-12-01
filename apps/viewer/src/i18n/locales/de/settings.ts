@@ -29,7 +29,7 @@ export const settingsDe = {
   "settings.general.hoverTooltipsHint": "Name und Klasse eines Bauteils unter dem Zeiger anzeigen.",
   "settings.general.quantitiesTitle": "Mengen",
   "settings.general.updateEditedQuantities": "Mengen bearbeiteter Bauteile aktualisieren",
-  "settings.general.updateEditedQuantitiesHint": "Nach einer Formänderung an einer geladenen Wand, Decke, einem Dach, einer Stütze oder einem Träger die Basismengen aus der neuen Geometrie berechnen. Aus: Sie bleiben, wie die Datei sie enthält.",
+  "settings.general.updateEditedQuantitiesHint": "Nach einer Formänderung an einer geladenen Wand, Decke, einem Dach, einer Stütze oder einem Träger die Basismengen aus der neuen Geometrie berechnen. Aus: Die Mengen bleiben, wie die Datei sie enthält.",
   "settings.display.navigationTitle": "Navigation",
   "settings.display.navigationPreset": "Zeiger- und Mausradsteuerung",
   "settings.display.preset.default": "Standard",
@@ -64,12 +64,12 @@ export const settingsDe = {
   "settings.privacy.analyticsOptOut": "Produktanalyse deaktivieren",
   "settings.privacy.analyticsOptOutHint": "Stoppt Nutzungs- und Fehlerereignisse sowie die Zählung von Seitenaufrufen aus diesem Browser sofort. Ab dem nächsten Laden der Seite werden die Analyse-Skripte gar nicht mehr geladen.",
   "settings.privacy.learnMore": "Datenschutzleitfaden lesen",
-  "settings.privacy.toastDisclosure": "IFClite speichert ein Aktionsprotokoll auf Ihrem Gerät. Der gehostete Viewer sendet außerdem anonyme Produktanalysen, sofern Sie diese nicht in den Datenschutzeinstellungen deaktivieren.",
-  "settings.privacy.toastDisclosureStandalone": "Diese Seite sendet anonyme Produktanalysen. Zum Abmelden öffnen Sie im IFClite-Viewer Einstellungen → Datenschutz; der Datenschutzleitfaden erklärt, was gesendet wird.",
+  "settings.privacy.toastDisclosure": "IFClite speichert ein Aktionsprotokoll auf diesem Gerät. Der gehostete Viewer sendet außerdem anonyme Produktanalysen, sofern diese nicht in den Datenschutzeinstellungen deaktiviert sind.",
+  "settings.privacy.toastDisclosureStandalone": "Diese Seite sendet anonyme Produktanalysen. Zum Abmelden im IFClite-Viewer Einstellungen → Datenschutz öffnen; der Datenschutzleitfaden erklärt, was gesendet wird.",
   "settings.privacy.toastAction": "Datenschutzeinstellungen",
-  "settings.collaboration.identityTitle": "Ihre Identität",
+  "settings.collaboration.identityTitle": "Eigene Identität",
   "settings.collaboration.displayName": "Anzeigename",
-  "settings.collaboration.displayNameHint": "Wird anderen Personen in einer gemeinsamen Sitzung angezeigt.",
+  "settings.collaboration.displayNameHint": "Wird anderen Personen in einer geteilten Sitzung angezeigt.",
   "settings.collaboration.saveName": "Namen speichern",
-  "settings.collaboration.emptyName": "Geben Sie einen Anzeigenamen ein."
+  "settings.collaboration.emptyName": "Einen Anzeigenamen eingeben."
 } satisfies Catalogue;

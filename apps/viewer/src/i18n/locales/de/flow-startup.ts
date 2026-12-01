@@ -7,7 +7,7 @@ import type { Catalogue } from '../../registry';
 export const flowStartupDe = {
   "flowStartup.optIn": "Diesen Ablauf beim Start anbieten",
   "flowStartup.title": "Gespeicherten Ablauf öffnen?",
-  "flowStartup.description": "Öffnen Sie „{name}“, um Dateien zu wählen und Einstellungen zu prüfen. Klicken Sie anschließend auf „Ausführen“.",
+  "flowStartup.description": "„{name}“ öffnen, um Dateien zu wählen und Einstellungen zu prüfen. Anschließend auf „Ausführen“ klicken.",
   "flowStartup.open": "Ablauf öffnen",
   "flowStartup.skip": "Diese Sitzung überspringen",
   "flowStartup.disable": "Startabfrage deaktivieren",

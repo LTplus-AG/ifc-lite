@@ -17,7 +17,7 @@ export const validationEditorDe = {
   "validationEditor.ruleSetEditor.descriptionPlaceholder": "Beschreibung (optional)",
   "validationEditor.ruleSetEditor.descriptionAriaLabel": "Beschreibung des Regelsatzes",
   "validationEditor.ruleSetEditor.targets": "Zielmodelle",
-  "validationEditor.ruleSetEditor.emptyRulesHint": "Noch keine Regeln — fügen Sie zum Einstieg eine hinzu.",
+  "validationEditor.ruleSetEditor.emptyRulesHint": "Noch keine Regeln — zum Einstieg eine hinzufügen.",
   "validationEditor.ruleSetEditor.addRule": "Regel hinzufügen",
   "validationEditor.ruleCard.moveUp": "Regel „{name}“ nach oben verschieben",
   "validationEditor.ruleCard.moveDown": "Regel „{name}“ nach unten verschieben",
@@ -87,7 +87,7 @@ export const validationEditorDe = {
   "validationEditor.unit.unitPlaceholder": "mm",
   "validationEditor.unit.unitAriaLabel": "Erforderliche Einheit",
   "validationEditor.requirementText.ariaLabel": "Anforderung als Text",
-  "validationEditor.requirementText.memberPathReadOnly": "Ein Mitglied einer komplexen Eigenschaft hat keine Textform; bearbeiten Sie diese Anforderung mit den Feldern oben",
+  "validationEditor.requirementText.memberPathReadOnly": "Ein Mitglied einer komplexen Eigenschaft hat keine Textform; diese Anforderung mit den Feldern oben bearbeiten",
   "validationEditor.modelPicker.allModels": "Alle Modelle",
   "validationEditor.modelPicker.noFingerprintTitle": "Dieses Modell hat noch keinen stabilen Fingerabdruck und kann nicht als Ziel eines gespeicherten Regelsatzes dienen.",
   "validationEditor.modelPicker.notLoaded": {

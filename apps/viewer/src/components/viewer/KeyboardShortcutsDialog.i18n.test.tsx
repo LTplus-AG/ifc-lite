@@ -103,7 +103,7 @@ describe('KeyboardShortcutsDialog localization (#4918)', () => {
     assert.match(aboutText(), /Learn/);
     assert.match(aboutText(), /Drive from any LLM/);
     assert.match(aboutText(), /to toggle this panel/);
-    assert.match(aboutText(), /ifc-lite/);
+    assert.match(aboutText(), /IFClite/);
     assert.match(aboutText(), /v0\.0\.0-test/);
     assert.match(aboutText(), /GitHub/);
     assert.match(aboutText(), /Report issue/);

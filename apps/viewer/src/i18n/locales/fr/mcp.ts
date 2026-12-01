@@ -6,7 +6,7 @@ import type { Catalogue } from '../../registry';
 
 export const mcpFr = {
   "mcp.mcpLanding.documentTitle": "@ifc-lite/mcp — pilotez un IFC depuis n'importe quel LLM",
-  "mcp.mcpLanding.brand": "ifc-lite",
+  "mcp.mcpLanding.brand": "IFClite",
   "mcp.mcpLanding.navBadge": "/ mcp · {version}",
   "mcp.mcpLanding.navViewer": "Visionneuse",
   "mcp.mcpLanding.navInstall": "Installer",

@@ -6,7 +6,7 @@ import type { Catalogue } from '../../registry';
 
 export const workspaceMigrationDe = {
   'workspaceMigration.layout.title': 'Aktualisiertes Layout prüfen',
-  'workspaceMigration.layout.summary': 'Layoutänderungen zur Prüfung: {count}. Ihre gespeicherte Arbeit bleibt erhalten.',
+  'workspaceMigration.layout.summary': 'Layoutänderungen zur Prüfung: {count}. Die gespeicherte Arbeit bleibt erhalten.',
   'workspaceMigration.layout.showChanges': 'Änderungen anzeigen',
   'workspaceMigration.layout.hideChanges': 'Änderungen ausblenden',
   'workspaceMigration.layout.keep': 'Layout behalten',
@@ -28,7 +28,7 @@ export const workspaceMigrationDe = {
   'workspaceMigration.deepLink.copied': 'Link kopiert',
   'workspaceMigration.deepLink.copyFailed': 'Der Link konnte nicht kopiert werden.',
   'workspaceMigration.deepLink.failed': 'Das verlinkte Element konnte nicht geöffnet werden.',
-  'workspaceMigration.deepLink.busy': 'Warten Sie, bis die aktuelle Anfrage abgeschlossen ist, und öffnen Sie den Link dann erneut.',
+  'workspaceMigration.deepLink.busy': 'Bitte warten, bis die aktuelle Anfrage abgeschlossen ist, und den Link dann erneut öffnen.',
   'workspaceMigration.deepLink.unavailable': 'Das verlinkte Element ist in diesem Browser nicht verfügbar.',
   'workspaceMigration.deepLink.missingConversation': 'Diese gespeicherte Unterhaltung wurde in diesem Browser nicht gefunden.',
   'workspaceMigration.deepLink.missingReceipt': 'Dieser Anfragebeleg wurde in dieser Sitzung nicht gefunden.',

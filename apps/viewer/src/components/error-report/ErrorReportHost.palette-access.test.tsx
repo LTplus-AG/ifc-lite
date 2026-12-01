@@ -139,7 +139,7 @@ test('#8947 pending reference opens through invitation button and lost eligibili
   rememberReport('palette-recent');
   host = mountDestinations(<ErrorReportHost />);
   assert.equal(getReportPrompt()?.context.resumeReportId, 'palette-recent');
-  click(namedButton('Help improve IFC Lite'));
+  click(namedButton('Help improve IFClite'));
   await waitFor(() => document.body.textContent?.includes('palette-recent') ?? false);
   assert.equal(getReportPrompt()?.open, true);
   click(namedButton('Close')); await waitFor(() => getReportPrompt() === null);

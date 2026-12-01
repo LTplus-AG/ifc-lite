@@ -315,3 +315,19 @@ it('#12217 a composition whose overlay fails to parse leaves no dead model row',
   assert.deepEqual([...after.models.keys()], [], 'the failed placeholder is discarded, as for a single file');
   assert.deepEqual([...after.layerStack], []);
 });
+
+it('#12217 Retry of a failed guarded composition re-composes without the caller\'s one-shot guard', async () => {
+  let guardCalls = 0;
+  const guard = () => { guardCalls += 1; };
+  const badOverlay = new File(['{ not json'], 'overlay.ifcx', { type: 'application/json' });
+  await act(async () => hookApi!.loadFederatedIfcx([ifcxFile('base.ifcx'), badOverlay], guard));
+  assert.equal(guardCalls, 2);
+  const retry = useViewerStore.getState().lastLoadRetry;
+  assert.ok(retry, 'the failure offers Retry');
+
+  act(() => useViewerStore.getState().setError(null));
+  await act(async () => { retry(); await new Promise((resolve) => setTimeout(resolve, 50)); });
+
+  assert.equal(guardCalls, 2, 'the agent guard, written for the replaced scene, does not run on Retry');
+  assert.match(useViewerStore.getState().error ?? '', /Federated IFCX loading failed/, 'Retry re-composed the same stack');
+});

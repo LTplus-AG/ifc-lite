@@ -388,7 +388,9 @@ export function useIfcFederation(
     const guard = beforePrimaryReset && (() => {
       try { beforePrimaryReset(); } catch (error) { refusal = { error }; throw error; }
     });
-    await loadFile(files[0], { kind: 'primary' }, { ifcxOverlays: overlays, beforePrimaryReset: guard });
+    // A user's Retry re-composes the same files; the caller's one-shot guard described the scene it replaced.
+    const retryOperation = () => { loadFederatedIfcx(files).catch((error: unknown) => console.warn('[useIfc] composition retry refused:', error)); };
+    await loadFile(files[0], { kind: 'primary' }, { ifcxOverlays: overlays, beforePrimaryReset: guard, retryOperation });
     if (refusal) throw refusal.error;
   }, [loadFile]);
 

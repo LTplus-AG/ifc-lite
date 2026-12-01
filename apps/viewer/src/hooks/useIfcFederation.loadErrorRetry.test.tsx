@@ -94,7 +94,7 @@ describe('federated load-error retry (#5851 review, BLOCKER)', () => {
     await waitFor(() => useViewerStore.getState().error !== null, 'the federated retry reproduces the federated failure');
     assert.match(useViewerStore.getState().error ?? '', failure, 'retry replayed the FEDERATED add, not something else');
     assert.equal(staleRetryCalls, 0, 'the stale primary-load retry was overwritten, never called');
-    assert.equal(loadFileCalls, 1, 'the composition is one loadFile call; its Retry re-runs that load, not a new one');
+    assert.equal(loadFileCalls, 2, 'the failed composition and its Retry: each is one loadFile call, never the stale primary load');
   });
 
   it('addIfcxOverlays with no base model publishes a retry that re-runs the SAME overlay add, not loadFile', async () => {

@@ -18,11 +18,9 @@ export const BANNED = ['as-any', 'ts-ignore'];
 export const RATCHETED = ['any-type', 'as-unknown-as', 'catch-swallow', 'promise-swallow'];
 const CATEGORIES = [...BANNED, ...RATCHETED];
 
-// A swallow carrying this comment inside its handler is sanctioned and not counted. The handler is
-// an empty block or a bare `undefined`/`null`/`void 0`, so its text holds no strings to misread.
-const SANCTION_RE = /(?:\/\/|\/\*)\s*swallow-ok:[ \t]*[^\s*]/;
-// The whole-file opt-out is a pragma: it only works as a `//` comment before the first token.
-const NOCHECK_RE = /^\/\/\/?\s*@ts-nocheck(?=\s|$)/;
+// A swallow with this comment in its catch block or `.catch(...)` call is sanctioned and not counted. Anchored:
+// it is tested against one comment's text at a time.
+const SANCTION_RE = /^(?:\/{2,}|\/\*+)[\s*]*swallow-ok:[ \t]*[^\s*]/;
 
 const SOURCE_RE = /\.(?:[mc]?ts|tsx)$/;
 // Tests cast partial mocks and assert type errors on purpose (`@ts-expect-error`), so they are out of scope.
@@ -31,14 +29,26 @@ const EXCLUDED_RE = /\.d\.[mc]?ts$|\.(?:test|spec)\.(?:[mc]?ts|tsx)$|(?:^|\/)(?:
 export const isScanned = (path) => SOURCE_RE.test(path) && !EXCLUDED_RE.test(path);
 
 // Every category needs one of these words in the text; most files have none, and parsing is the cost.
-const MAYBE_HATCH_RE = /\bany\b|\bunknown\b|\bcatch\b|@ts-/;
+const MAYBE_HATCH_RE = /\bany\b|\bunknown\b|\bcatch\b|@ts-/i;
 const emptyCounts = () => Object.fromEntries(CATEGORIES.map((category) => [category, 0]));
 
 const unwrap = (node) => (ts.isParenthesizedExpression(node) ? unwrap(node.expression) : node);
-const outerOf = (node) => (ts.isParenthesizedExpression(node.parent) ? outerOf(node.parent) : node.parent);
+/** The outermost parenthesised wrapper of `node` (itself when unwrapped): `(x as unknown)`, `(any)`. */
+const topOf = (node) => (ts.isParenthesizedExpression(node.parent) || ts.isParenthesizedTypeNode(node.parent) ? topOf(node.parent) : node);
 const isAssertion = (node) => ts.isAsExpression(node) || ts.isTypeAssertionExpression(node);
-// `{}`, `{ /* comment */ }` and `{ ; }` all drop the error.
-const isEmptyBlock = (block) => block.statements.every((statement) => ts.isEmptyStatement(statement));
+// `{}`, `{ /* comment */ }`, `{ ; }` and `{ {} }` all drop the error.
+const isEmptyBlock = (block) => block.statements.every((statement) =>
+  (ts.isBlock(statement) ? isEmptyBlock(statement) : ts.isEmptyStatement(statement)));
+// `void` of a literal, a name, `this`/`true`/`false`/`null` or `-1`: nothing runs, the error is dropped.
+const VOID_KEYWORDS = new Set([ts.SyntaxKind.ThisKeyword, ts.SyntaxKind.TrueKeyword, ts.SyntaxKind.FalseKeyword, ts.SyntaxKind.NullKeyword]);
+const isInertOperand = (node) => ts.isLiteralExpression(node) || ts.isIdentifier(node) || VOID_KEYWORDS.has(node.kind)
+  || (ts.isPrefixUnaryExpression(node) && ts.isNumericLiteral(node.operand));
+/** The `catch` name in `p.catch(...)` or `p['catch'](...)`, else undefined. */
+function catchName(callee) {
+  if (ts.isPropertyAccessExpression(callee) && callee.name.text === 'catch') return callee.name;
+  const key = ts.isElementAccessExpression(callee) ? callee.argumentExpression : undefined;
+  return key && ts.isStringLiteralLike(key) && key.text === 'catch' ? key : undefined;
+}
 
 /** `() => {}`, `() => undefined`, `() => null`, `() => void 0`, or the function-expression forms. */
 function isSwallowingHandler(handler) {
@@ -48,7 +58,22 @@ function isSwallowingHandler(handler) {
   if (ts.isBlock(body)) return isEmptyBlock(body);
   return body.kind === ts.SyntaxKind.NullKeyword
     || (ts.isIdentifier(body) && body.text === 'undefined')
-    || (ts.isVoidExpression(body) && ts.isNumericLiteral(unwrap(body.expression)));
+    || (ts.isVoidExpression(body) && isInertOperand(unwrap(body.expression)));
+}
+
+/**
+ * Does `node`, from `start` on, hold a `swallow-ok:` comment? A comment there is trivia beside one of
+ * its tokens (trailing on the same line, else leading), so reading only those ranges never mistakes a
+ * string for one.
+ */
+function hasSanction(sourceFile, node, start) {
+  const { text } = sourceFile;
+  if (!text.slice(start, node.end).includes('swallow-ok')) return false;
+  const marks = (ranges) => (ranges ?? [])
+    .some(({ pos, end }) => pos >= start && end <= node.end && SANCTION_RE.test(text.slice(pos, end)));
+  const visit = (child) => marks(ts.getLeadingCommentRanges(text, child.pos))
+    || marks(ts.getTrailingCommentRanges(text, child.end)) || child.getChildren(sourceFile).some(visit);
+  return visit(node);
 }
 
 /** Count escape hatches in one source file; `sites` lists each one for diagnostics. */
@@ -62,30 +87,28 @@ export function scanSource(text, { path }) {
     counts[category]++;
     sites.push({ category, line: sourceFile.getLineAndCharacterOfPosition(pos).line + 1 });
   };
-  const sanctioned = (node) => SANCTION_RE.test(node.getText(sourceFile));
 
   // The parser records the `@ts-ignore` / `@ts-expect-error` directives tsc honours (`commentDirectives`
   // is internal; the self-test pins it, so a TypeScript upgrade that drops it fails there).
   for (const { type, range } of sourceFile.commentDirectives ?? []) {
     if (type === ts.CommentDirectiveType.Ignore) record('ts-ignore', range.pos);
   }
-  for (const { pos, end } of ts.getLeadingCommentRanges(text, 0) ?? []) {
-    if (NOCHECK_RE.test(text.slice(pos, end))) record('ts-ignore', pos);
-  }
+  // `@ts-nocheck` is a pragma the parser resolves into `checkJsDirective` (internal too, pinned the same way).
+  if (sourceFile.checkJsDirective?.enabled === false) record('ts-ignore', sourceFile.checkJsDirective.pos);
 
   const visit = (node) => {
     if (node.kind === ts.SyntaxKind.AnyKeyword) {
-      const { parent } = node;
+      const type = topOf(node);
       // `x as any` / `<any>x` is the banned form; every other written `any` is ratcheted.
-      record(isAssertion(parent) && parent.type === node ? 'as-any' : 'any-type', node.getStart(sourceFile));
-    } else if (isAssertion(node) && node.type.kind === ts.SyntaxKind.UnknownKeyword && isAssertion(outerOf(node))) {
-      record('as-unknown-as', outerOf(node).getStart(sourceFile));
-    } else if (ts.isCatchClause(node) && isEmptyBlock(node.block) && !sanctioned(node.block)) {
+      record(isAssertion(type.parent) && type.parent.type === type ? 'as-any' : 'any-type', node.getStart(sourceFile));
+    } else if (isAssertion(node) && node.type.kind === ts.SyntaxKind.UnknownKeyword && isAssertion(topOf(node).parent)) {
+      record('as-unknown-as', topOf(node).parent.getStart(sourceFile));
+    } else if (ts.isCatchClause(node) && isEmptyBlock(node.block) && !hasSanction(sourceFile, node.block, node.block.getStart(sourceFile))) {
       record('catch-swallow', node.getStart(sourceFile));
-    } else if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)
-      && node.expression.name.text === 'catch' && node.arguments.length === 1
-      && isSwallowingHandler(node.arguments[0]) && !sanctioned(node.arguments[0])) {
-      record('promise-swallow', node.expression.name.getStart(sourceFile));
+    } else if (ts.isCallExpression(node) && node.arguments.length === 1 && isSwallowingHandler(node.arguments[0])) {
+      const name = catchName(node.expression);
+      // Anywhere inside the parentheses: `.catch(() => undefined /* swallow-ok: ... */)` counts too.
+      if (name && !hasSanction(sourceFile, node, node.arguments.pos)) record('promise-swallow', name.getStart(sourceFile));
     }
     ts.forEachChild(node, visit);
   };

@@ -21,11 +21,11 @@
  * Totals that may only fall (scripts/ts-escape-hatch-baseline.json):
  *   any-type         any other written `any` (`: any`, `any[]`, `Record<string, any>`)
  *   as-unknown-as    `x as unknown as T`
- *   catch-swallow    `catch {}` whose block holds only comments or `;`
+ *   catch-swallow    `catch {}` whose block holds only comments, `;` or `{}`
  *   promise-swallow  `.catch(() => {})`, `.catch(() => undefined | null | void 0)`
  *
  * A swallow that is correct is marked with a `swallow-ok: <reason>` comment
- * inside the catch block or the handler, and is then not counted:
+ * inside the catch block or the `.catch(...)` parentheses, and is then not counted:
  *   } catch {
  *     // swallow-ok: storage is blocked in private mode; the value is optional
  *   }
@@ -34,8 +34,8 @@
  *   });
  *
  * NOT COUNTED: `any` inferred rather than written, `x as never as T`, `.catch(noop)` and other
- * named handlers, `.then(ok, () => {})`, and catch blocks that run code but
- * drop the error.
+ * named handlers, handlers returning another value (`() => false`), `.then(ok, () => {})`,
+ * and catch blocks that run code but drop the error.
  *
  * Report: pnpm ts-escape-hatches   Lock in a decrease: pnpm ts-escape-hatches:update
  */
@@ -53,7 +53,7 @@ const FIX = {
   'any-type': 'write the real type, or use `unknown` and narrow it with a type guard',
   'as-unknown-as': 'narrow with a type guard, or fix the source type (a `.d.ts` for an untyped module) instead of double-casting',
   'catch-swallow': 'log or rethrow the error; if dropping it is correct, put `// swallow-ok: <reason>` inside the catch block',
-  'promise-swallow': 'log or rethrow in the handler; if dropping it is correct, put the reason inside the handler: `() => { /* swallow-ok: <reason> */ }`',
+  'promise-swallow': 'log or rethrow in the handler; if dropping it is correct, put the reason inside the call: `.catch(() => { /* swallow-ok: <reason> */ })`',
 };
 
 function run() {
@@ -110,7 +110,12 @@ function run() {
   for (const { key: category, count, allowed } of baseline && !override ? regressions : []) {
     console.error(`${category}: baseline ${allowed}, current ${count} (+${count - allowed}). Fix: ${FIX[category]}.`);
     // Totals cannot say which site is new; a touched file whose count rose since the merge base can.
-    changed ??= changedFiles(root);
+    if (changed === undefined) {
+      changed = changedFiles(root);
+      if (changed.base?.fellBack) {
+        console.error(`  WARNING: no merge base with ${changed.base.wanted}; fell back to local ${describeBase(changed.base)}, which may be stale, so the sites below may include other changes.`);
+      }
+    }
     const rose = (path) => changed.changed.has(path) && files[path].counts[category] > (countsAtBase(path)?.[category] ?? 0);
     const touched = changed.error === undefined ? sitesOf(category, rose) : [];
     if (touched.length) {

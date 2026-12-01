@@ -20,12 +20,13 @@ test('#12211 `as any` is banned; every other written `any` is ratcheted', () => 
   const counts = scan(`
     const a = value as any;
     const b = <any>value;
+    const p = value as (any);
     const c = value as any[];
     function f(x: any): Record<string, any> { return x; }
     // value as any, in a comment
     const s = 'value as any: any';
   `);
-  assert.equal(counts['as-any'], 2);
+  assert.equal(counts['as-any'], 3);
   assert.equal(counts['any-type'], 3);
 });
 
@@ -49,6 +50,11 @@ test('#12211 @ts-ignore and @ts-nocheck count only where TypeScript reads them; 
     }
   `);
   assert.equal(counts['ts-ignore'], 4);
+  // The pragma is case-insensitive and takes a trailing reason; a lookalike name is not it.
+  for (const [header, expected] of [['// @ts-NoCheck', 1], ['// @ts-nocheck: legacy', 1], ['// licence\n// @ts-nocheck', 1],
+    ['// @ts-nocheck-foo', 0], ['/* @ts-nocheck */', 0]]) {
+    assert.equal(scan(`${header}\nexport const n = 1;`)['ts-ignore'], expected, header);
+  }
   // JSX text is not a comment, even when it reads like one.
   assert.equal(scan('const el = <pre>// @ts-ignore</pre>;\nconst t = `/* @ts-ignore */`;', 'apps/viewer/src/a.tsx')['ts-ignore'], 0);
 });
@@ -78,8 +84,17 @@ test('#12211 empty and comment-only catch blocks count; a swallow-ok reason sanc
     try { a(); } catch { // swallow-ok:
     }
     try { a(); } catch { ; }
+    try { a(); } catch { {} }
+    try { a(); } catch { /// swallow-ok: triple slash
+    }
+    try { a(); } catch { /** swallow-ok: doc style */ }
+    try { a(); } catch {
+      /*
+       * swallow-ok: multi-line block
+       */
+    }
   `);
-  assert.equal(counts['catch-swallow'], 6);
+  assert.equal(counts['catch-swallow'], 7);
 });
 
 test('#12211 promise handlers that drop the rejection count; named and working handlers do not', () => {
@@ -89,6 +104,16 @@ test('#12211 promise handlers that drop the rejection count; named and working h
     p.catch((_error) => null);
     p.catch(function () {});
     p.catch(() => void 0);
+    p.catch(() => void undefined);
+    p.catch(() => void true);
+    p.catch(() => void 'x');
+    p.catch(() => void 0n);
+    p.catch(() => void -1);
+    p.catch(() => void this);
+    p.catch(() => void log(error));
+    p.catch(() => undefined /* swallow-ok: after the body, still inside the call */);
+    p.catch(() => void '// swallow-ok: a string is not a comment');
+    p['catch'](() => {});
     p.catch(() => { /* gone */ });
     p.catch(log);
     p.catch((error) => { log(error); });
@@ -97,7 +122,7 @@ test('#12211 promise handlers that drop the rejection count; named and working h
     });
     p.catch(() => /* swallow-ok: probe only */ undefined);
   `);
-  assert.equal(counts['promise-swallow'], 6);
+  assert.equal(counts['promise-swallow'], 14);
 });
 
 test('#12211 TSX parses as JSX, and files with no candidate word are skipped', () => {

@@ -2,4 +2,4 @@
 '@ifc-lite/renderer': patch
 ---
 
-Released-scene device recovery now fences its instanced membership from the moment it captures it. A template removal, reshape or `clear()` while the replacement GPU device initializes no longer lets the rebuild restage a removed model and report the scene ready. A `clear()` while the recovery module loads now re-checks whether the scene is still released, so the backing is no longer replayed onto the new content.
+Released-scene device recovery now reads the instanced membership to restore after the replacement GPU device initializes, so a template removal or reshape in that window is applied and a removed model is no longer restaged. A `clear()` in that window fails the attempt. A `clear()` while the recovery module loads now re-checks whether the scene is still released, so the backing is no longer replayed onto the new content.

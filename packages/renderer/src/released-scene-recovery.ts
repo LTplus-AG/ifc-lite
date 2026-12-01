@@ -59,12 +59,16 @@ export async function recoverReleasedScene(
   // From now on the scene's reshapes keep the released template membership (`released-template-membership.ts`).
   (scene as unknown as { releasedMembership?: typeof releasedMembershipHooks }).releasedMembership = releasedMembershipHooks;
   // The scene's content epoch right after this recovery's reset: a clear() or reshape during the rebuild
-  // replaces the content it restores (same object, device and init), so the rebuild is stale.
+  // replaces the content it restores (same object, device and init), so the rebuild is stale. Before the
+  // reset, only a clear() (new content) is: the membership hooks apply a removal or reshape to the kept set.
   let contentAt: number | undefined, membershipAt: number | undefined;
   const contentEpoch = () => (scene as unknown as { replayEpoch: number }).replayEpoch;
+  const clearEpoch = () => (scene as unknown as { clearEpoch: number }).clearEpoch;
+  const clearedAt = clearEpoch();
   const current = () => generation === host.initGeneration && !host.destroyed
-    && host.deviceLossSequence === lossSequence && host.scene === scene && (contentAt === undefined || contentEpoch() === contentAt)
-    && releasedMembershipRevision(scene) === membershipAt;
+    && host.deviceLossSequence === lossSequence && host.scene === scene && clearEpoch() === clearedAt
+    && (contentAt === undefined || contentEpoch() === contentAt)
+    && (membershipAt === undefined || releasedMembershipRevision(scene) === membershipAt);
   const failed = (error?: unknown): DeviceRecoveryResult => {
     if (!ownsLifecycle(host, generation)) return { ok: false, reason: 'renderer-destroyed', superseded: true };
     host.deviceLost = true; host.ready = false;
@@ -86,12 +90,11 @@ export async function recoverReleasedScene(
   const pointCloudOptions = host.pointCloudRenderer?.getOptions() ?? host.recovery.pointCloudOptions;
   host.recovery.pointCloudOptions = pointCloudOptions ?? null;
   try {
-    // Captured before the discard empties the template list: the rebuild restores exactly this membership.
-    // An unsuccessful attempt already reset the templates, so a retry keeps the pre-loss set, as every
-    // reshape since has updated it (`released-template-membership.ts`); a clear() (new content) drops it.
-    const instancedModelIndices = new Set(keptReleasedMembership(scene) ?? scene.getInstancedModelIndices());
-    keepReleasedMembership(scene, instancedModelIndices);
-    membershipAt = releasedMembershipRevision(scene); // before any await: a change while the replacement device initializes makes the set stale
+    // Kept before the discard empties the template list: the rebuild restores this membership, as every
+    // removal or reshape since has updated it (`released-template-membership.ts`), so it is read back only
+    // after the awaits below. An unsuccessful attempt already reset the templates, so a retry keeps the
+    // pre-loss set; a clear() (new content) drops it.
+    keepReleasedMembership(scene, keptReleasedMembership(scene) ?? scene.getInstancedModelIndices());
     scene.discardGpuResourcesForRecovery();
     host.teardown(false);
     host.device = new WebGPUDevice();
@@ -108,9 +111,11 @@ export async function recoverReleasedScene(
       scene.setQuantizedBatches(quantized);
       pipeline = host.pipeline;
     }
+    const instancedModelIndices: ReadonlySet<number> = new Set(keptReleasedMembership(scene));
     // Placements, ids and per-model translations stay; every GPU-derived flat and instanced piece goes.
     scene.resetReleasedForRebuild();
     contentAt = contentEpoch();
+    membershipAt = releasedMembershipRevision(scene); // a template removal or reshape during the rebuild makes it stale
     const whole = await rebuild({ device: host.device.getDevice(), pipeline, scene, instancedModelIndices, isCurrent: current, requestRender: () => host.requestRender() });
     if (superseded()) return invalidated();
     if (!current() || !whole) return failed(new Error(whole ? 'Released scene rebuild was superseded' : 'Released scene rebuild was incomplete'));

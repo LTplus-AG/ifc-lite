@@ -226,24 +226,32 @@ describe('released scene device recovery (#10264)', () => {
     assert.deepEqual(restaged, [0]);
   });
 
-  for (const change of ['removal', 'clear'] as const) {
-    it(`#10937 a template ${change} while the replacement device initializes: the captured membership is stale, so no restage and no readiness`, async () => {
+  for (const change of ['removal', 'reshape', 'clear'] as const) {
+    it(`#10937 a ${change} while the replacement device initializes`, async () => {
       const { renderer } = lostReleasedRenderer();
       const scene = renderer.getScene();
       (scene as unknown as { getInstancedModelIndices: () => number[] }).getInstancedModelIndices = () => [0, 2];
       const init = renderer['initOnce'];
       const replacement = gate();
       renderer['initOnce'] = async (generation: number) => { await replacement.wait(); return init(generation); };
-      let rebuilds = 0;
-      renderer.setReleasedSceneRebuild(async () => { rebuilds++; return true; });
+      const seen: number[][] = [];
+      renderer.setReleasedSceneRebuild(async (context) => { seen.push([...context.instancedModelIndices].sort()); return context.isCurrent(); });
       const recovering = renderer.recoverDevice();
-      await replacement.arrived; // membership captured, the replacement device not yet up
-      if (change === 'removal') scene.removeInstancedTemplatesForModel(2); else scene.clear();
+      await replacement.arrived; // membership kept, the replacement device not yet up
+      if (change === 'removal') scene.removeInstancedTemplatesForModel(2);
+      else if (change === 'reshape') (scene as unknown as { clearFlatGeometryForRebuild(g: unknown[], present: ReadonlySet<number>): void }).clearFlatGeometryForRebuild([], new Set([0])); // model 2 hidden
+      else scene.clear();
       replacement.open();
       const result = await recovering;
-      assert.equal(result.ok, false, 'the recovery over the stale membership fails');
-      assert.equal(rebuilds, 0, 'nothing is restaged from the stale set, model 2 least of all');
-      assert.equal(renderer.isReady(), false, 'never published ready');
+      if (change === 'clear') {
+        assert.equal(result.ok, false, 'new content: the released recovery is stale');
+        assert.deepStrictEqual(seen, [], 'nothing is restaged onto it');
+        assert.equal(renderer.isReady(), false, 'never published ready');
+      } else {
+        // Failing here would send the retry to the ordinary CPU restore, which uploads the released templates empty.
+        assert.equal(result.ok, true, 'the released rebuild goes on over the updated membership');
+        assert.deepStrictEqual(seen, [[0]], 'model 2 is never restaged');
+      }
     });
   }
 

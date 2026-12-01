@@ -25,3 +25,11 @@ it('a LandXML model loaded under an assumed unit reopens with that unit; a decla
   const declared = captureReplacedScene(new Map([['terrain', landXml({ linearUnit: 'meter', assumed: false })]]));
   assert.equal(declared?.[0].options.assumedLinearUnit, undefined);
 });
+
+it('a LandXML model reopens under the georeference assumptions it applied, not the standing settings', () => {
+  const model = { ...landXml({ linearUnit: 'meter', assumed: false }), landXmlAssumptionsApplied: ['sharedVerticalDatum'] } as unknown as FederatedModel;
+  assert.deepEqual(captureReplacedScene(new Map([['terrain', model]]))?.[0].options.landXmlAssumptions, { sharedVerticalDatum: true, epsgFromName: false });
+  const none = landXml({ linearUnit: 'meter', assumed: false });
+  assert.deepEqual(captureReplacedScene(new Map([['terrain', none]]))?.[0].options.landXmlAssumptions, { sharedVerticalDatum: false, epsgFromName: false },
+    'an explicit empty set, so the standing settings do not stand in for it');
+});

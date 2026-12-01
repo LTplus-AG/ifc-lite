@@ -42,7 +42,7 @@ interface ReplacedModel {
   source: ModelSource;
   sourceTag?: SourceTag;
   /** The load options that made the model what it was: its file handle (Refresh), a capture's placement, the kernel. */
-  options: Pick<ModelLoadOptions, 'sourceHandle' | 'exactKernel' | 'gaussianPlacement' | 'gaussianUpAxis' | 'gaussianAttribution' | 'assumedLinearUnit'>;
+  options: Pick<ModelLoadOptions, 'sourceHandle' | 'exactKernel' | 'gaussianPlacement' | 'gaussianUpAxis' | 'gaussianAttribution' | 'assumedLinearUnit' | 'landXmlAssumptions'>;
 }
 
 /** The loaded models a primary reset cleared, primary (lowest id range) first. */
@@ -73,6 +73,11 @@ export function captureReplacedScene(models: ReadonlyMap<string, FederatedModel>
         ...(capture?.placementOrigin === 'explicit' ? { gaussianPlacement: [...(capture.sourcePlacement ?? capture.placement)] } : {}),
         // A LandXML source with no declared <Units> loaded under the unit the user chose (#5175): replay it.
         ...(model.landXmlDocument?.units?.assumed ? { assumedLinearUnit: model.landXmlDocument.units.linearUnit } : {}),
+        // And under exactly the georeference assumptions it applied, not whatever the standing settings say now.
+        ...(model.landXmlDocument ? { landXmlAssumptions: {
+          sharedVerticalDatum: model.landXmlAssumptionsApplied?.includes('sharedVerticalDatum') ?? false,
+          epsgFromName: model.landXmlAssumptionsApplied?.includes('epsgFromName') ?? false,
+        } } : {}),
       },
     };
   });

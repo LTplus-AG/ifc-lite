@@ -38,7 +38,7 @@ export const rhinoExportDe = {
   'rhinoExport.instancingHint': 'Wiederholte Geometrie einmal als Blockdefinition mit Instanzen schreiben.',
   'rhinoExport.includeSpacesLabel': 'Räume einschließen',
   'rhinoExport.includeSpacesHint': 'IfcSpace-Objekte kommen auf eine ausgeblendete Ebene.',
-  'rhinoExport.visibleOnlyLabel': 'Nur sichtbare Elemente',
+  'rhinoExport.visibleOnlyLabel': 'Nur sichtbare Bauteile',
   'rhinoExport.visibleOnlyHint': 'Lässt weg, was im Viewer ausgeblendet oder durch Isolieren verborgen ist.',
   'rhinoExport.progress.scene': 'Szene wird aufgebaut...',
   'rhinoExport.progress.objects': 'Objekte werden geschrieben: {done} von {total}',
@@ -46,7 +46,7 @@ export const rhinoExportDe = {
   'rhinoExport.stopButton': 'Stopp',
   'rhinoExport.noSourceTitle': 'Keine Quelle verfügbar',
   'rhinoExport.noSourceDescription':
-    'Der Rhino-Export braucht die ursprüngliche .ifc- oder .ifczip-Datei. Öffnen Sie das Modell erneut vom Datenträger.',
+    'Der Rhino-Export braucht die ursprüngliche .ifc- oder .ifczip-Datei. Das Modell erneut vom Datenträger öffnen.',
   'rhinoExport.successTitle': 'Erfolg',
   'rhinoExport.errorTitle': 'Fehler',
   'rhinoExport.exportedMessage': 'Rhino .3dm exportiert ({sizeKb} KB)',

@@ -36,6 +36,6 @@ export const profileSectionDe = {
   'profileSection.inspector.title': 'Profil',
   'profileSection.inspector.unavailable': 'Das Profil kann bei einem Bauteil geändert werden, das direkt aus einem Querschnitt erzeugt wurde',
   'profileSection.inspector.dimsNote': 'Die Größe eines Rechtecks wird unter Abmessungen festgelegt',
-  'profileSection.inspector.outerSize': 'Die Außengröße folgt dem Querschnitt: Ändern Sie sie unter Profil',
+  'profileSection.inspector.outerSize': 'Die Außengröße folgt dem Querschnitt: unter Profil ändern',
   'profileSection.inspector.edit': 'Profil ändern',
 } satisfies Catalogue;

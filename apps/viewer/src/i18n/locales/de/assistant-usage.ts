@@ -10,5 +10,5 @@ export const assistantUsageDe = {
   "assistantUsage.freeRemaining": "Verbleibende kostenlose Anfragen: {remaining} von {limit}",
   "assistantUsage.freeChecking": "Verbleibende kostenlose Anfragen: werden geprüft…",
   "assistantUsage.freeUnknown": "Verbleibende kostenlose Anfragen: unbekannt",
-  "assistantUsage.budgetExhausted": "Das Anfragebudget dieser Unterhaltung ist aufgebraucht. Aktualisieren Sie die Belege, um eine neue Unterhaltung zu beginnen.",
+  "assistantUsage.budgetExhausted": "Das Anfragebudget dieser Unterhaltung ist aufgebraucht. Die Nachweise aktualisieren, um eine neue Unterhaltung zu beginnen.",
 } satisfies Catalogue;

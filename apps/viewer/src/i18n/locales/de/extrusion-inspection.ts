@@ -6,7 +6,7 @@ import type { Catalogue } from '../../registry';
 
 export const extrusionInspectionDe = {
   'properties.extrusion.heading': 'Erfasste Extrusionsquellen',
-  'properties.extrusion.sourceNote': 'Exakte IFC-Profil- und Extrusionsparameter. Tiefe, Radius und Umfang verwenden Meter oder Ihre gewählte Einheit; Profilkoordinaten und Verschiebungen der Koordinatensysteme bleiben in Metern. Profile sind Quellgeometrie vor Platzierung, Öffnungen und anderen Schnitten.',
+  'properties.extrusion.sourceNote': 'Exakte IFC-Profil- und Extrusionsparameter. Tiefe, Radius und Umfang verwenden Meter oder die gewählte Einheit; Profilkoordinaten und Verschiebungen der Koordinatensysteme bleiben in Metern. Profile sind Quellgeometrie vor Platzierung, Öffnungen und anderen Schnitten.',
   'properties.extrusion.loading': 'Ausgewählte Extrusionsquellen werden gelesen …',
   'properties.extrusion.solid': 'IfcExtrudedAreaSolid #{id}',
   'properties.extrusion.status': 'Status',

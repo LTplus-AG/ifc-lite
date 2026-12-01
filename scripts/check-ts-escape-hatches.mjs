@@ -37,6 +37,9 @@
  * named handlers, handlers returning another value (`() => false`), `.then(ok, () => {})`,
  * and catch blocks that run code but drop the error.
  *
+ * Not a check-lint-ratchets.mjs row: it bans as well as ratchets, and oxlint has no rule for
+ * `as unknown as` or swallowing `.catch` handlers.
+ *
  * Report: pnpm ts-escape-hatches   Lock in a decrease: pnpm ts-escape-hatches:update
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -94,7 +97,7 @@ function run() {
   if (!baseline && !values.update) throw new Error('Missing scripts/ts-escape-hatch-baseline.json; generate it with --update');
   if (baseline && (baseline.version !== 1 || !baseline.totals || Object.values(baseline.totals)
     .some((count) => !Number.isSafeInteger(count) || count < 0))) throw new Error('Invalid TS escape-hatch baseline (expected version 1 and nonnegative integer totals)');
-  const override = values.update && values['allow-increase'];
+  const override = values['allow-increase'];
   // A category missing from the baseline is allowed 0; one only the baseline has reads as a fall.
   const ratcheted = Object.fromEntries(RATCHETED.map((category) => [category, totals[category]]));
   const { regressions, improvements } = compareToBaseline(ratcheted, baseline?.totals ?? {});

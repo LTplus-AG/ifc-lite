@@ -1,5 +1,18 @@
 # @ifc-lite/viewer
 
+## 7.5.0
+
+### Minor Changes
+
+- [#12172](https://github.com/LTplus-AG/ifc-lite/pull/12172) [`275e5e6`](https://github.com/LTplus-AG/ifc-lite/commit/275e5e6928ac3b156d0987f609e029ce4741fabc) Thanks [@louistrue](https://github.com/louistrue)! - Host protocol 2.1: a host page that reloads no longer loses the viewer's events from the gap before its new hello (in browsers that never report a port closing, the viewer posted them to the old page's dead port). New capability `connection.resume`: a hello with `resume` gets the viewer's `stream` and numbered events (`seq`); the viewer keeps the last 64 events it posted, and a hello that names the point its previous page reached (`resume: { stream, seq }`) gets the newer ones again, each once, filtered by its `wants`. `connectViewer` always asks for numbering, takes `resumeFrom`, drops an event it already read, and exposes `ViewerConnection.resumePoint` for the page to keep across a reload. A host that does not ask sees no new members, so 2.0 hosts are unchanged. The package exports `createEventLog`, `readResume`, `MAX_RESUME_EVENTS` and the `ResumePoint` type ([#12106](https://github.com/LTplus-AG/ifc-lite/issues/12106)).
+
+### Patch Changes
+
+- Updated dependencies [[`fd38ecf`](https://github.com/LTplus-AG/ifc-lite/commit/fd38ecf0965f47b7e4e388e66597674aa6f5fd97), [`275e5e6`](https://github.com/LTplus-AG/ifc-lite/commit/275e5e6928ac3b156d0987f609e029ce4741fabc)]:
+  - @ifc-lite/wasm@14.1.1
+  - @ifc-lite/host-protocol@2.1.0
+  - @ifc-lite/diff@0.13.8
+
 ## 7.4.0
 
 ### Minor Changes

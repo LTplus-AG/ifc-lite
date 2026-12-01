@@ -255,7 +255,7 @@ impl MapConversion {
 
 impl Skeleton {
     pub fn new(project: SkeletonRoot, site: SkeletonRoot, building: SkeletonRoot) -> Self {
-        Self { project, site, building, true_north: None, map_conversion: None, application: None, file_name: None }
+        Self { project, site, building, true_north: None, map_conversion: None, site_placement: None, application: None, file_name: None }
     }
 
     pub fn with_application(mut self, application: ExportingApplication) -> Self {
@@ -275,6 +275,11 @@ impl Skeleton {
 
     pub fn with_map_conversion(mut self, map_conversion: MapConversion) -> Self {
         self.map_conversion = Some(map_conversion);
+        self
+    }
+
+    pub fn with_site_placement(mut self, site_placement: [[f64; 4]; 4]) -> Self {
+        self.site_placement = Some(site_placement);
         self
     }
 }
@@ -311,10 +316,10 @@ mod tests {
         assert_eq!((m.crs_name.as_str(), m.eastings, m.northings, m.orthogonal_height), ("EPSG:2056", 1.0, 2.0, 3.0));
         assert_eq!((m.map_unit, m.x_axis_abscissa, m.x_axis_ordinate, m.scale), (MapUnit::Foot, 0.0, 1.0, Some(0.5)));
         let root = |n: u128, name: &str| SkeletonRoot::new(GlobalId(n)).with_name(name);
-        let s = Skeleton::new(root(1, "P"), root(2, "S"), root(3, "B")).with_true_north([0.0, 1.0]).with_map_conversion(m);
+        let s = Skeleton::new(root(1, "P"), root(2, "S"), root(3, "B")).with_true_north([0.0, 1.0]).with_map_conversion(m).with_site_placement(IDENTITY);
         let roots = [&s.project, &s.site, &s.building].map(|r| (r.global_id, r.name.clone().unwrap()));
         assert_eq!(roots, [(GlobalId(1), "P".into()), (GlobalId(2), "S".into()), (GlobalId(3), "B".into())]);
-        assert_eq!(s.true_north, Some([0.0, 1.0]));
+        assert_eq!((s.true_north, s.site_placement), (Some([0.0, 1.0]), Some(IDENTITY)));
         assert_eq!(s.map_conversion.as_ref().map(|m| (m.crs_name.as_str(), m.scale)), Some(("EPSG:2056", Some(0.5))));
         let r = Refusal::new(ObjectRef::Id(1), "r");
         assert_eq!((&r.object, r.reason.as_str()), (&ObjectRef::Id(1), "r"));

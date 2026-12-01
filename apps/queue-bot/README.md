@@ -197,6 +197,69 @@ The sweep also covers the staging namespace the tree builder uses: `queue/main/`
 - Batches with more than one PR (C-8). `recordMerge` handles a partly merged batch, but `plan` would rebuild it, which is safe but wasteful.
 - Commands (C-6), decision timeouts beyond admission (C-7), and the train (C-9).
 
+## Runtime
+
+The Cloudflare side (build plan D-2, D-5, D-6, D-8, D-9). Nothing is deployed: `wrangler.toml` holds placeholders and `.github/workflows/queue-bot-deploy.yml` stays inert until the repository variable `QUEUE_BOT_DEPLOY_ENABLED` is `true`.
+
+| Module | What it does |
+|---|---|
+| `src/github/read-world.ts`, `read-world-query.ts` | Builds a `World`: `main` and its tree, `.github/queue-bot.yml` at that sha, one paginated GraphQL query for labelled PRs (plus batch PRs by number and the control issue), refs under `queue/main/` and `queue-build/main/`, Actions runs and jobs for batches under test, and the switches. About 10 requests on a quiet repo, most of them 304s. Also fills `PrState.grokCommits`, `PrState.workflowApproval` and `Command.prHeadSha`, and skips bot comments (including its own replies) as commands. |
+| `src/github/apply.ts`, `apply-types.ts`, `apply-recover.ts` | Executes planner actions through `tree-builder.ts` and `merge.ts`, plus `label` and `comment`. Keys each mutating action `(batchId, pr, headSha, kind)`, and a command reply by the comment it answers. `shadow` actions are logged, never executed. Outcomes come back as memory effects that go through the core reducers. A tree mismatch, `main` moving, or an unknown merge outcome sets a safety pause. |
+| `src/runtime/tick.ts`, `state.ts` | One tick: finish an interrupted journal, read, `step`, journal the prepared actions, apply them one at a time, persist. |
+| `src/runtime/queue-do.ts` | Durable Object `queue:main`: alarm tick (60 s idle, 5 s while work is pending), single flight, `/control` under the same lock. |
+| `src/runtime/worker.ts`, `auth.ts`, `status-page.ts`, `control.ts` | Routes `/webhook`, `/status`, `/control`, `/healthz`. |
+| `src/runtime/telemetry.ts`, `migrations/` | D1 tables `ticks`, `ci_runs`, `decisions`, `ejections`, `merges`, `grok_events`. |
+
+### Switches, fail-safe
+
+- `QUEUE_ENABLED` (repo variable): only `true` enables mutations. Missing or unreadable means report-only (shadow).
+- `GROK_BOT_KILL_SWITCH` (repo variable): `off` lets Grok traffic through, `on` blocks it, and anything else, including an unreadable value, is `unknown`. An open `grok-bot:halt` item counts as `on`.
+- `GROK_MANAGER_ENABLED` (Worker variable): anything but `true` forces the kill switch on inside the Worker. `/control grok-halt` does the same until a maintainer sends `grok-enable`.
+- `/status` reports `grokManagerEnabled: true` only when all of these hold: the Worker flag is `true`, Grok is not halted through `/control`, the last tick succeeded less than 10 minutes ago, and that tick read the kill switch as `off`. `scripts/grok-bot/check-kill-switch.sh` reads this field.
+
+### Which head a comment was made on
+
+Each `/queue` comment reaches `World.commands` once, through a cursor in DO storage. The first boot starts the cursor at that moment, so older comments are never replayed.
+
+`Command.prHeadSha` and `WorkflowApproval.atHeadSha` bind a comment to a head only if the comment is newer than the head's push. The push time comes from the earliest check suite on that commit, which GitHub creates and the author cannot backdate. Commit dates can be backdated, so they are not used. When there is no check suite yet, the head is unknown: `prHeadSha` is null and the approval does not count.
+
+### Crash safety
+
+A tick writes a journal to DO storage before its first side effect and after each one. The journal holds the stepped memory and every prepared action with its state. A restart finishes the journal before it reads GitHub again:
+
+- `pending` actions run.
+- A `started` action is recovered:
+  - A merge is checked on GitHub. If it landed with the tested tree, it is recorded. If it never landed and nothing moved, it is resent once through the checked path. Anything else pauses the queue and pages.
+  - A build deletes its half-built refs and runs again.
+  - A rerun request is not repeated.
+- A ledger of finished keys, kept for 7 days, stops a later tick from repeating a mutating action.
+
+### Routes
+
+- `POST /webhook` verifies `X-Hub-Signature-256` in constant time. It returns 401 on a bad signature and 503 without a secret. A verified delivery is queued as a pointer (event, action, PR number) and pokes the object. Webhooks only make the next tick come sooner, and a tick always reads GitHub itself.
+- `GET /status` serves JSON by default and HTML when the request accepts `text/html`.
+- `POST /control` takes a bearer token from `CONTROL_TOKENS` (`name:token` pairs, tokens of at least 32 characters). The verbs are `status`, `tick`, `hold`, `release`, `priority`, `decide`, `pause`, `resume`, `grok-halt` and `grok-enable`. There is no merge verb. `resume` lifts the manual pause. `{"command": "resume", "scope": "safety"}` is the explicit human lift of a safety pause, and it adopts the current `main`. `retry` and `train` return 501 until C-5 and C-9 land. A token whose name starts with `grok` may only hold, release, set priority, decide and read status, and only while `grokManagerEnabled` is true.
+
+### Not yet built
+
+- The relay to Grok Bot (D-7). `emitEvent` and `requestDecision` are recorded in D1 with `relayed = 0`.
+- Log excerpts for classification. Jobs carry the failed step and the log URL.
+- The nightly export of the decision log to a `queue-log` branch. See the TODO in `src/runtime/telemetry.ts`.
+
+### First sandbox deploy (needs a maintainer)
+
+1. The GitHub App exists: `ltplus-queue-bot` (App ID 6010683, bot login `ltplus-queue-bot[bot]`), installed on `LTplus-AG/grok-queue-sandbox` only (installation 187912239). Both are already in `[env.sandbox.vars]`. Its webhook is inactive and subscribes to no events yet.
+2. Run `wrangler d1 create queue-bot-sandbox` and put the id into `database_id`. Then run `wrangler queues create queue-bot-sandbox-webhooks`.
+3. Run `wrangler secret put <NAME> --env sandbox` for `GITHUB_APP_PRIVATE_KEY`, `GITHUB_WEBHOOK_SECRET`, `CONTROL_TOKENS` and later `GROK_RELAY_TOKEN`.
+4. Create the GitHub environment `queue-bot-sandbox` with a required reviewer, the secret `CLOUDFLARE_API_TOKEN` and the variable `CLOUDFLARE_ACCOUNT_ID`. Set the repository variable `QUEUE_BOT_DEPLOY_ENABLED=true`, then dispatch the workflow with `target=sandbox`.
+5. Activate the App's webhook. Point it at `https://queue-bot-sandbox.<subdomain>.workers.dev/webhook`, use the same secret as `GITHUB_WEBHOOK_SECRET`, and subscribe to pull request, pull request review (and review thread), issue comment, check run, check suite, workflow run and push events.
+
+Keep `QUEUE_ENABLED` unset (report-only) on the sandbox until the §5 suite starts.
+
+### Runtime tests
+
+`test/runtime/` uses injected doubles: a scripted `fetch` (`test/github/fake-github.ts`), an in-memory DO storage that can crash on the n-th write, and a D1 double that runs every statement against a real SQLite database (`node:sqlite`). The redeploy cases kill a tick on a storage write and resume over the same storage, then check that the merge API was called exactly once.
+
 ## Tests
 
 - `test/fixtures/plan-transitions.ts`: 76 single-tick transition fixtures.

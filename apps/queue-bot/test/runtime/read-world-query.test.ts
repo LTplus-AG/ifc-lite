@@ -1,0 +1,151 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import { describe, expect, it } from 'vitest';
+
+import {
+  buildWorldQuery,
+  checkRunState,
+  foldMergeable,
+  grokCommits,
+  grokMarker,
+  headAtComment,
+  headPushedAt,
+  isBotComment,
+  isQueueCommand,
+  toPrState,
+  workflowApproval,
+} from '../../src/github/read-world-query.js';
+import { rawPr } from './github-fixture.js';
+
+describe('PR mapping', () => {
+  it('maps a ready PR', () => {
+    const s = toPrState(rawPr(7));
+    expect(s).toMatchObject({
+      number: 7,
+      headRef: 'feat/7',
+      headRepoIsFork: false,
+      draft: false,
+      labels: ['queue'],
+      mergeable: 'blocked',
+      unresolvedThreads: 0,
+      reviewPostedAtHead: true,
+      changesFiles: ['packages/x/src/a.ts'],
+    });
+    expect(s.checks).toEqual({ CLA: 'success', 'PR review signal': 'success', 'Review posted': 'success', 'PR viewer selection': 'success' });
+  });
+
+  it('folds duplicate check contexts to the worst state', () => {
+    const pr = rawPr(1);
+    pr.head.nodes[0].commit.statusCheckRollup?.contexts.nodes.push(
+      { __typename: 'CheckRun', name: 'CLA', status: 'COMPLETED', conclusion: 'FAILURE' },
+      { __typename: 'CheckRun', name: 'PR review signal', status: 'IN_PROGRESS', conclusion: null },
+    );
+    const s = toPrState(pr);
+    expect(s.checks.CLA).toBe('failure');
+    expect(s.checks['PR review signal']).toBe('pending');
+  });
+
+  it('ignores a rollup that belongs to an older head', () => {
+    const pr = rawPr(1);
+    pr.head.nodes[0].commit.oid = 'old'.padEnd(40, '0');
+    expect(toPrState(pr).checks).toEqual({});
+    expect(toPrState(pr).reviewPostedAtHead).toBe(false);
+  });
+
+  it('counts a truncated, all-resolved thread page as one unresolved thread (fail closed)', () => {
+    const pr = rawPr(1, { reviewThreads: { pageInfo: { hasNextPage: true }, nodes: [{ isResolved: true }] } });
+    expect(toPrState(pr).unresolvedThreads).toBe(1);
+    const open = rawPr(1, { reviewThreads: { pageInfo: { hasNextPage: false }, nodes: [{ isResolved: false }, { isResolved: false }] } });
+    expect(toPrState(open).unresolvedThreads).toBe(2);
+  });
+
+  it('folds mergeability', () => {
+    expect(foldMergeable('CONFLICTING', 'BLOCKED')).toBe('dirty');
+    expect(foldMergeable('MERGEABLE', 'DIRTY')).toBe('dirty');
+    expect(foldMergeable('MERGEABLE', 'BEHIND')).toBe('clean');
+    expect(foldMergeable('MERGEABLE', 'UNSTABLE')).toBe('clean');
+    expect(foldMergeable('UNKNOWN', 'UNKNOWN')).toBe('unknown');
+    expect(foldMergeable('MERGEABLE', 'DRAFT')).toBe('clean');
+  });
+
+  it('maps check-run conclusions', () => {
+    expect(checkRunState('COMPLETED', 'NEUTRAL')).toBe('success');
+    expect(checkRunState('COMPLETED', 'SKIPPED')).toBe('skipped');
+    expect(checkRunState('COMPLETED', 'STARTUP_FAILURE')).toBe('failure');
+    expect(checkRunState('QUEUED', null)).toBe('pending');
+  });
+});
+
+describe('markers and commands', () => {
+  it('reads the grok-bot-run marker and trailer', () => {
+    expect(grokMarker('/queue hold\n<!-- grok-bot-run: run-42 -->')).toBe('run-42');
+    expect(grokMarker('/queue hold')).toBeNull();
+    const pr = rawPr(3, {
+      commits: {
+        nodes: [
+          { commit: { oid: 'a'.repeat(40), message: 'fix: x\n\nGrok-Bot-Run: r-1\nGrok-Bot-Finding: thread 12', committedDate: '2026-12-01T09:00:00Z' } },
+          { commit: { oid: 'b'.repeat(40), message: 'fix: y' } },
+        ],
+      },
+    });
+    expect(grokCommits(pr)).toEqual([{ sha: 'a'.repeat(40), at: Date.parse('2026-12-01T09:00:00Z'), grokRun: 'r-1', finding: 'thread 12' }]);
+    expect(toPrState(pr).grokCommits).toHaveLength(1);
+  });
+
+  it('recognises /queue only at the start of a line', () => {
+    expect(isQueueCommand('/queue hold')).toBe(true);
+    expect(isQueueCommand('thanks\n  /queue release')).toBe(true);
+    expect(isQueueCommand('see the /queue docs')).toBe(false);
+    expect(isQueueCommand('/queued')).toBe(false);
+  });
+});
+
+describe('workflow approval and comment heads', () => {
+  const comment = (id: number, body: string, at: string, login = 'louistrue', typename = 'User') => ({ databaseId: id, body, createdAt: at, author: { login, __typename: typename } });
+
+  it('binds the latest /queue approve-workflows to the head only when it came after that head was pushed', () => {
+    // The fixture head was pushed (first check suite) at 10:00.
+    const after = rawPr(4, { comments: { nodes: [comment(1, '/queue approve-workflows', '2026-12-01T10:05:00Z')] } });
+    expect(workflowApproval(after)).toEqual({ by: 'louistrue', atHeadSha: after.headRefOid, grokRun: null });
+    const before = rawPr(4, { comments: { nodes: [comment(1, '/queue approve-workflows', '2026-12-01T09:55:00Z')] } });
+    expect(workflowApproval(before)?.atHeadSha).toBe('');
+  });
+
+  it('keeps the Grok marker so readiness can refuse a marked approval', () => {
+    const pr = rawPr(4, { comments: { nodes: [comment(1, '/queue approve-workflows\n<!-- grok-bot-run: r-9 -->', '2026-12-01T10:05:00Z')] } });
+    expect(workflowApproval(pr)?.grokRun).toBe('r-9');
+  });
+
+  it('cannot tell the head without a check suite (fail closed)', () => {
+    const pr = rawPr(4);
+    pr.head.nodes[0].commit.checkSuites = { nodes: [] };
+    expect(headPushedAt(pr)).toBeNull();
+    expect(headAtComment(pr, Date.parse('2026-12-02T00:00:00Z'))).toBeNull();
+  });
+
+  it('ignores bot comments and the queue bot\'s own replies', () => {
+    expect(isBotComment(comment(1, '/queue approve-workflows', '2026-12-01T10:05:00Z', 'some-app', 'Bot'))).toBe(true);
+    expect(isBotComment(comment(1, '<!-- queue-bot -->\n> /queue hold', '2026-12-01T10:05:00Z'))).toBe(true);
+    const pr = rawPr(4, { comments: { nodes: [comment(1, '/queue approve-workflows', '2026-12-01T10:05:00Z', 'some-app', 'Bot')] } });
+    expect(workflowApproval(pr)).toBeNull();
+  });
+});
+
+describe('buildWorldQuery', () => {
+  it('fetches batch PRs and the control issue on the first page only', () => {
+    const first = buildWorldQuery({ labels: ['queue', 'mergify-trial'], extraPrs: [12, 15], controlIssue: 9, firstPage: true, pageSize: 25 });
+    expect(first).toContain('labels: ["queue", "mergify-trial"]');
+    expect(first).toContain('pr12: pullRequest(number: 12)');
+    expect(first).toContain('control: issue(number: 9)');
+    const next = buildWorldQuery({ labels: ['queue'], extraPrs: [12], controlIssue: 9, firstPage: false, pageSize: 25 });
+    expect(next).not.toContain('pr12:');
+    expect(next).not.toContain('control:');
+  });
+
+  it('refuses labels and numbers that could alter the query', () => {
+    expect(() => buildWorldQuery({ labels: ['a"] } x'], extraPrs: [], controlIssue: 0, firstPage: true, pageSize: 1 })).toThrow(/cannot be queried/);
+    expect(() => buildWorldQuery({ labels: ['queue'], extraPrs: [-1], controlIssue: 0, firstPage: true, pageSize: 1 })).toThrow(/invalid PR number/);
+  });
+});

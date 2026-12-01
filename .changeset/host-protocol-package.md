@@ -1,6 +1,0 @@
----
-"@ifc-lite/host-protocol": major
-"@ifc-lite/viewer": minor
----
-
-New package `@ifc-lite/host-protocol`: the versioned contract between the viewer and the app that embeds it or a panel it loads. It is dependency-free and holds the message types and JSON Schemas of the window-message bridge (protocol version 1, unchanged), protocol version 2 (a `hello` with the protocol version and a capability list, then every message over a `MessagePort`), the compatibility rules (same major required; features by capability, never by comparing minors; the viewer keeps the previous major for at least three months or twelve weekly releases), `connectViewer()` for host and panel code, `fakeViewer()` for contract tests, and recorded transcripts both sides replay. The package's major follows the protocol's, so its first release is 2.0.0. In the viewer, the bridge reads its types and request checks from the package and accepts a version 2 hello from the embedding window at exactly `host.origin`: it answers on the transferred port, refuses another major or a malformed hello there, lets a new hello replace the open connection (so a reloaded host page can connect again), and then sends the events the host wants on the port instead of the window. Version 1 window messages behave exactly as before and are deprecated; the first version 1 request logs a console warning.

@@ -1,5 +1,17 @@
 # @ifc-lite/flow-nodes
 
+## 0.14.1
+
+### Patch Changes
+
+- Updated dependencies [[`bba0340`](https://github.com/LTplus-AG/ifc-lite/commit/bba03408b8b8108dd3f339481d57f31bb431503e), [`de44ef4`](https://github.com/LTplus-AG/ifc-lite/commit/de44ef4ee5e9aaee8452261029452bbd7e5217c8), [`282fc7d`](https://github.com/LTplus-AG/ifc-lite/commit/282fc7da4fd238969c25b5b39791d1495432c242)]:
+  - @ifc-lite/bcf-api@0.5.0
+  - @ifc-lite/ids@4.0.5
+  - @ifc-lite/export@7.0.1
+  - @ifc-lite/documents-api@0.2.2
+  - @ifc-lite/flow@0.9.1
+  - @ifc-lite/ids-authoring@0.3.13
+
 ## 0.14.0
 
 ### Minor Changes

@@ -1,5 +1,40 @@
 # @ifc-lite/ids
 
+## 4.0.5
+
+### Patch Changes
+
+- [#12153](https://github.com/LTplus-AG/ifc-lite/pull/12153) [`de44ef4`](https://github.com/LTplus-AG/ifc-lite/commit/de44ef4ee5e9aaee8452261029452bbd7e5217c8) Thanks [@madsik](https://github.com/madsik)! - IDS: a boolean inside a list or enumerated property value now matches the IDS boolean that names it ([#12076](https://github.com/LTplus-AG/ifc-lite/issues/12076)). This follows [#7543](https://github.com/LTplus-AG/ifc-lite/issues/7543), which did the same for a single value.
+  
+  An `IfcPropertyListValue` or `IfcPropertyEnumeratedValue` of IFCBOOLEAN members reached the facets as the STEP tokens `.T.` and `.F.`, so `true`, `false`, `1` and `0` matched none of them. The same boolean in an `IfcPropertySingleValue` matched. IfcTester matches both.
+  
+  What changes, for a list or enumerated value whose members are all IFCBOOLEAN, or all IFCLOGICAL:
+  
+  - `createDataAccessor(...).getPropertySets()` gives each `.T.` member as `true` and each `.F.` member as `false` in `values`, and the display `value` reads `true, false` instead of `.T., .F.`. A server-parsed store, whose data model writes `T` and `F`, gets the same.
+  - A required or optional requirement with `true`, `false`, `1` or `0` now passes an element whose list holds that boolean. It failed every such element.
+  - A prohibited requirement now fails such an element. It passed it.
+  - A property applicability now selects such elements. It selected none of them.
+  - An `xs:enumeration` that lists `true`, `false`, `1` or `0` matches the same way.
+  - An `xs:enumeration` or `xs:pattern` that names the STEP token (`.T.`, `\.T\.`) no longer matches such a member. It never matched a single IFCBOOLEAN; a list member now gets the answer a single value gets for every value shape.
+  - A failure message shows the members as `true, false`.
+  
+  What does not change:
+  
+  - An unknown IFCLOGICAL member (`.U.`) names no boolean and is kept as it is. It matches no boolean literal, and the property still has a value.
+  - A single IFCBOOLEAN or IFCLOGICAL value, read as a boolean already.
+  - Members of any other type, including a label whose text is `.T.` or `T`.
+  - A list whose members do not share one type, which IFC does not allow (WR31), and a table: their members are kept as they are.
+
+- [#12080](https://github.com/LTplus-AG/ifc-lite/pull/12080) [`282fc7d`](https://github.com/LTplus-AG/ifc-lite/commit/282fc7da4fd238969c25b5b39791d1495432c242) Thanks [@louistrue](https://github.com/louistrue)! - Files declaring an IFC 4.4 draft schema (`IFC4X4_DEV_*`, `IFC4X4_PREVIEW_*`)
+  now read as IFC4X3, the family 4.4 extends, instead of IFC4. TS and Rust share
+  the rule and its parity vectors. The parser reports a `schema:` diagnostic for
+  such files (a warning in the CLI), and re-export without conversion keeps the
+  original `FILE_SCHEMA` token. An IDS `ifcVersion` spelled that way maps the
+  same way. `schemaFromIdentifier` is now exported from `@ifc-lite/parser`.
+- Updated dependencies [[`40affb8`](https://github.com/LTplus-AG/ifc-lite/commit/40affb80857d2d0ce7562a235c1fc25bb4d22a75), [`282fc7d`](https://github.com/LTplus-AG/ifc-lite/commit/282fc7da4fd238969c25b5b39791d1495432c242)]:
+  - @ifc-lite/encoding@2.5.0
+  - @ifc-lite/parser@11.2.0
+
 ## 4.0.4
 
 ### Patch Changes

@@ -45,7 +45,7 @@ test('#12215 a .tsx file is parsed as TSX', () => {
 
 test('#12215 comments, strings, offset-vs-offset ordering and other names are not hits', () => {
   assert.deepEqual(sites('// g = local + idOffset\n/* idOffset + 1 */ const s = "x - idOffset";'), []);
-  assert.deepEqual(sites('const t = `${a} + idOffset`;'), [], 'template text is not code');
+  assert.deepEqual(sites('const t = `$' + '{a} + idOffset`;'), [], 'template text is not code');
   assert.deepEqual(sites('models.sort((a, b) => a.idOffset - b.idOffset);'), [], 'a comparator orders offsets');
   assert.deepEqual(sites('gidOffset += ge - gs; const o = model.idOffset;'), [], 'a read without arithmetic is not a site');
   assert.deepEqual(sites('const x = a * idOffset;'), [], 'only + and - translate ids');

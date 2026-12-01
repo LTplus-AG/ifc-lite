@@ -14,13 +14,13 @@
  *   clickable divs without keyboard handling) with nothing stopping the count
  *   growing.
  * - `exhaustive-deps` (#12212): oxlint's `react-hooks(exhaustive-deps)`
- *   warnings per file. 379 hits when the react plugin was enabled, many of
+ *   warnings per file. 378 hits when the react plugin was enabled, many of
  *   them judgement calls, so the rule stays at WARN and only a rise fails.
  * - `viewer-use-effect` (#12212): the total number of `useEffect` calls in
  *   viewer production code, one row. Most effects there sync state that could
  *   be derived during render or read from the store. A total, not per file, so
  *   moving an effect is free; it matches the name `useEffect` (bare or as a
- *   property), so an aliased import is a stated hole.
+ *   property), so an aliased import and `useLayoutEffect` are stated holes.
  *
  * One-way on purpose. A key that FALLS below its row is reported with a note
  * to lower it, and `--update` records that with no `--allow-raise`, but it
@@ -192,7 +192,7 @@ function lint(root) {
 }
 
 /** Declarations, test files, and anything under a test or fixture directory. */
-const NOT_PRODUCTION = /\.d\.ts$|\.(test|spec)\.tsx?$|(^|\/)(test|__tests?__|__fixtures__|fixtures)\//;
+const NOT_PRODUCTION = /\.d\.ts$|\.(test|spec)\.tsx?$|(^|\/)(test|__tests?__|__fixtures__)\//;
 const isViewerProductionFile = (rel) => /\.tsx?$/.test(rel) && !NOT_PRODUCTION.test(rel);
 
 /**
@@ -271,9 +271,10 @@ if (args.update) {
   process.exit(0);
 }
 
+const missing = results.filter(({ baseline }) => baseline === null).map(({ path }) => path);
+if (missing.length > 0) fail(`no baseline at ${missing.join(', ')}. Run: ${SELF} --update --allow-raise`);
 let failed = false;
-for (const { ratchet, path, baseline, counts } of results) {
-  if (baseline === null) fail(`no baseline at ${path}. Run: ${SELF} --update`);
+for (const { ratchet, baseline, counts } of results) {
   const { regressions, improvements } = compareToBaseline(counts, baseline);
   if (regressions.length > 0) {
     failed = true;

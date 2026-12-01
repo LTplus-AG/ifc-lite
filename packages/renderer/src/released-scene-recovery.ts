@@ -22,7 +22,6 @@ import type { DeviceRecoveryResult, RendererRecoveryHost, ownsLifecycle } from '
 import type { RenderPipeline } from './pipeline.js';
 import type { Scene } from './scene.js';
 import type { SceneRecoveryHost } from './scene-device-recovery.js';
-import type { releaseInstanceVertices } from './scene-model-translation.js';
 import { forgetReleasedMembership, keepReleasedMembership, keptReleasedMembership, releasedMembershipHooks, releasedMembershipRevision } from './released-template-membership.js';
 
 /**
@@ -32,7 +31,6 @@ import { forgetReleasedMembership, keepReleasedMembership, keptReleasedMembershi
 export interface ReleasedRecoveryDeps {
   WebGPUDevice: typeof WebGPUDevice;
   ownsLifecycle: typeof ownsLifecycle;
-  releaseInstanceVertices: typeof releaseInstanceVertices;
 }
 
 /** What a released-scene rebuild runs against: the replacement device, before readiness. */
@@ -53,7 +51,7 @@ export type ReleasedSceneRebuild = (context: ReleasedSceneRebuildContext) => Pro
 export async function recoverReleasedScene(
   host: RendererRecoveryHost, generation: number, rebuild: ReleasedSceneRebuild, deps: ReleasedRecoveryDeps,
 ): Promise<DeviceRecoveryResult> {
-  const { WebGPUDevice, ownsLifecycle, releaseInstanceVertices } = deps;
+  const { WebGPUDevice, ownsLifecycle } = deps;
   const lossSequence = host.deviceLossSequence;
   const scene = host.scene;
   // From now on the scene's reshapes keep the released template membership (`released-template-membership.ts`).
@@ -124,8 +122,8 @@ export async function recoverReleasedScene(
     if (superseded()) return invalidated();
     if (!current() || !whole) return failed(new Error(whole ? 'Released scene rebuild was superseded' : 'Released scene rebuild was incomplete'));
     // Restaged templates carry CPU vertices; a released scene keeps only occurrence transforms.
+    scene.releaseInstancedCpuGeometry();
     const rebuilt = scene as unknown as SceneRecoveryHost & { meshDataMap: ReadonlyMap<number, unknown> };
-    releaseInstanceVertices(rebuilt.instancedTemplateCpu);
     // A replay with no flat fragment never finishes released, and the reset cleared the flag: with no CPU piece
     // kept, the scene is released again, so the next loss rebuilds instead of restoring vertex-less templates.
     if (rebuilt.meshDataMap.size === 0) rebuilt.geometryReleased = true;

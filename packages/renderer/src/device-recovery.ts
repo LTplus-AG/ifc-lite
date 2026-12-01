@@ -10,7 +10,6 @@ import type { RenderPipeline } from './pipeline.js';
 import type { PointCloudRenderer, ResolvedPointCloudRenderOptions } from './pointcloud/point-cloud-renderer.js';
 import type { Scene } from './scene.js';
 import type { ReleasedSceneRebuild } from './released-scene-recovery.js';
-import { releaseInstanceVertices } from './scene-model-translation.js';
 
 /** GPU-only content that cannot be reconstructed after a device loss. */
 export type DeviceRecoveryOmission =
@@ -181,7 +180,7 @@ async function recoverRendererDeviceOnce(
     const { recoverReleasedScene } = await import('./released-scene-recovery.js');
     if (generation !== host.initGeneration || host.destroyed || host.deviceLossSequence !== lossSequence) return invalidatedRecovery(host);
     if (host.scene !== scene || (scene as unknown as { clearEpoch: number }).clearEpoch !== clearedAt) return recoverRendererDeviceOnce(host, generation);
-    return recoverReleasedScene(host, generation, rebuild, { WebGPUDevice, ownsLifecycle, releaseInstanceVertices });
+    return recoverReleasedScene(host, generation, rebuild, { WebGPUDevice, ownsLifecycle });
   }
   if (generation !== host.initGeneration || host.destroyed) {
     return invalidatedRecovery(host);

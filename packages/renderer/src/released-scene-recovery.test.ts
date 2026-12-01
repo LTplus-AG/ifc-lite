@@ -460,6 +460,42 @@ describe('released recovery retry and device-init templates (deferred from #1221
     assert.equal(scene.isGeometryDataReleased(), true, 'no CPU piece kept: the next loss is a released recovery, not a CPU restore of vertex-less templates');
   });
 
+  it('with GPU-driven instancing, a rebuild frees the restaged template arrays the pool grouped (#11373)', async () => {
+    const { setFlagsFromString } = await import('node:v8');
+    const { runInNewContext } = await import('node:vm');
+    setFlagsFromString('--expose_gc');
+    const gc = runInNewContext('gc') as () => void;
+    (globalThis as Record<string, unknown>).GPUBufferUsage = { MAP_READ: 1, MAP_WRITE: 2, COPY_SRC: 4, COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64, STORAGE: 128, INDIRECT: 256, QUERY_RESOLVE: 512 };
+    const pooledGpu = {
+      limits: { maxBufferSize: 1 << 28, maxStorageBufferBindingSize: 1 << 28 },
+      createBuffer: ({ size }: GPUBufferDescriptor) => ({ size, getMappedRange: () => new ArrayBuffer(size), unmap() {}, destroy() {} }),
+      createBindGroupLayout: () => ({}), createPipelineLayout: () => ({}), createShaderModule: () => ({}), createComputePipeline: () => ({}),
+      createBindGroup: () => ({}), pushErrorScope() {}, popErrorScope: async () => null,
+      createCommandEncoder: () => ({ copyBufferToBuffer() {}, finish: () => ({}) }),
+      queue: { submit() {}, writeBuffer() {} },
+    } as unknown as GPUDevice;
+    const { renderer } = lostReleasedRealScene();
+    const scene = renderer.getScene() as unknown as Scene;
+    assert.equal(scene.setGpuInstancing(true), true);
+    let refs: WeakRef<object>[] = [];
+    renderer.setReleasedSceneRebuild(async () => {
+      const restaged = oneTemplateShard(42), template = restaged.templates[0]!;
+      refs = [new WeakRef(template.positions), new WeakRef(template.normals), new WeakRef(template.indices)];
+      scene.addInstancedShard(pooledGpu, restaged, 0); // instancing only: the replay leaves no flat fragment
+      return true;
+    });
+    assert.equal((await renderer.recoverDevice()).ok, true);
+    assert.notEqual(scene.getGpuInstancePool(), null, 'the pool holds the restaged template');
+    let live = refs.length;
+    for (let round = 0; round < 10 && live > 0; round++) {
+      await new Promise((resolve) => setTimeout(resolve, 0)); // WeakRef targets survive the current job
+      gc();
+      live = refs.filter((ref) => ref.deref() !== undefined).length;
+    }
+    assert.equal(live, 0, 'released like releaseGeometryData() releases them');
+    assert.equal(scene.isGeometryDataReleased(), true);
+  });
+
   it('a clear() after a failed attempt hands the scene to new content: the retry takes the ordinary restore', async () => {
     const { renderer, cpuRestores } = lostReleasedRealScene();
     let attempts = 0;

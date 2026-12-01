@@ -12,7 +12,7 @@ import { launchModelCommand, launchSlabTool } from '@/lib/commands/modeling/keys
 import { BeamIcon, ColumnIcon, CurtainWallIcon, DoorIcon, GridIcon, OpeningIcon, RoofIcon, RoomIcon, SlabIcon, WallIcon, WindowIcon } from './model/model-icons';
 import { RailingIcon, StairIcon } from './model/stair-railing-icons';
 import { useViewerStore } from '@/store';
-import { armWalkStartPick } from './walk/walkStart';
+import { toggleWalkStartPick } from './walk/walkStart';
 import type { SurfaceCommandDefinition, SurfaceCommandState } from './surface-commands';
 
 const paletteOnly = ['palette'] as const;
@@ -43,7 +43,7 @@ export const TOOL_SURFACE_COMMANDS = [
     id: 'tool:walkFromPoint', labelKey: 'commandPalette.tool.walkFromPoint.label', ribbonLabelKey: 'ribbon.home.walkFromPoint', ribbonTooltipKey: 'ribbon.home.walkFromPointTooltip',
     searchLabel: 'Walk from a point', keywords: 'first person place start spot click walkthrough', category: 'Tools', icon: MapPin,
     surfaces: ['palette', 'ribbon'], enabled: alwaysEnabled,
-    run: () => { armWalkStartPick(); },
+    run: () => { toggleWalkStartPick(); },
   },
   {
     id: 'model:reposition', labelKey: 'commandPalette.tool.reposition.label', ribbonLabelKey: 'ribbon.home.reposition', ribbonTooltipKey: 'ribbon.home.repositionTooltip',

@@ -56,8 +56,15 @@ export const walkStartStore = {
  * the Walk tool for Select; switching to any other tool disarms it.
  */
 export function armWalkStartPick(): void {
+  pending = null;
   useViewerStore.getState().setActiveTool('select');
   setArmed(true);
+}
+
+/** The ribbon button and palette row: a second press cancels the pick. */
+export function toggleWalkStartPick(): void {
+  if (armed) setArmed(false);
+  else armWalkStartPick();
 }
 
 export function disarmWalkStartPick(): void {

@@ -122,8 +122,8 @@ export function createWalkController(
   const spawnPlaced = (placed: WalkStart): void => {
     if (!session) return;
     const outcome = session.spawnAt(placed.point, placed.normal);
-    lastSpawn = { outcome, eye: camera.getPosition(), look: placed.look };
     standLevel(session, placed.look);
+    lastSpawn = { outcome, eye: { ...camera.getPosition() }, look: placed.look };
   };
 
   /** Put the eye where the walker stands, looking level along `dir`'s heading. */

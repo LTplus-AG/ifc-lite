@@ -194,7 +194,8 @@ export function useKeyboardControls(params: UseKeyboardControlsParams): void {
       registerKeyboardBinding({ id: 'walk.sprint', when: 'tool.walk', layer: 'tool', keys: [{ key: 'shift', shift: true }], active: isWalkMode, run: startMovement }),
       // A tap can start and end between two physics ticks: queue it, as well as holding it.
       registerKeyboardCommand('walk.jump', (event) => { if (!event.repeat) walk?.queueJump(); startMovement(event); }, { active: isWalkMode, ignoreModifiers: true }),
-      registerKeyboardCommand('walk.crouch', startMovement, { active: isWalkMode, ignoreModifiers: true }),
+      // Shift may be held (running), but Ctrl/Cmd+Z and +C stay undo and copy.
+      registerKeyboardCommand('walk.crouch', (event) => (event.ctrlKey || event.metaKey ? false : startMovement(event)), { active: isWalkMode, ignoreModifiers: true }),
       registerKeyboardCommand('walk.toggleCollision', (event) => { if (!event.repeat) walk?.togglePhysics(); }, { active: isWalkMode }),
       registerKeyboardCommand('camera.viewTop', () => { setViewAndRender('top'); }),
       registerKeyboardCommand('camera.viewBottom', () => { setViewAndRender('bottom'); }),

@@ -14,7 +14,7 @@ import assert from 'node:assert/strict';
 import { useViewerStore } from '@/store';
 import type { MouseHandlerContext } from '../mouseHandlerTypes.js';
 import { placesOnTap, runToolAt } from '../toolTap.js';
-import { armWalkStartPick, disarmWalkStartPick, takeWalkStart, walkStartStore } from './walkStart.js';
+import { armWalkStartPick, disarmWalkStartPick, takeWalkStart, toggleWalkStartPick, walkStartStore } from './walkStart.js';
 
 interface Vec3 { x: number; y: number; z: number }
 
@@ -62,6 +62,16 @@ describe('walk start pick', () => {
     assert.equal(walkStartStore.isArmed(), false);
     assert.equal(useViewerStore.getState().activeTool, 'select');
     assert.equal(takeWalkStart(), null);
+  });
+
+  it('leaving Select disarms; a second press of the command cancels', () => {
+    armWalkStartPick();
+    useViewerStore.getState().setActiveTool('measure');
+    assert.equal(walkStartStore.isArmed(), false, 'another tool disarms');
+    toggleWalkStartPick();
+    assert.equal(walkStartStore.isArmed(), true);
+    toggleWalkStartPick();
+    assert.equal(walkStartStore.isArmed(), false, 'pressed again, cancelled');
   });
 
   it('unarmed, Select clicks are not taken', () => {

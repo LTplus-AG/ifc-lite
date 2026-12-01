@@ -146,8 +146,9 @@ export class WalkSession {
   /**
    * Put the walker down at a spot the user picked on the model. A floor-like
    * pick stands on it; a pick on a wall (or anything steep) backs off along
-   * its normal and stands on the floor below that. No search for a covered
-   * floor: the user chose this spot, a roof included.
+   * its normal and stands on the floor below that; a ceiling pick stands on
+   * the floor under the ceiling. No search for a covered floor: the user
+   * chose this spot, a roof included. `normal` faces the viewer.
    */
   spawnAt(point: Vec3, normal: Vec3): WalkSpawn {
     let { x, z } = point;
@@ -158,7 +159,10 @@ export class WalkSession {
         z += (normal.z / len) * PLACED_WALL_BACKOFF;
       }
     }
-    const floor = this.floorBelow(x, point.y + 0.5, z);
+    // Probe from just above a floor pick, at a wall pick's height and from
+    // just under a ceiling pick: any higher could find the slab over the spot.
+    const lift = normal.y > FLOOR_NORMAL ? 0.1 : normal.y < -FLOOR_NORMAL ? -0.05 : 0;
+    const floor = this.floorBelow(x, point.y + lift, z);
     if (floor === null) this.place(x, point.y, z);
     else this.placeFitting(x, floor, z);
     return 'placed';

@@ -426,6 +426,18 @@ describe('WalkSession', () => {
     assert.ok(c.feetZ < 9.8 - WALK_RADIUS + 1e-3, 'not pushed through the wall');
   });
 
+  it('a placed start on a ceiling or high on a wall stays in that room, not on the slab above', () => {
+    const scene = new TestScene();
+    room(scene);
+    scene.box([-10, 3, -10], [10, 3.3, 10], 'IfcSlab');
+    const ceiling = new WalkSession(new WalkCollisionWorld(scene));
+    ceiling.spawnAt({ x: 0, y: 3, z: 0 }, { x: 0, y: -1, z: 0 });
+    assert.ok(Math.abs(ceiling.character.feetY) < 0.05, `under the ceiling (${ceiling.character.feetY})`);
+    const wall = new WalkSession(new WalkCollisionWorld(scene));
+    wall.spawnAt({ x: 0, y: 2.9, z: 9.8 }, { x: 0, y: 0, z: -1 });
+    assert.ok(Math.abs(wall.character.feetY) < 0.05, `in front of the wall, ground floor (${wall.character.feetY})`);
+  });
+
   it('interpolates between ticks: the eye never jumps a whole tick on a fast frame rate', () => {
     const scene = new TestScene();
     room(scene);

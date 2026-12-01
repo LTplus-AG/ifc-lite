@@ -179,8 +179,20 @@ pub(crate) async fn extract_file_holding<H: Send + 'static>(
     Err(ApiError::MissingFile)
 }
 
-/// What `parseModel`'s signature check looks for in the first 256 bytes.
-const STEP_SIGNATURE: &[u8] = b"ISO-10303-21";
+/// Refuse an unwrapped `.ifcZIP` model entry that is not IFC-SPF. The
+/// container may hold ifcXML, which nothing here reads: parsed as STEP it
+/// came back as an empty model with a 200. The browser's `parseModel`
+/// refuses the same entry. The test is the token after a UTF-8 BOM and STEP
+/// trivia (whitespace, comments), as the STEP parser reads it.
+fn refuse_non_step_entry(model: &[u8]) -> Result<(), ApiError> {
+    let body = model.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(model);
+    let start = ifc_lite_core::parser::skip_step_trivia(body, 0);
+    if start.is_some_and(|at| body[at..].starts_with(b"ISO-10303-21")) {
+        return Ok(());
+    }
+    let what = if start.is_some_and(|at| body.get(at) == Some(&b'<')) { "is ifcXML, which is not supported" } else { "is not an IFC-SPF (STEP) file" };
+    Err(ApiError::BadRequest(format!("The .ifcZIP model entry {what}. Export the model as .ifc.")))
+}
 
 /// Undo the upload's transport compression, if any: a `.ifcZIP` container or
 /// a gzip stream, recognised by their magic bytes. Blocking; call it on the
@@ -190,15 +202,7 @@ fn decode_upload(bytes: bytes::Bytes, max_bytes: usize, max_file_size_mb: usize)
     let original_size = bytes.len();
     // A zip container (.ifcZIP) yields its model entry; anything else comes back borrowed.
     if let Cow::Owned(model) = unwrap_ifczip(&bytes, max_bytes, max_file_size_mb)? {
-        // The container may hold ifcXML, which nothing here reads: parsed as
-        // STEP it came back as an empty model with a 200. The TypeScript
-        // loader refuses the same entry by this signature check.
-        if !model.get(..256).unwrap_or(&model).windows(STEP_SIGNATURE.len()).any(|w| w == STEP_SIGNATURE) {
-            return Err(ApiError::BadRequest(
-                "The .ifcZIP model entry is not an IFC-SPF (STEP) file; ifcXML is not supported. Export the model as .ifc."
-                    .into(),
-            ));
-        }
+        refuse_non_step_entry(&model)?;
         tracing::info!(
             compressed_size = original_size,
             model_size = model.len(),

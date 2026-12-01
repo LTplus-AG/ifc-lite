@@ -956,9 +956,9 @@ fn zero_area_hole_leaves_a_closed_slab_of_full_volume() {
 
 #[test]
 fn georeferenced_edge_keeps_its_member_axis_and_position_in_the_rtc_frame() {
-    // With a model RTC the edge still takes the member rule: the raw-coordinate
-    // probe has no edge arm, so no rebase is offered and the member processor
-    // lowers it in the plain frame. Axis survives and the offset applies once.
+    // With a model RTC the edge still takes the member rule and is rebased in
+    // f64 before narrowing (#12087 review): Axis survives, the offset applies
+    // once, and the 0.035 m y offsets no longer round away at 5e6.
     let source = member("(5000000.,5000000.,0.)", "(5000004.,5000000.,0.)", "Edge")
         .replace(".RIGID_JOINED_MEMBER.,$);", ".RIGID_JOINED_MEMBER.,#20);")
         + "#20=IFCDIRECTION((0.,1.,1.));";
@@ -972,9 +972,11 @@ fn georeferenced_edge_keeps_its_member_axis_and_position_in_the_rtc_frame() {
     assert_eq!((min.x, max.x), (0.0, 4.0), "the RTC offset applies exactly once");
     let r = (std::f64::consts::FRAC_1_SQRT_2 * 1e4).round() as i64;
     assert!(rounded_normals(&mesh).contains(&[0, r, r]), "Axis (0,1,1) survives under a model RTC");
-    // Known limit (deferred): the edge is narrowed to f32 at 5e6 before the
-    // offset, so its y offsets (0.035 m) round away; z survives at 0.
-    assert!((max.z - 0.05 * std::f32::consts::SQRT_2).abs() < 1e-6, "{max:?}");
+    // Axis (0,1,1) turns the 10 cm square by 45°: a corner on each of ±y, ±z.
+    let corner = 0.05 * std::f32::consts::SQRT_2;
+    for (low, high) in [(min.y, max.y), (min.z, max.z)] {
+        assert!((high - corner).abs() < 1e-6 && (low + corner).abs() < 1e-6, "{min:?} {max:?}");
+    }
 }
 
 #[test]
@@ -1052,4 +1054,46 @@ fn georeferenced_curve_member_votes_the_rtc_anchor() {
     let anchor = GeometryRouter::new().detect_rtc_anchor_for_file(source.as_bytes(), &mut decoder);
 
     assert_eq!(anchor, Some((5_000_000.0, 5_000_000.0, 0.0)));
+}
+
+/// An origin-placed curve member whose edge the probe cannot read abstains
+/// rather than voting (0,0,0) against georeferenced bodies (#12087 review).
+#[test]
+fn unreadable_curve_member_edge_does_not_vote_the_origin() {
+    let unreadable = member("(0.,0.,0.)", "(10.,0.,0.)", "Edge").replace("#2=IFCVERTEXPOINT(#1);", "#2=IFCVERTEXPOINT(#99);");
+    let mut decoder = EntityDecoder::new(&unreadable);
+    let anchor = GeometryRouter::new().detect_rtc_anchor_for_file(unreadable.as_bytes(), &mut decoder);
+
+    assert_eq!(anchor, None, "no readable vertex, no vote");
+}
+
+/// The tube rebase goes through the element frame and the unit scale: a
+/// member placed with a 90° turn about Z, and one in millimetres, keep their
+/// 10 cm width at 5e6 m (#12087 review).
+#[test]
+fn georeferenced_curve_member_tube_rebases_in_element_frame_and_units() {
+    let rotated = format!(
+        "{}#30=IFCCARTESIANPOINT((0.,0.,0.));#31=IFCDIRECTION((0.,0.,1.));\
+         #32=IFCDIRECTION((0.,1.,0.));#34=IFCAXIS2PLACEMENT3D(#30,#31,#32);#33=IFCLOCALPLACEMENT($,#34);",
+        member("(5000000.,5000000.,0.)", "(5000010.,5000000.,0.)", "Edge").replace("$,$,#7", "$,#33,#7")
+    );
+    let millimetres = member("(5000000000.,5000000000.,0.)", "(5000010000.,5000000000.,0.)", "Edge");
+    for (source, rtc, scale, along) in [
+        (rotated, (-5_000_000.0, 5_000_000.0, 0.0), 1.0, 1),
+        (millimetres, (5_000_000.0, 5_000_000.0, 0.0), 0.001, 0),
+    ] {
+        let mut decoder = EntityDecoder::new(&source);
+        let entity = decoder.decode_by_id(8).unwrap();
+        let mut router = GeometryRouter::new();
+        router.set_unit_scale(scale);
+        router.set_rtc_offset(rtc);
+        let mesh = router.process_element(&entity, &mut decoder).unwrap();
+
+        let (min, max) = mesh.bounds();
+        let across = 1 - along;
+        assert!((min[along].abs() < 1e-3) && (max[along] - 10.0).abs() < 1e-3, "scale {scale}: {min:?} {max:?}");
+        for axis in [across, 2] {
+            assert!((max[axis] - min[axis] - 0.1).abs() < 1e-4, "scale {scale}: axis {axis} {min:?} {max:?}");
+        }
+    }
 }

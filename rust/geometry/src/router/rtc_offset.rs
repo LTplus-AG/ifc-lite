@@ -229,7 +229,7 @@ impl GeometryRouter {
                 let shell = decoder.decode_by_id(shell_id).ok()?;
                 self.shell_first_vertex(&shell, decoder)
             }
-            // Structural topology; edges reach here only from a member's `Edge` rep (#12087).
+            // Structural topology: faces, and a member's edges (#12087).
             IfcType::IfcFaceSurface | IfcType::IfcAdvancedFace => self.face_first_vertex(item, decoder),
             _ if EDGE_TYPES.contains(&item.ifc_type) => structural_edge::first_vertex(item, decoder),
             _ => None,

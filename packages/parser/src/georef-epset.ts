@@ -131,8 +131,8 @@ export type GeorefPsetKey = keyof typeof GEOREF_PSET_NAMES;
 /**
  * Which of the present georeferencing property sets the reader takes: the
  * operation sets (`mapConversionScaled` then `mapConversion`, else
- * `rigidOperation`), and the CRS set (`projectedCRS`, else `geographicCRS`)
- * when there is an operation to place by. The one statement of that rule.
+ * `rigidOperation`), and the CRS set (`projectedCRS`, else `geographicCRS` for
+ * a rigid operation) when there is an operation to place by. The one statement of that rule.
  */
 function georefPsetsInUse(present: Partial<Record<GeorefPsetKey, unknown>>): {
   operation: GeorefPsetKey[];
@@ -142,8 +142,10 @@ function georefPsetsInUse(present: Partial<Record<GeorefPsetKey, unknown>>): {
   const operation: GeorefPsetKey[] = has('mapConversion') || has('mapConversionScaled')
     ? (['mapConversionScaled', 'mapConversion'] as const).filter(has)
     : has('rigidOperation') ? ['rigidOperation'] : [];
+  // A geographic CRS set is lon/lat: it places only a rigid operation (in plane angles), never a conversion set.
   const crs = operation.length === 0 ? undefined
-    : has('projectedCRS') ? 'projectedCRS' : has('geographicCRS') ? 'geographicCRS' : undefined;
+    : has('projectedCRS') ? 'projectedCRS'
+      : has('geographicCRS') && operation[0] === 'rigidOperation' ? 'geographicCRS' : undefined;
   return { operation, crs };
 }
 

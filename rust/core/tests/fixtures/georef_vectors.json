@@ -145,7 +145,8 @@
     "epset_geographic_crs_numeric_angle_unit_refused",
     "epset_map_conversion_empty_labels_keep_scaled_values",
     "epset_rigid_operation_empty_label_copy_keeps_coordinate",
-    "epset_geographic_crs_non_ascii_angle_unit_folds_ascii"
+    "epset_geographic_crs_non_ascii_angle_unit_folds_ascii",
+    "epset_map_conversion_ignores_geographic_crs_set"
   ],
   "cases": [
     {
@@ -1679,6 +1680,19 @@
         "crsName": "EPSG:4326",
         "eastings": 8.5,
         "northings": 47.25
+      }
+    },
+    {
+      "name": "epset_map_conversion_ignores_geographic_crs_set",
+      "_note": "#12262: an ePset_GeographicCRS is lon/lat and places only a rigid operation; beside an ePSet_MapConversion the conversion keeps its TargetCRS and map offsets.",
+      "ifc": "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('t','',(''),(''),'','','');\nFILE_SCHEMA(('IFC2X3'));\nENDSEC;\nDATA;\n#10=IFCPROPERTYSINGLEVALUE('Eastings',$,IFCLENGTHMEASURE(2600000.),$);\n#11=IFCPROPERTYSINGLEVALUE('Northings',$,IFCLENGTHMEASURE(1200000.),$);\n#12=IFCPROPERTYSINGLEVALUE('TargetCRS',$,IFCLABEL('EPSG:2056'),$);\n#13=IFCPROPERTYSET('0aaaaaaaaaaaaaaaaaaaaa',$,'ePSet_MapConversion',$,(#10,#11,#12));\n#20=IFCPROPERTYSINGLEVALUE('Name',$,IFCLABEL('EPSG:4326'),$);\n#29=IFCPROPERTYSET('0bbbbbbbbbbbbbbbbbbbbb',$,'ePset_GeographicCRS',$,(#20));\nENDSEC;\nEND-ISO-10303-21;\n",
+      "expect": {
+        "hasGeoreference": true,
+        "source": "ePSetMapConversion",
+        "crsName": "EPSG:2056",
+        "mapUnit": null,
+        "eastings": 2600000.0,
+        "northings": 1200000.0
       }
     }
   ]

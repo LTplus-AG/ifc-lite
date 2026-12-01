@@ -11,10 +11,10 @@
  */
 
 import { declaresMapConversionScaled } from '@ifc-lite/export';
-import { GEOREF_PSET_NAMES, georefPsetKey, georefPsetsInUse, parseSourceHeader, type GeorefPsetKey, type IfcDataStore } from '@ifc-lite/parser';
+import { GEOREF_PSET_NAMES, georefPsetKey, parseSourceHeader, type GeorefPsetKey, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { effectiveEntities } from './effective-entities.js';
-import { locateConventionSets } from './epset-locator.js';
+import { locateConventionSets, relevantKeys } from './epset-locator.js';
 import type { GeorefStorage, GeoreferencingState } from './types.js';
 
 /** The two IFC2X3 convention property sets bim.georef writes, spelled as the guide spells them. */
@@ -31,16 +31,10 @@ export function isWrittenSet(set: Pick<EPSetLocation, 'name'>): boolean {
 
 /** The convention copies the reader can place the model by: the written pair, and the operation sets it uses. */
 export function relevantSetsOf(facts: Pick<GeorefModelFacts, 'ePSets'>): EPSetLocation[] {
-  const present: Partial<Record<GeorefPsetKey, true>> = {};
-  for (const set of facts.ePSets) {
-    const key = georefPsetKey(set.name);
-    if (key) present[key] = true;
-  }
-  const inUse = georefPsetsInUse(present);
-  const used = new Set<GeorefPsetKey>([...WRITTEN_PSET_KEYS, ...inUse.operation, ...(inUse.crs ? [inUse.crs] : [])]);
+  const relevant = relevantKeys(facts.ePSets.map((set) => set.name));
   return facts.ePSets.filter((set) => {
     const key = georefPsetKey(set.name);
-    return key !== undefined && used.has(key);
+    return key !== undefined && relevant.has(key);
   });
 }
 

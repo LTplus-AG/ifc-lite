@@ -358,6 +358,46 @@ describe('bim.georef refusals', () => {
     } finally { model.close(); }
   });
 
+  it('flags two ePset_RigidOperation copies out of id order, with a view as without (#12262)', async () => {
+    const model = await open('IFC2X3', `${WITH_CONTEXT}
+#63=IFCPROPERTYSET('3If4Y3Lpv6dgTDkC5x_dnr',$,'ePset_RigidOperation',$,(#61,#62));
+#61=IFCPROPERTYSINGLEVALUE('FirstCoordinate',$,IFCLENGTHMEASURE(2700000.),$);
+#62=IFCPROPERTYSINGLEVALUE('SecondCoordinate',$,IFCLENGTHMEASURE(1300000.),$);
+#64=IFCRELDEFINESBYPROPERTIES('3eMryiQHj84vNzfI1G88R9',$,$,$,(#6),#63);
+#10=IFCPROPERTYSINGLEVALUE('FirstCoordinate',$,IFCLENGTHMEASURE(2600000.),$);
+#11=IFCPROPERTYSINGLEVALUE('SecondCoordinate',$,IFCLENGTHMEASURE(1200000.),$);
+#13=IFCPROPERTYSET('2If4Y3Lpv6dgTDkC5x_dnr',$,'ePset_RigidOperation',$,(#10,#11));
+#14=IFCRELDEFINESBYPROPERTIES('3eMryiQHj84vNzfI1G88R1',$,$,$,(#6),#13);
+#20=IFCPROPERTYSINGLEVALUE('Name',$,IFCLABEL('EPSG:2056'),$);
+#21=IFCPROPERTYSET('27AKTMp8j58fBEhvkJkcNJ',$,'ePset_ProjectedCRS',$,(#20));
+#22=IFCRELDEFINESBYPROPERTIES('0AUnylrXbCLgALz5UN_kQ2',$,$,$,(#6),#21);`);
+    try {
+      expect(model.bim.georef.get().untrusted?.join(' ')).toMatch(/epset_rigidoperation|ePset_RigidOperation/);
+      model.bim.mutate.setProperty({ modelId: 'model', expressId: 6 }, 'Pset_Other', 'X', 'y');
+      expect(model.bim.georef.get().untrusted?.join(' ')).toMatch(/epset_rigidoperation|ePset_RigidOperation/);
+    } finally { model.close(); }
+  });
+
+  it('an edit to an ePset_GeographicCRS the reader ignores leaves an IFC4 convention reading trusted (#12262)', async () => {
+    const model = await open('IFC4', `${WITH_CONTEXT}
+#10=IFCPROPERTYSINGLEVALUE('Eastings',$,IFCLENGTHMEASURE(2600000.),$);
+#11=IFCPROPERTYSINGLEVALUE('Northings',$,IFCLENGTHMEASURE(1200000.),$);
+#12=IFCPROPERTYSINGLEVALUE('OrthogonalHeight',$,IFCLENGTHMEASURE(400.),$);
+#13=IFCPROPERTYSET('2If4Y3Lpv6dgTDkC5x_dnr',$,'ePSet_MapConversion',$,(#10,#11,#12));
+#14=IFCRELDEFINESBYPROPERTIES('3eMryiQHj84vNzfI1G88R1',$,$,$,(#6),#13);
+#20=IFCPROPERTYSINGLEVALUE('Name',$,IFCLABEL('EPSG:2056'),$);
+#23=IFCPROPERTYSINGLEVALUE('MapUnit',$,IFCLABEL('METRE'),$);
+#21=IFCPROPERTYSET('27AKTMp8j58fBEhvkJkcNJ',$,'ePSet_ProjectedCRS',$,(#20,#23));
+#22=IFCRELDEFINESBYPROPERTIES('0AUnylrXbCLgALz5UN_kQ2',$,$,$,(#6),#21);
+#30=IFCPROPERTYSINGLEVALUE('Name',$,IFCLABEL('EPSG:4326'),$);
+#31=IFCPROPERTYSET('1If4Y3Lpv6dgTDkC5x_dnr',$,'ePset_GeographicCRS',$,(#30));
+#32=IFCRELDEFINESBYPROPERTIES('1AUnylrXbCLgALz5UN_kQ2',$,$,$,(#6),#31);`);
+    try {
+      model.bim.mutate.setProperty({ modelId: 'model', expressId: 6 }, 'ePset_GeographicCRS', 'Name', 'EPSG:4258');
+      expect(model.bim.georef.get().untrusted).toBeUndefined();
+    } finally { model.close(); }
+  });
+
   it('refuses an update with nothing in it, or with an attribute it does not know', async () => {
     const model = await open('IFC4', WITH_CONTEXT);
     try {

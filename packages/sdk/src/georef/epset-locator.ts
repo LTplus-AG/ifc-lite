@@ -16,7 +16,7 @@
  * created, which one the reader takes is not known: that is reported in `ambiguous`, never guessed.
  */
 
-import { EntityExtractor, georefPsetKey, isCountedValue, type GeorefPsetKey, type IfcDataStore } from '@ifc-lite/parser';
+import { EntityExtractor, georefPsetKey, georefPsetsInUse, isCountedValue, type GeorefPsetKey, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { effectiveEntities, type EffectiveEntities } from './effective-entities.js';
 import type { EPSetLocation } from './model-facts.js';
@@ -206,6 +206,11 @@ export function locateConventionSets(store: IfcDataStore, view: MutablePropertyV
     if (!attached.has(id) && !renamedIn.has(id)) copies.push({ hostId: 0, orphan: id, name, values: recordValues(effective, id), managed: false, edited: false, order: sets.named.has(id) ? id : Infinity, fileRank: rank.get(id) ?? Infinity });
   }
 
+  // The sets the reader can place the model by: the written pair and, by its own rule, the operation sets it uses.
+  // Copies of a set it ignores neither make the reading ambiguous nor touch it (#12262).
+  const relevant = relevantKeys(copies.map((c) => c.name));
+  const isRelevant = (name: string | undefined) => { const key = georefPsetKey(name); return key !== undefined && relevant.has(key); };
+
   const ambiguous: string[] = [];
   const pick = (kind: GeorefPsetKey): EPSetLocation | null => {
     const of = copies.filter((c) => georefPsetKey(c.name) === kind).sort((a, b) => a.order - b.order);
@@ -226,6 +231,8 @@ export function locateConventionSets(store: IfcDataStore, view: MutablePropertyV
   }
   const mapConversion = pick('mapConversion');
   const projectedCRS = pick('projectedCRS');
+  // The operation sets the reader uses are read first-copy too: the same ambiguity applies to them.
+  for (const key of relevant) if (key !== 'mapConversion' && key !== 'projectedCRS') pick(key);
   // A value the reader would not read as a number (`abc` where Eastings belongs) is not a state anyone can state.
   for (const [field, value] of Object.entries(mapConversion?.values ?? {})) {
     if (NUMERIC.includes(field) && decodeNumber(value) === undefined) ambiguous.push(`${field} of ${describeSet(mapConversion!)} is ${JSON.stringify(value)}, which is not a number`);
@@ -242,7 +249,21 @@ export function locateConventionSets(store: IfcDataStore, view: MutablePropertyV
     return c.kind === 'type' || (c.kind === 'attribute' && c.name !== 'Name' && c.name !== '@2');
   });
   if (subgraphEdits.length > 0) ambiguous.push(`record(s) ${[...new Set(subgraphEdits.map((c) => `#${c.entityId}`))].join(', ')} of a convention set (its class, members, properties or relationships) were changed outside bim.georef`);
-  return { copies, mapConversion, projectedCRS, ambiguous, touched: changes.length > 0 || renamedOut.size > 0 || renamedIn.size > 0 || subgraphEdits.length > 0 || createdTouch };
+  const touched = changes.some((c) => isRelevant(c.setName ?? undefined))
+    || [...renamedOut].some((id) => isRelevant(sets.named.get(id))) || [...renamedIn.values()].some(isRelevant)
+    || subgraphEdits.length > 0 || (createdTouch && [...named.values()].some(isRelevant));
+  return { copies, mapConversion, projectedCRS, ambiguous, touched };
+}
+
+/** The set keys among `names` the reader can place a model by: the written pair, and the operation sets it uses. */
+export function relevantKeys(names: Iterable<string>): Set<GeorefPsetKey> {
+  const present: Partial<Record<GeorefPsetKey, true>> = {};
+  for (const name of names) {
+    const key = georefPsetKey(name);
+    if (key) present[key] = true;
+  }
+  const inUse = georefPsetsInUse(present);
+  return new Set<GeorefPsetKey>(['mapConversion', 'projectedCRS', ...inUse.operation, ...(inUse.crs ? [inUse.crs] : [])]);
 }
 
 /** `ePSet_MapConversion on #8` / `ePSet_MapConversion #103 (not attached to any object)`. */
@@ -262,7 +283,12 @@ export function conventionSetsOf(store: IfcDataStore, view: MutablePropertyView)
 
 /** Names with several source copies whose file order is not their id order (see `locateConventionSets`), for a session with no view yet. */
 export function sourceOrderConflicts(store: IfcDataStore): string[] {
+  const named = sourceSets(store).named;
+  const relevant = relevantKeys(named.values());
   const byName = new Map<string, number[]>();
-  for (const [id, name] of sourceSets(store).named) byName.set(name.toLowerCase(), [...(byName.get(name.toLowerCase()) ?? []), id]);
+  for (const [id, name] of named) {
+    const key = georefPsetKey(name);
+    if (key !== undefined && relevant.has(key)) byName.set(name.toLowerCase(), [...(byName.get(name.toLowerCase()) ?? []), id]);
+  }
   return [...byName].filter(([, ids]) => ids.length > 1 && ids[0] !== Math.min(...ids)).map(([name, ids]) => `${ids.length} copies of ${name} (${ids.map((id) => `#${id}`).join(', ')}) sit in the file in a different order than their ids, and the exporter writes them by id: which one is read first differs between this file and its export`);
 }

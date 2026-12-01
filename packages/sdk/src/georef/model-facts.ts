@@ -29,20 +29,24 @@ export function isWrittenSet(set: Pick<EPSetLocation, 'name'>): boolean {
   return key !== undefined && WRITTEN_PSET_KEYS.has(key);
 }
 
-/**
- * The convention copies the reader places the model by that bim.georef neither writes nor reads back: the IFC4X3
- * operation sets the reader uses, by its own rule (`georefPsetsInUse`). A set it ignores is not among them.
- */
-export function operationSetsOf(facts: Pick<GeorefModelFacts, 'ePSets'>): EPSetLocation[] {
+/** The convention copies the reader can place the model by: the written pair, and the operation sets it uses. */
+export function relevantSetsOf(facts: Pick<GeorefModelFacts, 'ePSets'>): EPSetLocation[] {
   const present: Partial<Record<GeorefPsetKey, true>> = {};
   for (const set of facts.ePSets) {
     const key = georefPsetKey(set.name);
     if (key) present[key] = true;
   }
   const inUse = georefPsetsInUse(present);
-  const used = new Set<GeorefPsetKey | undefined>([...inUse.operation, inUse.crs]);
-  return facts.ePSets.filter((set) => used.has(georefPsetKey(set.name)) && !isWrittenSet(set));
+  const used = new Set<GeorefPsetKey>([...WRITTEN_PSET_KEYS, ...inUse.operation, ...(inUse.crs ? [inUse.crs] : [])]);
+  return facts.ePSets.filter((set) => {
+    const key = georefPsetKey(set.name);
+    return key !== undefined && used.has(key);
+  });
 }
+
+/** The IFC4X3 operation sets the reader uses, which bim.georef neither writes nor reads back. */
+export const operationSetsOf = (facts: Pick<GeorefModelFacts, 'ePSets'>): EPSetLocation[] =>
+  relevantSetsOf(facts).filter((set) => !isWrittenSet(set));
 
 /**
  * An entity reading governs (an IfcMapConversion, IfcRigidOperation or named IfcProjectedCRS / IfcGeographicCRS): the

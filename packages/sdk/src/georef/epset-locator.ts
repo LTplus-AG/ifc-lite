@@ -22,9 +22,9 @@ import { effectiveEntities, type EffectiveEntities } from './effective-entities.
 import type { EPSetLocation } from './model-facts.js';
 
 /**
- * Every set the reader places a model by (`georefPsetKey`). Writes edit only `ePSet_MapConversion` /
- * `ePSet_ProjectedCRS`; the IFC4X3 operation sets still count as copies, so update refuses beside them and
- * remove/replace delete them instead of leaving a set the reader would go on using.
+ * Every set name the reader can place a model by (`georefPsetKey`). Writes edit only `ePSet_MapConversion` /
+ * `ePSet_ProjectedCRS`; the IFC4X3 operation sets are copies too, so remove/replace delete them instead of leaving a
+ * set the reader would go on using (and update refuses beside the ones the reader uses, `relevantSetsOf`).
  */
 const isConvention = (name: string | undefined) => georefPsetKey(name) !== undefined;
 const NUMERIC = Object.freeze(['Eastings', 'Northings', 'OrthogonalHeight', 'XAxisAbscissa', 'XAxisOrdinate', 'Scale', 'FactorX', 'FactorY', 'FactorZ']);

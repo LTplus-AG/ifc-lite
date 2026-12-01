@@ -22,8 +22,15 @@ export type BatchResult =
   | { state: 'passed' }
   | { state: 'failed'; failed: JobState[]; runId: number; runs: Array<{ runId: number; attempt: number }> };
 
-const PASSING = new Set(['success', 'skipped', 'neutral']);
-const FAILING = new Set(['failure', 'timed_out', 'cancelled']);
+const PASSING = new Set(['success', 'neutral']);
+/**
+ * `skipped` is not a pass: a required job skipped on a queue ref means its
+ * lane did not run, and Mergify's `check-success` never accepted it either.
+ * It is final for that attempt (waiting would only reach the batch timeout,
+ * which rebuilds and skips again), so it fails the batch. `classify.ts` makes
+ * it `unknown`, so the `classify_unknown` decision (default `pr`) decides.
+ */
+const FAILING = new Set(['failure', 'timed_out', 'cancelled', 'skipped']);
 
 /** Evaluates the required checks on a batch tip. The latest attempt of each job wins. */
 export function evaluateRuns(refSha: string, runs: readonly RunState[], required: readonly string[]): BatchResult {

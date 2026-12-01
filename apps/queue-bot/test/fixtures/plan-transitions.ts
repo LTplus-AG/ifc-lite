@@ -360,14 +360,15 @@ export const PLAN_FIXTURES: PlanFixture[] = [
     excludes: ['mergeEntry'],
   },
   {
-    name: 'a skipped required check counts as passing',
+    name: 'a skipped required check is not a pass: no merge, classify_unknown is asked',
     world: () =>
       world({
         prs: [p1],
         runs: [run(b1.refSha ?? '', REQUIRED.map((n, i) => job(n, i === 2 ? 'skipped' : 'success')))],
         memory: testing(),
       }),
-    includes: [{ kind: 'mergeEntry', pr: 1 }],
+    includes: [{ kind: 'requestDecision', hook: 'classify_unknown', subject: 1 }],
+    excludes: ['mergeEntry', 'eject'],
   },
   {
     name: 'a failing non-required job does not block the merge',

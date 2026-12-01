@@ -48,9 +48,12 @@ function firstMatch(signatures: readonly string[], haystacks: readonly string[])
 
 /** Classifies one failed job. A job that did not fail is a caller error. */
 export function classifyJob(job: JobState, policy: QueuePolicy): Classification {
-  if (job.status !== 'completed' || !(job.conclusion === 'failure' || job.conclusion === 'timed_out' || job.conclusion === 'cancelled')) {
+  if (job.status !== 'completed' || !(job.conclusion === 'failure' || job.conclusion === 'timed_out' || job.conclusion === 'cancelled' || job.conclusion === 'skipped')) {
     throw new Error(`classifyJob: ${job.name} did not fail (${job.status}/${String(job.conclusion)})`);
   }
+  // A required job that was skipped never ran: no step, no log, nothing to
+  // blame on the PR or the runner by signature. Someone has to look.
+  if (job.conclusion === 'skipped') return { class: 'unknown', rule: 'required job skipped: its lane did not run' };
   const step = job.failedStep ?? '';
   if (isAggregate(job)) return { class: 'unknown', rule: `aggregate step "${step}": the cause is in a dependency job` };
   const haystacks = [`${job.name}:${step}`, job.logExcerpt ?? ''];

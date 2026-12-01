@@ -76,6 +76,8 @@ export function startWalkAt(start: WalkStart): void {
   setArmed(false);
   pending = start;
   useViewerStore.getState().setActiveTool('walk');
+  // A refused switch (the host turned Walk off) must not leave the spot for a later entry.
+  if (useViewerStore.getState().activeTool !== 'walk') pending = null;
 }
 
 /** The pending placed start, once: the walk controller's first spawn takes it. */

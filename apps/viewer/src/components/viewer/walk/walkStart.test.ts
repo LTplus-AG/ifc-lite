@@ -12,6 +12,7 @@ import '@/test/setup-dom.js';
 import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { useViewerStore } from '@/store';
+import { resetFeaturesForTest } from '@/lib/features';
 import type { MouseHandlerContext } from '../mouseHandlerTypes.js';
 import { placesOnTap, runToolAt } from '../toolTap.js';
 import { armWalkStartPick, disarmWalkStartPick, takeWalkStart, toggleWalkStartPick, walkStartStore } from './walkStart.js';
@@ -28,6 +29,7 @@ function ctxWith(hit: { point: Vec3; normal: Vec3 } | null, camera: Vec3): Mouse
 
 const originalTool = useViewerStore.getState().activeTool;
 afterEach(() => {
+  resetFeaturesForTest();
   disarmWalkStartPick();
   takeWalkStart();
   useViewerStore.setState({ activeTool: originalTool });
@@ -72,6 +74,14 @@ describe('walk start pick', () => {
     assert.equal(walkStartStore.isArmed(), true);
     toggleWalkStartPick();
     assert.equal(walkStartStore.isArmed(), false, 'pressed again, cancelled');
+  });
+
+  it('with Walk switched off by the host, a pick leaves no start pending', () => {
+    armWalkStartPick();
+    resetFeaturesForTest({ default: 'all', disable: ['tools.walk'] });
+    runToolAt(ctxWith({ point: { x: 0, y: 0, z: 0 }, normal: { x: 0, y: 1, z: 0 } }, { x: 0, y: 5, z: -5 }), 'select', 1, 1, () => {});
+    assert.equal(useViewerStore.getState().activeTool, 'select');
+    assert.equal(takeWalkStart(), null, 'nothing left for a later Walk entry');
   });
 
   it('unarmed, Select clicks are not taken', () => {

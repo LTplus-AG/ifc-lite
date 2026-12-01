@@ -216,6 +216,7 @@ fn identifier(text: &str, anchored: bool) -> Option<(u32, bool)> {
     // A leading `EPSG` with a code is the identifier itself, tried first as
     // main did: a text that starts with one code and mentions another is not
     // that other. `EPSG` followed by a URN or URL falls through to it.
+    let mut body = lower.as_str();
     if let Some(rest) = lower.strip_prefix("epsg") {
         // `EPSG:2056`, `EPSG: 2056`, `EPSG::2056`, `EPSG 2056`; not `EPSG2056`.
         if let Some(rest) = rest.strip_prefix(|c: char| c == ':' || c.is_whitespace()) {
@@ -223,9 +224,10 @@ fn identifier(text: &str, anchored: bool) -> Option<(u32, bool)> {
             if tail.starts_with(|c: char| c.is_ascii_digit()) {
                 return code_at(tail, anchored);
             }
+            body = tail;
         }
     }
-    if let Some(components) = lower.strip_prefix("urn:ogc:def:crs,") {
+    if let Some(components) = body.strip_prefix("urn:ogc:def:crs,") {
         // A compound URN (`urn:ogc:def:crs,crs:EPSG::2056,crs:EPSG::5728`):
         // every component is `crs:<authority>:[<version>:]<code>` and the
         // first, the horizontal CRS, is EPSG's. Nothing may follow the last,
@@ -242,14 +244,24 @@ fn identifier(text: &str, anchored: bool) -> Option<(u32, bool)> {
         let ("epsg", code) = horizontal else { return None };
         return Some((positive(code)?, compound));
     }
+    // A compound URN not at the start was not read above; the single-URN
+    // search below would take one of its later, vertical components.
+    if lower.contains("urn:ogc:def:crs,") {
+        return None;
+    }
     if let Some(at) = lower.find("crs:epsg:") {
         if anchored && !lower.starts_with("urn:ogc:def:crs:epsg:") {
             return None;
         }
         // `crs:EPSG:<version>:<code>`: the version may be empty (`EPSG::2056`),
         // given (`EPSG:0:2056`, `EPSG:9.9.1:2056`) or left out (`EPSG:2056`).
+        // In a Description or MapZone the version must be one, not a remark.
         let rest = &lower[at + "crs:epsg:".len()..];
-        return code_at(rest.split_once(':').map_or(rest, |(_, code)| code), anchored);
+        let (version, code) = rest.split_once(':').unwrap_or(("", rest));
+        if anchored && !version.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+            return None;
+        }
+        return code_at(code, anchored);
     }
     if let Some(at) = lower.find("/crs/epsg/") {
         let host = lower[..at].trim_start_matches("https://").trim_start_matches("http://").trim_start_matches("www.");

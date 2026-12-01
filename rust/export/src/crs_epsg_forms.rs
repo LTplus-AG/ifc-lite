@@ -162,7 +162,14 @@ pub(super) fn wkt_code(wkt: &str) -> Result<Option<u32>, Note<'static>> {
                     codes.extend(authority_code(&wkt[i + 1..]));
                 }
             }
-            ']' | ')' => depth = depth.saturating_sub(1),
+            ']' | ')' => {
+                depth = depth.saturating_sub(1);
+                // The first top-level CRS ends here; a second one after it
+                // (a VERTCRS beside the PROJCRS) is not this CRS.
+                if depth == 0 {
+                    break;
+                }
+            }
             _ => {}
         }
         if !quoted && matches!(c, '[' | '(' | ']' | ')' | ',') {

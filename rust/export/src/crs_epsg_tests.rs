@@ -291,3 +291,25 @@ fn a_compound_urn_led_by_another_authority_says_why_it_states_no_code() {
     assert_eq!(explicit_code("urn:ogc:def:crs, crs:EPSG::2056, crs:EPSG::5728"), Some((2056, true)));
     assert_eq!(explicit_code("urn:ogc:def:crs,crs:EPSG::2056"), Some((2056, false)));
 }
+
+/// #12200 local CodeRabbit: inputs that used to give a wrong (vertical or
+/// remark) code now give none.
+#[test]
+fn inputs_that_gave_a_wrong_code_give_none() {
+    // An `EPSG:` prefix before a compound URN led by another authority.
+    let err = crs(["EPSG: urn:ogc:def:crs,crs:IGNF::LAMB93,crs:EPSG::5720", "", "", "", ""]).epsg().unwrap_err();
+    assert!(err.contains("does not state an EPSG code"), "{err}");
+    assert_eq!(explicit_code("x urn:ogc:def:crs,crs:IGNF::LAMB93,crs:EPSG::5720"), None);
+    // ... while an `EPSG:` prefix before an EPSG-led compound URN still reads it.
+    assert_eq!(explicit_code("EPSG: urn:ogc:def:crs,crs:EPSG::2056,crs:EPSG::5728"), Some((2056, true)));
+    // A projected WKT followed by a separate vertical CRS.
+    let mut wkt = crs(["Site", "", "", "", ""]);
+    wkt.well_known_text = Some(r#"PROJCRS["x",BASEGEOGCRS["y",ID["EPSG",4326]]] VERTCRS["h",ID["EPSG",5783]]"#.to_string());
+    assert!(wkt.epsg().is_err());
+    wkt.well_known_text = Some(r#"PROJCRS["x",ID["EPSG",2056]] VERTCRS["h",ID["EPSG",5783]]"#.to_string());
+    assert_eq!(wkt.epsg().unwrap().code, 2056);
+    // A remark in a Description URN's version slot.
+    let got = crs(["Grid", "urn:ogc:def:crs:EPSG: retired grid, see code:21781", "", "EPSG", "2056"]).epsg().unwrap();
+    assert_eq!((got.code, got.overruled.len()), (2056, 0));
+    assert_eq!(crs(["Grid", "urn:ogc:def:crs:EPSG:9.9.1:2056", "", "", ""]).epsg().unwrap().code, 2056);
+}

@@ -144,10 +144,13 @@ function fromGeoreferenceInfo(state: GeoreferencingState, info: GeoreferenceInfo
   }
 
   if (crs) {
-    // A CRS a convention set carries (an ePset_GeographicCRS too, or beside a refused operation) is typed as a set,
-    // so its id is never taken for an entity's.
+    // A CRS a convention set carries is typed as a set, so its id is never taken for an entity's: by the reading's
+    // source, else (a CRS set beside a refused operation) by its record.
     // @raw-entity-enumeration-ok point read of the one source record the reading names
     const fromSet = source === 'ePSet_MapConversion' || String(store.entityIndex.byId.get(crs.id)?.type ?? '').toUpperCase() === 'IFCPROPERTYSET';
+    // A geographic CRS's DEGREE (IfcGeographicCRS or ePset_GeographicCRS) is an angle unit, never a length map unit
+    // a write may carry.
+    const angular = crs.kind === 'geographic';
     const type: GeorefProjectedCRSState['type'] = fromSet
       ? 'ePSet_ProjectedCRS'
       : crs.kind === 'geographic' ? 'IfcGeographicCRS' : 'IfcProjectedCRS';
@@ -162,8 +165,7 @@ function fromGeoreferenceInfo(state: GeoreferencingState, info: GeoreferenceInfo
       MapZone: crs.mapZone,
       MapUnit: crs.mapUnit,
       wellKnownText: crs.wellKnownText,
-      // An ePset_GeographicCRS's DEGREE is the reader's angle unit, never a length map unit a write may carry.
-      mapUnitResolved: crs.mapUnit === undefined ? undefined : !(fromSet && crs.kind === 'geographic') && crs.mapUnitResolved !== false,
+      mapUnitResolved: crs.mapUnit === undefined ? undefined : !angular && crs.mapUnitResolved !== false,
     });
   }
 

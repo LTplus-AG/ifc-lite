@@ -93,18 +93,24 @@ describe.skipIf(!TOKEN)('tree builder against the sandbox (live)', () => {
       const headC = await makeBranch(client, names.c, base, { [`qb-dev/${run}/shared.txt`]: 'from C\n' });
       created.push(names.c);
 
-      created.push(`${PREFIX}live-${run}`); // deleted even if the build fails part-way
-      record = await buildBatch(client, {
+      // The sandbox protects queue/** and queue-build/**: both namespaces live under the writable prefix.
+      const refPrefix = `${PREFIX}queue/`;
+      const stagingPrefix = `${PREFIX}build/`;
+      created.push(`${refPrefix}live-${run}`, `${stagingPrefix}live-${run}`); // deleted even if the build fails part-way
+      const result = await buildBatch(client, {
         repo: REPO,
         batchId: `live-${run}`,
         baseSha: base.sha,
-        refPrefix: PREFIX,
+        refPrefix,
+        stagingPrefix,
         entries: [
           { pr: 1, headSha: headA, title: 'qb-dev: A', body: 'Adds a.txt and shared.txt.' },
           { pr: 2, headSha: headB, title: 'qb-dev: B', body: 'Adds b.txt.' },
           { pr: 3, headSha: headC, title: 'qb-dev: C', body: 'Conflicts with A on shared.txt.' },
         ],
       });
+      expect(result.kind).toBe('published');
+      record = result.record;
       expect(record.entries.map((e) => e.status)).toEqual(['applied', 'applied', 'conflict']);
 
       // Local replay with plain git.

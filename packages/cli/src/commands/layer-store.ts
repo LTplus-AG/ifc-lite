@@ -330,7 +330,7 @@ export function shortId(layerId: string): string {
   return hexOf(layerId).slice(0, 12);
 }
 
-/** Default principal for provenance authorship. */
+/** Default principal for provenance authorship; a blank env value names nobody. */
 export function defaultPrincipal(): string {
-  return process.env.USER ?? process.env.USERNAME ?? 'unknown';
+  return [process.env.USER, process.env.USERNAME].find((name) => name?.trim()) ?? 'unknown';
 }

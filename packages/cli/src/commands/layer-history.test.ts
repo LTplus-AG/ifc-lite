@@ -274,4 +274,35 @@ describe('rebase of a layer with a blank stored principal', () => {
     if (outcome.status !== 'rebased') throw new Error(`expected rebased, got ${outcome.status}`);
     expect(getProvenance(loadLayer(store, outcome.layerId))?.author.principal).toBe('carol');
   });
+  it('skips a blank USER when choosing the default principal (PR #12203 review)', () => {
+    const store = tmpStore();
+    setupMain(store);
+    const published = publishLayer(store, {
+      delta: makeDelta([{ path: 'wall-1', attributes: { [FIRE]: 'REI90' } }]),
+      baseRef: 'main', intent: 'Bump fire rating', principal: 'bob',
+    });
+    const original = loadLayer(store, published.layerId);
+    const manifest = getProvenance(original);
+    if (!manifest) throw new Error('no manifest');
+    // A legacy manifest with no author object at all must not crash the rebase either.
+    const authorless: Record<string, unknown> = { ...manifest };
+    delete authorless.author;
+    const legacy = setProvenance({ ...original, header: { ...original.header, id: '' } }, { ...manifest, author: { ...manifest.author, principal: '   ' } });
+    const legacyId = storeLayer(store, { ...legacy, header: { ...legacy.header, id: computeLayerId(legacy) } });
+    const bare = { ...original, header: { ...original.header, id: '', 'ifclite::provenance': authorless } };
+    const bareId = storeLayer(store, { ...bare, header: { ...bare.header, id: computeLayerId(bare) } });
+
+    const env = { USER: process.env.USER, USERNAME: process.env.USERNAME };
+    process.env.USER = '   ';
+    process.env.USERNAME = 'carol';
+    try {
+      for (const id of [legacyId, bareId]) {
+        const outcome = rebaseLayerOnto(store, id, 'main');
+        if (outcome.status !== 'rebased') throw new Error(`expected rebased, got ${outcome.status}`);
+        expect(getProvenance(loadLayer(store, outcome.layerId))?.author.principal).toBe('carol');
+      }
+    } finally {
+      for (const [k, v] of Object.entries(env)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    }
+  });
 });

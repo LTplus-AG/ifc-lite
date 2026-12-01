@@ -299,9 +299,9 @@ export function rebaseLayerOnto(
   const manifestOut = createProvenanceManifest({
     // A stored blank principal names nobody (older layers could carry one):
     // the rebased layer is new, so it is authored by whoever rebases it.
-    author: manifest?.author.principal.trim()
+    author: manifest?.author?.principal?.trim()
       ? manifest.author
-      : { kind: manifest?.author.kind ?? 'human', principal: options.principal ?? defaultPrincipal() },
+      : { kind: manifest?.author?.kind ?? 'human', principal: options.principal ?? defaultPrincipal() },
     intent: `${manifest?.intent ?? `Rebase ${candidateId}`} (rebased)`,
     base: { kind: 'stack', id: computeStackHash(entry.layers) },
     created: options.created,

@@ -4,3 +4,9 @@
 
 export * from './core/world.js';
 export * from './core/policy.js';
+export * from './core/readiness.js';
+export * from './core/order.js';
+export * from './core/memory.js';
+export * from './core/plan.js';
+export { evaluateRuns, type BatchResult } from './core/plan-batches.js';
+export * from './core/classify.js';

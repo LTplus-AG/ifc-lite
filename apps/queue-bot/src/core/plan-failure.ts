@@ -23,6 +23,14 @@
  * Every failed run attempt is acted on exactly once: the action is recorded
  * in `batch.failures` under `<runId>#<attempt>`, so the same red result read
  * on the next tick (before GitHub shows the rerun) changes nothing.
+ *
+ * Reruns wait for the whole run: GitHub refuses `rerun-failed-jobs` with 403
+ * "This workflow is already running" while any job of the run is still going,
+ * and a required job often fails before the others finish (live sandbox, run
+ * 46698896575). A request GitHub did not accept is handed back
+ * (`recordRerunRefused`) and asked again after a backoff; "already running"
+ * is not counted. After `MAX_RERUN_REFUSALS` refusals the failure is handled
+ * without a rerun: a flake suspect is `pr`, infra rebuilds the batch.
  */
 
 import { classifyBatch, type Classification, type FailureClass } from './classify.js';
@@ -32,6 +40,14 @@ import { eject, failureEvidence } from './plan-eject.js';
 import type { BatchMemory, FailureRecord, Verdict } from './world.js';
 
 export type FailedResult = Extract<BatchResult, { state: 'failed' }>;
+
+/** Refused rerun requests for one run before its failure is handled without a rerun. */
+export const MAX_RERUN_REFUSALS = 3;
+
+/** Spacing after a request GitHub did not accept: 30 s, then 60 s, then 120 s. */
+export function rerunBackoffMs(refused: number): number {
+  return 30_000 * 2 ** Math.min(refused, 2);
+}
 
 /** What the caller does with the batch: keep it TESTING, or delete its ref (and rebuild above). */
 export type FailureOutcome = 'keep' | 'discard';
@@ -69,9 +85,16 @@ function act(ctx: PlanContext, b: BatchMemory, result: FailedResult, key: string
     failures[key] = r;
   };
 
+  if ((cls.class === 'flake-suspect' || cls.class === 'infra') && mustWait(ctx, b, result)) return 'keep';
+  const refused = refusedOut(b, result);
+
   switch (cls.class) {
     case 'flake-suspect':
       if (ctx.policy.failure.rerunFlakeOnce && fresh) {
+        if (refused) {
+          ctx.emit({ kind: 'alert', severity: 'info', text: `${b.ref}: ${refused}; treating the flake suspect as pr` });
+          return ejectCulprit(ctx, b, result, key, { class: 'pr', rule: `${cls.rule}; ${refused}` });
+        }
         rerun(ctx, b, result, `flake suspect: ${cls.rule}`);
         record({ class: cls.class, action: 'rerun', rule: cls.rule });
         return 'keep';
@@ -82,11 +105,17 @@ function act(ctx: PlanContext, b: BatchMemory, result: FailedResult, key: string
       });
 
     case 'infra': {
-      ctx.mem.counters.consecutiveInfra += 1;
+      // A rerun request asked again after a refusal is the same infra failure, not another one.
+      if (!result.runs.some((r) => b.rerunRequests?.[String(r.runId)])) ctx.mem.counters.consecutiveInfra += 1;
       const n = ctx.mem.counters.consecutiveInfra;
       if (n >= ctx.policy.failure.infraBreakerConsecutive) {
         breaker(ctx, b, n, cls.rule);
         record({ class: cls.class, action: 'breaker', rule: cls.rule });
+        return 'discard';
+      }
+      if (fresh && refused) {
+        ctx.emit({ kind: 'alert', severity: 'info', text: `${b.ref}: infra failure and ${refused}; rebuilding, PRs keep their place` });
+        record({ class: cls.class, action: 'rebuild', rule: `${cls.rule}; ${refused}` });
         return 'discard';
       }
       if (fresh) {
@@ -105,6 +134,30 @@ function act(ctx: PlanContext, b: BatchMemory, result: FailedResult, key: string
     case 'pr':
       return ejectCulprit(ctx, b, result, key, cls);
   }
+}
+
+/**
+ * True while a rerun cannot be asked yet: a failed run is still going (GitHub
+ * would answer "already running"), or the last request GitHub did not accept
+ * is inside its backoff. Nothing is recorded, so the next tick decides again.
+ */
+function mustWait(ctx: PlanContext, b: BatchMemory, result: FailedResult): boolean {
+  for (const r of result.runs) {
+    const run = ctx.world.runs.find((w) => w.runId === r.runId && w.attempt === r.attempt);
+    if (run?.status !== 'completed') return true;
+    const req = b.rerunRequests?.[String(r.runId)];
+    if (req && req.refused < MAX_RERUN_REFUSALS && ctx.world.now < req.at + rerunBackoffMs(req.refused)) return true;
+  }
+  return false;
+}
+
+/** Why the rerun is given up, once GitHub refused it `MAX_RERUN_REFUSALS` times for a run; null otherwise. */
+function refusedOut(b: BatchMemory, result: FailedResult): string | null {
+  for (const r of result.runs) {
+    const req = b.rerunRequests?.[String(r.runId)];
+    if (req && req.refused >= MAX_RERUN_REFUSALS) return `GitHub refused the rerun of run ${r.runId} ${req.refused} times (last: ${req.detail})`;
+  }
+  return null;
 }
 
 function rerun(ctx: PlanContext, b: BatchMemory, result: FailedResult, why: string): void {

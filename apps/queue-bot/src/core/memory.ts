@@ -47,6 +47,27 @@ export function recordBuild(memory: DoMemory, batchId: string, result: BuildResu
  * `tree-mismatch`) instead, and an unknown outcome to `pauseQueue` (safety,
  * `merge-unknown`).
  */
+/**
+ * GitHub did not accept `rerunFailed` for `runId`. The rerun is handed back:
+ * the run leaves `reruns` and its `rerun` failure record is dropped, so the
+ * next tick plans it again (plan-failure.ts bounds and spaces the requests).
+ * `wait` (the run is still going, or our own rate limit) is not counted as a
+ * refusal; anything else is.
+ */
+export function recordRerunRefused(memory: DoMemory, runId: number, wait: boolean, detail: string, now: Millis): DoMemory {
+  const m = cloneMemory(memory);
+  for (const b of m.batches) {
+    if (!b.reruns?.includes(runId)) continue;
+    b.reruns = b.reruns.filter((id) => id !== runId);
+    for (const [key, f] of Object.entries(b.failures ?? {})) {
+      if (f.action === 'rerun' && key.split(',').some((k) => k.startsWith(`${runId}#`))) delete b.failures?.[key];
+    }
+    const prev = b.rerunRequests?.[String(runId)];
+    (b.rerunRequests ??= {})[String(runId)] = { refused: (prev?.refused ?? 0) + (wait ? 0 : 1), at: now, detail };
+  }
+  return m;
+}
+
 export function recordMerge(memory: DoMemory, batchId: string, pr: number, newBaseSha: string): DoMemory {
   const m = cloneMemory(memory);
   const idx = m.batches.findIndex((x) => x.id === batchId);

@@ -255,6 +255,8 @@ export interface BatchMemory {
   failures?: Record<string, FailureRecord>;
   /** Runs whose failed jobs were rerun: at most once per (batch, run). */
   reruns?: number[];
+  /** Refused rerun requests per run id; a refusal does not use the rerun up (plan-failure.ts). */
+  rerunRequests?: Record<string, { refused: number; at: Millis; detail: string }>;
 }
 
 /** What the failure policy did about one failed run attempt. `rerun`/`decide` keep the batch waiting. */

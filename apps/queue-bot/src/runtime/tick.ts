@@ -240,6 +240,7 @@ async function finishJournal(state: RuntimeState, journal: Journal, deps: TickDe
       journal.items.push(followUp({ kind: 'alert', severity: 'info', text: `GitHub refused to merge #${merge.pr}: ${merge.detail}` }));
     }
     haltMerges ||= outcome.haltMerges === true;
+    retryable ||= outcome.retryable === true;
     item.state = outcome.status;
     item.detail = outcome.detail;
     if (p.key) {

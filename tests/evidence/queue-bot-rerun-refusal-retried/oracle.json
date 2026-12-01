@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Let a refused rerun request use up the once-per-run rerun, so the batch waits for the timeout.",
+  "key": "apps/queue-bot/src/github/apply.ts",
+  "mutation": "tests/evidence/queue-bot-rerun-refusal-retried/behaviour.oracle.patch",
+  "test": "apps/queue-bot/test/runtime/rerun-request.test.ts"
+}

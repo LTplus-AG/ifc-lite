@@ -8,7 +8,7 @@
  * written to Durable Object storage before and after the side effect.
  */
 
-import { pauseQueue, recordBuild, recordMerge, type BuildResult } from '../core/memory.js';
+import { pauseQueue, recordBuild, recordMerge, recordRerunRefused, type BuildResult } from '../core/memory.js';
 import type { Action, DoMemory, GrokEvent, Hook, Millis, SafetyCause, Verdict } from '../core/world.js';
 
 /** Hidden marker on every comment the queue bot writes; the reader skips such comments as commands. */
@@ -32,7 +32,9 @@ export type MemoryEffect =
   | { kind: 'abandonBatch'; batchId: string }
   | { kind: 'merge'; batchId: string; pr: number; mergeSha: string }
   /** A safety pause (nothing merges or starts until a human lifts it). */
-  | { kind: 'pause'; cause: SafetyCause; reason: string };
+  | { kind: 'pause'; cause: SafetyCause; reason: string }
+  /** GitHub did not accept `rerunFailed`: the planner asks again later. `wait`: not a refusal (the run is still going). */
+  | { kind: 'rerunRefused'; runId: number; wait: boolean; detail: string };
 
 export type OutcomeStatus =
   /** The side effect happened (or was confirmed absent and needs none). */
@@ -56,6 +58,8 @@ export interface ApplyOutcome {
   facts?: OutcomeFact[];
   /** Stop every later `mergeEntry` in this tick (tree mismatch, main moved, unknown merge). */
   haltMerges?: boolean;
+  /** Failed without a side effect and may be planned again: the ledger does not keep the key. */
+  retryable?: boolean;
 }
 
 export function applyEffect(memory: DoMemory, effect: MemoryEffect, now: Millis): DoMemory {
@@ -71,6 +75,8 @@ export function applyEffect(memory: DoMemory, effect: MemoryEffect, now: Millis)
       return recordMerge(memory, effect.batchId, effect.pr, effect.mergeSha);
     case 'pause':
       return pauseQueue(memory, { kind: 'safety', cause: effect.cause, reason: effect.reason }, now);
+    case 'rerunRefused':
+      return recordRerunRefused(memory, effect.runId, effect.wait, effect.detail, now);
   }
 }
 

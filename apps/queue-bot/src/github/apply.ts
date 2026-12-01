@@ -26,7 +26,7 @@ import type { Action, DoMemory, SafetyCause, World } from '../core/world.js';
 import { BOT_COMMENT_MARKER, keyOf, type ApplyOutcome, type PreparedAction } from './apply-types.js';
 import type { GitHubClient } from './client.js';
 import type { RepoRef } from './commit-message.js';
-import { GitHubApiError } from './errors.js';
+import { BudgetExceededError, GitHubApiError, RateLimitError } from './errors.js';
 import { mergeEntry } from './merge.js';
 import type { PrMeta } from './read-world.js';
 import { buildBatch, deleteBranchRef, publishBatch, TreeBuildError, type BuildBatchResult } from './tree-builder.js';
@@ -107,8 +107,7 @@ export async function executeAction(p: PreparedAction, ctx: ExecuteContext): Pro
       return { status: 'done', detail: `${a.name}: ${r}` };
     }
     case 'rerunFailed':
-      await ctx.client.post(`${api}/actions/runs/${a.runId}/rerun-failed-jobs`, {});
-      return { status: 'done', detail: `rerun of run ${a.runId} requested` };
+      return rerunFailed(ctx, api, a.runId);
     case 'queueCheck':
       await postQueueCheck(ctx, a.headSha, a.title, a.summary);
       return { status: 'done', detail: `#${a.pr}: ${a.title}` };
@@ -273,4 +272,26 @@ async function merge(ctx: ExecuteContext, a: MergeAction, expectedBaseSha: strin
 
 function pauseOutcome(cause: SafetyCause, reason: string, facts: ApplyOutcome['facts']): ApplyOutcome {
   return { status: 'failed', detail: reason, haltMerges: true, effects: [{ kind: 'pause', cause, reason }], ...(facts ? { facts } : {}) };
+}
+
+/**
+ * `POST .../rerun-failed-jobs`. GitHub accepts it only once the whole run has
+ * completed: a 403 "already running" means wait, as does our own rate limit
+ * or budget. Anything else is a refusal. Neither throws: the outcome carries
+ * a `rerunRefused` effect so the planner asks again on a later tick (bounded,
+ * plan-failure.ts) instead of waiting for a rerun that was never started.
+ */
+async function rerunFailed(ctx: ExecuteContext, api: string, runId: number): Promise<ApplyOutcome> {
+  try {
+    await ctx.client.post(`${api}/actions/runs/${runId}/rerun-failed-jobs`, {});
+    return { status: 'done', detail: `rerun of run ${runId} requested` };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    const wait =
+      error instanceof RateLimitError ||
+      error instanceof BudgetExceededError ||
+      (error instanceof GitHubApiError && error.status === 403 && /already running/i.test(error.githubMessage ?? error.message));
+    const detail = `rerun of run ${runId} ${wait ? 'not accepted yet' : 'refused'}: ${message}`.slice(0, 300);
+    return { status: 'failed', detail, retryable: true, effects: [{ kind: 'rerunRefused', runId, wait, detail }] };
+  }
 }

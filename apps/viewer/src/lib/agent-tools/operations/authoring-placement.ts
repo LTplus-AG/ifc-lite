@@ -67,9 +67,8 @@ export const placementOperations = [
   } as unknown as JSONSchemaType<GeorefEditInput>, async (i, c) => {
     const [{ getEffectiveGeoreference, supportsStandardGeoreferencing }, { isReadOnlyCoordinateOperation }] = await Promise.all([import('@/lib/geo/effective-georef'), import('@/components/viewer/properties/georef-notices')]); assertToolActive(c);
     const effective = getEffectiveGeoreference(c.model.store, useViewerStore.getState().models.get(c.model.id)?.geometryResult?.coordinateInfo, useViewerStore.getState().georefMutations.get(c.model.id));
-    // The file's own reading too: an edit drops `operation` from the merged one, and an ePset_RigidOperation has only that.
-    const readOnly = isReadOnlyCoordinateOperation(effective) || isReadOnlyCoordinateOperation(extractGeoreferencingOnDemand(c.model.store));
-    if (!supportsStandardGeoreferencing(c.model.store.schemaVersion, effective) || readOnly) throw unavailable('The native panel treats this coordinate operation or schema as read-only.');
+    // Read-only by the file's own reading, as the panel judges it: the merged one drops `operation` once edited.
+    if (!supportsStandardGeoreferencing(c.model.store.schemaVersion, effective) || isReadOnlyCoordinateOperation(extractGeoreferencingOnDemand(c.model.store))) throw unavailable('The native panel treats this coordinate operation or schema as read-only.');
     const value = effective?.[i.entity];
     const allowed = i.entity === 'mapConversion' ? ['eastings', 'northings', 'orthogonalHeight', 'xAxisAbscissa', 'xAxisOrdinate', 'scale', 'factorX', 'factorY', 'factorZ'] : ['name', 'description', 'geodeticDatum', 'verticalDatum', 'mapProjection', 'mapZone', 'mapUnit'];
     for (const field of i.fields) {

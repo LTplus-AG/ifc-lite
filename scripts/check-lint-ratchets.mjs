@@ -58,11 +58,11 @@ const SELF = 'node scripts/check-lint-ratchets.mjs';
 const VIEWER_SRC = 'apps/viewer/src';
 
 const SEE_THEM = 'See them with: pnpm exec oxlint --config .oxlintrc.json <file>\n';
-/** Per-file rows only: a pure move shows up as a new path with no allowance. */
-const MOVED = `\nA moved or renamed file keeps its old row; re-record with: ${SELF} --update --allow-raise`;
+/** Printed for `perFile` ratchets: a pure move shows up as a new path with no allowance. */
+const MOVED = `A moved or renamed file keeps its old row; re-record with: ${SELF} --update --allow-raise\n`;
 
 /** Diagnostics whose oxlint `code` matches, counted per repo-relative file. */
-function perFile(diagnostics, matches) {
+function countPerFile(diagnostics, matches) {
   const counts = {};
   for (const d of diagnostics) {
     if (matches(d.code)) counts[d.file] = (counts[d.file] ?? 0) + 1;
@@ -73,27 +73,29 @@ function perFile(diagnostics, matches) {
 const RATCHETS = [
   {
     id: 'jsx-a11y',
+    perFile: true,
     baseline: 'scripts/jsx-a11y-baseline.json',
     what: 'jsx-a11y warnings',
     // oxlint reports a plugin rule as `jsx-a11y(<rule>)`.
-    count: ({ diagnostics }) => perFile(diagnostics, (code) => code.startsWith('jsx-a11y(')),
+    count: ({ diagnostics }) => countPerFile(diagnostics, (code) => code.startsWith('jsx-a11y(')),
     fix:
       SEE_THEM +
       'Give icon-only buttons an aria-label, associate labels with their controls, and use\n' +
-      'a <button> rather than a clickable <div>.' + MOVED,
+      'a <button> rather than a clickable <div>.',
   },
   {
     id: 'exhaustive-deps',
+    perFile: true,
     baseline: 'scripts/exhaustive-deps-baseline.json',
     what: 'react-hooks(exhaustive-deps) warnings',
-    count: ({ diagnostics }) => perFile(diagnostics, (code) => code === 'react-hooks(exhaustive-deps)'),
+    count: ({ diagnostics }) => countPerFile(diagnostics, (code) => code === 'react-hooks(exhaustive-deps)'),
     fix:
       SEE_THEM +
       'List every value the hook reads in its dependency array. If that re-runs it too often,\n' +
       'the hook is usually deriving state (compute it during render or in a store selector)\n' +
       'or reacting to an event (do it in the handler). A deliberate omission takes\n' +
       '`// eslint-disable-next-line react-hooks/exhaustive-deps` on the line directly above\n' +
-      'the one oxlint reports, with the reason.' + MOVED,
+      'the one oxlint reports, with the reason.',
   },
   {
     id: 'viewer-use-effect',
@@ -189,8 +191,9 @@ function lint(root) {
   return { diagnostics, files: report.number_of_files };
 }
 
-const isViewerProductionFile = (rel) =>
-  /\.tsx?$/.test(rel) && !rel.endsWith('.d.ts') && !/\.(test|spec)\.tsx?$/.test(rel) && !/(^|\/)(test|__tests?__|__fixtures__|fixtures)\//.test(rel);
+/** Declarations, test files, and anything under a test or fixture directory. */
+const NOT_PRODUCTION = /\.d\.ts$|\.(test|spec)\.tsx?$|(^|\/)(test|__tests?__|__fixtures__|fixtures)\//;
+const isViewerProductionFile = (rel) => /\.tsx?$/.test(rel) && !NOT_PRODUCTION.test(rel);
 
 /**
  * `useEffect(...)` and `React.useEffect(...)` calls in viewer production
@@ -278,7 +281,9 @@ for (const { ratchet, path, baseline, counts } of results) {
     for (const { key, count, allowed } of regressions) {
       console.error(`  ${key}: ${count} (baseline ${allowed}, +${count - allowed})`);
     }
-    console.error(`\n${ratchet.fix}\nIf the increase is genuinely intentional: ${SELF} --update --allow-raise\n`);
+    console.error(
+      `\n${ratchet.fix}\n${ratchet.perFile ? MOVED : ''}If the increase is genuinely intentional: ${SELF} --update --allow-raise\n`,
+    );
   }
   // Reported, never failed: see the header for why a decrease must not turn
   // main red.

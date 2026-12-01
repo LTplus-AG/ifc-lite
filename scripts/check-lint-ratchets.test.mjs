@@ -215,6 +215,7 @@ test('a new exhaustive-deps warning fails, names the file, and says how to fix i
     assert.match(r.stderr, /react-hooks\(exhaustive-deps\) warnings increased/);
     assert.match(r.stderr, /apps\/ui\/Memo\.tsx: 1 \(baseline 0, \+1\)/);
     assert.match(r.stderr, /deriving state/);
+    assert.match(r.stderr, /A moved or renamed file keeps its old row/);
   });
 });
 
@@ -246,6 +247,8 @@ test('one more useEffect in viewer production code fails and points away from ef
     assert.match(r.stderr, /apps\/viewer\/src: 2 \(baseline 1, \+1\)/);
     assert.match(r.stderr, /useViewerStore\(selector\)/);
     assert.match(r.stderr, /mutation-view-store-binding\.ts/);
+    // One total row: moving a file cannot change it, so no moved-file hint.
+    assert.doesNotMatch(r.stderr, /moved or renamed/);
   });
 });
 

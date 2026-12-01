@@ -341,3 +341,32 @@ fn an_item_reached_through_two_occurrences_is_not_moved() {
     let moved = move_styled_parts(&nested, &map, &ids).expect("moved");
     assert_eq!(moved.parts[0].occurrences, [113, 122]);
 }
+
+/// A router whose RTC offset or quality differs from the one that computed
+/// the representative's cut does not reuse it.
+#[test]
+fn a_router_with_other_settings_does_not_reuse_the_cut() {
+    use crate::{GeometryRouter, Mesh, TessellationQuality};
+    use rustc_hash::FxHashMap;
+
+    let content = format!("{PREAMBLE}{}{}", plate(100, "(0.,0.,0.)", "(0.5,0.,-0.5)", None, "0.2"),
+        plate(200, "(10.,5.,0.)", "(0.5,0.,-0.5)", None, "0.2"));
+    let void_index: FxHashMap<u32, Vec<u32>> = [(110, vec![118]), (210, vec![218])].into_iter().collect();
+    let cache = CutCache::build(&void_index, || EntityDecoder::new(content.as_bytes()), |_| false).expect("one group");
+    let mut decoder = EntityDecoder::new(content.as_bytes());
+    let (rep, copy) = (decoder.decode_by_id(110).unwrap(), decoder.decode_by_id(210).unwrap());
+    let router = |configure: &dyn Fn(&mut GeometryRouter)| {
+        let mut router = GeometryRouter::new();
+        configure(&mut router);
+        router.enable_cut_cache(cache.clone());
+        router
+    };
+    let computing = router(&|_| {});
+    assert!(computing.cached_cut::<Vec<Mesh>>(&rep, &mut decoder, &void_index).is_some(), "the cut is computed");
+    let moved = router(&|r| r.set_rtc_offset((100.0, 0.0, 0.0)));
+    assert!(moved.cached_cut::<Vec<Mesh>>(&copy, &mut decoder, &void_index).is_none(), "another RTC offset");
+    let finer = router(&|r| r.set_tessellation_quality(TessellationQuality::High));
+    assert!(finer.cached_cut::<Vec<Mesh>>(&copy, &mut decoder, &void_index).is_none(), "another quality");
+    let same = router(&|_| {});
+    assert!(same.cached_cut::<Vec<Mesh>>(&copy, &mut decoder, &void_index).is_some(), "the same settings");
+}

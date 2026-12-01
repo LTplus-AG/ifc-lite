@@ -88,6 +88,18 @@ struct Computed<T> {
     shape: Option<u32>,
     /// The cut emptied the host: copies are consumed too.
     consumed: bool,
+    /// The router settings the cut was computed under.
+    frame: Frame,
+}
+
+/// The router settings a cut's output depends on that the key does not hold.
+/// Every per-job router of a pass shares them; a router whose settings differ
+/// from the computing one's takes the uncached path instead of reusing it.
+#[derive(Clone, Copy, PartialEq)]
+struct Frame {
+    rtc: (f64, f64, f64),
+    quality: crate::TessellationQuality,
+    local_frame: bool,
 }
 
 enum State<T> {
@@ -252,6 +264,10 @@ impl GeometryRouter {
         self.cut_cache = Some(cache);
     }
 
+    fn cut_frame(&self) -> Frame {
+        Frame { rtc: self.rtc_offset(), quality: self.tessellation_quality(), local_frame: self.local_frame_enabled() }
+    }
+
     /// `element`'s voided output through the cut cache, or `None` to take the
     /// uncached path (no cache, not grouped, or the move was refused).
     pub(crate) fn cached_cut<T: CutOutput>(&self, element: &DecodedEntity, decoder: &mut EntityDecoder,
@@ -266,6 +282,10 @@ impl GeometryRouter {
         match T::cell(slot).acquire() {
             Acquire::Failed => {
                 count(&COUNTERS.failed);
+                None
+            }
+            Acquire::Ready(computed) if computed.frame != self.cut_frame() => {
+                count(&COUNTERS.declined);
                 None
             }
             Acquire::Ready(computed) if is_rep => {
@@ -312,6 +332,7 @@ impl GeometryRouter {
             placement: placement.transform,
             shape: crate::representation::structural::product_shape_id(rep),
             consumed: self.host_consumed_by_void(rep.id),
+            frame: self.cut_frame(),
         }))
     }
 

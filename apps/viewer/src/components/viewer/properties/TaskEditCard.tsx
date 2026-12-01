@@ -47,9 +47,6 @@ const TASK_TYPES: readonly string[] = [
 
 const MS_PER_DAY = 86_400_000;
 
-/** A zero duration shows as an empty field. */
-const durationText = (days: number): string => (days === 0 ? '' : String(days));
-
 interface TaskEditCardProps {
   /** Global ID of the task being edited. */
   taskGlobalId: string;
@@ -96,21 +93,17 @@ export const TaskEditCard = memo(function TaskEditCard({ taskGlobalId }: TaskEdi
   );
   const [startDraft, setStartDraft] = useState<string>(startLocal);
   const [finishDraft, setFinishDraft] = useState<string>(finishLocal);
-  const [durationDraft, setDurationDraft] = useState<string>(durationText(durationDays));
+  const [durationDraft, setDurationDraft] = useState<string>(durationDays === 0 ? '' : String(durationDays));
 
-  // Sync drafts from authoritative state whenever the task changes or an
-  // undo/redo snaps back to a different value. A conditional setState during
-  // render (React's "adjust state when a prop changes"), not a side effect in
-  // useMemo, which React may re-run or skip at will (#12220).
+  // Resync drafts when the task changes or undo/redo snaps it back: a
+  // conditional setState during render, not a side effect in useMemo (#12220).
   const syncKey = [taskGlobalId, task?.name, task?.identification, startLocal, finishLocal, durationDays, scheduleUndoDepth];
   const [syncedKey, setSyncedKey] = useState(syncKey);
   if (syncKey.some((value, i) => !Object.is(value, syncedKey[i]))) {
     setSyncedKey(syncKey);
-    setNameDraft(task?.name ?? '');
-    setIdentDraft(task?.identification ?? '');
-    setStartDraft(startLocal);
-    setFinishDraft(finishLocal);
-    setDurationDraft(durationText(durationDays));
+    setNameDraft(task?.name ?? ''); setIdentDraft(task?.identification ?? '');
+    setStartDraft(startLocal); setFinishDraft(finishLocal);
+    setDurationDraft(durationDays === 0 ? '' : String(durationDays));
   }
 
   // Debounce handle shared across the three time fields. Flush on unmount

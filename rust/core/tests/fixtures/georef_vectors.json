@@ -136,7 +136,9 @@
     "epset_rigid_operation_geographic_degrees",
     "epset_rigid_operation_geographic_project_radian",
     "epset_rigid_operation_plane_angles_without_geographic_crs_refused",
-    "epset_rigid_operation_unknown_angle_unit_refused"
+    "epset_rigid_operation_unknown_angle_unit_refused",
+    "epset_map_conversion_scaled_overflow_beside_finite_conversion_refused",
+    "epset_rigid_operation_blank_angle_unit_uses_project_unit"
   ],
   "cases": [
     {
@@ -1566,6 +1568,29 @@
         "hasGeoreference": true,
         "source": null,
         "crsName": "EPSG:4326"
+      }
+    },
+    {
+      "name": "epset_map_conversion_scaled_overflow_beside_finite_conversion_refused",
+      "_note": "Every copy of a placement member counts: an overflowing Eastings in ePset_MapConversionScaled refuses the placement even though ePSet_MapConversion names a finite one.",
+      "ifc": "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('t','',(''),(''),'','','');\nFILE_SCHEMA(('IFC2X3'));\nENDSEC;\nDATA;\n#10=IFCPROPERTYSINGLEVALUE('Eastings',$,IFCLENGTHMEASURE(1000.),$);\n#11=IFCPROPERTYSINGLEVALUE('Northings',$,IFCLENGTHMEASURE(2000.),$);\n#13=IFCPROPERTYSET('0aaaaaaaaaaaaaaaaaaaaa',$,'ePSet_MapConversion',$,(#10,#11));\n#14=IFCPROPERTYSINGLEVALUE('Eastings',$,IFCLENGTHMEASURE(1.E400),$);\n#15=IFCPROPERTYSINGLEVALUE('FactorX',$,IFCREAL(0.5),$);\n#17=IFCPROPERTYSET('0ccccccccccccccccccccc',$,'ePset_MapConversionScaled',$,(#14,#15));\n#20=IFCPROPERTYSINGLEVALUE('Name',$,IFCLABEL('EPSG:2056'),$);\n#29=IFCPROPERTYSET('0bbbbbbbbbbbbbbbbbbbbb',$,'ePset_ProjectedCRS',$,(#20));\nENDSEC;\nEND-ISO-10303-21;\n",
+      "expect": {
+        "hasGeoreference": true,
+        "source": null,
+        "crsName": "EPSG:2056"
+      }
+    },
+    {
+      "name": "epset_rigid_operation_blank_angle_unit_uses_project_unit",
+      "_note": "A blank AngleUnit is no AngleUnit: the project's plane-angle unit applies (radian when none is assigned).",
+      "ifc": "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('t','',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n#10=IFCPROPERTYSINGLEVALUE('FirstCoordinate',$,IFCPLANEANGLEMEASURE(0.1),$);\n#11=IFCPROPERTYSINGLEVALUE('SecondCoordinate',$,IFCPLANEANGLEMEASURE(0.8),$);\n#19=IFCPROPERTYSET('0aaaaaaaaaaaaaaaaaaaaa',$,'ePset_RigidOperation',$,(#10,#11));\n#20=IFCPROPERTYSINGLEVALUE('Name',$,IFCLABEL('EPSG:4326'),$);\n#21=IFCPROPERTYSINGLEVALUE('AngleUnit',$,IFCLABEL(''),$);\n#29=IFCPROPERTYSET('0bbbbbbbbbbbbbbbbbbbbb',$,'ePset_GeographicCRS',$,(#20,#21));\nENDSEC;\nEND-ISO-10303-21;\n",
+      "expect": {
+        "hasGeoreference": true,
+        "source": "ePSetMapConversion",
+        "crsName": "EPSG:4326",
+        "mapUnit": "DEGREE",
+        "eastings": 5.729577951308232,
+        "northings": 45.83662361046586
       }
     }
   ]

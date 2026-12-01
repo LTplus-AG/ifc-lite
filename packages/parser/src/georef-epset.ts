@@ -68,15 +68,15 @@ export const GEOREF_PSET_NAMES = {
 } as const;
 
 /**
- * Read an `IfcPropertySet`'s `IfcPropertySingleValue` children into a
- * name → `NominalValue` map, the value exactly as the extractor delivered it
- * (a `[TYPENAME, value]` tuple or a raw scalar).
+ * An `IfcPropertySet`'s `IfcPropertySingleValue` children as name →
+ * `NominalValue` pairs in list order, duplicates kept, the value exactly as
+ * the extractor delivered it (a `[TYPENAME, value]` tuple or a raw scalar).
  */
 function readPsetNominalValues(
   entities: Map<number, IfcEntity>,
   pset: IfcEntity,
-): Map<string, IfcEntity['attributes'][number]> {
-  const values = new Map<string, IfcEntity['attributes'][number]>();
+): Array<[string, IfcEntity['attributes'][number]]> {
+  const values: Array<[string, IfcEntity['attributes'][number]]> = [];
   // IfcPropertySet: GlobalId (0), OwnerHistory (1), Name (2), Description (3), HasProperties (4)
   const props = pset.attributes[4];
   if (Array.isArray(props)) {
@@ -87,7 +87,7 @@ function readPsetNominalValues(
       if (!prop) continue;
       // IfcPropertySingleValue: Name (0), Description (1), NominalValue (2)
       const propName = getString(prop.attributes[0]);
-      if (propName) values.set(propName, prop.attributes[2]);
+      if (propName) values.push([propName, prop.attributes[2]]);
     }
   }
   return values;
@@ -219,8 +219,7 @@ export function extractEPSetMapConversion(
   const found = findGeorefPsets(entities, entitiesByType);
   // A scaled set may carry all of IfcMapConversionScaled's attributes or only
   // the FactorX/Y/Z beside an ePSet_MapConversion. It is read first, so
-  // ePSet_MapConversion wins where both name a property and a file that read
-  // before reads the same.
+  // ePSet_MapConversion wins where both name a property.
   const rigidPset = found.mapConversion || found.mapConversionScaled ? undefined : found.rigidOperation;
   const operationPsets = rigidPset
     ? [rigidPset]
@@ -231,7 +230,6 @@ export function extractEPSetMapConversion(
     (merged, p) => ({ ...merged, ...readPsetSingleValues(entities, p) }),
     {},
   );
-  const psetName = getString(pset.attributes[2]);
 
   // Resolve the CRS name from the CRS set's Name, falling back to the
   // operation's TargetCRS (the ifc-georeferencer tool writes both as the
@@ -253,18 +251,22 @@ export function extractEPSetMapConversion(
   // Without this the `?? 0` below put a `0` easting into a `MapConversion`
   // that still claimed `hasGeoreference: true`, with no diagnostic — the
   // model silently placed at the projection origin.
-  const refusedProperty = EPSET_TRANSFORM_PROPERTIES.find((name) =>
-    isUnrepresentableNumericValue(values[name]),
-  );
-  if (refusedProperty !== undefined) {
+  //
+  // Every copy counts, in every operation set, so a set naming a member twice
+  // or a scaled set beside an ePSet_MapConversion is refused when either copy
+  // overflows (the Rust twin's rule).
+  const refused = operationPsets
+    .flatMap((p) => readPsetNominalValues(entities, p).map(([name, nominal]) => ({ p, name, value: unwrapNominalValue(nominal) })))
+    .find(({ name, value }) => EPSET_TRANSFORM_PROPERTIES.includes(name) && isUnrepresentableNumericValue(value));
+  if (refused) {
     console.warn(
-      `[georef-extractor] ${psetName} #${pset.expressId} ${refusedProperty} is ` +
-      `outside the IEEE-754 double range (${String(values[refusedProperty])}); refusing the ` +
+      `[georef-extractor] ${getString(refused.p.attributes[2])} #${refused.p.expressId} ${refused.name} is ` +
+      `outside the IEEE-754 double range (${String(refused.value)}); refusing the ` +
       `map conversion rather than placing the model at a substituted origin.`,
     );
   }
 
-  const mapConversion: MapConversion | null = refusedProperty !== undefined
+  const mapConversion: MapConversion | null = refused
     ? null
     : rigidPset
       ? readRigidOperation(entities, entitiesByType, rigidPset, crs)
@@ -335,7 +337,7 @@ function readRigidOperation(
   pset: IfcEntity,
   crs: CrsPset | null,
 ): MapConversion | null {
-  const nominal = readPsetNominalValues(entities, pset);
+  const nominal = new Map(readPsetNominalValues(entities, pset));
   const geographic = crs?.geographic ?? false;
   const angleUnit = asString(crs?.values['AngleUnit']);
   const angleUnitToDegrees = !geographic

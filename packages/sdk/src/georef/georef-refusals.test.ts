@@ -158,6 +158,29 @@ describe('bim.georef refusals', () => {
     } finally { model.close(); }
   });
 
+  // The reader also places IFC2X3 models by the IFC4X3 operation sets
+  // (ePset_RigidOperation & co). An update knew only ePSet_MapConversion, so it
+  // wrote a partial one beside the rigid set, which then won: Northings 0.
+  const RIGID_EPSETS = `${WITH_CONTEXT}
+#10=IFCPROPERTYSINGLEVALUE('FirstCoordinate',$,IFCLENGTHMEASURE(2600000.),$);
+#11=IFCPROPERTYSINGLEVALUE('SecondCoordinate',$,IFCLENGTHMEASURE(1200000.),$);
+#12=IFCPROPERTYSINGLEVALUE('Height',$,IFCLENGTHMEASURE(400.),$);
+#13=IFCPROPERTYSET('2If4Y3Lpv6dgTDkC5x_dnr',$,'ePset_RigidOperation',$,(#10,#11,#12));
+#14=IFCRELDEFINESBYPROPERTIES('3eMryiQHj84vNzfI1G88R1',$,$,$,(#6),#13);
+#20=IFCPROPERTYSINGLEVALUE('Name',$,IFCLABEL('EPSG:2056'),$);
+#21=IFCPROPERTYSET('27AKTMp8j58fBEhvkJkcNJ',$,'ePset_ProjectedCRS',$,(#20));
+#22=IFCRELDEFINESBYPROPERTIES('0AUnylrXbCLgALz5UN_kQ2',$,$,$,(#6),#21);`;
+
+  it('refuses an IFC2X3 update beside an ePset_RigidOperation, and remove takes it away', async () => {
+    const model = await open('IFC2X3', RIGID_EPSETS);
+    try {
+      expect(model.bim.georef.get().hasGeoreference).toBe(true);
+      expect(refusedCleanly(model, () => model.bim.georef.update({ ProjectedCRS: { MapUnit: 'METRE' }, MapConversion: { Eastings: 2600100 } })).code).toBe('AMBIGUOUS');
+      model.bim.georef.remove();
+      expect(String(model.bim.export.ifc())).not.toMatch(/ePset_RigidOperation/i);
+    } finally { model.close(); }
+  });
+
   it('refuses an update with nothing in it, or with an attribute it does not know', async () => {
     const model = await open('IFC4', WITH_CONTEXT);
     try {

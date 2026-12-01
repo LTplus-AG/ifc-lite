@@ -236,7 +236,8 @@ impl GeoRefExtractor {
                 ("Name", _) => georef.crs_name = value,
                 ("Description", _) => georef.crs_description = value,
                 ("GeodeticDatum", _) => georef.geodetic_datum = value,
-                ("AngleUnit", true) => out.angle_unit = value,
+                // Blank reads as absent (TS `asString`): the project unit applies.
+                ("AngleUnit", true) => out.angle_unit = value.filter(|v| !v.is_empty()),
                 ("VerticalDatum", false) => georef.vertical_datum = value,
                 ("MapProjection", false) => georef.map_projection = value,
                 ("MapZone", false) => georef.map_zone = value,

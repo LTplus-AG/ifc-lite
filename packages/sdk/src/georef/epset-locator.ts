@@ -21,7 +21,15 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { effectiveEntities, type EffectiveEntities } from './effective-entities.js';
 import type { EPSetLocation } from './model-facts.js';
 
-const NAMES = Object.freeze(['epset_mapconversion', 'epset_projectedcrs']);
+/**
+ * Every set name the reader places a model by (`GEOREF_PSET_NAMES` in the parser's `georef-epset.ts`). Writes edit
+ * only the first two; the IFC4X3 operation sets still count as copies, so update refuses beside them and
+ * remove/replace delete them instead of leaving a set the reader would go on using.
+ */
+const NAMES = Object.freeze([
+  'epset_mapconversion', 'epset_projectedcrs',
+  'epset_mapconversionscaled', 'epset_rigidoperation', 'epset_geographiccrs',
+]);
 const NUMERIC = Object.freeze(['Eastings', 'Northings', 'OrthogonalHeight', 'XAxisAbscissa', 'XAxisOrdinate', 'Scale']);
 /** A number as the reader reads one: a finite number, or text that is one (some writers store Eastings as text). */
 export function decodeNumber(value: unknown): number | undefined {

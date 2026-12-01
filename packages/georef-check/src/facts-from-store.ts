@@ -66,8 +66,10 @@ function entitySource(info: GeoreferenceInfo): GeoreferenceSourceFact | undefine
 function ePSetSource(info: GeoreferenceInfo | null): GeoreferenceSourceFact | undefined {
   if (!info) return undefined;
   const out: GeoreferenceSourceFact = {};
-  if (info.mapConversion) out.operation = operationFact(info.mapConversion, 'ePSet_MapConversion');
-  if (info.projectedCRS) out.crs = crsFact(info.projectedCRS, 'ePSet_ProjectedCRS');
+  // ePSet_RigidOperation / ePSet_GeographicCRS carry the IFC4X3 entities: label them as what they mean, so the
+  // checks treat a translation as one and do not reproject lon/lat degrees as a projected easting/northing.
+  if (info.mapConversion) out.operation = operationFact(info.mapConversion, info.mapConversion.operation === 'rigidOperation' ? 'IfcRigidOperation' : 'ePSet_MapConversion');
+  if (info.projectedCRS) out.crs = crsFact(info.projectedCRS, info.projectedCRS.kind === 'geographic' ? 'IfcGeographicCRS' : 'ePSet_ProjectedCRS');
   return out.operation || out.crs ? out : undefined;
 }
 

@@ -4,7 +4,8 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { eventPaths } from './check-native-adapter-triggers.mjs';
@@ -264,6 +265,55 @@ test('the shadow line says MATCH only for a reuse the adapter that ran agrees wi
   for (const bad of ['', 'abc', '1; rm -rf /', undefined]) assert.notEqual(reusedRunProblem('true', bad), null, String(bad));
 });
 
+/**
+ * The real `--decide` CLI against a stub `gh` that serves one passing run ahead
+ * whose head is HEAD, and a `git` shim that only skips the network fetch: the
+ * rest (rev-parse, the re-derived hash) is real. Returns $GITHUB_OUTPUT's rows.
+ */
+function decideOutputs(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'native-adapter-reuse-cli-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const [sha, tree] = execFileSync('git', ['-C', REPO, 'rev-parse', 'HEAD', 'HEAD^{tree}'], { encoding: 'utf8' }).trim().split('\n');
+  const runId = 100;
+  const responses = {
+    [`repos/${REPO_NAME}/actions/artifacts?name=${INPUTS_ARTIFACT_PREFIX}${HEAD.hash}&per_page=100`]: { artifacts: [{ name: `${INPUTS_ARTIFACT_PREFIX}${HEAD.hash}`, expired: false, workflow_run: { id: runId } }] },
+    [`repos/${REPO_NAME}/actions/runs/${runId}`]: batchRun(runId, { head_sha: sha, created_at: new Date().toISOString() }),
+    [`repos/${REPO_NAME}/actions/runs/${runId}/jobs?filter=latest&per_page=100`]: { total_count: 2, jobs: verdict('success') },
+    [`repos/${REPO_NAME}/actions/runs/${runId}/artifacts?per_page=100`]: { total_count: 1, artifacts: [{ name: `tested-tree-${tree}`, expired: false }] },
+  };
+  writeFileSync(join(dir, 'responses.json'), JSON.stringify(responses));
+  const realGit = execFileSync('bash', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  const sq = (v) => `'${v.replaceAll("'", "'\\''")}'`;
+  writeFileSync(join(dir, 'gh'), `#!/bin/sh\nexec ${sq(process.execPath)} ${sq(join(dir, 'gh.cjs'))} "$@"\n`);
+  writeFileSync(join(dir, 'gh.cjs'), `const r = JSON.parse(require('fs').readFileSync(${JSON.stringify(join(dir, 'responses.json'))}, 'utf8'))[process.argv[3]];\nif (r === undefined) { console.error('404 ' + process.argv[3]); process.exit(1); }\nconsole.log(JSON.stringify(r));\n`);
+  writeFileSync(join(dir, 'git'), `#!/bin/sh\ncase " $* " in *" fetch "*) exit 0 ;; esac\nexec ${sq(realGit)} "$@"\n`);
+  for (const f of ['gh', 'git']) chmodSync(join(dir, f), 0o755);
+  const output = join(dir, 'output');
+  writeFileSync(output, '');
+  execFileSync(process.execPath, [join(REPO, 'scripts/native-adapter-reuse.mjs'), '--decide'], {
+    encoding: 'utf8',
+    env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: join(dir, 'summary'), GITHUB_REPOSITORY: REPO_NAME, GITHUB_RUN_ID: '200', INPUTS_HASH: HEAD.hash, WAIT_MINUTES: '0' },
+  });
+  return readFileSync(output, 'utf8').trim().split('\n').map((row) => {
+    const [key, ...value] = row.split('=');
+    return [key, value.join('=')];
+  });
+}
+
+// #12014: a crash between the two output writes must not leave reuse=true naming no run.
+test('--decide writes reused_run before reuse=true, so a crash between them leaves no unnamed reuse', (t) => {
+  const rows = decideOutputs(t);
+  const shown = JSON.stringify(rows);
+  const at = (name) => rows.findIndex(([key]) => key === name);
+  assert.deepEqual([rows[at('reused_run')], rows[at('reuse')]], [['reused_run', '100'], ['reuse', 'true']], shown);
+  assert.ok(at('reused_run') < at('reuse'), `reused_run must precede reuse: ${shown}`);
+  // Every prefix a crash could leave is one the aggregate fails closed on or accepts with its run named.
+  for (let n = 0; n <= rows.length; n++) {
+    const got = Object.fromEntries(rows.slice(0, n));
+    assert.equal(reusedRunProblem(got.reuse ?? '', got.reused_run), null, `after ${n} row(s): ${JSON.stringify(got)}`);
+  }
+});
+
 // ---------------------------------------------------------------- the wiring
 
 const TEXT = readFileSync(join(REPO, TEST_WORKFLOW), 'utf8');
@@ -284,6 +334,12 @@ test('test.yml wires reuse behind NATIVE_ADAPTER_REUSE=on, and shadow runs the s
     [(t) => t.replace(', native-adapter-reuse, native-adapter-verdict]', ', native-adapter-verdict]'), 'aggregate must need native-adapter-reuse'],
     [(t) => t.replace(', native-adapter-reuse, native-adapter-verdict]', ', native-adapter-reuse]'), 'aggregate must need native-adapter-verdict'],
     [(t) => t.replace('&& "$reused_run" =~ ^[0-9]+$ ]]; then', '&& -n "$reused_run" ]]; then'), 'the aggregate must carry'],
+    [(t) => t.replace('                continue ;;\n', '                continue ;;\n              native-adapter)\n                continue ;;\n'), 'may exempt exactly'],
+    [(t) => t.replace('              native-adapter-reuse|native-adapter-verdict)\n', '              native-adapter-reuse|native-adapter-verdict|native-adapter)\n'), 'may exempt exactly'],
+    [(t) => t.replace('                continue ;;\n', '                continue ;;\n              native-adapter) continue ;;\n'), 'may exempt exactly'],
+    [(t) => t.replace('            echo "  $j: $r"\n', '            echo "  $j: $r"\n            [[ "$j" == native-adapter ]] && continue\n'), 'may exempt exactly'],
+    [(t) => t.replace('              native-adapter-reuse|native-adapter-verdict)\n', '              native-adapter) ;&\n              native-adapter-reuse|native-adapter-verdict)\n'), 'may exempt exactly'],
+    [(t) => t.replace('              *) fail=1 ;;\n', '              failure) fail=1 ;;\n'), 'may exempt exactly'],
     [(t) => t.replace("        if: (vars.NATIVE_ADAPTER_REUSE == 'on' || vars.NATIVE_ADAPTER_REUSE == 'shadow') && ", "        if: (vars.NATIVE_ADAPTER_REUSE != 'off') && "), 'the nativeinputs step must be'],
   ];
   for (const [fn, expected] of cases) {
@@ -294,21 +350,56 @@ test('test.yml wires reuse behind NATIVE_ADAPTER_REUSE=on, and shadow runs the s
   }
 });
 
-/** The aggregate's native-adapter block, run by bash with `${{ }}` filled from `values`. */
-function aggregateVerdict(values) {
+/** The aggregate's whole "Gate on dependencies" script, run by bash: every `needs.<job>.result` defaults to success, any other `${{ }}` must be given. */
+/** Read per call, so a moved aggregate fails the aggregate tests, not the whole file's import. */
+function gateScript() {
   const block = jobBlock(TEXT, 'test');
-  const from = block.indexOf('          na_result='); // @source-text-assertion-ok locates the aggregate block this test then RUNS under bash
-  const to = block.indexOf('          exit $fail', from); // @source-text-assertion-ok locates the aggregate block this test then RUNS under bash
-  assert.ok(from > 0 && to > from, 'the aggregate carries the reuse block');
-  const script = block.slice(from, to).replace(/\$\{\{\s*([\w.-]+)\s*\}\}/g, (_, k) => {
-    assert.ok(k in values, `no value for ${k}`);
-    return values[k];
+  const from = block.indexOf('          declare -A results=('); // @source-text-assertion-ok locates the aggregate script this test then RUNS under bash
+  const to = block.indexOf('          exit $fail', from); // @source-text-assertion-ok locates the aggregate script this test then RUNS under bash
+  assert.ok(from > 0 && to > from, 'the aggregate carries its results loop and the reuse block');
+  return block.slice(from, to);
+}
+const gateJobs = () => [...gateScript().matchAll(/^ {12}\[([\w-]+)\]="\$\{\{ needs\.\1\.result \}\}"$/gm)].map((m) => m[1]);
+
+function aggregateVerdict(values) {
+  const unused = new Set(Object.keys(values));
+  const script = gateScript().replace(/\$\{\{\s*([\w.-]+)\s*\}\}/g, (_, k) => {
+    unused.delete(k);
+    if (k in values) return values[k];
+    const [scope, , field, extra] = k.split('.');
+    // The adapter's own result is never defaulted: each case states which path it tests.
+    assert.ok(scope === 'needs' && field === 'result' && extra === undefined && k !== 'needs.native-adapter.result', `no value for ${k}`);
+    return 'success';
   });
-  const out = execFileSync('bash', ['-c', `fail=0\n${script}\necho "fail=$fail"`], { encoding: 'utf8', env: { ...process.env, GITHUB_STEP_SUMMARY: '/dev/null' } });
+  assert.deepEqual([...unused], [], 'every given value is one the script reads');
+  const out = execFileSync('bash', ['-c', `${script}\necho "fail=$fail"`], { encoding: 'utf8', env: { ...process.env, GITHUB_STEP_SUMMARY: '/dev/null' } });
   return out.trim().split('\n').at(-1);
 }
 
-test('the aggregate fails a skipped adapter on a triggering batch unless a numeric reused run is named', () => {
+// #12014: the aggregate's real loop, run under bash, is what proves a failed adapter fails it.
+// The aggregate's results map is an associative array: bash 4 or later (CI's), not macOS's stock 3.2.
+const BASH_MAJOR = Number(execFileSync('bash', ['-c', 'echo "$BASH_VERSINFO"'], { encoding: 'utf8' }).trim());
+const NEEDS_BASH4 = BASH_MAJOR >= 4 ? {} : { skip: `bash ${BASH_MAJOR} has no associative arrays; the aggregate needs bash 4+` };
+
+test('the aggregate\'s whole results loop fails a failed adapter, and exempts only the reuse evidence jobs', NEEDS_BASH4, () => {
+  const jobs = gateJobs();
+  // Every job the aggregate needs is in the map this test probes, so none escapes the probe below.
+  const needs = jobBlock(TEXT, 'test').match(/^ {4}needs: \[([^\]]*)\]/m)[1].split(',').map((x) => x.trim()); // @source-text-assertion-ok lists the aggregate's needs so the bash probe below RUNS every one
+  assert.deepEqual([...jobs].sort(), needs.sort());
+  const ran = { 'needs.native-adapter.result': 'success', 'needs.changes.outputs.batch': 'true', 'needs.changes.outputs.noop': 'false', 'needs.changes.outputs.native_adapter': 'true', 'needs.native-adapter-reuse.outputs.reuse': 'false', 'needs.native-adapter-reuse.outputs.reused_run': '' };
+  assert.equal(aggregateVerdict(ran), 'fail=0');
+  // A reuse claim never excuses an adapter that ran and failed.
+  for (const reuse of [{}, { 'needs.native-adapter-reuse.outputs.reuse': 'true', 'needs.native-adapter-reuse.outputs.reused_run': '46249397867' }]) {
+    assert.equal(aggregateVerdict({ ...ran, ...reuse, 'needs.native-adapter.result': 'failure' }), 'fail=1');
+  }
+  // Every job but the two evidence jobs is judged: a new exemption fails here.
+  for (const result of ['failure', 'cancelled']) {
+    const exempt = jobs.filter((job) => aggregateVerdict({ ...ran, [`needs.${job}.result`]: result }) === 'fail=0');
+    assert.deepEqual(exempt.sort(), ['native-adapter-reuse', 'native-adapter-verdict'], result);
+  }
+});
+
+test('the aggregate fails a skipped adapter on a triggering batch unless a numeric reused run is named', NEEDS_BASH4, () => {
   const batch = {
     'needs.native-adapter.result': 'skipped', 'needs.changes.outputs.batch': 'true', 'needs.changes.outputs.noop': 'false',
     'needs.changes.outputs.native_adapter': 'true', 'needs.native-adapter-reuse.outputs.reuse': 'true', 'needs.native-adapter-reuse.outputs.reused_run': '46249397867',

@@ -22,7 +22,7 @@ const CATEGORIES = [...BANNED, ...RATCHETED];
 // an empty block or a bare `undefined`/`null`/`void 0`, so its text holds no strings to misread.
 const SANCTION_RE = /(?:\/\/|\/\*)\s*swallow-ok:[ \t]*[^\s*]/;
 // The whole-file opt-out is a pragma: it only works as a `//` comment before the first token.
-const NOCHECK_RE = /^\/\/\/?\s*@ts-nocheck\b/;
+const NOCHECK_RE = /^\/\/\/?\s*@ts-nocheck(?=\s|$)/;
 
 const SOURCE_RE = /\.(?:[mc]?ts|tsx)$/;
 // Tests cast partial mocks and assert type errors on purpose (`@ts-expect-error`), so they are out of scope.
@@ -95,7 +95,7 @@ export function scanSource(text, { path }) {
 
 /** Scan production TypeScript under apps/ and packages/: tracked, plus untracked files git does not ignore. */
 export function scanTree(repoRoot) {
-  const paths = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', 'apps/', 'packages/'], {
+  const paths = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--deduplicate', '--', 'apps/', 'packages/'], {
     cwd: repoRoot, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
   }).split('\0')
     // A deleted file stays in the index until the deletion is staged.

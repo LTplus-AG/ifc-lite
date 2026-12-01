@@ -33,7 +33,7 @@
  *     // swallow-ok: the caller already reported it
  *   });
  *
- * NOT COUNTED: `any` inferred rather than written, `.catch(noop)` and other
+ * NOT COUNTED: `any` inferred rather than written, `x as never as T`, `.catch(noop)` and other
  * named handlers, `.then(ok, () => {})`, and catch blocks that run code but
  * drop the error.
  *
@@ -44,8 +44,8 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { compareToBaseline } from './lib/count-ratchet.mjs';
-import { changedFiles, describeBase } from './lib/module-size-git.mjs';
-import { BANNED, RATCHETED, scanTree } from './lib/ts-escape-hatches.mjs';
+import { changedFiles, describeBase, readBlobAt } from './lib/module-size-git.mjs';
+import { BANNED, RATCHETED, scanSource, scanTree } from './lib/ts-escape-hatches.mjs';
 
 const FIX = {
   'as-any': 'narrow with a type guard, give the value its real type, or add a `.d.ts` for the untyped module',
@@ -63,6 +63,7 @@ function run() {
     update: { type: 'boolean' }, 'allow-increase': { type: 'boolean' },
   } });
   if (values.update && values.report) throw new Error('--update cannot be combined with --report');
+  if (values['allow-increase'] && !values.update) throw new Error('--allow-increase only applies with --update');
   const root = resolve(values.root);
   const { totals, files } = scanTree(root);
   const sitesOf = (category, inPath = () => true) => Object.entries(files).filter(([path]) => inPath(path))
@@ -98,17 +99,26 @@ function run() {
   const ratcheted = Object.fromEntries(RATCHETED.map((category) => [category, totals[category]]));
   const { regressions, improvements } = compareToBaseline(ratcheted, baseline?.totals ?? {});
   let changed;
+  const baseCounts = new Map();
+  const countsAtBase = (path) => {
+    if (!baseCounts.has(path)) {
+      const before = readBlobAt(root, changed.base.sha, path);
+      baseCounts.set(path, before === null ? null : scanSource(before, { path }).counts);
+    }
+    return baseCounts.get(path);
+  };
   for (const { key: category, count, allowed } of baseline && !override ? regressions : []) {
     console.error(`${category}: baseline ${allowed}, current ${count} (+${count - allowed}). Fix: ${FIX[category]}.`);
-    // Totals cannot say which site is new; the files this change touched usually can.
+    // Totals cannot say which site is new; a touched file whose count rose since the merge base can.
     changed ??= changedFiles(root);
-    const touched = changed.error === undefined ? sitesOf(category, (path) => changed.changed.has(path)) : [];
+    const rose = (path) => changed.changed.has(path) && files[path].counts[category] > (countsAtBase(path)?.[category] ?? 0);
+    const touched = changed.error === undefined ? sitesOf(category, rose) : [];
     if (touched.length) {
-      console.error(`  sites in files changed since ${describeBase(changed.base)}:`);
+      console.error(`  sites in files where it rose since ${describeBase(changed.base)}:`);
       for (const site of touched) console.error(`  ${site}`);
     } else {
       // No merge base, or the rise came from files this change did not touch (a merge from main).
-      console.error(`  (${changed.error ?? 'no site in the files this change touched'}) files with the most:`);
+      console.error(`  (${changed.error ?? 'no file this change touched rose'}) files with the most:`);
       for (const { path, count: n } of topFiles(category, 15)) console.error(`  ${n}\t${path}`);
     }
     failed = true;

@@ -152,7 +152,7 @@ describe('#12211 CLI', { concurrency: true }, () => {
     assert.equal(rose.status, 1);
     assert.match(rose.stderr, /as-unknown-as: baseline 2, current 3 \(\+1\)\. Fix: narrow with a type guard/);
     // The fixture's branch is main, so the merge base is HEAD and the uncommitted edit is "this change".
-    assert.match(rose.stderr, /sites in files changed since main \([0-9a-f]{9}\):\n  packages\/example\/src\/example\.ts:1\n  packages\/example\/src\/example\.ts:2\n  packages\/example\/src\/example\.ts:3\n/);
+    assert.match(rose.stderr, /sites in files where it rose since main \([0-9a-f]{9}\):\n  packages\/example\/src\/example\.ts:1\n  packages\/example\/src\/example\.ts:2\n  packages\/example\/src\/example\.ts:3\n/);
     assert.equal(run('--update').status, 1, '--update alone must not raise a total');
     assert.equal(run('--update', '--allow-increase').status, 0);
     assert.equal(JSON.parse(readFileSync(baselinePath, 'utf8')).totals['as-unknown-as'], 3);

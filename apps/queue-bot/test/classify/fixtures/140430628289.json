@@ -1,0 +1,17 @@
+{
+  "id": "140430628289",
+  "runId": 45974515938,
+  "date": "2026-11-27",
+  "queuePr": 11640,
+  "job": "Viewer tests (shard 13)",
+  "failedStep": "Retry the failed viewer test files once",
+  "conclusion": "failure",
+  "logExcerpt": "# This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act\n# Subtest: \\#9232 reposition refuses the capture-phase press before picking or setting an anchor\nnot ok 1 - \\#9232 reposition refuses the capture-phase press before picking or setting an anchor\n  ---\n  duration_ms: 43.604086\n  type: 'test'\n  location: '<repo>/apps/viewer/src/components/viewer/captureHeldCommitPaths.test.tsx:1:2622'\n  failureType: 'testCodeFailure'\n  error: |-\n    Expected values to be strictly deep-equal:\n    + actual - expected\n    + undefined\n    - [\n    -   1,\n    -   -3,\n    -   2\n    - ]\n  code: 'ERR_ASSERTION'\n  name: 'AssertionError'\n…\n| #10218 reposition: a press picked before restore whose click lands during the hold does not finish | `src/components/viewer/captureHeldCommitPaths.test.tsx` |\n| refuses write and remove before an overlay exists in Edit-off, then writes and removes in Edit-on (#5901) | `src/hooks/useZoneWriteBack.test.ts` |\n| writes the classification onto a straddler and a non-straddler alike | `src/hooks/useZoneWriteBack.test.ts` |\n| converts the apportioned volumes into the file's declared unit | `src/hooks/useZoneWriteBack.test.ts` |\n| leaves the same numbers unscaled in a file that declares cubic metres | `src/hooks/useZoneWriteBack.test.ts` |\n| marks the model dirty, so the session reports the unsaved change | `src/hooks/useZoneWriteBack.test.ts` |\n| splits a DECLARED quantity by the measured fractions, and names it | `src/hooks/useZoneWriteBack.test.ts` |\n| refuses rather than falling back when the element declares nothing on that basis | `src/hooks/useZoneWriteBack.test.ts` |\n| switching basis replaces the previous run rather than stacking one set per basis | `src/hooks/useZoneWriteBack.test.ts` |\n| a re-run that can no longer state a volume clears the numbers it stated before | `src/hooks/useZoneWriteBack.test.ts` |\n| never reads its own output back as a declared quantity | `src/hooks/useZoneWriteBack.test.ts` |\n| removes what it wrote | `src/hooks/useZoneWriteBack.test.ts` |\n| survives a STEP export and re-parse, with the value still in file units | `src/hooks/useZoneWriteBack.test.ts` |\n| an element that has LEFT the set loses what the last run wrote onto it | `src/hooks/useZoneWriteBack.test.ts` |\n| renaming the set does not strand the sets written under the old name | `src/hooks/useZoneWriteBack.test.ts` |\n| removing reaches an element that has since left the set | `src/hooks/useZoneWriteBack.test.ts` |\n| previews and removes earlier output on elements absent from current assignments (#10795 item 22) | `src/hooks/useZoneWriteBack.test.ts` |\n| does not touch another zone set's output | `src/hooks/useZoneWriteBack.test.ts` |\nThe job fails.\n##[error]Process completed with exit code 1.",
+  "aggregate": {
+    "job": "Build + WASM + Rust + Node",
+    "failedStep": "Gate on dependencies"
+  },
+  "label": "pr",
+  "reason": "Test files failed in the first attempt and again in the retry; deterministic assertion in viewer code.",
+  "evidence": "failed after retry"
+}

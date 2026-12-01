@@ -64,7 +64,7 @@ open threads or a red `PR viewer selection` hold it. Never unlabel, no admin mer
 
 ## Models & federation
 - **One canonical load path:** every model, primary and federated, any format, loads via `useIfcLoader.loadFile(file, target)`. Never add a second load pipeline; it skips load-time features. `check-single-load-path.mjs` gates IFC/IFCX parser calls only; #12217 is a known violation.
-- Federated ids are `localId + idOffset`; `scripts/check-federation-id-math.mjs` fails hand-rolled offset arithmetic and names the canonical calls. Honor the single-model fallback `globalId === expressId`; verify at `models.size` of 1 *and* N.
+- Federated ids are `localId + idOffset`. Convert with `toGlobalIdFromModels`; `scripts/check-federation-id-math.mjs` fails direct `idOffset` arithmetic (not via an alias). Honor the single-model fallback `globalId === expressId`; verify at `models.size` of 1 *and* N.
   - Resolve a globalId back to model+expressId with `resolveEntityRef` (`modelSlice.resolveGlobalIdFromModels`), not `FederationRegistry.fromGlobalId`: the registry does not know **overlay-allocated** (`StoreEditor`) ids, and is a singleton that can be stale after a model swap.
 - `extractEntityAttributesOnDemand` re-parses the source buffer, so never call it in loops; use cached `EntityNode` getters.
 

@@ -55,13 +55,16 @@ describe('validateProvenance', () => {
 describe('blank author principal', () => {
   // A whitespace-only principal names nobody, the same as an empty one.
   for (const principal of ['', '   ', '\t\n']) {
-    it(`rejects principal ${JSON.stringify(principal)} on validate and on create`, () => {
-      const manifest = { ...validManifestMissingMerge(), merge: null, author: { kind: 'human', principal } };
-      assert.ok(validateProvenance(manifest).includes('author.principal is required'));
+    it(`createProvenanceManifest refuses principal ${JSON.stringify(principal)}`, () => {
       assert.throws(
         () => createProvenanceManifest({ author: { kind: 'human', principal }, intent: 'x', base: null }),
         /author\.principal is required/,
       );
     });
   }
+
+  it('validateProvenance still accepts a stored whitespace principal, so existing layers keep loading', () => {
+    const manifest = { ...validManifestMissingMerge(), merge: null, author: { kind: 'human', principal: '   ' } };
+    assert.deepEqual(validateProvenance(manifest), []);
+  });
 });

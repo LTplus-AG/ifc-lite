@@ -46,6 +46,7 @@ import {
   createBCFComment,
   createBCFProject,
   createBCFTopic,
+  namesAuthor,
   updateTopicStatus,
   writeBCF,
   type BCFProject,
@@ -95,6 +96,13 @@ import { assertDispatchActive, cancelledDispatch } from '@/lib/agent-tools/cance
 import { isAbortError } from '@/lib/runs/abort';
 
 // ── loaded-model handle ────────────────────────────────────────────────────
+
+/** A given BCF author must name someone; INVALID_INPUT like the MCP schema's `\S` pattern. */
+function playgroundAuthor(value: unknown): string {
+  if (typeof value !== 'string') return 'ifc-lite-playground';
+  if (!namesAuthor(value)) throw new ToolExecutionError({ code: ToolErrorCode.INVALID_INPUT, message: 'A BCF author must name someone; a blank one names nobody.' });
+  return value;
+}
 
 export interface LoadedPlaygroundModel {
   id: string;
@@ -767,7 +775,7 @@ const IMPLS: Record<string, ToolImpl> = {
     const topic = createBCFTopic({
       title,
       description: typeof args.description === 'string' ? args.description : undefined,
-      author: typeof args.author === 'string' ? args.author : 'ifc-lite-playground',
+      author: playgroundAuthor(args.author),
       topicType: typeof args.type === 'string' ? args.type : 'Issue',
       topicStatus: typeof args.status === 'string' ? args.status : 'Open',
       priority: typeof args.priority === 'string' ? args.priority : undefined,
@@ -787,7 +795,7 @@ const IMPLS: Record<string, ToolImpl> = {
     const guid = String(args.guid ?? '');
     const topic = project.topics.get(guid);
     if (!topic) throw new ToolExecutionError({ code: ToolErrorCode.ENTITY_NOT_FOUND, message: `Topic ${guid} not found.` });
-    const author = typeof args.modified_by === 'string' ? args.modified_by : 'ifc-lite-playground';
+    const author = playgroundAuthor(args.modified_by);
     if (typeof args.status === 'string') updateTopicStatus(topic, args.status, author);
     if (typeof args.priority === 'string') topic.priority = args.priority;
     if (typeof args.comment === 'string') {
@@ -805,7 +813,7 @@ const IMPLS: Record<string, ToolImpl> = {
     const guid = String(args.guid ?? '');
     const topic = project.topics.get(guid);
     if (!topic) throw new ToolExecutionError({ code: ToolErrorCode.ENTITY_NOT_FOUND, message: `Topic ${guid} not found.` });
-    updateTopicStatus(topic, 'Closed', typeof args.modified_by === 'string' ? args.modified_by : 'ifc-lite-playground');
+    updateTopicStatus(topic, 'Closed', playgroundAuthor(args.modified_by));
     const download = await autoStageBcfDownload();
     return {
       text: `Closed ${guid}.`,

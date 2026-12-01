@@ -129,6 +129,11 @@ export interface ProvenanceInit {
 }
 
 export function createProvenanceManifest(init: ProvenanceInit): ProvenanceManifest {
+  // A new manifest must name its author; a blank principal names nobody. A
+  // stored manifest is only checked by `validateProvenance`, which keeps it.
+  if (typeof init.author?.principal === 'string' && init.author.principal.trim().length === 0) {
+    throw new Error('Invalid provenance manifest: author.principal is required');
+  }
   const manifest: ProvenanceManifest = {
     v: PROVENANCE_VERSION,
     author: init.author,
@@ -194,7 +199,7 @@ export function validateProvenance(value: unknown): string[] {
     if (typeof a.kind !== 'string' || !AUTHOR_KINDS.includes(a.kind)) {
       errors.push('author.kind must be agent | human | hybrid');
     }
-    if (typeof a.principal !== 'string' || a.principal.trim().length === 0) {
+    if (typeof a.principal !== 'string' || a.principal.length === 0) {
       errors.push('author.principal is required');
     }
   }

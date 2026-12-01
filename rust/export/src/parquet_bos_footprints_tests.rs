@@ -304,8 +304,6 @@ fn wkb_is_always_a_multipolygon_with_closed_rings() {
         assert_eq!(ring.first(), ring.last());
     }
     assert!((area(&polys[0][0]) - 9.0).abs() < 1e-12 && (area(&polys[0][1]) + 1.0).abs() < 1e-12);
-    // `parse_wkb` accepts only a MultiPolygon: one shape is a MultiPolygon
-    // of one, so the column has a single geometry type.
     assert_eq!(parse_wkb(&wkb(&shapes[1..])).len(), 1);
 }
 

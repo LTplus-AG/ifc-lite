@@ -105,7 +105,11 @@ test('a payload the published package does not declare yet is skipped with a war
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stderr, /does not publish \.\/geoparquet yet/);
   assert.equal(read(root, 'ifc-lite.js'), JS_OK);
-  assert.equal(existsSync(join(root, 'packages/wasm/pkg-geoparquet')), false);
+  assert.equal(existsSync(join(root, 'packages/wasm/pkg-geoparquet/ifc-lite-geoparquet_bg.wasm')), false);
+  // The next run accepts the install as it is instead of fetching again.
+  const again = run(root);
+  assert.equal(again.status, 0, again.stdout + again.stderr);
+  assert.match(again.stdout, /already present/);
 });
 
 test('an already-installed runtime that matches the committed d.ts exits 0 without fetching', () => {

@@ -46,9 +46,15 @@ const payloads = [
   const output = `packages/wasm/${payload.dir}`;
   return { ...payload, out: join(rootDir, output), destination: { stem: payload.stem, output } };
 });
+// Left in a payload's directory when this version's tarball did not publish
+// it, so the early exit below does not re-fetch on every run until it does.
+const UNPUBLISHED = '.unpublished';
+const skippedAtThisVersion = (p) => existsSync(join(p.out, UNPUBLISHED))
+  && readFileSync(join(p.out, UNPUBLISHED), 'utf8').trim() === version;
+const installedPayloads = payloads.filter((p) => !skippedAtThisVersion(p));
 
 
-if (existsSync(wasmFile) && payloads.every((p) => existsSync(join(p.out, `${p.stem}_bg.wasm`))) && !force) {
+if (existsSync(wasmFile) && installedPayloads.every((p) => existsSync(join(p.out, `${p.stem}_bg.wasm`))) && !force) {
   console.log(`Prebuilt WASM already present at ${wasmFile}`);
   // An installed runtime may have been fetched before this check existed, or
   // by an older checkout, or built before the Rust sources moved on. Check it
@@ -77,7 +83,7 @@ if (existsSync(wasmFile) && payloads.every((p) => existsSync(join(p.out, `${p.st
   try {
     const assets = wasmRuntimeAssets(wasmOut);
     assertWasmRuntimeDestinations(rootDir, assets);
-    for (const payload of payloads) {
+    for (const payload of installedPayloads) {
       const installed = checkedPayloadRuntime(payload, payload.out);
       assertWasmRuntimeDestinations(rootDir, installed.assets, payload.destination);
       writeFileSync(join(payload.out, '.npmignore'), '\n');
@@ -127,15 +133,19 @@ const pkgDir = join(extractDir, 'package/pkg');
 // BEFORE installing anything: a stale bundle is never left behind for the
 // "already present" early exit to accept, and under --force the previously
 // installed runtime survives a failed fetch.
+
 // A payload this checkout declares but the published package does not (one
 // added since the last publish) cannot come from npm: skip it, say so, and
-// install the rest rather than nothing.
+// install the rest rather than nothing. A tarball without a manifest counts
+// as publishing everything, so the checks below still name what is missing.
 const publishedManifest = join(extractDir, 'package/package.json');
 const publishedExports = existsSync(publishedManifest)
   ? JSON.parse(readFileSync(publishedManifest, 'utf8')).exports ?? {}
   : null;
-const fetchable = publishedExports ? payloads.filter((p) => publishedExports[p.exportKey]) : payloads;
-for (const payload of payloads.filter((p) => !fetchable.includes(p))) {
+const isPublished = (p) => !publishedExports || Boolean(publishedExports[p.exportKey]);
+const fetchable = payloads.filter(isPublished);
+const unpublished = payloads.filter((p) => !isPublished(p));
+for (const payload of unpublished) {
   console.warn(`Warning: ${tarball} does not publish ${payload.exportKey} yet; ${payload.dir} is not installed. ` +
     'Build from source (pnpm build:wasm) to use it.');
 }
@@ -207,6 +217,10 @@ for (const { payload, source, assets } of fetchedPayloads) {
     copyFileSync(join(source, name), join(payload.out, name));
   }
   writeFileSync(join(payload.out, '.npmignore'), '\n');
+}
+for (const payload of unpublished) {
+  mkdirSync(payload.out, { recursive: true });
+  writeFileSync(join(payload.out, UNPUBLISHED), `${version}\n`);
 }
 
 // Override wasm-pack's broad pkg/.gitignore for local npm packaging. The

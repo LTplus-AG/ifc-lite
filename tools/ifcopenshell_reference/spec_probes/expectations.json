@@ -1,0 +1,402 @@
+{
+  "body_fallback.ifc": {
+    "elements": {
+      "10tm$a1HBbdODpaWAqdbHo": {
+        "name": "Body with alternate fallback box",
+        "class": "Representation selection",
+        "why": "IfcShapeRepresentation Table A defines Body-FallBack as an alternative body. The primary Body is a unit cube. Drawing the alternate alongside it would expand the bounds and add faces.",
+        "checks": {
+          "bbox": {"value": {"min": [0, 0, 0], "max": [1, 1, 1]}, "abs_tol": 0.001},
+          "area": {"value": 6, "abs_tol": 0.001}
+        }
+      },
+      "2Fb0Lq7mWnR4xKc9Td1Hs5": {
+        "name": "Fallback box with no Body",
+        "class": "Controls",
+        "why": "Body-FallBack is the alternative body. With no Body representation it is the only body geometry and must still be drawn: a 2 m box at x=5.",
+        "checks": {
+          "present": {"value": true},
+          "bbox": {"value": {"min": [5, 0, 0], "max": [7, 2, 2]}, "abs_tol": 0.001}
+        }
+      }
+    }
+  },
+  "curved_bspline_trim.ifc": {
+    "elements": {
+      "3ht0vfqzqrWBzjiGUohqNu": {
+        "name": "Half trimmed curved B-spline face",
+        "class": "Curved B-spline trim",
+        "why": "IfcAdvancedFace is bounded by its face loop. The degree-(2,1) B-spline gives z=2x−x², 0≤x≤2, and the loop limits y to [0,1]. The area integral is √5 + asinh(2)/2 m².",
+        "checks": {
+          "area": {"value": 2.957885715089195, "abs_tol": 0.03}
+        }
+      }
+    }
+  },
+  "extruded_surface_face.ifc": {
+    "elements": {
+      "2YvcfsH35GHwhxMYXtGits": {
+        "name": "Quarter cylinder extruded face",
+        "class": "Extruded surface face",
+        "why": "IfcAdvancedFace on an IfcSurfaceOfLinearExtrusion lies on S(u,v)=C(u)+v·d. The swept curve is the unit arc from (1,0) to (0,1), d=+Z, and the loop limits v to [0,2]: a quarter cylinder of area (π/2)·1·2 = π m².",
+        "checks": {
+          "area": {"value": 3.141592653589793, "abs_tol": 0.01}
+        }
+      }
+    }
+  },
+  "flat_bspline_trim.ifc": {
+    "elements": {
+      "1eby1OvIc0AGVQvtYhCkbK": {
+        "name": "Half trimmed flat B-spline face",
+        "class": "Controls",
+        "why": "IfcAdvancedFace bounds the flat B-spline to a 2 m × 1 m rectangle of the 2 m × 2 m control domain, as in the planar trim case of #10590.",
+        "checks": {
+          "bbox": {"value": {"min": [0, 0, 0], "max": [2, 1, 0]}, "abs_tol": 0.001},
+          "area": {"value": 2, "abs_tol": 0.001}
+        }
+      }
+    }
+  },
+  "mapped_transforms.ifc": {
+    "elements": {
+      "1ZUsSCmYO8v23xApCtZzVr": {
+        "name": "Mapped L solid reflected in X",
+        "class": "Controls",
+        "why": "The IfcMappedItem target reflects in X. A valid closed solid retains outward winding after the determinant-negative transform. The unit-depth L has volume 1.25 m³.",
+        "checks": {
+          "orientation": {"value": "outward"},
+          "volume": {"value": 1.25, "abs_tol": 0.001},
+          "bbox": {"value": {"min": [-2, 0, 0], "max": [0, 1, 1]}, "abs_tol": 0.001}
+        }
+      },
+      "0jHPncUnRLjlfq4G0F2YBg": {
+        "name": "Mapped cylinder scaled twofold in X",
+        "class": "Controls",
+        "why": "IfcCartesianTransformationOperator3DnonUniform doubles X only. The ellipse has radii 1 and 0.5 and a height of 1 m.",
+        "checks": {
+          "bbox": {"value": {"min": [-1, -0.5, 0], "max": [1, 0.5, 1]}, "abs_tol": 0.001},
+          "volume": {"value": 1.5707963267948966, "abs_tol": 0.02}
+        }
+      }
+    }
+  },
+  "polygonal_disk.ifc": {
+    "elements": {
+      "2iDBsnXamZ_Q$CpDr1Rb8O": {
+        "name": "Right angle swept disk with a 1 m fillet",
+        "class": "Polygonal swept disk",
+        "why": "IfcSweptDiskSolidPolygonal replaces the two 1 m tangent ends with a quarter of a 1 m radius circle. Circular sections of radius 0.1 m integrated along the filleted path give π × 0.1² × (8 + π/2) m³. Area is 2π × 0.1 × (8 + π/2) + 2π × 0.1² = 6.076 m², against 6.346 m² for an unfilleted corner.",
+        "xfail": "swept-disk-polygonal",
+        "checks": {
+          "present": {"value": true},
+          "volume": {"value": 0.3006754342926303, "abs_tol": 0.006},
+          "area": {"value": 6.076, "abs_tol": 0.06}
+        }
+      }
+    }
+  },
+  "profiles_and_clipping.ifc": {
+    "elements": {
+      "0DNgFlF8w4p1PggiGqVluy": {
+        "name": "Tapered square revolution",
+        "class": "Revolved taper",
+        "why": "IfcRevolvedAreaSolidTapered constructs ruled sides in cylindrical coordinates. The square width is 1−t/2 at normalized angle t, and the centroid radius stays at 2. The volume integral is 2 × (π/2) × ∫₀¹(1−t/2)² dt = 7π/12 m³.",
+        "xfail": "revolved-taper",
+        "checks": {
+          "present": {"value": true},
+          "volume": {"value": 1.832595714594046, "abs_tol": 0.02}
+        }
+      },
+      "12l99B3v1h$BnUgEwkIC$O": {
+        "name": "Parameter trimmed semicircle, sense true",
+        "class": "Controls",
+        "why": "IfcTrimmedCurve parameter selectors give the upper semicircle counterclockwise. The unit-depth extrusion volume is the unit-circle sector area θ/2.",
+        "checks": {
+          "volume": {"value": 1.5707963267948966, "abs_tol": 0.015707963267948967},
+          "bbox": {"value": {"min": [-1, 0, 0], "max": [1, 1, 1]}, "abs_tol": 0.001}
+        }
+      },
+      "3wrHsqebzJj7jep6ECBCLU": {
+        "name": "Parameter trimmed semicircle, sense false",
+        "class": "Controls",
+        "why": "IfcTrimmedCurve SenseAgreement false follows the upper semicircle clockwise. The unit-depth extrusion volume is the unit-circle sector area θ/2.",
+        "checks": {
+          "volume": {"value": 1.5707963267948966, "abs_tol": 0.015707963267948967},
+          "bbox": {"value": {"min": [-1, 0, 0], "max": [1, 1, 1]}, "abs_tol": 0.001}
+        }
+      },
+      "20S_ZznBGD4Va0UCGTdXRY": {
+        "name": "Cartesian trimmed three quarter circle, sense true",
+        "class": "Controls",
+        "why": "IfcTrimmedCurve Cartesian selectors give the long counterclockwise arc from (1,0) to (0,-1). The unit-depth extrusion volume is the unit-circle sector area θ/2.",
+        "checks": {
+          "volume": {"value": 2.356194490192345, "abs_tol": 0.02356194490192345},
+          "bbox": {"value": {"min": [-1, -1, 0], "max": [1, 1, 1]}, "abs_tol": 0.001}
+        }
+      },
+      "3ROSE7mG_zALjVnk1Qk6sN": {
+        "name": "Cartesian trimmed three quarter circle, sense false",
+        "class": "Controls",
+        "why": "IfcTrimmedCurve Cartesian selectors and SenseAgreement false traverse the 270 degree sector in reverse. The unit-depth extrusion volume is the unit-circle sector area θ/2.",
+        "checks": {
+          "volume": {"value": 2.356194490192345, "abs_tol": 0.02356194490192345},
+          "bbox": {"value": {"min": [-1, -1, 0], "max": [1, 1, 1]}, "abs_tol": 0.001}
+        }
+      },
+      "3rUU4EXYLy22kNkQBwvcd9": {
+        "name": "Quarter circle with both trim selectors",
+        "class": "Controls",
+        "why": "IfcTrimmedCurve MasterRepresentation PARAMETER uses the 0..π/2 parameter interval. The unit-depth extrusion volume is the unit-circle sector area θ/2.",
+        "checks": {
+          "volume": {"value": 0.7853981633974483, "abs_tol": 0.007853981633974483},
+          "bbox": {"value": {"min": [0, 0, 0], "max": [1, 1, 1]}, "abs_tol": 0.001}
+        }
+      },
+      "07n8kSKn_FEV2wBRcdk8v0": {
+        "name": "Composite curve with a reversed closing segment",
+        "class": "Controls",
+        "why": "IfcCompositeCurveSegment SameSense false reverses the line to close the semicircle. The unit-depth extrusion volume is the unit-circle sector area θ/2.",
+        "checks": {
+          "volume": {"value": 1.5707963267948966, "abs_tol": 0.015707963267948967},
+          "bbox": {"value": {"min": [-1, 0, 0], "max": [1, 1, 1]}, "abs_tol": 0.001}
+        }
+      },
+      "01QTbO5HveT_nTdar0LRoX": {
+        "name": "Composite curve with a reversed arc",
+        "class": "Controls",
+        "why": "IfcCompositeCurveSegment SameSense false reverses the arc to close the semicircle. The unit-depth extrusion volume is the unit-circle sector area θ/2.",
+        "checks": {
+          "volume": {"value": 1.5707963267948966, "abs_tol": 0.015707963267948967},
+          "bbox": {"value": {"min": [-1, 0, 0], "max": [1, 1, 1]}, "abs_tol": 0.001}
+        }
+      },
+      "2U$4IzWG0FhPipCQabpbPS": {
+        "name": "Indexed polycurve with a semicircular arc",
+        "class": "Controls",
+        "why": "IfcIndexedPolyCurve arc index passes through the upper unit-circle midpoint, and the line closes the semicircle. The unit-depth extrusion volume is the unit-circle sector area θ/2.",
+        "checks": {
+          "volume": {"value": 1.5707963267948966, "abs_tol": 0.015707963267948967},
+          "bbox": {"value": {"min": [-1, 0, 0], "max": [1, 1, 1]}, "abs_tol": 0.001}
+        }
+      },
+      "3h5BI1geVmL3PcGGsmi2y4": {
+        "name": "Square profile with a square void",
+        "class": "Controls",
+        "why": "IfcArbitraryProfileDefWithVoids: square area 2² minus inner square 1², at unit depth.",
+        "checks": {
+          "volume": {"value": 3, "abs_tol": 0.001},
+          "bbox": {"value": {"min": [0, 0, 0], "max": [2, 2, 1]}, "abs_tol": 0.001}
+        }
+      },
+      "11PLyQpeQg4WmYge$Ttdu3": {
+        "name": "Mirrored L profile",
+        "class": "Controls",
+        "why": "IfcMirroredProfileDef reflects the 1.25 m² L about the local Y axis without changing area.",
+        "checks": {
+          "volume": {"value": 1.25, "abs_tol": 0.001},
+          "bbox": {"value": {"min": [-2, 0, 0], "max": [0, 1, 1]}, "abs_tol": 0.001}
+        }
+      },
+      "0B_Z1IN3tHN3Pkq7Y7dvng": {
+        "name": "Nonuniformly scaled derived L profile",
+        "class": "Controls",
+        "why": "IfcDerivedProfileDef scales the 1.25 m² L twofold in X at unit depth.",
+        "checks": {
+          "volume": {"value": 2.5, "abs_tol": 0.001},
+          "bbox": {"value": {"min": [0, 0, 0], "max": [4, 1, 1]}, "abs_tol": 0.001}
+        }
+      },
+      "01Nnt3Lsl16IFlSsM8UB_3": {
+        "name": "Composite profile of two squares",
+        "class": "Controls",
+        "why": "IfcCompositeProfileDef contains two disjoint unit squares extruded one metre.",
+        "checks": {
+          "volume": {"value": 2, "abs_tol": 0.001},
+          "bbox": {"value": {"min": [0, 0, 0], "max": [4, 1, 1]}, "abs_tol": 0.001}
+        }
+      },
+      "1eGyQBur_qLIx4I7oIn2YN": {
+        "name": "Tapered square extrusion",
+        "class": "Controls",
+        "why": "IfcExtrudedAreaSolidTapered: the volume of the unit-depth square frustum is (1 + 0.5 + 0.25)/3 m³.",
+        "checks": {
+          "volume": {"value": 0.5833333333333334, "abs_tol": 0.001},
+          "bbox": {"value": {"min": [-0.5, -0.5, 0], "max": [0.5, 0.5, 1]}, "abs_tol": 0.001}
+        }
+      },
+      "1Xt0anOU8YtsMrAAn9oZ8$": {
+        "name": "Half space, agreement true",
+        "class": "Controls",
+        "why": "IfcHalfSpaceSolid AgreementFlag true means the surface normal points out of the cutter. Subtract below z=0.25.",
+        "checks": {
+          "volume": {"value": 0.75, "abs_tol": 0.001},
+          "bbox": {"value": {"min": [0, 0, 0.25], "max": [1, 1, 1]}, "abs_tol": 0.001}
+        }
+      },
+      "1dDZlAr4y6kHm9HzpBMvPM": {
+        "name": "Half space, agreement false",
+        "class": "Controls",
+        "why": "IfcHalfSpaceSolid AgreementFlag false means the surface normal points into the cutter. Subtract above z=0.25.",
+        "checks": {
+          "volume": {"value": 0.25, "abs_tol": 0.001},
+          "bbox": {"value": {"min": [0, 0, 0], "max": [1, 1, 0.25]}, "abs_tol": 0.001}
+        }
+      },
+      "2nsudz3IcbXTaisLSa$4Ki": {
+        "name": "Polygonal bounded half space, agreement true",
+        "class": "Controls",
+        "why": "IfcPolygonalBoundedHalfSpace limits the lower cut to half the unit box footprint. Remaining volume is 1 − 0.5 × 0.25.",
+        "checks": {
+          "volume": {"value": 0.875, "abs_tol": 0.001},
+          "bbox": {"value": {"min": [0, 0, 0], "max": [1, 1, 1]}, "abs_tol": 0.001}
+        }
+      },
+      "3zrfKzgLe4K$hDt5zd9Zmt": {
+        "name": "Polygonal bounded half space, agreement false",
+        "class": "Controls",
+        "why": "IfcPolygonalBoundedHalfSpace limits the upper cut to half the unit box footprint. Remaining volume is 1 − 0.5 × 0.75.",
+        "checks": {
+          "volume": {"value": 0.625, "abs_tol": 0.001},
+          "bbox": {"value": {"min": [0, 0, 0], "max": [1, 1, 1]}, "abs_tol": 0.001}
+        }
+      }
+    }
+  },
+  "raw_opening_rtc.ifc": {
+    "rtc_offset": [5000, 5000, 0],
+    "elements": {
+      "3zWHfxOyI71XCFEMRjzFwN": {
+        "name": "Far host with raw-coordinate B-rep opening",
+        "class": "Native far-coordinate precision",
+        "why": "IfcRelVoidsElement subtracts the cutter. A 2 m × 1 m × 1 m host loses the portion beyond local x=10001.0003 m, leaving length 1.0003 m and the same volume in m³. The 0.1 mm tolerance is below the f32 spacing at 10 km (about 1 mm), so a cut quantised to f32 fails. The cut itself is applied (the raw cutter is kept in the host frame); with the per-mesh local frame off, the native output is still f32 at 10 km and lands at x=15001.0.",
+        "xfail": "native-far-f32-precision",
+        "checks": {
+          "volume": {"value": 1.0003, "abs_tol": 0.0001},
+          "bbox": {"value": {"min": [15000, 5012, 0], "max": [15001.0003, 5013, 1]}, "abs_tol": 0.0001}
+        }
+      }
+    }
+  },
+  "representation_surfaces.ifc": {
+    "elements": {
+      "2pnFc4_ut$JUEwi9uKuF5q": {
+        "name": "Body with separate clearance volume",
+        "class": "Representation selection",
+        "why": "IfcShapeRepresentation Table A distinguishes Clearance space from the physical Body. Display the unit cube at x=6..7 in the default body view.",
+        "checks": {
+          "bbox": {"value": {"min": [6, 0, 0], "max": [7, 1, 1]}, "abs_tol": 0.001},
+          "area": {"value": 6, "abs_tol": 0.001}
+        }
+      },
+      "1TVT0_Y67qfIk6gEK$JIk5": {
+        "name": "SurfaceOrSolidModel with unit extrusion",
+        "class": "Representation selection",
+        "why": "IfcShapeRepresentationTypes permits IfcSolidModel items in SurfaceOrSolidModel. The extrusion is a unit cube.",
+        "checks": {
+          "present": {"value": true},
+          "volume": {"value": 1, "abs_tol": 0.001}
+        }
+      },
+      "0K1z9da2zAn$3YbTaSf93k": {
+        "name": "AdvancedSurface with a planar B-spline",
+        "class": "Representation selection",
+        "why": "IfcShapeRepresentationTypes permits IfcBSplineSurface in AdvancedSurface. The degree-one tensor product covers a planar 1 m × 1 m square.",
+        "checks": {
+          "present": {"value": true},
+          "area": {"value": 1, "abs_tol": 0.001}
+        }
+      },
+      "0vftNtsulTeWXZPwG4zMma": {
+        "name": "Square curve bounded plane",
+        "class": "Bounded surface items",
+        "why": "IfcCurveBoundedPlane trims its basis plane to the outer boundary minus any inner boundaries. The outer loop is a unit square and there are no holes.",
+        "checks": {
+          "present": {"value": true},
+          "area": {"value": 1, "abs_tol": 0.001}
+        }
+      },
+      "3S76uLGO0yfkxpNsIimG7G": {
+        "name": "Quarter cylinder rectangular trim",
+        "class": "Bounded surface items",
+        "why": "IfcRectangularTrimmedSurface restricts the radius-1 cylinder to u=0..π/2 and v=0..2, giving area r × Δu × Δv = π m².",
+        "checks": {
+          "present": {"value": true},
+          "area": {"value": 3.141592653589793, "abs_tol": 0.03}
+        }
+      }
+    }
+  },
+  "styles.ifc": {
+    "elements": {
+      "3aEnx9FTLUcfDpWvNuGK_3": {
+        "name": "Red extrusion under one clipping result",
+        "class": "Boolean operand style",
+        "why": "IfcStyledItem assigns red to the swept solid. IfcBooleanClippingResult removes half of its volume while retaining the styled first-operand surfaces. The teal IfcMaterial is the occurrence default. The spec gives the cut cap no style of its own; by convention (IfcOpenShell, and Revit's export intent) it inherits the first operand's, so the result is one colour.",
+        "checks": {
+          "colour": {"value": [[1, 0, 0, 1]], "abs_tol": 0.0001},
+          "bbox": {"value": {"min": [8, 0, 0], "max": [9, 1, 0.5]}, "abs_tol": 0.001},
+          "volume": {"value": 0.5, "abs_tol": 0.001}
+        }
+      },
+      "0Ocy5YMLqYaUNne4YFSe9p": {
+        "name": "Red extrusion under two clipping results",
+        "class": "Boolean operand style",
+        "why": "IfcBooleanClippingResult allows another clipping result as FirstOperand. Both differences preserve surviving faces of the original red IfcStyledItem, over the teal occurrence default. Cut caps inherit the first operand's style by the same convention.",
+        "checks": {
+          "colour": {"value": [[1, 0, 0, 1]], "abs_tol": 0.0001},
+          "bbox": {"value": {"min": [8, 0, 0], "max": [9, 1, 0.25]}, "abs_tol": 0.001},
+          "volume": {"value": 0.25, "abs_tol": 0.001}
+        }
+      },
+      "0C5w4CSX4ZUGVMQrvD4zrA": {
+        "name": "Red layer default on unstyled extrusion",
+        "class": "Layer style",
+        "why": "IfcPresentationLayerWithStyle.LayerStyles supplies a red default for this extrusion, which has no direct IfcStyledItem or material.",
+        "xfail": "layer-style",
+        "checks": {
+          "colour": {"value": [[1, 0, 0, 1]], "abs_tol": 0.0001}
+        }
+      },
+      "1okuQCzvNbK_GqFs11uwbV": {
+        "name": "Red mapped item over teal occurrence material",
+        "class": "Controls",
+        "why": "IfcStyledItem on IfcMappedItem sets the occurrence representation item red over the teal occurrence material default (#10698 precedence).",
+        "checks": {
+          "colour": {"value": [[1, 0, 0, 1]], "abs_tol": 0.0001}
+        }
+      },
+      "0lueyvwJXF_HGpXEztoI4M": {
+        "name": "Red and green indexed faces with shared opacity",
+        "class": "Controls",
+        "why": "IfcIndexedColourMap supplies red and green to the two faces and sets shared alpha via Opacity=0.35.",
+        "checks": {
+          "colour": {"value": [[1, 0, 0, 0.35], [0, 1, 0, 0.35]], "abs_tol": 0.0001},
+          "area": {"value": 1, "abs_tol": 0.001}
+        }
+      }
+    }
+  },
+  "swept_disk.ifc": {
+    "elements": {
+      "2QaaWRR3iOfVW5ASVrLGGT": {
+        "name": "Straight swept disk",
+        "class": "Controls",
+        "why": "IfcSweptDiskSolid: the cylinder volume is π × 0.1² × 10 m³.",
+        "checks": {
+          "volume": {"value": 0.3141592653589793, "abs_tol": 0.006},
+          "orientation": {"value": "outward"}
+        }
+      },
+      "1ZM3rWtSHsC1ziJzIV1O_w": {
+        "name": "Right angle mitered swept disk",
+        "class": "Swept disk corners",
+        "why": "IfcSweptDiskSolid joins directrix segments with a miter at half angle (IFC4.3 IfcSweptDiskSolid). Each 5 m leg ends in an oblique cut whose signed length offset is linear in the transverse disk coordinate and integrates to zero. Volume is π × 0.1² × (5 + 5) m³, with no net corner correction. A butt joint has the same volume, so the bounds check the miter: the outer corner reaches 5 + r·tan 45° = 5.1 m.",
+        "checks": {
+          "volume": {"value": 0.3141592653589793, "abs_tol": 0.006},
+          "bbox": {"value": {"min": [0, -0.1, 1.9], "max": [5.1, 5.0, 2.1]}, "abs_tol": 0.002}
+        }
+      }
+    }
+  }
+}

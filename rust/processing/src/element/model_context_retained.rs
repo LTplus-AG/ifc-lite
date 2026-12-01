@@ -46,6 +46,8 @@ impl OwnedMeshProductionContext {
         Self {
             id: self.id, data: self.data.clone(), state: self.state.clone(), source: self.source.clone(),
             texture_vertex_lists: self.texture_vertex_lists.clone(),
+            // The style cache is per production run; a snapshot starts empty.
+            operand_styles: Default::default(),
         }
     }
     pub(in crate::element) fn lifecycle(&self) -> ProductionLifecycle {

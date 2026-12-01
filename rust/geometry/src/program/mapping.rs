@@ -286,6 +286,7 @@ pub(super) struct MappingControl<'a> {
     action: Action<'a>,
     budget: super::mapping_budget::LogicalBudget,
     logical_stopped: bool,
+    probe: bool,
 }
 
 impl<'a> MappingControl<'a> {

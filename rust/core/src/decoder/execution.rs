@@ -15,6 +15,7 @@ impl EntityDecoder<'_> {
         self.revoke_cache_authority();
         self.source_bundle = None;
         self.entity_index = Some(EntityIndexStore::Hash(index));
+        self.clear_derived_state();
     }
 
     /// Stable decoder/input owner and its explicit configuration generation.

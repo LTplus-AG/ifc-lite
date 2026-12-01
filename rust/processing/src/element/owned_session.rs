@@ -25,7 +25,8 @@ impl<'j> OwnedProductExecution<'j> {
         live: Live,
     ) -> Result<Self, WorkError> {
         context.validate_source().map_err(|_| WorkError::StaleSource)?;
-        let state = ProductState::plan_live(job, &context.borrowed(), opts, decoder, router, live);
+        let mut state = ProductState::plan_live(job, &context.borrowed(), opts, decoder, router, live);
+        state.operand_styles = Some(&context.operand_styles);
         Ok(Self { state, context })
     }
 

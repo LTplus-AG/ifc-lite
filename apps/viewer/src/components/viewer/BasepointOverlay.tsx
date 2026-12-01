@@ -115,7 +115,6 @@ export function BasepointOverlay() {
     })();
 
     return () => { cancelled = true; };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showModelBasepoints, models, anchorInput, georefMutations]);
 
   if (!showModelBasepoints) return null;

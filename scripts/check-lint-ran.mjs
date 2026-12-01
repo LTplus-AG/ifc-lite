@@ -149,6 +149,25 @@ function uncoveredWorkspaceGlobs() {
  *  unanchored first-match read report one file and fail a healthy run. */
 const SUMMARY_RE = /Finished in [^\n]*? on (\d[\d,]*) files with (\d+) rules/g;
 
+/**
+ * The oxlint invocation for one path. A directive that suppresses nothing is an
+ * ERROR, not a warning: it reads as a reviewed exception while nothing checks
+ * it, and a rule oxlint does not run here (`no-console`, `react-hooks/*` before
+ * the react plugin was on) made 300 of them accumulate unnoticed (#12213).
+ * Exported so the test can run the same arguments on a scratch fixture.
+ */
+export const oxlintArgs = (path) => [
+  'exec',
+  'oxlint',
+  '--config',
+  '.oxlintrc.json',
+  '--format',
+  'default',
+  '--report-unused-disable-directives-severity',
+  'error',
+  path,
+];
+
 /** Run oxlint over one directory and return what it says it did, or `null` if
  *  the run cannot be trusted — the caller then stops with exit code 1. */
 function lint(dir) {
@@ -157,7 +176,7 @@ function lint(dir) {
   // unpinned version instead of failing. `pnpm exec` fails loudly.
   const result = spawnSync(
     'pnpm',
-    ['exec', 'oxlint', '--config', '.oxlintrc.json', '--format', 'default', dir],
+    oxlintArgs(dir),
     { encoding: 'utf8', shell: process.platform === 'win32', maxBuffer: 32 * 1024 * 1024 },
   );
 

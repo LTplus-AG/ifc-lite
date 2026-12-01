@@ -232,21 +232,16 @@ export async function runConversation(opts: RunOpts): Promise<void> {
       return false;
     }
   })();
-  // eslint-disable-next-line no-console
   console.debug(`[playground-chat] → ${apiMessages.length} messages`);
   if (wantsVerbose) {
-    // eslint-disable-next-line no-console
     console.groupCollapsed('[playground-chat] full payload (debug)');
-    // eslint-disable-next-line no-console
     console.log(JSON.parse(JSON.stringify(apiMessages)));
-    // eslint-disable-next-line no-console
     console.groupEnd();
   }
 
   try {
     assertToolUseShape(apiMessages);
   } catch (err) {
-    // eslint-disable-next-line no-console
     console.error('[playground-chat] FAILED tool-use shape assertion before sending:', err);
     throw err;
   }

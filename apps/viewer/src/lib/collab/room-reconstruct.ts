@@ -358,7 +358,6 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
       });
       if (missing && live()) {
         warnedMissingGeometry = true;
-        // eslint-disable-next-line no-console
         console.warn(`[collab] recipient: ${missing}`);
         deps.notify(missing);
       }

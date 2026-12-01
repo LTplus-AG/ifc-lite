@@ -204,7 +204,6 @@ export function createScene(container: HTMLElement): SceneHandle {
       // Snap the camera to the loaded model immediately (no tween — there’s
       // nothing to tween from on first load).
       frameOn(view, records, true);
-      // eslint-disable-next-line no-console
       console.log('[playground-viewer] mounted meshes:', {
         count: records.length,
         opaque: opaqueCount,

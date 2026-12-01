@@ -8,12 +8,19 @@
  * title always names exactly one thing to fix.
  */
 
+import { matchesAny } from './glob.js';
 import type { QueuePolicy } from './policy.js';
 import type { CheckState, PrState } from './world.js';
+
+/** Paths whose change needs a maintainer's `/queue approve-workflows` (policy `readiness.workflow_changes`). */
+export const WORKFLOW_PATHS: readonly string[] = ['.github/workflows/**'];
+
+export const WORKFLOW_HOLD_REASON = 'Workflow change: waiting for maintainer confirmation (/queue approve-workflows)';
 
 export type ReadinessRule =
   | 'draft'
   | 'fork-workflows'
+  | 'workflow-change'
   | 'hold'
   | 'required-check'
   | 'review-posted'
@@ -39,6 +46,8 @@ export function readiness(pr: PrState, policy: QueuePolicy): Readiness {
   if (pr.headRepoIsFork && !pr.forkWorkflowsApproved) {
     return blocked('fork-workflows', 'fork PR: workflow runs await maintainer approval');
   }
+
+  if (needsWorkflowApproval(pr, policy)) return blocked('workflow-change', WORKFLOW_HOLD_REASON);
 
   if (pr.labels.includes(policy.labels.hold)) return blocked('hold', `on hold (${policy.labels.hold})`);
 
@@ -73,7 +82,21 @@ export function readiness(pr: PrState, policy: QueuePolicy): Readiness {
   return { ready: true };
 }
 
-/** `Queue` check title for a PR that is not ready. */
+/**
+ * True while a PR changes workflow files and has no valid confirmation: a
+ * `/queue approve-workflows` by a listed maintainer, without the hidden
+ * `grok-bot-run` marker, made at the PR's current head.
+ */
+export function needsWorkflowApproval(pr: PrState, policy: QueuePolicy): boolean {
+  if (policy.readiness.workflowChanges === 'allow') return false;
+  if (!pr.changesFiles.some((f) => matchesAny(f, WORKFLOW_PATHS))) return false;
+  const a = pr.workflowApproval;
+  if (!a || a.grokRun !== null || a.atHeadSha !== pr.headSha) return true;
+  const by = a.by.toLowerCase();
+  return !policy.maintainers.some((m) => m.toLowerCase() === by);
+}
+
+/** `Queue` check title for a PR that is not ready. The workflow hold names its own command. */
 export function waitingTitle(r: Exclude<Readiness, { ready: true }>): string {
-  return `Waiting: ${r.reason}`;
+  return r.rule === 'workflow-change' ? r.reason : `Waiting: ${r.reason}`;
 }

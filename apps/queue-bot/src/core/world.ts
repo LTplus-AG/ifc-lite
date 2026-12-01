@@ -46,8 +46,25 @@ export interface PrState {
   checks: Record<string, CheckState>;
   unresolvedThreads: number;
   reviewPostedAtHead: boolean;
-  /** Changed paths, for singleton (ceilings) and release rules. */
+  /** Changed paths, for singleton (ceilings), workflow-change and release rules. */
   changesFiles: string[];
+  /**
+   * Latest `/queue approve-workflows` comment on this PR, filled by the GitHub
+   * layer; null when there is none. Readiness accepts it only when `by` is a
+   * policy maintainer, `grokRun` is null (no hidden `grok-bot-run` marker) and
+   * `atHeadSha` equals the current head, i.e. the comment came after that head
+   * was pushed. A later push therefore voids it.
+   */
+  workflowApproval: WorkflowApproval | null;
+}
+
+export interface WorkflowApproval {
+  /** GitHub login of the comment author. */
+  by: string;
+  /** PR head sha when the comment was made. */
+  atHeadSha: string;
+  /** Value of the hidden `grok-bot-run` marker, or null for an unmarked comment. */
+  grokRun: string | null;
 }
 
 export type RunStatus = 'queued' | 'in_progress' | 'completed';
@@ -156,7 +173,7 @@ export type Action =
       default: Verdict;
     }
   | { kind: 'emitEvent'; event: GrokEvent }
-  | { kind: 'pause' | 'resume'; reason: string }
+  | { kind: 'pause' | 'resume'; scope: PauseKind; reason: string }
   | { kind: 'startTrain'; train: 'weekly' | 'hotfix' }
   | { kind: 'alert'; severity: 'page' | 'info'; text: string }
   /** QUEUE_ENABLED off: what the bot would have done. Never executed; logged for the replay diff. */
@@ -229,7 +246,34 @@ export interface DecisionMemory {
   answer: Verdict | null;
 }
 
-export type PauseKind = 'base-moved' | 'manual' | 'breaker' | 'tree-mismatch';
+/**
+ * Why the queue is paused, which decides what still happens:
+ * - `manual` (`/queue pause` or a Grok `pause_resume` decision): no new batch
+ *   starts; running batches finish and merge in order when green.
+ * - `safety` (tree mismatch after a merge, `main` moved outside the queue, the
+ *   infra circuit breaker, a merge whose outcome is unknown): nothing merges
+ *   and nothing starts until a human resumes the safety pause explicitly.
+ * Both can be set at once; safety wins.
+ */
+export type PauseKind = 'manual' | 'safety';
+export type ManualPauseSource = 'command' | 'grok';
+export type SafetyCause = 'base-moved' | 'tree-mismatch' | 'breaker' | 'merge-unknown';
+
+export interface ManualPause {
+  kind: 'manual';
+  source: ManualPauseSource;
+  reason: string;
+  since: Millis;
+}
+
+export interface SafetyPause {
+  kind: 'safety';
+  cause: SafetyCause;
+  reason: string;
+  since: Millis;
+}
+
+export type Pause = ManualPause | SafetyPause;
 
 export interface DoMemory {
   /** `main` as of the queue's last merge or adoption. Null until first tick. */
@@ -240,7 +284,8 @@ export interface DoMemory {
    * stacked on that tip stays valid. Cleared when `main` is adopted afresh.
    */
   baseEquivalent: string | null;
-  paused: { kind: PauseKind; reason: string; since: Millis } | null;
+  /** Each kind is tracked separately so lifting one never lifts the other. */
+  pause: { manual: ManualPause | null; safety: SafetyPause | null };
   /** Active batches, in stack order (index 0 sits on `main`). */
   batches: BatchMemory[];
   entries: Record<string, EntryMemory>;
@@ -271,7 +316,7 @@ export function emptyMemory(): DoMemory {
   return {
     baseSha: null,
     baseEquivalent: null,
-    paused: null,
+    pause: { manual: null, safety: null },
     batches: [],
     entries: {},
     decisions: [],
@@ -279,4 +324,9 @@ export function emptyMemory(): DoMemory {
     lastCheck: {},
     counters: { batchSeq: 0, decisionSeq: 0, consecutiveInfra: 0 },
   };
+}
+
+/** The pause that governs this tick: safety wins over manual. */
+export function activePause(memory: DoMemory): Pause | null {
+  return memory.pause.safety ?? memory.pause.manual;
 }

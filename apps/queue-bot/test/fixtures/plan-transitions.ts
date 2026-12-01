@@ -11,7 +11,9 @@
 
 import { expect } from 'vitest';
 
-import type { ActionKind, DoMemory, World } from '../../src/core/world.js';
+import { pauseQueue, resumeQueue } from '../../src/core/memory.js';
+import { WORKFLOW_HOLD_REASON } from '../../src/core/readiness.js';
+import type { ActionKind, DoMemory, ManualPause, SafetyPause, World } from '../../src/core/world.js';
 import {
   MAIN,
   REQUIRED,
@@ -73,6 +75,27 @@ const pendingAdmit = (deadline: number | null, answer: 'admit' | 'hold' | null =
     m.decisions = [decision('d-0001', deadline, answer)];
     m.counters.decisionSeq = 1;
   });
+
+const manualPause = (reason = 'release freeze'): ManualPause => ({ kind: 'manual', source: 'command', reason, since: T0 - 1 });
+const safetyPause = (cause: SafetyPause['cause'] = 'tree-mismatch', reason = 'tree differs'): SafetyPause => ({
+  kind: 'safety',
+  cause,
+  reason,
+  since: T0 - 1,
+});
+
+/** p1 green in b-0001 on main, p2 testing in b-0002 on top, p3 queued behind both. */
+const twoRunningOneQueued = (extra: (m: DoMemory) => void): DoMemory =>
+  testing((m) => {
+    admitted(m, p2);
+    admitted(m, p3);
+    m.batches.push(structuredClone(b2));
+    m.counters.batchSeq = 2;
+    extra(m);
+  });
+
+const workflowPr = (over: Parameters<typeof pr>[1] = {}) =>
+  pr(1, { changesFiles: ['.github/workflows/test.yml', 'packages/x/src/index.ts'], ...over });
 
 export const PLAN_FIXTURES: PlanFixture[] = [
   // --- WAITING → admission ------------------------------------------------
@@ -578,24 +601,25 @@ export const PLAN_FIXTURES: PlanFixture[] = [
   },
   // --- base moved by someone else ----------------------------------------
   {
-    name: 'main moved outside the queue: pause and page, never merge',
+    name: 'main moved outside the queue: safety pause and page, never merge',
     world: () =>
       world({ base: { ref: 'main', sha: sha('rogue'), tree: 'tree-rogue' }, prs: [p1], runs: [greenRun(b1.refSha ?? '')], memory: testing() }),
-    includes: [{ kind: 'pause' }, { kind: 'alert', severity: 'page' }],
+    includes: [{ kind: 'pause', scope: 'safety' }, { kind: 'alert', severity: 'page' }],
     excludes: ['mergeEntry', 'buildBatch'],
-    memory: (m) => expect(m.paused?.kind).toBe('base-moved'),
+    memory: (m) => expect(m.pause.safety?.cause).toBe('base-moved'),
   },
   {
-    name: 'already paused for a base move: no repeat page, still no merge',
+    name: 'already safety-paused for a base move: no repeat page, still no merge',
     world: () =>
       world({
         base: { ref: 'main', sha: sha('rogue'), tree: 'tree-rogue' },
         prs: [p1],
         runs: [greenRun(b1.refSha ?? '')],
-        memory: testing((m) => (m.paused = { kind: 'base-moved', reason: 'x', since: T0 - 1 })),
+        memory: testing((m) => (m.pause.safety = safetyPause('base-moved', 'x'))),
       }),
     excludes: ['pause', 'alert', 'mergeEntry', 'buildBatch'],
   },
+  // --- manual vs safety pause --------------------------------------------
   {
     name: 'manual pause: queued PRs are told so and nothing is built',
     world: () =>
@@ -603,11 +627,230 @@ export const PLAN_FIXTURES: PlanFixture[] = [
         prs: [p1],
         memory: memory((m) => {
           admitted(m, p1);
-          m.paused = { kind: 'manual', reason: 'release freeze', since: T0 - 1 };
+          m.pause.manual = manualPause();
         }),
       }),
     includes: [{ kind: 'queueCheck', pr: 1, title: 'Queued: position 1 of 1 (queue paused: release freeze)' }],
     excludes: ['buildBatch'],
+  },
+  {
+    name: 'manual pause: a batch whose test finished green still merges, nothing new starts',
+    world: () =>
+      world({
+        prs: [p1, p2, p3],
+        runs: [greenRun(b1.refSha ?? '')],
+        memory: twoRunningOneQueued((m) => (m.pause.manual = manualPause())),
+      }),
+    includes: [
+      { kind: 'mergeEntry', batchId: 'b-0001', pr: 1, headSha: p1.headSha, expectTree: 'tree-b-0001' },
+      { kind: 'queueCheck', pr: 2, title: 'Testing in queue/main/b-0002 (1 ahead) (queue paused: release freeze; merges when green)' },
+      { kind: 'queueCheck', pr: 3, title: 'Queued: position 1 of 1 (queue paused: release freeze)' },
+    ],
+    excludes: ['buildBatch', 'deleteRef', 'eject'],
+  },
+  {
+    name: 'manual pause: the running batch above merges next, in order, once it is on main',
+    world: () =>
+      world({
+        base: { ref: 'main', sha: sha('main2'), tree: 'tree-b-0001' },
+        prs: [p2, p3],
+        runs: [greenRun(b2.refSha ?? '')],
+        memory: memory((m) => {
+          m.baseSha = sha('main2');
+          m.baseEquivalent = b1.refSha;
+          admitted(m, p2);
+          admitted(m, p3);
+          m.batches = [structuredClone(b2)];
+          m.counters.batchSeq = 2;
+          m.pause.manual = manualPause();
+        }),
+      }),
+    includes: [{ kind: 'mergeEntry', batchId: 'b-0002', pr: 2, expectTree: 'tree-b-0002' }],
+    excludes: ['buildBatch', 'pause'],
+  },
+  {
+    name: 'a Grok-decided manual pause behaves like /queue pause: green merges, no build',
+    world: () =>
+      world({
+        prs: [p1, p2],
+        runs: [greenRun(b1.refSha ?? '')],
+        memory: testing((m) => {
+          admitted(m, p2);
+          m.pause = pauseQueue(m, { kind: 'manual', source: 'grok', reason: 'grok: main red' }, T0 - 1).pause;
+        }),
+      }),
+    includes: [{ kind: 'mergeEntry', pr: 1 }],
+    excludes: ['buildBatch'],
+  },
+  {
+    name: 'safety pause (tree mismatch): a green batch does not merge and nothing is built',
+    world: () =>
+      world({
+        prs: [p1, p2],
+        runs: [greenRun(b1.refSha ?? '')],
+        memory: testing((m) => {
+          admitted(m, p2);
+          m.pause.safety = safetyPause();
+        }),
+      }),
+    includes: [
+      {
+        kind: 'queueCheck',
+        pr: 1,
+        title: 'Testing in queue/main/b-0001 (queue safety-paused: tree differs; nothing merges until a maintainer resumes)',
+      },
+    ],
+    excludes: ['mergeEntry', 'buildBatch', 'pause'],
+  },
+  {
+    name: 'safety pause (unknown merge outcome): nothing merges',
+    world: () =>
+      world({
+        prs: [p1],
+        runs: [greenRun(b1.refSha ?? '')],
+        memory: testing((m) => (m.pause.safety = safetyPause('merge-unknown', 'merge of #1 timed out'))),
+      }),
+    excludes: ['mergeEntry', 'buildBatch'],
+  },
+  {
+    name: 'safety and manual pause together: safety wins, nothing merges',
+    world: () =>
+      world({
+        prs: [p1, p2, p3],
+        runs: [greenRun(b1.refSha ?? '')],
+        memory: twoRunningOneQueued((m) => {
+          m.pause.manual = manualPause();
+          m.pause.safety = safetyPause('breaker', 'infra failed twice');
+        }),
+      }),
+    includes: [
+      { kind: 'queueCheck', pr: 3, title: 'Queued: position 1 of 1 (queue safety-paused: infra failed twice; nothing merges until a maintainer resumes)' },
+    ],
+    excludes: ['mergeEntry', 'buildBatch'],
+  },
+  {
+    name: 'main moving during a manual pause adds a safety pause on top',
+    world: () =>
+      world({
+        base: { ref: 'main', sha: sha('rogue'), tree: 'tree-rogue' },
+        prs: [p1],
+        runs: [greenRun(b1.refSha ?? '')],
+        memory: testing((m) => (m.pause.manual = manualPause())),
+      }),
+    includes: [{ kind: 'pause', scope: 'safety' }, { kind: 'alert', severity: 'page' }],
+    excludes: ['mergeEntry', 'buildBatch'],
+    memory: (m) => {
+      expect(m.pause.manual).toMatchObject({ reason: 'release freeze' });
+      expect(m.pause.safety).toMatchObject({ cause: 'base-moved' });
+    },
+  },
+  {
+    name: 'resume lifts a manual pause: building starts again',
+    world: () =>
+      world({
+        prs: [p1],
+        memory: resumeQueue(
+          memory((m) => {
+            admitted(m, p1);
+            m.pause.manual = manualPause();
+          }),
+          { scope: 'manual' },
+        ),
+      }),
+    includes: [{ kind: 'buildBatch', base: MAIN, prs: [1] }],
+    memory: (m) => expect(m.pause).toEqual({ manual: null, safety: null }),
+  },
+  {
+    name: 'a manual resume leaves an active safety pause: still no merge, no build',
+    world: () =>
+      world({
+        prs: [p1, p2],
+        runs: [greenRun(b1.refSha ?? '')],
+        memory: resumeQueue(
+          testing((m) => {
+            admitted(m, p2);
+            m.pause.manual = manualPause();
+            m.pause.safety = safetyPause();
+          }),
+          { scope: 'manual' },
+        ),
+      }),
+    excludes: ['mergeEntry', 'buildBatch'],
+    memory: (m) => {
+      expect(m.pause.manual).toBeNull();
+      expect(m.pause.safety).toMatchObject({ kind: 'safety', cause: 'tree-mismatch' });
+    },
+  },
+  {
+    name: 'a safety resume while main is still diverged pauses for safety again and pages',
+    world: () =>
+      world({
+        base: { ref: 'main', sha: sha('rogue2'), tree: 'tree-rogue2' },
+        prs: [p1],
+        memory: resumeQueue(
+          memory((m) => {
+            admitted(m, p1);
+            m.pause.safety = safetyPause('base-moved', 'main moved');
+          }),
+          { scope: 'safety', baseSha: sha('rogue') },
+        ),
+      }),
+    includes: [{ kind: 'pause', scope: 'safety' }, { kind: 'alert', severity: 'page' }],
+    excludes: ['mergeEntry', 'buildBatch'],
+    memory: (m) => expect(m.pause.safety).toMatchObject({ cause: 'base-moved', since: T0 }),
+  },
+  {
+    name: 'a safety resume that adopts the real main rebuilds on it',
+    world: () =>
+      world({
+        base: { ref: 'main', sha: sha('rogue'), tree: 'tree-rogue' },
+        prs: [p1],
+        memory: resumeQueue(
+          testing((m) => (m.pause.safety = safetyPause('base-moved', 'main moved'))),
+          { scope: 'safety', baseSha: sha('rogue') },
+        ),
+      }),
+    includes: [{ kind: 'deleteRef', name: 'queue/main/b-0001' }, { kind: 'buildBatch', base: sha('rogue'), prs: [1] }],
+    excludes: ['pause', 'alert'],
+  },
+  // --- workflow-change hold ----------------------------------------------
+  {
+    name: 'workflow change without confirmation is held and names the command',
+    world: () => world({ prs: [workflowPr()] }),
+    includes: [{ kind: 'queueCheck', pr: 1, status: 'held', title: WORKFLOW_HOLD_REASON }],
+    excludes: ['requestDecision', 'buildBatch', 'emitEvent'],
+  },
+  {
+    name: 'workflow change confirmed by a maintainer at the current head is admitted and built',
+    world: () => {
+      const p = workflowPr({ workflowApproval: { by: 'louistrue', atHeadSha: p1.headSha, grokRun: null } });
+      return world({ prs: [p], memory: memory((m) => admitted(m, p)) });
+    },
+    includes: [{ kind: 'buildBatch', prs: [1] }],
+  },
+  {
+    name: 'workflow confirmation at an older head is void after a push',
+    world: () => world({ prs: [workflowPr({ workflowApproval: { by: 'louistrue', atHeadSha: sha('old'), grokRun: null } })] }),
+    includes: [{ kind: 'queueCheck', pr: 1, status: 'held', title: WORKFLOW_HOLD_REASON }],
+    excludes: ['buildBatch', 'requestDecision'],
+  },
+  {
+    name: 'workflow confirmation carrying the grok-bot-run marker does not count',
+    world: () =>
+      world({ prs: [workflowPr({ workflowApproval: { by: 'louistrue', atHeadSha: p1.headSha, grokRun: 'run-42' } })] }),
+    includes: [{ kind: 'queueCheck', pr: 1, status: 'held', title: WORKFLOW_HOLD_REASON }],
+    excludes: ['buildBatch', 'requestDecision'],
+  },
+  {
+    name: 'workflow confirmation by someone who is not a maintainer does not count',
+    world: () => world({ prs: [workflowPr({ workflowApproval: { by: 'someone-else', atHeadSha: p1.headSha, grokRun: null } })] }),
+    includes: [{ kind: 'queueCheck', pr: 1, status: 'held', title: WORKFLOW_HOLD_REASON }],
+    excludes: ['buildBatch'],
+  },
+  {
+    name: 'a PR without workflow files needs no confirmation',
+    world: () => world({ prs: [pr(1, { changesFiles: ['.github/queue-bot.yml', 'docs/workflows/x.md'] })], memory: memory((m) => admitted(m, p1)) }),
+    includes: [{ kind: 'buildBatch', prs: [1] }],
   },
   {
     name: 'first tick adopts main and builds',

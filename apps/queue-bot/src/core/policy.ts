@@ -23,12 +23,20 @@ export interface QueuePolicy {
   base: string;
   labels: { queue: string[]; hold: string; hotfix: string; halt: string };
   controlIssue: number;
+  /** Optional (default []). GitHub logins allowed to confirm gated actions such as workflow changes. */
+  maintainers: string[];
   readiness: {
     requiredPrChecks: string[];
     requireReviewPostedAtHead: boolean;
     requireZeroUnresolvedThreads: boolean;
     viewerSelectionStatus: string | null;
     coderabbitBlocking: 'never' | 'risk_high_only' | 'always';
+    /**
+     * Optional (default `require_maintainer_confirm`). A PR changing
+     * `.github/workflows/**` waits for a maintainer's `/queue approve-workflows`
+     * at its current head. GitHub cannot block workflow pushes on a public repo.
+     */
+    workflowChanges: 'allow' | 'require_maintainer_confirm';
   };
   queueRef: { prefix: string; requiredChecks: string[]; batchTimeoutMin: number };
   batching: { maxSize: number; adaptiveBelowFailureRate: number; parallel: number };
@@ -87,6 +95,22 @@ const GROK_EVENTS: readonly GrokEventKind[] = [
   'main.red',
   'train.window',
 ];
+
+const ROOT_KEYS = [
+  'version',
+  'base',
+  'labels',
+  'control_issue',
+  'readiness',
+  'queue_ref',
+  'batching',
+  'singletons',
+  'failure',
+  'hooks',
+  'train',
+  'grok',
+  'merge',
+] as const;
 
 export class PolicyError extends Error {
   constructor(
@@ -174,21 +198,7 @@ function hook(v: unknown, path: string): HookPolicy {
 
 /** Parses already-loaded YAML/JSON data. Throws `PolicyError` on any violation. */
 export function parsePolicyData(data: unknown): QueuePolicy {
-  const root = obj(data, '$', [
-    'version',
-    'base',
-    'labels',
-    'control_issue',
-    'readiness',
-    'queue_ref',
-    'batching',
-    'singletons',
-    'failure',
-    'hooks',
-    'train',
-    'grok',
-    'merge',
-  ]);
+  const root = obj(data, '$', ROOT_KEYS, ['maintainers']);
   if (root.version !== 1) throw new PolicyError('$.version', 'only version 1 is supported');
 
   const labels = obj(root.labels, '$.labels', ['queue', 'hold', 'hotfix', 'halt']);
@@ -196,7 +206,7 @@ export function parsePolicyData(data: unknown): QueuePolicy {
     root.readiness,
     '$.readiness',
     ['required_pr_checks', 'require_review_posted_at_head', 'require_zero_unresolved_threads'],
-    ['viewer_selection_status', 'coderabbit_blocking'],
+    ['viewer_selection_status', 'coderabbit_blocking', 'workflow_changes'],
   );
   const queueRef = obj(root.queue_ref, '$.queue_ref', ['prefix', 'required_checks', 'batch_timeout_min']);
   const batching = obj(root.batching, '$.batching', ['max_size', 'adaptive_below_failure_rate', 'parallel']);
@@ -228,6 +238,15 @@ export function parsePolicyData(data: unknown): QueuePolicy {
   const prefix = str(queueRef.prefix, '$.queue_ref.prefix');
   if (!prefix.endsWith('/')) throw new PolicyError('$.queue_ref.prefix', 'must end with "/"');
 
+  const maintainers = root.maintainers === undefined ? [] : strList(root.maintainers, '$.maintainers');
+  const workflowChanges =
+    readiness.workflow_changes === undefined
+      ? 'require_maintainer_confirm'
+      : oneOf(readiness.workflow_changes, '$.readiness.workflow_changes', ['allow', 'require_maintainer_confirm'] as const);
+  if (workflowChanges === 'require_maintainer_confirm' && maintainers.length === 0) {
+    throw new PolicyError('$.maintainers', 'workflow_changes: require_maintainer_confirm needs at least one maintainer');
+  }
+
   const maxSize = int(batching.max_size, '$.batching.max_size', 1);
   const weeklyCron = str(train.weekly_cron, '$.train.weekly_cron');
   if (weeklyCron.trim().split(/\s+/).length !== 5) {
@@ -244,6 +263,7 @@ export function parsePolicyData(data: unknown): QueuePolicy {
       halt: str(labels.halt, '$.labels.halt'),
     },
     controlIssue: int(root.control_issue, '$.control_issue', 0),
+    maintainers,
     readiness: {
       requiredPrChecks: strList(readiness.required_pr_checks, '$.readiness.required_pr_checks'),
       requireReviewPostedAtHead: bool(
@@ -266,6 +286,7 @@ export function parsePolicyData(data: unknown): QueuePolicy {
               'risk_high_only',
               'always',
             ] as const),
+      workflowChanges,
     },
     queueRef: {
       prefix,

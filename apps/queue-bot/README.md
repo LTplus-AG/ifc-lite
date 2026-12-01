@@ -28,7 +28,7 @@ World ──▶ step(world) ──▶ { actions, memory }
 1. The runtime reads a `World`, calls `step`, and applies the actions.
 2. Once those actions have been applied, the runtime persists `memory`.
 3. Some outcomes are known only at apply time: the tree builder's tip and trees, a conflict, a merge that passed its tree check, a tree mismatch.
-   The runtime records them with the reducers in `memory.ts`: `recordBuild`, `recordMerge` and `pauseQueue`.
+   The runtime records them with the reducers in `memory.ts`: `recordBuild`, `recordMerge`, `pauseQueue` and `resumeQueue`.
    The next tick plans from the result.
 4. `plan` never assumes that a mutating action succeeded. Its actions are idempotent per `(batchId, pr, headSha, kind)`.
    For example, `mergeEntry` is emitted again on every tick until `recordMerge` runs.
@@ -38,6 +38,7 @@ World ──▶ step(world) ──▶ { actions, memory }
 A PR moves through these states: WAITING → admit hook → QUEUED → TESTING → MERGED, or EJECTED and back to WAITING.
 
 - **Readiness.** A PR stays in WAITING until it is ready. Each change of reason posts a new `Queue` check. An unchanged check is not posted again.
+- **Workflow changes.** ifc-lite is public, so GitHub cannot block pushes to workflow files. A PR whose changed files include `.github/workflows/**` is held with the check title `Workflow change: waiting for maintainer confirmation (/queue approve-workflows)` until a maintainer confirms. See [Workflow-change hold](#workflow-change-hold).
 - **Admission.** A PR that becomes ready triggers the `admit` decision request. A PR labelled `risk:high` triggers `admit_high_risk` instead, which has no deadline and defaults to `hold`.
   The deadline default applies on timeout. If the kill switch reads `on` or `unknown`, the default applies at once and no request is made.
 - **Ordering.** The order is hotfix (the `queue:hotfix` label), then release train (head branch `changeset-release/*`), then high (`/queue priority`), then normal.
@@ -45,7 +46,7 @@ A PR moves through these states: WAITING → admit hook → QUEUED → TESTING �
 - **Batches.** Each batch holds one PR. Up to `batching.parallel` batches run at once, stacked like Mergify speculative checks: batch N is built on batch N−1's tip.
   A batch is built only once the batch below it has a tip.
 - **Singletons.** A PR touching `singletons.paths` (for example `tests/perf-ratchets/**`) runs alone. It waits at the head of the queue until the running batches finish, and nothing stacks on it.
-- **Merging.** A green batch merges only when it sits directly on `main` and the queue is not paused. `mergeEntry` always carries the tree the batch tested (`expectTree`).
+- **Merging.** A green batch merges only when it sits directly on `main` and no safety pause holds. A manual pause does not stop it. `mergeEntry` always carries the tree the batch tested (`expectTree`).
   After a merge, `memory.baseEquivalent` records the tip whose tree `main` now equals, so a batch stacked on it stays valid.
 - **Ejection.** These events eject a PR, delete the batch's ref and rebuild every batch stacked above it:
   - a red required check on the queue ref (`ci-failure`, evidence: job, step, log URL);
@@ -60,12 +61,43 @@ A PR moves through these states: WAITING → admit hook → QUEUED → TESTING �
   - a stale base.
 
   Transient readiness signals, such as GitHub recomputing mergeability or a check going back to pending, never eject a tested PR.
-- **`main` moved outside the queue.** The queue pauses with kind `base-moved` and sends a paging alert. Nothing builds or merges until `resumeQueue`.
-  `resumeQueue` adopts the current `main`, and the next tick rebuilds the batches on it. No pause of any kind lets a merge through.
+- **`main` moved outside the queue.** The queue takes a safety pause (cause `base-moved`) and sends a paging alert. Nothing builds or merges until a human lifts the safety pause.
+  That resume adopts the current `main`, and the next tick rebuilds the batches on it. `main` is checked on every tick, so a resume that adopted a stale `main` pauses again at once.
+- **Pauses.** See [Pause semantics](#pause-semantics).
 - **`QUEUE_ENABLED` off (report-only, shadow mode).** Mutating actions come out as `{ kind: 'shadow', would }` and are never executed. They feed the replay diff (C-10).
   `Queue` checks and decision requests continue. The queue follows `main` instead of pausing, because Mergify is the one merging.
   Batches that were already running are left untouched and merge nothing.
 - **Kill switch.** When it reads `on` or `unknown`, there are no `emitEvent` or `requestDecision` actions. Events are also filtered by `grok.relay_events`.
+
+### Pause semantics
+
+A pause has a kind, and the kind decides what still happens. `memory.pause` holds one slot per kind, `{ manual, safety }`, so lifting one never lifts the other.
+
+| Kind | Set by | New batches | Running and green batches | Lifted by |
+|---|---|---|---|---|
+| `manual` | `/queue pause`, or a Grok `pause_resume` decision (`source: 'command' \| 'grok'`) | Not started | Finish and merge in stack order when green | `resumeQueue({ scope: 'manual' })`: `/queue resume` or a Grok decision |
+| `safety` | A tree mismatch after a merge (`tree-mismatch`), `main` moved outside the queue (`base-moved`), the infra circuit breaker (`breaker`), a merge whose outcome is unknown (`merge-unknown`) | Not started | Nothing merges | `resumeQueue({ scope: 'safety', baseSha })` only: the explicit human resume |
+
+- If both are set, safety wins (`activePause`).
+- A manual resume, from a human or from Grok, never lifts a safety pause. The runtime calls the safety resume only for an unmarked comment by a maintainer. A Grok decision never lifts one.
+- A safety resume adopts `baseSha` as `main`. If `main` is still diverged from that sha, the next tick takes a new `base-moved` safety pause and pages again.
+- `pauseQueue` keeps the first reason and time of a kind that is already set.
+- The `pause` and `resume` actions carry `scope: 'manual' | 'safety'`.
+- Check titles name the governing pause: `(queue paused: <reason>)` for queued PRs, `(queue paused: <reason>; merges when green)` for a running batch, and `(queue safety-paused: <reason>; nothing merges until a maintainer resumes)` under a safety pause.
+
+### Workflow-change hold
+
+ifc-lite is public, so a push ruleset cannot block changes to `.github/workflows/**`. The queue holds such PRs instead.
+
+- **Policy.** `readiness.workflow_changes` is `require_maintainer_confirm` (the default when the key is missing) or `allow`. Top-level `maintainers` lists the GitHub logins that may confirm.
+  `require_maintainer_confirm` with no maintainer fails the strict parser.
+- **Rule.** Readiness rule `workflow-change` runs after `draft` and `fork-workflows` and before `hold`. It blocks, with status `held`, when the PR changes `.github/workflows/**` and `PrState.workflowApproval` is not valid.
+  The check title is exactly `Workflow change: waiting for maintainer confirmation (/queue approve-workflows)`.
+- **Valid confirmation.** `workflowApproval` is `{ by, atHeadSha, grokRun }` or null, and the GitHub layer fills it from the latest `/queue approve-workflows` comment. It counts only when all of these hold:
+  - `by` is in `maintainers` (compared case-insensitively);
+  - `grokRun` is null, meaning the comment carries no hidden `<!-- grok-bot-run: ... -->` marker;
+  - `atHeadSha` equals the current head, meaning the comment came after that head was pushed. A later push voids it.
+- **Not here.** Reading the comment from GitHub is the GitHub layer's job, and parsing the command is C-6. `src/core` only consumes the field.
 
 ### Failure classes (C-4)
 
@@ -88,6 +120,7 @@ The failure policy that acts on these classes is C-5: reruns, the circuit breake
 - **`PrState`**
   - New `headRef`, to detect release-train PRs.
   - New `forkWorkflowsApproved`, for the readiness rule on fork PRs whose workflows are not yet approved.
+  - New `workflowApproval` (`{ by, atHeadSha, grokRun } | null`), for the workflow-change hold.
 - **`RunState` and `JobState`**
   - These are defined here: run id, head sha, ref, attempt, status and jobs.
   - Each job has a name, status, conclusion, `failedStep`, `logExcerpt` and `url`.
@@ -99,14 +132,16 @@ The failure policy that acts on these classes is C-5: reruns, the circuit breake
   - `queueCheck` carries `headSha` and `title` (the one blocking reason) as well as `summary`.
   - `requestDecision` carries a `decisionId`.
   - `startTrain` uses `train` instead of `kind2`.
+  - `pause` and `resume` carry `scope` (`manual` or `safety`).
   - New action `shadow` for report-only mode.
   - New type `MutatingAction` names the action kinds that report-only mode suppresses.
 - **`DoMemory`**
-  - Spelled out: `baseSha`, `baseEquivalent`, `paused` (with a `PauseKind`), `batches` (`BatchMemory`, in stack order), `entries` (per-PR `EntryMemory`), `decisions`, `priorities`, `lastCheck` and `counters`.
+  - Spelled out: `baseSha`, `baseEquivalent`, `pause` (`{ manual, safety }`, see [Pause semantics](#pause-semantics)), `batches` (`BatchMemory`, in stack order), `entries` (per-PR `EntryMemory`), `decisions`, `priorities`, `lastCheck` and `counters`.
 - **`EjectReason`**: `ci-failure`, `conflict` or `not-ready`.
-- **Optional policy keys** with defaults, so `.github/queue-bot.yml` stays exactly as in build plan §4.1:
+- **Optional policy keys** with defaults:
   - `failure.flake_signatures` defaults to `[]`;
-  - `failure.setup_steps` defaults to `Set up job`, `Set up runner`, `Initialize containers`.
+  - `failure.setup_steps` defaults to `Set up job`, `Set up runner`, `Initialize containers`;
+  - `readiness.workflow_changes` defaults to `require_maintainer_confirm`, and `maintainers` defaults to `[]`. Both are set in `.github/queue-bot.yml`, which differs from build plan §4.1 only by these two keys.
 
 ## Not yet covered
 
@@ -115,12 +150,14 @@ The failure policy that acts on these classes is C-5: reruns, the circuit breake
 
 ## Tests
 
-- `test/fixtures/plan-transitions.ts`: 60 single-tick transition fixtures.
+- `test/fixtures/plan-transitions.ts`: 76 single-tick transition fixtures.
 - `test/plan.test.ts` runs those fixtures and checks invariants across all of them:
   - every `mergeEntry` has an `expectTree`;
   - report-only mode emits no mutating action;
   - the kill switch blocks all Grok traffic;
-  - nothing merges while paused.
+  - nothing merges or builds while safety-paused;
+  - nothing new is built while manually paused;
+  - a manual pause never changes whether a fixture merges.
 
   It also runs two multi-tick scenarios, E-1 and E-8.
 - Separate files test the policy parser, readiness (one case per rule, plus a combined case), the reducers and glob, and classification.

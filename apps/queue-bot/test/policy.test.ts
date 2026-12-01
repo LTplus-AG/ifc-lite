@@ -49,7 +49,9 @@ describe('parsePolicy: the committed .github/queue-bot.yml', () => {
       requireZeroUnresolvedThreads: true,
       viewerSelectionStatus: 'PR viewer selection',
       coderabbitBlocking: 'risk_high_only',
+      workflowChanges: 'require_maintainer_confirm',
     });
+    expect(p.maintainers).toEqual(['louistrue']);
     expect(p.queueRef.prefix).toBe('queue/main/');
     expect(p.queueRef.requiredChecks).toHaveLength(3);
     expect(p.batching).toEqual({ maxSize: 1, adaptiveBelowFailureRate: 0.15, parallel: 2 });
@@ -94,6 +96,21 @@ describe('parsePolicy: strictness', () => {
   it('rejects a merge method other than squash', () => rejects(mutate('merge.method', 'rebase'), '$.merge.method'));
   it('rejects a bad cron', () => rejects(mutate('train.weekly_cron', '0 9 * *'), '$.train.weekly_cron'));
   it('rejects a non-mapping root', () => rejects([1, 2], '$'));
+  it('rejects an unknown workflow_changes mode', () =>
+    rejects(mutate('readiness.workflow_changes', 'block'), '$.readiness.workflow_changes'));
+  it('rejects a maintainers value that is not a list', () => rejects(mutate('maintainers', 'louistrue'), '$.maintainers'));
+  it('rejects require_maintainer_confirm with no maintainer', () => rejects(mutate('maintainers', []), '$.maintainers'));
+  it('fails closed: without workflow_changes the hold still applies and needs a maintainer', () => {
+    rejects(mutate('maintainers', DELETE), '$.maintainers');
+    expect(parsePolicyData(mutate('readiness.workflow_changes', DELETE)).readiness.workflowChanges).toBe('require_maintainer_confirm');
+  });
+  it('workflow_changes: allow needs no maintainer', () => {
+    const data = mutate('readiness.workflow_changes', 'allow') as Record<string, unknown>;
+    delete data.maintainers;
+    const p = parsePolicyData(data);
+    expect(p.readiness.workflowChanges).toBe('allow');
+    expect(p.maintainers).toEqual([]);
+  });
 
   it('accepts the optional failure keys', () => {
     const data = mutate('failure.flake_signatures', ['ECONNRESET']) as { failure: Record<string, unknown> };

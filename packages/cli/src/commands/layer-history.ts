@@ -30,7 +30,7 @@ import {
 } from '@ifc-lite/merge';
 import { getFlag, hasFlag, printJson } from '../output.js';
 import {
-  defaultPrincipal,
+  defaultPrincipal, principalFlag,
   loadLayer,
   loadRefLayers,
   requireRef,
@@ -222,7 +222,7 @@ export async function layerRevertCommand(args: string[]): Promise<void> {
   }
   const store = storeFromArgs(args);
   const options: { principal?: string; resolve?: 'ours' | 'theirs' } = {};
-  const principal = getFlag(args, '--principal');
+  const principal = principalFlag(args);
   if (principal !== undefined) options.principal = principal;
   const resolve = getFlag(args, '--resolve');
   if (resolve !== undefined) {
@@ -297,7 +297,11 @@ export function rebaseLayerOnto(
   }
 
   const manifestOut = createProvenanceManifest({
-    author: manifest?.author ?? { kind: 'human', principal: options.principal ?? defaultPrincipal() },
+    // A stored blank principal names nobody (older layers could carry one):
+    // the rebased layer is new, so it is authored by whoever rebases it.
+    author: manifest?.author?.principal?.trim()
+      ? manifest.author
+      : { kind: 'human', principal: options.principal ?? defaultPrincipal() },
     intent: `${manifest?.intent ?? `Rebase ${candidateId}`} (rebased)`,
     base: { kind: 'stack', id: computeStackHash(entry.layers) },
     created: options.created,
@@ -338,7 +342,7 @@ export async function layerRebaseCommand(args: string[]): Promise<void> {
   }
   const store = storeFromArgs(args);
   const options: { principal?: string } = {};
-  const principal = getFlag(args, '--principal');
+  const principal = principalFlag(args);
   if (principal !== undefined) options.principal = principal;
   await initDiff();
   const outcome = rebaseLayerOnto(store, layerId, ontoRef, options);

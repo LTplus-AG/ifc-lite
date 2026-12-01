@@ -197,6 +197,7 @@
     "isPlaceholderSnapshot: function",
     "isValidIfcGuid: function",
     "isValidUuid: function",
+    "namesAuthor: function",
     "orthogonalToCamera: function",
     "parseARGBColor: function",
     "perspectiveToCamera: function",

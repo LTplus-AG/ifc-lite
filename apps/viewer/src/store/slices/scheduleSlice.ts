@@ -27,6 +27,7 @@ import {
   reconcileTaskTime,
   cloneExtraction,
   resolveWorkScheduleFilter,
+  resolveScheduleSourceModelId,
   resolveScheduleProducts,
   addTaskInputProducts,
   dropTaskProducts,
@@ -825,6 +826,14 @@ export const createScheduleSlice: StateCreator<
       else ws.taskGlobalIds.push(newGid);
     }
     next.hasSchedule = true;
+
+    // The first task creates the schedule: pin the model it belongs to, as
+    // setScheduleData does for an extracted one, so product resolution
+    // (#12219) and the dirty flag do not follow later active-model switches.
+    if (!current) {
+      const s = get();
+      set({ scheduleSourceModelId: resolveScheduleSourceModelId(s.models ?? new Map(), s.activeModelId) || null });
+    }
 
     // Auto-select the new task so the Inspector's Task card lights up
     // for immediate rename.

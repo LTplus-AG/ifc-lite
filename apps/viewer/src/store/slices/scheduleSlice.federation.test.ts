@@ -109,3 +109,48 @@ describe('scheduleSlice product assignment across models (#12219)', () => {
     assert.deepEqual(result, { skippedForeign: 1 });
   });
 });
+
+describe('a schedule the user creates with addTask (#12219 review)', () => {
+  /** No schedule yet; `addTask` creates one. Returns the new task's globalId. */
+  function addFirstTask(models: FederatedModel[], activeModelId: string | null): string {
+    useViewerStore.setState({ ...fixtureModels(...models), activeModelId, mutationViews: new Map(), scheduleData: null, scheduleSourceModelId: null });
+    useViewerStore.getState().addTask();
+    return useViewerStore.getState().scheduleData!.tasks[0].globalId;
+  }
+  const productsOf = (taskId: string) => {
+    const t = useViewerStore.getState().scheduleData!.tasks.find(x => x.globalId === taskId)!;
+    return { local: t.productExpressIds, global: t.productGlobalIds };
+  };
+
+  it('pins the active model, so its own products are assigned and b\'s are refused', () => {
+    const id = addFirstTask([model('a', 0), model('b', 1000)], 'a');
+    const result = useViewerStore.getState().assignProductsToTask(id, [5, 1005]);
+    assert.deepEqual(productsOf(id), { local: [5], global: ['5'] });
+    assert.deepEqual(result, { skippedForeign: 1 });
+    assert.equal(useViewerStore.getState().scheduleSourceModelId, 'a');
+  });
+
+  it('keeps the pinned model when the active model changes afterwards', () => {
+    const id = addFirstTask([model('a', 0), model('b', 1000)], 'a');
+    useViewerStore.setState({ activeModelId: 'b' });
+    useViewerStore.getState().addTask();
+    const result = useViewerStore.getState().assignProductsToTask(id, [1005, 5]);
+    assert.deepEqual(productsOf(id), { local: [5], global: ['5'] });
+    assert.deepEqual(result, { skippedForeign: 1 });
+    assert.equal(useViewerStore.getState().scheduleSourceModelId, 'a');
+  });
+
+  it('single model: pins it and assigns its products', () => {
+    const id = addFirstTask([model('a', 0)], 'a');
+    assert.deepEqual(useViewerStore.getState().assignProductsToTask(id, [5]), { skippedForeign: 0 });
+    assert.deepEqual(productsOf(id), { local: [5], global: ['5'] });
+    assert.equal(useViewerStore.getState().scheduleSourceModelId, 'a');
+  });
+
+  it('no models loaded (legacy single store): nothing to pin, global === express', () => {
+    const id = addFirstTask([], null);
+    assert.equal(useViewerStore.getState().scheduleSourceModelId, null);
+    assert.deepEqual(useViewerStore.getState().assignProductsToTask(id, [5]), { skippedForeign: 0 });
+    assert.deepEqual(productsOf(id), { local: [5], global: ['5'] });
+  });
+});

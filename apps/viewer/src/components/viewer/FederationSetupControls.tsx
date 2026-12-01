@@ -133,9 +133,11 @@ export function FederationSetupControls() {
   const handleApply = useCallback(() => {
     if (!matches || !pendingSetup) return;
     setApplying(true);
+    const pick = matchPick.current;
     void applyFederationSetup(pendingSetup, matches).then((result) => {
       setApplying(false);
-      closeReview();
+      // A setup accepted while this one was restoring is not this review's to close.
+      if (pick === matchPick.current) closeReview();
       // #8566: a found file can be refused by the canonical loader. Preserve
       // its reason even when no slot succeeds; missing sources are separate.
       const parts: string[] = [t('federationSetupControls.result.restored', {

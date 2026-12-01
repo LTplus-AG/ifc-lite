@@ -15,6 +15,7 @@ import assert from 'node:assert/strict';
 import { act } from 'react';
 import { cleanup, render } from '@/test/render';
 import { deferred } from '@/test/race.js';
+import { resolve } from '@/i18n/registry';
 import { FederationSetupControls } from './FederationSetupControls';
 import type { FederationSetupFile } from '@/lib/federation/federationSetupFile';
 
@@ -144,5 +145,46 @@ describe('Federation setup: a read that finishes after the user picked another s
     m.bytesRead.resolve(new ArrayBuffer(1));
     await flush();
     assert.deepEqual(reviewed(), ['one.ifc']);
+  });
+
+  it('finishing the restore of setup A does not close setup B, accepted meanwhile', async () => {
+    const a = slowFile('a.federation.json', '');
+    await pick(inputs[0], [a.file]);
+    a.textRead.resolve(setupJson('one.ifc'));
+    await flush();
+    // A's model: matched at once, then its load waits until the test fails it.
+    const load = deferred<ArrayBuffer>();
+    const reads: string[] = [];
+    const held = (name: string, loading: Promise<ArrayBuffer>): File => {
+      const file = new File(['x'], name);
+      let n = 0;
+      Object.defineProperty(file, 'arrayBuffer', { value: () => { reads.push(name); return n++ === 0 ? Promise.resolve(new ArrayBuffer(1)) : loading; } });
+      Object.defineProperty(file, 'slice', { value: () => { reads.push(name); return { arrayBuffer: () => loading, stream: () => { throw new Error('no stream'); } }; } });
+      Object.defineProperty(file, 'stream', { value: () => { reads.push(name); return new ReadableStream({ start: (c) => { loading.catch((e) => c.error(e)); } }); } });
+      return file;
+    };
+    await pick(inputs[1], [held('one.ifc', load.promise)]);
+    await flush();
+    assert.deepEqual(reviewed(), ['one.ifc']);
+    const restore = () => [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((b) => b.textContent?.trim() === resolve('federationSetupControls.restoreButton'));
+    await act(async () => { restore()!.click(); });
+    await flush();
+    const b = slowFile('b.federation.json', '');
+    await pick(inputs[0], [b.file]);
+    b.textRead.resolve(setupJson('two.ifc'));
+    await flush();
+    const secondLoad = deferred<ArrayBuffer>();
+    secondLoad.promise.catch(() => {});
+    await pick(inputs[1], [held('two.ifc', secondLoad.promise)]);
+    await flush();
+    load.reject(new Error('unreadable'));
+    for (let k = 0; k < 20; k++) await flush();
+    assert.deepEqual(reviewed(), ['two.ifc'], 'B is still under review');
+    const before = reads.filter((n) => n === 'two.ifc').length;
+    await act(async () => { restore()?.click(); });
+    await flush();
+    assert.ok(reads.filter((n) => n === 'two.ifc').length > before, 'Restore acts on B');
+    secondLoad.reject(new Error('unreadable'));
+    for (let k = 0; k < 20; k++) await flush();
   });
 });

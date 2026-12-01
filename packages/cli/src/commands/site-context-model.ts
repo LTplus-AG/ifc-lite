@@ -11,7 +11,7 @@
  */
 
 import { resolveCrs, type CrsTransformer } from '@ifc-lite/geo';
-import { computeAngleToGridNorth, extractGeoreferencingOnDemand, type GeoreferenceInfo, type IfcDataStore } from '@ifc-lite/parser';
+import { computeAngleToGridNorth, extractGeoreferencingOnDemand, GEOREF_PSET_NAMES, type GeoreferenceInfo, type IfcDataStore } from '@ifc-lite/parser';
 
 /** The model cannot give a site centre; the message says how to fix it. */
 export class SiteContextModelError extends Error {
@@ -90,7 +90,7 @@ export async function siteCentreFromModel(store: IfcDataStore): Promise<ModelCen
   // An IfcRigidOperation or ePSet_RigidOperation (which reports the ePSet source) is no map conversion.
   const rigid = mc?.operation === 'rigidOperation';
   const usable = !rigid && (info?.source === 'mapConversion' || info?.source === 'ePSetMapConversion');
-  const rigidCarrier = info?.source === 'ePSetMapConversion' ? 'ePset_RigidOperation' : 'IfcRigidOperation';
+  const rigidCarrier = info?.source === 'ePSetMapConversion' ? GEOREF_PSET_NAMES.rigidOperation : 'IfcRigidOperation';
   if (!info || !mc || !crsInfo || !usable) {
     const what = info?.source === 'siteLocation'
       ? 'only IfcSite RefLatitude/RefLongitude, no map conversion'

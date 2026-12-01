@@ -11,6 +11,7 @@
  * datum or unit — those go through `set` with `replace`.
  */
 
+import { GEOREF_PSET_NAMES } from '@ifc-lite/parser';
 import { EPSET_MAP_CONVERSION, EPSET_PROJECTED_CRS, governedByEntity, operationSetsOf } from './model-facts.js';
 import { describeSet } from './epset-locator.js';
 import {
@@ -63,7 +64,7 @@ export function planUpdate(input: GeoreferencingUpdateInput, ctx: PlanContext): 
     throw new GeoreferencingError('MISSING_INPUT', 'update was given nothing to change: pass ProjectedCRS and/or MapConversion attributes, or rotationDegrees.');
   }
   if (cur.RigidOperation) {
-    const carrier = cur.source === 'ePSet_MapConversion' ? 'ePset_RigidOperation' : 'IfcRigidOperation';
+    const carrier = cur.source === 'ePSet_MapConversion' ? GEOREF_PSET_NAMES.rigidOperation : 'IfcRigidOperation';
     const conversion = storage === 'propertySets' ? 'an ePSet_MapConversion' : 'an IfcMapConversion';
     throw new GeoreferencingError('UNSUPPORTED_RECORD', `The model is georeferenced with ${carrier} #${cur.RigidOperation.expressId}; update edits ${conversion}. Use set with replace to write ${conversion} instead.`, ['replace']);
   }

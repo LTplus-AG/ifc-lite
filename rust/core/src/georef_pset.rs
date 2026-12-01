@@ -237,7 +237,11 @@ impl GeoRefExtractor {
             let Some(name) = prop.string_at(slot::IfcPropertySingleValue::NAME) else {
                 continue;
             };
-            let value = pset_value_string(&prop);
+            // A copy with no value does not erase an earlier one (TS `scalarValues`).
+            let Some(text) = pset_value_string(&prop) else {
+                continue;
+            };
+            let value = Some(text);
             match (name, geographic) {
                 ("Name", _) => georef.crs_name = value,
                 ("Description", _) => georef.crs_description = value,

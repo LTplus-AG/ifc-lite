@@ -84,10 +84,6 @@ const PREFIX_ALLOWLIST = [
     prefix: '--overlay-',
     reason: 'The viewport overlay palette (#5483) is written onto <html> at runtime by applyOverlayTheme in apps/viewer/src/lib/viewport-ui/useOverlayThemeSync.ts, one value set per theme, from lib/viewport-ui/overlay-theme.ts; index.css only aliases these to Tailwind names.',
   },
-  {
-    prefix: '--ifl-',
-    reason: 'The IFClite design tokens are declared by packages/brand/tokens.css (@ifc-lite/brand), which apps/viewer/src/index.css imports; the package\'s own contract test pins every name, so they are declared, just not under apps/viewer/src.',
-  },
 ];
 
 function git(args) {
@@ -109,7 +105,8 @@ if (cssFiles.length === 0) {
 }
 
 const definedVars = new Set();
-for (const p of cssFiles) {
+// The viewer imports these shared token declarations in index.css.
+for (const p of [...cssFiles, 'packages/brand/tokens.css']) {
   const content = readFileSync(join(ROOT, p), 'utf-8');
   for (const name of extractDefinedCssVars(content)) definedVars.add(name);
 }

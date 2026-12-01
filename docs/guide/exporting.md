@@ -1220,6 +1220,10 @@ resolver. Each of these states a code:
 | `Name` that is an EPSG CRS name: `<WGS 84, ETRS89 or NAD83> / UTM zone <n><N or S>`, or one of a short list of others (`CH1903+ / LV95`, `LV95`, `CH1903 / LV03`, `Amersfoort / RD New`, `OSGB36 / British National Grid`, `NAD83 / North Carolina`, `WGS 84 / Pseudo-Mercator`, `NZGD2000 / New Zealand Transverse Mercator 2000`) | `ETRS89 / UTM zone 32N` |
 | The top-level `ID` or `AUTHORITY` of an IFC4X3 `IfcWellKnownText` projected CRS | `PROJCRS[…,ID["EPSG",2056]]` |
 
+The `IfcProjectedCRS` must still have a `Name`, whichever place states the code. An IFC4X3 CRS defined
+only by an `IfcWellKnownText` is refused by the LandXML terrain export (`TERRAIN_REFUSED`) and leaves
+CityJSON and the GeoParquet footprints in local coordinates.
+
 A code spelled in `Name` (an EPSG identifier, URN or URL) wins: if another place states a
 different one, for example `Name 'EPSG:2056'` with `MapProjection 'EPSG'` and `MapZone '21781'`,
 EPSG:2056 is claimed, and CityJSON and the GeoParquet footprints warn with the other code and where

@@ -11,17 +11,15 @@
  */
 
 import { declaresMapConversionScaled } from '@ifc-lite/export';
-import { GEOREF_PSET_NAMES, georefPsetKey, parseSourceHeader, type GeorefPsetKey, type IfcDataStore } from '@ifc-lite/parser';
+import { GEOREF_PSET_NAMES, georefPsetKey, parseSourceHeader, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { effectiveEntities } from './effective-entities.js';
-import { locateConventionSets, relevantKeys } from './epset-locator.js';
+import { locateConventionSets, relevance, WRITTEN_PSET_KEYS } from './epset-locator.js';
 import type { GeorefStorage, GeoreferencingState } from './types.js';
 
 /** The two IFC2X3 convention property sets bim.georef writes, spelled as the guide spells them. */
 export const EPSET_MAP_CONVERSION = GEOREF_PSET_NAMES.mapConversion;
 export const EPSET_PROJECTED_CRS = GEOREF_PSET_NAMES.projectedCRS;
-/** The convention sets bim.georef writes and reads back. The reader's IFC4X3 operation sets are not among them. */
-const WRITTEN_PSET_KEYS: ReadonlySet<GeorefPsetKey> = new Set(['mapConversion', 'projectedCRS']);
 
 /** Whether a convention copy is one of the two sets bim.georef writes. */
 export function isWrittenSet(set: Pick<EPSetLocation, 'name'>): boolean {
@@ -31,11 +29,8 @@ export function isWrittenSet(set: Pick<EPSetLocation, 'name'>): boolean {
 
 /** The convention copies the reader can place the model by: the written pair, and the operation sets it uses. */
 export function relevantSetsOf(facts: Pick<GeorefModelFacts, 'ePSets'>): EPSetLocation[] {
-  const relevant = relevantKeys(facts.ePSets.map((set) => set.name));
-  return facts.ePSets.filter((set) => {
-    const key = georefPsetKey(set.name);
-    return key !== undefined && relevant.has(key);
-  });
+  const { covers } = relevance(facts.ePSets.map((set) => set.name));
+  return facts.ePSets.filter((set) => covers(set.name));
 }
 
 /** The IFC4X3 operation sets the reader uses, which bim.georef neither writes nor reads back. */

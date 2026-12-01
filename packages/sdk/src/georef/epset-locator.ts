@@ -208,8 +208,8 @@ export function locateConventionSets(store: IfcDataStore, view: MutablePropertyV
 
   // The sets the reader can place the model by: the written pair and, by its own rule, the operation sets it uses.
   // Copies of a set it ignores neither make the reading ambiguous nor touch it (#12262).
-  const relevant = relevantKeys(copies.map((c) => c.name));
-  const isRelevant = (name: string | undefined) => { const key = georefPsetKey(name); return key !== undefined && relevant.has(key); };
+  const relevant = relevance(copies.map((c) => c.name));
+  const isRelevant = relevant.covers;
 
   const ambiguous: string[] = [];
   const pick = (kind: GeorefPsetKey): EPSetLocation | null => {
@@ -232,7 +232,7 @@ export function locateConventionSets(store: IfcDataStore, view: MutablePropertyV
   const mapConversion = pick('mapConversion');
   const projectedCRS = pick('projectedCRS');
   // The operation sets the reader uses are read first-copy too: the same ambiguity applies to them.
-  for (const key of relevant) if (key !== 'mapConversion' && key !== 'projectedCRS') pick(key);
+  for (const key of relevant.keys) if (!WRITTEN_PSET_KEYS.has(key)) pick(key);
   // A value the reader would not read as a number (`abc` where Eastings belongs) is not a state anyone can state.
   for (const [field, value] of Object.entries(mapConversion?.values ?? {})) {
     if (NUMERIC.includes(field) && decodeNumber(value) === undefined) ambiguous.push(`${field} of ${describeSet(mapConversion!)} is ${JSON.stringify(value)}, which is not a number`);
@@ -255,15 +255,22 @@ export function locateConventionSets(store: IfcDataStore, view: MutablePropertyV
   return { copies, mapConversion, projectedCRS, ambiguous, touched };
 }
 
-/** The set keys among `names` the reader can place a model by: the written pair, and the operation sets it uses. */
-export function relevantKeys(names: Iterable<string>): Set<GeorefPsetKey> {
+/** The convention sets bim.georef writes and reads back. The reader's IFC4X3 operation sets are not among them. */
+export const WRITTEN_PSET_KEYS: ReadonlySet<GeorefPsetKey> = new Set(['mapConversion', 'projectedCRS']);
+
+/**
+ * Of the sets named `names`, the ones the reader can place a model by: the written pair, and the operation sets it
+ * uses (`georefPsetsInUse`). `covers` tells whether a set name is one of them.
+ */
+export function relevance(names: Iterable<string>): { keys: ReadonlySet<GeorefPsetKey>; covers: (name: string | undefined) => boolean } {
   const present: Partial<Record<GeorefPsetKey, true>> = {};
   for (const name of names) {
     const key = georefPsetKey(name);
     if (key) present[key] = true;
   }
   const inUse = georefPsetsInUse(present);
-  return new Set<GeorefPsetKey>(['mapConversion', 'projectedCRS', ...inUse.operation, ...(inUse.crs ? [inUse.crs] : [])]);
+  const keys = new Set<GeorefPsetKey>([...WRITTEN_PSET_KEYS, ...inUse.operation, ...(inUse.crs ? [inUse.crs] : [])]);
+  return { keys, covers: (name) => { const key = georefPsetKey(name); return key !== undefined && keys.has(key); } };
 }
 
 /** `ePSet_MapConversion on #8` / `ePSet_MapConversion #103 (not attached to any object)`. */
@@ -284,11 +291,11 @@ export function conventionSetsOf(store: IfcDataStore, view: MutablePropertyView)
 /** Names with several source copies whose file order is not their id order (see `locateConventionSets`), for a session with no view yet. */
 export function sourceOrderConflicts(store: IfcDataStore): string[] {
   const named = sourceSets(store).named;
-  const relevant = relevantKeys(named.values());
+  const { covers } = relevance(named.values());
   const byName = new Map<string, number[]>();
   for (const [id, name] of named) {
-    const key = georefPsetKey(name);
-    if (key !== undefined && relevant.has(key)) byName.set(name.toLowerCase(), [...(byName.get(name.toLowerCase()) ?? []), id]);
+    const lower = name.toLowerCase();
+    if (covers(name)) byName.set(lower, [...(byName.get(lower) ?? []), id]);
   }
   return [...byName].filter(([, ids]) => ids.length > 1 && ids[0] !== Math.min(...ids)).map(([name, ids]) => `${ids.length} copies of ${name} (${ids.map((id) => `#${id}`).join(', ')}) sit in the file in a different order than their ids, and the exporter writes them by id: which one is read first differs between this file and its export`);
 }

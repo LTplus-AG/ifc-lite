@@ -1,0 +1,83 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Synthetic fixtures shaped like queue-run failures. The build plan asks for
+ * fixtures from 30 hand-labelled real runs (B-1); those labels do not exist
+ * yet, so these cover each rule and are to be extended from B-1's set.
+ */
+
+import { describe, expect, it } from 'vitest';
+
+import { classifyBatch, classifyJob, type FailureClass } from '../src/core/classify.js';
+import type { JobState } from '../src/core/world.js';
+import { POLICY, job, policy } from './helpers.js';
+
+const cases: { name: string; job: JobState; want: FailureClass; rule?: RegExp }[] = [
+  {
+    name: 'Detect changes runner failure is infra',
+    job: job('Detect changes', 'failure', { failedStep: 'runner' }),
+    want: 'infra',
+    rule: /Detect changes:runner/,
+  },
+  { name: 'OOM kill (exit 137) is infra', job: job('Viewer tests (shard 0)', 'failure', { failedStep: 'Run tests', logExcerpt: 'Process completed with exit code 137.' }), want: 'infra' },
+  {
+    name: 'runner shutdown is infra',
+    job: job('Build + WASM + Rust + Node', 'failure', { failedStep: 'Build', logExcerpt: 'The runner has received a shutdown signal.' }),
+    want: 'infra',
+  },
+  { name: 'registry 5xx is infra', job: job('Build + WASM + Rust + Node', 'failure', { failedStep: 'Install', logExcerpt: 'GET https://registry.npmjs.org/x HTTP 502' }), want: 'infra' },
+  {
+    name: 'registry 403 is infra',
+    job: job('Build + WASM + Rust + Node', 'failure', { failedStep: 'Install', logExcerpt: '403 Forbidden - GET https://registry.npmjs.org/x' }),
+    want: 'infra',
+  },
+  { name: 'failure in Set up job is infra', job: job('Rust tests (feature builds)', 'failure', { failedStep: 'Set up job' }), want: 'infra', rule: /setup step/ },
+  { name: 'cancelled with no step is infra', job: job('Viewer tests (shard 0)', 'cancelled'), want: 'infra' },
+  { name: 'a failing test step is the PR', job: job('Viewer tests (shard 0)', 'failure', { failedStep: 'Run viewer tests', logExcerpt: 'AssertionError: expected 3 to be 4' }), want: 'pr' },
+  { name: 'a failing build step is the PR', job: job('Build + WASM + Rust + Node', 'failure', { failedStep: 'Typecheck', logExcerpt: "error TS2322: Type 'string'" }), want: 'pr' },
+  { name: 'HTTP 404 in a test log is not infra', job: job('Viewer tests (shard 0)', 'failure', { failedStep: 'Run viewer tests', logExcerpt: 'HTTP 404 Not Found' }), want: 'pr' },
+  { name: 'timed out with no step is unknown', job: job('Rust tests (feature builds)', 'timed_out'), want: 'unknown' },
+  { name: 'timed out inside a step is unknown', job: job('Rust tests (feature builds)', 'timed_out', { failedStep: 'cargo test' }), want: 'unknown' },
+  { name: 'failure with no step is unknown', job: job('Viewer tests (shard 0)', 'failure'), want: 'unknown' },
+];
+
+describe('classifyJob', () => {
+  for (const c of cases) {
+    it(c.name, () => {
+      const got = classifyJob(c.job, POLICY);
+      expect(got.class).toBe(c.want);
+      if (c.rule) expect(got.rule).toMatch(c.rule);
+    });
+  }
+
+  it('flake signatures from policy mark a flake suspect, but infra wins', () => {
+    const p = policy((x) => (x.failure.flakeSignatures = ['ECONNRESET', 'Test timed out in \\d+ms']));
+    expect(classifyJob(job('Viewer tests (shard 0)', 'failure', { failedStep: 'Run', logExcerpt: 'read ECONNRESET' }), p).class).toBe('flake-suspect');
+    expect(classifyJob(job('Viewer tests (shard 0)', 'failure', { failedStep: 'Run', logExcerpt: 'ECONNRESET then exit code 137' }), p).class).toBe('infra');
+  });
+
+  it('setup steps come from policy', () => {
+    const p = policy((x) => (x.failure.setupSteps = ['Install toolchain']));
+    expect(classifyJob(job('X', 'failure', { failedStep: 'install toolchain' }), p).class).toBe('infra');
+    expect(classifyJob(job('X', 'failure', { failedStep: 'Set up job' }), p).class).toBe('pr');
+  });
+
+  it('refuses a job that did not fail', () => {
+    expect(() => classifyJob(job('X', 'success'), POLICY)).toThrow(/did not fail/);
+    expect(() => classifyJob(job('X', null), POLICY)).toThrow(/did not fail/);
+  });
+});
+
+describe('classifyBatch', () => {
+  const infra = job('A', 'failure', { failedStep: 'Set up job' });
+  const real = job('B', 'failure', { failedStep: 'Run tests' });
+  const unknown = job('C', 'timed_out');
+
+  it('any PR failure makes the batch pr', () => expect(classifyBatch([infra, unknown, real], POLICY).class).toBe('pr'));
+  it('unknown beats infra', () => expect(classifyBatch([infra, unknown], POLICY).class).toBe('unknown'));
+  it('only all-infra is infra', () => expect(classifyBatch([infra, job('D', 'cancelled')], POLICY).class).toBe('infra'));
+  it('keeps per-job results', () => expect(classifyBatch([infra, real], POLICY).jobs.map((j) => j.class)).toEqual(['infra', 'pr']));
+  it('refuses an empty list', () => expect(() => classifyBatch([], POLICY)).toThrow());
+});

@@ -19,7 +19,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 
-import { BATCH_BRANCH_PREFIX, FAST_REDUCED_JOBS, FAST_SKIPPED_JOBS, FULL_LABEL, decideLane, laneFromOutput, verifyLane } from './ci-pr-lane.mjs';
+import { QUEUE_REF_PREFIXES } from './lib/queue-ref.mjs';
+import { FAST_REDUCED_JOBS, FAST_SKIPPED_JOBS, FULL_LABEL, decideLane, laneFromOutput, verifyLane } from './ci-pr-lane.mjs';
 import { matrixSkipAliases, parseWorkflowJobs } from './lib/pr-review-signal.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -307,6 +308,8 @@ test('a Mergify batch PR is the full gate: no switch or label can put it on the 
     }
   }
   assert.equal(decideLane({ event: 'pull_request', mode: 'fast', labels: '[]', headRef: 'fix/mergify/merge-queue/x' }).lane, 'fast', 'only the real prefix counts');
+  assert.equal(decideLane({ event: 'pull_request', mode: 'fast', labels: '[]', headRef: 'queue/abc123' }).lane, 'full', 'a queue/ ref is a batch too');
+  assert.equal(decideLane({ event: 'pull_request', mode: 'fast', labels: '[]', headRef: 'fix/queue/x' }).lane, 'fast', 'only the real queue/ prefix counts');
   assert.equal(decideLane({ event: 'pull_request', mode: 'fast', labels: '[]' }).lane, 'fast', 'an ordinary PR keeps the fast lane');
 });
 
@@ -331,10 +334,10 @@ test('test.yml hands the batch signal to the decision and to the queue-only lane
   assert.match(all.if, /steps\.lane\.outputs\.batch == 'true'/, 'a batch declares every area changed'); // @source-text-assertion-ok subject is the parsed config or the decision's returned text
   assert.match(all.if, /steps\.noop\.outputs\.noop != 'true'/, 'a no-op edit replay of a batch runs no lanes'); // @source-text-assertion-ok subject is the parsed config or the decision's returned text
   const filter = wf.jobs.changes.steps.find((s) => s.id === 'filter');
-  assert.match(filter.if, /!\(steps\.lane\.outputs\.batch == 'true' \|\| startsWith\(github\.head_ref, 'mergify\/merge-queue\/'\)\)/, 'a batch does not narrow lanes by path'); // @source-text-assertion-ok subject is the parsed config or the decision's returned text
+  assert.match(filter.if, /!\(steps\.lane\.outputs\.batch == 'true' \|\| \(startsWith\(github\.head_ref, 'mergify\/merge-queue\/'\) \|\| startsWith\(github\.head_ref, 'queue\/'\)\)\)/, 'a batch does not narrow lanes by path'); // @source-text-assertion-ok subject is the parsed config or the decision's returned text
   // The lane step is continue-on-error: if it writes nothing, the head ref
   // still marks a batch, everywhere the job reads the signal.
-  const fallback = new RegExp(`startsWith\\(github\\.head_ref, '${BATCH_BRANCH_PREFIX.replaceAll('/', '\\/')}'\\)`);
+  const fallback = new RegExp(QUEUE_REF_PREFIXES.map((p) => `startsWith\\(github\\.head_ref, '${p.replaceAll('/', '\\/')}'\\)`).join(' \\|\\| '));
   for (const [where, expr] of [['output', wf.jobs.changes.outputs.batch], ['all', all.if], ['filter', filter.if], ['nativeadapter', wf.jobs.changes.steps.find((s) => s.id === 'nativeadapter').if]]) {
     assert.match(expr, fallback, where);
   }

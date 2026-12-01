@@ -40,6 +40,19 @@ import { fatal } from '../output.js';
  * substring tier matches storeys with different Names.
  */
 export function resolveStoreyIds(bim: any, storeyFilter: string): Set<number> {
+  const storeyIds = new Set<number>();
+  for (const storey of resolveStoreys(bim, storeyFilter)) {
+    for (const e of bim.contains(storey.ref)) storeyIds.add(e.ref.expressId);
+  }
+  return storeyIds;
+}
+
+/**
+ * The storeys `--storey <filter>` names, by the resolution order above. Shared
+ * by every path that takes `--storey` (`query` entity listing and `--spatial`)
+ * so none of them can answer for a name that matches nothing.
+ */
+export function resolveStoreys(bim: any, storeyFilter: string): any[] {
   const storeys = bim.storeys();
   const byExpressId = storeys.find((s: any) => String(s.ref.expressId) === storeyFilter);
   let matchedStoreys: any[];
@@ -64,9 +77,5 @@ export function resolveStoreyIds(bim: any, storeyFilter: string): Set<number> {
     const names = storeys.map((s: any) => s.name).filter(Boolean).join(', ');
     fatal(`Storey "${storeyFilter}" not found. Available: ${names || '(none)'}`);
   }
-  const storeyIds = new Set<number>();
-  for (const storey of matchedStoreys) {
-    for (const e of bim.contains(storey.ref)) storeyIds.add(e.ref.expressId);
-  }
-  return storeyIds;
+  return matchedStoreys;
 }

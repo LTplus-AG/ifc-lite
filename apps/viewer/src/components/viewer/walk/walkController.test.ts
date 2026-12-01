@@ -50,6 +50,8 @@ function rig() {
 
 const frame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
 const frames = async (n: number) => { for (let i = 0; i < n; i++) await frame(); };
+/** Frames spaced 20 ms apart: walking advances in fixed ticks of elapsed time, and bare frames can come a millisecond apart. */
+const timedFrames = async (n: number) => { for (let i = 0; i < n; i++) { await new Promise((r) => setTimeout(r, 20)); await frame(); } };
 const hook = () => (globalThis as { __ifc_lite_walk__?: () => { feet: Vec3 | null; spawn: { outcome: string } | null } }).__ifc_lite_walk__?.();
 
 describe('createWalkController', () => {
@@ -115,9 +117,7 @@ describe('createWalkController', () => {
     await frames(5);
     const start = { ...pose.position };
     controller.setKey('w', true);
-    // Walking advances in fixed ticks of elapsed time, and these frames can
-    // come a millisecond apart: space them out so W gets real time to act.
-    for (let i = 0; i < 10; i++) { await new Promise((r) => setTimeout(r, 20)); await frame(); }
+    await timedFrames(10);
     controller.setKey('w', false);
     const moved = { x: pose.position.x - start.x, z: pose.position.z - start.z };
     const flat = Math.hypot(moved.x, moved.z);
@@ -152,7 +152,7 @@ describe('createWalkController', () => {
     await frames(2);
     const start = pose.position.y;
     controller.setKey('shift', true);
-    for (let i = 0; i < 10; i++) { await new Promise((r) => setTimeout(r, 20)); await frame(); }
+    await timedFrames(10);
     controller.setKey('shift', false);
     assert.ok(pose.position.y > start + 0.1, `rose (${start} -> ${pose.position.y})`);
   });
@@ -163,7 +163,7 @@ describe('createWalkController', () => {
     await frames(5);
     const standing = pose.position.y;
     controller.setKey('c', true);
-    for (let i = 0; i < 10; i++) { await new Promise((r) => setTimeout(r, 20)); await frame(); }
+    await timedFrames(10);
     assert.ok(pose.position.y < standing - 0.2, `the eye dropped (${standing} -> ${pose.position.y})`);
     controller.setKey('c', false);
   });

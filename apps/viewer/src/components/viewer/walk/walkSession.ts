@@ -363,6 +363,11 @@ export class WalkSession {
     return { x, y: this.visualY + this.eyeHeight, z };
   }
 
+  /** True when this input moves the walker. Floating, Shift alone goes up. */
+  moves(input: WalkInput): boolean {
+    return input.forward !== 0 || input.right !== 0 || input.jump || input.crouch || (input.run && !this.physics);
+  }
+
   /** True when nothing would change without input: grounded, still, eye settled. */
   isSettled(): boolean {
     const c = this.character;

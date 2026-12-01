@@ -61,3 +61,15 @@ test('every workflow that names the Mergify prefix names the queue/ prefix on th
   }
   assert.deepEqual(seen, expected);
 });
+
+test('PR gates exempt only Mergify-authored batch PRs, never a branch name alone', () => {
+  // A skipped required job reads as passed. A fork or any write-access
+  // contributor can name a branch `queue/...`, so the gate exemption must also
+  // require the PR author to be Mergify (the queue bot pushes refs, no PRs).
+  for (const f of ['issue-queue.yml', 'pr-review-signal.yml', 'pr-risk-label.yml']) {
+    const text = readFileSync(join(ROOT, '.github', 'workflows', f), 'utf8');
+    const guards = text.split('\n').filter((l) => l.includes("'mergify/merge-queue/'"));
+    assert.equal(guards.length, 1, f);
+    assert.ok(guards[0].includes("github.event.pull_request.user.login == 'mergify[bot]'"), `${f}: ${guards[0].trim()}`);
+  }
+});

@@ -108,9 +108,11 @@ jobs:
   issue-queue:
     name: Issue queue
     # A queue batch PR is a temporary test branch; its PRs passed this individually.
-    # Same-repo only: a skipped required job reads as passed, so a fork naming its
-    # branch `queue/...` must not skip this gate.
-    if: "!((startsWith(github.head_ref, 'mergify/merge-queue/') || startsWith(github.head_ref, 'queue/')) && github.event.pull_request.head.repo.full_name == github.repository)"
+    # Batch PRs only: the exemption also requires the PR to be Mergify's own draft.
+    # A skipped required job reads as passed, and a branch name proves nothing
+    # (any fork or write-access contributor can name a branch `queue/...`). The
+    # queue bot pushes `queue/**` refs without opening PRs, so it needs no entry.
+    if: "!((startsWith(github.head_ref, 'mergify/merge-queue/') || startsWith(github.head_ref, 'queue/')) && github.event.pull_request.user.login == 'mergify[bot]')"
     # Free runner: one GraphQL round trip and a pure evaluation, not
     # compute-bound. No poll, so no budget to measure -- unlike
     # pr-review-signal.yml this gate asks a question that is already answered

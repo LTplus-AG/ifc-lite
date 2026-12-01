@@ -190,40 +190,33 @@ function translateByFields(source: Record<string, unknown>, fields: FieldSpec[])
   return out;
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 function translateTaskTime(tt: any): Record<string, unknown> | undefined {
   if (!tt) return undefined;
   return translateByFields(tt, TASK_TIME_FIELDS);
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 function translateTask(t: any): Record<string, unknown> {
   return { ...translateByFields(t, TASK_FIELDS), TaskTime: translateTaskTime(t.taskTime) };
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 function translateWorkSchedule(w: any): Record<string, unknown> {
   return translateByFields(w, WORK_SCHEDULE_FIELDS);
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 function translateSequence(s: any): Record<string, unknown> {
   return translateByFields(s, SEQUENCE_FIELDS);
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 function translateRecurrencePattern(p: any): Record<string, unknown> | undefined {
   if (!p) return undefined;
   return {
     ...translateByFields(p, RECURRENCE_PATTERN_FIELDS),
     // TimePeriods is the one nested field whose ELEMENTS need re-keying too
     // (start/end -> Start/End), so it can't ride on `translateByFields`.
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     TimePeriods: (p.timePeriods ?? []).map((tp: any) => ({ Start: tp.start, End: tp.end })),
   };
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 function translateWorkTime(wt: any): Record<string, unknown> {
   return {
     ...translateByFields(wt, WORK_TIME_FIELDS),
@@ -231,7 +224,6 @@ function translateWorkTime(wt: any): Record<string, unknown> {
   };
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 function translateWorkCalendar(c: any): Record<string, unknown> {
   return {
     ...translateByFields(c, WORK_CALENDAR_FIELDS),
@@ -240,7 +232,6 @@ function translateWorkCalendar(c: any): Record<string, unknown> {
   };
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 function translateData(d: any): Record<string, unknown> {
   return {
     HasSchedule: d.hasSchedule,

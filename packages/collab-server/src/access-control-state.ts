@@ -47,7 +47,6 @@ export function hasPersistedRoomLog(
       // or the name is too long for the file system to hold (ENAMETOOLONG).
       // Any other error (EACCES, EIO, ...) means "cannot tell".
       if (NO_FILE_POSSIBLE.has(String((err as NodeJS.ErrnoException).code))) return false;
-      // eslint-disable-next-line no-console
       console.warn(`[collab-server] cannot check ${name} in the data dir; keeping its claim:`, err);
       return true;
     }
@@ -56,7 +55,6 @@ export function hasPersistedRoomLog(
   try {
     encoded = encodeURIComponent(roomId);
   } catch (err) {
-    // eslint-disable-next-line no-console
     console.warn('[collab-server] room id has no encoded form; keeping its claim:', err);
     return true;
   }
@@ -138,7 +136,6 @@ export function createStateWriter(opts: {
       lastWriteError = null;
     } catch (err) {
       lastWriteError = err;
-      // eslint-disable-next-line no-console
       console.warn('[collab-server] could not persist access-control state:', err);
     }
   };

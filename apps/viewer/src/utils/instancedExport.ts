@@ -49,6 +49,7 @@ import { storeGeometryOwners } from '@/lib/geometry-backing/store-geometry-owner
 import { releasedCopyFrom } from '@/lib/geometry-backing/store-mesh-readback';
 import type { ReleasedExportGeometry } from '@/lib/geometry-backing/export-readback';
 import type { MeshData } from '@ifc-lite/geometry';
+import { localIdInParseRange } from '@/store/globalId';
 
 /** This model's global-id bracket, for scoping `getAllInstancedMeshData()`'s
  *  unfiltered (all-models) output down to just this model's occurrences. */
@@ -73,6 +74,12 @@ export interface InstancedModelRange {
    * renderer index to give.
    */
   rendererModelIndex?: number;
+}
+
+/** Whether `id` is one of `range`'s parse-time renderer ids. Local id 0 is never an entity. */
+function inParseRange(range: InstancedModelRange, id: number): boolean {
+  const local = localIdInParseRange(range, id);
+  return local !== null && local > 0;
 }
 
 /**
@@ -116,11 +123,10 @@ export function instancedEntityBoxes(modelRange: InstancedModelRange): { boxes: 
   const scene = getGlobalRenderer()?.getScene() as InstancedScene | undefined;
   if (!scene?.getInstancedEntityIds || !scene.getInstancedEntityBounds || !scene.getInstancedTemplatesOf) return null;
   const owner = modelRange.rendererModelIndex ?? (modelRange.modelId ? modelIndices(getViewerState().models).get(modelRange.modelId) : undefined);
-  const lo = modelRange.idOffset, hi = modelRange.idOffset + modelRange.maxExpressId;
   const boxes: InstancedEntityBox[] = [];
   const fallbackIds = new Set<number>();
   for (const id of scene.getInstancedEntityIds()) {
-    if (id <= lo || id > hi) continue;
+    if (!inParseRange(modelRange, id)) continue;
     const all = scene.getInstancedTemplatesOf(id).length;
     const own = owner === undefined ? all : scene.getInstancedTemplatesOf(id, owner).length;
     if (own === 0 && all > 0) continue; // another model's entity in the shared range
@@ -145,10 +151,9 @@ function liveInstancedMeshes(scene: InstancedScene, modelRange: InstancedModelRa
     const all = scene.getAllInstancedMeshData();
     return only ? all.filter((m) => only.has(m.expressId)) : all;
   }
-  const lo = modelRange.idOffset, hi = modelRange.idOffset + modelRange.maxExpressId;
   const out: MeshData[] = [];
   for (const id of only ?? scene.getInstancedEntityIds()) {
-    if (id <= lo || id > hi) continue;
+    if (!inParseRange(modelRange, id)) continue;
     const pieces = scene.getInstancedMeshDataPieces(id);
     if (pieces) for (const piece of pieces) out.push(piece);
   }
@@ -200,8 +205,7 @@ export function withInstancedMeshes(
   };
   const instanced = modelRange
     ? all.filter(
-        (m) => m.expressId > modelRange.idOffset && m.expressId <= modelRange.idOffset + modelRange.maxExpressId
-          && (ownerIndex === undefined || ownedBy(m, ownerIndex)),
+        (m) => inParseRange(modelRange, m.expressId) && (ownerIndex === undefined || ownedBy(m, ownerIndex)),
       )
     : all;
   if (instanced.length === 0) return geometryResult;

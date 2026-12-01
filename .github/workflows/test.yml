@@ -2033,6 +2033,8 @@ jobs:
         run: node scripts/check-raw-entity-enumeration.mjs
       - name: Check viewer parser calls stay on the single load path
         run: node scripts/check-single-load-path.mjs
+      - name: Check for hand-rolled federation id arithmetic
+        run: node scripts/check-federation-id-math.mjs
       - name: Check perf-flag registry and global-read ratchet
         run: node scripts/check-perf-flags.mjs
       # AGENTS.md has asked for TypeScript modules under ~400 lines since long
@@ -2058,6 +2060,10 @@ jobs:
       # Totals ratchet down as styling migrates to tokens and primitives.
       - name: Check UI style drift ratchet
         run: node scripts/check-ui-drift.mjs
+      # #12211: `as any` and `@ts-ignore` are banned outright; `as unknown as`,
+      # written `any` and error-swallowing catches are totals that may only fall.
+      - name: Check TypeScript escape-hatch ratchet
+        run: node scripts/check-ts-escape-hatches.mjs
       - name: Check for hardcoded viewer UI literals
         run: node scripts/check-i18n-literals.mjs
       # Five favicon variants sat in apps/viewer/public unreferenced for
@@ -2465,6 +2471,7 @@ jobs:
             scripts/check-collab-room-model-target.test.mjs \
             scripts/check-css-vars.test.mjs \
             scripts/check-csv-escaper-copies.test.mjs \
+            scripts/check-federation-id-math.test.mjs \
             scripts/check-float-sort-comparators.test.mjs \
             scripts/check-i18n-literals.test.mjs \
             scripts/check-icon-button-adoption.test.mjs \

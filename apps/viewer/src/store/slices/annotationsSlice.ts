@@ -146,7 +146,6 @@ function loadFromStorage(): Map<string, Annotation> {
     const map = new Map<string, Annotation>();
     for (const item of parsed) {
       if (!isValidAnnotation(item)) {
-        // eslint-disable-next-line no-console
         console.warn(`[annotations] skipping malformed entry from ${STORAGE_KEY}`, item);
         continue;
       }
@@ -154,7 +153,6 @@ function loadFromStorage(): Map<string, Annotation> {
     }
     return map;
   } catch (err) {
-    // eslint-disable-next-line no-console
     console.warn(`[annotations] failed to load from ${STORAGE_KEY}`, err);
     return new Map();
   }
@@ -169,7 +167,6 @@ function saveToStorage(annotations: Map<string, Annotation>): void {
   } catch (err) {
     // Quota exceeded / private mode — annotations stay in memory but
     // the warning makes the failure debuggable.
-    // eslint-disable-next-line no-console
     console.warn(`[annotations] failed to persist to ${STORAGE_KEY}`, err);
   }
 }

@@ -18,9 +18,16 @@ test('the prefix list is exactly Mergify\'s and the queue bot\'s', () => {
 
 test('isQueueRef accepts both prefixes and nothing else', () => {
   for (const ok of ['mergify/merge-queue/abc123', 'queue/main/42', 'queue/x']) assert.equal(isQueueRef(ok), true, ok);
-  for (const no of ['main', 'fix/queue/x', 'fix/mergify/merge-queue/x', 'queue', 'mergify/merge-queue', 'Queue/x', 'queued/x', '', null, undefined]) {
+  for (const no of ['main', 'fix/queue/x', 'fix/mergify/merge-queue/x', 'queue', 'mergify/merge-queue', 'queued/x', '', null, undefined]) {
     assert.equal(isQueueRef(no), false, String(no));
   }
+});
+
+test('isQueueRef ignores case, like Actions startsWith', () => {
+  // Actions `startsWith` is case-insensitive, so `Queue/x` is a batch in the
+  // workflows; the JS lane decision must reach the same verdict.
+  for (const ok of ['Queue/x', 'QUEUE/main/1', 'Mergify/Merge-Queue/abc']) assert.equal(isQueueRef(ok), true, ok);
+  assert.equal(isQueueRef('queue/x'), true);
 });
 
 test('queueRefExpression spells both prefixes for a workflow', () => {

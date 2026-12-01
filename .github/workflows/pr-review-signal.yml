@@ -93,8 +93,10 @@ jobs:
     # lane from the rollup. It is `in_progress` for as long as it is asking the
     # question, and leaving it in would mean the rollup never reads as settled.
     name: PR review signal
-    # A Mergify batch PR is a temporary test branch with no reviews of its own.
-    if: "!(startsWith(github.head_ref, 'mergify/merge-queue/') || startsWith(github.head_ref, 'queue/'))"
+    # A queue batch PR is a temporary test branch with no reviews of its own.
+    # Same-repo only: a skipped required job reads as passed, so a fork naming its
+    # branch `queue/...` must not skip this gate.
+    if: "!((startsWith(github.head_ref, 'mergify/merge-queue/') || startsWith(github.head_ref, 'queue/')) && github.event.pull_request.head.repo.full_name == github.repository)"
     # Free runner: two API reads and a poll, not compute-bound.
     runs-on: ubuntu-latest
     # Above the poll budget below, so a run that exhausts the budget still gets

@@ -44,7 +44,8 @@ concurrency:
 jobs:
   label:
     name: PR risk label
-    if: ${{ !(startsWith(github.event.pull_request.head.ref, 'mergify/merge-queue/') || startsWith(github.event.pull_request.head.ref, 'queue/')) }}
+    # Same-repo only: a fork naming its branch `queue/...` still gets a risk label.
+    if: ${{ !((startsWith(github.event.pull_request.head.ref, 'mergify/merge-queue/') || startsWith(github.event.pull_request.head.ref, 'queue/')) && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

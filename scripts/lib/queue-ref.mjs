@@ -15,9 +15,13 @@
  */
 export const QUEUE_REF_PREFIXES = ['mergify/merge-queue/', 'queue/'];
 
-/** True for a head ref (or `refs/heads/…`-less branch name) that is a queue batch. */
+/**
+ * True for a head ref (or `refs/heads/…`-less branch name) that is a queue batch.
+ * Case-insensitive on purpose: GitHub Actions' `startsWith` ignores case, so the
+ * workflows already treat `Queue/x` as a batch, and the JS decision must agree.
+ */
 export const isQueueRef = (ref) => {
-  const s = String(ref ?? '');
+  const s = String(ref ?? '').toLowerCase();
   return QUEUE_REF_PREFIXES.some((p) => s.startsWith(p));
 };
 

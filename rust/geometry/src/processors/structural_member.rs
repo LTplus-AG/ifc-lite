@@ -37,11 +37,8 @@ impl GeometryProcessor for StructuralMemberProcessor {
         quality: TessellationQuality, rtc_file_units: Option<(f64, f64, f64)>)
         -> Option<Result<OwnedConstructor>> {
         Some(match self.0 {
-            // Edges keep the plain frame, as the registered edge processor
-            // does: the item walk then lowers this same processor without RTC.
-            StructuralMemberItem::Edge { .. } if rtc_file_units.is_some() => return None,
             StructuralMemberItem::Edge { axis, half_width } => {
-                super::structural_edge::lower_member_edge(entity, decoder, quality, axis, half_width)
+                super::structural_edge::lower_member_edge(entity, decoder, quality, rtc_file_units, axis, half_width)
                     .map(|plan| OwnedConstructor::new(Constructor::Edge(plan)))
             }
             StructuralMemberItem::Face { thickness } => {
@@ -55,7 +52,7 @@ impl GeometryProcessor for StructuralMemberProcessor {
         quality: TessellationQuality) -> Result<Mesh> {
         match self.0 {
             StructuralMemberItem::Edge { axis, half_width } => {
-                Ok(super::structural_edge::lower_member_edge(entity, decoder, quality, axis, half_width)?.evaluate())
+                Ok(super::structural_edge::lower_member_edge(entity, decoder, quality, None, axis, half_width)?.evaluate())
             }
             StructuralMemberItem::Face { thickness } => {
                 super::structural_face_plan::lower_member_face(entity, decoder, quality, None, thickness)?.evaluate()

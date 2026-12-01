@@ -1,0 +1,6 @@
+---
+"@ifc-lite/wasm": patch
+"@ifc-lite/cli": patch
+---
+
+Structural curve members in georeferenced models keep their 10 cm tube. At coordinates near 5,000,000 m the tube's corners were narrowed to f32 at world magnitude, where f32 spacing is 0.5 m, so the tube collapsed to a flat strip. Its edge points are now rebased by the model's RTC offset in f64 before narrowing, as structural faces already were, and curve members now vote in RTC detection so an analysis-only model gets an offset at all.

@@ -137,7 +137,8 @@ pub enum Select {
     /// mapped-duplicate exclusion (material-layer slicing).
     Body,
     /// What may cast an RTC vote: `IfcShapeRepresentation`s of an
-    /// RTC-votable body type, plus a structural `Face` topology representation.
+    /// RTC-votable body type, plus a structural member's `Face` or `Edge`
+    /// topology representation.
     /// Every body tier, the predicted one first: all tiers describe the same
     /// object, so a later tier's vertex is evidence when the drawn tier has
     /// none the probe can read.
@@ -270,7 +271,7 @@ impl Select {
             },
             Self::RtcVotable => {
                 rep.ifc_type == IfcType::IfcTopologyRepresentation
-                    && element.ifc_type.is_subtype_of(IfcType::IfcStructuralSurfaceMember)
+                    && element.ifc_type.is_subtype_of(IfcType::IfcStructuralMember)
                     && structural::accepts(element, rep_type)
             }
             _ => false,

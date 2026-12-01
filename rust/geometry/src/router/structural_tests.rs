@@ -1008,3 +1008,48 @@ fn duplicated_inner_bound_gets_one_wall() {
     let wall_vertices = mesh.normals.chunks_exact(3).filter(|n| n[2].abs() < 1e-6).count();
     assert_eq!(wall_vertices, 2 * 4 * 4, "outer and one hole, four sides each");
 }
+
+/// A structural curve member's 10 cm tube at national-grid coordinates
+/// (#12087 review): f32 spacing at 5,000,000 m is 0.5 m, so the tube must be
+/// rebased in f64 before narrowing or its width collapses to zero.
+#[test]
+fn georeferenced_curve_member_tube_keeps_its_width() {
+    let straight = member("(5000000.,5000000.,0.)", "(5000010.,5000000.,0.)", "Edge");
+    let curved = curved_member(true)
+        .replace("(0.,0.,0.)", "(5000000.,5000000.,0.)")
+        .replace("(10.,0.,0.)", "(5000010.,5000000.,0.)")
+        .replace("(5.,5.,0.)", "(5000005.,5000005.,0.)");
+    for (source, id) in [(straight, 8), (curved, 12)] {
+        let mut decoder = EntityDecoder::new(&source);
+        let entity = decoder.decode_by_id(id).unwrap();
+        let mut router = GeometryRouter::new();
+        router.set_rtc_offset((5_000_000.0, 5_000_000.0, 0.0));
+        let mesh = router.process_element(&entity, &mut decoder).unwrap();
+
+        assert!(!mesh.is_empty(), "#{id}");
+        let (min, max) = mesh.bounds();
+        assert!((max.z - min.z - 0.1).abs() < 1e-4, "#{id} tube height {}", max.z - min.z);
+        assert!(min.x.abs() < 0.1 && max.x < 10.1, "#{id} rebased: {min:?} {max:?}");
+        // Each cap of the straight tube is a 10 cm square in y and z.
+        if id == 8 {
+            let (start, _) = midpoints(&mesh);
+            let caps = mesh.vertex_count() - 8;
+            for vertex in caps..caps + 4 {
+                let p = world(&mesh, vertex);
+                assert!((p[1] - start[1]).abs() > 0.049 && (p[2] - start[2]).abs() > 0.049, "#{id} cap corner {p:?}");
+            }
+            assert_normals_match_tube_winding(&mesh);
+        }
+    }
+}
+
+/// An analysis-only model has no body to vote with: its curve members' edges
+/// must vote the RTC, or nothing rebases the tube (#12087 review).
+#[test]
+fn georeferenced_curve_member_votes_the_rtc_anchor() {
+    let source = member("(5000000.,5000000.,0.)", "(5000010.,5000000.,0.)", "Edge");
+    let mut decoder = EntityDecoder::new(&source);
+    let anchor = GeometryRouter::new().detect_rtc_anchor_for_file(source.as_bytes(), &mut decoder);
+
+    assert_eq!(anchor, Some((5_000_000.0, 5_000_000.0, 0.0)));
+}

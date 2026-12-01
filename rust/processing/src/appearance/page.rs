@@ -4,8 +4,6 @@
 use super::{atlas_plan::{plan_sampled_appearance, AtlasSampler}, page_atlas, page_raster::{composite, Raster}, source::Source, *};
 #[cfg(test)]
 use super::atlas_plan::encode_png;
-#[cfg(test)]
-use sha2::{Digest, Sha256};
 
 struct PageSampler<'a> { page: Raster<'a>, triangle: Option<usize>, uv: [[f64; 2]; 3] }
 impl AtlasSampler for PageSampler<'_> {

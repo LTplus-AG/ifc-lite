@@ -190,12 +190,12 @@ fn export(content: &[u8], product_ids: &[u32], options: &LandXmlTerrainOptions) 
     // or not (#12200 review: the first terrain's compound flag decides
     // epsgCode, so a mismatch would make it depend on selection order);
     // descriptive attributes of two IfcProjectedCRS entities may differ.
-    let system = |c: &crate::crs_epsg::CrsDeclaration| (c.name.clone(), c.geodetic_datum.clone(), c.vertical_datum.clone(), c.epsg().ok().map(|e| (e.code, e.compound)));
+    let system = |c: &crate::crs_epsg::CrsDeclaration| (c.name.clone(), c.geodetic_datum.clone(), c.vertical_datum.clone(), c.epsg_code());
     if let Some(other) = terrains.iter().find(|terrain| system(&terrain.crs) != system(&crs)) {
-        let describe = |c: &crate::crs_epsg::CrsDeclaration| match c.epsg() {
-            Ok(epsg) if epsg.compound => format!("{} (compound, EPSG:{}+…)", c.name, epsg.code),
-            Ok(epsg) => format!("{} (EPSG:{})", c.name, epsg.code),
-            Err(_) => c.name.clone(),
+        let describe = |c: &crate::crs_epsg::CrsDeclaration| match c.epsg_code() {
+            Some((code, true)) => format!("{} (compound, EPSG:{code}+…)", c.name),
+            Some((code, false)) => format!("{} (EPSG:{code})", c.name),
+            None => c.name.clone(),
         };
         return Err(format!("#{} is in {} while #{} is in {}; one LandXML file carries one coordinate system", other.product_id, describe(&other.crs), terrains[0].product_id, describe(&crs)));
     }
@@ -210,8 +210,8 @@ fn export(content: &[u8], product_ids: &[u32], options: &LandXmlTerrainOptions) 
     let _ = write!(xml, "  <Units>\n    {}\n  </Units>\n", options.linear_unit.units_element());
     let _ = write!(xml, "  <CoordinateSystem name=\"{}\"", escape(&crs.name));
     // A compound CRS's horizontal code alone would drop its height system.
-    if let Some(epsg) = crs.epsg().ok().filter(|epsg| !epsg.compound) {
-        let _ = write!(xml, " epsgCode=\"{}\"", epsg.code);
+    if let Some((code, false)) = crs.epsg_code() {
+        let _ = write!(xml, " epsgCode=\"{code}\"");
     }
     for (attribute, value) in [("horizontalDatum", &crs.geodetic_datum), ("verticalDatum", &crs.vertical_datum)] {
         if let Some(value) = value {

@@ -45,17 +45,102 @@ pub(crate) struct Epsg {
     pub overruled: Vec<String>,
 }
 
+/// What the places of a declaration state, before any message is written:
+/// the engine's LandXML export reads only the code, so formatting the
+/// reasons stays out of the default wasm (`epsg` formats them).
+struct Reading<'a> {
+    /// `(code, source, compound)`; the Name's own code, when it spells one,
+    /// is first. Each place is read once, so no source label repeats.
+    found: Vec<(u32, &'static str, bool)>,
+    notes: Vec<Note<'a>>,
+    from_name: bool,
+}
+
+/// Why a place states no code.
+enum Note<'a> {
+    BareName(&'a str),
+    ZoneNotCode(&'a str),
+    UtmZone(&'a str),
+    UtmNoDatum,
+    UtmDatum(&'a str),
+    UtmNoCode(Datum, u32, bool),
+    WktNotWkt,
+    WktNotProjected(String),
+    WktSeveral,
+}
+
+impl std::fmt::Display for Note<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::BareName(name) => write!(f, "Name '{name}' is a bare number and neither MapProjection nor Description says it is an EPSG code"),
+            Self::ZoneNotCode(zone) => write!(f, "MapProjection is 'EPSG' but MapZone '{zone}' is not a code"),
+            Self::UtmZone(zone) => write!(f, "MapProjection is UTM but zone '{zone}' is not a zone number with hemisphere N or S"),
+            Self::UtmNoDatum => f.write_str("MapProjection is UTM but GeodeticDatum is not given"),
+            Self::UtmDatum(datum) => write!(f, "MapProjection is UTM but GeodeticDatum '{datum}' is not WGS 84, ETRS89 or NAD83"),
+            Self::UtmNoCode(datum, zone, north) => write!(f, "{} has no EPSG UTM CRS for zone {zone}{}", datum.label(), if *north { 'N' } else { 'S' }),
+            Self::WktNotWkt => f.write_str("the IfcWellKnownText is not WKT"),
+            Self::WktNotProjected(keyword) => write!(f, "the IfcWellKnownText is a {keyword}, not a projected CRS"),
+            Self::WktSeveral => f.write_str("the IfcWellKnownText carries several top-level identifiers"),
+        }
+    }
+}
+
+impl Reading<'_> {
+    /// The code and whether the codes that agree with it disagree with none
+    /// that counts: a Name code wins, else all places must agree.
+    fn decision(&self) -> Option<u32> {
+        let &(code, _, _) = self.found.first()?;
+        (self.from_name || self.found.iter().all(|(other, _, _)| *other == code)).then_some(code)
+    }
+
+    fn compound(&self, code: u32) -> bool {
+        self.found.iter().any(|(c, _, plus)| *c == code && *plus)
+    }
+}
+
 impl CrsDeclaration {
-    /// The EPSG code the declaration states, or why there is none.
+    /// The EPSG code and whether it was stated as a compound, without the
+    /// messages [`Self::epsg`] writes. A code the Name spells wins; without
+    /// one, the places must agree.
+    pub(crate) fn epsg_code(&self) -> Option<(u32, bool)> {
+        let reading = self.read();
+        let code = reading.decision()?;
+        Some((code, reading.compound(code)))
+    }
+
+    /// The EPSG code the declaration states and where, or why there is none.
     ///
     /// A code the Name spells (`EPSG:2056`, a URN or URL) wins: any other
     /// place stating another code is reported in `overruled`. Without one,
     /// the places must agree or the CRS is unresolved.
+    #[cfg_attr(not(feature = "cityjson"), allow(dead_code))]
     pub(crate) fn epsg(&self) -> Result<Epsg, String> {
-        // `(code, source, compound)`; each place is read once, so no source
-        // label repeats.
+        let reading = self.read();
+        let claim = |(c, source, _): &(u32, &str, bool)| format!("{source} says EPSG:{c}");
+        let Some(code) = reading.decision() else {
+            if reading.found.is_empty() {
+                let notes: String = reading.notes.iter().map(|note| format!("; {note}")).collect();
+                return Err(format!(
+                    "the target IfcProjectedCRS '{}' does not state an EPSG code{notes}. Write Name as EPSG:<code>, or MapProjection 'EPSG' with the code in MapZone",
+                    self.name
+                ));
+            }
+            let claims: Vec<String> = reading.found.iter().map(claim).collect();
+            return Err(format!("the target IfcProjectedCRS '{}' states conflicting EPSG codes ({}); none is picked", self.name, claims.join(", ")));
+        };
+        let (agree, differ): (Vec<_>, Vec<_>) = reading.found.iter().copied().partition(|(other, _, _)| *other == code);
+        Ok(Epsg {
+            code,
+            source: agree.iter().map(|(_, source, _)| *source).collect::<Vec<_>>().join(", "),
+            compound: reading.compound(code),
+            from_name: reading.from_name,
+            overruled: differ.iter().map(claim).collect(),
+        })
+    }
+
+    fn read(&self) -> Reading<'_> {
         let mut found: Vec<(u32, &'static str, bool)> = Vec::new();
-        let mut notes: Vec<String> = Vec::new();
+        let mut notes: Vec<Note<'_>> = Vec::new();
         let mut add = |code: u32, source: &'static str, plus: bool| found.push((code, source, plus));
 
         let named = explicit_code(&self.name);
@@ -65,7 +150,7 @@ impl CrsDeclaration {
             if is_epsg(self.map_projection.as_deref()) || says_epsg(self.description.as_deref()) {
                 add(code, "Name, with MapProjection or Description 'EPSG'", false);
             } else {
-                notes.push(format!("Name '{}' is a bare number and neither MapProjection nor Description says it is an EPSG code", self.name));
+                notes.push(Note::BareName(&self.name));
             }
         }
         if let Some((code, plus)) = self.description.as_deref().and_then(whole_code) {
@@ -77,7 +162,7 @@ impl CrsDeclaration {
             } else if is_epsg(self.map_projection.as_deref()) {
                 match positive(zone) {
                     Some(code) => add(code, "MapProjection and MapZone", false),
-                    None => notes.push(format!("MapProjection is 'EPSG' but MapZone '{zone}' is not a code")),
+                    None => notes.push(Note::ZoneNotCode(zone)),
                 }
             }
         }
@@ -97,41 +182,17 @@ impl CrsDeclaration {
                 Err(note) => notes.push(note),
             }
         }
-
-        // The Name's own code, when it spells one, is pushed first.
-        let Some(&(code, _, _)) = found.first() else {
-            let notes: String = notes.iter().map(|note| format!("; {note}")).collect();
-            return Err(format!(
-                "the target IfcProjectedCRS '{}' does not state an EPSG code{notes}. Write Name as EPSG:<code>, or MapProjection 'EPSG' with the code in MapZone",
-                self.name
-            ));
-        };
-        let claim = |(c, source, _): &(u32, &str, bool)| format!("{source} says EPSG:{c}");
-        let (agree, differ): (Vec<_>, Vec<_>) = found.iter().copied().partition(|(other, _, _)| *other == code);
-        if !differ.is_empty() && named.is_none() {
-            let claims: Vec<String> = found.iter().map(claim).collect();
-            return Err(format!("the target IfcProjectedCRS '{}' states conflicting EPSG codes ({}); none is picked", self.name, claims.join(", ")));
-        }
-        Ok(Epsg {
-            code,
-            source: agree.iter().map(|(_, source, _)| *source).collect::<Vec<_>>().join(", "),
-            compound: agree.iter().any(|(_, _, plus)| *plus),
-            from_name: named.is_some(),
-            overruled: differ.iter().map(claim).collect(),
-        })
+        Reading { found, notes, from_name: named.is_some() }
     }
 
     /// The UTM code of `MapProjection 'UTM'`, its zone (from MapZone, else
     /// the projection text) and GeodeticDatum.
-    fn attribute_utm(&self, projection: &str) -> Result<u32, String> {
+    fn attribute_utm<'a>(&'a self, projection: &'a str) -> Result<u32, Note<'a>> {
         let zone_text = self.map_zone.as_deref().unwrap_or(projection);
-        let (zone, north) = utm_zone(zone_text).ok_or_else(|| {
-            format!("MapProjection is UTM but zone '{zone_text}' is not a zone number with hemisphere N or S")
-        })?;
-        let datum_text = self.geodetic_datum.as_deref().ok_or("MapProjection is UTM but GeodeticDatum is not given")?;
-        let datum = Datum::parse(datum_text)
-            .ok_or_else(|| format!("MapProjection is UTM but GeodeticDatum '{datum_text}' is not WGS 84, ETRS89 or NAD83"))?;
-        datum.utm(zone, north).ok_or_else(|| format!("{} has no EPSG UTM CRS for zone {zone}{}", datum.label(), if north { 'N' } else { 'S' }))
+        let (zone, north) = utm_zone(zone_text).ok_or(Note::UtmZone(zone_text))?;
+        let datum_text = self.geodetic_datum.as_deref().ok_or(Note::UtmNoDatum)?;
+        let datum = Datum::parse(datum_text).ok_or(Note::UtmDatum(datum_text))?;
+        datum.utm(zone, north).ok_or(Note::UtmNoCode(datum, zone, north))
     }
 }
 
@@ -349,11 +410,11 @@ fn named_code(name: &str) -> Option<u32> {
 /// `AUTHORITY["EPSG","n"]` (WKT1) at its top level, not one of a nested datum
 /// or projection. `Ok(None)` when it has none; a compound or non-projected
 /// CRS is refused, since its own code is not a projected CRS.
-fn wkt_code(wkt: &str) -> Result<Option<u32>, String> {
-    let open = wkt.find(['[', '(']).ok_or("the IfcWellKnownText is not WKT")?;
+fn wkt_code(wkt: &str) -> Result<Option<u32>, Note<'static>> {
+    let open = wkt.find(['[', '(']).ok_or(Note::WktNotWkt)?;
     let keyword = wkt[..open].trim().to_ascii_uppercase();
     if !matches!(keyword.as_str(), "PROJCRS" | "PROJECTEDCRS" | "PROJCS") {
-        return Err(format!("the IfcWellKnownText is a {keyword}, not a projected CRS"));
+        return Err(Note::WktNotProjected(keyword));
     }
     let mut codes = Vec::new();
     let (mut depth, mut quoted, mut word_start) = (0usize, false, 0usize);
@@ -378,7 +439,7 @@ fn wkt_code(wkt: &str) -> Result<Option<u32>, String> {
     match codes[..] {
         [] => Ok(None),
         [code] => Ok(Some(code)),
-        _ => Err("the IfcWellKnownText carries several top-level identifiers".to_string()),
+        _ => Err(Note::WktSeveral),
     }
 }
 

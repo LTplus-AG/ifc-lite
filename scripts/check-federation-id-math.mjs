@@ -23,9 +23,9 @@
  * casts and a `?? 0` / `|| 0` default). An expression with an offset on BOTH
  * sides (`a.idOffset - b.idOffset`, a sort comparator) is ordering, not id
  * math, and is not a hit. Comments and strings never are: this walks the
- * TypeScript AST. BLIND SPOT: an alias (`const off = model.idOffset; g - off`)
- * is not followed, so the gate catches the spelling the issue counted, not
- * every possible one.
+ * TypeScript AST. BLIND SPOTS: an alias (`const off = model.idOffset; g - off`)
+ * and a ternary (`cond ? m.idOffset : 0`) are not followed, so the gate catches
+ * the spelling the issue counted, not every possible one.
  *
  * Scanned: production `.ts` / `.tsx` under `packages/<pkg>/src` and
  * `apps/<app>/src`; tests, test support, fixtures and `.d.ts` are skipped.
@@ -129,8 +129,8 @@ export function parseReviewed(text) {
   for (const raw of text.split('\n')) {
     const line = raw.replace(/#.*$/, '').trim();
     if (!line) continue;
-    const m = /^(\d+)\s+(\S+)$/.exec(line);
-    if (!m || !/#\s*\S/.test(raw)) throw new Error(`reviewed row needs "<count> <path>  # reason": ${raw}`);
+    const m = /^([1-9]\d*)\s+(\S+)$/.exec(line);
+    if (!m || !/#\s*\S/.test(raw)) throw new Error(`reviewed row needs "<count >= 1> <path>  # reason" (delete a row instead of setting it to 0): ${raw}`);
     if (rows.has(m[2])) throw new Error(`duplicate reviewed row: ${m[2]}`);
     rows.set(m[2], Number(m[1]));
   }

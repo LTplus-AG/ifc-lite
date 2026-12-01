@@ -65,6 +65,7 @@ test('#12215 reviewed rows need a count, a path and a reason', () => {
   assert.deepEqual([...parseReviewed('# header\n\n2 apps/a.ts  # ingest\n')], [['apps/a.ts', 2]]);
   assert.throws(() => parseReviewed('2 apps/a.ts\n'), /reason/);
   assert.throws(() => parseReviewed('apps/a.ts  # no count\n'), /reason/);
+  assert.throws(() => parseReviewed('0 apps/a.ts  # a zero row could never go stale\n'), /delete a row/);
   assert.throws(() => parseReviewed('1 apps/a.ts  # x\n1 apps/a.ts  # y\n'), /duplicate/);
 });
 

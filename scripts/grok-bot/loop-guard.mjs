@@ -23,7 +23,7 @@
  */
 
 import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { isMainEntry } from '../lib/is-main-entry.mjs';
 
 export const GROK_CLOUD_AGENT = 'cursor[bot]';
 /** A git trailer line: key at the start of a line, case-insensitive like git. */
@@ -75,4 +75,4 @@ function main() {
   process.exit(verdict.skip ? 3 : 0);
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main();
+if (isMainEntry(import.meta.url)) main();

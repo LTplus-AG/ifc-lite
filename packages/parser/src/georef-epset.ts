@@ -98,7 +98,7 @@ function readPsetNominalValues(
  * of the same name: a number or a non-empty label. An empty label is no value.
  * The Rust twin's `pset_value_present`.
  */
-function isCountedValue(raw: unknown): raw is string | number {
+export function isCountedValue(raw: unknown): raw is string | number {
   return typeof raw === 'number' || (typeof raw === 'string' && raw !== '');
 }
 

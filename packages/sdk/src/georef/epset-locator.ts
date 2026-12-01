@@ -16,7 +16,7 @@
  * created, which one the reader takes is not known: that is reported in `ambiguous`, never guessed.
  */
 
-import { EntityExtractor, georefPsetKey, type GeorefPsetKey, type IfcDataStore } from '@ifc-lite/parser';
+import { EntityExtractor, georefPsetKey, isCountedValue, type GeorefPsetKey, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { effectiveEntities, type EffectiveEntities } from './effective-entities.js';
 import type { EPSetLocation } from './model-facts.js';
@@ -94,9 +94,6 @@ function sourceRels(store: IfcDataStore, sets: SourceSets): NonNullable<SourceSe
 }
 
 /** A set's properties, name → value, read from the effective records (created or source, edits applied). */
-/** A copy with no value (nor an empty label) does not hide an earlier one, as the reader reads them (#12262). */
-const counts = (value: unknown) => value !== null && value !== undefined && value !== '';
-
 function recordValues(effective: EffectiveEntities, id: number): Record<string, unknown> {
   const read = effective.attributesOf(id);
   const props = 'attributes' in read ? read.attributes[4] : undefined;
@@ -105,7 +102,8 @@ function recordValues(effective: EffectiveEntities, id: number): Record<string, 
     const atom = typeof p === 'number' ? effective.attributesOf(p) : undefined;
     if (!atom || !('attributes' in atom) || typeof atom.attributes[0] !== 'string') continue;
     const value = Array.isArray(atom.attributes[2]) ? atom.attributes[2][1] : atom.attributes[2];
-    if (counts(value)) values[atom.attributes[0]] = value;
+    // Only a copy the reader counts hides an earlier one (#12262).
+    if (isCountedValue(value)) values[atom.attributes[0]] = value;
   }
   return values;
 }
@@ -187,7 +185,7 @@ export function locateConventionSets(store: IfcDataStore, view: MutablePropertyV
       const key = `${host}|${pset.name.toLowerCase()}`;
       if (!isConvention(pset.name)) continue;
       const values: Record<string, unknown> = {};
-      for (const prop of pset.properties) if (counts(prop.value)) values[prop.name] = prop.value;
+      for (const prop of pset.properties) if (isCountedValue(prop.value)) values[prop.name] = prop.value;
       // The set this entry comes from, by its GlobalId (the view's order is not the file's): a set renamed out is still
       // listed, and is skipped so that the copies are the records the file will contain.
       const backing = pset.globalId ? sets.byGlobalId.get(pset.globalId) : undefined;

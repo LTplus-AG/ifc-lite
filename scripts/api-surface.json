@@ -9982,6 +9982,7 @@
     "getRawNamedAttributes: function",
     "getSchemaRegistryForVersion: function",
     "groupElementsByClassification: function",
+    "isCountedValue: function",
     "isEntityRef: function",
     "isEnumValue: function",
     "isIfcTypeLikeEntity: function",

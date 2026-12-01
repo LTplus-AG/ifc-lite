@@ -23,3 +23,4 @@ export {
   HostProtocolError, isExactOrigin,
   type ChannelLike, type HostProtocolErrorCode, type MessageSourceLike, type PortLike, type WindowLike, type WindowMessage,
 } from './transport.js';
+export { createEventLog, MAX_RESUME_EVENTS, MAX_STREAM_LENGTH, readResume, type EventLog, type LoggedEvent, type ResumePoint } from './resume.js';

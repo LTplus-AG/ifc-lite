@@ -223,8 +223,10 @@ fn identifier(text: &str, anchored: bool) -> Option<(u32, bool)> {
     }
     if let Some(components) = lower.strip_prefix("urn:ogc:def:crs,") {
         // A compound URN (`urn:ogc:def:crs,crs:EPSG::2056,crs:EPSG::5728`):
-        // every component is `crs:<authority>:<version>:<code>`, nothing
-        // follows the last, and the first, the horizontal CRS, is EPSG's.
+        // every component is `crs:<authority>:[<version>:]<code>` and the
+        // first, the horizontal CRS, is EPSG's. Nothing may follow the last
+        // in a Description or MapZone; a Name may go on with a remark.
+        let components = if anchored { components } else { components.split(char::is_whitespace).next()? };
         let mut parts = components.split(',');
         let horizontal = urn_component(parts.next()?)?;
         let mut rest = parts.peekable();
@@ -254,11 +256,16 @@ fn identifier(text: &str, anchored: bool) -> Option<(u32, bool)> {
     None
 }
 
-/// `crs:<authority>:<version>:<code>` → `(authority, code)`, for one
-/// component of a compound URN: no spaces, an authority and a code.
+/// `crs:<authority>:[<version>:]<code>` → `(authority, code)`, for one
+/// component of a compound URN: no spaces, an authority and a code, a
+/// positive one for EPSG.
 fn urn_component(part: &str) -> Option<(&str, &str)> {
-    let [crs, authority, _version, code] = part.split(':').collect::<Vec<_>>()[..] else { return None };
-    let valid = crs == "crs" && !authority.is_empty() && !code.is_empty() && !part.contains(char::is_whitespace);
+    let (authority, code) = match part.split(':').collect::<Vec<_>>()[..] {
+        ["crs", authority, _, code] | ["crs", authority, code] => (authority, code),
+        _ => return None,
+    };
+    let valid = !authority.is_empty() && !code.is_empty() && !part.contains(char::is_whitespace)
+        && (authority != "epsg" || positive(code).is_some());
     valid.then_some((authority, code))
 }
 
@@ -273,6 +280,8 @@ fn code_at(tail: &str, strict: bool) -> Option<(u32, bool)> {
         None if rest.is_empty() => false,
         None => return None,
         Some(vertical) if strict => {
+            // `+5728` or `+EPSG:5728`.
+            let vertical = vertical.strip_prefix("epsg:").unwrap_or(vertical);
             positive(vertical).filter(|_| vertical == vertical.trim())?;
             true
         }

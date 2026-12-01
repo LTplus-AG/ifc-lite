@@ -254,6 +254,11 @@ fn coderabbit_cli_findings() {
     let got = crs(["CH1903+ / LV95", "urn:ogc:def:crs,crs:EPSG::21781,crs:EPSG::5728 used previously", "", "", ""]).epsg().unwrap();
     assert_eq!((got.code, got.overruled.len()), (2056, 0));
     assert_eq!(crs(["Grid", "urn:ogc:def:crs,crs:EPSG::21781,crs:EPSG::5728", "", "", ""]).epsg().map(|e| (e.code, e.compound)), Ok((21781, true)));
-    assert_eq!(explicit_code("urn:ogc:def:crs,crs:EPSG::2056,crs:EPSG::5728 x"), None);
     assert_eq!(explicit_code("urn:ogc:def:crs,crs:EPSG::2056,"), None);
+    // The version slot is optional, a Name may add a remark, the vertical
+    // part may carry its authority, and an EPSG component needs a code.
+    assert_eq!(explicit_code("urn:ogc:def:crs,crs:EPSG:2056,crs:EPSG:5728"), Some((2056, true)));
+    assert_eq!(explicit_code("urn:ogc:def:crs,crs:EPSG::2056,crs:EPSG::5728 (LV95/LN02)"), Some((2056, true)));
+    assert_eq!(crs(["Grid", "", "", "", "EPSG:2056+EPSG:5728"]).epsg().map(|e| (e.code, e.compound)), Ok((2056, true)));
+    assert!(crs(["Grid", "urn:ogc:def:crs,crs:EPSG::2056,crs:EPSG::junk", "", "", ""]).epsg().is_err());
 }

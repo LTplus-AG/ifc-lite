@@ -148,7 +148,7 @@ impl CrsDeclaration {
         let named = explicit_code(&self.name);
         if let Some((code, plus)) = named {
             add(code, "Name", plus);
-        } else if self.name.trim().to_ascii_lowercase().starts_with("urn:ogc:def:crs,") {
+        } else if compound_led_by_another_authority(&self.name) {
             notes.push(Note::CompoundNotEpsg(&self.name));
         } else if let Some(code) = positive(&self.name) {
             if is_epsg(self.map_projection.as_deref()) || says_epsg(self.description.as_deref()) {
@@ -231,15 +231,16 @@ fn identifier(text: &str, anchored: bool) -> Option<(u32, bool)> {
         // first, the horizontal CRS, is EPSG's. Nothing may follow the last,
         // in a Name as after any other spelling: a Name code wins, so a
         // remark naming an earlier CRS must not overrule a correct MapZone.
-        let mut parts = components.split(',');
+        // Spaces after a comma are allowed; one lone component is that CRS.
+        let mut parts = components.split(',').map(str::trim);
         let horizontal = urn_component(parts.next()?)?;
         let mut rest = parts.peekable();
-        rest.peek()?;
+        let compound = rest.peek().is_some();
         if !rest.all(|part| urn_component(part).is_some()) {
             return None;
         }
         let ("epsg", code) = horizontal else { return None };
-        return Some((positive(code)?, true));
+        return Some((positive(code)?, compound));
     }
     if let Some(at) = lower.find("crs:epsg:") {
         if anchored && !lower.starts_with("urn:ogc:def:crs:epsg:") {
@@ -258,6 +259,16 @@ fn identifier(text: &str, anchored: bool) -> Option<(u32, bool)> {
         return code_at(lower[at + "/crs/epsg/".len()..].split_once('/')?.1, anchored);
     }
     None
+}
+
+/// A compound URN whose first (horizontal) component names another
+/// authority and a later one EPSG: the shape main read as the vertical code.
+fn compound_led_by_another_authority(name: &str) -> bool {
+    let lower = name.trim().to_ascii_lowercase();
+    let Some(components) = lower.strip_prefix("urn:ogc:def:crs,") else { return false };
+    let mut parts = components.split(',').map(str::trim);
+    let first_other = parts.next().and_then(urn_component).is_some_and(|(authority, _)| authority != "epsg");
+    first_other && parts.any(|part| urn_component(part).is_some_and(|(authority, _)| authority == "epsg"))
 }
 
 /// `crs:<authority>:[<version>:]<code>` → `(authority, code)`, for one

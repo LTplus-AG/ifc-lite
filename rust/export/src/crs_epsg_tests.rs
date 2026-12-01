@@ -280,4 +280,14 @@ fn coderabbit_cli_findings() {
 fn a_compound_urn_led_by_another_authority_says_why_it_states_no_code() {
     let err = crs(["urn:ogc:def:crs,crs:IGNF::LAMB93,crs:EPSG::5720", "", "", "", ""]).epsg().unwrap_err();
     assert!(err.contains("compound URN whose first (horizontal) component is not an EPSG CRS"), "{err}");
+    // Other failures do not get that reason.
+    for other in ["urn:ogc:def:crs,crs:EPSG::2056,crs:EPSG::junk", "urn:ogc:def:crs,crs:IGNF::LAMB93,crs:IGNF::NGF"] {
+        let err = crs([other, "", "", "", ""]).epsg().unwrap_err();
+        assert!(!err.contains("compound URN"), "{other}: {err}");
+    }
+    // Forms main resolved still resolve: spaces after commas, and a lone
+    // component (main: 2056 for the lone one; the spaced one now gives the
+    // horizontal 2056 where main gave the vertical 5728).
+    assert_eq!(explicit_code("urn:ogc:def:crs, crs:EPSG::2056, crs:EPSG::5728"), Some((2056, true)));
+    assert_eq!(explicit_code("urn:ogc:def:crs,crs:EPSG::2056"), Some((2056, false)));
 }

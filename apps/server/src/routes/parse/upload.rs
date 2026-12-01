@@ -246,34 +246,28 @@ fn unwrap_ifczip(
 const SIGNATURE_WINDOW: usize = 64 * 1024;
 
 /// Refuse a decoded upload that is not IFC-SPF. Nothing here reads another
-/// format: parsed as STEP it is an empty model. The identifier is matched as
-/// the viewer's admission matches it (`STEP_MARKER` in
-/// `apps/viewer/src/hooks/ingest/nonModelContent.ts`: `ISO`, an optional
-/// hyphen or space, `10303-21`, any case), since the viewer sends what it
-/// admits here. Before it may come an optional UTF-8 BOM and STEP trivia.
+/// format: parsed as STEP it is an empty model. The header is judged as the
+/// viewer's admission judges it (`classifyStepHeader` in
+/// `apps/viewer/src/hooks/ingest/nonModelContent.ts`), since the viewer sends
+/// what it admits here.
 ///
-/// Only a window that DECIDES is refused. When it is cut inside leading
-/// trivia (a long exporter comment), or its last bytes could still begin the
-/// identifier or a comment, the upload goes on to the parser, as it always did.
+/// Only a window that decides is refused: one cut while the header is still
+/// [`StepHeader::Incomplete`] (a long exporter comment) goes on to the parser,
+/// as it always did.
 fn refuse_non_step(model: &[u8]) -> Result<(), ApiError> {
     let head = &model[..model.len().min(SIGNATURE_WINDOW)];
-    let cut = model.len() > SIGNATURE_WINDOW;
     let head = head.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(head);
-    let accepted = match skip_step_trivia(head, 0) {
-        // An unclosed comment: STEP if the window was cut, else not.
-        None => cut,
-        Some(at) => {
-            let rest = &head[at..];
-            STEP_IDENTIFIERS.iter().any(|id| starts_with_ignoring_case(rest, id))
-                || (cut && (rest == b"/" || STEP_IDENTIFIERS.iter().any(|id| starts_with_ignoring_case(id, rest))))
-        }
+    let accepted = match classify_step_header(head) {
+        StepHeader::Step => true,
+        StepHeader::Incomplete => model.len() > SIGNATURE_WINDOW,
+        StepHeader::Other => false,
     };
     if accepted {
         return Ok(());
     }
     tracing::warn!(size = model.len(), "Refusing an upload that is not IFC-SPF");
     Err(ApiError::BadRequest(
-        "The uploaded file is not an IFC-SPF (STEP) file: it does not start with `ISO-10303-21;`. \
+        "The uploaded file is not an IFC-SPF (STEP) file: it does not start with an `ISO-10303-21;` header. \
          ifcXML and other formats are not supported; export the model as .ifc."
             .into(),
     ))
@@ -281,6 +275,30 @@ fn refuse_non_step(model: &[u8]) -> Result<(), ApiError> {
 
 /// The spellings the viewer's `STEP_MARKER` admits, matched in any case.
 const STEP_IDENTIFIERS: [&[u8]; 3] = [b"ISO-10303-21", b"ISO 10303-21", b"ISO10303-21"];
+
+enum StepHeader {
+    Step,
+    /// The bytes end before they decide: inside a comment, part way through
+    /// the identifier, or before the `;` that ends it.
+    Incomplete,
+    Other,
+}
+
+/// After STEP trivia, an identifier, trivia and `;`.
+fn classify_step_header(head: &[u8]) -> StepHeader {
+    let Some(at) = skip_step_trivia(head, 0) else { return StepHeader::Incomplete };
+    let lead = &head[at..];
+    let Some(id) = STEP_IDENTIFIERS.iter().find(|id| starts_with_ignoring_case(lead, id)) else {
+        let partial = lead == b"/" || STEP_IDENTIFIERS.iter().any(|id| starts_with_ignoring_case(id, lead));
+        return if partial { StepHeader::Incomplete } else { StepHeader::Other };
+    };
+    let Some(at) = skip_step_trivia(lead, id.len()) else { return StepHeader::Incomplete };
+    match &lead[at..] {
+        [] | [b'/'] => StepHeader::Incomplete,
+        [b';', ..] => StepHeader::Step,
+        _ => StepHeader::Other,
+    }
+}
 
 fn starts_with_ignoring_case(bytes: &[u8], prefix: &[u8]) -> bool {
     bytes.get(..prefix.len()).is_some_and(|head| head.eq_ignore_ascii_case(prefix))

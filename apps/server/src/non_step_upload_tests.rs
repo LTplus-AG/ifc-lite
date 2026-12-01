@@ -5,7 +5,7 @@
 //! Every upload route refuses a body that is not IFC-SPF with a `400`, as the
 //! CLI and browser loaders do. It used to come back as a `200` with an empty
 //! model (0 entities, 0 meshes): ifcXML, gzipped ifcXML, arbitrary bytes and
-//! an empty file alike.
+//! an empty file alike (#12196).
 
 use super::{post_content, test_state, FIXTURE};
 use axum::body::to_bytes;
@@ -50,7 +50,7 @@ fn edge_padding(left: usize) -> String {
 #[tokio::test]
 async fn every_upload_route_refuses_input_that_is_not_step() {
     let state = test_state("non-step-refused").await;
-    let cases: [(&str, Vec<u8>); 7] = [
+    let cases: [(&str, Vec<u8>); 8] = [
         ("ifcXML", IFCXML.as_bytes().to_vec()),
         ("gzipped ifcXML", gzip(IFCXML.as_bytes())),
         ("arbitrary bytes", (0..=255u8).cycle().take(4096).collect()),
@@ -60,6 +60,8 @@ async fn every_upload_route_refuses_input_that_is_not_step() {
         // begin the identifier is decided, not deferred to the parser.
         ("XML at the window edge", format!("{}{IFCXML}", edge_padding(5)).into_bytes()),
         ("other bytes at the window edge", format!("{}HELLO{}", edge_padding(5), "x".repeat(100)).into_bytes()),
+        // The identifier is a header only when `;` ends it, as the viewer rules.
+        ("identifier without its semicolon", b"ISO 10303-21 is the exchange format.\n".to_vec()),
     ];
     for uri in UPLOAD_ROUTES {
         for (label, content) in &cases {

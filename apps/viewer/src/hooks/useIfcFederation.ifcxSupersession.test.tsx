@@ -305,3 +305,13 @@ it('#12217 the admission guard runs again where loadFile commits, and its refusa
   assert.deepEqual([...useViewerStore.getState().models.keys()], ['keep'], 'the refused composition replaced nothing');
   assert.deepEqual([...useViewerStore.getState().layerStack], []);
 });
+
+it('#12217 a composition whose overlay fails to parse leaves no dead model row', async () => {
+  const badOverlay = new File(['{ not json'], 'overlay.ifcx', { type: 'application/json' });
+  await act(async () => hookApi!.loadFederatedIfcx([ifcxFile('base.ifcx'), badOverlay]));
+
+  const after = useViewerStore.getState();
+  assert.ok(after.error, 'the failure is reported');
+  assert.deepEqual([...after.models.keys()], [], 'the failed placeholder is discarded, as for a single file');
+  assert.deepEqual([...after.layerStack], []);
+});

@@ -52,6 +52,9 @@ const ShareDialog = lazyChunk(loadShareDialog);
 // files are 2D reference underlays, not models, and split off to the DXF
 // ingest path (issue #1782) before model routing.
 
+/** A refused composition already showed its error card; its rejection is for awaiting callers (#12217). */
+const logRefusedComposition = (error: unknown) => console.warn('[toolbar] IFCX composition refused:', error);
+
 /** Re-exported so the toolbar's existing call sites keep their import path. */
 export { isSupportedModelFile };
 
@@ -143,7 +146,7 @@ export function useFileCommands(): FileCommands {
     const stackHandler = (e: Event) => {
       const files = (e as CustomEvent<unknown>).detail;
       if (Array.isArray(files) && files.every((f) => f instanceof File) && files.length > 0 && !refuseWhileWorkflowBusy(t)) {
-        void loadFederatedIfcx(files as File[]);
+        loadFederatedIfcx(files as File[]).catch(logRefusedComposition);
       }
     };
     window.addEventListener('ifc-lite:load-file', handler);
@@ -170,7 +173,7 @@ export function useFileCommands(): FileCommands {
     const allIfcx = supportedFiles.every(isIfcxModelFile);
     resetViewerState();
     clearAllModels();
-    if (allIfcx) void loadFederatedIfcx(supportedFiles);
+    if (allIfcx) loadFederatedIfcx(supportedFiles).catch(logRefusedComposition);
     else void loadFilesSequentially(supportedFiles, handles);
   }, [loadFile, loadFilesSequentially, loadFederatedIfcx, resetViewerState, clearAllModels, t]);
 
@@ -215,7 +218,7 @@ export function useFileCommands(): FileCommands {
     if (newFilesAreIfcx && existingIsIfcx) {
       // Adding IFCX overlay(s) to existing IFCX model - re-compose with new layers
       console.log(`[toolbar] Adding ${supportedFiles.length} IFCX overlay(s) to existing IFCX model - re-composing`);
-      void addIfcxOverlays(supportedFiles);
+      addIfcxOverlays(supportedFiles).catch(logRefusedComposition);
     } else if (newFilesAreIfcx && !existingIsIfcx && ifcDataStore) {
       // User trying to add IFCX to IFC4 model - won't work
       console.warn('[toolbar] Cannot add IFCX files to non-IFCX model');

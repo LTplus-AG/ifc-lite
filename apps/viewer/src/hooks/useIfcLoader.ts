@@ -406,7 +406,7 @@ export function useIfcLoader() {
       return true;
     };
 
-    const settleResumable = file && beginResumableLoad(file); const discardPhantom = failedPlaceholderDiscard(modelId); // before this load's shards
+    const settleResumable = file && !options?.ifcxOverlays ? beginResumableLoad(file) : undefined; const discardPhantom = failedPlaceholderDiscard(modelId); // a stack does not resume as its base alone; discard before this load's shards
     try {
       const fileSize = processedModel?.bytes ?? file?.size ?? 0;
       if (target.kind === 'primary' && gpuOnlyRequested(fileSize)) {
@@ -1000,7 +1000,7 @@ export function useIfcLoader() {
         const overlays = target.kind === 'primary' ? options?.ifcxOverlays : undefined; // a composed stack whose base is this file; it replaces the scene, so primary only (#12217)
         try {
           const source = sourceArrayBuffer(buffer, 'source.arrayBuffer');
-          const composed = overlays ? await composeIfcxViewerModel([{ buffer: source, name: file.name }, ...overlays], setProgress) : null;
+          const composed = overlays ? await composeIfcxViewerModel([{ buffer: source, name: file.name }, ...overlays], (progress) => { if (isCurrent()) setProgress(progress); }) : null;
           const result = composed ?? await parseIfcxViewerModel(source, setProgress);
           // Stale-guard-after-await sweep: a newer load (or model removal) may
           // have superseded this one during the parse. IFCX acquires no
@@ -1014,8 +1014,8 @@ export function useIfcLoader() {
             setIfcDataStore(result.dataStore);
           }
           await finalizeModel(result.dataStore, result.geometryResult, result.schemaVersion, { loadPath: 'wasm' });
+          if (composed && useViewerStore.getState().models.get(modelId)?.ifcDataStore === result.dataStore) publishIfcxLayerStack(composed, modelId); // whenever the model registered
           if (isStale()) return;
-          if (composed) publishIfcxLayerStack(composed, modelId);
           captureModelLoaded({ format: 'ifcx', file_size_mb: Math.round(fileSizeMB * 100) / 100, load_target: target.kind, load_path: 'wasm', total_elapsed_ms: Math.round(performance.now() - totalStartTime), was_hidden: wasHidden() }, snapshotFromGeometry(fileSizeMB, result.geometryResult), trace);
           settleLoadUi(LOAD_COMPLETE);
           return;

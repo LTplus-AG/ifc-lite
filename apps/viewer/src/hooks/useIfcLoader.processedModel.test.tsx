@@ -491,3 +491,27 @@ for (const override of [undefined, '/host-processor']) {
     assert.deepEqual(servers, override ? [override, override] : ['/set-after-filing', '/changed-again']);
   });
 }
+
+// #12218 review: the single-model start view reported `failed` when a file the user opened replaced it.
+it('a processed start view replaced by a file the user opens is dropped, not failed', async () => {
+  stubWebGpu();
+  const { onStartView } = await import('@/lib/host-view/host-view-bridge');
+  const { buildTriangleGlb } = await import('@/test/triangle-glb.js');
+  const outcomes: unknown[] = [];
+  onStartView((outcome) => { outcomes.push(outcome); });
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  mock.method(IfcServerClient.prototype, 'parseParquet', async () => { await held; return stored(); });
+  try {
+    openProcessedModel({ sha256, bytes: 7_000_000, name: 'From the host.ifc' }, undefined,
+      { version: 1, camera: { projection: 'perspective', position: [20, -10, 6], direction: [-1, 0.5, -0.2], up: [0, 0, 1], fieldOfView: 50 } });
+    await act(async () => { root.render(<Probe fromUrl />); });
+    await act(async () => { await waitFor(() => isModelLoadPending(), 'the processed load started'); });
+    await act(async () => { await api!.loadFile(new File([buildTriangleGlb(3)], 'mine.glb'), { kind: 'primary' }); release(); });
+    await act(async () => { await waitFor(() => outcomes.length > 0, 'the start view settled'); });
+    assert.deepEqual(outcomes, [{ state: 'dropped' }]);
+  } finally {
+    release();
+    onStartView(null);
+  }
+});

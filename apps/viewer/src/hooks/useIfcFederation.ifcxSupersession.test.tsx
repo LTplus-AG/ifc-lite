@@ -273,7 +273,7 @@ it('#10591 a federated IFCX load keeps its layer stack and path map, with path I
   assert.equal(state.resolveGlobalIdFromModels(selected)?.modelId, model.id);
 });
 
-it('#12217 a composition during a running workflow is refused with an error, not an unhandled rejection', async () => {
+it('#12217 a composition during a running workflow is refused with an error card and a rejection, never read as a load', async () => {
   await act(async () => hookApi!.loadFederatedIfcx([ifcxFile('base.ifcx')]));
   const composed = [...useViewerStore.getState().models.keys()];
   assert.equal(composed.length, 1, 'precondition: a composed base to overlay');
@@ -286,7 +286,7 @@ it('#12217 a composition during a running workflow is refused with an error, not
     () => hookApi!.addIfcxOverlays([ifcxFile('overlay.ifcx')]),
   ]) {
     act(() => useViewerStore.getState().setError(null));
-    await act(async () => attempt());
+    await act(async () => assert.rejects(attempt(), /workflow is running/, 'an awaiting caller (a draft publish) must not read the refusal as a load'));
     const after = useViewerStore.getState();
     assert.match(after.error ?? '', /workflow is running/);
     assert.ok(after.lastLoadRetry, 'with a Retry for after the workflow');

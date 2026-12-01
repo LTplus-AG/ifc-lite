@@ -73,6 +73,7 @@ describe('federated IFCX composition id range (#12217)', { skip: !FIXTURES_AVAIL
     assert.equal(state.layerStack.length, 2, 'the Layers panel still lists both layers');
     assert.equal(state.layerStackModelId, composed.id, 'the stack belongs to the composed model');
     assert.equal(composed.sourceFile, undefined, 'the base file alone is not the composition\'s source');
+    assert.equal(composed.sourceFingerprint, undefined, 'nor its identity: stacks on one base reassign expressIds');
     assert.equal(composed.idOffset, 0);
     assert.ok(composed.maxExpressId > 0, 'the composition owns a parse range');
     const mesh = composed.geometryResult?.meshes[0];

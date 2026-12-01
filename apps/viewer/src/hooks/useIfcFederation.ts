@@ -80,11 +80,14 @@ export function useIfcFederation(
 
   const reportError = (message: string, code: string, retry: (() => void) | null) => // #5851: retry required
     showLoadError(setError, useViewerStore.getState().setLastLoadRetry, message, code, retry);
-  // A composition is a primary load, which a running workflow refuses: say so instead of rejecting a fire-and-forget call.
-  const refuseWhileWorkflowRuns = (retry: () => void): boolean => {
-    if (!isNativeWorkflowBusy()) return false;
-    reportError('A workflow is running; wait or cancel it first', 'workflow_busy', retry);
-    return true;
+  // A composition is a primary load, which a running workflow refuses. The
+  // error card covers fire-and-forget calls; the rejection stops an awaiting
+  // caller (a draft publish) from reading the refusal as a load and clearing edits.
+  const refuseWhileWorkflowRuns = (retry: () => Promise<void>): void => {
+    if (!isNativeWorkflowBusy()) return;
+    const message = 'A workflow is running; wait or cancel it first';
+    reportError(message, 'workflow_busy', () => { retry().catch((error: unknown) => console.warn('[useIfc] composition retry refused:', error)); });
+    throw new Error(message);
   };
 
   /**
@@ -376,10 +379,11 @@ export function useIfcFederation(
       if (index > 0) overlays.push({ buffer, name: file.name });
     }
 
-    if (refuseWhileWorkflowRuns(() => { void loadFederatedIfcx(files, beforePrimaryReset); })) return;
+    refuseWhileWorkflowRuns(() => loadFederatedIfcx(files, beforePrimaryReset));
     beforePrimaryReset?.();
     // Checked again where loadFile commits to replacing the scene, after its
-    // own reads; a refusal there rejects this call like the check above.
+    // own reads, so it must be a pure check; a refusal there rejects this call
+    // like the check above.
     let refusal: { error: unknown } | undefined;
     const guard = beforePrimaryReset && (() => {
       try { beforePrimaryReset(); } catch (error) { refusal = { error }; throw error; }
@@ -449,7 +453,7 @@ export function useIfcFederation(
     // overlay the WEAKEST layer, silently shadowed by the model it was
     // meant to override (#1717 V2).
     // Re-composing resets viewer state; see loadFederatedIfcx for why.
-    if (refuseWhileWorkflowRuns(() => { void addIfcxOverlays(files); })) return;
+    refuseWhileWorkflowRuns(() => addIfcxOverlays(files));
     await loadFile(base, { kind: 'primary' }, { ifcxOverlays: [...existingOverlays, ...newBuffers] });
   }, [loadFile]);
 

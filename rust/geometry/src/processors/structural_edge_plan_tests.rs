@@ -8,7 +8,7 @@ fn lower(source: String, id: u32) -> EdgePlan {
     let mut decoder = EntityDecoder::new(&source);
     let entity = decoder.decode_by_id(id).unwrap();
     IfcEdgeProcessor::new()
-        .lower(&entity, &mut decoder, TessellationQuality::Medium, None)
+        .lower(&entity, &mut decoder, TessellationQuality::Medium)
         .unwrap()
 }
 
@@ -43,7 +43,7 @@ fn owned_edge_preserves_cycle_and_bad_vertex_refusals() {
         let mut decoder = EntityDecoder::new(source);
         let entity = decoder.decode_by_id(1).unwrap();
         assert!(IfcEdgeProcessor::new()
-            .lower(&entity, &mut decoder, TessellationQuality::Medium, None)
+            .lower(&entity, &mut decoder, TessellationQuality::Medium)
             .is_err());
     }
 }

@@ -50,9 +50,8 @@ impl IfcEdgeProcessor {
         entity: &DecodedEntity,
         decoder: &mut EntityDecoder,
         quality: crate::TessellationQuality,
-        rtc_file_units: Option<(f64, f64, f64)>,
     ) -> Result<EdgePlan> {
-        lower_member_edge(entity, decoder, quality, rtc_file_units, None, TUBE_HALF_WIDTH_M)
+        lower_member_edge(entity, decoder, quality, None, None, TUBE_HALF_WIDTH_M)
     }
 }
 
@@ -112,7 +111,8 @@ impl GeometryProcessor for IfcEdgeProcessor {
         quality: crate::TessellationQuality, rtc_file_units: Option<(f64, f64, f64)>)
         -> Option<crate::Result<crate::program::OwnedConstructor>> {
         use crate::program::constructor::Constructor;
-        Some(self.lower(entity, decoder, quality, rtc_file_units).map(|plan| crate::program::OwnedConstructor::new(Constructor::Edge(plan))))
+        let plan = lower_member_edge(entity, decoder, quality, rtc_file_units, None, TUBE_HALF_WIDTH_M);
+        Some(plan.map(|plan| crate::program::OwnedConstructor::new(Constructor::Edge(plan))))
     }
 
     fn process(
@@ -122,7 +122,7 @@ impl GeometryProcessor for IfcEdgeProcessor {
         _schema: &IfcSchema,
         quality: crate::TessellationQuality,
     ) -> Result<Mesh> {
-        Ok(self.lower(entity, decoder, quality, None)?.evaluate())
+        Ok(self.lower(entity, decoder, quality)?.evaluate())
     }
 
     fn supported_types(&self) -> Vec<IfcType> {

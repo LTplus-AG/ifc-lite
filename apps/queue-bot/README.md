@@ -143,6 +143,55 @@ The failure policy that acts on these classes is C-5: reruns, the circuit breake
   - `failure.setup_steps` defaults to `Set up job`, `Set up runner`, `Initialize containers`;
   - `readiness.workflow_changes` defaults to `require_maintainer_confirm`, and `maintainers` defaults to `[]`. Both are set in `.github/queue-bot.yml`, which differs from build plan §4.1 only by these two keys.
 
+## Commands and Grok budgets (C-6, G-5)
+
+Added by the `feat/queue-bot-commands` PR; this section is that PR's own.
+
+### `/queue` commands (`src/core/commands.ts`, `src/core/plan-commands.ts`)
+
+`World.commands` holds the unprocessed `/queue` comments; `step` applies them first, oldest first, before the state machine runs. Every command that is not ignored gets exactly one `comment` action in reply.
+
+| Command | Where | Who | Effect |
+|---|---|---|---|
+| `/queue hold [reason]` · `/queue release` | PR | write | `label` action adds / removes `queue:hold`, also applied to this tick's PR copy |
+| `/queue priority hotfix\|high\|normal` | PR | write | `DoMemory.priorities` |
+| `/queue retry` | PR | write | Clears `ejectedHead` so an ejected head is rebuilt; a marked retry counts against `max_attempts_per_finding` per head |
+| `/queue decide <id> <verdict> [reason]` | PR (its own decisions) or control issue | write | Answers a pending decision; verdicts are checked per hook; late answers are ignored with a reply |
+| `/queue pause [reason]` · `/queue resume` | control issue | write | Manual pause (`source: grok` when marked) |
+| `/queue resume safety` | control issue | maintainer, unmarked | Lifts the safety pause and adopts `main` as it is now |
+| `/queue approve-workflows` | PR | maintainer, unmarked | Feeds `PrState.workflowApproval` at `Command.prHeadSha`; refused when that is not the current head |
+| `/queue train weekly\|hotfix` | control issue | write; `hotfix` maintainer, unmarked | `startTrain` |
+| `/queue status` | anywhere | anyone | Snapshot reply |
+
+- **What counts as a command.** A line that starts with `/queue`, outside fenced or indented code, inline code, block quotes and HTML comments. "please /queue force" mentions a command; it is not one and gets no reply. Only the first command line of a comment runs.
+- **Unknown verbs** (`merge`, `force`, `skip`, `bypass`, anything else) are rejected with the list of valid commands. There is no verb that merges.
+- **Marker.** A comment is Grok's when `Command.grokRun` is set *or* the body carries `<!-- grok-bot-run: <id> -->`. With the kill switch `on` or `unknown`, such commands are dropped with a reply, whatever the verb.
+- **Order of checks:** not a command → ignore; marked + kill switch → drop; malformed → reject; write permission (except `status`); location (global verbs only on the control issue, PR verbs only on a PR); maintainer-only verbs need `policy.maintainers` and no marker.
+- **Replies** never contain a line starting with `/queue` (`safeReply`), so the bot cannot read its own reply as a command. The GitHub layer should still skip the App's own comments.
+- **Report-only mode.** Label, pause, resume and train actions are shadowed as usual; replies still go out and say that the queue is not acting yet.
+- **Idempotency** (a comment applied twice after a restart) is the runtime's job (D-5 idempotency keys); `step` treats `World.commands` as unprocessed.
+
+### Grok budgets (`src/core/budgets.ts`)
+
+Counted from `PrState.grokCommits`: commits with a `Grok-Bot-Run:` trailer, plus an optional `Grok-Bot-Finding:` trailer, filled by the GitHub layer (`parseGrokTrailers` reads both). Limits come from policy `grok.*`; over means strictly more than the limit.
+
+| Budget | Counted as |
+|---|---|
+| `max_pushes_per_pr_per_day` | Grok commits in the last 24 h, rolling (commits, not pushes: conservative) |
+| `max_attempts_per_finding` | Distinct Grok runs per `Grok-Bot-Finding` value; commits without it count only towards the other two |
+| `max_concurrent_fixes` | PRs with a Grok commit in the last hour; the fixes that started last are held |
+
+Over budget, the PR gets `queue:hold` (shadowed in report-only mode) and one comment. While it stays over, the label is put back silently if removed. Only an unmarked `/queue release` by a writer lifts a budget hold; Grok commits up to that moment stop counting (`GrokMemory.budgetAcks`). A marked release is refused.
+
+### Stray refs
+
+The sweep also covers the staging namespace the tree builder uses: `queue/main/` → `queue-build/main/` (`stagingPrefix`). The staging ref of an active batch is kept. `World.queueRefs` must list both namespaces.
+
+### Data model additions
+
+- `Command.prHeadSha?` (head when the comment was made), `PrState.grokCommits?` (`GrokCommit[]`) and `DoMemory.grok?` (`GrokMemory`: budget holds, acks, retries) are optional, so worlds and stored memory without them still load.
+- New actions: `label` (mutating) and `comment` (not mutating).
+
 ## Not yet covered
 
 - Batches with more than one PR (C-8). `recordMerge` handles a partly merged batch, but `plan` would rebuild it, which is safe but wasteful.

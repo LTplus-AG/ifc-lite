@@ -1222,9 +1222,11 @@ resolver. Each of these states a code:
 
 A code spelled in `Name` (an EPSG identifier, URN or URL) wins: if another place states a
 different one, for example `Name 'EPSG:2056'` with `MapProjection 'EPSG'` and `MapZone '21781'`,
-EPSG:2056 is claimed and a warning names the other code and where it was read. Without one, every
-place that states a code must state the same one; if two disagree, for example `MapZone '2056'`
-with an `IfcWellKnownText` saying 21781, no CRS is claimed and the warning names both. A label that is
+EPSG:2056 is claimed, and CityJSON and the GeoParquet footprints warn with the other code and where
+it was read (the LandXML export has no warnings and writes the Name's code). Without one, every
+place that states a code must state the same one; if two disagree, for example `MapProjection
+'EPSG'` with `MapZone '2056'` and an `IfcWellKnownText` saying 21781, no CRS is claimed and the
+warning names both. A label that is
 none of the above, such as `NC83` on its own, is not looked up, and a UTM zone with no hemisphere,
 a latitude band (`32U`) or another datum (`NAD83(2011)`) states nothing. When the code is not
 spelled out in `Name`, a warning says where it was read.

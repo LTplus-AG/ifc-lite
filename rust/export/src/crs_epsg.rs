@@ -7,9 +7,11 @@
 //! OGC URN or URL; `MapProjection 'EPSG'` with the code in `MapZone` (Bentley
 //! OpenRoads writes `Name 'NC83'` that way); a UTM projection, zone and datum;
 //! an EPSG CRS name; or an IFC4X3 `IfcWellKnownText`. Each place that states a
-//! code is read on its own. They must agree: two different codes leave the
-//! CRS unresolved with both named, never one picked. Nothing is guessed from a
-//! label such as `NC83` that is not itself an EPSG name.
+//! code is read on its own. A code the Name spells (`EPSG:2056`, a URN or
+//! URL) wins, and every other place stating another code is reported in
+//! `Epsg::overruled`. Without one, they must agree: two different codes leave
+//! the CRS unresolved with both named, never one picked. Nothing is guessed
+//! from a label such as `NC83` that is not itself an EPSG name.
 
 /// The CRS attributes the code is read from, trimmed, blank as `None`.
 #[derive(Debug, Clone, Default, PartialEq)]

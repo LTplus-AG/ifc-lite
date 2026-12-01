@@ -47,7 +47,7 @@ jobs:
       (github.event_name == 'pull_request_review' &&
       github.event.pull_request.head.repo.full_name == github.repository) ||
       (github.event.workflow_run.event == 'pull_request' &&
-      !startsWith(github.event.workflow_run.head_branch, 'mergify/merge-queue/') &&
+      !(startsWith(github.event.workflow_run.head_branch, 'mergify/merge-queue/') || startsWith(github.event.workflow_run.head_branch, 'queue/')) &&
       (github.event.workflow_run.name == 'Claude review' ||
       github.event.workflow_run.head_repository.full_name != github.repository))
     runs-on: ubuntu-latest

@@ -173,7 +173,7 @@ jobs:
       # The lane step is continue-on-error; if it writes nothing, the head ref
       # (ci-pr-lane.mjs BATCH_BRANCH_PREFIX) still marks a batch, so a crash
       # there cannot skip the queue-only lanes.
-      batch: ${{ steps.lane.outputs.batch || (startsWith(github.head_ref, 'mergify/merge-queue/') && 'true' || 'false') }}
+      batch: ${{ steps.lane.outputs.batch || ((startsWith(github.head_ref, 'mergify/merge-queue/') || startsWith(github.head_ref, 'queue/')) && 'true' || 'false') }}
       # On a batch, `false` only when its diff touches none of the native
       # adapter's trigger paths; anything else (empty included) runs it.
       native_adapter: ${{ steps.nativeadapter.outputs.native_adapter }}
@@ -202,13 +202,20 @@ jobs:
       # changesets, and Release runs once per push, on its tip. So a push that
       # carries a Version Packages commit AND a pending changeset publishes
       # nothing: a stale version PR squashed onto a main that gained a
-      # changeset since its last refresh, or a changeset entry landing in the
-      # same queue push as the version PR (up to five entries land at once).
+      # changeset since its last refresh, or a version commit landing with a
+      # changeset it did not consume.
       #
       # The base is therefore the start of what can land in ONE push: on
       # merge_group the CURRENT main tip, fetched here (entries ahead of this
       # one are not on main yet and may land with it); on push, the commit
-      # main moved from; on a PR, the merge ref's parent. A failing entry is
+      # main moved from; on a PR, the merge ref's parent. EXCEPT on a queue
+      # PR (`mergify/merge-queue/*`, `queue/*`): Mergify lands ONE entry per
+      # push, so the base is the entries stacked ahead of this one, the
+      # queue head's first parent (`--queue-ref`; see the script header: all
+      # 51 queue failures of 2026-11-24..12-01 were an ordinary changeset PR
+      # stacked behind the version PR, none a hazard). These prefixes match
+      # QUEUE_REF_PREFIXES in the script; a miss leaves `<head>^1` unfetched
+      # and the script exits 2, the closed direction. A failing entry is
       # kicked from the queue, and a failing PR cannot be queued (the
       # aggregate is required).
       #
@@ -229,7 +236,10 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
+          QUEUE=()
           case "${EVENT}" in
             merge_group)
               git fetch --no-tags --depth=1 origin refs/heads/main
@@ -238,13 +248,18 @@ jobs:
               git fetch --no-tags --depth=1 origin "${BEFORE}"
               BASE="${BEFORE}"; CONTEXT=push ;;
             *)
-              BASE=HEAD~1; CONTEXT=merge ;;
+              BASE=HEAD~1; CONTEXT=merge
+              case "${HEAD_REF}" in
+                mergify/merge-queue/*|queue/*)
+                  git fetch --no-tags --depth=2 origin "${HEAD_SHA}"
+                  QUEUE=(--queue-ref "${HEAD_REF}" --queue-head "${HEAD_SHA}") ;;
+              esac ;;
           esac
           if [ "${EVENT}" = push ]; then
             node scripts/check-release-late-changesets.mjs --context "${CONTEXT}" --base "${BASE}" \
               || echo "Late-changeset gate reported on push (annotation above); not failing 'changes' so the lanes still run."
           else
-            node scripts/check-release-late-changesets.mjs --context "${CONTEXT}" --base "${BASE}"
+            node scripts/check-release-late-changesets.mjs --context "${CONTEXT}" --base "${BASE}" "${QUEUE[@]}"
           fi
       # PRE-MERGE PUBLISH GUARDS (scripts/check-publish-guards.mjs): a published
       # package with a `catalog:` spec pnpm-workspace.yaml cannot resolve
@@ -360,7 +375,7 @@ jobs:
       # skips and the aggregate replays the recorded verdict. Mergify rewrites a batch
       # PR's body on every status change, and without this gate each rewrite re-ran
       # the whole suite on the same head (draft #9664: 3 full runs, 2 h to merge).
-      - if: (github.event_name == 'merge_group' || (steps.lane.outputs.batch == 'true' || startsWith(github.head_ref, 'mergify/merge-queue/'))) && steps.noop.outputs.noop != 'true'
+      - if: (github.event_name == 'merge_group' || (steps.lane.outputs.batch == 'true' || (startsWith(github.head_ref, 'mergify/merge-queue/') || startsWith(github.head_ref, 'queue/')))) && steps.noop.outputs.noop != 'true'
         id: all
         run: for k in rust frontend geometry python plato docs agents_md license_headers perf_ratchet; do echo "$k=true" >> "$GITHUB_OUTPUT"; done
       # THE NATIVE ADAPTER ON A BATCH. The SMLib lane (geometry-platform.yml)
@@ -370,7 +385,7 @@ jobs:
       # skips only on an explicit `false`, so a crash here runs the lane.
       - name: Decide whether this batch runs the native adapter
         id: nativeadapter
-        if: (steps.lane.outputs.batch == 'true' || startsWith(github.head_ref, 'mergify/merge-queue/')) && steps.noop.outputs.noop != 'true'
+        if: (steps.lane.outputs.batch == 'true' || (startsWith(github.head_ref, 'mergify/merge-queue/') || startsWith(github.head_ref, 'queue/'))) && steps.noop.outputs.noop != 'true'
         continue-on-error: true
         run: node scripts/check-native-adapter-triggers.mjs --batch-decide
       # NATIVE ADAPTER VERDICT REUSE (#12012). With NATIVE_ADAPTER_REUSE=on or
@@ -380,7 +395,7 @@ jobs:
       # and no hash means no reuse: the adapter then runs as before.
       - name: Hash the native adapter's inputs
         id: nativeinputs
-        if: (vars.NATIVE_ADAPTER_REUSE == 'on' || vars.NATIVE_ADAPTER_REUSE == 'shadow') && (steps.lane.outputs.batch == 'true' || startsWith(github.head_ref, 'mergify/merge-queue/')) && steps.noop.outputs.noop != 'true' && steps.nativeadapter.outputs.native_adapter != 'false'
+        if: (vars.NATIVE_ADAPTER_REUSE == 'on' || vars.NATIVE_ADAPTER_REUSE == 'shadow') && (steps.lane.outputs.batch == 'true' || (startsWith(github.head_ref, 'mergify/merge-queue/') || startsWith(github.head_ref, 'queue/'))) && steps.noop.outputs.noop != 'true' && steps.nativeadapter.outputs.native_adapter != 'false'
         continue-on-error: true
         run: node scripts/native-adapter-reuse.mjs --hash
       - name: Upload the native adapter's input hash
@@ -393,7 +408,7 @@ jobs:
           retention-days: 3
           if-no-files-found: error
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
-        if: github.event_name != 'merge_group' && !(steps.lane.outputs.batch == 'true' || startsWith(github.head_ref, 'mergify/merge-queue/')) && steps.noop.outputs.noop != 'true' && steps.release.outputs.lane != 'lean'
+        if: github.event_name != 'merge_group' && !(steps.lane.outputs.batch == 'true' || (startsWith(github.head_ref, 'mergify/merge-queue/') || startsWith(github.head_ref, 'queue/'))) && steps.noop.outputs.noop != 'true' && steps.release.outputs.lane != 'lean'
         id: filter
         with:
           filters: |
@@ -791,7 +806,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           # The same expressions as this job's `outputs:` above.
           LANE: ${{ steps.lane.outputs.lane || 'full' }}
-          BATCH: ${{ steps.lane.outputs.batch || (startsWith(github.head_ref, 'mergify/merge-queue/') && 'true' || 'false') }}
+          BATCH: ${{ steps.lane.outputs.batch || ((startsWith(github.head_ref, 'mergify/merge-queue/') || startsWith(github.head_ref, 'queue/')) && 'true' || 'false') }}
           NOOP: ${{ steps.noop.outputs.noop || 'false' }}
           FRONTEND: ${{ steps.all.outputs.frontend || steps.filter.outputs.frontend }}
           RUST: ${{ steps.all.outputs.rust || steps.filter.outputs.rust }}
@@ -994,7 +1009,7 @@ jobs:
       - name: Verify committed wasm types are in sync
         if: needs.changes.outputs.wasm_prebuilt != 'true'
         run: |
-          dts="packages/wasm/pkg/ifc-lite.d.ts packages/wasm/pkg-diff/ifc-lite-diff.d.ts packages/wasm/pkg-rhino/ifc-lite-rhino.d.ts"
+          dts="packages/wasm/pkg/ifc-lite.d.ts packages/wasm/pkg-diff/ifc-lite-diff.d.ts packages/wasm/pkg-rhino/ifc-lite-rhino.d.ts packages/wasm/pkg-geoparquet/ifc-lite-geoparquet.d.ts"
           if ! git diff --quiet -- $dts; then
             echo "::error::Committed wasm types are out of sync with the Rust source. Run 'bash scripts/build-wasm.sh' and commit the regenerated declarations shown below ($dts)."
             git diff -- $dts
@@ -1116,13 +1131,14 @@ jobs:
           name: build-output
           # Downstream packed-package checks, actual-WASM diff tests and the
           # CLI/MCP .3dm export need the geometry runtime and the independent
-          # diff and Rhino payloads.
+          # diff, Rhino and GeoParquet payloads.
           path: |
             packages/*/dist
             packages/*/wasm
             packages/*/pkg
             packages/*/pkg-diff
             packages/*/pkg-rhino
+            packages/*/pkg-geoparquet
           retention-days: 1
           if-no-files-found: error
 
@@ -2015,6 +2031,10 @@ jobs:
         run: node scripts/check-float-sort-comparators.mjs
       - name: Check for new raw entity enumeration
         run: node scripts/check-raw-entity-enumeration.mjs
+      - name: Check viewer parser calls stay on the single load path
+        run: node scripts/check-single-load-path.mjs
+      - name: Check for hand-rolled federation id arithmetic
+        run: node scripts/check-federation-id-math.mjs
       - name: Check perf-flag registry and global-read ratchet
         run: node scripts/check-perf-flags.mjs
       # AGENTS.md has asked for TypeScript modules under ~400 lines since long
@@ -2040,6 +2060,10 @@ jobs:
       # Totals ratchet down as styling migrates to tokens and primitives.
       - name: Check UI style drift ratchet
         run: node scripts/check-ui-drift.mjs
+      # #12211: `as any` and `@ts-ignore` are banned outright; `as unknown as`,
+      # written `any` and error-swallowing catches are totals that may only fall.
+      - name: Check TypeScript escape-hatch ratchet
+        run: node scripts/check-ts-escape-hatches.mjs
       - name: Check for hardcoded viewer UI literals
         run: node scripts/check-i18n-literals.mjs
       # Five favicon variants sat in apps/viewer/public unreferenced for
@@ -2447,12 +2471,13 @@ jobs:
             scripts/check-collab-room-model-target.test.mjs \
             scripts/check-css-vars.test.mjs \
             scripts/check-csv-escaper-copies.test.mjs \
+            scripts/check-federation-id-math.test.mjs \
             scripts/check-float-sort-comparators.test.mjs \
             scripts/check-i18n-literals.test.mjs \
             scripts/check-icon-button-adoption.test.mjs \
             scripts/check-isolate-expansion-routing.test.mjs \
-            scripts/check-jsx-a11y.test.mjs \
             scripts/check-lint-ran.test.mjs \
+            scripts/check-lint-ratchets.test.mjs \
             scripts/check-loader-hook-specifier-match.test.mjs \
             scripts/check-module-size.test.mjs \
             scripts/check-operation-refusals.test.mjs \
@@ -4525,7 +4550,7 @@ jobs:
       # The advisory reader checks each producer's attempt sidecar before use.
       - name: Base-stale verdict (advisory)
         id: base-stale
-        if: ${{ !cancelled() && github.event_name == 'pull_request' && github.base_ref == 'main' && !startsWith(github.head_ref, 'mergify/merge-queue/') }}
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && github.base_ref == 'main' && !(startsWith(github.head_ref, 'mergify/merge-queue/') || startsWith(github.head_ref, 'queue/')) }}
         continue-on-error: true
         timeout-minutes: 3
         env:

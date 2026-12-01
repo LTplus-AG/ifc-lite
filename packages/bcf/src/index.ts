@@ -95,6 +95,7 @@ export type {
 } from './ids-reporter.js';
 export { createBCFFromIDSReport } from './ids-reporter.js';
 export { fillMissingSnapshots, isPlaceholderSnapshot, placeholderSnapshotPng } from './placeholder-snapshot.js';
+export { namesAuthor } from './author.js';
 
 // ============================================================================
 // Convenience functions
@@ -102,6 +103,7 @@ export { fillMissingSnapshots, isPlaceholderSnapshot, placeholderSnapshotPng } f
 
 import type { BCFProject, BCFTopic, BCFComment, BCFViewpoint } from './types.js';
 import { generateIfcGuid, generateUuid } from '@ifc-lite/encoding';
+import { namesAuthor } from './author.js';
 
 /**
  * Create a new empty BCF project
@@ -117,6 +119,10 @@ export function createBCFProject(options?: {
     topics: new Map(),
   };
 }
+
+/** A blank author names nobody: record the default author instead. */
+const DEFAULT_AUTHOR = 'ifc-lite';
+const authorOrDefault = (author: string): string => (namesAuthor(author) ? author : DEFAULT_AUTHOR);
 
 /**
  * Create a new BCF topic
@@ -140,7 +146,7 @@ export function createBCFTopic(options: {
     topicStatus: options.topicStatus ?? 'Open',
     priority: options.priority,
     creationDate: new Date().toISOString(),
-    creationAuthor: options.author,
+    creationAuthor: authorOrDefault(options.author),
     assignedTo: options.assignedTo,
     dueDate: options.dueDate,
     labels: options.labels,
@@ -160,7 +166,7 @@ export function createBCFComment(options: {
   return {
     guid: generateUuid(),
     date: new Date().toISOString(),
-    author: options.author,
+    author: authorOrDefault(options.author),
     comment: options.comment,
     viewpointGuid: options.viewpointGuid,
   };
@@ -199,7 +205,7 @@ export function updateTopicStatus(
 ): void {
   topic.topicStatus = status;
   topic.modifiedDate = new Date().toISOString();
-  topic.modifiedAuthor = modifiedAuthor;
+  topic.modifiedAuthor = authorOrDefault(modifiedAuthor);
 }
 
 /**

@@ -447,7 +447,7 @@ test('compare CLI: identical passes; drift fails only with --strict in mode on',
     recordOutputs(root, 'k');
     const shadow = cli(root, ['compare', '--strict'], { WASM_CACHE_MODE: 'shadow', RUNNER_TEMP: temp });
     assert.equal(shadow.status, 0);
-    assert.match(shadow.stdout, /::warning title=WASM build cache drift::11 file\(s\)/);
+    assert.match(shadow.stdout, new RegExp(`::warning title=WASM build cache drift::${REQUIRED_OUTPUTS.length} file\\(s\\)`));
     const lenient = cli(root, ['compare'], { WASM_CACHE_MODE: 'on', RUNNER_TEMP: temp });
     assert.equal(lenient.status, 0);
     assert.match(lenient.stdout, /::error title=WASM build cache drift::/);

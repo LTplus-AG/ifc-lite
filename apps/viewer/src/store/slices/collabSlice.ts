@@ -579,7 +579,6 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
         token,
       });
     } catch (err) {
-      // eslint-disable-next-line no-console
       console.error('[collab] failed to start session:', err);
       // `collabRoomId` / `collabRole` / `collabSelfToken` were set synchronously
       // above, before any session existed, so a UI reading "collabRoomId is set"
@@ -722,7 +721,6 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
         // A Leave before the room synced disposes the session, so its
         // `whenSynced` rejects here; the join is over, not failed.
         if (!current()) return;
-        // eslint-disable-next-line no-console
         console.error('[collab] model reconstruction failed:', err);
       }
     }
@@ -832,7 +830,6 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
         }
       }
     } catch (err) {
-      // eslint-disable-next-line no-console
       console.error('[collab] annotation sync setup failed:', err);
     }
 
@@ -859,7 +856,6 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
       try {
         committed.dispose();
       } catch (err) {
-        // eslint-disable-next-line no-console
         console.error('[collab] error disposing session:', err);
       }
     }
@@ -909,7 +905,6 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
       const { revokeRoomToken } = await import('@/lib/collab/share-link');
       return await revokeRoomToken(shareToken, adminToken);
     } catch (err) {
-      // eslint-disable-next-line no-console
       console.error('[collab] revoke link failed:', err);
       return false;
     }
@@ -923,7 +918,6 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
       const { kickRoomPeer } = await import('@/lib/collab/share-link');
       return await kickRoomPeer(roomId, clientId, adminToken);
     } catch (err) {
-      // eslint-disable-next-line no-console
       console.error('[collab] kick peer failed:', err);
       return false;
     }
@@ -1128,7 +1122,6 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
           const report = await seedGeometryToRoom(geom, session, blobStore, [mesh], () => path);
           if (!attempt.live) return;
           if (report.seeded === 0) {
-            // eslint-disable-next-line no-console
             console.error('[collab] mirror create geometry failed:', report);
             set({ collabGeometryNotice: 'The new element could not be shared with the room.' });
           }
@@ -1136,7 +1129,6 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
           // Retiring the attempt disposes its session and blob store, which is
           // usually what threw here; that is the user leaving, not a failure.
           if (!attempt.live) return;
-          // eslint-disable-next-line no-console
           console.error('[collab] mirror create geometry failed:', err);
           set({ collabGeometryNotice: 'The new element could not be shared with the room.' });
         }
@@ -1170,13 +1162,11 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
         });
         if (!attempt.live) return;
         if (report.seeded === 0) {
-          // eslint-disable-next-line no-console
           console.error('[collab] mirror resize geometry failed:', report);
           set({ collabGeometryNotice: 'The updated geometry could not be shared with the room.' });
         }
       } catch (err) {
         if (!attempt.live) return; // see mirrorEntityCreate
-        // eslint-disable-next-line no-console
         console.error('[collab] mirror resize geometry failed:', err);
         set({ collabGeometryNotice: 'The updated geometry could not be shared with the room.' });
       }

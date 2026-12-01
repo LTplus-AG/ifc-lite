@@ -109,7 +109,6 @@ export class HttpTransport {
       // Surface unhandled rejections via console.error rather than crashing
       // the process — one bad request must not take down the worker.
       this.handle(req, res).catch((err) => {
-        // eslint-disable-next-line no-console
         console.error('[ifc-lite-mcp http] unhandled', err);
         if (!res.writableEnded) {
           res.statusCode = 500;

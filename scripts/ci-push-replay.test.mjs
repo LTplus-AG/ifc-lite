@@ -181,6 +181,9 @@ test('only a green batch run of this repository proves a push', () => {
     { event: 'push' },
     { path: '.github/workflows/benchmark.yml' },
     { head_branch: 'feature/merge-queue' },
+    // A human same-repo PR from a `queue/` branch is not a batch: the queue bot opens no PRs.
+    { head_branch: 'queue/main/42' },
+    { head_branch: 'Queue/x' },
     { head_repository: { full_name: 'attacker/ifc-lite' } },
     { head_repository: undefined },
   ]) {

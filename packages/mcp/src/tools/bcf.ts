@@ -35,6 +35,9 @@ import { DESTRUCTIVE, DESTRUCTIVE_NOT_IDEMPOTENT, EDIT, FILE_WRITE, READ_ONLY } 
 // its own server, so this naturally scopes per-session.
 const projectStore = new WeakMap<object, BCFProject>();
 
+/** A blank author ('' or whitespace) names nobody, so the schema refuses it. */
+const NAMED_AUTHOR = { type: 'string', default: 'ifc-lite-mcp', pattern: '\\S' } as const;
+
 function getProject(scopeKey: object): BCFProject {
   let p = projectStore.get(scopeKey);
   if (!p) {
@@ -85,7 +88,7 @@ const bcfTopicCreate: Tool = {
     properties: {
       title: { type: 'string' },
       description: { type: 'string' },
-      author: { type: 'string', default: 'ifc-lite-mcp' },
+      author: NAMED_AUTHOR,
       type: { type: 'string', default: 'Issue' },
       status: { type: 'string', default: 'Open' },
       priority: { type: 'string' },
@@ -123,7 +126,7 @@ const bcfTopicUpdate: Tool = {
       status: { type: 'string' },
       priority: { type: 'string' },
       comment: { type: 'string' },
-      modified_by: { type: 'string', default: 'ifc-lite-mcp' },
+      modified_by: NAMED_AUTHOR,
     },
     required: ['guid'],
     additionalProperties: false,
@@ -153,7 +156,7 @@ const bcfTopicClose: Tool = {
     type: 'object',
     properties: {
       guid: { type: 'string' },
-      modified_by: { type: 'string', default: 'ifc-lite-mcp' },
+      modified_by: NAMED_AUTHOR,
     },
     required: ['guid'],
     additionalProperties: false,

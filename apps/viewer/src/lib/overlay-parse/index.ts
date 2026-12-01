@@ -237,13 +237,11 @@ async function dispatch(
       active.postMessage(request);
     });
     if (!response.ok) {
-      // eslint-disable-next-line no-console
       console.warn(`[overlay-parse] ${kind} failed:`, response.error);
       return null;
     }
     return response;
   } catch (error) {
-    // eslint-disable-next-line no-console
     console.warn(`[overlay-parse] ${kind} could not start:`, error);
     return null;
   } finally {

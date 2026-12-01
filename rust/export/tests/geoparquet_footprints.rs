@@ -93,6 +93,9 @@ fn bridge_footprints_are_ogc_valid_in_map_coordinates() {
     assert_eq!(meta["footprints"]["crs"], "EPSG:32760");
     assert!(rows.len() > 40, "{} footprints", rows.len());
     assert!(rows.iter().any(|(id, _)| *id == 156), "the railing");
+    // Both one-part and multi-part outlines, and `parse_wkb` took each as
+    // a MultiPolygon: the column has one geometry type.
+    assert!(rows.iter().any(|(_, p)| p.len() == 1) && rows.iter().any(|(_, p)| p.len() > 1));
     for (id, polys) in &rows {
         // Map coordinates: the conversion's eastings and northings, not the
         // model's local metres.

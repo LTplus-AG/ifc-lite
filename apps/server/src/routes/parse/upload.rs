@@ -243,25 +243,31 @@ fn unwrap_ifczip(
 
 /// How far into a decoded upload [`refuse_non_step`] looks for the signature.
 /// It runs on the async worker, so it reads a prefix, never the whole file.
-/// The browser reads 256 bytes; this is wider so a long exporter comment
-/// before the signature does not refuse a file the parser would read.
 const SIGNATURE_WINDOW: usize = 64 * 1024;
 
-/// Refuse a decoded upload that is not IFC-SPF. The rule is the CLI's and
-/// browser's signature check (`validateStepInput` in
-/// `packages/parser/src/parse-model.ts`, complete-envelope mode): after an
-/// optional UTF-8 BOM and any STEP trivia, `ISO-10303-21`, trivia, `;`, read
-/// from a wider window than their 256 bytes. Their footer and DATA checks are
-/// not applied. Nothing here reads another format.
+/// Refuse a decoded upload that is not IFC-SPF. Nothing here reads another
+/// format: parsed as STEP it is an empty model. The identifier is matched as
+/// the viewer's admission matches it (`STEP_MARKER` in
+/// `apps/viewer/src/hooks/ingest/nonModelContent.ts`: `ISO`, an optional
+/// hyphen or space, `10303-21`, any case), since the viewer sends what it
+/// admits here. Before it may come an optional UTF-8 BOM and STEP trivia.
+///
+/// Only a window that DECIDES is refused: when leading trivia runs past
+/// [`SIGNATURE_WINDOW`] (a long exporter comment), the upload goes on to the
+/// parser, as it always did.
 fn refuse_non_step(model: &[u8]) -> Result<(), ApiError> {
-    const SIGNATURE: &[u8] = b"ISO-10303-21";
     let head = &model[..model.len().min(SIGNATURE_WINDOW)];
-    let body = head.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(head);
-    let is_step = skip_step_trivia(body, 0)
-        .filter(|&at| body[at..].starts_with(SIGNATURE))
-        .and_then(|at| skip_step_trivia(body, at + SIGNATURE.len()))
-        .is_some_and(|at| body.get(at) == Some(&b';'));
-    if is_step {
+    let undecided_at_edge = model.len() > SIGNATURE_WINDOW;
+    let head = head.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(head);
+    let accepted = match skip_step_trivia(head, 0) {
+        // An unclosed comment: STEP if the window was cut, else not.
+        None => undecided_at_edge,
+        Some(at) => {
+            let rest = &head[at..];
+            is_step_identifier(rest) || (undecided_at_edge && rest.len() < b"ISO 10303-21".len())
+        }
+    };
+    if accepted {
         return Ok(());
     }
     tracing::warn!(size = model.len(), "Refusing an upload that is not IFC-SPF");
@@ -270,6 +276,18 @@ fn refuse_non_step(model: &[u8]) -> Result<(), ApiError> {
          ifcXML and other formats are not supported; export the model as .ifc."
             .into(),
     ))
+}
+
+/// `ISO-10303-21`, `ISO 10303-21` or `ISO10303-21`, in any case.
+fn is_step_identifier(bytes: &[u8]) -> bool {
+    if !bytes.get(..3).is_some_and(|iso| iso.eq_ignore_ascii_case(b"ISO")) {
+        return false;
+    }
+    let rest = match bytes[3..] {
+        [b'-' | b' ', ref rest @ ..] => rest,
+        ref rest => rest,
+    };
+    rest.get(..8).is_some_and(|id| id.eq_ignore_ascii_case(b"10303-21"))
 }
 
 #[cfg(test)]

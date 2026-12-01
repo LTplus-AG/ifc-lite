@@ -68,7 +68,7 @@ async fn every_upload_route_refuses_input_that_is_not_step() {
 #[tokio::test]
 async fn every_upload_route_still_parses_step_however_it_arrives() {
     let state = test_state("non-step-accepted").await;
-    let cases: [(&str, Vec<u8>); 4] = [
+    let cases: [(&str, Vec<u8>); 7] = [
         ("plain STEP", FIXTURE.as_bytes().to_vec()),
         ("gzipped STEP", gzip(FIXTURE.as_bytes())),
         ("STEP in an .ifcZIP", ifczip(FIXTURE.as_bytes())),
@@ -76,6 +76,11 @@ async fn every_upload_route_still_parses_step_however_it_arrives() {
             "STEP behind a BOM, whitespace and a comment",
             format!("\u{feff}\r\n\t /* exporter banner */\n{FIXTURE}").into_bytes(),
         ),
+        // The viewer admits these spellings (`STEP_MARKER`) and sends them here.
+        ("spaced, lowercase identifier", FIXTURE.replacen("ISO-10303-21", "iso 10303-21", 1).into_bytes()),
+        ("unhyphenated identifier", FIXTURE.replacen("ISO-10303-21", "ISO10303-21", 1).into_bytes()),
+        // Leading trivia past the window is undecided, so the parser decides.
+        ("comment past the window", format!("/* {} */\n{FIXTURE}", "x".repeat(70 * 1024)).into_bytes()),
     ];
     for uri in UPLOAD_ROUTES {
         for (label, content) in &cases {

@@ -45,9 +45,7 @@ import {
   canUnifyByGlobalId, canUnifyEmittedRecord,
   isRootedType, isRelationshipType,
   mintUniqueGuid,
-  readLeadingGuid,
-  replaceGlobalId,
-  readLocalGuids,
+  readLeadingGuid, replaceGlobalId, readLocalGuids,
 } from './merged-guid.js';
 import {
   planEmptyContainerDrops,

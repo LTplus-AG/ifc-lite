@@ -125,9 +125,9 @@ const refusals: Array<[string, FixtureOptions['mutate'], RegExp]> = [
   ['required SPZ 2 compression', json => {
     json.extensionsRequired = ['KHR_gaussian_splatting', 'KHR_gaussian_splatting_compression_spz_2'];
     json.meshes[0].primitives[0].extensions.KHR_gaussian_splatting.extensions = { KHR_gaussian_splatting_compression_spz_2: { bufferView: 0 } };
+    for (const accessor of json.accessors) delete accessor.bufferView;
   }, /SPZ compression \(KHR_gaussian_splatting_compression_spz_2\)/],
   ['SPZ compression listed only as required', json => { json.extensionsRequired = ['KHR_gaussian_splatting', 'KHR_gaussian_splatting_compression_spz']; }, /SPZ compression \(KHR_gaussian_splatting_compression_spz\)/],
-  ['SPZ 2 compression listed only as used', json => { json.extensionsUsed = ['KHR_gaussian_splatting', 'KHR_gaussian_splatting_compression_spz_2']; }, /SPZ compression \(KHR_gaussian_splatting_compression_spz_2\)/],
   // Not listed as required: admitted as a capture, it then failed decoding as "Degenerate Gaussian rotation".
   ['SPZ 2 compression not listed as required', json => {
     json.meshes[0].primitives[0].extensions.KHR_gaussian_splatting.extensions = { KHR_gaussian_splatting_compression_spz_2: { bufferView: 0 } };

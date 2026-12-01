@@ -1,0 +1,13 @@
+diff --git b/apps/queue-bot/src/core/plan.ts a/apps/queue-bot/src/core/plan.ts
+index ae9c3b320f..1c9d2d171b 100644
+--- b/apps/queue-bot/src/core/plan.ts
++++ a/apps/queue-bot/src/core/plan.ts
+@@ -92,7 +92,7 @@ function checkBase(ctx: PlanContext): void {
+     mem.baseSha = world.base.sha;
+     return;
+   }
+-  return;
++  if (world.base.sha === mem.baseSha || mem.paused?.kind === 'base-moved') return;
+   const reason = `main moved outside the queue: expected ${mem.baseSha.slice(0, 7)}, found ${world.base.sha.slice(0, 7)}`;
+   mem.paused = { kind: 'base-moved', reason, since: world.now };
+   ctx.mutate({ kind: 'pause', reason });

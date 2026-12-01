@@ -34,6 +34,13 @@ export function modelSource(model: SourceFields): ModelSource {
   return { kind: 'ifc', schema: model.schemaVersion };
 }
 
+/** The translation key naming what kind of model this is ("IFC Model", "Source Model", "Loading model", "Model"). */
+export function modelKindLabelKey(source: ModelSource) {
+  return source.kind === 'ifc' ? 'properties.modelMetadata.ifcModel' as const
+    : source.kind === 'source' ? 'properties.modelMetadata.sourceModel' as const
+      : source.loading ? 'properties.modelMetadata.loadingModel' as const : 'properties.modelMetadata.unknownModel' as const;
+}
+
 /** The short tag a model list shows after a name ("IFC2X3", "GLB"), or null when the format is unknown. */
 export function modelSourceTag(model: SourceFields): string | null {
   const source = modelSource(model);

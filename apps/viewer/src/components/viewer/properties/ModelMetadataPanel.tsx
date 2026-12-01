@@ -37,7 +37,7 @@ import { useLoadWindowHold } from '@/hooks/loadWindow';
 import { isModelStreaming } from '@/lib/streaming-refresh';
 import { TriangleCountRow } from './TriangleCountRow';
 import { GaussianCaptureMetadataPanel } from './GaussianCaptureMetadataPanel';
-import { modelSource, modelSourceTag } from '@/lib/model-source-format';
+import { modelKindLabelKey, modelSource, modelSourceTag } from '@/lib/model-source-format';
 
 /** Model metadata. A Gaussian capture is a different component type, so
  * switching between it and an IFC model remounts rather than reorders hooks. */
@@ -207,8 +207,7 @@ function IfcModelMetadataPanel({ model }: { model: FederatedModel }) {
         </h3>
         <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-2xs text-muted-foreground">
           <FileBox className="h-3 w-3 shrink-0" />
-          <span className="truncate">{t(source.kind === 'ifc' ? 'properties.modelMetadata.ifcModel' : source.kind === 'source' ? 'properties.modelMetadata.sourceModel'
-            : source.loading ? 'properties.modelMetadata.loadingModel' : 'properties.modelMetadata.unknownModel')}</span>
+          <span className="truncate">{t(modelKindLabelKey(source))}</span>
           {sourceTag && <>
             <span aria-hidden="true">·</span>
             <span className="shrink-0 font-mono">{sourceTag}</span>

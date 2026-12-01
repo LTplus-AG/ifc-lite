@@ -110,6 +110,7 @@ interface RecordedCall {
   xAxisAbscissa: number | undefined;
   xAxisOrdinate: number | undefined;
   altitudeMode: KmzAltitudeMode | undefined;
+  name: string | undefined;
 }
 
 /** A stub `GeometryProcessor` slice that records the placement it was driven with. */
@@ -117,8 +118,8 @@ function makeStub() {
   const calls: RecordedCall[] = [];
   const gp: KmzProcessor = {
     async init() {},
-    exportKmzFromMeshes(meshes, _lat, _lon, altitude, xAxisAbscissa, xAxisOrdinate, _name, altitudeMode) {
-      calls.push({ meshes: meshes as MeshData[], altitude, xAxisAbscissa, xAxisOrdinate, altitudeMode });
+    exportKmzFromMeshes(meshes, _lat, _lon, altitude, xAxisAbscissa, xAxisOrdinate, name, altitudeMode) {
+      calls.push({ meshes: meshes as MeshData[], altitude, xAxisAbscissa, xAxisOrdinate, altitudeMode, name });
       return new Uint8Array([0x50, 0x4b, 0x03, 0x04]); // "PK\x03\x04"
     },
     dispose() {},
@@ -131,6 +132,7 @@ async function exportViaButton(
   instancedModelRange?: { idOffset: number; maxExpressId: number } | null,
   processor?: KmzProcessor,
   modelName?: string,
+  modelLabel?: string,
 ): Promise<RecordedCall[]> {
   const { gp, calls } = makeStub();
   const container = render(
@@ -143,6 +145,7 @@ async function exportViaButton(
       createKmzProcessor={() => processor ?? gp}
       instancedModelRange={instancedModelRange}
       modelName={modelName}
+      modelLabel={modelLabel}
     />,
   );
 
@@ -178,6 +181,12 @@ describe('LocationMap — Google Earth (KMZ) export', () => {
   afterEach(() => {
     cleanup();
     setGlobalRendererRef({ current: null } as RefObject<Renderer | null>);
+  });
+
+  // #12221: the KMZ document was always named "IFC Model", a GLB or a .3dm included.
+  it('names the KMZ document by what the model is, never IFC by default', async () => {
+    assert.equal((await exportViaButton(undefined, undefined, 'mesh', 'Source Model'))[0].name, 'Source Model');
+    assert.equal((await exportViaButton())[0].name, 'Model', 'with no model kind known, a neutral name');
   });
 
   it('exports a map-absolute model with the GUARDED heading, not the authored 90-degree axis', async () => {
@@ -262,7 +271,7 @@ describe('LocationMap — Google Earth (KMZ) export', () => {
     const viaPanel = await exportViaButton();
     assert.strictEqual(viaPanel.length, 1, 'expected exactly one KMZ export from the panel');
     assert.strictEqual(calls.length, 1, 'expected exactly one KMZ export from the builder');
-    const placement = ({ meshes: _meshes, ...rest }: RecordedCall) => rest;
+    const placement = ({ meshes: _meshes, name: _name, ...rest }: RecordedCall) => rest;
     assert.deepStrictEqual(
       placement(viaPanel[0]),
       placement(calls[0]),

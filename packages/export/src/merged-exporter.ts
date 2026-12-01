@@ -39,7 +39,7 @@ import { MintedRecords, georefNormalizeCaveat, normalizeGeorefRecord, planGeoref
 import { listKeptContexts } from './merged-project-contexts.js';
 import { remapEntityText } from './merged-remap.js';
 import { armMergedModel } from './schema-converter-material-referent.js';
-import { PlannerGuids } from './merged-planner-guids.js';
+import { PlannerGuids } from './merged-planner-guids.js'; import { SharedProductShapes, type GuidShapeSource } from './merged-shared-shape.js';
 import {
   canUnifyByGlobalId,
   canUnifyEmittedRecord,
@@ -196,7 +196,7 @@ interface ModelMergePlan {
 }
 
 /** Final id and unit scale used to decide whether a later model can reuse a GlobalId. */
-interface GuidRecord {
+interface GuidRecord extends GuidShapeSource {
   finalId: number;
   scale: number;
   canUnify: boolean;
@@ -502,7 +502,7 @@ export class MergedExporter {
     // Tracks every GlobalId already emitted → its final express id + unit scale,
     // so later models can unify against (shared unit) or stay unique from
     // (federated / different unit) it.
-    const guidToFinalId = new Map<string, GuidRecord>();
+    const guidToFinalId = new Map<string, GuidRecord>(), sharedShapes = new SharedProductShapes(models);
     let isFirstModel = true;
     let federatedModelCount = 0;
     let normalizedModelCount = 0;
@@ -523,7 +523,7 @@ export class MergedExporter {
       if (mode.normalized) { normalizedModelCount++; this.collectNormalizeCaveats(model, normalizeWarnings, mode.georef); }
       const plan = this.planModel(model, completeIndex, isFirstModel, mode.compatible, mode.lengthFactor, setup, guidToFinalId, schema);
       this.applyContainerDrops(plan, containerDrops?.byModel.get(model.id));
-      this.claimParents(model, plan, visibility, completeIndex, !isFirstModel && mode.compatible, setup);
+      this.claimParents(model, plan, visibility, completeIndex, !isFirstModel && mode.compatible, setup); sharedShapes.reconcile({ model, plan, mode, included: visibility?.included ?? null, guidToFinalId, lines: allEntityLines, offset });
       const written = armMergedModel(enums.materials, model.dataStore, (id) => (visibility === null || visibility.included.has(id)) && !plan.skipEntityIds.has(id), offset, plan.sharedRemap);
       enums.forms.durations.beginModel(model.dataStore, this.findEntitiesByType(model.dataStore, 'IFCPROJECT'), plan.sharedRemap, offset, written);
       if (schema === 'IFC2X3') {
@@ -549,7 +549,7 @@ export class MergedExporter {
     setup.minted.appendTo(allEntityLines);
     enums.typedProperties.finish(allEntityLines, ifc4Slots, setup.nextAvailableId, enums.structural, Number.MAX_SAFE_INTEGER);
     for (const warning of finishMergedConversion(allEntityLines, slotFill, ifc4Slots, enums, setup.parentClaims)) normalizeWarnings.add(warning);
-    for (const warning of upgradePruning.finish(allEntityLines)) normalizeWarnings.add(warning);
+    for (const warning of [...upgradePruning.finish(allEntityLines), ...sharedShapes.warnings()]) normalizeWarnings.add(warning);
     if (onProgress) onProgress({ phase: 'assembling', percent: 0.9, entitiesProcessed: allEntityLines.length, entitiesTotal: allEntityLines.length });
     const content = assembleStepBytes(header, placeObjectsForSchema(schema, allEntityLines)); // #9209
 
@@ -631,7 +631,7 @@ export class MergedExporter {
     const containerDrops = this.planContainerDrops(options, models, setup);
 
     const allEntityLines: string[] = [], upgradePruning = new MergedUpgradePruning(schema);
-    const guidToFinalId = new Map<string, GuidRecord>();
+    const guidToFinalId = new Map<string, GuidRecord>(), sharedShapes = new SharedProductShapes(models);
 
     let totalEntities = 0;
     for (const model of models) {
@@ -672,7 +672,7 @@ export class MergedExporter {
       if (mode.normalized) { normalizedModelCount++; this.collectNormalizeCaveats(model, normalizeWarnings, mode.georef); }
       const plan = this.planModel(model, completeIndex, isFirstModel, mode.compatible, mode.lengthFactor, setup, guidToFinalId, schema);
       this.applyContainerDrops(plan, containerDrops?.byModel.get(model.id));
-      this.claimParents(model, plan, visibility, completeIndex, !isFirstModel && mode.compatible, setup);
+      this.claimParents(model, plan, visibility, completeIndex, !isFirstModel && mode.compatible, setup); sharedShapes.reconcile({ model, plan, mode, included: visibility?.included ?? null, guidToFinalId, lines: allEntityLines, offset });
       const written = armMergedModel(enums.materials, model.dataStore, (id) => (visibility === null || visibility.included.has(id)) && !plan.skipEntityIds.has(id), offset, plan.sharedRemap);
       enums.forms.durations.beginModel(model.dataStore, this.findEntitiesByType(model.dataStore, 'IFCPROJECT'), plan.sharedRemap, offset, written);
       if (schema === 'IFC2X3') {
@@ -718,7 +718,7 @@ export class MergedExporter {
     setup.minted.appendTo(allEntityLines);
     enums.typedProperties.finish(allEntityLines, ifc4Slots, setup.nextAvailableId, enums.structural, Number.MAX_SAFE_INTEGER);
     for (const warning of finishMergedConversion(allEntityLines, slotFill, ifc4Slots, enums, setup.parentClaims)) normalizeWarnings.add(warning);
-    for (const warning of upgradePruning.finish(allEntityLines)) normalizeWarnings.add(warning);
+    for (const warning of [...upgradePruning.finish(allEntityLines), ...sharedShapes.warnings()]) normalizeWarnings.add(warning);
 
     if (onProgress) {
       onProgress({ phase: 'assembling', percent: 0.9, entitiesProcessed: totalEntities, entitiesTotal: totalEntities });
@@ -1231,7 +1231,7 @@ export class MergedExporter {
           finalText = replaceGlobalId(finalText, emittedGuid);
         }
         guidToFinalId.set(emittedGuid, {
-          finalId: localId + offset, scale: mode.effectiveScale,
+          finalId: localId + offset, scale: mode.effectiveScale, modelId: plan.modelId, localId, metres: mode.lengthFactor * mode.effectiveScale,
           canUnify: canUnifyEmittedRecord((entityRef.type ?? '').toUpperCase(), converting ? finalText : undefined),
         });
       }

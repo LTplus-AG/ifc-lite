@@ -76,11 +76,11 @@ fn is_rtc_votable_representation(rep_type: &str) -> bool {
 pub(crate) fn casts_origin_vote(rep: &DecodedEntity, decoder: &mut EntityDecoder) -> bool {
     let mut items = super::rep_item_ids(rep).peekable();
     // A rep with no items votes as before; only all-surface reps and
-    // all-edge topology reps abstain.
+    // topology reps of edges, loops, paths or mapped items alone abstain.
     if items.peek().is_none() {
         return true;
     }
-    // Only a topology rep's edges abstain; the one compare also spares every
+    // Only a topology rep's items abstain this way; the one compare also spares every
     // body rep three parent-chain walks (fzk-haus preprocess Ir).
     let topology = rep.ifc_type == IfcType::IfcTopologyRepresentation;
     items.any(|id| {

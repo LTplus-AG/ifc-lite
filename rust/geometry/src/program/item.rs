@@ -167,9 +167,11 @@ fn execute_source(
     router: &GeometryRouter,
     decoder: &mut EntityDecoder,
 ) -> ItemStep {
-    // A mapped member edge is meshed in its source's frame (#12194): pull the
-    // model RTC into that frame and carry it in the mesh origin (anchored),
-    // so a rotating MappingTarget still rebases it (#12201 review).
+    // A mapped member edge is meshed in its source's frame (#12194): turn the
+    // model RTC into that frame's axes and carry it in the mesh origin
+    // (anchored), so a rotating MappingTarget still rebases it (#12201
+    // review). Only the linear part: a large mapping translation still skips
+    // the rebase, as it does for any mapped source.
     let (offset, anchor) = match member {
         Some(StructuralMemberItem::Edge { to_source: Some(to_source), .. }) => {
             let source = to_source * nalgebra::Vector3::new(offset.0, offset.1, offset.2);

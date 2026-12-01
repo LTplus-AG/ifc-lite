@@ -195,9 +195,9 @@ fn georeferenced_mapped_curve_member_tube_keeps_its_width() {
     }
 }
 
-/// A curve member's mapped topology does not vote: the origin-vote abstain
-/// reads its IfcMappedItem, not the edge behind it, so an unreadable edge
-/// would vote (0,0,0) against georeferenced bodies (#12087 review).
+/// A curve member's mapped topology votes its edge through the map when it
+/// reads; an unreadable one abstains rather than voting (0,0,0) against
+/// georeferenced bodies (#12087 review).
 #[test]
 fn mapped_curve_member_with_an_unreadable_edge_does_not_vote_the_origin() {
     // Whatever the topology rep's type spelling ('Undefined' is AxisVM's).
@@ -234,4 +234,21 @@ fn georeferenced_mapped_curve_member_under_a_rotating_target_keeps_its_width() {
         assert!((low[0] + 0.05).abs() < 1e-4 && (high[0] - 0.05).abs() < 1e-4, "{what}: 10 cm across x at x = 0: {low:?} {high:?}");
         assert!((high[2] - low[2] - 0.1).abs() < 1e-4, "{what}: tube height: {low:?} {high:?}");
     }
+}
+
+/// The readable case of the test above: a georeferenced curve member whose
+/// topology rep holds a rotating map votes its edge's world position.
+#[test]
+fn georeferenced_mapped_curve_member_topology_votes_its_edge() {
+    let source = mapped_edges()
+        .replace("#2=IFCVERTEXPOINT(#1);", "#40=IFCCARTESIANPOINT((5000000.,5000000.,0.));#2=IFCVERTEXPOINT(#40);")
+        .replace("#3=IFCCARTESIANPOINT((4.,0.,0.));", "#3=IFCCARTESIANPOINT((5000004.,5000000.,0.));")
+        .replace(
+            "IFCSHAPEREPRESENTATION($,'Reference','MappedRepresentation',(#12))",
+            "IFCTOPOLOGYREPRESENTATION($,'Reference','MappedRepresentation',(#12))",
+        )
+        .replace("#32=IFCBUILDINGELEMENTPROXY('0000000000000000000002',$,'Proxy',$,$,$,#14,$,$);", "");
+    let mut decoder = EntityDecoder::new(&source);
+    let anchor = GeometryRouter::new().detect_rtc_anchor_for_file(source.as_bytes(), &mut decoder);
+    assert_eq!(anchor, Some((-5_000_000.0, 5_000_000.0, 0.0)), "the 90° map takes source (5e6, 5e6) to world (-5e6, 5e6)");
 }

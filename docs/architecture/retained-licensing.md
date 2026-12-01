@@ -38,13 +38,13 @@ collected before a future native worker binary release. No claim of a complete f
 
 | Component | Pin | Actual licence evidence | Artifact and delivery |
 |---|---|---|---|
-| NVIDIA usd-brep SMLib + SM_API | `c9c5979f04cea8c38213004d4f04df0dcfb40d05` | Root `LICENSE`, `THIRD_PARTY_NOTICES.md`; source SPDX Apache-2.0 | Native worker, SMLib Emscripten module; original SDK notices plus generated bundle |
+| NVIDIA usd-brep SMLib + SM_API | `9701dd0cf4b8f4fe379290b3032e9407deb220df` | Root `LICENSE`, `THIRD_PARTY_NOTICES.md`; source SPDX Apache-2.0 | Native worker, SMLib Emscripten module; original SDK notices plus generated bundle |
 | Emscripten runtime and Node-derived path code | 4.0.15; emsdk `3b3963d86a5c97adaf6eaa845cdfe0b811c2f960` | Actual installed Emscripten `LICENSE`: MIT/NCSA; embedded Node MIT attribution | SMLib wasm/JS and staged CLI engine; generated bundle |
 | dlmalloc | 2.8.6 bundled with Emscripten 4.0.15 | Actual source licence/version header: public-domain/CC0 dedication, with full source-file hash | Default SMLib WASM allocator; generated bundle |
 | musl libc | bundled with Emscripten 4.0.15 | `system/lib/libc/musl/COPYRIGHT`: MIT and individual BSD-style portions | SMLib WASM; complete copyright text retained |
 | libc++, libc++abi, libunwind, compiler-rt, llvm-libc | bundled with Emscripten 4.0.15 | Each `system/lib/*/LICENSE.TXT`: Apache-2.0 with LLVM exceptions and legacy portions as printed | Conservative SMLib WASM runtime inventory; final link map determines used portions |
-| wasm-bindgen runtime/glue + macro/shared crates | 0.2.126 | Actual Cargo archives' `LICENSE-MIT` and `LICENSE-APACHE` | `pkg`/`pkg-retained`/`pkg-diff` JS/WASM; generated bundle |
-| js-sys / web-sys / wasm-bindgen-futures | 0.3.103 / 0.3.103 / 0.4.76 | Actual archives' MIT/Apache texts | `pkg`/`pkg-retained`/`pkg-diff`; generated bundle |
+| wasm-bindgen runtime/glue + macro/shared crates | 0.2.130 | Actual Cargo archives' `LICENSE-MIT` and `LICENSE-APACHE` | `pkg`/`pkg-retained`/`pkg-diff` JS/WASM; generated bundle |
+| js-sys / web-sys / wasm-bindgen-futures | 0.3.107 / 0.3.107 / 0.4.80 | Actual archives' MIT/Apache texts | `pkg`/`pkg-retained`/`pkg-diff`; generated bundle |
 | Rust standard library | nightly-2025-11-15, exact rustc identity in inventory | Installed `COPYRIGHT-library.html` and complete `licenses/` directory | All WASM packages; complete upstream library inventory retained |
 | Rust transitive packages | Exact name/version rows in inventory | Cargo archive texts, including embedded subordinate notices | All WASM packages, per-root conservative production closures; no SDK inside source crates |
 | Native C/C++ runtime | Final compiler/OS pin **unresolved** | Must inspect final `DT_NEEDED`/link map and compiler runtime licences | Native worker; collect before distributing per-platform binaries |
@@ -151,7 +151,7 @@ blanket conclusion about every possible linked artifact.
 
 | Component | Licence and obligation | How addressed in this scope |
 |---|---|---|
-| SMLib / SM_API | Apache-2.0 section 4: copy LICENSE, retain applicable notices; identify modified upstream files | Original SDK LICENSE and THIRD_PARTY_NOTICES.md preserved in `/smlib/` and `LICENSES/SMLib/`. Verified local SDK HEAD is `c9c5979f04cea8c38213004d4f04df0dcfb40d05` and `git status --porcelain --untracked-files=all --ignored -- source/SMLib source/SM_API LICENSE THIRD_PARTY_NOTICES.md` is empty. No modifications to those pinned paths; IFC-Lite adapter is separate. CMake and stagers enforce cleanliness, not binary provenance. |
+| SMLib / SM_API | Apache-2.0 section 4: copy LICENSE, retain applicable notices; identify modified upstream files | Original SDK LICENSE and THIRD_PARTY_NOTICES.md preserved in `/smlib/` and `LICENSES/SMLib/`. Verified local SDK HEAD is `9701dd0cf4b8f4fe379290b3032e9407deb220df` and `git status --porcelain --untracked-files=all --ignored -- source/SMLib source/SM_API LICENSE THIRD_PARTY_NOTICES.md` is empty. No modifications to those pinned paths; IFC-Lite adapter is separate. CMake and stagers enforce cleanliness, not binary provenance. |
 | Emscripten runtime | MIT OR NCSA, including Node MIT attribution: retain permission/copyright/disclaimer texts | MIT selected by the maintainer default (2026-11-01), conditional on verified preserved MIT text. Installed 4.0.15 LICENSE and AUTHORS preserved whole in generated bundle, including both alternatives and subordinate notices. Compiler tools are not shipped. |
 | dlmalloc | Public domain / CC0-1.0 dedication in source | Actual 2.8.6 licence/version header preserved, full source hash recorded; Emscripten modifications covered by its separate licence. |
 | musl | MIT and BSD-style portions: retain applicable notices/disclaimers | Complete installed COPYRIGHT preserved in bundle, including individual holders/portions. |

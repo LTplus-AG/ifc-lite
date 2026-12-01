@@ -63,6 +63,7 @@ import { readFileSync, readdirSync, statSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 import { planNpmVerification } from './lib/npm-publish-result.mjs';
+import { createClock } from './lib/verify-npm-clock.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -137,9 +138,8 @@ function parseArgs(argv) {
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
-function sleep(ms) {
-  return new Promise(resolve => setTimeout(resolve, ms));
-}
+// Real clock in production; a virtual one only when a test asks (lib/verify-npm-clock.mjs).
+const clock = createClock();
 
 /**
  * Per-query ceiling. A healthy `npm view` answers in about a second; without a
@@ -157,7 +157,7 @@ const QUERY_TIMEOUT_MS = 30_000;
  * run, so a hung registry costs at most the budget plus one query.
  */
 let deadline = Infinity;
-const budgetSpent = () => Date.now() >= deadline;
+const budgetSpent = () => clock.now() >= deadline;
 
 /**
  * Whether an `npm view` failure is npm's answer "no such package/version":
@@ -184,12 +184,12 @@ function isNotFound(error) {
  * not as "not on npm" (#12078). The failure text is carried out either way.
  */
 function queryPublished(name, version) {
-  const remaining = deadline - Date.now();
+  const remaining = deadline - clock.now();
   if (remaining <= 0) {
     return { ok: false, unverified: true, error: new Error('not checked: the verification --budget was spent') };
   }
-  // Cut off at the budget, too: a query must not run on past it.
-  const timeout = Math.max(1, Math.min(QUERY_TIMEOUT_MS, remaining));
+  clock.queryCost();
+  const timeout = clock.queryTimeout(remaining, QUERY_TIMEOUT_MS);
   try {
     const result = execSync(`npm view ${name}@${version} version`, {
       stdio: 'pipe',
@@ -353,7 +353,7 @@ async function main() {
   } catch (error) {
     refuse(`${error.message}\nUsage: node scripts/verify-npm-publish.js [--retries <n>] [--delay <ms>] [--budget <ms>]`);
   }
-  deadline = Date.now() + budget;
+  deadline = clock.now() + budget;
 
   const packagePaths = getWorkspacePackages();
   // Distinct from "every package is private": finding no package.json at all
@@ -465,9 +465,9 @@ async function main() {
     pending = still;
     if (pending.length > 0 && round < retries && !budgetSpent()) {
       // Never sleep past the budget: the next round could not run anyway.
-      const wait = Math.max(0, Math.min(delay, deadline - Date.now()));
+      const wait = Math.max(0, Math.min(delay, deadline - clock.now()));
       console.log(`  ⏳  ${pending.length} package(s) not yet visible — waiting ${wait / 1000}s (round ${round}/${retries})…`);
-      await sleep(wait);
+      await clock.sleep(wait);
     }
   }
   // The budget ended the polling with rounds still to go: a last "not on

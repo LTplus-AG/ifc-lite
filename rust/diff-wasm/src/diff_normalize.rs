@@ -7,10 +7,13 @@ use ifc_lite_diff::JsString;
 use js_sys::Array;
 use wasm_bindgen::prelude::*;
 
+// Value results go through `out`/take (see crate::taken).
 #[wasm_bindgen(inline_js = r#"
-export function diffOwnKeys(value) { return Object.keys(value); }
+let out;
+export function diffNormalizeTake() { const value = out; out = undefined; return value; }
+export function diffOwnKeys(value) { out = Object.keys(value); }
 export function diffIsArray(value) { return Array.isArray(value); }
-export function diffAtomJSON(value) { return JSON.stringify(value) ?? 'null'; }
+export function diffAtomJSON(value) { out = JSON.stringify(value) ?? 'null'; }
 // Only host observation/traversal lives here. Rust returns an atom token,
 // null for an array, or sorted object keys, and assembles every composite.
 export function diffObserveTree(value, enter, finishArray, finishObject) {
@@ -28,19 +31,27 @@ export function diffObserveTree(value, enter, finishArray, finishObject) {
         }
         return finishObject(plan, children);
     }
-    return visit(value);
+    out = visit(value);
 }
 "#)]
 extern "C" {
+    #[wasm_bindgen(js_name = diffNormalizeTake)]
+    fn take() -> JsValue;
     #[wasm_bindgen(catch, js_name = diffOwnKeys)]
-    fn own_keys(value: &JsValue) -> Result<Array, JsValue>;
+    fn own_keys_into(value: &JsValue) -> Result<(), JsValue>;
     #[wasm_bindgen(catch, js_name = diffIsArray)]
     fn is_array(value: &JsValue) -> Result<bool, JsValue>;
     #[wasm_bindgen(catch, js_name = diffAtomJSON)]
-    fn atom_json(value: &JsValue) -> Result<JsValue, JsValue>;
+    fn atom_json_into(value: &JsValue) -> Result<(), JsValue>;
     #[wasm_bindgen(catch, js_name = diffObserveTree)]
-    fn observe_tree(value: &JsValue, enter: &JsValue, finish_array: &JsValue, finish_object: &JsValue)
-        -> Result<JsValue, JsValue>;
+    fn observe_tree_into(value: &JsValue, enter: &JsValue, finish_array: &JsValue, finish_object: &JsValue)
+        -> Result<(), JsValue>;
+}
+fn own_keys(value: &JsValue) -> Result<Array, JsValue> { crate::taken(own_keys_into(value), take) }
+fn atom_json(value: &JsValue) -> Result<JsValue, JsValue> { crate::taken(atom_json_into(value), take) }
+fn observe_tree(value: &JsValue, enter: &JsValue, finish_array: &JsValue, finish_object: &JsValue)
+    -> Result<JsValue, JsValue> {
+    crate::taken(observe_tree_into(value, enter, finish_array, finish_object), take)
 }
 fn append(result: &mut Vec<u16>, value: JsValue) -> Result<(), JsValue> {
     result.extend_from_slice(string(&value)?.units());

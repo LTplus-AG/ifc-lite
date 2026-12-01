@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Standalone planar surface topology before triangle construction.
-use super::advanced_face::{lower_face, lower_planar_regions, FacePlan};
+use super::advanced_face::{bounded::{is_bounded_surface, plane_basis}, lower_bounded_item, lower_face, lower_planar_regions, FacePlan};
 use crate::{Error, Mesh, Result, TessellationQuality};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 
@@ -26,15 +26,18 @@ fn empty() -> StructuralFacePlan {
     StructuralFacePlan { faces: smallvec::SmallVec::new(), rtc_applied: false, thickness: None }
 }
 
-/// A face surface on an `IfcPlane`, the shared face processor's rule for every
-/// product; any other surface is empty.
+/// Standalone faces on a plane or bounded parametric surface.
 pub(crate) fn lower(
     entity: &DecodedEntity,
     decoder: &mut EntityDecoder,
     quality: TessellationQuality,
     rtc_file_units: Option<(f64, f64, f64)>,
 ) -> Result<StructuralFacePlan> {
-    if face_surface(entity, decoder)?.ifc_type != IfcType::IfcPlane {
+    let surface = face_surface(entity, decoder)?;
+    let bounded = is_bounded_surface(&surface.ifc_type)
+        && (surface.ifc_type != IfcType::IfcCurveBoundedPlane
+            || surface.attr(slot::IfcCurveBoundedPlane::OUTER_BOUNDARY).and_then(|value| value.as_entity_ref()).is_some());
+    if surface.ifc_type != IfcType::IfcPlane && !bounded {
         return Ok(empty());
     }
     // Loop winding already expresses the planar face normal, including when
@@ -63,10 +66,7 @@ pub(crate) fn lower_member_face(
         let surface = face_surface(entity, decoder)?;
         let planar = match surface.ifc_type {
             IfcType::IfcPlane => true,
-            IfcType::IfcCurveBoundedPlane => match surface.get(slot::IfcCurveBoundedPlane::BASIS_SURFACE.index()) {
-                Some(attribute) => decoder.resolve_ref(attribute)?.is_some_and(|b| b.ifc_type == IfcType::IfcPlane),
-                None => false,
-            },
+            IfcType::IfcCurveBoundedPlane => plane_basis(&surface, decoder)?.is_some(),
             _ => false,
         };
         if !planar {
@@ -77,6 +77,21 @@ pub(crate) fn lower_member_face(
         faces: lower_planar_regions(entity, decoder, quality, rtc_file_units)?.into(),
         rtc_applied: rtc_file_units.is_some(),
         thickness,
+    })
+}
+
+pub(super) fn lower_bounded(
+    entity: &DecodedEntity,
+    decoder: &mut EntityDecoder,
+    quality: TessellationQuality,
+    rtc_file_units: Option<(f64, f64, f64)>,
+) -> Result<StructuralFacePlan> {
+    Ok(StructuralFacePlan {
+        faces: smallvec::smallvec![lower_bounded_item(
+            entity, decoder, quality, rtc_file_units.unwrap_or_default()
+        )?],
+        rtc_applied: rtc_file_units.is_some(),
+        thickness: None,
     })
 }
 

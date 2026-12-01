@@ -18,54 +18,12 @@
  * and the shape check only. Applying and capturing are lazy chunks.
  */
 
-export type HostViewVec3 = [number, number, number];
+import { MAX_VIEW_ELEMENTS, MAX_VIEW_PLANES, MAX_VIEW_REF_LENGTH, withinCodePoints, type HostSavedView, type HostViewCamera, type HostViewElement, type HostViewVec3 } from '@ifc-lite/host-protocol';
 
-export interface HostViewCamera {
-  projection: 'perspective' | 'orthographic';
-  position: HostViewVec3;
-  /** Viewing direction; need not be unit length. */
-  direction: HostViewVec3;
-  up: HostViewVec3;
-  /** Perspective only: the vertical field of view in degrees. */
-  fieldOfView?: number;
-  /** Orthographic: required, the height of the view in metres (BCF `ViewToWorldScale`). */
-  viewToWorldScale?: number;
-}
-
-/** One element: its IFC GlobalId and the model (slot) it belongs to. `model` may be absent in older views. */
-export interface HostViewElement {
-  model?: string;
-  globalId: string;
-}
-
-/** A clipping plane: the half-space on the side `direction` points to is cut away, as in BCF. */
-export interface HostViewPlane {
-  location: HostViewVec3;
-  direction: HostViewVec3;
-}
-
-export interface HostSavedView {
-  version: 1;
-  camera: HostViewCamera;
-  /**
-   * The models shown and, when `hidden` is present, the models hidden; a loaded model in neither keeps
-   * its visibility. Without `hidden` (older views) every loaded model not in `visible` is hidden.
-   * Omitted: model visibility is left as it is.
-   */
-  models?: { visible: string[]; hidden?: string[] };
-  /** Elements hidden. Omitted or empty: nothing is hidden. */
-  hidden?: HostViewElement[];
-  /** When present, only these elements are shown. Omitted: nothing is isolated. */
-  isolated?: HostViewElement[];
-  /** Section planes. Omitted or empty: no section. */
-  section?: { planes: HostViewPlane[] };
-}
-
-/** The most elements one list (hidden or isolated) may name. */
-export const MAX_VIEW_ELEMENTS = 200_000;
-/** The most section planes a view may carry; the viewer shows at most its own limit of them. */
-const MAX_VIEW_PLANES = 64;
-const MAX_REF_LENGTH = 128;
+// The shape is the host contract's (`@ifc-lite/host-protocol`); this module checks it.
+export type { HostSavedView, HostViewCamera, HostViewElement, HostViewPlane, HostViewVec3 } from '@ifc-lite/host-protocol';
+export { MAX_VIEW_ELEMENTS } from '@ifc-lite/host-protocol';
+const MAX_REF_LENGTH = MAX_VIEW_REF_LENGTH;
 
 /** Why a view was refused; the message names the member (the rules are in docs/guide/viewer-deployment-config.md). */
 export class HostViewError extends Error {
@@ -76,10 +34,31 @@ export class HostViewError extends Error {
 }
 
 const bad = (what: string): never => { throw new HostViewError(what); };
+
+/** A view with more elements in one list than a saved view holds: Save view refuses it (#12110). */
+export class HostViewTooLargeError extends Error {
+  constructor(readonly list: 'hidden' | 'isolated', readonly count: number, readonly max: number = MAX_VIEW_ELEMENTS) {
+    super(`The view has ${count} ${list} elements; a saved view holds at most ${max}`);
+    this.name = 'HostViewTooLargeError';
+  }
+}
+
+/**
+ * Throws a {@link HostViewTooLargeError} for a view {@link parseHostSavedView} would refuse for its size, so "Save
+ * view" never hands over as saved a view that would not apply again. `captureView()` does not check: it returns the
+ * view as it is.
+ */
+export function assertSavable(view: HostSavedView): void {
+  for (const list of ['hidden', 'isolated'] as const) {
+    const count = view[list]?.length ?? 0;
+    if (count > MAX_VIEW_ELEMENTS) throw new HostViewTooLargeError(list, count);
+  }
+}
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 function ref(value: unknown): value is string {
-  if (typeof value !== 'string' || value.trim() === '' || value.length > MAX_REF_LENGTH) return false;
+  // In code points, as the published schema counts (`maxLength`): an id of astral characters is not refused early.
+  if (typeof value !== 'string' || value.trim() === '' || !withinCodePoints(value, MAX_REF_LENGTH)) return false;
   for (let i = 0; i < value.length; i++) { const c = value.charCodeAt(i); if (c < 32 || c === 127) return false; }
   return true;
 }

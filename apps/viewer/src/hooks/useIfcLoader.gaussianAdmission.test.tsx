@@ -58,7 +58,7 @@ it('the kill switch refuses a primary Gaussian PLY before point-cloud rendering 
   await act(async () => loader!.loadFile(file, { kind: 'primary', modelId: 'capture' }));
   const state = useViewerStore.getState();
   assert.match(state.error ?? '', /Gaussian capture loading is turned off/);
-  assert.equal(state.models.get('capture')?.loadState, 'error');
+  assert.equal(state.models.has('capture'), false, 'a refused primary leaves no model row');
   assert.equal(state.pointCloudAssetCount, 0);
   assert.equal(state.loading, false);
   assert.equal(state.activeLoadCanceller, null);
@@ -131,8 +131,7 @@ for (const format of ['ply', 'splat'] as const) it(`nonfinite ${format} payload 
   await act(async () => loader!.loadFile(file, { kind: 'primary', modelId: 'nonfinite' }));
   const state = useViewerStore.getState();
   assert.match(state.error ?? '', /Gaussian capture loading is turned off/);
-  assert.equal(state.models.get('nonfinite')?.loadState, 'error');
-  assert.equal(state.models.get('nonfinite')?.geometryResult, null);
+  assert.equal(state.models.has('nonfinite'), false, 'a refused primary leaves no model row');
   assert.equal(state.pointCloudAssetCount, 0);
 });
 

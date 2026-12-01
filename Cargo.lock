@@ -454,17 +454,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8b75356056920673b02621b35afd0f7dda9306d03c79a30f5c56c44cf256e3de"
 
 [[package]]
-name = "async-trait"
-version = "0.1.89"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9035ad2d096bed7955a320ee7e2230574d28fd3c3a0f186cbea1ff3c7eed5dbb"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.117",
-]
-
-[[package]]
 name = "atoi"
 version = "3.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1620,7 +1609,7 @@ checksum = "3d3067d79b975e8844ca9eb072e16b31c3c1c36928edf9c6789548c524d0d954"
 
 [[package]]
 name = "ifc-lite-cache"
-version = "31.0.1"
+version = "31.1.1"
 dependencies = [
  "ifc-lite-core",
  "ifc-lite-geometry",
@@ -1635,11 +1624,11 @@ dependencies = [
 
 [[package]]
 name = "ifc-lite-clash"
-version = "31.0.1"
+version = "31.1.1"
 
 [[package]]
 name = "ifc-lite-cloud-import"
-version = "31.0.1"
+version = "31.1.1"
 dependencies = [
  "gltf",
  "nalgebra",
@@ -1649,7 +1638,7 @@ dependencies = [
 
 [[package]]
 name = "ifc-lite-core"
-version = "31.0.1"
+version = "31.1.1"
 dependencies = [
  "bytemuck",
  "fast-float2",
@@ -1667,7 +1656,7 @@ dependencies = [
 
 [[package]]
 name = "ifc-lite-diff"
-version = "31.0.1"
+version = "31.1.1"
 dependencies = [
  "ryu-js",
  "serde",
@@ -1676,7 +1665,7 @@ dependencies = [
 
 [[package]]
 name = "ifc-lite-diff-wasm"
-version = "31.0.1"
+version = "31.1.1"
 dependencies = [
  "ifc-lite-diff",
  "js-sys",
@@ -1687,7 +1676,7 @@ dependencies = [
 
 [[package]]
 name = "ifc-lite-export"
-version = "31.0.1"
+version = "31.1.1"
 dependencies = [
  "arrow",
  "bytemuck",
@@ -1710,7 +1699,7 @@ dependencies = [
 
 [[package]]
 name = "ifc-lite-ffi"
-version = "31.0.1"
+version = "31.1.1"
 dependencies = [
  "ifc-lite-processing",
  "ifc-lite-testkit",
@@ -1722,7 +1711,7 @@ dependencies = [
 
 [[package]]
 name = "ifc-lite-geometry"
-version = "31.0.1"
+version = "31.1.1"
 dependencies = [
  "approx",
  "bnum",
@@ -1753,7 +1742,7 @@ dependencies = [
 
 [[package]]
 name = "ifc-lite-geometry-runtime"
-version = "31.0.1"
+version = "31.1.1"
 dependencies = [
  "ifc-lite-core",
  "ifc-lite-geometry",
@@ -1761,7 +1750,7 @@ dependencies = [
 
 [[package]]
 name = "ifc-lite-git"
-version = "31.0.1"
+version = "31.1.1"
 dependencies = [
  "blake3",
  "ifc-lite-diff",
@@ -1774,7 +1763,7 @@ version = "0.1.0"
 
 [[package]]
 name = "ifc-lite-landxml"
-version = "31.0.1"
+version = "31.1.1"
 dependencies = [
  "geometry-predicates",
  "ifc-lite-geometry",
@@ -1787,7 +1776,7 @@ dependencies = [
 
 [[package]]
 name = "ifc-lite-processing"
-version = "31.0.1"
+version = "31.1.1"
 dependencies = [
  "ifc-lite-core",
  "ifc-lite-geometry",
@@ -1808,7 +1797,7 @@ dependencies = [
 
 [[package]]
 name = "ifc-lite-retained-native"
-version = "31.0.1"
+version = "31.1.1"
 dependencies = [
  "ifc-lite-core",
  "ifc-lite-geometry",
@@ -1822,7 +1811,7 @@ dependencies = [
 
 [[package]]
 name = "ifc-lite-rhino-wasm"
-version = "31.0.1"
+version = "31.1.1"
 dependencies = [
  "ifc-lite-export",
  "js-sys",
@@ -1832,7 +1821,7 @@ dependencies = [
 
 [[package]]
 name = "ifc-lite-server"
-version = "31.0.1"
+version = "31.1.1"
 dependencies = [
  "anyhow",
  "arrow",
@@ -1868,14 +1857,14 @@ dependencies = [
 
 [[package]]
 name = "ifc-lite-testkit"
-version = "31.0.1"
+version = "31.1.1"
 dependencies = [
  "ifc-lite-geometry",
 ]
 
 [[package]]
 name = "ifc-lite-wasm"
-version = "31.0.1"
+version = "31.1.1"
 dependencies = [
  "console_error_panic_hook",
  "ifc-lite-clash",
@@ -1970,9 +1959,9 @@ checksum = "00810f1d8b74be64b13dbf3db89ac67740615d6c891f0e7b6179326533011a07"
 
 [[package]]
 name = "js-sys"
-version = "0.3.103"
+version = "0.3.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "53b44bfcdb3f8d5837a46dae1ca9660a837176eee74a28b229bc626816589102"
+checksum = "8dc09d2154098bbf4ef54eab6b117a3c24cbbffe94046b16ee6d6d4510584d3a"
 dependencies = [
  "cfg-if",
  "futures-util",
@@ -3484,12 +3473,11 @@ dependencies = [
 
 [[package]]
 name = "wasm-bindgen"
-version = "0.2.126"
+version = "0.2.130"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4b067c0c11094aef6b7a801c1e34a26affafdf3d051dba08456b868789aaf9a4"
+checksum = "a0181c14ddd6c7b8b0b0132a5f1ea2f32be0d893cd3ea97b6e3b28886b8a3d1c"
 dependencies = [
  "cfg-if",
- "once_cell",
  "rustversion",
  "wasm-bindgen-macro",
  "wasm-bindgen-shared",
@@ -3497,19 +3485,20 @@ dependencies = [
 
 [[package]]
 name = "wasm-bindgen-futures"
-version = "0.4.76"
+version = "0.4.80"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c62df1340f32221cb9c54d6a27b030e3dba64361d4a95bed55f9aacb44da291d"
+checksum = "5e14e0327cb5368ad60ccb22d04a9827a693c95a926d8d125e9fa39e0baec501"
 dependencies = [
  "js-sys",
+ "tokio",
  "wasm-bindgen",
 ]
 
 [[package]]
 name = "wasm-bindgen-macro"
-version = "0.2.126"
+version = "0.2.130"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "167ce5e579f6bcf889c4f7175a8a5a585de84e8ff93976ce393efa5f2837aab1"
+checksum = "6e931a02a39abdbf66966fc35902b5ed58344750a70885bed4ebb3d8eaf28ed9"
 dependencies = [
  "quote",
  "wasm-bindgen-macro-support",
@@ -3517,14 +3506,14 @@ dependencies = [
 
 [[package]]
 name = "wasm-bindgen-macro-support"
-version = "0.2.126"
+version = "0.2.130"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f3997c7839262f4ef12cf90b818d6340c18e80f263f1a94bf157d0ec4420380e"
+checksum = "2ca4b54280e455bd831e33a6b8e734baf432fe63fbc35c42ac14ce67a043a53a"
 dependencies = [
  "bumpalo",
  "proc-macro2",
  "quote",
- "syn 2.0.117",
+ "syn 3.0.2",
  "wasm-bindgen-shared",
 ]
 
@@ -3542,20 +3531,19 @@ dependencies = [
 
 [[package]]
 name = "wasm-bindgen-shared"
-version = "0.2.126"
+version = "0.2.130"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dc1b4cb0cc549fcf58d7dfc081778139b3d283a081644e833e84682ad71cea24"
+checksum = "3b1f9c3798725016c6ee5f2f57869ec0831e8bbc0ab0310a86e787e97f41389e"
 dependencies = [
  "unicode-ident",
 ]
 
 [[package]]
 name = "wasm-bindgen-test"
-version = "0.3.76"
+version = "0.3.80"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2a0d555ca874445df8d314f94f5c948a4e74e5418f332c89f660a3d8310a96f4"
+checksum = "5b4913c0ade07e01ab574b20d2741538f070efa12cb7a1a1e2d5df6ea41cf522"
 dependencies = [
- "async-trait",
  "cast",
  "js-sys",
  "libm",
@@ -3573,20 +3561,20 @@ dependencies = [
 
 [[package]]
 name = "wasm-bindgen-test-macro"
-version = "0.3.76"
+version = "0.3.80"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "94eb68555b95bcea5e8cf4abe280b529049479fa995bfc23734af96a6aedc120"
+checksum = "238071aa4c5b268e57d21018621a2e2403c29dd11c55dbdf790ed47fdb9241c0"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 2.0.117",
+ "syn 3.0.2",
 ]
 
 [[package]]
 name = "wasm-bindgen-test-shared"
-version = "0.2.126"
+version = "0.2.130"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c31d56021e873866c968588ed85ccdf56db5c426e44afdb4618c39895104b920"
+checksum = "9ab365ce29ba0232367502b2894556ae77a9c214d33dbf453fdba7f586905918"
 
 [[package]]
 name = "wasm-encoder"
@@ -3635,9 +3623,9 @@ dependencies = [
 
 [[package]]
 name = "web-sys"
-version = "0.3.103"
+version = "0.3.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8622dcb61c0bcc9fffa6938bed81210af2da9a7e4a1a834b2e37a59b6dfb6141"
+checksum = "d7d179596ff5ec0f6de4db64d54011bde6289cc49603d3a6e4ce3f329207ab88"
 dependencies = [
  "js-sys",
  "wasm-bindgen",

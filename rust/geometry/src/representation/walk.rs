@@ -149,6 +149,17 @@ struct Run<'a, V> {
     seen: super::first_seen::FirstSeen,
 }
 
+/// Charges already spent walking the earlier body tiers, and the tier to walk
+/// next. Every tier spends from the same per-product allowance, including
+/// repeated Items lists.
+#[derive(Default)]
+pub(crate) struct ProductFallback {
+    levels: u32,
+    items: u32,
+    seen: super::first_seen::FirstSeen,
+    tier: super::BodyTier,
+}
+
 impl RepresentationWalk {
     /// Walk the selected representations of `element`.
     pub fn product<V: WalkVisitor>(
@@ -156,36 +167,6 @@ impl RepresentationWalk {
         element: &DecodedEntity,
         decoder: &mut EntityDecoder,
         visitor: &mut V,
-    ) -> Result<(), ShapeError> {
-        self.product_lists(
-            element,
-            decoder,
-            visitor,
-            |walk, run, rep, items, decoder| walk.items(run, Some(rep), &items, decoder),
-        )
-    }
-
-    pub(crate) fn product_admission(
-        &self,
-        element: &DecodedEntity,
-        decoder: &mut EntityDecoder,
-        visitor: &mut super::product_budget::ProductItems,
-    ) -> Result<(), ShapeError> {
-        self.product_lists(element, decoder, visitor, Self::admit_roots)
-    }
-
-    fn product_lists<V: WalkVisitor>(
-        &self,
-        element: &DecodedEntity,
-        decoder: &mut EntityDecoder,
-        visitor: &mut V,
-        mut visit: impl FnMut(
-            &Self,
-            &mut Run<'_, V>,
-            &DecodedEntity,
-            Vec<DecodedEntity>,
-            &mut EntityDecoder,
-        ) -> Flow,
     ) -> Result<(), ShapeError> {
         let Some(shape) = product_shape(element, decoder)? else {
             return Ok(());
@@ -198,14 +179,93 @@ impl RepresentationWalk {
             items: 0,
             seen: Default::default(),
         };
-        for rep in shape.select(element, self.select) {
+        self.product_lists(
+            shape.select(element, self.select),
+            decoder,
+            &mut run,
+            |walk, run, rep, items, decoder| walk.items(run, Some(rep), &items, decoder),
+        )
+    }
+
+    pub(crate) fn product_admission(
+        &self,
+        element: &DecodedEntity,
+        decoder: &mut EntityDecoder,
+        visitor: &mut super::product_budget::ProductItems,
+        fallback: Option<Box<ProductFallback>>,
+    ) -> Result<(), ShapeError> {
+        let Some(shape) = product_shape(element, decoder)? else {
+            return Ok(());
+        };
+        let charges = fallback.map(|state| *state).unwrap_or_default();
+        let mut run = Run {
+            visitor,
+            element: Some(element),
+            path: smallvec::SmallVec::new(),
+            levels: charges.levels,
+            items: charges.items,
+            seen: charges.seen,
+        };
+        // The mesh program walks body tiers in order, not the predicted one.
+        if !matches!(self.select, Select::Meshed) {
+            return self.product_lists(shape.select(element, self.select), decoder, &mut run, Self::admit_roots);
+        }
+        self.product_lists(shape.tier(element, charges.tier), decoder, &mut run, Self::admit_roots)?;
+        if let Some(tier) = shape.tier_after(charges.tier).filter(|_| run.visitor.refusal.is_none()) {
+            run.visitor.fallback = Some(Box::new(ProductFallback {
+                levels: run.levels,
+                items: run.items,
+                seen: run.seen,
+                tier,
+            }));
+        }
+        Ok(())
+    }
+
+    /// [`Self::product_admission`] of the tier predicted to draw alone
+    /// (`Select::Meshed`, see [`super::tiers`]), never a later one: for readers
+    /// that cannot mesh and so cannot see a tier yield no triangles.
+    pub(crate) fn drawn_admission(
+        &self,
+        element: &DecodedEntity,
+        decoder: &mut EntityDecoder,
+        visitor: &mut super::product_budget::ProductItems,
+    ) -> Result<(), ShapeError> {
+        let Some(shape) = product_shape(element, decoder)? else {
+            return Ok(());
+        };
+        let mut run = Run {
+            visitor,
+            element: Some(element),
+            path: smallvec::SmallVec::new(),
+            levels: 0,
+            items: 0,
+            seen: Default::default(),
+        };
+        self.product_lists(shape.select(element, Select::Meshed), decoder, &mut run, Self::admit_roots)
+    }
+
+    fn product_lists<'r, V: WalkVisitor>(
+        &self,
+        representations: impl Iterator<Item = &'r DecodedEntity>,
+        decoder: &mut EntityDecoder,
+        run: &mut Run<'_, V>,
+        mut visit: impl FnMut(
+            &Self,
+            &mut Run<'_, V>,
+            &DecodedEntity,
+            Vec<DecodedEntity>,
+            &mut EntityDecoder,
+        ) -> Flow,
+    ) -> Result<(), ShapeError> {
+        for rep in representations {
             if run.visitor.shape_rep(rep) == Flow::Stop {
                 break;
             }
-            let Some(items) = self.root_items(&mut run, rep, decoder)? else {
+            let Some(items) = self.root_items(run, rep, decoder)? else {
                 break;
             };
-            if visit(self, &mut run, rep, items, decoder) == Flow::Stop {
+            if visit(self, run, rep, items, decoder) == Flow::Stop {
                 break;
             }
         }

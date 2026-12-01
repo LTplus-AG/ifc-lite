@@ -10,10 +10,13 @@
 
 import { readFile, writeFile } from 'node:fs/promises';
 import { BCFNamespace } from '@ifc-lite/sdk';
-import { printJson, getFlag, fatal } from '../output.js';
+import { printJson, getFlag, fatal, positionals } from '../output.js';
+
+/** Flags that take a value: the value is never the subcommand or file (`bcf --out x.bcf create`). */
+const BCF_VALUE_FLAGS = new Set(['--author', '--description', '--file', '--out', '--text', '--title', '--topic']);
 
 export async function bcfCommand(args: string[]): Promise<void> {
-  const subcommand = args.find(a => !a.startsWith('-'));
+  const [subcommand, listPath] = positionals(args, BCF_VALUE_FLAGS);
   if (!subcommand) fatal('Usage: ifc-lite bcf <list|create|add-comment> [options]');
 
   const bcf = new BCFNamespace();
@@ -39,7 +42,7 @@ export async function bcfCommand(args: string[]): Promise<void> {
     }
 
     case 'list': {
-      const bcfPath = args.find(a => !a.startsWith('-') && a !== 'list');
+      const bcfPath = listPath;
       if (!bcfPath) fatal('Usage: ifc-lite bcf list <file.bcf>');
 
       const data = await readFile(bcfPath);

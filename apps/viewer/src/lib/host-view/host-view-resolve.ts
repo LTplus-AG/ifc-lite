@@ -20,13 +20,12 @@
 
 import { useViewerStore } from '@/store';
 import { toGlobalIdFromModels } from '@/store/globalId';
+import type { HostViewSkippedElement, HostViewSkipReason } from '@ifc-lite/host-protocol';
 import type { HostViewElement } from './host-view';
 
-export type SkipReason = 'model-not-loaded' | 'not-in-model' | 'ambiguous';
+export type SkipReason = HostViewSkipReason;
 
-export interface SkippedElement extends HostViewElement {
-  reason: SkipReason;
-}
+export type SkippedElement = HostViewSkippedElement;
 
 export interface ResolvedElements {
   ids: number[];

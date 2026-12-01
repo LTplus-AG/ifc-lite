@@ -711,6 +711,10 @@
     "value": ".splat",
     "reason": "Preserved technical syntax/identifier or proper name: .splat. Required for exact control, schema, format, shortcut or product recognition."
   },
+  "gaussianCapture.format.gltf": {
+    "value": "glTF",
+    "reason": "Preserved technical syntax/identifier or proper name: glTF. Required for exact control, schema, format, shortcut or product recognition."
+  },
   "gaussianCapture.splats": {
     "value": "Splats",
     "reason": "Preserved technical syntax/identifier or proper name: Splats. Required for exact control, schema, format, shortcut or product recognition."

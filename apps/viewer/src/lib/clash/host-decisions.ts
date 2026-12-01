@@ -15,44 +15,19 @@
  */
 
 import type { ClashReview, ClashReviewDisposition, ClashReviewStatus } from '@ifc-lite/clash';
+import { MAX_DECISION_COMMENT_LENGTH, MAX_DECISION_KEY_LENGTH, withinCodePoints, type ClashDecisionEvent as HostClashDecisionEvent, type ClashDecisionInput } from '@ifc-lite/host-protocol';
 import { deliverClashRunEvent, NO_OPTIONS, type ClashRunListenerOptions } from './host-run-listeners';
-import { attributeDecision, type ClashDecisionAttribution } from './host-run-state';
+import { attributeDecision } from './host-run-state';
 
 export type { ClashDecisionAttribution } from './host-run-state';
 
-export interface ClashDecisionEvent {
-  /** The viewer's review key for the clash (`clashReviewKey`): the rule and both elements, not qualified by slot. */
-  legacyKey: string;
-  /** The decision as the viewer now holds it; `open` with no comment is a decision withdrawn. */
-  review: ClashReview;
-  /**
-   * What the decision is attributed to (lib/clash/host-run-state.ts). `run`:
-   * the current run document delivered with the same listener options.
-   * `run-pending`: a newer run is on screen whose document the host has not
-   * been handed yet. `no-run`: no document is current. Only with `run` does
-   * the event name findings and a run; it is never attributed to an earlier run.
-   */
-  attribution: ClashDecisionAttribution;
-  /**
-   * With `attribution: 'run'`, the findings this decision covers in that
-   * document: usually one, several when a GlobalId repeats across slots;
-   * empty when it does not list the clash. Empty otherwise.
-   */
-  findings: ReadonlyArray<{ id: string; key: string | null }>;
-  /** With `attribution: 'run'`, which run document `findings` refers to; `null` otherwise. */
-  run: { runId: string | null; createdAt: string } | null;
-}
+/** One decision, as the host contract defines it, with the viewer's own review type. */
+export type ClashDecisionEvent = HostClashDecisionEvent<ClashReview>;
 
 export type ClashDecisionListener = (event: ClashDecisionEvent) => unknown;
 
 /** A decision the host stored, given back to the viewer. */
-export interface ClashDecisionInput {
-  legacyKey: string;
-  status: ClashReviewStatus;
-  comment?: string;
-  /** With `status: 'accepted'` only: `'ignored'` for a clash the team decided is not a real clash. */
-  disposition?: ClashReviewDisposition;
-}
+export type { ClashDecisionInput } from '@ifc-lite/host-protocol';
 
 interface Registration { listener: ClashDecisionListener; options: ClashRunListenerOptions }
 
@@ -81,16 +56,16 @@ export function notifyClashDecision(legacyKey: string, review: ClashReview): voi
 }
 
 /** The longest review key and comment accepted from a host (the panel's comment box holds 2000). */
-const MAX_KEY_LENGTH = 1024;
-const MAX_COMMENT_LENGTH = 2000;
+const MAX_KEY_LENGTH = MAX_DECISION_KEY_LENGTH;
+const MAX_COMMENT_LENGTH = MAX_DECISION_COMMENT_LENGTH;
 
 /** Why one host decision is malformed, or null when it is well formed. */
 function decisionError(decision: unknown, statuses: readonly ClashReviewStatus[]): string | null {
   if (typeof decision !== 'object' || decision === null || Array.isArray(decision)) return 'not an object';
   const { legacyKey, status, comment, disposition } = decision as Record<string, unknown>;
-  if (typeof legacyKey !== 'string' || legacyKey.trim() === '' || legacyKey.length > MAX_KEY_LENGTH) return 'legacyKey must be a non-empty string';
+  if (typeof legacyKey !== 'string' || legacyKey.trim() === '' || !withinCodePoints(legacyKey, MAX_KEY_LENGTH)) return 'legacyKey must be a non-empty string';
   if (typeof status !== 'string' || !statuses.includes(status as ClashReviewStatus)) return `status must be one of ${statuses.join(', ')}`;
-  if (comment !== undefined && (typeof comment !== 'string' || comment.length > MAX_COMMENT_LENGTH)) return `comment must be a string of at most ${MAX_COMMENT_LENGTH} characters`;
+  if (comment !== undefined && (typeof comment !== 'string' || !withinCodePoints(comment, MAX_COMMENT_LENGTH))) return `comment must be a string of at most ${MAX_COMMENT_LENGTH} characters`;
   if (disposition !== undefined && (disposition !== 'ignored' || status !== 'accepted')) return "disposition must be 'ignored', with status 'accepted'";
   return null;
 }

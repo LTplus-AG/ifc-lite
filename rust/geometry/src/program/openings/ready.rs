@@ -115,11 +115,8 @@ fn place_probe_parts(parts: Vec<Mesh>, mut probe: ProbePlacement) -> OpeningRepl
             probe.frame.transform_mesh_world_framed(&mut mesh, &probe.placement, framed);
             probe.placed.push(mesh);
         } else {
-            let (min, max) = crate::program::opening_bounds::evaluate(
-                &mesh,
-                &probe.placement,
-                probe.frame.rtc_offset,
-            );
+            let (min, max) =
+                crate::program::opening_bounds::evaluate(&mesh, &probe.placement, probe.frame);
             probe.bounds.push((min, max, probe.direction));
         }
     }

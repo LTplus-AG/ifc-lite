@@ -127,15 +127,14 @@ impl GeometryRouter {
 
     /// True when the element carries at least one RTC-votable body shape or
     /// structural Face topology representation, as opposed to only
-    /// curve/axis/footprint reps (e.g. an IfcAlignmentSegment) OR a `Surface3D`
-    /// rep whose coordinates the vertex probe cannot read. Used to decide
+    /// curve/axis/footprint reps (e.g. an IfcAlignmentSegment) or surface
+    /// reps or surface items whose coordinates the vertex probe cannot read. Used to decide
     /// whether an origin-placed element with no cheaply-samplable vertex may
     /// still cast a "no shift" (0,0,0) vote during RTC detection.
     ///
     /// NOTE: this selects [`Select::RtcVotable`], NOT
     /// [`is_body_representation`](super::is_body_representation) — the two
-    /// differ only in `Surface3D`, which is meshable but not RTC-votable (see
-    /// `is_rtc_votable_representation`; #1526).
+    /// differ for meshable surfaces such as `Surface3D` (#1526).
     fn element_has_body_representation(
         &self,
         entity: &DecodedEntity,
@@ -144,8 +143,8 @@ impl GeometryRouter {
         let Ok(Some(shape)) = product_shape(entity, decoder) else {
             return false;
         };
-        let votable = shape.select(entity, Select::RtcVotable).next().is_some();
-        votable
+        let mut votable = shape.select(entity, Select::RtcVotable);
+        votable.any(|rep| crate::representation::casts_origin_vote(rep, decoder))
     }
 
     /// Read the first geometry vertex (f64) from an element's representation.
@@ -168,7 +167,11 @@ impl GeometryRouter {
     ) -> Option<(f64, f64, f64)> {
         let shape = product_shape(entity, decoder).ok()??;
 
-        for shape_rep in shape.select(entity, Select::Meshed) {
+        // The drawn tier's body and surface reps (not the annotation shapes beside
+        // them) first: a terrain's `Surface3D` vertex votes, unlike (0,0,0).
+        let drawn: smallvec::SmallVec<[&DecodedEntity; 2]> = shape.drawn_body(entity).collect();
+        let later = shape.select(entity, Select::RtcVotable).filter(|rep| drawn.iter().all(|d| d.id != rep.id));
+        for shape_rep in drawn.iter().copied().chain(later) {
             for item_id in crate::representation::structural::rep_item_ids(shape_rep) {
                 // Try fast CartesianPoint extraction (if item itself is a point)
                 if let Some(coords) = decoder.get_cartesian_point_fast(item_id) {
@@ -180,7 +183,7 @@ impl GeometryRouter {
                     Err(_) => continue,
                 };
                 let vertex = if item.ifc_type == IfcType::IfcMappedItem {
-                    self.mapped_item_first_vertex(&item, decoder)
+                    self.mapped_item_first_vertex(&item, entity, decoder)
                 } else if item.ifc_type == IfcType::IfcFace && self.member_face_selected(&item, entity) {
                     // A structural member's bare IfcFace meshes (#9668), so it
                     // votes like a face surface; elsewhere it stays unread. The

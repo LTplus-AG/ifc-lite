@@ -11,6 +11,9 @@ use super::{GeometryProcessor, GeometryRouter};
 use crate::{Mesh, Result, TessellationQuality};
 use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcSchema, IfcType};
 
+#[path = "structural_mapped_tests.rs"]
+mod mapped;
+
 fn member(edge_start: &str, edge_end: &str, rep_type: &str) -> String {
     format!(
         "#1=IFCCARTESIANPOINT({edge_start});#2=IFCVERTEXPOINT(#1);\

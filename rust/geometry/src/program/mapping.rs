@@ -287,6 +287,11 @@ pub(super) struct MappingControl<'a> {
     budget: super::mapping_budget::LogicalBudget,
     logical_stopped: bool,
     probe: bool,
+    /// The structural member the walk meshes for, whose items take the
+    /// member rule (#9668). Its meshes depend on the member, so the walk
+    /// neither reads nor publishes the source cache keyed by the map alone,
+    /// and does not instance.
+    member: Option<&'a ifc_lite_core::DecodedEntity>,
 }
 
 impl<'a> MappingControl<'a> {

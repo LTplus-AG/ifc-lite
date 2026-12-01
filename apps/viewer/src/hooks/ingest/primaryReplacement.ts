@@ -42,7 +42,7 @@ interface ReplacedModel {
   source: ModelSource;
   sourceTag?: SourceTag;
   /** The load options that made the model what it was: its file handle (Refresh), a capture's placement, the kernel. */
-  options: Pick<ModelLoadOptions, 'sourceHandle' | 'exactKernel' | 'gaussianPlacement' | 'gaussianUpAxis' | 'gaussianAttribution'>;
+  options: Pick<ModelLoadOptions, 'sourceHandle' | 'exactKernel' | 'gaussianPlacement' | 'gaussianUpAxis' | 'gaussianAttribution' | 'assumedLinearUnit'>;
 }
 
 /** The loaded models a primary reset cleared, primary (lowest id range) first. */
@@ -71,6 +71,8 @@ export function captureReplacedScene(models: ReadonlyMap<string, FederatedModel>
         // As gaussianReload replays them, so a placed capture comes back where it was.
         ...(capture ? { gaussianUpAxis: capture.upAxis, gaussianAttribution: capture.attribution } : {}),
         ...(capture?.placementOrigin === 'explicit' ? { gaussianPlacement: [...(capture.sourcePlacement ?? capture.placement)] } : {}),
+        // A LandXML source with no declared <Units> loaded under the unit the user chose (#5175): replay it.
+        ...(model.landXmlDocument?.units?.assumed ? { assumedLinearUnit: model.landXmlDocument.units.linearUnit } : {}),
       },
     };
   });

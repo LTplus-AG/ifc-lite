@@ -1,5 +1,14 @@
 # @ifc-lite/encoding
 
+## 2.5.0
+
+### Minor Changes
+
+- [#12139](https://github.com/LTplus-AG/ifc-lite/pull/12139) [`40affb8`](https://github.com/LTplus-AG/ifc-lite/commit/40affb80857d2d0ce7562a235c1fc25bb4d22a75) Thanks [@louistrue](https://github.com/louistrue)! - New `numberUnlessBlank(value)`: `Number(value)`, except that blank or
+  whitespace-only text is NaN instead of 0. `@ifc-lite/lists` and strict
+  `@ifc-lite/rules` filters now share it, so a blank value no longer counts as 0
+  in a numeric comparison.
+
 ## 2.4.0
 
 ### Minor Changes

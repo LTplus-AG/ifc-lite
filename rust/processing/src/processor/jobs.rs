@@ -163,6 +163,7 @@ pub(super) fn run_job(job: &EntityJob, ctx: &PassContext<'_>) -> Vec<crate::elem
 /// caches (content dedup #1109, brep signatures, IfcMappedItem sources #1623)
 /// and, when enabled, the #1623 Phase 2 don't-bake plan and the cut cache.
 fn job_router(ctx: &PassContext<'_>) -> GeometryRouter {
+    #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
     let mut router = crate::execution::build_router(
         RouterConfig {
             unit_scale: ctx.unit_scale,
@@ -180,6 +181,7 @@ fn job_router(ctx: &PassContext<'_>) -> GeometryRouter {
         ctx.instancing_plan.as_ref(),
         ctx.indexed_colour_split_ids.as_ref(),
     );
+    #[cfg(not(target_arch = "wasm32"))]
     if let Some(cache) = &ctx.cut_cache {
         router.enable_cut_cache(cache.clone());
     }

@@ -10,6 +10,7 @@ use std::sync::{Mutex, OnceLock};
 /// What the cache did, summed over every pass since the last
 /// [`take_cut_cache_stats`]. Diagnostics only.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct CutCacheStats {
     /// Groups of two or more identical hosts.
     pub groups: u64,

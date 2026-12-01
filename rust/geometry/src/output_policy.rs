@@ -87,7 +87,10 @@ pub fn effective_output_policy() -> OutputPolicy {
         void_union: crate::router::voids::coaxial_union::enabled(),
         void_2d: crate::router::voids::bool2d_path::enabled(),
         prism_cut: crate::router::voids::prism_cut::enabled(),
+        #[cfg(not(target_arch = "wasm32"))]
         cut_cache: crate::router::voids::cut_cache::cut_cache_enabled(),
+        #[cfg(target_arch = "wasm32")]
+        cut_cache: false,
         dedup_extra: crate::GeometryRouter::build_dedup_extra_enabled(),
         halfspace_cap_off: crate::processors::boolean::halfspace_cap::disabled(),
         fast_cut_ratio: crate::processors::boolean::cut_heuristics::fast_cut_skip_ratio(),

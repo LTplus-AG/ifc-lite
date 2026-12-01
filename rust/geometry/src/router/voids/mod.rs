@@ -47,6 +47,8 @@ pub(crate) use context::{ParamRectCut, VoidContext};
 mod batch_cutter;
 pub(crate) mod bool2d_path;
 pub(crate) mod coaxial_union;
+// Native only: the wasm viewer's batch path never enables it (#11865).
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod cut_cache;
 mod cutter;
 mod flush;
@@ -138,10 +140,11 @@ impl GeometryRouter {
     ) -> Result<Vec<Mesh>> {
         // The host walk, its void context and each part's cut: the common
         // program's void control. With no openings it is the plain walk.
-        match self.cached_cut(element, decoder, void_index) {
-            Some(parts) => parts,
-            None => self.process_element_with_voids_parts_uncached(element, decoder, void_index),
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(parts) = self.cached_cut(element, decoder, void_index) {
+            return parts;
         }
+        self.process_element_with_voids_parts_uncached(element, decoder, void_index)
     }
 
     /// [`Self::process_element_with_voids_parts`] without the cut cache.
@@ -254,10 +257,11 @@ impl GeometryRouter {
         decoder: &mut EntityDecoder,
         void_index: &FxHashMap<u32, Vec<u32>>,
     ) -> Result<crate::styled_parts::StyledParts> {
-        match self.cached_cut(element, decoder, void_index) {
-            Some(parts) => parts,
-            None => self.styled_submeshes_and_voids_uncached(element, decoder, void_index),
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(parts) = self.cached_cut(element, decoder, void_index) {
+            return parts;
         }
+        self.styled_submeshes_and_voids_uncached(element, decoder, void_index)
     }
 
     /// [`Self::styled_submeshes_and_voids`] without the cut cache.

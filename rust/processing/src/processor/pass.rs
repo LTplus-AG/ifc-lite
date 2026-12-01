@@ -64,6 +64,7 @@ pub(super) struct PassContext<'c> {
     /// meshed once, not once per owning element.
     pub(super) mapped_item_cache: ifc_lite_geometry::SharedMappedItemCache,
     /// One boolean cut per group of identical voided hosts (`IFC_LITE_CUT_CACHE=off` disables).
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) cut_cache: Option<ifc_lite_geometry::SharedCutCache>,
     /// #1623 Phase 2 don't-bake plan (`Some` only when enabled).
     pub(super) instancing_plan: Option<ifc_lite_geometry::MappedInstancePlan>,
@@ -172,7 +173,9 @@ impl<'c> PassContext<'c> {
             .then(|| crate::style::indexed_colour_split_guard_ids(&indexed_colour_full))
             .flatten();
         let geometry_style_index = Arc::new(geometry_style_index);
+        #[cfg(not(target_arch = "wasm32"))]
         let layers = facts.material_layers.as_deref();
+        #[cfg(not(target_arch = "wasm32"))]
         let cut_cache = ifc_lite_geometry::CutCache::build(&void_index, || entity_index.decoder(content),
             |id| layers.is_some_and(|layers| layers.is_sliceable(id)));
         let run = RunSnapshot::new(crate::element::OwnedMeshProductionData {
@@ -198,6 +201,7 @@ impl<'c> PassContext<'c> {
             item_dedup_cache: GeometryRouter::new_dedup_cache(),
             brep_signature_cache: GeometryRouter::new_brep_signature_cache(),
             mapped_item_cache: GeometryRouter::new_mapped_item_cache(),
+            #[cfg(not(target_arch = "wasm32"))]
             cut_cache,
             instancing_plan,
             indexed_colour_split_ids,

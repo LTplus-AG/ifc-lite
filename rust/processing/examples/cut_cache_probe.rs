@@ -9,16 +9,21 @@
 //! cache's counters, then compares the two outputs mesh by mesh. Meshes are
 //! paired by express id and their order within the element. For a pair with
 //! the same index buffer it reports the largest world-position difference
-//! (origin folded in); for a pair whose triangulation differs it reports the
+//! (mesh origin and processing frame restored); for a pair whose triangulation
+//! differs it reports the
 //! symmetric nearest-vertex distance instead. Colours and item ids must match.
 
 use ifc_lite_geometry::{
     cut_cache_collect_groups, cut_cache_set_enabled_override, take_cut_cache_groups, take_cut_cache_stats,
 };
-use ifc_lite_processing::{process, MeshData, ProcessingRequest, ProcessingResult, TessellationQuality};
+use ifc_lite_processing::{process, MeshData, MeshFrame, ProcessingRequest, ProcessingResult, TessellationQuality};
 use rayon::prelude::*;
 use std::collections::BTreeMap;
+use std::sync::OnceLock;
 use std::time::Instant;
+
+/// The processing frame (RTC anchor or site placement) both runs mesh into.
+static FRAME: OnceLock<MeshFrame> = OnceLock::new();
 
 /// Vertex pairs examined per element for the nearest-vertex distance.
 const NEAREST_CAP: usize = 64_000_000;
@@ -43,9 +48,10 @@ fn run(bytes: &[u8], quality: TessellationQuality, cache: bool) -> ProcessingRes
 }
 
 fn world(mesh: &MeshData) -> Vec<[f64; 3]> {
+    let to_world = FRAME.get().copied().unwrap_or(MeshFrame::RawIfc).world_mapper();
     mesh.positions
         .chunks_exact(3)
-        .map(|p| [mesh.origin[0] + p[0] as f64, mesh.origin[1] + p[1] as f64, mesh.origin[2] + p[2] as f64])
+        .map(|p| to_world([mesh.origin[0] + p[0] as f64, mesh.origin[1] + p[1] as f64, mesh.origin[2] + p[2] as f64]))
         .collect()
 }
 
@@ -157,6 +163,8 @@ fn main() {
     let on = run(&bytes, quality, true);
     let groups = take_cut_cache_groups();
     cut_cache_set_enabled_override(None);
+    assert_eq!(off.frame, on.frame, "both runs mesh into one frame");
+    FRAME.set(off.frame).expect("set once");
 
     let (off_map, on_map) = (by_element(&off.meshes), by_element(&on.meshes));
     let ids: Vec<u32> = off_map.keys().chain(on_map.keys()).copied().collect::<std::collections::BTreeSet<_>>()
@@ -272,10 +280,11 @@ fn describe(mesh: &MeshData) -> String {
         mesh.geometry_item_id, mesh.triangle_count(), min[0], min[1], min[2], max[0], max[1], max[2], area, volume)
 }
 
-/// Per group: how far each served copy is from its representative (what
+/// Per group: how far each copy, cache on, is from its representative (what
 /// moving the cut preserves: triangle count and surface area), and how far
 /// the copies' fresh cuts spread among themselves (what the uncached path
-/// does by position alone).
+/// does by position alone). A copy the cache declined was cut afresh, so it
+/// is counted here too; the run's stats say how many were served.
 fn group_report(groups: &[Vec<u32>], elements: &[Element]) {
     let by_id: std::collections::HashMap<u32, &Element> = elements.iter().map(|e| (e.express_id, e)).collect();
     let (mut moved_max, mut moved_tris, mut worst) = (0.0f64, 0usize, 0u32);
@@ -286,23 +295,26 @@ fn group_report(groups: &[Vec<u32>], elements: &[Element]) {
         let (mut lo, mut hi, mut tris) = (f64::INFINITY, f64::NEG_INFINITY, std::collections::BTreeSet::new());
         for id in group {
             let Some(e) = by_id.get(id) else { continue };
+            lo = lo.min(e.area_off);
+            hi = hi.max(e.area_off);
+            tris.insert(e.triangles_off);
+            if *id == group[0] {
+                continue;
+            }
             let moved = (e.area_on - rep.area_off).abs() / scale;
             if moved > moved_max {
                 (moved_max, worst) = (moved, *id);
             }
             if e.triangles_on != rep.triangles_off {
                 moved_tris += 1;
-                println!("  served #{id} has {} triangles, its representative #{} {}", e.triangles_on, group[0],
+                println!("  copy #{id} has {} triangles, its representative #{} {}", e.triangles_on, group[0],
                     rep.triangles_off);
             }
-            lo = lo.min(e.area_off);
-            hi = hi.max(e.area_off);
-            tris.insert(e.triangles_off);
         }
         spread_groups += usize::from((hi - lo) / scale > 1e-4);
         tri_groups += usize::from(tris.len() > 1);
         spread_max = spread_max.max((hi - lo) / scale);
     }
-    println!("  groups: {}; served copies vs their representative: triangle count differs {moved_tris},         max relative area difference {moved_max:.3e} (#{worst})", groups.len());
+    println!("  groups: {}; copies (served or cut afresh) vs their representative: triangle count differs {moved_tris},         max relative area difference {moved_max:.3e} (#{worst})", groups.len());
     println!("  fresh cuts within a group: max relative area spread {spread_max:.3e}, groups over 1e-4: {spread_groups},         groups with more than one triangle count: {tri_groups}");
 }

@@ -1,0 +1,22 @@
+/**
+ * The one list of branch-ref prefixes that mark a merge-queue batch.
+ *
+ * Mergify opens its batch drafts under `mergify/merge-queue/`; a self-built
+ * queue bot pushes `queue/**` refs. CI treats both the same way (full lanes,
+ * no review bots, no stale-base measurement). GitHub Actions expressions have
+ * no regex, so the workflows under `.github/workflows` spell the same two
+ * prefixes out as `startsWith(<ref>, '…') || startsWith(<ref>, '…')`;
+ * `scripts/check-native-adapter-triggers.mjs` pins the test.yml shape and
+ * `scripts/lib/queue-ref.test.mjs` pins that the workflows and this list agree.
+ */
+export const QUEUE_REF_PREFIXES = ['mergify/merge-queue/', 'queue/'];
+
+/** True for a head ref (or `refs/heads/…`-less branch name) that is a queue batch. */
+export const isQueueRef = (ref) => {
+  const s = String(ref ?? '');
+  return QUEUE_REF_PREFIXES.some((p) => s.startsWith(p));
+};
+
+/** The GitHub expression for "`refExpr` is a queue ref", e.g. `github.head_ref`. */
+export const queueRefExpression = (refExpr) =>
+  '(' + QUEUE_REF_PREFIXES.map((p) => `startsWith(${refExpr}, '${p}')`).join(' || ') + ')';

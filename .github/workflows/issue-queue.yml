@@ -108,7 +108,7 @@ jobs:
   issue-queue:
     name: Issue queue
     # A Mergify batch PR is a temporary test branch; its PRs passed this individually.
-    if: "!startsWith(github.head_ref, 'mergify/merge-queue/')"
+    if: "!(startsWith(github.head_ref, 'mergify/merge-queue/') || startsWith(github.head_ref, 'queue/'))"
     # Free runner: one GraphQL round trip and a pure evaluation, not
     # compute-bound. No poll, so no budget to measure -- unlike
     # pr-review-signal.yml this gate asks a question that is already answered

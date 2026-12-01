@@ -14,7 +14,7 @@ import test from 'node:test';
 // dying at import with no assertion evaluated.
 const url = new URL('./base-stale.mjs', import.meta.url);
 const mod = existsSync(url) ? await import(url.href) : null;
-const { combine, evaluatePerf, evaluateRust, FRESH, NOT_RELEVANT, prRelevance, rollbackStatus, rustScope, STALE, UNKNOWN } = mod ?? {};
+const { combine, evaluatePerf, evaluateRust, FRESH, NOT_RELEVANT, prRelevance, QUEUE_LABELS, rollbackStatus, rustScope, STALE, UNKNOWN } = mod ?? {};
 function bt(name, body) {
   test(name, () => {
     assert.ok(mod, 'scripts/lib/base-stale.mjs is absent');
@@ -219,4 +219,8 @@ bt('a family main measures now but not at the PR base is unknown, not fresh', ()
   assert.deepEqual(fresh.reasons, ["new-family: main measures this family since the PR's base aaaaaaaaa; the PR's run did not"]);
   // Main measured it at the base too: there is no new measurement family to flag.
   assert.equal(run([measured({ [EAGER]: 13000000 }, 'aaaaaaaaa111'), { ...newFam, commit: 'aaaaaaaaa111' }]).verdict, FRESH);
+});
+
+bt('QUEUE_LABELS pins both queue labels, the new one first', () => {
+  assert.deepEqual(QUEUE_LABELS, ['queue', 'mergify-trial']);
 });

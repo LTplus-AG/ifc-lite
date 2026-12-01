@@ -28,6 +28,7 @@ import { join } from 'node:path';
 import { readArtifactFamily } from './base-stale-artifacts.mjs';
 import { createDiffReaders } from './base-stale-diffs.mjs';
 import { gh } from './gh.mjs';
+import { isQueueRef } from './queue-ref.mjs';
 
 export { MEASURED_FILE_MAX_BYTES, measuredJsonFiles } from './base-stale-artifacts.mjs';
 export { changedPaths, compareMoved } from './base-stale-diffs.mjs';
@@ -240,7 +241,7 @@ export function createIo({ repo, cwd = process.cwd(), cache = null, now = () => 
     const runs = listing.workflow_runs ?? [];
     if (listing.total_count !== runs.length) return null;
     const own = runs
-      .filter((r) => r.status === 'completed' && !String(r.head_branch ?? '').startsWith('mergify/merge-queue/') && forThisPr(r))
+      .filter((r) => r.status === 'completed' && !isQueueRef(r.head_branch) && forThisPr(r))
       .map((run) => ({ run, updated: Date.parse(run.updated_at) }))
       .sort((a, b) => b.updated - a.updated);
     if (own.some(({ updated }) => !Number.isFinite(updated))) return null;
@@ -326,13 +327,22 @@ export function createIo({ repo, cwd = process.cwd(), cache = null, now = () => 
    * the list reached the limit, so a PR may be missing from it and the
    * sweep that read it is not complete (see saveCache in ci-base-stale.mjs).
    */
-  function queueCandidates(label) {
-    spend(`open PRs labelled ${label}`);
-    const list = ghCall(
-      ['pr', 'list', '--repo', repo, '--label', label, '--state', 'open', '--base', 'main', '--limit', String(CANDIDATE_LIMIT), '--json', 'number,headRefOid,isDraft,isCrossRepository,baseRefName'],
-      `open PRs labelled ${label}`,
-    );
-    return candidateList(list);
+  function queueCandidates(labels) {
+    // `gh pr list --label` ANDs repeated labels, so ask once per label and
+    // merge by PR number; any list at its limit marks the whole sweep capped.
+    const byNumber = new Map();
+    let capped = false;
+    for (const label of [labels].flat()) {
+      spend(`open PRs labelled ${label}`);
+      const list = ghCall(
+        ['pr', 'list', '--repo', repo, '--label', label, '--state', 'open', '--base', 'main', '--limit', String(CANDIDATE_LIMIT), '--json', 'number,headRefOid,isDraft,isCrossRepository,baseRefName'],
+        `open PRs labelled ${label}`,
+      );
+      const found = candidateList(list);
+      capped ||= found.capped;
+      for (const pr of found.prs) if (!byNumber.has(pr.number)) byNumber.set(pr.number, pr);
+    }
+    return { prs: [...byNumber.values()], capped };
   }
 
   /**

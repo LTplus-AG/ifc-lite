@@ -47,13 +47,16 @@
 import { appendFileSync } from 'node:fs';
 
 import { isMainEntry } from './lib/is-main-entry.mjs';
+import { QUEUE_REF_PREFIXES, isQueueRef } from './lib/queue-ref.mjs';
 
 export const FULL_LABEL = 'ci:full';
 export const MODES = ['full', 'shadow', 'fast'];
-export const BATCH_BRANCH_PREFIX = 'mergify/merge-queue/';
+/** Kept for importers; the prefix list now lives in lib/queue-ref.mjs. */
+export const BATCH_BRANCH_PREFIXES = QUEUE_REF_PREFIXES;
+export const BATCH_BRANCH_PREFIX = QUEUE_REF_PREFIXES[0];
 
-/** A Mergify batch PR is the merge queue's full gate, whatever the switch says. */
-export const isBatchBranch = (headRef) => String(headRef ?? '').startsWith(BATCH_BRANCH_PREFIX);
+/** A merge-queue batch PR (Mergify or `queue/**`) is the queue's full gate, whatever the switch says. */
+export const isBatchBranch = isQueueRef;
 
 /**
  * Jobs a fast `pull_request` run skips whole. Measured mean job-minutes per
@@ -91,7 +94,7 @@ export function decideLane({ event, mode, labels, headRef }) {
     return { lane: 'full', mode: 'full', wouldBeFast: false, reason: `unknown CI_PR_LANE value, full lanes`, warning: `CI_PR_LANE=${JSON.stringify(String(mode))} is not one of ${MODES.join(', ')}; running the full lanes` };
   }
   if (event !== 'pull_request') return { lane: 'full', mode: m, wouldBeFast: false, reason: `${event || 'unknown event'} always runs the full lanes` };
-  if (isBatchBranch(headRef)) return { lane: 'full', mode: m, wouldBeFast: false, reason: 'a Mergify batch PR always runs the full lanes' };
+  if (isBatchBranch(headRef)) return { lane: 'full', mode: m, wouldBeFast: false, reason: 'a merge-queue batch PR always runs the full lanes' };
   if (m === 'full') return { lane: 'full', mode: m, wouldBeFast: false, reason: 'CI_PR_LANE is unset or full' };
   let names;
   try {

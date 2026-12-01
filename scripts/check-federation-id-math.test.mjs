@@ -68,8 +68,10 @@ test('#12215 reviewed rows need a count, a path and a reason', () => {
   assert.throws(() => parseReviewed('1 apps/a.ts  # x\n1 apps/a.ts  # y\n'), /duplicate/);
 });
 
-function tree(files) {
+/** A temp tree of `files`, removed when `t` ends. */
+function tree(t, files) {
   const root = mkdtempSync(join(tmpdir(), 'fed-id-math-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
   for (const [path, src] of Object.entries(files)) {
     mkdirSync(dirname(join(root, path)), { recursive: true });
     writeFileSync(join(root, path), src);
@@ -79,7 +81,7 @@ function tree(files) {
 
 test('#12215 an unreviewed site fails, a reviewed one passes, a removed one is stale', (t) => {
   const { runCheck } = api();
-  const root = tree({
+  const root = tree(t, {
     'apps/viewer/src/ingest.ts': 'm.expressId = m.expressId + idOffset;',
     'apps/viewer/src/panel.ts': 'const local = g - model.idOffset;',
     'apps/viewer/src/clean.ts': 'const g = toGlobalIdFromModels(models, id, local);',
@@ -87,7 +89,6 @@ test('#12215 an unreviewed site fails, a reviewed one passes, a removed one is s
     'apps/viewer/src/panel.test.ts': 'const local = g - model.idOffset;',
     'packages/pkg/src/a.ts': 'const local = g - model.idOffset;',
   });
-  t.after(() => rmSync(root, { recursive: true, force: true }));
   const reviewed = new Map([['apps/viewer/src/ingest.ts', 1], ['apps/viewer/src/clean.ts', 1]]);
   const r = runCheck(root, { reviewed, fileFloor: 1 });
   assert.deepEqual(r.errors, []);
@@ -98,17 +99,15 @@ test('#12215 an unreviewed site fails, a reviewed one passes, a removed one is s
 
 test('#12215 a reviewed file that gains a site fails', (t) => {
   const { runCheck } = api();
-  const root = tree({ 'apps/viewer/src/ingest.ts': 'a = b + idOffset; c = d - idOffset;' });
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = tree(t, { 'apps/viewer/src/ingest.ts': 'a = b + idOffset; c = d - idOffset;' });
   const r = runCheck(root, { reviewed: new Map([['apps/viewer/src/ingest.ts', 1]]), fileFloor: 1 });
   assert.equal(r.violations.length, 2);
 });
 
 test('#12215 a broken walker fails loudly instead of passing an empty tree', (t) => {
   const { runCheck } = api();
-  const root = tree({ 'apps/viewer/src/a.ts': 'export {};' });
-  const empty = tree({});
-  t.after(() => { for (const dir of [root, empty]) rmSync(dir, { recursive: true, force: true }); });
+  const root = tree(t, { 'apps/viewer/src/a.ts': 'export {};' });
+  const empty = tree(t, {});
   assert.match(runCheck(root).errors.join('\n'), /suspiciously small/);
   assert.match(runCheck(root, { roots: ['apps/missing/src'], fileFloor: 0 }).errors.join('\n'), /scan root missing/);
   assert.match(runCheck(empty, { fileFloor: 0 }).errors.join('\n'), /no packages/);

@@ -49,7 +49,7 @@ import { isMainEntry } from './lib/is-main-entry.mjs';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const REVIEWED_PATH = join(ROOT, 'scripts', 'federation-id-math-reviewed-files.txt');
 export const FILE_FLOOR = 2000;
-const SKIP_DIRS = new Set(['node_modules', 'dist', 'test', 'tests', '__tests__', 'fixtures', '__fixtures__']);
+const SKIP_DIRS = new Set(['node_modules', 'dist', 'test', '__tests__', 'fixtures', '__fixtures__']);
 const ARITHMETIC = new Set([
   ts.SyntaxKind.PlusToken,
   ts.SyntaxKind.MinusToken,

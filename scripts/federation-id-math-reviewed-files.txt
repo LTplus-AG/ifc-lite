@@ -1,8 +1,6 @@
 # Production TypeScript files allowed to do `idOffset` arithmetic. Enforced by
-# scripts/check-federation-id-math.mjs (issue #12215). Everything else converts
-# through toGlobalIdFromModels / FederationRegistry.toGlobalId, resolves back
-# through resolveEntityRef (modelSlice.resolveGlobalIdFromModels, which knows
-# overlay-allocated ids), or tests ranges with localIdInParseRange.
+# scripts/check-federation-id-math.mjs (issue #12215); its failure message names
+# the canonical calls to use instead.
 #
 # Format, one per line:
 #   <count> <path>  # reason

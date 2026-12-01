@@ -86,7 +86,7 @@ describe('IFCX on the main viewer host (#9523)', () => {
 
   it('a federated IFCX composition answers once, under the base layer edits are keyed to', async () => {
     const store = await ifcxStore();
-    // The shape `publishFederatedIfcxComposition` writes: layers in order, one
+    // The shape the IFCX composition published before #12217: layers in order, one
     // shared store, idOffset 0, and only the base (last) layer with a parse range.
     const layer = (id: string, base: boolean): FederatedModel => model(id, store, {
       schemaVersion: 'IFC5', idOffset: 0, maxExpressId: base ? 5_000 : 0,

@@ -336,7 +336,7 @@ describe('viewer_open_model (#9523 local agent bridge)', () => {
     unregister();
     unregister = registerAgentModelLoader({
       loadFile: async () => {}, addModel: async () => null,
-      // Like loadFederatedIfcxFromBuffers: clear every model, then fail through the store.
+      // Like a composition's primary loadFile: clear every model, then fail through the store.
       loadStack: async () => {
         useViewerStore.setState({ models: new Map() as never });
         useViewerStore.getState().setError('Federated IFCX loading failed: bad layer');

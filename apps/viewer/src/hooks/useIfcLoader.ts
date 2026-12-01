@@ -79,6 +79,7 @@ import { runProcessedModelLoad, servedModelParts, type ServedModelSink } from '.
 
 import { prepareGlbViewerModel } from './ingest/glbTextureValidation.js';
 import { getMaxExpressId, getViewerSchemaVersion, parseIfcxViewerModel } from './ingest/viewerModelIngest.js';
+import { composeIfcxViewerModel, publishIfcxLayerStack } from './ingest/federatedIfcxComposition.js';
 import { isLandXmlFileName } from './ingest/landXmlSniff.js';
 import { drapeIfGeoRaster } from './ingest/drapeIfGeoRaster.js';
 import { createLocalIfcLoadAdmission } from './ingest/confirmLocalIfcAdmission.js';
@@ -756,7 +757,7 @@ export function useIfcLoader() {
       const fileReadStart = performance.now();
       const acquired: AcquiredBuffer = pointCloudFormat
         ? { buffer: headBuf, view: new Uint8Array(headBuf), isShared: false }
-        : await acquireFileBuffer(file);
+        : await acquireFileBuffer(file, detectFormat(headBuf) !== 'ifcx'); // IFCX is JSON: never a SAB (#647)
       // The one source buffer; ArrayBuffer-only APIs copy at their call site (ingest/sourceBuffers.ts).
       let buffer: ArrayBuffer | SharedArrayBuffer = acquired.buffer;
       const fileReadMs = performance.now() - fileReadStart;
@@ -996,22 +997,19 @@ export function useIfcLoader() {
       // IFCX files must be parsed client-side (server only supports IFC4 STEP)
       if (format === 'ifcx') {
         setProgress({ phase: 'Parsing IFCX (client-side)', percent: 10 });
-
+        const overlays = options?.ifcxOverlays; // a composed layer stack whose base is this file (#12217)
         try {
-          const result = await parseIfcxViewerModel(sourceArrayBuffer(buffer, 'source.arrayBuffer'), setProgress);
-          // Stale-guard-after-await sweep: `parseIfcxViewerModel` is a real
-          // (client-side) parse — the only await in this branch — and a
-          // newer load (or model removal) may have superseded this one while
-          // it ran. The point-cloud branch immediately above unwinds
-          // cleanly on the same check (renderer asset removed, counts
-          // cleared); IFCX acquires no renderer/registry resource before
-          // this point, so there is nothing to unwind — write nothing,
-          // exactly like the cache branch's `if (cacheOutcome === 'stale')
-          // return;`.
+          const source = sourceArrayBuffer(buffer, 'source.arrayBuffer');
+          const composed = overlays && await composeIfcxViewerModel([{ buffer: source, name: file.name }, ...overlays], setProgress), result = composed || await parseIfcxViewerModel(source, setProgress);
+          // Stale-guard-after-await sweep: the parse is the only await in this
+          // branch and a newer load (or model removal) may have superseded
+          // this one while it ran. IFCX acquires no renderer/registry resource
+          // before this point, so there is nothing to unwind: write nothing.
           if (isStale()) {
             console.warn(`[useIfc] IFCX finalize ABORTED: stale session (mine=${currentSession}, current=${loadSessionRef.current}) — result discarded`);
             return;
           }
+          if (composed) publishIfcxLayerStack(composed, modelId);
           if (target.kind === 'primary') {
             setGeometryResult(result.geometryResult);
             setIfcDataStore(result.dataStore);
@@ -1040,7 +1038,7 @@ export function useIfcLoader() {
           console.error('[useIfc] IFCX parsing failed:', err);
           const message = err instanceof Error ? err.message : String(err);
           updateModel(modelId, { loadState: 'error', loadError: message });
-          showLoadError(classifyLoadError(err) === 'invalid_input' ? formatLoadError(err) : `IFCX parsing failed: ${message}`, 'ifcx_parse_failed');
+          showLoadError(classifyLoadError(err) === 'invalid_input' ? formatLoadError(err) : `${overlays ? 'Federated IFCX loading' : 'IFCX parsing'} failed: ${message}`, overlays ? 'ifcx_federated_load_failed' : 'ifcx_parse_failed');
           settleLoadUi();
           return;
         }

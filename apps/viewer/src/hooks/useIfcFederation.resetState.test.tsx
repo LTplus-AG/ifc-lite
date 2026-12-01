@@ -64,6 +64,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { useViewerStore } from '@/store';
 import { useIfcFederation } from './useIfcFederation.js';
+import { useIfcLoader } from './useIfcLoader.js';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
 const BASE_PATH = resolve(REPO_ROOT, 'tests/models/ifc5/Hello_Wall_hello-wall.ifcx');
@@ -80,12 +81,10 @@ function toFile(path: string, name: string): File {
 // ─── Behavioural harness ──────────────────────────────────────────────────
 
 let hookApi: ReturnType<typeof useIfcFederation> | null = null;
-const loadFile = async (): Promise<void> => {
-  throw new Error('loadFile should not be invoked by these federated-IFCX paths');
-};
 
+// The real loader: a composition is a primary `loadFile` (#12217).
 function Probe(): null {
-  hookApi = useIfcFederation(loadFile);
+  hookApi = useIfcFederation(useIfcLoader().loadFile);
   return null;
 }
 

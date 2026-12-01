@@ -13,7 +13,8 @@
  *    decoding cannot read a `SharedArrayBuffer` directly, so a SAB-backed read
  *    forces a full-file scratch copy on top of the JSON string: peak becomes
  *    SAB + scratch + string, strictly worse than the plain `ArrayBuffer` path.
- *    Both IFCX entry points must therefore stay on `file.arrayBuffer()`.
+ *    Both IFCX entry points must therefore stay on `file.arrayBuffer()`, and
+ *    so must the `loadFile` they hand the stack to (#12217).
  *
  * 2. **`addModel` delegates the read to the canonical `loadFile`** rather than
  *    acquiring bytes itself, so IFC/STEP keeps exactly one load pipeline (and
@@ -38,6 +39,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { useViewerStore } from '@/store';
 import { useIfcFederation } from './useIfcFederation.js';
+import { useIfcLoader } from './useIfcLoader.js';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
 const BASE_PATH = resolve(REPO_ROOT, 'tests/models/ifc5/Hello_Wall_hello-wall.ifcx');
@@ -125,12 +127,15 @@ function fileSized(sizes: number[]): number[] {
 
 let hookApi: ReturnType<typeof useIfcFederation> | null = null;
 let loadFileCalls: Array<{ file: File; target: unknown }> = [];
-const loadFile = async (file: File, target?: unknown): Promise<void> => {
-  loadFileCalls.push({ file, target });
-};
+/** False records the call without loading, for the addModel delegation case. */
+let delegateToLoader = true;
 
 function Probe(): null {
-  hookApi = useIfcFederation(loadFile);
+  const { loadFile } = useIfcLoader();
+  hookApi = useIfcFederation(async (file, target, options) => {
+    loadFileCalls.push({ file, target });
+    if (delegateToLoader) await loadFile(file, target, options);
+  });
   return null;
 }
 
@@ -140,6 +145,8 @@ let container: HTMLDivElement | null = null;
 beforeEach(async () => {
   hookApi = null;
   loadFileCalls = [];
+  delegateToLoader = true;
+  useViewerStore.getState().clearAllModels();
   useViewerStore.getState().resetViewerState();
   container = document.createElement('div');
   document.body.appendChild(container);
@@ -176,7 +183,8 @@ describe(
       assert.equal(useViewerStore.getState().error, null, 'federated load must succeed');
       assert.ok(useViewerStore.getState().models.size > 0, 'federated load must register a model');
 
-      assert.equal(probe.arrayBuffer, 1, 'the IFCX file must be read via file.arrayBuffer()');
+      // Twice: the format check, then loadFile's own read of the base layer.
+      assert.equal(probe.arrayBuffer, 2, 'the IFCX file must be read via file.arrayBuffer()');
       assert.equal(
         probe.stream,
         0,
@@ -219,6 +227,7 @@ describe(
 
 describe('useIfcFederation - addModel delegates byte acquisition to the canonical loadFile', () => {
   it('hands the File to loadFile with a federated target and reads no bytes itself', async () => {
+    delegateToLoader = false;
     const probe: FileProbe = { arrayBuffer: 0, stream: 0 };
     // Not an IFCX fixture: addModel is format-agnostic because it never looks
     // at the bytes. A one-byte blob is enough, and keeps this case runnable

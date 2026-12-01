@@ -61,8 +61,8 @@ export function mainViewerModelStatus(entry: ModelLike, federated: FederatedMode
 }
 
 /**
- * Models that share one store (a federated IFCX composition publishes every
- * layer as a model over the composed store) are one model to the tools. The
+ * Models that share one store (a federated IFCX composition published every
+ * layer as a model over the composed store until #12217) are one model to the tools. The
  * owner is the model the viewer resolves selections, and so edits, to:
  * `resolveGlobalIdFromModels` matches only models with a parse range
  * (`maxExpressId > 0`), lowest `idOffset` first. Every other sharer is a

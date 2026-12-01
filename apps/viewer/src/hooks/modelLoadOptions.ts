@@ -14,6 +14,8 @@ export interface ModelLoadOptions {
   beforePrimaryReset?: () => void;
   /** Retry the owning operation (e.g. replacement), including its commit/cleanup. */
   retryOperation?: () => void;
+  /** IFCX layers composed over the loaded file (its base layer), strongest last; set even when empty for a one-layer stack (#12217). */
+  ifcxOverlays?: Array<{ buffer: ArrayBuffer; name: string }>;
   workflowOwner?: string;
   // Auto-retry-at-lower-detail (resource-retry.ts): when a resource-limit
   // failure re-invokes loadFile, it forces this tier and marks the attempt

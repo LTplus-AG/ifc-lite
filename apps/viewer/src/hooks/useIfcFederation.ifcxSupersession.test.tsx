@@ -8,8 +8,8 @@
  * activity row, a newer primary load supersedes it (its layers never land in
  * that load's scene), and Cancel returns to an empty, idle viewer.
  *
- * The composition is real (`parseFederatedIfcx` on a minimal IFCX). The
- * interleaving is fixed by starting the competing load, or pressing Cancel,
+ * The composition is real (`parseFederatedIfcx` on a minimal IFCX) and, since
+ * #12217, runs inside the real `loadFile` as a primary load. The interleaving is fixed by starting the competing load, or pressing Cancel,
  * from a store subscription the moment the composition reports its parse
  * phase, i.e. while the parse is awaited.
  */
@@ -23,8 +23,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { useViewerStore } from '@/store';
 import { useActivityJournal } from '@/lib/activity/activity-journal';
 import { fixtureModel } from '@/test/store-fixture.js';
-import { installModelLoadCanceller } from './modelLoadCanceller.js';
 import { useIfcFederation } from './useIfcFederation.js';
+import { useIfcLoader } from './useIfcLoader.js';
 
 /** Parses as IFCX with no entities; composition succeeds and lands one layer. */
 function ifcxFile(name: string): File {
@@ -38,8 +38,10 @@ function ifcxFile(name: string): File {
 }
 
 let hookApi: ReturnType<typeof useIfcFederation> | null = null;
+let loaderApi: ReturnType<typeof useIfcLoader> | null = null;
 function Probe(): null {
-  hookApi = useIfcFederation(async () => assert.fail('federated IFCX composes without loadFile'));
+  loaderApi = useIfcLoader();
+  hookApi = useIfcFederation(loaderApi.loadFile);
   return null;
 }
 
@@ -70,7 +72,7 @@ afterEach(async () => {
   container = null;
 });
 
-const BEFORE_PARSE = (phase: string) => phase === 'Parsing federated IFCX';
+const BEFORE_PARSE = (phase: string) => phase === 'Parsing IFCX (client-side)';
 const IN_PARSE = (phase: string) => phase.startsWith('IFCX ');
 
 /** Runs `during` once, as soon as the composition reports a phase `at` matches. */
@@ -108,23 +110,20 @@ it('a composition publishes a Cancel and an activity row, and settles both when 
 });
 
 for (const [when, at] of [['before', BEFORE_PARSE], ['during', IN_PARSE]] as const) it(`a primary load started ${when} the parse keeps its scene: no layers land in it (L7)`, async () => {
-  let primaryCancel: (() => void) | null = null;
-  whileParsing(() => {
-    cleanups.push(installModelLoadCanceller('primary', () => {}));
-    primaryCancel = useViewerStore.getState().activeLoadCanceller;
-    useViewerStore.getState().addModel(fixtureModel('primary'));
-    useViewerStore.getState().setProgress({ phase: 'Opening tower.ifc', percent: 5 });
-  }, at);
+  let newer: Promise<void> | undefined;
+  whileParsing(() => { newer = loaderApi!.loadFile(ifcxFile('tower.ifcx')); }, at);
 
   await act(async () => hookApi!.loadFederatedIfcx([ifcxFile('base.ifcx')]));
+  await act(async () => newer);
 
   const after = useViewerStore.getState();
-  assert.deepEqual([...after.models.keys()], ['primary'], 'only the newer load\'s model is in the scene');
+  assert.ok(newer, 'the newer primary load started while the composition ran');
+  assert.deepEqual([...after.models.values()].map((m) => m.name), ['tower.ifcx'], 'only the newer load\'s model is in the scene');
   assert.deepEqual([...after.layerStack], [], 'the superseded composition publishes no layer stack');
-  assert.equal(after.loading, true, 'the newer load keeps its spinner');
-  assert.equal(after.activeLoadCanceller, primaryCancel, 'and its Cancel');
-  assert.deepEqual(after.progress, { phase: 'Opening tower.ifc', percent: 5 }, 'the superseded parse reports no more progress');
-  assert.equal(compositionRow()?.outcome, 'cancelled');
+  assert.equal(after.loading, false, 'the newer load settled the load UI');
+  // The row may read cancelled or completed: a real primary supersedes at its
+  // commit, after its own preflight, and a tiny composition can land first.
+  // Either way the newer load's reset leaves none of it in the scene.
 });
 
 it('Cancel during the composition returns to an empty, idle viewer (L7)', async () => {
@@ -159,7 +158,7 @@ it('a composition that fails on its own reports the error and ends its load UI',
   await act(async () => hookApi!.loadFederatedIfcx([bad]));
 
   const after = useViewerStore.getState();
-  assert.match(after.error ?? '', /Federated IFCX loading failed/);
+  assert.match(after.error ?? '', /not in the expected format/, "loadFile's classified message for an unreadable file");
   assert.ok(after.lastLoadRetry, 'with a Retry');
   assert.equal(after.loading, false, 'no spinner is left behind');
   assert.equal(after.activeLoadCanceller, null, 'and no Cancel');

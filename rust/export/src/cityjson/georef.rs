@@ -105,8 +105,8 @@ pub(crate) fn try_resolve(content: &[u8], warnings: &mut Vec<String>) -> Result<
     }
     if resolved.compound {
         warnings.push(format!(
-            "the target CRS '{}' is compound; only its horizontal part EPSG:{epsg} is claimed, heights are as authored",
-            frame.crs.name
+            "the target CRS '{}' is compound ({}); only its horizontal part EPSG:{epsg} is claimed, heights are as authored",
+            frame.crs.name, resolved.source
         ));
     }
     let out_per_map = if is_metric(frame.map_metres()) {

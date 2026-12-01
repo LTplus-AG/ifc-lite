@@ -37,7 +37,7 @@ fn every_spelling_that_states_a_code_resolves() {
         (["Local", "EPSG:2056", "", "", ""], 2056, "Description"),
         // UTM from projection, zone and datum.
         (["Site grid", "", "WGS84", "UTM", "32N"], 32632, "MapProjection, MapZone and GeodeticDatum (UTM)"),
-        (["Site grid", "", "WGS 84", "UTM", "60 S"], 32760, "MapProjection, MapZone and GeodeticDatum (UTM)"),
+        (["Site grid", "", "WGS 84", "UTM", "60 south"], 32760, "MapProjection, MapZone and GeodeticDatum (UTM)"),
         (["Site grid", "", "World Geodetic System 1984", "Universal Transverse Mercator", "zone 1 north"], 32601, "MapProjection, MapZone and GeodeticDatum (UTM)"),
         (["Site grid", "", "ETRS89", "UTM", "32N"], 25832, "MapProjection, MapZone and GeodeticDatum (UTM)"),
         (["Site grid", "", "EPSG:4258", "UTM zone 33N", ""], 25833, "MapProjection, MapZone and GeodeticDatum (UTM)"),
@@ -81,7 +81,9 @@ fn nothing_is_guessed_from_a_label_or_an_incomplete_utm() {
         (["Grid", "", "WGS84", "UTM", "32"], "hemisphere"),
         (["Grid", "", "WGS84", "UTM", "32U"], "hemisphere"),
         (["Grid", "", "WGS84", "UTM", "61N"], "hemisphere"),
-        (["Grid", "", "ETRS89", "UTM", "32S"], "ETRS89 has no EPSG UTM CRS for zone 32S"),
+        (["Grid", "", "ETRS89", "UTM", "32 south"], "ETRS89 has no EPSG UTM CRS for zone 32S"),
+        // `S` may be the latitude band 32-40°N, not the south.
+        (["Grid", "", "WGS84", "UTM", "33S"], "hemisphere"),
         (["Grid", "", "ETRS89", "UTM", "38N"], "ETRS89 has no EPSG UTM CRS"),
         (["Grid", "", "NAD83", "UTM", "24N"], "NAD83 has no EPSG UTM CRS"),
         (["ETRS89 / UTM zone 32N (N-E)", "", "", "", ""], "does not state"),
@@ -154,11 +156,13 @@ fn from_name_is_only_an_explicit_name() {
     assert!(!crs(["NC83", "", "", "EPSG", "32119"]).epsg().unwrap().from_name);
 }
 
-/// /code-review: a compound URN, or a compound code outside Name, is still
-/// compound; a Description that only mentions EPSG does not qualify a bare Name.
+/// A compound URN, or a compound code outside Name, is still compound; a
+/// compound URN whose horizontal part is not EPSG states no EPSG code; a
+/// Description that only mentions EPSG does not qualify a bare Name.
 #[test]
 fn compound_outside_name_and_description_that_only_mentions_epsg() {
     assert_eq!(explicit_code("urn:ogc:def:crs,crs:EPSG::2056,crs:EPSG::5728"), Some((2056, true)));
+    assert_eq!(explicit_code("urn:ogc:def:crs,crs:IGNF::LAMB93,crs:EPSG::5720"), None);
     let got = crs(["SWEREF", "", "", "", "EPSG:3006+5613"]).epsg().unwrap();
     assert_eq!((got.code, got.compound), (3006, true));
     assert!(crs(["2056", "local grid, not EPSG", "", "", ""]).epsg().is_err());

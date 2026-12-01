@@ -238,19 +238,28 @@ fn refuses_terrains_in_different_coordinate_systems() {
     assert!(refusal(&model, &[18, 55]).contains("one coordinate system"));
 }
 
-/// /code-review: two IfcProjectedCRS with the same name and datums are one
-/// coordinate system, whatever their Description or MapProjection say.
+/// Two IfcProjectedCRS with the same name, datums and EPSG code are one
+/// coordinate system, whatever their Description says; a different code
+/// stated in MapZone makes them two.
 #[test]
 fn same_name_and_datums_with_other_descriptions_are_one_coordinate_system() {
-    let model = Model {
-        extra: "#50=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#3,$);\n\
-#51=IFCPROJECTEDCRS('EPSG:3006','another description','SWEREF99','EPSG:5613',$,$,#21);\n#52=IFCMAPCONVERSION(#50,#51,0.,0.,0.,1.,0.,1.);\n\
-#53=IFCSHAPEREPRESENTATION(#50,'Body','Tessellation',(#15));\n#54=IFCPRODUCTDEFINITIONSHAPE($,$,(#53));\n\
-#55=IFCGEOGRAPHICELEMENT('0Terrain00000000000003',$,'Other',$,$,#9,#54,$,.TERRAIN.);\n",
+    let second = |crs: &'static str| Model {
+        extra: crs,
         ..DEFAULT
     };
-    let export = export(&model, &[18, 55]).expect("one coordinate system");
+    let same = second("#50=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#3,$);\n\
+#51=IFCPROJECTEDCRS('EPSG:3006','another description','SWEREF99','EPSG:5613',$,$,#21);\n#52=IFCMAPCONVERSION(#50,#51,0.,0.,0.,1.,0.,1.);\n\
+#53=IFCSHAPEREPRESENTATION(#50,'Body','Tessellation',(#15));\n#54=IFCPRODUCTDEFINITIONSHAPE($,$,(#53));\n\
+#55=IFCGEOGRAPHICELEMENT('0Terrain00000000000003',$,'Other',$,$,#9,#54,$,.TERRAIN.);\n");
+    let export = export(&same, &[18, 55]).expect("one coordinate system");
     assert_eq!(read_back(&export).surfaces.len(), 2);
+    // Same Name and datums, but MapZone states another code than the first
+    // terrain's: two coordinate systems.
+    let other_code = second("#50=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#3,$);\n\
+#51=IFCPROJECTEDCRS('EPSG:3006','SWEREF99 TM','SWEREF99','EPSG:5613','EPSG','3008',#21);\n#52=IFCMAPCONVERSION(#50,#51,0.,0.,0.,1.,0.,1.);\n\
+#53=IFCSHAPEREPRESENTATION(#50,'Body','Tessellation',(#15));\n#54=IFCPRODUCTDEFINITIONSHAPE($,$,(#53));\n\
+#55=IFCGEOGRAPHICELEMENT('0Terrain00000000000003',$,'Other',$,$,#9,#54,$,.TERRAIN.);\n");
+    assert!(refusal(&other_code, &[18, 55]).contains("one coordinate system"));
 }
 
 /// The bonsai-topo control pair: the same synthetic terrain authored as IFC4X3

@@ -1202,8 +1202,8 @@ vertex is taken through the full conversion: eastings, northings, orthogonal hei
 and the IFC4X3 per-axis factors, by the same code as the [LandXML terrain export](#landxml-terrain-export)
 and the same rules as [map units](#map-units-for-interoperability). Coordinates are written in metres
 for a metric map unit (in the map unit itself, with a warning, otherwise) and
-`metadata.referenceSystem` is `https://www.opengis.net/def/crs/EPSG/0/<code>`. A compound name
-(`EPSG:2056+5728`) writes its horizontal code with a warning.
+`metadata.referenceSystem` is `https://www.opengis.net/def/crs/EPSG/0/<code>`. A compound code
+(`EPSG:2056+5728`, or a compound OGC URN whose first part is EPSG) writes its horizontal code with a warning.
 
 #### Reading the EPSG code
 
@@ -1216,7 +1216,7 @@ resolver. Each of these states a code:
 | `Name` as a bare number, when `MapProjection` is `EPSG` or `Description` starts with the word `EPSG` | `Name '2056'`, `MapProjection 'EPSG'` |
 | `MapProjection 'EPSG'` with the code in `MapZone` (Bentley OpenRoads) | `Name 'NC83'`, `MapProjection 'EPSG'`, `MapZone '32119'` |
 | `Description` or `MapZone` that is only an EPSG identifier | `Description 'EPSG:2056'` |
-| `MapProjection 'UTM'`, a `MapZone` with hemisphere N or S, and a `GeodeticDatum` of WGS 84, ETRS89 or NAD83 | `UTM`, `32N`, `ETRS89` is EPSG:25832 |
+| `MapProjection 'UTM'`, a `MapZone` with its hemisphere (`N`, `north` or `south`; a lone `S` is also a northern latitude band, so it is not read), and a `GeodeticDatum` of WGS 84, ETRS89 or NAD83 | `UTM`, `32N`, `ETRS89` is EPSG:25832 |
 | `Name` that is an EPSG CRS name: `<WGS 84, ETRS89 or NAD83> / UTM zone <n><N or S>`, or one of a short list of others (`CH1903+ / LV95`, `LV95`, `CH1903 / LV03`, `Amersfoort / RD New`, `OSGB36 / British National Grid`, `NAD83 / North Carolina`, `WGS 84 / Pseudo-Mercator`, `NZGD2000 / New Zealand Transverse Mercator 2000`) | `ETRS89 / UTM zone 32N` |
 | The top-level `ID` or `AUTHORITY` of an IFC4X3 `IfcWellKnownText` projected CRS | `PROJCRS[…,ID["EPSG",2056]]` |
 

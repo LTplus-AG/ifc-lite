@@ -129,6 +129,12 @@ pub(crate) fn explicit_code(text: &str) -> Option<(u32, bool)> {
         // (`EPSG::2056`) or given (`EPSG:0:2056`, `EPSG:9.9.1:2056`).
         // A compound URN (`urn:ogc:def:crs,crs:EPSG::2056,crs:EPSG::5728`)
         // lists its horizontal part first: stop at the next component.
+        // In a compound URN only the first component is horizontal.
+        if let Some(components) = lower.strip_prefix("urn:ogc:def:crs,") {
+            if !components.starts_with("crs:epsg:") {
+                return None;
+            }
+        }
         let rest = &lower[at + "crs:epsg:".len()..];
         let (first, more) = rest.split_once(',').map_or((rest, None), |(first, more)| (first, Some(more)));
         let code = first.rsplit_once(':').map_or(first, |(_, code)| code);
@@ -183,16 +189,18 @@ fn is_utm(projection: &str) -> bool {
     words(projection).any(|w| w == "utm") || lower.contains("universal transverse mercator")
 }
 
-/// `32N`, `32 N`, `Zone 32N`, `UTM zone 32 north`: the zone and whether it is
-/// northern. N and S are read as hemispheres, the EPSG naming convention; a
-/// latitude band letter (`32U`) or a missing hemisphere is not a zone here.
+/// `32N`, `32 N`, `Zone 32N`, `UTM zone 32 north`, `60 south`: the zone and
+/// whether it is northern. A lone `S` is not read: it is also the MGRS
+/// latitude band 32-40°N (`33S` is southern Italy), so the south must be
+/// spelled out. `N` is northern either way. Other band letters (`32U`) and a
+/// missing hemisphere are not a zone here.
 fn utm_zone(text: &str) -> Option<(u32, bool)> {
     let compact: String = words(text).filter(|w| w != "utm" && w != "zone").collect();
     let digits = &compact[..compact.find(|c: char| !c.is_ascii_digit()).unwrap_or(compact.len())];
     let zone: u32 = digits.parse().ok().filter(|z| (1..=60).contains(z))?;
     match &compact[digits.len()..] {
         "n" | "north" => Some((zone, true)),
-        "s" | "south" => Some((zone, false)),
+        "south" => Some((zone, false)),
         _ => None,
     }
 }

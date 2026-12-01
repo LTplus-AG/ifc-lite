@@ -109,8 +109,8 @@ fn bridge_footprints_are_ogc_valid_in_map_coordinates() {
 }
 
 /// Bentley OpenRoads (AB22) states its CRS as Name 'NC83', MapProjection
-/// 'EPSG', MapZone '32119'. The footprints claim that code: they were in map
-/// coordinates before, with no CRS named.
+/// 'EPSG', MapZone '32119'. The footprints are now in map coordinates with
+/// that CRS; before, the frame did not resolve and they were local metres.
 #[test]
 fn openroads_map_zone_code_is_the_footprint_crs() {
     let Some(ifc) = test_support::fixture_opt("AB22.ifc") else {

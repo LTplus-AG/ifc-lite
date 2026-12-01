@@ -2,7 +2,7 @@
   "version": 1,
   "totals": {
     "any-type": 173,
-    "as-unknown-as": 415,
+    "as-unknown-as": 418,
     "catch-swallow": 85,
     "promise-swallow": 37
   }

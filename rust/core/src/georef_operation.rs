@@ -149,7 +149,7 @@ pub(super) fn well_known_text_for(
 
 /// `IFCLENGTHMEASURE(0.)` → `(name, value)`; a bare value is not a typed
 /// measure and is refused.
-fn typed_measure(value: Option<&AttributeValue>) -> Option<(&str, f64)> {
+pub(super) fn typed_measure(value: Option<&AttributeValue>) -> Option<(&str, f64)> {
     match value? {
         AttributeValue::Typed { name, value } => Some((name, value.as_float()?)),
         _ => None,
@@ -165,24 +165,39 @@ pub(super) struct RigidTarget {
 
 /// Read one `IfcRigidOperation` — [0] SourceCRS, [1] TargetCRS,
 /// [2] FirstCoordinate, [3] SecondCoordinate, [4] Height? — into `georef`,
-/// or leave it untouched (refused).
+/// or leave it untouched (refused). See [`apply_rigid_translation`].
+pub(super) fn parse_rigid_operation(
+    entity: &DecodedEntity,
+    target: &RigidTarget,
+    georef: &mut GeoReference,
+) -> bool {
+    apply_rigid_translation(
+        typed_measure(entity.attr(slot::IfcRigidOperation::FIRST_COORDINATE)),
+        typed_measure(entity.attr(slot::IfcRigidOperation::SECOND_COORDINATE)),
+        entity.real_at(slot::IfcRigidOperation::HEIGHT),
+        target,
+        georef,
+    )
+}
+
+/// Apply a rigid operation's coordinates — from an `IfcRigidOperation` or an
+/// `ePSet_RigidOperation` — to `georef`, or leave it untouched (refused).
 ///
 /// Length measures translate map coordinates (first = easting, second =
 /// northing). Plane-angle measures are only meaningful against an
 /// `IfcGeographicCRS` and translate (lambda, phi) = (longitude, latitude),
 /// converted to degrees; they are refused when the unit is unknown rather
 /// than read in a guessed one. Returns `true` when the operation was read.
-pub(super) fn parse_rigid_operation(
-    entity: &DecodedEntity,
+pub(super) fn apply_rigid_translation(
+    first: Option<(&str, f64)>,
+    second: Option<(&str, f64)>,
+    height: Option<f64>,
     target: &RigidTarget,
     georef: &mut GeoReference,
 ) -> bool {
     // The reason is documentation only: core has no logger, and a refused
     // operation reads as "no conversion" (the TS twin warns).
     let refuse = |_why: &str| false;
-    let first = typed_measure(entity.attr(slot::IfcRigidOperation::FIRST_COORDINATE));
-    let second = typed_measure(entity.attr(slot::IfcRigidOperation::SECOND_COORDINATE));
-    let height = entity.real_at(slot::IfcRigidOperation::HEIGHT);
     let (Some((first_type, mut eastings)), Some((second_type, mut northings))) = (first, second) else {
         return refuse("has no typed FirstCoordinate/SecondCoordinate");
     };

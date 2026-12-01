@@ -142,9 +142,10 @@ export function wellKnownTextFor(
 export function extractRigidOperation(
   entity: IfcEntity,
   target: { geographic: boolean; angleUnitToDegrees?: number },
+  label = `IfcRigidOperation #${entity.expressId}`,
 ): MapConversion | null {
   const refuse = (why: string): null => {
-    console.warn(`[georef-extractor] IfcRigidOperation #${entity.expressId} ${why}; refusing the coordinate operation.`);
+    console.warn(`[georef-extractor] ${label} ${why}; refusing the coordinate operation.`);
     return null;
   };
   const first = typedMeasure(entity.attributes[2]);

@@ -178,3 +178,66 @@ describe('extractGeoreferencingOnDemand — IFC2x3 ePset fallback', () => {
     expect(extractGeoreferencingOnDemand(store)).toBeNull();
   });
 });
+
+/**
+ * The IFC4X3 operations carried into IFC2x3/IFC4 as property sets
+ * (`ePset_MapConversionScaled`, `ePset_RigidOperation`, `ePset_GeographicCRS`,
+ * Jaud/Max). The on-demand loader only pulled in the two IFC2x3 guide names,
+ * so these never reached the reader on the viewer's path.
+ */
+describe('extractGeoreferencingOnDemand — IFC4X3 operation ePsets', () => {
+  it('reads ePset_MapConversionScaled with its per-axis factors', async () => {
+    const ifc = `#20=IFCPROPERTYSINGLEVALUE('Name',$,IFCLABEL('EPSG:2056'),$);
+#21=IFCPROPERTYSET('27AKTMp8j58fBEhvkJkcNJ',$,'ePset_ProjectedCRS',$,(#20));
+#10=IFCPROPERTYSINGLEVALUE('Eastings',$,IFCLENGTHMEASURE(2600000.),$);
+#11=IFCPROPERTYSINGLEVALUE('Northings',$,IFCLENGTHMEASURE(1200000.),$);
+#12=IFCPROPERTYSINGLEVALUE('OrthogonalHeight',$,IFCLENGTHMEASURE(400.),$);
+#13=IFCPROPERTYSINGLEVALUE('FactorX',$,IFCREAL(0.9996),$);
+#14=IFCPROPERTYSINGLEVALUE('FactorY',$,IFCREAL(0.9996),$);
+#15=IFCPROPERTYSINGLEVALUE('FactorZ',$,IFCREAL(1.),$);
+#16=IFCPROPERTYSET('2If4Y3Lpv6dgTDkC5x_dnr',$,'ePset_MapConversionScaled',$,(#10,#11,#12,#13,#14,#15));`;
+    const georef = extractGeoreferencingOnDemand(await storeFromIfc(ifc));
+
+    expect(georef?.source).toBe('ePSetMapConversion');
+    expect(georef?.projectedCRS?.name).toBe('EPSG:2056');
+    expect(georef?.mapConversion).toMatchObject({ eastings: 2600000, northings: 1200000, orthogonalHeight: 400, factorX: 0.9996, factorY: 0.9996 });
+    // Column-major: the X column carries FactorX.
+    expect(georef?.transformMatrix?.[0]).toBeCloseTo(0.9996, 12);
+  });
+
+  it('reads ePset_RigidOperation in lengths as a rigid translation', async () => {
+    const ifc = `#20=IFCPROPERTYSINGLEVALUE('Name',$,IFCLABEL('EPSG:2056'),$);
+#21=IFCPROPERTYSET('27AKTMp8j58fBEhvkJkcNJ',$,'ePset_ProjectedCRS',$,(#20));
+#10=IFCPROPERTYSINGLEVALUE('FirstCoordinate',$,IFCLENGTHMEASURE(2600000.),$);
+#11=IFCPROPERTYSINGLEVALUE('SecondCoordinate',$,IFCLENGTHMEASURE(1200000.),$);
+#12=IFCPROPERTYSINGLEVALUE('Height',$,IFCLENGTHMEASURE(400.),$);
+#16=IFCPROPERTYSET('2If4Y3Lpv6dgTDkC5x_dnr',$,'ePset_RigidOperation',$,(#10,#11,#12));`;
+    const georef = extractGeoreferencingOnDemand(await storeFromIfc(ifc));
+
+    expect(georef?.source).toBe('ePSetMapConversion');
+    expect(georef?.mapConversion).toMatchObject({
+      operation: 'rigidOperation', eastings: 2600000, northings: 1200000, orthogonalHeight: 400, scale: 1,
+    });
+  });
+
+  it('reads plane-angle ePset_RigidOperation against ePset_GeographicCRS in the project angle unit', async () => {
+    // No AngleUnit on the CRS set: the project's DEGREE unit applies, which the
+    // loader must pull in (IfcProject → IfcUnitAssignment → conversion-based unit).
+    const ifc = `#1=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);
+#2=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.017453292519943295),#1);
+#3=IFCCONVERSIONBASEDUNIT(*,.PLANEANGLEUNIT.,'DEGREE',#2);
+#4=IFCUNITASSIGNMENT((#3));
+#6=IFCPROJECT('1mj5Hja8yfJfRTJSXP39EZ',$,'P',$,$,$,$,$,#4);
+#20=IFCPROPERTYSINGLEVALUE('Name',$,IFCLABEL('EPSG:4326'),$);
+#21=IFCPROPERTYSET('27AKTMp8j58fBEhvkJkcNJ',$,'ePset_GeographicCRS',$,(#20));
+#10=IFCPROPERTYSINGLEVALUE('FirstCoordinate',$,IFCPLANEANGLEMEASURE(8.5),$);
+#11=IFCPROPERTYSINGLEVALUE('SecondCoordinate',$,IFCPLANEANGLEMEASURE(47.25),$);
+#16=IFCPROPERTYSET('2If4Y3Lpv6dgTDkC5x_dnr',$,'ePset_RigidOperation',$,(#10,#11));`;
+    const georef = extractGeoreferencingOnDemand(await storeFromIfc(ifc));
+
+    expect(georef?.projectedCRS).toMatchObject({ kind: 'geographic', name: 'EPSG:4326', mapUnit: 'DEGREE' });
+    expect(georef?.mapConversion?.operation).toBe('rigidOperation');
+    expect(georef?.mapConversion?.eastings).toBeCloseTo(8.5, 12);
+    expect(georef?.mapConversion?.northings).toBeCloseTo(47.25, 12);
+  });
+});

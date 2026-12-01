@@ -43,7 +43,9 @@ pub use georef_site::{model_true_north, site_ref_location, unit_xy, SiteRefLocat
 pub enum GeoRefSource {
     /// IFC4 `IfcMapConversion` (+ optional `IfcProjectedCRS`).
     MapConversion,
-    /// IFC2x3 `ePSet_MapConversion` property-set fallback.
+    /// Property-set fallback: IFC2x3 `ePSet_MapConversion`, or the
+    /// `ePSet_MapConversionScaled` / `ePSet_RigidOperation` carrying the
+    /// IFC4X3 operations into older schemas.
     EPSetMapConversion,
     /// Legacy `IfcSite.RefLatitude`/`RefLongitude` (WGS84 degrees).
     SiteLocation,
@@ -469,10 +471,9 @@ impl GeoRefExtractor {
         // (TS parity, #4695). A refused operation left `georef` untouched, so
         // it counts as no operation here.
         if !georef.has_georef() {
-            if let Some(georef) = Self::extract_from_pset(decoder, entity_types)? {
-                // An ePSet MapUnit is a label: resolved when the label table knows it.
-                details.map_unit_resolved = georef.map_unit.as_deref().map(|l| crate::unit_labels::infer_map_unit_scale(l).is_some());
-                return Ok(Some((georef, details)));
+            let mut pset_details = details.clone();
+            if let Some(georef) = Self::extract_from_pset(decoder, entity_types, &mut pset_details)? {
+                return Ok(Some((georef, pset_details)));
             }
             return Self::extract_from_site(decoder, entity_types)
                 .map(|result| result.map(|georef| (georef, details)));

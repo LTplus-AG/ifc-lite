@@ -169,7 +169,8 @@ function resolveLayout(json: Json, splats: Array<{ mesh: number; primitive: Json
     refuse(`colorSpace ${JSON.stringify(ext.colorSpace)} is not supported (srgb_rec709_display only).`);
   }
   if ((ext.projection ?? 'perspective') !== 'perspective') refuse(`projection ${JSON.stringify(ext.projection)} is not supported.`);
-  // cameraDistance is the only defined method; the shared renderer sorts every capture by camera distance.
+  // cameraDistance is the only defined method. The renderer sorts by camera distance in perspective views and by
+  // projected depth in orthographic ones, which have no eye point (sortMetricFor in gaussian-luma-backend.ts).
   if ((ext.sortingMethod ?? 'cameraDistance') !== 'cameraDistance') refuse(`sortingMethod ${JSON.stringify(ext.sortingMethod)} is not supported.`);
   if (primitive.indices != null) refuse('indexed splat primitives are not supported.');
   if (primitive.targets != null) refuse('morph targets are not supported.');

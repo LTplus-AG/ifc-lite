@@ -34,8 +34,10 @@ const FIXTURES_AVAILABLE = existsSync(BASE_PATH) && existsSync(OVERLAY_PATH);
 const ifcx = (path: string, name: string) => new File([readFileSync(path)], name, { type: 'application/json' });
 
 let hookApi: ReturnType<typeof useIfcFederation> | null = null;
+let loaderApi: ReturnType<typeof useIfcLoader> | null = null;
 function Probe(): null {
-  hookApi = useIfcFederation(useIfcLoader().loadFile);
+  loaderApi = useIfcLoader();
+  hookApi = useIfcFederation(loaderApi.loadFile);
   return null;
 }
 
@@ -96,5 +98,19 @@ describe('federated IFCX composition id range (#12217)', { skip: !FIXTURES_AVAIL
     act(() => state.setSelectedEntityIds([mesh.expressId]));
     assert.equal(useViewerStore.getState().resolveGlobalIdFromModels(useViewerStore.getState().selectedEntityId!)?.modelId, composed.id,
       'selecting a composed entity resolves to the composition, not the added model');
+  });
+
+  it('an overlay added to a single loaded IFCX recomposes it as one model over the same base file', async () => {
+    const base = ifcx(BASE_PATH, 'hello-wall.ifcx');
+    await act(async () => loaderApi!.loadFile(base));
+    await act(async () => hookApi!.addIfcxOverlays([ifcx(OVERLAY_PATH, 'fire-rating.ifcx')]));
+
+    const state = useViewerStore.getState();
+    assert.equal(state.error, null);
+    assert.equal(state.models.size, 1);
+    const [composed] = [...state.models.values()];
+    assert.deepEqual(state.layerStack.map((layer) => layer.name), ['hello-wall.ifcx', 'fire-rating.ifcx']);
+    assert.equal(composed.sourceFile, base, 'the recomposition reuses the loaded file instead of a copy of its bytes');
+    assert.ok(composed.maxExpressId > 0);
   });
 });

@@ -60,6 +60,7 @@ jobs:
             scripts/ci-pr-lane.mjs
             scripts/lib/gh.mjs
             scripts/lib/is-main-entry.mjs
+            scripts/lib/queue-ref.mjs
       - name: Remove ci:full after a full-lane run
         env:
           GH_TOKEN: ${{ github.token }}

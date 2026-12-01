@@ -1,5 +1,30 @@
 # @ifc-lite/mcp
 
+## 0.35.0
+
+### Minor Changes
+
+- [#11930](https://github.com/LTplus-AG/ifc-lite/pull/11930) [`15a15c6`](https://github.com/LTplus-AG/ifc-lite/commit/15a15c6c3d309794510550dcbbf8d32db132162a) Thanks [@louistrue](https://github.com/louistrue)! - Breaking: remove the `viewer_show_ui` and `viewer_ui_events` aliases, unlisted since 0.32 and callable through 0.34. Calls now fail as unknown tools in 0.35; use `tab_show_ui` and `tab_ui_events` to control the paired tab.
+
+- [#12105](https://github.com/LTplus-AG/ifc-lite/pull/12105) [`de8a02d`](https://github.com/LTplus-AG/ifc-lite/commit/de8a02d1c646d9e33bc3f186bbbd5c40e7c1af90) Thanks [@louistrue](https://github.com/louistrue)! - Serve MCP 2026-07-28 next to the 2025 revisions. A request whose `_meta` names `2026-07-28` is answered without `initialize`, `server/discover` lists the revision, and `SUPPORTED_PROTOCOL_VERSIONS` now includes it (`initialize` still answers with a 2025 revision). Over HTTP those requests carry no `Mcp-Session-Id`: one server per principal holds their loaded models. A principal is the scope the authenticator returns, compared like a 2025 session's; the CLI gives every token its own, so CLI tokens never share. A scope with neither `user` nor `session` (blank or non-string counts as none) is refused with `-32022` listing the 2025 revisions, so such callers fall back to `initialize`. Those requests must send `MCP-Protocol-Version`, `Mcp-Method` and a matching `Mcp-Name`. 2025 clients keep `initialize`, sessions and `logging/setLevel`. Not served for 2026-07-28 yet: `subscriptions/listen` (no change notifications) and log forwarding.
+
+### Patch Changes
+
+- [#12115](https://github.com/LTplus-AG/ifc-lite/pull/12115) [`54da88c`](https://github.com/LTplus-AG/ifc-lite/commit/54da88c54fc5fd90456cdb927d149778793b68cc) Thanks [@louistrue](https://github.com/louistrue)! - Export tools (`export_ifc`, `export_csv`, `export_json`, `export_glb`, `export_obj`, `export_ifcx`, `export_usd`, `export_3dm`) create missing parent directories of `file_path` instead of failing with a raw `ENOENT`. The path is still checked against the allowed roots first.
+- Updated dependencies [[`bba0340`](https://github.com/LTplus-AG/ifc-lite/commit/bba03408b8b8108dd3f339481d57f31bb431503e), [`40affb8`](https://github.com/LTplus-AG/ifc-lite/commit/40affb80857d2d0ce7562a235c1fc25bb4d22a75), [`12c103b`](https://github.com/LTplus-AG/ifc-lite/commit/12c103b17d792e139a260b973124f0247dbb90a5), [`40affb8`](https://github.com/LTplus-AG/ifc-lite/commit/40affb80857d2d0ce7562a235c1fc25bb4d22a75), [`de44ef4`](https://github.com/LTplus-AG/ifc-lite/commit/de44ef4ee5e9aaee8452261029452bbd7e5217c8), [`282fc7d`](https://github.com/LTplus-AG/ifc-lite/commit/282fc7da4fd238969c25b5b39791d1495432c242), [`f5813dd`](https://github.com/LTplus-AG/ifc-lite/commit/f5813ddc520d451ac9f8bf55d586ae4c6826fd8b), [`40affb8`](https://github.com/LTplus-AG/ifc-lite/commit/40affb80857d2d0ce7562a235c1fc25bb4d22a75), [`7ed3cef`](https://github.com/LTplus-AG/ifc-lite/commit/7ed3cef12e318236109543c00a69cd791cc4684e), [`b2cf69d`](https://github.com/LTplus-AG/ifc-lite/commit/b2cf69d832a8ee2d4bc2b138d979d4ab031a4953), [`4765d03`](https://github.com/LTplus-AG/ifc-lite/commit/4765d03cb2489488aeb7b633090b8c3c47e8cf6b)]:
+  - @ifc-lite/bcf@6.1.0
+  - @ifc-lite/clash@3.2.1
+  - @ifc-lite/encoding@2.5.0
+  - @ifc-lite/ids@4.0.5
+  - @ifc-lite/parser@11.2.0
+  - @ifc-lite/export@7.0.1
+  - @ifc-lite/wasm@14.1.0
+  - @ifc-lite/rules@0.8.9
+  - @ifc-lite/flow-nodes@0.14.1
+  - @ifc-lite/flow@0.9.1
+  - @ifc-lite/ids-authoring@0.3.13
+  - @ifc-lite/diff@0.13.7
+
 ## 0.34.2
 
 ### Patch Changes

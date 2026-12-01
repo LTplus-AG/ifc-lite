@@ -94,6 +94,15 @@ function readPsetNominalValues(
 }
 
 /**
+ * Whether a property copy has a value that counts, so it hides an earlier copy
+ * of the same name: a number or a non-empty label. An empty label is no value.
+ * The Rust twin's `pset_value_present`.
+ */
+function isCountedValue(raw: unknown): raw is string | number {
+  return typeof raw === 'number' || (typeof raw === 'string' && raw !== '');
+}
+
+/**
  * The unwrapped scalar of each nominal value, the last copy of a name
  * winning, keeping it as-is (string or number) so both numeric (Eastings)
  * and string (TargetCRS, EPSG Name) properties survive.
@@ -108,8 +117,7 @@ function scalarValues(
     // `asNumber` (some writers store Eastings/Scale as strings), while CRS
     // metadata that merely looks numeric — `Name: "7415"`, `MapZone: "31N"`
     // — must stay a string so `asString` doesn't discard it.
-    // An empty label is no value: it does not hide an earlier copy (the Rust twin's `pset_value_string`).
-    if (typeof raw === 'number' || (typeof raw === 'string' && raw !== '')) values[name] = raw;
+    if (isCountedValue(raw)) values[name] = raw;
   }
   return values;
 }
@@ -359,11 +367,8 @@ function readRigidOperation(
   pset: IfcEntity,
   crs: CrsPset | null,
 ): MapConversion | null {
-  // Only a copy that counts in `scalarValues` (a number or a non-empty label) hides an earlier one.
-  const nominal = new Map(readPsetNominalValues(entities, pset).filter(([, value]) => {
-    const raw = unwrapNominalValue(value);
-    return typeof raw === 'number' || (typeof raw === 'string' && raw !== '');
-  }));
+  // Only a copy that counts hides an earlier one, as in `scalarValues`.
+  const nominal = new Map(readPsetNominalValues(entities, pset).filter(([, value]) => isCountedValue(unwrapNominalValue(value))));
   const geographic = crs?.geographic ?? false;
   // A number there reads as its text, an unknown label: refused, as in the Rust twin.
   const angleUnit = asString(crs?.values['AngleUnit']);

@@ -287,6 +287,9 @@ pub(super) struct MappingControl<'a> {
     budget: super::mapping_budget::LogicalBudget,
     logical_stopped: bool,
     probe: bool,
+    /// The structural member the walk meshes for, whose items take the
+    /// member rule (#9668). See [`Self::shares_sources`].
+    member: Option<&'a ifc_lite_core::DecodedEntity>,
 }
 
 impl<'a> MappingControl<'a> {

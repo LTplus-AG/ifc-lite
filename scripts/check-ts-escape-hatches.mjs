@@ -7,20 +7,21 @@
  * TypeScript escape-hatch ratchet (#12211). AGENTS.md bans `as any`,
  * `@ts-ignore` and silent catches, and neither `tsc --strict` nor oxlint flags
  * them, so they were self-policed and the escape hatch moved to forms nothing
- * named. Scope: tracked `.ts`/`.tsx`/`.mts`/`.cts` under apps/ and packages/,
- * minus `.d.ts`, tests, fixtures, generated/, pkg/ and dist/ (see
+ * named. Scope: `.ts`/`.tsx`/`.mts`/`.cts` under apps/ and packages/ that git
+ * tracks or would track, minus `.d.ts`, tests, fixtures, generated/, pkg/ and dist/ (see
  * scripts/lib/ts-escape-hatches.mjs). Tests are out of scope on purpose: they
  * cast partial mocks and assert type errors with `@ts-expect-error`.
  *
  * Hard bans, always 0 and not in the baseline:
  *   as-any      `x as any`, `<any>x`
- *   ts-ignore   `@ts-ignore`, `@ts-nocheck` (`@ts-expect-error` is allowed:
- *               it fails once the error it hides is gone)
+ *   ts-ignore   a `@ts-ignore` directive or a leading `// @ts-nocheck`, as TS
+ *               reads them (`@ts-expect-error` is allowed: it fails once the
+ *               error it hides is gone)
  *
  * Totals that may only fall (scripts/ts-escape-hatch-baseline.json):
  *   any-type         any other written `any` (`: any`, `any[]`, `Record<string, any>`)
  *   as-unknown-as    `x as unknown as T`
- *   catch-swallow    `catch {}` whose block is empty or holds only comments
+ *   catch-swallow    `catch {}` whose block holds only comments or `;`
  *   promise-swallow  `.catch(() => {})`, `.catch(() => undefined | null | void 0)`
  *
  * A swallow that is correct is marked with a `swallow-ok: <reason>` comment
@@ -101,11 +102,13 @@ function run() {
     console.error(`${category}: baseline ${allowed}, current ${count} (+${count - allowed}). Fix: ${FIX[category]}.`);
     // Totals cannot say which site is new; the files this change touched usually can.
     changed ??= changedFiles(root);
-    if (changed.error === undefined) {
+    const touched = changed.error === undefined ? sitesOf(category, (path) => changed.changed.has(path)) : [];
+    if (touched.length) {
       console.error(`  sites in files changed since ${describeBase(changed.base)}:`);
-      for (const site of sitesOf(category, (path) => changed.changed.has(path))) console.error(`  ${site}`);
+      for (const site of touched) console.error(`  ${site}`);
     } else {
-      console.error(`  (no merge base to narrow by: ${changed.error}) files with the most:`);
+      // No merge base, or the rise came from files this change did not touch (a merge from main).
+      console.error(`  (${changed.error ?? 'no site in the files this change touched'}) files with the most:`);
       for (const { path, count: n } of topFiles(category, 15)) console.error(`  ${n}\t${path}`);
     }
     failed = true;

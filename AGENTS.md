@@ -33,7 +33,7 @@ Filing issues is welcome and unrestricted: an audit producing twenty good issue 
 - Fixtures: `pnpm fixtures` (tests skip when absent). Dead code: `pnpm knip` (TS) / `cargo test --workspace` (Rust).
 - Publish: `pnpm changeset`; refresh the API-surface snapshot with `pnpm api-surface:update`.
 
-**House rules.** No `as any` / `@ts-ignore` (fix the types or add a `.d.ts`); no silent `catch {}` (log or rethrow); split production modules over ~400 non-generated lines; new packages and features ship tests; package-specific deps go in the consuming package, never root.
+**House rules.** No `as any` / `@ts-ignore` (fix the types or add a `.d.ts`); no silent `catch {}` (log, rethrow, or a `swallow-ok: <reason>` comment); split production modules over ~400 non-generated lines; new packages and features ship tests; package-specific deps go in the consuming package, never root.
 
 **Which of those a machine enforces.** `as any`, `@ts-ignore` and silent catches: `scripts/check-ts-escape-hatches.mjs` (CI; rules in its header). `pnpm lint` runs oxlint. It gates the ERROR tier (the curated `.oxlintrc.json` list: rules whose every hit here was a real defect) and any RISE in `check-lint-ratchets.mjs` counts (jsx-a11y, exhaustive-deps, viewer `useEffect`). Other warnings are visible, not blocking; a rule absent from that config still runs at warn. oxlint honours `// eslint-disable-next-line <rule>` with the directive on the line DIRECTLY above the offence and a reason above that. Clear warnings in files you are already touching, never in a sweep.
 

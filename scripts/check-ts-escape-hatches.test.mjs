@@ -29,21 +29,28 @@ test('#12211 `as any` is banned; every other written `any` is ratcheted', () => 
   assert.equal(counts['any-type'], 3);
 });
 
-test('#12211 @ts-ignore and @ts-nocheck count only as real directives; @ts-expect-error is allowed', () => {
+test('#12211 @ts-ignore and @ts-nocheck count only where TypeScript reads them; @ts-expect-error is allowed', () => {
   const counts = scan(`// @ts-nocheck
     // @ts-ignore
     const a = 1;
     /* @ts-ignore */ const b = 2;
+    /* see below
+       @ts-ignore */ const c = 3;
     /**
-     * @ts-ignore
+     * @ts-ignore is not read from a block comment's earlier lines
      */
-    const c = 3;
-    // @ts-expect-error upstream typings miss this overload
     const d = 4;
+    // @ts-expect-error upstream typings miss this overload
+    const e = 5;
     // see the @ts-ignore rule in AGENTS.md
-    const e = '// @ts-ignore';
+    const f = '// @ts-ignore';
+    function g() {
+      // @ts-nocheck is a pragma only before the first token
+    }
   `);
   assert.equal(counts['ts-ignore'], 4);
+  // JSX text is not a comment, even when it reads like one.
+  assert.equal(scan('const el = <pre>// @ts-ignore</pre>;\nconst t = `/* @ts-ignore */`;', 'apps/viewer/src/a.tsx')['ts-ignore'], 0);
 });
 
 test('#12211 a double cast through unknown counts once, in every spelling', () => {
@@ -70,8 +77,9 @@ test('#12211 empty and comment-only catch blocks count; a swallow-ok reason sanc
     try { a(); } catch { /* swallow-ok: */ }
     try { a(); } catch { // swallow-ok:
     }
+    try { a(); } catch { ; }
   `);
-  assert.equal(counts['catch-swallow'], 5);
+  assert.equal(counts['catch-swallow'], 6);
 });
 
 test('#12211 promise handlers that drop the rejection count; named and working handlers do not', () => {
@@ -101,7 +109,7 @@ test('#12211 TSX parses as JSX, and files with no candidate word are skipped', (
 
 test('#12211 scope is production TypeScript only', () => {
   for (const path of ['apps/viewer/src/a.ts', 'packages/x/src/b.tsx', 'packages/x/src/c.mts']) assert.ok(isScanned(path), path);
-  for (const path of ['packages/x/src/a.test.ts', 'packages/x/src/a.spec.tsx', 'packages/x/src/a.d.ts',
+  for (const path of ['packages/x/src/a.test.ts', 'packages/x/src/a.spec.tsx', 'packages/x/src/a.test.mts', 'packages/x/src/a.d.ts',
     'packages/x/test/a.ts', 'apps/viewer/src/test/a.ts', 'packages/x/src/__tests__/a.ts', 'packages/x/src/__test__/a.ts',
     'packages/x/test-support/a.ts', 'packages/x/src/__fixtures__/a.ts', 'packages/x/fixtures/a.ts',
     'packages/x/src/generated/a.ts', 'packages/wasm/pkg/a.ts', 'packages/x/dist/a.ts', 'packages/x/src/a.js']) {
@@ -126,7 +134,7 @@ function tree(t, source, branch = 'main') {
   write(sourcePath, source);
   commit();
   const run = (...args) => spawnSync(process.execPath, [cli, '--root', root, ...args], { encoding: 'utf8' });
-  return { write, run, baselinePath: join(root, 'scripts/ts-escape-hatch-baseline.json') };
+  return { root, write, run, baselinePath: join(root, 'scripts/ts-escape-hatch-baseline.json') };
 }
 
 const twoCasts = 'const a = x as unknown as A;\nconst b = y as unknown as B;\n';
@@ -177,9 +185,19 @@ describe('#12211 CLI', { concurrency: true }, () => {
     assert.match(result.stderr, /catch-swallow: baseline 0, current 1 \(\+1\)\. Fix: log or rethrow the error/);
     assert.match(result.stderr, /promise-swallow: baseline 0, current 1 \(\+1\)\. Fix: log or rethrow in the handler/);
     // No main to diff against: fall back to the files holding the most.
-    assert.match(result.stderr, /\(no merge base to narrow by: no merge base with .*\) files with the most:\n  1\tpackages\/example\/src\/example\.ts/);
+    assert.match(result.stderr, /\(no merge base with .*\) files with the most:\n  1\tpackages\/example\/src\/example\.ts/);
     write(sourcePath, 'try { go(); } catch { /* swallow-ok: fine */ }\npromise.catch(() => { /* swallow-ok: awaited below */ });\n');
     assert.equal(run().status, 0);
+  });
+
+  test('#12211 an untracked file is scanned and a deleted, unstaged one is skipped', (t) => {
+    const { write, run, root } = tree(t, 'export const n = 1;\n');
+    assert.equal(run('--update').status, 0);
+    rmSync(join(root, sourcePath));
+    write('packages/example/src/new.ts', 'export const m = (1 as unknown) as any;\n');
+    const result = run();
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /as-any is banned \(1 found\)[^\n]*\n  packages\/example\/src\/new\.ts:1/);
   });
 
   test('#12211 a category missing from the baseline is allowed zero; a stale extra one reads as a fall', (t) => {

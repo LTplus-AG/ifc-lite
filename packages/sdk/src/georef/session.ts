@@ -22,12 +22,15 @@ import { recordCompoundMutation, recordSessionMutation, StoreEditor, type Mutabl
 import { collectGeorefModelFacts, governedByEntity, operationSetsOf, storageForSchema, type GeorefModelFacts } from './model-facts.js';
 import { conventionSetsOf, decodeNumber, sourceOrderConflicts } from './epset-locator.js';
 import { CRS_FIELDS, MC_FIELDS, exporterKey, planRemove, planSet, stateAfter, type GeorefWritePlan, type PropertySetOp, type StepGeorefMutations } from './plan.js';
-import { SCALED_ONLY_MC_FIELDS, withAttributeEdits } from './attribute-overlay.js';
+import { withAttributeEdits } from './attribute-overlay.js';
 import { assertWritable, assessTrust } from './trust.js';
 import { planUpdate } from './plan-update.js';
 import { compact, readSourceGeoreferencing, readWithoutGeoreferencing, rotationOf } from './read.js';
 import { planSiteWrite, withSiteEdits } from './site-write.js';
 import { GeoreferencingError, type GeorefSiteInput, type GeorefSiteWriteResult, type GeorefMapConversionAttributes, type GeorefProjectedCRSAttributes, type GeoreferencingState, type GeoreferencingWriteRequest, type GeoreferencingWriteResult } from './types.js';
+
+/** The per-axis factors, which the reader takes as absent when zero. */
+const FACTOR_FIELDS: ReadonlySet<string> = new Set(['FactorX', 'FactorY', 'FactorZ']);
 
 export interface GeoreferencingSessionDeps {
   store: IfcDataStore;
@@ -200,7 +203,7 @@ export class GeoreferencingSession {
     // A zero factor is no factor to the reader (it applies 1).
     const number = (field: string, value: unknown) => {
       const n = decodeNumber(value);
-      return n === 0 && SCALED_ONLY_MC_FIELDS.includes(field) ? undefined : n;
+      return n === 0 && FACTOR_FIELDS.has(field) ? undefined : n;
     };
     const pick = (loc: GeorefModelFacts['ePSetMapConversion'], fields: readonly string[], numeric = false) =>
       loc ? Object.fromEntries(fields.map((f) => [f, numeric ? number(f, loc.values[f]) : text(loc.values[f])]).filter(([, value]) => value !== undefined)) : null;

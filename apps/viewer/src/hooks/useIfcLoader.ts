@@ -1038,7 +1038,7 @@ export function useIfcLoader() {
           console.error('[useIfc] IFCX parsing failed:', err);
           const message = err instanceof Error ? err.message : String(err);
           updateModel(modelId, { loadState: 'error', loadError: message });
-          showLoadError(classifyLoadError(err) === 'invalid_input' ? formatLoadError(err) : `${overlays ? 'Federated IFCX loading' : 'IFCX parsing'} failed: ${message}`, overlays ? 'ifcx_federated_load_failed' : 'ifcx_parse_failed');
+          showLoadError(`${overlays ? 'Federated IFCX loading failed: ' : ''}${classifyLoadError(err) === 'invalid_input' ? formatLoadError(err) : `${overlays ? '' : 'IFCX parsing failed: '}${message}`}`, overlays ? 'ifcx_federated_load_failed' : 'ifcx_parse_failed');
           settleLoadUi();
           return;
         }

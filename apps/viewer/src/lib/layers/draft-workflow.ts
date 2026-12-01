@@ -6,8 +6,11 @@ import { getBrowserLayerStore, DEFAULT_LOCAL_REF } from './browser-store';
 import { publishCollabDraft, publishViewerDraft } from './publish';
 import { pendingCompositionMutations } from './pending';
 import type { NativeCompositionHost } from '@/services/coordination-loader';
+import { assertWorkflowOwner } from '@/lib/flow/run-session';
 /** Native local draft publication and re-composition, shared by the panel and operation. */
 export async function publishLocalLayerDraft(mode: 'viewer' | 'session', intent: string, author: string, host: Pick<NativeCompositionHost, 'addIfcxOverlays'>) {
+  // The recomposition below refuses while a workflow runs (#12217); refuse before any edits are cleared.
+  assertWorkflowOwner();
   const state = useViewerStore.getState(), trimmedIntent = intent.trim(), principal = author.trim() || 'viewer-user';
   if (!trimmedIntent || state.layerStack.length === 0) throw new Error('A loaded IFCX layer stack and nonempty intent are required.');
   const mutations = pendingCompositionMutations(), store = await getBrowserLayerStore();

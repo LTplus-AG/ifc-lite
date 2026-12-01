@@ -84,7 +84,7 @@ export function failedPlaceholderDiscard(modelId: string): (file: File | undefin
     const model = state.models.get(modelId);
     if (!file || !model || (model.sourceFile ?? file) !== file || model.loadState !== 'error') return;
     if (model.geometryResult || model.ifcDataStore || instancedShardRevision(modelId) !== shardsAtStart) return;
-    if (model.loadError === 'cancelled' || isStaleDeploymentLoadFailure(file)) return;
+    if (model.loadError === 'cancelled' || (model.sourceFile && isStaleDeploymentLoadFailure(file))) return; // reload-resume reopens only a model with its own file
     state.removeModel(modelId);
   };
 }

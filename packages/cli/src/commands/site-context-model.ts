@@ -87,8 +87,8 @@ export async function siteCentreFromModel(store: IfcDataStore): Promise<ModelCen
   const info = extractGeoreferencingOnDemand(store);
   const mc = info?.mapConversion;
   const crsInfo = info?.projectedCRS;
-  // An ePSet_RigidOperation reports the ePSet source; like an IfcRigidOperation it is no map conversion.
-  const rigid = info?.source === 'rigidOperation' || mc?.operation === 'rigidOperation';
+  // An IfcRigidOperation or ePSet_RigidOperation (which reports the ePSet source) is no map conversion.
+  const rigid = mc?.operation === 'rigidOperation';
   const usable = !rigid && (info?.source === 'mapConversion' || info?.source === 'ePSetMapConversion');
   if (!info || !mc || !crsInfo || !usable) {
     const what = info?.source === 'siteLocation'

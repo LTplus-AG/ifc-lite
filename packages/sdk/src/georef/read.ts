@@ -123,8 +123,7 @@ function sourceOf(info: GeoreferenceInfo, store: IfcDataStore): GeorefSource | n
       return scaled ? 'IfcMapConversionScaled' : 'IfcMapConversion';
     }
     case 'rigidOperation': return 'IfcRigidOperation';
-    // An ePSet_RigidOperation reports the ePSet source; it is a rigid operation all the same, read and refused as one.
-    case 'ePSetMapConversion': return info.mapConversion?.operation === 'rigidOperation' ? 'IfcRigidOperation' : 'ePSet_MapConversion';
+    case 'ePSetMapConversion': return 'ePSet_MapConversion';
     case 'siteLocation': return 'IfcSite';
     default: return null;
   }
@@ -163,7 +162,8 @@ function fromGeoreferenceInfo(state: GeoreferencingState, info: GeoreferenceInfo
     });
   }
 
-  if (mc && source === 'IfcRigidOperation') {
+  // An ePSet_RigidOperation keeps the ePSet source (its CRS is an ePSet_ProjectedCRS) but is read, and refused, as a rigid operation.
+  if (mc && mc.operation === 'rigidOperation') {
     state.RigidOperation = {
       type: 'IfcRigidOperation',
       expressId: mc.id,

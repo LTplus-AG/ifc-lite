@@ -9,9 +9,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { parseModel } from '@ifc-lite/parser';
-import { PropertyValueType } from '@ifc-lite/data';
-import { HeadlessBackend, openModel, type HeadlessModelSession } from '../headless.js';
+import { openModel, type HeadlessModelSession } from '../headless.js';
 import { BimContext } from '../context.js';
 import { GeoreferencingError, type GeoreferencingSetInput } from './types.js';
 
@@ -179,6 +177,7 @@ describe('bim.georef refusals', () => {
       const state = model.bim.georef.get();
       expect(state.MapConversion).toBeNull();
       expect(state.RigidOperation).toMatchObject({ FirstCoordinate: 2600000, SecondCoordinate: 1200000, Height: 400 });
+      expect(state.ProjectedCRS?.type).toBe('ePSet_ProjectedCRS');
       expect(refusedCleanly(model, () => model.bim.georef.update({ ProjectedCRS: { MapUnit: 'METRE' }, MapConversion: { Eastings: 2600100 } })).code).toBe('UNSUPPORTED_RECORD');
       model.bim.georef.remove();
       expect(String(model.bim.export.ifc())).not.toMatch(/ePset_RigidOperation/i);
@@ -186,13 +185,13 @@ describe('bim.georef refusals', () => {
   });
 
   it('keeps reporting an ePset_RigidOperation placement, as untrusted, after a property edit in it', async () => {
-    const { store } = await parseModel(step('IFC2X3', RIGID_EPSETS), { disableWorkerScan: true });
-    const backend = new HeadlessBackend(store, 'm.ifc', 'model');
-    const bim = new BimContext({ backend });
-    backend.ensureEditor().getMutationView().setProperty(6, 'ePset_RigidOperation', 'Height', 401, PropertyValueType.Real, undefined, false, 'IfcLengthMeasure');
-    const state = bim.georef.get();
-    expect(state.hasGeoreference).toBe(true);
-    expect(state.untrusted?.join(' ')).toMatch(/ePset_RigidOperation/);
+    const model = await open('IFC2X3', RIGID_EPSETS);
+    try {
+      model.bim.mutate.setProperty({ modelId: 'model', expressId: 6 }, 'ePset_RigidOperation', 'Height', 401);
+      const state = model.bim.georef.get();
+      expect(state.hasGeoreference).toBe(true);
+      expect(state.untrusted?.join(' ')).toMatch(/ePset_RigidOperation/);
+    } finally { model.close(); }
   });
 
   it('refuses an update with nothing in it, or with an attribute it does not know', async () => {

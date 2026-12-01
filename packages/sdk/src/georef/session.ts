@@ -19,7 +19,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import { isExpressibleMapUnit } from '@ifc-lite/export';
 import { PropertyValueType } from '@ifc-lite/data';
 import { recordCompoundMutation, recordSessionMutation, StoreEditor, type MutablePropertyView } from '@ifc-lite/mutations';
-import { collectGeorefModelFacts, storageForSchema, type GeorefModelFacts } from './model-facts.js';
+import { collectGeorefModelFacts, EPSET_MAP_CONVERSION, EPSET_PROJECTED_CRS, storageForSchema, type GeorefModelFacts } from './model-facts.js';
 import { conventionSetsOf, decodeNumber, sourceOrderConflicts } from './epset-locator.js';
 import { CRS_FIELDS, MC_FIELDS, exporterKey, planRemove, planSet, stateAfter, type GeorefWritePlan, type PropertySetOp, type StepGeorefMutations } from './plan.js';
 import { withAttributeEdits } from './attribute-overlay.js';
@@ -30,7 +30,7 @@ import { planSiteWrite, withSiteEdits } from './site-write.js';
 import { GeoreferencingError, type GeorefSiteInput, type GeorefSiteWriteResult, type GeorefMapConversionAttributes, type GeorefProjectedCRSAttributes, type GeoreferencingState, type GeoreferencingWriteRequest, type GeoreferencingWriteResult } from './types.js';
 
 /** The convention sets `liveEPSetState` reads back (the ones bim.georef writes). */
-const WRITTEN_SETS: ReadonlySet<string> = new Set(['epset_mapconversion', 'epset_projectedcrs']);
+const WRITTEN_SETS: ReadonlySet<string> = new Set([EPSET_MAP_CONVERSION, EPSET_PROJECTED_CRS].map((name) => name.toLowerCase()));
 
 export interface GeoreferencingSessionDeps {
   store: IfcDataStore;
@@ -133,7 +133,7 @@ export class GeoreferencingSession {
     // No georeferencing write, but an ordinary property edit of an IFC2X3 convention set
     // changes what the export says: read the sets back from the overlay, as after a write.
     return view && source.storage === 'propertySets' && conventionSetsOf(this.deps.store, view).touched
-      ? this.liveEPSetState()
+      ? this.liveEPSetState(source)
       : view ? withAttributeEdits(source, view) : source;
   }
 
@@ -181,7 +181,8 @@ export class GeoreferencingSession {
    * only alongside an `ePSet_MapConversion`, so without one nothing is
    * georeferenced (the IfcSite fallback aside).
    */
-  private liveEPSetState(): GeoreferencingState {
+  /** `source`: the file's reading minus deletions, when the caller already has it. */
+  private liveEPSetState(source?: GeoreferencingState): GeoreferencingState {
     const view = this.deps.view();
     const none = () => readWithoutGeoreferencing(this.deps.store, this.deps.modelId, true, view ? (id) => view.isDeleted(id) : undefined);
     if (!view) return none();
@@ -191,7 +192,7 @@ export class GeoreferencingSession {
     const unread = facts.ePSets.filter((set) => !WRITTEN_SETS.has(set.name.toLowerCase()));
     if (unread.length > 0) {
       return {
-        ...readSourceGeoreferencing(this.deps.store, this.deps.modelId, (id) => view.isDeleted(id)),
+        ...(source ?? readSourceGeoreferencing(this.deps.store, this.deps.modelId, (id) => view.isDeleted(id))),
         untrusted: [`${unread.map((set) => set.name).join(', ')} may have changed outside bim.georef, which does not read them back`],
       };
     }

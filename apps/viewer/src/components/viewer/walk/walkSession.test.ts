@@ -438,6 +438,20 @@ describe('WalkSession', () => {
     assert.ok(Math.abs(wall.character.feetY) < 0.05, `in front of the wall, ground floor (${wall.character.feetY})`);
   });
 
+  it('released under a low ceiling, stays crouched and comes to rest', () => {
+    const scene = new TestScene();
+    room(scene);
+    scene.box([-3, 1.3, -3], [3, 1.5, 3]);
+    const session = new WalkSession(new WalkCollisionWorld(scene));
+    session.resume(0, 0, 0, true);
+    run(session, 1, { ...NO_INPUT, crouch: true });
+    assert.equal(session.moves(NO_INPUT), true, 'the release wakes a step');
+    run(session, 1);
+    assert.ok(session.character.crouching, 'no room to stand');
+    assert.equal(session.moves(NO_INPUT), false, 'and the walker may rest');
+    assert.ok(session.isSettled());
+  });
+
   it('interpolates between ticks: the eye never jumps a whole tick on a fast frame rate', () => {
     const scene = new TestScene();
     room(scene);

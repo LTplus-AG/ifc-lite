@@ -79,6 +79,8 @@ export class WalkSession {
   private visualY = 0;
   private eyeHeight = WALK_STAND_EYE;
   private jumpQueued = false;
+  /** Crouch as of the last physics step: a release wakes frames until one steps. */
+  private crouchHeld = false;
 
   constructor(private readonly world: WalkCollisionWorld) {
     this.character = new WalkCharacter(world);
@@ -346,6 +348,8 @@ export class WalkSession {
         c.teleport(c.feetX + wx * step, c.feetY + up * step, c.feetZ + wz * step);
       }
       this.jumpQueued = false;
+      // Cleared only by a step that saw the release: a frame shorter than a tick takes none.
+      this.crouchHeld = input.crouch;
     }
 
     const alpha = this.accumulator / WALK_TICK;
@@ -365,12 +369,13 @@ export class WalkSession {
 
   /**
    * True when this input moves the walker. Floating, Shift alone goes up.
-   * Releasing crouch counts too: the step is what stands the walker back up.
+   * Releasing crouch counts once: the step is what stands the walker back up,
+   * and a walker kept crouched by a low ceiling may then rest.
    */
   moves(input: WalkInput): boolean {
     return input.forward !== 0 || input.right !== 0 || input.jump || input.crouch
       || (input.run && !this.physics)
-      || (this.physics && this.character.crouching);
+      || this.crouchHeld;
   }
 
   /** True when nothing would change without input: grounded, still, eye settled. */

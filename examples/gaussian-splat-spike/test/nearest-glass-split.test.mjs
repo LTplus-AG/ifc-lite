@@ -13,7 +13,8 @@ import { compareByLayers, judgeNearest, layerCounts, mirrorSensitive } from '../
 import { glassOverSplats } from '../contract/native-adapter-glass-reference.mjs';
 import {
   depthConventionRendererHash, publishedShadersHash, readDepthConventionRenderer, readPublishedShaders, rendererBefore9018, shadersBefore9018,
-  stripDepthIntervalHook, workspace9018RendererHash, workspace9018ShadersHash, workspacePatchedRendererHash, workspacePatchedShadersHash,
+  rendererBeforeCameraDistance, stripDepthIntervalHook, workspace9018RendererHash, workspace9018ShadersHash,
+  workspaceCameraDistanceRendererHash, workspacePatchedRendererHash, workspacePatchedShadersHash,
 } from '../depth-patch.mjs';
 import { createHash } from 'node:crypto';
 
@@ -78,9 +79,11 @@ test('stripping the #8564 depth-interval hook restores the recorded upstream byt
   const sha256 = text => createHash('sha256').update(text).digest('hex');
   const shaders = await readFile(dist + 'splat-shaders.js', 'utf8'), renderer = await readFile(dist + 'splat-renderer.js', 'utf8');
   assert.ok(shaders.includes('getSplatDepthIntervalWGSLShader') && renderer.includes('depthIntervalSamples'), 'the installed patch carries the hook');
-  // #9018 extended the workspace patch; reverting its exact hunks gives back the #8564 workspace bytes.
+  // #9018, then KHR cameraDistance (#12188), extended the workspace patch; reverting their exact hunks gives
+  // back the #8564 workspace bytes.
   assert.equal(sha256(shaders), workspace9018ShadersHash);
-  assert.equal(sha256(renderer), workspace9018RendererHash);
+  assert.equal(sha256(renderer), workspaceCameraDistanceRendererHash);
+  assert.equal(sha256(rendererBeforeCameraDistance(renderer)), workspace9018RendererHash);
   assert.equal(sha256(shadersBefore9018(shaders)), workspacePatchedShadersHash);
   assert.equal(sha256(rendererBefore9018(renderer)), workspacePatchedRendererHash);
   assert.equal(sha256(stripDepthIntervalHook(shadersBefore9018(shaders))), publishedShadersHash);

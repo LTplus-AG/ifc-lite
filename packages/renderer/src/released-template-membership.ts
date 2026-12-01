@@ -40,5 +40,5 @@ export function dropFromReleasedMembership(scene: object, modelIndex: number): v
  * The scene's reshape hooks, installed by the first released-scene recovery (this module loads with it):
  * before any recovery nothing is kept and no revision is read, so the scene calls nothing.
  */
-export const releasedMembershipHooks = { drop: dropFromReleasedMembership, forget: forgetReleasedMembership, keepPresent: keepPresentInReleasedMembership };
+export const releasedMembershipHooks = { drop: dropFromReleasedMembership, forget: forgetReleasedMembership, keepPresent: keepPresentInReleasedMembership, awaitsRebuild: (scene: object) => kept.has(scene) /* content kept until a recovery succeeds or a clear() */ };
 export type ReleasedMembershipHooks = typeof releasedMembershipHooks;

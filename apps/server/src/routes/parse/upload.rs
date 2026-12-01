@@ -179,6 +179,9 @@ pub(crate) async fn extract_file_holding<H: Send + 'static>(
     Err(ApiError::MissingFile)
 }
 
+/// What `parseModel`'s signature check looks for in the first 256 bytes.
+const STEP_SIGNATURE: &[u8] = b"ISO-10303-21";
+
 /// Undo the upload's transport compression, if any: a `.ifcZIP` container or
 /// a gzip stream, recognised by their magic bytes. Blocking; call it on the
 /// blocking pool. A stream that does not decode is the client's error, `400`
@@ -187,6 +190,15 @@ fn decode_upload(bytes: bytes::Bytes, max_bytes: usize, max_file_size_mb: usize)
     let original_size = bytes.len();
     // A zip container (.ifcZIP) yields its model entry; anything else comes back borrowed.
     if let Cow::Owned(model) = unwrap_ifczip(&bytes, max_bytes, max_file_size_mb)? {
+        // The container may hold ifcXML, which nothing here reads: parsed as
+        // STEP it came back as an empty model with a 200. The TypeScript
+        // loader refuses the same entry by this signature check.
+        if !model.get(..256).unwrap_or(&model).windows(STEP_SIGNATURE.len()).any(|w| w == STEP_SIGNATURE) {
+            return Err(ApiError::BadRequest(
+                "The .ifcZIP model entry is not an IFC-SPF (STEP) file; ifcXML is not supported. Export the model as .ifc."
+                    .into(),
+            ));
+        }
         tracing::info!(
             compressed_size = original_size,
             model_size = model.len(),

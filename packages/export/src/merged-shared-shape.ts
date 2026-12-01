@@ -281,7 +281,7 @@ export class SharedProductShapes {
 
   private samePlacement(kept: Kept, later: Owned | null): boolean {
     // The placement adopted from this repeat is its own record: equal even where no frame can be read (an IfcGridPlacement).
-    if (kept.placement !== null && later !== null && kept.placement.ds === later.ds && kept.placement.id === later.id) return true;
+    if (kept.placement !== null && kept.placement === later) return true;
     const a = slotFrame(kept.placement), b = slotFrame(later);
     return a !== null && b !== null && sameFrame(a, b);
   }

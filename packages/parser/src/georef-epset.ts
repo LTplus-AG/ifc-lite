@@ -3,14 +3,17 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * The IFC2x3 property-set georeferencing path.
+ * The property-set georeferencing path.
  *
  * IFC2x3 has no `IfcMapConversion`, so buildingSMART's geo-referencing guide
- * puts the same six numbers in a property set named `ePSet_MapConversion`,
- * paired with an `ePSet_ProjectedCRS` for the CRS metadata. This file reads
- * that pair; `georef-map-conversion.ts` reads the IFC4 entity. The two are
- * twins and must stay in step — most of all in what they REFUSE, which is why
- * the property list below is written against that file's slot list.
+ * puts the same numbers in a property set named `ePSet_MapConversion`,
+ * paired with an `ePSet_ProjectedCRS` for the CRS metadata. The IFC4X3
+ * `IfcMapConversionScaled`, `IfcRigidOperation` and `IfcGeographicCRS` are
+ * carried the same way (`GEOREF_PSET_NAMES`). This file reads those sets;
+ * `georef-map-conversion.ts` and `georef-coordinate-operation.ts` read the
+ * entities. They are twins and must stay in step — most of all in what they
+ * REFUSE, which is why the property list below is derived from the entity
+ * reader's slot list.
  *
  * Split out of `georef-extractor.ts` for the same reason the entity reader
  * was: that file is at its module-size budget, and this is the half of it a
@@ -20,7 +23,12 @@
 import type { IfcEntity } from './entity-extractor.js';
 import type { GeoreferenceInfo, MapConversion, ProjectedCRS } from './georef-extractor.js';
 import { computeTransformMatrix } from './georef-transform.js';
-import { extractRigidOperation, projectPlaneAngleUnitToDegrees } from './georef-coordinate-operation.js';
+import {
+  planeAngleLabelToDegrees,
+  projectPlaneAngleUnitToDegrees,
+  readRigidTranslation,
+} from './georef-coordinate-operation.js';
+import { TRANSFORM_NUMERIC_SLOTS } from './georef-map-conversion.js';
 import {
   getString,
   getNumber,
@@ -106,28 +114,31 @@ function readPsetSingleValues(
   return values;
 }
 
+type GeorefPsetKey = keyof typeof GEOREF_PSET_NAMES;
+
+const PSET_KEY_BY_LOWER_NAME: ReadonlyMap<string, GeorefPsetKey> = new Map(
+  (Object.entries(GEOREF_PSET_NAMES) as [GeorefPsetKey, string][]).map(([key, name]) => [name.toLowerCase(), key]),
+);
+
 /**
- * Find the first `IfcPropertySet` whose Name matches `targetName`
- * case-insensitively. buildingSMART's geo-referencing guide spells the
- * IFC2x3 property sets `ePSet_…` (capital S), but real authoring tools (e.g.
- * the `ifc-georeferencer` post-processor) write `ePset_…` (lowercase) — an
- * exact match silently dropped those models to the legacy IfcSite/EPSG:4326
- * fallback, so they displayed the wrong CRS.
+ * The first `IfcPropertySet` of each `GEOREF_PSET_NAMES` name, matched
+ * case-insensitively, in one pass. buildingSMART's geo-referencing guide
+ * spells the IFC2x3 property sets `ePSet_…` (capital S), but real authoring
+ * tools (e.g. the `ifc-georeferencer` post-processor) write `ePset_…`
+ * (lowercase) — an exact match silently dropped those models to the legacy
+ * IfcSite/EPSG:4326 fallback, so they displayed the wrong CRS.
  */
-function findPsetByName(
+function findGeorefPsets(
   entities: Map<number, IfcEntity>,
   entitiesByType: Map<string, number[]>,
-  targetName: string,
-): IfcEntity | null {
-  const target = targetName.toLowerCase();
-  const psetIds = entitiesByType.get('IfcPropertySet') || [];
-  for (const psetId of psetIds) {
+): Partial<Record<GeorefPsetKey, IfcEntity>> {
+  const found: Partial<Record<GeorefPsetKey, IfcEntity>> = {};
+  for (const psetId of entitiesByType.get('IfcPropertySet') || []) {
     const pset = entities.get(psetId);
-    if (!pset) continue;
-    const name = getString(pset.attributes[2]);
-    if (name && name.toLowerCase() === target) return pset;
+    const key = PSET_KEY_BY_LOWER_NAME.get(getString(pset?.attributes[2])?.toLowerCase() ?? '');
+    if (pset && key && !found[key]) found[key] = pset;
   }
-  return null;
+  return found;
 }
 
 function asString(value: string | number | undefined): string | undefined {
@@ -153,52 +164,15 @@ function asNumber(value: string | number | undefined): number | undefined {
 }
 
 /**
- * The ePSet placement components, mirroring `TRANSFORM_NUMERIC_SLOTS` in
- * `georef-map-conversion.ts` — the property-set spelling of the same
+ * The ePSet placement components: the property-set spelling of the
  * `IfcMapConversion(Scaled)` attributes, read by name instead of by slot.
  */
-const EPSET_TRANSFORM_PROPERTIES: readonly string[] = [
-  'Eastings',
-  'Northings',
-  'OrthogonalHeight',
-  'XAxisAbscissa',
-  'XAxisOrdinate',
-  'Scale',
-  'FactorX',
-  'FactorY',
-  'FactorZ',
-];
-
-/** Degrees per unit of an `ePSet_GeographicCRS.AngleUnit` label, folded to its letters. */
-const PLANE_ANGLE_LABEL_DEGREES: ReadonlyMap<string, number> = new Map([
-  ['DEGREE', 1],
-  ['DEGREES', 1],
-  ['RADIAN', 180 / Math.PI],
-  ['RADIANS', 180 / Math.PI],
-  ['GRAD', 0.9],
-  ['GRADS', 0.9],
-  ['GON', 0.9],
-]);
+const EPSET_TRANSFORM_PROPERTIES: readonly string[] = TRANSFORM_NUMERIC_SLOTS.map(([, name]) => name);
 
 interface CrsPset {
   pset: IfcEntity;
   values: Record<string, string | number>;
   geographic: boolean;
-}
-
-/** `ePSet_ProjectedCRS`, else `ePSet_GeographicCRS` (the entity path's CRS preference). */
-function findCrsPset(
-  entities: Map<number, IfcEntity>,
-  entitiesByType: Map<string, number[]>,
-): CrsPset | null {
-  for (const [name, geographic] of [
-    [GEOREF_PSET_NAMES.projectedCRS, false],
-    [GEOREF_PSET_NAMES.geographicCRS, true],
-  ] as const) {
-    const pset = findPsetByName(entities, entitiesByType, name);
-    if (pset) return { pset, values: readPsetSingleValues(entities, pset), geographic };
-  }
-  return null;
 }
 
 /**
@@ -216,54 +190,57 @@ function crsFromPset(crs: CrsPset | null, crsName: string | undefined, fallbackI
   };
   if (crs?.geographic) return { ...common, kind: 'geographic', mapUnit: 'DEGREE' };
   const mapUnit = asString(values['MapUnit']);
+  // An explicit ePSet MapUnit carries its own scale (parity with the native
+  // IfcProjectedCRS path). When absent, leave it undefined so consumers fall
+  // back to the project length unit per the buildingSMART convention.
+  const mapUnitScale = inferMapUnitScaleFromLabel(mapUnit);
   return {
     ...common,
     verticalDatum: asString(values['VerticalDatum']),
     mapProjection: asString(values['MapProjection']),
     mapZone: asString(values['MapZone']),
     mapUnit,
-    // An explicit ePSet MapUnit carries its own scale (parity with the native
-    // IfcProjectedCRS path). When absent, leave it undefined so consumers fall
-    // back to the project length unit per the buildingSMART convention.
-    mapUnitScale: inferMapUnitScaleFromLabel(mapUnit),
-    ...(mapUnit === undefined ? {} : { mapUnitResolved: inferMapUnitScaleFromLabel(mapUnit) !== undefined }),
+    mapUnitScale,
+    ...(mapUnit === undefined ? {} : { mapUnitResolved: mapUnitScale !== undefined }),
   };
 }
 
 /**
  * Property-set georeferencing: `ePSet_MapConversion` and/or
  * `ePSet_MapConversionScaled` (any casing), else `ePSet_RigidOperation`,
- * with the CRS from `ePSet_ProjectedCRS` or `ePSet_GeographicCRS` (falling
- * back to the operation's `TargetCRS` label). Mirrors
+ * with the CRS from `ePSet_ProjectedCRS`, else `ePSet_GeographicCRS`
+ * (falling back to the operation's `TargetCRS` label). Mirrors
  * `GeoRefExtractor::extract_from_pset` in rust/core/src/georef_pset.rs.
  */
 export function extractEPSetMapConversion(
   entities: Map<number, IfcEntity>,
   entitiesByType: Map<string, number[]>,
 ): GeoreferenceInfo | null {
-  const conversionPset = findPsetByName(entities, entitiesByType, GEOREF_PSET_NAMES.mapConversion);
-  const scaledPset = findPsetByName(entities, entitiesByType, GEOREF_PSET_NAMES.mapConversionScaled);
-  const rigidPset = conversionPset || scaledPset
-    ? null
-    : findPsetByName(entities, entitiesByType, GEOREF_PSET_NAMES.rigidOperation);
-  const primaryPset = conversionPset ?? rigidPset;
-  const pset = primaryPset ?? scaledPset;
-  if (!pset) return null;
-
+  const found = findGeorefPsets(entities, entitiesByType);
   // A scaled set may carry all of IfcMapConversionScaled's attributes or only
-  // the FactorX/Y/Z beside an ePSet_MapConversion; where both name a
-  // property, ePSet_MapConversion wins, so a file that read before reads the same.
-  const values = {
-    ...(scaledPset ? readPsetSingleValues(entities, scaledPset) : {}),
-    ...(primaryPset ? readPsetSingleValues(entities, primaryPset) : {}),
-  };
+  // the FactorX/Y/Z beside an ePSet_MapConversion. It is read first, so
+  // ePSet_MapConversion wins where both name a property and a file that read
+  // before reads the same.
+  const rigidPset = found.mapConversion || found.mapConversionScaled ? undefined : found.rigidOperation;
+  const operationPsets = rigidPset
+    ? [rigidPset]
+    : [found.mapConversionScaled, found.mapConversion].filter((p): p is IfcEntity => p !== undefined);
+  const pset = operationPsets[operationPsets.length - 1];
+  if (!pset) return null;
+  const values = operationPsets.reduce<Record<string, string | number>>(
+    (merged, p) => ({ ...merged, ...readPsetSingleValues(entities, p) }),
+    {},
+  );
   const psetName = getString(pset.attributes[2]);
 
   // Resolve the CRS name from the CRS set's Name, falling back to the
   // operation's TargetCRS (the ifc-georeferencer tool writes both as the
   // same EPSG label). Without this the EPSG code in the file was never
   // surfaced on the property-set path.
-  const crs = findCrsPset(entities, entitiesByType);
+  const crsPset = found.projectedCRS ?? found.geographicCRS;
+  const crs: CrsPset | null = crsPset
+    ? { pset: crsPset, values: readPsetSingleValues(entities, crsPset), geographic: !found.projectedCRS }
+    : null;
   const crsName = asString(crs?.values['Name']) ?? asString(values['TargetCRS']);
   const projectedCRS = crsFromPset(crs, crsName, pset.expressId);
 
@@ -346,7 +323,7 @@ export function extractEPSetMapConversion(
 
 /**
  * `ePSet_RigidOperation` — FirstCoordinate, SecondCoordinate, Height — read
- * by `extractRigidOperation`, so it is refused exactly where an
+ * by `readRigidTranslation`, so it is refused exactly where an
  * `IfcRigidOperation` is: mixed or untyped coordinates, plane angles without
  * a geographic CRS, lengths against one, or an angle unit it cannot resolve.
  * The angle unit is `ePSet_GeographicCRS.AngleUnit`, else the project's
@@ -360,22 +337,18 @@ function readRigidOperation(
 ): MapConversion | null {
   const nominal = readPsetNominalValues(entities, pset);
   const geographic = crs?.geographic ?? false;
-  let angleUnitToDegrees: number | undefined;
-  if (geographic) {
-    const label = asString(crs?.values['AngleUnit']);
-    angleUnitToDegrees = label === undefined
+  const angleUnit = asString(crs?.values['AngleUnit']);
+  const angleUnitToDegrees = !geographic
+    ? undefined
+    : angleUnit === undefined
       ? projectPlaneAngleUnitToDegrees(entitiesByType.get('IfcProject') ?? [], (id) => entities.get(id))
-      : PLANE_ANGLE_LABEL_DEGREES.get(label.toUpperCase().replace(/[^A-Z]/g, ''));
-  }
-  const height = unwrapNominalValue(nominal.get('Height'));
-  return extractRigidOperation(
-    {
-      expressId: pset.expressId,
-      type: 'IfcPropertySet',
-      attributes: [null, null, nominal.get('FirstCoordinate') ?? null, nominal.get('SecondCoordinate') ?? null,
-        typeof height === 'number' || typeof height === 'string' ? height : null],
-    },
+      : planeAngleLabelToDegrees(angleUnit);
+  return readRigidTranslation(
+    nominal.get('FirstCoordinate'),
+    nominal.get('SecondCoordinate'),
+    unwrapNominalValue(nominal.get('Height')),
     { geographic, angleUnitToDegrees },
+    { id: pset.expressId, sourceCRS: 0, targetCRS: 0 },
     `${getString(pset.attributes[2])} #${pset.expressId}`,
   );
 }

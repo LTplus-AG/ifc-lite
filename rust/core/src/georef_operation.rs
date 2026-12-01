@@ -86,6 +86,19 @@ fn plane_angle_unit_depth(decoder: &mut EntityDecoder, unit_ref: u32, depth: usi
     }
 }
 
+/// Degrees per unit of a free-text plane-angle unit label (an
+/// `ePSet_GeographicCRS.AngleUnit`), folded to its letters; `None` for a
+/// label this reader does not know. Twin of `planeAngleLabelToDegrees`.
+pub(super) fn plane_angle_label_to_degrees(label: &str) -> Option<f64> {
+    let folded: String = label.chars().filter(char::is_ascii_alphabetic).map(|c| c.to_ascii_uppercase()).collect();
+    match folded.as_str() {
+        "DEGREE" | "DEGREES" => Some(1.0),
+        "RADIAN" | "RADIANS" => Some(DEGREES_PER_RADIAN),
+        "GRAD" | "GRADS" | "GON" => Some(0.9),
+        _ => None,
+    }
+}
+
 /// Degrees per unit of the project's plane-angle unit: `IfcProject.UnitsInContext`
 /// → `IfcUnitAssignment.Units`. With no plane-angle unit assigned the SI
 /// default (radian) applies; an assigned unit this reader cannot confirm is

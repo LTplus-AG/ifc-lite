@@ -210,6 +210,7 @@ function loadGeorefPropertySets(store: IfcDataStore, loaded: LoadedGeorefEntitie
     const psetIds = byType.get('IFCPROPERTYSET');
     if (!psetIds?.length) return;
     const georefPsetIds: number[] = [];
+    const names = new Set<string>();
     const childIds = new Set<number>();
     for (const id of psetIds) {
         const ref = byId.get(id);
@@ -222,6 +223,7 @@ function loadGeorefPropertySets(store: IfcDataStore, loaded: LoadedGeorefEntitie
             ? (entity.attributes[2] as string).toLowerCase()
             : '';
         if (!GEOREF_PSET_NAMES_LOWER.has(name)) continue;
+        names.add(name);
         entityMap.set(id, entity);
         georefPsetIds.push(id);
         const props = entity.attributes[4];
@@ -243,7 +245,9 @@ function loadGeorefPropertySets(store: IfcDataStore, loaded: LoadedGeorefEntitie
     }
     if (georefPsetIds.length) {
         typeMap.set('IfcPropertySet', georefPsetIds);
-        // An ePSet_RigidOperation in plane angles may need the project's unit.
+    }
+    // A plane-angle ePSet_RigidOperation may be in the project's unit.
+    if (names.has(GEOREF_PSET_NAMES.rigidOperation.toLowerCase()) && names.has(GEOREF_PSET_NAMES.geographicCRS.toLowerCase())) {
         loadProjectPlaneAngleUnit(store, loaded);
     }
 }

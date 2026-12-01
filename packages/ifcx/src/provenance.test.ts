@@ -4,7 +4,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
-import { validateProvenance } from './provenance.js';
+import { createProvenanceManifest, validateProvenance } from './provenance.js';
 
 /**
  * Per docs/architecture/layer-prs/03-provenance.md §3.1, `merge` is a
@@ -50,4 +50,18 @@ describe('validateProvenance', () => {
     const manifest = { ...validManifestMissingMerge(), merge: { candidate: 'x' } };
     assert.ok(validateProvenance(manifest).length > 0);
   });
+});
+
+describe('blank author principal', () => {
+  // A whitespace-only principal names nobody, the same as an empty one.
+  for (const principal of ['', '   ', '\t\n']) {
+    it(`rejects principal ${JSON.stringify(principal)} on validate and on create`, () => {
+      const manifest = { ...validManifestMissingMerge(), merge: null, author: { kind: 'human', principal } };
+      assert.ok(validateProvenance(manifest).includes('author.principal is required'));
+      assert.throws(
+        () => createProvenanceManifest({ author: { kind: 'human', principal }, intent: 'x', base: null }),
+        /author\.principal is required/,
+      );
+    });
+  }
 });

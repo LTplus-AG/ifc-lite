@@ -37,7 +37,7 @@ import {
   ServerCapabilities,
 } from './protocol/index.js';
 import { errorResponse, isJsonRpcRequest, RequestError } from './protocol/jsonrpc.js';
-import { AuthScope, fullScope, modelAllowed } from './auth/scope.js';
+import { AuthScope, fullScope, modelAllowed, namesPrincipal } from './auth/scope.js';
 import { ClientLogForwarder } from './client-logging.js';
 import { SERVER_INSTRUCTIONS } from './server-instructions.js';
 import { fitOutputSchema, missingToolScope, toCatalogEntry, toToolDefinition, visibleTools } from './tool-catalog.js';
@@ -84,6 +84,11 @@ export interface MCPServerOptions {
   instructions?: string;
 }
 
+/** A blank `user` names nobody: drop it here, so no tool can own, author or match by it. */
+function withNamedUser(scope: AuthScope): AuthScope {
+  return scope.user === undefined || namesPrincipal(scope.user) ? scope : { ...scope, user: undefined };
+}
+
 export class MCPServer implements ProtocolDomain {
   readonly name: string;
   readonly version: string;
@@ -115,7 +120,7 @@ export class MCPServer implements ProtocolDomain {
     this.version = opts.version;
     this.sessionId = opts.sessionId;
     this.registry = opts.registry ?? new InMemoryModelRegistry();
-    this.scope = opts.scope ?? fullScope();
+    this.scope = withNamedUser(opts.scope ?? fullScope());
     this.config = { ...DEFAULT_CONFIG, ...opts.config };
     this.tools = opts.tools;
     this.resources = opts.resources;
@@ -175,7 +180,7 @@ export class MCPServer implements ProtocolDomain {
   setScope(scope: AuthScope): void {
     const names = () => visibleTools(this.tools, this.scope, this.config.readOnly).map((t) => t.name).join('\n');
     const before = names();
-    this.scope = scope;
+    this.scope = withNamedUser(scope);
     if (names() !== before) this.notifyToolsChanged();
     this.syncListedModels();
   }

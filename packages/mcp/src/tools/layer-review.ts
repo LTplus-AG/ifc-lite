@@ -213,7 +213,8 @@ const requestReview: Tool = {
     properties: {
       layer_id: { type: 'string' },
       into: { type: 'string', description: 'Target ref name.' },
-      reviewers: { type: 'array', items: { type: 'string' } },
+      // A blank reviewer names nobody; it must never match a blank caller.
+      reviewers: { type: 'array', items: { type: 'string', pattern: '\\S' } },
     },
     required: ['layer_id', 'into'],
     additionalProperties: false,

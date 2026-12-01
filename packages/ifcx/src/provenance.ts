@@ -194,7 +194,7 @@ export function validateProvenance(value: unknown): string[] {
     if (typeof a.kind !== 'string' || !AUTHOR_KINDS.includes(a.kind)) {
       errors.push('author.kind must be agent | human | hybrid');
     }
-    if (typeof a.principal !== 'string' || a.principal.length === 0) {
+    if (typeof a.principal !== 'string' || a.principal.trim().length === 0) {
       errors.push('author.principal is required');
     }
   }

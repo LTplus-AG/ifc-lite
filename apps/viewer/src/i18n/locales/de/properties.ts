@@ -190,6 +190,8 @@ export const propertiesDe = {
   "properties.rawStep.footerHelp": "STEP-Literale: Zahlen, $ für null, .T./.F. für Wahrheitswerte, #42 für Verweise (zum Öffnen anklicken), .AREA. für Aufzählungen. Änderungen werden in die Exportüberlagerung geschrieben — Rückgängig/Wiederholen über die Werkzeugleiste.",
   "properties.modelMetadata.ifcModel": "IFC-Modell",
   "properties.modelMetadata.sourceModel": "Quellmodell",
+  "properties.modelMetadata.loadingModel": "Modell wird geladen",
+  "properties.modelMetadata.unknownModel": "Modell",
   "properties.modelMetadata.fileInformationHeading": "Dateiinformationen",
   "properties.modelMetadata.fileSize": "Dateigröße",
   "properties.modelMetadata.fileSizeAsLoaded": "Dateigröße (beim Laden)",

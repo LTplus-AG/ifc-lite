@@ -195,6 +195,8 @@ export const propertiesIt = {
   "properties.rawStep.footerHelp": "Letterali STEP: numeri, $ per null, .T./.F. per booleani, #42 per riferimenti (fai clic per esplorare), .AREA. per enumerazioni. Le modifiche vanno nell'overlay di esportazione; annulla/ripristina dalla barra degli strumenti.",
   "properties.modelMetadata.ifcModel": "Modello IFC",
   "properties.modelMetadata.sourceModel": "Modello di origine",
+  "properties.modelMetadata.loadingModel": "Caricamento del modello",
+  "properties.modelMetadata.unknownModel": "Modello",
   "properties.modelMetadata.fileInformationHeading": "Informazioni sul file",
   "properties.modelMetadata.fileSize": "Dimensione del file",
   "properties.modelMetadata.loadedAt": "Caricato il",

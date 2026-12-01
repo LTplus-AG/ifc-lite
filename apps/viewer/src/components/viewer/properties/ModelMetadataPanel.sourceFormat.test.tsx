@@ -24,6 +24,9 @@ import { installFakeRhinoImportWorker, type FakeRhinoImportWorkerHandle } from '
 import { craftRhino3dm } from '@/test/rhino-3dm-fixture.js';
 import { useIfcLoader } from '@/hooks/useIfcLoader.js';
 import { ModelMetadataPanel } from './ModelMetadataPanel';
+import { listExportModels } from '../export-model-selection';
+import { buildLoadReport } from '@/lib/loadReport';
+import { detectActions } from '@/hooks/useActionLogger';
 
 let loader: ReturnType<typeof useIfcLoader> | null = null;
 let root: Root | null = null;
@@ -59,6 +62,11 @@ async function loaded(file: File): Promise<FederatedModel> {
   const model = useViewerStore.getState().models.get('m');
   assert.equal(model?.loadState, 'complete', `${file.name} loaded (${model?.loadError ?? ''})`);
   return model!;
+}
+
+/** The panel's labelled rows and headings, as text. */
+function panelText(model: FederatedModel): string {
+  return render(<ModelMetadataPanel model={model} />).textContent ?? '';
 }
 
 /** The header's kind line: "<kind> · <detail>". */
@@ -98,4 +106,59 @@ it('a record without loadFormat keeps the IFC label', () => {
   const model = { id: 'old', name: 'old.ifc', ifcDataStore: null, geometryResult: null, schemaVersion: 'IFC4X3',
     visible: true, collapsed: false, loadedAt: 0, fileSize: 1, idOffset: 0, maxExpressId: 0 } as FederatedModel;
   assert.equal(kindLine(model), 'IFC Model·IFC4X3');
+});
+
+it('while a model loads, the header claims neither IFC nor a schema', async () => {
+  let pending: FederatedModel | undefined;
+  const unsubscribe = useViewerStore.subscribe((state) => {
+    const row = state.models.get('m');
+    if (!pending && row && row.loadState !== 'complete') pending = row;
+  });
+  try {
+    await loaded(new File([buildTriangleGlb(7)], 'mesh.glb'));
+  } finally {
+    unsubscribe();
+  }
+  assert.ok(pending, 'the loader registered a pending row first');
+  assert.equal(pending.schemaVersion, 'IFC4', 'with the placeholder schema');
+  assert.equal(kindLine(pending), 'Loading model');
+});
+
+it('a GLB shows no IFC statistics: entities, storeys, elements, express ids or classification systems', async () => {
+  const text = panelText(await loaded(new File([buildTriangleGlb(7)], 'mesh.glb')));
+  assert.match(text, /Source Statistics/);
+  // Its spatial tree is synthetic, so "Elements with Geometry" read 0 next to a rendered mesh.
+  for (const ifcRow of ['Total Entities', 'Building Storeys', 'Elements with Geometry', 'Max Express ID', 'Classification Systems']) {
+    assert.doesNotMatch(text, new RegExp(ifcRow, 'i'), ifcRow);
+  }
+});
+
+it('a failed load with no recorded format claims neither IFC nor a schema', () => {
+  const failed = { id: 'f', name: 'scan.laz', ifcDataStore: null, geometryResult: null, schemaVersion: 'IFC4', loadState: 'error', loadError: 'renderer-missing',
+    visible: true, collapsed: false, loadedAt: 0, fileSize: 1, idOffset: 0, maxExpressId: 0 } as FederatedModel;
+  assert.equal(kindLine(failed), 'Model');
+  assert.equal(buildLoadReport(failed).schemaVersion, null);
+});
+
+it('the action log names a primary GLB once it has loaded, not its pending row', async () => {
+  // Every store change, as useActionLogger's subscriber sees them.
+  const events: ReturnType<typeof detectActions> = [];
+  const unsubscribe = useViewerStore.subscribe((state, prev) => { events.push(...detectActions(prev, state)); });
+  try {
+    await loaded(new File([buildTriangleGlb(7)], 'mesh.glb'));
+  } finally {
+    unsubscribe();
+  }
+  const loads = events.filter((event) => event.intent === 'model.load');
+  assert.deepEqual(loads.map((event) => event.intent === 'model.load' ? event.params.schema : null), ['GLB']);
+});
+
+it('the export dialog and load report name a GLB by its format', async () => {
+  await act(async () => loader!.loadFile(new File([buildTriangleGlb(7)], 'mesh.glb'), { kind: 'federated', modelId: 'm' }));
+  const state = useViewerStore.getState();
+  const model = state.models.get('m')!;
+  assert.equal(model.loadFormat, 'glb');
+  assert.deepEqual(listExportModels(state.models, new Set(), null).map((m) => m.sourceTag), ['GLB'], 'export model list: "mesh.glb (GLB)"');
+  const report = buildLoadReport(model);
+  assert.equal(report.schemaVersion, null, 'the load report shows "glb · wasm", not "IFC4 · glb"');
 });

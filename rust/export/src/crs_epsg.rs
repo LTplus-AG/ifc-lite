@@ -217,20 +217,23 @@ fn identifier(text: &str, anchored: bool) -> Option<(u32, bool)> {
         if let Some(rest) = rest.strip_prefix(|c: char| c == ':' || c.is_whitespace()) {
             let tail = rest.trim_start_matches(|c: char| c == ':' || c.is_whitespace());
             if tail.starts_with(|c: char| c.is_ascii_digit()) {
-                return code_at(tail);
+                return code_at(tail, anchored);
             }
         }
     }
     if let Some(components) = lower.strip_prefix("urn:ogc:def:crs,") {
         // A compound URN (`urn:ogc:def:crs,crs:EPSG::2056,crs:EPSG::5728`):
-        // its first component is the horizontal CRS, and it must be EPSG.
-        let (first, more) = components.split_once(',')?;
-        if !more.starts_with("crs:") {
+        // every component is `crs:<authority>:<version>:<code>`, nothing
+        // follows the last, and the first, the horizontal CRS, is EPSG's.
+        let mut parts = components.split(',');
+        let horizontal = urn_component(parts.next()?)?;
+        let mut rest = parts.peekable();
+        rest.peek()?;
+        if !rest.all(|part| urn_component(part).is_some()) {
             return None;
         }
-        let version_and_code = first.strip_prefix("crs:epsg:")?;
-        let (code, _) = code_at(version_and_code.split_once(':').map_or(version_and_code, |(_, code)| code))?;
-        return Some((code, true));
+        let ("epsg", code) = horizontal else { return None };
+        return Some((positive(code)?, true));
     }
     if let Some(at) = lower.find("crs:epsg:") {
         if anchored && !lower.starts_with("urn:ogc:def:crs:epsg:") {
@@ -239,27 +242,43 @@ fn identifier(text: &str, anchored: bool) -> Option<(u32, bool)> {
         // `crs:EPSG:<version>:<code>`: the version may be empty (`EPSG::2056`),
         // given (`EPSG:0:2056`, `EPSG:9.9.1:2056`) or left out (`EPSG:2056`).
         let rest = &lower[at + "crs:epsg:".len()..];
-        return code_at(rest.split_once(':').map_or(rest, |(_, code)| code));
+        return code_at(rest.split_once(':').map_or(rest, |(_, code)| code), anchored);
     }
     if let Some(at) = lower.find("/crs/epsg/") {
         let host = lower[..at].trim_start_matches("https://").trim_start_matches("http://").trim_start_matches("www.");
         if anchored && host != "opengis.net/def" {
             return None;
         }
-        return code_at(lower[at + "/crs/epsg/".len()..].split_once('/')?.1);
+        return code_at(lower[at + "/crs/epsg/".len()..].split_once('/')?.1, anchored);
     }
     None
 }
 
+/// `crs:<authority>:<version>:<code>` → `(authority, code)`, for one
+/// component of a compound URN: no spaces, an authority and a code.
+fn urn_component(part: &str) -> Option<(&str, &str)> {
+    let [crs, authority, _version, code] = part.split(':').collect::<Vec<_>>()[..] else { return None };
+    let valid = crs == "crs" && !authority.is_empty() && !code.is_empty() && !part.contains(char::is_whitespace);
+    valid.then_some((authority, code))
+}
+
 /// The code at the start of `tail`, which must then end or continue with a
-/// compound `+<vertical>`.
-fn code_at(tail: &str) -> Option<(u32, bool)> {
+/// compound `+<vertical>`. `strict` (a Description or MapZone) requires the
+/// vertical part to be a whole positive code with nothing after it; a Name
+/// keeps main's reading, which took any `+` suffix.
+fn code_at(tail: &str, strict: bool) -> Option<(u32, bool)> {
     let digits = &tail[..tail.find(|c: char| !c.is_ascii_digit()).unwrap_or(tail.len())];
     let rest = &tail[digits.len()..];
-    if !(rest.is_empty() || rest.starts_with('+')) {
-        return None;
-    }
-    Some((positive(digits)?, !rest.is_empty()))
+    let compound = match rest.strip_prefix('+') {
+        None if rest.is_empty() => false,
+        None => return None,
+        Some(vertical) if strict => {
+            positive(vertical).filter(|_| vertical == vertical.trim())?;
+            true
+        }
+        Some(_) => true,
+    };
+    Some((positive(digits)?, compound))
 }
 
 /// [`explicit_code`] of a Description or MapZone that is only an identifier:

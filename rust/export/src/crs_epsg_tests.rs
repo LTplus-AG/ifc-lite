@@ -85,7 +85,7 @@ fn nothing_is_guessed_from_a_label_or_an_incomplete_utm() {
         // `S` may be the latitude band 32-40°N, not the south.
         (["Grid", "", "WGS84", "UTM", "33S"], "hemisphere"),
         (["Grid", "", "ETRS89", "UTM", "38N"], "ETRS89 has no EPSG UTM CRS"),
-        (["Grid", "", "NAD83", "UTM", "24N"], "NAD83 has no EPSG UTM CRS"),
+        (["Grid", "", "NAD83", "UTM", "25N"], "NAD83 has no EPSG UTM CRS"),
         (["ETRS89 / UTM zone 32N (N-E)", "", "", "", ""], "does not state"),
         (["Grid", "", "WGS84", "Transverse Mercator", "33N"], "does not state"),
     ];
@@ -230,4 +230,30 @@ fn a_remark_mentioning_an_identifier_is_not_a_claim() {
     assert_eq!(explicit_code("urn:ogc:def:crs:EPSG::2056,LV95"), None);
     assert_eq!(explicit_code("urn:ogc:def:crs:EPSG::2056, ex urn:ogc:def:crs:EPSG::21781"), None);
     assert_eq!(explicit_code("urn:ogc:def:crs,crs:EPSG::2056,crs:EPSG::5728"), Some((2056, true)));
+}
+
+/// Local CodeRabbit review of #12200, one case per finding.
+#[test]
+fn coderabbit_cli_findings() {
+    // NAD83 UTM CRSs outside 26901-26923 (EPSG dataset 12.054).
+    for (zone, code) in [("24N", 9712), ("59N", 3372), ("60N", 3373)] {
+        assert_eq!(crs(["Grid", "", "NAD83", "UTM", zone]).epsg().unwrap().code, code, "{zone}");
+    }
+    assert_eq!(crs(["NAD83 / UTM zone 59N", "", "", "", ""]).epsg().unwrap().code, 3372);
+    assert!(crs(["Grid", "", "NAD83", "UTM", "25N"]).epsg().is_err());
+    // A compound suffix in a Description must be one whole vertical code.
+    let got = crs(["CH1903+ / LV95", "EPSG:21781+5728 (previous CRS)", "", "", ""]).epsg().unwrap();
+    assert_eq!((got.code, got.overruled.len()), (2056, 0));
+    assert_eq!(crs(["Grid", "EPSG:21781+5728", "", "", ""]).epsg().map(|e| (e.code, e.compound)), Ok((21781, true)));
+    assert!(crs(["Grid", "EPSG:21781+", "", "", ""]).epsg().is_err());
+    // A zone is one number: `3.2N` is not zone 32.
+    assert!(crs(["Grid", "", "WGS84", "UTM", "3.2N"]).epsg().is_err());
+    assert_eq!(crs(["Grid", "", "WGS84", "UTM", "32 N"]).epsg().unwrap().code, 32632);
+    assert_eq!(crs(["Grid", "", "WGS84", "UTM", "zone 32 north"]).epsg().unwrap().code, 32632);
+    // A compound URN is checked to its end.
+    let got = crs(["CH1903+ / LV95", "urn:ogc:def:crs,crs:EPSG::21781,crs:EPSG::5728 used previously", "", "", ""]).epsg().unwrap();
+    assert_eq!((got.code, got.overruled.len()), (2056, 0));
+    assert_eq!(crs(["Grid", "urn:ogc:def:crs,crs:EPSG::21781,crs:EPSG::5728", "", "", ""]).epsg().map(|e| (e.code, e.compound)), Ok((21781, true)));
+    assert_eq!(explicit_code("urn:ogc:def:crs,crs:EPSG::2056,crs:EPSG::5728 x"), None);
+    assert_eq!(explicit_code("urn:ogc:def:crs,crs:EPSG::2056,"), None);
 }

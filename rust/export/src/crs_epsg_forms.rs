@@ -15,10 +15,16 @@ pub(super) fn is_utm(projection: &str) -> bool {
 /// spelled out. `N` is northern either way. Other band letters (`32U`) and a
 /// missing hemisphere are not a zone here.
 pub(super) fn utm_zone(text: &str) -> Option<(u32, bool)> {
-    let compact: String = words(text).filter(|w| w != "utm" && w != "zone").collect();
-    let digits = &compact[..compact.find(|c: char| !c.is_ascii_digit()).unwrap_or(compact.len())];
-    let zone: u32 = digits.parse().ok().filter(|z| (1..=60).contains(z))?;
-    match &compact[digits.len()..] {
+    // One zone number, then the hemisphere joined to it or as the next word:
+    // `3.2N` is not zone 32.
+    let tokens: Vec<String> = words(text).filter(|w| w != "utm" && w != "zone").collect();
+    let (number, hemisphere) = match &tokens[..] {
+        [joined] => joined.split_at(joined.find(|c: char| !c.is_ascii_digit()).unwrap_or(joined.len())),
+        [number, hemisphere] if number.bytes().all(|b| b.is_ascii_digit()) => (number.as_str(), hemisphere.as_str()),
+        _ => return None,
+    };
+    let zone: u32 = number.parse().ok().filter(|z| (1..=60).contains(z))?;
+    match hemisphere {
         "n" | "north" => Some((zone, true)),
         "south" => Some((zone, false)),
         _ => None,
@@ -59,13 +65,20 @@ impl Datum {
     /// EPSG `<datum> / UTM zone <n><N|S>`, as numbered in the EPSG dataset
     /// (12.054, the one `packages/data` indexes): WGS 84 32601-32660 (N) and
     /// 32701-32760 (S), ETRS89 25828-25837 (zones 28N-37N), NAD83
-    /// 26901-26923 (zones 1N-23N). Outside those blocks there is no code.
+    /// 26901-26923 (zones 1N-23N) plus 9712 (24N), 3372 (59N) and 3373 (60N),
+    /// the NAD83 UTM CRSs outside that block. Otherwise there is no code.
     pub(super) fn utm(self, zone: u32, north: bool) -> Option<u32> {
         match (self, north) {
             (Self::Wgs84, true) => Some(32600 + zone),
             (Self::Wgs84, false) => Some(32700 + zone),
             (Self::Etrs89, true) if (28..=37).contains(&zone) => Some(25800 + zone),
             (Self::Nad83, true) if (1..=23).contains(&zone) => Some(26900 + zone),
+            (Self::Nad83, true) => match zone {
+                24 => Some(9712),
+                59 => Some(3372),
+                60 => Some(3373),
+                _ => None,
+            },
             _ => None,
         }
     }

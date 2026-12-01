@@ -208,7 +208,8 @@ export function locateConventionSets(store: IfcDataStore, view: MutablePropertyV
 
   // The sets the reader can place the model by: the written pair and, by its own rule, the operation sets it uses.
   // Copies of a set it ignores neither make the reading ambiguous nor touch it (#12262).
-  const relevant = relevance(copies.map((c) => c.name));
+  // From the source's sets too: removing a set the reader used is a change to what it reads.
+  const relevant = relevance([...sets.named.values(), ...copies.map((c) => c.name)]);
   const isRelevant = relevant.covers;
 
   const ambiguous: string[] = [];

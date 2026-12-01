@@ -398,6 +398,28 @@ describe('bim.georef refusals', () => {
     } finally { model.close(); }
   });
 
+  it('after the ePset_RigidOperation the reader used is deleted, get() no longer reports its placement (#12262)', async () => {
+    const { store } = await parseModel(step('IFC2X3', RIGID_EPSETS), { disableWorkerScan: true });
+    const backend = new HeadlessBackend(store, 'm.ifc', 'model');
+    const bim = new BimContext({ backend });
+    expect(bim.georef.get().RigidOperation).not.toBeNull();
+    backend.ensureEditor().getMutationView().deletePropertySet(6, 'ePset_RigidOperation');
+    // Only the ePset_ProjectedCRS is left, which places nothing: the export reads no georeference either.
+    expect(bim.georef.get().RigidOperation).toBeNull();
+  });
+
+  it('a lone ePset_GeographicCRS, which the reader ignores, does not make the model georeferenced (#12262)', async () => {
+    const model = await open('IFC2X3', `${WITH_CONTEXT}
+#30=IFCPROPERTYSINGLEVALUE('Name',$,IFCLABEL('EPSG:4326'),$);
+#31=IFCPROPERTYSET('1If4Y3Lpv6dgTDkC5x_dnr',$,'ePset_GeographicCRS',$,(#30));
+#32=IFCRELDEFINESBYPROPERTIES('1AUnylrXbCLgALz5UN_kQ2',$,$,$,(#6),#31);`);
+    try {
+      expect(refusedCleanly(model, () => model.bim.georef.remove()).code).toBe('NOT_GEOREFERENCED');
+      model.bim.georef.set(VALID);
+      expect(model.bim.georef.get().MapConversion?.Eastings).toBe(2600000);
+    } finally { model.close(); }
+  });
+
   it('refuses an update with nothing in it, or with an attribute it does not know', async () => {
     const model = await open('IFC4', WITH_CONTEXT);
     try {

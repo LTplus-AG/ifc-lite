@@ -19,7 +19,7 @@
  */
 
 import type { StepExportOptions } from '@ifc-lite/export';
-import { EPSET_MAP_CONVERSION, EPSET_PROJECTED_CRS, idList, type EPSetLocation, type GeorefModelFacts } from './model-facts.js';
+import { EPSET_MAP_CONVERSION, EPSET_PROJECTED_CRS, idList, relevantSetsOf, type EPSetLocation, type GeorefModelFacts } from './model-facts.js';
 import { describeSet } from './epset-locator.js';
 import { compact, emptyGeoreferencingState, rotationOf } from './read.js';
 import { rejectUnknownKeys, requireMapUnit, requireNumber, requirePresent, requireText, resolveFactors, resolveRotation } from './validate.js';
@@ -150,8 +150,9 @@ function existingRecords(facts: GeorefModelFacts): Array<{ id: number; label: st
   ];
 }
 
+/** The convention copies that georeference the model: those the reader can place it by (a set it ignores does not). */
 function existingEPSets(facts: GeorefModelFacts): string[] {
-  return facts.ePSets.map(describeSet);
+  return relevantSetsOf(facts).map(describeSet);
 }
 
 /** Deleting every copy of the convention sets, by identity: a delete per host and name, and the unattached ones tombstoned. */
@@ -363,7 +364,8 @@ export function planRemove(ctx: PlanContext): GeorefWritePlan {
   const records = storage === 'entities' ? existingRecords(ctx.facts) : [];
   const sets = ctx.facts.ePSets;
   const gone = deleteCopyOps(sets);
-  if (records.length === 0 && sets.length === 0 && !(ctx.current.pending && ctx.current.hasGeoreference)) {
+  // Every copy goes, but only copies the reader can place by make the model georeferenced (#12262).
+  if (records.length === 0 && relevantSetsOf(ctx.facts).length === 0 && !(ctx.current.pending && ctx.current.hasGeoreference)) {
     throw new GeoreferencingError('NOT_GEOREFERENCED', 'The model carries no IfcMapConversion, IfcRigidOperation, CRS or IFC2X3 ePSet_MapConversion to remove.');
   }
   return {

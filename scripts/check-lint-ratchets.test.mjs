@@ -232,27 +232,23 @@ test('the exhaustive-deps directive this repo uses suppresses the warning', () =
   });
 });
 
-test('a new set-state-in-effect warning fails, names the file, and says how to fix it (#12220)', () => {
+test('a new set-state-in-effect warning fails, says how to fix it, and its directive suppresses it (#12220)', () => {
   withTree(0, (root) => {
     assert.equal(run(root, '--update', '--allow-raise').status, 0);
     assert.deepEqual(baselineOf(root, 'set-state-in-effect-baseline.json'), {});
-    writeFileSync(join(root, 'apps', 'ui', 'Reset.tsx'), RESET_IN_EFFECT);
+    const file = join(root, 'apps', 'ui', 'Reset.tsx');
+    writeFileSync(file, RESET_IN_EFFECT);
     const r = run(root);
     assert.equal(r.status, 1);
     assert.match(r.stderr, /react\(set-state-in-effect\) warnings increased/);
     assert.match(r.stderr, /apps\/ui\/Reset\.tsx: 1 \(baseline 0, \+1\)/);
     assert.match(r.stderr, /`key` on the component/);
     assert.match(r.stderr, /A moved or renamed file keeps its old row/);
-  });
-});
 
-test('the set-state-in-effect directive suppresses the warning', () => {
-  withTree(0, (root) => {
-    assert.equal(run(root, '--update', '--allow-raise').status, 0);
-    writeFileSync(join(root, 'apps', 'ui', 'Reset.tsx'), RESET_IN_EFFECT.replace(
+    writeFileSync(file, RESET_IN_EFFECT.replace(
       '    setOpen(false);', '    // eslint-disable-next-line react/set-state-in-effect -- fixture\n    setOpen(false);'));
-    const r = run(root);
-    assert.equal(r.status, 0, r.stderr);
+    const suppressed = run(root);
+    assert.equal(suppressed.status, 0, suppressed.stderr);
   });
 });
 

@@ -47,6 +47,9 @@ const TASK_TYPES: readonly string[] = [
 
 const MS_PER_DAY = 86_400_000;
 
+/** A zero duration shows as an empty field. */
+const durationText = (days: number): string => (days === 0 ? '' : String(days));
+
 interface TaskEditCardProps {
   /** Global ID of the task being edited. */
   taskGlobalId: string;
@@ -80,8 +83,8 @@ export const TaskEditCard = memo(function TaskEditCard({ taskGlobalId }: TaskEdi
 
   // Local draft for text inputs so typing doesn't round-trip through the
   // store on every keystroke. Committed on blur / Enter.
-  const [nameDraft, setNameDraft] = useState<string>('');
-  const [identDraft, setIdentDraft] = useState<string>('');
+  const [nameDraft, setNameDraft] = useState<string>(task?.name ?? '');
+  const [identDraft, setIdentDraft] = useState<string>(task?.identification ?? '');
 
   // Date / duration drafts — held locally and pushed to the store after a
   // short debounce so rapid typing or picker-spinning doesn't produce a
@@ -91,23 +94,23 @@ export const TaskEditCard = memo(function TaskEditCard({ taskGlobalId }: TaskEdi
     () => deriveTimeFields(task),
     [task],
   );
-  const [startDraft, setStartDraft] = useState<string>('');
-  const [finishDraft, setFinishDraft] = useState<string>('');
-  const [durationDraft, setDurationDraft] = useState<string>('');
+  const [startDraft, setStartDraft] = useState<string>(startLocal);
+  const [finishDraft, setFinishDraft] = useState<string>(finishLocal);
+  const [durationDraft, setDurationDraft] = useState<string>(durationText(durationDays));
 
   // Sync drafts from authoritative state whenever the task changes or an
   // undo/redo snaps back to a different value. A conditional setState during
   // render (React's "adjust state when a prop changes"), not a side effect in
   // useMemo, which React may re-run or skip at will (#12220).
   const syncKey = [taskGlobalId, task?.name, task?.identification, startLocal, finishLocal, durationDays, scheduleUndoDepth];
-  const [syncedKey, setSyncedKey] = useState<readonly unknown[] | null>(null);
-  if (syncedKey === null || syncKey.some((value, i) => !Object.is(value, syncedKey[i]))) {
+  const [syncedKey, setSyncedKey] = useState(syncKey);
+  if (syncKey.some((value, i) => !Object.is(value, syncedKey[i]))) {
     setSyncedKey(syncKey);
     setNameDraft(task?.name ?? '');
     setIdentDraft(task?.identification ?? '');
     setStartDraft(startLocal);
     setFinishDraft(finishLocal);
-    setDurationDraft(durationDays === 0 ? '' : String(durationDays));
+    setDurationDraft(durationText(durationDays));
   }
 
   // Debounce handle shared across the three time fields. Flush on unmount

@@ -281,6 +281,10 @@ export const propertiesEn = {
   'properties.taskEdit.removeButton': 'Remove',
   'properties.taskEdit.removeButtonWithCount': 'Remove ({countDisplay})',
   'properties.taskEdit.removeTooltip': 'Remove the selected 3D objects from this task.',
+  'properties.taskEdit.foreignProductsSkipped': {
+    one: '{countDisplay} selected object belongs to another model and was skipped. A task can only reference objects in its own model.',
+    other: '{countDisplay} selected objects belong to another model and were skipped. A task can only reference objects in its own model.',
+  },
   'properties.taskEdit.detailsToggle': 'Details',
   'properties.taskEdit.globalIdLabel': 'Global ID',
   'properties.taskEdit.deleteTaskButton': 'Delete task',

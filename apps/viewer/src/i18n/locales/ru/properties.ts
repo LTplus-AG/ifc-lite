@@ -239,6 +239,12 @@ export const propertiesRu = {
   "properties.taskEdit.removeButton": "Удалить",
   "properties.taskEdit.removeButtonWithCount": "Удалить ({countDisplay})",
   "properties.taskEdit.removeTooltip": "Удалить выбранные 3D-объекты из этой задачи.",
+  "properties.taskEdit.foreignProductsSkipped": {
+    one: "{countDisplay} выбранный объект относится к другой модели и был пропущен. Задача может ссылаться только на объекты своей модели.",
+    few: "{countDisplay} выбранных объекта относятся к другой модели и были пропущены. Задача может ссылаться только на объекты своей модели.",
+    many: "{countDisplay} выбранных объектов относятся к другой модели и были пропущены. Задача может ссылаться только на объекты своей модели.",
+    other: "{countDisplay} выбранного объекта относятся к другой модели и были пропущены. Задача может ссылаться только на объекты своей модели.",
+  },
   "properties.taskEdit.detailsToggle": "Подробности",
   "properties.taskEdit.globalIdLabel": "Global ID",
   "properties.taskEdit.deleteTaskButton": "Удалить задачу",

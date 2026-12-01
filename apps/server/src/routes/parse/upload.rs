@@ -11,14 +11,15 @@ use crate::error::ApiError;
 use crate::AppState;
 use axum::extract::Multipart;
 use flate2::read::GzDecoder;
+use ifc_lite_core::parser::skip_step_trivia;
 use ifc_lite_processing::{IfcZipError, TessellationQuality};
 use std::borrow::Cow;
 use std::io::Read;
 use std::time::Duration;
 use tokio::time::Instant;
 
-/// Admit an upload and read it: the one sequence every upload route runs
-/// (#7676).
+/// Admit an upload, read it and refuse it unless it is IFC-SPF: the one
+/// sequence every upload route runs (#7676).
 ///
 /// Admission comes BEFORE the body is buffered: N concurrent large uploads
 /// each buffering the whole file is the outage it exists to prevent. Multipart
@@ -37,6 +38,7 @@ pub(crate) async fn admit_upload(
     let max_file_size_mb = state.config.max_file_size_mb;
     let admission = state.admission.acquire(max_file_size_mb as u64 * 1024 * 1024).await?;
     let (file, admission) = extract_file_holding(multipart, max_file_size_mb, admission).await?;
+    refuse_non_step(&file)?;
     Ok((admission, file))
 }
 
@@ -237,6 +239,37 @@ fn unwrap_ifczip(
         IfcZipError::TooLarge { .. } => ApiError::FileTooLarge { max_mb: max_file_size_mb },
         other => ApiError::BadRequest(other.to_string()),
     })
+}
+
+/// How far into a decoded upload [`refuse_non_step`] looks for the signature.
+/// It runs on the async worker, so it reads a prefix, never the whole file.
+/// The browser reads 256 bytes; this is wider so a long exporter comment
+/// before the signature does not refuse a file the parser would read.
+const SIGNATURE_WINDOW: usize = 64 * 1024;
+
+/// Refuse a decoded upload that is not IFC-SPF, with the signature rule the
+/// CLI and browser loaders apply (`validateStepInput` in
+/// `packages/parser/src/parse-model.ts`): after an optional UTF-8 BOM and any
+/// STEP trivia, `ISO-10303-21`, trivia, `;`. Nothing here reads another
+/// format, so ifcXML, arbitrary bytes and an empty file used to parse as STEP
+/// into an empty model and come back as a `200`.
+fn refuse_non_step(model: &[u8]) -> Result<(), ApiError> {
+    const SIGNATURE: &[u8] = b"ISO-10303-21";
+    let head = &model[..model.len().min(SIGNATURE_WINDOW)];
+    let body = head.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(head);
+    let is_step = skip_step_trivia(body, 0)
+        .filter(|&at| body[at..].starts_with(SIGNATURE))
+        .and_then(|at| skip_step_trivia(body, at + SIGNATURE.len()))
+        .is_some_and(|at| body.get(at) == Some(&b';'));
+    if is_step {
+        return Ok(());
+    }
+    tracing::warn!(size = model.len(), "Refusing an upload that is not IFC-SPF");
+    Err(ApiError::BadRequest(
+        "The uploaded file is not an IFC-SPF (STEP) file: it does not start with `ISO-10303-21;`. \
+         ifcXML and other formats are not supported; export the model as .ifc."
+            .into(),
+    ))
 }
 
 #[cfg(test)]

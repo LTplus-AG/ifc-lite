@@ -6,9 +6,9 @@
 
 import { initDiff } from '@ifc-lite/diff';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { IFCLITE_ATTR, computeStackHash } from '@ifc-lite/ifcx';
+import { IFCLITE_ATTR, computeLayerId, computeStackHash, getProvenance, setProvenance } from '@ifc-lite/ifcx';
 import { extractStackState } from '@ifc-lite/merge';
-import { getRef, loadLayer, loadRefLayers } from './layer-store.js';
+import { getRef, loadLayer, loadRefLayers, storeLayer } from './layer-store.js';
 import { publishLayer } from './layer-publish.js';
 import { diffLayerStacks } from './layer-diff.js';
 import { mergeIntoRef } from './layer-merge.js';
@@ -252,5 +252,26 @@ describe('refs', () => {
       approvedBy: 'alice',
     });
     expect(approved.status).toBe('fast-forward');
+  });
+});
+
+describe('rebase of a layer with a blank stored principal', () => {
+  it('authors the rebased layer as the rebasing principal instead of failing', () => {
+    const store = tmpStore();
+    setupMain(store);
+    const published = publishLayer(store, {
+      delta: makeDelta([{ path: 'wall-1', attributes: { [FIRE]: 'REI90' } }]),
+      baseRef: 'main', intent: 'Bump fire rating', principal: 'bob',
+    });
+    // A layer from before blank principals were refused at creation.
+    const original = loadLayer(store, published.layerId);
+    const manifest = getProvenance(original);
+    if (!manifest) throw new Error('no manifest');
+    const blank = setProvenance({ ...original, header: { ...original.header, id: '' } }, { ...manifest, author: { ...manifest.author, principal: '   ' } });
+    const legacyId = storeLayer(store, { ...blank, header: { ...blank.header, id: computeLayerId(blank) } });
+
+    const outcome = rebaseLayerOnto(store, legacyId, 'main', { principal: 'carol' });
+    if (outcome.status !== 'rebased') throw new Error(`expected rebased, got ${outcome.status}`);
+    expect(getProvenance(loadLayer(store, outcome.layerId))?.author.principal).toBe('carol');
   });
 });

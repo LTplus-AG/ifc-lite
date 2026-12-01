@@ -24,7 +24,7 @@
 import type { SourceTag } from '@ifc-lite/plugin-api';
 import { useViewerStore } from '@/store';
 import { getReportPrompt, offerErrorReport } from '@/lib/error-reports/context';
-import { isModelLoadPending, watchLoadSupersession } from '../modelLoadCanceller.js';
+import { isModelLoadPending, watchLoadSupersession, whenNoLoadPending } from '../modelLoadCanceller.js';
 import type { ModelLoadOptions } from '../modelLoadOptions.js';
 import type { FederatedModel } from '@/store/types';
 import type { ProcessedModelRecord } from '@/lib/processed-model';
@@ -135,14 +135,21 @@ export function planReplacedSceneRestore(
   reopen: (source: ModelSource, target: ReopenTarget, options: ReplacedModel['options']) => Promise<void>,
 ): (() => Promise<void>) | undefined {
   if (!scene || !shouldRestore(end, useViewerStore.getState().models)) return undefined;
-  const restoreFailureUi = failureUi();
-  const meanwhile = watchLoadSupersession('primary'); // a primary started before the restore does
+  // From the decision on: a newer primary that replaces the scene (any path) or a user Cancel ends it.
+  const meanwhile = watchLoadSupersession('primary');
   const cancels = useViewerStore.getState().loadCancelSeq;
+  const overruled = () => meanwhile.signal.aborted || useViewerStore.getState().loadCancelSeq !== cancels;
   return async () => {
+    // A federated add that joined the failed primary may still be loading: it decides first. Wait until
+    // nothing is in flight, then one more task so the last load's caller reads its own outcome first.
+    while (isModelLoadPending() && !overruled()) {
+      await whenNoLoadPending();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
     meanwhile.stop();
-    // Re-checked at the start: another load began, the user cancelled, or a model was loaded meanwhile.
-    if (meanwhile.signal.aborted || isModelLoadPending() || useViewerStore.getState().loadCancelSeq !== cancels
-      || [...useViewerStore.getState().models.values()].some(loaded)) return;
+    if (overruled() || [...useViewerStore.getState().models.values()].some(loaded)) return; // something else is the scene now
+    // Read now, not when planned: after a wait, the card shows the latest failure.
+    const restoreFailureUi = failureUi();
     // Aborted by a newer primary only. Created right after our own primary reopen installed its
     // canceller, so that reopen (and the federated siblings a site-context GLB starts) never abort it.
     let newer: ReturnType<typeof watchLoadSupersession> | undefined;
@@ -179,3 +186,4 @@ export function planReplacedSceneRestore(
     }
   };
 }
+

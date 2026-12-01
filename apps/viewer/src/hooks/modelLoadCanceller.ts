@@ -127,6 +127,13 @@ const pendingAdmissions = new Set<() => void>();
 /** Whether any model load is admitted and unfinished, including a primary still waiting to commit. */
 export function isModelLoadPending(): boolean { return pendingLoads.size > 0; }
 
+const noLoadPendingWaiters = new Set<() => void>();
+/** Resolves once no model load is pending (at once when none is). */
+export function whenNoLoadPending(): Promise<void> {
+  if (pendingLoads.size === 0) return Promise.resolve();
+  return new Promise((resolve) => { noLoadPendingWaiters.add(resolve); });
+}
+
 /** Work waiting to start a load, keyed to the newer load starts that supersede it. */
 const supersessionWatches = new Map<AbortController, 'primary' | 'any'>();
 
@@ -179,6 +186,7 @@ export function installModelLoadCanceller(
     pendingLoads.delete(abandon);
     pendingAdmissions.delete(abandon);
     supersededLoads.clear(); supersededWatches.clear();
+    if (pendingLoads.size === 0) { for (const resolve of noLoadPendingWaiters) resolve(); noLoadPendingWaiters.clear(); }
     if (store.getState().activeLoadCanceller === cancel) {
       store.getState().setActiveLoadCanceller([...pendingLoads.values()].at(-1) ?? null);
     }

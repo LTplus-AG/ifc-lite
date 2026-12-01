@@ -232,3 +232,33 @@ it('Cancel while the replaced scene is reopening stops the restore and does not 
   assert.equal(state.models.has('added'), false, 'no further model is reopened after Cancel');
   assert.doesNotMatch(state.error ?? '', /broken\.ply|Renderer/, 'the old failure card is not put back over the cancel');
 });
+
+/** Open the scene, then fail a primary while a federated add that joined it is held mid-load. */
+async function failWithJoinedAdd(joinedBytes: Uint8Array) {
+  await openScene();
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  const joined = new File([joinedBytes as BlobPart], 'joined.glb');
+  const read = joined.arrayBuffer.bind(joined);
+  joined.arrayBuffer = async () => { await held; return read(); };
+  const primary = loader!.loadFile(new File(['ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nend_header\n0\n'], 'broken.ply'), { kind: 'primary', modelId: 'replacement' });
+  const add = loader!.loadFile(joined, { kind: 'federated', modelId: 'joined' });
+  await act(async () => { await primary; await new Promise((resolve) => setTimeout(resolve, 150)); });
+  assert.equal(useViewerStore.getState().models.has('open'), false, 'the restore waits while the joined add is loading');
+  await act(async () => { release(); await add; });
+  await settled();
+}
+
+it('a joined federated add that fails too lets the replaced scene come back, showing its own failure (#12218)', async () => {
+  const bad = buildTriangleGlb(15);
+  bad.fill(0xff, 20);
+  await failWithJoinedAdd(bad);
+  assertSceneBack(/GLB parsing failed/); // the add's failure, the latest one, not broken.ply's
+});
+
+it('a joined federated add that loads is the scene now: nothing is reopened (#12218)', async () => {
+  await failWithJoinedAdd(buildTriangleGlb(15));
+  const state = useViewerStore.getState();
+  assert.deepEqual([...state.models.keys()], ['joined']);
+  assert.equal(state.models.get('joined')!.loadState ?? 'complete', 'complete');
+});

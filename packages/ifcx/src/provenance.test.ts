@@ -53,13 +53,11 @@ describe('validateProvenance', () => {
 });
 
 describe('blank author principal', () => {
-  // A whitespace-only principal names nobody, the same as an empty one.
+  // A blank principal names nobody; creation records `unknown` instead of throwing (PR #12203).
   for (const principal of ['', '   ', '\t\n']) {
-    it(`createProvenanceManifest refuses principal ${JSON.stringify(principal)}`, () => {
-      assert.throws(
-        () => createProvenanceManifest({ author: { kind: 'human', principal }, intent: 'x', base: null }),
-        /author\.principal is required/,
-      );
+    it(`createProvenanceManifest records principal ${JSON.stringify(principal)} as unknown`, () => {
+      const manifest = createProvenanceManifest({ author: { kind: 'human', principal }, intent: 'x', base: null });
+      assert.equal(manifest.author.principal, 'unknown');
     });
   }
 

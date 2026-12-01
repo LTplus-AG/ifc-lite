@@ -120,10 +120,9 @@ export function createBCFProject(options?: {
   };
 }
 
-function requireAuthor(author: string, field: string): string {
-  if (!namesAuthor(author)) throw new Error(`BCF ${field} must name someone; got a blank author.`);
-  return author;
-}
+/** A blank author names nobody: record the default author instead. */
+const DEFAULT_AUTHOR = 'ifc-lite';
+const authorOrDefault = (author: string): string => (namesAuthor(author) ? author : DEFAULT_AUTHOR);
 
 /**
  * Create a new BCF topic
@@ -147,7 +146,7 @@ export function createBCFTopic(options: {
     topicStatus: options.topicStatus ?? 'Open',
     priority: options.priority,
     creationDate: new Date().toISOString(),
-    creationAuthor: requireAuthor(options.author, 'CreationAuthor'),
+    creationAuthor: authorOrDefault(options.author),
     assignedTo: options.assignedTo,
     dueDate: options.dueDate,
     labels: options.labels,
@@ -167,7 +166,7 @@ export function createBCFComment(options: {
   return {
     guid: generateUuid(),
     date: new Date().toISOString(),
-    author: requireAuthor(options.author, 'Comment Author'),
+    author: authorOrDefault(options.author),
     comment: options.comment,
     viewpointGuid: options.viewpointGuid,
   };
@@ -204,10 +203,9 @@ export function updateTopicStatus(
   status: string,
   modifiedAuthor: string
 ): void {
-  requireAuthor(modifiedAuthor, 'ModifiedAuthor');
   topic.topicStatus = status;
   topic.modifiedDate = new Date().toISOString();
-  topic.modifiedAuthor = modifiedAuthor;
+  topic.modifiedAuthor = authorOrDefault(modifiedAuthor);
 }
 
 /**

@@ -129,14 +129,14 @@ export interface ProvenanceInit {
 }
 
 export function createProvenanceManifest(init: ProvenanceInit): ProvenanceManifest {
-  // A new manifest must name its author; a blank principal names nobody. A
-  // stored manifest is only checked by `validateProvenance`, which keeps it.
-  if (typeof init.author?.principal === 'string' && init.author.principal.trim().length === 0) {
-    throw new Error('Invalid provenance manifest: author.principal is required');
-  }
+  // A blank principal names nobody: record `unknown` (the CLI's default
+  // principal) rather than a blank name. Stored manifests are not rewritten.
+  const author = typeof init.author?.principal === 'string' && init.author.principal.trim().length === 0
+    ? { ...init.author, principal: 'unknown' }
+    : init.author;
   const manifest: ProvenanceManifest = {
     v: PROVENANCE_VERSION,
-    author: init.author,
+    author,
     intent: init.intent,
     created: init.created ?? new Date().toISOString(),
     base: init.base,

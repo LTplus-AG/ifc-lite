@@ -114,7 +114,7 @@ addTopicToProject(project, topic);
 const bcfBlob = await writeBCF(project);
 ```
 
-`createBCFTopic`, `createBCFComment` and `updateTopicStatus` throw on a blank author (`''` or whitespace only), because it names nobody. `namesAuthor(author)` is the same check, for callers that want to fall back to a default instead. Reading an archive is not affected: a file's own author is kept as written.
+`createBCFTopic`, `createBCFComment` and `updateTopicStatus` record the author `ifc-lite` when given a blank one (`''` or whitespace only), because a blank author names nobody. `namesAuthor(author)` is the same check, for callers that want to refuse a blank author or pick their own default. Reading an archive is not affected: a file's own author is kept as written.
 
 ## Viewpoints
 

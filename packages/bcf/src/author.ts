@@ -4,8 +4,9 @@
 
 /**
  * Whether an author for new BCF data names someone. A blank one ('' or any
- * whitespace, by `trim()`) names nobody. Reading an archive keeps its own
- * author as written; that is `xsdRequiredString`'s XML-whitespace rule.
+ * whitespace, by `trim()`) names nobody, so the creation helpers record a
+ * default author instead. Reading an archive keeps its own author as written;
+ * that is `xsdRequiredString`'s XML-whitespace rule.
  */
 export function namesAuthor(author: string | undefined): author is string {
   return author !== undefined && author.trim() !== '';

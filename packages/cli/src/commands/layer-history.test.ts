@@ -293,7 +293,7 @@ describe('rebase of a layer with a blank stored principal', () => {
     const bareId = storeLayer(store, { ...bare, header: { ...bare.header, id: computeLayerId(bare) } });
 
     const env = { USER: process.env.USER, USERNAME: process.env.USERNAME };
-    process.env.USER = '   ';
+    process.env.USER = ' ';
     process.env.USERNAME = 'carol';
     try {
       for (const id of [legacyId, bareId]) {

@@ -1705,6 +1705,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ifc-lite-geoparquet-wasm"
+version = "31.1.1"
+dependencies = [
+ "ifc-lite-export",
+ "js-sys",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "ifc-lite-git"
 version = "31.1.1"
 dependencies = [

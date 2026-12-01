@@ -15,7 +15,7 @@
 //! further without a test failure.
 //!
 //! Feature `parquet-bos` (off by default, uncompressed Parquet so it builds for wasm32):
-//! the export payload (`rust/rhino-wasm`) carries it, the default engine never does.
+//! its own wasm payload (`rust/geoparquet-wasm`) carries it, the default engine never does.
 
 use std::io::Write;
 use std::sync::Arc;

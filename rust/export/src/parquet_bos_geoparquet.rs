@@ -11,6 +11,7 @@ use crate::error::ExportError;
 use crate::model::build_export_model;
 
 /// A finished GeoParquet footprint export.
+#[non_exhaustive]
 pub struct GeoParquetExport {
     /// The GeoParquet 1.1 file.
     pub parquet: Vec<u8>,

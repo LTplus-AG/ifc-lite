@@ -5,7 +5,7 @@
 /**
  * `ifc-lite export <file> --format geoparquet`: every entity with its plan
  * footprint as a GeoParquet 1.1 file, through the Rust writer in the separate
- * export payload (`@ifc-lite/wasm/rhino`).
+ * GeoParquet wasm (`@ifc-lite/wasm/geoparquet`).
  *
  * A whole-model format: the entity filters do not apply. Georeferencing that
  * cannot be resolved is a warning, and the footprints are then in IFC world

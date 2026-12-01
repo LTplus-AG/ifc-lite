@@ -15799,20 +15799,27 @@
     "diffValidateSidecarValue: function",
     "initSync: function"
   ],
+  "@ifc-lite/wasm/geoparquet": [
+    "GeoParquetExportJs: interface",
+    "InitInput: type",
+    "InitOutput: interface",
+    "SyncInitInput: type",
+    "default: function",
+    "exportGeoParquet: function",
+    "initSync: function"
+  ],
   "@ifc-lite/wasm/retained": [
     "RetainedEngine: type",
     "loadRetainedEngine: function"
   ],
   "@ifc-lite/wasm/rhino": [
     "CityJsonExportJs: interface",
-    "GeoParquetExportJs: interface",
     "InitInput: type",
     "InitOutput: interface",
     "RhinoSceneJs: class",
     "SyncInitInput: type",
     "default: function",
     "exportCityJson: function",
-    "exportGeoParquet: function",
     "exportRhinoScene: function",
     "initSync: function"
   ],

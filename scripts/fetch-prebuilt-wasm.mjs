@@ -36,11 +36,12 @@ const wasmFile = join(wasmOut, 'ifc-lite_bg.wasm');
 
 const force = process.argv.includes('--force');
 const committedDts = join(wasmOut, 'ifc-lite.d.ts');
-// Independent payloads (diff, rhino) beside the engine, each declared by its
+// Independent payloads (diff, rhino, geoparquet) beside the engine, each declared by its
 // package export and installed only when this checkout's package declares it.
 const payloads = [
   { exportKey: './diff', dir: 'pkg-diff', stem: 'ifc-lite-diff' },
   { exportKey: './rhino', dir: 'pkg-rhino', stem: 'ifc-lite-rhino' },
+  { exportKey: './geoparquet', dir: 'pkg-geoparquet', stem: 'ifc-lite-geoparquet' },
 ].filter((payload) => Boolean(wasmPkgJson.exports?.[payload.exportKey])).map((payload) => {
   const output = `packages/wasm/${payload.dir}`;
   return { ...payload, out: join(rootDir, output), destination: { stem: payload.stem, output } };

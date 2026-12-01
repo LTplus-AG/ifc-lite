@@ -5,11 +5,30 @@
 /**
  * IFC → GeoParquet 1.1: one row per entity with its plan footprint as WKB.
  * The writer is the BOS `Entities` table with its footprint columns
- * (`rust/export/src/parquet_bos_footprints.rs`), shipped in the separate
- * export payload (`@ifc-lite/wasm/rhino`) like CityJSON.
+ * (`rust/export/src/parquet_bos_footprints.rs`), shipped in its own wasm
+ * (`@ifc-lite/wasm/geoparquet`, Arrow + Parquet) that is fetched only when a
+ * GeoParquet export runs, never with the default engine or the .3dm/CityJSON
+ * export payload.
  */
 
-import { loadExportPayload } from './export-payload.js';
+import { initWasmWithRetry } from './wasm-init-retry.js';
+import { readNodeWasmBytes } from './node-wasm-bytes.js';
+
+type GeoParquetPayload = typeof import('@ifc-lite/wasm/geoparquet');
+let engine: Promise<GeoParquetPayload> | null = null;
+
+/** Import and initialize the GeoParquet wasm once. A failed load is not
+ * cached, so a later export retries. */
+function loadGeoParquetPayload(): Promise<GeoParquetPayload> {
+  engine ??= (async () => {
+    const module = await import('@ifc-lite/wasm/geoparquet');
+    const bytes = await readNodeWasmBytes('@ifc-lite/wasm/geoparquet_bg.wasm');
+    await initWasmWithRetry(async () => { await module.default(bytes ? { module_or_path: bytes } : undefined); }, { label: 'geoparquet-export' });
+    return module;
+  })();
+  engine.catch(() => { engine = null; });
+  return engine;
+}
 
 /** A finished GeoParquet export. */
 export interface GeoParquetExport {
@@ -31,6 +50,5 @@ export interface GeoParquetExport {
  * metres, `crs` is `null` and `warnings` says why.
  */
 export async function exportGeoParquet(content: Uint8Array): Promise<GeoParquetExport> {
-  const engine = await loadExportPayload();
-  return engine.exportGeoParquet(content);
+  return (await loadGeoParquetPayload()).exportGeoParquet(content);
 }

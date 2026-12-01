@@ -30,8 +30,8 @@ png = { workspace = true, optional = true }
 # Parquet/.bos export (Arrow + Parquet + a zip writer) is gated behind the
 # `parquet-bos` feature and kept OUT of the default set, so the default engine
 # wasm stays lean. The writer emits uncompressed Parquet, so no codec feature
-# (zstd's C build does not target wasm32): the separate export payload
-# (rust/rhino-wasm) opts in for the CLI's GeoParquet export. arrow/parquet/zip
+# (zstd's C build does not target wasm32): the separate GeoParquet payload
+# (rust/geoparquet-wasm) opts in for the CLI's GeoParquet export. arrow/parquet/zip
 # versions come from `[workspace.dependencies]`, shared with the server.
 arrow = { workspace = true, optional = true }
 parquet = { workspace = true, optional = true }

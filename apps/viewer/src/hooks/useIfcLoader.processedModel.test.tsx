@@ -26,6 +26,7 @@ import { GeometryProcessor } from '@ifc-lite/geometry';
 import { IfcServerClient, IfcServerError, type HealthResponse, type ParquetParseResponse, type ProcessedModelRef } from '@ifc-lite/server-client';
 import { useViewerStore } from '@/store';
 import { waitFor } from '@/test/render.js';
+import { isModelLoadPending } from './modelLoadCanceller.js';
 import { deferred } from '@/test/race.js';
 import { propertyModelBuffer } from '../../../../packages/server-client/test/fixtures/property-model.js';
 const { useIfcLoader } = await import('./useIfcLoader.js');
@@ -90,6 +91,9 @@ beforeEach(async () => {
   root = createRoot(container);
 });
 afterEach(async () => {
+  // A failed load over an open scene reopens it once it settled (#12218): let that finish inside its own test.
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  await waitFor(() => !isModelLoadPending(), 'a scene restore started by this test has finished');
   useViewerStore.getState().activeLoadCanceller?.();
   await act(async () => root.unmount()); container.remove(); mock.restoreAll();
   restoreGpu?.(); restoreGpu = undefined;

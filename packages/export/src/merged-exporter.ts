@@ -39,12 +39,11 @@ import { MintedRecords, georefNormalizeCaveat, normalizeGeorefRecord, planGeoref
 import { listKeptContexts } from './merged-project-contexts.js';
 import { remapEntityText } from './merged-remap.js';
 import { armMergedModel } from './schema-converter-material-referent.js';
-import { PlannerGuids } from './merged-planner-guids.js'; import { SharedProductShapes, type GuidShapeSource } from './merged-shared-shape.js';
+import { PlannerGuids } from './merged-planner-guids.js';
+import { SharedProductShapes, type GuidShapeSource } from './merged-shared-shape.js';
 import {
-  canUnifyByGlobalId,
-  canUnifyEmittedRecord,
-  isRootedType,
-  isRelationshipType,
+  canUnifyByGlobalId, canUnifyEmittedRecord,
+  isRootedType, isRelationshipType,
   mintUniqueGuid,
   readLeadingGuid,
   replaceGlobalId,
@@ -523,7 +522,8 @@ export class MergedExporter {
       if (mode.normalized) { normalizedModelCount++; this.collectNormalizeCaveats(model, normalizeWarnings, mode.georef); }
       const plan = this.planModel(model, completeIndex, isFirstModel, mode.compatible, mode.lengthFactor, setup, guidToFinalId, schema);
       this.applyContainerDrops(plan, containerDrops?.byModel.get(model.id));
-      this.claimParents(model, plan, visibility, completeIndex, !isFirstModel && mode.compatible, setup); sharedShapes.reconcile({ model, plan, mode, included: visibility?.included ?? null, guidToFinalId, lines: allEntityLines, offset });
+      this.claimParents(model, plan, visibility, completeIndex, !isFirstModel && mode.compatible, setup);
+      sharedShapes.reconcile({ model, plan, mode, included: visibility?.included ?? null, guidToFinalId, lines: allEntityLines, offset });
       const written = armMergedModel(enums.materials, model.dataStore, (id) => (visibility === null || visibility.included.has(id)) && !plan.skipEntityIds.has(id), offset, plan.sharedRemap);
       enums.forms.durations.beginModel(model.dataStore, this.findEntitiesByType(model.dataStore, 'IFCPROJECT'), plan.sharedRemap, offset, written);
       if (schema === 'IFC2X3') {
@@ -672,7 +672,8 @@ export class MergedExporter {
       if (mode.normalized) { normalizedModelCount++; this.collectNormalizeCaveats(model, normalizeWarnings, mode.georef); }
       const plan = this.planModel(model, completeIndex, isFirstModel, mode.compatible, mode.lengthFactor, setup, guidToFinalId, schema);
       this.applyContainerDrops(plan, containerDrops?.byModel.get(model.id));
-      this.claimParents(model, plan, visibility, completeIndex, !isFirstModel && mode.compatible, setup); sharedShapes.reconcile({ model, plan, mode, included: visibility?.included ?? null, guidToFinalId, lines: allEntityLines, offset });
+      this.claimParents(model, plan, visibility, completeIndex, !isFirstModel && mode.compatible, setup);
+      sharedShapes.reconcile({ model, plan, mode, included: visibility?.included ?? null, guidToFinalId, lines: allEntityLines, offset });
       const written = armMergedModel(enums.materials, model.dataStore, (id) => (visibility === null || visibility.included.has(id)) && !plan.skipEntityIds.has(id), offset, plan.sharedRemap);
       enums.forms.durations.beginModel(model.dataStore, this.findEntitiesByType(model.dataStore, 'IFCPROJECT'), plan.sharedRemap, offset, written);
       if (schema === 'IFC2X3') {

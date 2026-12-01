@@ -20,7 +20,9 @@
  *   viewer production code, one row. Most effects there sync state that could
  *   be derived during render or read from the store. A total, not per file, so
  *   moving an effect is free; it matches the name `useEffect` (bare or as a
- *   property), so an aliased import and `useLayoutEffect` are stated holes.
+ *   property), so an aliased import and `useLayoutEffect` are stated holes. Two
+ *   PRs raising the one row to the same number merge without a conflict and
+ *   leave main red, so the failure text says to re-record a raise on fresh main.
  *
  * One-way on purpose. A key that FALLS below its row is reported with a note
  * to lower it, and `--update` records that with no `--allow-raise`, but it
@@ -108,7 +110,10 @@ const RATCHETS = [
       '- subscribe to an outside store with useSyncExternalStore, or with a store.subscribe\n' +
       '  binding outside React (see apps/viewer/src/store/mutation-view-store-binding.ts);\n' +
       '- do event-driven work in the event handler that causes it.\n' +
-      'See https://react.dev/learn/you-might-not-need-an-effect',
+      'See https://react.dev/learn/you-might-not-need-an-effect\n' +
+      'Swapping in useLayoutEffect or an alias passes this count; it is not a fix.\n' +
+      'This is one shared row: rebase on main and re-record right before merging a raise,\n' +
+      'or two raises to the same number merge cleanly and leave main red.',
   },
 ];
 

@@ -118,6 +118,16 @@ describe('developer loading contract (DX1)', () => {
       .rejects.toMatchObject({ code: 'MISSING_DATA' });
   });
 
+  const withData = (data: string) => text(`ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n${data}\nENDSEC;\nEND-ISO-10303-21;`);
+  it.each(['#1=garbage;', 'not a record', "'a stray string';", 'DATA;', 'HEADER;'])('refuses a DATA section with no readable record: %s (#12226 follow-up)', async data => {
+    await expect(parseModel(withData(data), { disableWorkerScan: true })).rejects.toMatchObject({ code: 'MISSING_DATA' });
+  });
+
+  it('keeps an empty DATA section (comments and whitespace only) as an empty model (#12226 follow-up)', async () => {
+    const { store } = await parseModel(withData('  /* #1=IFCWALL(); */  '), { disableWorkerScan: true });
+    expect(store.entityCount).toBe(0);
+  });
+
   it('retains tolerant low-level parsing', async () => {
     const store = await new IfcParser().parseColumnar(text('plain text').buffer);
     expect(store.entityCount).toBe(0);

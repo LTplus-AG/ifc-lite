@@ -6,7 +6,7 @@
  * Supports both IFC4 (STEP) and IFC5 (IFCX/JSON) formats
  */
 
-export { parseModel, IfcInputError, validateStepInput } from './parse-model.js';
+export { parseModel, IfcInputError, validateStepInput, assertParsedEntities } from './parse-model.js';
 export type { ParseModelOptions, ParsedModel, IfcInputErrorCode } from './parse-model.js';
 export type { EntityScanReport, ScanDiagnostic, ScanCompleteness } from './scan-report.js';
 import { unwrapIfcZip } from './ifczip.js';

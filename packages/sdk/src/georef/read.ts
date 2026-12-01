@@ -144,9 +144,10 @@ function fromGeoreferenceInfo(state: GeoreferencingState, info: GeoreferenceInfo
   }
 
   if (crs) {
-    const type: GeorefProjectedCRSState['type'] = crs.kind === 'geographic'
-      ? 'IfcGeographicCRS'
-      : source === 'ePSet_MapConversion' ? 'ePSet_ProjectedCRS' : 'IfcProjectedCRS';
+    // Any CRS the convention sets carry (an ePset_GeographicCRS too) is typed as a set, so its id is never taken for an entity's.
+    const type: GeorefProjectedCRSState['type'] = source === 'ePSet_MapConversion'
+      ? 'ePSet_ProjectedCRS'
+      : crs.kind === 'geographic' ? 'IfcGeographicCRS' : 'IfcProjectedCRS';
     state.ProjectedCRS = compact({
       type,
       expressId: crs.id,

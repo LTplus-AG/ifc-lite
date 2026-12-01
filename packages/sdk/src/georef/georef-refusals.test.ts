@@ -9,7 +9,8 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { openModel, type HeadlessModelSession } from '../headless.js';
+import { parseModel } from '@ifc-lite/parser';
+import { HeadlessBackend, openModel, type HeadlessModelSession } from '../headless.js';
 import { BimContext } from '../context.js';
 import { GeoreferencingError, type GeoreferencingSetInput } from './types.js';
 
@@ -158,7 +159,7 @@ describe('bim.georef refusals', () => {
     } finally { model.close(); }
   });
 
-  // The reader also places IFC2X3 models by the IFC4X3 operation sets
+  // #12262: the reader also places IFC2X3 models by the IFC4X3 operation sets
   // (ePset_RigidOperation & co). An update knew only ePSet_MapConversion, so it
   // wrote a partial one beside the rigid set, which then won: Northings 0.
   const RIGID_EPSETS = `${WITH_CONTEXT}
@@ -203,7 +204,7 @@ describe('bim.georef refusals', () => {
     } finally { model.close(); }
   });
 
-  // An ePSet_MapConversion pair beside an ePset_MapConversionScaled that supplies the factors.
+  // #12262: an ePSet_MapConversion pair beside an ePset_MapConversionScaled that supplies the factors.
   const SCALED_EPSETS = `${WITH_CONTEXT}
 #10=IFCPROPERTYSINGLEVALUE('Eastings',$,IFCLENGTHMEASURE(2600000.),$);
 #11=IFCPROPERTYSINGLEVALUE('Northings',$,IFCLENGTHMEASURE(1200000.),$);
@@ -234,6 +235,43 @@ describe('bim.georef refusals', () => {
       const state = model.bim.georef.get();
       expect(state.MapConversion?.Eastings).toBe(2600100);
       expect(state.untrusted?.join(' ')).toMatch(/ePset_MapConversionScaled/);
+    } finally { model.close(); }
+  });
+
+  it('updates an IFC4 model whose IfcProjectedCRS governs, beside an operation set the reader never reaches', async () => {
+    const model = await open('IFC4', `${WITH_CONTEXT}
+#40=IFCPROJECTEDCRS('EPSG:2056',$,$,$,$,$,#90);
+#30=IFCPROPERTYSINGLEVALUE('FactorX',$,IFCREAL(0.9996),$);
+#31=IFCPROPERTYSET('1If4Y3Lpv6dgTDkC5x_dnr',$,'ePset_MapConversionScaled',$,(#30));
+#32=IFCRELDEFINESBYPROPERTIES('1AUnylrXbCLgALz5UN_kQ2',$,$,$,(#6),#31);`);
+    try {
+      model.bim.georef.update({ MapConversion: VALID.MapConversion });
+      expect(String(model.bim.export.ifc())).toMatch(/IFCMAPCONVERSION\(#5,#40,2600000\.,1200000\.,400\./);
+    } finally { model.close(); }
+  });
+
+  it('does not report a deleted ePSet_MapConversion as the placement beside an ePset_MapConversionScaled', async () => {
+    const { store } = await parseModel(step('IFC2X3', SCALED_EPSETS), { disableWorkerScan: true });
+    const backend = new HeadlessBackend(store, 'm.ifc', 'model');
+    const bim = new BimContext({ backend });
+    backend.ensureEditor().getMutationView().deletePropertySet(6, 'ePSet_MapConversion');
+    const state = bim.georef.get();
+    expect(state.MapConversion).toBeNull();
+    expect(state.untrusted?.join(' ')).toMatch(/ePset_MapConversionScaled/);
+  });
+
+  it('types an ePset_GeographicCRS reading as a convention set, not an IfcGeographicCRS', async () => {
+    const model = await open('IFC2X3', `${WITH_CONTEXT}
+#10=IFCPROPERTYSINGLEVALUE('FirstCoordinate',$,IFCPLANEANGLEMEASURE(8.5),$);
+#11=IFCPROPERTYSINGLEVALUE('SecondCoordinate',$,IFCPLANEANGLEMEASURE(47.25),$);
+#13=IFCPROPERTYSET('2If4Y3Lpv6dgTDkC5x_dnr',$,'ePset_RigidOperation',$,(#10,#11));
+#14=IFCRELDEFINESBYPROPERTIES('3eMryiQHj84vNzfI1G88R1',$,$,$,(#6),#13);
+#20=IFCPROPERTYSINGLEVALUE('Name',$,IFCLABEL('EPSG:4326'),$);
+#23=IFCPROPERTYSINGLEVALUE('AngleUnit',$,IFCLABEL('DEGREE'),$);
+#21=IFCPROPERTYSET('27AKTMp8j58fBEhvkJkcNJ',$,'ePset_GeographicCRS',$,(#20,#23));
+#22=IFCRELDEFINESBYPROPERTIES('0AUnylrXbCLgALz5UN_kQ2',$,$,$,(#6),#21);`);
+    try {
+      expect(model.bim.georef.get().ProjectedCRS).toMatchObject({ type: 'ePSet_ProjectedCRS', Name: 'EPSG:4326' });
     } finally { model.close(); }
   });
 

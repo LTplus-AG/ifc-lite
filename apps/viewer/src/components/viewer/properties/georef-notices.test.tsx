@@ -27,7 +27,7 @@ END-ISO-10303-21;
   return extractGeoreferencingOnDemand(await parseIfcBytes(new TextEncoder().encode(ifc)));
 }
 
-test('an ePset_RigidOperation georeference is read-only, like an IfcRigidOperation', async () => {
+test('an ePset_RigidOperation georeference is read-only, like an IfcRigidOperation (#12262)', async () => {
   // An edit would write an ePSet_MapConversion beside it: a second operation.
   const georef = await georefOf(`#10=IFCPROPERTYSINGLEVALUE('FirstCoordinate',$,IFCLENGTHMEASURE(2600000.),$);
 #11=IFCPROPERTYSINGLEVALUE('SecondCoordinate',$,IFCLENGTHMEASURE(1200000.),$);

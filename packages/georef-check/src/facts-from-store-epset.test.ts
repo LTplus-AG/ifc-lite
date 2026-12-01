@@ -23,7 +23,7 @@ END-ISO-10303-21;
   return collectGeorefFacts(await new IfcParser().parseColumnar(bytes.buffer, { disableWorkerScan: true }));
 }
 
-describe('collectGeorefFacts: IFC4X3 operation ePsets', () => {
+describe('collectGeorefFacts: IFC4X3 operation ePsets (#12262)', () => {
   it('labels an ePset_RigidOperation against an ePset_GeographicCRS as the rigid, geographic reading it is', async () => {
     const facts = await factsOf(`#10=IFCPROPERTYSINGLEVALUE('FirstCoordinate',$,IFCPLANEANGLEMEASURE(8.5),$);
 #11=IFCPROPERTYSINGLEVALUE('SecondCoordinate',$,IFCPLANEANGLEMEASURE(47.25),$);

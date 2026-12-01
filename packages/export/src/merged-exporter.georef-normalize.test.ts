@@ -562,7 +562,7 @@ describe('normalize keeps an IFC2X3 ePSet_MapConversion georeference (#10915)', 
   });
 });
 
-describe('normalize and an IFC2X3 ePset_RigidOperation', () => {
+describe('normalize and an IFC2X3 ePset_RigidOperation (#12262)', () => {
   /** A millimetre model placed by `ePset_RigidOperation` (lengths) and an `ePSet_ProjectedCRS` with no MapUnit. */
   const rigidModel = (name: string) => epsetModel(name, { unit: 'mm', easting: 2600100000 })
     .replace("'ePSet_MapConversion'", "'ePset_RigidOperation'")

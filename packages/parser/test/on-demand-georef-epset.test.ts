@@ -185,7 +185,7 @@ describe('extractGeoreferencingOnDemand — IFC2x3 ePset fallback', () => {
  * Jaud/Max). The on-demand loader only pulled in the two IFC2x3 guide names,
  * so these never reached the reader on the viewer's path.
  */
-describe('extractGeoreferencingOnDemand — IFC4X3 operation ePsets', () => {
+describe('extractGeoreferencingOnDemand — IFC4X3 operation ePsets (#12262)', () => {
   it('reads ePset_MapConversionScaled with its per-axis factors', async () => {
     const ifc = `#20=IFCPROPERTYSINGLEVALUE('Name',$,IFCLABEL('EPSG:2056'),$);
 #21=IFCPROPERTYSET('27AKTMp8j58fBEhvkJkcNJ',$,'ePset_ProjectedCRS',$,(#20));

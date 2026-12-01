@@ -1422,7 +1422,7 @@
     },
     {
       "name": "epset_map_conversion_scaled",
-      "_note": "ePset_MapConversionScaled (IfcMapConversionScaled as a property set, Jaud/Max): the IfcMapConversion members plus FactorX/Y/Z, each multiplying its own local axis before the rotation.",
+      "_note": "#12262: ePset_MapConversionScaled (IfcMapConversionScaled as a property set, Jaud/Max): the IfcMapConversion members plus FactorX/Y/Z, each multiplying its own local axis before the rotation.",
       "ifc": "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('t','',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n#10=IFCPROPERTYSINGLEVALUE('Eastings',$,IFCLENGTHMEASURE(1000.),$);\n#11=IFCPROPERTYSINGLEVALUE('Northings',$,IFCLENGTHMEASURE(2000.),$);\n#12=IFCPROPERTYSINGLEVALUE('OrthogonalHeight',$,IFCLENGTHMEASURE(3.),$);\n#13=IFCPROPERTYSINGLEVALUE('XAxisAbscissa',$,IFCREAL(1.),$);\n#14=IFCPROPERTYSINGLEVALUE('XAxisOrdinate',$,IFCREAL(0.),$);\n#15=IFCPROPERTYSINGLEVALUE('Scale',$,IFCREAL(1.),$);\n#16=IFCPROPERTYSINGLEVALUE('FactorX',$,IFCREAL(0.5),$);\n#17=IFCPROPERTYSINGLEVALUE('FactorY',$,IFCREAL(2.),$);\n#18=IFCPROPERTYSINGLEVALUE('FactorZ',$,IFCREAL(1.),$);\n#19=IFCPROPERTYSET('0aaaaaaaaaaaaaaaaaaaaa',$,'ePset_MapConversionScaled',$,(#10,#11,#12,#13,#14,#15,#16,#17,#18));\n#20=IFCPROPERTYSINGLEVALUE('Name',$,IFCLABEL('EPSG:2056'),$);\n#29=IFCPROPERTYSET('0bbbbbbbbbbbbbbbbbbbbb',$,'ePset_ProjectedCRS',$,(#20));\nENDSEC;\nEND-ISO-10303-21;\n",
       "expect": {
         "hasGeoreference": true,
@@ -1493,7 +1493,7 @@
     },
     {
       "name": "epset_rigid_operation_length_translation",
-      "_note": "ePset_RigidOperation (IfcRigidOperation as a property set): a pure translation, identity axis and unit scale. Reported under the ePSet source, whose offsets are in the project length unit.",
+      "_note": "#12262: ePset_RigidOperation (IfcRigidOperation as a property set): a pure translation, identity axis and unit scale. Reported under the ePSet source, whose offsets are in the project length unit.",
       "ifc": "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('t','',(''),(''),'','','');\nFILE_SCHEMA(('IFC2X3'));\nENDSEC;\nDATA;\n#10=IFCPROPERTYSINGLEVALUE('FirstCoordinate',$,IFCLENGTHMEASURE(2600000.),$);\n#11=IFCPROPERTYSINGLEVALUE('SecondCoordinate',$,IFCLENGTHMEASURE(1200000.),$);\n#12=IFCPROPERTYSINGLEVALUE('Height',$,IFCLENGTHMEASURE(400.),$);\n#19=IFCPROPERTYSET('0aaaaaaaaaaaaaaaaaaaaa',$,'ePset_RigidOperation',$,(#10,#11,#12));\n#20=IFCPROPERTYSINGLEVALUE('Name',$,IFCLABEL('EPSG:2056'),$);\n#29=IFCPROPERTYSET('0bbbbbbbbbbbbbbbbbbbbb',$,'ePset_ProjectedCRS',$,(#20));\nENDSEC;\nEND-ISO-10303-21;\n",
       "expect": {
         "hasGeoreference": true,

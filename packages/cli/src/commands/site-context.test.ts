@@ -261,7 +261,7 @@ describe('ifc-lite site-context refusals', () => {
     expect(await refusal([p('nogeoref.ifc'), '--out', p('x.glb')])).toMatch(/needs an IfcMapConversion to EPSG:2056.*--centre E,N/);
   });
 
-  it('refuses an IFC2X3 ePset_RigidOperation like an IfcRigidOperation: no map conversion', async () => {
+  it('refuses an IFC2X3 ePset_RigidOperation like an IfcRigidOperation: no map conversion (#12262)', async () => {
     await writeFile(p('rigid-epset.ifc'), `ISO-10303-21;
 HEADER;
 FILE_DESCRIPTION((''),'2;1');

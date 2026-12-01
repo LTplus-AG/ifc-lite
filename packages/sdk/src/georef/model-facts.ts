@@ -28,12 +28,14 @@ export const operationSetsOf = (facts: Pick<GeorefModelFacts, 'ePSets'>): EPSetL
   facts.ePSets.filter((set) => !WRITTEN_EPSET_NAMES.has(set.name.toLowerCase()));
 
 /**
- * An IfcMapConversion or IfcRigidOperation entity governs: the reader never reaches the convention sets. A rigid
- * operation is told apart by `source`, as its state type is `IfcRigidOperation` whether an entity or an
- * ePSet_RigidOperation carries it.
+ * An entity reading governs (an IfcMapConversion, IfcRigidOperation or named IfcProjectedCRS / IfcGeographicCRS): the
+ * reader never reaches the convention sets. A rigid operation is told apart by `source`, as its state type is
+ * `IfcRigidOperation` whether an entity or an ePSet_RigidOperation carries it. IFC2X3 has no such entities.
  */
-export const governedByEntity = (state: GeoreferencingState): boolean =>
-  !!((state.MapConversion && state.MapConversion.type !== 'ePSet_MapConversion') || (state.RigidOperation && state.source !== 'ePSet_MapConversion'));
+export const governedByEntity = (state: GeoreferencingState): boolean => state.storage !== 'propertySets' && !!(
+  (state.MapConversion && state.MapConversion.type !== 'ePSet_MapConversion')
+  || (state.RigidOperation && state.source !== 'ePSet_MapConversion')
+  || (state.ProjectedCRS && state.ProjectedCRS.type !== 'ePSet_ProjectedCRS'));
 
 /** An IFC2X3 convention set as found on its host. */
 export interface EPSetLocation {

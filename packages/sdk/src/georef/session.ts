@@ -29,7 +29,6 @@ import { compact, readSourceGeoreferencing, readWithoutGeoreferencing, rotationO
 import { planSiteWrite, withSiteEdits } from './site-write.js';
 import { GeoreferencingError, type GeorefSiteInput, type GeorefSiteWriteResult, type GeorefMapConversionAttributes, type GeorefProjectedCRSAttributes, type GeoreferencingState, type GeoreferencingWriteRequest, type GeoreferencingWriteResult } from './types.js';
 
-
 export interface GeoreferencingSessionDeps {
   store: IfcDataStore;
   modelId: string;
@@ -174,26 +173,41 @@ export class GeoreferencingSession {
    * An IFC2X3 write lives in ordinary property sets, which any later property
    * edit or deletion can change; read them back from the overlay so `get()`
    * stays what the export will say. The reader takes `ePSet_ProjectedCRS`
-   * only alongside an `ePSet_MapConversion`, so without one nothing is
-   * georeferenced (the IfcSite fallback aside).
+   * only alongside an operation set, so without one nothing is georeferenced
+   * (the IfcSite fallback aside). The IFC4X3 operation sets
+   * (`ePSet_RigidOperation` & co) are not read back: when the reader uses one,
+   * the result says so in `untrusted`, and with no `ePSet_MapConversion` it is
+   * the file's own reading (`source`, when the caller already has it).
    */
-  /** `source`: the file's reading minus deletions, when the caller already has it. */
   private liveEPSetState(source?: GeoreferencingState): GeoreferencingState {
     const view = this.deps.view();
     const none = () => readWithoutGeoreferencing(this.deps.store, this.deps.modelId, true, view ? (id) => view.isDeleted(id) : undefined);
     if (!view) return none();
     const facts = collectGeorefModelFacts(this.deps.store, view);
-    // The IFC4X3 operation sets (ePSet_RigidOperation & co) place the model too, but are not read back here.
-    const unread = operationSetsOf(facts);
-    const note = unread.length > 0 ? [`${unread.map((set) => set.name).join(', ')} also place the model; bim.georef does not read them back`] : [];
+    // The operation sets the reader uses: a scaled set always, a rigid one only with no conversion set, a geographic
+    // CRS only with no ePSet_ProjectedCRS.
+    const names = operationSetsOf(facts).map((set) => set.name);
+    const scaled = names.some((name) => name.toLowerCase() === 'epset_mapconversionscaled');
+    const used = [...new Set(names.filter((name) => {
+      const lower = name.toLowerCase();
+      return lower === 'epset_mapconversionscaled'
+        || (lower === 'epset_rigidoperation' && !facts.ePSetMapConversion && !scaled)
+        || (lower === 'epset_geographiccrs' && !facts.ePSetProjectedCRS);
+    }))];
+    const note = used.length > 0 ? [`${used.join(', ')} also place the model; bim.georef does not read them back`] : [];
     const text = (value: unknown) => typeof value === 'number' ? String(value)
       : typeof value === 'string' && value.length > 0 ? value : undefined;
     const pick = (loc: GeorefModelFacts['ePSetMapConversion'], fields: readonly string[], numeric = false) =>
       loc ? Object.fromEntries(fields.map((f) => [f, numeric ? decodeNumber(loc.values[f]) : text(loc.values[f])]).filter(([, value]) => value !== undefined)) : null;
     const mc = pick(facts.ePSetMapConversion, MC_FIELDS, true);
     const crs = pick(facts.ePSetProjectedCRS, CRS_FIELDS);
-    // With no ePSet_MapConversion an operation set places the model: report the file's own reading, untrusted.
-    if (!mc) return note.length > 0 ? { ...(source ?? readSourceGeoreferencing(this.deps.store, this.deps.modelId, (id) => view.isDeleted(id))), untrusted: note } : none();
+    if (!mc) {
+      if (note.length === 0) return none();
+      // An operation set places the model: report the file's own reading, untrusted, unless that reading came from
+      // the ePSet_MapConversion now gone, which no longer says anything.
+      const file = source ?? readSourceGeoreferencing(this.deps.store, this.deps.modelId, (id) => view.isDeleted(id));
+      return { ...(file.MapConversion?.type === 'ePSet_MapConversion' ? none() : file), untrusted: note };
+    }
     const state = stateAfter({ modelId: this.deps.modelId, facts }, 'propertySets', crs as GeorefProjectedCRSAttributes | null, mc as unknown as GeorefMapConversionAttributes);
     // The unit's resolution is the source reading's while the label is the file's own; a label the session
     // wrote or an edit changed is resolved only when the writer can express it. Never marked resolved by presence alone.

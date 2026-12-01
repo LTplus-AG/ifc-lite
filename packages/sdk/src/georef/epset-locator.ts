@@ -30,7 +30,7 @@ const NAMES = Object.freeze([
   'epset_mapconversion', 'epset_projectedcrs',
   'epset_mapconversionscaled', 'epset_rigidoperation', 'epset_geographiccrs',
 ]);
-const NUMERIC = Object.freeze(['Eastings', 'Northings', 'OrthogonalHeight', 'XAxisAbscissa', 'XAxisOrdinate', 'Scale']);
+const NUMERIC = Object.freeze(['Eastings', 'Northings', 'OrthogonalHeight', 'XAxisAbscissa', 'XAxisOrdinate', 'Scale', 'FactorX', 'FactorY', 'FactorZ']);
 /** A number as the reader reads one: a finite number, or text that is one (some writers store Eastings as text). */
 export function decodeNumber(value: unknown): number | undefined {
   const n = typeof value === 'number' ? value : typeof value === 'string' && value.trim() !== '' ? Number(value) : NaN;

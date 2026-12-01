@@ -34,7 +34,7 @@ import { stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { getProductTypes } from './entity-type-sets.js';
 import { WCS_TOLERANCE_M, unitScalesEqual } from './merged-context.js';
 import { decodeEntity } from './merged-subcontext.js';
-import { readStepSlots, replaceStepArgument, splitTopLevelStepArguments } from './step-argument-parser.js';
+import { readStepSlots, replaceStepArgument, splitTopLevelListItems, splitTopLevelStepArguments } from './step-argument-parser.js';
 import { withoutComments } from './step-comment-skip.js';
 import { isStepSpaceCode } from './step-slot-grammar.js';
 
@@ -292,11 +292,13 @@ export class SharedProductShapes {
   private canAdopt(input: ShapeReconcileInput, kept: Kept, rep: Owned, placement: Owned | null, rawPlacement: string): { placement: boolean } | null {
     const { model, plan } = input;
     // Only the unified contexts: a shape in a context the merge kept apart would sit in another frame.
-    const representations = [...(recordOf(model.dataStore, rep.id)?.slots[2] ?? '').matchAll(/#(\d+)/g)].map(match => Number(match[1]));
-    // No representation read means no context checked: refuse rather than call it safe.
-    if (representations.length === 0) return null;
-    for (const n of representations) {
-      const context = refOf(recordOf(model.dataStore, n)?.slots[0]);
+    // Every item must be a reference and there must be one: an unread or empty list checks no context, so it is refused.
+    const list = recordOf(model.dataStore, rep.id)?.slots[2];
+    const items = list?.startsWith('(') && list.endsWith(')') ? splitTopLevelListItems(list.slice(1, -1)) : [];
+    if (items.length === 0) return null;
+    for (const item of items) {
+      const n = refOf(item);
+      const context = n === null ? null : refOf(recordOf(model.dataStore, n)?.slots[0]);
       if (context === null || !plan.sharedRemap.has(context)) return null;
     }
     if (!kept.placementSet) return { placement: rawPlacement !== '$' };

@@ -121,6 +121,9 @@ function wall(content: string, guid = WALL, type = 'IFCWALL'): { height: number 
   return { height, at };
 }
 
+/** `lines` with `from` replaced by `to` in record `#id`. */
+const edit = (lines: string[], id: string, from: string, to: string) => lines.map(line => (line.startsWith(`#${id}=`) ? line.replace(from, to) : line));
+
 describe('the kept product adopts the repeat\'s shape (#12265)', () => {
   it('adopts a shape the kept product lacks, at the placement both share', async () => {
     const { content, warnings } = await merge([{ height: null }, { height: 3 }]);
@@ -224,8 +227,6 @@ describe('the kept product adopts the repeat\'s shape (#12265)', () => {
 });
 
 describe('a comment around a slot token does not change what it reads (#12265)', () => {
-  const edit = (lines: string[], id: string, from: string, to: string) => lines.map(line => (line.startsWith(`#${id}=`) ? line.replace(from, to) : line));
-
   it('adopts a shape whose reference is wrapped in comments', async () => {
     const repeat = edit(file({ height: 3 }), '40', ',#30,#50,', ',/* at */ #30 /* here */,/* shape */ #50 /* end */,');
     const { content, warnings } = await merge([{ height: null }, repeat]);
@@ -317,7 +318,7 @@ describe('a repeat that differs and goes unused is reported once (#12265)', () =
   });
 
   it('warns when the shapes differ only in spacing inside a string literal', async () => {
-    const spaced = file({ height: 3 }).map(line => (line.startsWith('#51=') ? line.replace("'SweptSolid'", "'Swept Solid'") : line));
+    const spaced = edit(file({ height: 3 }), '51', "'SweptSolid'", "'Swept Solid'");
     expect((await merge([{ height: 3 }, spaced])).warnings).toHaveLength(1);
   });
 

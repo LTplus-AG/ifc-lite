@@ -46,7 +46,6 @@ import {
   createBCFComment,
   createBCFProject,
   createBCFTopic,
-  namesAuthor,
   updateTopicStatus,
   writeBCF,
   type BCFProject,
@@ -90,19 +89,12 @@ import { measureTools } from '@/lib/agent-tools/measure-tools';
 import { bsddTools } from '@/lib/agent-tools/bsdd-tools';
 import { formatBytes, resolveRef as resolveModelRef } from '@/lib/agent-tools/refs';
 import type { AgentTool } from '@/lib/agent-tools/types';
-import { playgroundModelHandle, runOnPlaygroundModel } from './playground-tool-host';
+import { playgroundAuthor, playgroundModelHandle, runOnPlaygroundModel } from './playground-tool-host';
 import { playgroundGeometrySource } from './playground-geometry-source';
 import { assertDispatchActive, cancelledDispatch } from '@/lib/agent-tools/cancellation';
 import { isAbortError } from '@/lib/runs/abort';
 
 // ── loaded-model handle ────────────────────────────────────────────────────
-
-/** A given BCF author must name someone; INVALID_INPUT like the MCP schema's `\S` pattern. */
-function playgroundAuthor(value: unknown): string {
-  if (typeof value !== 'string') return 'ifc-lite-playground';
-  if (!namesAuthor(value)) throw new ToolExecutionError({ code: ToolErrorCode.INVALID_INPUT, message: 'A BCF author must name someone; a blank one names nobody.' });
-  return value;
-}
 
 export interface LoadedPlaygroundModel {
   id: string;

@@ -37,7 +37,7 @@ import {
   ServerCapabilities,
 } from './protocol/index.js';
 import { errorResponse, isJsonRpcRequest, RequestError } from './protocol/jsonrpc.js';
-import { AuthScope, fullScope, modelAllowed, namesPrincipal } from './auth/scope.js';
+import { AuthScope, fullScope, modelAllowed, withNamedUser } from './auth/scope.js';
 import { ClientLogForwarder } from './client-logging.js';
 import { SERVER_INSTRUCTIONS } from './server-instructions.js';
 import { fitOutputSchema, missingToolScope, toCatalogEntry, toToolDefinition, visibleTools } from './tool-catalog.js';
@@ -82,11 +82,6 @@ export interface MCPServerOptions {
   sessionId?: string;
   /** `initialize` instructions. Default: the model-server instructions. */
   instructions?: string;
-}
-
-/** A blank `user` names nobody: drop it here, so no tool can own, author or match by it. */
-function withNamedUser(scope: AuthScope): AuthScope {
-  return scope.user === undefined || namesPrincipal(scope.user) ? scope : { ...scope, user: undefined };
 }
 
 export class MCPServer implements ProtocolDomain {

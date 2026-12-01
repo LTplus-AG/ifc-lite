@@ -40,6 +40,11 @@ export function namesPrincipal(value: unknown): value is string {
   return typeof value === 'string' && !isBlank(value);
 }
 
+/** `scope` without a blank `user`: it names nobody, so no tool may own, author or match by it. */
+export function withNamedUser(scope: AuthScope): AuthScope {
+  return scope.user === undefined || namesPrincipal(scope.user) ? scope : { ...scope, user: undefined };
+}
+
 export function scopeAllows(scope: AuthScope, required?: ToolScope): boolean {
   if (!required) return true;
   return scope.scopes.includes(required) || scope.scopes.includes('admin');

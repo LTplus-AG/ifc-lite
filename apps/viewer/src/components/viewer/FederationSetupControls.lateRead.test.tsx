@@ -96,4 +96,53 @@ describe('Federation setup: a read that finishes after the user picked another s
     await flush();
     assert.deepEqual(reviewed(), ['two.ifc']);
   });
+
+  it('model files picked while setup B is still being read are not reviewed under B', async () => {
+    const a = slowFile('a.federation.json', '');
+    await pick(inputs[0], [a.file]);
+    a.textRead.resolve(setupJson('one.ifc'));
+    await flush();
+    const b = slowFile('b.federation.json', '');
+    await pick(inputs[0], [b.file]);
+    const m = slowFile('one.ifc', 'x');
+    await pick(inputs[1], [m.file]);               // matched against A, still the pending setup
+    b.textRead.resolve(setupJson('two.ifc'));
+    await flush();
+    m.bytesRead.resolve(new ArrayBuffer(1));
+    await flush();
+    assert.deepEqual(reviewed(), []);
+  });
+
+  it('a review of setup A that opened while B was being read closes when B is accepted', async () => {
+    const a = slowFile('a.federation.json', '');
+    await pick(inputs[0], [a.file]);
+    a.textRead.resolve(setupJson('one.ifc'));
+    await flush();
+    const m = slowFile('one.ifc', 'x');
+    await pick(inputs[1], [m.file]);
+    const b = slowFile('b.federation.json', '');
+    await pick(inputs[0], [b.file]);
+    m.bytesRead.resolve(new ArrayBuffer(1));
+    await flush();
+    assert.deepEqual(reviewed(), ['one.ifc'], 'A is still the pending setup');
+    b.textRead.resolve(setupJson('two.ifc'));
+    await flush();
+    assert.deepEqual(reviewed(), []);
+  });
+
+  it('a refused setup file B leaves the match against setup A alone', async () => {
+    const a = slowFile('a.federation.json', '');
+    await pick(inputs[0], [a.file]);
+    a.textRead.resolve(setupJson('one.ifc'));
+    await flush();
+    const m = slowFile('one.ifc', 'x');
+    await pick(inputs[1], [m.file]);
+    const b = slowFile('b.federation.json', '');
+    await pick(inputs[0], [b.file]);
+    b.textRead.resolve('not a setup');
+    await flush();
+    m.bytesRead.resolve(new ArrayBuffer(1));
+    await flush();
+    assert.deepEqual(reviewed(), ['one.ifc']);
+  });
 });

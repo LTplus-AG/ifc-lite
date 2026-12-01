@@ -66,9 +66,10 @@ export function FederationSetupControls() {
   const [pendingSetup, setPendingSetup] = useState<FederationSetupFile | null>(null);
   const [matches, setMatches] = useState<FederationSetupSlotMatch[] | null>(null);
   const [applying, setApplying] = useState(false);
-  // Each read answers for the pick that started it. A newer setup pick (or a
-  // closed review) supersedes both a setup read and a match still in flight,
-  // so their answers never land against the setup that replaced them.
+  // Each read answers for the pick that started it. A newer setup pick
+  // supersedes a setup read still in flight. Once the new setup is accepted, a
+  // match for the old one is dropped, shown or in flight.
+  // A refused file leaves the current setup and its match alone.
   const setupPick = useRef(0);
   const matchPick = useRef(0);
 
@@ -97,7 +98,6 @@ export function FederationSetupControls() {
     e.target.value = '';
     if (!file) return;
     const pick = ++setupPick.current;
-    matchPick.current++;
     void file.text().then((text) => {
       if (pick !== setupPick.current) return;
       const result = parseFederationSetupFile(text);
@@ -105,6 +105,8 @@ export function FederationSetupControls() {
         toast.error(t('federationSetupControls.invalid', { reason: result.error }));
         return;
       }
+      matchPick.current++;
+      setMatches(null);
       setPendingSetup(result.setup);
       toast.info(
         t('federationSetupControls.pickSources', { count: result.setup.slots.length }),
@@ -124,7 +126,6 @@ export function FederationSetupControls() {
   }, [pendingSetup, matchFederationSetup]);
 
   const closeReview = useCallback(() => {
-    matchPick.current++;
     setMatches(null);
     setPendingSetup(null);
   }, []);

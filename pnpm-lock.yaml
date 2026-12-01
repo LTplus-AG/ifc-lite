@@ -103,7 +103,7 @@ importers:
         version: 26.6.6
       '@vercel/functions':
         specifier: 3.11.3
-        version: 3.11.3(@aws-sdk/credential-provider-web-identity@3.972.92)(ws@8.23.0)
+        version: 3.11.3(@aws-sdk/credential-provider-web-identity@3.972.92)(ws@8.23.1)
       gltf-validator:
         specifier: 2.0.0-dev.3.10
         version: 2.0.0-dev.3.10
@@ -1465,7 +1465,7 @@ importers:
         version: 0.2.120
       ws:
         specifier: ^8.23.0
-        version: 8.23.0
+        version: 8.23.1
       y-protocols:
         specifier: ^1.0.6
         version: 1.0.7(yjs@13.6.33)
@@ -2275,7 +2275,7 @@ importers:
         version: 7.1.0
       ws:
         specifier: ^8.23.0
-        version: 8.23.0
+        version: 8.23.1
       yjs:
         specifier: ^13.6.33
         version: 13.6.33
@@ -8167,8 +8167,8 @@ packages:
       utf-8-validate:
         optional: true
 
-  ws@8.23.0:
-    resolution: {integrity: sha512-wCkmX8QMOrKjgO8HW2WyDbTSGeqkocxgDzS9iR79rEAexty6/2qzilx3Ag8Tqf9ykop3irLKle0MtVn5qjVnoQ==}
+  ws@8.23.1:
+    resolution: {integrity: sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -10788,12 +10788,12 @@ snapshots:
     dependencies:
       execa: 5.1.1
 
-  '@vercel/functions@3.11.3(@aws-sdk/credential-provider-web-identity@3.972.92)(ws@8.23.0)':
+  '@vercel/functions@3.11.3(@aws-sdk/credential-provider-web-identity@3.972.92)(ws@8.23.1)':
     dependencies:
       '@vercel/oidc': 4.0.9
     optionalDependencies:
       '@aws-sdk/credential-provider-web-identity': 3.972.92
-      ws: 8.23.0
+      ws: 8.23.1
 
   '@vercel/oidc@4.0.9':
     dependencies:
@@ -13446,7 +13446,7 @@ snapshots:
 
   ws@8.22.0: {}
 
-  ws@8.23.0: {}
+  ws@8.23.1: {}
 
   xdg-app-paths@5.1.0:
     dependencies:

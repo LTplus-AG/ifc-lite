@@ -238,7 +238,7 @@ impl GeoRefExtractor {
                 continue;
             };
             let value = pset_value_string(&prop);
-            // A copy with no value does not erase an earlier one (TS `scalarValues`).
+            // A copy with no value (or an empty label) does not erase an earlier one (TS `scalarValues`).
             if value.is_none() {
                 continue;
             }

@@ -228,13 +228,13 @@ describe('bim.georef refusals', () => {
     } finally { model.close(); }
   });
 
-  it('reads an edit of ePSet_MapConversion back beside an ePset_MapConversionScaled, and says what it does not read', async () => {
+  it('beside an ePset_MapConversionScaled, an edit leaves get() untrusted with no unit to carry (#12262)', async () => {
     const model = await open('IFC2X3', SCALED_EPSETS);
     try {
       model.bim.mutate.setProperty({ modelId: 'model', expressId: 6 }, 'ePSet_MapConversion', 'Eastings', 2600100);
       const state = model.bim.georef.get();
-      expect(state.MapConversion?.Eastings).toBe(2600100);
       expect(state.untrusted?.join(' ')).toMatch(/ePset_MapConversionScaled/);
+      expect(state.ProjectedCRS?.mapUnitResolved).toBe(false);
     } finally { model.close(); }
   });
 
@@ -250,14 +250,12 @@ describe('bim.georef refusals', () => {
     } finally { model.close(); }
   });
 
-  it('does not report a deleted ePSet_MapConversion as the placement beside an ePset_MapConversionScaled', async () => {
+  it('a deleted ePSet_MapConversion beside an ePset_MapConversionScaled leaves get() untrusted (#12262)', async () => {
     const { store } = await parseModel(step('IFC2X3', SCALED_EPSETS), { disableWorkerScan: true });
     const backend = new HeadlessBackend(store, 'm.ifc', 'model');
     const bim = new BimContext({ backend });
     backend.ensureEditor().getMutationView().deletePropertySet(6, 'ePSet_MapConversion');
-    const state = bim.georef.get();
-    expect(state.MapConversion).toBeNull();
-    expect(state.untrusted?.join(' ')).toMatch(/ePset_MapConversionScaled/);
+    expect(bim.georef.get().untrusted?.join(' ')).toMatch(/ePset_MapConversionScaled/);
   });
 
   it('types an ePset_GeographicCRS reading as a convention set, not an IfcGeographicCRS', async () => {

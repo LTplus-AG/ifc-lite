@@ -108,7 +108,8 @@ function scalarValues(
     // `asNumber` (some writers store Eastings/Scale as strings), while CRS
     // metadata that merely looks numeric — `Name: "7415"`, `MapZone: "31N"`
     // — must stay a string so `asString` doesn't discard it.
-    if (typeof raw === 'number' || typeof raw === 'string') values[name] = raw;
+    // An empty label is no value: it does not hide an earlier copy (the Rust twin's `pset_value_string`).
+    if (typeof raw === 'number' || (typeof raw === 'string' && raw !== '')) values[name] = raw;
   }
   return values;
 }
@@ -123,11 +124,9 @@ export type GeorefPsetKey = keyof typeof GEOREF_PSET_NAMES;
  * Which of the present georeferencing property sets the reader takes: the
  * operation sets (`mapConversionScaled` then `mapConversion`, else
  * `rigidOperation`), and the CRS set (`projectedCRS`, else `geographicCRS`)
- * when there is an operation to place by. The one statement of that rule, so a
- * caller that knows which sets a model carries (the SDK, over its edits) agrees
- * with `extractEPSetMapConversion`.
+ * when there is an operation to place by. The one statement of that rule.
  */
-export function georefPsetsInUse(present: Partial<Record<GeorefPsetKey, unknown>>): {
+function georefPsetsInUse(present: Partial<Record<GeorefPsetKey, unknown>>): {
   operation: GeorefPsetKey[];
   crs: GeorefPsetKey | undefined;
 } {
@@ -363,7 +362,9 @@ function readRigidOperation(
   // A copy with no value does not hide an earlier one (as in `scalarValues`).
   const nominal = new Map(readPsetNominalValues(entities, pset).filter(([, value]) => value !== null && value !== undefined));
   const geographic = crs?.geographic ?? false;
-  const angleUnit = asString(crs?.values['AngleUnit']);
+  // A label only, as the Rust twin reads it: a number there is no unit name.
+  const angleUnitValue = crs?.values['AngleUnit'];
+  const angleUnit = typeof angleUnitValue === 'string' ? angleUnitValue : undefined;
   const angleUnitToDegrees = !geographic
     ? undefined
     : angleUnit === undefined

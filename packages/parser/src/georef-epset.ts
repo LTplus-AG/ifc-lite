@@ -94,16 +94,15 @@ function readPsetNominalValues(
 }
 
 /**
- * The unwrapped scalar of each nominal value, keeping it as-is (string or
- * number) so both numeric (Eastings) and string (TargetCRS, EPSG Name)
- * properties survive.
+ * The unwrapped scalar of each nominal value, the last copy of a name
+ * winning, keeping it as-is (string or number) so both numeric (Eastings)
+ * and string (TargetCRS, EPSG Name) properties survive.
  */
-function readPsetSingleValues(
-  entities: Map<number, IfcEntity>,
-  pset: IfcEntity,
+function scalarValues(
+  nominals: Iterable<readonly [string, IfcEntity['attributes'][number]]>,
 ): Record<string, string | number> {
   const values: Record<string, string | number> = {};
-  for (const [name, nominal] of readPsetNominalValues(entities, pset)) {
+  for (const [name, nominal] of nominals) {
     const raw = unwrapNominalValue(nominal);
     // Keep a string verbatim. Coordinate fields are coerced on read via
     // `asNumber` (some writers store Eastings/Scale as strings), while CRS
@@ -112,6 +111,10 @@ function readPsetSingleValues(
     if (typeof raw === 'number' || typeof raw === 'string') values[name] = raw;
   }
   return values;
+}
+
+function readPsetSingleValues(entities: Map<number, IfcEntity>, pset: IfcEntity): Record<string, string | number> {
+  return scalarValues(readPsetNominalValues(entities, pset));
 }
 
 type GeorefPsetKey = keyof typeof GEOREF_PSET_NAMES;
@@ -226,10 +229,8 @@ export function extractEPSetMapConversion(
     : [found.mapConversionScaled, found.mapConversion].filter((p): p is IfcEntity => p !== undefined);
   const pset = operationPsets[operationPsets.length - 1];
   if (!pset) return null;
-  const values = operationPsets.reduce<Record<string, string | number>>(
-    (merged, p) => ({ ...merged, ...readPsetSingleValues(entities, p) }),
-    {},
-  );
+  const copies = operationPsets.flatMap((p) => readPsetNominalValues(entities, p).map(([name, nominal]) => ({ p, name, nominal })));
+  const values = scalarValues(copies.map(({ name, nominal }) => [name, nominal] as const));
 
   // Resolve the CRS name from the CRS set's Name, falling back to the
   // operation's TargetCRS (the ifc-georeferencer tool writes both as the
@@ -242,22 +243,19 @@ export function extractEPSetMapConversion(
   const crsName = asString(crs?.values['Name']) ?? asString(values['TargetCRS']);
   const projectedCRS = crsFromPset(crs, crsName, pset.expressId);
 
-  // The IFC2x3 twin of the refusal in `georef-map-conversion.ts`, and it has
-  // to be here rather than there because this path never builds an
-  // `IfcMapConversion` entity to hand over. The two are the same fix: a
-  // placement component the double range cannot hold refuses the placement
-  // instead of substituting a plausible number for it.
-  //
-  // Without this the `?? 0` below put a `0` easting into a `MapConversion`
-  // that still claimed `hasGeoreference: true`, with no diagnostic — the
-  // model silently placed at the projection origin.
-  //
-  // Every copy counts, in every operation set, so a set naming a member twice
-  // or a scaled set beside an ePSet_MapConversion is refused when either copy
-  // overflows (the Rust twin's rule).
-  const refused = operationPsets
-    .flatMap((p) => readPsetNominalValues(entities, p).map(([name, nominal]) => ({ p, name, value: unwrapNominalValue(nominal) })))
-    .find(({ name, value }) => EPSET_TRANSFORM_PROPERTIES.includes(name) && isUnrepresentableNumericValue(value));
+  // The twin of the refusal in `georef-map-conversion.ts`: a placement
+  // component the double range cannot hold refuses the placement instead of
+  // substituting a plausible number for it. Every copy counts, so a set
+  // naming a member twice, or a scaled set beside an ePSet_MapConversion, is
+  // refused when either copy overflows (the Rust twin's rule).
+  let refused: { p: IfcEntity; name: string; value: unknown } | undefined;
+  for (const { p, name, nominal } of copies) {
+    const value = unwrapNominalValue(nominal);
+    if (EPSET_TRANSFORM_PROPERTIES.includes(name) && isUnrepresentableNumericValue(value)) {
+      refused = { p, name, value };
+      break;
+    }
+  }
   if (refused) {
     console.warn(
       `[georef-extractor] ${getString(refused.p.attributes[2])} #${refused.p.expressId} ${refused.name} is ` +

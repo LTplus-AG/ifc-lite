@@ -225,8 +225,8 @@ export function locateConventionSets(store: IfcDataStore, view: MutablePropertyV
     const gid = sets.gidOf.get(id);
     if (gid === undefined || sets.dupGids.has(gid)) ambiguous.push(`set #${id} has ${gid === undefined ? 'no GlobalId' : 'a GlobalId another set shares'}, so its removal cannot be matched to the view's entry`);
   }
-  const mapConversion = pick(NAMES[0]);
-  const projectedCRS = pick(NAMES[1]);
+  const mapConversion = pick('epset_mapconversion');
+  const projectedCRS = pick('epset_projectedcrs');
   // A value the reader would not read as a number (`abc` where Eastings belongs) is not a state anyone can state.
   for (const [field, value] of Object.entries(mapConversion?.values ?? {})) {
     if (NUMERIC.includes(field) && decodeNumber(value) === undefined) ambiguous.push(`${field} of ${describeSet(mapConversion!)} is ${JSON.stringify(value)}, which is not a number`);

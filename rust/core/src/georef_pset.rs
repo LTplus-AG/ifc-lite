@@ -30,9 +30,12 @@ use crate::slot;
 /// Read an `IfcPropertySingleValue.NominalValue` (index 2) as a string,
 /// seeing through the typed-value wrapper `IFCLABEL('…')` / `IFCIDENTIFIER('…')`.
 /// Property values in the IFC2x3 ePSets are always typed, so without this the
-/// CRS `Name`/`TargetCRS` labels came back empty.
+/// CRS `Name`/`TargetCRS` labels came back empty. An empty label reads as
+/// absent, as the TS twin's `asString` reads it.
 fn pset_value_string(prop: &DecodedEntity) -> Option<String> {
-    prop.string_at(slot::IfcPropertySingleValue::NOMINAL_VALUE).map(str::to_owned)
+    prop.string_at(slot::IfcPropertySingleValue::NOMINAL_VALUE)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
 }
 
 /// The members that place the model, mirroring the TS twin's
@@ -236,8 +239,7 @@ impl GeoRefExtractor {
                 ("Name", _) => georef.crs_name = value,
                 ("Description", _) => georef.crs_description = value,
                 ("GeodeticDatum", _) => georef.geodetic_datum = value,
-                // Blank reads as absent (TS `asString`): the project unit applies.
-                ("AngleUnit", true) => out.angle_unit = value.filter(|v| !v.is_empty()),
+                ("AngleUnit", true) => out.angle_unit = value,
                 ("VerticalDatum", false) => georef.vertical_datum = value,
                 ("MapProjection", false) => georef.map_projection = value,
                 ("MapZone", false) => georef.map_zone = value,

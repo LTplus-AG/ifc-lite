@@ -197,7 +197,7 @@ gets records it would misread.
 import type { MeshCollection } from '@ifc-lite/wasm';
 
 function encodeBatch(collection: MeshCollection) {
-  const batch = collection.encodeCompact(32, 2); // cell size in metres (2^-9 to 32), record format 2
+  const batch = collection.encodeCompact(32, 2); // cell size in metres, 2^-9 to 32
   try {
     // Each getter copies its column out of wasm memory.
     // table: 7 u32 per mesh: mesh index, vertex start, vertex count, index start, index count, level,

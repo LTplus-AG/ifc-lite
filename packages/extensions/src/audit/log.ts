@@ -126,7 +126,6 @@ export class AuditLog {
         // cannot flood the console once per audited action.
         if (!this.faultedListeners.has(listener)) {
           this.faultedListeners.add(listener);
-          // eslint-disable-next-line no-console
           console.warn('[audit] listener threw; further faults from it are suppressed:', err);
         }
       }

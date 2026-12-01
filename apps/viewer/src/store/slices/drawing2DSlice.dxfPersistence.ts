@@ -91,14 +91,12 @@ function openDatabase(): Promise<IDBDatabase | null> {
     try {
       request = indexedDB.open(DB_NAME, DB_VERSION);
     } catch (err) {
-      // eslint-disable-next-line no-console
       console.warn('[drawing2D] failed to open dxfUnderlays database', err);
       dbPromise = null;
       resolve(null);
       return;
     }
     request.onerror = () => {
-      // eslint-disable-next-line no-console
       console.warn('[drawing2D] failed to open dxfUnderlays database', request.error);
       dbPromise = null;
       resolve(null);
@@ -124,12 +122,10 @@ function openDatabase(): Promise<IDBDatabase | null> {
         const del = indexedDB.deleteDatabase(DB_NAME);
         del.onsuccess = () => { openDatabase().then(resolve); };
         del.onerror = () => {
-          // eslint-disable-next-line no-console
           console.warn('[drawing2D] failed to recreate dxfUnderlays database');
           resolve(null);
         };
         del.onblocked = () => {
-          // eslint-disable-next-line no-console
           console.warn('[drawing2D] dxfUnderlays database recreation blocked by another open tab');
           resolve(null);
         };
@@ -245,7 +241,6 @@ export async function loadDxfUnderlaysEntry(modelHash: string): Promise<Persiste
     const raw = await runStore<unknown>(db, 'readonly', (store) => store.get(modelHash));
     if (raw === undefined) return null;
     if (!isValidStoredEntry(raw)) {
-      // eslint-disable-next-line no-console
       console.warn(`[drawing2D] skipping malformed dxfUnderlays entry for model ${modelHash}`);
       return null;
     }
@@ -254,7 +249,6 @@ export async function loadDxfUnderlaysEntry(modelHash: string): Promise<Persiste
       savedAt: raw.savedAt,
     };
   } catch (err) {
-    // eslint-disable-next-line no-console
     console.warn(`[drawing2D] failed to read dxfUnderlays for model ${modelHash}`, err);
     return null;
   }
@@ -303,7 +297,6 @@ export async function saveDxfUnderlaysEntry(modelHash: string, dxfUnderlays: Dxf
       tx.onabort = () => reject(tx.error ?? cursorRequest.error);
     });
   } catch (err) {
-    // eslint-disable-next-line no-console
     console.warn(`[drawing2D] failed to persist dxfUnderlays for model ${modelHash}`, err);
   }
 }

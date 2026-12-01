@@ -116,7 +116,7 @@ export function AnnotationDropInput({
         if (!next) commitOrCancel();
       }}
     >
-      {/* eslint-disable-next-line jsx-a11y/aria-hidden-on-focusable -- pure 0x0 measurement probe, never focusable */}
+      {/* pure 0x0 measurement probe, never focusable */}
       <div ref={originRef} aria-hidden style={{ position: 'absolute', top: 0, left: 0, width: 0, height: 0 }} />
       <PopoverAnchor virtualRef={virtualAnchorRef} />
       <PopoverContent

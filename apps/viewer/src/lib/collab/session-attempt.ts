@@ -94,7 +94,6 @@ function runCleanup(cleanup: () => void): void {
   try {
     cleanup();
   } catch (err) {
-    // eslint-disable-next-line no-console
     console.error('[collab] session cleanup failed:', err);
   }
 }

@@ -129,7 +129,6 @@ export function checkUnwindProfile(workflow, origin) {
   // Artifact paths: the profile directory the archives are copied from (and
   // the self-test runs) must be the one that was built.
   // The ${{ }} below is a GitHub Actions expression matched as text.
-  // eslint-disable-next-line no-template-curly-in-string
   const paths = [...workflow.matchAll(/target\/\$\{\{[ \t]*matrix\.rust-target[ \t]*\}\}\/([A-Za-z0-9_.-]+)\//g)];
   if (paths.length < 2) {
     fail(

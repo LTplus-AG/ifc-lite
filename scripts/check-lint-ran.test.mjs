@@ -36,7 +36,7 @@ import assert from 'node:assert/strict';
  * a comment edit would decide the result instead of behaviour. Importing the
  * array is the same desync-immunity from the value the gate actually uses.
  */
-const { TARGETS } = await import('./check-lint-ran.mjs');
+const { TARGETS, oxlintArgs } = await import('./check-lint-ran.mjs');
 const TARGET_COUNT = TARGETS.length;
 assert.ok(TARGET_COUNT > 0, 'could not read TARGETS out of check-lint-ran.mjs — this test is now blind');
 
@@ -163,4 +163,35 @@ test('a clean lint still reports its own summary line through a pipe', () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+/**
+ * The unused-directive gate, against REAL oxlint on a scratch fixture (a shim
+ * cannot say whether oxlint reports a directive as dead). Same arguments the
+ * gate passes, via `oxlintArgs`. `no-eval` is enabled by `.oxlintrc.json`, so
+ * the directive over `eval` suppresses a real finding; the one over a plain
+ * constant suppresses nothing.
+ */
+function lintFixture(source) {
+  const dir = mkdtempSync(join(tmpdir(), 'check-lint-ran-fixture-'));
+  try {
+    const file = join(dir, 'fixture.ts');
+    writeFileSync(file, source, 'utf8');
+    return spawnSync('pnpm', oxlintArgs(file), { cwd: ROOT, encoding: 'utf8' });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test('a directive that suppresses nothing fails the lint', () => {
+  for (const tool of ['eslint', 'oxlint']) {
+    const run = lintFixture(`// ${tool}-disable-next-line no-eval\nexport const a = 1;\n`);
+    assert.notEqual(run.status, 0, `${tool}-disable on a clean line must fail\n${run.stdout}${run.stderr}`);
+    assert.match(run.stdout, new RegExp(`Unused ${tool}-disable directive`));
+  }
+});
+
+test('a directive that suppresses a real finding still passes', () => {
+  const run = lintFixture('// eslint-disable-next-line no-eval\neval("1");\n');
+  assert.equal(run.status, 0, `a live directive must not fail\n${run.stdout}${run.stderr}`);
 });

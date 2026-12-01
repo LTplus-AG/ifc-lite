@@ -48,7 +48,6 @@ function Harness(props: { frameCalls: string[]; frameBoundsCalls: number[] }) {
       setRotation: () => {},
       getRotation: () => ({ azimuth: 0, elevation: 0 }),
     }),
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
   } as any);
 
   useKeyboardControls({

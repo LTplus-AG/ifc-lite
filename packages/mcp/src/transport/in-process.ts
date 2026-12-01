@@ -56,7 +56,6 @@ export class InProcessTransport {
             listener(message);
           } catch (err) {
             // A listener throwing should not crash the server; log to stderr.
-            // eslint-disable-next-line no-console
             console.error('[in-process] listener error', err);
           }
         }

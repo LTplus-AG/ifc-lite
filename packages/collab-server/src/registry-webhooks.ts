@@ -81,7 +81,6 @@ export function emitRegistryEvent(
     void (async () => {
       if (await deliver(hook, body)) return;
       if (await deliver(hook, body)) return;
-      // eslint-disable-next-line no-console
       console.warn(`[layer-registry] webhook delivery failed twice: ${event} → ${hook.url}`);
     })();
   }

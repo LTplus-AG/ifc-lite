@@ -149,7 +149,6 @@ export function useScheduleFileImport(models: IfcModels, activeModelId: string |
       // lost to the short toast preview.
       toast.info(outcome.message);
       try {
-        /* eslint-disable no-console */
         console.groupCollapsed(
           `%c[Schedule import] ${result.warnings.length} warning(s) from "${fileName}"`,
           'color:#e0a72e;font-weight:bold',
@@ -158,9 +157,7 @@ export function useScheduleFileImport(models: IfcModels, activeModelId: string |
           console.warn(`[${w.code}]${w.line !== undefined ? ` line ${w.line}:` : ''} ${w.message}`);
         }
         console.groupEnd();
-        /* eslint-enable no-console */
       } catch (err) {
-        // eslint-disable-next-line no-console
         console.warn('[Schedule import] Warning log failed (non-fatal):', err);
       }
     } else {

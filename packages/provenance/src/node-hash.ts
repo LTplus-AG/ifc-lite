@@ -156,7 +156,7 @@ export interface ElementPayload {
   components: readonly { componentKey: string; hash: string }[];
 }
 
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- documents the mapping used by computeNodeHash's overloads
+// documents the mapping used by computeNodeHash's overloads
 type _PayloadForKind<K extends NodeKind> = K extends 'geometry-mesh'
   ? GeometryMeshPayload
   : K extends 'property-set'

@@ -42,15 +42,24 @@ fn ifczip(content: &[u8]) -> Vec<u8> {
     buffer.into_inner()
 }
 
+/// Spaces filling the server's 64 KiB signature window up to its last `left` bytes.
+fn edge_padding(left: usize) -> String {
+    " ".repeat(64 * 1024 - left)
+}
+
 #[tokio::test]
 async fn every_upload_route_refuses_input_that_is_not_step() {
     let state = test_state("non-step-refused").await;
-    let cases: [(&str, Vec<u8>); 5] = [
+    let cases: [(&str, Vec<u8>); 7] = [
         ("ifcXML", IFCXML.as_bytes().to_vec()),
         ("gzipped ifcXML", gzip(IFCXML.as_bytes())),
         ("arbitrary bytes", (0..=255u8).cycle().take(4096).collect()),
         ("empty file", Vec::new()),
         ("signature not first", format!("HEADER;\nISO-10303-21;\n{FIXTURE}").into_bytes()),
+        // #12196 review: past the 64 KiB window, a visible tail that cannot
+        // begin the identifier is decided, not deferred to the parser.
+        ("XML at the window edge", format!("{}{IFCXML}", edge_padding(5)).into_bytes()),
+        ("other bytes at the window edge", format!("{}HELLO{}", edge_padding(5), "x".repeat(100)).into_bytes()),
     ];
     for uri in UPLOAD_ROUTES {
         for (label, content) in &cases {
@@ -68,7 +77,7 @@ async fn every_upload_route_refuses_input_that_is_not_step() {
 #[tokio::test]
 async fn every_upload_route_still_parses_step_however_it_arrives() {
     let state = test_state("non-step-accepted").await;
-    let cases: [(&str, Vec<u8>); 7] = [
+    let cases: [(&str, Vec<u8>); 9] = [
         ("plain STEP", FIXTURE.as_bytes().to_vec()),
         ("gzipped STEP", gzip(FIXTURE.as_bytes())),
         ("STEP in an .ifcZIP", ifczip(FIXTURE.as_bytes())),
@@ -81,6 +90,9 @@ async fn every_upload_route_still_parses_step_however_it_arrives() {
         ("unhyphenated identifier", FIXTURE.replacen("ISO-10303-21", "ISO10303-21", 1).into_bytes()),
         // Leading trivia past the window is undecided, so the parser decides.
         ("comment past the window", format!("/* {} */\n{FIXTURE}", "x".repeat(70 * 1024)).into_bytes()),
+        // A window cut inside the identifier or a comment opener defers.
+        ("identifier cut by the window edge", format!("{}{FIXTURE}", edge_padding(5)).into_bytes()),
+        ("comment opener cut by the window edge", format!("{}/* banner */\n{FIXTURE}", edge_padding(1)).into_bytes()),
     ];
     for uri in UPLOAD_ROUTES {
         for (label, content) in &cases {

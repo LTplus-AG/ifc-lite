@@ -252,19 +252,20 @@ const SIGNATURE_WINDOW: usize = 64 * 1024;
 /// hyphen or space, `10303-21`, any case), since the viewer sends what it
 /// admits here. Before it may come an optional UTF-8 BOM and STEP trivia.
 ///
-/// Only a window that DECIDES is refused: when leading trivia runs past
-/// [`SIGNATURE_WINDOW`] (a long exporter comment), the upload goes on to the
-/// parser, as it always did.
+/// Only a window that DECIDES is refused. When it is cut inside leading
+/// trivia (a long exporter comment), or its last bytes could still begin the
+/// identifier or a comment, the upload goes on to the parser, as it always did.
 fn refuse_non_step(model: &[u8]) -> Result<(), ApiError> {
     let head = &model[..model.len().min(SIGNATURE_WINDOW)];
-    let undecided_at_edge = model.len() > SIGNATURE_WINDOW;
+    let cut = model.len() > SIGNATURE_WINDOW;
     let head = head.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(head);
     let accepted = match skip_step_trivia(head, 0) {
         // An unclosed comment: STEP if the window was cut, else not.
-        None => undecided_at_edge,
+        None => cut,
         Some(at) => {
             let rest = &head[at..];
-            is_step_identifier(rest) || (undecided_at_edge && rest.len() < b"ISO 10303-21".len())
+            STEP_IDENTIFIERS.iter().any(|id| starts_with_ignoring_case(rest, id))
+                || (cut && (rest == b"/" || STEP_IDENTIFIERS.iter().any(|id| starts_with_ignoring_case(id, rest))))
         }
     };
     if accepted {
@@ -278,16 +279,11 @@ fn refuse_non_step(model: &[u8]) -> Result<(), ApiError> {
     ))
 }
 
-/// `ISO-10303-21`, `ISO 10303-21` or `ISO10303-21`, in any case.
-fn is_step_identifier(bytes: &[u8]) -> bool {
-    if !bytes.get(..3).is_some_and(|iso| iso.eq_ignore_ascii_case(b"ISO")) {
-        return false;
-    }
-    let rest = match bytes[3..] {
-        [b'-' | b' ', ref rest @ ..] => rest,
-        ref rest => rest,
-    };
-    rest.get(..8).is_some_and(|id| id.eq_ignore_ascii_case(b"10303-21"))
+/// The spellings the viewer's `STEP_MARKER` admits, matched in any case.
+const STEP_IDENTIFIERS: [&[u8]; 3] = [b"ISO-10303-21", b"ISO 10303-21", b"ISO10303-21"];
+
+fn starts_with_ignoring_case(bytes: &[u8], prefix: &[u8]) -> bool {
+    bytes.get(..prefix.len()).is_some_and(|head| head.eq_ignore_ascii_case(prefix))
 }
 
 #[cfg(test)]

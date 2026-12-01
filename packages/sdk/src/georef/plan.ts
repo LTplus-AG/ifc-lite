@@ -301,9 +301,10 @@ export function planSet(input: GeoreferencingSetInput, ctx: PlanContext): Georef
   const anchor = requireAnchor(ctx.facts, storage);
   const records = storage === 'entities' ? existingRecords(ctx.facts) : [];
   // Convention sets are read from every schema (the reader's fallback), so they count as existing whatever the storage.
-  // The copies that georeference the model: listed as replaced and deleted alike, so the two cannot drift.
-  const relevant = relevantSetsOf(ctx.facts);
-  const epsets = relevant.map(describeSet);
+  // The copies that georeference the model refuse a set without replace. A replace deletes every copy, a set the
+  // reader ignores too (it could become one the reader uses once the others are gone), and lists what it deletes.
+  const epsets = relevantSetsOf(ctx.facts).map(describeSet);
+  const deleted = input.replace === true ? ctx.facts.ePSets : [];
   const sessionOnly = ctx.current.pending && (ctx.current.ProjectedCRS || ctx.current.MapConversion || ctx.current.RigidOperation) && records.length === 0 && epsets.length === 0;
   const existing = [...records.map((r) => r.label), ...epsets, ...(sessionOnly ? ['the georeferencing set earlier in this session'] : [])];
   if (existing.length > 0 && input.replace !== true) {
@@ -320,18 +321,17 @@ export function planSet(input: GeoreferencingSetInput, ctx: PlanContext): Georef
   const base = {
     action: 'set' as const, storage, mapUnit, notes,
     next: stateAfter(ctx, storage, crs, mc),
-    removed: [...records.map((r) => r.label), ...epsets],
+    removed: [...records.map((r) => r.label), ...deleted.map(describeSet)],
   };
-  // A replace removes every copy of the convention sets the reader can place by (any host, or none); a set it
-  // ignores is left as it is (#12262). IFC2X3 then has one pair under the convention's own spelling: a lone copy on
-  // the anchor is rewritten in place, otherwise a fresh pair is written (an explicit `createSet` after the delete:
-  // the view keeps a deleted set's name masked otherwise).
+  // IFC2X3 then has one pair under the convention's own spelling: a lone copy on the anchor is rewritten in place,
+  // otherwise a fresh pair is written (an explicit `createSet` after the delete: the view keeps a deleted set's name
+  // masked otherwise).
   const lone = (canonical: string) => {
     const here = ctx.facts.ePSets.filter((p) => p.orphan === undefined && p.hostId === anchor && p.name.toLowerCase() === canonical.toLowerCase());
     return here.length === 1 ? here[0] : null;
   };
   const keep = storage === 'propertySets' ? [lone(EPSET_MAP_CONVERSION), lone(EPSET_PROJECTED_CRS)] : [];
-  const gone = deleteCopyOps(relevant.filter((p) => !keep.includes(p)));
+  const gone = deleteCopyOps(deleted.filter((p) => !keep.includes(p)));
   if (storage === 'entities') {
     return { ...base, tombstone: [...records.map((r) => r.id), ...gone.tombstone], georefMutations: withSourceCrs(toExporterMutations(crs, mc), ctx.facts), propertySetOps: gone.ops };
   }

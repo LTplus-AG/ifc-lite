@@ -23,8 +23,8 @@ import type { EPSetLocation } from './model-facts.js';
 
 /**
  * Every set name the reader can place a model by (`georefPsetKey`). Writes edit only `ePSet_MapConversion` /
- * `ePSet_ProjectedCRS`; the IFC4X3 operation sets are copies too: remove deletes every copy, and the
- * ones the reader uses (`relevance`) block update and are deleted by replace.
+ * `ePSet_ProjectedCRS`; the IFC4X3 operation sets are copies too: remove and replace delete every copy, and the
+ * ones the reader uses (`relevance`) block update and a set without replace.
  */
 const isConvention = (name: string | undefined) => georefPsetKey(name) !== undefined;
 const NUMERIC = Object.freeze(['Eastings', 'Northings', 'OrthogonalHeight', 'XAxisAbscissa', 'XAxisOrdinate', 'Scale', 'FactorX', 'FactorY', 'FactorZ']);
@@ -149,10 +149,10 @@ export function locateConventionSets(store: IfcDataStore, view: MutablePropertyV
   // Only what the session created is scanned here: the source's sets and relationships are cached, and walking every
   // set and relationship of a large model on each call would make this cost grow with the model.
   const created = (type: string) => view.getNewEntities().filter((e) => !view.isDeleted(e.expressId) && (view.getEntityTypeMutation(e.expressId)?.newType ?? e.type).toUpperCase() === type).map((e) => e.expressId);
-  let createdTouch = false; // the session created a convention set, or a relationship that attaches one
+  const createdNames: string[] = []; // convention sets the session created, or attached through a relationship it created
   for (const id of created('IFCPROPERTYSET')) {
     const name = effectiveName(id);
-    if (!named.has(id) && typeof name === 'string' && isConvention(name)) { named.set(id, name); createdTouch = true; }
+    if (!named.has(id) && typeof name === 'string' && isConvention(name)) { named.set(id, name); createdNames.push(name); }
   }
   const rels: Array<{ hosts: number[]; set: number }> = [];
   if (named.size > 0 || renamedOut.size > 0) {
@@ -161,7 +161,8 @@ export function locateConventionSets(store: IfcDataStore, view: MutablePropertyV
     for (const id of created('IFCRELDEFINESBYPROPERTIES')) {
       const read = effective.attributesOf(id);
       if ('attributes' in read && typeof read.attributes[5] === 'number') {
-        if (named.has(read.attributes[5])) createdTouch = true;
+        const setName = named.get(read.attributes[5]);
+        if (setName !== undefined) createdNames.push(setName);
         rels.push({ hosts: (Array.isArray(read.attributes[4]) ? read.attributes[4] : []).filter((h): h is number => typeof h === 'number'), set: read.attributes[5] });
       }
     }
@@ -229,6 +230,7 @@ export function locateConventionSets(store: IfcDataStore, view: MutablePropertyV
   // Entries of the view are matched to their records by GlobalId; a set whose removal the view does not show (renamed out
   // or deleted) must be matchable, or its copy would stay.
   for (const id of [...renamedOut, ...[...sets.named.keys()].filter((i) => view.isDeleted(i))]) {
+    if (!isRelevant(sets.named.get(id))) continue;
     const gid = sets.gidOf.get(id);
     if (gid === undefined || sets.dupGids.has(gid)) ambiguous.push(`set #${id} has ${gid === undefined ? 'no GlobalId' : 'a GlobalId another set shares'}, so its removal cannot be matched to the view's entry`);
   }
@@ -254,7 +256,7 @@ export function locateConventionSets(store: IfcDataStore, view: MutablePropertyV
   if (subgraphEdits.length > 0) ambiguous.push(`record(s) ${[...new Set(subgraphEdits.map((c) => `#${c.entityId}`))].join(', ')} of a convention set (its class, members, properties or relationships) were changed outside bim.georef`);
   const touched = changes.some((c) => isRelevant(c.setName ?? undefined))
     || [...renamedOut].some((id) => isRelevant(sets.named.get(id))) || [...renamedIn.values()].some(isRelevant)
-    || subgraphEdits.length > 0 || (createdTouch && [...named.values()].some(isRelevant));
+    || subgraphEdits.length > 0 || createdNames.some(isRelevant);
   return { copies, mapConversion, projectedCRS, ambiguous, touched };
 }
 

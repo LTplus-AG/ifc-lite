@@ -422,6 +422,36 @@ describe('bim.georef refusals', () => {
     } finally { model.close(); }
   });
 
+  it('a replace deletes, and lists, a set the reader ignored, so update works after it (#12262)', async () => {
+    const model = await open('IFC4', `${WITH_CONTEXT}
+#10=IFCPROPERTYSINGLEVALUE('Eastings',$,IFCLENGTHMEASURE(2500000.),$);
+#13=IFCPROPERTYSET('2If4Y3Lpv6dgTDkC5x_dnr',$,'ePSet_MapConversion',$,(#10));
+#14=IFCRELDEFINESBYPROPERTIES('3eMryiQHj84vNzfI1G88R1',$,$,$,(#6),#13);
+#20=IFCPROPERTYSINGLEVALUE('FirstCoordinate',$,IFCLENGTHMEASURE(2600000.),$);
+#21=IFCPROPERTYSINGLEVALUE('SecondCoordinate',$,IFCLENGTHMEASURE(1200000.),$);
+#23=IFCPROPERTYSET('27AKTMp8j58fBEhvkJkcNJ',$,'ePset_RigidOperation',$,(#20,#21));
+#24=IFCRELDEFINESBYPROPERTIES('0AUnylrXbCLgALz5UN_kQ2',$,$,$,(#6),#23);`);
+    try {
+      const result = model.bim.georef.set({ ...VALID, replace: true });
+      expect(result.removed.join(' ')).toMatch(/ePset_RigidOperation/);
+      expect(() => model.bim.georef.update({ MapConversion: { Eastings: 2600010 } })).not.toThrow();
+    } finally { model.close(); }
+  });
+
+  it('creating a set the reader ignores through the generic API leaves the reading trusted (#12262)', async () => {
+    const { store } = await parseModel(step('IFC4', `${WITH_CONTEXT}
+#10=IFCPROPERTYSINGLEVALUE('Eastings',$,IFCLENGTHMEASURE(2600000.),$);
+#13=IFCPROPERTYSET('2If4Y3Lpv6dgTDkC5x_dnr',$,'ePSet_MapConversion',$,(#10));
+#14=IFCRELDEFINESBYPROPERTIES('3eMryiQHj84vNzfI1G88R1',$,$,$,(#6),#13);
+#20=IFCPROPERTYSINGLEVALUE('Name',$,IFCLABEL('EPSG:2056'),$);
+#21=IFCPROPERTYSET('27AKTMp8j58fBEhvkJkcNJ',$,'ePSet_ProjectedCRS',$,(#20));
+#22=IFCRELDEFINESBYPROPERTIES('0AUnylrXbCLgALz5UN_kQ2',$,$,$,(#6),#21);`), { disableWorkerScan: true });
+    const backend = new HeadlessBackend(store, 'm.ifc', 'model');
+    const bim = new BimContext({ backend });
+    backend.ensureEditor().getMutationView().createEntity('IfcPropertySet', ['1VQ9wAx1j4Bh3OB5NYQuhQ', null, 'ePset_GeographicCRS', null, []]);
+    expect(bim.georef.get().untrusted).toBeUndefined();
+  });
+
   it('refuses an update with nothing in it, or with an attribute it does not know', async () => {
     const model = await open('IFC4', WITH_CONTEXT);
     try {

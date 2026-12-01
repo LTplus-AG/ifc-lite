@@ -64,8 +64,8 @@ open threads or a red `PR viewer selection` hold it. Never unlabel, no admin mer
 
 ## Models & federation
 - **One canonical load path:** every model, primary and federated, any format, loads via `useIfcLoader.loadFile(file, target)`. Never add a second load pipeline; it skips load-time features. `check-single-load-path.mjs` gates IFC/IFCX parser calls only; #12217 is a known violation.
-- Resolve selections/IDs through `FederationRegistry` (`toGlobalId`/`fromGlobalId`/`getModelForGlobalId`), never ad-hoc math; honor the single-model fallback `globalId === expressId`. Verify behaviour at `models.size` of 1 *and* N.
-  - **Resolving a globalId back to a model+expressId is the exception: use `modelSlice.resolveGlobalIdFromModels`** (via `resolveEntityRef`, the canonical caller), not the registry. Two reasons, and the first applies always, not just in a narrow window: the registry knows nothing about **overlay-allocated ids**, so an entity created through `StoreEditor` fails to resolve through it entirely — `modelSlice.ts`'s second pass consults `mutationViews` precisely for that. It is also store-backed rather than a singleton, so it cannot be stale right after a model swap. `toGlobalId` and the registry rule above still stand for everything else; do **not** hand-roll the offset arithmetic as a third copy.
+- Federated ids are `localId + idOffset`; `scripts/check-federation-id-math.mjs` fails hand-rolled offset arithmetic and names the canonical calls. Honor the single-model fallback `globalId === expressId`; verify at `models.size` of 1 *and* N.
+  - Resolve a globalId back to model+expressId with `resolveEntityRef` (`modelSlice.resolveGlobalIdFromModels`), not `FederationRegistry.fromGlobalId`: the registry does not know **overlay-allocated** (`StoreEditor`) ids, and is a singleton that can be stale after a model swap.
 - `extractEntityAttributesOnDemand` re-parses the source buffer, so never call it in loops; use cached `EntityNode` getters.
 
 ## Geometry & WASM

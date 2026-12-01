@@ -140,36 +140,59 @@ impl CrsDeclaration {
 /// (`…/def/crs/EPSG/0/2056`). `true` when it is a compound `<h>+<v>`, whose
 /// horizontal code is returned.
 pub(crate) fn explicit_code(text: &str) -> Option<(u32, bool)> {
+    identifier(text, false)
+}
+
+/// The code of an EPSG identifier: a leading `EPSG` prefix, else an OGC URN
+/// or URL. `anchored` requires the URN or URL to be the whole value (for a
+/// Description or MapZone); a Name may embed it, as main read it.
+fn identifier(text: &str, anchored: bool) -> Option<(u32, bool)> {
     let lower = text.trim().to_ascii_lowercase();
-    // A leading `EPSG` is the identifier itself, tried first as main did: a
-    // text that starts with one code and mentions another is not that other.
-    let tail = if let Some(rest) = lower.strip_prefix("epsg") {
+    // A leading `EPSG` with a code is the identifier itself, tried first as
+    // main did: a text that starts with one code and mentions another is not
+    // that other. `EPSG` followed by a URN or URL falls through to it.
+    if let Some(rest) = lower.strip_prefix("epsg") {
         // `EPSG:2056`, `EPSG: 2056`, `EPSG::2056`, `EPSG 2056`; not `EPSG2056`.
-        let rest = rest.strip_prefix(|c: char| c == ':' || c.is_whitespace())?;
-        rest.trim_start_matches(|c: char| c == ':' || c.is_whitespace())
-    } else if let Some(at) = lower.find("crs:epsg:") {
-        // In a compound URN (`urn:ogc:def:crs,crs:EPSG::2056,crs:EPSG::5728`)
-        // only the first component is horizontal.
-        if let Some(components) = lower.strip_prefix("urn:ogc:def:crs,") {
-            if !components.starts_with("crs:epsg:") {
-                return None;
+        if let Some(rest) = rest.strip_prefix(|c: char| c == ':' || c.is_whitespace()) {
+            let tail = rest.trim_start_matches(|c: char| c == ':' || c.is_whitespace());
+            if tail.starts_with(|c: char| c.is_ascii_digit()) {
+                return code_at(tail);
             }
+        }
+    }
+    if let Some(components) = lower.strip_prefix("urn:ogc:def:crs,") {
+        // A compound URN (`urn:ogc:def:crs,crs:EPSG::2056,crs:EPSG::5728`):
+        // its first component is the horizontal CRS, and it must be EPSG.
+        let (first, more) = components.split_once(',')?;
+        if !more.starts_with("crs:") {
+            return None;
+        }
+        let version_and_code = first.strip_prefix("crs:epsg:")?;
+        let (code, _) = code_at(version_and_code.split_once(':').map_or(version_and_code, |(_, code)| code))?;
+        return Some((code, true));
+    }
+    if let Some(at) = lower.find("crs:epsg:") {
+        if anchored && !lower.starts_with("urn:ogc:def:crs:epsg:") {
+            return None;
         }
         // `crs:EPSG:<version>:<code>`: the version may be empty (`EPSG::2056`),
         // given (`EPSG:0:2056`, `EPSG:9.9.1:2056`) or left out (`EPSG:2056`).
         let rest = &lower[at + "crs:epsg:".len()..];
-        let (first, more) = rest.split_once(',').map_or((rest, None), |(first, more)| (first, Some(more)));
-        let code = first.split_once(':').map_or(first, |(_, code)| code);
-        if more.is_some() {
-            return Some((positive(code)?, true));
+        return code_at(rest.split_once(':').map_or(rest, |(_, code)| code));
+    }
+    if let Some(at) = lower.find("/crs/epsg/") {
+        let host = lower[..at].trim_start_matches("https://").trim_start_matches("http://").trim_start_matches("www.");
+        if anchored && host != "opengis.net/def" {
+            return None;
         }
-        code
-    } else if let Some(at) = lower.find("/crs/epsg/") {
-        let rest = &lower[at + "/crs/epsg/".len()..];
-        rest.split_once('/').map(|(_, code)| code)?
-    } else {
-        return None;
-    };
+        return code_at(lower[at + "/crs/epsg/".len()..].split_once('/')?.1);
+    }
+    None
+}
+
+/// The code at the start of `tail`, which must then end or continue with a
+/// compound `+<vertical>`.
+fn code_at(tail: &str) -> Option<(u32, bool)> {
     let digits = &tail[..tail.find(|c: char| !c.is_ascii_digit()).unwrap_or(tail.len())];
     let rest = &tail[digits.len()..];
     if !(rest.is_empty() || rest.starts_with('+')) {
@@ -183,7 +206,10 @@ pub(crate) fn explicit_code(text: &str) -> Option<(u32, bool)> {
 /// (A Name keeps the embedded URN or URL it was read with before.)
 fn whole_code(text: &str) -> Option<(u32, bool)> {
     let lower = text.trim().to_ascii_lowercase();
-    ["epsg", "urn:ogc:def:crs", "http://", "https://", "www.opengis.net/", "opengis.net/"].iter().any(|start| lower.starts_with(start)).then(|| explicit_code(text)).flatten()
+    if lower.starts_with("epsg") && !lower.contains("crs:epsg:") && !lower.contains("/crs/epsg/") {
+        return identifier(text, true);
+    }
+    ["urn:ogc:def:crs", "http://", "https://", "www.opengis.net/", "opengis.net/"].iter().any(|start| lower.starts_with(start)).then(|| identifier(text, true)).flatten()
 }
 
 /// A text that is only a positive number.

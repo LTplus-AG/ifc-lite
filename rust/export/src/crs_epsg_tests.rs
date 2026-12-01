@@ -219,4 +219,15 @@ fn a_remark_mentioning_an_identifier_is_not_a_claim() {
     // A scheme-less OGC URL is still an identifier.
     assert_eq!(crs(["Site grid", "", "", "", "www.opengis.net/def/crs/EPSG/0/2056"]).epsg().unwrap().code, 2056);
     assert_eq!(explicit_code("urn:ogc:def:crs:EPSG:2056"), Some((2056, false)));
+    // An identifier after a different one, or after a word, in a remark.
+    for remark in ["http://www.opengis.net/def/crs/EPSG/0/2056 was urn:ogc:def:crs:EPSG::21781", "urn:ogc:def:crs:OGC:1.3:CRS84 ex urn:ogc:def:crs:EPSG::2056"] {
+        assert_eq!(crs(["Grid", remark, "", "", ""]).epsg().map(|e| e.code), Err(crs(["Grid", "", "", "", ""]).epsg().unwrap_err()), "{remark}");
+    }
+    // `EPSG` followed by a URN or URL is that URN or URL.
+    assert_eq!(explicit_code("EPSG: urn:ogc:def:crs:EPSG::2056"), Some((2056, false)));
+    assert_eq!(explicit_code("EPSG http://www.opengis.net/def/crs/EPSG/0/2056"), Some((2056, false)));
+    // A comma after a single URN is not a compound.
+    assert_eq!(explicit_code("urn:ogc:def:crs:EPSG::2056,LV95"), None);
+    assert_eq!(explicit_code("urn:ogc:def:crs:EPSG::2056, ex urn:ogc:def:crs:EPSG::21781"), None);
+    assert_eq!(explicit_code("urn:ogc:def:crs,crs:EPSG::2056,crs:EPSG::5728"), Some((2056, true)));
 }

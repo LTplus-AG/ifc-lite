@@ -2451,8 +2451,8 @@ jobs:
             scripts/check-i18n-literals.test.mjs \
             scripts/check-icon-button-adoption.test.mjs \
             scripts/check-isolate-expansion-routing.test.mjs \
-            scripts/check-jsx-a11y.test.mjs \
             scripts/check-lint-ran.test.mjs \
+            scripts/check-lint-ratchets.test.mjs \
             scripts/check-loader-hook-specifier-match.test.mjs \
             scripts/check-module-size.test.mjs \
             scripts/check-operation-refusals.test.mjs \

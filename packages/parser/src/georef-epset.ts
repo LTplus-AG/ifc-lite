@@ -360,7 +360,8 @@ function readRigidOperation(
   pset: IfcEntity,
   crs: CrsPset | null,
 ): MapConversion | null {
-  const nominal = new Map(readPsetNominalValues(entities, pset));
+  // A copy with no value does not hide an earlier one (as in `scalarValues`).
+  const nominal = new Map(readPsetNominalValues(entities, pset).filter(([, value]) => value !== null && value !== undefined));
   const geographic = crs?.geographic ?? false;
   const angleUnit = asString(crs?.values['AngleUnit']);
   const angleUnitToDegrees = !geographic

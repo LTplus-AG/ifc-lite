@@ -190,6 +190,7 @@ function loadGeorefEntities(store: IfcDataStore): LoadedGeorefEntities | null {
  * IfcUnitAssignment → unit → IfcMeasureWithUnit → SI unit.
  */
 function loadProjectPlaneAngleUnit(store: IfcDataStore, loaded: LoadedGeorefEntities): void {
+    // @raw-entity-enumeration-ok the on-demand georef reading is of the immutable source, like loadGeorefEntities
     const projectIds = store.entityIndex?.byType.get('IFCPROJECT') ?? [];
     if (!projectIds.length || loaded.typeMap.has('IfcProject')) return;
     loaded.typeMap.set('IfcProject', projectIds);

@@ -5,6 +5,7 @@
 "@ifc-lite/sdk": patch
 "@ifc-lite/georef-check": patch
 "@ifc-lite/cli": patch
+"@ifc-lite/export": patch
 ---
 
 Georeferencing now reads the IFC4X3 coordinate operations carried as property sets in IFC2x3 and IFC4 files: `ePset_MapConversionScaled`, `ePset_RigidOperation` and `ePset_GeographicCRS` (any casing), with the entity attribute names as property names. They are read after the IFC4 entities, where `ePset_MapConversion` already was.
@@ -16,3 +17,5 @@ Georeferencing now reads the IFC4X3 coordinate operations carried as property se
 All three report the `ePSetMapConversion` source, so their offsets are read in the project length unit as before. FactorX/Y/Z are now also read from an `ePset_MapConversion` that carries them, and refuse the placement when out of range, like its other members.
 
 An `ePset_RigidOperation` is treated like an `IfcRigidOperation` downstream: the SDK's `bim.georef.get()` reports it as `RigidOperation` and `update` refuses it, georef-check labels it (and an `ePset_GeographicCRS`) as the rigid operation and geographic CRS it carries, and `ifc-lite site-context` refuses it as no map conversion. `bim.georef` counts the three new sets as convention sets, so `remove` and `set` with `replace` delete them, and `update` refuses beside them (it does not edit them). After a property edit where one of them is present, `get()` says it does not read them back (`untrusted`).
+
+A normalized merge (`unitReconciliation: 'normalize'`) keeps an `ePset_RigidOperation` model where it was: its coordinates stay as written when the CRS set names a MapUnit, and are rescaled as project lengths otherwise.

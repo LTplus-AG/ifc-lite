@@ -38,7 +38,7 @@ export const operationSetsOf = (facts: Pick<GeorefModelFacts, 'ePSets'>): EPSetL
 export const governedByEntity = (state: GeoreferencingState): boolean => state.storage !== 'propertySets' && !!(
   (state.MapConversion && state.MapConversion.type !== 'ePSet_MapConversion')
   || (state.RigidOperation && state.source !== 'ePSet_MapConversion')
-  || (state.ProjectedCRS && state.ProjectedCRS.type !== 'ePSet_ProjectedCRS'));
+  || (state.ProjectedCRS && state.ProjectedCRS.type !== 'ePSet_ProjectedCRS' && !!state.ProjectedCRS.Name?.trim()));
 
 /** An IFC2X3 convention set as found on its host. */
 export interface EPSetLocation {

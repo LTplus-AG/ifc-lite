@@ -135,7 +135,10 @@ impl GeoRefExtractor {
                 if let Some(name) = prop.string_at(slot::IfcPropertySingleValue::NAME) {
                     placement_refused |= EPSET_PLACEMENT_FIELDS.contains(&name)
                         && prop.real_at(nominal).is_some_and(|v| !v.is_finite());
-                    props.insert(name.to_owned(), prop);
+                    // A copy with no value does not hide an earlier one (TS parity).
+                    if prop.attr(nominal).is_some_and(|value| !value.is_null()) {
+                        props.insert(name.to_owned(), prop);
+                    }
                 }
             }
         }

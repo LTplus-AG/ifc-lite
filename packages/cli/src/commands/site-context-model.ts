@@ -93,7 +93,7 @@ export async function siteCentreFromModel(store: IfcDataStore): Promise<ModelCen
   if (!info || !mc || !crsInfo || !usable) {
     const what = info?.source === 'siteLocation'
       ? 'only IfcSite RefLatitude/RefLongitude, no map conversion'
-      : rigid ? 'an IfcRigidOperation, not a map conversion' : 'no map conversion';
+      : rigid ? `an ${info?.source === 'ePSetMapConversion' ? 'ePset_RigidOperation' : 'IfcRigidOperation'}, not a map conversion` : 'no map conversion';
     throw new SiteContextModelError(`the model has ${what}; site context needs an IfcMapConversion to EPSG:2056: ${FIX}`);
   }
   const warnings: string[] = [];

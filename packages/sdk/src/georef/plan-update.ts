@@ -63,7 +63,9 @@ export function planUpdate(input: GeoreferencingUpdateInput, ctx: PlanContext): 
     throw new GeoreferencingError('MISSING_INPUT', 'update was given nothing to change: pass ProjectedCRS and/or MapConversion attributes, or rotationDegrees.');
   }
   if (cur.RigidOperation) {
-    throw new GeoreferencingError('UNSUPPORTED_RECORD', `The model is georeferenced with IfcRigidOperation #${cur.RigidOperation.expressId}; update edits an IfcMapConversion. Use set with replace to write an IfcMapConversion instead.`);
+    const carrier = cur.source === 'ePSet_MapConversion' ? 'ePset_RigidOperation' : 'IfcRigidOperation';
+    const conversion = storage === 'propertySets' ? 'an ePSet_MapConversion' : 'an IfcMapConversion';
+    throw new GeoreferencingError('UNSUPPORTED_RECORD', `The model is georeferenced with ${carrier} #${cur.RigidOperation.expressId}; update edits ${conversion}. Use set with replace to write ${conversion} instead.`, ['replace']);
   }
   if (cur.ProjectedCRS?.type === 'IfcGeographicCRS') {
     throw new GeoreferencingError('UNSUPPORTED_RECORD', `The model's CRS is IfcGeographicCRS #${cur.ProjectedCRS.expressId}; update edits an IfcProjectedCRS. Use set with replace.`);

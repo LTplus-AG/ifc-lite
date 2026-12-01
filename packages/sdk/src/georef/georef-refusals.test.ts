@@ -275,6 +275,41 @@ describe('bim.georef refusals', () => {
     } finally { model.close(); }
   });
 
+  // #12262: a model placed by an ePset_MapConversionScaled alone.
+  const SCALED_ONLY = `${WITH_CONTEXT}
+#10=IFCPROPERTYSINGLEVALUE('Eastings',$,IFCLENGTHMEASURE(2600000.),$);
+#11=IFCPROPERTYSINGLEVALUE('Northings',$,IFCLENGTHMEASURE(1200000.),$);
+#12=IFCPROPERTYSINGLEVALUE('FactorX',$,IFCREAL(0.9996),$);
+#13=IFCPROPERTYSET('2If4Y3Lpv6dgTDkC5x_dnr',$,'ePset_MapConversionScaled',$,(#10,#11,#12));
+#14=IFCRELDEFINESBYPROPERTIES('3eMryiQHj84vNzfI1G88R1',$,$,$,(#6),#13);`;
+
+  it('keeps reporting an ePset_MapConversionScaled placement after a property edit in it (#12262)', async () => {
+    const model = await open('IFC2X3', `${SCALED_ONLY}
+#20=IFCPROPERTYSINGLEVALUE('Name',$,IFCLABEL('EPSG:2056'),$);
+#21=IFCPROPERTYSET('27AKTMp8j58fBEhvkJkcNJ',$,'ePset_ProjectedCRS',$,(#20));
+#22=IFCRELDEFINESBYPROPERTIES('0AUnylrXbCLgALz5UN_kQ2',$,$,$,(#6),#21);`);
+    try {
+      model.bim.mutate.setProperty({ modelId: 'model', expressId: 6 }, 'ePset_MapConversionScaled', 'FactorX', 0.9995);
+      const state = model.bim.georef.get();
+      expect(state.hasGeoreference).toBe(true);
+      expect(state.MapConversion?.Eastings).toBe(2600000);
+      expect(state.untrusted?.join(' ')).toMatch(/ePset_MapConversionScaled/);
+    } finally { model.close(); }
+  });
+
+  it('an unnamed IfcProjectedCRS does not hide an edit that completes an ePset_RigidOperation (#12262)', async () => {
+    // The reader refuses the rigid set (no SecondCoordinate) and stops at nothing: the CRS has no name.
+    const model = await open('IFC4', `${WITH_CONTEXT}
+#40=IFCPROJECTEDCRS('',$,$,$,$,$,#90);
+#10=IFCPROPERTYSINGLEVALUE('FirstCoordinate',$,IFCLENGTHMEASURE(2600000.),$);
+#13=IFCPROPERTYSET('2If4Y3Lpv6dgTDkC5x_dnr',$,'ePset_RigidOperation',$,(#10));
+#14=IFCRELDEFINESBYPROPERTIES('3eMryiQHj84vNzfI1G88R1',$,$,$,(#6),#13);`);
+    try {
+      model.bim.mutate.setProperty({ modelId: 'model', expressId: 6 }, 'ePset_RigidOperation', 'SecondCoordinate', 1200000);
+      expect(model.bim.georef.get().untrusted?.length).toBeGreaterThan(0);
+    } finally { model.close(); }
+  });
+
   it('refuses an update with nothing in it, or with an attribute it does not know', async () => {
     const model = await open('IFC4', WITH_CONTEXT);
     try {

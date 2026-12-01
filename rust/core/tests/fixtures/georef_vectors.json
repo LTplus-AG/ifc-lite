@@ -138,7 +138,8 @@
     "epset_rigid_operation_plane_angles_without_geographic_crs_refused",
     "epset_rigid_operation_unknown_angle_unit_refused",
     "epset_map_conversion_scaled_overflow_beside_finite_conversion_refused",
-    "epset_rigid_operation_blank_angle_unit_uses_project_unit"
+    "epset_rigid_operation_blank_angle_unit_uses_project_unit",
+    "epset_map_conversion_valueless_member_keeps_scaled_value"
   ],
   "cases": [
     {
@@ -1591,6 +1592,18 @@
         "mapUnit": "DEGREE",
         "eastings": 5.729577951308232,
         "northings": 45.83662361046586
+      }
+    },
+    {
+      "name": "epset_map_conversion_valueless_member_keeps_scaled_value",
+      "_note": "#12262: a member ePSet_MapConversion names with no value ($) does not hide the value ePset_MapConversionScaled gives it.",
+      "ifc": "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('t','',(''),(''),'','','');\nFILE_SCHEMA(('IFC2X3'));\nENDSEC;\nDATA;\n#10=IFCPROPERTYSINGLEVALUE('Eastings',$,IFCLENGTHMEASURE(1000.),$);\n#11=IFCPROPERTYSINGLEVALUE('Scale',$,$,$);\n#13=IFCPROPERTYSET('0aaaaaaaaaaaaaaaaaaaaa',$,'ePSet_MapConversion',$,(#10,#11));\n#14=IFCPROPERTYSINGLEVALUE('Scale',$,IFCREAL(0.5),$);\n#17=IFCPROPERTYSET('0ccccccccccccccccccccc',$,'ePset_MapConversionScaled',$,(#14));\n#20=IFCPROPERTYSINGLEVALUE('Name',$,IFCLABEL('EPSG:2056'),$);\n#29=IFCPROPERTYSET('0bbbbbbbbbbbbbbbbbbbbb',$,'ePset_ProjectedCRS',$,(#20));\nENDSEC;\nEND-ISO-10303-21;\n",
+      "expect": {
+        "hasGeoreference": true,
+        "source": "ePSetMapConversion",
+        "crsName": "EPSG:2056",
+        "eastings": 1000.0,
+        "scale": 0.5
       }
     }
   ]

@@ -278,7 +278,7 @@ DATA;
 ENDSEC;
 END-ISO-10303-21;
 `);
-    expect(await refusal([p('rigid-epset.ifc'), '--out', p('x.glb')])).toMatch(/an IfcRigidOperation, not a map conversion/);
+    expect(await refusal([p('rigid-epset.ifc'), '--out', p('x.glb')])).toMatch(/an ePset_RigidOperation, not a map conversion/);
   });
 
   it('refuses a vertical datum other than LN02', async () => {

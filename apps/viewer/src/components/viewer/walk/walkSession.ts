@@ -363,9 +363,14 @@ export class WalkSession {
     return { x, y: this.visualY + this.eyeHeight, z };
   }
 
-  /** True when this input moves the walker. Floating, Shift alone goes up. */
+  /**
+   * True when this input moves the walker. Floating, Shift alone goes up.
+   * Releasing crouch counts too: the step is what stands the walker back up.
+   */
   moves(input: WalkInput): boolean {
-    return input.forward !== 0 || input.right !== 0 || input.jump || input.crouch || (input.run && !this.physics);
+    return input.forward !== 0 || input.right !== 0 || input.jump || input.crouch
+      || (input.run && !this.physics)
+      || (this.physics && this.character.crouching);
   }
 
   /** True when nothing would change without input: grounded, still, eye settled. */

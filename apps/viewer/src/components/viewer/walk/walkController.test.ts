@@ -165,7 +165,11 @@ describe('createWalkController', () => {
     controller.setKey('c', true);
     await timedFrames(10);
     assert.ok(pose.position.y < standing - 0.2, `the eye dropped (${standing} -> ${pose.position.y})`);
+    // Let the crouched eye settle, then release: the walker stands back up.
+    await timedFrames(30);
     controller.setKey('c', false);
+    await timedFrames(30);
+    assert.ok(Math.abs(pose.position.y - standing) < 0.02, `stood up after release (${standing} -> ${pose.position.y})`);
   });
 
   it('stops writing to the camera and removes its hook on dispose', async () => {

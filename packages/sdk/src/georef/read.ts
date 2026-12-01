@@ -123,7 +123,8 @@ function sourceOf(info: GeoreferenceInfo, store: IfcDataStore): GeorefSource | n
       return scaled ? 'IfcMapConversionScaled' : 'IfcMapConversion';
     }
     case 'rigidOperation': return 'IfcRigidOperation';
-    case 'ePSetMapConversion': return 'ePSet_MapConversion';
+    // An ePSet_RigidOperation reports the ePSet source; it is a rigid operation all the same, read and refused as one.
+    case 'ePSetMapConversion': return info.mapConversion?.operation === 'rigidOperation' ? 'IfcRigidOperation' : 'ePSet_MapConversion';
     case 'siteLocation': return 'IfcSite';
     default: return null;
   }

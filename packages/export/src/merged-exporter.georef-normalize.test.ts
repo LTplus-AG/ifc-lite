@@ -561,3 +561,28 @@ describe('normalize keeps an IFC2X3 ePSet_MapConversion georeference (#10915)', 
     ]);
   });
 });
+
+describe('normalize and an IFC2X3 ePset_RigidOperation', () => {
+  /** A millimetre model placed by `ePset_RigidOperation` (lengths) and an `ePSet_ProjectedCRS` with no MapUnit. */
+  const rigidModel = (name: string) => epsetModel(name, { unit: 'mm', easting: 2600100000 })
+    .replace("'ePSet_MapConversion'", "'ePset_RigidOperation'")
+    .replace("'Eastings'", "'FirstCoordinate'")
+    .replace("'Northings'", "'SecondCoordinate'")
+    .replace("'OrthogonalHeight'", "'Height'");
+  const metres = (store: IfcDataStore) => {
+    const conversion = extractGeoreferenceCandidatesOnDemand(store)?.ePSetMapConversion?.mapConversion;
+    const unit = store.lengthUnitScale ?? 1;
+    return conversion && [conversion.operation, conversion.eastings * unit, conversion.northings * unit, conversion.orthogonalHeight * unit];
+  };
+
+  it('keeps the model where the viewer puts it alone', async () => {
+    const alone = metres(await parse(rigidModel('b')));
+    expect(alone).toEqual(['rigidOperation', 2600100, 1200, 0.5]);
+    const inputs: MergeModelInput[] = [
+      { id: 'a', name: 'a', dataStore: await parse(epsetModel('a', { unit: 'm', easting: null })) },
+      { id: 'b', name: 'b', dataStore: await parse(rigidModel('b')) },
+    ];
+    const { content } = await new MergedExporter(inputs).exportAsync({ schema: 'IFC2X3', unitReconciliation: 'normalize' });
+    expect(metres(await parse(new TextDecoder().decode(content)))).toEqual(alone);
+  });
+});

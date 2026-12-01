@@ -29,6 +29,9 @@ import { compact, readSourceGeoreferencing, readWithoutGeoreferencing, rotationO
 import { planSiteWrite, withSiteEdits } from './site-write.js';
 import { GeoreferencingError, type GeorefSiteInput, type GeorefSiteWriteResult, type GeorefMapConversionAttributes, type GeorefProjectedCRSAttributes, type GeoreferencingState, type GeoreferencingWriteRequest, type GeoreferencingWriteResult } from './types.js';
 
+/** The convention sets `liveEPSetState` reads back (the ones bim.georef writes). */
+const WRITTEN_SETS: ReadonlySet<string> = new Set(['epset_mapconversion', 'epset_projectedcrs']);
+
 export interface GeoreferencingSessionDeps {
   store: IfcDataStore;
   modelId: string;
@@ -183,6 +186,15 @@ export class GeoreferencingSession {
     const none = () => readWithoutGeoreferencing(this.deps.store, this.deps.modelId, true, view ? (id) => view.isDeleted(id) : undefined);
     if (!view) return none();
     const facts = collectGeorefModelFacts(this.deps.store, view);
+    // The IFC4X3 operation sets (ePSet_RigidOperation & co) place the model too, but are not read back here:
+    // report the file's own reading and say it may be stale, rather than "not georeferenced".
+    const unread = facts.ePSets.filter((set) => !WRITTEN_SETS.has(set.name.toLowerCase()));
+    if (unread.length > 0) {
+      return {
+        ...readSourceGeoreferencing(this.deps.store, this.deps.modelId, (id) => view.isDeleted(id)),
+        untrusted: [`${unread.map((set) => set.name).join(', ')} may have changed outside bim.georef, which does not read them back`],
+      };
+    }
     const text = (value: unknown) => typeof value === 'number' ? String(value)
       : typeof value === 'string' && value.length > 0 ? value : undefined;
     const pick = (loc: GeorefModelFacts['ePSetMapConversion'], fields: readonly string[], numeric = false) =>

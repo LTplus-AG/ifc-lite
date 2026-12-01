@@ -207,4 +207,16 @@ fn a_remark_mentioning_an_identifier_is_not_a_claim() {
     let got = crs(["NC83", "see https://www.opengis.net/def/crs/EPSG/0/2056", "", "EPSG", "32119"]).epsg().unwrap();
     assert_eq!((got.code, got.overruled.len()), (32119, 0));
     assert_eq!(crs(["Grid", "urn:ogc:def:crs:EPSG::2056", "", "", ""]).epsg().unwrap().code, 2056);
+    // A value that starts with one identifier and mentions another states
+    // neither; in a Name the remark costs the Name its code.
+    for remark in ["EPSG:2056 was urn:ogc:def:crs:EPSG::21781", "EPSG:2056 see http://www.opengis.net/def/crs/EPSG/0/21781", "urn:ogc:def:crs:EPSG::2056 ex urn:ogc:def:crs:EPSG::21781"] {
+        assert_eq!(explicit_code(remark), None, "{remark}");
+        let got = crs(["EPSG:2056", remark, "", "", ""]).epsg().unwrap();
+        assert_eq!((got.code, got.overruled.len()), (2056, 0), "{remark}");
+    }
+    let got = crs(["EPSG:2056 ex urn:ogc:def:crs:EPSG::21781", "", "", "EPSG", "2056"]).epsg().unwrap();
+    assert_eq!((got.code, got.from_name), (2056, false));
+    // A scheme-less OGC URL is still an identifier.
+    assert_eq!(crs(["Site grid", "", "", "", "www.opengis.net/def/crs/EPSG/0/2056"]).epsg().unwrap().code, 2056);
+    assert_eq!(explicit_code("urn:ogc:def:crs:EPSG:2056"), Some((2056, false)));
 }

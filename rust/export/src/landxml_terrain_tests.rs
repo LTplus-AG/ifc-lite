@@ -265,7 +265,8 @@ fn same_name_and_datums_with_other_descriptions_are_one_coordinate_system() {
 #53=IFCSHAPEREPRESENTATION(#50,'Body','Tessellation',(#15));\n#54=IFCPRODUCTDEFINITIONSHAPE($,$,(#53));\n\
 #55=IFCGEOGRAPHICELEMENT('0Terrain00000000000003',$,'Other',$,$,#9,#54,$,.TERRAIN.);\n");
     for order in [[18, 55], [55, 18]] {
-        assert!(refusal(&compound, &order).contains("one coordinate system"), "{order:?}");
+        let reason = refusal(&compound, &order);
+        assert!(reason.contains("one coordinate system") && reason.contains("compound, EPSG:3006+…") && reason.contains("EPSG:3006 (EPSG:3006)"), "{reason}");
     }
 }
 

@@ -7,7 +7,8 @@
 //! OGC URN or URL; `MapProjection 'EPSG'` with the code in `MapZone` (Bentley
 //! OpenRoads writes `Name 'NC83'` that way); a UTM projection, zone and datum;
 //! an EPSG CRS name; or an IFC4X3 `IfcWellKnownText`. Each place that states a
-//! code is read on its own. A code the Name spells (`EPSG:2056`, a URN or
+//! code is read on its own; a Description or MapZone counts only when its
+//! value is an identifier, not a remark that mentions one. A code the Name spells (`EPSG:2056`, a URN or
 //! URL) wins, and every other place stating another code is reported in
 //! `Epsg::overruled`. Without one, they must agree: two different codes leave
 //! the CRS unresolved with both named, never one picked. Nothing is guessed
@@ -140,20 +141,25 @@ impl CrsDeclaration {
 /// horizontal code is returned.
 pub(crate) fn explicit_code(text: &str) -> Option<(u32, bool)> {
     let lower = text.trim().to_ascii_lowercase();
-    let tail = if let Some(at) = lower.find("crs:epsg:") {
-        // `urn:ogc:def:crs:EPSG:<version>:<code>`: the version may be empty
-        // (`EPSG::2056`) or given (`EPSG:0:2056`, `EPSG:9.9.1:2056`).
-        // A compound URN (`urn:ogc:def:crs,crs:EPSG::2056,crs:EPSG::5728`)
-        // lists its horizontal part first: stop at the next component.
-        // In a compound URN only the first component is horizontal.
+    // A leading `EPSG` is the identifier itself, tried first as main did: a
+    // text that starts with one code and mentions another is not that other.
+    let tail = if let Some(rest) = lower.strip_prefix("epsg") {
+        // `EPSG:2056`, `EPSG: 2056`, `EPSG::2056`, `EPSG 2056`; not `EPSG2056`.
+        let rest = rest.strip_prefix(|c: char| c == ':' || c.is_whitespace())?;
+        rest.trim_start_matches(|c: char| c == ':' || c.is_whitespace())
+    } else if let Some(at) = lower.find("crs:epsg:") {
+        // In a compound URN (`urn:ogc:def:crs,crs:EPSG::2056,crs:EPSG::5728`)
+        // only the first component is horizontal.
         if let Some(components) = lower.strip_prefix("urn:ogc:def:crs,") {
             if !components.starts_with("crs:epsg:") {
                 return None;
             }
         }
+        // `crs:EPSG:<version>:<code>`: the version may be empty (`EPSG::2056`),
+        // given (`EPSG:0:2056`, `EPSG:9.9.1:2056`) or left out (`EPSG:2056`).
         let rest = &lower[at + "crs:epsg:".len()..];
         let (first, more) = rest.split_once(',').map_or((rest, None), |(first, more)| (first, Some(more)));
-        let code = first.rsplit_once(':').map_or(first, |(_, code)| code);
+        let code = first.split_once(':').map_or(first, |(_, code)| code);
         if more.is_some() {
             return Some((positive(code)?, true));
         }
@@ -161,10 +167,6 @@ pub(crate) fn explicit_code(text: &str) -> Option<(u32, bool)> {
     } else if let Some(at) = lower.find("/crs/epsg/") {
         let rest = &lower[at + "/crs/epsg/".len()..];
         rest.split_once('/').map(|(_, code)| code)?
-    } else if let Some(rest) = lower.strip_prefix("epsg") {
-        // `EPSG:2056`, `EPSG: 2056`, `EPSG::2056`, `EPSG 2056`; not `EPSG2056`.
-        let rest = rest.strip_prefix(|c: char| c == ':' || c.is_whitespace())?;
-        rest.trim_start_matches(|c: char| c == ':' || c.is_whitespace())
     } else {
         return None;
     };
@@ -181,7 +183,7 @@ pub(crate) fn explicit_code(text: &str) -> Option<(u32, bool)> {
 /// (A Name keeps the embedded URN or URL it was read with before.)
 fn whole_code(text: &str) -> Option<(u32, bool)> {
     let lower = text.trim().to_ascii_lowercase();
-    ["epsg", "urn:ogc:def:crs", "http://", "https://"].iter().any(|start| lower.starts_with(start)).then(|| explicit_code(text)).flatten()
+    ["epsg", "urn:ogc:def:crs", "http://", "https://", "www.opengis.net/", "opengis.net/"].iter().any(|start| lower.starts_with(start)).then(|| explicit_code(text)).flatten()
 }
 
 /// A text that is only a positive number.

@@ -192,7 +192,12 @@ fn export(content: &[u8], product_ids: &[u32], options: &LandXmlTerrainOptions) 
     // descriptive attributes of two IfcProjectedCRS entities may differ.
     let system = |c: &crate::crs_epsg::CrsDeclaration| (c.name.clone(), c.geodetic_datum.clone(), c.vertical_datum.clone(), c.epsg().ok().map(|e| (e.code, e.compound)));
     if let Some(other) = terrains.iter().find(|terrain| system(&terrain.crs) != system(&crs)) {
-        return Err(format!("#{} is in {} while #{} is in {}; one LandXML file carries one coordinate system", other.product_id, other.crs.name, terrains[0].product_id, crs.name));
+        let describe = |c: &crate::crs_epsg::CrsDeclaration| match c.epsg() {
+            Ok(epsg) if epsg.compound => format!("{} (compound, EPSG:{}+…)", c.name, epsg.code),
+            Ok(epsg) => format!("{} (EPSG:{})", c.name, epsg.code),
+            Err(_) => c.name.clone(),
+        };
+        return Err(format!("#{} is in {} while #{} is in {}; one LandXML file carries one coordinate system", other.product_id, describe(&other.crs), terrains[0].product_id, describe(&crs)));
     }
 
     let names = unique_names(terrains.iter().map(|terrain| {

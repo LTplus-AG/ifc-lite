@@ -16,13 +16,18 @@ interface WasmPayload { default(init?: { module_or_path: BufferSource }): Promis
 function lazyPayload<T extends WasmPayload>(load: () => Promise<T>, wasmSpecifier: string, label: string): () => Promise<T> {
   let engine: Promise<T> | null = null;
   return () => {
-    engine ??= (async () => {
-      const module = await load();
-      const bytes = await readNodeWasmBytes(wasmSpecifier);
-      await initWasmWithRetry(async () => { await module.default(bytes ? { module_or_path: bytes } : undefined); }, { label });
-      return module;
-    })();
-    engine.catch(() => { engine = null; });
+    if (engine === null) {
+      const pending = (async () => {
+        const module = await load();
+        const bytes = await readNodeWasmBytes(wasmSpecifier);
+        await initWasmWithRetry(async () => { await module.default(bytes ? { module_or_path: bytes } : undefined); }, { label });
+        return module;
+      })();
+      // Once per load, and only while it is still the cached one: a retry
+      // started by an earlier rejection handler must not be dropped.
+      pending.catch(() => { if (engine === pending) engine = null; });
+      engine = pending;
+    }
     return engine;
   };
 }

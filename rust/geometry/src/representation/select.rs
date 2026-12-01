@@ -285,12 +285,16 @@ impl Select {
             // as a direct one does. A mapped curve member's shape rep does not:
             // the origin-vote abstain reads its IfcMappedItem, not the edge.
             Self::RtcVotable => {
-                (rep.ifc_type == IfcType::IfcTopologyRepresentation
-                    && element.ifc_type.is_subtype_of(IfcType::IfcStructuralMember)
-                    || rep.ifc_type == IfcType::IfcShapeRepresentation
-                        && rep_type == "MappedRepresentation"
-                        && element.ifc_type.is_subtype_of(IfcType::IfcStructuralSurfaceMember))
-                    && structural::accepts(element, rep_type)
+                // One subtype walk per rep: the arm runs for every rep of
+                // every sampled element (fzk-haus preprocess Ir).
+                let member = match rep.ifc_type {
+                    IfcType::IfcTopologyRepresentation => IfcType::IfcStructuralMember,
+                    IfcType::IfcShapeRepresentation if rep_type == "MappedRepresentation" => {
+                        IfcType::IfcStructuralSurfaceMember
+                    }
+                    _ => return false,
+                };
+                element.ifc_type.is_subtype_of(member) && structural::accepts(element, rep_type)
             }
             _ => false,
         }

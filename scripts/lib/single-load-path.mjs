@@ -9,24 +9,17 @@
  */
 
 import ts from 'typescript';
+import { compareToBaseline } from './count-ratchet.mjs';
 
 const CONSTRUCTORS = new Set(['IfcParser', 'ColumnarParser']);
-const FUNCTIONS = new Set(['parseModel', 'parseAuto', 'parseIfcx', 'parseFederatedIfcx', 'parseIfcxViewerModel']);
-const METHODS = new Set([...FUNCTIONS, 'parseColumnar']);
-const MENTIONS = new RegExp(`\\b(?:${[...CONSTRUCTORS, ...METHODS].join('|')})\\b`);
+const PARSE_CALLS = new Set(['parseColumnar', 'parseModel', 'parseAuto', 'parseIfcx', 'parseFederatedIfcx', 'parseIfcxViewerModel']);
+const MENTIONS = new RegExp(`\\b(?:${[...CONSTRUCTORS, ...PARSE_CALLS].join('|')})\\b`);
 
 /** Test code, fixtures and harnesses may parse freely; only production files are gated. */
 export function isViewerProductionFile(path) {
   return /\.tsx?$/.test(path)
     && !/(?:\.test|\.spec|\.d|\.test-support|\.fixture|\.harness)\.tsx?$/.test(path)
     && !/\/(?:test|__tests__|__fixtures__)\//.test(path);
-}
-
-/** `Name` or `ns.Name`, the callee shapes a named or namespace/dynamic import produces. */
-function calleeName(node) {
-  if (ts.isIdentifier(node)) return { name: node.text, at: node, member: false };
-  if (ts.isPropertyAccessExpression(node)) return { name: node.name.text, at: node.name, member: true };
-  return null;
 }
 
 /** @returns {{ line: number, call: string }[]} */
@@ -36,10 +29,14 @@ export function scanParserEntryCalls(path, text) {
   const hits = [];
   const hit = (node, call) => hits.push({ line: source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1, call });
   const visit = (node) => {
-    const callee = (ts.isNewExpression(node) || ts.isCallExpression(node)) ? calleeName(node.expression) : null;
-    if (callee && ts.isNewExpression(node) && CONSTRUCTORS.has(callee.name)) hit(callee.at, `new ${callee.name}(`);
-    else if (callee && ts.isCallExpression(node) && (callee.member ? METHODS : FUNCTIONS).has(callee.name)) {
-      hit(callee.at, `${callee.member ? '.' : ''}${callee.name}(`);
+    const isNew = ts.isNewExpression(node);
+    if (isNew || ts.isCallExpression(node)) {
+      // `Name(` or `ns.Name(`: what a named, namespace or dynamic import produces.
+      const callee = node.expression;
+      const id = ts.isPropertyAccessExpression(callee) ? callee.name : ts.isIdentifier(callee) ? callee : null;
+      if (id && (isNew ? CONSTRUCTORS : PARSE_CALLS).has(id.text)) {
+        hit(id, `${isNew ? 'new ' : id === callee ? '' : '.'}${id.text}(`);
+      }
     }
     ts.forEachChild(node, visit);
   };
@@ -73,17 +70,13 @@ export function parseReviewedList(text) {
  * @returns {{ unreviewed: string[], stale: string[] }}
  */
 export function judgeSingleLoadPath(hitsByFile, reviewed) {
-  const unreviewed = [];
-  for (const [path, hits] of hitsByFile) {
-    const allowed = reviewed.get(path) ?? 0;
-    if (hits.length <= allowed) continue;
-    const sites = hits.map(({ line, call }) => `${line}: ${call}`).join(', ');
-    unreviewed.push(`${path}: ${hits.length} call(s), ${allowed} reviewed (${sites})`);
-  }
-  const stale = [];
-  for (const [path, allowed] of reviewed) {
-    const count = hitsByFile.get(path)?.length ?? 0;
-    if (count < allowed) stale.push(`${path}: ${count} call(s), row says ${allowed}`);
-  }
-  return { unreviewed, stale };
+  const counts = Object.fromEntries([...hitsByFile].map(([path, hits]) => [path, hits.length]));
+  const { regressions, improvements } = compareToBaseline(counts, Object.fromEntries(reviewed));
+  return {
+    unreviewed: regressions.map(({ key, count, allowed }) => {
+      const sites = hitsByFile.get(key).map(({ line, call }) => `${line}: ${call}`).join(', ');
+      return `${key}: ${count} call(s), ${allowed} reviewed (${sites})`;
+    }),
+    stale: improvements.map(({ key, count, allowed }) => `${key}: ${count} call(s), row says ${allowed}`),
+  };
 }

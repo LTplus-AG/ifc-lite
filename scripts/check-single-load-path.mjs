@@ -13,10 +13,11 @@
  * `parseModel(`, `parseAuto(`, `parseIfcx(`, `parseFederatedIfcx(`,
  * `parseIfcxViewerModel(`. Each row carries the file's reviewed call count: a
  * new call in a listed file fails the same way, and a count above the file's
- * real calls is stale and fails too, so the list only shrinks.
+ * real calls is stale and fails too, so a count drops only by editing its row.
  *
  * Stated holes: it cannot tell a load from a non-load parse, which is why the
- * list carries a reviewed reason per file; and the decoders of other formats
+ * list carries a reviewed reason per file; a call swapped for another in the
+ * same file keeps the count and passes; and the decoders of other formats
  * (LandXML, DXF, 3DM, point clouds, GLB) are not entry points here.
  */
 

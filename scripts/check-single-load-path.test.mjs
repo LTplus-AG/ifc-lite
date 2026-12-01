@@ -77,7 +77,7 @@ test('#12216 calls must equal the reviewed count: a new file or an extra call fa
       'apps/viewer/src/hooks/useIfcFederation.ts: 2 call(s), 1 reviewed (4: new IfcParser(, 9: new IfcParser()',
       'apps/viewer/src/lib/new-pipeline.ts: 1 call(s), 0 reviewed (3: new IfcParser()',
     ],
-    stale: ['apps/viewer/src/lib/shrunk.ts: 1 call(s), row says 2', 'apps/viewer/src/lib/gone.ts: 0 call(s), row says 1'],
+    stale: ['apps/viewer/src/lib/gone.ts: 0 call(s), row says 1', 'apps/viewer/src/lib/shrunk.ts: 1 call(s), row says 2'],
   });
 });
 

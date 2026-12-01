@@ -39,7 +39,7 @@ export interface ReleasedRecoveryDeps {
 export interface ReleasedSceneRebuildContext {
   readonly device: GPUDevice;
   readonly pipeline: RenderPipeline;
-  /** Model indices that had instanced templates before the loss, less any removed or reshaped away since: restage exactly these. */
+  /** Model indices that had instanced templates before the loss or gained them since (during device init), less any removed or reshaped away since: restage exactly these. */
   readonly instancedModelIndices: ReadonlySet<number>;
   readonly scene: Scene;
   /** False once this recovery is superseded (newer init/destroy, replacement device lost). */
@@ -93,8 +93,9 @@ export async function recoverReleasedScene(
     // Kept before the discard empties the template list: the rebuild restores this membership, as every
     // removal or reshape since has updated it (`released-template-membership.ts`), so it is read back only
     // after the awaits below. An unsuccessful attempt already reset the templates, so a retry keeps the
-    // pre-loss set; a clear() (new content) drops it.
-    keepReleasedMembership(scene, keptReleasedMembership(scene) ?? scene.getInstancedModelIndices());
+    // pre-loss set, plus any template added since (a previous attempt that failed before its reset kept those).
+    // A clear() (new content) drops it.
+    keepReleasedMembership(scene, [...keptReleasedMembership(scene) ?? [], ...scene.getInstancedModelIndices()]);
     scene.discardGpuResourcesForRecovery();
     host.teardown(false);
     host.device = new WebGPUDevice();

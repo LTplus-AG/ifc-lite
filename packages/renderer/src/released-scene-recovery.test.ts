@@ -471,6 +471,26 @@ describe('released recovery retry and device-init templates (deferred from #1221
     assert.equal(cpuRestores(), 1);
   });
 
+  it('a template added during device init survives an attempt that fails before its reset', async () => {
+    const { renderer } = lostReleasedRealScene();
+    const scene = renderer.getScene();
+    scene.addInstancedShard(fakeGpu(), oneTemplateShard(42), 0);
+    const init = renderer['initOnce'];
+    let first = true;
+    renderer['initOnce'] = async (generation: number) => {
+      await init(generation);
+      if (!first) return;
+      first = false;
+      scene.addInstancedShard(fakeGpu(), oneTemplateShard(43), 3); // drained during init...
+      renderer['deviceLossSequence']++; // ...then the replacement device is lost
+    };
+    const seen: number[][] = [];
+    renderer.setReleasedSceneRebuild(async (context) => { seen.push([...context.instancedModelIndices].sort()); return true; });
+    assert.equal((await renderer.recoverDevice()).ok, false, 'the replacement was lost before the reset');
+    assert.equal((await renderer.recoverDevice()).ok, true);
+    assert.deepStrictEqual(seen, [[0, 3]], 'the retry restages model 3');
+  });
+
   it('templates added while the replacement device initializes are restaged, on the first attempt and on a retry', async () => {
     const { renderer } = lostReleasedRealScene();
     const scene = renderer.getScene();

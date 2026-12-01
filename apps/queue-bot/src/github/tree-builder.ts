@@ -5,16 +5,26 @@
 /**
  * Builds a queue test ref (build plan D-3, implementation plan §3.3).
  *
- * The ref starts at the base sha. Each entry is applied with
- * `POST /repos/{o}/{r}/merges` (base = the build ref, head = the PR head sha),
- * which leaves a two-parent merge commit on the ref. That commit's tree is
- * then re-committed as a squash with the previous tip as its single parent,
- * and the ref is force-moved onto it. So the final ref is linear, one squash
- * commit per PR, and every intermediate tree is recorded: the merge step later
- * requires each new `main` tree to equal the tree recorded here.
+ * The batch is built on a staging ref, `<stagingPrefix><batchId>` (default
+ * `queue-build/main/`), starting at the base sha. Each entry is applied with
+ * `POST /repos/{o}/{r}/merges` (base = the staging ref, head = the PR head
+ * sha), which leaves a two-parent merge commit on the ref. That commit's tree
+ * is then re-committed as a squash with the previous tip as its single
+ * parent, and the staging ref is force-moved onto it. So the result is
+ * linear, one squash commit per PR, and every intermediate tree is recorded:
+ * the merge step later requires each new `main` tree to equal the tree
+ * recorded here.
  *
  * A 409 from the merges API means the PR conflicts with the PRs ahead of it;
  * that entry is returned as `conflict` and the build continues without it.
+ *
+ * Publishing: only when the batch is finished, and only if at least one entry
+ * was applied, is the test ref `<refPrefix><batchId>` (default `queue/main/`)
+ * created, once, at the final tip; then the staging ref is deleted. CI runs on
+ * `queue/**` only, so a batch of N PRs gives one push instead of 2N, and no
+ * intermediate commit is ever written under the test prefix. Both namespaces
+ * are ruleset-protected (only the queue bot may write them): the staging
+ * merge commits feed the recorded trees.
  */
 
 import { buildSquashMessage, type RepoRef } from './commit-message.js';
@@ -22,6 +32,7 @@ import type { GitHubClient } from './client.js';
 import { GitHubApiError } from './errors.js';
 
 export const DEFAULT_QUEUE_REF_PREFIX = 'queue/main/';
+export const DEFAULT_STAGING_REF_PREFIX = 'queue-build/main/';
 
 export interface BatchEntryInput {
   pr: number;
@@ -36,13 +47,12 @@ export interface BuildBatchInput {
   batchId: string;
   baseSha: string;
   entries: readonly BatchEntryInput[];
-  /** Prefix of the final test ref (default `queue/main/`). */
+  /** Prefix of the published test ref CI runs on (default `queue/main/`). */
   refPrefix?: string;
   /**
-   * Optional prefix for a staging ref the commits are built on. When set, the
-   * final ref is created once, at the finished tip, so CI sees one push
-   * instead of two per entry. The staging ref must be as write-protected as
-   * the final one (its merge commits feed the recorded trees).
+   * Prefix of the staging ref the commits are built on (default
+   * `queue-build/main/`). Must not overlap `refPrefix`, and must be as
+   * write-protected as it.
    */
   stagingPrefix?: string;
 }
@@ -55,8 +65,10 @@ export type EntryResult =
 
 export interface BatchRecord {
   batchId: string;
-  /** Branch name of the test ref, without `refs/heads/`. */
+  /** Branch name of the published test ref, without `refs/heads/`. */
   ref: string;
+  /** Branch name of the staging ref the batch was built on. */
+  stagingRef: string;
   baseSha: string;
   baseTree: string;
   tipSha: string;
@@ -64,7 +76,23 @@ export interface BatchRecord {
   entries: EntryResult[];
 }
 
-/** A failure part-way through; `partial` says what was built so the caller can delete it. */
+/**
+ * Outcome of a completed build (a failure part-way throws `TreeBuildError`):
+ *
+ * - `published`: `record.ref` exists at `record.tipSha`. `stagingLeft` names
+ *   the staging ref if deleting it failed (harmless; sweep it later).
+ * - `nothingApplied`: every entry conflicted or was already contained. No test
+ *   ref was created and the staging ref was deleted (`stagingLeft` if not).
+ * - `publishFailed`: creating the test ref failed. Nothing was deleted: the
+ *   staging ref still holds the finished tip, so the caller retries with
+ *   `publishBatch(client, repo, record)` (no rebuild needed).
+ */
+export type BuildBatchResult =
+  | { kind: 'published'; record: BatchRecord; stagingLeft?: string }
+  | { kind: 'nothingApplied'; record: BatchRecord; stagingLeft?: string }
+  | { kind: 'publishFailed'; record: BatchRecord; message: string };
+
+/** A failure part-way; `partial` says what was built so the caller can delete it. */
 export class TreeBuildError extends Error {
   readonly partial: BatchRecord;
   readonly refsCreated: readonly string[];
@@ -100,21 +128,30 @@ function repoPath(repo: RepoRef): string {
   return `/repos/${repo.owner}/${repo.repo}`;
 }
 
-export async function buildBatch(client: GitHubClient, input: BuildBatchInput): Promise<BatchRecord> {
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+export async function buildBatch(client: GitHubClient, input: BuildBatchInput): Promise<BuildBatchResult> {
   const refPrefix = input.refPrefix ?? DEFAULT_QUEUE_REF_PREFIX;
+  const stagingPrefix = input.stagingPrefix ?? DEFAULT_STAGING_REF_PREFIX;
   assertRefPrefix(refPrefix);
-  if (input.stagingPrefix !== undefined) assertRefPrefix(input.stagingPrefix);
+  assertRefPrefix(stagingPrefix);
+  // Overlapping prefixes would put staging commits where CI runs (or the reverse).
+  if (refPrefix.startsWith(stagingPrefix) || stagingPrefix.startsWith(refPrefix)) {
+    throw new Error(`staging prefix "${stagingPrefix}" overlaps ref prefix "${refPrefix}"`);
+  }
   if (!SAFE_REF_COMPONENT.test(input.batchId)) throw new Error(`invalid batch id "${input.batchId}"`);
   if (input.entries.length === 0) throw new Error('a batch needs at least one entry');
 
   const base = repoPath(input.repo);
-  const ref = `${refPrefix}${input.batchId}`;
-  const buildRef = input.stagingPrefix !== undefined ? `${input.stagingPrefix}${input.batchId}` : ref;
+  const stagingRef = `${stagingPrefix}${input.batchId}`;
 
   const baseCommit = await client.get<GitCommit>(`${base}/git/commits/${input.baseSha}`);
   const record: BatchRecord = {
     batchId: input.batchId,
-    ref,
+    ref: `${refPrefix}${input.batchId}`,
+    stagingRef,
     baseSha: input.baseSha,
     baseTree: baseCommit.data.tree.sha,
     tipSha: input.baseSha,
@@ -124,31 +161,64 @@ export async function buildBatch(client: GitHubClient, input: BuildBatchInput): 
   const refsCreated: string[] = [];
 
   try {
-    await client.post(`${base}/git/refs`, { ref: `refs/heads/${buildRef}`, sha: input.baseSha });
-    refsCreated.push(buildRef);
+    await client.post(`${base}/git/refs`, { ref: `refs/heads/${stagingRef}`, sha: input.baseSha });
+    refsCreated.push(stagingRef);
   } catch (error) {
-    throw new TreeBuildError(`could not create ${buildRef}`, record, refsCreated, error);
+    throw new TreeBuildError(`could not create ${stagingRef}`, record, refsCreated, error);
   }
 
   for (const entry of input.entries) {
     try {
-      record.entries.push(await applyEntry(client, base, buildRef, record, entry));
+      record.entries.push(await applyEntry(client, base, stagingRef, record, entry));
     } catch (error) {
-      throw new TreeBuildError(`could not apply #${entry.pr} to ${buildRef}`, record, refsCreated, error);
+      throw new TreeBuildError(`could not apply #${entry.pr} to ${stagingRef}`, record, refsCreated, error);
     }
   }
 
-  if (buildRef !== ref) {
-    try {
-      await client.post(`${base}/git/refs`, { ref: `refs/heads/${ref}`, sha: record.tipSha });
-      refsCreated.push(ref);
-      await client.delete(`${base}/git/refs/heads/${buildRef}`);
-      refsCreated.splice(refsCreated.indexOf(buildRef), 1);
-    } catch (error) {
-      throw new TreeBuildError(`could not publish ${ref}`, record, refsCreated, error);
+  if (!record.entries.some((e) => e.status === 'applied')) {
+    const stagingLeft = (await tryDelete(client, input.repo, stagingRef)) ? undefined : stagingRef;
+    return stagingLeft === undefined ? { kind: 'nothingApplied', record } : { kind: 'nothingApplied', record, stagingLeft };
+  }
+  return publishBatch(client, input.repo, record);
+}
+
+/**
+ * Publishes a finished batch: creates `record.ref` at `record.tipSha` (the
+ * one write under the test prefix), then deletes `record.stagingRef`. If the
+ * creation fails nothing is deleted and `publishFailed` is returned; calling
+ * this again with the same record is the retry. A test ref that already
+ * points at the tip (an earlier attempt landed but its answer was lost)
+ * counts as published.
+ */
+export async function publishBatch(client: GitHubClient, repo: RepoRef, record: BatchRecord): Promise<BuildBatchResult> {
+  const base = repoPath(repo);
+  try {
+    await client.post(`${base}/git/refs`, { ref: `refs/heads/${record.ref}`, sha: record.tipSha });
+  } catch (error) {
+    if (!(await refIsAt(client, base, record.ref, record.tipSha))) {
+      return { kind: 'publishFailed', record, message: `could not publish ${record.ref}: ${errorMessage(error)}` };
     }
   }
-  return record;
+  const stagingLeft = (await tryDelete(client, repo, record.stagingRef)) ? undefined : record.stagingRef;
+  return stagingLeft === undefined ? { kind: 'published', record } : { kind: 'published', record, stagingLeft };
+}
+
+async function refIsAt(client: GitHubClient, base: string, name: string, sha: string): Promise<boolean> {
+  try {
+    const ref = await client.get<{ object: { sha: string } }>(`${base}/git/ref/heads/${name}`, { cache: false });
+    return ref.data.object.sha === sha;
+  } catch {
+    return false;
+  }
+}
+
+async function tryDelete(client: GitHubClient, repo: RepoRef, name: string): Promise<boolean> {
+  try {
+    await deleteBranchRef(client, repo, name);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 async function applyEntry(

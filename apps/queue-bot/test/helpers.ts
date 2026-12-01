@@ -53,6 +53,7 @@ export function pr(number: number, over: Partial<PrState> = {}): PrState {
     unresolvedThreads: 0,
     reviewPostedAtHead: true,
     changesFiles: ['packages/x/src/index.ts'],
+    workflowApproval: null,
     ...over,
   };
 }

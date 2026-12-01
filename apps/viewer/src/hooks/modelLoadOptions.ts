@@ -42,6 +42,8 @@ export interface ModelLoadOptions {
   onGaussianLoadSettled?: (outcome: GaussianLoadOutcome) => void;
   /** THIS load's user-visible failure message; the store's `error` may belong to another load by the time the caller reads it. */
   onLoadError?: (message: string) => void;
+  /** Internal: the supersession watch of the work that started this load, which it and its resource retry do not abort (a scene restore). */
+  supersessionExempt?: AbortSignal;
   /** Internal: the scene a failed primary replacement reopens, carried by its resource retry (ingest/primaryReplacement.ts). */
   replacedScene?: import('./ingest/primaryReplacement.js').ReplacedScene;
   /** Internal: load with the exact kernel whatever the setting (a reopened model keeps the kernel it loaded with). */

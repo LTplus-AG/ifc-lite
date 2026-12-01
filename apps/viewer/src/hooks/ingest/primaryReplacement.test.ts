@@ -137,3 +137,47 @@ it('an unrelated report offered while the scene reopens stays (#12218 review)', 
   assert.equal(await restoreOffering({ errorCode: 'case-l', sourceFile: new File(['x'], 'broken.ply') }, () => null,
     { after: async () => { await Promise.resolve(); offerErrorReport(afterSuppressed, true); } }), afterSuppressed);
 });
+
+/**
+ * A failed primary over a two-model scene whose primary reopen starts another primary load meanwhile:
+ * its resource retry (which inherits the reopen's options) or a newer primary the user opened. Returns
+ * the reopened ids and the error card after the restore.
+ */
+async function restoreWithPrimaryStartedDuringReopen(other: 'retry' | 'failed retry' | 'newer' | 'newer, same id, finished') {
+  const store = useViewerStore.getState();
+  store.clearAllModels();
+  store.setError('the new file could not be read');
+  store.addModel({ ...landXml({ linearUnit: 'meter', assumed: false }), id: 'replacement', loadState: 'error' } as unknown as FederatedModel);
+  const primary = landXml({ linearUnit: 'meter', assumed: false });
+  const federated = { ...landXml({ linearUnit: 'meter', assumed: false }), id: 'site', idOffset: 1000, sourceFile: new File(['<LandXML/>'], 'site.xml') } as unknown as FederatedModel;
+  const scene = captureReplacedScene(new Map([['terrain', primary], ['site', federated]]));
+  const reopened: string[] = [];
+  let release = () => {};
+  const restore = planReplacedSceneRestore(scene, { initialized: true, current: true, cancelled: false, modelId: 'replacement', file: undefined },
+    async (source, target, options) => {
+      reopened.push(target.modelId);
+      if (target.kind !== 'primary') return;
+      const state = useViewerStore.getState();
+      state.setError(null); // the reopen's reset
+      const retry = other.includes('retry');
+      const releaseOther = installModelLoadCanceller('primary', () => {}, undefined, undefined, undefined, true, retry ? options.supersessionExempt : undefined);
+      releaseOther.commit(); // the load is admitted and replaces the scene
+      if (other === 'newer') { release = releaseOther; return; } // still loading
+      releaseOther();
+      if (other === 'failed retry') state.setError('the retry ran out of memory too');
+      else state.addModel(landXml({ linearUnit: 'meter', assumed: false }));
+    });
+  try {
+    await restore!();
+    return { reopened, error: useViewerStore.getState().error };
+  } finally { release(); store.setError(null); store.clearAllModels(); }
+}
+
+it('a resource retry of the reopened primary does not stop the restore; a newer primary does (#12218 review)', async () => {
+  assert.deepEqual(await restoreWithPrimaryStartedDuringReopen('retry'), { reopened: ['terrain', 'site'], error: 'the new file could not be read' });
+  assert.deepEqual(await restoreWithPrimaryStartedDuringReopen('failed retry'), { reopened: ['terrain'], error: 'the new file could not be read' },
+    'a failed retry: no federated model without the primary, and the original failure back on the card');
+  assert.deepEqual((await restoreWithPrimaryStartedDuringReopen('newer')).reopened, ['terrain']);
+  assert.deepEqual(await restoreWithPrimaryStartedDuringReopen('newer, same id, finished'), { reopened: ['terrain'], error: null },
+    'a newer primary that reused the id and finished is not mistaken for the retry');
+});

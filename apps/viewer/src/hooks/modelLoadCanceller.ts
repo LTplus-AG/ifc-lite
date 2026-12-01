@@ -163,6 +163,8 @@ export function installModelLoadCanceller(
   activity?: LoadActivity,
   replacementCommitted: () => boolean = () => true,
   deferPrimarySupersession = false,
+  /** A supersession watch this load does not abort: the watch of the work that started it (ModelLoadOptions.supersessionExempt). */
+  exempt?: AbortSignal,
 ): (() => void) & { commit(): void } {
   const store = getViewerStoreApi();
   const supersededLoads = new Set(pendingLoads.keys());
@@ -243,7 +245,7 @@ export function installModelLoadCanceller(
     committed = true;
     pendingAdmissions.delete(abandon);
     for (const [watch, scope] of [...supersessionWatches]) {
-      if ((scope === 'primary' && kind !== 'primary') || (deferPrimarySupersession && !supersededWatches.has(watch))) continue;
+      if ((scope === 'primary' && kind !== 'primary') || (deferPrimarySupersession && !supersededWatches.has(watch)) || watch.signal === exempt) continue;
       supersessionWatches.delete(watch); watch.abort();
     }
     if (kind === 'primary') for (const previous of [...supersededLoads]) previous();

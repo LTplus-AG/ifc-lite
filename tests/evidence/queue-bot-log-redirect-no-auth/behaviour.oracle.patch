@@ -1,0 +1,13 @@
+diff --git b/apps/queue-bot/src/github/job-logs.ts a/apps/queue-bot/src/github/job-logs.ts
+index b45bd31d11..33f5b00a3a 100644
+--- b/apps/queue-bot/src/github/job-logs.ts
++++ a/apps/queue-bot/src/github/job-logs.ts
+@@ -252,7 +252,7 @@ function isQuotaError(error: unknown): boolean {
+  */
+ export function fetchSigned(client: GitHubClient, url: string, headers: Record<string, string> = {}): Promise<Response> {
+   if (new URL(url).hostname.endsWith('api.github.com')) throw new Error('fetchSigned is for signed download links, not the API');
+-  return client.getManualRedirect(url);
++  return client.rawFetch(url, { method: 'GET', redirect: 'follow', headers });
+ }
+ 
+ function messageOf(error: unknown): string {

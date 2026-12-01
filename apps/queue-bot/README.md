@@ -120,15 +120,17 @@ Each signature is a case-insensitive regex. It is tested against `"<job>:<failed
 |---|---|
 | `infra` | An `infra_signatures` match, a failure in one of the `setup_steps`, or `cancelled` with no failed step |
 | `flake-suspect` | A `flake_signatures` match |
-| `pr` | A named step failed and nothing points at the runner (a `flake-suspect` instead when `failure.rerun_unclassified_once` is on) |
-| `unknown` | Everything else, for example `timed_out`, or a failure with no step information |
+| `pr` | A named step failed, its log excerpt was read, and nothing points at the runner (a `flake-suspect` instead when `failure.rerun_unclassified_once` is on) |
+| `unknown` | Everything else, for example `timed_out`, a failure with no step information, or a failed job whose log excerpt could not be read and whose job/step name matched no signature |
+
+**A missing excerpt is never evidence.** When a failed job's log could not be downloaded (or was not read because the tick's allowance of 3 excerpts ran out), only the `"<job>:<failed step>"` haystack is matched. If no signature matches there, the job is `unknown` (rule `no log excerpt (<stage> <status>)…`) and goes to the `classify_unknown` decision. It is never `pr` by the catch-all, nor a flake suspect through `rerun_unclassified_once`: on the live sandbox (run 46701751253) an exit-137 OOM kill was ejected as `pr` because its excerpt had silently failed to download.
 
 For a whole batch, the strongest class across its failed jobs wins, in this order: `pr`, then `unknown`, then `flake-suspect`, then `infra`. A batch is therefore `infra` only when every failure is infra.
 The failure policy that acts on these classes is C-5, below.
 
 ### Failure policy (C-5)
 
-`src/core/plan-failure.ts` runs when a required check on a batch tip is red. The reader fetches a log excerpt for the failed jobs, required jobs first (`src/github/job-logs.ts`: 40 lines from 10 above the first failure marker). The batch is then classified and:
+`src/core/plan-failure.ts` runs when a required check on a batch tip is red. The reader fetches a log excerpt for the failed jobs, required jobs first (`src/github/job-logs.ts`: 40 lines from 10 above the first failure marker, then the log's last 12 lines, where the runner's `##[error]Process completed with exit code N.` sits). The batch is then classified and:
 
 | Class | What happens |
 |---|---|
@@ -138,6 +140,8 @@ The failure policy that acts on these classes is C-5, below.
 | `pr` | Eject the culprit with evidence; batches above are rebuilt without it. |
 
 Each failed run attempt is acted on once: `BatchMemory.failures` records the action under `<runId>#<attempt>`, so the same red attempt read on the next tick, before GitHub shows the rerun, changes nothing. `BatchMemory.reruns` holds the runs already rerun. Both are optional, so older stored memory loads.
+
+**Job-log download.** `GET /repos/{o}/{r}/actions/jobs/{id}/logs` needs the App's `actions: read` (the App has `actions: write`, which includes it), takes `Accept: application/vnd.github+json` (GitHub answers `text/plain` with 415, which is how every excerpt was lost on the sandbox) and answers 302 to a signed blob URL valid for one minute. The reader asks with `redirect: 'manual'`, then fetches the `Location` with no `Authorization` and no GitHub headers; a direct 200 body is read too. It keeps the first 1 MiB and the last 64 KiB, stops reading after 8 MiB and then fetches the real end with a `Range` request. A failure is kept with its stage (`logs-request`, `redirect`, `blob-fetch`, `parse`) and HTTP status in the job's `logError`; that and the first marker line (`logMarker`, trimmed and scrubbed of tokens, signed-URL signatures and emails) are written to `ci_runs.jobs_json`, and the stage appears in the classification rule recorded with the decision.
 
 **`failure.rerun_unclassified_once`** (optional, default `false`). The live sandbox run found that a job failing on attempt 1 only was ejected: the sandbox CI mirror's `flake` mode prints `::error::simulated flake …` in a generic `run:` step, which no general rule can tell from a real test failure without overfitting to the sandbox. With the switch on, a failure that only the catch-all rule calls `pr` (a named step failed, no signature matched) is a flake suspect, so it is rerun once and ejected if it fails again. ifc-lite keeps it off, so a real failure still ejects on its first red attempt; the sandbox policy turns it on.
 

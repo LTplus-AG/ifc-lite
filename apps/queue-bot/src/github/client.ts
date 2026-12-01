@@ -287,6 +287,54 @@ export class GitHubClient {
     }
   }
 
+  /**
+   * One GET that does not follow redirects and does not read the body, for
+   * downloads that answer 302 to signed storage (job logs). It spends one
+   * request of the tick budget and honours the primary-quota block, but is
+   * never cached or retried: a failed download is reported, not repeated.
+   * The caller owns the body. A rate-limit answer still throws.
+   */
+  async getManualRedirect(path: string): Promise<Response> {
+    const url = this.buildUrl(path, undefined);
+    const displayPath = url.startsWith(this.apiBase) ? url.slice(this.apiBase.length) : url;
+    await this.waitForPrimaryQuota('GET', displayPath, false);
+    if (this.spent >= this.budget) throw new BudgetExceededError(this.budget, 'GET', displayPath);
+    const token = await this.accessToken();
+    this.spent++;
+    this.counters.sent++;
+    let res: Response;
+    try {
+      res = await this.fetchImpl(url, {
+        method: 'GET',
+        redirect: 'manual',
+        headers: {
+          accept: 'application/vnd.github+json',
+          authorization: `Bearer ${token}`,
+          'user-agent': this.userAgent,
+          'x-github-api-version': API_VERSION,
+        },
+      });
+    } catch (error) {
+      throw new GitHubTransportError('GET', displayPath, error);
+    }
+    this.recordQuota(res.headers);
+    if (res.status === 401 && this.auth.kind === 'app') this.cachedToken = undefined;
+    if (res.status === 403 || res.status === 429) {
+      const text = await res.clone().text();
+      const limit = rateLimitSignal(res, parseJson(text), this.now(), 0);
+      if (limit) {
+        if (limit.kind === 'primary') this.primaryBlockedUntil = Math.max(this.primaryBlockedUntil, this.now() + limit.waitMs);
+        throw new RateLimitError({ kind: limit.kind, retryAfterMs: limit.waitMs, method: 'GET', path: displayPath });
+      }
+    }
+    return res;
+  }
+
+  /** The injected fetch, for signed download links that must go out with no credentials (job-logs.ts). */
+  get rawFetch(): typeof fetch {
+    return this.fetchImpl;
+  }
+
   private async waitForPrimaryQuota(method: string, path: string, retry: boolean): Promise<void> {
     const waitMs = this.primaryBlockedUntil - this.now();
     if (waitMs <= 0) return;

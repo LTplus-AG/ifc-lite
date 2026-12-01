@@ -1,0 +1,18 @@
+# #12216 viewer production files reviewed to call an IFC/IFCX parser entry point.
+# Gate: scripts/check-single-load-path.mjs. Row format: <path>  # <reason>.
+# A model load goes through useIfcLoader.loadFile(file, target). A row here is
+# either that path or a parse that publishes no model. A row stays only while
+# the file still calls a parser entry point; the gate fails on a stale row.
+apps/viewer/src/hooks/useIfcLoader.ts  # loadFile itself: main-thread and worker STEP parse, IFCX branch
+apps/viewer/src/hooks/ingest/viewerModelIngest.ts  # parseIfcxViewerModel, the IFCX parse loadFile's IFCX branch calls
+apps/viewer/src/hooks/useIfcFederation.ts  # KNOWN SECOND PIPELINE: federated IFCX layer composition publishes models without loadFile (#12217)
+apps/viewer/src/store/slices/collabSlice.ts  # collab room: parses IFCX snapshots of the CRDT (owner geometry seed, recipient rebuild), not a file load
+apps/viewer/src/lib/collab/room-step-source.ts  # parses the room's portable STEP blob to bind symbolic rows onto the rebuilt room model; publishes no model
+apps/viewer/src/lib/collab/share-scope.ts  # re-parses the effective exported STEP of an edited model to seed the room; publishes no model
+apps/viewer/src/lib/actions/new-ifc-file.ts  # verifies a generated scaffold; the load itself is dispatched to loadFile via the load-file event
+apps/viewer/src/lib/effective-ifc-store.ts  # re-parses an export of the live mutation view for material queries; publishes no model
+apps/viewer/src/lib/appearance/query-scope.ts  # parses an exported effective IFC snapshot to evaluate an appearance filter; publishes no model
+apps/viewer/src/lib/export/section-export.tsx  # re-parses section-cropped STEP as merge-export input; publishes no model
+apps/viewer/src/components/mcp/playground-dispatcher.ts  # MCP playground route: headless BimContext, never enters the viewer store
+apps/viewer/src/components/mcp/playground-geometry-source.ts  # MCP playground route: re-parses edited bytes for its own mesher, never enters the viewer store
+apps/viewer/src/workers/idsValidation.worker.ts  # IDS validation worker parses its own copy of a loaded model's source; publishes no model

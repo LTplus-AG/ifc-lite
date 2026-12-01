@@ -268,10 +268,14 @@ describe('clash --csv writes every clash as one table row with both GlobalIds (#
     try {
       const source = buildScatteredClashModel();
       await writeFile(modelPath, source);
-      // The input path was forgotten: `--csv` swallows model.ifc as its value
-      // and the positional scan then finds the same path as the input.
+      // The input path was forgotten: `--csv` takes model.ifc as its value, and
+      // the positional scan skips flag values, so there is no input at all.
       await expect(
         execFileAsync(process.execPath, [CLI_ENTRY, 'clash', '--csv', modelPath], { timeout: 120_000 }),
+      ).rejects.toMatchObject({ stderr: expect.stringContaining('Usage: ifc-lite clash <file.ifc>') });
+      // The same path given as both input and output is still refused.
+      await expect(
+        execFileAsync(process.execPath, [CLI_ENTRY, 'clash', modelPath, '--csv', modelPath], { timeout: 120_000 }),
       ).rejects.toMatchObject({ stderr: expect.stringContaining('is the input model') });
       expect(await readFile(modelPath, 'utf8')).toBe(source);
     } finally {

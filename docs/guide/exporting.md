@@ -1221,8 +1221,8 @@ versions claimed the vertical EPSG:5720.
 
 #### Reading the EPSG code
 
-CityJSON, the GeoParquet footprints and the LandXML terrain export read the code with one
-resolver. Each of these states a code:
+CityJSON and the GeoParquet footprints read the code with one resolver. Each of these states a
+code:
 
 | Where | Example |
 |---|---|
@@ -1235,24 +1235,24 @@ resolver. Each of these states a code:
 | The top-level `ID` or `AUTHORITY` of an IFC4X3 `IfcWellKnownText` projected CRS | `PROJCRS[…,ID["EPSG",2056]]` |
 
 The `IfcProjectedCRS` must still have a `Name`, whichever place states the code. An IFC4X3 CRS defined
-only by an `IfcWellKnownText` is refused by the LandXML terrain export (`TERRAIN_REFUSED`) and leaves
-CityJSON and the GeoParquet footprints in local coordinates.
+only by an `IfcWellKnownText` leaves CityJSON and the GeoParquet footprints in local coordinates.
 
 A code spelled in `Name` (an EPSG identifier, URN or URL) wins: if another place states a
 different one, for example `Name 'EPSG:2056'` with `MapProjection 'EPSG'` and `MapZone '21781'`,
-EPSG:2056 is claimed, and CityJSON and the GeoParquet footprints warn with the other code and where
-it was read (the LandXML export has no warnings; its `epsgCode` rule is below). Without one, every
+EPSG:2056 is claimed, and a warning names the other code and where it was read. Without one, every
 place that states a code must state the same one; if two disagree, for example `MapProjection
 'EPSG'` with `MapZone '2056'` and an `IfcWellKnownText` saying 21781, no CRS is claimed and the
 warning names both. A label that is
 none of the above, such as `NC83` on its own, is not looked up, and a UTM zone with no hemisphere,
 a latitude band (`32U`) or another datum (`NAD83(2011)`) states nothing. When the code is not
-spelled out in `Name`, CityJSON and GeoParquet warn with where it was read. LandXML has no warnings:
-it writes `epsgCode` when every selected terrain's CRS resolves to the same non-compound code, and
-otherwise omits it without saying why. Which terrains it accepts together is unchanged: one `Name` and
-datum pair. A
+spelled out in `Name`, a warning says where it was read. A
 `Description` or `MapZone` counts only when its whole value is an identifier; a remark such as
 `Converted from urn:ogc:def:crs:EPSG::21781` is not a claim.
+
+The [LandXML terrain export](#landxml-terrain-export) does not use this resolver: it writes
+`epsgCode` only when the `Name` is exactly `EPSG:<n>`. Importing LandXML names the IFC CRS
+`EPSG:<epsgCode>`, so a code read from anywhere else would rename a CRS such as `CH1903+ / LV95` on a
+LandXML round trip.
 
 Without a resolvable conversion (none, several, a CRS that states no EPSG code or conflicting ones, a unit that
 cannot be converted exactly) the model is written in local IFC world coordinates in metres, Z up,

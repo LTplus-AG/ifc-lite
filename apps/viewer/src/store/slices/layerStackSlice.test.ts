@@ -42,7 +42,7 @@ describe('LayerStackSlice (#1717)', () => {
   it('setLayerStack replaces the stack and resets the diff', () => {
     const entry = entryFor(makeFile([{ path: 'wall-1', attributes: { A: 1 } }]), 'l1', 'base.ifcx');
     state.setLayerStackDiff({ layerId: 'stale', diff: { added: [], deleted: [], modified: [] } });
-    state.setLayerStack([entry], new Map([['wall-1', 7]]));
+    state.setLayerStack([entry], new Map([['wall-1', 7]]), 'model');
     assert.strictEqual(state.layerStack.length, 1);
     assert.strictEqual(state.layerStackPathToId?.get('wall-1'), 7);
     assert.strictEqual(state.layerStackDiff, null);
@@ -50,7 +50,7 @@ describe('LayerStackSlice (#1717)', () => {
 
   it('clearLayerStack resets everything including busy', () => {
     const entry = entryFor(makeFile([{ path: 'wall-1' }]), 'l1', 'base.ifcx');
-    state.setLayerStack([entry], null);
+    state.setLayerStack([entry], null, 'model');
     state.setLayerDiffBusy(true);
     state.clearLayerStack();
     assert.deepStrictEqual(state.layerStack, []);

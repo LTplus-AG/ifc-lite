@@ -997,14 +997,14 @@ export function useIfcLoader() {
       // IFCX files must be parsed client-side (server only supports IFC4 STEP)
       if (format === 'ifcx') {
         setProgress({ phase: 'Parsing IFCX (client-side)', percent: 10 });
-        const overlays = options?.ifcxOverlays; // a composed layer stack whose base is this file (#12217)
+        const overlays = target.kind === 'primary' ? options?.ifcxOverlays : undefined; // a composed stack whose base is this file; it replaces the scene, so primary only (#12217)
         try {
           const source = sourceArrayBuffer(buffer, 'source.arrayBuffer');
-          const composed = overlays && await composeIfcxViewerModel([{ buffer: source, name: file.name }, ...overlays], setProgress), result = composed || await parseIfcxViewerModel(source, setProgress);
-          // Stale-guard-after-await sweep: the parse is the only await in this
-          // branch and a newer load (or model removal) may have superseded
-          // this one while it ran. IFCX acquires no renderer/registry resource
-          // before this point, so there is nothing to unwind: write nothing.
+          const composed = overlays ? await composeIfcxViewerModel([{ buffer: source, name: file.name }, ...overlays], setProgress) : null;
+          const result = composed ?? await parseIfcxViewerModel(source, setProgress);
+          // Stale-guard-after-await sweep: a newer load (or model removal) may
+          // have superseded this one during the parse. IFCX acquires no
+          // renderer/registry resource before this point: write nothing.
           if (isStale()) {
             console.warn(`[useIfc] IFCX finalize ABORTED: stale session (mine=${currentSession}, current=${loadSessionRef.current}) — result discarded`);
             return;

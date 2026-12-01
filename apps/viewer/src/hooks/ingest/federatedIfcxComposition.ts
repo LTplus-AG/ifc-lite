@@ -18,20 +18,11 @@ import { useViewerStore } from '../../store/index.js';
 import type { LayerStackEntry } from '../../store/slices/layerStackSlice.js';
 import { ifcxLoadProgress, ifcxViewerPayload, type ViewerModelPayload } from './viewerModelIngest.js';
 
-/**
- * Extended data store type for IFCX (IFC5) files.
- * IFCX uses schemaVersion 'IFC5' and may include federated composition metadata.
- */
+/** The data store of an IFCX (IFC5) model; a composition also keeps its layers' bytes. */
 export interface IfcxDataStore extends IfcDataStore {
   schemaVersion: 'IFC5';
-  /** Federated layer info for re-composition */
-  _federatedLayers?: Array<{ id: string; name: string; enabled: boolean }>;
   /** Original buffers for re-composition when adding overlays */
   _federatedBuffers?: Array<{ buffer: ArrayBuffer; name: string }>;
-  /** Composition statistics */
-  _compositionStats?: { layersUsed: number; inheritanceResolutions: number; crossLayerReferences: number };
-  /** Layer info for display */
-  _layerInfo?: Array<{ id: string; name: string; meshCount: number }>;
 }
 
 export interface ComposedIfcxPayload extends ViewerModelPayload {
@@ -52,11 +43,9 @@ export async function composeIfcxViewerModel(
   const payload = ifcxViewerPayload(result, layers[0].buffer, { allowEmptyGeometry: true });
   // getLayers() is strongest-first.
   const composed = result.layerStack.getLayers();
+  // Retained for re-composition when an overlay is added later.
   Object.assign(payload.dataStore, {
-    _federatedLayers: composed.map(({ id, name, enabled }) => ({ id, name, enabled })),
-    // Retained for re-composition when an overlay is added later.
     _federatedBuffers: layers.map((b) => ({ buffer: b.buffer.slice(0), name: b.name })),
-    _compositionStats: result.compositionStats,
   } satisfies Partial<IfcxDataStore>);
   return { ...payload, layerStack: [...composed].reverse().map((layer) => layerStackEntry(layer)) };
 }

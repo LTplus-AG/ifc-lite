@@ -73,7 +73,7 @@ export interface LayerStackSlice {
   layersPanelVisible: boolean;
 
   setLayersPanelVisible: (visible: boolean) => void;
-  setLayerStack: (entries: LayerStackEntry[], pathToId: Map<string, number> | null, modelId?: string | null) => void;
+  setLayerStack: (entries: LayerStackEntry[], pathToId: Map<string, number> | null, modelId: string) => void;
   clearLayerStack: () => void;
   setLayerStackDiff: (result: LayerStackDiffResult | null) => void;
   setLayerDiffBusy: (busy: boolean) => void;
@@ -91,7 +91,7 @@ export const createLayerStackSlice: StateCreator<LayerStackSlice, [], [], LayerS
 
   setLayersPanelVisible: (visible) => set({ layersPanelVisible: visible }),
 
-  setLayerStack: (entries, pathToId, modelId = null) =>
+  setLayerStack: (entries, pathToId, modelId) =>
     set({ layerStack: entries, layerStackPathToId: pathToId, layerStackModelId: modelId, layerStackDiff: null }),
   clearLayerStack: () =>
     set({ layerStack: [], layerStackPathToId: null, layerStackModelId: null, layerStackDiff: null, layerDiffBusy: false }),

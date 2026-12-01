@@ -453,7 +453,7 @@ The CityJSON mapping, LoD claims and georeferencing rules are in the
 [exporting guide](exporting.md#cityjson-export); the GeoParquet columns and CRS
 handling in [GeoParquet footprints](exporting.md#geoparquet-footprints-native-export).
 The GeoParquet export prints the CRS (or a warning when the model is not
-georeferenced) on stderr; `geo.crs` in the file stays `null`.
+georeferenced) on stderr; the file's `geo.columns.Footprint.crs` stays `null`.
 
 #### Rhino export options
 

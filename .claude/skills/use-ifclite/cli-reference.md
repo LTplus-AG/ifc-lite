@@ -105,7 +105,7 @@ the whole model: they ignore `--type`, `--where`, `--storey` and `--limit`.
 `geoparquet` writes a GeoParquet 1.1 file (requires `--out`): one row per entity
 with its plan footprint as WKB (`Footprint`, primary geometry) and `FootprintBbox`,
 in map coordinates when the model's `IfcMapConversion` resolves to an EPSG CRS, else
-IFC world metres. The CRS is printed on stderr, not written into `geo.crs`:
+IFC world metres. The CRS is printed on stderr; `geo.columns.Footprint.crs` in the file stays `null`:
 
 ```bash
 ifc-lite export model.ifc --format geoparquet --out footprints.parquet

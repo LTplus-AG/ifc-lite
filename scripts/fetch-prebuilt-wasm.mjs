@@ -127,12 +127,24 @@ const pkgDir = join(extractDir, 'package/pkg');
 // BEFORE installing anything: a stale bundle is never left behind for the
 // "already present" early exit to accept, and under --force the previously
 // installed runtime survives a failed fetch.
+// A payload this checkout declares but the published package does not (one
+// added since the last publish) cannot come from npm: skip it, say so, and
+// install the rest rather than nothing.
+const publishedManifest = join(extractDir, 'package/package.json');
+const publishedExports = existsSync(publishedManifest)
+  ? JSON.parse(readFileSync(publishedManifest, 'utf8')).exports ?? {}
+  : null;
+const fetchable = publishedExports ? payloads.filter((p) => publishedExports[p.exportKey]) : payloads;
+for (const payload of payloads.filter((p) => !fetchable.includes(p))) {
+  console.warn(`Warning: ${tarball} does not publish ${payload.exportKey} yet; ${payload.dir} is not installed. ` +
+    'Build from source (pnpm build:wasm) to use it.');
+}
 let fetchedParity, runtimeFiles;
 const fetchedPayloads = [];
 try {
   runtimeFiles = wasmRuntimeAssets(pkgDir);
   fetchedParity = parityAgainstCommittedDts(readFileSync(join(pkgDir, 'ifc-lite.js'), 'utf8'));
-  for (const payload of payloads) {
+  for (const payload of fetchable) {
     const source = join(extractDir, 'package', payload.dir);
     fetchedPayloads.push({ payload, source, ...checkedPayloadRuntime(payload, source) });
   }

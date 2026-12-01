@@ -31,7 +31,7 @@ const JS_STALE = 'export class A {}\nexport function f() {}\nasync function init
 const JS_AHEAD = JS_OK + 'export function brandNew() {}\n';
 
 /** Build a fake checkout; `published` is the js the stub npm will serve (or null for no stub). */
-function makeCheckout({ installedJs, published, installedAssets = {}, publishedAssets = {} }) {
+function makeCheckout({ installedJs, published, installedAssets = {}, publishedAssets = {}, exports, publishedManifest }) {
   const root = mkdtempSync(join(tmpdir(), 'fetch-wasm-'));
   roots.push(root);
   mkdirSync(join(root, 'node_modules'), { recursive: true });
@@ -42,7 +42,7 @@ function makeCheckout({ installedJs, published, installedAssets = {}, publishedA
   cpSync(join(here, 'lib'), join(root, 'scripts/lib'), { recursive: true });
   mkdirSync(join(root, 'packages/wasm/pkg'), { recursive: true });
   writeFileSync(join(root, 'packages/wasm/package.json'), JSON.stringify({ name: '@ifc-lite/wasm', version: '1.2.3',
-    files: JSON.parse(readFileSync(join(here, '../packages/wasm/package.json'), 'utf8')).files }));
+    files: JSON.parse(readFileSync(join(here, '../packages/wasm/package.json'), 'utf8')).files, exports }));
   writeFileSync(join(root, 'packages/wasm/pkg/ifc-lite.d.ts'), DTS);
   writeFileSync(join(root, 'packages/wasm/pkg/.gitignore'), '*\n');
   if (installedJs !== undefined) {
@@ -65,6 +65,7 @@ function makeCheckout({ installedJs, published, installedAssets = {}, publishedA
     assets(src, publishedAssets);
     writeFileSync(join(src, 'ifc-lite_bg.wasm'), 'PUBLISHED-WASM');
     writeFileSync(join(src, 'ifc-lite.d.ts'), 'export function publishedDtsMustNotBeInstalled(): void;\n');
+    if (publishedManifest) writeFileSync(join(root, 'published/package/package.json'), JSON.stringify(publishedManifest));
   }
   writeFileSync(
     join(bin, 'npm'),
@@ -95,6 +96,16 @@ test('#6945 an already-installed runtime that lacks a declared export fails and 
   assert.match(r.stderr, /--force/);
   assert.equal(read(root, 'ifc-lite.js'), JS_STALE);
   assert.equal(read(root, 'ifc-lite_bg.wasm'), 'INSTALLED-WASM');
+});
+
+test('a payload the published package does not declare yet is skipped with a warning, not a failed install', () => {
+  const root = makeCheckout({ published: JS_OK, exports: { './geoparquet': './pkg-geoparquet/ifc-lite-geoparquet.js' },
+    publishedManifest: { name: '@ifc-lite/wasm', version: '1.2.3', exports: {} } });
+  const r = run(root);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stderr, /does not publish \.\/geoparquet yet/);
+  assert.equal(read(root, 'ifc-lite.js'), JS_OK);
+  assert.equal(existsSync(join(root, 'packages/wasm/pkg-geoparquet')), false);
 });
 
 test('an already-installed runtime that matches the committed d.ts exits 0 without fetching', () => {

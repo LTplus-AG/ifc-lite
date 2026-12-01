@@ -491,7 +491,8 @@ From the CLI, `ifc-lite export model.ifc --format geoparquet --out footprints.pa
 writes the same `Entities` table with these columns as a standalone GeoParquet file
 (no `.bos` around it). The CRS, or the warning saying why there is none, is printed
 on stderr instead of `Metadata.json`; `@ifc-lite/geometry`'s `exportGeoParquet`
-returns it as `crs` and `warnings`.
+returns it as `crs` and `warnings`. Unlike the `.bos`, which keeps null footprints,
+the CLI refuses a model where no element produced a footprint and writes no file.
 
 ## JSON-LD Export
 

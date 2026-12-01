@@ -158,7 +158,8 @@ function resolveLayout(json: Json, splats: Array<{ mesh: number; primitive: Json
   bin: { start: number; length: number } | undefined): GltfSplatLayout {
   const required = array(json.extensionsRequired, 'extensionsRequired');
   // Before the generic required-extension refusal, so a compressed capture is refused as one, required or not.
-  const spz = SPZ.find(name => required.includes(name) || splats.some(({ primitive }) => {
+  const used = list(json.extensionsUsed);
+  const spz = SPZ.find(name => required.includes(name) || used.includes(name) || splats.some(({ primitive }) => {
     const extension = (primitive.extensions as Json)[KHR_GAUSSIAN_SPLATTING];
     return isObject(extension) && isObject(extension.extensions) && name in extension.extensions;
   }));

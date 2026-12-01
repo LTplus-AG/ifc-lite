@@ -5,6 +5,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
 import { Renderer } from './index.js';
+import type { DecodedInstancedShard } from '@ifc-lite/geometry';
 import type { ReleasedSceneRebuildContext } from './released-scene-recovery.js';
 
 (globalThis as Record<string, unknown>).GPUShaderStage = { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 };
@@ -202,7 +203,9 @@ describe('released scene device recovery (#10264)', () => {
   it('#10937 a direct template removal of model 2 during the awaited shard read: no resurrection, no readiness; the retry restages without it', async () => {
     const { renderer } = lostReleasedRenderer();
     const scene = renderer.getScene() as unknown as { getInstancedModelIndices: () => number[] };
-    scene.getInstancedModelIndices = () => [0, 2];
+    let templates = [0, 2];
+    scene.getInstancedModelIndices = () => templates;
+    renderer['scene']['discardGpuResourcesForRecovery'] = () => { templates = []; }; // as the real discard empties the template list
     const backing = gate();
     const restaged: number[] = [];
     const seen: number[][] = [];
@@ -230,7 +233,9 @@ describe('released scene device recovery (#10264)', () => {
     it(`#10937 a ${change} while the replacement device initializes`, async () => {
       const { renderer } = lostReleasedRenderer();
       const scene = renderer.getScene();
-      (scene as unknown as { getInstancedModelIndices: () => number[] }).getInstancedModelIndices = () => [0, 2];
+      let templates = [0, 2];
+      (scene as unknown as { getInstancedModelIndices: () => number[] }).getInstancedModelIndices = () => templates;
+      renderer['scene']['discardGpuResourcesForRecovery'] = () => { templates = []; }; // as the real discard empties the template list
       const init = renderer['initOnce'];
       const replacement = gate();
       renderer['initOnce'] = async (generation: number) => { await replacement.wait(); return init(generation); };
@@ -367,6 +372,95 @@ describe('released scene device recovery (#10264)', () => {
     renderer.setReleasedSceneRebuild(async () => true);
     renderer.setReleasedSceneRebuild(null);
     assert.deepStrictEqual(await renderer.recoverDevice(), { ok: false, reason: 'cpu-geometry-released' });
+  });
+});
+
+(globalThis as Record<string, unknown>).GPUBufferUsage ??= { COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64 };
+
+/** A fake GPU device for real template uploads. */
+function fakeGpu(): GPUDevice {
+  const buffer = (size = 16) => ({ size, destroy() {} });
+  return {
+    limits: { maxBufferSize: 1 << 30, maxStorageBufferBindingSize: 1 << 30 },
+    createBuffer: (desc: { size: number }) => buffer(desc.size),
+    createBindGroup: () => ({}),
+    queue: { writeBuffer() {} },
+  } as unknown as GPUDevice;
+}
+
+/** One instanced template with one occurrence. */
+function oneTemplateShard(entityId: number): DecodedInstancedShard {
+  return {
+    templates: [{ positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+      indices: new Uint32Array([0, 1, 2]), origin: [0, 0, 0] }],
+    instances: [{ templateIndex: 0, entityId, color: [0.4, 0.5, 0.6, 1], transform: new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]) }],
+    carriesItemIds: false,
+  };
+}
+
+/** The fixture with the scene's own preparation, discard and reset in place of its stubs. */
+function lostReleasedRealScene() {
+  const fixture = lostReleasedRenderer();
+  const scene = fixture.renderer.getScene() as unknown as Record<string, unknown> & { geometryReleased: boolean };
+  for (const stub of ['prepareDeviceRecovery', 'discardGpuResourcesForRecovery', 'resetReleasedForRebuild']) delete scene[stub];
+  scene.geometryReleased = true; // as releaseGeometryData() leaves it
+  let cpuRestores = 0;
+  fixture.renderer['scene']['restoreGpuResourcesAfterRecovery'] = () => { cpuRestores++; }; // an empty scene restores "fine"
+  return { ...fixture, cpuRestores: () => cpuRestores };
+}
+
+describe('released recovery retry and device-init templates (deferred from #12210)', () => {
+  it('a retry after a failed attempt reset the scene rebuilds it again, never an ok CPU restore of the empty scene', async () => {
+    const { renderer, cpuRestores } = lostReleasedRealScene();
+    let attempts = 0, complete = false;
+    renderer.setReleasedSceneRebuild(async () => { attempts++; return complete; });
+    assert.equal((await renderer.recoverDevice()).ok, false, 'the backing was incomplete');
+    complete = true;
+    const retry = await renderer.recoverDevice();
+    assert.equal(cpuRestores(), 0, 'the reset scene has no CPU pieces: the ordinary restore would draw nothing');
+    assert.equal(attempts, 2, 'the retry rebuilds from the backing');
+    assert.deepStrictEqual(retry, { ok: true, omissions: [] });
+  });
+
+  it('a retry after a failed attempt reset the scene, with the rebuild unregistered, is refused', async () => {
+    const { renderer, cpuRestores } = lostReleasedRealScene();
+    renderer.setReleasedSceneRebuild(async () => false);
+    assert.equal((await renderer.recoverDevice()).ok, false);
+    renderer.setReleasedSceneRebuild(null);
+    assert.deepStrictEqual(await renderer.recoverDevice(), { ok: false, reason: 'cpu-geometry-released' });
+    assert.equal(cpuRestores(), 0);
+  });
+
+  it('a clear() after a failed attempt hands the scene to new content: the retry takes the ordinary restore', async () => {
+    const { renderer, cpuRestores } = lostReleasedRealScene();
+    let attempts = 0;
+    renderer.setReleasedSceneRebuild(async () => { attempts++; return false; });
+    assert.equal((await renderer.recoverDevice()).ok, false);
+    renderer.getScene().clear();
+    assert.equal((await renderer.recoverDevice()).ok, true);
+    assert.equal(attempts, 1, 'the old backing is never replayed onto the new content');
+    assert.equal(cpuRestores(), 1);
+  });
+
+  it('templates added while the replacement device initializes are restaged, on the first attempt and on a retry', async () => {
+    const { renderer } = lostReleasedRealScene();
+    const scene = renderer.getScene();
+    scene.addInstancedShard(fakeGpu(), oneTemplateShard(42), 0); // drawn before the loss
+    const init = renderer['initOnce'];
+    const replacement = gate();
+    let gated = true;
+    renderer['initOnce'] = async (generation: number) => { if (gated) await replacement.wait(); return init(generation); };
+    const seen: number[][] = [];
+    let complete = false;
+    renderer.setReleasedSceneRebuild(async (context) => { seen.push([...context.instancedModelIndices].sort()); return complete; });
+    const recovering = renderer.recoverDevice();
+    await replacement.arrived; // the old templates discarded, the replacement device not yet up
+    scene.addInstancedShard(fakeGpu(), oneTemplateShard(43), 3); // a shard drained meanwhile
+    replacement.open();
+    assert.equal((await recovering).ok, false);
+    gated = false; complete = true;
+    assert.equal((await renderer.recoverDevice()).ok, true);
+    assert.deepStrictEqual(seen, [[0, 3], [0, 3]], 'model 3 is restaged, not reset away');
   });
 });
 

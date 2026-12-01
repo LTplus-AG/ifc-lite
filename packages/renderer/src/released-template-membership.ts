@@ -37,8 +37,15 @@ export function keepPresentInReleasedMembership(scene: object, present: Readonly
 export function dropFromReleasedMembership(scene: object, modelIndex: number): void { kept.get(scene)?.delete(modelIndex); moved(scene); }
 
 /**
+ * Whether the scene's content still awaits a released rebuild: kept from a recovery's first attempt
+ * until it succeeds or a `clear()` brings new content. Its reset leaves no CPU piece to restore, so
+ * until then the scene is released whatever its flags say.
+ */
+function awaitsReleasedRebuild(scene: object): boolean { return kept.has(scene); }
+
+/**
  * The scene's reshape hooks, installed by the first released-scene recovery (this module loads with it):
  * before any recovery nothing is kept and no revision is read, so the scene calls nothing.
  */
-export const releasedMembershipHooks = { drop: dropFromReleasedMembership, forget: forgetReleasedMembership, keepPresent: keepPresentInReleasedMembership };
+export const releasedMembershipHooks = { drop: dropFromReleasedMembership, forget: forgetReleasedMembership, keepPresent: keepPresentInReleasedMembership, awaitsRebuild: awaitsReleasedRebuild };
 export type ReleasedMembershipHooks = typeof releasedMembershipHooks;

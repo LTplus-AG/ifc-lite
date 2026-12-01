@@ -111,6 +111,9 @@ export async function recoverReleasedScene(
       scene.setQuantizedBatches(quantized);
       pipeline = host.pipeline;
     }
+    // The discard emptied the template list, so any template now was added since (a shard drained during
+    // device init): the reset drops it too, so it is restaged with the kept ones, on this attempt and a retry.
+    keepReleasedMembership(scene, [...(keptReleasedMembership(scene) ?? []), ...scene.getInstancedModelIndices()]);
     const instancedModelIndices: ReadonlySet<number> = new Set(keptReleasedMembership(scene));
     // Placements, ids and per-model translations stay; every GPU-derived flat and instanced piece goes.
     scene.resetReleasedForRebuild();

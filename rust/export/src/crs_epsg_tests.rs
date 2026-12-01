@@ -248,6 +248,9 @@ fn coderabbit_cli_findings() {
     assert!(crs(["Grid", "EPSG:21781+", "", "", ""]).epsg().is_err());
     // A zone is one number: `3.2N` is not zone 32.
     assert!(crs(["Grid", "", "WGS84", "UTM", "3.2N"]).epsg().is_err());
+    // #12200 review: a signed zone is no zone.
+    assert!(crs(["Grid", "", "WGS84", "UTM", "-32N"]).epsg().is_err());
+    assert!(crs(["Grid", "", "WGS84", "UTM", "+32N"]).epsg().is_err());
     assert_eq!(crs(["Grid", "", "WGS84", "UTM", "32 N"]).epsg().unwrap().code, 32632);
     assert_eq!(crs(["Grid", "", "WGS84", "UTM", "zone 32 north"]).epsg().unwrap().code, 32632);
     // A compound URN is checked to its end.

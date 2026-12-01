@@ -15,8 +15,12 @@ pub(super) fn is_utm(projection: &str) -> bool {
 /// spelled out. `N` is northern either way. Other band letters (`32U`) and a
 /// missing hemisphere are not a zone here.
 pub(super) fn utm_zone(text: &str) -> Option<(u32, bool)> {
-    // One zone number, then the hemisphere joined to it or as the next word:
-    // `3.2N` is not zone 32.
+    // One unsigned zone number, then the hemisphere joined to it or as the
+    // next word: `3.2N` is not zone 32, and `-32N` is no zone at all (the
+    // word split would drop its sign).
+    if text.as_bytes().windows(2).any(|w| matches!(w[0], b'-' | b'+') && w[1].is_ascii_digit()) {
+        return None;
+    }
     let tokens: Vec<String> = words(text).filter(|w| w != "utm" && w != "zone").collect();
     let (number, hemisphere) = match &tokens[..] {
         [joined] => joined.split_at(joined.find(|c: char| !c.is_ascii_digit()).unwrap_or(joined.len())),

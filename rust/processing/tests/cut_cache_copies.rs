@@ -84,7 +84,10 @@ const QUARTER_TURN: [f64; 3] = [0.0, 1.0, 0.0];
 const TILT_AXIS: [f64; 3] = [0.0, 0.6, 0.8];
 const TILT_REF: [f64; 3] = [0.6, 0.48, -0.36];
 
-fn model_of(plates: &[(u32, [f64; 3], [f64; 3], [f64; 3])]) -> String {
+/// A plate's entity base, location, axis and reference direction.
+type Placed = (u32, [f64; 3], [f64; 3], [f64; 3]);
+
+fn model_of(plates: &[Placed]) -> String {
     let mut ifc = HEADER.to_string();
     for &(base, location, axis, ref_dir) in plates {
         ifc += &plate(base, location, axis, ref_dir);

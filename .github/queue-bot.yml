@@ -1,0 +1,43 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
+# Queue-bot policy (apps/queue-bot). Inert: nothing reads this file on main
+# yet; Mergify (.mergify.yml) still runs the queue. The parser is strict:
+# an unknown key or a wrong type fails apps/queue-bot's tests.
+version: 1
+base: main
+labels: { queue: [queue, mergify-trial], hold: "queue:hold", hotfix: "queue:hotfix", halt: "grok-bot:halt" }
+control_issue: 0            # set in G-6
+readiness:
+  required_pr_checks: ["CLA", "PR review signal"]
+  require_review_posted_at_head: true
+  require_zero_unresolved_threads: true
+  viewer_selection_status: "PR viewer selection"   # not failing, not pending
+  coderabbit_blocking: risk_high_only
+queue_ref:
+  prefix: "queue/main/"
+  required_checks: ["Build + WASM + Rust + Node", "Viewer tests (shard 0)", "Rust tests (feature builds)"]
+  batch_timeout_min: 90
+batching: { max_size: 1, adaptive_below_failure_rate: 0.15, parallel: 2 }
+singletons: { paths: ["tests/perf-ratchets/**"] }
+failure:
+  rerun_flake_once: true
+  infra_breaker_consecutive: 2
+  infra_signatures: ["Detect changes:runner", "exit code 137", "The runner has received a shutdown signal", "HTTP 5\\d\\d", "403 Forbidden.*registry"]
+hooks:   # deadline_s, default
+  admit: [120, admit]
+  admit_high_risk: [null, hold]
+  classify_unknown: [300, pr]
+  pause_resume: [600, keep_retrying]
+  train_go: [900, go]
+  revert_offer: [600, open]
+train: { weekly_cron: "0 9 * * 2", lane: release }
+grok:
+  relay_events: [pr.ready, pr.ejected, pr.conflict, review.thread, decision.requested, main.red, train.window]
+  max_attempts_per_finding: 2
+  max_pushes_per_pr_per_day: 5
+  max_concurrent_fixes: 3
+merge:
+  method: squash
+  message: { title: pr-title, body: pr-body, trailers: [co-authored-by] }

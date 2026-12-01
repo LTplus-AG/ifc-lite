@@ -15,12 +15,12 @@
  * mutation, so `mutation_undo` takes it back whole.
  */
 
-import { EntityExtractor, georefPsetKey, georefPsetsInUse, type GeorefPsetKey, type IfcDataStore } from '@ifc-lite/parser';
+import { georefPsetKey, georefPsetsInUse, type GeorefPsetKey, type IfcDataStore } from '@ifc-lite/parser';
 import { isExpressibleMapUnit } from '@ifc-lite/export';
 import { PropertyValueType } from '@ifc-lite/data';
 import { recordCompoundMutation, recordSessionMutation, StoreEditor, type MutablePropertyView } from '@ifc-lite/mutations';
 import { collectGeorefModelFacts, governedByEntity, storageForSchema, WRITTEN_PSET_KEYS, type GeorefModelFacts } from './model-facts.js';
-import { conventionSetsOf, decodeNumber, sourceOrderConflicts } from './epset-locator.js';
+import { conventionSetsOf, decodeNumber, sourceConventionSetName, sourceOrderConflicts } from './epset-locator.js';
 import { CRS_FIELDS, MC_FIELDS, exporterKey, planRemove, planSet, stateAfter, type GeorefWritePlan, type PropertySetOp, type StepGeorefMutations } from './plan.js';
 import { withAttributeEdits } from './attribute-overlay.js';
 import { assertWritable, assessTrust } from './trust.js';
@@ -28,14 +28,6 @@ import { planUpdate } from './plan-update.js';
 import { compact, readSourceGeoreferencing, readWithoutGeoreferencing, rotationOf } from './read.js';
 import { planSiteWrite, withSiteEdits } from './site-write.js';
 import { GeoreferencingError, type GeorefSiteInput, type GeorefSiteWriteResult, type GeorefMapConversionAttributes, type GeorefProjectedCRSAttributes, type GeoreferencingState, type GeoreferencingWriteRequest, type GeoreferencingWriteResult } from './types.js';
-
-/** The Name of the source property set `id` (the record a convention-set reading came from). */
-function sourceSetName(store: IfcDataStore, id: number): string | undefined {
-  // @raw-entity-enumeration-ok point read of the one source record a reading names
-  const ref = store.entityIndex?.byId.get(id);
-  const name = ref && store.source?.length ? new EntityExtractor(store.source).extractEntity(ref)?.attributes?.[2] : undefined;
-  return typeof name === 'string' ? name : undefined;
-}
 
 export interface GeoreferencingSessionDeps {
   store: IfcDataStore;
@@ -213,7 +205,7 @@ export class GeoreferencingSession {
       // ePSet_MapConversion now gone, which no longer says anything.
       const file = source ?? readSourceGeoreferencing(this.deps.store, this.deps.modelId, (id) => view.isDeleted(id));
       const fromConversionSet = file.MapConversion?.expressId !== undefined
-        && georefPsetKey(sourceSetName(this.deps.store, file.MapConversion.expressId)) === 'mapConversion';
+        && georefPsetKey(sourceConventionSetName(this.deps.store, file.MapConversion.expressId)) === 'mapConversion';
       return { ...(fromConversionSet ? none() : file), untrusted: note };
     }
     const state = stateAfter({ modelId: this.deps.modelId, facts }, 'propertySets', crs as GeorefProjectedCRSAttributes | null, mc as unknown as GeorefMapConversionAttributes);

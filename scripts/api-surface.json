@@ -8058,6 +8058,8 @@
     "ProvenanceManifest: interface",
     "ProvenanceSignature: interface",
     "SPATIAL_TYPES: const",
+    "StoredProvenance: interface",
+    "StoredProvenanceAuthor: interface",
     "TraversalFrame: interface",
     "TypedPropertyValue: interface",
     "UsdMesh: interface",

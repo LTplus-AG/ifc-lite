@@ -14,7 +14,7 @@ import { getProvenance } from '@ifc-lite/ifcx';
 import type { IfcxFile } from '@ifc-lite/ifcx';
 import { diffLayerStacks } from '@ifc-lite/merge';
 import type { StackDiff } from '@ifc-lite/merge';
-import type { LayerAuthorKind, LayerStackEntry } from '@/store/slices/layerStackSlice';
+import type { LayerStackEntry } from '@/store/slices/layerStackSlice';
 import { yieldForPaint } from '@ifc-lite/data';
 
 /** Federation-parser layer shape we consume (subset of `IfcxLayer`). */
@@ -23,10 +23,6 @@ export interface FederationLayerLike {
   name: string;
   file: IfcxFile;
   buffer: ArrayBuffer;
-}
-
-function isAuthorKind(value: unknown): value is LayerAuthorKind {
-  return value === 'human' || value === 'agent' || value === 'hybrid';
 }
 
 /**
@@ -45,22 +41,19 @@ export function layerStackEntry(layer: FederationLayerLike): LayerStackEntry {
   if (typeof headerId === 'string' && headerId.startsWith('blake3:')) {
     entry.contentId = headerId;
   }
-  // The manifest is raw foreign JSON: this runs INSIDE the federated
-  // load, so a malformed value (checks: [null], author: "x") must
-  // degrade to an unsigned-looking entry, never throw the whole load.
+  // This runs INSIDE the federated load; `getProvenance` reads the raw
+  // foreign manifest without throwing and leaves out what it cannot read.
   const manifest = getProvenance(layer.file);
-  if (manifest && typeof manifest === 'object') {
-    if (isAuthorKind(manifest.author?.kind)) entry.authorKind = manifest.author.kind;
-    if (typeof manifest.author?.principal === 'string') entry.authorPrincipal = manifest.author.principal;
-    if (typeof manifest.intent === 'string') entry.intent = manifest.intent;
-    if (typeof manifest.created === 'string') entry.created = manifest.created;
+  if (manifest) {
+    const { kind, principal } = manifest.author;
+    if (kind !== undefined) entry.authorKind = kind;
+    if (principal !== undefined) entry.authorPrincipal = principal;
+    if (manifest.intent !== undefined) entry.intent = manifest.intent;
+    if (manifest.created !== undefined) entry.created = manifest.created;
     if (manifest.merge) entry.isMerge = true;
-    const checks = Array.isArray(manifest.checks) ? manifest.checks : [];
-    if (checks.length > 0) {
-      entry.checksTotal = checks.length;
-      entry.checksPassed = checks.filter(
-        (c) => typeof c === 'object' && c !== null && (c as { result?: unknown }).result === 'pass',
-      ).length;
+    if (manifest.checks.length > 0) {
+      entry.checksTotal = manifest.checks.length;
+      entry.checksPassed = manifest.checks.filter((c) => c.result === 'pass').length;
     }
   }
   return entry;

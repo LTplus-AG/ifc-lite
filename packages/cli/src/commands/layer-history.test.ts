@@ -6,7 +6,7 @@
 
 import { initDiff } from '@ifc-lite/diff';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { IFCLITE_ATTR, computeLayerId, computeStackHash, getProvenance, setProvenance } from '@ifc-lite/ifcx';
+import { IFCLITE_ATTR, PROVENANCE_KEY, computeLayerId, computeStackHash, getProvenance } from '@ifc-lite/ifcx';
 import { extractStackState } from '@ifc-lite/merge';
 import { getRef, loadLayer, loadRefLayers, storeLayer } from './layer-store.js';
 import { publishLayer } from './layer-publish.js';
@@ -267,7 +267,7 @@ describe('rebase of a layer with a blank stored principal', () => {
     const original = loadLayer(store, published.layerId);
     const manifest = getProvenance(original);
     if (!manifest) throw new Error('no manifest');
-    const blank = setProvenance({ ...original, header: { ...original.header, id: '' } }, { ...manifest, author: { ...manifest.author, principal: '   ' } });
+    const blank = { ...original, header: { ...original.header, id: '', [PROVENANCE_KEY]: { ...manifest, author: { ...manifest.author, principal: '   ' } } } };
     const legacyId = storeLayer(store, { ...blank, header: { ...blank.header, id: computeLayerId(blank) } });
 
     const outcome = rebaseLayerOnto(store, legacyId, 'main', { principal: 'carol' });
@@ -287,7 +287,7 @@ describe('rebase of a layer with a blank stored principal', () => {
     // A legacy manifest with no author object at all must not crash the rebase either.
     const authorless: Record<string, unknown> = { ...manifest };
     delete authorless.author;
-    const legacy = setProvenance({ ...original, header: { ...original.header, id: '' } }, { ...manifest, author: { ...manifest.author, principal: '   ' } });
+    const legacy = { ...original, header: { ...original.header, id: '', [PROVENANCE_KEY]: { ...manifest, author: { ...manifest.author, principal: '   ' } } } };
     const legacyId = storeLayer(store, { ...legacy, header: { ...legacy.header, id: computeLayerId(legacy) } });
     const bare = { ...original, header: { ...original.header, id: '', 'ifclite::provenance': authorless } };
     const bareId = storeLayer(store, { ...bare, header: { ...bare.header, id: computeLayerId(bare) } });

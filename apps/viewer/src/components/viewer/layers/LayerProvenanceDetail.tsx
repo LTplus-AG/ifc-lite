@@ -9,8 +9,8 @@
  */
 
 import { useState } from 'react';
-import { getProvenance, validateProvenance } from '@ifc-lite/ifcx';
-import type { IfcxFile, ProvenanceManifest } from '@ifc-lite/ifcx';
+import { getProvenance } from '@ifc-lite/ifcx';
+import type { IfcxFile, StoredProvenance } from '@ifc-lite/ifcx';
 import { CheckCircle2, ChevronDown, ChevronRight, XCircle } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useTranslation } from '@/i18n';
@@ -26,7 +26,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   );
 }
 
-function ChecksList({ manifest }: { manifest: ProvenanceManifest }) {
+function ChecksList({ manifest }: { manifest: StoredProvenance }) {
   const { t } = useTranslation();
   const [openReport, setOpenReport] = useState<string | null>(null);
   if (manifest.checks.length === 0) {
@@ -89,32 +89,18 @@ export function LayerProvenanceDetail({ file }: { file: IfcxFile }) {
       </p>
     );
   }
-  // IFCX is foreign JSON: a manifest-shaped value missing mandatory
-  // fields must degrade to a message, not crash the panel on deref.
-  let manifestErrors: string[];
-  try {
-    manifestErrors = validateProvenance(manifest);
-  } catch {
-    manifestErrors = ['unreadable manifest'];
-  }
-  if (manifestErrors.length > 0) {
-    return (
-      <p className="px-1 py-1 text-2xs text-muted-foreground">
-        {t('layersPanel.provenance.malformedManifest', {
-          count: manifestErrors.length,
-          countDisplay: String(manifestErrors.length),
-        })}
-      </p>
-    );
-  }
+  // IFCX is foreign JSON: `getProvenance` reads back only what the stored
+  // manifest actually carries, and an author it cannot read is unknown.
+  const unknown = t('layersPanel.provenance.authorUnknown');
+  const { kind, principal } = manifest.author;
   return (
     <div className="flex flex-col gap-1 rounded border bg-muted/20 p-1.5">
       <Field label={t('layersPanel.provenance.authorField')}>
-        {t('layersPanel.provenance.authorLine', { kind: manifest.author.kind, principal: manifest.author.principal })}
+        {t('layersPanel.provenance.authorLine', { kind: kind ?? unknown, principal: principal?.trim() ? principal : unknown })}
         {manifest.author.tool ? t('layersPanel.provenance.authorToolSuffix', { tool: manifest.author.tool }) : ''}
       </Field>
-      <Field label={t('layersPanel.provenance.intentField')}>{manifest.intent}</Field>
-      <Field label={t('layersPanel.provenance.createdField')}>{manifest.created}</Field>
+      <Field label={t('layersPanel.provenance.intentField')}>{manifest.intent ?? '-'}</Field>
+      <Field label={t('layersPanel.provenance.createdField')}>{manifest.created ?? '-'}</Field>
       <Field label={t('layersPanel.provenance.baseField')}>
         {manifest.base ? (
           <span className="font-mono text-2xs">{`${manifest.base.kind}:${shortContentId(manifest.base.id)}`}</span>

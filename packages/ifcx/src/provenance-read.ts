@@ -1,0 +1,155 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * The one reader of a stored provenance manifest.
+ *
+ * A stored layer's manifest is untrusted JSON: layers from other tools,
+ * and history written before the manifest was validated on every write,
+ * can lack an author, carry a non-string principal, omit `created` or
+ * `intent`, or hold `null`. `getProvenance` returns a value whose type
+ * says what is actually known, so a reader cannot dereference a field
+ * that is not there. Stored files are never rewritten.
+ */
+
+import type { IfcxFile } from './types.js';
+import { PROVENANCE_KEY } from './types.js';
+import type {
+  AuthorKind,
+  IdentityMapEntry,
+  MergeRecord,
+  MergeResolution,
+  ProvenanceBase,
+  ProvenanceCheck,
+  ProvenanceManifest,
+  ProvenanceSignature,
+  WaivedCheck,
+} from './provenance.js';
+
+/** A stored author. `principal` is `undefined` when the layer names nobody. */
+export interface StoredProvenanceAuthor {
+  /** `undefined` when the stored kind is missing or not agent | human | hybrid. */
+  kind: AuthorKind | undefined;
+  /** The stored principal when it is a string (kept as written), else `undefined`. */
+  principal: string | undefined;
+  tool?: string;
+  model?: string;
+  session?: string;
+}
+
+/**
+ * A stored manifest as read back. Equal to the written `ProvenanceManifest`
+ * when that was valid; otherwise each field is what can be read off it.
+ */
+export interface StoredProvenance
+  extends Omit<ProvenanceManifest, 'v' | 'author' | 'intent' | 'created'> {
+  v?: number;
+  /** Always present; an absent or malformed author reads as an unknown one. */
+  author: StoredProvenanceAuthor;
+  intent?: string;
+  created?: string;
+}
+
+type Json = Record<string, unknown>;
+
+const isObject = (value: unknown): value is Json =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+const isString = (value: unknown): value is string => typeof value === 'string';
+const isOptionalString = (value: unknown): boolean => value === undefined || isString(value);
+
+/** Copy the string-valued keys among `keys` from `from` onto `to`. */
+function copyStrings<T extends object>(to: T, from: Json, keys: readonly (keyof T & string)[]): T {
+  for (const key of keys) {
+    if (isString(from[key])) (to as Json)[key] = from[key];
+  }
+  return to;
+}
+
+/** The array's entries that pass `keep`, or `[]` for a non-array. */
+function listOf<T>(value: unknown, keep: (entry: unknown) => boolean): T[] {
+  return Array.isArray(value) ? (value.filter(keep) as T[]) : [];
+}
+
+const AUTHOR_KINDS: readonly unknown[] = ['agent', 'human', 'hybrid'];
+
+function readAuthor(value: unknown): StoredProvenanceAuthor {
+  const a = isObject(value) ? value : {};
+  const author: StoredProvenanceAuthor = {
+    kind: AUTHOR_KINDS.includes(a.kind) ? (a.kind as AuthorKind) : undefined,
+    principal: isString(a.principal) ? a.principal : undefined,
+  };
+  return copyStrings(author, a, ['tool', 'model', 'session']);
+}
+
+function readBase(value: unknown): ProvenanceBase | null {
+  if (isObject(value) && (value.kind === 'layer' || value.kind === 'stack') && isString(value.id)) {
+    return { kind: value.kind, id: value.id };
+  }
+  return null;
+}
+
+/**
+ * Checks gate merges, so a malformed entry is kept as a failing check
+ * rather than dropped: it can never make a layer read as all-green.
+ */
+function readCheck(value: unknown): ProvenanceCheck {
+  const c = isObject(value) ? value : {};
+  const wellFormed =
+    isString(c.tool) &&
+    isOptionalString(c.spec) &&
+    isOptionalString(c.specDigest) &&
+    isOptionalString(c.report);
+  const check: ProvenanceCheck = {
+    tool: isString(c.tool) ? c.tool : '',
+    result: wellFormed && c.result === 'pass' ? 'pass' : 'fail',
+  };
+  return copyStrings(check, c, ['spec', 'specDigest', 'report']);
+}
+
+const isIdentityEntry = (e: unknown): boolean =>
+  isObject(e) && isString(e.base) && isString(e.here) && isString(e.reason);
+const isResolution = (e: unknown): boolean =>
+  isObject(e) &&
+  isString(e.entity) &&
+  isOptionalString(e.componentKey) &&
+  (e.choice === 'ours' || e.choice === 'theirs' || e.choice === 'edited');
+const isWaiver = (e: unknown): boolean =>
+  isObject(e) && isString(e.spec) && isString(e.reason) && isString(e.waivedBy);
+const isSignature = (e: unknown): boolean =>
+  isObject(e) && e.alg === 'ed25519' && isString(e.key) && isString(e.sig);
+
+function readMerge(value: unknown): MergeRecord | null {
+  if (!isObject(value) || !isString(value.candidate) || !isString(value.into) || !isString(value.resolver)) {
+    return null;
+  }
+  return {
+    candidate: value.candidate,
+    into: value.into,
+    resolutions: listOf<MergeResolution>(value.resolutions, isResolution),
+    waived_checks: listOf<WaivedCheck>(value.waived_checks, isWaiver),
+    resolver: value.resolver,
+  };
+}
+
+/**
+ * Read a layer's provenance manifest. `undefined` means the layer carries
+ * none: the key is absent, or holds `null` or another non-object.
+ */
+export function getProvenance(file: IfcxFile): StoredProvenance | undefined {
+  const header: Json = { ...file.header };
+  const m = header[PROVENANCE_KEY];
+  if (!isObject(m)) return undefined;
+  const manifest: StoredProvenance = {
+    author: readAuthor(m.author),
+    base: readBase(m.base),
+    parents: listOf<string>(m.parents, isString),
+    scope_claim: listOf<string>(m.scope_claim, isString),
+    identity_map: listOf<IdentityMapEntry>(m.identity_map, isIdentityEntry),
+    checks: Array.isArray(m.checks) ? m.checks.map(readCheck) : [],
+    merge: readMerge(m.merge),
+    signatures: listOf<ProvenanceSignature>(m.signatures, isSignature),
+  };
+  if (typeof m.v === 'number') manifest.v = m.v;
+  return copyStrings(manifest, m, ['intent', 'created', 'instructions_digest']);
+}

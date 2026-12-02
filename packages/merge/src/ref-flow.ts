@@ -13,7 +13,7 @@
  * collab-server) — one decision procedure, two transports, no drift.
  */
 
-import type { IfcxFile, ProvenanceBase, ProvenanceManifest, WaivedCheck } from '@ifc-lite/ifcx';
+import type { IfcxFile, ProvenanceBase, StoredProvenance, WaivedCheck } from '@ifc-lite/ifcx';
 import { computeStackHash, getProvenance } from '@ifc-lite/ifcx';
 import { applyResolutions, buildMergeLayer } from './merge-layer.js';
 import { planThreeWayMerge } from './three-way.js';
@@ -98,7 +98,7 @@ export interface Waiver {
 /** Returns a failure message when the ref's policy blocks completion. */
 export function checkRefPolicy(
   entry: RefEntry,
-  manifest: ProvenanceManifest | undefined,
+  manifest: StoredProvenance | undefined,
   waivers: readonly Waiver[],
   approvedBy: string | undefined
 ): string | undefined {
@@ -114,14 +114,15 @@ export function checkRefPolicy(
     }
   }
   // Fail closed on unknown authorship: a candidate with no provenance
-  // manifest could be an agent layer with the manifest stripped — the
-  // approval gate must not be bypassable that way.
+  // manifest, or no readable author kind, could be an agent layer with
+  // the manifest stripped — the approval gate must not be bypassable that way.
+  const kind = manifest?.author.kind;
   if (
     policy.requireHumanApproval &&
-    (manifest === undefined || manifest.author.kind === 'agent') &&
+    (kind === undefined || kind === 'agent') &&
     approvedBy === undefined
   ) {
-    return 'ref requires human approval for agent-authored (or manifest-less) layers (pass --approved-by <principal>)';
+    return 'ref requires human approval for agent-authored (or unattributed) layers (pass --approved-by <principal>)';
   }
   return undefined;
 }
@@ -168,7 +169,7 @@ export type MergeOutcome =
  */
 function waiversConsumed(
   entry: RefEntry,
-  manifest: ProvenanceManifest | undefined,
+  manifest: StoredProvenance | undefined,
   waivers: readonly Waiver[]
 ): boolean {
   const required = entry.policy?.requiredChecks ?? [];

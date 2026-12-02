@@ -67,8 +67,10 @@ export function logRef(store: LayerStore, refName: string): LogEntry[] {
     const manifest = getProvenance(loadLayer(store, id));
     const entry: LogEntry = { id, shortId: shortId(id), hasManifest: manifest !== undefined };
     if (manifest) {
-      entry.authorKind = manifest.author.kind;
-      entry.principal = manifest.author.principal;
+      // A blank stored principal names nobody, like a missing one.
+      const { kind, principal } = manifest.author;
+      entry.authorKind = kind;
+      entry.principal = principal?.trim() ? principal : undefined;
       entry.created = manifest.created;
       entry.intent = manifest.intent;
     }
@@ -96,9 +98,8 @@ export async function layerLogCommand(args: string[]): Promise<void> {
       process.stdout.write(`${entry.shortId}  (no manifest)\n`);
       continue;
     }
-    process.stdout.write(
-      `${entry.shortId}  ${entry.authorKind}:${entry.principal}  ${entry.created}  ${entry.intent}\n`
-    );
+    const author = [entry.authorKind, entry.principal ?? 'unknown'].filter(Boolean).join(':');
+    process.stdout.write(`${entry.shortId}  ${author}  ${entry.created ?? '-'}  ${entry.intent ?? '-'}\n`);
   }
 }
 
@@ -282,6 +283,7 @@ export function rebaseLayerOnto(
   const candidateId = resolveLayerId(store, layerId);
   const candidate = loadLayer(store, candidateId);
   const manifest = getProvenance(candidate);
+  const { kind, principal } = manifest?.author ?? {};
   const entry = requireRef(store, ontoRef);
 
   const oldBase = resolveAncestor(store, entry.layers, manifest?.base ?? null);
@@ -297,10 +299,11 @@ export function rebaseLayerOnto(
   }
 
   const manifestOut = createProvenanceManifest({
-    // A stored blank principal names nobody (older layers could carry one):
-    // the rebased layer is new, so it is authored by whoever rebases it.
-    author: manifest?.author?.principal?.trim()
-      ? manifest.author
+    // A stored author with no kind, or a missing or blank principal (older
+    // layers, other tools), names nobody: the rebased layer is new, so it
+    // is authored by whoever rebases it.
+    author: kind && principal?.trim()
+      ? { ...manifest?.author, kind, principal }
       : { kind: 'human', principal: options.principal ?? defaultPrincipal() },
     intent: `${manifest?.intent ?? `Rebase ${candidateId}`} (rebased)`,
     base: { kind: 'stack', id: computeStackHash(entry.layers) },

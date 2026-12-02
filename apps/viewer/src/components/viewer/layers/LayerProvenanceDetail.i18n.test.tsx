@@ -169,26 +169,28 @@ describe('LayerProvenanceDetail localization (#4918)', () => {
     assertAllTranslate(occurrences, englishDom, afterDom);
   });
 
-  it('translates the malformed-manifest message and the merge/identity/signature counts', () => {
-    const malformedFile = fileWith({ ...baseManifest(), v: 1 });
-    // Corrupt AFTER setProvenance (which validates on write) so the read path exercises the malformed branch.
-    (malformedFile.header as unknown as Record<string, unknown>)[PROVENANCE_KEY] = {
+  it('translates the unknown author of a stored manifest with none, and the merge/identity/signature counts', () => {
+    const authorlessFile = fileWith({ ...baseManifest(), v: 1 });
+    // Corrupt AFTER setProvenance (which validates on write): a stored manifest with no author or created.
+    (authorlessFile.header as unknown as Record<string, unknown>)[PROVENANCE_KEY] = {
       ...baseManifest(),
       author: undefined,
+      created: undefined,
     };
-    const malformedContainer = render(<LayerProvenanceDetail file={malformedFile} />);
-    let englishDom = readableStrings(malformedContainer);
-    let afterDom = (() => {
-      act(() => setLocale(PSEUDO_LOCALE));
-      const set = readableStrings(malformedContainer);
-      act(() => setLocale(BASELINE_LOCALE));
-      return set;
-    })();
-    assertAllTranslate(
-      [{ key: 'layersPanel.provenance.malformedManifest', params: { count: 1, countDisplay: '1' } }],
-      englishDom,
-      afterDom,
-    );
+    const authorlessContainer = render(<LayerProvenanceDetail file={authorlessFile} />);
+    const authorLine = () => {
+      const unknown = resolve('layersPanel.provenance.authorUnknown' as never);
+      return resolve('layersPanel.provenance.authorLine' as never, { kind: unknown, principal: unknown });
+    };
+    const englishLine = authorLine();
+    let englishDom = readableStrings(authorlessContainer);
+    act(() => setLocale(PSEUDO_LOCALE));
+    const pseudoLine = authorLine();
+    let afterDom = readableStrings(authorlessContainer);
+    act(() => setLocale(BASELINE_LOCALE));
+    assert.ok(englishDom.has(englishLine), `expected ${JSON.stringify(englishLine)} on screen`);
+    assert.ok(afterDom.has(pseudoLine), `expected ${JSON.stringify(pseudoLine)} after the locale switch`);
+    assert.ok(englishDom.has('-'), 'a missing created timestamp renders as -');
 
     const mergedFile = fileWith(
       baseManifest({

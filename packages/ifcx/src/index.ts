@@ -60,7 +60,6 @@ export {
 export {
   PROVENANCE_VERSION,
   createProvenanceManifest,
-  getProvenance,
   setProvenance,
   validateProvenance,
   type AuthorKind,
@@ -75,6 +74,7 @@ export {
   type MergeResolution,
   type WaivedCheck,
 } from './provenance.js';
+export { getProvenance, type StoredProvenance, type StoredProvenanceAuthor } from './provenance-read.js';
 export { extractEntities } from './entity-extractor.js';
 export { extractProperties, isQuantityProperty } from './property-extractor.js';
 export { extractGeometry, type MeshData } from './geometry-extractor.js';

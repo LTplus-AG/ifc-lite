@@ -161,11 +161,6 @@ type HeaderWithProvenance = IfcxHeader & {
   [PROVENANCE_KEY]?: ProvenanceManifest;
 };
 
-/** Read the provenance manifest off a layer document, if present. */
-export function getProvenance(file: IfcxFile): ProvenanceManifest | undefined {
-  return (file.header as HeaderWithProvenance)[PROVENANCE_KEY];
-}
-
 /** Return a copy of the layer document with the manifest set on the header. */
 export function setProvenance(file: IfcxFile, manifest: ProvenanceManifest): IfcxFile {
   const errors = validateProvenance(manifest);

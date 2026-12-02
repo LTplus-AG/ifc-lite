@@ -21,7 +21,7 @@
 
 import { initDiff } from '@ifc-lite/diff';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { computeLayerId, computeStackHash, createProvenanceManifest, getProvenance, setProvenance } from '@ifc-lite/ifcx';
+import { PROVENANCE_KEY, computeLayerId, computeStackHash, createProvenanceManifest, getProvenance, setProvenance } from '@ifc-lite/ifcx';
 import type { IfcxFile, IfcxNode, ProvenanceBase } from '@ifc-lite/ifcx';
 import { extractStackState } from './component-state.js';
 import { checkRefPolicy, mergeIntoRef, resolveAncestor } from './ref-flow.js';
@@ -135,6 +135,17 @@ describe('checkRefPolicy fails closed on a manifest-less candidate', () => {
     if (outcome.status !== 'policy-failure') return;
     expect(outcome.reason).toMatch(/human approval/i);
     // The ref must be untouched by the refused merge.
+    expect(store.getRef('protected')?.layers).toEqual([base.header.id]);
+  });
+
+  it('refuses, rather than crashes on, a candidate whose stored manifest has no author', () => {
+    const { store, base } = protectedRef();
+    // Older history or another tool: a manifest with no author at all.
+    const file = bare([{ path: 'wall-2', attributes: { [FIRE]: 'REI90' } }]);
+    const foreign = withId({ ...file, header: { ...file.header, [PROVENANCE_KEY]: { v: 1, intent: 'x', base: null } } as IfcxFile['header'] });
+    store.storeLayer(foreign);
+    const outcome = mergeIntoRef(store, { candidateId: foreign.header.id, into: 'protected' });
+    expect(outcome).toMatchObject({ status: 'policy-failure', reason: expect.stringMatching(/human approval/i) });
     expect(store.getRef('protected')?.layers).toEqual([base.header.id]);
   });
 

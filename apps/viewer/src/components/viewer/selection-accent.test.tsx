@@ -80,7 +80,7 @@ function asLinear(cssColour: string): number[] {
   return tokenToLinearRgba(cssColour.trim()).map((c) => Number(c.toFixed(4)));
 }
 
-const THEMES: ThemeMode[] = ['light', 'dark', 'colorful'];
+const THEMES: ThemeMode[] = ['light', 'dark'];
 
 describe('one selection accent across GPU and DOM (#5491)', () => {
   for (const theme of THEMES) {

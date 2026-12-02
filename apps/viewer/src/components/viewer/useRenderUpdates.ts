@@ -113,7 +113,7 @@ export function useRenderUpdates(params: UseRenderUpdatesParams): void {
   // flips), so a renderer created after this effect first ran still gets themed.
   // `setOverlayTheme` writes its GPU uniforms only here, never per frame.
   useEffect(() => {
-    clearColorRef.current = getThemeClearColor(theme as 'light' | 'dark' | 'colorful');
+    clearColorRef.current = getThemeClearColor(theme as ThemeMode);
     // App-side clash tints (#1277/#1339) follow the theme regardless of
     // renderer readiness — they're plain JS state other code reads directly.
     setClashColorsFromTheme(theme as ThemeMode);

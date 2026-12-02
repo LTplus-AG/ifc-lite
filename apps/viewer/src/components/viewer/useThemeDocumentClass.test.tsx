@@ -16,25 +16,45 @@ function Probe() {
 }
 
 describe('useThemeDocumentClass', () => {
-  const initial = useViewerStore.getState().theme;
+  const initial = useViewerStore.getState();
+  const originalMatchMedia = window.matchMedia;
   afterEach(() => {
     cleanup();
-    useViewerStore.setState({ theme: initial });
+    window.matchMedia = originalMatchMedia;
+    useViewerStore.setState({ theme: initial.theme, themePreference: initial.themePreference });
   });
 
-  it('follows the store theme on the document element', () => {
-    useViewerStore.setState({ theme: 'dark' });
+  it('puts the store theme on the root as the dark class and data-theme', () => {
+    useViewerStore.setState({ themePreference: 'dark', theme: 'dark' });
     render(<Probe />);
-    const root = document.documentElement.classList;
-    assert.equal(root.contains('dark'), true);
-    assert.equal(root.contains('colorful'), false);
-
-    act(() => useViewerStore.setState({ theme: 'colorful' }));
-    assert.equal(root.contains('dark'), false);
-    assert.equal(root.contains('colorful'), true);
+    const root = document.documentElement;
+    assert.equal(root.classList.contains('dark'), true);
+    assert.equal(root.dataset.theme, 'dark');
 
     act(() => useViewerStore.setState({ theme: 'light' }));
-    assert.equal(root.contains('dark'), false);
-    assert.equal(root.contains('colorful'), false);
+    assert.equal(root.classList.contains('dark'), false);
+    assert.equal(root.dataset.theme, 'light');
+  });
+
+  it('follows a system theme change only while the preference is system', () => {
+    let fire: ((event: { matches: boolean }) => void) | undefined;
+    window.matchMedia = ((query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: (_type: string, cb: (event: { matches: boolean }) => void) => { fire = cb; },
+      removeEventListener: () => { fire = undefined; },
+    })) as unknown as typeof window.matchMedia;
+    useViewerStore.setState({ themePreference: 'system', theme: 'dark' });
+    render(<Probe />);
+    assert.ok(fire, 'subscribed to the system theme');
+    assert.equal(document.documentElement.dataset.theme, 'light', 'reconciles the system theme on mount');
+
+    act(() => fire?.({ matches: true }));
+    assert.equal(useViewerStore.getState().theme, 'dark');
+    assert.equal(document.documentElement.dataset.theme, 'dark');
+
+    act(() => useViewerStore.setState({ themePreference: 'light', theme: 'light' }));
+    act(() => fire?.({ matches: true }));
+    assert.equal(useViewerStore.getState().theme, 'light', 'a pinned theme ignores the system');
   });
 });

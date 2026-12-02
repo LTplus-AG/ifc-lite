@@ -19,7 +19,7 @@ after(closeContrastBrowser);
 // and informational chip surface. The range editor exercises the swallowed chip.
 describe('remaining root status roles (Refs #8802)', () => {
   for (const [severity, role] of [['error', 'danger'], ['warning', 'warn'], ['info', 'info']] as const) {
-    for (const theme of ['light', 'dark', 'colorful'] as Theme[]) {
+    for (const theme of ['light', 'dark'] as Theme[]) {
       it(`${severity} audit row paints its role and clears AA in ${theme}`, { skip: CONTRAST_BROWSER_SKIP }, async () => {
         const ui = render(<IDSAuditSummary report={{ status: 'error', issues: [{ severity, code: 'E_PARSE_XML', message: 'Audit diagnostic', path: '/' }] }} />);
         const expand = ui.querySelector('button');
@@ -42,7 +42,7 @@ describe('remaining root status roles (Refs #8802)', () => {
       });
     }
   }
-  for (const theme of ['light', 'dark', 'colorful'] as Theme[]) {
+  for (const theme of ['light', 'dark'] as Theme[]) {
     it(`Flow's primary action uses the primary role in ${theme}`, { skip: CONTRAST_BROWSER_SKIP }, async () => {
       await withThemedPage(theme, `<div class="bg-card"><button id="action" class="${FLOW_PRIMARY_BUTTON}">Run</button><i id="expected" class="border border-primary text-primary"></i></div>`, async page => {
         const read = (selector: string) => page.$eval(selector, el => {
@@ -51,10 +51,6 @@ describe('remaining root status roles (Refs #8802)', () => {
         });
         assert.deepEqual(await read('#action'), await read('#expected'));
       });
-      // The colorful theme's primary is low contrast everywhere (3.33:1 here). The
-      // maintainer accepted it as a deliberate exception on #8802 (2026-11-07), so
-      // in colorful this checks only that Flow follows the role.
-      if (theme === 'colorful') return;
       const ratio = await measureTextContrastOnSurface(theme, 'bg-card', FLOW_PRIMARY_BUTTON);
       assert.ok(ratio >= WCAG_AA_NORMAL_TEXT, `contrast ${ratio.toFixed(2)}:1 in ${theme}`);
     });
@@ -62,7 +58,7 @@ describe('remaining root status roles (Refs #8802)', () => {
   // `.dark .bg-white` wins over any `dark:bg-*` beside it, which is why those
   // classes could be dropped: dark mode paints the panel surface either way.
   it('a white surface paints the panel in dark mode, so a dark:bg class beside it does nothing', { skip: CONTRAST_BROWSER_SKIP }, async () => {
-    await withThemedPage('dark', '<div id="white" class="bg-white"></div><div id="both" class="bg-white dark:bg-muted"></div><div id="panel" class="bg-card"></div>', async page => {
+    await withThemedPage('dark', '<div id="white" class="bg-white"></div><div id="both" class="bg-white dark:bg-muted"></div><div id="panel" class="bg-panel"></div>', async page => {
       const bg = (selector: string) => page.$eval(selector, el => getComputedStyle(el).backgroundColor);
       assert.equal(await bg('#both'), await bg('#white'));
       assert.equal(await bg('#white'), await bg('#panel'));

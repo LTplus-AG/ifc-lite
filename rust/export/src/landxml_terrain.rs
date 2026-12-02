@@ -186,7 +186,11 @@ fn export(content: &[u8], product_ids: &[u32], options: &LandXmlTerrainOptions) 
         .map(|id| tin::read_terrain(*id, &facts, &router, &mut validator))
         .collect::<Result<Vec<_>, _>>()?;
     let first = &terrains[0];
-    if let Some(difference) = terrains[1..].iter().find_map(|other| crs_difference(first, other)) {
+    // Every pair, not each against the first: a Description stating no
+    // compound agrees with any, so agreement is not transitive.
+    let conflict = terrains.iter().enumerate()
+        .find_map(|(index, a)| terrains[index + 1..].iter().find_map(|b| crs_difference(a, b)));
+    if let Some(difference) = conflict {
         return Err(format!("the selected terrains are in different coordinate systems: {difference}; one LandXML file carries one coordinate system, so export these terrains separately"));
     }
     let crs = &first.crs;

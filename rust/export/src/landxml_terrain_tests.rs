@@ -284,6 +284,23 @@ fn refuses_compound_crs_that_differ_only_in_the_height_code() {
     }
 }
 
+/// Agreement through a Description is not transitive: with no compound on
+/// one terrain and two different compounds on the others, every pair is
+/// compared, so the order of the selection does not matter (CodeRabbit).
+#[test]
+fn refuses_differing_compounds_whichever_terrain_comes_first() {
+    let described = |description: &str| format!("'EPSG:3006',{description},'SWEREF99','EPSG:5613','Transverse Mercator','TM',#21");
+    let third = format!("#60=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#3,$);\n\
+#61=IFCPROJECTEDCRS({});\n#62=IFCMAPCONVERSION(#60,#61,0.,0.,0.,1.,0.,1.);\n\
+#63=IFCSHAPEREPRESENTATION(#60,'Body','Tessellation',(#15));\n#64=IFCPRODUCTDEFINITIONSHAPE($,$,(#63));\n\
+#65=IFCGEOGRAPHICELEMENT('0Terrain00000000000004',$,'Third',$,$,#9,#64,$,.TERRAIN.);\n", described("'EPSG:3006+5703'"));
+    let step = two_terrains(&described("$"), &described("'EPSG:3006+5613'"), &third);
+    for order in [[18, 55, 65], [18, 65, 55], [55, 18, 65], [55, 65, 18], [65, 18, 55], [65, 55, 18]] {
+        let error = try_export_landxml_terrain(step.as_bytes(), &order, &options()).expect_err("differing compounds refuse").to_string();
+        assert!(error.contains("IfcProjectedCRS.Description") && error.contains("#55") && error.contains("#65"), "{order:?}: {error}");
+    }
+}
+
 /// Description is free text: a remark, a blank, or a compound stated on one
 /// side only is not a different coordinate system.
 #[test]

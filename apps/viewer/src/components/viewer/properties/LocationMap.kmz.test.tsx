@@ -41,6 +41,7 @@ import { downloadedNames, clearDownloads } from '@/test/download-capture.js';
 import { toast } from '@/components/ui/toast.js';
 import { LocationMap } from './LocationMap.js';
 import type { KmzProcessor } from '@/lib/geo/kmz-exporter.js';
+import { kmzDocumentName } from '@/lib/geo/kmz-export.js';
 import { setGlobalRendererRef } from '@/hooks/useBCF.js';
 import type { Renderer } from '@ifc-lite/renderer';
 import type { RefObject } from 'react';
@@ -132,7 +133,6 @@ async function exportViaButton(
   instancedModelRange?: { idOffset: number; maxExpressId: number } | null,
   processor?: KmzProcessor,
   modelName?: string,
-  modelLabel?: string,
 ): Promise<RecordedCall[]> {
   const { gp, calls } = makeStub();
   const container = render(
@@ -145,7 +145,6 @@ async function exportViaButton(
       createKmzProcessor={() => processor ?? gp}
       instancedModelRange={instancedModelRange}
       modelName={modelName}
-      modelLabel={modelLabel}
     />,
   );
 
@@ -184,9 +183,11 @@ describe('LocationMap — Google Earth (KMZ) export', () => {
   });
 
   // #12221: the KMZ document was always named "IFC Model", a GLB or a .3dm included.
-  it('names the KMZ document by what the model is, never IFC by default', async () => {
-    assert.equal((await exportViaButton(undefined, undefined, 'mesh', 'Source Model'))[0].name, 'Source Model');
-    assert.equal((await exportViaButton())[0].name, 'Model', 'with no model kind known, a neutral name');
+  // Named as the Export KMZ dialog names it, through the same helper.
+  it('names the KMZ document after the model, as the Export KMZ dialog does, never IFC by default', async () => {
+    assert.equal((await exportViaButton(undefined, undefined, 'site-scan.glb'))[0].name, 'site-scan');
+    assert.equal((await exportViaButton(undefined, undefined, 'site-scan.glb'))[0].name, kmzDocumentName('site-scan.glb'));
+    assert.equal((await exportViaButton())[0].name, 'model', 'with no model name, the shared fallback');
   });
 
   it('exports a map-absolute model with the GUARDED heading, not the authored 90-degree axis', async () => {

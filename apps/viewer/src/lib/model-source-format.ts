@@ -31,7 +31,9 @@ export function modelSource(model: SourceFields): ModelSource {
   // its fingerprint is read: its record already says what it is.
   if (model.gaussianSplat) return { kind: 'source', format: model.gaussianSplat.format.toUpperCase() };
   if (!IFC_LOAD_FORMATS.has(model.loadFormat)) return { kind: 'source', format: model.loadFormat!.toUpperCase() };
-  if (model.loadFormat === undefined && (LOADING.has(model.loadState) || model.loadState === 'error')) {
+  // No format yet, or only the loader's generic one ('unknown': a server or processed model before
+  // detection): while it loads, or after it failed, its schema is still the IFC4 placeholder.
+  if ((model.loadFormat === undefined || model.loadFormat === 'unknown') && (LOADING.has(model.loadState) || model.loadState === 'error')) {
     return { kind: 'unknown', loading: model.loadState !== 'error' };
   }
   return { kind: 'ifc', schema: model.schemaVersion };

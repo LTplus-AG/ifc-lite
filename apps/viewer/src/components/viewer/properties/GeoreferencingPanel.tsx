@@ -50,7 +50,6 @@ import { CrsAssumedBadge } from './crs-assumed-badge';
 import { GeorefEmptyState } from './georef-empty-state';
 import { GeorefCompleteRow } from './georef-complete-row';
 import { GeorefDiagnosis, GeorefSiteLocation } from './georef-diagnosis-gate';
-import { modelKindLabelKey, modelSource } from '@/lib/model-source-format';
 
 // ── Main Panel ─────────────────────────────────────────────────────────
 
@@ -499,7 +498,6 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
         geometryResult={canExportKmz ? geometryResult : null}
         instancedModelRange={instancedModelRange}
         modelName={modelId ? models.get(modelId)?.name : undefined} lengthUnitScale={lengthUnitScale} editable={editable}
-        modelLabel={modelId && models.get(modelId) ? t(modelKindLabelKey(modelSource(models.get(modelId)!))) : undefined}
         onApplyPosition={editable ? handleApplyPosition : undefined} />
       {modelId && <SiteContextSection modelId={modelId} editable={editable === true} />}
       {modelId && <FloodCheckSection key={modelId} modelId={modelId} />}

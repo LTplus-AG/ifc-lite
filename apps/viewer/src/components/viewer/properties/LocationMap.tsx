@@ -26,7 +26,7 @@ import type { IfcDataStore, MapConversion, ProjectedCRS } from '@ifc-lite/parser
 import type { CoordinateInfo, GeometryResult } from '@ifc-lite/geometry';
 import { downloadBlob, modelExportFilename } from '@/lib/export/download';
 import { reprojectFromLatLon, queryTerrainElevation, computeFootprintGeoJSON, type LatLon } from '@/lib/geo/reproject';
-import { buildKmzForResolvedGeoref } from '@/lib/geo/kmz-export';
+import { buildKmzForResolvedGeoref, kmzDocumentName } from '@/lib/geo/kmz-export';
 import type { KmzProcessor } from '@/lib/geo/kmz-exporter';
 import type { InstancedModelRange } from '@/utils/instancedExport';
 import { formatLocaleNumber, useTranslation } from '@/i18n';
@@ -74,7 +74,7 @@ export interface LocationMapProps {
    * range instead.
    */
   instancedModelRange?: InstancedModelRange | null;
-  modelName?: string; modelLabel?: string; // the displayed model's name (the KMZ file, #5833) and kind from `modelSource` (the KMZ document, #12221)
+  modelName?: string; // the displayed model's; the KMZ download and its document are named after it (#5833, #12221)
   /** IFC project length unit → metres (e.g. 0.001 for mm models). Default 1 (metres). */
   lengthUnitScale?: number;
   /** Whether georeference origin editing is enabled */
@@ -114,7 +114,7 @@ function basemapStyleUrl(dark: boolean): string {
 export function LocationMap({
   mapConversion, projectedCRS, coordinateInfo, geometryResult, dataStore,
   lengthUnitScale = 1, editable, onApplyPosition, createKmzProcessor,
-  instancedModelRange = null, modelName = '', modelLabel,
+  instancedModelRange = null, modelName = '',
 }: LocationMapProps) {
   const { t, locale } = useTranslation();
   const containerRef = useRef<HTMLDivElement>(null);
@@ -576,7 +576,7 @@ export function LocationMap({
         // loaded model's instanced occurrences leak into this one export (PR
         // #2878 review).
         instancedModelRange,
-        name: modelLabel ?? t('properties.modelMetadata.unknownModel'), // never "IFC Model" for a GLB or a .3dm (#12221)
+        name: kmzDocumentName(modelName), // as the Export KMZ dialog names it; it was always "IFC Model", a GLB or a .3dm included (#12221)
       }, createKmzProcessor);
       if (typeof kmz === 'string') {
         toast.error(t('properties.locationMap.kmzExportFailedWithReason', { reason: kmz }));
@@ -587,7 +587,7 @@ export function LocationMap({
     } catch (err) {
       toast.error(t('properties.locationMap.kmzExportFailedUnknown', { message: err instanceof Error ? err.message : t('properties.locationMap.unknownError') }));
     }
-  }, [latLon, geometryResult, mapConversion, projectedCRS, coordinateInfo, lengthUnitScale, createKmzProcessor, instancedModelRange, modelName, modelLabel, t]);
+  }, [latLon, geometryResult, mapConversion, projectedCRS, coordinateInfo, lengthUnitScale, createKmzProcessor, instancedModelRange, modelName, t]);
   const handleStyleToggle = useCallback(() => setStyleFlipped(f => !f), []);
   useEffect(() => {
     const map = mapRef.current;

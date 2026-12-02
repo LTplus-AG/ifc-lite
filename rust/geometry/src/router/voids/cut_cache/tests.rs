@@ -372,3 +372,30 @@ fn a_router_with_other_settings_does_not_reuse_the_cut() {
     let same = router(&|_| {});
     assert!(same.cached_cut::<Vec<Mesh>>(&copy, &mut decoder, &void_index).is_some(), "the same settings");
 }
+
+/// Under bounded execution the cache is neither read nor filled: a shared
+/// cell's output is charged to no account, so the uncached, charged path runs.
+#[test]
+fn bounded_execution_does_not_use_the_cut_cache() {
+    use crate::resource::{ExecutionAccount, ExecutionPolicy, ResourceLimits};
+    use crate::{GeometryRouter, Mesh};
+    use rustc_hash::FxHashMap;
+
+    let content = format!("{PREAMBLE}{}{}", plate(100, "(0.,0.,0.)", "(0.5,0.,-0.5)", None, "0.2"),
+        plate(200, "(10.,5.,0.)", "(0.5,0.,-0.5)", None, "0.2"));
+    let void_index: FxHashMap<u32, Vec<u32>> = [(110, vec![118]), (210, vec![218])].into_iter().collect();
+    let cache = CutCache::build(&void_index, || EntityDecoder::new(content.as_bytes()), |_| false).expect("one group");
+    let mut decoder = EntityDecoder::new(content.as_bytes());
+    let (rep, copy) = (decoder.decode_by_id(110).unwrap(), decoder.decode_by_id(210).unwrap());
+    let mut router = GeometryRouter::new();
+    router.enable_cut_cache(cache);
+    let account = ExecutionAccount::new(ExecutionPolicy::Bounded(ResourceLimits::default()));
+    account.scope(|| {
+        assert!(router.cached_cut::<Vec<Mesh>>(&rep, &mut decoder, &void_index).is_none(), "the representative");
+    });
+    // The bounded call left the cell empty: an unbounded copy computes it now.
+    assert!(router.cached_cut::<Vec<Mesh>>(&copy, &mut decoder, &void_index).is_some(), "unbounded, cached");
+    account.scope(|| {
+        assert!(router.cached_cut::<Vec<Mesh>>(&copy, &mut decoder, &void_index).is_none(), "a copy");
+    });
+}

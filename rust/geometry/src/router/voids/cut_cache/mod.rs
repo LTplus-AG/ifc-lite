@@ -293,9 +293,10 @@ impl GeometryRouter {
     pub(crate) fn cached_cut<T: CutOutput>(&self, element: &DecodedEntity, decoder: &mut EntityDecoder,
         void_index: &FxHashMap<u32, Vec<u32>>) -> Option<Result<T>> {
         let slot = self.cut_cache.as_ref()?.slot(element.id)?;
-        // Index-only hygiene is set per element from outside the key, and a
-        // nested entry inside a cut frame has no RTC offset to move by.
-        if self.preserve_triangle_order.get() || self.in_cut_frame() {
+        // Index-only hygiene is set per element from outside the key, a nested
+        // entry in a cut frame has no RTC offset to move by, and a cell's output
+        // is charged to no account, so bounded execution takes the charged path.
+        if self.preserve_triangle_order.get() || self.in_cut_frame() || crate::resource::is_active() {
             return None;
         }
         let is_rep = slot.rep == element.id;

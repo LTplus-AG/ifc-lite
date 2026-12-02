@@ -266,18 +266,10 @@ fn describe(mesh: &MeshData) -> String {
             max[k] = max[k].max(p[k]);
         }
     }
-    let (mut area, mut volume) = (0.0, 0.0);
-    for t in mesh.indices.chunks_exact(3) {
-        let [a, b, c] = [w[t[0] as usize], w[t[1] as usize], w[t[2] as usize]];
-        let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-        let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-        let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
-        area += 0.5 * (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
-        volume += (a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0])
-            + a[2] * (b[0] * c[1] - b[1] * c[0])) / 6.0;
-    }
+    // Volume relative to the first vertex, so the triple products do not cancel at site scale.
+    let volume = volume(mesh, w.first().copied().unwrap_or([0.0; 3]));
     format!("item {:?} tris {} min [{:.4},{:.4},{:.4}] max [{:.4},{:.4},{:.4}] area {:.6} volume {:.9}",
-        mesh.geometry_item_id, mesh.triangle_count(), min[0], min[1], min[2], max[0], max[1], max[2], area, volume)
+        mesh.geometry_item_id, mesh.triangle_count(), min[0], min[1], min[2], max[0], max[1], max[2], area(mesh), volume)
 }
 
 /// Per group: how far each member, cache on, is from its representative's

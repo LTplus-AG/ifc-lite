@@ -25,6 +25,7 @@ import { useIfcFederation } from '@/hooks/useIfcFederation';
 import { useIfcLoader } from '@/hooks/useIfcLoader';
 import { dismiss, getToasts } from '@/components/ui/toast-store';
 import { cleanup, click, render, settle, waitFor } from '@/test/render.js';
+import { failPreflightRead } from '@/test/preflight-read.js';
 import { FlowPublishButton } from './FlowPublishButton.js';
 
 const FIRE = 'bsi::ifc::v5a::Pset_FireSafety::FireRating';
@@ -92,11 +93,7 @@ const publishedToasts = () => getToasts().filter((item) => item.type === 'succes
 
 it('#12335 a failed recomposition keeps the run\'s edits and shows no "Published" toast', async (t: TestContext) => {
   const modelId = await publishableRun();
-  const realArrayBuffer = Blob.prototype.arrayBuffer;
-  t.mock.method(Blob.prototype, 'arrayBuffer', async function (this: Blob) {
-    if (!(this instanceof File)) throw new DOMException('gone', 'NotReadableError');
-    return realArrayBuffer.call(this);
-  });
+  failPreflightRead(t);
   pressPublish();
   await waitFor(() => useViewerStore.getState().error !== null, 'the recomposition failed');
   await settle();

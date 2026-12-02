@@ -26,6 +26,7 @@ import { fixtureModel } from '@/test/store-fixture.js';
 import { waitFor } from '@/test/render.js';
 import { useIfcFederation } from './useIfcFederation.js';
 import { useIfcLoader } from './useIfcLoader.js';
+import { failPreflightRead, onPreflightRead } from '@/test/preflight-read.js';
 
 /** Parses as IFCX with no entities; composition succeeds and lands one layer. */
 function ifcxFile(name: string): File {
@@ -167,15 +168,6 @@ it('a composition that fails on its own reports the error and ends its load UI',
   assert.equal(compositionRow()?.outcome, 'failed');
 });
 
-/** Runs `during` once, on loadFile's next preflight head read: a Blob slice, read before the scene reset. */
-function onPreflightRead(t: TestContext, during: () => void): void {
-  let ran = false;
-  const realArrayBuffer = Blob.prototype.arrayBuffer;
-  t.mock.method(Blob.prototype, 'arrayBuffer', async function (this: Blob) {
-    if (!ran && !(this instanceof File)) { ran = true; during(); }
-    return realArrayBuffer.call(this);
-  });
-}
 
 /** Holds the read of the file named `name` until `allowRead` resolves. */
 async function holdFileRead(t: TestContext, name: string) {
@@ -245,7 +237,7 @@ it('#12335 a failed reload of the open local ref is not reported as loaded', asy
   assert.deepEqual(useViewerStore.getState().layerStack.map(entry => entry.file.header.id), [layer.header.id], 'precondition: the ref is open');
 
   // The reload's preflight read fails before the scene is replaced, so the ref's layers stay open.
-  onPreflightRead(t, () => { throw new DOMException('gone', 'NotReadableError'); });
+  failPreflightRead(t);
   await act(async () => assert.rejects(operation.execute(input, await operationContext()), /did not load every requested layer/));
   assert.ok(useViewerStore.getState().error, 'the card says why');
 });

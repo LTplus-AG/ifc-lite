@@ -24,8 +24,7 @@ export async function publishLocalLayerDraft(mode: 'viewer' | 'session', intent:
     const name = `${trimmedIntent.slice(0, 40).replace(/[^\w-]+/g, '-') || 'layer'}.ifcx`;
     // Clear the pending edits only once the layer holding them is loaded, as FlowPublishButton does:
     // a recomposition refused before its scene reset (#12217) then leaves them in place.
-    const outcome = await host.addIfcxOverlays([new File([JSON.stringify(result.file)], name, { type: 'application/json' })]);
-    if (outcome !== 'loaded' || !useViewerStore.getState().layerStack.some(entry => entry.file.header?.id === result.layerId)) throw new Error('The layer is in the native local store, but re-composition did not load it.');
+    if (await host.addIfcxOverlays([new File([JSON.stringify(result.file)], name, { type: 'application/json' })]) !== 'loaded') throw new Error('The layer is in the native local store, but re-composition did not load it.');
     useViewerStore.getState().clearAllMutations();
     return { state: 'completed' as const, mode, result, durability: 'native-best-effort' as const };
   }
@@ -37,8 +36,7 @@ export async function publishLocalLayerDraft(mode: 'viewer' | 'session', intent:
   // CRDT edits, and a peer's edit during the load belongs to the next draft.
   useViewerStore.getState().resetCollabDraftBaseline();
   const name = `${trimmedIntent.slice(0, 40).replace(/[^\w-]+/g, '-') || 'session-layer'}.ifcx`;
-  const outcome = await host.addIfcxOverlays([new File([JSON.stringify(result.file)], name, { type: 'application/json' })]);
-  if (outcome !== 'loaded' || !useViewerStore.getState().layerStack.some(entry => entry.file.header?.id === result.layerId)) throw new Error('The layer is in the native local store, but re-composition did not load it.');
+  if (await host.addIfcxOverlays([new File([JSON.stringify(result.file)], name, { type: 'application/json' })]) !== 'loaded') throw new Error('The layer is in the native local store, but re-composition did not load it.');
   // The pending edits clear only once the layer holding them loaded: a recomposition refused at
   // loadFile's commit (#12217) leaves them in place. A session swapped in keeps its own, as above.
   if (useViewerStore.getState().collabSession === state.collabSession) useViewerStore.getState().clearAllMutations();

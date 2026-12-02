@@ -14,6 +14,7 @@ import '@/test/setup-dom.js';
 import { afterEach, it, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { cleanup, click, render, settle, waitFor } from '@/test/render.js';
+import { failPreflightRead } from '@/test/preflight-read.js';
 import { resolve } from '@/i18n/registry';
 import { useViewerStore } from '@/store';
 import { dismiss, getToasts } from '@/components/ui/toast-store';
@@ -77,12 +78,7 @@ const loadedRefToasts = () => getToasts().filter((item) => item.type === 'succes
 
 it('#12335 a failed composition of the merged ref shows no success toast', async (t: TestContext) => {
   await mergeIntoLocalRef('failing load');
-  // loadFile's preflight read of the base file (a Blob slice) fails: loadFile reports it and returns.
-  const realArrayBuffer = Blob.prototype.arrayBuffer;
-  t.mock.method(Blob.prototype, 'arrayBuffer', async function (this: Blob) {
-    if (!(this instanceof File)) throw new DOMException('gone', 'NotReadableError');
-    return realArrayBuffer.call(this);
-  });
+  failPreflightRead(t); // loadFile reports the failed read of the base file and returns
   await press('layersPanel.merge.loadMergedRefButton');
   await waitFor(() => useViewerStore.getState().error !== null, 'the composition failed');
 

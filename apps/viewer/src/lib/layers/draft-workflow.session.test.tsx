@@ -22,6 +22,7 @@ import { useViewerStore } from '@/store';
 import { startWorkflowRun } from '@/lib/flow/run-session';
 import { useIfcFederation } from '@/hooks/useIfcFederation';
 import { useIfcLoader } from '@/hooks/useIfcLoader';
+import { failPreflightRead, onPreflightRead } from '@/test/preflight-read.js';
 import { publishLocalLayerDraft } from './draft-workflow.js';
 
 function ifcxFile(name: string): File {
@@ -77,11 +78,7 @@ it('a session draft refused at loadFile\'s commit keeps its pending edits', asyn
 
   // A workflow starts during loadFile's preflight head read (a Blob slice), after every entry check.
   let started = false;
-  const realArrayBuffer = Blob.prototype.arrayBuffer;
-  t.mock.method(Blob.prototype, 'arrayBuffer', async function (this: Blob) {
-    if (!started && !(this instanceof File)) { started = true; const run = startWorkflowRun(); cleanups.push(() => run.release()); }
-    return realArrayBuffer.call(this);
-  });
+  onPreflightRead(t, () => { started = true; const run = startWorkflowRun(); cleanups.push(() => run.release()); });
 
   await act(async () => assert.rejects(publishLocalLayerDraft('session', 'fire pass', 'alice', { addIfcxOverlays: hookApi!.addIfcxOverlays }), /workflow is running/));
   assert.ok(started, 'the workflow started during the recomposition\'s preflight read');
@@ -134,12 +131,7 @@ it('#12335 a viewer draft whose recomposition fails keeps its pending edits', as
   const pending = { id: 'pending', type: 'UPDATE_PROPERTY', timestamp: 1, modelId, entityId: wall, psetName: 'Pset_FireSafety', propName: 'FireRating', newValue: 'REI90' };
   useViewerStore.setState({ undoStacks: new Map([[modelId, [pending]]]), dirtyModels: new Set([modelId]) } as never);
 
-  // loadFile's preflight read (a Blob slice) of the recomposed base fails before the scene is replaced.
-  const realArrayBuffer = Blob.prototype.arrayBuffer;
-  t.mock.method(Blob.prototype, 'arrayBuffer', async function (this: Blob) {
-    if (!(this instanceof File)) throw new DOMException('gone', 'NotReadableError');
-    return realArrayBuffer.call(this);
-  });
+  failPreflightRead(t); // the recomposed base is unreadable, before the scene is replaced
   await act(async () => assert.rejects(publishLocalLayerDraft('viewer', 'fire pass', 'alice', { addIfcxOverlays: hookApi!.addIfcxOverlays }), /re-composition did not load it/));
   assert.ok(useViewerStore.getState().error, 'the card says why');
   assert.equal(useViewerStore.getState().undoStacks.get(modelId)?.length, 1, 'the pending edit survives the failed recomposition');

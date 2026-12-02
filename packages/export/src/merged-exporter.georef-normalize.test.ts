@@ -561,3 +561,50 @@ describe('normalize keeps an IFC2X3 ePSet_MapConversion georeference (#10915)', 
     ]);
   });
 });
+
+describe('normalize and an IFC2X3 ePset_RigidOperation (#12262)', () => {
+  /** A millimetre model placed by `ePset_RigidOperation` (lengths) and an `ePSet_ProjectedCRS` with no MapUnit. */
+  const rigidModel = (name: string, mapUnit?: string) => epsetModel(name, { unit: 'mm', easting: 2600100000, mapUnit })
+    .replace("'ePSet_MapConversion'", "'ePset_RigidOperation'")
+    .replace("'Eastings'", "'FirstCoordinate'")
+    .replace("'Northings'", "'SecondCoordinate'")
+    .replace("'OrthogonalHeight'", "'Height'");
+  /** Where the viewer puts the set: its coordinates in the map unit, else the project length unit. */
+  const placed = (store: IfcDataStore) => {
+    const { mapConversion: conversion, projectedCRS } = extractGeoreferenceCandidatesOnDemand(store)?.ePSetMapConversion ?? {};
+    const unit = projectedCRS?.mapUnitScale ?? store.lengthUnitScale ?? 1;
+    return conversion && [conversion.operation, conversion.eastings * unit, conversion.northings * unit, conversion.orthogonalHeight * unit];
+  };
+
+  it.each([[undefined], ['MILLIMETRE'], ['METRE']])('keeps the model where the viewer puts it alone (MapUnit %s)', async (mapUnit) => {
+    const alone = placed(await parse(rigidModel('b', mapUnit)));
+    expect(alone?.[0]).toBe('rigidOperation');
+    const inputs: MergeModelInput[] = [
+      { id: 'a', name: 'a', dataStore: await parse(epsetModel('a', { unit: 'm', easting: null })) },
+      { id: 'b', name: 'b', dataStore: await parse(rigidModel('b', mapUnit)) },
+    ];
+    const { content } = await new MergedExporter(inputs).exportAsync({ schema: 'IFC2X3', unitReconciliation: 'normalize' });
+    const merged = new TextDecoder().decode(content);
+    expect(placed(await parse(merged))).toEqual(alone);
+    // The reader takes no Scale from a rigid set; normalize writes none into it.
+    expect(listedProperties(merged, 'ePset_RigidOperation').flat().map(property => property.body ?? ''))
+      .not.toContainEqual(expect.stringContaining("'Scale'"));
+  });
+});
+
+describe('normalize and an ePset_GeographicCRS beside an ePSet_MapConversion (#12262)', () => {
+  it('writes no MapUnit into the geographic set and names the conversion whose height unit stays implicit', async () => {
+    const geographic = epsetModel('b', { unit: 'mm', easting: 2600100 })
+      .replace("'ePSet_ProjectedCRS'", "'ePset_GeographicCRS'")
+      .replace("IFCLABEL('EPSG:2056')", "IFCLABEL('EPSG:4326')");
+    const inputs: MergeModelInput[] = [
+      { id: 'a', name: 'a', dataStore: await parse(epsetModel('a', { unit: 'm', easting: null })) },
+      { id: 'b', name: 'b', dataStore: await parse(geographic) },
+    ];
+    const { content, stats } = await new MergedExporter(inputs).exportAsync({ schema: 'IFC2X3', unitReconciliation: 'normalize' });
+    const merged = new TextDecoder().decode(content);
+    expect(listedProperties(merged, 'ePset_GeographicCRS').flat().map(property => property.body ?? ''))
+      .not.toContainEqual(expect.stringContaining("'MapUnit'"));
+    expect(stats.warnings.join(' ')).toMatch(/implicit/);
+  });
+});

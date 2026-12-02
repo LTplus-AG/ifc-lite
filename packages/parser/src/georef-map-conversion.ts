@@ -33,7 +33,7 @@ import { getNumber, getReference, isUnrepresentableNumericValue } from './attrib
  * what a normal file looks like — so an overflowing optional component
  * refuses the whole conversion too.
  */
-const TRANSFORM_NUMERIC_SLOTS: readonly (readonly [number, string])[] = [
+export const TRANSFORM_NUMERIC_SLOTS: readonly (readonly [number, string])[] = [
   [2, 'Eastings'],
   [3, 'Northings'],
   [4, 'OrthogonalHeight'],

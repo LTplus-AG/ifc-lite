@@ -5,8 +5,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { SectionPlane } from '@ifc-lite/renderer';
-import type { MeshData } from '@ifc-lite/geometry';
-import { photorealBlocker, photorealContentKey, photorealSceneSignature } from './photoreal-watch';
+import { photorealBlocker, photorealContentKey } from './photoreal-watch';
 
 const noShift = { x: 0, y: 0 };
 const plane = (enabled: boolean): SectionPlane => ({ axis: 'down', position: 50, enabled } as SectionPlane);
@@ -51,25 +50,5 @@ describe('photorealBlocker world context', () => {
     assert.equal(photorealBlocker({}, noShift, true), 'world');
     assert.equal(photorealBlocker({ sectionPlane: plane(true) }, noShift, true), 'world');
     assert.equal(photorealBlocker({}, noShift, false), null);
-  });
-});
-
-describe('photorealSceneSignature', () => {
-  const piece = (expressId: number, x: number): MeshData => ({
-    expressId, ifcType: 'IfcWall', positions: new Float32Array([x, 0, 0, 1, 0, 0, 0, 1, 0]),
-    normals: new Float32Array(9), indices: new Uint32Array([0, 1, 2]), color: [0.5, 0.5, 0.5, 1],
-  } as MeshData);
-  const source = (pieces: MeshData[]) => ({ forEachMeshData: (visit: (md: MeshData) => void) => pieces.forEach(visit) });
-  const all = { hiddenIds: new Set<number>(), isolatedIds: null };
-
-  it('matches for the same visible scene, so a no-op geometry event skips the rebuild', () => {
-    assert.equal(photorealSceneSignature(source([piece(1, 0), piece(2, 5)]), all), photorealSceneSignature(source([piece(1, 0), piece(2, 5)]), all));
-  });
-
-  it('differs when a piece is hidden, added or moved', () => {
-    const base = photorealSceneSignature(source([piece(1, 0), piece(2, 5)]), all);
-    assert.notEqual(photorealSceneSignature(source([piece(1, 0), piece(2, 5)]), { hiddenIds: new Set([2]), isolatedIds: null }), base);
-    assert.notEqual(photorealSceneSignature(source([piece(1, 0), piece(2, 5), piece(3, 9)]), all), base);
-    assert.notEqual(photorealSceneSignature(source([piece(1, 0), piece(2, 6)]), all), base);
   });
 });

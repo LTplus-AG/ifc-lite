@@ -20,14 +20,14 @@ type Bounds = { min: Vec3; max: Vec3 } | null;
  * geometry behind the eye (its near plane may be negative); a traced ortho
  * ray starts at the camera plane and would miss it.
  */
-export function orthoPullback(position: Vec3, forward: Vec3, bounds: Bounds): number {
+export function orthoPullback(position: Vec3, forward: Vec3, bounds: Bounds, near = 0): number {
   if (!bounds) return 0;
   const c = [0, 1, 2].map((i) => (bounds.min[i] + bounds.max[i]) / 2);
   const e = [0, 1, 2].map((i) => bounds.max[i] - bounds.min[i]);
   const radius = Math.hypot(e[0], e[1], e[2]) / 2;
   const toCenter = (c[0] - position[0]) * forward[0] + (c[1] - position[1]) * forward[1] + (c[2] - position[2]) * forward[2];
   const nearest = toCenter - radius;
-  return nearest < 0 ? -nearest + radius * 0.05 + 1 : 0;
+  return nearest < near ? near - nearest + radius * 0.05 + 1 : 0;
 }
 
 /** Viewer camera as a comparable key plus the values MuTracer needs. */
@@ -87,7 +87,7 @@ export class ViewerCameraSync extends Sync {
       const len = Math.hypot(d[0], d[1], d[2]);
       if (len > 1e-9) {
         const f: Vec3 = [d[0] / len, d[1] / len, d[2] / len];
-        const back = orthoPullback(position, f, this.bounds);
+        const back = orthoPullback(position, f, this.bounds, this.camera.near);
         position = [position[0] - f[0] * back, position[1] - f[1] * back, position[2] - f[2] * back];
       }
     }

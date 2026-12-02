@@ -1,0 +1,58 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import type { MeshData } from '@ifc-lite/geometry';
+import { collectPhotorealScene, collectPhotorealSceneAsync } from './photoreal-scene';
+
+/** A strip of `quads` quads along X, `height` tall: same counts for any height. */
+function wall(expressId: number, height: number, x = 0, quads = 20): MeshData {
+  const positions: number[] = [];
+  const indices: number[] = [];
+  for (let q = 0; q <= quads; q++) positions.push(x + q, 0, 0, x + q, height, 0);
+  for (let q = 0; q < quads; q++) { const b = q * 2; indices.push(b, b + 1, b + 2, b + 1, b + 3, b + 2); }
+  return {
+    expressId, ifcType: 'IfcWall', positions: new Float32Array(positions),
+    normals: new Float32Array(positions.length), indices: new Uint32Array(indices), color: [0.5, 0.5, 0.5, 1],
+  } as MeshData;
+}
+const source = (pieces: MeshData[]) => ({ forEachMeshData: (visit: (md: MeshData) => void) => pieces.forEach(visit) });
+const sig = (pieces: MeshData[], hiddenIds = new Set<number>()) => collectPhotorealScene(source(pieces), { hiddenIds, isolatedIds: null }).signature;
+
+describe('Render scene signature (#12386)', () => {
+  it('matches for the same visible scene, so a no-op geometry event skips the rebuild', () => {
+    assert.equal(sig([wall(1, 3), wall(2, 3, 30)]), sig([wall(1, 3), wall(2, 3, 30)]));
+  });
+
+  it('differs when a piece is hidden, added or moved', () => {
+    const base = sig([wall(1, 3), wall(2, 3, 30)]);
+    assert.notEqual(sig([wall(1, 3), wall(2, 3, 30)], new Set([2])), base);
+    assert.notEqual(sig([wall(1, 3), wall(2, 3, 30), wall(3, 3, 60)]), base);
+    assert.notEqual(sig([wall(1, 3), wall(2, 3, 31)]), base);
+  });
+
+  it('differs for a re-tessellated piece with the same counts and the same first vertex', () => {
+    assert.notEqual(sig([wall(1, 3.5)]), sig([wall(1, 3)]));
+  });
+
+  it('differs when only the material changes', () => {
+    const rough = wall(1, 3);
+    rough.material = { metallic: 0, roughness: 0.9 } as MeshData['material'];
+    assert.notEqual(sig([rough]), sig([wall(1, 3)]));
+  });
+
+  it('stops after the walk when unchanged, and says so before copying when not', async () => {
+    const pieces = [wall(1, 3), wall(2, 3, 30)];
+    const first = await collectPhotorealSceneAsync(source(pieces), {});
+    assert.ok(first);
+    let changed = 0;
+    const same = await collectPhotorealSceneAsync(source(pieces), {}, { unchangedFrom: first.signature, onChanged: () => { changed++; } });
+    assert.equal(same, null);
+    assert.equal(changed, 0);
+    const moved = await collectPhotorealSceneAsync(source([wall(1, 3), wall(2, 3, 40)]), {}, { unchangedFrom: first.signature, onChanged: () => { changed++; } });
+    assert.equal(moved?.pieces, 2);
+    assert.equal(changed, 1);
+  });
+});

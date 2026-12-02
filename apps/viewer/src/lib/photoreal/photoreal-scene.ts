@@ -14,6 +14,7 @@
  */
 
 import type { MeshData } from '@ifc-lite/geometry';
+import { PhotorealSignature } from './photoreal-signature.js';
 import { photorealMaterialKey, type PhotorealMaterialInput } from './photoreal-materials.js';
 
 /** Split merged groups above this many triangles so BVH builds parallelise across workers. */
@@ -30,6 +31,8 @@ export interface PhotorealSceneData {
   /** World = anchor + group position. Subtract it from the camera too. */
   anchor: [number, number, number];
   groups: PhotorealGroup[];
+  /** Fingerprint of the traced pieces (see `photoreal-signature.ts`). */
+  signature: string;
   /** Anchored bounds of every collected vertex, or null for an empty scene. */
   bounds: { min: [number, number, number]; max: [number, number, number] } | null;
   triangles: number;
@@ -68,7 +71,7 @@ interface PendingGroup {
 }
 
 /** The same filter the collector applies: what Render traces of this piece. */
-export function isPhotorealVisible(md: MeshData, visibility: PhotorealVisibility): boolean {
+function isPhotorealVisible(md: MeshData, visibility: PhotorealVisibility): boolean {
   if ((md.geometryClass ?? 0) === 2) return false;
   if (md.ifcType && PHOTOREAL_EXCLUDED_TYPES.has(md.ifcType.toUpperCase())) return false;
   if (visibility.hiddenIds?.has(md.expressId)) return false;
@@ -93,6 +96,14 @@ export function collectPhotorealScene(
   }
 }
 
+export interface PhotorealCollectOptions {
+  signal?: AbortSignal;
+  /** Skip the copies when the walk's signature equals this one: resolves null. */
+  unchangedFrom?: string;
+  /** The walk found a different scene; called once, before copying starts. */
+  onChanged?: () => void;
+}
+
 /** Main-thread time one slice may take before yielding to input and paint. */
 const SLICE_MS = 12;
 
@@ -104,14 +115,18 @@ const SLICE_MS = 12;
 export async function collectPhotorealSceneAsync(
   source: PhotorealSceneSource,
   visibility: PhotorealVisibility = {},
-  signal?: AbortSignal,
-): Promise<PhotorealSceneData> {
+  { signal, unchangedFrom, onChanged }: PhotorealCollectOptions = {},
+): Promise<PhotorealSceneData | null> {
   signal?.throwIfAborted();
   const steps = collectSteps(source, visibility);
   let sliceStart = performance.now();
   for (;;) {
     const step = steps.next();
     if (step.done) return step.value;
+    if (typeof step.value === 'string') {
+      if (step.value === unchangedFrom) return null;
+      onChanged?.();
+    }
     if (performance.now() - sliceStart < SLICE_MS) continue;
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
     signal?.throwIfAborted();
@@ -123,17 +138,19 @@ export async function collectPhotorealSceneAsync(
 function* collectSteps(
   source: PhotorealSceneSource,
   visibility: PhotorealVisibility,
-): Generator<void, PhotorealSceneData> {
+): Generator<string | void, PhotorealSceneData> {
   const pending = new Map<string, PendingGroup[]>();
   let pieces = 0;
   let skippedPieces = 0;
   let minX = Infinity, minY = Infinity, minZ = Infinity;
   let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  const fingerprint = new PhotorealSignature();
 
   source.forEachMeshData((md) => {
     if (!isPhotorealVisible(md, visibility)) return;
     if (!hasUsableGeometry(md)) { skippedPieces++; return; }
     pieces++;
+    fingerprint.add(md);
     const ox = md.origin?.[0] ?? 0, oy = md.origin?.[1] ?? 0, oz = md.origin?.[2] ?? 0;
     // One vertex per piece is enough for the anchor: it only has to sit near the model.
     minX = Math.min(minX, ox + md.positions[0]); maxX = Math.max(maxX, ox + md.positions[0]);
@@ -158,6 +175,10 @@ function* collectSteps(
     chunk.vertices += md.positions.length / 3;
     chunk.indices += md.indices.length;
   });
+
+  // The walk is done: the caller may stop here when nothing changed.
+  const signature = fingerprint.value();
+  yield signature;
 
   const anchor: [number, number, number] = pieces > 0
     ? [(minX + maxX) / 2, (minY + maxY) / 2, (minZ + maxZ) / 2]
@@ -207,5 +228,5 @@ function* collectSteps(
   const bounds = bx0 <= bx1
     ? { min: [bx0, by0, bz0] as [number, number, number], max: [bx1, by1, bz1] as [number, number, number] }
     : null;
-  return { anchor, groups, bounds, triangles, pieces, skippedPieces };
+  return { anchor, groups, signature, bounds, triangles, pieces, skippedPieces };
 }

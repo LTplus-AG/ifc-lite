@@ -115,7 +115,8 @@ export function useAnimationLoop(params: UseAnimationLoopParams): void {
       renderer,
       () => viewportRenderOptions(renderer, params, false),
       // Cesium composites the model into the globe; Render cannot trace that view.
-      () => useViewerStore.getState().cesiumEnabled,
+      // `cesiumEnabled` alone can outlive the georeference (the World control is gone then).
+      () => { const s = useViewerStore.getState(); return s.cesiumEnabled && s.cesiumAvailable; },
     );
 
     // Contribution culling + LOD (issue #1682): resolved once per session —

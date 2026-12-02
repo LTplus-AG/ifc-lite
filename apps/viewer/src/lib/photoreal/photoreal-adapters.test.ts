@@ -149,12 +149,13 @@ describe('collectPhotorealScene', () => {
     const meshes = Array.from({ length: 200 }, (_, i) => triangle(i, [i, 0, 0], i % 2 ? grey : red));
     const sync = collectPhotorealScene(sourceOf(meshes));
     const sliced = await collectPhotorealSceneAsync(sourceOf(meshes));
+    assert.ok(sliced, 'no unchangedFrom: always a scene');
     assert.deepEqual(sliced.anchor, sync.anchor);
     assert.equal(sliced.triangles, sync.triangles);
     assert.deepEqual(sliced.groups.map((g) => Array.from(g.positions)), sync.groups.map((g) => Array.from(g.positions)));
     const aborted = new AbortController();
     aborted.abort();
     const big = Array.from({ length: 20_000 }, (_, i) => triangle(i, [i, 0, 0], grey));
-    await assert.rejects(collectPhotorealSceneAsync(sourceOf(big), {}, aborted.signal), { name: 'AbortError' });
+    await assert.rejects(collectPhotorealSceneAsync(sourceOf(big), {}, { signal: aborted.signal }), { name: 'AbortError' });
   });
 });

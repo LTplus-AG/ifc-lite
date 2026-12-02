@@ -23,4 +23,10 @@ describe('orthoPullback (#12386)', () => {
   it('does nothing without bounds', () => {
     assert.equal(orthoPullback([0, 0, 0], down, null), 0);
   });
+
+  it('clears the tracer near plane, not just the eye', () => {
+    // Nearest point sits 1 cm in front of the eye; a 5 cm near plane would clip it.
+    const back = orthoPullback([0, 10.01, 0], down, box, 0.05);
+    assert.ok(back > 0.04, `pulled back ${back}`);
+  });
 });

@@ -12,19 +12,20 @@
  * image fades in over the raster frame (never progressive grain).
  *
  * The engine gets its own GPUDevice by default; `shareDevice` tries the
- * viewer's first (see `createEngine` for why that is not the default yet).
+ * viewer's first (see `photoreal-engine.ts` for why that is not the default yet).
  */
 
-import { Camera, Engine, EnvironmentLight, ProceduralSky, RenderLoop, type Scene } from '@meimu/mutracer';
+import { Camera, type Engine, EnvironmentLight, ProceduralSky, RenderLoop, type Scene } from '@meimu/mutracer';
 import type { Renderer, RenderOptions } from '@ifc-lite/renderer';
 import { collectPhotorealSceneAsync, type PhotorealSceneData } from './photoreal-scene.js';
 import { coverRasterCanvas, createPhotorealOverlay } from './photoreal-overlay.js';
 import { readViewerCamera, ViewerCameraSync } from './photoreal-camera.js';
 import {
-  PhotorealBlockedError, photorealBlocker, photorealContentKey, photorealSceneSignature, type PhotorealBlocker,
+  PhotorealBlockedError, photorealBlocker, photorealContentKey, type PhotorealBlocker,
 } from './photoreal-watch.js';
 import type { PhotorealSessionOptions, PhotorealStats } from './photoreal-types.js';
 import { photorealMeshes } from './photoreal-meshes.js';
+import { createPhotorealEngine } from './photoreal-engine.js';
 import { mapSunToSky, rotationYMatrix } from './photoreal-sun.js';
 
 export type { PhotorealSessionOptions, PhotorealStats } from './photoreal-types.js';
@@ -62,6 +63,8 @@ export class PhotorealSession {
   private unsubscribeGeometry: (() => void) | null = null;
   /** Fingerprint of the traced scene: a re-check that matches it skips the rebuild. */
   private signature = '';
+  /** Camera key the overlay's finished image was traced from ('' once anything else changed). */
+  private presentedKey = '';
   private lastCameraKey = '';
   private lastMoveAt = 0;
   private resumedAt = 0;
@@ -88,23 +91,25 @@ export class PhotorealSession {
     this.overlay = overlay;
 
     const visibility = { hiddenIds: frame.hiddenIds, isolatedIds: frame.isolatedIds };
-    let scene: PhotorealSceneData;
+    let scene: PhotorealSceneData | null;
     try {
-      scene = await collectPhotorealSceneAsync(sceneSource, visibility, this.abort.signal);
+      scene = await collectPhotorealSceneAsync(sceneSource, visibility, { signal: this.abort.signal });
     } catch (error) {
       if (this.disposed) return; // stopped while collecting: not a failure
       throw error;
     }
     if (this.disposed) return;
-    if (scene.pieces === 0) throw new PhotorealBlockedError('empty');
-    this.signature = photorealSceneSignature(sceneSource, visibility);
+    if (!scene || scene.pieces === 0) throw new PhotorealBlockedError('empty');
+    // From the walk, before the copies: edits during the copy re-check against it.
+    this.signature = scene.signature;
     this.stats.collectMs = performance.now() - startedAt;
     this.stats.triangles = scene.triangles;
     this.stats.groups = scene.groups.length;
     this.stats.pieces = scene.pieces;
 
-    const engine = await this.createEngine(overlay);
+    const { engine, shared } = await createPhotorealEngine(overlay, this.options.shareDevice ? renderer.getGPUDevice() : null);
     if (this.disposed) { engine.dispose(); return; }
+    this.stats.sharedDevice = shared;
     this.engine = engine;
     engine.bvhBuilder = 'tinybvh';
     engine.scene = this.buildScene(scene);
@@ -133,6 +138,7 @@ export class PhotorealSession {
       }
       // Only a denoised, complete image is ever shown: no progressive grain.
       if (status === 'finished' && !this.stats.paused && this.overlay) {
+        this.presentedKey = this.lastCameraKey;
         this.showOverlay();
         this.stats.settleToSmoothMs = performance.now() - this.resumedAt;
       }
@@ -176,6 +182,7 @@ export class PhotorealSession {
         this.stats.paused = false;
         this.resumedAt = now;
         this.loop.start();
+        this.reshowIfCurrent();
         this.emit();
       }
       this.watchFrame = requestAnimationFrame(tick);
@@ -231,9 +238,8 @@ export class PhotorealSession {
    * streaming load, a multi-select hide) coalesce into one rebuild.
    */
   private scheduleRebuild(): void {
+    // The current image stays up until the walk shows the scene really changed.
     this.rebuilding = true;
-    this.loop?.stop();
-    this.hideOverlay();
     this.rebuildAbort?.abort();
     if (this.rebuildTimer) clearTimeout(this.rebuildTimer);
     this.rebuildTimer = setTimeout(() => { this.rebuildTimer = null; void this.rebuildScene(); }, REBUILD_DEBOUNCE_MS);
@@ -245,30 +251,31 @@ export class PhotorealSession {
     this.rebuildAbort = controller;
     const frame = this.options.renderOptions();
     const startedAt = performance.now();
-    const source = this.options.renderer.getScene();
-    const visibility = { hiddenIds: frame.hiddenIds, isolatedIds: frame.isolatedIds };
     const stale = () => this.disposed || controller.signal.aborted || !this.engine || !this.loop || !this.sync;
     try {
       // A geometry event that changed nothing visible (GPU paging, a count
-      // replay) costs one pass over the pieces instead of copies and a BVH.
-      const signature = photorealSceneSignature(source, visibility);
-      if (signature === this.signature) {
-        this.finishRebuild(controller);
-        return;
-      }
-      const data = await collectPhotorealSceneAsync(source, visibility, AbortSignal.any([this.abort.signal, controller.signal]));
+      // replay, a type Render excludes) ends after the walk: no copies, no BVH.
+      const data = await collectPhotorealSceneAsync(this.options.renderer.getScene(), {
+        hiddenIds: frame.hiddenIds, isolatedIds: frame.isolatedIds,
+      }, {
+        signal: AbortSignal.any([this.abort.signal, controller.signal]),
+        unchangedFrom: this.signature,
+        onChanged: () => { this.loop?.stop(); this.hideOverlay(); this.presentedKey = ''; },
+      });
       if (stale()) return;
-      if (data.pieces === 0) {
-        this.invalidate('empty');
-        return;
+      if (data) {
+        if (data.pieces === 0) {
+          this.invalidate('empty');
+          return;
+        }
+        this.stats.collectMs = performance.now() - startedAt;
+        this.stats.triangles = data.triangles;
+        this.stats.groups = data.groups.length;
+        this.stats.pieces = data.pieces;
+        this.engine!.scene = this.buildScene(data);
+        this.sync!.setAnchor(data.anchor, data.bounds);
+        this.signature = data.signature;
       }
-      this.stats.collectMs = performance.now() - startedAt;
-      this.stats.triangles = data.triangles;
-      this.stats.groups = data.groups.length;
-      this.stats.pieces = data.pieces;
-      this.engine!.scene = this.buildScene(data);
-      this.sync!.setAnchor(data.anchor, data.bounds);
-      this.signature = signature;
     } catch (error) {
       if (stale()) return; // superseded by a newer edit, or disposed
       this.invalidated = true;
@@ -283,8 +290,20 @@ export class PhotorealSession {
     this.rebuilding = false;
     this.rebuildAbort = null;
     this.resumedAt = performance.now();
-    if (!this.stats.paused) this.loop.start();
+    if (!this.stats.paused) {
+      this.loop.start();
+      this.reshowIfCurrent();
+    }
     this.emit();
+  }
+
+  /**
+   * MuTracer emits no status event when nothing changed since its last
+   * finished image (the camera settled back where it was, a rebuild was a
+   * no-op), so the overlay would stay hidden: show that image again.
+   */
+  private reshowIfCurrent(): void {
+    if (this.loop?.status === 'finished' && this.presentedKey !== '' && this.presentedKey === this.lastCameraKey) this.showOverlay();
   }
 
   /** Re-read the sun from the viewer's environment; cheap when unchanged. */
@@ -331,29 +350,6 @@ export class PhotorealSession {
     this.uncoverRaster = null;
   }
 
-  private async createEngine(canvas: HTMLCanvasElement): Promise<Engine> {
-    // Sharing is opt-in: the viewer's device requests only the default 8
-    // storage buffers per stage, and MuTracer's ray-trace pipeline needs 9.
-    // `Engine.init()` does not reject that (the pipeline fails at first
-    // sample instead), so a shared device would render nothing on most
-    // adapters until the renderer raises its requested limits.
-    const device = this.options.shareDevice ? this.options.renderer.getGPUDevice() : null;
-    if (device) {
-      const shared = new Engine({ canvas, device });
-      try {
-        await shared.init();
-        this.stats.sharedDevice = true;
-        return shared;
-      } catch (error) {
-        console.warn('[photoreal] the viewer GPUDevice was rejected; using a dedicated device:', error);
-        shared.dispose();
-      }
-    }
-    const own = new Engine({ canvas, backend: 'webgpu' });
-    await own.init();
-    return own;
-  }
-
   private buildScene(data: PhotorealSceneData): Scene {
     const meshes = photorealMeshes(data);
     // Kept across rebuilds: the sky and its sun orientation do not depend on geometry.
@@ -375,6 +371,7 @@ export class PhotorealSession {
     this.stats.sunClamped = mapping.clampedElevation;
     this.sky.time = mapping.time;
     this.skyLight.transform = rotationYMatrix(mapping.rotationY);
+    this.presentedKey = '';
     this.hideOverlay();
     this.resumedAt = performance.now();
   }
@@ -387,6 +384,7 @@ export class PhotorealSession {
     const width = Math.max(1, Math.round(host.clientWidth * ratio));
     const height = Math.max(1, Math.round(host.clientHeight * ratio));
     engine.display.setSize(width, height);
+    this.presentedKey = '';
     this.hideOverlay();
     this.resumedAt = performance.now();
   }

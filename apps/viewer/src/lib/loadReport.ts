@@ -23,6 +23,7 @@
 import { trackExportCompleted } from '@/lib/analytics';
 import type { GeometryDiagnostics, TessellationQuality } from '@ifc-lite/geometry';
 import type { FederatedModel } from '../store/types';
+import { modelSource } from './model-source-format';
 import { buildExportFilename, downloadFile } from './export/download';
 
 /**
@@ -105,7 +106,8 @@ export interface LoadReportAffectedEntity {
 export interface LoadReportSummary {
   modelId: string;
   name: string;
-  schemaVersion: string;
+  /** The IFC schema; null for a model read from another format (its `loadFormat` says which) or still loading. */
+  schemaVersion: string | null;
   sourceFileName: string | undefined;
   fileSize: number;
   loadedAt: number;
@@ -231,10 +233,11 @@ export function buildLoadReport(model: FederatedModel): LoadReportSummary {
   const actions = buildActions(model, d);
   const affectedEntities = buildAffectedEntities(model, d);
   const omittedTypeRecords = model.omittedTypeRecords;
+  const source = modelSource(model);
   return {
     modelId: model.id,
     name: model.name,
-    schemaVersion: model.schemaVersion,
+    schemaVersion: source.kind === 'ifc' ? source.schema : null,
     sourceFileName: model.sourceFile?.name,
     fileSize: model.fileSize,
     loadedAt: model.loadedAt,

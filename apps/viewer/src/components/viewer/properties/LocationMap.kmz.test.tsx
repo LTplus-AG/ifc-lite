@@ -41,6 +41,7 @@ import { downloadedNames, clearDownloads } from '@/test/download-capture.js';
 import { toast } from '@/components/ui/toast.js';
 import { LocationMap } from './LocationMap.js';
 import type { KmzProcessor } from '@/lib/geo/kmz-exporter.js';
+import { kmzDocumentName } from '@/lib/geo/kmz-export.js';
 import { setGlobalRendererRef } from '@/hooks/useBCF.js';
 import type { Renderer } from '@ifc-lite/renderer';
 import type { RefObject } from 'react';
@@ -110,6 +111,7 @@ interface RecordedCall {
   xAxisAbscissa: number | undefined;
   xAxisOrdinate: number | undefined;
   altitudeMode: KmzAltitudeMode | undefined;
+  name: string | undefined;
 }
 
 /** A stub `GeometryProcessor` slice that records the placement it was driven with. */
@@ -117,8 +119,8 @@ function makeStub() {
   const calls: RecordedCall[] = [];
   const gp: KmzProcessor = {
     async init() {},
-    exportKmzFromMeshes(meshes, _lat, _lon, altitude, xAxisAbscissa, xAxisOrdinate, _name, altitudeMode) {
-      calls.push({ meshes: meshes as MeshData[], altitude, xAxisAbscissa, xAxisOrdinate, altitudeMode });
+    exportKmzFromMeshes(meshes, _lat, _lon, altitude, xAxisAbscissa, xAxisOrdinate, name, altitudeMode) {
+      calls.push({ meshes: meshes as MeshData[], altitude, xAxisAbscissa, xAxisOrdinate, altitudeMode, name });
       return new Uint8Array([0x50, 0x4b, 0x03, 0x04]); // "PK\x03\x04"
     },
     dispose() {},
@@ -178,6 +180,14 @@ describe('LocationMap — Google Earth (KMZ) export', () => {
   afterEach(() => {
     cleanup();
     setGlobalRendererRef({ current: null } as RefObject<Renderer | null>);
+  });
+
+  // #12221: the KMZ document was always named "IFC Model", a GLB or a .3dm included.
+  // Named as the Export KMZ dialog names it, through the same helper.
+  it('names the KMZ document after the model, as the Export KMZ dialog does, never IFC by default', async () => {
+    assert.equal((await exportViaButton(undefined, undefined, 'site-scan.glb'))[0].name, 'site-scan');
+    assert.equal((await exportViaButton(undefined, undefined, 'site-scan.glb'))[0].name, kmzDocumentName('site-scan.glb'));
+    assert.equal((await exportViaButton())[0].name, 'model', 'with no model name, the shared fallback');
   });
 
   it('exports a map-absolute model with the GUARDED heading, not the authored 90-degree axis', async () => {
@@ -262,7 +272,7 @@ describe('LocationMap — Google Earth (KMZ) export', () => {
     const viaPanel = await exportViaButton();
     assert.strictEqual(viaPanel.length, 1, 'expected exactly one KMZ export from the panel');
     assert.strictEqual(calls.length, 1, 'expected exactly one KMZ export from the builder');
-    const placement = ({ meshes: _meshes, ...rest }: RecordedCall) => rest;
+    const placement = ({ meshes: _meshes, name: _name, ...rest }: RecordedCall) => rest;
     assert.deepStrictEqual(
       placement(viaPanel[0]),
       placement(calls[0]),

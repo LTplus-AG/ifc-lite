@@ -16,13 +16,21 @@ use super::plan::{ModelIndex, ModelPlan};
 use ifc_lite_core::parser::StepRecord;
 
 /// Final ids of the applications written so far, by version + full name + identifier.
-pub(super) type WrittenApplications = HashMap<[Vec<u8>; 3], u32>;
+pub(super) type WrittenApplications = HashMap<Vec<u8>, u32>;
 
-fn application_key(line: &[u8]) -> Option<[Vec<u8>; 3]> {
+fn application_key(line: &[u8]) -> Option<Vec<u8>> {
     // An unreadable attribute is no basis for calling two records one application.
     let record = StepRecord::parse(line)?;
-    let attr = |n| record.attr(n).map(<[u8]>::to_vec); // raw bytes: a lossy decode would equate two Latin-1 spellings
-    Some([attr(1)?, attr(2)?, attr(3)?])
+    let attributes = [record.attr(1)?, record.attr(2)?, record.attr(3)?];
+    let capacity = attributes.iter().map(|attr| attr.len()).sum::<usize>()
+        + 3 * std::mem::size_of::<usize>();
+    let mut key = Vec::with_capacity(capacity);
+    for attr in attributes {
+        // Preserve raw text and attribute boundaries, including non-UTF-8 bytes.
+        key.extend_from_slice(&attr.len().to_le_bytes());
+        key.extend_from_slice(attr);
+    }
+    Some(key)
 }
 
 /// Plan one model's applications against the ones earlier models wrote. Runs

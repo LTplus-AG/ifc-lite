@@ -49,6 +49,21 @@ describe('createGeometryProcessorDisposer', () => {
     assert.equal(frees, 1);
   });
 
+  it('`disposed` resolves only once the free ran, after a parse still in flight at release (#12218 review)', async () => {
+    let frees = 0, resolved = false;
+    const disposer = createGeometryProcessorDisposer(() => { frees += 1; });
+    void disposer.disposed.then(() => { resolved = true; });
+
+    disposer.parseScheduled();
+    disposer.release();
+    await Promise.resolve();
+    assert.equal(resolved, false, 'the parse still holds the handle');
+
+    disposer.parseSettled();
+    await disposer.disposed;
+    assert.equal(frees, 1);
+  });
+
   it('frees when the geometry stream releases after the parse settled', () => {
     // The reverse order: the parser finished first and the stream drained (or
     // threw) later. Whichever consumer is last must trigger the free.

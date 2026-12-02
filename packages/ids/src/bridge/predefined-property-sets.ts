@@ -5,8 +5,7 @@
 import {
   type IfcDataStore,
   EntityExtractor,
-  extractAllEntityAttributes,
-  getAttributeTypeForSchema,
+  readPredefinedPropertySet,
 } from '@ifc-lite/parser';
 import { RelationshipType } from '@ifc-lite/data';
 
@@ -80,31 +79,19 @@ function appendPredefinedFromIds(
     if (tu === 'IFCPROPERTYSET' || tu === 'IFCELEMENTQUANTITY') continue;
     if (!tu.endsWith('PROPERTIES')) continue;
 
-    const allAttrs = extractAllEntityAttributes(store, psetId);
-    const psetNameAttr = allAttrs.find((a) => a.name === 'Name')?.value;
-    if (typeof psetNameAttr !== 'string' || !psetNameAttr) continue;
-    if (out.some((p) => p.name === psetNameAttr)) continue;
+    const set = readPredefinedPropertySet(store, psetId, tu);
+    if (!set) continue;
+    if (out.some((p) => p.name === set.name)) continue;
 
-    const properties = allAttrs
-      .filter(
-        (a) =>
-          a.name !== 'GlobalId' &&
-          a.name !== 'Name' &&
-          a.name !== 'Description' &&
-          a.value !== undefined &&
-          a.value !== ''
-      )
-      .map((a) => {
-        // The attribute's declared EXPRESS type is its dataType (PanelOperation
-        // → IFCDOORPANELOPERATIONENUM). Unknown to the schema means unknown, and
-        // a dataType check fails rather than passing unchecked (#5224).
-        const dataType = getAttributeTypeForSchema(tu, a.name, store.schemaVersion)?.toUpperCase();
-        const value =
-          typeof a.value === 'number'
-            ? applyUnitConversion(a.value, undefined, dataType, scales.length, scales).value
-            : a.value;
-        return { name: a.name, value, dataType };
-      });
-    if (properties.length > 0) out.push({ name: psetNameAttr, properties });
+    const properties = set.properties.map((a) => {
+      // The attribute's declared EXPRESS type is its dataType (PanelOperation
+      // → IFCDOORPANELOPERATIONENUM).
+      const value =
+        typeof a.value === 'number'
+          ? applyUnitConversion(a.value, undefined, a.dataType, scales.length, scales).value
+          : a.value;
+      return { name: a.name, value, dataType: a.dataType };
+    });
+    if (properties.length > 0) out.push({ name: set.name, properties });
   }
 }

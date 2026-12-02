@@ -103,6 +103,7 @@ export const propertiesEn = {
   'properties.propertySetCard.newPsetTooltip': 'New property set (not in original model)',
   'properties.propertySetCard.hasMutationsTooltip': 'Has modified properties',
   'properties.propertySetCard.inheritedFromTypeTooltip': 'Inherited from type — edits apply to all instances of this type',
+  'properties.propertySetCard.predefinedTooltip': 'Predefined set (lining or panel): its values are attributes of the IFC record and cannot be edited here',
   'properties.propertySetCard.editedBadge': 'edited',
   'properties.propertySetCard.propertyModifiedTooltip': 'This property has been modified',
 

@@ -1,0 +1,88 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import type { IfcDataStore } from './columnar-parser.js';
+import { extractAllEntityAttributes } from './columnar-parser-root-attributes.js';
+import { getAttributeTypeForSchema } from './ifc-schema.js';
+import { PropertyValueType } from '@ifc-lite/data';
+import type { ExtractedProperty } from './property-value-parser.js';
+
+/**
+ * The door and window lining and panel sets: predefined property sets whose
+ * properties are the entity's own attributes, not `IfcProperty` records
+ * behind `HasProperties`.
+ */
+export const PREDEFINED_PROPERTY_SET_CLASSES: ReadonlySet<string> = new Set([
+  'IFCDOORLININGPROPERTIES',
+  'IFCDOORPANELPROPERTIES',
+  'IFCWINDOWLININGPROPERTIES',
+  'IFCWINDOWPANELPROPERTIES',
+]);
+
+/** One attribute of a predefined property set, in the file's own units. */
+export interface PredefinedPropertyValue {
+  name: string;
+  value: string | number | boolean;
+  /** The attribute's declared EXPRESS type (`IFCPOSITIVELENGTHMEASURE`); undefined when the schema does not know it. */
+  dataType?: string;
+}
+
+/**
+ * Read one predefined property set like a property set: its name is the
+ * entity's `Name`, its properties are the schema attributes after the
+ * `IfcPropertySetDefinition` header (`GlobalId`, `OwnerHistory`, `Name`,
+ * `Description`) that hold a value. A nameless set reads as `null`. Values are
+ * as written; a caller that needs SI scales a measure by its `dataType` (the
+ * IDS bridge does).
+ *
+ * `typeName` is the STEP class of the entity.
+ */
+export function readPredefinedPropertySet(
+  store: IfcDataStore,
+  psetId: number,
+  typeName: string,
+): { name: string; globalId?: string; properties: PredefinedPropertyValue[] } | null {
+  const tu = typeName.toUpperCase();
+  const all = extractAllEntityAttributes(store, psetId, { includeDisplaySkipped: true });
+  const name = all.find((a) => a.name === 'Name')?.value;
+  if (typeof name !== 'string' || !name) return null;
+  const globalId = all.find((a) => a.name === 'GlobalId')?.value;
+  const properties = all
+    .filter((a) => a.name !== 'GlobalId' && a.name !== 'OwnerHistory' && a.name !== 'Name' && a.name !== 'Description'
+      && a.value !== '')
+    .map((a) => ({
+      name: a.name,
+      value: a.value,
+      // Unknown to the schema means unknown: a dataType check fails rather than passing unchecked (#5224).
+      dataType: getAttributeTypeForSchema(tu, a.name, store.schemaVersion)?.toUpperCase(),
+    }));
+  return typeof globalId === 'string' ? { name, globalId, properties } : { name, properties };
+}
+
+/**
+ * A predefined property set in the shape `extractPsetsFromIds` returns. A
+ * measure stays in the file's unit like every other property value without an
+ * explicit `Unit`; its `dataType` names the measure for a consumer that scales.
+ * A set with no valued attribute is left out, as an empty `IfcPropertySet` is.
+ * The result is marked `predefined`: it cannot be edited (see `PropertySet`).
+ */
+export function extractedPredefinedSet(
+  store: IfcDataStore,
+  psetId: number,
+  typeName: string,
+): { name: string; globalId?: string; properties: ExtractedProperty[]; predefined: true } | null {
+  const set = readPredefinedPropertySet(store, psetId, typeName);
+  if (!set || set.properties.length === 0) return null;
+  const properties = set.properties.map(({ name, value, dataType }): ExtractedProperty => {
+    let type: number = PropertyValueType.String;
+    if (typeof value === 'boolean') type = PropertyValueType.Boolean;
+    else if (typeof value === 'number') {
+      type = dataType === 'IFCINTEGER' || dataType === 'IFCCOUNTMEASURE' ? PropertyValueType.Integer
+        : dataType === 'IFCREAL' || dataType?.endsWith('MEASURE') || dataType?.endsWith('RATIO') ? PropertyValueType.Real
+        : Number.isInteger(value) ? PropertyValueType.Integer : PropertyValueType.Real;
+    }
+    return dataType ? { name, type, value, dataType } : { name, type, value };
+  });
+  return set.globalId === undefined ? { name: set.name, properties, predefined: true } : { name: set.name, globalId: set.globalId, properties, predefined: true };
+}

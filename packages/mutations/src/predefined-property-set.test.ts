@@ -1,0 +1,57 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * A predefined property set (`IfcDoorLiningProperties` and its kin, #12375) has
+ * no `IfcProperty` rows: an edit would export as a second `IfcPropertySet` of
+ * the same name beside the untouched record. The view refuses it.
+ */
+
+import { describe, expect, it } from 'vitest';
+import { PropertyValueType } from '@ifc-lite/data';
+import { MutablePropertyView } from './mutable-property-view.js';
+
+function viewWithSets(): MutablePropertyView {
+  const view = new MutablePropertyView(null, 'm');
+  view.setOnDemandExtractor(() => [
+    { name: 'Door Lining', globalId: 'g1', predefined: true, properties: [{ name: 'LiningDepth', type: PropertyValueType.Real, value: 0.1, dataType: 'IFCPOSITIVELENGTHMEASURE' }] },
+    { name: 'Pset_DoorCommon', globalId: 'g2', properties: [{ name: 'Reference', type: PropertyValueType.Identifier, value: 'D-01' }] },
+  ]);
+  return view;
+}
+
+describe('predefined property sets are read-only on the mutable view (#12375)', () => {
+  it('refuses setProperty on an existing property and on a new property of the set', () => {
+    const view = viewWithSets();
+    expect(() => view.setProperty(60, 'Door Lining', 'LiningDepth', 0.2, PropertyValueType.Real)).toThrow(/predefined property set/);
+    expect(() => view.setProperty(60, 'Door Lining', 'Other', 1, PropertyValueType.Real)).toThrow(/"Door Lining".*read-only/);
+    expect(view.getMutations()).toEqual([]);
+  });
+
+  it('refuses deleteProperty, deletePropertySet and createPropertySet on it', () => {
+    const view = viewWithSets();
+    expect(() => view.deleteProperty(60, 'Door Lining', 'LiningDepth')).toThrow(/predefined property set/);
+    expect(() => view.deletePropertySet(60, 'Door Lining')).toThrow(/predefined property set/);
+    expect(() => view.createPropertySet(60, 'Door Lining', [{ name: 'X', value: 1 }])).toThrow(/predefined property set/);
+    expect(view.getMutations()).toEqual([]);
+    expect(view.getForEntity(60).find(s => s.name === 'Door Lining')?.properties[0].value).toBe(0.1);
+  });
+
+  it('keeps the flag on what getForEntity returns', () => {
+    const sets = viewWithSets().getForEntity(60);
+    expect(sets.find(s => s.name === 'Door Lining')?.predefined).toBe(true);
+    expect(sets.find(s => s.name === 'Pset_DoorCommon')?.predefined).toBeUndefined();
+  });
+
+  it('control: an ordinary set is still editable, deletable and creatable beside it', () => {
+    const view = viewWithSets();
+    view.setProperty(60, 'Pset_DoorCommon', 'Reference', 'D-02', PropertyValueType.Identifier);
+    expect(view.getPropertyValue(60, 'Pset_DoorCommon', 'Reference')).toBe('D-02');
+    view.deleteProperty(60, 'Pset_DoorCommon', 'Reference');
+    view.setProperty(60, 'Brand New', 'A', 1, PropertyValueType.Integer);
+    view.createPropertySet(60, 'Another', [{ name: 'B', value: 2 }]);
+    view.deletePropertySet(60, 'Another');
+    expect(view.getMutations().length).toBeGreaterThan(0);
+  });
+});

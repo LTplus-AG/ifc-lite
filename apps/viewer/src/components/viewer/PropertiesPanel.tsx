@@ -497,6 +497,7 @@ export function PropertiesPanel() {
             dataType: p.dataType,
           })),
           isNewPset: newPsetNames.has(pset.name),
+          ...(pset.predefined ? { predefined: true as const } : {}),
         }));
       }
     }

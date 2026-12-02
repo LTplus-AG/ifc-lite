@@ -10,6 +10,7 @@ import { runSparseAtomic } from './sparse-atomic.js';
 import { readEntitySnapshot } from './entity-read-barrier.js';
 import { registerCooperativeOverlay } from './cooperative-overlay-access.js';
 import { PropertyValueType, QuantityType, type PropertyTable, type PropertySet, type Property, type QuantitySet, type Quantity } from '@ifc-lite/data';
+import { normalizeExtractedSets } from './base-property-sets.js';
 import { quantityHistoryBefore } from './quantity-history-before.js';
 import { computeSetClaims, mutatedMembersForInstance } from './same-name-set-claims.js';
 import { encodeNonFiniteNumbers, decodeNonFiniteNumbers } from './nonfinite-json.js';
@@ -32,6 +33,7 @@ export type PropertyExtractor = (entityId: number, view?: MutablePropertyView, o
   name: string;
   globalId?: string;
   properties: Array<{ name: string; type: number; value: unknown; values?: string[]; unit?: string; unitSiScale?: number; unitSiOffset?: number; dataType?: string; structure?: Property['structure'] }>;
+  predefined?: true;
 }>;
 
 /**
@@ -195,24 +197,7 @@ export class MutablePropertyView extends MutableOverlayState {
     const baseId = this.resolveBaseEntityId(entityId);
     // Prefer on-demand extraction if available (client-side WASM parsing)
     if (this.onDemandExtractor) {
-      // Normalize the result to PropertySet[] (globalId defaults to empty string)
-      return this.onDemandExtractor(baseId, this, entityId).map(pset => ({
-        name: pset.name,
-        globalId: pset.globalId || '',
-        properties: pset.properties.map(prop => ({
-          name: prop.name,
-          type: prop.type as PropertyValueType,
-          value: prop.value as PropertyValue,
-          ...(prop.values ? { values: [...prop.values] } : {}),
-          // Rules read a list / table member by member (#5475); a base
-          // property seen through the overlay must keep saying it is one.
-          ...(prop.structure ? { structure: prop.structure } : {}),
-          ...(prop.unit ? { unit: prop.unit } : {}),
-          ...(prop.unitSiScale !== undefined ? { unitSiScale: prop.unitSiScale } : {}),
-          ...(prop.unitSiOffset !== undefined ? { unitSiOffset: prop.unitSiOffset } : {}),
-          dataType: prop.dataType,
-        })),
-      }));
+      return normalizeExtractedSets(this.onDemandExtractor(baseId, this, entityId));
     }
     // Fallback to pre-built property table
     if (this.baseTable) {
@@ -283,6 +268,7 @@ export class MutablePropertyView extends MutableOverlayState {
           name: pset.name,
           globalId: pset.globalId,
           properties: mutatedProperties,
+          ...(pset.predefined ? { predefined: true as const } : {}),
         });
       }
     }
@@ -342,6 +328,17 @@ export class MutablePropertyView extends MutableOverlayState {
   }
 
   /**
+   * A predefined set (`IfcDoorLiningProperties` and its kin) has no
+   * `IfcProperty` rows to edit, and the export would write the edit as a second
+   * `IfcPropertySet` of the same name. Refuse rather than write that.
+   */
+  private refusePredefinedSet(entityId: number, psetName: string, action: string): void {
+    if (this.getBasePropertiesForEntity(entityId).some(set => set.name === psetName && set.predefined)) {
+      throw new Error(`Cannot ${action} "${psetName}": it is a predefined property set (its values are attributes of the IFC record), which is read-only.`);
+    }
+  }
+
+  /**
    * Set a property value
    * If the property set doesn't exist, creates it automatically
    * @param skipHistory - If true, don't add to mutation history (used for undo/redo)
@@ -361,6 +358,7 @@ export class MutablePropertyView extends MutableOverlayState {
     skipHistory: boolean = false,
     dataType?: string
   ): Mutation {
+    this.refusePredefinedSet(entityId, psetName, 'edit');
     const key = propertyKey(entityId, psetName, propName);
 
     // Get old value for undo
@@ -480,6 +478,7 @@ export class MutablePropertyView extends MutableOverlayState {
    * @param skipHistory - If true, don't add to mutation history (used for undo/redo)
    */
   deleteProperty(entityId: number, psetName: string, propName: string, skipHistory: boolean = false): Mutation | null {
+    this.refusePredefinedSet(entityId, psetName, 'delete from');
     const key = propertyKey(entityId, psetName, propName);
     const oldValue = this.getPropertyValue(entityId, psetName, propName);
     // The row's types, from any set of that name, so an undo restores it as it was rather than as text (a replay records no undo).
@@ -560,6 +559,7 @@ export class MutablePropertyView extends MutableOverlayState {
     psetName: string,
     properties: Array<{ name: string; value: PropertyValue; type?: PropertyValueType; unit?: string }>
   ): Mutation {
+    this.refusePredefinedSet(entityId, psetName, 'replace');
     const before = this.captureSetOverlay('property', entityId, psetName);
     let entityPsets = this.newPsets.get(entityId);
     if (!entityPsets) {
@@ -610,6 +610,7 @@ export class MutablePropertyView extends MutableOverlayState {
    * Delete an entire property set
    */
   deletePropertySet(entityId: number, psetName: string): Mutation {
+    this.refusePredefinedSet(entityId, psetName, 'delete');
     const before = this.captureSetOverlay('property', entityId, psetName);
     // Also remove from new psets if it was created in this session
     const entityPsets = this.newPsets.get(entityId);

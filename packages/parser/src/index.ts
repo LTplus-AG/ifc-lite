@@ -225,6 +225,7 @@ export * from './types.js';
 // belong in a fix PR; it needs its own.
 export { getAttributeNames, getAttributeNamesAcrossSchemas, getAttributeNamesForSchema, getAttributeTypeForSchema, getAttributeNameAt, isKnownType, isInstantiable, isQueryableObjectType, normalizeIfcTypeName, resolveEntityNameAlias, getInheritanceChain as getInheritanceChainAcrossSchemas } from './ifc-schema.js';
 export * from './native-metadata-public.js';
+export { readPredefinedPropertySet, type PredefinedPropertyValue } from './predefined-property-set.js';
 export { IfcParser, type ParseOptions } from './ifc-parser.js';
 import { IfcParser, type ParseOptions } from './ifc-parser.js';
 import type { IfcDataStore } from './columnar-parser.js';

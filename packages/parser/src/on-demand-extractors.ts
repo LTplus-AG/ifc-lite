@@ -17,6 +17,7 @@ import { EntityExtractor } from './entity-extractor.js';
 import { RelationshipType, resolvedTypeName } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import type { CollectedQuantity } from './quantity-collect.js';
+import { PREDEFINED_PROPERTY_SET_CLASSES, extractedPredefinedSet } from './predefined-property-set.js';
 import { appendSetsFromSecondSource, setIdentityKey } from './property-set-merge.js';
 import type { GeoreferenceInfo } from './georef-extractor.js';
 import { extractExactRelationshipEdges, type EntityRelationships } from './exact-relationship-edges.js';
@@ -49,7 +50,7 @@ export type { MaterialLeaf, MaterialUsage } from './material-resolver.js';
 export interface TypePropertyInfo {
     typeName: string;
     typeId: number;
-    properties: Array<{ name: string; globalId?: string; properties: Array<ExtractedProperty> }>;
+    properties: Array<{ name: string; globalId?: string; properties: Array<ExtractedProperty>; predefined?: true }>;
 }
 
 /**
@@ -92,12 +93,18 @@ export function extractPsetsFromIds(
     store: IfcDataStore,
     extractor: EntityExtractor,
     psetIds: number[], view?: MetadataReadView
-): Array<{ name: string; globalId?: string; properties: Array<ExtractedProperty> }> {
-    const result: Array<{ name: string; globalId?: string; properties: Array<ExtractedProperty> }> = [];
+): Array<{ name: string; globalId?: string; properties: Array<ExtractedProperty>; predefined?: true }> {
+    const result: Array<{ name: string; globalId?: string; properties: Array<ExtractedProperty>; predefined?: true }> = [];
 
     for (const psetId of psetIds) {
         const psetEntity = propertyRecord(store, psetId, view, extractor);
-        if (psetEntity?.type.toUpperCase() !== 'IFCPROPERTYSET') continue;
+        const psetClass = psetEntity?.type.toUpperCase();
+        if (psetClass && PREDEFINED_PROPERTY_SET_CLASSES.has(psetClass)) {
+            const predefined = extractedPredefinedSet(store, psetId, psetClass);
+            if (predefined) result.push(predefined);
+            continue;
+        }
+        if (psetClass !== 'IFCPROPERTYSET' || !psetEntity) continue;
         const psetAttrs = psetEntity.attributes || [];
         const psetGlobalId = typeof psetAttrs[0] === 'string' ? psetAttrs[0] : undefined;
         const psetName = typeof psetAttrs[2] === 'string' ? psetAttrs[2] : ''; // not `PropertySet #<id>` (#3530)
@@ -184,7 +191,7 @@ export function extractTypePropertiesOnDemand(
         ? typeEntity.attributes[2]
         : typeRef.type;
 
-    const allPsets: Array<{ name: string; globalId?: string; properties: Array<ExtractedProperty> }> = [];
+    const allPsets: Array<{ name: string; globalId?: string; properties: Array<ExtractedProperty>; predefined?: true }> = [];
     const seenPsetKeys = new Set<string>();
     const ownPsetIds = new Set<number>();
 
@@ -226,7 +233,7 @@ export function extractTypePropertiesOnDemand(
 export function extractTypeEntityOwnProperties(
     store: IfcDataStore,
     typeEntityId: number, view?: MetadataReadView
-): Array<{ name: string; globalId?: string; properties: Array<ExtractedProperty> }> {
+): Array<{ name: string; globalId?: string; properties: Array<ExtractedProperty>; predefined?: true }> {
     if (view) return readPropertySets(store, typeEntityId, view);
     // @raw-entity-enumeration-ok the caller selected this one source type entity by id
     const ref = store.entityIndex.byId.get(typeEntityId);
@@ -236,7 +243,7 @@ export function extractTypeEntityOwnProperties(
     const typeEntity = extractor.extractEntity(ref);
     if (!typeEntity) return [];
 
-    const allPsets: Array<{ name: string; globalId?: string; properties: Array<ExtractedProperty> }> = [];
+    const allPsets: Array<{ name: string; globalId?: string; properties: Array<ExtractedProperty>; predefined?: true }> = [];
     const seenPsetKeys = new Set<string>();
     const ownPsetIds = new Set<number>();
 

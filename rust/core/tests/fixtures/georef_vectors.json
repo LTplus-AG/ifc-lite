@@ -146,7 +146,8 @@
     "epset_map_conversion_empty_labels_keep_scaled_values",
     "epset_rigid_operation_empty_label_copy_keeps_coordinate",
     "epset_geographic_crs_non_ascii_angle_unit_folds_ascii",
-    "epset_map_conversion_ignores_geographic_crs_set"
+    "epset_map_conversion_ignores_geographic_crs_set",
+    "epset_map_conversion_scaled_zero_factor_is_unset"
   ],
   "cases": [
     {
@@ -1693,6 +1694,20 @@
         "mapUnit": null,
         "eastings": 2600000.0,
         "northings": 1200000.0
+      }
+    },
+    {
+      "name": "epset_map_conversion_scaled_zero_factor_is_unset",
+      "_note": "#12295: a FactorX of 0 is no scale. Both readers treat it as unset, so the axis keeps the default 1; FactorY 2 is kept.",
+      "ifc": "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('t','',(''),(''),'','','');\nFILE_SCHEMA(('IFC2X3'));\nENDSEC;\nDATA;\n#10=IFCPROPERTYSINGLEVALUE('Eastings',$,IFCLENGTHMEASURE(1000.),$);\n#11=IFCPROPERTYSINGLEVALUE('TargetCRS',$,IFCLABEL('EPSG:2056'),$);\n#12=IFCPROPERTYSINGLEVALUE('FactorX',$,IFCREAL(0.),$);\n#13=IFCPROPERTYSINGLEVALUE('FactorY',$,IFCREAL(2.),$);\n#14=IFCPROPERTYSET('0ccccccccccccccccccccc',$,'ePset_MapConversionScaled',$,(#10,#11,#12,#13));\nENDSEC;\nEND-ISO-10303-21;\n",
+      "expect": {
+        "hasGeoreference": true,
+        "source": "ePSetMapConversion",
+        "crsName": "EPSG:2056",
+        "eastings": 1000.0,
+        "factorX": 1.0,
+        "factorY": 2.0,
+        "localToMap": [{ "local": [10.0, 10.0, 0.0], "map": [1010.0, 20.0, 0.0] }]
       }
     }
   ]

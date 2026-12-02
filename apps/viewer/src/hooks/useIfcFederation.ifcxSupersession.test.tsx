@@ -306,15 +306,10 @@ it('#12217 the admission guard runs again where loadFile commits, and its refusa
   assert.deepEqual([...useViewerStore.getState().models.keys()], ['keep'], 'the refused composition replaced nothing');
   assert.deepEqual([...useViewerStore.getState().layerStack], []);
 
-  // The refusal's card offers Retry; it must not replace the protected scene without the guard.
-  const retry = useViewerStore.getState().lastLoadRetry;
-  assert.ok(retry);
-  act(() => useViewerStore.getState().setError(null));
-  await act(async () => { retry(); });
-  await waitFor(() => calls > 2, 'Retry ran the guard again');
-  assert.deepEqual([...useViewerStore.getState().models.keys()], ['keep'], 'the guarded Retry replaced nothing');
-  await waitFor(() => /federation changed before the reset/.test(useViewerStore.getState().error ?? ''), 'a refused Retry brings its card back');
-  assert.ok(useViewerStore.getState().lastLoadRetry, 'with Retry still offered');
+  // A guard refusal stays refused (the guard latches, or compares a fixed scene), so its card offers
+  // no Retry: one could neither bypass the guard nor pass it.
+  assert.match(useViewerStore.getState().error ?? '', /federation changed before the reset/);
+  assert.equal(useViewerStore.getState().lastLoadRetry, null);
 });
 
 it('#12217 a composition whose overlay fails to parse leaves no dead model row', async () => {
@@ -342,4 +337,20 @@ it('#12217 Retry of a failed guarded composition re-composes without the caller\
 
   assert.equal(guardCalls, 2, 'the agent guard, written for the replaced scene, does not run on Retry');
   assert.match(useViewerStore.getState().error ?? '', /Federated IFCX loading failed/, 'Retry re-composed the same stack');
+});
+
+it('#12217 Retry of a failed overlay add re-composes the same stack, not whatever is loaded then', async () => {
+  await act(async () => hookApi!.loadFederatedIfcx([ifcxFile('base.ifcx')]));
+  const badOverlay = new File(['{ not json'], 'overlay.ifcx', { type: 'application/json' });
+  await act(async () => hookApi!.addIfcxOverlays([badOverlay]));
+  const failure = useViewerStore.getState().error ?? '';
+  assert.match(failure, /Federated IFCX loading failed/);
+  const retry = useViewerStore.getState().lastLoadRetry;
+  assert.ok(retry);
+
+  act(() => useViewerStore.getState().setError(null));
+  await act(async () => { retry(); });
+  await waitFor(() => useViewerStore.getState().error !== null, 'the Retry ran');
+  assert.match(useViewerStore.getState().error ?? '', /Federated IFCX loading failed/, 'the same recomposition failed again, not "no IFCX model loaded"');
+  assert.ok(useViewerStore.getState().lastLoadRetry);
 });

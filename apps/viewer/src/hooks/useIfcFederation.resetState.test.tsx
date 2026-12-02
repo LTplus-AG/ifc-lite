@@ -5,9 +5,10 @@
 /**
  * `loadFederatedIfcxFromBuffers` took a `{ resetState?: boolean }` option
  * that was NEVER READ (grep confirms exactly two hits in the source file:
- * the declaration and one call site). The function unconditionally calls
+ * the declaration and one call site). The function unconditionally called
  * `resetViewerState()` / `setGeometryResult(null)` / `clearAllModels()`
- * regardless of what the caller passed. `addIfcxOverlays` called it with
+ * regardless of what the caller passed. (Since #12217 a composition is a
+ * primary `loadFile`, whose own reset does this; the option never came back.) `addIfcxOverlays` called it with
  * `{ resetState: false }`, which reads as "preserve selection/hidden/
  * isolated state while adding an overlay" but that intent was silently
  * discarded.

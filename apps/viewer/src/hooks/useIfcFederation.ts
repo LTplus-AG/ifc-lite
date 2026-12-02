@@ -81,10 +81,12 @@ export function useIfcFederation(
 
   const reportError = (message: string, code: string, retry: (() => void) | null) => // #5851: retry required
     showLoadError(setError, useViewerStore.getState().setLastLoadRetry, message, code, retry);
-  // A Retry button's re-run of a composition. A rejection (a guard or workflow refusal) gets the card
-  // back, with the same Retry, instead of clearing it silently.
+  // A Retry button's re-run of a composition. A rejection no other path reported (loadFile's
+  // workflow assert) gets the card back, with the same Retry, instead of vanishing.
   const retryComposition = (run: () => Promise<void>): (() => void) => () => {
-    run().catch((error: unknown) => reportError(messageOf(error), 'ifcx_federated_load_refused', retryComposition(run)));
+    run().catch((error: unknown) => {
+      if (!useViewerStore.getState().error) reportError(messageOf(error), 'ifcx_federated_load_refused', retryComposition(run));
+    });
   };
   // A composition is a primary load, which a running workflow refuses. The
   // error card covers fire-and-forget calls; the rejection stops an awaiting
@@ -394,10 +396,13 @@ export function useIfcFederation(
     const guard = beforePrimaryReset && (() => {
       try { beforePrimaryReset(); } catch (error) { refusal = { error }; throw error; }
     });
-    // A user's Retry re-composes the same files. After a guard refusal it keeps the guard (the scene it
-    // protects is still there); after a later failure the guard described a scene that is already gone.
-    await loadFile(files[0], { kind: 'primary' }, { ifcxOverlays: overlays, beforePrimaryReset: guard, retryOperation: retryComposition(() => loadFederatedIfcx(files, refusal ? beforePrimaryReset : undefined)) });
-    if (refusal) throw refusal.error;
+    // A user's Retry after a failure re-composes the same files without the guard: it described the
+    // scene the failed load already replaced. A guard refusal offers no Retry at all (see below).
+    await loadFile(files[0], { kind: 'primary' }, { ifcxOverlays: overlays, beforePrimaryReset: guard, retryOperation: retryComposition(() => loadFederatedIfcx(files)) });
+    if (refusal) {
+      useViewerStore.getState().setLastLoadRetry(null); // a guard refusal stays refused; its caller decides again
+      throw refusal.error;
+    }
   }, [loadFile]);
 
   /**
@@ -462,7 +467,9 @@ export function useIfcFederation(
     // meant to override (#1717 V2).
     // Re-composing resets viewer state; see loadFederatedIfcx for why.
     refuseWhileWorkflowRuns(() => addIfcxOverlays(files));
-    await loadFile(base, { kind: 'primary' }, { ifcxOverlays: [...existingOverlays, ...newBuffers] });
+    const ifcxOverlays = [...existingOverlays, ...newBuffers];
+    const recompose = (): Promise<void> => loadFile(base, { kind: 'primary' }, { ifcxOverlays, retryOperation: retryComposition(recompose) });
+    await recompose();
   }, [loadFile]);
 
   // Both resolvers below go through the store's canonical

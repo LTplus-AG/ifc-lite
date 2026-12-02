@@ -30,15 +30,16 @@ pub(crate) struct CrsDeclaration {
     /// `IfcWellKnownText.WellKnownText` attached to the CRS (IFC4X3).
     pub well_known_text: Option<String>,
     /// Metres per `MapUnit`; IFC reads an omitted MapUnit as the project
-    /// length unit, so it is resolved before comparing.
+    /// length unit, so it is resolved before comparing. The map frame
+    /// converts with this same factor.
     pub map_unit_metres: f64,
 }
 
 impl CrsDeclaration {
     /// The first attribute on which two declarations differ, as its
-    /// `Entity.Attribute` name, with both
-    /// values quoted, or `None` for values too long to quote (WKT). Every
-    /// field is destructured, so a field added later must be compared here.
+    /// `Entity.Attribute` name, with both values, or `None` when two WKT
+    /// definitions are both set and too long to quote. Every field is
+    /// destructured, so a field added later must be compared here.
     pub fn first_difference(&self, other: &Self) -> Option<(&'static str, Option<[String; 2]>)> {
         let Self { name, description, geodetic_datum, vertical_datum, map_projection, map_zone, well_known_text, map_unit_metres } = self;
         let texts = [
@@ -53,18 +54,28 @@ impl CrsDeclaration {
         if let Some((attribute, a, b)) = texts.into_iter().find(|(_, a, b)| a != b) {
             return Some((attribute, Some([quoted(a), quoted(b)])));
         }
-        if *map_unit_metres != other.map_unit_metres {
+        if !same_factor(*map_unit_metres, other.map_unit_metres) {
             return Some(("IfcProjectedCRS.MapUnit", Some([format!("{map_unit_metres} m"), format!("{} m", other.map_unit_metres)])));
         }
-        (*well_known_text != other.well_known_text).then_some(("IfcWellKnownText.WellKnownText", None))
+        // A WKT definition is too long to quote; say only which side has one.
+        let present = |text: &Option<String>| if text.is_some() { "set" } else { "unset" }.to_string();
+        (*well_known_text != other.well_known_text).then(|| {
+            let values = (well_known_text.is_some() != other.well_known_text.is_some())
+                .then(|| [present(well_known_text), present(&other.well_known_text)]);
+            ("IfcWellKnownText.WellKnownText", values)
+        })
     }
+}
+
+/// Two metres-per-unit factors that name the same unit, whatever route
+/// (SI prefix or conversion factor) resolved them.
+fn same_factor(a: f64, b: f64) -> bool {
+    (a - b).abs() <= 1e-12 * a.max(b)
 }
 
 /// Local (project-unit) coordinates to map metres for one context.
 pub(crate) struct MapFrame {
     georef: GeoReference,
-    /// Metres per map unit (`IfcProjectedCRS.MapUnit`, else the project unit).
-    map_metres: f64,
     pub crs: CrsDeclaration,
 }
 
@@ -72,7 +83,8 @@ impl MapFrame {
     /// `(northing, easting, elevation)` in metres.
     pub fn to_map_metres(&self, x: f64, y: f64, z: f64) -> [f64; 3] {
         let (e, n, h) = self.georef.local_to_map(x, y, z);
-        [n * self.map_metres, e * self.map_metres, h * self.map_metres]
+        let metres = self.crs.map_unit_metres;
+        [n * metres, e * metres, h * metres]
     }
 }
 
@@ -157,7 +169,7 @@ impl ModelFacts {
         // Scale is the combined local-to-map unit conversion. Defaulting it to
         // 1 across a unit change would misplace every vertex by that ratio.
         let scale_omitted = conversion.attr(slot::IfcMapConversion::SCALE).is_none_or(AttributeValue::is_null);
-        if scale_omitted && (map_metres - self.project_metres).abs() > 1e-12 * map_metres.max(self.project_metres) {
+        if scale_omitted && !same_factor(map_metres, self.project_metres) {
             return Err(format!("IfcMapConversion #{conversion_id} omits Scale while the project and map length units differ; Scale is required, the exporter will not infer it"));
         }
         let mut entities = vec![(conversion_id, kind), (crs_id, IfcType::IfcProjectedCRS)];
@@ -176,7 +188,7 @@ impl ModelFacts {
             well_known_text: details.well_known_text,
             map_unit_metres: map_metres,
         };
-        Ok(MapFrame { georef, map_metres, crs })
+        Ok(MapFrame { georef, crs })
     }
 }
 
@@ -241,7 +253,7 @@ impl MapFrame {
 
     /// Metres per map unit.
     pub fn map_metres(&self) -> f64 {
-        self.map_metres
+        self.crs.map_unit_metres
     }
 }
 

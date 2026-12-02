@@ -12,6 +12,7 @@
  */
 
 import type { ToolScope } from '../protocol/index.js';
+import { isBlank } from '../material-naming.js';
 
 export interface AuthScope {
   scopes: ToolScope[];
@@ -29,6 +30,20 @@ export const FULL_ACCESS: AuthScope = {
 export const READ_ONLY: AuthScope = {
   scopes: ['read', 'validate', 'export'],
 };
+
+/**
+ * Whether an identity field names someone: a non-blank string, as `AuthScope`
+ * types it. Anything else ('' or whitespace, or a non-string from an untyped
+ * authenticator) names nobody, so it must never own, author or match.
+ */
+export function namesPrincipal(value: unknown): value is string {
+  return typeof value === 'string' && !isBlank(value);
+}
+
+/** `scope` without a blank `user`: it names nobody, so no tool may own, author or match by it. */
+export function withNamedUser(scope: AuthScope): AuthScope {
+  return scope.user === undefined || namesPrincipal(scope.user) ? scope : { ...scope, user: undefined };
+}
 
 export function scopeAllows(scope: AuthScope, required?: ToolScope): boolean {
   if (!required) return true;

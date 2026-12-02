@@ -39,8 +39,7 @@ function snapshot(storage: Storage): Record<string, string> {
 }
 
 /** Runs the inline script; returns the theme it put on the root and the storage it left. */
-function runPrePaint(entries: Record<string, string>, prefersDark: boolean) {
-  const storage = memoryStorage(entries);
+function runPrePaint(storage: Storage, prefersDark: boolean) {
   const classes = new Set<string>();
   const attrs: Record<string, string> = {};
   const meta: Record<string, string> = {};
@@ -75,7 +74,7 @@ describe('index.html pre-paint theme script matches lib/theme-preference', () =>
   for (const prefersDark of [false, true]) {
     for (const [name, entries] of CASES) {
       it(`${name}, system ${prefersDark ? 'dark' : 'light'}`, () => {
-        const script = runPrePaint(entries, prefersDark);
+        const script = runPrePaint(memoryStorage(entries), prefersDark);
         const storage = memoryStorage(entries);
         const expected = resolveTheme(readThemePreference(storage), prefersDark);
         assert.equal(script.theme, expected, 'data-theme');
@@ -86,4 +85,14 @@ describe('index.html pre-paint theme script matches lib/theme-preference', () =>
       });
     }
   }
+});
+
+it('keeps the legacy preference when the replacement write is blocked (#12040)', () => {
+  const storage = memoryStorage({ 'ifc-lite-theme': 'dark' });
+  storage.setItem = () => { throw new Error('storage is read-only'); };
+
+  assert.equal(readThemePreference(storage), 'dark');
+  const script = runPrePaint(storage, false);
+  assert.equal(script.theme, 'dark');
+  assert.deepEqual(script.storage, { 'ifc-lite-theme': 'dark' });
 });

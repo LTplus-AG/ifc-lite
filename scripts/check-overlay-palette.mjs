@@ -19,18 +19,18 @@
  * the line in the meantime: today's offenders are frozen into a committed
  * baseline, and a file may never gain a NEW one.
  *
- * Same ratchet SHAPE as `scripts/check-jsx-a11y.mjs`: a per-key baseline
+ * Same ratchet SHAPE as `scripts/check-lint-ratchets.mjs`: a per-key baseline
  * (`scripts/overlay-palette-baseline.json`) records TODAY's violation count
  * for every `category:file` key this gate measures; the gate fails when a
  * key's count RISES above its row. Deliberately ONE-WAY, like
- * check-jsx-a11y.mjs and unlike check-unused-locals.mjs: the files in scope
+ * check-lint-ratchets.mjs and unlike check-unused-locals.mjs: the files in scope
  * here (SectionPanel.tsx, MeasurementVisuals.tsx, ...)
  * are exactly the files the still-open colour-unification issues
  * (#5488-#5491) and HUD-migration issues (#5499-#5512) are about to touch
  * next, often several at once. A two-way ratchet would fail a PR that fixes
  * one tool's colours the moment ANOTHER open PR against a sibling tool
  * merges first and leaves this baseline's row for the first PR's target
- * file stale — the exact failure mode `check-jsx-a11y.mjs`'s header records
+ * file stale — the exact failure mode `check-lint-ratchets.mjs`'s header records
  * happening twice in a single day during a comparable sweep. Reported, not
  * blocked: an improvement should still lower its baseline (`--update`), but
  * forgetting to is not a red CI on an unrelated file.
@@ -40,7 +40,7 @@
  * `scripts/lib/overlay-palette.mjs`; `scripts/check-overlay-palette.test.mjs`
  * covers them directly with fixtures. The comparison itself is
  * `scripts/lib/count-ratchet.mjs`'s `compareToBaseline`, shared with
- * check-jsx-a11y.mjs and the viewer smoke e2e's axe baseline (#5607).
+ * check-lint-ratchets.mjs and the viewer smoke e2e's axe baseline (#5607).
  *
  * Flags:
  *   --root <dir>       scan this tree instead of the repo

@@ -9,13 +9,13 @@
  * asks for the whole namespace and ships all of it. `useEChart` reaches this
  * module through one `import()`, so none of it is in the first paint.
  */
-import { init, use, type EChartsType } from 'echarts/core';
+import { init, use as installEChartsModules, type EChartsType } from 'echarts/core';
 import { BarChart, PieChart, TreemapChart } from 'echarts/charts';
 import { GraphicComponent, GridComponent, LegendComponent, TooltipComponent } from 'echarts/components';
 import { CanvasRenderer } from 'echarts/renderers';
 
 // GraphicComponent draws the `elementCount` number (#6464); without it ECharts drops `graphic`.
-use([BarChart, PieChart, TreemapChart, GraphicComponent, GridComponent, TooltipComponent, LegendComponent, CanvasRenderer]);
+installEChartsModules([BarChart, PieChart, TreemapChart, GraphicComponent, GridComponent, TooltipComponent, LegendComponent, CanvasRenderer]);
 
 export function createChart(el: HTMLElement): EChartsType {
   return init(el, undefined, { renderer: 'canvas' });

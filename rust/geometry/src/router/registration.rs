@@ -77,6 +77,7 @@ impl GeometryRouter {
                     .then(|| element.get_ref(slot::IfcStructuralCurveMember::AXIS.index()))
                     .flatten(),
                 half_width: crate::processors::structural_edge::TUBE_HALF_WIDTH_M / scale,
+                to_source: None,
             }
         })
     }

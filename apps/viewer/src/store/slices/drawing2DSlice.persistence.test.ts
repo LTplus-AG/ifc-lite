@@ -264,7 +264,6 @@ describe('drawing2DSlice persistence', () => {
     });
 
     it('load returns null (app starts at defaults) when localStorage is undefined', () => {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       delete (globalThis as any).localStorage;
       assert.doesNotThrow(() => {
         const result = loadDrawing2DEntry('hash-a', DEFAULT_DISPLAY_OPTIONS);
@@ -288,7 +287,6 @@ describe('drawing2DSlice persistence', () => {
       for (let i = 0; i < 21; i++) {
         saveDrawing2DEntry(`hash-${i}`, sampleEntry());
         // Force distinct savedAt ordering across iterations.
-        // eslint-disable-next-line no-await-in-loop
         await new Promise((r) => setTimeout(r, 1));
       }
       assert.strictEqual(loadDrawing2DEntry('hash-0', DEFAULT_DISPLAY_OPTIONS), null);

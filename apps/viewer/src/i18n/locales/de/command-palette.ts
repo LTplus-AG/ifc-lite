@@ -147,6 +147,7 @@ export const commandPaletteDe = {
   'commandPalette.view.spacemouse.label': 'SpaceMouse',
   'commandPalette.tool.select.label': 'Auswählen',
   'commandPalette.tool.walk.label': 'Begehen',
+  'commandPalette.tool.walkFromPoint.label': 'Begehen ab einem Punkt',
   'commandPalette.tool.reposition.label': 'Modelle neu positionieren',
   'commandPalette.tool.measure.label': 'Messen',
   'commandPalette.tool.section.label': 'Schnitt',

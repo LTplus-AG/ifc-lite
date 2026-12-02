@@ -6,7 +6,7 @@
  * Supports both IFC4 (STEP) and IFC5 (IFCX/JSON) formats
  */
 
-export { parseModel, IfcInputError, validateStepInput } from './parse-model.js';
+export { parseModel, IfcInputError, validateStepInput, assertParsedEntities } from './parse-model.js';
 export type { ParseModelOptions, ParsedModel, IfcInputErrorCode } from './parse-model.js';
 export type { EntityScanReport, ScanDiagnostic, ScanCompleteness } from './scan-report.js';
 import { unwrapIfcZip } from './ifczip.js';
@@ -227,6 +227,7 @@ export * from './native-metadata-public.js';
 export { IfcParser, type ParseOptions } from './ifc-parser.js';
 import { IfcParser, type ParseOptions } from './ifc-parser.js';
 import type { IfcDataStore } from './columnar-parser.js';
+import { assertParsedEntities } from './parse-model.js';
 
 // Import for auto-parser
 import { parseIfcx, detectFormat, type IfcxParseResult, type MeshData as IfcxMeshData } from '@ifc-lite/ifcx';
@@ -270,6 +271,7 @@ export async function parseAuto(
   if (format === 'ifc') {
     const parser = new IfcParser();
     const data = await parser.parseColumnar(buffer, options);
+    assertParsedEntities(data, new Uint8Array(buffer)); // a DATA section of only unreadable records is not a model
     return {
       format: 'ifc',
       data,

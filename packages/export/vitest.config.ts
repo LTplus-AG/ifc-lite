@@ -17,6 +17,8 @@ export default defineConfig({
       '@ifc-lite/codegen/ifc4': path.resolve(__dirname, '../codegen/generated/ifc4/index.ts'),
       '@ifc-lite/codegen/ifc4x3': path.resolve(__dirname, '../codegen/generated/ifc4x3/index.ts'),
       '@ifc-lite/codegen': path.resolve(__dirname, '../codegen/src/index.ts'),
+      // Before the bare root entry (prefix match, declaration order).
+      '@ifc-lite/data/yield': path.resolve(__dirname, '../data/src/yield.ts'),
       '@ifc-lite/data': path.resolve(__dirname, '../data/src/index.ts'),
       '@ifc-lite/encoding': path.resolve(__dirname, '../encoding/src/index.ts'),
       // Before the bare root entry (prefix match, declaration order): the

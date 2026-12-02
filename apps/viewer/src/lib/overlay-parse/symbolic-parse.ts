@@ -57,7 +57,6 @@ export const debugEnabled = (): boolean => {
   } catch (error) {
     // Storage access throws in some privacy modes. A debug flag is never worth
     // failing a parse over, but AGENTS.md forbids swallowing it silently.
-    // eslint-disable-next-line no-console
     console.warn('[annotations] could not read the debug flag:', error);
     return false;
   }

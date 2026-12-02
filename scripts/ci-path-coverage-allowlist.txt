@@ -72,6 +72,7 @@ scripts/generate-plato-clash.mjs tools/* # `tools` fragment; the generator reads
 # ---------------------------------------------------------------------------
 scripts/check-module-size.mjs apps/landing/** # walks apps/ for .ts/.tsx; apps/landing has none -- see the trade above
 scripts/check-module-size.test.mjs apps/landing/** # same walk, in the harness
+scripts/check-federation-id-math.mjs apps/landing/** # walks apps/<app>/src for .ts/.tsx; apps/landing has no src/ and no TypeScript
 scripts/check-wasm-disposal.mjs apps/landing/** # walks apps/ for WASM handles; apps/landing holds none
 scripts/check-source-text-assertions.mjs apps/landing/** # walks apps/ for test files; apps/landing has none
 scripts/check-source-text-assertions.test.mjs apps/landing/** # `apps` is a synthetic mkdtemp directory name (['packages', 'apps', 'scripts']), not a real read; the walk after mkdir hits the real apps/ tree, same walk as above
@@ -84,7 +85,7 @@ scripts/typecheck-tests.test.mjs apps/landing/** # apps/landing is not a tsconfi
 scripts/check-workflow-report-paths.mjs apps/landing/** # walks apps/ only for package.json; apps/landing contains no package manifest
 scripts/ci-node-test-shards.mjs apps/landing/** # walks apps/ only for package.json (workspace names); apps/landing contains no package manifest
 scripts/check-i18n-literals.test.mjs apps/landing/** # `apps` is a synthetic fixture-directory literal (join(dir, 'apps', 'viewer', 'src', 'components') in makeTree(), dir a mkdtemp path) mirroring the production scan root's own path, not a real read -- every CLI-harness call passes --root <tempdir>, so the checker never walks the real tree
-scripts/check-jsx-a11y.test.mjs apps/landing/** # `apps` is a synthetic fixture-directory literal (join(root, 'apps', 'ui') in writeComponent(), root a mkdtemp path); every CLI-harness call passes --root <tempdir>, so oxlint never lints the real tree, and .oxlintrc.json ignores apps/landing anyway
+scripts/check-lint-ratchets.test.mjs apps/landing/** # `apps` is a synthetic fixture-directory literal (join(root, 'apps', 'ui') in writeComponent(), root a mkdtemp path); every CLI-harness call passes --root <tempdir>, so oxlint never lints the real tree, and .oxlintrc.json ignores apps/landing anyway
 scripts/check-icon-button-adoption.mjs apps/landing/** # walks only apps/viewer/src/components (join(root, 'apps', 'viewer', 'src', 'components')); apps/landing is never read
 scripts/check-icon-button-adoption.test.mjs apps/landing/** # `apps` is a synthetic fixture-directory literal under a mkdtemp root; every CLI call passes --root <tempdir>, so the real tree is never read
 

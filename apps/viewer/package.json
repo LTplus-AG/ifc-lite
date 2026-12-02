@@ -131,7 +131,7 @@
     "react-dom": "^19.3.1",
     "react-grid-layout": "^2.3.0",
     "react-markdown": "^10.1.0",
-    "react-resizable-panels": "^4.23.0",
+    "react-resizable-panels": "4.24.1",
     "remark-gfm": "^4.0.0",
     "rhino3dm": "8.35.0",
     "svg2pdf.js": "^2.9.0",

@@ -19,6 +19,7 @@ import type {
 import type { MeshData } from './types.js';
 import type { GeometryDiagnostics } from './diagnostics.js';
 import { decodePackedGeometryCacheShard } from './packed-geometry-decoder.js';
+import { yieldToEventLoop } from '@ifc-lite/data';
 import {
   convertNativeMesh,
   convertPackedNativeBatch,
@@ -86,20 +87,6 @@ type DeferredNativeBatchPayload =
       type: 'packed';
       payload: NativePackedGeometryBatch;
     };
-
-function yieldToEventLoop(): Promise<void> {
-  const maybeScheduler = (globalThis as typeof globalThis & {
-    scheduler?: { yield?: () => Promise<void> };
-  }).scheduler;
-  if (typeof maybeScheduler?.yield === 'function') {
-    return maybeScheduler.yield();
-  }
-  return new Promise<void>((resolve) => {
-    const channel = new MessageChannel();
-    channel.port1.onmessage = () => resolve();
-    channel.port2.postMessage(null);
-  });
-}
 
 /**
  * Native Tauri bridge for desktop apps

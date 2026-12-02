@@ -26,17 +26,16 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { ClipboardList, ChevronDown, Diamond, Plus, Minus, Trash2, Info } from 'lucide-react';
+import { ClipboardList, ChevronDown, Diamond, Trash2, Info } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { useViewerStore } from '@/store';
 import type { ScheduleTaskInfo } from '@ifc-lite/parser';
-import { taskProductExpressIds } from '@ifc-lite/parser';
 import { taskStartIso, taskExplicitFinishIso, taskDurationIso } from '@/store/slices/schedule-task-dates';
 import { useTranslation } from '@/i18n';
 import { formatLocaleNumber } from '@/i18n/intlFormat';
 import { EXPRESS_GLOBAL_ID_ATTRIBUTE, EXPRESS_IDENTIFICATION_ATTRIBUTE, EXPRESS_NAME_ATTRIBUTE, EXPRESS_PREDEFINED_TYPE_ATTRIBUTE } from './express-labels';
 import { PersistentCollapsible } from './PersistentCollapsible';
+import { TaskProductsSection } from './TaskProductsSection';
 
 /** IfcTaskTypeEnum values — same list as the Generate dialog. */
 const TASK_TYPES: readonly string[] = [
@@ -60,28 +59,22 @@ export const TaskEditCard = memo(function TaskEditCard({ taskGlobalId }: TaskEdi
     task,
     updateTask,
     updateTaskTime,
-    assignProducts,
-    unassignProducts,
     deleteTask,
-    selectedEntityIds,
     scheduleIsEdited,
     scheduleUndoDepth,
   } = useViewerStore(useShallow((s) => ({
     task: s.scheduleData?.tasks.find((t) => t.globalId === taskGlobalId) ?? null,
     updateTask: s.updateTask,
     updateTaskTime: s.updateTaskTime,
-    assignProducts: s.assignProductsToTask,
-    unassignProducts: s.unassignProductsFromTask,
     deleteTask: s.deleteTask,
-    selectedEntityIds: s.selectedEntityIds,
     scheduleIsEdited: s.scheduleIsEdited,
     scheduleUndoDepth: s.scheduleUndoStack.length,
   })));
 
   // Local draft for text inputs so typing doesn't round-trip through the
   // store on every keystroke. Committed on blur / Enter.
-  const [nameDraft, setNameDraft] = useState<string>('');
-  const [identDraft, setIdentDraft] = useState<string>('');
+  const [nameDraft, setNameDraft] = useState<string>(task?.name ?? '');
+  const [identDraft, setIdentDraft] = useState<string>(task?.identification ?? '');
 
   // Date / duration drafts — held locally and pushed to the store after a
   // short debounce so rapid typing or picker-spinning doesn't produce a
@@ -91,20 +84,20 @@ export const TaskEditCard = memo(function TaskEditCard({ taskGlobalId }: TaskEdi
     () => deriveTimeFields(task),
     [task],
   );
-  const [startDraft, setStartDraft] = useState<string>('');
-  const [finishDraft, setFinishDraft] = useState<string>('');
-  const [durationDraft, setDurationDraft] = useState<string>('');
+  const [startDraft, setStartDraft] = useState<string>(startLocal);
+  const [finishDraft, setFinishDraft] = useState<string>(finishLocal);
+  const [durationDraft, setDurationDraft] = useState<string>(durationDays === 0 ? '' : String(durationDays));
 
-  // Sync drafts from authoritative state whenever the task changes or an
-  // undo/redo snaps back to a different value.
-  useMemo(() => {
-    setNameDraft(task?.name ?? '');
-    setIdentDraft(task?.identification ?? '');
-    setStartDraft(startLocal);
-    setFinishDraft(finishLocal);
+  // Resync drafts when the task changes or undo/redo snaps it back: a
+  // conditional setState during render, not a side effect in useMemo (#12220).
+  const syncKey = [taskGlobalId, task?.name, task?.identification, startLocal, finishLocal, durationDays, scheduleUndoDepth];
+  const [syncedKey, setSyncedKey] = useState(syncKey);
+  if (syncKey.some((value, i) => !Object.is(value, syncedKey[i]))) {
+    setSyncedKey(syncKey);
+    setNameDraft(task?.name ?? ''); setIdentDraft(task?.identification ?? '');
+    setStartDraft(startLocal); setFinishDraft(finishLocal);
     setDurationDraft(durationDays === 0 ? '' : String(durationDays));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [taskGlobalId, task?.name, task?.identification, startLocal, finishLocal, durationDays, scheduleUndoDepth]);
+  }
 
   // Debounce handle shared across the three time fields. Flush on unmount
   // or when the user switches tasks so no edit is silently dropped.
@@ -155,10 +148,6 @@ export const TaskEditCard = memo(function TaskEditCard({ taskGlobalId }: TaskEdi
   }, [identDraft, task, taskGlobalId, updateTask]);
 
   if (!task) return null;
-
-  // Product assignment buttons act on whatever the user has selected in
-  // the 3D viewport. Gated when that set is empty.
-  const viewport3DCount = selectedEntityIds.size;
 
   return (
     <PersistentCollapsible id="task-edit" className="border-2 border-primary/40 bg-primary/5 w-full max-w-full overflow-hidden">
@@ -289,49 +278,7 @@ export const TaskEditCard = memo(function TaskEditCard({ taskGlobalId }: TaskEdi
             </div>
           </div>
 
-          {/* Products */}
-          <div className="grid gap-2 rounded border border-border/60 p-2">
-            <div className="flex items-center justify-between">
-              <Label className="text-2xs">{t('properties.taskEdit.productsLabel')}</Label>
-              <span className="text-2xs font-mono text-muted-foreground">{t('properties.taskEdit.productsAssignedCount', { countDisplay: formatLocaleNumber(locale, new Set(taskProductExpressIds(task)).size) })}</span>
-            </div>
-            <div className="grid grid-cols-2 gap-1.5">
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => assignProducts(taskGlobalId, Array.from(selectedEntityIds))}
-                    disabled={viewport3DCount === 0}
-                    className="gap-1 h-7 text-xs"
-                  >
-                    <Plus className="h-3 w-3" />
-                    {viewport3DCount > 0 ? t('properties.taskEdit.addButtonWithCount', { countDisplay: formatLocaleNumber(locale, viewport3DCount) }) : t('properties.taskEdit.addButton')}
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>
-                  {viewport3DCount > 0 ? t('properties.taskEdit.addTooltipWithCount', { count: viewport3DCount, countDisplay: formatLocaleNumber(locale, viewport3DCount) }) : t('properties.taskEdit.addTooltipEmpty')}
-                </TooltipContent>
-              </Tooltip>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => unassignProducts(taskGlobalId, Array.from(selectedEntityIds))}
-                    disabled={viewport3DCount === 0}
-                    className="gap-1 h-7 text-xs"
-                  >
-                    <Minus className="h-3 w-3" />
-                    {viewport3DCount > 0 ? t('properties.taskEdit.removeButtonWithCount', { countDisplay: formatLocaleNumber(locale, viewport3DCount) }) : t('properties.taskEdit.removeButton')}
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>
-                  {t('properties.taskEdit.removeTooltip')}
-                </TooltipContent>
-              </Tooltip>
-            </div>
-          </div>
+          <TaskProductsSection task={task} />
 
           {/* Details (identification + description) behind disclosure */}
           <button

@@ -95,7 +95,6 @@ function useSaveDrawingMarkupHandler() {
           : 'Cleared previously saved markup from the model — use Export modified IFC… to save it to a file.',
       );
     } catch (error) {
-      // eslint-disable-next-line no-console
       console.error('[SaveMarkupToModelButton] save failed:', error);
       toast.error(`Could not save markup into the model: ${error instanceof Error ? error.message : 'Unknown error'}`);
     } finally {

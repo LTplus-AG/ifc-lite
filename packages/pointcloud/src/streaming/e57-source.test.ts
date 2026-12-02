@@ -245,7 +245,6 @@ async function drain(src: E57StreamingSource, maxPoints: number): Promise<Decode
   await src.open();
   const chunks: DecodedPointChunk[] = [];
   let c: DecodedPointChunk | null;
-  // eslint-disable-next-line no-cond-assign
   while ((c = await src.next(maxPoints)) !== null) chunks.push(c);
   return chunks;
 }
@@ -432,7 +431,6 @@ describe('E57StreamingSource', () => {
     expect(info.totalPointCount).toBe(Math.ceil(50 / 5)); // 10
     const chunks: DecodedPointChunk[] = [];
     let c: DecodedPointChunk | null;
-    // eslint-disable-next-line no-cond-assign
     while ((c = await src.next(200_000)) !== null) chunks.push(c);
     // 50 points strided by 5 → first kept index 0,5,10,…,45 = 10 points.
     expect(totalPoints(chunks)).toBe(10);

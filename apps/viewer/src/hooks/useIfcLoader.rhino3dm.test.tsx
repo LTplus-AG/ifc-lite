@@ -131,12 +131,9 @@ describe('useIfcLoader .3dm route', () => {
 
     await act(async () => hookApi!.loadFile(new File([damaged], 'damaged.3dm'), { kind: 'primary' }));
 
-    const model = [...useViewerStore.getState().models.values()][0];
-    assert.equal(model.loadState, 'error');
-    // The hierarchy panel renders `loadError` verbatim, so it holds the
-    // reader's sentence, not its code.
-    assert.match(model.loadError ?? '', /Not a Rhino \.3dm file/);
-    assert.match(useViewerStore.getState().error ?? '', /Rhino \.3dm file/);
+    assert.equal(useViewerStore.getState().models.size, 0, 'a refused primary leaves no model row');
+    // The error card holds the reader's sentence, not its code.
+    assert.match(useViewerStore.getState().error ?? '', /Not a Rhino \.3dm file/);
     assert.equal(fake!.terminated(), 1, 'a refusal terminates the worker too');
   });
 });

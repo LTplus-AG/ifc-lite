@@ -151,7 +151,9 @@ async function readBounded(res: Response): Promise<{ head: Uint8Array; tail: Uin
       }
     }
     if (total > MAX_READ_BYTES) {
-      await reader.cancel().catch(() => undefined);
+      await reader.cancel().catch(() => {
+        /* swallow-ok: the bytes past the cap are not wanted; a failed cancel only leaves the stream to GC */
+      });
       return { head: concat(headParts), tail: null, over: true };
     }
   }
@@ -186,9 +188,11 @@ async function readBody(client: GitHubClient, res: Response, url: string | null)
     try {
       const r = await fetchSigned(client, url, { range: `bytes=-${TAIL_BYTES}` });
       if (r.status === 206) return { head: headText, tail: fromLineStart(decode((await readBounded(r)).head)), truncated: true };
-      await r.body?.cancel().catch(() => undefined);
+      await r.body?.cancel().catch(() => {
+        /* swallow-ok: an unused range answer; a failed cancel only leaves the stream to GC */
+      });
     } catch {
-      // Fall through: classify from the head alone, flagged as truncated.
+      // swallow-ok: classify from the head alone, flagged as truncated.
     }
   }
   return { head: headText, truncated: true };
@@ -217,7 +221,9 @@ export async function readJobLog(client: GitHubClient, api: string, jobId: numbe
   }
   let url: string | null = null;
   if (res.status >= 300 && res.status < 400) {
-    await res.body?.cancel().catch(() => undefined);
+    await res.body?.cancel().catch(() => {
+      /* swallow-ok: the redirect body is never read; a failed cancel only leaves the stream to GC */
+    });
     const location = res.headers.get('location');
     if (!location) return fail('redirect', res.status, 'redirect without a Location header');
     url = location;

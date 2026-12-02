@@ -1,8 +1,8 @@
 diff --git b/apps/queue-bot/src/runtime/worker.ts a/apps/queue-bot/src/runtime/worker.ts
-index f3ea93fc8a..63bb76a94f 100644
+index c343d1cdc3..b67b287836 100644
 --- b/apps/queue-bot/src/runtime/worker.ts
 +++ a/apps/queue-bot/src/runtime/worker.ts
-@@ -122,7 +122,14 @@ export async function handleWebhook(req: Request, env: Env, ctx: WaitUntil, now:
+@@ -153,7 +153,16 @@ export async function handleWebhook(req: Request, env: Env, ctx: WaitUntil, now:
      return new Response(null, { status: 202, headers: { 'x-queue-bot': 'ignored' } });
    }
    if (!gate.admit(now)) return new Response(null, { status: 202, headers: { 'x-queue-bot': 'coalesced' } });
@@ -11,7 +11,9 @@ index f3ea93fc8a..63bb76a94f 100644
 +    try {
 +      await poke(env);
 +    } catch (error) {
-+      await gate.failed(error, now, env.TELEMETRY_DB)?.catch(() => undefined);
++      await gate.failed(error, now, env.TELEMETRY_DB)?.catch(() => {
++        /* swallow-ok: the failure row is telemetry; the alarm ticks whether or not it is written */
++      });
 +    }
 +  })();
 +  ctx.waitUntil(attempt);

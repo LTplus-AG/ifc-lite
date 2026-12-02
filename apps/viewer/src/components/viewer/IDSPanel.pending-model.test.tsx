@@ -11,7 +11,6 @@
 import '@/test/setup-dom.js';
 import { afterEach, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { act } from 'react';
 import { cleanup, renderCommits } from '@/test/render.js';
 import { installLayout } from '@/test/dom-layout.js';
 import { useViewerStore } from '@/store';

@@ -60,7 +60,7 @@ export function SettingsChoice<T extends string>({ id, label, value, options, on
       {options.map((option) => (
         <label
           key={option.value}
-          className={`cursor-pointer rounded px-2.5 py-1 text-xs transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring ${
+          className={`inline-flex cursor-pointer items-center justify-center rounded px-2.5 py-1 text-xs max-sm:min-h-11 max-sm:min-w-11 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring ${
             value === option.value ? ACTIVE_STATE_CLASS : 'text-muted-foreground hover:bg-muted hover:text-foreground'
           }`}
         >

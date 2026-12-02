@@ -30,8 +30,20 @@ export function orthoPullback(position: Vec3, forward: Vec3, bounds: Bounds, nea
   return nearest < near ? near - nearest + radius * 0.05 + 1 : 0;
 }
 
+type CameraVector = ReturnType<ReturnType<Renderer['getCamera']>['getPosition']>;
+interface ViewerCameraSnapshot {
+  key: string;
+  p: CameraVector;
+  t: CameraVector;
+  u: CameraVector;
+  fovDeg: number;
+  orthographic: boolean;
+  orthoSize: number;
+  aspect: number;
+}
+
 /** Viewer camera as a comparable key plus the values MuTracer needs. */
-export function readViewerCamera(renderer: Renderer) {
+export function readViewerCamera(renderer: Renderer): ViewerCameraSnapshot {
   const cam = renderer.getCamera();
   const p = cam.getPosition(), t = cam.getTarget(), u = cam.getUp();
   const fovDeg = (cam.getFOV() * 180) / Math.PI;

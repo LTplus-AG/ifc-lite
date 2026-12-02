@@ -439,7 +439,7 @@ export function useIfcFederation(
       base = currentStore.source.withMaterialized((bytes) => asFile(bytes.slice(), modelName));
     } else {
       reportError('Cannot add overlays: no IFCX model loaded', 'ifcx_overlay_no_base',
-        () => { void addIfcxOverlays(files); }); // a base model may load before a retry
+        retryComposition(() => addIfcxOverlays(files))); // a base model may load before a retry
       return;
     }
 

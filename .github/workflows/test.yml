@@ -1894,7 +1894,7 @@ jobs:
           node-version: 22
           cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
       - name: Restore pnpm store
-        if: github.ref != 'refs/heads/main' && steps.select.outputs.run == 'true'
+        if: steps.select.outputs.run == 'true' && github.ref != 'refs/heads/main'
         uses: ./.github/actions/restore-pnpm-store
       - if: steps.select.outputs.run == 'true'
         run: pnpm install --frozen-lockfile

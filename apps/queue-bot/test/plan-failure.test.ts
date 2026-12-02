@@ -11,6 +11,7 @@
 
 import { describe, expect, it } from 'vitest';
 
+import { recordRerunRefused } from '../src/core/memory.js';
 import { step } from '../src/core/plan.js';
 import type { Action, DoMemory, JobState, QueuePolicy, RunState, World } from '../src/core/world.js';
 import { REQUIRED, T0, admitted, batch, greenRun, job, memory, policy, pr, run, world } from './helpers.js';
@@ -110,6 +111,23 @@ describe('C-5 flake suspect: rerun once, then decide', () => {
     expect(kinds(wait.actions)).not.toContain('eject');
     expect(kinds(wait.actions)).not.toContain('rerunFailed');
     expect(wait.memory.batches.map((b) => b.id)).toEqual(['b-0001']);
+  });
+
+  it('two runs failing in one tick: a refused rerun of one keeps the other in flight', () => {
+    const flakeB = job(REQUIRED[2], 'failure', { failedStep: 'Run e2e', logExcerpt: 'Error: Test timed out in 5000ms.' });
+    const runA = run(TIP, [flakeJob, job(REQUIRED[0], 'success')], { runId: 100 });
+    const runB = run(TIP, [flakeB], { runId: 200 });
+    const first = tick(world({ prs: [p1], runs: [runA, runB], memory: testing() }));
+    expect(first.actions).toContainEqual({ kind: 'rerunFailed', runId: 100 });
+    expect(first.actions).toContainEqual({ kind: 'rerunFailed', runId: 200 });
+    // GitHub accepts A's rerun and refuses B's.
+    const refused = recordRerunRefused(first.memory, 200, false, '403 refused', T0 + 1_000);
+    expect(Object.keys(refused.batches[0].failures ?? {})).toEqual(['100#1']);
+    // After B's backoff, A#1 is still shown red: only B is asked again, nothing ejects.
+    const later = tick(world({ prs: [p1], runs: [runA, runB], memory: refused, now: T0 + 300_000 }));
+    expect(kinds(later.actions)).not.toContain('eject');
+    expect(later.actions).toContainEqual({ kind: 'rerunFailed', runId: 200 });
+    expect(later.actions).not.toContainEqual({ kind: 'rerunFailed', runId: 100 });
   });
 
   it('rerun_flake_once off: a flake suspect ejects at once', () => {

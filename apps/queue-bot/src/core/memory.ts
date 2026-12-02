@@ -59,8 +59,15 @@ export function recordRerunRefused(memory: DoMemory, runId: number, wait: boolea
   for (const b of m.batches) {
     if (!b.reruns?.includes(runId)) continue;
     b.reruns = b.reruns.filter((id) => id !== runId);
-    for (const [key, f] of Object.entries(b.failures ?? {})) {
-      if (f.action === 'rerun' && key.split(',').some((k) => k.startsWith(`${runId}#`))) delete b.failures?.[key];
+    const failures = b.failures ?? {};
+    for (const [key, f] of Object.entries(failures)) {
+      const parts = key.split(',');
+      if (f.action !== 'rerun' || !parts.some((k) => k.startsWith(`${runId}#`))) continue;
+      delete failures[key];
+      // The other runs in a shared key were accepted: keep them in flight, or a
+      // red attempt GitHub still shows would read as a failure after the rerun.
+      const rest = parts.filter((k) => !k.startsWith(`${runId}#`));
+      if (rest.length > 0) failures[rest.join(',')] = f;
     }
     const prev = b.rerunRequests?.[String(runId)];
     (b.rerunRequests ??= {})[String(runId)] = { refused: (prev?.refused ?? 0) + (wait ? 0 : 1), at: now, detail };

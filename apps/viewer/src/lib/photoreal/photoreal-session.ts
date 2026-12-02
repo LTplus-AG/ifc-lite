@@ -16,7 +16,7 @@
  */
 
 import { Camera, type Engine, EnvironmentLight, ProceduralSky, RenderLoop, type Scene } from '@meimu/mutracer';
-import type { Renderer, RenderOptions } from '@ifc-lite/renderer';
+import type { RenderOptions } from '@ifc-lite/renderer';
 import { collectPhotorealSceneAsync, type PhotorealSceneData } from './photoreal-scene.js';
 import { coverRasterCanvas, createPhotorealOverlay } from './photoreal-overlay.js';
 import { readViewerCamera, ViewerCameraSync } from './photoreal-camera.js';

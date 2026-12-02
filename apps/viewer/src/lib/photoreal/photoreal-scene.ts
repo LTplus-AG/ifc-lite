@@ -14,6 +14,7 @@
  */
 
 import type { MeshData } from '@ifc-lite/geometry';
+import { yieldForPaint } from '@ifc-lite/data';
 import { PhotorealSignature } from './photoreal-signature.js';
 import { photorealMaterialKey, type PhotorealMaterialInput } from './photoreal-materials.js';
 
@@ -128,7 +129,7 @@ export async function collectPhotorealSceneAsync(
       onChanged?.();
     }
     if (performance.now() - sliceStart < SLICE_MS) continue;
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    await yieldForPaint();
     signal?.throwIfAborted();
     sliceStart = performance.now();
   }

@@ -18,6 +18,8 @@ import {
 } from './georef-extractor.js';
 import { extractGeoreferenceCandidates, type GeoreferenceCandidates } from './georef-candidates.js';
 import { oncePerStore } from './on-demand-cache.js';
+import { georefPsetKey, type GeorefPsetKey } from './georef-epset.js';
+import { getString } from './attribute-helpers.js';
 
 /**
  * Extract georeferencing info from on-demand store (source buffer + entityIndex).
@@ -80,6 +82,8 @@ interface LoadedGeorefEntities {
     extractor: EntityExtractor;
     entities: Parameters<typeof extractIfc4Georeferencing>[0];
     typeMap: Map<string, number[]>;
+    /** Pull an entity and what it references (to `depth` hops) into `entities`. */
+    include: (id: number | null, depth: number) => void;
 }
 
 /** The georef entity types and what they reference, keyed the way the georef extractor reads them. */
@@ -170,27 +174,32 @@ function loadGeorefEntities(store: IfcDataStore): LoadedGeorefEntities | null {
         }
     }
 
-    // A plane-angle IfcRigidOperation against a geographic CRS without its own
-    // AngleUnit is in the project's plane-angle unit: IfcProject →
-    // IfcUnitAssignment → unit → IfcMeasureWithUnit → SI unit.
-    if (typeMap.has('IfcRigidOperation') && typeMap.has('IfcGeographicCRS')) {
-        const projectIds = byType.get('IFCPROJECT') ?? [];
-        if (projectIds.length) {
-            typeMap.set('IfcProject', projectIds);
-            const project = (include(projectIds[0], 0), entityMap.get(projectIds[0]));
-            const unitsAttr = project?.attributes?.[8];
-            include(typeof unitsAttr === 'number' ? unitsAttr : null, 4);
-        }
-    }
-
-    return {
+    const loaded: LoadedGeorefEntities = {
         extractor,
         entities: entityMap as LoadedGeorefEntities['entities'], // same shape as IfcEntity
         typeMap,
+        include,
     };
+    if (typeMap.has('IfcRigidOperation') && typeMap.has('IfcGeographicCRS')) loadProjectPlaneAngleUnit(store, loaded);
+    return loaded;
 }
 
-/** Pull the `ePSet_MapConversion` / `ePSet_ProjectedCRS` sets and their values into `loaded`. */
+/**
+ * A plane-angle rigid operation against a geographic CRS without its own
+ * AngleUnit is in the project's plane-angle unit: IfcProject →
+ * IfcUnitAssignment → unit → IfcMeasureWithUnit → SI unit.
+ */
+function loadProjectPlaneAngleUnit(store: IfcDataStore, loaded: LoadedGeorefEntities): void {
+    // @raw-entity-enumeration-ok the on-demand georef reading is of the immutable source, like loadGeorefEntities
+    const projectIds = store.entityIndex?.byType.get('IFCPROJECT') ?? [];
+    if (!projectIds.length || loaded.typeMap.has('IfcProject')) return;
+    loaded.typeMap.set('IfcProject', projectIds);
+    loaded.include(projectIds[0], 0);
+    const unitsAttr = loaded.entities.get(projectIds[0])?.attributes?.[8];
+    loaded.include(typeof unitsAttr === 'number' ? unitsAttr : null, 4);
+}
+
+/** Pull the georeferencing property sets (`GEOREF_PSET_NAMES`) and their values into `loaded`. */
 function loadGeorefPropertySets(store: IfcDataStore, loaded: LoadedGeorefEntities): void {
     const source = store.source;
     if (!source?.length || !store.entityIndex) return;
@@ -199,6 +208,7 @@ function loadGeorefPropertySets(store: IfcDataStore, loaded: LoadedGeorefEntitie
     const psetIds = byType.get('IFCPROPERTYSET');
     if (!psetIds?.length) return;
     const georefPsetIds: number[] = [];
+    const names = new Set<GeorefPsetKey>();
     const childIds = new Set<number>();
     for (const id of psetIds) {
         const ref = byId.get(id);
@@ -207,10 +217,9 @@ function loadGeorefPropertySets(store: IfcDataStore, loaded: LoadedGeorefEntitie
         const entity = extractor.extractEntity(ref);
         if (!entity?.attributes) continue;
         // IfcPropertySet: Name (2), HasProperties (4)
-        const name = typeof entity.attributes[2] === 'string'
-            ? (entity.attributes[2] as string).toLowerCase()
-            : '';
-        if (name !== 'epset_mapconversion' && name !== 'epset_projectedcrs') continue;
+        const key = georefPsetKey(getString(entity.attributes[2]));
+        if (key === undefined) continue;
+        names.add(key);
         entityMap.set(id, entity);
         georefPsetIds.push(id);
         const props = entity.attributes[4];
@@ -233,10 +242,14 @@ function loadGeorefPropertySets(store: IfcDataStore, loaded: LoadedGeorefEntitie
     if (georefPsetIds.length) {
         typeMap.set('IfcPropertySet', georefPsetIds);
     }
+    // A plane-angle ePSet_RigidOperation may be in the project's unit.
+    if (names.has('rigidOperation') && names.has('geographicCRS')) {
+        loadProjectPlaneAngleUnit(store, loaded);
+    }
 }
 
 /**
- * Negative filter only: both supported names contain ASCII `ePSet_`. Any STEP
+ * Negative filter only: every supported name contains ASCII `ePSet_`. Any STEP
  * escape may encode part of that prefix, so a backslash always keeps the full
  * decoder. Matches anywhere (including comments/other attributes) also keep it;
  * only the canonical decoder decides whether Name actually identifies an ePSet.

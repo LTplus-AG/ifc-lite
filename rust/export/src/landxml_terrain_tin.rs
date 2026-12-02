@@ -8,7 +8,7 @@
 use ifc_lite_core::{slot, AttributeValue, DecodedEntity, EntityDecoder, IfcType};
 use ifc_lite_geometry::{placement::ChainValidator, GeometryRouter};
 
-use super::georef::{decode, text, Crs, ModelFacts};
+use super::georef::{decode, text, CrsDeclaration, ModelFacts};
 use crate::step_map_transform::preflight;
 
 pub(super) struct Terrain {
@@ -19,7 +19,7 @@ pub(super) struct Terrain {
     pub points: Vec<[f64; 3]>,
     /// 1-based indices into `points`.
     pub faces: Vec<[usize; 3]>,
-    pub crs: Crs,
+    pub crs: CrsDeclaration,
 }
 
 pub(super) fn read_terrain(

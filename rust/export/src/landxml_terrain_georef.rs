@@ -15,12 +15,24 @@ use ifc_lite_core::{
 
 use crate::step_map_transform::preflight;
 
-/// The target CRS a terrain's coordinates are written in.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Crs {
+/// The target `IfcProjectedCRS`'s attributes, trimmed, blank as `None`.
+/// The LandXML export writes `name` and the datums; CityJSON and the
+/// GeoParquet footprints read the EPSG code from all of them
+/// (`crs_epsg`, compiled with the `cityjson` feature only).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct CrsDeclaration {
     pub name: String,
     pub geodetic_datum: Option<String>,
     pub vertical_datum: Option<String>,
+    #[cfg_attr(not(feature = "cityjson"), allow(dead_code))]
+    pub description: Option<String>,
+    #[cfg_attr(not(feature = "cityjson"), allow(dead_code))]
+    pub map_projection: Option<String>,
+    #[cfg_attr(not(feature = "cityjson"), allow(dead_code))]
+    pub map_zone: Option<String>,
+    /// `IfcWellKnownText.WellKnownText` attached to the CRS (IFC4X3).
+    #[cfg_attr(not(feature = "cityjson"), allow(dead_code))]
+    pub well_known_text: Option<String>,
 }
 
 /// Local (project-unit) coordinates to map metres for one context.
@@ -28,7 +40,7 @@ pub(crate) struct MapFrame {
     georef: GeoReference,
     /// Metres per map unit (`IfcProjectedCRS.MapUnit`, else the project unit).
     map_metres: f64,
-    pub crs: Crs,
+    pub crs: CrsDeclaration,
 }
 
 impl MapFrame {
@@ -43,6 +55,8 @@ impl MapFrame {
 pub(crate) struct ModelFacts {
     /// `(id, type, SourceCRS)` of every `IfcMapConversion` / `…Scaled`.
     conversions: Vec<(u32, IfcType, Option<u32>)>,
+    /// Every `IfcWellKnownText` (IFC4X3), for the target CRS's definition.
+    well_known_texts: Vec<u32>,
     project_metres: f64,
     pub project_name: Option<String>,
 }
@@ -52,10 +66,12 @@ impl ModelFacts {
         let mut scanner = EntityScanner::new(content);
         let mut conversion_ids = Vec::new();
         let mut projects = Vec::new();
+        let mut well_known_texts = Vec::new();
         while let Some((id, name, _, _)) = scanner.next_entity() {
             match IfcType::from_str(name) {
                 kind @ (IfcType::IfcMapConversion | IfcType::IfcMapConversionScaled) => conversion_ids.push((id, kind)),
                 IfcType::IfcProject => projects.push(id),
+                IfcType::IfcWellKnownText => well_known_texts.push(id),
                 _ => {}
             }
         }
@@ -70,7 +86,7 @@ impl ModelFacts {
             let source = decode(decoder, id)?.ref_at(slot::IfcMapConversion::SOURCE_CRS);
             conversions.push((id, kind, source));
         }
-        Ok(Self { conversions, project_metres, project_name })
+        Ok(Self { conversions, well_known_texts, project_metres, project_name })
     }
 
     /// The map frame for a representation authored in `context`: the one
@@ -107,11 +123,7 @@ impl ModelFacts {
         if target.ifc_type != IfcType::IfcProjectedCRS {
             return Err(format!("TargetCRS #{crs_id} is an {}, not an IfcProjectedCRS", target.ifc_type.name()));
         }
-        let crs = Crs {
-            name: text(&target, slot::IfcProjectedCRS::NAME).ok_or_else(|| format!("IfcProjectedCRS #{crs_id} has no Name; the exporter will not guess a CRS"))?,
-            geodetic_datum: text(&target, slot::IfcProjectedCRS::GEODETIC_DATUM),
-            vertical_datum: text(&target, slot::IfcProjectedCRS::VERTICAL_DATUM),
-        };
+        let name = text(&target, slot::IfcProjectedCRS::NAME).ok_or_else(|| format!("IfcProjectedCRS #{crs_id} has no Name; the exporter will not guess a CRS"))?;
         // IFC: an omitted MapUnit is the project length unit.
         let map_metres = match target.ref_at(slot::IfcProjectedCRS::MAP_UNIT) {
             Some(unit) => length_unit_metres(&decode(decoder, unit)?)?,
@@ -123,10 +135,21 @@ impl ModelFacts {
         if scale_omitted && (map_metres - self.project_metres).abs() > 1e-12 * map_metres.max(self.project_metres) {
             return Err(format!("IfcMapConversion #{conversion_id} omits Scale while the project and map length units differ; Scale is required, the exporter will not infer it"));
         }
-        let georef = GeoRefExtractor::extract(decoder, &[(conversion_id, kind), (crs_id, IfcType::IfcProjectedCRS)])
+        let mut entities = vec![(conversion_id, kind), (crs_id, IfcType::IfcProjectedCRS)];
+        entities.extend(self.well_known_texts.iter().map(|id| (*id, IfcType::IfcWellKnownText)));
+        let (georef, details) = GeoRefExtractor::extract_with_details(decoder, &entities)
             .map_err(|error| error.to_string())?
-            .filter(|georef| georef.has_map_conversion)
+            .filter(|(georef, _)| georef.has_map_conversion)
             .ok_or_else(|| format!("IfcMapConversion #{conversion_id} cannot be resolved exactly"))?;
+        let crs = CrsDeclaration {
+            name,
+            description: text(&target, slot::IfcProjectedCRS::DESCRIPTION),
+            geodetic_datum: text(&target, slot::IfcProjectedCRS::GEODETIC_DATUM),
+            vertical_datum: text(&target, slot::IfcProjectedCRS::VERTICAL_DATUM),
+            map_projection: text(&target, slot::IfcProjectedCRS::MAP_PROJECTION),
+            map_zone: text(&target, slot::IfcProjectedCRS::MAP_ZONE),
+            well_known_text: details.well_known_text,
+        };
         Ok(MapFrame { georef, map_metres, crs })
     }
 }

@@ -143,3 +143,16 @@ fn building_architecture_slab_vertex_matches_the_hand_computed_map_coordinate() 
     let closest = verts.iter().map(|v| (0..3).map(|k| (v[k] - expect[k]).abs()).fold(0.0, f64::max)).fold(f64::MAX, f64::min);
     assert!(on_slab, "control point {expect:?} is not a vertex of slab #52 (closest document vertex off by {closest} m)");
 }
+
+/// Bentley OpenRoads (AB22) names its CRS 'NC83' and puts the code in
+/// MapProjection 'EPSG' + MapZone '32119'. AB22 has no IfcBuilding, so
+/// CityJSON refuses it as a whole; the output frame both CityJSON and the
+/// GeoParquet footprints resolve is checked directly.
+#[test]
+fn ab22_openroads_crs_resolves_to_its_map_zone_code() {
+    let bytes = fixture_or_skip!("AB22.ifc");
+    let mut warnings = Vec::new();
+    let frame = crate::cityjson::georef::try_resolve(&bytes, &mut warnings).expect("AB22 is georeferenced");
+    assert_eq!(frame.reference_system().as_deref(), Some("https://www.opengis.net/def/crs/EPSG/0/32119"));
+    assert!(warnings.iter().any(|w| w.contains("'NC83' is read as EPSG:32119 from its MapProjection and MapZone")), "{warnings:?}");
+}

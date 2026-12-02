@@ -26,6 +26,15 @@ export interface FederationLayerLike {
 }
 
 /**
+ * Display rule for stored provenance text, shared by the layer row and the
+ * provenance panel (and matching `ifc-lite layer log`): a blank value names
+ * nothing, so it shows as missing. Display only; merge gates read the stored value.
+ */
+export function nonBlank(value: string | undefined): string | undefined {
+  return value?.trim() ? value : undefined;
+}
+
+/**
  * Build a panel entry from a federation layer: provenance summary when the
  * layer carries a manifest, content address when blake3-addressed.
  */
@@ -45,11 +54,14 @@ export function layerStackEntry(layer: FederationLayerLike): LayerStackEntry {
   // foreign manifest without throwing and leaves out what it cannot read.
   const manifest = readProvenance(layer.file);
   if (manifest) {
-    const { kind, principal } = manifest.author;
+    const { kind } = manifest.author;
+    const principal = nonBlank(manifest.author.principal);
+    const intent = nonBlank(manifest.intent);
+    const created = nonBlank(manifest.created);
     if (kind !== undefined) entry.authorKind = kind;
     if (principal !== undefined) entry.authorPrincipal = principal;
-    if (manifest.intent !== undefined) entry.intent = manifest.intent;
-    if (manifest.created !== undefined) entry.created = manifest.created;
+    if (intent !== undefined) entry.intent = intent;
+    if (created !== undefined) entry.created = created;
     if (manifest.merge) entry.isMerge = true;
     if (manifest.checks.length > 0) {
       entry.checksTotal = manifest.checks.length;

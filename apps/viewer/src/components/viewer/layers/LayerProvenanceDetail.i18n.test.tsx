@@ -192,6 +192,19 @@ describe('LayerProvenanceDetail localization (#4918)', () => {
     assert.ok(afterDom.has(pseudoLine), `expected ${JSON.stringify(pseudoLine)} after the locale switch`);
     assert.ok(englishDom.has('-'), 'a missing created timestamp renders as -');
 
+    // Blank stored text shows as missing too, the same rule as the layer row (#12404).
+    const blankFile = fileWith({ ...baseManifest(), v: 1 });
+    (blankFile.header as unknown as Record<string, unknown>)[PROVENANCE_KEY] = {
+      ...baseManifest(),
+      author: { kind: 'human', principal: '  ' },
+      intent: '',
+      created: ' ',
+    };
+    const blankDom = readableStrings(render(<LayerProvenanceDetail file={blankFile} />));
+    const unknownText = resolve('layersPanel.provenance.authorUnknown' as never);
+    assert.ok(blankDom.has(resolve('layersPanel.provenance.authorLine' as never, { kind: 'human', principal: unknownText })));
+    assert.equal([...blankDom].filter((text) => text === '-').length >= 1, true, 'blank intent/created render as -');
+
     const mergedFile = fileWith(
       baseManifest({
         merge: {

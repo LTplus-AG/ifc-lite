@@ -14,7 +14,7 @@ import type { IfcxFile, StoredProvenance } from '@ifc-lite/ifcx';
 import { CheckCircle2, ChevronDown, ChevronRight, XCircle } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useTranslation } from '@/i18n';
-import { shortContentId } from '@/lib/layers/stack';
+import { nonBlank, shortContentId } from '@/lib/layers/stack';
 import { LayerCheckEvidence } from './LayerCheckEvidence';
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
@@ -92,15 +92,16 @@ export function LayerProvenanceDetail({ file }: { file: IfcxFile }) {
   // IFCX is foreign JSON: `readProvenance` reads back only what the stored
   // manifest actually carries, and an author it cannot read is unknown.
   const unknown = t('layersPanel.provenance.authorUnknown');
-  const { kind, principal } = manifest.author;
+  const { kind } = manifest.author;
+  const principal = nonBlank(manifest.author.principal);
   return (
     <div className="flex flex-col gap-1 rounded border bg-muted/20 p-1.5">
       <Field label={t('layersPanel.provenance.authorField')}>
-        {t('layersPanel.provenance.authorLine', { kind: kind ?? unknown, principal: principal?.trim() ? principal : unknown })}
+        {t('layersPanel.provenance.authorLine', { kind: kind ?? unknown, principal: principal ?? unknown })}
         {manifest.author.tool ? t('layersPanel.provenance.authorToolSuffix', { tool: manifest.author.tool }) : ''}
       </Field>
-      <Field label={t('layersPanel.provenance.intentField')}>{manifest.intent ?? '-'}</Field>
-      <Field label={t('layersPanel.provenance.createdField')}>{manifest.created ?? '-'}</Field>
+      <Field label={t('layersPanel.provenance.intentField')}>{nonBlank(manifest.intent) ?? '-'}</Field>
+      <Field label={t('layersPanel.provenance.createdField')}>{nonBlank(manifest.created) ?? '-'}</Field>
       <Field label={t('layersPanel.provenance.baseField')}>
         {manifest.base ? (
           <span className="font-mono text-2xs">{`${manifest.base.kind}:${shortContentId(manifest.base.id)}`}</span>

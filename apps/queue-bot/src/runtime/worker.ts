@@ -87,9 +87,10 @@ export function noteOf(event: string, delivery: string, body: Uint8Array, now: n
   return { delivery: delivery.slice(0, 64), event: event.slice(0, 64), action, pr, receivedAt: now };
 }
 
-export async function handleWebhook(req: Request, env: Env, ctx: WaitUntil, now: number): Promise<Response> {
+/** `maxBytes` is a parameter so tests can exercise the limit with small bodies. */
+export async function handleWebhook(req: Request, env: Env, ctx: WaitUntil, now: number, maxBytes = MAX_WEBHOOK_BYTES): Promise<Response> {
   if (!env.GITHUB_WEBHOOK_SECRET) return new Response('webhook secret not configured', { status: 503 });
-  const body = await readBounded(req, MAX_WEBHOOK_BYTES);
+  const body = await readBounded(req, maxBytes);
   if (body === null) return new Response('payload too large', { status: 413 });
   if (!(await verifyWebhookSignature(env.GITHUB_WEBHOOK_SECRET, body, req.headers.get('x-hub-signature-256')))) {
     return new Response('bad signature', { status: 401 });

@@ -3,8 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** Ribbon-only view actions. Shared camera and panel commands live in the main table. */
-import { BookmarkPlus, LocateFixed, Move, RotateCcw, RotateCw, Sparkles, ZoomIn, ZoomOut } from 'lucide-react';
-import { Spatial } from '@/icons';
+import { BookmarkPlus, LocateFixed, Move, RotateCcw, RotateCw, ZoomIn, ZoomOut } from 'lucide-react';
+import { Render, Spatial } from '@/icons';
 import { useViewerStore } from '@/store';
 import { resolve as t } from '@/i18n/registry';
 import { toast } from '@/components/ui/toast-store';
@@ -41,7 +41,7 @@ export const RIBBON_VIEW_SURFACE_COMMANDS: readonly (SurfaceCommandDefinition & 
     // Path-traced Render mode (#12386): the session chunk loads on first use.
     id: 'view:render', labelKey: 'ribbon.view.render',
     ribbonTooltipKey: 'ribbon.view.renderTooltip',
-    keywords: 'render photoreal path tracing realistic global illumination shadows', category: 'View', icon: Sparkles,
+    keywords: 'render photoreal path tracing realistic global illumination shadows', category: 'View', icon: Render,
     surfaces: paletteAndRibbon,
     enabled: () => photorealAvailable(),
     run: () => {

@@ -8,7 +8,7 @@
  */
 
 import { useSyncExternalStore } from 'react';
-import { Orthographic, Viewpoint, SpaceMouse, Lighting, World, Move, FollowWork, Spatial, SiteContext, FloodCheck } from '@/icons';
+import { Orthographic, Viewpoint, SpaceMouse, Lighting, World, Move, FollowWork, Spatial, SiteContext, FloodCheck, Render } from '@/icons';
 import { useViewerStore } from '@/store';
 import { useEffectiveSkyEnabled } from '@/hooks/useEffectiveSkyEnabled';
 import { TOUR_ANCHORS, tourAnchor } from '@/lib/tours/anchors';
@@ -25,7 +25,6 @@ import { RibbonCommandLargeButton, RibbonCommandSmallButton } from '../command-b
 import { StructuralRibbonGroup } from './StructuralRibbonGroup';
 import { hostViewSaveAvailable, subscribeHostViewSave } from '@/lib/host-view/host-view-bridge';
 import { photorealActive, subscribePhotoreal } from '@/lib/photoreal/photoreal-host';
-import { Sparkles } from 'lucide-react';
 
 export function ViewTab() {
   const { t } = useTranslation();
@@ -157,7 +156,7 @@ export function ViewTab() {
           active={activeWorkspacePanels.has('environment') || solarEnabled || envSkyEnabled || envPreset !== 'default'}
         />
         {/* Path-traced Render mode (#12386): follows the Lighting sun. */}
-        <RibbonCommandLargeButton commandId="view:render" icon={Sparkles} active={renderActive} disabled={!hasModels} />
+        <RibbonCommandLargeButton commandId="view:render" icon={Render} active={renderActive} disabled={!hasModels} />
         <RibbonSmallStack>
           {cesiumAvailable && cesiumEnabled && (
             <RibbonCommandSmallButton

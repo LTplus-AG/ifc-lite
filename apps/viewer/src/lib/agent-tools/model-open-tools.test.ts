@@ -346,6 +346,21 @@ describe('viewer_open_model (#9523 local agent bridge)', () => {
     await assert.rejects(run({ sample: 'layers-demo' }), { code: 'INTERNAL_ERROR', message: /bad layer/ });
   });
 
+  it('#12217 reports a stack failure loadFile words as its own, through loadStack\'s onError', async () => {
+    unregister();
+    unregister = registerAgentModelLoader({
+      loadFile: async () => {}, addModel: async () => null,
+      // Like a composition that fails in loadFile's outer catch: no "federated" wording, placeholder discarded.
+      loadStack: async (_files, _guard, onError) => {
+        useViewerStore.setState({ models: new Map() as never });
+        useViewerStore.getState().setError('Could not read the file.');
+        onError?.('Could not read the file.');
+      },
+    });
+    serveStackSample();
+    await assert.rejects(run({ sample: 'layers-demo' }), { code: 'INTERNAL_ERROR', message: /Could not read the file/ });
+  });
+
   it('never counts an already-open same-named model as a failed add (#9523 code review)', async () => {
     await run({ sample: 'demo' });
     behaviour = 'error';

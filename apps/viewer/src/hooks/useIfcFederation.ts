@@ -364,7 +364,7 @@ export function useIfcFederation(
    * ]);
    * ```
    */
-  const loadFederatedIfcx = useCallback(async (files: File[], beforePrimaryReset?: () => void): Promise<void> => {
+  const loadFederatedIfcx = useCallback(async (files: File[], beforePrimaryReset?: () => void, onLoadError?: (message: string) => void): Promise<void> => {
     if (files.length === 0) {
       reportError('No files provided for federated loading', 'ifcx_federated_no_files', null); // no retry: empty list
       return;
@@ -398,7 +398,7 @@ export function useIfcFederation(
     });
     // A user's Retry after a failure re-composes the same files without the guard: it described the
     // scene the failed load already replaced. A guard refusal offers no Retry at all (see below).
-    await loadFile(files[0], { kind: 'primary' }, { ifcxOverlays: overlays, beforePrimaryReset: guard, retryOperation: retryComposition(() => loadFederatedIfcx(files)) });
+    await loadFile(files[0], { kind: 'primary' }, { ifcxOverlays: overlays, beforePrimaryReset: guard, onLoadError, retryOperation: retryComposition(() => loadFederatedIfcx(files)) });
     if (refusal) {
       useViewerStore.getState().setLastLoadRetry(null); // a guard refusal stays refused; its caller decides again
       throw refusal.error;

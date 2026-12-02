@@ -1,0 +1,17 @@
+{
+  "id": "140284843692",
+  "runId": 45929971379,
+  "date": "2026-11-27",
+  "queuePr": 11490,
+  "job": "Viewer tests (shard 12)",
+  "failedStep": "Retry the failed viewer test files once",
+  "conclusion": "failure",
+  "logExcerpt": "  ...\n# Subtest: container 51: native annotation commit survives undo, redo and portable export with single owner (\\#4308)\nnot ok 5 - container 51: native annotation commit survives undo, redo and portable export with single owner (\\#4308)\n  ---\n  duration_ms: 43.053214\n  type: 'test'\n  location: '<repo>/apps/viewer/src/lib/appearance/annotation-command.test.ts:1:1354'\n  failureType: 'testCodeFailure'\n  error: |-\n    Expected values to be strictly equal:\n    40 !== undefined\n  code: 'ERR_ASSERTION'\n  name: 'AssertionError'\n  actual: 40\n  operator: 'strictEqual'\n  stack: |-\n    TestContext.<anonymous> (<repo>/apps/viewer/src/lib/appearance/annotation-command.test.ts:141:12)\n    async Test.run (node:internal/test_runner/test:1054:7)\n    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)\n…\n1..7\n# tests 7\n# suites 0\n# pass 5\n# fail 2\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 5955.449011\n<repo>/apps/viewer:\n ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL  @ifc-lite/<email> test: `c=1; case \"${VIEWER_TEST_CONCURRENCY:-}\" in 2) c=2;; esac; files=$(find src -type f \\( -name '*.test.ts' -o -name '*.test.tsx' \\) | sort |\nExit status 1\n## Shard retry (`CI_SHARD_RETRY=on`): viewer shard 12\nThe first attempt failed. Retried once: **failed** (src/lib/appearance/annotation-command.test.ts: the retry exited 1).\n| Failed on the first attempt | File |\n| --- | --- |\n| container 51: native annotation commit survives undo, redo and portable export with single owner (#4308) | `src/lib/appearance/annotation-command.test.ts` |\n| container 51: native annotation commit survives undo, redo and portable export with federated owner (#4308) | `src/lib/appearance/annotation-command.test.ts` |\nThe job fails.\n##[error]Process completed with exit code 1.",
+  "aggregate": {
+    "job": "Build + WASM + Rust + Node",
+    "failedStep": "Gate on dependencies"
+  },
+  "label": "pr",
+  "reason": "Test files failed in the first attempt and again in the retry; deterministic assertion in viewer code.",
+  "evidence": "failed after retry"
+}

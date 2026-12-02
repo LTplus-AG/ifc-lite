@@ -1,0 +1,17 @@
+{
+  "id": "141894015570",
+  "runId": 46431952182,
+  "date": "2026-11-30",
+  "queuePr": 12084,
+  "job": "Rust tests (retained cli)",
+  "failedStep": "SMLib-free CLI report over the real retained WASM boundary",
+  "conclusion": "failure",
+  "logExcerpt": "> @ifc-lite/<email> build <repo>/packages/regex-guard\n> pnpm exec tsc\n##[error]tsconfig.json(3,3): error TS5090: Non-relative paths are not allowed when 'baseUrl' is not set. Did you forget a leading './'?\n ELIFECYCLE  Command failed with exit code 2.\n@ifc-lite/wasm-lifecycle:build\ncache miss, executing 5791397b69d14407\n> @ifc-lite/<email> build <repo>/packages/wasm-lifecycle\n> pnpm exec tsc\n##[error]tsconfig.json(3,3): error TS5090: Non-relative paths are not allowed when 'baseUrl' is not set. Did you forget a leading './'?\n ELIFECYCLE  Command failed with exit code 2.\n##[group]@ifc-lite/load-trace:build\ncache miss, executing 3e87742dd654af04\n> @ifc-lite/<email> build <repo>/packages/load-trace\n> pnpm exec tsc\n##[group]@ifc-lite/tiles3d:build\ncache miss, executing abe003b04b664e29\n> @ifc-lite/<email> build <repo>/packages/tiles3d\n> pnpm exec tsc && node scripts/copy-draco-wasm.mjs\n##[group]@ifc-lite/opencde-foundation:build\n…\n📦 Running wasm-pack...\n🟢 Building single-thread bundle → ../../packages/wasm/pkg\n[INFO]: 🎯  Checking for the Wasm target...\n[INFO]: 🌀  Compiling to Wasm...\n   Compiling compiler_builtins v0.1.160 (<runner>)\n   Compiling libc v0.2.177\n   Compiling object v0.37.3\n   Compiling std v0.0.0 (<runner>)\n   Compiling unicode-ident v1.0.24\n   Compiling proc-macro2 v1.0.106\n   Compiling quote v1.0.45\n   Compiling wasm-bindgen-shared v0.2.126\n Tasks:    0 successful, 10 total\nCached:    0 cached, 10 total\n  Time:    5.983s\nFailed:    @ifc-lite/regex-guard#build, @ifc-lite/wasm-lifecycle#build\n ERROR  run failed: command  exited (2)\n ELIFECYCLE  Command failed with exit code 2.\nRust CI metrics: {\"schema\":1,\"sha\":\"39d7adc310abe57376139ff59298f866b1f9ee3c\",\"job\":\"rust-retained\",\"run\":\"46431952182\",\"attempt\":\"1\",\"label\":\"retained-cli-build\",\"phase\":\"command-total\",\"command\":[\"p\n##[error]Process completed with exit code 2.",
+  "aggregate": {
+    "job": "Build + WASM + Rust + Node",
+    "failedStep": "Gate on dependencies"
+  },
+  "label": "pr",
+  "reason": "Workspace build of two packages exits 2 within 6 s: same broken build as the sibling jobs.",
+  "evidence": "deterministic"
+}

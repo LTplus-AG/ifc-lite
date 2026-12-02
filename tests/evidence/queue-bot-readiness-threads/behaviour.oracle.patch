@@ -1,0 +1,13 @@
+diff --git b/apps/queue-bot/src/core/readiness.ts a/apps/queue-bot/src/core/readiness.ts
+index 321109f74b..ada8066fdf 100644
+--- b/apps/queue-bot/src/core/readiness.ts
++++ a/apps/queue-bot/src/core/readiness.ts
+@@ -55,7 +55,7 @@ export function readiness(pr: PrState, policy: QueuePolicy): Readiness {
+     return blocked('review-posted', `review not yet posted at ${pr.headSha.slice(0, 7)}`, true);
+   }
+ 
+-  if (false && pr.unresolvedThreads > 0) {
++  if (policy.readiness.requireZeroUnresolvedThreads && pr.unresolvedThreads > 0) {
+     const n = pr.unresolvedThreads;
+     return blocked('unresolved-threads', `${n} unresolved review thread${n === 1 ? '' : 's'}`);
+   }

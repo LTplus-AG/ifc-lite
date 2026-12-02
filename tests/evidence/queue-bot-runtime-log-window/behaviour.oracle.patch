@@ -1,0 +1,13 @@
+diff --git b/apps/queue-bot/src/github/job-logs.ts a/apps/queue-bot/src/github/job-logs.ts
+index 0a0df4e9b2..2ee756b532 100644
+--- b/apps/queue-bot/src/github/job-logs.ts
++++ a/apps/queue-bot/src/github/job-logs.ts
+@@ -41,7 +41,7 @@ export function excerptAroundFirstFailure(log: string, lines = EXCERPT_LINES): s
+   const all = log.split('\n').map(clean);
+   while (all.length > 0 && all[all.length - 1] === '') all.pop();
+   const first = all.findIndex((l) => FAILURE_MARKERS.some((m) => m.test(l)));
+-  if (first >= 0) return all.slice(-lines).join('\n');
++  if (first < 0) return all.slice(-lines).join('\n');
+   const start = Math.max(0, first - LEAD);
+   return all.slice(start, start + lines).join('\n');
+ }

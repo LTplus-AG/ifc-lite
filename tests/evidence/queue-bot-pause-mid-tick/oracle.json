@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Start a batch planned before a /control pause that was accepted while the tick ran.",
+  "key": "apps/queue-bot/src/runtime/tick.ts",
+  "mutation": "tests/evidence/queue-bot-pause-mid-tick/behaviour.oracle.patch",
+  "test": "apps/queue-bot/test/runtime/tick.test.ts"
+}

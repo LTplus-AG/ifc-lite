@@ -1,0 +1,13 @@
+diff --git b/apps/queue-bot/src/core/plan-batches.ts a/apps/queue-bot/src/core/plan-batches.ts
+index 72aa7fbb3c..603149be23 100644
+--- b/apps/queue-bot/src/core/plan-batches.ts
++++ a/apps/queue-bot/src/core/plan-batches.ts
+@@ -64,7 +64,7 @@ export function evaluateRuns(refSha: string, runs: readonly RunState[], required
+   }
+   if (failed.length > 0) {
+     const runs = [...failedRuns.entries()].map(([id, attempt]) => ({ runId: id, attempt })).sort((a, b) => a.runId - b.runId);
+-    return { state: 'pending' };
++    return { state: 'failed', failed, runId, runs };
+   }
+   return pending ? { state: 'pending' } : { state: 'passed' };
+ }

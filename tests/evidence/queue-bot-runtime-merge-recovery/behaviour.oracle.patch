@@ -1,0 +1,13 @@
+diff --git b/apps/queue-bot/src/github/apply-recover.ts a/apps/queue-bot/src/github/apply-recover.ts
+index c08fa92020..75c57c9270 100644
+--- b/apps/queue-bot/src/github/apply-recover.ts
++++ a/apps/queue-bot/src/github/apply-recover.ts
+@@ -40,7 +40,7 @@ export async function recoverAction(p: PreparedAction, ctx: ExecuteContext): Pro
+     for (const ref of [staging, a.ref]) await deleteBranchRef(ctx.client, ctx.repo, ref).catch(() => 'absent');
+     return executeAction(p, ctx);
+   }
+-  if (true) return executeAction(p, ctx);
++  if (a.kind !== 'mergeEntry' || !('expectedBaseSha' in p)) return executeAction(p, ctx);
+ 
+   const api = `/repos/${ctx.repo.owner}/${ctx.repo.repo}`;
+   const pause = (reason: string): ApplyOutcome => ({

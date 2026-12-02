@@ -170,11 +170,12 @@ export function useFileCommands(): FileCommands {
       void loadFile(supportedFiles[0], { kind: 'primary' }, { sourceHandle: handles?.[0] });
       return;
     }
-    const allIfcx = supportedFiles.every(isIfcxModelFile);
+    // A stack is one primary loadFile, which resets the scene itself once it commits (#12217); a refused
+    // or invalid stack then leaves the open model in place.
+    if (supportedFiles.every(isIfcxModelFile)) { loadFederatedIfcx(supportedFiles).catch(logRefusedComposition); return; }
     resetViewerState();
     clearAllModels();
-    if (allIfcx) loadFederatedIfcx(supportedFiles).catch(logRefusedComposition);
-    else void loadFilesSequentially(supportedFiles, handles);
+    void loadFilesSequentially(supportedFiles, handles);
   }, [loadFile, loadFilesSequentially, loadFederatedIfcx, resetViewerState, clearAllModels, t]);
 
   const prepareAndOpen = usePreparedModelFileRoute(routeOpenedFiles);

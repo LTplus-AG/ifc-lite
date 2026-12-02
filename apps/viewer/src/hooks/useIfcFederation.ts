@@ -86,6 +86,7 @@ export function useIfcFederation(
   const retryComposition = (run: () => Promise<void>): (() => void) => () => {
     run().catch((error: unknown) => {
       if (!useViewerStore.getState().error) reportError(messageOf(error), 'ifcx_federated_load_refused', retryComposition(run));
+      else console.warn('[useIfc] composition retry refused:', error); // the card already showing says why
     });
   };
   // A composition is a primary load, which a running workflow refuses. The
@@ -466,7 +467,7 @@ export function useIfcFederation(
     // overlay the WEAKEST layer, silently shadowed by the model it was
     // meant to override (#1717 V2).
     // Re-composing resets viewer state; see loadFederatedIfcx for why.
-    refuseWhileWorkflowRuns(() => addIfcxOverlays(files));
+    refuseWhileWorkflowRuns(null); // awaiting callers (Flow and draft publish) own what follows the add; a card Retry would skip it
     const ifcxOverlays = [...existingOverlays, ...newBuffers];
     const recompose = (): Promise<void> => loadFile(base, { kind: 'primary' }, { ifcxOverlays, retryOperation: retryComposition(recompose) });
     await recompose();

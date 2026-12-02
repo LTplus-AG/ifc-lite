@@ -282,15 +282,16 @@ it('#12217 a composition during a running workflow is refused with an error card
   const run = startWorkflowRun();
   cleanups.push(() => run.release());
 
-  for (const attempt of [
-    () => hookApi!.loadFederatedIfcx([ifcxFile('other.ifcx')]),
-    () => hookApi!.addIfcxOverlays([ifcxFile('overlay.ifcx')]),
-  ]) {
+  // A stack load offers Retry; an overlay add does not, since its awaiting callers own what follows it.
+  for (const [attempt, offersRetry] of [
+    [() => hookApi!.loadFederatedIfcx([ifcxFile('other.ifcx')]), true],
+    [() => hookApi!.addIfcxOverlays([ifcxFile('overlay.ifcx')]), false],
+  ] as const) {
     act(() => useViewerStore.getState().setError(null));
     await act(async () => assert.rejects(attempt(), /workflow is running/, 'an awaiting caller (a draft publish) must not read the refusal as a load'));
     const after = useViewerStore.getState();
     assert.match(after.error ?? '', /workflow is running/);
-    assert.ok(after.lastLoadRetry, 'with a Retry for after the workflow');
+    assert.equal(after.lastLoadRetry !== null, offersRetry);
     assert.deepEqual([...after.models.keys()], composed, 'the scene is not replaced');
   }
 });

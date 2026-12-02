@@ -6,7 +6,7 @@
  * Rendered contrast of the Measure / Section / hover secondary text fixed
  * under #4792 (#6205): each site is mounted in the state that shows it and
  * the text is measured, by its visible string, against the surface it is
- * really painted on, in light, dark and colorful.
+ * really painted on, in light and dark.
  *
  * Surfaces:
  * - Measurements panel (list / point / quantities tabs): its markup paints no
@@ -48,8 +48,11 @@ import { WCAG_AA_NORMAL_TEXT } from './wcag.js';
 const VIEWPORT_SURFACE = 'relative bg-zinc-50 dark:bg-black';
 
 const CRS_NAME = 'EPSG:32760';
-const OLD_PANEL_CLASS = 'font-mono text-[9px] leading-tight text-muted-foreground/70';
-const OLD_TOOLTIP_CLASS = 'text-[11px] text-muted-foreground/80';
+// Faint negative controls. The pre-#4792 `/70` and `/80` tiers pass on the
+// IFClite muted ink, which is darker than the old one, so the fixtures use a
+// tier that still fails in both themes.
+const OLD_PANEL_CLASS = 'font-mono text-[9px] leading-tight text-muted-foreground/50';
+const OLD_TOOLTIP_CLASS = 'text-[11px] text-muted-foreground/50';
 
 const INITIAL = useViewerStore.getInitialState();
 afterEach(() => {

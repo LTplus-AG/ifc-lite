@@ -167,6 +167,16 @@ it('a composition that fails on its own reports the error and ends its load UI',
   assert.equal(compositionRow()?.outcome, 'failed');
 });
 
+/** Runs `during` once, on loadFile's next preflight head read: a Blob slice, read before the scene reset. */
+function onPreflightRead(t: TestContext, during: () => void): void {
+  let ran = false;
+  const realArrayBuffer = Blob.prototype.arrayBuffer;
+  t.mock.method(Blob.prototype, 'arrayBuffer', async function (this: Blob) {
+    if (!ran && !(this instanceof File)) { ran = true; during(); }
+    return realArrayBuffer.call(this);
+  });
+}
+
 /** Holds the read of the file named `name` until `allowRead` resolves. */
 async function holdFileRead(t: TestContext, name: string) {
   const { deferred } = await import('@/test/race');
@@ -380,15 +390,7 @@ for (const entry of ['loadFederatedIfcx', 'addIfcxOverlays'] as const) it(`#1221
   // The hook's own checks run after its reads; loadFile then awaits its preflight head read (a Blob
   // slice) before it resets the scene. A workflow that starts during that read must still stop the reset.
   let started = false;
-  const realArrayBuffer = Blob.prototype.arrayBuffer;
-  t.mock.method(Blob.prototype, 'arrayBuffer', async function (this: Blob) {
-    if (!started && !(this instanceof File)) {
-      started = true;
-      const run = startWorkflowRun();
-      cleanups.push(() => run.release());
-    }
-    return realArrayBuffer.call(this);
-  });
+  onPreflightRead(t, () => { started = true; const run = startWorkflowRun(); cleanups.push(() => run.release()); });
 
   const call = entry === 'loadFederatedIfcx'
     ? () => hookApi!.loadFederatedIfcx([ifcxFile('base.ifcx')])
@@ -405,11 +407,7 @@ it('#12217 review: Retry of a guarded stack that failed before loadFile committe
   const guard = () => { guardCalls += 1; };
   // loadFile's preflight head read (a Blob slice) fails: the scene is untouched, so the guard still applies.
   let failed = false;
-  const realArrayBuffer = Blob.prototype.arrayBuffer;
-  t.mock.method(Blob.prototype, 'arrayBuffer', async function (this: Blob) {
-    if (!failed && !(this instanceof File)) { failed = true; throw new DOMException('gone', 'NotReadableError'); }
-    return realArrayBuffer.call(this);
-  });
+  onPreflightRead(t, () => { failed = true; throw new DOMException('gone', 'NotReadableError'); });
   await act(async () => hookApi!.loadFederatedIfcx([ifcxFile('base.ifcx')], guard));
   assert.ok(failed && useViewerStore.getState().error, 'precondition: the preflight read failed with a card');
   assert.deepEqual([...useViewerStore.getState().models.keys()], ['keep']);
@@ -431,11 +429,7 @@ it('#12217 review: a workflow refusal at commit during an overlay add\'s Retry o
   // The workflow starts during the Retry's preflight read, after loadFile's entry check passed.
   const { startWorkflowRun } = await import('@/lib/flow/run-session');
   let started = false;
-  const realArrayBuffer = Blob.prototype.arrayBuffer;
-  t.mock.method(Blob.prototype, 'arrayBuffer', async function (this: Blob) {
-    if (!started && !(this instanceof File)) { started = true; const run = startWorkflowRun(); cleanups.push(() => run.release()); }
-    return realArrayBuffer.call(this);
-  });
+  onPreflightRead(t, () => { started = true; const run = startWorkflowRun(); cleanups.push(() => run.release()); });
 
   act(() => useViewerStore.getState().setError(null));
   await act(async () => { retry(); });

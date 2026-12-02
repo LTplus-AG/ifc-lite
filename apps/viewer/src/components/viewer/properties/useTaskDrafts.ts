@@ -50,7 +50,8 @@ export function useTaskDrafts(taskGlobalId: string, task: ScheduleTaskInfo | nul
   const [state, setState] = useState<DraftState>({ taskGlobalId, drafts: {} });
   // Switching task drops every draft: a conditional setState during render, not a side effect (#12220).
   if (state.taskGlobalId !== taskGlobalId) setState({ taskGlobalId, drafts: {} });
-  const values = { ...sources, ...(state.taskGlobalId === taskGlobalId ? state.drafts : {}) };
+  // React discards this render after that setState, so the old drafts are never shown.
+  const values = { ...sources, ...state.drafts };
 
   const pending = useRef<{ timer: number; commit: () => void } | null>(null);
   const flush = useCallback(() => {
@@ -68,8 +69,7 @@ export function useTaskDrafts(taskGlobalId: string, task: ScheduleTaskInfo | nul
     const patch = timePatch(field, value);
     if (!patch) return;
     if (pending.current) window.clearTimeout(pending.current.timer);
-    const commit = () => updateTaskTime(taskGlobalId, patch);
-    pending.current = { commit, timer: window.setTimeout(() => { pending.current = null; commit(); }, TIME_COMMIT_DELAY_MS) };
+    pending.current = { commit: () => updateTaskTime(taskGlobalId, patch), timer: window.setTimeout(flush, TIME_COMMIT_DELAY_MS) };
   };
 
   const endEdit = (field: TaskDraftField) => {

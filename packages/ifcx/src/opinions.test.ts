@@ -78,7 +78,7 @@ describe('opinion retention (federated composition)', () => {
     assert.deepEqual(fire.map((o) => ['principal' in o, o.principal]), [[true, ''], [false, undefined], [false, undefined]]);
   });
 
-  it('reads a layer again after its manifest is replaced (#12390)', () => {
+  it('reads a layer again after its manifest is replaced or edited in place (#12390)', () => {
     const data = [{ path: 'wall-1', attributes: { [FIRE]: 'EI 30' } }];
     const file = makeFile(data, 'alice');
     const principalOf = () =>
@@ -86,6 +86,10 @@ describe('opinion retention (federated composition)', () => {
     assert.equal(principalOf(), 'alice');
     file.header = makeFile(data, 'bob').header;
     assert.equal(principalOf(), 'bob');
+    // Edited in place: the same manifest object, a new principal.
+    const manifest = (file.header as unknown as Record<string, { author: { principal: string } }>)[PROVENANCE_KEY];
+    manifest.author.principal = 'carol';
+    assert.equal(principalOf(), 'carol');
   });
 
   it('lists disagreements, and not agreements', () => {

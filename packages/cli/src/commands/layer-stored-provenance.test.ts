@@ -13,6 +13,7 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { PROVENANCE_KEY, computeLayerId, computeStackHash, getProvenance } from '@ifc-lite/ifcx';
 import { getRef, loadLayer, setRef, storeLayer, type LayerStore } from './layer-store.js';
 import { layerLogCommand, logRef, rebaseLayerOnto } from './layer-history.js';
+import { mergeIntoRef } from './layer-merge.js';
 import { FIRE, makeDelta, setupMain, tmpStore } from './layer-test-helpers.js';
 
 beforeAll(async () => { await initDiff(); });
@@ -69,21 +70,28 @@ describe('rebase of layers with a foreign manifest (#12390)', () => {
   /** A base matching main, so the rebase replays cleanly. */
   const onMain = (store: LayerStore) => ({ kind: 'stack', id: computeStackHash([setupMain(store)]) });
 
-  it('authors the rebased layer as the rebaser when the stored author names nobody', () => {
+  it('never relaxes the approval gate: an unreadable kind becomes agent, a nameless principal the rebaser', () => {
     const store = tmpStore();
     const base = onMain(store);
-    const authors: unknown[] = [
-      { kind: 'agent', principal: 42 },
-      { principal: 'bob' }, // no kind: the stored species is unknown
-      'bob',
+    const cases: Array<[unknown, { kind: string; principal: string }]> = [
+      [{ kind: 'agent', principal: 42 }, { kind: 'agent', principal: 'carol' }],
+      [{ kind: 'human', principal: '  ' }, { kind: 'human', principal: 'carol' }],
+      [{ principal: 'bob' }, { kind: 'agent', principal: 'bob' }], // no kind: the stored species is unknown
+      ['bob', { kind: 'agent', principal: 'carol' }],
     ];
-    for (const [i, author] of authors.entries()) {
+    const main = getRef(store, 'main')!;
+    setRef(store, 'prod', { ...main, policy: { requireHumanApproval: true } });
+    for (const [i, [author, expected]] of cases.entries()) {
       const id = storeForeign(store, { v: 1, base, author }, i);
       const outcome = rebaseLayerOnto(store, id, 'main', { principal: 'carol', created });
       if (outcome.status !== 'rebased') throw new Error(`expected rebased, got ${outcome.status}`);
       const manifest = getProvenance(loadLayer(store, outcome.layerId));
-      expect(manifest?.author).toEqual({ kind: 'human', principal: 'carol' });
+      expect(manifest?.author).toEqual(expected);
       expect(manifest?.intent).toBe(`Rebase ${id} (rebased)`);
+      if (expected.kind === 'agent') {
+        const merged = mergeIntoRef(store, { candidateId: outcome.layerId, into: 'prod', principal: 'carol', created });
+        expect(merged.status).toBe('policy-failure');
+      }
     }
   });
 

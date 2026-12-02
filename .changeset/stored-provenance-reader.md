@@ -15,7 +15,8 @@ undefined`. With `readProvenance`, `author` is always present with `kind`
 and `principal` set to `undefined` when unreadable, `created` and `intent`
 are optional, and a `null` or non-object manifest reads as no manifest.
 Fields that gate merges read fail-closed: an unreadable check reads as
-failing, an unreadable base as one matching nothing (not as baseless), an
+failing, a declared base never reads as baseless (an id with no readable
+kind is kept as a layer base, an unreadable id matches nothing), an
 unreadable scope claim is kept as text that matches nothing, and a merge
 record naming its candidate stays a merge record. A valid manifest reads
 back unchanged; stored files are not rewritten. `getProvenance` is
@@ -24,7 +25,8 @@ unchanged and now deprecated: it returns the stored value unchecked.
 Readers moved to `readProvenance`:
 - CLI `layer log` lists such a layer with author `unknown` and `-` for a
   missing `created` or `intent`; `layer rebase` authors the rebased layer as
-  the rebaser when the stored author has no kind or principal.
+  the rebaser when the stored principal names nobody, and as `agent` when the
+  stored kind is unreadable, so the approval gate still applies.
 - `@ifc-lite/merge`: a candidate with no readable author kind needs approval
   on a `requireHumanApproval` ref, like a manifest-less one.
 - MCP `add_review_feedback` and `respond_to_review` work on such a layer.

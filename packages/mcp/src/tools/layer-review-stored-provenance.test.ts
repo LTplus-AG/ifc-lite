@@ -63,6 +63,21 @@ describe('review of a layer whose stored manifest has no author (#12390)', () =>
     expect(approved.status).toBe('approved');
   });
 
+  it('keeps a stored base id that carries no kind on the follow-up draft', async () => {
+    const kindless: IfcxFile = {
+      ...authorless,
+      header: {
+        ...authorless.header,
+        id: 'blake3:kindless',
+        [PROVENANCE_KEY]: { v: 1, intent: 'From another tool', base: { id: 'blake3:base' } },
+      } as IfcxFile['header'],
+    };
+    getLayerWorkspace(ctx.session?.id).layers.set(kindless.header.id, kindless);
+    const { review_id } = await call('request_review', { layer_id: kindless.header.id, into: 'main' });
+    const response = await call('respond_to_review', { review_id });
+    expect(response.base).toEqual({ kind: 'layer', id: 'blake3:base' });
+  });
+
   it('opens a follow-up draft with no session to carry over', async () => {
     const { review_id } = await call('request_review', { layer_id: authorless.header.id, into: 'main' });
     const response = await call('respond_to_review', { review_id });

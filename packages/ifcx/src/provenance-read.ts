@@ -83,15 +83,16 @@ function readAuthor(value: unknown): StoredProvenanceAuthor {
 
 /**
  * A declared base that cannot be read must not read as no base (`null`), which
- * merges treat as a baseless import. It reads as a layer base with an empty id,
- * which matches no layer or stack, so a merge refuses it as unrelated.
+ * merges treat as a baseless import. A readable id with no readable kind keeps
+ * its id as a layer base (MCP already resolved it so); anything else reads as a
+ * layer base with an empty id. Either way a merge that cannot match it refuses
+ * it as unrelated.
  */
 function readBase(value: unknown): ProvenanceBase | null {
   if (value === null || value === undefined) return null;
-  if (isObject(value) && (value.kind === 'layer' || value.kind === 'stack') && isString(value.id)) {
-    return { kind: value.kind, id: value.id };
-  }
-  return { kind: 'layer', id: '' };
+  const base = isObject(value) ? value : {};
+  const id = isString(base.id) ? base.id : '';
+  return { kind: base.kind === 'stack' && id ? 'stack' : 'layer', id };
 }
 
 /**
@@ -157,13 +158,26 @@ function readMerge(value: unknown): MergeRecord | null {
   };
 }
 
+/** The manifest value exactly as stored on the header. */
+function storedManifest(file: IfcxFile): unknown {
+  return (file.header as IfcxFile['header'] & { [PROVENANCE_KEY]?: unknown })[PROVENANCE_KEY];
+}
+
+/**
+ * `readProvenance(file)?.author.principal` without reading the rest of the
+ * manifest, for callers that run per path per layer.
+ */
+export function readPrincipal(file: IfcxFile): string | undefined {
+  const m = storedManifest(file);
+  return isObject(m) ? readAuthor(m.author).principal : undefined;
+}
+
 /**
  * Read a layer's provenance manifest. `undefined` means the layer carries
  * none: the key is absent, or holds `null` or another non-object.
  */
 export function readProvenance(file: IfcxFile): StoredProvenance | undefined {
-  const header: Json = { ...file.header };
-  const m = header[PROVENANCE_KEY];
+  const m = storedManifest(file);
   if (!isObject(m)) return undefined;
   const manifest: StoredProvenance = {
     author: readAuthor(m.author),

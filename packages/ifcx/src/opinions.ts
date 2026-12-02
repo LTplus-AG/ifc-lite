@@ -26,8 +26,8 @@
  */
 
 import type { IfcxLayer } from './layer-stack.js';
-import { readProvenance } from './provenance-read.js';
-import { IFCLITE_ATTR, PROVENANCE_KEY } from './types.js';
+import { readPrincipal } from './provenance-read.js';
+import { IFCLITE_ATTR } from './types.js';
 
 /** One layer's own value for one attribute of one path. */
 export interface AttributeOpinion {
@@ -51,24 +51,6 @@ export interface DivergentAttribute {
 }
 
 /**
- * Principals by stored manifest object, read once: `recordLayerOpinions` runs
- * per path per layer. Keyed on the manifest itself, so a layer whose header
- * or manifest is replaced is read again.
- */
-const principals = new WeakMap<object, string | undefined>();
-
-/**
- * Any stated string is kept as written: an empty principal is still a
- * stated one, distinct from no manifest.
- */
-function layerPrincipal(layer: IfcxLayer): string | undefined {
-  const manifest = (layer.file.header as IfcxLayer['file']['header'] & { [PROVENANCE_KEY]?: unknown })[PROVENANCE_KEY];
-  if (typeof manifest !== 'object' || manifest === null) return undefined;
-  if (!principals.has(manifest)) principals.set(manifest, readProvenance(layer.file)?.author.principal);
-  return principals.get(manifest);
-}
-
-/**
  * Record one layer's own attribute values for a path. Call once per layer,
  * weakest layer first, with that layer's nodes for the path.
  */
@@ -78,7 +60,10 @@ export function recordLayerOpinions(
   layerValues: ReadonlyMap<string, unknown>
 ): void {
   if (layerValues.size === 0) return;
-  const principal = layerPrincipal(layer);
+  // Any stated string is kept as written: an empty principal is still a
+  // stated one, distinct from no manifest. Read per call, never cached, so a
+  // manifest edited in place is seen.
+  const principal = readPrincipal(layer.file);
   for (const [attribute, value] of layerValues) {
     if (attribute === IFCLITE_ATTR.DELETED) continue;
     const opinion: AttributeOpinion = { layerId: layer.id, layerName: layer.name, value };

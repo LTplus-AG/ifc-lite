@@ -299,12 +299,13 @@ export function rebaseLayerOnto(
   }
 
   const manifestOut = createProvenanceManifest({
-    // A stored author with no kind, or a missing or blank principal (older
-    // layers, other tools), names nobody: the rebased layer is new, so it
-    // is authored by whoever rebases it.
-    author: kind && principal?.trim()
-      ? { ...manifest?.author, kind, principal }
-      : { kind: 'human', principal: options.principal ?? defaultPrincipal() },
+    // A missing or blank stored principal (older layers, other tools) names
+    // nobody: the rebased layer is new, so whoever rebases it is its author.
+    // The kind never relaxes the approval gate: a known one is kept, an
+    // unreadable one becomes `agent`, the kind that always needs approval.
+    author: principal?.trim()
+      ? { ...manifest?.author, kind: kind ?? 'agent', principal }
+      : { kind: kind ?? 'agent', principal: options.principal ?? defaultPrincipal() },
     intent: `${manifest?.intent ?? `Rebase ${candidateId}`} (rebased)`,
     base: { kind: 'stack', id: computeStackHash(entry.layers) },
     created: options.created,

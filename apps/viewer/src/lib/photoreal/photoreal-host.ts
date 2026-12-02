@@ -12,7 +12,7 @@
  * ribbon can show it without a viewer-store field.
  *
  * While on, the session watches the viewer. When the geometry or the visible
- * set changes, the scene is collected again (the mode stays on). When the
+ * set changes, it re-collects the scene in place (the mode stays on). When the
  * view needs something Render mode cannot draw yet (a section, a shifted
  * lens) or tracing fails, the mode turns off and a notice says why.
  */
@@ -31,9 +31,6 @@ export type PhotorealNotice =
   | { kind: 'blocked'; blocker: PhotorealBlocker }
   | { kind: 'failed'; message: string };
 
-/** Content edits arriving within this window restart the session once. */
-const RESTART_DEBOUNCE_MS = 250;
-
 let registration: Registration | null = null;
 let session: PhotorealSession | null = null;
 /** The in-flight start; cleared by `stopPhotoreal` so the UI flips off at once. */
@@ -41,7 +38,6 @@ let starting: Promise<void> | null = null;
 let lastStats: PhotorealStats | null = null;
 /** Bumped by every stop, so a start that is still loading knows it was cancelled. */
 let generation = 0;
-let restartTimer: ReturnType<typeof setTimeout> | null = null;
 let noticeHandler: ((notice: PhotorealNotice) => void) | null = null;
 const listeners = new Set<() => void>();
 
@@ -87,10 +83,8 @@ export function startPhotoreal(): Promise<void> {
       renderer: current.renderer,
       renderOptions: current.renderOptions,
       onStats: (stats) => { lastStats = stats; },
-      onInvalidated: (reason) => {
-        if (session !== next) return;
-        if (reason === 'content') scheduleRestart();
-        else stopWithNotice({ kind: 'blocked', blocker: reason });
+      onInvalidated: (blocker) => {
+        if (session === next) stopWithNotice({ kind: 'blocked', blocker });
       },
       onError: (error) => {
         if (session !== next) return;
@@ -115,26 +109,8 @@ export function startPhotoreal(): Promise<void> {
   return attempt;
 }
 
-/** Collect the scene again after a content change, keeping the mode on. */
-function scheduleRestart(): void {
-  if (restartTimer) clearTimeout(restartTimer);
-  restartTimer = setTimeout(() => {
-    restartTimer = null;
-    if (!session) return;
-    stopPhotoreal();
-    startPhotoreal().catch((error: unknown) => {
-      // `start` refuses a blocked view; anything else is a failure.
-      const blocker = (error as { blocker?: PhotorealBlocker } | null)?.blocker;
-      noticeHandler?.(blocker
-        ? { kind: 'blocked', blocker }
-        : { kind: 'failed', message: error instanceof Error ? error.message : String(error) });
-    });
-  }, RESTART_DEBOUNCE_MS);
-}
-
 export function stopPhotoreal(): void {
   generation++;
-  if (restartTimer) { clearTimeout(restartTimer); restartTimer = null; }
   starting = null;
   session?.dispose();
   session = null;

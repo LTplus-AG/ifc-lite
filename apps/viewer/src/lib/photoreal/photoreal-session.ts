@@ -17,107 +17,26 @@
 
 import {
   Camera, Engine, EnvironmentLight, Geometry, GeometryAttribute, Mesh, OpenPBRMaterial,
-  ProceduralSky, RenderLoop, Sync, type Scene,
+  ProceduralSky, RenderLoop, type Scene,
 } from '@meimu/mutracer';
 import type { Renderer, RenderOptions } from '@ifc-lite/renderer';
 import { collectPhotorealSceneAsync, type PhotorealSceneData } from './photoreal-scene.js';
 import { coverRasterCanvas, createPhotorealOverlay } from './photoreal-overlay.js';
-import { photorealBlocker, photorealContentKey, type PhotorealBlocker } from './photoreal-watch.js';
+import { readViewerCamera, ViewerCameraSync } from './photoreal-camera.js';
+import {
+  PhotorealBlockedError, photorealBlocker, photorealContentKey, type PhotorealBlocker,
+} from './photoreal-watch.js';
+import type { PhotorealSessionOptions, PhotorealStats } from './photoreal-types.js';
 import { photorealMaterialKey, photorealMaterialParams } from './photoreal-materials.js';
 import { mapSunToSky, rotationYMatrix } from './photoreal-sun.js';
 
-export interface PhotorealStats {
-  status: string;
-  samples: number;
-  triangles: number;
-  groups: number;
-  pieces: number;
-  sharedDevice: boolean;
-  collectMs: number;
-  firstSampleMs: number | null;
-  /** Last settle → denoised image on screen, ms. */
-  settleToSmoothMs: number | null;
-  /** True while the tracer is paused for navigation. */
-  paused: boolean;
-  sunClamped: boolean;
-}
-
-export interface PhotorealSessionOptions {
-  renderer: Renderer;
-  /** The viewer's frame options (visibility, environment), read on each sync. */
-  renderOptions: () => RenderOptions;
-  maxSamples?: number;
-  /** Try the viewer's own GPUDevice first (see `createEngine`). Default false. */
-  shareDevice?: boolean;
-  onStats?: (stats: PhotorealStats) => void;
-  /**
-   * The traced picture no longer matches the viewer: its geometry or visible
-   * set changed (`'content'`), or it now shows something Render mode cannot
-   * reproduce. The host restarts or stops the session.
-   */
-  onInvalidated?: (reason: 'content' | PhotorealBlocker) => void;
-  /** Tracing failed after start (device loss, out of memory, pipeline error). */
-  onError?: (error: Error) => void;
-}
-
-/** Thrown by `start()` when the current view cannot be rendered yet. */
-export class PhotorealBlockedError extends Error {
-  constructor(readonly blocker: PhotorealBlocker) {
-    super(`Render mode does not support this view yet (${blocker})`);
-    this.name = 'PhotorealBlockedError';
-  }
-}
+export type { PhotorealSessionOptions, PhotorealStats } from './photoreal-types.js';
 
 type Vec3 = [number, number, number];
 const DEFAULT_SUN: Vec3 = [-0.4, 0.83, 0.45];
 
-/** Viewer camera as a comparable key plus the values MuTracer needs. */
-function readViewerCamera(renderer: Renderer) {
-  const cam = renderer.getCamera();
-  const p = cam.getPosition(), t = cam.getTarget(), u = cam.getUp();
-  const fovDeg = (cam.getFOV() * 180) / Math.PI;
-  const orthographic = cam.getProjectionMode() === 'orthographic';
-  const orthoSize = cam.getOrthoSize();
-  const aspect = cam.getAspect();
-  const key = [p.x, p.y, p.z, t.x, t.y, t.z, u.x, u.y, u.z, fovDeg, orthoSize, aspect]
-    .map((n) => n.toFixed(5)).join(',') + (orthographic ? 'o' : 'p');
-  return { key, p, t, u, fovDeg, orthographic, orthoSize, aspect };
-}
-
-/** Copies the viewer camera into MuTracer on each loop tick. */
-class ViewerCameraSync extends Sync {
-  private last = '';
-  constructor(
-    engine: Engine,
-    private readonly renderer: Renderer,
-    private readonly anchor: Vec3,
-    private readonly camera: Camera,
-  ) {
-    super(engine);
-  }
-
-  update(): void {
-    const { key, p, t, u, fovDeg, orthographic, orthoSize, aspect } = readViewerCamera(this.renderer);
-    if (key === this.last) return;
-    this.last = key;
-    const a = this.anchor;
-    const camera = this.camera;
-    if (orthographic) {
-      // The viewer's ortho size is the view's half-height in metres.
-      camera.projection = 'orthographic';
-      camera.top = orthoSize;
-      camera.bottom = -orthoSize;
-      camera.right = orthoSize * aspect;
-      camera.left = -orthoSize * aspect;
-    } else {
-      camera.projection = 'perspective';
-    }
-    this.camera.fov = fovDeg;
-    this.camera.position = [p.x - a[0], p.y - a[1], p.z - a[2]];
-    this.camera.lookAt([t.x - a[0], t.y - a[1], t.z - a[2]], [u.x, u.y, u.z]);
-  }
-}
-
+/** Geometry / visibility edits within this window re-collect the scene once. */
+const REBUILD_DEBOUNCE_MS = 150;
 /** Camera must hold still this long before tracing resumes. */
 const SETTLE_MS = 200;
 /** Samples before the denoised image is shown. OIDN turns this into a clean frame. */
@@ -136,6 +55,10 @@ export class PhotorealSession {
   private uncoverRaster: (() => void) | null = null;
   private contentKey = '';
   private invalidated = false;
+  private sync: ViewerCameraSync | null = null;
+  private rebuilding = false;
+  private rebuildTimer: ReturnType<typeof setTimeout> | null = null;
+  private rebuildAbort: AbortController | null = null;
   private readonly abort = new AbortController();
   private lastCameraKey = '';
   private lastMoveAt = 0;
@@ -180,6 +103,7 @@ export class PhotorealSession {
     this.applySun(frame);
 
     const sync = new ViewerCameraSync(engine, renderer, scene.anchor, camera);
+    this.sync = sync;
     const loop = new RenderLoop(engine, {
       sync,
       preview: false,
@@ -238,7 +162,7 @@ export class PhotorealSession {
           this.hideOverlay();
           this.emit();
         }
-      } else if (this.stats.paused && now - this.lastMoveAt >= SETTLE_MS) {
+      } else if (this.stats.paused && !this.rebuilding && now - this.lastMoveAt >= SETTLE_MS) {
         this.stats.paused = false;
         this.resumedAt = now;
         this.loop.start();
@@ -254,18 +178,78 @@ export class PhotorealSession {
     return photorealContentKey(this.options.renderOptions(), renderer.getPickGeometryRevision());
   }
 
-  /** Report once when the traced picture stopped matching the viewer; true when it did. */
+  /**
+   * Follow the viewer: a view Render mode cannot draw is reported once (true);
+   * a geometry or visibility edit schedules an in-place rebuild.
+   */
   private checkInvalidated(): boolean {
     if (this.invalidated) return true;
     const frame = this.options.renderOptions();
     const blocker = photorealBlocker(frame, this.options.renderer.getCamera().getActiveLensShift());
-    const reason = blocker ?? (this.readContentKey() !== this.contentKey ? 'content' : null);
-    if (!reason) return false;
+    if (blocker) {
+      this.invalidate(blocker);
+      return true;
+    }
+    const key = this.readContentKey();
+    if (key !== this.contentKey) {
+      this.contentKey = key;
+      this.scheduleRebuild();
+    }
+    return false;
+  }
+
+  private invalidate(reason: PhotorealBlocker): void {
     this.invalidated = true;
     this.loop?.stop();
     this.hideOverlay();
     this.options.onInvalidated?.(reason);
-    return true;
+  }
+
+  /**
+   * Re-collect the scene into the running engine. The engine, its compiled
+   * kernels and the denoiser stay; only geometry, BVH and materials change,
+   * so this is much faster than a restart. Edits in quick succession (a
+   * streaming load, a multi-select hide) coalesce into one rebuild.
+   */
+  private scheduleRebuild(): void {
+    this.rebuilding = true;
+    this.loop?.stop();
+    this.hideOverlay();
+    this.rebuildAbort?.abort();
+    if (this.rebuildTimer) clearTimeout(this.rebuildTimer);
+    this.rebuildTimer = setTimeout(() => { this.rebuildTimer = null; void this.rebuildScene(); }, REBUILD_DEBOUNCE_MS);
+    this.emit();
+  }
+
+  private async rebuildScene(): Promise<void> {
+    const controller = new AbortController();
+    this.rebuildAbort = controller;
+    const frame = this.options.renderOptions();
+    const startedAt = performance.now();
+    let data: PhotorealSceneData;
+    try {
+      data = await collectPhotorealSceneAsync(this.options.renderer.getScene(), {
+        hiddenIds: frame.hiddenIds, isolatedIds: frame.isolatedIds,
+      }, AbortSignal.any([this.abort.signal, controller.signal]));
+    } catch {
+      return; // superseded by a newer edit, or disposed
+    }
+    if (this.disposed || controller.signal.aborted || !this.engine || !this.loop || !this.sync) return;
+    if (data.pieces === 0) {
+      this.invalidate('empty');
+      return;
+    }
+    this.stats.collectMs = performance.now() - startedAt;
+    this.stats.triangles = data.triangles;
+    this.stats.groups = data.groups.length;
+    this.stats.pieces = data.pieces;
+    this.sync.setAnchor(data.anchor);
+    this.engine.scene = this.buildScene(data);
+    this.rebuilding = false;
+    this.rebuildAbort = null;
+    this.resumedAt = performance.now();
+    if (!this.stats.paused) this.loop.start();
+    this.emit();
   }
 
   /** Re-read the sun from the viewer's environment; cheap when unchanged. */
@@ -276,6 +260,7 @@ export class PhotorealSession {
   dispose(): void {
     this.disposed = true;
     this.abort.abort();
+    if (this.rebuildTimer) clearTimeout(this.rebuildTimer);
     cancelAnimationFrame(this.watchFrame);
     this.hideOverlay();
     this.resizeObserver?.disconnect();
@@ -349,8 +334,9 @@ export class PhotorealSession {
       });
       return new Mesh(geometry, material);
     });
-    this.sky = new ProceduralSky({ resolution: [2048, 1024] });
-    this.skyLight = new EnvironmentLight({ map: this.sky });
+    // Kept across rebuilds: the sky and its sun orientation do not depend on geometry.
+    this.sky ??= new ProceduralSky({ resolution: [2048, 1024] });
+    this.skyLight ??= new EnvironmentLight({ map: this.sky });
     // Transparent where no geometry is hit: the viewer's own background (and
     // its UI-chosen clear colour) shows through the overlay instead of the
     // sky's below-horizon ground, which reads as a muddy brown from above.

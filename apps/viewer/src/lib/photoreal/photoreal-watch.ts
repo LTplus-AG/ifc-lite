@@ -51,3 +51,11 @@ export function photorealBlocker(frame: WatchedOptions, activeLensShift: { x: nu
   if (Math.abs(activeLensShift.x) > 1e-6 || Math.abs(activeLensShift.y) > 1e-6) return 'lens-shift';
   return null;
 }
+
+/** Thrown by `start()` when the current view cannot be rendered yet. */
+export class PhotorealBlockedError extends Error {
+  constructor(readonly blocker: PhotorealBlocker) {
+    super(`Render mode does not support this view yet (${blocker})`);
+    this.name = 'PhotorealBlockedError';
+  }
+}

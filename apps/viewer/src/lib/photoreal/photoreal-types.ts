@@ -1,0 +1,42 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/** Public shapes of the Render mode session (#12386), importable without loading MuTracer. */
+
+import type { Renderer, RenderOptions } from '@ifc-lite/renderer';
+import type { PhotorealBlocker } from './photoreal-watch.js';
+
+export interface PhotorealStats {
+  status: string;
+  samples: number;
+  triangles: number;
+  groups: number;
+  pieces: number;
+  sharedDevice: boolean;
+  collectMs: number;
+  firstSampleMs: number | null;
+  /** Last settle → denoised image on screen, ms. */
+  settleToSmoothMs: number | null;
+  /** True while the tracer is paused for navigation. */
+  paused: boolean;
+  sunClamped: boolean;
+}
+
+export interface PhotorealSessionOptions {
+  renderer: Renderer;
+  /** The viewer's frame options (visibility, environment), read on each sync. */
+  renderOptions: () => RenderOptions;
+  maxSamples?: number;
+  /** Try the viewer's own GPUDevice first (see `createEngine`). Default false. */
+  shareDevice?: boolean;
+  onStats?: (stats: PhotorealStats) => void;
+  /**
+   * The viewer now shows something Render mode cannot reproduce (a section, a
+   * shifted lens) or nothing at all. The host stops the session. Geometry and
+   * visibility edits do not come here: the session re-collects them itself.
+   */
+  onInvalidated?: (reason: PhotorealBlocker) => void;
+  /** Tracing failed after start (device loss, out of memory, pipeline error). */
+  onError?: (error: Error) => void;
+}

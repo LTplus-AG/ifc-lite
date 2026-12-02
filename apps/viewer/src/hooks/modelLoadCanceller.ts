@@ -128,10 +128,14 @@ const pendingAdmissions = new Set<() => void>();
 export function isModelLoadPending(): boolean { return pendingLoads.size > 0; }
 
 const noLoadPendingWaiters = new Set<() => void>();
-/** Resolves once no model load is pending (at once when none is). */
-export function whenNoLoadPending(): Promise<void> {
-  if (pendingLoads.size === 0) return Promise.resolve();
-  return new Promise((resolve) => { noLoadPendingWaiters.add(resolve); });
+/** Resolves once no model load is pending (at once when none is), or when `signal` aborts, dropping the waiter. */
+export function whenNoLoadPending(signal?: AbortSignal): Promise<void> {
+  if (pendingLoads.size === 0 || signal?.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => { noLoadPendingWaiters.delete(done); signal?.removeEventListener('abort', done); resolve(); };
+    noLoadPendingWaiters.add(done);
+    signal?.addEventListener('abort', done, { once: true });
+  });
 }
 
 /** Work waiting to start a load, keyed to the newer load starts that supersede it. */

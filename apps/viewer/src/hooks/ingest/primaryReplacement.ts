@@ -181,21 +181,24 @@ export function planReplacedSceneRestore(
     // Called right after the failed row's discard: a row still here that the user removes later was removed on purpose.
     const kept = useViewerStore.getState().models.has(end.modelId);
     await yieldToTimer(); // a timer task, behind the failed load's own: its caller reads the failure first
+    // Both waits below end early when a newer primary or a Cancel overrules the restore.
+    const quit = new AbortController();
+    const unsubscribe = useViewerStore.subscribe((state) => { if (state.loadCancelSeq !== cancels) quit.abort(); });
+    meanwhile.signal.addEventListener('abort', () => quit.abort(), { once: true });
+    if (overruled()) quit.abort();
     // The failed load's processor is freed first (a main-thread parse still holding it defers that), so this
-    // path never holds two; a newer primary or a Cancel stops the wait.
-    if (end.freed) await new Promise<void>((resolve) => {
-      const unsubscribe = useViewerStore.subscribe((state) => { if (state.loadCancelSeq !== cancels) done(); });
-      const done = () => { unsubscribe(); resolve(); };
-      meanwhile.signal.addEventListener('abort', done, { once: true });
-      void end.freed!.then(done);
-      if (overruled()) done();
+    // path never holds two.
+    if (end.freed && !quit.signal.aborted) await new Promise<void>((resolve) => {
+      quit.signal.addEventListener('abort', () => resolve(), { once: true });
+      void end.freed!.then(() => resolve());
     });
     // A federated add that joined the failed primary may still be loading: it decides first. Wait until
     // nothing is in flight, then one more task so the last load's caller reads its own outcome first.
-    while (isModelLoadPending() && !overruled()) {
-      await whenNoLoadPending();
+    while (isModelLoadPending() && !quit.signal.aborted) {
+      await whenNoLoadPending(quit.signal);
       await yieldToTimer();
     }
+    unsubscribe();
     meanwhile.stop();
     const { models } = useViewerStore.getState();
     if (overruled() || (kept && !models.has(end.modelId)) || [...models.values()].some(loaded)) return; // something else is the scene now

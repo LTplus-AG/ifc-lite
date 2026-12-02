@@ -218,3 +218,26 @@ it('a Cancel while the restore waits for the free stops it (#12218 review)', asy
     assert.deepEqual(reopened, []);
   } finally { store.setError(null); store.clearAllModels(); }
 });
+
+it('a Cancel while other loads are still in flight ends the restore without waiting for them (#12218 review)', async () => {
+  const store = useViewerStore.getState();
+  store.clearAllModels();
+  store.addModel({ ...landXml({ linearUnit: 'meter', assumed: false }), id: 'replacement', loadState: 'error' } as unknown as FederatedModel);
+  const releaseA = installModelLoadCanceller('federated', () => {});
+  const releaseB = installModelLoadCanceller('federated', () => {}); // stalls: never ends during the test
+  const reopened: string[] = [];
+  const restore = planReplacedSceneRestore(captureReplacedScene(new Map([['terrain', landXml({ linearUnit: 'meter', assumed: false })]])),
+    { initialized: true, current: true, cancelled: false, modelId: 'replacement', file: undefined },
+    async (_source, target) => { reopened.push(target.modelId); });
+  try {
+    let settled = false;
+    const restoring = restore!().then(() => { settled = true; });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    releaseA();
+    useViewerStore.getState().noteLoadCancelled(); // the user cancels; the other add is still in flight
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(settled, true, 'the restore ended on the Cancel, not when the stalled add does');
+    await restoring;
+    assert.deepEqual(reopened, []);
+  } finally { releaseA(); releaseB(); store.setError(null); store.clearAllModels(); }
+});

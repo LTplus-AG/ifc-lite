@@ -41,7 +41,9 @@ export function positionCompletion(
   // @raw-entity-enumeration-ok cached source-class membership for export planning; exclude tombstones so a deleted CRS gets a complete replacement position.
   const hasSourceCrs = dataStore?.entityIndex?.byType.get('IFCPROJECTEDCRS')?.some((id) => !view?.isDeleted(id));
   if (!editsConversion && hasSourceCrs) return [];
-  const projected = options.inheritSourcePosition !== false && (file?.source === 'mapConversion' || file?.source === 'ePSetMapConversion')
+  // A rigid operation's coordinates (an ePSet_RigidOperation reports the ePSet source) are no conversion's position.
+  const projected = options.inheritSourcePosition !== false && file?.mapConversion?.operation !== 'rigidOperation'
+    && (file?.source === 'mapConversion' || file?.source === 'ePSetMapConversion')
     ? file.mapConversion : undefined;
   return missing.map((k) => ({ field: k, value: finite(projected?.[k]) ? projected[k] : 0 }));
 }

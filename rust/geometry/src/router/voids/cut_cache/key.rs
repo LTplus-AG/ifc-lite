@@ -30,7 +30,6 @@ use super::stats::{collecting_groups, COUNTERS, GROUPS};
 use super::{Cell, CutCache, Slot};
 use ifc_lite_core::{express_id::parse_express_id, slot, step_encoding::step_string_literal_end, EntityDecoder, IfcType};
 use rustc_hash::{FxHashMap, FxHasher};
-use std::collections::VecDeque;
 use std::hash::Hasher;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -40,9 +39,6 @@ const PLACEMENT_REL_TO: usize = 0;
 const RELATIVE_PLACEMENT: usize = 1;
 /// `PredefinedType` of `IfcOpeningElement` (IFC4) and `IfcVoidingFeature`.
 const OPENING_PREDEFINED_TYPE: usize = 8;
-/// Records of a `RelativePlacement` the coarse key reads: the placement and
-/// its location point.
-const COARSE_RECORDS: usize = 2;
 /// The fewest identical hosts that share one cut. A pair is cut twice, as
 /// without the cache: a shared pair saves at most one cut, while look-alike
 /// pairs (mirrored walls that differ only deep in their clipping) are common
@@ -143,41 +139,47 @@ fn keyword(bytes: &[u8]) -> &[u8] {
 /// Per-pass scratch for keying and comparing hosts.
 #[derive(Default)]
 pub(super) struct Scratch {
-    queue: VecDeque<(u32, u32)>,
     stack: Vec<(u32, u32)>,
     pairs: FxHashMap<u32, u32>,
 }
 
-/// Feed the first `records` records under `root`, breadth first, to `key`:
-/// each record's text from its type keyword on, without reference numbers.
-/// A reference that names no record is skipped.
-fn hash_tree(decoder: &mut EntityDecoder, root: u32, records: usize, key: &mut FxHasher, scratch: &mut Scratch) {
-    scratch.queue.clear();
-    scratch.queue.push_back((root, root));
-    for _ in 0..records {
-        let Some((record, _)) = scratch.queue.pop_front() else { break };
-        let Some(bytes) = decoder.get_raw_bytes(record) else { continue };
-        for (run, id) in runs(bytes) {
+/// Hash a relative placement and its first reference, the point in a
+/// well-formed axis placement. Following any other refs cannot affect this
+/// two-record key. Preserve the same record text for malformed inputs.
+fn hash_placement(decoder: &mut EntityDecoder, relative: u32, key: &mut FxHasher) {
+    let Some(placement) = decoder.get_raw_bytes(relative) else { return };
+    let mut first_ref = None;
+    for (run, id) in runs(placement) {
+        key.write(run);
+        first_ref = first_ref.or(id);
+    }
+    let Some(point) = first_ref.and_then(|id| decoder.get_raw_bytes(id)) else { return };
+    let mut point_runs = runs(point);
+    // The normal point record has no references. Hash it as one run without
+    // invoking the reference/string parser; other record kinds keep that parser.
+    if let Some(record) = point_runs.rest.filter(|record| !record.contains(&b'#')) {
+        key.write(record);
+    } else {
+        for (run, _) in &mut point_runs {
             key.write(run);
-            scratch.queue.extend(id.map(|id| (id, id)));
         }
     }
 }
 
 /// The coarse key of host `host_id` voided by `openings`: its type, its
-/// opening count and the first [`COARSE_RECORDS`] records of its first
+/// opening count and the first two records of its first
 /// opening's `RelativePlacement`. `None` for a malformed record (the finer
 /// steps decide the rest).
-pub(super) fn coarse_key(decoder: &mut EntityDecoder, host_id: u32, openings: &[u32], scratch: &mut Scratch)
+pub(super) fn coarse_key(decoder: &mut EntityDecoder, host_id: u32, openings: &[u32])
     -> Option<u64> {
     let mut key = FxHasher::default();
     key.write(keyword(decoder.get_raw_bytes(host_id)?));
     key.write_usize(openings.len());
     let opening = decoder.get_raw_bytes(*openings.first()?)?;
-    let placement = fields::<PRODUCT_FIELDS>(opening)[slot::IfcProduct::OBJECT_PLACEMENT.index()];
+    let placement = fields::<{ slot::IfcProduct::OBJECT_PLACEMENT.index() + 1 }>(opening)[slot::IfcProduct::OBJECT_PLACEMENT.index()];
     let placement = decoder.get_raw_bytes(reference(placement)?)?;
     let relative = reference(fields::<{ RELATIVE_PLACEMENT + 1 }>(placement)[RELATIVE_PLACEMENT])?;
-    hash_tree(decoder, relative, COARSE_RECORDS, &mut key, scratch);
+    hash_placement(decoder, relative, &mut key);
     Some(key.finish())
 }
 
@@ -299,7 +301,7 @@ impl CutCache {
         let mut coarse: FxHashMap<u64, Vec<Host>> = FxHashMap::default();
         let mut unkeyed = 0u64;
         for &(id, openings) in &hosts {
-            match coarse_key(&mut decoder, id, openings, &mut scratch) {
+            match coarse_key(&mut decoder, id, openings) {
                 Some(key) => coarse.entry(key).or_default().push((id, openings)),
                 None => unkeyed += 1,
             }

@@ -52,7 +52,7 @@ const PREAMBLE: &str = "#1=IFCCARTESIANPOINT((0.,0.,0.));
 /// the same structure. `None` when either host cannot share its cut.
 fn equal(decoder: &mut EntityDecoder, a: (u32, &[u32]), b: (u32, &[u32])) -> Option<bool> {
     let scratch = &mut Scratch::default();
-    if coarse_key(decoder, a.0, a.1, scratch)? != coarse_key(decoder, b.0, b.1, scratch)? {
+    if coarse_key(decoder, a.0, a.1)? != coarse_key(decoder, b.0, b.1)? {
         return Some(false);
     }
     let (key_a, roots_a) = host_roots(decoder, a.0, a.1)?;

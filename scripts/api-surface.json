@@ -9902,6 +9902,7 @@
     "WorkTimeInfo: interface",
     "addIfcxOverlay: function",
     "asSourceBytes: function",
+    "assertParsedEntities: function",
     "assertWasmSourceSize: function",
     "attachDataStoreAccessors: function",
     "authoredKeyValue: function",

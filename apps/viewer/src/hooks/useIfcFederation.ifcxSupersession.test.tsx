@@ -241,6 +241,19 @@ it('#12335 a failed reload of the open local ref is not reported as loaded', asy
   assert.ok(useViewerStore.getState().error, 'the card says why');
 });
 
+it('#12335 review: a local ref with no layers is refused as input, without a load or its error card', async () => {
+  const { coordinationLayerWorkflowOperations } = await import('@/lib/agent-tools/operations/coordination-layer-workflows');
+  const { attachCoordinationComposition } = await import('@/services/coordination-loader');
+  const { getBrowserLayerStore } = await import('@/lib/layers/browser-store');
+  cleanups.push(attachCoordinationComposition(hookApi!));
+  const store = await getBrowserLayerStore();
+  const refName = `empty-ref-${crypto.randomUUID()}`;
+  store.setRef(refName, { layers: [] });
+  const operation = coordinationLayerWorkflowOperations.find(op => op.id === 'layers.loadLocalRef')!;
+  await act(async () => assert.rejects(operation.execute({ ref_name: refName, expected_ref_json: JSON.stringify(store.getRef(refName)) }, await operationContext()), /has no layers/));
+  assert.equal(useViewerStore.getState().error, null);
+});
+
 it('follow-up to #11254: refuses a local ref load when IFC edits appear during its file read', async (t) => {
   const { coordinationLayerWorkflowOperations } = await import('@/lib/agent-tools/operations/coordination-layer-workflows');
   const { attachCoordinationComposition } = await import('@/services/coordination-loader');

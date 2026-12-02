@@ -53,10 +53,9 @@
  *  - `findPurpleFamilyUtilities`: a Tailwind `purple-`/`violet-`/`indigo-`/
  *    `fuchsia-` shade utility, scanned across the WHOLE viewer
  *    (`apps/viewer/src`), not just viewport code — the charter's colour
- *    decision (#5478, "retire the purple family") is viewer-wide: the
- *    colourful theme's primary is purple, so ANY `purple-500`-style utility
- *    anywhere in the viewer risks turning the intended interaction accent
- *    into the theme's own colour.
+ *    decision (#5478, "retire the purple family") is viewer-wide: it was
+ *    the retired colourful theme's primary, and the charter keeps ANY
+ *    `purple-500`-style utility out of the viewer.
  *  - `findRawZIndex`: a bare Tailwind `z-<digits>` or arbitrary `z-[...]`
  *    utility in viewport code. The token z scale from #5483 is the function
  *    form `z-(--z-hud)`, which this pattern does not match — that form is

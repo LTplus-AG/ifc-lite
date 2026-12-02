@@ -6,7 +6,7 @@
  * Geometry for the start screen's 3D mark, kept free of three.js so it can be
  * tested where WebGL cannot run.
  *
- * The four extrusions are the proportions of `/logo.png`: a tall tower at the
+ * The four extrusions are the IFClite mark's blocks: a tall tower at the
  * back, two medium blocks either side and a short one in front, on a 1.15
  * pitch. Heights are cut at the three band boundaries below, so each band is
  * one "layer" of the composed mark.

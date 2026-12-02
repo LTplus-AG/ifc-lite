@@ -69,7 +69,7 @@ export function KeyboardShortcutsDialog({ open, onClose, initialTab }: InfoDialo
     <Dialog open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
       {/* `bg-card` (not `DialogContent`'s default `bg-background`) preserves
           the panel's pre-existing surface token exactly — the two diverge in
-          both dark and colorful themes (`index.css`), and the contrast suite
+          the brand tokens (`--ifl-card` vs `--ifl-paper`), and the contrast suite
           (`panel-secondary-text.test.ts`'s `KEYBOARD_SHORTCUTS_DIALOG_SURFACE`)
           is pinned to it. */}
       {/* No `DialogDescription`: the tabbed content itself is the body, not

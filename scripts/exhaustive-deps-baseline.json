@@ -93,7 +93,6 @@
   "apps/viewer/src/components/viewer/properties/BsddCard.tsx": 2,
   "apps/viewer/src/components/viewer/properties/MaterialTotalsPanel.tsx": 2,
   "apps/viewer/src/components/viewer/properties/ModelMetadataPanel.tsx": 6,
-  "apps/viewer/src/components/viewer/properties/TaskEditCard.tsx": 5,
   "apps/viewer/src/components/viewer/properties/useCurrentProjectUnits.ts": 1,
   "apps/viewer/src/components/viewer/properties/useInheritedTypeQuantities.ts": 1,
   "apps/viewer/src/components/viewer/PropertiesPanel.tsx": 17,

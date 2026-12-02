@@ -76,13 +76,13 @@ test('scheduled: skips when the cadence or the lane is not on', () => {
   }
 });
 
-test('scheduled: skips with no open release PR, a draft, or red checks, says which, and warns on draft and red only', () => {
+test('scheduled: skips with no open release PR, a draft, or red checks, says which, and warns on red checks only', () => {
   const none = decideScheduled({ ...ON, pr: null });
   assert.match(none.reason, /no open release PR/);
   assert.equal(none.warn, false);
   const draft = decideScheduled({ ...ON, pr: { ...PR, draft: true }, ...green });
   assert.match(draft.reason, /#42 is a draft.*the next run retries/);
-  assert.equal(draft.warn, true);
+  assert.equal(draft.warn, false, 'a draft is routine and retried every run');
   const red = decideScheduled({ ...ON, pr: PR, checkRuns: [{ name: 'Viewer tests (shard 0)', conclusion: 'failure' }], statuses: [] });
   assert.equal(red.action, 'skip');
   assert.equal(red.warn, true);
@@ -98,7 +98,7 @@ test('scheduled: a ready PR is queued; the label is added only if missing', () =
   // Labelled is queued until it lands: a regenerated draft head, or a served window, changes nothing.
   const regen = decideScheduled({ ...ON, pr: { ...PR, draft: true, labels: [QUEUE_LABEL] }, served: 'x' });
   assert.deepEqual([regen.action, regen.addLabel, regen.warn], ['queue', false, undefined]);
-  assert.match(regen.reason, /stays queued until it lands/);
+  assert.match(regen.reason, /keeps the label until it lands/);
   // Pending checks do not block: Mergify waits for its own conditions.
   assert.equal(decideScheduled({ ...ON, pr: PR, checkRuns: [{ name: 'x', status: 'queued', conclusion: null }], statuses: [] }).action, 'queue');
 });
@@ -123,9 +123,11 @@ const ENV = { REPO: 'o/r', CI_RELEASE_LANE: 'on', CI_RELEASE_CADENCE: 'on' };
 /** 2026-12-02 09:15 UTC: inside the window that opened at 09:00. */
 const AT_0915 = new Date('2026-12-02T09:15:00Z');
 
-const scheduledRoutes = (now = PR, { mergedAt = '', labelledAt = [] } = {}) => [
+/** `merged`: the last merged release PR #41 ({mergedAt, labelledAt}); `labelledAt`: label events on the open #42. */
+const scheduledRoutes = (now = PR, { merged = null, labelledAt = [] } = {}) => [
   [/^repos\/o\/r\/pulls\?state=open&base=main&head=o:changeset-release\/main /, prJson(PR)],
-  [/^repos\/o\/r\/pulls\?state=closed&base=main&head=o:changeset-release\/main&/, mergedAt],
+  [/^repos\/o\/r\/pulls\?state=closed&base=main&head=o:changeset-release\/main&/, merged ? JSON.stringify({ number: 41, mergedAt: merged.mergedAt }) : ''],
+  [/repos\/o\/r\/issues\/41\/events\?/, (merged?.labelledAt ?? []).map((t) => `${t}\n`).join('')],
   [/repos\/o\/r\/issues\/42\/events\?/, labelledAt.map((t) => `${t}\n`).join('')],
   [/^repos\/o\/r\/pulls\/42 /, prJson(now)],
   [/check-runs/, `${JSON.stringify(green.checkRuns[0])}\n`],
@@ -176,12 +178,12 @@ test('CLI --scheduled: an already labelled PR needs no write and no re-read', ()
   assert.ok(!calls.some((a) => a.includes('-f') || a[0] === 'repos/o/r/pulls/42'));
 });
 
-test('CLI --scheduled: a draft is skipped with a ::warning, without reading its checks or writing anything', () => {
+test('CLI --scheduled: a draft is skipped without a warning (routine, retried next run), its checks unread, nothing written', () => {
   const { api, calls } = fakeApi([[/pulls\?state=open/, prJson({ ...PR, draft: true })], ...scheduledRoutes().slice(1)]);
   const { result, lines } = logsOf(() => run(['--scheduled'], ENV, api, AT_0915));
   assert.match(result.line, /skipped: #42 is a draft/);
   assert.ok(!calls.some((a) => a.includes('-f') || a.some((x) => x.includes('check-runs'))), JSON.stringify(calls));
-  assert.ok(lines.some((l) => l.startsWith('::warning title=Release PR cadence skipped a run::#42 is a draft')), lines.join('\n'));
+  assert.equal(lines.filter((l) => l.startsWith('::warning')).length, 0, lines.join('\n'));
 });
 
 test('CLI --scheduled: red checks skip with a ::warning', () => {
@@ -226,26 +228,35 @@ test('WINDOW (#12205): a dropped run is made up by the next one; the window is s
   // A human took the label off at 10:30: later runs in the same window do not put it back.
   const again = runAt('2026-12-02T11:07:00Z', { labelledAt: ['2026-12-02T09:52:04Z'] });
   assert.equal(again.labelled, false);
-  assert.match(again.line, /skipped: #42: window served: labelled mergify-trial at 2026-12-02T09:52:04Z, in the window that opened 2026-12-02 09:00 UTC/);
+  assert.match(again.line, /skipped: #42: window served: #42 was labelled mergify-trial at 2026-12-02T09:52:04Z, in the window that opened 2026-12-02 09:00 UTC/);
   // The 17:00 window is a new one, whatever happened at 09:52.
   assert.equal(runAt('2026-12-02T17:07:00Z', { labelledAt: ['2026-12-02T09:52:04Z'] }).labelled, true);
 });
 
 test('WINDOW (#12205): a run hours late still queues for its window, the 17:00 one included past midnight', () => {
   // As on 2026-12-02: the only run in 24 h came at 06:24, inside the window opened 12-01 17:00.
-  const late = runAt('2026-12-02T06:24:00Z', { labelledAt: ['2026-12-01T09:20:00Z'], mergedAt: '2026-12-01T12:00:00Z' });
+  const late = runAt('2026-12-02T06:24:00Z', { labelledAt: ['2026-12-01T09:20:00Z'], merged: { mergedAt: '2026-12-01T12:00:00Z', labelledAt: ['2026-12-01T09:05:00Z'] } });
   assert.equal(late.labelled, true, late.line);
   assert.equal(runAt('2026-12-02T16:52:00Z', { labelledAt: ['2026-12-01T17:30:00Z'] }).labelled, true, 'yesterday\'s 17:00 label does not serve today\'s 09:00 window');
 });
 
-test('WINDOW: a release that merged in this window serves it; its successor waits for the next window', () => {
-  const r = runAt('2026-12-02T13:22:00Z', { mergedAt: '2026-12-02T12:40:11Z' });
+test('WINDOW: a release labelled in this window that already landed serves it; its successor waits for the next window', () => {
+  const merged = { mergedAt: '2026-12-02T12:40:11Z', labelledAt: ['2026-12-02T09:07:30Z'] };
+  const r = runAt('2026-12-02T13:22:00Z', { merged });
   assert.equal(r.labelled, false);
-  assert.match(r.line, /window served: a release PR merged at 2026-12-02T12:40:11Z/);
-  assert.ok(!r.calls.some((a) => a.some((x) => x.includes('check-runs') || x.includes('/events'))), 'a window served by a merge reads no label history and no checks');
-  assert.equal(runAt('2026-12-02T17:22:00Z', { mergedAt: '2026-12-02T12:40:11Z' }).labelled, true);
-  // A merge before the window opened does not serve it.
-  assert.equal(runAt('2026-12-02T09:07:00Z', { mergedAt: '2026-12-02T08:59:59Z' }).labelled, true);
+  assert.match(r.line, /window served: #41 was labelled mergify-trial at 2026-12-02T09:07:30Z/);
+  assert.ok(!r.calls.some((a) => a.some((x) => x.includes('check-runs'))), 'a served window reads no checks');
+  assert.equal(runAt('2026-12-02T17:22:00Z', { merged }).labelled, true);
+});
+
+test('WINDOW (review): a release labelled in an EARLIER window that lands in this one does not serve it', () => {
+  // Labelled 12-01 17:05, landed 12-02 09:10 after a slow queue: the 09:00 window has had no entry yet.
+  const r = runAt('2026-12-02T09:22:00Z', { merged: { mergedAt: '2026-12-02T09:10:00Z', labelledAt: ['2026-12-01T17:05:00Z'] } });
+  assert.equal(r.labelled, true, r.line);
+  // A merge before the window opened is not even read for label history.
+  const before = runAt('2026-12-02T09:07:00Z', { merged: { mergedAt: '2026-12-02T08:59:59Z', labelledAt: ['2026-12-02T09:00:00Z'] } });
+  assert.equal(before.labelled, true);
+  assert.ok(!before.calls.some((a) => a[1]?.includes('issues/41/events')));
 });
 
 test('WINDOW: a draft or red head does not serve the window; the next run retries it', () => {
@@ -256,7 +267,7 @@ test('WINDOW: a draft or red head does not serve the window; the next run retrie
 });
 
 test('WINDOW: a run by hand (workflow_dispatch) queues even in a served window, and reads no history', () => {
-  const r = runAt('2026-12-02T13:22:00Z', { mergedAt: '2026-12-02T12:40:11Z' }, { ...ENV, GITHUB_EVENT_NAME: 'workflow_dispatch' });
+  const r = runAt('2026-12-02T13:22:00Z', { merged: { mergedAt: '2026-12-02T12:40:11Z', labelledAt: ['2026-12-02T09:07:30Z'] } }, { ...ENV, GITHUB_EVENT_NAME: 'workflow_dispatch' });
   assert.equal(r.labelled, true, r.line);
   assert.match(r.line, /scheduled, by hand\): queued/);
   assert.ok(!r.calls.some((a) => a.some((x) => x.includes('/events') || x.includes('state=closed'))));
@@ -298,12 +309,11 @@ test('WIRING: release.yml labels on regeneration only with the cadence off', () 
   assert.equal(label.if, "steps.changesets.outputs.pr-number != '' && vars.CI_RELEASE_LANE == 'on' && vars.CI_RELEASE_CADENCE != 'on'");
 });
 
-test('WIRING (#12205): no regeneration path takes mergify-trial off the release PR, cadence on or off', () => {
+test('WIRING (#12205): no regeneration path runs the cadence script, so none takes mergify-trial off', () => {
+  // The script itself no longer has a mode that removes the label (see `CLI: needs REPO and a mode`).
   for (const [name, job] of [['release.yml', 'release'], ['release-pr-freshness.yml', 'freshness']]) {
-    for (const step of workflow(name).jobs[job].steps) {
-      const run = String(step.run ?? '');
-      assert.ok(!run.includes('ci-release-cadence.mjs'), `${name}: ${step.name}`);
-      assert.ok(!(run.includes(QUEUE_LABEL) && /DELETE|--remove-label/.test(run)), `${name}: ${step.name} removes ${QUEUE_LABEL}`);
-    }
+    const runs = workflow(name).jobs[job].steps.map((step) => step.run);
+    assert.equal(runs.indexOf('node scripts/ci-release-cadence.mjs --regenerated'), -1, name);
+    assert.equal(runs.indexOf('node scripts/ci-release-cadence.mjs --scheduled'), -1, name);
   }
 });

@@ -12,13 +12,13 @@
 @@ -165,7 +165,7 @@
    if (!pr) return skip('no open release PR');
    // Labelled is queued (or re-entering after a regeneration): it stays so until it lands.
-   if (pr.labels.includes(QUEUE_LABEL)) return { action: 'queue', addLabel: false, reason: `#${pr.number}: already labelled ${QUEUE_LABEL}; it stays queued until it lands` };
+   if (pr.labels.includes(QUEUE_LABEL)) return { action: 'queue', addLabel: false, reason: `#${pr.number}: already labelled ${QUEUE_LABEL}; it keeps the label until it lands (Mergify re-queues it whenever it is ready)` };
 -  if (false && served) return skip(`#${pr.number}: window served: ${served}`);
 +  if (served) return skip(`#${pr.number}: window served: ${served}`);
-   if (pr.draft) return skip(`#${pr.number} is a draft (stale against main, or drafted by hand); the next run retries`, true);
+   // Routine (freshness drafts it while main moves), and retried every run: no warning.
+   if (pr.draft) return skip(`#${pr.number} is a draft (stale against main, or drafted by hand); the next run retries`);
    const red = redChecks({ checkRuns, statuses });
-   if (red.length > 0) return skip(`#${pr.number} has red checks: ${red.slice(0, 5).join(', ')}${red.length > 5 ? `, and ${red.length - 5} more` : ''}`, true);
-@@ -240,7 +240,7 @@
+@@ -244,7 +244,7 @@
        // The checks judged pr.sha. A regeneration since then would be labelled
        // unjudged: skip, the next run judges the new head.
        const latest = readPr(api, repo, pr.number);

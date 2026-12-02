@@ -23,8 +23,8 @@
  *   - `--scheduled`, run by release-pr-cadence.yml every 15 minutes (and by
  *     hand), labels the open release PR `mergify-trial` once per WINDOW: the
  *     window opens at 09:00 and at 17:00 UTC and runs until the next one opens.
- *     A window is SERVED once a release PR has merged, or the open one was
- *     labelled, since it opened; a served window labels nothing more. Nor does
+ *     A window is SERVED once a release PR (the open one, or one that merged
+ *     since) was labelled in it; a served window labels nothing more. Nor does
  *     it label a draft, a PR with a red check on its head, or one whose head
  *     moved while the checks were read; those are retried on the next run.
  *   - Once labelled, the PR keeps the label through every regeneration until
@@ -119,18 +119,18 @@ export function windowStart(now) {
 }
 
 /**
- * Why the window that opened at `start` needs nothing more, or null.
- * @param {{ start: Date, mergedAt?: string|null, labelledAt?: string[] }} input
- *   `mergedAt`: the newest merge of a release PR; `labelledAt`: every time
- *   the open release PR was labelled QUEUE_LABEL.
+ * Why the window that opened at `start` needs nothing more, or null: a
+ * release PR (the open one, or one that merged since the window opened) was
+ * labelled QUEUE_LABEL since then. One queue entry per window, so neither a
+ * label taken off by hand nor the successor of a release that landed is
+ * labelled again before the next window. A merge alone does not serve it: a
+ * PR labelled yesterday that lands today used up yesterday's window.
+ * @param {{ start: Date, labelled?: {number: number, at: string}[] }} input
  */
-export function windowServed({ start, mergedAt = null, labelledAt = [] }) {
-  const since = (t) => t && Date.parse(t) >= start.getTime();
-  const at = start.toISOString().slice(0, 16).replace('T', ' ');
-  if (since(mergedAt)) return `a release PR merged at ${mergedAt}, in the window that opened ${at} UTC; the next window queues this one`;
-  const labelled = labelledAt.find(since);
-  if (labelled) return `labelled ${QUEUE_LABEL} at ${labelled}, in the window that opened ${at} UTC, and the label was removed since; not re-added until the next window`;
-  return null;
+export function windowServed({ start, labelled = [] }) {
+  const hit = labelled.find((l) => Date.parse(l.at) >= start.getTime());
+  if (!hit) return null;
+  return `#${hit.number} was labelled ${QUEUE_LABEL} at ${hit.at}, in the window that opened ${start.toISOString().slice(0, 16).replace('T', ' ')} UTC; the next window queues again`;
 }
 
 /**
@@ -156,7 +156,7 @@ export function redChecks({ checkRuns, statuses }) {
  *   served?: string|null, checkRuns?: object[], statuses?: object[] }} input
  *   `served`: `windowServed`'s answer (null for a manual run, which always queues).
  * @returns {{ action: 'queue'|'skip', addLabel?: boolean, warn?: boolean, reason: string }}
- *   `warn` marks a skip someone should look at (a draft or red checks).
+ *   `warn` marks a skip someone should look at (red checks).
  */
 export function decideScheduled({ lane, cadence, pr, served = null, checkRuns = [], statuses = [] }) {
   const skip = (reason, warn = false) => ({ action: 'skip', warn, reason });
@@ -164,9 +164,10 @@ export function decideScheduled({ lane, cadence, pr, served = null, checkRuns = 
   if (off) return skip(off);
   if (!pr) return skip('no open release PR');
   // Labelled is queued (or re-entering after a regeneration): it stays so until it lands.
-  if (pr.labels.includes(QUEUE_LABEL)) return { action: 'queue', addLabel: false, reason: `#${pr.number}: already labelled ${QUEUE_LABEL}; it stays queued until it lands` };
+  if (pr.labels.includes(QUEUE_LABEL)) return { action: 'queue', addLabel: false, reason: `#${pr.number}: already labelled ${QUEUE_LABEL}; it keeps the label until it lands (Mergify re-queues it whenever it is ready)` };
   if (served) return skip(`#${pr.number}: window served: ${served}`);
-  if (pr.draft) return skip(`#${pr.number} is a draft (stale against main, or drafted by hand); the next run retries`, true);
+  // Routine (freshness drafts it while main moves), and retried every run: no warning.
+  if (pr.draft) return skip(`#${pr.number} is a draft (stale against main, or drafted by hand); the next run retries`);
   const red = redChecks({ checkRuns, statuses });
   if (red.length > 0) return skip(`#${pr.number} has red checks: ${red.slice(0, 5).join(', ')}${red.length > 5 ? `, and ${red.length - 5} more` : ''}`, true);
   return { action: 'queue', addLabel: true, reason: `#${pr.number}: labelled ${QUEUE_LABEL}` };
@@ -195,13 +196,14 @@ function readChecks(api, repo, sha) {
   };
 }
 
-/** When a release PR last merged, or null. */
+/** The release PR that merged last, as {number, mergedAt}, or null. */
 function readLastReleaseMerge(api, repo) {
   const owner = repo.split('/')[0];
-  return api([`repos/${repo}/pulls?state=closed&base=main&head=${owner}:${RELEASE_HEAD_REF}&sort=updated&direction=desc&per_page=5`, '--jq', '[.[] | .merged_at // empty] | max // empty']).trim() || null;
+  const out = api([`repos/${repo}/pulls?state=closed&base=main&head=${owner}:${RELEASE_HEAD_REF}&sort=created&direction=desc&per_page=5`, '--jq', '[.[] | select(.merged_at != null) | {number, mergedAt: .merged_at}] | max_by(.mergedAt) // empty']).trim();
+  return out ? JSON.parse(out) : null;
 }
 
-/** Every time `number` was labelled QUEUE_LABEL: only to respect a label someone took off by hand. */
+/** Every time `number` was labelled QUEUE_LABEL. */
 function readLabelledAt(api, repo, number) {
   return api(['--paginate', `repos/${repo}/issues/${number}/events?per_page=100`, '--jq', `.[] | select(.event == "labeled" and .label.name == "${QUEUE_LABEL}") | .created_at`]).split('\n').filter(Boolean);
 }
@@ -232,7 +234,9 @@ export function run(argv, env = process.env, api = ghApi, now = new Date()) {
     const adding = () => d.action === 'queue' && d.addLabel;
     if (adding() && !manual) {
       const start = windowStart(now);
-      const served = windowServed({ start, mergedAt: readLastReleaseMerge(api, repo) }) ?? windowServed({ start, labelledAt: readLabelledAt(api, repo, pr.number) });
+      const merged = readLastReleaseMerge(api, repo);
+      const numbers = merged && Date.parse(merged.mergedAt) >= start.getTime() ? [merged.number, pr.number] : [pr.number];
+      const served = windowServed({ start, labelled: numbers.flatMap((number) => readLabelledAt(api, repo, number).map((at) => ({ number, at }))) });
       d = decideScheduled({ ...switches, pr, served });
     }
     if (adding()) d = decideScheduled({ ...switches, pr, ...readChecks(api, repo, pr.sha) });

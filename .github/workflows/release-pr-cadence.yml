@@ -43,7 +43,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-pr-cadence
+  # Per event: GitHub keeps one pending run per group, so a shared group would
+  # let the next 15-minute run replace a pending run by hand.
+  group: release-pr-cadence-${{ github.event_name }}
   cancel-in-progress: false
 
 jobs:

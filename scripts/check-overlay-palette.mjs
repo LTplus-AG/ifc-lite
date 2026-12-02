@@ -113,8 +113,8 @@ function measure(root) {
     const content = stripJsComments(raw);
 
     // Whole-viewer: the purple-family colour decision (#5478) is not scoped
-    // to viewport overlays — the colourful theme's primary IS purple, so any
-    // purple-500-style utility anywhere in the viewer risks reintroducing it.
+    // to viewport overlays: the retired colourful theme's primary was purple,
+    // and the charter retired the whole family viewer-wide.
     const purple = findPurpleFamilyUtilities(content).length;
     if (purple > 0) counts[`purpleFamily:${path}`] = purple;
 

@@ -18,6 +18,7 @@ export const settingsDe = {
   "settings.featureFlags.saveFailed": "Die Einstellung konnte in diesem Browser nicht gespeichert werden.",
   "settings.general.appearanceTitle": "Erscheinungsbild",
   "settings.general.theme": "Farbschema",
+  "settings.general.themeSystem": "System",
   "settings.general.themeLight": "Hell",
   "settings.general.themeDark": "Dunkel",
   "settings.general.language": "Sprache",

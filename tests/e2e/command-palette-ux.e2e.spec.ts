@@ -95,10 +95,10 @@ test.describe('#8946 unloaded palette UX', () => {
     for (const theme of ['light', 'dark'] as const) {
       test(`${size.name} ${theme}: bounded dialog and stable search across result heights`, async ({ page }, testInfo) => {
         await page.setViewportSize({ width: size.width, height: size.height });
-        await page.addInitScript(value => localStorage.setItem('ifc-lite-theme', value), theme);
+        await page.addInitScript(value => localStorage.setItem('ifclite-theme', value), theme);
         await page.goto('/');
         if (theme === 'dark') await expect(page.locator('html')).toHaveClass(/\bdark\b/);
-        else await expect(page.locator('html')).not.toHaveClass(/\b(dark|colorful)\b/);
+        else await expect(page.locator('html')).not.toHaveClass(/\bdark\b/);
         const { dialog, search, options } = await openPalette(page);
         await expect(options.first()).toBeVisible();
         // A semantic leading stripe remains visible in both light and dark themes.

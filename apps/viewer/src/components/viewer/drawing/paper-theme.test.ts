@@ -31,14 +31,8 @@ describe('resolveDrawingPaperTheme (#5496)', () => {
     assert.notEqual(theme.paper, resolveDrawingPaperTheme('light', false).paper);
   });
 
-  it('colorful theme is white paper, same as light (not flagged dark)', () => {
-    const theme = resolveDrawingPaperTheme('colorful', false);
-    assert.equal(theme.paper, OVERLAY_PALETTES.colorful.paper);
-    assert.equal(theme.isDark, false);
-  });
-
   it('print preview forces white paper and black ink in every theme', () => {
-    for (const mode of ['light', 'dark', 'colorful'] as const) {
+    for (const mode of ['light', 'dark'] as const) {
       const theme = resolveDrawingPaperTheme(mode, true);
       assert.equal(theme.paper, '#ffffff', `theme=${mode}`);
       assert.equal(theme.ink, '#000000', `theme=${mode}`);

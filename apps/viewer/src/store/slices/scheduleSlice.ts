@@ -25,6 +25,7 @@ import {
   toIsoUtc,
   isoNowAt8,
   reconcileTaskTime,
+  sameTaskDuration,
   cloneExtraction,
   resolveWorkScheduleFilter,
   resolveScheduleSourceModelId,
@@ -610,10 +611,13 @@ export const createScheduleSlice: StateCreator<
     const preferDuration = patch.scheduleDuration !== undefined && patch.scheduleFinish === undefined;
     const reconciled = reconcileTaskTime({ ...plannedEditBase(previous), ...patch }, preferDuration);
     if (!reconciled) return;
-    if (preferDuration
-      && reconciled.scheduleStart === previous?.scheduleStart
-      && reconciled.scheduleFinish === previous?.scheduleFinish
-      && reconciled.scheduleDuration === previous?.scheduleDuration) return;
+    if (preferDuration && previous
+      && reconciled.scheduleStart === previous.scheduleStart
+      && sameTaskDuration(previous.scheduleDuration, reconciled.scheduleDuration)) {
+      const previousFinish = parseIsoDate(previous.scheduleFinish);
+      if (reconciled.scheduleFinish === previous.scheduleFinish
+        || (previousFinish !== undefined && previousFinish === parseIsoDate(reconciled.scheduleFinish))) return;
+    }
 
     const beforeFields = pickExistingFields(current.tasks[idx], ['taskTime']);
     pushFieldPatchSnapshot(

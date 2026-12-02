@@ -97,6 +97,14 @@ export function addIsoDurationToEpoch(start: number, iso: string): number | unde
   return date.getTime() + total;
 }
 
+/** Compare fixed-length durations without equating calendar months or years to days. */
+export function sameTaskDuration(previous: string | undefined, next: string | undefined): boolean {
+  if (previous === next) return true;
+  if (!previous || !next || /^[^T]*[YM]/.test(previous) || /^[^T]*[YM]/.test(next)) return false;
+  const previousMs = addIsoDurationToEpoch(0, previous);
+  return Number.isFinite(previousMs) && previousMs === addIsoDurationToEpoch(0, next);
+}
+
 /** Epoch ms → ISO-8601 UTC (no milliseconds), matching the extractor. */
 export function toIsoUtc(ms: number): string {
   const d = new Date(ms);
@@ -132,8 +140,10 @@ export function reconcileTaskTime(
   const start = parseIsoDate(merged.scheduleStart as string | undefined);
   if (preferDuration && start !== undefined && merged.scheduleDuration !== undefined) {
     const finishMs = addIsoDurationToEpoch(start, merged.scheduleDuration);
-    if (finishMs === undefined || !Number.isFinite(new Date(finishMs).getTime()) || finishMs < start) return null;
-    merged.scheduleFinish = toIsoUtc(finishMs);
+    if (finishMs === undefined || finishMs < start) return null;
+    const finish = new Date(finishMs);
+    if (!Number.isFinite(finish.getTime())) return null;
+    merged.scheduleFinish = finish.toISOString().replace(/(?:\.000)?Z$/, '');
     return merged;
   }
   const finish = parseIsoDate(merged.scheduleFinish as string | undefined);

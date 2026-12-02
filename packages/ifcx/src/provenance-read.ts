@@ -83,16 +83,18 @@ function readAuthor(value: unknown): StoredProvenanceAuthor {
 
 /**
  * A declared base that cannot be read must not read as no base (`null`), which
- * merges treat as a baseless import. A readable id with no readable kind keeps
- * its id as a layer base (MCP already resolved it so); anything else reads as a
- * layer base with an empty id. Either way a merge that cannot match it refuses
+ * merges treat as a baseless import. A string id with no kind keeps its id as
+ * a layer base (MCP already resolved it so); anything else, including an
+ * unknown kind, reads as a layer base with an empty id. Either way a merge that cannot match it refuses
  * it as unrelated.
  */
 function readBase(value: unknown): ProvenanceBase | null {
   if (value === null || value === undefined) return null;
-  const base = isObject(value) ? value : {};
-  const id = isString(base.id) ? base.id : '';
-  return { kind: base.kind === 'stack' && id ? 'stack' : 'layer', id };
+  if (isObject(value) && isString(value.id)) {
+    if (value.kind === 'layer' || value.kind === 'stack') return { kind: value.kind, id: value.id };
+    if (value.kind === undefined) return { kind: 'layer', id: value.id };
+  }
+  return { kind: 'layer', id: '' };
 }
 
 /**
@@ -160,7 +162,8 @@ function readMerge(value: unknown): MergeRecord | null {
 
 /** The manifest value exactly as stored on the header. */
 function storedManifest(file: IfcxFile): unknown {
-  return (file.header as IfcxFile['header'] & { [PROVENANCE_KEY]?: unknown })[PROVENANCE_KEY];
+  const header: unknown = file.header;
+  return isObject(header) ? header[PROVENANCE_KEY] : undefined;
 }
 
 /**
@@ -169,7 +172,8 @@ function storedManifest(file: IfcxFile): unknown {
  */
 export function readPrincipal(file: IfcxFile): string | undefined {
   const m = storedManifest(file);
-  return isObject(m) ? readAuthor(m.author).principal : undefined;
+  const principal = isObject(m) && isObject(m.author) ? m.author.principal : undefined;
+  return isString(principal) ? principal : undefined;
 }
 
 /**

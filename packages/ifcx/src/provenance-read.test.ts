@@ -78,6 +78,8 @@ describe('readProvenance reads stored manifests other tools wrote (#12390)', () 
     }));
     assert.deepStrictEqual(read?.base, { kind: 'layer', id: '' });
     assert.deepStrictEqual(readProvenance(stored({ base: { id: 'blake3:00' } }))?.base, { kind: 'layer', id: 'blake3:00' });
+    assert.deepStrictEqual(readProvenance(stored({ base: { kind: 'commit', id: 'blake3:00' } }))?.base, { kind: 'layer', id: '' });
+    assert.strictEqual(readProvenance({ ...bare, header: null as unknown as IfcxFile['header'] }), undefined);
     assert.deepStrictEqual(read?.scope_claim, ['attr:*', '42']);
     assert.deepStrictEqual(read?.merge, { candidate: 'blake3:c', into: '', resolutions: [], waived_checks: [], resolver: '' });
     assert.deepStrictEqual(readProvenance(stored({ scope_claim: 'attr:*' }))?.scope_claim, ['attr:*']);

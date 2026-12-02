@@ -27,8 +27,9 @@ export interface FederationLayerLike {
 
 /**
  * Display rule for stored provenance text, shared by the layer row and the
- * provenance panel (and matching `ifc-lite layer log`): a blank value names
- * nothing, so it shows as missing. Display only; merge gates read the stored value.
+ * provenance panel: a blank value names nothing, so it shows as missing (as
+ * `ifc-lite layer log` does for a principal). Display only; merge gates read
+ * the stored value.
  */
 export function nonBlank(value: string | undefined): string | undefined {
   return value?.trim() ? value : undefined;

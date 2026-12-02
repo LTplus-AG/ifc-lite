@@ -15,7 +15,7 @@ import { createHeadlessContext } from '../loader.js';
 import { printJson, getFlag, hasFlag, fatal, validateLimit, positionals } from '../output.js';
 import { STANDARD_QTO_MAP, sortEntities } from './query-aggregation.js';
 import { QUERY_VALUE_FLAGS } from './query-flags.js';
-import { resolveStoreyIds } from './query-storey.js';
+import { resolveStoreyIds, resolveStoreys } from './query-storey.js';
 import { VALID_GROUP_BY_KEYS, outputCount, outputSum, outputAggregation, outputGroupBy, outputEntities, computeUniqueValues } from './query-output.js';
 import { applyWhereFilter, parseWhereFilter, compareValues, normalizeBooleanValue } from './where-filter.js';
 
@@ -239,7 +239,7 @@ export async function queryCommand(args: string[]): Promise<void> {
 
   // Spatial tree mode
   if (spatial) {
-    const storeys = bim.storeys();
+    const storeys = storeyFilter ? resolveStoreys(bim, storeyFilter) : bim.storeys();
     const tree: Record<string, unknown[]> = {};
 
     if (storeys.length > 0) {

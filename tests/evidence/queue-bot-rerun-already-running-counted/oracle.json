@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Never count a 403 \"already running\" for a completed run, so the rerun is asked forever.",
-  "key": "apps/queue-bot/src/github/apply.ts",
-  "mutation": "tests/evidence/queue-bot-rerun-already-running-counted/behaviour.oracle.patch",
-  "test": "apps/queue-bot/test/runtime/rerun-request.test.ts"
-}

@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Let a failed poke of the queue object fail the webhook response, so GitHub retries it.",
-  "key": "apps/queue-bot/src/runtime/worker.ts",
-  "mutation": "tests/evidence/queue-bot-webhook-poke-202/behaviour.oracle.patch",
-  "test": "apps/queue-bot/test/runtime/worker.test.ts"
-}

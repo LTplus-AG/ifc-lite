@@ -284,10 +284,14 @@ function pauseOutcome(cause: SafetyCause, reason: string, facts: ApplyOutcome['f
 
 /**
  * `POST .../rerun-failed-jobs`. GitHub accepts it only once the whole run has
- * completed: a 403 "already running" means wait, as does our own rate limit
- * or budget. Anything else is a refusal. Neither throws: the outcome carries
- * a `rerunRefused` effect so the planner asks again on a later tick (bounded,
- * plan-failure.ts) instead of waiting for a rerun that was never started.
+ * completed. Our own rate limit or budget means wait (not counted). Anything
+ * else is a refusal, including a 403 "already running": the planner asks
+ * only once it read the run as `completed` (plan-failure.ts `mustWait`), and
+ * GitHub has kept answering "already running" for a completed run for over
+ * an hour (live sandbox, run 46712379857), so that answer must count toward
+ * `MAX_RERUN_REFUSALS` or the batch waits until its timeout. Neither throws:
+ * the outcome carries a `rerunRefused` effect so the planner asks again on a
+ * later tick (bounded, spaced) instead of waiting for a rerun never started.
  */
 async function rerunFailed(ctx: ExecuteContext, api: string, runId: number): Promise<ApplyOutcome> {
   try {
@@ -295,11 +299,10 @@ async function rerunFailed(ctx: ExecuteContext, api: string, runId: number): Pro
     return { status: 'done', detail: `rerun of run ${runId} requested` };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    const wait =
-      error instanceof RateLimitError ||
-      error instanceof BudgetExceededError ||
-      (error instanceof GitHubApiError && error.status === 403 && /already running/i.test(error.githubMessage ?? error.message));
-    const detail = `rerun of run ${runId} ${wait ? 'not accepted yet' : 'refused'}: ${message}`.slice(0, 300);
+    const wait = error instanceof RateLimitError || error instanceof BudgetExceededError;
+    const running = error instanceof GitHubApiError && error.status === 403 && /already running/i.test(error.githubMessage ?? error.message);
+    const verdict = wait ? 'not accepted yet' : running ? 'refused as "already running" although the run read completed' : 'refused';
+    const detail = `rerun of run ${runId} ${verdict}: ${message}`.slice(0, 300);
     return { status: 'failed', detail, retryable: true, effects: [{ kind: 'rerunRefused', runId, wait, detail }] };
   }
 }

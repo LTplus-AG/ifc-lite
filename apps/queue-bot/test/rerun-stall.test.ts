@@ -43,7 +43,7 @@ const testing = (): DoMemory =>
 const kinds = (actions: Action[]) => actions.map((a) => a.kind);
 const tick = (runs: RunState[], m: DoMemory, now = T0) => step(world({ prs: [p1], runs, memory: m, now }));
 /** What the runtime records when GitHub did not accept the rerun of RUN. */
-const refuse = (m: DoMemory, wait: boolean, now: number, detail = wait ? '403 This workflow is already running' : '422 boom') =>
+const refuse = (m: DoMemory, wait: boolean, now: number, detail = wait ? 'rate limited' : '422 boom') =>
   recordRerunRefused(m, RUN, wait, detail, now);
 
 describe('rerun waits for the whole run to complete', () => {
@@ -91,8 +91,8 @@ describe('a rerun request GitHub did not accept is asked again', () => {
     expect(kinds(later.actions)).not.toContain('eject');
   });
 
-  it('403 "already running" means wait: it is not counted as a refusal', () => {
-    const m = refuse(asked(), true, T0);
+  it('a wait (our own rate limit or budget) is not counted as a refusal', () => {
+    const m = refuse(asked(), true, T0, 'rate limited until the reset');
     expect(m.batches[0].rerunRequests?.[String(RUN)]).toMatchObject({ refused: 0 });
     expect(kinds(tick([attempt(1, flaky)], m, T0 + 5_000).actions)).not.toContain('rerunFailed');
     expect(tick([attempt(1, flaky)], m, T0 + rerunBackoffMs(0)).actions).toContainEqual({ kind: 'rerunFailed', runId: RUN });

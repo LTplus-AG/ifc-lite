@@ -28,9 +28,13 @@
  * "This workflow is already running" while any job of the run is still going,
  * and a required job often fails before the others finish (live sandbox, run
  * 46698896575). A request GitHub did not accept is handed back
- * (`recordRerunRefused`) and asked again after a backoff; "already running"
- * is not counted. After `MAX_RERUN_REFUSALS` refusals the failure is handled
- * without a rerun: a flake suspect is `pr`, infra rebuilds the batch.
+ * (`recordRerunRefused`) and asked again after a backoff. Since the request
+ * is sent only once the run reads `completed`, "already running" counts as a
+ * refusal: GitHub kept answering it for a completed run for 75+ minutes (live
+ * sandbox, run 46712379857). After `MAX_RERUN_REFUSALS` refusals the failure
+ * is handled without a rerun: a flake suspect is `pr`, infra rebuilds the
+ * batch (never ejects). `batch_timeout_min` still bounds the whole wait
+ * (plan-batches.ts checks it before any result).
  */
 
 import { classifyBatch, type Classification, type FailureClass } from './classify.js';
@@ -182,7 +186,10 @@ function mustWait(ctx: PlanContext, b: BatchMemory, result: FailedResult): boole
 function refusedOut(b: BatchMemory, result: FailedResult): string | null {
   for (const r of result.runs) {
     const req = b.rerunRequests?.[String(r.runId)];
-    if (req && req.refused >= MAX_RERUN_REFUSALS) return `GitHub refused the rerun of run ${r.runId} ${req.refused} times (last: ${req.detail})`;
+    if (req && req.refused >= MAX_RERUN_REFUSALS) {
+      const stuck = /already running/i.test(req.detail) ? ' while the run reads completed (GitHub reports it still running)' : '';
+      return `GitHub refused the rerun of run ${r.runId} ${req.refused} times${stuck} (last: ${req.detail})`;
+    }
   }
   return null;
 }

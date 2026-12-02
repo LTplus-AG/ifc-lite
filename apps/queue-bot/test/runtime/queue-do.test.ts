@@ -18,7 +18,6 @@ const GROK_TOKEN = 'g'.repeat(40);
 function env(over: Partial<Env> = {}): Env {
   return {
     QUEUE_DO: { idFromName: () => 'id', get: () => ({ fetch: async () => new Response(null) }) },
-    WEBHOOK_QUEUE: { send: async () => undefined },
     GITHUB_REPOSITORY: 'acme/widgets',
     GITHUB_APP_ID: '123',
     GITHUB_INSTALLATION_ID: '456',
@@ -110,6 +109,34 @@ describe('QueueDurableObject alarm loop', () => {
     r.storage.alarm = T0 + 10;
     await r.object.poke();
     expect(r.storage.alarm).toBe(T0 + 10);
+  });
+
+  it('a burst of 500 pokes sets one early alarm, touches storage once and leads to one tick', async () => {
+    const r = rig();
+    await Promise.resolve();
+    await r.object.alarm(); // idle: next alarm in 60 s
+    let gets = 0;
+    let sets = 0;
+    const getAlarm = r.storage.getAlarm.bind(r.storage);
+    const setAlarm = r.storage.setAlarm.bind(r.storage);
+    r.storage.getAlarm = async () => (gets++, getAlarm());
+    r.storage.setAlarm = async (at: number) => (sets++, setAlarm(at));
+    const readsBefore = r.reads;
+    for (let i = 0; i < 500; i++) {
+      r.clock.now = T0 + i; // all inside one POKE_MS window
+      await r.object.poke();
+    }
+    expect(sets).toBe(1);
+    expect(gets).toBe(1);
+    expect(r.object.pokesCoalesced).toBe(499);
+    expect(r.storage.alarm).toBe(T0 + POKE_MS);
+    r.clock.now = T0 + POKE_MS;
+    await r.object.alarm();
+    expect(r.reads - readsBefore).toBe(1);
+    // After the tick the idle alarm is back; the next poke brings it forward again.
+    expect(r.storage.alarm).toBe(T0 + POKE_MS + IDLE_MS);
+    await r.object.poke();
+    expect(r.storage.alarm).toBe(T0 + 2 * POKE_MS);
   });
 
   it('idles for 10 minutes and reads nothing when not configured', async () => {

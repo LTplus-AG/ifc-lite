@@ -15,9 +15,14 @@
  */
 
 import type { RenderOptions } from '@ifc-lite/renderer';
+import type { MeshData } from '@ifc-lite/geometry';
+import { isPhotorealVisible, type PhotorealVisibility } from './photoreal-scene.js';
 
-/** `empty`: nothing visible to trace (every model unloaded, or everything hidden). */
-export type PhotorealBlocker = 'section' | 'lens-shift' | 'empty';
+/**
+ * `empty`: nothing visible to trace (every model unloaded, or everything hidden).
+ * `world`: the model is composited into the Cesium globe, which Render cannot trace.
+ */
+export type PhotorealBlocker = 'section' | 'lens-shift' | 'world' | 'empty';
 
 type WatchedOptions = Pick<RenderOptions, 'hiddenIds' | 'isolatedIds' | 'sectionPlane' | 'extraSectionPlanes' | 'clipBox'>;
 
@@ -33,9 +38,11 @@ function token(value: object | null | undefined): string {
 }
 
 /**
- * Changes whenever the traced geometry would. Visibility sets are compared
+ * Changes whenever the traced geometry might. Visibility sets are compared
  * by identity and size: the store replaces them on change, and the size
- * catches an in-place edit that adds or removes ids.
+ * catches an in-place edit that adds or removes ids. `geometryRevision`
+ * counts scene geometry events, some of which (GPU paging) change nothing
+ * visible: {@link photorealSceneSignature} filters those out before a rebuild.
  */
 export function photorealContentKey(frame: WatchedOptions, geometryRevision: number): string {
   const hidden = frame.hiddenIds;
@@ -44,7 +51,12 @@ export function photorealContentKey(frame: WatchedOptions, geometryRevision: num
 }
 
 /** Why the current view cannot be rendered yet, or null when it can. */
-export function photorealBlocker(frame: WatchedOptions, activeLensShift: { x: number; y: number }): PhotorealBlocker | null {
+export function photorealBlocker(
+  frame: WatchedOptions,
+  activeLensShift: { x: number; y: number },
+  worldContext = false,
+): PhotorealBlocker | null {
+  if (worldContext) return 'world';
   if (frame.sectionPlane?.enabled) return 'section';
   if (frame.extraSectionPlanes?.some((plane) => plane.enabled)) return 'section';
   if (frame.clipBox?.enabled) return 'section';
@@ -58,4 +70,29 @@ export class PhotorealBlockedError extends Error {
     super(`Render mode does not support this view yet (${blocker})`);
     this.name = 'PhotorealBlockedError';
   }
+}
+
+interface SignatureSource {
+  forEachMeshData(visit: (md: MeshData) => void): void;
+}
+
+/**
+ * A cheap fingerprint of what Render would trace: which pieces, how big and
+ * where. Equal fingerprints mean a rebuild would produce the same scene, so
+ * the session skips it (a single pass, no copies, no BVH).
+ */
+export function photorealSceneSignature(source: SignatureSource, visibility: PhotorealVisibility): string {
+  let pieces = 0, vertices = 0, indices = 0, hash = 0;
+  const mix = (n: number) => { hash = (Math.imul(hash, 31) + (Math.round(n * 1000) | 0)) | 0; };
+  source.forEachMeshData((md) => {
+    if (!isPhotorealVisible(md, visibility)) return;
+    pieces++;
+    vertices += md.positions.length;
+    indices += md.indices.length;
+    mix(md.expressId);
+    mix(md.origin?.[0] ?? 0); mix(md.origin?.[1] ?? 0); mix(md.origin?.[2] ?? 0);
+    mix(md.positions[0] ?? 0); mix(md.positions[1] ?? 0); mix(md.positions[2] ?? 0);
+    mix(md.color[0]); mix(md.color[1]); mix(md.color[2]); mix(md.color[3]);
+  });
+  return `${pieces}:${vertices}:${indices}:${hash}`;
 }

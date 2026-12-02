@@ -37,6 +37,8 @@ export interface PhotorealSessionOptions {
    * visibility edits do not come here: the session re-collects them itself.
    */
   onInvalidated?: (reason: PhotorealBlocker) => void;
+  /** The view is composited into a world context (the Cesium globe) Render cannot trace. */
+  worldContext?: () => boolean;
   /** Tracing failed after start (device loss, out of memory, pipeline error). */
   onError?: (error: Error) => void;
 }

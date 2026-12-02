@@ -1,0 +1,10 @@
+--- a/apps/viewer/src/lib/photoreal/photoreal-host.ts
++++ b/apps/viewer/src/lib/photoreal/photoreal-host.ts
+@@ -100,6 +100,7 @@
+     } catch (error) {
+       next.dispose();
+       if (session === next) session = null;
++      if (generation !== ticket) return; // stopped meanwhile: the user asked for this
+       throw error;
+     }
+   })().finally(() => {

@@ -111,7 +111,12 @@ export function useAnimationLoop(params: UseAnimationLoopParams): void {
     const measurePass = { ...params, renderer };
     let aborted = false;
     const unregisterCapture = registerViewportCapture(renderer, canvas, () => viewportRenderOptions(renderer, params, false));
-    const unregisterPhotoreal = registerPhotorealHost(renderer, () => viewportRenderOptions(renderer, params, false));
+    const unregisterPhotoreal = registerPhotorealHost(
+      renderer,
+      () => viewportRenderOptions(renderer, params, false),
+      // Cesium composites the model into the globe; Render cannot trace that view.
+      () => useViewerStore.getState().cesiumEnabled,
+    );
 
     // Contribution culling + LOD (issue #1682): resolved once per session —
     // the knobs are load-time A/B switches, not live settings. Only this loop

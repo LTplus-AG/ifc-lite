@@ -47,4 +47,18 @@ describe('Render mode toggle state (#12386)', () => {
     assert.equal(photorealAvailable(), false);
     assert.equal('__ifcLitePhotoreal' in globalThis, false, 'unregister removes the automation handle');
   });
+
+  it('settles quietly when stopped while the session is still starting, but reports a real failure', async () => {
+    const stopsMidStart = { getCanvas() { stopPhotoreal(); throw new Error('aborted mid-collect'); } } as unknown as Renderer;
+    let unregister = registerPhotorealHost(stopsMidStart, () => ({}) as RenderOptions);
+    await startPhotoreal(); // must resolve: the user turned it off, no error toast
+    assert.equal(photorealActive(), false);
+    unregister();
+
+    const broken = { getCanvas() { throw new Error('no canvas'); } } as unknown as Renderer;
+    unregister = registerPhotorealHost(broken, () => ({}) as RenderOptions);
+    await assert.rejects(startPhotoreal(), /no canvas/);
+    assert.equal(photorealActive(), false);
+    unregister();
+  });
 });

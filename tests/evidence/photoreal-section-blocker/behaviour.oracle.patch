@@ -1,7 +1,7 @@
 --- a/apps/viewer/src/lib/photoreal/photoreal-watch.ts
 +++ b/apps/viewer/src/lib/photoreal/photoreal-watch.ts
-@@ -47,6 +47,7 @@
- export function photorealBlocker(frame: WatchedOptions, activeLensShift: { x: number; y: number }): PhotorealBlocker | null {
+@@ -59,6 +59,7 @@
+   if (worldContext) return 'world';
    if (frame.sectionPlane?.enabled) return 'section';
    if (frame.extraSectionPlanes?.some((plane) => plane.enabled)) return 'section';
 +  if (frame.clipBox?.enabled) return 'section';

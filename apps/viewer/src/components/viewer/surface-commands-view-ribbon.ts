@@ -21,6 +21,7 @@ const paletteAndRibbon = ['palette', 'ribbon'] as const;
 const RENDER_BLOCKED_KEY = {
   section: 'ribbon.view.renderBlockedSection',
   'lens-shift': 'ribbon.view.renderBlockedLensShift',
+  world: 'ribbon.view.renderBlockedWorld',
   empty: 'ribbon.view.renderBlockedEmpty',
 } as const satisfies Record<PhotorealBlocker, string>;
 
@@ -29,6 +30,9 @@ function showRenderNotice(notice: PhotorealNotice): void {
   if (notice.kind === 'blocked') toast.info(t(RENDER_BLOCKED_KEY[notice.blocker]));
   else toast.error(t('ribbon.view.renderFailed', { reason: notice.message }));
 }
+// At load, not on first toggle: a session started from the palette or by
+// automation reports its notices the same way.
+setPhotorealNoticeHandler(showRenderNotice);
 const alwaysEnabled = (_state: SurfaceCommandState): boolean => true;
 
 type RibbonViewCommandId =
@@ -60,7 +64,6 @@ export const RIBBON_VIEW_SURFACE_COMMANDS: readonly (SurfaceCommandDefinition & 
     surfaces: paletteAndRibbon,
     enabled: () => photorealAvailable(),
     run: () => {
-      setPhotorealNoticeHandler(showRenderNotice);
       togglePhotoreal().catch((err: unknown) => {
         const blocker = (err as { blocker?: PhotorealBlocker } | null)?.blocker;
         if (blocker) { showRenderNotice({ kind: 'blocked', blocker }); return; }

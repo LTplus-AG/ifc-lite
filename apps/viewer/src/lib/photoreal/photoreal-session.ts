@@ -15,19 +15,16 @@
  * viewer's first (see `createEngine` for why that is not the default yet).
  */
 
-import {
-  Camera, Engine, EnvironmentLight, Geometry, GeometryAttribute, Mesh, OpenPBRMaterial,
-  ProceduralSky, RenderLoop, type Scene,
-} from '@meimu/mutracer';
+import { Camera, Engine, EnvironmentLight, ProceduralSky, RenderLoop, type Scene } from '@meimu/mutracer';
 import type { Renderer, RenderOptions } from '@ifc-lite/renderer';
 import { collectPhotorealSceneAsync, type PhotorealSceneData } from './photoreal-scene.js';
 import { coverRasterCanvas, createPhotorealOverlay } from './photoreal-overlay.js';
 import { readViewerCamera, ViewerCameraSync } from './photoreal-camera.js';
 import {
-  PhotorealBlockedError, photorealBlocker, photorealContentKey, type PhotorealBlocker,
+  PhotorealBlockedError, photorealBlocker, photorealContentKey, photorealSceneSignature, type PhotorealBlocker,
 } from './photoreal-watch.js';
 import type { PhotorealSessionOptions, PhotorealStats } from './photoreal-types.js';
-import { photorealMaterialKey, photorealMaterialParams } from './photoreal-materials.js';
+import { photorealMeshes } from './photoreal-meshes.js';
 import { mapSunToSky, rotationYMatrix } from './photoreal-sun.js';
 
 export type { PhotorealSessionOptions, PhotorealStats } from './photoreal-types.js';
@@ -60,6 +57,11 @@ export class PhotorealSession {
   private rebuildTimer: ReturnType<typeof setTimeout> | null = null;
   private rebuildAbort: AbortController | null = null;
   private readonly abort = new AbortController();
+  /** Scene geometry events seen; with the visible set, decides when to re-check. */
+  private geometryEvents = 0;
+  private unsubscribeGeometry: (() => void) | null = null;
+  /** Fingerprint of the traced scene: a re-check that matches it skips the rebuild. */
+  private signature = '';
   private lastCameraKey = '';
   private lastMoveAt = 0;
   private resumedAt = 0;
@@ -77,17 +79,25 @@ export class PhotorealSession {
     const host = renderer.getCanvas();
     const startedAt = performance.now();
     const frame = this.options.renderOptions();
-    const blocker = photorealBlocker(frame, renderer.getCamera().getActiveLensShift());
+    const blocker = this.readBlocker(frame);
     if (blocker) throw new PhotorealBlockedError(blocker);
+    const sceneSource = renderer.getScene();
+    this.unsubscribeGeometry = sceneSource.onGeometryChange?.(() => { this.geometryEvents++; }) ?? null;
     this.contentKey = this.readContentKey();
     const overlay = createPhotorealOverlay(host);
     this.overlay = overlay;
 
-    const scene = await collectPhotorealSceneAsync(renderer.getScene(), {
-      hiddenIds: frame.hiddenIds, isolatedIds: frame.isolatedIds,
-    }, this.abort.signal);
+    const visibility = { hiddenIds: frame.hiddenIds, isolatedIds: frame.isolatedIds };
+    let scene: PhotorealSceneData;
+    try {
+      scene = await collectPhotorealSceneAsync(sceneSource, visibility, this.abort.signal);
+    } catch (error) {
+      if (this.disposed) return; // stopped while collecting: not a failure
+      throw error;
+    }
     if (this.disposed) return;
     if (scene.pieces === 0) throw new PhotorealBlockedError('empty');
+    this.signature = photorealSceneSignature(sceneSource, visibility);
     this.stats.collectMs = performance.now() - startedAt;
     this.stats.triangles = scene.triangles;
     this.stats.groups = scene.groups.length;
@@ -102,7 +112,7 @@ export class PhotorealSession {
     engine.camera = camera;
     this.applySun(frame);
 
-    const sync = new ViewerCameraSync(engine, renderer, scene.anchor, camera);
+    const sync = new ViewerCameraSync(engine, renderer, scene.anchor, camera, scene.bounds);
     this.sync = sync;
     const loop = new RenderLoop(engine, {
       sync,
@@ -173,9 +183,18 @@ export class PhotorealSession {
     this.watchFrame = requestAnimationFrame(tick);
   }
 
+  /**
+   * Scene geometry events, not the renderer's pick revision: that one also
+   * counts pick-only sources (snap curves follow the selection), which would
+   * re-collect the whole model on every click.
+   */
   private readContentKey(): string {
-    const { renderer } = this.options;
-    return photorealContentKey(this.options.renderOptions(), renderer.getPickGeometryRevision());
+    const revision = this.unsubscribeGeometry ? this.geometryEvents : this.options.renderer.getPickGeometryRevision();
+    return photorealContentKey(this.options.renderOptions(), revision);
+  }
+
+  private readBlocker(frame: RenderOptions): PhotorealBlocker | null {
+    return photorealBlocker(frame, this.options.renderer.getCamera().getActiveLensShift(), this.options.worldContext?.() ?? false);
   }
 
   /**
@@ -185,7 +204,7 @@ export class PhotorealSession {
   private checkInvalidated(): boolean {
     if (this.invalidated) return true;
     const frame = this.options.renderOptions();
-    const blocker = photorealBlocker(frame, this.options.renderer.getCamera().getActiveLensShift());
+    const blocker = this.readBlocker(frame);
     if (blocker) {
       this.invalidate(blocker);
       return true;
@@ -226,25 +245,41 @@ export class PhotorealSession {
     this.rebuildAbort = controller;
     const frame = this.options.renderOptions();
     const startedAt = performance.now();
-    let data: PhotorealSceneData;
+    const source = this.options.renderer.getScene();
+    const visibility = { hiddenIds: frame.hiddenIds, isolatedIds: frame.isolatedIds };
+    const stale = () => this.disposed || controller.signal.aborted || !this.engine || !this.loop || !this.sync;
     try {
-      data = await collectPhotorealSceneAsync(this.options.renderer.getScene(), {
-        hiddenIds: frame.hiddenIds, isolatedIds: frame.isolatedIds,
-      }, AbortSignal.any([this.abort.signal, controller.signal]));
-    } catch {
-      return; // superseded by a newer edit, or disposed
-    }
-    if (this.disposed || controller.signal.aborted || !this.engine || !this.loop || !this.sync) return;
-    if (data.pieces === 0) {
-      this.invalidate('empty');
+      // A geometry event that changed nothing visible (GPU paging, a count
+      // replay) costs one pass over the pieces instead of copies and a BVH.
+      const signature = photorealSceneSignature(source, visibility);
+      if (signature === this.signature) {
+        this.finishRebuild(controller);
+        return;
+      }
+      const data = await collectPhotorealSceneAsync(source, visibility, AbortSignal.any([this.abort.signal, controller.signal]));
+      if (stale()) return;
+      if (data.pieces === 0) {
+        this.invalidate('empty');
+        return;
+      }
+      this.stats.collectMs = performance.now() - startedAt;
+      this.stats.triangles = data.triangles;
+      this.stats.groups = data.groups.length;
+      this.stats.pieces = data.pieces;
+      this.engine!.scene = this.buildScene(data);
+      this.sync!.setAnchor(data.anchor, data.bounds);
+      this.signature = signature;
+    } catch (error) {
+      if (stale()) return; // superseded by a newer edit, or disposed
+      this.invalidated = true;
+      this.options.onError?.(error instanceof Error ? error : new Error(String(error)));
       return;
     }
-    this.stats.collectMs = performance.now() - startedAt;
-    this.stats.triangles = data.triangles;
-    this.stats.groups = data.groups.length;
-    this.stats.pieces = data.pieces;
-    this.sync.setAnchor(data.anchor);
-    this.engine.scene = this.buildScene(data);
+    this.finishRebuild(controller);
+  }
+
+  private finishRebuild(controller: AbortController): void {
+    if (this.rebuildAbort !== controller || !this.loop) return;
     this.rebuilding = false;
     this.rebuildAbort = null;
     this.resumedAt = performance.now();
@@ -260,8 +295,9 @@ export class PhotorealSession {
   dispose(): void {
     this.disposed = true;
     this.abort.abort();
+    this.unsubscribeGeometry?.();
     if (this.rebuildTimer) clearTimeout(this.rebuildTimer);
-    cancelAnimationFrame(this.watchFrame);
+    if (this.watchFrame) cancelAnimationFrame(this.watchFrame);
     this.hideOverlay();
     this.resizeObserver?.disconnect();
     this.loop?.dispose();
@@ -319,21 +355,7 @@ export class PhotorealSession {
   }
 
   private buildScene(data: PhotorealSceneData): Scene {
-    const materials = new Map<string, OpenPBRMaterial>();
-    const meshes = data.groups.map((group) => {
-      const key = photorealMaterialKey(group.material);
-      let material = materials.get(key);
-      if (!material) {
-        material = new OpenPBRMaterial(photorealMaterialParams(group.material));
-        materials.set(key, material);
-      }
-      const geometry = new Geometry({
-        position: new GeometryAttribute(group.positions, 3),
-        normal: new GeometryAttribute(group.normals, 3),
-        indices: new GeometryAttribute(group.indices, 1),
-      });
-      return new Mesh(geometry, material);
-    });
+    const meshes = photorealMeshes(data);
     // Kept across rebuilds: the sky and its sun orientation do not depend on geometry.
     this.sky ??= new ProceduralSky({ resolution: [2048, 1024] });
     this.skyLight ??= new EnvironmentLight({ map: this.sky });

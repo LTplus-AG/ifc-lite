@@ -24,6 +24,7 @@ import type { PhotorealBlocker } from './photoreal-watch.js';
 interface Registration {
   renderer: Renderer;
   renderOptions: () => RenderOptions;
+  worldContext?: () => boolean;
 }
 
 /** Why Render mode turned itself off (or refused to start). */
@@ -82,6 +83,7 @@ export function startPhotoreal(): Promise<void> {
     const next = new PhotorealSession({
       renderer: current.renderer,
       renderOptions: current.renderOptions,
+      worldContext: current.worldContext,
       onStats: (stats) => { lastStats = stats; },
       onInvalidated: (blocker) => {
         if (session === next) stopWithNotice({ kind: 'blocked', blocker });
@@ -98,6 +100,7 @@ export function startPhotoreal(): Promise<void> {
     } catch (error) {
       next.dispose();
       if (session === next) session = null;
+      if (generation !== ticket) return; // stopped meanwhile: the user asked for this
       throw error;
     }
   })().finally(() => {
@@ -139,8 +142,12 @@ export function notifyPhotorealFrame(): void {
 type AutomationHandle = { start: typeof startPhotoreal; stop: typeof stopPhotoreal; stats: typeof photorealStats };
 
 /** Register the viewport's renderer; returns the unregister function. */
-export function registerPhotorealHost(renderer: Renderer, renderOptions: () => RenderOptions): () => void {
-  const entry: Registration = { renderer, renderOptions };
+export function registerPhotorealHost(
+  renderer: Renderer,
+  renderOptions: () => RenderOptions,
+  worldContext?: () => boolean,
+): () => void {
+  const entry: Registration = { renderer, renderOptions, worldContext };
   if (registration) stopPhotoreal();
   registration = entry;
   const handle: AutomationHandle = { start: startPhotoreal, stop: stopPhotoreal, stats: photorealStats };

@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Treat a moved element as unchanged, so Render keeps showing it in its old place after an edit.",
+  "key": "apps/viewer/src/lib/photoreal/photoreal-watch.ts",
+  "mutation": "tests/evidence/photoreal-noop-rebuild/behaviour.oracle.patch",
+  "test": "apps/viewer/src/lib/photoreal/photoreal-watch.test.ts"
+}

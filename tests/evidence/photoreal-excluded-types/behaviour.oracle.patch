@@ -1,8 +1,8 @@
 --- a/apps/viewer/src/lib/photoreal/photoreal-scene.ts
 +++ b/apps/viewer/src/lib/photoreal/photoreal-scene.ts
-@@ -67,6 +67,7 @@
- 
- function isVisible(md: MeshData, visibility: PhotorealVisibility): boolean {
+@@ -70,6 +70,7 @@
+ /** The same filter the collector applies: what Render traces of this piece. */
+ export function isPhotorealVisible(md: MeshData, visibility: PhotorealVisibility): boolean {
    if ((md.geometryClass ?? 0) === 2) return false;
 +  if (md.ifcType && PHOTOREAL_EXCLUDED_TYPES.has(md.ifcType.toUpperCase())) return false;
    if (visibility.hiddenIds?.has(md.expressId)) return false;

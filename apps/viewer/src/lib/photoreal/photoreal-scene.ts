@@ -30,6 +30,8 @@ export interface PhotorealSceneData {
   /** World = anchor + group position. Subtract it from the camera too. */
   anchor: [number, number, number];
   groups: PhotorealGroup[];
+  /** Anchored bounds of every collected vertex, or null for an empty scene. */
+  bounds: { min: [number, number, number]; max: [number, number, number] } | null;
   triangles: number;
   pieces: number;
   skippedPieces: number;
@@ -65,7 +67,8 @@ interface PendingGroup {
   indices: number;
 }
 
-function isVisible(md: MeshData, visibility: PhotorealVisibility): boolean {
+/** The same filter the collector applies: what Render traces of this piece. */
+export function isPhotorealVisible(md: MeshData, visibility: PhotorealVisibility): boolean {
   if ((md.geometryClass ?? 0) === 2) return false;
   if (md.ifcType && PHOTOREAL_EXCLUDED_TYPES.has(md.ifcType.toUpperCase())) return false;
   if (visibility.hiddenIds?.has(md.expressId)) return false;
@@ -103,6 +106,7 @@ export async function collectPhotorealSceneAsync(
   visibility: PhotorealVisibility = {},
   signal?: AbortSignal,
 ): Promise<PhotorealSceneData> {
+  signal?.throwIfAborted();
   const steps = collectSteps(source, visibility);
   let sliceStart = performance.now();
   for (;;) {
@@ -127,7 +131,7 @@ function* collectSteps(
   let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
 
   source.forEachMeshData((md) => {
-    if (!isVisible(md, visibility)) return;
+    if (!isPhotorealVisible(md, visibility)) return;
     if (!hasUsableGeometry(md)) { skippedPieces++; return; }
     pieces++;
     const ox = md.origin?.[0] ?? 0, oy = md.origin?.[1] ?? 0, oz = md.origin?.[2] ?? 0;
@@ -161,6 +165,8 @@ function* collectSteps(
 
   const groups: PhotorealGroup[] = [];
   let triangles = 0;
+  let bx0 = Infinity, by0 = Infinity, bz0 = Infinity;
+  let bx1 = -Infinity, by1 = -Infinity, bz1 = -Infinity;
   for (const chunks of pending.values()) {
     for (const chunk of chunks) {
       const positions = new Float32Array(chunk.vertices * 3);
@@ -175,9 +181,16 @@ function* collectSteps(
         const dz = (md.origin?.[2] ?? 0) - anchor[2];
         const src = md.positions;
         for (let k = 0; k < src.length; k += 3) {
-          positions[v * 3 + k] = src[k] + dx;
-          positions[v * 3 + k + 1] = src[k + 1] + dy;
-          positions[v * 3 + k + 2] = src[k + 2] + dz;
+          const x = src[k] + dx, y = src[k + 1] + dy, z = src[k + 2] + dz;
+          positions[v * 3 + k] = x;
+          positions[v * 3 + k + 1] = y;
+          positions[v * 3 + k + 2] = z;
+          if (x < bx0) bx0 = x;
+          if (x > bx1) bx1 = x;
+          if (y < by0) by0 = y;
+          if (y > by1) by1 = y;
+          if (z < bz0) bz0 = z;
+          if (z > bz1) bz1 = z;
         }
         normals.set(md.normals, v * 3);
         const base = v;
@@ -191,5 +204,8 @@ function* collectSteps(
       groups.push({ material: chunk.material, positions, normals, indices });
     }
   }
-  return { anchor, groups, triangles, pieces, skippedPieces };
+  const bounds = bx0 <= bx1
+    ? { min: [bx0, by0, bz0] as [number, number, number], max: [bx1, by1, bz1] as [number, number, number] }
+    : null;
+  return { anchor, groups, bounds, triangles, pieces, skippedPieces };
 }

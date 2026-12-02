@@ -12,6 +12,23 @@ import { Sync, type Camera, type Engine } from '@meimu/mutracer';
 import type { Renderer } from '@ifc-lite/renderer';
 
 type Vec3 = [number, number, number];
+type Bounds = { min: Vec3; max: Vec3 } | null;
+
+/**
+ * How far to pull an orthographic camera back along its view direction so
+ * nothing is behind its ray origins. The viewer's ortho projection keeps
+ * geometry behind the eye (its near plane may be negative); a traced ortho
+ * ray starts at the camera plane and would miss it.
+ */
+export function orthoPullback(position: Vec3, forward: Vec3, bounds: Bounds): number {
+  if (!bounds) return 0;
+  const c = [0, 1, 2].map((i) => (bounds.min[i] + bounds.max[i]) / 2);
+  const e = [0, 1, 2].map((i) => bounds.max[i] - bounds.min[i]);
+  const radius = Math.hypot(e[0], e[1], e[2]) / 2;
+  const toCenter = (c[0] - position[0]) * forward[0] + (c[1] - position[1]) * forward[1] + (c[2] - position[2]) * forward[2];
+  const nearest = toCenter - radius;
+  return nearest < 0 ? -nearest + radius * 0.05 + 1 : 0;
+}
 
 /** Viewer camera as a comparable key plus the values MuTracer needs. */
 export function readViewerCamera(renderer: Renderer) {
@@ -34,13 +51,15 @@ export class ViewerCameraSync extends Sync {
     private readonly renderer: Renderer,
     private anchor: Vec3,
     private readonly camera: Camera,
+    private bounds: Bounds = null,
   ) {
     super(engine);
   }
 
   /** A re-collected scene has its own anchor; re-sync the camera against it. */
-  setAnchor(anchor: Vec3): void {
+  setAnchor(anchor: Vec3, bounds: Bounds = null): void {
     this.anchor = anchor;
+    this.bounds = bounds;
     this.last = '';
   }
 
@@ -61,7 +80,18 @@ export class ViewerCameraSync extends Sync {
       camera.projection = 'perspective';
     }
     this.camera.fov = fovDeg;
-    this.camera.position = [p.x - a[0], p.y - a[1], p.z - a[2]];
-    this.camera.lookAt([t.x - a[0], t.y - a[1], t.z - a[2]], [u.x, u.y, u.z]);
+    let position: Vec3 = [p.x - a[0], p.y - a[1], p.z - a[2]];
+    const target: Vec3 = [t.x - a[0], t.y - a[1], t.z - a[2]];
+    if (orthographic) {
+      const d = [target[0] - position[0], target[1] - position[1], target[2] - position[2]];
+      const len = Math.hypot(d[0], d[1], d[2]);
+      if (len > 1e-9) {
+        const f: Vec3 = [d[0] / len, d[1] / len, d[2] / len];
+        const back = orthoPullback(position, f, this.bounds);
+        position = [position[0] - f[0] * back, position[1] - f[1] * back, position[2] - f[2] * back];
+      }
+    }
+    this.camera.position = position;
+    this.camera.lookAt(target, [u.x, u.y, u.z]);
   }
 }

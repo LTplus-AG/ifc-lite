@@ -25,15 +25,18 @@ export class PhotorealSignature {
     this.hash = (Math.imul(this.hash, 31) + (Math.round(n * 1000) | 0)) | 0;
   }
 
-  private *mixBuffer(buffer: Float32Array | Uint32Array): Generator<void> {
-    const words = new Uint32Array(buffer.buffer, buffer.byteOffset, buffer.length);
+  private mixWords(words: Uint32Array, start: number, end: number): void {
     let hash = this.hash;
+    for (let i = start; i < end; i++) hash = Math.imul(hash ^ words[i], 16777619);
+    this.hash = hash;
+  }
+
+  private *mixLargeBuffer(words: Uint32Array): Generator<void> {
     for (let start = 0; start < words.length; start += WORDS_PER_STEP) {
       const end = Math.min(start + WORDS_PER_STEP, words.length);
-      for (let i = start; i < end; i++) hash = Math.imul(hash ^ words[i], 16777619);
+      this.mixWords(words, start, end);
       if (end < words.length) yield;
     }
-    this.hash = hash;
   }
 
   *add(md: MeshData): Generator<void> {
@@ -43,9 +46,19 @@ export class PhotorealSignature {
     this.mix(md.expressId);
     this.mix(md.modelIndex ?? 0);
     this.mix(md.origin?.[0] ?? 0); this.mix(md.origin?.[1] ?? 0); this.mix(md.origin?.[2] ?? 0);
-    yield* this.mixBuffer(md.positions);
-    yield* this.mixBuffer(md.normals);
-    yield* this.mixBuffer(md.indices);
+    const positions = new Uint32Array(md.positions.buffer, md.positions.byteOffset, md.positions.length);
+    const normals = new Uint32Array(md.normals.buffer, md.normals.byteOffset, md.normals.length);
+    // Most IFC pieces fit in a slice. Hash them directly without allocating
+    // a generator for each position, normal and index buffer.
+    if (Math.max(positions.length, normals.length, md.indices.length) <= WORDS_PER_STEP) {
+      this.mixWords(positions, 0, positions.length);
+      this.mixWords(normals, 0, normals.length);
+      this.mixWords(md.indices, 0, md.indices.length);
+    } else {
+      yield* this.mixLargeBuffer(positions);
+      yield* this.mixLargeBuffer(normals);
+      yield* this.mixLargeBuffer(md.indices);
+    }
     this.mix(md.color[0]); this.mix(md.color[1]); this.mix(md.color[2]); this.mix(md.color[3]);
     this.mix(md.material?.metallic ?? -1); this.mix(md.material?.roughness ?? -1);
   }

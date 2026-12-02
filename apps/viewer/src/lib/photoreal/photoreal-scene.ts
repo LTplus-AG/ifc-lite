@@ -107,8 +107,8 @@ export interface PhotorealCollectOptions {
   onChanged?: () => void;
 }
 
-/** Main-thread time one slice may take before yielding to input and paint. */
-const SLICE_MS = 12;
+/** Leave room for input and viewport work around each main-thread collector slice. */
+const SLICE_MS = 6;
 const COPY_WORDS_PER_STEP = 65_535;
 
 /**
@@ -151,8 +151,7 @@ function* collectSteps(
   source: PhotorealSceneSource,
   visibility: PhotorealVisibility,
 ): Generator<string | void, PhotorealSceneData> {
-  const pending = new Map<string, PendingGroup[]>();
-  let pieces = 0;
+  const pieces: MeshData[] = [];
   let skippedPieces = 0;
   let minX = Infinity, minY = Infinity, minZ = Infinity;
   let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
@@ -162,14 +161,22 @@ function* collectSteps(
     yield;
     if (!isPhotorealVisible(md, visibility)) continue;
     if (!hasUsableGeometry(md)) { skippedPieces++; continue; }
-    pieces++;
+    pieces.push(md);
     yield* fingerprint.add(md);
     const ox = md.origin?.[0] ?? 0, oy = md.origin?.[1] ?? 0, oz = md.origin?.[2] ?? 0;
     // One vertex per piece is enough for the anchor: it only has to sit near the model.
     minX = Math.min(minX, ox + md.positions[0]); maxX = Math.max(maxX, ox + md.positions[0]);
     minY = Math.min(minY, oy + md.positions[1]); maxY = Math.max(maxY, oy + md.positions[1]);
     minZ = Math.min(minZ, oz + md.positions[2]); maxZ = Math.max(maxZ, oz + md.positions[2]);
+  }
 
+  // The walk is done: the caller may stop here when nothing changed.
+  const signature = fingerprint.value();
+  yield signature;
+
+  const pending = new Map<string, PendingGroup[]>();
+  for (const md of pieces) {
+    yield;
     const material: PhotorealMaterialInput = {
       color: md.color,
       metallic: md.material?.metallic,
@@ -189,11 +196,7 @@ function* collectSteps(
     chunk.indices += md.indices.length;
   }
 
-  // The walk is done: the caller may stop here when nothing changed.
-  const signature = fingerprint.value();
-  yield signature;
-
-  const anchor: [number, number, number] = pieces > 0
+  const anchor: [number, number, number] = pieces.length > 0
     ? [(minX + maxX) / 2, (minY + maxY) / 2, (minZ + maxZ) / 2]
     : [0, 0, 0];
 
@@ -249,5 +252,5 @@ function* collectSteps(
   const bounds = bx0 <= bx1
     ? { min: [bx0, by0, bz0] as [number, number, number], max: [bx1, by1, bz1] as [number, number, number] }
     : null;
-  return { anchor, groups, signature, bounds, triangles, pieces, skippedPieces };
+  return { anchor, groups, signature, bounds, triangles, pieces: pieces.length, skippedPieces };
 }

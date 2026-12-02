@@ -19,7 +19,6 @@ import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 
 import {
-  CADENCE_CRON,
   KEEP_LABEL,
   QUEUE_LABEL,
   decideScheduled,
@@ -278,7 +277,8 @@ test('WIRING: QUEUE_LABEL is the label the release queue\'s entry rule requires'
 
 test('WIRING: release-pr-cadence.yml runs every 15 minutes and by hand, and calls --scheduled with both switches', () => {
   const wf = workflow('release-pr-cadence.yml');
-  assert.deepEqual(wf.on.schedule.map((s) => s.cron), [CADENCE_CRON]);
+  // Off the top of the hour, where GitHub drops the most scheduled runs.
+  assert.deepEqual(wf.on.schedule.map((s) => s.cron), ['7,22,37,52 * * * *']);
   assert.ok('workflow_dispatch' in wf.on);
   const step = wf.jobs.cadence.steps.find((s) => s.run === 'node scripts/ci-release-cadence.mjs --scheduled');
   assert.ok(step, 'the cadence step exists');

@@ -85,8 +85,6 @@ import { RELEASE_HEAD_REF } from './lib/release-queue-route.mjs';
 export const QUEUE_LABEL = 'mergify-trial';
 /** Never touched by this script (a test pins that no call names it). */
 export const KEEP_LABEL = 'unqueued';
-/** release-pr-cadence.yml's schedule (a test pins the workflow to it). */
-export const CADENCE_CRON = '7,22,37,52 * * * *';
 /** The UTC hours a window opens; each runs until the next one opens. */
 export const WINDOW_HOURS_UTC = [9, 17];
 

@@ -1,6 +1,6 @@
 --- a/scripts/ci-release-cadence.mjs
 +++ b/scripts/ci-release-cadence.mjs
-@@ -146,7 +146,7 @@
+@@ -144,7 +144,7 @@
    const red = [];
    for (const c of checkRuns) {
      if (norm(c.app) === 'mergify') continue;
@@ -9,7 +9,7 @@
    }
    for (const s of statuses) if (RED_STATES.includes(norm(s.state))) red.push(`${s.context} (${s.state})`);
    return red.sort();
-@@ -167,7 +167,7 @@
+@@ -165,7 +165,7 @@
    if (!pr) return skip('no open release PR');
    // Labelled is queued (or re-entering after a regeneration): it stays so until it lands.
    if (pr.labels.includes(QUEUE_LABEL)) return { action: 'queue', addLabel: false, reason: `#${pr.number}: already labelled ${QUEUE_LABEL}; it stays queued until it lands` };
@@ -18,7 +18,7 @@
    if (pr.draft) return skip(`#${pr.number} is a draft (stale against main, or drafted by hand); the next run retries`, true);
    const red = redChecks({ checkRuns, statuses });
    if (red.length > 0) return skip(`#${pr.number} has red checks: ${red.slice(0, 5).join(', ')}${red.length > 5 ? `, and ${red.length - 5} more` : ''}`, true);
-@@ -242,7 +242,7 @@
+@@ -240,7 +240,7 @@
        // The checks judged pr.sha. A regeneration since then would be labelled
        // unjudged: skip, the next run judges the new head.
        const latest = readPr(api, repo, pr.number);

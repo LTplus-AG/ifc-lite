@@ -34,8 +34,8 @@ name: Release PR cadence
 # window or not.
 on:
   schedule:
-    # A test pins this to CADENCE_CRON in scripts/ci-release-cadence.mjs. Off
-    # the top of the hour, where GitHub drops the most scheduled runs.
+    # scripts/ci-release-cadence.test.mjs pins it. Off the top of the hour,
+    # where GitHub drops the most scheduled runs.
     - cron: '7,22,37,52 * * * *'
   workflow_dispatch:
 

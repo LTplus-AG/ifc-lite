@@ -135,6 +135,7 @@ fn keyword(bytes: &[u8]) -> &[u8] {
 #[derive(Default)]
 pub(super) struct Scratch {
     queue: VecDeque<(u32, u32)>,
+    stack: Vec<(u32, u32)>,
     pairs: FxHashMap<u32, u32>,
 }
 
@@ -215,7 +216,12 @@ pub(super) fn host_roots(decoder: &mut EntityDecoder, host_id: u32, openings: &[
 }
 
 /// Whether the trees under `a` and `b`, root by root, are the same structure:
-/// paired breadth first, each pair of records equal but for reference numbers
+/// paired depth first, root by root in order and each record's last reference
+/// first (a boolean's second operand, an extrusion's direction and position),
+/// so two hosts that differ in one coordinate usually part ways after a few
+/// records rather than after a whole level of every tree; each pair of records
+/// equal but for
+/// reference numbers
 /// ([`runs`]), and no record of `a`'s trees paired with two of `b`'s (the
 /// check is one-directional; records it lets share a partner have equal text).
 /// Stops at the first difference, or `false` past [`COMPARE_BUDGET`] pairs.
@@ -223,11 +229,11 @@ pub(super) fn same_structure(decoder: &mut EntityDecoder, a: &[u32], b: &[u32], 
     if a.len() != b.len() {
         return false;
     }
-    let Scratch { queue, pairs } = scratch;
+    let Scratch { stack, pairs, .. } = scratch;
     pairs.clear();
-    queue.clear();
-    queue.extend(a.iter().copied().zip(b.iter().copied()));
-    while let Some((x, y)) = queue.pop_front() {
+    stack.clear();
+    stack.extend(a.iter().copied().zip(b.iter().copied()).rev());
+    while let Some((x, y)) = stack.pop() {
         if let Some(&paired) = pairs.get(&x) {
             if paired != y {
                 return false;
@@ -247,7 +253,7 @@ pub(super) fn same_structure(decoder: &mut EntityDecoder, a: &[u32], b: &[u32], 
             match (rx.next(), ry.next()) {
                 (None, None) => break,
                 (Some((run_x, id_x)), Some((run_y, id_y))) if run_x == run_y => match (id_x, id_y) {
-                    (Some(x), Some(y)) => queue.push_back((x, y)),
+                    (Some(x), Some(y)) => stack.push((x, y)),
                     (None, None) => {}
                     _ => return false,
                 },

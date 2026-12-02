@@ -1,0 +1,6 @@
+{
+  "issue": 7955,
+  "key": "rust/core/src/decoder/record.rs",
+  "mutation": "tests/evidence/representation-context-worker/disable-context-reuse.oracle.patch",
+  "why": "Keep the new decoder API and worker guard in place so the witnesses can observe the loss of warm context reads."
+}

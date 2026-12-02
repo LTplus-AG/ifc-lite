@@ -219,6 +219,10 @@ export const propertiesFr = {
   "properties.taskEdit.removeButton": "Retirer",
   "properties.taskEdit.removeButtonWithCount": "Retirer ({countDisplay})",
   "properties.taskEdit.removeTooltip": "Retirer les objets 3D sélectionnés de cette tâche.",
+  "properties.taskEdit.foreignProductsSkipped": {
+    one: "{countDisplay} objet sélectionné appartient à un autre modèle et a été ignoré. Une tâche ne peut référencer que des objets de son propre modèle.",
+    other: "{countDisplay} objets sélectionnés appartiennent à un autre modèle et ont été ignorés. Une tâche ne peut référencer que des objets de son propre modèle.",
+  },
   "properties.taskEdit.detailsToggle": "Détails",
   "properties.taskEdit.globalIdLabel": "Global ID",
   "properties.taskEdit.deleteTaskButton": "Supprimer la tâche",

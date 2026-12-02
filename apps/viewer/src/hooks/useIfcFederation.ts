@@ -368,6 +368,7 @@ export function useIfcFederation(
   const loadFederatedIfcx = useCallback(async (files: File[], beforePrimaryReset?: () => void, onLoadError?: (message: string) => void): Promise<void> => {
     if (files.length === 0) {
       reportError('No files provided for federated loading', 'ifcx_federated_no_files', null); // no retry: empty list
+      onLoadError?.('No files provided for federated loading');
       return;
     }
 
@@ -382,7 +383,9 @@ export function useIfcFederation(
       const buffer = await file.arrayBuffer();
       const format = detectFormat(buffer);
       if (format !== 'ifcx') {
-        reportError(`File "${file.name}" is not an IFCX file. Federated loading only supports IFCX files.`, 'ifcx_federated_not_ifcx', null); // no retry: still not IFCX
+        const message = `File "${file.name}" is not an IFCX file. Federated loading only supports IFCX files.`;
+        reportError(message, 'ifcx_federated_not_ifcx', null); // no retry: still not IFCX
+        onLoadError?.(message);
         return;
       }
       if (index > 0) overlays.push({ buffer, name: file.name });

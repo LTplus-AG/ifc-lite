@@ -170,8 +170,8 @@ export function useFileCommands(): FileCommands {
       void loadFile(supportedFiles[0], { kind: 'primary' }, { sourceHandle: handles?.[0] });
       return;
     }
-    // A stack is one primary loadFile, which resets the scene itself once it commits (#12217); a refused
-    // or invalid stack then leaves the open model in place.
+    // A stack is one primary loadFile, which resets the scene itself once it commits (#12217); a stack
+    // refused before that (not IFCX, a running workflow) leaves the open model in place.
     if (supportedFiles.every(isIfcxModelFile)) { loadFederatedIfcx(supportedFiles).catch(logRefusedComposition); return; }
     resetViewerState();
     clearAllModels();

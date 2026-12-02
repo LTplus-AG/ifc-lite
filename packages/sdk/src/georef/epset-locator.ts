@@ -42,8 +42,8 @@ interface SourceSets {
   /** GlobalId of each source set, and the ones two source sets share: an entry carrying one of those cannot be matched to a record. */
   gidOf: Map<number, string>;
   dupGids: Set<string>;
-  /** The IfcPropertySingleValue records those sets list: a rename of one changes what the reader finds. */
-  atoms: Set<number>;
+  /** The IfcPropertySingleValue records those sets list, each to the sets listing it: a rename of one changes what the reader finds. */
+  atoms: Map<number, number[]>;
   /** Source IfcRelDefinesByProperties: the objects each relates to the set it names. */
   rels: Map<number, Array<{ id: number; hosts: number[] }>> | null;
 }
@@ -55,7 +55,7 @@ const sourceRef = (store: IfcDataStore, id: number) => store.entityIndex?.byId.g
 function sourceSets(store: IfcDataStore): SourceSets {
   let sets = cache.get(store);
   if (sets) return sets;
-  sets = { named: new Map(), byGlobalId: new Map(), gidOf: new Map(), dupGids: new Set(), atoms: new Set(), rels: null };
+  sets = { named: new Map(), byGlobalId: new Map(), gidOf: new Map(), dupGids: new Set(), atoms: new Map(), rels: null };
   const extractor = store.source?.length ? new EntityExtractor(store.source) : null;
   // @raw-entity-enumeration-ok immutable source membership, cached per store; tombstones and creations are applied by the caller
   for (const id of store.entityIndex?.byType.get('IFCPROPERTYSET') ?? []) {
@@ -68,7 +68,12 @@ function sourceSets(store: IfcDataStore): SourceSets {
         sets.byGlobalId.set(attrs[0], id);
         sets.gidOf.set(id, attrs[0]);
       }
-      for (const atom of Array.isArray(attrs[4]) ? attrs[4] : []) if (typeof atom === 'number') sets.atoms.add(atom);
+      for (const atom of Array.isArray(attrs[4]) ? attrs[4] : []) {
+        if (typeof atom !== 'number') continue;
+        let owners = sets.atoms.get(atom);
+        if (!owners) sets.atoms.set(atom, (owners = []));
+        owners.push(id);
+      }
     }
   }
   cache.set(store, sets);
@@ -246,10 +251,17 @@ export function locateConventionSets(store: IfcDataStore, view: MutablePropertyV
   // The rest of the subgraph the export of a convention set serializes, none of which is interpreted: a set's class,
   // its membership (`HasProperties`) and other attributes, its properties' records, and the relationships that attach it.
   // (A set's NAME is read from its record above, and a deleted set's copies are skipped.)
+  // Exception: an attribute edit of a property record listed only by sets the reader ignores (an ePSet_GeographicCRS beside
+  // a map conversion) changes nothing it reads, unless a convention set was created, renamed in or re-membered
+  // (`rewired`): owners are known from the source only, so then any set may list the record.
   const relIds = new Set(sets.named.size > 0 ? [...sets.named.keys()].flatMap((id) => (sourceRels(store, sets).get(id) ?? []).map((r) => r.id)) : []);
+  const rewired = createdNames.length > 0 || renamedIn.size > 0
+    || allChanges.some((c) => c.kind === 'attribute' && (c.name === 'HasProperties' || c.name === '@4') && sets.named.has(c.entityId));
   const subgraphEdits = allChanges.filter((c) => {
     if (c.kind === 'property' || c.kind === 'quantity' || c.kind === 'pset-added' || c.kind === 'pset-deleted' || c.kind === 'qset-added' || c.kind === 'qset-deleted') return false;
-    if (sets.atoms.has(c.entityId) || relIds.has(c.entityId)) return true;
+    const owners = sets.atoms.get(c.entityId);
+    if (owners) return c.kind !== 'attribute' || rewired || owners.some((id) => isRelevant(sets.named.get(id)));
+    if (relIds.has(c.entityId)) return true;
     if (!sets.named.has(c.entityId) && !renamedIn.has(c.entityId)) return false;
     return c.kind === 'type' || (c.kind === 'attribute' && c.name !== 'Name' && c.name !== '@2');
   });

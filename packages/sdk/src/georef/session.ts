@@ -194,6 +194,8 @@ export class GeoreferencingSession {
       const file = source ?? readSourceGeoreferencing(this.deps.store, this.deps.modelId, (id) => view.isDeleted(id));
       return {
         ...file,
+        // The file's reading, but a bim.georef write still stands for the export.
+        pending: this.hasPendingChanges(),
         ...(file.ProjectedCRS ? { ProjectedCRS: { ...file.ProjectedCRS, mapUnitResolved: false } } : {}),
         untrusted: [`${operationSets.join(', ')} also place the model and were edited around; bim.georef does not read them back`],
       };

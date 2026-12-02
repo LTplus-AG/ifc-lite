@@ -398,6 +398,76 @@ describe('bim.georef refusals', () => {
     } finally { model.close(); }
   });
 
+  /** An IFC4 convention pair beside an ePset_GeographicCRS the reader ignores (#31, its property #30, its relationship #32). */
+  const IGNORED_GEOGRAPHIC_CRS = `${WITH_CONTEXT}
+#10=IFCPROPERTYSINGLEVALUE('Eastings',$,IFCLENGTHMEASURE(2600000.),$);
+#13=IFCPROPERTYSET('2If4Y3Lpv6dgTDkC5x_dnr',$,'ePSet_MapConversion',$,(#10));
+#14=IFCRELDEFINESBYPROPERTIES('3eMryiQHj84vNzfI1G88R1',$,$,$,(#6),#13);
+#20=IFCPROPERTYSINGLEVALUE('Name',$,IFCLABEL('EPSG:2056'),$);
+#23=IFCPROPERTYSINGLEVALUE('MapUnit',$,IFCLABEL('METRE'),$);
+#21=IFCPROPERTYSET('27AKTMp8j58fBEhvkJkcNJ',$,'ePSet_ProjectedCRS',$,(#20,#23));
+#22=IFCRELDEFINESBYPROPERTIES('0AUnylrXbCLgALz5UN_kQ2',$,$,$,(#6),#21);
+#30=IFCPROPERTYSINGLEVALUE('Name',$,IFCLABEL('EPSG:4326'),$);
+#31=IFCPROPERTYSET('1If4Y3Lpv6dgTDkC5x_dnr',$,'ePset_GeographicCRS',$,(#30));
+#32=IFCRELDEFINESBYPROPERTIES('1AUnylrXbCLgALz5UN_kQ2',$,$,$,(#6),#31);`;
+
+  it('a generic edit to a property record of an ePset_GeographicCRS the reader ignores leaves the reading trusted (#12295)', async () => {
+    const model = await open('IFC4', IGNORED_GEOGRAPHIC_CRS);
+    try {
+      model.bim.mutate.setAttribute({ modelId: 'model', expressId: 30 }, 'Description', 'ignored');
+      expect(model.bim.georef.get().untrusted).toBeUndefined();
+      expect(model.bim.georef.get().ProjectedCRS?.mapUnitResolved).toBe(true);
+      // The same edit to a record of a set the reader uses is still flagged.
+      model.bim.mutate.setAttribute({ modelId: 'model', expressId: 20 }, 'Description', 'used');
+      expect(model.bim.georef.get().untrusted?.length).toBeGreaterThan(0);
+    } finally { model.close(); }
+  });
+
+  it('re-pointing the relationship of an ignored ePset_GeographicCRS is still flagged (#12295)', async () => {
+    const model = await open('IFC4', IGNORED_GEOGRAPHIC_CRS);
+    try {
+      // Now a second attachment of the map conversion.
+      model.bim.mutate.setAttribute({ modelId: 'model', expressId: 32 }, 'RelatingPropertyDefinition', '#13');
+      expect(model.bim.georef.get().untrusted?.length).toBeGreaterThan(0);
+    } finally { model.close(); }
+  });
+
+  it('an edit to a property record an ignored and a used set both list is flagged (#12295)', async () => {
+    // #20 sits in the ePSet_ProjectedCRS and in the ePset_GeographicCRS.
+    const model = await open('IFC4', IGNORED_GEOGRAPHIC_CRS.replace("'ePset_GeographicCRS',$,(#30)", "'ePset_GeographicCRS',$,(#30,#20)"));
+    try {
+      model.bim.mutate.setAttribute({ modelId: 'model', expressId: 20 }, 'Description', 'shared');
+      expect(model.bim.georef.get().untrusted?.length).toBeGreaterThan(0);
+    } finally { model.close(); }
+  });
+
+  it('once a created convention set lists a record of an ignored set, an edit to that record is flagged (#12295)', async () => {
+    const { store } = await parseModel(step('IFC4', IGNORED_GEOGRAPHIC_CRS), { disableWorkerScan: true });
+    const backend = new HeadlessBackend(store, 'm.ifc', 'model');
+    const bim = new BimContext({ backend });
+    backend.ensureEditor().getMutationView().createEntity('IfcPropertySet', ['1VQ9wAx1j4Bh3OB5NYQuhQ', null, 'ePSet_MapConversion', null, [30]]);
+    bim.mutate.setAttribute({ modelId: 'model', expressId: 30 }, 'Description', 'now read');
+    expect(bim.georef.get().untrusted?.join(' ')).toMatch(/#30\b/);
+  });
+
+  it('retyping a property record of an ignored set is still flagged (#12295)', async () => {
+    const { store } = await parseModel(step('IFC4', IGNORED_GEOGRAPHIC_CRS), { disableWorkerScan: true });
+    const backend = new HeadlessBackend(store, 'm.ifc', 'model');
+    const bim = new BimContext({ backend });
+    backend.ensureEditor().getMutationView().setEntityType(30, 'IfcPropertySet');
+    expect(bim.georef.get().untrusted?.join(' ')).toMatch(/#30\b/);
+  });
+
+  it('get() stays pending after a write when a generic edit adds an IFC4X3 operation set (#12295)', async () => {
+    const model = await open('IFC2X3', WITH_CONTEXT);
+    try {
+      model.bim.georef.set(VALID);
+      model.bim.mutate.setProperty({ modelId: 'model', expressId: 6 }, 'ePSet_MapConversionScaled', 'FactorX', 2);
+      expect(model.bim.georef.get().untrusted?.length).toBeGreaterThan(0);
+      expect(model.bim.georef.get().pending).toBe(true);
+    } finally { model.close(); }
+  });
+
   it('after the ePset_RigidOperation the reader used is deleted, get() no longer reports its placement (#12262)', async () => {
     const { store } = await parseModel(step('IFC2X3', RIGID_EPSETS), { disableWorkerScan: true });
     const backend = new HeadlessBackend(store, 'm.ifc', 'model');

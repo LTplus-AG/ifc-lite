@@ -476,6 +476,12 @@ body {
   outline-offset: calc(-2 * var(--ifl-focus-width)) !important;
 }
 
+/* An ink-filled surface (the error toast) draws its children's inset ring in
+   paper; an ink ring on its ink fill would vanish. */
+[data-ink-surface] :focus-visible {
+  outline-color: var(--ifl-paper) !important;
+}
+
 /* In-progress status reads as a hatch (IFClite chips): passed is an outline,
    failed a solid ink fill, so status never depends on hue. */
 @utility status-hatch {

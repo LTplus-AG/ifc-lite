@@ -98,7 +98,7 @@ export function ByokTrustDiagram({ apiHost }: ByokTrustDiagramProps) {
           width="168"
           height="48"
           rx="8"
-          className="fill-current stroke-current"
+          className="fill-muted stroke-current"
           strokeWidth="1.75"
         />
         <text x="434" y="35" textAnchor="middle" className="text-xs fill-foreground font-mono">

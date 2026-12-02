@@ -61,6 +61,8 @@ export function ToastMessages({ items, insideDialog = false }: { items: Toast[];
       <div
         key={item.id}
         data-toast-seq={item.seq}
+        // The error row is an ink fill: its buttons take the paper focus ring (index.css).
+        data-ink-surface={item.type === 'error' ? '' : undefined}
         className={cn(
           'pointer-events-auto flex items-center gap-2 border px-3 py-2',
           'animate-in slide-in-from-bottom-2 fade-in-0 duration-200',

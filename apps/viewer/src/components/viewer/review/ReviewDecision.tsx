@@ -2,7 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { useEffect, useId, useRef, useState } from 'react';
+import { useId, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { Button } from '@/components/ui/button';
 import { Field } from '@/components/ui/field';
 import { Textarea } from '@/components/ui/textarea';
@@ -19,12 +20,12 @@ export function ReviewDecision({ cardKey, decision }: { cardKey: string; decisio
   const [comment, setComment] = useState(decision?.comment ?? '');
   const [clearAvailable, setClearAvailable] = useState(decision !== null);
   const saved = useReviewWorkspaces(state => state.status.items[DEFAULT_REVIEW_WORKSPACE] === 'saved');
-  const previous = useRef(decision);
-  useEffect(() => {
+  const [previous, setPrevious] = useState(decision);
+  if (useChanged([decision, saved])) {
     // A staged Clear may remove the prop before its durable write succeeds.
-    if (decision) { previous.current = decision; setStatus(decision.status); setComment(decision.comment); setClearAvailable(true); }
-    else if (previous.current && saved) { previous.current = null; setStatus('open'); setComment(''); setClearAvailable(false); }
-  }, [decision, saved]);
+    if (decision) { setPrevious(decision); setStatus(decision.status); setComment(decision.comment); setClearAvailable(true); }
+    else if (previous && saved) { setPrevious(null); setStatus('open'); setComment(''); setClearAvailable(false); }
+  }
   // C-11: one write at a time; the draft is locked while it is in flight so a
   // late Clear cannot wipe text typed after the press.
   const flight = useAsyncRun();

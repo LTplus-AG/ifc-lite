@@ -77,8 +77,7 @@ function modelIds(models: ModelHandle[]): string {
 }
 
 /**
- * The model a call is about: the one `model_id` names, or the only loaded one
- * (the layers of a composition count once, as their owner).
+ * The model a call is about: the one `model_id` names, or the only loaded one.
  * With several models loaded and no `model_id`, the call is refused with the
  * ids to choose from rather than guessing (the viewer's active model is UI
  * state, not something the agent can see).

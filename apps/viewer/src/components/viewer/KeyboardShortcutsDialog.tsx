@@ -137,7 +137,7 @@ export function KeyboardShortcutsDialog({ open, onClose, initialTab }: InfoDialo
         </Tabs>
 
         {/* Footer */}
-        <div className="shrink-0 p-4 border-t text-center">
+        <div className="shrink-0 border-t px-4 py-1.5 text-center sm:py-2">
           <span className="text-xs text-muted-foreground">
             {t('keyboardShortcuts.footer.pressPrefix')}{' '}
             <kbd className="px-1 py-0.5 bg-muted rounded border font-mono text-xs">

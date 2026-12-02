@@ -42,6 +42,7 @@ import { createFilesAdapter } from './adapters/files-adapter.js';
 import { createScheduleAdapter } from './adapters/schedule-adapter.js';
 import { createStructuralAdapter } from './adapters/structural-adapter.js';
 import { createCostAdapter } from './adapters/cost-adapter.js';
+import { validateActiveModelIds } from './adapters/ids-adapter.js';
 import { withBackendWriteTracking } from './adapters/backend-write-capture.js';
 
 export class LocalBackendCore implements BimBackend {
@@ -81,6 +82,10 @@ export class LocalBackendCore implements BimBackend {
     this.schedule = tracked(createScheduleAdapter(store));
     this.structural = tracked(createStructuralAdapter(store));
     this.cost = tracked(createCostAdapter(store));
+  }
+
+  validateModelIds(xml: string, signal?: AbortSignal) {
+    return validateActiveModelIds(this.storeApi, xml, signal);
   }
 
   subscribe(event: BimEventType, handler: (data: unknown) => void): () => void {

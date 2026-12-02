@@ -5,8 +5,9 @@
 /**
  * #12217: a session-mode layer draft recomposes through loadFile, which can now
  * refuse at its commit when a workflow starts during its preflight read. The
- * draft must not have cleared its pending edits or reset its collab baseline
- * before that refusal: both stay until the layer holding them has loaded.
+ * draft must not have cleared its pending edits before that refusal: they stay
+ * until the layer holding them has loaded. The collab baseline still moves
+ * before the load, as on main: the layer on the local ref holds those edits.
  *
  * Real loader, real composition, real memory collab session.
  */
@@ -59,7 +60,7 @@ afterEach(async () => {
   container?.remove();
 });
 
-it('a session draft refused at loadFile\'s commit keeps its pending edits and collab baseline', async (t: TestContext) => {
+it('a session draft refused at loadFile\'s commit keeps its pending edits', async (t: TestContext) => {
   await act(async () => hookApi!.loadFederatedIfcx([ifcxFile('base.ifcx')]));
   assert.equal(useViewerStore.getState().layerStack.length, 1, 'precondition: a composed stack');
 
@@ -87,10 +88,9 @@ it('a session draft refused at loadFile\'s commit keeps its pending edits and co
   const after = useViewerStore.getState();
   assert.equal(after.undoStacks.get(modelId)?.length, 1, 'the pending edit survives the refusal');
   assert.ok(after.dirtyModels.has(modelId));
-  assert.equal(after.collabDraftBaseline, baseline, 'the collab baseline was not reset for a layer that never loaded');
 });
 
-it('a session draft that loads applies the baseline captured before the load and clears its edits', async () => {
+it('a session draft that loads moves the baseline to before the load and clears its edits', async () => {
   await act(async () => hookApi!.loadFederatedIfcx([ifcxFile('base.ifcx')]));
   session = await createCollabSession({ roomId: 'draft-room-2', user: { id: 'u1', name: 'alice' }, provider: 'memory' });
   createEntity(session.doc, 'wall-guid-1', { ifcClass: 'IfcWall' });
@@ -98,7 +98,7 @@ it('a session draft that loads applies the baseline captured before the load and
   setAttribute(session.doc, 'wall-guid-1', 'bsi::ifc::v5a::Pset_FireSafety::FireRating', 'REI90');
   const [modelId] = useViewerStore.getState().models.keys();
   useViewerStore.setState({
-    collabSession: session, collabDraftBaseline: baseline, collabPeers: [],
+    collabSession: session, collabDraftBaseline: baseline, collabPeers: [], collabPeersSinceBaseline: false,
     undoStacks: new Map([[modelId, [{ id: 'pending', type: 'UPDATE_ATTRIBUTE', timestamp: 1, modelId, entityId: 1, attributeName: 'Name', newValue: 'W' }]]]),
   } as never);
   const forkPoint = session.captureDocState();
@@ -106,8 +106,10 @@ it('a session draft that loads applies the baseline captured before the load and
   let remoteDuringLoad = false;
   const outcome = await act(async () => publishLocalLayerDraft('session', 'fire pass', 'alice', {
     addIfcxOverlays: async (files) => {
-      // A peer edits while the recomposition runs: that edit belongs to the next draft.
+      // A peer joins and edits while the recomposition runs: that edit belongs to the next draft,
+      // and the next draft is hybrid.
       setAttribute(session!.doc, 'wall-guid-1', 'bsi::ifc::v5a::Pset_FireSafety::FireRating', 'REI120');
+      useViewerStore.setState({ collabPeersSinceBaseline: true });
       remoteDuringLoad = true;
       await hookApi!.addIfcxOverlays(files);
     },
@@ -117,5 +119,6 @@ it('a session draft that loads applies the baseline captured before the load and
   assert.ok(remoteDuringLoad);
   const after = useViewerStore.getState();
   assert.deepEqual([...(after.collabDraftBaseline ?? [])], [...forkPoint], 'the baseline is the doc state captured before the load');
+  assert.equal(after.collabPeersSinceBaseline, true, 'a peer seen during the load still marks the next draft hybrid');
   assert.equal(after.undoStacks.get(modelId), undefined, 'the published edits were cleared');
 });

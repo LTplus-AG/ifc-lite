@@ -21,9 +21,9 @@
 //! Most models have no copies, so the pre-pass must cost close to nothing
 //! there: it reads raw records, never decodes one, and narrows in three
 //! steps. A coarse key ([`coarse_key`]: the host's type, its opening count and
-//! where its first opening sits) buckets every host; hosts sharing a bucket
-//! with enough others get a finer key ([`host_roots`]: every opening's type and
-//! `PredefinedType`) and are then compared structure against structure
+//! where its first opening sits) buckets every host; hosts in a bucket of at
+//! least [`MIN_GROUP`] get a finer key ([`host_roots`]: every opening's type
+//! and `PredefinedType`) and are then compared structure against structure
 //! ([`same_structure`]), which stops at the first difference.
 
 use super::stats::{collecting_groups, COUNTERS, GROUPS};
@@ -229,9 +229,7 @@ pub(super) fn host_roots(decoder: &mut EntityDecoder, host_id: u32, openings: &[
 /// first (a boolean's second operand, an extrusion's direction and position),
 /// so two hosts that differ in one coordinate usually part ways after a few
 /// records rather than after a whole level of every tree; each pair of records
-/// equal but for
-/// reference numbers
-/// ([`runs`]), and no record of `a`'s trees paired with two of `b`'s (the
+/// equal but for reference numbers ([`runs`]), and no record of `a`'s trees paired with two of `b`'s (the
 /// check is one-directional; records it lets share a partner have equal text).
 /// Stops at the first difference, or `false` past [`COMPARE_BUDGET`] pairs.
 pub(super) fn same_structure(decoder: &mut EntityDecoder, a: &[u32], b: &[u32], scratch: &mut Scratch) -> bool {

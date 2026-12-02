@@ -392,17 +392,22 @@ fn an_item_reached_through_two_occurrences_is_not_moved() {
     assert_eq!(moved.parts[0].occurrences, [113, 122]);
 }
 
+/// Three copies of one plate (hosts 110, 210, 310) and their void index:
+/// the smallest group the cache shares.
+fn three_plates() -> (String, rustc_hash::FxHashMap<u32, Vec<u32>>) {
+    let plates = [(100, "(0.,0.,0.)"), (200, "(10.,5.,0.)"), (300, "(20.,5.,0.)")]
+        .map(|(base, location)| plate(base, location, "(0.5,0.,-0.5)", None, "0.2"));
+    let void_index = [(110, vec![118]), (210, vec![218]), (310, vec![318])].into_iter().collect();
+    (format!("{PREAMBLE}{}", plates.concat()), void_index)
+}
+
 /// A router whose RTC offset, quality or small-cut skip differs from the one that computed
 /// the representative's cut does not reuse it.
 #[test]
 fn a_router_with_other_settings_does_not_reuse_the_cut() {
     use crate::{GeometryRouter, Mesh, TessellationQuality};
-    use rustc_hash::FxHashMap;
 
-    let content = format!("{PREAMBLE}{}{}{}", plate(100, "(0.,0.,0.)", "(0.5,0.,-0.5)", None, "0.2"),
-        plate(200, "(10.,5.,0.)", "(0.5,0.,-0.5)", None, "0.2"), plate(300, "(20.,5.,0.)", "(0.5,0.,-0.5)", None, "0.2"));
-    let void_index: FxHashMap<u32, Vec<u32>> =
-        [(110, vec![118]), (210, vec![218]), (310, vec![318])].into_iter().collect();
+    let (content, void_index) = three_plates();
     let cache = CutCache::build(&void_index, || EntityDecoder::new(content.as_bytes()), |_| false).expect("one group");
     let mut decoder = EntityDecoder::new(content.as_bytes());
     let (rep, copy) = (decoder.decode_by_id(110).unwrap(), decoder.decode_by_id(210).unwrap());
@@ -431,12 +436,8 @@ fn a_router_with_other_settings_does_not_reuse_the_cut() {
 fn bounded_execution_does_not_use_the_cut_cache() {
     use crate::resource::{ExecutionAccount, ExecutionPolicy, ResourceLimits};
     use crate::{GeometryRouter, Mesh};
-    use rustc_hash::FxHashMap;
 
-    let content = format!("{PREAMBLE}{}{}{}", plate(100, "(0.,0.,0.)", "(0.5,0.,-0.5)", None, "0.2"),
-        plate(200, "(10.,5.,0.)", "(0.5,0.,-0.5)", None, "0.2"), plate(300, "(20.,5.,0.)", "(0.5,0.,-0.5)", None, "0.2"));
-    let void_index: FxHashMap<u32, Vec<u32>> =
-        [(110, vec![118]), (210, vec![218]), (310, vec![318])].into_iter().collect();
+    let (content, void_index) = three_plates();
     let cache = CutCache::build(&void_index, || EntityDecoder::new(content.as_bytes()), |_| false).expect("one group");
     let mut decoder = EntityDecoder::new(content.as_bytes());
     let (rep, copy) = (decoder.decode_by_id(110).unwrap(), decoder.decode_by_id(210).unwrap());

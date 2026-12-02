@@ -43,7 +43,8 @@ import {
 } from '@/components/ui/alert';
 import { Separator } from '@/components/ui/separator';
 import { useViewerStore } from '@/store';
-import { canMutateData, mutationDenialKey, dataMutationPermissionForModels } from '@/store/mutation-permission';
+import { canMutateData, mutationDenialKey } from '@/store/mutation-permission';
+import { useMutationDenialReason } from '@/hooks/useMutationDenialReason';
 import { PropertyValueType, yieldForPaint } from '@ifc-lite/data';
 import {
   BulkQueryEngine,
@@ -84,7 +85,6 @@ export function BulkPropertyEditor(props: ToolDialogProps) {
   const mutationViews = useViewerStore((s) => s.mutationViews);
   // The engine writes directly to a mutation view, so its live callback and
   // the Execute affordance both consult the same viewer permission policy.
-  const collabEditRole = useViewerStore((s) => s.collabRole);
   // Also get legacy single-model state for backward compatibility
   const legacyIfcDataStore = useViewerStore((s) => s.ifcDataStore);
   const legacyGeometryResult = useViewerStore((s) => s.geometryResult);
@@ -94,11 +94,8 @@ export function BulkPropertyEditor(props: ToolDialogProps) {
   const [selectedModelId, setSelectedModelId] = useState<string>('');
   const [targetSource, setTargetSource] = useBulkTargetSource(open);
   const targetGroups = useBulkTargets(open, targetSource, models);
-  const editDenialReason = useMemo(() => {
-    const ids = targetSource === 'query' ? [selectedModelId] : targetGroups.keys();
-    const result = dataMutationPermissionForModels(useViewerStore.getState(), ids);
-    return result.allowed ? undefined : result.reason;
-  }, [collabEditRole, models, legacyIfcDataStore, selectedModelId, targetSource, targetGroups]);
+  // Read reactively: a transient gate (a layer publish, #12340) clears without another change to the model.
+  const editDenialReason = useMutationDenialReason(targetSource === 'query' ? [selectedModelId] : [...targetGroups.keys()], 'data') ?? undefined;
   const canEditInSession = editDenialReason === undefined;
   const denialId = useId();
 

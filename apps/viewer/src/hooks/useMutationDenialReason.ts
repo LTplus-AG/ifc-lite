@@ -3,13 +3,15 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useViewerStore } from '@/store';
-import { mutationPermission, mutationPermissionForModels, type MutationDenialReason } from '@/store/mutation-permission';
+import { dataMutationPermission, dataMutationPermissionForModels, mutationPermission, mutationPermissionForModels, type MutationDenialReason } from '@/store/mutation-permission';
 
-/** Subscribe authoring controls to the same policy enforced at commit time (#5901). */
-export function useMutationDenialReason(modelId?: string | readonly string[]): MutationDenialReason | null {
+/** Subscribe authoring controls to the same policy enforced at commit time (#5901); `data` is the in-place data edit policy. */
+export function useMutationDenialReason(modelId?: string | readonly string[], scope: 'model' | 'data' = 'model'): MutationDenialReason | null {
   return useViewerStore(state => {
-    const permission = typeof modelId === 'string' || modelId === undefined
-      ? mutationPermission(state, modelId) : mutationPermissionForModels(state, modelId);
+    const single = typeof modelId === 'string' || modelId === undefined;
+    const permission = scope === 'data'
+      ? (single ? dataMutationPermission(state, modelId) : dataMutationPermissionForModels(state, modelId))
+      : (single ? mutationPermission(state, modelId) : mutationPermissionForModels(state, modelId));
     return permission.allowed ? null : permission.reason;
   });
 }

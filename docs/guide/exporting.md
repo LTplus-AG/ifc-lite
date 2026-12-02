@@ -481,12 +481,20 @@ UTM zones of WGS 84, ETRS89 and NAD83 and 15 further projected CRSs
 (`scripts/generate-geoparquet-projjson.py`). The `crs` is `null` (unknown,
 never omitted, since an omitted `crs` means WGS 84 lon/lat) when the model is
 not georeferenced, when its CRS is compound or not in metres, or when the code
-has no bundled definition; a warning then says which. `Metadata.json` names
-the resolved code under `footprints.crs` in every case, so a reader can set it
-by hand:
+has no bundled definition; a warning then says which.
+
+`Metadata.json` names the code under `footprints.crs` whenever one was
+resolved, including those last three cases; for a model that is not
+georeferenced it is `null`, since the coordinates are local IFC metres in no
+CRS. Setting that code by hand is only correct when the coordinates are in the
+CRS's own axis unit. That holds for a compound CRS (its horizontal part) and
+for a code without a bundled definition, both written in metres, e.g. EPSG:3035
+or EPSG:2056. With a non-metre map unit the coordinates are in that map unit,
+so they match only a CRS whose axes use the same unit:
 
 ```sql
--- DuckDB, after unzipping model.bos, when the crs is null
+-- DuckDB, after unzipping model.bos, when the crs is null but
+-- footprints.crs is EPSG:3035 and the map unit is a metre
 LOAD spatial;
 SELECT Type, ST_Area(Footprint) AS area,
        ST_SetCRS(Footprint, 'EPSG:3035') AS geom

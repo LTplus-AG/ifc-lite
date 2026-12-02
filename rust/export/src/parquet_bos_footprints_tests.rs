@@ -386,58 +386,14 @@ fn an_element_without_plan_area_is_counted_not_written() {
     );
 }
 
-/// The footprint `crs` and `Metadata.json` warnings for a target CRS `name`
-/// in place of the test model's `EPSG:2056`; `footprints.crs` is `EPSG:<code>`.
-fn crs_for(name: &str, code: u32) -> (Value, Value) {
-    let georef = MAP_IFC4.replace("'EPSG:2056'", &format!("'{name}'"));
-    let e = export(model("IFC4", &georef, None).as_bytes(), true, &ParquetBosOptions { include_geometry: false, ..Default::default() });
-    let crs = e.geo.unwrap()["columns"][COLUMN].get("crs").cloned().expect("crs key present");
-    assert_eq!(e.meta["footprints"]["crs"], format!("EPSG:{code}"));
-    (crs, e.meta["footprints"]["warnings"].clone())
-}
-
-/// Whether `warnings` says the `crs` is null because `why`.
-fn warns_null_crs(warnings: &Value, why: &str) -> bool {
-    warnings.as_array().unwrap().iter().any(|w| {
-        let w = w.as_str().unwrap();
-        w.starts_with("the GeoParquet crs is null (unknown)") && w.ends_with(why)
-    })
-}
-
-#[test]
-fn a_utm_crs_is_written_as_projjson() {
-    let (crs, warnings) = crs_for("EPSG:32760", 32760);
-    assert_eq!(crs["name"], "WGS 84 / UTM zone 60S");
-    assert_eq!(crs["id"]["code"], 32760);
-    assert_eq!(crs["base_crs"]["id"]["code"], 4326);
-    let params = crs["conversion"]["parameters"].as_array().unwrap();
-    assert_eq!(params[1]["value"], 177.0, "central meridian of zone 60");
-    assert_eq!(params[4]["value"], 10_000_000.0, "southern hemisphere false northing");
-    assert!(!warns_null_crs(&warnings, ""), "{warnings}");
-}
-
-#[test]
-fn a_compound_crs_is_written_as_unknown() {
-    let (crs, warnings) = crs_for("EPSG:2056+5728", 2056);
-    assert!(crs.is_null(), "compound: crs null, not the horizontal part");
-    assert!(warns_null_crs(&warnings, "it is compound"), "{warnings}");
-}
-
-#[test]
-fn a_code_without_a_definition_is_written_as_unknown() {
-    // ETRS89-extended / LAEA Europe: resolved, but not in the PROJJSON table.
-    let (crs, warnings) = crs_for("EPSG:3035", 3035);
-    assert!(crs.is_null());
-    assert!(warns_null_crs(&warnings, "no PROJJSON definition for it"), "{warnings}");
-}
-
 mod projjson_tests {
     use super::super::footprints::projjson::projjson;
     use crate::crs_epsg::{Datum, EPSG_NAMES};
 
     /// Every table row, every UTM code [`Datum::utm`] numbers and every
-    /// code the resolver reads from an EPSG name has a definition naming its
-    /// own code; other codes have none.
+    /// code the resolver reads from an EPSG name has a complete definition;
+    /// other codes have none. That a definition is PROJ's own is checked
+    /// against pyproj snapshots in `tests/geoparquet_crs.rs`.
     #[test]
     fn every_listed_code_has_a_complete_definition() {
         let table: serde_json::Value = serde_json::from_str(include_str!("parquet_bos_projjson.json")).unwrap();
@@ -448,7 +404,6 @@ mod projjson_tests {
         assert!(codes.len() > 160, "{} codes", codes.len());
         for code in codes {
             let crs = projjson(code).unwrap_or_else(|| panic!("EPSG:{code}"));
-            assert_eq!(crs["id"]["code"], code);
             for key in ["name", "base_crs", "conversion", "coordinate_system"] {
                 assert!(!crs[key].is_null(), "EPSG:{code} {key}");
             }

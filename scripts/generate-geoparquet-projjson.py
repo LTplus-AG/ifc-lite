@@ -49,7 +49,10 @@ def main():
     bases = {}
     crs = {}
     for code in UTM_BASES:
-        bases[str(code)] = strip(json.loads(pyproj.CRS.from_epsg(code).to_json()))
+        # As a nested `base_crs` writes it: without the top-level `type`.
+        base = json.loads(pyproj.CRS.from_epsg(code).to_json())
+        base.pop("type")
+        bases[str(code)] = strip(base)
     for code in CODES:
         full = json.loads(pyproj.CRS.from_epsg(code).to_json())
         assert full["type"] == "ProjectedCRS", code

@@ -26,6 +26,7 @@ import { getContributionCullConfig } from '../../utils/renderCullConfig.js';
 import { getLodScreenPx } from '../../utils/lodConfig.js';
 import { runGpuUpload } from './gpu-upload-guard';
 import { captureAwaitingLiveFrame, noteLiveFrameSubmitted, registerViewportCapture, viewportCaptureOwnsFrame } from '@/lib/viewport-capture';
+import { isFeatureEnabled } from '@/lib/features';
 import { notifyPhotorealFrame, registerPhotorealHost } from '@/lib/photoreal/photoreal-host';
 import { viewportRenderOptions } from './viewport-render-options';
 import { fieldTelemetry } from '@/lib/perf/fieldTelemetryLoader';
@@ -111,13 +112,13 @@ export function useAnimationLoop(params: UseAnimationLoopParams): void {
     const measurePass = { ...params, renderer };
     let aborted = false;
     const unregisterCapture = registerViewportCapture(renderer, canvas, () => viewportRenderOptions(renderer, params, false));
-    const unregisterPhotoreal = registerPhotorealHost(
+    const unregisterPhotoreal = isFeatureEnabled('view.render') ? registerPhotorealHost(
       renderer,
       () => viewportRenderOptions(renderer, params, false),
       // Cesium composites the model into the globe; Render cannot trace that view.
       // `cesiumEnabled` alone can outlive the georeference (the World control is gone then).
       () => { const s = useViewerStore.getState(); return s.cesiumEnabled && s.cesiumAvailable; },
-    );
+    ) : undefined;
 
     // Contribution culling + LOD (issue #1682): resolved once per session —
     // the knobs are load-time A/B switches, not live settings. Only this loop
@@ -331,7 +332,7 @@ export function useAnimationLoop(params: UseAnimationLoopParams): void {
     return () => {
       aborted = true;
       unregisterCapture();
-      unregisterPhotoreal();
+      unregisterPhotoreal?.();
       if (animationFrameRef.current !== null) {
         cancelAnimationFrame(animationFrameRef.current);
         animationFrameRef.current = null;

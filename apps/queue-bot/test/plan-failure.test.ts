@@ -113,6 +113,17 @@ describe('C-5 flake suspect: rerun once, then decide', () => {
     expect(wait.memory.batches.map((b) => b.id)).toEqual(['b-0001']);
   });
 
+  it('a run being rerun outranks an older run\'s red job of the same name until the rerun shows', () => {
+    // Run 50 (older) has a real failure for REQUIRED[1]; run 100 flaked the same job.
+    const oldReal = run(TIP, [realJob], { runId: 50 });
+    const first = tick(world({ prs: [p1], runs: [oldReal, red(flakeJob)], memory: testing() }));
+    expect(first.actions).toContainEqual({ kind: 'rerunFailed', runId: 100 });
+    const wait = tick(world({ prs: [p1], runs: [oldReal, red(flakeJob)], memory: first.memory, now: T0 + 5_000 }));
+    expect(kinds(wait.actions)).not.toContain('eject');
+    expect(kinds(wait.actions)).not.toContain('rerunFailed');
+    expect(wait.memory.batches.map((b) => b.id)).toEqual(['b-0001']);
+  });
+
   it('two runs failing in one tick: a refused rerun of one keeps the other in flight', () => {
     const flakeB = job(REQUIRED[2], 'failure', { failedStep: 'Run e2e', logExcerpt: 'Error: Test timed out in 5000ms.' });
     const runA = run(TIP, [flakeJob, job(REQUIRED[0], 'success')], { runId: 100 });

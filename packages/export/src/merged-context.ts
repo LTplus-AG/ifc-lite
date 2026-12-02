@@ -51,7 +51,7 @@ export interface WcsSignature {
 }
 
 /** Tolerance for WCS origins (metres) and normalized directions. */
-const WCS_TOLERANCE_M = 1e-6;
+export const WCS_TOLERANCE_M = 1e-6;
 
 /** 0-based attribute index of `IfcGeometricRepresentationSubContext.ParentContext`. */
 const SUBCONTEXT_PARENT_CONTEXT_ATTR = 6;

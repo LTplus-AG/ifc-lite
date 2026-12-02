@@ -227,12 +227,12 @@ export function paletteAvailability(command: SurfaceCommandDefinition, context: 
 }
 
 /** Canonical toggles with known state; do not infer state from command wording. */
-export function paletteToggleState(id: string, s: ViewerState): TranslationKey | undefined {
+export function paletteToggleState(id: string, s: ViewerState, renderActive?: boolean): TranslationKey | undefined {
   if (id === 'vis:structuralGlyphs') return structuralGlyphsVisible(s.typeVisibility,s.structuralViewMode)
     ? 'commandPalette.state.on' : 'commandPalette.state.off';
   if (id === 'view:projection') return s.projectionMode === 'orthographic'
     ? 'shellChrome.mobileToolbar.orthographic' : 'shellChrome.mobileToolbar.perspective';
-  if (id === 'view:render') return photorealActive() ? 'commandPalette.state.on' : 'commandPalette.state.off';
+  if (id === 'view:render') return (renderActive ?? photorealActive()) ? 'commandPalette.state.on' : 'commandPalette.state.off';
   if (id === 'pref:theme') return s.theme === 'dark'
     ? 'settings.general.themeDark' : 'settings.general.themeLight';
   const states: Record<string, boolean> = {

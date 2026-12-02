@@ -171,6 +171,7 @@ export function CommandPalette({ open, onOpenChange, surfaceContext, initialQuer
     extensionHostIsCurrent: () => currentExtensionHost.current === extensionHost,
     canEditInSession,
     cesiumAvailable,
+    renderActive,
     activateRightPanel,
     activateBottomPanel,
     runExport,

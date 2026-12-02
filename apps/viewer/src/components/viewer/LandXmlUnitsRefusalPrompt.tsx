@@ -21,7 +21,8 @@
  * `role="alert"` (via `HudNotice`'s `role` prop) preserves the refusal's
  * immediate announcement, unlike the other two notices' passive `role="status"`.
  */
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { Ruler, X } from 'lucide-react';
 import { useViewerStore } from '@/store';
 import { Button } from '@/components/ui/button';
@@ -43,7 +44,7 @@ export function LandXmlUnitsRefusalPrompt() {
   // arming retry before the user has chosen anything for it. That is exactly
   // the "viewer assumed a unit on your behalf" failure this feature exists to
   // prevent (#5175 review).
-  useEffect(() => { setSelectedUnit(undefined); }, [refusal]);
+  if (useChanged([refusal])) setSelectedUnit(undefined);
 
   if (!refusal) return null;
 

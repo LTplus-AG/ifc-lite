@@ -15,13 +15,14 @@
  * open can edit `XDim` without consulting the script panel.
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { ArrowLeft, ChevronRight, FileBox, Info, Sparkles } from 'lucide-react';
 import { getAttributeNames } from '@ifc-lite/parser';
 import type { EntityRef } from '@ifc-lite/parser';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { IfcAttributeValue, MutablePropertyView } from '@ifc-lite/mutations';
 import { useViewerStore } from '@/store';
+import { useChanged } from '@/hooks/useChanged';
 import { RawStepRow } from './RawStepRow';
 import { extractRawStepTokens, serializeStepToken } from './raw-step-format';
 import { useTranslation } from '@/i18n';
@@ -135,9 +136,7 @@ export function RawStepCard({
   // Reset whenever the root selection changes — drilling stays scoped
   // to a single 3D click, otherwise the UI feels haunted.
   const [navStack, setNavStack] = useState<number[]>([]);
-  useEffect(() => {
-    setNavStack([]);
-  }, [modelId, entityId]);
+  if (useChanged([modelId, entityId])) setNavStack([]);
 
   const currentId = navStack.length > 0 ? navStack[navStack.length - 1] : entityId;
   const isAtRoot = navStack.length === 0;

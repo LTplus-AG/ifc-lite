@@ -15,7 +15,7 @@ import '@/test/setup-dom.js';
 import { act } from 'react';
 import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { advance, cleanup, press, render, waitFor } from '@/test/render.js';
+import { advance, cleanup, press, render, renderCommits, waitFor } from '@/test/render.js';
 import type { Annotation } from '@/store/slices/annotationsSlice';
 import { AnnotationPopover } from './AnnotationPopover.js';
 
@@ -135,4 +135,18 @@ describe('AnnotationPopover dismissal (#5817)', () => {
       boundary.remove();
     }
   });
+});
+
+it('#12305 switching to another pin shows that pin\'s note on the first commit, not the previous draft', () => {
+  const popover = (annotation: Annotation) => <AnnotationPopover annotation={annotation} anchorX={100} anchorY={100}
+    boundaryEl={null} entityType={null} onSave={() => {}} onDelete={() => {}} onClose={() => {}} />;
+  const mode = () => {
+    const editor = document.querySelector<HTMLTextAreaElement>('textarea');
+    return editor ? `editing "${editor.value}"` : 'viewing';
+  };
+  const ui = renderCommits(popover(makeAnnotation({ id: 'empty', note: '' })), mode);
+  assert.equal(mode(), 'editing ""', 'an empty pin opens in edit mode');
+  const commits = ui.rerender(popover(makeAnnotation({ id: 'noted', note: 'Second pin' })));
+  assert.ok(commits.length > 0);
+  assert.deepEqual(commits.filter((shown) => shown !== 'viewing'), [], 'no commit shows the empty pin\'s editor');
 });

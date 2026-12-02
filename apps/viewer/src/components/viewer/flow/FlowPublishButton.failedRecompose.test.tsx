@@ -25,7 +25,7 @@ import { useIfcFederation } from '@/hooks/useIfcFederation';
 import { useIfcLoader } from '@/hooks/useIfcLoader';
 import { dismiss, getToasts } from '@/components/ui/toast-store';
 import { cleanup, click, render, settle, waitFor } from '@/test/render.js';
-import { failPreflightRead, onPreflightRead } from '@/test/preflight-read.js';
+import { editAtPreflightRead, failPreflightRead } from '@/test/preflight-read.js';
 import { dataMutationPermission } from '@/store/mutation-permission';
 import { getOrCreateMutationView } from '@/sdk/adapters/mutation-view';
 import { pendingCompositionMutations } from '@/lib/layers/pending';
@@ -119,11 +119,7 @@ it('#12340 an edit made while Publish recomposes is refused, not dropped with th
   const modelId = await publishableRun();
   const wall = useViewerStore.getState().layerStackPathToId!.get('wall-guid-1')!;
   getOrCreateMutationView(useViewerStore, modelId); // as the property editor does before its first edit
-  const seen: { late?: unknown; permission?: ReturnType<typeof dataMutationPermission> } = {};
-  onPreflightRead(t, () => {
-    seen.late = useViewerStore.getState().setProperty(modelId, wall, 'Pset_FireSafety', 'FireRating', 'REI120');
-    seen.permission = dataMutationPermission(useViewerStore.getState(), modelId);
-  });
+  const seen = editAtPreflightRead(t, modelId, wall);
   pressPublish();
   await waitFor(() => publishedToasts().length > 0, 'the success toast');
 

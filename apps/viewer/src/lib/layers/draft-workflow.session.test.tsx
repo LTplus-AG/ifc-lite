@@ -22,7 +22,7 @@ import { useViewerStore } from '@/store';
 import { startWorkflowRun } from '@/lib/flow/run-session';
 import { useIfcFederation } from '@/hooks/useIfcFederation';
 import { useIfcLoader } from '@/hooks/useIfcLoader';
-import { failPreflightRead, onPreflightRead } from '@/test/preflight-read.js';
+import { editAtPreflightRead, failPreflightRead, onPreflightRead } from '@/test/preflight-read.js';
 import { dataMutationPermission } from '@/store/mutation-permission';
 import { getOrCreateMutationView } from '@/sdk/adapters/mutation-view';
 import { pendingCompositionMutations } from './pending.js';
@@ -140,6 +140,7 @@ it('#12335 a viewer draft whose recomposition fails keeps its pending edits', as
   assert.equal(useViewerStore.getState().undoStacks.get(modelId)?.length, 1, 'the pending edit survives the failed recomposition');
 });
 
+const LATE_FIRE = 'bsi::ifc::v5a::Pset_FireSafety::FireRating';
 /** #12340: composes a base whose wall can take a native edit, and seeds one pending edit on it. */
 async function composedWallWithPendingEdit(): Promise<{ modelId: string; wall: number }> {
   const base = { header: { id: 'base-layer', ifcxVersion: 'ifcx_alpha', dataVersion: '1.0.0', author: 't', timestamp: '' }, imports: [], schemas: {},
@@ -152,21 +153,10 @@ async function composedWallWithPendingEdit(): Promise<{ modelId: string; wall: n
   assert.ok(useViewerStore.getState().setProperty(modelId, wall, 'Pset_FireSafety', 'FireRating', 'REI90'), 'precondition: the wall takes a native edit');
   return { modelId, wall };
 }
-const LATE_FIRE = 'bsi::ifc::v5a::Pset_FireSafety::FireRating';
-
-/** Records a native edit at loadFile's preflight read, while the publish's recomposition runs. */
-function editDuringRecomposition(t: TestContext, modelId: string, wall: number) {
-  const seen: { late?: unknown; permission?: ReturnType<typeof dataMutationPermission> } = {};
-  onPreflightRead(t, () => {
-    seen.late = useViewerStore.getState().setProperty(modelId, wall, 'Pset_FireSafety', 'FireRating', 'REI120');
-    seen.permission = dataMutationPermission(useViewerStore.getState(), modelId);
-  });
-  return seen;
-}
 
 it('#12340 a viewer draft refuses an edit made while its recomposition runs, instead of dropping it', async (t: TestContext) => {
   const { modelId, wall } = await composedWallWithPendingEdit();
-  const seen = editDuringRecomposition(t, modelId, wall);
+  const seen = editAtPreflightRead(t, modelId, wall);
 
   const outcome = await act(async () => publishLocalLayerDraft('viewer', 'fire pass', 'alice', { addIfcxOverlays: hookApi!.addIfcxOverlays }));
   assert.equal(outcome.state, 'completed');
@@ -190,7 +180,7 @@ it('#12340 a session draft refuses an edit made while its recomposition runs', a
   const baseline = session.captureDocState();
   setAttribute(session.doc, 'wall-guid-1', LATE_FIRE, 'REI90');
   useViewerStore.setState({ collabSession: session, collabDraftBaseline: baseline, collabPeers: [], collabPeersSinceBaseline: false } as never);
-  const seen = editDuringRecomposition(t, modelId, wall);
+  const seen = editAtPreflightRead(t, modelId, wall);
 
   const outcome = await act(async () => publishLocalLayerDraft('session', 'fire pass', 'alice', { addIfcxOverlays: hookApi!.addIfcxOverlays }));
   assert.equal(outcome.state, 'completed');

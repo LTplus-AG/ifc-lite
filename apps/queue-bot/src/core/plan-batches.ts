@@ -37,6 +37,22 @@ export function isPassing(conclusion: JobState['conclusion']): boolean {
  */
 const FAILING = new Set(['failure', 'timed_out', 'cancelled', 'skipped']);
 
+/**
+ * A job as the planner judges it. GitHub's jobs API can report a job as
+ * `in_progress` with a conclusion and `completed_at` set, for over an hour,
+ * while its run is `completed` (live sandbox, run 46712379857: an exit-137
+ * job). A job is therefore finished once it has a conclusion OR its run is
+ * completed; a job left without a conclusion in a completed run never got a
+ * result and counts as `cancelled` (classify: infra unless a step failed).
+ * Returns null while the job is still going.
+ */
+export function settledJob(job: JobState, run: RunState): JobState | null {
+  if (job.status === 'completed' && job.conclusion !== null) return job;
+  if (job.conclusion !== null) return { ...job, status: 'completed' };
+  if (run.status === 'completed') return { ...job, status: 'completed', conclusion: 'cancelled' };
+  return null;
+}
+
 /** Evaluates the required checks on a batch tip. The latest attempt of each job wins. */
 export function evaluateRuns(refSha: string, runs: readonly RunState[], required: readonly string[]): BatchResult {
   const latest = new Map<string, { job: JobState; run: RunState }>();
@@ -55,15 +71,16 @@ export function evaluateRuns(refSha: string, runs: readonly RunState[], required
   let pending = false;
   for (const name of required) {
     const hit = latest.get(name);
-    if (!hit || hit.job.status !== 'completed' || hit.job.conclusion === null) {
+    const job = hit ? settledJob(hit.job, hit.run) : null;
+    if (!hit || !job || job.conclusion === null) {
       pending = true;
       continue;
     }
-    if (FAILING.has(hit.job.conclusion)) {
-      failed.push(hit.job);
+    if (FAILING.has(job.conclusion)) {
+      failed.push(job);
       runId = hit.run.runId;
       failedRuns.set(hit.run.runId, hit.run.attempt);
-    } else if (!PASSING.has(hit.job.conclusion)) {
+    } else if (!PASSING.has(job.conclusion)) {
       pending = true;
     }
   }

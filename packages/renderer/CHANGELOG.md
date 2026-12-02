@@ -1,5 +1,44 @@
 # @ifc-lite/renderer
 
+## 8.0.1
+
+### Patch Changes
+
+- [#12284](https://github.com/LTplus-AG/ifc-lite/pull/12284) [`37b1b19`](https://github.com/LTplus-AG/ifc-lite/commit/37b1b19008d5d8bc7c5d9b960278f685610705f1) Thanks [@louistrue](https://github.com/louistrue)! - `@ifc-lite/data` now exports the one way to yield to the event loop:
+  `yieldForPaint()` (a `setTimeout(0)` timer while the tab is visible or there
+  is no document, `yieldToTask` while hidden), `yieldToEventLoop()`
+  (`scheduler.yield()` where available, else a MessageChannel task or the
+  fallback passed in), `yieldToTask()` (a MessageChannel task
+  that lets queued React renders run first) and `yieldToTimer()` (a plain
+  `setTimeout(0)`, for steps that must run after a queued timer). The local
+  copies and inline `setTimeout(0)` yields across these packages now call them.
+  
+  Yields that used `setTimeout(0)` and now call `yieldForPaint` behave as before
+  in a visible tab, in Node and in workers, but no longer slow to one yield per
+  second in a hidden tab. The clash kernel and the viewer's model-open check keep
+  a plain timer (`yieldToTimer`) because they depend on timer order, so their
+  hidden-tab pace is unchanged. The native geometry stream and
+  `buildSpatialIndexAsync` keep their exact previous yields (the stream still
+  falls back to a timer where `scheduler.yield` is missing, as in WebKit Tauri
+  shells). The native Tauri bridge no longer leaks a MessagePort per yield.
+  `@ifc-lite/rules`' `yieldToEventLoop` export is now a re-export of the shared
+  helper; in Node it uses a MessageChannel instead of `setImmediate`.
+
+- [#12210](https://github.com/LTplus-AG/ifc-lite/pull/12210) [`8dc74db`](https://github.com/LTplus-AG/ifc-lite/commit/8dc74db949f8f0f499a5624caa7104e856daa763) Thanks [@louistrue](https://github.com/louistrue)! - Released-scene device recovery now reads the instanced membership to restore after the replacement GPU device initializes, so a template removal or reshape in that window is applied and a removed model is no longer restaged. A `clear()` in that window fails the attempt. A `clear()` while the recovery module loads now re-checks whether the scene is still released, so the backing is no longer replayed onto the new content.
+
+- [#12259](https://github.com/LTplus-AG/ifc-lite/pull/12259) [`1f1c5fe`](https://github.com/LTplus-AG/ifc-lite/commit/1f1c5fe54cb1456d2c82e221185182ad2bb353ea) Thanks [@louistrue](https://github.com/louistrue)! - Released-scene device recovery ([#10264](https://github.com/LTplus-AG/ifc-lite/issues/10264)) fixes, deferred from [#12210](https://github.com/LTplus-AG/ifc-lite/issues/12210):
+  
+  - A retry after a failed attempt no longer reports `ok` with nothing drawn. The failed attempt's reset left the scene with no CPU geometry, so the retry took the ordinary restore on an empty scene. Until a recovery succeeds or `clear()` brings new content, the scene now reports `cpu-geometry-released`: the retry rebuilds through the registered `ReleasedSceneRebuild`, or is refused without one.
+  - A successful released recovery whose rebuild replayed no flat geometry (instancing only) leaves the scene released. It used to be marked as holding CPU geometry, so the next loss took the ordinary restore of vertex-less templates.
+  - Instanced templates added while the replacement device initializes are passed to the rebuild in `instancedModelIndices` instead of being dropped by the reset.
+  - With GPU-driven instancing, a released recovery now frees the restaged templates' CPU arrays in the instance pool too, as `releaseGeometryData()` does.
+
+- [#12188](https://github.com/LTplus-AG/ifc-lite/pull/12188) [`049e59f`](https://github.com/LTplus-AG/ifc-lite/commit/049e59f01dfbba85e56e0f52dcc9ae009e4ad6c6) Thanks [@louistrue](https://github.com/louistrue)! - Gaussian splats are now sorted back to front by distance from the camera, as KHR_gaussian_splatting's `cameraDistance` sorting method specifies. They were sorted by projected depth, which orders splats near the edge of a wide field of view differently.
+- Updated dependencies [[`1266f4d`](https://github.com/LTplus-AG/ifc-lite/commit/1266f4dbd392ba7a5f374d3ae6d2c82497fe37a6), [`37b1b19`](https://github.com/LTplus-AG/ifc-lite/commit/37b1b19008d5d8bc7c5d9b960278f685610705f1)]:
+  - @ifc-lite/geometry@9.1.0
+  - @ifc-lite/data@7.2.0
+  - @ifc-lite/spatial@1.16.1
+
 ## 8.0.0
 
 ### Major Changes

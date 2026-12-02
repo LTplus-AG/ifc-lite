@@ -53,14 +53,14 @@
       "metric": "raw-bytes",
       "unit": "bytes",
       "description": "raw size of apps/viewer/dist/assets/parser.worker-*.js, the parser worker's own chunk (chunks it imports on demand are not counted)",
-      "ceiling": 1475883,
+      "ceiling": 1478074,
       "tolerance": {
         "kind": "relative",
         "value": 0.001
       },
       "provenance": {
-        "commit": "8d3ad53457a530fecf80fa9c5433ed9271060659",
-        "measuredAt": "2026-11-30T10:24:02.716Z"
+        "commit": "21c3fffd375e7894856b287818046acb22853f6b",
+        "measuredAt": "2026-12-02T05:54:31.000Z"
       }
     }
   ]

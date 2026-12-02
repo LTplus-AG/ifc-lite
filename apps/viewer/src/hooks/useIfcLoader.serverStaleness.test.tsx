@@ -310,6 +310,8 @@ it('a server URL set at runtime takes the upload of a locally opened IFC too', a
     assert.equal(engineInits, 0);
 
     setProcessingServerUrl('');
+    // Nothing to reopen when the local sentinel fails this load (#12218 reopens a replaced scene).
+    useViewerStore.getState().clearAllModels();
     await act(async () => { await api!.loadFile(file('no-server.ifc')); });
     assert.deepEqual(servers, ['/runtime-processor'], 'with no server URL the build flag alone uploads nothing');
     assert.equal(engineInits, 1, 'the file is processed locally');

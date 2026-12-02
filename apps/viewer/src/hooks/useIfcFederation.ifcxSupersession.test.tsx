@@ -398,3 +398,48 @@ for (const entry of ['loadFederatedIfcx', 'addIfcxOverlays'] as const) it(`#1221
   assert.deepEqual([...useViewerStore.getState().models.keys()], before, 'the scene was not replaced while the workflow runs');
   assert.equal(useViewerStore.getState().lastLoadRetry, null);
 });
+
+it('#12217 review: Retry of a guarded stack that failed before loadFile committed keeps the guard', async (t) => {
+  useViewerStore.getState().addModel(fixtureModel('keep'));
+  let guardCalls = 0;
+  const guard = () => { guardCalls += 1; };
+  // loadFile's preflight head read (a Blob slice) fails: the scene is untouched, so the guard still applies.
+  let failed = false;
+  const realArrayBuffer = Blob.prototype.arrayBuffer;
+  t.mock.method(Blob.prototype, 'arrayBuffer', async function (this: Blob) {
+    if (!failed && !(this instanceof File)) { failed = true; throw new DOMException('gone', 'NotReadableError'); }
+    return realArrayBuffer.call(this);
+  });
+  await act(async () => hookApi!.loadFederatedIfcx([ifcxFile('base.ifcx')], guard));
+  assert.ok(failed && useViewerStore.getState().error, 'precondition: the preflight read failed with a card');
+  assert.deepEqual([...useViewerStore.getState().models.keys()], ['keep']);
+  const before = guardCalls;
+  const retry = useViewerStore.getState().lastLoadRetry;
+  assert.ok(retry);
+
+  act(() => useViewerStore.getState().setError(null));
+  await act(async () => { retry(); });
+  await waitFor(() => guardCalls > before, 'the Retry ran the caller\'s guard');
+});
+
+it('#12217 review: a workflow refusal at commit during an overlay add\'s Retry offers no further Retry', async (t) => {
+  await act(async () => hookApi!.loadFederatedIfcx([ifcxFile('base.ifcx')]));
+  const badOverlay = new File(['{ not json'], 'overlay.ifcx', { type: 'application/json' });
+  await act(async () => hookApi!.addIfcxOverlays([badOverlay]));
+  const retry = useViewerStore.getState().lastLoadRetry;
+  assert.ok(retry, 'precondition: the failed recomposition offers Retry');
+  // The workflow starts during the Retry's preflight read, after loadFile's entry check passed.
+  const { startWorkflowRun } = await import('@/lib/flow/run-session');
+  let started = false;
+  const realArrayBuffer = Blob.prototype.arrayBuffer;
+  t.mock.method(Blob.prototype, 'arrayBuffer', async function (this: Blob) {
+    if (!started && !(this instanceof File)) { started = true; const run = startWorkflowRun(); cleanups.push(() => run.release()); }
+    return realArrayBuffer.call(this);
+  });
+
+  act(() => useViewerStore.getState().setError(null));
+  await act(async () => { retry(); });
+  await waitFor(() => /workflow is running/.test(useViewerStore.getState().error ?? ''), 'the Retry was refused at commit');
+  assert.ok(started);
+  await waitFor(() => useViewerStore.getState().lastLoadRetry === null, 'a refusal at commit offers no Retry');
+});

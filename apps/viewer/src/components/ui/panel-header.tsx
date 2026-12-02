@@ -33,6 +33,7 @@ import { IconButton } from './icon-button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './dropdown-menu';
 import { useTourStore } from '@/lib/tours/tour-store';
 import { getTour } from '@/lib/tours/registry';
+import { useHostShowsPanelTitle } from './panel-host-header';
 
 export interface PanelHeaderAction {
   /** Stable key; also `data-panel-action` on the rendered control. */
@@ -81,6 +82,12 @@ export function PanelHeader({
   icon, title, meta, actions = [], leading, onClose, closeLabel, untitled = false, className,
 }: PanelHeaderProps) {
   const { t } = useTranslation();
+  // Inside the bottom dock or the phone sheet the host already shows the
+  // title and Close (its tab or sheet header), so the panel keeps only its
+  // actions, right-aligned in the same row, and shows nothing if it has none.
+  const hosted = useHostShowsPanelTitle();
+  const titled = !untitled && !hosted;
+  const closable = Boolean(onClose) && !hosted;
   const tourAnchor = useTourStore((s) => (
     !s.tourId || s.status === 'idle' ? null : getTour(s.tourId)?.steps[s.stepIndex]?.anchor ?? null
   ));
@@ -88,10 +95,12 @@ export function PanelHeader({
   const toured = tourAnchor ? listed.find((action) => action.data?.['data-tour'] === tourAnchor) : undefined;
   const present = toured ? [toured, ...listed.filter((action) => action !== toured)] : listed;
   const budget = Math.max(0, MAX_INLINE - (leading ? 1 : 0));
-  const inlineCount = useInlineCount(budget, present.length, Boolean(onClose), title);
+  const inlineCount = useInlineCount(budget, present.length, closable, title);
   const inlineShown = toured ? Math.max(inlineCount.count, Math.min(1, budget)) : inlineCount.count;
   const inline = present.slice(0, inlineShown);
   const overflow = present.slice(inlineShown);
+
+  if (hosted && !leading && !meta && present.length === 0) return null;
 
   return (
     <div
@@ -99,13 +108,15 @@ export function PanelHeader({
       data-panel-header=""
       className={cn('flex h-10 shrink-0 items-center gap-2 border-b border-border px-3', className)}
     >
-      {!untitled && (
+      {titled && (
         <div ref={inlineCount.titleGroupRef} className="flex min-w-0 flex-1 items-center gap-2">
           {icon && <span aria-hidden="true" className="flex shrink-0 text-muted-foreground [&>svg]:h-4 [&>svg]:w-4">{icon}</span>}
-          <h2 className="min-w-0 truncate text-sm font-semibold" title={title}>{title}</h2>
+          <h2 className="min-w-0 truncate font-mono text-xs" title={title}>{title}</h2>
           {meta && <span className="flex shrink-0 items-center">{meta}</span>}
         </div>
       )}
+      {/* Hosted, the title goes but its data (a result count) stays. */}
+      {hosted && meta && <span className="flex min-w-0 items-center">{meta}</span>}
       <div ref={inlineCount.actionsRef} className="ml-auto flex shrink-0 items-center gap-1">
         {leading}
         {inline.map((action) => (
@@ -124,7 +135,7 @@ export function PanelHeader({
           </IconButton>
         ))}
         {overflow.length > 0 && <PanelHeaderOverflow actions={overflow} label={t('panelHeader.moreActions')} />}
-        {onClose && (
+        {closable && (
           <IconButton label={closeLabel ?? t('panelHeader.close')} size="icon-xs" onClick={onClose} data-panel-close="">
             <X />
           </IconButton>

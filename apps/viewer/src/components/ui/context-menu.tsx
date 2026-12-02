@@ -24,7 +24,7 @@ export const ContextMenuSub = Primitive.Sub;
  * its last items unreachable.
  */
 const MENU_BODY =
-  'z-50 max-h-[var(--radix-context-menu-content-available-height)] overflow-x-hidden overflow-y-auto rounded-lg border bg-popover py-1 shadow-lg outline-none';
+  'z-50 max-h-[var(--radix-context-menu-content-available-height)] overflow-x-hidden overflow-y-auto border border-line-strong bg-popover py-1 outline-none';
 
 export const ContextMenuContent = React.forwardRef<
   React.ElementRef<typeof Primitive.Content>,

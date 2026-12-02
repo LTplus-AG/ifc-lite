@@ -60,10 +60,10 @@ afterEach(() => {
   host = null;
 });
 
-/** Amber highlight ring is the same class PropertySetCard applies to `isFocused` rows. */
+/** The 2 px ink focus ring is the same class PropertySetCard applies to `isFocused` rows. */
 function highlightedKeys(container: HTMLElement): string[] {
   return Array.from(container.querySelectorAll('[data-prop-key]'))
-    .filter((el) => el.className.includes('ring-amber-400'))
+    .filter((el) => el.className.includes('ring-foreground'))
     .map((el) => el.getAttribute('data-prop-key')!);
 }
 

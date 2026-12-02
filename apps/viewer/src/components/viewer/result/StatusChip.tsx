@@ -15,7 +15,7 @@
 import type { ComponentType } from 'react';
 import {
   AlertTriangle, Ban, CheckCircle2, CircleDashed, CircleMinus, Clock, FilePen, HelpCircle, PauseCircle,
-  ShieldAlert, Sparkles, XCircle,
+  CircleDot, ShieldAlert, XCircle,
 } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';
 import { cn } from '@/lib/utils';
@@ -26,7 +26,7 @@ export type ResultStatus =
   | 'queued' | 'uncertain' | 'blocked' | 'unsupported'
   | 'draft' | 'ready' | 'applying' | 'applied';
 
-type Tone = 'neutral' | 'progress' | 'good' | 'warn' | 'bad';
+type Tone = 'neutral' | 'progress' | 'ready' | 'good' | 'warn' | 'bad';
 
 /** `null`: the shared spinner (running work). */
 const STATUS: Record<ResultStatus, { labelKey: TranslationKey; icon: ComponentType<{ className?: string }> | null; tone: Tone }> = {
@@ -42,17 +42,24 @@ const STATUS: Record<ResultStatus, { labelKey: TranslationKey; icon: ComponentTy
   blocked: { labelKey: 'resultStatus.blocked', icon: ShieldAlert, tone: 'bad' },
   unsupported: { labelKey: 'resultStatus.unsupported', icon: Ban, tone: 'neutral' },
   draft: { labelKey: 'resultStatus.draft', icon: FilePen, tone: 'neutral' },
-  ready: { labelKey: 'resultStatus.ready', icon: Sparkles, tone: 'progress' },
+  ready: { labelKey: 'resultStatus.ready', icon: CircleDot, tone: 'ready' },
   applying: { labelKey: 'resultStatus.applying', icon: null, tone: 'progress' },
   applied: { labelKey: 'resultStatus.applied', icon: CheckCircle2, tone: 'good' },
 };
 
+/** IFClite chips: status reads from fill, pattern and the word, never hue.
+ *  Failed is solid ink, passed an outline, in progress hatched, ready (to
+ *  apply) a dashed ink outline, a warning a solid ink outline; neutral states
+ *  (queued, cancelled, a draft) have no frame at all, only the muted word.
+ *  Every tone differs from every other in its frame, fill or pattern, not
+ *  only in the colour of its word. */
 const TONE: Record<Tone, string> = {
-  neutral: 'border-border text-muted-foreground',
-  progress: 'border-primary/40 text-primary',
-  good: 'border-green-600/40 text-green-700 dark:text-green-400',
-  warn: 'border-amber-500/50 text-amber-700 dark:text-amber-400',
-  bad: 'border-destructive/50 text-destructive',
+  neutral: 'border-transparent text-muted-foreground',
+  progress: 'status-hatch border-line-strong bg-background text-foreground',
+  ready: 'border-dashed border-foreground text-foreground',
+  good: 'border-line-strong text-foreground',
+  warn: 'border-foreground text-foreground',
+  bad: 'border-foreground bg-foreground text-background',
 };
 
 export function StatusChip({ status, className }: { status: ResultStatus; className?: string }) {
@@ -61,7 +68,7 @@ export function StatusChip({ status, className }: { status: ResultStatus; classN
   return (
     <span
       data-status={status}
-      className={cn('inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-px text-2xs font-medium', TONE[tone], className)}
+      className={cn('inline-flex shrink-0 items-center gap-1 border px-1.5 py-px font-mono text-2xs', TONE[tone], className)}
     >
       {Icon ? <Icon className="h-3 w-3" aria-hidden="true" /> : <Spinner size="xs" />}
       {t(labelKey)}

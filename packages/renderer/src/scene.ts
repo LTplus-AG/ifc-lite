@@ -387,7 +387,8 @@ export class Scene {
 
   prepareDeviceRecovery(): SceneDeviceRecoveryPreparation {
     this.snapshots.onDeviceLost(); this.compact?.onDeviceLost(); this.keyedInstancing.seal(this as unknown as InstanceUploadHost);
-    if (this.isGeometryDataReleased()) return { ok: false, reason: 'cpu-geometry-released' }; // includes content awaiting a released rebuild
+    // Content awaiting a released rebuild has no CPU piece, even after a reshape cleared the flag.
+    if (this.releasedMembership?.awaitsRebuild(this)) return { ok: false, reason: 'cpu-geometry-released' };
     return prepareSceneDeviceRecovery(this as unknown as SceneRecoveryHost);
   }
   discardGpuResourcesForRecovery(): void { this.keyedInstancing.seal(this as unknown as InstanceUploadHost); discardSceneGpuResourcesForRecovery(this as unknown as SceneRecoveryHost); this.bumpPickGeometryRevision(); this.fragmentPieces.retainOnly(this.streamingFragments); this.streamWork.clear(); /* its fragments are gone */ }
@@ -2292,8 +2293,9 @@ export class Scene {
    * Whether JS geometry data has been released (GPU-resident mode).
    */
   isGeometryDataReleased(): boolean {
-    // A released recovery's reset (and any reshape since) clears the flag, but content awaiting its rebuild has no CPU piece (#12259).
-    return this.geometryReleased || this.releasedMembership?.awaitsRebuild(this) === true;
+    // A released recovery's reset, and any reshape since, clears the flag: content awaiting its rebuild
+    // still reads released until a CPU mesh is added back (#12259).
+    return this.geometryReleased || (this.meshDataMap.size === 0 && this.releasedMembership?.awaitsRebuild(this) === true);
   }
 
   /**

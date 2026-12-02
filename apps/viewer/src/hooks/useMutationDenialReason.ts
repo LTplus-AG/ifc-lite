@@ -5,13 +5,16 @@
 import { useViewerStore } from '@/store';
 import { dataMutationPermission, dataMutationPermissionForModels, mutationPermission, mutationPermissionForModels, type MutationDenialReason } from '@/store/mutation-permission';
 
+const POLICY = {
+  model: [mutationPermission, mutationPermissionForModels],
+  data: [dataMutationPermission, dataMutationPermissionForModels],
+} as const;
+
 /** Subscribe authoring controls to the same policy enforced at commit time (#5901); `data` is the in-place data edit policy. */
 export function useMutationDenialReason(modelId?: string | readonly string[], scope: 'model' | 'data' = 'model'): MutationDenialReason | null {
   return useViewerStore(state => {
-    const single = typeof modelId === 'string' || modelId === undefined;
-    const permission = scope === 'data'
-      ? (single ? dataMutationPermission(state, modelId) : dataMutationPermissionForModels(state, modelId))
-      : (single ? mutationPermission(state, modelId) : mutationPermissionForModels(state, modelId));
+    const [one, many] = POLICY[scope];
+    const permission = typeof modelId === 'string' || modelId === undefined ? one(state, modelId) : many(state, modelId);
     return permission.allowed ? null : permission.reason;
   });
 }

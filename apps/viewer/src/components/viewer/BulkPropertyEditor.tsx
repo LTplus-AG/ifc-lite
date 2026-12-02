@@ -83,8 +83,6 @@ export function BulkPropertyEditor(props: ToolDialogProps) {
   const { t, locale, revision } = useTranslation();
   const models = useViewerStore(s => s.models);
   const mutationViews = useViewerStore((s) => s.mutationViews);
-  // The engine writes directly to a mutation view, so its live callback and
-  // the Execute affordance both consult the same viewer permission policy.
   // Also get legacy single-model state for backward compatibility
   const legacyIfcDataStore = useViewerStore((s) => s.ifcDataStore);
   const legacyGeometryResult = useViewerStore((s) => s.geometryResult);
@@ -94,9 +92,11 @@ export function BulkPropertyEditor(props: ToolDialogProps) {
   const [selectedModelId, setSelectedModelId] = useState<string>('');
   const [targetSource, setTargetSource] = useBulkTargetSource(open);
   const targetGroups = useBulkTargets(open, targetSource, models);
-  // Read reactively: a transient gate (a layer publish, #12340) clears without another change to the model.
-  const editDenialReason = useMutationDenialReason(targetSource === 'query' ? [selectedModelId] : [...targetGroups.keys()], 'data') ?? undefined;
-  const canEditInSession = editDenialReason === undefined;
+  // The engine writes directly to a mutation view, so its live callback and the Execute affordance
+  // both consult the same viewer permission policy. Read reactively: a transient gate (a layer
+  // publish, #12340) clears without another change to the model.
+  const editDenialReason = useMutationDenialReason(targetSource === 'query' ? [selectedModelId] : [...targetGroups.keys()], 'data');
+  const canEditInSession = editDenialReason === null;
   const denialId = useId();
 
   const [queryFilterState, setQueryFilterState] = useState<FilterGroupEditorState>({

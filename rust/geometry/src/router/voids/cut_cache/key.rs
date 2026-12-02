@@ -73,14 +73,13 @@ pub(super) fn host_key(decoder: &mut EntityDecoder, hasher: &mut Hasher, host_id
     }
     let host_placement = host.get_ref(slot::IfcProduct::OBJECT_PLACEMENT.index())?;
     let shape = product_shape_id(&host)?;
-    let mut sigs = Vec::with_capacity(openings.len());
-    for &opening in openings {
-        sigs.push(opening_signature(decoder, hasher, opening, host_placement)?);
-    }
     let mut key = fold_bytes(fold(0, KEY_TAG), host.ifc_type.to_string().as_bytes());
     key = fold_u128(key, hasher.signature(decoder, shape));
-    key = fold(key, sigs.len() as u64);
-    Some(sigs.into_iter().fold(key, fold_u128))
+    key = fold(key, openings.len() as u64);
+    for &opening in openings {
+        key = fold_u128(key, opening_signature(decoder, hasher, opening, host_placement)?);
+    }
+    Some(key)
 }
 
 fn opening_signature(decoder: &mut EntityDecoder, hasher: &mut Hasher, id: u32, host_placement: u32)

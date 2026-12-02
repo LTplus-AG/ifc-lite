@@ -88,6 +88,9 @@ struct Computed<T> {
     shape: Option<u32>,
     /// The cut emptied the host: copies are consumed too.
     consumed: bool,
+    /// The cut has a vertex far from the RTC origin (`map::is_far`): copies
+    /// are cut afresh rather than handed its rounding.
+    far: bool,
     /// The router settings the cut was computed under.
     frame: Frame,
 }
@@ -100,6 +103,7 @@ struct Frame {
     rtc: (f64, f64, f64),
     quality: crate::TessellationQuality,
     local_frame: bool,
+    skip_small_cuts: bool,
 }
 
 enum State<T> {
@@ -202,6 +206,7 @@ pub(crate) trait CutOutput: Clone + Send + Sync + Sized {
         void_index: &FxHashMap<u32, Vec<u32>>) -> Result<Self>;
     /// The item ids that must be paired with a copy's (none for frame parts).
     fn item_ids(&self) -> Vec<u32>;
+    fn meshes(&self) -> impl Iterator<Item = &Mesh>;
     fn moved(&self, map: &RigidMap, ids: &FxHashMap<u32, u32>) -> Option<Self>;
 }
 
@@ -222,6 +227,10 @@ impl CutOutput for StyledParts {
             .collect()
     }
 
+    fn meshes(&self) -> impl Iterator<Item = &Mesh> {
+        self.parts.iter().map(|part| &part.sub.mesh)
+    }
+
     fn moved(&self, map: &RigidMap, ids: &FxHashMap<u32, u32>) -> Option<Self> {
         map::move_styled_parts(self, map, ids)
     }
@@ -239,6 +248,10 @@ impl CutOutput for Vec<Mesh> {
 
     fn item_ids(&self) -> Vec<u32> {
         Vec::new()
+    }
+
+    fn meshes(&self) -> impl Iterator<Item = &Mesh> {
+        self.iter()
     }
 
     fn moved(&self, map: &RigidMap, _ids: &FxHashMap<u32, u32>) -> Option<Self> {
@@ -265,7 +278,12 @@ impl GeometryRouter {
     }
 
     fn cut_frame(&self) -> Frame {
-        Frame { rtc: self.rtc_offset(), quality: self.tessellation_quality(), local_frame: self.local_frame_enabled() }
+        Frame {
+            rtc: self.rtc_offset(),
+            quality: self.tessellation_quality(),
+            local_frame: self.local_frame_enabled(),
+            skip_small_cuts: self.skip_small_cuts(),
+        }
     }
 
     /// `element`'s voided output through the cut cache, or `None` to take the
@@ -326,12 +344,14 @@ impl GeometryRouter {
     fn capture<T: CutOutput>(&self, result: &Result<T>, rep: &DecodedEntity, decoder: &mut EntityDecoder)
         -> Option<Arc<Computed<T>>> {
         let output = result.as_ref().ok()?.clone();
+        let far = output.meshes().any(map::is_far);
         let placement = self.resolve_object_placement(rep, decoder).ok().filter(|p| p.is_placed())?;
         Some(Arc::new(Computed {
             output,
             placement: placement.transform,
             shape: crate::representation::structural::product_shape_id(rep),
             consumed: self.host_consumed_by_void(rep.id),
+            far,
             frame: self.cut_frame(),
         }))
     }
@@ -342,7 +362,7 @@ impl GeometryRouter {
         -> Option<T> {
         let moved = self.resolve_object_placement(element, decoder)
             .ok()
-            .filter(|p| p.is_placed())
+            .filter(|p| p.is_placed() && !computed.far)
             .and_then(|placement| {
                 RigidMap::between(&computed.placement, &placement.transform, self.rtc_offset(), self.local_frame_enabled())
             })

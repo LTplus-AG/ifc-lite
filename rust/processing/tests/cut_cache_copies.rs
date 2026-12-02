@@ -158,6 +158,22 @@ fn nearest(from: &[[f64; 3]], to: &[[f64; 3]]) -> f64 {
         .fold(0.0, f64::max)
 }
 
+/// `cached` (cache on) against `fresh` (cache off) for element `id`: the same
+/// mesh count and attributes, vertex sets within `gap` metres of each other,
+/// area and volume within 1e-6 relative.
+fn assert_matches_fresh(id: u32, fresh: &[MeshData], cached: &[MeshData], gap: f64) {
+    assert_eq!(fresh.len(), cached.len(), "#{id}: mesh count");
+    for (x, y) in fresh.iter().zip(cached) {
+        assert_eq!((x.color, x.geometry_item_id), (y.color, y.geometry_item_id), "#{id}: attributes");
+    }
+    let (wa, wb) = (world(fresh), world(cached));
+    let apart = nearest(&wa, &wb).max(nearest(&wb, &wa));
+    assert!(apart <= gap, "#{id}: vertex sets {apart:e} m apart");
+    let ((area_a, volume_a), (area_b, volume_b)) = (area_volume(fresh), area_volume(cached));
+    assert!((area_a - area_b).abs() <= 1e-6 * area_a, "#{id}: area {area_a} vs {area_b}");
+    assert!((volume_a - volume_b).abs() <= 1e-6 * volume_a, "#{id}: volume {volume_a} vs {volume_b}");
+}
+
 #[test]
 fn copies_of_a_voided_plate_match_their_fresh_cuts() {
     let _switch = SWITCH.lock().unwrap_or_else(|e| e.into_inner());
@@ -185,20 +201,11 @@ fn copies_of_a_voided_plate_match_their_fresh_cuts() {
     let (rep_area, rep_volume) = area_volume(a);
     // 2 x 0.3 x 0.2 minus a 0.2 x 0.1 x 0.2 hole.
     assert!((rep_volume - (0.12 - 0.004)).abs() < 1e-4, "the representative is cut: {rep_volume}");
-    for id in &PLATES[1..] {
-        let (a, b) = (&fresh[id], &cached[id]);
-        assert_eq!(a.len(), b.len(), "#{id}: mesh count");
-        for (x, y) in a.iter().zip(b) {
-            assert_eq!((x.color, x.geometry_item_id), (y.color, y.geometry_item_id), "#{id}: attributes");
-        }
-        let (wa, wb) = (world(a), world(b));
-        let scale = wa.iter().flatten().fold(1.0f64, |m, v| m.max(v.abs()));
-        let gap = nearest(&wa, &wb).max(nearest(&wb, &wa));
-        assert!(gap <= 1e-6 * scale, "#{id}: vertex sets {gap:e} apart");
-        let ((area_a, volume_a), (area_b, volume_b)) = (area_volume(a), area_volume(b));
-        assert!((area_a - area_b).abs() <= 1e-6 * area_a, "#{id}: area {area_a} vs {area_b}");
-        assert!((volume_a - volume_b).abs() <= 1e-6 * volume_a, "#{id}: volume {volume_a} vs {volume_b}");
-        assert!((area_b - rep_area).abs() <= 1e-6 * rep_area, "#{id}: same area as the representative");
+    for &id in &PLATES[1..] {
+        let (a, b) = (&fresh[&id], &cached[&id]);
+        let scale = world(a).iter().flatten().fold(1.0f64, |m, v| m.max(v.abs()));
+        assert_matches_fresh(id, a, b, 1e-6 * scale);
+        assert!((area_volume(b).0 - rep_area).abs() <= 1e-6 * rep_area, "#{id}: same area as the representative");
     }
 }
 
@@ -227,13 +234,6 @@ fn a_far_representative_does_not_hand_its_rounding_to_near_copies() {
     assert_eq!(on.declined, 5, "every copy is cut afresh: {on:?}");
 
     for id in [110, 210, 310, 410, 510, 610] {
-        let (a, b) = (&fresh[&id], &cached[&id]);
-        assert_eq!(a.len(), b.len(), "#{id}: mesh count");
-        let (wa, wb) = (world(a), world(b));
-        let gap = nearest(&wa, &wb).max(nearest(&wb, &wa));
-        assert!(gap <= 1e-5, "#{id}: vertex sets {gap:e} m apart");
-        let ((area_a, volume_a), (area_b, volume_b)) = (area_volume(a), area_volume(b));
-        assert!((area_a - area_b).abs() <= 1e-6 * area_a, "#{id}: area {area_a} vs {area_b}");
-        assert!((volume_a - volume_b).abs() <= 1e-6 * volume_a, "#{id}: volume {volume_a} vs {volume_b}");
+        assert_matches_fresh(id, &fresh[&id], &cached[&id], 1e-5);
     }
 }

@@ -342,7 +342,7 @@ fn an_item_reached_through_two_occurrences_is_not_moved() {
     assert_eq!(moved.parts[0].occurrences, [113, 122]);
 }
 
-/// A router whose RTC offset or quality differs from the one that computed
+/// A router whose RTC offset, quality or small-cut skip differs from the one that computed
 /// the representative's cut does not reuse it.
 #[test]
 fn a_router_with_other_settings_does_not_reuse_the_cut() {
@@ -367,6 +367,8 @@ fn a_router_with_other_settings_does_not_reuse_the_cut() {
     assert!(moved.cached_cut::<Vec<Mesh>>(&copy, &mut decoder, &void_index).is_none(), "another RTC offset");
     let finer = router(&|r| r.set_tessellation_quality(TessellationQuality::High));
     assert!(finer.cached_cut::<Vec<Mesh>>(&copy, &mut decoder, &void_index).is_none(), "another quality");
+    let skipping = router(&|r| r.set_skip_small_cuts(true));
+    assert!(skipping.cached_cut::<Vec<Mesh>>(&copy, &mut decoder, &void_index).is_none(), "small cuts skipped");
     let same = router(&|_| {});
     assert!(same.cached_cut::<Vec<Mesh>>(&copy, &mut decoder, &void_index).is_some(), "the same settings");
 }

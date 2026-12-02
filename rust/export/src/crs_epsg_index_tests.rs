@@ -4,7 +4,7 @@
 //! (`generated/epsg-index.generated.ts`). When the index is regenerated from
 //! a newer dataset and a name or code moves, this fails naming the entry.
 
-use super::{named_code, Datum, EPSG_NAMES};
+use super::{named_code, normal, Datum, EPSG_NAMES};
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
@@ -15,10 +15,37 @@ struct Entry {
     deprecated: bool,
 }
 
-/// The index, by code, read once.
-fn index() -> &'static HashMap<u32, Entry> {
-    static INDEX: OnceLock<HashMap<u32, Entry>> = OnceLock::new();
-    INDEX.get_or_init(read_index)
+struct Index {
+    by_code: HashMap<u32, Entry>,
+    /// The current projected CRSs by normalised name, and by normalised name
+    /// or alias.
+    by_name: HashMap<String, Vec<u32>>,
+    by_name_or_alias: HashMap<String, Vec<u32>>,
+}
+
+/// The index, read once.
+fn index() -> &'static Index {
+    static INDEX: OnceLock<Index> = OnceLock::new();
+    INDEX.get_or_init(|| {
+        let by_code = read_index();
+        let (mut by_name, mut by_name_or_alias) = (HashMap::<String, Vec<u32>>::new(), HashMap::<String, Vec<u32>>::new());
+        for (code, entry) in by_code.iter().filter(|(_, e)| !e.deprecated && e.kind == "Projected") {
+            by_name.entry(normal(&entry.name)).or_default().push(*code);
+            for name in std::iter::once(&entry.name).chain(&entry.aliases) {
+                let codes = by_name_or_alias.entry(normal(name)).or_default();
+                if !codes.contains(code) {
+                    codes.push(*code);
+                }
+            }
+        }
+        Index { by_code, by_name, by_name_or_alias }
+    })
+}
+
+impl Index {
+    fn lookup<'a>(map: &'a HashMap<String, Vec<u32>>, name: &str) -> &'a [u32] {
+        map.get(&normal(name)).map_or(&[], Vec::as_slice)
+    }
 }
 
 /// The generated module holds the index as one JSON string literal
@@ -43,13 +70,9 @@ fn read_index() -> HashMap<u32, Entry> {
         .collect()
 }
 
-fn normal(name: &str) -> String {
-    name.split_whitespace().collect::<Vec<_>>().join(" ").to_ascii_lowercase()
-}
-
 /// A current projected CRS of the index, or why the code is not one.
-fn projected(index: &'static HashMap<u32, Entry>, code: u32) -> Result<&'static Entry, String> {
-    let entry = index.get(&code).ok_or_else(|| format!("EPSG:{code} is not in the index"))?;
+fn projected(index: &'static Index, code: u32) -> Result<&'static Entry, String> {
+    let entry = index.by_code.get(&code).ok_or_else(|| format!("EPSG:{code} is not in the index"))?;
     if entry.deprecated || entry.kind != "Projected" {
         return Err(format!("EPSG:{code} '{}' is {} in the index", entry.name, if entry.deprecated { "deprecated" } else { "not a projected CRS" }));
     }
@@ -68,14 +91,13 @@ fn every_epsg_name_matches_the_index() {
                 continue;
             }
         };
-        if !std::iter::once(&entry.name).chain(&entry.aliases).any(|n| normal(n) == normal(name)) {
+        let named = Index::lookup(&index.by_name_or_alias, name);
+        if !named.contains(&code) {
             drift.push(format!("EPSG_NAMES ('{name}', {code}): the index names EPSG:{code} '{}' with aliases {:?}", entry.name, entry.aliases));
         }
         // The name must not also be a current name or alias of another code.
-        for (other, e) in index {
-            if *other != code && !e.deprecated && std::iter::once(&e.name).chain(&e.aliases).any(|n| normal(n) == normal(name)) {
-                drift.push(format!("EPSG_NAMES ('{name}', {code}): the index also gives that name to EPSG:{other}"));
-            }
+        for other in named.iter().filter(|other| **other != code) {
+            drift.push(format!("EPSG_NAMES ('{name}', {code}): the index also gives that name to EPSG:{other}"));
         }
     }
     assert!(drift.is_empty(), "EPSG name table drifted from packages/data's EPSG index:\n{}", drift.join("\n"));
@@ -83,7 +105,9 @@ fn every_epsg_name_matches_the_index() {
 
 /// `Datum::utm` against the index for every zone and hemisphere, both ways:
 /// each code it gives is the index's `<datum> / UTM zone <n><N|S>`, and each
-/// current such CRS in the index is the code it gives.
+/// current CRS of that name is the code it gives. Only names count: national
+/// realizations (`ETRS89-NOR [EUREF89] / UTM zone 32N`) carry the generic
+/// name as an alias, and EPSG names it the ETRS89 CRS.
 #[test]
 fn utm_code_blocks_match_the_index() {
     let index = index();
@@ -93,9 +117,9 @@ fn utm_code_blocks_match_the_index() {
         for zone in 1..=60 {
             for (north, hemisphere) in [(true, 'N'), (false, 'S')] {
                 let name = format!("{} / UTM zone {zone}{hemisphere}", datum.label());
-                let listed: Vec<u32> = index.iter().filter(|(_, e)| !e.deprecated && e.kind == "Projected" && normal(&e.name) == normal(&name)).map(|(c, _)| *c).collect();
+                let listed = Index::lookup(&index.by_name, &name);
                 let code = datum.utm(zone, north);
-                match (code, &listed[..]) {
+                match (code, listed) {
                     (None, []) => {}
                     (Some(code), [listed]) if code == *listed => {}
                     _ => drift.push(format!("{name}: Datum::utm gives {code:?}, the index lists {listed:?}")),

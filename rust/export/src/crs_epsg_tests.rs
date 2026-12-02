@@ -346,6 +346,9 @@ fn forms_deferred_from_12200() {
     let err = crs(["Grid", "EPSG:25832", "ETRS89", "UTM zone 38N", "32N"]).epsg().unwrap_err();
     assert!(err.contains("conflicting EPSG codes") && err.contains("name different UTM zones"), "{err}");
     assert_eq!(crs(["EPSG:25832", "", "ETRS89", "UTM zone 38N", "32N"]).epsg().unwrap().code, 25832);
+    // ... in either order: MapZone's zone without a code blocks the same way.
+    let err = crs(["Grid", "EPSG:25832", "ETRS89", "UTM zone 32N", "38N"]).epsg().unwrap_err();
+    assert!(err.contains("conflicting EPSG codes") && err.contains("name different UTM zones"), "{err}");
     // ... while the same zone in both agrees.
     assert_eq!(crs(["Grid", "", "WGS 84", "UTM zone 32N", "32 north"]).epsg().unwrap().code, 32632);
 
@@ -375,4 +378,7 @@ fn forms_deferred_from_12200() {
     // An `EPSG:` prefix is not other text.
     let err = crs(["EPSG: urn:ogc:def:crs,crs:IGNF::LAMB93,crs:EPSG::5720", "", "", "", ""]).epsg().unwrap_err();
     assert!(!err.contains("after other text"), "{err}");
+    // `EPSG` run into the URN is not that prefix.
+    let err = crs(["EPSGurn:ogc:def:crs,crs:EPSG::2056,crs:EPSG::5728", "", "", "", ""]).epsg().unwrap_err();
+    assert!(err.contains("after other text"), "{err}");
 }

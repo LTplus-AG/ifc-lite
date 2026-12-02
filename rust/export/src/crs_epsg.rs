@@ -39,9 +39,6 @@ struct Reading<'a> {
     found: Vec<(u32, &'static str, bool)>,
     notes: Vec<Note<'a>>,
     from_name: bool,
-    /// A place contradicts itself (MapProjection and MapZone name UTM zones
-    /// of which only one has a code), so only a Name code may resolve.
-    contradicted: bool,
 }
 
 /// Why a place states no code.
@@ -84,7 +81,13 @@ impl Reading<'_> {
     /// code every place agrees on; `None` otherwise.
     fn decision(&self) -> Option<u32> {
         let &(code, _, _) = self.found.first()?;
-        (self.from_name || (!self.contradicted && self.found.iter().all(|(other, _, _)| *other == code))).then_some(code)
+        (self.from_name || (!self.contradicted() && self.found.iter().all(|(other, _, _)| *other == code))).then_some(code)
+    }
+
+    /// A place contradicts itself (MapProjection and MapZone name UTM zones
+    /// not both with a code), so only a Name code may resolve.
+    fn contradicted(&self) -> bool {
+        self.notes.iter().any(|note| matches!(note, Note::UtmZonesDisagree(..)))
     }
 
     fn compound(&self, code: u32) -> bool {
@@ -110,7 +113,7 @@ impl CrsDeclaration {
                 ));
             }
             let claims: Vec<String> = reading.found.iter().map(claim).collect();
-            let notes = if reading.contradicted { notes.as_str() } else { "" };
+            let notes = if reading.contradicted() { notes.as_str() } else { "" };
             return Err(format!("the target IfcProjectedCRS '{}' states conflicting EPSG codes ({}){notes}; none is picked", self.name, claims.join(", ")));
         };
         let (agree, differ): (Vec<_>, Vec<_>) = reading.found.iter().copied().partition(|(other, _, _)| *other == code);
@@ -126,7 +129,6 @@ impl CrsDeclaration {
     fn read(&self) -> Reading<'_> {
         let mut found: Vec<(u32, &'static str, bool)> = Vec::new();
         let mut notes: Vec<Note<'_>> = Vec::new();
-        let mut contradicted = false;
         let mut add = |code: u32, source: &'static str, plus: bool| found.push((code, source, plus));
 
         let named = explicit_code(&self.name);
@@ -165,10 +167,7 @@ impl CrsDeclaration {
                         add(other, "MapProjection's own zone and GeodeticDatum (UTM)", false);
                     }
                 }
-                Err(note) => {
-                    contradicted |= matches!(note, Note::UtmZonesDisagree(..));
-                    notes.push(note);
-                }
+                Err(note) => notes.push(note),
             }
         }
         if let Some(wkt) = self.well_known_text.as_deref() {
@@ -178,26 +177,29 @@ impl CrsDeclaration {
                 Err(note) => notes.push(note),
             }
         }
-        Reading { found, notes, from_name: named.is_some(), contradicted }
+        Reading { found, notes, from_name: named.is_some() }
     }
 
     /// The UTM code of `MapProjection 'UTM'`, its zone (from MapZone, else
     /// the projection text) and GeodeticDatum. A projection text naming
     /// another zone than MapZone (`UTM zone 33N` with `32N`) is a second,
-    /// conflicting claim: its code, or no code at all when the datum has
-    /// none for that zone.
+    /// conflicting claim; when either zone has no code, the two contradict
+    /// each other ([`Note::UtmZonesDisagree`]).
     fn attribute_utm<'a>(&'a self, projection: &'a str) -> Result<(u32, Option<u32>), Note<'a>> {
         let zone_text = self.map_zone.as_deref().unwrap_or(projection);
         let (zone, north) = utm_zone(zone_text).ok_or(Note::UtmZone(zone_text))?;
         let datum_text = self.geodetic_datum.as_deref().ok_or(Note::UtmNoDatum)?;
         let datum = Datum::parse(datum_text).ok_or(Note::UtmDatum(datum_text))?;
-        let code = datum.utm(zone, north).ok_or(Note::UtmNoCode(datum, zone, north))?;
-        match utm_zone(projection) {
-            Some(stated) if stated != (zone, north) => {
-                let other = datum.utm(stated.0, stated.1).ok_or(Note::UtmZonesDisagree(projection, zone_text))?;
-                Ok((code, Some(other)))
-            }
-            _ => Ok((code, None)),
+        let code = datum.utm(zone, north);
+        let stated = self.map_zone.is_some().then(|| utm_zone(projection)).flatten().filter(|stated| *stated != (zone, north));
+        match (code, stated) {
+            (Some(code), None) => Ok((code, None)),
+            (None, None) => Err(Note::UtmNoCode(datum, zone, north)),
+            (Some(code), Some(stated)) => match datum.utm(stated.0, stated.1) {
+                Some(other) => Ok((code, Some(other))),
+                None => Err(Note::UtmZonesDisagree(projection, zone_text)),
+            },
+            (None, Some(_)) => Err(Note::UtmZonesDisagree(projection, zone_text)),
         }
     }
 }
@@ -284,14 +286,15 @@ fn identifier(text: &str, anchored: bool) -> Option<(u32, bool)> {
 /// every other place, so it is not read.
 fn compound_note(name: &str) -> Option<Note<'_>> {
     let lower = name.trim().to_ascii_lowercase();
-    let at = lower.find("urn:ogc:def:crs,")?;
-    let mut parts = lower[at + "urn:ogc:def:crs,".len()..].split(',').map(str::trim);
+    let (before, components) = lower.split_once("urn:ogc:def:crs,")?;
+    let mut parts = components.split(',').map(str::trim);
     let first_other = parts.next().and_then(urn_component).is_some_and(|(authority, _)| authority != "epsg");
     if first_other && parts.any(|part| urn_component(part).is_some_and(|(authority, _)| authority == "epsg")) {
         return Some(Note::CompoundNotEpsg(name));
     }
-    let prefix = lower[..at].trim_start_matches("epsg").trim_matches(|c: char| c == ':' || c.is_whitespace());
-    (!prefix.is_empty()).then_some(Note::CompoundAfterText(name))
+    // Only an `EPSG` prefix with a separator, as `identifier` reads it.
+    let epsg_prefix = before.strip_prefix("epsg").is_some_and(|sep| !sep.is_empty() && sep.chars().all(|c| c == ':' || c.is_whitespace()));
+    (!before.is_empty() && !epsg_prefix).then_some(Note::CompoundAfterText(name))
 }
 
 /// `crs:<authority>:[<version>:]<code>` → `(authority, code)`, for one

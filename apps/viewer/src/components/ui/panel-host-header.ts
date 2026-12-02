@@ -8,9 +8,8 @@ import { createContext, useContext } from 'react';
  * True only inside a host that always renders the panel's title and Close
  * itself: the bottom dock (its tab names the panel and closes it, and its
  * tab panel is labelled by that tab) and the phone sheet. A panel shown
- * there must not repeat either, so `PanelHeader` drops its title and Close
- * and keeps only its actions; a floating or docked-side panel still owns
- * its whole header.
+ * there keeps its actions and may show a view-specific title. A floating
+ * or docked-side panel still owns its whole header.
  *
  * Wherever it is drawn, the panel's Close carries `data-panel-close`: the
  * header's own, or the host's in its place, so one hook closes any panel.

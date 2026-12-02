@@ -58,6 +58,7 @@ import {
   type EmptyContainerModelView,
 } from './merged-empty-containers.js';
 import { InverseClaims, claimInverses, applyRelMemberStrip, type InverseClaimInput } from './merged-inverse-claims.js';
+import { yieldForPaint } from '@ifc-lite/data';
 
 /**
  * UTF-8 decode of `[start, end)` of a model's source, accepting either the raw
@@ -707,7 +708,7 @@ export class MergedExporter {
               currentModel: model.name,
             });
           }
-          await new Promise(r => setTimeout(r, 0));
+          await yieldForPaint();
         }
       }
 
@@ -720,10 +721,8 @@ export class MergedExporter {
     for (const warning of finishMergedConversion(allEntityLines, slotFill, ifc4Slots, enums, setup.parentClaims)) normalizeWarnings.add(warning);
     for (const warning of upgradePruning.finish(allEntityLines)) normalizeWarnings.add(warning);
 
-    if (onProgress) {
-      onProgress({ phase: 'assembling', percent: 0.9, entitiesProcessed: totalEntities, entitiesTotal: totalEntities });
-    }
-    await new Promise(r => setTimeout(r, 0));
+    onProgress?.({ phase: 'assembling', percent: 0.9, entitiesProcessed: totalEntities, entitiesTotal: totalEntities });
+    await yieldForPaint();
 
     return { header, allEntityLines: placeObjectsForSchema(schema, allEntityLines), federatedModelCount, normalizedModelCount, normalizeWarnings, droppedContainerCount: containerDrops?.count ?? 0, totalEntities };
   }

@@ -11,7 +11,7 @@
 export { IfcLiteBridge, type SymbolicRepresentationCollection, type SymbolicPolyline, type SymbolicCircle, type ProfileCollection, type ProfileEntryJs } from './ifc-lite-bridge.js';
 export type { ExtrusionDefinitions, SweptDiskDescriptions } from './analytic-descriptions.js';
 export { exportRhinoScene, RHINO_SCENE_DEFAULTS, RHINO_UNITS, RHINO_COORDINATES, RHINO_LAYER_SCHEMES, RHINO_PROPERTIES, type RhinoSceneBuffers, type RhinoSceneExportOptions } from './rhino-export.js';
-import { safeUtf8Decode } from '@ifc-lite/data';
+import { safeUtf8Decode, yieldForPaint } from '@ifc-lite/data';
 
 // Platform bridge abstraction (auto-selects WASM or native based on environment)
 export {
@@ -212,7 +212,7 @@ export type StreamingGeometryEvent =
       omittedTypeRecords?: number;
     };
 
-// QueuedNativeStreamingEvent, native stream constants, and yieldToEventLoop
+// QueuedNativeStreamingEvent and the native stream constants
 // have been extracted to ./geometry-native.ts
 
 export class GeometryProcessor {
@@ -546,7 +546,7 @@ export class GeometryProcessor {
 
         const batch = convertMeshCollectionToBatch(collection);
         if (batch.length === 0) {
-          await new Promise(resolve => setTimeout(resolve, 0));
+          await yieldForPaint();
           continue;
         }
 
@@ -564,7 +564,7 @@ export class GeometryProcessor {
           coordinateInfo: coordinateInfo || undefined,
         };
 
-        await new Promise(resolve => setTimeout(resolve, 0));
+        await yieldForPaint();
       }
 
       const coordinateInfo = withBuildingRotation(
@@ -651,7 +651,7 @@ export class GeometryProcessor {
       yield { type: 'start', totalEstimate: buffer.length / 1000 };
 
       // Yield to main thread before heavy processing begins
-      await new Promise(resolve => setTimeout(resolve, 0));
+      await yieldForPaint();
 
       // WASM PATH — single-threaded fallback (no SAB / Worker). Route ALL
       // sizes through the Family-A pre-pass + job-batch streamer; the old

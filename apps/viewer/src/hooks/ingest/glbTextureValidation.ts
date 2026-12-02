@@ -4,6 +4,7 @@
 import { attachTextureBitmaps, type TextureBitmapStore } from '@/utils/textureResources.js';
 
 import { parseGlbViewerModel } from './viewerModelIngest.js';
+import { yieldForPaint } from '@ifc-lite/data';
 
 export async function prepareGlbViewerModel(buffer: ArrayBuffer, decode: (archive: { originalResources: Map<string, Uint8Array> }) => Promise<TextureBitmapStore | null>, isStale: () => boolean) {
   const result = await parseGlbViewerModel(buffer);
@@ -40,7 +41,7 @@ export async function validateOpaqueGlbImages(bitmaps: TextureBitmapStore | null
           if (rgba[i] !== 255) throw new Error('GLB: images with transparent pixels require unsupported material alpha semantics');
         }
         if (performance.now() - lastYield > 16) {
-          await new Promise<void>(resolve => setTimeout(resolve, 0));
+          await yieldForPaint();
           lastYield = performance.now();
         }
       }

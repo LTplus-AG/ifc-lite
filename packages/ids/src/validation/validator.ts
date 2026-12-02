@@ -32,6 +32,7 @@ import { boundedPassRate } from './pass-rate.js';
 import { requirementsToCheck } from './prohibited-specification.js';
 import { BoundedCache } from '../bounded-cache.js';
 import { assertIds11Allowed } from '../preview/features.js';
+import { yieldToTask } from '@ifc-lite/data';
 export { formatFailureReason } from './format-failure-reason.js';
 
 /** Memoize a single-argument accessor lookup keyed by express ID. */
@@ -152,30 +153,6 @@ const nowMs = (): number =>
     : Date.now();
 
 /**
- * Yield control back to the event loop (browser + Node).
- *
- * Deliberately NOT `scheduler.yield()`: its continuation runs at
- * elevated priority, ahead of the host's already-queued normal tasks —
- * including React's render work — so a CPU-bound loop yielding through
- * it still starves the UI (canvas rAF kept painting while the progress
- * panel never committed). A MessageChannel hop is a normal-priority
- * task: everything queued before it, renders included, runs first.
- */
-function yieldToEventLoop(): Promise<void> {
-  return new Promise<void>((resolve) => {
-    const channel = new MessageChannel();
-    channel.port1.onmessage = () => {
-      // Close both ports — an open MessagePort holds a libuv handle in
-      // Node and would keep the process alive after completion.
-      channel.port1.close();
-      channel.port2.close();
-      resolve();
-    };
-    channel.port2.postMessage(null);
-  });
-}
-
-/**
  * Time-budgeted yielder. Validation is pure CPU work whose awaits all
  * resolve through microtasks, so without real event-loop yields a
  * browser host cannot paint a single frame for the whole run — the
@@ -185,7 +162,9 @@ function createYielder(budgetMs: number): () => Promise<void> | undefined {
   let lastYield = nowMs();
   return () => {
     if (nowMs() - lastYield < budgetMs) return undefined;
-    return yieldToEventLoop().then(() => {
+    // `yieldToTask`, deliberately NOT `scheduler.yield()`: that continuation
+    // runs ahead of React's queued render, so the progress panel never committed.
+    return yieldToTask().then(() => {
       lastYield = nowMs();
     });
   };

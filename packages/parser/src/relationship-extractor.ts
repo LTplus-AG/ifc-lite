@@ -10,7 +10,7 @@
  */
 
 import type { IfcEntity, Relationship } from './types.js';
-import { createLogger } from '@ifc-lite/data';
+import { createLogger, yieldForPaint } from '@ifc-lite/data';
 import { propertyDefinitionRefsOfValue } from './property-definition-refs.js';
 
 const relationshipLog = createLogger('RelationshipExtractor');
@@ -41,7 +41,7 @@ export class RelationshipExtractor {
       processed++;
       // Yield to event loop every 2000 entities to prevent blocking
       if (processed % 2000 === 0) {
-        await new Promise(resolve => setTimeout(resolve, 0));
+        await yieldForPaint();
       }
     }
 

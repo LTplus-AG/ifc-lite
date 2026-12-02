@@ -114,7 +114,7 @@ import { visibilityWitness } from '../utils/visibilityWitness.js';
 import { buildModelLoadedPayload, captureModelLoaded, clearModelLoadedSnapshot, snapshotFromGeometry } from '../utils/loadTelemetry.js';
 import { classifyLoadError, errorCaptureProps, type LoadErrorKind } from '../lib/load-errors.js';
 import { formatLoadError } from '../lib/load-error-message.js';
-import { beginResumableLoad, noteStaleDeploymentLoadFailure } from '@/lib/reload-resume';
+import { beginResumableLoad, noteStaleDeploymentLoadFailure } from '@/lib/reload-resume'; import { captureReplacedScene, planReplacedSceneRestore } from './ingest/primaryReplacement.js';
 import { surfaceStaleDeployment } from '../lib/stale-deployment.js';
 import { whenSceneSettled } from '@/lib/scene-settled';
 /**
@@ -259,7 +259,7 @@ export function useIfcLoader() {
     const { file } = source;
     const fileName = source.file !== undefined ? source.file.name : source.name;
     const draping = file && drapeIfGeoRaster(file); if (draping) return draping; // #5942: imagery, never a model
-    const geometryKernel = beginGeometryKernel(file, target, () => { if (file) void loadFileRef.current?.(file, target, options); }, { hasSourceBytes: file !== undefined }); if (geometryKernel.refused) return settleKernelRefusal(geometryKernel.refused, options?.onLoadError); // #7955 M2: out-of-scope retained requests stop before any work
+    const geometryKernel = beginGeometryKernel(file, target, () => { if (file) void loadFileRef.current?.(file, target, options); }, { hasSourceBytes: file !== undefined, exact: options?.exactKernel }); if (geometryKernel.refused) return settleKernelRefusal(geometryKernel.refused, options?.onLoadError); // #7955 M2: out-of-scope retained requests stop before any work
     const { resetViewerState, clearAllModels } = useViewerStore.getState();
     // An unadmitted primary supersedes pending admissions, not the displayed model's hydration.
     const admissionSession = target.kind === 'primary' ? ++admissionSessionRef.current : admissionSessionRef.current;
@@ -285,10 +285,10 @@ export function useIfcLoader() {
       if (target.kind === 'primary' && primaryCommitted && loadSessionRef.current === currentSession) loadSessionRef.current += 1;
       metadataAbort.abort();
       abortGeometry?.();
-    }, () => cancelOwnedStream, activity, () => initialized, target.kind === 'primary'); // #5849: federated cancellation preserves loaded models
+    }, () => cancelOwnedStream, activity, () => initialized, target.kind === 'primary', options?.supersessionExempt); // #5849: federated cancellation preserves loaded models
     const settleLoadUi = (progress: Parameters<typeof settleOwnedLoadUi>[1] = null) => settleOwnedLoadUi(releaseCanceller, progress, modelId);
 
-    const retryThisLoad = options?.retryOperation ?? (() => { void loadModel(source, target, options); });
+    const retryThisLoad = options?.retryOperation ?? (() => { void loadModel(source, target, { ...options, replacedScene: undefined, supersessionExempt: undefined }); }); // a Retry records the scene open then, and is a load the user started
     const showLoadError = loadFailureReporter(file, activity, retryThisLoad, options?.onLoadError);
     const localAdmission = file && createLocalIfcLoadAdmission(file, { isCurrent, signal: metadataAbort.signal, onCancel: () => { activity.cancelled = true; primarySession?.settle(false); settleLoadUi(); },
       onFailure: error => {
@@ -400,12 +400,13 @@ export function useIfcLoader() {
       await handOffToRetry(activity, retryLoad ? () => retryLoad(file, target, {
         ...options,
         tierOverride: retryTier,
-        isResourceRetry: true,
+        isResourceRetry: true, replacedScene, // a failed retry still reopens the replaced scene
       }) : undefined);
       return true;
     };
 
     const settleResumable = file && beginResumableLoad(file); const discardPhantom = failedPlaceholderDiscard(modelId); // before this load's shards
+    let replacedScene = options?.replacedScene; // what a failed primary reopens (ingest/primaryReplacement.ts)
     try {
       const fileSize = processedModel?.bytes ?? file?.size ?? 0;
       if (target.kind === 'primary' && gpuOnlyRequested(fileSize)) {
@@ -431,7 +432,7 @@ export function useIfcLoader() {
         // Reset all viewer state before loading new file — PRIMARY ONLY. A
         // federated add must never wipe model #1; it joins the existing map.
         if (target.kind === 'primary') {
-          clearModelLoadedSnapshot(); resetGlobalInstancingArm(); // the plan's telemetry arm starts at the default
+          replacedScene ??= captureReplacedScene(useViewerStore.getState().models); clearModelLoadedSnapshot(); resetGlobalInstancingArm(); // the plan's telemetry arm starts at the default
           getGlobalRenderer()?.getScene()?.setColdGeometryProvider(null);
           resetViewerState({ preserveLoading: true });
           clearAllModels(); resetOutOfCoreArm(); // out-of-core's telemetry arm starts at the default
@@ -705,19 +706,19 @@ export function useIfcLoader() {
         ? tryServer({ byteLength: parsedBytes }) : false);
       const preflightHead = target.kind === 'federated' ? federatedHead : await localAdmission.preflight();
       if (preflightHead === null || isStale()) return;
-      commitPrimarySession(); // supersede old work before the new pick starter installs its own watchers
-      runPickStart({ file, target, kernel: geometryKernel, retry: options?.isResourceRetry === true || options?.tierOverride !== undefined, isCurrent }); // the one place work starts before the reset (ingest/pickStart.ts)
-      initializeModel();
-      const headBuf = preflightHead ?? await file.slice(0, FORMAT_HEAD_BYTES).arrayBuffer();
-
-      if (isStale()) return;
-      const gaussianAdmission = await inspectGaussianAdmission(file, headBuf);
-      if (isStale()) return;
+      const headBuf = preflightHead ?? await file.slice(0, FORMAT_HEAD_BYTES).arrayBuffer(); if (isStale()) return;
+      const gaussianAdmission = await inspectGaussianAdmission(file, headBuf); if (isStale()) return;
+      const beginLoad = () => { // a primary resets the viewer only once its file is admitted: a refusal leaves the open model as it was
+        commitPrimarySession(); // supersede old work before the new pick starter installs its own watchers
+        runPickStart({ file, target, kernel: geometryKernel, retry: options?.isResourceRetry === true || options?.tierOverride !== undefined, isCurrent }); // the one place work starts before the reset (ingest/pickStart.ts)
+        initializeModel();
+      };
       if (gaussianAdmission.kind !== 'ordinary') { // #8565: every entry reaches this one admission decision
         const outcome = await loadGaussianCapture({ file, admission: gaussianAdmission, target, modelId, options,
-          signal: metadataAbort.signal, isCurrent, showLoadError, settleLoadUi, finalize: finalizeModel });
+          signal: metadataAbort.signal, isCurrent, begin: beginLoad, showLoadError, settleLoadUi, finalize: finalizeModel });
         options?.onGaussianLoadSettled?.(isCurrent() ? outcome : 'cancelled'); return;
       }
+      beginLoad();
       const pointCloudFormat = detectPointCloudFormat(file.name, headBuf), landXmlCandidate = format === 'landxml';
 
       if (landXmlCandidate && !pointCloudFormat) {
@@ -2121,7 +2122,7 @@ export function useIfcLoader() {
 
       const friendly = formatLoadError(err, fileName, 'ifc_model_load');
       activity.error = friendly;
-      updateModel(modelId, {
+      if (target.kind === 'federated' || initialized) updateModel(modelId, { // a primary that failed before its reset left the open model alone
         loadState: 'error',
         loadError: friendly,
       });
@@ -2143,11 +2144,10 @@ export function useIfcLoader() {
       settleResumable?.(); primarySession?.settle(false);
       if (target.kind === 'primary' && pendingPrimarySessionRef.current === sessionOwner) pendingPrimarySessionRef.current = null;
       metadataAbort.abort();
-      // #1959: every exit releases its ownership; actual freeing still waits
-      // for the parser to stop using the raw handle (geometryHandleDisposal).
-      releaseCanceller();
+      releaseCanceller(); // #1959: every exit releases its ownership; freeing waits for the parser's raw handle (geometryHandleDisposal)
       try { appearanceLoad?.finishForModel(useViewerStore.getState().models.get(modelId)); }
-      finally { geometryHandle?.release(); if (target.kind === 'primary') discardPhantom(file); } // a refused file leaves no row
+      finally { geometryHandle?.release(); const restore = target.kind === 'primary' ? planReplacedSceneRestore(replacedScene, { initialized, current: isCurrent(), cancelled, modelId, file, freed: geometryHandle?.disposed }, (source, reopen, kept) => loadModel(source, reopen, { ...kept, workflowOwner: options?.workflowOwner })) : undefined;
+        if (target.kind === 'primary') discardPhantom(file); if (restore) void restore(); } // decided before discardPhantom drops the failed row; the restore defers itself, so this load's caller reads the failure first
     }
   }, [setLoading, setGeometryStreamingActive, setError, setProgress, setIfcDataStore, setGeometryResult, appendGeometryBatch, updateMeshColors, updateCoordinateInfo, loadFromCache, saveToCache, loadFromServer, revalidateServedCacheHit]);
 

@@ -123,12 +123,16 @@ const ENV = { REPO: 'o/r', CI_RELEASE_LANE: 'on', CI_RELEASE_CADENCE: 'on' };
 /** 2026-12-02 09:15 UTC: inside the window that opened at 09:00. */
 const AT_0915 = new Date('2026-12-02T09:15:00Z');
 
-/** `merged`: the last merged release PR #41 ({mergedAt, labelledAt}); `labelledAt`: label events on the open #42. */
-const scheduledRoutes = (now = PR, { merged = null, labelledAt = [] } = {}) => [
+/** QUEUE_LABEL events as `gh api --jq` prints them: one JSON object per line. */
+const labelEvents = (labelledAt = [], removedAt = []) =>
+  [...labelledAt.map((at) => ({ event: 'labeled', at })), ...removedAt.map((at) => ({ event: 'unlabeled', at }))].map((e) => `${JSON.stringify(e)}\n`).join('');
+
+/** `merged`: the last merged release PR #41 ({mergedAt, labelledAt}); `labelledAt`/`removedAt`: QUEUE_LABEL events on the open #42. */
+const scheduledRoutes = (now = PR, { merged = null, labelledAt = [], removedAt = [] } = {}) => [
   [/^repos\/o\/r\/pulls\?state=open&base=main&head=o:changeset-release\/main /, prJson(PR)],
   [/^repos\/o\/r\/pulls\?state=closed&base=main&head=o:changeset-release\/main&/, merged ? JSON.stringify({ number: 41, mergedAt: merged.mergedAt }) : ''],
-  [/repos\/o\/r\/issues\/41\/events\?/, (merged?.labelledAt ?? []).map((t) => `${t}\n`).join('')],
-  [/repos\/o\/r\/issues\/42\/events\?/, labelledAt.map((t) => `${t}\n`).join('')],
+  [/repos\/o\/r\/issues\/41\/events\?/, labelEvents(merged?.labelledAt)],
+  [/repos\/o\/r\/issues\/42\/events\?/, labelEvents(labelledAt, removedAt)],
   [/^repos\/o\/r\/pulls\/42 /, prJson(now)],
   [/check-runs/, `${JSON.stringify(green.checkRuns[0])}\n`],
   [/\/status\?/, `${JSON.stringify(green.statuses[0])}\n`],
@@ -257,6 +261,19 @@ test('WINDOW (review): a release labelled in an EARLIER window that lands in thi
   const before = runAt('2026-12-02T09:07:00Z', { merged: { mergedAt: '2026-12-02T08:59:59Z', labelledAt: ['2026-12-02T09:00:00Z'] } });
   assert.equal(before.labelled, true);
   assert.ok(!before.calls.some((a) => a[1]?.includes('issues/41/events')));
+});
+
+test('WINDOW (review): a label added in an EARLIER window and taken off by hand in this one holds the scheduled runs', () => {
+  // Labelled 12-01 17:05, removed by a person 12-02 09:10: the 09:22 run must not put it back.
+  const history = { labelledAt: ['2026-12-01T17:05:00Z'], removedAt: ['2026-12-02T09:10:00Z'] };
+  const r = runAt('2026-12-02T09:22:00Z', history);
+  assert.equal(r.labelled, false, r.line);
+  assert.match(r.line, /window served: #42 had mergify-trial removed at 2026-12-02T09:10:00Z, in the window that opened 2026-12-02 09:00 UTC/);
+  // The next window queues again; a run by hand queues at once.
+  assert.equal(runAt('2026-12-02T17:07:00Z', history).labelled, true);
+  assert.equal(runAt('2026-12-02T09:22:00Z', history, { ...ENV, GITHUB_EVENT_NAME: 'workflow_dispatch' }).labelled, true);
+  // A removal in an earlier window holds nothing.
+  assert.equal(runAt('2026-12-02T09:22:00Z', { labelledAt: ['2026-12-01T17:05:00Z'], removedAt: ['2026-12-01T18:00:00Z'] }).labelled, true);
 });
 
 test('WINDOW: a draft or red head does not serve the window; the next run retries it', () => {

@@ -24,7 +24,9 @@
  *     hand), labels the open release PR `mergify-trial` once per WINDOW: the
  *     window opens at 09:00 and at 17:00 UTC and runs until the next one opens.
  *     A window is SERVED once a release PR (the open one, or one that merged
- *     since) was labelled in it; a served window labels nothing more. Nor does
+ *     since) was labelled in it, or had the label taken off in it (a person
+ *     saying "not now", whenever the label went on); a served window labels
+ *     nothing more. Nor does
  *     it label a draft, a PR with a red check on its head, or one whose head
  *     moved while the checks were read; those are retried on the next run.
  *   - Once labelled, the PR keeps the label through every regeneration until
@@ -120,17 +122,20 @@ export function windowStart(now) {
 
 /**
  * Why the window that opened at `start` needs nothing more, or null: a
- * release PR (the open one, or one that merged since the window opened) was
- * labelled QUEUE_LABEL since then. One queue entry per window, so neither a
- * label taken off by hand nor the successor of a release that landed is
- * labelled again before the next window. A merge alone does not serve it: a
- * PR labelled yesterday that lands today used up yesterday's window.
- * @param {{ start: Date, labelled?: {number: number, at: string}[] }} input
+ * release PR (the open one, or one that merged since the window opened) had
+ * QUEUE_LABEL added or removed since then. One queue entry per window, so
+ * neither a label taken off by hand nor the successor of a release that landed
+ * is labelled again before the next window. A removal holds the window even
+ * when the label went on in an earlier one: taking it off is a person saying
+ * "not now". A merge alone does not serve it: a PR labelled yesterday that
+ * lands today used up yesterday's window.
+ * @param {{ start: Date, events?: {number: number, event: 'labeled'|'unlabeled', at: string}[] }} input
  */
-export function windowServed({ start, labelled = [] }) {
-  const hit = labelled.find((l) => Date.parse(l.at) >= start.getTime());
+export function windowServed({ start, events = [] }) {
+  const hit = events.find((e) => Date.parse(e.at) >= start.getTime());
   if (!hit) return null;
-  return `#${hit.number} was labelled ${QUEUE_LABEL} at ${hit.at}, in the window that opened ${start.toISOString().slice(0, 16).replace('T', ' ')} UTC; the next window queues again`;
+  const what = hit.event === 'unlabeled' ? `had ${QUEUE_LABEL} removed` : `was labelled ${QUEUE_LABEL}`;
+  return `#${hit.number} ${what} at ${hit.at}, in the window that opened ${start.toISOString().slice(0, 16).replace('T', ' ')} UTC; the next window queues again`;
 }
 
 /**
@@ -227,9 +232,9 @@ function readLastReleaseMerge(api, repo) {
   return out ? JSON.parse(out) : null;
 }
 
-/** Every time `number` was labelled QUEUE_LABEL. */
-function readLabelledAt(api, repo, number) {
-  return api(['--paginate', `repos/${repo}/issues/${number}/events?per_page=100`, '--jq', `.[] | select(.event == "labeled" and .label.name == "${QUEUE_LABEL}") | .created_at`]).split('\n').filter(Boolean);
+/** Every time QUEUE_LABEL was added to or removed from `number`, as {event, at}. */
+function readQueueLabelEvents(api, repo, number) {
+  return jsonLines(api(['--paginate', `repos/${repo}/issues/${number}/events?per_page=100`, '--jq', `.[] | select((.event == "labeled" or .event == "unlabeled") and .label.name == "${QUEUE_LABEL}") | {event, at: .created_at}`]));
 }
 
 /**
@@ -260,7 +265,7 @@ export function run(argv, env = process.env, api = ghApi, now = new Date()) {
       const start = windowStart(now);
       const merged = readLastReleaseMerge(api, repo);
       const numbers = merged && Date.parse(merged.mergedAt) >= start.getTime() ? [merged.number, pr.number] : [pr.number];
-      const served = windowServed({ start, labelled: numbers.flatMap((number) => readLabelledAt(api, repo, number).map((at) => ({ number, at }))) });
+      const served = windowServed({ start, events: numbers.flatMap((number) => readQueueLabelEvents(api, repo, number).map((e) => ({ number, ...e }))) });
       d = decideScheduled({ ...switches, pr, served });
     }
     if (adding()) d = decideScheduled({ ...switches, pr, ...readChecks(api, repo, pr.sha) });

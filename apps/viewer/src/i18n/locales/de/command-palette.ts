@@ -196,8 +196,6 @@ export const commandPaletteDe = {
   'commandPalette.pref.theme.label': 'Design',
   "commandPalette.search.inline.label": "Schnellsuche",
   "commandPalette.search.inline.aliases": "Inline Suche letzte Suchanfragen Verlauf Filter löschen nächster vorheriger Treffer durchlaufen",
-  "commandPalette.pref.colorful.label": "Buntes Design",
-  "commandPalette.pref.colorful.aliases": "bunt farbig Regenbogen Design Erscheinungsbild ein aus",
   'commandPalette.pref.tooltips.label': 'Hover-Tooltips',
   'commandPalette.pref.hoverOutline.label': 'Hover-Umriss',
   'commandPalette.pref.settings.label': 'Einstellungen …',

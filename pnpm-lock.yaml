@@ -278,6 +278,9 @@ importers:
       '@ifc-lite/bcf-api':
         specifier: workspace:^
         version: link:../../packages/bcf-api
+      '@ifc-lite/brand':
+        specifier: workspace:^
+        version: link:../../packages/brand
       '@ifc-lite/cache':
         specifier: workspace:^
         version: link:../../packages/cache

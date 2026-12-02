@@ -4,16 +4,27 @@
 
 import { useEffect } from 'react';
 import { useViewerStore } from '@/store';
+import { applyThemeToRoot, subscribeSystemTheme } from '@/lib/theme-preference';
 
 /**
- * Keep the document's theme classes in sync with the store's theme. The
- * initial class is set by the inline script in index.html, so this only
- * follows changes.
+ * Keep the document root's theme (the `dark` class and `data-theme`) in step
+ * with the store, and re-resolve a `system` preference when the operating
+ * system switches theme. The initial theme is set by the inline script in
+ * index.html. The subscription reconciles the current system preference on mount.
  */
 export function useThemeDocumentClass(): void {
-  const theme = useViewerStore((s) => s.theme);
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', theme === 'dark');
-    document.documentElement.classList.toggle('colorful', theme === 'colorful');
-  }, [theme]);
+    const root = document.documentElement;
+    const unsubscribeSystem = subscribeSystemTheme((prefersDark) =>
+      useViewerStore.getState().syncSystemTheme(prefersDark));
+    applyThemeToRoot(root, useViewerStore.getState().theme);
+
+    const unsubscribeStore = useViewerStore.subscribe((state, previous) => {
+      if (state.theme !== previous.theme) applyThemeToRoot(root, state.theme);
+    });
+    return () => {
+      unsubscribeStore();
+      unsubscribeSystem();
+    };
+  }, []);
 }

@@ -32,7 +32,7 @@ describe('root viewer status roles (Refs #8802)', () => {
       assert.ok(notice.textContent?.trim(), 'status is visible');
       assert.ok(notice.classList.contains(`text-${state.role}`), 'status uses its colour role');
     });
-    for (const theme of ['light', 'dark', 'colorful'] as Theme[]) {
+    for (const theme of ['light', 'dark'] as Theme[]) {
       it(`${state.name} paints its role and clears AA in ${theme}`, { skip: CONTRAST_BROWSER_SKIP }, async () => {
         const ui = state.mount();
         const notice = ui.querySelector(state.selector);

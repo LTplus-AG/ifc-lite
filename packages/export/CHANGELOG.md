@@ -1,5 +1,48 @@
 # @ifc-lite/export
 
+## 7.1.0
+
+### Minor Changes
+
+- [#12199](https://github.com/LTplus-AG/ifc-lite/pull/12199) [`587149c`](https://github.com/LTplus-AG/ifc-lite/commit/587149c4c155dfdad56a14fa4798e2a001bf0b41) Thanks [@louistrue](https://github.com/louistrue)! - GeoParquet footprints (`export_bos_with_footprints` in the `ifc-lite-export` crate): the `Footprint` column is now always a WKB MultiPolygon. An element with one outline becomes a MultiPolygon with one member, and the `geo` metadata lists `geometry_types: ["MultiPolygon"]`. Readers see a single geometry type: GDAL converts the table to GeoPackage without `-nlt PROMOTE_TO_MULTI` and without warnings. The shapes, `FootprintBbox` and the other columns are unchanged.
+
+### Patch Changes
+
+- [#12275](https://github.com/LTplus-AG/ifc-lite/pull/12275) [`501e0b5`](https://github.com/LTplus-AG/ifc-lite/commit/501e0b5589a73a4959063da2fabc1fedbb0a44e8) Thanks [@petruconduraru](https://github.com/petruconduraru)! - `anonymize` no longer writes `$` into `IfcApplication.Version`, which is
+  mandatory in IFC2X3, IFC4 and IFC4X3 and made the anonymized file fail schema
+  validation ("Attribute not optional"). The original build string is still
+  dropped; each application now gets its own `Anonymous-<n>` value, so two
+  applications of one tool keep a unique (ApplicationFullName, Version) pair
+  (UNIQUE rule UR2).
+
+- [#12291](https://github.com/LTplus-AG/ifc-lite/pull/12291) [`1080897`](https://github.com/LTplus-AG/ifc-lite/commit/10808974b893aa570c5934b9fb445ac279a8eb0c) Thanks [@petruconduraru](https://github.com/petruconduraru)! - Merging two files that hold the same product no longer loses the second file's shape when the first has none. The kept product takes the second file's shape, and its placement too when it has none, as long as the shape cannot move: the placements must resolve to the same position, and the shape must sit in the merged file's own context. When a repeated product's shape or placement differs and is not used, the merge reports it once in its warnings, with the count and the first GlobalIds.
+
+- [#12284](https://github.com/LTplus-AG/ifc-lite/pull/12284) [`37b1b19`](https://github.com/LTplus-AG/ifc-lite/commit/37b1b19008d5d8bc7c5d9b960278f685610705f1) Thanks [@louistrue](https://github.com/louistrue)! - `@ifc-lite/data` now exports the one way to yield to the event loop:
+  `yieldForPaint()` (a `setTimeout(0)` timer while the tab is visible or there
+  is no document, `yieldToTask` while hidden), `yieldToEventLoop()`
+  (`scheduler.yield()` where available, else a MessageChannel task or the
+  fallback passed in), `yieldToTask()` (a MessageChannel task
+  that lets queued React renders run first) and `yieldToTimer()` (a plain
+  `setTimeout(0)`, for steps that must run after a queued timer). The local
+  copies and inline `setTimeout(0)` yields across these packages now call them.
+  
+  Yields that used `setTimeout(0)` and now call `yieldForPaint` behave as before
+  in a visible tab, in Node and in workers, but no longer slow to one yield per
+  second in a hidden tab. The clash kernel and the viewer's model-open check keep
+  a plain timer (`yieldToTimer`) because they depend on timer order, so their
+  hidden-tab pace is unchanged. The native geometry stream and
+  `buildSpatialIndexAsync` keep their exact previous yields (the stream still
+  falls back to a timer where `scheduler.yield` is missing, as in WebKit Tauri
+  shells). The native Tauri bridge no longer leaks a MessagePort per yield.
+  `@ifc-lite/rules`' `yieldToEventLoop` export is now a re-export of the shared
+  helper; in Node it uses a MessageChannel instead of `setImmediate`.
+- Updated dependencies [[`e6d073b`](https://github.com/LTplus-AG/ifc-lite/commit/e6d073bb4ba6130bba0d0475ba4f1284506cf314), [`1266f4d`](https://github.com/LTplus-AG/ifc-lite/commit/1266f4dbd392ba7a5f374d3ae6d2c82497fe37a6), [`37b1b19`](https://github.com/LTplus-AG/ifc-lite/commit/37b1b19008d5d8bc7c5d9b960278f685610705f1), [`f69ef87`](https://github.com/LTplus-AG/ifc-lite/commit/f69ef87384d482bf19de0e80693491cec7151d44)]:
+  - @ifc-lite/ifcx@4.7.2
+  - @ifc-lite/geometry@9.1.0
+  - @ifc-lite/data@7.2.0
+  - @ifc-lite/parser@11.3.0
+  - @ifc-lite/mutations@4.2.1
+
 ## 7.0.1
 
 ### Patch Changes

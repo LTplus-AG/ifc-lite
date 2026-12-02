@@ -128,6 +128,7 @@ pub struct EntityDecoder<'a> {
     /// Context id -> can carry 3D geometry; cleared when the shared cache is injected.
     pub(crate) representation_contexts: FxHashMap<u32, bool>,
     sharing_representation_contexts: bool,
+    pub(crate) check_record_spans: bool,
     styled_item_index: std::sync::OnceLock<StyledItemIndexResult>,
     /// Declared `FILE_SCHEMA`, resolved on first use (see `schema_layout`).
     schema_version_cache: Option<Option<crate::generated::schema_registry::SchemaVersion>>,
@@ -171,6 +172,7 @@ impl<'a> EntityDecoder<'a> {
             placement_transform_cache: FxHashMap::default(),
             representation_contexts: FxHashMap::default(),
             sharing_representation_contexts: false,
+            check_record_spans: false,
             styled_item_index: std::sync::OnceLock::new(),
             schema_version_cache: None,
             grid_axis_index: Arc::default(),
@@ -370,7 +372,7 @@ impl<'a> EntityDecoder<'a> {
                 Error::parse(0, format!("Entity #{} not found", entity_id))
             })?;
 
-        self.decode_at_impl(start, end, Some(entity_id))
+        self.decode_at(start, end)
     }
 
     /// Multiplier that converts file plane-angle units to radians.

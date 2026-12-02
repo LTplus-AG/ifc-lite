@@ -42,6 +42,7 @@ impl<'a> EntityDecoder<'a> {
         }
         std::mem::swap(&mut self.representation_contexts, &mut cache.entries);
         self.sharing_representation_contexts = true;
+        self.check_record_spans = true;
     }
 
     /// Return warmed entries if the decoder still reads from the same
@@ -50,9 +51,11 @@ impl<'a> EntityDecoder<'a> {
         &mut self,
         cache: &mut RepresentationContextCache<'a>,
     ) {
-        if std::mem::take(&mut self.sharing_representation_contexts)
-            && self.entity_index.as_ref().is_some_and(|index| cache.matches(self.content, index))
-        {
+        if !std::mem::take(&mut self.sharing_representation_contexts) {
+            return;
+        }
+        self.check_record_spans = self.source_bundle.is_some();
+        if self.entity_index.as_ref().is_some_and(|index| cache.matches(self.content, index)) {
             cache.entries = std::mem::take(&mut self.representation_contexts);
         }
     }
@@ -65,6 +68,7 @@ impl EntityDecoder<'_> {
     pub(crate) fn clear_derived_state(&mut self) {
         self.representation_contexts.clear();
         self.sharing_representation_contexts = false;
+        self.check_record_spans = self.source_bundle.is_some();
     }
 
     /// Whether this representation context can carry 3D geometry. Read

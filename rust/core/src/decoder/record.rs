@@ -14,31 +14,16 @@ impl EntityDecoder<'_> {
     /// take down the whole worker.
     #[inline]
     pub fn decode_at(&mut self, start: usize, end: usize) -> Result<DecodedEntity> {
-        self.decode_at_impl(start, end, None)
-    }
-
-    #[inline]
-    pub(super) fn decode_at_impl(
-        &mut self,
-        start: usize,
-        end: usize,
-        indexed_id: Option<u32>,
-    ) -> Result<DecodedEntity> {
         let (id, ifc_type, tokens) = self.parse_at(start, end, "decode_at")?;
-        // Direct reads may name an earlier duplicate. They remain readable,
-        // but cannot populate the canonical last-occurrence ID cache.
-        if self.source_bundle.is_some()
+        if self.check_record_spans
             && self.entity_index.as_ref().and_then(|index| index.lookup(id)) != Some((start, end))
         {
-            return self.admit(id, ifc_type, &tokens).map(|(entity, _)| entity);
-        }
-
-        // A direct read may cache an earlier duplicate under the same ID.
-        // Keep the direct-read semantics, but stop sharing context answers.
-        if self.sharing_representation_contexts
-            && indexed_id != Some(id)
-            && self.entity_index.as_ref().and_then(|index| index.lookup(id)) != Some((start, end))
-        {
+            // Source-bundle decoders cannot publish noncanonical records.
+            if self.source_bundle.is_some() {
+                return self.admit(id, ifc_type, &tokens).map(|(entity, _)| entity);
+            }
+            // A direct worker read can still cache a duplicate locally.
+            // Discard the shared context answers before that can happen.
             self.clear_derived_state();
         }
 

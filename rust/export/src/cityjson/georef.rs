@@ -31,8 +31,21 @@ pub(crate) enum OutputFrame {
         /// metre (written in metres, the unit of metric EPSG CRSs), else 1
         /// (written in the map unit itself).
         out_per_map: f64,
-        epsg: u32,
+        claim: ClaimedCrs,
     },
+}
+
+/// What the export claims about the target CRS. `compound` and `metres`
+/// are read only by the GeoParquet footprints.
+#[derive(Clone, Copy)]
+pub(crate) struct ClaimedCrs {
+    pub epsg: u32,
+    #[cfg_attr(not(feature = "parquet-bos"), allow(dead_code))]
+    /// Stated as a compound `EPSG:<h>+<v>`; `epsg` is its horizontal part.
+    pub compound: bool,
+    /// Coordinates are written in metres, not in a non-metre map unit.
+    #[cfg_attr(not(feature = "parquet-bos"), allow(dead_code))]
+    pub metres: bool,
 }
 
 impl OutputFrame {
@@ -58,12 +71,12 @@ impl OutputFrame {
         (d * 1e9).round() / 1e9
     }
 
-    /// The EPSG code of the claimed CRS; `None` for local coordinates.
+    /// The claimed CRS; `None` for local coordinates.
     #[cfg(feature = "parquet-bos")]
-    pub(crate) fn epsg(&self) -> Option<u32> {
+    pub(crate) fn claim(&self) -> Option<ClaimedCrs> {
         match self {
             Self::Local => None,
-            Self::Map { epsg, .. } => Some(*epsg),
+            Self::Map { claim, .. } => Some(*claim),
         }
     }
 
@@ -71,7 +84,7 @@ impl OutputFrame {
     pub(super) fn reference_system(&self) -> Option<String> {
         match self {
             Self::Local => None,
-            Self::Map { epsg, .. } => Some(format!("https://www.opengis.net/def/crs/EPSG/0/{epsg}")),
+            Self::Map { claim, .. } => Some(format!("https://www.opengis.net/def/crs/EPSG/0/{}", claim.epsg)),
         }
     }
 }
@@ -116,7 +129,8 @@ pub(crate) fn try_resolve(content: &[u8], warnings: &mut Vec<String>) -> Result<
             frame.crs.name, resolved.source
         ));
     }
-    let out_per_map = if is_metric(frame.map_metres()) {
+    let metres = is_metric(frame.map_metres());
+    let out_per_map = if metres {
         frame.map_metres()
     } else {
         warnings.push(format!(
@@ -124,7 +138,7 @@ pub(crate) fn try_resolve(content: &[u8], warnings: &mut Vec<String>) -> Result<
         ));
         1.0
     };
-    Ok(OutputFrame::Map { project_metres: facts.project_metres(), out_per_map, epsg, frame: Box::new(frame) })
+    Ok(OutputFrame::Map { project_metres: facts.project_metres(), out_per_map, claim: ClaimedCrs { epsg, compound: resolved.compound, metres }, frame: Box::new(frame) })
 }
 
 /// The resolver's omitted-Scale refusal, with the units named and the value to

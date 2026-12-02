@@ -15,7 +15,7 @@ import Icons from 'unplugin-icons/vite';
 import { FileSystemIconLoader } from 'unplugin-icons/loaders';
 import { optimize } from 'svgo';
 import wasm from 'vite-plugin-wasm';
-import topLevelAwait from 'vite-plugin-top-level-await';
+import { workerTopLevelAwait } from './vite-plugins/worker-top-level-await';
 import path from 'path';
 import fs from 'fs';
 import { cesiumStaticAssets } from './vite-plugins/cesium-assets';
@@ -193,24 +193,6 @@ const appVersion = viewerPkg.version || rootPkg.version;
 // to a specific deploy. Vercel sets VERCEL_GIT_COMMIT_SHA, GitHub Actions sets
 // GITHUB_SHA; falls back to 'dev' for local builds.
 const buildSha = (process.env.VERCEL_GIT_COMMIT_SHA || process.env.GITHUB_SHA || 'dev').slice(0, 12);
-
-/**
- * Keep the existing TLA transform for legacy worker bundles. For Render, use
- * native TLA as in the main bundle: wrapping MuTracer's generated bundle turns
- * hoisted math functions into assignments, so an alias can observe undefined.
- */
-function workerTopLevelAwait() {
-  const plugin = topLevelAwait();
-  const generateBundle = plugin.generateBundle;
-  if (typeof generateBundle !== 'function') throw new Error('Unexpected worker TLA plugin hook');
-  plugin.generateBundle = function (...args) {
-    const [, bundle] = args;
-    const renderEntry = Object.values(bundle).some(item => item.type === 'chunk' && item.isEntry
-      && item.facadeModuleId?.endsWith('/photoreal-render.worker.ts'));
-    if (!renderEntry) return generateBundle.apply(this, args);
-  };
-  return plugin;
-}
 
 export default defineConfig(({ mode }) => {
   const env = { ...loadEnv(mode, __dirname, ['VITE_RETAINED_GEOMETRY', 'IFCLITE_RETAINED_ENGINE', 'VERCEL', 'IFC_REGISTRY_TARGET']), ...process.env };

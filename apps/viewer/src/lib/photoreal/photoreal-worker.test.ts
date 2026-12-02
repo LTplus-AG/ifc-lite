@@ -83,8 +83,9 @@ it('Render shows only the current completed worker view and preserves the raster
   const overlay = document.querySelector<HTMLCanvasElement>('canvas[data-photoreal]');
   assert.ok(overlay);
 
-  const first = commands.find(({ type }) => type === 'run')?.view.revision;
-  assert.ok(first);
+  const firstRun = commands.find(command => command.type === 'run');
+  assert.ok(firstRun);
+  const first = firstRun.view.revision;
   frame = { environment: { sunDirection: [0, 0.8, 0.6] } } as RenderOptions;
   notifyPhotorealFrame();
   animation?.(500);

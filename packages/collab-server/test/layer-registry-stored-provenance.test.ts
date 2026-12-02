@@ -96,7 +96,7 @@ describe('registry routes on a manifest with no author (#12390)', () => {
 
   // A blank or whitespace principal names nobody at the policy gates, like an
   // absent author: approval cannot be checked against an author, so the
-  // protected-ref merge refuses it (on main a blank principal merged).
+  // protected-ref merge refuses it.
   it.each([
     ['no author', authorless],
     ['an empty principal', { ...authorless, author: { kind: 'human', principal: '' } }],
@@ -127,7 +127,7 @@ describe('registry routes on a manifest with no author (#12390)', () => {
 
       const merged = await send('POST', '/refs/prod/merge', { candidate: legacy.header.id });
       expect(merged.status).toBe(403);
-      expect(((await merged.json()) as { reason?: string }).reason).toMatch(/no provenance author/);
+      expect(((await merged.json()) as { reason?: string }).reason).toMatch(/no provenance author \(none stated, or a blank principal\)/);
     } finally {
       await server.stop();
     }

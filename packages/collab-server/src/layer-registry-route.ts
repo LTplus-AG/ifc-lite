@@ -525,7 +525,7 @@ export async function handleLayerRegistryRequest(
           // approve their own manifest-stripped layer.
           return json(res, 403, {
             status: 'policy-failure',
-            reason: `candidate ${body.candidate} carries no provenance author; requireHumanApproval refs need attributable candidates`,
+            reason: `candidate ${body.candidate} carries no provenance author (none stated, or a blank principal); requireHumanApproval refs need attributable candidates`,
           });
         }
         if (init.approvedBy === candidateAuthor) {

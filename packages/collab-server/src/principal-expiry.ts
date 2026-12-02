@@ -44,7 +44,6 @@ export type ExpirySweepFailure = 'close' | 'room-load';
 export type ExpirySweepErrorReporter = (kind: ExpirySweepFailure, error: unknown) => void;
 
 const reportExpirySweepError: ExpirySweepErrorReporter = (kind, error) => {
-  // eslint-disable-next-line no-console
   console.error(`[collab-server] expiry sweep ${kind} error:`, error);
 };
 
@@ -116,7 +115,6 @@ export function startExpirySweep(roomManager: {
 }): { stop: () => void } {
   const timer = setInterval(() => {
     void roomManager.sweepExpiredPrincipals().catch((err) => {
-      // eslint-disable-next-line no-console
       console.error('[collab-server] expiry sweep error:', err);
     });
   }, EXPIRY_SWEEP_INTERVAL_MS);

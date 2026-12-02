@@ -6,7 +6,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 import { zipSync } from 'fflate';
-import { parseModel, IfcInputError, IfcParser, scanIfcEntities } from './index.js';
+import { parseAuto, parseModel, IfcInputError, IfcParser, scanIfcEntities } from './index.js';
 
 const sample = new URL('../../../apps/viewer/public/samples/hello-wall.ifc', import.meta.url);
 const bytes = () => new Uint8Array(readFileSync(sample));
@@ -116,6 +116,31 @@ describe('developer loading contract (DX1)', () => {
   it('requires DATA after the HEADER section ends (PR #7632)', async () => {
     await expect(parseModel(text('ISO-10303-21;\nHEADER;\nDATA;\nENDSEC;\nEND-ISO-10303-21;')))
       .rejects.toMatchObject({ code: 'MISSING_DATA' });
+  });
+
+  const withData = (data: string) => text(`ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n${data}\nENDSEC;\nEND-ISO-10303-21;`);
+  it.each(['#1=garbage;', 'not a record', "'a stray string';", 'DATA;', 'HEADER;'])('refuses a DATA section with no readable record: %s (#12226 follow-up)', async data => {
+    await expect(parseModel(withData(data), { disableWorkerScan: true })).rejects.toMatchObject({ code: 'MISSING_DATA' });
+  });
+
+  // parseAuto's STEP branch parses tolerantly too; it applies the same refusal (#12230 review).
+  it('parseAuto refuses a STEP DATA section with no readable record, and keeps an empty one', async () => {
+    const buffer = (bytes: Uint8Array) => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+    await expect(parseAuto(buffer(withData('#1=garbage;')), { disableWorkerScan: true })).rejects.toMatchObject({ name: 'IfcInputError', code: 'MISSING_DATA' });
+    expect((await parseAuto(buffer(withData('')), { disableWorkerScan: true })).format).toBe('ifc');
+    // An unterminated quote swallows the terminator: truncated, as parseModel reports it (local CodeRabbit review).
+    await expect(parseAuto(buffer(withData("'never closed")), { disableWorkerScan: true })).rejects.toMatchObject({ code: 'TRUNCATED_STEP' });
+    // parseAuto has no footer check of its own: a file cut off inside DATA is truncated, not empty (#12230 review).
+    const cut = text("ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n/* cut off");
+    await expect(parseAuto(buffer(cut), { disableWorkerScan: true })).rejects.toMatchObject({ code: 'TRUNCATED_STEP' });
+    // Nor does it check for a DATA section: a complete file without one has no entities to show (#12230 review).
+    const noData = text("ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nEND-ISO-10303-21;\n");
+    await expect(parseAuto(buffer(noData), { disableWorkerScan: true })).rejects.toMatchObject({ code: 'MISSING_DATA', message: /no DATA section/ });
+  });
+
+  it('keeps an empty DATA section (comments and whitespace only) as an empty model (#12226 follow-up)', async () => {
+    const { store } = await parseModel(withData('  /* #1=IFCWALL(); */  '), { disableWorkerScan: true });
+    expect(store.entityCount).toBe(0);
   });
 
   it('retains tolerant low-level parsing', async () => {

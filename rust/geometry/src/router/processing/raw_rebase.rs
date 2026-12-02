@@ -75,6 +75,14 @@ pub(crate) struct RawRebase {
 }
 
 impl RawRebase {
+    /// This rebase, carried in the mesh origin when `anchor`: for an offset
+    /// that is not the model RTC in the item's frame (a mapped member edge's
+    /// source-frame RTC), so no later step adds the model RTC back instead.
+    pub(crate) fn anchored_if(mut self, anchor: bool) -> Self {
+        self.anchored |= anchor;
+        self
+    }
+
     /// Finish a unit-scaled mesh meshed in this rebase: publish its
     /// object-frame bounds and, for an anchor, hand the offset to `origin`
     /// so placement adds it back in f64.

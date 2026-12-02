@@ -35,6 +35,7 @@ import { useViewerStore } from '@/store';
 import { watchLoadSupersession } from '@/hooks/modelLoadCanceller';
 import { createSiteContextResponseCache } from '@/lib/site-context/response-cache';
 import { swisstopoFetch } from '@/lib/site-context/swisstopo-fetch';
+import { yieldForPaint } from '@ifc-lite/data';
 
 /**
  * swissALTI3D's stated vertical accuracy (1 sigma) for the previous LiDAR
@@ -93,7 +94,7 @@ export async function runViewerFloodCheck(options: RunViewerFloodCheckOptions): 
       throw new ViewerRefusal('This model was edited in the viewer and the check reads the model as its file states it. Export the model and open it again to check the edited model.');
     }
     // Let the panel show "running" before the synchronous read of the model.
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await yieldForPaint();
     if (!current()) return;
     const facts = extractModelFacts(dataStore, {
       expectedCrs: 'EPSG:2056',

@@ -139,6 +139,7 @@ on:
       - 'scripts/lib/ci-path-coverage.mjs'
       - 'scripts/lib/native-adapter-batch.mjs'
       - 'scripts/lib/native-adapter-reuse.mjs'
+      - 'scripts/lib/queue-ref.mjs'
       - 'scripts/lib/native-adapter-nightly.mjs'
       - 'scripts/lib/is-main-entry.mjs'
       - 'scripts/lib/workflow-job-condition.mjs'
@@ -1092,7 +1093,7 @@ jobs:
         id: package-boundary
         continue-on-error: true
         run: node --test packages/wasm/test/retained-browser.test.mjs
-      # Every bundle build-wasm.sh wrote (pkg, pkg-retained, pkg-diff, pkg-rhino, ...):
+      # Every bundle build-wasm.sh wrote (pkg, pkg-retained, pkg-diff, pkg-rhino, pkg-geoparquet, ...):
       # the viewer build imports pkg-diff too. pkg-retained/.gitignore and .npmignore
       # are listed in the staged engine's manifest.
       - name: Hand every WASM package over
@@ -1186,7 +1187,8 @@ jobs:
             exit 1
           fi
           for f in packages/wasm/pkg/ifc-lite_bg.wasm packages/wasm/pkg/ifc-lite.js packages/wasm/pkg-retained/ifc-lite_bg.wasm packages/wasm/pkg-retained/ifc-lite.js \
-            packages/wasm/pkg-diff/ifc-lite-diff.js packages/wasm/pkg-rhino/ifc-lite-rhino.js; do
+            packages/wasm/pkg-diff/ifc-lite-diff.js packages/wasm/pkg-rhino/ifc-lite-rhino.js \
+            packages/wasm/pkg-geoparquet/ifc-lite-geoparquet.js; do
             test -s "$f"
           done
       - name: Resolve Playwright version

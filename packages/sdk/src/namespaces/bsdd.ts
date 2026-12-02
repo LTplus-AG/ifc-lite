@@ -292,7 +292,6 @@ export class BsddNamespace {
       } catch (err) {
         // Non-fatal — the primary call already succeeded. Logged because the
         // partial (no classProperties) result gets cached until the entry expires.
-        // eslint-disable-next-line no-console
         console.warn(`[bsdd] classProperties fallback failed for ${uri}; caching partial result:`, err);
       }
     }

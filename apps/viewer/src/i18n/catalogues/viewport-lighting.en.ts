@@ -147,7 +147,9 @@ export const viewportLightingEn = {
   'viewportLighting.walk.walking': 'Walking',
   'viewportLighting.walk.crouching': 'Crouching',
   'viewportLighting.walk.floating': 'Floating · collision off',
-  'viewportLighting.walk.hint': 'Space jump · Z crouch · G collision',
+  'viewportLighting.walk.hint': 'Shift run · Space jump · Z/C crouch · G collision',
+  'viewportLighting.walk.floatHint': 'Space/Shift up · Z/C down · G collision',
+  'viewportLighting.walk.pickStart': 'Click where to start walking',
 
   // ── ShadowControls.tsx — Environment panel's shadow sub-panel ──────────
   'viewportLighting.shadowControls.title': 'Cast shadows',

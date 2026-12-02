@@ -267,10 +267,10 @@ async function exportSheet(paperId: string, maxArea: number): Promise<ExportOutc
   };
 
   const { jsPDF } = await import('jspdf');
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- jsPDF copies plugin methods off `API` onto each instance at construction; patching the prototype patches nothing a real instance calls.
+  // jsPDF copies plugin methods off `API` onto each instance at construction; patching the prototype patches nothing a real instance calls.
   const jsPDFApi = jsPDF.API as any;
   const originalAddImage = jsPDFApi.addImage;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- capturing jsPDF's variadic addImage overloads
+  // capturing jsPDF's variadic addImage overloads
   jsPDFApi.addImage = function (...args: any[]) {
     addImageArgs = args;
     const out = originalAddImage.apply(this, args);

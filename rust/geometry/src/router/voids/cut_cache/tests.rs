@@ -4,7 +4,7 @@
 
 //! The cut cache's key, grouping, rigid check and move.
 
-use super::key::{host_key, Hasher};
+use super::key::{coarse_key, host_roots, same_structure, Scratch};
 use super::map::{is_rigid, move_mesh, pair_ids, record_refs, RigidMap, RIGID_TOLERANCE};
 use super::CutCache;
 use crate::Mesh;
@@ -48,13 +48,30 @@ const PREAMBLE: &str = "#1=IFCCARTESIANPOINT((0.,0.,0.));
 #9=IFCLOCALPLACEMENT($,#4);
 ";
 
-/// Keys of the plates numbered from each base (host id `base+10`, opening
+/// Whether two hosts would share a cut: the same coarse and finer keys and
+/// the same structure. `None` when either host cannot share its cut.
+fn equal(decoder: &mut EntityDecoder, a: (u32, &[u32]), b: (u32, &[u32])) -> Option<bool> {
+    let scratch = &mut Scratch::default();
+    if coarse_key(decoder, a.0, a.1, scratch)? != coarse_key(decoder, b.0, b.1, scratch)? {
+        return Some(false);
+    }
+    let (key_a, roots_a) = host_roots(decoder, a.0, a.1)?;
+    let (key_b, roots_b) = host_roots(decoder, b.0, b.1)?;
+    Some(key_a == key_b && same_structure(decoder, &roots_a, &roots_b, scratch))
+}
+
+/// [`equal`] for plates numbered from each base (host id `base+10`, opening
 /// id `base+18`), all in one file.
-fn keys(plates: &[String], bases: &[u32]) -> Vec<Option<u128>> {
+fn plates_equal(plates: &[String], a: u32, b: u32) -> Option<bool> {
     let content = format!("{PREAMBLE}{}", plates.concat());
     let mut decoder = EntityDecoder::new(content.as_bytes());
-    let mut hasher = Hasher::new();
-    bases.iter().map(|&b| host_key(&mut decoder, &mut hasher, b + 10, &[b + 18])).collect()
+    equal(&mut decoder, (a + 10, &[a + 18]), (b + 10, &[b + 18]))
+}
+
+/// Whether the plate numbered from `base` can share its cut at all.
+fn keyed(plate: String, base: u32) -> bool {
+    let content = format!("{PREAMBLE}{plate}");
+    host_roots(&mut EntityDecoder::new(content.as_bytes()), base + 10, &[base + 18]).is_some()
 }
 
 #[test]
@@ -63,9 +80,7 @@ fn copies_share_a_key_wherever_they_are_placed() {
         plate(100, "(0.,0.,0.)", "(0.5,0.,-0.5)", None, "0.2"),
         plate(200, "(10.,5.,0.)", "(0.5,0.,-0.5)", None, "0.2"),
     ];
-    let keys = keys(&plates, &[100, 200]);
-    assert!(keys[0].is_some());
-    assert_eq!(keys[0], keys[1], "renumbered, moved copies share a key");
+    assert_eq!(plates_equal(&plates, 100, 200), Some(true), "renumbered, moved copies are equal");
 }
 
 #[test]
@@ -75,16 +90,14 @@ fn a_moved_cutter_or_another_body_changes_the_key() {
         plate(200, "(0.,0.,0.)", "(0.6,0.,-0.5)", None, "0.2"),
         plate(300, "(0.,0.,0.)", "(0.5,0.,-0.5)", None, "0.25"),
     ];
-    let keys = keys(&plates, &[100, 200, 300]);
-    assert_ne!(keys[0], keys[1], "a cutter moved within the host");
-    assert_ne!(keys[0], keys[2], "a different host body");
+    assert_eq!(plates_equal(&plates, 100, 200), Some(false), "a cutter moved within the host");
+    assert_eq!(plates_equal(&plates, 100, 300), Some(false), "a different host body");
 }
 
 #[test]
 fn an_opening_not_placed_relative_to_its_host_has_no_key() {
     // The hole's placement is relative to the world, not to the plate.
-    let plates = [plate(100, "(0.,0.,0.)", "(0.5,0.,-0.5)", Some(9), "0.2")];
-    assert_eq!(keys(&plates, &[100]), vec![None]);
+    assert!(!keyed(plate(100, "(0.,0.,0.)", "(0.5,0.,-0.5)", Some(9), "0.2"), 100));
 }
 
 #[test]
@@ -102,21 +115,29 @@ fn the_order_the_openings_are_cut_in_is_part_of_the_key() {
     ];
     let content = format!("{PREAMBLE}{}", plates.concat());
     let mut decoder = EntityDecoder::new(content.as_bytes());
-    let mut hasher = Hasher::new();
-    let mut key = |host: u32, openings: [u32; 2]| host_key(&mut decoder, &mut hasher, host, &openings);
-    let (ab, ba, ab_again) = (key(110, [118, 218]), key(310, [318, 418]), key(510, [518, 618]));
-    assert!(ab.is_some());
-    assert_eq!(ab, ab_again, "the same openings in the same order");
-    assert_ne!(ab, ba, "the same openings cut in the other order");
+    let ab: (u32, &[u32]) = (110, &[118, 218]);
+    assert_eq!(equal(&mut decoder, ab, (510, &[518, 618])), Some(true), "the same openings in the same order");
+    assert_eq!(equal(&mut decoder, ab, (310, &[318, 418])), Some(false), "the same openings cut in the other order");
+}
+
+/// Two hosts whose coarse keys match but whose bodies differ only deep in
+/// their shapes are told apart by the structural comparison.
+#[test]
+fn a_difference_deep_in_the_body_separates_hosts() {
+    let plates = [
+        plate(100, "(0.,0.,0.)", "(0.5,0.,-0.5)", None, "0.2"),
+        plate(200, "(0.,0.,0.)", "(0.5,0.,-0.5)", None, "0.2").replace("(.AREA.,$,$,2.,0.3)", "(.AREA.,$,$,2.,0.31)"),
+    ];
+    assert_eq!(plates_equal(&plates, 100, 200), Some(false));
 }
 
 #[test]
 fn groups_take_their_lowest_id_as_representative() {
-    let cache = CutCache::from_keys(&[(3, Some(7)), (5, Some(9)), (8, Some(7)), (11, None), (12, Some(7))]);
-    assert_eq!(cache.group_count(), 1, "a key held by one host is no group");
+    let cache = CutCache::from_groups(vec![vec![20, 21], vec![3, 8, 12]]);
+    assert_eq!(cache.group_count(), 2);
     assert_eq!([3, 8, 12].map(|id| cache.representative(id)), [Some(3); 3]);
+    assert_eq!(cache.representative(21), Some(20));
     assert_eq!(cache.representative(5), None);
-    assert_eq!(cache.representative(11), None);
 }
 
 fn rotation(axis: Vector3<f64>, angle: f64) -> Matrix4<f64> {
@@ -316,7 +337,7 @@ fn a_structural_member_has_no_key() {
     let member = plate(100, "(0.,0.,0.)", "(0.5,0.,-0.5)", None, "0.2")
         .replace("IFCPLATE('g100',$,'Plate',$,$,#104,#109,$,$)", "IFCSTRUCTURALSURFACEMEMBER('g100',$,'M',$,$,#104,#109,.SHELL.,0.1)");
     assert!(member.contains("IFCSTRUCTURALSURFACEMEMBER"));
-    assert_eq!(keys(&[member], &[100]), [None]);
+    assert!(!keyed(member, 100));
 }
 
 /// One host whose body places the same leaf through two occurrences: the

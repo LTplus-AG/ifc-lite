@@ -2,147 +2,304 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! The cut cache's pre-pass: a structural key per voided host, and the groups
-//! of hosts that share one.
+//! The cut cache's pre-pass: the groups of voided hosts whose cuts are equal.
 //!
-//! The key is everything the cut reads that a copy could change, by value:
-//! the host's IFC type and its whole `IfcProductDefinitionShape`, and for each
-//! opening its IFC type, its `PredefinedType`, its whole shape and its
-//! `RelativePlacement`. The openings are taken in the order the cut takes them
-//! (the void index's id order, whatever order the voids relations were written
-//! in): a cut whose CSG budget runs out partway depends on that order. A host
-//! has no key when any opening is placed other than by an `IfcLocalPlacement`
-//! whose `PlacementRelTo` is the host's own `ObjectPlacement`: only then is the
+//! Two hosts are equal when everything the cut reads that a copy could change
+//! is equal by value: the host's IFC type and its whole
+//! `IfcProductDefinitionShape`, and for each opening its IFC type, its
+//! `PredefinedType`, its whole shape and its `RelativePlacement`. The openings
+//! are taken in the order the cut takes them (the void index's id order,
+//! whatever order the voids relations were written in): a cut whose CSG budget
+//! runs out partway depends on that order. A host takes no part when any
+//! opening is placed other than by an `IfcLocalPlacement` whose
+//! `PlacementRelTo` is the host's own `ObjectPlacement`: only then is the
 //! opening's frame in the host's frame the `RelativePlacement` alone. A
-//! structural member has no key: its body also reads the member's own
+//! structural member takes no part: its body also reads the member's own
 //! attributes.
 //!
-//! Structural hashing is `content_hash::item_signature` (renumbering-invariant,
-//! references followed), the same hash the item dedup cache keys on.
+//! Most models have no copies, so the pre-pass must cost close to nothing
+//! there: it reads raw records, never decodes one, and narrows in three
+//! steps. A coarse key ([`coarse_key`]: the host's type, its opening count and
+//! where its first opening sits) buckets every host; hosts sharing a bucket
+//! get a finer key ([`host_roots`]: every opening's type and
+//! `PredefinedType`) and are then compared structure against structure
+//! ([`same_structure`]), which stops at the first difference.
 
 use super::stats::{collecting_groups, COUNTERS, GROUPS};
 use super::{Cell, CutCache, Slot};
-use crate::router::content_hash::{fold, fold_bytes, item_signature};
-use crate::representation::structural::product_shape_id;
-use ifc_lite_core::{slot, EntityDecoder, IfcType};
-use rayon::prelude::*;
-use rustc_hash::FxHashMap;
+use ifc_lite_core::{express_id::parse_express_id, slot, step_encoding::step_string_literal_end, EntityDecoder, IfcType};
+use rustc_hash::{FxHashMap, FxHasher};
+use std::collections::VecDeque;
+use std::hash::Hasher;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-const KEY_TAG: u64 = 0xC07C_AC4E_0000_0001;
-const OPENING_TAG: u64 = 0xC07C_AC4E_0000_0002;
-/// Hosts keyed per parallel task, each task with its own decoder and memo.
-const CHUNK: usize = 256;
 /// `IfcLocalPlacement.PlacementRelTo` and `.RelativePlacement`.
 const PLACEMENT_REL_TO: usize = 0;
 const RELATIVE_PLACEMENT: usize = 1;
 /// `PredefinedType` of `IfcOpeningElement` (IFC4) and `IfcVoidingFeature`.
 const OPENING_PREDEFINED_TYPE: usize = 8;
+/// Records of a `RelativePlacement` the coarse key reads: the placement and
+/// its location point.
+const COARSE_RECORDS: usize = 2;
 
-/// Per-task hashing state: one memo per decoder, since it keys on entity ids.
-pub(super) struct Hasher {
-    memo: FxHashMap<u32, u128>,
-    refused: usize,
+/// A voided host and its openings, in cut order.
+type Host<'v> = (u32, &'v [u32]);
+
+/// A record's text from its type keyword on, in runs that each end at a
+/// reference's `#`, paired with the id that follows it (`None` for the last
+/// run). Runs are equal for structurally equal records however the file is
+/// numbered. A `#` followed by digits inside a string literal reads as a
+/// reference too; for two records that differ only there the comparison
+/// errs towards "different".
+struct Runs<'a> {
+    rest: Option<&'a [u8]>,
 }
 
-impl Hasher {
-    pub(super) fn new() -> Self {
-        Self { memo: FxHashMap::default(), refused: 0 }
+fn runs(bytes: &[u8]) -> Runs<'_> {
+    Runs { rest: Some(&bytes[bytes.iter().position(|&b| b == b'=').map_or(0, |i| i + 1)..]) }
+}
+
+impl<'a> Iterator for Runs<'a> {
+    type Item = (&'a [u8], Option<u32>);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let rest = self.rest?;
+        let Some(at) = rest.iter().position(|&b| b == b'#') else {
+            self.rest = None;
+            return Some((rest, None));
+        };
+        let digits = rest[at + 1..].iter().take_while(|b| b.is_ascii_digit()).count();
+        self.rest = Some(&rest[at + 1 + digits..]);
+        Some((&rest[..=at], parse_express_id(&rest[at + 1..at + 1 + digits])))
     }
+}
 
-    fn signature(&mut self, decoder: &mut EntityDecoder, id: u32) -> u128 {
-        item_signature(decoder, id, &mut self.memo, &mut self.refused)
+/// The first `N` top-level attributes of a STEP record (`#id=TYPE(a0,...)`),
+/// empty where the record has fewer; string literals skipped over.
+fn fields<const N: usize>(bytes: &[u8]) -> [&[u8]; N] {
+    let mut out = [&bytes[..0]; N];
+    let Some(open) = bytes.iter().position(|&b| b == b'(') else { return out };
+    let (mut depth, mut field, mut start, mut i) = (0usize, 0usize, open + 1, open + 1);
+    while i < bytes.len() && field < N {
+        match bytes[i] {
+            b'\'' => {
+                i = step_string_literal_end(bytes, i).unwrap_or(bytes.len());
+                continue;
+            }
+            b'(' => depth += 1,
+            b')' if depth == 0 => {
+                out[field] = &bytes[start..i];
+                break;
+            }
+            b')' => depth -= 1,
+            b',' if depth == 0 => {
+                out[field] = &bytes[start..i];
+                field += 1;
+                start = i + 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    out
+}
+
+/// The entity a reference attribute (`#id`) names.
+fn reference(field: &[u8]) -> Option<u32> {
+    parse_express_id(field.trim_ascii().strip_prefix(b"#")?)
+}
+
+/// A record's type keyword (`IFCWALL` in `#1=IFCWALL(...)`).
+fn keyword(bytes: &[u8]) -> &[u8] {
+    let start = bytes.iter().position(|&b| b == b'=').map_or(0, |i| i + 1);
+    let end = bytes.iter().position(|&b| b == b'(').unwrap_or(bytes.len()).max(start);
+    bytes[start..end].trim_ascii()
+}
+
+/// Per-pass scratch for keying and comparing hosts.
+#[derive(Default)]
+pub(super) struct Scratch {
+    queue: VecDeque<(u32, u32)>,
+    pairs: FxHashMap<u32, u32>,
+}
+
+/// Feed the first `records` records under `root`, breadth first, to `key`:
+/// each record's text from its type keyword on, without reference numbers.
+/// A reference that names no record is skipped.
+fn hash_tree(decoder: &mut EntityDecoder, root: u32, records: usize, key: &mut FxHasher, scratch: &mut Scratch) {
+    scratch.queue.clear();
+    scratch.queue.push_back((root, root));
+    for _ in 0..records {
+        let Some((record, _)) = scratch.queue.pop_front() else { break };
+        let Some(bytes) = decoder.get_raw_bytes(record) else { continue };
+        for (run, id) in runs(bytes) {
+            key.write(run);
+            scratch.queue.extend(id.map(|id| (id, id)));
+        }
     }
 }
 
-fn fold_u128(state: u128, value: u128) -> u128 {
-    fold(fold(state, value as u64), (value >> 64) as u64)
+/// The coarse key of host `host_id` voided by `openings`: its type, its
+/// opening count and the first [`COARSE_RECORDS`] records of its first
+/// opening's `RelativePlacement`. `None` for a malformed record (the finer
+/// steps decide the rest).
+pub(super) fn coarse_key(decoder: &mut EntityDecoder, host_id: u32, openings: &[u32], scratch: &mut Scratch)
+    -> Option<u64> {
+    let mut key = FxHasher::default();
+    key.write(keyword(decoder.get_raw_bytes(host_id)?));
+    key.write_usize(openings.len());
+    let opening = decoder.get_raw_bytes(*openings.first()?)?;
+    let placement = fields::<PRODUCT_FIELDS>(opening)[slot::IfcProduct::OBJECT_PLACEMENT.index()];
+    let placement = decoder.get_raw_bytes(reference(placement)?)?;
+    let relative = reference(fields::<{ RELATIVE_PLACEMENT + 1 }>(placement)[RELATIVE_PLACEMENT])?;
+    hash_tree(decoder, relative, COARSE_RECORDS, &mut key, scratch);
+    Some(key.finish())
 }
 
-/// The key of host `host_id` voided by `openings`, or `None` when the host
-/// cannot share its cut (see the module doc).
-pub(super) fn host_key(decoder: &mut EntityDecoder, hasher: &mut Hasher, host_id: u32, openings: &[u32])
-    -> Option<u128> {
-    let host = decoder.decode_by_id(host_id).ok()?;
+const PRODUCT_FIELDS: usize = slot::IfcProduct::REPRESENTATION.index() + 1;
+const OPENING_FIELDS: usize = OPENING_PREDEFINED_TYPE + 1;
+
+/// What a host's cut reads, as entities to compare: the host's shape, then
+/// each opening's shape and `RelativePlacement`; and a finer key over the
+/// host's type and each opening's type and `PredefinedType`, which the
+/// compared trees do not hold. `None` when the host cannot share its cut (see
+/// the module doc).
+pub(super) fn host_roots(decoder: &mut EntityDecoder, host_id: u32, openings: &[u32])
+    -> Option<(u64, Vec<u32>)> {
+    let host = decoder.get_raw_bytes(host_id)?;
+    let host_type = keyword(host);
     // A structural member's body is meshed from its own attributes too (a
-    // surface member's `Thickness`, a curve member's `Axis`), which the key
-    // does not hold.
-    if host.ifc_type.is_subtype_of(IfcType::IfcStructuralMember) {
+    // surface member's `Thickness`, a curve member's `Axis`), which no root
+    // holds.
+    if IfcType::from_str(std::str::from_utf8(host_type).ok()?).is_subtype_of(IfcType::IfcStructuralMember) {
         return None;
     }
-    let host_placement = host.get_ref(slot::IfcProduct::OBJECT_PLACEMENT.index())?;
-    let shape = product_shape_id(&host)?;
-    let mut key = fold_bytes(fold(0, KEY_TAG), host.ifc_type.to_string().as_bytes());
-    key = fold_u128(key, hasher.signature(decoder, shape));
-    key = fold(key, openings.len() as u64);
-    for &opening in openings {
-        key = fold_u128(key, opening_signature(decoder, hasher, opening, host_placement)?);
+    let host_fields = fields::<PRODUCT_FIELDS>(host);
+    let host_placement = reference(host_fields[slot::IfcProduct::OBJECT_PLACEMENT.index()])?;
+    let mut key = FxHasher::default();
+    key.write(host_type);
+    key.write_usize(openings.len());
+    let mut roots = Vec::with_capacity(1 + 2 * openings.len());
+    roots.push(reference(host_fields[slot::IfcProduct::REPRESENTATION.index()])?);
+    for &id in openings {
+        let opening = decoder.get_raw_bytes(id)?;
+        let opening_fields = fields::<OPENING_FIELDS>(opening);
+        let placement = decoder.get_raw_bytes(reference(opening_fields[slot::IfcProduct::OBJECT_PLACEMENT.index()])?)?;
+        let placement_fields = fields::<{ RELATIVE_PLACEMENT + 1 }>(placement);
+        if !keyword(placement).eq_ignore_ascii_case(b"IFCLOCALPLACEMENT")
+            || reference(placement_fields[PLACEMENT_REL_TO])? != host_placement
+        {
+            return None;
+        }
+        let relative = reference(placement_fields[RELATIVE_PLACEMENT])?;
+        key.write(keyword(opening));
+        key.write(opening_fields[OPENING_PREDEFINED_TYPE]);
+        roots.extend([reference(opening_fields[slot::IfcProduct::REPRESENTATION.index()])?, relative]);
     }
-    Some(key)
+    Some((key.finish(), roots))
 }
 
-fn opening_signature(decoder: &mut EntityDecoder, hasher: &mut Hasher, id: u32, host_placement: u32)
-    -> Option<u128> {
-    let opening = decoder.decode_by_id(id).ok()?;
-    let placement = decoder.decode_by_id(opening.get_ref(slot::IfcProduct::OBJECT_PLACEMENT.index())?).ok()?;
-    if placement.ifc_type != IfcType::IfcLocalPlacement || placement.get_ref(PLACEMENT_REL_TO)? != host_placement {
-        return None;
+/// Whether the trees under `a` and `b`, root by root, are the same structure:
+/// paired breadth first, each pair of records equal but for reference numbers
+/// ([`runs`]), and no record paired with two others. Stops at the first
+/// difference.
+pub(super) fn same_structure(decoder: &mut EntityDecoder, a: &[u32], b: &[u32], scratch: &mut Scratch) -> bool {
+    if a.len() != b.len() {
+        return false;
     }
-    let relative = placement.get_ref(RELATIVE_PLACEMENT)?;
-    let shape = product_shape_id(&opening)?;
-    let mut sig = fold_bytes(fold(0, OPENING_TAG), opening.ifc_type.to_string().as_bytes());
-    sig = fold_bytes(sig, format!("{:?}", opening.get(OPENING_PREDEFINED_TYPE)).as_bytes());
-    sig = fold_u128(sig, hasher.signature(decoder, shape));
-    Some(fold_u128(sig, hasher.signature(decoder, relative)))
+    let Scratch { queue, pairs } = scratch;
+    pairs.clear();
+    queue.clear();
+    queue.extend(a.iter().copied().zip(b.iter().copied()));
+    while let Some((x, y)) = queue.pop_front() {
+        if let Some(&paired) = pairs.get(&x) {
+            if paired != y {
+                return false;
+            }
+            continue;
+        }
+        pairs.insert(x, y);
+        if x == y {
+            continue;
+        }
+        let (Some(bx), Some(by)) = (decoder.get_raw_bytes(x), decoder.get_raw_bytes(y)) else { return false };
+        let (mut rx, mut ry) = (runs(bx), runs(by));
+        loop {
+            match (rx.next(), ry.next()) {
+                (None, None) => break,
+                (Some((run_x, id_x)), Some((run_y, id_y))) if run_x == run_y => match (id_x, id_y) {
+                    (Some(x), Some(y)) => queue.push_back((x, y)),
+                    (None, None) => {}
+                    _ => return false,
+                },
+                _ => return false,
+            }
+        }
+    }
+    true
 }
 
 impl CutCache {
-    /// Group the hosts of `void_index` by key. `decoder` makes one decoder
-    /// over the pass's source per parallel task; `excluded` names hosts that
-    /// must keep the uncached path (a material-layer host, whose sub-mesh ids
-    /// are material ids chosen per element). `None` when the cache is off
-    /// ([`super::cut_cache_enabled`]) or no two hosts share a key.
+    /// Group the hosts of `void_index` whose cuts are equal. `decoder` makes a
+    /// decoder over the pass's source; `excluded` names hosts that must keep
+    /// the uncached path (a material-layer host, whose sub-mesh ids are
+    /// material ids chosen per element). `None` when the cache is off
+    /// ([`super::cut_cache_enabled`]) or no two hosts are equal.
     pub fn build<'a, D, X>(void_index: &FxHashMap<u32, Vec<u32>>, decoder: D, excluded: X) -> Option<Arc<Self>>
     where
-        D: Fn() -> EntityDecoder<'a> + Sync,
-        X: Fn(u32) -> bool + Sync,
+        D: Fn() -> EntityDecoder<'a>,
+        X: Fn(u32) -> bool,
     {
         if !super::cut_cache_enabled() {
             return None;
         }
-        let mut hosts: Vec<(u32, &[u32])> = void_index
+        let mut hosts: Vec<Host> = void_index
             .iter()
             .filter(|(&id, openings)| !openings.is_empty() && !excluded(id))
             .map(|(&id, openings)| (id, openings.as_slice()))
             .collect();
+        if hosts.len() < 2 {
+            return None;
+        }
         hosts.sort_unstable_by_key(|&(id, _)| id);
-        let keys: Vec<(u32, Option<u128>)> = hosts
-            .par_chunks(CHUNK)
-            .flat_map_iter(|chunk| {
-                let mut decoder = decoder();
-                let mut hasher = Hasher::new();
-                chunk
-                    .iter()
-                    .map(|&(id, openings)| (id, host_key(&mut decoder, &mut hasher, id, openings)))
-                    .collect::<Vec<_>>()
-            })
-            .collect();
-        Some(Arc::new(Self::from_keys(&keys))).filter(|cache| !cache.slots.is_empty())
-    }
-
-    /// Groups from `(host, key)` pairs sorted by host id: the first member of
-    /// each group of two or more is its representative.
-    pub(super) fn from_keys(keys: &[(u32, Option<u128>)]) -> Self {
-        let mut members: FxHashMap<u128, Vec<u32>> = FxHashMap::default();
+        let mut decoder = decoder();
+        let mut scratch = Scratch::default();
+        let mut coarse: FxHashMap<u64, Vec<Host>> = FxHashMap::default();
         let mut unkeyed = 0u64;
-        for &(id, key) in keys {
-            match key {
-                Some(key) => members.entry(key).or_default().push(id),
+        for &(id, openings) in &hosts {
+            match coarse_key(&mut decoder, id, openings, &mut scratch) {
+                Some(key) => coarse.entry(key).or_default().push((id, openings)),
                 None => unkeyed += 1,
             }
         }
-        let mut groups: Vec<Vec<u32>> = members.into_values().filter(|ids| ids.len() > 1).collect();
+        let mut buckets: FxHashMap<u64, Vec<(u32, Vec<u32>)>> = FxHashMap::default();
+        for &(id, openings) in coarse.values().filter(|bucket| bucket.len() > 1).flatten() {
+            match host_roots(&mut decoder, id, openings) {
+                Some((key, roots)) => buckets.entry(key).or_default().push((id, roots)),
+                None => unkeyed += 1,
+            }
+        }
+        COUNTERS.unkeyed_hosts.fetch_add(unkeyed, Ordering::Relaxed);
+        let mut groups: Vec<Vec<u32>> = Vec::new();
+        for members in buckets.into_values().filter(|members| members.len() > 1) {
+            // Each member joins the first group whose first member it equals.
+            let mut split: Vec<(&[u32], Vec<u32>)> = Vec::new();
+            for (id, roots) in &members {
+                match split.iter_mut().find(|(first, _)| same_structure(&mut decoder, first, roots, &mut scratch)) {
+                    Some((_, ids)) => ids.push(*id),
+                    None => split.push((roots, vec![*id])),
+                }
+            }
+            groups.extend(split.into_iter().map(|(_, ids)| ids).filter(|ids| ids.len() > 1));
+        }
+        Some(Arc::new(Self::from_groups(groups))).filter(|cache| !cache.slots.is_empty())
+    }
+
+    /// The cache over `groups` of two or more hosts each: the lowest id of a
+    /// group is its representative.
+    pub(super) fn from_groups(mut groups: Vec<Vec<u32>>) -> Self {
+        groups.iter_mut().for_each(|ids| ids.sort_unstable());
         groups.sort_unstable_by_key(|ids| ids[0]);
         let mut cache = Self { slots: Vec::with_capacity(groups.len()), host_slot: FxHashMap::default() };
         if collecting_groups() {
@@ -155,7 +312,6 @@ impl CutCache {
         }
         COUNTERS.groups.fetch_add(cache.slots.len() as u64, Ordering::Relaxed);
         COUNTERS.grouped_hosts.fetch_add(cache.host_slot.len() as u64, Ordering::Relaxed);
-        COUNTERS.unkeyed_hosts.fetch_add(unkeyed, Ordering::Relaxed);
         cache
     }
 }

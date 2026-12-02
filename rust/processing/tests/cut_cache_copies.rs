@@ -9,7 +9,8 @@
 //! within 1e-6 relative (vertex sets, surface area and volume).
 //!
 //! A second model puts the representative 36 km out and its copies near the
-//! RTC origin: its absolute f32 rounding must not be moved onto them.
+//! RTC origin: its absolute f32 rounding must not be moved onto them. A third
+//! has only two copies, which are no group and are cut separately.
 //!
 //! The on/off switch and the stats are process-global, so the tests hold
 //! [`SWITCH`] while they run.
@@ -235,5 +236,27 @@ fn a_far_representative_does_not_hand_its_rounding_to_near_copies() {
 
     for id in [110, 210, 310, 410, 510, 610] {
         assert_matches_fresh(id, &fresh[&id], &cached[&id], 1e-5);
+    }
+}
+
+/// Two copies are no group: each is cut afresh, so the cache-on output is the
+/// cache-off output, byte for byte.
+#[test]
+fn a_pair_of_copies_is_cut_separately() {
+    let _switch = SWITCH.lock().unwrap_or_else(|e| e.into_inner());
+    let bytes = model_of(&[(100, [0.0, 0.0, 0.0], Z, X), (200, [10.0, 5.0, 0.0], Z, QUARTER_TURN)]).into_bytes();
+    let _ = take_cut_cache_stats();
+    let fresh = meshes(&bytes, false);
+    let _ = take_cut_cache_stats();
+    let cached = meshes(&bytes, true);
+    let on = take_cut_cache_stats();
+    cut_cache_set_enabled_override(None);
+    assert_eq!((on.groups, on.served, on.computed), (0, 0, 0), "no group: {on:?}");
+    for id in [110, 210] {
+        let (a, b) = (&fresh[&id], &cached[&id]);
+        assert_eq!(a.len(), b.len(), "#{id}: mesh count");
+        for (x, y) in a.iter().zip(b) {
+            assert_eq!((&x.positions, &x.indices, x.origin), (&y.positions, &y.indices, y.origin), "#{id}: cut afresh");
+        }
     }
 }

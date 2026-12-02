@@ -2,7 +2,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! The cut cache's pre-pass: the groups of voided hosts whose cuts are equal.
+//! The cut cache's pre-pass: the groups of voided hosts whose cuts are equal,
+//! at least [`MIN_GROUP`] hosts each.
 //!
 //! Two hosts are equal when everything the cut reads that a copy could change
 //! is equal by value: the host's IFC type and its whole
@@ -21,7 +22,7 @@
 //! there: it reads raw records, never decodes one, and narrows in three
 //! steps. A coarse key ([`coarse_key`]: the host's type, its opening count and
 //! where its first opening sits) buckets every host; hosts sharing a bucket
-//! get a finer key ([`host_roots`]: every opening's type and
+//! with enough others get a finer key ([`host_roots`]: every opening's type and
 //! `PredefinedType`) and are then compared structure against structure
 //! ([`same_structure`]), which stops at the first difference.
 
@@ -42,6 +43,14 @@ const OPENING_PREDEFINED_TYPE: usize = 8;
 /// Records of a `RelativePlacement` the coarse key reads: the placement and
 /// its location point.
 const COARSE_RECORDS: usize = 2;
+/// The fewest identical hosts that share one cut. A pair is cut twice, as
+/// without the cache: a shared pair saves at most one cut, while look-alike
+/// pairs (mirrored walls that differ only deep in their clipping) are common
+/// in ordinary building models, and telling them apart costs a structural
+/// comparison on every load. On AC20-FZK-Haus that comparison was most of the
+/// cache's cost on a model with nothing to share (the native instruction-count
+/// ratchet).
+const MIN_GROUP: usize = 3;
 /// Record pairs one structural comparison walks before it gives up (and the
 /// hosts are not grouped), as `map::pair_ids` bounds its walk.
 const COMPARE_BUDGET: usize = 4096;
@@ -269,7 +278,7 @@ impl CutCache {
     /// decoder over the pass's source; `excluded` names hosts that must keep
     /// the uncached path (a material-layer host, whose sub-mesh ids are
     /// material ids chosen per element). `None` when the cache is off
-    /// ([`super::cut_cache_enabled`]) or no two hosts are equal.
+    /// ([`super::cut_cache_enabled`]) or no [`MIN_GROUP`] hosts are equal.
     pub fn build<'a, D, X>(void_index: &FxHashMap<u32, Vec<u32>>, decoder: D, excluded: X) -> Option<Arc<Self>>
     where
         D: Fn() -> EntityDecoder<'a>,
@@ -283,7 +292,7 @@ impl CutCache {
             .filter(|(&id, openings)| !openings.is_empty() && !excluded(id))
             .map(|(&id, openings)| (id, openings.as_slice()))
             .collect();
-        if hosts.len() < 2 {
+        if hosts.len() < MIN_GROUP {
             return None;
         }
         hosts.sort_unstable_by_key(|&(id, _)| id);
@@ -298,7 +307,7 @@ impl CutCache {
             }
         }
         let mut buckets: FxHashMap<u64, Vec<(u32, Vec<u32>)>> = FxHashMap::default();
-        for &(id, openings) in coarse.values().filter(|bucket| bucket.len() > 1).flatten() {
+        for &(id, openings) in coarse.values().filter(|bucket| bucket.len() >= MIN_GROUP).flatten() {
             match host_roots(&mut decoder, id, openings) {
                 Some((key, roots)) => buckets.entry(key).or_default().push((id, roots)),
                 None => unkeyed += 1,
@@ -306,7 +315,7 @@ impl CutCache {
         }
         COUNTERS.unkeyed_hosts.fetch_add(unkeyed, Ordering::Relaxed);
         let mut groups: Vec<Vec<u32>> = Vec::new();
-        for members in buckets.into_values().filter(|members| members.len() > 1) {
+        for members in buckets.into_values().filter(|members| members.len() >= MIN_GROUP) {
             // Each member joins the first of the first `COMPARED_GROUPS` groups
             // whose first member it equals, or starts its own.
             let mut split: Vec<(&[u32], Vec<u32>)> = Vec::new();
@@ -317,7 +326,7 @@ impl CutCache {
                     None => split.push((roots, vec![*id])),
                 }
             }
-            groups.extend(split.into_iter().map(|(_, ids)| ids).filter(|ids| ids.len() > 1));
+            groups.extend(split.into_iter().map(|(_, ids)| ids).filter(|ids| ids.len() >= MIN_GROUP));
         }
         Some(Arc::new(Self::from_groups(groups))).filter(|cache| !cache.slots.is_empty())
     }

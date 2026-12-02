@@ -143,6 +143,21 @@ fn a_hash_sign_in_a_string_is_text() {
     assert_eq!(plates_equal(&plates, 100, 300), Some(false));
 }
 
+/// Two identical plates are no group: a pair is cut twice ([`super::key`]'s
+/// `MIN_GROUP`), a third copy makes one.
+#[test]
+fn a_pair_of_copies_is_not_grouped() {
+    use rustc_hash::FxHashMap;
+    let plates = [100, 200, 300].map(|base| plate(base, &format!("({}.,0.,0.)", base / 10), "(0.5,0.,-0.5)", None, "0.2"));
+    let content = format!("{PREAMBLE}{}", plates.concat());
+    let build = |hosts: &[u32]| {
+        let void_index: FxHashMap<u32, Vec<u32>> = hosts.iter().map(|&h| (h, vec![h + 8])).collect();
+        CutCache::build(&void_index, || EntityDecoder::new(content.as_bytes()), |_| false)
+    };
+    assert!(build(&[110, 210]).is_none(), "a pair is cut separately");
+    assert_eq!(build(&[110, 210, 310]).map(|cache| cache.group_count()), Some(1), "three copies share a cut");
+}
+
 #[test]
 fn groups_take_their_lowest_id_as_representative() {
     let cache = CutCache::from_groups(vec![vec![20, 21], vec![3, 8, 12]]);
@@ -288,9 +303,11 @@ fn a_served_copy_names_its_own_mapped_items() {
     use crate::GeometryRouter;
     use rustc_hash::FxHashMap;
 
-    let content = format!("{PREAMBLE}{}{}", mapped_plate(100, "(0.,0.,0.)"), mapped_plate(200, "(10.,5.,0.)"));
+    let content = format!("{PREAMBLE}{}{}{}", mapped_plate(100, "(0.,0.,0.)"), mapped_plate(200, "(10.,5.,0.)"),
+        mapped_plate(300, "(20.,5.,0.)"));
     assert!(content.contains("#120=IFCMAPPEDITEM(#119,#121)") && content.contains("#209=IFCPRODUCTDEFINITIONSHAPE($,$,(#222))"));
-    let void_index: FxHashMap<u32, Vec<u32>> = [(110, vec![118]), (210, vec![218])].into_iter().collect();
+    let void_index: FxHashMap<u32, Vec<u32>> =
+        [(110, vec![118]), (210, vec![218]), (310, vec![318])].into_iter().collect();
     let mut decoder = EntityDecoder::new(content.as_bytes());
     let chains = |parts: &StyledParts| -> Vec<(u32, Vec<u32>)> {
         parts.parts.iter().map(|part| (part.sub.geometry_id, part.occurrences.clone())).collect()
@@ -303,7 +320,7 @@ fn a_served_copy_names_its_own_mapped_items() {
     assert_eq!(chains(&fresh(210, &mut decoder)), [(206, vec![220])]);
 
     let cache = CutCache::build(&void_index, || EntityDecoder::new(content.as_bytes()), |_| false)
-        .expect("the two plates are one group");
+        .expect("the three plates are one group");
     assert_eq!(cache.representative(210), Some(110));
     let mut router = GeometryRouter::new();
     router.enable_cut_cache(cache);
@@ -382,9 +399,10 @@ fn a_router_with_other_settings_does_not_reuse_the_cut() {
     use crate::{GeometryRouter, Mesh, TessellationQuality};
     use rustc_hash::FxHashMap;
 
-    let content = format!("{PREAMBLE}{}{}", plate(100, "(0.,0.,0.)", "(0.5,0.,-0.5)", None, "0.2"),
-        plate(200, "(10.,5.,0.)", "(0.5,0.,-0.5)", None, "0.2"));
-    let void_index: FxHashMap<u32, Vec<u32>> = [(110, vec![118]), (210, vec![218])].into_iter().collect();
+    let content = format!("{PREAMBLE}{}{}{}", plate(100, "(0.,0.,0.)", "(0.5,0.,-0.5)", None, "0.2"),
+        plate(200, "(10.,5.,0.)", "(0.5,0.,-0.5)", None, "0.2"), plate(300, "(20.,5.,0.)", "(0.5,0.,-0.5)", None, "0.2"));
+    let void_index: FxHashMap<u32, Vec<u32>> =
+        [(110, vec![118]), (210, vec![218]), (310, vec![318])].into_iter().collect();
     let cache = CutCache::build(&void_index, || EntityDecoder::new(content.as_bytes()), |_| false).expect("one group");
     let mut decoder = EntityDecoder::new(content.as_bytes());
     let (rep, copy) = (decoder.decode_by_id(110).unwrap(), decoder.decode_by_id(210).unwrap());
@@ -415,9 +433,10 @@ fn bounded_execution_does_not_use_the_cut_cache() {
     use crate::{GeometryRouter, Mesh};
     use rustc_hash::FxHashMap;
 
-    let content = format!("{PREAMBLE}{}{}", plate(100, "(0.,0.,0.)", "(0.5,0.,-0.5)", None, "0.2"),
-        plate(200, "(10.,5.,0.)", "(0.5,0.,-0.5)", None, "0.2"));
-    let void_index: FxHashMap<u32, Vec<u32>> = [(110, vec![118]), (210, vec![218])].into_iter().collect();
+    let content = format!("{PREAMBLE}{}{}{}", plate(100, "(0.,0.,0.)", "(0.5,0.,-0.5)", None, "0.2"),
+        plate(200, "(10.,5.,0.)", "(0.5,0.,-0.5)", None, "0.2"), plate(300, "(20.,5.,0.)", "(0.5,0.,-0.5)", None, "0.2"));
+    let void_index: FxHashMap<u32, Vec<u32>> =
+        [(110, vec![118]), (210, vec![218]), (310, vec![318])].into_iter().collect();
     let cache = CutCache::build(&void_index, || EntityDecoder::new(content.as_bytes()), |_| false).expect("one group");
     let mut decoder = EntityDecoder::new(content.as_bytes());
     let (rep, copy) = (decoder.decode_by_id(110).unwrap(), decoder.decode_by_id(210).unwrap());

@@ -7,10 +7,10 @@
 //! Steel detailers (Tekla) export tens of thousands of hosts whose bodies and
 //! openings repeat exactly, each copy placed somewhere else. The void path
 //! cuts every copy afresh, although the cut of one copy, moved rigidly, is the
-//! cut of the others. A pre-pass ([`CutCache::build`]) groups the voided hosts
-//! by a structural key (`key.rs`): the host's type and body, and each opening's
-//! type, body and placement relative to the host. Only hosts whose every
-//! opening is placed directly relative to the host's own placement get a key,
+//! cut of the others. A pre-pass ([`CutCache::build`]) groups voided hosts,
+//! three or more at a time, by structure (`key.rs`): the host's type and body,
+//! and each opening's type, body and placement in the host. Only hosts whose
+//! every opening is placed directly relative to the host's placement get a key,
 //! so the openings sit in the host's frame identically in every copy.
 //!
 //! Each group's representative is its lowest express id. Its cut is computed

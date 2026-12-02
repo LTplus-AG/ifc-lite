@@ -98,10 +98,10 @@ function readBase(value: unknown): ProvenanceBase | null {
  * Scope claims restrict a layer, so an unreadable claim is never dropped
  * (that would widen it): it is kept as its JSON text, which parses as no
  * valid claim and fails verification. A bare value reads as a one-claim list;
- * only an absent list is unrestricted.
+ * only an absent or null list is unrestricted.
  */
 function readScopeClaims(value: unknown): string[] {
-  if (value === undefined) return [];
+  if (value === undefined || value === null) return [];
   const toClaim = (entry: unknown): string => (isString(entry) ? entry : JSON.stringify(entry) ?? String(entry));
   return Array.isArray(value) ? value.map(toClaim) : [toClaim(value)];
 }
@@ -120,6 +120,12 @@ function readCheck(value: unknown): ProvenanceCheck {
     result: wellFormed && c.result === 'pass' ? 'pass' : 'fail',
   };
   return copyStrings(check, c, ['spec', 'specDigest', 'report']);
+}
+
+/** An absent or null list has no checks; a bare value reads as one (failing) check. */
+function readChecks(value: unknown): ProvenanceCheck[] {
+  if (value === undefined || value === null) return [];
+  return Array.isArray(value) ? value.map(readCheck) : [readCheck(value)];
 }
 
 const isIdentityEntry = (e: unknown): boolean =>
@@ -164,7 +170,7 @@ export function getProvenance(file: IfcxFile): StoredProvenance | undefined {
     parents: listOf<string>(m.parents, isString),
     scope_claim: readScopeClaims(m.scope_claim),
     identity_map: listOf<IdentityMapEntry>(m.identity_map, isIdentityEntry),
-    checks: Array.isArray(m.checks) ? m.checks.map(readCheck) : [],
+    checks: readChecks(m.checks),
     merge: readMerge(m.merge),
     signatures: listOf<ProvenanceSignature>(m.signatures, isSignature),
   };

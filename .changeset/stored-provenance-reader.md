@@ -1,5 +1,5 @@
 ---
-"@ifc-lite/ifcx": major
+"@ifc-lite/ifcx": minor
 "@ifc-lite/cli": patch
 "@ifc-lite/merge": patch
 "@ifc-lite/mcp": patch
@@ -7,23 +7,21 @@
 "@ifc-lite/viewer": patch
 ---
 
-`getProvenance` now returns a `StoredProvenance`: the stored manifest as it
-can actually be read, instead of the unchecked value typed as a valid
-`ProvenanceManifest`. A layer from another tool or older history could lack
-an author, store a principal that is not a string, or omit `created` or
-`intent`, and every reader crashed with `Cannot read properties of undefined`.
-Now `author` is always present with `kind` and `principal` set to `undefined`
-when unreadable, `created` and `intent` are optional, and a `null` or
-non-object manifest reads as no manifest. Fields that gate merges read
-fail-closed: an unreadable check reads as failing, an unreadable base as one
-matching nothing (not as baseless), an unreadable scope claim is kept as
-text that matches nothing, and a merge record naming its candidate stays a
-merge record. A valid manifest reads back
-unchanged; stored files are not rewritten. Breaking for TypeScript callers
-that read `author.principal`, `author.kind`, `created` or `intent` as
-always-present strings.
+New `readProvenance` returns a `StoredProvenance`: the stored manifest as
+it can actually be read. A layer from another tool or older history could
+lack an author, store a principal that is not a string, or omit `created`
+or `intent`, and every reader crashed with `Cannot read properties of
+undefined`. With `readProvenance`, `author` is always present with `kind`
+and `principal` set to `undefined` when unreadable, `created` and `intent`
+are optional, and a `null` or non-object manifest reads as no manifest.
+Fields that gate merges read fail-closed: an unreadable check reads as
+failing, an unreadable base as one matching nothing (not as baseless), an
+unreadable scope claim is kept as text that matches nothing, and a merge
+record naming its candidate stays a merge record. A valid manifest reads
+back unchanged; stored files are not rewritten. `getProvenance` is
+unchanged and now deprecated: it returns the stored value unchecked.
 
-Readers fixed by it:
+Readers moved to `readProvenance`:
 - CLI `layer log` lists such a layer with author `unknown` and `-` for a
   missing `created` or `intent`; `layer rebase` authors the rebased layer as
   the rebaser when the stored author has no kind or principal.

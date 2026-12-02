@@ -9,7 +9,7 @@
  */
 
 import { useState } from 'react';
-import { getProvenance } from '@ifc-lite/ifcx';
+import { readProvenance } from '@ifc-lite/ifcx';
 import type { IfcxFile, StoredProvenance } from '@ifc-lite/ifcx';
 import { CheckCircle2, ChevronDown, ChevronRight, XCircle } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -81,7 +81,7 @@ function ChecksList({ manifest }: { manifest: StoredProvenance }) {
 
 export function LayerProvenanceDetail({ file }: { file: IfcxFile }) {
   const { t } = useTranslation();
-  const manifest = getProvenance(file);
+  const manifest = readProvenance(file);
   if (!manifest) {
     return (
       <p className="px-1 py-1 text-2xs text-muted-foreground">
@@ -89,7 +89,7 @@ export function LayerProvenanceDetail({ file }: { file: IfcxFile }) {
       </p>
     );
   }
-  // IFCX is foreign JSON: `getProvenance` reads back only what the stored
+  // IFCX is foreign JSON: `readProvenance` reads back only what the stored
   // manifest actually carries, and an author it cannot read is unknown.
   const unknown = t('layersPanel.provenance.authorUnknown');
   const { kind, principal } = manifest.author;

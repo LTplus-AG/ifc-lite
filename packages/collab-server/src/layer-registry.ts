@@ -145,7 +145,7 @@ export function assertPushableLayer(file: IfcxFile): string {
       `header.id ${file.header.id} does not match the canonical content address ${computed}`
     );
   }
-  // Validate the manifest as pushed, not as `getProvenance` reads it back:
+  // Validate the manifest as pushed, not as `readProvenance` reads it back:
   // the reader normalises, and a layer must be well-formed to be stored.
   const header: Record<string, unknown> = { ...file.header };
   const manifest = header[PROVENANCE_KEY];

@@ -14,7 +14,7 @@
  */
 
 import type { IfcxFile, ProvenanceBase, StoredProvenance, WaivedCheck } from '@ifc-lite/ifcx';
-import { computeStackHash, getProvenance } from '@ifc-lite/ifcx';
+import { computeStackHash, readProvenance } from '@ifc-lite/ifcx';
 import { applyResolutions, buildMergeLayer } from './merge-layer.js';
 import { planThreeWayMerge } from './three-way.js';
 import type { MergeConflict, MergePlan, ResolutionInput } from './types.js';
@@ -186,7 +186,7 @@ function waiversConsumed(
 export function mergeIntoRef(store: LayerRefStore, init: MergeInit): MergeOutcome {
   const candidateId = store.resolveLayerId ? store.resolveLayerId(init.candidateId) : init.candidateId;
   const candidate = store.loadLayer(candidateId);
-  const manifest = getProvenance(candidate);
+  const manifest = readProvenance(candidate);
   const entry = store.getRef(init.into);
   if (!entry) throw new Error(`No ref named "${init.into}"`);
   const oursIds = [...entry.layers];

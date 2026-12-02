@@ -8,7 +8,7 @@
  * A stored layer's manifest is untrusted JSON: layers from other tools,
  * and history written before the manifest was validated on every write,
  * can lack an author, carry a non-string principal, omit `created` or
- * `intent`, or hold `null`. `getProvenance` returns a value whose type
+ * `intent`, or hold `null`. `readProvenance` returns a value whose type
  * says what is actually known, so a reader cannot dereference a field
  * that is not there. Stored files are never rewritten.
  */
@@ -161,7 +161,7 @@ function readMerge(value: unknown): MergeRecord | null {
  * Read a layer's provenance manifest. `undefined` means the layer carries
  * none: the key is absent, or holds `null` or another non-object.
  */
-export function getProvenance(file: IfcxFile): StoredProvenance | undefined {
+export function readProvenance(file: IfcxFile): StoredProvenance | undefined {
   const header: Json = { ...file.header };
   const m = header[PROVENANCE_KEY];
   if (!isObject(m)) return undefined;

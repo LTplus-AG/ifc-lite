@@ -35,7 +35,7 @@ import { initDiff } from '@ifc-lite/diff';
 import { extractToken, json, readBody, parseJson } from './layer-registry-http.js';
 import * as http from 'node:http';
 import * as crypto from 'node:crypto';
-import { getProvenance } from '@ifc-lite/ifcx';
+import { readProvenance } from '@ifc-lite/ifcx';
 import type { IfcxFile } from '@ifc-lite/ifcx';
 import { mergeIntoRef } from '@ifc-lite/merge';
 import type { MergeInit, RefEntry, RefPolicy, Waiver } from '@ifc-lite/merge';
@@ -126,7 +126,7 @@ function runAutoMerges(
   // contained failure is logged. Warnings are per push, not per event.
   let manifest;
   try {
-    manifest = getProvenance(registry.loadLayer(pushedId));
+    manifest = readProvenance(registry.loadLayer(pushedId));
   } catch (err) {
     console.warn(`[collab-server] auto-merge skipped: cannot read pushed layer ${JSON.stringify(pushedId)}:`, err);
     return;
@@ -147,7 +147,7 @@ function runAutoMerges(
     // would append a duplicate (usually empty) merge layer per re-push.
     const alreadyMerged = entry.layers.some((layerId) => {
       try {
-        return getProvenance(registry.loadLayer(layerId))?.merge?.candidate === pushedId;
+        return readProvenance(registry.loadLayer(layerId))?.merge?.candidate === pushedId;
       } catch (err) {
         // An unreadable layer reads as "not the merge we're looking for",
         // which can let the same candidate land twice — worth a warning.
@@ -265,7 +265,7 @@ export async function handleLayerRegistryRequest(
       // the deployment authenticates real identities; the anonymous dev
       // sentinel is not a credential to bind against.
       if (principal && principal.userId !== ANONYMOUS_USER_ID) {
-        const manifest = getProvenance(file);
+        const manifest = readProvenance(file);
         if (!manifest) {
           return json(res, 400, {
             error: 'authenticated pushes must carry a provenance manifest (author identity is bound to the credential)',
@@ -508,7 +508,7 @@ export async function handleLayerRegistryRequest(
             reason: `ref ${segments[1]} requires an approved review for every merge candidate`,
           });
         }
-        const candidateAuthor = getProvenance(registry.loadLayer(body.candidate))?.author.principal;
+        const candidateAuthor = readProvenance(registry.loadLayer(body.candidate))?.author.principal;
         if (candidateAuthor === undefined) {
           // Unknown authorship means approver-vs-author separation cannot
           // be verified — fail closed rather than let a de-facto author
@@ -738,7 +738,7 @@ export async function handleLayerRegistryRequest(
       // approver is the auth provider's responsibility — the registry
       // enforces attributability and separation, not species.)
       const layer = registry.hasLayer(review.layerId) ? registry.loadLayer(review.layerId) : undefined;
-      const author = layer ? getProvenance(layer)?.author.principal : undefined;
+      const author = layer ? readProvenance(layer)?.author.principal : undefined;
       if (author !== undefined && author === actor) {
         return json(res, 403, { error: `layer author ${author} cannot approve their own review` });
       }

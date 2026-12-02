@@ -4,7 +4,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
-import { getProvenance } from './provenance-read.js';
+import { readProvenance } from './provenance-read.js';
 import { createProvenanceManifest, setProvenance } from './provenance.js';
 import { PROVENANCE_KEY, type IfcxFile } from './types.js';
 
@@ -21,7 +21,7 @@ const stored = (manifest: unknown): IfcxFile => ({
   header: { ...bare.header, [PROVENANCE_KEY]: manifest } as IfcxFile['header'],
 });
 
-describe('getProvenance reads stored manifests other tools wrote (#12390)', () => {
+describe('readProvenance reads stored manifests other tools wrote (#12390)', () => {
   it('reads a valid manifest back unchanged', () => {
     const manifest = createProvenanceManifest({
       author: { kind: 'agent', principal: 'bot', tool: 't@1', session: 's' },
@@ -35,12 +35,12 @@ describe('getProvenance reads stored manifests other tools wrote (#12390)', () =
       identity_map: [{ base: 'a', here: 'b', reason: 'derived' }],
       signatures: [{ alg: 'ed25519', key: 'k', sig: 's' }],
     });
-    assert.deepStrictEqual(getProvenance(setProvenance(bare, manifest)), manifest);
+    assert.deepStrictEqual(readProvenance(setProvenance(bare, manifest)), manifest);
   });
 
   it('reads no manifest for an absent key, null, or a non-object', () => {
     for (const value of [undefined, null, 'x', 42, []]) {
-      assert.strictEqual(getProvenance(stored(value)), undefined, JSON.stringify(value));
+      assert.strictEqual(readProvenance(stored(value)), undefined, JSON.stringify(value));
     }
   });
 
@@ -53,12 +53,12 @@ describe('getProvenance reads stored manifests other tools wrote (#12390)', () =
       [{ kind: 'agent', principal: 'bot', model: 7 }, { kind: 'agent', principal: 'bot' }],
     ];
     for (const [author, expected] of cases) {
-      assert.deepStrictEqual(getProvenance(stored({ author }))?.author, expected, JSON.stringify(author));
+      assert.deepStrictEqual(readProvenance(stored({ author }))?.author, expected, JSON.stringify(author));
     }
   });
 
   it('leaves out a missing or non-string created and intent, and defaults every list', () => {
-    assert.deepStrictEqual(getProvenance(stored({ created: 5, intent: null, parents: 'x', merge: { into: 'main' } })), {
+    assert.deepStrictEqual(readProvenance(stored({ created: 5, intent: null, parents: 'x', merge: { into: 'main' } })), {
       author: { kind: undefined, principal: undefined },
       base: null,
       parents: [],
@@ -71,7 +71,7 @@ describe('getProvenance reads stored manifests other tools wrote (#12390)', () =
   });
 
   it('never reads a malformed base, scope or merge as a baseless, unrestricted or plain layer', () => {
-    const read = getProvenance(stored({
+    const read = readProvenance(stored({
       base: 'blake3:00',
       scope_claim: ['attr:*', 42],
       merge: { candidate: 'blake3:c', resolutions: 'x' },
@@ -79,13 +79,13 @@ describe('getProvenance reads stored manifests other tools wrote (#12390)', () =
     assert.deepStrictEqual(read?.base, { kind: 'layer', id: '' });
     assert.deepStrictEqual(read?.scope_claim, ['attr:*', '42']);
     assert.deepStrictEqual(read?.merge, { candidate: 'blake3:c', into: '', resolutions: [], waived_checks: [], resolver: '' });
-    assert.deepStrictEqual(getProvenance(stored({ scope_claim: 'attr:*' }))?.scope_claim, ['attr:*']);
-    assert.deepStrictEqual(getProvenance(stored({ scope_claim: null }))?.scope_claim, []);
-    assert.deepStrictEqual(getProvenance(stored({ checks: { tool: 'ids', result: 'pass', spec: 'IDS-1' } }))?.checks, [{ tool: 'ids', spec: 'IDS-1', result: 'fail' }]);
+    assert.deepStrictEqual(readProvenance(stored({ scope_claim: 'attr:*' }))?.scope_claim, ['attr:*']);
+    assert.deepStrictEqual(readProvenance(stored({ scope_claim: null }))?.scope_claim, []);
+    assert.deepStrictEqual(readProvenance(stored({ checks: { tool: 'ids', result: 'pass', spec: 'IDS-1' } }))?.checks, [{ tool: 'ids', spec: 'IDS-1', result: 'fail' }]);
   });
 
   it('keeps a malformed check as a failing one, so it can never read as green', () => {
-    const checks = getProvenance(stored({ checks: [null, { tool: 'ids', spec: 'fire', result: 'pass', report: 9 }, { tool: 'ok', result: 'pass' }] }))?.checks;
+    const checks = readProvenance(stored({ checks: [null, { tool: 'ids', spec: 'fire', result: 'pass', report: 9 }, { tool: 'ok', result: 'pass' }] }))?.checks;
     assert.deepStrictEqual(checks, [
       { tool: '', result: 'fail' },
       { tool: 'ids', spec: 'fire', result: 'fail' },

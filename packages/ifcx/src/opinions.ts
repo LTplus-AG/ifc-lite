@@ -26,7 +26,7 @@
  */
 
 import type { IfcxLayer } from './layer-stack.js';
-import { getProvenance } from './provenance-read.js';
+import { readProvenance } from './provenance-read.js';
 import { IFCLITE_ATTR } from './types.js';
 
 /** One layer's own value for one attribute of one path. */
@@ -58,7 +58,7 @@ const principals = new WeakMap<IfcxLayer['file'], string | undefined>();
  * stated one, distinct from no manifest.
  */
 function layerPrincipal(layer: IfcxLayer): string | undefined {
-  if (!principals.has(layer.file)) principals.set(layer.file, getProvenance(layer.file)?.author.principal);
+  if (!principals.has(layer.file)) principals.set(layer.file, readProvenance(layer.file)?.author.principal);
   return principals.get(layer.file);
 }
 

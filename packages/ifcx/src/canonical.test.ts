@@ -13,8 +13,7 @@ import {
   computeStackHash,
   blake3Digest,
 } from './canonical.js';
-import { createProvenanceManifest, setProvenance, validateProvenance } from './provenance.js';
-import { getProvenance } from './provenance-read.js';
+import { createProvenanceManifest, setProvenance, validateProvenance, getProvenance } from './provenance.js';
 
 function makeFile(data: IfcxNode[]): IfcxFile {
   return {

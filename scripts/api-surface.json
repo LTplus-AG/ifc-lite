@@ -8104,6 +8104,7 @@
     "parseIfcx: function",
     "parsePath: function",
     "parseV5aKey: function",
+    "readProvenance: function",
     "setProvenance: function",
     "validateProvenance: function",
     "walkComposedFrames: function"

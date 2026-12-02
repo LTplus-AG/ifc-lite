@@ -10,7 +10,7 @@
  */
 
 import { initDiff } from '@ifc-lite/diff';
-import { getProvenance } from '@ifc-lite/ifcx';
+import { readProvenance } from '@ifc-lite/ifcx';
 import type { IfcxFile } from '@ifc-lite/ifcx';
 import { diffLayerStacks } from '@ifc-lite/merge';
 import type { StackDiff } from '@ifc-lite/merge';
@@ -41,9 +41,9 @@ export function layerStackEntry(layer: FederationLayerLike): LayerStackEntry {
   if (typeof headerId === 'string' && headerId.startsWith('blake3:')) {
     entry.contentId = headerId;
   }
-  // This runs INSIDE the federated load; `getProvenance` reads the raw
+  // This runs INSIDE the federated load; `readProvenance` reads the raw
   // foreign manifest without throwing and leaves out what it cannot read.
-  const manifest = getProvenance(layer.file);
+  const manifest = readProvenance(layer.file);
   if (manifest) {
     const { kind, principal } = manifest.author;
     if (kind !== undefined) entry.authorKind = kind;

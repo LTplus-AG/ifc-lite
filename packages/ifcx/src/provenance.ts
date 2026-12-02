@@ -161,6 +161,17 @@ type HeaderWithProvenance = IfcxHeader & {
   [PROVENANCE_KEY]?: ProvenanceManifest;
 };
 
+/**
+ * Read the provenance manifest off a layer document, if present.
+ *
+ * @deprecated Returns the stored manifest unchecked: a layer from another
+ * tool or older history can lack fields this type promises. Use
+ * `readProvenance()`.
+ */
+export function getProvenance(file: IfcxFile): ProvenanceManifest | undefined {
+  return (file.header as HeaderWithProvenance)[PROVENANCE_KEY];
+}
+
 /** Return a copy of the layer document with the manifest set on the header. */
 export function setProvenance(file: IfcxFile, manifest: ProvenanceManifest): IfcxFile {
   const errors = validateProvenance(manifest);

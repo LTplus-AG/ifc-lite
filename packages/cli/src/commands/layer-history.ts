@@ -17,7 +17,7 @@ import {
   computeLayerId,
   computeStackHash,
   createProvenanceManifest,
-  getProvenance,
+  readProvenance,
   setProvenance,
 } from '@ifc-lite/ifcx';
 import {
@@ -64,7 +64,7 @@ export function logRef(store: LayerStore, refName: string): LogEntry[] {
   const entries: LogEntry[] = [];
   for (let i = ids.length - 1; i >= 0; i--) {
     const id = ids[i];
-    const manifest = getProvenance(loadLayer(store, id));
+    const manifest = readProvenance(loadLayer(store, id));
     const entry: LogEntry = { id, shortId: shortId(id), hasManifest: manifest !== undefined };
     if (manifest) {
       // A blank stored principal names nobody, like a missing one.
@@ -282,7 +282,7 @@ export function rebaseLayerOnto(
 ): RebaseOutcome {
   const candidateId = resolveLayerId(store, layerId);
   const candidate = loadLayer(store, candidateId);
-  const manifest = getProvenance(candidate);
+  const manifest = readProvenance(candidate);
   const { kind, principal } = manifest?.author ?? {};
   const entry = requireRef(store, ontoRef);
 

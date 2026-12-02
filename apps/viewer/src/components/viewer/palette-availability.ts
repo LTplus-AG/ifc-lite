@@ -231,13 +231,13 @@ export function paletteToggleState(id: string, s: ViewerState): TranslationKey |
     ? 'commandPalette.state.on' : 'commandPalette.state.off';
   if (id === 'view:projection') return s.projectionMode === 'orthographic'
     ? 'shellChrome.mobileToolbar.orthographic' : 'shellChrome.mobileToolbar.perspective';
-  if (id === 'pref:theme' && s.theme !== 'colorful') return s.theme === 'dark'
+  if (id === 'pref:theme') return s.theme === 'dark'
     ? 'settings.general.themeDark' : 'settings.general.themeLight';
   const states: Record<string, boolean> = {
     'view:centreline': s.centrelineOverlayEnabled, 'view:follow-work': s.ribbonContextualTabs,
     'view:move-georef': s.cesiumPlacementEditMode,
     'tool:edit-mode': s.editEnabled, 'pref:tooltips': s.hoverTooltipsEnabled,
-    'pref:hover-outline': s.hoverHighlightEnabled, 'pref:colorful': s.theme === 'colorful',
+    'pref:hover-outline': s.hoverHighlightEnabled,
     'vis:structural-both': (s.structuralViewMode ?? 'both') === 'both',
     'vis:structural-analytical': s.structuralViewMode === 'analytical', 'vis:structural-physical': s.structuralViewMode === 'physical',
     'view:stacked': s.levelDisplayMode === 'stacked',

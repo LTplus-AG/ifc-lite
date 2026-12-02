@@ -508,7 +508,7 @@ export function LocationMap({
   }, [mapReady, latLon, locationKind, handleMapClick, mapUnavailable, degradeMap]);
 
   // Add/update the footprint when it or the style changes, and repaint it when the theme
-  // changes the container ink without a style reload (light <-> colorful keep the tiles).
+  // changes the container ink without a style reload.
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;

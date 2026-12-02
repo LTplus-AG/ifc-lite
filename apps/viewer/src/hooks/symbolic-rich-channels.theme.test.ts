@@ -19,12 +19,10 @@ import { buildParseResult, createEmptyFlatSymbolic, type ParseResult } from '../
 
 type Rgba = [number, number, number, number];
 
-/** The colour behind the overlay per theme: the WebGPU clear colours, and the
- *  colorful theme's CSS page backdrop (#dde3f0), which its transparent clear shows. */
+/** The colour behind the overlay per theme: the WebGPU clear colours. */
 const BACKDROP = {
   light: getThemeClearColor('light').slice(0, 3),
   dark: getThemeClearColor('dark').slice(0, 3),
-  colorful: [0xdd / 255, 0xe3 / 255, 0xf0 / 255],
 } as const;
 
 function luminance([r, g, b]: readonly number[]): number {
@@ -58,14 +56,14 @@ function parse(): ParseResult {
   return buildParseResult(f, {});
 }
 
-function labels(theme: 'light' | 'dark' | 'colorful') {
+function labels(theme: 'light' | 'dark') {
   return buildSymbolicRichChannels([{ cached: parse() }], {
     enabled: true, effectiveGridEnabled: false, clipEnabled: false, clipPos: 0, clipDepth: 1, fallbackY: 0, theme,
   }).texts;
 }
 
 describe('3D annotation label colours follow the theme (#5388)', () => {
-  for (const theme of ['light', 'dark', 'colorful'] as const) {
+  for (const theme of ['light', 'dark'] as const) {
     it(`${theme}: every label clears 3:1 against the backdrop`, () => {
       const texts = labels(theme);
       assert.equal(texts.length, AUTHORED.length, 'the fixture reaches the 3D channel');

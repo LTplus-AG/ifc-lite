@@ -19,6 +19,7 @@ import topLevelAwait from 'vite-plugin-top-level-await';
 import path from 'path';
 import fs from 'fs';
 import { cesiumStaticAssets } from './vite-plugins/cesium-assets';
+import { brandMark } from './vite-plugins/brand-mark';
 import { oauthCallbackRoutes } from './vite-plugins/oauth-callback';
 import { viewerHostConfig } from './vite-plugins/viewer-host-config';
 // Same allowlist the production relay uses, so dev and prod cannot disagree
@@ -34,12 +35,10 @@ interface ReleaseHighlight {
   type: 'feature' | 'fix' | 'perf';
   text: string;
 }
-
 interface PackageRelease {
   version: string;
   highlights: ReleaseHighlight[];
 }
-
 interface PackageChangelog {
   name: string;
   releases: PackageRelease[];
@@ -239,6 +238,7 @@ export default defineConfig(({ mode }) => {
     // keeps it; scripts/check-tla-chunk-await.mjs fails if a chunk evaluated
     // at app start is wrapped again.
     cesiumStaticAssets(),
+    brandMark(), // favicon, touch and manifest icons straight from @ifc-lite/brand
     oauthCallbackRoutes(),
     // features.json beside index.html, and the hosted entry when a config URL is set.
     viewerHostConfig(),

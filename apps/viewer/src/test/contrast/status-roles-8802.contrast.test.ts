@@ -14,7 +14,7 @@ import {
 } from './render-harness';
 import { WCAG_AA_NORMAL_TEXT } from './wcag';
 
-const THEMES: Theme[] = ['light', 'dark', 'colorful'];
+const THEMES: Theme[] = ['light', 'dark'];
 const ROLES = [
   ['warn', 'text-warn', 'bg-warn-surface'],
   ['ok', 'text-ok', 'bg-ok-surface'],
@@ -25,23 +25,27 @@ const ROLES = [
 before(warmContrastBrowser);
 after(closeContrastBrowser);
 
-// #8802: the role utilities must exist and paint their own colours. Without
-// this, an undefined `text-warn` would inherit the foreground and pass the
-// contrast checks below vacuously.
+// #8802: the role utilities must exist. Without this, an undefined `text-warn`
+// would inherit and pass the contrast checks below vacuously. In the IFClite
+// system status is never hue: every role's text is the foreground ink (the
+// status reads from fill, outline and the word), so each role is measured
+// inside muted text, where an undefined utility would show the muted ink.
 describe('status role utilities resolve to their own colours (#8802)', () => {
   for (const theme of THEMES) {
     for (const [role, text, surface] of ROLES) {
       it(`${role} text and surface are painted in ${theme}`, { skip: CONTRAST_BROWSER_SKIP }, async () => {
-        const { roleColor, plainColor, surfaceColor } = await withThemedPage(
+        const { roleColor, plainColor, mutedColor, surfaceColor } = await withThemedPage(
           theme,
-          `<span id="plain">Plain</span><span id="role" class="${text}">Role</span><div id="surface" class="${surface}">Surface</div>`,
+          `<span id="plain">Plain</span><span id="muted" class="text-muted-foreground"><span id="role" class="${text}">Role</span></span><div id="surface" class="${surface}">Surface</div>`,
           async (page) => ({
             roleColor: await page.$eval('#role', (el) => getComputedStyle(el).color),
             plainColor: await page.$eval('#plain', (el) => getComputedStyle(el).color),
+            mutedColor: await page.$eval('#muted', (el) => getComputedStyle(el).color),
             surfaceColor: await page.$eval('#surface', (el) => getComputedStyle(el).backgroundColor),
           }),
         );
-        assert.notEqual(roleColor, plainColor, `${text} in ${theme} paints the inherited text colour`);
+        assert.notEqual(roleColor, mutedColor, `${text} in ${theme} paints the inherited text colour`);
+        assert.equal(roleColor, plainColor, `${text} in ${theme} is the foreground ink, not a hue`);
         assert.notEqual(surfaceColor, 'rgba(0, 0, 0, 0)', `${surface} in ${theme} is transparent`);
       });
     }

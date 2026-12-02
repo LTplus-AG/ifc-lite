@@ -4,7 +4,7 @@
 # reason says why the parse is the loadFile path or publishes no model.
 4 apps/viewer/src/hooks/useIfcLoader.ts  # loadFile itself: main-thread and worker STEP parse, IFCX branch
 1 apps/viewer/src/hooks/ingest/viewerModelIngest.ts  # parseIfcxViewerModel, the IFCX parse loadFile's IFCX branch calls
-1 apps/viewer/src/hooks/useIfcFederation.ts  # KNOWN SECOND PIPELINE: federated IFCX layer composition publishes models without loadFile (#12217)
+1 apps/viewer/src/hooks/ingest/federatedIfcxComposition.ts  # parseFederatedIfcx, the composed-IFCX parse loadFile's IFCX branch calls (#12217)
 2 apps/viewer/src/store/slices/collabSlice.ts  # collab room: parses IFCX snapshots of the CRDT (owner geometry seed, recipient rebuild), not a file load
 1 apps/viewer/src/lib/collab/owner-seed.ts  # calls the injected deps.parseIfcx (wired in collabSlice) to re-read IFCX geometry for the room seed; publishes no model
 1 apps/viewer/src/lib/collab/room-reconstruct.ts  # calls the injected deps.parseIfcx on CRDT snapshots to rebuild room models; a CRDT re-derivation, not a file load

@@ -258,7 +258,7 @@ async function openModel(args: Record<string, unknown>, ctx: ToolCallContext): P
   // From here the load changes the session whatever happens to this call: it is not cancellable.
   if (ctx.commitState) ctx.commitState.committing = true;
   const load: Promise<string | null | void> = request.mode === 'add' ? liveLoader.addModel(files[0], onError)
-    : stack ? liveLoader.loadStack(files, ensureReplacementAllowed) : liveLoader.loadFile(files[0], primaryId!, onError, ensureReplacementAllowed);
+    : stack ? liveLoader.loadStack(files, ensureReplacementAllowed, onError) : liveLoader.loadFile(files[0], primaryId!, onError, ensureReplacementAllowed);
   const stillLoading = (): ToolOutput => ({
     text: `${name} is still loading; it continues in the tab.${request.mode === 'replace' ? ' A replace closes the previous models as it proceeds.' : ''} `
       + 'Do not retry. Call model_list to see what is open; if the model never appears, the load failed: take a viewer_screenshot or ask the user what the viewer reports.',
@@ -282,8 +282,10 @@ async function openModel(args: Record<string, unknown>, ctx: ToolCallContext): P
   // The stack loader reports failures only through the store, before it resolves and sometimes before it
   // clears anything, so an earlier stack's same-named layers may still be open: read its error now. Only
   // errors raised during the load and worded like the loader's count; later ones belong to someone else.
-  // TODO(#9523): give loadStack its own onError and layer ids (useIfcFederation is at its size budget).
+  // loadStack's onError carries loadFile's own reason for a composition (#12217); the regex still covers the
+  // federation hook's checks before loadFile. TODO(#9523): give loadStack its own layer ids.
   const { error: stackError, loadErrorSeq } = store.getState();
+  if (stack && loadError) couldNotLoad(loadError);
   if (stack && stackError && loadErrorSeq !== state.loadErrorSeq && /federated IFCX loading failed|federated loading|is not an IFCX file/i.test(stackError)) couldNotLoad(stackError);
 
   // Models can register just after the loader resolves: wait until the pipeline is idle, which needs no model.

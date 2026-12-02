@@ -146,7 +146,7 @@
   "apps/viewer/src/hooks/useExportDimensions.ts": 3,
   "apps/viewer/src/hooks/useFilterRuleOptions.ts": 1,
   "apps/viewer/src/hooks/useIfcCache.ts": 1,
-  "apps/viewer/src/hooks/useIfcFederation.ts": 4,
+  "apps/viewer/src/hooks/useIfcFederation.ts": 3,
   "apps/viewer/src/hooks/useIfcLoader.ts": 1,
   "apps/viewer/src/hooks/useLoadErrorCard.ts": 3,
   "apps/viewer/src/hooks/useMeasure2D.ts": 3,

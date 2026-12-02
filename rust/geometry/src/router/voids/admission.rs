@@ -93,6 +93,13 @@ pub(super) fn cutter_mesh_is_valid(mesh: &Mesh) -> bool {
     !mesh.is_empty() && mesh.positions.iter().all(|&v| v.is_finite()) && mesh.positions.len() >= 9
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum CutterRejection {
+    InvalidMesh,
+    Disjoint,
+    BelowVolumeFloor,
+}
+
 /// Admit `mesh` as a cutter for a host with `host_bounds`, returning the
 /// cutter's f32 bounds: valid, overlapping the host's AABB, and above the
 /// volume floor. `min_volume` is in the caller's precision, and so is the
@@ -101,9 +108,9 @@ pub(super) fn admit_cutter<T: Scalar>(
     mesh: &Mesh,
     host_bounds: (Point3<f32>, Point3<f32>),
     min_volume: T,
-) -> Option<(Point3<f32>, Point3<f32>)> {
+) -> Result<(Point3<f32>, Point3<f32>), CutterRejection> {
     if !cutter_mesh_is_valid(mesh) {
-        return None;
+        return Err(CutterRejection::InvalidMesh);
     }
     let (host_min, host_max) = host_bounds;
     let (omn, omx) = mesh.bounds();
@@ -114,13 +121,13 @@ pub(super) fn admit_cutter<T: Scalar>(
         || omx.z < host_min.z
         || omn.z > host_max.z;
     if no_overlap {
-        return None;
+        return Err(CutterRejection::Disjoint);
     }
     let volume = T::extent(omn.x, omx.x) * T::extent(omn.y, omx.y) * T::extent(omn.z, omx.z);
     if volume < min_volume {
-        return None;
+        return Err(CutterRejection::BelowVolumeFloor);
     }
-    Some((omn, omx))
+    Ok((omn, omx))
 }
 
 /// Whether the box `[lo, hi]` covers the host box on EVERY axis, up to `tol`

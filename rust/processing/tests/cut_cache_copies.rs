@@ -330,3 +330,84 @@ fn a_successful_empty_cut_is_reused() {
     // Both native void gateways see the consumed result, and each serves two copies.
     assert_eq!((stats.groups, stats.computed, stats.served), (1, 2, 4), "{stats:?}");
 }
+
+/// Three differently placed plates, each with the original through-hole and
+/// a shallow cylindrical opening. The cylinder is below the low-quality
+/// volume threshold even though its bounds intersect the host.
+fn plates_with_small_opening(x: &str) -> String {
+    use std::fmt::Write;
+    let mut openings = String::new();
+    for base in [100, 200, 300] {
+        let id = |offset: u32| base + offset;
+        writeln!(openings,
+            "#{}=IFCCARTESIANPOINT(({x},0.,-0.02));
+#{}=IFCAXIS2PLACEMENT3D(#{},$,$);
+#{}=IFCLOCALPLACEMENT(#{},#{});
+#{}=IFCCIRCLEPROFILEDEF(.AREA.,$,$,0.01);
+#{}=IFCEXTRUDEDAREASOLID(#{},$,#{},0.1);
+#{}=IFCSHAPEREPRESENTATION(#5,'Body','SweptSolid',(#{}));
+#{}=IFCPRODUCTDEFINITIONSHAPE($,$,(#{}));
+#{}=IFCOPENINGELEMENT('00000000000000000U{base:04}',$,'Small',$,$,#{},#{},$,.RECESS.);
+#{}=IFCRELVOIDSELEMENT('00000000000000000V{base:04}',$,$,$,#{},#{});",
+            id(20), id(21), id(20), id(22), id(4), id(21), id(23), id(24), id(23), id(7),
+            id(25), id(24), id(26), id(25), id(27), id(22), id(26), id(28), id(10), id(27),
+        ).unwrap();
+    }
+    model().replace("ENDSEC;\nEND-ISO-10303-21;", &format!("{openings}ENDSEC;\nEND-ISO-10303-21;"))
+}
+
+/// #12313: a skipped overlapping cutter is incomplete even if the other
+/// opening succeeded. A cutter proven disjoint leaves a complete result.
+#[test]
+fn overlapping_volume_rejection_is_not_shared_but_a_disjoint_cutter_is() {
+    let _switch = SWITCH.lock().unwrap_or_else(|e| e.into_inner());
+    let request = ProcessingRequest::full_pass().quality(TessellationQuality::Low);
+    for (opening_x, disjoint) in [("-0.5", false), ("3.", true)] {
+        let model = plates_with_small_opening(opening_x);
+        let _ = take_cut_cache_stats();
+        cut_cache_set_enabled_override(Some(false));
+        let off = process(model.as_bytes(), &request, &mut ());
+        cut_cache_set_enabled_override(Some(true));
+        let on = process(model.as_bytes(), &request, &mut ());
+        let stats = take_cut_cache_stats();
+        cut_cache_set_enabled_override(None);
+
+        assert_eq!(stats.groups, 1, "{stats:?}");
+        let fresh = off.stats.geometry_diagnostics.as_ref().expect("fresh cuts report openings");
+        let cached = on.stats.geometry_diagnostics.as_ref().expect("cache-on cuts report openings");
+        assert_eq!((fresh.hosts_with_openings, fresh.classification.total), (3, 6));
+        let plate_volume = |meshes: &[MeshData], id| {
+            let mesh = meshes.iter().find(|mesh| mesh.express_id == id).expect("plate mesh");
+            area_volume(std::slice::from_ref(mesh)).1
+        };
+        let representative_volume = plate_volume(&off.meshes, PLATES[0]);
+        assert!((representative_volume - 0.116).abs() < 1e-5,
+            "the representative was cut only by the large opening: {representative_volume}");
+        if !disjoint {
+            let tilted_copy_volume = plate_volume(&off.meshes, PLATES[2]);
+            assert!(representative_volume - tilted_copy_volume > 1e-5,
+                "the tilted copy independently cuts the small opening: {tilted_copy_volume}");
+            assert_eq!(plate_volume(&on.meshes, PLATES[2]), tilted_copy_volume,
+                "the tilted copy keeps its small cut with the cache enabled");
+        }
+        if disjoint {
+            assert_eq!((stats.served, stats.failed), (2, 0), "{stats:?}");
+            assert_eq!((cached.hosts_with_openings, cached.classification.total), (1, 2));
+        } else {
+            assert_eq!((cached.hosts_with_openings, cached.classification.total), (3, 6),
+                "with cache enabled, every partial cut must record both openings");
+            assert_eq!(
+                serde_json::to_value(fresh).unwrap(),
+                serde_json::to_value(cached).unwrap(),
+            );
+            assert_eq!((stats.served, stats.failed), (0, 2), "{stats:?}");
+            assert_eq!(off.meshes.len(), on.meshes.len());
+            for (fresh, cached) in off.meshes.iter().zip(&on.meshes) {
+                assert_eq!(
+                    (fresh.express_id, &fresh.positions, &fresh.normals, &fresh.indices, fresh.origin),
+                    (cached.express_id, &cached.positions, &cached.normals, &cached.indices, cached.origin),
+                );
+            }
+        }
+    }
+}

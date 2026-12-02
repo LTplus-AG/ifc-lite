@@ -387,8 +387,7 @@ export class Scene {
 
   prepareDeviceRecovery(): SceneDeviceRecoveryPreparation {
     this.snapshots.onDeviceLost(); this.compact?.onDeviceLost(); this.keyedInstancing.seal(this as unknown as InstanceUploadHost);
-    // Content awaiting a released rebuild has no CPU piece, even after a reshape cleared the flag.
-    if (this.releasedMembership?.awaitsRebuild(this)) return { ok: false, reason: 'cpu-geometry-released' };
+    if (this.isGeometryDataReleased()) return { ok: false, reason: 'cpu-geometry-released' }; // includes content awaiting a released rebuild
     return prepareSceneDeviceRecovery(this as unknown as SceneRecoveryHost);
   }
   discardGpuResourcesForRecovery(): void { this.keyedInstancing.seal(this as unknown as InstanceUploadHost); discardSceneGpuResourcesForRecovery(this as unknown as SceneRecoveryHost); this.bumpPickGeometryRevision(); this.fragmentPieces.retainOnly(this.streamingFragments); this.streamWork.clear(); /* its fragments are gone */ }

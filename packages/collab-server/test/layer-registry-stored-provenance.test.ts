@@ -4,7 +4,7 @@
 
 /**
  * Registry routes reading a layer whose stored provenance manifest has no
- * author: a push carrying one, and a stored layer from older history (an
+ * author, or a blank principal: a push carrying one, and a stored layer from older history (an
  * FS registry predating the push-time gate) going through review and merge.
  */
 
@@ -94,8 +94,15 @@ describe('registry routes on a manifest with no author (#12390)', () => {
     }
   });
 
-  it('approves a stored author-less layer, then refuses to merge it onto a protected ref', async () => {
-    const legacy = layer(authorless, 'REI90');
+  // A blank or whitespace principal names nobody at the policy gates, like an
+  // absent author: approval cannot be checked against an author, so the
+  // protected-ref merge refuses it (on main a blank principal merged).
+  it.each([
+    ['no author', authorless],
+    ['an empty principal', { ...authorless, author: { kind: 'human', principal: '' } }],
+    ['a whitespace principal', { ...authorless, author: { kind: 'human', principal: ' \t ' } }],
+  ])('approves a stored layer with %s, then refuses to merge it onto a protected ref', async (_, manifest) => {
+    const legacy = layer(manifest, 'REI90');
     const server = await startCollabServer({ port: 0, layerRegistry: { store: new RegistryWithLegacyLayer(legacy) } });
     try {
       const port = (server.httpServer.address() as { port: number }).port;

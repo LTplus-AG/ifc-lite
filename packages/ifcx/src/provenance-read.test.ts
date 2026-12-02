@@ -5,7 +5,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
 import { readProvenance } from './provenance-read.js';
-import { createProvenanceManifest, setProvenance } from './provenance.js';
+import { createProvenanceManifest, getProvenance, setProvenance, type ProvenanceAuthor } from './provenance.js';
 import { PROVENANCE_KEY, type IfcxFile } from './types.js';
 
 const bare: IfcxFile = {
@@ -36,6 +36,13 @@ describe('readProvenance reads stored manifests other tools wrote (#12390)', () 
       signatures: [{ alg: 'ed25519', key: 'k', sig: 's' }],
     });
     assert.deepStrictEqual(readProvenance(setProvenance(bare, manifest)), manifest);
+  });
+
+  it('returns the declared v1 fields only; the raw manifest keeps an undeclared key', () => {
+    const author: ProvenanceAuthor = Object.assign({ kind: 'human' as const, principal: 'alice' }, { 'vendor:role': 'checker' });
+    const file = setProvenance(bare, createProvenanceManifest({ author, intent: 'x', base: null }));
+    assert.deepStrictEqual(readProvenance(file)?.author, { kind: 'human', principal: 'alice' });
+    assert.strictEqual((getProvenance(file)?.author as unknown as Record<string, unknown>)['vendor:role'], 'checker');
   });
 
   it('reads no manifest for an absent key, null, or a non-object', () => {

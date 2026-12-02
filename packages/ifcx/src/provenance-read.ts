@@ -10,7 +10,11 @@
  * can lack an author, carry a non-string principal, omit `created` or
  * `intent`, or hold `null`. `readProvenance` returns a value whose type
  * says what is actually known, so a reader cannot dereference a field
- * that is not there. Stored files are never rewritten.
+ * that is not there. Only the fields the v1 schema declares
+ * (docs/architecture/layer-prs/03-provenance.md §3.1) are read; an
+ * undeclared key, such as an extra author key, is not returned. The raw
+ * stored value, undeclared keys included, is `getProvenance()`. Stored files
+ * are never rewritten.
  */
 
 import type { IfcxFile } from './types.js';
@@ -40,8 +44,9 @@ export interface StoredProvenanceAuthor {
 }
 
 /**
- * A stored manifest as read back. Equal to the written `ProvenanceManifest`
- * when that was valid; otherwise each field is what can be read off it.
+ * A stored manifest as read back: the declared v1 fields. Equal to the
+ * written `ProvenanceManifest` when that was valid and held no undeclared
+ * key; otherwise each field is what can be read off it.
  */
 export interface StoredProvenance
   extends Omit<ProvenanceManifest, 'v' | 'author' | 'intent' | 'created'> {

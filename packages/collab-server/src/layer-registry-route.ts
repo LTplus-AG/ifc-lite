@@ -69,6 +69,16 @@ const DEFAULT_MAX_BYTES = 50 * 1024 * 1024;
 const BASE = '/api/v1/';
 
 /**
+ * The author a policy gate can attribute a layer to. `readProvenance` keeps a
+ * stored principal as written; at the gate a blank or whitespace one names
+ * nobody, exactly like an absent one.
+ */
+function attributedAuthor(file: IfcxFile): string | undefined {
+  const principal = readProvenance(file)?.author.principal;
+  return principal?.trim() ? principal : undefined;
+}
+
+/**
  * Map a store-thrown `LayerPushError` onto the HTTP surface: capacity
  * exhaustion is 507, integrity/conflict gates are 409. Every route that
  * writes through the store (push, ref PUT, merge, reviews) must route
@@ -508,7 +518,7 @@ export async function handleLayerRegistryRequest(
             reason: `ref ${segments[1]} requires an approved review for every merge candidate`,
           });
         }
-        const candidateAuthor = readProvenance(registry.loadLayer(body.candidate))?.author.principal;
+        const candidateAuthor = attributedAuthor(registry.loadLayer(body.candidate));
         if (candidateAuthor === undefined) {
           // Unknown authorship means approver-vs-author separation cannot
           // be verified — fail closed rather than let a de-facto author
@@ -736,9 +746,11 @@ export async function handleLayerRegistryRequest(
       // No self-approval: the layer's manifest author cannot satisfy the
       // approval its own merge needs. (Human-vs-agent identity of the
       // approver is the auth provider's responsibility — the registry
-      // enforces attributability and separation, not species.)
+      // enforces attributability and separation, not species.) An
+      // unattributed layer (no author, or a blank principal) cannot be
+      // checked here; the protected-ref merge gate refuses it instead.
       const layer = registry.hasLayer(review.layerId) ? registry.loadLayer(review.layerId) : undefined;
-      const author = layer ? readProvenance(layer)?.author.principal : undefined;
+      const author = layer ? attributedAuthor(layer) : undefined;
       if (author !== undefined && author === actor) {
         return json(res, 403, { error: `layer author ${author} cannot approve their own review` });
       }

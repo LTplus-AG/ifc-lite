@@ -1,0 +1,141 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Gather the viewer's CPU meshes into path-tracer input (#12386).
+ *
+ * Pure: plain typed arrays in, plain typed arrays out, no MuTracer import.
+ * Every visible piece is baked to world space (`origin + positions`), shifted
+ * by one f64 anchor so f32 keeps millimetres on georeferenced models, and
+ * merged with every other piece of the same material. A few large geometries
+ * keep the path tracer's top-level BVH small; a BIM model has 10^4–10^5
+ * elements but only tens to hundreds of distinct appearances.
+ */
+
+import type { MeshData } from '@ifc-lite/geometry';
+import { photorealMaterialKey, type PhotorealMaterialInput } from './photoreal-materials.js';
+
+/** Split merged groups above this many triangles so BVH builds parallelise across workers. */
+export const PHOTOREAL_MAX_TRIANGLES_PER_GROUP = 1_000_000;
+
+export interface PhotorealGroup {
+  material: PhotorealMaterialInput;
+  positions: Float32Array;
+  normals: Float32Array;
+  indices: Uint32Array;
+}
+
+export interface PhotorealSceneData {
+  /** World = anchor + group position. Subtract it from the camera too. */
+  anchor: [number, number, number];
+  groups: PhotorealGroup[];
+  triangles: number;
+  pieces: number;
+  skippedPieces: number;
+}
+
+export interface PhotorealSceneSource {
+  forEachMeshData(visit: (md: MeshData) => void): void;
+}
+
+export interface PhotorealVisibility {
+  hiddenIds?: ReadonlySet<number>;
+  isolatedIds?: ReadonlySet<number> | null;
+}
+
+interface PendingGroup {
+  material: PhotorealMaterialInput;
+  pieces: MeshData[];
+  vertices: number;
+  indices: number;
+}
+
+function isVisible(md: MeshData, visibility: PhotorealVisibility): boolean {
+  if ((md.geometryClass ?? 0) === 2) return false;
+  if (visibility.hiddenIds?.has(md.expressId)) return false;
+  if (visibility.isolatedIds && !visibility.isolatedIds.has(md.expressId)) return false;
+  return true;
+}
+
+function hasUsableGeometry(md: MeshData): boolean {
+  const vertexCount = md.positions.length / 3;
+  return vertexCount > 0 && md.indices.length >= 3 && md.normals.length === md.positions.length;
+}
+
+export function collectPhotorealScene(
+  source: PhotorealSceneSource,
+  visibility: PhotorealVisibility = {},
+): PhotorealSceneData {
+  const pending = new Map<string, PendingGroup[]>();
+  let pieces = 0;
+  let skippedPieces = 0;
+  let minX = Infinity, minY = Infinity, minZ = Infinity;
+  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+
+  source.forEachMeshData((md) => {
+    if (!isVisible(md, visibility)) return;
+    if (!hasUsableGeometry(md)) { skippedPieces++; return; }
+    pieces++;
+    const ox = md.origin?.[0] ?? 0, oy = md.origin?.[1] ?? 0, oz = md.origin?.[2] ?? 0;
+    // One vertex per piece is enough for the anchor: it only has to sit near the model.
+    minX = Math.min(minX, ox + md.positions[0]); maxX = Math.max(maxX, ox + md.positions[0]);
+    minY = Math.min(minY, oy + md.positions[1]); maxY = Math.max(maxY, oy + md.positions[1]);
+    minZ = Math.min(minZ, oz + md.positions[2]); maxZ = Math.max(maxZ, oz + md.positions[2]);
+
+    const material: PhotorealMaterialInput = {
+      color: md.color,
+      metallic: md.material?.metallic,
+      roughness: md.material?.roughness,
+    };
+    const key = photorealMaterialKey(material);
+    let chunks = pending.get(key);
+    if (!chunks) { chunks = []; pending.set(key, chunks); }
+    let chunk = chunks[chunks.length - 1];
+    const tris = md.indices.length / 3;
+    if (!chunk || (chunk.indices / 3 + tris > PHOTOREAL_MAX_TRIANGLES_PER_GROUP && chunk.pieces.length > 0)) {
+      chunk = { material, pieces: [], vertices: 0, indices: 0 };
+      chunks.push(chunk);
+    }
+    chunk.pieces.push(md);
+    chunk.vertices += md.positions.length / 3;
+    chunk.indices += md.indices.length;
+  });
+
+  const anchor: [number, number, number] = pieces > 0
+    ? [(minX + maxX) / 2, (minY + maxY) / 2, (minZ + maxZ) / 2]
+    : [0, 0, 0];
+
+  const groups: PhotorealGroup[] = [];
+  let triangles = 0;
+  for (const chunks of pending.values()) {
+    for (const chunk of chunks) {
+      const positions = new Float32Array(chunk.vertices * 3);
+      const normals = new Float32Array(chunk.vertices * 3);
+      const indices = new Uint32Array(chunk.indices);
+      let v = 0;
+      let i = 0;
+      for (const md of chunk.pieces) {
+        // f64 subtraction before the f32 store: origin and anchor may be km-scale.
+        const dx = (md.origin?.[0] ?? 0) - anchor[0];
+        const dy = (md.origin?.[1] ?? 0) - anchor[1];
+        const dz = (md.origin?.[2] ?? 0) - anchor[2];
+        const src = md.positions;
+        for (let k = 0; k < src.length; k += 3) {
+          positions[v * 3 + k] = src[k] + dx;
+          positions[v * 3 + k + 1] = src[k + 1] + dy;
+          positions[v * 3 + k + 2] = src[k + 2] + dz;
+        }
+        normals.set(md.normals, v * 3);
+        const base = v;
+        const idx = md.indices;
+        for (let k = 0; k < idx.length; k++) indices[i + k] = idx[k] + base;
+        v += src.length / 3;
+        i += idx.length;
+      }
+      triangles += indices.length / 3;
+      groups.push({ material: chunk.material, positions, normals, indices });
+    }
+  }
+  return { anchor, groups, triangles, pieces, skippedPieces };
+}

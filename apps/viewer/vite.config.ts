@@ -368,6 +368,8 @@ export default defineConfig(({ mode }) => {
   optimizeDeps: {
     exclude: [
       '@duckdb/duckdb-wasm',
+      // MuTracer resolves its TinyBVH wasm, BVH worker and OIDN weights relative to the package (#12386).
+      '@meimu/mutracer',
       '@ifc-lite/wasm',
       'parquet-wasm',
       'quickjs-emscripten',

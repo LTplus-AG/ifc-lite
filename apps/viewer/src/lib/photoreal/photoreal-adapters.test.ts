@@ -1,0 +1,136 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import type { MeshData } from '@ifc-lite/geometry';
+import { mapSunToSky, rotateY, skySunPosition, SKY_MAX_ELEVATION_DEG } from './photoreal-sun';
+import { photorealMaterialKey, photorealMaterialParams, srgbToLinear } from './photoreal-materials';
+import { collectPhotorealScene, PHOTOREAL_MAX_TRIANGLES_PER_GROUP } from './photoreal-scene';
+
+const toSun = (elevationDeg: number, azimuthDeg: number): [number, number, number] => {
+  const e = (elevationDeg * Math.PI) / 180, a = (azimuthDeg * Math.PI) / 180;
+  return [Math.cos(e) * Math.cos(a), Math.sin(e), Math.cos(e) * Math.sin(a)];
+};
+
+describe('mapSunToSky', () => {
+  it('matches MuTracer\'s default 15:00 sun (50° azimuth)', () => {
+    assert.ok(Math.abs((skySunPosition(15).azimuthDeg) - (50)) < 1e-9);
+  });
+
+  for (const [elev, az] of [[10, 0], [30, 123], [45, -80], [5, 200]]) it(`lands the sky sun on the viewer sun (elev ${elev}°, az ${az}°)`, () => {
+    const want = toSun(elev, az);
+    const mapping = mapSunToSky(want);
+    const sky = skySunPosition(mapping.time);
+    const skyDir = toSun(sky.elevationDeg, sky.azimuthDeg);
+    const got = rotateY(mapping.rotationY, skyDir);
+    assert.equal(mapping.clampedElevation, false);
+    for (let i = 0; i < 3; i++) assert.ok(Math.abs((got[i]) - (want[i])) < 1e-6);
+  });
+
+  it('clamps a sun above the equinox peak and says so', () => {
+    const mapping = mapSunToSky(toSun(70, 30));
+    assert.equal(mapping.clampedElevation, true);
+    assert.ok(Math.abs((mapping.elevationDeg) - (SKY_MAX_ELEVATION_DEG)) < 1e-6);
+    assert.ok(Math.abs((mapping.time) - (12)) < 1e-6);
+  });
+
+  it('keeps a below-horizon sun inside MuTracer\'s 0..24 time range', () => {
+    const mapping = mapSunToSky([0.3, -0.5, 0.2]);
+    assert.ok(mapping.time > 12);
+    assert.ok(mapping.time < 24);
+  });
+});
+
+describe('photorealMaterialParams', () => {
+  it('converts the sRGB colour to linear and keeps raster defaults', () => {
+    const params = photorealMaterialParams({ color: [0.5, 0.5, 0.5, 1] });
+    assert.ok(Math.abs((params.baseColor[0]) - (srgbToLinear(0.5))) < 1e-9);
+    assert.equal(params.specularRoughness, 0.9);
+    assert.equal(params.baseMetalness, 0);
+    assert.equal(params.transmissionWeight, 0);
+    assert.equal(params.doubleSided, true);
+  });
+
+  it('turns a translucent IFC colour into thin-walled glass', () => {
+    const params = photorealMaterialParams({ color: [0.2, 0.4, 0.6, 0.3] });
+    assert.equal(params.transmissionWeight, 1);
+    assert.equal(params.geometryThinWalled, true);
+    assert.equal(params.specularRoughness, 0.05);
+    assert.ok(Math.min(...params.transmissionColor) >= 0.6);
+  });
+
+  it('carries IFC-authored metallic/roughness', () => {
+    const params = photorealMaterialParams({ color: [1, 1, 1, 1], metallic: 1, roughness: 0.2 });
+    assert.equal(params.baseMetalness, 1);
+    assert.equal(params.specularRoughness, 0.2);
+  });
+
+  it('keys equal appearances together and different finishes apart', () => {
+    const a = photorealMaterialKey({ color: [0.5, 0.5, 0.5, 1] });
+    assert.equal(photorealMaterialKey({ color: [0.5, 0.5, 0.5, 1] }), a);
+    assert.notEqual(photorealMaterialKey({ color: [0.5, 0.5, 0.5, 1], roughness: 0.2 }), a);
+  });
+});
+
+function triangle(expressId: number, origin: [number, number, number], color: [number, number, number, number], extra: Partial<MeshData> = {}): MeshData {
+  return {
+    expressId,
+    positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+    normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+    indices: new Uint32Array([0, 1, 2]),
+    color,
+    origin,
+    ...extra,
+  } as MeshData;
+}
+
+const sourceOf = (meshes: MeshData[]) => ({ forEachMeshData: (visit: (md: MeshData) => void) => meshes.forEach(visit) });
+
+describe('collectPhotorealScene', () => {
+  const grey: [number, number, number, number] = [0.5, 0.5, 0.5, 1];
+  const red: [number, number, number, number] = [1, 0, 0, 1];
+
+  it('merges same-material pieces, rebases indices and bakes origins around an anchor', () => {
+    const far = 2_600_000; // georeferenced-scale origin: must survive f32 after anchoring
+    const scene = collectPhotorealScene(sourceOf([
+      triangle(1, [far, 0, 0], grey),
+      triangle(2, [far + 10, 0, 0], grey),
+      triangle(3, [far, 5, 0], red),
+    ]));
+    assert.equal(scene.groups.length, 2);
+    assert.equal(scene.triangles, 3);
+    const greyGroup = scene.groups.find((g) => g.material.color === grey);
+    assert.ok(greyGroup);
+    assert.deepEqual(Array.from(greyGroup!.indices), [0, 1, 2, 3, 4, 5]);
+    // Second piece's first vertex is at world far + 10.
+    assert.ok(Math.abs((scene.anchor[0] + greyGroup!.positions[9]) - (far + 10)) < 1e-3);
+    assert.ok(Math.abs(greyGroup!.positions[9]) < 100);
+  });
+
+  it('drops hidden, non-isolated and type-only (class 2) pieces', () => {
+    const meshes = [
+      triangle(1, [0, 0, 0], grey),
+      triangle(2, [0, 0, 0], grey),
+      triangle(3, [0, 0, 0], grey, { geometryClass: 2 }),
+    ];
+    assert.equal(collectPhotorealScene(sourceOf(meshes), { hiddenIds: new Set([1]) }).pieces, 1);
+    assert.equal(collectPhotorealScene(sourceOf(meshes), { isolatedIds: new Set([1]) }).pieces, 1);
+  });
+
+  it('skips pieces whose normals do not match their positions', () => {
+    const scene = collectPhotorealScene(sourceOf([triangle(1, [0, 0, 0], grey, { normals: new Float32Array(0) })]));
+    assert.equal(scene.pieces, 0);
+    assert.equal(scene.skippedPieces, 1);
+  });
+
+  it('splits a material group at the triangle cap', () => {
+    const big = (id: number): MeshData => {
+      const tris = PHOTOREAL_MAX_TRIANGLES_PER_GROUP / 2 + 1;
+      return triangle(id, [0, 0, 0], grey, { indices: new Uint32Array(tris * 3) });
+    };
+    const scene = collectPhotorealScene(sourceOf([big(1), big(2)]));
+    assert.equal(scene.groups.length, 2);
+  });
+});

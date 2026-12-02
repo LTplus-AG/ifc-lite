@@ -81,7 +81,7 @@ describe('getProvenance reads stored manifests other tools wrote (#12390)', () =
     assert.deepStrictEqual(read?.merge, { candidate: 'blake3:c', into: '', resolutions: [], waived_checks: [], resolver: '' });
     assert.deepStrictEqual(getProvenance(stored({ scope_claim: 'attr:*' }))?.scope_claim, ['attr:*']);
     assert.deepStrictEqual(getProvenance(stored({ scope_claim: null }))?.scope_claim, []);
-    assert.deepStrictEqual(getProvenance(stored({ checks: { tool: 'ids', result: 'pass', spec: 3 } }))?.checks, [{ tool: 'ids', result: 'fail' }]);
+    assert.deepStrictEqual(getProvenance(stored({ checks: { tool: 'ids', result: 'pass', spec: 'IDS-1' } }))?.checks, [{ tool: 'ids', spec: 'IDS-1', result: 'fail' }]);
   });
 
   it('keeps a malformed check as a failing one, so it can never read as green', () => {

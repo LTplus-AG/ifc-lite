@@ -125,7 +125,8 @@ function readCheck(value: unknown): ProvenanceCheck {
 /** An absent or null list has no checks; a bare value reads as one (failing) check. */
 function readChecks(value: unknown): ProvenanceCheck[] {
   if (value === undefined || value === null) return [];
-  return Array.isArray(value) ? value.map(readCheck) : [readCheck(value)];
+  if (Array.isArray(value)) return value.map(readCheck);
+  return [{ ...readCheck(value), result: 'fail' }];
 }
 
 const isIdentityEntry = (e: unknown): boolean =>

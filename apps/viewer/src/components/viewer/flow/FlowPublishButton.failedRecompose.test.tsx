@@ -99,6 +99,7 @@ it('#12335 a failed recomposition keeps the run\'s edits and shows no "Published
   await settle();
 
   assert.deepEqual(publishedToasts().map((item) => item.message), [], 'no "Published" over the error card');
+  assert.ok(getToasts().some((item) => item.type === 'error' && item.message.includes('did not load')), 'Publish says the layer did not load');
   assert.equal(useViewerStore.getState().undoStacks.get(modelId)?.length, 1, 'the run\'s edit is still pending');
 });
 

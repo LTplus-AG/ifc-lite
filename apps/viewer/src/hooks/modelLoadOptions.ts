@@ -7,7 +7,7 @@ import type { LandXmlGeorefAssumptions } from './ingest/landXmlGeorefAssumptions
 
 /** Terminal Gaussian load result; publication alone is not completion. */
 export type GaussianLoadOutcome = 'completed' | 'cancelled' | 'failed';
-/** How a federated IFCX composition ended: `failed` covers a reported failure, a cancel and a newer load replacing it (#12335). */
+/** How a federated IFCX composition ended: `failed` covers a reported failure, a cancel, and a newer load superseding it before it registered (#12335). */
 export type CompositionOutcome = 'loaded' | 'failed';
 
 export interface ModelLoadOptions {

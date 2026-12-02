@@ -115,8 +115,11 @@ export function FlowPublishButton({ registry, lastRun, lastError }: FlowPublishB
       // neither their edits nor the layer showing them.
       const json = JSON.stringify(result.file);
       const fileName = `${doc.name.slice(0, 40).replace(/[^\w-]+/g, '-') || 'flow'}.ifcx`;
-      // A failed recomposition resolves too; its error card says why, and the edits stay (#12335).
-      if (await addIfcxOverlays([new File([json], fileName, { type: 'application/json' })]) !== 'loaded') return;
+      // A failed recomposition resolves too; the error card says why, and the edits stay (#12335).
+      if (await addIfcxOverlays([new File([json], fileName, { type: 'application/json' })]) !== 'loaded') {
+        toast.error(t('flowPanel.publish.notLoaded', { ref: DEFAULT_LOCAL_REF }));
+        return;
+      }
       if (outsideNow() > 0) {
         // Someone edited during the load. Clearing now would destroy that
         // edit, so keep everything pending and say why.

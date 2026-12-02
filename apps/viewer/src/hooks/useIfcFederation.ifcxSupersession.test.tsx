@@ -168,7 +168,6 @@ it('a composition that fails on its own reports the error and ends its load UI',
   assert.equal(compositionRow()?.outcome, 'failed');
 });
 
-
 /** Holds the read of the file named `name` until `allowRead` resolves. */
 async function holdFileRead(t: TestContext, name: string) {
   const { deferred } = await import('@/test/race');

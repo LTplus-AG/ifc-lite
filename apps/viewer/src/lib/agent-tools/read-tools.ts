@@ -19,25 +19,20 @@ function isReady(model: ModelHandle): model is ReadyModel {
   return model.store !== null;
 }
 
-/**
- * One `model_list` row. A model that cannot answer every tool also says why,
- * and a layer of a composition counts nothing of its own: the composition is
- * counted once, under the model that owns it.
- */
+/** One `model_list` row. A model that cannot answer every tool also says why. */
 function modelListRow(model: ModelHandle) {
-  const counted = isReady(model) && model.status !== 'composed-layer'
+  const counted = isReady(model)
     ? { entityCount: effectiveEntityCount(model) as number | null, schema: model.store.schemaVersion as string | null }
     : { entityCount: null, schema: null };
   const row = { id: model.id, name: model.name, ...counted };
   if (model.status === 'ready') return row;
-  return { ...row, status: model.status, ...(model.composedInto ? { composedInto: model.composedInto } : {}) };
+  return { ...row, status: model.status };
 }
 
 function describeListRow(row: ReturnType<typeof modelListRow>): string {
   const count = row.entityCount === null ? null : `${row.entityCount.toLocaleString()} entities`;
   const status = 'status' in row ? row.status : null;
-  const owner = 'composedInto' in row && row.composedInto ? `of '${row.composedInto}'` : null;
-  return `${row.name} (${[`model_id: ${row.id}`, row.schema, count, status, owner].filter(Boolean).join(', ')})`;
+  return `${row.name} (${[`model_id: ${row.id}`, row.schema, count, status].filter(Boolean).join(', ')})`;
 }
 
 /** Most entities `query_entities` returns in one page. */

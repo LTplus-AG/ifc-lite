@@ -4,15 +4,12 @@
 
 /**
  * Federation on the main viewer's agent tool host (#9523): STEP models never
- * mix in one answer, and an IFCX composition (every layer published as a
- * model over ONE composed store, `federatedIfcxComposition.ts`) answers once,
- * under the layer the viewer resolves selections and edits to.
+ * mix in one answer, and an IFCX model answers its summary but refuses STEP tools.
  */
 
 import { beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseIfcxViewerModel } from '@/hooks/ingest/viewerModelIngest';
-import { useViewerStore, type FederatedModel } from '@/store';
 import {
   HELLO_WALL_IFCX, WALL_GID, call, fileBytes, model, ok, parseHelloWall, parseOther, seed, status,
 } from '@/test/agent-tools-fixture';
@@ -82,28 +79,5 @@ describe('IFCX on the main viewer host (#9523)', () => {
       assert.equal(refused.errorCode, 'UNSUPPORTED_OPERATION', tool);
       assert.equal(status(refused), 'no-step-source', tool);
     }
-  });
-
-  it('a federated IFCX composition answers once, under the base layer edits are keyed to', async () => {
-    const store = await ifcxStore();
-    // The shape the IFCX composition published before #12217: layers in order, one
-    // shared store, idOffset 0, and only the base (last) layer with a parse range.
-    const layer = (id: string, base: boolean): FederatedModel => model(id, store, {
-      schemaVersion: 'IFC5', idOffset: 0, maxExpressId: base ? 5_000 : 0,
-      ...({ _isOverlay: !base } as Partial<FederatedModel>),
-    });
-    seed([layer('overlay', false), layer('base', true)]);
-
-    const list = ok(await call('model_list')).structured as { models: Array<{ id: string; status?: string; entityCount: number | null; composedInto?: string }> };
-    assert.deepEqual(list.models.map((m) => [m.id, m.status, m.composedInto]), [['overlay', 'composed-layer', 'base'], ['base', 'no-step-source', undefined]]);
-    assert.equal(list.models[0].entityCount, null, 'a layer does not count the whole composition as its own');
-    assert.ok((list.models[1].entityCount ?? 0) > 0);
-
-    const layerInfo = await call('model_info', { model_id: 'overlay' });
-    assert.equal(layerInfo.errorCode, 'UNSUPPORTED_OPERATION');
-    assert.deepEqual(layerInfo.structured, { modelId: 'overlay', status: 'composed-layer', composedInto: 'base' });
-    assert.equal((ok(await call('model_info')).structured as { id: string }).id, 'base', 'a composition alone in the viewer is the only model');
-    // The viewer resolves a selection in the composition to the base layer, so that is where edits are keyed.
-    assert.equal(useViewerStore.getState().resolveGlobalIdFromModels(1)?.modelId, 'base');
   });
 });

@@ -42,7 +42,7 @@ export function ClashClassifyAll({ result, enabled, onResult, limits = CLASSIFY_
   // Closing the review mid-run (stale evidence, another conversation) aborts the run: no budget is spent without visible progress.
   const active = useRef<AbortController | null>(null);
   if (useChanged([result, model])) { setController(null); setChunks([]); setRun(null); setError(null); setConsent(false); }
-  // Abort inside the same commit as the reset above, so a late progress callback cannot repaint old chunks.
+  // Abort synchronously in the commit that shows the reset, so a late progress callback cannot repaint old chunks.
   useLayoutEffect(() => () => { active.current?.abort(); active.current = null; }, [result, model]);
   const estimate = estimateClassification(plan, limits, modelCapabilities(model).maxOutputTokens);
   const start = async () => {

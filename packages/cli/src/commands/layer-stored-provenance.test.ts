@@ -37,7 +37,7 @@ describe('rebase of layers with a foreign manifest (#12390)', () => {
     const base = onMain(store);
     const cases: Array<[unknown, { kind: string; principal: string }]> = [
       [{ kind: 'agent', principal: 42 }, { kind: 'agent', principal: 'carol' }],
-      [{ kind: 'human', principal: '  ' }, { kind: 'human', principal: 'carol' }],
+      [{ kind: 'human', principal: '  ', session: 'old-session' }, { kind: 'human', principal: 'carol' }],
       [{ principal: 'bob' }, { kind: 'agent', principal: 'bob' }], // no kind: the stored species is unknown
       ['bob', { kind: 'agent', principal: 'carol' }],
     ];
@@ -57,11 +57,11 @@ describe('rebase of layers with a foreign manifest (#12390)', () => {
     }
   });
 
-  it('keeps a readable stored author and drops its unreadable fields', () => {
+  it('copies a stored author with an unreadable optional field', () => {
     const store = tmpStore();
     const id = storeForeign(store, { v: 1, base: onMain(store), author: { kind: 'agent', principal: 'bot', model: 7 } }, 0);
     const outcome = rebaseLayerOnto(store, id, 'main', { principal: 'carol', created });
     if (outcome.status !== 'rebased') throw new Error(`expected rebased, got ${outcome.status}`);
-    expect(getProvenance(loadLayer(store, outcome.layerId))?.author).toEqual({ kind: 'agent', principal: 'bot' });
+    expect(getProvenance(loadLayer(store, outcome.layerId))?.author).toEqual({ kind: 'agent', principal: 'bot', model: 7 });
   });
 });

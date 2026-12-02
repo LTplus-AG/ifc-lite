@@ -30,9 +30,8 @@ Readers moved to `readProvenance`:
 - CLI `layer log` keeps its output from #12390 and reads through
   `readProvenance`. `layer rebase` authors the rebased layer as the rebaser
   when the stored principal names nobody, and as `agent` when the stored kind
-  is unreadable, so the approval gate still applies. The rebased author
-  carries the declared author fields only; an undeclared author key is no
-  longer copied.
+  is unreadable, so the approval gate still applies. When rebase keeps the
+  stored principal, it copies the raw author record, including undeclared keys.
 - `@ifc-lite/merge`: a candidate with no readable author kind needs approval
   on a `requireHumanApproval` ref, like a manifest-less one.
 - MCP `add_review_feedback` and `respond_to_review` work on such a layer.

@@ -184,6 +184,28 @@ describe('diff', () => {
 });
 
 describe('rebase', () => {
+  it('preserves the stored author record when rebasing a layer (PR #12404)', () => {
+    const store = tmpStore();
+    setupMain(store);
+    const published = publishLayer(store, {
+      delta: makeDelta([{ path: 'wall-1', attributes: { [FIRE]: 'REI90' } }]),
+      baseRef: 'main', intent: 'Bump fire rating', principal: 'bob',
+    });
+    const original = loadLayer(store, published.layerId);
+    const manifest = getProvenance(original);
+    if (!manifest) throw new Error('no manifest');
+    const author = { ...manifest.author, 'vendor:role': 'reviewer' };
+    const candidate = {
+      ...original,
+      header: { ...original.header, id: '', [PROVENANCE_KEY]: { ...manifest, author } },
+    };
+    const id = storeLayer(store, { ...candidate, header: { ...candidate.header, id: computeLayerId(candidate) } });
+
+    const outcome = rebaseLayerOnto(store, id, 'main');
+    if (outcome.status !== 'rebased') throw new Error(`expected rebased, got ${outcome.status}`);
+    expect(getProvenance(loadLayer(store, outcome.layerId))?.author).toEqual(author);
+  });
+
   it('re-verifies a carried scope claim against the rebased delta and flags a violation', () => {
     const store = tmpStore();
     setupMain(store);

@@ -17,6 +17,7 @@ import {
   computeLayerId,
   computeStackHash,
   createProvenanceManifest,
+  getProvenance,
   readProvenance,
   setProvenance,
 } from '@ifc-lite/ifcx';
@@ -306,7 +307,9 @@ export function rebaseLayerOnto(
     // The kind never relaxes the approval gate: a known one is kept, an
     // unreadable one becomes `agent`, the kind that always needs approval.
     author: {
-      ...(principal?.trim() ? { ...manifest?.author, principal } : { principal: options.principal ?? defaultPrincipal() }),
+      ...(principal?.trim()
+        ? { ...getProvenance(candidate)?.author, principal }
+        : { principal: options.principal ?? defaultPrincipal() }),
       kind: kind ?? 'agent',
     },
     intent: `${manifest?.intent ?? `Rebase ${candidateId}`} (rebased)`,

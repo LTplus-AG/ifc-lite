@@ -27,7 +27,7 @@ it('a draft publish during a running workflow refuses before clearing the pendin
   let recomposed = 0;
 
   await assert.rejects(
-    publishLocalLayerDraft('viewer', 'intent', 'author', { addIfcxOverlays: async () => { recomposed += 1; } }),
+    publishLocalLayerDraft('viewer', 'intent', 'author', { addIfcxOverlays: async () => { recomposed += 1; return 'loaded' as const; } }),
     /workflow is running/,
   );
 

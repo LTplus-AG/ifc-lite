@@ -53,6 +53,10 @@ const NOT_RENDERED_IN_THIS_STATE: RibbonKey[] = [
   'ribbon.file.shareTooltip',
   'ribbon.file.roomTooltip',
   'ribbon.file.roomNotJoinedTooltip',
+  'ribbon.view.renderBlockedSection', // refusal toasts only appear when starting Render on an unsupported view
+  'ribbon.view.renderBlockedLensShift',
+  'ribbon.view.renderBlockedWorld',
+  'ribbon.view.renderBlockedEmpty',
   'ribbon.view.worldShowTooltip', // Cesium is enabled
   'ribbon.view.moveGeorefStopTooltip', // not in placement mode
   'ribbon.view.structural.bothTooltip', // no model: the unavailable reason replaces each structural tooltip
@@ -61,11 +65,6 @@ const NOT_RENDERED_IN_THIS_STATE: RibbonKey[] = [
   'ribbon.view.structural.deriveTooltip',
   'ribbon.view.structuralGlyphsTooltip',
   'ribbon.view.structuralGlyphsMaskedTooltip', // the glyphs are not masked by Physical
-  'ribbon.view.renderFailed', // toasts from a failed Render operation
-  'ribbon.view.renderBlockedSection',
-  'ribbon.view.renderBlockedLensShift',
-  'ribbon.view.renderBlockedWorld',
-  'ribbon.view.renderBlockedEmpty',
   'ribbon.view.saveHostView', // Save view is offered only while an embedding host listens for views
   'ribbon.view.saveHostViewTooltip',
   'ribbon.view.saveHostViewDone', // toasts of the Save view command

@@ -54,6 +54,7 @@ import { BATCH_KEEP, scriptImports } from './native-adapter-batch.mjs';
 import { matchesAny } from './ci-path-coverage.mjs';
 import { jobBlock, WORKFLOW } from './native-adapter-nightly.mjs';
 import { jobCondition } from './workflow-job-condition.mjs';
+import { QUEUE_REF_PREFIXES, queueRefExpression } from './queue-ref.mjs';
 
 export const TEST_WORKFLOW = '.github/workflows/test.yml';
 export const TRIGGERS_CLI = 'scripts/check-native-adapter-triggers.mjs';
@@ -74,7 +75,7 @@ export const TOOLCHAIN_PINS = ['rust-toolchain.toml', 'pnpm-lock.yaml', 'package
 export const HASH_VERSION = 'native-adapter-inputs v1';
 /** A queue candidate's run ahead is minutes old; a day-old verdict is not the one ahead of it. */
 export const MAX_AGE_MS = 12 * 60 * 60 * 1000;
-const BATCH_BRANCH_PREFIX = 'mergify/merge-queue/';
+const BATCH_BRANCH_PREFIX = QUEUE_REF_PREFIXES[0]; // reuse trust stays Mergify-only until B-7
 const SHA256 = /^[0-9a-f]{64}$/;
 
 /**
@@ -294,7 +295,7 @@ export const REUSE_CONDITIONS = {
   [VERDICT_JOB_ID]: "needs.changes.outputs.batch == 'true' && needs.changes.outputs.native_inputs != '' && !cancelled() && needs.native-adapter.result != 'skipped'",
 };
 /** The `changes` step that hashes the inputs; only a set switch runs it. */
-export const HASH_STEP_IF = `(vars.${REUSE_VAR} == 'on' || vars.${REUSE_VAR} == 'shadow') && (steps.lane.outputs.batch == 'true' || startsWith(github.head_ref, 'mergify/merge-queue/')) && steps.noop.outputs.noop != 'true' && steps.nativeadapter.outputs.native_adapter != 'false'`;
+export const HASH_STEP_IF = `(vars.${REUSE_VAR} == 'on' || vars.${REUSE_VAR} == 'shadow') && (steps.lane.outputs.batch == 'true' || ${queueRefExpression('github.head_ref')}) && steps.noop.outputs.noop != 'true' && steps.nativeadapter.outputs.native_adapter != 'false'`;
 /** A literal GitHub expression, built so no string holds a template-looking `${`. */
 const gh = (e) => '$' + '{{ ' + e + ' }}';
 /** Lines the aggregate must carry: reuse and verdict are evidence, the adapter is judged, a skip needs a numeric reused run. */
@@ -342,5 +343,13 @@ export function reuseWiringProblems(testText) {
   const needs = aggregate.match(/^ {4}needs: \[([^\]]*)\]/m)?.[1].split(',').map((x) => x.trim()) ?? [];
   for (const id of [REUSE_JOB_ID, VERDICT_JOB_ID]) if (!needs.includes(id)) bad(`the Build + WASM + Rust + Node aggregate must need ${id}, so a reuse is reported and checked`);
   for (const line of AGGREGATE_LINES) if (!has(aggregate, line)) bad(`the aggregate must carry: ${line.trim()}`);
+  // PR-time screen for the usual exemptions (a second `continue`, `break`, fall-through, a narrowed failure arm);
+  // the authority is the test's bash probe, which runs the real loop with each job failed.
+  const loopBody = aggregate.match(/^( +)for j in "\$\{!results\[@\]\}"; do\n([\s\S]*?)^\1done$/m)?.[2] ?? '';
+  const loop = loopBody.split('\n').filter((l) => !l.trim().startsWith('#')).join('\n');
+  const continues = loop.match(/\bcontinue\b/g)?.length ?? 0;
+  const evidenceArm = loop.includes(`${AGGREGATE_LINES[0]}\n                continue ;;\n`);
+  const judged = loop.includes('            case "$r" in\n              success|skipped) ;;\n              *) fail=1 ;;\n            esac\n');
+  if (continues !== 1 || !evidenceArm || !judged || /;;&|;&|\bbreak\b/.test(loop)) bad(`the aggregate may exempt exactly ${REUSE_JOB_ID} and ${VERDICT_JOB_ID} from judgement, in one arm and with the only continue of its results loop`);
   return out;
 }

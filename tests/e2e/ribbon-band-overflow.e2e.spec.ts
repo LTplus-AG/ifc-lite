@@ -63,6 +63,9 @@ for (const locale of LOCALES) {
           await expect(end, `${name}: nothing hidden, no button`).toBeHidden();
           continue;
         }
+        // Start every overflowing tab at its beginning, whatever offset the band kept.
+        await band.evaluate((el) => { el.scrollLeft = 0; });
+        await settled(band);
         await expect(end, `${name}: the band hides commands, so its end shows a button`).toBeVisible();
         await expect(start, `${name}: nothing hidden at the start yet`).toBeHidden();
         for (let step = 0; step < 12 && await end.isVisible(); step++) {

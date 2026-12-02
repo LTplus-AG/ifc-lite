@@ -174,7 +174,6 @@ function translateByFields(source: Record<string, unknown>, fields: FieldSpec[])
   return out;
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 function translateLoad(l: any): Record<string, unknown> | undefined {
   if (!l) return undefined;
   return {
@@ -186,7 +185,6 @@ function translateLoad(l: any): Record<string, unknown> | undefined {
   };
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 function translateConfiguration(c: any): Record<string, unknown> | undefined {
   if (!c) return undefined;
   return {
@@ -196,7 +194,6 @@ function translateConfiguration(c: any): Record<string, unknown> | undefined {
     // partial load tree as complete one layer above where #4510 fixed it.
     Truncated: c.truncated,
     Locations: c.locations,
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     Entries: (c.entries ?? []).map((e: any) => ({
       Value: translateLoad(e.value),
       Dropped: e.dropped,
@@ -205,43 +202,35 @@ function translateConfiguration(c: any): Record<string, unknown> | undefined {
   };
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 function translateBoundaryCondition(b: any): Record<string, unknown> | undefined {
   if (!b) return undefined;
   return { ExpressId: b.expressId, Type: b.type, Name: b.name, Components: b.components };
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 function translateAnalysisModel(m: any): Record<string, unknown> {
   return translateByFields(m, ANALYSIS_MODEL_FIELDS);
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 function translateMember(m: any): Record<string, unknown> {
   return translateByFields(m, MEMBER_FIELDS);
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 function translateConnection(c: any): Record<string, unknown> {
   return { ...translateByFields(c, CONNECTION_FIELDS), AppliedCondition: translateBoundaryCondition(c.appliedCondition) };
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 function translateActivity(a: any): Record<string, unknown> {
   return { ...translateByFields(a, ACTIVITY_FIELDS), AppliedLoad: translateLoad(a.appliedLoad) };
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 function translateLoadGroup(g: any): Record<string, unknown> {
   return translateByFields(g, LOAD_GROUP_FIELDS);
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 function translateResultGroup(g: any): Record<string, unknown> {
   return translateByFields(g, RESULT_GROUP_FIELDS);
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 function translateData(d: any): Record<string, unknown> {
   return {
     HasStructural: d.hasStructural,

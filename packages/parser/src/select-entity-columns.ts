@@ -4,7 +4,7 @@
 
 import type { ScannedEntityColumns } from './entity-refs-from-index.js';
 import { CompactEntityIndex } from './compact-entity-index.js';
-import { yieldToEventLoop } from './yield-to-event-loop.js';
+import { yieldToEventLoop } from '@ifc-lite/data';
 
 /** Select a stable subsequence without materializing EntityRefs (#3985).
  * The input is already sorted and validated by the shared pre-pass record walk.

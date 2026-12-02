@@ -14,7 +14,7 @@
 
 import { useCallback, useRef, type ReactNode } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { IconButton } from '@/components/ui/icon-button';
 import { TabsContent } from '@/components/ui/tabs';
 import { useScrollStrip } from '@/components/ui/use-scroll-strip';
 import { useTranslation } from '@/i18n';
@@ -39,18 +39,18 @@ export function RibbonBand({ value, ariaLabel, children }: { value: string; aria
         aria-label={ariaLabel}
         data-scroll-strip=""
         data-scroll-fade={fade}
-        className="shell-ribbon-band mt-0 overflow-x-auto overflow-y-hidden"
+        className="shell-ribbon-band mt-0 scroll-px-6 overflow-x-auto overflow-y-hidden"
       >
         <div className="flex h-12 w-max min-w-full items-stretch px-1">{children}</div>
       </TabsContent>
-      <Button type="button" variant="ghost" size="icon-sm" tabIndex={-1} data-ribbon-scroll="start" aria-label={t('ribbon.scrollStart')} title={t('ribbon.scrollStart')}
+      <IconButton size="icon-sm" tabIndex={-1} data-ribbon-scroll="start" label={t('ribbon.scrollStart')}
         onClick={() => scroll(-1)} className={`${EDGE_BUTTON} left-0 border-r border-border`}>
         <ChevronLeft className="h-4 w-4" aria-hidden="true" />
-      </Button>
-      <Button type="button" variant="ghost" size="icon-sm" tabIndex={-1} data-ribbon-scroll="end" aria-label={t('ribbon.scrollEnd')} title={t('ribbon.scrollEnd')}
+      </IconButton>
+      <IconButton size="icon-sm" tabIndex={-1} data-ribbon-scroll="end" label={t('ribbon.scrollEnd')}
         onClick={() => scroll(1)} className={`${EDGE_BUTTON} right-0 border-l border-border`}>
         <ChevronRight className="h-4 w-4" aria-hidden="true" />
-      </Button>
+      </IconButton>
     </div>
   );
 }

@@ -33,6 +33,9 @@ const TEXT = ['text-foreground', 'text-muted-foreground', 'text-active', 'text-d
 /** Graphics that must stand out as a boundary or indicator (measured as a colour pair). */
 const GRAPHICS = ['text-input', 'text-ring', 'text-line-strong', 'text-primary'] as const;
 
+const TOAST = new URL('../../components/ui/toast.tsx', import.meta.url).pathname;
+/** The toast's dismiss button: transparent, so its ring sits on the toast's own fill. */
+const TOAST_DISMISS_CLASS = extractFirstStringLiteralAfter(TOAST, "aria-label={t('viewerShell.toast.dismiss')}");
 const SWITCH_CLASS = extractFirstStringLiteralAfter(new URL('../../components/ui/switch.tsx', import.meta.url).pathname, '<SwitchPrimitives.Root');
 /** Controls whose fill (or size) hides an inset ink ring; each carries id="b". */
 const FILLED_CONTROLS: ReadonlyArray<[string, string]> = [
@@ -118,9 +121,19 @@ describe('IFClite shell tokens: text 4.5:1, controls and focus 3:1', () => {
       const ring = await focusRing(theme,
         `<div class="shell-ribbon-band bg-panel overflow-x-auto overflow-y-hidden"><div class="flex h-12 items-stretch px-1"><button id="b" aria-pressed="true" class="bg-foreground text-background px-2">Select</button></div></div>`);
       assert.ok(ring.focused);
+      assert.ok(ring.width >= 2, `ring width ${ring.width}px`);
       assert.ok(ring.offset <= -ring.width, `ring offset ${ring.offset}px keeps the whole ring inside the button`);
       const ratio = contrastRatio(ring.outline, ring.fill);
       assert.ok(ratio >= WCAG_AA_LARGE_TEXT, `paper ring on the ink fill in ${theme}: ${ratio.toFixed(2)}:1`);
+    });
+    it(`the error toast's dismiss button shows its focus ring on the toast's ink fill in ${theme}`, { skip: CONTRAST_BROWSER_SKIP }, async () => {
+      // The error row as toast.tsx renders it: an ink fill marked data-ink-surface.
+      const ring = await focusRing(theme,
+        `<div data-ink-surface class="flex border border-foreground bg-foreground text-background px-3 py-2"><button id="b" class="${TOAST_DISMISS_CLASS}">x</button></div>`);
+      assert.ok(ring.focused);
+      assert.ok(ring.width >= 2, `ring width ${ring.width}px`);
+      const ratio = contrastRatio(ring.outline, ring.behind);
+      assert.ok(ratio >= WCAG_AA_LARGE_TEXT, `ring on the error toast's fill in ${theme}: ${ratio.toFixed(2)}:1`);
     });
     it(`the primary label clears 4.5:1 on the primary fill in ${theme}`, { skip: CONTRAST_BROWSER_SKIP }, async () => {
       const ratio = await measureTextContrastOnSurface(theme, 'bg-primary', 'text-primary-foreground', 'bg-background');

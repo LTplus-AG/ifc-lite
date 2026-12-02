@@ -28,7 +28,6 @@ function runWorkerScanRaw(ifc: string): WorkerScanMessage {
     let result: WorkerScanMessage | undefined;
     mockSelf.postMessage = (msg: WorkerScanMessage) => { result = msg; };
     // WORKER_CODE assigns `self.onmessage`; execute it with our mock as `self`.
-    // eslint-disable-next-line no-new-func
     const install = new Function('self', WORKER_CODE) as (s: unknown) => void;
     install(mockSelf);
     mockSelf.onmessage!({ data: buffer });

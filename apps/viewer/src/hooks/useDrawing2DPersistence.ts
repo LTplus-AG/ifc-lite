@@ -187,7 +187,6 @@ export function useDrawing2DPersistence(): void {
       const moveLegacy = () => {
         if (!activeSourceFile) return;
         drawingKey().then((key) => key.migrateLegacyDxfUnderlays(hash, activeModelId, activeSourceFile, stillCurrent, keyHost))
-          // eslint-disable-next-line no-console
           .catch((err) => console.warn('[drawing2D] legacy DXF underlays not moved', err));
       };
       if (skipDxfRestore) moveLegacy();
@@ -259,7 +258,6 @@ export function useDrawing2DPersistence(): void {
         notifyDecided(activeModelId);
       })
       .catch((err) => {
-        // eslint-disable-next-line no-console
         console.warn('[drawing2D] failed to hash model for markup restore', err);
         if (!cacheHash(null)) {
           // The model may have closed while its File read was pending. Settle

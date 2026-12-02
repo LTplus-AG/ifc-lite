@@ -40,6 +40,7 @@ export const commandPaletteIt = {
   'commandPalette.view.spacemouse.label': 'SpaceMouse',
   'commandPalette.tool.select.label': 'Seleziona',
   'commandPalette.tool.walk.label': 'Cammina',
+  'commandPalette.tool.walkFromPoint.label': 'Cammina da un punto',
   'commandPalette.tool.reposition.label': 'Riposiziona i modelli',
   'commandPalette.tool.measure.label': 'Misura',
   'commandPalette.tool.section.label': 'Sezione',

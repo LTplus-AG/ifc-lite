@@ -26,7 +26,6 @@ export function ByokTrustDiagram({ apiHost }: ByokTrustDiagramProps) {
       viewBox="0 0 520 200"
       xmlns="http://www.w3.org/2000/svg"
       // SVG artwork needs an image role; an HTML img cannot contain these live vector labels.
-      // eslint-disable-next-line jsx-a11y/prefer-tag-over-role
       role="img"
       aria-label={t('chatByok.trustDiagram.ariaLabel', { apiHost })}
       className="w-full h-auto"
@@ -99,7 +98,7 @@ export function ByokTrustDiagram({ apiHost }: ByokTrustDiagramProps) {
           width="168"
           height="48"
           rx="8"
-          className="fill-current stroke-current"
+          className="fill-muted stroke-current"
           strokeWidth="1.75"
         />
         <text x="434" y="35" textAnchor="middle" className="text-xs fill-foreground font-mono">

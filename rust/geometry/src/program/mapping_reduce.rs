@@ -60,7 +60,7 @@ impl MappingControl<'_> {
             return Event::Advance;
         }
         let published = value.and_then(|parts| {
-            if !self.logical_stopped {
+            if !self.logical_stopped && self.shares_sources() {
                 router.publish_mapped_source(source_id, &parts, truncated)?;
             }
             Ok(parts)

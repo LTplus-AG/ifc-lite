@@ -61,6 +61,8 @@ export function ToastMessages({ items, insideDialog = false }: { items: Toast[];
       <div
         key={item.id}
         data-toast-seq={item.seq}
+        // The error row is an ink fill: its buttons take the paper focus ring (index.css).
+        data-ink-surface={item.type === 'error' ? '' : undefined}
         className={cn(
           'pointer-events-auto flex items-center gap-2 border px-3 py-2',
           'animate-in slide-in-from-bottom-2 fade-in-0 duration-200',
@@ -80,7 +82,7 @@ export function ToastMessages({ items, insideDialog = false }: { items: Toast[];
               action.onClick();
               if (action.dismiss !== false) dismiss(item.id);
             }}
-            className="shrink-0 min-h-6 rounded-sm px-1 text-xs font-semibold underline underline-offset-2 hover:bg-current/15"
+            className="shrink-0 min-h-6 rounded-sm px-1 text-xs font-semibold text-inherit underline underline-offset-2 hover:bg-current/15"
           >
             {action.label}
           </Button>
@@ -101,7 +103,6 @@ export function ToastMessages({ items, insideDialog = false }: { items: Toast[];
         {items.filter((item) => item.type === 'error').map(renderItem)}
       </div>
       {/* A toast row contains block elements, which cannot be children of output. */}
-      {/* eslint-disable-next-line jsx-a11y/prefer-tag-over-role */}
       <div role={insideDialog ? undefined : 'status'} aria-live="polite" className="flex flex-col-reverse gap-2">
         {items.filter((item) => item.type !== 'error').map(renderItem)}
       </div>

@@ -50,9 +50,8 @@ import type { ClashElement, ExclusionSet } from '../types.js';
 import { isNonClashableTag, mergeMeshes } from './shared.js';
 
 /**
- * Minimal structural view of `@ifc-lite/data`'s `RelationshipGraph`. We type it
- * locally (rather than importing `@ifc-lite/data`, which is not a direct
- * dependency of this package) and only touch the two directional halves. The
+ * Minimal structural view of `@ifc-lite/data`'s `RelationshipGraph`: only the
+ * two directional halves this adapter touches. The
  * IFCX parser emits exclusively parent->child composition edges
  * (`ContainsElements` + `Aggregates`), so reading every edge — with no type
  * filter — is precisely the set of composition parent/child links.

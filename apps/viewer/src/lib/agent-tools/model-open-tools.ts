@@ -24,6 +24,8 @@ import { nonModelContentReason } from '@/hooks/ingest/nonModelContent';
 import { CALL_LIMITS } from '@/lib/agent-bridge/call-admission';
 import { assertGranted, fail, invalid, keys, oneOf, type ToolErrorCodeValue } from './tool-args';
 import type { AgentInputSchema, AgentTool, ToolCallContext, ToolOutput } from './types';
+import { modelSourceTag } from '@/lib/model-source-format';
+import { yieldToTimer } from '@ifc-lite/data';
 
 /** Samples shipped with the viewer. `layers-demo` is the composed .ifcx stack. */
 export const OPEN_MODEL_SAMPLES = {
@@ -242,7 +244,7 @@ async function openModel(args: Record<string, unknown>, ctx: ToolCallContext): P
   const before = state.models;
   const stack = files.length > 1;
   const snapshot = () => [...store.getState().models.values()].map((m) => ({
-    model_id: m.id, name: m.name, schema: m.schemaVersion ?? null,
+    model_id: m.id, name: m.name, schema: modelSourceTag(m),
     new: !before.has(m.id) || (stack && m.ifcDataStore !== null && m.ifcDataStore !== before.get(m.id)?.ifcDataStore),
     failed: m.loadState === 'error', error: m.loadError ?? null,
   }));
@@ -288,8 +290,9 @@ async function openModel(args: Record<string, unknown>, ctx: ToolCallContext): P
   const settled = await waitForLoadIdle(deadline - Date.now());
   let mine = snapshot().filter(isMine);
   if (mine.length === 0 && settled && !loadError) {
-    // Rare path: give a registration queued behind the loader one task before concluding.
-    await new Promise((resolve) => { setTimeout(resolve, 0); });
+    // Rare path: give a registration queued behind the loader one task before concluding. A timer,
+    // because the loader queues that work with setTimeout and a MessageChannel task could overtake it.
+    await yieldToTimer();
     mine = snapshot().filter(isMine);
   }
   if (mine.length === 0) {

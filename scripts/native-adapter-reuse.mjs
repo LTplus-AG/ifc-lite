@@ -76,12 +76,13 @@ async function decide(root) {
   const waited = Math.round((d.waitedMs ?? Date.now() - started) / 1000);
   for (const j of d.judged ?? []) console.log(`${TAG}   run ${j.runId}: ${j.state}${j.reason ? ` (${j.reason})` : ''}`);
   console.log(`${TAG} ${d.reuse ? 'REUSE' : 'RUN'} after ${waited} s: ${d.reason}`);
+  // reused_run first: a crash between the two writes must never leave reuse=true without the run it reused.
+  if (d.reuse) emit('reused_run', d.runId);
   emit('reuse', d.reuse ? 'true' : 'false');
   emit('waited_seconds', waited);
   emit('reason', d.reason.replace(/[\r\n]+/g, ' ').slice(0, 400));
   if (d.reuse) {
     const url = `${process.env.GITHUB_SERVER_URL ?? 'https://github.com'}/${repo}/actions/runs/${d.runId}`;
-    emit('reused_run', d.runId);
     summary(`**Native adapter verdict reusable** from run [${d.runId}](${url}) after ${waited} s: its own tree re-derives to this run's trigger-equivalent input hash \`${hash}\`, and its "Native adapter verdict" job passed.`);
   } else {
     summary(`**Native adapter runs** (decided after ${waited} s): ${d.reason}.`);

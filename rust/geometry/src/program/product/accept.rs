@@ -244,7 +244,7 @@ impl<'a> ProductControl<'a> {
         match (offset, self.styled) {
             (Some(_), _) if mapped => {
                 let id = item.id;
-                self.child = Child::Mapping(Box::new(MappingControl::occurrence(Reached::Nested(item))));
+                self.child = Child::Mapping(Box::new(MappingControl::occurrence(Reached::Nested(item)).for_element(self.element)));
                 Action::Mapping { role: Role::Single(id) }
             }
             (Some(offset), _) => {
@@ -252,7 +252,7 @@ impl<'a> ProductControl<'a> {
                 Action::Cache { item, raw: true }
             }
             (None, None) if mapped => {
-                self.child = Child::Mapping(Box::new(MappingControl::occurrence(Reached::Nested(item))));
+                self.child = Child::Mapping(Box::new(MappingControl::occurrence(Reached::Nested(item)).for_element(self.element)));
                 Action::Mapping { role: Role::Parts }
             }
             (None, None) => {
@@ -269,7 +269,8 @@ impl<'a> ProductControl<'a> {
             (None, Some(styled)) => match std::mem::replace(&mut self.body, Body::Empty) {
                 Body::Sink(Sink::Styled(meshes)) => {
                     let control = MappingControl::styled(
-                        Reached::Nested(item), meshes, styled.allow_instancing, styled.textures, router.rtc_offset());
+                        Reached::Nested(item), meshes, styled.allow_instancing, styled.textures, router.rtc_offset())
+                        .for_element(self.element);
                     self.child = Child::Mapping(Box::new(control));
                     Action::Mapping { role: Role::Styled }
                 }

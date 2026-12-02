@@ -89,7 +89,7 @@ const getDefaultBcfAuthor = (): string => {
   try {
     if (typeof localStorage !== 'undefined') {
       const stored = localStorage.getItem('bcf-author');
-      if (stored) return stored;
+      if (stored?.trim()) return stored; // a blank author names nobody
     }
   } catch {
     // localStorage not available (private browsing, storage quota, etc.)

@@ -28,7 +28,8 @@ import { instanceTransform } from './gaussianGltfNodes.js';
 
 export const KHR_GAUSSIAN_SPLATTING = 'KHR_gaussian_splatting';
 const PREFIX = `${KHR_GAUSSIAN_SPLATTING}:`;
-const SPZ = 'KHR_gaussian_splatting_compression_spz';
+/** SPZ compression under both names in use: Babylon.js writes the first, CesiumJS, luma.gl and LichtFeld Studio the second. */
+const SPZ = ['KHR_gaussian_splatting_compression_spz', 'KHR_gaussian_splatting_compression_spz_2'];
 const SUPPORTED_REQUIRED = new Set([KHR_GAUSSIAN_SPLATTING, 'KHR_mesh_quantization']);
 /** A larger JSON chunk is left to the generic GLB loader. */
 const MAX_JSON_BYTES = 16 * 1024 * 1024;
@@ -155,13 +156,19 @@ async function binChunk(file: Blob, at: number, end: number): Promise<{ start: n
 
 function resolveLayout(json: Json, splats: Array<{ mesh: number; primitive: Json }>,
   bin: { start: number; length: number } | undefined): GltfSplatLayout {
-  const unsupported = array(json.extensionsRequired, 'extensionsRequired').find(name => typeof name !== 'string' || !SUPPORTED_REQUIRED.has(name));
+  const required = array(json.extensionsRequired, 'extensionsRequired');
+  // Before the generic required-extension refusal, so a compressed capture is refused as one, required or not.
+  const spz = SPZ.find(name => required.includes(name) || splats.some(({ primitive }) => {
+    const extension = (primitive.extensions as Json)[KHR_GAUSSIAN_SPLATTING];
+    return isObject(extension) && isObject(extension.extensions) && name in extension.extensions;
+  }));
+  if (spz !== undefined) refuse(`SPZ compression (${spz}) is not supported.`);
+  const unsupported = required.find(name => typeof name !== 'string' || !SUPPORTED_REQUIRED.has(name));
   if (unsupported !== undefined) refuse(`the file requires the unsupported extension ${shown(unsupported)}.`);
   if (splats.length > 1) refuse(`the file has ${splats.length} splat primitives; one is supported.`);
   const { mesh, primitive } = splats[0];
   const extension = (primitive.extensions as Json)[KHR_GAUSSIAN_SPLATTING];
   const ext = isObject(extension) ? extension : refuse('the extension object is malformed.');
-  if (isObject(ext.extensions) && SPZ in ext.extensions) refuse(`SPZ compression (${SPZ}) is not supported.`);
   if ((primitive.mode ?? 4) !== 0) refuse('the primitive mode must be POINTS (0).');
   // The spec: renderers that do not recognize a kernel fall back to ellipse (a required one is refused above).
   if (typeof ext.kernel !== 'string') refuse('the required kernel property is missing.');
@@ -169,8 +176,8 @@ function resolveLayout(json: Json, splats: Array<{ mesh: number; primitive: Json
     refuse(`colorSpace ${JSON.stringify(ext.colorSpace)} is not supported (srgb_rec709_display only).`);
   }
   if ((ext.projection ?? 'perspective') !== 'perspective') refuse(`projection ${JSON.stringify(ext.projection)} is not supported.`);
-  // cameraDistance (the only defined method) is accepted although the shared renderer sorts every capture by
-  // projected depth; the guide's Limitations disclose the difference (#12083).
+  // cameraDistance is the only defined method. The renderer sorts by camera distance in perspective views and by
+  // projected depth in orthographic ones, which have no eye point (sortMetricFor in gaussian-luma-backend.ts).
   if ((ext.sortingMethod ?? 'cameraDistance') !== 'cameraDistance') refuse(`sortingMethod ${JSON.stringify(ext.sortingMethod)} is not supported.`);
   if (primitive.indices != null) refuse('indexed splat primitives are not supported.');
   if (primitive.targets != null) refuse('morph targets are not supported.');

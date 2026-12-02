@@ -32,6 +32,8 @@ export const ribbonToolbarDe = {
   'ribbon.home.repositionTooltip': 'Modelle und Punktwolken neu positionieren',
   'ribbon.home.select': 'Auswählen',
   'ribbon.home.walk': 'Begehen',
+  'ribbon.home.walkFromPoint': 'Begehen ab Punkt',
+  'ribbon.home.walkFromPointTooltip': 'Auf eine Stelle im Modell klicken und dort die Begehung beginnen',
   'ribbon.home.measureGroup': 'Messen und Markieren',
   'ribbon.home.measure': 'Messen',
   'ribbon.home.section': 'Schnitt',

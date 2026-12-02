@@ -32,6 +32,8 @@ export const ribbonToolbarFr = {
   'ribbon.home.repositionTooltip': 'Repositionner les modèles et les nuages de points',
   'ribbon.home.select': 'Sélectionner',
   'ribbon.home.walk': 'Marcher',
+  'ribbon.home.walkFromPoint': 'Marcher depuis un point',
+  'ribbon.home.walkFromPointTooltip': 'Cliquez sur un endroit du modèle pour y commencer à marcher',
   'ribbon.home.measureGroup': 'Mesure et annotation',
   'ribbon.home.measure': 'Mesure',
   'ribbon.home.section': 'Coupe',

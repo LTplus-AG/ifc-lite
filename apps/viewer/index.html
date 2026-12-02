@@ -24,18 +24,17 @@
         var saved = localStorage.getItem('ifclite-theme');
         if (saved === 'system' || saved === 'light' || saved === 'dark') {
           pref = saved;
-          localStorage.removeItem('ifc-lite-theme');
         } else {
           var legacy = localStorage.getItem('ifc-lite-theme');
           var migrated = legacy === 'dark' ? 'dark' : (legacy === 'light' || legacy === 'colorful') ? 'light' : null;
-          localStorage.removeItem('ifc-lite-theme');
           if (migrated) {
-            localStorage.setItem('ifclite-theme', migrated);
             pref = migrated;
+            localStorage.setItem('ifclite-theme', migrated);
           }
         }
+        localStorage.removeItem('ifc-lite-theme');
       } catch (e) {
-        console.warn('[theme] could not read the stored theme; following the system', e);
+        console.warn('[theme] could not access stored theme preferences', e);
       }
       var theme = pref === 'system'
         ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')

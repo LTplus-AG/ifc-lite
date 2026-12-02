@@ -28,7 +28,7 @@ impl Sha256Writer {
 
     /// Lowercase hex of the digest.
     pub(crate) fn finish_hex(self) -> String {
-        format!("{:x}", self.0.finalize())
+        hex_lower(&self.0.finalize())
     }
 }
 
@@ -43,9 +43,18 @@ impl std::io::Write for Sha256Writer {
     }
 }
 
+/// Lowercase hex of `bytes` (sha2 0.11 digests no longer implement `LowerHex`).
+fn hex_lower(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    bytes.iter().fold(String::with_capacity(bytes.len() * 2), |mut s, b| {
+        let _ = write!(s, "{b:02x}");
+        s
+    })
+}
+
 /// Lowercase hex SHA-256 of `bytes`.
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    hex_lower(&Sha256::digest(bytes))
 }
 
 #[cfg(test)]

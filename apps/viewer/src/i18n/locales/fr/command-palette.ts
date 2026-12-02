@@ -43,6 +43,7 @@ export const commandPaletteFr = {
   // ── Tools ──
   'commandPalette.tool.select.label': 'Sélectionner',
   'commandPalette.tool.walk.label': 'Marcher',
+  'commandPalette.tool.walkFromPoint.label': 'Marcher depuis un point',
   'commandPalette.tool.reposition.label': 'Repositionner les modèles',
   'commandPalette.tool.measure.label': 'Mesure',
   'commandPalette.tool.section.label': 'Coupe',

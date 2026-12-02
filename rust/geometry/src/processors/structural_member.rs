@@ -11,6 +11,7 @@ use crate::program::OwnedConstructor;
 use crate::router::GeometryProcessor;
 use crate::{Mesh, Result, TessellationQuality};
 use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcSchema, IfcType};
+use nalgebra::Matrix3;
 
 /// What an item of a structural member takes from its member.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -21,6 +22,10 @@ pub(crate) enum StructuralMemberItem {
         axis: Option<u32>,
         /// The tube's half-width, in file units.
         half_width: f64,
+        /// Set when the edge is reached through mapped items: the inverse of
+        /// their linear part, taking `axis` from the member's frame into the
+        /// mapped source's, where the tube is built.
+        to_source: Option<Matrix3<f64>>,
     },
     /// A face of any `IfcStructuralMember`.
     Face {
@@ -30,6 +35,24 @@ pub(crate) enum StructuralMemberItem {
     },
 }
 
+impl StructuralMemberItem {
+    /// The rule for an item reached through mapped items whose composed
+    /// mapping has `linear` as its linear part: the item is meshed in the
+    /// source's frame and the mapping places it after, so the member's sizes
+    /// and `Axis` are carried into that frame here, keeping the mapping
+    /// applied once. A non-uniform scale is taken at its mean (cube root of
+    /// the determinant); a singular mapping takes no rule.
+    pub(crate) fn through_mapping(self, linear: &Matrix3<f64>) -> Option<Self> {
+        let scale = Some(linear.determinant().abs().cbrt()).filter(|scale| scale.is_finite() && *scale > 0.0)?;
+        Some(match self {
+            Self::Edge { axis, half_width, .. } => {
+                Self::Edge { axis, half_width: half_width / scale, to_source: Some(linear.try_inverse()?) }
+            }
+            Self::Face { thickness } => Self::Face { thickness: thickness.map(|thickness| thickness / scale) },
+        })
+    }
+}
+
 pub(crate) struct StructuralMemberProcessor(pub(crate) StructuralMemberItem);
 
 impl GeometryProcessor for StructuralMemberProcessor {
@@ -37,11 +60,8 @@ impl GeometryProcessor for StructuralMemberProcessor {
         quality: TessellationQuality, rtc_file_units: Option<(f64, f64, f64)>)
         -> Option<Result<OwnedConstructor>> {
         Some(match self.0 {
-            // Edges keep the plain frame, as the registered edge processor
-            // does: the item walk then lowers this same processor without RTC.
-            StructuralMemberItem::Edge { .. } if rtc_file_units.is_some() => return None,
-            StructuralMemberItem::Edge { axis, half_width } => {
-                super::structural_edge::lower_member_edge(entity, decoder, quality, axis, half_width)
+            StructuralMemberItem::Edge { axis, half_width, to_source } => {
+                super::structural_edge::lower_member_edge(entity, decoder, quality, rtc_file_units, axis, half_width, to_source)
                     .map(|plan| OwnedConstructor::new(Constructor::Edge(plan)))
             }
             StructuralMemberItem::Face { thickness } => {
@@ -54,8 +74,9 @@ impl GeometryProcessor for StructuralMemberProcessor {
     fn process(&self, entity: &DecodedEntity, decoder: &mut EntityDecoder, _schema: &IfcSchema,
         quality: TessellationQuality) -> Result<Mesh> {
         match self.0 {
-            StructuralMemberItem::Edge { axis, half_width } => {
-                Ok(super::structural_edge::lower_member_edge(entity, decoder, quality, axis, half_width)?.evaluate())
+            StructuralMemberItem::Edge { axis, half_width, to_source } => {
+                Ok(super::structural_edge::lower_member_edge(entity, decoder, quality, None, axis, half_width, to_source)?
+                    .evaluate())
             }
             StructuralMemberItem::Face { thickness } => {
                 super::structural_face_plan::lower_member_face(entity, decoder, quality, None, thickness)?.evaluate()

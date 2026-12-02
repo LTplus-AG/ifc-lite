@@ -103,6 +103,12 @@ test('#12413 a command can validate its own IDS XML only with its installed mode
   assert.deepEqual(federated?.value, { type: 'fulfilled', value: {
     model: WALL, timestamp: true, passed: 1, failed: 0, failures: 0, field: null,
   } });
+  const activeWall = before.models.get(WALL);
+  assert.ok(activeWall);
+  useViewerStore.setState({
+    models: new Map(before.models).set(WALL, { ...activeWall, ifcDataStore: null }),
+  });
+  await assert.rejects(invoke(handler, { xml: wallsIds }), /idsPanel\.error\.modelNoData|no parsed IFC data/i);
   assert.equal(useViewerStore.getState().idsValidationReport, before.idsValidationReport);
   assert.equal(useViewerStore.getState().mutationVersion, before.mutationVersion);
 });

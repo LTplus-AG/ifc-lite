@@ -9,7 +9,9 @@ import type { StoreApi } from './types.js';
 
 export async function validateActiveModelIds(store: StoreApi, xml: string, signal?: AbortSignal) {
   const { activeModelId, models, ifcDataStore, idsLocale } = store.getState();
-  const target = resolveValidationTarget({ activeModelId, models, legacyDataStore: ifcDataStore });
+  const target = resolveValidationTarget({
+    targetModelId: activeModelId ?? undefined, activeModelId, models, legacyDataStore: ifcDataStore,
+  });
   if ('error' in target) throw new Error(resolve(target.error.labelKey, target.error.params));
   const mutationView = getMutationViewForModel(store, target.modelId);
   const [{ parseIDS }, { evaluateIdsCheck }] = await Promise.all([

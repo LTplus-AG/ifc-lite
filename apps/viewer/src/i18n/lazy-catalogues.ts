@@ -18,7 +18,5 @@ import type { structuralDeriveEn } from './catalogues/structural-derive.en';
 import type { agentBridgeEn } from './catalogues/agent-bridge.en';
 import type { a2uiEn } from './catalogues/a2ui.en';
 
-import type { renderNoticesEn } from './catalogues/render-notices.en';
-
-export type LazyTranslationKey = keyof typeof flowReviewEn | keyof typeof retainedGeometryEn | keyof typeof registryEn | keyof typeof structuralGlyphsEn | keyof typeof structuralDeriveEn | keyof typeof agentBridgeEn | keyof typeof a2uiEn | keyof typeof renderNoticesEn;
+export type LazyTranslationKey = keyof typeof flowReviewEn | keyof typeof retainedGeometryEn | keyof typeof registryEn | keyof typeof structuralGlyphsEn | keyof typeof structuralDeriveEn | keyof typeof agentBridgeEn | keyof typeof a2uiEn;
 

@@ -2,8 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { registerEnglish, resolve as t } from '@/i18n/registry';
-import { renderNoticesEn } from '@/i18n/catalogues/render-notices.en';
+import { resolve as t } from '@/i18n/registry';
 import { toast } from '@/components/ui/toast-store';
 import { setPhotorealNoticeHandler, togglePhotoreal, type PhotorealNotice } from './photoreal-host.js';
 import type { PhotorealBlocker } from './photoreal-watch.js';
@@ -24,7 +23,6 @@ function showRenderNotice(notice: PhotorealNotice): void {
 }
 // At load, not on first toggle: a session started from the palette or by
 // automation reports its notices the same way.
-registerEnglish(renderNoticesEn);
 setPhotorealNoticeHandler(showRenderNotice);
 
 export async function toggleRenderFromCommand(): Promise<void> {

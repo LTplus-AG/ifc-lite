@@ -53,6 +53,10 @@ const NOT_RENDERED_IN_THIS_STATE: RibbonKey[] = [
   'ribbon.file.shareTooltip',
   'ribbon.file.roomTooltip',
   'ribbon.file.roomNotJoinedTooltip',
+  'ribbon.view.renderBlockedSection', // refusal toasts appear after a Render startup attempt
+  'ribbon.view.renderBlockedLensShift',
+  'ribbon.view.renderBlockedWorld',
+  'ribbon.view.renderBlockedEmpty',
   'ribbon.view.worldShowTooltip', // Cesium is enabled
   'ribbon.view.moveGeorefStopTooltip', // not in placement mode
   'ribbon.view.structural.bothTooltip', // no model: the unavailable reason replaces each structural tooltip

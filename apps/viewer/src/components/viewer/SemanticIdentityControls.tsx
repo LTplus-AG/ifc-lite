@@ -19,14 +19,14 @@ import { parseResourceLinks } from '@/lib/semantic/identity-input';
 const control = 'w-full rounded border border-border bg-background p-2 text-sm';
 export function SemanticIdentityControls({ strategy, onStrategy, links, onLinks, profile, onError,
   uriConfig = DEFAULT_RESOURCE_URI_CONFIG, onUriConfig, identityFields = { GlobalId: 'GlobalId', modelRevision: 'modelRevision' }, onIdentityFields }: SemanticIdentityControlsProps) {
-  const { t } = useTranslation(); const [draft, setDraft] = useState(JSON.stringify(links, null, 2));
+  const { t } = useTranslation(); const shownLinks = JSON.stringify(links, null, 2); const [draft, setDraft] = useState(shownLinks);
   const initialTemplate = uriConfig.mode === 'template' ? uriConfig.template : DEFAULT_RESOURCE_URI_CONFIG.mode === 'template' ? DEFAULT_RESOURCE_URI_CONFIG.template : '';
   const [uriDraft, setUriDraft] = useState(initialTemplate);
   const lastValidTemplate = useRef(initialTemplate);
   useEffect(() => {
     if (uriConfig.mode === 'template') { lastValidTemplate.current = uriConfig.template; setUriDraft(uriConfig.template); }
   }, [uriConfig]);
-  if (useChanged([links])) setDraft(JSON.stringify(links, null, 2));
+  if (useChanged([links])) setDraft(shownLinks);
   const guidFields = Object.keys(profile.fields).filter(key => profile.fields[key].kind === 'string');
   const revisionFields = Object.keys(profile.fields).filter(key => ['iri', 'string'].includes(profile.fields[key].kind));
   function apply() { try { onLinks(parseResourceLinks(draft)); } catch (error) { onError(error instanceof Error ? error.message : String(error)); } }

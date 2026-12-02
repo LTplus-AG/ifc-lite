@@ -23,6 +23,7 @@ const previewAt = (delta: Translation): PlacementPreview =>
   ({ modelIds: [], before: new Map(), delta, constraint: 'free', source: null, target: null });
 
 /** What the Local tab's X/Y/Z fields read. */
+const shownFields = (container: HTMLElement) => container.querySelector('output')?.textContent;
 function Fields() {
   return <output>{useRepositionRuntime()?.fields.join(' ')}</output>;
 }
@@ -31,13 +32,13 @@ function Fields() {
 // the host rendered and committed once with the old delta's fields first.
 it('#12305 a moved preview updates the typed fields without a stale commit', () => {
   useViewerStore.setState({ repositionOpen: true, modelPlacement: { ...emptyPlacementState(), preview: previewAt([1, 2, 3]) } });
-  const ui = renderCommits(<><RepositionRuntimeHost /><Fields /></>, (container) => container.querySelector('output')?.textContent);
-  assert.equal(ui.container.querySelector('output')?.textContent, '1 2 3', 'mount seeds the fields from the preview');
+  const ui = renderCommits(<><RepositionRuntimeHost /><Fields /></>, shownFields);
+  assert.equal(shownFields(ui.container), '1 2 3', 'mount seeds the fields from the preview');
 
   const commits = ui.during(() => useViewerStore.setState({
     modelPlacement: { ...useViewerStore.getState().modelPlacement, preview: previewAt([4, 5, 6]) },
   }));
-  assert.equal(ui.container.querySelector('output')?.textContent, '4 5 6');
+  assert.equal(shownFields(ui.container), '4 5 6');
   // The Local tab reads the publication from the host's first commit on; from
   // then on it must never be handed the old delta's fields.
   assert.equal(commits[0], '1 2 3');

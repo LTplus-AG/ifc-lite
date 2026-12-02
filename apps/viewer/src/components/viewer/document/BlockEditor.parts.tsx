@@ -51,8 +51,9 @@ export function BlockScaleEditor({ scale, onChange }: { scale: number | undefine
  * The raw text is kept in local state; `onCommit` only fires the clamped number once editing ends.
  */
 export function ClampedNumberInput({ value, min, max, placeholder, ariaLabel, allowUndefined, integer, onCommit }: { value: number | undefined; min: number; max: number; placeholder?: string; ariaLabel: string; allowUndefined?: boolean; /** Whole numbers only: a typed 120.5 is committed, and shown, as 121 (the field's own `step`). */ integer?: boolean; onCommit: (value: number | undefined) => void }) {
-  const [text, setText] = useState(value === undefined ? '' : String(value));
-  if (useChanged([value])) setText(value === undefined ? '' : String(value));
+  const shown = value === undefined ? '' : String(value);
+  const [text, setText] = useState(shown);
+  if (useChanged([value])) setText(shown);
   const commit = (): void => {
     const trimmed = text.trim();
     if (trimmed === '') {

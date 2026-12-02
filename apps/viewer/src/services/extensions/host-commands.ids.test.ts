@@ -85,6 +85,11 @@ test('#12413 a command can validate its own IDS XML only with its installed mode
   }`;
   const before = useViewerStore.getState();
   useViewerStore.setState({ activeModelId: ARCH });
+  // The active model may change while the IDS adapter is loading.
+  const startedOnArch = sdk.ids.validateModel(wallsIds);
+  useViewerStore.setState({ activeModelId: WALL });
+  assert.equal((await startedOnArch).modelInfo[0]?.modelId, ARCH);
+  useViewerStore.setState({ activeModelId: ARCH });
   const result = await invoke(handler, { xml: wallsIds });
   assert.deepEqual(result?.value, { type: 'fulfilled', value: {
     model: ARCH, timestamp: true, passed: 4, failed: 0, failures: 0, field: null,

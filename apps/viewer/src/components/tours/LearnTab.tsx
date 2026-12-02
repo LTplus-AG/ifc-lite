@@ -32,6 +32,7 @@ export function LearnTab({ onClose }: { onClose: () => void }) {
       <div className="divide-y divide-border rounded-md border">
         {TOUR_REGISTRY.filter(isTourAvailable).map((tour) => {
           const done = isTourCompleted(tour.id, tour.version);
+          const action = done ? t('tours.learnTab.replay') : t('tours.learnTab.start');
           return (
             <div key={tour.id} className="flex items-center gap-3 px-3 py-2.5">
               <div className="min-w-0 flex-1">
@@ -47,9 +48,8 @@ export function LearnTab({ onClose }: { onClose: () => void }) {
                 <span className="text-xs tabular-nums text-muted-foreground">
                   {t('tours.learnTab.minutes', { count: tour.minutes })}
                 </span>
-                <Button variant={done ? 'ghost' : 'outline'} size="sm" onClick={() => begin(tour.id)}>
-                  {done ? t('tours.learnTab.replay') : t('tours.learnTab.start')}
-                  <span className="sr-only"> {tour.title}</span>
+                <Button variant={done ? 'ghost' : 'outline'} size="sm" aria-label={`${action} ${tour.title}`} onClick={() => begin(tour.id)}>
+                  {action}
                 </Button>
               </div>
             </div>

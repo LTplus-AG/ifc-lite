@@ -10,8 +10,10 @@
 
 import '@/test/setup-dom.js';
 import { afterEach, it } from 'node:test';
+import { act, useState } from 'react';
+import type { ResourceUriIdentityConfig } from '@ifc-lite/semantic';
 import assert from 'node:assert/strict';
-import { cleanup, renderCommits } from '@/test/render.js';
+import { click, cleanup, render, renderCommits, type } from '@/test/render.js';
 import { ClampedNumberInput } from './document/BlockEditor.parts.js';
 import { CommitField } from './model-inspector/InspectorControls.js';
 import { CommitInput } from './ids-studio/CommitInput.js';
@@ -63,6 +65,31 @@ it('#12305 SemanticIdentityControls shows a new URI template on its first commit
   const controls = (template: string) => <SemanticIdentityControls strategy="resource-uri" onStrategy={ignore}
     uriConfig={{ mode: 'template', template }} links={[]} onLinks={ignore}
     profile={{ id: 'p', version: '1', vocabulary: 'v', fields: {}, types: {} }} onError={ignore} />;
-  const ui = renderCommits(controls('https://a.example/{id}'), fieldText);
-  assert.deepEqual(ui.rerender(controls('https://b.example/{id}')), ['https://b.example/{id}']);
+  const ui = renderCommits(controls('https://a.example/{GlobalId}'), fieldText);
+  assert.deepEqual(ui.rerender(controls('https://b.example/{GlobalId}')), ['https://b.example/{GlobalId}']);
+});
+
+it('#12305 SemanticIdentityControls brings back the last applied template after a mode round trip', () => {
+  const sent: ResourceUriIdentityConfig[] = [];
+  const errors: string[] = [];
+  function Host() {
+    const [uriConfig, setUriConfig] = useState<ResourceUriIdentityConfig>({ mode: 'template', template: 'https://a.example/{GlobalId}' });
+    return <SemanticIdentityControls strategy="resource-uri" onStrategy={ignore} uriConfig={uriConfig}
+      onUriConfig={(next) => { sent.push(next); setUriConfig(next); }} links={[]} onLinks={ignore}
+      profile={{ id: 'p', version: '1', vocabulary: 'v', fields: {}, types: {} }} onError={(message) => errors.push(message)} />;
+  }
+  const container = render(<Host />);
+  const chooseMode = (mode: string) => {
+    const select = container.querySelector('option[value="last-path-segment"]')!.closest('select')!;
+    act(() => { select.value = mode; select.dispatchEvent(new window.Event('change', { bubbles: true })); });
+  };
+  const applied = { mode: 'template', template: 'https://b.example/{GlobalId}' };
+  type(container.querySelector('input')!, applied.template);
+  click(container.querySelector('button')!);
+  type(container.querySelector('input')!, 'https://c.example/{GlobalId}'); // typed, never applied
+  chooseMode('last-path-segment');
+  chooseMode('template');
+  assert.deepEqual(sent, [applied, { mode: 'last-path-segment' }, applied]);
+  assert.deepEqual(errors, []);
+  assert.equal(fieldText(container), applied.template);
 });

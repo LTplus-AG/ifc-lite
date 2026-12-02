@@ -11,6 +11,7 @@
  * consume. Split out of `step-property-sets.ts` (#3184).
  */
 
+import { sourceSetText, type SourceSetText } from './step-source-set-text.js';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { extractQuantitiesOnDemand, extractTypeEntityOwnQuantities } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
@@ -135,20 +136,25 @@ export function collectPropertyAndQuantitySetMutations(
     // property is, so it reuses nothing and is regenerated as before.
     const sourceMembers = new Map<string, Map<string, number>>();
     const sourceSetByName = new Map<string, number>();
+    // The Description the regenerated set keeps from its source, under the same one-set-per-name rule.
+    const sourceText = new Map<string, SourceSetText>();
     const reuseSourceMembers = (psetName: string, psetId: number): void => {
       if (!regeneratedPsetNames.has(psetName)) return;
       const seen = sourceSetByName.get(psetName);
       if (seen === psetId) return;
       if (seen !== undefined) {
         sourceMembers.set(psetName, new Map());
+        sourceText.delete(psetName);
         return;
       }
       sourceSetByName.set(psetName, psetId);
       sourceMembers.set(psetName, unmodifiedSourceMembers(ctx, mutationView, entityId, psetName, psetId));
+      const text = sourceSetText(ctx, psetId, false);
+      if (text) sourceText.set(psetName, text);
     };
 
     if (relevantPsets.length > 0) {
-      pass.newPropertySets.push({ entityId, psets: relevantPsets, sourceMembers });
+      pass.newPropertySets.push({ entityId, psets: relevantPsets, sourceMembers, sourceText });
     }
 
     // Find original property set IDs and relationship IDs to skip — look
@@ -297,7 +303,10 @@ export function collectPropertyAndQuantitySetMutations(
     const typeCopy = typeOwned
       ? collectTypeQuantitySources(pass, ctx, entityId, relevantQsets, qsetNames, detachments) : undefined;
     if (typeCopy) relevantQsets = typeCopy.qsets;
-    if (relevantQsets.length > 0) pass.newQuantitySets.push({ entityId, qsets: relevantQsets, sourceSets: typeCopy?.sourceSets });
+    // The Description and MethodOfMeasurement a regenerated set keeps from its source set, one source set per name.
+    const sourceText = new Map<string, SourceSetText>();
+    const sourceQsetByName = new Map<string, number>();
+    if (relevantQsets.length > 0) pass.newQuantitySets.push({ entityId, qsets: relevantQsets, sourceSets: typeCopy?.sourceSets, sourceText });
 
     // The names this export is actually WRITING a replacement for. The
     // affected-name set is not the same thing: it comes from the session's
@@ -321,6 +330,14 @@ export function collectPropertyAndQuantitySetMutations(
         const qsetName = getElementQuantityName(ctx, relatedPsetId);
         const deleted = qsetName !== null
           && mutationView.isQuantitySetDeleted?.(entityId, qsetName) === true;
+        if (qsetName && regeneratedQsetNames.has(qsetName)) {
+          const seen = sourceQsetByName.get(qsetName);
+          if (seen === undefined) {
+            sourceQsetByName.set(qsetName, relatedPsetId);
+            const text = sourceSetText(ctx, relatedPsetId, true);
+            if (text) sourceText.set(qsetName, text);
+          } else if (seen !== relatedPsetId) sourceText.delete(qsetName);
+        }
         if (qsetName && (regeneratedQsetNames.has(qsetName) || deleted)) {
           // Same copy on write as the property branch above (#5794).
           detachments.detach(relId, relatedPsetId, entityId);

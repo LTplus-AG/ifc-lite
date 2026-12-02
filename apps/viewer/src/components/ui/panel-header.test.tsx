@@ -178,3 +178,51 @@ describe('PanelHeader when its title content grows (#8802)', () => {
     }
   });
 });
+
+/**
+ * A host that names the panel itself (the bottom dock's tab, the phone
+ * sheet's header) gets the panel's actions only: the title showed twice in
+ * the dock before (Lists: "Lists" tab, then a "Lists" header).
+ */
+describe('PanelHeader inside a host that shows the title (PanelHostHeaderContext)', () => {
+  afterEach(cleanup);
+
+  it('drops the title and Close, and keeps the actions in the row', async () => {
+    const { PanelHostHeaderContext } = await import('@/lib/panels/DeferredPanel');
+    const ui = render(
+      <PanelHostHeaderContext.Provider value={true}>
+        <PanelHeader title="Lists" actions={actions().slice(0, 1)} onClose={() => {}} />
+      </PanelHostHeaderContext.Provider>,
+    );
+    assert.equal(ui.querySelector('h2'), null, 'no second title');
+    assert.equal(ui.querySelector('[data-panel-close]'), null, 'the host owns Close');
+    assert.deepEqual(inlineLabels(ui), ['Import'], 'the actions stay');
+  });
+
+  it('keeps the title\'s data (a result count) but not the title', async () => {
+    const { PanelHostHeaderContext } = await import('@/lib/panels/DeferredPanel');
+    const ui = render(
+      <PanelHostHeaderContext.Provider value={true}>
+        <PanelHeader title="Results" meta={<span data-meta="">(12 rows)</span>} />
+      </PanelHostHeaderContext.Provider>,
+    );
+    assert.equal(ui.querySelector('h2'), null);
+    assert.ok(ui.querySelector('[data-meta]'), 'the count stays visible');
+  });
+
+  it('renders nothing when the title and Close were all it had', async () => {
+    const { PanelHostHeaderContext } = await import('@/lib/panels/DeferredPanel');
+    const ui = render(
+      <PanelHostHeaderContext.Provider value={true}>
+        <PanelHeader title="Gantt" onClose={() => {}} />
+      </PanelHostHeaderContext.Provider>,
+    );
+    assert.equal(ui.querySelector('[data-panel-header]'), null);
+  });
+
+  it('keeps its whole header where no host shows the title (floating, side dock)', () => {
+    const ui = render(<PanelHeader title="Lists" onClose={() => {}} />);
+    assert.equal(ui.querySelector('h2')?.textContent, 'Lists');
+    assert.ok(ui.querySelector('[data-panel-close]'));
+  });
+});

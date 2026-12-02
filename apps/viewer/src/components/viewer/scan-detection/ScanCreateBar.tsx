@@ -106,10 +106,10 @@ export function ScanCreateBar({ run, deps }: ScanCreateBarProps) {
       {accepted.length === 0 && <p className="text-2xs text-muted-foreground leading-tight">{t('scanToBim.createNone')}</p>}
       {hiddenAccepted > 0 && <p className="text-2xs text-muted-foreground leading-tight">{t('scanToBim.acceptedHidden', { count: hiddenAccepted })}</p>}
       {earlier > 0 && accepted.length > 0 && (
-        <p className="text-2xs text-amber-600 leading-tight">{t('scanToBim.createdEarlier', { count: earlier, scan: scanName, model: target.name })}</p>
+        <p className="text-2xs text-foreground leading-tight">{t('scanToBim.createdEarlier', { count: earlier, scan: scanName, model: target.name })}</p>
       )}
       {denial && accepted.length > 0 && (
-        <p className="text-2xs text-amber-600 leading-tight">{t(mutationDenialKey(denial))}</p>
+        <p className="text-2xs text-foreground leading-tight">{t(mutationDenialKey(denial))}</p>
       )}
       {message && <output className={message.kind === 'error' ? 'block text-2xs text-destructive' : 'block text-2xs text-muted-foreground'}>{message.text}</output>}
     </div>

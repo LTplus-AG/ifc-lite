@@ -69,7 +69,11 @@ fn the_first_developer_is_kept_and_a_repeats_other_developer_is_still_written() 
 
 #[test]
 fn applications_differing_in_any_identifying_attribute_are_both_kept() {
-    for other in ["'1.0','Other Tool','other_tool'", "'6.0.0','IFC manager for sketchup','su_ifcmanager'"] {
+    for other in [
+        "'6.0.0','IFC manager for sketchup','su_ifcmanager'",
+        "'5.3.3','Other Tool','su_ifcmanager'",
+        "'5.3.3','IFC manager for sketchup','other_tool'",
+    ] {
         let out = merge(&[file("a", SKETCHUP, "BIM-Tools", ""), file("b", other, "BIM-Tools", "")], &[]);
         assert_eq!(lines(&out, "IFCAPPLICATION").len(), 2, "{other}");
         assert_no_dangling(&out);

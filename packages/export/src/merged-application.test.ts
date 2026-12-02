@@ -129,4 +129,16 @@ describe('merged IfcApplication uniqueness', () => {
     const out = await merged([model('a', file('a', stub, 'BIM-Tools')), model('b', file('b', stub, 'BIM-Tools'))]);
     expect(lines(out, 'IFCAPPLICATION')).toHaveLength(2);
   });
+
+  it('keeps a first-model application with no inbound references as a visibility root', async () => {
+    const first = file('a', "'1.0','Other Tool','other_tool'", 'First developer', [
+      [9, 'IFCAPPLICATION', `#9=IFCAPPLICATION(#6,${SKETCHUP});`],
+    ]);
+    const models = [model('a', first), model('b', file('b', SKETCHUP, 'Second developer'))];
+    const out = await mergedVisible(models, new Map([['a', new Set([8])]]));
+    expect(lines(out, 'IFCAPPLICATION')).toHaveLength(2);
+    expect(lines(out, 'IFCAPPLICATION')).toContain(`#9=IFCAPPLICATION(#6,${SKETCHUP});`);
+    expect(lines(out, 'IFCOWNERHISTORY').some(line => line.includes(',#9,'))).toBe(true);
+    expect(dangling(out)).toEqual([]);
+  });
 });

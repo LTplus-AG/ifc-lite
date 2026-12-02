@@ -42,3 +42,10 @@ export function coverRasterCanvas(rasterCanvas: HTMLCanvasElement): () => void {
     if (rasterCanvas.style.opacity === '0') rasterCanvas.style.opacity = previous;
   };
 }
+
+/** The viewer's clear colour as CSS, painted behind the traced image's transparent background. */
+export function clearColorCss(clear: readonly number[] | undefined): string {
+  if (!clear) return '';
+  const rgb = clear.slice(0, 3).map((c) => Math.round(Math.max(0, Math.min(1, c)) * 255));
+  return `rgba(${rgb.join(',')},${clear[3]})`;
+}

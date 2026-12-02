@@ -18,7 +18,7 @@
 import { Camera, type Engine, EnvironmentLight, ProceduralSky, RenderLoop, type Scene } from '@meimu/mutracer';
 import type { RenderOptions } from '@ifc-lite/renderer';
 import { collectPhotorealSceneAsync, type PhotorealSceneData } from './photoreal-scene.js';
-import { coverRasterCanvas, createPhotorealOverlay } from './photoreal-overlay.js';
+import { clearColorCss, coverRasterCanvas, createPhotorealOverlay } from './photoreal-overlay.js';
 import { readViewerCamera, ViewerCameraSync } from './photoreal-camera.js';
 import {
   PhotorealBlockedError, photorealBlocker, photorealContentKey, type PhotorealBlocker,
@@ -49,6 +49,8 @@ export class PhotorealSession {
   private sky: ProceduralSky | null = null;
   private skyLight: EnvironmentLight | null = null;
   private lastSunKey = '';
+  private skyKey = ''; // the sky actually traced (after clamping)
+  private sizeKey = ''; // the traced pixel size
   private watchFrame = 0;
   private uncoverRaster: (() => void) | null = null;
   private contentKey = '';
@@ -58,13 +60,10 @@ export class PhotorealSession {
   private rebuildTimer: ReturnType<typeof setTimeout> | null = null;
   private rebuildAbort: AbortController | null = null;
   private readonly abort = new AbortController();
-  /** Scene geometry events seen; with the visible set, decides when to re-check. */
-  private geometryEvents = 0;
+  private geometryEvents = 0; // scene geometry events seen; part of the content key
   private unsubscribeGeometry: (() => void) | null = null;
-  /** Fingerprint of the traced scene: a re-check that matches it skips the rebuild. */
-  private signature = '';
-  /** Camera key the overlay's finished image was traced from ('' once anything else changed). */
-  private presentedKey = '';
+  private signature = ''; // fingerprint of the traced scene (photoreal-signature.ts)
+  private presentedKey = ''; // imageKey() of the finished image on the overlay canvas
   private lastCameraKey = '';
   private lastMoveAt = 0;
   private resumedAt = 0;
@@ -138,7 +137,7 @@ export class PhotorealSession {
       }
       // Only a denoised, complete image is ever shown: no progressive grain.
       if (status === 'finished' && !this.stats.paused && this.overlay) {
-        this.presentedKey = this.lastCameraKey;
+        this.presentedKey = this.imageKey();
         this.showOverlay();
         this.stats.settleToSmoothMs = performance.now() - this.resumedAt;
       }
@@ -260,7 +259,7 @@ export class PhotorealSession {
       }, {
         signal: AbortSignal.any([this.abort.signal, controller.signal]),
         unchangedFrom: this.signature,
-        onChanged: () => { this.loop?.stop(); this.hideOverlay(); this.presentedKey = ''; },
+        onChanged: () => { this.loop?.stop(); this.hideOverlay(); },
       });
       if (stale()) return;
       if (data) {
@@ -303,7 +302,12 @@ export class PhotorealSession {
    * no-op), so the overlay would stay hidden: show that image again.
    */
   private reshowIfCurrent(): void {
-    if (this.loop?.status === 'finished' && this.presentedKey !== '' && this.presentedKey === this.lastCameraKey) this.showOverlay();
+    if (this.loop?.status === 'finished' && this.presentedKey === this.imageKey()) this.showOverlay();
+  }
+
+  /** Everything the traced image depends on: equal keys mean the canvas still shows this view. */
+  private imageKey(): string {
+    return `${this.lastCameraKey}|${this.signature}|${this.skyKey}|${this.sizeKey}`;
   }
 
   /** Re-read the sun from the viewer's environment; cheap when unchanged. */
@@ -336,10 +340,7 @@ export class PhotorealSession {
    */
   private showOverlay(): void {
     if (!this.overlay) return;
-    const clear = this.options.renderOptions().clearColor;
-    this.overlay.style.backgroundColor = clear
-      ? `rgba(${clear.slice(0, 3).map((c) => Math.round(Math.max(0, Math.min(1, c)) * 255)).join(',')},${clear[3]})`
-      : '';
+    this.overlay.style.backgroundColor = clearColorCss(this.options.renderOptions().clearColor);
     this.overlay.style.opacity = '1';
     this.uncoverRaster ??= coverRasterCanvas(this.options.renderer.getCanvas());
   }
@@ -369,9 +370,13 @@ export class PhotorealSession {
     this.lastSunKey = key;
     const mapping = mapSunToSky(sun);
     this.stats.sunClamped = mapping.clampedElevation;
+    // A sun the sky clamps to the same place changes nothing MuTracer traces:
+    // hiding the image then would wait for a 'finished' that never comes.
+    const skyKey = `${mapping.time.toFixed(6)},${mapping.rotationY.toFixed(6)}`;
+    if (skyKey === this.skyKey) return;
+    this.skyKey = skyKey;
     this.sky.time = mapping.time;
     this.skyLight.transform = rotationYMatrix(mapping.rotationY);
-    this.presentedKey = '';
     this.hideOverlay();
     this.resumedAt = performance.now();
   }
@@ -383,8 +388,10 @@ export class PhotorealSession {
     const ratio = Math.min(globalThis.devicePixelRatio || 1, 2);
     const width = Math.max(1, Math.round(host.clientWidth * ratio));
     const height = Math.max(1, Math.round(host.clientHeight * ratio));
+    const sizeKey = `${width}x${height}`;
+    if (sizeKey === this.sizeKey) return; // a sub-pixel layout change: same image
+    this.sizeKey = sizeKey;
     engine.display.setSize(width, height);
-    this.presentedKey = '';
     this.hideOverlay();
     this.resumedAt = performance.now();
   }

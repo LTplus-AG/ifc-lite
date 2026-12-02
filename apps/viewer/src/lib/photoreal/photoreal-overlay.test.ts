@@ -5,7 +5,7 @@
 import '@/test/setup-dom.js';
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { coverRasterCanvas, createPhotorealOverlay } from './photoreal-overlay';
+import { clearColorCss, coverRasterCanvas, createPhotorealOverlay } from './photoreal-overlay';
 
 // Assertions compare strings and booleans only: a failing assert on a DOM node
 // makes node:test inspect the whole happy-dom tree.
@@ -50,5 +50,10 @@ describe('Render overlay keeps the viewport interactive (#12386)', () => {
     assert.equal(overlay.nextElementSibling === hud, true);
     assert.equal(overlay.style.pointerEvents, 'none');
     assert.equal(overlay.getAttribute('aria-hidden'), 'true');
+  });
+
+  it('paints the viewer clear colour behind the traced image, clamped to 0-255', () => {
+    assert.equal(clearColorCss([0.5, 1.2, -0.1, 0.75]), 'rgba(128,255,0,0.75)');
+    assert.equal(clearColorCss(undefined), '');
   });
 });

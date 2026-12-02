@@ -22,6 +22,7 @@ import {
 import { useIfc } from '@/hooks/useIfc';
 import { toast } from '@/components/ui/toast';
 import { useTranslation } from '@/i18n';
+import { useCopyValue } from './properties/useCopyValue';
 import {
   ContextMenu, ContextMenuContent, ContextMenuSeparator, ContextMenuTrigger,
 } from '@/components/ui/context-menu';
@@ -34,6 +35,7 @@ import { runSurfaceCommand } from './surface-command-run';
 
 export function EntityContextMenu() {
   const { t } = useTranslation();
+  const { copy } = useCopyValue();
   const contextMenu = useViewerStore((s) => s.contextMenu);
   const closeContextMenu = useViewerStore((s) => s.closeContextMenu);
   const hideEntity = useViewerStore((s) => s.hideEntity);
@@ -227,10 +229,10 @@ export function EntityContextMenu() {
   const handleCopyId = useCallback(() => {
     if (contextMenu.entityId !== null) {
       const globalId = resolveGlobalId(contextMenu.entityId);
-      if (globalId) void navigator.clipboard.writeText(globalId);
+      if (globalId) copy(globalId);
     }
     closeContextMenu();
-  }, [contextMenu.entityId, closeContextMenu]);
+  }, [contextMenu.entityId, closeContextMenu, copy]);
 
   // Right-clicked entity's name and class for the header and toasts, read
   // through the session's mutation view so an element authored this session

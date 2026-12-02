@@ -12,6 +12,7 @@ import { DropdownMenu, DropdownMenuTrigger } from '@/components/ui/dropdown-menu
 import { openSelectedEntityActions, selectedEntityActionTarget } from '../../selected-entity-actions';
 import { resolveGlobalId, useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
+import { useCopyValue } from '../../properties/useCopyValue';
 import { BimReactContext } from '@/sdk/BimProvider';
 import { surfaceCommand } from '../../surface-command-registry';
 import { ClassVisibilityMenuContent, useVisibleClassCount } from '../../toolbar/ClassVisibilityMenu';
@@ -24,6 +25,7 @@ import { RibbonCommandLargeButton, RibbonCommandSmallButton } from '../command-b
 
 export function ElementsTab() {
   const { t } = useTranslation();
+  const { copy } = useCopyValue();
   const bim = useContext(BimReactContext);
   const toggleCollection = surfaceCommand('vis:toggle-iso', 'ribbon');
   const resetColors = surfaceCommand('vis:reset-colors', 'ribbon');
@@ -50,8 +52,8 @@ export function ElementsTab() {
     if (selectedEntityId === null) return;
 
     const globalId = resolveGlobalId(selectedEntityId);
-    if (globalId) void navigator.clipboard.writeText(globalId);
-  }, [selectedEntityId]);
+    if (globalId) copy(globalId);
+  }, [selectedEntityId, copy]);
 
   return (
     <>

@@ -16,7 +16,7 @@ export const toursDe = {
   "tours.title.scripting": "Mit Skripten automatisieren",
   "tours.title.bcf": "BCF-Themen erstellen",
   "tours.learnTab.startNamed": "{title} starten",
-  "tours.learnTab.replayNamed": "{title} erneut starten",
+  "tours.learnTab.replayNamed": "{title} wiederholen",
   'tours.learnTab.description':
     'Interaktive Rundgänge laufen mit Ihrem Modell oder dem mitgelieferten Demoprojekt. Jeder Schritt kann übersprungen werden.',
   'tours.learnTab.completedAriaLabel': 'Abgeschlossen',

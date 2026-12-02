@@ -15,6 +15,7 @@
  * from the result depending on array order).
  */
 
+import type { BimContext, EntityData } from '@ifc-lite/sdk';
 import { fatal } from '../output.js';
 
 /**
@@ -39,7 +40,7 @@ import { fatal } from '../output.js';
  * Exits via `fatal()` (never returns) if no storey matches at all, or if the
  * substring tier matches storeys with different Names.
  */
-export function resolveStoreyIds(bim: any, storeyFilter: string): Set<number> {
+export function resolveStoreyIds(bim: BimContext, storeyFilter: string): Set<number> {
   const storeyIds = new Set<number>();
   for (const storey of resolveStoreys(bim, storeyFilter)) {
     for (const e of bim.contains(storey.ref)) storeyIds.add(e.ref.expressId);
@@ -52,19 +53,19 @@ export function resolveStoreyIds(bim: any, storeyFilter: string): Set<number> {
  * by every path that takes `--storey` (`query` entity listing and `--spatial`)
  * so none of them can answer for a name that matches nothing.
  */
-export function resolveStoreys(bim: any, storeyFilter: string): any[] {
+export function resolveStoreys(bim: BimContext, storeyFilter: string): EntityData[] {
   const storeys = bim.storeys();
-  const byExpressId = storeys.find((s: any) => String(s.ref.expressId) === storeyFilter);
-  let matchedStoreys: any[];
+  const byExpressId = storeys.find((s) => String(s.ref.expressId) === storeyFilter);
+  let matchedStoreys: EntityData[];
   if (byExpressId) {
     matchedStoreys = [byExpressId];
   } else {
-    const exactNameMatches = storeys.filter((s: any) => s.name === storeyFilter);
+    const exactNameMatches = storeys.filter((s) => s.name === storeyFilter);
     if (exactNameMatches.length > 0) {
       matchedStoreys = exactNameMatches;
     } else {
-      matchedStoreys = storeys.filter((s: any) => s.name.toLowerCase().includes(storeyFilter.toLowerCase()));
-      const distinctNames = [...new Set(matchedStoreys.map((s: any) => s.name))];
+      matchedStoreys = storeys.filter((s) => s.name.toLowerCase().includes(storeyFilter.toLowerCase()));
+      const distinctNames = [...new Set(matchedStoreys.map((s) => s.name))];
       if (distinctNames.length > 1) {
         fatal(
           `Storey "${storeyFilter}" is ambiguous: it matches ${distinctNames.length} differently named storeys ` +
@@ -74,7 +75,7 @@ export function resolveStoreys(bim: any, storeyFilter: string): any[] {
     }
   }
   if (matchedStoreys.length === 0) {
-    const names = storeys.map((s: any) => s.name).filter(Boolean).join(', ');
+    const names = storeys.map((s) => s.name).filter(Boolean).join(', ');
     fatal(`Storey "${storeyFilter}" not found. Available: ${names || '(none)'}`);
   }
   return matchedStoreys;

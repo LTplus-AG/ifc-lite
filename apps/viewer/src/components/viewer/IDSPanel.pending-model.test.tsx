@@ -15,6 +15,7 @@ import { act } from 'react';
 import { cleanup, renderCommits } from '@/test/render.js';
 import { installLayout } from '@/test/dom-layout.js';
 import { useViewerStore } from '@/store';
+import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
 import type { IDSDocument, IDSValidationReport } from '@ifc-lite/ids';
 import { IDSPanel } from './IDSPanel.js';
 
@@ -49,13 +50,12 @@ const pickerValue = (container: HTMLElement) =>
   container.querySelector<HTMLSelectElement>('select[aria-label="Model to validate"]')?.value;
 
 it('#12305 IDSPanel picker falls back to the report model on the commit that ends the run', () => {
-  const model = (id: string) => [id, { id, name: id, ifcDataStore: {} }] as const;
   useViewerStore.setState({
+    ...fixtureModels(fixtureModel('model-a'), fixtureModel('model-b')),
     // No document: choosing a model sets the pending id, then the run refuses without starting.
     idsDocument: null,
     idsValidationReport: reportFixture,
     idsLoading: false,
-    models: new Map([model('model-a'), model('model-b')]) as never,
   });
   const ui = renderCommits(<IDSPanel />, pickerValue);
   const select = ui.container.querySelector<HTMLSelectElement>('select[aria-label="Model to validate"]');

@@ -57,22 +57,15 @@ async function removesSelectedModel(dialog: ReactElement) {
   return ui.during(() => useViewerStore.setState(fixtureModels(second, third)));
 }
 
-it('#12305 CityJsonExportDialog shows the remaining model on the first commit after the selected one is removed', async () => {
-  assert.equal((await removesSelectedModel(<CityJsonExportDialog surface="ribbon" />))[0], 'bravo');
-});
-
-it('#12305 KmzExportDialog shows the remaining model on the first commit after the selected one is removed', async () => {
-  assert.equal((await removesSelectedModel(<KmzExportDialog surface="ribbon" />))[0], 'bravo');
-});
-
-it('#12305 RhinoExportDialog shows the remaining model on the first commit after the selected one is removed', async () => {
-  assert.equal((await removesSelectedModel(<RhinoExportDialog surface="ribbon" />))[0], 'bravo');
-});
-
-it('#12305 UsdExportDialog shows the remaining model on the first commit after the selected one is removed', async () => {
-  assert.equal((await removesSelectedModel(<UsdExportDialog surface="ribbon" />))[0], 'bravo');
-});
-
-it('#12305 EnergyModelExportDialog shows the remaining model on the first commit after the selected one is removed', async () => {
-  assert.equal((await removesSelectedModel(<EnergyModelExportDialog surface="ribbon" />))[0], 'bravo');
-});
+const dialogs: [string, ReactElement][] = [
+  ['CityJsonExportDialog', <CityJsonExportDialog surface="ribbon" />],
+  ['KmzExportDialog', <KmzExportDialog surface="ribbon" />],
+  ['RhinoExportDialog', <RhinoExportDialog surface="ribbon" />],
+  ['UsdExportDialog', <UsdExportDialog surface="ribbon" />],
+  ['EnergyModelExportDialog', <EnergyModelExportDialog surface="ribbon" />],
+];
+for (const [name, dialog] of dialogs) {
+  it(`#12305 ${name} shows the remaining model on the first commit after the selected one is removed`, async () => {
+    assert.equal((await removesSelectedModel(dialog))[0], 'bravo');
+  });
+}

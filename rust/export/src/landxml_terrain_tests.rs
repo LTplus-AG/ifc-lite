@@ -251,7 +251,7 @@ fn refusal_in_both_orders(step: &str) -> [String; 2] {
 }
 
 /// The same Name in another UTM zone is another coordinate system: merging
-/// the two would place one terrain a zone away.
+/// the two would place one terrain a zone away (deferred from #12200).
 #[test]
 fn refuses_terrains_whose_crs_differs_only_in_map_zone() {
     let zone = |zone: &str| format!("'WGS 84 / UTM','UTM','WGS84','EGM2008','UTM','{zone}',#21");
@@ -262,7 +262,7 @@ fn refuses_terrains_whose_crs_differs_only_in_map_zone() {
 }
 
 /// A compound CRS stated in Description with another height code is another
-/// vertical reference, even with the same Name and datums.
+/// vertical reference, even with the same Name and datums (deferred from #12200).
 #[test]
 fn refuses_compound_crs_that_differ_only_in_the_height_code() {
     let compound = |code: &str| format!("'CH1903+ / LV95','{code}','CH1903+','LN02',$,$,#21");

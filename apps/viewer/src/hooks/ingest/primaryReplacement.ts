@@ -96,8 +96,8 @@ interface PrimaryLoadEnd {
   cancelled: boolean;
   modelId: string;
   file: File | undefined;
-  /** Resolves once the failed load's geometry processor is freed, which a still-running parse defers. */
-  freed?: Promise<void>;
+  /** Resolves once the failed load's geometry processors are freed (a resource retry's and every earlier attempt's); a still-running parse defers a free. */
+  freed?: Promise<unknown>;
 }
 
 /** Whether a primary that reset the viewer failed with nothing else loaded, so its scene should be reopened. */

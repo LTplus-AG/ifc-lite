@@ -288,7 +288,7 @@ export function useIfcLoader() {
     }, () => cancelOwnedStream, activity, () => initialized, target.kind === 'primary', options?.supersessionExempt); // #5849: federated cancellation preserves loaded models
     const settleLoadUi = (progress: Parameters<typeof settleOwnedLoadUi>[1] = null) => settleOwnedLoadUi(releaseCanceller, progress, modelId);
 
-    const retryThisLoad = options?.retryOperation ?? (() => { void loadModel(source, target, { ...options, replacedScene: undefined, supersessionExempt: undefined }); }); // a Retry records the scene open then, and is a load the user started
+    const retryThisLoad = options?.retryOperation ?? (() => { void loadModel(source, target, { ...options, replacedScene: undefined, supersessionExempt: undefined, freedBefore: undefined }); }); // a Retry records the scene open then, and is a load the user started
     const showLoadError = loadFailureReporter(file, activity, retryThisLoad, options?.onLoadError);
     const localAdmission = file && createLocalIfcLoadAdmission(file, { isCurrent, signal: metadataAbort.signal, onCancel: () => { activity.cancelled = true; primarySession?.settle(false); settleLoadUi(); },
       onFailure: error => {
@@ -400,7 +400,7 @@ export function useIfcLoader() {
       await handOffToRetry(activity, retryLoad ? () => retryLoad(file, target, {
         ...options,
         tierOverride: retryTier,
-        isResourceRetry: true, replacedScene, // a failed retry still reopens the replaced scene
+        isResourceRetry: true, replacedScene, freedBefore: Promise.all([options?.freedBefore, geometryHandle?.disposed]), // a failed retry still reopens the replaced scene, once every attempt's processor is freed
       }) : undefined);
       return true;
     };
@@ -744,7 +744,7 @@ export function useIfcLoader() {
             updateModel(modelId, { loadState: 'error', loadError: message });
             showLoadError(`LandXML parsing failed: ${message}`, 'landxml_parse_failed');
             // A units (#5175) or georef-assumption prompt, only for the failure its choice can fix.
-            publishLandXmlRefusalPrompts(message, error, file.name, (retry) => { void loadFileRef.current?.(file, target, { ...options, ...retry }); });
+            publishLandXmlRefusalPrompts(message, error, file.name, (retry) => { void loadFileRef.current?.(file, target, { ...options, replacedScene: undefined, supersessionExempt: undefined, freedBefore: undefined, ...retry }); }); // the user's choice starts a fresh load, as Retry does
           },
         });
         return;
@@ -2146,7 +2146,7 @@ export function useIfcLoader() {
       metadataAbort.abort();
       releaseCanceller(); // #1959: every exit releases its ownership; freeing waits for the parser's raw handle (geometryHandleDisposal)
       try { appearanceLoad?.finishForModel(useViewerStore.getState().models.get(modelId)); }
-      finally { geometryHandle?.release(); const restore = target.kind === 'primary' ? planReplacedSceneRestore(replacedScene, { initialized, current: isCurrent(), cancelled, modelId, file, freed: geometryHandle?.disposed }, (source, reopen, kept) => loadModel(source, reopen, { ...kept, workflowOwner: options?.workflowOwner })) : undefined;
+      finally { geometryHandle?.release(); const restore = target.kind === 'primary' ? planReplacedSceneRestore(replacedScene, { initialized, current: isCurrent(), cancelled, modelId, file, freed: Promise.all([options?.freedBefore, geometryHandle?.disposed]) }, (source, reopen, kept) => loadModel(source, reopen, { ...kept, workflowOwner: options?.workflowOwner })) : undefined;
         if (target.kind === 'primary') discardPhantom(file); if (restore) void restore(); } // decided before discardPhantom drops the failed row; the restore defers itself, so this load's caller reads the failure first
     }
   }, [setLoading, setGeometryStreamingActive, setError, setProgress, setIfcDataStore, setGeometryResult, appendGeometryBatch, updateMeshColors, updateCoordinateInfo, loadFromCache, saveToCache, loadFromServer, revalidateServedCacheHit]);

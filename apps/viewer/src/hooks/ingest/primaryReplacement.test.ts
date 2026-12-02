@@ -230,14 +230,12 @@ it('a Cancel while other loads are still in flight ends the restore without wait
     { initialized: true, current: true, cancelled: false, modelId: 'replacement', file: undefined },
     async (_source, target) => { reopened.push(target.modelId); });
   try {
-    let settled = false;
-    const restoring = restore!().then(() => { settled = true; });
+    const restoring = restore!().then(() => 'ended' as const);
     await new Promise((resolve) => setTimeout(resolve, 5));
     releaseA();
     useViewerStore.getState().noteLoadCancelled(); // the user cancels; the other add is still in flight
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    assert.equal(settled, true, 'the restore ended on the Cancel, not when the stalled add does');
-    await restoring;
+    const stalled = new Promise<'stalled'>((resolve) => setTimeout(() => resolve('stalled'), 2000));
+    assert.equal(await Promise.race([restoring, stalled]), 'ended', 'the restore ended on the Cancel, not when the stalled add does');
     assert.deepEqual(reopened, []);
   } finally { releaseA(); releaseB(); store.setError(null); store.clearAllModels(); }
 });

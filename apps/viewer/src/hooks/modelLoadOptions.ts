@@ -42,6 +42,8 @@ export interface ModelLoadOptions {
   onGaussianLoadSettled?: (outcome: GaussianLoadOutcome) => void;
   /** THIS load's user-visible failure message; the store's `error` may belong to another load by the time the caller reads it. */
   onLoadError?: (message: string) => void;
+  /** Internal: earlier attempts' geometry-processor frees, carried by a resource retry; a scene restore waits for them too. */
+  freedBefore?: Promise<unknown>;
   /** Internal: the supersession watch of the work that started this load, which it and its resource retry do not abort (a scene restore). */
   supersessionExempt?: AbortSignal;
   /** Internal: the scene a failed primary replacement reopens, carried by its resource retry (ingest/primaryReplacement.ts). */

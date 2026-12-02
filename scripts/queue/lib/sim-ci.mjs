@@ -164,7 +164,9 @@ export function jobsAt(outcome, startedAt, t) {
       name,
       status: 'completed',
       conclusion: f.conclusion,
-      failedStep: root ? `${root.name}: ${root.failedStep ?? root.conclusion}` : (f.failedStep ?? undefined),
+      // Keep the exact step name for the core's setup-step matching. The
+      // historical record does not include log excerpts.
+      failedStep: (root ?? f).failedStep ?? undefined,
     };
   });
 }

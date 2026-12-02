@@ -85,7 +85,7 @@ test('jobsAt: in progress until the outcome settles, then the recorded required 
     done.map((j) => [j.name, j.conclusion]),
     REQUIRED_JOBS.map((n, i) => [n, i === 0 ? 'failure' : 'success']),
   );
-  assert.equal(done[0].failedStep, 'Detect changes: runner');
+  assert.equal(done[0].failedStep, 'runner');
 });
 
 test('median', () => {

@@ -161,6 +161,10 @@ node scripts/queue/replay.mjs [--strict-checks]    # the bot on the same week, a
 - The replay plays the runtime:
   - builds always succeed;
   - each queue-ref run returns the outcome Mergify recorded for the same PR head;
+  - when the core asks for a rerun, the simulator consumes the next outcome for
+    that head on the same run ID;
+  - the recording includes failed step names but no log excerpts. Failures
+    without a matching signature use the core’s default decision path;
   - stack-caused failures are dropped: late-changeset false positives, failures beside a PR ahead that failed, and cancelled runs.
 - Admission decisions are answered `admit`, and merges happen at once.
 - The report explains every class of divergence.

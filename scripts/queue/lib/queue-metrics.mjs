@@ -130,7 +130,7 @@ export function mergifyMetrics(timeline, { classify } = {}) {
 export function botMetrics(result) {
   const labelToMerge = result.merges.filter((m) => m.labelAt !== null).map((m) => m.t - m.labelAt);
   const runsMerged = result.runs.filter((r) => r.mergedAt !== null).length;
-  const settled = (r) => r.startedAt + r.outcome.durationMs;
+  const settled = (r) => (r.attemptStartedAt ?? r.startedAt) + r.outcome.durationMs;
   const verdictRuns = result.runs.filter((r) => r.discardedAt === null || r.discardedAt >= settled(r)).length;
   const runMs = result.runs.reduce((acc, r) => acc + Math.max(0, Math.min(settled(r), r.discardedAt ?? Infinity, result.window.to) - r.startedAt), 0);
   return {

@@ -11,7 +11,8 @@
  * The engine plays the runtime's part:
  * - builds always succeed (merge conflicts are not in the record) and record
  *   a synthetic tip `ref-<batch>` / tree `tree-<batch>`;
- * - each build starts one simulated CI run (`SimulatedCi`);
+ * - each build starts one simulated CI run (`SimulatedCi`); reruns consume the
+ *   next recorded outcome for that head on the same run ID;
  * - `mergeEntry` merges at once: the simulated `main` advances and the PR
  *   leaves the world;
  * - decision requests are answered at once (`admit` for both admit hooks,
@@ -70,9 +71,9 @@ export function replay(timeline, core, policy, opts = {}) {
     const liveRuns = [];
     for (const r of runs.values()) {
       if (r.discardedAt !== null) continue;
-      const jobs = jobsAt(r.outcome, r.startedAt, t);
+      const jobs = jobsAt(r.outcome, r.attemptStartedAt, t);
       const done = jobs.every((j) => j.status === 'completed');
-      liveRuns.push({ runId: r.runId, headSha: r.refSha, ref: r.ref, attempt: 1, status: done ? 'completed' : 'in_progress', jobs });
+      liveRuns.push({ runId: r.runId, headSha: r.refSha, ref: r.ref, attempt: r.attempt, status: done ? 'completed' : 'in_progress', jobs });
     }
     const world = {
       now: t,
@@ -110,11 +111,21 @@ export function replay(timeline, core, policy, opts = {}) {
             pr: entry.pr,
             headSha: entry.headSha,
             startedAt: t,
+            attemptStartedAt: t,
+            attempt: 1,
             outcome: ci.next(entry.pr, entry.headSha),
             discardedAt: null,
             mergedAt: null,
             stackDepth: memory.batches.indexOf(b),
           });
+          break;
+        }
+        case 'rerunFailed': {
+          const r = [...runs.values()].find((run) => run.runId === a.runId);
+          if (!r) throw new Error(`Replay cannot rerun unknown run ${a.runId}`);
+          r.attempt += 1;
+          r.attemptStartedAt = t;
+          r.outcome = ci.next(r.pr, r.headSha);
           break;
         }
         case 'mergeEntry': {

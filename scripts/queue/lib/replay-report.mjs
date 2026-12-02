@@ -45,7 +45,7 @@ export function divergences(timeline, result, mergify) {
     const admitDelta = firstDraft.has(n) && result.admittedAt.has(n) ? result.admittedAt.get(n) - firstDraft.get(n) : null;
     let cls;
     const flake = botEjected.get(n)?.retriedGreen === true;
-    const FLAKE = 'the bot ejected a head that Mergify later retried green at the same head (a flake; C-5 `rerun_flake_once` is not in plan yet)';
+    const FLAKE = 'the bot ejected a head that Mergify later retried green at the same head';
     if (m !== null && b === null && flake) {
       cls = `bot did not merge in window: ${FLAKE}`;
     } else if (m !== null && b === null) {

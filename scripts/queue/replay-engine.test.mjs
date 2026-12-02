@@ -25,7 +25,7 @@ test('every merge is a tested batch: one run per merge, merged after its run set
     const run = result.runs.find((r) => r.pr === m.pr && r.mergedAt === m.t);
     assert.ok(run, `#${m.pr} merged from a run`);
     assert.equal(run.outcome.verdict, 'success');
-    assert.ok(m.t >= run.startedAt + run.outcome.durationMs);
+    assert.ok(m.t >= run.attemptStartedAt + run.outcome.durationMs);
   }
 });
 
@@ -40,17 +40,22 @@ test('#102 is not ejected for the late-changeset false positive and merges earli
   assert.ok(mergedAt(102) < T0 + 125 * M);
 });
 
-test('#103 is ejected for its own failure at c1, requeued by the push, merged at c2', () => {
+test('#103 is ejected by the default decision for a logless failure at c1 and merges at c2', () => {
   const e = result.ejections.find((x) => x.pr === 103);
-  assert.deepEqual([e.reason, e.cls], ['ci-failure', 'pr']);
+  assert.deepEqual([e.reason, e.cls], ['ci-failure', 'unknown']);
   assert.ok(mergedAt(103) > T0 + 186 * M, 'only after the new head and its checks');
 });
 
-test('#104 is ejected as infra (setup step) and, without a new head, never requeued', () => {
-  const e = result.ejections.find((x) => x.pr === 104);
-  assert.deepEqual([e.reason, e.cls], ['ci-failure', 'infra']);
-  assert.equal(mergedAt(104), null);
-  assert.match(result.lastTitle.get(104), /Ejected/);
+test('#104 reruns the setup failure on the same run and merges the same head', () => {
+  const run = result.runs.find((r) => r.pr === 104 && r.attempt === 2);
+  assert.ok(run, 'the setup failure triggered a rerun');
+  assert.equal(run.attempt, 2);
+  assert.ok(run.attemptStartedAt > run.startedAt);
+  assert.equal(run.outcome.verdict, 'success');
+  const mergedRun = result.runs.find((r) => r.pr === 104 && r.mergedAt !== null);
+  assert.equal(mergedRun?.headSha, run.headSha);
+  assert.ok(mergedAt(104) > run.attemptStartedAt);
+  assert.ok(!result.ejections.some((e) => e.pr === 104));
 });
 
 test('#105 waits for undraft and its thread, then merges on an assumed green run', () => {
@@ -73,9 +78,6 @@ test('divergence classes and the report', () => {
   const { markdown, mergify, rows } = renderReport(TL, result, { classify: classifierFor(core, policy) });
   const cls = Object.fromEntries(divergences(TL, result, mergify).map((r) => [r.pr, r.cls]));
   assert.equal(cls[102], 'earlier: Mergify ejected it on a late-changeset false positive');
-  // #104's infra failure at d1 was followed by a green run at d1 on a later draft: a flake Mergify retried.
-  assert.match(cls[104], /^bot did not merge in window: the bot ejected a head that Mergify later retried green/);
-  assert.equal(result.ejections.find((e) => e.pr === 104).retriedGreen, true);
   assert.equal(result.ejections.find((e) => e.pr === 103).retriedGreen, false);
   assert.equal(cls[103], 'bot merged, Mergify did not merge in window');
   assert.equal(rows.length, 5);

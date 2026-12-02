@@ -40,7 +40,7 @@ pub(crate) struct VoidContext {
 }
 
 impl VoidContext {
-    pub(super) fn is_noop(&self) -> bool {
+    pub(crate) fn is_noop(&self) -> bool {
         self.openings.is_empty()
     }
 

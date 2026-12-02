@@ -5,7 +5,8 @@
 //! A/B of the cut cache on one model: `cut_cache_probe <model.ifc> [quality]`.
 //!
 //! Runs `process` (full pass, `Low` quality unless `medium`/`high` is given)
-//! with the cache off, then on, in one process, timing each; prints the
+//! with the cache off, then on (reverse with `CUT_PROBE_ON_FIRST=1`), in one
+//! process, timing each; prints the
 //! cache's counters, then compares the two outputs mesh by mesh. Meshes are
 //! paired by express id and their order within the element. For a pair with
 //! the same index buffer it reports the largest world-position difference
@@ -28,7 +29,7 @@ static FRAME: OnceLock<MeshFrame> = OnceLock::new();
 /// Vertex pairs examined per element for the nearest-vertex distance.
 const NEAREST_CAP: usize = 64_000_000;
 
-fn run(bytes: &[u8], quality: TessellationQuality, cache: bool) -> ProcessingResult {
+fn run(bytes: &[u8], quality: TessellationQuality, cache: bool) -> (ProcessingResult, Vec<Vec<u32>>) {
     cut_cache_set_enabled_override(Some(cache));
     cut_cache_collect_groups(true);
     let _ = (take_cut_cache_stats(), take_cut_cache_groups());
@@ -37,14 +38,17 @@ fn run(bytes: &[u8], quality: TessellationQuality, cache: bool) -> ProcessingRes
     let seconds = start.elapsed().as_secs_f64();
     let triangles: usize = result.meshes.iter().map(MeshData::triangle_count).sum();
     println!(
-        "cache {}: {:.2} s, {} meshes, {} triangles",
+        "cache {}: {:.3} s, parse {} ms, geometry {} ms, {} meshes, {} triangles, {} CSG failures",
         if cache { "on " } else { "off" },
         seconds,
+        result.stats.parse_time_ms,
+        result.stats.geometry_time_ms,
         result.meshes.len(),
-        triangles
+        triangles,
+        result.stats.total_csg_failures
     );
     println!("  {:?}", take_cut_cache_stats());
-    result
+    (result, take_cut_cache_groups())
 }
 
 fn world(mesh: &MeshData) -> Vec<[f64; 3]> {
@@ -159,9 +163,13 @@ fn main() {
         _ => TessellationQuality::Low,
     };
     let bytes = std::fs::read(path).expect("read model");
-    let off = run(&bytes, quality, false);
-    let on = run(&bytes, quality, true);
-    let groups = take_cut_cache_groups();
+    println!("rayon workers: {}", rayon::current_num_threads());
+    let ((off, _), (on, groups)) = if std::env::var("CUT_PROBE_ON_FIRST").as_deref() == Ok("1") {
+        let on = run(&bytes, quality, true);
+        (run(&bytes, quality, false), on)
+    } else {
+        (run(&bytes, quality, false), run(&bytes, quality, true))
+    };
     cut_cache_set_enabled_override(None);
     assert_eq!(off.frame, on.frame, "both runs mesh into one frame");
     FRAME.set(off.frame).expect("set once");

@@ -168,7 +168,7 @@ pub struct GeometryRouter {
     material_layer_index: Option<Arc<MaterialLayerIndex>>,
     /// The frame a voided host is being cut in (`transforms::cut_frame`).
     cut_frame: transforms::cut_frame::CutFrameSlot,
-    #[cfg(not(target_arch = "wasm32"))] cut_cache: Option<voids::cut_cache::SharedCutCache>, // `enable_cut_cache`: one cut per group of identical hosts
+    #[cfg(not(target_arch = "wasm32"))] cut_cache: Option<voids::cut_cache::RouterCutCache>,
     /// Boolean / CSG failures attributed by IFC product express ID. Populated
     /// by the void-subtraction path (`apply_void_context`) when the BSP
     /// kernel falls back to the un-cut host. Drainable via

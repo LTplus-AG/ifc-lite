@@ -147,6 +147,7 @@ impl<'a> ExactTail<'a> {
                             None => {}
                         }
                     }
+                    execution.record_incomplete_cut();
                     state.fallback_635(host, context, attempt);
                 }
             }

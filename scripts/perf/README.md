@@ -8236,23 +8236,29 @@ crate increased the full engine size.
 
 ## One boolean cut per group of identical voided hosts (#11865)
 
-**Shipped, default on (`IFC_LITE_CUT_CACHE=off` disables it).** Repeated
-voided elements (perforated plates, windowed wall panels) used to run the same
-boolean once per copy. A pre-pass now groups hosts whose body and openings are
-structurally identical, with every opening placed relative to its host. The
-lowest id in each group is cut once. Each copy gets that cut moved by its own
-placement, only when the move is rigid.
+**Default on (`IFC_LITE_CUT_CACHE=off` disables it).** Repeated voided
+elements (perforated plates, windowed wall panels) used to run the same
+boolean once per copy. A native pre-pass groups at least three hosts whose
+bodies and ordered openings are structurally identical, with every opening
+placed directly relative to its host. The lowest id in each group supplies
+the cut after its own job completes. Copies reuse a successful cut under a
+rigid move. After a partial result or fallback, copies cut afresh and preserve each
+host's diagnostics. A successful cut that consumes the host can be reused.
 
-On the issue's synthetic plates (one thread), the cut work drops by the group
-size and the meshes stay byte-identical for the representative. Copies match
-the representative's triangulation rather than their own fresh cut. A fresh
-cut is placement-dependent, so the copies differ from the uncached run only in
-triangulation (under 2e-5 relative area). FZK-Haus has no groups and is
-byte-identical. ISSUE_129 has one group of two.
+The cache has no worker-to-worker wait. Within a geometry chunk, the
+representative runs before that group's copies. Independent jobs and groups
+can run concurrently, and the output retains the scheduler's delivery order.
+A copy that arrives in a chunk before its representative takes the fresh
+path. The grouping key preserves the openings' cut order, because it can
+affect the resulting mesh. FZK-Haus and ISSUE_129 have no groups of three
+or more and retain byte-identical output with the cache on and off. Holter
+has reusable groups and retains its topology and counts, with rounding
+differences in a subset of copies. The native default-worker comparison
+reduced geometry time for synthetic plates in both one-group and
+multi-group models. Mesh and triangle counts matched, representatives were
+byte-identical, and triangulation and floating-point positions could
+differ for copies.
 
-Lessons: the key ignores the order of the openings on purpose. Openings are
-cut in id order, so a copy with the opposite relative id order can differ from
-its own fresh cut, but only once the CSG budget runs out partway through.
 Structural members get no key, because their body reads the member's
 `Thickness` and `Axis`. A copy whose output reaches one entity through two
 occurrence chains is not moved, because one id pairing cannot tell its two

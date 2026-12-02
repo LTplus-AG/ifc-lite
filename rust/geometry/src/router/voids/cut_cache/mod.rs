@@ -13,27 +13,18 @@
 //! every opening is placed directly relative to the host's placement get a key,
 //! so the openings sit in the host's frame identically in every copy.
 //!
-//! Each group's representative is its lowest express id. Its cut is computed
-//! once, on whichever worker needs it first, through the ordinary uncached
-//! path on the representative's own entity, so the representative's output is
-//! exactly today's. Every other member gets that result moved by
-//! `M = P_E · P_R⁻¹`, the element's resolved placement times the inverse of the
-//! representative's (`map.rs`), when `M` is rigid; otherwise it is cut afresh.
-//! A failed or partial cut is reused like any other: the representative's
-//! output, whatever it was, is the copy's.
+//! The lowest express id is the representative. Its own job publishes only
+//! a complete, successful cut. Copies can move that result rigidly into their
+//! own placements. Until publication, a lookup returns immediately and the
+//! copy runs its own cut. Native processing runs each representative before its copies when they share a chunk.
 //!
-//! The waiting rule keeps the output independent of scheduling: a worker that
-//! finds the representative's cut in progress waits for it, or, if that worker
-//! is itself the one computing it (a rayon steal re-entered the cache) or the
-//! wait times out, computes the representative's cut privately. Either way a
-//! copy receives the same representative result.
-//!
-//! What a copy no longer records: the CSG census, kernel failure logs, opening
-//! classification counts, per-host opening diagnostics and rect-fast counters
-//! of its own cut. The representative's are recorded once, by the job that
-//! computed it, attributed to the representative's express id.
+//! Successful cache hits reuse geometry and the consumed-host signal. The
+//! representative records the successful cut's census and opening diagnostics.
+//! Rejected cuts are computed and diagnosed independently for every member.
 //! `IFC_LITE_CUT_CACHE=off` turns the cache off (read once per process).
 
+mod admission;
+use admission::CutObservation;
 mod key;
 mod map;
 mod stats;
@@ -52,17 +43,15 @@ pub use stats::{
 };
 use nalgebra::Matrix4;
 use rustc_hash::FxHashMap;
-use std::sync::{Arc, Condvar, Mutex};
-use std::thread::ThreadId;
-use std::time::Duration;
-
-/// How long a worker waits for another worker's representative cut before it
-/// computes the cut itself. Long enough that a legitimate heavy cut finishes
-/// first; finite so a rayon steal cycle between two waiting workers resolves.
-const WAIT: Duration = Duration::from_secs(5);
+use std::sync::{Arc, Mutex};
 
 /// The cut cache of one geometry pass, shared by every per-element router.
 pub type SharedCutCache = Arc<CutCache>;
+
+pub(crate) struct RouterCutCache {
+    shared: SharedCutCache,
+    observation: std::cell::Cell<Option<CutObservation>>,
+}
 
 /// Groups of identical voided hosts and the representative cut of each.
 pub struct CutCache {
@@ -109,23 +98,20 @@ struct Frame {
 
 enum State<T> {
     Empty,
-    Busy(ThreadId),
+    Busy,
     Ready(Arc<Computed<T>>),
     Failed,
 }
 
 pub(crate) struct Cell<T> {
     state: Mutex<State<T>>,
-    ready: Condvar,
 }
 
 enum Acquire<'c, T> {
     Ready(Arc<Computed<T>>),
     Failed,
     Claimed(Claim<'c, T>),
-    /// The cut is in progress on this thread further down the stack, or the
-    /// wait timed out: compute it without publishing.
-    Private,
+    Unavailable,
 }
 
 /// The right to compute a cell. Dropping it unpublished (a decode failure or
@@ -137,28 +123,19 @@ struct Claim<'c, T> {
 
 impl<T> Cell<T> {
     fn new() -> Self {
-        Self { state: Mutex::new(State::Empty), ready: Condvar::new() }
+        Self { state: Mutex::new(State::Empty) }
     }
 
-    fn acquire(&self) -> Acquire<'_, T> {
-        let me = std::thread::current().id();
+    fn acquire(&self, is_representative: bool) -> Acquire<'_, T> {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let mut timed_out = false;
-        loop {
-            match &*state {
-                State::Ready(computed) => return Acquire::Ready(Arc::clone(computed)),
-                State::Failed => return Acquire::Failed,
-                State::Empty => {
-                    *state = State::Busy(me);
-                    return Acquire::Claimed(Claim { cell: self, done: false });
-                }
-                State::Busy(owner) if *owner == me || timed_out => return Acquire::Private,
-                State::Busy(_) => {
-                    let (next, wait) = self.ready.wait_timeout(state, WAIT).unwrap_or_else(|e| e.into_inner());
-                    state = next;
-                    timed_out = wait.timed_out();
-                }
+        match &*state {
+            State::Ready(computed) => Acquire::Ready(Arc::clone(computed)),
+            State::Failed => Acquire::Failed,
+            State::Empty if is_representative => {
+                *state = State::Busy;
+                Acquire::Claimed(Claim { cell: self, done: false })
             }
+            State::Empty | State::Busy => Acquire::Unavailable,
         }
     }
 }
@@ -172,7 +149,6 @@ impl<T> Claim<'_, T> {
         self.done = true;
         let mut state = self.cell.state.lock().unwrap_or_else(|e| e.into_inner());
         *state = computed.map_or(State::Failed, State::Ready);
-        self.cell.ready.notify_all();
     }
 }
 
@@ -260,22 +236,12 @@ impl CutOutput for Vec<Mesh> {
     }
 }
 
-/// The representative's cut computed inside another element's job (a copy
-/// claimed the cell, or computes it privately), in a CSG budget scope of its
-/// own: the copy's spent budget must not change the representative's cut,
-/// and the representative's cut must not spend the copy's.
-fn compute_as_own_element<T: CutOutput>(router: &GeometryRouter, rep: &DecodedEntity, decoder: &mut EntityDecoder,
-    void_index: &FxHashMap<u32, Vec<u32>>) -> Result<T> {
-    let _scope = crate::kernel::budget::enter_element();
-    T::compute(router, rep, decoder, void_index)
-}
-
 impl GeometryRouter {
     /// Share `cache` with this router: its voided entries then reuse the
     /// representative cut of each group of identical hosts.
     pub fn enable_cut_cache(&mut self, cache: SharedCutCache) {
         self.execution_owner.changed();
-        self.cut_cache = Some(cache);
+        self.cut_cache = Some(RouterCutCache { shared: cache, observation: std::cell::Cell::new(None) });
     }
 
     fn cut_frame(&self) -> Frame {
@@ -292,7 +258,8 @@ impl GeometryRouter {
     /// uncached path (no cache, not grouped, or the move was refused).
     pub(crate) fn cached_cut<T: CutOutput>(&self, element: &DecodedEntity, decoder: &mut EntityDecoder,
         void_index: &FxHashMap<u32, Vec<u32>>) -> Option<Result<T>> {
-        let slot = self.cut_cache.as_ref()?.slot(element.id)?;
+        let cache = self.cut_cache.as_ref()?;
+        let slot = cache.shared.slot(element.id)?;
         // Index-only hygiene is set per element from outside the key, a nested
         // entry in a cut frame has no RTC offset to move by, and a cell's output
         // is charged to no account, so execution under one takes the charged path.
@@ -300,7 +267,7 @@ impl GeometryRouter {
             return None;
         }
         let is_rep = slot.rep == element.id;
-        match T::cell(slot).acquire() {
+        match T::cell(slot).acquire(is_rep) {
             Acquire::Failed => {
                 count(&COUNTERS.failed);
                 None
@@ -319,44 +286,37 @@ impl GeometryRouter {
                 Some(Ok(computed.output.clone()))
             }
             Acquire::Ready(computed) => self.copy_of(&computed, element, decoder).map(Ok),
-            Acquire::Claimed(claim) if is_rep => {
-                let result = T::compute(self, element, decoder, void_index);
-                claim.publish(self.capture(&result, element, decoder));
+            Acquire::Claimed(claim) => {
+                let openings = void_index.get(&element.id).map(Vec::as_slice).unwrap_or_default();
+                let (result, admitted) = self.observe_cut(&cache.observation, element.id, openings, || {
+                    T::compute(self, element, decoder, void_index)
+                });
+                let computed = admitted.then(|| self.capture(&result, element, decoder)).flatten();
+                claim.publish(computed);
                 count(&COUNTERS.computed);
                 Some(result)
             }
-            Acquire::Claimed(claim) => {
-                let rep = decoder.decode_by_id(slot.rep).ok()?;
-                let result = compute_as_own_element::<T>(self, &rep, decoder, void_index);
-                let computed = self.capture(&result, &rep, decoder);
-                claim.publish(computed.clone());
-                count(&COUNTERS.computed);
-                self.copy_of(&*computed?, element, decoder).map(Ok)
-            }
-            Acquire::Private if is_rep => None,
-            Acquire::Private => {
-                let rep = decoder.decode_by_id(slot.rep).ok()?;
-                let result = compute_as_own_element::<T>(self, &rep, decoder, void_index);
-                count(&COUNTERS.computed_privately);
-                let computed = self.capture(&result, &rep, decoder)?;
-                self.copy_of(&computed, element, decoder).map(Ok)
-            }
+            Acquire::Unavailable => None,
         }
     }
 
     /// What a copy needs of the representative `rep`'s finished cut; `None`
-    /// for an error result or an unplaced representative.
+    /// for an error result, an unexplained empty result or an unplaced representative.
     fn capture<T: CutOutput>(&self, result: &Result<T>, rep: &DecodedEntity, decoder: &mut EntityDecoder)
         -> Option<Arc<Computed<T>>> {
-        let output = result.as_ref().ok()?.clone();
+        let output = result.as_ref().ok()?;
+        let consumed = self.host_consumed_by_void(rep.id);
+        if !consumed && !output.meshes().any(|mesh| !mesh.is_empty()) {
+            return None;
+        }
         // Under the local frame the void path cuts in the host's own frame.
         let far = !self.local_frame_enabled() && output.meshes().any(map::is_far);
         let placement = self.resolve_object_placement(rep, decoder).ok().filter(|p| p.is_placed())?;
         Some(Arc::new(Computed {
-            output,
+            output: output.clone(),
             placement: placement.transform,
             shape: crate::representation::structural::product_shape_id(rep),
-            consumed: self.host_consumed_by_void(rep.id),
+            consumed,
             far,
             frame: self.cut_frame(),
         }))

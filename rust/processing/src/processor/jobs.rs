@@ -112,6 +112,14 @@ impl std::ops::DerefMut for WorkerCacheGuard<'_, '_> {
 /// the two lists chunk for chunk.
 pub(super) fn run_chunk(jobs: &mut [EntityJob], ctx: &PassContext<'_>) -> (Vec<MeshData>, Vec<crate::element::StyleSource>) {
     use rayon::prelude::*;
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(cache) = &ctx.cut_cache {
+        return super::scheduling::cut_group_tasks(jobs, cache, |job| run_job(job, ctx))
+            .into_iter()
+            .flatten()
+            .map(|produced| (produced.mesh, produced.style))
+            .unzip();
+    }
     super::scheduling::element_tasks(jobs)
         .map(|job| run_job(job, ctx))
         .flatten_iter()

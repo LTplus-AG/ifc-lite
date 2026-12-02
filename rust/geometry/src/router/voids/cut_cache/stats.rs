@@ -21,18 +21,18 @@ pub struct CutCacheStats {
     /// malformed record), cut afresh. Only hosts whose coarse key at least
     /// two others share are checked that far, so this undercounts.
     pub unkeyed_hosts: u64,
-    /// Representative cuts computed and published.
+    /// Representative cut attempts.
     pub computed: u64,
-    /// Representative cuts computed privately (re-entry or wait timeout).
+    /// Representative cuts computed privately. Retained for API compatibility; always zero.
     pub computed_privately: u64,
     /// Copies served by moving the representative's cut.
     pub served: u64,
-    /// Representatives served their own cut computed by another job.
+    /// Representative cache hits on repeated calls.
     pub representative_served: u64,
     /// Copies cut afresh because the move was refused (not rigid, unpaired
     /// item ids, textures, far from the RTC origin, other router settings).
     pub declined: u64,
-    /// Lookups that found the representative's cut failed (an error result).
+    /// Lookups that found the representative's cut was rejected for reuse.
     pub failed: u64,
 }
 
@@ -41,7 +41,6 @@ pub(super) struct Counters {
     pub(super) grouped_hosts: AtomicU64,
     pub(super) unkeyed_hosts: AtomicU64,
     pub(super) computed: AtomicU64,
-    pub(super) computed_privately: AtomicU64,
     pub(super) served: AtomicU64,
     pub(super) representative_served: AtomicU64,
     pub(super) declined: AtomicU64,
@@ -53,7 +52,6 @@ pub(super) static COUNTERS: Counters = Counters {
     grouped_hosts: AtomicU64::new(0),
     unkeyed_hosts: AtomicU64::new(0),
     computed: AtomicU64::new(0),
-    computed_privately: AtomicU64::new(0),
     served: AtomicU64::new(0),
     representative_served: AtomicU64::new(0),
     declined: AtomicU64::new(0),
@@ -96,7 +94,7 @@ pub fn take_cut_cache_stats() -> CutCacheStats {
         grouped_hosts: take(&c.grouped_hosts),
         unkeyed_hosts: take(&c.unkeyed_hosts),
         computed: take(&c.computed),
-        computed_privately: take(&c.computed_privately),
+        computed_privately: 0,
         served: take(&c.served),
         representative_served: take(&c.representative_served),
         declined: take(&c.declined),

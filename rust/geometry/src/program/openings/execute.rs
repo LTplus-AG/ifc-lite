@@ -89,6 +89,11 @@ impl Execution {
         self.push(Effect::Rect(*stats));
     }
 
+    pub(crate) fn record_incomplete_cut(&self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.push(Effect::IncompleteCut);
+    }
+
     pub(crate) fn record_void_consumed_host(&self, id: u32) {
         self.push(Effect::Consumed(id));
     }
@@ -119,6 +124,11 @@ pub(crate) struct NumericalOutcome {
 }
 
 impl NumericalOutcome {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn complete_cut(&self) -> bool {
+        self.result.is_ok() && self.effects.complete_cut()
+    }
+
     /// Accept the geometry and publish once. A stop reached by the cut keeps
     /// only its kernel failures; an unwind publishes what was reached, then
     /// resumes the original panic payload.
@@ -156,6 +166,9 @@ pub(crate) fn execute(
     let (result, telemetry) = crate::telemetry_transaction::capture(|| {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let had_triangles = mesh.triangle_count() > 0;
+            if !had_triangles || context.is_noop() {
+                execution.record_incomplete_cut();
+            }
             let measure = (context.rect_opening_count() > 0)
                 .then(|| CutMeasure::new(&mesh));
             let cut = execution.apply_void_context(mesh, context, id);

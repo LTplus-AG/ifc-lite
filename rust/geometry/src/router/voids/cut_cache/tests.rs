@@ -456,6 +456,8 @@ fn bounded_execution_does_not_use_the_cut_cache() {
         assert!(router.cached_cut::<Vec<Mesh>>(&rep, &mut decoder, &void_index).is_none(), "the representative");
     });
     assert!(empty(), "the bounded call left the cell empty");
+    assert!(router.cached_cut::<Vec<Mesh>>(&copy, &mut decoder, &void_index).is_none(), "copy cannot publish");
+    assert!(router.cached_cut::<Vec<Mesh>>(&rep, &mut decoder, &void_index).is_some(), "representative publishes");
     assert!(router.cached_cut::<Vec<Mesh>>(&copy, &mut decoder, &void_index).is_some(), "unbounded, cached");
     account.scope(|| {
         assert!(router.cached_cut::<Vec<Mesh>>(&copy, &mut decoder, &void_index).is_none(), "a copy");

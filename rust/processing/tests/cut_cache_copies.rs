@@ -260,3 +260,73 @@ fn a_pair_of_copies_is_cut_separately() {
         }
     }
 }
+
+/// #12313: each plate has the usual hole plus a second opening whose shape
+/// cannot be meshed. The result is a successful return carrying a partial cut.
+#[test]
+fn partially_cut_plates_keep_each_copys_geometry_and_diagnostics() {
+    let _switch = SWITCH.lock().unwrap_or_else(|e| e.into_inner());
+    let mut partial = String::new();
+    for base in [100, 200, 300] {
+        use std::fmt::Write;
+        let id = |offset: u32| base + offset;
+        writeln!(partial,
+            "#{}=IFCSHAPEREPRESENTATION(#5,'Body','Point',(#1));
+#{}=IFCPRODUCTDEFINITIONSHAPE($,$,(#{}));
+#{}=IFCOPENINGELEMENT('00000000000000000U{base:04}',$,'Unmeshable',$,$,#{},#{},$,.OPENING.);
+#{}=IFCRELVOIDSELEMENT('00000000000000000R{:04}',$,$,$,#{},#{});",
+            id(20), id(21), id(20), id(22), id(13), id(21), id(23), id(23), id(10), id(22),
+        ).unwrap();
+    }
+    let model = model().replace("ENDSEC;\nEND-ISO-10303-21;", &format!("{partial}ENDSEC;\nEND-ISO-10303-21;"));
+    let request = ProcessingRequest::full_pass().quality(TessellationQuality::Low);
+    let _ = take_cut_cache_stats();
+    cut_cache_set_enabled_override(Some(false));
+    let off = process(model.as_bytes(), &request, &mut ());
+    cut_cache_set_enabled_override(Some(true));
+    let on = process(model.as_bytes(), &request, &mut ());
+    let stats = take_cut_cache_stats();
+    cut_cache_set_enabled_override(None);
+
+    assert_eq!(off.meshes.iter().filter(|mesh| PLATES.contains(&mesh.express_id)).count(), PLATES.len());
+    assert_eq!(on.meshes.len(), off.meshes.len());
+    let diagnostics = off.stats.geometry_diagnostics.as_ref().expect("the fresh cuts report diagnostics");
+    assert_eq!(diagnostics.hosts_with_openings, 3);
+    assert!(diagnostics.total_unsupported_items >= 3, "the second openings cannot be meshed");
+    assert_eq!(
+        serde_json::to_value(off.stats.geometry_diagnostics).unwrap(),
+        serde_json::to_value(on.stats.geometry_diagnostics).unwrap(),
+        "cache mode must preserve the diagnostics of each partial cut",
+    );
+    for (fresh, cached) in off.meshes.iter().zip(&on.meshes) {
+        if PLATES.contains(&fresh.express_id) {
+            let volume = area_volume(std::slice::from_ref(fresh)).1;
+            assert!((volume - 0.116).abs() < 1e-4, "the first opening was cut: {volume}");
+        }
+        assert_eq!(
+            (fresh.express_id, &fresh.positions, &fresh.normals, &fresh.indices, fresh.origin),
+            (cached.express_id, &cached.positions, &cached.normals, &cached.indices, cached.origin)
+        );
+    }
+    assert_eq!((stats.groups, stats.served, stats.failed), (1, 0, 2), "{stats:?}");
+}
+
+/// #12313: an engulfing opening removes every plate and the cache preserves
+/// that consumed-host result through the native pipeline's uncut fallback.
+#[test]
+fn a_successful_empty_cut_is_reused() {
+    let _switch = SWITCH.lock().unwrap_or_else(|e| e.into_inner());
+    let model = model()
+        .replace("((0.5,0.,-0.5))", "((0.,0.,-0.5))")
+        .replace("(.AREA.,$,$,0.2,0.1)", "(.AREA.,$,$,4.,2.)");
+    let _ = take_cut_cache_stats();
+    let off = meshes(model.as_bytes(), false);
+    let on = meshes(model.as_bytes(), true);
+    let stats = take_cut_cache_stats();
+    cut_cache_set_enabled_override(None);
+    for id in PLATES {
+        assert!(!off.contains_key(&id) && !on.contains_key(&id), "#{id}: consumed plates stay empty");
+    }
+    // Both native void gateways see the consumed result, and each serves two copies.
+    assert_eq!((stats.groups, stats.computed, stats.served), (1, 2, 4), "{stats:?}");
+}

@@ -12,7 +12,7 @@
 import { writeFile } from 'node:fs/promises';
 import { loadIfcFile } from '../loader.js';
 import { getFlag, hasFlag, fatal, printJson, positionals } from '../output.js';
-import { exportToStep, analyzeConversionLoss, type IfcSchemaVersion } from '@ifc-lite/export';
+import { StepExporter, analyzeConversionLoss, type IfcSchemaVersion } from '@ifc-lite/export';
 
 const VALID_SCHEMAS = ['IFC2X3', 'IFC4', 'IFC4X3', 'IFC5'];
 
@@ -57,16 +57,21 @@ export async function convertCommand(args: string[]): Promise<void> {
     );
   }
 
-  const content = exportToStep(store, { schema: targetSchemaVersion });
+  // `exportToStep` returns only the string, so the exporter's `stats.warnings`
+  // (a value it kept or left unset because the target schema has none) would be
+  // dropped; `anonymize` and `merge` print theirs, and so does this.
+  const result = new StepExporter(store).export({ schema: targetSchemaVersion });
+  const content = result.content;
+  const warnings = result.stats.warnings;
 
-  await writeFile(outPath, content, 'utf-8');
+  await writeFile(outPath, content);
 
   if (jsonOutput) {
     printJson({
       file: outPath,
       sourceSchema,
       targetSchema: targetSchemaVersion,
-      fileSize: Buffer.byteLength(content, 'utf-8'),
+      fileSize: content.byteLength,
       lossReport: lossReport.entries.map((e) => ({
         type: e.sourceType,
         targetType: e.targetType,
@@ -76,8 +81,10 @@ export async function convertCommand(args: string[]): Promise<void> {
         droppedAttributes: e.droppedAttributes,
         recordGroups: e.recordGroups,
       })),
+      warnings,
     });
   } else {
     process.stderr.write(`Converted to ${outPath} (${targetSchemaVersion})\n`);
+    for (const warning of warnings) process.stderr.write(`Warning: ${warning}\n`);
   }
 }

@@ -26,11 +26,10 @@
 
 import { stagingPrefix } from '../core/plan.js';
 import { parsePolicy } from '../core/policy.js';
-import type { Command, DoMemory, JobState, Millis, PrState, QueuePolicy, RunState, RunStatus, World } from '../core/world.js';
+import type { Command, DoMemory, Millis, PrState, QueuePolicy, World } from '../core/world.js';
 import type { GitHubClient } from './client.js';
 import type { RepoRef } from './commit-message.js';
 import { GitHubApiError } from './errors.js';
-import { readJobExcerpt } from './job-logs.js';
 import {
   CONTEXTS_PAGE_QUERY,
   buildWorldQuery,
@@ -44,6 +43,7 @@ import {
   type RawPr,
   type RawWorldPage,
 } from './read-world-query.js';
+import { readRuns } from './read-runs.js';
 
 export const POLICY_PATH = '.github/queue-bot.yml';
 
@@ -283,118 +283,6 @@ async function canWrite(client: GitHubClient, api: string, login: string): Promi
 async function listQueueRefs(client: GitHubClient, api: string, prefix: string): Promise<World['queueRefs']> {
   const refs = await client.paginate<{ ref: string; object: { sha: string } }>(`${api}/git/matching-refs/heads/${prefix}`, {}, 5);
   return refs.map((r) => ({ name: r.ref.replace(/^refs\/heads\//, ''), sha: r.object.sha }));
-}
-
-interface RawRun {
-  id: number;
-  head_sha: string;
-  head_branch: string | null;
-  run_attempt?: number;
-  status: string | null;
-}
-
-interface RawJob {
-  id?: number;
-  name: string;
-  status: string;
-  conclusion: string | null;
-  html_url?: string | null;
-  steps?: Array<{ name: string; conclusion: string | null }>;
-}
-
-function runStatus(s: string | null): RunStatus {
-  return s === 'completed' || s === 'in_progress' ? s : 'queued';
-}
-
-const CONCLUSIONS = new Set(['success', 'failure', 'cancelled', 'timed_out', 'skipped', 'neutral']);
-
-function toJob(j: RawJob): JobState {
-  const failedStep = j.steps?.find((s) => s.conclusion === 'failure')?.name;
-  const job: JobState = {
-    name: j.name,
-    status: runStatus(j.status),
-    conclusion: j.conclusion !== null && CONCLUSIONS.has(j.conclusion) ? (j.conclusion as JobState['conclusion']) : j.conclusion === null ? null : 'failure',
-  };
-  if (failedStep) job.failedStep = failedStep;
-  if (j.html_url) job.url = j.html_url;
-  return job;
-}
-
-/** Log excerpts fetched per tick at most: one batch fails at a time, and a log can be large. */
-const MAX_EXCERPTS = 3;
-const FAILED = new Set(['failure', 'timed_out']);
-
-/**
- * Runs and jobs for each batch tip under test, with a log excerpt for the
- * first few failed jobs. Failed jobs the queue requires get excerpts first:
- * `classify()` decides the failure policy (rerun, breaker, eject) from them,
- * and a non-required job's log is only context.
- */
-async function readRuns(client: GitHubClient, api: string, memory: DoMemory, required: readonly string[]): Promise<RunState[]> {
-  const out: RunState[] = [];
-  let excerpts = 0;
-  for (const b of memory.batches) {
-    if (b.status !== 'testing' || b.refSha === null) continue;
-    const res = await client.get<{ workflow_runs: RawRun[] }>(`${api}/actions/runs`, { query: { head_sha: b.refSha, per_page: 50 } });
-    for (const run of res.data.workflow_runs) {
-      if (run.head_branch !== null && run.head_branch !== b.ref) continue;
-      const jobs = await readJobs(client, api, run.id);
-      out.push({
-        runId: run.id,
-        headSha: run.head_sha,
-        ref: run.head_branch ?? b.ref,
-        attempt: run.run_attempt ?? 1,
-        // A run whose job list could not be read in full is not evaluated: still running, no jobs.
-        status: jobs === null ? 'in_progress' : runStatus(run.status),
-        jobs: await withExcerpts(jobs ?? [], required, () => excerpts < MAX_EXCERPTS, async (id) => {
-          excerpts++;
-          return readJobExcerpt(client, api, id);
-        }),
-      });
-    }
-  }
-  return out;
-}
-
-/** Job pages read per run (100 jobs each); ifc-lite's largest workflow has about 60 jobs. */
-export const MAX_JOB_PAGES = 5;
-
-/**
- * Every job of a run's latest attempt, or null when the list could not be read
- * in full: a required job (or its red duplicate) past the pages read would
- * otherwise be missing or hidden behind a green one.
- */
-async function readJobs(client: GitHubClient, api: string, runId: number): Promise<RawJob[] | null> {
-  const jobs: RawJob[] = [];
-  for (let page = 1; page <= MAX_JOB_PAGES; page++) {
-    const res = await client.get<{ total_count?: number; jobs: RawJob[] }>(`${api}/actions/runs/${runId}/jobs`, {
-      query: { filter: 'latest', per_page: 100, page },
-    });
-    jobs.push(...res.data.jobs);
-    const total = res.data.total_count;
-    if (res.data.jobs.length < 100 || (total !== undefined && jobs.length >= total)) return jobs;
-  }
-  return null;
-}
-
-/** Maps raw jobs in order; failed jobs get an excerpt while `canRead()` allows, required ones first. */
-async function withExcerpts(
-  raws: readonly RawJob[],
-  required: readonly string[],
-  canRead: () => boolean,
-  read: (jobId: number) => Promise<string | undefined>,
-): Promise<JobState[]> {
-  const jobs = raws.map(toJob);
-  const failed = raws
-    .map((raw, i) => ({ raw, i }))
-    .filter(({ raw }) => raw.id !== undefined && raw.conclusion !== null && FAILED.has(raw.conclusion));
-  failed.sort((a, b) => Number(!required.includes(a.raw.name)) - Number(!required.includes(b.raw.name)) || a.i - b.i);
-  for (const { raw, i } of failed) {
-    if (!canRead() || raw.id === undefined) break;
-    const excerpt = await read(raw.id);
-    if (excerpt !== undefined) jobs[i].logExcerpt = excerpt;
-  }
-  return jobs;
 }
 
 async function readVariable(client: GitHubClient, api: string, name: string): Promise<string | null> {

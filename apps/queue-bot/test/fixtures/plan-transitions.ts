@@ -414,6 +414,20 @@ export const PLAN_FIXTURES: PlanFixture[] = [
     excludes: ['mergeEntry', 'eject', 'deleteRef'],
   },
   {
+    name: 'a pending signal on a later entry does not hold the merge of the first',
+    world: () =>
+      world({
+        prs: [p1, pr(2, { checks: { CLA: 'success', 'PR review signal': 'pending', 'PR viewer selection': 'success' } })],
+        runs: [greenRun(b1.refSha ?? '')],
+        memory: testing((m) => {
+          admitted(m, p2);
+          m.batches[0].entries.push({ pr: 2, headSha: p2.headSha, tree: 'tree-b-0001-2', merged: false });
+        }),
+      }),
+    includes: [{ kind: 'mergeEntry', pr: 1 }],
+    excludes: ['eject', 'deleteRef'],
+  },
+  {
     name: 'risk:high added to an admitted PR at the same head asks admit_high_risk again',
     world: () =>
       world({

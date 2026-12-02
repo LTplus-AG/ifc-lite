@@ -102,8 +102,8 @@ export function evaluateBatches(ctx: PlanContext): BatchMemory[] {
     }
 
     let invalid = false;
-    // A required signal still pending on an unmerged entry holds its merge (but never ejects).
-    let notYet: string | null = null;
+    // A required signal still pending on an entry holds that entry's merge (but never ejects).
+    const notYet = new Map<number, string>();
     for (const e of b.entries) {
       if (e.merged) continue;
       const pr = ctx.prs.get(e.pr);
@@ -126,7 +126,7 @@ export function evaluateBatches(ctx: PlanContext): BatchMemory[] {
         eject(ctx, e.pr, e.headSha, 'not-ready', r.reason);
       } else if (!r.ready && r.rule !== 'mergeable') {
         // Mergeability recomputing is GitHub's own state, not a signal: the tested tree is what lands.
-        notYet ??= r.reason;
+        notYet.set(e.pr, r.reason);
       }
     }
     if (invalid) {
@@ -165,8 +165,9 @@ export function evaluateBatches(ctx: PlanContext): BatchMemory[] {
       // Only a safety pause stops a merge; a manual pause lets green batches land in order.
       if (result.state === 'passed' && !prev && !mem.pause.safety) {
         const next = b.entries.find((e) => !e.merged);
-        if (next && notYet !== null) {
-          ctx.notes.set(next.pr, `Passed on ${b.ref}; waiting to merge: ${notYet}`);
+        const wait = next && notYet.get(next.pr);
+        if (next && wait) {
+          ctx.notes.set(next.pr, `Passed on ${b.ref}; waiting to merge: ${wait}`);
         } else if (next && next.tree !== null) {
           ctx.mutate({ kind: 'mergeEntry', batchId: b.id, pr: next.pr, headSha: next.headSha, expectTree: next.tree });
           ctx.notes.set(next.pr, `Merging from ${b.ref}`);

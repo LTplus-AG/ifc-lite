@@ -6,10 +6,8 @@
  * The queue bot's data model. `World` is everything one tick knows; `plan`
  * turns it into `Action`s. Nothing in `src/core` performs I/O: the GitHub
  * module builds a `World`, the runtime applies the actions and records their
- * outcomes in `DoMemory` through the reducers in `memory.ts`.
- *
- * Shape follows the build plan (WS-C). Refinements are listed in the
- * package README under "Data model changes".
+ * outcomes in `DoMemory` through the reducers in `memory.ts`. Shape follows
+ * the build plan (WS-C); refinements: package README, "Data model changes".
  */
 
 import type { QueuePolicy } from './policy.js';

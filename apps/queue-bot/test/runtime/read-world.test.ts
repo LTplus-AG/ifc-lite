@@ -6,7 +6,8 @@ import { describe, expect, it } from 'vitest';
 
 import { emptyMemory } from '../../src/core/world.js';
 import { readiness } from '../../src/core/readiness.js';
-import { MAX_CONTEXT_PAGES, MAX_JOB_PAGES, PolicyUnavailableError, readWorld } from '../../src/github/read-world.js';
+import { MAX_JOB_PAGES } from '../../src/github/read-runs.js';
+import { MAX_CONTEXT_PAGES, PolicyUnavailableError, readWorld } from '../../src/github/read-world.js';
 import type { RawContexts } from '../../src/github/read-world-query.js';
 import { POLICY } from '../helpers.js';
 import { API, REPO, harness, sha, type RecordedRequest } from '../github/fake-github.js';

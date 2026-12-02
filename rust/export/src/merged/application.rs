@@ -16,12 +16,12 @@ use super::plan::{ModelIndex, ModelPlan};
 use ifc_lite_core::parser::StepRecord;
 
 /// Final ids of the applications written so far, by version + full name + identifier.
-pub(super) type WrittenApplications = HashMap<[String; 3], u32>;
+pub(super) type WrittenApplications = HashMap<[Vec<u8>; 3], u32>;
 
-fn application_key(line: &[u8]) -> Option<[String; 3]> {
+fn application_key(line: &[u8]) -> Option<[Vec<u8>; 3]> {
     // An unreadable attribute is no basis for calling two records one application.
     let record = StepRecord::parse(line)?;
-    let attr = |n| record.attr(n).map(|a| String::from_utf8_lossy(a).into_owned());
+    let attr = |n| record.attr(n).map(<[u8]>::to_vec); // raw bytes: a lossy decode would equate two Latin-1 spellings
     Some([attr(1)?, attr(2)?, attr(3)?])
 }
 
@@ -35,7 +35,7 @@ pub(super) fn unify_applications(
     plan: &mut ModelPlan,
     written: &mut WrittenApplications,
 ) {
-    let mut own: HashMap<[String; 3], u32> = HashMap::new();
+    let mut own = WrittenApplications::new();
     for &id in &index.order {
         if index.type_of.get(&id).is_none_or(|t| t != "IFCAPPLICATION")
             || !included.contains(&id)

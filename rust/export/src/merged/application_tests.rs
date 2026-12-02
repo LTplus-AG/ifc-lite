@@ -81,10 +81,12 @@ fn a_repeat_inside_one_file_is_left_alone() {
     let twin = format!("#9=IFCAPPLICATION(#6,{SKETCHUP});\n");
     let out = merge(&[file("a", SKETCHUP, "BIM-Tools", &twin)], &[]);
     assert_eq!(lines(&out, "IFCAPPLICATION").len(), 2);
+    assert_no_dangling(&out);
     // A later file's repeat follows the first of the two.
     let out = merge(&[file("a", SKETCHUP, "BIM-Tools", &twin), file("b", SKETCHUP, "BIM-Tools", "")], &[]);
     assert_eq!(lines(&out, "IFCAPPLICATION").len(), 2);
     assert!(lines(&out, "IFCOWNERHISTORY").iter().all(|h| h.contains(",#5,")), "{out}");
+    assert_no_dangling(&out);
 }
 
 #[test]
@@ -110,4 +112,5 @@ fn applications_whose_identifying_attributes_cannot_be_read_are_not_unified() {
     let stub = "'5.3.3','IFC manager for sketchup'";
     let out = merge(&[file("a", stub, "BIM-Tools", ""), file("b", stub, "BIM-Tools", "")], &[]);
     assert_eq!(lines(&out, "IFCAPPLICATION").len(), 2);
+    assert_no_dangling(&out);
 }

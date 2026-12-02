@@ -280,11 +280,12 @@ fn describe(mesh: &MeshData) -> String {
         mesh.geometry_item_id, mesh.triangle_count(), min[0], min[1], min[2], max[0], max[1], max[2], area, volume)
 }
 
-/// Per group: how far each copy, cache on, is from its representative (what
-/// moving the cut preserves: triangle count and surface area), and how far
-/// the copies' fresh cuts spread among themselves (what the uncached path
-/// does by position alone). A copy the cache declined was cut afresh, so it
-/// is counted here too; the run's stats say how many were served.
+/// Per group: how far each member, cache on, is from its representative's
+/// fresh cut (what moving the cut preserves: triangle count and surface area),
+/// and how far the members' fresh cuts spread among themselves (what the
+/// uncached path does by position alone). Members are the representative,
+/// served copies and copies the cache declined and cut afresh; the run's stats
+/// say how many were served.
 fn group_report(groups: &[Vec<u32>], elements: &[Element]) {
     let by_id: std::collections::HashMap<u32, &Element> = elements.iter().map(|e| (e.express_id, e)).collect();
     let (mut moved_max, mut moved_tris, mut worst) = (0.0f64, 0usize, 0u32);
@@ -298,16 +299,13 @@ fn group_report(groups: &[Vec<u32>], elements: &[Element]) {
             lo = lo.min(e.area_off);
             hi = hi.max(e.area_off);
             tris.insert(e.triangles_off);
-            if *id == group[0] {
-                continue;
-            }
             let moved = (e.area_on - rep.area_off).abs() / scale;
             if moved > moved_max {
                 (moved_max, worst) = (moved, *id);
             }
             if e.triangles_on != rep.triangles_off {
                 moved_tris += 1;
-                println!("  copy #{id} has {} triangles, its representative #{} {}", e.triangles_on, group[0],
+                println!("  member #{id} has {} triangles, its representative #{} {}", e.triangles_on, group[0],
                     rep.triangles_off);
             }
         }
@@ -315,6 +313,6 @@ fn group_report(groups: &[Vec<u32>], elements: &[Element]) {
         tri_groups += usize::from(tris.len() > 1);
         spread_max = spread_max.max((hi - lo) / scale);
     }
-    println!("  groups: {}; copies (served or cut afresh) vs their representative: triangle count differs {moved_tris},         max relative area difference {moved_max:.3e} (#{worst})", groups.len());
+    println!("  groups: {}; members (served or not) vs their representative: triangle count differs {moved_tris},         max relative area difference {moved_max:.3e} (#{worst})", groups.len());
     println!("  fresh cuts within a group: max relative area spread {spread_max:.3e}, groups over 1e-4: {spread_groups},         groups with more than one triangle count: {tri_groups}");
 }

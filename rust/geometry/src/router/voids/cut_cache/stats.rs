@@ -28,7 +28,7 @@ pub struct CutCacheStats {
     /// Representatives served their own cut computed by another job.
     pub representative_served: u64,
     /// Copies cut afresh because the move was refused (not rigid, unpaired
-    /// item ids, textures, far from the RTC origin).
+    /// item ids, textures, far from the RTC origin, other router settings).
     pub declined: u64,
     /// Lookups that found the representative's cut failed (an error result).
     pub failed: u64,

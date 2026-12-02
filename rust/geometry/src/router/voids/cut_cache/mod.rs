@@ -88,8 +88,8 @@ struct Computed<T> {
     shape: Option<u32>,
     /// The cut emptied the host: copies are consumed too.
     consumed: bool,
-    /// The cut has a vertex far from the RTC origin (`map::is_far`): copies
-    /// are cut afresh rather than handed its rounding.
+    /// The cut ran in the RTC frame with a vertex far from its origin
+    /// (`map::is_far`): copies are cut afresh rather than handed its rounding.
     far: bool,
     /// The router settings the cut was computed under.
     frame: Frame,
@@ -104,6 +104,7 @@ struct Frame {
     quality: crate::TessellationQuality,
     local_frame: bool,
     skip_small_cuts: bool,
+    unit_scale: f64,
 }
 
 enum State<T> {
@@ -283,6 +284,7 @@ impl GeometryRouter {
             quality: self.tessellation_quality(),
             local_frame: self.local_frame_enabled(),
             skip_small_cuts: self.skip_small_cuts(),
+            unit_scale: self.unit_scale(),
         }
     }
 
@@ -303,7 +305,9 @@ impl GeometryRouter {
                 None
             }
             Acquire::Ready(computed) if computed.frame != self.cut_frame() => {
-                count(&COUNTERS.declined);
+                if !is_rep {
+                    count(&COUNTERS.declined);
+                }
                 None
             }
             Acquire::Ready(computed) if is_rep => {
@@ -344,7 +348,8 @@ impl GeometryRouter {
     fn capture<T: CutOutput>(&self, result: &Result<T>, rep: &DecodedEntity, decoder: &mut EntityDecoder)
         -> Option<Arc<Computed<T>>> {
         let output = result.as_ref().ok()?.clone();
-        let far = output.meshes().any(map::is_far);
+        // Under the local frame the void path cuts in the host's own frame.
+        let far = !self.local_frame_enabled() && output.meshes().any(map::is_far);
         let placement = self.resolve_object_placement(rep, decoder).ok().filter(|p| p.is_placed())?;
         Some(Arc::new(Computed {
             output,

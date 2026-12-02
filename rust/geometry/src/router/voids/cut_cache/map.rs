@@ -16,11 +16,13 @@
 //! same snap `transform_mesh_world` gives a fresh origin, and its positions
 //! relative to that.
 //!
-//! The void path cuts in the RTC frame, so a representative's cut carries the
-//! f32 rounding of where it sits, however its output is stored. Moved to a copy
-//! nearer the RTC origin that rounding would show (~1 mm at 36 km), so a
-//! representative with a vertex at least [`LARGE_MAPPED_ORIGIN_M`] out
-//! ([`is_far`]) is not moved: its copies are cut afresh.
+//! Outside the local frame the void path cuts in the RTC frame, so a
+//! representative's cut carries the f32 rounding of where it sits (f32 spacing
+//! is ~4 mm at 36 km; a six-plate model measured 0.9 mm per vertex), however
+//! its output is stored. Moved to a copy nearer the RTC origin that rounding
+//! would show, so a representative with a vertex 1 km
+//! ([`LARGE_MAPPED_ORIGIN_M`]) or more out ([`is_far`]) is not moved: its
+//! copies are cut afresh.
 
 use crate::kernel::mesh_bridge::SNAP_GRID;
 use crate::math::{mat4, tol};

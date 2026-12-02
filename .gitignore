@@ -24,6 +24,7 @@ rustc-ice-*.txt
 site/
 docs/api/generated/
 apps/landing/.venv-docs/
+apps/landing/dist/
 
 # Rust compiled binaries in tests
 tests/test_geometry

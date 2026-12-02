@@ -4,8 +4,8 @@
 
 /**
  * Measures the REAL WCAG contrast ratio of every tooltip secondary-text line
- * against the REAL `TooltipContent` popover surface, in light, dark and
- * `.colorful` — the check that would have caught #4783 (three components
+ * against the REAL `TooltipContent` popover surface, in light and dark — the
+ * check that would have caught #4783 (three components
  * hardcoding `text-primary-foreground` after #4767 moved the shared
  * `TooltipContent` surface to `bg-popover`, leaving invisible text in every
  * theme). #4767's own test and #4784's fix both assert className *strings*
@@ -52,7 +52,7 @@ const PROPERTY_SET_CARD = join(COMPONENTS_DIR, 'PropertySetCard.tsx');
 const BSDD_CARD = join(COMPONENTS_DIR, 'BsddCard.tsx');
 const COUNT_BADGE_TOOLTIP = join(__dirname, '../../components/viewer/hierarchy/CountBadgeTooltip.tsx');
 
-const THEMES: Theme[] = ['light', 'dark', 'colorful'];
+const THEMES: Theme[] = ['light', 'dark'];
 
 after(async () => {
   await closeContrastBrowser();

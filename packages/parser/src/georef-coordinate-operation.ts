@@ -130,26 +130,74 @@ export function wellKnownTextFor(
 }
 
 /**
+ * Degrees per unit of a free-text plane-angle unit label (an
+ * `ePSet_GeographicCRS.AngleUnit`), folded to its letters; `undefined` for a
+ * label this reader does not know, so the angles are refused, not guessed.
+ */
+export function planeAngleLabelToDegrees(label: string): number | undefined {
+  // ASCII letters only, then upper case: the Rust twin's fold, so no label resolves in one and not the other.
+  switch (label.replace(/[^A-Za-z]/g, '').toUpperCase()) {
+    case 'DEGREE': case 'DEGREES': return 1;
+    case 'RADIAN': case 'RADIANS': return DEGREES_PER_RADIAN;
+    case 'GRAD': case 'GRADS': case 'GON': return 0.9;
+    default: return undefined;
+  }
+}
+
+/** What a rigid operation is read against. */
+export interface RigidTarget {
+  geographic: boolean;
+  /** Degrees per plane-angle unit; `undefined` when it cannot be resolved. */
+  angleUnitToDegrees?: number;
+}
+
+/**
  * Read one `IfcRigidOperation` — [0] SourceCRS, [1] TargetCRS,
  * [2] FirstCoordinate, [3] SecondCoordinate, [4] Height? — or refuse it.
+ * See {@link readRigidTranslation}.
+ */
+export function extractRigidOperation(entity: IfcEntity, target: RigidTarget): MapConversion | null {
+  return readRigidTranslation(
+    entity.attributes[2],
+    entity.attributes[3],
+    entity.attributes[4],
+    target,
+    {
+      id: entity.expressId,
+      sourceCRS: getReference(entity.attributes[0]) || 0,
+      targetCRS: getReference(entity.attributes[1]) || 0,
+    },
+    `IfcRigidOperation #${entity.expressId}`,
+  );
+}
+
+/**
+ * A rigid operation's coordinates — from an `IfcRigidOperation` or an
+ * `ePSet_RigidOperation` — as a `MapConversion`, or `null` (refused). Twin of
+ * `apply_rigid_translation` in rust/core/src/georef_operation.rs.
  *
- * Length measures translate map coordinates (first = easting, second =
- * northing). Plane-angle measures are only meaningful against an
+ * `first`/`second` are typed measures (`['IFCLENGTHMEASURE', v]`), `height`
+ * a bare length. Length measures translate map coordinates (first = easting,
+ * second = northing). Plane-angle measures are only meaningful against an
  * `IfcGeographicCRS` and translate (lambda, phi) = (longitude, latitude);
  * `angleUnitToDegrees` converts them, and they are refused when it is unknown
  * rather than read in a guessed unit.
  */
-export function extractRigidOperation(
-  entity: IfcEntity,
-  target: { geographic: boolean; angleUnitToDegrees?: number },
+export function readRigidTranslation(
+  firstCoordinate: unknown,
+  secondCoordinate: unknown,
+  height: unknown,
+  target: RigidTarget,
+  ids: Pick<MapConversion, 'id' | 'sourceCRS' | 'targetCRS'>,
+  label: string,
 ): MapConversion | null {
   const refuse = (why: string): null => {
-    console.warn(`[georef-extractor] IfcRigidOperation #${entity.expressId} ${why}; refusing the coordinate operation.`);
+    console.warn(`[georef-extractor] ${label} ${why}; refusing the coordinate operation.`);
     return null;
   };
-  const first = typedMeasure(entity.attributes[2]);
-  const second = typedMeasure(entity.attributes[3]);
-  if (first === 'unrepresentable' || second === 'unrepresentable' || isUnrepresentableNumericValue(entity.attributes[4])) {
+  const first = typedMeasure(firstCoordinate);
+  const second = typedMeasure(secondCoordinate);
+  if (first === 'unrepresentable' || second === 'unrepresentable' || isUnrepresentableNumericValue(height)) {
     return refuse('has a coordinate outside the IEEE-754 double range');
   }
   if (!first || !second) return refuse('has no typed FirstCoordinate/SecondCoordinate');
@@ -170,13 +218,11 @@ export function extractRigidOperation(
   }
 
   return {
-    id: entity.expressId,
+    ...ids,
     operation: 'rigidOperation',
-    sourceCRS: getReference(entity.attributes[0]) || 0,
-    targetCRS: getReference(entity.attributes[1]) || 0,
     eastings,
     northings,
-    orthogonalHeight: getNumber(entity.attributes[4]) ?? 0,
+    orthogonalHeight: getNumber(height) ?? 0,
     xAxisAbscissa: 1,
     xAxisOrdinate: 0,
     scale: 1,

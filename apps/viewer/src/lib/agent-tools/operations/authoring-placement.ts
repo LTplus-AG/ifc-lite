@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { JSONSchemaType } from 'ajv';
+import { extractGeoreferencingOnDemand } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
 import { operation, emptySchema, pointSchema, type OperationContext } from './contract';
 import { assertToolActive } from '../cancellation';
@@ -66,7 +67,8 @@ export const placementOperations = [
   } as unknown as JSONSchemaType<GeorefEditInput>, async (i, c) => {
     const [{ getEffectiveGeoreference, supportsStandardGeoreferencing }, { isReadOnlyCoordinateOperation }] = await Promise.all([import('@/lib/geo/effective-georef'), import('@/components/viewer/properties/georef-notices')]); assertToolActive(c);
     const effective = getEffectiveGeoreference(c.model.store, useViewerStore.getState().models.get(c.model.id)?.geometryResult?.coordinateInfo, useViewerStore.getState().georefMutations.get(c.model.id));
-    if (!supportsStandardGeoreferencing(c.model.store.schemaVersion, effective) || isReadOnlyCoordinateOperation(effective)) throw unavailable('The native panel treats this coordinate operation or schema as read-only.');
+    // Read-only by the file's own reading, as the panel judges it: the merged one drops `operation` once edited.
+    if (!supportsStandardGeoreferencing(c.model.store.schemaVersion, effective) || isReadOnlyCoordinateOperation(extractGeoreferencingOnDemand(c.model.store))) throw unavailable('The native panel treats this coordinate operation or schema as read-only.');
     const value = effective?.[i.entity];
     const allowed = i.entity === 'mapConversion' ? ['eastings', 'northings', 'orthogonalHeight', 'xAxisAbscissa', 'xAxisOrdinate', 'scale', 'factorX', 'factorY', 'factorZ'] : ['name', 'description', 'geodeticDatum', 'verticalDatum', 'mapProjection', 'mapZone', 'mapUnit'];
     for (const field of i.fields) {

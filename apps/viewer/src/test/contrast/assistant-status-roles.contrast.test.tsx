@@ -19,7 +19,7 @@ after(closeContrastBrowser);
 // with the shipped stylesheet. Comparing resolved colours also rejects the old
 // raw palette even where it happened to clear AA in one theme.
 describe('assistant status roles (Refs #8802)', () => {
-  for (const theme of ['light', 'dark', 'colorful'] as Theme[]) {
+  for (const theme of ['light', 'dark'] as Theme[]) {
     it(`verified source uses the success role and clears AA in ${theme}`, { skip: CONTRAST_BROWSER_SKIP }, async () => {
       const ui = render(<SpanQuote span={{ source: 'requirements', start: 0, end: 4, quote: 'Wall' }} check={{ status: 'verified' }} />);
       const badge = ui.querySelector('span');

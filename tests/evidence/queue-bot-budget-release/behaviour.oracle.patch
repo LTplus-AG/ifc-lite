@@ -1,0 +1,13 @@
+diff --git b/apps/queue-bot/src/core/plan-commands.ts a/apps/queue-bot/src/core/plan-commands.ts
+index f8825d1821..5e1f7b0526 100644
+--- b/apps/queue-bot/src/core/plan-commands.ts
++++ a/apps/queue-bot/src/core/plan-commands.ts
+@@ -79,7 +79,7 @@ function run(ctx: PlanContext, cmd: Command, c: QueueCommand, grokRun: string |
+       const g = grokMem(ctx);
+       const key = String(pr.number);
+       if (g.budgetHolds[key]) {
+-        if (false) return `#${pr.number} is on a Grok Bot budget hold; only a comment without the Grok Bot marker can release it.`;
++        if (grokRun !== null) return `#${pr.number} is on a Grok Bot budget hold; only a comment without the Grok Bot marker can release it.`;
+         delete g.budgetHolds[key];
+         g.budgetAcks[key] = world.now;
+       }

@@ -33,7 +33,7 @@ import type { CommandContext } from '../types.js';
 import { STAIR_PLACE } from './stair-place.js';
 import { RAILING_PLACE } from './railing-place.js';
 import type { StairPlaceGesture } from './stair-place-geometry.js';
-import type { RailingPlaceGesture } from './railing-place-geometry.js';
+import { MAX_RAILING_SEGMENT, pathOf, type RailingPlaceGesture } from './railing-place-geometry.js';
 import { resetStairRailingSettings } from './stair-railing-settings.js';
 
 const at = (x: number, y: number, winner: SnapCandidate | null = null): SnapResult => ({ local: [x, y], winner, guides: [], locked: false });
@@ -337,6 +337,46 @@ describe('railing.place (#6232 D1)', () => {
     const view = live().view;
     const location = point(view, deref(view, deref(view, view.getNewEntity(placement[0])!.attributes[5]).attributes[1]).attributes[0]);
     assert.equal(location[2], 0, 'a face is not a target to sit on');
+  });
+
+  it('a rubber band longer than MAX_RAILING_SEGMENT is not drawn or placed', () => {
+    useViewerStore.getState().startCommand('railing.place');
+    click(0, 0);
+    move(MAX_RAILING_SEGMENT + 1, 0);
+    assert.equal(pathOf(gesture<RailingPlaceGesture>()).length, 1, 'the rubber band stops');
+    assert.equal(RAILING_PLACE.ghost!(gesture<RailingPlaceGesture>(), ctx()).length, 0);
+    click(MAX_RAILING_SEGMENT + 1, 0);
+    assert.equal(gesture<RailingPlaceGesture>().chain.length, 1, 'the click does not place it');
+    move(10, 0);
+    assert.equal(pathOf(gesture<RailingPlaceGesture>()).length, 2, 'a shorter band still draws');
+  });
+
+  it('Finish leaves a free cursor off the railing and keeps a typed length', () => {
+    useViewerStore.getState().startCommand('railing.place');
+    click(0, 0);
+    move(4, 0);
+    let bar = render(<CommandBarContent tier={0} />);
+    let finish = [...bar.querySelectorAll('button')].find((b) => b.textContent === 'Finish') as HTMLButtonElement;
+    assert.equal(finish.disabled, true, 'one point and a free cursor is not a railing');
+    cleanup();
+
+    click(4, 0);
+    move(4, 3);
+    bar = render(<CommandBarContent tier={0} />);
+    finish = [...bar.querySelectorAll('button')].find((b) => b.textContent === 'Finish') as HTMLButtonElement;
+    act(() => { finish.click(); });
+    assert.deepEqual(railPath(created('IFCRAILING')[0]).map((p) => p.map((v) => round(v))), [[0, 0, 0.975], [4, 0, 0.975]]);
+    cleanup();
+
+    useViewerStore.getState().startCommand('railing.place');
+    click(0, 0);
+    move(0, 5);
+    type(RAILING_PLACE, 'length', 2);
+    bar = render(<CommandBarContent tier={0} />);
+    finish = [...bar.querySelectorAll('button')].find((b) => b.textContent === 'Finish') as HTMLButtonElement;
+    assert.equal(finish.disabled, false, 'a typed length is an end');
+    act(() => { finish.click(); });
+    assert.deepEqual(railPath(created('IFCRAILING')[1]).map((p) => p.map((v) => round(v))), [[0, 0, 0.975], [0, 2, 0.975]]);
   });
 });
 

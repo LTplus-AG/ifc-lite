@@ -32,6 +32,8 @@ export const initRailingGesture = (): RailingPlaceGesture => ({
 
 /** Segments shorter than this are not placed (metres): a double-click's second click must not add one. */
 export const MIN_RAILING_SEGMENT = 0.05;
+/** The rubber band stops at this length (metres): a longer segment is not drawn or placed. */
+export const MAX_RAILING_SEGMENT = 9999;
 
 /** Mesh targets whose height means something: a corner, an edge or its middle, not a face under the cursor. */
 const SURFACE_KINDS: ReadonlySet<SnapCandidate['kind']> = new Set(['endpoint', 'vertex', 'midpoint', 'edge']);
@@ -66,7 +68,8 @@ function levels(rises: readonly (number | null)[]): number[] {
 export function pathOf(g: RailingPlaceGesture): Vec3[] {
   const last = g.chain[g.chain.length - 1];
   const end = endPoint(g);
-  const grows = last && end && dist(last, end) >= MIN_RAILING_SEGMENT;
+  const span = last && end ? dist(last, end) : 0;
+  const grows = span >= MIN_RAILING_SEGMENT && span <= MAX_RAILING_SEGMENT;
   const heights = levels(grows ? [...g.rise, g.cursorRise] : g.rise);
   const points = grows ? [...g.chain, end] : g.chain;
   return points.map((p, i) => [p[0], p[1], heights[i]] as Vec3);

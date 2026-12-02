@@ -176,12 +176,12 @@ test('QUEUE_REF_CI on: a queue/** push is a batch, cancels only its own ref, and
   // late-changeset base is the entries ahead (`--queue-ref`), as on a queue PR.
   const late = steps.find((s) => s.name === 'Refuse a release commit that still carries changesets');
   const queueCase = late.run.slice(late.run.indexOf('push:refs/heads/queue/*)'), late.run.indexOf('push:*)'));
-  assert.ok(queueCase.includes('CONTEXT=merge') && queueCase.includes('QUEUE=(--queue-ref "${REF#refs/heads/}" --queue-head "${SHA}")'), queueCase);
+  assert.ok(queueCase.includes('CONTEXT=merge') && queueCase.includes(`QUEUE=(--queue-ref "\${REF#refs/heads/}" --queue-head "\${SHA}")`), queueCase);
   assert.ok(late.run.indexOf('push:refs/heads/queue/*)') < late.run.indexOf('push:*)'), 'the queue case precedes the landed-push case');
-  assert.equal(late.env.SHA, '${{ github.sha }}');
-  assert.ok(late.run.includes('if [ "${CONTEXT}" = push ]'), late.run);
+  assert.equal(late.env.SHA, `\${{ github.sha }}`);
+  assert.ok(late.run.includes(`if [ "\${CONTEXT}" = push ]`), late.run);
   const guards = steps.find((s) => s.name?.startsWith('Check publish guards'));
-  assert.ok(guards.run.includes('[[ "${REF}" != refs/heads/queue/* ]]'), guards.run);
+  assert.ok(guards.run.includes(`[[ "\${REF}" != refs/heads/queue/* ]]`), guards.run);
   // Trust: every reader of queue-push evidence gets the App login, and nothing else sets it.
   const loginSteps = Object.values(wf.jobs).flatMap((j) => j.steps ?? []).filter((s) => s.env && 'QUEUE_BOT_LOGIN' in s.env);
   assert.deepEqual(loginSteps.map((s) => s.run.trim()).sort(), [

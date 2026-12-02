@@ -95,7 +95,11 @@ function withoutRerunsInFlight(ctx: PlanContext, b: BatchMemory, result: FailedR
   // green) and the batch waits for the rerun instead of acting on stale results.
   const pendingUnlessPassed = (j: JobState): JobState =>
     j.status === 'completed' && isPassing(j.conclusion) ? j : { name: j.name, status: 'in_progress', conclusion: null };
-  const runs = ctx.world.runs.map((r) => (inFlight.has(`${r.runId}#${r.attempt}`) ? { ...r, jobs: r.jobs.map(pendingUnlessPassed) } : r));
+  // The run itself reads as running too: its rerun is in flight, and a job with
+  // no result in a completed run would otherwise count as finished.
+  const runs = ctx.world.runs.map((r) =>
+    inFlight.has(`${r.runId}#${r.attempt}`) ? { ...r, status: 'in_progress' as const, jobs: r.jobs.map(pendingUnlessPassed) } : r,
+  );
   const rest = evaluateRuns(b.refSha ?? '', runs, ctx.policy.queueRef.requiredChecks);
   return rest.state === 'failed' ? rest : null;
 }

@@ -92,11 +92,8 @@ function probedFile(path: string, name: string, probe: FileProbe): File {
 }
 
 /**
- * Counts `new SharedArrayBuffer(n)` without allocating: a caller that reaches
- * this stub has already lost the contract, and a truthful 256 MiB allocation
- * would just make the failing run expensive. The stub hands back a real
- * zero-length SAB so the caller's `new Uint8Array(sab)` still works and the
- * failure surfaces as this counter rather than a TypeError from the harness.
+ * Records all shared-buffer requests and avoids allocating file-sized buffers.
+ * Smaller buffers retain their requested size for Atomics handshakes.
  */
 function withCountedSharedArrayBuffer<T>(sizes: number[], body: () => Promise<T>): Promise<T> {
   // Only FILE-SIZED allocations are the defect. The IFCX pipeline legitimately
@@ -107,7 +104,7 @@ function withCountedSharedArrayBuffer<T>(sizes: number[], body: () => Promise<T>
   const real = holder.SharedArrayBuffer as SharedArrayBufferConstructor;
   holder.SharedArrayBuffer = function CountingSharedArrayBuffer(byteLength: number): SharedArrayBuffer {
     sizes.push(byteLength);
-    return new real(0);
+    return new real(byteLength >= 1024 * 1024 ? 0 : byteLength);
   } as unknown as SharedArrayBufferConstructor;
   return body().finally(() => {
     holder.SharedArrayBuffer = real;

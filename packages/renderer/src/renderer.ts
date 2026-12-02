@@ -219,6 +219,7 @@ import { XRayAlpha, XRayEpochTracker, type AlphaBatchLike } from './xray-alpha.j
 import { PartialBatchRequests } from './partial-batch-requests.js';
 import { uploadIndividualMesh, type IndividualMeshFrame } from './individual-mesh-upload.js';
 import type { PointCloudRenderer, PointCloudAssetHandle, ResolvedPointCloudRenderOptions } from './pointcloud/point-cloud-renderer.js';
+import { rasterColorAttachments, RASTER_HDR_FORMAT, RasterResolve } from './raster-resolve.js';
 import { pointCloudSupport, pointCloudsUnavailableError } from './point-cloud-support.js';
 import {
     appendPointCloudChunk as appendPointCloudChunkImpl,
@@ -277,6 +278,8 @@ export class Renderer {
     // Ambient occlusion, separation lines and eye-dome lighting (post-pass-chain.ts),
     // created on the first rendered frame.
     private postPasses: PostPassChain | null = null;
+    private rasterResolve: RasterResolve | null = null;
+    private readonly rasterHdr: boolean;
     /** GPU copies of the hovered entity for the hover outline (#5390); see hover-mesh-cache.ts. */
     private readonly hoverMeshes = new HoverMeshCache();
     private readonly hoverBatches = new HoverBatches();
@@ -543,7 +546,8 @@ export class Renderer {
     private readonly pickSources = new PickSourceRevision(); // point clouds and source curves in getPickGeometryRevision() (#9029, #9030)
     private _sectionFrameInput: SectionFrameInput | null = null; // what the last frame resolved the section planes from
 
-    constructor(canvas: HTMLCanvasElement) {
+    constructor(canvas: HTMLCanvasElement, { rasterHdr = false }: { rasterHdr?: boolean } = {}) {
+        this.rasterHdr = rasterHdr;
         this.canvas = canvas; this.canvasCssSize = new CanvasCssSize(canvas);
         this.device = new WebGPUDevice();
         this.camera = new Camera();
@@ -658,7 +662,10 @@ export class Renderer {
             this.canvas.height = height;
         }
 
-        this.pipeline = new RenderPipeline(this.device, width, height);
+        const canvasFormat = this.device.getFormat();
+        const sceneFormat = this.rasterHdr ? RASTER_HDR_FORMAT : canvasFormat;
+        this.pipeline = new RenderPipeline(this.device, width, height, sceneFormat);
+        this.rasterResolve = this.rasterHdr ? new RasterResolve(this.device.getDevice(), canvasFormat) : null;
         // Re-apply any theme set before this (re)creation, or set by a prior
         // init() before a device-loss re-init, so it isn't lost (#5484).
         this.pipeline.selectionColorUniform.update(this.overlayTheme.selection);
@@ -667,14 +674,14 @@ export class Renderer {
         this.depthProbe?.destroy(); this.depthProbe = FrameDepthProbe.forPipeline(this.device.getDevice(), this.pipeline);
         this.overlays.init(
             this.device.getDevice(),
-            this.device.getFormat(),
+            sceneFormat,
             this.pipeline.getSampleCount(),
         );
-        this.referenceImages.init(this.device.getDevice(), this.device.getFormat(), this.pipeline.getSampleCount());
+        this.referenceImages.init(this.device.getDevice(), sceneFormat, this.pipeline.getSampleCount());
         // Null under `@ifc-lite/renderer/core`, which ships no point-cloud pipeline.
         this.pointCloudRenderer = pointCloudSupport()?.createPointCloudRenderer(
             this.device.getDevice(),
-            this.device.getFormat(),
+            sceneFormat,
             'depth24plus-stencil8',
             this.pipeline.getSampleCount(),
             this.pointCloudNextHandleId,
@@ -1470,7 +1477,7 @@ export class Renderer {
      */
     getFrameStats(): FrameStats | null { return this._lastFrameStats; }
     /** Screen-sized render targets currently allocated, by owner (render-target-bytes.ts). */
-    getRenderTargetBytes(): RenderTargetBytes { return renderTargetBytes({ main: this.pipeline?.renderTargets(), picker: this.picker?.renderTargets(),
+    getRenderTargetBytes(): RenderTargetBytes { return renderTargetBytes({ main: [...(this.pipeline?.renderTargets() ?? []), this.rasterResolve?.texture ?? null], picker: this.picker?.renderTargets(),
         post: this.postPasses?.renderTargets(), shadowResolution: this.shadowPass?.getResolution() ?? null }); }
 
     /**
@@ -1800,7 +1807,9 @@ export class Renderer {
                 : { r: 0.1, g: 0.1, b: 0.1, a: 1 };
 
             colorCapture = beginRendererColorFrameCapture(this, currentTexture, this.canvas.width, this.canvas.height, this.device.getFormat());
-            const textureView = currentTexture.createView();
+            const canvasView = currentTexture.createView();
+            const sceneColorView = this.rasterResolve?.sceneView(this.canvas.width, this.canvas.height) ?? canvasView;
+            const sceneFormat = this.rasterResolve ? RASTER_HDR_FORMAT : this.device.getFormat();
             const objectIdView = this.pipeline.getObjectIdTextureView();
 
             // Separate meshes into opaque and transparent
@@ -2112,23 +2121,8 @@ export class Renderer {
             const splatFrame = this.gaussianLayer.frameReady(); // #8564: the Gaussian pass after this one loads colour and resolves MSAA
             const glass = splatFrame ? this.gaussianLayer.glassRecorder(this.pipeline.visibility) : null; // holds transparent IFC for the nearest-glass split
             if (instancePool && colourCull && (!orthoPre || shadowsThisFrame)) instancePool.cull(encoder, colourCull, renderPassTimestampWrites(encoder, 'instance-cull')); // (again, after the shadow view)
-            const colorAttachments: GPURenderPassColorAttachment[] = [
-                {
-                    // If MSAA enabled: render to multisample texture, resolve to swap chain
-                    // If MSAA disabled: render directly to swap chain
-                    view: useMSAA ? msaaView : textureView,
-                    resolveTarget: useMSAA && !splatFrame ? textureView : undefined,
-                    loadOp: 'clear' as const,
-                    clearValue: clearColor,
-                    storeOp: (useMSAA && !splatFrame ? 'discard' : 'store') as GPUStoreOp,
-                },
-            ];
-            colorAttachments.push({
-                view: objectIdView,
-                loadOp: 'clear' as const,
-                clearValue: { r: 0, g: 0, b: 0, a: 0 },
-                storeOp: (needsObjectIdPass ? 'store' : 'discard') as GPUStoreOp,
-            });
+            const colorAttachments = rasterColorAttachments(sceneColorView, useMSAA ? msaaView : null,
+                splatFrame, clearColor, objectIdView, needsObjectIdPass);
 
             let pass = this.pipeline.visibility.begin(encoder, {
                 timestampWrites: renderPassTimestampWrites(encoder, 'main'),
@@ -2163,7 +2157,7 @@ export class Renderer {
             if (environment.skyEnabled) {
                 if (!this.skyPass) {
                     this.skyPass = new SkyPass(device, {
-                        colorFormat: this.device.getFormat(),
+                        colorFormat: sceneFormat,
                         objectIdFormat: 'rgba8unorm',
                         depthFormat: this.pipeline.getDepthFormat(),
                         sampleCount: this.pipeline.getSampleCount(),
@@ -2856,7 +2850,7 @@ export class Renderer {
 
             if (glass && pass !== mainPass) { pass = mainPass; glass.end(mainPass); }
             pass.end();
-            if (splatFrame) this.gaussianLayer.encode({ encoder, colorView: useMSAA ? msaaView : textureView, resolveTarget: useMSAA ? textureView : undefined, depthView: this.pipeline.getDepthTextureView(), depthFormat: this.pipeline.getDepthFormat(), colorFormat: this.device.getFormat(), sampleCount: this.pipeline.getSampleCount(), width: this.canvas.width, height: this.canvas.height, frame: relativeToEyeFrame, clip: { sectionPlane: this._activePickSection, extraPlanes: this._activePickExtraPlanes, clipBox: this._activePickClipBox },
+            if (splatFrame) this.gaussianLayer.encode({ encoder, colorView: useMSAA ? msaaView : sceneColorView, resolveTarget: useMSAA ? sceneColorView : undefined, depthView: this.pipeline.getDepthTextureView(), depthFormat: this.pipeline.getDepthFormat(), colorFormat: sceneFormat, sampleCount: this.pipeline.getSampleCount(), width: this.canvas.width, height: this.canvas.height, frame: relativeToEyeFrame, clip: { sectionPlane: this._activePickSection, extraPlanes: this._activePickExtraPlanes, clipBox: this._activePickClipBox },
                 recorder: glass, objectIdView, objectIdStore: needsObjectIdPass ? 'store' : 'discard', visibility: this.pipeline.visibility, initialBindGroups: [[1, this.pipeline.getEnvironmentBindGroup()], [2, emptyBindGroup(device)], [3, sectionExclusions(device).bindGroup]] });
 
             // Selection/hover outline input (#5390): built from the meshes the
@@ -2883,9 +2877,10 @@ export class Renderer {
             });
             // Created lazily like the sky/shadow passes; each pass inside is too.
             this.postPasses ??= new PostPassChain(this.device, this.pipeline.getSampleCount(), this.pipeline.getBindGroupLayout());
+            this.rasterResolve?.encode(encoder, canvasView);
             this.postPasses.encode({
                 encoder,
-                targetView: textureView,
+                targetView: canvasView,
                 width: this.canvas.width,
                 height: this.canvas.height,
                 // Depth-only: depth24plus-stencil8 cannot be sampled as texture_depth_* with aspect 'all'.
@@ -3546,6 +3541,8 @@ export class Renderer {
 
         this.postPasses?.destroy();
         this.postPasses = null;
+        this.rasterResolve?.destroy();
+        this.rasterResolve = null;
         this.hoverMeshes.release(); this.hoverBatches.clear();
         this.skyPass?.destroy();
         this.skyPass = null;

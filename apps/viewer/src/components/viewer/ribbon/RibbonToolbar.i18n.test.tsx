@@ -53,10 +53,6 @@ const NOT_RENDERED_IN_THIS_STATE: RibbonKey[] = [
   'ribbon.file.shareTooltip',
   'ribbon.file.roomTooltip',
   'ribbon.file.roomNotJoinedTooltip',
-  'ribbon.view.renderBlockedSection', // refusal toasts only appear when starting Render on an unsupported view
-  'ribbon.view.renderBlockedLensShift',
-  'ribbon.view.renderBlockedWorld',
-  'ribbon.view.renderBlockedEmpty',
   'ribbon.view.worldShowTooltip', // Cesium is enabled
   'ribbon.view.moveGeorefStopTooltip', // not in placement mode
   'ribbon.view.structural.bothTooltip', // no model: the unavailable reason replaces each structural tooltip
@@ -160,19 +156,25 @@ describe('RibbonToolbar localization (#4785)', () => {
     assert.equal(panel.getAttribute('aria-labelledby'), tabs[2].id);
   });
 
-  it('puts each key translation on the control that showed its English, on every tab', () => {
+  it('puts each key translation on the control that showed its English, on every tab', async () => {
     const container = render(<RibbonToolbar />);
     registerLocale('ribbon-pseudo', PSEUDO);
     const english = new Map<RibbonTabId, Map<string, string>>();
     for (const tab of TABS) {
-      showTab(container, tab);
+      await act(async () => {
+        showTab(container, tab);
+        if (tab === 'view') await import('./tabs/ViewTab');
+      });
       english.set(tab, readableSlots(container));
     }
 
     act(() => setLocale('ribbon-pseudo'));
     const covered = new Set<RibbonKey>();
     for (const tab of TABS) {
-      showTab(container, tab);
+      await act(async () => {
+        showTab(container, tab);
+        if (tab === 'view') await import('./tabs/ViewTab');
+      });
       const before = english.get(tab) ?? new Map<string, string>();
       const after = readableSlots(container);
       assert.equal(after.size, before.size, `${tab}: same readable slots in both locales`);

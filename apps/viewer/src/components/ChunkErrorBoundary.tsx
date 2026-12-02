@@ -55,6 +55,7 @@ const CHUNK_LABEL_KEYS = {
   'Lists panel': 'lists.panel.title',
   'Extensions panel': 'extensionsFlavors.extensionsPanel.heading',
   'Command palette': 'commandPalette.ariaLabel',
+  'View tab': 'ribbon.tab.view',
   'Bulk Property Editor': 'bulkPropertyEditor.title',
   'Data Connector': 'dataConnector.dialogTitle',
   'Compare models': 'comparePanel.panel.title',

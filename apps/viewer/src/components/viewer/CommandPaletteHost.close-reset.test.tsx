@@ -23,6 +23,7 @@ import { CommandPaletteHost } from './CommandPaletteHost';
 const initial = useViewerStore.getState();
 afterEach(async () => {
   cleanup();
+  document.getElementById('palette-exit-animation')?.remove();
   resetAgentBridgeStateForTests();
   useViewerStore.setState(initial);
   await advance(0);
@@ -38,14 +39,19 @@ test('#12305 CommandPaletteHost clears the cold query on the commit that closes 
       <CommandPaletteHost open={open} onOpenChange={setOpen} />
     </BimReactContext.Provider>;
   }
-  // The search box of the cold-load dialog; Radix keeps it mounted for the closing commit.
+  // Happy DOM doesn't load the viewer CSS. Give Radix an exit animation so
+  // a stale cold dialog would still be visible on the closing commit.
+  const animation = document.createElement('style');
+  animation.id = 'palette-exit-animation';
+  animation.textContent = '[data-state="closed"] { animation-name: palette-exit; }';
+  document.head.appendChild(animation);
   const searchText = () => document.querySelector<HTMLInputElement>('input[type="search"]')?.value ?? null;
   const ui = renderCommits(<Harness />, searchText);
   const cold = document.querySelector<HTMLInputElement>('input[type="search"]');
   assert.ok(cold, 'the cold-load dialog is up synchronously');
   typeInto(cold, 'stale cold query');
   act(() => cold.dispatchEvent(new window.Event('compositionstart', { bubbles: true })));
-  await advance(50);
+  await act(async () => { await import('./CommandPalette'); });
   assert.equal(searchText(), 'stale cold query', 'the composing cold input keeps the typed text');
-  assert.equal(ui.during(() => changeOpen(false))[0], '', 'the first commit after closing already shows the cleared query');
+  assert.equal(ui.during(() => changeOpen(false))[0], null, 'the loaded palette replaces the composing cold input on the closing commit');
 });

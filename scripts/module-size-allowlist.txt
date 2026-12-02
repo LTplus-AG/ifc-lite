@@ -78,7 +78,7 @@
    517 apps/viewer/src/components/viewer/properties/GeoreferencingPanel.tsx
    777 apps/viewer/src/components/viewer/properties/LocationMap.tsx
    417 apps/viewer/src/components/viewer/properties/MaterialTotalsPanel.tsx
-   510 apps/viewer/src/components/viewer/properties/TaskEditCard.tsx
+   457 apps/viewer/src/components/viewer/properties/TaskEditCard.tsx
   1823 apps/viewer/src/components/viewer/PropertiesPanel.tsx
    577 apps/viewer/src/components/viewer/PropertyEditor.tsx
    533 apps/viewer/src/components/viewer/schedule/AnimationSettingsPopover.tsx
@@ -207,7 +207,7 @@
    425 packages/ifcx/src/federated-composition.ts
    693 packages/ifcx/src/index.ts
    749 packages/lists/src/engine.ts
-   413 packages/mcp/src/server.ts
+   408 packages/mcp/src/server.ts
    470 packages/mcp/src/tools/layer-review.ts
    648 packages/mcp/src/tools/query.ts
    694 packages/mcp/src/tools/viewer.ts

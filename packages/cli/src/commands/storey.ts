@@ -16,6 +16,7 @@ import { StepExporter } from '@ifc-lite/export';
 import type { StoreyDeleteMode, StoreyLevelEdit, StoreySummary } from '@ifc-lite/create';
 import { createHeadlessContext } from '../loader.js';
 import { fatal, hasFlag, printJson } from '../output.js';
+import { checkOutFlag } from '../out-flag-commands.js';
 
 type Schema = 'IFC2X3' | 'IFC4' | 'IFC4X3' | 'IFC5';
 
@@ -108,6 +109,8 @@ export async function storeyCommand(args: string[]): Promise<void> {
   // Set on every run (a test or a long-lived caller may run several).
   jsonFailure = json ? (message) => printJson({ action, refusals: [{ message }] }) : null;
   const dryRun = hasFlag(args, '--dry-run');
+  const outProblem = checkOutFlag(args);
+  if (outProblem) refuse(outProblem);
   const out = flagValue(args, '--out');
   const { bim, store, backend } = await createHeadlessContext(filePath!);
   // The CLI's headless backend holds one model under its fixed id.

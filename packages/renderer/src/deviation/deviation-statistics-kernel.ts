@@ -20,6 +20,7 @@
  */
 
 import type { DeviationHistogram, DeviationHistogramRange } from './deviation-statistics.js';
+import { yieldToTask } from '@ifc-lite/data/yield';
 
 const ABS_MASK = 0x7fffffff;
 /** |d| bit patterns at or above this are ±Infinity or NaN. */
@@ -45,31 +46,12 @@ export function runPhases(length: number, phases: readonly Phase[]): void {
 }
 
 /**
- * Yield through a MessageChannel task, not `scheduler.yield()`: that
- * continuation runs ahead of already-queued normal tasks, React renders
- * included, so a loop yielding through it still starves the UI (the same
- * reasoning as the IDS validator's yield).
- */
-function yieldToEventLoop(): Promise<void> {
-    return new Promise<void>((resolve) => {
-        const channel = new MessageChannel();
-        channel.port1.onmessage = () => {
-            // An open port keeps a Node process alive.
-            channel.port1.close();
-            channel.port2.close();
-            resolve();
-        };
-        channel.port2.postMessage(null);
-    });
-}
-
-/**
  * Run the phases in slices of at most ~{@link SLICE_BUDGET_MS} ms. Always
  * yields once before starting, so the caller's task (a click, a render)
  * finishes first and an abort raised in it is seen before any work.
  */
 export async function runPhasesSliced(length: number, phases: readonly Phase[], signal?: AbortSignal): Promise<void> {
-    await yieldToEventLoop();
+    await yieldToTask();
     signal?.throwIfAborted();
     let sliceStart = performance.now();
     for (const phase of phases) {
@@ -78,7 +60,7 @@ export async function runPhasesSliced(length: number, phases: readonly Phase[], 
             phase.scan(start, end);
             start = end;
             if (performance.now() - sliceStart >= SLICE_BUDGET_MS) {
-                await yieldToEventLoop();
+                await yieldToTask();
                 signal?.throwIfAborted();
                 sliceStart = performance.now();
             }

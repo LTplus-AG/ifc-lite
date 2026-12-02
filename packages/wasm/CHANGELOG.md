@@ -1,5 +1,61 @@
 # @ifc-lite/wasm
 
+## 14.1.1
+
+### Patch Changes
+
+- [#11971](https://github.com/LTplus-AG/ifc-lite/pull/11971) [`fd38ecf`](https://github.com/LTplus-AG/ifc-lite/commit/fd38ecf0965f47b7e4e388e66597674aa6f5fd97) Thanks [@louistrue](https://github.com/louistrue)! - Geometry and colour now follow the IFC definitions in several places where they did not:
+  
+  - `IfcSweptDiskSolid` corners get a half-angle mitre, so bars and pipes keep their full section on both legs instead of tapering towards each bend. Near-reversals (rebar hooks and stirrups) are skipped or capped locally.
+  - A style on the `FirstOperand` of an `IfcBooleanResult` / `IfcBooleanClippingResult` colours the result. Clipped Revit walls and beams show their authored colour instead of the material or type default.
+  - Body selection follows the representation identifier: `Body` wins, `Body-FallBack` is used when there is no usable `Body`, and `Clearance`, `Box` and `Reference` are never drawn as body. `AdvancedSurface`, `SurfaceOrSolidModel` and `SectionedSurface` representations are drawn.
+  - Raw-coordinate opening cutters (B-reps, face sets, surface models) are applied far from the origin in the native pass, with the local frame on or off.
+  - Curved B-spline faces are trimmed to their bounds, faces on `IfcSurfaceOfLinearExtrusion` are meshed on the surface, and `IfcCurveBoundedPlane`, `IfcRectangularTrimmedSurface` and `IfcCurveBoundedSurface` body items are drawn.
+  
+  Mesh output changes for models that use these constructs.
+  
+  Rust: `TypeGeometryPlan::retain_decodable_products` keeps its signature and behaviour; the new `retain_decodable_body_products` also narrows each type's maps to Body.
+
+## 14.1.0
+
+### Minor Changes
+
+- [#12097](https://github.com/LTplus-AG/ifc-lite/pull/12097) [`f5813dd`](https://github.com/LTplus-AG/ifc-lite/commit/f5813ddc520d451ac9f8bf55d586ae4c6826fd8b) Thanks [@louistrue](https://github.com/louistrue)! - Rust crates (`ifc-lite-processing`), additive. `Features::model_structure` (off by default) makes `process` emit `ProcessingSink::on_model_structure(ModelStructure)` once before the first batch: every `IfcBuildingStorey` as `BuildingStorey` (name, authored `Elevation` and resolved placement Z, both in metres) and the `IfcRelAssociatesMaterial` rows of `DataModel::materials` (layer sets included, thickness in metres), read from the pass's own scan instead of a second read of the file. `unwrap_ifczip(bytes, max_bytes)` accepts `.ifcZIP` input with the TypeScript loader's single-model rule and a bounded decompressed size, and passes other bytes through; it is on by default as the `ifczip` feature, native targets only. The crate docs include a worked example (native, default features): storeys, georeferencing and material layers from the pass, grids from one symbolic walk in the meshes' frame. The `@ifc-lite/wasm` minor carries the crates' minor release (the release derives crate versions from the npm versions plus the Rust major offset); its JavaScript API does not change.
+
+- [#12087](https://github.com/LTplus-AG/ifc-lite/pull/12087) [`7ed3cef`](https://github.com/LTplus-AG/ifc-lite/commit/7ed3cef12e318236109543c00a69cd791cc4684e) Thanks [@louistrue](https://github.com/louistrue)! - Structural analysis members mesh from their own attributes. An
+  `IfcStructuralCurveMember` is a 10 cm square tube along its edge (0.1 m at any
+  length unit, was 0.2 file units wide and flat), its sides facing the member's
+  local y and z with z from `Axis`. IFC2X3 members, which have no `Axis`, take
+  their placement's Z (its X when vertical). An `IfcStructuralSurfaceMember` with a
+  `Thickness` is a closed slab of that thickness centred on its face; without one
+  it stays the bare face. Direct callers of the Rust `IfcEdgeProcessor` now get
+  the capped tube instead of the flat ribbon.
+
+- [#12096](https://github.com/LTplus-AG/ifc-lite/pull/12096) [`4765d03`](https://github.com/LTplus-AG/ifc-lite/commit/4765d03cb2489488aeb7b633090b8c3c47e8cf6b) Thanks [@louistrue](https://github.com/louistrue)! - Built with wasm-bindgen 0.2.130. The glue now keeps JS values in the externref
+  table instead of a JS-side heap array, and numeric slice and `Vec` parameters
+  are typed as `Float32Array | number[]` (and the like), matching what the glue
+  already accepted. A JS exception caught by the engine, such as a throwing
+  callback, getter or iterator, no longer strands a table slot.
+  
+  The default glue now imports JS shims from `pkg/snippets/`. npm installs
+  already ship that directory. If you self-host by copying files, serve
+  `snippets/` next to `ifc-lite.js`, or the glue fails to load.
+  
+  The parameter widening is the only API change (types derived with
+  `Parameters<...>` see the wider union), and at runtime only invalid input
+  behaves differently, freeing the arguments already copied.
+
+### Patch Changes
+
+- [#12080](https://github.com/LTplus-AG/ifc-lite/pull/12080) [`282fc7d`](https://github.com/LTplus-AG/ifc-lite/commit/282fc7da4fd238969c25b5b39791d1495432c242) Thanks [@louistrue](https://github.com/louistrue)! - Files declaring an IFC 4.4 draft schema (`IFC4X4_DEV_*`, `IFC4X4_PREVIEW_*`)
+  now read as IFC4X3, the family 4.4 extends, instead of IFC4. TS and Rust share
+  the rule and its parity vectors. The parser reports a `schema:` diagnostic for
+  such files (a warning in the CLI), and re-export without conversion keeps the
+  original `FILE_SCHEMA` token. An IDS `ifcVersion` spelled that way maps the
+  same way. `schemaFromIdentifier` is now exported from `@ifc-lite/parser`.
+
+- [#12120](https://github.com/LTplus-AG/ifc-lite/pull/12120) [`b2cf69d`](https://github.com/LTplus-AG/ifc-lite/commit/b2cf69d832a8ee2d4bc2b138d979d4ab031a4953) Thanks [@louistrue](https://github.com/louistrue)! - Retained-engine THIRD_PARTY_NOTICES now name usd-brep 1.0.2 (9701dd0) and carry its updated upstream notices.
+
 ## 14.0.1
 
 ### Patch Changes

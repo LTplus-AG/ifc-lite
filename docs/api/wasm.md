@@ -816,6 +816,7 @@ bash scripts/build-wasm.sh
 # packages/wasm/pkg/ifc-lite.js
 # packages/wasm/pkg/ifc-lite_bg.wasm
 # packages/wasm/pkg/ifc-lite.d.ts
+# packages/wasm/pkg/snippets/   (imported by ifc-lite.js; deploy it too, see packages/wasm/README.md)
 ```
 
 ### Bundles
@@ -831,11 +832,12 @@ does not build the `bundler`, `nodejs` or `no-modules` targets.
 | Retained browser executor (`@ifc-lite/wasm/retained`) | `packages/wasm/pkg-retained/` | `BUILD_RETAINED=1` |
 | Diff (`@ifc-lite/wasm/diff`) | `packages/wasm/pkg-diff/` | Always (separate crate `rust/diff-wasm`) |
 | Rhino scene (`@ifc-lite/wasm/rhino`) | `packages/wasm/pkg-rhino/` | Always (separate crate `rust/rhino-wasm`) |
+| GeoParquet (`@ifc-lite/wasm/geoparquet`) | `packages/wasm/pkg-geoparquet/` | Always (separate crate `rust/geoparquet-wasm`) |
 
 The published `@ifc-lite/wasm/retained` subpath ships only the loader
 (`retained.js`) and its types, not the engine. Build `pkg-retained` with
-`BUILD_RETAINED=1 scripts/build-wasm.sh`, deploy its `ifc-lite.js` and
-`ifc-lite_bg.wasm` with your app, and pass that URL to
+`BUILD_RETAINED=1 scripts/build-wasm.sh`, deploy its `ifc-lite.js`,
+`ifc-lite_bg.wasm` and `snippets/` with your app, and pass that URL to
 `loadRetainedEngine({ moduleUrl })`.
 
 

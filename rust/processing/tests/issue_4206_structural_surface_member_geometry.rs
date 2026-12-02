@@ -4,7 +4,8 @@
 
 //! Fixture regression for #4206: schema-prescribed `IfcFaceSurface` reference
 //! topology on `IfcStructuralSurfaceMember` must survive routing, triangulate
-//! its hole, and receive the normal placement/unit transforms.
+//! its hole, receive the normal placement/unit transforms, and become a slab
+//! of the member's `Thickness`.
 
 use ifc_lite_processing::process_geometry;
 
@@ -55,7 +56,7 @@ fn structural_surface_member_meshes_face_hole_in_world_metres() {
     for (got, expected) in
         [bounds(0), bounds(1), bounds(2)]
             .into_iter()
-            .zip([(1.0, 5.0), (2.0, 5.0), (3.0, 3.0)])
+            .zip([(1.0, 5.0), (2.0, 5.0), (2.9, 3.1)])
     {
         assert!(
             (got.0 - expected.0).abs() < tolerance,
@@ -67,18 +68,10 @@ fn structural_surface_member_meshes_face_hole_in_world_metres() {
         );
     }
 
-    let area: f64 = mesh
-        .indices
-        .chunks_exact(3)
-        .map(|triangle| {
-            let a = nalgebra::Point3::from(world(triangle[0]));
-            let b = nalgebra::Point3::from(world(triangle[1]));
-            let c = nalgebra::Point3::from(world(triangle[2]));
-            (b - a).cross(&(c - a)).norm() / 2.0
-        })
-        .sum();
+    // The member's Thickness (200 mm) makes the face a slab centred on it.
+    let volume = ifc_lite_testkit::mesh::signed_volume(&mesh.positions, &mesh.indices);
     assert!(
-        (area - 11.0).abs() < tolerance,
-        "4m x 3m face minus its 1m x 1m opening must have area 11m², got {area}"
+        (volume - 11.0 * 0.2).abs() < 1e-4,
+        "4m x 3m face minus its 1m x 1m opening, 0.2 m thick, must enclose 2.2 m³, got {volume}"
     );
 }

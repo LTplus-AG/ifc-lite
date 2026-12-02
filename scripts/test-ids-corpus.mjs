@@ -241,7 +241,6 @@ async function main() {
     if (verbose) {
       process.stdout.write(`[${i}/${fixtures.length}] ${pair.category}/${pair.name}…`);
     }
-    // eslint-disable-next-line no-await-in-loop
     const r = await runFixture(pair);
     results.push(r);
     if (verbose) {

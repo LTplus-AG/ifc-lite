@@ -31,14 +31,14 @@ export class RhinoSceneJs {
  * `CITYJSON_REFUSED:`. Georeferencing that cannot be resolved is not an
  * error: the document is written in local coordinates and `warnings` says why.
  */
-export function exportCityJson(content: Uint8Array, options_json: string): CityJsonExportJs;
+export function exportCityJson(content: Uint8Array | number[], options_json: string): CityJsonExportJs;
 
 /**
  * Build the shared Rhino scene; archive writing belongs to the adapter.
  * A model with no render geometry throws an `Error` whose message starts with
  * `NO_RENDER_GEOMETRY`, like the default engine's `exportUsd`.
  */
-export function exportRhinoScene(content: Uint8Array, options_json: string): RhinoSceneJs;
+export function exportRhinoScene(content: Uint8Array | number[], options_json: string): RhinoSceneJs;
 
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
 
@@ -47,12 +47,17 @@ export interface InitOutput {
     readonly __wbg_rhinoscenejs_free: (a: number, b: number) => void;
     readonly exportCityJson: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly exportRhinoScene: (a: number, b: number, c: number, d: number, e: number) => void;
-    readonly rhinoscenejs_blob: (a: number) => number;
-    readonly rhinoscenejs_manifest: (a: number) => number;
+    readonly rhinoscenejs_blob: (a: number) => any;
+    readonly rhinoscenejs_manifest: (a: number) => any;
     readonly __wbindgen_export: (a: number) => void;
+    readonly __wbindgen_export2: () => number;
+    readonly __wbindgen_externrefs: WebAssembly.Table;
     readonly __wbindgen_add_to_stack_pointer: (a: number) => number;
-    readonly __wbindgen_export2: (a: number, b: number) => number;
-    readonly __wbindgen_export3: (a: number, b: number, c: number, d: number) => number;
+    readonly __wbindgen_export3: (a: number, b: number) => number;
+    readonly __wbindgen_export4: (a: number, b: number, c: number) => void;
+    readonly __wbindgen_export5: (a: number, b: number, c: number, d: number) => number;
+    readonly __wbindgen_export6: (a: number) => void;
+    readonly __wbindgen_start: () => void;
 }
 
 export type SyncInitInput = BufferSource | WebAssembly.Module;

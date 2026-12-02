@@ -24,7 +24,7 @@
  *
  * Re-record after a deliberate change with `AXE_BASELINE_UPDATE=1`; a
  * re-record that would RAISE a row also needs `AXE_BASELINE_ALLOW_RAISE=1`,
- * the same guard as `--allow-raise` on scripts/check-jsx-a11y.mjs.
+ * the same guard as `--allow-raise` on scripts/check-lint-ratchets.mjs.
  */
 
 import AxeBuilder from '@axe-core/playwright';

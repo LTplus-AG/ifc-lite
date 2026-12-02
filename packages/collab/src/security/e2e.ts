@@ -38,7 +38,6 @@ const subtle: SubtleCrypto = (() => {
     return globalThis.crypto.subtle;
   }
   // Node before 19 needs explicit import.
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
   const nodeCrypto = (globalThis as unknown as { require?: (m: string) => unknown }).require?.(
     'node:crypto',
   ) as { webcrypto?: { subtle?: SubtleCrypto } } | undefined;

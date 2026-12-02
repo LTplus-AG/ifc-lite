@@ -3,9 +3,10 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use super::{normalize_optional_string, EntityJob, OpeningFilterMode};
+use crate::element::BooleanOperandStyles;
 use crate::style::GeometryStyleInfo;
 use ifc_lite_core::{EntityDecoder, IfcType, MAX_MAPPED_ITEM_DEPTH};
-use ifc_lite_geometry::meshed_representations;
+use ifc_lite_geometry::representation::meshed_representations_with_context;
 use ifc_lite_geometry::representation::{mapped_item_representation_id, pds_representation_ids, product_shape_id};
 use rustc_hash::FxHashMap;
 use std::collections::HashSet;
@@ -55,8 +56,9 @@ pub(super) fn apply_opening_filter(
     // IgnoreOpaque: suppress only windows/doors that have no transparent sub-parts.
     // Mesh suppression uses the colours each opening will render with (is_opaque_opening).
     // Void suppression uses IfcRelFillsElement data when available.
+    let operand_styles = BooleanOperandStyles::default();
     for (&id, job) in &filling_jobs {
-        if is_opaque_opening(job, geometry_style_index, element_material_colors, decoder) {
+        if is_opaque_opening(job, geometry_style_index, element_material_colors, &operand_styles, decoder) {
             skipped_entity_ids.insert(id);
         }
     }
@@ -98,8 +100,9 @@ pub(super) fn apply_opening_filter(
 ///
 /// Any of the following makes it NOT opaque (returns `false`):
 /// - Entity name contains "glas" (case-insensitive)
-/// - Any item style, through nested mapped items, has alpha < 1.0 or a name
-///   containing "glas"
+/// - A geometry item renders with a glass style (alpha < 1.0 or a name
+///   containing "glas"): its own, its boolean result's `FirstOperand`
+///   chain's, or, with material colours, the nearest styled mapped item's
 /// - An item without a style has a transparent associated material colour
 ///   (#407 chain) to render with
 /// - There is no material colour, an item has no style of its own, and the
@@ -114,6 +117,7 @@ fn is_opaque_opening(
     job: &EntityJob,
     styles: &FxHashMap<u32, GeometryStyleInfo>,
     material_colors: &FxHashMap<u32, Vec<[f32; 4]>>,
+    operand_styles: &BooleanOperandStyles,
     decoder: &mut EntityDecoder,
 ) -> bool {
     let Ok(entity) = decoder.decode_at(job.start, job.end) else {
@@ -142,13 +146,13 @@ fn is_opaque_opening(
         .into_iter()
         .filter_map(|repr_id| decoder.decode_by_id(repr_id).ok())
         .collect();
-    let pending: Vec<(u32, u32, Option<bool>)> = meshed_representations(&entity, &reprs)
+    let pending: Vec<(u32, u32, Option<bool>)> = meshed_representations_with_context(&entity, &reprs, decoder)
         .filter_map(|repr| repr.get_refs(3))
         .flatten()
         .map(|id| (id, 0, None))
         .collect();
     let materials = material_colors.get(&job.id).map_or(&[][..], Vec::as_slice);
-    let scan = scan_item_styles(pending, styles, !materials.is_empty(), decoder);
+    let scan = scan_item_styles(pending, styles, !materials.is_empty(), operand_styles, decoder);
     if scan.glass {
         return false;
     }
@@ -213,12 +217,14 @@ struct ItemStyles {
 /// With material colours, a leaf renders with its own style, else the nearest
 /// styled mapped item above it, else a material (`presentation_source::color`,
 /// #10698), so a mapped item's glass counts only at a leaf it wins for: an
-/// inner opaque occurrence style overrides an outer glass one. Without them
-/// the occurrence step does not run, and any glass style reached counts.
+/// inner opaque occurrence style overrides an outer glass one. Without
+/// materials a mapped item's style can only reach a bare leaf via the
+/// element fallback.
 fn scan_item_styles(
     mut pending: Vec<(u32, u32, Option<bool>)>,
     styles: &FxHashMap<u32, GeometryStyleInfo>,
     has_materials: bool,
+    operand_styles: &BooleanOperandStyles,
     decoder: &mut EntityDecoder,
 ) -> ItemStyles {
     let mut scan = ItemStyles::default();
@@ -227,14 +233,6 @@ fn scan_item_styles(
     let mut visited: FxHashMap<(u32, Option<bool>), u32> = FxHashMap::default();
     while let Some((id, depth, nearest)) = pending.pop() {
         let own_style = styles.get(&id);
-        if let Some(style) = own_style {
-            // Judged at the leaves it wins for, when occurrences can win.
-            let deferred = has_materials && is_mapped_item(id, decoder);
-            if has_glass_style(style) && !deferred {
-                scan.glass = true;
-                return scan;
-            }
-        }
         if depth > MAX_MAPPED_ITEM_DEPTH || visited.get(&(id, nearest)).is_some_and(|&seen| seen <= depth) {
             continue;
         }
@@ -244,6 +242,16 @@ fn scan_item_styles(
             continue;
         };
         if item.ifc_type != IfcType::IfcMappedItem {
+            // An unstyled boolean result renders with its nearest styled
+            // `FirstOperand` (`find_geometry_item_style_source`).
+            let own_style = own_style.or_else(|| {
+                operand_styles.source(&item, &|id| styles.contains_key(&id), decoder)
+                    .and_then(|source| styles.get(&source))
+            });
+            if own_style.is_some_and(has_glass_style) {
+                scan.glass = true;
+                return scan;
+            }
             scan.leaf = true;
             if own_style.is_none() && has_materials && nearest == Some(true) {
                 scan.glass = true;
@@ -270,10 +278,6 @@ fn scan_item_styles(
         }
     }
     scan
-}
-
-fn is_mapped_item(id: u32, decoder: &mut EntityDecoder) -> bool {
-    decoder.decode_by_id(id).is_ok_and(|item| item.ifc_type == IfcType::IfcMappedItem)
 }
 
 /// Returns `true` when a geometry style indicates a glass/transparent material.

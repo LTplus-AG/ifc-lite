@@ -23,6 +23,5 @@ import type { SceneProjector } from './projector';
 export function useWakeOnChange(projector: SceneProjector | null, dependency: string | number | null | undefined): void {
   useEffect(() => {
     projector?.notifyAnchorsChanged();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projector, dependency]);
 }

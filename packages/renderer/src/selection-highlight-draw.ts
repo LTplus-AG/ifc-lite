@@ -31,7 +31,7 @@ export interface HighlightDrawFrame {
   pass: GPURenderPassEncoder;
   device: GPUDevice;
   pipeline: Pick<RenderPipeline, 'getUniformBufferSize' | 'getBindGroupLayout' | 'getSelectionPipeline' | 'getTexturedSelectionPipeline' | 'getBatchSelectionPipeline'>;
-  usePipeline(pipeline: GPURenderPipeline): void;
+  bindPipeline(pipeline: GPURenderPipeline): void;
   /** The frame's shared uniform template, its flags lanes and its override lanes. */
   tpl: Float32Array;
   tplFlags: Uint32Array;
@@ -85,7 +85,7 @@ export function drawSelectionHighlights(meshes: readonly Mesh[], f: HighlightDra
     if (!stageBatchHighlight(mesh, tpl) && !stageBorrowedSelection(mesh, tpl)) f.device.queue.writeBuffer(mesh.uniformBuffer, 0, tpl);
     if (batch) f.onBatchDrawn(batch);
 
-    f.usePipeline(pipeline);
+    f.bindPipeline(pipeline);
     pass.setBindGroup(0, mesh.bindGroup);
     // A compact page grows in place while a model streams: draw its current buffers and count, not the record's.
     const page = batch?.indexFormat ? batch : undefined;

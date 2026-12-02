@@ -30,7 +30,7 @@
  * contract documented in `delivery-report.ts`).
  */
 
-import { getFlag, hasFlag, fatal, printJson, writeOutput } from '../output.js';
+import { getFlag, hasFlag, fatal, printJson, writeOutput, positionals } from '../output.js';
 import { readPackageVersion } from '@ifc-lite/data/node';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, relative } from 'node:path';
@@ -41,8 +41,11 @@ import { buildDeliveryReport, renderDeliveryHtml, runDeliveryRecipe } from '@ifc
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const CLI_VERSION = readPackageVersion(join(__dirname, '..', '..', 'package.json'));
 
+/** Flags that take a value: the value is never the recipe path (`--out out.ifc recipe.json`). */
+const DELIVERY_VALUE_FLAGS = new Set(['--html', '--out']);
+
 export async function deliveryCommand(args: string[]): Promise<void> {
-  const recipePath = args.find(a => !a.startsWith('-'));
+  const [recipePath] = positionals(args, DELIVERY_VALUE_FLAGS);
   if (!recipePath) {
     fatal('Usage: ifc-lite delivery <recipe.json> [--json] [--out report.json] [--html report.html]');
   }

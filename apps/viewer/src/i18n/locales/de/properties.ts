@@ -235,6 +235,10 @@ export const propertiesDe = {
   "properties.taskEdit.removeButton": "Entfernen",
   "properties.taskEdit.removeButtonWithCount": "Entfernen ({countDisplay})",
   "properties.taskEdit.removeTooltip": "Ausgewählte 3D-Objekte aus dieser Aufgabe entfernen.",
+  "properties.taskEdit.foreignProductsSkipped": {
+    one: "{countDisplay} ausgewähltes Objekt gehört zu einem anderen Modell und wurde übersprungen. Eine Aufgabe kann nur Objekte ihres eigenen Modells referenzieren.",
+    other: "{countDisplay} ausgewählte Objekte gehören zu einem anderen Modell und wurden übersprungen. Eine Aufgabe kann nur Objekte ihres eigenen Modells referenzieren.",
+  },
   "properties.taskEdit.detailsToggle": "Details",
   "properties.taskEdit.globalIdLabel": "GlobalId",
   "properties.taskEdit.deleteTaskButton": "Aufgabe löschen",

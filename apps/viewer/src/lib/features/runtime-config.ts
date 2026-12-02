@@ -17,6 +17,7 @@ import { isLoopbackHostname } from '../loopback.js';
 import { yawTransform } from '../model-placement/matrix-placement.js';
 import { HostViewError, parseHostSavedView, type HostSavedView } from '../host-view/host-view.js';
 import type { FeatureSelection } from './index';
+import type { ClashRunDelivery } from '@ifc-lite/host-protocol';
 
 export interface ViewerRuntimeConfig {
   version: 1;
@@ -44,7 +45,7 @@ export interface ViewerHostBridgeConfig {
   /** Exactly the embedding page's origin (`https://…`, `http:` only for a loopback host). */
   origin: string;
   /** `'on-submit'` (default): a clash run is sent when the user submits it. `'every-run'`: every finished run. */
-  clashRuns?: 'every-run' | 'on-submit';
+  clashRuns?: ClashRunDelivery;
 }
 
 /** A model the processing server already processed. */

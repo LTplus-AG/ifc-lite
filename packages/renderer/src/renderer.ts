@@ -190,7 +190,7 @@ import { recordSelectionSource } from './selection-hydration-order.js';
 import { SelectionHighlight, SelectionSnapshot } from './selection-highlight.js';
 import { InteractionEffectsGovernor } from './interaction-effects-governor.js';
 import { resolveOpaqueDrawMode } from './opaque-draw-variants.js'; import { sortOpaqueFrontToBack } from './opaque-draw-order.js'; import { renderTargetBytes, type RenderTargetBytes } from './render-target-bytes.js';
-import { VisibilityEpochTracker } from './visibility-epoch.js';
+import { LastingVisibility, VisibilityEpochTracker } from './visibility-epoch.js';
 import { isEntityVisible } from './entity-visibility.js';
 import { ModelBoundsTracker, type ModelBoundsBox } from './model-bounds-tracker.js';
 import { resolveContributionThresholdPx, projectedAabbRadiusPx, projectedInstancedRadiusPx, type CullCameraState } from './contribution-cull.js';
@@ -501,7 +501,7 @@ export class Renderer {
     // `_visibilityVersion` drives the per-batch visibility cache;
     // `_partialBatchEpoch` additionally folds colour-override and X-Ray changes
     // so the partial sub-batch cache fast path stays correct.
-    private readonly _visibilityEpochs = new VisibilityEpochTracker();
+    private readonly _visibilityEpochs = new VisibilityEpochTracker(); private readonly _markerVisibility = new LastingVisibility(); // corner markers ignore capture frames (#12126)
     private readonly _xrayEpochs = new XRayEpochTracker();
     private _visibilityVersion: number = 0;
     private _partialBatchEpoch: number = 0;
@@ -1102,10 +1102,10 @@ export class Renderer {
     /** Absolute workspace translation in renderer Y-up metres (#4226). */
     setModelTranslation(modelIndex: number, translation: readonly [number, number, number]): void {
         this.pointCloudRenderer?.validateModelTranslation(modelIndex, translation);
-        this.scene.setModelTranslation(modelIndex, translation);
+        const moved = this.scene.setModelTranslation(modelIndex, translation);
         this.pointCloudRenderer?.setModelTranslation(modelIndex, translation);
         this.gaussianLayer.setModelTranslation(modelIndex);
-        this.clearCaches();
+        if (moved) this.raycastEngine.modelMoved(modelIndex); // the viewer re-sends unchanged placements
         this.refreshPlacementBounds();
     }
 
@@ -1120,8 +1120,7 @@ export class Renderer {
 
     /** Streamed clouds are addressed by durable asset handle. */
     setPointCloudTranslation(handle: { id: number }, translation: readonly [number, number, number]): void {
-        const points = this.pointCloudRenderer; if (points) this.pickSources.placePointCloud(points, handle, () => points.setAssetTranslation(handle, translation));
-        this.clearCaches();
+        const points = this.pointCloudRenderer; if (points) this.pickSources.placePointCloud(points, handle, () => points.setAssetTranslation(handle, translation)); // the pick caches hold meshes only (#12125)
         this.refreshPlacementBounds();
     }
 
@@ -1677,7 +1676,7 @@ export class Renderer {
         // shows up as a stale subset on screen, not as an extra rebuild.
         const newVisibilityVersion = this._visibilityEpochs.update(options.hiddenIds, options.isolatedIds);
         const visibilityChanged = newVisibilityVersion !== this._visibilityVersion;
-        this._visibilityVersion = newVisibilityVersion;
+        this._visibilityVersion = newVisibilityVersion; if (this._markerVisibility.changed(newVisibilityVersion, options.hiddenIds, options.isolatedIds, options.restoreEvictedForCapture === true)) this.raycastEngine.cornerMarkers.set(null); // hide, isolate, model, class and storey all resolve here; a resting pointer runs no pick to retire them (#12126)
         const colorOverrideGen = this.scene.getColorOverrideGeneration();
         const xrayVersion = this._xrayEpochs.update(options, selectedExpressIds, this._selection.getVersion());
         const partialEpochChanged =
@@ -1879,7 +1878,7 @@ export class Renderer {
                     max: [...options.clipBox.max] as [number, number, number],
                 }
                 : null;
-            this._pickClipRevision.note(this.activePickClip(), options.restoreEvictedForCapture === true); // a capture's clip lasts one frame (#9002)
+            if (this._pickClipRevision.note(this.activePickClip(), options.restoreEvictedForCapture === true)) this.raycastEngine.cornerMarkers.set(null); // a capture's clip lasts one frame (#9002); a cut exposes other surfaces
 
             // Meshes this camera's RTE frame cannot represent (#6128). Nothing
             // culls individual meshes before this point, so a far-off mesh (a
@@ -2192,10 +2191,10 @@ export class Renderer {
                 }, environment);
             }
 
-            // Redundant setPipeline calls are skipped: every draw site below binds through usePipeline.
+            // Redundant setPipeline calls are skipped: every draw site below binds through bindPipeline.
             let boundPipeline = this.pipeline.getPipeline();
             pass.setPipeline(boundPipeline);
-            const usePipeline = (next: GPURenderPipeline): void => { if (next !== boundPipeline) { pass.setPipeline(next); boundPipeline = next; } };
+            const bindPipeline = (next: GPURenderPipeline): void => { if (next !== boundPipeline) { pass.setPipeline(next); boundPipeline = next; } };
             // #8564: a splat frame holds every draw from its first transparent one to the pass end for the nearest-glass split, in order.
             let mainPass = pass, held = false;
             const holdGlass = (transparent: boolean): void => { if (held || !glass) return; held = true; mainPass = pass; if (glass.begin(transparent)) { pass = glass.pass; pass.setPipeline(boundPipeline); } };
@@ -2468,7 +2467,7 @@ export class Renderer {
                 // is not reliably outward, so culling them punched holes (wall read hollow).
                 sortOpaqueFrontToBack(opaqueBatches, this.camera.getPosition());
                 for (const batch of opaqueBatches) {
-                    usePipeline(pipeFor(batch, 'opaque'));
+                    bindPipeline(pipeFor(batch, 'opaque'));
                     renderBatch(batch, true);
                 }
                 if (this.drawStream.engaged) {
@@ -2539,7 +2538,7 @@ export class Renderer {
                     // Same uniforms, pipeline and shaders as below; the pool binds each
                     // draw group's compacted region and draws it indirect.
                     this.pipeline.writeRawUniforms(tpl, MESH_FLAG_RTE_DRAWABLE | 0x4);
-                    usePipeline(this.pipeline.opaquePipeline('instanced', opaqueMode(this.scene.instancedMayDiscard())));
+                    bindPipeline(this.pipeline.opaquePipeline('instanced', opaqueMode(this.scene.instancedMayDiscard())));
                     pass.setBindGroup(0, this.pipeline.getBindGroup());
                     pass.setBindGroup(1, this.pipeline.getEnvironmentBindGroup());
                     bindSectionExclusions(pass, device, 2);
@@ -2553,7 +2552,7 @@ export class Renderer {
                     // draw here; translucent ones (lens/x-ray/compare overrides) are
                     // discarded and drawn in the transparent sub-pass below.
                     this.pipeline.writeRawUniforms(tpl, MESH_FLAG_RTE_DRAWABLE | 0x4);
-                    usePipeline(this.pipeline.opaquePipeline('instanced', opaqueMode(this.scene.instancedMayDiscard())));
+                    bindPipeline(this.pipeline.opaquePipeline('instanced', opaqueMode(this.scene.instancedMayDiscard())));
                     pass.setBindGroup(0, this.pipeline.getBindGroup());
                     pass.setBindGroup(1, this.pipeline.getEnvironmentBindGroup());
                     bindSectionExclusions(pass, device, 2);
@@ -2577,7 +2576,7 @@ export class Renderer {
                 // vertex buffer (with a UV lane), texture, sampler and bindGroup.
                 const texturedMeshes = this.scene.getTexturedMeshes();
                 if (texturedMeshes.length > 0) {
-                    usePipeline(this.pipeline.getTexturedPipeline());
+                    bindPipeline(this.pipeline.getTexturedPipeline());
                     for (const tm of texturedMeshes) {
                         // Honour hide/isolate — textured meshes bypass the batch
                         // visibility filtering above, so apply it per-mesh here or
@@ -2677,13 +2676,13 @@ export class Renderer {
                             // open watertight-skin bands with unreliable winding,
                             // so culling punched holes (wall read hollow). See the
                             // full-batch path above.
-                            usePipeline(pipeFor(subBatch, 'opaque'));
+                            bindPipeline(pipeFor(subBatch, 'opaque'));
                             renderBatch(subBatch, true); // one draw call for the whole subset
                         }
                     }
                     if (transparentSubBatches.length > 0) holdGlass(true);
                     for (const subBatch of transparentSubBatches) {
-                        usePipeline(pipeFor(subBatch, 'transparent'));
+                        bindPipeline(pipeFor(subBatch, 'transparent'));
                         renderBatch(subBatch);
                     }
                 }
@@ -2712,7 +2711,7 @@ export class Renderer {
                 holdGlass(transparentBatches.length + transparentMeshes.length > 0 || instancedTransparent);
                 if (instancedTransparent) {
                     this.pipeline.writeRawUniforms(tpl, MESH_FLAG_RTE_DRAWABLE | 0x4 | 0x8);
-                    usePipeline(instancedTransparentPipeline);
+                    bindPipeline(instancedTransparentPipeline);
                     pass.setBindGroup(0, this.pipeline.getBindGroup());
                     pass.setBindGroup(1, this.pipeline.getEnvironmentBindGroup());
                     bindSectionExclusions(pass, device, 2);
@@ -2729,14 +2728,14 @@ export class Renderer {
                 // Render transparent BATCHED meshes with transparent pipeline (after opaque batches and selections)
                 if (transparentBatches.length > 0) {
                     for (const batch of transparentBatches) {
-                        usePipeline(pipeFor(batch, 'transparent'));
+                        bindPipeline(pipeFor(batch, 'transparent'));
                         renderBatch(batch);
                     }
                 }
 
                 // Render transparent individual meshes with transparent pipeline
                 if (transparentMeshes.length > 0) {
-                    usePipeline(this.pipeline.getTransparentPipeline());
+                    bindPipeline(this.pipeline.getTransparentPipeline());
                     for (const mesh of transparentMeshes) {
                         if (!mesh.bindGroup || !mesh.uniformBuffer) {
                             continue;
@@ -2773,7 +2772,7 @@ export class Renderer {
 
                 // Render selected meshes with highlight LAST (on top of transparent geometry too)
                 glass?.markGlassEnd();
-                frameDrawCalls += drawSelectionHighlights(selectedMeshes, { pass, device, pipeline: this.pipeline, usePipeline, tpl, tplFlags, overrideU32: this.uniformOverrideU32,
+                frameDrawCalls += drawSelectionHighlights(selectedMeshes, { pass, device, pipeline: this.pipeline, bindPipeline, tpl, tplFlags, overrideU32: this.uniformOverrideU32,
                     viewProj, section: sectionPlaneData, sectionFlipped: options.sectionPlane?.flipped === true, clipBit: tplClipBit, clipBox: options.clipBox, extraPlanes: extraClipPlanes,
                     relativeToEyeFrame, onBatchDrawn: (batch) => this.scene.recordBatchDrawn(batch) });
                 this.uniformOverrideU32.fill(0);

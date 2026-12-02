@@ -23,7 +23,7 @@
  *      allowlist is configured.
  */
 
-import { realpath, stat } from 'node:fs/promises';
+import { mkdir, realpath, stat, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, resolve, sep } from 'node:path';
 import type { LoadedModel, ServerConfig } from './context.js';
@@ -118,6 +118,20 @@ export async function resolveSafePath(
     }
     throw error;
   }
+}
+
+/**
+ * Write a file at a path that `resolveSafePath(..., 'write')` already
+ * approved, creating missing parent directories first. Resolving never
+ * creates anything; this is the one place an output directory appears.
+ */
+export async function writeOutputFile(
+  path: string,
+  data: string | Uint8Array,
+  encoding?: BufferEncoding,
+): Promise<void> {
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, data, encoding);
 }
 
 /** Loaded sources are read-only even inside an explicitly allowed directory. */

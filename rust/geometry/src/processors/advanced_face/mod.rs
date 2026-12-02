@@ -11,26 +11,38 @@
 #[cfg(test)]
 use crate::{Result, TessellationQuality};
 #[cfg(test)]
-use ifc_lite_core::EntityDecoder;
-use ifc_lite_core::{slot, DecodedEntity};
+use ifc_lite_core::{DecodedEntity, EntityDecoder};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 mod analytic_plan;
+pub(super) mod bounded;
 pub(super) mod bounds;
 mod bspline;
 mod bspline_budget;
+mod bspline_invert;
 mod bspline_parse;
 mod bspline_plan;
+mod bspline_rings;
+mod bspline_span;
+mod bspline_trim;
+mod bspline_trim_mesh;
 mod conics;
 mod curves;
 pub(super) mod edge_loop;
+mod extrusion;
+mod parametric;
+mod pcurve_bounds;
 mod plan;
+mod planar_slab;
 mod polyline;
 mod revolution;
 mod surfaces;
+mod swept_basis;
+mod uv_refine;
 
 pub(super) use bspline_parse::parse_rational_weights;
 pub(super) use bspline_plan::{lower_bspline, BSplinePlan};
-pub(super) use plan::{lower_face, lower_planar_regions, FacePlan};
+pub(super) use plan::{lower_bounded_item, lower_face, lower_planar_regions, FacePlan};
 
 // Re-exported crate-wide: the router (a sibling top-level module, not a
 // descendant of `processors`) drains this once per representation item to
@@ -38,6 +50,17 @@ pub(super) use plan::{lower_face, lower_planar_regions, FacePlan};
 pub(crate) use bspline_budget::take_curve_capped;
 pub(crate) use bounds::take_face_refused;
 pub(super) use bounds::note_face_refused;
+
+/// A point on a swept surface (linear extrusion or revolution) at
+/// parameters (0, 0), placed, from the same generator evaluation the
+/// trimmed-surface mesher uses: the RTC probe for bounded swept surfaces.
+pub(crate) fn swept_surface_probe(
+    surface: &ifc_lite_core::DecodedEntity,
+    decoder: &mut ifc_lite_core::EntityDecoder,
+) -> Option<(f64, f64, f64)> {
+    let point = swept_basis::SweptBasis::lower(surface, decoder).ok()?.point(0.0, 0.0).ok()?;
+    Some((point.x, point.y, point.z))
+}
 
 /// Restore reports captured by an owner between synchronous slices without
 /// discarding reports already pending for the caller on this thread.
@@ -50,27 +73,42 @@ pub(crate) fn restore_reports(curve_capped: bool, face_types: &[ifc_lite_core::I
     }
 }
 
+/// Bounded B-spline faces drawn untrimmed since the last
+/// [`take_untrimmed_bspline_faces`]. A process-global relaxed counter, like
+/// `cdt::take_cdt_recovery_fallbacks`: a stale read under concurrency
+/// mis-reports a count, never geometry.
+static UNTRIMMED_BSPLINE_FACES: AtomicU64 = AtomicU64::new(0);
+
+/// Read and reset the count of bounded B-spline faces tessellated over their
+/// whole surface because their bounds could not be applied (a loop off the
+/// surface, on two sheets, wound round it alone, a failed triangulation, a
+/// spent work budget). Counted in every build, with or without diagnostics.
+/// Only tests read it for now; nothing surfaces it in a per-item report.
+#[cfg(test)]
+pub(crate) fn take_untrimmed_bspline_faces() -> u64 {
+    UNTRIMMED_BSPLINE_FACES.swap(0, Ordering::Relaxed)
+}
+
 /// A known approximation, recorded rather than silent (#7687, PROC-S20): a
-/// B-spline face is tessellated over the surface's whole knot domain, and its
-/// `Bounds` (outer trim and holes) are not applied, so a trimmed NURBS patch
-/// renders untrimmed and its holes closed. Trimming in parameter space is
-/// planned with the shared curve sampler (charter #7670, C1a).
-fn note_untrimmed_bspline_face(face: &DecodedEntity) {
-    let bound_count = face
-        .get(slot::IfcFaceSurface::BOUNDS.index())
-        .and_then(|a| a.as_list())
-        .map_or(0, <[_]>::len);
+/// B-spline face tessellated over the surface's whole knot domain, its
+/// `Bounds` (outer trim and holes) not applied, so a trimmed NURBS patch
+/// renders untrimmed and its holes closed. A curved face reaches this only
+/// when its loops cannot be placed on its surface (`bspline_trim.rs`).
+fn note_untrimmed_bspline_face(face_id: u32, bound_count: usize) {
     if bound_count == 0 {
         return;
     }
+    UNTRIMMED_BSPLINE_FACES.fetch_add(1, Ordering::Relaxed);
+    #[cfg(not(any(feature = "debug_geometry", feature = "observability")))]
+    let _ = face_id;
     crate::diag::diag_debug!(
-        { face_id = face.id, bounds = bound_count,
+        { face_id = face_id, bounds = bound_count,
           "advanced_face: B-spline face bounds not applied, tessellating the untrimmed surface" }
         else {
             #[cfg(feature = "debug_geometry")]
             eprintln!(
                 "[ifc-lite][advanced_face] B-spline face #{} untrimmed ({} bounds ignored)",
-                face.id, bound_count
+                face_id, bound_count
             );
         }
     );

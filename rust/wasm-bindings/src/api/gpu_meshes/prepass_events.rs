@@ -14,7 +14,7 @@ pub(super) fn emit_meta(
     let meta = js_sys::Object::new();
     crate::api::set_js_prop(&meta, "type", &"meta".into());
     super::prepass_sharded::set_stream_meta_props(&meta, meta_res, site_origin);
-    on_event.call1(&JsValue::NULL, &meta.into())?;
+    crate::js_catch::call1(on_event, &JsValue::NULL, &meta.into())?;
     Ok(())
 }
 
@@ -54,6 +54,6 @@ pub(super) fn emit_planned_jobs_chunk(
     if let Some(plan) = plan {
         crate::api::set_js_prop(&event, "planIndex", &js_sys::Uint32Array::from(plan));
     }
-    on_event.call1(&JsValue::NULL, &event.into())?;
+    crate::js_catch::call1(on_event, &JsValue::NULL, &event.into())?;
     Ok(())
 }

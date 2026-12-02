@@ -93,6 +93,7 @@ import {
   INSTANCE_FLAG_HIDDEN,
 } from './instanced-render.js';
 import { translateInstanceRecord } from './scene-instance-translation.js';
+import { yieldToTask } from '@ifc-lite/data/yield';
 import { tombstoneInstanceRecords } from './instanced-tombstones.js';
 import { discardSceneGpuResourcesForRecovery, prepareSceneDeviceRecovery, repartitionHydratedRecoveryBucket, restoreSceneGpuResourcesAfterRecovery, type SceneDeviceRecoveryPreparation, type SceneRecoveryHost } from './scene-device-recovery.js';
 
@@ -121,18 +122,6 @@ export type { InstancedTemplateGPU } from './scene-instance-types.js';
 const EMPTY_INSTANCED_TEMPLATES: readonly InstancedTemplateGPU[] = [];
 
 export { computeFlushChunkEnd } from './scene-flush.js';
-
-/** Run `task` in a fresh macrotask with no timer clamp (see finalizeStreamingAsync). */
-function yieldTask(task: () => void): void {
-  const channel = new MessageChannel();
-  channel.port1.onmessage = () => {
-    // An open port keeps a Node process alive.
-    channel.port1.close();
-    channel.port2.close();
-    task();
-  };
-  channel.port2.postMessage(null);
-}
 
 export class Scene {
   private meshes: Mesh[] = [];
@@ -396,7 +385,12 @@ export class Scene {
   private geometryReleased: boolean = false;
   private ephemeralStreamingMode: boolean = false;
 
-  prepareDeviceRecovery(): SceneDeviceRecoveryPreparation { this.snapshots.onDeviceLost(); this.compact?.onDeviceLost(); this.keyedInstancing.seal(this as unknown as InstanceUploadHost); return prepareSceneDeviceRecovery(this as unknown as SceneRecoveryHost); }
+  prepareDeviceRecovery(): SceneDeviceRecoveryPreparation {
+    this.snapshots.onDeviceLost(); this.compact?.onDeviceLost(); this.keyedInstancing.seal(this as unknown as InstanceUploadHost);
+    // Content awaiting a released rebuild has no CPU piece, even after a reshape cleared the flag.
+    if (this.releasedMembership?.awaitsRebuild(this)) return { ok: false, reason: 'cpu-geometry-released' };
+    return prepareSceneDeviceRecovery(this as unknown as SceneRecoveryHost);
+  }
   discardGpuResourcesForRecovery(): void { this.keyedInstancing.seal(this as unknown as InstanceUploadHost); discardSceneGpuResourcesForRecovery(this as unknown as SceneRecoveryHost); this.bumpPickGeometryRevision(); this.fragmentPieces.retainOnly(this.streamingFragments); this.streamWork.clear(); /* its fragments are gone */ }
   restoreGpuResourcesAfterRecovery(device: GPUDevice, pipeline: RenderPipeline): void { this.keyedInstancing.seal(this as unknown as InstanceUploadHost); restoreSceneGpuResourcesAfterRecovery(this as unknown as SceneRecoveryHost, device, pipeline); this.bumpPickGeometryRevision(); }
 
@@ -1142,7 +1136,9 @@ export class Scene {
       }
     }
 
-    if (this.quantizedBatchesEnabled) markOffLattice(renderable, (mesh) => {
+    // Also while the pipeline probe is pending: the probe resolves when it resolves, and a mesh routed before it
+    // must land in the bucket it would have joined after it (requantizeEarlyBatches rebuilds those buckets).
+    if (this.quantizedBatchesEnabled || this.quantizedBatchesPending) markOffLattice(renderable, (mesh) => {
       const base = this.bucketBaseKey(mesh), joining = this.buckets.get(this.activeBucketKey.get(base) ?? base);
       const frame = joining?.frameOrigin ?? joining?.batchedMesh?.origin ?? this.bucketFrame(mesh, topology);
       return frame && { base, frame };
@@ -2120,7 +2116,7 @@ export class Scene {
             // setTimeout(0): nested timers clamp to >= 4 ms, idling a third of
             // every 8 ms slice; rAF and input still run between slices.
             if (performance.now() - chunkStart >= budgetMs) {
-              yieldTask(processChunk);
+              void yieldToTask().then(processChunk).catch(reject); // a throw from its own catch still settles
               return;
             }
           }
@@ -2203,7 +2199,7 @@ export class Scene {
     this.meshDataBucket = new Map();
     this.meshDataMap.clear(); this.bumpPickGeometryRevision();
     // Keep occurrence transforms for placement; release heavy template vertices.
-    releaseInstanceVertices(this.instancedTemplateCpu); this.instancePool.pool?.releaseCpuGeometry(); // the pool's draw groups held the same arrays
+    this.releaseInstancedCpuGeometry();
     this.activeBucketKey.clear();
     this.lastDrawnFrame.clear();
     this.residencyRestoreQueue.clear();
@@ -2266,7 +2262,7 @@ export class Scene {
     // 2. Clear the heavy data structures — typed arrays become GC-eligible
     this.meshDataMap.clear(); this.bumpPickGeometryRevision();
     // Keep occurrence transforms for placement; release heavy template vertices.
-    releaseInstanceVertices(this.instancedTemplateCpu); this.instancePool.pool?.releaseCpuGeometry(); // the pool's draw groups held the same arrays
+    this.releaseInstancedCpuGeometry();
     // Clear meshData arrays in each bucket (typed arrays become GC-eligible)
     // but keep the bucket shells so batchedMesh references remain valid
     for (const bucket of this.buckets.values()) {
@@ -3547,6 +3543,8 @@ export class Scene {
     this.instancedDevice = undefined;
   }
 
+  /** Keep occurrence transforms, drop template vertices: the pool's draw groups held the same arrays (#11373). */
+  releaseInstancedCpuGeometry(): void { releaseInstanceVertices(this.instancedTemplateCpu); this.instancePool.pool?.releaseCpuGeometry(); }
   resetReleasedForRebuild(): void { this.destroyAllInstancedTemplates(); this.clearFlatGeometry(); this.setEphemeralStreamingMode(false); } // released device recovery (#10264): no flat or instanced piece, placements kept
   clear(): void {
     this.clearEpoch++; this.modelTranslations.clear(); this.releasedMembership?.forget(this); // new content; clearFlatGeometry() moves replayEpoch

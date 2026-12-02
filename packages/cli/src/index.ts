@@ -11,8 +11,10 @@
  */
 
 import { logger, parseVerbosity } from './logger.js';
-import { fatal, routeConsoleDiagnosticsToStderr } from './output.js';
-import { COMMANDS_WITH_OUT } from './out-flag-commands.js';
+import { fatal, routeConsoleDiagnosticsToStderr, splitInlineOut } from './output.js';
+import {
+  COMMANDS_CHECKING_OUT_THEMSELVES, SUBCOMMANDS_WITH_OUT, checkOutFlag, describeOutCommands, takesOut,
+} from './out-flag-commands.js';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { buildHelp, buildCommandHelp } from './help.js';
@@ -88,15 +90,22 @@ async function main(): Promise<void> {
 
   const command = args[0];
   activeCommand = command;
-  const commandArgs = args.slice(1);
+  const commandArgs = splitInlineOut(args.slice(1));
 
-  if (commandArgs.includes('--out') && !COMMANDS_WITH_OUT.has(command)) {
+  // A help request is answered, not refused (the --out check below does the same).
+  if (commandArgs.includes('--out') && !wantsHelp && !takesOut(command, commandArgs)) {
+    const named = SUBCOMMANDS_WITH_OUT.has(command) && commandArgs[0] && !commandArgs[0].startsWith('-') ? `${command} ${commandArgs[0]}` : command;
     fatal(
-      `\`${command}\` does not write to a file: it has no --out. ` +
+      `\`${named}\` does not write to a file: it has no --out. ` +
         `Redirect its output instead, e.g. \`ifc-lite ${command} ... > out.json\`. ` +
-        `Commands that do take --out: ${[...COMMANDS_WITH_OUT].sort().join(', ')}.`,
+        `Commands that do take --out: ${describeOutCommands()}.`,
     );
   }
+
+  // A help request is answered, not refused: commands that write their own help
+  // (`georef`, `site-context`) reach this point with `--help` still in argv.
+  const outProblem = wantsHelp || COMMANDS_CHECKING_OUT_THEMSELVES.has(command) ? null : checkOutFlag(commandArgs);
+  if (outProblem) fatal(`\`${command}\`: ${outProblem}`);
 
   // Keep diagnostics available when IFC command dependencies are broken.
   switch (command) {

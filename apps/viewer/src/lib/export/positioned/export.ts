@@ -8,6 +8,7 @@ import { restoreGaussianOrigin, type positionedExportSnapshot } from './frame';
 import { PositionedPly } from './ply';
 import { exportPositionedScan } from './scan';
 import { preflightPositionedScan, positionedScanFormat } from './preflight';
+import { yieldForPaint } from '@ifc-lite/data';
 
 export async function exportPositionedFile(snapshot: ReturnType<typeof positionedExportSnapshot>, signal: AbortSignal,
   progress: (count: number) => void): Promise<Blob> {
@@ -24,12 +25,12 @@ export async function exportPositionedFile(snapshot: ReturnType<typeof positione
   const decoded = await decodeGaussianInWorker(snapshot.file, signal);
   const ply = new PositionedPly();
   let count = 0;
-  const matrix = restoreGaussianOrigin(snapshot.matrix, decoded.decodeOrigin);
+  const matrix = restoreGaussianOrigin(snapshot.matrix, decoded);
   for await (const columns of positionedGaussianChunks(decoded, matrix)) {
     signal.throwIfAborted();
     ply.add(columns);
     progress(count += columns.x.length);
-    await new Promise<void>(resolve => setTimeout(resolve, 0));
+    await yieldForPaint();
   }
   signal.throwIfAborted();
   return ply.finish();

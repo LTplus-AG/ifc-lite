@@ -10,7 +10,8 @@
  * Module-global like the clash run hook: the viewer is one app per page.
  */
 
-import { parseHostSavedView, type HostSavedView } from './host-view';
+import type { StartViewOutcome } from '@ifc-lite/host-protocol';
+import { assertSavable, parseHostSavedView, type HostSavedView } from './host-view';
 import type { HostViewApplyReport } from './host-view-apply';
 import type { StartViewScope } from '../processed-model';
 
@@ -22,22 +23,7 @@ export type { HostViewApplyReport } from './host-view-apply';
  */
 export type HostViewSavedEvent = { ok: true; view: HostSavedView; unnamedElements: number } | { ok: false; error: Error };
 
-/**
- * How the configuration's `open.view` went. `partial`: applied to the slots
- * that loaded; `missingSlots` failed or never started and keep their Retry.
- * `dropped`: another model was opened first. `failed`: it could not be applied.
- */
-export type StartViewOutcome =
-  | ({ state: 'complete' | 'partial'; missingSlots: string[] } & HostViewApplyReport)
-  | { state: 'dropped' }
-  | { state: 'failed'; error: string }
-  /**
-   * Not applied. `webgpu-unavailable`: the load was not started, this browser cannot render (a Retry that
-   * loads later does not apply the view). `invalid-view`: the configured view is not in a shape this viewer
-   * reads; the models open without it and `error` says why.
-   */
-  | { state: 'refused'; reason: 'webgpu-unavailable' }
-  | { state: 'refused'; reason: 'invalid-view'; error: string };
+export type { StartViewOutcome } from '@ifc-lite/host-protocol';
 let startViewListener: ((outcome: StartViewOutcome) => void) | null = null;
 /** An outcome reached before the (lazily loaded) bridge listened; handed over when it does. */
 /** At most this many are kept; the oldest goes first. A page runs one or two configured requests, so it is ample. */
@@ -130,7 +116,11 @@ function deliver(listener: HostViewSavedListener, event: HostViewSavedEvent): vo
 /** The "Save view" action: capture the current view and hand it to every listener. */
 export async function saveViewToHost(): Promise<HostViewSavedEvent> {
   let event: HostViewSavedEvent;
-  try { event = { ok: true, ...(await runtime().then(({ captureHostView }) => captureHostView())) }; } catch (err) {
+  try {
+    const captured = await runtime().then(({ captureHostView }) => captureHostView());
+    assertSavable(captured.view);
+    event = { ok: true, ...captured };
+  } catch (err) {
     console.error('[host view] the view could not be captured', err);
     event = { ok: false, error: asError(err) };
   }

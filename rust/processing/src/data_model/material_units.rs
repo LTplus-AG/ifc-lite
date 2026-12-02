@@ -24,14 +24,7 @@ impl MaterialUnitContext {
         decoder: &mut EntityDecoder,
         default_scale: f64,
     ) -> Self {
-        let mut context = Self {
-            default_scale,
-            project_scales: HashMap::new(),
-            containment: HashMap::new(),
-            aggregation: HashMap::new(),
-            type_objects: HashMap::new(),
-            mixed_type_scales: HashSet::new(),
-        };
+        let mut context = Self::uniform(default_scale);
         // The ordinary single-project file uses the caller's scale directly.
         if project_ids.len() <= 1 {
             return context;
@@ -80,6 +73,18 @@ impl MaterialUnitContext {
             })
             .collect();
         context
+    }
+
+    /// Every element at `scale`, whatever project it belongs to.
+    pub(super) fn uniform(scale: f64) -> Self {
+        Self {
+            default_scale: scale,
+            project_scales: HashMap::new(),
+            containment: HashMap::new(),
+            aggregation: HashMap::new(),
+            type_objects: HashMap::new(),
+            mixed_type_scales: HashSet::new(),
+        }
     }
 
     pub(super) fn has_mixed_type_scales(&self, entity_id: u32) -> bool {

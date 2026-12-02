@@ -46,6 +46,22 @@ impl DenseEntityIndex {
         Some(index)
     }
 
+    /// Every indexed `(start, end)` span, by ascending id, as
+    /// [`Self::lookup`] returns it.
+    pub fn spans(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
+        self.present.iter().enumerate().flat_map(move |(word, &bits)| {
+            let mut bits = bits;
+            std::iter::from_fn(move || {
+                (bits != 0).then(|| {
+                    let slot = word * 64 + bits.trailing_zeros() as usize;
+                    bits &= bits - 1;
+                    let start = self.starts[slot] as usize;
+                    (start, start.saturating_add(self.lengths[slot] as usize))
+                })
+            })
+        })
+    }
+
     /// Return the authored `(start, end)` span, or `None` for an absent id.
     #[inline]
     pub fn lookup(&self, id: u32) -> Option<(usize, usize)> {
@@ -64,6 +80,7 @@ impl EntityDecoder<'_> {
         self.source_bundle = None;
         self.set_grid_axis_index(index.grid_axis_index.clone());
         self.entity_index = Some(EntityIndexStore::Dense(index));
+        self.clear_derived_state();
     }
 }
 

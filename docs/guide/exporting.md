@@ -451,6 +451,51 @@ wall_areas = (
 print(wall_areas)
 ```
 
+### GeoParquet footprints (native export)
+
+The Rust `.bos` writer (feature `parquet-bos`) adds two columns to
+`Entities.parquet` when called as `export_bos_with_footprints` instead of
+`export_bos`:
+
+- `Footprint`: each element's outline seen from above, as a WKB
+  MultiPolygon (2D, OGC-valid), one part or several. The `geo` metadata
+  lists `MultiPolygon` as the only geometry type, so GDAL writes the
+  column to GeoPackage without `-nlt PROMOTE_TO_MULTI`. Null for openings
+  (they cut, not build), when the entity has no placed geometry (a type
+  without occurrences included), or when its meshes are all unexportable
+  (non-finite values, broken indices), have no plan area (a vertical
+  surface without thickness) or project only to slivers under 0.5 mm.
+  Elements with meshes but no footprint are counted in `Metadata.json`
+  `footprints.warnings`.
+- `FootprintBbox`: its `{xmin, ymin, xmax, ymax}` struct.
+
+The table then carries GeoParquet 1.1 `geo` metadata, so GeoParquet readers
+such as DuckDB and GeoPandas read `Footprint` as a geometry column. Coordinates are map
+coordinates (easting, northing, in the CRS's map unit: metres for a metric
+CRS) when the model has an `IfcMapConversion` to an EPSG `IfcProjectedCRS`,
+else IFC world metres. The CRS is not in the
+Parquet file: GeoParquet requires PROJJSON there, which the exporter cannot
+produce from an EPSG code, so `geo.crs` is `null`. `Metadata.json` names it
+under `footprints.crs`:
+
+```sql
+-- DuckDB, after unzipping model.bos
+LOAD spatial;
+SELECT Type, ST_Area(Footprint) AS area,
+       ST_SetCRS(Footprint, 'EPSG:2056') AS geom
+FROM 'Entities.parquet' WHERE Footprint IS NOT NULL;
+```
+
+The column is a plain BYTE_ARRAY, not Parquet's native GEOMETRY logical type
+(GeoParquet 2.0): pyarrow 17 to 19 cannot open a file that uses it.
+
+From the CLI, `ifc-lite export model.ifc --format geoparquet --out footprints.parquet`
+writes the same `Entities` table with these columns as a standalone GeoParquet file
+(no `.bos` around it). The CRS, or the warning saying why there is none, is printed
+on stderr instead of `Metadata.json`; `@ifc-lite/geometry`'s `exportGeoParquet`
+returns it as `crs` and `warnings`. Unlike the `.bos`, which keeps null footprints,
+the CLI refuses a model where no element produced a footprint and writes no file.
+
 ## JSON-LD Export
 
 Export as linked data for semantic web applications:

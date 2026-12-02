@@ -1,0 +1,1091 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ifclite.dev/schemas/host-protocol/v2/viewer-message.json",
+  "title": "ifc-lite host protocol v2: viewer to host or panel",
+  "description": "The offer is a window message to a panel frame, with a MessagePort transferred; everything else travels on that port.",
+  "oneOf": [
+    {
+      "type": "object",
+      "required": [
+        "source",
+        "type",
+        "protocol",
+        "capabilities",
+        "clashRuns"
+      ],
+      "properties": {
+        "source": {
+          "const": "ifc-lite-viewer"
+        },
+        "type": {
+          "const": "hello"
+        },
+        "protocol": {
+          "$ref": "#/$defs/protocolVersion"
+        },
+        "capabilities": {
+          "$ref": "#/$defs/capabilities"
+        },
+        "clashRuns": {
+          "$ref": "#/$defs/clashRunDelivery"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "type",
+        "protocol",
+        "capabilities",
+        "clashRuns"
+      ],
+      "properties": {
+        "source": false,
+        "type": {
+          "const": "hello"
+        },
+        "protocol": {
+          "$ref": "#/$defs/protocolVersion"
+        },
+        "capabilities": {
+          "$ref": "#/$defs/capabilities"
+        },
+        "clashRuns": {
+          "$ref": "#/$defs/clashRunDelivery"
+        },
+        "stream": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "type",
+        "reason",
+        "protocol"
+      ],
+      "properties": {
+        "type": {
+          "const": "hello-refused"
+        },
+        "reason": {
+          "enum": [
+            "unsupported-major",
+            "already-connected",
+            "malformed-hello"
+          ]
+        },
+        "protocol": {
+          "$ref": "#/$defs/protocolVersion"
+        }
+      }
+    },
+    {
+      "$ref": "#/$defs/replyOnPort"
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "payload"
+      ],
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "type": {
+          "const": "start-view"
+        },
+        "payload": {
+          "$ref": "#/$defs/startViewOutcome"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "payload"
+      ],
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "type": {
+          "const": "view-saved"
+        },
+        "payload": {
+          "$ref": "#/$defs/viewSaved"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "payload"
+      ],
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "type": {
+          "const": "clash-run"
+        },
+        "payload": {
+          "$ref": "#/$defs/clashRun"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "payload"
+      ],
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "type": {
+          "const": "clash-decision"
+        },
+        "payload": {
+          "$ref": "#/$defs/clashDecision"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "const": "bye"
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "requestId": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        {
+          "type": "number"
+        }
+      ]
+    },
+    "capability": {
+      "enum": [
+        "view.apply",
+        "view.capture",
+        "view.saved",
+        "clash.run",
+        "clash.decisions",
+        "connection.resume"
+      ]
+    },
+    "capabilities": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "protocolVersion": {
+      "type": "object",
+      "required": [
+        "major",
+        "minor"
+      ],
+      "properties": {
+        "major": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "minor": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "clashRunDelivery": {
+      "enum": [
+        "on-submit",
+        "every-run"
+      ]
+    },
+    "requestType": {
+      "enum": [
+        "apply-view",
+        "capture-view",
+        "apply-clash-decisions"
+      ]
+    },
+    "eventType": {
+      "enum": [
+        "start-view",
+        "view-saved",
+        "clash-run",
+        "clash-decision"
+      ]
+    },
+    "viewRef": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f][^\\u0000-\\u001f\\u007f]*$"
+    },
+    "viewElement": {
+      "type": "object",
+      "required": [
+        "globalId"
+      ],
+      "properties": {
+        "model": {
+          "$ref": "#/$defs/viewRef"
+        },
+        "globalId": {
+          "$ref": "#/$defs/viewRef"
+        }
+      }
+    },
+    "viewElements": {
+      "type": "array",
+      "maxItems": 200000,
+      "items": {
+        "$ref": "#/$defs/viewElement"
+      }
+    },
+    "savedView": {
+      "title": "HostSavedView",
+      "type": "object",
+      "required": [
+        "version",
+        "camera"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "camera": {
+          "type": "object",
+          "required": [
+            "projection",
+            "position",
+            "direction",
+            "up"
+          ],
+          "properties": {
+            "projection": {
+              "enum": [
+                "perspective",
+                "orthographic"
+              ]
+            },
+            "position": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "direction": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 3,
+              "maxItems": 3,
+              "not": {
+                "const": [
+                  0,
+                  0,
+                  0
+                ]
+              }
+            },
+            "up": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 3,
+              "maxItems": 3,
+              "not": {
+                "const": [
+                  0,
+                  0,
+                  0
+                ]
+              }
+            },
+            "fieldOfView": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "exclusiveMaximum": 180
+            },
+            "viewToWorldScale": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          },
+          "if": {
+            "properties": {
+              "projection": {
+                "const": "orthographic"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "viewToWorldScale"
+            ]
+          }
+        },
+        "models": {
+          "type": "object",
+          "required": [
+            "visible"
+          ],
+          "properties": {
+            "visible": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/viewRef"
+              }
+            },
+            "hidden": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/viewRef"
+              }
+            }
+          }
+        },
+        "hidden": {
+          "$ref": "#/$defs/viewElements"
+        },
+        "isolated": {
+          "$ref": "#/$defs/viewElements"
+        },
+        "section": {
+          "type": "object",
+          "required": [
+            "planes"
+          ],
+          "properties": {
+            "planes": {
+              "type": "array",
+              "maxItems": 64,
+              "items": {
+                "type": "object",
+                "required": [
+                  "location",
+                  "direction"
+                ],
+                "properties": {
+                  "location": {
+                    "type": "array",
+                    "items": {
+                      "type": "number"
+                    },
+                    "minItems": 3,
+                    "maxItems": 3
+                  },
+                  "direction": {
+                    "type": "array",
+                    "items": {
+                      "type": "number"
+                    },
+                    "minItems": 3,
+                    "maxItems": 3,
+                    "not": {
+                      "const": [
+                        0,
+                        0,
+                        0
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "applyReport": {
+      "title": "HostViewApplyReport",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "applied",
+        "missingModels",
+        "missingElements",
+        "skippedElements"
+      ],
+      "properties": {
+        "applied": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "models",
+            "hidden",
+            "isolated"
+          ],
+          "properties": {
+            "models": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "hidden": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "isolated": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        },
+        "missingModels": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "missingElements": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "skippedElements": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "globalId",
+              "reason",
+              "list"
+            ],
+            "properties": {
+              "model": {
+                "type": "string"
+              },
+              "globalId": {
+                "type": "string"
+              },
+              "reason": {
+                "enum": [
+                  "model-not-loaded",
+                  "not-in-model",
+                  "ambiguous"
+                ]
+              },
+              "list": {
+                "enum": [
+                  "hidden",
+                  "isolated"
+                ]
+              }
+            }
+          }
+        },
+        "isolationSkipped": {
+          "const": true
+        }
+      }
+    },
+    "startViewOutcome": {
+      "title": "StartViewOutcome",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "state",
+            "missingSlots",
+            "applied",
+            "missingModels",
+            "missingElements",
+            "skippedElements"
+          ],
+          "properties": {
+            "state": {
+              "enum": [
+                "complete",
+                "partial"
+              ]
+            },
+            "missingSlots": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "applied": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "models",
+                "hidden",
+                "isolated"
+              ],
+              "properties": {
+                "models": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "hidden": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "isolated": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            },
+            "missingModels": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "missingElements": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "skippedElements": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "globalId",
+                  "reason",
+                  "list"
+                ],
+                "properties": {
+                  "model": {
+                    "type": "string"
+                  },
+                  "globalId": {
+                    "type": "string"
+                  },
+                  "reason": {
+                    "enum": [
+                      "model-not-loaded",
+                      "not-in-model",
+                      "ambiguous"
+                    ]
+                  },
+                  "list": {
+                    "enum": [
+                      "hidden",
+                      "isolated"
+                    ]
+                  }
+                }
+              }
+            },
+            "isolationSkipped": {
+              "const": true
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "state"
+          ],
+          "properties": {
+            "state": {
+              "const": "dropped"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "state",
+            "error"
+          ],
+          "properties": {
+            "state": {
+              "const": "failed"
+            },
+            "error": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "state",
+            "reason"
+          ],
+          "properties": {
+            "state": {
+              "const": "refused"
+            },
+            "reason": {
+              "const": "webgpu-unavailable"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "state",
+            "reason",
+            "error"
+          ],
+          "properties": {
+            "state": {
+              "const": "refused"
+            },
+            "reason": {
+              "const": "invalid-view"
+            },
+            "error": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    },
+    "viewSaved": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "view",
+            "unnamedElements"
+          ],
+          "properties": {
+            "ok": {
+              "const": true
+            },
+            "view": {
+              "$ref": "#/$defs/savedView"
+            },
+            "unnamedElements": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "error"
+          ],
+          "properties": {
+            "ok": {
+              "const": false
+            },
+            "error": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    },
+    "clashReview": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "open",
+            "resolved",
+            "accepted"
+          ]
+        },
+        "comment": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "number"
+        },
+        "disposition": {
+          "const": "ignored"
+        }
+      }
+    },
+    "clashRunDocument": {
+      "description": "A clash run document, version 1 or 2, as @ifc-lite/clash writes it; that package publishes the full schema.",
+      "type": "object",
+      "required": [
+        "schema",
+        "version",
+        "runId",
+        "createdAt",
+        "manifest",
+        "findings"
+      ],
+      "properties": {
+        "schema": {
+          "type": "string"
+        },
+        "version": {
+          "enum": [
+            1,
+            2
+          ]
+        },
+        "runId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "manifest": {
+          "type": "object"
+        },
+        "findings": {
+          "type": "array"
+        }
+      }
+    },
+    "clashRun": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "document",
+            "missingSlots"
+          ],
+          "properties": {
+            "ok": {
+              "const": true
+            },
+            "document": {
+              "$ref": "#/$defs/clashRunDocument"
+            },
+            "missingSlots": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "error"
+          ],
+          "properties": {
+            "ok": {
+              "const": false
+            },
+            "error": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    },
+    "clashDecision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "legacyKey",
+        "review",
+        "attribution",
+        "findings",
+        "run"
+      ],
+      "properties": {
+        "legacyKey": {
+          "type": "string"
+        },
+        "review": {
+          "$ref": "#/$defs/clashReview"
+        },
+        "attribution": {
+          "enum": [
+            "run",
+            "run-pending",
+            "no-run"
+          ]
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "key"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "key": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          }
+        },
+        "run": {
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "runId",
+                "createdAt"
+              ],
+              "properties": {
+                "runId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "createdAt": {
+                  "type": "string"
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "clashDecisionInput": {
+      "type": "object",
+      "required": [
+        "legacyKey",
+        "status"
+      ],
+      "properties": {
+        "legacyKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024,
+          "pattern": "\\S"
+        },
+        "status": {
+          "enum": [
+            "open",
+            "resolved",
+            "accepted"
+          ]
+        },
+        "comment": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "disposition": {
+          "const": "ignored"
+        }
+      },
+      "if": {
+        "required": [
+          "disposition"
+        ]
+      },
+      "then": {
+        "properties": {
+          "status": {
+            "const": "accepted"
+          }
+        }
+      }
+    },
+    "reply": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "ok",
+            "result"
+          ],
+          "properties": {
+            "id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/requestId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "ok": {
+              "const": true
+            },
+            "result": {}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "ok",
+            "error"
+          ],
+          "properties": {
+            "id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/requestId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "ok": {
+              "const": false
+            },
+            "error": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    },
+    "replyOnPort": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "id",
+            "ok",
+            "result"
+          ],
+          "properties": {
+            "type": {
+              "const": "reply"
+            },
+            "id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/requestId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "ok": {
+              "const": true
+            },
+            "result": {}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "id",
+            "ok",
+            "error"
+          ],
+          "properties": {
+            "type": {
+              "const": "reply"
+            },
+            "id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/requestId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "ok": {
+              "const": false
+            },
+            "error": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

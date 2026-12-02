@@ -80,6 +80,13 @@ Available on every command:
 | `--debug` | Verbose plus stack traces on error |
 | `--log-level <level>` | `error`, `warn`, `info`, or `debug` (explicit level wins over the shorthands) |
 
+`--out` is per command (see each command's usage line). Wherever a command
+takes it, a missing path, a path that is really the next flag (`--out --type
+IfcWall`) and a second `--out` are refused with exit 1 before anything is
+written.
+
+`--out=walls.csv` is the same as `--out walls.csv`.
+
 ### Models in OCI registries
 
 Commands that read an IFC model (all but `view` and the IFCX `layer`/`ref`
@@ -411,6 +418,10 @@ ifc-lite export model.ifc --format usd --out model.usda
 # in the model's EPSG CRS when its IfcMapConversion resolves (whole model)
 ifc-lite export model.ifc --format cityjson --out model.city.json
 
+# GeoParquet 1.1: one row per entity with its plan footprint (WKB), in map coordinates
+# when the model's IfcMapConversion resolves to an EPSG CRS (whole model, requires --out)
+ifc-lite export model.ifc --format geoparquet --out footprints.parquet
+
 # Limit results
 ifc-lite export model.ifc --format csv --type IfcWall --limit 50
 
@@ -422,12 +433,12 @@ ifc-lite export model.ifc --format csv --out walls.csv
 
 | Flag | Description |
 |------|-------------|
-| `--format <fmt>` | `csv`, `json`, `ifc`, `obj`, `gltf`, `glb`, `jsonld`, `step`, `ifcx`, `usd`, `3dm`, `hbjson`, `dfjson`, `cityjson`, or `cityjsonseq` |
+| `--format <fmt>` | `csv`, `json`, `ifc`, `obj`, `gltf`, `glb`, `jsonld`, `step`, `ifcx`, `usd`, `3dm`, `hbjson`, `dfjson`, `cityjson`, `cityjsonseq`, or `geoparquet` |
 | `--type <T>` | Filter entities by type |
 | `--where <filter>` | Property filter: `PsetName.PropName=Value` |
 | `--storey <name>` | Filter to elements in a storey |
 | `--columns <cols>` | Comma-separated columns (supports `PsetName.PropName`) |
-| `--separator <sep>` | CSV separator (default: `,`) |
+| `--separator <sep>` | CSV separator: one character (default: `,`); `\t` for tab |
 | `--schema <ver>` | IFC schema for STEP export (`IFC2X3`, `IFC4`, `IFC4X3`) |
 | `--name <str>` | Model name for geometry exports |
 | `--limit <N>` | Limit result count |
@@ -439,7 +450,10 @@ ifc-lite export model.ifc --format csv --out walls.csv
 | `--out <file>` | Write to file instead of stdout |
 
 The CityJSON mapping, LoD claims and georeferencing rules are in the
-[exporting guide](exporting.md#cityjson-export).
+[exporting guide](exporting.md#cityjson-export); the GeoParquet columns and CRS
+handling in [GeoParquet footprints](exporting.md#geoparquet-footprints-native-export).
+The GeoParquet export prints the CRS (or a warning when the model is not
+georeferenced) on stderr; the file's `geo.columns.Footprint.crs` stays `null`.
 
 #### Rhino export options
 
@@ -654,6 +668,9 @@ ifc-lite lod model.ifc --level 1 --out model.glb --meta model.lod1.json
 # Machine-readable summary
 ifc-lite lod model.ifc --level 1 --out model.glb --json
 ```
+
+With `--level 0` and no `--out`, `--json` prints just the LOD0 document on stdout;
+the summary is printed only when `--out` names where the document went.
 
 `LOD0` produces JSON with:
 - world-space bounding boxes

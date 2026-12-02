@@ -7,25 +7,25 @@ export class DiffModel {
     /**
      * Explicit internal batch; no retained input or implicit cache.
      */
-    static buildFingerprintBatch(bytes: Uint8Array): Uint8Array;
+    static buildFingerprintBatch(bytes: Uint8Array | number[]): Uint8Array;
+    /**
+     * One result buffer preserves absent fields and every UTF-16 code unit.
+     */
+    comparePacked(head: DiffModel, options: any): Uint8Array;
     /**
      * Compare this base model with a head model, returning row-index records.
      * No JS reference is serialized, cloned, or retained inside WASM.
      */
     compare(head: DiffModel, options: any): any;
     /**
-     * One result buffer preserves absent fields and every UTF-16 code unit.
-     */
-    comparePacked(head: DiffModel, options: any): Uint8Array;
-    /**
      * Private facade constructor: one UTF-16 dictionary buffer, no per-string host reads.
      */
-    static fromPacked(strings: Uint8Array, fields: Uint32Array, flags: Uint8Array, boxes: Float64Array, volumes: Float64Array, component_offsets: Uint32Array, component_pairs: Uint32Array): DiffModel;
+    static fromPacked(strings: Uint8Array | number[], fields: Uint32Array | number[], flags: Uint8Array | number[], boxes: Float64Array | number[], volumes: Float64Array | number[], component_offsets: Uint32Array | number[], component_pairs: Uint32Array | number[]): DiffModel;
     /**
      * Create an owned model from columnar buffers. Call free() when finished;
      * a model may participate in any number of comparisons before that.
      */
-    constructor(strings: any, fields: Uint32Array, flags: Uint8Array, boxes: Float64Array, volumes: Float64Array, component_offsets: Uint32Array, component_pairs: Uint32Array);
+    constructor(strings: any, fields: Uint32Array | number[], flags: Uint8Array | number[], boxes: Float64Array | number[], volumes: Float64Array | number[], component_offsets: Uint32Array | number[], component_pairs: Uint32Array | number[]);
     readonly entityCount: number;
 }
 
@@ -106,7 +106,7 @@ export function diffSidecarValueMismatches(pinned: any, models: any, lineage: bo
 /**
  * Raw code units preserve JS strings that cannot be represented as Rust UTF-8.
  */
-export function diffStableHash(units: Uint16Array): string;
+export function diffStableHash(units: Uint16Array | number[]): string;
 
 /**
  * Host decoding preserves lone UTF-16 units even inside conflict diagnostics.
@@ -120,37 +120,41 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly __wbg_diffmodel_free: (a: number, b: number) => void;
-    readonly diffBuildComponentFingerprints: (a: number, b: number) => void;
-    readonly diffBuildDataFingerprint: (a: number, b: number) => void;
-    readonly diffCheckFingerprintCollections: (a: number, b: number, c: number) => void;
-    readonly diffCreateSidecar: (a: number, b: number, c: number) => void;
-    readonly diffCreateSidecarValue: (a: number, b: number, c: number) => void;
-    readonly diffIdentityMapFromContentMatches: (a: number, b: number) => void;
-    readonly diffIdentityMapFromSuccessors: (a: number, b: number) => void;
-    readonly diffKeyAliasesFromLineage: (a: number, b: number) => void;
-    readonly diffKeyAliasesFromSidecarValue: (a: number, b: number) => void;
-    readonly diffLineageConflicts: (a: number, b: number) => void;
-    readonly diffLineageOfDiff: (a: number, b: number, c: number, d: number, e: number) => void;
-    readonly diffNormalizeValue: (a: number, b: number) => void;
-    readonly diffRekeyByLineage: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
-    readonly diffSerializeSidecar: (a: number, b: number) => void;
-    readonly diffSerializeSidecarValue: (a: number, b: number) => void;
-    readonly diffSidecarValueMismatches: (a: number, b: number, c: number, d: number) => void;
+    readonly diffBuildComponentFingerprints: (a: number, b: any) => void;
+    readonly diffBuildDataFingerprint: (a: number, b: any) => void;
+    readonly diffCheckFingerprintCollections: (a: number, b: any, c: number) => void;
+    readonly diffCreateSidecar: (a: number, b: any, c: number) => void;
+    readonly diffCreateSidecarValue: (a: number, b: any, c: number) => void;
+    readonly diffIdentityMapFromContentMatches: (a: number, b: any) => void;
+    readonly diffIdentityMapFromSuccessors: (a: number, b: any) => void;
+    readonly diffKeyAliasesFromLineage: (a: number, b: any) => void;
+    readonly diffKeyAliasesFromSidecarValue: (a: number, b: any) => void;
+    readonly diffLineageConflicts: (a: number, b: any) => void;
+    readonly diffLineageOfDiff: (a: number, b: any, c: any, d: any, e: any) => void;
+    readonly diffNormalizeValue: (a: number, b: any) => void;
+    readonly diffRekeyByLineage: (a: number, b: any, c: any, d: any, e: number, f: number) => void;
+    readonly diffSerializeSidecar: (a: number, b: any) => void;
+    readonly diffSerializeSidecarValue: (a: number, b: any) => void;
+    readonly diffSidecarValueMismatches: (a: number, b: any, c: any, d: number) => void;
     readonly diffStableHash: (a: number, b: number, c: number) => void;
-    readonly diffValidateSidecar: (a: number, b: number, c: number) => void;
-    readonly diffValidateSidecarValue: (a: number, b: number, c: number) => void;
+    readonly diffValidateSidecar: (a: number, b: any, c: number) => void;
+    readonly diffValidateSidecarValue: (a: number, b: any, c: number) => void;
     readonly diffmodel_buildFingerprintBatch: (a: number, b: number, c: number) => void;
-    readonly diffmodel_compare: (a: number, b: number, c: number, d: number) => void;
-    readonly diffmodel_comparePacked: (a: number, b: number, c: number, d: number) => void;
+    readonly diffmodel_compare: (a: number, b: number, c: number, d: any) => void;
+    readonly diffmodel_comparePacked: (a: number, b: number, c: number, d: any) => void;
     readonly diffmodel_entityCount: (a: number) => number;
     readonly diffmodel_fromPacked: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number) => void;
-    readonly diffmodel_new: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => void;
+    readonly diffmodel_new: (a: number, b: any, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => void;
     readonly __wbindgen_export: (a: number, b: number) => number;
     readonly __wbindgen_export2: (a: number, b: number, c: number, d: number) => number;
-    readonly __wbindgen_export3: (a: number) => void;
-    readonly __wbindgen_export4: (a: number, b: number) => void;
+    readonly __wbindgen_export3: (a: number, b: number, c: number) => void;
+    readonly __wbindgen_export4: (a: number) => void;
+    readonly __wbindgen_export5: () => number;
+    readonly __wbindgen_externrefs: WebAssembly.Table;
+    readonly __wbindgen_export6: (a: number, b: number) => void;
     readonly __wbindgen_add_to_stack_pointer: (a: number) => number;
-    readonly __wbindgen_export5: (a: number, b: number, c: number) => void;
+    readonly __wbindgen_export7: (a: number) => void;
+    readonly __wbindgen_start: () => void;
 }
 
 export type SyncInitInput = BufferSource | WebAssembly.Module;

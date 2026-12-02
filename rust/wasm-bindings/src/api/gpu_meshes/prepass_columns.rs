@@ -163,7 +163,7 @@ pub(super) fn emit_columns(
         "mliLayerThicknesses",
         &js_sys::Float64Array::from(&material_layer_flat.layer_thicknesses[..]),
     );
-    on_event.call1(&JsValue::NULL, &columns_event.into())?;
+    crate::js_catch::call1(on_event, &JsValue::NULL, &columns_event.into())?;
 
     Ok(type_plan)
 }

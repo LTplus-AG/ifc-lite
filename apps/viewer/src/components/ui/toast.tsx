@@ -99,7 +99,6 @@ export function ToastMessages({ items, insideDialog = false }: { items: Toast[];
         {items.filter((item) => item.type === 'error').map(renderItem)}
       </div>
       {/* A toast row contains block elements, which cannot be children of output. */}
-      {/* eslint-disable-next-line jsx-a11y/prefer-tag-over-role */}
       <div role={insideDialog ? undefined : 'status'} aria-live="polite" className="flex flex-col-reverse gap-2">
         {items.filter((item) => item.type !== 'error').map(renderItem)}
       </div>

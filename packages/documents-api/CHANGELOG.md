@@ -1,5 +1,12 @@
 # @ifc-lite/documents-api
 
+## 0.2.2
+
+### Patch Changes
+
+- Updated dependencies [[`bba0340`](https://github.com/LTplus-AG/ifc-lite/commit/bba03408b8b8108dd3f339481d57f31bb431503e)]:
+  - @ifc-lite/opencde-foundation@0.4.0
+
 ## 0.2.1
 
 ### Patch Changes

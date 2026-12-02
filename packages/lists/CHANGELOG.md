@@ -1,5 +1,16 @@
 # @ifc-lite/lists
 
+## 3.3.8
+
+### Patch Changes
+
+- [#12139](https://github.com/LTplus-AG/ifc-lite/pull/12139) [`40affb8`](https://github.com/LTplus-AG/ifc-lite/commit/40affb80857d2d0ce7562a235c1fc25bb4d22a75) Thanks [@louistrue](https://github.com/louistrue)! - A list condition using `>`, `<`, `>=` or `<=` no longer reads a blank text
+  property (or a blank threshold) as the number 0, which made empty-valued
+  elements match conditions such as `< 5`.
+- Updated dependencies [[`40affb8`](https://github.com/LTplus-AG/ifc-lite/commit/40affb80857d2d0ce7562a235c1fc25bb4d22a75), [`40affb8`](https://github.com/LTplus-AG/ifc-lite/commit/40affb80857d2d0ce7562a235c1fc25bb4d22a75)]:
+  - @ifc-lite/encoding@2.5.0
+  - @ifc-lite/rules@0.8.9
+
 ## 3.3.7
 
 ### Patch Changes

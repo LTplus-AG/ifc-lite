@@ -148,6 +148,7 @@ export const commandPaletteRu = {
   "commandPalette.view.spacemouse.label": "SpaceMouse",
   "commandPalette.tool.select.label": "Выбрать",
   "commandPalette.tool.walk.label": "Обход",
+  "commandPalette.tool.walkFromPoint.label": "Обход с точки",
   "commandPalette.tool.reposition.label": "Изменить положение моделей",
   "commandPalette.tool.measure.label": "Измерения",
   "commandPalette.tool.section.label": "Сечение",

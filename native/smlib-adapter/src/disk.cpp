@@ -91,7 +91,8 @@ std::unique_ptr<SmBrep> create_authored_disk(const std::vector<uint8_t>& bytes) 
     require(solid!=nullptr,"null swept disk",IFCLITE_SMLIB_KERNEL_ERROR);
     SmBoolean manifold=FALSE;double volume=0;
     checked(SmApiBrepIsManifoldSolid(solid.get(),manifold));
-    checked(SmApiBrepComputeVolume(solid.get(),1e-8,volume));
+    // Only the sign is checked, which a 1e-2 relative error cannot flip.
+    checked(SmApiBrepComputeVolume(solid.get(),1e-2,volume));
     require(manifold && std::isfinite(volume) && volume>0,"disk is not a positive manifold solid",
         IFCLITE_SMLIB_KERNEL_ERROR);
     return solid;

@@ -5,7 +5,10 @@
 //! No callback into an owning Rust frame is used to catch an observation.
 use wasm_bindgen::prelude::*;
 
+// Value results go through `out`/take (see crate::taken).
 #[wasm_bindgen(inline_js = r#"
+let out;
+export function fpTake() { const value = out; out = undefined; return value; }
 export function fpLength(value) { return value.length >>> 0; }
 // Sparse collections follow Array.prototype.map instead (#8114): ToLength,
 // then ArrayCreate's RangeError above 2^32 - 1, never a ToUint32 wrap into a
@@ -38,25 +41,27 @@ function instance(value, type) {
     catch (error) { return false; }
 }
 export function fpMap(value) { return instance(value, Map); }
-export function fpIterator(value) {
+export function fpIterator(value) { out = iteratorOf(value); }
+function iteratorOf(value) {
     const method = Reflect.get(value, Symbol.iterator);
     if (typeof method !== 'function') return undefined;
     const iterator = method.call(value);
     return typeof iterator === 'object' && iterator !== null && typeof iterator.next === 'function'
         ? iterator : undefined;
 }
-export function fpNext(iterator) { return iterator.next(); }
+export function fpNext(iterator) { out = iterator.next(); }
 // Iterator completion follows JavaScript truthiness, as in the TS oracle.
 // Coerce before crossing the integer ABI: ToUint32 would turn truthy strings,
 // fractional numbers and objects into false (and invoke user coercions).
 export function fpDone(step) { return !!step.done; }
-export function fpEntries(value) { return Object.entries(value); }
-export function fpBytes(value) {
+export function fpEntries(value) { out = Object.entries(value); }
+export function fpBytes(value) { out = bytesOf(value); }
+function bytesOf(value) {
     if (instance(value, Uint8Array)) {
         // Copy inside this caught import; a proxy can pass instanceof yet
         // reject typed-array access. Only a fresh owned array reaches Rust.
-        // Mirror js-sys 0.3.103 to_vec's capacity, raw-slice and copy_to
-        // length reads, including each wasm u32 coercion, in that order.
+        // Mirror js-sys to_vec's capacity, raw-slice and copy_to length reads
+        // (unchanged from 0.3.103 to 0.3.107), each wasm u32 coercion, in order.
         const capacity = value.length >>> 0;
         const copy = new Uint8Array(capacity);
         const sliceLength = value.length >>> 0;
@@ -72,8 +77,10 @@ export function fpBytes(value) {
     if (instance(value, ArrayBuffer)) return new Uint8Array(value).slice();
     return undefined;
 }
-// Match wasm-bindgen's diagnostic formatting without invoking its uncaught
-// debug-string import on a host object. This is only an invalid-type path.
+// Match wasm-bindgen 0.2.126's diagnostic formatting without invoking its
+// uncaught debug-string import on a host object. 0.2.130's debugString quotes
+// strings with JSON.stringify and prints bigints as `1n`; not adopted
+// here. This is only an invalid-type path.
 function debug(value) {
     const type = typeof value;
     if (type === 'number' || type === 'boolean' || value == null) return `${value}`;
@@ -116,16 +123,22 @@ extern "C" {
     pub fn iterable(value: &JsValue) -> Result<bool, JsValue>;
     #[wasm_bindgen(catch, js_name = fpMap)]
     pub fn map(value: &JsValue) -> Result<bool, JsValue>;
+    #[wasm_bindgen(js_name = fpTake)]
+    fn take() -> JsValue;
     #[wasm_bindgen(catch, js_name = fpIterator)]
-    pub fn iterator(value: &JsValue) -> Result<JsValue, JsValue>;
+    fn iterator_into(value: &JsValue) -> Result<(), JsValue>;
     #[wasm_bindgen(catch, js_name = fpNext)]
-    pub fn next(value: &JsValue) -> Result<JsValue, JsValue>;
+    fn next_into(value: &JsValue) -> Result<(), JsValue>;
     #[wasm_bindgen(catch, js_name = fpDone)]
     pub fn done(value: &JsValue) -> Result<u32, JsValue>;
     #[wasm_bindgen(catch, js_name = fpEntries)]
-    pub fn entries(value: &JsValue) -> Result<JsValue, JsValue>;
+    fn entries_into(value: &JsValue) -> Result<(), JsValue>;
     #[wasm_bindgen(catch, js_name = fpBytes)]
-    pub fn bytes(value: &JsValue) -> Result<JsValue, JsValue>;
+    fn bytes_into(value: &JsValue) -> Result<(), JsValue>;
     #[wasm_bindgen(catch, js_name = fpDebug)]
     pub fn debug(value: &JsValue) -> Result<String, JsValue>;
 }
+pub fn iterator(value: &JsValue) -> Result<JsValue, JsValue> { crate::taken(iterator_into(value), take) }
+pub fn next(value: &JsValue) -> Result<JsValue, JsValue> { crate::taken(next_into(value), take) }
+pub fn entries(value: &JsValue) -> Result<JsValue, JsValue> { crate::taken(entries_into(value), take) }
+pub fn bytes(value: &JsValue) -> Result<JsValue, JsValue> { crate::taken(bytes_into(value), take) }

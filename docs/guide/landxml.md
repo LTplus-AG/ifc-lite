@@ -310,7 +310,12 @@ attribute at fault, when:
 - `Scale` is omitted while the map unit and the project unit differ;
 - the product's placement chain fails the same checks map normalization applies;
 - the selected terrains are in different coordinate systems. One LandXML file carries one
-  `CoordinateSystem`.
+  `CoordinateSystem`, so their `IfcProjectedCRS` declarations must agree on every attribute:
+  `Name`, `Description`, `GeodeticDatum`, `VerticalDatum`, `MapProjection`, `MapZone`,
+  `MapUnit`, and the IFC4X3 `IfcWellKnownText` when present. The same `Name` in another UTM zone,
+  or a compound CRS with another height code, is refused. The error names both terrains and the
+  attribute; export them separately. Their map conversions may differ, since each terrain's own
+  is applied before writing.
 
 ## Diagnostics
 

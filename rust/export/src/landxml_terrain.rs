@@ -185,13 +185,13 @@ fn export(content: &[u8], product_ids: &[u32], options: &LandXmlTerrainOptions) 
     let terrains = ids.iter()
         .map(|id| tin::read_terrain(*id, &facts, &router, &mut validator))
         .collect::<Result<Vec<_>, _>>()?;
-    let crs = terrains[0].crs.clone();
-    // One coordinate system is one Name and datum pair, as before the CRS
-    // declaration carried the attributes CityJSON reads its code from.
-    let system = |c: &georef::CrsDeclaration| (c.name.clone(), c.geodetic_datum.clone(), c.vertical_datum.clone());
-    if let Some(other) = terrains.iter().find(|terrain| system(&terrain.crs) != system(&crs)) {
-        return Err(format!("#{} is in {} while #{} is in {}; one LandXML file carries one coordinate system", other.product_id, other.crs.name, terrains[0].product_id, crs.name));
+    let first = &terrains[0];
+    for other in &terrains[1..] {
+        if let Some(difference) = crs_difference(first, other) {
+            return Err(format!("the selected terrains are in different coordinate systems: {difference}; one LandXML file carries one coordinate system, so export these terrains separately"));
+        }
     }
+    let crs = first.crs.clone();
 
     let names = unique_names(terrains.iter().map(|terrain| {
         options.surface_names.get(&terrain.product_id).map(|name| name.trim())
@@ -232,6 +232,34 @@ fn export(content: &[u8], product_ids: &[u32], options: &LandXmlTerrainOptions) 
         faces: terrain.faces.len(),
     }).collect();
     Ok(LandXmlTerrainExport { xml, crs_name: crs.name, surfaces })
+}
+
+/// The first `IfcProjectedCRS` attribute on which two terrains' target CRSs
+/// disagree, naming both terrains and both values. The whole declaration is compared, not only
+/// the Name and datums LandXML writes: the same Name in another UTM zone, or a
+/// compound CRS with another height code, is another coordinate system.
+/// The map conversions are not compared: each terrain's own is already
+/// applied, so its points are in map coordinates.
+fn crs_difference(a: &tin::Terrain, b: &tin::Terrain) -> Option<String> {
+    let (x, y) = (&a.crs, &b.crs);
+    let attributes = [
+        ("Name", Some(x.name.as_str()), Some(y.name.as_str())),
+        ("Description", x.description.as_deref(), y.description.as_deref()),
+        ("GeodeticDatum", x.geodetic_datum.as_deref(), y.geodetic_datum.as_deref()),
+        ("VerticalDatum", x.vertical_datum.as_deref(), y.vertical_datum.as_deref()),
+        ("MapProjection", x.map_projection.as_deref(), y.map_projection.as_deref()),
+        ("MapZone", x.map_zone.as_deref(), y.map_zone.as_deref()),
+    ];
+    let shown = |value: Option<&str>| value.map_or_else(|| "unset".to_string(), |value| format!("'{value}'"));
+    if let Some((attribute, p, q)) = attributes.into_iter().find(|(_, p, q)| p != q) {
+        return Some(format!("IfcProjectedCRS.{attribute} is {} on #{} and {} on #{}", shown(p), a.product_id, shown(q), b.product_id));
+    }
+    if a.map_metres != b.map_metres {
+        return Some(format!("IfcProjectedCRS.MapUnit is {} m on #{} and {} m on #{}", a.map_metres, a.product_id, b.map_metres, b.product_id));
+    }
+    // A WKT definition is too long to quote in a message.
+    (x.well_known_text != y.well_known_text)
+        .then(|| format!("the IfcWellKnownText of the IfcProjectedCRS differs between #{} and #{}", a.product_id, b.product_id))
 }
 
 fn write_surface(xml: &mut String, terrain: &tin::Terrain, name: &str, options: &LandXmlTerrainOptions) -> Result<(), String> {

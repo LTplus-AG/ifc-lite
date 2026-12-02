@@ -20,6 +20,8 @@ pub(super) struct Terrain {
     /// 1-based indices into `points`.
     pub faces: Vec<[usize; 3]>,
     pub crs: CrsDeclaration,
+    /// Metres per `IfcProjectedCRS.MapUnit` (else the project unit).
+    pub map_metres: f64,
 }
 
 pub(super) fn read_terrain(
@@ -60,7 +62,7 @@ pub(super) fn read_terrain(
     }
     let global_id = text(&product, slot::IfcRoot::GLOBAL_ID);
     let name = text(&product, slot::IfcRoot::NAME).or_else(|| global_id.clone()).unwrap_or_else(|| format!("#{id}"));
-    Ok(Terrain { product_id: id, global_id, name, points, faces, crs: frame.crs })
+    Ok(Terrain { product_id: id, global_id, name, points, faces, map_metres: frame.map_metres(), crs: frame.crs })
 }
 
 /// The product's single `IfcTriangulatedFaceSet` and the context it is authored in.

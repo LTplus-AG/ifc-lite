@@ -16,22 +16,18 @@ use ifc_lite_core::{
 use crate::step_map_transform::preflight;
 
 /// The target `IfcProjectedCRS`'s attributes, trimmed, blank as `None`.
-/// The LandXML export writes `name` and the datums; CityJSON and the
-/// GeoParquet footprints read the EPSG code from all of them
-/// (`crs_epsg`, compiled with the `cityjson` feature only).
+/// The LandXML export writes `name` and the datums and compares all of them
+/// across terrains; CityJSON and the GeoParquet footprints read the EPSG code
+/// from all of them (`crs_epsg`, compiled with the `cityjson` feature only).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct CrsDeclaration {
     pub name: String,
     pub geodetic_datum: Option<String>,
     pub vertical_datum: Option<String>,
-    #[cfg_attr(not(feature = "cityjson"), allow(dead_code))]
     pub description: Option<String>,
-    #[cfg_attr(not(feature = "cityjson"), allow(dead_code))]
     pub map_projection: Option<String>,
-    #[cfg_attr(not(feature = "cityjson"), allow(dead_code))]
     pub map_zone: Option<String>,
     /// `IfcWellKnownText.WellKnownText` attached to the CRS (IFC4X3).
-    #[cfg_attr(not(feature = "cityjson"), allow(dead_code))]
     pub well_known_text: Option<String>,
 }
 
@@ -48,6 +44,11 @@ impl MapFrame {
     pub fn to_map_metres(&self, x: f64, y: f64, z: f64) -> [f64; 3] {
         let (e, n, h) = self.georef.local_to_map(x, y, z);
         [n * self.map_metres, e * self.map_metres, h * self.map_metres]
+    }
+
+    /// Metres per map unit.
+    pub fn map_metres(&self) -> f64 {
+        self.map_metres
     }
 }
 
@@ -211,11 +212,6 @@ impl MapFrame {
     pub fn to_map(&self, x: f64, y: f64, z: f64) -> [f64; 3] {
         let (e, n, h) = self.georef.local_to_map(x, y, z);
         [e, n, h]
-    }
-
-    /// Metres per map unit.
-    pub fn map_metres(&self) -> f64 {
-        self.map_metres
     }
 }
 

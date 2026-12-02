@@ -26,6 +26,7 @@ function refusalKey(reason: RevertRefusal): TranslationKey {
   switch (reason) {
     case 'stale': return 'changesPanel.revertStale';
     case 'workflow-running': return 'mutationPermission.workflowRunning';
+    case 'layer-publishing': return 'mutationPermission.layerPublishing';
     case 'switched-off': return 'mutationPermission.switchedOff';
     case 'edit-mode':
     case 'collab-role':

@@ -23,6 +23,9 @@ import { startWorkflowRun } from '@/lib/flow/run-session';
 import { useIfcFederation } from '@/hooks/useIfcFederation';
 import { useIfcLoader } from '@/hooks/useIfcLoader';
 import { failPreflightRead, onPreflightRead } from '@/test/preflight-read.js';
+import { dataMutationPermission } from '@/store/mutation-permission';
+import { getOrCreateMutationView } from '@/sdk/adapters/mutation-view';
+import { pendingCompositionMutations } from './pending.js';
 import { publishLocalLayerDraft } from './draft-workflow.js';
 
 function ifcxFile(name: string): File {
@@ -135,4 +138,73 @@ it('#12335 a viewer draft whose recomposition fails keeps its pending edits', as
   await act(async () => assert.rejects(publishLocalLayerDraft('viewer', 'fire pass', 'alice', { addIfcxOverlays: hookApi!.addIfcxOverlays }), /re-composition did not load it/));
   assert.ok(useViewerStore.getState().error, 'the card says why');
   assert.equal(useViewerStore.getState().undoStacks.get(modelId)?.length, 1, 'the pending edit survives the failed recomposition');
+});
+
+/** #12340: composes a base whose wall can take a native edit, and seeds one pending edit on it. */
+async function composedWallWithPendingEdit(): Promise<{ modelId: string; wall: number }> {
+  const base = { header: { id: 'base-layer', ifcxVersion: 'ifcx_alpha', dataVersion: '1.0.0', author: 't', timestamp: '' }, imports: [], schemas: {},
+    data: [{ path: 'wall-guid-1', attributes: { 'bsi::ifc::class': { code: 'IfcWall', uri: 'u' }, [LATE_FIRE]: { type: 'IfcLabel', value: 'REI60' } } }] };
+  await act(async () => hookApi!.loadFederatedIfcx([new File([JSON.stringify(base)], 'base.ifcx', { type: 'application/json' })]));
+  const { layerStackModelId: modelId, layerStackPathToId } = useViewerStore.getState();
+  const wall = layerStackPathToId?.get('wall-guid-1');
+  assert.ok(modelId && wall !== undefined, 'precondition: the base composed with its wall');
+  getOrCreateMutationView(useViewerStore, modelId); // as the property editor does before its first edit
+  assert.ok(useViewerStore.getState().setProperty(modelId, wall, 'Pset_FireSafety', 'FireRating', 'REI90'), 'precondition: the wall takes a native edit');
+  return { modelId, wall };
+}
+const LATE_FIRE = 'bsi::ifc::v5a::Pset_FireSafety::FireRating';
+
+/** Records a native edit at loadFile's preflight read, while the publish's recomposition runs. */
+function editDuringRecomposition(t: TestContext, modelId: string, wall: number) {
+  const seen: { late?: unknown; permission?: ReturnType<typeof dataMutationPermission> } = {};
+  onPreflightRead(t, () => {
+    seen.late = useViewerStore.getState().setProperty(modelId, wall, 'Pset_FireSafety', 'FireRating', 'REI120');
+    seen.permission = dataMutationPermission(useViewerStore.getState(), modelId);
+  });
+  return seen;
+}
+
+it('#12340 a viewer draft refuses an edit made while its recomposition runs, instead of dropping it', async (t: TestContext) => {
+  const { modelId, wall } = await composedWallWithPendingEdit();
+  const seen = editDuringRecomposition(t, modelId, wall);
+
+  const outcome = await act(async () => publishLocalLayerDraft('viewer', 'fire pass', 'alice', { addIfcxOverlays: hookApi!.addIfcxOverlays }));
+  assert.equal(outcome.state, 'completed');
+  assert.equal(seen.late, null, 'the late edit is refused, not accepted and then dropped by the recomposition');
+  assert.deepEqual(seen.permission, { allowed: false, reason: 'layer-publishing' }, 'the gate names the publish');
+
+  // The gate reopens, and the next draft holds only the next edit: the published one is not pending twice.
+  const after = useViewerStore.getState();
+  assert.equal(after.layerStack.length, 2, 'the published layer is composed over the base');
+  assert.ok(dataMutationPermission(after, after.layerStackModelId!).allowed, 'edits are allowed again once the publish finished');
+  getOrCreateMutationView(useViewerStore, after.layerStackModelId!);
+  const next = after.setProperty(after.layerStackModelId!, after.layerStackPathToId!.get('wall-guid-1')!, 'Pset_FireSafety', 'FireRating', 'REI180');
+  assert.ok(next);
+  assert.deepEqual(pendingCompositionMutations().map((m) => m.id), [next.id], 'the next draft holds the next edit alone');
+});
+
+it('#12340 a session draft refuses an edit made while its recomposition runs', async (t: TestContext) => {
+  const { modelId, wall } = await composedWallWithPendingEdit();
+  session = await createCollabSession({ roomId: 'draft-room-late', user: { id: 'u1', name: 'alice' }, provider: 'memory' });
+  createEntity(session.doc, 'wall-guid-1', { ifcClass: 'IfcWall' });
+  const baseline = session.captureDocState();
+  setAttribute(session.doc, 'wall-guid-1', LATE_FIRE, 'REI90');
+  useViewerStore.setState({ collabSession: session, collabDraftBaseline: baseline, collabPeers: [], collabPeersSinceBaseline: false } as never);
+  const seen = editDuringRecomposition(t, modelId, wall);
+
+  const outcome = await act(async () => publishLocalLayerDraft('session', 'fire pass', 'alice', { addIfcxOverlays: hookApi!.addIfcxOverlays }));
+  assert.equal(outcome.state, 'completed');
+  assert.equal(seen.late, null, 'the late edit is refused, not accepted and then dropped');
+  assert.deepEqual(seen.permission, { allowed: false, reason: 'layer-publishing' });
+  const after = useViewerStore.getState();
+  assert.ok(dataMutationPermission(after, after.layerStackModelId!).allowed, 'edits are allowed again once the publish finished');
+  assert.equal([...after.undoStacks.values()].flat().length, 0, 'the published edits were cleared after the load');
+});
+
+it('#12340 a draft whose recomposition fails releases the edit gate and keeps its edits', async (t: TestContext) => {
+  const { modelId } = await composedWallWithPendingEdit();
+  failPreflightRead(t);
+  await act(async () => assert.rejects(publishLocalLayerDraft('viewer', 'fire pass', 'alice', { addIfcxOverlays: hookApi!.addIfcxOverlays }), /re-composition did not load it/));
+  assert.ok(dataMutationPermission(useViewerStore.getState(), modelId).allowed, 'a failed publish does not leave edits locked');
+  assert.equal(useViewerStore.getState().undoStacks.get(modelId)?.length, 1, 'the pending edit survives');
 });

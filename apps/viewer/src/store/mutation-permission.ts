@@ -10,7 +10,7 @@ import { getModelForRef } from '../sdk/adapters/model-compat.js';
 type MutationPermissionState = Pick<ViewerState, 'editEnabled' | 'canCollabEdit' | 'models' | 'ifcDataStore'> & Partial<Pick<ViewerState, 'serverPropertiesRuns' | 'mutationViews'>>;
 
 /** `switched-off`: the deploying host switched editing off (`edit.model`, see `lib/features`). */
-const MUTATION_DENIAL_REASONS = ['switched-off', 'edit-mode', 'collab-role', 'model-unavailable', 'workflow-running', 'properties-loading', 'properties-failed', 'id-space-exhausted'] as const;
+const MUTATION_DENIAL_REASONS = ['switched-off', 'edit-mode', 'collab-role', 'model-unavailable', 'workflow-running', 'layer-publishing', 'properties-loading', 'properties-failed', 'id-space-exhausted'] as const;
 export type MutationDenialReason = typeof MUTATION_DENIAL_REASONS[number];
 
 export function isMutationDenialReason(value: string): value is MutationDenialReason {
@@ -21,6 +21,7 @@ export function mutationDenialKey(reason: MutationDenialReason) {
   switch (reason) {
     case 'switched-off': return 'mutationPermission.switchedOff' as const;
     case 'workflow-running': return 'mutationPermission.workflowRunning' as const;
+    case 'layer-publishing': return 'mutationPermission.layerPublishing' as const;
     case 'edit-mode': return 'mutationPermission.editModeRequired' as const;
     case 'collab-role': return 'mutationPermission.roleRequired' as const;
     case 'model-unavailable': return 'mutationPermission.modelUnavailable' as const;
@@ -28,6 +29,14 @@ export function mutationDenialKey(reason: MutationDenialReason) {
     case 'properties-failed': return 'mutationPermission.propertiesFailed' as const;
     case 'id-space-exhausted': return 'mutationPermission.idSpaceExhausted' as const;
   }
+}
+
+// A layer publish recomposes the stack, a primary load that resets the scene and its pending edits.
+// An edit made meanwhile is in no layer, so edits wait until the publish settles (#12340).
+let layerPublishes = 0;
+export async function whileLayerPublishes<T>(publish: () => Promise<T>): Promise<T> {
+  layerPublishes++;
+  try { return await publish(); } finally { layerPublishes--; }
 }
 
 /** One policy for viewer authoring, including direct overlay clients and scripts (#5901). */
@@ -39,6 +48,7 @@ export function mutationPermission(
   // next, since turning on Edit mode would not unblock it either.
   if (!isFeatureEnabled('edit.model')) return { allowed: false, reason: 'switched-off' };
   if (areWorkflowModelsReadLocked()) return { allowed: false, reason: 'workflow-running' };
+  if (layerPublishes > 0) return { allowed: false, reason: 'layer-publishing' };
   if (!state.editEnabled) return { allowed: false, reason: 'edit-mode' };
   return dataMutationPermission(state, modelId);
 }
@@ -48,6 +58,7 @@ export function dataMutationPermission(state: MutationPermissionState, modelId?:
   // A host can switch editing off; then no path may write, in place or in the Model workspace.
   if (!isFeatureEnabled('edit.model')) return { allowed: false, reason: 'switched-off' };
   if (areWorkflowModelsReadLocked()) return { allowed: false, reason: 'workflow-running' };
+  if (layerPublishes > 0) return { allowed: false, reason: 'layer-publishing' };
   if (!state.canCollabEdit()) return { allowed: false, reason: 'collab-role' };
   // A server-loaded model gets its data model after registration, and the id range it owns grows
   // then (`extendModel`). An id authored before that would collide with a hydrated entity, so no
@@ -100,6 +111,7 @@ export function mutationDenialMessage(reason: MutationDenialReason): string {
   switch (reason) {
     case 'switched-off': return 'Editing is not available in this viewer';
     case 'workflow-running': return 'Wait for the workflow check or PDF capture to finish, or cancel the workflow';
+    case 'layer-publishing': return 'Wait for the layer to finish publishing';
     case 'edit-mode': return 'Turn on Edit mode before changing a model';
     case 'collab-role': return 'Editing is disabled for your role in this shared session';
     case 'model-unavailable': return 'This model has no editable IFC data';

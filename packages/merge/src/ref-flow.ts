@@ -113,14 +113,12 @@ export function checkRefPolicy(
       return `required check "${spec}" did not pass on the candidate (waive with --waive "${spec}" --reason "...")`;
     }
   }
-  // Fail closed on unknown authorship: a candidate with no provenance
-  // manifest, or no readable author kind, could be an agent layer with
-  // the manifest stripped — the approval gate must not be bypassable that way.
-  const kind = manifest?.author.kind;
+  // An author needs both a readable kind and a nonblank principal.
+  const author = manifest?.author;
   if (
     policy.requireHumanApproval &&
-    (kind === undefined || kind === 'agent') &&
-    approvedBy === undefined
+    approvedBy === undefined &&
+    (author?.kind === undefined || author.kind === 'agent' || !author.principal?.trim())
   ) {
     return 'ref requires human approval for agent-authored (or unattributed) layers (pass --approved-by <principal>)';
   }

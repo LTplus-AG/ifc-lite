@@ -11,7 +11,7 @@
  *    (the manual endpoint rejects manifest-less candidates on
  *    `requireHumanApproval` refs before calling `mergeIntoRef`, and
  *    `runAutoMerges` skips those refs), so it is reachable unmasked only
- *    through `ifc layer merge`.
+ *    through local merges in the CLI and viewer.
  *
  * 2. `resolveAncestor`'s `base.kind === 'layer'` branch, which must include
  *    the named base layer ITSELF in the ancestor stack. `packages/mcp`
@@ -100,7 +100,7 @@ function agentAuthored(data: IfcxNode[], intent: string, base: ProvenanceBase | 
   return withId(setProvenance(bare(data), manifest));
 }
 
-describe('checkRefPolicy fails closed on a manifest-less candidate', () => {
+describe('checkRefPolicy requires approval for agent or unattributed candidates', () => {
   /**
    * A candidate with no manifest could be an agent layer with the manifest
    * stripped, so `requireHumanApproval` must still bite. Treating "no
@@ -147,6 +147,34 @@ describe('checkRefPolicy fails closed on a manifest-less candidate', () => {
     const outcome = mergeIntoRef(store, { candidateId: foreign.header.id, into: 'protected' });
     expect(outcome).toMatchObject({ status: 'policy-failure', reason: expect.stringMatching(/human approval/i) });
     expect(store.getRef('protected')?.layers).toEqual([base.header.id]);
+  });
+
+  it.each([
+    { kind: 'human', principal: ' \t', fastForward: true },
+    { kind: 'hybrid', principal: '', fastForward: false },
+    { kind: 'human', principal: undefined, fastForward: false },
+  ])('requires approval for $kind authors with principal $principal (fast-forward: $fastForward) (#12404)', ({ kind, principal, fastForward }) => {
+    const { store, base } = protectedRef();
+    const file = bare([{ path: 'wall-2', attributes: { [FIRE]: 'REI90' } }]);
+    const manifest = {
+      author: { kind, principal },
+      base: fastForward ? { kind: 'stack', id: computeStackHash([base.header.id]) } : null,
+    };
+    const candidate = withId({ ...file, header: { ...file.header, [PROVENANCE_KEY]: manifest } as IfcxFile['header'] });
+    store.storeLayer(candidate);
+    const init = { candidateId: candidate.header.id, into: 'protected' };
+
+    expect(mergeIntoRef(store, init)).toMatchObject({
+      status: 'policy-failure',
+      reason: expect.stringMatching(/human approval/i),
+    });
+    expect(store.getRef('protected')?.layers).toEqual([base.header.id]);
+    expect(mergeIntoRef(store, {
+      ...init,
+      approvedBy: 'bob',
+      principal: 'bob',
+      created: '2026-08-04T01:00:00Z',
+    }).status).toBe(fastForward ? 'fast-forward' : 'merged');
   });
 
   it('refuses a candidate whose stored base is unreadable as unrelated, not as baseless (#12390)', () => {

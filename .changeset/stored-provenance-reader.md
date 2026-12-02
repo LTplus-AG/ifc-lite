@@ -32,8 +32,9 @@ Readers moved to `readProvenance`:
   when the stored principal names nobody, and as `agent` when the stored kind
   is unreadable, so the approval gate still applies. When rebase keeps the
   stored principal, it copies the raw author record, including undeclared keys.
-- `@ifc-lite/merge`: a candidate with no readable author kind needs approval
-  on a `requireHumanApproval` ref, like a manifest-less one.
+- `@ifc-lite/merge`: a candidate with no readable author kind or with a
+  missing, empty, or whitespace-only author principal needs approval on a
+  `requireHumanApproval` ref, like a manifest-less one.
 - MCP `add_review_feedback` and `respond_to_review` work on such a layer.
 - Collab server: an authenticated push of a manifest with no author is
   refused with 403, and review approval and merge of a stored author-less

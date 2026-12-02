@@ -12,7 +12,6 @@
 import { initDiff } from '@ifc-lite/diff';
 import { readProvenance } from '@ifc-lite/ifcx';
 import type { IfcxFile } from '@ifc-lite/ifcx';
-import { diffLayerStacks } from '@ifc-lite/merge';
 import type { StackDiff } from '@ifc-lite/merge';
 import type { LayerStackEntry } from '@/store/slices/layerStackSlice';
 import { yieldForPaint } from '@ifc-lite/data';
@@ -86,7 +85,8 @@ export async function computeLayerContribution(
   // Yield so the busy state paints before the synchronous fold.
   await yieldForPaint();
   const files = stack.map((entry) => entry.file);
-  await initDiff();
+  // Keep the merge engine off the startup path when just building stack summaries.
+  const [{ diffLayerStacks }] = await Promise.all([import('@ifc-lite/merge'), initDiff()]);
   return diffLayerStacks(files.slice(0, index), files.slice(0, index + 1));
 }
 

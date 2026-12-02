@@ -226,18 +226,6 @@ fn refuses_missing_or_ambiguous_georeferencing() {
     assert!(refusal(&shifted, &[18]).contains("non-identity WorldCoordinateSystem"));
 }
 
-#[test]
-fn refuses_terrains_in_different_coordinate_systems() {
-    let model = Model {
-        extra: "#50=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#3,$);\n\
-#51=IFCPROJECTEDCRS('EPSG:3008','SWEREF99 13 30',$,$,$,$,#21);\n#52=IFCMAPCONVERSION(#50,#51,0.,0.,0.,1.,0.,1.);\n\
-#53=IFCSHAPEREPRESENTATION(#50,'Body','Tessellation',(#15));\n#54=IFCPRODUCTDEFINITIONSHAPE($,$,(#53));\n\
-#55=IFCGEOGRAPHICELEMENT('0Terrain00000000000003',$,'Other',$,$,#9,#54,$,.TERRAIN.);\n",
-        ..DEFAULT
-    };
-    assert!(refusal(&model, &[18, 55]).contains("one coordinate system"));
-}
-
 /// DEFAULT's IfcProjectedCRS #12, all seven attributes.
 const AUTHORED_CRS: &str = "'EPSG:3006','SWEREF99 TM','SWEREF99','EPSG:5613','Transverse Mercator','TM',#21";
 
@@ -287,13 +275,14 @@ fn refuses_compound_crs_that_differ_only_in_the_height_code() {
 #[test]
 fn refuses_terrains_whose_crs_declarations_differ_in_any_attribute() {
     for (second, extra, expected) in [
+        ("'EPSG:3008','SWEREF99 TM','SWEREF99','EPSG:5613','Transverse Mercator','TM',#21", "", "IfcProjectedCRS.Name is 'EPSG:3006' on #18 and 'EPSG:3008' on #55"),
         ("'EPSG:3006','another description','SWEREF99','EPSG:5613','Transverse Mercator','TM',#21", "", "IfcProjectedCRS.Description is 'SWEREF99 TM' on #18 and 'another description' on #55"),
         ("'EPSG:3006','SWEREF99 TM','ETRS89','EPSG:5613','Transverse Mercator','TM',#21", "", "IfcProjectedCRS.GeodeticDatum is 'SWEREF99' on #18 and 'ETRS89' on #55"),
         ("'EPSG:3006','SWEREF99 TM','SWEREF99',$,'Transverse Mercator','TM',#21", "", "IfcProjectedCRS.VerticalDatum is 'EPSG:5613' on #18 and unset on #55"),
         ("'EPSG:3006','SWEREF99 TM','SWEREF99','EPSG:5613','EPSG','TM',#21", "", "IfcProjectedCRS.MapProjection is 'Transverse Mercator' on #18 and 'EPSG' on #55"),
         ("'EPSG:3006','SWEREF99 TM','SWEREF99','EPSG:5613','Transverse Mercator','3008',#21", "", "IfcProjectedCRS.MapZone is 'TM' on #18 and '3008' on #55"),
         ("'EPSG:3006','SWEREF99 TM','SWEREF99','EPSG:5613','Transverse Mercator','TM',#22", "", "IfcProjectedCRS.MapUnit is 1 m on #18 and 0.3048 m on #55"),
-        (AUTHORED_CRS, "#56=IFCWELLKNOWNTEXT('PROJCRS[\"SWEREF99 TM\"]',#51);\n", "the IfcWellKnownText of the IfcProjectedCRS differs between #18 and #55"),
+        (AUTHORED_CRS, "#56=IFCWELLKNOWNTEXT('PROJCRS[\"SWEREF99 TM\"]',#51);\n", "the IfcWellKnownText.WellKnownText of the target CRS differs between #18 and #55"),
     ] {
         let [forward, _] = refusal_in_both_orders(&two_terrains(AUTHORED_CRS, second, extra));
         assert!(forward.contains(expected), "{second}: {forward}");

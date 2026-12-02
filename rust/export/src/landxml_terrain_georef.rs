@@ -29,6 +29,35 @@ pub(crate) struct CrsDeclaration {
     pub map_zone: Option<String>,
     /// `IfcWellKnownText.WellKnownText` attached to the CRS (IFC4X3).
     pub well_known_text: Option<String>,
+    /// Metres per `MapUnit`; IFC reads an omitted MapUnit as the project
+    /// length unit, so it is resolved before comparing.
+    pub map_unit_metres: f64,
+}
+
+impl CrsDeclaration {
+    /// The first attribute on which two declarations differ, as its
+    /// `Entity.Attribute` name, with both
+    /// values quoted, or `None` for values too long to quote (WKT). Every
+    /// field is destructured, so a field added later must be compared here.
+    pub fn first_difference(&self, other: &Self) -> Option<(&'static str, Option<[String; 2]>)> {
+        let Self { name, description, geodetic_datum, vertical_datum, map_projection, map_zone, well_known_text, map_unit_metres } = self;
+        let texts = [
+            ("IfcProjectedCRS.Name", Some(name.as_str()), Some(other.name.as_str())),
+            ("IfcProjectedCRS.Description", description.as_deref(), other.description.as_deref()),
+            ("IfcProjectedCRS.GeodeticDatum", geodetic_datum.as_deref(), other.geodetic_datum.as_deref()),
+            ("IfcProjectedCRS.VerticalDatum", vertical_datum.as_deref(), other.vertical_datum.as_deref()),
+            ("IfcProjectedCRS.MapProjection", map_projection.as_deref(), other.map_projection.as_deref()),
+            ("IfcProjectedCRS.MapZone", map_zone.as_deref(), other.map_zone.as_deref()),
+        ];
+        let quoted = |value: Option<&str>| value.map_or_else(|| "unset".to_string(), |value| format!("'{value}'"));
+        if let Some((attribute, a, b)) = texts.into_iter().find(|(_, a, b)| a != b) {
+            return Some((attribute, Some([quoted(a), quoted(b)])));
+        }
+        if *map_unit_metres != other.map_unit_metres {
+            return Some(("IfcProjectedCRS.MapUnit", Some([format!("{map_unit_metres} m"), format!("{} m", other.map_unit_metres)])));
+        }
+        (*well_known_text != other.well_known_text).then_some(("IfcWellKnownText.WellKnownText", None))
+    }
 }
 
 /// Local (project-unit) coordinates to map metres for one context.
@@ -44,11 +73,6 @@ impl MapFrame {
     pub fn to_map_metres(&self, x: f64, y: f64, z: f64) -> [f64; 3] {
         let (e, n, h) = self.georef.local_to_map(x, y, z);
         [n * self.map_metres, e * self.map_metres, h * self.map_metres]
-    }
-
-    /// Metres per map unit.
-    pub fn map_metres(&self) -> f64 {
-        self.map_metres
     }
 }
 
@@ -150,6 +174,7 @@ impl ModelFacts {
             map_projection: text(&target, slot::IfcProjectedCRS::MAP_PROJECTION),
             map_zone: text(&target, slot::IfcProjectedCRS::MAP_ZONE),
             well_known_text: details.well_known_text,
+            map_unit_metres: map_metres,
         };
         Ok(MapFrame { georef, map_metres, crs })
     }
@@ -212,6 +237,11 @@ impl MapFrame {
     pub fn to_map(&self, x: f64, y: f64, z: f64) -> [f64; 3] {
         let (e, n, h) = self.georef.local_to_map(x, y, z);
         [e, n, h]
+    }
+
+    /// Metres per map unit.
+    pub fn map_metres(&self) -> f64 {
+        self.map_metres
     }
 }
 

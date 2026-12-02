@@ -131,6 +131,18 @@ fn a_difference_deep_in_the_body_separates_hosts() {
     assert_eq!(plates_equal(&plates, 100, 200), Some(false));
 }
 
+/// A `#` that starts no reference (in a name, or bare) neither panics nor
+/// stops copies from matching; a differing name still tells hosts apart.
+#[test]
+fn a_hash_sign_in_a_string_is_text() {
+    let named = |base: u32, name: &str| {
+        plate(base, "(0.,0.,0.)", "(0.5,0.,-0.5)", None, "0.2").replace("(.AREA.,$,$,2.,0.3)", &format!("(.AREA.,'{name}',$,2.,0.3)"))
+    };
+    let plates = [named(100, "HEA #A"), named(200, "HEA #A"), named(300, "HEA #12")];
+    assert_eq!(plates_equal(&plates, 100, 200), Some(true));
+    assert_eq!(plates_equal(&plates, 100, 300), Some(false));
+}
+
 #[test]
 fn groups_take_their_lowest_id_as_representative() {
     let cache = CutCache::from_groups(vec![vec![20, 21], vec![3, 8, 12]]);

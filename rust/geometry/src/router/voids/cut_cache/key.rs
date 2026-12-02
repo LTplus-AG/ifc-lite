@@ -42,16 +42,21 @@ const OPENING_PREDEFINED_TYPE: usize = 8;
 /// Records of a `RelativePlacement` the coarse key reads: the placement and
 /// its location point.
 const COARSE_RECORDS: usize = 2;
+/// Record pairs one structural comparison walks before it gives up (and the
+/// hosts are not grouped), as `map::pair_ids` bounds its walk.
+const COMPARE_BUDGET: usize = 4096;
+/// Groups of one bucket a host is compared against before it starts its own,
+/// so a bucket of many distinct hosts costs linear, not quadratic, time.
+const COMPARED_GROUPS: usize = 16;
 
 /// A voided host and its openings, in cut order.
 type Host<'v> = (u32, &'v [u32]);
 
 /// A record's text from its type keyword on, in runs that each end at a
 /// reference's `#`, paired with the id that follows it (`None` for the last
-/// run). Runs are equal for structurally equal records however the file is
-/// numbered. A `#` followed by digits inside a string literal reads as a
-/// reference too; for two records that differ only there the comparison
-/// errs towards "different".
+/// run, and for a `#` without a valid id). Runs are equal for structurally
+/// equal records however the file is numbered. String literals are kept whole
+/// in a run and hold no references.
 struct Runs<'a> {
     rest: Option<&'a [u8]>,
 }
@@ -65,13 +70,21 @@ impl<'a> Iterator for Runs<'a> {
 
     fn next(&mut self) -> Option<Self::Item> {
         let rest = self.rest?;
-        let Some(at) = rest.iter().position(|&b| b == b'#') else {
-            self.rest = None;
-            return Some((rest, None));
+        let mut from = 0;
+        let at = loop {
+            let Some(at) = rest[from..].iter().position(|&b| b == b'#' || b == b'\'').map(|i| from + i) else {
+                self.rest = None;
+                return Some((rest, None));
+            };
+            if rest[at] == b'#' {
+                break at;
+            }
+            from = step_string_literal_end(rest, at).unwrap_or(rest.len());
         };
         let digits = rest[at + 1..].iter().take_while(|b| b.is_ascii_digit()).count();
         self.rest = Some(&rest[at + 1 + digits..]);
-        Some((&rest[..=at], parse_express_id(&rest[at + 1..at + 1 + digits])))
+        let id = (digits > 0).then(|| parse_express_id(&rest[at + 1..at + 1 + digits])).flatten();
+        Some((&rest[..=at], id))
     }
 }
 
@@ -107,7 +120,8 @@ fn fields<const N: usize>(bytes: &[u8]) -> [&[u8]; N] {
 
 /// The entity a reference attribute (`#id`) names.
 fn reference(field: &[u8]) -> Option<u32> {
-    parse_express_id(field.trim_ascii().strip_prefix(b"#")?)
+    let digits = field.trim_ascii().strip_prefix(b"#")?;
+    (!digits.is_empty() && digits.iter().all(u8::is_ascii_digit)).then(|| parse_express_id(digits)).flatten()
 }
 
 /// A record's type keyword (`IFCWALL` in `#1=IFCWALL(...)`).
@@ -202,8 +216,9 @@ pub(super) fn host_roots(decoder: &mut EntityDecoder, host_id: u32, openings: &[
 
 /// Whether the trees under `a` and `b`, root by root, are the same structure:
 /// paired breadth first, each pair of records equal but for reference numbers
-/// ([`runs`]), and no record paired with two others. Stops at the first
-/// difference.
+/// ([`runs`]), and no record of `a`'s trees paired with two of `b`'s (the
+/// check is one-directional; records it lets share a partner have equal text).
+/// Stops at the first difference, or `false` past [`COMPARE_BUDGET`] pairs.
 pub(super) fn same_structure(decoder: &mut EntityDecoder, a: &[u32], b: &[u32], scratch: &mut Scratch) -> bool {
     if a.len() != b.len() {
         return false;
@@ -218,6 +233,9 @@ pub(super) fn same_structure(decoder: &mut EntityDecoder, a: &[u32], b: &[u32], 
                 return false;
             }
             continue;
+        }
+        if pairs.len() >= COMPARE_BUDGET {
+            return false;
         }
         pairs.insert(x, y);
         if x == y {
@@ -283,10 +301,12 @@ impl CutCache {
         COUNTERS.unkeyed_hosts.fetch_add(unkeyed, Ordering::Relaxed);
         let mut groups: Vec<Vec<u32>> = Vec::new();
         for members in buckets.into_values().filter(|members| members.len() > 1) {
-            // Each member joins the first group whose first member it equals.
+            // Each member joins the first of the first `COMPARED_GROUPS` groups
+            // whose first member it equals, or starts its own.
             let mut split: Vec<(&[u32], Vec<u32>)> = Vec::new();
             for (id, roots) in &members {
-                match split.iter_mut().find(|(first, _)| same_structure(&mut decoder, first, roots, &mut scratch)) {
+                let mut candidates = split.iter_mut().take(COMPARED_GROUPS);
+                match candidates.find(|(first, _)| same_structure(&mut decoder, first, roots, &mut scratch)) {
                     Some((_, ids)) => ids.push(*id),
                     None => split.push((roots, vec![*id])),
                 }

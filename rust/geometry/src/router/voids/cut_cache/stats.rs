@@ -16,8 +16,10 @@ pub struct CutCacheStats {
     pub groups: u64,
     /// Hosts in those groups.
     pub grouped_hosts: u64,
-    /// Voided hosts the pre-pass could not key (an opening placed other than
-    /// directly relative to the host, a missing body), cut afresh.
+    /// Voided hosts the pre-pass found cannot share a cut (an opening placed
+    /// other than directly relative to the host, a structural member, a
+    /// malformed record), cut afresh. Only hosts whose coarse key another
+    /// host shares are checked that far, so this undercounts.
     pub unkeyed_hosts: u64,
     /// Representative cuts computed and published.
     pub computed: u64,

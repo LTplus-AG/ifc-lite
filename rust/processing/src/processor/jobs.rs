@@ -181,8 +181,11 @@ fn job_router(ctx: &PassContext<'_>) -> GeometryRouter {
         ctx.instancing_plan.as_ref(),
         ctx.indexed_colour_split_ids.as_ref(),
     );
+    // A job already inside a resource scope (stolen into another caller's, or
+    // in a stopped terminal domain) can be degraded by it: keep its cuts out of
+    // the shared cells (see `run_job`).
     #[cfg(not(target_arch = "wasm32"))]
-    if let Some(cache) = &ctx.cut_cache {
+    if let Some(cache) = ctx.cut_cache.as_ref().filter(|_| !ifc_lite_geometry::resource::ambient_scope_active()) {
         router.enable_cut_cache(cache.clone());
     }
     router

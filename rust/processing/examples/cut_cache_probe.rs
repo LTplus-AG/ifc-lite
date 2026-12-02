@@ -266,7 +266,8 @@ fn describe(mesh: &MeshData) -> String {
             max[k] = max[k].max(p[k]);
         }
     }
-    // Volume relative to the first vertex, so the triple products do not cancel at site scale.
+    // Volume relative to the first vertex, so the triple products do not cancel
+    // at site scale (comparable across meshes only when they are closed).
     let enclosed = volume(mesh, w.first().copied().unwrap_or([0.0; 3]));
     format!("item {:?} tris {} min [{:.4},{:.4},{:.4}] max [{:.4},{:.4},{:.4}] area {:.6} volume {:.9}",
         mesh.geometry_item_id, mesh.triangle_count(), min[0], min[1], min[2], max[0], max[1], max[2], area(mesh), enclosed)

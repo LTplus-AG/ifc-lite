@@ -373,8 +373,9 @@ fn a_router_with_other_settings_does_not_reuse_the_cut() {
     assert!(same.cached_cut::<Vec<Mesh>>(&copy, &mut decoder, &void_index).is_some(), "the same settings");
 }
 
-/// Under bounded execution the cache is neither read nor filled: a shared
-/// cell's output is charged to no account, so the uncached, charged path runs.
+/// #12313: under an execution account (here a bounded one) the cache is
+/// neither read nor filled: a shared cell's output is charged to no account,
+/// so the uncached, charged path runs.
 #[test]
 fn bounded_execution_does_not_use_the_cut_cache() {
     use crate::resource::{ExecutionAccount, ExecutionPolicy, ResourceLimits};
@@ -388,12 +389,13 @@ fn bounded_execution_does_not_use_the_cut_cache() {
     let mut decoder = EntityDecoder::new(content.as_bytes());
     let (rep, copy) = (decoder.decode_by_id(110).unwrap(), decoder.decode_by_id(210).unwrap());
     let mut router = GeometryRouter::new();
-    router.enable_cut_cache(cache);
+    router.enable_cut_cache(cache.clone());
+    let empty = || matches!(*cache.slot(110).unwrap().parts.state.lock().unwrap(), super::State::Empty);
     let account = ExecutionAccount::new(ExecutionPolicy::Bounded(ResourceLimits::default()));
     account.scope(|| {
         assert!(router.cached_cut::<Vec<Mesh>>(&rep, &mut decoder, &void_index).is_none(), "the representative");
     });
-    // The bounded call left the cell empty: an unbounded copy computes it now.
+    assert!(empty(), "the bounded call left the cell empty");
     assert!(router.cached_cut::<Vec<Mesh>>(&copy, &mut decoder, &void_index).is_some(), "unbounded, cached");
     account.scope(|| {
         assert!(router.cached_cut::<Vec<Mesh>>(&copy, &mut decoder, &void_index).is_none(), "a copy");

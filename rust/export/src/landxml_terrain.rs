@@ -233,11 +233,12 @@ fn export(content: &[u8], product_ids: &[u32], options: &LandXmlTerrainOptions) 
 }
 
 /// The first `IfcProjectedCRS` attribute on which two terrains' target CRSs
-/// disagree, naming both terrains and both values. The whole declaration is
-/// compared, not only the Name and datums LandXML writes: the same Name in
-/// another UTM zone, or a compound CRS with another height code, is another
-/// coordinate system. The map conversions are not compared: each terrain's
-/// own is already applied, so its points are in map coordinates.
+/// disagree, naming both terrains and both values. More is compared than the
+/// Name and datums LandXML writes: the same Name in another UTM zone, or two
+/// Descriptions stating compounds with another height code, is another
+/// coordinate system (`CrsDeclaration::first_difference` has the rule). The
+/// map conversions are not compared: each terrain's own is already applied,
+/// so its points are in map coordinates.
 fn crs_difference(a: &tin::Terrain, b: &tin::Terrain) -> Option<String> {
     let (attribute, values) = a.crs.first_difference(&b.crs)?;
     Some(match values {

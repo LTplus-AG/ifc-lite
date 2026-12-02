@@ -313,8 +313,8 @@ attribute at fault, when:
   `CoordinateSystem`, so their `IfcProjectedCRS` declarations must agree exactly on `Name`,
   `GeodeticDatum`, `VerticalDatum`, `MapProjection`, `MapZone`, `MapUnit`, and the IFC4X3
   `IfcWellKnownText` (a WKT on only one terrain's CRS also counts). `Description` is free text
-  and only counts when both state a compound `EPSG:<h>+<v>` as their whole value and the
-  codes differ. The same `Name` in another UTM zone, or Descriptions `EPSG:2056+5728` and
+  and only counts when both state a compound as their whole value (`EPSG:<h>+<v>`,
+  `EPSG:<h>+EPSG:<v>` or the OGC compound URN) and the codes differ. The same `Name` in another UTM zone, or Descriptions `EPSG:2056+5728` and
   `EPSG:2056+5703`, are refused. The error names both terrains and the attribute; export them separately. Their map
   conversions may differ, since each terrain's own is applied before writing.
 

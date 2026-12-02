@@ -269,9 +269,19 @@ fn refuses_compound_crs_that_differ_only_in_the_height_code() {
     let step = two_terrains(&compound("EPSG:2056+5728"), &compound("EPSG:2056+5703"), "");
     let [forward, _] = refusal_in_both_orders(&step);
     assert!(forward.contains("IfcProjectedCRS.Description is 'EPSG:2056+5728' on #18 and 'EPSG:2056+5703' on #55"), "{forward}");
+    // The other compound spellings are read too.
+    for (first, second) in [
+        ("EPSG:2056+EPSG:5728", "EPSG:2056+EPSG:5703"),
+        ("urn:ogc:def:crs,crs:EPSG::2056,crs:EPSG::5728", "urn:ogc:def:crs,crs:EPSG::2056,crs:EPSG::5703"),
+        ("urn:ogc:def:crs,crs:EPSG:9.9.1:2056,crs:EPSG:9.9.1:5728", "EPSG:2056+5703"),
+    ] {
+        refusal_in_both_orders(&two_terrains(&compound(first), &compound(second), ""));
+    }
     // Spelled differently, the same compound is one CRS.
-    let same = two_terrains(&compound("EPSG:2056+5728"), &compound("epsg: 2056 + 5728"), "");
-    assert_eq!(try_export_landxml_terrain(same.as_bytes(), &[18, 55], &options()).expect("same compound merges").surfaces.len(), 2);
+    for second in ["epsg: 2056 + 5728", "EPSG:2056+EPSG:5728", "urn:ogc:def:crs,crs:EPSG::2056,crs:EPSG::5728"] {
+        let same = two_terrains(&compound("EPSG:2056+5728"), &compound(second), "");
+        assert_eq!(try_export_landxml_terrain(same.as_bytes(), &[18, 55], &options()).unwrap_or_else(|reason| panic!("{second}: {reason}")).surfaces.len(), 2);
+    }
 }
 
 /// Description is free text: a remark, a blank, or a compound stated on one

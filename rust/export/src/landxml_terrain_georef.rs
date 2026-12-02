@@ -76,19 +76,21 @@ impl CrsDeclaration {
 }
 
 /// The `(horizontal, vertical)` codes of a Description whose whole value is
-/// a compound `EPSG:<h>+<v>` (case and spaces around `:` and `+` ignored).
-/// Anything else is a remark and states no compound.
+/// a compound EPSG identifier: `EPSG:<h>+<v>`, `EPSG:<h>+EPSG:<v>`, or the
+/// OGC URN `urn:ogc:def:crs,crs:EPSG::<h>,crs:EPSG::<v>` (with or without a
+/// version). Case and spaces are ignored. Anything else is a remark and
+/// states no compound.
 fn compound_code(description: &str) -> Option<(u32, u32)> {
-    let (authority, codes) = description.split_once(':')?;
-    if !authority.trim().eq_ignore_ascii_case("EPSG") {
-        return None;
+    let text: String = description.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_ascii_lowercase();
+    // A positive EPSG code: digits only, not zero.
+    let code = |text: &str| text.parse::<u32>().ok().filter(|code| *code > 0 && text.bytes().all(|b| b.is_ascii_digit()));
+    if let Some(components) = text.strip_prefix("urn:ogc:def:crs,") {
+        let (horizontal, vertical) = components.split_once(',')?;
+        let component = |part: &str| part.strip_prefix("crs:epsg:").and_then(|rest| code(rest.rsplit(':').next()?));
+        return Some((component(horizontal)?, component(vertical)?));
     }
-    let (horizontal, vertical) = codes.split_once('+')?;
-    let code = |text: &str| {
-        let text = text.trim();
-        (!text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())).then(|| text.parse().ok()).flatten()
-    };
-    Some((code(horizontal)?, code(vertical)?))
+    let (horizontal, vertical) = text.strip_prefix("epsg:")?.split_once('+')?;
+    Some((code(horizontal)?, code(vertical.strip_prefix("epsg:").unwrap_or(vertical))?))
 }
 
 /// Two metres-per-unit factors that name the same unit, whatever route

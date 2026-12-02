@@ -158,7 +158,7 @@ describe('readWorld', () => {
     const tip = sha('tip1');
     scriptRepo(gh, { queueRefs: [{ name: 'queue/main/b-0001', sha: tip }] });
     gh.on('GET', `${API}/actions/runs`, { status: 200, body: { workflow_runs: [{ id: 31, head_sha: tip, head_branch: 'queue/main/b-0001', run_attempt: 2, status: 'completed' }] } });
-    gh.on('GET', `${API}/actions/runs/31/jobs`, {
+    gh.on('GET', `${API}/actions/runs/31/attempts/2/jobs`, {
       status: 200,
       body: {
         jobs: [
@@ -316,22 +316,22 @@ describe('readWorld', () => {
       gh.on('GET', `${API}/actions/runs`, { status: 200, body: { workflow_runs: [{ id: 31, head_sha: tip, head_branch: 'queue/main/b-0001', run_attempt: 1, status: 'completed' }] } });
       const page1 = Array.from({ length: 100 }, (_, i) => green(i));
       const page2 = [{ id: 902, name: POLICY.queueRef.requiredChecks[0], status: 'completed', conclusion: 'failure', steps: [{ name: 'Run', conclusion: 'failure' }] }];
-      gh.on('GET', `${API}/actions/runs/31/jobs`, (req: RecordedRequest) => ({ status: 200, body: { total_count: 101, jobs: pageOf(req) === 1 ? page1 : page2 } }));
+      gh.on('GET', `${API}/actions/runs/31/attempts/1/jobs`, (req: RecordedRequest) => ({ status: 200, body: { total_count: 101, jobs: pageOf(req) === 1 ? page1 : page2 } }));
       gh.on('GET', `${API}/actions/jobs/902/logs`, { status: 200, body: 'boom' });
       const r = await readWorld({ client, repo: REPO, memory: testingBatch(), now: NOW, cursor: CURSOR });
       expect(r.world.runs[0].jobs).toHaveLength(101);
       expect(r.world.runs[0].jobs[100]).toMatchObject({ name: POLICY.queueRef.requiredChecks[0], conclusion: 'failure' });
-      expect(gh.calls('GET', `${API}/actions/runs/31/jobs`).map(pageOf)).toEqual([1, 2]);
+      expect(gh.calls('GET', `${API}/actions/runs/31/attempts/1/jobs`).map(pageOf)).toEqual([1, 2]);
     });
 
     it('a run still longer than the page cap is not evaluated: in progress, no jobs', async () => {
       const { gh, client } = harness();
       scriptRepo(gh, { queueRefs: [{ name: 'queue/main/b-0001', sha: tip }] });
       gh.on('GET', `${API}/actions/runs`, { status: 200, body: { workflow_runs: [{ id: 31, head_sha: tip, head_branch: 'queue/main/b-0001', run_attempt: 1, status: 'completed' }] } });
-      gh.on('GET', `${API}/actions/runs/31/jobs`, () => ({ status: 200, body: { total_count: 100 * MAX_JOB_PAGES + 1, jobs: Array.from({ length: 100 }, (_, i) => green(i)) } }));
+      gh.on('GET', `${API}/actions/runs/31/attempts/1/jobs`, () => ({ status: 200, body: { total_count: 100 * MAX_JOB_PAGES + 1, jobs: Array.from({ length: 100 }, (_, i) => green(i)) } }));
       const r = await readWorld({ client, repo: REPO, memory: testingBatch(), now: NOW, cursor: CURSOR });
       expect(r.world.runs[0]).toMatchObject({ status: 'in_progress', jobs: [] });
-      expect(gh.calls('GET', `${API}/actions/runs/31/jobs`)).toHaveLength(MAX_JOB_PAGES);
+      expect(gh.calls('GET', `${API}/actions/runs/31/attempts/1/jobs`)).toHaveLength(MAX_JOB_PAGES);
     });
   });
 
@@ -341,7 +341,7 @@ describe('readWorld', () => {
     scriptRepo(gh, { queueRefs: [{ name: 'queue/main/b-0001', sha: tip }] });
     gh.on('GET', `${API}/actions/runs`, { status: 200, body: { workflow_runs: [{ id: 31, head_sha: tip, head_branch: 'queue/main/b-0001', run_attempt: 1, status: 'completed' }] } });
     const other = (id: number) => ({ id, name: `Docs ${id}`, status: 'completed', conclusion: 'failure', steps: [{ name: 'Run', conclusion: 'failure' }] });
-    gh.on('GET', `${API}/actions/runs/31/jobs`, {
+    gh.on('GET', `${API}/actions/runs/31/attempts/1/jobs`, {
       status: 200,
       body: { jobs: [other(1), other(2), other(3), { id: 904, name: 'Viewer tests (shard 0)', status: 'completed', conclusion: 'failure', steps: [{ name: 'Run tests', conclusion: 'failure' }] }] },
     });

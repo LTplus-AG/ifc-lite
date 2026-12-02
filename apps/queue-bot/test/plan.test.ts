@@ -96,6 +96,9 @@ describe('plan transition fixtures', () => {
 /** Shallow-deep partial match, equivalent to toMatchObject for plain data. */
 function matches(actual: unknown, want: unknown): boolean {
   if (want === null || typeof want !== 'object') return Object.is(actual, want);
+  // Vitest asymmetric matchers, e.g. `expect.stringContaining(...)` in a fixture.
+  const asym = want as { asymmetricMatch?: (v: unknown) => boolean };
+  if (typeof asym.asymmetricMatch === 'function') return asym.asymmetricMatch(actual);
   if (Array.isArray(want)) {
     return Array.isArray(actual) && actual.length === want.length && want.every((w, i) => matches(actual[i], w));
   }

@@ -61,12 +61,13 @@ export async function readRuns(client: GitHubClient, api: string, memory: DoMemo
     const res = await client.get<{ workflow_runs: RawRun[] }>(`${api}/actions/runs`, { query: { head_sha: b.refSha, per_page: 50 } });
     for (const run of res.data.workflow_runs) {
       if (run.head_branch !== null && run.head_branch !== b.ref) continue;
-      const jobs = await readJobs(client, api, run.id);
+      const attempt = run.run_attempt ?? 1;
+      const jobs = await readJobs(client, api, run.id, attempt);
       out.push({
         runId: run.id,
         headSha: run.head_sha,
         ref: run.head_branch ?? b.ref,
-        attempt: run.run_attempt ?? 1,
+        attempt,
         // A run whose job list could not be read in full is not evaluated: still running, no jobs.
         status: jobs === null ? 'in_progress' : runStatus(run.status),
         jobs: await withExcerpts(jobs ?? [], required, () => excerpts < MAX_EXCERPTS, async (id) => {
@@ -83,15 +84,17 @@ export async function readRuns(client: GitHubClient, api: string, memory: DoMemo
 export const MAX_JOB_PAGES = 5;
 
 /**
- * Every job of a run's latest attempt, or null when the list could not be read
+ * Every job of the run attempt the listing reported, or null when the list could not be read
  * in full: a required job (or its red duplicate) past the pages read would
  * otherwise be missing or hidden behind a green one.
  */
-async function readJobs(client: GitHubClient, api: string, runId: number): Promise<RawJob[] | null> {
+async function readJobs(client: GitHubClient, api: string, runId: number, attempt: number): Promise<RawJob[] | null> {
   const jobs: RawJob[] = [];
   for (let page = 1; page <= MAX_JOB_PAGES; page++) {
-    const res = await client.get<{ total_count?: number; jobs: RawJob[] }>(`${api}/actions/runs/${runId}/jobs`, {
-      query: { filter: 'latest', per_page: 100, page },
+    // The attempt's own endpoint, not `filter: latest`: a rerun starting between two
+    // page reads would otherwise mix two attempts' jobs in one list.
+    const res = await client.get<{ total_count?: number; jobs: RawJob[] }>(`${api}/actions/runs/${runId}/attempts/${attempt}/jobs`, {
+      query: { per_page: 100, page },
     });
     jobs.push(...res.data.jobs);
     const total = res.data.total_count;

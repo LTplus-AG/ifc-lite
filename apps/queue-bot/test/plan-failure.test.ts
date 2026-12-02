@@ -100,6 +100,18 @@ describe('C-5 flake suspect: rerun once, then decide', () => {
     expect(again.actions.find((a) => a.kind === 'eject')).toMatchObject({ pr: 1, reason: 'ci-failure' });
   });
 
+  it('a run being rerun keeps its passing jobs: an older run\'s red job of the same name stays overridden', () => {
+    // Run 50 (older) has a real red REQUIRED[0]; run 100 passed REQUIRED[0] and flaked REQUIRED[1].
+    const oldRed = run(TIP, [job(REQUIRED[0], 'failure', { failedStep: 'Run build', logExcerpt: 'AssertionError: expected 3 to be 4' })], { runId: 50 });
+    const first = tick(world({ prs: [p1], runs: [oldRed, red(flakeJob)], memory: testing() }));
+    expect(first.actions).toContainEqual({ kind: 'rerunFailed', runId: 100 });
+    // Read again before run 100's rerun shows: its green REQUIRED[0] still wins, so the batch waits.
+    const wait = tick(world({ prs: [p1], runs: [oldRed, red(flakeJob)], memory: first.memory, now: T0 + 5_000 }));
+    expect(kinds(wait.actions)).not.toContain('eject');
+    expect(kinds(wait.actions)).not.toContain('rerunFailed');
+    expect(wait.memory.batches.map((b) => b.id)).toEqual(['b-0001']);
+  });
+
   it('rerun_flake_once off: a flake suspect ejects at once', () => {
     const strict = policy((p) => {
       p.failure.rerunFlakeOnce = false;

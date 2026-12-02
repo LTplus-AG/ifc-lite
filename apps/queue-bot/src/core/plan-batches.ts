@@ -23,6 +23,11 @@ export type BatchResult =
   | { state: 'failed'; failed: JobState[]; runId: number; runs: Array<{ runId: number; attempt: number }> };
 
 const PASSING = new Set(['success', 'neutral']);
+
+/** A conclusion that satisfies a required check. */
+export function isPassing(conclusion: JobState['conclusion']): boolean {
+  return conclusion !== null && PASSING.has(conclusion);
+}
 /**
  * `skipped` is not a pass: a required job skipped on a queue ref means its
  * lane did not run, and Mergify's `check-success` never accepted it either.

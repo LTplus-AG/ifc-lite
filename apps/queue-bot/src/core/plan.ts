@@ -74,7 +74,7 @@ export function step(world: World): StepResult {
     if (!isQueueLabelled(pr, ctx.policy)) continue;
     const slot = inBatch.get(pr.number);
     if (slot && slot.batch.entries.some((e) => e.pr === pr.number && e.headSha === pr.headSha)) {
-      display.set(pr.number, testingDisplay(ctx, slot.batch, slot.ahead));
+      display.set(pr.number, testingDisplay(ctx, slot.batch, slot.ahead, pr.number));
       continue;
     }
     const d = candidate(ctx, pr);
@@ -87,7 +87,7 @@ export function step(world: World): StepResult {
   const waitingInLine: PrState[] = [];
   for (const pr of queued) {
     const slot = active.findIndex((b) => b.entries.some((e) => e.pr === pr.number));
-    if (slot >= 0) display.set(pr.number, testingDisplay(ctx, active[slot], slot));
+    if (slot >= 0) display.set(pr.number, testingDisplay(ctx, active[slot], slot, pr.number));
     else waitingInLine.push(pr);
   }
   waitingInLine.forEach((pr, i) => display.set(pr.number, queuedDisplay(ctx, i, waitingInLine.length)));
@@ -273,10 +273,13 @@ function build(ctx: PlanContext, queued: readonly PrState[], active: BatchMemory
   }
 }
 
-function testingDisplay(ctx: PlanContext, b: BatchMemory, ahead: number): Display {
+function testingDisplay(ctx: PlanContext, b: BatchMemory, ahead: number, pr: number): Display {
   const behind = ahead > 0 ? ` (${ahead} ahead)` : '';
   if (!ctx.enabled) return { status: 'testing', title: `Testing in ${b.ref}: merges suspended (queue disabled)` };
   if (b.status === 'building') return { status: 'testing', title: `Building ${b.ref}${behind}` };
+  // This PR's own note from the batch pass (waiting to merge, merging); notes are per PR, so another entry's never shows here.
+  const note = ctx.notes.get(pr);
+  if (note) return { status: 'testing', title: `${note}${pauseNote(ctx.mem, true)}` };
   return { status: 'testing', title: `Testing in ${b.ref}${behind}${pauseNote(ctx.mem, true)}` };
 }
 

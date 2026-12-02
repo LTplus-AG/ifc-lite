@@ -34,7 +34,7 @@
  */
 
 import { classifyBatch, type Classification, type FailureClass } from './classify.js';
-import { evaluateRuns, type BatchResult } from './plan-batches.js';
+import { evaluateRuns, isPassing, type BatchResult } from './plan-batches.js';
 import type { PlanContext } from './plan-context.js';
 import { eject, failureEvidence } from './plan-eject.js';
 import type { BatchMemory, FailureRecord, Verdict } from './world.js';
@@ -90,7 +90,12 @@ function withoutRerunsInFlight(ctx: PlanContext, b: BatchMemory, result: FailedR
   const inFlight = new Set<string>();
   for (const [key, f] of Object.entries(b.failures ?? {})) if (f.action === 'rerun') for (const k of key.split(',')) inFlight.add(k);
   if (!result.runs.some((r) => inFlight.has(`${r.runId}#${r.attempt}`))) return result;
-  const runs = ctx.world.runs.filter((r) => !inFlight.has(`${r.runId}#${r.attempt}`));
+  // A run being rerun keeps its passing jobs: they still override an older run's
+  // red job of the same name. Its failed jobs are left out, so a required one
+  // goes missing and keeps the batch pending until the rerun shows.
+  const runs = ctx.world.runs.map((r) =>
+    inFlight.has(`${r.runId}#${r.attempt}`) ? { ...r, jobs: r.jobs.filter((j) => j.status === 'completed' && isPassing(j.conclusion)) } : r,
+  );
   const rest = evaluateRuns(b.refSha ?? '', runs, ctx.policy.queueRef.requiredChecks);
   return rest.state === 'failed' ? rest : null;
 }

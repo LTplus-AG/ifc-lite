@@ -410,7 +410,7 @@ export const PLAN_FIXTURES: PlanFixture[] = [
     name: 'a required PR check still pending holds the merge of a green batch, without ejecting',
     world: () =>
       world({ prs: [pr(1, { checks: { CLA: 'success', 'PR review signal': 'pending', 'PR viewer selection': 'success' } })], runs: [greenRun(b1.refSha ?? '')], memory: testing() }),
-    includes: [{ kind: 'queueCheck', pr: 1, status: 'testing' }],
+    includes: [{ kind: 'queueCheck', pr: 1, status: 'testing', title: expect.stringContaining('waiting to merge: ') }],
     excludes: ['mergeEntry', 'eject', 'deleteRef'],
   },
   {
@@ -424,7 +424,10 @@ export const PLAN_FIXTURES: PlanFixture[] = [
           m.batches[0].entries.push({ pr: 2, headSha: p2.headSha, tree: 'tree-b-0001-2', merged: false });
         }),
       }),
-    includes: [{ kind: 'mergeEntry', pr: 1 }],
+    includes: [
+      { kind: 'mergeEntry', pr: 1 },
+      { kind: 'queueCheck', pr: 1, title: expect.stringContaining('Merging from') },
+    ],
     excludes: ['eject', 'deleteRef'],
   },
   {

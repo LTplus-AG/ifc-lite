@@ -5,14 +5,14 @@
 /** `layer bake|revert|log|diff` and `ref` command suites (split from layer.test.ts). */
 
 import { initDiff } from '@ifc-lite/diff';
-import { beforeAll, describe, expect, it } from 'vitest';
-import { IFCLITE_ATTR, computeLayerId, computeStackHash, getProvenance, setProvenance } from '@ifc-lite/ifcx';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { IFCLITE_ATTR, PROVENANCE_KEY, computeLayerId, computeStackHash, getProvenance, setProvenance } from '@ifc-lite/ifcx';
 import { extractStackState } from '@ifc-lite/merge';
-import { getRef, loadLayer, loadRefLayers, storeLayer } from './layer-store.js';
+import { getRef, loadLayer, loadRefLayers, setRef, storeLayer } from './layer-store.js';
 import { publishLayer } from './layer-publish.js';
 import { diffLayerStacks } from './layer-diff.js';
 import { mergeIntoRef } from './layer-merge.js';
-import { bakeRef, layerBakeCommand, logRef, rebaseLayerOnto, revertInRef } from './layer-history.js';
+import { bakeRef, layerBakeCommand, layerLogCommand, logRef, rebaseLayerOnto, revertInRef } from './layer-history.js';
 import { createRef, listRefs, protectRef } from './ref.js';
 import { CLASS, FIRE, makeDelta, setupMain, tmpStore } from './layer-test-helpers.js';
 
@@ -120,6 +120,32 @@ describe('log', () => {
     expect(entries.map((e) => e.intent)).toEqual(['Bump fire rating', 'Import base model']);
     expect(entries[0]).toMatchObject({ authorKind: 'agent', principal: 'bob', hasManifest: true });
     expect(entries[0].created).toBeTruthy();
+  });
+  it('prints a layer whose stored manifest has no author, or a blank one, as unknown (#12203)', async () => {
+    const store = tmpStore();
+    setupMain(store);
+    const bare = makeDelta([{ path: 'wall-1', attributes: { [FIRE]: 'REI90' } }]);
+    const stored: string[] = [];
+    for (const author of [undefined, { kind: 'human', principal: '  ' }]) {
+      const manifest = { v: 1, intent: 'Foreign edit', created: '2026-01-01T00:00:00.000Z', base: null, author };
+      const file = { ...bare, header: { ...bare.header, [PROVENANCE_KEY]: manifest } };
+      stored.push(storeLayer(store, { ...file, header: { ...file.header, id: computeLayerId(file) } }));
+    }
+    setRef(store, 'main', { ...getRef(store, 'main')!, layers: [...getRef(store, 'main')!.layers, ...stored] });
+
+    expect(logRef(store, 'main').slice(0, 2)).toMatchObject([
+      { hasManifest: true, principal: undefined, intent: 'Foreign edit' },
+      { hasManifest: true, authorKind: undefined, principal: undefined, intent: 'Foreign edit' },
+    ]);
+    const out: string[] = [];
+    const spy = vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => { out.push(String(chunk)); return true; });
+    try {
+      await layerLogCommand(['main', '--store', store.dir]);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(out[0]).toMatch(/ {2}human:unknown {2}2026-01-01T00:00:00.000Z {2}Foreign edit\n$/);
+    expect(out[1]).toMatch(/ {2}unknown {2}2026-01-01T00:00:00.000Z {2}Foreign edit\n$/);
   });
 });
 

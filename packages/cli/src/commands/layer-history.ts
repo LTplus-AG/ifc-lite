@@ -67,8 +67,9 @@ export function logRef(store: LayerStore, refName: string): LogEntry[] {
     const manifest = getProvenance(loadLayer(store, id));
     const entry: LogEntry = { id, shortId: shortId(id), hasManifest: manifest !== undefined };
     if (manifest) {
-      entry.authorKind = manifest.author.kind;
-      entry.principal = manifest.author.principal;
+      // A layer from another tool may store no author, or a blank principal: neither names anyone (#12203).
+      entry.authorKind = manifest.author?.kind;
+      entry.principal = manifest.author?.principal?.trim() || undefined;
       entry.created = manifest.created;
       entry.intent = manifest.intent;
     }
@@ -97,7 +98,7 @@ export async function layerLogCommand(args: string[]): Promise<void> {
       continue;
     }
     process.stdout.write(
-      `${entry.shortId}  ${entry.authorKind}:${entry.principal}  ${entry.created}  ${entry.intent}\n`
+      `${entry.shortId}  ${entry.authorKind ? `${entry.authorKind}:` : ''}${entry.principal ?? 'unknown'}  ${entry.created}  ${entry.intent}\n`
     );
   }
 }

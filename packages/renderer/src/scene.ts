@@ -2293,7 +2293,8 @@ export class Scene {
    * Whether JS geometry data has been released (GPU-resident mode).
    */
   isGeometryDataReleased(): boolean {
-    return this.geometryReleased;
+    // A released recovery's reset (and any reshape since) clears the flag, but content awaiting its rebuild has no CPU piece (#12259).
+    return this.geometryReleased || this.releasedMembership?.awaitsRebuild(this) === true;
   }
 
   /**

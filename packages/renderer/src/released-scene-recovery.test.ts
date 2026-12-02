@@ -446,12 +446,28 @@ describe('released recovery retry and device-init templates (deferred from #1221
     assert.equal(cpuRestores(), 0);
   });
 
+  it('#12259 a scene awaiting its rebuild reads released, after a failed attempt and after a reshape between attempts', async () => {
+    const { renderer } = lostReleasedRealScene();
+    const scene = renderer.getScene() as unknown as Scene;
+    let complete = false;
+    renderer.setReleasedSceneRebuild(async () => complete);
+    assert.equal((await renderer.recoverDevice()).ok, false);
+    assert.equal(scene.isGeometryDataReleased(), true, 'the failed attempt reset the scene: it has no CPU piece');
+    (scene as unknown as { clearFlatGeometryForRebuild(g: unknown[], present: ReadonlySet<number>): void }).clearFlatGeometryForRebuild([], new Set([0]));
+    assert.equal(scene.isGeometryDataReleased(), true, 'a reshape restores no CPU piece of the released content');
+    complete = true;
+    assert.equal((await renderer.recoverDevice()).ok, true);
+    assert.equal(scene.isGeometryDataReleased(), true);
+    scene.clear();
+    assert.equal(scene.isGeometryDataReleased(), false, 'a clear() hands the scene to new content');
+  });
+
   it('a rebuild with no flat fragment leaves the scene released for the next loss; a rebuild may still release its own CPU pieces', async () => {
     const { renderer } = lostReleasedRealScene();
     const scene = renderer.getScene() as unknown as Scene;
     let releasedDuringRebuild: boolean | undefined;
     renderer.setReleasedSceneRebuild(async ({ device }) => {
-      releasedDuringRebuild = scene.isGeometryDataReleased();
+      releasedDuringRebuild = (scene as unknown as { geometryReleased: boolean }).geometryReleased; // the flag releaseGeometryData() returns early on
       scene.addInstancedShard(fakeGpu(), oneTemplateShard(42), 0); // instancing only
       return device !== undefined;
     });

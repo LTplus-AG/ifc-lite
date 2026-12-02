@@ -61,6 +61,13 @@ function readableStrings(root: ParentNode): Set<string> {
   return out;
 }
 
+function assertFieldText(panel: HTMLElement, label: string, expected: string): void {
+  const row = [...(panel.firstElementChild?.children ?? [])]
+    .find((element) => element.firstElementChild?.textContent === label);
+  assert.ok(row, `expected the ${label} field`);
+  assert.strictEqual(row.firstElementChild?.nextElementSibling?.textContent?.trim(), expected, `${label} field value`);
+}
+
 interface Occurrence {
   key: string;
   params?: TranslationParameters;
@@ -169,7 +176,7 @@ describe('LayerProvenanceDetail localization (#4918)', () => {
     assertAllTranslate(occurrences, englishDom, afterDom);
   });
 
-  it('translates the unknown author of a stored manifest with none, and the merge/identity/signature counts', () => {
+  it('shows fallbacks in the missing author and created fields (#12404)', () => {
     const authorlessFile = fileWith({ ...baseManifest(), v: 1 });
     // Corrupt AFTER setProvenance (which validates on write): a stored manifest with no author or created.
     (authorlessFile.header as unknown as Record<string, unknown>)[PROVENANCE_KEY] = {
@@ -178,21 +185,21 @@ describe('LayerProvenanceDetail localization (#4918)', () => {
       created: undefined,
     };
     const authorlessContainer = render(<LayerProvenanceDetail file={authorlessFile} />);
-    const authorLine = () => {
-      const unknown = resolve('layersPanel.provenance.authorUnknown' as never);
-      return resolve('layersPanel.provenance.authorLine' as never, { kind: unknown, principal: unknown });
+    const assertUnknownAuthor = () => {
+      const unknown = resolve('layersPanel.provenance.authorUnknown');
+      assertFieldText(
+        authorlessContainer,
+        resolve('layersPanel.provenance.authorField'),
+        resolve('layersPanel.provenance.authorLine', { kind: unknown, principal: unknown }),
+      );
     };
-    const englishLine = authorLine();
-    let englishDom = readableStrings(authorlessContainer);
+    assertUnknownAuthor();
+    assertFieldText(authorlessContainer, resolve('layersPanel.provenance.createdField'), '-');
     act(() => setLocale(PSEUDO_LOCALE));
-    const pseudoLine = authorLine();
-    let afterDom = readableStrings(authorlessContainer);
-    act(() => setLocale(BASELINE_LOCALE));
-    assert.ok(englishDom.has(englishLine), `expected ${JSON.stringify(englishLine)} on screen`);
-    assert.ok(afterDom.has(pseudoLine), `expected ${JSON.stringify(pseudoLine)} after the locale switch`);
-    assert.ok(englishDom.has('-'), 'a missing created timestamp renders as -');
+    assertUnknownAuthor();
+  });
 
-    // Blank stored text shows as missing too, the same rule as the layer row (#12404).
+  it('shows a fallback in each blank stored field (#12404)', () => {
     const blankFile = fileWith({ ...baseManifest(), v: 1 });
     (blankFile.header as unknown as Record<string, unknown>)[PROVENANCE_KEY] = {
       ...baseManifest(),
@@ -200,11 +207,18 @@ describe('LayerProvenanceDetail localization (#4918)', () => {
       intent: '',
       created: ' ',
     };
-    const blankDom = readableStrings(render(<LayerProvenanceDetail file={blankFile} />));
-    const unknownText = resolve('layersPanel.provenance.authorUnknown' as never);
-    assert.ok(blankDom.has(resolve('layersPanel.provenance.authorLine' as never, { kind: 'human', principal: unknownText })));
-    assert.ok(blankDom.has('-'), 'blank intent/created render as -');
+    const panel = render(<LayerProvenanceDetail file={blankFile} />);
+    const unknown = resolve('layersPanel.provenance.authorUnknown');
+    assertFieldText(
+      panel,
+      resolve('layersPanel.provenance.authorField'),
+      resolve('layersPanel.provenance.authorLine', { kind: 'human', principal: unknown }),
+    );
+    assertFieldText(panel, resolve('layersPanel.provenance.intentField'), '-');
+    assertFieldText(panel, resolve('layersPanel.provenance.createdField'), '-');
+  });
 
+  it('translates the merge, identity, and signature counts', () => {
     const mergedFile = fileWith(
       baseManifest({
         merge: {
@@ -219,8 +233,8 @@ describe('LayerProvenanceDetail localization (#4918)', () => {
       }),
     );
     const mergedContainer = render(<LayerProvenanceDetail file={mergedFile} />);
-    englishDom = readableStrings(mergedContainer);
-    afterDom = (() => {
+    const englishDom = readableStrings(mergedContainer);
+    const afterDom = (() => {
       act(() => setLocale(PSEUDO_LOCALE));
       const set = readableStrings(mergedContainer);
       act(() => setLocale(BASELINE_LOCALE));

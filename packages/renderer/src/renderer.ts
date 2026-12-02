@@ -3219,7 +3219,7 @@ export class Renderer {
     }
 
     /** MEASURED external surface, not the 4400-line `Scene`: widening `SceneContents` is a published-API decision, not a detail — see `scene-contents.ts`. */
-    getScene(): SceneContents {
+    getScene(): SceneContents & Required<Pick<SceneContents, 'iterateMeshData'>> {
         return this.scene;
     }
 

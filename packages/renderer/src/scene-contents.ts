@@ -118,7 +118,7 @@ export interface SceneContents {
    */
   forEachMeshData(visit: (md: MeshData) => void): void;
   /** Lazy CPU mesh traversal including world-space instances. Restart if geometry changes between steps. */
-  iterateMeshData(): IterableIterator<MeshData>;
+  iterateMeshData?(): IterableIterator<MeshData>;
   /** Place a canonical model-local source in the current registered model frame. */
   placeAppearanceSource?(mesh: MeshData): MeshData;
   /** Recover model-local geometry before publishing an appearance edit to model state. */

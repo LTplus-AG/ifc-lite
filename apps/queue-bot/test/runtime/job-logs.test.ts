@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { EXCERPT_LINES, MAX_READ_BYTES, TAIL_LINES, excerptAroundFirstFailure, readJobLog, scrub } from '../../src/github/job-logs.js';
+import { EXCERPT_LINES, HEAD_BYTES, MAX_READ_BYTES, TAIL_BYTES, TAIL_LINES, excerptAroundFirstFailure, readJobLog, scrub } from '../../src/github/job-logs.js';
 import { API, harness, TOKEN } from '../github/fake-github.js';
 
 const ts = (i: number) => `2026-12-01T10:00:${String(i % 60).padStart(2, '0')}.1234567Z`;
@@ -66,8 +66,11 @@ it('keeps an exit-137 verdict that sits below an earlier marker (OOM after test 
 });
 
 it('scrubs tokens, signed-URL signatures and emails', () => {
-  const out = scrub(`curl -H "Authorization: Bearer ${TOKEN}" https://x.blob.core.windows.net/a?sv=1&sig=abc%2Fdef&se=2 by dev@example.com`);
+  // A bearer token that is NOT GitHub-shaped, so only the bearer rule can remove it.
+  const BEARER = 'abcDEF123456.opaque-bearer';
+  const out = scrub(`curl -H "Authorization: Bearer ${TOKEN}" -H "Authorization: Bearer ${BEARER}" https://x.blob.core.windows.net/a?sv=1&sig=abc%2Fdef&se=2 by dev@example.com`);
   expect(out).not.toContain(TOKEN);
+  expect(out).not.toContain(BEARER);
   expect(out).not.toContain('abc%2Fdef');
   expect(out).not.toContain('dev@example.com');
 });
@@ -152,5 +155,40 @@ describe('readJobLog', () => {
     const [, ranged] = gh.calls('GET', '/logs/job-5.txt');
     expect(ranged.headers.range).toMatch(/^bytes=-\d+$/);
     expect(ranged.headers.authorization).toBeUndefined();
+  });
+
+  const VERDICT = '##[error]Process completed with exit code 137.';
+
+  it('keeps the first tail line when the kept tail starts on a line boundary (streamed)', async () => {
+    const { gh, client } = harness();
+    // The head ends exactly on a newline, and the verdict is the first line after it.
+    const body = `${`${'a'.repeat(1023)}\n`.repeat(HEAD_BYTES / 1024)}${VERDICT}\nCleaning up orphan processes\n`;
+    gh.on('GET', `${API}/actions/jobs/5/logs`, { status: 200, body });
+    const r = await readJobLog(client, API, 5);
+    expect(r).toMatchObject({ ok: true, truncated: true, marker: VERDICT });
+  });
+
+  it('keeps the first tail line when the ranged end starts on a line boundary', async () => {
+    const { gh, client } = harness();
+    const filler = `${'x'.repeat(1023)}\n`;
+    // The last TAIL_BYTES of the log begin exactly with the verdict line.
+    const end = `${VERDICT}\n${'y'.repeat(TAIL_BYTES - VERDICT.length - 2)}\n`;
+    const big = `Error: first failure\n${filler.repeat(Math.ceil(MAX_READ_BYTES / 1024) + 64)}${end}`;
+    gh.on('GET', `${API}/actions/jobs/5/logs`, { status: 302, headers: { location: BLOB } });
+    gh.on('GET', '/logs/job-5.txt', (req) => {
+      const n = /^bytes=-(\d+)$/.exec(String(req.headers.range ?? ''));
+      return n ? { status: 206, body: big.slice(-Number(n[1])) } : { status: 200, body: big };
+    });
+    const r = await readJobLog(client, API, 5);
+    expect(r.ok && r.excerpt).toContain('exit code 137');
+  });
+
+  it('a log past the read cap whose end cannot be read is a read failure, not an excerpt', async () => {
+    const { gh, client } = harness();
+    const filler = `${'x'.repeat(1023)}\n`;
+    const big = `Run tests\n##[error]Process completed with exit code 1.\n${filler.repeat(Math.ceil(MAX_READ_BYTES / 1024) + 64)}`;
+    gh.on('GET', `${API}/actions/jobs/5/logs`, { status: 302, headers: { location: BLOB } });
+    gh.on('GET', '/logs/job-5.txt', (req) => (req.headers.range ? { status: 403, body: 'AuthorizationFailure' } : { status: 200, body: big }));
+    expect(await readJobLog(client, API, 5)).toMatchObject({ ok: false, stage: 'blob-fetch', status: 403 });
   });
 });

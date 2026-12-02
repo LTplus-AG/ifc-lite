@@ -176,6 +176,9 @@ export type {
 // Logging utilities
 export { createLogger, logger, type LogLevel, type LogContext } from './logger.js';
 
+// The one event-loop yield (#12214); scripts/check-yield-copies.mjs blocks copies.
+export { yieldForPaint, yieldToEventLoop, yieldToTask, yieldToTimer } from './yield-to-event-loop.js';
+
 // SAB-safe TextDecoder helper. Both Firefox and Chromium reject
 // `TextDecoder.decode()` on SharedArrayBuffer-backed views as a
 // Spectre-class timing-attack mitigation; this helper transparently

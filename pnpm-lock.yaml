@@ -1204,6 +1204,9 @@ importers:
       '@ifc-lite/bcf':
         specifier: workspace:^
         version: link:../bcf
+      '@ifc-lite/data':
+        specifier: workspace:^
+        version: link:../data
       '@ifc-lite/encoding':
         specifier: workspace:^
         version: link:../encoding
@@ -1610,13 +1613,13 @@ importers:
 
   packages/drawing-2d:
     dependencies:
+      '@ifc-lite/data':
+        specifier: workspace:^
+        version: link:../data
       '@ifc-lite/geometry':
         specifier: workspace:^
         version: link:../geometry
     devDependencies:
-      '@ifc-lite/data':
-        specifier: workspace:^
-        version: link:../data
       '@mergifyio/vitest':
         specifier: ^2026.11.8
         version: 2026.11.18(vitest@5.1.1(@edge-runtime/vm@3.2.0)(@opentelemetry/api@1.10.0)(@types/node@26.6.6)(happy-dom@21.0.4)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)))
@@ -2525,6 +2528,9 @@ importers:
 
   packages/renderer:
     dependencies:
+      '@ifc-lite/data':
+        specifier: workspace:^
+        version: link:../data
       '@ifc-lite/geometry':
         specifier: workspace:^
         version: link:../geometry
@@ -3000,6 +3006,9 @@ importers:
 
   packages/spatial:
     dependencies:
+      '@ifc-lite/data':
+        specifier: workspace:^
+        version: link:../data
       '@ifc-lite/geometry':
         specifier: workspace:^
         version: link:../geometry

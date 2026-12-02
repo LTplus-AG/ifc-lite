@@ -19,7 +19,7 @@
  * abandon a stale scan.
  */
 
-import { EntityFlags } from '@ifc-lite/data';
+import { EntityFlags, yieldForPaint } from '@ifc-lite/data';
 import type { ViewerState } from '@/store';
 import { createElementFieldReader, type ElementFieldCatalog } from '@/lib/charts/element-field-reader';
 import { catalogFromObservations, emptyObservations, mergeObservations } from '@/lib/charts/element-field-discovery';
@@ -100,7 +100,7 @@ export async function buildModelSchemaIndex(state: SchemaState, options: { signa
     let rows = 0;
     for (const row of iterateEffectiveChartRows(store, view)) {
       if (++rows % chunk === 0) {
-        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        await yieldForPaint();
         signal?.throwIfAborted();
       }
       if ((row.flags & EntityFlags.HAS_GEOMETRY) === 0 || (row.flags & EntityFlags.IS_TYPE) !== 0) continue;

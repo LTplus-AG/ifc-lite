@@ -4,7 +4,7 @@
 
 import { WASM_SOURCE_BYTE_LIMIT } from './wasm-source-limit.js';
 
-import { safeUtf8Decode } from '@ifc-lite/data';
+import { safeUtf8Decode, yieldForPaint } from '@ifc-lite/data';
 import { buildEntityRefsFromIndex, buildEntityColumnsFromIndex, type ScannedEntityColumns } from './entity-refs-from-index.js';
 import { buildScanReport, isScanCount, reportScanDiagnostics, type EntityScanReport } from './scan-report.js';
 import { scanEntitiesInWorker } from './scan-worker-inline.js';
@@ -228,7 +228,7 @@ async function scanEntities(
       if (processed % yieldInterval === 0) {
         const scanPercent = Math.min(95, (processed / estimatedTotalEntities) * 95);
         options.onProgress?.({ phase: 'scanning', percent: scanPercent });
-        await new Promise((resolve) => setTimeout(resolve, 0));
+        await yieldForPaint();
       }
     }
     oversizedIdCount = tokenizer.oversizedIdCount;

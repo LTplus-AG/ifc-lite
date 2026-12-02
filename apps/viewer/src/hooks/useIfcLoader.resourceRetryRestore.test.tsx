@@ -61,7 +61,9 @@ it('a failed resource retry reopens the replaced scene only once the first attem
     release();
     for (let i = 0; i < 100 && !useViewerStore.getState().models.has('open'); i++) await tick(10);
     for (let i = 0; i < 100 && isModelLoadPending(); i++) await tick(10);
-    assert.equal(useViewerStore.getState().models.get('open')?.loadState ?? 'complete', 'complete', 'the scene comes back');
+    const reopened = useViewerStore.getState().models.get('open');
+    assert.ok(reopened, 'the scene comes back and stays');
+    assert.equal(reopened.loadState ?? 'complete', 'complete');
     assert.deepEqual(events.slice(0, 3), ['free', 'free', 'reopen'], 'both attempts freed their processors before the reopen');
   } finally {
     unsubscribe();

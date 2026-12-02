@@ -26,7 +26,7 @@ function storeForeign(store: LayerStore, manifest: unknown, version: number): st
   return storeLayer(store, { ...file, header: { ...file.header, id: computeLayerId(file) } });
 }
 
-describe('log of layers with a foreign manifest', () => {
+describe('log of layers with a foreign manifest (#12390)', () => {
   it('lists every layer, naming an absent or unreadable author unknown', async () => {
     const store = tmpStore();
     setupMain(store);
@@ -65,7 +65,7 @@ describe('log of layers with a foreign manifest', () => {
   });
 });
 
-describe('rebase of layers with a foreign manifest', () => {
+describe('rebase of layers with a foreign manifest (#12390)', () => {
   /** A base matching main, so the rebase replays cleanly. */
   const onMain = (store: LayerStore) => ({ kind: 'stack', id: computeStackHash([setupMain(store)]) });
 

@@ -21,7 +21,7 @@ const stored = (manifest: unknown): IfcxFile => ({
   header: { ...bare.header, [PROVENANCE_KEY]: manifest } as IfcxFile['header'],
 });
 
-describe('getProvenance', () => {
+describe('getProvenance reads stored manifests other tools wrote (#12390)', () => {
   it('reads a valid manifest back unchanged', () => {
     const manifest = createProvenanceManifest({
       author: { kind: 'agent', principal: 'bot', tool: 't@1', session: 's' },
@@ -58,7 +58,7 @@ describe('getProvenance', () => {
   });
 
   it('leaves out a missing or non-string created and intent, and defaults every list', () => {
-    assert.deepStrictEqual(getProvenance(stored({ created: 5, intent: null, parents: 'x', merge: {} })), {
+    assert.deepStrictEqual(getProvenance(stored({ created: 5, intent: null, parents: 'x', merge: { into: 'main' } })), {
       author: { kind: undefined, principal: undefined },
       base: null,
       parents: [],
@@ -68,6 +68,18 @@ describe('getProvenance', () => {
       merge: null,
       signatures: [],
     });
+  });
+
+  it('never reads a malformed base, scope or merge as a baseless, unrestricted or plain layer', () => {
+    const read = getProvenance(stored({
+      base: 'blake3:00',
+      scope_claim: ['attr:*', 42],
+      merge: { candidate: 'blake3:c', resolutions: 'x' },
+    }));
+    assert.deepStrictEqual(read?.base, { kind: 'layer', id: '' });
+    assert.deepStrictEqual(read?.scope_claim, ['attr:*', '42']);
+    assert.deepStrictEqual(read?.merge, { candidate: 'blake3:c', into: '', resolutions: [], waived_checks: [], resolver: '' });
+    assert.deepStrictEqual(getProvenance(stored({ scope_claim: 'attr:*' }))?.scope_claim, ['attr:*']);
   });
 
   it('keeps a malformed check as a failing one, so it can never read as green', () => {

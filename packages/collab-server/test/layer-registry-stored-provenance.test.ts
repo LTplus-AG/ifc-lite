@@ -48,7 +48,7 @@ class RegistryWithLegacyLayer extends MemoryLayerRegistry {
   }
 }
 
-describe('registry routes on a manifest with no author', () => {
+describe('registry routes on a manifest with no author (#12390)', () => {
   it('refuses an authenticated push of one as unbound to the credential', async () => {
     const server = await startCollabServer({
       port: 0,

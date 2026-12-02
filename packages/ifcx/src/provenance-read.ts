@@ -81,11 +81,29 @@ function readAuthor(value: unknown): StoredProvenanceAuthor {
   return copyStrings(author, a, ['tool', 'model', 'session']);
 }
 
+/**
+ * A declared base that cannot be read must not read as no base (`null`), which
+ * merges treat as a baseless import. It reads as a layer base with an empty id,
+ * which matches no layer or stack, so a merge refuses it as unrelated.
+ */
 function readBase(value: unknown): ProvenanceBase | null {
+  if (value === null || value === undefined) return null;
   if (isObject(value) && (value.kind === 'layer' || value.kind === 'stack') && isString(value.id)) {
     return { kind: value.kind, id: value.id };
   }
-  return null;
+  return { kind: 'layer', id: '' };
+}
+
+/**
+ * Scope claims restrict a layer, so an unreadable claim is never dropped
+ * (that would widen it): it is kept as its JSON text, which parses as no
+ * valid claim and fails verification. A bare value reads as a one-claim list;
+ * only an absent list is unrestricted.
+ */
+function readScopeClaims(value: unknown): string[] {
+  if (value === undefined) return [];
+  const toClaim = (entry: unknown): string => (isString(entry) ? entry : JSON.stringify(entry) ?? String(entry));
+  return Array.isArray(value) ? value.map(toClaim) : [toClaim(value)];
 }
 
 /**
@@ -116,16 +134,19 @@ const isWaiver = (e: unknown): boolean =>
 const isSignature = (e: unknown): boolean =>
   isObject(e) && e.alg === 'ed25519' && isString(e.key) && isString(e.sig);
 
+/**
+ * A record naming its candidate still marks a merge layer (auto-merge
+ * idempotency looks it up by candidate); an unreadable `into` or `resolver`
+ * reads as empty.
+ */
 function readMerge(value: unknown): MergeRecord | null {
-  if (!isObject(value) || !isString(value.candidate) || !isString(value.into) || !isString(value.resolver)) {
-    return null;
-  }
+  if (!isObject(value) || !isString(value.candidate)) return null;
   return {
     candidate: value.candidate,
-    into: value.into,
+    into: isString(value.into) ? value.into : '',
     resolutions: listOf<MergeResolution>(value.resolutions, isResolution),
     waived_checks: listOf<WaivedCheck>(value.waived_checks, isWaiver),
-    resolver: value.resolver,
+    resolver: isString(value.resolver) ? value.resolver : '',
   };
 }
 
@@ -141,7 +162,7 @@ export function getProvenance(file: IfcxFile): StoredProvenance | undefined {
     author: readAuthor(m.author),
     base: readBase(m.base),
     parents: listOf<string>(m.parents, isString),
-    scope_claim: listOf<string>(m.scope_claim, isString),
+    scope_claim: readScopeClaims(m.scope_claim),
     identity_map: listOf<IdentityMapEntry>(m.identity_map, isIdentityEntry),
     checks: Array.isArray(m.checks) ? m.checks.map(readCheck) : [],
     merge: readMerge(m.merge),

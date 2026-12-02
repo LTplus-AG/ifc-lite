@@ -197,7 +197,7 @@ export async function requiredCheckStatus(
   try {
     checks = getProvenance(store.loadLayer(candidateId))?.checks ?? [];
   } catch {
-    // unreadable candidate layer: every required check is failing
+    // swallow-ok: an unreadable candidate layer has every required check failing
   }
   return required.map((spec) => ({
     spec,

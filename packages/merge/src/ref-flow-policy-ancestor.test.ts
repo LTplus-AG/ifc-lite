@@ -138,7 +138,7 @@ describe('checkRefPolicy fails closed on a manifest-less candidate', () => {
     expect(store.getRef('protected')?.layers).toEqual([base.header.id]);
   });
 
-  it('refuses, rather than crashes on, a candidate whose stored manifest has no author', () => {
+  it('refuses, rather than crashes on, a candidate whose stored manifest has no author (#12390)', () => {
     const { store, base } = protectedRef();
     // Older history or another tool: a manifest with no author at all.
     const file = bare([{ path: 'wall-2', attributes: { [FIRE]: 'REI90' } }]);
@@ -147,6 +147,16 @@ describe('checkRefPolicy fails closed on a manifest-less candidate', () => {
     const outcome = mergeIntoRef(store, { candidateId: foreign.header.id, into: 'protected' });
     expect(outcome).toMatchObject({ status: 'policy-failure', reason: expect.stringMatching(/human approval/i) });
     expect(store.getRef('protected')?.layers).toEqual([base.header.id]);
+  });
+
+  it('refuses a candidate whose stored base is unreadable as unrelated, not as baseless (#12390)', () => {
+    const { store, base } = protectedRef();
+    const file = bare([{ path: 'wall-2', attributes: { [FIRE]: 'REI90' } }]);
+    const manifest = { v: 1, intent: 'x', base: 'blake3:00', author: { kind: 'human', principal: 'alice' } };
+    const foreign = withId({ ...file, header: { ...file.header, [PROVENANCE_KEY]: manifest } as IfcxFile['header'] });
+    store.storeLayer(foreign);
+    store.setRef('open', { layers: [base.header.id] });
+    expect(mergeIntoRef(store, { candidateId: foreign.header.id, into: 'open' }).status).toBe('unrelated-base');
   });
 
   it('admits the same manifest-less candidate once a human approves it', () => {

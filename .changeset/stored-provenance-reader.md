@@ -14,7 +14,11 @@ an author, store a principal that is not a string, or omit `created` or
 `intent`, and every reader crashed with `Cannot read properties of undefined`.
 Now `author` is always present with `kind` and `principal` set to `undefined`
 when unreadable, `created` and `intent` are optional, and a `null` or
-non-object manifest reads as no manifest. A valid manifest reads back
+non-object manifest reads as no manifest. Fields that gate merges read
+fail-closed: an unreadable check reads as failing, an unreadable base as one
+matching nothing (not as baseless), an unreadable scope claim is kept as
+text that matches nothing, and a merge record naming its candidate stays a
+merge record. A valid manifest reads back
 unchanged; stored files are not rewritten. Breaking for TypeScript callers
 that read `author.principal`, `author.kind`, `created` or `intent` as
 always-present strings.

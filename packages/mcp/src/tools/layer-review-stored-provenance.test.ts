@@ -52,7 +52,7 @@ beforeEach(() => {
   getLayerWorkspace(ctx.session?.id).layers.set(authorless.header.id, authorless);
 });
 
-describe('review of a layer whose stored manifest has no author', () => {
+describe('review of a layer whose stored manifest has no author (#12390)', () => {
   it('approves it: no author means no self-approval to refuse', async () => {
     const { review_id } = await call('request_review', { layer_id: authorless.header.id, into: 'main' });
     const approved = await call('add_review_feedback', {

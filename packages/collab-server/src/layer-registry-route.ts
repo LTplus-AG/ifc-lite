@@ -273,7 +273,7 @@ export async function handleLayerRegistryRequest(
         }
         if (manifest.author.principal !== principal.userId) {
           return json(res, 403, {
-            error: `manifest author.principal "${manifest.author.principal}" must match the authenticated principal "${principal.userId}"`,
+            error: `manifest author.principal ${manifest.author.principal === undefined ? '(none)' : `"${manifest.author.principal}"`} must match the authenticated principal "${principal.userId}"`,
           });
         }
       }

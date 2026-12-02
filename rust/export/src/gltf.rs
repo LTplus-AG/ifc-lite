@@ -48,7 +48,7 @@ mod element_nodes;
 mod from_meshes;
 mod matrix;
 mod finish;
-use finish::{CollectFinishes, OnFinishedBatch};
+use finish::{with_finishes, CollectFinishes, OnFinishedBatch, SparseFinishes};
 use crate::material_key::MaterialKey;
 use ifc_lite_processing::style::SpecularMaterial;
 
@@ -1957,6 +1957,10 @@ pub fn export_gltf_streaming_with_index(
     export_gltf_streaming_impl(content, opts, Some(index), chunk_cap, sink)
 }
 
+fn bounds_midpoint(min: [f64; 3], max: [f64; 3]) -> [f64; 3] {
+    std::array::from_fn(|axis| (min[axis] + max[axis]) * 0.5)
+}
+
 fn export_gltf_streaming_impl(
     content: &[u8],
     opts: &GltfOptions,
@@ -1980,8 +1984,6 @@ fn export_gltf_streaming_impl(
     // A shared `index` (when present) is injected into BOTH passes' request so
     // neither re-scans `content` for its entity index (#1516).
     let stream_request = || streamed_request(opts, &index);
-    let finish_request = stream_request();
-    let finish_features = finish_request.features.finishes(true);
     let filter = VisibilityFilter::new(opts);
     // One reusable Y-up scratch for BOTH passes (they run sequentially, so the mutable
     // borrow never overlaps) instead of 3 fresh allocations per mesh per pass.
@@ -2014,11 +2016,7 @@ fn export_gltf_streaming_impl(
         }),
     );
     let scene_center = if wmin[0].is_finite() {
-        [
-            (wmin[0] + wmax[0]) * 0.5,
-            (wmin[1] + wmax[1]) * 0.5,
-            (wmin[2] + wmax[2]) * 0.5,
-        ]
+        bounds_midpoint(wmin, wmax)
     } else {
         [0.0; 3]
     };
@@ -2035,7 +2033,7 @@ fn export_gltf_streaming_impl(
 
     process(
         content,
-        &finish_request.features(finish_features),
+        &with_finishes(stream_request()),
         &mut OnFinishedBatch::new(|batch, finishes| {
             for (i, m) in batch.iter().enumerate() {
                 if !filter.visible(m) {
@@ -2476,8 +2474,6 @@ fn plan_bounded_glb(
 ) -> BoundedGlbPlan {
     // A shared `index` (when present) is injected into BOTH passes' request
     // so neither re-scans `content` for its entity index (#1516).
-    let finish_request = streamed_request(opts, &index);
-    let finish_features = finish_request.features.finishes(true);
 
     // ── Pass 1: metadata + world AABB ────────────────────────────────────────
     let filter = VisibilityFilter::new(opts);
@@ -2485,8 +2481,7 @@ fn plan_bounded_glb(
     // Intern IFC type names so each distinct type is heap-allocated once, not per mesh.
     let mut type_intern: FxHashMap<String, Arc<str>> = FxHashMap::default();
     let mut metas: Vec<StreamedMeshMeta> = Vec::new();
-    // Keep the hot per-mesh plan compact. Only non-default finishes need a row.
-    let mut material_finishes = FxHashMap::default();
+    let mut material_finishes = SparseFinishes::default();
     let mut reps: Vec<(u128, [f64; 16])> = Vec::new();
     let mut rep_of: FxHashMap<u32, u32> = FxHashMap::default();
     let mut retention = Retention::new(retain_budget);
@@ -2498,7 +2493,7 @@ fn plan_bounded_glb(
     // threshold.
     let meta_result = process(
         content,
-        &finish_request.features(finish_features),
+        &with_finishes(streamed_request(opts, &index)),
         &mut OnFinishedBatch::new(|batch, finishes| {
             for (i, m) in batch.iter().enumerate() {
                 if !filter.visible(m) {
@@ -2571,10 +2566,7 @@ fn plan_bounded_glb(
                     reps.push((inst.rep_identity, compose_world_meta(inst)));
                 }
                 let key = geom_color_key(&y.positions, &y.normals, &y.indices, m.color);
-                let finish = MaterialKey::new(m.color, finishes[i]).finish_bits();
-                if finish != MaterialKey::DEFAULT_FINISH {
-                    material_finishes.insert(metas.len(), finish);
-                }
+                material_finishes.record(metas.len(), m.color, finishes[i]);
                 metas.push(StreamedMeshMeta {
                     express_id: m.express_id,
                     ifc_type,
@@ -2595,11 +2587,7 @@ fn plan_bounded_glb(
     let scene_center = if metas.is_empty() {
         [0.0, 0.0, 0.0]
     } else {
-        [
-            (wmin[0] + wmax[0]) * 0.5,
-            (wmin[1] + wmax[1]) * 0.5,
-            (wmin[2] + wmax[2]) * 0.5,
-        ]
+        bounds_midpoint(wmin, wmax)
     };
 
     // ── Build the glTF JSON (mirrors build_gltf's flat branch exactly) ──────
@@ -2667,15 +2655,12 @@ fn plan_bounded_glb(
     };
     /// Geometry identity and material. A glTF material belongs to the mesh primitive.
     type RepBucket = (u128, MaterialKey);
-    let finish_of = |mi: usize| {
-        material_finishes.get(&mi).copied().unwrap_or(MaterialKey::DEFAULT_FINISH)
-    };
     let bucket_of = |mi: usize, m: &StreamedMeshMeta| -> Option<RepBucket> {
         let rid = reps[*rep_of.get(&(mi as u32))? as usize].0;
         if refused.contains(&rid) {
             return None;
         }
-        Some((rid, MaterialKey::from_bits(m.color, finish_of(mi))))
+        Some((rid, MaterialKey::from_bits(m.color, material_finishes.bits_at(mi))))
     };
     /// What one shape does about being shared, decided before the emission loop
     /// so it can read the template's placement while holding the occurrence's
@@ -2726,7 +2711,7 @@ fn plan_bounded_glb(
         if bucket_of(i, meta).is_some_and(|b| rep_groups.contains_key(&b)) {
             continue;
         }
-        *key_counts.entry((meta.key, finish_of(i))).or_insert(0) += 1;
+        *key_counts.entry((meta.key, material_finishes.bits_at(i))).or_insert(0) += 1;
     }
     // bucket -> (mesh_idx, dequant center, dequant half) of the TEMPLATE: every
     // occurrence dequantizes the template's bytes, not its own bbox.
@@ -2775,7 +2760,7 @@ fn plan_bounded_glb(
             meta.origin[1] - scene_center[1],
             meta.origin[2] - scene_center[2],
         ];
-        let flat_key = (meta.key, finish_of(mi));
+        let flat_key = (meta.key, material_finishes.bits_at(mi));
         let shared = key_counts.get(&flat_key).copied().unwrap_or(1) >= 2;
         // Per-mesh dequant frame (quantized layout): centre + half-extent of the
         // LOCAL bbox, degenerate axes guarded to 1, exactly as push_mesh_quantized.
@@ -2894,7 +2879,7 @@ fn plan_bounded_glb(
                 });
                 (pos_acc, norm_acc, idx_acc)
             };
-            let key = MaterialKey::from_bits(meta.color, finish_of(mi));
+            let key = MaterialKey::from_bits(meta.color, material_finishes.bits_at(mi));
             let material = *material_map.entry(key).or_insert_with(|| {
                 let idx = materials.len() as u32;
                 materials.push(make_material(meta.color, key, opts.lit, opts.emissive));

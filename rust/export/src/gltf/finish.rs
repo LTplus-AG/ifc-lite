@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 
-use ifc_lite_processing::{style::SpecularMaterial, MeshData, ProcessingSink};
+use ifc_lite_processing::{style::SpecularMaterial, MeshData, ProcessingRequest, ProcessingSink};
+
+use crate::material_key::MaterialKey;
+use rustc_hash::FxHashMap;
 
 type Finish = Option<SpecularMaterial>;
 
@@ -34,5 +37,27 @@ impl<F: FnMut(&[MeshData], &[Finish])> ProcessingSink for OnFinishedBatch<F> {
         assert_eq!(meshes.len(), self.finishes.len());
         (self.callback)(meshes, &self.finishes);
         self.finishes.clear();
+    }
+}
+
+pub(super) fn with_finishes(request: ProcessingRequest) -> ProcessingRequest {
+    let features = request.features.finishes(true);
+    request.features(features)
+}
+
+/// Keep non-default finish data outside the hot per-mesh streaming plan.
+#[derive(Default)]
+pub(super) struct SparseFinishes(FxHashMap<usize, [u32; 2]>);
+
+impl SparseFinishes {
+    pub(super) fn record(&mut self, mesh_index: usize, color: [f32; 4], finish: Finish) {
+        let bits = MaterialKey::new(color, finish).finish_bits();
+        if bits != MaterialKey::DEFAULT_FINISH {
+            self.0.insert(mesh_index, bits);
+        }
+    }
+
+    pub(super) fn bits_at(&self, mesh_index: usize) -> [u32; 2] {
+        self.0.get(&mesh_index).copied().unwrap_or(MaterialKey::DEFAULT_FINISH)
     }
 }

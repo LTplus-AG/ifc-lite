@@ -1675,6 +1675,10 @@
     "value": "SpaceMouse",
     "reason": "Preserved technical syntax/identifier or proper name: SpaceMouse. Required for exact control, schema, format, shortcut or product recognition."
   },
+  "settings.general.themeSystem": {
+    "value": "System",
+    "reason": "Same-spelling German label or established UI term (System)."
+  },
   "shareDialog.linkLabel": {
     "value": "Link",
     "reason": "Same-spelling German label or established UI term (Link); placeholders retain runtime content."

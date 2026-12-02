@@ -186,7 +186,7 @@ test.beforeAll(async () => { server = await startViewerDevServer('ortho-depth');
 test.afterAll(async () => { await server?.close(); });
 
 async function loadScene(page: Page, gpu: GpuDeviceLossWatch, ifc: string, url = server.url): Promise<void> {
-  await page.addInitScript(() => localStorage.setItem('ifc-lite-theme', 'light'));
+  await page.addInitScript(() => localStorage.setItem('ifclite-theme', 'light'));
   await page.goto(url);
   await page.locator('#file-input-open').setInputFiles({
     name: 'ortho-depth-nudge.ifc', mimeType: 'application/octet-stream', buffer: Buffer.from(ifc),

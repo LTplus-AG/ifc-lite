@@ -22,6 +22,7 @@ export const settingsIt = {
   "settings.sections.collaboration": "Collaborazione",
   "settings.general.appearanceTitle": "Aspetto",
   "settings.general.theme": "Tema",
+  "settings.general.themeSystem": "Sistema",
   "settings.general.themeLight": "Chiaro",
   "settings.general.themeDark": "Scuro",
   "settings.general.helpersTitle": "Aiuti",

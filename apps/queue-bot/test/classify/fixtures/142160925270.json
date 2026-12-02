@@ -1,0 +1,14 @@
+{
+  "id": "142160925270",
+  "runId": 46506914022,
+  "date": "2026-11-30",
+  "queuePr": 11971,
+  "job": "Build + WASM + Rust + Node",
+  "failedStep": "Replay the verdict this head already has",
+  "conclusion": "failure",
+  "logExcerpt": "##[group]Run node scripts/ci-verdict-replay.mjs --replay --excuse-lane \"Silent revert guard\"\nnode scripts/ci-verdict-replay.mjs --replay --excuse-lane \"Silent revert guard\"\nshell: /usr/bin/bash -e {0}\n[verdict-replay] replaying \"Build + WASM + Rust + Node\" = failure from run 46501990052 (2026-11-30T20:31:50Z): https://github.com/LTplus-AG/ifc-lite/actions/runs/46501990052/job/142159887297\n  ✘ the head's recorded verdict is \"failure\"; a title/body edit does not clear it. Push a fix or re-run the earlier run.\n##[error]Process completed with exit code 1.",
+  "aggregate": null,
+  "label": "pr",
+  "reason": "Gate replays an earlier recorded failure of the same head; the failure is the PR's and was recorded by the earlier run.",
+  "evidence": "replay of earlier failure"
+}

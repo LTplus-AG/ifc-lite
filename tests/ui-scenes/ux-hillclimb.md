@@ -1,6 +1,6 @@
 # Viewer UX hillclimb
 
-Freeze the reference at `74a6d0598360388314273ecffa92127e56f0d2c1`. Use the 17 scenes in `scenes.mjs` in light and dark for visual comparisons. Exercise the journeys below through visible controls as well. A capture can seed a selection directly and still miss a broken click path.
+Freeze the reference at `74a6d0598360388314273ecffa92127e56f0d2c1`. Use the 23 scenes in `scenes.mjs` in light and dark for visual comparisons. Exercise the journeys below through visible controls as well. A capture can seed a selection directly and still miss a broken click path.
 
 | Journey | Actions | Observable success |
 |---|---|---|

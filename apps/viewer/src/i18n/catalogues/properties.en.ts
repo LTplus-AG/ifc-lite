@@ -233,6 +233,8 @@ export const propertiesEn = {
   // ModelMetadataPanel
   'properties.modelMetadata.ifcModel': 'IFC Model',
   'properties.modelMetadata.sourceModel': 'Source Model',
+  'properties.modelMetadata.loadingModel': 'Loading model',
+  'properties.modelMetadata.unknownModel': 'Model',
   'properties.modelMetadata.fileInformationHeading': 'File Information',
   'properties.modelMetadata.fileSize': 'File Size',
   'properties.modelMetadata.fileSizeAsLoaded': 'File Size (as loaded)',

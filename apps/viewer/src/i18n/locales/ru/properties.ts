@@ -192,6 +192,8 @@ export const propertiesRu = {
   "properties.rawStep.footerHelp": "Литералы STEP: числа, $ для null, .T./.F. для логических значений, #42 для ссылок (щелчок для перехода), .AREA. для значений перечислений. Правки записываются в наложение экспорта — отмена/повтор действия через панель инструментов.",
   "properties.modelMetadata.ifcModel": "Модель IFC",
   "properties.modelMetadata.sourceModel": "Исходная модель",
+  "properties.modelMetadata.loadingModel": "Загрузка модели",
+  "properties.modelMetadata.unknownModel": "Модель",
   "properties.modelMetadata.fileInformationHeading": "Информация о файле",
   "properties.modelMetadata.fileSize": "Размер файла",
   "properties.modelMetadata.fileSizeAsLoaded": "Размер файла (при загрузке)",

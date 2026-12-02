@@ -78,10 +78,48 @@ function hasUsableGeometry(md: MeshData): boolean {
   return vertexCount > 0 && md.indices.length >= 3 && md.normals.length === md.positions.length;
 }
 
+/** Collect synchronously (tests, small models). */
 export function collectPhotorealScene(
   source: PhotorealSceneSource,
   visibility: PhotorealVisibility = {},
 ): PhotorealSceneData {
+  const steps = collectSteps(source, visibility);
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+}
+
+/** Main-thread time one slice may take before yielding to input and paint. */
+const SLICE_MS = 12;
+
+/**
+ * Collect in slices of about {@link SLICE_MS}, yielding to the event loop
+ * between them, so a multi-million-triangle model does not freeze the page.
+ * Rejects with an `AbortError` once `signal` aborts.
+ */
+export async function collectPhotorealSceneAsync(
+  source: PhotorealSceneSource,
+  visibility: PhotorealVisibility = {},
+  signal?: AbortSignal,
+): Promise<PhotorealSceneData> {
+  const steps = collectSteps(source, visibility);
+  let sliceStart = performance.now();
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+    if (performance.now() - sliceStart < SLICE_MS) continue;
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    signal?.throwIfAborted();
+    sliceStart = performance.now();
+  }
+}
+
+/** The collection, yielding after every copied piece so a caller can time-slice it. */
+function* collectSteps(
+  source: PhotorealSceneSource,
+  visibility: PhotorealVisibility,
+): Generator<void, PhotorealSceneData> {
   const pending = new Map<string, PendingGroup[]>();
   let pieces = 0;
   let skippedPieces = 0;
@@ -147,6 +185,7 @@ export function collectPhotorealScene(
         for (let k = 0; k < idx.length; k++) indices[i + k] = idx[k] + base;
         v += src.length / 3;
         i += idx.length;
+        yield;
       }
       triangles += indices.length / 3;
       groups.push({ material: chunk.material, positions, normals, indices });

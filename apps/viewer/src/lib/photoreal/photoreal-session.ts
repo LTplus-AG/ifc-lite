@@ -20,7 +20,9 @@ import {
   ProceduralSky, RenderLoop, Sync, type Scene,
 } from '@meimu/mutracer';
 import type { Renderer, RenderOptions } from '@ifc-lite/renderer';
-import { collectPhotorealScene, type PhotorealSceneData } from './photoreal-scene.js';
+import { collectPhotorealSceneAsync, type PhotorealSceneData } from './photoreal-scene.js';
+import { coverRasterCanvas, createPhotorealOverlay } from './photoreal-overlay.js';
+import { photorealBlocker, photorealContentKey, type PhotorealBlocker } from './photoreal-watch.js';
 import { photorealMaterialKey, photorealMaterialParams } from './photoreal-materials.js';
 import { mapSunToSky, rotationYMatrix } from './photoreal-sun.js';
 
@@ -48,6 +50,22 @@ export interface PhotorealSessionOptions {
   /** Try the viewer's own GPUDevice first (see `createEngine`). Default false. */
   shareDevice?: boolean;
   onStats?: (stats: PhotorealStats) => void;
+  /**
+   * The traced picture no longer matches the viewer: its geometry or visible
+   * set changed (`'content'`), or it now shows something Render mode cannot
+   * reproduce. The host restarts or stops the session.
+   */
+  onInvalidated?: (reason: 'content' | PhotorealBlocker) => void;
+  /** Tracing failed after start (device loss, out of memory, pipeline error). */
+  onError?: (error: Error) => void;
+}
+
+/** Thrown by `start()` when the current view cannot be rendered yet. */
+export class PhotorealBlockedError extends Error {
+  constructor(readonly blocker: PhotorealBlocker) {
+    super(`Render mode does not support this view yet (${blocker})`);
+    this.name = 'PhotorealBlockedError';
+  }
 }
 
 type Vec3 = [number, number, number];
@@ -58,8 +76,12 @@ function readViewerCamera(renderer: Renderer) {
   const cam = renderer.getCamera();
   const p = cam.getPosition(), t = cam.getTarget(), u = cam.getUp();
   const fovDeg = (cam.getFOV() * 180) / Math.PI;
-  const key = [p.x, p.y, p.z, t.x, t.y, t.z, u.x, u.y, u.z, fovDeg].map((n) => n.toFixed(5)).join(',');
-  return { key, p, t, u, fovDeg };
+  const orthographic = cam.getProjectionMode() === 'orthographic';
+  const orthoSize = cam.getOrthoSize();
+  const aspect = cam.getAspect();
+  const key = [p.x, p.y, p.z, t.x, t.y, t.z, u.x, u.y, u.z, fovDeg, orthoSize, aspect]
+    .map((n) => n.toFixed(5)).join(',') + (orthographic ? 'o' : 'p');
+  return { key, p, t, u, fovDeg, orthographic, orthoSize, aspect };
 }
 
 /** Copies the viewer camera into MuTracer on each loop tick. */
@@ -75,10 +97,21 @@ class ViewerCameraSync extends Sync {
   }
 
   update(): void {
-    const { key, p, t, u, fovDeg } = readViewerCamera(this.renderer);
+    const { key, p, t, u, fovDeg, orthographic, orthoSize, aspect } = readViewerCamera(this.renderer);
     if (key === this.last) return;
     this.last = key;
     const a = this.anchor;
+    const camera = this.camera;
+    if (orthographic) {
+      // The viewer's ortho size is the view's half-height in metres.
+      camera.projection = 'orthographic';
+      camera.top = orthoSize;
+      camera.bottom = -orthoSize;
+      camera.right = orthoSize * aspect;
+      camera.left = -orthoSize * aspect;
+    } else {
+      camera.projection = 'perspective';
+    }
     this.camera.fov = fovDeg;
     this.camera.position = [p.x - a[0], p.y - a[1], p.z - a[2]];
     this.camera.lookAt([t.x - a[0], t.y - a[1], t.z - a[2]], [u.x, u.y, u.z]);
@@ -100,6 +133,10 @@ export class PhotorealSession {
   private skyLight: EnvironmentLight | null = null;
   private lastSunKey = '';
   private watchFrame = 0;
+  private uncoverRaster: (() => void) | null = null;
+  private contentKey = '';
+  private invalidated = false;
+  private readonly abort = new AbortController();
   private lastCameraKey = '';
   private lastMoveAt = 0;
   private resumedAt = 0;
@@ -115,20 +152,19 @@ export class PhotorealSession {
   async start(): Promise<void> {
     const { renderer } = this.options;
     const host = renderer.getCanvas();
-    const overlay = document.createElement('canvas');
-    overlay.dataset.photoreal = 'overlay';
-    Object.assign(overlay.style, {
-      position: 'absolute', inset: '0', width: '100%', height: '100%',
-      pointerEvents: 'none', opacity: '0', 
-    });
-    host.parentElement?.appendChild(overlay);
-    this.overlay = overlay;
-
     const startedAt = performance.now();
     const frame = this.options.renderOptions();
-    const scene = collectPhotorealScene(renderer.getScene(), {
+    const blocker = photorealBlocker(frame, renderer.getCamera().getActiveLensShift());
+    if (blocker) throw new PhotorealBlockedError(blocker);
+    this.contentKey = this.readContentKey();
+    const overlay = createPhotorealOverlay(host);
+    this.overlay = overlay;
+
+    const scene = await collectPhotorealSceneAsync(renderer.getScene(), {
       hiddenIds: frame.hiddenIds, isolatedIds: frame.isolatedIds,
-    });
+    }, this.abort.signal);
+    if (this.disposed) return;
+    if (scene.pieces === 0) throw new PhotorealBlockedError('empty');
     this.stats.collectMs = performance.now() - startedAt;
     this.stats.triangles = scene.triangles;
     this.stats.groups = scene.groups.length;
@@ -156,6 +192,11 @@ export class PhotorealSession {
     this.loop = loop;
     loop.on('status', ({ status }) => {
       this.stats.status = status;
+      if (status === 'error') {
+        this.emit();
+        this.options.onError?.(loop.lastError ?? engine.lastError ?? new Error('Render mode stopped: tracing failed'));
+        return;
+      }
       // Only a denoised, complete image is ever shown: no progressive grain.
       if (status === 'finished' && !this.stats.paused && this.overlay) {
         this.showOverlay();
@@ -186,6 +227,7 @@ export class PhotorealSession {
   private watchCamera(): void {
     const tick = (now: number) => {
       if (this.disposed || !this.loop) return;
+      if (this.checkInvalidated()) return;
       const key = readViewerCamera(this.options.renderer).key;
       if (key !== this.lastCameraKey) {
         this.lastCameraKey = key;
@@ -207,6 +249,25 @@ export class PhotorealSession {
     this.watchFrame = requestAnimationFrame(tick);
   }
 
+  private readContentKey(): string {
+    const { renderer } = this.options;
+    return photorealContentKey(this.options.renderOptions(), renderer.getPickGeometryRevision());
+  }
+
+  /** Report once when the traced picture stopped matching the viewer; true when it did. */
+  private checkInvalidated(): boolean {
+    if (this.invalidated) return true;
+    const frame = this.options.renderOptions();
+    const blocker = photorealBlocker(frame, this.options.renderer.getCamera().getActiveLensShift());
+    const reason = blocker ?? (this.readContentKey() !== this.contentKey ? 'content' : null);
+    if (!reason) return false;
+    this.invalidated = true;
+    this.loop?.stop();
+    this.hideOverlay();
+    this.options.onInvalidated?.(reason);
+    return true;
+  }
+
   /** Re-read the sun from the viewer's environment; cheap when unchanged. */
   refreshEnvironment(): void {
     if (this.engine) this.applySun(this.options.renderOptions());
@@ -214,6 +275,7 @@ export class PhotorealSession {
 
   dispose(): void {
     this.disposed = true;
+    this.abort.abort();
     cancelAnimationFrame(this.watchFrame);
     this.hideOverlay();
     this.resizeObserver?.disconnect();
@@ -226,10 +288,11 @@ export class PhotorealSession {
   private emit(): void { this.options.onStats?.(this.getStats()); }
 
   /**
-   * Swap to the finished render. The raster canvas is hidden underneath, so
-   * its in-canvas annotations, dimensions and grid labels never show through
-   * the overlay's transparent background; the overlay paints the viewer's
-   * clear colour there instead.
+   * Swap to the finished render. The raster canvas turns transparent
+   * underneath (still receiving every pointer event, see
+   * `photoreal-overlay.ts`), so its in-canvas annotations, dimensions and grid
+   * labels never show through the overlay's transparent background; the
+   * overlay paints the viewer's clear colour there instead.
    */
   private showOverlay(): void {
     if (!this.overlay) return;
@@ -238,12 +301,13 @@ export class PhotorealSession {
       ? `rgba(${clear.slice(0, 3).map((c) => Math.round(Math.max(0, Math.min(1, c)) * 255)).join(',')},${clear[3]})`
       : '';
     this.overlay.style.opacity = '1';
-    this.options.renderer.getCanvas().style.visibility = 'hidden';
+    this.uncoverRaster ??= coverRasterCanvas(this.options.renderer.getCanvas());
   }
 
   private hideOverlay(): void {
     if (this.overlay) this.overlay.style.opacity = '0';
-    this.options.renderer.getCanvas().style.visibility = '';
+    this.uncoverRaster?.();
+    this.uncoverRaster = null;
   }
 
   private async createEngine(canvas: HTMLCanvasElement): Promise<Engine> {

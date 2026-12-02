@@ -156,7 +156,7 @@ export function ViewTab() {
           active={activeWorkspacePanels.has('environment') || solarEnabled || envSkyEnabled || envPreset !== 'default'}
         />
         {/* Path-traced Render mode (#12386): follows the Lighting sun. */}
-        <RibbonCommandLargeButton commandId="view:render" icon={Render} active={renderActive} disabled={!hasModels} />
+        <RibbonCommandLargeButton commandId="view:render" icon={Render} active={renderActive} disabled={!hasModels && !renderActive} />
         <RibbonSmallStack>
           {cesiumAvailable && cesiumEnabled && (
             <RibbonCommandSmallButton

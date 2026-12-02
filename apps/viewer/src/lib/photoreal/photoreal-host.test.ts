@@ -4,8 +4,10 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import type { Renderer, RenderOptions } from '@ifc-lite/renderer';
 import {
-  photorealActive, photorealAvailable, stopPhotoreal, subscribePhotoreal, togglePhotoreal,
+  photorealActive, photorealAvailable, registerPhotorealHost, startPhotoreal, stopPhotoreal,
+  subscribePhotoreal, togglePhotoreal,
 } from './photoreal-host';
 
 describe('Render mode toggle state (#12386)', () => {
@@ -24,5 +26,25 @@ describe('Render mode toggle state (#12386)', () => {
     unsubscribe();
     stopPhotoreal();
     assert.equal(calls, 1);
+  });
+
+  it('turns off at once when stopped while still loading, and a new start is not swallowed', async () => {
+    const unregister = registerPhotorealHost({} as Renderer, () => ({}) as RenderOptions);
+    const global = globalThis as { __ifcLitePhotoreal?: unknown };
+    assert.equal(typeof global.__ifcLitePhotoreal, 'object');
+    const first = startPhotoreal();
+    assert.equal(photorealActive(), true);
+    stopPhotoreal();
+    assert.equal(photorealActive(), false, 'the button must flip off immediately');
+    const second = startPhotoreal();
+    assert.equal(second === first, false, 'a re-enable must start a fresh attempt');
+    assert.equal(photorealActive(), true);
+    stopPhotoreal();
+    // Both attempts were cancelled before a session existed: they settle quietly.
+    await Promise.allSettled([first, second]);
+    assert.equal(photorealActive(), false);
+    unregister();
+    assert.equal(photorealAvailable(), false);
+    assert.equal('__ifcLitePhotoreal' in globalThis, false, 'unregister removes the automation handle');
   });
 });

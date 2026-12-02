@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import type { MeshData } from '@ifc-lite/geometry';
 import { mapSunToSky, rotateY, skySunPosition, SKY_MAX_ELEVATION_DEG } from './photoreal-sun';
 import { photorealMaterialKey, photorealMaterialParams, srgbToLinear } from './photoreal-materials';
-import { collectPhotorealScene, PHOTOREAL_MAX_TRIANGLES_PER_GROUP } from './photoreal-scene';
+import { collectPhotorealScene, collectPhotorealSceneAsync, PHOTOREAL_MAX_TRIANGLES_PER_GROUP } from './photoreal-scene';
 
 const toSun = (elevationDeg: number, azimuthDeg: number): [number, number, number] => {
   const e = (elevationDeg * Math.PI) / 180, a = (azimuthDeg * Math.PI) / 180;
@@ -143,5 +143,18 @@ describe('collectPhotorealScene', () => {
     };
     const scene = collectPhotorealScene(sourceOf([big(1), big(2)]));
     assert.equal(scene.groups.length, 2);
+  });
+
+  it('time-sliced collection gives the same scene and honours abort', async () => {
+    const meshes = Array.from({ length: 200 }, (_, i) => triangle(i, [i, 0, 0], i % 2 ? grey : red));
+    const sync = collectPhotorealScene(sourceOf(meshes));
+    const sliced = await collectPhotorealSceneAsync(sourceOf(meshes));
+    assert.deepEqual(sliced.anchor, sync.anchor);
+    assert.equal(sliced.triangles, sync.triangles);
+    assert.deepEqual(sliced.groups.map((g) => Array.from(g.positions)), sync.groups.map((g) => Array.from(g.positions)));
+    const aborted = new AbortController();
+    aborted.abort();
+    const big = Array.from({ length: 20_000 }, (_, i) => triangle(i, [i, 0, 0], grey));
+    await assert.rejects(collectPhotorealSceneAsync(sourceOf(big), {}, aborted.signal), { name: 'AbortError' });
   });
 });

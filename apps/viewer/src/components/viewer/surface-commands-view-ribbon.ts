@@ -9,11 +9,26 @@ import { useViewerStore } from '@/store';
 import { resolve as t } from '@/i18n/registry';
 import { toast } from '@/components/ui/toast-store';
 import { hostViewSaveAvailable, saveViewFromCommand } from '@/lib/host-view/host-view-bridge';
-import { photorealAvailable, togglePhotoreal } from '@/lib/photoreal/photoreal-host';
+import {
+  photorealAvailable, setPhotorealNoticeHandler, togglePhotoreal, type PhotorealNotice,
+} from '@/lib/photoreal/photoreal-host';
+import type { PhotorealBlocker } from '@/lib/photoreal/photoreal-watch';
 import type { CameraCommandId } from './toolbar/camera-commands';
 import type { SurfaceCommandDefinition, SurfaceCommandState } from './surface-commands';
 
 const paletteAndRibbon = ['palette', 'ribbon'] as const;
+
+const RENDER_BLOCKED_KEY = {
+  section: 'ribbon.view.renderBlockedSection',
+  'lens-shift': 'ribbon.view.renderBlockedLensShift',
+  empty: 'ribbon.view.renderBlockedEmpty',
+} as const satisfies Record<PhotorealBlocker, string>;
+
+/** Why Render mode is off, as a toast: a view it cannot draw yet is info, a failure is an error. */
+function showRenderNotice(notice: PhotorealNotice): void {
+  if (notice.kind === 'blocked') toast.info(t(RENDER_BLOCKED_KEY[notice.blocker]));
+  else toast.error(t('ribbon.view.renderFailed', { reason: notice.message }));
+}
 const alwaysEnabled = (_state: SurfaceCommandState): boolean => true;
 
 type RibbonViewCommandId =
@@ -45,9 +60,12 @@ export const RIBBON_VIEW_SURFACE_COMMANDS: readonly (SurfaceCommandDefinition & 
     surfaces: paletteAndRibbon,
     enabled: () => photorealAvailable(),
     run: () => {
+      setPhotorealNoticeHandler(showRenderNotice);
       togglePhotoreal().catch((err: unknown) => {
+        const blocker = (err as { blocker?: PhotorealBlocker } | null)?.blocker;
+        if (blocker) { showRenderNotice({ kind: 'blocked', blocker }); return; }
         console.error('[photoreal] Render mode failed to start', err);
-        toast.error(t('ribbon.view.renderFailed', { reason: err instanceof Error ? err.message : String(err) }));
+        showRenderNotice({ kind: 'failed', message: err instanceof Error ? err.message : String(err) });
       });
     },
   },

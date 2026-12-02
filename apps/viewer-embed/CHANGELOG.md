@@ -1,5 +1,35 @@
 # @ifc-lite/viewer-embed
 
+## 1.15.37
+
+### Patch Changes
+
+- [#12040](https://github.com/LTplus-AG/ifc-lite/pull/12040) [`20b5b7f`](https://github.com/LTplus-AG/ifc-lite/commit/20b5b7f37115f3ad6cff6c4f142721034584f088) Thanks [@louistrue](https://github.com/louistrue)! - The embed's pre-render theme script sets `data-theme` as well as the theme class, and the static page starts with `data-theme="light"`, so the IFClite design tokens and the viewer's own rules agree from the first paint instead of painting in mixed themes until the app mounts.
+- Updated dependencies [[`501e0b5`](https://github.com/LTplus-AG/ifc-lite/commit/501e0b5589a73a4959063da2fabc1fedbb0a44e8), [`e6d073b`](https://github.com/LTplus-AG/ifc-lite/commit/e6d073bb4ba6130bba0d0475ba4f1284506cf314), [`1266f4d`](https://github.com/LTplus-AG/ifc-lite/commit/1266f4dbd392ba7a5f374d3ae6d2c82497fe37a6), [`f961878`](https://github.com/LTplus-AG/ifc-lite/commit/f96187893032cea9f8dd5ff9e4d05d64f742dae8), [`8fc9e9f`](https://github.com/LTplus-AG/ifc-lite/commit/8fc9e9ff3efeb1a5aa2f4929211afadeeaa9ba71), [`587149c`](https://github.com/LTplus-AG/ifc-lite/commit/587149c4c155dfdad56a14fa4798e2a001bf0b41), [`dc1dafb`](https://github.com/LTplus-AG/ifc-lite/commit/dc1dafbba863b4f4894645741c4e78b44a6b7baf), [`1080897`](https://github.com/LTplus-AG/ifc-lite/commit/10808974b893aa570c5934b9fb445ac279a8eb0c), [`37b1b19`](https://github.com/LTplus-AG/ifc-lite/commit/37b1b19008d5d8bc7c5d9b960278f685610705f1), [`f69ef87`](https://github.com/LTplus-AG/ifc-lite/commit/f69ef87384d482bf19de0e80693491cec7151d44), [`8dc74db`](https://github.com/LTplus-AG/ifc-lite/commit/8dc74db949f8f0f499a5624caa7104e856daa763), [`1f1c5fe`](https://github.com/LTplus-AG/ifc-lite/commit/1f1c5fe54cb1456d2c82e221185182ad2bb353ea), [`049e59f`](https://github.com/LTplus-AG/ifc-lite/commit/049e59f01dfbba85e56e0f52dcc9ae009e4ad6c6), [`f87680d`](https://github.com/LTplus-AG/ifc-lite/commit/f87680dd8d2b8784811bdf532a525232d8de9895), [`8a195ae`](https://github.com/LTplus-AG/ifc-lite/commit/8a195ae3c5839a8ed7aec300fe168032c8088488)]:
+  - @ifc-lite/export@7.1.0
+  - @ifc-lite/bcf@6.2.0
+  - @ifc-lite/ifcx@4.7.2
+  - @ifc-lite/mcp@0.36.0
+  - @ifc-lite/collab@0.11.1
+  - @ifc-lite/merge@0.5.1
+  - @ifc-lite/geometry@9.1.0
+  - @ifc-lite/wasm@14.2.0
+  - @ifc-lite/data@7.2.0
+  - @ifc-lite/parser@11.3.0
+  - @ifc-lite/rules@0.8.10
+  - @ifc-lite/ids@4.0.6
+  - @ifc-lite/clash@3.2.2
+  - @ifc-lite/renderer@8.0.1
+  - @ifc-lite/spatial@1.16.1
+  - @ifc-lite/drawing-2d@5.3.1
+  - @ifc-lite/cache@3.8.3
+  - @ifc-lite/mutations@4.2.1
+  - @ifc-lite/sdk@11.0.1
+  - @ifc-lite/diff@0.13.9
+  - @ifc-lite/ids-agent@0.3.9
+  - @ifc-lite/ids-authoring@0.3.14
+  - @ifc-lite/lists@3.3.9
+
 ## 1.15.36
 
 ### Patch Changes

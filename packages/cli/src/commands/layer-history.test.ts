@@ -121,22 +121,31 @@ describe('log', () => {
     expect(entries[0]).toMatchObject({ authorKind: 'agent', principal: 'bob', hasManifest: true });
     expect(entries[0].created).toBeTruthy();
   });
-  it('prints a layer whose stored manifest has no author, or a blank one, as unknown (#12203)', async () => {
+  it('prints layers from another tool whatever their manifest lacks, never crashing (#12203)', async () => {
     const store = tmpStore();
     setupMain(store);
     const bare = makeDelta([{ path: 'wall-1', attributes: { [FIRE]: 'REI90' } }]);
-    const stored: string[] = [];
-    for (const author of [undefined, { kind: 'human', principal: '  ' }]) {
-      const manifest = { v: 1, intent: 'Foreign edit', created: '2026-01-01T00:00:00.000Z', base: null, author };
-      const file = { ...bare, header: { ...bare.header, [PROVENANCE_KEY]: manifest } };
-      stored.push(storeLayer(store, { ...file, header: { ...file.header, id: computeLayerId(file) } }));
-    }
+    const created = '2026-01-01T00:00:00.000Z';
+    const manifests: unknown[] = [
+      { v: 1, intent: 'No author', created, base: null },
+      { v: 1, intent: 'Blank principal', created, base: null, author: { kind: 'human', principal: '  ' } },
+      { v: 1, intent: 'Numeric principal', created, base: null, author: { kind: 'agent', principal: 42 } },
+      { v: 1, base: null, author: { kind: 'human', principal: 'bob' } }, // no intent, no created
+      null,
+    ];
+    const stored = manifests.map((manifest, i) => {
+      const file = { ...bare, header: { ...bare.header, dataVersion: `1.0.${i}`, [PROVENANCE_KEY]: manifest } };
+      return storeLayer(store, { ...file, header: { ...file.header, id: computeLayerId(file) } });
+    });
     const main = getRef(store, 'main')!;
     setRef(store, 'main', { ...main, layers: [...main.layers, ...stored] });
 
-    expect(logRef(store, 'main').slice(0, 2)).toMatchObject([
-      { hasManifest: true, principal: undefined, intent: 'Foreign edit' },
-      { hasManifest: true, authorKind: undefined, principal: undefined, intent: 'Foreign edit' },
+    expect(logRef(store, 'main').slice(0, 5).reverse()).toMatchObject([
+      { hasManifest: true, authorKind: undefined, principal: undefined, intent: 'No author' },
+      { hasManifest: true, authorKind: 'human', principal: undefined },
+      { hasManifest: true, authorKind: 'agent', principal: undefined },
+      { hasManifest: true, principal: 'bob', intent: undefined, created: undefined },
+      { hasManifest: false },
     ]);
     const out: string[] = [];
     const spy = vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => { out.push(String(chunk)); return true; });
@@ -145,8 +154,13 @@ describe('log', () => {
     } finally {
       spy.mockRestore();
     }
-    expect(out[0]).toMatch(/ {2}human:unknown {2}2026-01-01T00:00:00.000Z {2}Foreign edit\n$/);
-    expect(out[1]).toMatch(/ {2}unknown {2}2026-01-01T00:00:00.000Z {2}Foreign edit\n$/);
+    expect(out.slice(0, 5).reverse().map((line) => line.slice(line.indexOf('  ') + 2))).toEqual([
+      `unknown  ${created}  No author\n`,
+      `human:unknown  ${created}  Blank principal\n`,
+      `agent:unknown  ${created}  Numeric principal\n`,
+      'human:bob  -  -\n',
+      '(no manifest)\n',
+    ]);
   });
 });
 

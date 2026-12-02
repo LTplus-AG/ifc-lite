@@ -21,6 +21,8 @@ export const ribbonToolbarIt = {
   'ribbon.commandsShortcut': 'Ctrl+K',
   'ribbon.infoTooltip': 'Informazioni (?)',
   'ribbon.expand': 'Espandi la barra multifunzione',
+  'ribbon.scrollStart': 'Scorri la barra multifunzione all’inizio',
+  'ribbon.scrollEnd': 'Mostra altri comandi',
   'ribbon.collapse': 'Comprimi la barra multifunzione',
   'ribbon.notice.message': 'La barra multifunzione mantiene gli stessi comandi, raggruppati per attività.',
   'ribbon.notice.showTour': 'Mostrami cosa è stato spostato',

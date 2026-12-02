@@ -76,7 +76,7 @@ export function SweptDiskRecord({ occurrence, occurrenceIndex, modelId, expressI
                   select(isSelected ? null : target);
                   if (!isSelected) showOverlay(true);
                 }}
-                className={`w-full text-left rounded px-1 py-1 border disabled:cursor-not-allowed disabled:opacity-60 ${isSelected ? 'border-amber-500 bg-amber-100 dark:bg-amber-900/30' : 'border-transparent hover:bg-muted'}`}
+                className={`w-full text-left rounded px-1 py-1 border disabled:cursor-not-allowed disabled:opacity-60 ${isSelected ? 'border-foreground bg-muted' : 'border-transparent hover:bg-muted'}`}
               >
                 {t('properties.sweptDisk.segment', { index: metric.segment_index + 1 })} · {segment.type} · {formatAnalyticLength(metric.length, overrides)}
                 {segment.type === 'arc' && <span className="block pl-2">

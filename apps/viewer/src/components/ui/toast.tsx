@@ -30,10 +30,12 @@ const iconMap = {
   info: Info,
 };
 
+/** Status by fill and words, never hue (IFClite): an error is the solid ink
+ *  strip, success an ink outline with its tick, info the plain card. */
 const colorMap = {
-  success: 'border-emerald-500/50 bg-emerald-50 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-200',
-  error: 'border-red-500/50 bg-red-50 dark:bg-red-950/80 text-red-800 dark:text-red-200',
-  info: 'border-zinc-300 dark:border-zinc-700 bg-white text-zinc-800 dark:text-zinc-200',
+  success: 'border-foreground bg-card text-foreground',
+  error: 'border-foreground bg-foreground text-background',
+  info: 'border-line-strong bg-card text-foreground',
 };
 
 export interface ToasterProps {
@@ -59,14 +61,16 @@ export function ToastMessages({ items, insideDialog = false }: { items: Toast[];
       <div
         key={item.id}
         data-toast-seq={item.seq}
+        // The error row is an ink fill: its buttons take the paper focus ring (index.css).
+        data-ink-surface={item.type === 'error' ? '' : undefined}
         className={cn(
-          'pointer-events-auto flex items-center gap-2 border-2 px-3 py-2 shadow-lg',
+          'pointer-events-auto flex items-center gap-2 border px-3 py-2',
           'animate-in slide-in-from-bottom-2 fade-in-0 duration-200',
           colorMap[item.type],
         )}
       >
         <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-        <span className="text-xs font-medium flex-1 min-w-0 break-words">{item.message}</span>
+        <span className="font-mono text-xs flex-1 min-w-0 break-words">{item.message}</span>
         {item.count > 1 && (
           <span className="shrink-0 text-2xs font-semibold tabular-nums opacity-70" aria-hidden="true">
             ×{item.count}
@@ -78,7 +82,7 @@ export function ToastMessages({ items, insideDialog = false }: { items: Toast[];
               action.onClick();
               if (action.dismiss !== false) dismiss(item.id);
             }}
-            className="shrink-0 min-h-6 rounded-sm px-1 text-xs font-semibold underline underline-offset-2 hover:bg-black/10 dark:hover:bg-white/10"
+            className="shrink-0 min-h-6 rounded-sm px-1 text-xs font-semibold text-inherit underline underline-offset-2 hover:bg-current/15"
           >
             {action.label}
           </Button>
@@ -86,7 +90,7 @@ export function ToastMessages({ items, insideDialog = false }: { items: Toast[];
         <button
           onClick={() => dismiss(item.id)}
           aria-label={t('viewerShell.toast.dismiss')}
-          className="shrink-0 min-h-6 min-w-6 p-0.5 rounded-sm hover:bg-black/10 dark:hover:bg-white/10"
+          className="shrink-0 min-h-6 min-w-6 p-0.5 rounded-sm hover:bg-current/15"
         >
           <X className="h-3 w-3" aria-hidden="true" />
         </button>

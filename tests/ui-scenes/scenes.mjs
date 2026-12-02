@@ -17,7 +17,7 @@
  */
 
 const ARCH = '/samples/building-architecture.ifc';
-const DESKTOP = { width: 1600, height: 1000 };
+export const DESKTOP = { width: 1600, height: 1000 };
 
 /** First express id of an IFC type in the first loaded model. */
 async function firstOfType(page, ...types) {
@@ -92,7 +92,9 @@ async function openSettingsDialog(page, { toEnd = false } = {}) {
   // after the network is already idle. Wait until the dialog's content has
   // stopped growing for a full second (bounded at 8 s), so neither scene shows
   // partial content and the end scene scrolls the full body.
-  await page.waitForLoadState('networkidle');
+  // The viewer keeps some network traffic going (it never reaches idle), so
+  // this wait is bounded; the growth check below is what settles the dialog.
+  await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
   await page.evaluate(async () => {
     const dialog = document.querySelector('[data-settings-dialog]');
     const size = () => {
@@ -269,6 +271,12 @@ export const SCENES = [
         }, cancel);
       },
     }))),
+  {
+    id: 'desktop-settings',
+    title: 'Desktop, Settings open: every section in the side list',
+    model: ARCH,
+    async run({ page }) { await openSettingsDialog(page); },
+  },
   {
     id: 'mobile-settings',
     title: 'Phone, Settings open',

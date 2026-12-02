@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useId, useState } from 'react';
-import { RefreshCw, Sparkles } from 'lucide-react';
+import { RefreshCw, FileText } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { aiBlockOrigin, type AiClaimStatus } from '@/lib/document/ai-report-types';
@@ -56,7 +56,7 @@ export function AiReportRefresh({ document, onChange }: { document: DocumentSpec
     return next;
   });
   return <section aria-label={t('aiReports.refreshEvidence')} className="rounded-md border border-border p-2 space-y-2">
-    <p className="flex items-center gap-1 font-semibold"><Sparkles className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+    <p className="flex items-center gap-1 font-semibold"><FileText className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
       {t('aiReports.reportRecord', { language: reportLanguageName(record.language, locale), revision: record.revision, capturedAt: record.evidence.capturedAt })}</p>
     <p className="text-muted-foreground">{t('aiReports.blockOrigins', { generated: texts.filter(origin => origin === 'ai-generated').length,
       edited: texts.filter(origin => origin === 'human-edited').length })}</p>

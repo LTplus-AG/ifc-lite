@@ -16,7 +16,7 @@ import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { act } from 'react';
 import { render, click, cleanup, waitFor } from '@/test/render';
-import { useViewerStore } from '@/store';
+import { useViewerStore, type FederatedModel } from '@/store';
 import { seedAuthoringSample } from '@/test/authoring-sample-fixture';
 import { captureEvidence } from '@/lib/assistant/evidence';
 import { replaceEvidence, useAssistant, cancelAssistant } from '@/lib/assistant/conversation';
@@ -340,6 +340,37 @@ test('#7375 the IDS draft targets the IFC version of the loaded model', async ()
   const entry = loadDefinitionLibrary().library.entries.find(candidate => candidate.kind === 'ids');
   assert.ok(entry?.kind === 'ids');
   assert.deepEqual(entry.document.specifications[0].ifcVersions, ['IFC2X3']);
+});
+
+// How the loader registers a model: the placeholder schema IFC4, and `loadFormat` only once finalized.
+for (const [label, row] of [
+  ['a GLB', { schemaVersion: 'IFC4', loadFormat: 'glb', loadState: 'complete' }],
+  ['a model still loading', { schemaVersion: 'IFC4', loadFormat: undefined, loadState: 'pending' }],
+] as const) test(`${label} beside the IFC model is not an IFC4 target for the IDS draft (#12221)`, async () => {
+  await converse();
+  const models = new Map<string, FederatedModel>([...useViewerStore.getState().models].map(([id, model]) => [id, { ...model, schemaVersion: 'IFC2X3' as const }]));
+  const [ifc] = models.values();
+  models.set('other', { ...ifc, id: 'other', name: 'other', ...row });
+  useViewerStore.setState({ models });
+  const ui = await mount();
+  click(button(card(ui, 'Native checks and documents')!, /Prepare native drafts/));
+  const ids = card(ui, 'Review IDS draft')!;
+  await waitFor(() => /Native IDS audit: 0 errors/.test(ids.textContent ?? ''), 'the IDS draft audits clean');
+  click(button(ids, /Dry run on loaded models/));
+  await waitFor(() => !button(ids, /Save to IDS library/).disabled, 'the IDS draft dry-runs');
+  click(button(ids, /Save to IDS library/));
+  const entry = loadDefinitionLibrary().library.entries.find(candidate => candidate.kind === 'ids');
+  assert.ok(entry?.kind === 'ids');
+  assert.deepEqual(entry.document.specifications[0].ifcVersions, ['IFC2X3'], 'IFC4 is not added for the GLB');
+});
+
+test('with only a model still loading, the IDS draft keeps the IFC4 default (#12221)', async () => {
+  await converse();
+  const models = new Map<string, FederatedModel>([...useViewerStore.getState().models].map(([id, model]) => [id, { ...model, loadFormat: undefined, loadState: 'streaming-geometry' as const }]));
+  useViewerStore.setState({ models });
+  const ui = await mount();
+  click(button(card(ui, 'Native checks and documents')!, /Prepare native drafts/));
+  assert.ok(card(ui, 'Review IDS draft'), 'the IDS draft is prepared, not refused');
 });
 
 test('#7375 with only IFC5 models loaded the IDS draft is refused, not targeted at IFC4', async () => {

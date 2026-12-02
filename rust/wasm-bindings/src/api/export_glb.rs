@@ -163,7 +163,7 @@ impl IfcAPI {
     /// Optional finish data is two floats per mesh: metallic and roughness.
     #[wasm_bindgen(js_name = exportGlbFromMeshes)]
     #[allow(clippy::too_many_arguments)]
-    pub fn export_glb_from_meshes(
+    pub fn export_glb_from_meshes_with_finishes(
         &self,
         positions: &[f32],
         normals: &[f32],
@@ -256,5 +256,31 @@ impl IfcAPI {
             &opts,
         )
         .map_err(|e| JsValue::from(js_sys::Error::new(&e.to_string())))
+    }
+}
+
+// Keep the published Rust method callable with its original argument list.
+impl IfcAPI {
+    /// Export a GLB from loaded meshes using the default material finish.
+    #[allow(clippy::too_many_arguments)]
+    pub fn export_glb_from_meshes(
+        &self,
+        positions: &[f32],
+        normals: &[f32],
+        indices: &[u32],
+        vertex_counts: &[u32],
+        index_counts: &[u32],
+        colors: &[f32],
+        origins: &[f64],
+        express_ids: &[u32],
+        include_metadata: bool,
+        lit: Option<bool>,
+        emissive: Option<bool>,
+        world_matrix: Option<Vec<f64>>,
+    ) -> Result<Vec<u8>, JsValue> {
+        self.export_glb_from_meshes_with_finishes(
+            positions, normals, indices, vertex_counts, index_counts, colors, origins,
+            express_ids, include_metadata, lit, emissive, world_matrix, None,
+        )
     }
 }

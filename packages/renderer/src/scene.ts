@@ -2294,8 +2294,14 @@ export class Scene {
    */
   isGeometryDataReleased(): boolean {
     // A released recovery's reset, and any reshape since, clears the flag: content awaiting its rebuild
-    // still reads released until a CPU mesh is added back (#12259).
-    return this.geometryReleased || (this.meshDataMap.size === 0 && this.releasedMembership?.awaitsRebuild(this) === true);
+    // still reads released while it holds no CPU piece and a release would not refuse (#12259).
+    return this.geometryReleased || (this.releasedMembership?.awaitsRebuild(this) === true && this.holdsNoCpuPiece());
+  }
+
+  private holdsNoCpuPiece(): boolean {
+    return this.meshDataMap.size === 0 && this.meshQueueReadIndex >= this.meshQueue.length
+      && this.pendingBatchKeys.size === 0 && this.streamingFragments.length === 0 && !this.instanceSuppression.retained
+      && this.instancedTemplateCpu.every((template) => !template || template.positions.length === 0);
   }
 
   /**

@@ -456,9 +456,18 @@ describe('released recovery retry and device-init templates (deferred from #1221
     (scene as unknown as { clearFlatGeometryForRebuild(g: unknown[], present: ReadonlySet<number>): void }).clearFlatGeometryForRebuild([], new Set([0]));
     assert.equal(scene.isGeometryDataReleased(), true, 'a reshape restores no CPU piece of the released content');
     const resident = { expressId: 9, positions: new Float32Array(9), normals: new Float32Array(9), indices: new Uint32Array([0, 1, 2]), color: [1, 1, 1, 1] };
+    const reshape = () => (scene as unknown as { clearFlatGeometryForRebuild(g: unknown[], present: ReadonlySet<number>): void }).clearFlatGeometryForRebuild([], new Set([0]));
+    // A CPU piece added since is resident, so a later release must really release it.
     scene.addMeshData(resident as unknown as Parameters<Scene['addMeshData']>[0]);
-    assert.equal(scene.isGeometryDataReleased(), false, 'a CPU mesh added since is resident: releasing it again must really release');
-    (scene as unknown as { clearFlatGeometryForRebuild(g: unknown[], present: ReadonlySet<number>): void }).clearFlatGeometryForRebuild([], new Set([0]));
+    assert.equal(scene.isGeometryDataReleased(), false, 'a CPU mesh');
+    reshape();
+    scene.queueMeshes([resident as unknown as Parameters<Scene['addMeshData']>[0]]);
+    assert.equal(scene.isGeometryDataReleased(), false, 'a queued CPU mesh');
+    reshape();
+    scene.addInstancedShard(fakeGpu(), oneTemplateShard(42), 0);
+    assert.equal(scene.isGeometryDataReleased(), false, 'an instanced template with CPU vertices');
+    scene.releaseInstancedCpuGeometry();
+    assert.equal(scene.isGeometryDataReleased(), true, 'its vertices released');
     complete = true;
     assert.equal((await renderer.recoverDevice()).ok, true);
     assert.equal(scene.isGeometryDataReleased(), true);

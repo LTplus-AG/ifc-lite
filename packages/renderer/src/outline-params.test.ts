@@ -59,6 +59,16 @@ describe('packOutlineUniforms (#5390)', () => {
     approxEqual(Array.from(out.subarray(s, s + 4)), [0.1, 0.2, 0.3, SELECTION_VISIBLE_ALPHA]);
     approxEqual(Array.from(out.subarray(h, h + 4)), [0.4, 0.5, 0.6, HOVER_VISIBLE_ALPHA]);
   });
+
+  it('falls back to the default colours for a colour without an rgb triple, never packing NaN', () => {
+    const out = new Float32Array(OUTLINE_UNIFORM_BYTES / 4);
+    packOutlineUniforms(out, { width: 800, height: 500, selectionColor: [], hoverColor: [0.4, 0.5] });
+    const s = OUTLINE_UNIFORM_LAYOUT.selectionColor;
+    const h = OUTLINE_UNIFORM_LAYOUT.hoverColor;
+    approxEqual(Array.from(out.subarray(s, s + 4)), [...SELECTION_OUTLINE_COLOR, SELECTION_VISIBLE_ALPHA]);
+    approxEqual(Array.from(out.subarray(h, h + 4)), [...HOVER_OUTLINE_COLOR, HOVER_VISIBLE_ALPHA]);
+    assert.ok(!out.some(Number.isNaN));
+  });
 });
 
 /**

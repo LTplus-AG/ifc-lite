@@ -5,22 +5,33 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { sectionCapHighlight } from './cap-highlight.js';
-import { OVERLAY_PALETTES, tokenToRgba } from '@/lib/viewport-ui/overlay-theme';
 import { capOverlayInput } from './cap-overlay.js';
 
 const state = (over: Partial<Parameters<typeof sectionCapHighlight>[0]> = {}) => ({
   theme: 'light' as const, activeTool: 'section', hoverHighlightEnabled: true, hoverState: { entityId: null as number | null }, ...over,
 });
-/** The light theme's 3D highlight groups: selection and the hovered wash. */
-const CAP_SELECTION_COLOR = tokenToRgba(OVERLAY_PALETTES.light['highlight-primary']);
-const CAP_HOVER_COLOR = tokenToRgba(OVERLAY_PALETTES.light['highlight-muted']);
+/** `#rrggbb` as opaque sRGB-direct rgba, written out independently of `tokenToRgba`. */
+const hex = (r: number, g: number, b: number) => [r / 255, g / 255, b / 255, 1];
+/**
+ * Literal oracles, not read back from `OVERLAY_PALETTES`: the selection is the theme's
+ * `highlight-primary` and the hover wash its `highlight-muted`. Light and dark selection differ, so
+ * a selection read from the wrong theme fails; the hover wash is distinct from every selection blue
+ * (and from `highlight-secondary`, which matches `highlight-primary`), so a selection/hover swap fails.
+ */
+const EXPECTED = {
+  light: { selection: hex(0x2e, 0x7d, 0xe9), hover: hex(0x9e, 0xcc, 0xff) },
+  dark: { selection: hex(0x7a, 0xa2, 0xf7), hover: hex(0x9e, 0xcc, 0xff) },
+} as const;
+const CAP_SELECTION_COLOR = EXPECTED.light.selection;
+const CAP_HOVER_COLOR = EXPECTED.light.hover;
 
 describe('sectionCapHighlight (#7950)', () => {
   it('takes its colours from the theme\'s highlight groups', () => {
     for (const theme of ['light', 'dark'] as const) {
       const map = sectionCapHighlight(state({ theme, hoverState: { entityId: 9 } }), 5, undefined)!;
-      assert.deepEqual(map.get('*:5'), tokenToRgba(OVERLAY_PALETTES[theme]['highlight-primary']), `${theme} selection`);
-      assert.deepEqual(map.get('*:9'), tokenToRgba(OVERLAY_PALETTES[theme]['highlight-muted']), `${theme} hover`);
+      assert.deepEqual(map.get('*:5'), EXPECTED[theme].selection, `${theme} selection`);
+      assert.deepEqual(map.get('*:9'), EXPECTED[theme].hover, `${theme} hover`);
+      assert.notDeepEqual(map.get('*:5'), map.get('*:9'), `${theme}: selection and hover must stay distinguishable`);
     }
   });
 

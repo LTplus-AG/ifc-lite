@@ -114,7 +114,7 @@ export class PhotorealSession {
     engine.scene = this.buildScene(scene);
     const camera = new Camera({ projection: 'perspective', fov: 45, near: 0.05, far: 100_000 });
     engine.camera = camera;
-    this.applySun(frame);
+    this.applySun(this.options.renderOptions());
 
     const sync = new ViewerCameraSync(engine, renderer, scene.anchor, camera, scene.bounds);
     this.sync = sync;
@@ -312,7 +312,9 @@ export class PhotorealSession {
 
   /** Re-read the sun from the viewer's environment; cheap when unchanged. */
   refreshEnvironment(): void {
-    if (this.engine) this.applySun(this.options.renderOptions());
+    const frame = this.options.renderOptions();
+    if (this.uncoverRaster && this.overlay) this.overlay.style.backgroundColor = clearColorCss(frame.clearColor);
+    if (this.engine) this.applySun(frame);
   }
 
   dispose(): void {

@@ -7,14 +7,11 @@
  * collector's own walk over the pieces. Many scene geometry events change
  * nothing visible (GPU paging, a triangle-count replay, a hidden type Render
  * excludes anyway); an equal fingerprint lets the session skip the copies and
- * the BVH build. It samples each piece instead of hashing every vertex, so it
- * stays a small fraction of the walk on multi-million-triangle models.
+ * the BVH build. Hash all position, normal and index words so local edits
+ * anywhere in a piece change its fingerprint.
  */
 
 import type { MeshData } from '@ifc-lite/geometry';
-
-/** Vertices sampled per piece, spread evenly across its position buffer. */
-const SAMPLES_PER_PIECE = 8;
 
 export class PhotorealSignature {
   private pieces = 0;
@@ -26,6 +23,13 @@ export class PhotorealSignature {
     this.hash = (Math.imul(this.hash, 31) + (Math.round(n * 1000) | 0)) | 0;
   }
 
+  private mixBuffer(buffer: Float32Array | Uint32Array): void {
+    const words = new Uint32Array(buffer.buffer, buffer.byteOffset, buffer.length);
+    let hash = this.hash;
+    for (let i = 0; i < words.length; i++) hash = Math.imul(hash ^ words[i], 16777619);
+    this.hash = hash;
+  }
+
   add(md: MeshData): void {
     this.pieces++;
     this.vertices += md.positions.length;
@@ -33,11 +37,9 @@ export class PhotorealSignature {
     this.mix(md.expressId);
     this.mix(md.modelIndex ?? 0);
     this.mix(md.origin?.[0] ?? 0); this.mix(md.origin?.[1] ?? 0); this.mix(md.origin?.[2] ?? 0);
-    const p = md.positions;
-    const count = p.length / 3;
-    const stride = Math.max(1, Math.floor(count / SAMPLES_PER_PIECE));
-    for (let v = 0; v < count; v += stride) { this.mix(p[v * 3]); this.mix(p[v * 3 + 1]); this.mix(p[v * 3 + 2]); }
-    if (count > 0) { this.mix(p[p.length - 3]); this.mix(p[p.length - 2]); this.mix(p[p.length - 1]); }
+    this.mixBuffer(md.positions);
+    this.mixBuffer(md.normals);
+    this.mixBuffer(md.indices);
     this.mix(md.color[0]); this.mix(md.color[1]); this.mix(md.color[2]); this.mix(md.color[3]);
     this.mix(md.material?.metallic ?? -1); this.mix(md.material?.roughness ?? -1);
   }

@@ -6,7 +6,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { MeshData } from '@ifc-lite/geometry';
 import { mapSunToSky, rotateY, skySunPosition, SKY_MAX_ELEVATION_DEG } from './photoreal-sun';
-import { photorealMaterialKey, photorealMaterialParams, srgbToLinear } from './photoreal-materials';
+import { photorealMaterialKey, photorealMaterialParams } from './photoreal-materials';
 import { collectPhotorealScene, collectPhotorealSceneAsync, PHOTOREAL_MAX_TRIANGLES_PER_GROUP } from './photoreal-scene';
 
 const toSun = (elevationDeg: number, azimuthDeg: number): [number, number, number] => {
@@ -40,13 +40,14 @@ describe('mapSunToSky', () => {
     const mapping = mapSunToSky([0.3, -0.5, 0.2]);
     assert.ok(mapping.time > 12);
     assert.ok(mapping.time < 24);
+    assert.equal(mapping.clampedElevation, true);
   });
 });
 
 describe('photorealMaterialParams', () => {
   it('converts the sRGB colour to linear and keeps raster defaults', () => {
     const params = photorealMaterialParams({ color: [0.5, 0.5, 0.5, 1] });
-    assert.ok(Math.abs((params.baseColor[0]) - (srgbToLinear(0.5))) < 1e-9);
+    assert.ok(Math.abs((params.baseColor[0]) - 0.21404114048223255) < 1e-9);
     assert.equal(params.specularRoughness, 0.9);
     assert.equal(params.baseMetalness, 0);
     assert.equal(params.transmissionWeight, 0);
@@ -65,6 +66,12 @@ describe('photorealMaterialParams', () => {
     const params = photorealMaterialParams({ color: [1, 1, 1, 1], metallic: 1, roughness: 0.2 });
     assert.equal(params.baseMetalness, 1);
     assert.equal(params.specularRoughness, 0.2);
+  });
+
+  it('does not batch glazing with opaque material at the alpha threshold (#12386)', () => {
+    const glass = photorealMaterialKey({ color: [0.5, 0.5, 0.5, 0.949] });
+    const opaque = photorealMaterialKey({ color: [0.5, 0.5, 0.5, 0.95] });
+    assert.notEqual(glass, opaque);
   });
 
   it('keys equal appearances together and different finishes apart', () => {

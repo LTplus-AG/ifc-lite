@@ -41,7 +41,7 @@ describe('Render mode toggle state (#12386)', () => {
     assert.equal(photorealActive(), true);
     stopPhotoreal();
     // Both attempts were cancelled before a session existed: they settle quietly.
-    await Promise.allSettled([first, second]);
+    await Promise.all([first, second]);
     assert.equal(photorealActive(), false);
     unregister();
     assert.equal(photorealAvailable(), false);

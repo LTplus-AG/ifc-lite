@@ -37,6 +37,15 @@ describe('Render scene signature (#12386)', () => {
     assert.notEqual(sig([wall(1, 3.5)]), sig([wall(1, 3)]));
   });
 
+  it('observes isolated position, normal and index edits at the same counts', () => {
+    const base = sig([wall(1, 3)]);
+    for (const buffer of ['positions', 'normals', 'indices'] as const) {
+      const changed = wall(1, 3);
+      changed[buffer][9] += 1;
+      assert.notEqual(sig([changed]), base, buffer);
+    }
+  });
+
   it('differs when only the material changes', () => {
     const rough = wall(1, 3);
     rough.material = { metallic: 0, roughness: 0.9 } as MeshData['material'];

@@ -29,6 +29,9 @@ export async function createPhotorealEngine(
     }
   }
   const own = new Engine({ canvas, backend: 'webgpu' });
-  await own.init();
+  try { await own.init(); } catch (error) {
+    own.dispose();
+    throw error;
+  }
   return { engine: own, shared: false };
 }

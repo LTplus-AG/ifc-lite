@@ -100,10 +100,11 @@ export function startPhotoreal(): Promise<void> {
     } catch (error) {
       next.dispose();
       if (session === next) session = null;
-      if (generation !== ticket) return; // stopped meanwhile: the user asked for this
       throw error;
     }
-  })().finally(() => {
+  })().catch((error: unknown) => {
+    if (generation === ticket) throw error;
+  }).finally(() => {
     if (starting === attempt) starting = null;
     notify();
   });

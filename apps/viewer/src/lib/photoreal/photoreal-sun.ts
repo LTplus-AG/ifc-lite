@@ -59,7 +59,6 @@ export function mapSunToSky(sunDirection: readonly [number, number, number]): Sk
   const [x, y, z] = sunDirection;
   const len = Math.hypot(x, y, z) || 1;
   const requestedDeg = (Math.asin(Math.max(-1, Math.min(1, y / len))) * 180) / Math.PI;
-  const clampedElevation = requestedDeg > SKY_MAX_ELEVATION_DEG;
   const elevationDeg = Math.max(SKY_MIN_ELEVATION_DEG, Math.min(SKY_MAX_ELEVATION_DEG, requestedDeg));
   // sin(e) = cos(lat)·cos(h) → hour angle on the afternoon branch.
   const cosH = Math.sin((elevationDeg * Math.PI) / 180) / Math.cos(SKY_LATITUDE_RAD);
@@ -72,7 +71,7 @@ export function mapSunToSky(sunDirection: readonly [number, number, number]): Sk
   const targetAzimuth = horizontal > 1e-6 ? Math.atan2(z, x) : (sky.azimuthDeg * Math.PI) / 180;
   // R_y(θ) maps azimuth a → a − θ (see the module comment's frame).
   const rotationY = (sky.azimuthDeg * Math.PI) / 180 - targetAzimuth;
-  return { time, rotationY, elevationDeg: sky.elevationDeg, clampedElevation };
+  return { time, rotationY, elevationDeg: sky.elevationDeg, clampedElevation: requestedDeg !== elevationDeg };
 }
 
 /** Column-major 4×4 rotation about +Y, the layout `EnvironmentLight.transform` takes. */

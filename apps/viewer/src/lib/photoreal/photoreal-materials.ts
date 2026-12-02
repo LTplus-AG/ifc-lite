@@ -85,5 +85,5 @@ export function photorealMaterialParams(input: PhotorealMaterialInput): Photorea
 export function photorealMaterialKey(input: PhotorealMaterialInput): string {
   const q = (v: number | undefined): number => (v === undefined ? -1 : Math.round(clamp01(v) * 255));
   const [r, g, b, a] = input.color;
-  return `${q(r)},${q(g)},${q(b)},${q(a)}|${q(input.metallic)},${q(input.roughness)}`;
+  return `${q(r)},${q(g)},${q(b)},${q(a)},${clamp01(a) < PHOTOREAL_GLASS_ALPHA}|${q(input.metallic)},${q(input.roughness)}`;
 }

@@ -135,7 +135,7 @@ function runAutoMerges(
   // "All-green" is the whole candidate manifest, not just the ref's
   // required checks: a failing check the policy forgot to require must
   // still keep the merge attended.
-  if ((manifest.checks ?? []).some((check) => check.result !== 'pass')) return;
+  if (manifest.checks.some((check) => check.result !== 'pass')) return;
   /** Layer ids already reported as unreadable in this pass; caps the log. */
   const unreadable = new Set<string>();
   for (const [name, entry] of Object.entries(registry.listRefs())) {

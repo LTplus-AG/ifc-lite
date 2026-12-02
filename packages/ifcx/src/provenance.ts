@@ -171,7 +171,7 @@ export function setProvenance(file: IfcxFile, manifest: ProvenanceManifest): Ifc
   return { ...file, header };
 }
 
-const AUTHOR_KINDS: readonly string[] = ['agent', 'human', 'hybrid'];
+export const AUTHOR_KINDS: readonly AuthorKind[] = ['agent', 'human', 'hybrid'];
 
 /**
  * Structural validation of an untrusted manifest value.
@@ -191,7 +191,7 @@ export function validateProvenance(value: unknown): string[] {
     errors.push('author is required');
   } else {
     const a = author as Record<string, unknown>;
-    if (typeof a.kind !== 'string' || !AUTHOR_KINDS.includes(a.kind)) {
+    if (typeof a.kind !== 'string' || !AUTHOR_KINDS.includes(a.kind as AuthorKind)) {
       errors.push('author.kind must be agent | human | hybrid');
     }
     if (typeof a.principal !== 'string' || a.principal.length === 0) {

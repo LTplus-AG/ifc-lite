@@ -289,7 +289,7 @@ describe('rebase of a layer with a blank stored principal', () => {
     delete authorless.author;
     const legacy = { ...original, header: { ...original.header, id: '', [PROVENANCE_KEY]: { ...manifest, author: { ...manifest.author, principal: '   ' } } } };
     const legacyId = storeLayer(store, { ...legacy, header: { ...legacy.header, id: computeLayerId(legacy) } });
-    const bare = { ...original, header: { ...original.header, id: '', 'ifclite::provenance': authorless } };
+    const bare = { ...original, header: { ...original.header, id: '', [PROVENANCE_KEY]: authorless } };
     const bareId = storeLayer(store, { ...bare, header: { ...bare.header, id: computeLayerId(bare) } });
 
     const env = { USER: process.env.USER, USERNAME: process.env.USERNAME };

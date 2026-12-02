@@ -15,6 +15,7 @@
 
 import type { IfcxFile } from './types.js';
 import { PROVENANCE_KEY } from './types.js';
+import { AUTHOR_KINDS } from './provenance.js';
 import type {
   AuthorKind,
   IdentityMapEntry,
@@ -71,12 +72,10 @@ function listOf<T>(value: unknown, keep: (entry: unknown) => boolean): T[] {
   return Array.isArray(value) ? (value.filter(keep) as T[]) : [];
 }
 
-const AUTHOR_KINDS: readonly unknown[] = ['agent', 'human', 'hybrid'];
-
 function readAuthor(value: unknown): StoredProvenanceAuthor {
   const a = isObject(value) ? value : {};
   const author: StoredProvenanceAuthor = {
-    kind: AUTHOR_KINDS.includes(a.kind) ? (a.kind as AuthorKind) : undefined,
+    kind: AUTHOR_KINDS.includes(a.kind as AuthorKind) ? (a.kind as AuthorKind) : undefined,
     principal: isString(a.principal) ? a.principal : undefined,
   };
   return copyStrings(author, a, ['tool', 'model', 'session']);
@@ -95,13 +94,11 @@ function readBase(value: unknown): ProvenanceBase | null {
  */
 function readCheck(value: unknown): ProvenanceCheck {
   const c = isObject(value) ? value : {};
+  const tool = isString(c.tool) ? c.tool : undefined;
   const wellFormed =
-    isString(c.tool) &&
-    isOptionalString(c.spec) &&
-    isOptionalString(c.specDigest) &&
-    isOptionalString(c.report);
+    tool !== undefined && isOptionalString(c.spec) && isOptionalString(c.specDigest) && isOptionalString(c.report);
   const check: ProvenanceCheck = {
-    tool: isString(c.tool) ? c.tool : '',
+    tool: tool ?? '',
     result: wellFormed && c.result === 'pass' ? 'pass' : 'fail',
   };
   return copyStrings(check, c, ['spec', 'specDigest', 'report']);

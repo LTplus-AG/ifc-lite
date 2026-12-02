@@ -50,6 +50,18 @@ export interface DivergentAttribute {
   opinions: AttributeOpinion[];
 }
 
+/** Each layer's principal, read once: `recordLayerOpinions` runs per path per layer. */
+const principals = new WeakMap<IfcxLayer['file'], string | undefined>();
+
+/**
+ * Any stated string is kept as written: an empty principal is still a
+ * stated one, distinct from no manifest.
+ */
+function layerPrincipal(layer: IfcxLayer): string | undefined {
+  if (!principals.has(layer.file)) principals.set(layer.file, getProvenance(layer.file)?.author.principal);
+  return principals.get(layer.file);
+}
+
 /**
  * Record one layer's own attribute values for a path. Call once per layer,
  * weakest layer first, with that layer's nodes for the path.
@@ -60,9 +72,7 @@ export function recordLayerOpinions(
   layerValues: ReadonlyMap<string, unknown>
 ): void {
   if (layerValues.size === 0) return;
-  // Any stated string is kept as written: an empty principal is still a
-  // stated one, distinct from no manifest.
-  const principal = getProvenance(layer.file)?.author.principal;
+  const principal = layerPrincipal(layer);
   for (const [attribute, value] of layerValues) {
     if (attribute === IFCLITE_ATTR.DELETED) continue;
     const opinion: AttributeOpinion = { layerId: layer.id, layerName: layer.name, value };

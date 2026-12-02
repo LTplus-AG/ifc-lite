@@ -179,5 +179,34 @@
       "comment_sha256": "dfe512035fa6ac2bc81cb79e46756af5d455fae526f868b5f0e14f1939961f86"
     }
   ],
-  "offline": []
+  "offline": [
+    {
+      "github_id": 170816536,
+      "route": "email"
+    },
+    {
+      "github_id": 202005048,
+      "route": "email"
+    },
+    {
+      "github_id": 205789916,
+      "route": "email"
+    },
+    {
+      "github_id": 5414867,
+      "route": "email"
+    },
+    {
+      "github_id": 228228858,
+      "route": "email"
+    },
+    {
+      "github_id": 16595491,
+      "route": "email"
+    },
+    {
+      "github_id": 26713658,
+      "route": "email"
+    }
+  ]
 }

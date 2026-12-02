@@ -39,7 +39,7 @@ export function LearnTab({ onClose }: { onClose: () => void }) {
                   {tour.title}
                   {done && <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-ok" aria-label={t('tours.learnTab.completedAriaLabel')} />}
                 </div>
-                <div className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{tour.description}</div>
+                <div className="mt-0.5 text-xs text-muted-foreground">{tour.description}</div>
               </div>
               {/* On a phone the duration sits under the button, leaving
                   the title and description most of the row. */}

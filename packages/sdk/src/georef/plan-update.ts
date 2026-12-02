@@ -11,7 +11,8 @@
  * datum or unit — those go through `set` with `replace`.
  */
 
-import { EPSET_MAP_CONVERSION, EPSET_PROJECTED_CRS } from './model-facts.js';
+import { GEOREF_PSET_NAMES } from '@ifc-lite/parser';
+import { EPSET_MAP_CONVERSION, EPSET_PROJECTED_CRS, governedByEntity, isWrittenSet, operationSetsOf, relevantSetsOf } from './model-facts.js';
 import { describeSet } from './epset-locator.js';
 import {
   CRS_FIELDS,
@@ -63,7 +64,9 @@ export function planUpdate(input: GeoreferencingUpdateInput, ctx: PlanContext): 
     throw new GeoreferencingError('MISSING_INPUT', 'update was given nothing to change: pass ProjectedCRS and/or MapConversion attributes, or rotationDegrees.');
   }
   if (cur.RigidOperation) {
-    throw new GeoreferencingError('UNSUPPORTED_RECORD', `The model is georeferenced with IfcRigidOperation #${cur.RigidOperation.expressId}; update edits an IfcMapConversion. Use set with replace to write an IfcMapConversion instead.`);
+    const carrier = cur.source === 'ePSet_MapConversion' ? GEOREF_PSET_NAMES.rigidOperation : 'IfcRigidOperation';
+    const conversion = storage === 'propertySets' ? 'an ePSet_MapConversion' : 'an IfcMapConversion';
+    throw new GeoreferencingError('UNSUPPORTED_RECORD', `The model is georeferenced with ${carrier} #${cur.RigidOperation.expressId}; update edits ${conversion}. Use set with replace to write ${conversion} instead.`, ['replace']);
   }
   if (cur.ProjectedCRS?.type === 'IfcGeographicCRS') {
     throw new GeoreferencingError('UNSUPPORTED_RECORD', `The model's CRS is IfcGeographicCRS #${cur.ProjectedCRS.expressId}; update edits an IfcProjectedCRS. Use set with replace.`);
@@ -71,15 +74,23 @@ export function planUpdate(input: GeoreferencingUpdateInput, ctx: PlanContext): 
   if (!cur.MapConversion && !cur.ProjectedCRS) {
     throw new GeoreferencingError('NOT_GEOREFERENCED', 'The model has no IfcMapConversion or IfcProjectedCRS (nor IFC2X3 ePSet_MapConversion) to update. Use set.');
   }
-  const strays = ctx.facts.ePSets.filter((p) => !p.managed);
+  // Only the copies the reader can place by: a set it ignores neither blocks nor counts.
+  const sets = relevantSetsOf(ctx.facts);
+  const strays = sets.filter((p) => !p.managed);
   if (storage === 'propertySets' && strays.length > 0) {
     throw new GeoreferencingError('AMBIGUOUS', `The model carries convention sets on objects the convention does not name (${strays.map(describeSet).join(', ')}); update would not know which to edit. Use set with replace: it removes them.`, ['replace']);
   }
-  if (storage === 'propertySets' && ctx.facts.ePSets.length > [ctx.facts.ePSetMapConversion, ctx.facts.ePSetProjectedCRS].filter(Boolean).length) {
-    throw new GeoreferencingError('AMBIGUOUS', `The model carries more than one copy of the convention sets (${ctx.facts.ePSets.map(describeSet).join(', ')}); update would not know which to edit. Use set with replace.`);
+  // The IFC4X3 operation sets matter only where the reader reaches the sets.
+  const operationSets = operationSetsOf(ctx.facts);
+  if (operationSets.length > 0 && !governedByEntity(cur)) {
+    throw new GeoreferencingError('UNSUPPORTED_RECORD', `The model carries ${operationSets.map(describeSet).join(', ')}, which also place it and which update does not edit. Use set with replace: it removes them.`, ['replace']);
   }
-  if (storage === 'entities' && ctx.facts.ePSets.length > 0 && ctx.facts.mapConversions.length === 0 && ctx.facts.projectedCRS.length === 0) {
-    throw new GeoreferencingError('UNSUPPORTED_RECORD', `This ${ctx.facts.schema} model is georeferenced by convention property sets (${ctx.facts.ePSets.map(describeSet).join(', ')}), which update does not edit in an IFC4+ file. Use set with replace to write IfcMapConversion and replace them.`, ['replace']);
+  const writtenSets = sets.filter(isWrittenSet);
+  if (storage === 'propertySets' && writtenSets.length > [ctx.facts.ePSetMapConversion, ctx.facts.ePSetProjectedCRS].filter(Boolean).length) {
+    throw new GeoreferencingError('AMBIGUOUS', `The model carries more than one copy of the convention sets (${writtenSets.map(describeSet).join(', ')}); update would not know which to edit. Use set with replace.`);
+  }
+  if (storage === 'entities' && sets.length > 0 && ctx.facts.mapConversions.length === 0 && ctx.facts.projectedCRS.length === 0) {
+    throw new GeoreferencingError('UNSUPPORTED_RECORD', `This ${ctx.facts.schema} model is georeferenced by convention property sets (${sets.map(describeSet).join(', ')}), which update does not edit in an IFC4+ file. Use set with replace to write IfcMapConversion and replace them.`, ['replace']);
   }
   if (storage === 'entities' && (ctx.facts.mapConversions.length > 1 || ctx.facts.projectedCRS.length > 1)) {
     throw new GeoreferencingError('AMBIGUOUS', `The model has ${ctx.facts.mapConversions.length} IfcMapConversion and ${ctx.facts.projectedCRS.length} IfcProjectedCRS records; update would not know which to edit. Use set with replace.`);

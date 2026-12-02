@@ -12,7 +12,7 @@ import { IfcParser } from '@ifc-lite/parser';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { getOrCreateMutationView } from '@/sdk/adapters/mutation-view';
 import { useViewerStore } from './index.js';
-import { canMutate, dataMutationPermission, mutationPermission } from './mutation-permission.js';
+import { canMutate, dataMutationPermission, mutationPermission, whileLayerPublishes } from './mutation-permission.js';
 import { startWorkflowRun } from '@/lib/flow/run-session';
 
 const first = fixtureModel('first', { entities: [{ expressId: 11, type: 'IfcWall', name: 'A' }] });
@@ -217,3 +217,13 @@ for (const reset of ['clearMutations', 'view.clear'] as const) {
     } finally { federationRegistry.clear(); }
   });
 }
+
+it('#12340 a store subscriber that throws on the publish lock notification does not leave edits locked', async () => {
+  seed(false);
+  let throwOnce = true;
+  const unsubscribe = useViewerStore.subscribe(() => { if (throwOnce) { throwOnce = false; throw new Error('listener failed'); } });
+  try {
+    await assert.rejects(whileLayerPublishes(useViewerStore, async () => {}), /listener failed/);
+  } finally { unsubscribe(); }
+  assert.ok(dataMutationPermission(useViewerStore.getState(), first.id).allowed, 'the lock is released');
+});

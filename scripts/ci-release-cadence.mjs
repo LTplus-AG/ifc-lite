@@ -19,29 +19,48 @@
  *
  * WHAT CHANGES with CI_RELEASE_CADENCE=on (and CI_RELEASE_LANE=on, which stays
  * the switch for queueing the release PR at all):
- *   - `--regenerated`, run whenever the release PR is rewritten (release.yml
- *     after changesets/action, release-pr-freshness.yml on a push to
- *     changeset-release/main): takes `mergify-trial` OFF. That alone takes the
- *     PR out: `label=mergify-trial` is a `release` queue condition, and Mergify
- *     re-evaluates queue conditions while a PR is queued.
- *   - `--scheduled`, run by release-pr-cadence.yml at 09:00 and 17:00 UTC (and
- *     by hand): labels the open release PR `mergify-trial`, unless there is no
- *     open release PR, it is a draft, a check on its head is red, or its head
- *     moved while the checks were read. So the queue is interrupted at most
- *     twice a day, at known times.
+ *   - release.yml stops labelling the release PR on regeneration.
+ *   - `--scheduled`, run by release-pr-cadence.yml every 15 minutes (and by
+ *     hand), labels the open release PR `mergify-trial` once per WINDOW: the
+ *     window opens at 09:00 and at 17:00 UTC and runs until the next one opens.
+ *     A window is SERVED once a release PR has merged, or the open one was
+ *     labelled, since it opened; a served window labels nothing more. Nor does
+ *     it label a draft, a PR with a red check on its head, or one whose head
+ *     moved while the checks were read; those are retried on the next run.
+ *   - Once labelled, the PR keeps the label through every regeneration until
+ *     it lands. Nothing strips it.
+ * So the queue is entered once per window, and from then on only until that
+ * release lands. Between a landing and the next window nothing is labelled.
+ *
+ * WHY WINDOWS, NOT SLOTS (2026-12-01/02, release PR #12205). The first version
+ * labelled at two crons, `0 9` and `0 17`. GitHub scheduled events are
+ * best-effort: those fired once in 24 hours (runs at 11-30 21:50, 12-01 07:30,
+ * 12-02 06:24 UTC), so whole slots were lost. A run every 15 minutes that asks
+ * "is the current window served yet?" survives any dropped or late run.
+ *
+ * WHY THE LABEL STAYS. The first version also took the label off on every
+ * regeneration. #12205 was labelled at 06:25:10; a merge to main regenerated it
+ * and the label came off at 06:36:48, long before the queue could land it.
+ * main moves about every 30 minutes and queue entry to merge takes hours, so
+ * that release could never land. Holding the regeneration instead is not an
+ * option: a release PR that is stale against main lands a release commit that
+ * still carries a changeset and publishes nothing, which is why
+ * release-pr-freshness.yml drafts it (#5951). The regeneration does take it out
+ * of the Mergify queue (a head change, plus the freshness draft), and the
+ * label puts it back in once it is fresh, exactly as with the cadence off.
  * NO `@mergifyio queue` / `dequeue` COMMENTS: the label is the whole
  * mechanism. A bot `dequeue` is sticky in Mergify (the PR stays out until a
  * `queue` command), so it would outlive a rollback of this variable.
- * Only `mergify-trial` is ever added or removed. Every other label, `unqueued`
- * included, is left as it is.
+ * Only `mergify-trial` is ever added. Every other label, `unqueued` included,
+ * is left as it is.
  *
  * THE SWITCH is the repo variable `CI_RELEASE_CADENCE`:
  *   unset / `off` / anything else   today's behaviour: release.yml labels the
  *                                   release PR on every regeneration while
- *                                   CI_RELEASE_LANE=on; both modes here do nothing.
+ *                                   CI_RELEASE_LANE=on; this script does nothing.
  *   `on`                            the cadence above (needs CI_RELEASE_LANE=on;
  *                                   with the lane off or shadow nothing is
- *                                   labelled or unlabelled, as today).
+ *                                   labelled, as today).
  * Compared case-insensitively, as Actions' `==` does, so the workflow `if:`s
  * and this script agree on every value.
  *
@@ -50,11 +69,10 @@
  * once, add `mergify-trial` to it by hand (or dispatch Release PR cadence
  * before flipping the variable).
  *
- *   node scripts/ci-release-cadence.mjs --regenerated
  *   node scripts/ci-release-cadence.mjs --scheduled
  *
  * Inputs: REPO (owner/name), CI_RELEASE_LANE, CI_RELEASE_CADENCE, GH_TOKEN for
- * `gh`; `--regenerated` also takes PR (optional: found by head ref if unset).
+ * `gh`, GITHUB_EVENT_NAME (`workflow_dispatch` queues regardless of the window).
  */
 
 import { appendFileSync } from 'node:fs';
@@ -68,7 +86,9 @@ export const QUEUE_LABEL = 'mergify-trial';
 /** Never touched by this script (a test pins that no call names it). */
 export const KEEP_LABEL = 'unqueued';
 /** release-pr-cadence.yml's schedule (a test pins the workflow to it). */
-export const CADENCE_CRONS = ['0 9 * * *', '0 17 * * *'];
+export const CADENCE_CRON = '7,22,37,52 * * * *';
+/** The UTC hours a window opens; each runs until the next one opens. */
+export const WINDOW_HOURS_UTC = [9, 17];
 
 /** Check-run conclusions that make the head red. Mergify's own check runs are ignored (see `redChecks`). */
 export const RED_CONCLUSIONS = ['failure', 'timed_out', 'cancelled', 'action_required', 'startup_failure'];
@@ -84,21 +104,35 @@ const norm = (v) => String(v ?? '').toLowerCase();
  */
 export function switchesOff({ lane, cadence }) {
   if (norm(cadence) !== 'on') return 'CI_RELEASE_CADENCE is not on: today\'s behaviour, release.yml labels the release PR on every regeneration while CI_RELEASE_LANE=on';
-  if (norm(lane) !== 'on') return 'CI_RELEASE_LANE is not on: the release PR is not queued at all, so the cadence neither labels nor unlabels it';
+  if (norm(lane) !== 'on') return 'CI_RELEASE_LANE is not on: the release PR is not queued at all, so the cadence labels nothing';
   return null;
 }
 
 /**
- * Regeneration: what to do with the label.
- * @param {{ lane?: string, cadence?: string, labels: string[] }} input
- * @returns {{ action: 'remove'|'none', reason: string }}
+ * When the window `now` falls in opened: the latest WINDOW_HOURS_UTC hour at
+ * or before `now`, today or yesterday.
+ * @param {Date} now
+ * @returns {Date}
  */
-export function decideRegenerated({ lane, cadence, labels }) {
-  const none = (reason) => ({ action: 'none', reason });
-  const off = switchesOff({ lane, cadence });
-  if (off) return none(off);
-  if (!labels.includes(QUEUE_LABEL)) return none(`not labelled ${QUEUE_LABEL}; it waits for the next cadence slot`);
-  return { action: 'remove', reason: `regenerated: ${QUEUE_LABEL} removed, so it leaves the queue until the next cadence slot` };
+export function windowStart(now) {
+  const day = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const starts = [-1, 0].flatMap((d) => WINDOW_HOURS_UTC.map((h) => day + d * 86_400_000 + h * 3_600_000));
+  return new Date(Math.max(...starts.filter((t) => t <= now.getTime())));
+}
+
+/**
+ * Why the window that opened at `start` needs nothing more, or null.
+ * @param {{ start: Date, mergedAt?: string|null, labelledAt?: string[] }} input
+ *   `mergedAt`: the newest merge of a release PR; `labelledAt`: every time
+ *   the open release PR was labelled QUEUE_LABEL.
+ */
+export function windowServed({ start, mergedAt = null, labelledAt = [] }) {
+  const since = (t) => t && Date.parse(t) >= start.getTime();
+  const at = start.toISOString().slice(0, 16).replace('T', ' ');
+  if (since(mergedAt)) return `a release PR merged at ${mergedAt}, in the window that opened ${at} UTC; the next window queues this one`;
+  const labelled = labelledAt.find(since);
+  if (labelled) return `labelled ${QUEUE_LABEL} at ${labelled}, in the window that opened ${at} UTC, and the label was removed since; not re-added until the next window`;
+  return null;
 }
 
 /**
@@ -119,22 +153,25 @@ export function redChecks({ checkRuns, statuses }) {
 }
 
 /**
- * The scheduled slot.
+ * One scheduled run.
  * @param {{ lane?: string, cadence?: string, pr: null|{number: number, draft: boolean, labels: string[]},
- *   checkRuns?: object[], statuses?: object[] }} input
+ *   served?: string|null, checkRuns?: object[], statuses?: object[] }} input
+ *   `served`: `windowServed`'s answer (null for a manual run, which always queues).
  * @returns {{ action: 'queue'|'skip', addLabel?: boolean, warn?: boolean, reason: string }}
  *   `warn` marks a skip someone should look at (a draft or red checks).
  */
-export function decideScheduled({ lane, cadence, pr, checkRuns = [], statuses = [] }) {
+export function decideScheduled({ lane, cadence, pr, served = null, checkRuns = [], statuses = [] }) {
   const skip = (reason, warn = false) => ({ action: 'skip', warn, reason });
   const off = switchesOff({ lane, cadence });
   if (off) return skip(off);
   if (!pr) return skip('no open release PR');
-  if (pr.draft) return skip(`#${pr.number} is a draft (stale against main, or drafted by hand)`, true);
+  // Labelled is queued (or re-entering after a regeneration): it stays so until it lands.
+  if (pr.labels.includes(QUEUE_LABEL)) return { action: 'queue', addLabel: false, reason: `#${pr.number}: already labelled ${QUEUE_LABEL}; it stays queued until it lands` };
+  if (served) return skip(`#${pr.number}: window served: ${served}`);
+  if (pr.draft) return skip(`#${pr.number} is a draft (stale against main, or drafted by hand); the next run retries`, true);
   const red = redChecks({ checkRuns, statuses });
   if (red.length > 0) return skip(`#${pr.number} has red checks: ${red.slice(0, 5).join(', ')}${red.length > 5 ? `, and ${red.length - 5} more` : ''}`, true);
-  const addLabel = !pr.labels.includes(QUEUE_LABEL);
-  return { action: 'queue', addLabel, reason: `#${pr.number}: ${addLabel ? `labelled ${QUEUE_LABEL}` : `already labelled ${QUEUE_LABEL}, nothing to add`}` };
+  return { action: 'queue', addLabel: true, reason: `#${pr.number}: labelled ${QUEUE_LABEL}` };
 }
 
 // ------------------------------------------------------------------ the CLI
@@ -160,60 +197,61 @@ function readChecks(api, repo, sha) {
   };
 }
 
+/** When a release PR last merged, or null. */
+function readLastReleaseMerge(api, repo) {
+  const owner = repo.split('/')[0];
+  return api([`repos/${repo}/pulls?state=closed&base=main&head=${owner}:${RELEASE_HEAD_REF}&sort=updated&direction=desc&per_page=5`, '--jq', '[.[] | .merged_at // empty] | max // empty']).trim() || null;
+}
+
+/** Every time `number` was labelled QUEUE_LABEL: only to respect a label someone took off by hand. */
+function readLabelledAt(api, repo, number) {
+  return api(['--paginate', `repos/${repo}/issues/${number}/events?per_page=100`, '--jq', `.[] | select(.event == "labeled" and .label.name == "${QUEUE_LABEL}") | .created_at`]).split('\n').filter(Boolean);
+}
+
 /**
  * @param {string[]} argv
  * @param {Record<string, string|undefined>} env
  * @param {(args: string[]) => string} api `gh api` with these arguments
+ * @param {Date} now
  * @returns {{ code: number, line: string }}
  */
-export function run(argv, env = process.env, api = ghApi) {
+export function run(argv, env = process.env, api = ghApi, now = new Date()) {
   const repo = env.REPO;
   if (!repo || !repo.includes('/')) throw new Error('REPO (owner/name) is required');
+  if (argv[0] !== '--scheduled') throw new Error('--scheduled is required');
   const switches = { lane: env.CI_RELEASE_LANE, cadence: env.CI_RELEASE_CADENCE };
+  const manual = env.GITHUB_EVENT_NAME === 'workflow_dispatch';
   let line;
   let warning = null;
-  if (argv[0] !== '--regenerated' && argv[0] !== '--scheduled') throw new Error('one of --regenerated or --scheduled is required');
-  const mode = argv[0].slice(2);
   // The switches first: with either off, no API call at all.
   const off = switchesOff(switches);
   if (off) {
-    line = `release-pr-cadence (${mode}): nothing done: ${off}`;
-  } else if (mode === 'regenerated') {
-    const pr = env.PR ? readPr(api, repo, env.PR) : findReleasePr(api, repo);
-    if (!pr) {
-      line = 'release-pr-cadence (regenerated): no open release PR; nothing to hold';
-    } else {
-      const d = decideRegenerated({ ...switches, labels: pr.labels });
-      if (d.action === 'remove') {
-        // A 404 means it is already gone (a concurrent run): fine.
-        try {
-          api(['-X', 'DELETE', `repos/${repo}/issues/${pr.number}/labels/${QUEUE_LABEL}`]);
-        } catch (err) {
-          if (!/404|Not Found|Label does not exist/i.test(String(err.stderr ?? err.message))) throw err;
-        }
-      }
-      line = `release-pr-cadence (regenerated) #${pr.number}: ${d.reason}`;
-    }
+    line = `release-pr-cadence (scheduled): nothing done: ${off}`;
   } else {
     const pr = findReleasePr(api, repo);
-    // Only a slot that could queue needs the checks.
-    const pre = decideScheduled({ ...switches, pr });
-    let d = pre.action === 'queue' ? decideScheduled({ ...switches, pr, ...readChecks(api, repo, pr.sha) }) : pre;
-    if (d.action === 'queue' && d.addLabel) {
+    // Each read only while the decision so far would still add the label.
+    let d = decideScheduled({ ...switches, pr });
+    const adding = () => d.action === 'queue' && d.addLabel;
+    if (adding() && !manual) {
+      const start = windowStart(now);
+      const served = windowServed({ start, mergedAt: readLastReleaseMerge(api, repo) }) ?? windowServed({ start, labelledAt: readLabelledAt(api, repo, pr.number) });
+      d = decideScheduled({ ...switches, pr, served });
+    }
+    if (adding()) d = decideScheduled({ ...switches, pr, ...readChecks(api, repo, pr.sha) });
+    if (adding()) {
       // The checks judged pr.sha. A regeneration since then would be labelled
-      // unjudged (and, if its Release run already held it, re-queued): skip,
-      // the next slot judges the new head.
-      const now = readPr(api, repo, pr.number);
-      if (now.sha !== pr.sha || now.draft) {
-        d = { action: 'skip', warn: false, reason: `#${pr.number} moved while its checks were read (${pr.sha.slice(0, 9)} -> ${now.sha.slice(0, 9)}${now.draft ? ', now a draft' : ''}); the next slot judges the new head` };
+      // unjudged: skip, the next run judges the new head.
+      const latest = readPr(api, repo, pr.number);
+      if (latest.sha !== pr.sha || latest.draft) {
+        d = { action: 'skip', warn: false, reason: `#${pr.number} moved while its checks were read (${pr.sha.slice(0, 9)} -> ${latest.sha.slice(0, 9)}${latest.draft ? ', now a draft' : ''}); the next run judges the new head` };
       } else {
         api([`repos/${repo}/issues/${pr.number}/labels`, '-f', `labels[]=${QUEUE_LABEL}`]);
       }
     }
-    line = `release-pr-cadence (scheduled): ${d.action === 'queue' ? 'queued' : 'skipped'}: ${d.reason}`;
+    line = `release-pr-cadence (scheduled${manual ? ', by hand' : ''}): ${d.action === 'queue' ? 'queued' : 'skipped'}: ${d.reason}`;
     if (d.warn) warning = d.reason;
   }
-  if (warning) console.log(`::warning title=Release PR cadence skipped a slot::${warning}`);
+  if (warning) console.log(`::warning title=Release PR cadence skipped a run::${warning}`);
   console.log(line);
   if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `${line}\n`);
   return { code: 0, line };

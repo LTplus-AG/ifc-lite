@@ -45,6 +45,26 @@ describe('readProvenance reads stored manifests other tools wrote (#12390)', () 
     assert.strictEqual((getProvenance(file)?.author as unknown as Record<string, unknown>)['vendor:role'], 'checker');
   });
 
+  it('returns nested records as their declared fields, never the stored objects', () => {
+    const x = { 'vendor:role': 'checker' };
+    const read = readProvenance(stored({
+      identity_map: [{ base: 'a', here: 'b', reason: 'derived', ...x }],
+      signatures: [{ alg: 'ed25519', key: 'k', sig: 's', ...x }],
+      merge: {
+        candidate: 'blake3:c', into: 'main', resolver: 'r',
+        resolutions: [{ entity: 'w', choice: 'ours', ...x }, { entity: 'v', componentKey: 'c', choice: 'edited' }],
+        waived_checks: [{ spec: 's', reason: 'r', waivedBy: 'w', ...x }],
+      },
+    }));
+    assert.deepStrictEqual(read?.identity_map, [{ base: 'a', here: 'b', reason: 'derived' }]);
+    assert.deepStrictEqual(read?.signatures, [{ alg: 'ed25519', key: 'k', sig: 's' }]);
+    assert.deepStrictEqual(read?.merge, {
+      candidate: 'blake3:c', into: 'main', resolver: 'r',
+      resolutions: [{ entity: 'w', choice: 'ours' }, { entity: 'v', componentKey: 'c', choice: 'edited' }],
+      waived_checks: [{ spec: 's', reason: 'r', waivedBy: 'w' }],
+    });
+  });
+
   it('reads no manifest for an absent key, null, or a non-object', () => {
     for (const value of [undefined, null, 'x', 42, []]) {
       assert.strictEqual(readProvenance(stored(value)), undefined, JSON.stringify(value));

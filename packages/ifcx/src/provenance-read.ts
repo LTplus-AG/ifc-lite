@@ -72,9 +72,18 @@ function copyStrings<T extends object>(to: T, from: Json, keys: readonly (keyof 
   return to;
 }
 
-/** The array's entries that pass `keep`, or `[]` for a non-array. */
-function listOf<T>(value: unknown, keep: (entry: unknown) => boolean): T[] {
-  return Array.isArray(value) ? (value.filter(keep) as T[]) : [];
+/**
+ * The array's entries `read` can read, each a fresh record of its declared
+ * fields (never the stored object), or `[]` for a non-array.
+ */
+function listOf<T>(value: unknown, read: (entry: unknown) => T | undefined): T[] {
+  if (!Array.isArray(value)) return [];
+  const out: T[] = [];
+  for (const entry of value) {
+    const item = read(entry);
+    if (item !== undefined) out.push(item);
+  }
+  return out;
 }
 
 /** A stated principal is any string, kept as written; anything else names nobody. */
@@ -142,17 +151,24 @@ function readChecks(value: unknown): ProvenanceCheck[] {
   return [{ ...readCheck(value), result: 'fail' }];
 }
 
-const isIdentityEntry = (e: unknown): boolean =>
-  isObject(e) && isString(e.base) && isString(e.here) && isString(e.reason);
-const isResolution = (e: unknown): boolean =>
-  isObject(e) &&
-  isString(e.entity) &&
-  isOptionalString(e.componentKey) &&
-  (e.choice === 'ours' || e.choice === 'theirs' || e.choice === 'edited');
-const isWaiver = (e: unknown): boolean =>
-  isObject(e) && isString(e.spec) && isString(e.reason) && isString(e.waivedBy);
-const isSignature = (e: unknown): boolean =>
-  isObject(e) && e.alg === 'ed25519' && isString(e.key) && isString(e.sig);
+const readString = (e: unknown): string | undefined => (isString(e) ? e : undefined);
+const readIdentityEntry = (e: unknown): IdentityMapEntry | undefined =>
+  isObject(e) && isString(e.base) && isString(e.here) && isString(e.reason)
+    ? { base: e.base, here: e.here, reason: e.reason }
+    : undefined;
+function readResolution(e: unknown): MergeResolution | undefined {
+  if (!isObject(e) || !isString(e.entity) || !isOptionalString(e.componentKey)) return undefined;
+  if (e.choice !== 'ours' && e.choice !== 'theirs' && e.choice !== 'edited') return undefined;
+  return copyStrings<MergeResolution>({ entity: e.entity, choice: e.choice }, e, ['componentKey']);
+}
+const readWaiver = (e: unknown): WaivedCheck | undefined =>
+  isObject(e) && isString(e.spec) && isString(e.reason) && isString(e.waivedBy)
+    ? { spec: e.spec, reason: e.reason, waivedBy: e.waivedBy }
+    : undefined;
+const readSignature = (e: unknown): ProvenanceSignature | undefined =>
+  isObject(e) && e.alg === 'ed25519' && isString(e.key) && isString(e.sig)
+    ? { alg: 'ed25519', key: e.key, sig: e.sig }
+    : undefined;
 
 /**
  * A record naming its candidate still marks a merge layer (auto-merge
@@ -164,8 +180,8 @@ function readMerge(value: unknown): MergeRecord | null {
   return {
     candidate: value.candidate,
     into: isString(value.into) ? value.into : '',
-    resolutions: listOf<MergeResolution>(value.resolutions, isResolution),
-    waived_checks: listOf<WaivedCheck>(value.waived_checks, isWaiver),
+    resolutions: listOf(value.resolutions, readResolution),
+    waived_checks: listOf(value.waived_checks, readWaiver),
     resolver: isString(value.resolver) ? value.resolver : '',
   };
 }
@@ -195,12 +211,12 @@ export function readProvenance(file: IfcxFile): StoredProvenance | undefined {
   const manifest: StoredProvenance = {
     author: readAuthor(m.author),
     base: readBase(m.base),
-    parents: listOf<string>(m.parents, isString),
+    parents: listOf(m.parents, readString),
     scope_claim: readScopeClaims(m.scope_claim),
-    identity_map: listOf<IdentityMapEntry>(m.identity_map, isIdentityEntry),
+    identity_map: listOf(m.identity_map, readIdentityEntry),
     checks: readChecks(m.checks),
     merge: readMerge(m.merge),
-    signatures: listOf<ProvenanceSignature>(m.signatures, isSignature),
+    signatures: listOf(m.signatures, readSignature),
   };
   if (typeof m.v === 'number') manifest.v = m.v;
   return copyStrings(manifest, m, ['intent', 'created', 'instructions_digest']);

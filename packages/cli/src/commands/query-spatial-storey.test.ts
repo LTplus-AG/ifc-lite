@@ -38,12 +38,19 @@ ENDSEC;
 END-ISO-10303-21;
 `;
 
+/** Two buildings, each with a storey named "Level 1". */
+const DUP_MODEL = MODEL
+  .replace('#3=IFCBUILDING(', `#2=IFCBUILDING('${guid(2)}',$,'Building B',$,$,$,$,$,.ELEMENT.,$,$,$);\n#3=IFCBUILDING(`)
+  .replace("'Level 2'", "'Level 1'")
+  .replace('(#3));', '(#2,#3));')
+  .replace('#3,(#4,#5));', `#3,(#4));\n#32=IFCRELAGGREGATES('${guid(32)}',$,$,$,#2,(#5));`);
+
 class ProcessExited extends Error {}
 
-async function run(extra: string[]): Promise<{ stdout: string; stderr: string; exited: boolean }> {
+async function run(extra: string[], model: string = MODEL): Promise<{ stdout: string; stderr: string; exited: boolean }> {
   const dir = await mkdtemp(join(tmpdir(), 'ifc-lite-spatial-storey-'));
   const path = join(dir, 'm.ifc');
-  await writeFile(path, MODEL, 'utf8');
+  await writeFile(path, model, 'utf8');
   let stdout = '';
   let stderr = '';
   vi.spyOn(process.stdout, 'write').mockImplementation(((c: string) => {
@@ -87,5 +94,14 @@ describe('query --spatial --storey', () => {
   it('control: without --storey the whole tree is still printed', async () => {
     const r = await run(['--json']);
     expect(Object.keys(JSON.parse(r.stdout)).sort()).toEqual(['Level 1', 'Level 2']);
+  });
+
+  it('storeys sharing a Name stay distinct entries instead of overwriting each other', async () => {
+    const r = await run(['--storey', 'Level 1', '--json'], DUP_MODEL);
+    expect(r.exited).toBe(false);
+    const tree = JSON.parse(r.stdout);
+    expect(Object.keys(tree).sort()).toEqual(['Level 1 #4', 'Level 1 #5']);
+    expect(tree['Level 1 #4'].map((e: { name: string }) => e.name)).toEqual(['Wall A']);
+    expect(tree['Level 1 #5'].map((e: { name: string }) => e.name)).toEqual(['Column C']);
   });
 });

@@ -18,7 +18,7 @@ const readAnnotations = { readOnlyHint: true, destructiveHint: false, idempotent
 const modelStats: Tool = {
   name: 'model_stats',
   title: 'Model statistics',
-  description: 'Model health and quantities: element counts, floor area, wall and window area, materials, unnamed elements and duplicate GlobalIds.',
+  description: 'Model health and quantities: element counts, floor area, wall and window area (m2) and volumes (m3), whatever units the file uses, materials, unnamed elements and duplicate GlobalIds.',
   scope: 'read',
   annotations: readAnnotations,
   inputSchema: {

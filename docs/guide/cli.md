@@ -276,6 +276,9 @@ ifc-lite info model.ifc --json
 ### `stats` - Model KPIs
 
 Auto-calculated building metrics and a model health check in one command.
+Areas are in m2 and volumes in m3, in the text and in `--json` alike, whatever
+units the file is written in: a quantity with its own `Unit` is converted by
+that unit, any other by the project's area, volume or length unit.
 
 ```bash
 ifc-lite stats model.ifc

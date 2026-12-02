@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { IfcDataStore } from '@ifc-lite/parser';
+import { extractProjectUnits, type IfcDataStore } from '@ifc-lite/parser';
 import type { BimContext } from '../context.js';
 import {
   aggregateWalls,
@@ -14,10 +14,16 @@ import {
   computeStoreyNames,
   computeBuildingName,
   sumQuantity,
+  withSiQuantities,
 } from './stats-aggregation.js';
 
-/** Compute the CLI's model KPIs over the selected headless model. */
-export function computeModelStats(bim: BimContext, store: IfcDataStore, entityCount = store.entityCount) {
+/**
+ * Compute the CLI's model KPIs over the selected headless model. Every area is
+ * in m² and every volume in m³ whatever units the file is written in (a
+ * quantity's own `Unit` first, else the project's).
+ */
+export function computeModelStats(rawBim: BimContext, store: IfcDataStore, entityCount = store.entityCount) {
+  const bim = withSiQuantities(rawBim, extractProjectUnits(store.source, store.entityIndex));
   // Basic model info
   const schema = store.schemaVersion;
 

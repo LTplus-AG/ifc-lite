@@ -6,7 +6,8 @@
  * ifc-lite stats <file.ifc>
  *
  * Auto-calculated model KPIs and health check.
- * Provides a one-command overview of building metrics.
+ * Provides a one-command overview of building metrics. Areas are in m2 and
+ * volumes in m3 (also in `--json`) whatever units the file is written in.
  */
 
 import { createHeadlessContext } from '../loader.js';

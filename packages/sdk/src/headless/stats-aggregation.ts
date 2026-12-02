@@ -9,7 +9,7 @@
  * these to the SDK's `BimContext`.
  */
 
-import { getInheritanceChainAcrossSchemas } from '@ifc-lite/parser';
+import { getInheritanceChainAcrossSchemas, quantitySiScale, type ProjectUnits } from '@ifc-lite/parser';
 import { findPropertyInSets } from '@ifc-lite/query';
 const isBlank = (value: string | undefined | null): boolean => value == null || value.trim() === '';
 const firstNonBlank = (...values: Array<string | undefined | null>): string | undefined =>
@@ -17,7 +17,13 @@ const firstNonBlank = (...values: Array<string | undefined | null>): string | un
 
 export interface QuantitySet {
   name: string;
-  quantities: Array<{ name: string; value: unknown }>;
+  quantities: Array<{
+    name: string;
+    value: unknown;
+    type?: number;
+    explicitUnitSiScale?: number;
+    explicitUnitUnresolved?: true;
+  }>;
 }
 
 export interface PropertySet {
@@ -58,6 +64,35 @@ export function sumQuantity<R>(bim: QuantityBim<R>, refs: R[], quantityNames: st
     }
   }
   return total;
+}
+
+/**
+ * The same `bim`, with every quantity in SI (area m², volume m³, length m). A value
+ * is written in the quantity's own `Unit` when it declares one, else in the
+ * project's area/volume unit (or its length unit squared/cubed when none is
+ * declared), so a sum over raw values would mix units and mislabel them. The
+ * scale is the parser's `quantitySiScale`, the one the diff fingerprints use.
+ * Each quantity is scaled by its own kind (a count has no factor). An own `Unit`
+ * that could not be resolved leaves the value as written, as the IDS bridge
+ * does, rather than rescaling it by the project's factor.
+ */
+export function withSiQuantities<B extends QuantityBim<any>>(bim: B, units: ProjectUnits): B {
+  return new Proxy(bim, {
+    get(target, prop, receiver) {
+      if (prop !== 'quantities') {
+        const member = Reflect.get(target, prop, receiver);
+        return typeof member === 'function' ? member.bind(target) : member;
+      }
+      return (ref: unknown): QuantitySet[] =>
+        target.quantities(ref).map((qset) => ({
+          ...qset,
+          quantities: qset.quantities.map((q) => {
+            const scale = quantitySiScale({ name: q.name, type: q.type ?? -1, value: Number(q.value), explicitUnitSiScale: q.explicitUnitSiScale, explicitUnitUnresolved: q.explicitUnitUnresolved }, units);
+            return Number.isFinite(scale) ? { ...q, value: Number(q.value) * scale } : q;
+          }),
+        }));
+    },
+  });
 }
 
 /** Read a single property's value out of a named property set, or undefined. */

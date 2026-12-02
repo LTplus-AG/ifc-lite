@@ -10,7 +10,7 @@
  */
 
 import type { EntityTable } from '@ifc-lite/data';
-import { PropertyValueType } from '@ifc-lite/data';
+import { PropertyValueType, yieldForPaint } from '@ifc-lite/data';
 import type { MutablePropertyView } from './mutable-property-view.js';
 import type { Mutation, PropertyValue } from './types.js';
 import { checkMutationGuard, type MutationGuard } from './mutation-guard.js';
@@ -352,7 +352,7 @@ export class CsvConnector {
         });
 
         // Yield to main thread
-        await new Promise((r) => setTimeout(r, 0));
+        await yieldForPaint();
       }
 
       // Phase 3: Apply mutations in batches (60–100%)
@@ -377,7 +377,7 @@ export class CsvConnector {
         });
 
         // Yield to main thread
-        await new Promise((r) => setTimeout(r, 0));
+        await yieldForPaint();
       }
 
     } catch (error) {

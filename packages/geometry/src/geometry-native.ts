@@ -10,6 +10,8 @@
  * utilities isolated from the main GeometryProcessor.
  */
 
+// Drain yields: scheduler.yield where the host has it, else a timer (WebKit Tauri shells), as before #12214.
+import { yieldToEventLoop, yieldToTimer } from '@ifc-lite/data';
 import type { CoordinateHandler } from './coordinate-handler.js';
 import type { MeshData } from './types.js';
 import type { GeometryStats as PlatformGeometryStats, GeometryBatch, NativeBatchTelemetry } from './platform-bridge.js';
@@ -31,18 +33,6 @@ export type QueuedNativeStreamingEvent =
   | { type: 'colorUpdate'; updates: Map<number, [number, number, number, number]> };
 
 // ── Helpers ──
-
-export function yieldToEventLoop(): Promise<void> {
-  const maybeScheduler = (globalThis as typeof globalThis & {
-    scheduler?: { yield?: () => Promise<void> };
-  }).scheduler;
-  if (typeof maybeScheduler?.yield === 'function') {
-    return maybeScheduler.yield();
-  }
-  return new Promise<void>((resolve) => {
-    globalThis.setTimeout(resolve, 0);
-  });
-}
 
 /**
  * Coalesce incoming native events into the queue to reduce per-yield
@@ -137,7 +127,7 @@ export async function* streamNativeGeometry(
   coordinator.reset();
 
   yield { type: 'start', totalEstimate };
-  await yieldToEventLoop();
+  await yieldToEventLoop(yieldToTimer);
   yield { type: 'model-open', modelID: 0 };
 
   const queuedEvents: QueuedNativeStreamingEvent[] = [];
@@ -248,7 +238,7 @@ export async function* streamNativeGeometry(
             drainedMeshCount >= MAX_NATIVE_STREAM_MESHES_PER_TURN ||
             performance.now() - drainStartedAt >= MAX_NATIVE_STREAM_DRAIN_MS;
           if (shouldYield) {
-            await yieldToEventLoop();
+            await yieldToEventLoop(yieldToTimer);
             drainedEventCount = 0;
             drainedMeshCount = 0;
             drainStartedAt = performance.now();

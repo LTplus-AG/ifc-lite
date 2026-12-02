@@ -11,7 +11,7 @@
  * cannot change whether a field is offered as a number or a category.
  */
 import { useEffect, useState } from 'react';
-import { EntityFlags } from '@ifc-lite/data';
+import { EntityFlags, yieldForPaint } from '@ifc-lite/data';
 import { useViewerStore } from '@/store';
 import { createElementFieldReader, type ElementFieldCatalog } from '@/lib/charts/element-field-reader';
 import { catalogFromObservations, emptyObservations, mergeObservations } from '@/lib/charts/element-field-discovery';
@@ -53,7 +53,7 @@ export function useElementFieldCatalog(enabled: boolean): ElementFieldCatalogSta
           if (++scanned % CHUNK === 0) {
             if (ids.length > 0) mergeObservations(observations, reader.observe(ids));
             ids = [];
-            await new Promise<void>((resolve) => setTimeout(resolve, 0));
+            await yieldForPaint();
             if (cancelled) return;
           }
         }

@@ -2264,6 +2264,11 @@ jobs:
       - name: Check for hand-rolled RTC frame conversions
         run: node scripts/check-rtc-frame-copies.mjs
 
+      # Event-loop yield helpers were copied in three behaviours next to dozens
+      # of inline setTimeout(0) promises; keep them in @ifc-lite/data (#12214).
+      - name: Check for hand-rolled event-loop yields
+        run: node scripts/check-yield-copies.mjs
+
       # No two tracked paths may differ only in case: such a pair collapses on
       # Windows/macOS/WSL-/mnt/c checkouts and breaks typecheck and build (#6978).
       - name: Check for case-colliding tracked paths
@@ -2504,6 +2509,7 @@ jobs:
             scripts/check-test-wiring.test.mjs \
             scripts/check-tla-chunk-await.test.mjs \
             scripts/check-workflow-report-paths.test.mjs \
+            scripts/check-yield-copies.test.mjs \
             scripts/docs/check-package-readmes.test.mjs \
             scripts/fixtures/fetch-fixtures.test.mjs \
             scripts/generate-coverage-ledger.test.mjs \

@@ -5615,11 +5615,21 @@
     "stepString: function",
     "textDecoderAcceptsSab: function",
     "toStepLineWithRegistry: function",
-    "walkPlacementChain: function"
+    "walkPlacementChain: function",
+    "yieldForPaint: function",
+    "yieldToEventLoop: function",
+    "yieldToTask: function",
+    "yieldToTimer: function"
   ],
   "@ifc-lite/data/node": [
     "UNKNOWN_VERSION: const",
     "readPackageVersion: function"
+  ],
+  "@ifc-lite/data/yield": [
+    "yieldForPaint: function",
+    "yieldToEventLoop: function",
+    "yieldToTask: function",
+    "yieldToTimer: function"
   ],
   "@ifc-lite/diff": [
     "ACCEPTED_AMBIGUOUS_REASON: const",

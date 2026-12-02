@@ -42,7 +42,7 @@ export interface PhotorealSceneData {
 }
 
 export interface PhotorealSceneSource {
-  forEachMeshData(visit: (md: MeshData) => void): void;
+  iterateMeshData(): Iterable<MeshData>;
 }
 
 export interface PhotorealVisibility {
@@ -99,6 +99,8 @@ export function collectPhotorealScene(
 
 export interface PhotorealCollectOptions {
   signal?: AbortSignal;
+  /** Changes invalidate a paused iterator before it visits more geometry. */
+  readGeometryRevision?: () => number;
   /** Skip the copies when the walk's signature equals this one: resolves null. */
   unchangedFrom?: string;
   /** The walk found a different scene; called once, before copying starts. */
@@ -107,6 +109,7 @@ export interface PhotorealCollectOptions {
 
 /** Main-thread time one slice may take before yielding to input and paint. */
 const SLICE_MS = 12;
+const COPY_WORDS_PER_STEP = 65_535;
 
 /**
  * Collect in slices of about {@link SLICE_MS}, yielding to the event loop
@@ -116,21 +119,29 @@ const SLICE_MS = 12;
 export async function collectPhotorealSceneAsync(
   source: PhotorealSceneSource,
   visibility: PhotorealVisibility = {},
-  { signal, unchangedFrom, onChanged }: PhotorealCollectOptions = {},
+  { signal, unchangedFrom, onChanged, readGeometryRevision }: PhotorealCollectOptions = {},
 ): Promise<PhotorealSceneData | null> {
   signal?.throwIfAborted();
-  const steps = collectSteps(source, visibility);
+  let steps = collectSteps(source, visibility);
+  let revision = readGeometryRevision?.();
+  let notified = false;
   let sliceStart = performance.now();
   for (;;) {
     const step = steps.next();
     if (step.done) return step.value;
     if (typeof step.value === 'string') {
       if (step.value === unchangedFrom) return null;
-      onChanged?.();
+      if (!notified) onChanged?.();
+      notified = true;
     }
     if (performance.now() - sliceStart < SLICE_MS) continue;
     await yieldForPaint();
     signal?.throwIfAborted();
+    const nextRevision = readGeometryRevision?.();
+    if (nextRevision !== revision) {
+      steps = collectSteps(source, visibility);
+      revision = nextRevision;
+    }
     sliceStart = performance.now();
   }
 }
@@ -147,11 +158,7 @@ function* collectSteps(
   let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
   const fingerprint = new PhotorealSignature();
 
-  // The renderer exposes a synchronous visitor. Snapshot references before
-  // yielding so a scene edit cannot change the membership during this scan.
-  const snapshot: MeshData[] = [];
-  source.forEachMeshData((md) => snapshot.push(md));
-  for (const md of snapshot) {
+  for (const md of source.iterateMeshData()) {
     yield;
     if (!isPhotorealVisible(md, visibility)) continue;
     if (!hasUsableGeometry(md)) { skippedPieces++; continue; }
@@ -207,22 +214,30 @@ function* collectSteps(
         const dy = (md.origin?.[1] ?? 0) - anchor[1];
         const dz = (md.origin?.[2] ?? 0) - anchor[2];
         const src = md.positions;
-        for (let k = 0; k < src.length; k += 3) {
-          const x = src[k] + dx, y = src[k + 1] + dy, z = src[k + 2] + dz;
-          positions[v * 3 + k] = x;
-          positions[v * 3 + k + 1] = y;
-          positions[v * 3 + k + 2] = z;
-          if (x < bx0) bx0 = x;
-          if (x > bx1) bx1 = x;
-          if (y < by0) by0 = y;
-          if (y > by1) by1 = y;
-          if (z < bz0) bz0 = z;
-          if (z > bz1) bz1 = z;
+        for (let start = 0; start < src.length; start += COPY_WORDS_PER_STEP) {
+          const end = Math.min(start + COPY_WORDS_PER_STEP, src.length);
+          for (let k = start; k < end; k += 3) {
+            const x = src[k] + dx, y = src[k + 1] + dy, z = src[k + 2] + dz;
+            positions[v * 3 + k] = x;
+            positions[v * 3 + k + 1] = y;
+            positions[v * 3 + k + 2] = z;
+            if (x < bx0) bx0 = x;
+            if (x > bx1) bx1 = x;
+            if (y < by0) by0 = y;
+            if (y > by1) by1 = y;
+            if (z < bz0) bz0 = z;
+            if (z > bz1) bz1 = z;
+          }
+          normals.set(md.normals.subarray(start, end), v * 3 + start);
+          if (end < src.length) yield;
         }
-        normals.set(md.normals, v * 3);
         const base = v;
         const idx = md.indices;
-        for (let k = 0; k < idx.length; k++) indices[i + k] = idx[k] + base;
+        for (let start = 0; start < idx.length; start += COPY_WORDS_PER_STEP) {
+          const end = Math.min(start + COPY_WORDS_PER_STEP, idx.length);
+          for (let k = start; k < end; k++) indices[i + k] = idx[k] + base;
+          if (end < idx.length) yield;
+        }
         v += src.length / 3;
         i += idx.length;
         yield;

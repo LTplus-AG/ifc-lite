@@ -2,31 +2,18 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/**
- * Path-traced Render mode session (#12386, spike).
- *
- * Loaded lazily (it pulls in MuTracer). Owns one MuTracer engine drawing into
- * an overlay canvas stacked on the viewer canvas. The raster renderer keeps
- * navigation: while the camera moves, tracing is paused and the overlay is
- * hidden; once it settles, MuTracer accumulates and only its denoised final
- * image fades in over the raster frame (never progressive grain).
- *
- * The engine gets its own GPUDevice by default; `shareDevice` tries the
- * viewer's first (see `photoreal-engine.ts` for why that is not the default yet).
- */
-
-import { Camera, type Engine, EnvironmentLight, ProceduralSky, RenderLoop, type Scene } from '@meimu/mutracer';
+/** Render mode leaves navigation and overlay ownership on the viewer thread. */
 import type { RenderOptions } from '@ifc-lite/renderer';
 import { collectPhotorealSceneAsync, type PhotorealSceneData } from './photoreal-scene.js';
 import { clearColorCss, coverRasterCanvas, createPhotorealOverlay } from './photoreal-overlay.js';
-import { readViewerCamera, ViewerCameraSync } from './photoreal-camera.js';
+import { readViewerCamera, type ViewerCameraSnapshot } from './photoreal-camera.js';
 import {
   PhotorealBlockedError, photorealBlocker, photorealContentKey, type PhotorealBlocker,
 } from './photoreal-watch.js';
 import type { PhotorealSessionOptions, PhotorealStats } from './photoreal-types.js';
-import { photorealMeshes } from './photoreal-meshes.js';
-import { createPhotorealEngine } from './photoreal-engine.js';
-import { mapSunToSky, rotationYMatrix } from './photoreal-sun.js';
+import { PhotorealWorkerClient } from './photoreal-worker-client.js';
+import { mapSunToSky } from './photoreal-sun.js';
+import type { PhotorealWorkerUpdate } from './photoreal-worker-protocol.js';
 
 export type { PhotorealSessionOptions, PhotorealStats } from './photoreal-types.js';
 
@@ -41,21 +28,22 @@ const SETTLE_MS = 200;
 const DEFAULT_MAX_SAMPLES = 64;
 
 export class PhotorealSession {
-  private engine: Engine | null = null;
-  private loop: RenderLoop | null = null;
+  private worker: PhotorealWorkerClient | null = null;
+  private running = false;
+  private traceKey = '';
+  private traceRevision = 0;
   private overlay: HTMLCanvasElement | null = null;
   private resizeObserver: ResizeObserver | null = null;
   private disposed = false;
-  private sky: ProceduralSky | null = null;
-  private skyLight: EnvironmentLight | null = null;
+  private sun = mapSunToSky(DEFAULT_SUN);
   private lastSunKey = '';
   private skyKey = ''; // the sky actually traced (after clamping)
-  private sizeKey = ''; // the traced pixel size
+  private width = 1;
+  private height = 1;
   private watchFrame = 0;
   private uncoverRaster: (() => void) | null = null;
   private contentKey = '';
   private invalidated = false;
-  private sync: ViewerCameraSync | null = null;
   private rebuilding = false;
   private rebuildTimer: ReturnType<typeof setTimeout> | null = null;
   private rebuildAbort: AbortController | null = null;
@@ -69,7 +57,8 @@ export class PhotorealSession {
   private resumedAt = 0;
   private readonly stats: PhotorealStats = {
     status: 'preparing', samples: 0, triangles: 0, groups: 0, pieces: 0,
-    sharedDevice: false, collectMs: 0, firstSampleMs: null, settleToSmoothMs: null, paused: false, sunClamped: false,
+    backend: 'worker', sharedDevice: false, completedScans: 0, sceneRevision: 0, presentedSceneRevision: 0,
+    collectMs: 0, firstSampleMs: null, settleToSmoothMs: null, paused: false, sunClamped: false,
   };
 
   constructor(private readonly options: PhotorealSessionOptions) {}
@@ -92,101 +81,129 @@ export class PhotorealSession {
     const visibility = { hiddenIds: frame.hiddenIds, isolatedIds: frame.isolatedIds };
     let scene: PhotorealSceneData | null;
     try {
-      scene = await collectPhotorealSceneAsync(sceneSource, visibility, { signal: this.abort.signal });
+      scene = await collectPhotorealSceneAsync(sceneSource, visibility, { signal: this.abort.signal, readGeometryRevision: () => this.geometryEvents });
     } catch (error) {
       if (this.disposed) return; // stopped while collecting: not a failure
       throw error;
     }
     if (this.disposed) return;
     if (!scene || scene.pieces === 0) throw new PhotorealBlockedError('empty');
-    // From the walk, before the copies: edits during the copy re-check against it.
-    this.signature = scene.signature;
-    this.stats.collectMs = performance.now() - startedAt;
-    this.stats.triangles = scene.triangles;
-    this.stats.groups = scene.groups.length;
-    this.stats.pieces = scene.pieces;
+    const collectMs = performance.now() - startedAt;
+    const worker = new PhotorealWorkerClient(
+      overlay, this.options.maxSamples ?? DEFAULT_MAX_SAMPLES,
+      (event) => this.onWorkerUpdate(event, startedAt),
+      (error) => this.options.onError?.(error),
+    );
+    this.worker = worker;
+    try {
+      await worker.ready;
+    } catch (error) {
+      if (this.disposed) return; // stopped while the worker initialized
+      throw error;
+    }
+    if (this.disposed) return;
 
-    const { engine, shared } = await createPhotorealEngine(overlay, this.options.shareDevice ? renderer.getGPUDevice() : null);
-    if (this.disposed) { engine.dispose(); return; }
-    this.stats.sharedDevice = shared;
-    this.engine = engine;
-    engine.bvhBuilder = 'tinybvh';
-    engine.scene = this.buildScene(scene);
-    const camera = new Camera({ projection: 'perspective', fov: 45, near: 0.05, far: 100_000 });
-    engine.camera = camera;
+    this.setScene(worker, scene, collectMs);
+    this.stats.completedScans++;
     this.applySun(this.options.renderOptions());
-
-    const sync = new ViewerCameraSync(engine, renderer, scene.anchor, camera, scene.bounds);
-    this.sync = sync;
-    const loop = new RenderLoop(engine, {
-      sync,
-      preview: false,
-      final: {
-        maxSamples: this.options.maxSamples ?? DEFAULT_MAX_SAMPLES,
-        bounces: 5,
-        denoiser: { type: 'oidn' },
-      },
-    });
-    this.loop = loop;
-    loop.on('status', ({ status }) => {
-      this.stats.status = status;
-      if (status === 'error') {
-        this.emit();
-        this.options.onError?.(loop.lastError ?? engine.lastError ?? new Error('Render mode stopped: tracing failed'));
-        return;
-      }
-      // Only a denoised, complete image is ever shown: no progressive grain.
-      if (status === 'finished' && !this.stats.paused && this.overlay) {
-        this.presentedKey = this.imageKey();
-        this.showOverlay();
-        this.stats.settleToSmoothMs = performance.now() - this.resumedAt;
-      }
-      this.emit();
-    });
-    loop.on('sample', ({ samples }) => {
-      this.stats.samples = samples;
-      if (this.stats.firstSampleMs === null) this.stats.firstSampleMs = performance.now() - startedAt;
-      this.emit();
-    });
     this.resize();
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(host);
-    this.lastCameraKey = readViewerCamera(renderer).key;
-    this.resumedAt = performance.now();
-    loop.start();
+    host.ownerDocument.addEventListener('visibilitychange', () => {
+      if (host.ownerDocument.hidden) {
+        this.pauseTracing();
+        this.hideOverlay();
+      }
+    }, { signal: this.abort.signal });
+    const camera = readViewerCamera(renderer);
+    this.lastCameraKey = camera.key;
+    if (this.checkInvalidated()) return;
+    this.syncTracing(camera);
     this.watchCamera();
   }
 
-  /**
-   * Navigation owns the GPU. The moment the viewer camera changes, tracing
-   * stops (in-flight tiles finish, nothing new is queued) and the overlay
-   * hides, so the raster renderer runs alone at full frame rate. After
-   * SETTLE_MS without change, the loop resumes from the new camera.
-   */
+  private setScene(worker: PhotorealWorkerClient, scene: PhotorealSceneData, collectMs: number): void {
+    worker.setScene(scene);
+    this.signature = scene.signature;
+    this.stats.collectMs = collectMs;
+    this.stats.triangles = scene.triangles;
+    this.stats.groups = scene.groups.length;
+    this.stats.pieces = scene.pieces;
+    this.stats.sceneRevision++;
+  }
+
+  private onWorkerUpdate(event: PhotorealWorkerUpdate, startedAt: number): void {
+    if (this.disposed || event.revision !== this.traceRevision || this.traceKey !== this.imageKey()) return;
+    if (event.type === 'sample') {
+      this.stats.samples = event.samples;
+      this.stats.firstSampleMs ??= performance.now() - startedAt;
+    } else {
+      this.stats.status = event.status;
+      if (event.status === 'finished') {
+        this.presentedKey = this.traceKey;
+        if (this.running && !this.stats.paused && !this.overlay?.ownerDocument.hidden) {
+          this.showOverlay();
+          this.stats.settleToSmoothMs = performance.now() - this.resumedAt;
+        }
+      } else if (this.presentedKey) {
+        this.presentedKey = '';
+        this.hideOverlay();
+      }
+    }
+    this.emit();
+  }
+
+  /** Pause as soon as the camera moves and let the viewer own the GPU. */
   private watchCamera(): void {
     const tick = (now: number) => {
-      if (this.disposed || !this.loop) return;
-      if (this.checkInvalidated()) return;
-      const key = readViewerCamera(this.options.renderer).key;
-      if (key !== this.lastCameraKey) {
-        this.lastCameraKey = key;
+      if (this.disposed || !this.worker || this.checkInvalidated()) return;
+      const camera = readViewerCamera(this.options.renderer);
+      if (camera.key !== this.lastCameraKey) {
+        this.lastCameraKey = camera.key;
         this.lastMoveAt = now;
         if (!this.stats.paused) {
-          this.loop.stop();
+          this.pauseTracing();
           this.stats.paused = true;
           this.hideOverlay();
           this.emit();
         }
       } else if (this.stats.paused && !this.rebuilding && now - this.lastMoveAt >= SETTLE_MS) {
         this.stats.paused = false;
-        this.resumedAt = now;
-        this.loop.start();
-        this.reshowIfCurrent();
         this.emit();
       }
+      this.syncTracing(camera);
       this.watchFrame = requestAnimationFrame(tick);
     };
     this.watchFrame = requestAnimationFrame(tick);
+  }
+
+  private pauseTracing(): void {
+    if (!this.running) return;
+    this.running = false;
+    this.worker?.pause();
+  }
+
+  private syncTracing(camera: ViewerCameraSnapshot): void {
+    const worker = this.worker;
+    if (!worker || this.invalidated || this.stats.paused || this.rebuilding || this.overlay?.ownerDocument.hidden) return;
+    const key = this.imageKey();
+    if (key === this.traceKey && this.running) return;
+    if (key !== this.traceKey) {
+      this.traceKey = key;
+      this.traceRevision++;
+      this.stats.status = 'preparing';
+      this.stats.samples = 0;
+      this.presentedKey = '';
+      this.hideOverlay();
+    } else if (this.presentedKey === key) {
+      // A move can settle back at the exact same camera before the worker
+      // received any different view. Its already completed canvas is valid.
+      this.showOverlay();
+    }
+    this.running = true;
+    this.resumedAt = performance.now();
+    worker.run({ revision: this.traceRevision, camera, sun: this.sun, width: this.width, height: this.height });
+    this.emit();
   }
 
   /**
@@ -225,7 +242,7 @@ export class PhotorealSession {
 
   private invalidate(reason: PhotorealBlocker): void {
     this.invalidated = true;
-    this.loop?.stop();
+    this.pauseTracing();
     this.hideOverlay();
     this.options.onInvalidated?.(reason);
   }
@@ -250,7 +267,9 @@ export class PhotorealSession {
     this.rebuildAbort = controller;
     const frame = this.options.renderOptions();
     const startedAt = performance.now();
-    const stale = () => this.disposed || controller.signal.aborted || !this.engine || !this.loop || !this.sync;
+    const worker = this.worker;
+    if (!worker) return;
+    const stale = () => this.disposed || controller.signal.aborted || this.worker !== worker;
     try {
       // A geometry event that changed nothing visible (GPU paging, a count
       // replay, a type Render excludes) ends after the walk: no copies, no BVH.
@@ -258,8 +277,8 @@ export class PhotorealSession {
         hiddenIds: frame.hiddenIds, isolatedIds: frame.isolatedIds,
       }, {
         signal: AbortSignal.any([this.abort.signal, controller.signal]),
-        unchangedFrom: this.signature,
-        onChanged: () => { this.loop?.stop(); this.hideOverlay(); },
+        unchangedFrom: this.signature, readGeometryRevision: () => this.geometryEvents,
+        onChanged: () => { this.pauseTracing(); this.hideOverlay(); },
       });
       if (stale()) return;
       if (data) {
@@ -267,13 +286,7 @@ export class PhotorealSession {
           this.invalidate('empty');
           return;
         }
-        this.stats.collectMs = performance.now() - startedAt;
-        this.stats.triangles = data.triangles;
-        this.stats.groups = data.groups.length;
-        this.stats.pieces = data.pieces;
-        this.engine!.scene = this.buildScene(data);
-        this.sync!.setAnchor(data.anchor, data.bounds);
-        this.signature = data.signature;
+        this.setScene(worker, data, performance.now() - startedAt);
       }
     } catch (error) {
       if (stale()) return; // superseded by a newer edit, or disposed
@@ -281,40 +294,22 @@ export class PhotorealSession {
       this.options.onError?.(error instanceof Error ? error : new Error(String(error)));
       return;
     }
-    this.finishRebuild(controller);
-  }
-
-  private finishRebuild(controller: AbortController): void {
-    if (this.rebuildAbort !== controller || !this.loop) return;
+    this.stats.completedScans++;
     this.rebuilding = false;
     this.rebuildAbort = null;
-    this.resumedAt = performance.now();
-    if (!this.stats.paused) {
-      this.loop.start();
-      this.reshowIfCurrent();
-    }
     this.emit();
-  }
-
-  /**
-   * MuTracer emits no status event when nothing changed since its last
-   * finished image (the camera settled back where it was, a rebuild was a
-   * no-op), so the overlay would stay hidden: show that image again.
-   */
-  private reshowIfCurrent(): void {
-    if (this.loop?.status === 'finished' && this.presentedKey === this.imageKey()) this.showOverlay();
   }
 
   /** Everything the traced image depends on: equal keys mean the canvas still shows this view. */
   private imageKey(): string {
-    return `${this.lastCameraKey}|${this.signature}|${this.skyKey}|${this.sizeKey}`;
+    return `${this.lastCameraKey}|${this.stats.sceneRevision}|${this.skyKey}|${this.width}x${this.height}`;
   }
 
   /** Re-read the sun from the viewer's environment; cheap when unchanged. */
   refreshEnvironment(): void {
     const frame = this.options.renderOptions();
     if (this.uncoverRaster && this.overlay) this.overlay.style.backgroundColor = clearColorCss(frame.clearColor);
-    if (this.engine) this.applySun(frame);
+    this.applySun(frame);
   }
 
   dispose(): void {
@@ -325,10 +320,9 @@ export class PhotorealSession {
     if (this.watchFrame) cancelAnimationFrame(this.watchFrame);
     this.hideOverlay();
     this.resizeObserver?.disconnect();
-    this.loop?.dispose();
-    this.engine?.dispose();
+    this.worker?.dispose();
     this.overlay?.remove();
-    this.loop = null; this.engine = null; this.overlay = null;
+    this.worker = null; this.overlay = null;
   }
 
   private emit(): void { this.options.onStats?.(this.getStats()); }
@@ -344,6 +338,7 @@ export class PhotorealSession {
     if (!this.overlay) return;
     this.overlay.style.backgroundColor = clearColorCss(this.options.renderOptions().clearColor);
     this.overlay.style.opacity = '1';
+    this.stats.presentedSceneRevision = this.stats.sceneRevision;
     this.uncoverRaster ??= coverRasterCanvas(this.options.renderer.getCanvas());
   }
 
@@ -353,19 +348,7 @@ export class PhotorealSession {
     this.uncoverRaster = null;
   }
 
-  private buildScene(data: PhotorealSceneData): Scene {
-    const meshes = photorealMeshes(data);
-    // Kept across rebuilds: the sky and its sun orientation do not depend on geometry.
-    this.sky ??= new ProceduralSky({ resolution: [2048, 1024] });
-    this.skyLight ??= new EnvironmentLight({ map: this.sky });
-    // Transparent where no geometry is hit: the viewer's own background (and
-    // its UI-chosen clear colour) shows through the overlay instead of the
-    // sky's below-horizon ground, which reads as a muddy brown from above.
-    return { meshes, lights: [this.skyLight], background: [0, 0, 0, 0] };
-  }
-
   private applySun(frame: RenderOptions): void {
-    if (!this.sky || !this.skyLight || !this.engine) return;
     const sun = (frame.environment?.sunDirection as Vec3 | undefined) ?? DEFAULT_SUN;
     const key = sun.map((n) => n.toFixed(4)).join(',');
     if (key === this.lastSunKey) return;
@@ -377,24 +360,19 @@ export class PhotorealSession {
     const skyKey = `${mapping.time.toFixed(6)},${mapping.rotationY.toFixed(6)}`;
     if (skyKey === this.skyKey) return;
     this.skyKey = skyKey;
-    this.sky.time = mapping.time;
-    this.skyLight.transform = rotationYMatrix(mapping.rotationY);
+    this.sun = mapping;
     this.hideOverlay();
     this.resumedAt = performance.now();
   }
 
   private resize(): void {
-    const engine = this.engine;
     const host = this.options.renderer.getCanvas();
-    if (!engine) return;
     const ratio = Math.min(globalThis.devicePixelRatio || 1, 2);
     const width = Math.max(1, Math.round(host.clientWidth * ratio));
     const height = Math.max(1, Math.round(host.clientHeight * ratio));
-    const sizeKey = `${width}x${height}`;
-    if (sizeKey === this.sizeKey) return; // a sub-pixel layout change: same image
-    this.sizeKey = sizeKey;
-    engine.display.setSize(width, height);
+    if (width === this.width && height === this.height) return;
+    this.width = width;
+    this.height = height;
     this.hideOverlay();
-    this.resumedAt = performance.now();
   }
 }

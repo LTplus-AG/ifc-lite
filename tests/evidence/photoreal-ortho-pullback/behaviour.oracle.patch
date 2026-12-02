@@ -8,4 +8,4 @@
 +  return nearest < near ? near - nearest + radius * 0.05 + 1 : 0;
  }
  
- type CameraVector = ReturnType<ReturnType<Renderer['getCamera']>['getPosition']>;
+ type CameraVector = { x: number; y: number; z: number };

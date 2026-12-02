@@ -13,7 +13,15 @@ export interface PhotorealStats {
   triangles: number;
   groups: number;
   pieces: number;
-  sharedDevice: boolean;
+  backend: 'worker';
+  /** Render uses a worker-owned device. Retained for existing diagnostic consumers. */
+  sharedDevice: false;
+  /** Accepted initial and rebuild scans, including unchanged scans. */
+  completedScans: number;
+  /** Geometry sent to the worker. Starts at one for the initial scene. */
+  sceneRevision: number;
+  /** Last completed scene actually revealed in the viewer. Zero until first image. */
+  presentedSceneRevision: number;
   collectMs: number;
   firstSampleMs: number | null;
   /** Last settle → denoised image on screen, ms. */
@@ -28,8 +36,6 @@ export interface PhotorealSessionOptions {
   /** The viewer's frame options (visibility, environment), read on each sync. */
   renderOptions: () => RenderOptions;
   maxSamples?: number;
-  /** Try the viewer's own GPUDevice first (see `createEngine`). Default false. */
-  shareDevice?: boolean;
   onStats?: (stats: PhotorealStats) => void;
   /**
    * The viewer now shows something Render mode cannot reproduce (a section, a

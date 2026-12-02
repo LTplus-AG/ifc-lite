@@ -8,7 +8,7 @@
  * georeferenced models.
  */
 
-import { Sync, type Camera, type Engine } from '@meimu/mutracer';
+import type { Camera } from '@meimu/mutracer';
 import type { Renderer } from '@ifc-lite/renderer';
 
 type Vec3 = [number, number, number];
@@ -30,8 +30,8 @@ export function orthoPullback(position: Vec3, forward: Vec3, bounds: Bounds, nea
   return nearest < near ? near - nearest + radius * 0.05 + 1 : 0;
 }
 
-type CameraVector = ReturnType<ReturnType<Renderer['getCamera']>['getPosition']>;
-interface ViewerCameraSnapshot {
+type CameraVector = { x: number; y: number; z: number };
+export interface ViewerCameraSnapshot {
   key: string;
   p: CameraVector;
   t: CameraVector;
@@ -42,10 +42,12 @@ interface ViewerCameraSnapshot {
   aspect: number;
 }
 
+const vectorSnapshot = ({ x, y, z }: CameraVector): CameraVector => ({ x, y, z });
+
 /** Viewer camera as a comparable key plus the values MuTracer needs. */
 export function readViewerCamera(renderer: Renderer): ViewerCameraSnapshot {
   const cam = renderer.getCamera();
-  const p = cam.getPosition(), t = cam.getTarget(), u = cam.getUp();
+  const p = vectorSnapshot(cam.getPosition()), t = vectorSnapshot(cam.getTarget()), u = vectorSnapshot(cam.getUp());
   const fovDeg = (cam.getFOV() * 180) / Math.PI;
   const orthographic = cam.getProjectionMode() === 'orthographic';
   const orthoSize = cam.getOrthoSize();
@@ -55,55 +57,34 @@ export function readViewerCamera(renderer: Renderer): ViewerCameraSnapshot {
   return { key, p, t, u, fovDeg, orthographic, orthoSize, aspect };
 }
 
-/** Copies the viewer camera into MuTracer on each loop tick. */
-export class ViewerCameraSync extends Sync {
-  private last = '';
-  constructor(
-    engine: Engine,
-    private readonly renderer: Renderer,
-    private anchor: Vec3,
-    private readonly camera: Camera,
-    private bounds: Bounds = null,
-  ) {
-    super(engine);
+/** Apply a structured-cloneable camera snapshot against the current scene anchor. */
+export function applyViewerCamera(
+  { p, t, u, fovDeg, orthographic, orthoSize, aspect }: ViewerCameraSnapshot,
+  anchor: Vec3,
+  bounds: Bounds,
+  camera: Camera,
+): void {
+  camera.projection = orthographic ? 'orthographic' : 'perspective';
+  if (orthographic) {
+    // The viewer's ortho size is the view's half-height in metres.
+    camera.top = orthoSize;
+    camera.bottom = -orthoSize;
+    camera.right = orthoSize * aspect;
+    camera.left = -orthoSize * aspect;
   }
-
-  /** A re-collected scene has its own anchor; re-sync the camera against it. */
-  setAnchor(anchor: Vec3, bounds: Bounds = null): void {
-    this.anchor = anchor;
-    this.bounds = bounds;
-    this.last = '';
-  }
-
-  update(): void {
-    const { key, p, t, u, fovDeg, orthographic, orthoSize, aspect } = readViewerCamera(this.renderer);
-    if (key === this.last) return;
-    this.last = key;
-    const a = this.anchor;
-    const camera = this.camera;
-    if (orthographic) {
-      // The viewer's ortho size is the view's half-height in metres.
-      camera.projection = 'orthographic';
-      camera.top = orthoSize;
-      camera.bottom = -orthoSize;
-      camera.right = orthoSize * aspect;
-      camera.left = -orthoSize * aspect;
-    } else {
-      camera.projection = 'perspective';
+  camera.fov = fovDeg;
+  const [ax, ay, az] = anchor;
+  let position: Vec3 = [p.x - ax, p.y - ay, p.z - az];
+  const target: Vec3 = [t.x - ax, t.y - ay, t.z - az];
+  if (orthographic) {
+    const dx = target[0] - position[0], dy = target[1] - position[1], dz = target[2] - position[2];
+    const len = Math.hypot(dx, dy, dz);
+    if (len > 1e-9) {
+      const f: Vec3 = [dx / len, dy / len, dz / len];
+      const back = orthoPullback(position, f, bounds, camera.near);
+      position = [position[0] - f[0] * back, position[1] - f[1] * back, position[2] - f[2] * back];
     }
-    this.camera.fov = fovDeg;
-    let position: Vec3 = [p.x - a[0], p.y - a[1], p.z - a[2]];
-    const target: Vec3 = [t.x - a[0], t.y - a[1], t.z - a[2]];
-    if (orthographic) {
-      const d = [target[0] - position[0], target[1] - position[1], target[2] - position[2]];
-      const len = Math.hypot(d[0], d[1], d[2]);
-      if (len > 1e-9) {
-        const f: Vec3 = [d[0] / len, d[1] / len, d[2] / len];
-        const back = orthoPullback(position, f, this.bounds, this.camera.near);
-        position = [position[0] - f[0] * back, position[1] - f[1] * back, position[2] - f[2] * back];
-      }
-    }
-    this.camera.position = position;
-    this.camera.lookAt(target, [u.x, u.y, u.z]);
   }
+  camera.position = position;
+  camera.lookAt(target, [u.x, u.y, u.z]);
 }

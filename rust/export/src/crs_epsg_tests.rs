@@ -316,3 +316,76 @@ fn inputs_that_gave_a_wrong_code_give_none() {
     let got = crs(["urn:ogc:def:crs:EPSG:2056 (was:21781)", "", "", "EPSG", "2056"]).epsg().unwrap();
     assert_eq!((got.code, got.from_name), (2056, false));
 }
+
+/// The forms #12200 deferred: each resolves, or says why it does not.
+#[test]
+fn forms_deferred_from_12200() {
+    // A UTM zone written only in MapProjection, long or short.
+    for projection in ["Universal Transverse Mercator zone 32N", "universal transverse mercator 32 north", "UTM zone 32N", "UTM 32N"] {
+        let got = crs(["Grid", "", "WGS 84", projection, ""]).epsg().unwrap_or_else(|reason| panic!("{projection}: {reason}"));
+        assert_eq!((got.code, got.source.as_str()), (32632, "MapProjection, MapZone and GeodeticDatum (UTM)"), "{projection}");
+    }
+    assert_eq!(crs(["Grid", "", "ETRS89", "Universal Transverse Mercator zone 33N", ""]).epsg().unwrap().code, 25833);
+    // A lone `S` is still the MGRS band, not the south.
+    assert!(crs(["Grid", "", "WGS 84", "Universal Transverse Mercator zone 33S", ""]).epsg().unwrap_err().contains("hemisphere"));
+    // MapProjection and MapZone naming different zones: two claims, so
+    // neither is picked, and another place does not break the tie.
+    for (projection, zone) in [("UTM zone 33N", "32N"), ("Universal Transverse Mercator zone 32N", "32 south")] {
+        let err = crs(["Grid", "", "WGS 84", projection, zone]).epsg().unwrap_err();
+        assert!(err.contains("conflicting EPSG codes") && err.contains("MapProjection's own zone"), "{projection} / {zone}: {err}");
+        let err = crs(["Grid", "EPSG:32632", "WGS 84", projection, zone]).epsg().unwrap_err();
+        assert!(err.contains("conflicting EPSG codes"), "{projection} / {zone}: {err}");
+    }
+    // A Name code still wins, and reports the projection's zone too.
+    let got = crs(["EPSG:2056", "", "WGS 84", "UTM zone 33N", "32N"]).epsg().unwrap();
+    assert_eq!(got.overruled, ["MapProjection, MapZone and GeodeticDatum (UTM) says EPSG:32632", "MapProjection's own zone and GeodeticDatum (UTM) says EPSG:32633"]);
+    // A projection zone the datum has no code for: no UTM code, and no other
+    // place resolves the CRS past the contradiction; a Name code still does.
+    let err = crs(["Grid", "", "ETRS89", "UTM zone 38N", "32N"]).epsg().unwrap_err();
+    assert!(err.contains("does not state") && err.contains("name different UTM zones"), "{err}");
+    let err = crs(["Grid", "EPSG:25832", "ETRS89", "UTM zone 38N", "32N"]).epsg().unwrap_err();
+    assert!(err.contains("conflicting EPSG codes") && err.contains("name different UTM zones"), "{err}");
+    assert_eq!(crs(["EPSG:25832", "", "ETRS89", "UTM zone 38N", "32N"]).epsg().unwrap().code, 25832);
+    // CodeRabbit (local, #12360): without a usable datum the zones still
+    // contradict, so another place does not resolve past them.
+    for datum in ["", "NAD83(2011)"] {
+        let err = crs(["Grid", "EPSG:32632", datum, "UTM zone 33N", "32N"]).epsg().unwrap_err();
+        assert!(err.contains("name different UTM zones"), "{datum}: {err}");
+    }
+    assert_eq!(crs(["Grid", "EPSG:32632", "", "UTM zone 32N", "32N"]).epsg().unwrap().code, 32632);
+    // ... in either order: MapZone's zone without a code blocks the same way.
+    let err = crs(["Grid", "EPSG:25832", "ETRS89", "UTM zone 32N", "38N"]).epsg().unwrap_err();
+    assert!(err.contains("conflicting EPSG codes") && err.contains("name different UTM zones"), "{err}");
+    // ... while the same zone in both agrees.
+    assert_eq!(crs(["Grid", "", "WGS 84", "UTM zone 32N", "32 north"]).epsg().unwrap().code, 32632);
+
+    // The same top-level WKT identifier given twice is one code.
+    let with = |wkt: &str| CrsDeclaration { name: "Site".to_string(), well_known_text: Some(wkt.to_string()), ..CrsDeclaration::default() };
+    let twice = r#"PROJCRS["CH1903+ / LV95",BASEGEOGCRS["CH1903+",ID["EPSG",4150]],ID["EPSG",2056],ID["EPSG",2056,9]]"#;
+    assert_eq!(with(twice).epsg().unwrap().code, 2056);
+    let wkt1 = r#"PROJCS["x",GEOGCS["y",AUTHORITY["EPSG","4326"]],AUTHORITY["EPSG","32632"],AUTHORITY["EPSG","32632"]]"#;
+    assert_eq!(with(wkt1).epsg().unwrap().code, 32632);
+    // Different ones, in either order, are still refused.
+    for several in [r#"PROJCRS["x",ID["EPSG",2056],ID["EPSG",21781]]"#, r#"PROJCRS["x",ID["EPSG",2056],ID["EPSG",21781],ID["EPSG",2056]]"#] {
+        assert!(with(several).epsg().unwrap_err().contains("several top-level identifiers"), "{several}");
+    }
+
+    // A compound URN after other text in a Name stays unresolved, and says
+    // why: the text may name an earlier CRS, and a Name code wins.
+    for name in ["was urn:ogc:def:crs,crs:EPSG::21781,crs:EPSG::5728", "LV95 urn:ogc:def:crs,crs:EPSG::2056,crs:EPSG::5728"] {
+        let err = crs([name, "", "", "", ""]).epsg().unwrap_err();
+        assert!(err.contains("compound URN after other text"), "{name}: {err}");
+        // A correct MapZone beside it is read, not overruled.
+        let got = crs([name, "", "", "EPSG", "2056"]).epsg().unwrap();
+        assert_eq!((got.code, got.from_name, got.overruled.len()), (2056, false, 0), "{name}");
+    }
+    // Led by another authority, wherever it sits, it says that instead.
+    let err = crs(["x urn:ogc:def:crs,crs:IGNF::LAMB93,crs:EPSG::5720", "", "", "", ""]).epsg().unwrap_err();
+    assert!(err.contains("first (horizontal) component is not an EPSG CRS"), "{err}");
+    // An `EPSG:` prefix is not other text.
+    let err = crs(["EPSG: urn:ogc:def:crs,crs:IGNF::LAMB93,crs:EPSG::5720", "", "", "", ""]).epsg().unwrap_err();
+    assert!(!err.contains("after other text"), "{err}");
+    // `EPSG` run into the URN is not that prefix.
+    let err = crs(["EPSGurn:ogc:def:crs,crs:EPSG::2056,crs:EPSG::5728", "", "", "", ""]).epsg().unwrap_err();
+    assert!(err.contains("after other text"), "{err}");
+}

@@ -5,14 +5,18 @@
 use super::{positive, words, Note};
 
 pub(super) fn is_utm(projection: &str) -> bool {
-    let lower = projection.to_ascii_lowercase();
-    words(projection).any(|w| w == "utm") || lower.contains("universal transverse mercator")
+    words(&utm_spelled_short(projection)).any(|w| w == "utm")
 }
 
-/// `32N`, `32 N`, `Zone 32N`, `UTM zone 32 north`, `60 south`: the zone and
-/// whether it is northern. A lone `S` is not read: it is also the MGRS
-/// latitude band 32-40°N (`33S` is southern Italy), so the south must be
-/// spelled out. `N` is northern either way. Other band letters (`32U`) and a
+/// The text, lower case, with `Universal Transverse Mercator` as `utm`.
+fn utm_spelled_short(text: &str) -> String {
+    text.to_ascii_lowercase().replace("universal transverse mercator", "utm")
+}
+
+/// `32N`, `32 N`, `Zone 32N`, `UTM zone 32 north`, `60 south`, and the same
+/// after `Universal Transverse Mercator`: the zone and whether it is
+/// northern. A lone `S` is not read: it is also the MGRS latitude band
+/// 32-40°N (`33S` is southern Italy), so the south must be spelled out. `N` is northern either way. Other band letters (`32U`) and a
 /// missing hemisphere are not a zone here.
 pub(super) fn utm_zone(text: &str) -> Option<(u32, bool)> {
     // One unsigned zone number, then the hemisphere joined to it or as the
@@ -21,7 +25,8 @@ pub(super) fn utm_zone(text: &str) -> Option<(u32, bool)> {
     if signed_number(text) {
         return None;
     }
-    let tokens: Vec<String> = words(text).filter(|w| w != "utm" && w != "zone").collect();
+    let text = utm_spelled_short(text);
+    let tokens: Vec<String> = words(&text).filter(|w| w != "utm" && w != "zone").collect();
     let (number, hemisphere) = match &tokens[..] {
         [joined] => joined.split_at(joined.find(|c: char| !c.is_ascii_digit()).unwrap_or(joined.len())),
         [number, hemisphere] if number.bytes().all(|b| b.is_ascii_digit()) => (number.as_str(), hemisphere.as_str()),
@@ -115,10 +120,16 @@ const EPSG_NAMES: &[(&str, u32)] = &[
     ("NZGD2000 / New Zealand Transverse Mercator 2000", 2193),  // EPSG:2193 name
 ];
 
+/// A name with its whitespace runs as one space, lower case: how
+/// [`EPSG_NAMES`] are matched.
+pub(super) fn normal(name: &str) -> String {
+    name.split_whitespace().collect::<Vec<_>>().join(" ").to_ascii_lowercase()
+}
+
 /// The code of an EPSG CRS name: one in [`EPSG_NAMES`], or
 /// `<WGS 84|ETRS89|NAD83> / UTM zone <n><N|S>` exactly.
 pub(super) fn named_code(name: &str) -> Option<u32> {
-    let normal = name.split_whitespace().collect::<Vec<_>>().join(" ").to_ascii_lowercase();
+    let normal = normal(name);
     if let Some((_, code)) = EPSG_NAMES.iter().find(|(n, _)| n.eq_ignore_ascii_case(&normal)) {
         return Some(*code);
     }
@@ -142,7 +153,9 @@ pub(super) fn named_code(name: &str) -> Option<u32> {
 /// The EPSG code a WKT CRS gives itself: the `ID["EPSG",n]` (WKT2) or
 /// `AUTHORITY["EPSG","n"]` (WKT1) at its top level, not one of a nested datum
 /// or projection. `Ok(None)` when it has none; a compound or non-projected
-/// CRS is refused, since its own code is not a projected CRS.
+/// CRS is refused, since its own code is not a projected CRS. The same code
+/// given twice (`ID["EPSG",2056]` and `ID["EPSG",2056,9]`) is one code;
+/// different codes are refused.
 pub(super) fn wkt_code(wkt: &str) -> Result<Option<u32>, Note<'static>> {
     let open = wkt.find(['[', '(']).ok_or(Note::WktNotWkt)?;
     let keyword = wkt[..open].trim().to_ascii_uppercase();
@@ -176,6 +189,7 @@ pub(super) fn wkt_code(wkt: &str) -> Result<Option<u32>, Note<'static>> {
             word_start = i + c.len_utf8();
         }
     }
+    codes.dedup();
     match codes[..] {
         [] => Ok(None),
         [code] => Ok(Some(code)),
@@ -189,3 +203,7 @@ fn authority_code(args: &str) -> Option<u32> {
     let authority = parts.next()?;
     authority.eq_ignore_ascii_case("EPSG").then(|| positive(parts.next()?)).flatten()
 }
+
+#[cfg(test)]
+#[path = "crs_epsg_index_tests.rs"]
+mod index_tests;

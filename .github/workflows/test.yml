@@ -843,7 +843,10 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-          cache: pnpm
+          cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
+      - name: Restore pnpm store
+        if: github.ref != 'refs/heads/main'
+        uses: ./.github/actions/restore-pnpm-store
 
       # WASM BUILD CACHE (scripts/ci-wasm-cache.mjs, repo variable
       # CI_WASM_CACHE). `off` (unset, or any other value) is the old flow:
@@ -899,6 +902,7 @@ jobs:
         uses: ./.github/actions/setup-wasm-build
         with:
           cache-prefix: ci-build
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -929,7 +933,7 @@ jobs:
       # from the GitHub Release CDN. Pattern documented in AGENTS.md §9.
       - name: Cache test fixtures
         id: fixtures-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: ./.github/actions/main-cache
         with:
           path: tests/models
           # Namespace cache key separately from `release.yml` (`release-fixtures-…`).
@@ -1199,7 +1203,11 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-          cache: pnpm
+          cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
+      - name: Restore pnpm store
+        if: github.ref != 'refs/heads/main'
+        uses: ./.github/actions/restore-pnpm-store
+
       # The codegen freshness gate regenerates the public Rust IfcType files
       # and applies the same rustfmt finalization used for committed output
       # before byte comparison (#5054). Keep that check in this Node-owned
@@ -1399,7 +1407,10 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-          cache: pnpm
+          cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
+      - name: Restore pnpm store
+        if: github.ref != 'refs/heads/main'
+        uses: ./.github/actions/restore-pnpm-store
       - run: pnpm install --frozen-lockfile
       - name: Download build artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -1442,7 +1453,10 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-          cache: pnpm
+          cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
+      - name: Restore pnpm store
+        if: github.ref != 'refs/heads/main'
+        uses: ./.github/actions/restore-pnpm-store
       - run: pnpm install --frozen-lockfile
       - name: Download build artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -1479,7 +1493,10 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-          cache: pnpm
+          cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
+      - name: Restore pnpm store
+        if: github.ref != 'refs/heads/main'
+        uses: ./.github/actions/restore-pnpm-store
       - run: pnpm install --frozen-lockfile
       # The unused-locals ratchet runs `tsc` per package, and a package resolves
       # its workspace siblings through their built `dist` types — without the
@@ -1583,7 +1600,10 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-          cache: pnpm
+          cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
+      - name: Restore pnpm store
+        if: github.ref != 'refs/heads/main'
+        uses: ./.github/actions/restore-pnpm-store
       - run: pnpm install --frozen-lockfile
       - name: Download build artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -1592,7 +1612,7 @@ jobs:
           path: packages
       - name: Cache test fixtures
         id: fixtures-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: ./.github/actions/main-cache
         with:
           path: tests/models
           key: ci-fixtures-source-v2-${{ runner.os }}-${{ hashFiles('tests/models/manifest.json', 'tests/models/README.md', 'tests/models/.manifest-ignore') }}
@@ -1872,7 +1892,10 @@ jobs:
         if: steps.select.outputs.run == 'true'
         with:
           node-version: 22
-          cache: pnpm
+          cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
+      - name: Restore pnpm store
+        if: github.ref != 'refs/heads/main' && steps.select.outputs.run == 'true'
+        uses: ./.github/actions/restore-pnpm-store
       - if: steps.select.outputs.run == 'true'
         run: pnpm install --frozen-lockfile
       # build-output is kept one day: a re-run of this job alone after that
@@ -1887,7 +1910,7 @@ jobs:
       - name: Cache test fixtures
         if: steps.select.outputs.run == 'true'
         id: fixtures-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: ./.github/actions/main-cache
         with:
           path: tests/models
           key: ci-fixtures-source-v2-${{ runner.os }}-${{ hashFiles('tests/models/manifest.json', 'tests/models/README.md', 'tests/models/.manifest-ignore') }}
@@ -1965,7 +1988,10 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-          cache: pnpm
+          cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
+      - name: Restore pnpm store
+        if: github.ref != 'refs/heads/main'
+        uses: ./.github/actions/restore-pnpm-store
       - run: pnpm install --frozen-lockfile
       - name: Download build artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -1974,7 +2000,7 @@ jobs:
           path: packages
       - name: Cache test fixtures
         id: fixtures-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: ./.github/actions/main-cache
         with:
           path: tests/models
           key: ci-fixtures-source-v2-${{ runner.os }}-${{ hashFiles('tests/models/manifest.json', 'tests/models/README.md', 'tests/models/.manifest-ignore') }}
@@ -2427,7 +2453,10 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-          cache: pnpm
+          cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
+      - name: Restore pnpm store
+        if: github.ref != 'refs/heads/main'
+        uses: ./.github/actions/restore-pnpm-store
       - run: pnpm install --frozen-lockfile
       - name: Download build artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -2436,7 +2465,7 @@ jobs:
           path: packages
       - name: Cache test fixtures
         id: fixtures-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: ./.github/actions/main-cache
         with:
           path: tests/models
           key: ci-fixtures-source-v2-${{ runner.os }}-${{ hashFiles('tests/models/manifest.json', 'tests/models/README.md', 'tests/models/.manifest-ignore') }}
@@ -2598,7 +2627,10 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-          cache: pnpm
+          cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
+      - name: Restore pnpm store
+        if: github.ref != 'refs/heads/main'
+        uses: ./.github/actions/restore-pnpm-store
       - run: pnpm install --frozen-lockfile
       - name: Download build artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -2612,7 +2644,7 @@ jobs:
           path: examples
       - name: Cache test fixtures
         id: fixtures-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: ./.github/actions/main-cache
         with:
           path: tests/models
           key: ci-fixtures-source-v2-${{ runner.os }}-${{ hashFiles('tests/models/manifest.json', 'tests/models/README.md', 'tests/models/.manifest-ignore') }}
@@ -2805,7 +2837,10 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-          cache: pnpm
+          cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
+      - name: Restore pnpm store
+        if: github.ref != 'refs/heads/main'
+        uses: ./.github/actions/restore-pnpm-store
       - name: Check package-source scope
         id: scope
         run: node scripts/ci-node-test-shards.mjs --shadow-preflight
@@ -2826,7 +2861,7 @@ jobs:
       - name: Cache test fixtures
         if: steps.scope.outputs.eligible == 'true'
         id: fixtures-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: ./.github/actions/main-cache
         with:
           path: tests/models
           key: ci-fixtures-source-v2-${{ runner.os }}-${{ hashFiles('tests/models/manifest.json', 'tests/models/README.md', 'tests/models/.manifest-ignore') }}
@@ -2877,7 +2912,10 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-          cache: pnpm
+          cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
+      - name: Restore pnpm store
+        if: github.ref != 'refs/heads/main'
+        uses: ./.github/actions/restore-pnpm-store
       - run: pnpm install --frozen-lockfile
       - name: Download build artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -2924,7 +2962,10 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-          cache: pnpm
+          cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
+      - name: Restore pnpm store
+        if: github.ref != 'refs/heads/main'
+        uses: ./.github/actions/restore-pnpm-store
       - run: pnpm install --frozen-lockfile
       - name: Download build artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -2932,7 +2973,7 @@ jobs:
           name: build-output
           path: packages
       - name: Cache test fixtures
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: ./.github/actions/main-cache
         id: fixtures-cache
         with:
           path: tests/models
@@ -3106,7 +3147,11 @@ jobs:
         timeout-minutes: 2
         with:
           node-version: 22
-          cache: pnpm
+          cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
+      - name: Restore pnpm store
+        if: github.ref != 'refs/heads/main' && steps.plan.outputs.run == 'true'
+        timeout-minutes: 2
+        uses: ./.github/actions/restore-pnpm-store
       - if: steps.plan.outputs.run == 'true'
         timeout-minutes: 4
         run: pnpm install --frozen-lockfile
@@ -3120,7 +3165,7 @@ jobs:
       - name: Cache test fixtures
         if: steps.plan.outputs.run == 'true'
         timeout-minutes: 2
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: ./.github/actions/main-cache
         id: fixtures-cache
         with:
           path: tests/models
@@ -3282,10 +3327,10 @@ jobs:
           # #7573 vs 5m45s warm. A new prefix lets main seed it once.
           prefix-key: ci-rust-o1-lt
           shared-key: main
-          save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'merge_group' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Cache test fixtures
         id: fixtures-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: ./.github/actions/main-cache
         with:
           path: tests/models
           key: ci-fixtures-source-v2-${{ runner.os }}-${{ hashFiles('tests/models/manifest.json', 'tests/models/README.md', 'tests/models/.manifest-ignore') }}
@@ -3498,6 +3543,8 @@ jobs:
         id: retained_cache
         with:
           cache-prefix: rust-retained-runtime-${{ matrix.leg }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
       # Hosted Ubuntu images ship a matched chromedriver; the runner image has
       # only Chrome. Fetch the Chrome-for-Testing driver for the EXACT installed
       # Chrome build once onto the runner volume.
@@ -3634,10 +3681,10 @@ jobs:
         with:
           prefix-key: ci-rust-full
           shared-key: main
-          save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'merge_group' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Cache test fixtures
         id: fixtures-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: ./.github/actions/main-cache
         with:
           path: tests/models
           key: ci-fixtures-source-v2-${{ runner.os }}-${{ hashFiles('tests/models/manifest.json', 'tests/models/README.md', 'tests/models/.manifest-ignore') }}
@@ -3836,10 +3883,10 @@ jobs:
         with:
           prefix-key: ci-rust-census
           shared-key: main
-          save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'merge_group' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Cache test fixtures
         id: fixtures-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: ./.github/actions/main-cache
         with:
           path: tests/models
           key: ci-fixtures-source-v2-${{ runner.os }}-${{ hashFiles('tests/models/manifest.json', 'tests/models/README.md', 'tests/models/.manifest-ignore') }}
@@ -3978,10 +4025,10 @@ jobs:
         with:
           prefix-key: ci-rust-csg-gates-${{ matrix.gate }}
           shared-key: main
-          save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'merge_group' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Cache test fixtures
         id: fixtures-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: ./.github/actions/main-cache
         with:
           path: tests/models
           key: ci-fixtures-source-v2-${{ runner.os }}-${{ hashFiles('tests/models/manifest.json', 'tests/models/README.md', 'tests/models/.manifest-ignore') }}
@@ -4054,7 +4101,11 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-          cache: pnpm
+          cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
+      - name: Restore pnpm store
+        if: github.ref != 'refs/heads/main'
+        uses: ./.github/actions/restore-pnpm-store
+
       # The scalar codemod imports the repo's own pinned typescript package;
       # printer output is only byte-stable against that exact version, so the
       # gate resolves it from the lockfile like every other node job.
@@ -4066,7 +4117,7 @@ jobs:
       # The toolchain checkouts and NuGet packages only change when the pins
       # in the generator script change, so key the cache on that file.
       - name: Cache Plato toolchain
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: ./.github/actions/main-cache
         with:
           path: |
             ~/.cache/ifc-lite-plato
@@ -4100,7 +4151,10 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-          cache: pnpm
+          cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
+      - name: Restore pnpm store
+        if: github.ref != 'refs/heads/main'
+        uses: ./.github/actions/restore-pnpm-store
       - run: pnpm install --frozen-lockfile
       - name: Check package READMEs
         run: node scripts/docs/check-package-readmes.mjs
@@ -4206,7 +4260,7 @@ jobs:
         with:
           prefix-key: ci-rust-semver
           shared-key: main
-          save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'merge_group' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # No `pnpm install`: the gate imports only node builtins and repo libs
       # (crates-io, cargo-semver-checks, semver-baseline, rust-major-offset,
@@ -4439,7 +4493,7 @@ jobs:
           prefix-key: ci-native-ir
           shared-key: main
           workspaces: ". -> target/phase-markers"
-          save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'merge_group' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install valgrind
         run: bash -e scripts/perf-ratchet/install-valgrind.sh
       - name: Fetch the FZK-Haus fixture

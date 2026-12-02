@@ -4,7 +4,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Regression harness for scripts/check-lint-ratchets.mjs (#5607, #12212) and
+ * Regression harness for scripts/check-lint-ratchets.mjs (#5607, #12212, #12220) and
  * the comparison under it, scripts/lib/count-ratchet.mjs.
  *
  * Black-box only: the CLI (real oxlint, the per-file baseline, the
@@ -49,7 +49,7 @@ function makeTree(divs) {
   for (const { dir } of TARGETS) mkdirSync(join(root, dir), { recursive: true });
   mkdirSync(join(root, 'scripts'), { recursive: true });
   writeFileSync(join(root, '.oxlintrc.json'), JSON.stringify({
-    plugins: ['jsx-a11y', 'react'], categories: {}, rules: { 'react/exhaustive-deps': 'warn' },
+    plugins: ['jsx-a11y', 'react'], categories: {}, rules: { 'react/exhaustive-deps': 'warn', 'react/set-state-in-effect': 'warn' },
   }));
   writeComponent(root, divs);
   writeViewer(root, 'Panel.tsx', effects(1));
@@ -72,6 +72,9 @@ function effects(n) {
 
 /** A hook whose dependency array omits `a`: one exhaustive-deps warning. */
 const MISSING_DEP = `import { useMemo } from 'react';\nexport function M({ a }: { a: number }) {\n  return useMemo(() => a * 2, []);\n}\n`;
+
+/** An effect that resets state when a prop changes: one set-state-in-effect warning. */
+const RESET_IN_EFFECT = `import { useEffect, useState } from 'react';\nexport function R({ id }: { id: number }) {\n  const [open, setOpen] = useState(false);\n  useEffect(() => {\n    setOpen(false);\n  }, [id]);\n  return open ? id : null;\n}\n`;
 
 function writeViewer(root, rel, source) {
   const path = join(root, 'apps', 'viewer', 'src', rel);
@@ -226,6 +229,26 @@ test('the exhaustive-deps directive this repo uses suppresses the warning', () =
       '  return useMemo', '  // eslint-disable-next-line react-hooks/exhaustive-deps -- fixture\n  return useMemo'));
     const r = run(root);
     assert.equal(r.status, 0, r.stderr);
+  });
+});
+
+test('a new set-state-in-effect warning fails, says how to fix it, and its directive suppresses it (#12220)', () => {
+  withTree(0, (root) => {
+    assert.equal(run(root, '--update', '--allow-raise').status, 0);
+    assert.deepEqual(baselineOf(root, 'set-state-in-effect-baseline.json'), {});
+    const file = join(root, 'apps', 'ui', 'Reset.tsx');
+    writeFileSync(file, RESET_IN_EFFECT);
+    const r = run(root);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /react\(set-state-in-effect\) warnings increased/);
+    assert.match(r.stderr, /apps\/ui\/Reset\.tsx: 1 \(baseline 0, \+1\)/);
+    assert.match(r.stderr, /`key` on the component/);
+    assert.match(r.stderr, /A moved or renamed file keeps its old row/);
+
+    writeFileSync(file, RESET_IN_EFFECT.replace(
+      '    setOpen(false);', '    // eslint-disable-next-line react/set-state-in-effect -- fixture\n    setOpen(false);'));
+    const suppressed = run(root);
+    assert.equal(suppressed.status, 0, suppressed.stderr);
   });
 });
 

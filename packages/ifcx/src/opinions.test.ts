@@ -78,6 +78,16 @@ describe('opinion retention (federated composition)', () => {
     assert.deepEqual(fire.map((o) => ['principal' in o, o.principal]), [[true, ''], [false, undefined], [false, undefined]]);
   });
 
+  it('reads a layer again after its manifest is replaced (#12390)', () => {
+    const data = [{ path: 'wall-1', attributes: { [FIRE]: 'EI 30' } }];
+    const file = makeFile(data, 'alice');
+    const principalOf = () =>
+      composeFederated(stackOf([file]), { retainOpinions: true }).composed.get('wall-1')?.opinions?.get(FIRE)?.[0]?.principal;
+    assert.equal(principalOf(), 'alice');
+    file.header = makeFile(data, 'bob').header;
+    assert.equal(principalOf(), 'bob');
+  });
+
   it('lists disagreements, and not agreements', () => {
     const agrees = makeFile([{ path: 'wall-1', attributes: { [FIRE]: 'EI 60' } }]);
     const { composed } = composeFederated(stackOf([architect, agrees, consultant]), { retainOpinions: true });

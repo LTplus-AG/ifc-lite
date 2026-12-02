@@ -9,7 +9,7 @@ test.use({ viewport: { width: 1280, height: 900 } });
 
 const TAB_BUTTON_COUNTS = [
   ['File', 22], // includes the Cesium ion upload command (#6587), LandXML (terrain) (#7600), Rhino .3dm and CityJSON export
-  ['Home', 7],
+  ['Home', 8], // Walk from point beside Walk (#12224)
   ['View', 26], // Settings moved to the persistent header (#5857); Site context and Surface runoff; Structural group (#10604)
   ['Elements', 18], // includes selected mesh hover outline (#5748) and Presentation layers (#7619)
   ['Analyze', 18], // commands including Linked records (#6643) plus the panel-browser content trigger (#5873)

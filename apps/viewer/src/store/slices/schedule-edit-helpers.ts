@@ -243,12 +243,32 @@ export function resolveSingleModelId(
   return typeof firstKey === 'string' ? firstKey : null;
 }
 
-export function resolveIdOffset(
-  state: { models?: Map<string, { idOffset?: number }> },
-  sourceModelId: string | null,
-): number {
-  if (!sourceModelId) return 0;
-  return state.models?.get(sourceModelId)?.idOffset ?? 0;
+/**
+ * Resolve renderer ids to the schedule source model's local express ids
+ * (#12219). An IfcTask can only reference entities in its own file, so an id
+ * that model does not own (a product of another federated model) is counted in
+ * `skippedForeign`, never translated with the source model's offset. A
+ * schedule with no source yet (purely parsed) falls back to the only model.
+ * With no models loaded (legacy single-store mode) global === express.
+ */
+export function resolveScheduleProducts(
+  state: {
+    scheduleSourceModelId: string | null;
+    models?: Map<string, unknown>;
+    resolveGlobalIdInModel?: (modelId: string, globalId: number) => { expressId: number } | null;
+  },
+  globalIds: readonly number[],
+): { products: Array<{ local: number; global: string }>; skippedForeign: number } {
+  if (!state.models?.size) {
+    return { products: globalIds.map(g => ({ local: g, global: String(g) })), skippedForeign: 0 };
+  }
+  const sourceModelId = state.scheduleSourceModelId ?? resolveSingleModelId(state);
+  const products: Array<{ local: number; global: string }> = [];
+  for (const g of globalIds) {
+    const ref = sourceModelId ? state.resolveGlobalIdInModel?.(sourceModelId, g) : null;
+    if (ref) products.push({ local: ref.expressId, global: String(g) });
+  }
+  return { products, skippedForeign: globalIds.length - products.length };
 }
 
 /**

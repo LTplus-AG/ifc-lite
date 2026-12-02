@@ -21,6 +21,7 @@
       "@ifc-lite/query": ["../../packages/query/src"],
       "@ifc-lite/spatial": ["../../packages/spatial/src"],
       "@ifc-lite/data": ["../../packages/data/src"],
+      "@ifc-lite/data/yield": ["../../packages/data/src/yield"],
       "@ifc-lite/export": ["../../packages/export/src"],
       "@ifc-lite/export/merged-exporter": ["../../packages/export/src/merged-exporter"],
       "@ifc-lite/cache/chunk-inflate-pool": ["../../packages/cache/src/chunk-inflate-pool"],

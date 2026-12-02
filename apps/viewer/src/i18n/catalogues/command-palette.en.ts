@@ -172,6 +172,7 @@ export const commandPaletteEn = {
   // ── Tools ──
   'commandPalette.tool.select.label': 'Select',
   'commandPalette.tool.walk.label': 'Walk',
+  'commandPalette.tool.walkFromPoint.label': 'Walk from a point',
   'commandPalette.tool.reposition.label': 'Reposition models',
   'commandPalette.tool.measure.label': 'Measure',
   'commandPalette.tool.section.label': 'Section',

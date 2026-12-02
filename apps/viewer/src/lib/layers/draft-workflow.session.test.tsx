@@ -23,7 +23,8 @@ import { startWorkflowRun } from '@/lib/flow/run-session';
 import { useIfcFederation } from '@/hooks/useIfcFederation';
 import { useIfcLoader } from '@/hooks/useIfcLoader';
 import { editAtPreflightRead, failPreflightRead, onPreflightRead } from '@/test/preflight-read.js';
-import { dataMutationPermission } from '@/store/mutation-permission';
+import { dataMutationPermission, type MutationDenialReason } from '@/store/mutation-permission';
+import { useMutationDenialReason } from '@/hooks/useMutationDenialReason';
 import { getOrCreateMutationView } from '@/sdk/adapters/mutation-view';
 import { pendingCompositionMutations } from './pending.js';
 import { publishLocalLayerDraft } from './draft-workflow.js';
@@ -154,6 +155,9 @@ async function composedWallWithPendingEdit(): Promise<{ modelId: string; wall: n
   return { modelId, wall };
 }
 
+let denial: MutationDenialReason | null | undefined;
+function DenialProbe(): null { denial = useMutationDenialReason(); return null; }
+
 it('#12340 a viewer draft refuses an edit made while its recomposition runs, instead of dropping it', async (t: TestContext) => {
   const { modelId, wall } = await composedWallWithPendingEdit();
   const seen = editAtPreflightRead(t, modelId, wall);
@@ -193,8 +197,11 @@ it('#12340 a session draft refuses an edit made while its recomposition runs', a
 
 it('#12340 a draft whose recomposition fails releases the edit gate and keeps its edits', async (t: TestContext) => {
   const { modelId } = await composedWallWithPendingEdit();
+  useViewerStore.setState({ editEnabled: true });
+  await act(async () => root!.render(<><Probe /><DenialProbe /></>));
   failPreflightRead(t);
   await act(async () => assert.rejects(publishLocalLayerDraft('viewer', 'fire pass', 'alice', { addIfcxOverlays: hookApi!.addIfcxOverlays }), /re-composition did not load it/));
   assert.ok(dataMutationPermission(useViewerStore.getState(), modelId).allowed, 'a failed publish does not leave edits locked');
+  assert.notEqual(denial, 'layer-publishing', 'a mounted edit control is told the publish ended');
   assert.equal(useViewerStore.getState().undoStacks.get(modelId)?.length, 1, 'the pending edit survives');
 });

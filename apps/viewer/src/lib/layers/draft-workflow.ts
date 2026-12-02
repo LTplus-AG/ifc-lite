@@ -21,7 +21,7 @@ export async function publishLocalLayerDraft(mode: 'viewer' | 'session', intent:
   assertWorkflowOwner(); // again before the layer is written: a workflow may have started during the await
   window.localStorage.setItem('ifc-lite:layer-author', principal);
   // An edit made while the layer recomposes would be in no layer and lost with the scene reset, so edits wait (#12340).
-  return whileLayerPublishes(() => publishCaptured({ mode, host, state, mutations, store, trimmedIntent, principal }));
+  return whileLayerPublishes(useViewerStore, () => publishCaptured({ mode, host, state, mutations, store, trimmedIntent, principal }));
 }
 
 type Captured = { mode: 'viewer' | 'session'; host: Host; state: ViewerState; mutations: Mutation[]; store: BrowserLayerStore; trimmedIntent: string; principal: string };

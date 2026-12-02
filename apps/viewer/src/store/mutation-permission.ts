@@ -33,10 +33,12 @@ export function mutationDenialKey(reason: MutationDenialReason) {
 
 // A layer publish recomposes the stack, a primary load that resets the scene and its pending edits.
 // An edit made meanwhile is in no layer, so edits wait until the publish settles (#12340).
+// The count is kept off the store, which the recomposition resets; an empty update tells
+// subscribed edit controls (useMutationDenialReason) that it moved.
 let layerPublishes = 0;
-export async function whileLayerPublishes<T>(publish: () => Promise<T>): Promise<T> {
-  layerPublishes++;
-  try { return await publish(); } finally { layerPublishes--; }
+export async function whileLayerPublishes<T>(store: { setState: (partial: Partial<ViewerState>) => void }, publish: () => Promise<T>): Promise<T> {
+  layerPublishes++; store.setState({});
+  try { return await publish(); } finally { layerPublishes--; store.setState({}); }
 }
 
 /** One policy for viewer authoring, including direct overlay clients and scripts (#5901). */

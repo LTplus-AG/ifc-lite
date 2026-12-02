@@ -354,3 +354,12 @@ it('#12217 Retry of a failed overlay add re-composes the same stack, not whateve
   assert.match(useViewerStore.getState().error ?? '', /Federated IFCX loading failed/, 'the same recomposition failed again, not "no IFCX model loaded"');
   assert.ok(useViewerStore.getState().lastLoadRetry);
 });
+
+it('#12217 a guarded composition refused by a running workflow offers no Retry that would replay a stale guard', async () => {
+  const { startWorkflowRun } = await import('@/lib/flow/run-session');
+  const run = startWorkflowRun();
+  cleanups.push(() => run.release());
+  await act(async () => assert.rejects(hookApi!.loadFederatedIfcx([ifcxFile('base.ifcx')], () => {}), /workflow is running/));
+  assert.match(useViewerStore.getState().error ?? '', /workflow is running/);
+  assert.equal(useViewerStore.getState().lastLoadRetry, null, 'the guarded caller decides again');
+});

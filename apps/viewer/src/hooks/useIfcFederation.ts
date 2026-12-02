@@ -91,10 +91,10 @@ export function useIfcFederation(
   // A composition is a primary load, which a running workflow refuses. The
   // error card covers fire-and-forget calls; the rejection stops an awaiting
   // caller (a draft publish) from reading the refusal as a load and clearing edits.
-  const refuseWhileWorkflowRuns = (retry: () => Promise<void>): void => {
+  const refuseWhileWorkflowRuns = (retry: (() => Promise<void>) | null): void => {
     if (!isNativeWorkflowBusy()) return;
     const message = 'A workflow is running; wait or cancel it first';
-    reportError(message, 'workflow_busy', retryComposition(retry));
+    reportError(message, 'workflow_busy', retry && retryComposition(retry));
     throw new Error(message);
   };
 
@@ -387,7 +387,7 @@ export function useIfcFederation(
       if (index > 0) overlays.push({ buffer, name: file.name });
     }
 
-    refuseWhileWorkflowRuns(() => loadFederatedIfcx(files, beforePrimaryReset));
+    refuseWhileWorkflowRuns(beforePrimaryReset ? null : () => loadFederatedIfcx(files)); // a guarded caller decides again, as on a guard refusal
     beforePrimaryReset?.();
     // Checked again where loadFile commits to replacing the scene, after its
     // own reads, so it must be a pure check; a refusal there rejects this call

@@ -297,7 +297,7 @@ export function useIfcLoader() {
         if (!initialized && candidate?.sourceFile === file && candidate.loadState === 'pending' && !candidate.geometryResult) updateModel(modelId, { sourceReadRefused: true });
         const message = formatLoadError(error, file.name, 'ifc_model_load');
         if (initialized) updateModel(modelId, { loadState: 'error', loadError: message });
-        if (surfaceStaleDeployment(error)) noteStaleDeploymentLoadFailure(file);
+        if (!options?.ifcxOverlays && surfaceStaleDeployment(error)) noteStaleDeploymentLoadFailure(file); // a composition is not resumed: it gets the card
         else showLoadError(message, classifyLoadError(error, 'ifc_model_load'));
         settleLoadUi();
       },
@@ -2123,7 +2123,7 @@ export function useIfcLoader() {
         loadState: 'error',
         loadError: friendly,
       });
-      if (file && surfaceStaleDeployment(err)) noteStaleDeploymentLoadFailure(file); // resumed after the reload
+      if (file && !options?.ifcxOverlays && surfaceStaleDeployment(err)) noteStaleDeploymentLoadFailure(file); // resumed after the reload; a composition is not, so it gets the card
       else showLoadError(friendly, kind);
       // Flat, and enough to identify the failure WITHOUT a stack: a fetch
       // rejection ("Load failed" / "Failed to fetch") carries no frames of

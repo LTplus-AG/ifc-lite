@@ -3,7 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** Inputs the block editors share (#4940, #5142): the field class, the width picker, the clamped number. */
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { useTranslation } from '@/i18n';
 import { BLOCK_SCALE_MAX, BLOCK_SCALE_MIN, type BlockWidth } from '@/lib/document/types';
 
@@ -51,7 +52,7 @@ export function BlockScaleEditor({ scale, onChange }: { scale: number | undefine
  */
 export function ClampedNumberInput({ value, min, max, placeholder, ariaLabel, allowUndefined, integer, onCommit }: { value: number | undefined; min: number; max: number; placeholder?: string; ariaLabel: string; allowUndefined?: boolean; /** Whole numbers only: a typed 120.5 is committed, and shown, as 121 (the field's own `step`). */ integer?: boolean; onCommit: (value: number | undefined) => void }) {
   const [text, setText] = useState(value === undefined ? '' : String(value));
-  useEffect(() => { setText(value === undefined ? '' : String(value)); }, [value]);
+  if (useChanged([value])) setText(value === undefined ? '' : String(value));
   const commit = (): void => {
     const trimmed = text.trim();
     if (trimmed === '') {

@@ -10,7 +10,8 @@
  * `/` can only be set in the rule-set JSON.
  */
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { useTranslation } from '@/i18n';
 
 function memberPathFromText(text: string): string[] | undefined {
@@ -29,7 +30,7 @@ export function MemberPathInput({
   const shown = (value ?? []).join(' / ');
   const [text, setText] = useState(shown);
   // An outside change (undo, a loaded file) re-seeds the text without remounting, so focus stays.
-  useEffect(() => setText(shown), [shown]);
+  if (useChanged([shown])) setText(shown);
   const commit = () => {
     const next = memberPathFromText(text);
     if ((next ?? []).join('\u0000') !== (value ?? []).join('\u0000')) onChange(next);

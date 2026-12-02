@@ -58,6 +58,8 @@ jobs:
       contents: read
       # Reading the PR, its checks and statuses; adding the label.
       pull-requests: write
+      # The served-window check reads the release PR's label events.
+      issues: read
       checks: read
       statuses: read
     steps:

@@ -296,7 +296,8 @@ test('WIRING: release-pr-cadence.yml runs every 15 minutes and by hand, and call
   assert.equal(step.env.CI_RELEASE_LANE, expr('vars.CI_RELEASE_LANE'));
   assert.equal(step.env.CI_RELEASE_CADENCE, expr('vars.CI_RELEASE_CADENCE'));
   assert.equal(wf.jobs.cadence.permissions['pull-requests'], 'write');
-  assert.equal(wf.jobs.cadence.permissions.issues, undefined, 'labels on a PR need only pull-requests: write');
+  // The served-window check reads the release PR's label events (issues/{n}/events): read-only, never write.
+  assert.equal(wf.jobs.cadence.permissions.issues, 'read');
   // Off: no runner at all on the schedule, and a skipped job is not reported as a scheduled failure.
   assert.equal(wf.jobs.cadence.if, "(vars.CI_RELEASE_CADENCE == 'on' && vars.CI_RELEASE_LANE == 'on') || github.event_name == 'workflow_dispatch'");
   assert.equal(wf.jobs['report-scheduled-failure'].if, "always() && github.event_name == 'schedule' && (needs.cadence.result == 'failure' || needs.cadence.result == 'cancelled')");
@@ -316,4 +317,27 @@ test('WIRING (#12205): no regeneration path runs the cadence script, so none tak
     assert.equal(runs.indexOf('node scripts/ci-release-cadence.mjs --regenerated'), -1, name);
     assert.equal(runs.indexOf('node scripts/ci-release-cadence.mjs --scheduled'), -1, name);
   }
+});
+
+test('ghApiWithRetry retries transient gh errors and rethrows others at once', async () => {
+  const { ghApiWithRetry, isTransientGhError } = await import('./ci-release-cadence.mjs');
+  const failing = (stderr) => Object.assign(new Error('Command failed: gh api'), { stderr });
+  let calls = 0;
+  const slept = [];
+  const flaky = () => { calls++; if (calls < 3) throw failing('gh: Server Error (HTTP 502)'); return 'ok'; };
+  assert.equal(ghApiWithRetry(['x'], flaky, (ms) => slept.push(ms)), 'ok');
+  assert.equal(calls, 3);
+  assert.deepEqual(slept, [2000, 5000]);
+
+  calls = 0;
+  const always = () => { calls++; throw failing('gh: Server Error (HTTP 503)'); };
+  assert.throws(() => ghApiWithRetry(['x'], always, () => {}), /Command failed/);
+  assert.equal(calls, 3);
+
+  calls = 0;
+  const forbidden = () => { calls++; throw failing('gh: Resource not accessible by integration (HTTP 403)'); };
+  assert.throws(() => ghApiWithRetry(['x'], forbidden, () => {}), /Command failed/);
+  assert.equal(calls, 1);
+  assert.equal(isTransientGhError(failing('read tcp: connection reset by peer')), true);
+  assert.equal(isTransientGhError(failing('HTTP 404: Not Found')), false);
 });

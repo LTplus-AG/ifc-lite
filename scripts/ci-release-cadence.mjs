@@ -175,7 +175,31 @@ export function decideScheduled({ lane, cadence, pr, served = null, checkRuns = 
 
 // ------------------------------------------------------------------ the CLI
 
-const ghApi = (args) => execFileSync('gh', ['api', ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+/** True for a gh failure worth retrying: a 5xx answer or a dropped connection. */
+export const isTransientGhError = (error) =>
+  /HTTP 5\d\d|ECONNRESET|ETIMEDOUT|EAI_AGAIN|connection reset|unexpected EOF|i\/o timeout|TLS handshake timeout/i.test(
+    `${error?.stderr ?? ''}\n${error?.message ?? ''}`,
+  );
+
+/**
+ * `gh api`, retried twice (2 s, then 5 s) on transient errors, so one GitHub
+ * hiccup in 96 scheduled runs a day does not file a scheduled-failure report.
+ * The only write is adding a label, which is idempotent.
+ */
+export function ghApiWithRetry(args, exec = execFileSync, sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)) {
+  const delays = [2000, 5000];
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return exec('gh', ['api', ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (error) {
+      if (attempt >= delays.length || !isTransientGhError(error)) throw error;
+      process.stderr.write(`gh api ${args[0]}: transient error, retrying in ${delays[attempt] / 1000} s\n`);
+      sleep(delays[attempt]);
+    }
+  }
+}
+
+const ghApi = (args) => ghApiWithRetry(args);
 const jsonLines = (text) => text.split('\n').filter(Boolean).map((l) => JSON.parse(l));
 
 /** The open release PR in this repository, or null. */

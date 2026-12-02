@@ -20,12 +20,14 @@ import { browserReportSeams } from '@/lib/export/report/generate-report-pdf';
 import { DocumentPanel } from './DocumentPanel';
 import { composeDocument, estimateTextWidth } from '@/lib/document/compose';
 import { documentChartLayout } from '@/lib/document/compose-sizing';
+/** A file of @ifc-lite/brand, resolved through the package's exports. */
+const brandFile = (path: string) => createRequire(import.meta.url).resolve(path);
 
 const today = new Date('2026-10-02T12:00:00Z');
 const lines = Array.from({ length: 100 }, (_, i) => `Evidence line ${String(i + 1).padStart(3, '0')}`).join('\n');
 const base: DocumentSpec = { version: DOCUMENT_VERSION, id: 'bands', name: 'Library document',
   page: { size: 'A4', orientation: 'portrait' }, blocks: [{ kind: 'text', id: 'evidence', style: 'body', text: lines }] };
-const icon = readFileSync(new URL('../../../../public/favicon-16x16-cropped.png', import.meta.url));
+const icon = readFileSync(brandFile('@ifc-lite/brand/mark/mark-16.png'));
 const logo = { dataUrl: `data:image/png;base64,${icon.toString('base64')}`, height: 60 };
 const authored = () => parseDocumentFile(JSON.stringify({ ...base,
   pageHeading: { text: 'Issued for coordination', font: 'times', fontSize: 12, logo, showDate: true, showPageNumbers: true },

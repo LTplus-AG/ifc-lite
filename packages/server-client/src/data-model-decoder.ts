@@ -416,7 +416,6 @@ export async function decodeDataModel(data: ArrayBuffer): Promise<DataModel> {
   const parquet = await ensureParquetInit();
   // apache-arrow's browser export map hides the `.d.ts` from TS5's
   // strict resolver — fall back to `any` for the dynamic import.
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const arrow: any = await import('apache-arrow');
 
   const view = new DataView(data);

@@ -6,9 +6,11 @@
 //! projected mesh triangles, computed by the CityJSON LoD0 footprint code,
 //! with near-collinear vertices within 0.5 mm dropped (convex hull for a
 //! mesh too dense to outline; elements with one are counted in
-//! `Metadata.json`). Void volumes (openings) get none: they cut, not build. WKB Polygon or MultiPolygon, 2D; null for an entity with
-//! no placed mesh, or one whose meshes cannot be exported or project to no area or
-//! only to slivers (counted in `Metadata.json` warnings). `FootprintBbox` is its
+//! `Metadata.json`). Void volumes (openings) get none: they cut, not build.
+//! WKB MultiPolygon, 2D, also for a single part, so the column has one
+//! geometry type; null for an entity with no placed mesh, or one whose
+//! meshes cannot be exported or project to no area or only to slivers
+//! (counted in `Metadata.json` warnings). `FootprintBbox` is its
 //! `{xmin, ymin, xmax, ymax}` covering struct, null exactly when it is.
 //!
 //! Coordinates are map coordinates when the model's `IfcMapConversion`
@@ -180,7 +182,7 @@ impl Footprints {
         let bbox_field = Field::new(BBOX_COLUMN, DataType::Struct(fields.clone()), true);
         let bbox_col = StructArray::new(fields, children, Some(valid));
 
-        let geo = self.geo_metadata(&rows, &boxes);
+        let geo = self.geo_metadata(&boxes);
         Ok((
             vec![
                 (geom_field, Arc::new(geom) as ArrayRef),
@@ -190,23 +192,10 @@ impl Footprints {
         ))
     }
 
-    fn geo_metadata(&self, rows: &[Option<&Vec<Shape>>], boxes: &[Option<[f64; 4]>]) -> String {
-        let mut types: Vec<&str> = rows
-            .iter()
-            .flatten()
-            .map(|s| {
-                if s.len() == 1 {
-                    "Polygon"
-                } else {
-                    "MultiPolygon"
-                }
-            })
-            .collect();
-        types.sort_unstable();
-        types.dedup();
+    fn geo_metadata(&self, boxes: &[Option<[f64; 4]>]) -> String {
         let mut column = json!({
             "encoding": "WKB",
-            "geometry_types": types,
+            "geometry_types": ["MultiPolygon"],
             "crs": Value::Null,
             "covering": { "bbox": {
                 "xmin": [BBOX_COLUMN, "xmin"], "ymin": [BBOX_COLUMN, "ymin"],
@@ -249,8 +238,9 @@ pub(super) fn ogc_valid(rings: &[Vec<[f64; 2]>]) -> Vec<Shape> {
     rings.simplify_shape_custom(FillRule::Positive, OverlayOptions::ogc(), Solver::default())
 }
 
-/// ISO WKB, little endian, 2D: a Polygon for one shape, else a MultiPolygon.
-/// Rings are closed here (the outline's are open).
+/// ISO WKB, little endian, 2D MultiPolygon, also for one shape: a single
+/// geometry type lets GDAL write the column to GeoPackage without
+/// `-nlt PROMOTE_TO_MULTI`. Rings are closed here (the outline's are open).
 pub(super) fn wkb(shapes: &[Shape]) -> Vec<u8> {
     fn polygon(b: &mut Vec<u8>, shape: &Shape) {
         header(b, 3, shape.len());
@@ -268,13 +258,9 @@ pub(super) fn wkb(shapes: &[Shape]) -> Vec<u8> {
         b.extend((count as u32).to_le_bytes());
     }
     let mut b = Vec::new();
-    if let [one] = shapes {
-        polygon(&mut b, one);
-    } else {
-        header(&mut b, 6, shapes.len());
-        for s in shapes {
-            polygon(&mut b, s);
-        }
+    header(&mut b, 6, shapes.len());
+    for s in shapes {
+        polygon(&mut b, s);
     }
     b
 }

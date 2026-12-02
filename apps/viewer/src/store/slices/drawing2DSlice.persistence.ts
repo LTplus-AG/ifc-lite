@@ -226,7 +226,6 @@ function readEntryRaw(modelHash: string): unknown {
     if (!raw) return undefined;
     return JSON.parse(raw);
   } catch (err) {
-    // eslint-disable-next-line no-console
     console.warn(`[drawing2D] failed to read ${keyFor(modelHash)}`, err);
     return undefined;
   }
@@ -241,7 +240,6 @@ function writeEntryRaw(modelHash: string, entry: PersistedDrawing2DEntry): boole
   } catch (err) {
     // Quota exceeded / private mode — markup stays in memory but the
     // warning makes the failure debuggable, matching annotationsSlice.
-    // eslint-disable-next-line no-console
     console.warn(`[drawing2D] failed to persist to ${keyFor(modelHash)}`, err);
     return false;
   }
@@ -293,7 +291,6 @@ export function loadDrawing2DEntry(
   const entry = readEntryRaw(modelHash);
   if (!isValidEntry(entry)) {
     if (entry !== undefined) {
-      // eslint-disable-next-line no-console
       console.warn(`[drawing2D] skipping malformed entry for model ${modelHash}`);
     }
     return null;

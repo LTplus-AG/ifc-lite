@@ -46,7 +46,6 @@ function readLocalStorageOverride(): boolean | null {
     if (v === 'false' || v === '0') return false;
     return null;
   } catch (err) {
-    // eslint-disable-next-line no-console
     console.warn('[collab] failed to read enabled-override from localStorage:', err);
     return null;
   }
@@ -67,7 +66,6 @@ export function setCollabEnabledOverride(enabled: boolean | null): void {
     if (enabled === null) localStorage.removeItem(LS_OVERRIDE_KEY);
     else localStorage.setItem(LS_OVERRIDE_KEY, enabled ? 'true' : 'false');
   } catch (err) {
-    // eslint-disable-next-line no-console
     console.warn('[collab] failed to persist enabled-override to localStorage:', err);
   }
 }
@@ -88,7 +86,6 @@ function readServerUrlOverride(): string | null | undefined {
     const v = localStorage.getItem(LS_SERVER_URL_KEY);
     return v === null ? undefined : normalizeServerUrl(v);
   } catch (err) {
-    // eslint-disable-next-line no-console
     console.warn('[collab] failed to read server-url override from localStorage:', err);
     return undefined;
   }
@@ -102,7 +99,6 @@ export function collabServerUrl(): string | null {
   if (override !== undefined) {
     if (!serverUrlOverrideLogged) {
       serverUrlOverrideLogged = true;
-      // eslint-disable-next-line no-console
       console.info(
         `[collab] server URL overridden via localStorage ${LS_SERVER_URL_KEY}:`,
         override === null ? '(local-only)' : override,

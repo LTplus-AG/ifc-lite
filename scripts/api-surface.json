@@ -197,6 +197,7 @@
     "isPlaceholderSnapshot: function",
     "isValidIfcGuid: function",
     "isValidUuid: function",
+    "namesAuthor: function",
     "orthogonalToCamera: function",
     "parseARGBColor: function",
     "perspectiveToCamera: function",
@@ -5614,11 +5615,21 @@
     "stepString: function",
     "textDecoderAcceptsSab: function",
     "toStepLineWithRegistry: function",
-    "walkPlacementChain: function"
+    "walkPlacementChain: function",
+    "yieldForPaint: function",
+    "yieldToEventLoop: function",
+    "yieldToTask: function",
+    "yieldToTimer: function"
   ],
   "@ifc-lite/data/node": [
     "UNKNOWN_VERSION: const",
     "readPackageVersion: function"
+  ],
+  "@ifc-lite/data/yield": [
+    "yieldForPaint: function",
+    "yieldToEventLoop: function",
+    "yieldToTask: function",
+    "yieldToTimer: function"
   ],
   "@ifc-lite/diff": [
     "ACCEPTED_AMBIGUOUS_REASON: const",
@@ -7086,6 +7097,7 @@
     "ExtrusionDefinitions: type",
     "GEOMETRY_PERF_FLAG_BINDINGS: const",
     "GLOBAL_INSTANCING_MIN_BYTES: const",
+    "GeoParquetExport: interface",
     "GeometryBatch: interface",
     "GeometryDiagnostics: interface",
     "GeometryMeshingSettings: interface",
@@ -7166,6 +7178,7 @@
     "decodeInstancedShard: function",
     "encodeInstancedShard: function",
     "exportCityJson: function",
+    "exportGeoParquet: function",
     "exportRhinoScene: function",
     "geometryAabbAt: function",
     "geometryVolumeAt: function",
@@ -15795,6 +15808,15 @@
     "diffStableHash: function",
     "diffValidateSidecar: function",
     "diffValidateSidecarValue: function",
+    "initSync: function"
+  ],
+  "@ifc-lite/wasm/geoparquet": [
+    "GeoParquetExportJs: interface",
+    "InitInput: type",
+    "InitOutput: interface",
+    "SyncInitInput: type",
+    "default: function",
+    "exportGeoParquet: function",
     "initSync: function"
   ],
   "@ifc-lite/wasm/retained": [

@@ -24,9 +24,7 @@ import { decodeDataModel } from './data-model-decoder.js';
 
 // apache-arrow's browser export map hides the `.d.ts` from TS5's strict
 // resolver, same as data-model-decoder.ts itself.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 let arrow: any;
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 let parquet: any;
 
 beforeAll(async () => {
@@ -53,12 +51,10 @@ beforeAll(async () => {
 function nullableTable(columns: Record<string, unknown>) {
   const table = new arrow.Table(columns);
   const schema = new arrow.Schema(
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     table.schema.fields.map((f: any) => arrow.Field.new(f.name, f.type, true))
   );
   return new arrow.Table(
     schema,
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     table.batches.map((b: any) => new arrow.RecordBatch(schema, b.data))
   );
 }

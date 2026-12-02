@@ -79,7 +79,6 @@ export function recordRecentFiles(files: RecentFileInput[]) {
     }));
     localStorage.setItem(KEY, JSON.stringify([...entries, ...existing].slice(0, 10)));
   } catch (err) {
-    // eslint-disable-next-line no-console
     console.warn('[recent-files] failed to persist recent files metadata', err);
   }
 }

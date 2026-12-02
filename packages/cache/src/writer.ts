@@ -19,6 +19,7 @@ import {
   type CacheWriteOptions,
   type CacheDataStore,
 } from './types.js';
+import { yieldForPaint } from '@ifc-lite/data';
 import { BufferWriter } from './utils/buffer-utils.js';
 import { xxhash64 } from './utils/hash.js';
 import { writeHeader } from './sections/header.js';
@@ -70,7 +71,7 @@ export class BinaryCacheWriter {
 
     // Build sections
     const sectionBuffers: Array<{ type: SectionType; buffer: ArrayBuffer }> = [];
-    const pause = options.yieldBetweenSections ? () => new Promise<void>((resolve) => setTimeout(resolve, 0)) : null;
+    const pause = options.yieldBetweenSections ? yieldForPaint : null;
 
     // Strings section (always required)
     const stringsBuffer = this.writeSection(() => {

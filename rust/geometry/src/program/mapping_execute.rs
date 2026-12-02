@@ -97,7 +97,7 @@ impl MappingControl<'_> {
                 if self.retained.is_some() {
                     return Ok(self.admit_retained_mapping(item, router, decoder, &mut budget));
                 }
-                let value = router.admit_mapped_occurrence(item, decoder, &mut budget);
+                let value = router.admit_mapped_occurrence(item, decoder, &mut budget, self.shares_sources());
                 return Self::source_reply(value, item.id, budget, |value, budget| MappingValue::Entered {
                     budget, item_id: item.id, value,
                 });
@@ -107,7 +107,7 @@ impl MappingControl<'_> {
                 // Only root occurrences are independently instanced. Eligibility
                 // reads at most one member: Items usage is zero here, and the
                 // attempt above proved limit >= 1, so no second debit is needed.
-                let eligible = self.allow_instancing && self.levels.is_empty();
+                let eligible = self.allow_instancing && self.levels.is_empty() && self.shares_sources();
                 let value = router.admit_styled_occurrence(item, eligible, self.textures, decoder);
                 MappingValue::StyledEntered {
                     budget,

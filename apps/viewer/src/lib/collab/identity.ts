@@ -100,7 +100,6 @@ export function loadOrCreateIdentity(): EphemeralIdentity {
         if (isIdentity(parsed)) return parsed;
       }
     } catch (err) {
-      // eslint-disable-next-line no-console
       console.warn('[collab] failed to read stored identity; minting a fresh one:', err);
     }
   }
@@ -116,7 +115,6 @@ export function persistIdentity(identity: EphemeralIdentity): void {
   try {
     localStorage.setItem(LS_IDENTITY_KEY, JSON.stringify(identity));
   } catch (err) {
-    // eslint-disable-next-line no-console
     console.warn('[collab] failed to persist identity to localStorage:', err);
   }
 }

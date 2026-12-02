@@ -35,11 +35,11 @@ export type GaussianReadiness =
       reasons: typeof blockers;
       /** Always set by the renderer; optional so values built against the earlier shape still type-check. */
       capabilities?: readonly GaussianCapability[];
-      /** `missing` once the backend finds the installed upstream renderer lacks reverse-Z ordering. Always set by the renderer. */
+      /** `missing` once the backend finds the installed upstream renderer lacks reverse-Z or camera-distance ordering. Always set by the renderer. */
       upstream?: GaussianUpstreamStatus;
     };
 
-/** Whether the installed upstream renderer exposes reverse-Z ordering (luma.gl #3619). */
+/** Whether the installed upstream renderer exposes reverse-Z (luma.gl #3619) and camera-distance ordering. */
 export type GaussianUpstreamStatus = 'unknown' | 'available' | 'missing';
 
 const blockers = Object.freeze([

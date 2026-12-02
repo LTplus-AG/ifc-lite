@@ -318,7 +318,6 @@ export function logGeneratedScheduleDebug(extraction: ScheduleExtraction, option
       // them to the host file's ID space at injection time.
       nextId: 1_000_000,
     });
-    /* eslint-disable no-console */
     console.groupCollapsed(
       `%c[IfcTask] Generated schedule — ${extraction.tasks.length} task(s), ${stepPreview.lines.length} STEP line(s)`,
       'color:#6ea2ff;font-weight:bold',
@@ -336,9 +335,7 @@ export function logGeneratedScheduleDebug(extraction: ScheduleExtraction, option
     }
     console.log('raw extraction (JSON)', JSON.stringify(extraction, null, 2));
     console.groupEnd();
-    /* eslint-enable no-console */
   } catch (err) {
-    // eslint-disable-next-line no-console
     console.warn('[IfcTask] Debug log failed (non-fatal):', err);
   }
 }

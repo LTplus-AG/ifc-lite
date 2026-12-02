@@ -44,6 +44,8 @@ export interface PrState {
   mergeable: Mergeable;
   /** Check name to state, for the PR head. A check never reported is `missing`. */
   checks: Record<string, CheckState>;
+  /** The GitHub layer could not read every check context on the head: an unread one may be red. Optional for fixtures. */
+  checksIncomplete?: boolean;
   unresolvedThreads: number;
   reviewPostedAtHead: boolean;
   /** Changed paths, for singleton (ceilings), workflow-change and release rules. */
@@ -276,6 +278,8 @@ export interface EntryMemory {
   admitted: boolean;
   /** Pending or answered admit decision for this head, if any. */
   admitDecisionId: string | null;
+  /** Hook `admitted` / `admitDecisionId` came from; a label change that selects the other hook voids them. Optional for older memory. */
+  admitHook?: 'admit' | 'admit_high_risk';
   /** Head that was ejected for a CI failure or conflict; not re-admitted until the head changes. */
   ejectedHead: string | null;
 }

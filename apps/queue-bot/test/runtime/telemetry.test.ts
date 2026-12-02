@@ -93,6 +93,15 @@ describe('D1Telemetry', () => {
     expect(db.prepare(`SELECT kind, status, detail FROM decisions`).get()).toEqual({ kind: 'control:pause', status: '200', detail: 'by louis' });
   });
 
+  it('stores a long CI job list as valid JSON, whole', async () => {
+    const { db, d1 } = database();
+    const jobs = Array.from({ length: 60 }, (_, i) => ({ name: `Viewer tests (shard ${i} of 60)`, status: 'completed' as const, conclusion: 'success' as const }));
+    await new D1Telemetry(d1).write(report({ runs: [{ runId: 7, headSha: 'tip', ref: 'queue/main/b-0001', attempt: 1, status: 'completed', jobs }] }));
+    const stored = (db.prepare(`SELECT jobs_json FROM ci_runs`).get() as { jobs_json: string }).jobs_json;
+    expect(stored.length).toBeGreaterThan(2000);
+    expect(JSON.parse(stored)).toHaveLength(60);
+  });
+
   it('clips long text', async () => {
     const { db, d1 } = database();
     await new D1Telemetry(d1).write(report({ error: 'x'.repeat(5000), ok: false }));

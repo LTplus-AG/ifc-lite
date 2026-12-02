@@ -174,6 +174,14 @@ function candidate(ctx: PlanContext, pr: PrState): Display | 'queued' {
     e.readySince = world.now;
     ctx.event({ kind: 'pr.ready', pr: pr.number, headSha: pr.headSha });
   }
+  // Admission binds to the head and the hook: adding or removing `risk:high` asks again.
+  const hook = admissionHook(pr);
+  const asked = e.admitDecisionId === null ? undefined : mem.decisions.find((d) => d.id === e.admitDecisionId)?.hook;
+  if ((e.admitted || e.admitDecisionId !== null) && (asked ?? e.admitHook ?? 'admit') !== hook) {
+    e.admitted = false;
+    e.admitDecisionId = null;
+  }
+  e.admitHook = hook;
   if (e.admitted) return 'queued';
 
   const verdict = admission(ctx, pr, e);
@@ -185,12 +193,15 @@ function candidate(ctx: PlanContext, pr: PrState): Display | 'queued' {
   return { status: 'waiting', title: 'Waiting: admission decision pending' };
 }
 
+function admissionHook(pr: PrState): 'admit' | 'admit_high_risk' {
+  return pr.labels.includes(HIGH_RISK_LABEL) ? 'admit_high_risk' : 'admit';
+}
+
 /** Runs the `admit` / `admit_high_risk` hook. Returns the verdict, or null while it is pending. */
 function admission(ctx: PlanContext, pr: PrState, e: EntryMemory): Verdict | null {
   const { mem, world, policy } = ctx;
-  const highRisk = pr.labels.includes(HIGH_RISK_LABEL);
-  const hook = highRisk ? 'admit_high_risk' : 'admit';
-  const hp: HookPolicy = highRisk ? policy.hooks.admitHighRisk : policy.hooks.admit;
+  const hook = admissionHook(pr);
+  const hp: HookPolicy = hook === 'admit_high_risk' ? policy.hooks.admitHighRisk : policy.hooks.admit;
 
   // Kill switch on (or unknown): nobody can answer, take the default now.
   if (!ctx.grokAvailable) return hp.default;

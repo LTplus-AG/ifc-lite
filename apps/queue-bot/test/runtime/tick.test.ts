@@ -173,6 +173,21 @@ describe('runTick', () => {
     expect(reports[0].actions.filter((a) => a.kind === 'alert')).toHaveLength(1);
   });
 
+  it('a rate-limited merge is asked again on the next tick, not left finished in the ledger', async () => {
+    const storage = new MemoryStorage();
+    seed(storage, greenBatchMemory());
+    const h = harness();
+    h.gh.on('PUT', `${API}/pulls/42/merge`, { status: 429, body: { message: 'rate limited' }, headers: { 'retry-after': '30' } }, { status: 200, body: { sha: MERGED, merged: true } });
+    scriptMerge(h.gh);
+    const read = stubRead(() => ({ prs: [P], runs: [greenRun(batch('b-0001', P).refSha ?? '')] }));
+    const reports: TickReport[] = [];
+    await runTick(deps(storage, h, read, reports));
+    expect(reports[0].actions.find((a) => a.kind === 'mergeEntry')).toMatchObject({ status: 'failed' });
+    await runTick(deps(storage, h, read, reports));
+    expect(merges(h.gh)).toBe(2);
+    expect(reports[1].actions.find((a) => a.kind === 'mergeEntry')).toMatchObject({ status: 'done' });
+  });
+
   it('pauses, pages and merges nothing more on a tree mismatch', async () => {
     const storage = new MemoryStorage();
     seed(storage, greenBatchMemory());
@@ -186,6 +201,27 @@ describe('runTick', () => {
     expect(reports[0].actions).toContainEqual(expect.objectContaining({ kind: 'alert', status: 'done' }));
     await runTick(deps(storage, h, read, reports));
     expect(merges(h.gh)).toBe(1);
+  });
+
+  it('a restart after a halting merge outcome runs no later merge from the same journal', async () => {
+    const storage = new MemoryStorage();
+    const p2 = pr(43);
+    // The first merge of this journal hit a tree mismatch: failed, safety pause written; then the Worker died.
+    const halted = memory((m) => {
+      m.pause.safety = { kind: 'safety', cause: 'tree-mismatch', reason: 'tree mismatch after merging #42', since: T0 };
+    });
+    const mergeItem = (batchId: string, p: typeof P, state: Journal['items'][number]['state']): Journal['items'][number] => ({
+      prepared: { key: `${batchId}|${p.number}|${p.headSha}|mergeEntry`, action: { kind: 'mergeEntry', batchId, pr: p.number, headSha: p.headSha, expectTree: `tree-${batchId}` }, expectedBaseSha: MAIN, ref: `queue/main/${batchId}` },
+      state,
+    });
+    seed(storage, halted);
+    storage.data.set('journal', { tickId: 't-0', startedAt: T0, controlIssue: 0, memory: halted, items: [mergeItem('b-0001', P, 'failed'), mergeItem('b-0002', p2, 'pending')] } satisfies Journal);
+    const h = harness();
+    scriptMerge(h.gh);
+    const { report } = await runTick(deps(storage, h, stubRead(() => ({ prs: [] }))));
+    expect(report.recovered).toBe(true);
+    expect(h.gh.calls('PUT', `${API}/pulls/43/merge`)).toHaveLength(0);
+    expect(report.actions.find((a) => a.pr === 43)).toMatchObject({ kind: 'mergeEntry', status: 'skipped' });
   });
 
   it('report-only mode writes nothing but Queue checks', async () => {

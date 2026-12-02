@@ -51,6 +51,8 @@ export function readiness(pr: PrState, policy: QueuePolicy): Readiness {
 
   if (pr.labels.includes(policy.labels.hold)) return blocked('hold', `on hold (${policy.labels.hold})`);
 
+  // A green check on a page read may have a red duplicate on a page not read.
+  if (pr.checksIncomplete) return blocked('required-check', 'check results could not be read in full', true);
   for (const name of policy.readiness.requiredPrChecks) {
     const state = checkState(pr, name);
     if (state === 'success') continue;

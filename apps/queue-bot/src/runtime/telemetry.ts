@@ -61,6 +61,7 @@ export function statements(db: D1Like, r: TickReport): D1Statement[] {
   );
 
   for (const run of r.runs) {
+    // Stored whole, never clipped: a clipped array is not JSON. Bounded by the reader's job pages (MAX_JOB_PAGES).
     const jobs = JSON.stringify(run.jobs.map((j) => ({ name: j.name, status: j.status, conclusion: j.conclusion, failedStep: j.failedStep ?? null })));
     out.push(
       db
@@ -68,7 +69,7 @@ export function statements(db: D1Like, r: TickReport): D1Statement[] {
           `INSERT INTO ci_runs (run_id, attempt, head_sha, ref, status, jobs_json, first_seen, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT (run_id, attempt) DO UPDATE SET status = excluded.status, jobs_json = excluded.jobs_json, last_seen = excluded.last_seen`,
         )
-        .bind(run.runId, run.attempt, run.headSha, run.ref, run.status, clip(jobs), at, at),
+        .bind(run.runId, run.attempt, run.headSha, run.ref, run.status, jobs, at, at),
     );
   }
 

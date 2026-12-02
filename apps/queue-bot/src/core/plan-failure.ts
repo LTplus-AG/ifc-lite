@@ -34,7 +34,7 @@
  */
 
 import { classifyBatch, type Classification, type FailureClass } from './classify.js';
-import type { BatchResult } from './plan-batches.js';
+import { evaluateRuns, type BatchResult } from './plan-batches.js';
 import type { PlanContext } from './plan-context.js';
 import { eject, failureEvidence } from './plan-eject.js';
 import type { BatchMemory, FailureRecord, Verdict } from './world.js';
@@ -57,7 +57,10 @@ export function failureKey(result: FailedResult): string {
   return result.runs.map((r) => `${r.runId}#${r.attempt}`).join(',');
 }
 
-export function handleFailure(ctx: PlanContext, b: BatchMemory, result: FailedResult): FailureOutcome {
+export function handleFailure(ctx: PlanContext, b: BatchMemory, failed: FailedResult): FailureOutcome {
+  const result = withoutRerunsInFlight(ctx, b, failed);
+  // Every failed run is one whose rerun GitHub has not shown yet.
+  if (result === null) return 'keep';
   const key = failureKey(result);
   b.failures ??= {};
   const prior = b.failures[key];
@@ -75,6 +78,21 @@ export function handleFailure(ctx: PlanContext, b: BatchMemory, result: FailedRe
     cls = classifyBatch(result.failed, ctx.policy);
   }
   return act(ctx, b, result, key, cls);
+}
+
+/**
+ * The failed result without the run attempts already rerun: their rerun is in
+ * flight, so they are waited on, not counted as failed again. Another run
+ * that failed meanwhile is evaluated on its own (first rerun, eject, ...).
+ * Null when nothing else failed.
+ */
+function withoutRerunsInFlight(ctx: PlanContext, b: BatchMemory, result: FailedResult): FailedResult | null {
+  const inFlight = new Set<string>();
+  for (const [key, f] of Object.entries(b.failures ?? {})) if (f.action === 'rerun') for (const k of key.split(',')) inFlight.add(k);
+  if (!result.runs.some((r) => inFlight.has(`${r.runId}#${r.attempt}`))) return result;
+  const runs = ctx.world.runs.filter((r) => !inFlight.has(`${r.runId}#${r.attempt}`));
+  const rest = evaluateRuns(b.refSha ?? '', runs, ctx.policy.queueRef.requiredChecks);
+  return rest.state === 'failed' ? rest : null;
 }
 
 function act(ctx: PlanContext, b: BatchMemory, result: FailedResult, key: string, cls: Classification): FailureOutcome {

@@ -26,7 +26,9 @@ import { QUEUE_OBJECT_NAME, type DoStub, type Env, type QueueBatch, type Webhook
 export { QueueDurableObject } from './queue-do.js';
 
 /** GitHub caps deliveries at 25 MB; anything larger is not GitHub. */
-const MAX_WEBHOOK_BYTES = 25 * 1024 * 1024;
+export const MAX_WEBHOOK_BYTES = 25 * 1024 * 1024;
+/** A `/control` command is a small JSON object; the token is only checked inside the object. */
+export const MAX_CONTROL_BYTES = 16 * 1024;
 
 interface WaitUntil {
   waitUntil(promise: Promise<unknown>): void;
@@ -40,6 +42,36 @@ function poke(env: Env): Promise<unknown> {
   return queueObject(env).fetch('https://queue/poke', { method: 'POST' });
 }
 
+/**
+ * The request body, read with a running byte count: null as soon as it passes
+ * `max` (the stream is cancelled), so an unsigned or unauthenticated upload
+ * never gets buffered whole, with or without a `Content-Length`.
+ */
+export async function readBounded(req: Request, max: number): Promise<Uint8Array | null> {
+  if (Number(req.headers.get('content-length') ?? '0') > max) return null;
+  if (!req.body) return new Uint8Array(0);
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > max) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  const body = new Uint8Array(total);
+  let at = 0;
+  for (const c of chunks) {
+    body.set(c, at);
+    at += c.byteLength;
+  }
+  return body;
+}
+
 /** Event, action and PR number from a verified payload. A body that is not JSON yields nulls. */
 export function noteOf(event: string, delivery: string, body: Uint8Array, now: number): WebhookNote {
   let action: string | null = null;
@@ -50,17 +82,15 @@ export function noteOf(event: string, delivery: string, body: Uint8Array, now: n
     const subject = (payload.pull_request ?? payload.issue) as { number?: unknown } | undefined;
     if (subject && typeof subject.number === 'number') pr = subject.number;
   } catch {
-    // Signed but not JSON (form-encoded hooks): the note still pokes the queue.
+    // swallow-ok: signed but not JSON (form-encoded hooks); the note still pokes the queue.
   }
   return { delivery: delivery.slice(0, 64), event: event.slice(0, 64), action, pr, receivedAt: now };
 }
 
 export async function handleWebhook(req: Request, env: Env, ctx: WaitUntil, now: number): Promise<Response> {
   if (!env.GITHUB_WEBHOOK_SECRET) return new Response('webhook secret not configured', { status: 503 });
-  const length = Number(req.headers.get('content-length') ?? '0');
-  if (length > MAX_WEBHOOK_BYTES) return new Response('payload too large', { status: 413 });
-  const body = new Uint8Array(await req.arrayBuffer());
-  if (body.byteLength > MAX_WEBHOOK_BYTES) return new Response('payload too large', { status: 413 });
+  const body = await readBounded(req, MAX_WEBHOOK_BYTES);
+  if (body === null) return new Response('payload too large', { status: 413 });
   if (!(await verifyWebhookSignature(env.GITHUB_WEBHOOK_SECRET, body, req.headers.get('x-hub-signature-256')))) {
     return new Response('bad signature', { status: 401 });
   }
@@ -68,7 +98,11 @@ export async function handleWebhook(req: Request, env: Env, ctx: WaitUntil, now:
   if (event === 'ping') return new Response('pong', { status: 200 });
   const note = noteOf(event, req.headers.get('x-github-delivery') ?? '', body, now);
   await env.WEBHOOK_QUEUE.send(note);
-  ctx.waitUntil(poke(env).catch(() => undefined));
+  ctx.waitUntil(
+    poke(env).catch(() => {
+      /* swallow-ok: the queue consumer pokes again, so a lost poke costs at most one alarm period */
+    }),
+  );
   return new Response(null, { status: 202 });
 }
 
@@ -86,10 +120,12 @@ export default {
     }
     if (pathname === '/control') {
       if (req.method !== 'POST') return new Response('method not allowed', { status: 405, headers: { allow: 'POST' } });
+      const body = await readBounded(req, MAX_CONTROL_BYTES);
+      if (body === null) return new Response('payload too large', { status: 413 });
       return queueObject(env).fetch('https://queue/control', {
         method: 'POST',
         headers: { authorization: req.headers.get('authorization') ?? '', 'content-type': 'application/json' },
-        body: await req.text(),
+        body: new TextDecoder().decode(body),
       });
     }
     return new Response('not found', { status: 404 });

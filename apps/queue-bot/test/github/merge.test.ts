@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, expect, it } from 'vitest';
+import { GitHubClient } from '../../src/github/client.js';
 import { mergeEntry, type MergeEntryInput } from '../../src/github/merge.js';
 import { API, REPO, harness, sha, type FakeGitHub, type FakeResponse } from './fake-github.js';
 
@@ -89,6 +90,39 @@ describe('mergeEntry', () => {
     setup(gh, { main: sha('elsewhere') });
     expect(await mergeEntry(client, INPUT)).toEqual({ kind: 'mainMoved', pr: 42, expectedSha: MAIN, actualSha: sha('elsewhere') });
     expect(gh.calls('PUT', /merge$/)).toHaveLength(0);
+  });
+
+  it('reads main last, after the PR and its co-authors: main moving meanwhile sends no merge', async () => {
+    const { gh, client } = harness();
+    let moved = false;
+    gh.on('GET', `${API}/git/ref/heads/main`, () => ({ status: 200, body: { object: { sha: moved ? sha('elsewhere') : MAIN } } }));
+    gh.on('GET', `${API}/pulls/42/commits`, () => {
+      moved = true; // another writer pushes to main while the co-authors are listed
+      return { status: 200, body: COMMITS };
+    });
+    setup(gh);
+    expect(await mergeEntry(client, INPUT)).toMatchObject({ kind: 'mainMoved', actualSha: sha('elsewhere') });
+    expect(gh.calls('PUT', /merge$/)).toHaveLength(0);
+  });
+
+  it('returns unknown when the merge response body cannot be read (the merge may have landed)', async () => {
+    const h = harness();
+    setup(h.gh);
+    const client = new GitHubClient({
+      auth: { kind: 'token', token: 'test-token' },
+      now: () => h.clock.now,
+      sleep: async () => undefined,
+      fetch: async (input, init) => {
+        if (init?.method === 'PUT') {
+          await h.gh.fetch(input, init);
+          const broken = new ReadableStream({ start: (c) => c.error(new TypeError('connection reset mid-body')) });
+          return new Response(broken, { status: 200 });
+        }
+        return h.gh.fetch(input, init);
+      },
+    });
+    expect(await mergeEntry(client, INPUT)).toMatchObject({ kind: 'unknown', pr: 42 });
+    expect(h.gh.calls('PUT', /merge$/)).toHaveLength(1);
   });
 
   it('returns prChanged and sends no merge when the head, state or base changed', async () => {

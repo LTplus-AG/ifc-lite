@@ -10,7 +10,8 @@
 
 import { parse as parseYaml } from 'yaml';
 
-import type { GrokEventKind, Verdict } from './world.js';
+import { HOOK_VERDICTS } from './commands.js';
+import type { GrokEventKind, Hook, Verdict } from './world.js';
 
 export interface HookPolicy {
   /** Seconds to wait for an answer; null waits indefinitely. */
@@ -86,19 +87,6 @@ export interface QueuePolicy {
 }
 
 export const DEFAULT_SETUP_STEPS: readonly string[] = ['Set up job', 'Set up runner', 'Initialize containers'];
-
-const VERDICTS: readonly Verdict[] = [
-  'admit',
-  'hold',
-  'pr',
-  'flake',
-  'infra',
-  'keep_retrying',
-  'go',
-  'no_go',
-  'open',
-  'skip',
-];
 
 const GROK_EVENTS: readonly GrokEventKind[] = [
   'pr.ready',
@@ -203,11 +191,12 @@ function regexList(v: unknown, path: string): string[] {
   return list;
 }
 
-function hook(v: unknown, path: string): HookPolicy {
+/** A hook's default must be one of that hook's own verdicts, or the PR / batch it guards never moves. */
+function hook(v: unknown, path: string, name: Hook): HookPolicy {
   if (!Array.isArray(v) || v.length !== 2) throw new PolicyError(path, 'expected [deadline_s | null, default]');
   const [deadline, def] = v as unknown[];
   const deadlineS = deadline === null ? null : int(deadline, `${path}[0]`, 0);
-  return { deadlineS, default: oneOf(def, `${path}[1]`, VERDICTS) };
+  return { deadlineS, default: oneOf(def, `${path}[1]`, HOOK_VERDICTS[name]) };
 }
 
 /** Parses already-loaded YAML/JSON data. Throws `PolicyError` on any violation. */
@@ -329,12 +318,12 @@ export function parsePolicyData(data: unknown): QueuePolicy {
           : strList(failure.setup_steps, '$.failure.setup_steps'),
     },
     hooks: {
-      admit: hook(hooks.admit, '$.hooks.admit'),
-      admitHighRisk: hook(hooks.admit_high_risk, '$.hooks.admit_high_risk'),
-      classifyUnknown: hook(hooks.classify_unknown, '$.hooks.classify_unknown'),
-      pauseResume: hook(hooks.pause_resume, '$.hooks.pause_resume'),
-      trainGo: hook(hooks.train_go, '$.hooks.train_go'),
-      revertOffer: hook(hooks.revert_offer, '$.hooks.revert_offer'),
+      admit: hook(hooks.admit, '$.hooks.admit', 'admit'),
+      admitHighRisk: hook(hooks.admit_high_risk, '$.hooks.admit_high_risk', 'admit_high_risk'),
+      classifyUnknown: hook(hooks.classify_unknown, '$.hooks.classify_unknown', 'classify_unknown'),
+      pauseResume: hook(hooks.pause_resume, '$.hooks.pause_resume', 'pause_resume'),
+      trainGo: hook(hooks.train_go, '$.hooks.train_go', 'train_go'),
+      revertOffer: hook(hooks.revert_offer, '$.hooks.revert_offer', 'revert_offer'),
     },
     train: { weeklyCron, lane: str(train.lane, '$.train.lane') },
     grok: {

@@ -76,6 +76,9 @@ const defaultDeps: QueueDoDeps = {
   telemetry: (env) => (env.TELEMETRY_DB ? new D1Telemetry(env.TELEMETRY_DB) : undefined),
 };
 
+/** GitHub requests one `/control` command may send (a resume reads `main`; a hold adds a label). */
+export const CONTROL_BUDGET = 20;
+
 function budgetOf(env: Env): number {
   const n = Number(env.REQUEST_BUDGET);
   return Number.isInteger(n) && n > 0 ? n : DEFAULT_BUDGET;
@@ -86,7 +89,9 @@ class Mutex {
   private tail: Promise<unknown> = Promise.resolve();
   run<T>(fn: () => Promise<T>): Promise<T> {
     const next = this.tail.then(fn, fn);
-    this.tail = next.catch(() => undefined);
+    this.tail = next.catch(() => {
+      /* swallow-ok: the caller receives the rejection through `next`; the tail only keeps the order */
+    });
     return next;
   }
 }
@@ -232,7 +237,11 @@ export class QueueDurableObject {
         const now = this.deps.now();
         const r = await this.applyControl(command, identity, now);
         // Inside the lock: audit rows land in the order the commands were applied.
-        if (db) await auditControl(db, now, command.verb, identity.name, r.status, r.effect).catch(() => undefined);
+        if (db) {
+          await auditControl(db, now, command.verb, identity.name, r.status, r.effect).catch((error: unknown) => {
+            console.warn(`queue-bot: control audit row not written: ${error instanceof Error ? error.message : String(error)}`);
+          });
+        }
         return { status: r.status, body: r.body };
       });
     } finally {
@@ -256,17 +265,21 @@ export class QueueDurableObject {
     }
     const status = await this.status();
     try {
-      const r = await executeControl(command, {
-        identity,
-        grokManagerEnabled: status.grokManagerEnabled,
-        envGrokEnabled: this.grokEnvEnabled(),
-        memory: s.journal ? s.journal.memory : s.memory,
-        overrides: s.overrides,
-        client: this.getClient(),
-        repo: repoOf(this.env),
-        holdLabel: s.status?.holdLabel ?? 'queue:hold',
-        now,
-      });
+      const client = this.getClient();
+      const run = () =>
+        executeControl(command, {
+          identity,
+          grokManagerEnabled: status.grokManagerEnabled,
+          envGrokEnabled: this.grokEnvEnabled(),
+          memory: s.journal ? s.journal.memory : s.memory,
+          overrides: s.overrides,
+          client,
+          repo: repoOf(this.env),
+          holdLabel: s.status?.holdLabel ?? 'queue:hold',
+          now,
+        });
+      // Its own budget: a tick that spent all of its budget must not refuse a hold or a resume.
+      const r = client ? await client.withBudget(CONTROL_BUDGET, run) : await run();
       const writes: Record<string, unknown> = {};
       if (r.memory) {
         writes.memory = r.memory;

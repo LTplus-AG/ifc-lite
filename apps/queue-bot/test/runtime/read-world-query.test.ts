@@ -131,28 +131,39 @@ describe('workflow approval and comment heads', () => {
   it('binds the latest /queue approve-workflows to the head only when it came after that head was pushed', () => {
     // The fixture head was pushed (first check suite) at 10:00.
     const after = rawPr(4, { comments: { nodes: [comment(1, '/queue approve-workflows', '2026-12-01T10:05:00Z')] } });
-    expect(workflowApproval(after)).toEqual({ by: 'louistrue', atHeadSha: after.headRefOid, grokRun: null });
+    expect(workflowApproval(after, 0)).toEqual({ by: 'louistrue', atHeadSha: after.headRefOid, grokRun: null });
     const before = rawPr(4, { comments: { nodes: [comment(1, '/queue approve-workflows', '2026-12-01T09:55:00Z')] } });
-    expect(workflowApproval(before)?.atHeadSha).toBe('');
+    expect(workflowApproval(before, 0)?.atHeadSha).toBe('');
+  });
+
+  it('binds no approval written before the reader saw the PR at this head, even after its oldest suite', () => {
+    // The head commit's suite dates from 10:00 (pushed elsewhere first); the PR moved to it at 12:00.
+    const pr = rawPr(4, { comments: { nodes: [comment(1, '/queue approve-workflows', '2026-12-01T11:00:00Z')] } });
+    const seenAt = Date.parse('2026-12-01T12:00:30Z');
+    expect(workflowApproval(pr, seenAt)?.atHeadSha).toBe('');
+    expect(headAtComment(pr, Date.parse('2026-12-01T11:00:00Z'), seenAt)).toBeNull();
+    expect(headAtComment(pr, Date.parse('2026-12-01T12:05:00Z'), seenAt)).toBe(pr.headRefOid);
+    // Without a reader time (the default) nothing binds.
+    expect(toPrState(pr).workflowApproval?.atHeadSha).toBe('');
   });
 
   it('keeps the Grok marker so readiness can refuse a marked approval', () => {
     const pr = rawPr(4, { comments: { nodes: [comment(1, '/queue approve-workflows\n<!-- grok-bot-run: r-9 -->', '2026-12-01T10:05:00Z')] } });
-    expect(workflowApproval(pr)?.grokRun).toBe('r-9');
+    expect(workflowApproval(pr, 0)?.grokRun).toBe('r-9');
   });
 
   it('cannot tell the head without a check suite (fail closed)', () => {
     const pr = rawPr(4);
     pr.head.nodes[0].commit.checkSuites = { nodes: [] };
     expect(headPushedAt(pr)).toBeNull();
-    expect(headAtComment(pr, Date.parse('2026-12-02T00:00:00Z'))).toBeNull();
+    expect(headAtComment(pr, Date.parse('2026-12-02T00:00:00Z'), 0)).toBeNull();
   });
 
   it('ignores bot comments and the queue bot\'s own replies', () => {
     expect(isBotComment(comment(1, '/queue approve-workflows', '2026-12-01T10:05:00Z', 'some-app', 'Bot'))).toBe(true);
     expect(isBotComment(comment(1, '<!-- queue-bot -->\n> /queue hold', '2026-12-01T10:05:00Z'))).toBe(true);
     const pr = rawPr(4, { comments: { nodes: [comment(1, '/queue approve-workflows', '2026-12-01T10:05:00Z', 'some-app', 'Bot')] } });
-    expect(workflowApproval(pr)).toBeNull();
+    expect(workflowApproval(pr, 0)).toBeNull();
   });
 });
 

@@ -5,8 +5,11 @@
 import { describe, expect, it } from 'vitest';
 
 import { emptyMemory } from '../../src/core/world.js';
-import { PolicyUnavailableError, readWorld } from '../../src/github/read-world.js';
-import { API, REPO, harness, sha } from '../github/fake-github.js';
+import { readiness } from '../../src/core/readiness.js';
+import { MAX_CONTEXT_PAGES, MAX_JOB_PAGES, PolicyUnavailableError, readWorld } from '../../src/github/read-world.js';
+import type { RawContexts } from '../../src/github/read-world-query.js';
+import { POLICY } from '../helpers.js';
+import { API, REPO, harness, sha, type RecordedRequest } from '../github/fake-github.js';
 import { MAIN_SHA, MAIN_TREE_SHA, rawPr, scriptRepo } from './github-fixture.js';
 
 const NOW = Date.parse('2026-12-01T12:00:00Z');
@@ -117,13 +120,27 @@ describe('readWorld', () => {
     scriptRepo(gh, { prs: [pr] });
     gh.on('GET', `${API}/collaborators/maintainer/permission`, { status: 200, body: { permission: 'admin' } });
     gh.on('GET', `${API}/collaborators/drive-by/permission`, { status: 200, body: { permission: 'read' } });
-    const r = await readWorld({ client, repo: REPO, memory: emptyMemory(), now: NOW, cursor: { since: CURSOR.since, seen: [5] } });
+    const heads = { '5': { sha: pr.headRefOid, at: CURSOR.since } };
+    const r = await readWorld({ client, repo: REPO, memory: emptyMemory(), now: NOW, cursor: { since: CURSOR.since, seen: [5], heads } });
     expect(r.world.commands.map((c) => [c.commentId, c.author, c.authorCanWrite, c.grokRun, c.prHeadSha])).toEqual([
       [3, 'maintainer', true, 'r-7', pr.headRefOid],
       [4, 'drive-by', false, null, pr.headRefOid],
     ]);
     // One permission lookup per author per tick.
     expect(gh.calls('GET', `${API}/collaborators/maintainer/permission`)).toHaveLength(1);
+    expect(r.heads).toEqual(heads);
+  });
+
+  it('binds a comment to the head only after the reader saw the PR at that head', async () => {
+    const { gh, client } = harness();
+    const pr = rawPr(5, { comments: { nodes: [comment(3, '/queue approve-workflows', 'maintainer')] } });
+    scriptRepo(gh, { prs: [pr] });
+    gh.on('GET', `${API}/collaborators/maintainer/permission`, { status: 200, body: { permission: 'admin' } });
+    // Last read saw another head: the PR moved to this one since, so the earlier comment was about the old head.
+    const moved = await readWorld({ client, repo: REPO, memory: emptyMemory(), now: NOW, cursor: { ...CURSOR, heads: { '5': { sha: 'old', at: CURSOR.since } } } });
+    expect(moved.world.commands.map((c) => c.prHeadSha)).toEqual([null]);
+    expect(moved.world.prs[0].workflowApproval?.atHeadSha).toBe('');
+    expect(moved.heads).toEqual({ '5': { sha: pr.headRefOid, at: NOW } });
   });
 
   it('reads control-issue commands when the policy names one', async () => {
@@ -248,6 +265,73 @@ describe('readWorld', () => {
     scriptRepo(gh, { prs: [pr] });
     const r = await readWorld({ client, repo: REPO, memory: emptyMemory(), now: NOW, cursor: CURSOR });
     expect(r.world.prs[0].checks['PR review signal']).toBeUndefined();
+    expect(r.world.prs[0].checksIncomplete).toBe(true);
+  });
+
+  // A green CLA on page one must not pass while a red CLA sits on a page never read.
+  const capped: Record<string, RawContexts> = {};
+  for (let i = 0; i < MAX_CONTEXT_PAGES; i++) {
+    capped[`c${i + 1}`] = { pageInfo: { hasNextPage: true, endCursor: `c${i + 2}` }, nodes: [{ __typename: 'CheckRun', name: `Lane ${i}`, status: 'COMPLETED', conclusion: 'SUCCESS' }] };
+  }
+  for (const [name, pages] of [
+    ['the continuation page is unreadable', {}],
+    ['the page cap stops paging first', capped],
+  ] as Array<[string, Record<string, RawContexts>]>) {
+    it(`blocks the PR when ${name}, though every required check read so far is green`, async () => {
+      const { gh, client } = harness();
+      const pr = rawPr(5);
+      const contexts = pr.head.nodes[0].commit.statusCheckRollup?.contexts;
+      if (!contexts) throw new Error('fixture');
+      contexts.pageInfo = { hasNextPage: true, endCursor: 'c1' };
+      // Page one: every required PR check green. The red duplicate CLA is on a page never read.
+      contexts.nodes = POLICY.readiness.requiredPrChecks.map((n) => ({ __typename: 'CheckRun' as const, name: n, status: 'COMPLETED', conclusion: 'SUCCESS' }));
+      contexts.nodes.push({ __typename: 'CheckRun', name: 'Review posted', status: 'COMPLETED', conclusion: 'SUCCESS' });
+      scriptRepo(gh, { prs: [pr], contextPages: pages });
+      const r = await readWorld({ client, repo: REPO, memory: emptyMemory(), now: NOW, cursor: CURSOR });
+      const s = r.world.prs[0];
+      expect(s.checks.CLA).toBe('success');
+      expect(s.checksIncomplete).toBe(true);
+      expect(readiness(s, POLICY)).toMatchObject({ ready: false, rule: 'required-check', pending: true });
+    });
+  }
+
+  describe('runs with more than 100 jobs', () => {
+    const tip = sha('tip1');
+    const testingBatch = () => {
+      const memory = emptyMemory();
+      memory.batches.push({
+        id: 'b-0001', ref: 'queue/main/b-0001', baseSha: MAIN_SHA, status: 'testing',
+        entries: [{ pr: 5, headSha: sha('h5'), tree: sha('t'), merged: false }],
+        refSha: tip, createdAt: NOW, testingSince: NOW, singleton: false, conflict: null,
+      });
+      return memory;
+    };
+    const green = (i: number) => ({ name: `Lane ${i}`, status: 'completed', conclusion: 'success' });
+    const pageOf = (req: RecordedRequest) => Number(new URL(req.url).searchParams.get('page'));
+
+    it('reads every page, so a red required job on page two fails the batch', async () => {
+      const { gh, client } = harness();
+      scriptRepo(gh, { queueRefs: [{ name: 'queue/main/b-0001', sha: tip }] });
+      gh.on('GET', `${API}/actions/runs`, { status: 200, body: { workflow_runs: [{ id: 31, head_sha: tip, head_branch: 'queue/main/b-0001', run_attempt: 1, status: 'completed' }] } });
+      const page1 = Array.from({ length: 100 }, (_, i) => green(i));
+      const page2 = [{ id: 902, name: POLICY.queueRef.requiredChecks[0], status: 'completed', conclusion: 'failure', steps: [{ name: 'Run', conclusion: 'failure' }] }];
+      gh.on('GET', `${API}/actions/runs/31/jobs`, (req: RecordedRequest) => ({ status: 200, body: { total_count: 101, jobs: pageOf(req) === 1 ? page1 : page2 } }));
+      gh.on('GET', `${API}/actions/jobs/902/logs`, { status: 200, body: 'boom' });
+      const r = await readWorld({ client, repo: REPO, memory: testingBatch(), now: NOW, cursor: CURSOR });
+      expect(r.world.runs[0].jobs).toHaveLength(101);
+      expect(r.world.runs[0].jobs[100]).toMatchObject({ name: POLICY.queueRef.requiredChecks[0], conclusion: 'failure' });
+      expect(gh.calls('GET', `${API}/actions/runs/31/jobs`).map(pageOf)).toEqual([1, 2]);
+    });
+
+    it('a run still longer than the page cap is not evaluated: in progress, no jobs', async () => {
+      const { gh, client } = harness();
+      scriptRepo(gh, { queueRefs: [{ name: 'queue/main/b-0001', sha: tip }] });
+      gh.on('GET', `${API}/actions/runs`, { status: 200, body: { workflow_runs: [{ id: 31, head_sha: tip, head_branch: 'queue/main/b-0001', run_attempt: 1, status: 'completed' }] } });
+      gh.on('GET', `${API}/actions/runs/31/jobs`, () => ({ status: 200, body: { total_count: 100 * MAX_JOB_PAGES + 1, jobs: Array.from({ length: 100 }, (_, i) => green(i)) } }));
+      const r = await readWorld({ client, repo: REPO, memory: testingBatch(), now: NOW, cursor: CURSOR });
+      expect(r.world.runs[0]).toMatchObject({ status: 'in_progress', jobs: [] });
+      expect(gh.calls('GET', `${API}/actions/runs/31/jobs`)).toHaveLength(MAX_JOB_PAGES);
+    });
   });
 
   it('spends log excerpts on failed required jobs before other failed jobs', async () => {

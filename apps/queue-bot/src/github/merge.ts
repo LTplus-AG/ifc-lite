@@ -6,9 +6,10 @@
  * Merges one tested queue entry into the base branch (build plan D-4,
  * implementation plan §3.3). Merge exactly what was tested, or stop:
  *
- * 1. The base branch must still be at `expectedBaseSha` (the previous
- *    entry's merge, or the batch base). Otherwise `mainMoved`, nothing sent.
- * 2. The PR must be open, target the base branch and still have `headSha`.
+ * 1. The PR must be open, target the base branch and still have `headSha`.
+ * 2. The base branch must still be at `expectedBaseSha` (the previous
+ *    entry's merge, or the batch base), read last before the merge.
+ *    Otherwise `mainMoved`, nothing sent.
  * 3. `PUT /pulls/{n}/merge`, squash, `sha` = the tested head, title and body
  *    from the PR; the only trailers credit the PR's commit authors. Sent once: no retry on
  *    any failure, because a resent merge can land twice or land untested.
@@ -88,13 +89,7 @@ export async function mergeEntry(client: GitHubClient, input: MergeEntryInput): 
   const baseBranch = input.baseBranch ?? 'main';
   const { pr } = input;
 
-  // 1. Base branch position: fresh read, never from the ETag cache.
-  const ref = await client.get<GitRef>(`${base}/git/ref/heads/${baseBranch}`, { cache: false });
-  if (ref.data.object.sha !== input.expectedBaseSha) {
-    return { kind: 'mainMoved', pr, expectedSha: input.expectedBaseSha, actualSha: ref.data.object.sha };
-  }
-
-  // 2. The PR as it is now.
+  // 1. The PR as it is now.
   const pull = (await client.get<PullRequest>(`${base}/pulls/${pr}`, { cache: false })).data;
   if (pull.state !== 'open') {
     return { kind: 'prChanged', pr, reason: 'closed', detail: pull.merged ? 'already merged' : 'closed' };
@@ -108,6 +103,17 @@ export async function mergeEntry(client: GitHubClient, input: MergeEntryInput): 
 
   const coAuthors = input.coAuthors ?? (await collectCoAuthors(client, input.repo, pr, pull.user?.login));
   const message = buildSquashMessage({ number: pr, title: pull.title, body: pull.body, coAuthors });
+
+  // 2. Base branch position, read last, right before the merge: fresh, never
+  //    from the ETag cache. The merge API cannot be conditioned on the base
+  //    (`sha` guards only the PR head), so this keeps the window to one round
+  //    trip; a write to main inside it is caught by step 4's parent check,
+  //    which pauses the queue. Closing it fully needs main's ruleset to let
+  //    only the queue merge (README, "Going live: `main` must have one writer").
+  const ref = await client.get<GitRef>(`${base}/git/ref/heads/${baseBranch}`, { cache: false });
+  if (ref.data.object.sha !== input.expectedBaseSha) {
+    return { kind: 'mainMoved', pr, expectedSha: input.expectedBaseSha, actualSha: ref.data.object.sha };
+  }
 
   // 3. The merge itself: at most one attempt.
   let mergeSha: string;
@@ -144,7 +150,7 @@ export async function mergeEntry(client: GitHubClient, input: MergeEntryInput): 
   const actualParents = commit.parents.map((p) => p.sha);
   // Intentionally strict: a parent other than `expectedBaseSha` is a
   // treeMismatch even when the tree matches. It means main moved outside the
-  // queue between step 1 and the merge, and the queue must pause, not proceed.
+  // queue between step 2 and the merge, and the queue must pause, not proceed.
   if (commit.tree.sha !== input.expectTree || actualParents.length !== 1 || actualParents[0] !== input.expectedBaseSha) {
     return {
       kind: 'treeMismatch',

@@ -79,6 +79,27 @@ describe('C-5 flake suspect: rerun once, then decide', () => {
     expect(again.memory.batches).toEqual([]);
   });
 
+  it('a second workflow failing while the first one\'s rerun is in flight gets its own rerun, not an eject', () => {
+    // Workflow A (run 100) failed with a flake: rerun requested.
+    const first = tick(world({ prs: [p1], runs: [red(flakeJob)], memory: testing() }));
+    // Next read: GitHub still shows A#1 red (its rerun not visible yet), and workflow B (run 200) failed too.
+    const flakeB = job(REQUIRED[2], 'failure', { failedStep: 'Run e2e', logExcerpt: 'Error: Test timed out in 5000ms.' });
+    const runA = run(TIP, [flakeJob, job(REQUIRED[0], 'success')], { runId: 100 });
+    const runB = run(TIP, [flakeB], { runId: 200 });
+    const both = tick(world({ prs: [p1], runs: [runA, runB], memory: first.memory, now: T0 + 30_000 }));
+    expect(kinds(both.actions)).not.toContain('eject');
+    expect(both.actions).toContainEqual({ kind: 'rerunFailed', runId: 200 });
+    expect(both.actions).not.toContainEqual({ kind: 'rerunFailed', runId: 100 });
+    expect(both.memory.batches[0].reruns).toEqual([100, 200]);
+    // Read again unchanged: both reruns in flight, nothing happens.
+    const wait = tick(world({ prs: [p1], runs: [runA, runB], memory: both.memory, now: T0 + 40_000 }));
+    expect(kinds(wait.actions)).not.toContain('eject');
+    expect(kinds(wait.actions)).not.toContain('rerunFailed');
+    // A's rerun reports red: that is the failure after one rerun, and it ejects.
+    const again = tick(world({ prs: [p1], runs: [{ ...runA, attempt: 2 }, runB], memory: wait.memory, now: T0 + 90_000 }));
+    expect(again.actions.find((a) => a.kind === 'eject')).toMatchObject({ pr: 1, reason: 'ci-failure' });
+  });
+
   it('rerun_flake_once off: a flake suspect ejects at once', () => {
     const strict = policy((p) => {
       p.failure.rerunFlakeOnce = false;

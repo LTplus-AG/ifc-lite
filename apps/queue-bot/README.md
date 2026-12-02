@@ -249,7 +249,12 @@ The Cloudflare side (build plan D-2, D-5, D-6, D-8, D-9). Nothing is deployed: `
 
 Each `/queue` comment reaches `World.commands` once, through a cursor in DO storage. The first boot starts the cursor at that moment, so older comments are never replayed.
 
-`Command.prHeadSha` and `WorkflowApproval.atHeadSha` bind a comment to a head only if the comment is newer than the head's push. The push time comes from the earliest check suite on that commit, which GitHub creates and the author cannot backdate. Commit dates can be backdated, so they are not used. When there is no check suite yet, the head is unknown: `prHeadSha` is null and the approval does not count.
+`Command.prHeadSha` and `WorkflowApproval.atHeadSha` bind a comment to a head only if the comment is newer than both of these:
+
+- the earliest check suite on that commit, which GitHub creates and the author cannot backdate (commit dates can be backdated, so they are not used);
+- the time the reader first saw the PR at that head (`CommandCursor.heads`, kept in DO storage). A suite dates the commit, not the moment it became the PR's head: a commit pushed elsewhere first, or a force-push back to an older head, carries old suites, and an approval of the head in between would otherwise bind to it.
+
+When there is no check suite yet, or the reader has not seen the head before, the head is unknown for older comments: `prHeadSha` is null and the approval does not count. The maintainer comments again.
 
 ### Crash safety
 
@@ -264,10 +269,15 @@ A tick writes a journal to DO storage before its first side effect and after eac
 
 ### Routes
 
+- `POST /webhook` reads the body with a byte count and answers 413 once it passes 25 MB, with or without `Content-Length`, before checking the signature. `POST /control` does the same at 16 KB before forwarding.
 - `POST /webhook` verifies `X-Hub-Signature-256` in constant time. It returns 401 on a bad signature and 503 without a secret. A verified delivery is queued as a pointer (event, action, PR number) and pokes the object. Webhooks only make the next tick come sooner, and a tick always reads GitHub itself.
 - `GET /status` serves JSON by default and HTML when the request accepts `text/html`.
 - `POST /control` applies the command inside the Durable Object before it answers: the change is written to storage and to the `/status` snapshot, an audit row goes to the D1 decision log inside the same lock (so a pause and a resume land as two rows, in order), and a state change brings the next tick forward to now. A maintainer's pause that arrives while a tick runs is seen by that tick before its next action: from then on it starts no new batch or train (a manual pause still lets running batches merge). A pause is also accepted while an interrupted journal awaits recovery; it is folded into the journal's memory, so the recovery keeps it and starts none of the journal's pending builds. Other state changes get 409 until the recovery is done.
 - `POST /control` takes a bearer token from `CONTROL_TOKENS` (`name:token` pairs, tokens of at least 32 characters). The verbs are `status`, `tick`, `hold`, `release`, `priority`, `decide`, `pause`, `resume`, `grok-halt` and `grok-enable`. There is no merge verb. `resume` lifts the manual pause. `{"command": "resume", "scope": "safety"}` is the explicit human lift of a safety pause, and it adopts the current `main`. `retry` and `train` return 501 until C-5 and C-9 land. A token whose name starts with `grok` may only hold, release, set priority, decide and read status, and only while `grokManagerEnabled` is true.
+
+### Going live: `main` must have one writer
+
+`mergeEntry` reads `main` right before `PUT /pulls/{n}/merge` and checks the merged commit's parent after it. GitHub's merge API cannot be conditioned on the base (its `sha` guards only the PR head), so a write to `main` in that one round trip lands before the parent check sees it, and the queue then safety-pauses. Before `QUEUE_ENABLED=true` on ifc-lite, `main`'s ruleset must let only the queue App merge, as Mergify's does today.
 
 ### Not yet built
 
@@ -290,7 +300,7 @@ Keep `QUEUE_ENABLED` unset (report-only) on the sandbox until the §5 suite star
 
 ## Tests
 
-- `test/fixtures/plan-transitions.ts`: 76 single-tick transition fixtures.
+- `test/fixtures/plan-transitions.ts`: 79 single-tick transition fixtures.
 - `test/plan.test.ts` runs those fixtures and checks invariants across all of them:
   - every `mergeEntry` has an `expectTree`;
   - report-only mode emits no mutating action;

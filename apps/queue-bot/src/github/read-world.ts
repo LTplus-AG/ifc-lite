@@ -53,6 +53,12 @@ export interface CommandCursor {
   since: Millis;
   /** Comment ids already processed at or after `since`. Bounded by the runtime. */
   seen: number[];
+  /**
+   * When the reader first saw each read PR at its current head. An approval
+   * comment binds to a head only when written after this (`headAtComment`).
+   * Rebuilt each read from the PRs read; optional for older stored cursors.
+   */
+  heads?: Record<string, { sha: string; at: Millis }>;
 }
 
 export interface PrMeta {
@@ -79,6 +85,8 @@ export interface ReadWorldResult {
   grokCommits: Array<{ pr: number; sha: string; run: string }>;
   /** Requests this read sent (304s included). */
   requests: number;
+  /** `CommandCursor.heads` for the next read (test doubles may omit it). */
+  heads?: Record<string, { sha: string; at: Millis }>;
 }
 
 export class PolicyUnavailableError extends Error {
@@ -103,12 +111,18 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
   for (const b of memory.batches) for (const e of b.entries) if (!e.merged) batchPrs.add(e.pr);
 
   const raws = await queryPrs(client, repo, policy, [...batchPrs], opts);
+  const heads: ReadWorldResult['heads'] = {};
+  for (const raw of raws.prs) {
+    const prior = opts.cursor.heads?.[String(raw.number)];
+    heads[String(raw.number)] = prior?.sha === raw.headRefOid ? prior : { sha: raw.headRefOid, at: now };
+  }
+  const seenAt = (pr: RawPr): Millis => heads[String(pr.number)]?.at ?? Number.POSITIVE_INFINITY;
   const meta = new Map<number, PrMeta>();
   const prs: PrState[] = [];
   const commits: ReadWorldResult['grokCommits'] = [];
   for (const raw of raws.prs) {
     await completeContexts(client, repo, raw);
-    const state = toPrState(raw);
+    const state = toPrState(raw, seenAt(raw));
     if (raw.files.pageInfo.hasNextPage) state.changesFiles = await listFiles(client, api, raw.number);
     if (state.headRepoIsFork) state.forkWorkflowsApproved = await forkRunsApproved(client, api, state.headSha);
     prs.push(state);
@@ -116,7 +130,7 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
     for (const c of state.grokCommits ?? []) commits.push({ pr: raw.number, sha: c.sha, run: c.grokRun });
   }
 
-  const commands = await collectCommands(client, api, raws, opts.cursor);
+  const commands = await collectCommands(client, api, raws, opts.cursor, seenAt);
   const staging = stagingPrefix(policy.queueRef.prefix);
   const queueRefs = [
     ...(await listQueueRefs(client, api, policy.queueRef.prefix)),
@@ -126,7 +140,7 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
   const switches = await readSwitches(client, api, policy);
 
   const world: World = { now, base: { ref: 'main', ...base }, policy, switches, prs, queueRefs, runs, commands, memory };
-  return { world, meta, grokCommits: commits, requests: client.stats.sent - before };
+  return { world, meta, grokCommits: commits, requests: client.stats.sent - before, heads };
 }
 
 async function readBase(client: GitHubClient, api: string): Promise<{ sha: string; tree: string }> {
@@ -231,7 +245,7 @@ async function forkRunsApproved(client: GitHubClient, api: string, headSha: stri
   }
 }
 
-async function collectCommands(client: GitHubClient, api: string, raws: QueriedPrs, cursor: CommandCursor): Promise<Command[]> {
+async function collectCommands(client: GitHubClient, api: string, raws: QueriedPrs, cursor: CommandCursor, seenAt: (pr: RawPr) => Millis): Promise<Command[]> {
   const seen = new Set(cursor.seen);
   const permission = new Map<string, boolean>();
   const out: Command[] = [];
@@ -250,7 +264,7 @@ async function collectCommands(client: GitHubClient, api: string, raws: QueriedP
       body: comment.body,
       grokRun: grokMarker(comment.body),
       createdAt,
-      prHeadSha: pr ? headAtComment(pr, createdAt) : null,
+      prHeadSha: pr ? headAtComment(pr, createdAt, seenAt(pr)) : null,
     });
   }
   return out.sort((a, b) => a.createdAt - b.createdAt || a.commentId - b.commentId);
@@ -324,14 +338,15 @@ async function readRuns(client: GitHubClient, api: string, memory: DoMemory, req
     const res = await client.get<{ workflow_runs: RawRun[] }>(`${api}/actions/runs`, { query: { head_sha: b.refSha, per_page: 50 } });
     for (const run of res.data.workflow_runs) {
       if (run.head_branch !== null && run.head_branch !== b.ref) continue;
-      const jobs = await client.get<{ jobs: RawJob[] }>(`${api}/actions/runs/${run.id}/jobs`, { query: { filter: 'latest', per_page: 100 } });
+      const jobs = await readJobs(client, api, run.id);
       out.push({
         runId: run.id,
         headSha: run.head_sha,
         ref: run.head_branch ?? b.ref,
         attempt: run.run_attempt ?? 1,
-        status: runStatus(run.status),
-        jobs: await withExcerpts(jobs.data.jobs, required, () => excerpts < MAX_EXCERPTS, async (id) => {
+        // A run whose job list could not be read in full is not evaluated: still running, no jobs.
+        status: jobs === null ? 'in_progress' : runStatus(run.status),
+        jobs: await withExcerpts(jobs ?? [], required, () => excerpts < MAX_EXCERPTS, async (id) => {
           excerpts++;
           return readJobExcerpt(client, api, id);
         }),
@@ -339,6 +354,27 @@ async function readRuns(client: GitHubClient, api: string, memory: DoMemory, req
     }
   }
   return out;
+}
+
+/** Job pages read per run (100 jobs each); ifc-lite's largest workflow has about 60 jobs. */
+export const MAX_JOB_PAGES = 5;
+
+/**
+ * Every job of a run's latest attempt, or null when the list could not be read
+ * in full: a required job (or its red duplicate) past the pages read would
+ * otherwise be missing or hidden behind a green one.
+ */
+async function readJobs(client: GitHubClient, api: string, runId: number): Promise<RawJob[] | null> {
+  const jobs: RawJob[] = [];
+  for (let page = 1; page <= MAX_JOB_PAGES; page++) {
+    const res = await client.get<{ total_count?: number; jobs: RawJob[] }>(`${api}/actions/runs/${runId}/jobs`, {
+      query: { filter: 'latest', per_page: 100, page },
+    });
+    jobs.push(...res.data.jobs);
+    const total = res.data.total_count;
+    if (res.data.jobs.length < 100 || (total !== undefined && jobs.length >= total)) return jobs;
+  }
+  return null;
 }
 
 /** Maps raw jobs in order; failed jobs get an excerpt while `canRead()` allows, required ones first. */

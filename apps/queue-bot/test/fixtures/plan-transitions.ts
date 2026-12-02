@@ -407,6 +407,41 @@ export const PLAN_FIXTURES: PlanFixture[] = [
     excludes: ['mergeEntry'],
   },
   {
+    name: 'a required PR check still pending holds the merge of a green batch, without ejecting',
+    world: () =>
+      world({ prs: [pr(1, { checks: { CLA: 'success', 'PR review signal': 'pending', 'PR viewer selection': 'success' } })], runs: [greenRun(b1.refSha ?? '')], memory: testing() }),
+    includes: [{ kind: 'queueCheck', pr: 1, status: 'testing' }],
+    excludes: ['mergeEntry', 'eject', 'deleteRef'],
+  },
+  {
+    name: 'risk:high added to an admitted PR at the same head asks admit_high_risk again',
+    world: () =>
+      world({
+        prs: [pr(1, { labels: ['queue', 'risk:high'] })],
+        switches: { queueEnabled: true, grokKill: 'off' },
+        memory: memory((m) => {
+          m.pause.manual = { kind: 'manual', source: 'command', reason: 'builds paused', since: T0 };
+          admitted(m, p1);
+        }),
+      }),
+    includes: [{ kind: 'requestDecision', hook: 'admit_high_risk', subject: 1 }],
+    excludes: ['buildBatch'],
+  },
+  {
+    name: 'risk:high added while the ordinary admit decision is open replaces it',
+    world: () =>
+      world({
+        prs: [pr(1, { labels: ['queue', 'risk:high'] })],
+        memory: memory((m) => {
+          m.entries['1'] = { headSha: p1.headSha, readySince: T0, admitted: false, admitDecisionId: 'd-0001', ejectedHead: null };
+          m.decisions = [decision('d-0001', null, 'admit')];
+          m.counters.decisionSeq = 1;
+        }),
+      }),
+    includes: [{ kind: 'requestDecision', decisionId: 'd-0002', hook: 'admit_high_risk' }],
+    excludes: ['buildBatch'],
+  },
+  {
     name: 'mergeable unknown after a merge does not eject a tested PR',
     world: () => world({ prs: [pr(1, { mergeable: 'unknown' })], runs: [greenRun(b1.refSha ?? '')], memory: testing() }),
     includes: [{ kind: 'mergeEntry', pr: 1 }],

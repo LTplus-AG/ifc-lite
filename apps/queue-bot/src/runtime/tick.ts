@@ -141,7 +141,12 @@ export async function runTick(deps: TickDeps): Promise<TickResult> {
     holdLabel: report.holdLabel ?? state.status?.holdLabel ?? null,
   });
   await deps.storage.put({ status });
-  if (deps.telemetry) await deps.telemetry.write(report).catch(() => undefined);
+  if (deps.telemetry) {
+    await deps.telemetry.write(report).catch((error: unknown) => {
+      // Telemetry never fails a tick; the status snapshot above is already written.
+      console.warn(`queue-bot: tick ${report.tickId} telemetry not written: ${error instanceof Error ? error.message : String(error)}`);
+    });
+  }
   return { report, pendingWork: report.ok && hasPendingWork(state.memory) };
 }
 
@@ -176,7 +181,7 @@ async function planAndApply(state: RuntimeState, deps: TickDeps, report: TickRep
       return { prepared: p, state: 'pending' };
     }),
   };
-  state.cursor = advanceCursor(state.cursor, world.commands.map((c) => c.commentId));
+  state.cursor = { ...advanceCursor(state.cursor, world.commands.map((c) => c.commentId)), heads: read.heads ?? state.cursor.heads };
   state.journal = journal;
   await deps.storage.put({ journal, cursor: state.cursor });
   await finishJournal(state, journal, deps, report);
@@ -193,7 +198,9 @@ async function finishJournal(state: RuntimeState, journal: Journal, deps: TickDe
       record(report, p, item.state, item.detail ?? '');
       continue;
     }
-    if (haltMerges && p.action.kind === 'mergeEntry') {
+    // `haltMerges` covers this invocation; the safety pause a halting outcome
+    // wrote into the journal covers a restart between it and the next merge.
+    if (p.action.kind === 'mergeEntry' && (haltMerges || journal.memory.pause.safety !== null)) {
       item.state = 'skipped';
       item.detail = 'merges halted earlier in this tick';
       record(report, p, item.state, item.detail);

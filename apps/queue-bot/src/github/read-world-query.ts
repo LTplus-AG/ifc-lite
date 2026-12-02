@@ -270,9 +270,14 @@ export function unresolvedThreads(pr: RawPr): number {
   return n === 0 && pr.reviewThreads.pageInfo.hasNextPage ? 1 : n;
 }
 
-/** Maps one PR node. `forkWorkflowsApproved` and a truncated file list are filled in by the reader. */
-export function toPrState(pr: RawPr): PrState {
+/**
+ * Maps one PR node. `forkWorkflowsApproved` and a truncated file list are
+ * filled in by the reader. `headSeenAt` is when the reader first saw the
+ * current head (see `headAtComment`); the default binds no approval.
+ */
+export function toPrState(pr: RawPr, headSeenAt: Millis = Number.POSITIVE_INFINITY): PrState {
   const checks = foldChecks(pr);
+  const commit = pr.head.nodes[0]?.commit;
   return {
     number: pr.number,
     headSha: pr.headRefOid,
@@ -283,10 +288,11 @@ export function toPrState(pr: RawPr): PrState {
     labels: pr.labels.nodes.map((l) => l.name),
     mergeable: foldMergeable(pr.mergeable, pr.mergeStateStatus),
     checks,
+    checksIncomplete: commit?.statusCheckRollup?.contexts.pageInfo?.hasNextPage === true,
     unresolvedThreads: unresolvedThreads(pr),
     reviewPostedAtHead: checks[REVIEW_POSTED_CHECK] === 'success',
     changesFiles: pr.files.nodes.map((f) => f.path),
-    workflowApproval: workflowApproval(pr),
+    workflowApproval: workflowApproval(pr, headSeenAt),
     grokCommits: grokCommits(pr),
   };
 }
@@ -334,16 +340,24 @@ export function headPushedAt(pr: RawPr): Millis | null {
 
 /**
  * The head a comment was made on: the current head if the comment is newer
- * than its push, otherwise null (an older head, or unknown). Fail-closed: a
- * maintainer approval only binds to a head that existed when they wrote it.
+ * than both its earliest check suite and `headSeenAt`, otherwise null (an
+ * older head, or unknown). Fail-closed: a maintainer approval only binds to
+ * a head that existed when they wrote it.
+ *
+ * Suite creation alone is not enough: it dates the commit, not the moment it
+ * became this PR's head. A commit pushed elsewhere earlier (or a force-push
+ * back to an older head) carries old suites, and an approval of the head in
+ * between would bind to it. `headSeenAt` is when the reader first saw the PR
+ * at this head (persisted across ticks); the head became the PR's head no
+ * later than that, so a comment after it was made on this head.
  */
-export function headAtComment(pr: RawPr, createdAt: Millis): string | null {
+export function headAtComment(pr: RawPr, createdAt: Millis, headSeenAt: Millis): string | null {
   const pushed = headPushedAt(pr);
-  return pushed !== null && createdAt >= pushed ? pr.headRefOid : null;
+  return pushed !== null && createdAt >= pushed && createdAt >= headSeenAt ? pr.headRefOid : null;
 }
 
 /** The latest `/queue approve-workflows` comment among the recent ones, bound to the head it was made on. */
-export function workflowApproval(pr: RawPr): WorkflowApproval | null {
+export function workflowApproval(pr: RawPr, headSeenAt: Millis): WorkflowApproval | null {
   let latest: { c: RawComment; at: Millis } | null = null;
   for (const c of pr.comments.nodes) {
     if (isBotComment(c) || !APPROVE_WORKFLOWS.test(c.body)) continue;
@@ -351,5 +365,5 @@ export function workflowApproval(pr: RawPr): WorkflowApproval | null {
     if (Number.isFinite(at) && (latest === null || at >= latest.at)) latest = { c, at };
   }
   if (!latest) return null;
-  return { by: latest.c.author?.login ?? '', atHeadSha: headAtComment(pr, latest.at) ?? '', grokRun: grokMarker(latest.c.body) };
+  return { by: latest.c.author?.login ?? '', atHeadSha: headAtComment(pr, latest.at, headSeenAt) ?? '', grokRun: grokMarker(latest.c.body) };
 }

@@ -8,7 +8,7 @@ import { authenticateControl, signWebhook, timingSafeEqual, verifyWebhookSignatu
 import type { Env, WebhookNote } from '../../src/runtime/cf.js';
 import { parseControl } from '../../src/runtime/control.js';
 import { statusBody } from '../../src/runtime/status-page.js';
-import worker, { noteOf } from '../../src/runtime/worker.js';
+import worker, { MAX_CONTROL_BYTES, MAX_WEBHOOK_BYTES, noteOf } from '../../src/runtime/worker.js';
 import { MemoryQueue } from './doubles.js';
 
 const SECRET = 'webhook-secret-for-tests';
@@ -43,6 +43,18 @@ async function delivery(body: string, signature?: string, event = 'pull_request'
   const headers: Record<string, string> = { 'x-github-event': event, 'x-github-delivery': 'd-1', 'content-type': 'application/json' };
   headers['x-hub-signature-256'] = signature ?? (await signWebhook(SECRET, enc.encode(body)));
   return new Request('https://bot.example/webhook', { method: 'POST', headers, body });
+}
+
+/** A body stream that never ends, in `chunk`-byte pieces; `pulled()` counts the pieces read. */
+function endless(chunk: number): { stream: ReadableStream<Uint8Array>; pulled: () => number } {
+  let n = 0;
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      n++;
+      controller.enqueue(new Uint8Array(chunk));
+    },
+  });
+  return { stream, pulled: () => n };
 }
 
 describe('/webhook', () => {
@@ -83,6 +95,17 @@ describe('/webhook', () => {
     expect((await worker.fetch(new Request('https://bot.example/webhook'), r.env, r.ctx)).status).toBe(405);
   });
 
+  it('refuses an oversized delivery without Content-Length while streaming it, before checking the signature', async () => {
+    const r = rig();
+    const { stream, pulled } = endless(1024 * 1024);
+    const req = new Request('https://bot.example/webhook', { method: 'POST', headers: { 'x-github-event': 'pull_request', 'x-hub-signature-256': 'sha256=00' }, body: stream, duplex: 'half' } as RequestInit);
+    expect(req.headers.get('content-length')).toBeNull();
+    expect((await worker.fetch(req, r.env, r.ctx)).status).toBe(413);
+    // Read just past the limit, then cancelled: never buffered whole.
+    expect(pulled()).toBeLessThanOrEqual(MAX_WEBHOOK_BYTES / (1024 * 1024) + 2);
+    expect(r.queue.sent).toHaveLength(0);
+  });
+
   it('reduces issue_comment deliveries to the issue number', () => {
     const note = noteOf('issue_comment', 'd', enc.encode(JSON.stringify({ action: 'created', issue: { number: 7 }, comment: { body: '/queue hold' } })), 5);
     expect(note).toEqual({ delivery: 'd', event: 'issue_comment', action: 'created', pr: 7, receivedAt: 5 });
@@ -105,6 +128,18 @@ describe('other routes', () => {
     expect(r.calls[1].url).toBe('https://queue/control');
     expect(new Headers(r.calls[1].init?.headers).get('authorization')).toBe('Bearer t');
     expect((await worker.fetch(new Request('https://bot.example/nope'), r.env, r.ctx)).status).toBe(404);
+  });
+
+  it('refuses an oversized /control body before buffering or forwarding it', async () => {
+    const r = rig();
+    const { stream, pulled } = endless(4096);
+    const req = new Request('https://bot.example/control', { method: 'POST', body: stream, duplex: 'half' } as RequestInit);
+    expect((await worker.fetch(req, r.env, r.ctx)).status).toBe(413);
+    expect(pulled()).toBeLessThanOrEqual(MAX_CONTROL_BYTES / 4096 + 2);
+    expect(r.calls).toHaveLength(0);
+    const declared = new Request('https://bot.example/control', { method: 'POST', headers: { 'content-length': String(MAX_CONTROL_BYTES + 1) }, body: 'x'.repeat(MAX_CONTROL_BYTES + 1) });
+    expect((await worker.fetch(declared, r.env, r.ctx)).status).toBe(413);
+    expect(r.calls).toHaveLength(0);
   });
 
   it('the queue consumer pokes once per batch and acks every message', async () => {

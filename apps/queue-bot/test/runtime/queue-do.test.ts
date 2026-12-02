@@ -205,6 +205,24 @@ describe('/control', () => {
     expect(lifted.baseSha).toBe('new-main'.padEnd(40, '0'));
   });
 
+  it('a tick that spent its whole request budget does not make a later hold fail', async () => {
+    const r = rig({
+      env: { REQUEST_BUDGET: '2' },
+      read: async (o) => {
+        // The read spends the tick budget to the last request.
+        await o.client.get(`${API}/git/ref/heads/main`).catch(() => undefined);
+        await o.client.get(`${API}/git/ref/heads/main`).catch(() => undefined);
+        return { world: world({ memory: o.memory, now: o.now }), meta: new Map(), grokCommits: [], requests: 2 };
+      },
+    });
+    r.gh.on('GET', `${API}/git/ref/heads/main`, { status: 200, body: { object: { sha: 'x' } } });
+    r.gh.on('POST', `${API}/issues/5/labels`, { status: 200, body: [] });
+    await r.object.alarm();
+    const res = await r.object.fetch(control({ command: 'hold', pr: 5 }));
+    expect(res.status).toBe(200);
+    expect(r.gh.calls('POST', `${API}/issues/5/labels`)).toHaveLength(1);
+  });
+
   it('holds and releases through the policy hold label', async () => {
     const r = rig();
     r.gh.on('POST', `${API}/issues/5/labels`, { status: 200, body: [] });

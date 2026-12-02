@@ -244,7 +244,9 @@ async function merge(ctx: ExecuteContext, a: MergeAction, expectedBaseSha: strin
     ({ kind: 'merge', pr: a.pr, headSha: a.headSha, batchId: a.batchId, mergeSha, outcome, detail }) as const;
   switch (r.kind) {
     case 'merged':
-      await postQueueCheck(ctx, a.headSha, `Merged by the queue from ${ref}`, `Merged as ${r.mergeSha}; main's tree equals the tested tree ${r.tree}.`).catch(() => undefined);
+      await postQueueCheck(ctx, a.headSha, `Merged by the queue from ${ref}`, `Merged as ${r.mergeSha}; main's tree equals the tested tree ${r.tree}.`).catch(() => {
+        /* swallow-ok: the merge landed and was verified; a lost courtesy check must not turn it into a failed action */
+      });
       return {
         status: 'done',
         detail: `merged #${a.pr} as ${r.mergeSha.slice(0, 7)}`,
@@ -266,7 +268,13 @@ async function merge(ctx: ExecuteContext, a: MergeAction, expectedBaseSha: strin
     case 'prChanged':
       return { status: 'failed', detail: `#${a.pr} changed since testing (${r.reason}: ${r.detail}); not merged`, facts: [fact('prChanged', r.detail, null)] };
     case 'rejected':
-      return { status: 'failed', detail: `GitHub refused to merge #${a.pr} (${r.status}): ${r.message}`, facts: [fact('rejected', r.message, null)] };
+      // A rate limit is a clean "not now" (GitHub did not act): the ledger forgets the key so the next tick asks again.
+      return {
+        status: 'failed',
+        detail: `GitHub refused to merge #${a.pr} (${r.status}): ${r.message}`,
+        facts: [fact('rejected', r.message, null)],
+        ...(r.status === 429 ? { retryable: true } : {}),
+      };
   }
 }
 

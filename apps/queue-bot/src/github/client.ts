@@ -127,6 +127,24 @@ export class GitHubClient {
     this.spent = 0;
   }
 
+  /**
+   * Runs `fn` on a request budget of its own, then restores the tick's budget
+   * and spend. For operator commands between ticks: a tick that used its
+   * whole budget must not refuse them, and they must not refill the tick's.
+   * The caller keeps `fn` from overlapping a tick (the queue's lock does).
+   */
+  async withBudget<T>(budget: number, fn: () => Promise<T>): Promise<T> {
+    const saved = { budget: this.budget, spent: this.spent };
+    this.budget = budget;
+    this.spent = 0;
+    try {
+      return await fn();
+    } finally {
+      this.budget = saved.budget;
+      this.spent = saved.spent;
+    }
+  }
+
   get remainingBudget(): number {
     return Math.max(0, this.budget - this.spent);
   }
@@ -210,8 +228,16 @@ export class GitHubClient {
       this.spent++;
       this.counters.sent++;
       let res: Response;
+      let text: string;
+      // A failed body read is a transport failure too: for a merge it means "outcome unknown".
       try {
         res = await this.fetchImpl(url, init);
+        this.recordQuota(res.headers);
+        if (res.status === 304 && cached) {
+          this.counters.notModified++;
+          return { status: cached.status, data: cached.data as T, headers: res.headers, notModified: true };
+        }
+        text = await res.text();
       } catch (error) {
         if (method === 'GET' && retry && attempt < this.maxRetries) {
           this.emit({ type: 'retry', reason: 'transport', attempt, method, path: displayPath });
@@ -220,14 +246,6 @@ export class GitHubClient {
         }
         throw new GitHubTransportError(method, displayPath, error);
       }
-      this.recordQuota(res.headers);
-
-      if (res.status === 304 && cached) {
-        this.counters.notModified++;
-        return { status: cached.status, data: cached.data as T, headers: res.headers, notModified: true };
-      }
-
-      const text = await res.text();
       const body = parseJson(text);
 
       if (res.status === 401 && this.auth.kind === 'app') {

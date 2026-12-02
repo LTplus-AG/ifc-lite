@@ -100,6 +100,11 @@ describe('parsePolicy: strictness', () => {
   it('rejects an empty required_checks list', () => rejects(mutate('queue_ref.required_checks', []), '$.queue_ref.required_checks'));
   it('rejects a duplicate label', () => rejects(mutate('labels.queue', ['queue', 'queue']), '$.labels.queue'));
   it('rejects an unknown verdict', () => rejects(mutate('hooks.admit', [120, 'merge']), '$.hooks.admit[1]'));
+  it('rejects a default that is another hook\'s verdict (it would leave the PR waiting forever)', () => {
+    rejects(mutate('hooks.admit', [120, 'go']), '$.hooks.admit[1]');
+    rejects(mutate('hooks.admit_high_risk', [null, 'flake']), '$.hooks.admit_high_risk[1]');
+    rejects(mutate('hooks.classify_unknown', [300, 'admit']), '$.hooks.classify_unknown[1]');
+  });
   it('rejects a malformed hook tuple', () => rejects(mutate('hooks.admit', [120]), '$.hooks.admit'));
   it('rejects a negative deadline', () => rejects(mutate('hooks.admit', [-1, 'admit']), '$.hooks.admit[0]'));
   it('rejects an invalid regex signature', () => rejects(mutate('failure.infra_signatures', ['(']), '$.failure.infra_signatures[0]'));

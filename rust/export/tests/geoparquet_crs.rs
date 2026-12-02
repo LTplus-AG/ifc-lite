@@ -8,7 +8,7 @@
 //! table and the Rust UTM builder:
 //!
 //! ```text
-//! CRS.from_epsg(code).to_json() minus $schema, scope, area, bbox, usages
+//! CRS.from_epsg(code).to_json() minus $schema, scope, area, bbox, usages, remarks
 //! ```
 #![cfg(feature = "parquet-bos")]
 

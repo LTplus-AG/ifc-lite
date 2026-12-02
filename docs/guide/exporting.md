@@ -487,10 +487,11 @@ has no bundled definition; a warning then says which.
 resolved, including those last three cases; for a model that is not
 georeferenced it is `null`, since the coordinates are local IFC metres in no
 CRS. Setting that code by hand is only correct when the coordinates are in the
-CRS's own axis unit. That holds for a compound CRS (its horizontal part) and
-for a code without a bundled definition, both written in metres, e.g. EPSG:3035
-or EPSG:2056. With a non-metre map unit the coordinates are in that map unit,
-so they match only a CRS whose axes use the same unit:
+CRS's own axis unit. For a compound CRS (use its horizontal part) or a code
+without a bundled definition, that means the map unit is a metre: the export
+then wrote metres, and there is no warning that the map unit is not a metre.
+With a non-metre map unit (that warning is present) the coordinates are in
+that map unit, so they match only a CRS whose axes use the same unit:
 
 ```sql
 -- DuckDB, after unzipping model.bos, when the crs is null but

@@ -40,7 +40,10 @@ export async function publishLocalLayerDraft(mode: 'viewer' | 'session', intent:
   const name = `${trimmedIntent.slice(0, 40).replace(/[^\w-]+/g, '-') || 'session-layer'}.ifcx`;
   await host.addIfcxOverlays([new File([JSON.stringify(result.file)], name, { type: 'application/json' })]);
   if (!useViewerStore.getState().layerStack.some(entry => entry.file.header?.id === result.layerId)) throw new Error('The layer is in the native local store, but re-composition did not load it.');
-  if (useViewerStore.getState().collabSession === state.collabSession) useViewerStore.setState({ collabDraftBaseline: baseline, collabPeersSinceBaseline: peersSinceBaseline });
-  useViewerStore.getState().clearAllMutations();
+  // A session swapped in during the load keeps its own baseline and edits, as above.
+  if (useViewerStore.getState().collabSession === state.collabSession) {
+    useViewerStore.setState({ collabDraftBaseline: baseline, collabPeersSinceBaseline: peersSinceBaseline });
+    useViewerStore.getState().clearAllMutations();
+  }
   return { state: 'completed' as const, mode, result, durability: 'native-best-effort' as const };
 }

@@ -17,6 +17,7 @@
  */
 
 import type { D1Like, D1Statement } from './cf.js';
+import type { JobState } from '../core/world.js';
 import type { TelemetrySink, TickReport } from './tick.js';
 
 const MAX_TEXT = 2000;
@@ -61,8 +62,7 @@ export function statements(db: D1Like, r: TickReport): D1Statement[] {
   );
 
   for (const run of r.runs) {
-    // Stored whole, never clipped: a clipped array is not JSON. Bounded by the reader's job pages (MAX_JOB_PAGES).
-    const jobs = JSON.stringify(run.jobs.map((j) => ({ name: j.name, status: j.status, conclusion: j.conclusion, failedStep: j.failedStep ?? null })));
+    const jobs = jobsJson(run.jobs);
     out.push(
       db
         .prepare(
@@ -133,6 +133,27 @@ export function statements(db: D1Like, r: TickReport): D1Statement[] {
     );
   }
   return out;
+}
+
+/** Longest `jobs_json`; past it the per-job log fields are dropped so the JSON stays whole. */
+const MAX_JOBS_JSON = 8000;
+
+/**
+ * `ci_runs.jobs_json`: one entry per job. A failed job also carries its log's
+ * first marker line (`logMarker`) or why no excerpt was read (`logError`:
+ * stage and HTTP status), so a classification can be audited after the fact.
+ */
+export function jobsJson(jobs: readonly JobState[]): string {
+  const base = (j: JobState) => ({ name: j.name, status: j.status, conclusion: j.conclusion, failedStep: j.failedStep ?? null });
+  const full = JSON.stringify(
+    jobs.map((j) => ({
+      ...base(j),
+      ...(j.logMarker !== undefined ? { logMarker: j.logMarker.slice(0, 300) } : {}),
+      ...(j.logError ? { logError: { stage: j.logError.stage, status: j.logError.status, detail: (j.logError.detail ?? '').slice(0, 120) } } : {}),
+    })),
+  );
+  if (full.length <= MAX_JOBS_JSON) return full;
+  return JSON.stringify(jobs.map((j) => ({ ...base(j), ...(j.logError ? { logError: { stage: j.logError.stage, status: j.logError.status } } : {}) })));
 }
 
 function firstLine(body: string): string {

@@ -60,7 +60,7 @@ describe('classifyJob', () => {
   it('setup steps come from policy', () => {
     const p = policy((x) => (x.failure.setupSteps = ['Install toolchain']));
     expect(classifyJob(job('X', 'failure', { failedStep: 'install toolchain' }), p).class).toBe('infra');
-    expect(classifyJob(job('X', 'failure', { failedStep: 'Set up job' }), p).class).toBe('pr');
+    expect(classifyJob(job('X', 'failure', { failedStep: 'Set up job', logExcerpt: 'not ok 1' }), p).class).toBe('pr');
   });
 
   it('rerun_unclassified_once turns only the catch-all "step failed" into a flake suspect', () => {
@@ -80,9 +80,26 @@ describe('classifyJob', () => {
   });
 });
 
+describe('classifyJob without a log excerpt', () => {
+  const sandbox = policy((x) => (x.failure.rerunUnclassifiedOnce = true));
+  const noLog = (over: Partial<JobState> = {}) => job('Build', 'failure', { failedStep: 'Run .sandbox/job.sh', logError: { stage: 'logs-request', status: 415 }, ...over });
+
+  it('is unknown, never the catch-all pr or a rerun_unclassified_once flake suspect', () => {
+    expect(classifyJob(noLog(), POLICY)).toEqual({ class: 'unknown', rule: 'no log excerpt (logs-request 415); no job/step signature matched' });
+    expect(classifyJob(noLog(), sandbox).class).toBe('unknown');
+    expect(classifyJob(job('Build', 'failure', { failedStep: 'Run' }), POLICY).rule).toContain('no log excerpt (not read)');
+  });
+
+  it('still lets job/step signatures decide', () => {
+    const p = policy((x) => (x.failure.setupSteps = ['Install toolchain']));
+    expect(classifyJob(noLog({ failedStep: 'Install toolchain' }), p).class).toBe('infra');
+    expect(classifyJob(job('D', 'cancelled'), POLICY).class).toBe('infra');
+  });
+});
+
 describe('classifyBatch', () => {
   const infra = job('A', 'failure', { failedStep: 'Set up job' });
-  const real = job('B', 'failure', { failedStep: 'Run tests' });
+  const real = job('B', 'failure', { failedStep: 'Run tests', logExcerpt: 'not ok 1 - mesh count' });
   const unknown = job('C', 'timed_out');
 
   it('any PR failure makes the batch pr', () => expect(classifyBatch([infra, unknown, real], POLICY).class).toBe('pr'));

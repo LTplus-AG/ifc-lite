@@ -490,7 +490,7 @@ export const PLAN_FIXTURES: PlanFixture[] = [
         runs: [
           run(b1.refSha ?? '', [
             job(REQUIRED[0], 'success'),
-            job(REQUIRED[1], 'failure', { failedStep: 'Run viewer tests', url: 'https://example.invalid/job/1' }),
+            job(REQUIRED[1], 'failure', { failedStep: 'Run viewer tests', url: 'https://example.invalid/job/1', logExcerpt: 'not ok 1 - viewer selection' }),
             job(REQUIRED[2], 'success'),
           ]),
         ],
@@ -518,7 +518,7 @@ export const PLAN_FIXTURES: PlanFixture[] = [
     world: () =>
       world({
         prs: [p1, p2],
-        runs: [run(b1.refSha ?? '', [job(REQUIRED[0], 'failure', { failedStep: 'Run build' })])],
+        runs: [run(b1.refSha ?? '', [job(REQUIRED[0], 'failure', { failedStep: 'Run build', logExcerpt: 'Error: build failed' })])],
         memory: testing((m) => {
           admitted(m, p2);
           m.batches.push(structuredClone(b2));

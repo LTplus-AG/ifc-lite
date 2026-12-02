@@ -50,6 +50,7 @@ export function PrivacyBanner() { // exported for ViewportWelcomeCard.privacy.te
   return (
     <div className="pt-2 border-t">
       <button
+        aria-expanded={expanded}
         onClick={() => setExpanded(!expanded)}
         className="flex items-center gap-2 w-full rounded-md bg-emerald-500/10 px-2.5 py-1.5 text-left transition-colors hover:bg-emerald-500/15"
       >
@@ -172,6 +173,7 @@ export function AboutTab() {
       {packageVersions.length > 0 && (
         <div className="pt-2 border-t">
           <button
+            aria-expanded={showPackages}
             onClick={() => setShowPackages(!showPackages)}
             className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors"
           >

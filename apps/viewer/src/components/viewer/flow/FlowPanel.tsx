@@ -34,6 +34,7 @@ import { FlowPublishButton } from './FlowPublishButton';
 import { FlowReviewCheckpoint } from './FlowReviewCheckpoint';
 import { useFlowRunner } from './useFlowRunner';
 import { FLOW_BUTTON, FLOW_PRIMARY_BUTTON } from './flow-button';
+import { useHostShowsPanelTitle } from '@/components/ui/panel-host-header';
 
 const select = 'min-w-0 rounded border border-border bg-transparent px-1.5 py-0.5';
 const button = FLOW_BUTTON;
@@ -50,6 +51,7 @@ function PaletteWithDrop({ onAdd }: { onAdd: (type: string, pos: [number, number
 
 export function FlowPanel() {
   const { t } = useTranslation();
+  const hostShowsTitle = useHostShowsPanelTitle();
   const { confirmDialog, promptDialog } = useDialogs();
   const savedFlows = useViewerStore((s) => s.savedFlows);
   const activeFlowId = useViewerStore((s) => s.activeFlowId);
@@ -187,7 +189,8 @@ export function FlowPanel() {
   return (
     <div className="flex h-full min-h-0 flex-col text-xs" data-flow-panel>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-3 py-1.5">
-        <span className="font-medium">{t('flowPanel.title')}</span>
+        {/* The dock's tab already names the panel (PanelHostHeaderContext). */}
+        {!hostShowsTitle && <span className="font-medium">{t('flowPanel.title')}</span>}
         <select className={select} value={contributedId ?? activeFlowId ?? ''} onChange={(e) => onSelectGraph(e.target.value)} aria-label={t('flowPanel.graphAriaLabel')}>
           {savedFlows.length === 0 && contributed.graphs.length === 0 && <option value="">{t('flowPanel.noGraphs')}</option>}
           {savedFlows.map((f) => <option key={f.doc.id} value={f.doc.id}>{f.doc.name}</option>)}

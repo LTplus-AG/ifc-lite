@@ -9,7 +9,7 @@ export const validationPanelRu = {
   "validationPanel.entry.idsTitle": "Проверка IDS",
   "validationPanel.entry.idsDescription": "Проверьте модель на соответствие файлу требований buildingSMART IDS.",
   "validationPanel.entry.rulesTitle": "Проверка достоверности информации",
-  "validationPanel.entry.rulesDescription": "Создавайте проверки — уникальности, итоговых значений, сравнений — которым должна соответствовать модель.",
+  "validationPanel.entry.rulesDescription": "Создавайте проверки, которые модель должна пройти: уникальные значения, итоги и сравнения.",
   "validationPanel.entry.newRuleSet": "Новый набор правил",
   "validationPanel.entry.openRuleSet": "Открыть .rules.json",
   "validationPanel.entry.recent": "Недавние наборы правил",

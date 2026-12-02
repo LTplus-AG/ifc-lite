@@ -41,7 +41,7 @@ export function ByokTrustDiagram({ apiHost }: ByokTrustDiagramProps) {
           markerHeight="8"
           orient="auto"
         >
-          <path d="M 0 0 L 10 5 L 0 10 z" className="fill-emerald-500" />
+          <path d="M 0 0 L 10 5 L 0 10 z" className="fill-current" />
         </marker>
         <marker
           id="byok-arrow-blocked"
@@ -59,7 +59,7 @@ export function ByokTrustDiagram({ apiHost }: ByokTrustDiagramProps) {
 
       {/* Row 1 — the path that's actually used */}
       <g transform="translate(0, 18)">
-        <text x="0" y="-4" className="text-2xs uppercase tracking-wider fill-emerald-600 dark:fill-emerald-400 font-semibold">
+        <text x="0" y="-4" className="text-2xs uppercase tracking-wider fill-current font-semibold">
           {t('chatByok.trustDiagram.activeFlowLabel')}
         </text>
 
@@ -70,7 +70,7 @@ export function ByokTrustDiagram({ apiHost }: ByokTrustDiagramProps) {
           width="120"
           height="48"
           rx="8"
-          className="fill-background stroke-emerald-500"
+          className="fill-background stroke-current"
           strokeWidth="1.75"
         />
         <text x="62" y="35" textAnchor="middle" className="text-xs fill-foreground font-medium">
@@ -83,11 +83,11 @@ export function ByokTrustDiagram({ apiHost }: ByokTrustDiagramProps) {
           y1="30"
           x2="346"
           y2="30"
-          className="stroke-emerald-500"
+          className="stroke-current"
           strokeWidth="2"
           markerEnd="url(#byok-arrow-active)"
         />
-        <text x="235" y="22" textAnchor="middle" className="text-2xs fill-emerald-600 dark:fill-emerald-400 font-mono">
+        <text x="235" y="22" textAnchor="middle" className="text-2xs fill-current font-mono">
           {t('chatByok.trustDiagram.httpsDirect')}
         </text>
 
@@ -98,7 +98,7 @@ export function ByokTrustDiagram({ apiHost }: ByokTrustDiagramProps) {
           width="168"
           height="48"
           rx="8"
-          className="fill-emerald-500/10 stroke-emerald-500"
+          className="fill-muted stroke-current"
           strokeWidth="1.75"
         />
         <text x="434" y="35" textAnchor="middle" className="text-xs fill-foreground font-mono">

@@ -240,6 +240,7 @@ export function MobilePanelHeader({ title, onClose, className }: { title: ReactN
           className="p-2 -mr-2 hover:bg-muted rounded-full active:bg-muted/80 touch-manipulation"
           onClick={onClose}
           aria-label={t('viewerShell.dialog.close')}
+          data-panel-close=""
         >
           <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />

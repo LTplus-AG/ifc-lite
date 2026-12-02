@@ -474,16 +474,22 @@ such as DuckDB and GeoPandas read `Footprint` as a geometry column. Coordinates 
 coordinates (easting, northing, in the CRS's map unit: metres for a metric
 CRS) when the model has an `IfcMapConversion` to an `IfcProjectedCRS` that
 states an EPSG code ([how it is read](#reading-the-epsg-code)),
-else IFC world metres. The CRS is not in the
-Parquet file: GeoParquet requires PROJJSON there, which the exporter cannot
-produce from an EPSG code, so `geo.crs` is `null`. `Metadata.json` names it
-under `footprints.crs`:
+else IFC world metres. The column's `geo.columns.Footprint.crs` is the CRS
+as full PROJJSON, which GDAL, DuckDB spatial and GeoPandas read as that EPSG
+code. The exporter has no CRS database, so it carries definitions only for the
+UTM zones of WGS 84, ETRS89 and NAD83 and 15 further projected CRSs
+(`scripts/generate-geoparquet-projjson.py`). The `crs` is `null` (unknown,
+never omitted, since an omitted `crs` means WGS 84 lon/lat) when the model is
+not georeferenced, when its CRS is compound or not in metres, or when the code
+has no bundled definition; a warning then says which. `Metadata.json` names
+the resolved code under `footprints.crs` in every case, so a reader can set it
+by hand:
 
 ```sql
--- DuckDB, after unzipping model.bos
+-- DuckDB, after unzipping model.bos, when the crs is null
 LOAD spatial;
 SELECT Type, ST_Area(Footprint) AS area,
-       ST_SetCRS(Footprint, 'EPSG:2056') AS geom
+       ST_SetCRS(Footprint, 'EPSG:3035') AS geom
 FROM 'Entities.parquet' WHERE Footprint IS NOT NULL;
 ```
 

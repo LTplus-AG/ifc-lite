@@ -45,8 +45,8 @@ fn signed_number(text: &str) -> bool {
 }
 
 /// The datums whose UTM CRSs EPSG numbers in one block.
-#[derive(Clone, Copy)]
-pub(super) enum Datum {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Datum {
     Wgs84,
     Etrs89,
     Nad83,
@@ -67,7 +67,7 @@ impl Datum {
         }
     }
 
-    pub(super) fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Wgs84 => "WGS 84",
             Self::Etrs89 => "ETRS89",
@@ -75,12 +75,39 @@ impl Datum {
         }
     }
 
+    /// The EPSG geographic CRS of the datum: the base CRS of its UTM CRSs.
+    #[cfg(feature = "parquet-bos")]
+    pub(crate) fn geographic_code(self) -> u32 {
+        match self {
+            Self::Wgs84 => 4326,
+            Self::Etrs89 => 4258,
+            Self::Nad83 => 4269,
+        }
+    }
+
+    /// The datum, zone and hemisphere (north) of a UTM CRS [`Self::utm`]
+    /// numbers; `None` for any other code.
+    #[cfg(feature = "parquet-bos")]
+    pub(crate) fn of_utm(code: u32) -> Option<(Self, u32, bool)> {
+        Self::utm_codes().find(|&(.., c)| c == code).map(|(datum, zone, north, _)| (datum, zone, north))
+    }
+
+    /// Every UTM CRS [`Self::utm`] numbers: datum, zone, north, code.
+    #[cfg(feature = "parquet-bos")]
+    pub(crate) fn utm_codes() -> impl Iterator<Item = (Self, u32, bool, u32)> {
+        [Self::Wgs84, Self::Etrs89, Self::Nad83].into_iter().flat_map(|datum| {
+            (1..=60).flat_map(move |zone| {
+                [true, false].into_iter().filter_map(move |north| Some((datum, zone, north, datum.utm(zone, north)?)))
+            })
+        })
+    }
+
     /// EPSG `<datum> / UTM zone <n><N|S>`, as numbered in the EPSG dataset
     /// (12.054, the one `packages/data` indexes): WGS 84 32601-32660 (N) and
     /// 32701-32760 (S), ETRS89 25828-25837 (zones 28N-37N), NAD83
     /// 26901-26923 (zones 1N-23N) plus 9712 (24N), 3372 (59N) and 3373 (60N),
     /// the NAD83 UTM CRSs outside that block. Otherwise there is no code.
-    pub(super) fn utm(self, zone: u32, north: bool) -> Option<u32> {
+    pub(crate) fn utm(self, zone: u32, north: bool) -> Option<u32> {
         match (self, north) {
             (Self::Wgs84, true) => Some(32600 + zone),
             (Self::Wgs84, false) => Some(32700 + zone),
@@ -101,7 +128,7 @@ impl Datum {
 /// `packages/data/src/generated/epsg-index.generated.ts`), matched whole,
 /// ignoring case and repeated spaces. Deliberately short: a name absent here
 /// stays unresolved rather than looked up by similarity.
-const EPSG_NAMES: &[(&str, u32)] = &[
+pub(crate) const EPSG_NAMES: &[(&str, u32)] = &[
     ("CH1903+ / LV95", 2056),                                   // EPSG:2056 name
     ("LV95", 2056),                                             // EPSG:2056 alias
     ("CH1903 / LV03", 21781),                                   // EPSG:21781 name

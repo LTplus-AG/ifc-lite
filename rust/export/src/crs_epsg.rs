@@ -331,7 +331,10 @@ fn words(text: &str) -> impl Iterator<Item = String> + '_ {
 
 #[path = "crs_epsg_forms.rs"]
 mod forms;
-use forms::{is_utm, named_code, utm_zone, wkt_code, Datum};
+use forms::{is_utm, named_code, utm_zone, wkt_code};
+pub(crate) use forms::Datum;
+#[cfg(all(test, feature = "parquet-bos"))]
+pub(crate) use forms::EPSG_NAMES;
 
 #[cfg(test)]
 #[path = "crs_epsg_tests.rs"]

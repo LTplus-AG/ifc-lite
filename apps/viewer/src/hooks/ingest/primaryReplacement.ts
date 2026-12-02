@@ -22,6 +22,7 @@
  */
 
 import type { SourceTag } from '@ifc-lite/plugin-api';
+import { yieldToTimer } from '@ifc-lite/data';
 import { useViewerStore } from '@/store';
 import { getReportPrompt, offerErrorReport, subscribeReportPrompt, withdrawErrorReport, type ReportPrompt } from '@/lib/error-reports/context';
 import { chooseSharedRtcOffset } from '@ifc-lite/geometry/world-frame';
@@ -179,7 +180,7 @@ export function planReplacedSceneRestore(
   return async () => {
     // Called right after the failed row's discard: a row still here that the user removes later was removed on purpose.
     const kept = useViewerStore.getState().models.has(end.modelId);
-    await new Promise((resolve) => setTimeout(resolve, 0)); // the failed load's caller reads its failure first
+    await yieldToTimer(); // a timer task, behind the failed load's own: its caller reads the failure first
     // The failed load's processor is freed first (a main-thread parse still holding it defers that), so this
     // path never holds two; a newer primary or a Cancel stops the wait.
     if (end.freed) await new Promise<void>((resolve) => {
@@ -193,7 +194,7 @@ export function planReplacedSceneRestore(
     // nothing is in flight, then one more task so the last load's caller reads its own outcome first.
     while (isModelLoadPending() && !overruled()) {
       await whenNoLoadPending();
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await yieldToTimer();
     }
     meanwhile.stop();
     const { models } = useViewerStore.getState();

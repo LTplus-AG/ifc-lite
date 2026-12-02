@@ -6,7 +6,7 @@
 
 import type { DoMemory, JobState, RunState, RunStatus } from '../core/world.js';
 import type { GitHubClient } from './client.js';
-import { readJobExcerpt } from './job-logs.js';
+import { readJobLog, type JobLogResult } from './job-logs.js';
 
 interface RawRun {
   id: number;
@@ -72,7 +72,7 @@ export async function readRuns(client: GitHubClient, api: string, memory: DoMemo
         status: jobs === null ? 'in_progress' : runStatus(run.status),
         jobs: await withExcerpts(jobs ?? [], required, () => excerpts < MAX_EXCERPTS, async (id) => {
           excerpts++;
-          return readJobExcerpt(client, api, id);
+          return readJobLog(client, api, id);
         }),
       });
     }
@@ -103,12 +103,16 @@ async function readJobs(client: GitHubClient, api: string, runId: number, attemp
   return null;
 }
 
-/** Maps raw jobs in order; failed jobs get an excerpt while `canRead()` allows, required ones first. */
+/**
+ * Maps raw jobs in order; failed jobs get an excerpt while `canRead()` allows,
+ * required ones first. A failed job without one records why (`logError`), so
+ * the classifier and the audit trail can tell "no log" from "log said nothing".
+ */
 async function withExcerpts(
   raws: readonly RawJob[],
   required: readonly string[],
   canRead: () => boolean,
-  read: (jobId: number) => Promise<string | undefined>,
+  read: (jobId: number) => Promise<JobLogResult>,
 ): Promise<JobState[]> {
   const jobs = raws.map(toJob);
   const failed = raws
@@ -116,9 +120,17 @@ async function withExcerpts(
     .filter(({ raw }) => raw.id !== undefined && raw.conclusion !== null && FAILED.has(raw.conclusion));
   failed.sort((a, b) => Number(!required.includes(a.raw.name)) - Number(!required.includes(b.raw.name)) || a.i - b.i);
   for (const { raw, i } of failed) {
-    if (!canRead() || raw.id === undefined) break;
-    const excerpt = await read(raw.id);
-    if (excerpt !== undefined) jobs[i].logExcerpt = excerpt;
+    if (!canRead() || raw.id === undefined) {
+      jobs[i].logError = { stage: 'not-read', status: null };
+      continue;
+    }
+    const log = await read(raw.id);
+    if (log.ok) {
+      jobs[i].logExcerpt = log.excerpt;
+      if (log.marker !== null) jobs[i].logMarker = log.marker;
+    } else {
+      jobs[i].logError = { stage: log.stage, status: log.status, detail: log.detail };
+    }
   }
   return jobs;
 }

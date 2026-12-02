@@ -130,7 +130,7 @@ export function reconcileTaskTime(
   preferDuration = false,
 ): typeof merged | null {
   const start = parseIsoDate(merged.scheduleStart as string | undefined);
-  if (preferDuration && start !== undefined && merged.scheduleDuration) {
+  if (preferDuration && start !== undefined && merged.scheduleDuration !== undefined) {
     const finishMs = addIsoDurationToEpoch(start, merged.scheduleDuration);
     if (finishMs === undefined || !Number.isFinite(new Date(finishMs).getTime()) || finishMs < start) return null;
     merged.scheduleFinish = toIsoUtc(finishMs);

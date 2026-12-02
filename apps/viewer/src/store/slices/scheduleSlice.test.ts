@@ -396,6 +396,20 @@ describe('scheduleSlice editing — updateTaskTime', () => {
     assert.strictEqual(t.taskTime?.scheduleFinish, '2024-05-06T08:00:00');
   });
 
+  it('rejects an empty duration edit without deriving a duration from the old dates (#12396)', () => {
+    const store = bootScheduleStore();
+    const taskTime = {
+      scheduleStart: '2024-05-01T08:00:00',
+      scheduleFinish: '2024-05-06T08:00:00',
+    };
+    store.getState().setScheduleData(mkExtraction([mkTask({ globalId: 'a', taskTime })]));
+
+    store.getState().updateTaskTime('a', { scheduleDuration: '' });
+
+    assert.deepEqual(store.getState().scheduleData?.tasks[0].taskTime, taskTime);
+    assert.equal(store.getState().scheduleUndoStack.length, 0);
+  });
+
   it('rejects finish-before-start (no mutation)', () => {
     const store = bootScheduleStore();
     store.getState().setScheduleData(mkExtraction([

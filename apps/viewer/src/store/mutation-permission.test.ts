@@ -227,3 +227,14 @@ it('#12340 a store subscriber that throws on the publish lock notification does 
   } finally { unsubscribe(); }
   assert.ok(dataMutationPermission(useViewerStore.getState(), first.id).allowed, 'the lock is released');
 });
+
+it('#12340 a store subscriber that throws on the release notification keeps the publish outcome', async (t) => {
+  seed(false);
+  t.mock.method(console, 'error', () => {});
+  let calls = 0;
+  const unsubscribe = useViewerStore.subscribe(() => { calls += 1; if (calls === 2) throw new Error('listener failed'); });
+  try {
+    assert.equal(await whileLayerPublishes(useViewerStore, async () => 'loaded'), 'loaded', 'the publish result survives');
+  } finally { unsubscribe(); }
+  assert.ok(dataMutationPermission(useViewerStore.getState(), first.id).allowed, 'the lock is released');
+});

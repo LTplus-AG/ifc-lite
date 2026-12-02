@@ -117,6 +117,7 @@ export function FlowPublishButton({ registry, lastRun, lastError }: FlowPublishB
       const json = JSON.stringify(result.file);
       const fileName = `${doc.name.slice(0, 40).replace(/[^\w-]+/g, '-') || 'flow'}.ifcx`;
       // A failed or cancelled recomposition resolves too; a failure's error card says why (#12335).
+      // The edits are not cleared here, though a failure after the scene reset has dropped them.
       // Native edits wait while it runs: one made then would be in no layer and lost with the scene reset (#12340).
       if (await whileLayerPublishes(useViewerStore, () => addIfcxOverlays([new File([json], fileName, { type: 'application/json' })])) !== 'loaded') {
         toast.error(t('flowPanel.publish.notLoaded', { ref: DEFAULT_LOCAL_REF }));

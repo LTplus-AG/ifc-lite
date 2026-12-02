@@ -38,7 +38,11 @@ export function mutationDenialKey(reason: MutationDenialReason) {
 let layerPublishes = 0;
 export async function whileLayerPublishes<T>(store: { setState: (partial: Partial<ViewerState>) => void }, publish: () => Promise<T>): Promise<T> {
   layerPublishes++;
-  try { store.setState({}); return await publish(); } finally { layerPublishes--; store.setState({}); }
+  try { store.setState({}); return await publish(); } finally {
+    layerPublishes--;
+    // The publish has settled; a listener failing on the release must not replace its outcome.
+    try { store.setState({}); } catch (error) { console.error('[layers] a store listener failed on the publish lock release', error); }
+  }
 }
 
 /** One policy for viewer authoring, including direct overlay clients and scripts (#5901). */

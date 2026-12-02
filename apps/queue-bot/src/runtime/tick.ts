@@ -243,7 +243,8 @@ async function finishJournal(state: RuntimeState, journal: Journal, deps: TickDe
       }
     }
     const merge = outcome.facts?.find((f) => f.kind === 'merge');
-    if (merge && merge.kind === 'merge' && merge.outcome === 'rejected') {
+    // A retryable refusal (rate limit) is asked again next tick: no alert each time.
+    if (merge && merge.kind === 'merge' && merge.outcome === 'rejected' && outcome.retryable !== true) {
       journal.items.push(followUp({ kind: 'alert', severity: 'info', text: `GitHub refused to merge #${merge.pr}: ${merge.detail}` }));
     }
     haltMerges ||= outcome.haltMerges === true;

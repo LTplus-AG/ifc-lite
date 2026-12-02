@@ -183,6 +183,8 @@ describe('runTick', () => {
     const reports: TickReport[] = [];
     await runTick(deps(storage, h, read, reports));
     expect(reports[0].actions.find((a) => a.kind === 'mergeEntry')).toMatchObject({ status: 'failed' });
+    // Asked again next tick, so no "GitHub refused to merge" alert for each rate-limited attempt.
+    expect(reports[0].actions.filter((a) => a.kind === 'alert')).toEqual([]);
     await runTick(deps(storage, h, read, reports));
     expect(merges(h.gh)).toBe(2);
     expect(reports[1].actions.find((a) => a.kind === 'mergeEntry')).toMatchObject({ status: 'done' });

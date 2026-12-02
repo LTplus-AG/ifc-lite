@@ -117,7 +117,7 @@ export function checkRefPolicy(
   const author = manifest?.author;
   if (
     policy.requireHumanApproval &&
-    approvedBy === undefined &&
+    !approvedBy?.trim() &&
     (author?.kind === undefined || author.kind === 'agent' || !author.principal?.trim())
   ) {
     return 'ref requires human approval for agent-authored (or unattributed) layers (pass --approved-by <principal>)';

@@ -164,11 +164,13 @@ describe('checkRefPolicy requires approval for agent or unattributed candidates'
     store.storeLayer(candidate);
     const init = { candidateId: candidate.header.id, into: 'protected' };
 
-    expect(mergeIntoRef(store, init)).toMatchObject({
-      status: 'policy-failure',
-      reason: expect.stringMatching(/human approval/i),
-    });
-    expect(store.getRef('protected')?.layers).toEqual([base.header.id]);
+    for (const approvedBy of [undefined, '', '  ']) {
+      expect(mergeIntoRef(store, { ...init, approvedBy })).toMatchObject({
+        status: 'policy-failure',
+        reason: expect.stringMatching(/human approval/i),
+      });
+      expect(store.getRef('protected')?.layers).toEqual([base.header.id]);
+    }
     expect(mergeIntoRef(store, {
       ...init,
       approvedBy: 'bob',

@@ -194,7 +194,7 @@ impl CutCache {
         self.slot(host).map(|slot| slot.rep)
     }
 
-    /// Number of groups (two or more identical hosts).
+    /// Number of groups (three or more identical hosts).
     pub fn group_count(&self) -> usize {
         self.slots.len()
     }

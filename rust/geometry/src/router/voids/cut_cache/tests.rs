@@ -155,6 +155,13 @@ fn a_pair_of_copies_is_not_grouped() {
         CutCache::build(&void_index, || EntityDecoder::new(content.as_bytes()), |_| false)
     };
     assert!(build(&[110, 210]).is_none(), "a pair is cut separately");
+    // A pair beside a look-alike (same coarse key, a deeper body): the three
+    // are compared, and the pair they leave still does not group.
+    let odd = plate(400, "(40.,0.,0.)", "(0.5,0.,-0.5)", None, "0.25");
+    let content_odd = format!("{content}{odd}");
+    let void_index: FxHashMap<u32, Vec<u32>> = [(110, vec![118]), (210, vec![218]), (410, vec![418])].into_iter().collect();
+    assert!(CutCache::build(&void_index, || EntityDecoder::new(content_odd.as_bytes()), |_| false).is_none(),
+        "a pair beside a different host is cut separately");
     assert_eq!(build(&[110, 210, 310]).map(|cache| cache.group_count()), Some(1), "three copies share a cut");
 }
 

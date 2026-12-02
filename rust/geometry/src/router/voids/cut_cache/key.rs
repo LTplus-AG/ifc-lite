@@ -313,7 +313,9 @@ impl CutCache {
         }
         COUNTERS.unkeyed_hosts.fetch_add(unkeyed, Ordering::Relaxed);
         let mut groups: Vec<Vec<u32>> = Vec::new();
-        for members in buckets.into_values().filter(|members| members.len() >= MIN_GROUP) {
+        for mut members in buckets.into_values().filter(|members| members.len() >= MIN_GROUP) {
+            // Id order, so which hosts group does not depend on map order.
+            members.sort_unstable_by_key(|&(id, _)| id);
             // Each member joins the first of the first `COMPARED_GROUPS` groups
             // whose first member it equals, or starts its own.
             let mut split: Vec<(&[u32], Vec<u32>)> = Vec::new();
@@ -329,7 +331,8 @@ impl CutCache {
         Some(Arc::new(Self::from_groups(groups))).filter(|cache| !cache.slots.is_empty())
     }
 
-    /// The cache over `groups` of two or more hosts each: the lowest id of a
+    /// The cache over `groups` (from `build`, three or more hosts each; tests
+    /// may pass pairs): the lowest id of a
     /// group is its representative.
     pub(super) fn from_groups(mut groups: Vec<Vec<u32>>) -> Self {
         groups.iter_mut().for_each(|ids| ids.sort_unstable());

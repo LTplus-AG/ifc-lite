@@ -15,6 +15,7 @@ export async function publishLocalLayerDraft(mode: 'viewer' | 'session', intent:
   if (!trimmedIntent || state.layerStack.length === 0) throw new Error('A loaded IFCX layer stack and nonempty intent are required.');
   const mutations = pendingCompositionMutations(), store = await getBrowserLayerStore();
   const live = useViewerStore.getState(); if (live.models !== state.models || live.layerStack !== state.layerStack || live.mutationVersion !== state.mutationVersion) throw new Error('Composition changed during native draft preparation.');
+  assertWorkflowOwner(); // again before the layer is written: a workflow may have started during the await
   window.localStorage.setItem('ifc-lite:layer-author', principal);
   if (mode === 'viewer') {
     const idToPath = new Map<number, string>(); for (const [path, id] of state.layerStackPathToId ?? []) idToPath.set(id, path);

@@ -18,7 +18,7 @@ function wall(expressId: number, height: number, x = 0, quads = 20): MeshData {
     normals: new Float32Array(positions.length), indices: new Uint32Array(indices), color: [0.5, 0.5, 0.5, 1],
   } as MeshData;
 }
-const source = (pieces: MeshData[]) => ({ forEachMeshData: (visit: (md: MeshData) => void) => pieces.forEach(visit) });
+const source = (pieces: MeshData[]) => ({ iterateMeshData: () => pieces });
 const sig = (pieces: MeshData[], hiddenIds = new Set<number>()) => collectPhotorealScene(source(pieces), { hiddenIds, isolatedIds: null }).signature;
 
 describe('Render scene signature (#12386)', () => {
@@ -66,6 +66,45 @@ describe('Render scene signature (#12386)', () => {
     const scan = collectPhotorealSceneAsync(source(pieces), {}, { signal: abort.signal, unchangedFrom });
     queueMicrotask(() => abort.abort());
     await assert.rejects(scan, { name: 'AbortError' });
+  });
+
+  it('restarts a paused walk when the renderer replaces its geometry', async (t) => {
+    const before = [wall(1, 3, 0, 30_000)];
+    const after = [wall(2, 5)];
+    const expected = sig(after);
+    let pieces = before;
+    let revision = 0;
+    let now = 0;
+    t.mock.method(performance, 'now', () => {
+      const time = now;
+      now += 6;
+      return time;
+    });
+
+    const scan = collectPhotorealSceneAsync({ iterateMeshData: () => pieces }, {}, {
+      readGeometryRevision: () => revision,
+    });
+    queueMicrotask(() => { pieces = after; revision++; });
+    assert.equal((await scan)?.signature, expected);
+  });
+
+  it('can cancel during the copy of one large mesh', async (t) => {
+    const abort = new AbortController();
+    let copying = false;
+    let now = 0;
+    t.mock.method(performance, 'now', () => {
+      const time = now;
+      if (copying) now += 6;
+      return time;
+    });
+
+    await assert.rejects(collectPhotorealSceneAsync(source([wall(1, 3, 0, 30_000)]), {}, {
+      signal: abort.signal,
+      onChanged: () => {
+        copying = true;
+        queueMicrotask(() => abort.abort());
+      },
+    }), { name: 'AbortError' });
   });
 
   it('stops after the walk when unchanged, and says so before copying when not', async () => {

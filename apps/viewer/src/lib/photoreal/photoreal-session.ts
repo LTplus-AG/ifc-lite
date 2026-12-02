@@ -92,7 +92,7 @@ export class PhotorealSession {
     const visibility = { hiddenIds: frame.hiddenIds, isolatedIds: frame.isolatedIds };
     let scene: PhotorealSceneData | null;
     try {
-      scene = await collectPhotorealSceneAsync(sceneSource, visibility, { signal: this.abort.signal });
+      scene = await collectPhotorealSceneAsync(sceneSource, visibility, { signal: this.abort.signal, readGeometryRevision: () => this.geometryEvents });
     } catch (error) {
       if (this.disposed) return; // stopped while collecting: not a failure
       throw error;
@@ -258,7 +258,7 @@ export class PhotorealSession {
         hiddenIds: frame.hiddenIds, isolatedIds: frame.isolatedIds,
       }, {
         signal: AbortSignal.any([this.abort.signal, controller.signal]),
-        unchangedFrom: this.signature,
+        unchangedFrom: this.signature, readGeometryRevision: () => this.geometryEvents,
         onChanged: () => { this.loop?.stop(); this.hideOverlay(); },
       });
       if (stale()) return;

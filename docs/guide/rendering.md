@@ -2,6 +2,13 @@
 
 Guide to the WebGPU rendering pipeline in IFClite, including section planes, snap detection, and GPU picking.
 
+For callers that need CPU triangles, `renderer.getScene().iterateMeshData()`
+visits deduplicated mesh pieces and materializes instanced occurrences lazily.
+A caller can yield between pieces to keep the main thread responsive. If
+geometry changes while a caller is paused, discard the partial result and
+start a new iterator.
+
+
 ## Overview
 
 IFClite uses WebGPU for modern, high-performance 3D rendering:

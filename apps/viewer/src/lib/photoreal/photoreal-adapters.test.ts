@@ -93,7 +93,7 @@ function triangle(expressId: number, origin: [number, number, number], color: [n
   } as MeshData;
 }
 
-const sourceOf = (meshes: MeshData[]) => ({ forEachMeshData: (visit: (md: MeshData) => void) => meshes.forEach(visit) });
+const sourceOf = (meshes: MeshData[]) => ({ iterateMeshData: () => meshes });
 
 describe('collectPhotorealScene', () => {
   const grey: [number, number, number, number] = [0.5, 0.5, 0.5, 1];

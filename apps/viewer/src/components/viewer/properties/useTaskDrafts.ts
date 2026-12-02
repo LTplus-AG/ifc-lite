@@ -9,32 +9,30 @@
  * The rule: a field is being edited from its first keystroke until it blurs.
  * While it is, its draft ignores the store, so its own debounced commit cannot
  * rewrite what the user is typing (`1.` stays `1.`, `0` stays `0`). On blur it
- * commits, then re-seeds from the store, which also undoes a refused commit.
- * Every other field re-seeds when its own store value changes (undo/redo, the
- * time value another field's commit derives), and switching task re-seeds all.
- * Focus alone does not count: a field with no keystroke has no draft to lose.
+ * commits and drops its draft, so it shows the store again, which also undoes
+ * a refused commit. Every other field always shows its store value (undo/redo,
+ * the time value another field's commit derives), and switching task drops all
+ * drafts. Focus alone does not count: a field with no keystroke has no draft.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ScheduleTaskInfo } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
+import { parseIsoDate } from '@/store/slices/schedule-edit-helpers';
 import { taskStartIso, taskExplicitFinishIso, taskDurationIso } from '@/store/slices/schedule-task-dates';
 
 export type TaskDraftField = 'name' | 'identification' | 'start' | 'finish' | 'duration';
 type DraftValues = Record<TaskDraftField, string>;
 type TimePatch = { scheduleStart?: string; scheduleFinish?: string; scheduleDuration?: string };
 
-const FIELDS: readonly TaskDraftField[] = ['name', 'identification', 'start', 'finish', 'duration'];
 /** Rapid typing or picker-spinning commits once, not one undo snapshot per keystroke. */
 const TIME_COMMIT_DELAY_MS = 200;
 const MS_PER_DAY = 86_400_000;
 
+/** Typed values of the fields being edited; every other field shows the store's value. */
 interface DraftState {
   taskGlobalId: string;
-  values: DraftValues;
-  /** The store value each draft last took; null re-seeds it on the next render. */
-  seeded: Record<TaskDraftField, string | null>;
-  editing: Record<TaskDraftField, boolean>;
+  drafts: Partial<DraftValues>;
 }
 
 export interface TaskDrafts {
@@ -48,11 +46,11 @@ export interface TaskDrafts {
 export function useTaskDrafts(taskGlobalId: string, task: ScheduleTaskInfo | null): TaskDrafts {
   const updateTask = useViewerStore((s) => s.updateTask);
   const updateTaskTime = useViewerStore((s) => s.updateTaskTime);
-  const sources = useMemo(() => draftSources(task), [task]);
-  const [state, setState] = useState(() => seedAll(taskGlobalId, sources));
-  const synced = resync(state, taskGlobalId, sources);
-  // A conditional setState during render, not a side effect (#12220).
-  if (synced !== state) setState(synced);
+  const sources = draftSources(task);
+  const [state, setState] = useState<DraftState>({ taskGlobalId, drafts: {} });
+  // Switching task drops every draft: a conditional setState during render, not a side effect (#12220).
+  if (state.taskGlobalId !== taskGlobalId) setState({ taskGlobalId, drafts: {} });
+  const values = { ...sources, ...(state.taskGlobalId === taskGlobalId ? state.drafts : {}) };
 
   const pending = useRef<{ timer: number; commit: () => void } | null>(null);
   const flush = useCallback(() => {
@@ -66,7 +64,7 @@ export function useTaskDrafts(taskGlobalId: string, task: ScheduleTaskInfo | nul
   useEffect(() => flush, [taskGlobalId, flush]);
 
   const edit = (field: TaskDraftField, value: string) => {
-    setState((s) => ({ ...s, values: { ...s.values, [field]: value }, editing: { ...s.editing, [field]: true } }));
+    setState((s) => ({ ...s, drafts: { ...s.drafts, [field]: value } }));
     const patch = timePatch(field, value);
     if (patch === undefined) return;
     if (pending.current) window.clearTimeout(pending.current.timer);
@@ -78,31 +76,19 @@ export function useTaskDrafts(taskGlobalId: string, task: ScheduleTaskInfo | nul
 
   const endEdit = (field: TaskDraftField) => {
     flush();
-    const value = synced.values[field];
+    const value = values[field];
     if (task && value !== sources[field]) {
       if (field === 'name') updateTask(taskGlobalId, { name: value });
       else if (field === 'identification') updateTask(taskGlobalId, { identification: value || undefined });
     }
-    setState((s) => ({ ...s, editing: { ...s.editing, [field]: false }, seeded: { ...s.seeded, [field]: null } }));
+    setState((s) => {
+      const drafts = { ...s.drafts };
+      delete drafts[field];
+      return { ...s, drafts };
+    });
   };
 
-  return { values: synced.values, edit, endEdit };
-}
-
-function seedAll(taskGlobalId: string, sources: DraftValues): DraftState {
-  const editing = { name: false, identification: false, start: false, finish: false, duration: false };
-  return { taskGlobalId, values: sources, seeded: sources, editing };
-}
-
-/** The state with every draft the rule says to re-seed taken from `sources`; the same object when none is. */
-function resync(state: DraftState, taskGlobalId: string, sources: DraftValues): DraftState {
-  if (state.taskGlobalId !== taskGlobalId) return seedAll(taskGlobalId, sources);
-  const stale = FIELDS.filter((f) => !state.editing[f] && state.seeded[f] !== sources[f]);
-  if (stale.length === 0) return state;
-  const values = { ...state.values };
-  const seeded = { ...state.seeded };
-  for (const f of stale) values[f] = seeded[f] = sources[f];
-  return { ...state, values, seeded };
+  return { values, edit, endEdit };
 }
 
 /** The store patch a time draft commits; null when the draft is not committable; undefined for a text field. */
@@ -120,8 +106,8 @@ function draftSources(task: ScheduleTaskInfo | null): DraftValues {
   if (!task?.taskTime) return { ...text, start: '', finish: '', duration: '' };
   // The window the Gantt draws (#6803); `updateTaskTime` seeds early dates as planned on first edit.
   const [startIso, finishIso, duration] = [taskStartIso(task), taskExplicitFinishIso(task), taskDurationIso(task)];
-  const start = parseIso(startIso);
-  const finish = parseIso(finishIso);
+  const start = parseIsoDate(startIso);
+  const finish = parseIsoDate(finishIso);
   let durationDays = 0;
   if (start !== undefined && finish !== undefined) {
     durationDays = Math.round(((finish - start) / MS_PER_DAY) * 100) / 100;
@@ -144,13 +130,6 @@ function toDatetimeLocal(iso?: string): string {
   // trim whatever's past the minute segment.
   const trimmed = iso.replace(/(Z|[+-]\d{2}:?\d{2})$/, '');
   return trimmed.slice(0, 16);
-}
-
-function parseIso(iso?: string): number | undefined {
-  if (!iso) return undefined;
-  const hasTz = /Z$|[+-]\d{2}:?\d{2}$/.test(iso);
-  const t = Date.parse(hasTz ? iso : `${iso}Z`);
-  return Number.isNaN(t) ? undefined : t;
 }
 
 function isoDurationToDays(iso: string): number {

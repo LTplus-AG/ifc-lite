@@ -1,7 +1,8 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { Settings2 } from 'lucide-react';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
@@ -17,8 +18,9 @@ export function DrawingProjectionSettings({ available }: { available: boolean })
   const unitId = useViewerStore(s => s.unitDisplayOverrides.LENGTHUNIT);
   const unit = alternativesForUnitType('LENGTHUNIT').find(u => u.id === unitId)
     ?? { symbol: 'm', scale: 1 };
-  const [text, setText] = useState('');
-  useEffect(() => setText(depth == null ? '' : String(depth / unit.scale)), [depth, unit.scale]);
+  const shown = depth == null ? '' : String(depth / unit.scale);
+  const [text, setText] = useState(shown);
+  if (useChanged([depth, unit.scale])) setText(shown);
   const invalid = !text.trim() || !isManualProjectionDepth(Number(text) * unit.scale);
   const label = t('section2d.projection.settings');
   return <Popover>

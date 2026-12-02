@@ -40,6 +40,8 @@ export const ribbonToolbarEn = {
   'ribbon.home.repositionTooltip': 'Reposition models and pointclouds',
   'ribbon.home.select': 'Select',
   'ribbon.home.walk': 'Walk',
+  'ribbon.home.walkFromPoint': 'Walk from point',
+  'ribbon.home.walkFromPointTooltip': 'Click a spot in the model to start walking there',
   'ribbon.home.measureGroup': 'Measure & Mark',
   'ribbon.home.measure': 'Measure',
   'ribbon.home.section': 'Section',

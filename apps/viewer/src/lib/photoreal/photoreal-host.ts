@@ -18,7 +18,8 @@
  */
 
 import type { Renderer, RenderOptions } from '@ifc-lite/renderer';
-import type { PhotorealSession, PhotorealStats } from './photoreal-session.js';
+import type { PhotorealSession } from './photoreal-session.js';
+import type { PhotorealStats } from './photoreal-types.js';
 import type { PhotorealBlocker } from './photoreal-watch.js';
 
 interface Registration {

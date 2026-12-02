@@ -2,7 +2,6 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/** Render mode leaves navigation and overlay ownership on the viewer thread. */
 import type { RenderOptions } from '@ifc-lite/renderer';
 import { collectPhotorealSceneAsync, type PhotorealSceneData } from './photoreal-scene.js';
 import { clearColorCss, coverRasterCanvas, createPhotorealOverlay } from './photoreal-overlay.js';
@@ -14,8 +13,6 @@ import type { PhotorealSessionOptions, PhotorealStats } from './photoreal-types.
 import { PhotorealWorkerClient } from './photoreal-worker-client.js';
 import { mapSunToSky } from './photoreal-sun.js';
 import type { PhotorealWorkerUpdate } from './photoreal-worker-protocol.js';
-
-export type { PhotorealSessionOptions, PhotorealStats } from './photoreal-types.js';
 
 type Vec3 = [number, number, number];
 const DEFAULT_SUN: Vec3 = [-0.4, 0.83, 0.45];

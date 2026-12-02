@@ -115,7 +115,7 @@ export function KmzExportDialog({ surface, trigger }: KmzExportDialogProps) {
   // would otherwise export the fallback (`modelList[0]`) while passing the stale
   // id's mutations — a mismatch. Reset to the first model whenever the current
   // id is empty or absent from the list.
-  if (modelList.length > 0 && (!selectedModelId || !modelList.some((m) => m.id === selectedModelId))) {
+  if (modelList.length > 0 && !modelList.some((m) => m.id === selectedModelId)) {
     setSelectedModelId(modelList[0].id);
   }
 

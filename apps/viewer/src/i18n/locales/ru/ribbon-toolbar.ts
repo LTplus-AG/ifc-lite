@@ -31,6 +31,8 @@ export const ribbonToolbarRu = {
   "ribbon.home.repositionTooltip": "Изменить положение моделей и облаков точек",
   "ribbon.home.select": "Выбрать",
   "ribbon.home.walk": "Обход",
+  "ribbon.home.walkFromPoint": "Обход с точки",
+  "ribbon.home.walkFromPointTooltip": "Щёлкните по месту в модели, чтобы начать обход оттуда",
   "ribbon.home.measureGroup": "Измерения и пометки",
   "ribbon.home.measure": "Измерения",
   "ribbon.home.section": "Сечение",

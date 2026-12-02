@@ -364,3 +364,37 @@ it('#12217 a guarded composition refused by a running workflow offers no Retry t
   assert.match(useViewerStore.getState().error ?? '', /workflow is running/);
   assert.equal(useViewerStore.getState().lastLoadRetry, null, 'the guarded caller decides again');
 });
+
+it('#12217 review: a guard refusal before loadFile clears an earlier failure\'s unguarded Retry', async () => {
+  await act(async () => hookApi!.loadFederatedIfcx([new File(['{ not json'], 'bad.ifcx', { type: 'application/json' })]));
+  assert.ok(useViewerStore.getState().lastLoadRetry, 'precondition: the failed composition offers Retry');
+
+  await act(async () => assert.rejects(hookApi!.loadFederatedIfcx([ifcxFile('base.ifcx')], () => { throw new Error('edits changed'); }), /edits changed/));
+  assert.equal(useViewerStore.getState().lastLoadRetry, null, 'that Retry would replace the scene the guard just refused to replace');
+});
+
+for (const entry of ['loadFederatedIfcx', 'addIfcxOverlays'] as const) it(`#12217 review: ${entry} re-checks the workflow where loadFile commits, after its reads`, async (t) => {
+  await act(async () => hookApi!.loadFederatedIfcx([ifcxFile('base.ifcx')]));
+  const before = [...useViewerStore.getState().models.keys()];
+  const { startWorkflowRun } = await import('@/lib/flow/run-session');
+  // The hook's own checks run after its reads; loadFile then awaits its preflight head read (a Blob
+  // slice) before it resets the scene. A workflow that starts during that read must still stop the reset.
+  let started = false;
+  const realArrayBuffer = Blob.prototype.arrayBuffer;
+  t.mock.method(Blob.prototype, 'arrayBuffer', async function (this: Blob) {
+    if (!started && !(this instanceof File)) {
+      started = true;
+      const run = startWorkflowRun();
+      cleanups.push(() => run.release());
+    }
+    return realArrayBuffer.call(this);
+  });
+
+  const call = entry === 'loadFederatedIfcx'
+    ? () => hookApi!.loadFederatedIfcx([ifcxFile('base.ifcx')])
+    : () => hookApi!.addIfcxOverlays([ifcxFile('overlay.ifcx')]);
+  await act(async () => assert.rejects(call(), /workflow is running/));
+  assert.ok(started, 'the workflow started during loadFile\'s preflight read');
+  assert.deepEqual([...useViewerStore.getState().models.keys()], before, 'the scene was not replaced while the workflow runs');
+  assert.equal(useViewerStore.getState().lastLoadRetry, null);
+});

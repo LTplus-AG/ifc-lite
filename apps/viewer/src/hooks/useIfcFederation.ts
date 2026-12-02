@@ -98,6 +98,15 @@ export function useIfcFederation(
     reportError(message, 'workflow_busy', retry && retryComposition(retry));
     throw new Error(message);
   };
+  // The check loadFile runs where it commits to replacing the scene, after its own reads: a workflow may
+  // have started, or the caller's guard turned, since the hook's checks ran. A refusal there rejects the
+  // call and offers no Retry; `settle` reports it once loadFile returns.
+  const commitGuard = (guard?: () => void) => {
+    const seen: { refusal?: { error: unknown } } = {};
+    const check = () => { try { assertWorkflowOwner(); guard?.(); } catch (error) { seen.refusal = { error }; throw error; } };
+    const settle = () => { if (seen.refusal) { useViewerStore.getState().setLastLoadRetry(null); throw seen.refusal.error; } };
+    return { check, settle };
+  };
 
   /**
    * Add a model to the federation (multi-model support)
@@ -392,21 +401,14 @@ export function useIfcFederation(
     }
 
     refuseWhileWorkflowRuns(beforePrimaryReset ? null : () => loadFederatedIfcx(files)); // a guarded caller decides again, as on a guard refusal
-    beforePrimaryReset?.();
-    // Checked again where loadFile commits to replacing the scene, after its
-    // own reads, so it must be a pure check; a refusal there rejects this call
-    // like the check above.
-    let refusal: { error: unknown } | undefined;
-    const guard = beforePrimaryReset && (() => {
-      try { beforePrimaryReset(); } catch (error) { refusal = { error }; throw error; }
-    });
+    // A guard refusal stays refused, so it offers no Retry; an earlier failure's Retry would replace the
+    // scene the guard protects. The guard runs again at loadFile's commit, so it must be a pure check.
+    try { beforePrimaryReset?.(); } catch (error) { useViewerStore.getState().setLastLoadRetry(null); throw error; }
+    const commit = commitGuard(beforePrimaryReset);
     // A user's Retry after a failure re-composes the same files without the guard: it described the
-    // scene the failed load already replaced. A guard refusal offers no Retry at all (see below).
-    await loadFile(files[0], { kind: 'primary' }, { ifcxOverlays: overlays, beforePrimaryReset: guard, onLoadError, retryOperation: retryComposition(() => loadFederatedIfcx(files)) });
-    if (refusal) {
-      useViewerStore.getState().setLastLoadRetry(null); // a guard refusal stays refused; its caller decides again
-      throw refusal.error;
-    }
+    // scene the failed load already replaced.
+    await loadFile(files[0], { kind: 'primary' }, { ifcxOverlays: overlays, beforePrimaryReset: commit.check, onLoadError, retryOperation: retryComposition(() => loadFederatedIfcx(files)) });
+    commit.settle();
   }, [loadFile]);
 
   /**
@@ -472,8 +474,10 @@ export function useIfcFederation(
     // Re-composing resets viewer state; see loadFederatedIfcx for why.
     refuseWhileWorkflowRuns(null); // awaiting callers (Flow and draft publish) own what follows the add; a card Retry would skip it
     const ifcxOverlays = [...existingOverlays, ...newBuffers];
-    const recompose = (): Promise<void> => loadFile(base, { kind: 'primary' }, { ifcxOverlays, retryOperation: retryComposition(recompose) });
+    const commit = commitGuard();
+    const recompose = (): Promise<void> => loadFile(base, { kind: 'primary' }, { ifcxOverlays, beforePrimaryReset: commit.check, retryOperation: retryComposition(recompose) });
     await recompose();
+    commit.settle();
   }, [loadFile]);
 
   // Both resolvers below go through the store's canonical

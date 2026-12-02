@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useEffect, useRef, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { DEFAULT_RESOURCE_URI_CONFIG, assertResourceUriIdentityConfig, type ResourceUriIdentityConfig, type ProfileDefinition, type ResourceIdentityLink } from '@ifc-lite/semantic';
 import { useTranslation } from '@/i18n';
 import type { IdentityFields } from '@/lib/semantic/resolver-context';
@@ -25,7 +26,7 @@ export function SemanticIdentityControls({ strategy, onStrategy, links, onLinks,
   useEffect(() => {
     if (uriConfig.mode === 'template') { lastValidTemplate.current = uriConfig.template; setUriDraft(uriConfig.template); }
   }, [uriConfig]);
-  useEffect(() => setDraft(JSON.stringify(links, null, 2)), [links]);
+  if (useChanged([links])) setDraft(JSON.stringify(links, null, 2));
   const guidFields = Object.keys(profile.fields).filter(key => profile.fields[key].kind === 'string');
   const revisionFields = Object.keys(profile.fields).filter(key => ['iri', 'string'].includes(profile.fields[key].kind));
   function apply() { try { onLinks(parseResourceLinks(draft)); } catch (error) { onError(error instanceof Error ? error.message : String(error)); } }

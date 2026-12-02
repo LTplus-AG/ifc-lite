@@ -16,6 +16,8 @@ import { ClampedNumberInput } from './document/BlockEditor.parts.js';
 import { CommitField } from './model-inspector/InspectorControls.js';
 import { CommitInput } from './ids-studio/CommitInput.js';
 import { MemberPathInput } from './MemberPathInput.js';
+import { ValueEditor } from './ids-studio/ValueEditor.js';
+import { SemanticIdentityControls } from './SemanticIdentityControls.js';
 
 afterEach(cleanup);
 
@@ -41,4 +43,18 @@ it('#12305 CommitInput shows a new value on its first commit', () => {
 it('#12305 MemberPathInput shows a new path on its first commit', () => {
   const ui = renderCommits(<MemberPathInput value={['Pset_A', 'Width']} onChange={ignore} />, fieldText);
   assert.deepEqual(ui.rerender(<MemberPathInput value={['Pset_B', 'Height']} onChange={ignore} />), ['Pset_B / Height']);
+});
+
+it('#12305 ValueEditor shows a new stored constraint on its first commit', () => {
+  const editor = (value: string) => <ValueEditor label="Value" constraint={{ type: 'simpleValue', value }} onCommit={ignore} />;
+  const ui = renderCommits(editor('Concrete'), fieldText);
+  assert.deepEqual(ui.rerender(editor('Steel')), ['Steel']);
+});
+
+it('#12305 SemanticIdentityControls shows new resource links on its first commit', () => {
+  const links = (GlobalId: string) => [{ resourceId: 'r1', modelRevision: 'rev', GlobalId }];
+  const controls = (GlobalId: string) => <SemanticIdentityControls strategy="resource-links" onStrategy={ignore}
+    links={links(GlobalId)} onLinks={ignore} profile={{ id: 'p', version: '1', vocabulary: 'v', fields: {}, types: {} }} onError={ignore} />;
+  const ui = renderCommits(controls('A'), (container) => container.querySelector('textarea')?.value);
+  assert.deepEqual(ui.rerender(controls('B')), [JSON.stringify(links('B'), null, 2)]);
 });

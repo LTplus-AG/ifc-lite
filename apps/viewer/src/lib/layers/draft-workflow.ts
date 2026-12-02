@@ -33,12 +33,14 @@ export async function publishLocalLayerDraft(mode: 'viewer' | 'session', intent:
   const result = await publishCollabDraft({ store, doc: state.collabSession.doc, baseline: state.collabDraftBaseline, stackFiles: state.layerStack.map(entry => entry.file), intent: trimmedIntent, authorPrincipal: principal, hybrid: state.collabPeers.length > 0 || state.collabPeersSinceBaseline, refName: DEFAULT_LOCAL_REF });
   // The layer holds the captured session's edits; a session swapped in during the await keeps its own baseline and edits.
   if (useViewerStore.getState().collabSession !== state.collabSession) throw new Error('The collaboration session changed during publication; the layer is in the native local store but was not loaded.');
-  // The baseline must be captured before the load (remote edits during it belong to the next draft),
-  // so this branch clears first; re-check the workflow lease right before it does.
-  assertWorkflowOwner();
-  useViewerStore.getState().resetCollabDraftBaseline(); useViewerStore.getState().clearAllMutations();
+  // Capture the new baseline before the load (a peer's edit during it belongs to the next draft), but
+  // apply it and clear the edits only once the layer holding them loaded: a recomposition refused at
+  // loadFile's commit (#12217) leaves both in place.
+  const baseline = state.collabSession.captureDocState(), peersSinceBaseline = state.collabPeers.length > 0;
   const name = `${trimmedIntent.slice(0, 40).replace(/[^\w-]+/g, '-') || 'session-layer'}.ifcx`;
   await host.addIfcxOverlays([new File([JSON.stringify(result.file)], name, { type: 'application/json' })]);
   if (!useViewerStore.getState().layerStack.some(entry => entry.file.header?.id === result.layerId)) throw new Error('The layer is in the native local store, but re-composition did not load it.');
+  if (useViewerStore.getState().collabSession === state.collabSession) useViewerStore.setState({ collabDraftBaseline: baseline, collabPeersSinceBaseline: peersSinceBaseline });
+  useViewerStore.getState().clearAllMutations();
   return { state: 'completed' as const, mode, result, durability: 'native-best-effort' as const };
 }

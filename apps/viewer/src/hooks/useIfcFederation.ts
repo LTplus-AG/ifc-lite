@@ -30,6 +30,7 @@ import { watchLoadSupersession } from './modelLoadCanceller.js';
 import { realignFederatedPointClouds } from './ingest/pointCloudFederationLifecycle.js';
 import { removeFederatedModel } from './ingest/federationRemove.js';
 import { showLoadError } from '@/lib/analytics';
+import { messageOf } from '@/lib/load-errors';
 import type { FiledProcessedModelRequest } from '@/lib/processed-model';
 import type { ModelLoadSource } from './ingest/processedModel.js';
 
@@ -83,7 +84,7 @@ export function useIfcFederation(
   // A Retry button's re-run of a composition. A rejection (a guard or workflow refusal) gets the card
   // back, with the same Retry, instead of clearing it silently.
   const retryComposition = (run: () => Promise<void>): (() => void) => () => {
-    run().catch((error: unknown) => reportError(error instanceof Error ? error.message : String(error), 'ifcx_federated_load_refused', retryComposition(run)));
+    run().catch((error: unknown) => reportError(messageOf(error), 'ifcx_federated_load_refused', retryComposition(run)));
   };
   // A composition is a primary load, which a running workflow refuses. The
   // error card covers fire-and-forget calls; the rejection stops an awaiting

@@ -59,11 +59,11 @@ test('botMetrics from a replay result', () => {
     ],
     window: { from: 0, to: 1000 * M },
     runs: [
-      { startedAt: 50 * M, discardedAt: null, mergedAt: 100 * M, outcome: { basis: 'recorded', durationMs: 40 * M } },
+      { discardedAt: null, mergedAt: 100 * M, attempts: [{ startedAt: 50 * M, outcome: { basis: 'recorded', durationMs: 40 * M } }] },
       // Dropped 10 min in, before its 40-minute verdict: started, no verdict.
-      { startedAt: 60 * M, discardedAt: 70 * M, mergedAt: null, outcome: { basis: 'recorded', durationMs: 40 * M } },
-      { startedAt: 150 * M, discardedAt: null, mergedAt: 200 * M, outcome: { basis: 'no-record', durationMs: 40 * M } },
-      { startedAt: 250 * M, discardedAt: null, mergedAt: 300 * M, outcome: { basis: 'recorded', durationMs: 40 * M } },
+      { discardedAt: 70 * M, mergedAt: null, attempts: [{ startedAt: 60 * M, outcome: { basis: 'recorded', durationMs: 40 * M } }] },
+      { discardedAt: null, mergedAt: 200 * M, attempts: [{ startedAt: 150 * M, outcome: { basis: 'no-record', durationMs: 40 * M } }] },
+      { discardedAt: null, mergedAt: 300 * M, attempts: [{ startedAt: 250 * M, outcome: { basis: 'recorded', durationMs: 40 * M } }] },
     ],
     ejections: [{ cls: 'pr', reason: 'ci-failure' }],
     rebuilds: [{ why: 'ahead-ejected' }, { why: 'new-head' }],
@@ -79,6 +79,54 @@ test('botMetrics from a replay result', () => {
   assert.deepEqual(b.ejectionsByClass, { pr: 1 });
   assert.deepEqual(b.rebuildsByWhy, { 'ahead-ejected': 1, 'new-head': 1 });
   assert.deepEqual(b.runBasis, { recorded: 3, 'no-record': 1 });
+});
+
+test('verdicts include ties at discard and the window end, but exclude unfinished attempts', () => {
+  const attempt = (start, duration) => ({ startedAt: start * M, outcome: { basis: 'recorded', durationMs: duration * M } });
+  const result = {
+    window: { from: 10 * M, to: 30 * M },
+    merges: [],
+    ejections: [],
+    rebuilds: [],
+    runs: [
+      { mergedAt: null, discardedAt: 20 * M, attempts: [attempt(10, 10)] },
+      { mergedAt: null, discardedAt: 20 * M, attempts: [attempt(10, 11)] },
+      { mergedAt: null, discardedAt: null, attempts: [attempt(20, 10)] },
+      { mergedAt: null, discardedAt: null, attempts: [attempt(20, 11)] },
+      { mergedAt: null, discardedAt: null, attempts: [attempt(9, 3), attempt(12, 8)] },
+    ],
+  };
+  const b = botMetrics(result);
+  assert.equal(b.runs, 5);
+  assert.equal(b.verdictRuns, 3);
+  assert.equal(b.verdictRunsNotMerged, 3);
+  assert.equal(b.runHours, 48 / 60);
+});
+
+test('a failed attempt and its successful retry count separately under one run', () => {
+  const result = {
+    window: { from: 0, to: 40 * M },
+    merges: [{ pr: 104, t: 30 * M, labelAt: null }],
+    ejections: [],
+    rebuilds: [],
+    runs: [{
+      runId: 1,
+      mergedAt: 30 * M,
+      discardedAt: null,
+      attempts: [
+        { startedAt: 0, outcome: { verdict: 'failure', basis: 'recorded', durationMs: 10 * M } },
+        { startedAt: 20 * M, outcome: { verdict: 'success', basis: 'repeat', durationMs: 10 * M } },
+      ],
+    }],
+  };
+  const b = botMetrics(result);
+  assert.equal(b.runs, 2);
+  assert.equal(b.verdictRuns, 2);
+  assert.equal(b.verdictRunsNotMerged, 1);
+  assert.equal(b.runsNotMerged, 1);
+  assert.equal(b.runsPerMerge, 2);
+  assert.equal(b.runHours, 20 / 60, 'wall time excludes the gap between attempts');
+  assert.deepEqual(b.runBasis, { recorded: 1, repeat: 1 });
 });
 
 test('the recorded week reproduces the PR #12251 counts (129 failed queue runs, 51 late-changeset false positives)', async () => {

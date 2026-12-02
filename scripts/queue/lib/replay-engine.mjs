@@ -71,9 +71,10 @@ export function replay(timeline, core, policy, opts = {}) {
     const liveRuns = [];
     for (const r of runs.values()) {
       if (r.discardedAt !== null) continue;
-      const jobs = jobsAt(r.outcome, r.attemptStartedAt, t);
+      const { startedAt, outcome } = r.attempts.at(-1);
+      const jobs = jobsAt(outcome, startedAt, t);
       const done = jobs.every((j) => j.status === 'completed');
-      liveRuns.push({ runId: r.runId, headSha: r.refSha, ref: r.ref, attempt: r.attempt, status: done ? 'completed' : 'in_progress', jobs });
+      liveRuns.push({ runId: r.runId, headSha: r.refSha, ref: r.ref, attempt: r.attempts.length, status: done ? 'completed' : 'in_progress', jobs });
     }
     const world = {
       now: t,
@@ -111,9 +112,7 @@ export function replay(timeline, core, policy, opts = {}) {
             pr: entry.pr,
             headSha: entry.headSha,
             startedAt: t,
-            attemptStartedAt: t,
-            attempt: 1,
-            outcome: ci.next(entry.pr, entry.headSha),
+            attempts: [{ startedAt: t, outcome: ci.next(entry.pr, entry.headSha) }],
             discardedAt: null,
             mergedAt: null,
             stackDepth: memory.batches.indexOf(b),
@@ -123,9 +122,7 @@ export function replay(timeline, core, policy, opts = {}) {
         case 'rerunFailed': {
           const r = [...runs.values()].find((run) => run.runId === a.runId);
           if (!r) throw new Error(`Replay cannot rerun unknown run ${a.runId}`);
-          r.attempt += 1;
-          r.attemptStartedAt = t;
-          r.outcome = ci.next(r.pr, r.headSha);
+          r.attempts.push({ startedAt: t, outcome: ci.next(r.pr, r.headSha) });
           break;
         }
         case 'mergeEntry': {
@@ -139,16 +136,17 @@ export function replay(timeline, core, policy, opts = {}) {
         case 'eject': {
           ejectedNow.add(a.pr);
           const r = [...runs.values()].find((x) => x.pr === a.pr && x.discardedAt === null && x.mergedAt === null);
+          const outcome = r?.attempts.at(-1).outcome;
           let cls = a.reason;
           let rule = a.evidence;
-          if (a.reason === 'ci-failure' && r) {
-            const c = core.classifyBatch(rootCauseJobs(r.outcome.failed).map(toJobState), pol);
+          if (a.reason === 'ci-failure' && outcome) {
+            const c = core.classifyBatch(rootCauseJobs(outcome.failed).map(toJobState), pol);
             cls = c.class;
             rule = c.rule;
           }
           // `retriedGreen`: the record holds a later green run at this same head (Mergify retried it), i.e. a flake.
           const retriedGreen = r ? ci.attempts.some((x) => x.pr === r.pr && x.headSha === r.headSha && x.verdict === 'success') : false;
-          ejections.push({ pr: a.pr, headSha: r?.headSha ?? null, t, reason: a.reason, cls, rule, retriedGreen, basis: r?.outcome.basis ?? null, sourceRunId: r?.outcome.runId ?? null });
+          ejections.push({ pr: a.pr, headSha: r?.headSha ?? null, t, reason: a.reason, cls, rule, retriedGreen, basis: outcome?.basis ?? null, sourceRunId: outcome?.runId ?? null });
           break;
         }
         case 'deleteRef': {

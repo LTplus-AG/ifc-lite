@@ -130,9 +130,15 @@ export function mergifyMetrics(timeline, { classify } = {}) {
 export function botMetrics(result) {
   const labelToMerge = result.merges.filter((m) => m.labelAt !== null).map((m) => m.t - m.labelAt);
   const runsMerged = result.runs.filter((r) => r.mergedAt !== null).length;
-  const settled = (r) => (r.attemptStartedAt ?? r.startedAt) + r.outcome.durationMs;
-  const verdictRuns = result.runs.filter((r) => r.discardedAt === null || r.discardedAt >= settled(r)).length;
-  const runMs = result.runs.reduce((acc, r) => acc + Math.max(0, Math.min(settled(r), r.discardedAt ?? Infinity, result.window.to) - r.startedAt), 0);
+  const attempts = result.runs.flatMap((run) => run.attempts.map(({ startedAt, outcome }) => ({
+    startedAt,
+    settledAt: startedAt + outcome.durationMs,
+    end: Math.min(run.discardedAt ?? Infinity, result.window.to),
+    basis: outcome.basis,
+  }))).filter(({ startedAt, end }) => startedAt >= result.window.from && startedAt <= end);
+  // At a tied tick the required jobs settled before the core discarded the ref.
+  const verdictRuns = attempts.filter(({ settledAt, end }) => settledAt <= end).length;
+  const runMs = attempts.reduce((sum, { startedAt, settledAt, end }) => sum + Math.min(settledAt, end) - startedAt, 0);
   return {
     verdictRuns,
     verdictRunsNotMerged: verdictRuns - runsMerged,
@@ -141,12 +147,12 @@ export function botMetrics(result) {
     labelToMerge,
     p50: percentile(labelToMerge, 50),
     p90: percentile(labelToMerge, 90),
-    runs: result.runs.length,
-    runsNotMerged: result.runs.length - runsMerged,
-    runsPerMerge: result.merges.length ? result.runs.length / result.merges.length : null,
+    runs: attempts.length,
+    runsNotMerged: attempts.length - runsMerged,
+    runsPerMerge: result.merges.length ? attempts.length / result.merges.length : null,
     ejectionsByClass: countBy(result.ejections, (e) => e.cls),
     ejectionsByReason: countBy(result.ejections, (e) => e.reason),
     rebuildsByWhy: countBy(result.rebuilds, (r) => r.why),
-    runBasis: countBy(result.runs, (r) => r.outcome.basis),
+    runBasis: countBy(attempts, (attempt) => attempt.basis),
   };
 }

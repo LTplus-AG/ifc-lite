@@ -48,7 +48,7 @@ const result = replay(timeline, core, policy, {
   lenientChecks: !args['strict-checks'],
 });
 const { markdown, mergify, bot, rows } = renderReport(timeline, result, { classify: classifierFor(core, policy) });
-process.stderr.write(`replay: ${result.merges.length} bot merges, ${result.runs.length} runs, ${Date.now() - started} ms\n`);
+process.stderr.write(`replay: ${result.merges.length} bot merges, ${bot.runs} attempts, ${Date.now() - started} ms\n`);
 
 if (args.out) writeFileSync(args.out, `${markdown}\n`);
 else process.stdout.write(`${markdown}\n`);

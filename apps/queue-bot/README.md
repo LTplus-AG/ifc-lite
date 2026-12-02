@@ -167,6 +167,10 @@ node scripts/queue/replay.mjs [--strict-checks]    # the bot on the same week, a
     without a matching signature use the core’s default decision path;
   - stack-caused failures are dropped: late-changeset false positives, failures beside a PR ahead that failed, and cancelled runs.
 - Admission decisions are answered `admit`, and merges happen at once.
+- The report counts CI attempts on both sides. A simulated retry keeps the same run ID
+  and contributes another attempt. A verdict counts only when the attempt starts and
+  settles inside the window before or at discard. At a tied tick, settlement counts
+  because the core sees the completed jobs before discarding the ref.
 - The report explains every class of divergence.
 
 ## Data model changes from the build plan

@@ -24,8 +24,9 @@ test('every merge is a tested batch: one run per merge, merged after its run set
   for (const m of result.merges) {
     const run = result.runs.find((r) => r.pr === m.pr && r.mergedAt === m.t);
     assert.ok(run, `#${m.pr} merged from a run`);
-    assert.equal(run.outcome.verdict, 'success');
-    assert.ok(m.t >= run.attemptStartedAt + run.outcome.durationMs);
+    const { startedAt, outcome } = run.attempts.at(-1);
+    assert.equal(outcome.verdict, 'success');
+    assert.ok(m.t >= startedAt + outcome.durationMs);
   }
 });
 
@@ -47,21 +48,21 @@ test('#103 is ejected by the default decision for a logless failure at c1 and me
 });
 
 test('#104 reruns the setup failure on the same run and merges the same head', () => {
-  const run = result.runs.find((r) => r.pr === 104 && r.attempt === 2);
+  const run = result.runs.find((r) => r.pr === 104 && r.attempts.length === 2);
   assert.ok(run, 'the setup failure triggered a rerun');
-  assert.equal(run.attempt, 2);
-  assert.ok(run.attemptStartedAt > run.startedAt);
-  assert.equal(run.outcome.verdict, 'success');
+  const [first, retry] = run.attempts;
+  assert.deepEqual(run.attempts.map(({ outcome }) => outcome.verdict), ['failure', 'success']);
+  assert.ok(retry.startedAt >= first.startedAt + first.outcome.durationMs);
   const mergedRun = result.runs.find((r) => r.pr === 104 && r.mergedAt !== null);
   assert.equal(mergedRun?.headSha, run.headSha);
-  assert.ok(mergedAt(104) > run.attemptStartedAt);
+  assert.ok(mergedAt(104) > retry.startedAt);
   assert.ok(!result.ejections.some((e) => e.pr === 104));
 });
 
 test('#105 waits for undraft and its thread, then merges on an assumed green run', () => {
   const run = result.runs.find((r) => r.pr === 105);
   assert.ok(run.startedAt >= T0 + 90 * M);
-  assert.equal(run.outcome.basis, 'no-record');
+  assert.equal(run.attempts[0].outcome.basis, 'no-record');
   assert.ok(mergedAt(105) !== null);
 });
 

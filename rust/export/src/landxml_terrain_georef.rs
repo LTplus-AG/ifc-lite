@@ -40,11 +40,14 @@ impl CrsDeclaration {
     /// `Entity.Attribute` name, with both values, or `None` when two WKT
     /// definitions are both set and too long to quote. Every field is
     /// destructured, so a field added later must be compared here.
+    ///
+    /// `Description` is free text and takes part only through a compound
+    /// code it states (see [`compound_code`]): two that state different
+    /// compounds differ; a remark, or a compound on one side only, does not.
     pub fn first_difference(&self, other: &Self) -> Option<(&'static str, Option<[String; 2]>)> {
         let Self { name, description, geodetic_datum, vertical_datum, map_projection, map_zone, well_known_text, map_unit_metres } = self;
         let texts = [
             ("IfcProjectedCRS.Name", Some(name.as_str()), Some(other.name.as_str())),
-            ("IfcProjectedCRS.Description", description.as_deref(), other.description.as_deref()),
             ("IfcProjectedCRS.GeodeticDatum", geodetic_datum.as_deref(), other.geodetic_datum.as_deref()),
             ("IfcProjectedCRS.VerticalDatum", vertical_datum.as_deref(), other.vertical_datum.as_deref()),
             ("IfcProjectedCRS.MapProjection", map_projection.as_deref(), other.map_projection.as_deref()),
@@ -53,6 +56,11 @@ impl CrsDeclaration {
         let quoted = |value: Option<&str>| value.map_or_else(|| "unset".to_string(), |value| format!("'{value}'"));
         if let Some((attribute, a, b)) = texts.into_iter().find(|(_, a, b)| a != b) {
             return Some((attribute, Some([quoted(a), quoted(b)])));
+        }
+        if let (Some(a), Some(b)) = (description.as_deref().and_then(compound_code), other.description.as_deref().and_then(compound_code)) {
+            if a != b {
+                return Some(("IfcProjectedCRS.Description", Some([quoted(description.as_deref()), quoted(other.description.as_deref())])));
+            }
         }
         if !same_factor(*map_unit_metres, other.map_unit_metres) {
             return Some(("IfcProjectedCRS.MapUnit", Some([format!("{map_unit_metres} m"), format!("{} m", other.map_unit_metres)])));
@@ -65,6 +73,22 @@ impl CrsDeclaration {
             ("IfcWellKnownText.WellKnownText", values)
         })
     }
+}
+
+/// The `(horizontal, vertical)` codes of a Description whose whole value is
+/// a compound `EPSG:<h>+<v>` (case and spaces around `:` and `+` ignored).
+/// Anything else is a remark and states no compound.
+fn compound_code(description: &str) -> Option<(u32, u32)> {
+    let (authority, codes) = description.split_once(':')?;
+    if !authority.trim().eq_ignore_ascii_case("EPSG") {
+        return None;
+    }
+    let (horizontal, vertical) = codes.split_once('+')?;
+    let code = |text: &str| {
+        let text = text.trim();
+        (!text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())).then(|| text.parse().ok()).flatten()
+    };
+    Some((code(horizontal)?, code(vertical)?))
 }
 
 /// Two metres-per-unit factors that name the same unit, whatever route

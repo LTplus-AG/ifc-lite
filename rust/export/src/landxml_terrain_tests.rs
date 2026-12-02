@@ -269,6 +269,28 @@ fn refuses_compound_crs_that_differ_only_in_the_height_code() {
     let step = two_terrains(&compound("EPSG:2056+5728"), &compound("EPSG:2056+5703"), "");
     let [forward, _] = refusal_in_both_orders(&step);
     assert!(forward.contains("IfcProjectedCRS.Description is 'EPSG:2056+5728' on #18 and 'EPSG:2056+5703' on #55"), "{forward}");
+    // Spelled differently, the same compound is one CRS.
+    let same = two_terrains(&compound("EPSG:2056+5728"), &compound("epsg: 2056 + 5728"), "");
+    assert_eq!(try_export_landxml_terrain(same.as_bytes(), &[18, 55], &options()).expect("same compound merges").surfaces.len(), 2);
+}
+
+/// Description is free text: a remark, a blank, or a compound stated on one
+/// side only is not a different coordinate system.
+#[test]
+fn a_description_that_states_no_conflicting_compound_merges() {
+    let described = |description: &str| format!("'EPSG:3006',{description},'SWEREF99','EPSG:5613','Transverse Mercator','TM',#21");
+    for (first, second) in [
+        ("'SWEREF99 TM'", "'another description'"),
+        ("'SWEREF99 TM'", "$"),
+        ("'EPSG:3006+5613'", "'SWEREF99 TM'"),
+        ("'EPSG:3006+5613'", "$"),
+    ] {
+        let step = two_terrains(&described(first), &described(second), "");
+        for order in [[18, 55], [55, 18]] {
+            let written = try_export_landxml_terrain(step.as_bytes(), &order, &options()).unwrap_or_else(|reason| panic!("{first} / {second} {order:?}: {reason}"));
+            assert_eq!(read_back(&written).surfaces.len(), 2);
+        }
+    }
 }
 
 /// Every attribute of the declaration takes part, each named in the refusal.
@@ -276,7 +298,6 @@ fn refuses_compound_crs_that_differ_only_in_the_height_code() {
 fn refuses_terrains_whose_crs_declarations_differ_in_any_attribute() {
     for (second, extra, expected) in [
         ("'EPSG:3008','SWEREF99 TM','SWEREF99','EPSG:5613','Transverse Mercator','TM',#21", "", "IfcProjectedCRS.Name is 'EPSG:3006' on #18 and 'EPSG:3008' on #55"),
-        ("'EPSG:3006','another description','SWEREF99','EPSG:5613','Transverse Mercator','TM',#21", "", "IfcProjectedCRS.Description is 'SWEREF99 TM' on #18 and 'another description' on #55"),
         ("'EPSG:3006','SWEREF99 TM','ETRS89','EPSG:5613','Transverse Mercator','TM',#21", "", "IfcProjectedCRS.GeodeticDatum is 'SWEREF99' on #18 and 'ETRS89' on #55"),
         ("'EPSG:3006','SWEREF99 TM','SWEREF99',$,'Transverse Mercator','TM',#21", "", "IfcProjectedCRS.VerticalDatum is 'EPSG:5613' on #18 and unset on #55"),
         ("'EPSG:3006','SWEREF99 TM','SWEREF99','EPSG:5613','EPSG','TM',#21", "", "IfcProjectedCRS.MapProjection is 'Transverse Mercator' on #18 and 'EPSG' on #55"),

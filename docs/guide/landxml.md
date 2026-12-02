@@ -310,11 +310,12 @@ attribute at fault, when:
 - `Scale` is omitted while the map unit and the project unit differ;
 - the product's placement chain fails the same checks map normalization applies;
 - the selected terrains are in different coordinate systems. One LandXML file carries one
-  `CoordinateSystem`, so their `IfcProjectedCRS` declarations must agree exactly on every
-  attribute: `Name`, `Description`, `GeodeticDatum`, `VerticalDatum`, `MapProjection`,
-  `MapZone`, `MapUnit`, and the IFC4X3 `IfcWellKnownText` (a WKT on only one terrain's CRS also
-  counts). The same `Name` in another UTM zone, or a compound CRS with another height code, is
-  refused. The error names both terrains and the attribute; export them separately. Their map
+  `CoordinateSystem`, so their `IfcProjectedCRS` declarations must agree exactly on `Name`,
+  `GeodeticDatum`, `VerticalDatum`, `MapProjection`, `MapZone`, `MapUnit`, and the IFC4X3
+  `IfcWellKnownText` (a WKT on only one terrain's CRS also counts). `Description` is free text
+  and only counts when both state a compound `EPSG:<h>+<v>` as their whole value and the
+  codes differ. The same `Name` in another UTM zone, or Descriptions `EPSG:2056+5728` and
+  `EPSG:2056+5703`, are refused. The error names both terrains and the attribute; export them separately. Their map
   conversions may differ, since each terrain's own is applied before writing.
 
 ## Diagnostics

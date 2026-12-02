@@ -29,7 +29,7 @@ const palette = (page: Page) => page.getByRole('dialog', { name: 'Command palett
 async function start(page: Page, loaded = false, context: (typeof contexts)[number] = contexts[0]) {
   await page.setViewportSize({ width: context.width, height: context.height });
   await page.addInitScript(theme => {
-    localStorage.setItem('ifc-lite-theme', theme);
+    localStorage.setItem('ifclite-theme', theme);
     localStorage.setItem('ifclite.extensions.privacy-disclosure.v2', 'e2e acknowledged');
     localStorage.setItem('ifc-lite:tours:v1', JSON.stringify({ inviteDismissedAt: '2026-01-01T00:00:00Z', tours: {} }));
   }, context.theme);
@@ -397,7 +397,7 @@ for (const context of contexts) {
     await expect(settings.getByText('SpaceMouse', { exact: true }).first()).toBeVisible();
   });
 
-  test(`${context.name}: palette quick search reaches recents, cycling, native buttons and colorful theme (#8947)`, async ({ page }, info) => {
+  test(`${context.name}: palette quick search reaches recents, cycling, native buttons and the theme toggle (#8947)`, async ({ page }, info) => {
     await start(page, true, context);
     await assertStableLabels(page, 'vis:hide', true);
     await wall(page);
@@ -459,13 +459,12 @@ for (const context of contexts) {
     await page.getByRole('button', { name: 'Advanced filter', exact: true }).press('Enter');
     await expect(page.getByRole('tab', { name: 'Filter', exact: true })).toHaveAttribute('aria-selected', 'true');
     await page.keyboard.press('Escape');
-    await run(page, 'pref:colorful', 'rainbow');
-    await expect(page.locator('html')).toHaveClass(/\bcolorful\b/);
-    const { row } = await find(page, 'pref:colorful', 'rainbow');
-    await expect(row).toContainText('On');
-    await info.attach(`${context.name}-colorful-palette.png`, { body: await page.screenshot(), contentType: 'image/png' });
-    await run(page, 'pref:colorful', 'rainbow');
-    await expect(page.locator('html')).not.toHaveClass(/\bcolorful\b/);
+    const before = await page.evaluate(() => document.documentElement.dataset.theme);
+    await run(page, 'pref:theme', 'appearance');
+    await expect(page.locator('html')).not.toHaveAttribute('data-theme', before ?? '');
+    await info.attach(`${context.name}-theme-palette.png`, { body: await page.screenshot(), contentType: 'image/png' });
+    await run(page, 'pref:theme', 'appearance');
+    await expect(page.locator('html')).toHaveAttribute('data-theme', before ?? '');
   });
 
   test(`${context.name}: native fallback Open and Add choosers retain user activation (#8947)`, async ({ page }) => {

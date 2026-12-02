@@ -218,8 +218,6 @@ export const commandPaletteFr = {
   'commandPalette.availability.structuralDerivable': 'Charger un modèle contenant des données d’analyse structurelle, ou en créer un avec « Dériver le modèle d’analyse structurelle ».',
   "commandPalette.search.inline.label": "Recherche rapide",
   "commandPalette.search.inline.aliases": "recherche intégrée requêtes récentes historique effacer filtres suivant précédent parcourir",
-  "commandPalette.pref.colorful.label": "Thème coloré",
-  "commandPalette.pref.colorful.aliases": "coloré couleur arc-en-ciel thème apparence activer désactiver",
   "commandPalette.paths.panels.assistant": "Conversations · Recettes · Préférences · Revues des propositions",
   "commandPalette.paths.panels.semantic": "Identité · Profils · Sources · Espace de travail · Projection",
   "commandPalette.paths.panels.script": "Importer · Exporter · Convertir en outil",

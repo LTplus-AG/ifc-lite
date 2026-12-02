@@ -14,6 +14,8 @@ export interface ModelLoadOptions {
   beforePrimaryReset?: () => void;
   /** Retry the owning operation (e.g. replacement), including its commit/cleanup. */
   retryOperation?: () => void;
+  /** IFCX layers composed over the loaded file (its base layer), strongest last; set even when empty for a one-layer stack (#12217). */
+  ifcxOverlays?: Array<{ buffer: ArrayBuffer; name: string }>;
   workflowOwner?: string;
   // Auto-retry-at-lower-detail (resource-retry.ts): when a resource-limit
   // failure re-invokes loadFile, it forces this tier and marks the attempt
@@ -42,6 +44,14 @@ export interface ModelLoadOptions {
   onGaussianLoadSettled?: (outcome: GaussianLoadOutcome) => void;
   /** THIS load's user-visible failure message; the store's `error` may belong to another load by the time the caller reads it. */
   onLoadError?: (message: string) => void;
+  /** Internal: earlier attempts' geometry-processor frees, carried by a resource retry; a scene restore waits for them too. */
+  freedBefore?: Promise<unknown>;
+  /** Internal: the supersession watch of the work that started this load, which it and its resource retry do not abort (a scene restore). */
+  supersessionExempt?: AbortSignal;
+  /** Internal: the scene a failed primary replacement reopens, carried by its resource retry (ingest/primaryReplacement.ts). */
+  replacedScene?: import('./ingest/primaryReplacement.js').ReplacedScene;
+  /** Internal: load with the exact kernel whatever the setting (a reopened model keeps the kernel it loaded with). */
+  exactKernel?: boolean;
   /** A federated target: THIS load registered its model (another load may reuse an explicit id). */
   onModelRegistered?: () => void;
   /** A site-context model loaded by the panel's fetch run (absent for a dropped site-context GLB). */

@@ -1,0 +1,17 @@
+{
+  "id": "140430628179",
+  "runId": 45974515938,
+  "date": "2026-11-27",
+  "queuePr": 11640,
+  "job": "Viewer tests (shard 4)",
+  "failedStep": "Retry the failed viewer test files once",
+  "conclusion": "failure",
+  "logExcerpt": "      ...\n    # Subtest: with Edit mode on it duplicates, creating the editable view on demand\n    not ok 3 - with Edit mode on it duplicates, creating the editable view on demand\n      ---\n      duration_ms: 21.787036\n      type: 'test'\n      location: '<repo>/apps/viewer/src/components/viewer/useDuplicateShortcut.test.tsx:1:1887'\n      failureType: 'testCodeFailure'\n      error: |-\n        The input did not match the regular expression /Duplicated as #/. Input:\n        'This model has no editable IFC data'\n      code: 'ERR_ASSERTION'\n      name: 'AssertionError'\n      expected:\n      actual: 'This model has no editable IFC data'\n      operator: 'match'\n      stack: |-\n        TestContext.<anonymous> (<repo>/apps/viewer/src/components/viewer/useDuplicateShortcut.test.tsx:69:12)\n        Test.runInAsyncScope (node:async_hooks:214:14)\n…\n  ...\n1..1\n# tests 3\n# suites 1\n# pass 2\n# fail 1\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 6385.585417\n<repo>/apps/viewer:\n ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL  @ifc-lite/<email> test: `c=1; case \"${VIEWER_TEST_CONCURRENCY:-}\" in 2) c=2;; esac; files=$(find src -type f \\( -name '*.test.ts' -o -name '*.test.tsx' \\) | sort |\nExit status 1\n## Shard retry (`CI_SHARD_RETRY=on`): viewer shard 4\nThe first attempt failed. Retried once: **failed** (src/components/viewer/useDuplicateShortcut.test.tsx: the retry exited 1).\n| Failed on the first attempt | File |\n| --- | --- |\n| with Edit mode on it duplicates, creating the editable view on demand | `src/components/viewer/useDuplicateShortcut.test.tsx` |\nThe job fails.\n##[error]Process completed with exit code 1.",
+  "aggregate": {
+    "job": "Build + WASM + Rust + Node",
+    "failedStep": "Gate on dependencies"
+  },
+  "label": "pr",
+  "reason": "Test files failed in the first attempt and again in the retry; deterministic assertion in viewer code.",
+  "evidence": "failed after retry"
+}

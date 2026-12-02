@@ -38,7 +38,7 @@ import { isChunkLoadError } from '@/lib/chunk-load-error';
  * `panel` (default) sits inside the viewer chrome and uses its theme tokens.
  * `night` is for the `/mcp` routes, which render OUTSIDE `ViewerLayout` on their
  * own near-black stage (`NIGHT` = #0a0a0c in McpLanding) while the document root
- * may still be on the light or colorful theme. There, `text-muted-foreground`
+ * may still be on the light theme. There, `text-muted-foreground`
  * resolves to a dark grey and the message is effectively invisible, so those
  * routes borrow the MCP palette instead.
  */

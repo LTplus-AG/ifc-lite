@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Run a mutating action again although its idempotency key already finished.",
+  "key": "apps/queue-bot/src/runtime/tick.ts",
+  "mutation": "tests/evidence/queue-bot-runtime-ledger/behaviour.oracle.patch",
+  "test": "apps/queue-bot/test/runtime/tick.test.ts"
+}

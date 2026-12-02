@@ -1,0 +1,17 @@
+{
+  "id": "140204265657",
+  "runId": 45904901343,
+  "date": "2026-11-26",
+  "queuePr": 11579,
+  "job": "Node tests (shard 4/4)",
+  "failedStep": "Package tests (shard 4/4)",
+  "conclusion": "failure",
+  "logExcerpt": "     ✓ IFC4: writes the angles and elevation, which the reader takes back 17ms\n     ✓ IFC4X3: writes the angles and elevation, which the reader takes back 10ms\n     × refuses a site retyped outside georef without editing the replacement record 8ms\n     ✓ one undo takes the whole write back 8ms\n     ✓ refuses without writing: out of range, one coordinate without the other, no site, several sites 11ms\n   ✓ refuses an external positional location edit but allows repeated setSite writes 4ms\n   ✓ plans over an earlier positional location edit when the caller owns every edit ('all') 3ms\n   ✓ reports the first valid site in the same order as the exported reader (#10537) 11ms\nstderr | src/georef/georef-sweep.test.ts:152 > sweep: the IFC4 conversion, CRS, unit chain and context > 356 generic edits: get() equals the re-parse or says it is untrusted\n[SpatialHierarchyBuilder] No storeys found in spatial hierarchy\n[SpatialHierarchyBuilder] No buildings found in spatial hierarchy\nstderr | src/georef/georef-sweep.test.ts:152 > sweep: the IFC4 conversion, CRS, unit chain and context > 356 generic edits: get() equals the re-parse or says it is untrusted\n[SpatialHierarchyBuilder] No storeys found in spatial hierarchy\n[SpatialHierarchyBuilder] No buildings found in spatial hierarchy\nstderr | src/georef/georef-sweep.test.ts:152 > sweep: the IFC4 conversion, CRS, unit chain and context > 356 generic edits: get() equals the re-parse or says it is untrusted\n[SpatialHierarchyBuilder] No storeys found in spatial hierarchy\n[SpatialHierarchyBuilder] No buildings found in spatial hierarchy\nstderr | src/georef/georef-sweep.test.ts:152 > sweep: the IFC4 conversion, CRS, unit chain and context > 356 generic edits: get() equals the re-parse or says it is untrusted\n[SpatialHierarchyBuilder] No storeys found in spatial hierarchy\n…\ncache bypass, force executing 268fb4856d0ad609\n##[group]@ifc-lite/oci:test\ncache bypass, force executing ef216c82bb70108c\n##[group]@ifc-lite/server-client:test\ncache bypass, force executing af376491a216deae\n##[group]@ifc-lite/wasm:test\ncache bypass, force executing 25bcc160acfad195\n##[group]@ifc-lite/flood-check:test\ncache bypass, force executing c19426e2b934cede\n##[group]ifc-lite-headless-workflows:test\ncache bypass, force executing 8f4f5d598e164c2b\n##[group]@ifc-lite/source-dalux:test\ncache bypass, force executing 6d1e81da3e2dcf12\n##[group]@ifc-lite/ids-authoring:test\ncache bypass, force executing 2391a19d0c15c31f\n Tasks:    47 successful, 67 total\nCached:    0 cached, 67 total\n  Time:    3m42.294s\nFailed:    @ifc-lite/sdk#test\n##[error]Process completed with exit code 1.",
+  "aggregate": {
+    "job": "Build + WASM + Rust + Node",
+    "failedStep": "Gate on dependencies"
+  },
+  "label": "pr",
+  "reason": "Deterministic assertion in a package the PR changed (golden hash, unit, CLI or contract test).",
+  "evidence": "deterministic assertion"
+}

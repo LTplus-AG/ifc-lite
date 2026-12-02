@@ -1,0 +1,13 @@
+diff --git b/apps/queue-bot/src/core/classify.ts a/apps/queue-bot/src/core/classify.ts
+index 3e5bcfd0ae..576b476e08 100644
+--- b/apps/queue-bot/src/core/classify.ts
++++ a/apps/queue-bot/src/core/classify.ts
+@@ -43,7 +43,7 @@ export function classifyJob(job: JobState, policy: QueuePolicy): Classification
+   const infra = firstMatch(policy.failure.infraSignatures, haystacks);
+   if (infra) return { class: 'infra', rule: `infra signature /${infra}/` };
+ 
+-  if (false) {
++  if (step && policy.failure.setupSteps.some((s) => s.toLowerCase() === step.toLowerCase())) {
+     return { class: 'infra', rule: `setup step "${step}"` };
+   }
+ 

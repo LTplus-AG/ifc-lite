@@ -1,0 +1,17 @@
+{
+  "id": "139951970562",
+  "runId": 45829364044,
+  "date": "2026-11-26",
+  "queuePr": 9710,
+  "job": "Node tests (shard 4/4)",
+  "failedStep": "Package tests (shard 4/4)",
+  "conclusion": "failure",
+  "logExcerpt": " ERROR  run failed: command  exited (1)\n   ❯ Drawing2DGenerator.generateFromSource (30)\n     × plan: the array API still draws what the pre-streaming generator drew 101ms\n     ✓ plan: batches of 1 draw the same, one lease at a time 121ms\n     ✓ plan: batches of 2 draw the same, one lease at a time 102ms\n     ✓ plan: batches of 3 draw the same, one lease at a time 89ms\n     ✓ plan: batches of 5 draw the same, one lease at a time 101ms\n     × section-front: the array API still draws what the pre-streaming generator drew 37ms\n     ✓ section-front: batches of 1 draw the same, one lease at a time 53ms\n     ✓ section-front: batches of 2 draw the same, one lease at a time 53ms\n     ✓ section-front: batches of 3 draw the same, one lease at a time 42ms\n     ✓ section-front: batches of 5 draw the same, one lease at a time 51ms\n     ✓ section-flipped: the array API still draws what the pre-streaming generator drew 6ms\n     ✓ section-flipped: batches of 1 draw the same, one lease at a time 15ms\n     ✓ section-flipped: batches of 2 draw the same, one lease at a time 19ms\n     ✓ section-flipped: batches of 3 draw the same, one lease at a time 16ms\n     ✓ section-flipped: batches of 5 draw the same, one lease at a time 33ms\n     × plan-bands: the array API still draws what the pre-streaming generator drew 18ms\n     ✓ plan-bands: batches of 1 draw the same, one lease at a time 36ms\n…\ncache bypass, force executing c7a09758f1c99ff8\n##[group]@ifc-lite/server-client:test\ncache bypass, force executing d81844e89dabf144\n##[group]@ifc-lite/wasm:test\ncache bypass, force executing 2d20c9ac662400ec\n##[group]@ifc-lite/wasm-lifecycle:test\ncache bypass, force executing edffc59578ac469e\n##[group]@ifc-lite/ids-agent:test\ncache bypass, force executing fc4f7f7d19a64e5d\n##[group]@ifc-lite/report-service:test\ncache bypass, force executing 0f5b672466e3e789\n##[group]@ifc-lite/report-contract:test\ncache bypass, force executing a0da152588834cf6\n##[group]ifc-lite-gaussian-splat-spike:test\ncache bypass, force executing 81e9042b79e07c51\n Tasks:    58 successful, 67 total\nCached:    0 cached, 67 total\n  Time:    5m33.721s\nFailed:    @ifc-lite/drawing-2d#test\n##[error]Process completed with exit code 1.",
+  "aggregate": {
+    "job": "Build + WASM + Rust + Node",
+    "failedStep": "Gate on dependencies"
+  },
+  "label": "pr",
+  "reason": "Deterministic assertion in a package the PR changed (golden hash, unit, CLI or contract test).",
+  "evidence": "deterministic assertion"
+}

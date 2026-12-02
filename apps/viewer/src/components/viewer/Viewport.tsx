@@ -53,7 +53,6 @@ import { unionEntityBounds, getThemeClearColor, hasPendingMeasurementState, type
 import { registerAgentViewportHost } from '@/lib/agent-bridge/viewport-host';
 import { setGlobalCanvasRef, setGlobalRendererRef, clearGlobalRefs } from '../../hooks/useBCF.js';
 import { installViewportDebugHooks, clearViewportDebugHooks } from '@/lib/viewport-debug-hooks';
-import { COLORFUL_CANVAS_GRADIENT } from '@/lib/viewport-ui/overlay-theme';
 import { expandToGeometryBearingIds } from '../../utils/aggregation.js';
 import { hasNoRenderableTarget } from '@/lib/presentation/resolvePresentationIds';
 import { toGlobalIdFromModels } from '@/store/globalId';
@@ -333,7 +332,7 @@ export function Viewport({
     if (cesiumActive) {
       clearColorRef.current = [0, 0, 0, 0]; // fully transparent
     } else {
-      clearColorRef.current = getThemeClearColor(theme as 'light' | 'dark' | 'colorful');
+      clearColorRef.current = getThemeClearColor(theme);
     }
     rendererRef.current?.requestRender();
   }, [cesiumActive, theme]);
@@ -1432,15 +1431,7 @@ export function Viewport({
   // The model will be rendered by Cesium (as GLB) for correct positioning.
   // Canvas stays in the DOM for picking/interaction.
 
-  // Colorful mode: transparent WebGPU clear colour + CSS gradient on the
-  // canvas element.  The gradient is the *CSS background* of the <canvas>;
-  // premultiplied-alpha compositing shows it through transparent clear-colour
-  // regions while opaque model fragments (alpha=1) stay fully visible.
-  const canvasStyle = cesiumActive
-    ? { opacity: 0 }
-    : theme === 'colorful'
-      ? { background: COLORFUL_CANVAS_GRADIENT }
-      : undefined;
+  const canvasStyle = cesiumActive ? { opacity: 0 } : undefined;
 
   return (
     <div className="relative w-full h-full">

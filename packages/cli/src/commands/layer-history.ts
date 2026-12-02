@@ -64,10 +64,12 @@ export function logRef(store: LayerStore, refName: string): LogEntry[] {
   const entries: LogEntry[] = [];
   for (let i = ids.length - 1; i >= 0; i--) {
     const id = ids[i];
+    // A layer from another tool carries an unvalidated manifest: it may be null, lack an author,
+    // or store a principal that is blank or not a string, and none of those names anyone (#12203).
+    // readProvenance reads the first three; a blank principal names nobody, like a missing one.
     const manifest = readProvenance(loadLayer(store, id));
     const entry: LogEntry = { id, shortId: shortId(id), hasManifest: manifest !== undefined };
     if (manifest) {
-      // A blank stored principal names nobody, like a missing one.
       const { kind, principal } = manifest.author;
       entry.authorKind = kind;
       entry.principal = principal?.trim() ? principal : undefined;

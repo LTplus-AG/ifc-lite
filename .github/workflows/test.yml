@@ -549,6 +549,10 @@ jobs:
               - 'apps/viewer-embed/**'
               - 'apps/cloud-service/**'
               - 'apps/report-service/**'
+              - 'apps/queue-bot/**'
+              # apps/queue-bot's tests parse this policy file strictly, so a
+              # policy-only PR has to run them.
+              - '.github/queue-bot.yml'
               - 'apps/autodesk-exchange-worker/**'
               - 'apps/autodesk-service/**'
               # `examples/*` is a pnpm-workspace member and is now a lint target
@@ -2548,6 +2552,7 @@ jobs:
             scripts/ids-conformance/*.test.mjs \
             scripts/ids-conformance/lib/*.test.mjs \
             scripts/ids-conformance/lib/adapters/*.test.mjs \
+            scripts/grok-bot/*.test.mjs \
             | sort -u)
       - name: Mergify CI Upload
         if: (success() || failure()) && env.HAS_MERGIFY_TOKEN == 'true' && hashFiles('mergify-junit.xml') != ''

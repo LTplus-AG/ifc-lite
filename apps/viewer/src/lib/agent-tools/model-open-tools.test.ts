@@ -15,6 +15,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { useViewerStore } from '@/store';
 import { fixtureDataStore } from '@/test/store-fixture';
+import { buildTriangleGlb } from '@/test/triangle-glb.js';
 import { registerAgentModelLoader } from '@/lib/agent-bridge/model-loader-host';
 import { modelOpenTools, MODEL_OPEN_SPECS, OPEN_MODEL_WAIT_MS } from './model-open-tools';
 import { VIEWER_COMMAND_SPECS } from './viewer-command-tools';
@@ -61,7 +62,8 @@ async function fakeLoad(kind: 'replace' | 'add' | 'stack', files: File[], onErro
   const ifcDataStore = kind === 'stack' ? fixtureDataStore() : null;
   for (const f of files) {
     const fileId = primaryId ?? `m-${calls.length}-${f.name}`;
-    models.set(fileId, { ...model(fileId, f.name), ifcDataStore } as never);
+    // finalizeModel stamps the format it read: every load still registers the placeholder schema IFC4.
+    models.set(fileId, { ...model(fileId, f.name), ...(f.name.endsWith('.glb') ? { loadFormat: 'glb' } : {}), ifcDataStore } as never);
   }
   useViewerStore.setState({ loading: false, models: models as never });
   // Another load in the tab closes what this call added.
@@ -118,6 +120,12 @@ describe('viewer_open_model (#9523 local agent bridge)', () => {
     const [only] = [...useViewerStore.getState().models.keys()];
     assert.deepEqual(out.structured, { mode: 'replace', state: 'loaded', models: [{ model_id: only, name: 'building-architecture.ifc', schema: 'IFC4', new: true }] });
     assert.match(out.text, new RegExp(`model_id ${only}`));
+  });
+
+  it('names a GLB by its format, not by the placeholder schema IFC4 (#12221)', async () => {
+    respond = () => new Response(buildTriangleGlb(1), { status: 200 });
+    const out = await run({ url: 'https://example.com/files/mesh.glb' });
+    assert.deepEqual((out.structured as { models: Array<{ schema: string | null }> }).models.map((m) => m.schema), ['GLB']);
   });
 
   it('asks for a mode once models are loaded, and federates with add', async () => {
@@ -336,7 +344,7 @@ describe('viewer_open_model (#9523 local agent bridge)', () => {
     unregister();
     unregister = registerAgentModelLoader({
       loadFile: async () => {}, addModel: async () => null,
-      // Like loadFederatedIfcxFromBuffers: clear every model, then fail through the store.
+      // Like a composition's primary loadFile: clear every model, then fail through the store.
       loadStack: async () => {
         useViewerStore.setState({ models: new Map() as never });
         useViewerStore.getState().setError('Federated IFCX loading failed: bad layer');
@@ -344,6 +352,21 @@ describe('viewer_open_model (#9523 local agent bridge)', () => {
     });
     serveStackSample();
     await assert.rejects(run({ sample: 'layers-demo' }), { code: 'INTERNAL_ERROR', message: /bad layer/ });
+  });
+
+  it('#12217 reports a stack failure loadFile words as its own, through loadStack\'s onError', async () => {
+    unregister();
+    unregister = registerAgentModelLoader({
+      loadFile: async () => {}, addModel: async () => null,
+      // Like a composition that fails in loadFile's outer catch: no "federated" wording, placeholder discarded.
+      loadStack: async (_files, _guard, onError) => {
+        useViewerStore.setState({ models: new Map() as never });
+        useViewerStore.getState().setError('Could not read the file.');
+        onError?.('Could not read the file.');
+      },
+    });
+    serveStackSample();
+    await assert.rejects(run({ sample: 'layers-demo' }), { code: 'INTERNAL_ERROR', message: /Could not read the file/ });
   });
 
   it('never counts an already-open same-named model as a failed add (#9523 code review)', async () => {

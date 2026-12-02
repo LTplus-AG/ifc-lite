@@ -3,16 +3,17 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * `layer log` and `layer rebase` on layers whose stored provenance manifest
- * another tool or older history wrote: no author, a principal that is not a
- * string, an author with no kind, no created/intent, or `null`.
+ * `layer rebase` on layers whose stored provenance manifest another tool or
+ * older history wrote: no author, a principal that is not a string, or an
+ * author with no kind. `layer log` on such layers is tested in
+ * layer-history.test.ts (#12203).
  */
 
 import { initDiff } from '@ifc-lite/diff';
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { PROVENANCE_KEY, computeLayerId, computeStackHash, getProvenance } from '@ifc-lite/ifcx';
 import { getRef, loadLayer, setRef, storeLayer, type LayerStore } from './layer-store.js';
-import { layerLogCommand, logRef, rebaseLayerOnto } from './layer-history.js';
+import { rebaseLayerOnto } from './layer-history.js';
 import { mergeIntoRef } from './layer-merge.js';
 import { FIRE, makeDelta, setupMain, tmpStore } from './layer-test-helpers.js';
 
@@ -26,45 +27,6 @@ function storeForeign(store: LayerStore, manifest: unknown, version: number): st
   const file = { ...bare, header: { ...bare.header, dataVersion: `1.0.${version}`, [PROVENANCE_KEY]: manifest } };
   return storeLayer(store, { ...file, header: { ...file.header, id: computeLayerId(file) } });
 }
-
-describe('log of layers with a foreign manifest (#12390)', () => {
-  it('lists every layer, naming an absent or unreadable author unknown', async () => {
-    const store = tmpStore();
-    setupMain(store);
-    const manifests: unknown[] = [
-      { v: 1, intent: 'No author', created, base: null },
-      { v: 1, intent: 'Blank principal', created, base: null, author: { kind: 'human', principal: '  ' } },
-      { v: 1, intent: 'Numeric principal', created, base: null, author: { kind: 'agent', principal: 42 } },
-      { v: 1, base: null, author: { kind: 'human', principal: 'bob' } },
-      null,
-    ];
-    const stored = manifests.map((manifest, i) => storeForeign(store, manifest, i));
-    const main = getRef(store, 'main')!;
-    setRef(store, 'main', { ...main, layers: [...main.layers, ...stored] });
-
-    expect(logRef(store, 'main').slice(0, 5).reverse()).toMatchObject([
-      { hasManifest: true, authorKind: undefined, principal: undefined, intent: 'No author' },
-      { hasManifest: true, authorKind: 'human', principal: undefined },
-      { hasManifest: true, authorKind: 'agent', principal: undefined },
-      { hasManifest: true, principal: 'bob', intent: undefined, created: undefined },
-      { hasManifest: false },
-    ]);
-    const out: string[] = [];
-    const spy = vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => { out.push(String(chunk)); return true; });
-    try {
-      await layerLogCommand(['main', '--store', store.dir]);
-    } finally {
-      spy.mockRestore();
-    }
-    expect(out.slice(0, 5).reverse().map((line) => line.slice(line.indexOf('  ') + 2))).toEqual([
-      `unknown  ${created}  No author\n`,
-      `human:unknown  ${created}  Blank principal\n`,
-      `agent:unknown  ${created}  Numeric principal\n`,
-      'human:bob  -  -\n',
-      '(no manifest)\n',
-    ]);
-  });
-});
 
 describe('rebase of layers with a foreign manifest (#12390)', () => {
   /** A base matching main, so the rebase replays cleanly. */

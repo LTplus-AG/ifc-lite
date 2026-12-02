@@ -7,9 +7,13 @@ import type {
   PhotorealWorkerCommand, PhotorealWorkerEvent, PhotorealWorkerUpdate, PhotorealWorkerView,
 } from './photoreal-worker-protocol.js';
 
+// GPU adapter or pipeline initialization can stop responding without an error event.
+const READY_TIMEOUT_MS = 30_000;
+
 export class PhotorealWorkerClient {
   readonly ready: Promise<void>;
   private readonly worker: Worker;
+  private readyTimer: ReturnType<typeof setTimeout> | undefined;
   private rejectReady: ((error: Error) => void) | null = null;
 
   constructor(
@@ -26,6 +30,7 @@ export class PhotorealWorkerClient {
     this.ready = new Promise<void>((resolve, reject) => {
       this.rejectReady = reject;
       const fail = (error: Error) => {
+        clearTimeout(this.readyTimer);
         if (this.rejectReady) {
           this.rejectReady(error);
           this.rejectReady = null;
@@ -35,6 +40,7 @@ export class PhotorealWorkerClient {
       };
       this.worker.onmessage = ({ data }: MessageEvent<PhotorealWorkerEvent>) => {
         if (data.type === 'ready') {
+          clearTimeout(this.readyTimer);
           this.rejectReady = null;
           resolve();
         } else if (data.type === 'error') {
@@ -48,12 +54,12 @@ export class PhotorealWorkerClient {
         fail(new Error(event.message || 'Render worker could not start or stopped unexpectedly.'));
       };
       this.worker.onmessageerror = () => fail(new Error('Render worker message could not be read.'));
+      this.readyTimer = setTimeout(() => fail(new Error('Render worker initialization timed out.')), READY_TIMEOUT_MS);
       try {
         this.post({ type: 'init', canvas, maxSamples }, [canvas]);
       } catch (error) {
         this.worker.terminate();
-        reject(error);
-        this.rejectReady = null;
+        fail(error instanceof Error ? error : new Error(String(error)));
       }
     });
   }
@@ -72,6 +78,7 @@ export class PhotorealWorkerClient {
   dispose(): void {
     // Termination also cancels in-flight initialization or a synchronous BVH
     // upload. The canvas and dedicated GPU device live in the worker realm.
+    clearTimeout(this.readyTimer);
     this.worker.terminate();
     this.rejectReady?.(new DOMException('Render start cancelled', 'AbortError'));
     this.rejectReady = null;

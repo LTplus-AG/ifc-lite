@@ -126,6 +126,22 @@ describe('collectPhotorealScene', () => {
     assert.equal(collectPhotorealScene(sourceOf(meshes), { isolatedIds: new Set([1]) }).pieces, 1);
   });
 
+  it('filters individual owners in a merged batch and drops hidden bounds (#12386)', () => {
+    const merged = triangle(1, [0, 0, 0], grey, {
+      positions: Float32Array.of(0, 0, 0, 1, 0, 0, 0, 1, 0, 20, -8, 0, 21, -8, 0, 20, -7, 0),
+      normals: Float32Array.of(0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1),
+      indices: Uint32Array.of(0, 1, 2, 3, 4, 5),
+      entityIds: Uint32Array.of(1, 1, 1, 2, 2, 2),
+    });
+    const visible = collectPhotorealScene(sourceOf([merged]), { hiddenIds: new Set([2]) });
+    assert.equal(visible.triangles, 1);
+    assert.deepEqual(visible.bounds?.min, [0, 0, 0]);
+    const isolated = collectPhotorealScene(sourceOf([merged]), { isolatedIds: new Set([2]) });
+    assert.equal(isolated.triangles, 1);
+    assert.deepEqual(isolated.anchor, [20, -8, 0]);
+    assert.notEqual(visible.signature, isolated.signature);
+  });
+
   it('always leaves out spaces, grids, annotations and openings, even when visible', () => {
     const meshes = [
       triangle(1, [0, 0, 0], grey, { ifcType: 'IfcWall' }),

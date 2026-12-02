@@ -34,6 +34,10 @@ describe('photorealBlocker', () => {
     assert.equal(photorealBlocker({ sectionPlane: plane(false), extraSectionPlanes: [plane(false)] }, noShift), null);
   });
 
+  it('refuses the terrain clip including a height of zero (#12386)', () => {
+    assert.equal(photorealBlocker({ terrainClipY: 0 }, noShift), 'section');
+  });
+
   it('refuses any active section plane or box, which the path tracer cannot cut yet', () => {
     assert.equal(photorealBlocker({ sectionPlane: plane(true) }, noShift), 'section');
     assert.equal(photorealBlocker({ extraSectionPlanes: [plane(false), plane(true)] }, noShift), 'section');

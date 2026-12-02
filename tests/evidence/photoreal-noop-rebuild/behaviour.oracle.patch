@@ -1,8 +1,10 @@
 --- a/apps/viewer/src/lib/photoreal/photoreal-signature.ts
 +++ b/apps/viewer/src/lib/photoreal/photoreal-signature.ts
-@@ -46,7 +46,19 @@
+@@ -46,9 +46,21 @@
      this.mix(md.expressId);
      this.mix(md.modelIndex ?? 0);
+     this.mix(md.positions.length);
+     this.mix(md.indices.length);
      this.mix(md.origin?.[0] ?? 0); this.mix(md.origin?.[1] ?? 0); this.mix(md.origin?.[2] ?? 0);
 -    this.mix(md.positions[0]);
 +    const positions = new Uint32Array(md.positions.buffer, md.positions.byteOffset, md.positions.length);

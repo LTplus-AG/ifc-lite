@@ -52,6 +52,13 @@ describe('Render scene signature (#12386)', () => {
     assert.notEqual(sig([rough]), sig([wall(1, 3)]));
   });
 
+  it('detects a material change across the glazing threshold and submillimetre origins', () => {
+    const glass: MeshData = { ...wall(1, 3), color: [0.5, 0.5, 0.5, 0.9499] };
+    const opaque: MeshData = { ...glass, color: [0.5, 0.5, 0.5, 0.9501] };
+    assert.notEqual(sig([glass]), sig([opaque]));
+    assert.notEqual(sig([glass]), sig([{ ...glass, origin: [0.0001, 0, 0] }]));
+  });
+
   it('lets cancellation interrupt an unchanged-scene scan before it returns', async (t) => {
     const pieces = [wall(1, 3, 0, 30_000)];
     const unchangedFrom = sig(pieces);

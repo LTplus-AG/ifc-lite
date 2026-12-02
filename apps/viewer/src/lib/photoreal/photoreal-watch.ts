@@ -22,7 +22,7 @@ import type { RenderOptions } from '@ifc-lite/renderer';
  */
 export type PhotorealBlocker = 'section' | 'lens-shift' | 'world' | 'empty';
 
-type WatchedOptions = Pick<RenderOptions, 'hiddenIds' | 'isolatedIds' | 'sectionPlane' | 'extraSectionPlanes' | 'clipBox'>;
+type WatchedOptions = Pick<RenderOptions, 'hiddenIds' | 'isolatedIds' | 'sectionPlane' | 'extraSectionPlanes' | 'clipBox' | 'terrainClipY'>;
 
 const tokens = new WeakMap<object, number>();
 let nextToken = 1;
@@ -58,6 +58,7 @@ export function photorealBlocker(
   if (frame.sectionPlane?.enabled) return 'section';
   if (frame.extraSectionPlanes?.some((plane) => plane.enabled)) return 'section';
   if (frame.clipBox?.enabled) return 'section';
+  if (frame.terrainClipY != null) return 'section';
   if (Math.abs(activeLensShift.x) > 1e-6 || Math.abs(activeLensShift.y) > 1e-6) return 'lens-shift';
   return null;
 }

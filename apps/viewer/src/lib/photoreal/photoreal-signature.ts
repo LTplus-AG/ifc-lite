@@ -20,9 +20,12 @@ export class PhotorealSignature {
   private vertices = 0;
   private indices = 0;
   private hash = 0;
+  private readonly numberBits = new DataView(new ArrayBuffer(8));
 
   private mix(n: number): void {
-    this.hash = (Math.imul(this.hash, 31) + (Math.round(n * 1000) | 0)) | 0;
+    this.numberBits.setFloat64(0, n);
+    this.hash = Math.imul(this.hash ^ this.numberBits.getInt32(0), 16777619);
+    this.hash = Math.imul(this.hash ^ this.numberBits.getInt32(4), 16777619);
   }
 
   private mixWords(words: Uint32Array, start: number, end: number): void {
@@ -45,6 +48,8 @@ export class PhotorealSignature {
     this.indices += md.indices.length;
     this.mix(md.expressId);
     this.mix(md.modelIndex ?? 0);
+    this.mix(md.positions.length);
+    this.mix(md.indices.length);
     this.mix(md.origin?.[0] ?? 0); this.mix(md.origin?.[1] ?? 0); this.mix(md.origin?.[2] ?? 0);
     const positions = new Uint32Array(md.positions.buffer, md.positions.byteOffset, md.positions.length);
     const normals = new Uint32Array(md.normals.buffer, md.normals.byteOffset, md.normals.length);

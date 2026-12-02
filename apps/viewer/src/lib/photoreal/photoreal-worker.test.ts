@@ -56,12 +56,13 @@ it('Render shows only the current completed worker view and preserves the raster
     normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
     indices: new Uint32Array([0, 1, 2]),
   };
+  let cameraX = 0;
   const renderer = Object.assign(Object.create(null) as Renderer, {
     getCanvas: () => raster,
-    getScene: () => ({ iterateMeshData: () => [mesh], onGeometryChange: () => () => undefined }),
+    getScene: () => ({ iterateMeshData: () => [mesh, { ...mesh, expressId: 2 }], onGeometryChange: () => () => undefined }),
     getCamera: () => ({
       getActiveLensShift: () => 0,
-      getPosition: () => ({ x: 0, y: 0, z: 2 }),
+      getPosition: () => ({ x: cameraX, y: 0, z: 2 }),
       getTarget: () => ({ x: 0, y: 0, z: 0 }),
       getUp: () => ({ x: 0, y: 1, z: 0 }),
       getFOV: () => Math.PI / 4,
@@ -74,6 +75,7 @@ it('Render shows only the current completed worker view and preserves the raster
   t.after(registerPhotorealHost(renderer, () => frame));
   const started = startPhotoreal();
   const worker = await workerCreated;
+  frame = { hiddenIds: new Set([2]) } as RenderOptions;
   worker.reply({ type: 'ready' });
   await started;
   const scene = commands.find(({ type }) => type === 'scene');
@@ -86,7 +88,11 @@ it('Render shows only the current completed worker view and preserves the raster
   const firstRun = commands.find(command => command.type === 'run');
   assert.ok(firstRun);
   const first = firstRun.view.revision;
-  frame = { environment: { sunDirection: [0, 0.8, 0.6] } } as RenderOptions;
+  cameraX = 1;
+  worker.reply({ type: 'status', revision: first, status: 'finished' });
+  assert.equal(overlay.style.opacity, '0', 'camera may move before the next animation frame');
+  cameraX = 0;
+  frame = { ...frame, environment: { sunDirection: [0, 0.8, 0.6] } } as RenderOptions;
   notifyPhotorealFrame();
   animation?.(500);
   const secondRun = commands.at(-1);

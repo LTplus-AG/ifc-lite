@@ -13,6 +13,7 @@
  * elements but only tens to hundreds of distinct appearances.
  */
 
+import { visibleMergedMesh } from './photoreal-merged-mesh.js';
 import type { MeshData } from '@ifc-lite/geometry';
 import { yieldForPaint } from '@ifc-lite/data';
 import { PhotorealSignature } from './photoreal-signature.js';
@@ -75,6 +76,7 @@ interface PendingGroup {
 function isPhotorealVisible(md: MeshData, visibility: PhotorealVisibility): boolean {
   if ((md.geometryClass ?? 0) === 2) return false;
   if (md.ifcType && PHOTOREAL_EXCLUDED_TYPES.has(md.ifcType.toUpperCase())) return false;
+  if (md.entityIds?.length) return true;
   if (visibility.hiddenIds?.has(md.expressId)) return false;
   if (visibility.isolatedIds && !visibility.isolatedIds.has(md.expressId)) return false;
   return true;
@@ -82,7 +84,7 @@ function isPhotorealVisible(md: MeshData, visibility: PhotorealVisibility): bool
 
 function hasUsableGeometry(md: MeshData): boolean {
   const vertexCount = md.positions.length / 3;
-  return vertexCount > 0 && md.indices.length >= 3 && md.normals.length === md.positions.length;
+  return vertexCount > 0 && Number.isInteger(vertexCount) && md.indices.length >= 3 && md.indices.length % 3 === 0 && md.normals.length === md.positions.length;
 }
 
 /** Collect synchronously (tests, small models). */
@@ -157,10 +159,12 @@ function* collectSteps(
   let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
   const fingerprint = new PhotorealSignature();
 
-  for (const md of source.iterateMeshData()) {
+  for (const piece of source.iterateMeshData()) {
     yield;
-    if (!isPhotorealVisible(md, visibility)) continue;
-    if (!hasUsableGeometry(md)) { skippedPieces++; continue; }
+    if (!isPhotorealVisible(piece, visibility)) continue;
+    if (!hasUsableGeometry(piece)) { skippedPieces++; continue; }
+    const md = piece.entityIds?.length ? yield* visibleMergedMesh(piece, visibility) : piece;
+    if (!md) continue;
     pieces.push(md);
     yield* fingerprint.add(md);
     const ox = md.origin?.[0] ?? 0, oy = md.origin?.[1] ?? 0, oz = md.origin?.[2] ?? 0;

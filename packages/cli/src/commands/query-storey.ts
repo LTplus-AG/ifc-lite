@@ -88,17 +88,22 @@ export function resolveStoreys(bim: BimContext, storeyFilter: string): EntityDat
  * that more than one storey would get is suffixed with that storey's
  * expressId, and this repeats until all keys are unique, so a generated key
  * that equals another storey's literal Name (`Level 1 #5`) is resolved too.
- * Each round lengthens the colliding keys with an id that differs per storey,
- * so it terminates.
+ * Only different storeys count as colliding, and each round lengthens their
+ * keys with an id that differs per storey, so it terminates.
  */
 export function storeyTreeKeys(storeys: EntityData[]): string[] {
   const keys = storeys.map((s) => s.name || `Storey #${s.ref.expressId}`);
   for (;;) {
-    const counts = new Map<string, number>();
-    for (const k of keys) counts.set(k, (counts.get(k) ?? 0) + 1);
+    // Distinct storeys per key: the same storey listed twice shares a key harmlessly.
+    const owners = new Map<string, Set<number>>();
+    for (const [i, k] of keys.entries()) {
+      const ids = owners.get(k) ?? new Set<number>();
+      ids.add(storeys[i].ref.expressId);
+      owners.set(k, ids);
+    }
     let changed = false;
     for (const [i, k] of keys.entries()) {
-      if ((counts.get(k) ?? 0) > 1) {
+      if ((owners.get(k)?.size ?? 0) > 1) {
         keys[i] = `${k} #${storeys[i].ref.expressId}`;
         changed = true;
       }

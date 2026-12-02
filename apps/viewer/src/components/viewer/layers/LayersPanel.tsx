@@ -280,7 +280,7 @@ export function LayersPanel(_props: LayersPanelProps) {
               onChange={(e) => {
                 const files = [...(e.target.files ?? [])];
                 e.target.value = '';
-                if (files.length > 0) void loadFederatedIfcx(files);
+                if (files.length > 0) loadFederatedIfcx(files).catch((error: unknown) => console.warn('[LayersPanel] stack load refused:', error)); // the error card already says why
               }}
             />
             </>}

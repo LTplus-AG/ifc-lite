@@ -3964,12 +3964,12 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 
-=== anyhow 1.0.104 ===
+=== anyhow 1.0.105 ===
 Licence declaration: MIT OR Apache-2.0
 Source: registry+https://github.com/rust-lang/crates.io-index
 Scope: default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)
 Licence election: MIT
-Attribution: anyhow 1.0.104, licensed under MIT by maintainer default from MIT OR Apache-2.0
+Attribution: anyhow 1.0.105, licensed under MIT by maintainer default from MIT OR Apache-2.0
 
 --- LICENSE-APACHE (sha256 62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a) ---
                               Apache License
@@ -4363,7 +4363,7 @@ Scope: default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production 
    limitations under the License.
 
 
-=== arrow-arith 60.1.0 ===
+=== arrow-arith 60.2.0 ===
 Licence declaration: Apache-2.0
 Source: registry+https://github.com/rust-lang/crates.io-index
 Scope: default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)
@@ -4596,7 +4596,7 @@ This product includes software from the compact-thrift project (Apache 2.0)
  * https://github.com/jhorstmann/compact-thrift
 
 
-=== arrow-array 60.1.0 ===
+=== arrow-array 60.2.0 ===
 Licence declaration: Apache-2.0 AND MIT
 Source: registry+https://github.com/rust-lang/crates.io-index
 Scope: default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)
@@ -4631,7 +4631,7 @@ Full text reproduced above under this SHA-256.
 --- NOTICE.txt (sha256 e5b198d7f809311723889814d99a92f808c69e89a847efa7a7b65270f5fdeae6) ---
 Full text reproduced above under this SHA-256.
 
-=== arrow-buffer 60.1.0 ===
+=== arrow-buffer 60.2.0 ===
 Licence declaration: Apache-2.0
 Source: registry+https://github.com/rust-lang/crates.io-index
 Scope: default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)
@@ -4642,7 +4642,7 @@ Full text reproduced above under this SHA-256.
 --- NOTICE.txt (sha256 e5b198d7f809311723889814d99a92f808c69e89a847efa7a7b65270f5fdeae6) ---
 Full text reproduced above under this SHA-256.
 
-=== arrow-cast 60.1.0 ===
+=== arrow-cast 60.2.0 ===
 Licence declaration: Apache-2.0
 Source: registry+https://github.com/rust-lang/crates.io-index
 Scope: default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)
@@ -4653,7 +4653,7 @@ Full text reproduced above under this SHA-256.
 --- NOTICE.txt (sha256 e5b198d7f809311723889814d99a92f808c69e89a847efa7a7b65270f5fdeae6) ---
 Full text reproduced above under this SHA-256.
 
-=== arrow-cmp 60.1.0 ===
+=== arrow-cmp 60.2.0 ===
 Licence declaration: Apache-2.0
 Source: registry+https://github.com/rust-lang/crates.io-index
 Scope: default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)
@@ -4664,7 +4664,7 @@ Full text reproduced above under this SHA-256.
 --- NOTICE.txt (sha256 e5b198d7f809311723889814d99a92f808c69e89a847efa7a7b65270f5fdeae6) ---
 Full text reproduced above under this SHA-256.
 
-=== arrow-data 60.1.0 ===
+=== arrow-data 60.2.0 ===
 Licence declaration: Apache-2.0
 Source: registry+https://github.com/rust-lang/crates.io-index
 Scope: default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)
@@ -4675,7 +4675,7 @@ Full text reproduced above under this SHA-256.
 --- NOTICE.txt (sha256 e5b198d7f809311723889814d99a92f808c69e89a847efa7a7b65270f5fdeae6) ---
 Full text reproduced above under this SHA-256.
 
-=== arrow-ipc 60.1.0 ===
+=== arrow-ipc 60.2.0 ===
 Licence declaration: Apache-2.0
 Source: registry+https://github.com/rust-lang/crates.io-index
 Scope: default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)
@@ -4686,7 +4686,7 @@ Full text reproduced above under this SHA-256.
 --- NOTICE.txt (sha256 e5b198d7f809311723889814d99a92f808c69e89a847efa7a7b65270f5fdeae6) ---
 Full text reproduced above under this SHA-256.
 
-=== arrow-ord 60.1.0 ===
+=== arrow-ord 60.2.0 ===
 Licence declaration: Apache-2.0
 Source: registry+https://github.com/rust-lang/crates.io-index
 Scope: default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)
@@ -4697,7 +4697,7 @@ Full text reproduced above under this SHA-256.
 --- NOTICE.txt (sha256 e5b198d7f809311723889814d99a92f808c69e89a847efa7a7b65270f5fdeae6) ---
 Full text reproduced above under this SHA-256.
 
-=== arrow-row 60.1.0 ===
+=== arrow-row 60.2.0 ===
 Licence declaration: Apache-2.0
 Source: registry+https://github.com/rust-lang/crates.io-index
 Scope: default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)
@@ -4708,7 +4708,7 @@ Full text reproduced above under this SHA-256.
 --- NOTICE.txt (sha256 e5b198d7f809311723889814d99a92f808c69e89a847efa7a7b65270f5fdeae6) ---
 Full text reproduced above under this SHA-256.
 
-=== arrow-schema 60.1.0 ===
+=== arrow-schema 60.2.0 ===
 Licence declaration: Apache-2.0
 Source: registry+https://github.com/rust-lang/crates.io-index
 Scope: default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)
@@ -4719,7 +4719,7 @@ Full text reproduced above under this SHA-256.
 --- NOTICE.txt (sha256 e5b198d7f809311723889814d99a92f808c69e89a847efa7a7b65270f5fdeae6) ---
 Full text reproduced above under this SHA-256.
 
-=== arrow-select 60.1.0 ===
+=== arrow-select 60.2.0 ===
 Licence declaration: Apache-2.0
 Source: registry+https://github.com/rust-lang/crates.io-index
 Scope: default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)
@@ -4730,7 +4730,7 @@ Full text reproduced above under this SHA-256.
 --- NOTICE.txt (sha256 e5b198d7f809311723889814d99a92f808c69e89a847efa7a7b65270f5fdeae6) ---
 Full text reproduced above under this SHA-256.
 
-=== arrow-string 60.1.0 ===
+=== arrow-string 60.2.0 ===
 Licence declaration: Apache-2.0
 Source: registry+https://github.com/rust-lang/crates.io-index
 Scope: default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)
@@ -4741,7 +4741,7 @@ Full text reproduced above under this SHA-256.
 --- NOTICE.txt (sha256 e5b198d7f809311723889814d99a92f808c69e89a847efa7a7b65270f5fdeae6) ---
 Full text reproduced above under this SHA-256.
 
-=== arrow 60.1.0 ===
+=== arrow 60.2.0 ===
 Licence declaration: Apache-2.0
 Source: registry+https://github.com/rust-lang/crates.io-index
 Scope: default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)
@@ -9831,14 +9831,14 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 
-=== i_overlay 9.2.0 ===
+=== i_overlay 9.2.1 ===
 Licence declaration: MIT OR Apache-2.0
 Source: registry+https://github.com/rust-lang/crates.io-index
 Scope: default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)
 Licence election: MIT
-Attribution: i_overlay 9.2.0, licensed under MIT by maintainer default from MIT OR Apache-2.0
+Attribution: i_overlay 9.2.1, licensed under MIT by maintainer default from MIT OR Apache-2.0
 
---- https://raw.githubusercontent.com/iShape-Rust/iOverlay/955096214d8c0d54bcd4a650ab0b117be9928018/LICENSE-APACHE (sha256 59899c6091b540582ed617e8eeaac4919dc985ccfc35459ee9752b699be5205b) ---
+--- https://raw.githubusercontent.com/iShape-Rust/iOverlay/1fd27d48bfc891e54872c7b8b54b807df0ec983e/LICENSE-APACHE (sha256 59899c6091b540582ed617e8eeaac4919dc985ccfc35459ee9752b699be5205b) ---
                                  Apache License
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/
@@ -10016,7 +10016,7 @@ Attribution: i_overlay 9.2.0, licensed under MIT by maintainer default from MIT 
 
    END OF TERMS AND CONDITIONS
 
---- https://raw.githubusercontent.com/iShape-Rust/iOverlay/955096214d8c0d54bcd4a650ab0b117be9928018/LICENSE-MIT (sha256 260cc580f53a756821a0f35475e2cd6da790f8fed0efc058252fe1bed8f2689e) ---
+--- https://raw.githubusercontent.com/iShape-Rust/iOverlay/1fd27d48bfc891e54872c7b8b54b807df0ec983e/LICENSE-MIT (sha256 260cc580f53a756821a0f35475e2cd6da790f8fed0efc058252fe1bed8f2689e) ---
 Full text reproduced above under this SHA-256.
 
 === i_shape 5.0.0 ===
@@ -12050,7 +12050,7 @@ Full text reproduced above under this SHA-256.
 --- LICENSE-MIT (sha256 c9a75f18b9ab2927829a208fc6aa2cf4e63b8420887ba29cdb265d6619ae82d5) ---
 Full text reproduced above under this SHA-256.
 
-=== parquet 60.1.0 ===
+=== parquet 60.2.0 ===
 Licence declaration: Apache-2.0
 Source: registry+https://github.com/rust-lang/crates.io-index
 Scope: default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)
@@ -13028,12 +13028,12 @@ Full text reproduced above under this SHA-256.
 --- LICENSE-MIT (sha256 23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3) ---
 Full text reproduced above under this SHA-256.
 
-=== ryu-js 1.0.3 ===
+=== ryu-js 1.0.4 ===
 Licence declaration: Apache-2.0 OR BSL-1.0
 Source: registry+https://github.com/rust-lang/crates.io-index
 Scope: pkg-diff (locked production closure, includes optional/target-specific dependencies and build tools)
 Licence election: Apache-2.0
-Attribution: ryu-js 1.0.3 (crates.io), licensed under Apache-2.0 by election from Apache-2.0 OR BSL-1.0
+Attribution: ryu-js 1.0.4 (crates.io), licensed under Apache-2.0 by election from Apache-2.0 OR BSL-1.0
 
 --- LICENSE-APACHE (sha256 62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a) ---
 Full text reproduced above under this SHA-256.
@@ -15676,7 +15676,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 
-=== zip 9.8.1 ===
+=== zip 9.9.0 ===
 Licence declaration: MIT
 Source: registry+https://github.com/rust-lang/crates.io-index
 Scope: default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)

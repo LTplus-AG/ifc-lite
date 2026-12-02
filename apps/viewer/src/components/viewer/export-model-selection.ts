@@ -6,6 +6,7 @@ import type { GeometryResult } from '@ifc-lite/geometry';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { FederatedModel } from '@/store';
 import { exportableModels } from '@/lib/export/capture-export';
+import { modelSourceTag } from '@/lib/model-source-format';
 import { stepRecordsUnavailableReason } from '@/lib/export/step-records-reason';
 
 export interface ExportModelListItem {
@@ -16,6 +17,8 @@ export interface ExportModelListItem {
   /** What backs the model's store; see `stepSkipReason` for what `'tabular'` can still write. */
   sourceKind: IfcDataStore['sourceKind'];
   sourceSchema: FederatedModel['sourceSchema'];
+  /** What the model list shows after its name: its IFC schema or source format ("GLB"); null while it loads. */
+  sourceTag: string | null;
 }
 
 type SelectedExportModel = FederatedModel | {
@@ -47,6 +50,7 @@ export function listExportModels(
     schemaVersion: model.schemaVersion,
     sourceKind: model.ifcDataStore?.sourceKind,
     sourceSchema: model.sourceSchema,
+    sourceTag: modelSourceTag(model),
   }));
   if (list.length === 0 && legacyStore) {
     list.push({
@@ -56,6 +60,7 @@ export function listExportModels(
       schemaVersion: legacyStore.schemaVersion,
       sourceKind: legacyStore.sourceKind,
       sourceSchema: undefined,
+      sourceTag: legacyStore.schemaVersion,
     });
   }
   return list;

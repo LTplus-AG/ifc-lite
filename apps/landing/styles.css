@@ -6,93 +6,62 @@
    IFClite landing — "PLANKOPF"
    The page is a Swiss engineering plan sheet. Two neutrals + one red.
    Type: Archivo (Swiss grotesque) + Fragment Mono. Themes via <html data-theme>:
-   paper (light) / dusk (dark). Variable names are kept from the previous
-   design so the React widgets re-skin through tokens; accents are now red.
+   light / dark. The fonts and the neutral, ink and red values come from
+   @ifc-lite/brand (brand/fonts.css and brand/tokens.css, copied in by
+   build-docs.sh); the names below alias them so the React widgets re-skin
+   through tokens. Only the landing's own extras keep literal values.
    ══════════════════════════════════════════════════════════════════════ */
-
-/* Self-hosted fonts (fonts/, SIL OFL 1.1). Archivo is variable: wght 400-900, wdth 75-125. */
-@font-face { font-family: "Archivo"; font-style: normal; font-weight: 400 900; font-stretch: 75% 125%; font-display: swap;
-  src: url("fonts/archivo-latin.woff2") format("woff2");
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
-@font-face { font-family: "Archivo"; font-style: normal; font-weight: 400 900; font-stretch: 75% 125%; font-display: swap;
-  src: url("fonts/archivo-latin-ext.woff2") format("woff2");
-  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
-@font-face { font-family: "Fragment Mono"; font-style: normal; font-weight: 400; font-display: swap;
-  src: url("fonts/fragment-mono-latin.woff2") format("woff2");
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
-@font-face { font-family: "Fragment Mono"; font-style: normal; font-weight: 400; font-display: swap;
-  src: url("fonts/fragment-mono-latin-ext.woff2") format("woff2");
-  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
-@font-face { font-family: "Fragment Mono"; font-style: italic; font-weight: 400; font-display: swap;
-  src: url("fonts/fragment-mono-italic-latin.woff2") format("woff2");
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
-@font-face { font-family: "Fragment Mono"; font-style: italic; font-weight: 400; font-display: swap;
-  src: url("fonts/fragment-mono-italic-latin-ext.woff2") format("woff2");
-  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
 
 *, *::before, *::after { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
 
 :root {
-  /* surfaces */
-  --bg: #fcfcfa;
-  --bg-2: #f2f1ec;
-  --bg-card: #f8f7f2;
-  /* ink */
-  --ink: #111110;
-  --ink-2: #45443f;
-  --ink-3: #6b6b64;      /* annotation gray */
-  /* hairlines */
-  --line: #dcdbd4;
+  /* surfaces, ink, hairline and red: the brand tokens */
+  --bg: var(--ifl-paper);
+  --bg-2: var(--ifl-paper-2);
+  --bg-card: var(--ifl-card);
+  --ink: var(--ifl-ink);
+  --ink-2: var(--ifl-ink-2);
+  --ink-3: var(--ifl-ink-3);      /* annotation gray */
+  --line: var(--ifl-line);
+  --red: var(--ifl-red);
+  --red-hover: var(--ifl-red-ink);
+  /* legacy accent names, all the one red */
+  --indigo: var(--red);
+  --indigo-hover: var(--red-hover);
+  --accent: var(--red);
+  /* landing-only extras (no brand token): a mid hairline, the red tint,
+     muted status inks, the always-dark surfaces (CTA card, core layer) */
   --line-2: #c3c2b8;
-  /* signature red — remapped over every legacy accent token */
-  --red: #e30613;
-  --red-hover: #c00510;
   --red-tint: #fae0e1;
-  --indigo: #e30613;
-  --indigo-hover: #c00510;
-  --indigo-tint: #fae0e1;
-  --accent: #e30613;
-  /* muted status inks (kept restrained, plan-sheet not candy) */
+  --indigo-tint: var(--red-tint);
   --warn: #a86b0d;
   --ok: #1f7a4d;
   --rust: #a8552a;
-  /* always-dark surfaces (CTA card, core layer) */
   --invert-surface: #111110;
   --invert-ink: #fcfcfa;
   /* type */
-  --sans: "Archivo", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --serif: "Archivo", ui-sans-serif, system-ui, sans-serif; /* no serif in PLANKOPF */
-  --mono: "Fragment Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
-  --wide: "wght" 800, "wdth" 118;   /* plan-lettering variation */
+  --sans: var(--ifl-sans);
+  --serif: var(--ifl-sans); /* no serif in PLANKOPF */
+  --mono: var(--ifl-mono);
+  --wide: var(--ifl-wide);   /* plan-lettering variation */
   /* geometry */
-  --radius: 1px;
-  --radius-lg: 2px;
+  --radius: var(--ifl-radius);
+  --radius-lg: var(--ifl-radius);
   --maxw: 1300px;
   --gutter: clamp(20px, 4vw, 56px);
   --plankopf-h: 42px;
 }
 
-/* Native UI follows the page's theme, not the system's (#9718). */
-html { color-scheme: only light; }
-html[data-theme="dusk"] { color-scheme: dark; }
+/* Native UI follows the page's theme, not the system's (#9718). Listed with
+   the brand's [data-theme] selectors so these win over tokens.css. */
+:root,
+:root[data-theme="light"] { color-scheme: only light; }
+:root[data-theme="dark"] { color-scheme: dark; }
 
-html[data-theme="dusk"] {
-  --bg: #0e0e0c;
-  --bg-2: #161613;
-  --bg-card: #141310;
-  --ink: #ededea;
-  --ink-2: #b4b3ab;
-  --ink-3: #83837a;
-  --line: #26251f;
+html[data-theme="dark"] {
   --line-2: #38372f;
-  --red: #ff2d1a;
-  --red-hover: #ff5240;
   --red-tint: #2a120f;
-  --indigo: #ff2d1a;
-  --indigo-hover: #ff5240;
-  --indigo-tint: #2a120f;
-  --accent: #ff2d1a;
   --warn: #d79a3a;
   --ok: #4fb07e;
   --rust: #d98a52;
@@ -118,7 +87,7 @@ body {
   background-position: -1px -1px;
   background-attachment: fixed;
 }
-html[data-theme="paper"] body { background-blend-mode: normal; }
+html[data-theme="light"] body { background-blend-mode: normal; }
 /* keep the grid whisper-quiet */
 body::before {
   content: "";
@@ -203,8 +172,8 @@ em { font-style: normal; }
 .theme-toggle:active { transform: translateY(1px); }
 .theme-toggle svg { width: 16px; height: 16px; }
 .theme-toggle .icon-sun { display: none; }
-html[data-theme="dusk"] .theme-toggle .icon-moon { display: none; }
-html[data-theme="dusk"] .theme-toggle .icon-sun { display: block; }
+html[data-theme="dark"] .theme-toggle .icon-moon { display: none; }
+html[data-theme="dark"] .theme-toggle .icon-sun { display: block; }
 
 /* ─────────────────────────── nav (sheet header) ─────────────────────────── */
 .nav {
@@ -268,7 +237,7 @@ html[data-theme="dusk"] .theme-toggle .icon-sun { display: block; }
   mask-image: radial-gradient(ellipse 80% 70% at 30% 30%, #000 0%, #000 40%, transparent 82%);
   opacity: 0.5;
 }
-html[data-theme="dusk"] .hero-grid { opacity: 0.35; }
+html[data-theme="dark"] .hero-grid { opacity: 0.35; }
 .hero-inner {
   display: grid; grid-template-columns: 1.1fr 0.9fr; gap: clamp(32px, 5vw, 72px);
   align-items: start; position: relative;

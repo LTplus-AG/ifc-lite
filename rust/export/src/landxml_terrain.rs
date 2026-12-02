@@ -186,7 +186,10 @@ fn export(content: &[u8], product_ids: &[u32], options: &LandXmlTerrainOptions) 
         .map(|id| tin::read_terrain(*id, &facts, &router, &mut validator))
         .collect::<Result<Vec<_>, _>>()?;
     let crs = terrains[0].crs.clone();
-    if let Some(other) = terrains.iter().find(|terrain| terrain.crs != crs) {
+    // One coordinate system is one Name and datum pair, as before the CRS
+    // declaration carried the attributes CityJSON reads its code from.
+    let system = |c: &georef::CrsDeclaration| (c.name.clone(), c.geodetic_datum.clone(), c.vertical_datum.clone());
+    if let Some(other) = terrains.iter().find(|terrain| system(&terrain.crs) != system(&crs)) {
         return Err(format!("#{} is in {} while #{} is in {}; one LandXML file carries one coordinate system", other.product_id, other.crs.name, terrains[0].product_id, crs.name));
     }
 
@@ -199,6 +202,10 @@ fn export(content: &[u8], product_ids: &[u32], options: &LandXmlTerrainOptions) 
     let _ = write!(xml, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<LandXML xmlns=\"{LANDXML_NAMESPACE}\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:schemaLocation=\"{LANDXML_NAMESPACE} {LANDXML_NAMESPACE}/LandXML-1.2.xsd\" version=\"1.2\" date=\"{}\" time=\"{}\">\n", options.date, options.time);
     let _ = write!(xml, "  <Units>\n    {}\n  </Units>\n", options.linear_unit.units_element());
     let _ = write!(xml, "  <CoordinateSystem name=\"{}\"", escape(&crs.name));
+    // Only a Name that is `EPSG:<n>` itself: LandXML -> IFC names the CRS
+    // `EPSG:<epsgCode>`, so a code read from anywhere else would rename a
+    // non-EPSG CRS on the round trip (#7604). CityJSON and the GeoParquet
+    // footprints read more (`crs_epsg`).
     if let Some(code) = crs.name.strip_prefix("EPSG:").filter(|code| !code.is_empty() && code.bytes().all(|b| b.is_ascii_digit())) {
         let _ = write!(xml, " epsgCode=\"{code}\"");
     }

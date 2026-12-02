@@ -42,7 +42,7 @@ const SHORT_DESKTOPS = [
 ] as const;
 /** Desktop's steady floor before the fix: 20rem body + 67 px header + 2 px border. */
 const DESKTOP_FLOOR_PX = 389;
-const THEMES: Theme[] = ['light', 'dark', 'colorful'];
+const THEMES: Theme[] = ['light', 'dark'];
 /** The smallest touch target a phone tab may have (WCAG 2.5.5 / platform HIGs). */
 const MIN_TAB_PX = 44;
 /** Euclidean RGB distance the selected tab's paint must differ by. */

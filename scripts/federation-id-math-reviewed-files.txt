@@ -29,8 +29,3 @@
 1 packages/export/src/merged-inverse-claims.ts  # merged-STEP output id remap, the export's own id space, not the viewer federation
 1 apps/viewer/src/lib/export/model-ifcx-export.ts  # Number.MAX_SAFE_INTEGER - idOffset, an upper bound for an unknown maxExpressId
 1 apps/viewer/src/lib/commands/modeling/ghost.ts  # highest parse-range id, to place the command-ghost id band above every model
-
-# Known defect #12219: subtracts the schedule source model's offset from
-# selection ids of ANY model, so a product of another model gets a wrong local
-# id. The fix needs a product decision, not a mechanical migration.
-2 apps/viewer/src/store/slices/scheduleSlice.ts  # assignProductsToTask / unassignProductsFromTask; remove with #12219

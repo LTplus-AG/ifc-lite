@@ -38,20 +38,20 @@ export class IdbConnectionLifecycle {
     if (this.database === db) this.reset();
   }
 
-  /** `use` must synchronously create a transaction before any persistent effect.
+  /** `run` must synchronously create a transaction before any persistent effect.
    * Only a closed connection's synchronous InvalidStateError is retried, once;
    * request/commit errors are never replayed (#3331, #2102). */
   async withConnection<T>(
-    open: () => Promise<IDBDatabase>, use: (db: IDBDatabase) => T,
+    open: () => Promise<IDBDatabase>, run: (db: IDBDatabase) => T,
   ): Promise<T> {
     const db = await open();
     try {
-      return use(db);
+      return run(db);
     } catch (error) {
       if (!(error instanceof Error) || error.name !== 'InvalidStateError') throw error;
       console.warn(`${this.logPrefix} Connection closed; reopening once`, error);
       this.invalidate(db);
-      return use(await open());
+      return run(await open());
     }
   }
 }

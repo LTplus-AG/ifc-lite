@@ -31,7 +31,6 @@ export function warnOnDerivedValueMismatch(
 ): void {
   const tolerance = Math.max(ABSOLUTE_MISMATCH_TOLERANCE, Math.abs(trusted) * RELATIVE_MISMATCH_TOLERANCE);
   if (Math.abs(trusted - computed) <= tolerance) return;
-  // eslint-disable-next-line no-console
   console.warn(
     `[drawing-markup-read] ${kind} #${expressId}: stored ${quantityName} (${trusted}) disagrees with the ` +
       `geometry-derived value (${computed}) beyond tolerance — using the stored value. The file may have been ` +
@@ -56,7 +55,6 @@ export function warnOnNonPositiveStoredValue(
   stored: number,
   computed: number,
 ): void {
-  // eslint-disable-next-line no-console
   console.warn(
     `[drawing-markup-read] ${kind} #${expressId}: stored ${quantityName} (${stored}) is not a physically valid ` +
       `positive measurement — using the geometry-derived value (${computed}) instead. The file may have been ` +

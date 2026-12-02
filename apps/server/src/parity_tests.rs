@@ -31,6 +31,8 @@ use tower::ServiceExt;
 // empty test collection.
 #[path = "route_golden_tests.rs"]
 mod route_golden_tests;
+#[path = "non_step_upload_tests.rs"]
+mod non_step_upload_tests;
 
 /// Minimal IFC4 model carrying one `IfcAnnotation` (a full-circle disk), one
 /// `IfcGrid` with two axes, and one extruded-solid `IfcWall`. The wall gives the

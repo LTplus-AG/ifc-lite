@@ -105,7 +105,6 @@ export async function handleConnection(ws: WebSocket, req: http.IncomingMessage,
   // thrown by EventEmitter rather than ignored.
   const inbox = holdFramesUntilAttached(ws, () => ctx.reject(PENDING_OVERFLOW_REASON));
   ws.on('error', (err) => {
-    // eslint-disable-next-line no-console
     console.error('[collab-server] ws error:', err);
   });
   const parsed = parseRoomRequest(req.url);
@@ -121,7 +120,6 @@ export async function handleConnection(ws: WebSocket, req: http.IncomingMessage,
   try {
     principal = await ctx.authenticate(token, roomId);
   } catch (err) {
-    // eslint-disable-next-line no-console
     console.error('[collab-server] auth threw:', err);
     ws.close(4500, 'auth-error');
     return;

@@ -52,9 +52,8 @@ export interface RhinoLoadOptions {
     patch: { loadPath: '3dm' },
   ): Promise<void>;
   /**
-   * Records the failure. `message` is what the user reads (the model record's
-   * `loadError` is rendered verbatim in the hierarchy panel); `code` is for
-   * the failure's telemetry name.
+   * Records the failure. `message` is what the user reads, verbatim, on the
+   * error card; `code` is for the failure's telemetry name.
    */
   onError(code: string, message: string): void;
 }

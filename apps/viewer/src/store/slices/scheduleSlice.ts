@@ -22,20 +22,22 @@ import { deterministicGlobalId, taskProductExpressIds } from '@ifc-lite/parser';
 import {
   parseIsoDate,
   msToIsoDuration,
-  addIsoDurationToEpoch,
   toIsoUtc,
   isoNowAt8,
   reconcileTaskTime,
   cloneExtraction,
   resolveWorkScheduleFilter,
-  resolveSingleModelId,
-  resolveIdOffset,
+  resolveScheduleSourceModelId,
+  resolveScheduleProducts,
   addTaskInputProducts,
   dropTaskProducts,
 } from './schedule-edit-helpers.js';
 import { taskStartEpoch, taskFinishEpoch, taskStartIso, plannedEditBase } from './schedule-task-dates.js';
 
 export type GanttTimeScale = 'hour' | 'day' | 'week' | 'month' | 'year';
+
+/** Ids an assign/unassign refused because the schedule's model does not own them. */
+export interface ScheduleProductEditResult { skippedForeign: number }
 
 /**
  * Undo / redo entry — discriminated union with two kinds:
@@ -224,13 +226,14 @@ export interface ScheduleSlice {
   ) => void;
   /**
    * Append products (renderer-space global IDs) to a task's assignment
-   * list. Federation-aware: globals are translated to local expressIds
-   * using the active source model's `idOffset`. De-duplicates against
-   * existing membership so double-clicking "Add" is safe.
+   * list. Each id is resolved against the schedule's source model; ids it
+   * does not own are refused and counted in `skippedForeign` (#12219) so
+   * the caller can tell the user. De-duplicates against existing
+   * membership so double-clicking "Add" is safe.
    */
-  assignProductsToTask: (taskGlobalId: string, globalProductIds: number[]) => void;
-  /** Remove products (global IDs) from a task's assignment list. */
-  unassignProductsFromTask: (taskGlobalId: string, globalProductIds: number[]) => void;
+  assignProductsToTask: (taskGlobalId: string, globalProductIds: number[]) => ScheduleProductEditResult;
+  /** Remove products (global IDs) from a task, resolved the same way. */
+  unassignProductsFromTask: (taskGlobalId: string, globalProductIds: number[]) => ScheduleProductEditResult;
   /**
    * Delete a task and cascade-clean dependent entities:
    *   • drop `IfcRelSequence` edges that reference it (either side)
@@ -328,7 +331,9 @@ interface ScheduleCrossSliceReads {
   /** modelSlice — id of the model the user is currently focused on. */
   activeModelId?: string | null;
   /** modelSlice — every model the viewer knows about, keyed by id. */
-  models?: Map<string, { idOffset?: number }>;
+  models?: Map<string, unknown>;
+  /** modelSlice — does this model own this global id, and as which local id? */
+  resolveGlobalIdInModel?: (modelId: string, globalId: number) => { expressId: number } | null;
   /** mutationSlice — set of model ids that have pending edits. */
   dirtyModels?: Set<string>;
   /** mutationSlice — monotonic version number; bumped on every write. */
@@ -643,43 +648,39 @@ export const createScheduleSlice: StateCreator<
   },
 
   assignProductsToTask: (taskGlobalId, globalProductIds) => {
-    if (globalProductIds.length === 0) return;
-    const current = get().scheduleData;
-    if (!current) return;
-    const idx = current.tasks.findIndex(t => t.globalId === taskGlobalId);
-    if (idx < 0) return;
-
-    // Federation: convert incoming globals → local expressIds using the
-    // schedule's source model. When there's no source yet (purely parsed
-    // schedule) fall back to the single-model assumption.
     const s = get();
-    const sourceModelId = s.scheduleSourceModelId ?? resolveSingleModelId(s);
-    const idOffset = resolveIdOffset(s, sourceModelId);
-    const toLocal = (g: number): number => g - idOffset;
+    const current = s.scheduleData;
+    const idx = current?.tasks.findIndex(t => t.globalId === taskGlobalId) ?? -1;
+    if (!current || idx < 0) return { skippedForeign: 0 };
 
-    pushScheduleSnapshot(get, set, `Assign ${globalProductIds.length} product(s)`);
+    const { products, skippedForeign } = resolveScheduleProducts(s, globalProductIds);
+    if (products.length === 0) return { skippedForeign };
+
+    pushScheduleSnapshot(get, set, `Assign ${products.length} product(s)`);
     const next = cloneExtraction(current);
-    addTaskInputProducts(next.tasks[idx], globalProductIds.map(g => ({ local: toLocal(g), global: String(g) })));
+    addTaskInputProducts(next.tasks[idx], products);
     commitEdit(get, set, next);
+    return { skippedForeign };
   },
 
   unassignProductsFromTask: (taskGlobalId, globalProductIds) => {
-    if (globalProductIds.length === 0) return;
-    const current = get().scheduleData;
-    if (!current) return;
-    const idx = current.tasks.findIndex(t => t.globalId === taskGlobalId);
-    if (idx < 0) return;
-
     const s = get();
-    const sourceModelId = s.scheduleSourceModelId ?? resolveSingleModelId(s);
-    const idOffset = resolveIdOffset(s, sourceModelId);
-    const localsToDrop = new Set(globalProductIds.map(g => g - idOffset));
-    const globalsToDrop = new Set(globalProductIds.map(g => String(g)));
+    const current = s.scheduleData;
+    const idx = current?.tasks.findIndex(t => t.globalId === taskGlobalId) ?? -1;
+    if (!current || idx < 0) return { skippedForeign: 0 };
 
-    pushScheduleSnapshot(get, set, `Remove ${globalProductIds.length} product(s)`);
+    const { products, skippedForeign } = resolveScheduleProducts(s, globalProductIds);
+    if (products.length === 0) return { skippedForeign };
+
+    pushScheduleSnapshot(get, set, `Remove ${products.length} product(s)`);
     const next = cloneExtraction(current);
-    dropTaskProducts(next.tasks[idx], localsToDrop, globalsToDrop);
+    dropTaskProducts(
+      next.tasks[idx],
+      new Set(products.map(p => p.local)),
+      new Set(products.map(p => p.global)),
+    );
     commitEdit(get, set, next);
+    return { skippedForeign };
   },
 
   deleteTask: (globalId) => {
@@ -827,9 +828,16 @@ export const createScheduleSlice: StateCreator<
     next.hasSchedule = true;
 
     // Auto-select the new task so the Inspector's Task card lights up
-    // for immediate rename.
+    // for immediate rename. The first task creates the schedule: pin the
+    // model it belongs to, as setScheduleData does for an extracted one, so
+    // product resolution (#12219) and the dirty flag do not follow later
+    // active-model switches.
     const nextSelected = new Set<string>([newGid]);
-    commitEdit(get, set, next, { selectedTaskGlobalIds: nextSelected });
+    const { models, activeModelId } = get();
+    commitEdit(get, set, next, {
+      selectedTaskGlobalIds: nextSelected,
+      ...(current ? {} : { scheduleSourceModelId: resolveScheduleSourceModelId(models ?? new Map(), activeModelId) || null }),
+    });
 
     return newGid;
   },
@@ -1045,12 +1053,12 @@ function commitEdit(
 ): void {
   const range = computeScheduleRange(next);
   set(state => {
-    const sourceModelId = state.scheduleSourceModelId;
+    const sourceModelId = extra?.scheduleSourceModelId ?? state.scheduleSourceModelId;
     const newDirty = new Set(state.dirtyModels);
     if (sourceModelId) newDirty.add(sourceModelId);
     const bump = (state.mutationVersion ?? 0) + 1;
     return {
-      ...(extra ?? {}),
+      ...extra,
       scheduleData: next,
       scheduleRange: range,
       scheduleIsEdited: true,

@@ -19,6 +19,7 @@ import { bottomPanelFlags } from '@/lib/panels/bottom-panels';
 import { closeAllPanelWindows } from '@/services/panel-windows';
 import { WALK_MOVEMENT_KEYS, eventKey, isTextEditingElement } from '@/lib/keyboard-event';
 import { bindModelWorkspaceKeys } from '@/lib/commands/modeling/keys-workspace';
+import { disarmWalkStartPick, walkStartStore } from '@/components/viewer/walk/walkStart';
 import {
   executeBasketIsolate, executeBasketAdd,
   executeBasketRemove, executeBasketSaveView,
@@ -40,6 +41,7 @@ function escapeGlobal(closeAll: boolean): void {
     state.setRightPanelCollapsed(false);
   }
   if (state.activeTool !== 'select') state.setActiveTool('select', 'esc');
+  else if (walkStartStore.isArmed()) disarmWalkStartPick();
   else state.clearEntitySelection();
 }
 

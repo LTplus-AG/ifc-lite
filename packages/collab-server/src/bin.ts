@@ -51,7 +51,6 @@ async function main() {
     // anyone who can reach it can read and edit every room. Fine bound to
     // loopback for local/dev, dangerous on a public interface — make the latter
     // impossible to miss in logs.
-    // eslint-disable-next-line no-console
     console.warn(
       loopback
         ? '[collab-server] WARNING: no COLLAB_TOKEN_SECRET set — running OPEN (anonymous editor, no access control). OK for local/dev only.'
@@ -99,20 +98,17 @@ async function main() {
       : {}),
     ...(accessControl ? accessControl.serverOptions : {}),
   });
-  // eslint-disable-next-line no-console
   const blobGc = startBlobGc({
     dataDir,
     storage: blobStorage,
     roomManager: handle.roomManager,
     config: blobGcConfig,
   });
-  // eslint-disable-next-line no-console
   console.log(
     `[collab-server] listening at ${handle.url} (data: ${dataDir}, auth: ${tokenSecret ? 'room-token' : 'anonymous'}, registry: ${layerRegistryEnabled ? 'fs' : 'off'}, blob-gc: ${blobGc ? `every ${Math.round(blobGcConfig.intervalMs / 60000)}m` : 'off'})`,
   );
 
   const shutdown = async () => {
-    // eslint-disable-next-line no-console
     console.log('[collab-server] shutting down…');
     blobGc?.stop();
     // A failed stop must not skip the access-control flush below.
@@ -120,7 +116,6 @@ async function main() {
     try {
       await handle.stop();
     } catch (err) {
-      // eslint-disable-next-line no-console
       console.error('[collab-server] shutdown error (continuing to flush):', err);
       exitCode = 1;
     }
@@ -132,7 +127,6 @@ async function main() {
       try {
         await accessControl.flush();
       } catch (err) {
-        // eslint-disable-next-line no-console
         console.error(
           '[collab-server] FAILED to persist access-control state on shutdown; claims/revocations since the last successful write are LOST:',
           err,
@@ -147,7 +141,6 @@ async function main() {
 }
 
 main().catch((err) => {
-  // eslint-disable-next-line no-console
   console.error('[collab-server] fatal:', err);
   process.exit(1);
 });

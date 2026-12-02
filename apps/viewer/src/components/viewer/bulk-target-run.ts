@@ -8,6 +8,7 @@ import { useViewerStore } from '@/store';
 import { recordRun } from '@/lib/model-placement/history';
 import { newMutationBatchId } from '@/store/slices/mutation-batch-tags';
 import type { BulkRuntimeFailure } from './BulkExecutionResult';
+import { yieldForPaint } from '@ifc-lite/data';
 
 interface BulkTarget { modelId: string; id: number }
 
@@ -63,7 +64,7 @@ export async function runBulkTargetBatches(options: {
     }
     processed = end;
     onProgress(end, total);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await yieldForPaint();
   }
   const state = useViewerStore.getState();
   const firstRecordedModelId = recorders.keys().next().value;

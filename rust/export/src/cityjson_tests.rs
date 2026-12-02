@@ -10,7 +10,6 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
-use super::georef::epsg_code;
 use super::*;
 
 pub(crate) const MAP_IFC4: &str = "#90=IFCPROJECTEDCRS('EPSG:2056',$,'CH1903+','LN02',$,$,#91);\n#91=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n#92=IFCMAPCONVERSION(#5,#90,2600000.,1200000.,400.,0.8660254037844387,0.5,0.001);";
@@ -235,13 +234,37 @@ fn unreferenced_model_exports_local_metres_with_a_warning() {
 }
 
 #[test]
-fn a_crs_name_that_is_not_an_epsg_code_is_not_claimed() {
-    let named = MAP_IFC4.replace("'EPSG:2056'", "'CH1903+ / LV95'");
+fn a_crs_that_states_no_epsg_code_is_not_claimed() {
+    // AB22's Name without the MapProjection and MapZone that carry its code.
+    let named = MAP_IFC4.replace("'EPSG:2056'", "'NC83'");
     let (out, doc) = export(&model("IFC4", &named, None), &CityJsonOptions::default());
     assert!(out.reference_system.is_none());
-    assert!(out.warnings.iter().any(|w| w.contains("not an EPSG code")), "{:?}", out.warnings);
+    assert!(out.warnings.iter().any(|w| w.contains("not georeferenced") && w.contains("does not state an EPSG code")), "{:?}", out.warnings);
     // Local, not half-converted: the corner is at (1, 2, 0) m.
     assert!(real_vertices(&doc).iter().any(|v| (v[0] - 1.0).abs() < 1e-9 && (v[1] - 2.0).abs() < 1e-9));
+}
+
+/// Bentley OpenRoads (fixture AB22) writes `Name 'NC83'`, `MapProjection
+/// 'EPSG'` and the code in `MapZone`: the export claims that code and says
+/// where it was read.
+#[test]
+fn the_epsg_code_is_read_from_map_projection_and_map_zone() {
+    let openroads = MAP_IFC4.replace("'EPSG:2056',$,'CH1903+','LN02',$,$", "'LV',$,'CH1903+','LN02','EPSG','2056'");
+    let (out, doc) = export(&model("IFC4", &openroads, None), &CityJsonOptions::default());
+    assert_eq!(out.reference_system.as_deref(), Some("https://www.opengis.net/def/crs/EPSG/0/2056"));
+    assert_eq!(doc["metadata"]["referenceSystem"], "https://www.opengis.net/def/crs/EPSG/0/2056");
+    assert!(out.warnings.iter().any(|w| w.contains("read as EPSG:2056 from its MapProjection and MapZone")), "{:?}", out.warnings);
+    // A Name code and another place disagreeing: the Name's code is
+    // claimed, as it was when only the Name was read, with a warning.
+    let overruled = MAP_IFC4.replace("'EPSG:2056',$,'CH1903+','LN02',$,$", "'EPSG:2056',$,'CH1903+','LN02','EPSG','21781'");
+    let (out, _) = export(&model("IFC4", &overruled, None), &CityJsonOptions::default());
+    assert_eq!(out.reference_system.as_deref(), Some("https://www.opengis.net/def/crs/EPSG/0/2056"));
+    assert!(out.warnings.iter().any(|w| w.contains("spells EPSG:2056 in its Name, which is used, but MapProjection and MapZone says EPSG:21781")), "{:?}", out.warnings);
+    // Without a Name code, the disagreement leaves the export local.
+    let conflicting = MAP_IFC4.replace("'EPSG:2056',$,'CH1903+','LN02',$,$", "'LV',$,'CH1903+','LN02','EPSG','2056'").replace(",#91);", ",#91);\n#93=IFCWELLKNOWNTEXT('PROJCS[\"x\",AUTHORITY[\"EPSG\",\"21781\"]]',#90);");
+    let (out, _) = export(&model("IFC4", &conflicting, None), &CityJsonOptions::default());
+    assert!(out.reference_system.is_none());
+    assert!(out.warnings.iter().any(|w| w.contains("conflicting EPSG codes")), "{:?}", out.warnings);
 }
 
 #[test]
@@ -344,19 +367,6 @@ fn a_model_without_buildings_is_refused() {
     assert!(err.reason.contains("no IfcBuilding"), "{err}");
 }
 
-#[test]
-fn epsg_names() {
-    assert_eq!(epsg_code("EPSG:2056"), Some(2056));
-    assert_eq!(epsg_code("epsg: 28992"), Some(28992));
-    assert_eq!(epsg_code("urn:ogc:def:crs:EPSG::32632"), Some(32632));
-    assert_eq!(epsg_code("urn:ogc:def:crs:EPSG:0:2056"), Some(2056), "versioned URN");
-    assert_eq!(epsg_code("urn:ogc:def:crs:EPSG:9.9.1:2056"), Some(2056), "versioned URN");
-    assert_eq!(epsg_code("http://www.opengis.net/def/crs/EPSG/0/7415"), Some(7415));
-    assert_eq!(epsg_code("EPSG:2056+5728"), Some(2056));
-    assert_eq!(epsg_code("NC83"), None);
-    assert_eq!(epsg_code("EPSG:"), None);
-    assert_eq!(epsg_code("EPSG:12ab"), None);
-}
 
 
 /// The most common authoring error: a millimetre project, a metre map unit

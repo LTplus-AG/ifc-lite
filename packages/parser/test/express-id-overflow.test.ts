@@ -85,7 +85,6 @@ class InProcessScanWorker {
     // production), so evaluating it is the only way to run the real worker
     // rather than a re-implementation of it. Same pattern as
     // scan-worker-inline-collision.test.ts.
-    // eslint-disable-next-line no-new-func
     const install = new Function('self', WORKER_CODE) as (scope: unknown) => void;
     install(workerSelf);
     workerSelf.onmessage?.({ data: buffer });

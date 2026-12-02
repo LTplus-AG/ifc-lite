@@ -77,6 +77,28 @@ export async function validateStepInput(input: Uint8Array | ArrayBuffer, label =
   return bytes;
 }
 
+/**
+ * Refuse a store parsed from `bytes` whose DATA section has content but no
+ * entity. The tolerant parser skips records it cannot read, so a DATA section
+ * of only `#1=garbage;` or a stray line parses to an empty store with no
+ * diagnostic. An empty DATA section stays valid: an empty model (for example a
+ * delta export with no changes) has nothing to misread. The byte walk runs only
+ * for a store with no entity.
+ */
+export function assertParsedEntities(store: Pick<IfcDataStore, 'entityCount'>, bytes: Uint8Array, label = 'input'): void {
+  if (store.entityCount !== 0) return;
+  const envelope = inspectStepEnvelope(bytes);
+  // A caller without validateStepInput's footer check (parseAuto, the delivery loader) can hold a file cut
+  // off inside DATA, say mid-comment: it is not an empty model either.
+  if (!envelope.footer) {
+    throw new IfcInputError('TRUNCATED_STEP', `${label} is truncated: it has no END-ISO-10303-21; terminator, and no IFC entity was read from it.`);
+  }
+  if (!envelope.data) throw new IfcInputError('MISSING_DATA', `${label} has no DATA section, so it contains no IFC entities.`);
+  if (envelope.dataContent) {
+    throw new IfcInputError('MISSING_DATA', `${label} has no record the parser can read in its DATA section, so it contains no IFC entities.`);
+  }
+}
+
 /** Load STEP/IFCZIP bytes with input validation and structured record-scan coverage.
  * Existing IfcParser.parseColumnar remains tolerant for callers that need recovery.
  */
@@ -89,5 +111,6 @@ export async function parseModel(input: Uint8Array | ArrayBuffer, options: Parse
     onScanReport(value) { report = value; options.onScanReport?.(value); },
   });
   if (!report) throw new Error('Parser completed without a record-scan report');
+  assertParsedEntities(store, bytes, options.label);
   return { store, report };
 }

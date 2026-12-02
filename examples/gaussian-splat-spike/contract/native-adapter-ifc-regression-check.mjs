@@ -23,6 +23,7 @@ async function renderWith(root, allow, browser, openPage) {
       '@ifc-lite/spatial': resolve(root, 'packages/spatial/src/index.ts'),
       '@ifc-lite/load-trace': resolve(root, 'packages/load-trace/src/index.ts'),
       '@ifc-lite/geometry/compact': resolve(root, 'packages/geometry/src/compact.ts'),
+      '@ifc-lite/data/yield': resolve(root, 'packages/data/src/yield.ts'),
     } },
     optimizeDeps: { noDiscovery: true, include: [] },
     server: { host: '127.0.0.1', port: 0, fs: { allow } },

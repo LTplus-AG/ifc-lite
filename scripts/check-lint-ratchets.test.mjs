@@ -4,8 +4,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Regression harness for scripts/check-jsx-a11y.mjs (#5607) and the
- * comparison under it, scripts/lib/count-ratchet.mjs.
+ * Regression harness for scripts/check-lint-ratchets.mjs (#5607, #12212, #12220) and
+ * the comparison under it, scripts/lib/count-ratchet.mjs.
  *
  * Black-box only: the CLI (real oxlint, the per-file baseline, the
  * rise-fails / fall-is-reported ratchet) runs with `spawnSync` against a
@@ -27,7 +27,7 @@ import { fileURLToPath } from 'node:url';
 import { TARGETS } from './check-lint-ran.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const CHECKER = join(ROOT, 'scripts', 'check-jsx-a11y.mjs');
+const CHECKER = join(ROOT, 'scripts', 'check-lint-ratchets.mjs');
 
 // ── CLI, against a synthetic tree ─────────────────────────────────────
 
@@ -42,14 +42,17 @@ function component(divs) {
   }    </section>\n  );\n}\n`;
 }
 
-/** A root with every lint target the checker requires, its own config, and
- *  one component with `divs` clickable divs. */
+/** A root with every lint target the checker requires, its own config, one
+ *  component with `divs` clickable divs, and a viewer with one effect. */
 function makeTree(divs) {
-  const root = mkdtempSync(join(tmpdir(), 'jsx-a11y-'));
+  const root = mkdtempSync(join(tmpdir(), 'lint-ratchets-'));
   for (const { dir } of TARGETS) mkdirSync(join(root, dir), { recursive: true });
   mkdirSync(join(root, 'scripts'), { recursive: true });
-  writeFileSync(join(root, '.oxlintrc.json'), JSON.stringify({ plugins: ['jsx-a11y'], categories: {}, rules: {} }));
+  writeFileSync(join(root, '.oxlintrc.json'), JSON.stringify({
+    plugins: ['jsx-a11y', 'react'], categories: {}, rules: { 'react/exhaustive-deps': 'warn', 'react/set-state-in-effect': 'warn' },
+  }));
   writeComponent(root, divs);
+  writeViewer(root, 'Panel.tsx', effects(1));
   // A non-a11y warning the ratchet must NOT count.
   writeFileSync(join(root, 'packages', 'unused.ts'), 'const unused = 1;\n');
   return root;
@@ -60,15 +63,34 @@ function writeComponent(root, divs, name = 'Widget') {
   writeFileSync(join(root, 'apps', 'ui', `${name}.tsx`), component(divs));
 }
 
+/** A component with `n` effects, each with a complete dependency array. */
+function effects(n) {
+  return `import { useEffect } from 'react';\nexport function P({ a }: { a: number }) {\n${
+    '  useEffect(() => { console.log(a); }, [a]);\n'.repeat(n)
+  }  return null;\n}\n`;
+}
+
+/** A hook whose dependency array omits `a`: one exhaustive-deps warning. */
+const MISSING_DEP = `import { useMemo } from 'react';\nexport function M({ a }: { a: number }) {\n  return useMemo(() => a * 2, []);\n}\n`;
+
+/** An effect that resets state when a prop changes: one set-state-in-effect warning. */
+const RESET_IN_EFFECT = `import { useEffect, useState } from 'react';\nexport function R({ id }: { id: number }) {\n  const [open, setOpen] = useState(false);\n  useEffect(() => {\n    setOpen(false);\n  }, [id]);\n  return open ? id : null;\n}\n`;
+
+function writeViewer(root, rel, source) {
+  const path = join(root, 'apps', 'viewer', 'src', rel);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, source);
+}
+
 function run(root, ...flags) {
   // No gate at all must fail as an assertion here, never as the loader's own
   // module-not-found text echoed into an assertion message below.
-  assert.ok(existsSync(CHECKER), 'scripts/check-jsx-a11y.mjs does not exist, so nothing ratchets jsx-a11y warnings');
+  assert.ok(existsSync(CHECKER), 'scripts/check-lint-ratchets.mjs does not exist, so nothing ratchets lint debt');
   return spawnSync(process.execPath, [CHECKER, '--root', root, ...flags], { encoding: 'utf8' });
 }
 
-function baselineOf(root) {
-  return JSON.parse(readFileSync(join(root, 'scripts', 'jsx-a11y-baseline.json'), 'utf8'));
+function baselineOf(root, name = 'jsx-a11y-baseline.json') {
+  return JSON.parse(readFileSync(join(root, 'scripts', name), 'utf8'));
 }
 
 function withTree(divs, fn) {
@@ -132,7 +154,7 @@ test('a DECREASE passes, is reported, and --update lowers the row without --allo
     // when a concurrent PR fixes warnings) and says how to tighten.
     const stale = run(root);
     assert.equal(stale.status, 0, stale.stderr);
-    assert.match(stale.stdout, new RegExp(`apps/ui/Widget\\.tsx: ${WARNINGS_PER_DIV} warning\\(s\\), baseline ${2 * WARNINGS_PER_DIV}; lower the baseline`));
+    assert.match(stale.stdout, new RegExp(`jsx-a11y: apps/ui/Widget\\.tsx: ${WARNINGS_PER_DIV}, baseline ${2 * WARNINGS_PER_DIV}; lower the baseline`));
 
     const lowered = run(root, '--update');
     assert.equal(lowered.status, 0, lowered.stderr);
@@ -149,7 +171,7 @@ test('a file fixed to zero drops its row', () => {
     writeComponent(root, 0);
     const stale = run(root);
     assert.equal(stale.status, 0, stale.stderr);
-    assert.match(stale.stdout, /apps\/ui\/Widget\.tsx: 0 warning\(s\), baseline \d+; lower the baseline/);
+    assert.match(stale.stdout, /jsx-a11y: apps\/ui\/Widget\.tsx: 0, baseline \d+; lower the baseline/);
     assert.equal(run(root, '--update').status, 0);
     assert.deepEqual(baselineOf(root), {});
     assert.equal(run(root).status, 0);
@@ -183,6 +205,82 @@ test('a missing lint target fails closed rather than going unmeasured', () => {
     const r = run(root, '--update', '--allow-raise');
     assert.equal(r.status, 1);
     assert.match(r.stderr, /lint target\(s\) missing/);
+  });
+});
+
+test('a new exhaustive-deps warning fails, names the file, and says how to fix it', () => {
+  withTree(0, (root) => {
+    assert.equal(run(root, '--update', '--allow-raise').status, 0);
+    assert.deepEqual(baselineOf(root, 'exhaustive-deps-baseline.json'), {});
+    writeFileSync(join(root, 'apps', 'ui', 'Memo.tsx'), MISSING_DEP);
+    const r = run(root);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /react-hooks\(exhaustive-deps\) warnings increased/);
+    assert.match(r.stderr, /apps\/ui\/Memo\.tsx: 1 \(baseline 0, \+1\)/);
+    assert.match(r.stderr, /deriving state/);
+    assert.match(r.stderr, /A moved or renamed file keeps its old row/);
+  });
+});
+
+test('the exhaustive-deps directive this repo uses suppresses the warning', () => {
+  withTree(0, (root) => {
+    assert.equal(run(root, '--update', '--allow-raise').status, 0);
+    writeFileSync(join(root, 'apps', 'ui', 'Memo.tsx'), MISSING_DEP.replace(
+      '  return useMemo', '  // eslint-disable-next-line react-hooks/exhaustive-deps -- fixture\n  return useMemo'));
+    const r = run(root);
+    assert.equal(r.status, 0, r.stderr);
+  });
+});
+
+test('a new set-state-in-effect warning fails, says how to fix it, and its directive suppresses it (#12220)', () => {
+  withTree(0, (root) => {
+    assert.equal(run(root, '--update', '--allow-raise').status, 0);
+    assert.deepEqual(baselineOf(root, 'set-state-in-effect-baseline.json'), {});
+    const file = join(root, 'apps', 'ui', 'Reset.tsx');
+    writeFileSync(file, RESET_IN_EFFECT);
+    const r = run(root);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /react\(set-state-in-effect\) warnings increased/);
+    assert.match(r.stderr, /apps\/ui\/Reset\.tsx: 1 \(baseline 0, \+1\)/);
+    assert.match(r.stderr, /`key` on the component/);
+    assert.match(r.stderr, /A moved or renamed file keeps its old row/);
+
+    writeFileSync(file, RESET_IN_EFFECT.replace(
+      '    setOpen(false);', '    // eslint-disable-next-line react/set-state-in-effect -- fixture\n    setOpen(false);'));
+    const suppressed = run(root);
+    assert.equal(suppressed.status, 0, suppressed.stderr);
+  });
+});
+
+test('one more useEffect in viewer production code fails and points away from effects', () => {
+  withTree(0, (root) => {
+    assert.equal(run(root, '--update', '--allow-raise').status, 0);
+    assert.deepEqual(baselineOf(root, 'viewer-use-effect-baseline.json'), { 'apps/viewer/src': 1 });
+    // Not counted: tests, test helpers, declaration files, and the word in a comment or string.
+    writeViewer(root, 'Panel.test.tsx', effects(3));
+    writeViewer(root, 'test/helper.tsx', effects(3));
+    writeViewer(root, 'notes.ts', '// useEffect(() => {}, []);\nexport const s = "useEffect(";\n');
+    const quiet = run(root);
+    assert.equal(quiet.status, 0, quiet.stderr);
+
+    writeViewer(root, 'deep/Other.tsx', effects(1).replace('useEffect(() =>', 'React.useEffect(() =>'));
+    const r = run(root);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /useEffect calls in apps\/viewer\/src production code increased/);
+    assert.match(r.stderr, /apps\/viewer\/src: 2 \(baseline 1, \+1\)/);
+    assert.match(r.stderr, /useViewerStore\(selector\)/);
+    assert.match(r.stderr, /mutation-view-store-binding\.ts/);
+    // One total row: moving a file cannot change it, so no moved-file hint.
+    assert.doesNotMatch(r.stderr, /moved or renamed/);
+  });
+});
+
+test('a missing viewer source tree fails closed rather than counting zero effects', () => {
+  withTree(0, (root) => {
+    rmSync(join(root, 'apps', 'viewer'), { recursive: true, force: true });
+    const r = run(root, '--update', '--allow-raise');
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /apps\/viewer\/src is missing/);
   });
 });
 

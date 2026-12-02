@@ -31,7 +31,7 @@
 import { readFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { createHash } from 'node:crypto';
-import { IfcParser, unwrapIfcZipView, type IfcDataStore } from '@ifc-lite/parser';
+import { IfcParser, assertParsedEntities, unwrapIfcZipView, type IfcDataStore } from '@ifc-lite/parser';
 import { createDataAccessor } from '@ifc-lite/ids/bridge';
 import { IDSNamespace } from '../namespaces/ids.js';
 import { sourceModelIdentity } from '@ifc-lite/cache';
@@ -99,6 +99,7 @@ export async function loadModelForDelivery(
   try {
     const arrayBuffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
     const store = await parser.parseColumnar(arrayBuffer, {});
+    assertParsedEntities(store, bytes, name); // an unreadable DATA section is an error entry, not a clean model
     store.fileSize = bytes.byteLength;
     return { path, sha256, sourceFingerprint, store };
   } catch (err) {

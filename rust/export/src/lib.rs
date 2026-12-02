@@ -21,6 +21,11 @@ mod collada_document;
 mod collada_fmt;
 mod color_space;
 mod constructions;
+// The EPSG resolver: CityJSON and the GeoParquet footprints only. The
+// LandXML terrain export (in the default engine) keeps its own Name-only
+// `epsgCode` rule, which its LandXML -> IFC round trip depends on (#7604).
+#[cfg(feature = "cityjson")]
+mod crs_epsg;
 mod csv;
 /// The single CSV cell escaper for this crate — RFC 4180 quoting plus the
 /// CWE-1236 formula-injection guard, pinned to the TypeScript half by
@@ -192,7 +197,7 @@ pub use quantity_analysis::{analyze_authored_quantities, AuthoredQuantity,
     AuthoredQuantityAnalysis, ProductQuantities, QuantityConflict, QuantityUnit};
 pub use obj::{export_obj, export_obj_with_stats, ObjOptions, ObjStats};
 #[cfg(feature = "parquet-bos")]
-pub use parquet_bos::{export_bos, export_bos_with_footprints, ParquetBosOptions};
+pub use parquet_bos::{export_bos, export_bos_with_footprints, export_geoparquet, GeoParquetExport, ParquetBosOptions};
 pub use step::{
     export_step, export_step_to_writer, export_step_with_stats, export_step_with_diagnostics,
     export_step_to_writer_with_diagnostics, AttrMutation, CopyOnWriteMutation,

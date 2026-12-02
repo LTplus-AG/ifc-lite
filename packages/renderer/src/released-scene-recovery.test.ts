@@ -468,6 +468,12 @@ describe('released recovery retry and device-init templates (deferred from #1221
     assert.equal(scene.isGeometryDataReleased(), false, 'an instanced template with CPU vertices');
     scene.releaseInstancedCpuGeometry();
     assert.equal(scene.isGeometryDataReleased(), true, 'its vertices released');
+    const holder = scene as unknown as { compact?: { hasQueued: boolean; meshCount: number } };
+    for (const compact of [{ hasQueued: true, meshCount: 0 }, { hasQueued: false, meshCount: 1 }]) {
+      holder.compact = compact;
+      assert.equal(scene.isGeometryDataReleased(), false, `compact pages queued or drawn: ${JSON.stringify(compact)}`);
+    }
+    holder.compact = undefined;
     complete = true;
     assert.equal((await renderer.recoverDevice()).ok, true);
     assert.equal(scene.isGeometryDataReleased(), true);

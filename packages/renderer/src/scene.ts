@@ -2299,7 +2299,7 @@ export class Scene {
   }
 
   private holdsNoCpuPiece(): boolean {
-    return this.meshDataMap.size === 0 && this.meshQueueReadIndex >= this.meshQueue.length
+    return this.meshDataMap.size === 0 && !this.hasQueuedMeshes() && !this.compact?.meshCount
       && this.pendingBatchKeys.size === 0 && this.streamingFragments.length === 0 && !this.instanceSuppression.retained
       && this.instancedTemplateCpu.every((template) => !template || template.positions.length === 0);
   }

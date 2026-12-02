@@ -117,17 +117,25 @@ export function isoNowAt8(): string {
 /**
  * Reconcile scheduleStart / scheduleFinish / scheduleDuration so any
  * two-of-three the caller supplies produce a consistent third.
- *   • If start + finish supplied → derive duration from their delta.
+ *   • If start + finish supplied → derive duration from their delta, unless
+ *     the edit supplies a duration and leaves the finish to be derived.
  *   • If start + duration → derive finish.
  *   • If finish + duration (no start) → leave as-is; no start to anchor.
  *   • Otherwise return patched merge as-is.
- * Returns null when finish < start (invalid, caller should reject).
+ * Returns null for a reversed window or an invalid finish derived from a duration edit.
  */
 export function reconcileTaskTime(
   merged: { scheduleStart?: string; scheduleFinish?: string; scheduleDuration?: string }
     & Record<string, unknown>,
+  preferDuration = false,
 ): typeof merged | null {
   const start = parseIsoDate(merged.scheduleStart as string | undefined);
+  if (preferDuration && start !== undefined && merged.scheduleDuration) {
+    const finishMs = addIsoDurationToEpoch(start, merged.scheduleDuration);
+    if (finishMs === undefined || !Number.isFinite(new Date(finishMs).getTime()) || finishMs < start) return null;
+    merged.scheduleFinish = toIsoUtc(finishMs);
+    return merged;
+  }
   const finish = parseIsoDate(merged.scheduleFinish as string | undefined);
   if (start !== undefined && finish !== undefined && finish < start) return null;
 

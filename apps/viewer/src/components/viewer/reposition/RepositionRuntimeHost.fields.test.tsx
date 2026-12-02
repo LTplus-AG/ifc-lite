@@ -29,8 +29,10 @@ function Fields() {
 }
 
 // #12305: the typed fields follow the preview's delta. Copied in an effect,
-// the host rendered and committed once with the old delta's fields first.
-it('#12305 a moved preview updates the typed fields without a stale commit', () => {
+// the host committed the old delta's fields once more before the copy landed.
+// The host still publishes to the Local tab from an effect (a store outside
+// React), so the tab lags the host by that one publish; that lag stays.
+it('#12305 a moved preview reaches the typed fields with the publish lag only', () => {
   useViewerStore.setState({ repositionOpen: true, modelPlacement: { ...emptyPlacementState(), preview: previewAt([1, 2, 3]) } });
   const ui = renderCommits(<><RepositionRuntimeHost /><Fields /></>, shownFields);
   assert.equal(shownFields(ui.container), '1 2 3', 'mount seeds the fields from the preview');
@@ -39,8 +41,7 @@ it('#12305 a moved preview updates the typed fields without a stale commit', () 
     modelPlacement: { ...useViewerStore.getState().modelPlacement, preview: previewAt([4, 5, 6]) },
   }));
   assert.equal(shownFields(ui.container), '4 5 6');
-  // The Local tab reads the publication from the host's first commit on; from
-  // then on it must never be handed the old delta's fields.
+  // The host's commit still shows the last publication; every later one, new fields.
   assert.equal(commits[0], '1 2 3');
   assert.deepEqual(commits.slice(1).filter((shown) => shown !== '4 5 6'), []);
 });

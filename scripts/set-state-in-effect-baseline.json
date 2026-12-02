@@ -122,7 +122,6 @@
   "apps/viewer/src/components/viewer/schedule/GanttPanel.tsx": 1,
   "apps/viewer/src/components/viewer/schedule/GenerateScheduleDialog.tsx": 2,
   "apps/viewer/src/components/viewer/SearchModal.filter.tsx": 1,
-  "apps/viewer/src/components/viewer/SemanticIdentityControls.tsx": 1,
   "apps/viewer/src/components/viewer/SemanticPanel.tsx": 2,
   "apps/viewer/src/components/viewer/ShareDialog.tsx": 2,
   "apps/viewer/src/components/viewer/SpaceMousePanel.tsx": 1,

@@ -58,3 +58,11 @@ it('#12305 SemanticIdentityControls shows new resource links on its first commit
   const ui = renderCommits(controls('A'), (container) => container.querySelector('textarea')?.value);
   assert.deepEqual(ui.rerender(controls('B')), [JSON.stringify(links('B'), null, 2)]);
 });
+
+it('#12305 SemanticIdentityControls shows a new URI template on its first commit', () => {
+  const controls = (template: string) => <SemanticIdentityControls strategy="resource-uri" onStrategy={ignore}
+    uriConfig={{ mode: 'template', template }} links={[]} onLinks={ignore}
+    profile={{ id: 'p', version: '1', vocabulary: 'v', fields: {}, types: {} }} onError={ignore} />;
+  const ui = renderCommits(controls('https://a.example/{id}'), fieldText);
+  assert.deepEqual(ui.rerender(controls('https://b.example/{id}')), ['https://b.example/{id}']);
+});

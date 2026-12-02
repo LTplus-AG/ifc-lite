@@ -194,6 +194,24 @@ const appVersion = viewerPkg.version || rootPkg.version;
 // GITHUB_SHA; falls back to 'dev' for local builds.
 const buildSha = (process.env.VERCEL_GIT_COMMIT_SHA || process.env.GITHUB_SHA || 'dev').slice(0, 12);
 
+/**
+ * Keep the existing TLA transform for legacy worker bundles. For Render, use
+ * native TLA as in the main bundle: wrapping MuTracer's generated bundle turns
+ * hoisted math functions into assignments, so an alias can observe undefined.
+ */
+function workerTopLevelAwait() {
+  const plugin = topLevelAwait();
+  const generateBundle = plugin.generateBundle;
+  if (typeof generateBundle !== 'function') throw new Error('Unexpected worker TLA plugin hook');
+  plugin.generateBundle = function (...args) {
+    const [, bundle] = args;
+    const renderEntry = Object.values(bundle).some(item => item.type === 'chunk' && item.isEntry
+      && item.facadeModuleId?.endsWith('/photoreal-render.worker.ts'));
+    if (!renderEntry) return generateBundle.apply(this, args);
+  };
+  return plugin;
+}
+
 export default defineConfig(({ mode }) => {
   const env = { ...loadEnv(mode, __dirname, ['VITE_RETAINED_GEOMETRY', 'IFCLITE_RETAINED_ENGINE', 'VERCEL', 'IFC_REGISTRY_TARGET']), ...process.env };
   // #7955: `on` (retained preview: the retained module is eager), `lazy`
@@ -235,7 +253,7 @@ export default defineConfig(({ mode }) => {
     // await is emitted natively. The plugin wrapped every chunk with a dynamic
     // import() in one async function, which the browser parses on the main
     // thread when it runs, inside the app-start task. The worker build below
-    // keeps it; scripts/check-tla-chunk-await.mjs fails if a chunk evaluated
+    // keeps it for the other workers; scripts/check-tla-chunk-await.mjs fails if a chunk evaluated
     // at app start is wrapped again.
     cesiumStaticAssets(),
     brandMark(), // favicon, touch and manifest icons straight from @ifc-lite/brand
@@ -394,7 +412,7 @@ export default defineConfig(({ mode }) => {
   },
   worker: {
     format: 'es',
-    plugins: () => [retainedEngine(retained), wasm(), topLevelAwait()],
+    plugins: () => [retainedEngine(retained), wasm(), workerTopLevelAwait()],
   },
   };
 });

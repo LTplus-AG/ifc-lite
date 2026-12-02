@@ -79,6 +79,7 @@ import { runProcessedModelLoad, servedModelParts, type ServedModelSink } from '.
 
 import { prepareGlbViewerModel } from './ingest/glbTextureValidation.js';
 import { getMaxExpressId, getViewerSchemaVersion, parseIfcxViewerModel } from './ingest/viewerModelIngest.js';
+import { composeIfcxViewerModel, publishIfcxLayerStack } from './ingest/federatedIfcxComposition.js';
 import { isLandXmlFileName } from './ingest/landXmlSniff.js';
 import { drapeIfGeoRaster } from './ingest/drapeIfGeoRaster.js';
 import { createLocalIfcLoadAdmission } from './ingest/confirmLocalIfcAdmission.js';
@@ -296,7 +297,7 @@ export function useIfcLoader() {
         if (!initialized && candidate?.sourceFile === file && candidate.loadState === 'pending' && !candidate.geometryResult) updateModel(modelId, { sourceReadRefused: true });
         const message = formatLoadError(error, file.name, 'ifc_model_load');
         if (initialized) updateModel(modelId, { loadState: 'error', loadError: message });
-        if (surfaceStaleDeployment(error)) noteStaleDeploymentLoadFailure(file);
+        if (surfaceStaleDeployment(error) && !options?.ifcxOverlays) noteStaleDeploymentLoadFailure(file); // a composition is not resumed: it gets the card
         else showLoadError(message, classifyLoadError(error, 'ifc_model_load'));
         settleLoadUi();
       },
@@ -405,7 +406,7 @@ export function useIfcLoader() {
       return true;
     };
 
-    const settleResumable = file && beginResumableLoad(file); const discardPhantom = failedPlaceholderDiscard(modelId); // before this load's shards
+    const settleResumable = file && !options?.ifcxOverlays ? beginResumableLoad(file) : undefined; const discardPhantom = failedPlaceholderDiscard(modelId); // a stack does not resume as its base alone; discard before this load's shards
     try {
       const fileSize = processedModel?.bytes ?? file?.size ?? 0;
       if (target.kind === 'primary' && gpuOnlyRequested(fileSize)) {
@@ -471,7 +472,7 @@ export function useIfcLoader() {
             schemaVersion: 'IFC4',
             loadedAt: Date.now(),
             fileSize,
-            ...(processedModel ? { processedModel } : { sourceFile: file }),
+            ...(processedModel ? { processedModel } : options?.ifcxOverlays ? {} : { sourceFile: file }), // a composition's source is its whole stack, not the base file (#12217)
             sourceHandle: options?.sourceHandle,
             idOffset: 0,
             maxExpressId: 0,
@@ -756,7 +757,7 @@ export function useIfcLoader() {
       const fileReadStart = performance.now();
       const acquired: AcquiredBuffer = pointCloudFormat
         ? { buffer: headBuf, view: new Uint8Array(headBuf), isShared: false }
-        : await acquireFileBuffer(file);
+        : await acquireFileBuffer(file, detectFormat(headBuf) !== 'ifcx'); // IFCX is JSON: never a SAB (#647)
       // The one source buffer; ArrayBuffer-only APIs copy at their call site (ingest/sourceBuffers.ts).
       let buffer: ArrayBuffer | SharedArrayBuffer = acquired.buffer;
       const fileReadMs = performance.now() - fileReadStart;
@@ -784,7 +785,7 @@ export function useIfcLoader() {
       loadedBufferByteLength = buffer.byteLength;
       const sourceKeyFingerprint = trace.span('source.fingerprint', () => computeSourceFingerprint(new Uint8Array(buffer)));
       modelSourceIdentity = `${file.name}:${sourceKeyFingerprint.hex}`;
-      if (target.kind === 'primary') updateModel(modelId, { sourceFingerprint: modelSourceIdentity });
+      if (target.kind === 'primary' && !options?.ifcxOverlays) updateModel(modelId, { sourceFingerprint: modelSourceIdentity }); // the base alone is not a composition's identity (#12217)
       // A SAB here is the un-unwrapped file, so `headBuf` is its head.
       format = pointCloudFormat ?? detectFormat(buffer instanceof ArrayBuffer ? buffer : headBuf);
 
@@ -996,18 +997,14 @@ export function useIfcLoader() {
       // IFCX files must be parsed client-side (server only supports IFC4 STEP)
       if (format === 'ifcx') {
         setProgress({ phase: 'Parsing IFCX (client-side)', percent: 10 });
-
+        const overlays = target.kind === 'primary' ? options?.ifcxOverlays : undefined; // a composed stack whose base is this file; it replaces the scene, so primary only (#12217)
         try {
-          const result = await parseIfcxViewerModel(sourceArrayBuffer(buffer, 'source.arrayBuffer'), setProgress);
-          // Stale-guard-after-await sweep: `parseIfcxViewerModel` is a real
-          // (client-side) parse — the only await in this branch — and a
-          // newer load (or model removal) may have superseded this one while
-          // it ran. The point-cloud branch immediately above unwinds
-          // cleanly on the same check (renderer asset removed, counts
-          // cleared); IFCX acquires no renderer/registry resource before
-          // this point, so there is nothing to unwind — write nothing,
-          // exactly like the cache branch's `if (cacheOutcome === 'stale')
-          // return;`.
+          const source = sourceArrayBuffer(buffer, 'source.arrayBuffer');
+          const composed = overlays ? await composeIfcxViewerModel([{ buffer: source, name: file.name }, ...overlays], (progress) => { if (isCurrent()) setProgress(progress); }) : null;
+          const result = composed ?? await parseIfcxViewerModel(source, setProgress);
+          // Stale-guard-after-await sweep: a newer load (or model removal) may
+          // have superseded this one during the parse. IFCX acquires no
+          // renderer/registry resource before this point: write nothing.
           if (isStale()) {
             console.warn(`[useIfc] IFCX finalize ABORTED: stale session (mine=${currentSession}, current=${loadSessionRef.current}) — result discarded`);
             return;
@@ -1017,6 +1014,7 @@ export function useIfcLoader() {
             setIfcDataStore(result.dataStore);
           }
           await finalizeModel(result.dataStore, result.geometryResult, result.schemaVersion, { loadPath: 'wasm' });
+          if (composed && useViewerStore.getState().models.get(modelId)?.ifcDataStore === result.dataStore) publishIfcxLayerStack(composed, modelId); // whenever the model registered
           if (isStale()) return;
           captureModelLoaded({ format: 'ifcx', file_size_mb: Math.round(fileSizeMB * 100) / 100, load_target: target.kind, load_path: 'wasm', total_elapsed_ms: Math.round(performance.now() - totalStartTime), was_hidden: wasHidden() }, snapshotFromGeometry(fileSizeMB, result.geometryResult), trace);
           settleLoadUi(LOAD_COMPLETE);
@@ -1040,7 +1038,7 @@ export function useIfcLoader() {
           console.error('[useIfc] IFCX parsing failed:', err);
           const message = err instanceof Error ? err.message : String(err);
           updateModel(modelId, { loadState: 'error', loadError: message });
-          showLoadError(classifyLoadError(err) === 'invalid_input' ? formatLoadError(err) : `IFCX parsing failed: ${message}`, 'ifcx_parse_failed');
+          showLoadError(`${overlays ? 'Federated IFCX loading failed: ' : ''}${classifyLoadError(err) === 'invalid_input' ? formatLoadError(err) : `${overlays ? '' : 'IFCX parsing failed: '}${message}`}`, overlays ? 'ifcx_federated_load_failed' : 'ifcx_parse_failed');
           settleLoadUi();
           return;
         }
@@ -2125,7 +2123,7 @@ export function useIfcLoader() {
         loadState: 'error',
         loadError: friendly,
       });
-      if (file && surfaceStaleDeployment(err)) noteStaleDeploymentLoadFailure(file); // resumed after the reload
+      if (file && surfaceStaleDeployment(err) && !options?.ifcxOverlays) noteStaleDeploymentLoadFailure(file); // resumed after the reload; a composition is not, so it gets the card
       else showLoadError(friendly, kind);
       // Flat, and enough to identify the failure WITHOUT a stack: a fetch
       // rejection ("Load failed" / "Failed to fetch") carries no frames of

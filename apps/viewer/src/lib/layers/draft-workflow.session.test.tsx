@@ -111,7 +111,7 @@ it('a session draft that loads moves the baseline to before the load and clears 
       setAttribute(session!.doc, 'wall-guid-1', 'bsi::ifc::v5a::Pset_FireSafety::FireRating', 'REI120');
       useViewerStore.setState({ collabPeersSinceBaseline: true });
       remoteDuringLoad = true;
-      await hookApi!.addIfcxOverlays(files);
+      return hookApi!.addIfcxOverlays(files);
     },
   }));
 
@@ -121,4 +121,26 @@ it('a session draft that loads moves the baseline to before the load and clears 
   assert.deepEqual([...(after.collabDraftBaseline ?? [])], [...forkPoint], 'the baseline is the doc state captured before the load');
   assert.equal(after.collabPeersSinceBaseline, true, 'a peer seen during the load still marks the next draft hybrid');
   assert.equal(after.undoStacks.get(modelId), undefined, 'the published edits were cleared');
+});
+
+it('#12335 a viewer draft whose recomposition fails keeps its pending edits', async (t: TestContext) => {
+  const FIRE = 'bsi::ifc::v5a::Pset_FireSafety::FireRating';
+  const base = { header: { id: 'base-layer', ifcxVersion: 'ifcx_alpha', dataVersion: '1.0.0', author: 't', timestamp: '' }, imports: [], schemas: {},
+    data: [{ path: 'wall-guid-1', attributes: { 'bsi::ifc::class': { code: 'IfcWall', uri: 'u' }, [FIRE]: { type: 'IfcLabel', value: 'REI60' } } }] };
+  await act(async () => hookApi!.loadFederatedIfcx([new File([JSON.stringify(base)], 'base.ifcx', { type: 'application/json' })]));
+  const { layerStackModelId: modelId, layerStackPathToId } = useViewerStore.getState();
+  const wall = layerStackPathToId?.get('wall-guid-1');
+  assert.ok(modelId && wall !== undefined, 'precondition: the base composed with its wall');
+  const pending = { id: 'pending', type: 'UPDATE_PROPERTY', timestamp: 1, modelId, entityId: wall, psetName: 'Pset_FireSafety', propName: 'FireRating', newValue: 'REI90' };
+  useViewerStore.setState({ undoStacks: new Map([[modelId, [pending]]]), dirtyModels: new Set([modelId]) } as never);
+
+  // loadFile's preflight read (a Blob slice) of the recomposed base fails before the scene is replaced.
+  const realArrayBuffer = Blob.prototype.arrayBuffer;
+  t.mock.method(Blob.prototype, 'arrayBuffer', async function (this: Blob) {
+    if (!(this instanceof File)) throw new DOMException('gone', 'NotReadableError');
+    return realArrayBuffer.call(this);
+  });
+  await act(async () => assert.rejects(publishLocalLayerDraft('viewer', 'fire pass', 'alice', { addIfcxOverlays: hookApi!.addIfcxOverlays }), /re-composition did not load it/));
+  assert.ok(useViewerStore.getState().error, 'the card says why');
+  assert.equal(useViewerStore.getState().undoStacks.get(modelId)?.length, 1, 'the pending edit survives the failed recomposition');
 });

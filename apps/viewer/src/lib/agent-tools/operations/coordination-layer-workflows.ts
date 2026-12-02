@@ -69,9 +69,9 @@ export const coordinationLayerWorkflowOperations = [
     return c.commitAsync(async () => {
       checkAdmission();
       const files = refStackFiles(store, i.ref_name);
-      await host.loadFederatedIfcx(files.map((file, index) => new File([JSON.stringify(file)], `layer-${index}.ifcx`, { type: 'application/json' })), checkAdmission);
-      const loaded = useViewerStore.getState().layerStack;
-      if (files.some(file => !loaded.some(entry => entry.file.header.id === file.header.id))) throw internal('Native ref reconstruction did not load every requested layer.');
+      const outcome = await host.loadFederatedIfcx(files.map((file, index) => new File([JSON.stringify(file)], `layer-${index}.ifcx`, { type: 'application/json' })), checkAdmission);
+      const loaded = useViewerStore.getState().layerStack; // a failed reload of the open ref leaves its layers in place (#12335)
+      if (outcome !== 'loaded' || files.some(file => !loaded.some(entry => entry.file.header.id === file.header.id))) throw internal('Native ref reconstruction did not load every requested layer.');
       return { loaded: files.length, ref_name: i.ref_name };
     });
   }),

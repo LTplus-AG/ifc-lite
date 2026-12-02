@@ -227,6 +227,29 @@ it('#10591 refuses a stack replacement when IFC edits change during its file rea
   assert.equal(useViewerStore.getState().mutationVersion, mutationVersion + 1);
 });
 
+it('#12335 a failed reload of the open local ref is not reported as loaded', async (t) => {
+  const { coordinationLayerWorkflowOperations } = await import('@/lib/agent-tools/operations/coordination-layer-workflows');
+  const { attachCoordinationComposition } = await import('@/services/coordination-loader');
+  const { getBrowserLayerStore } = await import('@/lib/layers/browser-store');
+  const { computeLayerId } = await import('@ifc-lite/ifcx');
+  cleanups.push(attachCoordinationComposition(hookApi!));
+  const layer = JSON.parse(await ifcxFile('base.ifcx').text());
+  layer.header.id = computeLayerId(layer);
+  const store = await getBrowserLayerStore();
+  store.storeLayer(layer);
+  const refName = `reload-ref-${crypto.randomUUID()}`;
+  store.setRef(refName, { layers: [layer.header.id] });
+  const operation = coordinationLayerWorkflowOperations.find(op => op.id === 'layers.loadLocalRef')!;
+  const input = { ref_name: refName, expected_ref_json: JSON.stringify(store.getRef(refName)) };
+  await act(async () => { await operation.execute(input, await operationContext()); });
+  assert.deepEqual(useViewerStore.getState().layerStack.map(entry => entry.file.header.id), [layer.header.id], 'precondition: the ref is open');
+
+  // The reload's preflight read fails before the scene is replaced, so the ref's layers stay open.
+  onPreflightRead(t, () => { throw new DOMException('gone', 'NotReadableError'); });
+  await act(async () => assert.rejects(operation.execute(input, await operationContext()), /did not load every requested layer/));
+  assert.ok(useViewerStore.getState().error, 'the card says why');
+});
+
 it('follow-up to #11254: refuses a local ref load when IFC edits appear during its file read', async (t) => {
   const { coordinationLayerWorkflowOperations } = await import('@/lib/agent-tools/operations/coordination-layer-workflows');
   const { attachCoordinationComposition } = await import('@/services/coordination-loader');

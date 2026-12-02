@@ -4,8 +4,17 @@
 
 import { IFC4_NOTDEFINED_SLOTS, IFC4X3_NOTDEFINED_SLOTS, type NotDefinedSlotRow } from './generated/ifc4-required-slots.js';
 
-const byType = (rows: readonly NotDefinedSlotRow[]): ReadonlyMap<string, readonly number[]> => new Map(rows.map(([type, , slots]) => [type, slots]));
-const BY_TARGET: Readonly<Record<string, ReadonlyMap<string, readonly number[]>>> = { IFC4: byType(IFC4_NOTDEFINED_SLOTS), IFC4X3: byType(IFC4X3_NOTDEFINED_SLOTS) };
+const ROWS: Readonly<Record<string, readonly NotDefinedSlotRow[]>> = { IFC4: IFC4_NOTDEFINED_SLOTS, IFC4X3: IFC4X3_NOTDEFINED_SLOTS };
+const byTarget = new Map<string, ReadonlyMap<string, readonly number[]>>();
+
+/** The target's rows by entity type, built on first use so importing this module does no work. */
+function slotsOf(target: string): ReadonlyMap<string, readonly number[]> | undefined {
+  const rows = ROWS[target];
+  if (rows === undefined) return undefined;
+  let map = byTarget.get(target);
+  if (map === undefined) byTarget.set(target, map = new Map(rows.map(([type, , slots]) => [type, slots])));
+  return map;
+}
 
 /**
  * The `,`-joined values appended to a record padded from `from` to `to`
@@ -16,7 +25,7 @@ const BY_TARGET: Readonly<Record<string, ReadonlyMap<string, readonly number[]>>
  * registry (`generate-ifc4-required-slots.mjs`), the same one the Rust twin reads.
  */
 export function paddedSlots(target: string, entityType: string, from: number, to: number): string {
-  const wanted = BY_TARGET[target]?.get(entityType);
+  const wanted = slotsOf(target)?.get(entityType);
   let out = '';
   for (let index = from; index < to; index++) out += wanted?.includes(index) ? ',.NOTDEFINED.' : ',$';
   return out;

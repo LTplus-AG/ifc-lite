@@ -160,6 +160,7 @@ impl IfcAPI {
     /// instead of in the render frame. Omit it (`undefined`) for an unshifted
     /// model; a matrix that is not 16 finite numbers throws
     /// `MALFORMED_MESH_INPUT`.
+    /// Optional finish data is two floats per mesh: metallic and roughness.
     #[wasm_bindgen(js_name = exportGlbFromMeshes)]
     #[allow(clippy::too_many_arguments)]
     pub fn export_glb_from_meshes(
@@ -176,8 +177,9 @@ impl IfcAPI {
         lit: Option<bool>,
         emissive: Option<bool>,
         world_matrix: Option<Vec<f64>>,
+        finishes: Option<Vec<f32>>,
     ) -> Result<Vec<u8>, JsValue> {
-        ifc_lite_export::try_export_glb_from_meshes(
+        ifc_lite_export::try_export_glb_from_meshes_with_finishes(
             positions,
             normals,
             indices,
@@ -190,6 +192,7 @@ impl IfcAPI {
             lit.unwrap_or(true),
             emissive.unwrap_or(false),
             world_matrix.as_deref(),
+            finishes.as_deref(),
         )
         .map(|(glb, _)| glb)
         .map_err(|e| JsValue::from(js_sys::Error::new(&e.to_string())))

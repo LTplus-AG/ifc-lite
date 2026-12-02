@@ -82,7 +82,7 @@ export function ToastMessages({ items, insideDialog = false }: { items: Toast[];
               action.onClick();
               if (action.dismiss !== false) dismiss(item.id);
             }}
-            className="shrink-0 min-h-6 rounded-sm px-1 text-xs font-semibold underline underline-offset-2 hover:bg-current/15"
+            className="shrink-0 min-h-6 rounded-sm px-1 text-xs font-semibold text-inherit underline underline-offset-2 hover:bg-current/15"
           >
             {action.label}
           </Button>

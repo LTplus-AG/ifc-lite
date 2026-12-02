@@ -1082,7 +1082,8 @@ export function ChatPanel({ onClose }: ChatPanelProps) {
           label={t('chat.panel.autoRunStatus', { state: autoExecute ? t('chat.panel.stateOn') : t('chat.panel.stateOff') })}
           size="icon-xs"
           onClick={() => setAutoExecute(!autoExecute)}
-          className={autoExecute ? 'text-foreground' : ''}
+          aria-pressed={autoExecute}
+          className={autoExecute ? 'bg-foreground text-background hover:bg-foreground/90 hover:text-background' : 'text-muted-foreground'}
         >
           <Zap className="h-3.5 w-3.5" />
         </IconButton>

@@ -240,7 +240,7 @@ export function RawStepCard({
           <button
             type="button"
             onClick={handleBack}
-            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded hover:bg-accent text-foreground"
+            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded hover:bg-background text-foreground"
             title={t('properties.rawStep.backOneStepTooltip')}
           >
             <ArrowLeft className="h-3 w-3" />
@@ -249,7 +249,7 @@ export function RawStepCard({
           <button
             type="button"
             onClick={handleResetToRoot}
-            className="px-1 py-0.5 rounded text-muted-foreground hover:bg-muted truncate"
+            className="px-1 py-0.5 rounded text-muted-foreground hover:bg-background hover:text-foreground truncate"
             title={t('properties.rawStep.backToSelectedTooltip', { type: entityType, id: entityId })}
           >
             {entityType} #{entityId}
@@ -261,7 +261,7 @@ export function RawStepCard({
                 type="button"
                 onClick={() => setNavStack(navStack.slice(0, i + 1))}
                 disabled={i === navStack.length - 1}
-                className="px-1 py-0.5 rounded text-muted-foreground hover:bg-muted disabled:hover:bg-transparent disabled:text-foreground disabled:font-semibold truncate"
+                className="px-1 py-0.5 rounded text-muted-foreground hover:bg-background hover:text-foreground disabled:hover:bg-transparent disabled:text-foreground disabled:font-semibold truncate"
               >
                 #{id}
               </button>

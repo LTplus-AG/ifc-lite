@@ -6,7 +6,6 @@ import '@/test/setup-dom.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { inspect } from 'node:util';
-import { createServer, type AddressInfo } from 'node:net';
 import { connectPeer as connectLoopbackPeer } from '@/test/bcf-publication-fixture';
 import { LOCAL_BCF_PROJECT } from '@/test/bcf-http-server';
 import { createViewerBcfWriteGateway, flowPublicationId } from './flow-gateway';
@@ -16,21 +15,18 @@ import { readPublication } from './outbox-store';
  *  of them appears in stored metadata, and the stored base URL carries the port. */
 const PLANTED = ['beef', 'cafe', '2030'];
 
-/** A free loopback port whose digits contain none of `PLANTED` (a port such as
- *  20301 would look like a leaked token). Asked of the system, never fixed: a
- *  fixed port can be taken on the host, and two shards cannot share it. */
-async function freePort(): Promise<number> {
+/** A peer on a system-assigned loopback port whose digits contain none of
+ *  `PLANTED` (a port such as 20301 would look like a leaked token). The peer's
+ *  own listener takes port 0 and keeps it, so no other process can claim the
+ *  port between choosing and binding it; a port that contains a planted token
+ *  is redrawn (`t.after` still closes the discarded peer). Never fixed: a fixed
+ *  port can be taken on the host, and two shards cannot share it. */
+async function connectPeer(t: Parameters<typeof connectLoopbackPeer>[0], options: Parameters<typeof connectLoopbackPeer>[1] = {}) {
   for (;;) {
-    const probe = createServer();
-    await new Promise<void>((resolve, reject) => { probe.once('error', reject); probe.listen(0, '127.0.0.1', () => resolve()); });
-    const { port } = probe.address() as AddressInfo;
-    await new Promise<void>((resolve) => probe.close(() => resolve()));
-    if (!PLANTED.some((planted) => String(port).includes(planted))) return port;
+    const peer = await connectLoopbackPeer(t, { ...options, port: 0 });
+    if (!PLANTED.some((planted) => new URL(peer.baseUrl).port.includes(planted))) return peer;
   }
 }
-
-const connectPeer = async (t: Parameters<typeof connectLoopbackPeer>[0], options: Parameters<typeof connectLoopbackPeer>[1] = {}) =>
-  connectLoopbackPeer(t, { ...options, port: await freePort() });
 
 // #7374/#7476: this is a legitimate opaque UUID allocation collision, not an API-return mock.
 test('#7374 a generated UUID cannot persist a short bearer after a real authenticated effect', async t => {

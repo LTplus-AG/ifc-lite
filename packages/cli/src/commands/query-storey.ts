@@ -84,14 +84,25 @@ export function resolveStoreys(bim: BimContext, storeyFilter: string): EntityDat
 /**
  * One distinct `--spatial` tree key per storey, in order. Storeys can legally
  * share a Name (siblings under different buildings), and keying by Name alone
- * would let the later storey overwrite the earlier one's elements, so a
- * repeated Name is suffixed with its expressId.
+ * would let the later storey overwrite the earlier one's elements. Every key
+ * that more than one storey would get is suffixed with that storey's
+ * expressId, and this repeats until all keys are unique, so a generated key
+ * that equals another storey's literal Name (`Level 1 #5`) is resolved too.
+ * Each round lengthens the colliding keys with an id that differs per storey,
+ * so it terminates.
  */
 export function storeyTreeKeys(storeys: EntityData[]): string[] {
-  const counts = new Map<string, number>();
-  for (const s of storeys) counts.set(s.name, (counts.get(s.name) ?? 0) + 1);
-  return storeys.map((s) => {
-    if (!s.name) return `Storey #${s.ref.expressId}`;
-    return (counts.get(s.name) ?? 0) > 1 ? `${s.name} #${s.ref.expressId}` : s.name;
-  });
+  const keys = storeys.map((s) => s.name || `Storey #${s.ref.expressId}`);
+  for (;;) {
+    const counts = new Map<string, number>();
+    for (const k of keys) counts.set(k, (counts.get(k) ?? 0) + 1);
+    let changed = false;
+    for (const [i, k] of keys.entries()) {
+      if ((counts.get(k) ?? 0) > 1) {
+        keys[i] = `${k} #${storeys[i].ref.expressId}`;
+        changed = true;
+      }
+    }
+    if (!changed) return keys;
+  }
 }

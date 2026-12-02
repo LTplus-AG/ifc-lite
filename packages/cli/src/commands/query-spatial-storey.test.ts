@@ -104,4 +104,17 @@ describe('query --spatial --storey', () => {
     expect(tree['Level 1 #4'].map((e: { name: string }) => e.name)).toEqual(['Wall A']);
     expect(tree['Level 1 #5'].map((e: { name: string }) => e.name)).toEqual(['Column C']);
   });
+
+  it('a generated key that equals another storey\'s literal Name does not overwrite it', async () => {
+    const model = DUP_MODEL.replace(
+      '#30=',
+      `#6=IFCBUILDINGSTOREY('${guid(6)}',$,'Level 1 #4',$,$,$,$,$,.ELEMENT.,6.);\n#18=IFCSLAB('${guid(18)}',$,'Slab S',$,$,$,$,'TAG-S');\n#35=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid(35)}',$,$,$,(#18),#6);\n#36=IFCRELAGGREGATES('${guid(36)}',$,$,$,#3,(#6));\n#30=`,
+    );
+    const r = await run(['--json'], model);
+    expect(r.exited).toBe(false);
+    const tree = JSON.parse(r.stdout);
+    expect(Object.keys(tree)).toHaveLength(3);
+    const names = Object.values(tree).flatMap((v) => (v as Array<{ name: string }>).map((e) => e.name));
+    expect(names.sort()).toEqual(['Column C', 'Slab S', 'Wall A']);
+  });
 });

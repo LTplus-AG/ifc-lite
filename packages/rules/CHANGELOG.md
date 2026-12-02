@@ -1,5 +1,13 @@
 # @ifc-lite/rules
 
+## 0.8.11
+
+### Patch Changes
+
+- Updated dependencies [[`aa3e7d9`](https://github.com/LTplus-AG/ifc-lite/commit/aa3e7d9aecfd08eff2068f0118c4f1fbcb5a711b)]:
+  - @ifc-lite/parser@11.4.0
+  - @ifc-lite/ids@4.0.7
+
 ## 0.8.10
 
 ### Patch Changes

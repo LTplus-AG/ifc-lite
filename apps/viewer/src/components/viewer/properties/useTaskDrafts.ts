@@ -66,10 +66,8 @@ export function useTaskDrafts(taskGlobalId: string, task: ScheduleTaskInfo | nul
   const edit = (field: TaskDraftField, value: string) => {
     setState((s) => ({ ...s, drafts: { ...s.drafts, [field]: value } }));
     const patch = timePatch(field, value);
-    if (patch === undefined) return;
+    if (!patch) return;
     if (pending.current) window.clearTimeout(pending.current.timer);
-    // A draft that is not a number yet replaces the earlier keystroke's commit with none.
-    if (patch === null) { pending.current = null; return; }
     const commit = () => updateTaskTime(taskGlobalId, patch);
     pending.current = { commit, timer: window.setTimeout(() => { pending.current = null; commit(); }, TIME_COMMIT_DELAY_MS) };
   };
@@ -91,11 +89,11 @@ export function useTaskDrafts(taskGlobalId: string, task: ScheduleTaskInfo | nul
   return { values, edit, endEdit };
 }
 
-/** The store patch a time draft commits; null when the draft is not committable; undefined for a text field. */
-function timePatch(field: TaskDraftField, value: string): TimePatch | null | undefined {
+/** The store patch a time draft commits; null for a text field or a duration that is not a number yet. */
+function timePatch(field: TaskDraftField, value: string): TimePatch | null {
   if (field === 'start') return { scheduleStart: value ? `${value}:00` : undefined };
   if (field === 'finish') return { scheduleFinish: value ? `${value}:00` : undefined };
-  if (field !== 'duration') return undefined;
+  if (field !== 'duration') return null;
   const days = parseFloat(value);
   return Number.isFinite(days) && days >= 0 ? { scheduleDuration: daysToIso(days) } : null;
 }

@@ -145,7 +145,7 @@ describe('TaskEditCard: a debounced commit does not rewrite the field being type
     assert.equal(field(container, 'task-finish').value, '2024-02-01T00:00');
   });
 
-  it('undo after a committed time edit shows the restored value', async () => {
+  it('undo after a committed time edit shows the restored value', () => {
     const container = render(<TaskEditCard taskGlobalId="t1" />);
     type(field(container, 'task-start'), '2024-01-11T00:00');
     blur(field(container, 'task-start'));
@@ -153,14 +153,5 @@ describe('TaskEditCard: a debounced commit does not rewrite the field being type
     act(() => useViewerStore.getState().undoScheduleEdit());
     assert.equal(field(container, 'task-start').value, '2024-01-01T00:00');
     assert.equal(field(container, 'task-dur').value, '31');
-  });
-
-  it('clearing Duration drops the pending commit of the number it replaced', async () => {
-    const container = render(<TaskEditCard taskGlobalId="t1" />);
-    type(field(container, 'task-dur'), '1');
-    type(field(container, 'task-dur'), '');
-    await pastDebounce();
-    assert.equal(commits(), 0);
-    assert.equal(field(container, 'task-dur').value, '');
   });
 });

@@ -49,6 +49,7 @@ export function LearnTab({ onClose }: { onClose: () => void }) {
                 </span>
                 <Button variant={done ? 'ghost' : 'outline'} size="sm" onClick={() => begin(tour.id)}>
                   {done ? t('tours.learnTab.replay') : t('tours.learnTab.start')}
+                  <span className="sr-only"> {tour.title}</span>
                 </Button>
               </div>
             </div>

@@ -104,6 +104,13 @@ describe('LearnTab localization (#4918)', () => {
     assert.ok(readableStrings(container).has(mark('tours.learnTab.minutes').replace('{count}', String(minutes))));
   });
 
+  it('names the tour in each start button so the actions can be distinguished in a button list', () => {
+    const container = render(<LearnTab onClose={() => {}} />);
+    const names = [...container.querySelectorAll('button')].map(button => button.textContent?.trim());
+    assert.ok(names.includes(`Start ${getTour('welcome')!.title}`));
+    assert.equal(new Set(names).size, names.length);
+  });
+
   it('selects the singular duration form for the one-minute ribbon tour (#5000 review)', () => {
     registerLocale('tours-duration-plural', {
       'tours.learnTab.minutes': { one: 'ONE {count} minute', other: 'OTHER {count} minutes' },

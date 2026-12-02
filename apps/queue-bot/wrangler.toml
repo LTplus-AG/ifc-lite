@@ -20,6 +20,11 @@
 #   GITHUB_WEBHOOK_SECRET    the App's webhook secret
 #   GROK_RELAY_TOKEN         Bearer token for the Grok relay (D-7; unused until then)
 #   CONTROL_TOKENS           name:token pairs for /control, comma-separated, tokens >= 32 chars
+#
+# No Cloudflare Queue: /webhook filters deliveries and pokes the Durable
+# Object directly (README "Webhooks"). Removing the old WEBHOOK_QUEUE binding
+# needs only `wrangler deploy`; the queues `queue-bot-<env>-webhooks` can then
+# be deleted with `wrangler queues delete`.
 
 name = "queue-bot"
 main = "src/runtime/worker.ts"
@@ -49,15 +54,6 @@ REQUEST_BUDGET = "150"
 name = "QUEUE_DO"
 class_name = "QueueDurableObject"
 
-[[env.sandbox.queues.producers]]
-binding = "WEBHOOK_QUEUE"
-queue = "queue-bot-sandbox-webhooks"
-
-[[env.sandbox.queues.consumers]]
-queue = "queue-bot-sandbox-webhooks"
-max_batch_size = 100
-max_batch_timeout = 1
-
 [[env.sandbox.d1_databases]]
 binding = "TELEMETRY_DB"
 database_name = "queue-bot-sandbox"
@@ -79,19 +75,12 @@ GITHUB_APP_ID = "6010683"
 GITHUB_INSTALLATION_ID = "REPLACE_WITH_PROD_INSTALLATION_ID"
 GROK_MANAGER_ENABLED = "false"
 REQUEST_BUDGET = "150"
+# Webhook filter: the queue labels of .github/queue-bot.yml `labels` (a test keeps them equal).
+WEBHOOK_LABELS = "queue,mergify-trial,queue:hold,queue:hotfix,grok-bot:halt"
 
 [[env.prod.durable_objects.bindings]]
 name = "QUEUE_DO"
 class_name = "QueueDurableObject"
-
-[[env.prod.queues.producers]]
-binding = "WEBHOOK_QUEUE"
-queue = "queue-bot-prod-webhooks"
-
-[[env.prod.queues.consumers]]
-queue = "queue-bot-prod-webhooks"
-max_batch_size = 100
-max_batch_timeout = 1
 
 [[env.prod.d1_databases]]
 binding = "TELEMETRY_DB"

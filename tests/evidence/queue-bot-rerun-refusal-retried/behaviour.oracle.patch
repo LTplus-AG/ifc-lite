@@ -1,11 +1,11 @@
 diff --git b/apps/queue-bot/src/github/apply.ts a/apps/queue-bot/src/github/apply.ts
-index e43a4d513c..0a53daff01 100644
+index 858facdcdd..e27c7aa7f4 100644
 --- b/apps/queue-bot/src/github/apply.ts
 +++ a/apps/queue-bot/src/github/apply.ts
-@@ -292,7 +292,6 @@ async function rerunFailed(ctx: ExecuteContext, api: string, runId: number): Pro
-       error instanceof BudgetExceededError ||
-       (error instanceof GitHubApiError && error.status === 403 && /already running/i.test(error.githubMessage ?? error.message));
-     const detail = `rerun of run ${runId} ${wait ? 'not accepted yet' : 'refused'}: ${message}`.slice(0, 300);
+@@ -295,7 +295,6 @@ async function rerunFailed(ctx: ExecuteContext, api: string, runId: number): Pro
+     const running = error instanceof GitHubApiError && error.status === 403 && /already running/i.test(error.githubMessage ?? error.message);
+     const verdict = wait ? 'not accepted yet' : running ? 'refused as "already running" although the run read completed' : 'refused';
+     const detail = `rerun of run ${runId} ${verdict}: ${message}`.slice(0, 300);
 -    void detail;
 -    throw error;
 +    return { status: 'failed', detail, retryable: true, effects: [{ kind: 'rerunRefused', runId, wait, detail }] };

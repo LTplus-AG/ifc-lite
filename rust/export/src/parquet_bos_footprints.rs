@@ -31,10 +31,13 @@
 //! recognized"), the whole table and not only the column; pyarrow 20 and
 //! DuckDB 2.0 read a 1.1 file as geometry.
 //!
-//! `geo.crs` is always `null`: GeoParquet requires PROJJSON there, and this
-//! crate has no CRS database to write a valid one from an EPSG code. A
+//! The column's `crs` is the full PROJJSON of that EPSG CRS when
+//! [`projjson`] has one and the CRS is neither compound nor written
+//! in a non-metre map unit; otherwise `null` (unknown), with a warning when
+//! a code was resolved. Never omitted: an omitted `crs` means OGC:CRS84. A
 //! partial PROJJSON is rejected by pyproj (GeoPandas), an `EPSG:` string by
-//! DuckDB. The EPSG code is in `Metadata.json` (`footprints.crs`).
+//! DuckDB. The resolved EPSG code is also in `Metadata.json`
+//! (`footprints.crs`).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -50,10 +53,13 @@ use ifc_lite_processing::{MeshData, MeshFrame};
 use serde_json::{json, Value};
 
 use crate::cityjson::footprint::{footprint, Shape};
-use crate::cityjson::georef::{try_resolve, OutputFrame};
+use crate::cityjson::georef::{try_resolve, ClaimedCrs, OutputFrame};
 use crate::error::ExportError;
 use crate::mesh_input::GEOM_CLASS_ORPHAN_TYPE;
 use crate::scene_input::{is_void_volume, mesh_emittable};
+
+#[path = "parquet_bos_projjson.rs"]
+pub(super) mod projjson;
 
 pub(super) const COLUMN: &str = "Footprint";
 pub(super) const BBOX_COLUMN: &str = "FootprintBbox";
@@ -66,6 +72,8 @@ const TOLERANCE: f64 = 0.0005;
 pub(super) struct Footprints {
     shapes: HashMap<u32, Vec<Shape>>,
     epsg: Option<u32>,
+    /// The `geo` column `crs`: PROJJSON, or `Value::Null` (unknown).
+    crs: Value,
     approximated: usize,
     warnings: Vec<String>,
 }
@@ -137,9 +145,12 @@ impl Footprints {
                 "{unwritten} element(s) with geometry have no exportable mesh, no area seen from above, or only slivers under the {TOLERANCE} m outline tolerance (vertical surfaces, foils); their Footprint is null"
             ));
         }
+        let claim = out.claim();
+        let crs = claim.map_or(Value::Null, |claim| geo_crs(claim, &mut warnings));
         Self {
             shapes,
-            epsg: out.epsg(),
+            epsg: claim.map(|c| c.epsg),
+            crs,
             approximated,
             warnings,
         }
@@ -196,7 +207,7 @@ impl Footprints {
         let mut column = json!({
             "encoding": "WKB",
             "geometry_types": ["MultiPolygon"],
-            "crs": Value::Null,
+            "crs": self.crs,
             "covering": { "bbox": {
                 "xmin": [BBOX_COLUMN, "xmin"], "ymin": [BBOX_COLUMN, "ymin"],
                 "xmax": [BBOX_COLUMN, "xmax"], "ymax": [BBOX_COLUMN, "ymax"],
@@ -226,6 +237,23 @@ impl Footprints {
             "warnings": self.warnings,
         })
     }
+}
+
+/// The `geo` column `crs` of a claimed CRS: its PROJJSON, or `null`
+/// (unknown) with a warning saying why.
+fn geo_crs(claim: ClaimedCrs, warnings: &mut Vec<String>) -> Value {
+    let code = claim.epsg;
+    let why = if claim.compound {
+        "it is compound"
+    } else if !claim.metres {
+        "its map unit is not a metre"
+    } else if let Some(crs) = projjson::projjson(code) {
+        return crs;
+    } else {
+        "this export bundles no PROJJSON definition for it"
+    };
+    warnings.push(format!("the GeoParquet crs is null (unknown) although the footprints are in EPSG:{code}: {why}"));
+    Value::Null
 }
 
 /// `rings` (exteriors wound +1, holes -1, as `footprint()` orients them) as

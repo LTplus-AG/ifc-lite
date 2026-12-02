@@ -188,10 +188,12 @@ impl CrsDeclaration {
     fn attribute_utm<'a>(&'a self, projection: &'a str) -> Result<(u32, Option<u32>), Note<'a>> {
         let zone_text = self.map_zone.as_deref().unwrap_or(projection);
         let (zone, north) = utm_zone(zone_text).ok_or(Note::UtmZone(zone_text))?;
-        let datum_text = self.geodetic_datum.as_deref().ok_or(Note::UtmNoDatum)?;
-        let datum = Datum::parse(datum_text).ok_or(Note::UtmDatum(datum_text))?;
-        let code = datum.utm(zone, north);
         let stated = self.map_zone.is_some().then(|| utm_zone(projection)).flatten().filter(|stated| *stated != (zone, north));
+        // Zones that disagree contradict even without a usable datum.
+        let disagree = || stated.map(|_| Note::UtmZonesDisagree(projection, zone_text));
+        let datum_text = self.geodetic_datum.as_deref().ok_or_else(|| disagree().unwrap_or(Note::UtmNoDatum))?;
+        let datum = Datum::parse(datum_text).ok_or_else(|| disagree().unwrap_or(Note::UtmDatum(datum_text)))?;
+        let code = datum.utm(zone, north);
         match (code, stated) {
             (Some(code), None) => Ok((code, None)),
             (None, None) => Err(Note::UtmNoCode(datum, zone, north)),

@@ -346,6 +346,13 @@ fn forms_deferred_from_12200() {
     let err = crs(["Grid", "EPSG:25832", "ETRS89", "UTM zone 38N", "32N"]).epsg().unwrap_err();
     assert!(err.contains("conflicting EPSG codes") && err.contains("name different UTM zones"), "{err}");
     assert_eq!(crs(["EPSG:25832", "", "ETRS89", "UTM zone 38N", "32N"]).epsg().unwrap().code, 25832);
+    // CodeRabbit (local, #12360): without a usable datum the zones still
+    // contradict, so another place does not resolve past them.
+    for datum in ["", "NAD83(2011)"] {
+        let err = crs(["Grid", "EPSG:32632", datum, "UTM zone 33N", "32N"]).epsg().unwrap_err();
+        assert!(err.contains("name different UTM zones"), "{datum}: {err}");
+    }
+    assert_eq!(crs(["Grid", "EPSG:32632", "", "UTM zone 32N", "32N"]).epsg().unwrap().code, 32632);
     // ... in either order: MapZone's zone without a code blocks the same way.
     let err = crs(["Grid", "EPSG:25832", "ETRS89", "UTM zone 32N", "38N"]).epsg().unwrap_err();
     assert!(err.contains("conflicting EPSG codes") && err.contains("name different UTM zones"), "{err}");

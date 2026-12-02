@@ -1,9 +1,33 @@
 // SPDX-License-Identifier: MPL-2.0
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { MutablePropertyView } from './mutable-property-view.js';
 import { NewEntityMap } from './new-entity-map.js';
 import { observeEntityAttributes, readEntitySnapshot } from './entity-read-barrier.js';
 import type { NewEntity } from './types.js';
+
+it('#12459, #12460, #12461 snapshots carry entity data without live Map metadata that WebKit clones', () => {
+  const view = new MutablePropertyView(null, 'inspection');
+  view.setAttribute(42, 'Name', 'Edited wall', 'Old wall');
+  const point = view.createEntity('IfcCartesianPoint', [[1, 2, 3]]);
+  const clone = globalThis.structuredClone;
+  const cloneSpy = vi.spyOn(globalThis, 'structuredClone').mockImplementation((value, options) => {
+    if (value && typeof value === 'object') {
+      for (const field of Object.values(value)) {
+        if (field instanceof Map) expect(Object.keys(field)).toEqual([]);
+      }
+    }
+    return clone(value, options);
+  });
+
+  const snapshot = (() => {
+    try { return view.snapshotForInspection(); }
+    finally { cloneSpy.mockRestore(); }
+  })();
+  view.setAttribute(42, 'Name', 'Later edit', 'Edited wall');
+  point.attributes[0] = [4, 5, 6];
+  expect(snapshot.getNewEntity(point.expressId)?.attributes).toEqual([[1, 2, 3]]);
+  expect(snapshot.getAttributeMutationsForEntity(42)).toEqual([{ name: 'Name', value: 'Edited wall' }]);
+});
 
 it('#8452 keeps the number of retained attribute accessor functions independent of authored row count', () => {
   const view = new MutablePropertyView(null, 'accessor-budget');

@@ -16,10 +16,16 @@ import { restoreEntityOrder } from './restore-entity-order.js';
 type Change = { before: unknown; after: unknown; apply(): void };
 const materializers = new WeakMap<object, () => object>();
 
-/** Snapshots may still be requested explicitly inside an incremental draft. */
+/** Materialize draft collections and leave runtime indexes out of snapshots. */
 export function materializeOverlay(state: OverlaySnapshot): OverlaySnapshot {
-  return Object.fromEntries(Object.entries(state).map(([key, value]) =>
-    [key, key === 'mutationHistory' ? materializeHistory(value as OverlaySnapshot['mutationHistory']) : value && typeof value === 'object' ? materializers.get(value)?.() ?? value : value])) as OverlaySnapshot;
+  return Object.fromEntries(Object.entries(state).map(([key, value]) => {
+    if (key === 'mutationHistory') return [key, materializeHistory(value as OverlaySnapshot['mutationHistory'])];
+    const materialize = value && typeof value === 'object' ? materializers.get(value) : undefined;
+    if (materialize) return [key, materialize()];
+    // WebKit clones own Map properties too, including the indexed map's
+    // callbacks and WeakRef, which cannot cross the structured clone boundary.
+    return [key, value instanceof NewEntityMap ? new Map(value) : value];
+  })) as OverlaySnapshot;
 }
 
 function sparseMap<K, V, T extends Map<K, V>>(base: T): { value: T; changes(): Change; dispose(): void } {

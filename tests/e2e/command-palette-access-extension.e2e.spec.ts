@@ -66,7 +66,7 @@ test('installed extension dock runs QuickJS on real IFC; UI disable and uninstal
     await info.attach('palette-access-witness.iflx', { body: packed.upload.buffer, contentType: 'application/octet-stream' });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.addInitScript(() => {
-      localStorage.setItem('ifc-lite-theme', 'light');
+      localStorage.setItem('ifclite-theme', 'light');
       localStorage.setItem('ifclite.extensions.privacy-disclosure.v2', 'e2e acknowledged');
       localStorage.setItem('ifc-lite:tours:v1', JSON.stringify({ inviteDismissedAt: '2026-01-01T00:00:00Z', tours: {} }));
     });

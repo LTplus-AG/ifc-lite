@@ -65,7 +65,7 @@ function isSmViewport(): boolean {
  * strip under the header, each tab a 44 px target, the selected one in the
  * R4 active state, and the edge that hides more tabs fades (`TabsList
  * scrollable`). Its classes carry `!` so they win over the theme rules that
- * repaint every `[data-state="active"]` in dark and colorful.
+ * repaint every `[data-state="active"]` in dark.
  * Desktop keeps the vertical side list.
  */
 const TAB_LIST_CLASS = 'flex h-auto w-full shrink-0 justify-start gap-1 rounded-none border-b bg-transparent px-3 py-1.5 sm:w-40 sm:flex-col sm:items-stretch sm:overflow-visible sm:border-b-0 sm:p-0';

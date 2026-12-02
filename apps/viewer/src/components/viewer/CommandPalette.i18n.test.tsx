@@ -102,7 +102,6 @@ const NOT_RENDERED_IN_THIS_STATE: PaletteKey[] = [
   'commandPalette.aliases.import',
   'commandPalette.aliases.classes',
   'commandPalette.search.inline.aliases',
-  'commandPalette.pref.colorful.aliases',
   // No error-report host is mounted: host refusal precedes the no-context refusal.
   'commandPalette.availability.errorReportContext',
   // No section host: its missing-host refusal precedes limit/bounds checks.

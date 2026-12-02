@@ -13,15 +13,16 @@
 use std::collections::{HashMap, HashSet};
 
 use super::plan::{ModelIndex, ModelPlan};
-use super::spatial::nth_attr;
+use ifc_lite_core::parser::StepRecord;
 
-/// Final ids of the applications written so far, by identifier + full name + version.
+/// Final ids of the applications written so far, by version + full name + identifier.
 pub(super) type WrittenApplications = HashMap<[String; 3], u32>;
 
-fn application_key(line: &str) -> Option<[String; 3]> {
+fn application_key(line: &[u8]) -> Option<[String; 3]> {
     // An unreadable attribute is no basis for calling two records one application.
-    let attr = |n| nth_attr(line, n).map(str::to_owned);
-    Some([attr(3)?, attr(2)?, attr(1)?])
+    let record = StepRecord::parse(line)?;
+    let attr = |n| record.attr(n).map(|a| String::from_utf8_lossy(a).into_owned());
+    Some([attr(1)?, attr(2)?, attr(3)?])
 }
 
 /// Plan one model's applications against the ones earlier models wrote. Runs
@@ -36,13 +37,13 @@ pub(super) fn unify_applications(
 ) {
     let mut own: HashMap<[String; 3], u32> = HashMap::new();
     for &id in &index.order {
-        if index.type_of.get(&id).map(String::as_str) != Some("IFCAPPLICATION")
+        if index.type_of.get(&id).is_none_or(|t| t != "IFCAPPLICATION")
             || !included.contains(&id)
             || plan.skip.contains(&id)
         {
             continue;
         }
-        let Some(key) = index.line_str(id).as_deref().and_then(application_key) else { continue };
+        let Some(key) = index.line_bytes(id).and_then(application_key) else { continue };
         match written.get(&key) {
             Some(&first) => {
                 plan.shared_remap.insert(id, first);

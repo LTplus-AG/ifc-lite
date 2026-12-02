@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! The cases of `packages/export/src/merged-application.test.ts`, against the Rust merge.
 
-use std::collections::HashSet;
-
+use super::super::tests::assert_no_dangling;
 use super::super::{export_merged_models, MergedModel, MergedOptions};
 
 const SKETCHUP: &str = "'5.3.3','IFC manager for sketchup','su_ifcmanager'";
@@ -42,19 +41,6 @@ fn lines<'a>(out: &'a str, ty: &str) -> Vec<&'a str> {
 
 fn id_of(line: &str) -> &str {
     &line[1..line.find('=').unwrap()]
-}
-
-/// Every `#n` the DATA section names is a record it writes.
-fn assert_no_dangling(out: &str) {
-    let data = &out[out.find("DATA;").unwrap()..];
-    let defined: HashSet<&str> = data.lines().filter(|l| l.starts_with('#')).map(id_of).collect();
-    for line in data.lines().filter(|l| l.starts_with('#')) {
-        let body = &line[line.find('=').unwrap()..];
-        for part in body.split('#').skip(1) {
-            let n: String = part.chars().take_while(char::is_ascii_digit).collect();
-            assert!(defined.contains(n.as_str()), "#{n} dangles in {line}");
-        }
-    }
 }
 
 #[test]

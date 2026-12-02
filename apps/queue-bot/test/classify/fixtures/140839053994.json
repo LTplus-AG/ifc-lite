@@ -1,0 +1,17 @@
+{
+  "id": "140839053994",
+  "runId": 46098328480,
+  "date": "2026-11-28",
+  "queuePr": 11753,
+  "job": "Node scripts tests (shard 2/2)",
+  "failedStep": "Run every scripts/ test file (glob catch-all)",
+  "conclusion": "failure",
+  "logExcerpt": "  ...\n# Subtest: the committed gate runs green against the real repo\nnot ok 730 - the committed gate runs green against the real repo\n  ---\n  duration_ms: 2344.926463\n  type: 'test'\n  location: '<repo>/scripts/check-module-size.test.mjs:433:1'\n  failureType: 'testCodeFailure'\n  error: |-\n    note:  apps/viewer-embed/src/bridge/handler.ts: 522 lines, budget 524 (2 lines of headroom); lower the budget to the measured count\n    note:  apps/viewer/src/components/mcp/McpLanding.tsx: 1315 lines, budget 1317 (2 lines of headroom); lower the budget to the measured count\n    note:  apps/viewer/src/components/mcp/McpPlayground.tsx: 475 lines, budget 525 (50 lines of headroom); lower the budget to the measured count\n    note:  apps/viewer/src/components/mcp/PlaygroundChat.tsx: 685 lines, budget 715 (30 lines of headroom); lower the budget to the measured count\n    note:  apps/viewer/src/components/viewer/BulkPropertyEditor.tsx: 573 lines, budget 604 (31 lines of headroom); lower the budget to the measured count\n    note:  apps/viewer/src/components/viewer/ChatPanel.tsx: 1427 lines, budget 1428 (1 lines of headroom); lower the budget to the measured count\n    note:  apps/viewer/src/components/viewer/ClashPanel.tsx: 1165 lines, budget 1168 (3 lines of headroom); lower the budget to the measured count\n    note:  apps/viewer/src/components/viewer/DataConnector.tsx: 925 lines, budget 939 (14 lines of headroom); lower the budget to the measured count\n    note:  apps/viewer/src/components/viewer/DrawingSettingsPanel.tsx: 530 lines, budget 535 (5 lines of headroom); lower the budget to the measured count\n    note:  apps/viewer/src/components/viewer/ExportDialog.tsx: 604 lines, budget 618 (14 lines of headroom); lower the budget to the measured count\n…\n  ---\n  duration_ms: 0.334255\n  type: 'test'\n  ...\n# Subtest: a re-quoted PAGE value stays one literal and keeps the record framing (\\#7609)\nok 5408 - a re-quoted PAGE value stays one literal and keeps the record framing (\\#7609)\n  ---\n  duration_ms: 0.775115\n  type: 'test'\n  ...\n1..5408\n# tests 5533\n# suites 30\n# pass 5514\n# fail 1\n# cancelled 0\n# skipped 18\n# todo 0\n# duration_ms 295186.524745\n##[error]Process completed with exit code 1.",
+  "aggregate": {
+    "job": "Build + WASM + Rust + Node",
+    "failedStep": "Gate on dependencies"
+  },
+  "label": "pr",
+  "reason": "check-module-size gate test fails because the same PR breaks the module-size budget (the Node guards job of the run fails too).",
+  "evidence": "derived from module-size breach"
+}

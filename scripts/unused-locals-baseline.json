@@ -1,6 +1,7 @@
 {
   "apps/autodesk-service": 0,
   "apps/cloud-service": 0,
+  "apps/queue-bot": 0,
   "apps/report-service": 0,
   "apps/viewer": 172,
   "apps/viewer-embed": 174,

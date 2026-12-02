@@ -1,0 +1,13 @@
+diff --git b/apps/queue-bot/src/github/apply.ts a/apps/queue-bot/src/github/apply.ts
+index fd88d0429b..c5e97f2502 100644
+--- b/apps/queue-bot/src/github/apply.ts
++++ a/apps/queue-bot/src/github/apply.ts
+@@ -90,7 +90,7 @@ export async function executeAction(p: PreparedAction, ctx: ExecuteContext): Pro
+   const a = p.action;
+   switch (a.kind) {
+     case 'shadow':
+-      return executeAction({ key: p.key, action: a.would } as PreparedAction, ctx);
++      return { status: 'skipped', detail: `shadow: would ${describe(a.would)}` };
+     case 'buildBatch':
+       return 'entries' in p ? build(ctx, a, p.entries) : bug(a.kind);
+     case 'mergeEntry':

@@ -1,0 +1,17 @@
+{
+  "id": "140295237900",
+  "runId": 45933084009,
+  "date": "2026-11-27",
+  "queuePr": 11563,
+  "job": "Viewer tests (shard 13)",
+  "failedStep": "Retry the failed viewer test files once",
+  "conclusion": "failure",
+  "logExcerpt": "# [pointcloud-debug] vertex-buffer chunk \\#2: packed class bytes (offset +15) first8=[0,0,0,0]\n# Subtest: DeviationPanel \\#6887 names an IFC-first federation's scan row after the scan model\nnot ok 1 - DeviationPanel \\#6887 names an IFC-first federation's scan row after the scan model\n  ---\n  duration_ms: 169.314492\n  type: 'test'\n  location: '<repo>/apps/viewer/src/components/viewer/DeviationPanel.attribution.test.tsx:1:3818'\n  failureType: 'testCodeFailure'\n  error: |-\n    Expected values to be strictly equal:\n    + actual - expected\n    + undefined\n    - 'survey.las'\n  code: 'ERR_ASSERTION'\n  name: 'AssertionError'\n  expected: 'survey.las'\n  operator: 'strictEqual'\n  stack: |-\n    TestContext.<anonymous> (<repo>/apps/viewer/src/components/viewer/DeviationPanel.attribution.test.tsx:125:10)\n…\n# suites 0\n# pass 0\n# fail 4\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 7817.842444\n<repo>/apps/viewer:\n ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL  @ifc-lite/<email> test: `c=1; case \"${VIEWER_TEST_CONCURRENCY:-}\" in 2) c=2;; esac; files=$(find src -type f \\( -name '*.test.ts' -o -name '*.test.tsx' \\) | sort |\nExit status 1\n## Shard retry (`CI_SHARD_RETRY=on`): viewer shard 13\nThe first attempt failed. Retried once: **failed** (src/components/viewer/DeviationPanel.attribution.test.tsx: the retry exited 1).\n| Failed on the first attempt | File |\n| --- | --- |\n| DeviationPanel #6887 names an IFC-first federation's scan row after the scan model | `src/components/viewer/DeviationPanel.attribution.test.tsx` |\n| DeviationPanel #6887 names a scan-first federation's scan row after the scan model | `src/components/viewer/DeviationPanel.attribution.test.tsx` |\n| DeviationPanel #6887 fills GlobalId, Name and IfcClass for a lone scan (models.size 1) | `src/components/viewer/DeviationPanel.attribution.test.tsx` |\n| DeviationPanel #6887 keeps two scans apart around an IFC model, and after the first model is removed | `src/components/viewer/DeviationPanel.attribution.test.tsx` |\nThe job fails.\n##[error]Process completed with exit code 1.",
+  "aggregate": {
+    "job": "Build + WASM + Rust + Node",
+    "failedStep": "Gate on dependencies"
+  },
+  "label": "pr",
+  "reason": "Test files failed in the first attempt and again in the retry; deterministic assertion in viewer code.",
+  "evidence": "failed after retry"
+}

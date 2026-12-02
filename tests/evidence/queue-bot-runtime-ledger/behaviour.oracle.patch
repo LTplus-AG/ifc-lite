@@ -1,0 +1,13 @@
+diff --git b/apps/queue-bot/src/runtime/tick.ts a/apps/queue-bot/src/runtime/tick.ts
+index 70e7f33640..d028f21c4d 100644
+--- b/apps/queue-bot/src/runtime/tick.ts
++++ a/apps/queue-bot/src/runtime/tick.ts
+@@ -159,7 +159,7 @@ async function planAndApply(state: RuntimeState, deps: TickDeps, report: TickRep
+     memory,
+     items: prepared.map((p) => {
+       const prior = p.key ? state.ledger[p.key] : undefined;
+-      if (prior && false) return { prepared: p, state: 'skipped', detail: `duplicate of a finished action (${prior.status})` };
++      if (prior && prior.status !== 'started') return { prepared: p, state: 'skipped', detail: `duplicate of a finished action (${prior.status})` };
+       return { prepared: p, state: 'pending' };
+     }),
+   };

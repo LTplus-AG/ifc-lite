@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Eager, tiny entry for the path-traced Render mode (#12386).
+ * Viewport host for the opt-in path-traced Render mode (#12386).
  *
  * The viewport registers its renderer here; nothing else loads until the mode
  * is switched on (View ribbon → Render, the command palette, or
@@ -21,6 +21,9 @@ import type { Renderer, RenderOptions } from '@ifc-lite/renderer';
 import type { PhotorealSession } from './photoreal-session.js';
 import type { PhotorealStats } from './photoreal-types.js';
 import type { PhotorealBlocker } from './photoreal-watch.js';
+import { photorealActive, publishPhotorealStatus } from './photoreal-state.js';
+
+export { photorealActive, photorealAvailable, subscribePhotoreal } from './photoreal-state.js';
 
 interface Registration {
   renderer: Renderer;
@@ -41,25 +44,9 @@ let lastStats: PhotorealStats | null = null;
 /** Bumped by every stop, so a start that is still loading knows it was cancelled. */
 let generation = 0;
 let noticeHandler: ((notice: PhotorealNotice) => void) | null = null;
-const listeners = new Set<() => void>();
 
 function notify(): void {
-  for (const listener of listeners) listener();
-}
-
-/** Render mode is on (or starting). Snapshot for `useSyncExternalStore`. */
-export function photorealActive(): boolean {
-  return session !== null || starting !== null;
-}
-
-export function subscribePhotoreal(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => { listeners.delete(listener); };
-}
-
-/** A renderer is registered, so Render mode can start. */
-export function photorealAvailable(): boolean {
-  return registration !== null;
+  publishPhotorealStatus(registration !== null, session !== null || starting !== null);
 }
 
 /** Where notices go (the ribbon command turns them into toasts). One handler. */

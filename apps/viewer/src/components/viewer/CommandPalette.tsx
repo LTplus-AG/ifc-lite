@@ -1,7 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { photorealActive, subscribePhotoreal } from '@/lib/photoreal/photoreal-host';
+import { readPhotorealStatus, subscribePhotoreal } from '@/lib/photoreal/photoreal-state';
 import { registerAgentCommandHost } from '@/lib/agent-bridge/command-host';
 import { useAgentBridgeState } from '@/lib/agent-bridge/state';
 import { useInlineSearchHost } from './inline-search-focus';
@@ -141,7 +141,7 @@ export function CommandPalette({ open, onOpenChange, surfaceContext, initialQuer
   }, [open, initialQuery]);
 
   // Retain export ownership while closed without following invisible command prerequisites.
-  const renderActive = useSyncExternalStore(subscribePhotoreal, photorealActive, photorealActive);
+  const renderStatus = useSyncExternalStore(subscribePhotoreal, readPhotorealStatus, readPhotorealStatus);
   const copyClipboard = useSyncExternalStore(subscribeCopyClipboard, readCopyClipboard, readCopyClipboard);
   const prerequisites = useViewerStore(useShallow(s => open || agentActive ? palettePrerequisites(s) : null));
   const collabRole = prerequisites?.role ?? null;
@@ -171,12 +171,12 @@ export function CommandPalette({ open, onOpenChange, surfaceContext, initialQuer
     extensionHostIsCurrent: () => currentExtensionHost.current === extensionHost,
     canEditInSession,
     cesiumAvailable,
-    renderActive,
+    renderActive: renderStatus === 'on',
     activateRightPanel,
     activateBottomPanel,
     runExport,
     extensionExporters,
-  }), ...dockDestinations.commands], [open, agentActive, dockDestinations.commands, execute, recentFiles, extensionCommands, extensionHost, currentExtensionHost, canEditInSession, cesiumAvailable, runExport, extensionExporters, prerequisites, copyClipboard, renderActive, fileHost, gpuStatus, errorReportDestination, retainedReportHost, splitWidth, placementGeoref, surfaceContext, toolHosts, inlineSearchHost, locale, revision]);
+  }), ...dockDestinations.commands], [open, agentActive, dockDestinations.commands, execute, recentFiles, extensionCommands, extensionHost, currentExtensionHost, canEditInSession, cesiumAvailable, runExport, extensionExporters, prerequisites, copyClipboard, renderStatus, fileHost, gpuStatus, errorReportDestination, retainedReportHost, splitWidth, placementGeoref, surfaceContext, toolHosts, inlineSearchHost, locale, revision]);
   useLayoutEffect(() => {
     if (!agentActive) return;
     return registerAgentCommandHost(() => commands);

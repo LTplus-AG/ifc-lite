@@ -16,7 +16,7 @@ import { canOpenModelPlan } from './model/open-model-plan';
 import type { AddKind } from './tools/sectionAddActions';
 import { selectedEntityActionTarget } from './selected-entity-actions';
 import { paletteModelBlock } from './palette-model-availability';
-import { photorealActive } from '@/lib/photoreal/photoreal-host';
+import { photorealActive } from '@/lib/photoreal/photoreal-state';
 import { hasWorkspaceHistory } from '@/lib/model-placement/history';
 import { isCollabEnabled } from '@/lib/collab/config';
 import type { TranslationKey } from '@/i18n';

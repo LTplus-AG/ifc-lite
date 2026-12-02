@@ -71,8 +71,7 @@ export {
   type ProvenanceManifest,
   type ProvenanceSignature,
   type IdentityMapEntry,
-  type MergeRecord,
-  type MergeResolution,
+  type MergeRecord, type MergeResolution,
   type WaivedCheck,
 } from './provenance.js';
 export { readProvenance, type StoredProvenance, type StoredProvenanceAuthor } from './provenance-read.js';

@@ -11,6 +11,7 @@
  * wrenched away. Target: about 4 minutes.
  */
 
+import { resolve } from '@/i18n/registry';
 import { activityAnchor, TOUR_ANCHORS } from '../anchors';
 import { loadDemoClashModel } from '../demo-kit';
 import type { TourDefinition } from '../types';
@@ -30,7 +31,7 @@ let hadClashResultAtTourStart = 0;
 
 export const CLASH_TOUR: TourDefinition = {
   id: 'clash',
-  title: 'Find clashes',
+  get title() { return resolve('tours.title.clash'); },
   description: 'Detect overlapping elements, zoom to a clash, and hand it off as a BCF topic.',
   minutes: 4,
   version: 1,

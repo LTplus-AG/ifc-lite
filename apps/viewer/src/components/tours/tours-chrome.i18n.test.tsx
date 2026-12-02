@@ -14,7 +14,7 @@
  * left hardcoded, or a consumer that does not re-render on a locale switch,
  * fails here by name.
  *
- * `tour.title` / `tour.description` / `step.title` / `step.body` /
+ * `tour.description` / `step.title` / `step.body` /
  * `step.action.label` come from `TOUR_REGISTRY` (real tour content, not a
  * literal in these components) and are deliberately excluded from the
  * translated-key assertions below, same reasoning as the command-palette
@@ -109,6 +109,13 @@ describe('LearnTab localization (#4918)', () => {
     const names = [...container.querySelectorAll('button')].map(button => button.getAttribute('aria-label'));
     assert.ok(names.includes(`Start ${getTour('welcome')!.title}`));
     assert.equal(new Set(names).size, names.length);
+    registerLocale('tour-label-order', {
+      'tours.title.welcome': 'Erste Schritte',
+      'tours.learnTab.startNamed': '{title} starten',
+    });
+    act(() => setLocale('tour-label-order'));
+    assert.ok(container.querySelector('button[aria-label="Erste Schritte starten"]'));
+    assert.ok(container.textContent?.includes('Erste Schritte'));
   });
 
   it('selects the singular duration form for the one-minute ribbon tour (#5000 review)', () => {

@@ -7,7 +7,7 @@
  */
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useMemo, useState } from 'react';
-import { useViewerStore, resolveEntityRef, resolveGlobalId, toGlobalIdFromModels } from '@/store';
+import { useViewerStore, resolveEntityRef, toGlobalIdFromModels } from '@/store';
 import type { DuplicateDirection } from '@/store/slices/mutationSlice';
 import { useContextMutationAccess } from './useContextMutationAccess';
 import { effectiveTreeEntityName } from './hierarchy/effectiveTypeEntities';
@@ -22,7 +22,7 @@ import {
 import { useIfc } from '@/hooks/useIfc';
 import { toast } from '@/components/ui/toast';
 import { useTranslation } from '@/i18n';
-import { useCopyValue } from './properties/useCopyValue';
+import { useCopyGlobalId } from './properties/useCopyValue';
 import {
   ContextMenu, ContextMenuContent, ContextMenuSeparator, ContextMenuTrigger,
 } from '@/components/ui/context-menu';
@@ -35,7 +35,7 @@ import { runSurfaceCommand } from './surface-command-run';
 
 export function EntityContextMenu() {
   const { t } = useTranslation();
-  const { copy } = useCopyValue();
+  const copyGlobalId = useCopyGlobalId();
   const contextMenu = useViewerStore((s) => s.contextMenu);
   const closeContextMenu = useViewerStore((s) => s.closeContextMenu);
   const hideEntity = useViewerStore((s) => s.hideEntity);
@@ -228,11 +228,10 @@ export function EntityContextMenu() {
 
   const handleCopyId = useCallback(() => {
     if (contextMenu.entityId !== null) {
-      const globalId = resolveGlobalId(contextMenu.entityId);
-      if (globalId) copy(globalId);
+      copyGlobalId(contextMenu.entityId);
     }
     closeContextMenu();
-  }, [contextMenu.entityId, closeContextMenu, copy]);
+  }, [contextMenu.entityId, closeContextMenu, copyGlobalId]);
 
   // Right-clicked entity's name and class for the header and toasts, read
   // through the session's mutation view so an element authored this session

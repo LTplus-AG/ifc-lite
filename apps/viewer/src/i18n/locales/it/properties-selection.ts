@@ -8,6 +8,7 @@ export const propertiesSelectionIt = {
   "properties.copy.valueLabel": "Copia {name}",
   "properties.copy.valueTooltip": "Copia {name} (Shift o pressione prolungata: copia nome=valore)",
   "properties.copy.copied": "Copiato negli appunti",
+  "properties.copy.globalIdUnavailable": "GlobalId non disponibile per questo elemento",
   "properties.copy.failed": "Impossibile copiare negli appunti",
   "properties.summary.elementCount": {
     "one": "{countDisplay} elemento",

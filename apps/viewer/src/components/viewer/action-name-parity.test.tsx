@@ -116,5 +116,23 @@ describe('one action name across viewer surfaces (#5858)', () => {
     assert.ok(menuCopy, 'entity context menu uses the canonical EXPRESS name');
     click(menuCopy);
     assert.equal(errors.mock.callCount(), 2);
+    cleanup();
+
+    // A renderer selection can arrive before its model's IFC store hydrates.
+    act(() => useViewerStore.setState({ models: new Map(), ifcDataStore: null }));
+    render(<ElementsTab />);
+    const unresolvedRibbon = findNamedButton(COPY_GLOBAL_ID);
+    assert.ok(unresolvedRibbon);
+    click(unresolvedRibbon);
+    assert.equal(errors.mock.calls.at(-1)?.arguments[0], 'GlobalId is unavailable for this element');
+    cleanup();
+
+    act(() => useViewerStore.getState().openContextMenu(FIXTURE_WALL_A, 10, 10));
+    render(<EntityContextMenu />);
+    const unresolvedMenu = menuItem(COPY_GLOBAL_ID);
+    assert.ok(unresolvedMenu);
+    click(unresolvedMenu);
+    assert.equal(errors.mock.callCount(), 4);
+    assert.equal(errors.mock.calls.at(-1)?.arguments[0], 'GlobalId is unavailable for this element');
   });
 });

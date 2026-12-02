@@ -91,6 +91,47 @@ function panelName(id: string): string {
   return name;
 }
 
+test('mobile Cancel stops a federated IFC load and preserves the open model (#12458)', async ({ page }) => {
+  await loadAuthoredModel(page);
+  const modelIds = () => page.evaluate(() => [...globalThis.__ifc_lite_viewer_store__.getState().models.keys()]);
+  const original = await modelIds();
+  // Hold only the incoming file's header read. The picker, loader, cancellation
+  // binding and toolbar are real. Release the read after tapping Cancel so a
+  // stale continuation has the opportunity to commit the cancelled model.
+  await page.evaluate(() => {
+    const slice = File.prototype.slice;
+    File.prototype.slice = function (...args) {
+      const blob = slice.apply(this, args);
+      if (this.name !== 'building-architecture-rev-b.ifc') return blob;
+      File.prototype.slice = slice;
+      const read = blob.arrayBuffer.bind(blob);
+      blob.arrayBuffer = async () => {
+        document.documentElement.dataset.testRead = 'pending';
+        await new Promise<void>(resolve => window.addEventListener('test-release-ifc', () => resolve(), { once: true }));
+        return read();
+      };
+      return blob;
+    };
+  });
+  const cancel = page.locator('[data-command-surface="mobile"] [data-command-id="file:cancel-load"]');
+  await page.locator('#file-input-add').setInputFiles('apps/viewer/public/samples/building-architecture-rev-b.ifc');
+  await expect(page.locator('html')).toHaveAttribute('data-test-read', 'pending');
+  try {
+    await cancel.tap();
+    await expect(cancel).toHaveCount(0);
+  } finally {
+    await page.evaluate(() => window.dispatchEvent(new Event('test-release-ifc')));
+  }
+  await expect.poll(modelIds).toEqual(original);
+  await page.locator('#file-input-add').setInputFiles('apps/viewer/public/samples/building-architecture-rev-b.ifc');
+  await page.waitForFunction(() => {
+    const state = globalThis.__ifc_lite_viewer_store__.getState();
+    return !state.loading && state.models.size === 2 &&
+      [...state.models.values()].every(model => model.ifcDataStore && model.geometryResult?.meshes.length);
+  });
+  expect(await modelIds()).toContain(original[0]);
+});
+
 test('mobile empty and authored-model screens stay within their axe baselines (#5865)', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('button', { name: 'Open file' })).toBeVisible();

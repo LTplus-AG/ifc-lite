@@ -20,7 +20,15 @@ import { TaskEditCard } from './TaskEditCard.js';
 
 type ScheduleData = ReturnType<typeof useViewerStore.getState>['scheduleData'];
 
-function task(globalId: string, name: string) {
+const BOTH_DATES = { scheduleStart: '2024-01-01T00:00:00', scheduleFinish: '2024-02-01T00:00:00' };
+/**
+ * A start and a duration but no finish. A duration commit on a task with both
+ * dates is discarded by the store (#12396), so only this shape shows the typed
+ * duration reaching the store.
+ */
+const START_AND_DURATION = { scheduleStart: '2024-01-01T00:00:00', scheduleDuration: 'P31D' };
+
+function task(globalId: string, name: string, taskTime: object = BOTH_DATES) {
   return {
     globalId,
     name,
@@ -31,7 +39,7 @@ function task(globalId: string, name: string) {
     productExpressIds: [],
     controllingScheduleGlobalIds: [],
     childGlobalIds: [],
-    taskTime: { scheduleStart: '2024-01-01T00:00:00', scheduleFinish: '2024-02-01T00:00:00' },
+    taskTime,
   };
 }
 
@@ -51,14 +59,16 @@ const commits = () => useViewerStore.getState().scheduleUndoStack.length;
 /** Past the card's 200 ms time-commit debounce. */
 const pastDebounce = () => advance(260);
 
-beforeEach(() => {
+function seed(t1Time?: object) {
   useViewerStore.setState({
     editEnabled: true,
-    scheduleData: { tasks: [task('t1', 'Foundations'), task('t2', 'Walls')], workSchedules: [] } as unknown as ScheduleData,
+    scheduleData: { tasks: [task('t1', 'Foundations', t1Time), task('t2', 'Walls')], workSchedules: [] } as unknown as ScheduleData,
     scheduleUndoStack: [],
     selectedEntityIds: new Set(),
   });
-});
+}
+
+beforeEach(() => seed());
 
 afterEach(cleanup);
 
@@ -97,22 +107,25 @@ describe('TaskEditCard drafts (#12220)', () => {
 
 describe('TaskEditCard: a debounced commit does not rewrite the field being typed in (#12306)', () => {
   it('Duration keeps a typed 0 after its commit', async () => {
+    seed(START_AND_DURATION);
     const container = render(<TaskEditCard taskGlobalId="t1" />);
     type(field(container, 'task-dur'), '0');
     await pastDebounce();
-    assert.equal(commits(), 1, 'the duration was committed');
+    assert.equal(storedTime()?.scheduleDuration, 'PT0S', 'the 0-day duration was committed');
     assert.equal(field(container, 'task-dur').value, '0');
   });
 
   it('Duration keeps "1." through its commit, so the next keystroke gives 1.5', async () => {
+    seed(START_AND_DURATION);
     const container = render(<TaskEditCard taskGlobalId="t1" />);
     type(field(container, 'task-dur'), '1.');
     await pastDebounce();
-    assert.equal(commits(), 1, 'the duration was committed');
+    assert.equal(storedTime()?.scheduleDuration, 'P1D', 'the 1-day duration was committed');
     assert.equal(field(container, 'task-dur').value, '1.');
     type(field(container, 'task-dur'), '1.5');
     await pastDebounce();
-    assert.equal(commits(), 2);
+    // The first commit wrote a finish, so the store now keeps it over the new duration (#12396).
+    assert.equal(commits(), 2, 'the 1.5-day duration was committed');
     assert.equal(field(container, 'task-dur').value, '1.5');
   });
 

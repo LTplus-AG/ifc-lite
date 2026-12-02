@@ -38,7 +38,7 @@ const TABS: ReadonlyArray<{ value: InfoDialogTab; Icon: typeof Info; label: Tran
 ];
 /** Tabs share the strip's width on a desktop and keep their label width
  *  when it is too narrow (the strip then scrolls); 44 px tall on a phone. */
-const TAB_TRIGGER_CLASS = 'flex-auto shrink-0 gap-1.5 max-sm:min-h-11 data-[state=active]:bg-background data-[state=active]:text-foreground';
+const TAB_TRIGGER_CLASS = 'flex-auto shrink-0 gap-1.5 max-sm:min-h-11 data-[state=active]:bg-active-surface! data-[state=active]:text-active! data-[state=active]:ring-1 data-[state=active]:ring-inset data-[state=active]:ring-active-border';
 /** The scroll body: as tall as the content up to 24rem on a desktop, and
  *  whatever the capped dialog leaves on a phone. */
 const TAB_BODY_CLASS = 'mt-0 p-4 sm:max-h-96';

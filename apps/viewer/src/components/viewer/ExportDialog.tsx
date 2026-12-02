@@ -346,8 +346,8 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
           visibleOnly,
           hiddenEntityIdsByModel: prepared.visibility.hidden,
           isolatedEntityIdsByModel: prepared.visibility.isolated,
-          description: `Merged export of ${mergeInputs.length} models from ifc-lite`,
-          application: 'ifc-lite',
+          description: `Merged export of ${mergeInputs.length} models from IFClite`,
+          application: 'IFClite',
           onProgress: (p: ExportProgress) => setExportProgress({
             phase: p.phase === 'preparing' ? 'Preparing models...'
               : p.phase === 'entities' ? `Processing entities${p.currentModel ? ` (${p.currentModel})` : ''}...`
@@ -438,7 +438,7 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
             hiddenEntityIds: localHidden,
             isolatedEntityIds: localIsolated,
             onlyKnownProperties,
-            author: 'ifc-lite',
+            author: 'IFClite',
             stripPathPrefix: roomExportPathPrefix(useViewerStore.getState(), selectedModelId), // room path -> file path, #4444
           },
         });
@@ -474,8 +474,8 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
             hiddenEntityIds: visibleOnly ? getLocalHiddenIds(selectedModelId) : undefined,
             isolatedEntityIds: visibleOnly ? getLocalIsolatedIds(selectedModelId) : undefined,
             georefMutations: applyMutations ? state.georefMutations?.get(selectedModelId) ?? undefined : undefined,
-            description: `Exported from ifc-lite with ${modifiedCount} modifications`,
-            application: 'ifc-lite',
+            description: `Exported from IFClite with ${modifiedCount} modifications`,
+            application: 'IFClite',
             onProgress: p => setExportProgress(stepExportProgress(p)),
           },
           scheduleState: {

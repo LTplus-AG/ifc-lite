@@ -127,7 +127,7 @@ test('#7495 queued receipt polls to the GitHub link without another draft or sub
 
 test('#7495 known errors prefill an editable plain-language title while the description stays optional', async () => {
   const transport: typeof fetch = async () => Response.json(session);
-  for (const [errorCode, expected] of [['load_failed', 'Problem loading a model'], ['gpu_device_lost', 'Problem displaying the model'], ['unhandled_viewer_error', 'Problem using IFC Lite']]) {
+  for (const [errorCode, expected] of [['load_failed', 'Problem loading a model'], ['gpu_device_lost', 'Problem displaying the model'], ['unhandled_viewer_error', 'Problem using IFClite']]) {
     render(<ErrorReportDialog context={{ errorCode: errorCode! }} onClose={() => {}} client={new ReportClient(transport)} />);
     await settle();
     assert.equal(input('Report title').value, expected);

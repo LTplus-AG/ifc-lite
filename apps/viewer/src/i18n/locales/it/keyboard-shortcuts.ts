@@ -6,7 +6,7 @@ import type { Catalogue } from '../../registry';
 
 export const keyboardShortcutsIt = {
   "keyboardShortcuts.header.title": "Informazioni",
-  "keyboardShortcuts.header.mcpAriaLabel": "Apri ifc-lite MCP: controlla ifc-lite da qualsiasi LLM",
+  "keyboardShortcuts.header.mcpAriaLabel": "Apri IFClite MCP: controlla IFClite da qualsiasi LLM",
   "keyboardShortcuts.header.mcpCta": "Controlla da qualsiasi LLM",
   "keyboardShortcuts.tabs.about": "Informazioni",
   "keyboardShortcuts.tabs.whatsNew": "Novità",
@@ -21,7 +21,7 @@ export const keyboardShortcutsIt = {
   "keyboardShortcuts.privacy.verifyIntro": "Verifica: premi",
   "keyboardShortcuts.privacy.verifyKey": "F12",
   "keyboardShortcuts.privacy.verifyOutro": "→ scheda Rete → esamina le richieste delle funzionalità abilitate.",
-  "keyboardShortcuts.about.appName": "ifc-lite",
+  "keyboardShortcuts.about.appName": "IFClite",
   "keyboardShortcuts.about.versionLabel": "v{version}",
   "keyboardShortcuts.about.homepageLink": "ifclite.dev",
   "keyboardShortcuts.about.docsLink": "Documentazione",

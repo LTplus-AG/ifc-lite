@@ -372,7 +372,7 @@ export async function buildChangedArtifacts(
           schema: mapStepSchema(entry.schemaVersion),
           georefMutations: state.georefMutations.get(entry.id),
           scheduleState: scheduleArg,
-          description: `Exported from ifc-lite with ${entry.changeCount} modifications`,
+          description: `Exported from IFClite with ${entry.changeCount} modifications`,
         });
         if (scheduleArg) scheduleSpliced = true;
       }

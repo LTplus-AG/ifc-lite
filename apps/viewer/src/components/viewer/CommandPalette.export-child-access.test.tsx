@@ -170,7 +170,7 @@ test('#8947 palette CSV native publication refusal records Failed without a down
 
 for (const [language, remedy] of [
   ['en', 'Open the 3D view and wait for it to finish loading, then try again.'],
-  ['de', 'Öffnen Sie die 3D-Ansicht und warten Sie, bis sie vollständig geladen ist. Versuchen Sie es dann erneut.'],
+  ['de', 'Die 3D-Ansicht öffnen und warten, bis sie vollständig geladen ist. Dann erneut versuchen.'],
   ['ru', 'Откройте 3D-вид и дождитесь его полной загрузки, затем повторите попытку.'],
 ] as const) test(`#8947 palette screenshot gives a visible missing-viewport remedy in ${language}`, async () => {
   await seed();

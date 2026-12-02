@@ -50,7 +50,7 @@ export const propertyEditorDe = {
   "propertyEditor.property.title": "Eigenschaft hinzufügen",
   "propertyEditor.property.description": "Diesem {entityType}-Bauteil eine Eigenschaft hinzufügen.",
   "propertyEditor.property.inheritedOverride": "{psetName} wird von {typeName} geerbt. Das Hinzufügen hier erstellt {psetName} an diesem Bauteil mit einer Kopie der aktuellen Typwerte; der Typ selbst bleibt unverändert.",
-  "propertyEditor.property.inheritedNotCopyable": "Nichts hinzugefügt: {psetName} an {typeName} enthält {names}; diese Werte können nicht exakt auf dieses Bauteil kopiert werden (mehrwertig oder mit eigener Einheit). Fügen Sie die Eigenschaft an {typeName} hinzu oder verwenden Sie einen anderen Satznamen.",
+  "propertyEditor.property.inheritedNotCopyable": "Nichts hinzugefügt: {psetName} an {typeName} enthält {names}; diese Werte können nicht exakt auf dieses Bauteil kopiert werden (mehrwertig oder mit eigener Einheit). Die Eigenschaft an {typeName} hinzufügen oder einen anderen Satznamen verwenden.",
   "propertyEditor.property.available": {
     "one": "Schema {schema}: {count} Standard-Eigenschaftensatz verfügbar",
     "other": "Schema {schema}: {count} Standard-Eigenschaftensätze verfügbar"
@@ -69,12 +69,12 @@ export const propertyEditorDe = {
   "propertyEditor.property.standardPropertyDescription": "IFC-Standardeigenschaft: {name}",
   "propertyEditor.classification.trigger": "Klassifikation hinzufügen",
   "propertyEditor.classification.title": "Klassifikation hinzufügen",
-  "propertyEditor.association.readOnly": "Bearbeitung erfordert Editorzugriff in dieser gemeinsamen Sitzung",
+  "propertyEditor.association.readOnly": "Bearbeitung erfordert Editorzugriff in dieser geteilten Sitzung",
   "propertyEditor.association.noModel": "Für dieses Bauteil ist kein Modell geladen",
   "propertyEditor.association.noOwnerHistory": "Dieses IFC2X3-Modell hat keine IfcOwnerHistory, die IFC2X3 für die neue Beziehung erfordert",
   "propertyEditor.association.hasMaterial": "Dieses Bauteil hat bereits ein Material. Ein Bauteil trägt eine Materialzuordnung",
   "propertyEditor.association.invalidRelatedObjects": "Die vorhandene Materialbeziehung enthält ungültige zugehörige Objekte; keine Zuordnung wurde geändert",
-  "propertyEditor.association.stepToken": "Geben Sie Klartext ein, kein STEP-Token wie $, #12 oder .ENUM.",
+  "propertyEditor.association.stepToken": "Klartext eingeben, kein STEP-Token wie $, #12 oder .ENUM.",
   "propertyEditor.association.classificationTarget": "Dieses Bauteil kann in diesem IFC-Schema keine Klassifikation tragen",
   "propertyEditor.classification.description": "Diesem {entityType} eine Klassifikationsreferenz zuweisen.",
   "propertyEditor.classification.system": "Klassifikationssystem",

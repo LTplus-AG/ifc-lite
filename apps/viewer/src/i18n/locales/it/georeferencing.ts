@@ -49,9 +49,9 @@ export const georeferencingIt = {
   'properties.georef.coordinateOperationReadOnlyNotice': 'Georeferenziato da una definizione CRS IfcRigidOperation o IfcWellKnownText di IFC4X3. Questa vista è di sola lettura.',
   'properties.georef.noProjectedCrs': 'Nessun CRS proiettato',
   'properties.georef.epsgButton': 'EPSG',
-  'properties.georef.doubleGeorefHeading': 'Questo modello è georeferenziato due volte. ifc-lite lo ha corretto.',
+  'properties.georef.doubleGeorefHeading': 'Questo modello è georeferenziato due volte. IFClite lo ha corretto.',
   'properties.georef.doubleGeorefBody':
-    'La geometria si trova già in coordinate cartografiche (E {eastingValue} N {northingValue}) e questa IfcMapConversion ripete lo stesso scostamento. ifc-lite posiziona la geometria dove si trova già; uno strumento che applicasse la conversione in aggiunta sposterebbe il modello di {displacement}.',
+    'La geometria si trova già in coordinate cartografiche (E {eastingValue} N {northingValue}) e questa IfcMapConversion ripete lo stesso scostamento. IFClite posiziona la geometria dove si trova già; uno strumento che applicasse la conversione in aggiunta sposterebbe il modello di {displacement}.',
   'properties.georef.rotationOverrideNote':
     'Questo file definisce anche una rotazione della mappa che non può essere conciliata con le sue stesse coordinate, quindi il modello viene posizionato allineato alla griglia. Controlla l’orientamento e imposta a mano la rotazione del modello in coordinate cartografiche se sembra errata.',
   'properties.georef.distanceUnknown': 'una distanza sconosciuta',
@@ -71,7 +71,7 @@ export const georeferencingIt = {
   'properties.georef.rawValuesSiteAnchorFix': 'I valori del file sono mostrati qui sotto esattamente come redatti. Correggi il posizionamento dell’IfcSite nello strumento di authoring in modo che usi l’unità di lunghezza del file; nessuna modifica dell’IfcMapConversion qui può esprimere questa correzione.',
   'properties.georef.correctionOffsets': 'imposta Eastings e Northings a 0',
   'properties.georef.siteAnchorUnitNote':
-    'Il posizionamento del suo IfcSite scrive queste coordinate nell’unità della mappa invece che nell’unità di lunghezza del file (fattore {ratio}), quindi ifc-lite riscala l’ancoraggio del sito.',
+    'Il posizionamento del suo IfcSite scrive queste coordinate nell’unità della mappa invece che nell’unità di lunghezza del file (fattore {ratio}), quindi IFClite riscala l’ancoraggio del sito.',
   'properties.georef.siteAnchorHeightCorrected': 'La quota viene corretta allo stesso modo.',
   'properties.georef.siteAnchorHeightUncorrected': 'La quota in quel posizionamento non viene corretta; verifica l’altitudine.',
   'properties.georef.correctionAngle': 'imposta a 0 la rotazione del modello in coordinate cartografiche',
@@ -79,9 +79,9 @@ export const georeferencingIt = {
   'properties.georef.rawValuesCorrection':
     'I valori del file sono mostrati qui sotto esattamente come inseriti. Conviene correggere l’esportazione all’origine; per incorporare qui la correzione, {edits}, poi usa Esporta IFC (con modifiche).',
   'properties.georef.rawValuesCorrectionFactor': {
-    one: 'I valori del file sono mostrati qui sotto esattamente come inseriti. Conviene correggere l’esportazione all’origine; per incorporare qui la correzione, {edits}, poi usa Esporta IFC (con modifiche). {factors} non è modificabile in ifc-lite; impostalo a 1 nello strumento di authoring, altrimenti il file esportato resta scalato di quel fattore.',
-    many: 'I valori del file sono mostrati qui sotto esattamente come inseriti. Conviene correggere l’esportazione all’origine; per incorporare qui la correzione, {edits}, poi usa Esporta IFC (con modifiche). {factors} non sono modificabili in ifc-lite; impostali a 1 nello strumento di authoring, altrimenti il file esportato resta scalato di quei fattori.',
-    other: 'I valori del file sono mostrati qui sotto esattamente come inseriti. Conviene correggere l’esportazione all’origine; per incorporare qui la correzione, {edits}, poi usa Esporta IFC (con modifiche). {factors} non sono modificabili in ifc-lite; impostali a 1 nello strumento di authoring, altrimenti il file esportato resta scalato di quei fattori.',
+    one: 'I valori del file sono mostrati qui sotto esattamente come inseriti. Conviene correggere l’esportazione all’origine; per incorporare qui la correzione, {edits}, poi usa Esporta IFC (con modifiche). {factors} non è modificabile in IFClite; impostalo a 1 nello strumento di authoring, altrimenti il file esportato resta scalato di quel fattore.',
+    many: 'I valori del file sono mostrati qui sotto esattamente come inseriti. Conviene correggere l’esportazione all’origine; per incorporare qui la correzione, {edits}, poi usa Esporta IFC (con modifiche). {factors} non sono modificabili in IFClite; impostali a 1 nello strumento di authoring, altrimenti il file esportato resta scalato di quei fattori.',
+    other: 'I valori del file sono mostrati qui sotto esattamente come inseriti. Conviene correggere l’esportazione all’origine; per incorporare qui la correzione, {edits}, poi usa Esporta IFC (con modifiche). {factors} non sono modificabili in IFClite; impostali a 1 nello strumento di authoring, altrimenti il file esportato resta scalato di quei fattori.',
   },
   'properties.georef.projectedCrsHeading': 'CRS proiettato',
   'properties.georef.missingCrsNotice': 'L’operazione sulle coordinate esiste, ma il CRS proiettato manca.',
@@ -94,7 +94,7 @@ export const georeferencingIt = {
   'properties.georef.scaleCompensatedNote':
     'Secondo lo schema IFC, IfcMapConversion.Scale (moltiplicato per il fattore IfcMapConversionScaled su ciascun asse) deve colmare la differenza tra l’unità di lunghezza del progetto e l’unità del CRS della mappa. Valore attuale di {attribute} = {authoredValue}; valore atteso ≈ {expectedValue}.',
   'properties.georef.scaleCompensatedDetail':
-    'ifc-lite compensa e posiziona la geometria a 1×: qui non serve alcuna azione, ma uno strumento che segue rigorosamente lo schema visualizzerà questo file a {specEffectiveScale}× la sua dimensione fisica.',
+    'IFClite compensa e posiziona la geometria a 1×: qui non serve alcuna azione, ma uno strumento che segue rigorosamente lo schema visualizzerà questo file a {specEffectiveScale}× la sua dimensione fisica.',
   'properties.georef.scaleUncompensatedDetail':
     'La geometria viene posizionata a {effectiveScale}× la sua dimensione fisica: modifica {fixAttribute} per correggere.',
   'properties.georef.scaleFixAttributeScale': 'Scale (o MapUnit)',

@@ -6,7 +6,7 @@ import type { Catalogue } from '../../registry';
 
 export const semanticDe = {
   "semantic.resourceBinding": "Ressourcenbindung (ohne ?)",
-  "semantic.resourceBindingHelp": "Für ?id verwenden Sie id. Für URI-kodierte GlobalIds wählen Sie unter IFC-Identitätsstrategie „Ressourcen-URI enthält IFC GlobalId“.",
+  "semantic.resourceBindingHelp": "Für ?id ist id zu verwenden. Für URI-kodierte GlobalIds unter IFC-Identitätsstrategie „Ressourcen-URI enthält IFC GlobalId“ wählen.",
   "semantic.advancedBindings": "Erweiterte Ergebnisbindungen",
   "semantic.optionalBindings": "Optional: type, label, GlobalId und modelRevision werden nur verwendet, wenn sie in den Ergebnissen vorhanden sind.",
   "semantic.advancedRevision": "Erweitert: Revision einem Modell zuordnen",
@@ -53,7 +53,7 @@ export const semanticDe = {
   "semantic.mappingStatus.external": "Externer Datensatz",
   "semantic.mappingStatus.invalid": "Ungültige GlobalId",
   "semantic.related": "Verknüpfte Datensätze",
-  "semantic.noRecords": "Laden Sie zum Einstieg Datensätze oder das Pilotbeispiel.",
+  "semantic.noRecords": "Zum Einstieg Datensätze oder das Pilotbeispiel laden.",
   "semantic.rawResults": "SPARQL-Bindungen",
   "semantic.graph": "Zu prüfender RDF-Graph",
   "semantic.validateGraph": "Bereitgestellten RDF-Graphen prüfen",
@@ -98,5 +98,5 @@ export const semanticDe = {
   "semantic.validationLimits": "Nur bereitgestellte Daten; 5 MiB / 50.000 Quads / 1.000 Befunde.",
   "semantic.importDictionary": "Neutrales Wörterbuch verwenden",
   "semantic.exportSourceDefinition": "Quelldefinition unverändert exportieren",
-  "semantic.dictionaryRetention": "Nicht unterstützte Wörterbuchbeziehungen bleiben in der Quelleingabe erhalten. Exportieren Sie diese zur Aufbewahrung; erzeugte Profile enthalten nur den unterstützten Teil."
+  "semantic.dictionaryRetention": "Nicht unterstützte Wörterbuchbeziehungen bleiben in der Quelleingabe erhalten. Diese zur Aufbewahrung exportieren; erzeugte Profile enthalten nur den unterstützten Teil."
 } satisfies Catalogue;

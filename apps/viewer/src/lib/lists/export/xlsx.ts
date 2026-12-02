@@ -25,7 +25,7 @@ function cellValue(v: CellValue, c: ExportColumn): string | number | null {
 export async function toXlsx(model: ExportModel): Promise<Blob> {
   const ExcelJS = (await import('exceljs')).default;
   const wb = new ExcelJS.Workbook();
-  wb.creator = 'IFC-Lite';
+  wb.creator = 'IFClite';
   const ws = wb.addWorksheet(sanitizeSheetName(model.title, 'List'), {
     views: [{ state: 'frozen', ySplit: 4 }],
   });

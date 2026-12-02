@@ -16,17 +16,17 @@ export const landXmlTerrainExportDe = {
   'landXmlTerrainExport.errorTitle': 'Export fehlgeschlagen',
   'landXmlTerrainExport.noSelectionTitle': 'Gelände auswählen',
   'landXmlTerrainExport.noSelectionDescription':
-    'Wählen Sie das zu exportierende Gelände aus: ein IfcGeographicElement oder IfcSite, dessen Form eine triangulierte Oberfläche ist.',
+    'Das zu exportierende Gelände auswählen: ein IfcGeographicElement oder IfcSite, dessen Form eine triangulierte Oberfläche ist.',
   'landXmlTerrainExport.multipleModelsTitle': 'Gelände aus mehr als einem Modell',
   'landXmlTerrainExport.multipleModelsDescription':
-    'Das ausgewählte Gelände stammt aus {count} Modellen. Wählen Sie jeweils Gelände aus nur einem Modell aus.',
+    'Das ausgewählte Gelände stammt aus {count} Modellen. Jeweils Gelände aus nur einem Modell auswählen.',
   'landXmlTerrainExport.skippedNote': {
     one: '{count} ausgewähltes Objekt ist kein Gelände und wird ausgelassen.',
     other: '{count} ausgewählte Objekte sind kein Gelände und werden ausgelassen.',
   },
   'landXmlTerrainExport.checking': 'Ausgewähltes Gelände wird geprüft …',
   'landXmlTerrainExport.refusedTitle': 'Diese Auswahl kann nicht exportiert werden',
-  'landXmlTerrainExport.unavailableDescription': 'Die Geometrie-Engine ist nicht verfügbar. Laden Sie die Seite neu und versuchen Sie es erneut.',
+  'landXmlTerrainExport.unavailableDescription': 'Die Geometrie-Engine ist nicht verfügbar. Die Seite neu laden und erneut versuchen.',
   'landXmlTerrainExport.checkFailedTitle': 'Das Gelände konnte nicht geprüft werden',
   'landXmlTerrainExport.surfacesHeading': {
     one: '{count} Oberfläche',

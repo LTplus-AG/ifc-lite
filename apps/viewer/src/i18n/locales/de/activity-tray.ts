@@ -19,7 +19,7 @@ export const activityTrayDe = {
   "activityTray.openLabel": "{title} öffnen",
   "activityTray.clearFinished": "Abgeschlossene entfernen",
   "activityTray.persistent": "Bleibt beim Neuladen erhalten",
-  "activityTray.interruptedHint": "Die Seite wurde während der Ausführung geschlossen. Die Aufgabe wurde nicht abgeschlossen; starten Sie sie erneut.",
+  "activityTray.interruptedHint": "Die Seite wurde während der Ausführung geschlossen. Die Aufgabe wurde nicht abgeschlossen; erneut starten.",
   "activityTray.failureNoDetail": "Die Aufgabe ist fehlgeschlagen, ohne dass die Quelle einen Grund angegeben hat.",
   "activityTray.publication.empty": "Keine Serveraktionen eingereiht.",
   "activityTray.progress": "{done} von {total}",

@@ -6,7 +6,7 @@ import type { Catalogue } from '../../registry';
 
 export const terrainImageryDe = {
   'terrainImagery.heading': 'Geländebilder',
-  'terrainImagery.none': 'Kein Bild aufgelegt. Ziehen Sie ein GeoTIFF oder ein PNG/JPEG mit World-File und .prj in den Viewer, um es auf dieses Gelände zu legen.',
+  'terrainImagery.none': 'Kein Bild aufgelegt. Ein GeoTIFF oder ein PNG/JPEG mit World-File und .prj in den Viewer ziehen, um es auf dieses Gelände zu legen.',
   'terrainImagery.source': 'Quelle',
   'terrainImagery.sourceTiles': '{name} (Kartenkacheln: nur im Viewer, werden nie exportiert)',
   'terrainImagery.crs': 'Bild-KBS',

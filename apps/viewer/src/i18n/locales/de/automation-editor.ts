@@ -7,7 +7,7 @@ import type { Catalogue } from '../../registry';
 export const automationEditorDe = {
   "automationEditor.tagPreview": "Vorschau der Dateinamen-Tags (neue Zuweisungen)",
   "automationEditor.noMatchingTags": "Keine passenden Tags",
-  "automationEditor.graphStorageError": "{reason} Exportieren Sie den Ablauf, bevor Sie diesen Tab schließen.",
+  "automationEditor.graphStorageError": "{reason} Den Ablauf vor dem Schließen dieses Tabs exportieren.",
   "automationEditor.preparedResult": "Für diese Ablaufausführung vorbereitet",
   "automationEditor.fileSlot": "Dateiplatz {index}",
   "automationEditor.slotId": "Dateiplatz-ID",
@@ -56,7 +56,7 @@ export const automationEditorDe = {
   "automationEditor.documentName": "Name des Berichtsdokuments",
   "automationEditor.importTemplate": "Dokumentvorlage importieren",
   "automationEditor.removeTemplate": "Standard-Berichtslayout verwenden",
-  "automationEditor.mappingHint": "Ordnen Sie jeden Berichtsblock einer stabilen Aufgaben-ID zu. Lassen Sie die Ergebnis-ID leer, um alle Ergebnisse dieser Aufgabe aufzunehmen.",
+  "automationEditor.mappingHint": "Jeden Berichtsblock einer stabilen Aufgaben-ID zuordnen. Die Ergebnis-ID leer lassen, um alle Ergebnisse dieser Aufgabe aufzunehmen.",
   "automationEditor.mappingJob": "Aufgabe für Block {id}",
   "automationEditor.mappingResult": "Optionale Ergebnis-ID für Block {id}",
   "automationEditor.chooseJob": "Prüfaufgabe wählen",

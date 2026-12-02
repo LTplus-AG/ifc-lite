@@ -20,6 +20,6 @@ export const semanticIdentityDe = {
   "semantic.identityRevisionField": "Feld für die Profilrevision",
   "semantic.identityNoRevision": "Kein Revisionsfeld",
   "semantic.identityLinkJson": "Ressourcenlinks (JSON)",
-  "semantic.identityApplyLinks": "Wenden Sie Ressourcenlinks an",
-  "semantic.identityLinkHint": "Verwenden Sie resourceId, modelRevision und GlobalId. Modellrevisionen benötigen eine explizite Zuordnung zu einem geladenen Modell.",
+  "semantic.identityApplyLinks": "Ressourcenlinks anwenden",
+  "semantic.identityLinkHint": "resourceId, modelRevision und GlobalId verwenden. Modellrevisionen benötigen eine explizite Zuordnung zu einem geladenen Modell.",
 } satisfies Catalogue;

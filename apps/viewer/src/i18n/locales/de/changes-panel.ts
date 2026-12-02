@@ -15,9 +15,9 @@ export const changesPanelDe = {
   'changesPanel.jump': 'Zu {entity} in {model} springen',
   'changesPanel.revert': 'Rückgängig machen',
   'changesPanel.revertUnavailable': 'Diese Bearbeitung kann nicht sicher rückgängig gemacht werden, solange neuere Bearbeitungen von ihr abhängen.',
-  'changesPanel.revertStale': 'Die Bearbeitung hat sich geändert. Prüfen Sie die aktuelle Liste und versuchen Sie es erneut.',
-  'changesPanel.revertPermission': 'Aktivieren Sie den Bearbeitungsmodus oder fordern Sie Bearbeitungszugriff an, bevor Sie Änderungen rückgängig machen.',
-  'changesPanel.revertSharedRoom': 'Verlassen Sie den geteilten Raum, bevor Sie eine Bearbeitung rückgängig machen. Der Raum kann diese Umkehrung noch nicht synchronisieren.',
-  'changesPanel.revertUnsupported': 'Diese Bearbeitung kann in dieser Leiste nicht rückgängig gemacht werden. Verwenden Sie Rückgängig, wenn sie der neueste Schritt ist.',
+  'changesPanel.revertStale': 'Die Bearbeitung hat sich geändert. Die aktuelle Liste prüfen und erneut versuchen.',
+  'changesPanel.revertPermission': 'Vor dem Rückgängigmachen von Änderungen den Bearbeitungsmodus aktivieren oder Bearbeitungszugriff anfordern.',
+  'changesPanel.revertSharedRoom': 'Vor dem Rückgängigmachen einer Bearbeitung den geteilten Raum verlassen. Der Raum kann diese Umkehrung noch nicht synchronisieren.',
+  'changesPanel.revertUnsupported': 'Diese Bearbeitung kann in dieser Leiste nicht rückgängig gemacht werden. Rückgängig verwenden, wenn sie der neueste Schritt ist.',
   'changesPanel.byAgent': 'Lokaler Agent · {field}',
 } satisfies Catalogue;

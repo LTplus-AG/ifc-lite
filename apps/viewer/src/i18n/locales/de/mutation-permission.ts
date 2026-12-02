@@ -5,8 +5,8 @@
 import type { Catalogue } from '../../registry';
 
 export const mutationPermissionDe = {
-  'mutationPermission.workflowRunning': 'Warten Sie, bis die Workflow-Prüfung oder die PDF-Erfassung abgeschlossen ist, oder brechen Sie den Workflow ab',
-  'mutationPermission.editModeRequired': 'Aktivieren Sie den Bearbeitungsmodus, um dieses Modell zu ändern',
+  'mutationPermission.workflowRunning': 'Abschluss der Workflow-Prüfung oder der PDF-Erfassung abwarten oder den Workflow abbrechen',
+  'mutationPermission.editModeRequired': 'Bearbeitungsmodus aktivieren, um dieses Modell zu ändern',
   'mutationPermission.roleRequired': 'Zum Bearbeiten ist in dieser geteilten Sitzung Bearbeiterzugriff erforderlich',
   'mutationPermission.switchedOff': 'Bearbeiten ist in diesem Viewer nicht verfügbar',
   'mutationPermission.modelUnavailable': 'Dieses Modell enthält keine bearbeitbaren IFC-Daten',

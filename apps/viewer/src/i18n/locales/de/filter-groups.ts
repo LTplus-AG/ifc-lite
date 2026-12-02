@@ -10,7 +10,7 @@ export const filterGroupsDe = {
   'filterGroups.tabsAriaLabel': 'Filtergruppen',
   'filterGroups.groupLabel': 'Gruppe {index}',
   'filterGroups.removeGroupAriaLabel': 'Gruppe {index} entfernen',
-  'filterGroups.noRules': 'Keine Regeln – fügen Sie eine hinzu, um den Filter auszuführen.',
+  'filterGroups.noRules': 'Keine Regeln – eine hinzufügen, um den Filter auszuführen.',
   'filterGroups.ruleCount': { one: '{count} Regel', other: '{count} Regeln' },
   'filterGroups.groupCountOr': { one: '{count} Gruppe (ODER)', other: '{count} Gruppen (ODER)' },
   'filterGroups.limit': 'Limit',

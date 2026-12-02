@@ -20,18 +20,21 @@ export async function publishLocalLayerDraft(mode: 'viewer' | 'session', intent:
     const idToPath = new Map<number, string>(); for (const [path, id] of state.layerStackPathToId ?? []) idToPath.set(id, path);
     const result = publishViewerDraft({ store, stackFiles: state.layerStack.map(entry => entry.file), mutations, pathOf: id => idToPath.get(id), intent: trimmedIntent, authorPrincipal: principal, refName: DEFAULT_LOCAL_REF });
     if (result.unresolved.length || result.skippedCount) return { state: 'partial' as const, mode, result, durability: 'native-best-effort' as const };
-    assertWorkflowOwner(); // again: a workflow may have started during the awaits above
-    useViewerStore.getState().clearAllMutations();
     const name = `${trimmedIntent.slice(0, 40).replace(/[^\w-]+/g, '-') || 'layer'}.ifcx`;
+    // Clear the pending edits only once the layer holding them is loaded: a refused or failed
+    // recomposition (#12217) must leave them in place, as FlowPublishButton does.
     await host.addIfcxOverlays([new File([JSON.stringify(result.file)], name, { type: 'application/json' })]);
     if (!useViewerStore.getState().layerStack.some(entry => entry.file.header?.id === result.layerId)) throw new Error('The layer is in the native local store, but re-composition did not load it.');
+    useViewerStore.getState().clearAllMutations();
     return { state: 'completed' as const, mode, result, durability: 'native-best-effort' as const };
   }
   if (!state.collabSession || !state.collabDraftBaseline) throw new Error('A live native collaboration baseline is required.');
   const result = await publishCollabDraft({ store, doc: state.collabSession.doc, baseline: state.collabDraftBaseline, stackFiles: state.layerStack.map(entry => entry.file), intent: trimmedIntent, authorPrincipal: principal, hybrid: state.collabPeers.length > 0 || state.collabPeersSinceBaseline, refName: DEFAULT_LOCAL_REF });
   // The layer holds the captured session's edits; a session swapped in during the await keeps its own baseline and edits.
   if (useViewerStore.getState().collabSession !== state.collabSession) throw new Error('The collaboration session changed during publication; the layer is in the native local store but was not loaded.');
-  assertWorkflowOwner(); // again: a workflow may have started during the awaits above
+  // The baseline must be captured before the load (remote edits during it belong to the next draft),
+  // so this branch clears first; re-check the workflow lease right before it does.
+  assertWorkflowOwner();
   useViewerStore.getState().resetCollabDraftBaseline(); useViewerStore.getState().clearAllMutations();
   const name = `${trimmedIntent.slice(0, 40).replace(/[^\w-]+/g, '-') || 'session-layer'}.ifcx`;
   await host.addIfcxOverlays([new File([JSON.stringify(result.file)], name, { type: 'application/json' })]);

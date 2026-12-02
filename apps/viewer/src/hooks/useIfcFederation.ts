@@ -34,8 +34,6 @@ import type { FiledProcessedModelRequest } from '@/lib/processed-model';
 import type { ModelLoadSource } from './ingest/processedModel.js';
 
 const refuseProcessedModel = async (): Promise<void> => { throw new Error('This federation was given no processed-model loader'); };
-/** A Retry button's re-run of a composition; a refusal it meets already showed its own error card. */
-const retryComposition = (run: () => Promise<void>) => () => { run().catch((error: unknown) => console.warn('[useIfc] composition retry refused:', error)); };
 
 /**
  * Hook providing multi-model federation operations
@@ -82,6 +80,11 @@ export function useIfcFederation(
 
   const reportError = (message: string, code: string, retry: (() => void) | null) => // #5851: retry required
     showLoadError(setError, useViewerStore.getState().setLastLoadRetry, message, code, retry);
+  // A Retry button's re-run of a composition. A rejection (a guard or workflow refusal) gets the card
+  // back, with the same Retry, instead of clearing it silently.
+  const retryComposition = (run: () => Promise<void>): (() => void) => () => {
+    run().catch((error: unknown) => reportError(error instanceof Error ? error.message : String(error), 'ifcx_federated_load_refused', retryComposition(run)));
+  };
   // A composition is a primary load, which a running workflow refuses. The
   // error card covers fire-and-forget calls; the rejection stops an awaiting
   // caller (a draft publish) from reading the refusal as a load and clearing edits.

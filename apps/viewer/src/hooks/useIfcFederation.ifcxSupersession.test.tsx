@@ -309,9 +309,12 @@ it('#12217 the admission guard runs again where loadFile commits, and its refusa
   // The refusal's card offers Retry; it must not replace the protected scene without the guard.
   const retry = useViewerStore.getState().lastLoadRetry;
   assert.ok(retry);
+  act(() => useViewerStore.getState().setError(null));
   await act(async () => { retry(); });
   await waitFor(() => calls > 2, 'Retry ran the guard again');
   assert.deepEqual([...useViewerStore.getState().models.keys()], ['keep'], 'the guarded Retry replaced nothing');
+  await waitFor(() => /federation changed before the reset/.test(useViewerStore.getState().error ?? ''), 'a refused Retry brings its card back');
+  assert.ok(useViewerStore.getState().lastLoadRetry, 'with Retry still offered');
 });
 
 it('#12217 a composition whose overlay fails to parse leaves no dead model row', async () => {

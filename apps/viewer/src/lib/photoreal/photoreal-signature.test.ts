@@ -52,6 +52,22 @@ describe('Render scene signature (#12386)', () => {
     assert.notEqual(sig([rough]), sig([wall(1, 3)]));
   });
 
+  it('lets cancellation interrupt an unchanged-scene scan before it returns', async (t) => {
+    const pieces = [wall(1, 3, 0, 30_000)];
+    const unchangedFrom = sig(pieces);
+    const abort = new AbortController();
+    let now = 0;
+    t.mock.method(performance, 'now', () => {
+      const time = now;
+      now += 6;
+      return time;
+    });
+
+    const scan = collectPhotorealSceneAsync(source(pieces), {}, { signal: abort.signal, unchangedFrom });
+    queueMicrotask(() => abort.abort());
+    await assert.rejects(scan, { name: 'AbortError' });
+  });
+
   it('stops after the walk when unchanged, and says so before copying when not', async () => {
     const pieces = [wall(1, 3), wall(2, 3, 30)];
     const first = await collectPhotorealSceneAsync(source(pieces), {});

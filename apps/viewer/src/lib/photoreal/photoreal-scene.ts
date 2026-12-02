@@ -135,7 +135,7 @@ export async function collectPhotorealSceneAsync(
   }
 }
 
-/** The collection, yielding after every copied piece so a caller can time-slice it. */
+/** Walk and copy the snapshot in steps that the async caller can pause. */
 function* collectSteps(
   source: PhotorealSceneSource,
   visibility: PhotorealVisibility,
@@ -147,11 +147,16 @@ function* collectSteps(
   let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
   const fingerprint = new PhotorealSignature();
 
-  source.forEachMeshData((md) => {
-    if (!isPhotorealVisible(md, visibility)) return;
-    if (!hasUsableGeometry(md)) { skippedPieces++; return; }
+  // The renderer exposes a synchronous visitor. Snapshot references before
+  // yielding so a scene edit cannot change the membership during this scan.
+  const snapshot: MeshData[] = [];
+  source.forEachMeshData((md) => snapshot.push(md));
+  for (const md of snapshot) {
+    yield;
+    if (!isPhotorealVisible(md, visibility)) continue;
+    if (!hasUsableGeometry(md)) { skippedPieces++; continue; }
     pieces++;
-    fingerprint.add(md);
+    yield* fingerprint.add(md);
     const ox = md.origin?.[0] ?? 0, oy = md.origin?.[1] ?? 0, oz = md.origin?.[2] ?? 0;
     // One vertex per piece is enough for the anchor: it only has to sit near the model.
     minX = Math.min(minX, ox + md.positions[0]); maxX = Math.max(maxX, ox + md.positions[0]);
@@ -175,7 +180,7 @@ function* collectSteps(
     chunk.pieces.push(md);
     chunk.vertices += md.positions.length / 3;
     chunk.indices += md.indices.length;
-  });
+  }
 
   // The walk is done: the caller may stop here when nothing changed.
   const signature = fingerprint.value();

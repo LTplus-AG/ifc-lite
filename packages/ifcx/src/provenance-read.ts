@@ -72,11 +72,16 @@ function listOf<T>(value: unknown, keep: (entry: unknown) => boolean): T[] {
   return Array.isArray(value) ? (value.filter(keep) as T[]) : [];
 }
 
+/** A stated principal is any string, kept as written; anything else names nobody. */
+function readStatedPrincipal(author: unknown): string | undefined {
+  return isObject(author) && isString(author.principal) ? author.principal : undefined;
+}
+
 function readAuthor(value: unknown): StoredProvenanceAuthor {
   const a = isObject(value) ? value : {};
   const author: StoredProvenanceAuthor = {
     kind: AUTHOR_KINDS.includes(a.kind as AuthorKind) ? (a.kind as AuthorKind) : undefined,
-    principal: isString(a.principal) ? a.principal : undefined,
+    principal: readStatedPrincipal(a),
   };
   return copyStrings(author, a, ['tool', 'model', 'session']);
 }
@@ -85,8 +90,8 @@ function readAuthor(value: unknown): StoredProvenanceAuthor {
  * A declared base that cannot be read must not read as no base (`null`), which
  * merges treat as a baseless import. A string id with no kind keeps its id as
  * a layer base (MCP already resolved it so); anything else, including an
- * unknown kind, reads as a layer base with an empty id. Either way a merge that cannot match it refuses
- * it as unrelated.
+ * unknown kind, reads as a layer base with an empty id. Either way a merge
+ * that cannot match it refuses it as unrelated.
  */
 function readBase(value: unknown): ProvenanceBase | null {
   if (value === null || value === undefined) return null;
@@ -172,8 +177,7 @@ function storedManifest(file: IfcxFile): unknown {
  */
 export function readPrincipal(file: IfcxFile): string | undefined {
   const m = storedManifest(file);
-  const principal = isObject(m) && isObject(m.author) ? m.author.principal : undefined;
-  return isString(principal) ? principal : undefined;
+  return isObject(m) ? readStatedPrincipal(m.author) : undefined;
 }
 
 /**

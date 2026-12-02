@@ -303,9 +303,10 @@ export function rebaseLayerOnto(
     // nobody: the rebased layer is new, so whoever rebases it is its author.
     // The kind never relaxes the approval gate: a known one is kept, an
     // unreadable one becomes `agent`, the kind that always needs approval.
-    author: principal?.trim()
-      ? { ...manifest?.author, kind: kind ?? 'agent', principal }
-      : { kind: kind ?? 'agent', principal: options.principal ?? defaultPrincipal() },
+    author: {
+      ...(principal?.trim() ? { ...manifest?.author, principal } : { principal: options.principal ?? defaultPrincipal() }),
+      kind: kind ?? 'agent',
+    },
     intent: `${manifest?.intent ?? `Rebase ${candidateId}`} (rebased)`,
     base: { kind: 'stack', id: computeStackHash(entry.layers) },
     created: options.created,

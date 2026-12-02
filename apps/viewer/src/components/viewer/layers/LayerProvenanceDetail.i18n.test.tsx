@@ -203,7 +203,7 @@ describe('LayerProvenanceDetail localization (#4918)', () => {
     const blankDom = readableStrings(render(<LayerProvenanceDetail file={blankFile} />));
     const unknownText = resolve('layersPanel.provenance.authorUnknown' as never);
     assert.ok(blankDom.has(resolve('layersPanel.provenance.authorLine' as never, { kind: 'human', principal: unknownText })));
-    assert.equal([...blankDom].filter((text) => text === '-').length >= 1, true, 'blank intent/created render as -');
+    assert.ok(blankDom.has('-'), 'blank intent/created render as -');
 
     const mergedFile = fileWith(
       baseManifest({

@@ -3,36 +3,36 @@
   "repin": "IFC_LITE_REPIN_GOLDEN=1 cargo test -p ifc-lite-export --features parquet-bos --test export_golden -- --exact parquet_bos",
   "cases": {
     "AC20-FZK-Haus": {
-      "fnv1a64": "303bb35d9374cb4f",
-      "bytes": 230948
+      "fnv1a64": "4b2ce21a53ff2635",
+      "bytes": 230944
     },
     "IfcOpenHouse_IFC4": {
-      "fnv1a64": "f6e85c0f4d45e1a2",
-      "bytes": 31698
+      "fnv1a64": "6f333184a98389a0",
+      "bytes": 31696
     },
     "bath_csg_solid": {
-      "fnv1a64": "4a363eeed1481950",
+      "fnv1a64": "11e14377125fcba7",
       "bytes": 6498
     },
     "bonsai-terrain": {
-      "fnv1a64": "71b790b2a39df60d",
-      "bytes": 4651
+      "fnv1a64": "3ed61704ac27b495",
+      "bytes": 4650
     },
     "c6_data_model_synthetic": {
-      "fnv1a64": "1784cd7aacd92fd4",
-      "bytes": 6112
+      "fnv1a64": "d9fee7fcd2010c6f",
+      "bytes": 6104
     },
     "duplex": {
-      "fnv1a64": "5ef362ff0679b4df",
-      "bytes": 249498
+      "fnv1a64": "e1ce130d18342061",
+      "bytes": 249493
     },
     "mapped_instances_synthetic": {
-      "fnv1a64": "1c97c82500a28fbb",
-      "bytes": 7869
+      "fnv1a64": "6a6ab617023a58a4",
+      "bytes": 7873
     },
     "wall_two_openings": {
-      "fnv1a64": "209552ec0fc2bbbd",
-      "bytes": 5862
+      "fnv1a64": "71531d5fbd109405",
+      "bytes": 5860
     }
   }
 }

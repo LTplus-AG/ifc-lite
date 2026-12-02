@@ -54,20 +54,20 @@ function crsFact(crs: ProjectedCRS, source: CrsFact['source']): CrsFact {
   return fact;
 }
 
-function entitySource(info: GeoreferenceInfo): GeoreferenceSourceFact | undefined {
-  const out: GeoreferenceSourceFact = {};
-  if (info.mapConversion) {
-    out.operation = operationFact(info.mapConversion, info.mapConversion.operation === 'rigidOperation' ? 'IfcRigidOperation' : 'IfcMapConversion');
-  }
-  if (info.projectedCRS) out.crs = crsFact(info.projectedCRS, info.projectedCRS.kind === 'geographic' ? 'IfcGeographicCRS' : 'IfcProjectedCRS');
-  return out.operation || out.crs ? out : undefined;
-}
-
-function ePSetSource(info: GeoreferenceInfo | null): GeoreferenceSourceFact | undefined {
+/**
+ * The operation and CRS one reading carries. A rigid operation and a geographic CRS are labelled as such whether an
+ * entity or an ePSet (`ePSet_RigidOperation`, `ePSet_GeographicCRS`) carries them, so the checks treat a translation
+ * as one and never reproject lon/lat degrees as a projected easting/northing; anything else takes the given label.
+ */
+function sourceFact(
+  info: GeoreferenceInfo | null,
+  operation: 'IfcMapConversion' | 'ePSet_MapConversion',
+  crs: 'IfcProjectedCRS' | 'ePSet_ProjectedCRS',
+): GeoreferenceSourceFact | undefined {
   if (!info) return undefined;
   const out: GeoreferenceSourceFact = {};
-  if (info.mapConversion) out.operation = operationFact(info.mapConversion, 'ePSet_MapConversion');
-  if (info.projectedCRS) out.crs = crsFact(info.projectedCRS, 'ePSet_ProjectedCRS');
+  if (info.mapConversion) out.operation = operationFact(info.mapConversion, info.mapConversion.operation === 'rigidOperation' ? 'IfcRigidOperation' : operation);
+  if (info.projectedCRS) out.crs = crsFact(info.projectedCRS, info.projectedCRS.kind === 'geographic' ? 'IfcGeographicCRS' : crs);
   return out.operation || out.crs ? out : undefined;
 }
 
@@ -139,9 +139,9 @@ export function collectGeorefFacts(store: IfcDataStore, options: CollectGeorefFa
     lengthUnitScale: store.lengthUnitScale ?? 1,
     lengthUnitDeclared: store.lengthUnitSource === 'declared',
   };
-  const entities = entitySource(candidates.entities);
+  const entities = sourceFact(candidates.entities, 'IfcMapConversion', 'IfcProjectedCRS');
   if (entities) facts.entities = entities;
-  const ePSet = ePSetSource(candidates.ePSetMapConversion);
+  const ePSet = sourceFact(candidates.ePSetMapConversion, 'ePSet_MapConversion', 'ePSet_ProjectedCRS');
   if (ePSet) facts.ePSet = ePSet;
   if (candidates.mapConversions.length > 1) {
     facts.additionalMapConversions = candidates.mapConversions.map(({ conversion, targetCRS }) => {

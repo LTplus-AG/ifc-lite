@@ -87,8 +87,14 @@ const SCALE_ATTR = 7;
 /** 0-based `IfcPropertySet.HasProperties`, `IfcPropertySingleValue.Name`, `.Description` and `.Unit`. */
 const PSET_PROPERTIES_ATTR = 4, PROPERTY_NAME_ATTR = 0, PROPERTY_DESCRIPTION_ATTR = 1, PROPERTY_UNIT_ATTR = 3;
 const METRE_UNIT = 'IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)';
-/** The ePSet_MapConversion placement properties, by the names the parser reads (`EPSET_TRANSFORM_PROPERTIES`). */
-const EPSET_PLACEMENT = new Set(['Eastings', 'Northings', 'OrthogonalHeight', 'XAxisAbscissa', 'XAxisOrdinate', 'Scale']);
+/**
+ * The placement properties of the operation set the parser reads (`EPSET_TRANSFORM_PROPERTIES`, and an
+ * ePSet_RigidOperation's coordinates), kept as written like the offsets they are.
+ */
+const EPSET_PLACEMENT = new Set([
+  'Eastings', 'Northings', 'OrthogonalHeight', 'XAxisAbscissa', 'XAxisOrdinate', 'Scale', 'FactorX', 'FactorY', 'FactorZ',
+  'FirstCoordinate', 'SecondCoordinate', 'Height',
+]);
 
 // @raw-entity-enumeration-ok MergeExporter uses a reparsed effective STEP snapshot, so these are the merged input's current records
 const idsOf = (dataStore: IfcDataStore, types: Iterable<string>) => [...types].flatMap(type => dataStore.entityIndex.byType.get(type) ?? []);
@@ -157,7 +163,11 @@ export function planGeorefNormalize(dataStore: IfcDataStore, minted: MintedRecor
   // Only the ePSet the viewer uses has offsets in the map unit and axis and Scale ratios to preserve.
   const epset = candidates?.entities.hasGeoreference ? undefined : candidates?.ePSetMapConversion;
   const plan = { records, minted, unkept, implicitUnit, scaleLeft };
-  if (epset?.mapConversion) {
+  if (epset?.mapConversion?.operation === 'rigidOperation') {
+    // An ePSet_RigidOperation's coordinates are in the CRS set's MapUnit when it names one the reader resolves, else
+    // project lengths the ordinary normalization rescales. It has no Scale, so there is nothing else to plan.
+    if (epset.projectedCRS?.mapUnitScale !== undefined) keepEPSetPlacement(dataStore, epset.mapConversion.id, records);
+  } else if (epset?.mapConversion) {
     keepEPSetPlacement(dataStore, epset.mapConversion.id, records);
     planViewerEPSet(dataStore, epset.mapConversion, epset.projectedCRS, plan, modelScale, primaryScale);
   }
@@ -224,7 +234,8 @@ function planViewerEPSet(dataStore: IfcDataStore, conversion: MapConversion, crs
     return true;
   };
   const hasCrsSet = crs !== undefined && crs.id !== conversion.id;
-  const unitExplicit = hasCrsSet && (crs.mapUnit !== undefined || write(crs.id, 'MapUnit', "IFCLABEL('METRE')"));
+  // A geographic CRS set (lon/lat) has no length map unit: its DEGREE is the reader's, and none is written into it.
+  const unitExplicit = hasCrsSet && crs.kind !== 'geographic' && (crs.mapUnit !== undefined || write(crs.id, 'MapUnit', "IFCLABEL('METRE')"));
   if (!unitExplicit) implicitUnit.push(conversion.id);
   const choice = chooseScale(conversion, crs?.mapUnitScale, modelScale, primaryScale);
   if (choice.scale === undefined) return;

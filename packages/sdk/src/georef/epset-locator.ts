@@ -16,19 +16,23 @@
  * created, which one the reader takes is not known: that is reported in `ambiguous`, never guessed.
  */
 
-import { EntityExtractor, type IfcDataStore } from '@ifc-lite/parser';
+import { EntityExtractor, georefPsetKey, georefPsetsInUse, isCountedValue, type GeorefPsetKey, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { effectiveEntities, type EffectiveEntities } from './effective-entities.js';
 import type { EPSetLocation } from './model-facts.js';
 
-const NAMES = Object.freeze(['epset_mapconversion', 'epset_projectedcrs']);
-const NUMERIC = Object.freeze(['Eastings', 'Northings', 'OrthogonalHeight', 'XAxisAbscissa', 'XAxisOrdinate', 'Scale']);
+/**
+ * Every set name the reader can place a model by (`georefPsetKey`). Writes edit only `ePSet_MapConversion` /
+ * `ePSet_ProjectedCRS`; the IFC4X3 operation sets are copies too: remove and replace delete every copy, and the
+ * ones the reader uses (`relevance`) block update and a set without replace.
+ */
+const isConvention = (name: string | undefined) => georefPsetKey(name) !== undefined;
+const NUMERIC = Object.freeze(['Eastings', 'Northings', 'OrthogonalHeight', 'XAxisAbscissa', 'XAxisOrdinate', 'Scale', 'FactorX', 'FactorY', 'FactorZ']);
 /** A number as the reader reads one: a finite number, or text that is one (some writers store Eastings as text). */
 export function decodeNumber(value: unknown): number | undefined {
   const n = typeof value === 'number' ? value : typeof value === 'string' && value.trim() !== '' ? Number(value) : NaN;
   return Number.isFinite(n) ? n : undefined;
 }
-const isConvention = (name: string | undefined) => !!name && NAMES.includes(name.toLowerCase());
 
 interface SourceSets {
   /** Source property sets that carry a convention name. */
@@ -38,8 +42,8 @@ interface SourceSets {
   /** GlobalId of each source set, and the ones two source sets share: an entry carrying one of those cannot be matched to a record. */
   gidOf: Map<number, string>;
   dupGids: Set<string>;
-  /** The IfcPropertySingleValue records those sets list: a rename of one changes what the reader finds. */
-  atoms: Set<number>;
+  /** The IfcPropertySingleValue records those sets list, each to the sets listing it: a rename of one changes what the reader finds. */
+  atoms: Map<number, number[]>;
   /** Source IfcRelDefinesByProperties: the objects each relates to the set it names. */
   rels: Map<number, Array<{ id: number; hosts: number[] }>> | null;
 }
@@ -51,7 +55,7 @@ const sourceRef = (store: IfcDataStore, id: number) => store.entityIndex?.byId.g
 function sourceSets(store: IfcDataStore): SourceSets {
   let sets = cache.get(store);
   if (sets) return sets;
-  sets = { named: new Map(), byGlobalId: new Map(), gidOf: new Map(), dupGids: new Set(), atoms: new Set(), rels: null };
+  sets = { named: new Map(), byGlobalId: new Map(), gidOf: new Map(), dupGids: new Set(), atoms: new Map(), rels: null };
   const extractor = store.source?.length ? new EntityExtractor(store.source) : null;
   // @raw-entity-enumeration-ok immutable source membership, cached per store; tombstones and creations are applied by the caller
   for (const id of store.entityIndex?.byType.get('IFCPROPERTYSET') ?? []) {
@@ -64,7 +68,12 @@ function sourceSets(store: IfcDataStore): SourceSets {
         sets.byGlobalId.set(attrs[0], id);
         sets.gidOf.set(id, attrs[0]);
       }
-      for (const atom of Array.isArray(attrs[4]) ? attrs[4] : []) if (typeof atom === 'number') sets.atoms.add(atom);
+      for (const atom of Array.isArray(attrs[4]) ? attrs[4] : []) {
+        if (typeof atom !== 'number') continue;
+        let owners = sets.atoms.get(atom);
+        if (!owners) sets.atoms.set(atom, (owners = []));
+        owners.push(id);
+      }
     }
   }
   cache.set(store, sets);
@@ -96,7 +105,10 @@ function recordValues(effective: EffectiveEntities, id: number): Record<string, 
   const values: Record<string, unknown> = {};
   for (const p of Array.isArray(props) ? props : []) {
     const atom = typeof p === 'number' ? effective.attributesOf(p) : undefined;
-    if (atom && 'attributes' in atom && typeof atom.attributes[0] === 'string') values[atom.attributes[0]] = Array.isArray(atom.attributes[2]) ? atom.attributes[2][1] : atom.attributes[2];
+    if (!atom || !('attributes' in atom) || typeof atom.attributes[0] !== 'string') continue;
+    const value = Array.isArray(atom.attributes[2]) ? atom.attributes[2][1] : atom.attributes[2];
+    // Only a copy the reader counts hides an earlier one (#12262).
+    if (isCountedValue(value)) values[atom.attributes[0]] = value;
   }
   return values;
 }
@@ -142,10 +154,10 @@ export function locateConventionSets(store: IfcDataStore, view: MutablePropertyV
   // Only what the session created is scanned here: the source's sets and relationships are cached, and walking every
   // set and relationship of a large model on each call would make this cost grow with the model.
   const created = (type: string) => view.getNewEntities().filter((e) => !view.isDeleted(e.expressId) && (view.getEntityTypeMutation(e.expressId)?.newType ?? e.type).toUpperCase() === type).map((e) => e.expressId);
-  let createdTouch = false; // the session created a convention set, or a relationship that attaches one
+  const createdNames: string[] = []; // convention sets the session created, or attached through a relationship it created
   for (const id of created('IFCPROPERTYSET')) {
     const name = effectiveName(id);
-    if (!named.has(id) && typeof name === 'string' && isConvention(name)) { named.set(id, name); createdTouch = true; }
+    if (!named.has(id) && typeof name === 'string' && isConvention(name)) { named.set(id, name); createdNames.push(name); }
   }
   const rels: Array<{ hosts: number[]; set: number }> = [];
   if (named.size > 0 || renamedOut.size > 0) {
@@ -154,7 +166,8 @@ export function locateConventionSets(store: IfcDataStore, view: MutablePropertyV
     for (const id of created('IFCRELDEFINESBYPROPERTIES')) {
       const read = effective.attributesOf(id);
       if ('attributes' in read && typeof read.attributes[5] === 'number') {
-        if (named.has(read.attributes[5])) createdTouch = true;
+        const setName = named.get(read.attributes[5]);
+        if (setName !== undefined) createdNames.push(setName);
         rels.push({ hosts: (Array.isArray(read.attributes[4]) ? read.attributes[4] : []).filter((h): h is number => typeof h === 'number'), set: read.attributes[5] });
       }
     }
@@ -178,7 +191,7 @@ export function locateConventionSets(store: IfcDataStore, view: MutablePropertyV
       const key = `${host}|${pset.name.toLowerCase()}`;
       if (!isConvention(pset.name)) continue;
       const values: Record<string, unknown> = {};
-      for (const prop of pset.properties) values[prop.name] = prop.value;
+      for (const prop of pset.properties) if (isCountedValue(prop.value)) values[prop.name] = prop.value;
       // The set this entry comes from, by its GlobalId (the view's order is not the file's): a set renamed out is still
       // listed, and is skipped so that the copies are the records the file will contain.
       const backing = pset.globalId ? sets.byGlobalId.get(pset.globalId) : undefined;
@@ -199,9 +212,17 @@ export function locateConventionSets(store: IfcDataStore, view: MutablePropertyV
     if (!attached.has(id) && !renamedIn.has(id)) copies.push({ hostId: 0, orphan: id, name, values: recordValues(effective, id), managed: false, edited: false, order: sets.named.has(id) ? id : Infinity, fileRank: rank.get(id) ?? Infinity });
   }
 
+  // The sets the reader can place the model by: the written pair and, by its own rule, the operation sets it uses.
+  // Copies of a set it ignores neither make the reading ambiguous nor touch it (#12262).
+  // What the export will contain decides the ambiguity checks; a change touches the reading when either the source's
+  // reading or the export's uses the set (removing a set the reader used changes what it reads).
+  const relevant = relevance(copies.map((c) => c.name));
+  const before = relevance(sets.named.values());
+  const isRelevant = (name: string | undefined) => relevant.covers(name) || before.covers(name);
+
   const ambiguous: string[] = [];
-  const pick = (kind: string): EPSetLocation | null => {
-    const of = copies.filter((c) => c.name.toLowerCase() === kind).sort((a, b) => a.order - b.order);
+  const pick = (kind: GeorefPsetKey): EPSetLocation | null => {
+    const of = copies.filter((c) => georefPsetKey(c.name) === kind).sort((a, b) => a.order - b.order);
     if (of.length > 1 && of.some((c) => c.edited || c.order === Infinity)) {
       ambiguous.push(`${of.length} copies of ${of[0].name} (${of.map(describeSet).join(', ')}) and one was edited or created, so which one the file reads first is not known`);
     }
@@ -214,11 +235,14 @@ export function locateConventionSets(store: IfcDataStore, view: MutablePropertyV
   // Entries of the view are matched to their records by GlobalId; a set whose removal the view does not show (renamed out
   // or deleted) must be matchable, or its copy would stay.
   for (const id of [...renamedOut, ...[...sets.named.keys()].filter((i) => view.isDeleted(i))]) {
+    if (!isRelevant(sets.named.get(id))) continue;
     const gid = sets.gidOf.get(id);
     if (gid === undefined || sets.dupGids.has(gid)) ambiguous.push(`set #${id} has ${gid === undefined ? 'no GlobalId' : 'a GlobalId another set shares'}, so its removal cannot be matched to the view's entry`);
   }
-  const mapConversion = pick(NAMES[0]);
-  const projectedCRS = pick(NAMES[1]);
+  const mapConversion = pick('mapConversion');
+  const projectedCRS = pick('projectedCRS');
+  // The operation sets the reader uses are read first-copy too: the same ambiguity applies to them.
+  for (const key of relevant.keys) if (!WRITTEN_PSET_KEYS.has(key)) pick(key);
   // A value the reader would not read as a number (`abc` where Eastings belongs) is not a state anyone can state.
   for (const [field, value] of Object.entries(mapConversion?.values ?? {})) {
     if (NUMERIC.includes(field) && decodeNumber(value) === undefined) ambiguous.push(`${field} of ${describeSet(mapConversion!)} is ${JSON.stringify(value)}, which is not a number`);
@@ -227,15 +251,43 @@ export function locateConventionSets(store: IfcDataStore, view: MutablePropertyV
   // The rest of the subgraph the export of a convention set serializes, none of which is interpreted: a set's class,
   // its membership (`HasProperties`) and other attributes, its properties' records, and the relationships that attach it.
   // (A set's NAME is read from its record above, and a deleted set's copies are skipped.)
+  // Exception: an attribute edit of a property record listed only by sets the reader ignores (an ePSet_GeographicCRS beside
+  // a map conversion) changes nothing it reads, unless a convention set was created, renamed in or re-membered
+  // (`rewired`): owners are known from the source only, so then any set may list the record.
   const relIds = new Set(sets.named.size > 0 ? [...sets.named.keys()].flatMap((id) => (sourceRels(store, sets).get(id) ?? []).map((r) => r.id)) : []);
+  const rewired = createdNames.length > 0 || renamedIn.size > 0
+    || allChanges.some((c) => c.kind === 'attribute' && (c.name === 'HasProperties' || c.name === '@4') && sets.named.has(c.entityId));
   const subgraphEdits = allChanges.filter((c) => {
     if (c.kind === 'property' || c.kind === 'quantity' || c.kind === 'pset-added' || c.kind === 'pset-deleted' || c.kind === 'qset-added' || c.kind === 'qset-deleted') return false;
-    if (sets.atoms.has(c.entityId) || relIds.has(c.entityId)) return true;
+    const owners = sets.atoms.get(c.entityId);
+    if (owners) return c.kind !== 'attribute' || rewired || owners.some((id) => isRelevant(sets.named.get(id)));
+    if (relIds.has(c.entityId)) return true;
     if (!sets.named.has(c.entityId) && !renamedIn.has(c.entityId)) return false;
     return c.kind === 'type' || (c.kind === 'attribute' && c.name !== 'Name' && c.name !== '@2');
   });
   if (subgraphEdits.length > 0) ambiguous.push(`record(s) ${[...new Set(subgraphEdits.map((c) => `#${c.entityId}`))].join(', ')} of a convention set (its class, members, properties or relationships) were changed outside bim.georef`);
-  return { copies, mapConversion, projectedCRS, ambiguous, touched: changes.length > 0 || renamedOut.size > 0 || renamedIn.size > 0 || subgraphEdits.length > 0 || createdTouch };
+  const touched = changes.some((c) => isRelevant(c.setName ?? undefined))
+    || [...renamedOut].some((id) => isRelevant(sets.named.get(id))) || [...renamedIn.values()].some(isRelevant)
+    || subgraphEdits.length > 0 || createdNames.some(isRelevant);
+  return { copies, mapConversion, projectedCRS, ambiguous, touched };
+}
+
+/** The convention sets bim.georef writes and reads back. The reader's IFC4X3 operation sets are not among them. */
+export const WRITTEN_PSET_KEYS: ReadonlySet<GeorefPsetKey> = new Set(['mapConversion', 'projectedCRS']);
+
+/**
+ * Of the sets named `names`, the ones the reader can place a model by: the written pair, and the operation sets it
+ * uses (`georefPsetsInUse`). `covers` tells whether a set name is one of them.
+ */
+export function relevance(names: Iterable<string>): { keys: ReadonlySet<GeorefPsetKey>; covers: (name: string | undefined) => boolean } {
+  const present: Partial<Record<GeorefPsetKey, true>> = {};
+  for (const name of names) {
+    const key = georefPsetKey(name);
+    if (key) present[key] = true;
+  }
+  const inUse = georefPsetsInUse(present);
+  const keys = new Set<GeorefPsetKey>([...WRITTEN_PSET_KEYS, ...inUse.operation, ...(inUse.crs ? [inUse.crs] : [])]);
+  return { keys, covers: (name) => { const key = georefPsetKey(name); return key !== undefined && keys.has(key); } };
 }
 
 /** `ePSet_MapConversion on #8` / `ePSet_MapConversion #103 (not attached to any object)`. */
@@ -255,7 +307,12 @@ export function conventionSetsOf(store: IfcDataStore, view: MutablePropertyView)
 
 /** Names with several source copies whose file order is not their id order (see `locateConventionSets`), for a session with no view yet. */
 export function sourceOrderConflicts(store: IfcDataStore): string[] {
+  const named = sourceSets(store).named;
+  const { covers } = relevance(named.values());
   const byName = new Map<string, number[]>();
-  for (const [id, name] of sourceSets(store).named) byName.set(name.toLowerCase(), [...(byName.get(name.toLowerCase()) ?? []), id]);
+  for (const [id, name] of named) {
+    const lower = name.toLowerCase();
+    if (covers(name)) byName.set(lower, [...(byName.get(lower) ?? []), id]);
+  }
   return [...byName].filter(([, ids]) => ids.length > 1 && ids[0] !== Math.min(...ids)).map(([name, ids]) => `${ids.length} copies of ${name} (${ids.map((id) => `#${id}`).join(', ')}) sit in the file in a different order than their ids, and the exporter writes them by id: which one is read first differs between this file and its export`);
 }

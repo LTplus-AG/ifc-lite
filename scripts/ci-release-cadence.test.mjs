@@ -123,15 +123,15 @@ const ENV = { REPO: 'o/r', CI_RELEASE_LANE: 'on', CI_RELEASE_CADENCE: 'on' };
 /** 2026-12-02 09:15 UTC: inside the window that opened at 09:00. */
 const AT_0915 = new Date('2026-12-02T09:15:00Z');
 
-/** QUEUE_LABEL events as `gh api --jq` prints them: one JSON object per line. */
-const labelEvents = (labelledAt = [], removedAt = []) =>
-  [...labelledAt.map((at) => ({ event: 'labeled', at })), ...removedAt.map((at) => ({ event: 'unlabeled', at }))].map((e) => `${JSON.stringify(e)}\n`).join('');
+/** QUEUE_LABEL events as `gh api --jq` prints them, one JSON object per line; removals only when the query asks for them. */
+const labelEvents = (labelledAt = [], removedAt = []) => (args) =>
+  [...labelledAt.map((at) => ({ event: 'labeled', at })), ...(args.at(-1).includes('unlabeled') ? removedAt : []).map((at) => ({ event: 'unlabeled', at }))].map((e) => `${JSON.stringify(e)}\n`).join('');
 
 /** `merged`: the last merged release PR #41 ({mergedAt, labelledAt}); `labelledAt`/`removedAt`: QUEUE_LABEL events on the open #42. */
 const scheduledRoutes = (now = PR, { merged = null, labelledAt = [], removedAt = [] } = {}) => [
   [/^repos\/o\/r\/pulls\?state=open&base=main&head=o:changeset-release\/main /, prJson(PR)],
   [/^repos\/o\/r\/pulls\?state=closed&base=main&head=o:changeset-release\/main&/, merged ? JSON.stringify({ number: 41, mergedAt: merged.mergedAt }) : ''],
-  [/repos\/o\/r\/issues\/41\/events\?/, labelEvents(merged?.labelledAt)],
+  [/repos\/o\/r\/issues\/41\/events\?/, labelEvents(merged?.labelledAt, merged?.removedAt)],
   [/repos\/o\/r\/issues\/42\/events\?/, labelEvents(labelledAt, removedAt)],
   [/^repos\/o\/r\/pulls\/42 /, prJson(now)],
   [/check-runs/, `${JSON.stringify(green.checkRuns[0])}\n`],
@@ -274,6 +274,15 @@ test('WINDOW (review): a label added in an EARLIER window and taken off by hand 
   assert.equal(runAt('2026-12-02T09:22:00Z', history, { ...ENV, GITHUB_EVENT_NAME: 'workflow_dispatch' }).labelled, true);
   // A removal in an earlier window holds nothing.
   assert.equal(runAt('2026-12-02T09:22:00Z', { labelledAt: ['2026-12-01T17:05:00Z'], removedAt: ['2026-12-01T18:00:00Z'] }).labelled, true);
+  // Removals are read for the open PR only, and only a person's count (bots are filtered in the query).
+  const events = r.calls.filter((a) => a.some((x) => x.includes('/events?'))).map((a) => [a[1], a.at(-1)]);
+  assert.match(events.find(([path]) => path.includes('issues/42/'))[1], /\.event == "unlabeled" and \.actor\.type != "Bot"/);
+});
+
+test('WINDOW (review): taking the label off the release that already landed does not hold its successor', () => {
+  // #41 labelled 12-01 17:05, landed 12-02 09:10, label tidied off it at 09:12: #42 is queued at 09:22.
+  const r = runAt('2026-12-02T09:22:00Z', { merged: { mergedAt: '2026-12-02T09:10:00Z', labelledAt: ['2026-12-01T17:05:00Z'], removedAt: ['2026-12-02T09:12:00Z'] } });
+  assert.equal(r.labelled, true, r.line);
 });
 
 test('WINDOW: a draft or red head does not serve the window; the next run retries it', () => {

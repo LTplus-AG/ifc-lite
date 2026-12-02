@@ -11,8 +11,9 @@ name: Release PR cadence
 # queued (`allow_checks_interruption` in .mergify.yml). With the cadence on,
 # release.yml stops labelling the release PR on regeneration, and this workflow
 # adds `mergify-trial` once per window (09:00 and 17:00 UTC), unless there is
-# no open release PR, it is a draft, a check on its head is red, or its head
-# moved while the checks were read. Once on, the label stays through every
+# no open release PR, it is a draft, a check on its head is red, its head
+# moved while the checks were read, or a person took the label off it in this
+# window (that holds until the next window). Once on, the label stays through every
 # regeneration until that release lands; nothing here or in release.yml takes
 # it off. The label is the whole mechanism (a queue condition); no
 # `@mergifyio` comments are posted. Only `mergify-trial` is ever touched.

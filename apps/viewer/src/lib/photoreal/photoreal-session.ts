@@ -119,7 +119,7 @@ export class PhotorealSession {
     overlay.dataset.photoreal = 'overlay';
     Object.assign(overlay.style, {
       position: 'absolute', inset: '0', width: '100%', height: '100%',
-      pointerEvents: 'none', opacity: '0', transition: 'opacity 120ms linear',
+      pointerEvents: 'none', opacity: '0', 
     });
     host.parentElement?.appendChild(overlay);
     this.overlay = overlay;
@@ -158,7 +158,7 @@ export class PhotorealSession {
       this.stats.status = status;
       // Only a denoised, complete image is ever shown: no progressive grain.
       if (status === 'finished' && !this.stats.paused && this.overlay) {
-        this.overlay.style.opacity = '1';
+        this.showOverlay();
         this.stats.settleToSmoothMs = performance.now() - this.resumedAt;
       }
       this.emit();
@@ -215,6 +215,7 @@ export class PhotorealSession {
   dispose(): void {
     this.disposed = true;
     cancelAnimationFrame(this.watchFrame);
+    this.hideOverlay();
     this.resizeObserver?.disconnect();
     this.loop?.dispose();
     this.engine?.dispose();
@@ -224,8 +225,25 @@ export class PhotorealSession {
 
   private emit(): void { this.options.onStats?.(this.getStats()); }
 
+  /**
+   * Swap to the finished render. The raster canvas is hidden underneath, so
+   * its in-canvas annotations, dimensions and grid labels never show through
+   * the overlay's transparent background; the overlay paints the viewer's
+   * clear colour there instead.
+   */
+  private showOverlay(): void {
+    if (!this.overlay) return;
+    const clear = this.options.renderOptions().clearColor;
+    this.overlay.style.backgroundColor = clear
+      ? `rgba(${clear.slice(0, 3).map((c) => Math.round(Math.max(0, Math.min(1, c)) * 255)).join(',')},${clear[3]})`
+      : '';
+    this.overlay.style.opacity = '1';
+    this.options.renderer.getCanvas().style.visibility = 'hidden';
+  }
+
   private hideOverlay(): void {
     if (this.overlay) this.overlay.style.opacity = '0';
+    this.options.renderer.getCanvas().style.visibility = '';
   }
 
   private async createEngine(canvas: HTMLCanvasElement): Promise<Engine> {

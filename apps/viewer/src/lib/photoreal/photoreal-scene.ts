@@ -44,6 +44,20 @@ export interface PhotorealVisibility {
   isolatedIds?: ReadonlySet<number> | null;
 }
 
+/**
+ * IFC types never rendered in Render mode, whatever the viewer shows: they
+ * are documentation or abstract volumes, not built matter. Rendered, spaces
+ * and zones fill rooms with opaque boxes and block all light; grids and
+ * annotations become floating lines; openings and virtual elements are
+ * cutters. Upper-case STEP names, compared case-insensitively.
+ */
+export const PHOTOREAL_EXCLUDED_TYPES: ReadonlySet<string> = new Set([
+  'IFCSPACE', 'IFCSPATIALZONE', 'IFCZONE', 'IFCEXTERNALSPATIALELEMENT',
+  'IFCGRID', 'IFCGRIDAXIS', 'IFCANNOTATION',
+  'IFCOPENINGELEMENT', 'IFCOPENINGSTANDARDCASE', 'IFCVOIDINGFEATURE',
+  'IFCVIRTUALELEMENT',
+]);
+
 interface PendingGroup {
   material: PhotorealMaterialInput;
   pieces: MeshData[];
@@ -53,6 +67,7 @@ interface PendingGroup {
 
 function isVisible(md: MeshData, visibility: PhotorealVisibility): boolean {
   if ((md.geometryClass ?? 0) === 2) return false;
+  if (md.ifcType && PHOTOREAL_EXCLUDED_TYPES.has(md.ifcType.toUpperCase())) return false;
   if (visibility.hiddenIds?.has(md.expressId)) return false;
   if (visibility.isolatedIds && !visibility.isolatedIds.has(md.expressId)) return false;
   return true;

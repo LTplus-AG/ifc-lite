@@ -119,6 +119,17 @@ describe('collectPhotorealScene', () => {
     assert.equal(collectPhotorealScene(sourceOf(meshes), { isolatedIds: new Set([1]) }).pieces, 1);
   });
 
+  it('always leaves out spaces, grids, annotations and openings, even when visible', () => {
+    const meshes = [
+      triangle(1, [0, 0, 0], grey, { ifcType: 'IfcWall' }),
+      triangle(2, [0, 0, 0], grey, { ifcType: 'IfcSpace' }),
+      triangle(3, [0, 0, 0], grey, { ifcType: 'IFCGRIDAXIS' }),
+      triangle(4, [0, 0, 0], grey, { ifcType: 'IfcAnnotation' }),
+      triangle(5, [0, 0, 0], grey, { ifcType: 'IfcOpeningElement' }),
+    ];
+    assert.equal(collectPhotorealScene(sourceOf(meshes)).pieces, 1);
+  });
+
   it('skips pieces whose normals do not match their positions', () => {
     const scene = collectPhotorealScene(sourceOf([triangle(1, [0, 0, 0], grey, { normals: new Float32Array(0) })]));
     assert.equal(scene.pieces, 0);

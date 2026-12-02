@@ -3,12 +3,13 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** Ribbon-only view actions. Shared camera and panel commands live in the main table. */
-import { BookmarkPlus, LocateFixed, Move, RotateCcw, RotateCw, ZoomIn, ZoomOut } from 'lucide-react';
+import { BookmarkPlus, LocateFixed, Move, RotateCcw, RotateCw, Sparkles, ZoomIn, ZoomOut } from 'lucide-react';
 import { Spatial } from '@/icons';
 import { useViewerStore } from '@/store';
 import { resolve as t } from '@/i18n/registry';
 import { toast } from '@/components/ui/toast-store';
 import { hostViewSaveAvailable, saveViewFromCommand } from '@/lib/host-view/host-view-bridge';
+import { photorealAvailable, togglePhotoreal } from '@/lib/photoreal/photoreal-host';
 import type { CameraCommandId } from './toolbar/camera-commands';
 import type { SurfaceCommandDefinition, SurfaceCommandState } from './surface-commands';
 
@@ -17,7 +18,7 @@ const alwaysEnabled = (_state: SurfaceCommandState): boolean => true;
 
 type RibbonViewCommandId =
   | 'view:zoom-in' | 'view:zoom-out' | 'view:rotate-left' | 'view:rotate-right'
-  | 'view:move-georef' | 'view:follow-work' | 'view:centreline' | 'view:save-host-view';
+  | 'view:move-georef' | 'view:follow-work' | 'view:centreline' | 'view:save-host-view' | 'view:render';
 
 export const RIBBON_VIEW_SURFACE_COMMANDS: readonly (SurfaceCommandDefinition & { id: RibbonViewCommandId })[] = [
   {
@@ -33,6 +34,20 @@ export const RIBBON_VIEW_SURFACE_COMMANDS: readonly (SurfaceCommandDefinition & 
       saveViewFromCommand().catch((err: unknown) => {
         console.error('[host view] Save view failed', err);
         toast.error(t('ribbon.view.saveHostViewFailed', { reason: err instanceof Error ? err.message : String(err) }));
+      });
+    },
+  },
+  {
+    // Path-traced Render mode (#12386): the session chunk loads on first use.
+    id: 'view:render', labelKey: 'ribbon.view.render',
+    ribbonTooltipKey: 'ribbon.view.renderTooltip',
+    keywords: 'render photoreal path tracing realistic global illumination shadows', category: 'View', icon: Sparkles,
+    surfaces: paletteAndRibbon,
+    enabled: () => photorealAvailable(),
+    run: () => {
+      togglePhotoreal().catch((err: unknown) => {
+        console.error('[photoreal] Render mode failed to start', err);
+        toast.error(t('ribbon.view.renderFailed', { reason: err instanceof Error ? err.message : String(err) }));
       });
     },
   },

@@ -1,0 +1,11 @@
+--- a/apps/viewer/src/lib/photoreal/photoreal-host.ts
++++ b/apps/viewer/src/lib/photoreal/photoreal-host.ts
+@@ -50,7 +50,7 @@
+ export async function startPhotoreal(): Promise<void> {
+   if (session || starting) return starting ?? undefined;
+   const current = registration;
+-  if (!current) return;
++  if (!current) throw new Error('photoreal: no viewer renderer registered');
+   const ticket = generation;
+   starting = (async () => {
+     const { PhotorealSession } = await import('./photoreal-session.js');

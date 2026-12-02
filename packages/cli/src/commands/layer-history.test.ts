@@ -131,7 +131,8 @@ describe('log', () => {
       const file = { ...bare, header: { ...bare.header, [PROVENANCE_KEY]: manifest } };
       stored.push(storeLayer(store, { ...file, header: { ...file.header, id: computeLayerId(file) } }));
     }
-    setRef(store, 'main', { ...getRef(store, 'main')!, layers: [...getRef(store, 'main')!.layers, ...stored] });
+    const main = getRef(store, 'main')!;
+    setRef(store, 'main', { ...main, layers: [...main.layers, ...stored] });
 
     expect(logRef(store, 'main').slice(0, 2)).toMatchObject([
       { hasManifest: true, principal: undefined, intent: 'Foreign edit' },

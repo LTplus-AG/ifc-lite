@@ -97,9 +97,8 @@ export async function layerLogCommand(args: string[]): Promise<void> {
       process.stdout.write(`${entry.shortId}  (no manifest)\n`);
       continue;
     }
-    process.stdout.write(
-      `${entry.shortId}  ${entry.authorKind ? `${entry.authorKind}:` : ''}${entry.principal ?? 'unknown'}  ${entry.created}  ${entry.intent}\n`
-    );
+    const author = [entry.authorKind, entry.principal ?? 'unknown'].filter(Boolean).join(':');
+    process.stdout.write(`${entry.shortId}  ${author}  ${entry.created}  ${entry.intent}\n`);
   }
 }
 

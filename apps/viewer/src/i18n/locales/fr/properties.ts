@@ -178,6 +178,8 @@ export const propertiesFr = {
   "properties.rawStep.footerHelp": "Littéraux STEP : nombres, $ pour nul, .T./.F. pour les booléens, #42 pour les références (cliquer pour explorer), .AREA. pour les énumérations. Les modifications sont appliquées à la surcouche d’export — annuler/rétablir via la barre d’outils.",
   "properties.modelMetadata.ifcModel": "Modèle IFC",
   "properties.modelMetadata.sourceModel": "Modèle source",
+  "properties.modelMetadata.loadingModel": "Chargement du modèle",
+  "properties.modelMetadata.unknownModel": "Modèle",
   "properties.modelMetadata.fileInformationHeading": "Informations du fichier",
   "properties.modelMetadata.fileSize": "Taille du fichier",
   "properties.modelMetadata.loadedAt": "Chargé le",

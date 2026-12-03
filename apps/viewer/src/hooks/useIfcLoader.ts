@@ -289,7 +289,7 @@ export function useIfcLoader() {
     }, () => cancelOwnedStream, activity, () => initialized, target.kind === 'primary', options?.supersessionExempt); // #5849: federated cancellation preserves loaded models
     const settleLoadUi = (progress: Parameters<typeof settleOwnedLoadUi>[1] = null) => settleOwnedLoadUi(releaseCanceller, progress, modelId);
 
-    const retryThisLoad = options?.retryOperation ?? (() => { void loadModel(source, target, { ...options, replacedScene: undefined, supersessionExempt: undefined, freedBefore: undefined }); }); // a Retry records the scene open then, and is a load the user started
+    const { retryOperation: retryThisLoad = () => { void loadModel(source, target, { ...options, replacedScene: undefined, supersessionExempt: undefined, freedBefore: undefined }); } } = options ?? {}; // a Retry records the scene open then, and is a load the user started
     const showLoadError = loadFailureReporter(file, activity, retryThisLoad, options?.onLoadError);
     const localAdmission = file && createLocalIfcLoadAdmission(file, { isCurrent, signal: metadataAbort.signal, onCancel: () => { activity.cancelled = true; primarySession?.settle(false); settleLoadUi(); },
       onFailure: error => {

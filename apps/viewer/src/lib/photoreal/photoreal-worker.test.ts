@@ -56,10 +56,20 @@ it('Render shows only the current completed worker view and preserves the raster
     normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
     indices: new Uint32Array([0, 1, 2]),
   };
+  const pieces = [mesh, { ...mesh, expressId: 2 }];
+  let geometryChanged: (() => void) | undefined;
   let cameraX = 0;
   const renderer = Object.assign(Object.create(null) as Renderer, {
     getCanvas: () => raster,
-    getScene: () => ({ iterateMeshData: () => [mesh, { ...mesh, expressId: 2 }], onGeometryChange: () => () => undefined }),
+    getScene: () => ({
+      iterateMeshData: () => pieces,
+      hasMeshData: (id: number) => pieces.some(({ expressId }) => expressId === id),
+      isInstancedEntity: () => false,
+      onGeometryChange: (listener: () => void) => {
+        geometryChanged = listener;
+        return () => { geometryChanged = undefined; };
+      },
+    }),
     getCamera: () => ({
       getActiveLensShift: () => 0,
       getPosition: () => ({ x: cameraX, y: 0, z: 2 }),
@@ -106,6 +116,32 @@ it('Render shows only the current completed worker view and preserves the raster
   assert.equal(overlay.style.opacity, '1');
   assert.equal(raster.style.opacity, '0');
   assert.equal(photorealStats()?.presentedSceneRevision, 1);
+  t.mock.method(performance, 'now', () => 0);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  frame = { ...frame, hiddenIds: new Set([2, 99]) };
+  animation?.(501);
+  assert.equal(overlay.style.opacity, '1', 'hiding an absent entity preserves the completed image');
+  t.mock.timers.tick(100);
+  frame = { ...frame, hiddenIds: new Set([1]) };
+  animation?.(601);
+  assert.equal(overlay.style.opacity, '0', 'hiding traced geometry restores raster before collecting');
+  assert.equal(raster.style.opacity, '');
+  assert.equal(commands.at(-1)?.type, 'pause');
+
+  t.mock.timers.tick(50);
+  await Promise.resolve();
+  animation?.(651);
+  const replacementRun = commands.at(-1);
+  assert.equal(replacementRun?.type, 'run', 'later edits must not postpone the first scheduled scan');
+  assert.ok(replacementRun.view.revision > secondRun.view.revision);
+  worker.reply({ type: 'status', revision: replacementRun.view.revision, status: 'finished' });
+  assert.equal(overlay.style.opacity, '1');
+  pieces.pop();
+  geometryChanged?.();
+  animation?.(652);
+  assert.equal(overlay.style.opacity, '0', 'removed geometry must not stay visible during a rebuild');
+  assert.equal(raster.style.opacity, '');
+
   stopPhotoreal();
   assert.equal(terminated, true);
   assert.equal(overlay.isConnected, false);

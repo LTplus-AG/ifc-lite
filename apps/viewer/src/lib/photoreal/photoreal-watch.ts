@@ -48,6 +48,56 @@ export function photorealContentKey(frame: WatchedOptions, geometryRevision: num
   return `${geometryRevision}|h${token(hidden)}:${hidden?.size ?? 0}|i${isolated === null ? 'null' : `${token(isolated)}:${isolated?.size ?? 0}`}`;
 }
 
+/** Compare a small visibility edit against the scene's indexed owner IDs. */
+function visibilityMayChange(
+  previous: WatchedOptions,
+  next: WatchedOptions,
+  hasEntity: (id: number) => boolean,
+): boolean {
+  const previousIsolation = previous.isolatedIds;
+  const nextIsolation = next.isolatedIds;
+  if ((previousIsolation == null) !== (nextIsolation == null)) return true;
+
+  // A larger edit may be a whole-model selection. Give the raster the frame
+  // immediately and leave the full comparison to the asynchronous collector.
+  const sets = [previous.hiddenIds, next.hiddenIds, previousIsolation, nextIsolation];
+  if (sets.reduce((size, ids) => size + (ids?.size ?? 0), 0) > 256) return true;
+
+  const changed = (from?: ReadonlySet<number> | null, to?: ReadonlySet<number> | null) => {
+    if (from === to) return false;
+    for (const id of from ?? []) {
+      if (!to?.has(id) && hasEntity(id)) return true;
+    }
+    return false;
+  };
+  return changed(previous.hiddenIds, next.hiddenIds) || changed(next.hiddenIds, previous.hiddenIds)
+    || changed(previousIsolation, nextIsolation) || changed(nextIsolation, previousIsolation);
+}
+
+export class PhotorealContentWatch {
+  key = '';
+  private previous?: WatchedOptions;
+  private revision = -1;
+  private hiddenSize = 0;
+  private isolatedSize = 0;
+
+  /** Record a content change and return whether the old image can still be shown. */
+  update(frame: WatchedOptions, revision: number, hasEntity: (id: number) => boolean): boolean {
+    const previous = this.previous;
+    const fresh = previous !== undefined && revision === this.revision
+      // A reused Set whose size changed has already lost its old contents.
+      && (previous.hiddenIds !== frame.hiddenIds || this.hiddenSize === (frame.hiddenIds?.size ?? 0))
+      && (previous.isolatedIds !== frame.isolatedIds || this.isolatedSize === (frame.isolatedIds?.size ?? 0))
+      && !visibilityMayChange(previous, frame, hasEntity);
+    this.key = photorealContentKey(frame, revision);
+    this.previous = { hiddenIds: frame.hiddenIds, isolatedIds: frame.isolatedIds };
+    this.revision = revision;
+    this.hiddenSize = frame.hiddenIds?.size ?? 0;
+    this.isolatedSize = frame.isolatedIds?.size ?? 0;
+    return fresh;
+  }
+}
+
 /** Why the current view cannot be rendered yet, or null when it can. */
 export function photorealBlocker(
   frame: WatchedOptions,

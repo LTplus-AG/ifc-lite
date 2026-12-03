@@ -81,7 +81,7 @@ test('Duplex STEP spatial mode emits sampled room occupancy and circulation evid
       element: 8970, kind: 'stair', lower_space: 514, upper_space: 819,
     });
     assert.deepEqual(JSON.parse(api.doorTopology(readFileSync(duplex), 514, 819, true)), {
-      status: 'found', spaces: [514, 819], connectors: [8970],
+      status: 'found', spaces: [514, 819], connectors: [8970], work_limit_reached: false,
     });
   } finally {
     api.free();
@@ -134,7 +134,7 @@ END-ISO-10303-21;
       { element: 42, kind: 'ramp', lower_space: 40, upper_space: 41 },
     ]);
     assert.deepEqual(JSON.parse(api.doorTopology(bytes, 40, 41, true)), {
-      status: 'found', spaces: [40, 41], connectors: [42],
+      status: 'found', spaces: [40, 41], connectors: [42], work_limit_reached: false,
     });
   } finally {
     api.free();

@@ -43,11 +43,15 @@ export const doorTopologyTool: Tool = {
       if (from !== undefined && to !== undefined) {
         const route = await withIfcBytes(model, (bytes) => findSpatialTopologyRoute(bytes, from, to));
         if (route.status !== 'found') return okResult('No route returned.', { ...route });
-        return okResult(`Route through ${route.connectors.length} connectors.`, {
+        const workLimit = route.work_limit_reached
+          ? ' Spatial analysis reached its work limit, so a shorter route may exist.'
+          : '';
+        return okResult(`Route through ${route.connectors.length} connectors.${workLimit}`, {
           status: route.status,
           spaces: route.spaces.slice(offset, end + 1),
           connectors: route.connectors.slice(offset, end),
           total_connectors: route.connectors.length,
+          work_limit_reached: route.work_limit_reached,
           next_offset: end < route.connectors.length ? end : null,
         });
       }

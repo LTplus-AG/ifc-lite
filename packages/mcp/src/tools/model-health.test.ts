@@ -115,6 +115,6 @@ it.skipIf(!existsSync(wasmPath) || !existsSync(topologyFixture))('pages spatial 
   });
   expect(result.structuredContent).toMatchObject({
     status: 'found', spaces: [34191, 21283], connectors: [19199],
-    total_connectors: 2, next_offset: null,
+    total_connectors: 2, work_limit_reached: false, next_offset: null,
   });
 });

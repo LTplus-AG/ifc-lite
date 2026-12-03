@@ -645,4 +645,5 @@ An unresolved endpoint is returned as `null`.
 over eligible doors and two-sided stair or ramp connections. A shared wall
 provides adjacency evidence and does not add a traversal edge. The
 `work_limit_reached` flag identifies partial spatial analysis, including a door
-that stopped at the work limit, and a `no_known_route` result carries the same flag.
+that stopped at the work limit. Both `found` and `no_known_route` results carry
+the same flag; when it is true, a shorter route may exist.

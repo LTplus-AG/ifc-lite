@@ -76,7 +76,7 @@ export interface SpatialTopologyGraph {
 }
 
 export type SpatialTopologyRoute =
-  | { status: 'found'; spaces: number[]; connectors: number[] }
+  | { status: 'found'; spaces: number[]; connectors: number[]; work_limit_reached: boolean }
   | Exclude<DoorTopologyRoute, { status: 'found' }>;
 
 /** Read hosted doors, sampled occupancy, shared walls and circulation evidence. */

@@ -157,6 +157,33 @@ describe('type-inherited values on export, schedule, query and props (#12373)', 
     expect(names).toEqual(['W1', 'W3']);
   });
 
+  it('export --where reads type-inherited values and lets the occurrence shadow them', async () => {
+    const file = await fixturePath();
+    const names = async (where: string) => {
+      const out = await capture(() => exportCommand([file, '--format', 'json', '--type', 'IfcWall', '--where', where, '--columns', 'Name']));
+      vi.restoreAllMocks();
+      return (JSON.parse(out) as Array<{ Name: string }>).map((r) => r.Name).sort();
+    };
+    expect(await names('P.B=typeB')).toEqual(['W1', 'W3']);
+    expect(await names('P.A=typeA')).toEqual(['W3']);
+    expect(await names('Qto_WallBaseQuantities.NetSideArea=2')).toEqual(['W1', 'W3']);
+  });
+
+  it('query --select agrees with --where on inherited values, before the aggregation', async () => {
+    const file = await fixturePath();
+    const run = async (flags: string[]) => {
+      const out = await capture(() => queryCommand([file, '--type', 'IfcWall', ...flags, '--json']));
+      vi.restoreAllMocks();
+      return JSON.parse(out);
+    };
+    const select = await run(['--select', 'IfcWall, P.B=typeB']);
+    expect((select as Array<{ name: string }>).map((e) => e.name).sort()).toEqual(['W1', 'W3']);
+    const bySelect = (await run(['--select', 'IfcWall, P.B=typeB', '--sum', 'NetSideArea'])).total;
+    const byWhere = (await run(['--where', 'P.B=typeB', '--sum', 'NetSideArea'])).total;
+    expect(bySelect).toBe(4);
+    expect(bySelect).toBe(byWhere);
+  });
+
   it('query --where: the occurrence value shadows the type value for the same property', async () => {
     const file = await fixturePath();
     const out = await capture(() =>

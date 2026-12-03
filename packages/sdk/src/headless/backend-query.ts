@@ -28,6 +28,8 @@ import {
   expandTypes,
   QUERY_REL_TYPE_MAP,
   isQueryableObjectType,
+  mergeInheritedPropertySets,
+  mergeInheritedQuantitySets,
 } from '@ifc-lite/parser';
 import { attributeNamesForSchema } from './schema-tables.js';
 import { EntityNode, matchesPropertyFilter } from '@ifc-lite/query';
@@ -222,6 +224,8 @@ export function createQueryAdapter(
     return out;
   }
 
+  const readTypeProperties = createTypePropertiesReader(store, liveView, normalizeTypePropertyValue);
+
   const adapter: QueryBackendMethods = {
     entities(descriptor: QueryDescriptor): EntityData[] {
       const pending = overlay();
@@ -255,7 +259,10 @@ export function createQueryAdapter(
         const cachedProps = (ref: EntityRef): PropertySetData[] => {
           let cached = propsCache.get(ref.expressId);
           if (!cached) {
-            cached = properties(ref, pending);
+            // A filter sees what the element inherits from its type too (the occurrence wins a
+            // same-named property), the same merge `query --where` reads, so `--select` and `export --where`
+            // return the rows `--where` does. `bim.properties()` itself stays occurrence-only.
+            cached = mergeInheritedPropertySets(properties(ref, pending), readTypeProperties(ref)?.properties ?? []);
             propsCache.set(ref.expressId, cached);
           }
           return cached;
@@ -270,7 +277,7 @@ export function createQueryAdapter(
         const cachedQuantities = (ref: EntityRef): QuantitySetData[] => {
           let cached = qsetsCache.get(ref.expressId);
           if (!cached) {
-            cached = quantities(ref);
+            cached = mergeInheritedQuantitySets(quantities(ref), readTypeProperties(ref)?.quantities ?? []);
             qsetsCache.set(ref.expressId, cached);
           }
           return cached;
@@ -312,7 +319,7 @@ export function createQueryAdapter(
     materials(ref: EntityRef): MaterialData | null {
       return extractMaterialsOnDemand(store, ref.expressId, liveView());
     },
-    typeProperties: createTypePropertiesReader(store, liveView, normalizeTypePropertyValue),
+    typeProperties: readTypeProperties,
     documents(ref: EntityRef): DocumentData[] {
       return extractDocumentsOnDemand(store, ref.expressId, liveView());
     },

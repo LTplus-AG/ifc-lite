@@ -47,6 +47,13 @@ test('Duplex exposes the disputed portal while excluding it from the route (#124
     assert.deepEqual(new Set(door.authored_boundaries.map(({ space }) => space)), new Set([819, 1059, 3197]));
     assert.equal(door.routing_eligible, false);
     assert.deepEqual(JSON.parse(api.doorTopology(bytes, 1059, 3197)), { status: 'no_known_route' });
+    const withoutDispute = Buffer.from(bytes.toString('utf8').replace(
+      /^#(?:38735|38738)\s*=\s*IFCRELSPACEBOUNDARY[^;]*;/gm, '',
+    ));
+    assert.ok(withoutDispute.length < bytes.length);
+    assert.deepEqual(JSON.parse(api.doorTopology(withoutDispute, 1059, 3197)), {
+      status: 'found', spaces: [1059, 3197], doors: [35413],
+    });
   } finally {
     api.free();
   }

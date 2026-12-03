@@ -152,3 +152,32 @@ fn portal_does_not_reach_across_a_gap_to_a_nearby_room() {
     assert_eq!(sides, [PortalSide::Room(8), PortalSide::NoRoom]);
     assert_eq!(connected_rooms(sides), None);
 }
+
+#[test]
+fn a_coplanar_hit_on_one_offset_lane_blocks_the_portal_12430() {
+    use crate::space_portal::{PortalRefusal, SpacePortal};
+
+    let origin = [5_000_000., 500_000., 20.];
+    let portal = SpacePortal {
+        center: [origin[0] + 0.5, origin[1], origin[2] + 0.5],
+        across: [1., 0.],
+        width: 1.,
+        depth: 0.2,
+    };
+    let host = [Mesh {
+        origin,
+        // A face in the centre plane of the positive outer lane only. Its
+        // vertices are outside the probe's height or reach.
+        positions: vec![0.75, 0.05, 0., 0.75, 0.05, 1., 0.75, 0.5, 0.5],
+        indices: vec![0, 1, 2],
+        ..Mesh::default()
+    }];
+    assert_eq!(
+        portal.probe_through_host(&host, &[], &mut 5),
+        Err(PortalRefusal::WorkLimit)
+    );
+    assert_eq!(
+        portal.probe_through_host(&host, &[], &mut 6),
+        Err(PortalRefusal::BlockedAperture)
+    );
+}

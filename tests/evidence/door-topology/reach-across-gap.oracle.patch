@@ -5,4 +5,4 @@ diff --git a/rust/geometry/src/space_portal.rs b/rust/geometry/src/space_portal.
          // can jump a partition or a gap and pick a different room.
 -        let normal = sign * (self.depth / 2.0 + 0.30);
 +        let normal = sign * (self.depth / 2.0 + 0.05);
-         for lane in [-0.25, 0.0, 0.25] {
+         [-0.25, 0.0, 0.25].map(|lane| {

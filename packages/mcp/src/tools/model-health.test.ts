@@ -7,7 +7,7 @@ import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeAll, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { fullScope } from '../auth/scope.js';
 import { DEFAULT_CONFIG, InMemoryModelRegistry, NOOP_PROGRESS, SILENT_LOGGER, type ToolContext } from '../context.js';
 import { loadIfcModel } from '../loader.js';
@@ -76,14 +76,19 @@ it('evaluates a delivery recipe and refuses secondary files outside its allowed 
     .rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
 });
 
-it.skipIf(!existsSync(wasmPath))('routes through the SDK and real WASM for a loaded STEP model', async () => {
+it.skipIf(!existsSync(wasmPath))('uses real WASM for door topology even when Tauri is detected (#12430)', async () => {
   ctx.registry.add(await loadIfcModel(wallPath));
-  const graph = await run('model_door_topology', { limit: 1 });
-  expect(graph.structuredContent).toMatchObject({
-    spaces: [1494], doors: [], unavailable_spaces: [], total_doors: 0, next_offset: null,
-  });
-  const route = await run('model_door_topology', { from_space: 1, to_space: 2 });
-  expect(route.structuredContent).toEqual({ status: 'unknown_space', space: 1 });
+  vi.stubGlobal('window', { __TAURI_INTERNALS__: {} });
+  try {
+    const graph = await run('model_door_topology', { limit: 1 });
+    expect(graph.structuredContent).toMatchObject({
+      spaces: [1494], doors: [], unavailable_spaces: [], total_doors: 0, next_offset: null,
+    });
+    const route = await run('model_door_topology', { from_space: 1, to_space: 2 });
+    expect(route.structuredContent).toEqual({ status: 'unknown_space', space: 1 });
+  } finally {
+    vi.unstubAllGlobals();
+  }
   await expect(run('model_door_topology', { from_space: 1 })).rejects.toMatchObject({ code: 'INVALID_INPUT' });
 });
 

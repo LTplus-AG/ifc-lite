@@ -40,6 +40,9 @@ export const doorTopologyTool: Tool = {
     const end = offset + limit;
     if (from !== undefined && to !== undefined) {
       const route = await withIfcBytes(model, (bytes) => findDoorTopologyRoute(bytes, from, to));
+      if (route.status === 'no_known_route' && route.work_limit_reached) {
+        return okResult('No known route. Door analysis reached its work limit.', { ...route });
+      }
       if (route.status !== 'found') return okResult('No route returned.', { ...route });
       const spaces = route.spaces.slice(offset, end + 1);
       const doors = route.doors.slice(offset, end);

@@ -4,9 +4,7 @@
 
 //! Read-only geometry evidence for room connections through hosted doors.
 
-use std::collections::{BTreeMap, BTreeSet};
-
-use ifc_lite_core::{EntityDecoder, IfcType};
+use std::collections::BTreeMap;
 use ifc_lite_geometry::{
     space_portal::{connected_rooms, PortalRefusal, PortalSide, SpacePortal},
     space_volume::SpaceVolume,
@@ -14,7 +12,7 @@ use ifc_lite_geometry::{
 };
 use serde::Serialize;
 
-use crate::{process, Features, ProcessingRequest, ProcessingSink};
+use crate::{process, Features, ProcessingRequest};
 
 #[derive(Debug, Serialize)]
 pub struct DoorTopology {
@@ -44,6 +42,8 @@ pub enum DoorStatus {
     MissingUniqueOpening,
     MissingUniqueHost,
     UnusableOpening,
+    BlockedAperture,
+    UnavailableHostGeometry,
     IncompleteSpaceCoverage,
     WorkLimit,
 }
@@ -54,112 +54,11 @@ pub struct AuthoredBoundary {
     pub space: u32,
 }
 
-pub(crate) fn is_space_boundary(keyword: &str) -> bool {
-    [
-        "IFCRELSPACEBOUNDARY",
-        "IFCRELSPACEBOUNDARY1STLEVEL",
-        "IFCRELSPACEBOUNDARY2NDLEVEL",
-    ]
-    .iter()
-    .any(|name| keyword.eq_ignore_ascii_case(name))
-}
-
-#[doc(hidden)]
-#[derive(Default)]
-pub struct DoorTopologyInputs {
-    spaces: BTreeSet<u32>,
-    doors: BTreeMap<u32, BTreeSet<u32>>,
-    openings: BTreeSet<u32>,
-    hosts: BTreeMap<u32, BTreeSet<u32>>,
-    authored: BTreeMap<u32, Vec<AuthoredBoundary>>,
-}
-
-impl DoorTopologyInputs {
-    pub(crate) fn collect<'a>(
-        &mut self,
-        jobs: impl Iterator<Item = (u32, &'a IfcType)>,
-        fills: &[(u32, usize, usize)],
-        voids: &[(u32, usize, usize)],
-        decoder: &mut EntityDecoder<'_>,
-    ) {
-        let mut opening_jobs = BTreeSet::new();
-        for (id, kind) in jobs {
-            if kind.is_subtype_of(IfcType::IfcSpace) {
-                self.spaces.insert(id);
-            } else if kind.is_subtype_of(IfcType::IfcDoor) {
-                self.doors.entry(id).or_default();
-            } else if kind.is_subtype_of(IfcType::IfcOpeningElement) {
-                opening_jobs.insert(id);
-            }
-        }
-        for &(id, start, end) in fills {
-            if let Ok(relation) = decoder.decode_at_with_id(id, start, end) {
-                if let (Some(opening), Some(door)) = (relation.get_ref(4), relation.get_ref(5)) {
-                    if let Some(openings) = self.doors.get_mut(&door) {
-                        openings.insert(opening);
-                    }
-                }
-            }
-        }
-        self.openings.extend(
-            self.doors
-                .values()
-                .filter_map(unique_id)
-                .filter(|id| opening_jobs.contains(id)),
-        );
-        for &(id, start, end) in voids {
-            if let Ok(relation) = decoder.decode_at_with_id(id, start, end) {
-                if let (Some(host), Some(opening)) = (relation.get_ref(4), relation.get_ref(5)) {
-                    if self.openings.contains(&opening)
-                        && decoder.decode_by_id(host).is_ok_and(|entity| {
-                            entity.ifc_type.is_subtype_of(IfcType::IfcElement)
-                                && !entity.ifc_type.is_subtype_of(IfcType::IfcFeatureElement)
-                        })
-                    {
-                        self.hosts.entry(opening).or_default().insert(host);
-                    }
-                }
-            }
-        }
-    }
-
-    pub(crate) fn collect_boundaries(
-        &mut self,
-        spans: &[crate::prepass::Span],
-        decoder: &mut EntityDecoder<'_>,
-    ) {
-        for &(relationship, start, end) in spans {
-            let Ok(boundary) = decoder.decode_at_with_id(relationship, start, end) else {
-                continue;
-            };
-            let (Some(space), Some(door)) = (boundary.get_ref(4), boundary.get_ref(5)) else {
-                continue;
-            };
-            if self.spaces.contains(&space) && self.doors.contains_key(&door) {
-                self.authored
-                    .entry(door)
-                    .or_default()
-                    .push(AuthoredBoundary {
-                        relationship,
-                        space,
-                    });
-            }
-        }
-        for boundaries in self.authored.values_mut() {
-            boundaries.sort_unstable_by_key(|boundary| boundary.relationship);
-        }
-    }
-
-    pub(crate) fn needs_mesh(&self, id: u32) -> bool {
-        self.spaces.contains(&id) || self.openings.contains(&id)
-    }
-}
-
-impl ProcessingSink for DoorTopologyInputs {
-    fn on_door_topology_inputs(&mut self, inputs: Self) {
-        *self = inputs;
-    }
-}
+#[path = "door_topology_inputs.rs"]
+mod inputs;
+pub(crate) use inputs::is_space_boundary;
+pub use inputs::DoorTopologyInputs;
+use inputs::unique_id;
 
 /// Analyze using the canonical processing pass. The triangle budget applies
 /// across all door probes, in ascending EXPRESS ID order.
@@ -216,15 +115,20 @@ pub fn analyze_door_topology(content: &[u8], mut triangle_budget: usize) -> Door
             let Some(opening) = opening else {
                 return evidence;
             };
-            if host.is_none() {
+            let Some(host) = host else {
                 evidence.status = DoorStatus::MissingUniqueHost;
+                return evidence;
+            };
+            if inputs.recesses.contains(&opening) {
+                evidence.status = DoorStatus::BlockedAperture;
                 return evidence;
             }
             let portal = meshes.get(&opening).and_then(|parts| opening_portal(parts));
             evidence.status = DoorStatus::UnusableOpening;
             if let Some(portal) = portal {
                 evidence.status = if unavailable_spaces.is_empty() {
-                    evaluate(portal, &rooms, &mut triangle_budget, &mut evidence)
+                    let host_parts = meshes.get(&host).map_or(&[][..], Vec::as_slice);
+                    evaluate(portal, host_parts, &rooms, &mut triangle_budget, &mut evidence)
                 } else {
                     DoorStatus::IncompleteSpaceCoverage
                 };
@@ -242,11 +146,14 @@ pub fn analyze_door_topology(content: &[u8], mut triangle_budget: usize) -> Door
 
 fn evaluate(
     portal: SpacePortal,
+    host: &[Mesh],
     rooms: &[(u32, SpaceVolume<'_>)],
     budget: &mut usize,
     evidence: &mut DoorEvidence,
 ) -> DoorStatus {
-    match portal.probe(rooms, budget) {
+    match portal.probe_through_host(host, rooms, budget) {
+        Err(PortalRefusal::BlockedAperture) => DoorStatus::BlockedAperture,
+        Err(PortalRefusal::UnavailableHostGeometry) => DoorStatus::UnavailableHostGeometry,
         Err(PortalRefusal::WorkLimit) => DoorStatus::WorkLimit,
         Err(PortalRefusal::InvalidPortal) => DoorStatus::UnusableOpening,
         Ok(sides) => {
@@ -263,14 +170,6 @@ fn evaluate(
                 DoorStatus::Unresolved
             }
         }
-    }
-}
-
-fn unique_id(ids: &BTreeSet<u32>) -> Option<u32> {
-    if ids.len() == 1 {
-        ids.first().copied()
-    } else {
-        None
     }
 }
 

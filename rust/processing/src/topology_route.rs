@@ -29,7 +29,7 @@ impl DoorEvidence {
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum TopologyRoute {
     Found { spaces: Vec<u32>, doors: Vec<u32> },
-    NoKnownRoute,
+    NoKnownRoute { work_limit_reached: bool },
     UnknownSpace { space: u32 },
     UnavailableSpace { space: u32 },
 }
@@ -81,6 +81,8 @@ impl DoorTopology {
                 }
             }
         }
-        TopologyRoute::NoKnownRoute
+        TopologyRoute::NoKnownRoute {
+            work_limit_reached: self.doors.iter().any(|door| door.status == DoorStatus::WorkLimit),
+        }
     }
 }

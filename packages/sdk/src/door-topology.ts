@@ -6,7 +6,8 @@ import { GeometryProcessor } from '@ifc-lite/geometry';
 
 export type DoorTopologyStatus =
   | 'connected' | 'unresolved' | 'ambiguous' | 'missing_unique_opening'
-  | 'missing_unique_host' | 'unusable_opening' | 'incomplete_space_coverage' | 'work_limit';
+  | 'missing_unique_host' | 'unusable_opening' | 'blocked_aperture'
+  | 'unavailable_host_geometry' | 'incomplete_space_coverage' | 'work_limit';
 
 export interface DoorTopologyEvidence {
   door: number;
@@ -27,11 +28,11 @@ export interface DoorTopologyGraph {
 
 export type DoorTopologyRoute =
   | { status: 'found'; spaces: number[]; doors: number[] }
-  | { status: 'no_known_route' }
+  | { status: 'no_known_route'; work_limit_reached: boolean }
   | { status: 'unknown_space' | 'unavailable_space'; space: number };
 
 async function topologyJson(bytes: Uint8Array, from?: number, to?: number): Promise<string> {
-  const processor = new GeometryProcessor();
+  const processor = new GeometryProcessor({ preferNative: false });
   try {
     await processor.init();
     return processor.doorTopology(bytes, from, to);

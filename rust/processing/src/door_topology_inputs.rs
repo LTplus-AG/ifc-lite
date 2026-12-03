@@ -1,0 +1,143 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use ifc_lite_core::{AttributeValue, EntityDecoder, IfcType};
+
+use super::AuthoredBoundary;
+use crate::ProcessingSink;
+
+pub(crate) fn is_space_boundary(keyword: &str) -> bool {
+    [
+        "IFCRELSPACEBOUNDARY",
+        "IFCRELSPACEBOUNDARY1STLEVEL",
+        "IFCRELSPACEBOUNDARY2NDLEVEL",
+    ]
+    .iter()
+    .any(|name| keyword.eq_ignore_ascii_case(name))
+}
+
+#[doc(hidden)]
+#[derive(Default)]
+pub struct DoorTopologyInputs {
+    pub(super) spaces: BTreeSet<u32>,
+    pub(super) doors: BTreeMap<u32, BTreeSet<u32>>,
+    openings: BTreeSet<u32>,
+    pub(super) hosts: BTreeMap<u32, BTreeSet<u32>>,
+    host_mesh_ids: BTreeSet<u32>,
+    pub(super) recesses: BTreeSet<u32>,
+    pub(super) authored: BTreeMap<u32, Vec<AuthoredBoundary>>,
+}
+
+impl DoorTopologyInputs {
+    pub(crate) fn collect<'a>(
+        &mut self,
+        jobs: impl Iterator<Item = (u32, &'a IfcType)>,
+        fills: &[(u32, usize, usize)],
+        voids: &[(u32, usize, usize)],
+        decoder: &mut EntityDecoder<'_>,
+    ) {
+        let mut opening_jobs = BTreeSet::new();
+        for (id, kind) in jobs {
+            if kind.is_subtype_of(IfcType::IfcSpace) {
+                self.spaces.insert(id);
+            } else if kind.is_subtype_of(IfcType::IfcDoor) {
+                self.doors.entry(id).or_default();
+            } else if kind.is_subtype_of(IfcType::IfcOpeningElement) {
+                opening_jobs.insert(id);
+            }
+        }
+        for &(id, start, end) in fills {
+            if let Ok(relation) = decoder.decode_at_with_id(id, start, end) {
+                if let (Some(opening), Some(door)) = (relation.get_ref(4), relation.get_ref(5)) {
+                    if let Some(openings) = self.doors.get_mut(&door) {
+                        openings.insert(opening);
+                    }
+                }
+            }
+        }
+        self.openings.extend(
+            self.doors
+                .values()
+                .filter_map(unique_id)
+                .filter(|id| opening_jobs.contains(id)),
+        );
+        let predefined_type = decoder.attribute_index("IfcOpeningElement", "PredefinedType");
+        for &id in &self.openings {
+            if decoder.decode_by_id(id).is_ok_and(|opening| match predefined_type {
+                Some(index) => opening
+                    .get(index)
+                    .and_then(AttributeValue::as_enum)
+                    .is_some_and(|kind| kind.eq_ignore_ascii_case("RECESS")),
+                // IFC2X3 uses ObjectType for this designation.
+                None => opening
+                    .get_string(4)
+                    .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("Recess")),
+            }) {
+                self.recesses.insert(id);
+            }
+        }
+        for &(id, start, end) in voids {
+            if let Ok(relation) = decoder.decode_at_with_id(id, start, end) {
+                if let (Some(host), Some(opening)) = (relation.get_ref(4), relation.get_ref(5)) {
+                    if self.openings.contains(&opening)
+                        && decoder.decode_by_id(host).is_ok_and(|entity| {
+                            entity.ifc_type.is_subtype_of(IfcType::IfcElement)
+                                && !entity.ifc_type.is_subtype_of(IfcType::IfcFeatureElement)
+                        })
+                    {
+                        self.hosts.entry(opening).or_default().insert(host);
+                    }
+                }
+            }
+        }
+        self.host_mesh_ids.extend(self.hosts.values().filter_map(unique_id));
+    }
+
+    pub(crate) fn collect_boundaries(
+        &mut self,
+        spans: &[crate::prepass::Span],
+        decoder: &mut EntityDecoder<'_>,
+    ) {
+        for &(relationship, start, end) in spans {
+            let Ok(boundary) = decoder.decode_at_with_id(relationship, start, end) else {
+                continue;
+            };
+            let (Some(space), Some(door)) = (boundary.get_ref(4), boundary.get_ref(5)) else {
+                continue;
+            };
+            if self.doors.contains_key(&door) {
+                self.authored
+                    .entry(door)
+                    .or_default()
+                    .push(AuthoredBoundary {
+                        relationship,
+                        space,
+                    });
+            }
+        }
+        for boundaries in self.authored.values_mut() {
+            boundaries.sort_unstable_by_key(|boundary| boundary.relationship);
+        }
+    }
+
+    pub(crate) fn needs_mesh(&self, id: u32) -> bool {
+        self.spaces.contains(&id) || self.openings.contains(&id) || self.host_mesh_ids.contains(&id)
+    }
+}
+
+impl ProcessingSink for DoorTopologyInputs {
+    fn on_door_topology_inputs(&mut self, inputs: Self) {
+        *self = inputs;
+    }
+}
+
+pub(super) fn unique_id(ids: &BTreeSet<u32>) -> Option<u32> {
+    if ids.len() == 1 {
+        ids.first().copied()
+    } else {
+        None
+    }
+}

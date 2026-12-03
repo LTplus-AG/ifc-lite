@@ -42,7 +42,9 @@ const bare = (line: string): string => line.includes('/*') ? withoutComments(lin
 /** Records that name other records without owning them. */
 const pointsInto = (type: string): boolean =>
   type === 'IFCSTYLEDITEM' || type === 'IFCPRESENTATIONLAYERASSIGNMENT' || type === 'IFCPRESENTATIONLAYERWITHSTYLE'
-  || type === 'IFCSHAPEASPECT' || type.startsWith('IFCREL');
+  || type === 'IFCSHAPEASPECT' || type.startsWith('IFCREL')
+  // Colour and texture maps hang from the face set or face they are mapped to; they do not own it.
+  || type === 'IFCINDEXEDCOLOURMAP' || type === 'IFCINDEXEDTEXTUREMAP' || type === 'IFCINDEXEDPOLYGONALTEXTUREMAP' || type === 'IFCTEXTUREMAP';
 
 /** The ids a line names, string literals left out. */
 function referencesOf(line: string): number[] {

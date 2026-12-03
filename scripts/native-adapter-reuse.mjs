@@ -69,7 +69,7 @@ async function decide(root) {
   const started = Date.now();
   let d;
   try {
-    d = await decideReuse({ hash, repo, ownRunId, api, verifySource, waitMs: waitMinutes * 60_000, log: (m) => console.log(`${TAG} ${m}`) });
+    d = await decideReuse({ hash, repo, ownRunId, api, verifySource, queueBotLogin: process.env.QUEUE_BOT_LOGIN, waitMs: waitMinutes * 60_000, log: (m) => console.log(`${TAG} ${m}`) });
   } catch (err) {
     d = { reuse: false, reason: `cannot decide (${err.message.split('\n')[0]}); running` };
   }

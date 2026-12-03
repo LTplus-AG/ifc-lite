@@ -26,7 +26,10 @@ import { useIfcFederation } from '@/hooks/useIfcFederation';
 import { useIfcLoader } from '@/hooks/useIfcLoader';
 import { dismiss, getToasts } from '@/components/ui/toast-store';
 import { cleanup, click, render, settle, waitFor } from '@/test/render.js';
-import { failPreflightRead } from '@/test/preflight-read.js';
+import { editAtPreflightRead, failPreflightRead } from '@/test/preflight-read.js';
+import { dataMutationPermission } from '@/store/mutation-permission';
+import { getOrCreateMutationView } from '@/sdk/adapters/mutation-view';
+import { pendingCompositionMutations } from '@/lib/layers/pending';
 import { DEFAULT_LOCAL_REF, getBrowserLayerStore } from '@/lib/layers/browser-store.js';
 import { publishLocalLayerDraft } from '@/lib/layers/draft-workflow.js';
 import { ViewportLoadErrorCard } from '../ViewportLoadErrorCard.js';
@@ -114,6 +117,21 @@ it('#12335 control: a recomposition that loads clears the run\'s edits and toast
   const state = useViewerStore.getState();
   assert.equal(state.layerStack.length, 2, 'the published layer is composed over the base');
   assert.equal([...state.undoStacks.values()].flat().length, 0, 'the published edits were cleared');
+});
+
+it('#12340 an edit made while Publish recomposes is refused, not dropped with the reset', async (t: TestContext) => {
+  const modelId = await publishableRun();
+  const wall = useViewerStore.getState().layerStackPathToId!.get('wall-guid-1')!;
+  getOrCreateMutationView(useViewerStore, modelId); // as the property editor does before its first edit
+  const seen = editAtPreflightRead(t, modelId, wall);
+  pressPublish();
+  await waitFor(() => publishedToasts().length > 0, 'the success toast');
+
+  assert.equal(seen.late, null, 'the late edit is refused, not accepted and then dropped by the recomposition');
+  assert.deepEqual(seen.permission, { allowed: false, reason: 'layer-publishing' }, 'the gate names the publish');
+  const after = useViewerStore.getState();
+  assert.ok(dataMutationPermission(after, after.layerStackModelId!).allowed, 'edits are allowed again once Publish finished');
+  assert.deepEqual(pendingCompositionMutations(), [], 'the published run edit is not pending for the next draft');
 });
 
 for (const mode of ['flow', 'viewer', 'session'] as const) {

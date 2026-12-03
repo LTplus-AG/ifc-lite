@@ -12,7 +12,7 @@ import { fixtureModel } from '@/test/store-fixture';
 import { changeOperations } from './change-operations.js';
 import { revertChangeOperation } from './revert-change-operation.js';
 import { startWorkflowRun } from '@/lib/flow/run-session';
-import { whileLayerPublishes } from '@/store/mutation-permission';
+import { whileLayerPublishes } from '@/lib/layers/publish-lock';
 import { inverseMutationTargets } from '@/store/slices/mutation-inverse-registry';
 
 const original = useViewerStore.getState();

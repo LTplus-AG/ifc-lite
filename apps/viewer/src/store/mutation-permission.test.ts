@@ -12,7 +12,8 @@ import { IfcParser } from '@ifc-lite/parser';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { getOrCreateMutationView } from '@/sdk/adapters/mutation-view';
 import { useViewerStore } from './index.js';
-import { canMutate, dataMutationPermission, mutationPermission, whileLayerPublishes } from './mutation-permission.js';
+import { canMutate, dataMutationPermission, mutationPermission } from './mutation-permission.js';
+import { whileLayerPublishes } from '@/lib/layers/publish-lock';
 import { startWorkflowRun } from '@/lib/flow/run-session';
 
 const first = fixtureModel('first', { entities: [{ expressId: 11, type: 'IfcWall', name: 'A' }] });

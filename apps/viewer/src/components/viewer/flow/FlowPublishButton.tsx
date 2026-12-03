@@ -25,7 +25,7 @@ import { toast } from '@/components/ui/toast';
 import { getBrowserLayerStore, DEFAULT_LOCAL_REF } from '@/lib/layers/browser-store';
 import { publishViewerDraft } from '@/lib/layers/publish';
 import { pendingCompositionMutations } from '@/lib/layers/pending';
-import { whileLayerPublishes } from '@/store/mutation-permission';
+import { whileLayerPublishes } from '@/lib/layers/publish-lock';
 import { flowPublishEligibility, flowPublishIntent, writingNodes, FLOW_PUBLISH_AUTHOR_KIND, mutationsInRun, countPendingOutsideRun } from '@/lib/flow/publish-provenance';
 
 const AUTHOR_STORAGE_KEY = 'ifc-lite:layer-author';

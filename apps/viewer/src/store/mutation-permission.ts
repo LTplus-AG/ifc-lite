@@ -52,19 +52,13 @@ function notifyLayerPublishListeners(): void {
   }
 }
 
-export async function whileLayerPublishes<T>(store: { setState: (partial: Partial<ViewerState>) => void }, publish: () => Promise<T>): Promise<T> {
+export function beginLayerPublish(): () => void {
   layerPublishes++;
-  try {
-    store.setState({});
-    notifyLayerPublishListeners();
-    return await publish();
-  } finally {
+  notifyLayerPublishListeners();
+  return () => {
     layerPublishes--;
-    // Zustand may stop notifying at a throwing subscriber. The dedicated
-    // listeners still run so edit controls can read the released lock.
-    try { store.setState({}); } catch (error) { console.error('[layers] a store listener failed on the publish lock release', error); }
     notifyLayerPublishListeners();
-  }
+  };
 }
 
 /** One policy for viewer authoring, including direct overlay clients and scripts (#5901). */

@@ -34,7 +34,7 @@ import { act } from 'react';
 import { render, cleanup, click, advance, settle } from '@/test/render.js';
 import { useViewerStore } from '@/store';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
-import { whileLayerPublishes } from '@/store/mutation-permission';
+import { whileLayerPublishes } from '@/lib/layers/publish-lock';
 import { BulkPropertyEditor } from './BulkPropertyEditor.js';
 
 const MODEL_ID = 'model-a';

@@ -8,7 +8,7 @@ import { publishCollabDraft, publishViewerDraft } from './publish';
 import { pendingCompositionMutations } from './pending';
 import type { NativeCompositionHost } from '@/services/coordination-loader';
 import { assertWorkflowOwner } from '@/lib/flow/run-session';
-import { whileLayerPublishes } from '@/store/mutation-permission';
+import { whileLayerPublishes } from '@/lib/layers/publish-lock';
 type Host = Pick<NativeCompositionHost, 'addIfcxOverlays'>;
 /** Native local draft publication and re-composition, shared by the panel and operation. */
 export async function publishLocalLayerDraft(mode: 'viewer' | 'session', intent: string, author: string, host: Host) {

@@ -30,13 +30,14 @@ describe('PropertySetCard with a predefined set (#12375)', () => {
   it('shows the value read-only: no edit button, and the card says why', () => {
     const host = card({ name: 'Door Lining', predefined: true });
     assert.ok(host.textContent?.includes('0.1'), 'the value is shown');
-    assert.equal(host.querySelector('button[aria-label^="LiningDepth"]'), null, 'no value editor');
+    // Compare a boolean, never the element: a failing assert.equal inspects the DOM node and exhausts the heap.
+    assert.equal(host.querySelector('button[aria-label^="LiningDepth"]') === null, true, 'no value editor');
     assert.ok(host.querySelector('svg.lucide-lock'), 'a lock marks the set read-only');
   });
 
   it('control: the same rows in an ordinary set are editable', () => {
     const host = card({ name: 'Pset_DoorCommon' });
     assert.ok(host.querySelector('button[aria-label^="LiningDepth"]'), 'value editor present');
-    assert.equal(host.querySelector('svg.lucide-lock'), null);
+    assert.equal(host.querySelector('svg.lucide-lock') === null, true, 'no lock on an ordinary set');
   });
 });

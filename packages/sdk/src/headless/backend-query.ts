@@ -12,7 +12,6 @@ import type {
   QuantitySetData,
   ClassificationData,
   MaterialData,
-  TypePropertiesData,
   DocumentData,
   EntityRelationshipsData,
   QueryBackendMethods,
@@ -28,7 +27,6 @@ import {
   extractExactRelatedIds,
   expandTypes,
   QUERY_REL_TYPE_MAP,
-  extractTypePropertiesOnDemand,
   isQueryableObjectType,
 } from '@ifc-lite/parser';
 import { attributeNamesForSchema } from './schema-tables.js';
@@ -38,6 +36,7 @@ import { iterateEffectiveEntityIds, type MutablePropertyView } from '@ifc-lite/m
 import type { CreatedEntity, PendingOverlay } from './overlay.js';
 import { authoredValue } from './authored-attribute-value.js';
 import { foldRelationshipRows } from './backend-query-relationships.js';
+import { createTypePropertiesReader } from './backend-query-type-properties.js';
 // `expandTypes` used to be defined here; it now comes from `@ifc-lite/parser`,
 // shared with the other query backends (see `query-backend-maps.ts`). Re-exported
 // so this module's consumers are unaffected by where it lives.
@@ -313,19 +312,7 @@ export function createQueryAdapter(
     materials(ref: EntityRef): MaterialData | null {
       return extractMaterialsOnDemand(store, ref.expressId, liveView());
     },
-    typeProperties(ref: EntityRef): TypePropertiesData | null {
-      const info = extractTypePropertiesOnDemand(store, ref.expressId, liveView());
-      if (!info) return null;
-      return {
-        typeName: info.typeName,
-        typeId: info.typeId,
-        properties: info.properties.map((pset) => ({
-          name: pset.name,
-          globalId: pset.globalId,
-          properties: pset.properties.map((p) => ({ name: p.name, type: p.type, value: normalizeTypePropertyValue(p.value) })),
-        })),
-      };
-    },
+    typeProperties: createTypePropertiesReader(store, liveView, normalizeTypePropertyValue),
     documents(ref: EntityRef): DocumentData[] {
       return extractDocumentsOnDemand(store, ref.expressId, liveView());
     },

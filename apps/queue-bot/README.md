@@ -14,6 +14,7 @@ Nothing here is deployed or switched on. `.github/queue-bot.yml` is inert, and M
 | C-3 | `src/core/memory.ts` | Pure reducers for outcomes that only the runtime learns. |
 | C-4 | `src/core/classify.ts` | Maps a failed job to `pr`, `flake-suspect`, `infra` or `unknown`. |
 | C-5 | `src/core/plan-failure.ts`, `plan-eject.ts` | Failure policy: rerun a flake suspect once, infra circuit breaker, `classify_unknown` decision, eject a real failure. |
+| C-10 | `scripts/queue/replay.mjs`, `collect-history.mjs`, `metrics.mjs` | Replays a recorded Mergify week through `step()` and reports the differences. See "Replay" below. |
 
 `src/core` is pure: it does no network calls and uses no GitHub client and no Cloudflare APIs.
 The GitHub side lives in `src/github/` (client, tree builder, merge path). It comes in a separate PR stacked on this one.
@@ -146,6 +147,31 @@ Each failed run attempt is acted on once: `BatchMemory.failures` records the act
 **Job-log download.** `GET /repos/{o}/{r}/actions/jobs/{id}/logs` needs the App's `actions: read` (the App has `actions: write`, which includes it), takes `Accept: application/vnd.github+json` (GitHub answers `text/plain` with 415, which is how every excerpt was lost on the sandbox) and answers 302 to a signed blob URL valid for one minute. The reader asks with `redirect: 'manual'`, then fetches the `Location` with no `Authorization` and no GitHub headers; a direct 200 body is read too. It keeps the first 1 MiB and the last 64 KiB, stops reading after 8 MiB and then fetches the real end with a `Range` request. A failure is kept with its stage (`logs-request`, `redirect`, `blob-fetch`, `parse`) and HTTP status in the job's `logError`; that and the first marker line (`logMarker`, trimmed and scrubbed of tokens, signed-URL signatures and emails) are written to `ci_runs.jobs_json`, and the stage appears in the classification rule recorded with the decision.
 
 **`failure.rerun_unclassified_once`** (optional, default `false`). The live sandbox run found that a job failing on attempt 1 only was ejected: the sandbox CI mirror's `flake` mode prints `::error::simulated flake …` in a generic `run:` step, which no general rule can tell from a real test failure without overfitting to the sandbox. With the switch on, a failure that only the catch-all rule calls `pr` (a named step failed, no signature matched) is a flake suspect, so it is rerun once and ejected if it fails again. ifc-lite keeps it off, so a real failure still ejects on its first red attempt; the sandbox policy turns it on.
+
+## Replay (C-10)
+
+```
+node scripts/queue/collect-history.mjs --from 2026-11-24 --to 2026-12-01T15:21:02Z   # read-only gh api, cached in the temp dir
+node scripts/queue/metrics.mjs                     # Mergify's headline numbers from the timeline
+node scripts/queue/replay.mjs [--strict-checks]    # the bot on the same week, as a markdown report
+```
+
+- `test/replay/week-2026-11-24.json.gz` is the recorded week. It holds public PR metadata only: label events, head pushes, check results and queue runs.
+- `test/replay/mini-timeline.json` is a hand-built fixture for the tests in `scripts/queue/*.test.mjs`.
+- The replay plays the runtime:
+  - builds always succeed;
+  - each queue-ref run returns the outcome Mergify recorded for the same PR head;
+  - when the core asks for a rerun, the simulator consumes the next outcome for
+    that head on the same run ID;
+  - the recording includes failed step names but no log excerpts. Failures
+    without a matching signature use the core’s default decision path;
+  - stack-caused failures are dropped: late-changeset false positives, failures beside a PR ahead that failed, and cancelled runs.
+- Admission decisions are answered `admit`, and merges happen at once.
+- The report counts CI attempts on both sides. A simulated retry keeps the same run ID
+  and contributes another attempt. A verdict counts only when the attempt starts and
+  settles inside the window before or at discard. At a tied tick, settlement counts
+  because the core sees the completed jobs before discarding the ref.
+- The report explains every class of divergence.
 
 ## Data model changes from the build plan
 

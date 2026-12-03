@@ -1,0 +1,13 @@
+diff --git b/scripts/queue/lib/sim-ci.mjs a/scripts/queue/lib/sim-ci.mjs
+index b8954b5217..1d19672d4f 100644
+--- b/scripts/queue/lib/sim-ci.mjs
++++ a/scripts/queue/lib/sim-ci.mjs
+@@ -62,7 +62,7 @@ export function recordedAttempts(timeline) {
+         startedAt: a.startedAt,
+         settledAt,
+         verdict,
+-        lateChangesetFp: false,
++        lateChangesetFp: verdict === 'failure' && isLateChangesetFalsePositive(a),
+         failed: a.failed,
+         cls: null,
+       });

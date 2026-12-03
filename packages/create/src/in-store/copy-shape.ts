@@ -39,8 +39,9 @@ export const MAX_CLONED_SHAPE_RECORDS = 50_000;
 /** Records a copied shape keeps naming rather than copying. */
 const SHARED_SHAPE_RECORDS = new Set(['IFCGEOMETRICREPRESENTATIONCONTEXT', 'IFCGEOMETRICREPRESENTATIONSUBCONTEXT', 'IFCREPRESENTATIONMAP']);
 
-/** The records `'records'` copies from the file: the shape and its representations, never the items. */
-const SHAPE_WRAPPER_RECORDS = new Set(['IFCPRODUCTDEFINITIONSHAPE', 'IFCSHAPEREPRESENTATION', 'IFCTOPOLOGYREPRESENTATION', 'IFCREPRESENTATION']);
+/** The records `'records'` copies from the file: the shape and its representations (an IfcRepresentation sits in at most
+ * one shape, `OfProductRepresentation SET [0:1]`, so a style representation is copied too), never the items. */
+const SHAPE_WRAPPER_RECORDS = new Set(['IFCPRODUCTDEFINITIONSHAPE', 'IFCSHAPEREPRESENTATION', 'IFCTOPOLOGYREPRESENTATION', 'IFCSTYLEDREPRESENTATION', 'IFCREPRESENTATION']);
 
 export interface ShapeCopyContext {
   readonly store: IfcDataStore;

@@ -10,12 +10,12 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
+import { IfcParser, extractPropertiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
 import { MutablePropertyView, StoreEditor, recordCompoundMutation, undoRecordedMutationOperations } from '@ifc-lite/mutations';
 import { StepExporter } from '@ifc-lite/export';
 import { copyBatchInStore, copyToStoreysInStore } from './copy-batch.js';
 
-const fixture = (schema: 'IFC2X3' | 'IFC4') => `ISO-10303-21;
+const fixture = (schema: 'IFC2X3' | 'IFC4', styled = false) => `ISO-10303-21;
 HEADER;
 FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');
 FILE_NAME('t.ifc','2026-01-01T00:00:00',(''),(''),'','','');
@@ -38,9 +38,9 @@ DATA;
 #13=IFCRELAGGREGATES('0000000000000000000013',$,$,$,#1,(#11,#12));
 #20=IFCWALL('0000000000000000000020',$,'Wall',$,$,#14,#30,$${schema === 'IFC4' ? ',$' : ''});
 #21=IFCRELCONTAINEDINSPATIALSTRUCTURE('0000000000000000000021',$,$,$,(#20),#11);
-#30=IFCPRODUCTDEFINITIONSHAPE($,$,(#31));
+#30=IFCPRODUCTDEFINITIONSHAPE($,$,(#31${styled ? ',#35' : ''}));
 #31=IFCSHAPEREPRESENTATION(#5,'Body','SweptSolid',(#32));
-#32=IFCEXTRUDEDAREASOLID(#33,#6,#34,3.);
+${styled ? "#35=IFCSTYLEDREPRESENTATION(#5,'Style','Material',(#36));\n#36=IFCSTYLEDITEM($,(#37),$);\n#37=IFCCOLOURRGB($,0.5,0.5,0.5);\n" : ''}#32=IFCEXTRUDEDAREASOLID(#33,#6,#34,3.);
 #33=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,4.,0.2);
 #34=IFCDIRECTION((0.,0.,1.));
 #40=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('a'),$);
@@ -54,8 +54,8 @@ END-ISO-10303-21;`;
 const WALL = 20;
 const parse = (text: string) => new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer as ArrayBuffer, { disableWorkerScan: true });
 
-async function session(schema: 'IFC2X3' | 'IFC4') {
-  const store: IfcDataStore = await parse(fixture(schema));
+async function session(schema: 'IFC2X3' | 'IFC4', styled = false) {
+  const store: IfcDataStore = await parse(fixture(schema, styled));
   const view = new MutablePropertyView(null, 'm');
   const save = () => new TextDecoder().decode(new StepExporter(store, view).export({ schema, applyMutations: true, timeStamp: '2026-01-01T00:00:00' }).content);
   return { store, view, save, editor: () => new StoreEditor(store, view) };
@@ -97,14 +97,37 @@ describe('copies in an IFC2X3 model (#12378)', () => {
     });
   }
 
+  it('duplicate: a style representation in the shape is copied too, since IfcRepresentation sits in at most one shape (OfProductRepresentation SET [0:1])', async () => {
+    const s = await session('IFC2X3', true);
+    copyBatchInStore(s.store, s.editor(), [WALL], [{ offset: [1, 0, 0] }], { duplicate: {} });
+    const text = s.save();
+    const styled = records(text, 'IFCSTYLEDREPRESENTATION');
+    expect(styled).toHaveLength(2);
+    const owners = records(text, 'IFCPRODUCTDEFINITIONSHAPE').map(p => refs(p.args).filter(id => styled.some(r => r.id === id)));
+    expect(owners.map(o => o.length)).toEqual([1, 1]);
+    expect(new Set(owners.flat()).size).toBe(2);
+  });
+
+  it('duplicate: a property set logically deleted from the source is not inherited through its relationship', async () => {
+    const s = await session('IFC2X3');
+    s.view.setOnDemandExtractor(target => extractPropertiesOnDemand(s.store, target));
+    s.view.deletePropertySet(WALL, 'Pset_A');
+    const copyId = copyBatchInStore(s.store, s.editor(), [WALL], [{ offset: [1, 0, 0] }], { duplicate: {} })[0].copyId;
+    const rels = summary(s.save()).byProperties;
+    const ofCopy = rels.filter(r => r.related.includes(copyId));
+    expect(ofCopy.map(r => r.relating)).toEqual(['#43']);
+    expect(rels.filter(r => r.relating === '#41').every(r => !r.related.includes(copyId))).toBe(true);
+  });
+
   it('undoing a duplicate removes the copy from the existing relationships and its shape records', async () => {
     const s = await session('IFC2X3');
     const before = s.save();
     const copyId = recordCompoundMutation(s.view, draft => copyBatchInStore(s.store, new StoreEditor(s.store, draft), [WALL], [{ offset: [1, 0, 0] }], { duplicate: {} })[0].copyId);
-    expect(summary(s.save()).byProperties.every(r => r.related.includes(copyId))).toBe(true);
+    const joined = summary(s.save()).byProperties;
+    expect(joined).toHaveLength(2);
+    expect(joined.every(r => r.related.includes(copyId))).toBe(true);
     undoRecordedMutationOperations(s.view, 1, () => { throw new Error('The copy must undo as one operation'); });
     expect(s.save()).toBe(before);
-    expect(summary(before).byProperties.every(r => r.related.length === 1 && r.related[0] === WALL)).toBe(true);
   });
 });
 

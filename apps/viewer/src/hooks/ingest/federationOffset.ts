@@ -54,3 +54,10 @@ export function applyFederationOffsetToMesh(mesh: MeshData, idOffset: number): v
   if (typeof mesh.geometryItemId === 'number') mesh.geometryItemId = mesh.geometryItemId + idOffset;
   if (typeof mesh.materialId === 'number') mesh.materialId = mesh.materialId + idOffset;
 }
+
+/** Keep a channel's values in their original coordinate frame while shifting entity keys. */
+export function offsetInstanceKeys<T>(source: ReadonlyMap<number, T>, idOffset: number): Map<number, T> {
+  const result = new Map<number, T>();
+  for (const [id, value] of source) result.set(id + idOffset, value);
+  return result;
+}

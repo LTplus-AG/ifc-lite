@@ -133,4 +133,15 @@ describe('records only a merge-dropped product reached are withheld (#12290)', (
     expect(all(records, 'IFCTRIANGULATEDFACESET')).toHaveLength(0);
     expect(all(records, 'IFCINDEXEDCOLOURMAP')).toHaveLength(0);
   });
+
+  it('drops an indexed triangle texture map on a withheld face set', async () => {
+    const records = await merge([
+      ...HEAD, wall('#50'), ...sheet(7, `#52=IFCTRIANGULATEDFACESET(#55,$,$,((1,2,3)),$);`),
+      `#55=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(0.,1.,0.)));`,
+      `#56=IFCIMAGETEXTURE(.F.,.F.,$,$,$,'t.png');`, `#58=IFCTEXTUREVERTEXLIST(((0.,0.),(1.,0.),(0.,1.)));`,
+      `#57=IFCINDEXEDTRIANGLETEXTUREMAP((#56),#52,#58,((1,2,3)));`,
+    ]);
+    expect(all(records, 'IFCTRIANGULATEDFACESET')).toHaveLength(0);
+    expect(all(records, 'IFCINDEXEDTRIANGLETEXTUREMAP')).toHaveLength(0);
+  });
 });

@@ -44,7 +44,7 @@ const pointsInto = (type: string): boolean =>
   type === 'IFCSTYLEDITEM' || type === 'IFCPRESENTATIONLAYERASSIGNMENT' || type === 'IFCPRESENTATIONLAYERWITHSTYLE'
   || type === 'IFCSHAPEASPECT' || type.startsWith('IFCREL')
   // Colour and texture maps hang from the face set or face they are mapped to; they do not own it.
-  || type === 'IFCINDEXEDCOLOURMAP' || type === 'IFCINDEXEDTEXTUREMAP' || type === 'IFCINDEXEDPOLYGONALTEXTUREMAP' || type === 'IFCTEXTUREMAP';
+  || type === 'IFCINDEXEDCOLOURMAP' || type === 'IFCINDEXEDTEXTUREMAP' || type === 'IFCINDEXEDPOLYGONALTEXTUREMAP' || type === 'IFCINDEXEDTRIANGLETEXTUREMAP' || type === 'IFCTEXTUREMAP';
 
 /** The ids a line names, string literals left out. */
 function referencesOf(line: string): number[] {

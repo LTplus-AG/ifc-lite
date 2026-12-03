@@ -28,12 +28,22 @@ describe('clash rules a host defines', () => {
     assert.deepEqual(parseViewerRuntimeConfig(config({ name: 'M', rules: [empty] })).clash?.rules[0]?.a.slots, []);
   });
 
+  it('keeps a side\'s slots sorted and once each', () => {
+    const twice = { ...rule, a: { slots: ['slot-str', 'slot-arc', 'slot-str'], selector: '*' } };
+    assert.deepEqual(parseViewerRuntimeConfig(config({ name: 'M', rules: [twice] })).clash?.rules[0]?.a.slots, ['slot-arc', 'slot-str']);
+  });
+
   it('refuses rules it would run as something else', () => {
     refused(config({ rules: [] }), 'clash');
     refused(config({ name: 'M', rules: [rule, rule] }), 'clash.rules[1]');
     refused(config({ name: 'M', rules: [{ ...rule, tolerance: 2 }] }), 'clash.rules[0].tolerance');
     refused(config({ name: 'M', rules: [{ ...rule, tolerance: -0.001 }] }), 'clash.rules[0].tolerance');
-    refused(config({ name: 'M', rules: [{ ...rule, clearance: 0 }] }), 'clash.rules[0].clearance');
+    refused(config({ name: 'M', rules: [{ ...rule, mode: 'clearance', clearance: 0 }] }), 'clash.rules[0].clearance');
+    // A clearance rule without its gap would run as a hard check; a hard rule's gap would be dropped.
+    refused(config({ name: 'M', rules: [{ ...rule, mode: 'clearance', clearance: null }] }), 'clash.rules[0].clearance');
+    refused(config({ name: 'M', rules: [{ ...rule, clearance: 0.05 }] }), 'clash.rules[0].clearance');
+    // eslint-disable-next-line no-sparse-arrays
+    refused(config({ name: 'M', rules: [{ ...rule, a: { slots: [, 'x'], selector: '*' } }] }), 'clash.rules[0].a.slots[0]');
     refused(config({ name: 'M', rules: [{ ...rule, mode: 'soft' }] }), 'clash.rules[0].mode');
     refused(config({ name: 'M', rules: [{ ...rule, severity: 'high' }] }), 'clash.rules[0].severity');
     refused(config({ name: 'M', rules: [{ ...rule, enabled: 'yes' }] }), 'clash.rules[0]');

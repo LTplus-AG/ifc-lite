@@ -121,7 +121,8 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
       posthog.capture('clash_detection_run', {
         clash_count: res.clashes.length,
         rule_count: rules.length,
-        mode: state.clashMode,
+        // Host rules carry a mode each; the panel's toggle does not apply to them.
+        mode: request?.kind === 'host' ? 'host' : state.clashMode,
       });
     } catch (err) {
       if (!stillWanted(myEpoch)) return;

@@ -14,7 +14,7 @@ import { clashMemberKey, matchesSelector, type ClashElement, type ClashMode, typ
 import type { ClashRunPreset } from './host-run-publish';
 
 export interface HostClashSide {
-  /** Federation slot ids (`open.federation.slots[].slot`). None: the side matches nothing. */
+  /** Federation slot ids (`open.federation.slots[].slot`), sorted and unique. None: the side matches nothing. */
   slots: string[];
   /** IFC type selector (`*`, `IfcWall|IfcSlab`, `IfcPipe*`, `!IfcSpace`). */
   selector: string;
@@ -58,13 +58,12 @@ export function hostClashRulesToEngine(rules: readonly HostClashRule[], elements
   }
   const sides = new Map<string, string[]>();
   const membersOf = (side: HostClashSide): string[] => {
-    const slots = [...new Set(side.slots)].sort();
-    const key = JSON.stringify([slots, side.selector]);
+    const key = JSON.stringify([side.slots, side.selector]);
     let members = sides.get(key);
     if (!members) {
       const matches = new Map<string, boolean>();
       members = [];
-      for (const slot of slots) {
+      for (const slot of side.slots) {
         for (const e of byModel.get(slot) ?? []) {
           let match = matches.get(e.tag);
           if (match === undefined) matches.set(e.tag, (match = matchesSelector(e.tag, side.selector)));
@@ -83,7 +82,7 @@ export function hostClashRulesToEngine(rules: readonly HostClashRule[], elements
     ...(rule.b ? { b: rule.b.selector, membersB: membersOf(rule.b) } : {}),
     mode: rule.mode,
     tolerance: rule.tolerance,
-    ...(rule.mode === 'clearance' && rule.clearance !== null ? { clearance: rule.clearance } : {}),
+    ...(rule.clearance !== null ? { clearance: rule.clearance } : {}),
     severity: rule.severity,
     ...(rule.reportTouch ? { reportTouch: true } : {}),
   }));
@@ -96,9 +95,9 @@ export function hostClashRulesToEngine(rules: readonly HostClashRule[], elements
 export function hostRuleMemberships(rules: readonly HostClashRule[]): ClashRunPreset[] {
   return rules.map((rule) => ({
     id: rule.id,
-    hostSlotsA: [...rule.a.slots].sort(),
+    hostSlotsA: rule.a.slots,
     hostSelectorA: rule.a.selector,
-    hostSlotsB: rule.b ? [...rule.b.slots].sort() : null,
+    hostSlotsB: rule.b?.slots ?? null,
     hostSelectorB: rule.b?.selector ?? null,
   }));
 }

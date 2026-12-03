@@ -55,8 +55,8 @@ describe('host clash rules', () => {
     assert.deepEqual(result.clashes.map((c) => [c.a.model, c.b.model].sort()), [['arc', 'mep']]);
   });
 
-  it('describes each rule\'s membership by its slots and selectors, for the run document', () => {
-    assert.deepEqual(hostRuleMemberships([rule({ a: { slots: ['z', 'arc'], selector: 'IfcWall' }, b: null })]), [
+  it('describes each rule\'s membership by its (parsed, sorted) slots and selectors, for the run document', () => {
+    assert.deepEqual(hostRuleMemberships([rule({ a: { slots: ['arc', 'z'], selector: 'IfcWall' }, b: null })]), [
       { id: 'arc-str', hostSlotsA: ['arc', 'z'], hostSelectorA: 'IfcWall', hostSlotsB: null, hostSelectorB: null },
     ]);
   });

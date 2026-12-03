@@ -29,9 +29,12 @@ interface Props {
 
 export function ClashHostRules({ rules, severityColor, disabled, disabledReason, onToggle, onRun }: Props) {
   const { t, locale } = useTranslation();
-  const names = useViewerStore(useShallow((s) => Object.fromEntries([...s.models].map(([id, model]) => [id, model.name]))));
+  // Model names only, in slot order, so the panel re-renders when one changes and not on other model updates.
+  const slotIds = rules.rules.flatMap((rule) => [...rule.a.slots, ...(rule.b?.slots ?? [])]);
+  const names = useViewerStore(useShallow((s) => slotIds.map((slot) => s.models.get(slot)?.name ?? slot)));
+  const nameOf = (slot: string) => names[slotIds.indexOf(slot)] ?? slot;
   const sideText = (side: HostClashSide) =>
-    side.slots.length ? formatLocaleList(locale, side.slots.map((slot) => names[slot] ?? slot)) : t('clashPanel.hostRules.noModel');
+    side.slots.length ? formatLocaleList(locale, side.slots.map(nameOf)) : t('clashPanel.hostRules.noModel');
   const mm = (metres: number) => formatLocaleNumber(locale, metres * 1000, { maximumFractionDigits: 1 });
   const selected = rules.rules.filter((rule) => rule.enabled).length;
   const title = t('clashPanel.hostRules.title', { name: rules.name });
@@ -60,7 +63,7 @@ export function ClashHostRules({ rules, severityColor, disabled, disabledReason,
                     ? t('clashPanel.hostRules.sides', { a: sideText(rule.a), b: sideText(rule.b) })
                     : t('clashPanel.hostRules.self', { a: sideText(rule.a) })}
                   {' · '}
-                  {rule.mode === 'clearance' && rule.clearance !== null
+                  {rule.clearance !== null
                     ? t('clashPanel.hostRules.clearance', { mm: mm(rule.clearance) })
                     : t('clashPanel.hostRules.tolerance', { mm: mm(rule.tolerance) })}
                 </>

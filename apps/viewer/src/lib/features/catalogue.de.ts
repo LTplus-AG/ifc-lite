@@ -93,9 +93,9 @@ export const FEATURE_CATALOGUE_DE: Readonly<Record<FeatureId, FeatureText>> = {
   'privacy.vercel-analytics': { label: 'Analyseskript des Hostings', description: 'Das Seitenaufruf-Skript der Hosting-Plattform.' },
   'privacy.notice': { label: 'Datenschutzhinweis', description: 'Der Hinweis beim ersten Besuch zum lokalen Aktionsprotokoll und zur Analyse.' },
   'privacy.third-party': { label: 'Dienste Dritter',
-    description: 'Dienste außerhalb der Installation, die der Viewer selbst nutzt: die Symbolschrift, Kartenkacheln für georeferenzierte Modelle, der Reiter buildingSMART Data Dictionary und der 3D-Weltkontext.' },
+    description: 'Dienste außerhalb der Installation, die der Viewer selbst nutzt: die Symbolschrift, Kartenkacheln für georeferenzierte Modelle, der Reiter buildingSMART Data Dictionary (über den Proxy der Installation) und der 3D-Weltkontext.' },
 
   'help.tours': { label: 'Geführte Touren', description: 'Die interaktiven Touren, ihre Einladungen und der Lernbereich.' },
   'help.product-links': { label: 'Links zum Produkt',
-    description: 'Links aus dem Viewer hinaus zur ifc-lite-Website, die Seite für KI-Assistenten und die Bitte, das Projekt auf GitHub zu markieren.' },
+    description: 'Links aus dem Viewer hinaus: zur ifc-lite-Website und zu ihrer Seite für KI-Assistenten sowie die Bitte, das Projekt auf GitHub zu markieren.' },
 };

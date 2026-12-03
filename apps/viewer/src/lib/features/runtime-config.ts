@@ -229,8 +229,15 @@ const isText = (value: unknown, max: number): value is string => typeof value ==
 const isLength = (value: unknown, max: number): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= max;
 
 function parseClashSide(value: unknown, where: string): HostClashSide {
-  if (!isRecord(value) || !Array.isArray(value.slots) || value.slots.length > MAX_FEDERATION_SLOTS || !value.slots.every(isId) || !isText(value.selector, 200)) invalid(where);
-  return { slots: [...(value.slots as string[])], selector: value.selector };
+  if (!isRecord(value) || !Array.isArray(value.slots) || value.slots.length > MAX_FEDERATION_SLOTS || !isText(value.selector, 200)) invalid(where);
+  // By index, so a hole in a sparse array is refused rather than skipped.
+  const slots: string[] = [];
+  for (let i = 0; i < value.slots.length; i++) {
+    const slot: unknown = value.slots[i];
+    if (!isId(slot)) invalid(`${where}.slots[${i}]`);
+    if (!slots.includes(slot)) slots.push(slot);
+  }
+  return { slots: slots.sort(), selector: value.selector };
 }
 
 /** Checked like the rest: rules the viewer cannot read would run as something else, so they refuse the configuration. */
@@ -245,7 +252,8 @@ function parseClash(value: unknown): HostClashRules {
     seen.add(rule.id);
     if (rule.mode !== 'hard' && rule.mode !== 'clearance') invalid(`${where}.mode`);
     if (!isLength(rule.tolerance, 1)) invalid(`${where}.tolerance`);
-    if (rule.clearance !== null && !(isLength(rule.clearance, 10) && rule.clearance > 0)) invalid(`${where}.clearance`);
+    // A clearance rule needs its gap and a hard rule has none, as the engine reads them.
+    if (rule.mode === 'clearance' ? !(isLength(rule.clearance, 10) && rule.clearance > 0) : rule.clearance !== null) invalid(`${where}.clearance`);
     if (typeof rule.severity !== 'string' || !SEVERITIES.has(rule.severity)) invalid(`${where}.severity`);
     if (typeof rule.reportTouch !== 'boolean' || typeof rule.enabled !== 'boolean') invalid(where);
     return {

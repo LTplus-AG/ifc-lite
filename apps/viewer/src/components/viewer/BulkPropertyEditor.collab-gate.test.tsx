@@ -34,6 +34,7 @@ import { act } from 'react';
 import { render, cleanup, click, advance, settle } from '@/test/render.js';
 import { useViewerStore } from '@/store';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
+import { whileLayerPublishes } from '@/lib/layers/publish-lock';
 import { BulkPropertyEditor } from './BulkPropertyEditor.js';
 
 const MODEL_ID = 'model-a';
@@ -147,6 +148,25 @@ describe('BulkPropertyEditor — collab role gate on bulk mutation execute', () 
     act(() => useViewerStore.setState({ models: new Map([[MODEL_ID, parsed]]) }));
     await settle();
     assert.equal(document.body.querySelector('output'), null);
+  });
+
+  it('#12340 clears the publish denial when the layer publish ends, though the models changed meanwhile', async () => {
+    seedStore('editor');
+    const container = render(<BulkPropertyEditor trigger={<button>Open</button>} />);
+    openDialog(container);
+    await advance(0);
+    assert.equal(document.body.querySelector('output'), null, 'precondition: no denial');
+
+    let release!: () => void;
+    const publish = whileLayerPublishes(useViewerStore, () => new Promise<void>((resolve) => { release = resolve; }));
+    // The recomposition replaces the models while the publish holds the gate.
+    act(() => useViewerStore.setState({ models: new Map(useViewerStore.getState().models) }));
+    await settle();
+    assert.equal(document.body.querySelector('output')?.textContent ?? null, 'Wait for the layer to finish publishing');
+
+    await act(async () => { release(); await publish; });
+    await settle();
+    assert.equal(document.body.querySelector('output')?.textContent ?? null, null, 'the denial clears once the publish ends');
   });
 
   it('a viewer-role participant sees the Execute button disabled with a visible collab reason', async () => {

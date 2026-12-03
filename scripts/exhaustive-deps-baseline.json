@@ -97,7 +97,7 @@
   "apps/viewer/src/components/viewer/properties/useInheritedTypeQuantities.ts": 1,
   "apps/viewer/src/components/viewer/PropertiesPanel.tsx": 17,
   "apps/viewer/src/components/viewer/ReportDeletionPreview.tsx": 1,
-  "apps/viewer/src/components/viewer/reposition/RepositionRuntimeHost.tsx": 5,
+  "apps/viewer/src/components/viewer/reposition/RepositionRuntimeHost.tsx": 1,
   "apps/viewer/src/components/viewer/ribbon/RibbonSwitchNotice.tsx": 1,
   "apps/viewer/src/components/viewer/ribbon/tabs/StructuralRibbonGroup.tsx": 2,
   "apps/viewer/src/components/viewer/schedule/GenerateScheduleDialog.tsx": 1,

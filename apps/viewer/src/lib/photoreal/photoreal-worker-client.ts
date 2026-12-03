@@ -67,9 +67,13 @@ export class PhotorealWorkerClient {
   setScene(scene: PhotorealSceneData): void {
     // The collector owns these fresh arrays. The raster renderer's source
     // buffers and the scene metadata remain available on the main thread.
-    const transfer = scene.groups.flatMap(({ positions, normals, indices }) =>
-      [positions.buffer, normals.buffer, indices.buffer]).filter((buffer): buffer is ArrayBuffer => buffer instanceof ArrayBuffer);
-    this.post({ type: 'scene', scene }, transfer);
+    const transfer = new Set<ArrayBuffer>();
+    for (const { positions, normals, indices } of scene.groups) {
+      for (const { buffer } of [positions, normals, indices]) {
+        if (buffer instanceof ArrayBuffer) transfer.add(buffer);
+      }
+    }
+    this.post({ type: 'scene', scene }, [...transfer]);
   }
 
   run(view: PhotorealWorkerView): void { this.post({ type: 'run', view }); }

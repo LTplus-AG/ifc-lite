@@ -30,6 +30,7 @@ it('Render shows only the current completed worker view and preserves the raster
       if (command.type === 'init') return;
       commands.push(structuredClone(command, { transfer }));
       if (command.type === 'scene') {
+        assert.equal(transfer.length, command.scene.groups.length);
         for (const group of command.scene.groups) {
           assert.equal(group.positions.byteLength, 0);
           assert.equal(group.normals.byteLength, 0);
@@ -91,6 +92,8 @@ it('Render shows only the current completed worker view and preserves the raster
   await started;
   const scene = commands.find(({ type }) => type === 'scene');
   assert.equal(scene?.type, 'scene');
+  assert.deepEqual(scene.scene.groups[0].positions, mesh.positions);
+  assert.deepEqual(scene.scene.groups[0].normals, mesh.normals);
   assert.deepEqual(scene.scene.groups[0].indices, new Uint32Array([0, 1, 2]));
   assert.deepEqual(mesh.indices, new Uint32Array([0, 1, 2]));
   const overlay = document.querySelector<HTMLCanvasElement>('canvas[data-photoreal]');

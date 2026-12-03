@@ -210,9 +210,13 @@ function* collectSteps(
   let bx1 = -Infinity, by1 = -Infinity, bz1 = -Infinity;
   for (const chunks of pending.values()) {
     for (const chunk of chunks) {
-      const positions = new Float32Array(chunk.vertices * 3);
-      const normals = new Float32Array(chunk.vertices * 3);
-      const indices = new Uint32Array(chunk.indices);
+      const vertexWords = chunk.vertices * 3;
+      const vertexBytes = vertexWords * Float32Array.BYTES_PER_ELEMENT;
+      // One backing allocation per group, transferred with all three views.
+      const buffer = new ArrayBuffer(2 * vertexBytes + chunk.indices * Uint32Array.BYTES_PER_ELEMENT);
+      const positions = new Float32Array(buffer, 0, vertexWords);
+      const normals = new Float32Array(buffer, vertexBytes, vertexWords);
+      const indices = new Uint32Array(buffer, 2 * vertexBytes, chunk.indices);
       let v = 0;
       let i = 0;
       for (const md of chunk.pieces) {

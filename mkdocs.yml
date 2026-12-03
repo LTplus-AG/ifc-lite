@@ -15,6 +15,11 @@ validation:
 not_in_nav: |
   # Release-owner review inputs and draft opt-in deployment; not general installation guidance.
   architecture/retained-licensing.md
+  # Parametric objects: plan, ADRs and research are reached from the section README.
+  architecture/parametric-objects/*.md
+  !architecture/parametric-objects/README.md
+  architecture/parametric-objects/adr/
+  architecture/parametric-objects/research/
   guide/retained-release.md
   guide/retained-installation.md
 
@@ -250,6 +255,7 @@ nav:
   - Architecture:
     - Overview: architecture/overview.md
     - Viewer Automation (Proposed): architecture/viewer-automation-plan.md
+    - Parametric Objects (Proposed): architecture/parametric-objects/README.md
     - A2UI Result Surfaces: architecture/a2ui.md
     - Data Flow: architecture/data-flow.md
     - Parsing Pipeline: architecture/parsing-pipeline.md

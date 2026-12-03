@@ -69,7 +69,7 @@ export function pathOf(g: RailingPlaceGesture): Vec3[] {
   const last = g.chain[g.chain.length - 1];
   const end = endPoint(g);
   const span = last && end ? dist(last, end) : 0;
-  const grows = span >= MIN_RAILING_SEGMENT && span <= MAX_RAILING_SEGMENT;
+  const grows = !!last && !!end && span >= MIN_RAILING_SEGMENT && span <= MAX_RAILING_SEGMENT;
   const heights = levels(grows ? [...g.rise, g.cursorRise] : g.rise);
   const points = grows ? [...g.chain, end] : g.chain;
   return points.map((p, i) => [p[0], p[1], heights[i]] as Vec3);

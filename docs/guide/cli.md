@@ -2023,7 +2023,7 @@ The `semantic` command reads JSON/SPARQL providers, generates shared profile art
 | `rekey` | Carry a table keyed on old element keys across a revision |
 | `validate` | Structural validation checks |
 | `bsdd` | buildingSMART Data Dictionary lookup |
-| `stats` | Auto-calculated model KPIs and health check |
+| `stats` | Model KPIs and health check (areas m2, volumes m3, in SI) |
 | `mutate` | Modify properties/attributes and save |
 | `generate-spaces` | Derive IfcSpace from walls (slab/roof-aware height) |
 | `derive-structural` | Derive a linked structural analysis model from beams, columns, slabs, walls |

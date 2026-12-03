@@ -66,21 +66,24 @@ export function mutationPermission(
   state: MutationPermissionState,
   modelId?: string,
 ): { allowed: true } | { allowed: false; reason: MutationDenialReason } {
-  // Nothing unblocks a host's switch, so it is named first; a running workflow
-  // next, since turning on Edit mode would not unblock it either.
-  if (!isFeatureEnabled('edit.model')) return { allowed: false, reason: 'switched-off' };
-  if (areWorkflowModelsReadLocked()) return { allowed: false, reason: 'workflow-running' };
-  if (isLayerPublishing()) return { allowed: false, reason: 'layer-publishing' };
-  if (!state.editEnabled) return { allowed: false, reason: 'edit-mode' };
-  return dataMutationPermission(state, modelId);
+  return checkMutationPermission(state, modelId, true);
 }
 
 /** In-place data edits keep the current workspace; all write locks still apply. */
 export function dataMutationPermission(state: MutationPermissionState, modelId?: string): ReturnType<typeof mutationPermission> {
-  // A host can switch editing off; then no path may write, in place or in the Model workspace.
+  return checkMutationPermission(state, modelId, false);
+}
+
+function checkMutationPermission(
+  state: MutationPermissionState,
+  modelId: string | undefined,
+  requiresEditMode: boolean,
+): ReturnType<typeof mutationPermission> {
+  // Host and workflow locks take precedence since enabling Edit mode cannot clear them.
   if (!isFeatureEnabled('edit.model')) return { allowed: false, reason: 'switched-off' };
   if (areWorkflowModelsReadLocked()) return { allowed: false, reason: 'workflow-running' };
   if (isLayerPublishing()) return { allowed: false, reason: 'layer-publishing' };
+  if (requiresEditMode && !state.editEnabled) return { allowed: false, reason: 'edit-mode' };
   if (!state.canCollabEdit()) return { allowed: false, reason: 'collab-role' };
   // A server-loaded model gets its data model after registration, and the id range it owns grows
   // then (`extendModel`). An id authored before that would collide with a hydrated entity, so no
@@ -108,22 +111,23 @@ export function canMutate(state: MutationPermissionState, modelId?: string): boo
 
 /** A batch is writable only when every target model is writable. */
 export function mutationPermissionForModels(state: MutationPermissionState, modelIds: Iterable<string>) {
-  let hasTarget = false;
-  for (const modelId of modelIds) {
-    if (!modelId) return { allowed: false, reason: 'model-unavailable' } as const;
-    hasTarget = true;
-    const permission = mutationPermission(state, modelId);
-    if (!permission.allowed) return permission;
-  }
-  return hasTarget ? { allowed: true } as const : { allowed: false, reason: 'model-unavailable' } as const;
+  return permissionForModels(state, modelIds, mutationPermission);
 }
 
 export function dataMutationPermissionForModels(state: MutationPermissionState, modelIds: Iterable<string>) {
+  return permissionForModels(state, modelIds, dataMutationPermission);
+}
+
+function permissionForModels(
+  state: MutationPermissionState,
+  modelIds: Iterable<string>,
+  check: typeof mutationPermission,
+) {
   let hasTarget = false;
   for (const modelId of modelIds) {
     if (!modelId) return { allowed: false, reason: 'model-unavailable' } as const;
     hasTarget = true;
-    const permission = dataMutationPermission(state, modelId);
+    const permission = check(state, modelId);
     if (!permission.allowed) return permission;
   }
   return hasTarget ? { allowed: true } as const : { allowed: false, reason: 'model-unavailable' } as const;

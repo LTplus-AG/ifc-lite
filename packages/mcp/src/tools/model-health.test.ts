@@ -100,8 +100,10 @@ it.skipIf(!existsSync(wasmPath) || !existsSync(topologyFixture))('pages a real r
   const second = await run('model_door_topology', { ...args, offset: 1 });
   expect(first.structuredContent).toMatchObject({
     status: 'found', spaces: [20909, 34191], doors: [17468], total_doors: 2, next_offset: 1,
+    work_limit_reached: false,
   });
   expect(second.structuredContent).toMatchObject({
     status: 'found', spaces: [34191, 21283], doors: [19199], total_doors: 2, next_offset: null,
+    work_limit_reached: false,
   });
 });

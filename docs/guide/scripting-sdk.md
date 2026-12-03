@@ -604,14 +604,16 @@ Use `analyzeDoorTopology` from `@ifc-lite/sdk` with IFC STEP bytes to get
 model-local space IDs and door evidence. Each door carries its opening and
 host IDs, inferred spaces, and any authored `IfcRelSpaceBoundary` record IDs.
 `routing_eligible` marks the inferred pairs available to route queries.
-An authored association outside the inferred pair makes the door ineligible,
-including an association to an `IfcExternalSpatialElement`. A recess or an
-obstruction in the host mesh gives `blocked_aperture`. A missing or unusable
-host mesh gives `unavailable_host_geometry`. Both statuses exclude routing.
+A valid authored association outside the inferred pair makes the door
+ineligible, including an association to an `IfcExternalSpatialElement`.
+Clearance is sampled at three widths and three heights, and room contact is
+sampled just beyond the host faces. A recess or an obstruction in the host
+mesh gives `blocked_aperture`. Missing host face evidence gives
+`unavailable_host_geometry`. Both statuses exclude routing.
 
 `findDoorTopologyRoute(bytes, from, to)` returns the shortest sequence by
-door count in the known graph. The result carries spaces in visit order and one door ID for
-each transition. `no_known_route` reflects the available evidence and may
+door count in the known graph. The result carries spaces in visit order and
+one door ID for each transition. `no_known_route` reflects the available evidence and may
 include gaps in the model. Both `found` and `no_known_route` report
 `work_limit_reached` when the work budget stopped analysis of any door.
 A shorter route may exist when the flag is true. This API handles

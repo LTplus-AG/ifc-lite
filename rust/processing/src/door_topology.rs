@@ -26,6 +26,7 @@ pub struct DoorTopology {
 pub struct DoorEvidence {
     pub door: u32,
     pub opening: Option<u32>,
+    pub host: Option<u32>,
     pub spaces: Option<[u32; 2]>,
     pub sides: Option<[Option<u32>; 2]>,
     pub status: DoorStatus,
@@ -38,6 +39,7 @@ pub enum DoorStatus {
     Unresolved,
     Ambiguous,
     MissingUniqueOpening,
+    MissingUniqueHost,
     UnusableOpening,
     IncompleteSpaceCoverage,
     WorkLimit,
@@ -49,6 +51,7 @@ pub struct DoorTopologyInputs {
     spaces: BTreeSet<u32>,
     doors: BTreeMap<u32, BTreeSet<u32>>,
     openings: BTreeSet<u32>,
+    hosts: BTreeMap<u32, BTreeSet<u32>>,
 }
 
 impl DoorTopologyInputs {
@@ -56,6 +59,7 @@ impl DoorTopologyInputs {
         &mut self,
         jobs: impl Iterator<Item = (u32, &'a IfcType)>,
         fills: &[(u32, usize, usize)],
+        voids: &[(u32, usize, usize)],
         decoder: &mut EntityDecoder<'_>,
     ) {
         let mut opening_jobs = BTreeSet::new();
@@ -78,8 +82,25 @@ impl DoorTopologyInputs {
             }
         }
         self.openings.extend(
-            self.doors.values().filter_map(unique_id).filter(|id| opening_jobs.contains(id)),
+            self.doors
+                .values()
+                .filter_map(unique_id)
+                .filter(|id| opening_jobs.contains(id)),
         );
+        for &(id, start, end) in voids {
+            if let Ok(relation) = decoder.decode_at_with_id(id, start, end) {
+                if let (Some(host), Some(opening)) = (relation.get_ref(4), relation.get_ref(5)) {
+                    if self.openings.contains(&opening)
+                        && decoder.decode_by_id(host).is_ok_and(|entity| {
+                            entity.ifc_type.is_subtype_of(IfcType::IfcElement)
+                                && !entity.ifc_type.is_subtype_of(IfcType::IfcFeatureElement)
+                        })
+                    {
+                        self.hosts.entry(opening).or_default().insert(host);
+                    }
+                }
+            }
+        }
     }
 
     pub(crate) fn needs_mesh(&self, id: u32) -> bool {
@@ -98,7 +119,11 @@ impl ProcessingSink for DoorTopologyInputs {
 pub fn analyze_door_topology(content: &[u8], mut triangle_budget: usize) -> DoorTopology {
     let mut inputs = DoorTopologyInputs::default();
     let request = ProcessingRequest::default()
-        .features(Features::default().properties(false).presentation_layers(false))
+        .features(
+            Features::default()
+                .properties(false)
+                .presentation_layers(false),
+        )
         .retain_meshes(true);
     let result = process(content, &request, &mut inputs);
 
@@ -121,28 +146,45 @@ pub fn analyze_door_topology(content: &[u8], mut triangle_budget: usize) -> Door
             unavailable_spaces.push(id);
         }
     }
-    let doors = inputs.doors.into_iter().map(|(door, openings)| {
-        let opening = unique_id(&openings);
-        let portal = opening
-            .filter(|id| inputs.openings.contains(id))
-            .and_then(|id| meshes.get(&id))
-            .and_then(|parts| opening_portal(parts));
-        let mut evidence = DoorEvidence {
-            door, opening, spaces: None, sides: None, status: DoorStatus::MissingUniqueOpening,
-        };
-        if opening.is_some() {
-            evidence.status = DoorStatus::UnusableOpening;
-        }
-        if let Some(portal) = portal {
-            evidence.status = if unavailable_spaces.is_empty() {
-                evaluate(portal, &rooms, &mut triangle_budget, &mut evidence)
-            } else {
-                DoorStatus::IncompleteSpaceCoverage
+    let doors = inputs
+        .doors
+        .into_iter()
+        .map(|(door, openings)| {
+            let opening = unique_id(&openings);
+            let host = opening
+                .and_then(|id| inputs.hosts.get(&id))
+                .and_then(unique_id);
+            let mut evidence = DoorEvidence {
+                door,
+                opening,
+                host,
+                spaces: None,
+                sides: None,
+                status: DoorStatus::MissingUniqueOpening,
             };
-        }
-        evidence
-    }).collect();
-    DoorTopology { doors, unavailable_spaces }
+            let Some(opening) = opening else {
+                return evidence;
+            };
+            if host.is_none() {
+                evidence.status = DoorStatus::MissingUniqueHost;
+                return evidence;
+            }
+            let portal = meshes.get(&opening).and_then(|parts| opening_portal(parts));
+            evidence.status = DoorStatus::UnusableOpening;
+            if let Some(portal) = portal {
+                evidence.status = if unavailable_spaces.is_empty() {
+                    evaluate(portal, &rooms, &mut triangle_budget, &mut evidence)
+                } else {
+                    DoorStatus::IncompleteSpaceCoverage
+                };
+            }
+            evidence
+        })
+        .collect();
+    DoorTopology {
+        doors,
+        unavailable_spaces,
+    }
 }
 
 fn evaluate(
@@ -189,12 +231,14 @@ fn unique_mesh(meshes: Option<&Vec<Mesh>>) -> Option<&Mesh> {
 fn opening_portal(parts: &[Mesh]) -> Option<SpacePortal> {
     let origin = parts.first()?.origin;
     // Express each part in the first part's frame before fitting the opening.
-    let points = || parts.iter().flat_map(|part| {
-        let offset: [f64; 3] = std::array::from_fn(|axis| part.origin[axis] - origin[axis]);
-        part.positions.chunks_exact(3).map(move |xyz| {
-            std::array::from_fn::<_, 3, _>(|axis| f64::from(xyz[axis]) + offset[axis])
+    let points = || {
+        parts.iter().flat_map(|part| {
+            let offset: [f64; 3] = std::array::from_fn(|axis| part.origin[axis] - origin[axis]);
+            part.positions.chunks_exact(3).map(move |xyz| {
+                std::array::from_fn::<_, 3, _>(|axis| f64::from(xyz[axis]) + offset[axis])
+            })
         })
-    });
+    };
     let mut count = 0;
     let mut sum = [0.; 2];
     for point in points() {
@@ -232,7 +276,11 @@ fn opening_portal(parts: &[Mesh]) -> Option<SpacePortal> {
     }
     let [x, y, z] = std::array::from_fn(|i| (high[i] + low[i]) / 2.);
     Some(SpacePortal {
-        center: [origin[0] + cos * x - sin * y, origin[1] + sin * x + cos * y, origin[2] + z],
+        center: [
+            origin[0] + cos * x - sin * y,
+            origin[1] + sin * x + cos * y,
+            origin[2] + z,
+        ],
         across: [cos, sin],
         width,
         depth,

@@ -63,27 +63,26 @@ impl SpacePortal {
     ) -> Result<PortalSide, PortalRefusal> {
         let mut room = None;
         let mut votes = 0;
+        // A probe is evidence of contact at the opening face. Searching farther
+        // can jump a partition or a gap and pick a different room.
+        let normal = sign * (self.depth / 2.0 + 0.05);
         for lane in [-0.25, 0.0, 0.25] {
-            for offset in [0.05, 0.15, 0.30] {
-                let along = self.width * lane;
-                let normal = sign * (self.depth / 2.0 + offset);
-                let point = [
-                    self.center[0] + across[0] * along - across[1] * normal,
-                    self.center[1] + across[1] * along + across[0] * normal,
-                    self.center[2],
-                ];
-                if point.iter().any(|value| !value.is_finite()) {
-                    return Err(PortalRefusal::InvalidPortal);
+            let along = self.width * lane;
+            let point = [
+                self.center[0] + across[0] * along - across[1] * normal,
+                self.center[1] + across[1] * along + across[0] * normal,
+                self.center[2],
+            ];
+            if point.iter().any(|value| !value.is_finite()) {
+                return Err(PortalRefusal::InvalidPortal);
+            }
+            match probe_point(point, rooms, budget)? {
+                PortalSide::NoRoom => {}
+                PortalSide::Room(id) if room.is_none_or(|prior| prior == id) => {
+                    room = Some(id);
+                    votes += 1;
                 }
-                match probe_point(point, rooms, budget)? {
-                    PortalSide::NoRoom => continue,
-                    PortalSide::Room(id) if room.is_none_or(|prior| prior == id) => {
-                        room = Some(id);
-                        votes += 1;
-                        break;
-                    }
-                    _ => return Ok(PortalSide::Ambiguous),
-                }
+                _ => return Ok(PortalSide::Ambiguous),
             }
         }
         Ok(match room {

@@ -135,6 +135,7 @@ pub(super) fn resolve<'c>(
         inputs.collect(
             scanned.jobs.iter().map(|job| (job.id, &job.ifc_type)),
             &scanned.spans.fills_rels,
+            &scanned.spans.void_rels,
             &mut scanned.decoder,
         );
         scanned.jobs.retain(|job| inputs.needs_mesh(job.id));

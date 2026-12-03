@@ -31,7 +31,10 @@ impl<'a> SpaceVolume<'a> {
             || mesh.indices.len() % 3 != 0
             || mesh.positions.iter().any(|value| !value.is_finite())
             || mesh.origin.iter().any(|value| !value.is_finite())
-            || mesh.indices.iter().any(|&index| index as usize >= mesh.positions.len() / 3)
+            || mesh
+                .indices
+                .iter()
+                .any(|&index| index as usize >= mesh.positions.len() / 3)
             || !is_watertight(mesh)
         {
             return None;
@@ -46,7 +49,9 @@ impl<'a> SpaceVolume<'a> {
                 high[axis] = high[axis].max(value);
             }
         }
-        (0..3).all(|axis| high[axis] > low[axis]).then_some(Self { mesh, low, high })
+        (0..3)
+            .all(|axis| high[axis] > low[axis])
+            .then_some(Self { mesh, low, high })
     }
 
     pub(crate) fn triangle_count(&self) -> usize {
@@ -67,7 +72,11 @@ impl<'a> SpaceVolume<'a> {
         }
 
         let mut membership = None;
-        for direction in [[1.0, 0.231, 0.371], [0.493, 1.0, -0.273], [-0.317, 0.617, 1.0]] {
+        for direction in [
+            [1.0, 0.231, 0.371],
+            [0.493, 1.0, -0.273],
+            [-0.317, 0.617, 1.0],
+        ] {
             match self.cast(point, Vector3::from(direction).normalize()) {
                 RayResult::Surface => return SpaceMembership::Indeterminate,
                 RayResult::Grazing => continue,

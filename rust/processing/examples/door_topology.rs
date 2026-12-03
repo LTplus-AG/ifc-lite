@@ -5,7 +5,9 @@
 use std::{env, fs, io};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let path = env::args_os().nth(1).ok_or("usage: door_topology MODEL.ifc")?;
+    let path = env::args_os()
+        .nth(1)
+        .ok_or("usage: door_topology MODEL.ifc")?;
     let content = fs::read(path)?;
     let report = ifc_lite_processing::door_topology::analyze_door_topology(&content, 50_000_000);
     serde_json::to_writer_pretty(io::stdout().lock(), &report)?;

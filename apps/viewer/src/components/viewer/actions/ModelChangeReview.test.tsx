@@ -48,13 +48,14 @@ test('the review card gates on Edit mode, applies approved rows once and undoes 
   assert.equal(button('Apply')?.textContent, 'Apply 2 changes');
 
   // #12340: the same review card must update at both publish lock edges.
-  const publishGate = Promise.withResolvers<void>();
+  let finishPublish!: () => void;
+  const publishGate = new Promise<void>((resolve) => { finishPublish = resolve; });
   let publish!: Promise<void>;
-  act(() => { publish = whileLayerPublishes(useViewerStore, () => publishGate.promise); });
+  act(() => { publish = whileLayerPublishes(useViewerStore, () => publishGate); });
   try {
     assert.equal(button('Apply')?.disabled, true, 'a pending publish blocks applying reviewed changes');
   } finally {
-    await act(async () => { publishGate.resolve(); await publish; });
+    await act(async () => { finishPublish(); await publish; });
   }
   assert.equal(button('Apply')?.disabled, false, 'applying becomes available when publishing settles');
 

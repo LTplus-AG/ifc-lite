@@ -33,15 +33,37 @@ export function mutationDenialKey(reason: MutationDenialReason) {
 
 // A layer publish recomposes the stack, a primary load that resets the scene and its pending edits.
 // An edit made meanwhile is in no layer, so edits wait until the publish settles (#12340).
-// The count is process-wide and kept off the store, which the recomposition resets; an empty
-// update tells subscribed edit controls (useMutationDenialReason) that it moved.
+// The count survives the viewer store reset during recomposition.
 let layerPublishes = 0;
+const layerPublishListeners = new Set<() => void>();
+
+export function isLayerPublishing(): boolean {
+  return layerPublishes > 0;
+}
+
+export function subscribeLayerPublish(listener: () => void): () => void {
+  layerPublishListeners.add(listener);
+  return () => { layerPublishListeners.delete(listener); };
+}
+
+function notifyLayerPublishListeners(): void {
+  for (const listener of layerPublishListeners) {
+    try { listener(); } catch (error) { console.error('[layers] a publish lock listener failed', error); }
+  }
+}
+
 export async function whileLayerPublishes<T>(store: { setState: (partial: Partial<ViewerState>) => void }, publish: () => Promise<T>): Promise<T> {
   layerPublishes++;
-  try { store.setState({}); return await publish(); } finally {
+  try {
+    store.setState({});
+    notifyLayerPublishListeners();
+    return await publish();
+  } finally {
     layerPublishes--;
-    // The publish has settled; a listener failing on the release must not replace its outcome.
+    // Zustand may stop notifying at a throwing subscriber. The dedicated
+    // listeners still run so edit controls can read the released lock.
     try { store.setState({}); } catch (error) { console.error('[layers] a store listener failed on the publish lock release', error); }
+    notifyLayerPublishListeners();
   }
 }
 
@@ -54,7 +76,7 @@ export function mutationPermission(
   // next, since turning on Edit mode would not unblock it either.
   if (!isFeatureEnabled('edit.model')) return { allowed: false, reason: 'switched-off' };
   if (areWorkflowModelsReadLocked()) return { allowed: false, reason: 'workflow-running' };
-  if (layerPublishes > 0) return { allowed: false, reason: 'layer-publishing' };
+  if (isLayerPublishing()) return { allowed: false, reason: 'layer-publishing' };
   if (!state.editEnabled) return { allowed: false, reason: 'edit-mode' };
   return dataMutationPermission(state, modelId);
 }
@@ -64,7 +86,7 @@ export function dataMutationPermission(state: MutationPermissionState, modelId?:
   // A host can switch editing off; then no path may write, in place or in the Model workspace.
   if (!isFeatureEnabled('edit.model')) return { allowed: false, reason: 'switched-off' };
   if (areWorkflowModelsReadLocked()) return { allowed: false, reason: 'workflow-running' };
-  if (layerPublishes > 0) return { allowed: false, reason: 'layer-publishing' };
+  if (isLayerPublishing()) return { allowed: false, reason: 'layer-publishing' };
   if (!state.canCollabEdit()) return { allowed: false, reason: 'collab-role' };
   // A server-loaded model gets its data model after registration, and the id range it owns grows
   // then (`extendModel`). An id authored before that would collide with a hydrated entity, so no

@@ -11,6 +11,7 @@ import { MutablePropertyView } from '@ifc-lite/mutations';
 import { IfcParser } from '@ifc-lite/parser';
 import { render, click, cleanup } from '@/test/render';
 import { useViewerStore } from '@/store';
+import { LiveViewerScope } from '@/store/live-scope';
 import { whileLayerPublishes } from '@/store/mutation-permission';
 import { fixtureModel } from '@/test/store-fixture';
 import { parseModelChangeBatch } from '@ifc-lite/ai/artifacts';
@@ -28,7 +29,7 @@ async function waitFor(check: () => boolean) {
   assert.ok(check());
 }
 
-test('the review card gates on Edit mode, applies approved rows once and undoes them from the receipt', async () => {
+test('the review card gates on Edit mode, applies approved rows once and undoes them from the receipt', async (t) => {
   await modelChangeLibrary.initialize();
   const bytes = new TextEncoder().encode(source);
   const data = await new IfcParser().parseColumnar(bytes.buffer.slice(0));
@@ -39,7 +40,14 @@ test('the review card gates on Edit mode, applies approved rows once and undoes 
   const batch = parseModelChangeBatch(JSON.stringify({ version: 1, kind: 'model.changes', title: 'Name the wall', changes: [
     { op: 'attribute.set', target: { globalId: W1 }, name: 'Name', expected: 'W1', value: 'Wall 1' },
     { op: 'property.set', target: { globalId: W1 }, pset: 'Pset_WallCommon', name: 'FireRating', expected: null, value: 'EI60' }] }));
-  const ui = render(<ModelChangeReview batch={batch} origin="test" />);
+  t.mock.method(console, 'error', () => {});
+  let throwOnRelease = false;
+  const observedReleaseFailure = new Error('publish release subscriber failed');
+  const unsubscribe = useViewerStore.subscribe(() => {
+    if (throwOnRelease) throw observedReleaseFailure;
+  });
+  t.after(unsubscribe);
+  const ui = render(<LiveViewerScope><ModelChangeReview batch={batch} origin="test" /></LiveViewerScope>);
   const button = (text: string) => [...ui.querySelectorAll('button')].find(b => b.textContent?.startsWith(text));
 
   assert.equal(button('Apply')?.disabled, true, 'nothing is applicable while edits are denied');
@@ -55,7 +63,12 @@ test('the review card gates on Edit mode, applies approved rows once and undoes 
   try {
     assert.equal(button('Apply')?.disabled, true, 'a pending publish blocks applying reviewed changes');
   } finally {
-    await act(async () => { finishPublish(); await publish; });
+    throwOnRelease = true;
+    try {
+      await act(async () => { finishPublish(); await publish; });
+    } finally {
+      throwOnRelease = false;
+    }
   }
   assert.equal(button('Apply')?.disabled, false, 'applying becomes available when publishing settles');
 

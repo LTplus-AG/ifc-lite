@@ -471,8 +471,9 @@ impl GeoRefExtractor {
         // (TS parity, #4695). A refused operation left `georef` untouched, so
         // it counts as no operation here.
         if !georef.has_georef() {
-            if let Some((georef, map_unit_resolved)) = Self::extract_from_pset(decoder, entity_types)? {
-                details.map_unit_resolved = map_unit_resolved;
+            if let Some((georef, pset_details)) = Self::extract_from_pset(decoder, entity_types)? {
+                details.map_unit_resolved = pset_details.map_unit_resolved;
+                details.well_known_text = pset_details.well_known_text.or(details.well_known_text);
                 return Ok(Some((georef, details)));
             }
             return Self::extract_from_site(decoder, entity_types)

@@ -20,7 +20,7 @@ use super::georef_operation::{
     apply_rigid_translation, plane_angle_label_to_degrees, project_plane_angle_unit_to_degrees, typed_measure,
     RigidTarget,
 };
-use super::{GeoRefExtractor, GeoRefSource, GeoReference};
+use super::{GeoRefExtractor, GeoRefSource, GeoReference, GeoReferenceDetails};
 use crate::decoder::EntityDecoder;
 use crate::error::Result;
 use crate::generated::IfcType;
@@ -62,8 +62,7 @@ const EPSET_PLACEMENT_FIELDS: [&str; 9] = [
 struct PsetCrs {
     /// `ePSet_GeographicCRS.AngleUnit`.
     angle_unit: Option<String>,
-    /// Whether `ePSet_ProjectedCRS.MapUnit` resolved; `None` when absent.
-    map_unit_resolved: Option<bool>,
+    details: GeoReferenceDetails,
 }
 
 /// The first property set of each georeferencing name, and the project.
@@ -84,7 +83,7 @@ impl GeoRefExtractor {
     pub(super) fn extract_from_pset(
         decoder: &mut EntityDecoder,
         entity_types: &[(u32, IfcType)],
-    ) -> Result<Option<(GeoReference, Option<bool>)>> {
+    ) -> Result<Option<(GeoReference, GeoReferenceDetails)>> {
         // The match is case-insensitive: the buildingSMART geo-referencing
         // guide spells these `ePSet_…` (capital S), but real authoring tools
         // (e.g. the `ifc-georeferencer` post-processor) write `ePset_…`
@@ -212,9 +211,7 @@ impl GeoRefExtractor {
         georef.source = placed.then_some(GeoRefSource::EPSetMapConversion);
 
         // The CRS set's Name wins, but an empty/whitespace-only name must
-        // not block the operation's TargetCRS label — the viewer gate
-        // requires a truthy CRS name, so leaving `crs_name = Some("")` would
-        // silently drop the model to the IfcSite/EPSG:4326 fallback.
+        // not block the operation's TargetCRS label.
         if georef.crs_name.as_ref().is_none_or(|name| name.trim().is_empty()) {
             georef.crs_name = props
                 .get("TargetCRS")
@@ -223,7 +220,7 @@ impl GeoRefExtractor {
         }
 
         georef.sanitize_transform();
-        Ok(georef.has_georef().then_some((georef, crs.map_unit_resolved)))
+        Ok(georef.has_georef().then_some((georef, crs.details)))
     }
 
     /// Parse an `ePSet_ProjectedCRS` or `ePSet_GeographicCRS` property set
@@ -271,11 +268,18 @@ impl GeoRefExtractor {
                     // explicit non-metre ePSet offsets to metres. An ePSet
                     // MapUnit is a label: resolved when the label table knows it.
                     georef.map_unit_scale = value.as_deref().and_then(crate::unit_labels::infer_map_unit_scale);
-                    out.map_unit_resolved = value.as_ref().map(|_| georef.map_unit_scale.is_some());
+                    out.details.map_unit_resolved = value.as_ref().map(|_| georef.map_unit_scale.is_some());
                     georef.map_unit = value;
                 }
                 _ => {}
             }
+        }
+        // The projected CRS set's own Name opts in, independently of TargetCRS.
+        if !geographic && georef.crs_name.as_deref().map(str::trim) == Some("WKT") {
+            out.details.well_known_text = georef.crs_description.as_deref()
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+                .map(str::to_owned);
         }
         out
     }

@@ -176,6 +176,36 @@ fn fixture() -> serde_json::Value {
 }
 
 #[test]
+fn epset_fallback_preserves_native_wkt_unless_the_pset_supplies_its_own() {
+    // #12421: the nameless native CRS contributes WKT while the ePSet
+    // supplies placement. An explicit ePSet definition takes precedence.
+    let doc = fixture();
+    let cases = doc["cases"].as_array().unwrap();
+    let native_wkt = r#"PROJCRS["Native"]"#;
+    for (name, expected_wkt) in [
+        ("ifc2x3_epsg_keeps_description_as_metadata", Some(native_wkt)),
+        ("ifc2x3_projected_crs_wkt_description", None),
+    ] {
+        let case = cases.iter().find(|case| case["name"] == name).unwrap();
+        let expected_wkt = expected_wkt.unwrap_or_else(|| case["expect"]["wellKnownText"].as_str().unwrap());
+        let native_entities = format!(
+            "DATA;\n#50=IFCPROJECTEDCRS('',$,$,$,$,$,$);\n#51=IFCWELLKNOWNTEXT('{native_wkt}',#50);\n"
+        );
+        let ifc = case["ifc"].as_str().unwrap()
+            .replace("IFC2X3", "IFC4X3_ADD2")
+            .replace("DATA;\n", &native_entities);
+        let (georef, details) = GeoRefExtractor::extract_with_details(
+            &mut EntityDecoder::new(&ifc),
+            &scan_entity_types(&ifc),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(georef.eastings, 50000.0, "{name}");
+        assert_eq!(details.well_known_text.as_deref(), Some(expected_wkt), "{name}");
+    }
+}
+
+#[test]
 fn rust_georef_matches_shared_vectors() {
     let doc = fixture();
     let cases = doc["cases"].as_array().expect("cases is an array");

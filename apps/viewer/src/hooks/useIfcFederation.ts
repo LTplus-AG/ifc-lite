@@ -11,7 +11,7 @@
  */
 
 import { assertWorkflowOwner, isNativeWorkflowBusy } from '@/lib/flow/run-session';
-import type { ModelLoadOptions, FederationAddModelOptions, CompositionOutcome } from './modelLoadOptions.js';
+import type { ModelLoadOptions, FederationAddModelOptions, CompositionOutcome, IfcxOverlayAddOptions } from './modelLoadOptions.js';
 import { commitRealignmentFrame } from '@/lib/model-placement/realignment-frame';
 import { useCallback, useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
@@ -217,7 +217,7 @@ export function useIfcFederation(
       options?.onError?.(message);
       if (isCurrent) {
         reportError(message, 'federated_add_failed',
-          options?.retryOperation ?? (() => { void addSource(source, options); }));
+          options?.retryOperation === undefined ? () => { void addSource(source, options); } : options.retryOperation);
         setLoading(false);
       }
       return null;
@@ -412,7 +412,7 @@ export function useIfcFederation(
    * Re-composes all layers including new overlays
    * Also handles adding overlays to a single IFCX file that wasn't loaded via federated loading
    */
-  const addIfcxOverlays = useCallback(async (files: File[]): Promise<CompositionOutcome> => {
+  const addIfcxOverlays = useCallback(async (files: File[], { offerRetry = true }: IfcxOverlayAddOptions = {}): Promise<CompositionOutcome> => {
     const currentStore = useViewerStore.getState().ifcDataStore as IfcxDataStore | null;
     const currentModels = useViewerStore.getState().models;
 
@@ -441,7 +441,7 @@ export function useIfcFederation(
       base = currentStore.source.withMaterialized((bytes) => asFile(bytes.slice(), modelName));
     } else {
       reportError('Cannot add overlays: no IFCX model loaded', 'ifcx_overlay_no_base',
-        retryComposition(() => addIfcxOverlays(files))); // a base model may load before a retry
+        offerRetry ? retryComposition(() => addIfcxOverlays(files)) : null); // a base model may load before a retry
       return 'failed';
     }
 
@@ -473,7 +473,7 @@ export function useIfcFederation(
     // Each run, Retry included, gets its own commit check and settles it.
     const recompose = async (): Promise<CompositionOutcome> => {
       const commit = commitGuard(), modelId = crypto.randomUUID();
-      await loadFile(base, { kind: 'primary', modelId }, { ifcxOverlays, beforePrimaryReset: commit.check, retryOperation: retryComposition(recompose) });
+      await loadFile(base, { kind: 'primary', modelId }, { ifcxOverlays, beforePrimaryReset: commit.check, retryOperation: offerRetry ? retryComposition(recompose) : null });
       commit.settle();
       return outcomeOf(modelId);
     };

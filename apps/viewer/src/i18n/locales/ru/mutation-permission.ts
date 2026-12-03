@@ -6,6 +6,7 @@ import type { Catalogue } from '../../registry';
 
 export const mutationPermissionRu = {
   "mutationPermission.workflowRunning": "Дождитесь завершения проверки рабочего процесса или захвата PDF, или отмените рабочий процесс",
+  "mutationPermission.layerPublishing": "Дождитесь завершения публикации слоя",
   "mutationPermission.editModeRequired": "Включите режим редактирования, чтобы изменить эту модель",
   "mutationPermission.roleRequired": "Для редактирования требуется доступ редактора в этой общей сессии",
   "mutationPermission.switchedOff": "Редактирование недоступно в этом средстве просмотра",

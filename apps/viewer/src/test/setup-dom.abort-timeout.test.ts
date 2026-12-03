@@ -13,6 +13,7 @@ import './setup-dom.js';
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { clearTimeout, setTimeout } from 'node:timers';
 import { fileURLToPath } from 'node:url';
 
 describe('setup-dom AbortSignal.timeout', () => {
@@ -20,7 +21,15 @@ describe('setup-dom AbortSignal.timeout', () => {
     const signal = AbortSignal.timeout(5);
     assert.ok(signal instanceof AbortSignal);
     assert.equal(signal.aborted, false);
-    await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }));
+    // The signal deliberately uses an unreferenced timer. A bounded observer
+    // keeps this test alive and turns a missing abort into an assertion failure.
+    await new Promise<void>((resolve, reject) => {
+      const deadline = setTimeout(() => reject(new Error('expected the timeout signal to abort')), 5_000);
+      signal.addEventListener('abort', () => {
+        clearTimeout(deadline);
+        resolve();
+      }, { once: true });
+    });
     assert.equal(signal.aborted, true);
     assert.equal((signal.reason as DOMException).name, 'TimeoutError');
   });

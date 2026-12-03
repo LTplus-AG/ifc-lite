@@ -42,7 +42,7 @@ async function stack() {
     layerStackEntry({ id: 'delta', name: 'fire.ifcx', file: delta, buffer: bytes(delta) })];
   // Composition bridge: the edited window resolves to entity 7 of the composed model.
   useViewerStore.setState({ ...fixtureModels({ ...fixtureModel('composed'), maxExpressId: 1000 } as never) });
-  useViewerStore.getState().setLayerStack(entries, new Map([[WINDOW, 7]]));
+  useViewerStore.getState().setLayerStack(entries, new Map([[WINDOW, 7]]), 'model');
   const diff = await computeLayerContribution(entries, 'delta');
   assert.ok(diff);
   useViewerStore.getState().setLayerStackDiff({ layerId: 'delta', diff });

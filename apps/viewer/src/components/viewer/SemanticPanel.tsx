@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useEffect, useMemo, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { useSemanticRecordFocus } from '@/lib/panels/evidence-focus';
 import { useTranslation } from '@/i18n';
 import { useViewerStore } from '@/store';
@@ -71,7 +72,7 @@ export function SemanticPanel({ validationExecutor }: { validationExecutor?: Val
       relayProvider: sourceInput.relayProvider, bearer: sourceInput.bearer });
   }
   useEffect(() => () => revokeEndpointGrant(), []);
-  useEffect(() => { setPlan(undefined); setRecordPage(0); }, [pilot.document, pilot.profile, pilot.revisions, pilot.strategy, pilot.uriConfig, scope]);
+  if (useChanged([pilot.document, pilot.profile, pilot.revisions, pilot.strategy, pilot.uriConfig, scope])) { setPlan(undefined); setRecordPage(0); }
   const models = useViewerStore(s => s.models);
   const mutationVersion = useViewerStore(s => s.mutationVersion);
   const selectedIds = useViewerStore(s => s.selectedEntityIds);

@@ -30,7 +30,7 @@ export function loadFailureReporter(
   /** The source to offer with an error report; absent when there are no bytes here (a processed model). */
   file: File | undefined,
   activity: { fail(message: string): string },
-  retryThisLoad: () => void,
+  retryThisLoad: (() => void) | null,
   onLoadError: ((message: string) => void) | undefined,
 ): LoadFailureReporter {
   return (message, code, retry = retryThisLoad) => {
@@ -71,6 +71,8 @@ export async function settleKernelRefusal(
  * a stale-deployment failure (reload-resume reopens it), a cancel (callers
  * read `loadError: 'cancelled'` to tell it from a failure) and a processed
  * model, which has no `sourceFile` and whose host start view reads the record.
+ * A composed IFCX load has no `sourceFile` either (#12217): its placeholder is
+ * matched by id, since its load did start from `file`.
  *
  * Call as the load starts: shards are counted from then, since a model id can
  * be reused and the shard registry remembers every id that ever had shards.
@@ -80,9 +82,9 @@ export function failedPlaceholderDiscard(modelId: string): (file: File | undefin
   return (file) => {
     const state = useViewerStore.getState();
     const model = state.models.get(modelId);
-    if (!file || model?.sourceFile !== file || model.loadState !== 'error') return;
+    if (!file || !model || (model.sourceFile ?? file) !== file || model.loadState !== 'error') return;
     if (model.geometryResult || model.ifcDataStore || instancedShardRevision(modelId) !== shardsAtStart) return;
-    if (model.loadError === 'cancelled' || isStaleDeploymentLoadFailure(file)) return;
+    if (model.loadError === 'cancelled' || (model.sourceFile && isStaleDeploymentLoadFailure(file))) return; // reload-resume reopens only a model with its own file
     state.removeModel(modelId);
   };
 }

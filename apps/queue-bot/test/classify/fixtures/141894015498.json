@@ -1,0 +1,17 @@
+{
+  "id": "141894015498",
+  "runId": 46431952182,
+  "date": "2026-11-30",
+  "queuePr": 12084,
+  "job": "Docs site build (mkdocs --strict)",
+  "failedStep": "Generate searchable public API reference",
+  "conclusion": "failure",
+  "logExcerpt": "> @ifc-lite/<email> build <repo>/packages/solar\n> pnpm exec tsc\n##[error]tsconfig.json(3,3): error TS5090: Non-relative paths are not allowed when 'baseUrl' is not set. Did you forget a leading './'?\n ELIFECYCLE  Command failed with exit code 2.\n##[group]@ifc-lite/regex-guard:build\ncache miss, executing e08310f3a817beba\n##[group]@ifc-lite/oauth-pkce:build\ncache miss, executing c341a294763d26d9\n##[group]@ifc-lite/plugin-api:build\ncache miss, executing fc45f9adb8148457\n##[group]@ifc-lite/wasm:build\ncache miss, executing 9a30f70a259ca0e4\n##[group]@ifc-lite/geodata-ch:build\ncache miss, executing 19b236dbd5bfec56\n##[group]@ifc-lite/oci:build\ncache miss, executing 8543da4b46cbba40\n##[group]@ifc-lite/tiles3d:build\ncache miss, executing abe003b04b664e29\n##[group]@ifc-lite/timing-ladder:build\n…\n@ifc-lite/solar#build:  ERROR  command (<repo>/packages/solar) <runner> run build exited (2)\n ERROR  run failed: command  exited (2)\n Tasks:    0 successful, 20 total\nCached:    0 cached, 20 total\n  Time:    1.708s\nFailed:    @ifc-lite/solar#build\nfile://<repo>/scripts/consumer/packed-packages.mjs:21\n  if (result.error || result.status !== 0) throw new Error(\n                                                 ^\nError: pnpm failed (2): See command output above\n    at run (file://<repo>/scripts/consumer/packed-packages.mjs:21:50)\n    at file://<repo>/scripts/docs/build-api-reference.mjs:22:3\n    at ModuleJob.run (node:internal/modules/esm/module_job:343:25)\n    at async onImport.tracePromise.__proto__ (node:internal/modules/esm/loader:681:26)\n    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:117:5) {\n  [cause]: undefined\n}\nNode.js v22.23.5\n ELIFECYCLE  Command failed with exit code 1.\n##[error]Process completed with exit code 1.",
+  "aggregate": {
+    "job": "Build + WASM + Rust + Node",
+    "failedStep": "Gate on dependencies"
+  },
+  "label": "pr",
+  "reason": "Docs build calls the same broken workspace build (pnpm exit 2).",
+  "evidence": "deterministic"
+}

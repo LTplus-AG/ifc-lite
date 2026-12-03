@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Ignore commit statuses: ifc-lite CLA is a commit status, so a head whose only green CLA is the status never becomes ready.",
+  "key": "apps/queue-bot/src/github/read-world-query.ts",
+  "mutation": "tests/evidence/queue-bot-check-status-context/behaviour.oracle.patch",
+  "test": "apps/queue-bot/test/runtime/check-sources.test.ts"
+}

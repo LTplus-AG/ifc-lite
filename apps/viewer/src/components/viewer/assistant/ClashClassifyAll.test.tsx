@@ -7,7 +7,7 @@ import { act, useState } from 'react';
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { summarizeClashes } from '@ifc-lite/clash';
-import { render, click, cleanup, waitFor } from '@/test/render';
+import { render, renderCommits, click, cleanup, waitFor } from '@/test/render';
 import { clashFindings, serveClassifier } from '@/test/clash-classifier-stub';
 import { useViewerStore } from '@/store';
 import type { ClassifyRunResult } from '@/lib/assistant/clash-classify-run';
@@ -148,4 +148,20 @@ test('C-10 replacing a review clears the previous classification error', async (
   assert.equal(ui.querySelectorAll('[role="alert"]').length, 1);
   act(() => replace());
   assert.equal(ui.querySelectorAll('[role="alert"]').length, 0);
+});
+
+// #12305: the reset was an effect, so the first commit after the change still showed the old consent.
+test('#12305 ClashClassifyAll clears the normalization consent on the first commit after the result or model changes', () => {
+  const clashes = clashFindings(10);
+  const result = { clashes, summary: summarizeClashes(clashes), rulesRun: [], settings: { tolerance: 0.002, excludeVoidsAndHosts: true } };
+  useViewerStore.setState({ clashResult: result, chatActiveModel: 'test/free-model' });
+  const node = (current: typeof result) => <ClashClassifyAll result={current} enabled onResult={() => {}} />;
+  const consent = (root: HTMLElement) => root.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked;
+  const ui = renderCommits(node(result), consent);
+  click(ui.container.querySelector('input[type="checkbox"]')!);
+  assert.equal(consent(ui.container), true);
+  assert.deepEqual(ui.rerender(node({ ...result })), [false], 'a replaced result');
+  click(ui.container.querySelector('input[type="checkbox"]')!);
+  assert.equal(consent(ui.container), true);
+  assert.deepEqual(ui.during(() => useViewerStore.setState({ chatActiveModel: 'test/other-free-model' })), [false], 'another chat model');
 });

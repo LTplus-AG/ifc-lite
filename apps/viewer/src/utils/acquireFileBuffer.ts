@@ -132,11 +132,13 @@ export async function __acquireFileBufferWithThreshold(
 /**
  * Reads `file` into an in-memory buffer. Streams chunks into a pre-sized
  * `SharedArrayBuffer` for files ≥ `STREAM_SAB_THRESHOLD` when SAB is
- * available, otherwise falls back to `await file.arrayBuffer()`.
+ * available and `allowShared`, otherwise falls back to `await file.arrayBuffer()`.
+ * Pass `allowShared: false` for JSON (IFCX): decoding a SAB-backed view
+ * needs a full-file scratch copy on top of the string (#647).
  */
-export async function acquireFileBuffer(file: File): Promise<AcquiredBuffer> {
+export async function acquireFileBuffer(file: File, allowShared = true): Promise<AcquiredBuffer> {
   // Lazy import keeps Node-based test runs out of the Vite `import.meta.env`
   // path that `ifcConfig` evaluates at module-load time.
   const { STREAM_SAB_THRESHOLD } = await import('./ifcConfig.js');
-  return __acquireFileBufferWithThreshold(file, STREAM_SAB_THRESHOLD);
+  return __acquireFileBufferWithThreshold(file, allowShared ? STREAM_SAB_THRESHOLD : Number.POSITIVE_INFINITY);
 }

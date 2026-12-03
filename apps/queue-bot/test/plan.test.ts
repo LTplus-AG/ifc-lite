@@ -1,0 +1,155 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import { describe, expect, it } from 'vitest';
+
+import { recordBuild, recordMerge, resumeQueue } from '../src/core/memory.js';
+import { plan, step } from '../src/core/plan.js';
+import type { Action, World } from '../src/core/world.js';
+import { PLAN_FIXTURES } from './fixtures/plan-transitions.js';
+import { MAIN, T0, greenRun, pr, sha, world } from './helpers.js';
+
+const MUTATING = new Set(['buildBatch', 'mergeEntry', 'rerunFailed', 'eject', 'deleteRef', 'pause', 'resume', 'startTrain', 'label']);
+
+describe('plan transition fixtures', () => {
+  it('has at least 40 fixtures with unique names', () => {
+    expect(PLAN_FIXTURES.length).toBeGreaterThanOrEqual(40);
+    expect(new Set(PLAN_FIXTURES.map((f) => f.name)).size).toBe(PLAN_FIXTURES.length);
+  });
+
+  for (const f of PLAN_FIXTURES) {
+    it(f.name, () => {
+      const w = f.world();
+      const before = structuredClone(w);
+      const { actions, memory } = step(w);
+      expect(w, 'step must not mutate its input').toEqual(before);
+      for (const want of f.includes ?? []) {
+        expect(actions.some((a) => matches(a, want)), `missing ${JSON.stringify(want)} in ${JSON.stringify(actions)}`).toBe(true);
+      }
+      for (const kind of f.excludes ?? []) {
+        expect(actions.filter((a) => a.kind === kind), `unexpected ${kind}`).toEqual([]);
+      }
+      f.memory?.(memory);
+      expect(plan(f.world())).toEqual(actions);
+    });
+  }
+
+  it('every mergeEntry in every fixture carries a non-empty expectTree', () => {
+    for (const f of PLAN_FIXTURES) {
+      for (const a of step(f.world()).actions) {
+        if (a.kind === 'mergeEntry') expect(a.expectTree, f.name).toMatch(/\S/);
+      }
+    }
+  });
+
+  it('report-only mode never emits a mutating action in any fixture', () => {
+    for (const f of PLAN_FIXTURES) {
+      const w = f.world();
+      w.switches = { ...w.switches, queueEnabled: false };
+      const leaked = step(w).actions.filter((a) => MUTATING.has(a.kind));
+      expect(leaked, f.name).toEqual([]);
+    }
+  });
+
+  it('with the kill switch on, no fixture relays an event or asks a decision', () => {
+    for (const f of PLAN_FIXTURES) {
+      const w = f.world();
+      w.switches = { ...w.switches, grokKill: 'on' };
+      const grok = step(w).actions.filter((a) => a.kind === 'emitEvent' || a.kind === 'requestDecision');
+      expect(grok, f.name).toEqual([]);
+    }
+  });
+
+  it('nothing merges or builds while the queue is safety-paused, in any fixture', () => {
+    for (const f of PLAN_FIXTURES) {
+      const w = f.world();
+      w.memory = { ...w.memory, pause: { ...w.memory.pause, safety: { kind: 'safety', cause: 'tree-mismatch', reason: 'test', since: T0 } } };
+      expect(step(w).actions.filter((a) => a.kind === 'mergeEntry' || a.kind === 'buildBatch'), f.name).toEqual([]);
+    }
+  });
+
+  it('nothing new is built while the queue is manually paused, in any fixture', () => {
+    for (const f of PLAN_FIXTURES) {
+      const w = f.world();
+      w.memory = { ...w.memory, pause: { ...w.memory.pause, manual: { kind: 'manual', source: 'command', reason: 'test', since: T0 } } };
+      expect(step(w).actions.filter((a) => a.kind === 'buildBatch'), f.name).toEqual([]);
+    }
+  });
+
+  it('a manual pause never changes whether a fixture merges, unless a safety pause holds', () => {
+    for (const f of PLAN_FIXTURES) {
+      const w = f.world();
+      if (w.memory.pause.safety) continue;
+      const merges = (x: World) => step(x).actions.filter((a) => a.kind === 'mergeEntry');
+      const paused = { ...w, memory: { ...w.memory, pause: { ...w.memory.pause, manual: { kind: 'manual' as const, source: 'command' as const, reason: 'test', since: T0 } } } };
+      expect(merges(paused), f.name).toEqual(merges(w));
+    }
+  });
+
+  it('stray-ref sweep leaves non-queue refs alone', () => {
+    const { actions } = step(world({ queueRefs: [{ name: 'feature/x', sha: sha('f') }] }));
+    expect(actions).toEqual([]);
+  });
+});
+
+/** Shallow-deep partial match, equivalent to toMatchObject for plain data. */
+function matches(actual: unknown, want: unknown): boolean {
+  if (want === null || typeof want !== 'object') return Object.is(actual, want);
+  // Vitest asymmetric matchers, e.g. `expect.stringContaining(...)` in a fixture.
+  const asym = want as { asymmetricMatch?: (v: unknown) => boolean };
+  if (typeof asym.asymmetricMatch === 'function') return asym.asymmetricMatch(actual);
+  if (Array.isArray(want)) {
+    return Array.isArray(actual) && actual.length === want.length && want.every((w, i) => matches(actual[i], w));
+  }
+  if (actual === null || typeof actual !== 'object') return false;
+  return Object.entries(want).every(([k, v]) => matches((actual as Record<string, unknown>)[k], v));
+}
+
+describe('plan scenarios across ticks', () => {
+  /** Runs one tick and carries the memory forward, as the Durable Object would. */
+  function tick(w: World): { actions: Action[]; next: (over: Partial<World>) => World } {
+    const { actions, memory } = step(w);
+    return { actions, next: (over) => ({ ...w, ...over, memory: over.memory ?? memory }) };
+  }
+
+  it('E-1: ready → admitted → built → tested → merged, and our own merge does not pause', () => {
+    const p1 = pr(1);
+    let t = tick(world({ prs: [p1] }));
+    expect(t.actions.map((a) => a.kind)).toContain('requestDecision');
+
+    t = tick(t.next({ now: T0 + 121_000 }));
+    const build = t.actions.find((a) => a.kind === 'buildBatch');
+    expect(build).toMatchObject({ base: MAIN, prs: [1] });
+
+    let w = t.next({ now: T0 + 130_000 });
+    w = { ...w, memory: recordBuild(w.memory, 'b-0001', { ok: true, refSha: sha('tip1'), trees: ['tree-1'] }, T0 + 130_000) };
+    t = tick({ ...w, runs: [greenRun(sha('tip1'))] });
+    const merge = t.actions.find((a) => a.kind === 'mergeEntry');
+    expect(merge).toEqual({ kind: 'mergeEntry', batchId: 'b-0001', pr: 1, headSha: p1.headSha, expectTree: 'tree-1' });
+
+    w = t.next({});
+    const after = recordMerge(w.memory, 'b-0001', 1, sha('main2'));
+    t = tick({ ...w, memory: after, prs: [], runs: [], base: { ref: 'main', sha: sha('main2'), tree: 'tree-1' }, queueRefs: [{ name: 'queue/main/b-0001', sha: sha('tip1') }] });
+    expect(t.actions).toEqual([{ kind: 'deleteRef', name: 'queue/main/b-0001' }]);
+  });
+
+  it('E-8: a manual resume keeps a base-move safety pause; the safety resume adopts main and rebuilds', () => {
+    const p1 = pr(1);
+    const t0 = step(world({ prs: [p1], memory: step(world({ prs: [p1], switches: { queueEnabled: true, grokKill: 'on' } })).memory }));
+    expect(t0.memory.batches).toHaveLength(1);
+    const built = recordBuild(t0.memory, 'b-0001', { ok: true, refSha: sha('tip1'), trees: ['tree-1'] }, T0);
+    const rogue = { ref: 'main' as const, sha: sha('rogue'), tree: 'tree-rogue' };
+    const paused = step(world({ base: rogue, prs: [p1], runs: [greenRun(sha('tip1'))], memory: built }));
+    expect(paused.actions.some((a) => a.kind === 'mergeEntry')).toBe(false);
+    expect(paused.memory.pause.safety?.cause).toBe('base-moved');
+
+    const manualOnly = step(world({ base: rogue, prs: [p1], memory: resumeQueue(paused.memory, { scope: 'manual' }) }));
+    expect(manualOnly.actions.filter((a) => a.kind === 'buildBatch' || a.kind === 'mergeEntry')).toEqual([]);
+    expect(manualOnly.memory.pause.safety?.cause).toBe('base-moved');
+
+    const resumed = step(world({ base: rogue, prs: [p1], memory: resumeQueue(paused.memory, { scope: 'safety', baseSha: rogue.sha }) }));
+    expect(resumed.actions).toContainEqual({ kind: 'deleteRef', name: 'queue/main/b-0001' });
+    expect(resumed.actions).toContainEqual(expect.objectContaining({ kind: 'buildBatch', base: rogue.sha, prs: [1] }));
+  });
+});

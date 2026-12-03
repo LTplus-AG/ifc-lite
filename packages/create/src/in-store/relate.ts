@@ -9,7 +9,8 @@
  * `RelatedObjects` at slot 4 and the relating side at slot 5.
  *
  * Assigning moves each object: it leaves every other relationship of the same
- * class (a relationship it empties is removed), then joins the relating
+ * class (a relationship it empties is removed, and with it a per-occurrence
+ * material usage no other relationship names), then joins the relating
  * entity's existing relationship, or a new one when there is none. Reading
  * the existing relationships is the resolver's job (`readRelatedLists`), so
  * this stays a pure write through the editor.
@@ -19,6 +20,9 @@ import type { StoreEditor } from '@ifc-lite/mutations';
 import type { ExistingRelatedList } from './cost.js';
 
 const RELATED_SLOT = 4;
+
+/** Material usages are per-occurrence records: `AssociatedTo` is `SET [1:?]`, so one nothing associates is invalid. */
+const PER_OCCURRENCE_MATERIALS = new Set(['IFCMATERIALLAYERSETUSAGE', 'IFCMATERIALPROFILESETUSAGE']);
 
 export interface OneToManyResult {
   /** The relationship the objects now belong to. */
@@ -49,13 +53,17 @@ export function relateOneToManyInStore(editor: StoreEditor, spec: OneToManySpec,
   const moving = new Set(ids);
   const target = spec.existing.find((rel) => rel.relatingId === spec.relatingId);
   const detachedRelIds: number[] = [];
+  const emptied = new Set<number>();
   for (const rel of spec.existing) {
     if (rel === target || !rel.relatedIds.some((id) => moving.has(id))) continue;
     detachedRelIds.push(rel.relId);
     const remaining = rel.relatedIds.filter((id) => !moving.has(id));
-    if (remaining.length === 0) editor.removeEntity(rel.relId);
-    else editor.setPositionalAttribute(rel.relId, RELATED_SLOT, remaining.map((id) => `#${id}`));
+    if (remaining.length === 0) {
+      editor.removeEntity(rel.relId);
+      emptied.add(rel.relId);
+    } else editor.setPositionalAttribute(rel.relId, RELATED_SLOT, remaining.map((id) => `#${id}`));
   }
+  if (spec.relType === 'IfcRelAssociatesMaterial') retireOrphanedUsages(editor, spec, emptied);
 
   if (target) {
     const merged = [...new Set([...target.relatedIds, ...ids])];
@@ -67,4 +75,17 @@ export function relateOneToManyInStore(editor: StoreEditor, spec: OneToManySpec,
   const attrs = spec.create(ids.map((id) => `#${id}`));
   const relId = editor.addEntity(spec.relType, attrs as Parameters<StoreEditor['addEntity']>[1]).expressId;
   return { relId, created: true, detachedRelIds };
+}
+
+/** Removes the per-occurrence material usages whose last relationship `emptied` just removed. */
+function retireOrphanedUsages(editor: StoreEditor, spec: OneToManySpec, emptied: ReadonlySet<number>): void {
+  const candidates = new Set<number>();
+  for (const rel of spec.existing) {
+    if (emptied.has(rel.relId) && rel.relatingId !== undefined && rel.relatingId !== spec.relatingId) candidates.add(rel.relatingId);
+  }
+  for (const id of candidates) {
+    if (!PER_OCCURRENCE_MATERIALS.has(editor.getEntityType(id)?.toUpperCase() ?? '')) continue;
+    if (spec.existing.some((rel) => rel.relatingId === id && !emptied.has(rel.relId))) continue;
+    editor.removeEntity(id);
+  }
 }

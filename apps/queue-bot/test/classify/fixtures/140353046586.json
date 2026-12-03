@@ -1,0 +1,17 @@
+{
+  "id": "140353046586",
+  "runId": 45952993488,
+  "date": "2026-11-27",
+  "queuePr": 11602,
+  "job": "Rust crate semver",
+  "failedStep": "Check crate semver against crates.io (registry only)",
+  "conclusion": "failure",
+  "logExcerpt": "##[group]Removing auth\nRemoving SSH command configuration\n[command]/usr/bin/git config --local --name-only --get-regexp core\\.sshCommand\n[command]/usr/bin/git submodule foreach --recursive sh -c \"git config --local --name-only --get-regexp 'core\\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :\"\nRemoving HTTP extra header\n[command]/usr/bin/git config --local --name-only --get-regexp http\\.https\\:\\/\\/github\\.com\\/\\.extraheader\n[command]/usr/bin/git submodule foreach --recursive sh -c \"git config --local --name-only --get-regexp 'http\\.https\\:\\/\\/github\\.com\\/\\.extraheader' && git config --local --unset-all 'http.https://git\nRemoving includeIf entries pointing to credentials config files\n[command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\\.gitdir:\nincludeif.gitdir:<repo>/.git.path\nincludeif.gitdir:<repo>/.git/worktrees/*.path\nincludeif.gitdir:/github/workspace/.git.path\nincludeif.gitdir:/github/workspace/.git/worktrees/*.path\n[command]/usr/bin/git config --local --get-all includeif.gitdir:<repo>/.git.path\n<runner>\n[command]/usr/bin/git config --local --unset includeif.gitdir:<repo>/.git.path \\/home\\/runner\\/work\\/_temp\\/git\\-credentials\\-5d691878\\-78aa\\-4e51\\-983e\\-9a94e0a6e87f\\.config\n[command]/usr/bin/git config --local --get-all includeif.gitdir:<repo>/.git/worktrees/*.path\n<runner>\n[command]/usr/bin/git config --local --unset includeif.gitdir:<repo>/.git/worktrees/*.path \\/home\\/runner\\/work\\/_temp\\/git\\-credentials\\-5d691878\\-78aa\\-4e51\\-983e\\-9a94e0a6e87f\\.config\n[command]/usr/bin/git config --local --get-all includeif.gitdir:/github/workspace/.git.path\n/github/runner_temp/git-credentials-5d691878-78aa-4e51-983e-9a94e0a6e87f.config\n[command]/usr/bin/git config --local --unset includeif.gitdir:/github/workspace/.git.path \\/github\\/runner_temp\\/git\\-credentials\\-5d691878\\-78aa\\-4e51\\-983e\\-9a94e0a6e87f\\.config\n[command]/usr/bin/git config --local --get-all includeif.gitdir:/github/workspace/.git/worktrees/*.path\n/github/runner_temp/git-credentials-5d691878-78aa-4e51-983e-9a94e0a6e87f.config\n[command]/usr/bin/git config --local --unset includeif.gitdir:/github/workspace/.git/worktrees/*.path \\/github\\/runner_temp\\/git\\-credentials\\-5d691878\\-78aa\\-4e51\\-983e\\-9a94e0a6e87f\\.config\n[command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url\nRemoving credentials config '<runner>'\n##[group]Run set +e\nset +e\nnode scripts/check-rust-semver-registry.mjs\nstatus=$?\nset -e\nif [ \"$status\" -eq 3 ]; then exit 0; fi\nexit \"$status\"\nshell: /usr/bin/bash -e {0}\n❌ REGISTRY_LOOKUP_FAILED: ifc-lite-core: crates.io returned 429 for https://crates.io/api/v1/crates/ifc-lite-core\n##[error]Process completed with exit code 2.",
+  "aggregate": {
+    "job": "Build + WASM + Rust + Node",
+    "failedStep": "Gate on dependencies"
+  },
+  "label": "infra",
+  "reason": "crates.io answered 429 to the semver registry lookup (REGISTRY_LOOKUP_FAILED); not the PR's code.",
+  "evidence": "registry rate limit"
+}

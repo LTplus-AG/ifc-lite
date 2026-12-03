@@ -45,6 +45,8 @@ function georeference(value: unknown): boolean {
     const conversion = value.mapConversion;
     if (!record(conversion) || !['id', 'sourceCRS', 'targetCRS', 'eastings', 'northings', 'orthogonalHeight'].every(key => finite(conversion[key]))) return false;
     if (!optionalNumbers(conversion, ['xAxisAbscissa', 'xAxisOrdinate', 'scale', 'factorX', 'factorY', 'factorZ'])) return false;
+    // A rigid operation is refused whatever carries it: an ePSet_RigidOperation reports the ePSet source (#12262).
+    if (conversion.operation !== undefined) return false;
   }
   if (value.projectedCRS !== undefined) {
     const crs = value.projectedCRS;

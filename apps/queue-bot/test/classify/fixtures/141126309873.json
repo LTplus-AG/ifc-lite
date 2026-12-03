@@ -1,0 +1,17 @@
+{
+  "id": "141126309873",
+  "runId": 46191177021,
+  "date": "2026-11-28",
+  "queuePr": 11830,
+  "job": "Viewer tests (shard 4)",
+  "failedStep": "Retry the failed viewer test files once",
+  "conclusion": "failure",
+  "logExcerpt": "##[group]Run node scripts/ci-shard-retry.mjs viewer\nnode scripts/ci-shard-retry.mjs viewer\nshell: /usr/bin/bash -e {0}\n## Shard retry (`CI_SHARD_RETRY=on`): viewer shard 4\nThe first attempt failed. Not retried: the first attempt lists 0 failure(s) but its summary counts 1.\nThe job fails.\n##[error]Process completed with exit code 1.\n##[group]Run actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9\nWith the provided path, there will be 1 file uploaded\nArtifact name is valid!\nRoot directory input is valid!\n##[warning]Retention days cannot be greater than the maximum allowed retention set within the repository. Using 7 instead.\nUploading artifact: shard-retry-viewer-4.zip\nBeginning upload of artifact content to blob storage\nUploaded bytes 295\nFinished uploading artifact content to blob storage!\nSHA256 digest of uploaded artifact is d09ffa63475c009cdfc969ae9b4ad689b44da87b20ea9f1d1bdae1d65ef4833d\nFinalizing artifact upload\nArtifact shard-retry-viewer-4 successfully finalized. Artifact ID 15283066047\nArtifact shard-retry-viewer-4 has been successfully uploaded! Final size is 295 bytes. Artifact ID is 15283066047\nArtifact download URL: https://github.com/LTplus-AG/ifc-lite/actions/runs/46191177021/artifacts/15283066047\n##[group]Run echo \"::error::The first attempt failed and the retry did not pass (retry step: failure).\"\necho \"::error::The first attempt failed and the retry did not pass (retry step: failure).\"\nexit 1\nshell: /usr/bin/bash -e {0}\n##[error]The first attempt failed and the retry did not pass (retry step: failure).\n##[error]Process completed with exit code 1.",
+  "aggregate": {
+    "job": "Build + WASM + Rust + Node",
+    "failedStep": "Gate on dependencies"
+  },
+  "label": "pr",
+  "reason": "Test files failed in the first attempt and again in the retry; deterministic assertion in viewer code.",
+  "evidence": "failed after retry"
+}

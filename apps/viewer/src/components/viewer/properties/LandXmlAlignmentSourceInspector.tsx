@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useEffect, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import type { LandXmlSourceModel, LandXmlSourceRecord, LandXmlSourceRef, LandXmlSuperelevation } from '@/hooks/ingest/landXmlSemantics';
 import type { LandXmlAlignmentInspectionResult, LandXmlAlignmentProbeResult } from '@/hooks/ingest/landXmlAlignmentWasm';
 import { probeLandXmlAlignmentInWorker } from '@/hooks/ingest/landXmlProbe';
@@ -83,7 +84,7 @@ export function LandXmlAlignmentSourceInspector({ modelId, sourceFile, record, o
   const [error, setError] = useState<string | null>(null);
   const alignment = record.alignment;
 
-  useEffect(() => { setNavigationPage(0); setSuperelevationPage(0); }, [modelId, alignment.sourceId]);
+  if (useChanged([modelId, alignment.sourceId])) { setNavigationPage(0); setSuperelevationPage(0); }
   useEffect(() => {
     if (!sourceFile) { setProbe(null); setInspection(null); return; }
     let active = true;

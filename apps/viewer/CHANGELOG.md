@@ -1,5 +1,107 @@
 # @ifc-lite/viewer
 
+## 7.6.1
+
+### Patch Changes
+
+- [#12295](https://github.com/LTplus-AG/ifc-lite/pull/12295) [`aa3e7d9`](https://github.com/LTplus-AG/ifc-lite/commit/aa3e7d9aecfd08eff2068f0118c4f1fbcb5a711b) Thanks [@louistrue](https://github.com/louistrue)! - Georeferencing now reads the IFC4X3 coordinate operations carried as property sets in IFC2x3 and IFC4 files: `ePset_MapConversionScaled`, `ePset_RigidOperation` and `ePset_GeographicCRS` (any casing), with the entity attribute names as property names. They are read after the IFC4 entities, where `ePset_MapConversion` already was.
+  
+  - `ePset_MapConversionScaled` places the model like `IfcMapConversionScaled`, FactorX/Y/Z included. Beside an `ePset_MapConversion` it supplies the factors, and `ePset_MapConversion` wins where both name a property.
+  - `ePset_RigidOperation` (FirstCoordinate, SecondCoordinate, Height) is a pure translation, like `IfcRigidOperation`. It is refused in the same cases: mixed or untyped coordinates, plane angles without a geographic CRS, lengths against one, or an angle unit that cannot be resolved. The viewer shows it read-only.
+  - `ePset_GeographicCRS` declares a lon/lat CRS. Plane-angle coordinates use its `AngleUnit` label (DEGREE, RADIAN, GRAD), else the project's plane-angle unit.
+  
+  All three report the `ePSetMapConversion` source, so their offsets are read in the project length unit as before. FactorX/Y/Z are now also read from an `ePset_MapConversion` that carries them, and refuse the placement when out of range, like its other members.
+  
+  An `ePset_RigidOperation` is treated like an `IfcRigidOperation` downstream: the SDK's `bim.georef.get()` reports it as `RigidOperation` and `update` refuses it, georef-check labels it (and an `ePset_GeographicCRS`) as the rigid operation and geographic CRS it carries, and `ifc-lite site-context` refuses it as no map conversion. `bim.georef` counts the three new sets as convention sets when the reader uses them: `update` refuses while one is present (it does not edit them), and `remove` and `set` with `replace` delete every convention copy and list it. While one is present, a property edit makes `get()` report the file's own reading as `untrusted`, with a map unit no write carries. A set the reader ignores (an `ePset_GeographicCRS` beside an `ePset_ProjectedCRS`) neither georeferences the model nor blocks a write.
+  
+  A normalized merge (`unitReconciliation: 'normalize'`) keeps an `ePset_RigidOperation` model where it was: its coordinates stay as written when the CRS set names a MapUnit, and are rescaled as project lengths otherwise.
+- Updated dependencies [[`141b44e`](https://github.com/LTplus-AG/ifc-lite/commit/141b44e8f10dd84c0f07c04266c640c6f4d3b1a3), [`0668e66`](https://github.com/LTplus-AG/ifc-lite/commit/0668e66165a5913d6e321b5c56d8905814645f6e), [`aa3e7d9`](https://github.com/LTplus-AG/ifc-lite/commit/aa3e7d9aecfd08eff2068f0118c4f1fbcb5a711b)]:
+  - @ifc-lite/wasm@14.3.0
+  - @ifc-lite/parser@11.4.0
+  - @ifc-lite/sdk@11.0.2
+  - @ifc-lite/export@7.1.1
+  - @ifc-lite/diff@0.13.10
+  - @ifc-lite/ids@4.0.7
+  - @ifc-lite/ids-authoring@0.3.15
+  - @ifc-lite/rules@0.8.11
+  - @ifc-lite/ids-agent@0.3.10
+  - @ifc-lite/lists@3.3.10
+
+## 7.6.0
+
+### Minor Changes
+
+- [#12040](https://github.com/LTplus-AG/ifc-lite/pull/12040) [`20b5b7f`](https://github.com/LTplus-AG/ifc-lite/commit/20b5b7f37115f3ad6cff6c4f142721034584f088) Thanks [@louistrue](https://github.com/louistrue)! - The viewer takes on the IFClite visual system from `@ifc-lite/brand`: paper and ink neutrals with a true dark theme, self-hosted Archivo and Fragment Mono, square corners without shadows, solid ink as the primary action and a 2 px ink focus ring. Status roles in the chrome read as ink (fill and words) rather than red, amber or green. The IFClite mark and wordmark sit at the start of the ribbon and on the start screen, and the favicon, touch icon and manifest icons are the package's renders.
+  
+  One theme setting in the brand's shape: System, Light or Dark, stored under `ifclite-theme` (the key every IFClite site uses; storage is per origin) and chosen from the header's theme menu or Settings → General. The previous `ifc-lite-theme` value is migrated once. The hidden colorful theme is retired (a stored colorful choice opens in light), and the `preferences.theme` operation takes `system`, `light` or `dark`.
+
+- [#12253](https://github.com/LTplus-AG/ifc-lite/pull/12253) [`37ed357`](https://github.com/LTplus-AG/ifc-lite/commit/37ed357abdccafaa9c410bd95c6c2cf3b69499a1) Thanks [@louistrue](https://github.com/louistrue)! - Walk mode can start from a spot you pick ([#12224](https://github.com/LTplus-AG/ifc-lite/issues/12224)). "Walk from point" on the Home ribbon (or the command palette) arms a pick: orbit to the spot, click it, and Walk starts there at eye height, facing the way you looked at it. A click on a wall stands you on the floor in front of it; a miss cancels. Walk still starts from the current view as before.
+  
+  C now crouches as well as Z. While floating (collision off), Shift goes up like Space; while walking it still runs. The walk HUD shows the keys for the current mode.
+
+### Patch Changes
+
+- [#12203](https://github.com/LTplus-AG/ifc-lite/pull/12203) [`e6d073b`](https://github.com/LTplus-AG/ifc-lite/commit/e6d073bb4ba6130bba0d0475ba4f1284506cf314) Thanks [@louistrue](https://github.com/louistrue)! - A blank user ('' or whitespace only) is no longer treated as a person. The library functions treat one as absent and never throw for it; the app boundaries (CLI flags, MCP tool inputs, viewer operations) refuse it with a clear error.
+  
+  - `@ifc-lite/mcp`: `MCPServer` drops a blank `AuthScope.user`, so the caller is anonymous. Remote BCF publication refuses it (`PERMISSION_DENIED`) instead of opening a journal for it, it no longer matches a blank reviewer entry (its reviews are unowned, like any caller without a user), and layer provenance records `mcp-agent` instead of the blank name. `request_review` refuses a blank reviewer, and the BCF tools refuse a blank `author` / `modified_by` (`INVALID_INPUT`).
+  - `@ifc-lite/bcf`: `createBCFTopic`, `createBCFComment` and `updateTopicStatus` record the default author `ifc-lite` when given a blank one, and `createBCFFromIDSReport` uses its default author; none of them throw. New export `namesAuthor(author)` is that rule, for callers that want to refuse a blank author themselves. Reading an archive is unchanged: a BCF 2.1 file's own blank author is still kept as written.
+  - `@ifc-lite/ifcx`: `createProvenanceManifest` records a blank `author.principal` as `unknown` instead of keeping the blank name (an empty one used to throw). Stored manifests are not rewritten.
+  - `@ifc-lite/cli`: `bcf create` and `bcf add-comment` exit with a usage error on a blank `--author`, and `layer publish`, `merge`, `revert` and `rebase` on a blank `--principal`. `layer rebase` of a layer whose stored principal is blank authors the result as `--principal` (or the default principal) instead of keeping the blank name, and the default principal skips a blank `USER`/`USERNAME`.
+  - `@ifc-lite/viewer`: the `bcf.author` operation and the MCP playground's BCF tools refuse a blank author, Flow publish treats a stored blank layer author as absent, a blank author saved earlier falls back to the default, and a layer review exported with a blank topic author is written as `anonymous`.
+  - `@ifc-lite/collab`, `@ifc-lite/merge`: a published, merge or revert layer's header `author` now comes from its manifest, so a blank principal reads `unknown` in both.
+
+- [#12266](https://github.com/LTplus-AG/ifc-lite/pull/12266) [`5ec39ba`](https://github.com/LTplus-AG/ifc-lite/commit/5ec39ba25f42c018bc267ee0a409004bc0f100fe) Thanks [@petruconduraru](https://github.com/petruconduraru)! - Reopening a saved federation setup no longer reviews or applies the wrong setup when the files finish reading out of order. A setup file or a set of model files still being read when another setup is picked is dropped, so its slots can no longer appear in the review of, or be restored with the tags of, the setup that replaced it.
+
+- [#12190](https://github.com/LTplus-AG/ifc-lite/pull/12190) [`8269d6c`](https://github.com/LTplus-AG/ifc-lite/commit/8269d6c685c90ab27c7b06ba25197360e2d75403) Thanks [@louistrue](https://github.com/louistrue)! - A glTF Gaussian capture compressed with `KHR_gaussian_splatting_compression_spz_2`, the name CesiumJS, luma.gl and LichtFeld Studio write, is now refused as SPZ compression before decoding. The check knew only `KHR_gaussian_splatting_compression_spz`, so such a file was refused as an unsupported required extension or, when not listed as required, admitted and then failed with "Degenerate Gaussian rotation".
+
+- [#12243](https://github.com/LTplus-AG/ifc-lite/pull/12243) [`022bc27`](https://github.com/LTplus-AG/ifc-lite/commit/022bc27cdf9d1085c6378fe57118ea8146212a3b) Thanks [@petruconduraru](https://github.com/petruconduraru)! - Opening a checklist file in Manual validation no longer lets a slow earlier pick replace a checklist chosen after it. A file still being read when another file, a recent entry, a library entry, "New checklist" or "Close" is chosen is dropped, so it can no longer swap the open checklist, add itself to Recent or leave its error behind.
+
+- [#12242](https://github.com/LTplus-AG/ifc-lite/pull/12242) [`f15630c`](https://github.com/LTplus-AG/ifc-lite/commit/f15630c5b0bc54cc52b56c72f674961331a266a9) Thanks [@petruconduraru](https://github.com/petruconduraru)! - The layer merge panel no longer shows a merge preview against a different candidate or target than the one it was computed for. A preview still in flight when the candidate or target selection changed used to land afterwards: its conflicts, required checks and error were shown for the new pair, and Execute could run its resolutions there. Such an answer is now dropped, and it can no longer clear the busy state of a newer preview. A merge already requested still reports its result and refreshes the lists when the selection changed meanwhile, but its outcome is no longer shown against the new pair.
+
+- [#12284](https://github.com/LTplus-AG/ifc-lite/pull/12284) [`37b1b19`](https://github.com/LTplus-AG/ifc-lite/commit/37b1b19008d5d8bc7c5d9b960278f685610705f1) Thanks [@louistrue](https://github.com/louistrue)! - `@ifc-lite/data` now exports the one way to yield to the event loop:
+  `yieldForPaint()` (a `setTimeout(0)` timer while the tab is visible or there
+  is no document, `yieldToTask` while hidden), `yieldToEventLoop()`
+  (`scheduler.yield()` where available, else a MessageChannel task or the
+  fallback passed in), `yieldToTask()` (a MessageChannel task
+  that lets queued React renders run first) and `yieldToTimer()` (a plain
+  `setTimeout(0)`, for steps that must run after a queued timer). The local
+  copies and inline `setTimeout(0)` yields across these packages now call them.
+  
+  Yields that used `setTimeout(0)` and now call `yieldForPaint` behave as before
+  in a visible tab, in Node and in workers, but no longer slow to one yield per
+  second in a hidden tab. The clash kernel and the viewer's model-open check keep
+  a plain timer (`yieldToTimer`) because they depend on timer order, so their
+  hidden-tab pace is unchanged. The native geometry stream and
+  `buildSpatialIndexAsync` keep their exact previous yields (the stream still
+  falls back to a timer where `scheduler.yield` is missing, as in WebKit Tauri
+  shells). The native Tauri bridge no longer leaks a MessagePort per yield.
+  `@ifc-lite/rules`' `yieldToEventLoop` export is now a re-export of the shared
+  helper; in Node it uses a MessageChannel instead of `setImmediate`.
+- Updated dependencies [[`501e0b5`](https://github.com/LTplus-AG/ifc-lite/commit/501e0b5589a73a4959063da2fabc1fedbb0a44e8), [`e6d073b`](https://github.com/LTplus-AG/ifc-lite/commit/e6d073bb4ba6130bba0d0475ba4f1284506cf314), [`1266f4d`](https://github.com/LTplus-AG/ifc-lite/commit/1266f4dbd392ba7a5f374d3ae6d2c82497fe37a6), [`f961878`](https://github.com/LTplus-AG/ifc-lite/commit/f96187893032cea9f8dd5ff9e4d05d64f742dae8), [`8fc9e9f`](https://github.com/LTplus-AG/ifc-lite/commit/8fc9e9ff3efeb1a5aa2f4929211afadeeaa9ba71), [`587149c`](https://github.com/LTplus-AG/ifc-lite/commit/587149c4c155dfdad56a14fa4798e2a001bf0b41), [`dc1dafb`](https://github.com/LTplus-AG/ifc-lite/commit/dc1dafbba863b4f4894645741c4e78b44a6b7baf), [`1080897`](https://github.com/LTplus-AG/ifc-lite/commit/10808974b893aa570c5934b9fb445ac279a8eb0c), [`37b1b19`](https://github.com/LTplus-AG/ifc-lite/commit/37b1b19008d5d8bc7c5d9b960278f685610705f1), [`f69ef87`](https://github.com/LTplus-AG/ifc-lite/commit/f69ef87384d482bf19de0e80693491cec7151d44), [`8dc74db`](https://github.com/LTplus-AG/ifc-lite/commit/8dc74db949f8f0f499a5624caa7104e856daa763), [`1f1c5fe`](https://github.com/LTplus-AG/ifc-lite/commit/1f1c5fe54cb1456d2c82e221185182ad2bb353ea), [`049e59f`](https://github.com/LTplus-AG/ifc-lite/commit/049e59f01dfbba85e56e0f52dcc9ae009e4ad6c6), [`f87680d`](https://github.com/LTplus-AG/ifc-lite/commit/f87680dd8d2b8784811bdf532a525232d8de9895), [`8a195ae`](https://github.com/LTplus-AG/ifc-lite/commit/8a195ae3c5839a8ed7aec300fe168032c8088488)]:
+  - @ifc-lite/export@7.1.0
+  - @ifc-lite/bcf@6.2.0
+  - @ifc-lite/ifcx@4.7.2
+  - @ifc-lite/mcp@0.36.0
+  - @ifc-lite/collab@0.11.1
+  - @ifc-lite/merge@0.5.1
+  - @ifc-lite/geometry@9.1.0
+  - @ifc-lite/wasm@14.2.0
+  - @ifc-lite/data@7.2.0
+  - @ifc-lite/parser@11.3.0
+  - @ifc-lite/rules@0.8.10
+  - @ifc-lite/ids@4.0.6
+  - @ifc-lite/clash@3.2.2
+  - @ifc-lite/renderer@8.0.1
+  - @ifc-lite/spatial@1.16.1
+  - @ifc-lite/drawing-2d@5.3.1
+  - @ifc-lite/cache@3.8.3
+  - @ifc-lite/mutations@4.2.1
+  - @ifc-lite/sdk@11.0.1
+  - @ifc-lite/diff@0.13.9
+  - @ifc-lite/ids-agent@0.3.9
+  - @ifc-lite/ids-authoring@0.3.14
+  - @ifc-lite/lists@3.3.9
+
 ## 7.5.0
 
 ### Minor Changes

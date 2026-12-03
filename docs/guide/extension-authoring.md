@@ -234,6 +234,12 @@ async function run(ctx) {
 
 The `ctx.bim` API mirrors the `@ifc-lite/sdk` surface. Run `ifc-lite schema` (no args) to dump the full API tree.
 
+Viewer commands can call `await ctx.bim.network.fetch(url, options)` when the
+user granted `network.fetch:<host>`. Use an HTTPS URL for a granted host.
+The response contains `status`, `headers`, `body`, and `truncated`.
+Requests omit browser session credentials, follow the page's CORS rules,
+and reject redirects.
+
 ### What's NOT available
 
 - `globalThis`, `window`, `document`, `navigator`

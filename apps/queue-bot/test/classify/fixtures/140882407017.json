@@ -1,0 +1,17 @@
+{
+  "id": "140882407017",
+  "runId": 46112691739,
+  "date": "2026-11-28",
+  "queuePr": 11490,
+  "job": "Viewer tests (shard 3)",
+  "failedStep": "Retry the failed viewer test files once",
+  "conclusion": "failure",
+  "logExcerpt": "# [Model] Discarded kept edits of model m2: its new entities from \\#2001 overlap the loaded source, which ends at \\#9992\n# Subtest: \\#5898 filter suggestions follow the Bulk model picker rather than the active model\nnot ok 2 - \\#5898 filter suggestions follow the Bulk model picker rather than the active model\n  ---\n  duration_ms: 19.127865\n  type: 'test'\n  location: '<repo>/apps/viewer/src/hooks/useFilterRuleOptions.effective.test.tsx:1:2083'\n  failureType: 'testCodeFailure'\n  error: |-\n    The input did not match the regular expression /IfcBuildingElementProxy/. Input:\n    'IfcArbitraryClosedProfileDef,IfcAxis2Placement2D,IfcAxis2Placement3D,IfcBuilding,IfcBuildingStorey,IfcCartesianPoint,IfcCartesianPointList2D,IfcCartesianPointList3D,IfcCartesianTransformationOper\n  code: 'ERR_ASSERTION'\n  name: 'AssertionError'\n  expected:\n  actual: 'IfcArbitraryClosedProfileDef,IfcAxis2Placement2D,IfcAxis2Placement3D,IfcBuilding,IfcBuildingStorey,IfcCartesianPoint,IfcCartesianPointList2D,IfcCartesianPointList3D,IfcCartesianTransformati\n  operator: 'match'\n  stack: |-\n    TestContext.<anonymous> (<repo>/apps/viewer/src/hooks/useFilterRuleOptions.effective.test.tsx:82:12)\n    async Test.run (node:internal/test_runner/test:1054:7)\n…\n  ...\n1..2\n# tests 2\n# suites 0\n# pass 1\n# fail 1\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 3444.423459\n<repo>/apps/viewer:\n ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL  @ifc-lite/<email> test: `c=1; case \"${VIEWER_TEST_CONCURRENCY:-}\" in 2) c=2;; esac; files=$(find src -type f \\( -name '*.test.ts' -o -name '*.test.tsx' \\) | sort |\nExit status 1\n## Shard retry (`CI_SHARD_RETRY=on`): viewer shard 3\nThe first attempt failed. Retried once: **failed** (src/hooks/useFilterRuleOptions.effective.test.tsx: the retry exited 1).\n| Failed on the first attempt | File |\n| --- | --- |\n| #5898 filter suggestions follow the Bulk model picker rather than the active model | `src/hooks/useFilterRuleOptions.effective.test.tsx` |\nThe job fails.\n##[error]Process completed with exit code 1.",
+  "aggregate": {
+    "job": "Build + WASM + Rust + Node",
+    "failedStep": "Gate on dependencies"
+  },
+  "label": "pr",
+  "reason": "Test files failed in the first attempt and again in the retry; deterministic assertion in viewer code.",
+  "evidence": "failed after retry"
+}

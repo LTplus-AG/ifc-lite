@@ -116,5 +116,6 @@ export const flowPanelIt = {
   'flowPanel.publish.reason.noWrites': 'L’ultima esecuzione non ha scritto nulla da pubblicare',
   'flowPanel.publish.reason.nothingPending': 'Le modifiche di questa esecuzione non sono più in sospeso: sono già state pubblicate o annullate. Esegui di nuovo il grafo per pubblicare.',
   'flowPanel.publish.keptPending': 'Il layer è stato pubblicato, ma durante il caricamento è stata apportata un’altra modifica, quindi non è stato cancellato nulla. Annulla tu stesso le modifiche di questa esecuzione, altrimenti verranno applicate due volte.',
+  'flowPanel.publish.notLoaded': 'Il layer è stato pubblicato su «{ref}» ma non è stato caricato. Le modifiche di questa esecuzione ancora in sospeso sono già incluse; pubblicandole di nuovo si aggiunge un secondo layer.',
   'flowPanel.publish.reason.otherEdits': 'Ci sono altre modifiche in sospeso al di fuori di questa esecuzione. Pubblicale o annullale prima dal pannello Layer: Pubblica qui acquisisce solo ciò che il grafo ha scritto e altrimenti le scarterebbe.',
 } satisfies Catalogue;

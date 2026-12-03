@@ -64,11 +64,14 @@ export function logRef(store: LayerStore, refName: string): LogEntry[] {
   const entries: LogEntry[] = [];
   for (let i = ids.length - 1; i >= 0; i--) {
     const id = ids[i];
-    const manifest = getProvenance(loadLayer(store, id));
+    // A layer from another tool carries an unvalidated manifest: it may be null, lack an author,
+    // or store a principal that is blank or not a string, and none of those names anyone (#12203).
+    const manifest = getProvenance(loadLayer(store, id)) ?? undefined;
     const entry: LogEntry = { id, shortId: shortId(id), hasManifest: manifest !== undefined };
     if (manifest) {
-      entry.authorKind = manifest.author.kind;
-      entry.principal = manifest.author.principal;
+      const principal: unknown = manifest.author?.principal;
+      entry.authorKind = manifest.author?.kind;
+      entry.principal = typeof principal === 'string' && principal.trim() ? principal : undefined;
       entry.created = manifest.created;
       entry.intent = manifest.intent;
     }
@@ -96,9 +99,8 @@ export async function layerLogCommand(args: string[]): Promise<void> {
       process.stdout.write(`${entry.shortId}  (no manifest)\n`);
       continue;
     }
-    process.stdout.write(
-      `${entry.shortId}  ${entry.authorKind}:${entry.principal}  ${entry.created}  ${entry.intent}\n`
-    );
+    const author = [entry.authorKind, entry.principal ?? 'unknown'].filter(Boolean).join(':');
+    process.stdout.write(`${entry.shortId}  ${author}  ${entry.created ?? '-'}  ${entry.intent ?? '-'}\n`);
   }
 }
 

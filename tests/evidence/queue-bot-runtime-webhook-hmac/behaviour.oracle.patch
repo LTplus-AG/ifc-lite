@@ -1,0 +1,13 @@
+diff --git b/apps/queue-bot/src/runtime/auth.ts a/apps/queue-bot/src/runtime/auth.ts
+index b7ada1247f..deeab4f694 100644
+--- b/apps/queue-bot/src/runtime/auth.ts
++++ a/apps/queue-bot/src/runtime/auth.ts
+@@ -35,7 +35,7 @@ export async function verifyWebhookSignature(secret: string | undefined, body: U
+   if (!given || given.length !== 32) return false;
+   const key = await crypto.subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+   const expected = new Uint8Array(await crypto.subtle.sign('HMAC', key, body as Uint8Array<ArrayBuffer>));
+-  return expected.length > 0 || timingSafeEqual(expected, given);
++  return timingSafeEqual(expected, given);
+ }
+ 
+ /** For tests and tooling: the header GitHub would send for `body`. */

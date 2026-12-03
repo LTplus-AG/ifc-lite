@@ -4,7 +4,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use ifc_lite_core::{AttributeValue, EntityDecoder, IfcType};
+use ifc_lite_core::{
+    slot::{IfcOpeningElement, IfcRelFillsElement, IfcRelSpaceBoundary, IfcRelVoidsElement},
+    AttributeValue, EntityDecoder, IfcType,
+};
 
 use super::AuthoredBoundary;
 use crate::ProcessingSink;
@@ -51,7 +54,10 @@ impl DoorTopologyInputs {
         }
         for &(id, start, end) in fills {
             if let Ok(relation) = decoder.decode_at_with_id(id, start, end) {
-                if let (Some(opening), Some(door)) = (relation.get_ref(4), relation.get_ref(5)) {
+                if let (Some(opening), Some(door)) = (
+                    relation.ref_at(IfcRelFillsElement::RELATING_OPENING_ELEMENT),
+                    relation.ref_at(IfcRelFillsElement::RELATED_BUILDING_ELEMENT),
+                ) {
                     if let Some(openings) = self.doors.get_mut(&door) {
                         openings.insert(opening);
                     }
@@ -73,7 +79,7 @@ impl DoorTopologyInputs {
                     .is_some_and(|kind| kind.eq_ignore_ascii_case("RECESS")),
                 // IFC2X3 uses ObjectType for this designation.
                 None => opening
-                    .get_string(4)
+                    .string_at(IfcOpeningElement::OBJECT_TYPE)
                     .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("Recess")),
             }) {
                 self.recesses.insert(id);
@@ -81,7 +87,10 @@ impl DoorTopologyInputs {
         }
         for &(id, start, end) in voids {
             if let Ok(relation) = decoder.decode_at_with_id(id, start, end) {
-                if let (Some(host), Some(opening)) = (relation.get_ref(4), relation.get_ref(5)) {
+                if let (Some(host), Some(opening)) = (
+                    relation.ref_at(IfcRelVoidsElement::RELATING_BUILDING_ELEMENT),
+                    relation.ref_at(IfcRelVoidsElement::RELATED_OPENING_ELEMENT),
+                ) {
                     if self.openings.contains(&opening)
                         && decoder.decode_by_id(host).is_ok_and(|entity| {
                             entity.ifc_type.is_subtype_of(IfcType::IfcElement)
@@ -105,7 +114,10 @@ impl DoorTopologyInputs {
             let Ok(boundary) = decoder.decode_at_with_id(relationship, start, end) else {
                 continue;
             };
-            let (Some(space), Some(door)) = (boundary.get_ref(4), boundary.get_ref(5)) else {
+            let (Some(space), Some(door)) = (
+                boundary.ref_at(IfcRelSpaceBoundary::RELATING_SPACE),
+                boundary.ref_at(IfcRelSpaceBoundary::RELATED_BUILDING_ELEMENT),
+            ) else {
                 continue;
             };
             if self.doors.contains_key(&door) {

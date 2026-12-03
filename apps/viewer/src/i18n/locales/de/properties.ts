@@ -74,6 +74,7 @@ export const propertiesDe = {
   "properties.propertySetCard.hasMutationsTooltip": "Enthält geänderte Eigenschaften",
   "properties.propertySetCard.inheritedFromTypeTooltip": "Vom Typ geerbt — Änderungen gelten für alle Exemplare dieses Typs",
   "properties.propertySetCard.editedBadge": "bearbeitet",
+  "properties.propertySetCard.predefinedTooltip": "Vordefinierter Satz (Futter oder Flügel): Die Werte sind Attribute des IFC-Datensatzes und können hier nicht bearbeitet werden",
   "properties.propertySetCard.propertyModifiedTooltip": "Diese Eigenschaft wurde geändert",
   "properties.unitDisplay.trigger": "Anzeigeeinheiten",
   "properties.unitDisplay.fileUnit": "Dateieinheit",

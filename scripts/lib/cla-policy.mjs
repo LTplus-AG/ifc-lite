@@ -103,6 +103,23 @@ export function isSignComment(body) {
   return body.trim().replace(/\.$/, '').trim().toLowerCase() === SIGN_PHRASE.toLowerCase();
 }
 
+/**
+ * Does the comment contain the sign phrase anywhere? For a comment that is not
+ * exactly the phrase, the gate signs nothing, because the extra words may change
+ * what was agreed; it replies and asks for the phrase on its own instead.
+ */
+export function containsSignPhrase(body) {
+  return typeof body === 'string' && body.replace(/\s+/g, ' ').toLowerCase().includes(SIGN_PHRASE.toLowerCase());
+}
+
+export function hintBody(login) {
+  return [
+    `@${login}, your comment contains the CLA sentence but is not only that sentence, so the check did not record a signature.`,
+    'If you meant to sign, post a new comment with only this sentence:', '', '```', SIGN_PHRASE, '```', '',
+    'If you added a condition or have a question, a maintainer will reply here.',
+  ].join('\n');
+}
+
 export function isRecheckComment(body) {
   return typeof body === 'string' && body.trim().toLowerCase() === 'recheck';
 }
@@ -133,8 +150,16 @@ export function decideEvent(eventName, payload) {
     const number = payload.issue.number;
     const body = payload.comment?.body;
     if (isRecheckComment(body)) return { action: 'evaluate', number };
-    if (!isSignComment(body)) return { action: 'ignore', reason: 'OTHER_COMMENT' };
-    const user = payload.comment.user ?? {};
+    const user = payload.comment?.user ?? {};
+    if (!isSignComment(body)) {
+      // Only the pull request's own author gets a hint, on an open pull
+      // request: someone quoting the sentence to explain it is not signing.
+      const author = Number.isSafeInteger(user.id) && user.id === payload.issue.user?.id;
+      if (containsSignPhrase(body) && author && !isBot(user) && !LTPLUS_ACCOUNTS.has(user.id) && payload.issue.state === 'open' && typeof user.login === 'string') {
+        return { action: 'hint', number, user: { id: user.id, login: user.login } };
+      }
+      return { action: 'ignore', reason: 'OTHER_COMMENT' };
+    }
     if (isBot(user)) return { action: 'ignore', reason: 'BOT_CANNOT_SIGN' };
     if (!Number.isSafeInteger(user.id) || typeof user.login !== 'string') {
       throw new ClaGateError('BAD_EVENT', 'Sign comment has no readable author.');

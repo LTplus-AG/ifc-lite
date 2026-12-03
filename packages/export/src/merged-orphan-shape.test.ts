@@ -12,6 +12,7 @@
 import { describe, expect, it } from 'vitest';
 import { IfcParser } from '@ifc-lite/parser';
 import { MergedExporter, type MergeModelInput } from './merged-exporter.js';
+import { withholdOrphanedShapes } from './merged-orphan-shape.js';
 
 const WALL = '00000000000000000000WA';
 const SLAB = '00000000000000000000SL';
@@ -116,10 +117,68 @@ describe('records only a merge-dropped product reached are withheld (#12290)', (
     const layers = all(records, 'IFCPRESENTATIONLAYERASSIGNMENT');
     expect(layers).toHaveLength(1); // 'M' named only the withheld item
     const [, layer] = layers[0];
-    const [, extrusionOfSlab] = all(records, 'IFCEXTRUDEDAREASOLID').find(([, body]) => arg(body, 3) === '2.')!;
-    expect(extrusionOfSlab).toBeDefined();
-    expect(layer).toMatch(/^IFCPRESENTATIONLAYERASSIGNMENT\('L',\$,\(#\d+\),\$\)$/);
+    const slabExtrusion = all(records, 'IFCEXTRUDEDAREASOLID').find(([, body]) => arg(body, 3) === '2.');
+    expect(slabExtrusion).toBeDefined();
+    // The member left is the slab's own item, not just some record that exists.
+    expect(layer).toBe(`IFCPRESENTATIONLAYERASSIGNMENT('L',$,(#${slabExtrusion![0]}),$)`);
     expect(all(records, 'IFCSHAPEASPECT')).toHaveLength(0);
     expect(all(records, 'IFCSURFACESTYLE')).toHaveLength(1); // still named by the kept styled item
+  });
+});
+
+/**
+ * The merge copies a source's STEP comments as written, so the finished lines
+ * can carry them (merged-remap.ts). These run the withholding on such lines
+ * directly. The dropped wall's shape is #50 -> #51 -> #52; the slab's own is
+ * #100 -> #102 -> #101.
+ */
+describe('withholding reads STEP comments and merged ids as the grammar does (#12290)', () => {
+  const wallShape = [`#50=IFCPRODUCTDEFINITIONSHAPE($,$,(#51));`, `#51=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#52));`, `#52=IFCEXTRUDEDAREASOLID($,$,$,1.);`];
+  const slabShape = [`#100=IFCPRODUCTDEFINITIONSHAPE($,$,(#102));`, `#102=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#101));`, `#101=IFCEXTRUDEDAREASOLID($,$,$,2.);`];
+  const slab = (shape: string, head = '#60=') => `${head}IFCSLAB('x',$,$,$,$,$,${shape},$,$);`;
+  const layer = (members: string) => `#95=IFCPRESENTATIONLAYERASSIGNMENT('L',$,${members},$);`;
+
+  it('keeps the surviving member of a layer whose list has a comment before it', () => {
+    const lines = [...wallShape, ...slabShape, slab('#100'), layer('/* note */(#52,#101)')];
+    expect(withholdOrphanedShapes(lines, new Set([50]))).toBe(3);
+    expect(lines).toContain(layer('(#101)'));
+  });
+
+  it('keeps the surviving member of a layer whose list has a comment after it', () => {
+    const lines = [...wallShape, ...slabShape, slab('#100'), layer('(#52,#101)/* note */')];
+    expect(withholdOrphanedShapes(lines, new Set([50]))).toBe(3);
+    expect(lines).toContain(layer('(#101)'));
+  });
+
+  it('keeps a shape a kept record names after a comment with an apostrophe', () => {
+    const lines = [...wallShape, slab(`/* ' */#50`)];
+    expect(withholdOrphanedShapes(lines, new Set([50]))).toBe(0);
+    expect(lines).toHaveLength(4);
+  });
+
+  it('does not count a #N inside a comment as a reference', () => {
+    const lines = [...wallShape, ...slabShape, slab(`/* was #52 */#100`)];
+    expect(withholdOrphanedShapes(lines, new Set([50]))).toBe(3);
+    expect(lines.some((line) => line.startsWith('#52='))).toBe(false);
+  });
+
+  it('indexes a record with a comment in its head, so its shape stays', () => {
+    for (const head of ['#60=/* c */', '#60/* c */=', '/* c */#60=']) {
+      const lines = [...wallShape, slab('#50', head)];
+      expect(withholdOrphanedShapes(lines, new Set([50])), head).toBe(0);
+      expect(lines, head).toHaveLength(4);
+    }
+  });
+
+  it('reads merged ids beyond the source-id limit, so a layer keeps its surviving member', () => {
+    const big = (n: number) => 5_000_000_000 + n;
+    const lines = [
+      `#${big(50)}=IFCPRODUCTDEFINITIONSHAPE($,$,(#${big(51)}));`, `#${big(51)}=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#${big(52)}));`,
+      `#${big(52)}=IFCEXTRUDEDAREASOLID($,$,$,1.);`, `#${big(101)}=IFCEXTRUDEDAREASOLID($,$,$,2.);`,
+      `#${big(60)}=IFCSLAB('x',$,$,$,$,$,#${big(101)},$,$);`,
+      `#${big(95)}=IFCPRESENTATIONLAYERASSIGNMENT('L',$,(#${big(52)},#${big(101)}),$);`,
+    ];
+    expect(withholdOrphanedShapes(lines, new Set([big(50)]))).toBe(3);
+    expect(lines).toContain(`#${big(95)}=IFCPRESENTATIONLAYERASSIGNMENT('L',$,(#${big(101)}),$);`);
   });
 });

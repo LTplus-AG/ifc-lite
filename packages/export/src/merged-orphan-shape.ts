@@ -29,9 +29,15 @@
 
 import { stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { readStepSlots, replaceStepArgument, splitTopLevelListItems } from './step-argument-parser.js';
+import { withoutComments } from './step-comment-skip.js';
 
 const REFERENCE = /#(\d+)/g;
 const HEAD = /^#(\d+)\s*=\s*([A-Za-z0-9_]+)/;
+/** Merged ids are a source id plus a model offset, so the source-id limit does not apply to them. */
+const MAX_MERGED_ID = Number.MAX_SAFE_INTEGER;
+
+/** The line as the grammar reads it: comments, which the merge copies as written, are blank. */
+const bare = (line: string): string => line.includes('/*') ? withoutComments(line) : line;
 
 /** Records that name other records without owning them. */
 const pointsInto = (type: string): boolean =>
@@ -40,7 +46,8 @@ const pointsInto = (type: string): boolean =>
 
 /** The ids a line names, string literals left out. */
 function referencesOf(line: string): number[] {
-  const body = line.indexOf("'") === -1 ? line : stripLiterals(line);
+  const text = bare(line);
+  const body = text.indexOf("'") === -1 ? text : stripLiterals(text);
   const out: number[] = [];
   REFERENCE.lastIndex = body.indexOf('=');
   for (let m = REFERENCE.exec(body); m !== null; m = REFERENCE.exec(body)) out.push(Number(m[1]));
@@ -62,17 +69,17 @@ function stripLiterals(line: string): string {
 /** The line with every withheld target removed, or null when the record goes with them, or the line itself when it names none. */
 function withoutTargets(line: string, gone: ReadonlySet<number>): string | null {
   if (!referencesOf(line).some(id => gone.has(id))) return line;
-  const record = readStepSlots(line);
+  const record = readStepSlots(line, MAX_MERGED_ID);
   if (record === null) return null; // unreadable and naming a withheld record: not written
   let out = line;
   for (let index = 0; index < record.slots.length; index++) {
-    const slot = record.slots[index].trim();
+    const slot = withoutComments(record.slots[index]); // an aggregate may sit between comments
     if (!referencesOf(`#0=X(${slot})`).some(id => gone.has(id))) continue;
     if (!slot.startsWith('(') || !slot.endsWith(')')) return null; // a single reference
     const items = splitTopLevelListItems(slot.slice(1, -1));
     const kept = items.filter(item => !referencesOf(`#0=X(${item})`).some(id => gone.has(id)));
     if (kept.length === 0) return null;
-    const next = replaceStepArgument(out, index, `(${kept.join(',')})`);
+    const next = replaceStepArgument(out, index, `(${kept.join(',')})`, MAX_MERGED_ID);
     if (next === null) return null;
     out = next;
   }
@@ -89,7 +96,8 @@ export function withholdOrphanedShapes(lines: string[], roots: ReadonlySet<numbe
   const at = new Map<number, number>();
   const types: string[] = new Array(lines.length).fill('');
   for (let i = 0; i < lines.length; i++) {
-    const head = lines[i].charCodeAt(0) === 35 ? HEAD.exec(lines[i]) : null;
+    const text = bare(lines[i]);
+    const head = text.charCodeAt(0) === 35 ? HEAD.exec(text) : null;
     if (head === null) continue;
     ids[i] = Number(head[1]); types[i] = head[2].toUpperCase();
     at.set(ids[i], i);

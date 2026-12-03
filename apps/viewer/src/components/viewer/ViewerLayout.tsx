@@ -18,6 +18,7 @@ import { ViewportContainer } from './ViewportContainer';
 import { ModelToolRail } from './model/ModelToolRail';
 import { ModelWorkspaceSplit } from './model/ModelWorkspaceSplit';
 import { useKeyboardShortcutsDialog } from './useKeyboardShortcutsDialog';
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary';
 import { SettingsDialogHost } from './settings/SettingsDialog';
 import { ConfirmDialogHost } from '@/components/ui/confirm-dialog';
@@ -87,9 +88,6 @@ export function ViewerLayout() {
   // Show the RFC §06 §7 privacy disclosure on first launch.
   usePrivacyDisclosure();
   const shortcutsDialog = useKeyboardShortcutsDialog();
-  // Keep the dialog mounted after its first open so Radix handles closing and focus return.
-  const [helpOpened, setHelpOpened] = useState(false);
-  useEffect(() => { if (shortcutsDialog.open) setHelpOpened(true); }, [shortcutsDialog.open]);
 
   // ?model=<URL> autoload (#5851, load errors shown) and ?panel=/artifact deep links (#6927).
   useModelUrlAutoload();
@@ -239,7 +237,14 @@ export function ViewerLayout() {
             </span>
           </div>
         )}
-        {(shortcutsDialog.open || helpOpened) && <ChunkErrorBoundary label="Viewer help">
+        {shortcutsDialog.requested && <ChunkErrorBoundary label="Viewer help" renderFallback={fallback => (
+          <Dialog open={shortcutsDialog.open} onOpenChange={open => { if (!open) shortcutsDialog.close(); }}>
+            <DialogContent aria-describedby={undefined}>
+              <DialogTitle>{t('keyboardShortcuts.header.title')}</DialogTitle>
+              {fallback}
+            </DialogContent>
+          </Dialog>
+        )}>
           <Suspense fallback={null}><KeyboardShortcutsDialog open={shortcutsDialog.open} onClose={shortcutsDialog.close} initialTab={shortcutsDialog.tab} /></Suspense>
         </ChunkErrorBoundary>}
         <SettingsDialogHost />

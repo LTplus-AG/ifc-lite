@@ -9,7 +9,8 @@ import { EVENT_SHOW_SHORTCUTS } from '@/lib/tours/events';
 export type InfoDialogTab = 'about' | 'whatsnew' | 'shortcuts' | 'learn';
 
 export function useKeyboardShortcutsDialog() {
-  const [open, setOpen] = useState(false);
+  // Undefined defers the chunk until first use. False retains the dialog during close.
+  const [open, setOpen] = useState<boolean>();
   const [tab, setTab] = useState<InfoDialogTab | undefined>(undefined);
 
   const toggle = useCallback(() => {
@@ -46,5 +47,5 @@ export function useKeyboardShortcutsDialog() {
     return () => { removeGlobal(); removeModal(); };
   }, [open]);
 
-  return { open, tab, toggle, close, openTab };
+  return { open: open === true, requested: open !== undefined, tab, toggle, close, openTab };
 }

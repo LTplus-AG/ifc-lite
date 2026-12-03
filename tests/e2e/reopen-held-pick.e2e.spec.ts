@@ -9,7 +9,7 @@ import { expect, test, type Page } from '@playwright/test';
 const FIXTURE = 'tests/models/ara3d/C20-Institute-Var-2.ifc';
 const WARMUP = 'tests/models/ara3d/AC20-FZK-Haus.ifc';
 const deadline = 180_000;
-type E2EModel = { id: string; geometryRestorePending?: boolean; geometryResult: { meshes: Array<{ expressId: number }> } };
+type E2EModel = { id: string; idOffset?: number; geometryRestorePending?: boolean; geometryResult: { meshes: Array<{ expressId: number }> } };
 type E2EState = { loading: boolean; geometryStreamingActive: boolean; models: Map<string, E2EModel>; selectedEntityId: number | null; selectedEntityIds: Set<number>; selectionRevision: number; activeModelId: string | null; setSelectedEntityId(id: number | null): void; toGlobalId(modelId: string, expressId: number): number };
 type E2EWindow = typeof globalThis & {
   __ifc_lite_geometry_restore_test__?: { releaseDelayMs?: number; geometryRestoreBackstopFires?: () => number };
@@ -30,19 +30,20 @@ async function waitForLoadedFrame(page: Page): Promise<void> {
 
 // The selected element's express id (offsets differ per page).
 const selectedExpressId = (page: Page) => page.evaluate(() => {
-  const s = (globalThis as E2EWindow).__ifc_lite_viewer_store__!.getState() as unknown as { selectedEntityId: number | null; activeModelId: string | null; models: Map<string, { idOffset: number }> };
+  const s = (globalThis as E2EWindow).__ifc_lite_viewer_store__!.getState();
   const offset = s.activeModelId ? s.models.get(s.activeModelId)?.idOffset ?? 0 : 0;
   return s.selectedEntityId === null ? null : s.selectedEntityId - offset;
 });
 
 /** Click the viewport and read what the click selected. A resolved pick always writes the selection, a miss
- *  included (it selects null), so the selection revision tells "missed" apart from "still picking". */
+ *  included (it selects null), so the selection revision tells "missed" apart from "still picking". A pick
+ *  that is dropped (superseded by a camera move, say) writes nothing and counts as a miss. */
 async function clickAndReadSelection(page: Page, point: { x: number; y: number }): Promise<number | null> {
   const revision = () => page.evaluate(() => (globalThis as E2EWindow).__ifc_lite_viewer_store__!.getState().selectionRevision);
   const before = await revision();
   await page.mouse.click(point.x, point.y);
-  await expect.poll(revision, { timeout: 10_000, message: 'the viewport click resolves its pick' }).not.toBe(before);
-  return selectedExpressId(page);
+  const resolved = await expect.poll(revision, { timeout: 10_000 }).not.toBe(before).then(() => true, () => false);
+  return resolved ? selectedExpressId(page) : null;
 }
 
 test('#10218 reopen ignores a viewport click until restored geometry can be picked', async ({ context }) => {

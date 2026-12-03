@@ -227,4 +227,11 @@ fn a_jamb_return_does_not_extend_the_probe_reach_12430() {
     ];
     let sides = portal.probe_through_host(&host, &rooms, &mut 100_000).unwrap();
     assert_eq!(sides, [PortalSide::Room(1), PortalSide::Room(2)]);
+
+    // An inboard return inside the opening width, off every clearance lane,
+    // is not a doorway face either.
+    let mut inboard = host.clone();
+    inboard[2] = cuboid([1.9, 0.1, 0.], [1.95, 1.35, 3.]);
+    let sides = portal.probe_through_host(&inboard, &rooms, &mut 100_000).unwrap();
+    assert_eq!(sides, [PortalSide::Room(1), PortalSide::Room(2)]);
 }

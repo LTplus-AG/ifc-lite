@@ -16,7 +16,9 @@ pub(super) fn aperture_faces(
     [x, y]: [f64; 2],
     budget: &mut usize,
 ) -> Result<[f64; 2], PortalRefusal> {
-    let along_limit = portal.width / 2.0 + SPATIAL_PROBE_JAMB_MARGIN_M;
+    // Only the jamb bands carry the cut host faces. Anything else inside the
+    // opening's width (an inboard return, say) is not a doorway face.
+    let jamb = portal.width / 2.0;
     let across_limit = portal.depth / 2.0 + SPATIAL_PROBE_SURFACE_EPS_M;
     let height_limit = portal.height / 2.0 + SPATIAL_PROBE_SURFACE_EPS_M;
     let (mut low, mut high) = (f64::INFINITY, f64::NEG_INFINITY);
@@ -37,7 +39,7 @@ pub(super) fn aperture_faces(
             let [dx, dy, dz] = std::array::from_fn(|i| f64::from(point[i]) + offset[i]);
             let along = x * dx + y * dy;
             let across = x * dy - y * dx;
-            if along.abs() <= along_limit
+            if (along.abs() - jamb).abs() <= SPATIAL_PROBE_JAMB_MARGIN_M
                 && across.abs() <= across_limit
                 && dz.abs() <= height_limit
             {

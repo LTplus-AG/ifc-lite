@@ -5,6 +5,7 @@ import { convertEntityType } from './schema-converter.js';
 import { destabilizingUnknown, isConstantActionConversion, isStructuralAssignmentConversion } from './schema-converter-structural.js';
 import { StructuralAxes } from './schema-converter-structural-axes.js';
 import { CAUSED_BY, StructuralCarriers } from './schema-converter-structural-carriers.js';
+import { PortLinks } from './schema-converter-port-links.js';
 import { conversionMode, namesWithheld, SourceRecords, type SourceStore } from './schema-converter-structural-source.js';
 import { holdsValue, withoutComments } from './step-comment-skip.js';
 import { StructuralThickness, THICKNESS_WRITTEN } from './schema-converter-structural-thickness.js';
@@ -42,6 +43,7 @@ export class StructuralDiagnostics {
   readonly varying = new StructuralVarying();
   deferredVarying?: { includeRelationships: boolean };
   readonly carriers = new StructuralCarriers();
+  readonly ports = new PortLinks();
   readonly thickness = new StructuralThickness();
   private readonly losses = new Map<string, number>();
   /** Source record id -> attributes the target holds elsewhere (`note*`), which `inspect` does not report lost. */
@@ -66,6 +68,7 @@ export class StructuralDiagnostics {
     this.varying.fromSource(source, from, to);
     this.axes.fromStore(source, from, to);
     this.carriers.fromStore(source, from, to);
+    this.ports.fromStore(source, from, to);
     this.thickness.fromStore(source, from, to);
   }
 
@@ -171,7 +174,7 @@ export class StructuralDiagnostics {
     const attrs = this.links.link(entity, args);
     const rewrite = attrs ? { body: `IFCRELCONNECTSSTRUCTURALELEMENT(${attrs})`, losses: [LINK] }
       : this.varying.rewrite(id, entity, args, carried) ?? this.carriers.rewrite(id, entity, args, withheld)
-        ?? this.thickness.rewrite(id, entity, args) ?? this.axes.rewrite(id, args, withheld);
+        ?? this.thickness.rewrite(id, entity, args) ?? this.axes.rewrite(id, args, withheld) ?? this.ports.rewrite(id, entity);
     if (rewrite?.unusableAppliedLoad) {
       if (!this.roundTrip) throw unusableAppliedLoad(id, entity);
       this.blockedActions.add(id);

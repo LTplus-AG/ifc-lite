@@ -1,0 +1,69 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+/**
+ * IfcRelConnectsPortToElement on an IFC2X3 -> IFC4 / IFC4X3 upgrade (#12560).
+ *
+ * IFC2X3 attaches a port to any `IfcElement` with `IfcRelConnectsPortToElement`.
+ * IFC4 types `RelatedElement` as `IfcDistributionElement` and holds the same
+ * link as an `IfcRelNests` (the element is the RelatingObject, the ports the
+ * RelatedObjects). A connection whose element is not an
+ * `IfcDistributionElement` (an `IfcBuildingElementProxy`, say) is therefore
+ * invalid in IFC4, so the upgrade writes it as nesting: per such element, the
+ * lowest-id connection becomes one `IfcRelNests` listing every port connected
+ * to the element (in record order), and its other connections are left out.
+ * The nesting keeps that connection's OwnerHistory, Name and Description and
+ * takes a GlobalId derived from the connection's. A connection to an
+ * `IfcDistributionElement` stays as it is.
+ *
+ * A port connected more than once keeps its first connection (lowest id).
+ * Reads the source store, so only an unedited full export arms it. Twin of
+ * `schema_port_links.rs`.
+ */
+import { deterministicGlobalId } from '@ifc-lite/parser';
+import type { SourceRecords, StructuralRewrite } from './schema-converter-structural-source.js';
+import { isSubtype, slotRef } from './schema-converter-structural-source.js';
+
+const CONNECTS = 'IFCRELCONNECTSPORTTOELEMENT';
+
+/** The upgrade targets this covers: IFC4 and IFC4X3 share the typing. */
+export const portLinksApply = (from: string, to: string): boolean => from === 'IFC2X3' && (to === 'IFC4' || to === 'IFC4X3');
+
+export class PortLinks {
+  /** Lead connection id -> the nesting body it is written as. */
+  private readonly nests = new Map<number, string>();
+  /** Connection ids the nesting of their element absorbs. */
+  private readonly consumed = new Set<number>();
+
+  fromStore(source: SourceRecords, from: string, to: string): void {
+    if (!portLinksApply(from, to)) return;
+    const taken = new Set<number>();
+    const groups = new Map<number, { lead: readonly string[]; leadId: number; ports: number[]; ids: number[] }>();
+    for (const id of [...source.ids(CONNECTS)].sort((a, b) => a - b)) {
+      const args = source.slots(id);
+      if (args?.length !== 6) continue;
+      const port = slotRef(args[4]);
+      const element = slotRef(args[5]);
+      if (port === null || element === null || taken.has(port)) continue;
+      const type = source.type(element);
+      // An element of unknown type is left alone, as is a distribution element.
+      if (!type || !isSubtype('IFC2X3', type, 'IfcElement') || isSubtype('IFC2X3', type, 'IfcDistributionElement')) continue;
+      if (!isSubtype('IFC2X3', source.type(port), 'IfcPort')) continue;
+      taken.add(port);
+      const group = groups.get(element);
+      if (group) { group.ports.push(port); group.ids.push(id); }
+      else groups.set(element, { lead: args, leadId: id, ports: [port], ids: [id] });
+    }
+    for (const [element, { lead, leadId, ports, ids }] of groups) {
+      const guid = deterministicGlobalId(`ifc2x3-port-nest:${lead[0].trim()}`);
+      this.nests.set(leadId, `IFCRELNESTS('${guid}',${lead[1]},${lead[2]},${lead[3]},#${element},(${ports.map((p) => `#${p}`).join(',')}))`);
+      ids.slice(1).forEach((id) => this.consumed.add(id));
+    }
+  }
+
+  /** The nesting body a lead connection is written as, `null` for a connection it absorbs, undefined otherwise. */
+  rewrite(id: number, entity: string): StructuralRewrite | undefined {
+    if (entity !== CONNECTS) return undefined;
+    const body = this.nests.get(id);
+    if (body) return { body, losses: [] };
+    return this.consumed.has(id) ? { body: null, losses: [] } : undefined;
+  }
+}

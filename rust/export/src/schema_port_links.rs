@@ -14,13 +14,19 @@
 //! A port is linked once: one the source already connects, or nests under
 //! more than one element, keeps what it has (the first nesting, by record id,
 //! wins). The element must be an `IfcElement`, the type IFC2X3
-//! `RelatedElement` takes. Reads the source, so only an unedited full export
-//! arms it. Unlike the TypeScript twin, it does not skip a nesting that names
-//! an id the export withholds.
+//! `RelatedElement` takes. A nesting that names an id the export withholds (a
+//! `WITHHELD` type below) gets no connection, and still claims its ports, as in
+//! the TypeScript twin. Reads the source, so only an unedited full export arms it.
 use std::collections::{BTreeMap, HashMap, HashSet};
 use crate::schema_structural_axes::list_items;
 use crate::schema_structural_links::slot_ref;
 use crate::schema_structural_varying::record;
+
+/// The unrooted IFC4 types an IFC2X3 export leaves out, as `WITHHOLDABLE_UNROOTED_TYPES` in `schema-untranslatable.ts`.
+const WITHHELD: [&str; 6] = [
+    "IFCSTRUCTURALLOADCONFIGURATION", "IFCMATERIALPROFILE", "IFCMATERIALPROFILESET",
+    "IFCMATERIALPROFILESETUSAGE", "IFCMATERIALPROFILESETUSAGETAPERING", "IFCMATERIALPROFILEWITHOFFSETS",
+];
 
 #[derive(Default)]
 pub(crate) struct PortLinks {
@@ -52,18 +58,22 @@ impl PortLinks {
         }).collect();
         let wanted: HashSet<u32> = named.iter().flat_map(|(_, element, items)| element.iter().copied().chain(items.iter().flatten().flatten().copied())).collect();
         let mut types: HashMap<u32, String> = HashMap::new();
+        let mut withheld: HashSet<u32> = HashSet::new();
         let mut scanner = ifc_lite_core::EntityScanner::new(content);
         while let Some((id, ty, start, _)) = scanner.next_entity() {
+            if WITHHELD.iter().any(|w| ty.eq_ignore_ascii_case(w)) { withheld.insert(id); }
             if wanted.contains(&id) && kept(id, start) { types.insert(id, ty.to_ascii_uppercase()); }
         }
         let is = |id: u32, parent: &str| types.get(&id).is_some_and(|t| ifc_lite_core::SchemaVersion::Ifc4.is_subtype_of(t, parent));
         for ((id, args), (_, element, items)) in nests.iter().zip(&named) {
             let Some(element) = element.filter(|e| is(*e, "IfcElement")) else { continue };
             let Some(items) = items else { continue };
+            let names_withheld = !withheld.is_empty() && args.iter().any(|a| crate::step_text::ref_spans(a.as_bytes()).any(|s| s.id.is_some_and(|i| withheld.contains(&i))));
             for port in items.iter().flatten().copied() {
                 if taken.contains(&port) || !is(port, "IfcPort") { continue; }
-                let Some(new) = allocate() else { return result };
                 taken.insert(port);
+                if names_withheld { continue; }
+                let Some(new) = allocate() else { return result };
                 let guid = crate::merged::deterministic_global_id(&format!("ifc4-port-nest:{}:#{port}", args[0].trim()));
                 result.plan.entry(*id).or_default().push((new, format!("IFCRELCONNECTSPORTTOELEMENT('{guid}',{},$,$,#{port},#{element})", args[1])));
             }
@@ -114,5 +124,30 @@ mod tests {
         let connected = IFC4.replace("#8=", "#9=IFCRELCONNECTSPORTTOELEMENT('6ZvctVUKr0kugbFTf53O9L',$,$,$,#3,#2);\n#8=");
         assert_eq!(connections(&convert(&connected, "IFC2X3")).len(), 2);
         assert_eq!(connections(&convert(&connected, "IFC4X3")).len(), 1);
+    }
+
+    /// The connections `scan` plans for `data`, written as each nesting is. Called on the scan itself: a
+    /// withheld-type record cannot be converted whole, so no full export reaches this path with one.
+    fn planned(data: &str) -> usize {
+        let source = format!("ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;DATA;\n{data}\nENDSEC;END-ISO-10303-21;");
+        let mut next = 100;
+        let mut links = super::PortLinks::scan(source.as_bytes(), &|_, _| true, &mut || { next += 1; Some(next) });
+        (1..=20).for_each(|id| links.write(id));
+        links.added().len()
+    }
+
+    /// Twin of the TypeScript behaviour: a nesting naming a withheld id (an
+    /// `IfcStructuralLoadConfiguration`) gets no connection, and still claims its ports.
+    #[test]
+    fn skips_a_nesting_that_names_a_withheld_id() {
+        let config = "#20=IFCSTRUCTURALLOADCONFIGURATION($,(),$);\n";
+        assert_eq!(planned(&format!("{config}{IFC4}")), 2);
+        // Withheld among the related objects: the ports it also names get nothing.
+        assert_eq!(planned(&format!("{config}{}", IFC4.replace("(#3,#4));", "(#3,#4,#20));"))), 0);
+        // Withheld as the host: not an element, so nothing either way.
+        assert_eq!(planned(&format!("{config}{}", IFC4.replace("$,#2,(#3,#4));", "$,#20,(#3,#4));"))), 0);
+        // The skipped nesting still claims its port, so a later one does not take it over (#3), as in TypeScript.
+        let claimed = format!("{config}{}\n#9=IFCRELNESTS('7ZvctVUKr0kugbFTf53O9L',$,$,$,#2,(#3));", IFC4.replace("(#3,#4));", "(#3,#4,#20));"));
+        assert_eq!(planned(&claimed), 0);
     }
 }

@@ -128,6 +128,7 @@ export const Cesium3DTileset = {
 };
 
 interface StubGlobe {
+  translucency: { enabled: boolean; frontFaceAlpha: number; backFaceAlpha: number };
   show: boolean;
   shadows: unknown;
   depthTestAgainstTerrain: boolean;
@@ -153,6 +154,7 @@ export class StubViewer {
       minimumZoomDistance: 0, maximumZoomDistance: Infinity,
     },
     globe: {
+      translucency: { enabled: false, frontFaceAlpha: 1, backFaceAlpha: 1 },
       show: true, shadows: null, depthTestAgainstTerrain: false,
       showGroundAtmosphere: true, baseColor: null,
     } as StubGlobe,

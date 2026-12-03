@@ -36,6 +36,7 @@ import { useCesiumBridge } from './cesium/useCesiumBridge';
 import { useCesiumModel } from './cesium/useCesiumModel';
 import { useCesiumSolar } from './cesium/useCesiumSolar';
 import { useCesiumCameraSync } from './cesium/useCesiumCameraSync';
+import { useGroundXray } from './cesium/useGroundXray';
 import { CesiumViewerLifetime } from './cesium/cesium-viewer-lifetime';
 export interface CesiumOverlayProps {
   mapConversion?: MapConversion;
@@ -108,8 +109,6 @@ export function CesiumOverlay({
   const tilesetRef = useRef<{ shadows?: any } | null>(null);
 
   // ─── Effect 1: Create/destroy the Cesium viewer (heavy, rare) ───────────
-  // Only depends on cesiumEnabled, ionToken, terrainEnabled, dataSource.
-  // NOT on mapConversion/projectedCRS — those are handled by Effect 2.
   useEffect(() => {
     if (!cesiumEnabled || !containerRef.current) return;
 
@@ -393,6 +392,7 @@ export function CesiumOverlay({
     };
   }, [cesiumEnabled, ionToken, terrainEnabled, dataSource, customBasemap, customTilesetUrl]);
 
+  useGroundXray(status === 'ready', viewerRef);
   // ─── Coordinate bridge: georeference to a place on the globe ────────────
   // After the viewer effect (it needs a live viewer for terrain sampling) and
   // before the model hook, which rebuilds its matrix from `bridgeVersion`.

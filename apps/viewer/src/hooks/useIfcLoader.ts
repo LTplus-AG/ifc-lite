@@ -29,7 +29,8 @@ import { modelAppearanceAssets } from '../lib/appearance/model-assets.js';
 import { WorkerParser } from '@ifc-lite/parser/browser';
 import { createModelLoadCompletion } from './ingest/modelLoadCompletion.js';
 import { pendingPrimarySession, waitForPrimaryInitialization } from './ingest/pendingPrimarySession.js';
-import { beginGeometryKernel, openGeometryEvents, runPickStart, claimFastGeometry, ADAPTIVE_SYNC_THRESHOLD_BYTES } from './ingest/geometryEventSource.js';
+import { beginGeometryKernel, runPickStart, claimFastGeometry, ADAPTIVE_SYNC_THRESHOLD_BYTES } from './ingest/geometryEventSource.js';
+import { createGeometryStreamScope } from './ingest/geometryStreamScope.js';
 import { memoryAccounting } from '../lib/perf/memoryAccounting.js';
 import { loadTracer, nextPaintOrTimeout } from '../lib/perf/loadTrace.js';
 import { countCopy } from '@ifc-lite/load-trace'; // #6957 full source-copy counters
@@ -38,6 +39,7 @@ import { compactSource } from '../lib/source-compaction/source-compaction.js';
 import { runAfterModelSettled } from '../lib/perf/afterLoad.js';
 import {
   GeometryProcessor,
+  canRunWorkerPool,
   geometryAabbAt,
   geometryVolumeAt,
   getGeometryStreamWatchdogMs as getGeometryStreamWatchdogMsImpl,
@@ -85,7 +87,6 @@ import { drapeIfGeoRaster } from './ingest/drapeIfGeoRaster.js';
 import { createLocalIfcLoadAdmission } from './ingest/confirmLocalIfcAdmission.js';
 import { clearLandXmlRefusalPrompts, publishLandXmlRefusalPrompts } from './ingest/landXmlRefusalPrompts.js';
 import { applyFederationOffsetToMesh } from './ingest/federationOffset.js';
-import { boundedIteratorReturn } from './ingest/streamCleanup.js';
 import {
   createGeometryProcessorDisposer,
   type GeometryProcessorDisposer,
@@ -1418,7 +1419,7 @@ export function useIfcLoader() {
       const sourceFingerprint = createSourceFingerprintCell(sharedSource, useParserWorker);
       const fastRun = geometryKernel.kind === 'exact' ? claimFastGeometry(file, geometryProcessor.meshingSettings(), { target: target.kind, sourceIsFile: loadedBufferByteLength === file.size, compactRecords: isCompactCellSize(geometryProcessor.compactCellSize) }) : null;
       const geometryWillEmitEntityIndex =
-        !fastRun && useParserWorker
+        !fastRun && useParserWorker && canRunWorkerPool()
         && fileSizeMB >= ADAPTIVE_SYNC_THRESHOLD_MB && geometryKernel.kind === 'exact';
 
       const startDataModelParsing = () => {
@@ -1571,27 +1572,16 @@ export function useIfcLoader() {
         // When the parser worker is in use, hand the geometry workers the
         // same SAB so we don't pay the file-bytes copy twice.
         const geometryView = sharedSource ? new Uint8Array(sharedSource) : new Uint8Array(buffer);
-        // Closing aborts: return() can't stop a pool parked on a hung worker (#4884).
-        const geometryAbort = new AbortController();
-        abortGeometry = () => geometryAbort.abort(); // #5849: a user Cancel stops the pool, not just the session
-        const geometryEvents = openGeometryEvents(geometryKernel, {
-          processor: geometryProcessor, view: geometryView, fileSizeMB, signal: geometryAbort.signal, stallPhaseHandle,
+        const stream = createGeometryStreamScope(geometryKernel, () => parserEntityIndexHandoff.release());
+        abortGeometry = stream.abort;
+        closeGeometryIterator = stream.close;
+        const admission = stream.admit(geometryView.byteLength, isStale);
+        if (admission) await admission; // Queue time is outside the geometry stall watchdog.
+        const geometryIterator = stream.open({
+          processor: geometryProcessor, view: geometryView, fileSizeMB, stallPhaseHandle,
           existingSab: sharedSource ?? undefined, sharedRtcOffset: target.kind === 'federated' ? target.sharedRtcOffset : undefined,
           onEntityIndex: parserEntityIndexHandoff, sourceFingerprint, trace, modelId, activity, fastRun,
         });
-        const geometryIterator = geometryEvents[Symbol.asyncIterator]();
-        let geometryIteratorClosed = false;
-        closeGeometryIterator = async () => {
-          try { parserEntityIndexHandoff.release(); } finally {
-            geometryAbort.abort();
-            if (!geometryIteratorClosed && typeof geometryIterator.return === 'function') {
-              geometryIteratorClosed = true;
-              // return() cannot interrupt a stalled worker await; bound shutdown
-              // so the watchdog still escapes it, even if index delivery throws.
-              await boundedIteratorReturn(geometryIterator);
-            }
-          }
-        };
 
         while (true) {
           const watchdogMs = getGeometryStreamWatchdogMs(

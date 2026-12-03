@@ -24,7 +24,7 @@ import { createModelMutationView } from '@/utils/model-mutation-view';
 import type { StoreApi } from 'zustand';
 import { MutablePropertyView, StoreEditor, type Mutation, type NewEntity } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import { readRelatedLists } from '@ifc-lite/create';
+import { readRelatedLists, removeProductInStore } from '@ifc-lite/create';
 import { createModellingStoreBackendWithoutStoreys, resolveLiveOwnerHistoryId } from '@ifc-lite/sdk';
 import { roomSlotFor } from '@/lib/collab/room-model-target';
 import { mirrorStoreOverlayDelta, snapshotOverlay } from '@/sdk/adapters/store-adapter-cost';
@@ -188,5 +188,13 @@ function stashForgottenRecords(
     .filter((m) => m.type === 'DELETE_ENTITY' && overlayBefore.has(m.entityId))
     .map((m) => [`${modelId}:${m.entityId}`, overlayBefore.get(m.entityId)!] as const);
   if (forgotten.length === 0) return;
-  store.setState((s) => ({ removedNewEntities: new Map([...s.removedNewEntities, ...forgotten]) }));
+  store.setState((s) => ({ removedNewEntities: new Map([...(s.removedNewEntities ?? []), ...forgotten]) }));
+}
+
+/**
+ * Delete `expressId` and the records only it used (its shape, placement, an opening that voided it, a material
+ * usage only it had), as one batch of undo history (#12372). False when the entity is not live.
+ */
+export function removeProductWithHistory(store: ModellingStore, target: ModelEditTarget, expressId: number): boolean {
+  return recordResolvedModellingCommit(store, target, (editor, dataStore) => removeProductInStore(dataStore, editor, expressId)).length > 0;
 }

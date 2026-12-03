@@ -11,6 +11,7 @@ use std::sync::Arc;
 /// either the legacy `FxHashMap` (native / lazily-built paths) or the compact
 /// columnar index (wasm shared-index ingestion). A thin dispatch keeps the
 /// decoder hot path (`decode_by_id`) agnostic to which one is installed.
+#[derive(Clone)]
 pub(crate) enum EntityIndexStore {
     Hash(Arc<crate::EntityIndex>),
     Columnar(Arc<crate::ColumnarEntityIndex>),
@@ -18,6 +19,15 @@ pub(crate) enum EntityIndexStore {
 }
 
 impl EntityIndexStore {
+    pub(crate) fn same_index(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Hash(a), Self::Hash(b)) => Arc::ptr_eq(a, b),
+            (Self::Columnar(a), Self::Columnar(b)) => Arc::ptr_eq(a, b),
+            (Self::Dense(a), Self::Dense(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+
     /// Resolve `id` to its `(start, end)` byte span.
     #[inline]
     pub(crate) fn lookup(&self, id: u32) -> Option<(usize, usize)> {

@@ -25,12 +25,13 @@ use ifc_lite_core::{DecodedEntity, IfcType};
 /// `'MappedRepresentation'`, whose mapped items reach the same topology.
 /// Point and surface connections remain out of scope.
 pub(crate) fn accepts(element: &DecodedEntity, rep_type: &str) -> bool {
-    (element
-        .ifc_type
-        .is_subtype_of(IfcType::IfcStructuralCurveMember)
-        && matches!(rep_type, "Edge" | "Undefined" | "MappedRepresentation"))
-        || (element
-            .ifc_type
-            .is_subtype_of(IfcType::IfcStructuralSurfaceMember)
-            && matches!(rep_type, "Face" | "Undefined" | "MappedRepresentation"))
+    match rep_type {
+        "Edge" => element.ifc_type.is_subtype_of(IfcType::IfcStructuralCurveMember),
+        "Face" => element.ifc_type.is_subtype_of(IfcType::IfcStructuralSurfaceMember),
+        "Undefined" | "MappedRepresentation" => {
+            element.ifc_type.is_subtype_of(IfcType::IfcStructuralCurveMember)
+                || element.ifc_type.is_subtype_of(IfcType::IfcStructuralSurfaceMember)
+        }
+        _ => false,
+    }
 }

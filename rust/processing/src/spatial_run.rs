@@ -10,7 +10,10 @@ use ifc_lite_geometry::{
 
 use crate::door_topology::opening_portal;
 
-const RUN_BINS: usize = 10;
+const MIN_RUN_BINS: usize = 10;
+const MAX_RUN_BINS: usize = 512;
+// Metres. Longer bins would let one bin hide a storey-height step between touching slabs.
+const MAX_BIN_WIDTH: f64 = 0.30;
 const MAX_DROP: f64 = 0.20; // One typical stair riser, in metres.
 const MAX_SLOPE: f64 = 1.0; // Metres of rise per metre of run (45 degrees).
 const MAX_RISER: f64 = 0.25; // Metres of extra rise for a discrete tread at a bin boundary.
@@ -127,10 +130,12 @@ fn rising_profile(section: CenterSection, width: f64) -> Option<[f64; 2]> {
     segments.sort_unstable_by(|a, b| cmp_f64_nan_last(a[0][0], b[0][0]));
     let half = width / 2.0;
     let end_band = (width * 0.05).min(0.10);
-    let mut bins = [f64::NEG_INFINITY; RUN_BINS];
+    // Saturating float-to-int cast: a non-finite or huge width clamps to the bin limits.
+    let bin_count = ((width / MAX_BIN_WIDTH).ceil() as usize).clamp(MIN_RUN_BINS, MAX_RUN_BINS);
+    let mut bins = vec![f64::NEG_INFINITY; bin_count];
     let mut heights = [f64::NEG_INFINITY; 2];
     let mut covered = -half + end_band;
-    let bin_width = width / RUN_BINS as f64;
+    let bin_width = width / bin_count as f64;
     for segment @ [[start, _], [end, _]] in segments {
         if covered < half - end_band && start > covered + SEAM_TOLERANCE {
             return None;
@@ -138,7 +143,10 @@ fn rising_profile(section: CenterSection, width: f64) -> Option<[f64; 2]> {
         covered = covered.max(end);
         // Bin the slice vertices and edge crossings. A single long ramp face
         // still covers the interior bins even when its only vertices are at the ends.
-        for (i, height) in bins.iter_mut().enumerate() {
+        // Only the bins this segment overlaps can take a height from it.
+        let first = (((start + half) / bin_width).floor().max(1.0) as usize - 1).min(bin_count);
+        let last = (((end + half) / bin_width).ceil().max(0.0) as usize + 1).min(bin_count);
+        for (i, height) in bins.iter_mut().enumerate().take(last).skip(first) {
             let lower = -half + i as f64 * bin_width - SEAM_TOLERANCE;
             *height = height.max(band_height(
                 segment,

@@ -158,6 +158,18 @@ fn touching_landings_with_an_impassable_rise_have_no_run() {
     assert_eq!(stair_endpoints(&body, low, high), [None, None]);
 }
 
+// Discussion #12430. Long runs keep short bins, so one bin cannot hide a storey step.
+#[test]
+fn long_touching_slabs_with_a_storey_step_have_no_run() {
+    let body = [
+        block([0., 0., -0.2], [20., 1., 0.]),
+        block([20., 0., 1.8], [40., 1., 2.]),
+    ];
+    let low = block([-2., 0., 0.], [0., 1., 2.]);
+    let high = block([40., 0., 2.], [42., 1., 4.]);
+    assert_eq!(stair_endpoints(&body, low, high), [None, None]);
+}
+
 // Discussion #12430. The upper flight hides the lower one in the center section.
 #[test]
 fn stacked_switchback_has_no_run_from_the_turn_landing() {

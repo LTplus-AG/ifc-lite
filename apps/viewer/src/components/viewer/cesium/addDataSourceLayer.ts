@@ -27,7 +27,18 @@ export async function addDataSourceLayer(
   try {
     switch (dataSource) {
       case 'osm-map':
-      case 'custom':
+      case 'custom': {
+        // Discussion #12466 spike. Cesium composites the draped map and
+        // buried IFC geometry in the same depth-aware scene.
+        if (new URLSearchParams(window.location.search).get('globeXray') === '1') {
+          const { translucency } = viewer.scene.globe;
+          translucency.frontFaceAlpha = 0.35;
+          translucency.backFaceAlpha = 0.35;
+          translucency.enabled = true;
+          viewer.scene.requestRender();
+        }
+        return null;
+      }
       case 'custom-3dtiles': {
         // Handled inline in Effect 1 (imagery-only sources have no tileset;
         // custom-3dtiles needs the URL + warning wiring that only the

@@ -83,7 +83,7 @@ impl ProductKind {
 }
 
 /// Evaluate space relationships over a single canonical STEP geometry pass.
-/// The work limit covers all room classification probes.
+/// The work limit covers room classification probes and stair and ramp section slicing.
 pub fn analyze_spatial_topology(content: &[u8], triangle_budget: usize) -> SpatialTopology {
     analyze_topology(content, triangle_budget, true)
 }
@@ -225,7 +225,7 @@ fn circulation(
         lower_space: None,
         upper_space: None,
     };
-    let Some((portal, heights)) = spatial_run::rising_run(parts) else {
+    let Some((portal, heights)) = spatial_run::rising_run(parts, budget)? else {
         return Ok(result);
     };
 
@@ -267,6 +267,7 @@ pub enum SpatialRoute {
         status: &'static str,
         spaces: Vec<u32>,
         connectors: Vec<u32>,
+        work_limit_reached: bool,
     },
     Unresolved(crate::topology_route::TopologyRoute),
 }
@@ -292,6 +293,7 @@ impl SpatialTopology {
                 status: "found",
                 spaces,
                 connectors,
+                work_limit_reached: self.work_limit_reached,
             },
         )
     }

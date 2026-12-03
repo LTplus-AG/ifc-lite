@@ -635,8 +635,11 @@ stair and ramp endpoints. Occupancy counts triangle-centroid samples in a unique
 closed space and can report multiple rooms for one element. Use the counts as
 surface evidence. Shared walls require closed wall geometry and room probes on
 opposite faces. Stair and ramp evidence covers straight bodies with a continuous
-rising section between distinguishable low and high ends. Switchback stairs can
-have both endpoints unresolved. An unresolved endpoint is returned as `null`.
+rising section that starts near the bottom of the body and ends near its top.
+The section can include individual risers. Abrupt jumps or a section that
+only follows the upper flight of a switchback leave the endpoints unresolved.
+Each candidate axis's section uses one unit of the work budget per triangle.
+An unresolved endpoint is returned as `null`.
 
 `findSpatialTopologyRoute(bytes, from, to)` returns a minimum-connector route
 over eligible doors and two-sided stair or ramp connections. A shared wall

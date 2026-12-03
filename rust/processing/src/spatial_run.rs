@@ -2,55 +2,85 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-use ifc_lite_geometry::{cmp_f64_nan_last, space_portal::SpacePortal, Mesh};
+use ifc_lite_geometry::{
+    cmp_f64_nan_last,
+    space_portal::{PortalRefusal, SpacePortal},
+    Mesh,
+};
 
 use crate::door_topology::opening_portal;
 
 const RUN_BINS: usize = 10;
 const MAX_DROP: f64 = 0.20; // One typical stair riser, in metres.
+const MAX_SLOPE: f64 = 1.0; // Metres of rise per metre of run (45 degrees).
+const MAX_RISER: f64 = 0.25; // Metres of extra rise for a discrete tread at a bin boundary.
+const END_HEIGHT_TOLERANCE: f64 = 0.40; // Metres for body thickness and end-band sampling.
 const SEAM_TOLERANCE: f64 = 0.001; // Allow small mesh seams without bridging a missing tread.
 
-pub(super) fn rising_run(parts: &[Mesh]) -> Option<(SpacePortal, [f64; 2])> {
-    let fit = opening_portal(parts)?;
+pub(super) fn rising_run(
+    parts: &[Mesh],
+    budget: &mut usize,
+) -> Result<Option<(SpacePortal, [f64; 2])>, PortalRefusal> {
+    let Some(fit) = opening_portal(parts) else {
+        return Ok(None);
+    };
     let perpendicular = SpacePortal {
         across: [-fit.across[1], fit.across[0]],
         width: fit.depth,
         depth: fit.width,
         ..fit
     };
-    [fit, perpendicular]
-        .into_iter()
-        .filter_map(|axis| rising_profile(parts, axis).map(|heights| (axis, heights)))
-        .reduce(|best, next| {
-            let rise = |[a, b]: [f64; 2]| (b - a).abs();
-            if rise(next.1) > rise(best.1) {
-                next
-            } else {
-                best
+    let mut best = None;
+    let mut best_rise = 0.0;
+    for axis in [fit, perpendicular] {
+        let Some(section) = center_section(parts, axis, budget)? else {
+            return Ok(None);
+        };
+        if let Some(heights) = rising_profile(section, axis.width) {
+            let rise = (heights[1] - heights[0]).abs();
+            if rise > best_rise {
+                best_rise = rise;
+                best = Some((axis, heights));
             }
-        })
+        }
+    }
+    Ok(best)
 }
 
 type SectionPoint = [f64; 2]; // distance along the run, elevation
 type SectionSegment = [SectionPoint; 2];
 
-fn center_section(parts: &[Mesh], axis: SpacePortal) -> Option<Vec<SectionSegment>> {
+struct CenterSection {
+    segments: Vec<SectionSegment>,
+    min_z: f64,
+    max_z: f64,
+}
+
+fn center_section(
+    parts: &[Mesh],
+    axis: SpacePortal,
+    budget: &mut usize,
+) -> Result<Option<CenterSection>, PortalRefusal> {
     let mut segments = Vec::new();
+    let mut min_z = f64::INFINITY;
+    let mut max_z = f64::NEG_INFINITY;
     let [x, y] = axis.across;
     for mesh in parts {
         let offset: [f64; 2] = std::array::from_fn(|i| mesh.origin[i] - axis.center[i]);
         for face in mesh.indices.chunks_exact(3) {
+            *budget = budget.checked_sub(1).ok_or(PortalRefusal::WorkLimit)?;
             let mut triangle = [[0.; 3]; 3];
             for (point, &index) in triangle.iter_mut().zip(face) {
                 let start = index as usize * 3;
-                let xyz = mesh.positions.get(start..start + 3)?;
+                let Some(xyz) = mesh.positions.get(start..start + 3) else {
+                    return Ok(None);
+                };
                 let dx = f64::from(xyz[0]) + offset[0];
                 let dy = f64::from(xyz[1]) + offset[1];
-                *point = [
-                    x * dx + y * dy,
-                    -y * dx + x * dy,
-                    f64::from(xyz[2]) + mesh.origin[2],
-                ];
+                let z = f64::from(xyz[2]) + mesh.origin[2];
+                min_z = min_z.min(z);
+                max_z = max_z.max(z);
+                *point = [x * dx + y * dy, -y * dx + x * dy, z];
             }
             let mut section = [[0.; 2]; 3];
             let mut count = 0;
@@ -79,20 +109,28 @@ fn center_section(parts: &[Mesh], axis: SpacePortal) -> Option<Vec<SectionSegmen
             }
         }
     }
-    Some(segments)
+    Ok(Some(CenterSection {
+        segments,
+        min_z,
+        max_z,
+    }))
 }
 
-fn rising_profile(parts: &[Mesh], axis: SpacePortal) -> Option<[f64; 2]> {
+fn rising_profile(section: CenterSection, width: f64) -> Option<[f64; 2]> {
     // Sample the straight center section. A switchback can legitimately lose
     // both endpoints: the plan projection alone can join different flights.
-    let mut segments = center_section(parts, axis)?;
+    let CenterSection {
+        mut segments,
+        min_z,
+        max_z,
+    } = section;
     segments.sort_unstable_by(|a, b| cmp_f64_nan_last(a[0][0], b[0][0]));
-    let half = axis.width / 2.0;
-    let end_band = (axis.width * 0.05).min(0.10);
+    let half = width / 2.0;
+    let end_band = (width * 0.05).min(0.10);
     let mut bins = [f64::NEG_INFINITY; RUN_BINS];
     let mut heights = [f64::NEG_INFINITY; 2];
     let mut covered = -half + end_band;
-    let bin_width = axis.width / RUN_BINS as f64;
+    let bin_width = width / RUN_BINS as f64;
     for segment @ [[start, _], [end, _]] in segments {
         if covered < half - end_band && start > covered + SEAM_TOLERANCE {
             return None;
@@ -123,12 +161,21 @@ fn rising_profile(parts: &[Mesh], axis: SpacePortal) -> Option<[f64; 2]> {
     if heights[0] > heights[1] {
         bins.reverse();
     }
-    let mut peak = heights[0].min(heights[1]);
-    for height in bins.into_iter().chain([heights[0].max(heights[1])]) {
-        if height < peak - MAX_DROP {
+    let lower = heights[0].min(heights[1]);
+    let upper = heights[0].max(heights[1]);
+    // The upper envelope alone can follow just the top flight of a stacked stair.
+    if lower - min_z > END_HEIGHT_TOLERANCE || max_z - upper > END_HEIGHT_TOLERANCE {
+        return None;
+    }
+    let max_rise = bin_width * MAX_SLOPE + MAX_RISER;
+    let mut peak = lower;
+    let mut previous = lower;
+    for height in bins.into_iter().chain([upper]) {
+        if height < peak - MAX_DROP || height - previous > max_rise {
             return None;
         }
         peak = peak.max(height);
+        previous = height;
     }
     Some(heights)
 }

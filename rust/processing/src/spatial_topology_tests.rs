@@ -75,7 +75,7 @@ fn sloping_flight_needs_distinct_landing_rooms_and_enables_vertical_routing() {
             circulation(20, kind, std::slice::from_ref(&flight), &rooms, &mut 10_000).unwrap();
         assert_eq!([result.lower_space, result.upper_space], [Some(1), Some(2)]);
         assert_eq!(result.kind, kind);
-        let graph = SpatialTopology {
+        let mut graph = SpatialTopology {
             doors: DoorTopology {
                 spaces: vec![1, 2],
                 doors: vec![],
@@ -86,10 +86,18 @@ fn sloping_flight_needs_distinct_landing_rooms_and_enables_vertical_routing() {
             circulation: vec![result],
             work_limit_reached: false,
         };
-        assert!(
-            matches!(graph.route(2, 1), SpatialRoute::Found { spaces, connectors, .. }
-            if spaces == [2, 1] && connectors == [20])
-        );
+        for work_limit_reached in [false, true] {
+            graph.work_limit_reached = work_limit_reached;
+            assert_eq!(
+                serde_json::to_value(graph.route(2, 1)).unwrap(),
+                serde_json::json!({
+                    "status": "found",
+                    "spaces": [2, 1],
+                    "connectors": [20],
+                    "work_limit_reached": work_limit_reached,
+                })
+            );
+        }
     }
     let result = circulation(
         20,
@@ -110,6 +118,15 @@ fn slope(low: [f32; 3], high: [f32; 3], rise: f32) -> Mesh {
     mesh
 }
 
+fn stair_endpoints(body: &[Mesh], first_room: Mesh, second_room: Mesh) -> [Option<u32>; 2] {
+    let rooms = [
+        (1, SpaceVolume::new(&first_room).unwrap()),
+        (2, SpaceVolume::new(&second_room).unwrap()),
+    ];
+    let result = circulation(20, CirculationKind::Stair, body, &rooms, &mut 10_000).unwrap();
+    [result.lower_space, result.upper_space]
+}
+
 // Discussion #12430. Parallel room-facing landings do not supply an intervening flight.
 #[test]
 fn detached_landings_in_one_stair_body_have_no_endpoints() {
@@ -127,6 +144,65 @@ fn detached_landings_in_one_stair_body_have_no_endpoints() {
 
     let result = circulation(20, CirculationKind::Stair, &[body], &rooms, &mut 10_000).unwrap();
     assert_eq!([result.lower_space, result.upper_space], [None, None]);
+}
+
+// Discussion #12430. Touching in plan does not bridge a two-metre step.
+#[test]
+fn touching_landings_with_an_impassable_rise_have_no_run() {
+    let body = [
+        block([0., 0., -0.2], [2., 1., 0.]),
+        block([2., 0., 1.8], [4., 1., 2.]),
+    ];
+    let low = block([-2., 0., 0.], [0., 1., 2.]);
+    let high = block([4., 0., 2.], [6., 1., 4.]);
+    assert_eq!(stair_endpoints(&body, low, high), [None, None]);
+}
+
+// Discussion #12430. The upper flight hides the lower one in the center section.
+#[test]
+fn stacked_switchback_has_no_run_from_the_turn_landing() {
+    let body = [
+        slope([0., 0., -0.2], [3., 1., 0.], 1.),
+        block([3., 0., 0.8], [4., 1., 1.]),
+        slope([0., 0., 1.8], [3., 1., 2.], -1.),
+    ];
+    let upper_room = block([-2., 0., 2.], [0., 1., 4.]);
+    let turn_room = block([4., 0., 1.], [6., 1., 3.]);
+    assert_eq!(stair_endpoints(&body, upper_room, turn_room), [None, None]);
+}
+
+// Discussion #12430. Independent solids can form one continuous stair run.
+#[test]
+fn touching_tread_boxes_allow_normal_risers() {
+    let body: Vec<_> = (0..10)
+        .map(|step| {
+            let x = step as f32 * 0.3;
+            let z = step as f32 * 0.18;
+            block([x, 0., z - 0.2], [x + 0.3, 1., z])
+        })
+        .collect();
+    let low = block([-2., 0., 0.], [0., 1., 2.]);
+    let high = block([3., 0., 1.6], [5., 1., 3.6]);
+    assert_eq!(stair_endpoints(&body, low, high), [Some(1), Some(2)]);
+}
+
+// Discussion #12430. Section slicing uses the work budget even without rooms to probe.
+#[test]
+fn stair_section_exhaustion_marks_product_evidence_partial() {
+    let stair = slope([0., 0., -0.2], [4., 1., 0.], 2.);
+    let triangles = stair.indices.len() / 3;
+    let meshes = BTreeMap::from([(20, vec![stair])]);
+    let products = BTreeMap::from([(20, ProductKind::Circulation(CirculationKind::Stair))]);
+    for mut budget in [0, triangles, 2 * triangles - 1] {
+        let evidence = analyze_products(products.clone(), &meshes, &[], &mut budget);
+        assert!(evidence.work_limit_reached);
+        assert!(evidence.circulation.is_empty());
+    }
+    let mut budget = 2 * triangles;
+    let evidence = analyze_products(products, &meshes, &[], &mut budget);
+    assert!(!evidence.work_limit_reached);
+    assert_eq!(evidence.circulation.len(), 1);
+    assert_eq!(budget, 0);
 }
 
 // Discussion #12430. Continuous material alone does not establish a rising run.

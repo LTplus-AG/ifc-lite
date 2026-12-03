@@ -16,6 +16,9 @@ use serde::Serialize;
 
 use crate::door_topology::{analyze_topology, opening_portal, DoorTopology};
 
+#[path = "spatial_run.rs"]
+mod spatial_run;
+
 #[derive(Debug, Serialize)]
 pub struct SpatialTopology {
     pub doors: DoorTopology,
@@ -222,28 +225,9 @@ fn circulation(
         lower_space: None,
         upper_space: None,
     };
-    let Some(portal) = opening_portal(parts) else {
+    let Some((portal, heights)) = spatial_run::rising_run(parts) else {
         return Ok(result);
     };
-    let mut heights = [f64::NEG_INFINITY; 2];
-    let end_band = (portal.width * 0.05).min(0.10);
-    for mesh in parts {
-        for xyz in mesh.positions.chunks_exact(3) {
-            let [dx, dy] =
-                std::array::from_fn(|i| f64::from(xyz[i]) + mesh.origin[i] - portal.center[i]);
-            let along = dx * portal.across[0] + dy * portal.across[1];
-            let height = f64::from(xyz[2]) + mesh.origin[2];
-            if along <= -portal.width / 2.0 + end_band {
-                heights[0] = heights[0].max(height);
-            }
-            if along >= portal.width / 2.0 - end_band {
-                heights[1] = heights[1].max(height);
-            }
-        }
-    }
-    if heights.iter().any(|height| !height.is_finite()) || (heights[1] - heights[0]).abs() < 0.15 {
-        return Ok(result);
-    }
 
     let mut ends = [None; 2];
     for (index, sign) in [-1.0, 1.0].into_iter().enumerate() {

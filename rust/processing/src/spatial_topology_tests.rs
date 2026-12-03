@@ -60,6 +60,7 @@ fn shared_wall_requires_rooms_at_both_actual_faces() {
         .is_none());
 }
 
+// Discussion #12430. Straight flights still establish routes through their landings.
 #[test]
 fn sloping_flight_needs_distinct_landing_rooms_and_enables_vertical_routing() {
     let low = block([-2., 0., 0.], [0., 2., 2.]);
@@ -68,10 +69,7 @@ fn sloping_flight_needs_distinct_landing_rooms_and_enables_vertical_routing() {
         (1, SpaceVolume::new(&low).unwrap()),
         (2, SpaceVolume::new(&high).unwrap()),
     ];
-    let mut flight = block([0., 0.25, -0.2], [4., 1.75, 0.]);
-    for point in flight.positions.chunks_exact_mut(3) {
-        point[2] += point[0] / 2.;
-    }
+    let flight = slope([0., 0.25, -0.2], [4., 1.75, 0.], 2.);
     for kind in [CirculationKind::Stair, CirculationKind::Ramp] {
         let result =
             circulation(20, kind, std::slice::from_ref(&flight), &rooms, &mut 10_000).unwrap();
@@ -102,4 +100,80 @@ fn sloping_flight_needs_distinct_landing_rooms_and_enables_vertical_routing() {
     )
     .unwrap();
     assert_eq!([result.lower_space, result.upper_space], [Some(1), None]);
+}
+
+fn slope(low: [f32; 3], high: [f32; 3], rise: f32) -> Mesh {
+    let mut mesh = block(low, high);
+    for point in mesh.positions.chunks_exact_mut(3) {
+        point[2] += rise * (point[0] - low[0]) / (high[0] - low[0]);
+    }
+    mesh
+}
+
+// Discussion #12430. Parallel room-facing landings do not supply an intervening flight.
+#[test]
+fn detached_landings_in_one_stair_body_have_no_endpoints() {
+    let low = block([-2., 0., 0.], [0., 2., 2.]);
+    let high = block([4., 0., 2.], [6., 2., 4.]);
+    let rooms = [
+        (1, SpaceVolume::new(&low).unwrap()),
+        (2, SpaceVolume::new(&high).unwrap()),
+    ];
+    let mut body = block([0., 0.25, -0.2], [1., 1.75, 0.]);
+    let upper = block([3., 0.25, 1.8], [4., 1.75, 2.]);
+    body.indices
+        .extend(upper.indices.iter().map(|index| index + 8));
+    body.positions.extend(upper.positions);
+
+    let result = circulation(20, CirculationKind::Stair, &[body], &rooms, &mut 10_000).unwrap();
+    assert_eq!([result.lower_space, result.upper_space], [None, None]);
+}
+
+// Discussion #12430. Continuous material alone does not establish a rising run.
+#[test]
+fn a_body_that_rises_and_falls_has_no_endpoints() {
+    let low = block([-2., 0., 0.], [0., 2., 2.]);
+    let high = block([4., 0., 1.], [6., 2., 3.]);
+    let rooms = [
+        (1, SpaceVolume::new(&low).unwrap()),
+        (2, SpaceVolume::new(&high).unwrap()),
+    ];
+    let body = [
+        slope([0., 0.25, -0.2], [2., 1.75, 0.], 2.),
+        slope([2., 0.25, 1.8], [4., 1.75, 2.], -1.),
+    ];
+    let result = circulation(20, CirculationKind::Ramp, &body, &rooms, &mut 10_000).unwrap();
+    assert_eq!([result.lower_space, result.upper_space], [None, None]);
+}
+
+// Discussion #12430. The plan fit's long axis points across the ramp.
+#[test]
+fn wide_short_ramp_uses_the_axis_that_rises() {
+    let low = block([-2., 0., 0.], [0., 4., 2.]);
+    let high = block([2., 0., 0.2], [4., 4., 2.2]);
+    let rooms = [
+        (1, SpaceVolume::new(&low).unwrap()),
+        (2, SpaceVolume::new(&high).unwrap()),
+    ];
+    let ramp = slope([0., 0., -0.1], [2., 4., 0.], 0.2);
+    let result = circulation(20, CirculationKind::Ramp, &[ramp], &rooms, &mut 10_000).unwrap();
+    assert_eq!([result.lower_space, result.upper_space], [Some(1), Some(2)]);
+}
+
+// Discussion #12430. A plan fit points toward the intermediate landing at one end.
+#[test]
+fn switchback_body_has_no_straight_run() {
+    let upper_room = block([-2., 0., 2.], [0., 2.2, 4.]);
+    let middle_room = block([4., 0., 1.], [6., 2.2, 3.]);
+    let rooms = [
+        (1, SpaceVolume::new(&upper_room).unwrap()),
+        (2, SpaceVolume::new(&middle_room).unwrap()),
+    ];
+    let body = [
+        slope([0., 0., -0.2], [3., 1., 0.], 1.),
+        block([3., 0., 0.8], [4., 2.2, 1.]),
+        slope([0., 1.2, 1.8], [3., 2.2, 2.], -1.),
+    ];
+    let result = circulation(20, CirculationKind::Stair, &body, &rooms, &mut 10_000).unwrap();
+    assert_eq!([result.lower_space, result.upper_space], [None, None]);
 }

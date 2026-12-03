@@ -50,7 +50,7 @@ pub(super) fn push_finite_point(points: &mut Vec<f32>, x: f32, y: f32) -> bool {
 /// A 3D affine frame for plan symbols, including reflected XY operators.
 /// `transform_point` projects a local XY-plane point only at final output;
 /// composition retains all three axes so opposing tilts cancel in world space.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Transform2D {
     pub(super) tx: f64,
     pub(super) ty: f64,
@@ -271,47 +271,75 @@ pub(super) fn resolve_object_placement(
 
 pub(super) fn resolve_context_transform(
     shape_rep: &DecodedEntity,
+    body_wcs: Option<Transform2D>,
     decoder: &mut EntityDecoder,
     unit_scale: f64,
 ) -> Transform2D {
-    // ContextOfItems WCS: some Plan reps use a different coord
-    // system than Body. Compose it in when present and non-trivial.
-    // `ContextOfItems` (IfcRepresentation attr 0) and
-    // `WorldCoordinateSystem` (IfcGeometricRepresentationContext
-    // attr 4) are both MANDATORY, so a dangling ref or absent
-    // attribute is malformed data, not a legitimate default —
-    // `unresolved()` per #2352's convention. A resolved
-    // `IfcGeometricRepresentationSubContext`, in contrast, derives
-    // its WCS from `ParentContext` and legitimately does not store
-    // one inline, so it alone stays `identity()`.
-    // Named fixed slots preserve the existing malformed-reference recovery;
-    // this extraction does not add a typed accessor's debug owner assertion.
-    match shape_rep
-        .get_ref(slot::IfcRepresentation::CONTEXT_OF_ITEMS.index())
-    {
-        Some(context_ref) => match decoder.decode_by_id(context_ref) {
-            Ok(context) if context.ifc_type == IfcType::IfcGeometricRepresentationContext => {
-                match context.get_ref(
-                    slot::IfcGeometricRepresentationContext::WORLD_COORDINATE_SYSTEM.index(),
-                ) {
-                    Some(wcs_ref) => match decoder.decode_by_id(wcs_ref) {
-                        Ok(wcs) => parse_axis2_placement_2d(&wcs, decoder, unit_scale),
-                        Err(_) => Transform2D::unresolved(),
-                    },
-                    None => Transform2D::unresolved(),
-                }
-            }
-            // SubContext inherits WCS from ParentContext — legitimately
-            // has none inline (the wasm pipeline does the same).
-            Ok(context) if context.ifc_type == IfcType::IfcGeometricRepresentationSubContext => {
+    let Some(context_id) = shape_rep.ref_at(slot::IfcRepresentation::CONTEXT_OF_ITEMS) else {
+        return Transform2D::unresolved();
+    };
+    let Ok(context) = decoder.decode_by_id(context_id) else {
+        return Transform2D::unresolved();
+    };
+    match context.ifc_type {
+        IfcType::IfcGeometricRepresentationContext => {
+            let transform = context_wcs(&context, decoder, unit_scale);
+            // Body meshes use ObjectPlacement in the model's engineering frame.
+            // Omit a shared WCS when putting symbols in that same frame. Compare
+            // all affine components; NaN sentinels cannot establish equality.
+            if body_wcs == Some(transform) {
                 Transform2D::identity()
+            } else {
+                transform
             }
-            // Dangling context_ref, or a ref resolving to neither
-            // Context nor SubContext: malformed data.
-            _ => Transform2D::unresolved(),
-        },
-        None => Transform2D::unresolved(),
+        }
+        // Preserve the established symbolic convention for subcontexts. IFC
+        // derives their WCS from ParentContext; none is stored on the record.
+        IfcType::IfcGeometricRepresentationSubContext => Transform2D::identity(),
+        _ => Transform2D::unresolved(),
     }
+}
+
+/// Resolve the selected bodies' WCS to one finite frame. A missing or
+/// conflicting frame leaves symbolic placement in its existing basis.
+pub(super) fn shared_body_wcs<'a>(
+    bodies: impl Iterator<Item = &'a DecodedEntity>,
+    decoder: &mut EntityDecoder,
+    unit_scale: f64,
+) -> Option<Transform2D> {
+    let mut frames = bodies.map(|rep| {
+        let id = rep.ref_at(slot::IfcRepresentation::CONTEXT_OF_ITEMS)?;
+        let context = root_body_context(id, decoder)?;
+        Some(context_wcs(&context, decoder, unit_scale))
+    });
+    let first = frames.next().flatten()?;
+    let components = [
+        first.tx, first.ty, first.tz, first.m00, first.m01, first.m02,
+        first.m10, first.m11, first.m12, first.m20, first.m21, first.m22,
+    ];
+    if components.into_iter().all(f64::is_finite) && frames.all(|frame| frame == Some(first)) {
+        Some(first)
+    } else {
+        None
+    }
+}
+
+fn root_body_context(id: u32, decoder: &mut EntityDecoder) -> Option<DecodedEntity> {
+    let mut context = decoder.decode_by_id(id).ok()?;
+    if context.ifc_type == IfcType::IfcGeometricRepresentationSubContext {
+        let parent = context.ref_at(slot::IfcGeometricRepresentationSubContext::PARENT_CONTEXT)?;
+        context = decoder.decode_by_id(parent).ok()?;
+    }
+    (context.ifc_type == IfcType::IfcGeometricRepresentationContext).then_some(context)
+}
+
+fn context_wcs(context: &DecodedEntity, decoder: &mut EntityDecoder, unit_scale: f64) -> Transform2D {
+    context
+        .ref_at(slot::IfcGeometricRepresentationContext::WORLD_COORDINATE_SYSTEM)
+        .and_then(|wcs_ref| decoder.decode_by_id(wcs_ref).ok())
+        .map_or_else(Transform2D::unresolved, |wcs| {
+            parse_axis2_placement_2d(&wcs, decoder, unit_scale)
+        })
 }
 
 /// Parse `IfcAxis2Placement3D` / `IfcAxis2Placement2D` to a 2D transform: the

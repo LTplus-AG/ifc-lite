@@ -41,8 +41,8 @@
 //!   the decoder) and projected to XY. A symbol therefore lands where the mesh
 //!   of the same product does; under a tilted parent it is foreshortened.
 //! - Per-representation `ContextOfItems.WorldCoordinateSystem` is
-//!   composed in when present (Plan reps occasionally use a different
-//!   WCS than Body).
+//!   composed for direct contexts, with a shared or equal Body WCS omitted
+//!   so symbols align with meshes in the engineering frame (#12531).
 //! - The frame comes from the caller when it has one of its own — the native
 //!   server, whose meshes travel in the same response, hands in
 //!   `ProcessingResult::frame` (#4706) — and from the browser mesh frame
@@ -260,10 +260,12 @@ fn extract_symbolic_data_into_frame<T>(
         // Standard representation walk: IfcProductDefinitionShape → Plan /
         // Annotation / FootPrint / Axis IfcShapeRepresentation → items.
         let ifc_type_name = entity.ifc_type.name();
-        let has_own_symbolic = walk_own_representations(
+        let type_id = type_of.get(&id).copied();
+        let (has_own_symbolic, body_wcs) = walk_own_representations(
             &entity,
             id,
             ifc_type_name,
+            type_id.is_some(),
             &mut decoder,
             unit_scale,
             rebase,
@@ -273,11 +275,12 @@ fn extract_symbolic_data_into_frame<T>(
         // No symbolic representation of its own: the symbol may be held only
         // on the type's RepresentationMaps (#8233).
         if !has_own_symbolic {
-            if let Some(&type_id) = type_of.get(&id) {
+            if let Some(type_id) = type_id {
                 type_symbols::walk_type_representation_maps(
                     &entity,
                     id,
                     type_id,
+                    body_wcs,
                     ifc_type_name,
                     &mut decoder,
                     unit_scale,

@@ -8233,3 +8233,11 @@ in #11604 to fit the existing size allowance. Both engines passed the public
 WASM contract suite. The capped build reproduced the viewer meshes, placements
 and audited STEP sections. Applying size optimization to the entire bindings
 crate increased the full engine size.
+
+**#12531: symbolic placement with a shared Body WCS.** The geometry probe
+retained the same mesh, vertex and triangle counts on AC20-FZK-Haus. The
+symbolic probe produced byte-identical output on dental_clinic, where context
+placements are identity, and changed the symbolic fingerprint as expected on
+the rotated regression fixture. The comparison ran on a host with concurrent
+builds, so the timings do not establish a performance change. The fix lives
+in symbolic extraction, which the native geometry probe does not exercise.

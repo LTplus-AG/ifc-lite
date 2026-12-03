@@ -14,7 +14,7 @@
 use super::items::resolve_mapping_origin;
 use super::output_cap::SymbolicAccumulator;
 use super::rebase::RenderFrameRebase;
-use super::transform::{compose_transforms, resolve_context_transform, resolve_object_placement};
+use super::transform::{self, compose_transforms, resolve_context_transform, resolve_object_placement};
 use super::representation_walk::{emit_shape_representation, is_symbolic_identifier};
 use ifc_lite_core::{keyword_eq, slot, DecodedEntity, EntityDecoder, EntityScanner, IfcType};
 use rustc_hash::FxHashMap;
@@ -50,6 +50,7 @@ pub(super) fn walk_type_representation_maps(
     entity: &DecodedEntity,
     id: u32,
     type_id: u32,
+    body_wcs: Option<transform::Transform2D>,
     ifc_type_name: &str,
     decoder: &mut EntityDecoder,
     unit_scale: f64,
@@ -85,13 +86,9 @@ pub(super) fn walk_type_representation_maps(
         if !is_symbolic_identifier(rep_identifier) {
             continue;
         }
-        // As if wrapped in an occurrence representation of the same context
-        // holding an `IfcMappedItem` with an identity target: the context's
-        // WorldCoordinateSystem, then the placement, then the MappingOrigin
-        // (the own-representation walk composes context and placement the
-        // same way, #7779). Skipping the context would draw type symbols in a
-        // different frame from every other symbol of a rotated or offset model.
-        let context = resolve_context_transform(&shape_rep, decoder, unit_scale);
+        // Use the same context rule as occurrence symbols, then compose the
+        // mapping origin as for an IfcMappedItem with an identity target.
+        let context = resolve_context_transform(&shape_rep, body_wcs, decoder, unit_scale);
         let origin = resolve_mapping_origin(&rep_map, decoder, unit_scale);
         let base = compose_transforms(&compose_transforms(&context, &placement), &origin);
         emit_shape_representation(

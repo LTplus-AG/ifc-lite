@@ -112,4 +112,24 @@ describe('exportToSVG sheet orientation (#10930)', () => {
     const boxes = dxfCutBoxes(exportToDXF(drawing));
     expect(thick(boxes).minX).toBeGreaterThan(thin(boxes).minX);
   });
+
+  // DXF is Y-up. A plan's drawing y is render z (IFC south), so it must flip
+  // to put north at the top, where the SVG's own Y-down flip does it.
+  it('exportToDXF writes a plan north-up: IFC +Y (render -Z) has the larger DXF Y', async () => {
+    const south = box(1, 'IfcWall', [0, 0, 0], [4, 3, 0.3]);
+    const north = box(2, 'IfcWall', [0, 0, -10.5], [5, 3, -10]);
+    const boxes = dxfCutBoxes(exportToDXF(await generateFloorPlan([south, north], 1.2, options)));
+    expect(boxes).toHaveLength(2);
+    expect(thick(boxes).minY).toBeCloseTo(10, 1);
+    expect(thin(boxes).minY).toBeCloseTo(-0.3, 1);
+  });
+
+  it('exportToDXF keeps a vertical section with model up at the larger DXF Y', async () => {
+    const low = box(1, 'IfcSlab', [0, 0, 0], [4, 0.3, 4]);
+    const high = box(2, 'IfcSlab', [0, 3, 0], [4, 3.5, 4]);
+    const drawing = await new Drawing2DGenerator().generate([low, high], createSectionConfig('x', 2), options);
+    const boxes = dxfCutBoxes(exportToDXF(drawing));
+    expect(boxes).toHaveLength(2);
+    expect(Math.max(...boxes.map(b => b.minY))).toBeGreaterThan(2.5);
+  });
 });

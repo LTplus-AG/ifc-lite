@@ -11,10 +11,11 @@
  * per-style layer/colour derivation.
  *
  * Unlike SVG, DXF has no "paper" concept — coordinates are written verbatim
- * in the drawing's own unit (metres) with no scale/padding transform. A
- * `Drawing2D` generated without a render-frame shift (the package-level
- * contract; see `svg-exporter.ts`'s underlay caveat) therefore round-trips
- * through this exporter unchanged. Callers that need real-world or
+ * in the drawing's own unit (metres) with no scale/padding transform, apart
+ * from the `dxfSheetFlips` orientation (plans north-up, `x` sections from +X).
+ * A `Drawing2D` generated without a render-frame shift (the package-level
+ * contract; see `svg-exporter.ts`'s underlay caveat) round-trips up to those
+ * flips. Callers that need real-world or
  * map-projected output (the viewer's georeferenced plan-section export)
  * supply `coordinateTransform`, applied to every point — drawing and
  * underlay alike — right before it reaches the writer.
@@ -29,7 +30,7 @@
 
 import type { Drawing2D, DrawingLine, DrawingPolygon, LineCategory, Point2D } from './types.js';
 import { getLineStyle, getHatchPattern } from './styles.js';
-import { sheetFlipsX } from './svg-transform.js';
+import { dxfSheetFlips } from './svg-transform.js';
 import { applyDxfPlacement } from './dxf/convert.js';
 import { dxfTextLineOffset } from './dxf/text-layout.js';
 import { DEFAULT_DXF_PLACEMENT, type DxfPlacement, type DxfUnderlay } from './dxf/types.js';
@@ -162,11 +163,11 @@ export class DXFExporter {
     } = options;
 
     const writer = new DxfWriter({ headerComment: metadataComment });
-    // An `x` section is written as seen from +X, as in `exportToSVG` (#12563).
-    // The flip runs first; `coordinateTransform` gets the flipped point (the
-    // viewer's side-section export passes the identity, so no double flip).
-    const flipX = sheetFlipsX(drawing.config.plane);
-    const map = (p: Point2D): Point2D => coordinateTransform(flipX ? { x: -p.x, y: p.y } : p);
+    // Written the way `exportToSVG` reads (#12563): `x` sections from +X, plans
+    // north-up (drawing Y is render z, IFC south; DXF is Y-up). The flip runs
+    // first, so `coordinateTransform` gets flipped points and must not flip again.
+    const { flipX, flipY } = dxfSheetFlips(drawing.config.plane);
+    const map = (p: Point2D): Point2D => coordinateTransform(flipX || flipY ? { x: flipX ? -p.x : p.x, y: flipY ? -p.y : p.y } : p);
 
     // Layer per line category, DASHED linetype for the hidden layer only —
     // matches how SVGExporter groups its <g> layers. Lines whose

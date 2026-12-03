@@ -60,6 +60,17 @@ export function sheetFlipsX(plane: SectionPlaneConfig): boolean {
   return plane.axis === 'x' && plane.customPlane === undefined;
 }
 
+/**
+ * Which drawing axes a Y-UP sheet (DXF) must flip so the drawing reads the
+ * way {@link sheetFlipsX} / {@link sheetFlipsY} make an SVG read. SVG is Y-down,
+ * so it flips Y exactly when the drawing's Y points up (sections); DXF is
+ * Y-up, so it flips Y exactly when the drawing's Y points down (a plan, whose
+ * Y is render z, IFC south). X is the same on both (#12563).
+ */
+export function dxfSheetFlips(plane: SectionPlaneConfig): { flipX: boolean; flipY: boolean } {
+  return { flipX: sheetFlipsX(plane), flipY: !sheetFlipsY(plane) };
+}
+
 export function computeTransform(
   bounds: Bounds2D,
   paperSize: PaperSize,

@@ -103,7 +103,10 @@ function removeProductFromDraft(store: IfcDataStore, draft: StoreEditor, product
 
   // A filling placed in the opening keeps its world frame: it is re-parented to the opening placement's parent through
   // fresh records, since the opening's axis placement and its points may be shared.
+  const displacedAxes: number[] = [];
   for (const { placementId, parent, frame } of reparent) {
+    const displaced = refId(reader.entity(placementId)?.attributes[1]);
+    if (displaced !== null) displacedAxes.push(displaced);
     const point = draft.addEntity('IfcCartesianPoint', [frame.o]).expressId;
     const z = draft.addEntity('IfcDirection', [frame.z]).expressId;
     const x = draft.addEntity('IfcDirection', [frame.x]).expressId;
@@ -111,6 +114,8 @@ function removeProductFromDraft(store: IfcDataStore, draft: StoreEditor, product
     draft.setPositionalAttribute(placementId, 0, parent === null ? null : `#${parent}`);
     draft.setPositionalAttribute(placementId, 1, `#${axis}`);
   }
+  // The axis a filling placement had loses its owner; it retires with its point and directions unless another record names it.
+  for (const axisId of displacedAxes) removed.push(...retireProductPlacement(store, draft, axisId));
 
   const usages: number[] = [];
   for (const rel of materialRels) {

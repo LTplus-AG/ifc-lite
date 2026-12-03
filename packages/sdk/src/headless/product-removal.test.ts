@@ -158,6 +158,18 @@ describe.each(['IFC4', 'IFC2X3'] as const)('removing a product retires what only
     expect(world()).toEqual(before);
   });
 
+  it('retires the axis placement a re-parented filling door replaced, and keeps a shared one', async () => {
+    const own = await session(schema, { isolatedHost: true, doorOnOpening: true, rotated: true });
+    const removed = own.remove(20);
+    expect(removed).toEqual(expect.arrayContaining([49, 101, 102, 103]));
+    for (const id of [49, 101, 102, 103]) expect(own.has(id)).toBe(false);
+    own.undo();
+    for (const id of [49, 101, 102, 103]) expect(own.has(id)).toBe(true);
+    const shared = await session(schema, { isolatedHost: true, doorOnOpening: true });
+    shared.remove(20);
+    expect(shared.has(2)).toBe(true);
+  });
+
   it('drops the void and fill relationships and takes the product out of a shared association', async () => {
     const s = await session(schema, { sharedMaterial: true });
     s.remove(20);

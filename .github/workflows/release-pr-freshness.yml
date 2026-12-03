@@ -87,26 +87,6 @@ jobs:
         with:
           node-version: 22
 
-      # THE CADENCE (CI_RELEASE_CADENCE=on with CI_RELEASE_LANE=on,
-      # scripts/ci-release-cadence.mjs): a push to changeset-release/main IS a
-      # regeneration, so take `mergify-trial` off (it leaves the queue); it re-enters
-      # the queue at the next 09:00 / 17:00 UTC slot (release-pr-cadence.yml).
-      # release.yml does the same after changesets/action; this one also covers
-      # a regeneration whose Release run did not get that far. With the
-      # variable unset or `off` the script does nothing (and this workflow never
-      # labelled the PR). BEFORE the judging step on purpose: that step may mark
-      # the PR ready, and a ready PR still carrying the label would be queued.
-      - name: Hold the regenerated release PR for the cadence
-        if: github.event_name == 'push' && github.ref == 'refs/heads/changeset-release/main' && vars.CI_RELEASE_CADENCE == 'on'
-        # A failure here must not skip the judging below (release.yml holds too).
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          CI_RELEASE_LANE: ${{ vars.CI_RELEASE_LANE }}
-          CI_RELEASE_CADENCE: ${{ vars.CI_RELEASE_CADENCE }}
-        run: node scripts/ci-release-cadence.mjs --regenerated
-
       - name: Squash the Version Packages PR onto main and judge it
         env:
           GH_TOKEN: ${{ github.token }}

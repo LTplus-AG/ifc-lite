@@ -335,7 +335,7 @@ ifc-lite query model.ifc --type IfcWall --limit 10 --offset 20
 | Flag | Description |
 |------|-------------|
 | `--type <T>` | Filter by IFC type (comma-separated) |
-| `--where <filter>` | Property filter: `PsetName.PropName=Value` |
+| `--where <filter>` | Property filter: `PsetName.PropName=Value`; a value defined on the element's type counts, the element's own value winning |
 | `--select <selector>` | IfcOpenShell-style selector (classes union with `--type`; properties AND with `--where`) |
 | `--storey <name>` | Filter to elements in a storey |
 | `--props` | Include property sets in output |
@@ -378,11 +378,11 @@ ifc-lite props model.ifc --id 42
 Returns a complete JSON object with:
 
 - `attributes` — IFC schema attributes (Name, Description, ObjectType, etc.)
-- `properties` — All IfcPropertySet data
-- `quantities` — All IfcElementQuantity data
+- `properties` — All IfcPropertySet data, with the values the entity's type supplies (the entity's own value wins)
+- `quantities` — All IfcElementQuantity data, merged with the type's the same way
 - `classifications` — Classification references
 - `materials` — Material assignments (layers, profiles, constituents)
-- `typeProperties` — Properties from the entity's type object
+- `typeProperties` — Property and quantity sets of the entity's type object, as defined on the type
 - `relationships` — Voids, fills, groups, connections
 
 ---

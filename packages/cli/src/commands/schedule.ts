@@ -45,7 +45,7 @@
  * without `--group-by` it emits only the grand total.
  */
 
-import { createHeadlessContext } from '../loader.js';
+import { createReadContext } from '../type-inherited-values.js';
 import { getFlag, fatal, printJson, firstNonBlank, isBlank, positionals } from '../output.js';
 import { normalizeTypeName, parseWhereFilter, applyWhereFilter } from './query.js';
 import { resolveColumnValue } from './export.js';
@@ -235,7 +235,7 @@ export async function scheduleCommand(args: string[]): Promise<void> {
   // run has actually succeeded — see below.
   const savePath = getFlag(args, '--save');
 
-  const { bim } = await createHeadlessContext(filePath);
+  const { bim } = await createReadContext(filePath);
 
   let entities = bim.query().byType(...type.split(',')).toArray();
 

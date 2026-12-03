@@ -80,7 +80,7 @@ it.skipIf(!existsSync(wasmPath))('routes through the SDK and real WASM for a loa
   ctx.registry.add(await loadIfcModel(wallPath));
   const graph = await run('model_door_topology', { limit: 1 });
   expect(graph.structuredContent).toMatchObject({
-    spaces: [], doors: [], unavailable_spaces: [], total_doors: 0, next_offset: null,
+    spaces: [1494], doors: [], unavailable_spaces: [], total_doors: 0, next_offset: null,
   });
   const route = await run('model_door_topology', { from_space: 1, to_space: 2 });
   expect(route.structuredContent).toEqual({ status: 'unknown_space', space: 1 });

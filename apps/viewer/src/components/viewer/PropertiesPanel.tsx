@@ -510,6 +510,7 @@ export function PropertiesPanel() {
       name: pset.name,
       properties: pset.properties.map(p => ({ name: p.name, value: p.value, isMutated: false, dataType: p.dataType })),
       isNewPset: false,
+      ...(pset.predefined ? { predefined: true as const } : {}),
     }));
 
     // For type entities, also extract HasPropertySets (attribute[5]) since they
@@ -522,6 +523,7 @@ export function PropertiesPanel() {
           name: pset.name,
           properties: pset.properties.map(p => ({ name: p.name, value: p.value, isMutated: false, dataType: p.dataType })),
           isNewPset: false,
+          ...(pset.predefined ? { predefined: true as const } : {}),
         }));
         result = mergePropertySetLists(result, mappedTypeOwn);
       }

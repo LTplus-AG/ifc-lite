@@ -89,4 +89,27 @@ describe('a type\'s predefined property set in the panel (#12375)', () => {
     assert.equal(editable(container, '90:Door Lining:LiningDepth'), false);
     assert.equal(editable(container, '90:Pset_DoorCommon:Reference'), true, 'control: the ordinary set is editable');
   });
+
+  it('a legacy (single-model) selection has no mutation view, and the type\'s own lining set still carries its lock', async () => {
+    const store = await parseStep(MODEL);
+    useViewerStore.setState({
+      models: new Map() as never,
+      activeModelId: null,
+      ifcDataStore: store,
+      selectedEntity: { modelId: 'legacy', expressId: DOOR_TYPE },
+      selectedEntityId: DOOR_TYPE,
+      selectedEntityIds: new Set<number>(),
+      propertiesActiveTab: 'properties',
+      editEnabled: true,
+      collabRole: null,
+      mutationViews: new Map(),
+    });
+    const container = render(<PropertiesPanel />);
+    await advance(0);
+    await settle();
+    assert.equal(useViewerStore.getState().mutationViews.size, 0, 'premise: no mutation view');
+    assert.equal(panelRows(container).some((row) => row.includes(':Door Lining:LiningDepth')), true, 'lining row listed');
+    // Compare a count, never an element: a failing assert.equal on a DOM node exhausts the heap.
+    assert.equal(container.querySelectorAll('svg.lucide-lock').length, 1, 'one lock, on the lining set only');
+  });
 });

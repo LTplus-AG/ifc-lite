@@ -54,4 +54,23 @@ describe('predefined property sets are read-only on the mutable view (#12375)', 
     view.deletePropertySet(60, 'Another');
     expect(view.getMutations().length).toBeGreaterThan(0);
   });
+
+  it('an ordinary set sharing the predefined set\'s name keeps its own properties editable', () => {
+    const view = new MutablePropertyView(null, 'm');
+    view.setOnDemandExtractor(() => [
+      { name: 'Door Lining', globalId: 'g1', predefined: true, properties: [{ name: 'LiningDepth', type: PropertyValueType.Real, value: 0.1 }] },
+      { name: 'Door Lining', globalId: 'g2', properties: [{ name: 'Reference', type: PropertyValueType.Identifier, value: 'R-1' }] },
+    ]);
+    view.setProperty(60, 'Door Lining', 'Reference', 'R-2', PropertyValueType.Identifier);
+    expect(view.getPropertyValue(60, 'Door Lining', 'Reference')).toBe('R-2');
+    view.deleteProperty(60, 'Door Lining', 'Reference');
+    expect(view.getPropertyValue(60, 'Door Lining', 'Reference')).toBeNull();
+    // The predefined instance's own property, and a brand-new one (which lands on the first instance), are still refused.
+    expect(() => view.setProperty(60, 'Door Lining', 'LiningDepth', 0.2, PropertyValueType.Real)).toThrow(/predefined property set/);
+    expect(() => view.deleteProperty(60, 'Door Lining', 'LiningDepth')).toThrow(/predefined property set/);
+    expect(() => view.setProperty(60, 'Door Lining', 'Brand New', 1, PropertyValueType.Real)).toThrow(/predefined property set/);
+    // Whole-set operations still refuse: they act on every set of that name.
+    expect(() => view.deletePropertySet(60, 'Door Lining')).toThrow(/predefined property set/);
+    expect(view.getForEntity(60).find(s => s.predefined)?.properties[0].value).toBe(0.1);
+  });
 });

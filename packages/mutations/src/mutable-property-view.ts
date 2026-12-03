@@ -10,7 +10,7 @@ import { runSparseAtomic } from './sparse-atomic.js';
 import { readEntitySnapshot } from './entity-read-barrier.js';
 import { registerCooperativeOverlay } from './cooperative-overlay-access.js';
 import { PropertyValueType, QuantityType, type PropertyTable, type PropertySet, type Property, type QuantitySet, type Quantity } from '@ifc-lite/data';
-import { normalizeExtractedSets } from './base-property-sets.js';
+import { normalizeExtractedSets, predefinedSetRefusal } from './base-property-sets.js';
 import { quantityHistoryBefore } from './quantity-history-before.js';
 import { computeSetClaims, mutatedMembersForInstance } from './same-name-set-claims.js';
 import { encodeNonFiniteNumbers, decodeNonFiniteNumbers } from './nonfinite-json.js';
@@ -327,15 +327,10 @@ export class MutablePropertyView extends MutableOverlayState {
     return null;
   }
 
-  /**
-   * A predefined set (`IfcDoorLiningProperties` and its kin) has no
-   * `IfcProperty` rows to edit, and the export would write the edit as a second
-   * `IfcPropertySet` of the same name. Refuse rather than write that.
-   */
-  private refusePredefinedSet(entityId: number, psetName: string, action: string): void {
-    if (this.getBasePropertiesForEntity(entityId).some(set => set.name === psetName && set.predefined)) {
-      throw new Error(`Cannot ${action} "${psetName}": it is a predefined property set (its values are attributes of the IFC record), which is read-only.`);
-    }
+  /** Throws when the edit would land in a predefined set; see `predefinedSetRefusal`. */
+  private refusePredefinedSet(entityId: number, psetName: string, action: string, propName?: string): void {
+    const refusal = predefinedSetRefusal(this.getBasePropertiesForEntity(entityId), psetName, action, propName);
+    if (refusal) throw new Error(refusal);
   }
 
   /**
@@ -358,7 +353,7 @@ export class MutablePropertyView extends MutableOverlayState {
     skipHistory: boolean = false,
     dataType?: string
   ): Mutation {
-    this.refusePredefinedSet(entityId, psetName, 'edit');
+    this.refusePredefinedSet(entityId, psetName, 'edit', propName);
     const key = propertyKey(entityId, psetName, propName);
 
     // Get old value for undo
@@ -478,7 +473,7 @@ export class MutablePropertyView extends MutableOverlayState {
    * @param skipHistory - If true, don't add to mutation history (used for undo/redo)
    */
   deleteProperty(entityId: number, psetName: string, propName: string, skipHistory: boolean = false): Mutation | null {
-    this.refusePredefinedSet(entityId, psetName, 'delete from');
+    this.refusePredefinedSet(entityId, psetName, 'delete from', propName);
     const key = propertyKey(entityId, psetName, propName);
     const oldValue = this.getPropertyValue(entityId, psetName, propName);
     // The row's types, from any set of that name, so an undo restores it as it was rather than as text (a replay records no undo).

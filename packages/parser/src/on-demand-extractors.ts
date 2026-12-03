@@ -100,7 +100,7 @@ export function extractPsetsFromIds(
         const psetEntity = propertyRecord(store, psetId, view, extractor);
         const psetClass = psetEntity?.type.toUpperCase();
         if (psetClass && PREDEFINED_PROPERTY_SET_CLASSES.has(psetClass)) {
-            const predefined = extractedPredefinedSet(store, psetId, psetClass);
+            const predefined = extractedPredefinedSet(store, psetId, psetClass, view ? psetEntity.attributes : undefined);
             if (predefined) result.push(predefined);
             continue;
         }

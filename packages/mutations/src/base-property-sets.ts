@@ -28,3 +28,21 @@ export function normalizeExtractedSets(sets: ReturnType<PropertyExtractor>): Pro
     ...(pset.predefined ? { predefined: true as const } : {}),
   }));
 }
+
+/**
+ * The error message for an edit that would land in a predefined set
+ * (`IfcDoorLiningProperties` and its kin), or null when it is allowed. Such a
+ * set has no `IfcProperty` rows to edit, and the export would write the edit as
+ * a second `IfcPropertySet` of the same name. Without `propName` the operation
+ * acts on every set of that name (replace, delete), so any predefined one
+ * refuses it. With `propName` only the instance that owns that property
+ * refuses, so an ordinary set sharing the name stays editable; a property no
+ * instance has yet lands on the first one.
+ */
+export function predefinedSetRefusal(sets: readonly PropertySet[], psetName: string, action: string, propName?: string): string | null {
+  const named = sets.filter(set => set.name === psetName);
+  const owner = propName === undefined
+    ? named.find(set => set.predefined)
+    : [named.find(set => set.properties.some(prop => prop.name === propName)) ?? named[0]].find(set => set?.predefined);
+  return owner ? `Cannot ${action} "${psetName}": it is a predefined property set (its values are attributes of the IFC record), which is read-only.` : null;
+}

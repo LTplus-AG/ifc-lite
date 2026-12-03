@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { IfcDataStore } from './columnar-parser.js';
-import { extractAllEntityAttributes } from './columnar-parser-root-attributes.js';
+import { extractAllEntityAttributes, namedAttributeValues } from './columnar-parser-root-attributes.js';
 import { getAttributeTypeForSchema } from './ifc-schema.js';
 import { PropertyValueType } from '@ifc-lite/data';
 import type { ExtractedProperty } from './property-value-parser.js';
@@ -36,15 +36,20 @@ export interface PredefinedPropertyValue {
  * as written; a caller that needs SI scales a measure by its `dataType` (the
  * IDS bridge does).
  *
- * `typeName` is the STEP class of the entity.
+ * `typeName` is the STEP class of the entity. `attributes` are the entity's
+ * current positional attributes when an overlay has edited them; without it the
+ * source record is read.
  */
 export function readPredefinedPropertySet(
   store: IfcDataStore,
   psetId: number,
   typeName: string,
+  attributes?: readonly unknown[],
 ): { name: string; globalId?: string; properties: PredefinedPropertyValue[] } | null {
   const tu = typeName.toUpperCase();
-  const all = extractAllEntityAttributes(store, psetId, { includeDisplaySkipped: true });
+  const all = attributes
+    ? namedAttributeValues(tu, attributes)
+    : extractAllEntityAttributes(store, psetId, { includeDisplaySkipped: true });
   const name = all.find((a) => a.name === 'Name')?.value;
   if (typeof name !== 'string' || !name) return null;
   const globalId = all.find((a) => a.name === 'GlobalId')?.value;
@@ -71,8 +76,9 @@ export function extractedPredefinedSet(
   store: IfcDataStore,
   psetId: number,
   typeName: string,
+  attributes?: readonly unknown[],
 ): { name: string; globalId?: string; properties: ExtractedProperty[]; predefined: true } | null {
-  const set = readPredefinedPropertySet(store, psetId, typeName);
+  const set = readPredefinedPropertySet(store, psetId, typeName, attributes);
   if (!set || set.properties.length === 0) return null;
   const properties = set.properties.map(({ name, value, dataType }): ExtractedProperty => {
     let type: number = PropertyValueType.String;

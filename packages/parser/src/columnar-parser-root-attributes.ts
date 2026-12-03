@@ -97,7 +97,6 @@ export function extractAllEntityAttributes(
     const entity = extractor.extractEntity(ref);
     if (!entity) return [];
 
-    const attrs = entity.attributes || [];
     // Use properly-cased type name from entity table (IfcTypeEnumToString)
     // instead of ref.type which is UPPERCASE from STEP (e.g., IFCWALLSTANDARDCASE)
     // and breaks multi-word type normalization in getAttributeNames.
@@ -123,6 +122,19 @@ export function extractAllEntityAttributes(
     // Provably additive: `getAttributeNamesAcrossSchemas` returns the pinned
     // result unchanged whenever the pin has one, so no IFC2X3 or IFC4 entity's
     // attribute list — or the hash anyone derives from it — moves.
+    return namedAttributeValues(typeName, entity.attributes || [], skip);
+}
+
+/**
+ * The named, display-normalised values of one record's positional attributes.
+ * `extractAllEntityAttributes` reads the source record; a caller holding an
+ * effective record (an overlay's edited attributes) passes its own array.
+ */
+export function namedAttributeValues(
+    typeName: string,
+    attrs: readonly unknown[],
+    skip?: ReadonlySet<string>,
+): Array<{ name: string; value: string | number | boolean }> {
     const attrNames = getAttributeNamesAcrossSchemas(typeName);
 
     const result: Array<{ name: string; value: string | number | boolean }> = [];

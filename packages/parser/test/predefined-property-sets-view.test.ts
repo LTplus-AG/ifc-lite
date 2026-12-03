@@ -1,0 +1,80 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * A lining set read through a `MetadataReadView` is the view's current record,
+ * not the source one, like an ordinary set read through the same view (#12375).
+ */
+
+import { describe, it, expect } from 'vitest';
+import { IfcParser, extractPropertiesOnDemand } from '../src/index.js';
+import { EntityExtractor } from '../src/entity-extractor.js';
+import { extractPsetsFromIds } from '../src/on-demand-extractors.js';
+import type { MetadataReadView } from '../src/effective-metadata-record.js';
+
+const IFC = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');
+FILE_NAME('','2026-12-02T00:00:00',(),(),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('1hqIFTRjfV6AWq_bMtnZwI',$,$,$,$,$,$,$,#3);
+#2=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
+#3=IFCUNITASSIGNMENT((#2));
+#10=IFCDOOR('0Bd9sN2uK6fQ1oM5lR3zT0',$,'D1',$,$,$,$,$,2100.,900.,$,$,$);
+#20=IFCDOORTYPE('2Yv7qL0sH4bN9mK3jP1xR8',$,'DT',$,$,(#21),$,$,$,.DOOR.,.SINGLE_SWING_LEFT.,$,$);
+#21=IFCDOORLININGPROPERTIES('1Ce0tO3vL7gR2pN6mS4aU1',$,'Door Lining',$,100.,50.,$,$,$,$,$,$,$,$,$,$,$);
+#27=IFCRELDEFINESBYTYPE('2Df1uP4wM8hS3qO7nT5bV2',$,$,$,(#10),#20);
+#30=IFCDOOR('0Bd9sN2uK6fQ1oM5lR3zT5',$,'D2',$,$,$,$,$,2100.,900.,$,$,$);
+#31=IFCDOORLININGPROPERTIES('1Ce0tO3vL7gR2pN6mS4aU7',$,'Own Lining',$,70.,$,$,$,$,$,$,$,$,$,$,$,$);
+#32=IFCRELDEFINESBYPROPERTIES('2Df1uP4wM8hS3qO7nT5bV7',$,$,$,(#30),#31);
+ENDSEC;
+END-ISO-10303-21;
+`;
+
+async function parse() {
+  return new IfcParser().parseColumnar(new TextEncoder().encode(IFC).buffer.slice(0) as ArrayBuffer);
+}
+
+function viewEditing(id: number, edits: Record<number, unknown>): MetadataReadView {
+  return {
+    isDeleted: () => false, getNewEntities: () => [], getNewEntity: () => null,
+    getPositionalMutationsForEntity: (entityId) => entityId === id ? new Map(Object.entries(edits).map(([k, v]) => [Number(k), v])) as never : null,
+    getAttributeMutationsForEntity: () => [], getMutationRevision: () => 1, getAttributeOverrideEntityIds: () => [], getTombstones: () => new Set(),
+  };
+}
+
+describe('predefined property sets read through a metadata view (#12375)', () => {
+  it('returns the view\'s edited Name and LiningDepth, not the source values', async () => {
+    const store = await parse();
+    const extractor = new EntityExtractor(store.source);
+    // Positional slots of IfcDoorLiningProperties: 2 Name, 4 LiningDepth.
+    const view = viewEditing(21, { 2: 'Renamed Lining', 4: 200 });
+    const [set] = extractPsetsFromIds(store, extractor, [21], view);
+    expect(set.name).toBe('Renamed Lining');
+    expect(set.properties.find((p) => p.name === 'LiningDepth')?.value).toBe(200);
+    expect(set.predefined).toBe(true);
+  });
+
+  it('control: without a view the source values are read', async () => {
+    const store = await parse();
+    const [set] = extractPsetsFromIds(store, new EntityExtractor(store.source), [21]);
+    expect(set.name).toBe('Door Lining');
+    expect(set.properties.find((p) => p.name === 'LiningDepth')?.value).toBe(100);
+  });
+
+  it('control: a view that edits nothing reads the source values', async () => {
+    const store = await parse();
+    const [set] = extractPsetsFromIds(store, new EntityExtractor(store.source), [21], viewEditing(99, {}));
+    expect(set.properties.find((p) => p.name === 'LiningDepth')?.value).toBe(100);
+  });
+
+  it('scope: an occurrence\'s own lining set assigned through IfcRelDefinesByProperties is not read', async () => {
+    const store = await parse();
+    const own = extractPropertiesOnDemand(store, 30);
+    // The relationship index keeps IfcPropertySet only, so the id never reaches extractPsetsFromIds.
+    expect(own).toEqual([]);
+  });
+});

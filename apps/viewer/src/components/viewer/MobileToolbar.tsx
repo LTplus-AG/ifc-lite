@@ -27,7 +27,8 @@ import {
   DropdownMenuCheckboxItem,
   DropdownMenuLabel,
 } from '@/components/ui/dropdown-menu';
-import { selectActiveLoadProgress } from '@/store/slices/loadingSlice';
+import { bindLoadRecovery } from '@/hooks/loadRecoveryActions';
+import { selectActiveLoadProgress, selectLoadCanceller } from '@/store/slices/loadingSlice';
 import { useViewerStore } from '@/store';
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
@@ -74,6 +75,7 @@ export function MobileToolbar({ placement = 'bottom-bar', style }: {
   const [activityOpen, setActivityOpen] = useState(false);
   const fileCommands = useFileCommands();
   const loading = useViewerStore(state => state.loading);
+  const canceller = useViewerStore(selectLoadCanceller);
   const activeProgress = useViewerStore(selectActiveLoadProgress);
   const loadPercent = Math.round(activeProgress?.percent ?? 0);
 
@@ -99,7 +101,10 @@ export function MobileToolbar({ placement = 'bottom-bar', style }: {
   const runMobile = (command: SurfaceCommandDefinition) => runSurfaceCommand(command, { surface: 'mobile' });
   const openFile = mobileCommand('file:open');
   const addModel = mobileCommand('file:add-model');
-  const OpenFileIcon = mobileIcon(openFile);
+  const cancelLoad = mobileCommand('file:cancel-load');
+  const recovery = loading && canceller ? bindLoadRecovery() : null;
+  const fileAction = recovery ? cancelLoad : openFile;
+  const FileIcon = mobileIcon(fileAction);
   const AddModelIcon = mobileIcon(addModel);
   // Commands a host switched off (`lib/features`) are left out, not disabled.
   const toolButtons = (['tool:select', 'tool:measure', 'tool:section'] as const)
@@ -128,19 +133,19 @@ export function MobileToolbar({ placement = 'bottom-bar', style }: {
       {fileCommands.fileInputs}
 
       {/* Open File */}
-      {isSurfaceCommandAvailable(openFile) && <Button
+      {isSurfaceCommandAvailable(fileAction) && <Button
         variant="ghost"
         size="icon-sm"
         className={target}
-        data-command-id={openFile.id}
-        onClick={() => runSurfaceCommand(openFile, { surface: 'mobile', openFiles: fileCommands.handleOpenClick })}
-        disabled={loading}
-        aria-label={mobileLabel(openFile)}
+        data-command-id={fileAction.id}
+        onClick={() => runSurfaceCommand(fileAction, { surface: 'mobile', openFiles: fileCommands.handleOpenClick, loadRecovery: recovery ?? undefined })}
+        disabled={loading && !recovery}
+        aria-label={mobileLabel(fileAction)}
       >
-        {loading ? (
+        {loading && !recovery ? (
           <Spinner size="md" />
         ) : (
-          <OpenFileIcon className="h-4 w-4" />
+          <FileIcon className="h-4 w-4" />
         )}
       </Button>}
 

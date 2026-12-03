@@ -295,7 +295,9 @@ test('test.yml must call, decide and judge the batch run', (context) => {
     [(t) => t.replace(/(        id: nativeadapter\n(?: {8}.*\n)*?) {8}continue-on-error: true\n/, '$1'), 'continue-on-error step with id nativeadapter'],
     [(t) => t.replace(', release-pr, native-adapter, ', ', release-pr, '), 'aggregate must need native-adapter'],
     // A crashed lane step once left batch at 'false' and skipped the lane.
-    [(t) => t.replace(" || ((startsWith(github.head_ref, 'mergify/merge-queue/') || startsWith(github.head_ref, 'queue/')) && 'true' || 'false') }}", " || 'false' }}"), 'must fall back on the queue head ref'],
+    [(t) => t.replace(" || (((startsWith(github.head_ref, 'mergify/merge-queue/') || startsWith(github.head_ref, 'queue/')) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/'))) && 'true' || 'false') }}", " || 'false' }}"), 'must fall back on the queue head ref'],
+    // A queue/** push carries no head_ref: without the push half a crashed lane step skips the adapter there.
+    [(t) => t.replace(" || (((startsWith(github.head_ref, 'mergify/merge-queue/') || startsWith(github.head_ref, 'queue/')) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/'))) && 'true' || 'false') }}", " || ((startsWith(github.head_ref, 'mergify/merge-queue/') || startsWith(github.head_ref, 'queue/')) && 'true' || 'false') }}"), 'and on a queue/** push'],
     // The caller once granted contents+issues only, after the reporter gained `actions: read`.
     [(t) => t.replace('      actions: read\n      contents: read\n      issues: write\n    uses: ./.github/workflows/geometry-platform.yml', '      contents: read\n      issues: write\n    uses: ./.github/workflows/geometry-platform.yml'), 'must grant actions: read'],
   ];

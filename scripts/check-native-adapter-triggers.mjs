@@ -52,7 +52,7 @@ import { fileURLToPath } from 'node:url';
 import { matchesAny } from './lib/ci-path-coverage.mjs';
 import { permissionBlocks, workflowAsks } from './lib/workflow-permissions.mjs';
 import { isMainEntry } from './lib/is-main-entry.mjs';
-import { queueRefExpression } from './lib/queue-ref.mjs';
+import { BATCH_REF_EXPRESSION } from './lib/queue-ref.mjs';
 import { BATCH_EXCLUDE, BATCH_KEEP, batchGlobs, decideBatch, scriptImports } from './lib/native-adapter-batch.mjs';
 import { jobBlock, NIGHTLY_IF, nightlyProblems, WORKFLOW } from './lib/native-adapter-nightly.mjs';
 import { laneJobBlocks, splitProblems } from './lib/native-adapter-split.mjs';
@@ -347,8 +347,8 @@ function batchWiringProblems(text, root) {
   if (!caller.split('\n').some((l) => l === `    if: ${BATCH_CALL_GATE}`)) out.push(`${TEST_WORKFLOW}: the native-adapter job must be gated on exactly: if: ${BATCH_CALL_GATE} (batches only, and only an explicit \`false\` skips, or a proven reuse)`);
   out.push(...reuseWiringProblems(testText));
   // `batch` must not hang on the classifier alone: it is continue-on-error.
-  if (!(jobBlock(testText, 'changes') ?? '').includes(`batch: \${{ steps.lane.outputs.batch || (${queueRefExpression('github.head_ref')} && 'true' || 'false') }}`)) {
-    out.push(`${TEST_WORKFLOW}: the changes job's batch output must fall back on the queue head ref (both mergify/merge-queue/ and queue/), or a crashed lane step skips the native adapter on a queue run`);
+  if (!(jobBlock(testText, 'changes') ?? '').includes(`batch: \${{ steps.lane.outputs.batch || (${BATCH_REF_EXPRESSION} && 'true' || 'false') }}`)) {
+    out.push(`${TEST_WORKFLOW}: the changes job's batch output must fall back on the queue head ref (both mergify/merge-queue/ and queue/) and on a queue/** push, or a crashed lane step skips the native adapter on a queue run`);
   }
   if (!/^ {6}native_adapter: \$\{\{ steps\.nativeadapter\.outputs\.native_adapter \}\}\s*$/m.test(jobBlock(testText, 'changes') ?? '')) {
     out.push(`${TEST_WORKFLOW}: the changes job must publish native_adapter from its nativeadapter step`);

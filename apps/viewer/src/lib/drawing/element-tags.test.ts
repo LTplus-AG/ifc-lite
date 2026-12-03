@@ -31,6 +31,9 @@ DATA;
 #21=IFCQUANTITYAREA('NetFloorArea',$,$,19.2,$);
 #22=IFCELEMENTQUANTITY('0Quantity0000000000022',$,'Qto_SpaceBaseQuantities',$,$,(#21));
 #23=IFCRELDEFINESBYPROPERTIES('0Rel000000000000000023',$,$,$,(#20),#22);
+#30=IFCSPACE('0Space0000000000000030',$,'4',$,$,$,$,'Schlafzimmer',.ELEMENT.,.INTERNAL.,$);
+#31=IFCSPACE('0Space0000000000000031',$,'Hall',$,$,$,$,'Hall',.ELEMENT.,.INTERNAL.,$);
+#32=IFCSPACE('0Space0000000000000032',$,$,$,$,$,$,'Küche',.ELEMENT.,.INTERNAL.,$);
 ENDSEC;
 END-ISO-10303-21;`;
   const store = await new IfcParser().parseColumnar(new TextEncoder().encode(source).buffer, { disableWorkerScan: true });
@@ -44,6 +47,13 @@ it('#9296 tags read door/window marks and space Name with net floor area', async
   assert.equal(resolveElementTagLabel(tag(10)), 'Entrance');
   assert.equal(resolveElementTagLabel(tag(11)), 'W-01');
   assert.equal(resolveElementTagLabel(tag(20)), 'Office · ≈ 19.2 m²');
+});
+
+it('#12582 a space tag shows number and room name, once when they are equal', async () => {
+  await fixture();
+  assert.equal(resolveElementTagLabel(tag(30)), '4 Schlafzimmer');
+  assert.equal(resolveElementTagLabel(tag(31)), 'Hall');
+  assert.equal(resolveElementTagLabel(tag(32)), 'Küche');
 });
 
 it('#9296 labels follow current property edits and deletion', async () => {

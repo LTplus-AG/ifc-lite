@@ -60,12 +60,13 @@ function visibilityMayChange(
 
   // A larger edit may be a whole-model selection. Give the raster the frame
   // immediately and leave the full comparison to the asynchronous collector.
-  const sets = [previous.hiddenIds, next.hiddenIds, previousIsolation, nextIsolation];
-  if (sets.reduce((size, ids) => size + (ids?.size ?? 0), 0) > 256) return true;
-
+  // Count only entries actually visited. The large IFC qualification model
+  // already hides 627 IDs before a user makes their first visibility edit.
+  let remainingVisits = 4096;
   const changed = (from?: ReadonlySet<number> | null, to?: ReadonlySet<number> | null) => {
     if (from === to) return false;
     for (const id of from ?? []) {
+      if (remainingVisits-- === 0) return true;
       if (!to?.has(id) && hasEntity(id)) return true;
     }
     return false;

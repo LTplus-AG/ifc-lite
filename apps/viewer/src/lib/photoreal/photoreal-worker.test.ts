@@ -85,7 +85,8 @@ it('Render shows only the current completed worker view and preserves the raster
   t.after(registerPhotorealHost(renderer, () => frame));
   const started = startPhotoreal();
   const worker = await workerCreated;
-  frame = { hiddenIds: new Set([2]) } as RenderOptions;
+  const initiallyHidden = [2, ...Array.from({ length: 626 }, (_, index) => index + 100)];
+  frame = { hiddenIds: new Set(initiallyHidden) } as RenderOptions;
   worker.reply({ type: 'ready' });
   await started;
   const scene = commands.find(({ type }) => type === 'scene');
@@ -118,7 +119,7 @@ it('Render shows only the current completed worker view and preserves the raster
   assert.equal(photorealStats()?.presentedSceneRevision, 1);
   t.mock.method(performance, 'now', () => 0);
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  frame = { ...frame, hiddenIds: new Set([2, 99]) };
+  frame = { ...frame, hiddenIds: new Set([...initiallyHidden, 99]) };
   animation?.(501);
   assert.equal(overlay.style.opacity, '1', 'hiding an absent entity preserves the completed image');
   t.mock.timers.tick(100);

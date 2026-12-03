@@ -5,10 +5,12 @@
 import { describe, expect, it } from 'vitest';
 import { IfcParser } from '@ifc-lite/parser';
 import { StepExporter } from '@ifc-lite/export';
-import { MutablePropertyView, StoreEditor, recordCompoundMutation, undoRecordedMutationOperations } from '@ifc-lite/mutations';
-import { removeProductInStore } from '../index.js';
-import { AnchorEntityReader } from './resolve-anchor.js';
-import { placementInAncestor, refId, type Frame3 } from './host-geometry-frame.js';
+import { MutablePropertyView, StoreEditor, undoRecordedMutationOperations } from '@ifc-lite/mutations';
+import { createHeadlessStoreAdapter } from './headless-backend-store.js';
+import type { HeadlessBackendOptions } from './options.js';
+// The helpers are not part of @ifc-lite/create's public surface; the test reads the store through them directly.
+import { AnchorEntityReader } from '../../../create/src/in-store/resolve-anchor.js';
+import { placementInAncestor, refId, type Frame3 } from '../../../create/src/in-store/host-geometry-frame.js';
 
 /** Wall #20 (shape #30, placement #10 which wall #21's placement #22 is relative to) voided by opening #40 that door #60 fills. */
 function model(schema: 'IFC4' | 'IFC2X3', options: { sharedMaterial?: boolean; sharedShape?: boolean; isolatedHost?: boolean; doorOnOpening?: boolean; otherAssociation?: boolean; rotated?: boolean } = {}): string {
@@ -80,7 +82,15 @@ async function session(schema: 'IFC4' | 'IFC2X3', options?: Parameters<typeof mo
   const editor = new StoreEditor(store, view);
   const exported = () => new TextDecoder().decode(new StepExporter(store, view).export({ schema, applyMutations: true, timeStamp: '2026-12-03T00:00:00' }).content);
   const has = (id: number) => new RegExp(`^#${id}=`, 'm').test(exported());
-  const remove = (id: number) => recordCompoundMutation(view, draft => removeProductInStore(store, new StoreEditor(store, draft), id));
+  // Removal enters through the SDK store adapter's `removeEntity`, the path a script or the CLI takes.
+  const adapter = createHeadlessStoreAdapter(store, 'm', () => editor, () => undefined, () => undefined, {} as HeadlessBackendOptions);
+  const ids = () => new Set([...exported().matchAll(/^#(\d+)=/gm)].map(m => Number(m[1])));
+  const remove = (id: number): number[] => {
+    const before = ids();
+    adapter.removeEntity({ modelId: 'm', expressId: id });
+    const after = ids();
+    return [...before].filter(i => !after.has(i));
+  };
   const undo = () => undoRecordedMutationOperations(view, 1, () => { throw new Error('Removal must record one compound'); });
   const related = (id: number) => [new AnchorEntityReader(store, view).entity(id)?.attributes[4]].flat().map(refId);
   return { store, view, editor, exported, has, remove, undo, related };

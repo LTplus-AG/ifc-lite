@@ -219,7 +219,7 @@ import { XRayAlpha, XRayEpochTracker, type AlphaBatchLike } from './xray-alpha.j
 import { PartialBatchRequests } from './partial-batch-requests.js';
 import { uploadIndividualMesh, type IndividualMeshFrame } from './individual-mesh-upload.js';
 import type { PointCloudRenderer, PointCloudAssetHandle, ResolvedPointCloudRenderOptions } from './pointcloud/point-cloud-renderer.js';
-import { rasterColorAttachments, RASTER_HDR_FORMAT, RasterResolve } from './raster-resolve.js';
+import type { RasterResolve } from './raster-resolve.js';
 import { pointCloudSupport, pointCloudsUnavailableError } from './point-cloud-support.js';
 import {
     appendPointCloudChunk as appendPointCloudChunkImpl,
@@ -630,6 +630,8 @@ export class Renderer {
             if (this.device !== initializingDevice) return;
             this.handleDeviceLost(info, { fromDevicePromise: true });
         });
+        const resolveModule = this.rasterHdr ? await import('./raster-resolve.js') : null;
+        if (resolveModule && generation !== this.initGeneration) return;
         await initializingDevice.init(this.canvas);
 
         // A `destroy()` (or a newer `init()`) landed while we were parked on the
@@ -663,9 +665,9 @@ export class Renderer {
         }
 
         const canvasFormat = this.device.getFormat();
-        const sceneFormat = this.rasterHdr ? RASTER_HDR_FORMAT : canvasFormat;
+        const sceneFormat = resolveModule ? 'rgba16float' : canvasFormat;
         this.pipeline = new RenderPipeline(this.device, width, height, sceneFormat);
-        this.rasterResolve = this.rasterHdr ? new RasterResolve(this.device.getDevice(), canvasFormat) : null;
+        this.rasterResolve = resolveModule ? new resolveModule.RasterResolve(this.device.getDevice(), canvasFormat) : null;
         // Re-apply any theme set before this (re)creation, or set by a prior
         // init() before a device-loss re-init, so it isn't lost (#5484).
         this.pipeline.selectionColorUniform.update(this.overlayTheme.selection);
@@ -1809,7 +1811,7 @@ export class Renderer {
             colorCapture = beginRendererColorFrameCapture(this, currentTexture, this.canvas.width, this.canvas.height, this.device.getFormat());
             const canvasView = currentTexture.createView();
             const sceneColorView = this.rasterResolve?.sceneView(this.canvas.width, this.canvas.height) ?? canvasView;
-            const sceneFormat = this.rasterResolve ? RASTER_HDR_FORMAT : this.device.getFormat();
+            const sceneFormat = this.rasterResolve ? 'rgba16float' : this.device.getFormat();
             const objectIdView = this.pipeline.getObjectIdTextureView();
 
             // Separate meshes into opaque and transparent
@@ -2117,12 +2119,14 @@ export class Renderer {
             const msaaView = this.pipeline.getMultisampleTextureView();
             const useMSAA = msaaView !== null && this.pipeline.getSampleCount() > 1;
 
-            // Build color attachments — skip objectId in single-target mode
             const splatFrame = this.gaussianLayer.frameReady(); // #8564: the Gaussian pass after this one loads colour and resolves MSAA
             const glass = splatFrame ? this.gaussianLayer.glassRecorder(this.pipeline.visibility) : null; // holds transparent IFC for the nearest-glass split
             if (instancePool && colourCull && (!orthoPre || shadowsThisFrame)) instancePool.cull(encoder, colourCull, renderPassTimestampWrites(encoder, 'instance-cull')); // (again, after the shadow view)
-            const colorAttachments = rasterColorAttachments(sceneColorView, useMSAA ? msaaView : null,
-                splatFrame, clearColor, objectIdView, needsObjectIdPass);
+            const resolvesScene = useMSAA && !splatFrame;
+            const colorAttachments: GPURenderPassColorAttachment[] = [
+                { view: useMSAA ? msaaView : sceneColorView, resolveTarget: resolvesScene ? sceneColorView : undefined, loadOp: 'clear', clearValue: clearColor, storeOp: resolvesScene ? 'discard' : 'store' },
+                { view: objectIdView, loadOp: 'clear', clearValue: { r: 0, g: 0, b: 0, a: 0 }, storeOp: needsObjectIdPass ? 'store' : 'discard' },
+            ];
 
             let pass = this.pipeline.visibility.begin(encoder, {
                 timestampWrites: renderPassTimestampWrites(encoder, 'main'),
@@ -2877,7 +2881,7 @@ export class Renderer {
             });
             // Created lazily like the sky/shadow passes; each pass inside is too.
             this.postPasses ??= new PostPassChain(this.device, this.pipeline.getSampleCount(), this.pipeline.getBindGroupLayout());
-            this.rasterResolve?.encode(encoder, canvasView);
+            this.rasterResolve?.encode(encoder, canvasView, renderPassTimestampWrites(encoder, 'raster-resolve'));
             this.postPasses.encode({
                 encoder,
                 targetView: canvasView,

@@ -2,10 +2,6 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { renderPassTimestampWrites } from './renderer-frame-timing.js';
-
-export const RASTER_HDR_FORMAT: GPUTextureFormat = 'rgba16float';
-
 const resolveShader = `
   @vertex fn vertex(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
     return vec4f(vec2f(f32(index & 1u), f32(index >> 1u)) * 4.0 - 1.0, 0.0, 1.0);
@@ -44,7 +40,7 @@ export class RasterResolve {
     }
 
     const texture = this.device.createTexture({
-      label: 'Raster HDR scene', size: { width, height }, format: RASTER_HDR_FORMAT,
+      label: 'Raster HDR scene', size: { width, height }, format: 'rgba16float',
       usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
     });
     try {
@@ -61,11 +57,11 @@ export class RasterResolve {
     }
   }
 
-  encode(encoder: GPUCommandEncoder, canvas: GPUTextureView): void {
+  encode(encoder: GPUCommandEncoder, canvas: GPUTextureView, timestampWrites?: GPURenderPassTimestampWrites): void {
     if (!this.target) return;
     const pass = encoder.beginRenderPass({
       label: 'Raster resolve',
-      timestampWrites: renderPassTimestampWrites(encoder, 'raster-resolve'),
+      timestampWrites,
       colorAttachments: [{ view: canvas, loadOp: 'clear', storeOp: 'store' }],
     });
     pass.setPipeline(this.pipeline);
@@ -78,31 +74,4 @@ export class RasterResolve {
     this.target?.texture.destroy();
     this.target = null;
   }
-}
-
-/** The Gaussian pass takes over MSAA resolve when it loads the scene colour. */
-export function rasterColorAttachments(
-  scene: GPUTextureView,
-  multisampled: GPUTextureView | null,
-  gaussianPass: boolean,
-  clearColor: GPUColor,
-  objectId: GPUTextureView,
-  storeObjectId: boolean,
-): GPURenderPassColorAttachment[] {
-  const resolves = multisampled !== null && !gaussianPass;
-  return [
-    {
-      view: multisampled ?? scene,
-      resolveTarget: resolves ? scene : undefined,
-      loadOp: 'clear',
-      clearValue: clearColor,
-      storeOp: resolves ? 'discard' : 'store',
-    },
-    {
-      view: objectId,
-      loadOp: 'clear',
-      clearValue: { r: 0, g: 0, b: 0, a: 0 },
-      storeOp: storeObjectId ? 'store' : 'discard',
-    },
-  ];
 }

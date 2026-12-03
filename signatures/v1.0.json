@@ -201,6 +201,54 @@
       "comment_id": 7259716197,
       "comment_url": "https://github.com/LTplus-AG/ifc-lite/pull/1182#issuecomment-7259716197",
       "comment_sha256": "7e589e356fd3fd9918424028c7ba7b757f9e3a2b78cc2b23ede78494e77a7529"
+    },
+    {
+      "github_id": 65926833,
+      "login": "joepaddock-uk",
+      "cla_version": "1.0",
+      "cla_sha256": "4588846418581ca944a6e1d092631146a93a56d8b4968c7b939f7d7817c72586",
+      "cla_commit": "4da2a3956cedad5f33d86eabe8ec45f012906b6a",
+      "signed_at": "2026-11-29T13:23:05Z",
+      "pull_request": 606,
+      "comment_id": 7256497349,
+      "comment_url": "https://github.com/LTplus-AG/ifc-lite/pull/606#issuecomment-7256497349",
+      "comment_sha256": "32b7da923b8920cf17779f54b1976c4c83d7e2b9fbebdd57c79c67f595e1e9a6"
+    },
+    {
+      "github_id": 76619794,
+      "login": "xyzbety",
+      "cla_version": "1.0",
+      "cla_sha256": "4588846418581ca944a6e1d092631146a93a56d8b4968c7b939f7d7817c72586",
+      "cla_commit": "659c6a04b3f4f39ce749b03b8e3c6bee846aa043",
+      "signed_at": "2026-11-29T13:49:54Z",
+      "pull_request": 1829,
+      "comment_id": 7256833882,
+      "comment_url": "https://github.com/LTplus-AG/ifc-lite/pull/1829#issuecomment-7256833882",
+      "comment_sha256": "1505cb6ab557c18faa2c1b7ae237dea51d9fc207690357f9c98f7de586857e09"
+    },
+    {
+      "github_id": 234410808,
+      "login": "abhijeetnardele24-hash",
+      "cla_version": "1.0",
+      "cla_sha256": "4588846418581ca944a6e1d092631146a93a56d8b4968c7b939f7d7817c72586",
+      "cla_commit": "659c6a04b3f4f39ce749b03b8e3c6bee846aa043",
+      "signed_at": "2026-11-29T14:13:54Z",
+      "pull_request": 6572,
+      "comment_id": 7257142411,
+      "comment_url": "https://github.com/LTplus-AG/ifc-lite/pull/6572#issuecomment-7257142411",
+      "comment_sha256": "c7d95dc1bff6c02a4e97bb9746328a840ad6712cbe46db650f503ca6e86531d7"
+    },
+    {
+      "github_id": 41718857,
+      "login": "ionuting",
+      "cla_version": "1.0",
+      "cla_sha256": "4588846418581ca944a6e1d092631146a93a56d8b4968c7b939f7d7817c72586",
+      "cla_commit": "5faf4ef2aed6723e880f185da364d97534e9e5d2",
+      "signed_at": "2026-11-30T07:44:50Z",
+      "pull_request": 8455,
+      "comment_id": 7272076589,
+      "comment_url": "https://github.com/LTplus-AG/ifc-lite/pull/8455#issuecomment-7272076589",
+      "comment_sha256": "6083412605d7f5290500004052a5c01704102311c7630e68a5592c9ffc73ee52"
     }
   ],
   "offline": [

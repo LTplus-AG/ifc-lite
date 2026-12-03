@@ -14,6 +14,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::collect::is_type_class;
+use super::jsval::JsVal;
 use super::pass::Pass;
 use super::readers;
 use super::refilter::detach_related_objects;
@@ -142,11 +143,43 @@ pub(crate) fn unmodified_source_members(pass: &Pass<'_, '_>, entity: u32, set_na
     members
 }
 
+/// `editedSourceMemberUnits`: property name -> the source member's `Unit`
+/// reference, for every member the session EDITED without naming a unit of its
+/// own. An edit changes the value, not the unit it is measured in, and a
+/// regenerated member can only name a length unit from the symbol it carries.
+pub(crate) fn edited_source_member_units(pass: &Pass<'_, '_>, entity: u32, set_name: &str, set: u32) -> HashMap<String, u32> {
+    let mut units = HashMap::new();
+    let Some(line) = pass.src.line(set) else { return units };
+    let mut seen: HashSet<String> = HashSet::new();
+    for member in readers::property_ids_in_set(&line) {
+        let Some((ty, attrs)) = pass.src.entity(member) else { continue };
+        let Some(name) = attrs.first().and_then(|v| v.as_str()) else { continue };
+        if !seen.insert(name.to_string()) {
+            continue;
+        }
+        let Some(edit) = pass.overlay.props.get(&(entity, set_name.to_string(), name.to_string())) else { continue };
+        if edit.unit.is_some() {
+            continue;
+        }
+        let slot = match ty.to_uppercase().as_str() {
+            "IFCPROPERTYBOUNDEDVALUE" => 4,
+            "IFCPROPERTYSINGLEVALUE" | "IFCPROPERTYLISTVALUE" => 3,
+            _ => continue,
+        };
+        if let Some(JsVal::Num(n)) = attrs.get(slot) {
+            units.insert(name.to_string(), *n as u32);
+        }
+    }
+    units
+}
+
 /// `reuseSourceMembers` for one element: keyed by set NAME, so a name two
 /// distinct source sets share on the element reuses nothing.
 #[derive(Default)]
 pub(crate) struct ReuseByName {
     pub(crate) members: SourceMembers,
+    /// Set name -> edited property -> its source `Unit` reference.
+    pub(crate) units: SourceMembers,
     seen: HashMap<String, u32>,
 }
 
@@ -159,10 +192,12 @@ impl ReuseByName {
             Some(&seen) if seen == set => {}
             Some(_) => {
                 self.members.insert(name.to_string(), HashMap::new());
+                self.units.insert(name.to_string(), HashMap::new());
             }
             None => {
                 self.seen.insert(name.to_string(), set);
                 self.members.insert(name.to_string(), unmodified_source_members(pass, entity, name, set));
+                self.units.insert(name.to_string(), edited_source_member_units(pass, entity, name, set));
             }
         }
     }

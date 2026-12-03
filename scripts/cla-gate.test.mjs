@@ -228,6 +228,7 @@ test('a hint posts one reply, records nothing and sets no status', () => {
     repo: REPO, claText, claCommit: 'e'.repeat(40), spawn,
   });
   assert.equal(out.decision.action, 'hint');
+  assert.equal(out.hinted, true);
   assert.equal(state.comments.length, 1);
   assert.match(state.comments[0].body, /^@alice, /);
   assert.ok(state.comments[0].body.includes(SIGN_PHRASE));
@@ -244,6 +245,28 @@ test('someone who already signed gets no hint', () => {
   });
   assert.equal(out.decision.reason, 'ALREADY_SIGNED');
   assert.equal(state.comments.length, 0);
+});
+
+test('a hint that cannot read the record or post its reply warns and does not fail the run (#12524)', (t) => {
+  const hintRun = (failWhen) => {
+    const { state, spawn } = fakeGh({ pr: prOf(alice), commits: [commit(alice)] });
+    const failing = (cmd, args, opts) => (failWhen(args) ? { status: 1, stdout: '', stderr: 'gh: HTTP 502' } : spawn(cmd, args, opts));
+    const out = run({
+      eventName: 'issue_comment',
+      payload: { action: 'created', issue: { number: 4, state: 'open', user: alice, pull_request: {} }, comment: { id: 8, body: `Happy to!\n\n${SIGN_PHRASE}`, user: alice } },
+      repo: REPO, claText, claCommit: 'e'.repeat(40), spawn: failing,
+    });
+    return { out, state };
+  };
+  const warn = t.mock.method(console, 'warn', () => {});
+  const readFails = hintRun((args) => args.some((x) => x.endsWith('/git/ref/heads/cla-signatures')));
+  assert.equal(readFails.out.hinted, false);
+  assert.ok(!readFails.state.calls.some(([call]) => call.includes('POST')), 'nothing is posted when the record cannot be read');
+  assert.match(warn.mock.calls.at(-1).arguments[0], /could not send the CLA hint on #4: Could not read cla-signatures/);
+  const postFails = hintRun((args) => args.includes('POST'));
+  assert.equal(postFails.out.hinted, false);
+  assert.ok(postFails.state.calls.some(([call]) => call.includes('git/ref/heads/cla-signatures')), 'the record was read before the post failed');
+  assert.match(warn.mock.calls.at(-1).arguments[0], /could not send the CLA hint on #4: .*issues\/4\/comments/);
 });
 
 test('the first signature creates the orphan signatures branch, then the PR goes green', () => {

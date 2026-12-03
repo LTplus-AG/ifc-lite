@@ -225,15 +225,17 @@ export function run({ eventName, payload, repo, claText, claCommit, spawn = spaw
   if (decision.action === 'ignore') return { decision };
   if (decision.action === 'hint') {
     const gh = makeGh(spawn);
-    // The hint is a courtesy: nothing it fails to read or write may fail the run.
+    // The hint is a courtesy: if the record cannot be read or the reply cannot
+    // be posted, warn and leave it; a sign or recheck run surfaces a bad record.
     try {
       if (hasSigned(readRecord(gh, repo).record, decision.user)) return { decision: { action: 'ignore', reason: 'ALREADY_SIGNED' } };
       postComment(gh, repo, decision.number, hintBody(decision.user.login));
+      return { decision, hinted: true };
     } catch (error) {
       if (!(error instanceof ClaGateError)) throw error;
-      console.warn(`WARN: could not post the CLA hint on #${decision.number}: ${error.message}`);
+      console.warn(`WARN: could not send the CLA hint on #${decision.number}: ${error.message}`);
+      return { decision, hinted: false };
     }
-    return { decision };
   }
   if (typeof claCommit !== 'string' || !/^[0-9a-f]{40}$/.test(claCommit)) {
     throw new ClaGateError('BAD_COMMIT', `CLA_COMMIT must be a full commit SHA, got ${JSON.stringify(claCommit)}.`);
@@ -299,7 +301,8 @@ function main() {
     return;
   }
   if (out.decision.action === 'hint') {
-    console.log(`HINTED: @${out.decision.user.login} on #${out.decision.number} to post the sign sentence on its own.`);
+    if (out.hinted) console.log(`HINTED: @${out.decision.user.login} on #${out.decision.number} to post the sign sentence on its own.`);
+    else console.log(`::warning::CLA hint for @${out.decision.user.login} on #${out.decision.number} was not posted; a maintainer should reply by hand.`);
     return;
   }
   if (out.signed) console.log(`SIGNATURE: ${out.signed}`);

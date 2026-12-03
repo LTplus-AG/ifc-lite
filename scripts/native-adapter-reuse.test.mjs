@@ -162,6 +162,47 @@ test('only an earlier batch run of this repository counts', async () => {
   assert.match(own.reason, /no earlier run recorded/); // @source-text-assertion-ok matches a decision's reason or a tree path, not source text
 });
 
+// The self-built queue bot's batch (B-7): a `push` to queue/** by its App.
+const BOT = 'example-queue-bot[bot]';
+const queuePush = (id, extra = {}) => batchRun(id, { event: 'push', head_branch: 'queue/main/42', actor: { login: BOT }, triggering_actor: { login: BOT }, ...extra });
+
+test('a queue/** push run is trusted only when QUEUE_BOT_LOGIN started and triggered it', async () => {
+  const ok = await decide(FIXTURE.hash, [{ run: queuePush(FIXTURE.runs.a), jobs: verdict('success') }], { queueBotLogin: BOT });
+  assert.equal(ok.reuse, true, ok.reason);
+  assert.equal(ok.runId, FIXTURE.runs.a);
+  const cases = {
+    'pushed by a person': queuePush(FIXTURE.runs.a, { actor: { login: 'someone' }, triggering_actor: { login: 'someone' } }),
+    're-run by a person': queuePush(FIXTURE.runs.a, { triggering_actor: { login: 'someone' } }),
+    'pushed by Mergify': queuePush(FIXTURE.runs.a, { actor: { login: 'mergify[bot]' }, triggering_actor: { login: 'mergify[bot]' } }),
+    'pushed by another App': queuePush(FIXTURE.runs.a, { actor: { login: 'other-bot[bot]' }, triggering_actor: { login: 'other-bot[bot]' } }),
+    'no actor': queuePush(FIXTURE.runs.a, { actor: undefined, triggering_actor: undefined }),
+    'the staging namespace': queuePush(FIXTURE.runs.a, { head_branch: 'queue-build/main/42' }),
+    'a look-alike ref': queuePush(FIXTURE.runs.a, { head_branch: 'Queue/main/42' }),
+    'a PR from a queue/ branch': queuePush(FIXTURE.runs.a, { event: 'pull_request' }),
+    'a fork head': queuePush(FIXTURE.runs.a, { head_repository: { full_name: 'someone/ifc-lite' } }),
+  };
+  for (const [what, run] of Object.entries(cases)) {
+    const d = await decide(FIXTURE.hash, [{ run, jobs: verdict('success') }], { queueBotLogin: BOT });
+    assert.equal(d.reuse, false, what);
+  }
+});
+
+test('with QUEUE_BOT_LOGIN unset or not an App login, nothing new is trusted', async () => {
+  for (const queueBotLogin of [undefined, '', 'example-queue-bot', 'someone', ' example-queue-bot[bot]']) {
+    // Even a run whose actor equals the (non-App) value is not trusted.
+    const login = queueBotLogin || 'someone';
+    const d = await decide(FIXTURE.hash, [{ run: queuePush(FIXTURE.runs.a, { actor: { login }, triggering_actor: { login } }), jobs: verdict('success') }], { queueBotLogin });
+    assert.equal(d.reuse, false, JSON.stringify(queueBotLogin));
+    const r = judgeRun({ run: queuePush(FIXTURE.runs.a), repo: REPO_NAME, ownRunId: FIXTURE.runs.b, now: NOW, queueBotLogin });
+    assert.equal(r.state, 'reject', JSON.stringify(queueBotLogin));
+  }
+  // The Mergify route is unchanged by the variable, set or not.
+  for (const queueBotLogin of [undefined, BOT]) {
+    const d = await decide(FIXTURE.hash, [{ run: batchRun(FIXTURE.runs.a), jobs: verdict('success') }], { queueBotLogin });
+    assert.equal(d.reuse, true, d.reason);
+  }
+});
+
 test('a pending run ahead is waited for, and a wait that ends unproven runs the adapter', async () => {
   let polls = 0;
   const jobs = () => (polls++ < 2 ? verdict(null, 'in_progress') : verdict('success'));

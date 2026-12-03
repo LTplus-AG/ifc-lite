@@ -30,3 +30,24 @@ test('Archicad door evidence and minimum-door route cross the real WASM boundary
     api.free();
   }
 });
+
+const duplex = new URL('../../../tests/models/ara3d/duplex.ifc', import.meta.url);
+test('Duplex exposes the disputed portal while excluding it from the route (#12430)', {
+  skip: !existsSync(wasm) ? 'run pnpm build:wasm'
+    : !existsSync(duplex) ? 'run pnpm fixtures' : false,
+}, async () => {
+  const { IfcAPI, initSync } = await import('../pkg/ifc-lite.js');
+  initSync({ module: readFileSync(wasm) });
+  const api = new IfcAPI();
+  try {
+    const bytes = readFileSync(duplex);
+    const graph = JSON.parse(api.doorTopology(bytes));
+    const door = graph.doors.find(({ door }) => door === 35413);
+    assert.deepEqual(door.spaces, [1059, 3197]);
+    assert.deepEqual(new Set(door.authored_boundaries.map(({ space }) => space)), new Set([819, 1059, 3197]));
+    assert.equal(door.routing_eligible, false);
+    assert.deepEqual(JSON.parse(api.doorTopology(bytes, 1059, 3197)), { status: 'no_known_route' });
+  } finally {
+    api.free();
+  }
+});

@@ -29,6 +29,7 @@
 
 import type { Drawing2D, DrawingLine, DrawingPolygon, LineCategory, Point2D } from './types.js';
 import { getLineStyle, getHatchPattern } from './styles.js';
+import { sheetFlipsX } from './svg-transform.js';
 import { applyDxfPlacement } from './dxf/convert.js';
 import { dxfTextLineOffset } from './dxf/text-layout.js';
 import { DEFAULT_DXF_PLACEMENT, type DxfPlacement, type DxfUnderlay } from './dxf/types.js';
@@ -161,7 +162,11 @@ export class DXFExporter {
     } = options;
 
     const writer = new DxfWriter({ headerComment: metadataComment });
-    const map = (p: Point2D): Point2D => coordinateTransform(p);
+    // An `x` section is written as seen from +X, as in `exportToSVG` (#12563).
+    // The flip runs first; `coordinateTransform` gets the flipped point (the
+    // viewer's side-section export passes the identity, so no double flip).
+    const flipX = sheetFlipsX(drawing.config.plane);
+    const map = (p: Point2D): Point2D => coordinateTransform(flipX ? { x: -p.x, y: p.y } : p);
 
     // Layer per line category, DASHED linetype for the hidden layer only —
     // matches how SVGExporter groups its <g> layers. Lines whose

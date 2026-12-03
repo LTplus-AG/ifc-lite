@@ -6,6 +6,9 @@ import { describe, it, expect } from 'vitest';
 import type { MeshData } from '@ifc-lite/geometry';
 import { Drawing2DGenerator, createSectionConfig, generateFloorPlan } from './drawing-generator.js';
 import { exportToSVG } from './svg-exporter.js';
+import { exportToDXF } from './dxf-exporter.js';
+import { parseDxf } from './dxf/parser.js';
+import type { DxfPolylineEntity } from './dxf/types.js';
 
 type V3 = [number, number, number];
 
@@ -70,5 +73,43 @@ describe('exportToSVG sheet orientation (#10930)', () => {
     const drawing = await new Drawing2DGenerator().generate([west, east], createSectionConfig('z', 2), options);
     const svg = exportToSVG(drawing);
     expect(hatchPathX(svg, 2)).toBeGreaterThan(hatchPathX(svg, 1));
+  });
+
+  // DXF is written in the same sheet frame as SVG, so the same rule applies.
+  // The walls differ in width so each cut polygon is identifiable by extent.
+  function dxfCutBoxes(dxf: string): { minX: number; width: number; minY: number }[] {
+    return parseDxf(dxf).entities
+      .filter((e): e is DxfPolylineEntity => e.kind === 'polyline' && e.layer === 'IFC-FILL')
+      .map((e) => {
+        const xs = e.vertices.map((v) => v.x);
+        return { minX: Math.min(...xs), width: Math.max(...xs) - Math.min(...xs), minY: Math.min(...e.vertices.map((v) => v.y)) };
+      });
+  }
+  const thin = (boxes: ReturnType<typeof dxfCutBoxes>) => boxes.reduce((a, b) => (a.width < b.width ? a : b));
+  const thick = (boxes: ReturnType<typeof dxfCutBoxes>) => boxes.reduce((a, b) => (a.width > b.width ? a : b));
+
+  it('exportToDXF writes an x section as seen from +X: IFC +Y (render -Z) is on the right', async () => {
+    const south = box(1, 'IfcWall', [0, 0, 0], [4, 3, 0.3]);
+    const north = box(2, 'IfcWall', [0, 0, -10.5], [4, 3, -10]);
+    const drawing = await new Drawing2DGenerator().generate([south, north], createSectionConfig('x', 2), options);
+    const boxes = dxfCutBoxes(exportToDXF(drawing));
+    expect(boxes).toHaveLength(2);
+    expect(thick(boxes).minX).toBeGreaterThan(thin(boxes).minX);
+  });
+
+  it('exportToDXF keeps a z section reading +X to the right and y up', async () => {
+    const west = box(1, 'IfcWall', [0, 0, 0], [0.3, 3, 4]);
+    const east = box(2, 'IfcWall', [10, 0, 0], [10.5, 3, 4]);
+    const drawing = await new Drawing2DGenerator().generate([west, east], createSectionConfig('z', 2), options);
+    const boxes = dxfCutBoxes(exportToDXF(drawing));
+    expect(thick(boxes).minX).toBeGreaterThan(thin(boxes).minX);
+  });
+
+  it('exportToDXF leaves a plan (y axis) unflipped in X', async () => {
+    const west = box(1, 'IfcWall', [0, 0, 0], [0.3, 4, 4]);
+    const east = box(2, 'IfcWall', [10, 0, 0], [10.5, 4, 4]);
+    const drawing = await new Drawing2DGenerator().generate([west, east], createSectionConfig('y', 2), options);
+    const boxes = dxfCutBoxes(exportToDXF(drawing));
+    expect(thick(boxes).minX).toBeGreaterThan(thin(boxes).minX);
   });
 });

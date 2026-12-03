@@ -4,6 +4,7 @@
 
 //! Authored transmission and reflection from IFC rendering styles.
 
+use ifc_lite_core::slot::IfcSurfaceStyleRendering as Rendering;
 use ifc_lite_core::{slot, EntityDecoder, IfcType};
 
 use super::surface::{read_colour_or_factor, read_colour_rgb, ColourOrFactor};
@@ -33,14 +34,21 @@ pub fn extract_surface_style_optics(
             continue;
         };
         if rendering.ifc_type != IfcType::IfcSurfaceStyleRendering
-            || rendering.ref_at(slot::IfcSurfaceStyleRendering::SURFACE_COLOUR).and_then(|id| read_colour_rgb(id, decoder)).is_none()
+            || rendering
+                .ref_at(Rendering::SURFACE_COLOUR)
+                .and_then(|id| read_colour_rgb(id, decoder))
+                .is_none()
         {
             continue;
         }
         return Some(SurfaceOptics {
-            transmission_colour: read_colour_or_factor(&rendering, 3, decoder),
-            diffuse_transmission_colour: read_colour_or_factor(&rendering, 4, decoder),
-            reflection_colour: read_colour_or_factor(&rendering, 5, decoder),
+            transmission_colour: read_colour_or_factor(&rendering, Rendering::TRANSMISSION_COLOUR.index(), decoder),
+            diffuse_transmission_colour: read_colour_or_factor(
+                &rendering,
+                Rendering::DIFFUSE_TRANSMISSION_COLOUR.index(),
+                decoder,
+            ),
+            reflection_colour: read_colour_or_factor(&rendering, Rendering::REFLECTION_COLOUR.index(), decoder),
         }).filter(|optics| *optics != SurfaceOptics::default());
     }
     None

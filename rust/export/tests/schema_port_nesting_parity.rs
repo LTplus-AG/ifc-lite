@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! #12560: the vectors the TypeScript twin (`schema-converter-port-links.test.ts`) reads too.
+//! #12560: the vectors the TypeScript twin (`schema-converter-port-nesting.test.ts`) reads too.
 use ifc_lite_export::{export_step_with_diagnostics, StepOptions};
 
 #[derive(serde::Deserialize)]
@@ -34,7 +34,7 @@ fn records<'a>(out: &'a str, ty: &str) -> Vec<&'a str> {
 #[test]
 fn ifc2x3_port_connections_to_non_distribution_elements_become_nestings_12560() {
     let v: Vectors =
-        serde_json::from_str(include_str!("fixtures/schema_port_links_vectors.json")).unwrap();
+        serde_json::from_str(include_str!("fixtures/schema_port_nesting_vectors.json")).unwrap();
     for schema in ["IFC4", "IFC4X3"] {
         let out = convert(&v.source, schema);
         assert_eq!(records(&out, "IFCRELNESTS"), v.nests, "{schema}: {out}");
@@ -49,7 +49,7 @@ fn ifc2x3_port_connections_to_non_distribution_elements_become_nestings_12560() 
 #[test]
 fn distribution_elements_only_leave_connections_alone_12560() {
     let v: Vectors =
-        serde_json::from_str(include_str!("fixtures/schema_port_links_vectors.json")).unwrap();
+        serde_json::from_str(include_str!("fixtures/schema_port_nesting_vectors.json")).unwrap();
     let only: Vec<&str> = v
         .source
         .lines()

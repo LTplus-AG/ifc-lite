@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! IfcRelConnectsPortToElement on an IFC2X3 -> IFC4 / IFC4X3 upgrade (#12560).
-//! Twin of `packages/export/src/schema-converter-port-links.ts`.
+//! Twin of `packages/export/src/schema-converter-port-nesting.ts`.
 //!
 //! IFC2X3 attaches a port to any `IfcElement` with `IfcRelConnectsPortToElement`.
 //! IFC4 types `RelatedElement` as `IfcDistributionElement` and holds the same
@@ -21,14 +21,14 @@ use crate::schema_structural_varying::record;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[derive(Default)]
-pub(crate) struct PortLinks {
+pub(crate) struct PortNesting {
     /// Lead connection id -> the nesting body it is written as.
     nests: HashMap<u32, String>,
     /// Connection ids the nesting of their element absorbs.
     consumed: HashSet<u32>,
 }
 
-impl PortLinks {
+impl PortNesting {
     /// IFC2X3 -> IFC4 / IFC4X3: the nestings, or nothing for any other pair.
     #[inline(never)]
     pub(crate) fn scan(

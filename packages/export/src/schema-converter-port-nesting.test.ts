@@ -10,8 +10,8 @@ const records = (step: string, type: string): string[] => step.split('\n').filte
 const convert = async (text: string, schema: 'IFC4' | 'IFC4X3') =>
   new TextDecoder().decode(new StepExporter(await parse(text)).export({ schema }).content);
 
-/** Shared with the Rust twin (`rust/export/tests/fixtures/schema_port_links_vectors.json`). */
-import vectors from '../../../rust/export/tests/fixtures/schema_port_links_vectors.json';
+/** Shared with the Rust twin (`rust/export/tests/fixtures/schema_port_nesting_vectors.json`). */
+import vectors from '../../../rust/export/tests/fixtures/schema_port_nesting_vectors.json';
 
 describe('IfcRelConnectsPortToElement on an IFC2X3 upgrade (#12560)', () => {
   for (const schema of ['IFC4', 'IFC4X3'] as const) {

@@ -16,7 +16,7 @@
  *
  * A port connected more than once keeps its first connection (lowest id).
  * Reads the source store, so only an unedited full export arms it. Twin of
- * `schema_port_links.rs`.
+ * `schema_port_nesting.rs`.
  */
 import { deterministicGlobalId } from '@ifc-lite/parser';
 import type { SourceRecords, StructuralRewrite } from './schema-converter-structural-source.js';
@@ -25,16 +25,16 @@ import { isSubtype, slotRef } from './schema-converter-structural-source.js';
 const CONNECTS = 'IFCRELCONNECTSPORTTOELEMENT';
 
 /** The upgrade targets this covers: IFC4 and IFC4X3 share the typing. */
-export const portLinksApply = (from: string, to: string): boolean => from === 'IFC2X3' && (to === 'IFC4' || to === 'IFC4X3');
+export const portNestingApply = (from: string, to: string): boolean => from === 'IFC2X3' && (to === 'IFC4' || to === 'IFC4X3');
 
-export class PortLinks {
+export class PortNesting {
   /** Lead connection id -> the nesting body it is written as. */
   private readonly nests = new Map<number, string>();
   /** Connection ids the nesting of their element absorbs. */
   private readonly consumed = new Set<number>();
 
   fromStore(source: SourceRecords, from: string, to: string): void {
-    if (!portLinksApply(from, to)) return;
+    if (!portNestingApply(from, to)) return;
     const taken = new Set<number>();
     const groups = new Map<number, { lead: readonly string[]; leadId: number; ports: number[]; ids: number[] }>();
     for (const id of [...source.ids(CONNECTS)].sort((a, b) => a - b)) {

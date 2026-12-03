@@ -22,6 +22,9 @@ describe('a padded required enum slot', () => {
         const slots = out.slice(out.indexOf('(') + 1, out.lastIndexOf(')')).split(',');
         expect(slots.slice(0, 9)).toEqual(source(9));
         expect(slots[9]).toBe('.NOTDEFINED.');
+        // Every target slot is written: a short output would leave the slice below empty and pass it vacuously.
+        const width = attrNameTable(to)!.get(type)!.length;
+        expect(slots).toHaveLength(width);
         expect(slots.slice(10).every((s) => s === '$')).toBe(true);
       });
     }
@@ -37,7 +40,8 @@ describe('a padded required enum slot', () => {
         try { out = convertStepLine(line, from, to); } catch { continue; } // a type the target cannot represent
         const slots = out === null ? [] : out.slice(out.indexOf('(') + 1, out.lastIndexOf(')')).split(',');
         // Appended slots of a record that kept its type; a renamed or proxied record is another pass's.
-        if (out?.startsWith(`#7=${type}(`) && slots.slice(attrs.length).includes('.NOTDEFINED.')) changed.add(`${from}->${to} ${type}`);
+        const width = attrNameTable(to)!.get(type)?.length;
+        if (out?.startsWith(`#7=${type}(`) && slots.length === width && slots.slice(attrs.length).includes('.NOTDEFINED.')) changed.add(`${from}->${to} ${type}`);
       }
     }
     // Only IFC2X3 sources pad a required enum; no record of any other type gains NOTDEFINED.

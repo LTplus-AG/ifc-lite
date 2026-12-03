@@ -120,7 +120,19 @@ const tsRows = (rows) => rows.map((row) => `  ['${row.type}', ${row.arity}, [${r
 const rsRows = (rows) => rows.map((row) => `    ("${row.type}", ${row.arity}, &[${row.slots.map((s) => `(${s.index}, "${s.name}")`).join(', ')}]),`);
 
 const tsNotDefined = (rows) => rows.filter((row) => row.notDefined.length > 0).map((row) => `  ['${row.type}', ${row.arity}, [${row.notDefined.join(', ')}]],`);
-const rsNotDefined = (rows) => rows.filter((row) => row.notDefined.length > 0).map((row) => `    ("${row.type}", ${row.arity}, &[${row.notDefined.join(', ')}]),`);
+// Rust: one `u16` per slot, `(row index in the REQUIRED table << 5) | slot`,
+// sorted ascending, so the lookup is one binary search and no row carries a
+// string or a slice. Both halves must fit or the encoding would alias.
+const rsNotDefined = (rows) => {
+  const codes = [];
+  rows.forEach((row, rowIndex) => {
+    for (const slot of row.notDefined) {
+      if (slot >= 32 || rowIndex >= 2048) throw new Error(`NOTDEFINED slot encoding overflow: ${row.type} row ${rowIndex} slot ${slot}`);
+      codes.push((rowIndex << 5) | slot);
+    }
+  });
+  return codes.map((code) => `    ${code},`);
+};
 
 function renderTs(rows, ifc4x3Rows) {
   const lines = [];
@@ -205,11 +217,10 @@ function renderRs(rows, ifc4x3Rows) {
   lines.push('/// The same for IFC4X3, for the IFC2X3 upgrades counted against their own', '/// target (#11135).', 'pub static IFC4X3_REQUIRED_SLOTS: &[Ifc4RequiredSlotRow] = &[');
   lines.push(...rsRows(ifc4x3Rows));
   lines.push('];', '');
-  lines.push('/// `(UPPERCASE entity name, total attribute count, indices)`: required slots whose enum has NOTDEFINED.', 'pub type NotDefinedSlotRow = (&\'static str, u8, &\'static [u8]);', '');
-  lines.push('/// Required IFC4 slots whose enum has NOTDEFINED: what a padded slot is written as.', 'pub static IFC4_NOTDEFINED_SLOTS: &[NotDefinedSlotRow] = &[');
+  lines.push('/// Required IFC4 slots whose enum has NOTDEFINED: what a padded slot is written as.', '/// Each entry is `(row index in IFC4_REQUIRED_SLOTS << 5) | slot`, sorted.', 'pub static IFC4_NOTDEFINED_SLOTS: &[u16] = &[');
   lines.push(...rsNotDefined(rows));
   lines.push('];', '');
-  lines.push('/// The same for IFC4X3.', 'pub static IFC4X3_NOTDEFINED_SLOTS: &[NotDefinedSlotRow] = &[');
+  lines.push('/// The same for IFC4X3, indexing IFC4X3_REQUIRED_SLOTS.', 'pub static IFC4X3_NOTDEFINED_SLOTS: &[u16] = &[');
   lines.push(...rsNotDefined(ifc4x3Rows));
   lines.push('];', '');
   return lines.join('\n');

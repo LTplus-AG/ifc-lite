@@ -18,7 +18,7 @@
 //! Twin of `packages/export/src/schema-converter-ifc4-slots.ts`
 //! (`Ifc4SlotCheck`); both read one generated table.
 
-use crate::generated::ifc4_required_slots::{Ifc4RequiredSlot, Ifc4RequiredSlotRow, NotDefinedSlotRow, IFC4_NOTDEFINED_SLOTS, IFC4_REQUIRED_SLOTS, IFC4X3_NOTDEFINED_SLOTS, IFC4X3_REQUIRED_SLOTS};
+use crate::generated::ifc4_required_slots::{Ifc4RequiredSlot, Ifc4RequiredSlotRow, IFC4_NOTDEFINED_SLOTS, IFC4_REQUIRED_SLOTS, IFC4X3_NOTDEFINED_SLOTS, IFC4X3_REQUIRED_SLOTS};
 use crate::step_slot::split_top_level_args;
 
 /// A target whose required slots are counted.
@@ -38,7 +38,7 @@ impl SlotTarget {
         match self { Self::Ifc4 => IFC4_REQUIRED_SLOTS, Self::Ifc4x3 => IFC4X3_REQUIRED_SLOTS }
     }
 
-    fn not_defined(self) -> &'static [NotDefinedSlotRow] {
+    fn not_defined(self) -> &'static [u16] {
         match self { Self::Ifc4 => IFC4_NOTDEFINED_SLOTS, Self::Ifc4x3 => IFC4X3_NOTDEFINED_SLOTS }
     }
 }
@@ -51,11 +51,13 @@ impl SlotTarget {
 /// Twin of `paddedSlots` in `schema-converter-padded-enums.ts`; both read one
 /// generated table.
 pub(crate) fn padded_slots(target: &str, entity_type: &str, from: usize, to: usize) -> String {
-    let wanted = SlotTarget::of(target).and_then(|t| {
-        let rows = t.not_defined();
-        rows.binary_search_by(|row| row.0.cmp(entity_type)).ok().map(|i| rows[i].2)
-    });
-    (from..to).map(|i| if wanted.is_some_and(|w| w.iter().any(|&s| usize::from(s) == i)) { ",.NOTDEFINED." } else { ",$" }).collect()
+    let table = SlotTarget::of(target);
+    let row = table.and_then(|t| t.table().binary_search_by(|row| row.0.cmp(entity_type)).ok());
+    let is_not_defined = |slot: usize| match (table, row) {
+        (Some(t), Some(r)) => u16::try_from(slot).ok().filter(|&s| s < 32).is_some_and(|s| t.not_defined().binary_search(&(((r as u16) << 5) | s)).is_ok()),
+        _ => false,
+    };
+    (from..to).map(|i| if is_not_defined(i) { ",.NOTDEFINED." } else { ",$" }).collect()
 }
 
 /// How many required slots one export left `$`, per target. An IFC2X3 ->
@@ -143,6 +145,28 @@ fn required_slots(table: &[Ifc4RequiredSlotRow], entity_type: &str) -> Option<(u
 #[cfg(test)]
 mod tests {
     use super::{is_null_token, padded_slots};
+    use crate::generated::ifc4_required_slots::{IFC4X3_NOTDEFINED_SLOTS, IFC4X3_REQUIRED_SLOTS, IFC4_NOTDEFINED_SLOTS, IFC4_REQUIRED_SLOTS};
+
+    fn decoded(codes: &[u16], required: &'static [crate::generated::ifc4_required_slots::Ifc4RequiredSlotRow]) -> Vec<(&'static str, u16)> {
+        assert!(codes.windows(2).all(|w| w[0] < w[1]), "codes sorted and unique");
+        codes.iter().map(|&c| {
+            let (name, _, slots) = required[usize::from(c >> 5)];
+            let slot = c & 31;
+            assert!(slots.iter().any(|&(i, _)| u16::from(i) == slot), "{name} slot {slot} is not a required slot");
+            (name, slot)
+        }).collect()
+    }
+
+    #[test]
+    fn every_encoded_notdefined_slot_decodes_to_a_required_slot_of_that_entity() {
+        assert!(!decoded(IFC4_NOTDEFINED_SLOTS, IFC4_REQUIRED_SLOTS).is_empty());
+        assert!(!decoded(IFC4X3_NOTDEFINED_SLOTS, IFC4X3_REQUIRED_SLOTS).is_empty());
+        let ifc4 = decoded(IFC4_NOTDEFINED_SLOTS, IFC4_REQUIRED_SLOTS);
+        assert!(ifc4.contains(&("IFCDOORTYPE", 9)) && ifc4.contains(&("IFCDOORTYPE", 10)));
+        assert!(ifc4.contains(&("IFCDOORPANELPROPERTIES", 5)) && ifc4.contains(&("IFCDOORPANELPROPERTIES", 7)));
+        assert!(!ifc4.contains(&("IFCDOORPANELPROPERTIES", 6)));
+    }
+
 
     const THREE: [&str; 3] = ["IFCDISCRETEACCESSORYTYPE", "IFCFASTENERTYPE", "IFCMECHANICALFASTENERTYPE"];
 

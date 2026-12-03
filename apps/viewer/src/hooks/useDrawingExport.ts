@@ -48,7 +48,7 @@ import { polygonPathData } from '@/hooks/svgPolygonPath';
 import { makePropertiesGetter } from '@/hooks/drawingElementProperties';
 import { styleCutPolygons, type CutPolygonStyleContext } from '@/components/viewer/drawing/cut-polygon-style';
 import { drawCutPolygonsPdf, isPagePoint, prepareCutPolygonsPdf, type PdfCutPolygon } from '@/lib/export/section-pdf-cut-polygons';
-import { titleBlockWithEffectiveScale } from '@/hooks/titleBlockScaleField';
+import { printedTitleBlock } from '@/lib/drawing/sheet-title-block';
 import { scanOutlineDxfLayers, type ScanOutlineLayer } from '@/lib/scan-outline/scan-outline';
 import { boundsWithDimensions, dimensionsToSvg, drawDimensionsPdf } from '@/lib/export/dimension-export';
 import { noticeOtherCutDimensionsLeftOut, useExportDimensionGraphics, type ExportDimensionGraphics } from '@/hooks/useExportDimensions';
@@ -618,7 +618,7 @@ export function createDrawingExport({
     // Correct the "Scale" field for a viewport-fit-clamped sheet (#2131's
     // defect class; see titleBlockScaleField.ts).
     const titleBlockResult = renderTitleBlock(
-      titleBlockWithEffectiveScale(activeSheet.titleBlock, activeSheet.scale.factor, scaleFactor),
+      printedTitleBlock(activeSheet.titleBlock, activeSheet.scale.factor, scaleFactor, sectionPlane),
       frameResult.innerBounds,
       activeSheet.revisions,
       titleBlockExtras

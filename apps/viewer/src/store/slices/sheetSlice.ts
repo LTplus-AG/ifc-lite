@@ -38,6 +38,7 @@ import {
   calculateViewportBounds,
   calculateOptimalScaleBarLength,
 } from '@ifc-lite/drawing-2d';
+import { keepsAutoText } from '@/lib/drawing/title-block-ownership';
 import { nextSheetTemplateId } from './sheetSlice.persistence';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -321,9 +322,7 @@ export const createSheetSlice: StateCreator<SheetSlice, [], [], SheetSlice> = (
     const current = get().activeSheet;
     if (!current) return;
 
-    const fields = current.titleBlock.fields.map((f) =>
-      f.id === fieldId ? { ...f, value } : f
-    );
+    const fields = current.titleBlock.fields.map((f) => (f.id === fieldId ? { ...f, value, manual: true } : f));
     set({
       activeSheet: {
         ...current,
@@ -532,15 +531,15 @@ export const createSheetSlice: StateCreator<SheetSlice, [], [], SheetSlice> = (
     if (!current) return;
 
     const fields = current.titleBlock.fields.map((field) => {
-      if (!field.autoPopulate || !field.autoPopulateSource) return field;
+      if (!field.autoPopulate || !field.autoPopulateSource || keepsAutoText(field)) return field; // typed text stays (#12572)
 
       // Handle special sources
       if (field.autoPopulateSource === 'date.today') {
-        return { ...field, value: new Date().toLocaleDateString() };
+        return { ...field, value: new Date().toLocaleDateString(), manual: false };
       }
 
       if (field.autoPopulateSource === 'drawing.scale') {
-        return { ...field, value: `1:${current.scale.factor}` };
+        return { ...field, value: `1:${current.scale.factor}`, manual: false };
       }
 
       // Navigate metadata path
@@ -556,7 +555,7 @@ export const createSheetSlice: StateCreator<SheetSlice, [], [], SheetSlice> = (
       }
 
       if (typeof value === 'string') {
-        return { ...field, value };
+        return { ...field, value, manual: false };
       }
       return field;
     });

@@ -5,7 +5,7 @@
 import { drawDxfUnderlaysScreenSpace } from './drawing-underlays';
 import { drawReferenceImages } from './drawing-reference-images';
 import { useReferenceImagesForDrawing } from '@/hooks/useReferenceImagesForDrawing';
-import { titleBlockWithEffectiveScale } from '@/hooks/titleBlockScaleField';
+import { printedTitleBlock } from '@/lib/drawing/sheet-title-block';
 import React, { useRef, useState, useEffect } from 'react';
 import {
   GraphicOverrideEngine,
@@ -372,7 +372,7 @@ export function Drawing2DCanvas({
         cachedSheetTransformRef.current = { ...drawingTransform, key: resolved.key };
       }
       // The title block states the placed scale, as the export prints it (#11581).
-      const titleBlock = titleBlockWithEffectiveScale(activeSheet.titleBlock, activeSheet.scale.factor, drawingTransform.scaleFactor);
+      const titleBlock = printedTitleBlock(activeSheet.titleBlock, activeSheet.scale.factor, drawingTransform.scaleFactor, { axis: sectionAxis }); // the export's resolver (#12572)
 
       // Helper: convert sheet mm to screen pixels
       const mmToScreen = (mm: number) => mm * transform.scale;

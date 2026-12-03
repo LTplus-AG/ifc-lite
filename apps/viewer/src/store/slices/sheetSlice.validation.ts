@@ -29,6 +29,7 @@ function field(value: unknown): TitleBlockField | null {
     id: f.id, value: f.value, label: text(f.label, ''),
     editable: bool(f.editable, true), autoPopulate: bool(f.autoPopulate, false),
     fontSize: num(f.fontSize, 3, 0.01), fontWeight: choice(f.fontWeight, ['normal', 'bold'], 'normal'),
+    ...(typeof f.manual === 'boolean' ? { manual: f.manual } : {}),
     ...(typeof f.autoPopulateSource === 'string' ? { autoPopulateSource: f.autoPopulateSource } : {}),
     ...(typeof f.maxWidth === 'number' ? { maxWidth: num(f.maxWidth, 1, 0.01) } : {}),
     ...(typeof f.row === 'number' ? { row: integer(f.row, 0) } : {}),

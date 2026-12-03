@@ -26,7 +26,7 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog';
 import { useViewerStore } from '@/store';
-import { titleBlockWithEffectiveScale } from '@/hooks/titleBlockScaleField';
+import { printedTitleBlock } from '@/lib/drawing/sheet-title-block';
 import { useTranslation } from '@/i18n';
 import type { TitleBlockField } from '@ifc-lite/drawing-2d';
 
@@ -89,9 +89,9 @@ export function TitleBlockEditor({ open, onOpenChange }: TitleBlockEditorProps):
     if (!activeSheet) return { standard: [], custom: [] };
     const standard: TitleBlockField[] = [];
     const custom: TitleBlockField[] = [];
-    const placed = titleBlockWithEffectiveScale(activeSheet.titleBlock, activeSheet.scale.factor).fields;
+    const placed = printedTitleBlock(activeSheet.titleBlock, activeSheet.scale.factor).fields; // what the sheet prints (#12572)
     for (const [i, stored] of activeSheet.titleBlock.fields.entries()) {
-      const field = stored.editable ? stored : placed[i]; // a read-only Scale shows the sheet's own scale (#11581)
+      const field = stored.editable && !stored.autoPopulate ? stored : placed[i]; // a read-only Scale shows the sheet's own scale (#11581)
       if (STANDARD_FIELD_IDS.includes(field.id)) {
         standard.push(field);
       } else {

@@ -32,6 +32,8 @@ export interface TitleBlockField {
   autoPopulate: boolean;
   /** Source path for auto-population (e.g., 'project.name', 'model.author') */
   autoPopulateSource?: string;
+  /** True once the user typed into the field: an auto-populated field with this set is never refilled (#12572). */
+  manual?: boolean;
   /** Font size in mm */
   fontSize: number;
   /** Font weight */
@@ -116,9 +118,10 @@ export const DEFAULT_TITLE_BLOCK_FIELDS: TitleBlockField[] = [
   {
     id: 'drawing-title',
     label: 'Drawing Title',
-    value: 'Section',
+    value: '',
     editable: true,
-    autoPopulate: false,
+    autoPopulate: true,
+    autoPopulateSource: 'drawing.title',
     fontSize: 5,
     fontWeight: 'bold',
     row: 1,

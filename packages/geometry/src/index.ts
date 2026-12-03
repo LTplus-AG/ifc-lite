@@ -1134,8 +1134,7 @@ export class GeometryProcessor {
   }
 
   diagnoseGeometry(buffer: Uint8Array): import('./diagnostics.js').GeometryDiagnostics | undefined {
-    if (!this.bridge?.isInitialized()) return undefined;
-    return this.bridge.diagnoseGeometry(buffer);
+    return this.bridge?.isInitialized() ? this.bridge.diagnoseGeometry(buffer) : undefined;
   }
 
   /** Read the hosted door graph or a route in its known connections as JSON. Requires the WASM bridge. */

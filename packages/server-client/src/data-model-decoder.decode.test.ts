@@ -624,9 +624,9 @@ describe('decodeDataModel — multi-row-group tables', () => {
   });
 
   it('keeps nulls in a nullable column whose rows span several row groups', async () => {
-    // Null and non-null elevations on both sides of each group boundary, so a
-    // null bitmap misread at a batch offset would show as a real 0.
-    const elevations = [1.5, undefined, 3.5, undefined, 5.5];
+    // The two full groups have opposite null masks, so a null bitmap misread
+    // at a batch offset, or reused from the previous group, shows as a real 0.
+    const elevations = [1.5, undefined, undefined, 3.5, 5.5];
     const nodesBytes = toParquetBytes(
       spatialNodesTable(elevations.map((elevation, i) => ({
         id: i + 1, parentId: 0, level: 1, path: `/${i + 1}`, type: 'IfcBuildingStorey', elevation,

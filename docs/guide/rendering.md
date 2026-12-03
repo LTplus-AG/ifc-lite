@@ -82,6 +82,14 @@ function animate() {
 animate();
 ```
 
+Renderer integrations can opt into the experimental floating-point scene target
+with `new Renderer(canvas, { rasterHdr: true })`. It resolves scene colour to
+the SDR canvas before screen-space effects. The scene retains its current
+display-encoded shading, and the built-in viewer uses the direct canvas path.
+The floating-point target adds approximately 24 bytes per drawing-buffer pixel
+with 4× MSAA, or 8 bytes per pixel with single-sample rendering. See
+`renderer.getRenderTargetBytes()` for the allocation estimate.
+
 The viewer renders navigation frames at CSS resolution and restores HiDPI
 sharpness when movement settles. This reduces fill work on dense displays;
 CPU-bound scenes may see little improvement. The renderer's persistent

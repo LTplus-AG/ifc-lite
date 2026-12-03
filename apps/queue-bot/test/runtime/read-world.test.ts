@@ -21,6 +21,31 @@ function comment(id: number, body: string, login = 'maintainer', at = '2026-12-0
 }
 
 describe('readWorld', () => {
+  it('reads every queued PR when GitHub times out on world pages larger than five', async () => {
+    const { gh, client } = harness();
+    const prs = Array.from({ length: 43 }, (_, index) => rawPr(index + 1));
+    gh.on('POST', '/graphql', ({ body }) => {
+      const { query, variables } = body as { query: string; variables: { after: string | null } };
+      const size = Number(/pullRequests\([^\n]*first: (\d+)/.exec(query)?.[1]);
+      if (size > 5) return { status: 504, body: 'Gateway Timeout' };
+      const offset = Number(variables.after);
+      const nodes = prs.slice(offset, offset + size);
+      const end = offset + nodes.length;
+      const hasNextPage = end < prs.length;
+      return {
+        status: 200,
+        body: { data: { repository: { pullRequests: {
+          nodes,
+          pageInfo: { hasNextPage, endCursor: hasNextPage ? String(end) : null },
+        } } } },
+      };
+    });
+    scriptRepo(gh);
+
+    const result = await readWorld({ client, repo: REPO, memory: emptyMemory(), now: NOW, cursor: CURSOR });
+    expect(result.world.prs.map((pr) => pr.number)).toEqual(prs.map((pr) => pr.number));
+  });
+
   it('builds a World for a quiet repo in at most 10 requests', async () => {
     const { gh, client } = harness();
     scriptRepo(gh, { prs: [rawPr(5), rawPr(6, { isDraft: true })] });
@@ -191,6 +216,7 @@ describe('readWorld', () => {
             failedStep: 'Run tests',
             url: 'https://example.test/job/1',
             logExcerpt: 'setup\nnot ok 1 - viewer selection\nsummary',
+            logMarker: 'not ok 1 - viewer selection',
           },
           { name: 'Build + WASM + Rust + Node', status: 'in_progress', conclusion: null },
         ],
@@ -357,5 +383,7 @@ describe('readWorld', () => {
     expect(jobs.find((j) => j.name === 'Viewer tests (shard 0)')?.logExcerpt).toBe('log 904');
     expect(jobs.filter((j) => j.logExcerpt !== undefined)).toHaveLength(3);
     expect(jobs.find((j) => j.name === 'Docs 3')?.logExcerpt).toBeUndefined();
+    // Unread for lack of allowance is recorded, so classify() never blames the PR on it.
+    expect(jobs.find((j) => j.name === 'Docs 3')?.logError).toEqual({ stage: 'not-read', status: null });
   });
 });

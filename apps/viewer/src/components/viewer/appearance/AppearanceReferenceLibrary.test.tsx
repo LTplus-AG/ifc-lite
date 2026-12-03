@@ -5,7 +5,7 @@ import '@/test/setup-dom.js';
 import { afterEach, test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
-import { render, click, type, press, cleanup } from '@/test/render.js';
+import { render, renderCommits, click, type, press, cleanup } from '@/test/render.js';
 import { useViewerStore } from '@/store';
 import { appearanceAssets } from '@/lib/appearance/model-assets.js';
 import { emptyPlacementState } from '@/lib/model-placement/state.js';
@@ -153,4 +153,16 @@ test('a retained validation error follows active catalogue replacement (#4918)',
 
   act(() => registerLocale('error-test', { 'appearance.referenceLibrary.tooLarge': 'Too large B' }));
   assert.equal(ui.querySelector('[role="alert"]')?.textContent, 'Too large B');
+});
+
+test('#12305 an opacity changed elsewhere (undo, another view) shows on its first commit', async () => {
+  const record = await fixture();
+  const opacity = (container: HTMLElement) => container.querySelector<HTMLInputElement>('input[aria-label="Opacity for Drawing 1"]')?.value;
+  const ui = renderCommits(<AppearanceReferenceLibrary />, opacity);
+  assert.equal(opacity(ui.container), '75');
+  const commits = ui.during(() => useViewerStore.setState({
+    appearanceReferences: new Map([[record.id, { ...record, opacity: 0.4 }]]),
+  }));
+  assert.ok(commits.length > 0);
+  assert.deepEqual(commits.filter((shown) => shown !== '40'), []);
 });

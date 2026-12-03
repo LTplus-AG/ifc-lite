@@ -2,7 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { ListChecks, Square } from 'lucide-react';
 import type { ClashResult } from '@ifc-lite/clash';
 import { useTranslation } from '@/i18n';
@@ -40,10 +41,9 @@ export function ClashClassifyAll({ result, enabled, onResult, limits = CLASSIFY_
   const plan = useMemo(() => planClassification(result.clashes), [result]);
   // Closing the review mid-run (stale evidence, another conversation) aborts the run: no budget is spent without visible progress.
   const active = useRef<AbortController | null>(null);
-  useEffect(() => {
-    setController(null); setChunks([]); setRun(null); setError(null); setConsent(false);
-    return () => { active.current?.abort(); active.current = null; };
-  }, [result, model]);
+  if (useChanged([result, model])) { setController(null); setChunks([]); setRun(null); setError(null); setConsent(false); }
+  // Abort synchronously in the commit that shows the reset, so a late progress callback cannot repaint old chunks.
+  useLayoutEffect(() => () => { active.current?.abort(); active.current = null; }, [result, model]);
   const estimate = estimateClassification(plan, limits, modelCapabilities(model).maxOutputTokens);
   const start = async () => {
     if (active.current) return;

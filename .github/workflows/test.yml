@@ -58,7 +58,15 @@ on:
   # surfaced hours later on an unrelated first-time contributor's PR, and every
   # open PR's Node lane was red until it was fixed.
   push:
-    branches: [main]
+    branches: [main, 'queue/**']
+  # QUEUE REFS (queue/**), pushed only by the self-built queue bot. With the
+  # repository variable QUEUE_REF_CI=on such a push is a merge-queue batch:
+  # `batch` is true (scripts/ci-pr-lane.mjs) and every lane runs, exactly as
+  # on a Mergify batch PR or `merge_group`. With the variable unset or anything
+  # else, `changes` is skipped, so every lane and the aggregate are SKIPPED
+  # (never `success`), no tested-tree artifact is recorded (nothing can replay
+  # from it), and only `Queue ref CI off (nothing tested)` runs.
+  # NOT `queue-build/**`: that is the bot's staging namespace and CI ignores it.
   # Merge-queue batches. Every lane runs (no path filtering - see `changes`),
   # so the queue is the full gate and a bad batch is dequeued, never merged.
   # With CI_PR_LANE=fast PR runs skip the heavy lanes (scripts/ci-pr-lane.mjs)
@@ -92,8 +100,13 @@ concurrency:
   # the ref group means a real push still cancels; only the no-op event
   # declines to. The `edited` run itself queues behind the in-flight one and is
   # evicted if a push arrives first, which is the right outcome.
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'push' && github.sha || 'pull_request' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'edited' }}
+  #
+  # A QUEUE REF (`queue/**` push) gets ONE group per ref and cancels: the queue
+  # bot re-pushes a ref only to rebuild the batch, and the old batch's verdict
+  # no longer matters. Only queue refs: a `main` push keeps its per-commit group
+  # above and is never cancelled.
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'push' && !startsWith(github.ref, 'refs/heads/queue/') && github.sha || 'pull_request' }}
+  cancel-in-progress: ${{ (github.event_name == 'pull_request' && github.event.action != 'edited') || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')) }}
 
 permissions:
   contents: read
@@ -121,6 +134,12 @@ jobs:
   # Doc-only and non-test changes skip every expensive job below.
   changes:
     name: Detect changes
+    # THE QUEUE_REF_CI SWITCH. A `queue/**` push with the switch not `on` skips
+    # this job, and every job here needs it, so nothing runs: no lane, no
+    # tested-tree artifact, and the aggregate is skipped too (its `if:`). Every
+    # other event (PR, main push, merge_group) runs it exactly as before, so
+    # inside this job and downstream a queue push always means the switch is on.
+    if: github.event_name != 'push' || !startsWith(github.ref, 'refs/heads/queue/') || vars.QUEUE_REF_CI == 'on'
     # Serialize status writers with the cancellation reporter for this head SHA.
     # Allow multiple waiting writers so a reporter cannot evict a pending verdict.
     concurrency:
@@ -173,7 +192,10 @@ jobs:
       # The lane step is continue-on-error; if it writes nothing, the head ref
       # (ci-pr-lane.mjs BATCH_BRANCH_PREFIX) still marks a batch, so a crash
       # there cannot skip the queue-only lanes.
-      batch: ${{ steps.lane.outputs.batch || ((startsWith(github.head_ref, 'mergify/merge-queue/') || startsWith(github.head_ref, 'queue/')) && 'true' || 'false') }}
+      # `true` on a `queue/**` push, which this job only sees with QUEUE_REF_CI=on.
+      # It runs what `merge_group` runs (viewer-e2e) and skips what it skips.
+      queue_push: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')) && 'true' || 'false' }}
+      batch: ${{ steps.lane.outputs.batch || (((startsWith(github.head_ref, 'mergify/merge-queue/') || startsWith(github.head_ref, 'queue/')) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/'))) && 'true' || 'false') }}
       # On a batch, `false` only when its diff touches none of the native
       # adapter's trigger paths; anything else (empty included) runs it.
       native_adapter: ${{ steps.nativeadapter.outputs.native_adapter }}
@@ -232,19 +254,28 @@ jobs:
       # the no-op probe below never runs, `noop` stays false, and the
       # aggregate judges this job rather than replaying an older verdict. A
       # fetch that fails fails the step, which is the closed direction.
+      # A `queue/**` push has NOT landed: it fails like a queue PR, against the
+      # entries ahead of it (`--queue-ref`; its `before` is all zeros on creation).
       - name: Refuse a release commit that still carries changesets
         env:
           EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
           BEFORE: ${{ github.event.before }}
           HEAD_REF: ${{ github.head_ref }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          SHA: ${{ github.sha }}
         run: |
           QUEUE=()
-          case "${EVENT}" in
-            merge_group)
+          case "${EVENT}:${REF}" in
+            merge_group:*)
               git fetch --no-tags --depth=1 origin refs/heads/main
               BASE=$(git rev-parse FETCH_HEAD); CONTEXT=merge ;;
-            push)
+            push:refs/heads/queue/*)
+              # One entry per push, like a Mergify queue PR: the base is the
+              # entries ahead, `${SHA}^1`, already here at checkout depth 2.
+              BASE=HEAD~1; CONTEXT=merge
+              QUEUE=(--queue-ref "${REF#refs/heads/}" --queue-head "${SHA}") ;;
+            push:*)
               git fetch --no-tags --depth=1 origin "${BEFORE}"
               BASE="${BEFORE}"; CONTEXT=push ;;
             *)
@@ -255,7 +286,7 @@ jobs:
                   QUEUE=(--queue-ref "${HEAD_REF}" --queue-head "${HEAD_SHA}") ;;
               esac ;;
           esac
-          if [ "${EVENT}" = push ]; then
+          if [ "${CONTEXT}" = push ]; then
             node scripts/check-release-late-changesets.mjs --context "${CONTEXT}" --base "${BASE}" \
               || echo "Late-changeset gate reported on push (annotation above); not failing 'changes' so the lanes still run."
           else
@@ -268,11 +299,13 @@ jobs:
       # Release run 46256234582), fails the NEXT release after it merges.
       # Dependency-free and a second or two, so it sits here with the other
       # release gate. On push it annotates only, for the same reason as above.
+      # A `queue/**` push has not landed, so it fails like a PR.
       - name: Check publish guards (catalog specs, npm trusted publishers)
         env:
           EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
         run: |
-          if [ "${EVENT}" = push ]; then
+          if [ "${EVENT}" = push ] && [[ "${REF}" != refs/heads/queue/* ]]; then
             node scripts/check-publish-guards.mjs \
               || echo "Publish guards reported on push (annotations above); not failing 'changes' so the lanes still run."
           else
@@ -344,10 +377,12 @@ jobs:
           HEAD_REF: ${{ github.head_ref }}
         run: node scripts/ci-pr-lane.mjs --decide
       # A fast or lean run records no tree: the push replay would otherwise skip, on
-      # main, the lanes this run never executed.
+      # main, the lanes this run never executed. A `queue/**` push (a batch, full
+      # lanes) records its tree too: with the queue-bot actor check in
+      # ci-push-replay.mjs it is the queue route's evidence, as a Mergify batch is.
       - name: Record the tree this PR run tests
         id: tree
-        if: github.event_name == 'pull_request' && steps.noop.outputs.noop != 'true' && steps.lane.outputs.lane != 'fast' && steps.release.outputs.lane != 'lean'
+        if: (github.event_name == 'pull_request' || (steps.lane.outputs.batch == 'true' && (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')))) && steps.noop.outputs.noop != 'true' && steps.lane.outputs.lane != 'fast' && steps.release.outputs.lane != 'lean'
         run: |
           tree=$(git rev-parse 'HEAD^{tree}')
           mkdir -p "$RUNNER_TEMP/tested-tree"
@@ -361,12 +396,14 @@ jobs:
           path: ${{ runner.temp }}/tested-tree/
           retention-days: 14
           if-no-files-found: error
+      # `main` only: a `queue/**` push IS the batch gate and never replays.
       - name: Probe for a push of an already-tested tree
         id: pushreplay
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
           PUSH_BEFORE: ${{ github.event.before }}
+          QUEUE_BOT_LOGIN: ${{ vars.QUEUE_BOT_LOGIN }}
         run: node scripts/ci-push-replay.mjs --probe
       # A merge-queue batch is validated as a whole: declare every area changed
       # so all lanes run. paths-filter is a pull_request/push tool and has no
@@ -375,7 +412,7 @@ jobs:
       # skips and the aggregate replays the recorded verdict. Mergify rewrites a batch
       # PR's body on every status change, and without this gate each rewrite re-ran
       # the whole suite on the same head (draft #9664: 3 full runs, 2 h to merge).
-      - if: (github.event_name == 'merge_group' || (steps.lane.outputs.batch == 'true' || (startsWith(github.head_ref, 'mergify/merge-queue/') || startsWith(github.head_ref, 'queue/')))) && steps.noop.outputs.noop != 'true'
+      - if: (github.event_name == 'merge_group' || (steps.lane.outputs.batch == 'true' || ((startsWith(github.head_ref, 'mergify/merge-queue/') || startsWith(github.head_ref, 'queue/')) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/'))))) && steps.noop.outputs.noop != 'true'
         id: all
         run: for k in rust frontend geometry python plato docs agents_md license_headers perf_ratchet; do echo "$k=true" >> "$GITHUB_OUTPUT"; done
       # THE NATIVE ADAPTER ON A BATCH. The SMLib lane (geometry-platform.yml)
@@ -385,7 +422,7 @@ jobs:
       # skips only on an explicit `false`, so a crash here runs the lane.
       - name: Decide whether this batch runs the native adapter
         id: nativeadapter
-        if: (steps.lane.outputs.batch == 'true' || (startsWith(github.head_ref, 'mergify/merge-queue/') || startsWith(github.head_ref, 'queue/'))) && steps.noop.outputs.noop != 'true'
+        if: (steps.lane.outputs.batch == 'true' || ((startsWith(github.head_ref, 'mergify/merge-queue/') || startsWith(github.head_ref, 'queue/')) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')))) && steps.noop.outputs.noop != 'true'
         continue-on-error: true
         run: node scripts/check-native-adapter-triggers.mjs --batch-decide
       # NATIVE ADAPTER VERDICT REUSE (#12012). With NATIVE_ADAPTER_REUSE=on or
@@ -395,7 +432,7 @@ jobs:
       # and no hash means no reuse: the adapter then runs as before.
       - name: Hash the native adapter's inputs
         id: nativeinputs
-        if: (vars.NATIVE_ADAPTER_REUSE == 'on' || vars.NATIVE_ADAPTER_REUSE == 'shadow') && (steps.lane.outputs.batch == 'true' || (startsWith(github.head_ref, 'mergify/merge-queue/') || startsWith(github.head_ref, 'queue/'))) && steps.noop.outputs.noop != 'true' && steps.nativeadapter.outputs.native_adapter != 'false'
+        if: (vars.NATIVE_ADAPTER_REUSE == 'on' || vars.NATIVE_ADAPTER_REUSE == 'shadow') && (steps.lane.outputs.batch == 'true' || ((startsWith(github.head_ref, 'mergify/merge-queue/') || startsWith(github.head_ref, 'queue/')) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')))) && steps.noop.outputs.noop != 'true' && steps.nativeadapter.outputs.native_adapter != 'false'
         continue-on-error: true
         run: node scripts/native-adapter-reuse.mjs --hash
       - name: Upload the native adapter's input hash
@@ -408,7 +445,7 @@ jobs:
           retention-days: 3
           if-no-files-found: error
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
-        if: github.event_name != 'merge_group' && !(steps.lane.outputs.batch == 'true' || (startsWith(github.head_ref, 'mergify/merge-queue/') || startsWith(github.head_ref, 'queue/'))) && steps.noop.outputs.noop != 'true' && steps.release.outputs.lane != 'lean'
+        if: github.event_name != 'merge_group' && !(steps.lane.outputs.batch == 'true' || ((startsWith(github.head_ref, 'mergify/merge-queue/') || startsWith(github.head_ref, 'queue/')) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')))) && steps.noop.outputs.noop != 'true' && steps.release.outputs.lane != 'lean'
         id: filter
         with:
           filters: |
@@ -810,7 +847,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           # The same expressions as this job's `outputs:` above.
           LANE: ${{ steps.lane.outputs.lane || 'full' }}
-          BATCH: ${{ steps.lane.outputs.batch || ((startsWith(github.head_ref, 'mergify/merge-queue/') || startsWith(github.head_ref, 'queue/')) && 'true' || 'false') }}
+          BATCH: ${{ steps.lane.outputs.batch || (((startsWith(github.head_ref, 'mergify/merge-queue/') || startsWith(github.head_ref, 'queue/')) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/'))) && 'true' || 'false') }}
           NOOP: ${{ steps.noop.outputs.noop || 'false' }}
           FRONTEND: ${{ steps.all.outputs.frontend || steps.filter.outputs.frontend }}
           RUST: ${{ steps.all.outputs.rust || steps.filter.outputs.rust }}
@@ -1164,7 +1201,7 @@ jobs:
       # rebuilt every package the viewer depends on before the vite build.
       # Wherever viewer-e2e runs: PRs, or the merge queue in fast mode.
       - name: Upload viewer app build
-        if: (github.event_name == 'pull_request' && needs.changes.outputs.lane != 'fast') || (github.event_name == 'merge_group' && vars.CI_PR_LANE == 'fast')
+        if: (github.event_name == 'pull_request' && needs.changes.outputs.lane != 'fast') || (github.event_name == 'merge_group' && vars.CI_PR_LANE == 'fast') || needs.changes.outputs.queue_push == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: viewer-dist
@@ -1429,11 +1466,11 @@ jobs:
   # location (scripts/typecheck-native-shadow.mjs).
   # Report only: continue-on-error, absent from the aggregate's `needs:`, and
   # not a ruleset or Mergify context. The required Typecheck stays on TS6.
-  # Skipped in the merge queue, which gets no signal from it.
+  # Skipped in the merge queue (and on `queue/**` pushes), which gets no signal from it.
   typecheck-native:
     name: Typecheck (TS7 shadow)
     needs: [changes, build]
-    if: (needs.changes.outputs.frontend == 'true') && needs.changes.outputs.replay != 'true' && github.event_name != 'merge_group'
+    if: (needs.changes.outputs.frontend == 'true') && needs.changes.outputs.replay != 'true' && github.event_name != 'merge_group' && needs.changes.outputs.queue_push != 'true'
     continue-on-error: true
     runs-on: ${{ ((vars.SELF_HOSTED_QUEUE == 'true' && github.event_name == 'merge_group') || (vars.SELF_HOSTED_CI == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft == false && !contains(github.event.pull_request.labels.*.name, 'ci:hosted'))))) && fromJSON('["self-hosted","linux","x64","ifclite"]') || 'ubuntu-latest' }}
     timeout-minutes: 25
@@ -2546,6 +2583,7 @@ jobs:
             scripts/perf/*.test.mjs \
             scripts/perf-ratchet/*.test.mjs \
             scripts/xmatch/*.test.mjs \
+            scripts/queue/*.test.mjs \
             scripts/ai-eval/*.test.mjs \
             scripts/ai-eval/lib/*.test.mjs \
             scripts/ai-eval/ids/*.test.mjs \
@@ -2904,8 +2942,9 @@ jobs:
     # PR-only: see the `push:` trigger comment. The post-merge run repeats the
     # cheap unit lanes that catch cross-PR collisions, not the whole matrix.
     # In fast mode (scripts/ci-pr-lane.mjs) the PR skips it, so the merge
-    # queue runs it instead: otherwise it would run nowhere.
-    if: (needs.changes.outputs.frontend == 'true' || needs.changes.outputs.rust == 'true') && ((github.event_name == 'pull_request' && needs.changes.outputs.lane != 'fast') || (github.event_name == 'merge_group' && vars.CI_PR_LANE == 'fast'))
+    # queue runs it instead: otherwise it would run nowhere. A `queue/**` push
+    # is a batch and runs it in every mode, as a Mergify batch PR does.
+    if: (needs.changes.outputs.frontend == 'true' || needs.changes.outputs.rust == 'true') && ((github.event_name == 'pull_request' && needs.changes.outputs.lane != 'fast') || (github.event_name == 'merge_group' && vars.CI_PR_LANE == 'fast') || needs.changes.outputs.queue_push == 'true')
     # Free runner — vite build + a ~2.4MB model; not compute-bound.
     runs-on: ${{ ((vars.SELF_HOSTED_QUEUE == 'true' && github.event_name == 'merge_group') || (vars.SELF_HOSTED_CI == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft == false && !contains(github.event.pull_request.labels.*.name, 'ci:hosted'))))) && fromJSON('["self-hosted","linux","x64","ifclite"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
@@ -4666,7 +4705,9 @@ jobs:
     name: Build + WASM + Rust + Node
     needs: [changes, build, revert-oracle, typecheck, lint, node-guards, scripts-tests, node-tests, provenance-tests, viewer-tests, viewer-e2e, rust-tests, rust-retained, rust-full, rust-semver, geometry-census, csg-accept-gates, plato-check, docs-checks, docs-site, agents-md, license-headers, silent-revert, native-instructions, perf-ratchet, release-pr, native-adapter, native-adapter-reuse, native-adapter-verdict]
     # Preserve failed/skipped dependency judgement, but retire cancelled workflows (#7247).
-    if: ${{ !cancelled() }}
+    # `changes` is skipped ONLY on a queue push with QUEUE_REF_CI off (its `if:`);
+    # then nothing ran, and this gate is skipped rather than reporting `success`.
+    if: ${{ !cancelled() && needs.changes.result != 'skipped' }}
     # Free runner — the gate just inspects upstream job results.
     runs-on: ${{ ((vars.SELF_HOSTED_QUEUE == 'true' && github.event_name == 'merge_group') || (vars.SELF_HOSTED_CI == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft == false && !contains(github.event.pull_request.labels.*.name, 'ci:hosted'))))) && fromJSON('["self-hosted","linux","x64","ifclite"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
@@ -4715,6 +4756,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PUSH_BEFORE: ${{ github.event.before }}
+          QUEUE_BOT_LOGIN: ${{ vars.QUEUE_BOT_LOGIN }}
           REPLAY_RUN: ${{ needs.changes.outputs.replay_run }}
         run: node scripts/ci-push-replay.mjs --verify --run "$REPLAY_RUN"
       # FAST PR LANE: the map below passes the lanes it skipped, so first
@@ -4858,6 +4900,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           INPUTS_HASH: ${{ needs.changes.outputs.native_inputs }}
+          QUEUE_BOT_LOGIN: ${{ vars.QUEUE_BOT_LOGIN }}
         run: node scripts/native-adapter-reuse.mjs --decide
 
   # SHADOW (NATIVE_ADAPTER_REUSE=shadow): the very `--decide` the `on` path
@@ -4888,6 +4931,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           INPUTS_HASH: ${{ needs.changes.outputs.native_inputs }}
+          QUEUE_BOT_LOGIN: ${{ vars.QUEUE_BOT_LOGIN }}
         run: node scripts/native-adapter-reuse.mjs --decide
 
   # Shadow report: the dry decision against this run's own adapter result, as
@@ -4935,3 +4979,21 @@ jobs:
         run: |
           echo "native adapter: ${NATIVE_ADAPTER_RESULT} on native inputs ${INPUTS_HASH}"
           [ "$NATIVE_ADAPTER_RESULT" = success ]
+
+  # QUEUE_REF_CI OFF: the one job a `queue/**` push runs while the switch is not
+  # `on`. It tests nothing and says so; `changes` and the aggregate are skipped,
+  # so no `Build + WASM + Rust + Node` success and no tested-tree artifact exist
+  # for the commit, and neither push replay nor native-adapter reuse can take
+  # this run as evidence. Not in the aggregate's `needs:` (no pull_request runs it).
+  queue-ref-ci-off:
+    name: Queue ref CI off (nothing tested)
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/') && vars.QUEUE_REF_CI != 'on'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Report that no lane ran
+        run: |
+          msg="QUEUE_REF_CI is not 'on': this queue/** push ran no lane, and its commit is untested."
+          echo "::notice::${msg}"
+          echo "${msg}" >> "$GITHUB_STEP_SUMMARY"

@@ -10,6 +10,7 @@
  * the build plan (WS-C); refinements: package README, "Data model changes".
  */
 
+import type { JobLogFields } from './job-log.js';
 import type { QueuePolicy } from './policy.js';
 
 export type { QueuePolicy } from './policy.js';
@@ -94,15 +95,13 @@ export type JobConclusion =
   | 'neutral'
   | null;
 
-export interface JobState {
+export interface JobState extends JobLogFields {
   /** Check / job name, e.g. `Viewer tests (shard 0)`. */
   name: string;
   status: RunStatus;
   conclusion: JobConclusion;
   /** Name of the first failed step, when the job failed inside a step. */
   failedStep?: string;
-  /** Last lines of the failed step's log, for classification. Bounded by the reader. */
-  logExcerpt?: string;
   /** Link to the job log, used as eject evidence. */
   url?: string;
 }

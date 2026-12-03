@@ -199,7 +199,7 @@ impl GeometryRouter {
         if !matches!(item.ifc_type, IfcType::IfcTriangulatedFaceSet | IfcType::IfcTriangulatedIrregularNetwork) {
             return None;
         }
-        let rebase = offset_meters.and_then(|offset| self.raw_item_rebase(item, decoder, offset));
+        let rebase = offset_meters.and_then(|offset| self.raw_item_rebase(item, decoder, offset, false));
         let proc = crate::processors::TriangulatedFaceSetProcessor::new();
         let (mut mesh, uvs) = proc
             .process_with_texture_rebased(item, decoder, map, rebase.map(|rebase| rebase.file_units))

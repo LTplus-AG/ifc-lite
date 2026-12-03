@@ -174,8 +174,10 @@ interface QueriedPrs {
 }
 
 async function queryPrs(client: GitHubClient, repo: RepoRef, policy: QueuePolicy, batchPrs: number[], opts: ReadWorldOptions): Promise<QueriedPrs> {
-  const pageSize = opts.pageSize ?? 25;
-  const maxPages = opts.maxPages ?? 8;
+  // Each PR includes check contexts, review threads, files and comments.
+  // Keep each request small enough for GitHub to resolve on an active repo.
+  const pageSize = opts.pageSize ?? 5;
+  const maxPages = opts.maxPages ?? Math.ceil(200 / pageSize);
   const byNumber = new Map<number, RawPr>();
   const comments: QueriedPrs['comments'] = [];
   let after: string | null = null;

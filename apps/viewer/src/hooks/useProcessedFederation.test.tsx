@@ -506,7 +506,7 @@ it('a slot the server shifted differently joins the federation frame, flat and i
 });
 
 it('two slots with the same map conversion but different server shifts align as identity (#11813 re-review)', async () => {
-  respond = async sha256 => (sha256 === hash('a') ? shifted(sha256, PRIMARY_SHIFT) : shifted(sha256, SLOT_SHIFT));
+  respond = async sha256 => (sha256 === hash('a') ? shifted(sha256, PRIMARY_SHIFT) : shifted(sha256, SLOT_SHIFT, true));
   const georef = { projectedCRS: { name: 'EPSG:2056', verticalDatum: 'LN02' }, mapConversion: { eastings: 2_600_000, northings: 1_200_000, orthogonalHeight: 400, xAxisAbscissa: 1, xAxisOrdinate: 0, scale: 1 } };
   // Both models carry the same georeference; set once the primary's reset has run.
   const stop = useViewerStore.subscribe(state => {
@@ -518,6 +518,13 @@ it('two slots with the same map conversion but different server shifts align as 
     await openFederation([slot('arch', 'a'), slot('struct', 'b')]);
   } finally { stop(); }
   const joined = models().get('struct')!;
+  const keys = occurrences9.map(o => o.express_id + joined.idOffset);
+  assert.deepEqual([...joined.geometryResult!.instancedGeometryAabbs!.keys()], keys);
+  assert.ok(joined.preAlignment);
+  const { restorePreAlignment } = await import('./ingest/federationPreAlignment.js');
+  const restored = { ...joined.geometryResult! };
+  restorePreAlignment(restored, joined.preAlignment);
+  assert.deepEqual([...restored.instancedGeometryAabbs!.keys()], keys, 'restoring coordinates preserves federated occurrence identities');
   assert.equal(joined.federationAlignmentStatus, 'identity', 'same map conversion, one frame: nothing to re-bake');
   assert.deepEqual(joined.geometryResult!.coordinateInfo.originShift, models().get('arch')!.geometryResult!.coordinateInfo.originShift);
   assert.deepEqual(joined.geometryResult!.meshes[0].origin, [500, 10, 300]);

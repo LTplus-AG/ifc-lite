@@ -14,7 +14,7 @@
  * left hardcoded, or a consumer that does not re-render on a locale switch,
  * fails here by name.
  *
- * `tour.title` / `tour.description` / `step.title` / `step.body` /
+ * `tour.description` / `step.title` / `step.body` /
  * `step.action.label` come from `TOUR_REGISTRY` (real tour content, not a
  * literal in these components) and are deliberately excluded from the
  * translated-key assertions below, same reasoning as the command-palette
@@ -26,6 +26,8 @@ import assert from 'node:assert/strict';
 import { act } from 'react';
 import { cleanup, render } from '@/test/render.js';
 import { registerLocale, setLocale, type Catalogue } from '@/i18n';
+import { toursDe } from '@/i18n/locales/de/tours';
+import { markTourCompleted } from '@/lib/tours/storage';
 import { toursEn } from '@/i18n/catalogues/tours.en';
 import { useTourStore, type TourUiState } from '@/lib/tours/tour-store';
 import { getTour } from '@/lib/tours/registry';
@@ -102,6 +104,39 @@ describe('LearnTab localization (#4918)', () => {
     ]);
     const minutes = getTour('welcome')!.minutes;
     assert.ok(readableStrings(container).has(mark('tours.learnTab.minutes').replace('{count}', String(minutes))));
+  });
+
+  it('names the tour in each start button so the actions can be distinguished in a button list', () => {
+    const container = render(<LearnTab onClose={() => {}} />);
+    const names = [...container.querySelectorAll('button')].map(button => button.getAttribute('aria-label'));
+    assert.ok(names.includes(`Start ${getTour('welcome')!.title}`));
+    assert.equal(new Set(names).size, names.length);
+    registerLocale('tour-label-order', {
+      'tours.title.welcome': 'Erste Schritte',
+      'tours.learnTab.startNamed': '{title} starten',
+    });
+    act(() => setLocale('tour-label-order'));
+    assert.ok(container.querySelector('button[aria-label="Erste Schritte starten"]'));
+    assert.ok(container.textContent?.includes('Erste Schritte'));
+  });
+
+  it('includes the visible German Replay label in the completed tour button name (#12458)', (context) => {
+    const tour = getTour('welcome')!;
+    const storageKey = 'ifc-lite:tours:v1';
+    const previous = window.localStorage.getItem(storageKey);
+    context.after(() => {
+      if (previous === null) window.localStorage.removeItem(storageKey);
+      else window.localStorage.setItem(storageKey, previous);
+    });
+    markTourCompleted(tour.id, tour.version);
+    registerLocale('de-replay-test', toursDe);
+    setLocale('de-replay-test');
+    const container = render(<LearnTab onClose={() => {}} />);
+    const replay = [...container.querySelectorAll('button')].find(button => button.textContent === 'Wiederholen');
+    assert.ok(replay);
+    const name = replay.getAttribute('aria-label')?.toLocaleLowerCase('de');
+    assert.ok(name?.includes(replay.textContent!.toLocaleLowerCase('de')));
+    assert.ok(name?.includes(toursDe['tours.title.welcome'].toLocaleLowerCase('de')));
   });
 
   it('selects the singular duration form for the one-minute ribbon tour (#5000 review)', () => {

@@ -8,6 +8,7 @@
  * measurement, and a face-picked section cut. Target: about three minutes.
  */
 
+import { resolve } from '@/i18n/registry';
 import { TOUR_ANCHORS, toolAnchor } from '../anchors';
 import { EVENT_CAMERA_INTERACTED } from '../events';
 import type { TourDefinition, ViewerStoreApi } from '../types';
@@ -21,7 +22,7 @@ function prepareHomeTools(store: ViewerStoreApi): void {
 
 export const MEASURE_SECTION_TOUR: TourDefinition = {
   id: 'measure-section',
-  title: 'Measure and section the model',
+  get title() { return resolve('tours.title.measure-section'); },
   description: 'Jump to a standard view, measure a distance, and cut through the model with a section plane.',
   minutes: 3,
   version: 1,

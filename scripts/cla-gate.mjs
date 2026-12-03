@@ -37,6 +37,8 @@ import {
   commentBody,
   decideEvent,
   evaluate,
+  hasSigned,
+  hintBody,
   validateRecord,
 } from './lib/cla-policy.mjs';
 
@@ -151,6 +153,10 @@ export function recordSignature(gh, repo, args, attempts = 4) {
   throw new ClaGateError('WRITE_CONFLICT', 'The signature record kept changing during the write. Post the sign phrase again.');
 }
 
+function postComment(gh, repo, number, body) {
+  ghJson(gh, ['--method', 'POST', `repos/${repo}/issues/${number}/comments`, '--input', '-'], { body });
+}
+
 /** Post the comment when there is something to fix; afterwards only ever update it, never add another. */
 function syncComment(gh, repo, number, result, body) {
   const comments = ghJson(gh, ['--paginate', '--slurp', `repos/${repo}/issues/${number}/comments?per_page=100`]).flat();
@@ -159,7 +165,7 @@ function syncComment(gh, repo, number, result, body) {
     if (mine.body !== body) ghJson(gh, ['--method', 'PATCH', `repos/${repo}/issues/comments/${mine.id}`, '--input', '-'], { body });
     return;
   }
-  if (result.state === 'failure') ghJson(gh, ['--method', 'POST', `repos/${repo}/issues/${number}/comments`, '--input', '-'], { body });
+  if (result.state === 'failure') postComment(gh, repo, number, body);
 }
 
 function checkPullRequest(gh, repo, number, record, claUrl) {
@@ -217,6 +223,20 @@ export function run({ eventName, payload, repo, claText, claCommit, spawn = spaw
   }
   const decision = decideEvent(eventName, payload);
   if (decision.action === 'ignore') return { decision };
+  if (decision.action === 'hint') {
+    const gh = makeGh(spawn);
+    // The hint is a courtesy: if the record cannot be read or the reply cannot
+    // be posted, warn and leave it; a sign or recheck run surfaces a bad record.
+    try {
+      if (hasSigned(readRecord(gh, repo).record, decision.user)) return { decision: { action: 'ignore', reason: 'ALREADY_SIGNED' } };
+      postComment(gh, repo, decision.number, hintBody(decision.user.login));
+      return { decision, hinted: true };
+    } catch (error) {
+      if (!(error instanceof ClaGateError)) throw error;
+      console.warn(`WARN: could not send the CLA hint on #${decision.number}: ${error.message}`);
+      return { decision, hinted: false };
+    }
+  }
   if (typeof claCommit !== 'string' || !/^[0-9a-f]{40}$/.test(claCommit)) {
     throw new ClaGateError('BAD_COMMIT', `CLA_COMMIT must be a full commit SHA, got ${JSON.stringify(claCommit)}.`);
   }
@@ -278,6 +298,11 @@ function main() {
   });
   if (out.decision.action === 'ignore') {
     console.log(`IGNORED: ${out.decision.reason}`);
+    return;
+  }
+  if (out.decision.action === 'hint') {
+    if (out.hinted) console.log(`HINTED: @${out.decision.user.login} on #${out.decision.number} to post the sign sentence on its own.`);
+    else console.log(`::warning::CLA hint for @${out.decision.user.login} on #${out.decision.number} was not posted; a maintainer should reply by hand.`);
     return;
   }
   if (out.signed) console.log(`SIGNATURE: ${out.signed}`);

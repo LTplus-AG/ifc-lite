@@ -8,6 +8,18 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
+## IFC2X3 custom CRS from a property set (#12296)
+
+The native worker-pool probe on FZK-Haus produced identical ordered mesh
+fingerprints and mesh and triangle counts before and after enabling the
+explicit `Name = WKT` convention. It changes CRS metadata during property-set
+extraction. Parse, geometry and total times varied across interleaved runs
+on the shared host, so no throughput change was established.
+
+On the failed merge-queue tree, the property-set reader reduced WASM size
+by writing into the existing WKT field and sharing the CRS name check with
+the `TargetCRS` fallback. The matched build cleared the existing ceiling.
+
 ## Bounded surface body items
 
 The native perf probe gave the same ordered mesh fingerprint on FZK-Haus with

@@ -4,7 +4,11 @@
 
 //! Point membership in a closed, oriented, triangulated space body.
 
-use crate::{mesh_check::is_watertight, Mesh};
+use crate::{
+    math::tol::{SPACE_VOLUME_BARYCENTRIC_EPS, SPACE_VOLUME_RAY_PARALLEL_SIN, SPATIAL_PROBE_SURFACE_EPS_M},
+    mesh_check::is_watertight,
+    Mesh,
+};
 use nalgebra::Vector3;
 
 /// Indeterminate includes points on or numerically close to the surface.
@@ -20,9 +24,6 @@ pub struct SpaceVolume<'a> {
     low: Vector3<f64>,
     high: Vector3<f64>,
 }
-
-const DISTANCE_EPSILON: f64 = 1e-7;
-const BARYCENTRIC_EPSILON: f64 = 1e-9;
 
 impl<'a> SpaceVolume<'a> {
     /// Positions are local offsets from the mesh origin, in metres.
@@ -65,8 +66,8 @@ impl<'a> SpaceVolume<'a> {
         }
         let point = Vector3::from(point) - Vector3::from(self.mesh.origin);
         if (0..3).any(|axis| {
-            point[axis] < self.low[axis] - DISTANCE_EPSILON
-                || point[axis] > self.high[axis] + DISTANCE_EPSILON
+            point[axis] < self.low[axis] - SPATIAL_PROBE_SURFACE_EPS_M
+                || point[axis] > self.high[axis] + SPATIAL_PROBE_SURFACE_EPS_M
         }) {
             return SpaceMembership::Outside;
         }
@@ -109,7 +110,7 @@ impl<'a> SpaceVolume<'a> {
             let normal = ab.cross(&ac);
             let cross = direction.cross(&ac);
             let det = ab.dot(&cross);
-            if det.abs() <= normal.norm() * 1e-12 {
+            if det.abs() <= normal.norm() * SPACE_VOLUME_RAY_PARALLEL_SIN {
                 continue;
             }
 
@@ -118,15 +119,15 @@ impl<'a> SpaceVolume<'a> {
             let u = offset.dot(&cross) / det;
             let v = direction.dot(&offset_cross) / det;
             let w = 1.0 - u - v;
-            if u.min(v).min(w) < -BARYCENTRIC_EPSILON {
+            if u.min(v).min(w) < -SPACE_VOLUME_BARYCENTRIC_EPS {
                 continue;
             }
             let distance = ac.dot(&offset_cross) / det;
-            if distance.abs() <= DISTANCE_EPSILON {
+            if distance.abs() <= SPATIAL_PROBE_SURFACE_EPS_M {
                 return RayResult::Surface;
             }
             if distance > 0.0 {
-                grazed |= u.min(v).min(w) <= BARYCENTRIC_EPSILON;
+                grazed |= u.min(v).min(w) <= SPACE_VOLUME_BARYCENTRIC_EPS;
                 winding += if det < 0.0 { 1 } else { -1 };
             }
         }

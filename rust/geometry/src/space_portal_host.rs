@@ -5,9 +5,7 @@
 use nalgebra::Vector3;
 
 use super::PortalRefusal;
-use crate::Mesh;
-
-const DISTANCE_EPSILON: f64 = 1e-7;
+use crate::{math::tol::SPATIAL_PROBE_SURFACE_EPS_M, Mesh};
 
 pub(super) fn require_clearance<'a>(
     host: &[Mesh],
@@ -59,11 +57,11 @@ fn segment_hits_triangle(segment: [Vector3<f64>; 2], tri: [Vector3<f64>; 3]) -> 
         return false;
     };
     let [start, end] = segment.map(|point| normal.dot(&(point - a)));
-    if start.min(end) > DISTANCE_EPSILON || start.max(end) < -DISTANCE_EPSILON {
+    if start.min(end) > SPATIAL_PROBE_SURFACE_EPS_M || start.max(end) < -SPATIAL_PROBE_SURFACE_EPS_M {
         return false;
     }
     let (mut low, mut high) = (0.0, 1.0);
-    if start.abs().max(end.abs()) > DISTANCE_EPSILON {
+    if start.abs().max(end.abs()) > SPATIAL_PROBE_SURFACE_EPS_M {
         let crossing = (start / (start - end)).clamp(0.0, 1.0);
         (low, high) = (crossing, crossing);
     }
@@ -71,7 +69,7 @@ fn segment_hits_triangle(segment: [Vector3<f64>; 2], tri: [Vector3<f64>; 3]) -> 
     // edges. Endpoint and edge contact both obstruct the aperture.
     for (from, to) in [(a, b), (b, c), (c, a)] {
         let inward = normal.cross(&(to - from)).normalize();
-        let [start, end] = segment.map(|point| inward.dot(&(point - from)) + DISTANCE_EPSILON);
+        let [start, end] = segment.map(|point| inward.dot(&(point - from)) + SPATIAL_PROBE_SURFACE_EPS_M);
         if start.max(end) < 0.0 {
             return false;
         }

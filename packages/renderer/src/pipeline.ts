@@ -104,12 +104,12 @@ export class RenderPipeline {
     private currentWidth: number;
     private currentHeight: number;
 
-    constructor(device: WebGPUDevice, width: number = 1, height: number = 1) {
+    constructor(device: WebGPUDevice, width: number = 1, height: number = 1, colorFormat = device.getFormat()) {
         this.currentWidth = width;
         this.currentHeight = height;
         this.webgpuDevice = device;
         this.device = device.getDevice();
-        this.colorFormat = device.getFormat();
+        this.colorFormat = colorFormat;
 
         // Check MSAA support and adjust sample count
         // 4x MSAA provides good anti-aliasing for thin geometry

@@ -83,6 +83,7 @@ const CHUNK_LABEL_KEYS = {
   'Storey manager': 'storeyManager.title',
   'Structural Analysis card': 'properties.structural.heading',
   'Structural derivation': 'commandPalette.tool.deriveStructural.label',
+  'Viewer help': 'keyboardShortcuts.header.title',
   "What's New tab": 'keyboardShortcuts.tabs.whatsNew',
 } as const satisfies Record<string, TranslationKey>;
 

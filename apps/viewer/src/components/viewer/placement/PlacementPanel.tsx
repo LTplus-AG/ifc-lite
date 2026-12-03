@@ -11,7 +11,8 @@
  * state. The gizmos (`PlacementGizmo`, `CesiumPlacementGizmo`) stay scene
  * overlays; this panel only carries the form.
  */
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { Move3d, X } from 'lucide-react';
 import { IconButton } from '@/components/ui/icon-button';
 import { AssistantAction } from '@/components/viewer/assistant/AssistantAction';
@@ -32,13 +33,16 @@ export function PlacementPanel({ onClose }: PlacementPanelProps) {
   const cesiumPlacementEditMode = useViewerStore((s) => s.cesiumPlacementEditMode);
   const georefContext = usePlacementGeorefContext();
   const [tab, setTab] = useState<'local' | 'georeference'>(
-    () => (cesiumPlacementEditMode && !repositionOpen ? 'georeference' : 'local'),
+    () => (cesiumPlacementEditMode ? 'georeference' : 'local'),
   );
   // Follow whichever workflow just started (the ribbon/toolbar "Reposition"
   // or "Move georef" toggles): the panel should show the session it just
   // opened, not whatever tab a previous visit left selected.
-  useEffect(() => { if (repositionOpen) setTab('local'); }, [repositionOpen]);
-  useEffect(() => { if (cesiumPlacementEditMode) setTab('georeference'); }, [cesiumPlacementEditMode]);
+  // When both start in one render, Move georef wins (it did when these were two effects).
+  const repositionStarted = useChanged([repositionOpen]) && repositionOpen;
+  const georefStarted = useChanged([cesiumPlacementEditMode]) && cesiumPlacementEditMode;
+  if (georefStarted) setTab('georeference');
+  else if (repositionStarted) setTab('local');
 
   return (
     <div className="flex h-full flex-col">

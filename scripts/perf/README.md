@@ -8,6 +8,18 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
+## IFC2X3 custom CRS from a property set (#12296)
+
+The native worker-pool probe on FZK-Haus produced identical ordered mesh
+fingerprints and mesh and triangle counts before and after enabling the
+explicit `Name = WKT` convention. It changes CRS metadata during property-set
+extraction. Parse, geometry and total times varied across interleaved runs
+on the shared host, so no throughput change was established.
+
+On the failed merge-queue tree, the property-set reader reduced WASM size
+by writing into the existing WKT field and sharing the CRS name check with
+the `TargetCRS` fallback. The matched build cleared the existing ceiling.
+
 ## Bounded surface body items
 
 The native perf probe gave the same ordered mesh fingerprint on FZK-Haus with
@@ -2435,6 +2447,34 @@ and body-tier selection code, the retained face-set warp refusal, and the
 The instruction growth is context classification and body-tier prediction in
 preprocess, and operand-style and swept-disk work in geometry. Tolerances are
 unchanged.
+
+## Native representation context reuse (#12309)
+
+Check the representation type before walking the structural member hierarchy.
+Ordinary body shapes then avoid both subtype checks, while mapped, edge, face
+and undefined structural shapes retain their routing. Native jobs reuse the
+context classification across fresh decoders through the model-scoped worker
+guard. The memo follows the exact bytes and index, and invalidation revokes
+that job's ability to return it. Reentrant workers use a temporary slot.
+Sparse reads retain their miss reporting.
+
+The matched Linux ARM64 instruction probe can show which work the change
+removes. The scheduled ceiling was recorded on hosted x86_64, where instruction
+mix and code generation differ. Qualify against that ceiling on x86_64 before
+treating this change as a repair of the scheduled lane.
+
+The shared-memo span check initially added work to ordinary record decoding,
+which exceeded FZK-Haus's lookup allowance. Using the existing span-check
+branch for both source bundles and shared memos restored the ordinary call
+path. A separate indexed-worker entry reduced duplicate index probes in
+geometry but moved enough decoder code to miss both fixture gates.
+
+The geometry-local win came from reusing the quantized vertex ID at repeated
+triangle corners during one open-edge count. Interning still follows first
+reference order and uses the same quantization grid. The count continues to
+include collapsed edges. This removed repeated rounding and hash lookups
+without changing the ordered mesh fingerprints. The combined candidate
+passed the unchanged FZK-Haus and ISSUE_129 instruction limits on Linux x86_64.
 
 ## Accepted eager viewer JS growth (#7759)
 
@@ -8233,3 +8273,13 @@ in #11604 to fit the existing size allowance. Both engines passed the public
 WASM contract suite. The capped build reproduced the viewer meshes, placements
 and audited STEP sections. Applying size optimization to the entire bindings
 crate increased the full engine size.
+
+## IFC2X3 placement pass holds its DATA section once (#9209 follow-up)
+
+The #9209 pass held an IFC2X3 output's whole DATA section in `Body`, built a record table of all of it before knowing whether any placement or styled item needed adapting, then copied the held bytes into the writer. For an output the pass does not change, that roughly doubled peak memory.
+
+`schema_ifc2x3_users` now reads who names each placement, and which styles each styled item names, from the held chunks at finish, a chunk at a time. The record table is built only when there is work. For an IFC2X3 output, `Body` holds the section in 64 MiB chunks. Each chunk is cut right after the last record the scanner read before any malformed one, and the first not before the scanner's header window. When nothing is deferred or pruned and the pass has no work, the chunks are written out one at a time. A deferred pass, a held rewrite, or a prune joins the chunks and runs as before. A section with a malformed record, a record longer than a chunk, or a run the scanner reads no record in is held whole from there on, and one with a `DATA` marker the scanner skips to in its header window is held whole. The conversion checks report whether any deferred pass may rewrite the section, each through the guard its own finish uses.
+
+Peak memory dropped on every IFC2X3 output measured, each one the pass leaves alone, with byte-identical output (figures in the PR). A section with placement work is scanned twice more by `users` before the table is built.
+
+**Lesson:** a pass that may change nothing should find that out in a streaming read before it builds a whole-file index. A buffer that is held and then copied counts twice: hold it in pieces you can let go of. Chunk scans equal the whole-file scan only if each chunk starts where the whole scan stands: `EntityScanner::new` skips a header window and re-hunts after a truncated record, so a later chunk needs `new_at(.., 0)` and a cut must come before the first malformed record. A rewrite added to the pass later (styled items, #10879) must be added to its work check too.

@@ -56,10 +56,9 @@ describe('instanced RTE submission deltas (#5049)', () => {
     assert.ok(Math.abs(relative[0] - 0.015625) < 1e-8, `lost source residual: ${relative[0]}`);
   });
 
-  it('enforces the same source envelope for every pass', () => {
+  it('rejects an unsupported camera before uploading instance lanes', () => {
     const { device } = recordingDevice();
     const rejecting = { ...device, queue: { writeBuffer() { throw new Error('must not upload rejected data'); } } } as unknown as GPUDevice;
-    assert.throws(() => uploadInstancedRteDeltas(rejecting, [template(device, [1_000_000_001, 0, 0])], [1_000_000_001, 0, 0]), /source envelope/);
     assert.throws(() => uploadInstancedRteDeltas(rejecting, [template(device, [0, 0, 0])], [1_000_000_001, 0, 0]), /source envelope/);
   });
 
@@ -126,9 +125,17 @@ describe('instanced RTE delta packing matches the shared per-point packer bit fo
     }
   });
 
-  it('rejects a non-finite anchor with the shared error', () => {
-    const { device } = recordingDevice();
-    assert.throws(() => uploadInstancedRteDeltas(device, [template(device, [Number.NaN, 0, 0])], [0, 0, 0]), /finite f64/);
+  it('omits unsupported source anchors without losing supported neighbours (#12490)', () => {
+    const { device, writes } = recordingDevice();
+    const boundary = 1_000_000_000;
+    const camera: WorldPoint = [boundary, 0, 0];
+    const mixed = template(device, [boundary, 0, 0, boundary + 1, 0, 0, boundary - 1, 0, 0, Number.NaN, 0, 0]);
+    const unsupported = template(device, [boundary + 1, 0, 0]);
+
+    assert.deepEqual(uploadInstancedRteDeltas(device, [mixed, unsupported], camera),
+      [[{ first: 0, count: 1 }, { first: 2, count: 1 }], []]);
+    assert.equal(writes.length, 1);
+    assert.deepEqual(uploadedWorld(writes[0]!, 0, 2, camera), [boundary - 1, 0, 0]);
   });
 });
 

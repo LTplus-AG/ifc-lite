@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { PropertyValueType, QuantityType } from '@ifc-lite/data';
 import { MutablePropertyView } from './mutable-property-view.js';
 import { StoreEditor } from './store-editor.js';
@@ -21,6 +21,30 @@ function fixture() {
 }
 
 describe('versioned overlay persistence (#8453)', () => {
+  it('#12464 atomically restores entity collections without cloning live map metadata', () => {
+    const { view, id } = fixture();
+    view.setAttribute(42, 'Name', 'Edited wall', 'Old wall');
+    const saved = snapshotOverlay(view, options);
+    const target = new MutablePropertyView(null, 'm');
+    const clone = globalThis.structuredClone;
+    const spy = vi.spyOn(globalThis, 'structuredClone').mockImplementation((value, options) => {
+      if (value instanceof Map) expect(Object.keys(value)).toEqual([]);
+      return clone(value, options);
+    });
+
+    const draft = (() => {
+      try {
+        return target.runAtomic(draft => {
+          restoreOverlay(draft, saved, options);
+          return draft;
+        });
+      } finally { spy.mockRestore(); }
+    })();
+    draft.getNewEntity(id)!.attributes[1] = 0;
+    expect(Array.from(target.getNewEntitiesOfType('IFCCOLOURRGB'), row => row.attributes)).toEqual([[null, 1, 0, 0]]);
+    expect(target.getAttributeMutationsForEntity(42)).toEqual([{ name: 'Name', value: 'Edited wall' }]);
+  });
+
   it('restores the committed v1 format and rebuilds class lookup/allocator', () => {
     const view = new MutablePropertyView(null, 'm');
     restoreOverlay(view, compatibility, options);

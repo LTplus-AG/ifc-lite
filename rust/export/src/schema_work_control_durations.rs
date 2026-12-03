@@ -67,8 +67,13 @@ impl WorkControlDurations {
         }
     }
 
+    /// Whether [`Self::finish`] may rewrite the section.
+    pub(super) fn defers(&self) -> bool {
+        !self.controls.is_empty()
+    }
+
     pub(super) fn finish(&mut self, text: &str) -> Option<String> {
-        if self.controls.is_empty() {
+        if !self.defers() {
             return None;
         }
         let mut decoder = EntityDecoder::new(text.as_bytes());

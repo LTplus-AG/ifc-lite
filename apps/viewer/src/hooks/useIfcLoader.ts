@@ -86,7 +86,7 @@ import { isLandXmlFileName } from './ingest/landXmlSniff.js';
 import { drapeIfGeoRaster } from './ingest/drapeIfGeoRaster.js';
 import { createLocalIfcLoadAdmission } from './ingest/confirmLocalIfcAdmission.js';
 import { clearLandXmlRefusalPrompts, publishLandXmlRefusalPrompts } from './ingest/landXmlRefusalPrompts.js';
-import { applyFederationOffsetToMesh } from './ingest/federationOffset.js';
+import { applyFederationOffsetToMesh, offsetInstanceKeys } from './ingest/federationOffset.js';
 import {
   createGeometryProcessorDisposer,
   type GeometryProcessorDisposer,
@@ -290,7 +290,7 @@ export function useIfcLoader() {
     }, () => cancelOwnedStream, activity, () => initialized, target.kind === 'primary', options?.supersessionExempt); // #5849: federated cancellation preserves loaded models
     const settleLoadUi = (progress: Parameters<typeof settleOwnedLoadUi>[1] = null) => settleOwnedLoadUi(releaseCanceller, progress, modelId);
 
-    const retryThisLoad = options?.retryOperation ?? (() => { void loadModel(source, target, { ...options, replacedScene: undefined, supersessionExempt: undefined, freedBefore: undefined }); }); // a Retry records the scene open then, and is a load the user started
+    const { retryOperation: retryThisLoad = () => { void loadModel(source, target, { ...options, replacedScene: undefined, supersessionExempt: undefined, freedBefore: undefined }); } } = options ?? {}; // a Retry records the scene open then, and is a load the user started
     const showLoadError = loadFailureReporter(file, activity, retryThisLoad, options?.onLoadError);
     const localAdmission = file && createLocalIfcLoadAdmission(file, { isCurrent, signal: metadataAbort.signal, onCancel: () => { activity.cancelled = true; primarySession?.settle(false); settleLoadUi(); },
       onFailure: error => {
@@ -571,19 +571,17 @@ export function useIfcLoader() {
             // key expecting it to already be global) would derive the wrong
             // localId for every one of them.
             if (geometryResult.instancedGeometryHashes) {
-              geometryResult.instancedGeometryHashes = new Map(
-                Array.from(geometryResult.instancedGeometryHashes, ([id, v]) => [id + idOffset, v]),
-              );
+              geometryResult.instancedGeometryHashes = offsetInstanceKeys(geometryResult.instancedGeometryHashes, idOffset);
             }
             if (geometryResult.instancedGeometryAabbs) {
-              geometryResult.instancedGeometryAabbs = new Map(
-                Array.from(geometryResult.instancedGeometryAabbs, ([id, v]) => [id + idOffset, v]),
-              );
+              geometryResult.instancedGeometryAabbs = offsetInstanceKeys(geometryResult.instancedGeometryAabbs, idOffset);
+            }
+            // Restoring the source frame changes coordinates, never the owning model.
+            if (preAlignment?.instancedGeometryAabbs) {
+              preAlignment.instancedGeometryAabbs = offsetInstanceKeys(preAlignment.instancedGeometryAabbs, idOffset);
             }
             if (geometryResult.instancedGeometryVolumes) {
-              geometryResult.instancedGeometryVolumes = new Map(
-                Array.from(geometryResult.instancedGeometryVolumes, ([id, v]) => [id + idOffset, v]),
-              );
+              geometryResult.instancedGeometryVolumes = offsetInstanceKeys(geometryResult.instancedGeometryVolumes, idOffset);
             }
           }
           const federatedModel: FederatedModel = {

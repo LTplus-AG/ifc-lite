@@ -49,11 +49,12 @@ afterEach(() => {
 });
 
 describe('`?` opens the Info dialog on Shortcuts (#5606)', () => {
-  it('opens on the Shortcuts tab', () => {
+  it('opens with keyboard focus on the Shortcuts tab', async () => {
     render(<Harness />);
     assert.equal(activeTab(), undefined, 'the dialog starts closed');
     pressQuestionMark();
     assert.equal(activeTab(), 'Shortcuts');
+    await waitFor(() => document.activeElement?.getAttribute('role') === 'tab' && document.activeElement.textContent === 'Shortcuts', 'focus follows the requested tab');
   });
 
   it('closes again on a second press', () => {

@@ -87,7 +87,6 @@ struct Scanned<'c> {
     entity_index: ProcessingIndex,
     jobs: Vec<EntityJob>,
     spans: crate::prepass::PrepassSpans,
-    topology_boundaries: Vec<crate::prepass::Span>,
     project_id: Option<u32>,
     layers: FxHashMap<u32, String>,
     rel_defines_spans: Vec<(usize, usize)>,
@@ -140,7 +139,16 @@ pub(super) fn resolve<'c>(
             &scanned.spans.void_rels,
             &mut scanned.decoder,
         );
-        inputs.collect_boundaries(&scanned.topology_boundaries, &mut scanned.decoder);
+        // A second scan, only for topology requests, keeps the shared entity
+        // scan free of a per-record check that ordinary loads would pay for.
+        let mut boundaries = Vec::new();
+        let mut scanner = ifc_lite_core::EntityScanner::new(content);
+        while let Some((id, type_name, start, end)) = scanner.next_entity() {
+            if crate::door_topology::is_space_boundary(type_name) {
+                boundaries.push((id, start, end));
+            }
+        }
+        inputs.collect_boundaries(&boundaries, &mut scanned.decoder);
         scanned.jobs.retain(|job| inputs.needs_mesh(job.id));
         sink.on_door_topology_inputs(inputs);
     }
@@ -268,7 +276,6 @@ fn scan_phase<'c>(content: &'c [u8], req: &ProcessingRequest) -> Scanned<'c> {
     let scan::ScanOutput {
         entity_jobs,
         prepass_spans,
-        topology_boundaries,
         project_id,
         presentation_layer_by_assigned_id,
         rel_defines_spans,
@@ -298,7 +305,6 @@ fn scan_phase<'c>(content: &'c [u8], req: &ProcessingRequest) -> Scanned<'c> {
         entity_index,
         jobs: entity_jobs,
         spans: prepass_spans,
-        topology_boundaries,
         project_id,
         layers: presentation_layer_by_assigned_id,
         rel_defines_spans,

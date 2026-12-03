@@ -45,7 +45,6 @@ impl EntityJob {
 pub(super) struct ScanOutput {
     pub(super) entity_jobs: Vec<EntityJob>,
     pub(super) prepass_spans: crate::prepass::PrepassSpans,
-    pub(super) topology_boundaries: Vec<crate::prepass::Span>,
     pub(super) project_id: Option<u32>,
     pub(super) presentation_layer_by_assigned_id: FxHashMap<u32, String>,
     pub(super) rel_defines_spans: Vec<(usize, usize)>,
@@ -86,7 +85,6 @@ pub(super) fn scan_entities(
         // the browser prepasses run, so the #858/#913-class resolution drift
         // cannot recur.
         prepass_spans: crate::prepass::PrepassSpans::default(),
-        topology_boundaries: Vec::new(),
         project_id: None,
         presentation_layer_by_assigned_id: FxHashMap::default(),
         rel_defines_spans: Vec::new(),
@@ -167,9 +165,6 @@ impl Scan<'_, '_> {
         }
         if let Some(quick) = self.out.quick.as_mut() {
             quick.observe(self.content, id, type_name, start, end);
-        }
-        if self.req.door_topology && crate::door_topology::is_space_boundary(type_name) {
-            self.out.topology_boundaries.push((id, start, end));
         }
         let class = ScanClass::classify(type_name);
         if self.stash_span(class, start, end) {

@@ -30,7 +30,6 @@
 import { stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { readStepSlots, replaceStepArgument, splitTopLevelListItems } from './step-argument-parser.js';
 
-const LITERAL = /'(?:[^']|'')*'/g;
 const REFERENCE = /#(\d+)/g;
 const HEAD = /^#(\d+)\s*=\s*([A-Za-z0-9_]+)/;
 

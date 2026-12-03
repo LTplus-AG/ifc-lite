@@ -193,6 +193,40 @@ test('only a green batch run of this repository proves a push', () => {
   assert.equal(decidePushReplay(queued([{ tree: TREE, runs: [batchRun()] }], { repo: undefined })).replay, false);
 });
 
+// The self-built queue bot's batch: a `push` run on a queue/** ref, started by its App.
+const BOT = 'example-queue-bot[bot]';
+const queuePushRun = (over = {}) => batchRun({ event: 'push', head_branch: 'queue/main/42', actor: { login: BOT }, triggering_actor: { login: BOT }, ...over });
+
+test('a green queue/** push run proves a push only when QUEUE_BOT_LOGIN started and triggered it', () => {
+  const evidence = (over) => [{ tree: TREE, runs: [queuePushRun(over)] }];
+  assert.deepEqual(decidePushReplay(queued(evidence(), { queueBotLogin: BOT })), { replay: true, runId: 9, pr: 7, queue: true });
+  // Unset, empty or a non-App login: no queue ref is evidence, whoever pushed it.
+  for (const login of [undefined, '', 'example-queue-bot', 'mergify[bot] ', 'a b[bot]']) {
+    assert.equal(decidePushReplay(queued(evidence(), { queueBotLogin: login })).replay, false, JSON.stringify(login));
+  }
+  for (const over of [
+    { actor: { login: 'someone' } },
+    { triggering_actor: { login: 'someone' } },
+    { actor: { login: 'mergify[bot]' }, triggering_actor: { login: 'mergify[bot]' } },
+    { actor: undefined },
+    // The staging namespace and look-alikes are not queue refs; trust is case-sensitive.
+    { head_branch: 'queue-build/main/42' },
+    { head_branch: 'Queue/main/42' },
+    { head_branch: 'fix/queue/main/42' },
+    { head_branch: 'mergify/merge-queue/abc123' },
+    { event: 'pull_request' },
+    { conclusion: 'failure' },
+    { head_repository: { full_name: 'attacker/ifc-lite' } },
+  ]) {
+    assert.equal(decidePushReplay(queued(evidence(over), { queueBotLogin: BOT })).replay, false, JSON.stringify(over));
+  }
+});
+
+test('QUEUE_BOT_LOGIN changes nothing for Mergify batch evidence', () => {
+  const evidence = [{ tree: TREE, runs: [batchRun()] }];
+  assert.deepEqual(decidePushReplay(queued(evidence, { queueBotLogin: BOT })), decidePushReplay(queued(evidence)));
+});
+
 test('the queue route keeps every guard the PR route has', () => {
   const evidence = [{ tree: TREE, runs: [batchRun()] }];
   assert.equal(decidePushReplay(queued(evidence, { before: h('9') })).replay, false, 'not a single commit on the tip');

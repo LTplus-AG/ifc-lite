@@ -273,6 +273,7 @@ nav:
     - Relative-to-Eye Rendering: architecture/renderer-relative-to-eye.md
     - Coordinate Handling: architecture/coordinate-handling.md
     - Federation: architecture/federation.md
+    - Ingest and federation cleanup: architecture/architecture-cleanup-hillclimb.md
     - Tiled Federation Streaming (Proposed): architecture/tiled-federation.md
     - Collaboration: architecture/collaboration.md
     - Clash Detection: architecture/clash-detection.md

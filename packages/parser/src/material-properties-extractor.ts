@@ -7,6 +7,7 @@ import { getReference } from './attribute-helpers.js';
 import { iterateEffectiveEntities } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import { copyParsedExtras, parsePropertyValue, parsePropertyValueWithComplex, type ExtractedProperty } from './property-value-parser.js';
+import { resolvePropertyUnit } from './property-unit.js';
 import { ComplexPropertyBudget } from './property-complex-value.js';
 import { collectMaterialLeaves, getMaterialDisplay } from './material-resolver.js';
 import type { IfcEntity } from './types.js';
@@ -150,6 +151,11 @@ function getMaterialPropertyIndex(store: IfcDataStore, view?: MaterialProperties
                     value: pv.value,
                 };
                 copyParsedExtras(entry, pv);
+                // Same own-Unit read as the element property reader (#12550).
+                const unit = resolvePropertyUnit(store, extractor, propEntity.type, propAttrs, pv.dataType);
+                if (unit) entry.unit = unit.symbol;
+                if (unit?.siScale !== undefined) entry.unitSiScale = unit.siScale;
+                if (unit?.siOffset !== undefined) entry.unitSiOffset = unit.siOffset;
                 properties.push(entry);
             }
             if (properties.length === 0) continue;

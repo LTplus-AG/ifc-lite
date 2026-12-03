@@ -11,6 +11,8 @@ import { MutablePropertyView } from '@ifc-lite/mutations';
 import { IfcParser } from '@ifc-lite/parser';
 import { render, click, cleanup } from '@/test/render';
 import { useViewerStore } from '@/store';
+import { LiveViewerScope } from '@/store/live-scope';
+import { whileLayerPublishes } from '@/lib/layers/publish-lock';
 import { fixtureModel } from '@/test/store-fixture';
 import { parseModelChangeBatch } from '@ifc-lite/ai/artifacts';
 import { modelChangeLibrary, useModelChangeReceipts } from '@/lib/actions/receipts';
@@ -27,7 +29,7 @@ async function waitFor(check: () => boolean) {
   assert.ok(check());
 }
 
-test('the review card gates on Edit mode, applies approved rows once and undoes them from the receipt', async () => {
+test('the review card gates on Edit mode, applies approved rows once and undoes them from the receipt', async (t) => {
   await modelChangeLibrary.initialize();
   const bytes = new TextEncoder().encode(source);
   const data = await new IfcParser().parseColumnar(bytes.buffer.slice(0));
@@ -38,13 +40,37 @@ test('the review card gates on Edit mode, applies approved rows once and undoes 
   const batch = parseModelChangeBatch(JSON.stringify({ version: 1, kind: 'model.changes', title: 'Name the wall', changes: [
     { op: 'attribute.set', target: { globalId: W1 }, name: 'Name', expected: 'W1', value: 'Wall 1' },
     { op: 'property.set', target: { globalId: W1 }, pset: 'Pset_WallCommon', name: 'FireRating', expected: null, value: 'EI60' }] }));
-  const ui = render(<ModelChangeReview batch={batch} origin="test" />);
+  t.mock.method(console, 'error', () => {});
+  let throwOnRelease = false;
+  const observedReleaseFailure = new Error('publish release subscriber failed');
+  const unsubscribe = useViewerStore.subscribe(() => {
+    if (throwOnRelease) throw observedReleaseFailure;
+  });
+  t.after(unsubscribe);
+  const ui = render(<LiveViewerScope><ModelChangeReview batch={batch} origin="test" /></LiveViewerScope>);
   const button = (text: string) => [...ui.querySelectorAll('button')].find(b => b.textContent?.startsWith(text));
 
   assert.equal(button('Apply')?.disabled, true, 'nothing is applicable while edits are denied');
   click(button('Turn on Edit mode')!);
   assert.equal(useViewerStore.getState().editEnabled, true);
   assert.equal(button('Apply')?.textContent, 'Apply 2 changes');
+
+  // #12340: the same review card must update at both publish lock edges.
+  let finishPublish!: () => void;
+  const publishGate = new Promise<void>((resolve) => { finishPublish = resolve; });
+  let publish!: Promise<void>;
+  act(() => { publish = whileLayerPublishes(useViewerStore, () => publishGate); });
+  try {
+    assert.equal(button('Apply')?.disabled, true, 'a pending publish blocks applying reviewed changes');
+  } finally {
+    throwOnRelease = true;
+    try {
+      await act(async () => { finishPublish(); await publish; });
+    } finally {
+      throwOnRelease = false;
+    }
+  }
+  assert.equal(button('Apply')?.disabled, false, 'applying becomes available when publishing settles');
 
   const boxes = [...ui.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
   act(() => boxes[1].click());

@@ -54,7 +54,8 @@ import { Separator } from '@/components/ui/separator';
 import { ACTIVE_STATE_CLASS } from '@/components/ui/active-state';
 import { useViewerStore } from '@/store';
 import { useTranslation, localeCount } from '@/i18n';
-import { canMutateData, dataMutationPermission, mutationDenialKey } from '@/store/mutation-permission';
+import { canMutateData, mutationDenialKey } from '@/store/mutation-permission';
+import { useMutationDenialReason } from '@/hooks/useMutationDenialReason';
 import { defaultAuthoringModelId } from '@/lib/model-placement/history';
 import { PropertyValueType } from '@ifc-lite/data';
 import {
@@ -95,7 +96,6 @@ export function DataConnector(props: ToolDialogProps) {
   const models = useViewerStore(s => s.models);
   const getMutationView = useViewerStore((s) => s.getMutationView);
   const mutationViews = useViewerStore(s => s.mutationViews);
-  const collabEditRole = useViewerStore((s) => s.collabRole);
   // Also get legacy single-model state for backward compatibility
   const legacyIfcDataStore = useViewerStore((s) => s.ifcDataStore);
   const legacyGeometryResult = useViewerStore((s) => s.geometryResult);
@@ -108,11 +108,9 @@ export function DataConnector(props: ToolDialogProps) {
   const [open, setOpen] = useToolDialog(props);
   const [selectedModelId, setSelectedModelId] = useState<string>('');
   // Importing data edits properties in place, like the Properties panel (#9296).
-  // The properties run decides the wording while a server model's properties load or after they fail.
-  const serverPropertiesRuns = useViewerStore((s) => s.serverPropertiesRuns);
-  const editPermission = useMemo(() => dataMutationPermission(useViewerStore.getState(), selectedModelId),
-    [collabEditRole, selectedModelId, models, serverPropertiesRuns]);
-  const canEditInSession = editPermission.allowed;
+  // Read reactively: a transient gate (a layer publish, #12340) clears without another change to the model.
+  const editDenial = useMutationDenialReason(selectedModelId, 'data');
+  const canEditInSession = editDenial === null;
 
   // Raw CSV content
   const [csvContent, setCsvContent] = useState<string>('');
@@ -901,7 +899,7 @@ export function DataConnector(props: ToolDialogProps) {
               isProcessing ||
               !importDirty
             }
-            title={editPermission.allowed ? undefined : t(mutationDenialKey(editPermission.reason))}
+            title={editDenial === null ? undefined : t(mutationDenialKey(editDenial))}
           >
             {isProcessing && importProgress ? (
               <>

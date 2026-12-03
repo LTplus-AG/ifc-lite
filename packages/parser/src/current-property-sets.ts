@@ -11,6 +11,7 @@ import { propertyRecord, propertyReference, type PropertyReadView } from './curr
 import { appendSetsFromSecondSource, setIdentityKey } from './property-set-merge.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { getInheritanceChain } from './ifc-schema.js';
+import { PREDEFINED_PROPERTY_SET_CLASSES } from './predefined-property-set.js';
 
 const MAX_PROPERTY_REFERENCES = 262_144;
 type Sets = TypePropertyInfo['properties'];
@@ -62,7 +63,13 @@ export function readPropertySets(store: IfcDataStore, id: number, view?: Metadat
     return extractPsetsFromIds(store, new EntityExtractor(store.source), store.onDemandPropertyMap.get(id) ?? []);
   }
   const defs = definitions(store, occurrenceId, view);
-  const related = new Set(defs.related);
+  // Only a type's own HasPropertySets carries a predefined set; the source
+  // path's relationship index keeps IfcPropertySet only, so a lining set
+  // assigned through IfcRelDefinesByProperties stays out of this path too.
+  const related = new Set(defs.related.filter(set => {
+    const className = propertyRecord(store, set, view)?.type.toUpperCase();
+    return !className || !PREDEFINED_PROPERTY_SET_CLASSES.has(className);
+  }));
   if (id !== occurrenceId) {
     // An alias inherits the immutable source baseline, not sets assigned to
     // the original after the copy was made. Its own live relations come first.

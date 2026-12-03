@@ -11,6 +11,7 @@ import { describe, it, expect } from 'vitest';
 import { IfcParser, extractPropertiesOnDemand } from '../src/index.js';
 import { EntityExtractor } from '../src/entity-extractor.js';
 import { extractPsetsFromIds } from '../src/on-demand-extractors.js';
+import { readPropertySets } from '../src/current-property-sets.js';
 import type { MetadataReadView } from '../src/effective-metadata-record.js';
 
 const IFC = `ISO-10303-21;
@@ -76,5 +77,13 @@ describe('predefined property sets read through a metadata view (#12375)', () =>
     const own = extractPropertiesOnDemand(store, 30);
     // The relationship index keeps IfcPropertySet only, so the id never reaches extractPsetsFromIds.
     expect(own).toEqual([]);
+  });
+
+  it('scope: the view path does not read an occurrence\'s own lining set either, as the source path does not', async () => {
+    const store = await parse();
+    const view = viewEditing(99, {});
+    expect(readPropertySets(store, 30, view)).toEqual([]);
+    // The type's own lining set is still read through the same view.
+    expect(readPropertySets(store, 20, view).map((set) => set.name)).toEqual(['Door Lining']);
   });
 });

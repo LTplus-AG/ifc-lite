@@ -73,4 +73,18 @@ describe('predefined property sets are read-only on the mutable view (#12375)', 
     expect(() => view.deletePropertySet(60, 'Door Lining')).toThrow(/predefined property set/);
     expect(view.getForEntity(60).find(s => s.predefined)?.properties[0].value).toBe(0.1);
   });
+
+  it('an ordinary set\'s edit is not claimed by a same-named predefined set that carries the same member name', () => {
+    // A native rename can leave a predefined set and an ordinary one under one name.
+    const view = new MutablePropertyView(null, 'm');
+    view.setOnDemandExtractor(() => [
+      { name: 'Twin', globalId: 'g1', predefined: true, properties: [{ name: 'LiningDepth', type: PropertyValueType.Real, value: 100 }] },
+      { name: 'Twin', globalId: 'g2', properties: [{ name: 'LiningDepth', type: PropertyValueType.Real, value: 50 }] },
+    ]);
+    view.setProperty(60, 'Twin', 'LiningDepth', 60, PropertyValueType.Real);
+    const [predefined, ordinary] = view.getForEntity(60);
+    expect(predefined.predefined).toBe(true);
+    expect(predefined.properties[0].value).toBe(100);
+    expect(ordinary.properties[0].value).toBe(60);
+  });
 });

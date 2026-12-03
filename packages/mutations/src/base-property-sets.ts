@@ -36,6 +36,7 @@ export function normalizeExtractedSets(sets: ReturnType<PropertyExtractor>): Pro
  * a second `IfcPropertySet` of the same name. Without `propName` the operation
  * acts on every set of that name (replace, delete), so any predefined one
  * refuses it. With `propName` only the instance that owns that property
+ * (an ordinary one before a predefined one, as `getForEntity` claims it)
  * refuses, so an ordinary set sharing the name stays editable; a property no
  * instance has yet lands on the first one.
  */
@@ -43,6 +44,7 @@ export function predefinedSetRefusal(sets: readonly PropertySet[], psetName: str
   const named = sets.filter(set => set.name === psetName);
   const owner = propName === undefined
     ? named.find(set => set.predefined)
-    : [named.find(set => set.properties.some(prop => prop.name === propName)) ?? named[0]].find(set => set?.predefined);
+    : [named.find(set => !set.predefined && set.properties.some(prop => prop.name === propName))
+        ?? named.find(set => set.properties.some(prop => prop.name === propName)) ?? named[0]].find(set => set?.predefined);
   return owner ? `Cannot ${action} "${psetName}": it is a predefined property set (its values are attributes of the IFC record), which is read-only.` : null;
 }

@@ -10,18 +10,23 @@ export type DisplayPropertySet = {
   properties: DisplayProperty[];
   isNewPset: boolean;
   source?: PropertySet['source'];
+  /** Read-only: its values are attributes of the IFC record (see `PropertySet.predefined`). */
+  predefined?: true;
 };
 
 export function mergePropertySetLists(base: DisplayPropertySet[], incoming: DisplayPropertySet[]): DisplayPropertySet[] {
   const merged = base.map(pset => ({ ...pset, properties: [...pset.properties] }));
-  const psetMap = new Map(merged.map(pset => [pset.name, pset]));
+  // A predefined set and an ordinary one of the same name are two instances:
+  // merging them would lock the ordinary properties or unlock the predefined ones.
+  const instanceKey = (pset: DisplayPropertySet) => `${pset.predefined ? 'predefined' : 'ordinary'}\0${pset.name}`;
+  const psetMap = new Map(merged.map(pset => [instanceKey(pset), pset]));
 
   for (const incomingPset of incoming) {
-    const existing = psetMap.get(incomingPset.name);
+    const existing = psetMap.get(instanceKey(incomingPset));
     if (!existing) {
       const copy = { ...incomingPset, properties: [...incomingPset.properties] };
       merged.push(copy);
-      psetMap.set(copy.name, copy);
+      psetMap.set(instanceKey(copy), copy);
       continue;
     }
 

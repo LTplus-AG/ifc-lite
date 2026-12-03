@@ -224,7 +224,9 @@ export class MutablePropertyView extends MutableOverlayState {
     // decides both an EXISTING property's SET/DELETE and where a brand-new
     // property lands. Same mechanism `getQuantitiesForEntity` below uses,
     // via `same-name-set-claims.ts`.
-    const claims = computeSetClaims(basePsets, pset => pset.properties);
+    // A predefined set takes no edit (it refuses them), so it never claims a
+    // member: an ordinary same-named set keeps the edits recorded against it.
+    const claims = computeSetClaims(basePsets, pset => pset.properties, pset => !pset.predefined);
 
     for (const pset of basePsets) {
       // Skip deleted property sets

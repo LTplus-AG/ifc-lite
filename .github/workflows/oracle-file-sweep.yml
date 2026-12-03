@@ -27,6 +27,10 @@ env:
 jobs:
   sweep:
     runs-on: ubuntu-latest
+    # PERF_RATCHET_PAT live in the `perf-ratchet` environment, which only `main` may
+    # deploy to, so a PR branch that edits this workflow cannot read them
+    # (docs/contributing/grok-bot-secrets-migration.md).
+    environment: perf-ratchet
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

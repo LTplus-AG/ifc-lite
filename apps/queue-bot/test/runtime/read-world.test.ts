@@ -191,6 +191,7 @@ describe('readWorld', () => {
             failedStep: 'Run tests',
             url: 'https://example.test/job/1',
             logExcerpt: 'setup\nnot ok 1 - viewer selection\nsummary',
+            logMarker: 'not ok 1 - viewer selection',
           },
           { name: 'Build + WASM + Rust + Node', status: 'in_progress', conclusion: null },
         ],
@@ -357,5 +358,7 @@ describe('readWorld', () => {
     expect(jobs.find((j) => j.name === 'Viewer tests (shard 0)')?.logExcerpt).toBe('log 904');
     expect(jobs.filter((j) => j.logExcerpt !== undefined)).toHaveLength(3);
     expect(jobs.find((j) => j.name === 'Docs 3')?.logExcerpt).toBeUndefined();
+    // Unread for lack of allowance is recorded, so classify() never blames the PR on it.
+    expect(jobs.find((j) => j.name === 'Docs 3')?.logError).toEqual({ stage: 'not-read', status: null });
   });
 });

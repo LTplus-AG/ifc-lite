@@ -2293,7 +2293,15 @@ export class Scene {
    * Whether JS geometry data has been released (GPU-resident mode).
    */
   isGeometryDataReleased(): boolean {
-    return this.geometryReleased;
+    // A released recovery's reset, and any reshape since, clears the flag: content awaiting its rebuild
+    // still reads released while it holds no CPU piece and a release would not refuse (#12259).
+    return this.geometryReleased || (this.releasedMembership?.awaitsRebuild(this) === true && this.holdsNoCpuPiece());
+  }
+
+  private holdsNoCpuPiece(): boolean {
+    return this.meshDataMap.size === 0 && !this.hasQueuedMeshes() && !this.compact?.meshCount
+      && this.pendingBatchKeys.size === 0 && this.streamingFragments.length === 0 && !this.instanceSuppression.retained
+      && this.instancedTemplateCpu.every((template) => !template || template.positions.length === 0);
   }
 
   /**

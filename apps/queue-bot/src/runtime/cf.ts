@@ -34,19 +34,6 @@ export interface D1Like {
   batch(statements: D1Statement[]): Promise<unknown[]>;
 }
 
-export interface QueueProducer<T> {
-  send(body: T): Promise<unknown>;
-}
-
-export interface QueueMessage<T> {
-  readonly body: T;
-  ack(): void;
-}
-
-export interface QueueBatch<T> {
-  readonly messages: readonly QueueMessage<T>[];
-}
-
 export interface DoStub {
   fetch(input: string, init?: RequestInit): Promise<Response>;
 }
@@ -56,22 +43,12 @@ export interface DoNamespace {
   get(id: never): DoStub;
 }
 
-/** A webhook delivery as queued: a pointer, never the payload. */
-export interface WebhookNote {
-  delivery: string;
-  event: string;
-  action: string | null;
-  pr: number | null;
-  receivedAt: number;
-}
-
 /**
  * Worker bindings and configuration. Names of secrets only; values are set
  * with `wrangler secret put` and never logged.
  */
 export interface Env {
   QUEUE_DO: DoNamespace;
-  WEBHOOK_QUEUE: QueueProducer<WebhookNote>;
   TELEMETRY_DB?: D1Like;
 
   /** `owner/name` of the managed repository. */
@@ -82,6 +59,11 @@ export interface Env {
   GROK_MANAGER_ENABLED?: string;
   /** Requests one tick may send (default 150). */
   REQUEST_BUDGET?: string;
+  /**
+   * Comma-separated queue label names (mirror of `.github/queue-bot.yml`
+   * `labels`) for the webhook filter; unset means `queue`, `queue:*`, `grok-bot:*`.
+   */
+  WEBHOOK_LABELS?: string;
 
   // Secrets (by name):
   GITHUB_APP_PRIVATE_KEY?: string;

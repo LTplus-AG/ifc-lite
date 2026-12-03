@@ -36,7 +36,7 @@ import { useCesiumBridge } from './cesium/useCesiumBridge';
 import { useCesiumModel } from './cesium/useCesiumModel';
 import { useCesiumSolar } from './cesium/useCesiumSolar';
 import { useCesiumCameraSync } from './cesium/useCesiumCameraSync';
-import { useGroundXray } from './cesium/useGroundXray';
+import { bindGroundXray } from './cesium/bindGroundXray';
 import { CesiumViewerLifetime } from './cesium/cesium-viewer-lifetime';
 export interface CesiumOverlayProps {
   mapConversion?: MapConversion;
@@ -363,6 +363,7 @@ export function CesiumOverlay({
         }
         if (cancelled || !lifetime.isLive(viewer)) { destroyOwnedViewer(); return; }
 
+        bindGroundXray(lifetime, dataSource);
         setStatus('ready');
       } catch (err) {
         if (!cancelled) {
@@ -392,7 +393,6 @@ export function CesiumOverlay({
     };
   }, [cesiumEnabled, ionToken, terrainEnabled, dataSource, customBasemap, customTilesetUrl]);
 
-  useGroundXray(status === 'ready', viewerRef);
   // ─── Coordinate bridge: georeference to a place on the globe ────────────
   // After the viewer effect (it needs a live viewer for terrain sampling) and
   // before the model hook, which rebuilds its matrix from `bridgeVersion`.

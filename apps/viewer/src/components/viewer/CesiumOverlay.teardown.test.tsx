@@ -312,6 +312,13 @@ it('updates ground opacity in place and reapplies it only to supported replaceme
     act(() => { useViewerStore.setState({ cesiumDataSource: 'osm-map' }); });
     await waitFor(() => stubViewers[2]?.scene.globe.translucency.enabled === true, 'replacement map viewer');
     assert.equal(stubViewers[2].scene.globe.translucency.frontFaceAlpha, 0.85);
+
+    // A new token recreates the viewer with the same source and settings.
+    act(() => { useViewerStore.setState({ cesiumIonToken: 'replacement-token' }); });
+    await waitFor(() => stubViewers[3]?.scene.globe.translucency.enabled === true, 'same-source replacement viewer');
+    act(() => { useViewerStore.getState().setGroundOpacity(45); });
+    assert.equal(stubViewers[3].scene.globe.translucency.frontFaceAlpha, 0.45);
+    assert.equal(stubViewers[2].scene.globe.translucency.frontFaceAlpha, 0.85, 'retired viewers stop receiving updates');
   } finally {
     cleanup();
     resetCesiumStub();

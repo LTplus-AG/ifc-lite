@@ -11,6 +11,7 @@
  */
 
 import { clashMemberKey, matchesSelector, type ClashElement, type ClashMode, type ClashRule, type ClashSeverity } from '@ifc-lite/clash';
+import type { ClashRunPreset } from './host-run-publish';
 
 export interface HostClashSide {
   /** Federation slot ids (`open.federation.slots[].slot`). None: the side matches nothing. */
@@ -42,23 +43,44 @@ export interface HostClashRules {
   rules: HostClashRule[];
 }
 
-const membersOf = (side: HostClashSide, elements: readonly ClashElement[]): string[] => {
-  const slots = new Set(side.slots);
-  return elements.filter((e) => slots.has(e.model) && matchesSelector(e.tag, side.selector)).map((e) => clashMemberKey(e.model, e.ref));
-};
-
 /**
  * The engine rules for `rules` over the gathered `elements`. Each side becomes an
  * explicit member list (its slots and its selector), so a rule never reaches a
- * model it does not name.
+ * model it does not name. Elements are grouped by model once, and sides that
+ * name the same slots and selector share one list.
  */
 export function hostClashRulesToEngine(rules: readonly HostClashRule[], elements: readonly ClashElement[]): ClashRule[] {
+  const byModel = new Map<string, ClashElement[]>();
+  for (const element of elements) {
+    const list = byModel.get(element.model);
+    if (list) list.push(element);
+    else byModel.set(element.model, [element]);
+  }
+  const sides = new Map<string, string[]>();
+  const membersOf = (side: HostClashSide): string[] => {
+    const slots = [...new Set(side.slots)].sort();
+    const key = JSON.stringify([slots, side.selector]);
+    let members = sides.get(key);
+    if (!members) {
+      const matches = new Map<string, boolean>();
+      members = [];
+      for (const slot of slots) {
+        for (const e of byModel.get(slot) ?? []) {
+          let match = matches.get(e.tag);
+          if (match === undefined) matches.set(e.tag, (match = matchesSelector(e.tag, side.selector)));
+          if (match) members.push(clashMemberKey(e.model, e.ref));
+        }
+      }
+      sides.set(key, members);
+    }
+    return members;
+  };
   return rules.map((rule) => ({
     id: rule.id,
     name: rule.name,
     a: rule.a.selector,
-    membersA: membersOf(rule.a, elements),
-    ...(rule.b ? { b: rule.b.selector, membersB: membersOf(rule.b, elements) } : {}),
+    membersA: membersOf(rule.a),
+    ...(rule.b ? { b: rule.b.selector, membersB: membersOf(rule.b) } : {}),
     mode: rule.mode,
     tolerance: rule.tolerance,
     ...(rule.mode === 'clearance' && rule.clearance !== null ? { clearance: rule.clearance } : {}),
@@ -71,7 +93,7 @@ export function hostClashRulesToEngine(rules: readonly HostClashRule[], elements
  * The membership each host rule's run document records (`ClashRunHostContext.presets`):
  * its slots and selectors, which are what its member lists were built from.
  */
-export function hostRuleMemberships(rules: readonly HostClashRule[]): Array<{ id: string; hostSlotsA: string[]; hostSelectorA: string; hostSlotsB: string[] | null; hostSelectorB: string | null }> {
+export function hostRuleMemberships(rules: readonly HostClashRule[]): ClashRunPreset[] {
   return rules.map((rule) => ({
     id: rule.id,
     hostSlotsA: [...rule.a.slots].sort(),

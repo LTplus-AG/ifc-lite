@@ -235,13 +235,13 @@ function parseClashSide(value: unknown, where: string): HostClashSide {
 
 /** Checked like the rest: rules the viewer cannot read would run as something else, so they refuse the configuration. */
 function parseClash(value: unknown): HostClashRules {
-  if (!isRecord(value) || !isText(value.name, 120) || !Array.isArray(value.rules) || value.rules.length > MAX_HOST_CLASH_RULES) invalid(BAD_CLASH);
+  if (!isRecord(value) || !isText(value.name, MAX_LABEL_LENGTH) || !Array.isArray(value.rules) || value.rules.length > MAX_HOST_CLASH_RULES) invalid(BAD_CLASH);
   const seen = new Set<string>();
   const entries: unknown[] = [];
   for (let i = 0; i < value.rules.length; i++) entries.push(value.rules[i]);
   const rules = entries.map((rule, index): HostClashRule => {
     const where = `${BAD_CLASH}.rules[${index}]`;
-    if (!isRecord(rule) || !isId(rule.id) || seen.has(rule.id) || !isText(rule.name, 120)) invalid(where);
+    if (!isRecord(rule) || !isId(rule.id) || seen.has(rule.id) || !isText(rule.name, MAX_LABEL_LENGTH)) invalid(where);
     seen.add(rule.id);
     if (rule.mode !== 'hard' && rule.mode !== 'clearance') invalid(`${where}.mode`);
     if (!isLength(rule.tolerance, 1)) invalid(`${where}.tolerance`);

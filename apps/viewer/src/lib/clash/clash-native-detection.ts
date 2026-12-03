@@ -182,8 +182,8 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
       useViewerStore.getState().setClashError(CLASH_NO_HOST_RULES, 'unavailable');
       return Promise.resolve();
     }
-    const frozen = structuredClone(selected);
-    return run((elements) => hostClashRulesToEngine(frozen, elements), null, { kind: 'host' }, undefined, hostRuleMemberships(frozen));
+    // The store replaces rules rather than mutating them, so `selected` stays as the run started.
+    return run((elements) => hostClashRulesToEngine(selected, elements), null, { kind: 'host' }, undefined, hostRuleMemberships(selected));
   };
   const runAll = (): Promise<void> => {
     const state = useViewerStore.getState();

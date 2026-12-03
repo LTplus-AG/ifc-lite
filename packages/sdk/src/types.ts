@@ -177,6 +177,8 @@ export interface TypePropertiesData {
   typeName: string;
   typeId: number;
   properties: PropertySetData[];
+  /** The type's quantity sets (`IfcElementQuantity`); absent when it has none or the backend does not read them. */
+  quantities?: QuantitySetData[];
 }
 
 export interface DocumentData {
@@ -357,10 +359,7 @@ export interface ModelBackendMethods {
 
 export interface QueryBackendMethods {
   entities(descriptor: QueryDescriptor): EntityData[];
-  /**
-   * Entities matching the host's active advanced filter, or `null` when no filter is
-   * active (distinguishes "no filter" from "filter with zero matches"). Host-specific.
-   */
+  /** Host-specific: entities matching the active advanced filter, or `null` when none is active (not the same as zero matches). */
   entitiesMatchingActiveFilter(): EntityData[] | null;
   entityData(ref: EntityRef): EntityData | null;
   attributes(ref: EntityRef): EntityAttributeData[];

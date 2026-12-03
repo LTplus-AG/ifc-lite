@@ -1,13 +1,8 @@
 # 05 — IFC5/IFCX and past parametric attempts in IFC/openBIM
 
-Public-safe edition: references to non-public buildingSMART working material have been removed.
-
 Research input for an open parametric-object standard built into ifc-lite and aligned with IFCX.
 Date of research: 2026-12-03. Sources were read through `gh` (read-only) and the web.
 Claims I could not check against a primary source are marked **(unverified)**.
-
-Note on sources: some points were also discussed in non-public bSI working material; that
-material is not quoted or cited here.
 
 ---
 
@@ -33,6 +28,7 @@ material is not quoted or cited here.
   - **PR #105 "Post alpha"** (tomvandig, open since 2026-02-19): JSON Schema components, split
     attribute tables (NDJSON/Parquet) in a zip, explicit opinions, OpenAPI + SDKs, delta API.
   - **PR #93 "[WIP] Procedural window frame"** (aothms): the first procedural geometry sketch.
+    An open, unmerged proposal.
 
 ### 1.2 The file shape (alpha)
 
@@ -152,11 +148,11 @@ This matters: a parametric definition would most naturally be **one attribute ta
   the same pattern a parametric standard needs: a declarative definition plus an explicit
   evaluation that a dumb viewer can draw.
 - Whether IFCX defaults to USD geometric representations, and how that relates to exact and
-  parametric geometry, is under discussion (discussed in non-public bSI working material; not
-  reproduced here). The public PR #130 (below) argues for the simplest JSON triangle mesh that
-  maps to both USD and glTF. My own reading: display geometry and parametric geometry are
-  different axes and likely need separate decisions, and parametrics is best treated as an
-  optional domain extension that need not block core geometry.
+  parametric geometry, is an open question. PR #130 (below, open and unmerged) argues for the
+  simplest JSON triangle mesh that maps to both USD and glTF. My own reading, not a bSI
+  position: display geometry and parametric geometry are different axes and likely need
+  separate decisions, and parametrics is best treated as an optional domain extension that
+  need not block core geometry.
 - aothms in issue #5 sets the philosophy: "the focus being established here is
   'reliability/explicit first' and especially this approach also allows for embedding
   secondary schemas in the exchange where much richer parametric intent can be encoded."
@@ -209,7 +205,7 @@ My own list of the IFCX use cases a parametric standard touches:
 Public:
 
 - **IFC5-development PR #130** "Minimal Tier-M geometry: a JSON triangle mesh + tier-selective
-  loading" (open, 2026-07-02). `DisplayMesh` = `points` + `faceVertexIndices` (triangles only),
+  loading" (open and unmerged, opened 2026-07-02; the owner's own proposal). `DisplayMesh` = `points` + `faceVertexIndices` (triangles only),
   optional `normals`/`uvs`, plus provenance `derivedFrom`, `sourceHash`, `faceGroups`. A
   `TierResolver` that "by construction a resolver asked only for Tier M never reads another
   tier's table". Explicitly maps to both USD and glTF to avoid "a normative dependency on
@@ -217,8 +213,7 @@ Public:
   https://github.com/buildingSMART/IFC5-development/pull/130
 - **Issue #125**: XSS in the viewer's validation error rendering (security hygiene, not design).
 
-Further positions in non-public bSI working material are not reproduced here. The public
-prototype below carries the same design:
+A public prototype carries the same design:
 
 - **Prototype**: https://github.com/LTplus-AG/IFCX/tree/louistrue-geometry-tiers
   (`docs/geometry-tiers-design.md`). Levels: 3 Procedural (`ifcx.geom.proc.ndjson`,
@@ -451,7 +446,10 @@ using parametric features and 2D reference drawings". Each MC has:
 | Variants | "A single Product Class may be represented by multiple MCs to account for geometric variants (e.g., rectangular vs. circular)" |
 
 Count: ETIM UK says ~360 classes "for the 'most modelled' products"; a CADENAS article says 105+
-**(conflicting, unverified)**. MCs are in bSDD and "linked to IFC 4.3" per vendor/ETIM web pages.
+**(conflicting, unverified)**. In bSDD, the dictionary
+`https://identifier.buildingsmart.org/uri/etim/etim-mc/2025` (ETIM Modelling Classes 2025) has
+status Preview and 586 entries across all class types, including connection types and groups
+(bSDD API, checked 2026-12-04). MCs are "linked to IFC 4.3" per vendor/ETIM web pages.
 
 **How a parameter is named: drawing codes.** Table 21: `Xn`/`Yn`/`Zn` (distance parallel to
 axis), `XYn/XZn/YZn` (inclined), `ISX/ISY/ISZ` (installation space), `FSX/FSY/FSZ` (functional

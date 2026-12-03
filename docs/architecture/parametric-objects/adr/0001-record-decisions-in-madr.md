@@ -26,5 +26,5 @@ superseded ADR keeps its file and gets `status: superseded by NNNN`.
 ### Consequences
 
 * Good, because the bSI proposal (M6) can link each decision to its evidence.
-* Bad, because 18 files is more upkeep than one document. The [plan](../plan.md) keeps a
+* Bad, because one file per decision is more upkeep than one document. The [plan](../plan.md) keeps a
   one-line index so readers do not need to open them all.

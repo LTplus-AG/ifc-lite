@@ -4,7 +4,7 @@
 
 import { isFeatureEnabled } from '@/lib/features';
 import { isSurfaceCommandAvailable } from './surface-command-features';
-import { useState, useEffect, useLayoutEffect, useCallback, Suspense } from 'react';
+import { useState, useEffect, useLayoutEffect, useCallback, useRef, Suspense } from 'react';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { X, Sparkles, Info, Keyboard, ExternalLink, GraduationCap } from 'lucide-react';
 import { IconButton } from '@/components/ui/icon-button';
@@ -60,6 +60,7 @@ interface InfoDialogProps {
  */
 export function KeyboardShortcutsDialog({ open, onClose, initialTab }: InfoDialogProps) {
   const { t } = useTranslation();
+  const initialFocus = useRef<HTMLButtonElement>(null);
   const learn = isSurfaceCommandAvailable({ id: 'learn:hub' });
   const tabs = TABS.filter(({ value }) => value !== 'learn' || learn);
   // A deep link to a tab that is not offered opens on About.
@@ -78,7 +79,13 @@ export function KeyboardShortcutsDialog({ open, onClose, initialTab }: InfoDialo
           explicitly (CodeRabbit, #5817 review) rather than leaving it
           unset, which some Radix versions read as "forgot to wire one up"
           and warn about in dev. */}
-      <DialogContent scrollBody hideCloseButton aria-describedby={undefined} className="gap-0 p-0 bg-card">
+      <DialogContent scrollBody hideCloseButton aria-describedby={undefined} className="gap-0 p-0 bg-card"
+        onOpenAutoFocus={(event) => {
+          if (initialFocus.current) {
+            event.preventDefault();
+            initialFocus.current.focus();
+          }
+        }}>
         {/* Header — the MCP CTA lives here, in line with the title, so
             it's a discoverable "what else can this do?" affordance
             without crowding the modeling toolbar. On a narrow screen its
@@ -111,7 +118,7 @@ export function KeyboardShortcutsDialog({ open, onClose, initialTab }: InfoDialo
                 selected tab stays in view. */}
             <TabsList scrollable className="w-full justify-start max-sm:h-auto">
               {tabs.map(({ value, Icon, label }) => (
-                <TabsTrigger key={value} value={value} className={TAB_TRIGGER_CLASS}>
+                <TabsTrigger ref={value === firstTab ? initialFocus : undefined} key={value} value={value} className={TAB_TRIGGER_CLASS}>
                   <Icon className="h-3.5 w-3.5" />
                   {t(label)}
                 </TabsTrigger>

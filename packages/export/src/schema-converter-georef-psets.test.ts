@@ -1,0 +1,123 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+/** #12564, as Rust `schema_georef_psets_tests.rs`: IfcProjectedCRS and IfcMapConversion downgrade to the two ePSet property sets. */
+import { describe, expect, it } from 'vitest';
+import { IfcParser, extractGeoreferencingOnDemand, type IfcDataStore } from '@ifc-lite/parser';
+import { StepExporter } from './step-exporter.js';
+import { analyzeConversionLoss } from './schema-conversion-loss-report.js';
+
+const model = (schema: string, data: string): string =>
+  `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('t.ifc','',(''),(''),'','','');\nFILE_SCHEMA(('${schema}'));\nENDSEC;\nDATA;\n${data}\nENDSEC;\nEND-ISO-10303-21;\n`;
+const parse = (text: string): Promise<IfcDataStore> => new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer as ArrayBuffer);
+const down = (store: IfcDataStore) => new StepExporter(store).export({ schema: 'IFC2X3' });
+const text = (result: { content: string | Uint8Array }) => typeof result.content === 'string' ? result.content : new TextDecoder().decode(result.content);
+
+const BASE = `#2=IFCOWNERHISTORY(#5,#6,$,.ADDED.,$,$,$,0);
+#3=IFCPERSON($,'A',$,$,$,$,$,$);
+#4=IFCORGANIZATION($,'O',$,$,$);
+#5=IFCPERSONANDORGANIZATION(#3,#4,$);
+#6=IFCAPPLICATION(#4,'1','App','A');
+#7=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#8=IFCUNITASSIGNMENT((#14));
+#9=IFCCARTESIANPOINT((0.,0.,0.));
+#10=IFCAXIS2PLACEMENT3D(#9,$,$);
+#11=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#10,$);
+#14=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
+#1=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#2,'P',$,$,$,$,(#11),#8);`;
+const CRS = "#12=IFCPROJECTEDCRS('EPSG:2056','Swiss LV95','CH1903+','LN02','Transverse Mercator','Zone 1',#7);";
+const MAP = '#13=IFCMAPCONVERSION(#11,#12,2600000.5,1200000.25,540.,0.8660254,0.5,1.0001);';
+const IFC4 = `${BASE}\n${CRS}\n${MAP}`;
+
+const record = (step: string, type: string): string[] => step.split('\n').filter((l) => new RegExp(`^#\\d+=${type}\\(`).test(l));
+const property = (step: string, name: string): string | undefined =>
+  step.split('\n').find((l) => l.includes(`IFCPROPERTYSINGLEVALUE('${name}',`));
+
+describe('IfcProjectedCRS + IfcMapConversion to IFC2X3 (#12564)', () => {
+  it('writes the two ePSet property sets on the IfcProject instead of refusing', async () => {
+    const result = down(await parse(model('IFC4', IFC4)));
+    const out = text(result);
+    expect(out).not.toMatch(/IFCPROJECTEDCRS|IFCMAPCONVERSION/);
+    const sets = record(out, 'IFCPROPERTYSET');
+    expect(sets.map((l) => /,'(ePSet_\w+)',/.exec(l)?.[1])).toEqual(['ePSet_ProjectedCRS', 'ePSet_MapConversion']);
+    const rels = record(out, 'IFCRELDEFINESBYPROPERTIES');
+    expect(rels).toHaveLength(2);
+    for (const rel of rels) expect(rel).toMatch(/,#2,\$,\$,\(#1\),#\d+\);$/);
+    // The IfcProject's own owner history is reused, and the GlobalIds are derived, not random.
+    for (const set of sets) expect(set).toMatch(/^#\d+=IFCPROPERTYSET\('[0-9A-Za-z_$]{22}',#2,/);
+    expect(result.stats.warnings.join('\n')).toContain('written as the ePSet_ProjectedCRS and ePSet_MapConversion property sets of IfcProject #1');
+
+    expect(property(out, 'Name')).toContain("IFCLABEL('EPSG:2056')");
+    expect(property(out, 'Description')).toContain("IFCTEXT('Swiss LV95')");
+    expect(property(out, 'GeodeticDatum')).toContain("IFCLABEL('CH1903+')");
+    expect(property(out, 'VerticalDatum')).toContain("IFCLABEL('LN02')");
+    expect(property(out, 'MapProjection')).toContain("IFCLABEL('Transverse Mercator')");
+    expect(property(out, 'MapZone')).toContain("IFCLABEL('Zone 1')");
+    expect(property(out, 'MapUnit')).toContain("IFCLABEL('METRE')");
+    expect(property(out, 'Eastings')).toContain('IFCLENGTHMEASURE(2600000.5)');
+    expect(property(out, 'Northings')).toContain('IFCLENGTHMEASURE(1200000.25)');
+    expect(property(out, 'OrthogonalHeight')).toContain('IFCLENGTHMEASURE(540.)');
+    expect(property(out, 'XAxisAbscissa')).toContain('IFCREAL(0.8660254)');
+    expect(property(out, 'XAxisOrdinate')).toContain('IFCREAL(0.5)');
+    expect(property(out, 'Scale')).toContain('IFCREAL(1.0001)');
+    // Byte-identical on a second export.
+    expect(text(down(await parse(model('IFC4', IFC4))))).toBe(out);
+  });
+
+  it('is read back by the georeference reader as the same georeference', async () => {
+    const source = extractGeoreferencingOnDemand(await parse(model('IFC4', IFC4)));
+    const back = extractGeoreferencingOnDemand(await parse(text(down(await parse(model('IFC4', IFC4))))));
+    expect(source?.source).toBe('mapConversion');
+    expect(back?.source).toBe('ePSetMapConversion');
+    const pick = ({ eastings, northings, orthogonalHeight, xAxisAbscissa, xAxisOrdinate, scale }: NonNullable<typeof source>['mapConversion'] & object) =>
+      ({ eastings, northings, orthogonalHeight, xAxisAbscissa, xAxisOrdinate, scale });
+    expect(pick(back!.mapConversion!)).toEqual(pick(source!.mapConversion!));
+    expect(back!.transformMatrix).toEqual(source!.transformMatrix);
+    const crs = ({ name, description, geodeticDatum, verticalDatum, mapProjection, mapZone, mapUnitScale }: NonNullable<typeof source>['projectedCRS'] & object) =>
+      ({ name, description, geodeticDatum, verticalDatum, mapProjection, mapZone, mapUnitScale });
+    expect(crs(back!.projectedCRS!)).toEqual(crs(source!.projectedCRS!));
+    expect(back!.projectedCRS!.name).toBe('EPSG:2056');
+  });
+
+  it('carries a map unit other than the project unit as its label', async () => {
+    const mm = IFC4.replace("'Zone 1',#7)", "'Zone 1',#14)");
+    const out = text(down(await parse(model('IFC4', mm))));
+    expect(property(out, 'MapUnit')).toContain("IFCLABEL('MILLIMETRE')");
+    expect(extractGeoreferencingOnDemand(await parse(out))?.projectedCRS?.mapUnitScale).toBe(0.001);
+  });
+
+  it('carries an IFC4X3 IfcMapConversionScaled in ePSet_MapConversionScaled with its factors', async () => {
+    const scaled = IFC4.replace(MAP, '#13=IFCMAPCONVERSIONSCALED(#11,#12,2600000.5,1200000.25,540.,0.8660254,0.5,1.0001,1.5,2.5,3.5);');
+    const result = down(await parse(model('IFC4X3', scaled)));
+    const out = text(result);
+    expect(out).not.toMatch(/IFCPROJECTEDCRS|IFCMAPCONVERSION/);
+    expect(record(out, 'IFCPROPERTYSET').map((l) => /,'(ePSet_\w+)',/.exec(l)?.[1])).toEqual(['ePSet_ProjectedCRS', 'ePSet_MapConversionScaled']);
+    expect(property(out, 'FactorX')).toContain('IFCREAL(1.5)');
+    expect(property(out, 'FactorZ')).toContain('IFCREAL(3.5)');
+    expect(extractGeoreferencingOnDemand(await parse(out))?.mapConversion?.eastings).toBe(2600000.5);
+  });
+
+  it('writes a CRS alone, and leaves unset values out', async () => {
+    const bare = IFC4.replace(MAP, '').replace("'EPSG:2056','Swiss LV95','CH1903+','LN02','Transverse Mercator','Zone 1',#7", "'EPSG:2056',$,$,$,$,$,$");
+    const out = text(down(await parse(model('IFC4', bare))));
+    expect(record(out, 'IFCPROPERTYSET')).toHaveLength(1);
+    expect(property(out, 'Description')).toBeUndefined();
+    expect(property(out, 'MapUnit')).toBeUndefined();
+  });
+
+  it('still refuses what it cannot carry whole: a second CRS, a CRS something else names, an unreadable map unit', async () => {
+    const refuses = async (ifc4: string) => {
+      await expect(Promise.resolve().then(async () => down(await parse(model('IFC4', ifc4))))).rejects.toThrow(/Cannot convert #12=IFCPROJECTEDCRS/);
+    };
+    await refuses(`${IFC4}\n#20=IFCPROJECTEDCRS('EPSG:21781',$,$,$,$,$,$);`);
+    await refuses(`${IFC4}\n#20=IFCMAPCONVERSION(#11,#12,1.,2.,3.,$,$,$);`);
+    await refuses(IFC4.replace("'Zone 1',#7)", "'Zone 1',#8)"));
+    await refuses(IFC4.replace("'Zone 1',#7)", "'Zone 1',#99)"));
+  });
+
+  it('reports a carried georeference as carried, not blocked', async () => {
+    const report = analyzeConversionLoss(await parse(model('IFC4', IFC4)), 'IFC4', 'IFC2X3');
+    expect(report.hasBlocking).toBe(false);
+    expect(report.entries.map((e) => e.sourceType)).not.toContain('IFCPROJECTEDCRS');
+    const second = analyzeConversionLoss(await parse(model('IFC4', `${IFC4}\n#20=IFCPROJECTEDCRS('EPSG:21781',$,$,$,$,$,$);`)), 'IFC4', 'IFC2X3');
+    expect(second.entries.find((e) => e.sourceType === 'IFCPROJECTEDCRS')?.kind).toBe('blocked');
+  });
+});

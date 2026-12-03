@@ -141,6 +141,7 @@ export function writeSourceEntityLines(
     const source = ctx.dataStore.source;
     // Structural conversion adds records: load configurations, 'Causes' relationships, property sets.
     if (pass.converting) pass.enums.structural.ids = ctx.propertySetContext().allocateExpressId;
+    if (pass.converting) pass.enums.georef.ids = ctx.propertySetContext().allocateExpressId;
 
     // Extract existing entities from source. The effective index has already
     // dropped everything the overlay tombstoned, so there is no separate
@@ -352,6 +353,7 @@ export function writeSourceEntityLines(
     }
     // IFC2X3 requires an OwnerHistory on the rooted records added there.
     pass.entities.push(...pass.enums.structural.added().map((line) => (pass.schema === 'IFC2X3' ? pass.slotFill.apply(line) : line)));
+    pass.entities.push(...pass.enums.georef.added().map((line) => pass.slotFill.apply(line))); // #12564: IFC2X3 only
   }
 }
 

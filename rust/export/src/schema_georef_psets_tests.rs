@@ -1,0 +1,202 @@
+// SPDX-License-Identifier: MPL-2.0
+//! #12564, as `schema-converter-georef-psets.test.ts`: IfcProjectedCRS and IfcMapConversion downgrade to the two ePSet property sets.
+use crate::step::{export_step_with_diagnostics, StepOptions};
+use ifc_lite_core::{EntityDecoder, EntityScanner, GeoRefExtractor, GeoReference, IfcType};
+
+fn model(schema: &str, data: &str) -> String {
+    format!("ISO-10303-21;HEADER;FILE_SCHEMA(('{schema}'));ENDSEC;DATA;\n{data}\nENDSEC;END-ISO-10303-21;")
+}
+fn to(schema: &str) -> StepOptions {
+    StepOptions {
+        schema: Some(schema.into()),
+        ..StepOptions::default()
+    }
+}
+fn down(source: &str) -> Result<(String, Vec<String>), String> {
+    export_step_with_diagnostics(source.as_bytes(), &to("IFC2X3"))
+        .map(|(out, _, warnings)| (out, warnings))
+        .map_err(|e| e.to_string())
+}
+fn records<'a>(out: &'a str, kind: &str) -> Vec<&'a str> {
+    out.lines()
+        .filter(|l| {
+            l.split_once('=')
+                .is_some_and(|(_, rest)| rest.starts_with(&format!("{kind}(")))
+        })
+        .collect()
+}
+fn property<'a>(out: &'a str, name: &str) -> Option<&'a str> {
+    out.lines()
+        .find(|l| l.contains(&format!("IFCPROPERTYSINGLEVALUE('{name}',")))
+}
+fn set_names(out: &str) -> Vec<String> {
+    records(out, "IFCPROPERTYSET")
+        .iter()
+        .filter_map(|l| {
+            l.split(",'")
+                .nth(1)
+                .and_then(|s| s.split('\'').next())
+                .map(str::to_string)
+        })
+        .collect()
+}
+fn read(text: &str) -> Option<GeoReference> {
+    let mut scanner = EntityScanner::new(text);
+    let mut types = Vec::new();
+    while let Some((id, name, _, _)) = scanner.next_entity() {
+        types.push((id, IfcType::from_str(name)));
+    }
+    let mut decoder = EntityDecoder::new(text);
+    GeoRefExtractor::extract(&mut decoder, &types).unwrap()
+}
+
+const BASE: &str = "#2=IFCOWNERHISTORY(#5,#6,$,.ADDED.,$,$,$,0);
+#3=IFCPERSON($,'A',$,$,$,$,$,$);
+#4=IFCORGANIZATION($,'O',$,$,$);
+#5=IFCPERSONANDORGANIZATION(#3,#4,$);
+#6=IFCAPPLICATION(#4,'1','App','A');
+#7=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#8=IFCUNITASSIGNMENT((#14));
+#9=IFCCARTESIANPOINT((0.,0.,0.));
+#10=IFCAXIS2PLACEMENT3D(#9,$,$);
+#11=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#10,$);
+#14=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
+#1=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#2,'P',$,$,$,$,(#11),#8);";
+const CRS: &str = "#12=IFCPROJECTEDCRS('EPSG:2056','Swiss LV95','CH1903+','LN02','Transverse Mercator','Zone 1',#7);";
+const MAP: &str = "#13=IFCMAPCONVERSION(#11,#12,2600000.5,1200000.25,540.,0.8660254,0.5,1.0001);";
+fn ifc4() -> String {
+    format!("{BASE}\n{CRS}\n{MAP}")
+}
+
+#[test]
+fn the_georeference_is_written_as_the_two_epset_property_sets_12564() {
+    let (out, warnings) = down(&model("IFC4", &ifc4())).unwrap();
+    assert!(
+        !out.contains("IFCPROJECTEDCRS") && !out.contains("IFCMAPCONVERSION"),
+        "{out}"
+    );
+    assert_eq!(
+        set_names(&out),
+        ["ePSet_ProjectedCRS", "ePSet_MapConversion"]
+    );
+    let rels = records(&out, "IFCRELDEFINESBYPROPERTIES");
+    assert_eq!(rels.len(), 2);
+    for rel in rels {
+        assert!(rel.contains(",#2,$,$,(#1),#"), "{rel}");
+    }
+    for set in records(&out, "IFCPROPERTYSET") {
+        assert!(set.contains(",#2,'ePSet_"), "{set}");
+    }
+    assert!(warnings.iter().any(|w| w.contains("written as the ePSet_ProjectedCRS and ePSet_MapConversion property sets of IfcProject #1")), "{warnings:?}");
+    for (name, value) in [
+        ("Name", "IFCLABEL('EPSG:2056')"),
+        ("Description", "IFCTEXT('Swiss LV95')"),
+        ("GeodeticDatum", "IFCLABEL('CH1903+')"),
+        ("VerticalDatum", "IFCLABEL('LN02')"),
+        ("MapProjection", "IFCLABEL('Transverse Mercator')"),
+        ("MapZone", "IFCLABEL('Zone 1')"),
+        ("MapUnit", "IFCLABEL('METRE')"),
+        ("Eastings", "IFCLENGTHMEASURE(2600000.5)"),
+        ("Northings", "IFCLENGTHMEASURE(1200000.25)"),
+        ("OrthogonalHeight", "IFCLENGTHMEASURE(540.)"),
+        ("XAxisAbscissa", "IFCREAL(0.8660254)"),
+        ("XAxisOrdinate", "IFCREAL(0.5)"),
+        ("Scale", "IFCREAL(1.0001)"),
+    ] {
+        assert!(
+            property(&out, name).is_some_and(|l| l.contains(value)),
+            "{name}: {:?}",
+            property(&out, name)
+        );
+    }
+    assert_eq!(
+        down(&model("IFC4", &ifc4())).unwrap().0,
+        out,
+        "deterministic"
+    );
+}
+
+#[test]
+fn the_reader_takes_the_converted_file_for_the_same_georeference_12564() {
+    let source = model("IFC4", &ifc4());
+    let (out, _) = down(&source).unwrap();
+    let (before, after) = (read(&source).unwrap(), read(&out).unwrap());
+    for (name, a, b) in [
+        ("eastings", before.eastings, after.eastings),
+        ("northings", before.northings, after.northings),
+        (
+            "orthogonal_height",
+            before.orthogonal_height,
+            after.orthogonal_height,
+        ),
+        (
+            "x_axis_abscissa",
+            before.x_axis_abscissa,
+            after.x_axis_abscissa,
+        ),
+        (
+            "x_axis_ordinate",
+            before.x_axis_ordinate,
+            after.x_axis_ordinate,
+        ),
+        ("scale", before.scale, after.scale),
+        (
+            "map_unit_scale",
+            before.map_unit_scale.unwrap_or(1.),
+            after.map_unit_scale.unwrap_or(1.),
+        ),
+    ] {
+        assert_eq!(a, b, "{name}");
+    }
+    assert_eq!(
+        (before.crs_name.as_deref(), before.map_zone.as_deref()),
+        (after.crs_name.as_deref(), after.map_zone.as_deref())
+    );
+    assert_eq!(after.crs_name.as_deref(), Some("EPSG:2056"));
+}
+
+#[test]
+fn a_map_unit_other_than_the_project_unit_is_carried_as_its_label_12564() {
+    let source = model("IFC4", &ifc4().replace("'Zone 1',#7)", "'Zone 1',#14)"));
+    let (out, _) = down(&source).unwrap();
+    assert!(property(&out, "MapUnit").is_some_and(|l| l.contains("IFCLABEL('MILLIMETRE')")));
+    assert_eq!(read(&out).unwrap().map_unit_scale, Some(0.001));
+}
+
+#[test]
+fn a_scaled_conversion_keeps_its_factors_12564() {
+    let scaled = ifc4().replace(MAP, "#13=IFCMAPCONVERSIONSCALED(#11,#12,2600000.5,1200000.25,540.,0.8660254,0.5,1.0001,1.5,2.5,3.5);");
+    let (out, _) = down(&model("IFC4X3", &scaled)).unwrap();
+    assert!(!out.contains("IFCPROJECTEDCRS") && !out.contains("IFCMAPCONVERSION"));
+    assert_eq!(
+        set_names(&out),
+        ["ePSet_ProjectedCRS", "ePSet_MapConversionScaled"]
+    );
+    assert!(property(&out, "FactorX").is_some_and(|l| l.contains("IFCREAL(1.5)")));
+    assert!(property(&out, "FactorZ").is_some_and(|l| l.contains("IFCREAL(3.5)")));
+    assert_eq!(read(&out).unwrap().eastings, 2600000.5);
+}
+
+#[test]
+fn a_crs_alone_is_written_and_unset_values_are_left_out_12564() {
+    let bare = ifc4().replace(MAP, "").replace(
+        "'EPSG:2056','Swiss LV95','CH1903+','LN02','Transverse Mercator','Zone 1',#7",
+        "'EPSG:2056',$,$,$,$,$,$",
+    );
+    let (out, _) = down(&model("IFC4", &bare)).unwrap();
+    assert_eq!(records(&out, "IFCPROPERTYSET").len(), 1);
+    assert!(property(&out, "Description").is_none() && property(&out, "MapUnit").is_none());
+}
+
+#[test]
+fn what_it_cannot_carry_whole_still_refuses_12564() {
+    for source in [
+        format!("{}\n#20=IFCPROJECTEDCRS('EPSG:21781',$,$,$,$,$,$);", ifc4()),
+        format!("{}\n#20=IFCMAPCONVERSION(#11,#12,1.,2.,3.,$,$,$);", ifc4()),
+        ifc4().replace("'Zone 1',#7)", "'Zone 1',#8)"),
+        ifc4().replace("'Zone 1',#7)", "'Zone 1',#99)"),
+    ] {
+        let error = down(&model("IFC4", &source)).unwrap_err();
+        assert!(error.contains("IFCPROJECTEDCRS"), "{error}");
+    }
+}

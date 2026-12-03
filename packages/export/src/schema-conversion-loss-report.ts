@@ -12,6 +12,7 @@ import { NO_ROUND_TRIP, structuralRoundTrip } from './schema-converter-structura
 import { varyingTarget } from './schema-converter-structural-varying.js';
 import { varyingLossEntries } from './schema-conversion-loss-varying.js';
 import { DocumentLinks } from './schema-converter-document-links.js';
+import { GEOREF_PSET_SOURCE_TYPES, GeorefPsets } from './schema-converter-georef-psets.js';
 import { SourceRecords } from './schema-converter-structural-source.js';
 import { describeEntry } from './schema-conversion-loss-description.js';
 import { IFC5_MATERIAL_LAYOUT_MISSING, materialPropertiesNotWritten, omitsIfc5MaterialProperties } from './schema-converter-material-referent.js';
@@ -320,6 +321,16 @@ export function analyzeConversionLoss(
       // As for the carriers: the schema-only preview stands if the prepass fails.
       console.warn('[analyzeConversionLoss] Could not evaluate document links', error);
     }
+    // #12564: an IfcProjectedCRS or IfcMapConversion the export writes as ePSet property sets is carried, not lost.
+    const georef = new GeorefPsets();
+    try {
+      if (records) georef.fromSource(records, fromSchema, toSchema);
+    } catch (error) {
+      console.warn('[analyzeConversionLoss] Could not evaluate the georeference property sets', error);
+    }
+    for (const [i, [sourceType, expressIds, info]] of typed.entries()) {
+      if (georef.carried.size > 0 && GEOREF_PSET_SOURCE_TYPES.has(sourceType)) typed[i] = [sourceType, expressIds.filter((id) => !georef.carried.has(id)), info];
+    }
     const restored = new Map([...round.restored, ...links.restored]);
     const typedUpgrade = fromSchema === 'IFC2X3' && (toSchema === 'IFC4' || toSchema === 'IFC4X3');
     const retainedTyped = records && typedUpgrade
@@ -331,6 +342,7 @@ export function analyzeConversionLoss(
       }))
       : undefined;
     for (const [sourceType, expressIds, info] of typed) {
+      if (expressIds.length === 0) continue;
       const mapped = records && toSchema === 'IFC2X3' ? attrMapFor(sourceType, info.targetType, fromSchema, toSchema) : undefined;
       // A SET declared for an upgrade can still be dropped entirely on downgrade.
       const setAttribute = mapped?.map.setOfOne?.[1];

@@ -17,15 +17,19 @@
 //! `RelatedElement` takes. A nesting that names an id the export withholds (a
 //! `WITHHELD` type below) gets no connection, and still claims its ports, as in
 //! the TypeScript twin. Reads the source, so only an unedited full export arms it.
-use std::collections::{BTreeMap, HashMap, HashSet};
 use crate::schema_structural_axes::list_items;
 use crate::schema_structural_links::slot_ref;
 use crate::schema_structural_varying::record;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// The unrooted IFC4 types an IFC2X3 export leaves out, as `WITHHOLDABLE_UNROOTED_TYPES` in `schema-untranslatable.ts`.
 const WITHHELD: [&str; 6] = [
-    "IFCSTRUCTURALLOADCONFIGURATION", "IFCMATERIALPROFILE", "IFCMATERIALPROFILESET",
-    "IFCMATERIALPROFILESETUSAGE", "IFCMATERIALPROFILESETUSAGETAPERING", "IFCMATERIALPROFILEWITHOFFSETS",
+    "IFCSTRUCTURALLOADCONFIGURATION",
+    "IFCMATERIALPROFILE",
+    "IFCMATERIALPROFILESET",
+    "IFCMATERIALPROFILESETUSAGE",
+    "IFCMATERIALPROFILESETUSAGETAPERING",
+    "IFCMATERIALPROFILEWITHOFFSETS",
 ];
 
 #[derive(Default)]
@@ -38,44 +42,101 @@ pub(crate) struct PortLinks {
 impl PortLinks {
     /// IFC4 -> IFC2X3: the connections for each nested port; ids from `allocate`.
     #[inline(never)]
-    pub(crate) fn scan(content: &[u8], kept: &dyn Fn(u32, usize) -> bool, allocate: &mut dyn FnMut() -> Option<u32>) -> Self {
+    pub(crate) fn scan(
+        content: &[u8],
+        kept: &dyn Fn(u32, usize) -> bool,
+        allocate: &mut dyn FnMut() -> Option<u32>,
+    ) -> Self {
         let mut nests: Vec<(u32, Vec<String>)> = Vec::new();
         let mut taken: HashSet<u32> = HashSet::new();
         let mut scanner = ifc_lite_core::EntityScanner::new(content);
         while let Some((id, ty, start, end)) = scanner.next_entity() {
             let nesting = ty.eq_ignore_ascii_case("IFCRELNESTS");
-            if !(nesting || ty.eq_ignore_ascii_case("IFCRELCONNECTSPORTTOELEMENT")) || !kept(id, start) { continue; }
-            let Some(args) = record(content, start, end) else { continue };
-            if args.len() != 6 { continue; }
-            if nesting { nests.push((id, args)); } else if let Some(port) = slot_ref(&args[4]) { taken.insert(port); }
+            if !(nesting || ty.eq_ignore_ascii_case("IFCRELCONNECTSPORTTOELEMENT"))
+                || !kept(id, start)
+            {
+                continue;
+            }
+            let Some(args) = record(content, start, end) else {
+                continue;
+            };
+            if args.len() != 6 {
+                continue;
+            }
+            if nesting {
+                nests.push((id, args));
+            } else if let Some(port) = slot_ref(&args[4]) {
+                taken.insert(port);
+            }
         }
         let mut result = Self::default();
-        if nests.is_empty() { return result; }
+        if nests.is_empty() {
+            return result;
+        }
         nests.sort_by_key(|(id, _)| *id);
-        let named: Vec<(u32, Option<u32>, Option<Vec<Option<u32>>>)> = nests.iter().map(|(id, args)| {
-            let items = list_items(&args[5]).map(|items| items.iter().map(|i| slot_ref(i)).collect());
-            (*id, slot_ref(&args[4]), items)
-        }).collect();
-        let wanted: HashSet<u32> = named.iter().flat_map(|(_, element, items)| element.iter().copied().chain(items.iter().flatten().flatten().copied())).collect();
+        let named: Vec<(u32, Option<u32>, Option<Vec<Option<u32>>>)> = nests
+            .iter()
+            .map(|(id, args)| {
+                let items =
+                    list_items(&args[5]).map(|items| items.iter().map(|i| slot_ref(i)).collect());
+                (*id, slot_ref(&args[4]), items)
+            })
+            .collect();
+        let wanted: HashSet<u32> = named
+            .iter()
+            .flat_map(|(_, element, items)| {
+                element
+                    .iter()
+                    .copied()
+                    .chain(items.iter().flatten().flatten().copied())
+            })
+            .collect();
         let mut types: HashMap<u32, String> = HashMap::new();
         let mut withheld: HashSet<u32> = HashSet::new();
         let mut scanner = ifc_lite_core::EntityScanner::new(content);
         while let Some((id, ty, start, _)) = scanner.next_entity() {
-            if WITHHELD.iter().any(|w| ty.eq_ignore_ascii_case(w)) { withheld.insert(id); }
-            if wanted.contains(&id) && kept(id, start) { types.insert(id, ty.to_ascii_uppercase()); }
+            if WITHHELD.iter().any(|w| ty.eq_ignore_ascii_case(w)) {
+                withheld.insert(id);
+            }
+            if wanted.contains(&id) && kept(id, start) {
+                types.insert(id, ty.to_ascii_uppercase());
+            }
         }
-        let is = |id: u32, parent: &str| types.get(&id).is_some_and(|t| ifc_lite_core::SchemaVersion::Ifc4.is_subtype_of(t, parent));
+        let is = |id: u32, parent: &str| {
+            types
+                .get(&id)
+                .is_some_and(|t| ifc_lite_core::SchemaVersion::Ifc4.is_subtype_of(t, parent))
+        };
         for ((id, args), (_, element, items)) in nests.iter().zip(&named) {
-            let Some(element) = element.filter(|e| is(*e, "IfcElement")) else { continue };
+            let Some(element) = element.filter(|e| is(*e, "IfcElement")) else {
+                continue;
+            };
             let Some(items) = items else { continue };
-            let names_withheld = !withheld.is_empty() && args.iter().any(|a| crate::step_text::ref_spans(a.as_bytes()).any(|s| s.id.is_some_and(|i| withheld.contains(&i))));
+            let names_withheld = !withheld.is_empty()
+                && args.iter().any(|a| {
+                    crate::step_text::ref_spans(a.as_bytes())
+                        .any(|s| s.id.is_some_and(|i| withheld.contains(&i)))
+                });
             for port in items.iter().flatten().copied() {
-                if taken.contains(&port) || !is(port, "IfcPort") { continue; }
+                if taken.contains(&port) || !is(port, "IfcPort") {
+                    continue;
+                }
                 taken.insert(port);
-                if names_withheld { continue; }
+                if names_withheld {
+                    continue;
+                }
                 let Some(new) = allocate() else { return result };
-                let guid = crate::merged::deterministic_global_id(&format!("ifc4-port-nest:{}:#{port}", args[0].trim()));
-                result.plan.entry(*id).or_default().push((new, format!("IFCRELCONNECTSPORTTOELEMENT('{guid}',{},$,$,#{port},#{element})", args[1])));
+                let guid = crate::merged::deterministic_global_id(&format!(
+                    "ifc4-port-nest:{}:#{port}",
+                    args[0].trim()
+                ));
+                result.plan.entry(*id).or_default().push((
+                    new,
+                    format!(
+                        "IFCRELCONNECTSPORTTOELEMENT('{guid}',{},$,$,#{port},#{element})",
+                        args[1]
+                    ),
+                ));
             }
         }
         result
@@ -83,11 +144,15 @@ impl PortLinks {
 
     /// Queue the connections of nesting `id`, as that record is written.
     pub(crate) fn write(&mut self, id: u32) {
-        for (new, body) in self.plan.remove(&id).unwrap_or_default() { self.pending.insert(new, format!("#{new}={body};")); }
+        for (new, body) in self.plan.remove(&id).unwrap_or_default() {
+            self.pending.insert(new, format!("#{new}={body};"));
+        }
     }
 
     /// The connections written, to append after the source records.
-    pub(crate) fn added(&mut self) -> Vec<String> { std::mem::take(&mut self.pending).into_values().collect() }
+    pub(crate) fn added(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.pending).into_values().collect()
+    }
 }
 
 #[cfg(test)]
@@ -105,9 +170,21 @@ mod tests {
 
     fn convert(data: &str, schema: &str) -> String {
         let source = format!("ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;DATA;\n{data}\nENDSEC;END-ISO-10303-21;");
-        export_step_with_diagnostics(source.as_bytes(), &StepOptions { schema: Some(schema.into()), ..StepOptions::default() }).unwrap().0
+        export_step_with_diagnostics(
+            source.as_bytes(),
+            &StepOptions {
+                schema: Some(schema.into()),
+                ..StepOptions::default()
+            },
+        )
+        .unwrap()
+        .0
     }
-    fn connections(out: &str) -> Vec<&str> { out.lines().filter(|l| l.contains("=IFCRELCONNECTSPORTTOELEMENT(")).collect() }
+    fn connections(out: &str) -> Vec<&str> {
+        out.lines()
+            .filter(|l| l.contains("=IFCRELCONNECTSPORTTOELEMENT("))
+            .collect()
+    }
 
     #[test]
     fn connects_each_port_nested_under_an_element_on_a_downgrade() {
@@ -121,7 +198,10 @@ mod tests {
 
     #[test]
     fn skips_a_connected_port_and_other_target_schemas() {
-        let connected = IFC4.replace("#8=", "#9=IFCRELCONNECTSPORTTOELEMENT('6ZvctVUKr0kugbFTf53O9L',$,$,$,#3,#2);\n#8=");
+        let connected = IFC4.replace(
+            "#8=",
+            "#9=IFCRELCONNECTSPORTTOELEMENT('6ZvctVUKr0kugbFTf53O9L',$,$,$,#3,#2);\n#8=",
+        );
         assert_eq!(connections(&convert(&connected, "IFC2X3")).len(), 2);
         assert_eq!(connections(&convert(&connected, "IFC4X3")).len(), 1);
     }
@@ -131,7 +211,10 @@ mod tests {
     fn planned(data: &str) -> usize {
         let source = format!("ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;DATA;\n{data}\nENDSEC;END-ISO-10303-21;");
         let mut next = 100;
-        let mut links = super::PortLinks::scan(source.as_bytes(), &|_, _| true, &mut || { next += 1; Some(next) });
+        let mut links = super::PortLinks::scan(source.as_bytes(), &|_, _| true, &mut || {
+            next += 1;
+            Some(next)
+        });
         (1..=20).for_each(|id| links.write(id));
         links.added().len()
     }
@@ -143,11 +226,26 @@ mod tests {
         let config = "#20=IFCSTRUCTURALLOADCONFIGURATION($,(),$);\n";
         assert_eq!(planned(&format!("{config}{IFC4}")), 2);
         // Withheld among the related objects: the ports it also names get nothing.
-        assert_eq!(planned(&format!("{config}{}", IFC4.replace("(#3,#4));", "(#3,#4,#20));"))), 0);
+        assert_eq!(
+            planned(&format!(
+                "{config}{}",
+                IFC4.replace("(#3,#4));", "(#3,#4,#20));")
+            )),
+            0
+        );
         // Withheld as the host: not an element, so nothing either way.
-        assert_eq!(planned(&format!("{config}{}", IFC4.replace("$,#2,(#3,#4));", "$,#20,(#3,#4));"))), 0);
+        assert_eq!(
+            planned(&format!(
+                "{config}{}",
+                IFC4.replace("$,#2,(#3,#4));", "$,#20,(#3,#4));")
+            )),
+            0
+        );
         // The skipped nesting still claims its port, so a later one does not take it over (#3), as in TypeScript.
-        let claimed = format!("{config}{}\n#9=IFCRELNESTS('7ZvctVUKr0kugbFTf53O9L',$,$,$,#2,(#3));", IFC4.replace("(#3,#4));", "(#3,#4,#20));"));
+        let claimed = format!(
+            "{config}{}\n#9=IFCRELNESTS('7ZvctVUKr0kugbFTf53O9L',$,$,$,#2,(#3));",
+            IFC4.replace("(#3,#4));", "(#3,#4,#20));")
+        );
         assert_eq!(planned(&claimed), 0);
     }
 }

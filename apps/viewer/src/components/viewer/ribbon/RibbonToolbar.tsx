@@ -237,7 +237,7 @@ export function RibbonToolbar({ onShowShortcuts }: RibbonToolbarProps = {} as Ri
             {activeTab === 'file' && <FileTab fileCommands={fileCommands} />}
             {activeTab === 'home' && <HomeTab />}
             {activeTab === 'view' && (
-              <ChunkErrorBoundary label="View tab">
+              <ChunkErrorBoundary label="View tab" layout="inline">
                 <Suspense fallback={<Spinner className="ml-3 self-center" />}>
                   <ViewTab />
                 </Suspense>

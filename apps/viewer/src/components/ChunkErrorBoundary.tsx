@@ -93,6 +93,12 @@ interface ChunkErrorBoundaryProps {
   /** What failed, in the user's words: "Layers panel", "MCP playground". */
   label: ChunkLabel;
   tone?: ChunkErrorTone;
+  /**
+   * `inline` fits the fallback on one row for fixed-height hosts such as the
+   * 48px ribbon band, whose `overflow-y-hidden` would otherwise clip the
+   * stacked message and its reload button.
+   */
+  layout?: 'block' | 'inline';
   children: ReactNode;
   /** Keep an overlay failure inside its dismissible overlay instead of panel flow. */
   renderFallback?: (fallback: ReactNode) => ReactNode;
@@ -149,6 +155,7 @@ export class ChunkErrorBoundary extends Component<
       <ChunkErrorFallback
         label={this.props.label}
         tone={this.props.tone}
+        layout={this.props.layout}
         chunk={isStaleDeploymentError(error)}
       />
     );
@@ -165,15 +172,35 @@ export class ChunkErrorBoundary extends Component<
 function ChunkErrorFallback({
   label,
   tone,
+  layout,
   chunk,
 }: {
   label: ChunkLabel;
   tone: ChunkErrorTone | undefined;
+  layout: 'block' | 'inline' | undefined;
   chunk: boolean;
 }): ReactNode {
   const { t } = useTranslation();
   const night = tone === 'night';
   const translatedLabel = t(CHUNK_LABEL_KEYS[label]);
+  const message = chunk ? t('viewerShell.chunkError.loadFailed', { label: translatedLabel }) : t('viewerShell.chunkError.crashed', { label: translatedLabel });
+  const detail = chunk ? t('viewerShell.chunkError.loadFailedDetail') : t('viewerShell.chunkError.crashedDetail');
+  const reload = () => (chunk ? reloadKeepingOpenModels('user') : window.location.reload());
+  if (layout === 'inline') {
+    return (
+      <div role="alert" className="flex h-full items-center gap-2 px-3 whitespace-nowrap">
+        <span className="text-xs text-muted-foreground" title={detail}>{message}</span>
+        <button
+          type="button"
+          onClick={reload}
+          className="inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-2xs transition-colors hover:bg-accent"
+        >
+          <RefreshCw className="h-3 w-3" aria-hidden />
+          {t('viewerShell.chunkError.reload')}
+        </button>
+      </div>
+    );
+  }
   return (
     <div
       // The fallback swaps in asynchronously, so without this a screen reader

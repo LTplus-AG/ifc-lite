@@ -188,3 +188,43 @@ fn a_coplanar_hit_on_one_offset_lane_blocks_the_portal_12430() {
         Err(PortalRefusal::BlockedAperture)
     );
 }
+
+fn cuboid(low: [f32; 3], high: [f32; 3]) -> Mesh {
+    let mut mesh = unit_box();
+    for point in mesh.positions.chunks_exact_mut(3) {
+        for axis in 0..3 {
+            point[axis] = low[axis] + point[axis] * (high[axis] - low[axis]);
+        }
+    }
+    mesh
+}
+
+// Discussion #12430. A same-host return just beyond a jamb must not move the
+// probe past the doorway face, where it could reach a room behind a partition.
+#[test]
+fn a_jamb_return_does_not_extend_the_probe_reach_12430() {
+    use crate::space_portal::{PortalSide, SpacePortal};
+
+    let portal = SpacePortal {
+        center: [0., 0., 1.],
+        across: [1., 0.],
+        width: 4.,
+        depth: 3.,
+        height: 2.,
+    };
+    let host = [
+        cuboid([-4., -0.1, 0.], [-2., 0.1, 3.]),
+        cuboid([2., -0.1, 0.], [4., 0.1, 3.]),
+        cuboid([2.05, 0.1, 0.], [2.1, 1.35, 3.]),
+    ];
+    let near = cuboid([-1.5, -2., 0.], [1.5, -0.1, 3.]);
+    let beside = cuboid([-1.5, 0.1, 0.], [1.5, 1.2, 3.]);
+    let beyond = cuboid([-1.5, 1.3, 0.], [1.5, 3., 3.]);
+    let rooms = [
+        (1, SpaceVolume::new(&near).unwrap()),
+        (2, SpaceVolume::new(&beside).unwrap()),
+        (3, SpaceVolume::new(&beyond).unwrap()),
+    ];
+    let sides = portal.probe_through_host(&host, &rooms, &mut 100_000).unwrap();
+    assert_eq!(sides, [PortalSide::Room(1), PortalSide::Room(2)]);
+}

@@ -136,6 +136,12 @@ export interface SourceAttributes {
    * as the source. Empty array (or omitted) skips the cloning step.
    */
   associations?: SourceAssociation[];
+  /**
+   * The model's schema. IFC2X3 names a property set from one
+   * IfcRelDefinesByProperties only (`PropertyDefinitionOf SET [0:1]`), so the
+   * duplicate joins that relationship instead of getting its own (#12378).
+   */
+  schema?: string;
 }
 
 export interface DuplicateInStoreOptions {
@@ -272,7 +278,8 @@ export function duplicateInStore(
   const associationRelIds: number[] = [];
   if (source.associations && source.associations.length > 0) {
     for (const assoc of source.associations) {
-      if (assoc.relId !== undefined && assoc.relType.toUpperCase() === 'IFCRELDEFINESBYTYPE') {
+      const relType = assoc.relType.toUpperCase();
+      if (assoc.relId !== undefined && (relType === 'IFCRELDEFINESBYTYPE' || (relType === 'IFCRELDEFINESBYPROPERTIES' && source.schema === 'IFC2X3'))) {
         extendRelatedObjects(editor, assoc.relId, assoc.relatedIds ?? [], duplicate.expressId);
         associationRelIds.push(assoc.relId);
         continue;

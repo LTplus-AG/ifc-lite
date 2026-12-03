@@ -119,3 +119,30 @@ fn wraps_direct_styles_for_the_ifc2x3_target_10879() {
         assert_eq!(second.matches("=IFCPRESENTATIONSTYLEASSIGNMENT(").count(), 1);
     }
 }
+
+/// With no work found, the pass run regardless changes nothing: the check
+/// the #9209 pass's memory fix added never skips a section it would adapt.
+#[test]
+fn a_section_found_to_need_no_work_is_one_the_pass_leaves_alone() {
+    let shared = "#1=IFCLOCALPLACEMENT($,$);\n#2=IFCWALL('a',$,$,$,$,#1,$,$);\n#3=IFCSLAB('b',$,$,$,$,#1,$,$);\n";
+    let gridded = format!("{GRID}#50=IFCLOCALPLACEMENT(#40,$);\n#51=IFCCOLUMN('c',$,$,$,$,#50,$,$);\n");
+    let placed_grid = format!("{GRID}#51=IFCCOLUMN('c',$,$,$,$,#40,$,$);\n");
+    let named_grid = format!("{GRID}#99=IFCRELCONNECTSELEMENTS('g',$,$,$,#40,#40,#40);\n");
+    let style = "#3=IFCSURFACESTYLE('s',.BOTH.,());\n";
+    let direct = format!("{style}#4=IFCPRESENTATIONSTYLEASSIGNMENT((#3));\n#2=IFCSTYLEDITEM($,(#3),'d');\n");
+    let assigned = format!("{style}#4=IFCPRESENTATIONSTYLEASSIGNMENT((#3));\n#2=IFCSTYLEDITEM($,(#4),'a');\n");
+    let unwritten = format!("{style}#2=IFCSTYLEDITEM($,(#3,#8),'u');\n");
+    let foreign = format!("{style}#5=IFCWALL('w',$,$,$,$,$,$,$);\n#2=IFCSTYLEDITEM($,(#3,#5),'f');\n");
+    let unread = format!("{style}#2=IFCSTYLEDITEM($,(#3,$),'n');\n");
+    // The member is read as its last record, as the record table reads it.
+    let later = format!("#3=IFCWALL('w',$,$,$,$,$,$,$);\n#2=IFCSTYLEDITEM($,(#3),'l');\n{style}");
+    let bodies = [shared, GRID, &gridded, &placed_grid, &named_grid, &direct, &assigned, &unwritten, &foreign, &unread, &later, ""];
+    for body in bodies {
+        let found = users(&[body]);
+        if !found.has_work() {
+            assert!(adapt(body, found).is_none(), "{body}");
+        }
+    }
+    let work: Vec<bool> = bodies.iter().map(|b| users(&[*b]).has_work()).collect();
+    assert_eq!(work, [true, true, true, false, false, true, false, false, false, false, true, false]);
+}

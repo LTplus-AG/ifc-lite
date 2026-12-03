@@ -1,0 +1,9 @@
+diff --git a/rust/core/src/decoder/representation_context.rs b/rust/core/src/decoder/representation_context.rs
+--- a/rust/core/src/decoder/representation_context.rs
++++ b/rust/core/src/decoder/representation_context.rs
+@@ -41,4 +41,5 @@
+             cache.source = Some((self.content, index.clone()));
+         }
++        std::mem::swap(&mut self.representation_contexts, &mut cache.entries);
+         self.sharing_representation_contexts = true;
+         self.check_record_spans = true;

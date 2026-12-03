@@ -95,9 +95,9 @@ export function hostClashRulesToEngine(rules: readonly HostClashRule[], elements
 export function hostRuleMemberships(rules: readonly HostClashRule[]): ClashRunPreset[] {
   return rules.map((rule) => ({
     id: rule.id,
-    hostSlotsA: rule.a.slots,
+    hostSlotsA: [...rule.a.slots],
     hostSelectorA: rule.a.selector,
-    hostSlotsB: rule.b?.slots ?? null,
+    hostSlotsB: rule.b ? [...rule.b.slots] : null,
     hostSelectorB: rule.b?.selector ?? null,
   }));
 }

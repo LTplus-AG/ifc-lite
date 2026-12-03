@@ -8,6 +8,7 @@ export const propertiesSelectionFr = {
   "properties.copy.valueLabel": "Copier {name}",
   "properties.copy.valueTooltip": "Copier {name} (Maj ou appui prolongé : copier nom=valeur)",
   "properties.copy.copied": "Copié dans le presse-papiers",
+  "properties.copy.globalIdUnavailable": "Le GlobalId de cet élément est indisponible",
   "properties.copy.failed": "Impossible de copier dans le presse-papiers",
   "properties.summary.elementCount": {"one":"{countDisplay} élément","other":"{countDisplay} éléments","many":"{countDisplay} éléments"},
   "properties.summary.byClassHeading": "Par classe",

@@ -6,10 +6,11 @@ import '@/test/setup-dom.js';
 import { afterEach, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
-import { click, cleanup, render, type as enterText } from '@/test/render.js';
+import { click, cleanup, render, renderCommits, type as enterText } from '@/test/render.js';
 import { openSettings } from '@/lib/settings/open-settings.js';
 import { useViewerStore } from '@/store';
 import { SettingsDialogHost } from './SettingsDialog.js';
+import { CollaborationSection } from './CollaborationSection.js';
 
 afterEach(cleanup);
 const EXPECTED_MAX_DISPLAY_NAME_LENGTH = 64;
@@ -40,4 +41,10 @@ it('Settings → Collaboration saves a trimmed, bounded display name and rejects
   assert.equal(useViewerStore.getState().collabIdentity.name, 'x'.repeat(EXPECTED_MAX_DISPLAY_NAME_LENGTH));
   act(() => useViewerStore.getState().setCollabIdentity({ name: `${'x'.repeat(EXPECTED_MAX_DISPLAY_NAME_LENGTH - 1)} y` }));
   assert.equal(useViewerStore.getState().collabIdentity.name, 'x'.repeat(EXPECTED_MAX_DISPLAY_NAME_LENGTH - 1));
+});
+
+it('#12305 a name changed elsewhere shows in the field on its first commit', () => {
+  act(() => useViewerStore.getState().setCollabIdentity({ name: 'Before' }));
+  const ui = renderCommits(<CollaborationSection />, (container) => container.querySelector<HTMLInputElement>('#settings-collab-name')?.value);
+  assert.deepEqual(ui.during(() => useViewerStore.getState().setCollabIdentity({ name: 'After' })), ['After']);
 });

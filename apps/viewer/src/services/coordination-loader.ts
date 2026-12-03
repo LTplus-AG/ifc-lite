@@ -1,7 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import type { CompositionOutcome, FederationAddModelOptions } from '@/hooks/modelLoadOptions';
+import type { CompositionOutcome, FederationAddModelOptions, IfcxOverlayAddOptions } from '@/hooks/modelLoadOptions';
 export type NativeModelAdder = (file: File, options?: FederationAddModelOptions) => Promise<string | null>;
 const loaders = new Map<symbol, NativeModelAdder>();
 /** Native addModel retains memory admission and RTC alignment, then calls the canonical loadFile. */
@@ -12,7 +12,7 @@ export function coordinationModelAdder(): NativeModelAdder {
   const current = [...loaders.values()].at(-1); if (!current) throw new Error('The viewer federation loader is not mounted.'); return current;
 }
 export interface NativeCompositionHost {
-  addIfcxOverlays(files: File[]): Promise<CompositionOutcome>;
+  addIfcxOverlays(files: File[], options?: IfcxOverlayAddOptions): Promise<CompositionOutcome>;
   loadFederatedIfcx(files: File[], beforePrimaryReset?: () => void): Promise<CompositionOutcome>;
 }
 const compositions = new Map<symbol, NativeCompositionHost>();

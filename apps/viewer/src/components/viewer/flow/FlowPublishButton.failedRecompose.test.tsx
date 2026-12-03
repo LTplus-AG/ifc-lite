@@ -17,6 +17,7 @@ import { afterEach, beforeEach, it, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { createCollabSession, createEntity, setAttribute } from '@ifc-lite/collab';
 import type { RunResult } from '@ifc-lite/flow';
 import { newFlowDocument } from '@/lib/flow/persistence';
 import { flowRegistry } from '@/lib/flow/runner';
@@ -29,6 +30,9 @@ import { editAtPreflightRead, failPreflightRead } from '@/test/preflight-read.js
 import { dataMutationPermission } from '@/store/mutation-permission';
 import { getOrCreateMutationView } from '@/sdk/adapters/mutation-view';
 import { pendingCompositionMutations } from '@/lib/layers/pending';
+import { DEFAULT_LOCAL_REF, getBrowserLayerStore } from '@/lib/layers/browser-store.js';
+import { publishLocalLayerDraft } from '@/lib/layers/draft-workflow.js';
+import { ViewportLoadErrorCard } from '../ViewportLoadErrorCard.js';
 import { FlowPublishButton } from './FlowPublishButton.js';
 
 const FIRE = 'bsi::ifc::v5a::Pset_FireSafety::FireRating';
@@ -68,7 +72,7 @@ afterEach(async () => {
 });
 
 /** Composes the base, records a Flow run whose one edit is still pending, and mounts Publish. */
-async function publishableRun(): Promise<string> {
+async function publishableRun(mountFlow = true): Promise<string> {
   await act(async () => hookApi!.loadFederatedIfcx([new File([JSON.stringify(base)], 'base.ifcx', { type: 'application/json' })]));
   const state = useViewerStore.getState();
   const modelId = state.layerStackModelId;
@@ -82,7 +86,7 @@ async function publishableRun(): Promise<string> {
     flowLastRunWindow: { start: at, end: at, doc, mutationIds: new Set(['run-1']), writingNodes: [{ nodeId: 'writer', trackingKey: 'writer' }] },
   }));
   const run: RunResult = { ok: true, writes: 1, outputs: new Map(), graphOutputs: [], reports: [], log: [], review: [] };
-  render(<FlowPublishButton registry={flowRegistry()} lastRun={run} lastError={null} />);
+  if (mountFlow) render(<FlowPublishButton registry={flowRegistry()} lastRun={run} lastError={null} />);
   await settle();
   return modelId;
 }
@@ -129,3 +133,37 @@ it('#12340 an edit made while Publish recomposes is refused, not dropped with th
   assert.ok(dataMutationPermission(after, after.layerStackModelId!).allowed, 'edits are allowed again once Publish finished');
   assert.deepEqual(pendingCompositionMutations(), [], 'the published run edit is not pending for the next draft');
 });
+
+for (const mode of ['flow', 'viewer', 'session'] as const) {
+  it(`#12402 ${mode} publish failure leaves the error card without Retry`, async (t: TestContext) => {
+    const modelId = await publishableRun(mode === 'flow');
+    if (mode === 'session') {
+      const session = await createCollabSession({ roomId: 'publish-retry', user: { id: 'u1', name: 'alice' }, provider: 'memory' });
+      t.after(() => { useViewerStore.setState({ collabSession: null, collabDraftBaseline: null }); session.dispose(); });
+      createEntity(session.doc, 'wall-guid-1', { ifcClass: 'IfcWall' });
+      const baseline = session.captureDocState();
+      setAttribute(session.doc, 'wall-guid-1', FIRE, 'REI90');
+      await act(async () => useViewerStore.setState({ collabSession: session, collabDraftBaseline: baseline }));
+    }
+
+    const store = await getBrowserLayerStore();
+    const refSize = store.getRef(DEFAULT_LOCAL_REF)?.layers.length ?? 0;
+    const viewport = render(<ViewportLoadErrorCard />);
+    failPreflightRead(t);
+    if (mode === 'flow') {
+      pressPublish();
+    } else {
+      await act(async () => assert.rejects(
+        publishLocalLayerDraft(mode, 'Fire pass', 'alice', { addIfcxOverlays: hookApi!.addIfcxOverlays }),
+        /re-composition did not load/,
+      ));
+    }
+    await waitFor(() => viewport.querySelector('[role="alert"]') !== null, 'the viewport shows the failed recomposition');
+    await settle();
+    assert.equal(useViewerStore.getState().layerStack.length, 1, 'the published layer has not loaded');
+    assert.equal(useViewerStore.getState().undoStacks.get(modelId)?.length, 1, 'the edit stays pending after failure');
+    assert.equal(store.getRef(DEFAULT_LOCAL_REF)?.layers.length, refSize + 1, 'the published layer is already on the local ref');
+    const hasRetry = [...viewport.querySelectorAll('button')].some((button) => button.textContent?.trim() === 'Retry');
+    assert.equal(hasRetry, false, 'Retry would replay the load outside the publish workflow');
+  });
+}

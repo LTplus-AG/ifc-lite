@@ -70,8 +70,13 @@ impl CalendarDates {
         true
     }
 
+    /// Whether [`Self::finish`] may rewrite the section.
+    pub(super) fn defers(&self) -> bool {
+        self.enabled && (!self.pending.is_empty() || self.carriers_written)
+    }
+
     pub(super) fn finish(&mut self, text: &str, mut loss: impl FnMut(bool, DateLoss, String), pruned: impl FnMut(&str)) -> Option<(String, isize)> {
-        if !self.enabled || (self.pending.is_empty() && !self.carriers_written) {
+        if !self.defers() {
             return None;
         }
         let upgrade = self.carriers_written || self.pending.values().any(|dates| dates.iter().any(|date| date.up));

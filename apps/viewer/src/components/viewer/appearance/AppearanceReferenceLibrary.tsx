@@ -7,6 +7,7 @@ import { trackExportCompleted } from '@/lib/analytics';
 import { AppearanceAnnotationFields } from './AppearanceAnnotationFields';
 import { referenceFrameStatus } from '@/lib/appearance/reference-runtime/frame.js';
 import { useEffect, useId, useRef, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { Eye, EyeOff, Lock, Unlock, Trash2, Pencil, Download, Upload } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
@@ -211,7 +212,7 @@ function ReferenceOpacity({ name, value, disabled, onCommit }: {
   const [text, setText] = useState(String(Math.round(value * 100)));
   const [invalid, setInvalid] = useState(false);
   const [dirty, setDirty] = useState(false);
-  useEffect(() => { setText(String(Math.round(value * 100))); setInvalid(false); setDirty(false); }, [value]);
+  if (useChanged([value])) { setText(String(Math.round(value * 100))); setInvalid(false); setDirty(false); }
   function commit() {
     if (disabled || !dirty) return;
     const percentage = Number(text);

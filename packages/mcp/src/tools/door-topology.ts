@@ -94,13 +94,13 @@ export const doorTopologyTool: Tool = {
 function doorPage(graph: DoorTopologyGraph, offset: number, end: number) {
   return {
     spaces: graph.spaces.slice(offset, end),
-      doors: graph.doors.slice(offset, end).map(({ authored_boundaries, ...door }) => ({
-        ...door,
-        authored_boundaries: authored_boundaries.slice(0, end - offset),
-        authored_boundary_count: authored_boundaries.length,
-      })),
-      unavailable_spaces: graph.unavailable_spaces.slice(offset, end),
-      total_doors: graph.doors.length,
-      total_spaces: graph.spaces.length,
+    doors: graph.doors.slice(offset, end).map(({ authored_boundaries, ...door }) => ({
+      ...door,
+      authored_boundaries: authored_boundaries.slice(0, end - offset),
+      authored_boundary_count: authored_boundaries.length,
+    })),
+    unavailable_spaces: graph.unavailable_spaces.slice(offset, end),
+    total_doors: graph.doors.length,
+    total_spaces: graph.spaces.length,
   };
 }

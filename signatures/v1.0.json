@@ -261,6 +261,18 @@
       "comment_id": 7376882291,
       "comment_url": "https://github.com/LTplus-AG/ifc-lite/pull/42#issuecomment-7376882291",
       "comment_sha256": "367d6d75e69dd367ebf5c775a59bf4285f771ffa0d208c39bd676a060a586068"
+    },
+    {
+      "github_id": 62721045,
+      "login": "jonatanjacobsson",
+      "cla_version": "1.0",
+      "cla_sha256": "4588846418581ca944a6e1d092631146a93a56d8b4968c7b939f7d7817c72586",
+      "cla_commit": "3717954058983b286ab25670e88426e8350ee757",
+      "signed_at": "2026-12-03T11:52:27Z",
+      "pull_request": 3288,
+      "comment_id": 7377291772,
+      "comment_url": "https://github.com/LTplus-AG/ifc-lite/pull/3288#issuecomment-7377291772",
+      "comment_sha256": "892e91c7f19e92f7b057a8b5de93e08be66c64e2327acad0145c6c1402789a15"
     }
   ],
   "offline": [

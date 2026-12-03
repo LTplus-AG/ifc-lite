@@ -57,6 +57,10 @@ jobs:
   lower:
     name: Measure main and lower ceilings
     runs-on: ubuntu-latest
+    # PERF_RATCHET_PAT live in the `perf-ratchet` environment, which only `main` may
+    # deploy to, so a PR branch that edits this workflow cannot read them
+    # (docs/contributing/grok-bot-secrets-migration.md).
+    environment: perf-ratchet
     timeout-minutes: 75
     outputs:
       over_ceiling: ${{ steps.check.outputs.over_ceiling }}

@@ -89,9 +89,9 @@ fn own_plan_representation_wins_over_the_type() {
 
 /// The type fallback draws in the same frame as the map wrapped in the
 /// occurrence's own representation. The model context's WorldCoordinateSystem
-/// is offset (100, 0, 0) AND rotated 90° about Z, so the composition order of
-/// context, placement and MappingOrigin is observable (pure translations would
-/// commute). Two files differ only in where the map is reached from:
+/// is offset (100, 0, 0) AND rotated 90° about Z; neither path composes it
+/// (#12531, matching the 3D placement path), so both land where the
+/// context-free fallback does. Two files differ only in where the map is reached from:
 /// - `fallback`: the occurrence has only a Body, so the type's FootPrint map
 ///   is drawn through the #8233 fallback;
 /// - `wrapped`: the occurrence's own Plan representation, in the same context,
@@ -132,8 +132,10 @@ fn type_symbol_matches_the_same_map_wrapped_in_the_occurrence() {
     for (a, b) in via_type.iter().zip(&via_own) {
         assert!((a - b).abs() < 1e-4, "type fallback {via_type:?} vs wrapped map {via_own:?}");
     }
-    // And not merely equal by accident: the rotation moved the symbol off the
-    // translation-only answer (x = 111..112).
+    // And the context WCS moved neither: the placement plus MappingOrigin
+    // answer, (10,20) + (1,2) + (0..1, 0).
     let x = xs(&via_type);
-    assert!(x.iter().all(|v| (v - 111.0).abs() > 1.0 && (v - 112.0).abs() > 1.0), "rotation had no effect: {x:?}");
+    assert!((x[0] - 11.0).abs() < 1e-4 && (x[1] - 12.0).abs() < 1e-4, "context WCS was composed: {x:?}");
+    let y: Vec<f32> = via_type.chunks_exact(2).map(|p| p[1].abs()).collect();
+    assert!((y[0] - 22.0).abs() < 1e-4 && (y[1] - 22.0).abs() < 1e-4, "|y|: {y:?}");
 }

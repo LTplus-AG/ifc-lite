@@ -272,10 +272,12 @@ pub(super) fn resolve_object_placement(
 pub(super) fn resolve_context_transform(
     shape_rep: &DecodedEntity,
     decoder: &mut EntityDecoder,
-    unit_scale: f64,
 ) -> Transform2D {
-    // ContextOfItems WCS: some Plan reps use a different coord
-    // system than Body. Compose it in when present and non-trivial.
+    // The context's WorldCoordinateSystem is NOT composed in (#12531): the
+    // 3D placement path never reads it (nor does IfcOpenShell's geometry),
+    // so composing it here turned plan symbols away from the bodies they
+    // annotate whenever a model context's WCS was rotated or offset. Only
+    // the reference checks remain.
     // `ContextOfItems` (IfcRepresentation attr 0) and
     // `WorldCoordinateSystem` (IfcGeometricRepresentationContext
     // attr 4) are both MANDATORY, so a dangling ref or absent
@@ -295,7 +297,7 @@ pub(super) fn resolve_context_transform(
                     slot::IfcGeometricRepresentationContext::WORLD_COORDINATE_SYSTEM.index(),
                 ) {
                     Some(wcs_ref) => match decoder.decode_by_id(wcs_ref) {
-                        Ok(wcs) => parse_axis2_placement_2d(&wcs, decoder, unit_scale),
+                        Ok(_) => Transform2D::identity(),
                         Err(_) => Transform2D::unresolved(),
                     },
                     None => Transform2D::unresolved(),

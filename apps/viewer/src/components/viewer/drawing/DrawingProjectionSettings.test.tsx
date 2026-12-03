@@ -5,7 +5,7 @@ import '@/test/setup-dom.js';
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
-import { render, click, type, advance, cleanup } from '@/test/render';
+import { render, renderCommits, click, type, advance, cleanup } from '@/test/render';
 import { useViewerStore } from '@/store';
 
 async function projectionSettings() {
@@ -90,4 +90,16 @@ test('invalid runtime depths cannot switch the displayed manual band to Auto (#6
     assert.equal(checkbox(popup).checked, false, 'the manual control remains active');
     assert.equal(distance(popup).value, '2', 'the displayed metric distance retains the valid band');
   }
+});
+
+test('#12305 a unit switch shows the converted depth on its first commit', async () => {
+  const DrawingProjectionSettings = await projectionSettings();
+  useViewerStore.setState({ unitDisplayOverrides: { LENGTHUNIT: 'mm' },
+    drawing2DDisplayOptions: { ...initial.drawing2DDisplayOptions, constructionProjectionDepth: 2.5 } });
+  const shown = () => document.querySelector<HTMLInputElement>('[role="dialog"] input[type="number"]')?.value;
+  const ui = renderCommits(<DrawingProjectionSettings available />, shown);
+  const trigger = ui.container.querySelector<HTMLButtonElement>('button[aria-label="Projection settings"]'); assert.ok(trigger);
+  click(trigger); await advance(0);
+  assert.equal(shown(), '2500');
+  assert.deepEqual(ui.during(() => useViewerStore.setState({ unitDisplayOverrides: { LENGTHUNIT: 'm' } })), ['2.5']);
 });

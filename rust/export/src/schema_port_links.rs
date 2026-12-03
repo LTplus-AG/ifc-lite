@@ -22,6 +22,9 @@ use crate::schema_structural_links::slot_ref;
 use crate::schema_structural_varying::record;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+/// A nest record reduced to its id, relating slot and related-object slots.
+type NamedNest = (u32, Option<u32>, Option<Vec<Option<u32>>>);
+
 /// The unrooted IFC4 types an IFC2X3 export leaves out, as `WITHHOLDABLE_UNROOTED_TYPES` in `schema-untranslatable.ts`.
 const WITHHELD: [&str; 6] = [
     "IFCSTRUCTURALLOADCONFIGURATION",
@@ -74,7 +77,7 @@ impl PortLinks {
             return result;
         }
         nests.sort_by_key(|(id, _)| *id);
-        let named: Vec<(u32, Option<u32>, Option<Vec<Option<u32>>>)> = nests
+        let named: Vec<NamedNest> = nests
             .iter()
             .map(|(id, args)| {
                 let items =

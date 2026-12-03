@@ -17,7 +17,8 @@ import { lazyChunk } from '@/lib/lazy-chunk';
 import { ViewportContainer } from './ViewportContainer';
 import { ModelToolRail } from './model/ModelToolRail';
 import { ModelWorkspaceSplit } from './model/ModelWorkspaceSplit';
-import { KeyboardShortcutsDialog, useKeyboardShortcutsDialog } from './KeyboardShortcutsDialog';
+import { useKeyboardShortcutsDialog } from './useKeyboardShortcutsDialog';
+import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary';
 import { SettingsDialogHost } from './settings/SettingsDialog';
 import { ConfirmDialogHost } from '@/components/ui/confirm-dialog';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
@@ -44,6 +45,7 @@ import { loadBottomStripOrientation, persistBottomStripOrientation } from '@/lib
 import { useModelHierarchyWidth } from './model/useModelHierarchyWidth';
 import { LEFT_PANEL_DEFAULT_SIZE } from '@/store/layoutReset';
 
+const KeyboardShortcutsDialog = lazyChunk(() => import('./KeyboardShortcutsDialog').then(m => ({ default: m.KeyboardShortcutsDialog })));
 const AgentBridgeHost = lazyChunk(() => import('@/components/agent-bridge/AgentBridgeHost').then(m => ({ default: m.AgentBridgeHost })));
 
 /** Hierarchy's minimum width, % of the main row. */
@@ -85,6 +87,9 @@ export function ViewerLayout() {
   // Show the RFC §06 §7 privacy disclosure on first launch.
   usePrivacyDisclosure();
   const shortcutsDialog = useKeyboardShortcutsDialog();
+  // Keep the dialog mounted after its first open so Radix handles closing and focus return.
+  const [helpOpened, setHelpOpened] = useState(false);
+  useEffect(() => { if (shortcutsDialog.open) setHelpOpened(true); }, [shortcutsDialog.open]);
 
   // ?model=<URL> autoload (#5851, load errors shown) and ?panel=/artifact deep links (#6927).
   useModelUrlAutoload();
@@ -234,7 +239,9 @@ export function ViewerLayout() {
             </span>
           </div>
         )}
-        <KeyboardShortcutsDialog open={shortcutsDialog.open} onClose={shortcutsDialog.close} initialTab={shortcutsDialog.tab} />
+        {(shortcutsDialog.open || helpOpened) && <ChunkErrorBoundary label="Viewer help">
+          <Suspense fallback={null}><KeyboardShortcutsDialog open={shortcutsDialog.open} onClose={shortcutsDialog.close} initialTab={shortcutsDialog.tab} /></Suspense>
+        </ChunkErrorBoundary>}
         <SettingsDialogHost />
         <FlavorDialogHost />
         <Suspense fallback={null}><AgentBridgeHost /></Suspense>

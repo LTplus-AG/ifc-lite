@@ -85,7 +85,8 @@ export class LocalBackendCore implements BimBackend {
 
   async validateModelIds(xml: string, signal?: AbortSignal) {
     const state = this.storeApi.getState();
-    const { validateActiveModelIds } = await import('./adapters/ids-adapter.js');
+    const { loadIdsAdapter } = await import('./adapters/ids-adapter-load.js');
+    const { validateActiveModelIds } = await loadIdsAdapter();
     return validateActiveModelIds({ getState: () => state }, xml, signal);
   }
 

@@ -114,7 +114,10 @@ test('mobile Cancel stops a federated IFC load and preserves the open model (#12
     };
   });
   const cancel = page.locator('[data-command-surface="mobile"] [data-command-id="file:cancel-load"]');
-  await page.locator('#file-input-add').setInputFiles('apps/viewer/public/samples/building-architecture-rev-b.ifc');
+  const incoming = 'apps/viewer/public/samples/building-architecture-rev-b.ifc';
+  // The picker awaits each addModel call before starting the next file.
+  // Seeing the second file loaded proves the cancelled call has returned.
+  await page.locator('#file-input-add').setInputFiles([incoming, 'apps/viewer/public/samples/hello-wall.ifc']);
   await expect(page.locator('html')).toHaveAttribute('data-test-read', 'pending');
   try {
     await cancel.tap();
@@ -122,11 +125,18 @@ test('mobile Cancel stops a federated IFC load and preserves the open model (#12
   } finally {
     await page.evaluate(() => window.dispatchEvent(new Event('test-release-ifc')));
   }
-  await expect.poll(modelIds).toEqual(original);
-  await page.locator('#file-input-add').setInputFiles('apps/viewer/public/samples/building-architecture-rev-b.ifc');
   await page.waitForFunction(() => {
     const state = globalThis.__ifc_lite_viewer_store__.getState();
-    return !state.loading && state.models.size === 2 &&
+    return !state.loading && [...state.models.values()].some(model =>
+      model.name === 'hello-wall.ifc' && model.ifcDataStore && model.geometryResult?.meshes.length);
+  });
+  const settled = await page.evaluate(() => [...globalThis.__ifc_lite_viewer_store__.getState().models.values()]
+    .filter(model => model.name !== 'hello-wall.ifc').map(model => model.id));
+  expect(settled).toEqual(original);
+  await page.locator('#file-input-add').setInputFiles(incoming);
+  await page.waitForFunction(() => {
+    const state = globalThis.__ifc_lite_viewer_store__.getState();
+    return !state.loading && state.models.size === 3 &&
       [...state.models.values()].every(model => model.ifcDataStore && model.geometryResult?.meshes.length);
   });
   expect(await modelIds()).toContain(original[0]);

@@ -198,6 +198,7 @@ export function resolveDuplicateSource(
     storeyId,
     lengthUnitScale,
     associations,
+    ...(store.schemaVersion ? { schema: store.schemaVersion } : {}),
   };
 }
 

@@ -18,6 +18,7 @@ const REPRESENTATION_SLOT = 6;
 const VOID_RELATING_SLOT = 4;
 const VOID_OPENING_SLOT = 5;
 const FILL_OPENING_SLOT = 4;
+const FILL_ELEMENT_SLOT = 5;
 const MATERIAL_RELATED_SLOT = 4;
 const MATERIAL_RELATING_SLOT = 5;
 const MATERIAL_USAGES = new Set(['IFCMATERIALLAYERSETUSAGE', 'IFCMATERIALPROFILESETUSAGE']);
@@ -79,8 +80,11 @@ function removeProductFromDraft(store: IfcDataStore, draft: StoreEditor, product
     .filter(rel => rel.entity && refId(rel.entity.attributes[VOID_RELATING_SLOT]) === productId);
   const openings = voids.map(rel => refId(rel.entity!.attributes[VOID_OPENING_SLOT])).filter((id): id is number => id !== null);
   const openingSet = new Set(openings);
-  const fills = openingSet.size === 0 ? [] : [...reader.ids('IFCRELFILLSELEMENT')]
-    .filter(id => openingSet.has(refId(reader.entity(id)?.attributes[FILL_OPENING_SLOT]) ?? -1));
+  // A fill relationship goes with the opening it fills, and with the door or window it names as the filling.
+  const fills = [...reader.ids('IFCRELFILLSELEMENT')].filter(id => {
+    const attributes = reader.entity(id)?.attributes;
+    return openingSet.has(refId(attributes?.[FILL_OPENING_SLOT]) ?? -1) || refId(attributes?.[FILL_ELEMENT_SLOT]) === productId;
+  });
   // An opening goes before its host so the host's placement, which the opening's is relative to, is free to retire.
   const doomed = [...openings, productId];
   const owned = doomed.map(id => {

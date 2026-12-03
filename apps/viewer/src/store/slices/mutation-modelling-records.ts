@@ -117,11 +117,13 @@ export function recordResolvedModellingCommit<T>(
   /** Publish creation metadata with the room graph while the local overlay is still a draft. */
   publishCreated?: (result: T, view: MutablePropertyView) => void,
   registerBeforeRewrite?: (capture: () => void) => void,
+  /** False keeps the edit local: it is recorded for undo but nothing is published to the room. */
+  mirror = true,
 ): T {
   const state = store.getState();
   const { modelId } = target;
   const { dataStore, view, editor } = target;
-  const room = roomSlotFor(state, modelId) ? snapshotOverlay(view) : null;
+  const room = mirror && roomSlotFor(state, modelId) ? snapshotOverlay(view) : null;
   // Ordinary builders start append-only. Rewrites/deletions retain id-based
   // bookkeeping because forgetting a record can remove earlier journal rows.
   const cursor = appendOnly ? view.getMutationCount() : 0;
@@ -195,6 +197,6 @@ function stashForgottenRecords(
  * Delete `expressId` and the records only it used (its shape, placement, an opening that voided it, a material
  * usage only it had), as one batch of undo history (#12372). False when the entity is not live.
  */
-export function removeProductWithHistory(store: ModellingStore, target: ModelEditTarget, expressId: number): boolean {
-  return recordResolvedModellingCommit(store, target, (editor, dataStore) => removeProductInStore(dataStore, editor, expressId)).length > 0;
+export function removeProductWithHistory(store: ModellingStore, target: ModelEditTarget, expressId: number, mirror = true): boolean {
+  return recordResolvedModellingCommit(store, target, (editor, dataStore) => removeProductInStore(dataStore, editor, expressId), undefined, false, undefined, undefined, mirror).length > 0;
 }

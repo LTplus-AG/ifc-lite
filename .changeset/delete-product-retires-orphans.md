@@ -1,5 +1,5 @@
 ---
-"@ifc-lite/create": patch
+"@ifc-lite/create": minor
 "@ifc-lite/sdk": patch
 "@ifc-lite/mcp": patch
 "@ifc-lite/cli": patch

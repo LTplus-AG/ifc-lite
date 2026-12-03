@@ -1662,7 +1662,7 @@ export const createMutationSlice: StateCreator<
     const overlayRecord = view.getNewEntity(expressId);
     const target = modelEditTarget(get(), modelId);
     if (!target) return false;
-    const removed = removeProductWithHistory({ getState: get, setState: set, subscribe: api.subscribe }, target, expressId);
+    const removed = removeProductWithHistory({ getState: get, setState: set, subscribe: api.subscribe }, target, expressId, opts?.mirror !== false);
     if (!removed) return false;
 
     recordEntityRemovalIn(get, set, modelId, expressId, overlayRecord, true);

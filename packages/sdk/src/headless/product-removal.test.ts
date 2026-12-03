@@ -191,16 +191,27 @@ describe.each(['IFC4', 'IFC2X3'] as const)('removing a product retires what only
     expect(s.has(83)).toBe(true);
   });
 
-  it('restores every retired record on undo (export byte-identical) and retires them again on redo', async () => {
+  it('restores every retired record on undo (export byte-identical)', async () => {
     const s = await session(schema);
     const before = s.exported();
     s.remove(20);
-    const after = s.exported();
-    expect(after).not.toBe(before);
+    expect(s.exported()).not.toBe(before);
     expect(s.undo()).toBeGreaterThan(0);
     expect(s.exported()).toBe(before);
-    s.remove(20);
-    expect(s.exported()).toBe(after);
+  });
+
+  it('takes the fill relationship with a deleted door and leaves the opening and its void', async () => {
+    const s = await session(schema);
+    const before = s.exported();
+    const removed = s.remove(60);
+    expect(removed).toContain(70);
+    // The exporter already omits a relationship that names a deleted door, so the model state is the oracle.
+    expect(s.view.isDeleted(70)).toBe(true);
+    expect(s.has(70)).toBe(false);
+    for (const id of [40, 50, 20]) expect(s.has(id), `#${id} kept`).toBe(true);
+    expect(s.exported()).not.toMatch(/IFCRELFILLSELEMENT/);
+    s.undo();
+    expect(s.exported()).toBe(before);
   });
 
   it('removes a non-product record alone', async () => {

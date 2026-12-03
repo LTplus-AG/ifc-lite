@@ -9,7 +9,7 @@
  * coherently into a single export.
  */
 
-import { StoreEditor } from '@ifc-lite/mutations';
+import { StoreEditor, storeHasSourceEntity } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import {
   addDoorToStore,
@@ -272,7 +272,10 @@ export function createStoreAdapter(store: StoreApi): StoreBackendMethods {
       const base = view !== null
         && !view.isDeleted(ref.expressId)
         && editor.getNewEntity(ref.expressId) === null
-        && dataStore.getEntity?.(ref.expressId) != null;
+        && dataStore.getEntity?.(ref.expressId) != null
+        // A parsed STEP record is a product removal like any other; only a reconstructed IFCX base entity, which the
+        // STEP entity index does not hold, takes the single-entity tombstone.
+        && !storeHasSourceEntity(dataStore, ref.expressId);
       const removed = base
         ? view!.deleteEntity(ref.expressId)
         : removeProductWithHistory({ ...store, setState }, { modelId: normalizedModelId, editor, dataStore, view: editor.getMutationView() }, ref.expressId);

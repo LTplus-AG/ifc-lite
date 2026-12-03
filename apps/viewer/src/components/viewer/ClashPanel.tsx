@@ -4,6 +4,7 @@
 
 import { CLASH_REVIEW_CHOICES, reviewOfChoice, type ClashReviewChoice } from '@/lib/clash/review-choice';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import {
   X,
   Play,
@@ -132,7 +133,7 @@ function ClashReviewControls({
   const { t } = useTranslation();
   const [draft, setDraft] = useState(comment);
   // Re-sync if the stored comment changes from elsewhere (e.g. a status reset).
-  useEffect(() => setDraft(comment), [comment]);
+  if (useChanged([comment])) setDraft(comment);
   const commit = () => {
     if (draft.trim() !== comment.trim()) onComment(draft);
   };

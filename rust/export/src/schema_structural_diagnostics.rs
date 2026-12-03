@@ -18,6 +18,7 @@ pub(crate) struct StructuralDiagnostics {
     pub(crate) links: crate::schema_structural_links::StructuralLinks,
     pub(crate) varying: crate::schema_structural_varying::StructuralVarying,
     pub(crate) carriers: crate::schema_structural_carriers::StructuralCarriers,
+    pub(crate) ports: crate::schema_port_links::PortLinks,
 }
 
 impl StructuralDiagnostics {
@@ -107,6 +108,7 @@ impl StructuralDiagnostics {
             }
             return Some((body, 0));
         }
+        if entity == "IFCRELNESTS" { self.ports.write(id); }
         let cause = self.cause(id, entity);
         let rewritten = match self.links.link(entity, args) {
             Some(attrs) => Some((format!("IFCRELCONNECTSSTRUCTURALELEMENT({attrs})"), vec![LINK.to_string()], 0)),
@@ -160,6 +162,7 @@ impl StructuralDiagnostics {
     pub(crate) fn added(&mut self) -> Vec<String> {
         let mut added = self.varying.added();
         added.extend(self.carriers.added());
+        added.extend(self.ports.added());
         added
     }
 

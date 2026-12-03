@@ -145,7 +145,7 @@ const OPAQUE_PIPELINE = { label: 'opaque', getBindGroupLayout: () => ({}) };
 const TRANSPARENT_PIPELINE = { label: 'transparent' };
 const GHOST_PIPELINE = { label: 'ghost' };
 
-function makeHarness(): Harness {
+function makeHarness(rasterHdr = false): Harness {
     const stats: Harness['stats'] = { push: 0, pop: 0, submissions: 0, draws: [], createdBuffers: [], mapAsync: 0, writes: [], gpuBytes: new Map(), commands: [], passes: [], createdTextures: 0, textures: [], destroyedTextures: [], boundColorTables: [] };
     const knobs: Harness['knobs'] = {
         textureMode: 'texture', visibilityCompilation: null, encodeThrows: false, submitThrows: false, popRejects: false, gpuDead: false,
@@ -324,7 +324,7 @@ function makeHarness(): Harness {
         getBoundingClientRect: () => ({ width: 256, height: 256 }),
     } as unknown as HTMLCanvasElement;
 
-    const renderer = new Renderer(canvas);
+    const renderer = new Renderer(canvas, { rasterHdr });
     // Wire the stub GPU into the real WebGPUDevice wrapper (init() needs a
     // browser); keep lastWidth/lastHeight in sync so no reconfigure fires.
     const wdev = renderer['device'] as unknown as Record<string, unknown>;
@@ -428,6 +428,26 @@ function seedBatches(h: Harness): { grey: BatchedMesh; red: BatchedMesh } {
     const red = batches.find((b) => b.expressIds.includes(3))!;
     return { grey, red };
 }
+
+it('#12435 allocates and resolves floating-point scene colour only when enabled', async () => {
+    for (const rasterHdr of [false, true]) {
+        const h = makeHarness(rasterHdr);
+        h.renderer['pipeline'] = null;
+        h.renderer['device'].init = async () => { /* stub is already initialized */ };
+        h.renderer['overlays'].init = () => { /* skip the browser-only text atlas */ };
+        try {
+            await h.renderer.init();
+            assert.equal(h.renderer.loadGeometry([triangle(1, GREY)]).ok, true);
+            h.render();
+            h.render();
+            assert.equal(h.stats.textures.filter(t => t.label === 'Raster HDR scene').length, Number(rasterHdr));
+            assert.equal(h.stats.passes.filter(label => label === 'Raster resolve').length, 2 * Number(rasterHdr));
+        } finally {
+            h.renderer.destroy();
+        }
+        assert.equal(h.stats.destroyedTextures.filter(label => label === 'Raster HDR scene').length, Number(rasterHdr));
+    }
+});
 
 // #8564 round 5: section resolution used to persist the visible Gaussian union
 // into fit bounds. Exercise the real render/submit path, not just layer callbacks.

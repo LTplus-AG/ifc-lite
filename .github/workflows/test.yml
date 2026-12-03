@@ -2546,6 +2546,7 @@ jobs:
             scripts/perf/*.test.mjs \
             scripts/perf-ratchet/*.test.mjs \
             scripts/xmatch/*.test.mjs \
+            scripts/queue/*.test.mjs \
             scripts/ai-eval/*.test.mjs \
             scripts/ai-eval/lib/*.test.mjs \
             scripts/ai-eval/ids/*.test.mjs \

@@ -368,14 +368,14 @@ impl<'a> MappingControl<'a> {
         };
         let member = self.member_item(item.item(), router);
         if styled {
-            let control = super::CacheControl::new(router.rtc_offset()).member(member);
+            let control = super::CacheControl::new(router.rtc_offset()).in_mapped_source().member(member);
             self.action = Action::Child(item, ChildControl::Cache(control));
             return None;
         }
         if member.is_none() && router.processor_for(&item.item().ifc_type).is_none() {
             return Some(self.drop_or_fail(item.item(), Error::geometry("no processor"), router));
         }
-        let control = super::ItemControl::new(router.rtc_offset()).member(member);
+        let control = super::ItemControl::new(router.rtc_offset()).in_mapped_source().member(member);
         self.action = Action::Child(item, ChildControl::Item(control));
         None
     }

@@ -171,8 +171,9 @@ describe('readJobLog', () => {
   it('keeps the first tail line when the ranged end starts on a line boundary', async () => {
     const { gh, client } = harness();
     const filler = `${'x'.repeat(1023)}\n`;
-    // The last TAIL_BYTES of the log begin exactly with the verdict line.
-    const end = `${VERDICT}\n${'y'.repeat(TAIL_BYTES - VERDICT.length - 2)}\n`;
+    // The last TAIL_BYTES begin with the verdict. ASCII punctuation keeps the
+    // byte offsets without stressing email redaction.
+    const end = `${VERDICT}\n${'#'.repeat(TAIL_BYTES - VERDICT.length - 2)}\n`;
     const big = `Error: first failure\n${filler.repeat(Math.ceil(MAX_READ_BYTES / 1024) + 64)}${end}`;
     gh.on('GET', `${API}/actions/jobs/5/logs`, { status: 302, headers: { location: BLOB } });
     gh.on('GET', '/logs/job-5.txt', (req) => {
@@ -180,7 +181,9 @@ describe('readJobLog', () => {
       return n ? { status: 206, body: big.slice(-Number(n[1])) } : { status: 200, body: big };
     });
     const r = await readJobLog(client, API, 5);
-    expect(r.ok && r.excerpt).toContain('exit code 137');
+    expect(gh.calls('GET', '/logs/job-5.txt').map((req) => req.headers.range))
+      .toEqual([undefined, `bytes=-${TAIL_BYTES + 1}`]);
+    expect(r.ok && r.excerpt).toContain(VERDICT);
   });
 
   it('a log past the read cap whose end cannot be read is a read failure, not an excerpt', async () => {

@@ -52,10 +52,41 @@ pub fn try_export_glb_from_meshes(
     emissive: bool,
     world_matrix: Option<&[f64]>,
 ) -> Result<(Vec<u8>, GltfStats), ExportError> {
+    try_export_glb_from_meshes_with_finishes(
+        positions, normals, indices, vertex_counts, index_counts, colors, origins,
+        express_ids, include_metadata, lit, emissive, world_matrix, None,
+    )
+}
+
+/// Export flat meshes with optional `[metallic, roughness]` pairs in mesh order.
+/// A non-finite component represents an unauthored value.
+#[allow(clippy::too_many_arguments)]
+pub fn try_export_glb_from_meshes_with_finishes(
+    positions: &[f32],
+    normals: &[f32],
+    indices: &[u32],
+    vertex_counts: &[u32],
+    index_counts: &[u32],
+    colors: &[f32],
+    origins: &[f64],
+    express_ids: &[u32],
+    include_metadata: bool,
+    lit: bool,
+    emissive: bool,
+    world_matrix: Option<&[f64]>,
+    finishes: Option<&[f32]>,
+) -> Result<(Vec<u8>, GltfStats), ExportError> {
     let frame = crate::frame::mesh_frame_from_world_matrix(world_matrix)?;
     // Sum the declared counts and check they fit the flattened buffers. `u64` sums so a
     // caller passing absurd counts can't overflow `usize` on wasm32 before the compare.
     let n = vertex_counts.len();
+    if let Some(values) = finishes {
+        if values.len() as u64 != n as u64 * 2 {
+            return Err(ExportError::MalformedMeshInput {
+                detail: format!("expected one finish pair per mesh ({n}), got {} values", values.len()),
+            });
+        }
+    }
     let vsum: u64 = vertex_counts.iter().map(|&c| c as u64).sum();
     let isum: u64 = index_counts.iter().take(n).map(|&c| c as u64).sum();
     if vsum * 3 > positions.len() as u64 {
@@ -109,7 +140,7 @@ pub fn try_export_glb_from_meshes(
     // infallible assembler's malformed-input `break` is unreachable and no mesh is dropped.
     let (glb, stats) = export_glb_from_meshes_in_frame(
         positions, normals, indices, vertex_counts, index_counts, colors, origins,
-        express_ids, include_metadata, lit, emissive, frame,
+        express_ids, include_metadata, lit, emissive, frame, finishes,
     );
     // Zero visible meshes (empty input, or every declared mesh failing `view_ok` —
     // e.g. a single-vertex/zero-index mesh) passes every count check above trivially
@@ -142,7 +173,7 @@ pub(crate) fn export_glb_from_meshes(
 ) -> (Vec<u8>, GltfStats) {
     export_glb_from_meshes_in_frame(
         positions, normals, indices, vertex_counts, index_counts, colors, origins,
-        express_ids, include_metadata, lit, emissive, MeshFrame::RawIfc,
+        express_ids, include_metadata, lit, emissive, MeshFrame::RawIfc, None,
     )
 }
 
@@ -174,6 +205,7 @@ pub(crate) fn export_glb_from_meshes_in_frame(
     lit: bool,
     emissive: bool,
     frame: MeshFrame,
+    finishes: Option<&[f32]>,
 ) -> (Vec<u8>, GltfStats) {
     // Gate every float BEFORE any of it is read: a non-finite coordinate has no
     // representation in glTF JSON (`serde_json` writes `null`, which is
@@ -228,6 +260,9 @@ pub(crate) fn export_glb_from_meshes_in_frame(
             // worker boundary (it is `#[serde(skip)]`), so this path is always flat.
             instance: None,
             appearance: None,
+            finish: finishes.and_then(|values| {
+                ifc_lite_processing::prepass::finish_from_wire([values[i * 2], values[i * 2 + 1]])
+            }),
         });
         vbase = vend;
         ibase = iend;

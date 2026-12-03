@@ -12,7 +12,7 @@ use ifc_lite_core::{AttributeValue, DecodedEntity, EntityDecoder, IfcType};
 /// Read an `IfcColourRgb` as linear `[r, g, b, 1.0]` (alpha is filled by the
 /// caller from the rendering's transparency). Missing components default to 0.8
 /// (mid-grey), matching the historical behaviour on both pipelines.
-fn read_colour_rgb(color_id: u32, decoder: &mut EntityDecoder) -> Option<[f32; 4]> {
+pub(super) fn read_colour_rgb(color_id: u32, decoder: &mut EntityDecoder) -> Option<[f32; 4]> {
     let color = decoder.decode_by_id(color_id).ok()?;
     if color.ifc_type != IfcType::IfcColourRgb {
         return None;
@@ -181,17 +181,21 @@ fn phong_exponent_to_roughness(exponent: f32) -> f32 {
     (2.0 / (exponent.max(0.0) + 2.0)).sqrt().clamp(0.0, 1.0)
 }
 
-/// `SpecularColour` (attr 6), a `SELECT(IfcColourRgb, IfcNormalisedRatioMeasure)`.
-enum SpecularColour {
+/// An authored `IfcColourOrFactor` SELECT, before interpreting its role in rendering.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ColourOrFactor {
     /// A scalar reflectance factor in `[0, 1]`.
     Factor(f32),
-    /// An authored tint (linear, unclamped — only the saturation and
-    /// luminance are read, so out-of-range components don't need clamping).
+    /// An authored RGB triple in the IFC colour space.
     Colour([f32; 3]),
 }
 
-fn read_specular_colour(rendering: &DecodedEntity, decoder: &mut EntityDecoder) -> Option<SpecularColour> {
-    if let Some(color_id) = rendering.get_ref(6) {
+pub(super) fn read_colour_or_factor(
+    rendering: &DecodedEntity,
+    slot: usize,
+    decoder: &mut EntityDecoder,
+) -> Option<ColourOrFactor> {
+    if let Some(color_id) = rendering.get_ref(slot) {
         let [r, g, b, _] = read_colour_rgb(color_id, decoder)?;
         // A non-finite component (a malformed or overflowed STEP real) is no
         // evidence: it would reach the tint test and the luminance fallback,
@@ -199,16 +203,16 @@ fn read_specular_colour(rendering: &DecodedEntity, decoder: &mut EntityDecoder) 
         return [r, g, b]
             .iter()
             .all(|c| c.is_finite())
-            .then_some(SpecularColour::Colour([r, g, b]));
+            .then_some(ColourOrFactor::Colour([r, g, b]));
     }
     rendering
-        .get_float(6)
+        .get_float(slot)
         .map(|f| f as f32)
         // Same non-finite guard as `read_specular_highlight`: `f32::clamp`
         // returns `NaN` unchanged rather than saturating it, so a malformed
         // factor would otherwise survive as `Factor(NaN)` (#5582 review).
         .filter(|f| f.is_finite())
-        .map(|f| SpecularColour::Factor(f.clamp(0.0, 1.0)))
+        .map(|f| ColourOrFactor::Factor(f.clamp(0.0, 1.0)))
 }
 
 /// `SpecularHighlight` (attr 7), a `SELECT(IfcSpecularExponent, IfcSpecularRoughness)`.
@@ -237,7 +241,9 @@ fn read_specular_highlight(rendering: &DecodedEntity) -> Option<(bool, f32)> {
 
 /// Resolve the metallic/roughness pair for one `IfcSurfaceStyleRendering`.
 ///
-/// - `metallic` is `1.0` when `ReflectanceMethod` names a conductor (`METAL`,
+/// - In IFC4.3's `PHYSICAL` method, a scalar `SpecularColour` is metalness
+///   and `IfcSpecularRoughness` is roughness. Either can be absent independently.
+/// - For other methods, `metallic` is `1.0` when `ReflectanceMethod` names a conductor (`METAL`,
 ///   `MIRROR`), or when `SpecularColour` is an authored tint rather than a
 ///   scalar factor; otherwise `None` (defer to the renderer's dielectric
 ///   default).
@@ -256,20 +262,30 @@ fn rendering_specular_material(
         return None;
     }
 
-    let reflectance_is_metal = rendering
-        .get(8)
-        .and_then(AttributeValue::as_enum)
-        .map(reflectance_method_is_metal)
-        .unwrap_or(false);
+    let method = rendering.get(8).and_then(AttributeValue::as_enum);
+    let specular_colour = read_colour_or_factor(rendering, 6, decoder);
+    let highlight = read_specular_highlight(rendering);
 
-    let specular_colour = read_specular_colour(rendering, decoder);
+    if method == Some("PHYSICAL") {
+        let metallic = match specular_colour {
+            Some(ColourOrFactor::Factor(value)) => Some(value),
+            _ => None,
+        };
+        let roughness = highlight
+            .filter(|(is_roughness, _)| *is_roughness)
+            .map(|(_, value)| value.clamp(0.0, 1.0));
+        let material = SpecularMaterial { metallic, roughness };
+        return (!material.is_empty()).then_some(material);
+    }
+
+    let reflectance_is_metal = method.is_some_and(reflectance_method_is_metal);
     let tinted_metal = matches!(
         specular_colour,
-        Some(SpecularColour::Colour(rgb)) if specular_colour_is_tinted(rgb)
+        Some(ColourOrFactor::Colour(rgb)) if specular_colour_is_tinted(rgb)
     );
     let metallic = (reflectance_is_metal || tinted_metal).then_some(1.0);
 
-    let highlight_roughness = read_specular_highlight(rendering).map(|(is_roughness, value)| {
+    let highlight_roughness = highlight.map(|(is_roughness, value)| {
         if is_roughness {
             // IfcSpecularRoughness (WR1: 0..=1) as authored — no floor here,
             // see the module doc above.
@@ -279,8 +295,8 @@ fn rendering_specular_material(
         }
     });
     let factor_roughness = match specular_colour {
-        Some(SpecularColour::Factor(f)) => Some((1.0 - f).clamp(0.0, 1.0)),
-        Some(SpecularColour::Colour([r, g, b])) => {
+        Some(ColourOrFactor::Factor(f)) => Some((1.0 - f).clamp(0.0, 1.0)),
+        Some(ColourOrFactor::Colour([r, g, b])) => {
             let luma = (0.2126 * r + 0.7152 * g + 0.0722 * b).clamp(0.0, 1.0);
             Some((1.0 - luma).clamp(0.0, 1.0))
         }

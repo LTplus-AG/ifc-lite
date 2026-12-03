@@ -288,9 +288,7 @@ pub(super) fn resolve_context_transform(
     // one inline, so it alone stays `identity()`.
     // Named fixed slots preserve the existing malformed-reference recovery;
     // this extraction does not add a typed accessor's debug owner assertion.
-    match shape_rep
-        .get_ref(slot::IfcRepresentation::CONTEXT_OF_ITEMS.index())
-    {
+    match shape_rep.get_ref(slot::IfcRepresentation::CONTEXT_OF_ITEMS.index()) {
         Some(context_ref) => match decoder.decode_by_id(context_ref) {
             Ok(context) if context.ifc_type == IfcType::IfcGeometricRepresentationContext => {
                 match context.get_ref(

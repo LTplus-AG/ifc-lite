@@ -2436,6 +2436,34 @@ The instruction growth is context classification and body-tier prediction in
 preprocess, and operand-style and swept-disk work in geometry. Tolerances are
 unchanged.
 
+## Native representation context reuse (#12309)
+
+Check the representation type before walking the structural member hierarchy.
+Ordinary body shapes then avoid both subtype checks, while mapped, edge, face
+and undefined structural shapes retain their routing. Native jobs reuse the
+context classification across fresh decoders through the model-scoped worker
+guard. The memo follows the exact bytes and index, and invalidation revokes
+that job's ability to return it. Reentrant workers use a temporary slot.
+Sparse reads retain their miss reporting.
+
+The matched Linux ARM64 instruction probe can show which work the change
+removes. The scheduled ceiling was recorded on hosted x86_64, where instruction
+mix and code generation differ. Qualify against that ceiling on x86_64 before
+treating this change as a repair of the scheduled lane.
+
+The shared-memo span check initially added work to ordinary record decoding,
+which exceeded FZK-Haus's lookup allowance. Using the existing span-check
+branch for both source bundles and shared memos restored the ordinary call
+path. A separate indexed-worker entry reduced duplicate index probes in
+geometry but moved enough decoder code to miss both fixture gates.
+
+The geometry-local win came from reusing the quantized vertex ID at repeated
+triangle corners during one open-edge count. Interning still follows first
+reference order and uses the same quantization grid. The count continues to
+include collapsed edges. This removed repeated rounding and hash lookups
+without changing the ordered mesh fingerprints. The combined candidate
+passed the unchanged FZK-Haus and ISSUE_129 instruction limits on Linux x86_64.
+
 ## Accepted eager viewer JS growth (#7759)
 
 The maintainer approved resetting only the eager viewer JS ceiling to the

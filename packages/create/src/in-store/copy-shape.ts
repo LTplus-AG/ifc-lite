@@ -12,6 +12,11 @@
  *     too, from its STEP text (`readFileRecord`), so the copy and its source
  *     can be edited apart.
  *
+ *   - `'records'` (#12378, an IFC2X3 target): what `'shared'` copies, plus the
+ *     file's IfcProductDefinitionShape and IfcRepresentation records. IFC2X3
+ *     limits a shape to one product (`ShapeOfProduct SET [1:1]`), so the copy
+ *     cannot name the source's; the geometry items stay shared references.
+ *
  * Either way the styles on the copied items are copied with them. With
  * `'own'`, representation contexts and a type's representation maps stay
  * shared references: they belong to the model, not to the one shape. A shape over
@@ -26,13 +31,17 @@ import { remapRefs, type LiveRead } from './copy-frame.js';
 import { asRef, refList } from './style-entity-reader.js';
 import { readFileRecord } from './step-record-attrs.js';
 
-export type CopyShape = 'shared' | 'own';
+export type CopyShape = 'shared' | 'own' | 'records';
 
 /** A shape bigger than this is not deep-copied (a pathological graph): the copy is refused. */
 export const MAX_CLONED_SHAPE_RECORDS = 50_000;
 
 /** Records a copied shape keeps naming rather than copying. */
 const SHARED_SHAPE_RECORDS = new Set(['IFCGEOMETRICREPRESENTATIONCONTEXT', 'IFCGEOMETRICREPRESENTATIONSUBCONTEXT', 'IFCREPRESENTATIONMAP']);
+
+/** The records `'records'` copies from the file: the shape and its representations (an IfcRepresentation sits in at most
+ * one shape, `OfProductRepresentation SET [0:1]`, so a style representation is copied too), never the items. */
+const SHAPE_WRAPPER_RECORDS = new Set(['IFCPRODUCTDEFINITIONSHAPE', 'IFCSHAPEREPRESENTATION', 'IFCTOPOLOGYREPRESENTATION', 'IFCSTYLEDREPRESENTATION', 'IFCREPRESENTATION']);
 
 export interface ShapeCopyContext {
   readonly store: IfcDataStore;
@@ -47,11 +56,16 @@ export function cloneShape(ctx: ShapeCopyContext, shapeId: number | null, mode: 
   const created = (id: number) => view.getNewEntity(id) !== null && !view.isDeleted(id);
   const records = new Map<number, { type: string; attributes: readonly unknown[] } | null>();
   const record = (id: number) => {
-    if (!records.has(id)) records.set(id, created(id) ? ctx.read(id) : mode === 'own' ? readFileRecord(ctx.store, view, id) : null);
+    if (!records.has(id)) records.set(id, created(id) ? ctx.read(id) : mode !== 'shared' ? readFileRecord(ctx.store, view, id) : null);
     return records.get(id)!;
   };
   // `'shared'` keeps copying exactly what it always has: the session's own records.
-  const copied = mode === 'shared' ? created : (id: number) => {
+  const fileType = (id: number) => {
+    // @raw-entity-enumeration-ok point lookup of one record's STEP type, so an item the copy keeps is never parsed
+    const ref = ctx.store.entityIndex.byId.get(id) ?? ctx.store.deferredEntityIndex?.get(id);
+    return (view.getEntityTypeMutation(id)?.newType ?? ref?.type ?? '').toUpperCase();
+  };
+  const copied = mode === 'shared' ? created : mode === 'records' ? (id: number) => created(id) || (!view.isDeleted(id) && SHAPE_WRAPPER_RECORDS.has(fileType(id))) : (id: number) => {
     const rec = record(id);
     if (!rec) throw new Error(`Cannot copy unreadable shape record #${id}`);
     return !SHARED_SHAPE_RECORDS.has(rec.type.toUpperCase());

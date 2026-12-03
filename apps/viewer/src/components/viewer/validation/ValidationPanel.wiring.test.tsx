@@ -387,7 +387,7 @@ describe('ValidationPanel wiring (#5138)', () => {
     assert.ok(recentButton, 'expected the corrupt entry to still be listed under Recent rule sets');
     click(recentButton!);
 
-    assert.match(ui.textContent ?? '', /could not be loaded/);
+    assert.match(ui.querySelector('[role="alert"]')?.textContent ?? '', /could not be loaded/);
     // Dropped from the cache — a second render doesn't offer it again.
     const rerendered = render(<ValidationPanel />);
     assert.strictEqual(

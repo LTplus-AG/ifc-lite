@@ -26,10 +26,10 @@ function buttonWithText(container: HTMLElement, text: string): HTMLButtonElement
     b.textContent?.trim() === text || [...b.querySelectorAll('span')].some((s) => s.textContent?.trim() === text));
 }
 
-function renderCard(loadFile: (file: File) => Promise<void>, supported = true) {
+function renderCard(loadFile: (file: File) => Promise<void>, supported = true, checking = false) {
   return render(
     <ViewportWelcomeCard
-      webgpu={{ supported, checking: false }}
+      webgpu={{ supported, checking }}
       onOpenClick={() => undefined}
       onStartBlank={() => undefined}
       recentFiles={[]}
@@ -83,6 +83,15 @@ describe('welcome card actions (#5840)', () => {
     assert.deepEqual(fetched, ['/samples/building-architecture.ifc']);
     assert.equal(loaded.length, 1, 'loadFile called once');
     assert.equal(loaded[0].name, 'building-architecture.ifc');
+  });
+
+  it('shows troubleshooting only once the WebGPU check has failed', () => {
+    const cliHelp = 'a[href="https://ifclite.dev/docs/guide/cli/"]';
+    const checking = renderCard(() => Promise.resolve(), false, true);
+    assert.ok(!checking.querySelector(cliHelp), 'a pending check must not direct users to CLI troubleshooting');
+    cleanup();
+    const unavailable = renderCard(() => Promise.resolve(), false);
+    assert.ok(unavailable.querySelector(cliHelp));
   });
 
   it('disables the demo action without WebGPU, like every other action', () => {

@@ -263,6 +263,14 @@ async function run(ctx) {
 
 The host never `await`s a long-running entry — async work runs inside the sandbox's microtask queue, and the runtime returns the Promise to the caller.
 
+### Reading element bounds
+
+A viewer command with `model.read` can use `await ctx.bim.model.bounds(entity)`
+to read an element's world-space axis-aligned box. Pass a query result or
+its `{ modelId, expressId }` reference. The `min` and `max` corners are
+`[x, y, z]` tuples in IFC Z-up metres, including workspace placement.
+The method returns `null` when the element's bounds are unavailable.
+
 ## Widgets
 
 Widgets are JSON descriptions of UI you contribute to a dock panel. The widget DSL has 16 node types — `Stack`, `Group`, `Text`, `Field`, `Button`, `Table`, `Chart`, `Markdown`, `Tabs`, `Separator`, `EmptyState`, `Spinner`, `ErrorBanner`, `EntityList`, `Tree`, `KeyValueGrid`.

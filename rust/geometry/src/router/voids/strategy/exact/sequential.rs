@@ -7,7 +7,7 @@
 use super::fallback_635::Fallback;
 use super::{CutContext, ExactState, Flow};
 use crate::router::voids::admission::{
-    aabb_engulfs, admit_cutter, cut_retains_triangles, min_opening_volume, ENGULF_TOLERANCE_F32,
+    aabb_engulfs, admit_cutter, cut_retains_triangles, min_opening_volume, CutterRejection, ENGULF_TOLERANCE_F32,
 };
 use crate::router::voids::geom::opening_engulfs_host_solid;
 use crate::router::voids::sweep::mesh_to_keep;
@@ -44,11 +44,15 @@ impl ExactState {
                 // This path compares in f32, the precision of the bounds.
                 let (result_min, result_max) = result.bounds();
                 let min_open_vol = min_opening_volume(execution.tessellation_quality) as f32;
-                let Some((open_min_f32, open_max_f32)) =
-                    admit_cutter(opening_mesh, (result_min, result_max), min_open_vol)
-                else {
-                    return Flow::Next;
-                };
+                let (open_min_f32, open_max_f32) =
+                    match admit_cutter(opening_mesh, (result_min, result_max), min_open_vol) {
+                        Ok(bounds) => bounds,
+                        Err(CutterRejection::Disjoint) => return Flow::Next,
+                        Err(CutterRejection::InvalidMesh | CutterRejection::BelowVolumeFloor) => {
+                            execution.record_incomplete_cut();
+                            return Flow::Next;
+                        }
+                    };
 
                 // ENGULFING-SOLID VOID: when this opening's real solid
                 // CONTAINS the whole host, the exact subtract no-ops on the

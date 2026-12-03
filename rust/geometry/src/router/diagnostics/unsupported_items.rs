@@ -171,6 +171,11 @@ impl GeometryRouter {
         self.record_unsupported_item(ifc_type);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn unsupported_item_count(&self) -> u64 {
+        self.unsupported.borrow().counts.values().sum()
+    }
+
     /// Drain the dropped-item counts gathered since the last call.
     ///
     /// Does NOT forget the sources already counted: the drain moves counts to

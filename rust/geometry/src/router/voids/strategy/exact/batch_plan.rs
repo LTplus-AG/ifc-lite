@@ -53,7 +53,7 @@ impl ExactState {
                     result.bounds(),
                     min_opening_volume(execution.tessellation_quality),
                 )
-                .is_none()
+                .is_err()
                 {
                     continue;
                 }

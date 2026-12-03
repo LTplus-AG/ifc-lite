@@ -112,6 +112,14 @@ impl std::ops::DerefMut for WorkerCacheGuard<'_, '_> {
 /// the two lists chunk for chunk.
 pub(super) fn run_chunk(jobs: &mut [EntityJob], ctx: &PassContext<'_>) -> (Vec<MeshData>, Vec<crate::element::StyleSource>) {
     use rayon::prelude::*;
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(cache) = &ctx.cut_cache {
+        return super::scheduling::cut_group_tasks(jobs, cache, |job| run_job(job, ctx))
+            .into_iter()
+            .flatten()
+            .map(|produced| (produced.mesh, produced.style))
+            .unzip();
+    }
     super::scheduling::element_tasks(jobs)
         .map(|job| run_job(job, ctx))
         .flatten_iter()
@@ -161,9 +169,10 @@ pub(super) fn run_job(job: &EntityJob, ctx: &PassContext<'_>) -> Vec<crate::elem
 
 /// The per-job router: a fresh one at the pass scale, armed with the model-wide
 /// caches (content dedup #1109, brep signatures, IfcMappedItem sources #1623)
-/// and, when enabled, the #1623 Phase 2 don't-bake plan.
+/// and, when enabled, the #1623 Phase 2 don't-bake plan and the cut cache.
 fn job_router(ctx: &PassContext<'_>) -> GeometryRouter {
-    crate::execution::build_router(
+    #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+    let mut router = crate::execution::build_router(
         RouterConfig {
             unit_scale: ctx.unit_scale,
             tessellation_quality: ctx.quality,
@@ -179,7 +188,15 @@ fn job_router(ctx: &PassContext<'_>) -> GeometryRouter {
         ctx.material_layers.clone(),
         ctx.instancing_plan.as_ref(),
         ctx.indexed_colour_split_ids.as_ref(),
-    )
+    );
+    // A job already inside a resource scope (stolen into another caller's, or
+    // in a stopped terminal domain) can be degraded by it: keep its cuts out of
+    // the shared cells (see `run_job`).
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(cache) = ctx.cut_cache.as_ref().filter(|_| !ifc_lite_geometry::resource::ambient_scope_active()) {
+        router.enable_cut_cache(cache.clone());
+    }
+    router
 }
 
 fn mesh_job(

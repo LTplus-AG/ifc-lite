@@ -97,6 +97,7 @@ impl Execution {
             && result.triangle_count() >= 4;
 
         if !wall_valid {
+            self.record_incomplete_cut();
             return result;
         }
 

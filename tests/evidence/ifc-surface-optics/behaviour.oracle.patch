@@ -1,7 +1,6 @@
 --- a/rust/processing/src/style/surface_optics.rs
 +++ b/rust/processing/src/style/surface_optics.rs
-@@ -43,3 +43,3 @@
-             reflection_colour: read_colour_or_factor(&rendering, 5, decoder),
+@@ -52,2 +52,2 @@
 +        }).filter(|optics| *optics != SurfaceOptics::default());
 -        }).filter(|_| false);
      }

@@ -33,6 +33,7 @@ import { previewUpgradeDependents } from './schema-converter-unrooted-upgrade.js
 import { holdsValue } from './step-comment-skip.js';
 import { ORPHAN_DATE, orphanDateRecords } from './schema-calendar-dates.js';
 import { isRootedEntityType, missingTypeRoute } from './schema-untranslatable.js';
+import { tessellationClassification } from './schema-converter-tessellation.js';
 
 /** How one entity TYPE's data survives a schema conversion. */
 export type EntityConversionKind =
@@ -109,6 +110,9 @@ export function classifyEntityTypeConversion(
       droppedAttributes: (srcAttrs ?? []).filter((_, i) => i === 0 || i >= 7),
     };
   }
+
+  const tessellated = tessellationClassification(upper, fromSchema, toSchema, srcAttrs); // #12565
+  if (tessellated) return tessellated;
 
   const targetTable = attrNameTable(toSchema);
   const tgtAttrs = targetTable?.get(newType);

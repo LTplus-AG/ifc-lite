@@ -139,6 +139,7 @@ export function writeSourceEntityLines(
   // Export original entities from source buffer, SKIPPING modified property sets
   if (!options.deltaOnly && ctx.dataStore.source) {
     const source = ctx.dataStore.source;
+    if (pass.converting) pass.enums.tessellation.ids = ctx.propertySetContext().allocateExpressId;
     // Structural conversion adds records: load configurations, 'Causes' relationships, property sets.
     if (pass.converting) pass.enums.structural.ids = ctx.propertySetContext().allocateExpressId;
 
@@ -350,6 +351,7 @@ export function writeSourceEntityLines(
         pass.entities.push(nextEntityText);
       }
     }
+    pass.entities.push(...pass.enums.tessellation.added());
     // IFC2X3 requires an OwnerHistory on the rooted records added there.
     pass.entities.push(...pass.enums.structural.added().map((line) => (pass.schema === 'IFC2X3' ? pass.slotFill.apply(line) : line)));
   }

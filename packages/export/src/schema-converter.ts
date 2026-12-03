@@ -32,6 +32,7 @@ import { isStrictAttrPrefix, replacedSlot } from './schema-converter-renames.js'
 import { carryUserDefinedLabel } from './schema-converter-userdefined-label.js';
 import { attrMapFor, DELETED_SUBTYPES, remapByAttrMap, upgradeCountsSlots, upgradeRename } from './schema-converter-attr-maps.js';
 import { retypeInPlace } from './schema-converter-retyped.js';
+import { tessellationRecord } from './schema-converter-tessellation.js';
 export { computeWithheldRefIds } from './schema-untranslatable.js';
 export type IfcSchemaVersion = 'IFC2X3' | 'IFC4' | 'IFC4X3' | 'IFC5';
 // ─── IFC2X3 → IFC4 type renames ────────────────────────────────────────────
@@ -288,6 +289,9 @@ export function convertStepLine(
 ): string | null {
   if (fromSchema === toSchema) return line;
   if ((enums?.boundaries ?? new SpaceBoundaryElements()).apply(line, fromSchema, toSchema) === null) return null; // an IfcRelSpaceBoundary IFC4 cannot take without its element
+  const tessellated = enums?.tessellation.armed ? tessellationRecord(enums.tessellation, line) : undefined; // #12565
+  if (tessellated !== undefined && tessellated.done) return tessellated.line === null ? null : (slots ?? new Ifc2x3SlotFill()).apply(tessellated.line, maxReferenceId);
+  if (tessellated !== undefined) line = tessellated.line!;
   const kept = (enums?.materials ?? new MaterialReferents()).apply(line, fromSchema, toSchema); // #10763: null when Material names no one IfcMaterial
   let converted = kept === null ? null : retypeInPlace(convertRecord(kept, fromSchema, toSchema, random, withheldRefIds, fromSchema === 'IFC2X3' && toSchema === 'IFC4' ? enums?.structural.axes.axis(kept) : undefined, enums, maxReferenceId), fromSchema, toSchema);
   converted = carryUserDefinedLabel(line, converted, fromSchema, toSchema, maxReferenceId); // #10824

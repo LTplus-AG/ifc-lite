@@ -228,6 +228,13 @@ pub fn convert_step_line(
     if cfrom == cto {
         return Ok(line.to_string());
     }
+    // #12565: a tessellated face set, a resource it consumed, or the representation naming it.
+    let retyped;
+    let line = match checks.as_deref().and_then(|c| c.tessellation.apply(express_id, line)) {
+        Some(crate::schema_tessellation::Applied::Done(done)) => return Ok(done),
+        Some(crate::schema_tessellation::Applied::Retyped(text)) => { retyped = text; retyped.as_str() }
+        None => line,
+    };
     if !(match checks.as_deref_mut() { Some(c) => c.boundaries.apply(express_id, line, cfrom, cto, &mut c.attribute_values_dropped), None => crate::schema_space_boundary::SpaceBoundaryElements::default().apply(express_id, line, cfrom, cto, &mut 0) }) { return Ok(String::new()); }
     let Some(line) = (match checks.as_deref_mut() { Some(c) => c.materials.apply(express_id, line, cfrom, &mut c.attribute_values_dropped), None => crate::schema_material_referent::MaterialReferents::for_target(cto).apply(express_id, line, cfrom, &mut 0) }) else { return Ok(String::new()) };
     let mut converted = convert_record(&line, cfrom, cto, express_id, checks.as_deref_mut())?;

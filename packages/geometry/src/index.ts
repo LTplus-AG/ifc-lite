@@ -1138,6 +1138,7 @@ export class GeometryProcessor {
     return this.bridge.diagnoseGeometry(buffer);
   }
 
+  /** Read the hosted door graph or a route in its known connections as JSON. Requires the WASM bridge. */
   doorTopology(buffer: Uint8Array, from?: number, to?: number): string {
     if (this.isNative) throw new Error('Door topology requires the WASM bridge.');
     if (!this.bridge?.isInitialized()) throw new Error('IFC-Lite not initialized. Call init() first.');

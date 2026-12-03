@@ -614,6 +614,5 @@ door count. The result carries spaces in visit order and one door ID for
 each transition. `no_known_route` reflects the available evidence and may
 include gaps in the model. The `work_limit_reached` flag on that result is
 true when the triangle budget stopped analysis of any door. This API handles
-hosted doors and closed space
-bodies within one STEP model. Run analyses of large files in a worker when
-calling from a browser UI.
+hosted doors and closed space bodies within one STEP model. Run analyses of
+large files in a worker when calling from a browser UI.

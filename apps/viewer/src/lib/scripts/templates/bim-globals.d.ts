@@ -1325,6 +1325,8 @@ declare const bim: {
     active(): BimModelInfo | null;
     /** Get active model ID */
     activeId(): string | null;
+    /** Get an element’s world-space axis-aligned bounds in IFC Z-up metres, or null when unavailable. */
+    bounds(entity: BimEntity | BimEntity["ref"]): Promise<{ min: [number, number, number]; max: [number, number, number] } | null>;
     /** Load IFC content into the 3D viewer for preview */
     loadIfc(content: string, filename: string): void;
   };

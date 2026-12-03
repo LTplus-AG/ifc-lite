@@ -35,6 +35,7 @@ export function useAgentModelLoader(
       }
       return addModel(file, { onError });
     },
-    loadStack: loadFederatedIfcx,
+    // viewer_open_model reads a stack's result from onError and the models it lists, not the outcome.
+    loadStack: async (files, beforePrimaryReset, onError) => { await loadFederatedIfcx(files, beforePrimaryReset, onError); },
   }), [loadFile, addModel, loadFederatedIfcx]);
 }

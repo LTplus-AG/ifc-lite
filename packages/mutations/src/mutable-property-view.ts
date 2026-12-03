@@ -10,7 +10,7 @@ import { runSparseAtomic } from './sparse-atomic.js';
 import { readEntitySnapshot } from './entity-read-barrier.js';
 import { registerCooperativeOverlay } from './cooperative-overlay-access.js';
 import { PropertyValueType, QuantityType, type PropertyTable, type PropertySet, type Property, type QuantitySet, type Quantity } from '@ifc-lite/data';
-import { normalizeExtractedSets, predefinedSetRefusal } from './base-property-sets.js';
+import { editableOwner, normalizeExtractedSets, predefinedSetRefusal } from './base-property-sets.js';
 import { quantityHistoryBefore } from './quantity-history-before.js';
 import { computeSetClaims, mutatedMembersForInstance } from './same-name-set-claims.js';
 import { encodeNonFiniteNumbers, decodeNonFiniteNumbers } from './nonfinite-json.js';
@@ -319,14 +319,9 @@ export class MutablePropertyView extends MutableOverlayState {
     // pset (an entity can carry two, e.g. type + occurrence), not just the
     // first -- see findQuantityInBaseSets's doc for why this doesn't import
     // @ifc-lite/query's version.
-    const basePsets = this.getBasePropertiesForEntity(entityId);
-    for (const pset of basePsets) {
-      if (pset.name !== psetName) continue;
-      const prop = pset.properties.find(p => p.name === propName);
-      if (prop) return prop.value;
-    }
-
-    return null;
+    // An ordinary set wins over a predefined one of the same name, as the edit path resolves it.
+    const owner = editableOwner(this.getBasePropertiesForEntity(entityId).filter(pset => pset.name === psetName), propName);
+    return owner?.properties.find(p => p.name === propName)?.value ?? null;
   }
 
   /** Throws when the edit would land in a predefined set; see `predefinedSetRefusal`. */
@@ -479,7 +474,7 @@ export class MutablePropertyView extends MutableOverlayState {
     const key = propertyKey(entityId, psetName, propName);
     const oldValue = this.getPropertyValue(entityId, psetName, propName);
     // The row's types, from any set of that name, so an undo restores it as it was rather than as text (a replay records no undo).
-    const row = skipHistory ? undefined : this.getForEntity(entityId).flatMap(set => set.name === psetName ? set.properties : []).find(prop => prop.name === propName);
+    const row = skipHistory ? undefined : editableOwner(this.getForEntity(entityId).filter(set => set.name === psetName), propName)?.properties.find(prop => prop.name === propName);
 
     // A property can legitimately exist with a null value — an unset Boolean
     // added from bSDD lives in `newPsets` with value=null (issue #1107). So

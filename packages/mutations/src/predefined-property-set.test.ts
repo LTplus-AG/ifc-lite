@@ -87,4 +87,27 @@ describe('predefined property sets are read-only on the mutable view (#12375)', 
     expect(predefined.properties[0].value).toBe(100);
     expect(ordinary.properties[0].value).toBe(60);
   });
+
+  it('records the ordinary value, not the predefined one, for undo of a same-named edit and delete (#12375)', () => {
+    const view = new MutablePropertyView(null, 'm');
+    view.setOnDemandExtractor(() => [
+      { name: 'Twin', globalId: 'g1', predefined: true, properties: [{ name: 'LiningDepth', type: PropertyValueType.Real, value: 100 }] },
+      { name: 'Twin', globalId: 'g2', properties: [{ name: 'LiningDepth', type: PropertyValueType.Real, value: 50 }] },
+    ]);
+    expect(view.getPropertyValue(60, 'Twin', 'LiningDepth')).toBe(50);
+    const set = view.setProperty(60, 'Twin', 'LiningDepth', 60, PropertyValueType.Real);
+    expect(set.oldValue).toBe(50);
+    const del = view.deleteProperty(60, 'Twin', 'LiningDepth');
+    expect(del?.oldValue).toBe(60);
+    expect(view.getForEntity(60).find(s => s.predefined)?.properties[0].value).toBe(100);
+  });
+
+  it('a predefined-only property still reads its own value', () => {
+    const view = new MutablePropertyView(null, 'm');
+    view.setOnDemandExtractor(() => [
+      { name: 'Twin', globalId: 'g1', predefined: true, properties: [{ name: 'LiningDepth', type: PropertyValueType.Real, value: 100 }] },
+      { name: 'Twin', globalId: 'g2', properties: [{ name: 'Other', type: PropertyValueType.Real, value: 5 }] },
+    ]);
+    expect(view.getPropertyValue(60, 'Twin', 'LiningDepth')).toBe(100);
+  });
 });

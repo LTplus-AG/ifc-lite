@@ -44,7 +44,17 @@ export function predefinedSetRefusal(sets: readonly PropertySet[], psetName: str
   const named = sets.filter(set => set.name === psetName);
   const owner = propName === undefined
     ? named.find(set => set.predefined)
-    : [named.find(set => !set.predefined && set.properties.some(prop => prop.name === propName))
-        ?? named.find(set => set.properties.some(prop => prop.name === propName)) ?? named[0]].find(set => set?.predefined);
+    : [editableOwner(named, propName) ?? named[0]].find(set => set?.predefined);
   return owner ? `Cannot ${action} "${psetName}": it is a predefined property set (its values are attributes of the IFC record), which is read-only.` : null;
+}
+
+/**
+ * The instance of one set name that owns `propName`: an ordinary set before a
+ * predefined one, as `getForEntity` claims it. The edit refusal, the value an
+ * edit records for undo and the row a delete restores all resolve it here, so
+ * they cannot disagree about which same-named set an edit lands in.
+ */
+export function editableOwner(named: readonly PropertySet[], propName: string): PropertySet | undefined {
+  const has = (set: PropertySet) => set.properties.some(prop => prop.name === propName);
+  return named.find(set => !set.predefined && has(set)) ?? named.find(has);
 }

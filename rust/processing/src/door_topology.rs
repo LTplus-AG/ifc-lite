@@ -151,10 +151,12 @@ pub(crate) fn analyze_topology(
         doors,
         unavailable_spaces,
     };
+    let unavailable = crate::spatial_topology::unavailable_regions(&doors.unavailable_spaces, &meshes);
     let evidence = crate::spatial_topology::analyze_products(
         inputs.products,
         &meshes,
         &rooms,
+        unavailable.as_deref(),
         &mut triangle_budget,
     );
     // A door that stopped at the work limit also makes the graph partial,

@@ -639,6 +639,9 @@ rising section that starts near the bottom of the body and ends near its top.
 The section can include individual risers. Abrupt jumps or a section that
 only follows the upper flight of a switchback leave the endpoints unresolved.
 Each candidate axis's section uses one unit of the work budget per triangle.
+A stair or ramp within half a metre of a space without a closed body has no
+endpoints, because a landing could belong to that space. A space with no
+geometry at all has no known location, so it withholds every stair and ramp.
 An unresolved endpoint is returned as `null`.
 
 `findSpatialTopologyRoute(bytes, from, to)` returns a minimum-connector route

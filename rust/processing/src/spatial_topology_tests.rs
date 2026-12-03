@@ -206,12 +206,12 @@ fn stair_section_exhaustion_marks_product_evidence_partial() {
     let meshes = BTreeMap::from([(20, vec![stair])]);
     let products = BTreeMap::from([(20, ProductKind::Circulation(CirculationKind::Stair))]);
     for mut budget in [0, triangles, 2 * triangles - 1] {
-        let evidence = analyze_products(products.clone(), &meshes, &[], &mut budget);
+        let evidence = analyze_products(products.clone(), &meshes, &[], Some(&[]), &mut budget);
         assert!(evidence.work_limit_reached);
         assert!(evidence.circulation.is_empty());
     }
     let mut budget = 2 * triangles;
-    let evidence = analyze_products(products, &meshes, &[], &mut budget);
+    let evidence = analyze_products(products, &meshes, &[], Some(&[]), &mut budget);
     assert!(!evidence.work_limit_reached);
     assert_eq!(evidence.circulation.len(), 1);
     assert_eq!(budget, 0);
@@ -264,4 +264,61 @@ fn switchback_body_has_no_straight_run() {
     ];
     let result = circulation(20, CirculationKind::Stair, &body, &rooms, &mut 10_000).unwrap();
     assert_eq!([result.lower_space, result.upper_space], [None, None]);
+}
+
+// Discussion #12430. An unavailable space only withholds the stairs and ramps
+// whose landings could reach it.
+#[test]
+fn unrelated_unavailable_space_keeps_a_vertical_link_12430() {
+    let low = block([-2., 0., 0.], [0., 2., 2.]);
+    let high = block([4., 0., 2.], [6., 2., 4.]);
+    let rooms = [
+        (1, SpaceVolume::new(&low).unwrap()),
+        (2, SpaceVolume::new(&high).unwrap()),
+    ];
+    let flight = slope([0., 0.25, -0.2], [4., 1.75, 0.], 2.);
+    let mut open_far = block([20., 20., 0.], [24., 24., 3.]);
+    open_far.indices.truncate(30);
+    let mut open_at_landing = block([4., 0., 2.], [6., 2., 4.]);
+    open_at_landing.indices.truncate(30);
+    let ends = |space: Option<Mesh>| {
+        let mut meshes = BTreeMap::from([(20, vec![flight.clone()])]);
+        if let Some(space) = space {
+            meshes.insert(3, vec![space]);
+        }
+        let unavailable = unavailable_regions(&[3], &meshes);
+        let evidence = analyze_products(
+            BTreeMap::from([(20, ProductKind::Circulation(CirculationKind::Stair))]),
+            &meshes,
+            &rooms,
+            unavailable.as_deref(),
+            &mut 10_000,
+        );
+        let row = &evidence.circulation[0];
+        [row.lower_space, row.upper_space]
+    };
+    assert_eq!(ends(Some(open_far)), [Some(1), Some(2)]);
+    assert_eq!(ends(Some(open_at_landing)), [None, None]);
+    assert_eq!(ends(None), [None, None]);
+
+    let graph = SpatialTopology {
+        doors: DoorTopology {
+            spaces: vec![1, 2, 3],
+            doors: vec![],
+            unavailable_spaces: vec![3],
+        },
+        occupancy: vec![],
+        shared_walls: vec![],
+        circulation: vec![Circulation {
+            element: 20,
+            kind: CirculationKind::Stair,
+            lower_space: Some(1),
+            upper_space: Some(2),
+        }],
+        work_limit_reached: false,
+    };
+    assert_eq!(
+        serde_json::to_value(graph.route(1, 2)).unwrap()["connectors"],
+        serde_json::json!([20])
+    );
 }

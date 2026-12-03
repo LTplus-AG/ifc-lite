@@ -98,10 +98,64 @@ pub(crate) struct ProductEvidence {
 
 type Rooms<'a> = [(u32, SpaceVolume<'a>)];
 
+/// World bounds of space bodies that cannot classify points.
+pub(crate) type Region = [[f64; 3]; 2];
+
+/// Slack around a stair or ramp body that covers its landing probes, which
+/// sit just past the run ends and a quarter metre above them.
+const CIRCULATION_PROBE_REACH_M: f64 = 0.5;
+
+/// The bounds of each unavailable space, or `None` when one of them has no
+/// geometry at all, so its location is unknown.
+pub(crate) fn unavailable_regions(
+    spaces: &[u32],
+    meshes: &BTreeMap<u32, Vec<Mesh>>,
+) -> Option<Vec<Region>> {
+    spaces
+        .iter()
+        .map(|id| world_bounds(meshes.get(id).map(Vec::as_slice).unwrap_or_default()))
+        .collect()
+}
+
+fn world_bounds(parts: &[Mesh]) -> Option<Region> {
+    let mut bounds = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
+    for mesh in parts {
+        for xyz in mesh.positions.chunks_exact(3) {
+            for axis in 0..3 {
+                let value = f64::from(xyz[axis]) + mesh.origin[axis];
+                if value.is_finite() {
+                    bounds[0][axis] = bounds[0][axis].min(value);
+                    bounds[1][axis] = bounds[1][axis].max(value);
+                }
+            }
+        }
+    }
+    (0..3).all(|axis| bounds[0][axis] <= bounds[1][axis]).then_some(bounds)
+}
+
+/// A landing next to an unavailable space could belong to it, so the stair
+/// or ramp keeps no endpoints there. Unrelated unavailable spaces elsewhere
+/// do not affect it; one with unknown location affects every run.
+fn near_unavailable(parts: &[Mesh], unavailable: Option<&[Region]>) -> bool {
+    let Some(regions) = unavailable else {
+        return true;
+    };
+    let Some([low, high]) = world_bounds(parts) else {
+        return !regions.is_empty();
+    };
+    regions.iter().any(|[a, b]| {
+        (0..3).all(|axis| {
+            low[axis] - CIRCULATION_PROBE_REACH_M <= b[axis]
+                && a[axis] <= high[axis] + CIRCULATION_PROBE_REACH_M
+        })
+    })
+}
+
 pub(crate) fn analyze_products(
     products: BTreeMap<u32, ProductKind>,
     meshes: &BTreeMap<u32, Vec<Mesh>>,
     rooms: &Rooms<'_>,
+    unavailable: Option<&[Region]>,
     budget: &mut usize,
 ) -> ProductEvidence {
     let mut result = ProductEvidence::default();
@@ -125,9 +179,12 @@ pub(crate) fn analyze_products(
             ProductKind::Wall => {
                 shared_wall(id, parts, rooms, budget).map(|row| result.shared_walls.extend(row))
             }
-            ProductKind::Circulation(kind) => {
-                circulation(id, kind, parts, rooms, budget).map(|row| result.circulation.push(row))
-            }
+            ProductKind::Circulation(kind) => circulation(id, kind, parts, rooms, budget).map(|mut row| {
+                if near_unavailable(parts, unavailable) {
+                    [row.lower_space, row.upper_space] = [None, None];
+                }
+                result.circulation.push(row)
+            }),
         };
         if evidence == Err(PortalRefusal::WorkLimit) {
             result.work_limit_reached = true;
@@ -282,8 +339,7 @@ impl SpatialTopology {
         let vertical = self.circulation.iter().filter_map(|row| {
             let lower = row.lower_space?;
             let upper = row.upper_space?;
-            (lower != upper && self.doors.unavailable_spaces.is_empty())
-                .then_some((row.element, [lower, upper]))
+            (lower != upper).then_some((row.element, [lower, upper]))
         });
         shortest_path(from, to, self.doors.connections().chain(vertical)).map_or(
             SpatialRoute::Unresolved(TopologyRoute::NoKnownRoute {

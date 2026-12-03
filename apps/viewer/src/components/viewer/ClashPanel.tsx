@@ -47,6 +47,7 @@ import { ClashGroupHeaderWithActions } from '@/components/viewer/ClashGroupHeade
 import { ClashQualityGates } from './ClashQualityGates';
 import { ClashResultSummary, type ClashResultView } from '@/components/viewer/ClashResultSummary';
 import { ClashResultState } from '@/components/viewer/clash/ClashResultState';
+import { ClashHostRules } from '@/components/viewer/clash/ClashHostRules';
 import { ResultAction, SelectionSummary } from '@/components/viewer/result/ResultAction';
 import { SelectAllControl } from '@/components/viewer/result/SelectAllControl';
 import {createNativeClashTopic,describeNativeClash as describeClash} from '@/lib/clash/clash-native-topic';
@@ -83,6 +84,8 @@ const SEVERITY: Record<ClashSeverity, { labelKey: TranslationKey; color: string 
   critical: { labelKey: 'clashPanel.severity.critical', color: '#f7768e' }, major: { labelKey: 'clashPanel.severity.major', color: '#ff9e64' },
   minor: { labelKey: 'clashPanel.severity.minor', color: '#e0af68' }, info: { labelKey: 'clashPanel.severity.info', color: '#7aa2f7' },
 };
+
+const SEVERITY_COLOR = Object.fromEntries(SEVERITY_ORDER.map((s) => [s, SEVERITY[s].color])) as Record<ClashSeverity, string>;
 
 const SORT_LABEL_KEY: Record<ClashSortBy, TranslationKey> = {
   severity: 'clashPanel.sort.severity', depth: 'clashPanel.sort.depth', distance: 'clashPanel.sort.distance',
@@ -251,6 +254,8 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
     groupBy,
     selectedId,
     presets,
+    hostRules,
+    setHostRuleEnabled,
     modelCount,
     statusFilter,
     reviewOf, displayReviewOf,
@@ -263,6 +268,7 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
     setGroupBy,
     runAll,
     runMatrix,
+    runHostRules,
     runPreset,
     runDuplicates,
     cancelRun,
@@ -641,7 +647,7 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
   );
 
   const lastRun = runRequestOf(result);
-  const rerunLast = (): void => { void rerunClashRequest(lastRun, { runAll, runMatrix, runPreset, runDuplicates }); };
+  const rerunLast = (): void => { void rerunClashRequest(lastRun, { runAll, runMatrix, runHostRules, runPreset, runDuplicates }); };
   const progressState = running && progress
     ? progress.total > 0
       ? {
@@ -710,6 +716,16 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
 
         {controlsOpen && (
           <>
+            {hostRules && (
+              <ClashHostRules
+                rules={hostRules}
+                severityColor={SEVERITY_COLOR}
+                disabled={running || shapeOnly}
+                disabledReason={shapeOnlyReason}
+                onToggle={setHostRuleEnabled}
+                onRun={() => { void runHostRules(); }}
+              />
+            )}
             <div className="flex flex-wrap items-center gap-2">
               <div className="inline-flex rounded-md border border-border overflow-hidden text-xs shrink-0">
                 {(['hard', 'clearance'] as const).map((m) => (

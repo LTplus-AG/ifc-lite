@@ -27,6 +27,8 @@ export function useClash() {
   const clearance = useViewerStore((s) => s.clashClearance);
   const groupBy = useViewerStore((s) => s.clashGroupBy);
   const clashPresets = useViewerStore((s) => s.clashPresets);
+  const hostRules = useViewerStore((s) => s.clashHostRules);
+  const setHostRuleEnabled = useViewerStore((s) => s.setClashHostRuleEnabled);
   const selectedId = useViewerStore((s) => s.clashSelectedId);
   const panelVisible = useViewerStore((s) => s.clashPanelVisible);
   const reviews = useViewerStore((s) => s.clashReviews);
@@ -52,6 +54,7 @@ export function useClash() {
     run,
     runAll,
     runMatrix,
+    runHostRules,
     runPreset,
     runDuplicates,
     focusClash,
@@ -126,6 +129,8 @@ export function useClash() {
     setExclusionEnabled,
     clearExclusions,
     presets: clashPresets.filter((p) => p.enabled),
+    hostRules,
+    setHostRuleEnabled,
     setMode,
     setTolerance,
     setClearance,
@@ -139,6 +144,7 @@ export function useClash() {
     run,
     runAll,
     runMatrix,
+    runHostRules,
     runPreset,
     runDuplicates,
     cancelRun,

@@ -23,6 +23,7 @@ import { federationIsCurrent } from '@/lib/federation/federation-identity';
 import { definedModelTagIdsOf, evaluatorModelsFromState } from '@/lib/model-tags/evaluator-models';
 import { captureModelTagInputs, rememberModelTagInputs, type ClashModelTagInputs } from '@/lib/clash/model-tag-inputs';
 import { allElementsRule, rememberRunRequest, type ClashRunRequest } from '@/lib/clash/run-request';
+import { hostClashRulesToEngine, hostRuleMemberships } from '@/lib/clash/host-rules';
 import { posthog } from '@/lib/analytics';
 import { notifyClashRunComplete, type ClashRunHostContext } from '@/lib/clash/host-run-publish';
 import { errorCaptureProps } from '@/lib/load-errors';
@@ -32,6 +33,7 @@ import { nextFrameOrTimeout } from '@/utils/frameWait';
 const CLASH_NO_GEOMETRY = 'No model geometry is loaded. Load an IFC model first.';
 const CLASH_ALL_RULES_DISABLED = 'All rules are disabled — enable at least one in Clash settings (⚙).';
 const CLASH_RULE_GONE = 'That rule no longer exists — pick a rule to run, or restore it in Clash settings (⚙).';
+const CLASH_NO_HOST_RULES = 'No project rule is selected — select at least one to run.';
 interface RunRefs {
   runEpochRef: { current: number };
   runAbortRef: { current: AbortController | null };
@@ -74,11 +76,12 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
     return published;
   };
   const run = async (
-    rules: ClashRule[],
+    /** The rules, or how to build them from the gathered elements (explicit members). */
+    rulesOrBuild: ClashRule[] | ((elements: ClashElement[]) => ClashRule[]),
     tagInputs: ClashModelTagInputs | null = null,
     request: ClashRunRequest | null = null,
     prepared?: ReturnType<typeof beginAbortableRun>,
-    presets: readonly ClashPreset[] = [],
+    presets: ClashRunHostContext['presets'] = [],
   ): Promise<void> => {
     const {
       runEpoch: myEpoch,
@@ -102,6 +105,7 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
         return;
       }
       elementsByIdentity.current = new Map(elements.map((e) => [elementIdentity(e), e]));
+      const rules = typeof rulesOrBuild === 'function' ? rulesOrBuild(elements) : rulesOrBuild;
       const engine = createClashEngine({ backend: 'ts' });
       const res = await engine.run(elements, rules, {
         exclusions,
@@ -171,6 +175,16 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
     }
     return runPresets(enabled, { kind: 'matrix' });
   };
+  /** The host's rules (a round's matrix) the user has selected, each with its own tolerance and slots. */
+  const runHostRules = (): Promise<void> => {
+    const selected = useViewerStore.getState().clashHostRules?.rules.filter((rule) => rule.enabled) ?? [];
+    if (selected.length === 0) {
+      useViewerStore.getState().setClashError(CLASH_NO_HOST_RULES, 'unavailable');
+      return Promise.resolve();
+    }
+    const frozen = structuredClone(selected);
+    return run((elements) => hostClashRulesToEngine(frozen, elements), null, { kind: 'host' }, undefined, hostRuleMemberships(frozen));
+  };
   const runAll = (): Promise<void> => {
     const state = useViewerStore.getState();
     return run([allElementsRule(state.clashMode, state.clashClearance, state.clashReportTouch)], null, { kind: 'all' });
@@ -227,5 +241,5 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
       }
     }
   };
-  return { run, runAll, runMatrix, runPreset, runDuplicates };
+  return { run, runAll, runMatrix, runHostRules, runPreset, runDuplicates };
 }

@@ -304,6 +304,14 @@ END-ISO",
 }
 
 #[test]
+fn a_cutter_centered_on_the_near_host_face_still_connects_12430() {
+    let model = TWO_ROOMS.replace("(0.,0.100)", "(0.,0.)").replace("1.,0.200", "1.,0.400");
+    let graph = analyze_door_topology(model.as_bytes(), 100_000);
+    assert_eq!(graph.doors[0].spaces, Some([36, 46]));
+    assert!(graph.doors[0].routing_eligible);
+}
+
+#[test]
 fn non_spatial_and_dangling_boundaries_do_not_veto_routes_12430() {
     let model = TWO_ROOMS.replace(
         "ENDSEC;\nEND-ISO",

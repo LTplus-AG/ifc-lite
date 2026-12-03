@@ -19,7 +19,7 @@ pub(super) fn aperture_faces(
     let along_limit = portal.width / 2.0 + SPATIAL_PROBE_JAMB_MARGIN_M;
     let across_limit = portal.depth / 2.0 + SPATIAL_PROBE_SURFACE_EPS_M;
     let height_limit = portal.height / 2.0 + SPATIAL_PROBE_SURFACE_EPS_M;
-    let (mut low, mut high) = (0.0_f64, 0.0_f64);
+    let (mut low, mut high) = (f64::INFINITY, f64::NEG_INFINITY);
     for mesh in host {
         if mesh.indices.is_empty()
             || !mesh.indices.len().is_multiple_of(3)
@@ -37,13 +37,21 @@ pub(super) fn aperture_faces(
             let [dx, dy, dz] = std::array::from_fn(|i| f64::from(point[i]) + offset[i]);
             let along = x * dx + y * dy;
             let across = x * dy - y * dx;
-            if along.abs() <= along_limit && across.abs() <= across_limit && dz.abs() <= height_limit {
+            if along.abs() <= along_limit
+                && across.abs() <= across_limit
+                && dz.abs() <= height_limit
+            {
                 low = low.min(across);
                 high = high.max(across);
             }
         }
     }
-    if low < 0.0 && high > 0.0 {
+    // An opening can straddle a host face (as in the Archicad fixture).
+    // A face at the centre plane still bounds the aperture on that side.
+    if low <= SPATIAL_PROBE_SURFACE_EPS_M
+        && high >= -SPATIAL_PROBE_SURFACE_EPS_M
+        && high - low > SPATIAL_PROBE_SURFACE_EPS_M
+    {
         Ok([low, high])
     } else {
         Err(PortalRefusal::UnavailableHostGeometry)

@@ -9,13 +9,14 @@
  * Target: about 3 minutes.
  */
 
+import { resolve } from '@/i18n/registry';
 import { activityAnchor, TOUR_ANCHORS } from '../anchors';
 import { EVENT_FILE_DOWNLOADED } from '../events';
 import type { TourDefinition } from '../types';
 
 export const BCF_TOUR: TourDefinition = {
   id: 'bcf',
-  title: 'Raise topics with BCF',
+  get title() { return resolve('tours.title.bcf'); },
   description: 'Flag a problem, capture viewpoints, and export a .bcf your whole team can open.',
   minutes: 3,
   version: 1,

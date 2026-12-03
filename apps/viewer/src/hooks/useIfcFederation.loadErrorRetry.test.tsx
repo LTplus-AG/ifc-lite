@@ -119,4 +119,12 @@ describe('federated load-error retry (#5851 review, BLOCKER)', () => {
     assert.equal(staleRetryCalls, 0);
     assert.equal(loadFileCalls, 0, 'no base model: nothing was loaded');
   });
+
+  it('#12402 suppresses Retry when the publishing caller owns the no-base overlay add', async () => {
+    await act(async () => hookApi!.addIfcxOverlays([badIfcxFile('overlay.ifcx')], { offerRetry: false }));
+
+    assert.match(useViewerStore.getState().error ?? '', /no IFCX model loaded/);
+    assert.equal(useViewerStore.getState().lastLoadRetry, null);
+    assert.equal(loadFileCalls, 0);
+  });
 });

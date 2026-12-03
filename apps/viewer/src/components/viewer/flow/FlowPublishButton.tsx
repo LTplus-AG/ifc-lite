@@ -117,7 +117,7 @@ export function FlowPublishButton({ registry, lastRun, lastError }: FlowPublishB
       const fileName = `${doc.name.slice(0, 40).replace(/[^\w-]+/g, '-') || 'flow'}.ifcx`;
       // A failed or cancelled recomposition resolves too; a failure's error card says why (#12335).
       // The edits are not cleared here, though a failure after the scene reset has dropped them (#12340).
-      if (await addIfcxOverlays([new File([json], fileName, { type: 'application/json' })]) !== 'loaded') {
+      if (await addIfcxOverlays([new File([json], fileName, { type: 'application/json' })], { offerRetry: false }) !== 'loaded') {
         toast.error(t('flowPanel.publish.notLoaded', { ref: DEFAULT_LOCAL_REF }));
         return;
       }

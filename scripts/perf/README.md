@@ -8282,3 +8282,13 @@ in #11604 to fit the existing size allowance. Both engines passed the public
 WASM contract suite. The capped build reproduced the viewer meshes, placements
 and audited STEP sections. Applying size optimization to the entire bindings
 crate increased the full engine size.
+
+## IFC2X3 placement pass holds its DATA section once (#9209 follow-up)
+
+The #9209 pass held an IFC2X3 output's whole DATA section in `Body`, built a record table of all of it before knowing whether any placement or styled item needed adapting, then copied the held bytes into the writer. For an output the pass does not change, that roughly doubled peak memory.
+
+`schema_ifc2x3_users` now reads who names each placement, and which styles each styled item names, from the held chunks at finish, a chunk at a time. The record table is built only when there is work. For an IFC2X3 output, `Body` holds the section in 64 MiB chunks. Each chunk is cut right after the last record the scanner read before any malformed one, and the first not before the scanner's header window. When nothing is deferred or pruned and the pass has no work, the chunks are written out one at a time. A deferred pass, a held rewrite, or a prune joins the chunks and runs as before. A section with a malformed record, a record longer than a chunk, or a run the scanner reads no record in is held whole from there on, and one with a `DATA` marker the scanner skips to in its header window is held whole. The conversion checks report whether any deferred pass may rewrite the section, each through the guard its own finish uses.
+
+Peak memory dropped on every IFC2X3 output measured, each one the pass leaves alone, with byte-identical output (figures in the PR). A section with placement work is scanned twice more by `users` before the table is built.
+
+**Lesson:** a pass that may change nothing should find that out in a streaming read before it builds a whole-file index. A buffer that is held and then copied counts twice: hold it in pieces you can let go of. Chunk scans equal the whole-file scan only if each chunk starts where the whole scan stands: `EntityScanner::new` skips a header window and re-hunts after a truncated record, so a later chunk needs `new_at(.., 0)` and a cut must come before the first malformed record. A rewrite added to the pass later (styled items, #10879) must be added to its work check too.

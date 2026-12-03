@@ -629,3 +629,16 @@ include gaps in the model. Both `found` and `no_known_route` report
 A shorter route may exist when the flag is true. This API handles
 hosted doors and closed space bodies within one STEP model. Run analyses of
 large files in a worker when calling from a browser UI.
+
+`analyzeSpatialTopology` also reports room occupancy samples, shared walls, and
+stair and ramp endpoints. Occupancy counts triangle-centroid samples in a unique
+closed space and can report multiple rooms for one element. Use the counts as
+surface evidence. Shared walls require closed wall geometry and room probes on
+opposite faces. Stair and ramp evidence covers straight bodies with distinguishable
+low and high ends. An unresolved endpoint is returned as `null`.
+
+`findSpatialTopologyRoute(bytes, from, to)` returns a minimum-connector route
+over eligible doors and two-sided stair or ramp connections. A shared wall
+provides adjacency evidence and does not add a traversal edge. The
+`work_limit_reached` flag identifies partial spatial analysis, including a door
+that stopped at the work limit, and a `no_known_route` result carries the same flag.

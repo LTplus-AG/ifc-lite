@@ -27,6 +27,7 @@
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { ExportPass } from './step-export-types.js';
 import { filterHiddenRefsFromRelationshipLine } from './reference-collector.js';
+import { escapeStepString } from './step-serialization.js';
 import {
   type PropertySetContext,
   getPropertyIdsInSet,
@@ -156,6 +157,63 @@ export function unmodifiedSourceMembers(
     members.set(name, memberId);
   }
   return members;
+}
+
+/** An edited `IfcPropertyEnumeratedValue`'s enumeration: its reference and the STEP token each allowed value is written with. */
+export interface SourceEnumeration {
+  readonly ref: number;
+  readonly tokens: ReadonlyMap<string, string>;
+}
+
+/** The string-valued `IfcValue` wrappers an enumeration of labels uses. */
+const STRING_ENUM_MEMBER = new Set(['IFCLABEL', 'IFCTEXT', 'IFCIDENTIFIER']);
+
+/**
+ * The enumeration of each source member that is an `IfcPropertyEnumeratedValue`
+ * the session EDITED, by property name. An edit changes the chosen value, not
+ * the class: the regenerated member is written back as an enumerated value
+ * naming the same `IfcPropertyEnumeration` when the new value is one of that
+ * enumeration's values (`IfcPropertyEnumeratedValue` WR1). Only enumerations
+ * of string members are carried; any other member kind, or a missing
+ * enumeration, leaves the property to the single-value path.
+ */
+export function editedSourceEnumerations(
+  ctx: PropertySetContext,
+  view: MutablePropertyView,
+  entityId: number,
+  setName: string,
+  setId: number,
+): Map<string, SourceEnumeration> {
+  const found = new Map<string, SourceEnumeration>();
+  const extractor = ctx.entityExtractor;
+  if (!extractor || typeof view.getPropertyMutation !== 'function') return found;
+  const seen = new Set<string>();
+  for (const memberId of getPropertyIdsInSet(ctx, setId)) {
+    // @raw-entity-enumeration-ok point lookup for a source member's Name and EnumerationReference
+    const ref = ctx.dataStore.entityIndex.byId.get(memberId);
+    if (!ref || !ctx.isReadableSourceRef(ref)) continue;
+    const entity = extractor.extractEntity(ref);
+    const name = entity?.attributes[0];
+    if (!entity || typeof name !== 'string' || seen.has(name)) continue;
+    seen.add(name);
+    if (entity.type.toUpperCase() !== 'IFCPROPERTYENUMERATEDVALUE') continue;
+    if (view.getPropertyMutation(entityId, setName, name) === undefined) continue;
+    const enumRef = entity.attributes[3];
+    if (typeof enumRef !== 'number') continue;
+    const enumEntry = ctx.dataStore.entityIndex.byId.get(enumRef);
+    if (!enumEntry || !ctx.isReadableSourceRef(enumEntry)) continue;
+    const members = extractor.extractEntity(enumEntry)?.attributes[1];
+    if (!Array.isArray(members)) continue;
+    const tokens = new Map<string, string>();
+    let writable = true;
+    for (const m of members) {
+      if (!Array.isArray(m) || m.length !== 2 || typeof m[1] !== 'string'
+        || !STRING_ENUM_MEMBER.has(String(m[0]).toUpperCase())) { writable = false; break; }
+      tokens.set(m[1], `${String(m[0]).toUpperCase()}('${escapeStepString(m[1])}')`);
+    }
+    if (writable && tokens.size > 0) found.set(name, { ref: enumRef, tokens });
+  }
+  return found;
 }
 
 /**

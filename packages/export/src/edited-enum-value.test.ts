@@ -1,0 +1,85 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Editing the value of an IfcPropertyEnumeratedValue must keep it an
+ * IfcPropertyEnumeratedValue with its EnumerationReference
+ * (github.com/LTplus-AG/ifc-lite/issues/12552).
+ */
+
+import { describe, expect, it } from 'vitest';
+import { IfcParser, extractPropertiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
+import { PropertyValueType } from '@ifc-lite/data';
+import { MutablePropertyView } from '@ifc-lite/mutations';
+import { StepExporter } from './step-exporter.js';
+
+const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
+
+const FIXTURE = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition[DesignTransferView]'),'2;1');
+FILE_NAME('enum.ifc','2026-03-05T16:26:36+01:00',(''),(''),'ifc-lite','ifc-lite','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('3hDMyWaBD34QvUUlT4RWFp',$,'My Project',$,$,$,$,$,$);
+#8=IFCWALL('2Z2BGIG3j5fRzbeoRb82Lt',$,'Wall',$,$,$,$,$,$);
+#20=IFCPROPERTYENUMERATION('PEnum_Status',(IFCLABEL('NEW'),IFCLABEL('EXISTING'),IFCLABEL('DEMOLISH')),$);
+#21=IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#20);
+#22=IFCPROPERTYSINGLEVALUE('Note',$,IFCLABEL('hello'),$);
+#23=IFCPROPERTYSET('18KOgExr53LPlg5lwhO6kc',$,'Pset_WallCommon',$,(#21,#22));
+#24=IFCRELDEFINESBYPROPERTIES('3RvuyBKU97PewBz7cjM$Si',$,$,$,(#8),#23);
+ENDSEC;
+END-ISO-10303-21;`;
+
+async function setup() {
+  const store: IfcDataStore = await new IfcParser().parseColumnar(new TextEncoder().encode(FIXTURE).buffer as ArrayBuffer);
+  const view = new MutablePropertyView(null, 'test-model');
+  view.setOnDemandExtractor((id: number) => extractPropertiesOnDemand(store, id));
+  return { store, view };
+}
+
+const exportOf = (store: IfcDataStore, view: MutablePropertyView) =>
+  decode(new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true }).content);
+
+describe('an edited IfcPropertyEnumeratedValue stays enumerated', () => {
+  it('parses the enum property', async () => {
+    const { store } = await setup();
+    const set = extractPropertiesOnDemand(store, 8).find(s => s.name === 'Pset_WallCommon');
+    expect(set?.properties.find(p => p.name === 'Status')).toBeTruthy();
+  });
+
+  it('keeps the class and EnumerationReference when its value is edited', async () => {
+    const { store, view } = await setup();
+    view.setProperty(8, 'Pset_WallCommon', 'Status', 'EXISTING', PropertyValueType.String);
+    const out = exportOf(store, view);
+    expect(out).toMatch(/IFCPROPERTYENUMERATEDVALUE\('Status',\$,\(IFCLABEL\('EXISTING'\)\),#\d+\);/);
+    expect(out).not.toMatch(/IFCPROPERTYSINGLEVALUE\('Status'/);
+    const ref = /IFCPROPERTYENUMERATEDVALUE\('Status',\$,\([^)]*\)\),#(\d+)\)/.exec(out)?.[1];
+    expect(out).toMatch(new RegExp(`#${ref}=IFCPROPERTYENUMERATION\\('PEnum_Status'`));
+  });
+
+  it('keeps the enum intact when a sibling is edited', async () => {
+    const { store, view } = await setup();
+    view.setProperty(8, 'Pset_WallCommon', 'Note', 'edited', PropertyValueType.Text);
+    const out = exportOf(store, view);
+    expect(out).toMatch(/IFCPROPERTYENUMERATEDVALUE\('Status',\$,\(IFCLABEL\('NEW'\)\),#\d+\);/);
+    expect(out).toMatch(/IFCPROPERTYSINGLEVALUE\('Note',\$,IFCTEXT\('edited'\),\$\);|IFCPROPERTYSINGLEVALUE\('Note',\$,IFCLABEL\('edited'\),\$\);/);
+  });
+
+  it('writes a value outside the enumeration as a single value, never an out-of-set enumerated one', async () => {
+    const { store, view } = await setup();
+    view.setProperty(8, 'Pset_WallCommon', 'Status', 'ABANDONED', PropertyValueType.String);
+    const out = exportOf(store, view);
+    expect(out).not.toMatch(/IFCPROPERTYENUMERATEDVALUE\('Status'/);
+    expect(out).toMatch(/IFCPROPERTYSINGLEVALUE\('Status',\$,IFCLABEL\('ABANDONED'\),\$\);/);
+  });
+
+  it('writes the joined display form of several members as several members', async () => {
+    const { store, view } = await setup();
+    view.setProperty(8, 'Pset_WallCommon', 'Status', 'NEW, DEMOLISH', PropertyValueType.String);
+    const out = exportOf(store, view);
+    expect(out).toMatch(/IFCPROPERTYENUMERATEDVALUE\('Status',\$,\(IFCLABEL\('NEW'\),IFCLABEL\('DEMOLISH'\)\),#\d+\);/);
+  });
+});

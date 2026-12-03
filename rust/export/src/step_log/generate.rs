@@ -16,7 +16,7 @@ use crate::step_text::quoted;
 
 use super::base::{qty, PSet, QSet};
 use super::collect::Collected;
-use super::cow::SourceMembers;
+use super::cow::{SourceEnums, SourceEnumeration, SourceMembers};
 use super::jsval::{to_step_real, JsVal};
 use super::ledger::Kind;
 use super::nominal::serialize_nominal_value;
@@ -65,6 +65,27 @@ fn unit_token(pass: &Pass<'_, '_>, unit: Option<&str>) -> String {
         .map_or_else(|| "$".to_string(), |id| format!("#{id}"))
 }
 
+/// `enumeratedValueTokens`: the reference and tokens an edited enumerated
+/// value is written with, or `None` when it must be a single value. The value
+/// is one member of the enumeration, or the display form of several
+/// (`"A, B"`) with every part one; a whole-value match wins.
+fn enumerated_tokens(pass: &Pass<'_, '_>, source: Option<&SourceEnumeration>, value: &serde_json::Value) -> Option<(u32, Vec<String>)> {
+    let source = source?;
+    let value = value.as_str()?;
+    if !pass.will_be_emitted(source.reference) || pass.skip.contains(&source.reference) {
+        return None;
+    }
+    if let Some(token) = source.tokens.get(value) {
+        return Some((source.reference, vec![token.clone()]));
+    }
+    let parts: Vec<&str> = value.split(", ").collect();
+    if parts.len() < 2 {
+        return None;
+    }
+    let tokens: Option<Vec<String>> = parts.iter().map(|p| source.tokens.get(*p).cloned()).collect();
+    Some((source.reference, tokens?))
+}
+
 /// `generatePropertySetEntities`: the lines, and the ids of the sets written
 /// for a type object's own (`HasPropertySets`) names.
 fn pset_lines(
@@ -73,6 +94,7 @@ fn pset_lines(
     psets: &[PSet],
     type_owned: &[String],
     source_members: &SourceMembers,
+    source_enums: &SourceEnums,
 ) -> Result<PsetLines, Unwritable> {
     let mut lines = Vec::new();
     let mut owned_ids: Vec<(String, u32)> = Vec::new();
@@ -83,12 +105,24 @@ fn pset_lines(
         }
         let mut refs = Vec::new();
         let members = source_members.get(&pset.name);
+        let enums = source_enums.get(&pset.name);
         for prop in &pset.properties {
             // An unedited property keeps its source atom, and with it its IFC
             // class, when that atom is written (#5794).
             let reused = members.and_then(|m| m.get(&prop.name)).copied();
             if let Some(atom) = reused.filter(|&a| pass.will_be_emitted(a) && !pass.skip.contains(&a)) {
                 refs.push(format!("#{atom}"));
+                continue;
+            }
+            // An edited enumerated value stays one when the new value is one
+            // of its enumeration's; otherwise it is a single value.
+            if let Some((reference, tokens)) = enumerated_tokens(pass, enums.and_then(|e| e.get(&prop.name)), &prop.value) {
+                let id = pass.allocate()?;
+                lines.push((
+                    id,
+                    format!("#{id}=IFCPROPERTYENUMERATEDVALUE({},$,({}),#{reference});", quoted(&prop.name), tokens.join(",")),
+                ));
+                refs.push(format!("#{id}"));
                 continue;
             }
             let id = pass.allocate()?;
@@ -188,13 +222,13 @@ fn resolve_owned(pass: &Pass<'_, '_>, original: &[u32], affected: &[String], rep
 
 pub(crate) fn generate(pass: &mut Pass<'_, '_>, collected: Collected) -> Result<(), Unwritable> {
     let mut owned_by_host: Vec<(u32, Vec<(String, u32)>)> = Vec::new();
-    for (host, psets, source_members) in &collected.new_psets {
+    for (host, psets, source_members, source_enums) in &collected.new_psets {
         if !pass.will_be_emitted(*host) {
             continue;
         }
         let owned_names =
             pass.type_owned_names.iter().find(|(e, _)| e == host).map(|(_, n)| n.clone()).unwrap_or_default();
-        let (lines, owned) = pset_lines(pass, *host, psets, &owned_names, source_members)?;
+        let (lines, owned) = pset_lines(pass, *host, psets, &owned_names, source_members, source_enums)?;
         if !lines.is_empty() {
             pass.ledger.record_emitted(*host, Kind::PropertySet);
         }

@@ -17,12 +17,32 @@ import { internalPropertySetIds } from './step-internal-pset-ids.js';
 import { derivedSetGlobalIds } from './step-derived-quantities.js';
 import { escapeStepString, toStepReal, quantityTypeToIfcType } from './step-serialization.js';
 import { serializeNominalValue } from './declared-property-type.js';
+import type { SourceEnumeration } from './step-pset-copy-on-write.js';
 import {
   type PropertySetContext,
   findUnitId,
   generateGlobalId,
   resolveOwnerHistoryRef,
 } from './step-property-set-readers.js';
+
+/**
+ * The tokens an edited enumerated value is written with, or `null` when it
+ * must be written as a single value. The value is one member of the
+ * enumeration, or the display form of several (`'A, B'`) with every part one;
+ * a whole-value match wins so a member containing the separator stays one.
+ */
+function enumeratedValueTokens(
+  source: SourceEnumeration | undefined,
+  value: unknown,
+  canReference: (id: number) => boolean,
+): { ref: number; tokens: string[] } | null {
+  if (!source || typeof value !== 'string' || !canReference(source.ref)) return null;
+  const whole = source.tokens.get(value);
+  if (whole) return { ref: source.ref, tokens: [whole] };
+  const parts = value.split(', ').map((part) => source.tokens.get(part));
+  if (parts.length < 2 || parts.some((token) => token === undefined)) return null;
+  return { ref: source.ref, tokens: parts as string[] };
+}
 
 /**
  * Generate STEP entities for property sets
@@ -37,6 +57,7 @@ export function generatePropertySetEntities(
   random?: RandomSource,
   sourceMembers?: ReadonlyMap<string, ReadonlyMap<string, number>>,
   canReferenceSourceMember: (id: number) => boolean = willBeEmitted,
+  sourceEnums?: ReadonlyMap<string, ReadonlyMap<string, SourceEnumeration>>,
 ): { lines: string[]; count: number; generatedTypeOwnedPsetIds: Map<string, number> } {
   const lines: string[] = [];
   let count = 0;
@@ -58,6 +79,7 @@ export function generatePropertySetEntities(
     if (pset.properties.length === 0) continue;
     const propertyIds: number[] = [];
     const members = sourceMembers?.get(pset.name);
+    const enums = sourceEnums?.get(pset.name);
 
     // Create IfcPropertySingleValue for each property
     for (const prop of pset.properties) {
@@ -68,6 +90,19 @@ export function generatePropertySetEntities(
       const sourceMemberId = members?.get(prop.name);
       if (sourceMemberId !== undefined && canReferenceSourceMember(sourceMemberId)) {
         propertyIds.push(sourceMemberId);
+        continue;
+      }
+      // An edited enumerated value stays one: the new value is written as the
+      // enumeration's own member and the reference is kept. A value outside
+      // the enumeration (or an enumeration that is not written) falls through
+      // to a single value, which is valid where an out-of-set enumerated value
+      // would break `IfcPropertyEnumeratedValue` WR1.
+      const enumeratedValue = enumeratedValueTokens(enums?.get(prop.name), prop.value, canReferenceSourceMember);
+      if (enumeratedValue) {
+        const enumId = ctx.allocateExpressId();
+        count++;
+        lines.push(`#${enumId}=IFCPROPERTYENUMERATEDVALUE('${escapeStepString(prop.name)}',$,(${enumeratedValue.tokens.join(',')}),#${enumeratedValue.ref});`);
+        propertyIds.push(enumId);
         continue;
       }
       const propId = ctx.allocateExpressId();

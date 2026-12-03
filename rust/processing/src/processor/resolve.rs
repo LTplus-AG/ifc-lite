@@ -131,6 +131,14 @@ pub(super) fn resolve<'c>(
     let lookup_time = lookup_phase(req, &mut scanned);
 
     let (skipped_entity_ids, filtered_void_index) = filter_phase(req, &mut scanned);
+    if let Some(inputs) = sink.door_topology_inputs() {
+        inputs.collect(
+            scanned.jobs.iter().map(|job| (job.id, &job.ifc_type)),
+            &scanned.spans.fills_rels,
+            &mut scanned.decoder,
+        );
+        scanned.jobs.retain(|job| inputs.needs_mesh(job.id));
+    }
     let schema_version = detect_schema_version(content).to_string();
     let geometry_entity_count = scanned.jobs.len();
     tracing::info!(target: "ifc_lite_processing::processor",

@@ -44,6 +44,7 @@ pub use shard_classes::{
 #[cfg(test)]
 #[path = "determinism_tests.rs"]
 mod determinism_tests;
+pub mod door_topology;
 pub mod element;
 pub mod execution;
 pub mod retained_geometry;

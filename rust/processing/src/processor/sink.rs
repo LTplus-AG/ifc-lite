@@ -46,6 +46,12 @@ pub struct FrameEvent {
 
 /// Events of one [`process`](super::process) pass. See the module docs.
 pub trait ProcessingSink {
+    /// Restrict an analysis pass to space and door-opening bodies.
+    #[doc(hidden)]
+    fn door_topology_inputs(&mut self) -> Option<&mut crate::door_topology::DoorTopologyInputs> {
+        None
+    }
+
     /// Opt in to per-job refusal receipts without changing the mesh pipeline.
     /// The returned handle belongs to this request; ordinary sinks allocate none.
     fn product_geometry_audit(&self) -> Option<crate::ProductGeometryAudit> { None }

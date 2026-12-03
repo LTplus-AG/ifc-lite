@@ -206,6 +206,8 @@ pub(crate) mod tessellation;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 pub mod space_dcel;
+pub mod space_portal;
+pub mod space_volume;
 pub(crate) mod triangulation;
 mod union_find;
 pub(crate) mod void_index;

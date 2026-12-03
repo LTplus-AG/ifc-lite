@@ -1,0 +1,96 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+use super::*;
+
+fn unit_box() -> Mesh {
+    Mesh {
+        positions: vec![
+            0., 0., 0., 1., 0., 0., 1., 1., 0., 0., 1., 0.,
+            0., 0., 1., 1., 0., 1., 1., 1., 1., 0., 1., 1.,
+        ],
+        indices: vec![
+            0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7,
+            0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5,
+            2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7,
+        ],
+        ..Mesh::default()
+    }
+}
+
+#[test]
+fn classifies_interior_exterior_and_surface_after_rebasing() {
+    let mesh = Mesh { origin: [5_000_000., 500_000., 20.], ..unit_box() };
+    let solid = SpaceVolume::new(&mesh).unwrap();
+    assert_eq!(solid.classify([5_000_000.5, 500_000.5, 20.5]), SpaceMembership::Inside);
+    assert_eq!(solid.classify([5_000_001.5, 500_000.5, 20.5]), SpaceMembership::Outside);
+    assert_eq!(solid.classify([5_000_001., 500_000.5, 20.5]), SpaceMembership::Indeterminate);
+    assert_eq!(solid.classify([f64::NAN, 0., 0.]), SpaceMembership::Indeterminate);
+}
+
+#[test]
+fn rejects_open_surfaces_invalid_indices_and_nonfinite_vertices() {
+    let mut open = unit_box();
+    open.indices.truncate(30);
+    assert!(SpaceVolume::new(&open).is_none());
+
+    let mut invalid = unit_box();
+    invalid.indices[0] = u32::MAX;
+    assert!(SpaceVolume::new(&invalid).is_none());
+
+    let mut invalid = unit_box();
+    invalid.positions[0] = f32::INFINITY;
+    assert!(SpaceVolume::new(&invalid).is_none());
+}
+
+#[test]
+fn respects_cavities_inside_a_mesh_aabb() {
+    let mut mesh = unit_box();
+    let inner = unit_box();
+    mesh.positions.extend(inner.positions.into_iter().map(|value| 0.25 + value / 2.));
+    for face in inner.indices.chunks_exact(3) {
+        mesh.indices.extend([face[0] + 8, face[2] + 8, face[1] + 8]);
+    }
+    let solid = SpaceVolume::new(&mesh).unwrap();
+    assert_eq!(solid.classify([0.5, 0.5, 0.5]), SpaceMembership::Outside);
+    assert_eq!(solid.classify([0.1, 0.5, 0.5]), SpaceMembership::Inside);
+}
+
+#[test]
+fn overlapping_closed_components_do_not_erase_each_other() {
+    let mut mesh = unit_box();
+    let second = unit_box();
+    mesh.positions.extend(second.positions.into_iter().map(|value| value + 0.25));
+    mesh.indices.extend(second.indices.into_iter().map(|index| index + 8));
+    let solid = SpaceVolume::new(&mesh).unwrap();
+    assert_eq!(solid.classify([0.5, 0.5, 0.5]), SpaceMembership::Indeterminate);
+}
+
+#[test]
+fn portal_requires_two_distinct_consistent_spaces() {
+    use crate::space_portal::{connected_rooms, PortalRefusal, PortalSide, SpacePortal};
+
+    let lower = Mesh { origin: [0., -1.1, 0.], ..unit_box() };
+    let upper = Mesh { origin: [0., 0.1, 0.], ..unit_box() };
+    let portal = SpacePortal { center: [0.5, 0., 0.5], across: [1., 0.], width: 0.8, depth: 0.2 };
+    let rooms = [
+        (8, SpaceVolume::new(&lower).unwrap()),
+        (3, SpaceVolume::new(&upper).unwrap()),
+    ];
+    let sides = portal.probe(&rooms, &mut 10_000).unwrap();
+    assert_eq!(connected_rooms(sides), Some([3, 8]));
+    let sides = portal.probe(&rooms[..1], &mut 10_000).unwrap();
+    assert_eq!(sides, [PortalSide::Room(8), PortalSide::NoRoom]);
+    assert_eq!(connected_rooms(sides), None);
+
+    let overlapping = [
+        (8, SpaceVolume::new(&lower).unwrap()),
+        (3, SpaceVolume::new(&upper).unwrap()),
+        (9, SpaceVolume::new(&upper).unwrap()),
+    ];
+    let sides = portal.probe(&overlapping, &mut 10_000).unwrap();
+    assert_eq!(sides, [PortalSide::Room(8), PortalSide::Ambiguous]);
+    assert_eq!(connected_rooms(sides), None);
+    assert_eq!(portal.probe(&rooms, &mut 1), Err(PortalRefusal::WorkLimit));
+}

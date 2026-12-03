@@ -178,7 +178,7 @@ export function PropertyEditor({
   // Non-editing view: value with pen icon on right (always visible)
   if (!isEditing) {
     return (
-      <div className="flex items-center gap-2 min-w-0">
+      <div className="group flex items-center gap-2 min-w-0">
         <button type="button"
           className="font-mono text-foreground select-all break-words flex-1 min-w-0 cursor-text border-0 bg-transparent p-0 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
           onClick={() => setIsEditing(true)}
@@ -190,10 +190,10 @@ export function PropertyEditor({
         <IconButton
           label={t('propertyEditor.inline.editProperty')}
           tooltipSide="left"
-          className="h-5 w-5 shrink-0 hover:bg-overlay-accent-soft"
+          className="h-5 w-5 shrink-0 text-ink-3 hover:bg-accent hover:text-foreground focus-visible:text-foreground group-hover:text-foreground"
           onClick={() => setIsEditing(true)}
         >
-          <PenLine className="h-3 w-3 text-overlay-accent" />
+          <PenLine className="h-3 w-3" />
         </IconButton>
       </div>
     );

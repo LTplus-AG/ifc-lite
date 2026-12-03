@@ -10,7 +10,7 @@
 
 import { PositionedDownload } from '../PositionedDownload';
 import type { MouseEvent } from 'react';
-import { Eye, EyeOff, Maximize2, RotateCw, Sparkles, X } from 'lucide-react';
+import { Eye, EyeOff, Maximize2, RotateCw, X, Camera } from 'lucide-react';
 import { useViewerStore } from '@/store';
 import type { FederatedModel } from '@/store/types';
 import { frameModels } from '@/lib/model-placement/scene';
@@ -49,7 +49,7 @@ export function CaptureModelPanel({ model, title, onRemove, onReload, rootProps 
       </div>
       <ul className="p-2">
         <li data-testid="capture-model-row" className={cn('flex items-center gap-2 border border-zinc-200 dark:border-zinc-800 px-2 py-1.5', !model.visible && 'opacity-60')}>
-          <Sparkles className="h-4 w-4 shrink-0 text-primary" aria-hidden />
+          <Camera className="h-4 w-4 shrink-0 text-primary" aria-hidden />
           <button type="button" className="flex-1 min-w-0 text-left" onClick={() => setSelectedModelId(model.id)}
             aria-label={t('gaussianCapture.row.inspect')} title={t('gaussianCapture.row.inspect')}>
             <span className="block truncate text-xs font-medium text-zinc-900 dark:text-zinc-100">{model.name}</span>

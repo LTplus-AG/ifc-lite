@@ -18,7 +18,7 @@ import {
   AlertTriangle, Beaker, Box, Brain, Calculator, Camera, CheckCircle2,
   ClipboardList, Download, Eye, FileBarChart, FileText, Filter, Flame,
   Gauge, Hammer, Layers, Lightbulb, Maximize2, Palette, Ruler, ScanSearch,
-  Scissors, Settings, Shield, Sparkles, Tag, Target, Wrench,
+  Puzzle, Scissors, Settings, Shield, Tag, Target, Wrench,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -33,7 +33,7 @@ export interface IconChoice {
  * survive JSON round-trips in `manifest.contributes.commands[].icon`.
  */
 export const ICON_CHOICES: readonly IconChoice[] = [
-  { key: 'sparkles', Icon: Sparkles, label: 'AI / magic' },
+  { key: 'puzzle', Icon: Puzzle, label: 'Extension' },
   { key: 'wrench', Icon: Wrench, label: 'Tool' },
   { key: 'hammer', Icon: Hammer, label: 'Build' },
   { key: 'palette', Icon: Palette, label: 'Color' },
@@ -70,13 +70,14 @@ const ICON_LOOKUP = new Map<string, LucideIcon>(
 
 /**
  * Resolve a manifest icon string to a lucide component. Falls back to
- * `Sparkles` when the key is unknown or absent so the toolbar still
+ * `Puzzle` (an extension piece) when the key is unknown or absent (a manifest
+ * saved with the retired `sparkles` key included) so the toolbar still
  * renders something rather than a missing-icon hole. Also accepts a
  * loose match on common variants (case, leading "icon-", underscores)
  * so AI-authored manifests with slight key drift still resolve.
  */
 export function resolveExtensionIcon(key: string | undefined | null): LucideIcon {
-  if (!key) return Sparkles;
+  if (!key) return Puzzle;
   const direct = ICON_LOOKUP.get(key);
   if (direct) return direct;
   // Tolerate AI-authored variants the picker doesn't emit but the model
@@ -88,5 +89,5 @@ export function resolveExtensionIcon(key: string | undefined | null): LucideIcon
     .replace(/^icon[-_]/, '')
     .replace(/_/g, '-')
     .trim();
-  return ICON_LOOKUP.get(normalised) ?? Sparkles;
+  return ICON_LOOKUP.get(normalised) ?? Puzzle;
 }

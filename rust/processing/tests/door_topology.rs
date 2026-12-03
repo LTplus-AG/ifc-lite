@@ -94,7 +94,7 @@ fn routes_around_disputed_doors_and_preserves_parallel_edges() {
         sides: Some([Some(a), Some(b)]),
         status: DoorStatus::Connected,
     };
-    let graph = DoorTopology {
+    let mut graph = DoorTopology {
         spaces: vec![1, 2, 3, 4, 5],
         doors: vec![
             door(9, 1, 2, None),
@@ -109,6 +109,7 @@ fn routes_around_disputed_doors_and_preserves_parallel_edges() {
         TopologyRoute::Found {
             spaces: vec![1, 2, 3],
             doors: vec![8, 7],
+            work_limit_reached: false,
         }
     );
     assert_eq!(
@@ -116,6 +117,7 @@ fn routes_around_disputed_doors_and_preserves_parallel_edges() {
         TopologyRoute::Found {
             spaces: vec![3, 2, 1],
             doors: vec![7, 8],
+            work_limit_reached: false,
         }
     );
     assert_eq!(
@@ -131,8 +133,23 @@ fn routes_around_disputed_doors_and_preserves_parallel_edges() {
         graph.route(1, 1),
         TopologyRoute::Found {
             spaces: vec![1],
-            doors: vec![]
+            doors: vec![],
+            work_limit_reached: false,
         }
+    );
+    // Analysis ran out of budget on a door that could have provided a shortcut.
+    let mut unknown = door(10, 1, 3, None);
+    unknown.status = DoorStatus::WorkLimit;
+    unknown.spaces = None;
+    unknown.sides = None;
+    unknown.routing_eligible = false;
+    graph.doors.push(unknown);
+    assert_eq!(
+        serde_json::to_value(graph.route(1, 3)).unwrap(),
+        serde_json::json!({
+            "status": "found", "spaces": [1, 2, 3], "doors": [8, 7],
+            "work_limit_reached": true
+        })
     );
 }
 
@@ -160,12 +177,12 @@ fn archicad_topology_preserves_authored_evidence_and_finds_a_route() {
         TopologyRoute::Found {
             spaces: vec![20909, 34191, 21283],
             doors: vec![17468, 19199],
+            work_limit_reached: false,
         }
     );
 }
 
-// Discussion #12430. The probe reach is 50 mm past each opening face.
-// The 30 mm residual wall in the blind variant fits entirely before the probe.
+// Discussion #12430. The host runs from y=0 to y=0.2, with a room at each face.
 const TWO_ROOMS: &str = "ISO-10303-21;
 HEADER;
 FILE_DESCRIPTION(('Door topology regression'),'2;1');
@@ -223,7 +240,11 @@ fn through_opening_routes_but_an_unmarked_blind_recess_does_not_12430() {
     assert_eq!(through.doors[0].status, DoorStatus::Connected);
     assert_eq!(
         through.route(36, 46),
-        TopologyRoute::Found { spaces: vec![36, 46], doors: vec![27] }
+        TopologyRoute::Found {
+            spaces: vec![36, 46],
+            doors: vec![27],
+            work_limit_reached: false,
+        }
     );
 
     let blind = TWO_ROOMS.replace("(0.,0.100)", "(0.,0.085)").replace("1.,0.200", "1.,0.170");
@@ -231,6 +252,70 @@ fn through_opening_routes_but_an_unmarked_blind_recess_does_not_12430() {
     assert_eq!(graph.doors[0].status, DoorStatus::BlockedAperture);
     assert!(!graph.doors[0].routing_eligible);
     assert_eq!(graph.route(36, 46), TopologyRoute::NoKnownRoute { work_limit_reached: false });
+}
+
+#[test]
+fn a_mid_height_slot_does_not_clear_the_full_aperture_12430() {
+    // The narrow jamb slots establish the overall opening width and height.
+    // Only the central horizontal slot spans the three probe lanes.
+    let model = TWO_ROOMS.replace(
+        "#24=IFCSHAPEREPRESENTATION(#5,'Body','SweptSolid',(#23));",
+        "#50=IFCCARTESIANPOINT((0.,0.,0.95));
+#51=IFCAXIS2PLACEMENT3D(#50,$,$);
+#52=IFCEXTRUDEDAREASOLID(#22,#51,#6,0.1);
+#53=IFCCARTESIANPOINT((-0.46,0.1));
+#54=IFCAXIS2PLACEMENT2D(#53,$);
+#55=IFCRECTANGLEPROFILEDEF(.AREA.,$,#54,0.04,0.2);
+#56=IFCEXTRUDEDAREASOLID(#55,#2,#6,2.);
+#57=IFCCARTESIANPOINT((0.46,0.1));
+#58=IFCAXIS2PLACEMENT2D(#57,$);
+#59=IFCRECTANGLEPROFILEDEF(.AREA.,$,#58,0.04,0.2);
+#60=IFCEXTRUDEDAREASOLID(#59,#2,#6,2.);
+#24=IFCSHAPEREPRESENTATION(#5,'Body','SweptSolid',(#52,#56,#60));",
+    );
+    let graph = analyze_door_topology(model.as_bytes(), 100_000);
+    assert_eq!(graph.doors[0].status, DoorStatus::BlockedAperture);
+    assert!(!graph.doors[0].routing_eligible);
+}
+
+#[test]
+fn deep_cutter_probes_the_host_face_without_jumping_a_partition_12430() {
+    let deep = TWO_ROOMS.replace("1.,0.200", "1.2,0.800");
+    let through = analyze_door_topology(deep.as_bytes(), 100_000);
+    assert_eq!(through.doors[0].spaces, Some([36, 46]));
+    assert!(through.doors[0].routing_eligible);
+
+    let beyond_partition = deep.replace("(0.,1.2)", "(0.,1.45)").replace(
+        "ENDSEC;\nEND-ISO",
+        "#50=IFCCARTESIANPOINT((0.,0.385));
+#51=IFCAXIS2PLACEMENT2D(#50,$);
+#52=IFCRECTANGLEPROFILEDEF(.AREA.,$,#51,4.,0.13);
+#53=IFCEXTRUDEDAREASOLID(#52,#2,#6,3.);
+#54=IFCSHAPEREPRESENTATION(#5,'Body','SweptSolid',(#53));
+#55=IFCPRODUCTDEFINITIONSHAPE($,$,(#54));
+#56=IFCWALL('0000000000000000000008',$,'Separate partition',$,$,#3,#55,$,.NOTDEFINED.);
+ENDSEC;
+END-ISO",
+    );
+    let graph = analyze_door_topology(beyond_partition.as_bytes(), 100_000);
+    assert_eq!(graph.doors[0].status, DoorStatus::Unresolved);
+    assert_eq!(graph.doors[0].sides, Some([Some(36), None]));
+    assert!(!graph.doors[0].routing_eligible);
+}
+
+#[test]
+fn non_spatial_and_dangling_boundaries_do_not_veto_routes_12430() {
+    let model = TWO_ROOMS.replace(
+        "ENDSEC;\nEND-ISO",
+        "#50=IFCRELSPACEBOUNDARY('0000000000000000000008',$,$,$,#16,#27,$,.PHYSICAL.,.INTERNAL.);
+#51=IFCRELSPACEBOUNDARY('0000000000000000000009',$,$,$,#999,#27,$,.PHYSICAL.,.INTERNAL.);
+ENDSEC;
+END-ISO",
+    );
+    let graph = analyze_door_topology(model.as_bytes(), 100_000);
+    assert_eq!(graph.doors[0].spaces, Some([36, 46]));
+    assert!(graph.doors[0].authored_boundaries.is_empty());
+    assert!(graph.doors[0].routing_eligible);
 }
 
 #[test]

@@ -60,8 +60,8 @@ pub(crate) use inputs::is_space_boundary;
 pub use inputs::DoorTopologyInputs;
 use inputs::unique_id;
 
-/// Analyze using the canonical processing pass. The triangle budget applies
-/// across all door probes, in ascending EXPRESS ID order.
+/// Analyze using the canonical processing pass. Host vertex visits and probe
+/// triangle tests share one budget across doors, in ascending EXPRESS ID order.
 pub fn analyze_door_topology(content: &[u8], mut triangle_budget: usize) -> DoorTopology {
     let mut inputs = DoorTopologyInputs::default();
     let mut request = ProcessingRequest::default()
@@ -236,5 +236,6 @@ fn opening_portal(parts: &[Mesh]) -> Option<SpacePortal> {
         across: [cos, sin],
         width,
         depth,
+        height,
     })
 }

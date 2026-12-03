@@ -84,6 +84,10 @@ pub const EDGE_CROSS_MIN_LEN: f64 = 1e-10;
 
 /// Surface contact slack for spatial probes on tessellated geometry, in metres.
 pub(crate) const SPATIAL_PROBE_SURFACE_EPS_M: f64 = 1e-7;
+/// Distance past a portal's host face at which to look for room contact.
+pub(crate) const SPATIAL_PROBE_FACE_OFFSET_M: f64 = 0.05;
+/// Extra width on each side when collecting host vertices near the jambs.
+pub(crate) const SPATIAL_PROBE_JAMB_MARGIN_M: f64 = 0.1;
 /// Barycentric edge slack for room membership rays. Unit: dimensionless.
 pub(crate) const SPACE_VOLUME_BARYCENTRIC_EPS: f64 = 1e-9;
 /// Room membership rays skip faces this close to parallel. Unit: sine of the angle.

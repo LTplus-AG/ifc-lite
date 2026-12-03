@@ -46,8 +46,13 @@ export const doorTopologyTool: Tool = {
       if (route.status !== 'found') return okResult('No route returned.', { ...route });
       const spaces = route.spaces.slice(offset, end + 1);
       const doors = route.doors.slice(offset, end);
-      return okResult(`Route through ${route.doors.length} doors.`, {
+      const summary = `Route through ${route.doors.length} doors.`;
+      const workLimit = route.work_limit_reached
+        ? ' Door analysis reached its work limit, so a shorter route may exist.'
+        : '';
+      return okResult(summary + workLimit, {
         status: route.status, spaces, doors, total_doors: route.doors.length,
+        work_limit_reached: route.work_limit_reached,
         next_offset: end < route.doors.length ? end : null,
       });
     }

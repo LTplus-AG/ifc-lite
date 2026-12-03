@@ -4,26 +4,59 @@
 
 use nalgebra::Vector3;
 
-use super::PortalRefusal;
-use crate::{math::tol::SPATIAL_PROBE_SURFACE_EPS_M, Mesh};
+use super::{PortalRefusal, SpacePortal};
+use crate::{
+    math::tol::{SPATIAL_PROBE_JAMB_MARGIN_M, SPATIAL_PROBE_SURFACE_EPS_M},
+    Mesh,
+};
 
-pub(super) fn require_clearance<'a>(
+pub(super) fn aperture_faces(
     host: &[Mesh],
-    segments: impl Iterator<Item = &'a [[f64; 3]; 2]>,
+    portal: &SpacePortal,
+    [x, y]: [f64; 2],
     budget: &mut usize,
-) -> Result<(), PortalRefusal> {
-    if host.is_empty() {
-        return Err(PortalRefusal::UnavailableHostGeometry);
-    }
-    for segment in segments {
-        for mesh in host {
-            if mesh.indices.is_empty()
-                || !mesh.indices.len().is_multiple_of(3)
-                || !mesh.positions.len().is_multiple_of(3)
-                || mesh.origin.iter().any(|value| !value.is_finite())
-            {
+) -> Result<[f64; 2], PortalRefusal> {
+    let along_limit = portal.width / 2.0 + SPATIAL_PROBE_JAMB_MARGIN_M;
+    let across_limit = portal.depth / 2.0 + SPATIAL_PROBE_SURFACE_EPS_M;
+    let height_limit = portal.height / 2.0 + SPATIAL_PROBE_SURFACE_EPS_M;
+    let (mut low, mut high) = (0.0_f64, 0.0_f64);
+    for mesh in host {
+        if mesh.indices.is_empty()
+            || !mesh.indices.len().is_multiple_of(3)
+            || !mesh.positions.len().is_multiple_of(3)
+            || mesh.origin.iter().any(|value| !value.is_finite())
+        {
+            return Err(PortalRefusal::UnavailableHostGeometry);
+        }
+        let offset = std::array::from_fn::<_, 3, _>(|i| mesh.origin[i] - portal.center[i]);
+        for point in mesh.positions.chunks_exact(3) {
+            *budget = budget.checked_sub(1).ok_or(PortalRefusal::WorkLimit)?;
+            if point.iter().any(|value| !value.is_finite()) {
                 return Err(PortalRefusal::UnavailableHostGeometry);
             }
+            let [dx, dy, dz] = std::array::from_fn(|i| f64::from(point[i]) + offset[i]);
+            let along = x * dx + y * dy;
+            let across = x * dy - y * dx;
+            if along.abs() <= along_limit && across.abs() <= across_limit && dz.abs() <= height_limit {
+                low = low.min(across);
+                high = high.max(across);
+            }
+        }
+    }
+    if low < 0.0 && high > 0.0 {
+        Ok([low, high])
+    } else {
+        Err(PortalRefusal::UnavailableHostGeometry)
+    }
+}
+
+pub(super) fn require_clearance(
+    host: &[Mesh],
+    segments: impl Iterator<Item = [[f64; 3]; 2]>,
+    budget: &mut usize,
+) -> Result<(), PortalRefusal> {
+    for segment in segments {
+        for mesh in host {
             let local = segment.map(|point| Vector3::from(point) - Vector3::from(mesh.origin));
             for indices in mesh.indices.chunks_exact(3) {
                 *budget = budget.checked_sub(1).ok_or(PortalRefusal::WorkLimit)?;

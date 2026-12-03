@@ -120,7 +120,15 @@ impl DoorTopologyInputs {
             ) else {
                 continue;
             };
-            if self.doors.contains_key(&door) {
+            // Dangling and non-space references carry no adjacency evidence.
+            // RelatingSpace accepts IfcSpace in IFC2X3 and also
+            // IfcExternalSpatialElement in IFC4.
+            if self.doors.contains_key(&door)
+                && decoder.decode_by_id(space).is_ok_and(|entity| {
+                    entity.ifc_type.is_subtype_of(IfcType::IfcSpace)
+                        || entity.ifc_type.is_subtype_of(IfcType::IfcExternalSpatialElement)
+                })
+            {
                 self.authored
                     .entry(door)
                     .or_default()

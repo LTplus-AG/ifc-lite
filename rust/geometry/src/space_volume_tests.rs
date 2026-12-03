@@ -104,6 +104,7 @@ fn portal_requires_two_distinct_consistent_spaces() {
         across: [1., 0.],
         width: 0.8,
         depth: 0.2,
+        height: 1.,
     };
     let rooms = [
         (8, SpaceVolume::new(&lower).unwrap()),
@@ -143,6 +144,7 @@ fn portal_does_not_reach_across_a_gap_to_a_nearby_room() {
         across: [1., 0.],
         width: 0.8,
         depth: 0.2,
+        height: 1.,
     };
     let rooms = [
         (8, SpaceVolume::new(&near).unwrap()),
@@ -163,21 +165,26 @@ fn a_coplanar_hit_on_one_offset_lane_blocks_the_portal_12430() {
         across: [1., 0.],
         width: 1.,
         depth: 0.2,
+        height: 1.,
     };
     let host = [Mesh {
         origin,
         // A face in the centre plane of the positive outer lane only. Its
-        // vertices are outside the probe's height or reach.
-        positions: vec![0.75, 0.05, 0., 0.75, 0.05, 1., 0.75, 0.5, 0.5],
-        indices: vec![0, 1, 2],
+        // third vertex is beyond the aperture. A separate triangle at the
+        // jamb supplies the negative face.
+        positions: vec![
+            0.75, 0.05, 0., 0.75, 0.05, 1., 0.75, 0.5, 0.5,
+            1., -0.05, 0., 1., -0.05, 1., 1., 0.05, 0.,
+        ],
+        indices: vec![0, 1, 2, 3, 4, 5],
         ..Mesh::default()
     }];
     assert_eq!(
-        portal.probe_through_host(&host, &[], &mut 5),
+        portal.probe_through_host(&host, &[], &mut 16),
         Err(PortalRefusal::WorkLimit)
     );
     assert_eq!(
-        portal.probe_through_host(&host, &[], &mut 6),
+        portal.probe_through_host(&host, &[], &mut 17),
         Err(PortalRefusal::BlockedAperture)
     );
 }

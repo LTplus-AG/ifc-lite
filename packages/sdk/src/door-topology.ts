@@ -27,7 +27,7 @@ export interface DoorTopologyGraph {
 }
 
 export type DoorTopologyRoute =
-  | { status: 'found'; spaces: number[]; doors: number[] }
+  | { status: 'found'; spaces: number[]; doors: number[]; work_limit_reached: boolean }
   | { status: 'no_known_route'; work_limit_reached: boolean }
   | { status: 'unknown_space' | 'unavailable_space'; space: number };
 

@@ -26,7 +26,7 @@ test('Archicad door evidence and minimum-door route cross the real WASM boundary
     assert.deepEqual(new Set(door.authored_boundaries.map(({ space }) => space)), new Set([20909, 34191]));
     assert.equal(door.routing_eligible, true);
     assert.deepEqual(JSON.parse(api.doorTopology(bytes, 20909, 21283)), {
-      status: 'found', spaces: [20909, 34191, 21283], doors: [17468, 19199],
+      status: 'found', spaces: [20909, 34191, 21283], doors: [17468, 19199], work_limit_reached: false,
     });
   } finally {
     api.free();
@@ -54,7 +54,7 @@ test('Duplex exposes the disputed portal while excluding it from the route (#124
     ));
     assert.ok(withoutDispute.length < bytes.length);
     assert.deepEqual(JSON.parse(api.doorTopology(withoutDispute, 1059, 3197)), {
-      status: 'found', spaces: [1059, 3197], doors: [35413],
+      status: 'found', spaces: [1059, 3197], doors: [35413], work_limit_reached: false,
     });
   } finally {
     api.free();

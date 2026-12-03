@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use crate::{
+    math::tol::SPATIAL_PROBE_FACE_OFFSET_M,
     space_volume::{SpaceMembership, SpaceVolume},
     Mesh,
 };
@@ -10,13 +11,14 @@ use crate::{
 #[path = "space_portal_host.rs"]
 mod host;
 
-/// Horizontal cross section of a doorway, in the common mesh coordinate frame.
+/// Fitted doorway bounds in the common mesh coordinate frame.
 #[derive(Clone, Copy, Debug)]
 pub struct SpacePortal {
     pub center: [f64; 3],
     pub across: [f64; 2],
     pub width: f64,
     pub depth: f64,
+    pub height: f64,
 }
 
 /// A single side's evidence. One-sided results do not establish exterior.
@@ -46,7 +48,7 @@ impl SpacePortal {
         self.probe_impl(None, rooms, triangle_budget)
     }
 
-    /// Require all six probe segments to clear the unique host's net mesh.
+    /// Check clearance at three lanes and three heights in the host's net mesh.
     pub fn probe_through_host(
         &self,
         host: &[Mesh],
@@ -69,15 +71,28 @@ impl SpacePortal {
             || self.center.iter().any(|value| !value.is_finite())
             || !self.width.is_finite()
             || !self.depth.is_finite()
+            || !self.height.is_finite()
             || self.width <= 0.0
             || self.depth <= 0.0
+            || self.height <= 0.0
         {
             return Err(PortalRefusal::InvalidPortal);
         }
         let across = [x / length, y / length];
-        let negative = self.probe_segments(across, -1.0);
-        let positive = self.probe_segments(across, 1.0);
-        let segments = negative.iter().chain(&positive);
+        let [low, high] = if let Some(host) = host {
+            host::aperture_faces(host, self, across, budget)?
+        } else {
+            [-self.depth / 2.0, self.depth / 2.0]
+        };
+        // Probes stay just past the faces. Searching farther can jump another
+        // partition or a gap and pick a different room.
+        let negative = self.probe_segments(across, low - SPATIAL_PROBE_FACE_OFFSET_M);
+        let positive = self.probe_segments(across, high + SPATIAL_PROBE_FACE_OFFSET_M);
+        let segments = [-0.25, 0.0, 0.25].into_iter().flat_map(|level| {
+            negative.iter().chain(&positive).map(move |segment| {
+                segment.map(|[x, y, z]| [x, y, z + self.height * level])
+            })
+        });
         if segments.clone().flatten().flatten().any(|value| !value.is_finite()) {
             return Err(PortalRefusal::InvalidPortal);
         }
@@ -90,10 +105,7 @@ impl SpacePortal {
         ])
     }
 
-    fn probe_segments(&self, across: [f64; 2], sign: f64) -> [[[f64; 3]; 2]; 3] {
-        // A probe is evidence of contact at the opening face. Searching farther
-        // can jump a partition or a gap and pick a different room.
-        let normal = sign * (self.depth / 2.0 + 0.05);
+    fn probe_segments(&self, across: [f64; 2], normal: f64) -> [[[f64; 3]; 2]; 3] {
         [-0.25, 0.0, 0.25].map(|lane| {
             let along = self.width * lane;
             let start = [

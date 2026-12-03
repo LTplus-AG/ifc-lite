@@ -28,15 +28,15 @@ impl DoorEvidence {
 #[derive(Debug, Eq, PartialEq, Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum TopologyRoute {
-    Found { spaces: Vec<u32>, doors: Vec<u32> },
+    Found { spaces: Vec<u32>, doors: Vec<u32>, work_limit_reached: bool },
     NoKnownRoute { work_limit_reached: bool },
     UnknownSpace { space: u32 },
     UnavailableSpace { space: u32 },
 }
 
 impl DoorTopology {
-    /// Returns a shortest path by door count. Ties resolve by ascending door ID.
-    /// A missing path describes the known graph, including any coverage gaps.
+    /// Returns a shortest path in the known graph by door count.
+    /// Ties resolve by ascending door ID.
     pub fn route(&self, from: u32, to: u32) -> TopologyRoute {
         for space in [from, to] {
             if self.spaces.binary_search(&space).is_err() {
@@ -71,7 +71,11 @@ impl DoorTopology {
                 }
                 spaces.reverse();
                 doors.reverse();
-                return TopologyRoute::Found { spaces, doors };
+                return TopologyRoute::Found {
+                    spaces,
+                    doors,
+                    work_limit_reached: self.work_limit_reached(),
+                };
             }
             for &(door, target) in adjacency.get(&space).into_iter().flatten() {
                 if let std::collections::btree_map::Entry::Vacant(entry) = predecessor.entry(target)
@@ -82,7 +86,11 @@ impl DoorTopology {
             }
         }
         TopologyRoute::NoKnownRoute {
-            work_limit_reached: self.doors.iter().any(|door| door.status == DoorStatus::WorkLimit),
+            work_limit_reached: self.work_limit_reached(),
         }
+    }
+
+    fn work_limit_reached(&self) -> bool {
+        self.doors.iter().any(|door| door.status == DoorStatus::WorkLimit)
     }
 }

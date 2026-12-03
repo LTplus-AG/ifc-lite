@@ -16,6 +16,10 @@ explicit `Name = WKT` convention. It changes CRS metadata during property-set
 extraction. Parse, geometry and total times varied across interleaved runs
 on the shared host, so no throughput change was established.
 
+On the failed merge-queue tree, the property-set reader reduced WASM size
+by writing into the existing WKT field and sharing the CRS name check with
+the `TargetCRS` fallback. The matched build cleared the existing ceiling.
+
 ## Bounded surface body items
 
 The native perf probe gave the same ordered mesh fingerprint on FZK-Haus with

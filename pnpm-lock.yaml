@@ -351,6 +351,9 @@ importers:
       '@ifc-lite/geodata-ch':
         specifier: workspace:^
         version: link:../../packages/geodata-ch
+      '@ifc-lite/georef-check':
+        specifier: workspace:^
+        version: link:../../packages/georef-check
       '@ifc-lite/geometry':
         specifier: workspace:^
         version: link:../../packages/geometry

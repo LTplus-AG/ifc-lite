@@ -174,8 +174,10 @@ export type NorthArrowStyle = 'simple' | 'compass' | 'decorative' | 'none';
 export interface NorthArrowConfig {
   /** Arrow style; 'none' suppresses the arrow */
   style: NorthArrowStyle;
-  /** Rotation in degrees (0 = up) */
+  /** Rotation in degrees, clockwise (0 = up) */
   rotation: number;
+  /** True once the user set `rotation` themselves, so a plan no longer follows the model's TrueNorth (#12571) */
+  rotationManual?: boolean;
   /** Size in mm (clamped by the renderer to 8mm and to the title block) */
   sizeMm: number;
 }

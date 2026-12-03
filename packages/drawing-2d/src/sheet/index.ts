@@ -67,6 +67,9 @@ export {
   calculateOptimalDivisions,
 } from './scale-bar-types.js';
 
+// North arrow orientation (TrueNorth, #12571)
+export { northArrowRotationFromTrueNorth, resolveNorthArrow } from './north-arrow-orientation.js';
+
 // Scale stamp (the printed scale record of a to-scale PDF sheet, #2042).
 // `buildScaleStamp` stays package-private: `addScaleStamp` is the only entry
 // point a consumer needs, and an unused public export is semver liability.

@@ -28,6 +28,7 @@ import {
 } from '@ifc-lite/drawing-2d';
 import { computePdfSectionLayout, makeSectionMapPoint } from '@/hooks/pdfSectionLayout';
 import { resolveSheetTransform } from '@/lib/drawing/sheet-transform';
+import { sheetNorthArrow } from '@/lib/drawing/sheet-north-arrow';
 import type { CachedSheetTransform } from '@/lib/drawing/sheet-geometry-key';
 import { formatDistance } from '@/components/viewer/tools/formatDistance';
 import { formatArea, computePolygonCentroid } from '@/components/viewer/tools/computePolygonArea';
@@ -610,7 +611,7 @@ export function createDrawingExport({
     // This ensures scale bar shows correct values when dynamically scaled
     const titleBlockExtras: TitleBlockExtras = {
       scaleBar: activeSheet.scaleBar,
-      northArrow: activeSheet.northArrow,
+      northArrow: sheetNorthArrow(activeSheet.northArrow, sectionPlane.axis),
       scale: activeSheet.scale,
       effectiveScaleFactor: scaleFactor,
     };

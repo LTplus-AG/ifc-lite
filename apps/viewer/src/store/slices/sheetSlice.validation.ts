@@ -113,6 +113,7 @@ export function restoreSheet(value: unknown): DrawingSheet | null {
     northArrow: {
       style: choice(north.style, ['simple', 'compass', 'decorative', 'none'], d.northArrow.style),
       rotation: num(north.rotation, d.northArrow.rotation, -Infinity), sizeMm: num(north.sizeMm, d.northArrow.sizeMm),
+      ...(north.rotationManual === true ? { rotationManual: true } : {}),
     },
     viewportBounds: calculateViewportBounds(paper, frame, titleBlock),
     revisions: Array.isArray(s.revisions) ? s.revisions.map(revision).filter((v) => v !== null) : [],

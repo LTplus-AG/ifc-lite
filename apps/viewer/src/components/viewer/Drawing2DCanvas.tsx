@@ -27,6 +27,7 @@ import { drawDimensions2D, sheetViewportScreenRect, type DimensionScene, type Sc
 import { lineCullBox, lineInCullBox } from '@/lib/drawing2d-markup/drawing-line-cull';
 import { type CachedSheetTransform } from '@/lib/drawing/sheet-geometry-key';
 import { resolveSheetTransform } from '@/lib/drawing/sheet-transform';
+import { sheetNorthArrow } from '@/lib/drawing/sheet-north-arrow';
 import { useDrawingElementPropertiesLookup } from '@/hooks/useDrawingElementPropertiesLookup';
 import { markActiveDrawingCanvasRendered, registerActiveDrawingCanvas } from '@/lib/drawing/active-canvas-snapshot';
 import { getFillColorForType } from './drawing/ifc-fill-colors';
@@ -335,7 +336,7 @@ export function Drawing2DCanvas({
       const frame = activeSheet.frame;
       const viewport = activeSheet.viewportBounds;
       const scaleBar = activeSheet.scaleBar;
-      const northArrow = activeSheet.northArrow;
+      const northArrow = sheetNorthArrow(activeSheet.northArrow, sectionAxis); // same resolver as the SVG export
       const drawingBounds = {
         minX: drawing.bounds.min.x,
         minY: drawing.bounds.min.y,

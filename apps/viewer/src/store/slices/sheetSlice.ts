@@ -455,7 +455,8 @@ export const createSheetSlice: StateCreator<SheetSlice, [], [], SheetSlice> = (
     set({
       activeSheet: {
         ...current,
-        northArrow: { ...current.northArrow, ...updates },
+        // A rotation set here is the user's: a plan then stops following the model's TrueNorth (#12571).
+        northArrow: { ...current.northArrow, ...updates, ...(updates.rotation !== undefined ? { rotationManual: true } : {}) },
       },
     });
   },

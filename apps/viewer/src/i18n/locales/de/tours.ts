@@ -5,6 +5,18 @@
 import type { Catalogue } from '../../registry';
 
 export const toursDe = {
+  "tours.title.welcome": "Erste Schritte",
+  "tours.title.ribbon": "Das neue Menüband",
+  "tours.title.measure-section": "Das Modell messen und schneiden",
+  "tours.title.ids": "Modell mit IDS prüfen",
+  "tours.title.clash": "Kollisionen finden",
+  "tours.title.compare": "Zwei Revisionen vergleichen",
+  "tours.title.layers": "Layer: Modelle wie Code versionieren",
+  "tours.title.lens": "Das Modell mit Lens-Regeln einfärben",
+  "tours.title.scripting": "Mit Skripten automatisieren",
+  "tours.title.bcf": "BCF-Themen erstellen",
+  "tours.learnTab.startNamed": "{title} starten",
+  "tours.learnTab.replayNamed": "{title} wiederholen",
   'tours.learnTab.description':
     'Interaktive Rundgänge laufen mit Ihrem Modell oder dem mitgelieferten Demoprojekt. Jeder Schritt kann übersprungen werden.',
   'tours.learnTab.completedAriaLabel': 'Abgeschlossen',

@@ -19,7 +19,6 @@ pub(crate) struct StructuralDiagnostics {
     pub(crate) links: crate::schema_structural_links::StructuralLinks,
     pub(crate) varying: crate::schema_structural_varying::StructuralVarying,
     pub(crate) carriers: crate::schema_structural_carriers::StructuralCarriers,
-    pub(crate) ports: crate::schema_port_links::PortLinks,
 }
 
 impl StructuralDiagnostics {

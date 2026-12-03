@@ -10,12 +10,17 @@ export type GaussianLoadOutcome = 'completed' | 'cancelled' | 'failed';
 /** How a federated IFCX composition ended: `failed` covers a reported failure, a cancel, and a newer load superseding it before it registered (#12335). */
 export type CompositionOutcome = 'loaded' | 'failed';
 
+export interface IfcxOverlayAddOptions {
+  /** Disable card Retry when the caller owns the work that follows a successful load. */
+  offerRetry?: boolean;
+}
+
 export interface ModelLoadOptions {
   sourceHandle?: FileSystemFileHandle;
   /** Synchronous guard that may abort a primary load before it commits to replacing the scene. */
   beforePrimaryReset?: () => void;
-  /** Retry the owning operation (e.g. replacement), including its commit/cleanup. */
-  retryOperation?: () => void;
+  /** Override the default load Retry with an owning operation, or pass null to disable it. */
+  retryOperation?: (() => void) | null;
   /** IFCX layers composed over the loaded file (its base layer), strongest last; set even when empty for a one-layer stack (#12217). */
   ifcxOverlays?: Array<{ buffer: ArrayBuffer; name: string }>;
   workflowOwner?: string;

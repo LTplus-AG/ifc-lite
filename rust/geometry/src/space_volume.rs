@@ -27,8 +27,8 @@ const BARYCENTRIC_EPSILON: f64 = 1e-9;
 impl<'a> SpaceVolume<'a> {
     /// Positions are local offsets from the mesh origin, in metres.
     pub fn new(mesh: &'a Mesh) -> Option<Self> {
-        if mesh.positions.len() % 3 != 0
-            || mesh.indices.len() % 3 != 0
+        if !mesh.positions.len().is_multiple_of(3)
+            || !mesh.indices.len().is_multiple_of(3)
             || mesh.positions.iter().any(|value| !value.is_finite())
             || mesh.origin.iter().any(|value| !value.is_finite())
             || mesh

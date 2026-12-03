@@ -268,7 +268,7 @@ impl ConversionChecks {
             return checks;
         }
         checks.documents = crate::schema_document_links::DocumentLinks::scan(content, from, to, kept);
-        checks.structural.nesting = crate::schema_port_links::PortLinks::scan(content, from, to, kept);
+        checks.structural.nesting = crate::schema_port_nesting::PortNesting::scan(content, from, to, kept);
         match (from, to) {
             ("IFC2X3", "IFC4") => {
                 checks.structural.varying = crate::schema_structural_varying::StructuralVarying::scan_ifc2x3(content, kept);

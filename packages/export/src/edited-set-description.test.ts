@@ -112,4 +112,22 @@ describe('an edited set keeps its Description and MethodOfMeasurement', () => {
     expect(record(text, 'IFCPROPERTYSET', 'Pset_Twin')).toContain("'Pset_Twin',$,(");
     expect(record(text, 'IFCELEMENTQUANTITY', 'Qto_Twin')).toContain("'Qto_Twin',$,$,(");
   });
+
+  it('a Description the session cleared or rewrote on the set is the one kept, not the source\'s', async () => {
+    const cleared = await exportEdited((v) => {
+      v.setAttribute(31, 'Description', '');
+      v.setProperty(WALL, 'Pset_Described', 'A', 'changed', PropertyValueType.Label);
+    });
+    expect(record(cleared, 'IFCPROPERTYSET', 'Pset_Described')).toContain("'Pset_Described','',(");
+    const rewritten = await exportEdited((v) => {
+      v.setAttribute(31, 'Description', 'Rewritten');
+      v.setProperty(WALL, 'Pset_Described', 'A', 'changed', PropertyValueType.Label);
+    });
+    expect(record(rewritten, 'IFCPROPERTYSET', 'Pset_Described')).toContain("'Pset_Described','Rewritten',(");
+    const method = await exportEdited((v) => {
+      v.setAttribute(41, 'MethodOfMeasurement', 'Measured');
+      v.setQuantity(WALL, 'Qto_WallBaseQuantities', 'Length', 4.5, QuantityType.Length);
+    });
+    expect(record(method, 'IFCELEMENTQUANTITY', 'Qto_WallBaseQuantities')).toContain("'Quantity text','Measured',(");
+  });
 });

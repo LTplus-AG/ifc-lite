@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { readStepSlots } from './step-argument-parser.js';
+import type { IfcSchemaVersion } from './schema-converter.js';
 import { entityLineText, type PropertySetContext } from './step-property-set-readers.js';
 
 /**
@@ -16,10 +17,21 @@ export interface SourceSetText {
   readonly method?: string;
 }
 
-/** The text of the source set record `setId`, or null when it cannot be read. */
+/**
+ * The text of the source set record `setId`, or null when it cannot be read.
+ * The record is read as the exporter would write it, so a `Description` or
+ * `MethodOfMeasurement` the session edited (or cleared) on the set is the one
+ * kept, not the source's.
+ */
 export function sourceSetText(ctx: PropertySetContext, setId: number, quantity: boolean): SourceSetText | null {
   const line = entityLineText(ctx, setId);
-  const record = line === null ? null : readStepSlots(line);
+  let record = line === null ? null : readStepSlots(line);
+  const edited = record === null ? undefined : ctx.mutationView?.getAttributeMutationsForEntity(setId);
+  if (line !== null && record !== null && edited && edited.length > 0) {
+    const named = new Map(edited.map(({ name, value }) => [name, value]));
+    const schema = (ctx.dataStore.schemaVersion as IfcSchemaVersion | undefined) || 'IFC4';
+    record = readStepSlots(ctx.applySourceLineMutations(setId, line, record.type, named, schema, true).text);
+  }
   if (!record) return null;
   return quantity
     ? { description: record.slots[3] ?? '$', method: record.slots[4] ?? '$' }

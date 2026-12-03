@@ -87,6 +87,7 @@ struct Scanned<'c> {
     entity_index: ProcessingIndex,
     jobs: Vec<EntityJob>,
     spans: crate::prepass::PrepassSpans,
+    topology_boundaries: Vec<crate::prepass::Span>,
     project_id: Option<u32>,
     layers: FxHashMap<u32, String>,
     rel_defines_spans: Vec<(usize, usize)>,
@@ -131,14 +132,17 @@ pub(super) fn resolve<'c>(
     let lookup_time = lookup_phase(req, &mut scanned);
 
     let (skipped_entity_ids, filtered_void_index) = filter_phase(req, &mut scanned);
-    if let Some(inputs) = sink.door_topology_inputs() {
+    if req.door_topology {
+        let mut inputs = crate::door_topology::DoorTopologyInputs::default();
         inputs.collect(
             scanned.jobs.iter().map(|job| (job.id, &job.ifc_type)),
             &scanned.spans.fills_rels,
             &scanned.spans.void_rels,
             &mut scanned.decoder,
         );
+        inputs.collect_boundaries(&scanned.topology_boundaries, &mut scanned.decoder);
         scanned.jobs.retain(|job| inputs.needs_mesh(job.id));
+        sink.on_door_topology_inputs(inputs);
     }
     let schema_version = detect_schema_version(content).to_string();
     let geometry_entity_count = scanned.jobs.len();
@@ -264,6 +268,7 @@ fn scan_phase<'c>(content: &'c [u8], req: &ProcessingRequest) -> Scanned<'c> {
     let scan::ScanOutput {
         entity_jobs,
         prepass_spans,
+        topology_boundaries,
         project_id,
         presentation_layer_by_assigned_id,
         rel_defines_spans,
@@ -293,6 +298,7 @@ fn scan_phase<'c>(content: &'c [u8], req: &ProcessingRequest) -> Scanned<'c> {
         entity_index,
         jobs: entity_jobs,
         spans: prepass_spans,
+        topology_boundaries,
         project_id,
         layers: presentation_layer_by_assigned_id,
         rel_defines_spans,

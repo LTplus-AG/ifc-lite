@@ -1133,15 +1133,15 @@ export class GeometryProcessor {
     return this.bridge.exportGlb(buffer, includeMetadata, hidden, isolated, hiddenTypesCsv, lit, emissive, nameByGlobalId);
   }
 
-  /**
-   * Run geometry extraction on `buffer` and return its typed CSG / opening
-   * diagnostics (the `GeometryDiagnostics` contract), or `undefined` when nothing
-   * diagnostic-worthy happened or the bridge is not initialized. The meshes are
-   * discarded - this is the diagnostics-only surface for the CLI / SDK.
-   */
   diagnoseGeometry(buffer: Uint8Array): import('./diagnostics.js').GeometryDiagnostics | undefined {
     if (!this.bridge?.isInitialized()) return undefined;
     return this.bridge.diagnoseGeometry(buffer);
+  }
+
+  /** Read the hosted door graph or a route in its known connections as JSON. */
+  doorTopology(buffer: Uint8Array, from?: number, to?: number): string {
+    if (!this.bridge?.isInitialized()) throw new Error('IFC-Lite not initialized. Call init() first.');
+    return this.bridge.doorTopology(buffer, from, to);
   }
 
   exportCsv(

@@ -16,6 +16,7 @@ import { bcfPublicationTools } from './bcf-publication.js';
 import { bsddTools } from './bsdd.js';
 import { diffTools } from './diff.js';
 import { modelHealthTools } from './model-health.js';
+import { doorTopologyTool } from './door-topology.js';
 import { exportTools } from './export.js';
 import { viewerTools } from './viewer.js';
 import { draftLayerTools } from './layer.js';
@@ -50,6 +51,7 @@ export {
   diffTools,
   exportTools,
   modelHealthTools,
+  [doorTopologyTool],
   viewerTools,
   costTools,
   structuralTools,
@@ -81,6 +83,7 @@ export function buildDefaultToolRegistry(): ToolRegistry {
   registry.registerAll(diffTools);
   registry.registerAll(exportTools);
   registry.registerAll(modelHealthTools);
+  registry.register(doorTopologyTool);
   registry.registerAll(viewerTools);
   registry.registerAll(costTools);
   registry.registerAll(structuralTools);

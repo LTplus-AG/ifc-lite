@@ -18,6 +18,7 @@ use crate::{process, Features, ProcessingRequest, ProcessingSink};
 
 #[derive(Debug, Serialize)]
 pub struct DoorTopology {
+    pub spaces: Vec<u32>,
     pub doors: Vec<DoorEvidence>,
     pub unavailable_spaces: Vec<u32>,
 }
@@ -26,6 +27,8 @@ pub struct DoorTopology {
 pub struct DoorEvidence {
     pub door: u32,
     pub opening: Option<u32>,
+    pub routing_eligible: bool,
+    pub authored_boundaries: Vec<AuthoredBoundary>,
     pub host: Option<u32>,
     pub spaces: Option<[u32; 2]>,
     pub sides: Option<[Option<u32>; 2]>,
@@ -45,6 +48,22 @@ pub enum DoorStatus {
     WorkLimit,
 }
 
+#[derive(Debug, Serialize)]
+pub struct AuthoredBoundary {
+    pub relationship: u32,
+    pub space: u32,
+}
+
+pub(crate) fn is_space_boundary(keyword: &str) -> bool {
+    [
+        "IFCRELSPACEBOUNDARY",
+        "IFCRELSPACEBOUNDARY1STLEVEL",
+        "IFCRELSPACEBOUNDARY2NDLEVEL",
+    ]
+    .iter()
+    .any(|name| keyword.eq_ignore_ascii_case(name))
+}
+
 #[doc(hidden)]
 #[derive(Default)]
 pub struct DoorTopologyInputs {
@@ -52,6 +71,7 @@ pub struct DoorTopologyInputs {
     doors: BTreeMap<u32, BTreeSet<u32>>,
     openings: BTreeSet<u32>,
     hosts: BTreeMap<u32, BTreeSet<u32>>,
+    authored: BTreeMap<u32, Vec<AuthoredBoundary>>,
 }
 
 impl DoorTopologyInputs {
@@ -103,14 +123,41 @@ impl DoorTopologyInputs {
         }
     }
 
+    pub(crate) fn collect_boundaries(
+        &mut self,
+        spans: &[crate::prepass::Span],
+        decoder: &mut EntityDecoder<'_>,
+    ) {
+        for &(relationship, start, end) in spans {
+            let Ok(boundary) = decoder.decode_at_with_id(relationship, start, end) else {
+                continue;
+            };
+            let (Some(space), Some(door)) = (boundary.get_ref(4), boundary.get_ref(5)) else {
+                continue;
+            };
+            if self.spaces.contains(&space) && self.doors.contains_key(&door) {
+                self.authored
+                    .entry(door)
+                    .or_default()
+                    .push(AuthoredBoundary {
+                        relationship,
+                        space,
+                    });
+            }
+        }
+        for boundaries in self.authored.values_mut() {
+            boundaries.sort_unstable_by_key(|boundary| boundary.relationship);
+        }
+    }
+
     pub(crate) fn needs_mesh(&self, id: u32) -> bool {
         self.spaces.contains(&id) || self.openings.contains(&id)
     }
 }
 
 impl ProcessingSink for DoorTopologyInputs {
-    fn door_topology_inputs(&mut self) -> Option<&mut Self> {
-        Some(self)
+    fn on_door_topology_inputs(&mut self, inputs: Self) {
+        *self = inputs;
     }
 }
 
@@ -118,13 +165,14 @@ impl ProcessingSink for DoorTopologyInputs {
 /// across all door probes, in ascending EXPRESS ID order.
 pub fn analyze_door_topology(content: &[u8], mut triangle_budget: usize) -> DoorTopology {
     let mut inputs = DoorTopologyInputs::default();
-    let request = ProcessingRequest::default()
+    let mut request = ProcessingRequest::default()
         .features(
             Features::default()
                 .properties(false)
                 .presentation_layers(false),
         )
         .retain_meshes(true);
+    request.door_topology = true;
     let result = process(content, &request, &mut inputs);
 
     let mut meshes = BTreeMap::new();
@@ -139,7 +187,8 @@ pub fn analyze_door_topology(content: &[u8], mut triangle_budget: usize) -> Door
     }
     let mut rooms = Vec::new();
     let mut unavailable_spaces = Vec::new();
-    for id in inputs.spaces {
+    let spaces: Vec<_> = inputs.spaces.into_iter().collect();
+    for &id in &spaces {
         if let Some(solid) = unique_mesh(meshes.get(&id)).and_then(SpaceVolume::new) {
             rooms.push((id, solid));
         } else {
@@ -157,6 +206,8 @@ pub fn analyze_door_topology(content: &[u8], mut triangle_budget: usize) -> Door
             let mut evidence = DoorEvidence {
                 door,
                 opening,
+                routing_eligible: false,
+                authored_boundaries: inputs.authored.remove(&door).unwrap_or_default(),
                 host,
                 spaces: None,
                 sides: None,
@@ -178,10 +229,12 @@ pub fn analyze_door_topology(content: &[u8], mut triangle_budget: usize) -> Door
                     DoorStatus::IncompleteSpaceCoverage
                 };
             }
+            evidence.routing_eligible = evidence.routing_spaces().is_some();
             evidence
         })
         .collect();
     DoorTopology {
+        spaces,
         doors,
         unavailable_spaces,
     }

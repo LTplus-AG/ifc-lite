@@ -75,3 +75,28 @@ it('evaluates a delivery recipe and refuses secondary files outside its allowed 
   await expect(run('model_delivery', { recipe_path: recipePath }))
     .rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
 });
+
+it.skipIf(!existsSync(wasmPath))('routes through the SDK and real WASM for a loaded STEP model', async () => {
+  ctx.registry.add(await loadIfcModel(wallPath));
+  const graph = await run('model_door_topology', { limit: 1 });
+  expect(graph.structuredContent).toMatchObject({
+    spaces: [], doors: [], unavailable_spaces: [], total_doors: 0, next_offset: null,
+  });
+  const route = await run('model_door_topology', { from_space: 1, to_space: 2 });
+  expect(route.structuredContent).toEqual({ status: 'unknown_space', space: 1 });
+  await expect(run('model_door_topology', { from_space: 1 })).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+});
+
+const topologyFixture = fileURLToPath(new URL('../../../../tests/models/ara3d/AC20-FZK-Haus.ifc', import.meta.url));
+it.skipIf(!existsSync(wasmPath) || !existsSync(topologyFixture))('pages a real route without dropping the joining space (#12430)', async () => {
+  ctx.registry.add(await loadIfcModel(topologyFixture));
+  const args = { from_space: 20909, to_space: 21283, limit: 1 };
+  const first = await run('model_door_topology', args);
+  const second = await run('model_door_topology', { ...args, offset: 1 });
+  expect(first.structuredContent).toMatchObject({
+    status: 'found', spaces: [20909, 34191], doors: [17468], total_doors: 2, next_offset: 1,
+  });
+  expect(second.structuredContent).toMatchObject({
+    status: 'found', spaces: [34191, 21283], doors: [19199], total_doors: 2, next_offset: null,
+  });
+});

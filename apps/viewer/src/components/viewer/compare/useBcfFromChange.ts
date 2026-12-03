@@ -12,6 +12,7 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { useViewerStore } from '@/store';
 import { useBCF } from '@/hooks/useBCF';
 import { useAsyncRun } from '@/hooks/useAsyncRun';
@@ -56,10 +57,10 @@ export function useBcfFromChange(
   const submitFlight = useAsyncRun();
 
   // Reset the affordance whenever the focused change changes.
-  useEffect(() => {
+  if (useChanged([selectedKey])) {
     setFormOpen(false);
     setCreatedTitle(null);
-  }, [selectedKey]);
+  }
 
   // Capture the framed element's viewpoint for the form's preview / attachment.
   const runCapture = captureFlight.start;

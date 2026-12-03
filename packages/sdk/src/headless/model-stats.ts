@@ -15,15 +15,19 @@ import {
   computeBuildingName,
   sumQuantity,
   withSiQuantities,
+  createUnresolvedUnitCounter,
 } from './stats-aggregation.js';
 
 /**
  * Compute the CLI's model KPIs over the selected headless model. Every area is
  * in m² and every volume in m³ whatever units the file is written in (a
- * quantity's own `Unit` first, else the project's).
+ * quantity's own `Unit` first, else the project's). A quantity whose own `Unit`
+ * cannot be read has no known scale: it is left out of every total and counted
+ * in `validation.unresolvedQuantityUnits`.
  */
 export function computeModelStats(rawBim: BimContext, store: IfcDataStore, entityCount = store.entityCount) {
-  const bim = withSiQuantities(rawBim, extractProjectUnits(store.source, store.entityIndex));
+  const unresolved = createUnresolvedUnitCounter();
+  const bim = withSiQuantities(rawBim, extractProjectUnits(store.source, store.entityIndex), unresolved.record);
   // Basic model info
   const schema = store.schemaVersion;
 
@@ -106,6 +110,8 @@ export function computeModelStats(rawBim: BimContext, store: IfcDataStore, entit
     validation: {
       duplicateGlobalIds,
       unnamedElements,
+      // Computed last: every quantity read above has been seen by now.
+      unresolvedQuantityUnits: unresolved.count(),
     },
   };
 }

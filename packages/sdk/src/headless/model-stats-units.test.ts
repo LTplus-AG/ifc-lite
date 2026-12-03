@@ -88,16 +88,19 @@ describe('computeModelStats converts area and volume to SI (#12374)', () => {
     expect(imperial.totalVolume).toBe(3.28); // wall 10 ft3 = 0.28 + slab 3
   });
 
-  it('keeps a quantity whose own Unit cannot be read as written, not rescaled by the project', async () => {
-    const { quantities } = await stats(IMPERIAL_UNITS, true, (ifc) => ifc.replace("'GrossArea',$,#30", "'GrossArea',$,#999"));
-    expect(quantities.totalFloorArea).toBe(2000000);
+  it('leaves a quantity whose own Unit cannot be read out of the totals and counts it, rather than summing the raw value as m2', async () => {
+    const { quantities, validation } = await stats(IMPERIAL_UNITS, true, (ifc) => ifc.replace("'GrossArea',$,#30", "'GrossArea',$,#999"));
+    expect(quantities.totalFloorArea).toBe(0); // not 2000000, and not rescaled by the project's factor
+    expect(quantities.totalVolume).toBe(3.28); // the slab's readable GrossVolume still counts
+    expect(validation.unresolvedQuantityUnits).toBe(1);
+    expect((await stats(IMPERIAL_UNITS)).validation.unresolvedQuantityUnits).toBe(0);
   });
 
   it('derives area from the length unit when the project declares no area unit', async () => {
-    const { quantities } = await stats(MILLI_UNITS);
-    expect(quantities.totalWallArea).toBe(0); // 100 mm2 = 0.0001 m2, rounded to 2 dp
+    const { quantities } = await stats(MILLI_UNITS, true, (ifc) => ifc.replace("'GrossSideArea',$,$,100.", "'GrossSideArea',$,$,1000000."));
+    expect(quantities.totalWallArea).toBe(1); // 1e6 mm2 = 1 m2: a zero or wrong-exponent conversion fails
     expect(quantities.totalFloorArea).toBe(2); // own Unit still wins
-    expect(quantities.totalWindowArea).toBe(0);
+    expect(quantities.totalWindowArea).toBe(0); // 4 mm2 = 0.000004 m2, rounded to 2 dp
   });
 
   it('leaves a model in SI byte for byte as written', async () => {

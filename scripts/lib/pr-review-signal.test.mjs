@@ -162,10 +162,13 @@ test('the REAL test.yml derives the lane names the REAL rollup publishes', () =>
     'Native adapter reuse (shadow)',
     'Native adapter reuse (shadow decision)',
     'Native adapter verdict',
+    // The QUEUE_REF_CI off switch's no-op job: runs only on a `queue/**` push with
+    // the switch off, so every PR publishes it as `skipped`, which is presence.
+    'Queue ref CI off (nothing tested)',
   ]) {
     assert.ok(names.includes(observed), `derived set is missing the observed lane "${observed}"`);
   }
-  assert.equal(names.length, 65);
+  assert.equal(names.length, 66);
 });
 
 test('FAIL CLOSED: an empty workflow file is NO_WORKFLOW_TEXT, not an empty lane set', () => {

@@ -11,6 +11,7 @@ import { MutablePropertyView } from '@ifc-lite/mutations';
 import { IfcParser } from '@ifc-lite/parser';
 import { render, click, cleanup } from '@/test/render';
 import { useViewerStore } from '@/store';
+import { whileLayerPublishes } from '@/store/mutation-permission';
 import { fixtureModel } from '@/test/store-fixture';
 import { parseModelChangeBatch } from '@ifc-lite/ai/artifacts';
 import { modelChangeLibrary, useModelChangeReceipts } from '@/lib/actions/receipts';
@@ -45,6 +46,17 @@ test('the review card gates on Edit mode, applies approved rows once and undoes 
   click(button('Turn on Edit mode')!);
   assert.equal(useViewerStore.getState().editEnabled, true);
   assert.equal(button('Apply')?.textContent, 'Apply 2 changes');
+
+  // #12340: the same review card must update at both publish lock edges.
+  const publishGate = Promise.withResolvers<void>();
+  let publish!: Promise<void>;
+  act(() => { publish = whileLayerPublishes(useViewerStore, () => publishGate.promise); });
+  try {
+    assert.equal(button('Apply')?.disabled, true, 'a pending publish blocks applying reviewed changes');
+  } finally {
+    await act(async () => { publishGate.resolve(); await publish; });
+  }
+  assert.equal(button('Apply')?.disabled, false, 'applying becomes available when publishing settles');
 
   const boxes = [...ui.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
   act(() => boxes[1].click());

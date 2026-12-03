@@ -137,6 +137,16 @@ it('#9296 DXF exports real TEXT entities and scaled PDF writes the live labels',
   assert.equal(texts.length, 2);
   assert.ok(texts.some(entity => entity.text === 'Entrance'));
   assert.ok(texts.some(entity => /Office.*19\.2/.test(entity.text)));
+  // Each tag sits on its anchor, mapped like the drawing's own points, on a section and on a plan (#12563).
+  const anchors = resolvedElementTags(drawing).map(t => t.position);
+  for (const axis of ['z', 'y'] as const) {
+    const onPlane = { ...drawing, config: { ...drawing.config, plane: { axis, position: 1, flipped: false } } };
+    const entities = parseDxf(exportToDXF(onPlane, { underlays: [elementTagsDxf(onPlane, 0.175)],
+      polylineLayers: [{ name: 'ANCHORS', color: '#000', closed: false, polylines: [anchors] }] })).entities;
+    const at = entities.flatMap(e => e.kind === 'text' ? [[e.x, e.y]] : []);
+    const want = entities.flatMap(e => e.kind === 'polyline' ? e.vertices.map(v => [v.x, v.y]) : []);
+    assert.deepEqual(at, want, `tags on their anchors, plane ${axis}`);
+  }
   const pdf = new jsPDF();
   drawElementTagsPdf(pdf, resolvedElementTags(drawing), (x, y) => ({ x: x*20+10, y: y*20+10 }));
   const output = pdf.output();

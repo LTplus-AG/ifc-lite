@@ -279,24 +279,17 @@ export class DXFExporter {
     map: (p: Point2D) => Point2D,
   ): void {
     const { underlay, placement = DEFAULT_DXF_PLACEMENT, layerVisibility = {} } = options;
-    // Underlay points are already in world plan coordinates (metres, +Y
-    // north) — the same convention DXF itself uses, so unlike SVG (+Y
-    // down), the FINAL output needs no sign flip relative to world space.
-    // But `applyDxfPlacement` itself is defined in DRAWING space (+Y down —
-    // see `DxfPlacement`'s docs: "Offset in metres (drawing space)",
-    // "counter-clockwise as seen on a plan view"): every other consumer
-    // (`svg-exporter.ts`'s underlay mapping, `dxfUnderlayMath.ts`'s
-    // `worldToDrawing`) negates Y, applies the placement, and — for
-    // consumers that stay in world space — negates Y back. Calling
-    // `applyDxfPlacement` directly on a world-space (+Y up) point skips
-    // that round trip, so a non-zero `offsetY` lands with the opposite
-    // sign and a non-zero `rotationDeg` spins the opposite direction from
-    // what the same `placement` produces everywhere else (2D canvas, 3D
-    // overlay, SVG export) — a silently mirrored underlay in the DXF.
-    const mapPoint = (p: Point2D): Point2D => {
-      const drawingSpace = applyDxfPlacement({ x: p.x, y: -p.y }, placement);
-      return map({ x: drawingSpace.x, y: -drawingSpace.y });
-    };
+    // Underlay points are in world plan coordinates (metres, +Y north), the
+    // frame `exportToSVG` reads them in: `applyDxfPlacement` is defined in
+    // DRAWING space (+Y down — see `DxfPlacement`'s docs: "Offset in metres
+    // (drawing space)", "counter-clockwise as seen on a plan view"), so the
+    // point is negated into drawing space and placed exactly as
+    // `svg-exporter.ts` and `dxfUnderlayMath.ts`'s `worldToDrawing` do. From
+    // there it takes the same `map` as the drawing's own lines, sheet flips
+    // included, so an underlay stays on the geometry it was traced from: on
+    // a plan both come out north-up (#12563). Negating Y back here as well
+    // would leave the underlay mirrored against the plan it belongs to.
+    const mapPoint = (p: Point2D): Point2D => map(applyDxfPlacement({ x: p.x, y: -p.y }, placement));
     const underlayPrefix = `DXF_${underlay.name}`;
 
     for (const dxfLayer of underlay.layers) {
@@ -330,7 +323,8 @@ export class DXFExporter {
         const dirLength = Math.hypot(text.dirX, text.dirY) || 1;
         // Aligned stays uniform only while the output map keeps the text's aspect; a stretched
         // axis re-emits it as Fit so CAD does not scale the height with the span.
-        const normal = mapPoint({ x: text.position.x - text.dirY, y: text.position.y + text.dirX });
+        // Across the baseline the way the lines stack (clockwise, world Y up); only |area| is used.
+        const normal = mapPoint({ x: text.position.x + text.dirY, y: text.position.y - text.dirX });
         const along = Math.hypot(tip.x - anchor.x, tip.y - anchor.y) / dirLength;
         const area = Math.abs((tip.x - anchor.x) * (normal.y - anchor.y) - (tip.y - anchor.y) * (normal.x - anchor.x)) / dirLength ** 2;
         const keepsAspect = along <= 1e-12 || Math.abs(along * along - area) <= 1e-9 * Math.max(1, area);

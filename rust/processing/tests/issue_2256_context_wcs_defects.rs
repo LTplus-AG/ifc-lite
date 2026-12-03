@@ -156,6 +156,16 @@ DATA;
 #157=IFCSHAPEREPRESENTATION(#150,'Annotation','Annotation2D',(#156));
 #158=IFCPRODUCTDEFINITIONSHAPE($,$,(#157));
 #159=IFCANNOTATION('8xScRe4drECQ4DMSqUjdID',$,'IdentityNote',$,$,#40,#158);
+
+/* Context G: the WCS decodes, but its mandatory Location (#9997) is absent. */
+#170=IFCAXIS2PLACEMENT3D(#9997,$,$);
+#171=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Plan',3,1.0E-5,#170,$);
+#172=IFCCARTESIANPOINT((0.,0.));
+#173=IFCCARTESIANPOINT((1.,0.));
+#174=IFCPOLYLINE((#172,#173));
+#175=IFCSHAPEREPRESENTATION(#171,'Annotation','Annotation2D',(#174));
+#176=IFCPRODUCTDEFINITIONSHAPE($,$,(#175));
+#177=IFCANNOTATION('9xScRe4drECQ4DMSqUjdLC',$,'MissingLocationNote',$,$,#40,#176);
 ENDSEC;
 END-ISO-10303-21;
 "#;
@@ -198,6 +208,19 @@ fn dangling_wcs_ref_is_not_finite() {
     assert!(
         !pl.world_y.is_finite(),
         "WorldCoordinateSystem #9999 does not exist. world_y must be \
+         non-finite, not silently 0.0. Got: {}",
+        pl.world_y
+    );
+}
+
+/// A `WorldCoordinateSystem` that decodes but whose mandatory `Location` is
+/// absent is malformed too — it must stay `unresolved()`, not read as success.
+#[test]
+fn wcs_with_absent_location_is_not_finite() {
+    let pl = polyline_for(177);
+    assert!(
+        !pl.world_y.is_finite(),
+        "WCS #170's Location #9997 does not exist. world_y must be \
          non-finite, not silently 0.0. Got: {}",
         pl.world_y
     );

@@ -277,7 +277,7 @@ pub(super) fn resolve_context_transform(
     // 3D placement path never reads it (nor does IfcOpenShell's geometry),
     // so composing it here turned plan symbols away from the bodies they
     // annotate whenever a model context's WCS was rotated or offset. Only
-    // the reference checks remain.
+    // the reference checks remain, down to the WCS placement's own Location.
     // `ContextOfItems` (IfcRepresentation attr 0) and
     // `WorldCoordinateSystem` (IfcGeometricRepresentationContext
     // attr 4) are both MANDATORY, so a dangling ref or absent
@@ -297,7 +297,18 @@ pub(super) fn resolve_context_transform(
                     slot::IfcGeometricRepresentationContext::WORLD_COORDINATE_SYSTEM.index(),
                 ) {
                     Some(wcs_ref) => match decoder.decode_by_id(wcs_ref) {
-                        Ok(_) => Transform2D::identity(),
+                        // Decoded, but its own mandatory references must resolve
+                        // too: a WCS whose Location is absent is as malformed as a
+                        // dangling WCS, so its poison (unresolved or refused) stays.
+                        Ok(wcs) => {
+                            let frame = parse_axis2_placement_2d(&wcs, decoder, 1.0);
+                            if frame.tx.is_finite() && frame.ty.is_finite() && frame.tz.is_finite()
+                            {
+                                Transform2D::identity()
+                            } else {
+                                frame
+                            }
+                        }
                         Err(_) => Transform2D::unresolved(),
                     },
                     None => Transform2D::unresolved(),

@@ -48,6 +48,11 @@ export function createModelAdapter(store: StoreApi): ModelBackendMethods {
       return state.activeModelId ?? (state.models.size === 0 && state.ifcDataStore ? LEGACY_MODEL_ID : null);
     },
 
+    async bounds(ref) {
+      const { readModelBounds } = await import('./model-bounds.js');
+      return readModelBounds(store, ref);
+    },
+
     loadIfc(content: string, filename: string) {
       // Create a File from IFC content and dispatch the standard load event.
       // The ribbon's useFileCommands listener routes this event to loadFile().

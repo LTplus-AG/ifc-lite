@@ -25,6 +25,10 @@ test('Archicad door evidence and minimum-door route cross the real WASM boundary
     assert.deepEqual(door.spaces, [20909, 34191]);
     assert.deepEqual(new Set(door.authored_boundaries.map(({ space }) => space)), new Set([20909, 34191]));
     assert.equal(door.routing_eligible, true);
+    const spatial = JSON.parse(api.doorTopology(bytes, undefined, undefined, true));
+    assert.deepEqual(spatial.shared_walls.find(({ wall }) => wall === 18465), {
+      wall: 18465, spaces: [21283, 21640],
+    });
     assert.deepEqual(JSON.parse(api.doorTopology(bytes, 20909, 21283)), {
       status: 'found', spaces: [20909, 34191, 21283], doors: [17468, 19199], work_limit_reached: false,
     });
@@ -72,8 +76,13 @@ test('Duplex STEP spatial mode emits sampled room occupancy and circulation evid
     const graph = JSON.parse(api.doorTopology(readFileSync(duplex), undefined, undefined, true));
     const cabinet = graph.occupancy.find(({ element }) => element === 12574);
     assert.ok(cabinet && cabinet.samples_inside > 0);
-    assert.ok(graph.doors.spaces.includes(cabinet.space));
-    assert.equal(graph.circulation.find(({ element }) => element === 8970)?.kind, 'stair');
+    assert.equal(cabinet.space, 3013); // Bedroom 1
+    assert.deepEqual(graph.circulation.find(({ element }) => element === 8970), {
+      element: 8970, kind: 'stair', lower_space: 514, upper_space: 819,
+    });
+    assert.deepEqual(JSON.parse(api.doorTopology(readFileSync(duplex), 514, 819, true)), {
+      status: 'found', spaces: [514, 819], connectors: [8970],
+    });
   } finally {
     api.free();
   }

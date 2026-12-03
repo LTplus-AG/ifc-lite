@@ -29,6 +29,12 @@ function hatchPathY(svg: string, entityId: number): number {
   return Number(match[1]);
 }
 
+function hatchPathX(svg: string, entityId: number): number {
+  const match = new RegExp(`<path d="M ([-\\d.]+) [-\\d.]+[^"]*"[^>]*data-entity-id="${entityId}"`).exec(svg);
+  if (!match) throw new Error(`no hatch path for entity ${entityId}`);
+  return Number(match[1]);
+}
+
 const options = { useGPU: false, includeHiddenLines: false } as const;
 
 describe('exportToSVG sheet orientation (#10930)', () => {
@@ -45,5 +51,24 @@ describe('exportToSVG sheet orientation (#10930)', () => {
     const drawing = await new Drawing2DGenerator().generate([low, high], createSectionConfig('x', 2), options);
     const svg = exportToSVG(drawing);
     expect(hatchPathY(svg, 2)).toBeLessThan(hatchPathY(svg, 1));
+  });
+
+  // The kept half of a cardinal cut is the negative-signed-depth side, so the
+  // viewer stands on the +axis side looking along -axis (projection-bands.ts,
+  // view-plane.ts: `right × up = normal`).
+  it('draws an x section as seen from +X: IFC +Y (render -Z) is on the right of the sheet', async () => {
+    const south = box(1, 'IfcWall', [0, 0, 0], [4, 3, 0.3]);
+    const north = box(2, 'IfcWall', [0, 0, -10.3], [4, 3, -10]);
+    const drawing = await new Drawing2DGenerator().generate([south, north], createSectionConfig('x', 2), options);
+    const svg = exportToSVG(drawing);
+    expect(hatchPathX(svg, 2)).toBeGreaterThan(hatchPathX(svg, 1));
+  });
+
+  it('draws a z section as seen from +Z: +X is on the right of the sheet', async () => {
+    const west = box(1, 'IfcWall', [0, 0, 0], [0.3, 3, 4]);
+    const east = box(2, 'IfcWall', [10, 0, 0], [10.3, 3, 4]);
+    const drawing = await new Drawing2DGenerator().generate([west, east], createSectionConfig('z', 2), options);
+    const svg = exportToSVG(drawing);
+    expect(hatchPathX(svg, 2)).toBeGreaterThan(hatchPathX(svg, 1));
   });
 });

@@ -84,7 +84,7 @@ import { isLandXmlFileName } from './ingest/landXmlSniff.js';
 import { drapeIfGeoRaster } from './ingest/drapeIfGeoRaster.js';
 import { createLocalIfcLoadAdmission } from './ingest/confirmLocalIfcAdmission.js';
 import { clearLandXmlRefusalPrompts, publishLandXmlRefusalPrompts } from './ingest/landXmlRefusalPrompts.js';
-import { applyFederationOffsetToMesh } from './ingest/federationOffset.js';
+import { applyFederationOffsetToMesh, offsetInstanceKeys } from './ingest/federationOffset.js';
 import { boundedIteratorReturn } from './ingest/streamCleanup.js';
 import {
   createGeometryProcessorDisposer,
@@ -570,19 +570,17 @@ export function useIfcLoader() {
             // key expecting it to already be global) would derive the wrong
             // localId for every one of them.
             if (geometryResult.instancedGeometryHashes) {
-              geometryResult.instancedGeometryHashes = new Map(
-                Array.from(geometryResult.instancedGeometryHashes, ([id, v]) => [id + idOffset, v]),
-              );
+              geometryResult.instancedGeometryHashes = offsetInstanceKeys(geometryResult.instancedGeometryHashes, idOffset);
             }
             if (geometryResult.instancedGeometryAabbs) {
-              geometryResult.instancedGeometryAabbs = new Map(
-                Array.from(geometryResult.instancedGeometryAabbs, ([id, v]) => [id + idOffset, v]),
-              );
+              geometryResult.instancedGeometryAabbs = offsetInstanceKeys(geometryResult.instancedGeometryAabbs, idOffset);
+            }
+            // Restoring the source frame changes coordinates, never the owning model.
+            if (preAlignment?.instancedGeometryAabbs) {
+              preAlignment.instancedGeometryAabbs = offsetInstanceKeys(preAlignment.instancedGeometryAabbs, idOffset);
             }
             if (geometryResult.instancedGeometryVolumes) {
-              geometryResult.instancedGeometryVolumes = new Map(
-                Array.from(geometryResult.instancedGeometryVolumes, ([id, v]) => [id + idOffset, v]),
-              );
+              geometryResult.instancedGeometryVolumes = offsetInstanceKeys(geometryResult.instancedGeometryVolumes, idOffset);
             }
           }
           const federatedModel: FederatedModel = {

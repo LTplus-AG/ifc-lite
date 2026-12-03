@@ -36,8 +36,8 @@ const HEAD = /^#(\d+)\s*=\s*([A-Za-z0-9_]+)/;
 /** Merged ids are a source id plus a model offset, so the source-id limit does not apply to them. */
 const MAX_MERGED_ID = Number.MAX_SAFE_INTEGER;
 
-/** The line as the grammar reads it: comments, which the merge copies as written, are blank. */
-const bare = (line: string): string => line.includes('/*') ? withoutComments(line) : line;
+/** The line as the grammar reads it: comments, which the merge copies as written, are blank, and whitespace before the id is not part of the record. */
+const bare = (line: string): string => line.includes('/*') ? withoutComments(line) : line.trimStart();
 
 /** Records that name other records without owning them. */
 const pointsInto = (type: string): boolean =>

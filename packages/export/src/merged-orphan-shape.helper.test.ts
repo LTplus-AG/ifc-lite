@@ -62,4 +62,16 @@ describe('withholding reads STEP comments and merged ids as the grammar does (#1
     expect(withholdOrphanedShapes(lines, new Set([big(50)]))).toBe(3);
     expect(lines).toContain(`#${big(95)}=IFCPRESENTATIONLAYERASSIGNMENT('L',$,(#${big(101)}),$);`);
   });
+
+  it('indexes a record the grammar lets start with whitespace, so its shape stays and its list is repaired', () => {
+    const lines = [...wallShape, ...slabShape, slab('#50', ' #60=')];
+    expect(withholdOrphanedShapes(lines, new Set([50]))).toBe(0);
+    expect(lines).toContain(' #60=IFCSLAB(\'x\',$,$,$,$,$,#50,$,$);');
+  });
+
+  it('repairs a layer list written with leading whitespace', () => {
+    const lines = [...wallShape, ...slabShape, slab('#100'), ` ${layer('(#52,#101)')}`];
+    expect(withholdOrphanedShapes(lines, new Set([50]))).toBe(3);
+    expect(lines.some((line) => line.trim() === layer('(#101)'))).toBe(true);
+  });
 });

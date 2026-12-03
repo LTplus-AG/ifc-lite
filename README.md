@@ -58,7 +58,7 @@ To scaffold a rendering integration:
 
 ```bash
 npx create-ifc-lite my-viewer --template react
-cd my-viewer && npm install && npm run dev
+cd my-viewer && npm ci && npm run dev
 ```
 
 That gets you a working WebGPU IFC viewer with drag-and-drop loading and orbit/pan/zoom. Other templates: `basic`, `threejs`, `babylonjs`, `server`, `server-native`.

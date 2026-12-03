@@ -352,9 +352,9 @@ export interface SdkEvent {
 export interface ModelBackendMethods {
   list(): ModelInfo[];
   activeId(): string | null;
+  bounds?(ref: EntityRef): Promise<AABB | null>;
   loadIfc(content: string, filename: string): void;
 }
-
 export interface QueryBackendMethods {
   entities(descriptor: QueryDescriptor): EntityData[];
   /**

@@ -29,6 +29,14 @@ inconclusive. Test the topology pass separately from ordinary model loading:
 only the analysis request collects door boundary evidence and restricts jobs
 to the required space, opening and host bodies.
 
+## Room occupancy, shared walls, and vertical connectivity
+
+The qualified native comparison on FZK-Haus found no timing change beyond
+the measured spread. Both revisions produced the same ordered mesh
+fingerprint (`062a63cfc3cabb10`). Collect the additional product geometry
+only for spatial topology requests. Measure those requests separately when
+evaluating the cost of the graph itself.
+
 ## Bounded surface body items
 
 The native perf probe gave the same ordered mesh fingerprint on FZK-Haus with

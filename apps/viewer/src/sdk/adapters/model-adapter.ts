@@ -6,6 +6,7 @@ import type { ModelInfo, ModelBackendMethods } from '@ifc-lite/sdk';
 import { iterateEffectiveEntityIds } from '@ifc-lite/mutations';
 import type { StoreApi } from './types.js';
 import { getAllModelEntries, LEGACY_MODEL_ID } from './model-compat.js';
+import { readModelBounds } from './model-bounds.js';
 import { getMutationViewForModel } from './mutation-view.js';
 
 export function createModelAdapter(store: StoreApi): ModelBackendMethods {
@@ -49,7 +50,6 @@ export function createModelAdapter(store: StoreApi): ModelBackendMethods {
     },
 
     async bounds(ref) {
-      const { readModelBounds } = await import('./model-bounds.js');
       return readModelBounds(store, ref);
     },
 

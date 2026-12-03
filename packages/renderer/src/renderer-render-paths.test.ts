@@ -1992,6 +1992,42 @@ describe('drawables outside the RTE eye envelope (#6128)', () => {
         assert.deepStrictEqual(await h.renderer.pickRect(0, 0, 8, 8), new Set());
     });
 
+    it('still picks supported templates when another instance is outside the source envelope (#12490)', async () => {
+        const h = makeHarness();
+        const device = h.renderer['device'];
+        const scene = sceneOf(h);
+        const transform = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+        scene.addInstancedShard(device.getDevice(), {
+            carriesItemIds: false,
+            templates: [0, 1003742820.7033234].map(x => ({
+                positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+                normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+                indices: new Uint32Array([0, 1, 2]),
+                origin: [x, 0, 0] as [number, number, number],
+            })),
+            instances: [
+                { templateIndex: 0, entityId: 21, color: GREY, transform },
+                { templateIndex: 1, entityId: 22, color: RED, transform },
+            ],
+        }, 0);
+        const [near, unsupported] = scene.getInstancedTemplates();
+        assert.equal(unsupported!.canonicalAnchors[0], 1003742820.7033234);
+
+        const picker = new Picker(device, 256, 256);
+        h.renderer['pickingManager'].setPicker(picker);
+        try {
+            // This harness records draw commands and returns an empty GPU readback.
+            assert.equal(await h.renderer.pick(10, 10), null);
+            assert.equal(h.stats.mapAsync, 1);
+            assert.deepEqual(h.stats.draws, [near!.vertexBuffer]);
+            h.stats.draws.length = 0;
+            assert.deepEqual(await h.renderer.pickRect(0, 0, 8, 8), new Set());
+            assert.deepEqual(h.stats.draws, [near!.vertexBuffer]);
+        } finally {
+            picker.destroy();
+        }
+    });
+
     it('the colour frame draws the near mesh, skips the far one, and does not degrade', () => {
         const h = makeHarness();
         const { near, far } = seedNearAndFar(h);

@@ -255,7 +255,6 @@ describe('DoorSymbolGenerator: sliding and folding doors show their operation (#
     for (const [op, stack] of [['FOLDING_TO_LEFT', -1], ['FOLDING_TO_RIGHT', 1]] as const) {
       it(`${name}: ${op} is one connected zigzag folded against the ${stack < 0 ? '-X' : '+X'} jamb, on the +Y side`, () => {
         const lines = generator.generateSymbol(center, width, op, wall, swing).lines;
-        expect(lines.length).toBeGreaterThanOrEqual(2);
         for (let i = 1; i < lines.length; i++) expect(near(lines[i - 1].end, lines[i].start)).toBe(true);
         const vertices = [lines[0].start, ...lines.map((l) => l.end)].map(local);
         expect(vertices[0].u).toBeCloseTo((stack * width) / 2, 9);
@@ -266,9 +265,9 @@ describe('DoorSymbolGenerator: sliding and folding doors show their operation (#
         }
         // a zigzag: consecutive vertices alternate between the axis and the fold side
         for (let i = 1; i < vertices.length; i++) expect(Math.abs(vertices[i].v - vertices[i - 1].v)).toBeGreaterThan(1e-3);
-        // equal panels that together are the leaf width
-        const lengths = lines.map((l) => Math.hypot(l.end.x - l.start.x, l.end.y - l.start.y));
-        for (const len of lengths) expect(len).toBeCloseTo(width / lines.length, 9);
+        // four equal panels that together are the leaf width
+        expect(lines).toHaveLength(4);
+        for (const l of lines) expect(Math.hypot(l.end.x - l.start.x, l.end.y - l.start.y)).toBeCloseTo(width / 4, 9);
       });
     }
   }

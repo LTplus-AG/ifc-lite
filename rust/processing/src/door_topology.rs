@@ -225,7 +225,13 @@ fn space_body(parts: Option<&Vec<Mesh>>) -> Option<Cow<'_, Mesh>> {
     }
 }
 
+/// A door-shaped plan fit: the width must clearly exceed the depth.
 pub(crate) fn opening_portal(parts: &[Mesh]) -> Option<SpacePortal> {
+    plan_fit(parts).filter(|fit| fit.width >= 1.25 * fit.depth)
+}
+
+/// Plan rectangle with `across` along its longer side, and its height.
+pub(crate) fn plan_fit(parts: &[Mesh]) -> Option<SpacePortal> {
     let origin = parts.first()?.origin;
     // Express each part in the first part's frame before fitting the opening.
     let points = || {
@@ -264,7 +270,7 @@ pub(crate) fn opening_portal(parts: &[Mesh]) -> Option<SpacePortal> {
         }
     }
     let [width, depth, height] = std::array::from_fn(|i| high[i] - low[i]);
-    if width < 1.25 * depth || depth < 0.01 || height < 0.01 {
+    if depth < 0.01 || height < 0.01 {
         return None;
     }
     let [x, y, z] = std::array::from_fn(|i| (high[i] + low[i]) / 2.);

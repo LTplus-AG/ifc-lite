@@ -26,9 +26,9 @@ test('Archicad door evidence and minimum-door route cross the real WASM boundary
     assert.deepEqual(new Set(door.authored_boundaries.map(({ space }) => space)), new Set([20909, 34191]));
     assert.equal(door.routing_eligible, true);
     const spatial = JSON.parse(api.doorTopology(bytes, undefined, undefined, true));
-    assert.deepEqual(spatial.shared_walls.find(({ wall }) => wall === 18465), {
+    assert.deepEqual(spatial.shared_walls.filter(({ wall }) => wall === 18465), [{
       wall: 18465, spaces: [21283, 21640],
-    });
+    }]);
     assert.deepEqual(JSON.parse(api.doorTopology(bytes, 20909, 21283)), {
       status: 'found', spaces: [20909, 34191, 21283], doors: [17468, 19199], work_limit_reached: false,
     });

@@ -638,7 +638,13 @@ large files in a worker when calling from a browser UI.
 stair and ramp endpoints. Occupancy counts triangle-centroid samples in a unique
 closed space and can report multiple rooms for one element. Use the counts as
 surface evidence. Shared walls require closed wall geometry and room probes on
-opposite faces. Stair and ramp evidence covers straight bodies with a continuous
+opposite faces. Rooms are paired at stations at most 0.5 m apart along the
+wall (24 at most, so wider on walls over 12 m), and one wall can report
+several pairs; a pair needs at least two stations. A wall filling less than
+half its fitted box (kinked, V- or L-shaped) pairs no stations. When no
+station pair forms, a three-lane majority across the wall can still give one
+pair. Stair and ramp
+evidence covers straight bodies of any plan proportion with a continuous
 rising section that starts near the bottom of the body and ends near its top.
 The section can include individual risers. Abrupt jumps or a section that
 only follows the upper flight of a switchback leave the endpoints unresolved,

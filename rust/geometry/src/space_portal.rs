@@ -49,6 +49,27 @@ impl SpacePortal {
         self.probe_impl(None, rooms, triangle_budget)
     }
 
+    /// Probe the room just past each face at one lane, given as a fraction
+    /// of the width from the centre (within ±0.5). Walls use this to pair
+    /// rooms locally.
+    pub fn probe_lane(
+        &self,
+        lane: f64,
+        rooms: &SpaceIndex<'_>,
+        budget: &mut usize,
+    ) -> Result<[PortalSide; 2], PortalRefusal> {
+        let across = self.unit_across()?;
+        if !(-0.5..=0.5).contains(&lane) {
+            return Err(PortalRefusal::InvalidPortal);
+        }
+        let reach = self.depth / 2.0 + SPATIAL_PROBE_FACE_OFFSET_M;
+        let mut sides = [PortalSide::NoRoom; 2];
+        for (side, normal) in sides.iter_mut().zip([-reach, reach]) {
+            *side = probe_point(self.probe_segment(across, lane, normal)[1], rooms, budget)?;
+        }
+        Ok(sides)
+    }
+
     /// Check clearance at seven lanes and three heights in the host's net
     /// mesh; five neighbouring lanes must be clear.
     pub fn probe_through_host(
@@ -66,21 +87,7 @@ impl SpacePortal {
         rooms: &SpaceIndex<'_>,
         budget: &mut usize,
     ) -> Result<[PortalSide; 2], PortalRefusal> {
-        let [x, y] = self.across;
-        let length = x.hypot(y);
-        if !length.is_finite()
-            || length <= f64::EPSILON
-            || self.center.iter().any(|value| !value.is_finite())
-            || !self.width.is_finite()
-            || !self.depth.is_finite()
-            || !self.height.is_finite()
-            || self.width <= 0.0
-            || self.depth <= 0.0
-            || self.height <= 0.0
-        {
-            return Err(PortalRefusal::InvalidPortal);
-        }
-        let across = [x / length, y / length];
+        let across = self.unit_across()?;
         let Some(host) = host else {
             let reach = [-self.depth / 2.0, self.depth / 2.0];
             return self.probe_rooms(across, ROOM_LANES, reach, rooms, budget);
@@ -160,6 +167,20 @@ impl SpacePortal {
             side(low - SPATIAL_PROBE_FACE_OFFSET_M, budget)?,
             side(high + SPATIAL_PROBE_FACE_OFFSET_M, budget)?,
         ])
+    }
+
+    /// The unit across axis of a finite portal with a positive size.
+    fn unit_across(&self) -> Result<[f64; 2], PortalRefusal> {
+        let [x, y] = self.across;
+        let length = x.hypot(y);
+        if !length.is_finite()
+            || length <= f64::EPSILON
+            || self.center.iter().any(|value| !value.is_finite())
+            || [self.width, self.depth, self.height].iter().any(|value| !value.is_finite() || *value <= 0.0)
+        {
+            return Err(PortalRefusal::InvalidPortal);
+        }
+        Ok([x / length, y / length])
     }
 
     fn probe_segment(&self, across: [f64; 2], lane: f64, normal: f64) -> [[f64; 3]; 2] {

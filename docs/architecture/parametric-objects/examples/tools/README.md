@@ -67,11 +67,12 @@ enum member id outside the id grammar, a port without `size` outside `CABLE`, an
 than a `block`, a field read from an input, derived value, table or enum, a `lookup` on a
 catalog or undeclared table, a `pow` exponent above 16, a document nested deeper than 600, and
 an `ifc` attribute outside a small per-class allowlist or a literal enumeration value that is
-not an enumeration name. The allowlist covers the example classes only. Lowering does not check
-that `ifc.type` reads no instance-scoped input or context, and it accepts a v1.0 `repeat` over
-a shared `use` or an `element`, which the later-release previews use. A flex case's `error`
-takes `range`, `step` or `evaluation` (an error reaching a port or property), stand-ins for the
-M0 error codes.
+not an enumeration name. The allowlist covers the example classes only. Lowering does not
+check: the `default` of a material, slot or later-release input; that an input without a
+default is optional; that a `range` is in order or holds the `default`; that `ifc.type` reads
+no instance-scoped input or context. It accepts a v1.0 `repeat` over a shared `use` or an
+`element`, which the later-release previews use. A flex case's `error` takes `range`, `step` or
+`evaluation` (an error reaching a port or property), stand-ins for the M0 error codes.
 
 ### What `verify.mjs` checks
 

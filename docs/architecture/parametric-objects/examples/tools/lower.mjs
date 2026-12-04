@@ -292,7 +292,6 @@ function loadChecks(d) {
     const known = typeof t === 'string' ? Object.hasOwn(VALUE_TYPES, t) || t === 'material' || LATER_INPUT_TYPES.has(t)
       : isPlainObject(t) && ((Object.keys(t).join() === 'enum' && Object.hasOwn(enums, t.enum)) || Object.keys(t).join() === 'slot');
     if (!known) throw new Error(`inputs.${id}: unknown input type ${JSON.stringify(t)}`);
-    if (Object.hasOwn(inp, 'step') && !(si(inp.step) > 0)) throw new Error(`inputs.${id}: step must be positive`);
     // Default, range and step literals have the input's type. Only quantity and integer inputs
     // take a range (two bounds) or a step; an angle's range and step all use `deg` or none does.
     const dim = typeof t === 'string' ? VALUE_TYPES[t]?.dim : undefined;
@@ -310,6 +309,7 @@ function loadChecks(d) {
     for (const [member, b] of Object.entries(literals)) {
       if (b !== undefined && !fits(b)) throw new Error(`inputs.${id}.${member} is not a literal of the input's type`);
     }
+    if (Object.hasOwn(inp, 'step') && !(si(inp.step) > 0)) throw new Error(`inputs.${id}: step must be positive`);
     if (new Set(bounds.map((b) => b?.u === 'deg')).size > 1) throw new Error(`inputs.${id}: range and step mix deg with another angle unit`);
     if (inp.schedulable && !Object.hasOwn(inp, 'uri')) throw new Error(`inputs.${id}: a schedulable input needs a uri`);
     if (Object.hasOwn(inp, 'uri')) https(inp.uri, `inputs.${id}.uri`);

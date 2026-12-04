@@ -130,6 +130,8 @@ export async function finalizeFederatedResult(
 
   return {
     ...core,
+    // Measured after pathToLayers and attributeOpinions, so it covers the federated fields.
+    parseTime: performance.now() - startTime,
     layerStack,
     pathIndex: compositionResult.pathIndex,
     compositionStats: {

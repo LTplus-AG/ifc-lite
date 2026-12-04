@@ -621,8 +621,15 @@ ineligible, including an association to an `IfcExternalSpatialElement`.
 The opening is fitted as the minimum-area plan rectangle of its body.
 Clearance is sampled at seven widths and three heights, and at least five
 neighbouring widths must be clear at every height. Room contact is
-sampled just beyond the host faces. A recess or an obstruction in the host
-mesh gives `blocked_aperture`. Missing host face evidence gives
+sampled just beyond the host faces. A separate wall, or a curtain wall with
+a body of its own, touching the path from the opening's centre plane to the room probe stops
+that probe, so a thin partition flush with the host hides the room behind
+it. A finish layer modelled as its own thin wall counts as such a
+partition. Coverings (such as linings), plates (including curtain-wall
+panels) and other element types do not stop probes. Obstacle triangles that
+cannot be read are left out. Shared-wall probes stop the same way, from the wall's
+centre plane, and stair and ramp landing probes from the run end. A recess or an obstruction in the
+host mesh gives `blocked_aperture`. Missing host face evidence gives
 `unavailable_host_geometry`. Both statuses exclude routing.
 
 `findDoorTopologyRoute(bytes, from, to)` returns the shortest sequence by

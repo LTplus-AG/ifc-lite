@@ -11,6 +11,7 @@ use crate::{
 
 #[path = "space_portal_host.rs"]
 mod host;
+pub(crate) use host::segment_touches;
 
 /// Fitted doorway bounds in the common mesh coordinate frame.
 #[derive(Clone, Copy, Debug)]
@@ -40,13 +41,15 @@ pub enum PortalRefusal {
 
 impl SpacePortal {
     /// The caller supplies bounded candidate volumes, all in the portal frame.
-    /// The budget covers bounding-box visits and triangle tests.
+    /// The budget covers bounding-box visits and triangle tests. Probes skip
+    /// the obstacle `own`, the element the portal was fitted to.
     pub fn probe(
         &self,
+        own: u32,
         rooms: &SpaceIndex<'_>,
         triangle_budget: &mut usize,
     ) -> Result<[PortalSide; 2], PortalRefusal> {
-        self.probe_impl(None, rooms, triangle_budget)
+        self.probe_impl(own, None, rooms, triangle_budget)
     }
 
     /// Probe the room just past each face at one lane, given as a fraction
@@ -55,6 +58,7 @@ impl SpacePortal {
     pub fn probe_lane(
         &self,
         lane: f64,
+        own: u32,
         rooms: &SpaceIndex<'_>,
         budget: &mut usize,
     ) -> Result<[PortalSide; 2], PortalRefusal> {
@@ -65,24 +69,28 @@ impl SpacePortal {
         let reach = self.depth / 2.0 + SPATIAL_PROBE_FACE_OFFSET_M;
         let mut sides = [PortalSide::NoRoom; 2];
         for (side, normal) in sides.iter_mut().zip([-reach, reach]) {
-            *side = probe_point(self.probe_segment(across, lane, normal)[1], rooms, budget)?;
+            *side = probe_past_face(self.probe_segment(across, lane, normal), own, rooms, budget)?;
         }
         Ok(sides)
     }
 
     /// Check clearance at seven lanes and three heights in the host's net
     /// mesh; five neighbouring lanes must be clear.
+    /// Room probes skip the host (`host_id`) but stop at any other obstacle
+    /// in `rooms` between the aperture and the probe point.
     pub fn probe_through_host(
         &self,
+        host_id: u32,
         host: &[Mesh],
         rooms: &SpaceIndex<'_>,
         triangle_budget: &mut usize,
     ) -> Result<[PortalSide; 2], PortalRefusal> {
-        self.probe_impl(Some(host), rooms, triangle_budget)
+        self.probe_impl(host_id, Some(host), rooms, triangle_budget)
     }
 
     fn probe_impl(
         &self,
+        own: u32,
         host: Option<&[Mesh]>,
         rooms: &SpaceIndex<'_>,
         budget: &mut usize,
@@ -90,7 +98,7 @@ impl SpacePortal {
         let across = self.unit_across()?;
         let Some(host) = host else {
             let reach = [-self.depth / 2.0, self.depth / 2.0];
-            return self.probe_rooms(across, ROOM_LANES, reach, rooms, budget);
+            return self.probe_rooms(across, ROOM_LANES, reach, own, rooms, budget);
         };
         let [low, high] = host::aperture_faces(host, self, across, budget)?;
         // Clear from the middle of the measured faces, since the cutter's own
@@ -101,7 +109,7 @@ impl SpacePortal {
         portal.center[1] += across[0] * middle;
         let reach = [low - middle, high - middle];
         let lanes = portal.clear_lanes(host, across, reach, budget)?;
-        portal.probe_rooms(across, lanes, reach, rooms, budget)
+        portal.probe_rooms(across, lanes, reach, own, rooms, budget)
     }
 
     /// Host contact bounds the clear opening. Accept the longest contiguous
@@ -153,15 +161,16 @@ impl SpacePortal {
         across: [f64; 2],
         lanes: [f64; 3],
         [low, high]: [f64; 2],
+        own: u32,
         rooms: &SpaceIndex<'_>,
         budget: &mut usize,
     ) -> Result<[PortalSide; 2], PortalRefusal> {
         let side = |normal: f64, budget: &mut usize| {
-            let points = lanes.map(|lane| self.probe_segment(across, lane, normal)[1]);
-            if points.iter().flatten().any(|value| !value.is_finite()) {
+            let paths = lanes.map(|lane| self.probe_segment(across, lane, normal));
+            if paths.iter().flatten().flatten().any(|value| !value.is_finite()) {
                 return Err(PortalRefusal::InvalidPortal);
             }
-            probe_side(points, rooms, budget)
+            probe_side(paths, own, rooms, budget)
         };
         Ok([
             side(low - SPATIAL_PROBE_FACE_OFFSET_M, budget)?,
@@ -183,6 +192,7 @@ impl SpacePortal {
         Ok([x / length, y / length])
     }
 
+    /// From the centre plane to `normal` along the normal at one lane.
     fn probe_segment(&self, across: [f64; 2], lane: f64, normal: f64) -> [[f64; 3]; 2] {
         let along = self.width * lane;
         let start = [
@@ -201,14 +211,15 @@ const ROOM_LANES: [f64; 3] = [CLEARANCE_LANES[1], CLEARANCE_LANES[3], CLEARANCE_
 const MIN_CLEAR_LANES: usize = 5;
 
 fn probe_side(
-    points: [[f64; 3]; 3],
+    paths: [[[f64; 3]; 2]; 3],
+    own: u32,
     rooms: &SpaceIndex<'_>,
     budget: &mut usize,
 ) -> Result<PortalSide, PortalRefusal> {
     let mut room = None;
     let mut votes = 0;
-    for point in points {
-        match probe_point(point, rooms, budget)? {
+    for path in paths {
+        match probe_past_face(path, own, rooms, budget)? {
             PortalSide::NoRoom => {}
             PortalSide::Room(id) if room.is_none_or(|prior| prior == id) => {
                 room = Some(id);
@@ -222,6 +233,24 @@ fn probe_side(
         Some(_) => PortalSide::Ambiguous,
         None => PortalSide::NoRoom,
     })
+}
+
+/// Probe the room at the end of `path`, which starts inside or on `own`. A
+/// separate obstacle anywhere along the path (a thin partition flush with
+/// the face, say) means the probe found no room. Starting inside `own`
+/// catches a partition flush with a face that lies inside the fitted one.
+pub fn probe_past_face(
+    path: [[f64; 3]; 2],
+    own: u32,
+    rooms: &SpaceIndex<'_>,
+    budget: &mut usize,
+) -> Result<PortalSide, PortalRefusal> {
+    // Only a probe that found a room needs the path checked.
+    match probe_point(path[1], rooms, budget)? {
+        PortalSide::NoRoom => Ok(PortalSide::NoRoom),
+        _ if !rooms.clear_path(path, own, budget)? => Ok(PortalSide::NoRoom),
+        side => Ok(side),
+    }
 }
 
 /// Locate a unique containing room within the supplied work budget. Only the

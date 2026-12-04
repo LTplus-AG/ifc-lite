@@ -106,7 +106,8 @@ pub(crate) fn analyze_topology(
             unavailable_spaces.push(id);
         }
     }
-    let rooms = SpaceIndex::new(rooms);
+    let obstacles = inputs.separators.iter().filter_map(|&id| Some((id, meshes.get(&id)?.as_slice())));
+    let rooms = SpaceIndex::with_obstacles(rooms, obstacles);
     let doors = inputs
         .doors
         .into_iter()
@@ -141,7 +142,7 @@ pub(crate) fn analyze_topology(
             if let Some(portal) = portal {
                 evidence.status = if unavailable_spaces.is_empty() {
                     let host_parts = meshes.get(&host).map_or(&[][..], Vec::as_slice);
-                    evaluate(portal, host_parts, &rooms, &mut triangle_budget, &mut evidence)
+                    evaluate(portal, host, host_parts, &rooms, &mut triangle_budget, &mut evidence)
                 } else {
                     DoorStatus::IncompleteSpaceCoverage
                 };
@@ -177,12 +178,13 @@ pub(crate) fn analyze_topology(
 
 fn evaluate(
     portal: SpacePortal,
+    host_id: u32,
     host: &[Mesh],
     rooms: &SpaceIndex<'_>,
     budget: &mut usize,
     evidence: &mut DoorEvidence,
 ) -> DoorStatus {
-    match portal.probe_through_host(host, rooms, budget) {
+    match portal.probe_through_host(host_id, host, rooms, budget) {
         Err(PortalRefusal::BlockedAperture) => DoorStatus::BlockedAperture,
         Err(PortalRefusal::UnavailableHostGeometry) => DoorStatus::UnavailableHostGeometry,
         Err(PortalRefusal::WorkLimit) => DoorStatus::WorkLimit,

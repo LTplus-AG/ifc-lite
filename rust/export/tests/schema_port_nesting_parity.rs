@@ -152,3 +152,29 @@ fn port_nesting_reports_a_repeated_port_claim_and_ignores_step_trivia_12560() {
         1
     );
 }
+
+#[test]
+fn port_nesting_reports_a_dropped_claim_on_another_proxy_12560() {
+    // Twin of the TypeScript test 'reports the metadata a dropped claim of a port held by ANOTHER element carries'.
+    let data = "#10=IFCBUILDINGELEMENTPROXY('1YvctVUKr0kugbFTf53O9L',$,'ProxyA',$,$,$,$,$,$);\n\
+        #20=IFCBUILDINGELEMENTPROXY('1YvctVUKr0kugbFTf53O9M',$,'ProxyB',$,$,$,$,$,$);\n\
+        #11=IFCDISTRIBUTIONPORT('2YvctVUKr0kugbFTf53O9L',$,'A',$,$,$,$);\n\
+        #21=IFCDISTRIBUTIONPORT('3YvctVUKr0kugbFTf53O9L',$,'B',$,$,$,$);\n\
+        #30=IFCRELCONNECTSPORTTOELEMENT('4YvctVUKr0kugbFTf53O9L',$,'First',$,#11,#10);\n\
+        #31=IFCRELCONNECTSPORTTOELEMENT('5YvctVUKr0kugbFTf53O9L',$,'First',$,#21,#20);\n\
+        #32=IFCRELCONNECTSPORTTOELEMENT('6YvctVUKr0kugbFTf53O9L',$,'Other',$,#11,#20);\n";
+    let (out, warnings) = convert_with_warnings(data, "IFC4");
+    assert_eq!(records(&out, "IFCRELNESTS").len(), 2, "{out}");
+    assert!(
+        records(&out, "IFCRELCONNECTSPORTTOELEMENT").is_empty(),
+        "{out}"
+    );
+    let expected = format!("1 structural conversion record(s): {METADATA_LOST} (#9668).");
+    let lost: Vec<&String> = warnings
+        .iter()
+        .filter(|w| w.contains(METADATA_LOST))
+        .collect();
+    assert_eq!(lost, [&expected]);
+    let (_, same) = convert_with_warnings(&data.replace("'Other'", "'First'"), "IFC4");
+    assert!(!same.iter().any(|w| w.contains(METADATA_LOST)), "{same:?}");
+}

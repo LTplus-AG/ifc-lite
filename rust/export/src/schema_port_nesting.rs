@@ -133,22 +133,18 @@ impl PortNesting {
         let mut taken: HashMap<u32, u32> = HashMap::new();
         // Element id -> lead connection (id, args), ports in order, connection ids; ordered by element for a stable write.
         let mut groups: BTreeMap<u32, ConnectionGroup> = BTreeMap::new();
+        // Connections dropped because their port was already claimed, with the element they named.
+        let mut dropped: Vec<(u32, Vec<String>)> = Vec::new();
         for (id, args, port, element) in connections {
             // An element of unknown type or a non-port is left alone and claims nothing.
             if !is(element, "IfcElement") || !is(port, "IfcPort") {
                 continue;
             }
             // A port has one host: a later connection of a claimed port is dropped, whatever its element is.
-            if let Some(&host) = taken.get(&port) {
+            if taken.contains_key(&port) {
                 result.consumed.insert(id);
-                // Repeating the claim on the same non-distribution element drops only what the connection carries of its own.
-                if host == element {
-                    if let Some(group) = groups.get_mut(&element) {
-                        if metadata_differs(&args, &group.lead) {
-                            group.lost += 1;
-                        }
-                    }
-                }
+                // Whatever host claimed the port, this connection is a connection of ITS element: compared once the groups are known.
+                dropped.push((element, args));
                 continue;
             }
             taken.insert(port, element);
@@ -173,6 +169,15 @@ impl PortNesting {
                         lost: 0,
                     };
                     groups.insert(element, group);
+                }
+            }
+        }
+        // A dropped connection of a nested element loses whatever it carries that the element's nesting
+        // does not, on the element's own host or another's.
+        for (element, args) in &dropped {
+            if let Some(group) = groups.get_mut(element) {
+                if metadata_differs(args, &group.lead) {
+                    group.lost += 1;
                 }
             }
         }

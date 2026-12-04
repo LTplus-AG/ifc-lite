@@ -18,8 +18,9 @@
  *
  * A port connected more than once keeps its first connection (lowest id),
  * whatever that connection's element is: its later connections are left out.
- * One repeating the first connection's own proxy is compared with the lead like
- * any absorbed connection, so a Name it alone carries is reported too.
+ * One naming an element that is nested is compared with that nesting's lead
+ * like any absorbed connection, so a Name it alone carries is reported too,
+ * whether it names the claiming element or another.
  * Reads the source store, so only an unedited full export arms it. Twin of
  * `schema_port_nesting.rs`.
  */
@@ -69,6 +70,8 @@ export class PortNesting {
     if (!portNestingApply(from, to)) return;
     const taken = new Map<number, number>(); // port -> the element of the connection that claimed it
     const groups = new Map<number, { lead: readonly string[]; leadId: number; ports: number[]; ids: number[]; lost: number }>();
+    // Connections dropped because their port was already claimed, with the element they named.
+    const dropped: Array<{ element: number; args: readonly string[] }> = [];
     for (const id of [...source.ids(CONNECTS)].sort((a, b) => a - b)) {
       const args = source.slots(id);
       if (args?.length !== 6) continue;
@@ -81,9 +84,8 @@ export class PortNesting {
       // A port has one host: a later connection of a claimed port is dropped, whatever its element is.
       if (taken.has(port)) {
         this.consumed.add(id);
-        // Repeating the claim on the same non-distribution element drops only what the connection carries of its own.
-        const same = groups.get(element);
-        if (taken.get(port) === element && same && metadataDiffers(args, same.lead)) same.lost++;
+        // Whatever host claimed the port, this connection is a connection of ITS element: compared once the groups are known.
+        dropped.push({ element, args });
         continue;
       }
       taken.set(port, element);
@@ -96,9 +98,15 @@ export class PortNesting {
         if (metadataDiffers(args, group.lead)) group.lost++;
       } else groups.set(element, { lead: args, leadId: id, ports: [port], ids: [id], lost: 0 });
     }
+    // A dropped connection of a nested element loses whatever it carries that the element's nesting does not,
+    // on the element's own host or another's.
+    for (const { element, args } of dropped) {
+      const group = groups.get(element);
+      if (group && metadataDiffers(args, group.lead)) group.lost++;
+    }
     for (const [element, { lead, leadId, ports, ids, lost }] of groups) {
       const guid = deterministicGlobalId(`ifc2x3-port-nest:${lead[0].trim()}`);
-        const body = `IFCRELNESTS('${guid}',${lead[1]},${lead[2]},${lead[3]},#${element},(${ports.map((p) => `#${p}`).join(',')}))`;
+      const body = `IFCRELNESTS('${guid}',${lead[1]},${lead[2]},${lead[3]},#${element},(${ports.map((p) => `#${p}`).join(',')}))`;
       this.nests.set(leadId, { body, lost });
       ids.slice(1).forEach((id) => this.consumed.add(id));
     }

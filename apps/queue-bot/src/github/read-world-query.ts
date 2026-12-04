@@ -20,7 +20,17 @@
  *   a green from the other source on purpose: GitHub branch protection would
  *   accept either green, but a red `CLA` status is the signature check
  *   saying no, and the queue never merges on a contradiction.
- * - Duplicate check runs with one name (reruns, two workflows) fold to the
+ * - A check run that has a conclusion is finished, whatever its `status`
+ *   says. GitHub can leave `status: IN_PROGRESS` next to `conclusion:
+ *   SUCCESS` and a `completed_at` (ifc-lite #12410, `CLA` at 0c0bcd2, read
+ *   2026-12-04 by both GraphQL and REST); GitHub's ruleset and Mergify took
+ *   that run as green, and reading it as pending held the PR for good.
+ * - A CANCELLED check run is dropped when another run with the same name
+ *   started at or after it: a workflow's `concurrency` cancelled it for the
+ *   newer run, which is the one GitHub's required-check rule and Mergify's
+ *   `check-success` read (#12441: `PR review signal` cancelled at 23:33:59,
+ *   re-run green at 23:42:45). A cancelled run with nothing newer still fails.
+ * - Other duplicate check runs with one name (reruns, two workflows) fold to the
  *   worst state: failure > pending > success > skipped. A skipped duplicate
  *   never hides a success (`CLA`: one skipped and one successful run on most
  *   heads, which GitHub's required-check rule passes). Only skipped alone
@@ -73,7 +83,7 @@ fragment QueuePr on PullRequest {
       pageInfo { hasNextPage endCursor }
       nodes {
         __typename
-        ... on CheckRun { name status conclusion }
+        ... on CheckRun { name status conclusion startedAt }
         ... on StatusContext { context state }
       }
     } } } }
@@ -136,7 +146,7 @@ export interface RawContexts {
 }
 
 export type RawContext =
-  | { __typename: 'CheckRun'; name: string; status: string; conclusion: string | null }
+  | { __typename: 'CheckRun'; name: string; status: string; conclusion: string | null; startedAt?: string | null }
   | { __typename: 'StatusContext'; context: string; state: string };
 
 export interface RawPr {
@@ -169,7 +179,7 @@ export const CONTEXTS_PAGE_QUERY = `query QueueContexts($owner: String!, $name: 
         pageInfo { hasNextPage endCursor }
         nodes {
           __typename
-          ... on CheckRun { name status conclusion }
+          ... on CheckRun { name status conclusion startedAt }
           ... on StatusContext { context state }
         }
       } } }
@@ -201,7 +211,8 @@ function worst(a: CheckState | undefined, b: CheckState): CheckState {
 }
 
 export function checkRunState(status: string, conclusion: string | null): CheckState {
-  if (status !== 'COMPLETED') return 'pending';
+  // A conclusion is final even when GitHub left the status behind (see the header).
+  if (status !== 'COMPLETED' && conclusion === null) return 'pending';
   switch (conclusion) {
     case 'SUCCESS':
     case 'NEUTRAL':
@@ -255,14 +266,26 @@ export function foldChecks(pr: RawPr): Record<string, CheckState> {
   const statuses: Record<string, CheckState> = {};
   const commit = pr.head.nodes[0]?.commit;
   if (!commit || commit.oid !== pr.headRefOid) return {};
-  for (const node of commit.statusCheckRollup?.contexts.nodes ?? []) {
-    if (!('__typename' in node)) continue;
-    if (node.__typename === 'CheckRun') runs[node.name] = worst(runs[node.name], checkRunState(node.status, node.conclusion));
-    else statuses[node.context] = worst(statuses[node.context], statusContextState(node.state));
+  const nodes = (commit.statusCheckRollup?.contexts.nodes ?? []).filter((n): n is RawContext => '__typename' in n);
+  const checkRuns = nodes.filter((n): n is Extract<RawContext, { __typename: 'CheckRun' }> => n.__typename === 'CheckRun');
+  for (const node of nodes) {
+    if (node.__typename === 'CheckRun') {
+      if (supersededCancel(node, checkRuns)) continue;
+      runs[node.name] = worst(runs[node.name], checkRunState(node.status, node.conclusion));
+    } else statuses[node.context] = worst(statuses[node.context], statusContextState(node.state));
   }
   const out: Record<string, CheckState> = {};
   for (const name of new Set([...Object.keys(runs), ...Object.keys(statuses)])) out[name] = combineSources(runs[name], statuses[name]);
   return out;
+}
+
+type RawCheckRun = Extract<RawContext, { __typename: 'CheckRun' }>;
+
+/** A CANCELLED run with a newer (or not yet started) run of the same name: concurrency replaced it. */
+export function supersededCancel(run: RawCheckRun, all: readonly RawCheckRun[]): boolean {
+  if (run.conclusion !== 'CANCELLED') return false;
+  const started = run.startedAt ? Date.parse(run.startedAt) : -Infinity;
+  return all.some((o) => o !== run && o.name === run.name && (o.startedAt ? Date.parse(o.startedAt) : Infinity) >= started);
 }
 
 export function unresolvedThreads(pr: RawPr): number {

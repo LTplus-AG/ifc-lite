@@ -1,0 +1,256 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Pure matching logic for the shadow comparison (scripts/queue/shadow-compare.mjs):
+ * Mergify's queue episodes against the queue bot's report-only decisions.
+ *
+ * Inputs, all plain objects (the CLI fetches them):
+ * - Mergify episodes, one per queue entry, parsed from the "Mergify Payload"
+ *   block Mergify keeps at the top of its status comment
+ *   (`queued_at`, `left_at`, `state`, `dequeue_reason`).
+ * - Queue-bot decisions, `{ pr, at, title, source }`, from either the `Queue`
+ *   check runs the bot posts on PR heads (posted when the display changes;
+ *   `at` = check-run start, a few seconds after the world was read) or the
+ *   D1 `decisions` rows of kind `queueCheck` (`at` = tick start).
+ *
+ * The bot posts a check only when its display for a PR changes, so the state
+ * at time t is the latest decision at or before t, wherever it was posted,
+ * not only the decisions inside the window.
+ */
+
+export const MINUTE = 60_000;
+
+/** Display state of one `Queue` check title (apps/queue-bot/src/core/plan.ts). */
+export function classifyTitle(title) {
+  const t = String(title ?? '').trim();
+  if (/^Not queued\b/i.test(t)) return { state: 'out', reason: t.replace(/^Not queued:\s*/i, '') };
+  if (/^Queued\b/.test(t)) return { state: 'queued', reason: null };
+  if (/^(Testing in|Building) /.test(t)) return { state: 'testing', reason: null };
+  if (/^Held:|^Workflow change:/.test(t)) return { state: 'held', reason: t };
+  if (/Push a fix to requeue$/.test(t)) return { state: 'ejected', reason: t };
+  if (/^Waiting:/.test(t)) return { state: 'waiting', reason: t.replace(/^Waiting:\s*/, '') };
+  // A batch note ("Waiting to merge", "Merging ...") is only shown to a PR in a batch.
+  if (/^(Waiting to merge|Merging)\b/.test(t)) return { state: 'testing', reason: null };
+  return { state: 'other', reason: t };
+}
+
+export const IN_QUEUE = new Set(['queued', 'testing']);
+
+/** Mergify dequeue reasons that come from its own queue CI: invisible to a report-only bot. */
+export const BLIND = new Set(['CHECKS_FAILED', 'CHECKS_TIMEOUT']);
+
+/** `#12410: Waiting: CLA pending` (D1 decisions.detail of a queueCheck) → `{ pr, title }`. */
+export function parseDecisionDetail(detail) {
+  const m = /^#(\d+):\s?(.*)$/s.exec(String(detail ?? ''));
+  return m ? { pr: Number(m[1]), title: m[2] } : null;
+}
+
+/** The JSON object between Mergify's `-*- Mergify Payload -*-` markers, or null. */
+export function parseMergifyPayload(body) {
+  const m = /-\*- Mergify Payload -\*-\s*([\s\S]*?)\s*-\*- Mergify Payload End -\*-/.exec(String(body ?? ''));
+  if (!m) return null;
+  try {
+    return JSON.parse(m[1]);
+  } catch {
+    return null;
+  }
+}
+
+const ms = (s) => (s ? Date.parse(s) : null);
+
+/**
+ * One episode per Mergify status comment that carries a payload with a
+ * `queued_at` (a comment that never entered the queue has none).
+ * `state`: merged | dequeued | queued | (anything else Mergify writes).
+ */
+export function mergifyEpisodes(pr, comments) {
+  const out = [];
+  for (const c of comments) {
+    const p = parseMergifyPayload(c.body);
+    if (!p || !p.queued_at) continue;
+    out.push({
+      pr,
+      commentId: c.id ?? null,
+      state: p.state,
+      queuedAt: ms(p.queued_at),
+      leftAt: ms(p.left_at),
+      reason: p.dequeue_reason?.code ?? null,
+      reasonText: p.dequeue_reason ? [p.dequeue_reason.label, ...(p.dequeue_reason.checks ?? [])].filter(Boolean).join(': ') : null,
+    });
+  }
+  return out.sort((a, b) => a.queuedAt - b.queuedAt);
+}
+
+/**
+ * Drops check runs that a second Worker posted (same App, same check name).
+ * `foreign` are that Worker's D1 queueCheck rows `{ pr, at, title }`; a check
+ * run with the same PR and title that started within `maxLagMs` after the
+ * row's tick start is that Worker's post. Each row claims one check run.
+ */
+export function excludeForeign(checks, foreign, maxLagMs = 3 * MINUTE) {
+  const pool = [...checks].sort((a, b) => a.at - b.at);
+  const taken = new Set();
+  for (const f of [...foreign].sort((a, b) => a.at - b.at)) {
+    const i = pool.findIndex((c, j) => !taken.has(j) && c.pr === f.pr && c.title === f.title && c.at >= f.at && c.at - f.at <= maxLagMs);
+    if (i >= 0) taken.add(i);
+  }
+  return { kept: pool.filter((_, j) => !taken.has(j)), dropped: taken.size };
+}
+
+/**
+ * The bot's decisions for one PR, sorted, with the closing check it posts
+ * after the PR left the queue ("Not queued: removed from the queue") removed
+ * when it falls within `graceMs` before, or any time after, the PR closed.
+ * Those come from a tick that started just before the merge but read the PR
+ * after it, so they say nothing about readiness before the merge.
+ */
+export function botTimeline(decisions, { closedAt = null, graceMs = 2 * MINUTE } = {}) {
+  return [...decisions]
+    .sort((a, b) => a.at - b.at)
+    .map((d) => ({ ...d, ...classifyTitle(d.title) }))
+    // GitHub recomputes mergeability after every push to main; the bot shows
+    // "Waiting: GitHub is computing mergeability" for a tick or two. That is
+    // not a readiness decision, so the previous state stands.
+    .filter((d) => !(d.state === 'waiting' && /computing mergeability/i.test(d.reason ?? '')))
+    .filter((d) => !(closedAt !== null && d.state === 'out' && d.at >= closedAt - graceMs));
+}
+
+/** Latest decision at or before `t`, or null. */
+export function stateAt(timeline, t) {
+  let last = null;
+  for (const d of timeline) {
+    if (d.at > t) break;
+    last = d;
+  }
+  return last;
+}
+
+/** First time at or after `from` (and at or before `to`) when the bot showed the PR in the queue, or null. */
+export function firstInQueue(timeline, from, to) {
+  const at = stateAt(timeline, from);
+  if (at && IN_QUEUE.has(at.state)) return from;
+  for (const d of timeline) if (d.at > from && d.at <= to && IN_QUEUE.has(d.state)) return d.at;
+  return null;
+}
+
+/** When the PR entered the queue in the bot's view, as of `t` (start of the current in-queue run), or null. */
+export function inQueueSince(timeline, t) {
+  let since = null;
+  for (const d of timeline) {
+    if (d.at > t) break;
+    if (IN_QUEUE.has(d.state)) since ??= d.at;
+    else since = null;
+  }
+  return since;
+}
+
+const describe = (d) => (d ? `${d.state}${d.reason ? ` (${d.reason})` : ''}` : 'no decision');
+
+/**
+ * Compares every Mergify event in [from, to] with the bot's view.
+ *
+ * Rows (`kind`):
+ * - `merge`: Mergify merged at T. Match when the bot showed the PR queued or
+ *   testing at T (it cannot have merged it itself: report-only).
+ * - `enter`: Mergify queued at T. Match when the bot shows it in the queue
+ *   at some point in [T - tol, T + tol] (or by the merge, if earlier).
+ *   `lagMin` = when the bot's in-queue run started minus T.
+ * - `dequeue`: Mergify removed it at T without merging. A CHECKS_FAILED or
+ *   CHECKS_TIMEOUT removal comes from Mergify's own queue CI, which the
+ *   report-only bot never runs: `shadow-blind`, not a mismatch. Other
+ *   reasons match when the bot is out of the queue by T + tol.
+ * - `snapshot`: at `to`, each open labelled PR: Mergify has an open episode
+ *   vs. the bot shows it in the queue. Disagreement is a mismatch.
+ *
+ * `prs` maps PR number → `{ closedAt, mergedAt, labelled, open }`;
+ * `bot` maps PR number → decisions `{ at, title }`.
+ */
+export function compare({ episodes, bot, prs, from, to, toleranceMs = 15 * MINUTE }) {
+  const rows = [];
+  const timelineFor = (pr) => botTimeline(bot.get(pr) ?? [], { closedAt: prs.get(pr)?.closedAt ?? null });
+  for (const e of episodes) {
+    const tl = timelineFor(e.pr);
+    if (e.queuedAt >= from && e.queuedAt <= to) {
+      const until = Math.min(e.queuedAt + toleranceMs, e.leftAt ?? Infinity, to);
+      const hit = firstInQueue(tl, e.queuedAt - toleranceMs, until);
+      const since = hit === null ? null : inQueueSince(tl, hit);
+      const at = stateAt(tl, until);
+      rows.push({
+        kind: 'enter',
+        pr: e.pr,
+        at: e.queuedAt,
+        mergify: 'entered queue',
+        bot: hit === null ? describe(at) : 'in queue',
+        lagMin: since === null ? null : Math.round((since - e.queuedAt) / MINUTE),
+        verdict: hit === null ? 'mismatch' : 'match',
+      });
+    }
+    if (e.leftAt === null || e.leftAt < from || e.leftAt > to) continue;
+    if (e.state === 'merged') {
+      const at = stateAt(tl, e.leftAt);
+      rows.push({
+        kind: 'merge',
+        pr: e.pr,
+        at: e.leftAt,
+        mergify: 'merged',
+        bot: describe(at),
+        botSince: at ? at.at : null,
+        verdict: at && IN_QUEUE.has(at.state) ? 'match' : 'mismatch',
+      });
+    } else {
+      const blind = BLIND.has(e.reason);
+      const after = stateAt(tl, Math.min(e.leftAt + toleranceMs, to));
+      const out = !after || !IN_QUEUE.has(after.state);
+      rows.push({
+        kind: 'dequeue',
+        pr: e.pr,
+        at: e.leftAt,
+        mergify: `removed${e.reasonText ? ` (${e.reasonText})` : e.reason ? ` (${e.reason})` : ''}`,
+        bot: describe(after),
+        verdict: out ? 'match' : blind ? 'shadow-blind' : 'mismatch',
+      });
+    }
+  }
+  for (const [pr, info] of prs) {
+    if (!info.open || !info.labelled) continue;
+    const mine = episodes.filter((e) => e.pr === pr && e.queuedAt <= to);
+    const inMergify = mine.some((e) => e.leftAt === null || e.leftAt > to);
+    const last = mine.at(-1);
+    const at = stateAt(timelineFor(pr), to);
+    const inBot = !!at && IN_QUEUE.has(at.state);
+    // Still out after a removal by Mergify's queue CI, which the report-only bot never ran.
+    const blind = !inMergify && inBot && !!last && BLIND.has(last.reason);
+    rows.push({
+      kind: 'snapshot',
+      pr,
+      at: to,
+      mergify: inMergify ? 'in queue' : last ? `not queued (last left: ${last.reason ?? last.state})` : 'not queued',
+      bot: describe(at),
+      verdict: inMergify === inBot ? 'match' : blind ? 'shadow-blind' : 'mismatch',
+    });
+  }
+  return rows.sort((a, b) => a.at - b.at || a.pr - b.pr);
+}
+
+/** Counts per kind and verdict, optionally split into cohorts at the given instants. */
+export function summarize(rows, splits = []) {
+  const edges = [...splits].sort((a, b) => a - b);
+  const cohortOf = (t) => edges.filter((s) => t >= s).length;
+  const out = [];
+  for (let c = 0; c <= edges.length; c += 1) {
+    const mine = rows.filter((r) => r.kind !== 'snapshot' && cohortOf(r.at) === c);
+    const count = {};
+    for (const r of mine) {
+      count[r.kind] ??= { match: 0, mismatch: 0, 'shadow-blind': 0 };
+      count[r.kind][r.verdict] += 1;
+    }
+    out.push({ cohort: c, from: c === 0 ? null : edges[c - 1], to: edges[c] ?? null, count, mismatches: mine.filter((r) => r.verdict === 'mismatch').length });
+  }
+  const snap = rows.filter((r) => r.kind === 'snapshot');
+  return {
+    cohorts: out,
+    snapshot: { total: snap.length, mismatches: snap.filter((r) => r.verdict === 'mismatch').length, blind: snap.filter((r) => r.verdict === 'shadow-blind').length },
+  };
+}

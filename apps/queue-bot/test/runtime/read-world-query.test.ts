@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  CONTEXTS_PAGE_QUERY,
   buildWorldQuery,
   checkRunState,
   foldMergeable,
@@ -59,6 +60,72 @@ describe('PR mapping', () => {
     n2.splice(0, 1, { __typename: 'CheckRun', name: 'CLA', status: 'COMPLETED', conclusion: 'SKIPPED' });
     // Skipped alone is not green: readiness reports it as not reported.
     expect(toPrState(onlySkipped).checks.CLA).toBe('skipped');
+  });
+
+  it('reads a check run with a conclusion as finished even when GitHub left it IN_PROGRESS (#12410)', () => {
+    // Live on ifc-lite 2026-12-04, GraphQL and REST alike: CLA check run at
+    // 0c0bcd2 with status in_progress, conclusion success, completed_at set.
+    // Mergify and the main ruleset took it as green; the shadow bot showed
+    // "Waiting: CLA pending" until Mergify merged the PR.
+    expect(checkRunState('IN_PROGRESS', 'SUCCESS')).toBe('success');
+    expect(checkRunState('IN_PROGRESS', 'FAILURE')).toBe('failure');
+    expect(checkRunState('IN_PROGRESS', null)).toBe('pending');
+    const pr = rawPr(1);
+    const nodes = pr.head.nodes[0].commit.statusCheckRollup?.contexts.nodes ?? [];
+    nodes.splice(0, 1, { __typename: 'CheckRun', name: 'CLA', status: 'IN_PROGRESS', conclusion: 'SUCCESS' });
+    nodes.push({ __typename: 'StatusContext', context: 'CLA', state: 'SUCCESS' });
+    expect(toPrState(pr).checks.CLA).toBe('success');
+  });
+
+  it('drops a cancelled check run that a newer run of the same name replaced (#12441)', () => {
+    // Live on ifc-lite 2026-12-04, head fc5c32c: `PR review signal` started
+    // 23:33:29 and was cancelled by concurrency; the run started 23:35:43 passed.
+    const pr = rawPr(1);
+    const nodes = pr.head.nodes[0].commit.statusCheckRollup?.contexts.nodes ?? [];
+    nodes.splice(1, 1,
+      { __typename: 'CheckRun', name: 'PR review signal', status: 'COMPLETED', conclusion: 'CANCELLED', startedAt: '2026-12-03T23:33:29Z' },
+      { __typename: 'CheckRun', name: 'PR review signal', status: 'COMPLETED', conclusion: 'SUCCESS', startedAt: '2026-12-03T23:35:43Z' },
+    );
+    expect(toPrState(pr).checks['PR review signal']).toBe('success');
+  });
+
+  it('keeps a cancelled check run that nothing newer replaced, and never lets a cancel hide a newer failure', () => {
+    const alone = rawPr(1);
+    const a = alone.head.nodes[0].commit.statusCheckRollup?.contexts.nodes ?? [];
+    a.splice(1, 1, { __typename: 'CheckRun', name: 'PR review signal', status: 'COMPLETED', conclusion: 'CANCELLED', startedAt: '2026-12-03T23:33:29Z' });
+    expect(toPrState(alone).checks['PR review signal']).toBe('failure');
+
+    // The green run is OLDER than the cancelled one: the cancel stands.
+    const older = rawPr(2);
+    const o = older.head.nodes[0].commit.statusCheckRollup?.contexts.nodes ?? [];
+    o.splice(1, 1,
+      { __typename: 'CheckRun', name: 'PR review signal', status: 'COMPLETED', conclusion: 'SUCCESS', startedAt: '2026-12-03T23:30:00Z' },
+      { __typename: 'CheckRun', name: 'PR review signal', status: 'COMPLETED', conclusion: 'CANCELLED', startedAt: '2026-12-03T23:33:29Z' },
+    );
+    expect(toPrState(older).checks['PR review signal']).toBe('failure');
+
+    // The newer run is still queued (no start time yet): wait for it.
+    const queued = rawPr(3);
+    const q = queued.head.nodes[0].commit.statusCheckRollup?.contexts.nodes ?? [];
+    q.splice(1, 1,
+      { __typename: 'CheckRun', name: 'PR review signal', status: 'COMPLETED', conclusion: 'CANCELLED', startedAt: '2026-12-03T23:33:29Z' },
+      { __typename: 'CheckRun', name: 'PR review signal', status: 'QUEUED', conclusion: null, startedAt: null },
+    );
+    expect(toPrState(queued).checks['PR review signal']).toBe('pending');
+
+    // A newer failure is still a failure.
+    const failed = rawPr(4);
+    const f = failed.head.nodes[0].commit.statusCheckRollup?.contexts.nodes ?? [];
+    f.splice(1, 1,
+      { __typename: 'CheckRun', name: 'PR review signal', status: 'COMPLETED', conclusion: 'CANCELLED', startedAt: '2026-12-03T23:33:29Z' },
+      { __typename: 'CheckRun', name: 'PR review signal', status: 'COMPLETED', conclusion: 'FAILURE', startedAt: '2026-12-03T23:35:43Z' },
+    );
+    expect(toPrState(failed).checks['PR review signal']).toBe('failure');
+  });
+
+  it('asks GitHub for check-run start times in both context queries', () => {
+    expect(buildWorldQuery({ labels: ['queue'], extraPrs: [], controlIssue: 0, firstPage: true, pageSize: 5 })).toContain('... on CheckRun { name status conclusion startedAt }');
+    expect(CONTEXTS_PAGE_QUERY).toContain('... on CheckRun { name status conclusion startedAt }');
   });
 
   it('binds Review posted to the current head only', () => {

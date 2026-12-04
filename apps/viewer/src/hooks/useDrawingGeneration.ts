@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { IfcSourceBytes } from '@ifc-lite/parser';
+import type { IfcDataStore, IfcSourceBytes } from '@ifc-lite/parser';
 
 /**
  * useDrawingGeneration - Custom hook for 2D drawing generation logic
@@ -28,6 +28,7 @@ import {
   type ProfileEntry,
 } from '@ifc-lite/drawing-2d';
 import { useDrawingRequests } from './useDrawingRequests.js';
+import { drawingWithLevelMarkers } from './drawingLevelMarkers.js';
 import { createMeshOutlineProvider, type MeshOutline2dFn } from './meshOutlineProvider.js';
 import { type GeometryResult } from '@ifc-lite/geometry';
 import { getWholeSourceForWorker, parseProfilesFlat } from '@/lib/overlay-parse/index.js';
@@ -833,6 +834,7 @@ export function useDrawingGeneration({
 
         completedDrawing = hybridDrawing;
       }
+      completedDrawing = drawingWithLevelMarkers(completedDrawing, ifcDataStore as IfcDataStore | null, geometryResult);
       setDrawing(completedDrawing, sectionPlane); markActiveDrawingGenerationCompleted(completedDrawing);
 
       // Remember the SectionConfig that produced this view so the markup

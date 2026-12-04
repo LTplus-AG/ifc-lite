@@ -1,0 +1,5 @@
+---
+"@ifc-lite/drawing-2d": minor
+---
+
+Vertical sections and elevations can carry storey level markers (#12707). `withLevelMarkers(drawing, storeys)` sets `Drawing2D.levelMarkers`: per storey a horizontal datum line across the drawing, an inverted-triangle level symbol and the label `<name> ±0.00` or `<name> +3.00`, read against the storey whose `Elevation` is 0 (else the lowest, or `referenceElevation`). Each `LevelStorey` carries its `Elevation` in metres, which only decides the label, and `y`, its height in the drawing frame, which places the line: `Elevation` leaves out the building and site placement Z, so the two differ. Symbol and text sizes are paper sizes (3 mm and 2.5 mm) turned into drawing metres by the drawing's scale. `exportToSVG` writes a `level-markers` layer and `exportToDXF` writes LINEs and TEXT on layer `IFC-LEVELS`. A plan or a custom plane gets no markers and `withLevelMarkers` returns the drawing itself; nothing is added unless it is called. The viewer calls it for cardinal vertical sections, so their SVG and DXF exports carry the markers.

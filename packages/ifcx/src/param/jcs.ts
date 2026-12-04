@@ -150,9 +150,9 @@ export function jcsCanonicalString(value: unknown): string {
   return serialise(value, new Set());
 }
 
-const UTF8 = new TextEncoder();
-
 /** The RFC 8785 canonical form of a JSON value, as UTF-8 bytes. */
 export function jcsCanonicalBytes(value: unknown): Uint8Array {
-  return UTF8.encode(jcsCanonicalString(value));
+  // Constructed per call: a module-level encoder is load-time work, and
+  // @ifc-lite/ifcx declares no side effects.
+  return new TextEncoder().encode(jcsCanonicalString(value));
 }

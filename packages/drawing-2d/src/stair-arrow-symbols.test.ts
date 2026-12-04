@@ -128,12 +128,12 @@ describe('plans draw the walking-line UP arrow of a stair flight (#12694)', () =
   it('keeps the IfcStair arrow when its covering flight is not drawn', () => {
     const meshes = [...flight(5, [0, 0, 0], 1, 0), ...flight(9, [0, 0, 0], 1, 0, 10, 'IfcStair')];
     const plane = { axis: 'y' as const, position: 2.5, flipped: false };
-    const drawn = buildStairArrowSymbols(meshes, plane, 3, (symbols) => symbols.filter((s) => s.entityId !== 5));
+    const drawn = buildStairArrowSymbols(meshes, plane, 3, (s) => s.entityId !== 5);
     expect(drawn.map((s) => s.entityId)).toEqual([9]);
   });
 
   it('draws no arrows on a plan looking up', () => {
-    expect(buildStairArrowSymbols(flight(5, [0, 0, 0], 1, 0), { axis: 'y', position: 2.5, flipped: true }, 3, (s) => s)).toEqual([]);
+    expect(buildStairArrowSymbols(flight(5, [0, 0, 0], 1, 0), { axis: 'y', position: 2.5, flipped: true }, 3, () => true)).toEqual([]);
   });
 
   it('runs the arrow along the treads, not over a landing in the same mesh', async () => {

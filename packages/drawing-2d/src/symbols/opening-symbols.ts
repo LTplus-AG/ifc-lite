@@ -166,7 +166,7 @@ export async function generateWithPlanSymbols(
   const symbolized = new Set(openingSymbols.map((s) => makeEntityKey(s.modelIndex, s.entityId)));
   const drawing = await generate(symbolized.size === 0 ? meshes : meshes.filter((m) => !symbolized.has(makeEntityKey(m.modelIndex ?? 0, m.expressId))));
   const belowDepth = config.projectionBelowDepth ?? config.projectionDepth;
-  const arrows = wantArrows ? buildStairArrowSymbols(meshes, config.plane, belowDepth, (symbols) => visibleArrows(symbols, drawing)) : [];
+  const arrows = wantArrows ? buildStairArrowSymbols(meshes, config.plane, belowDepth, drawnPredicate(drawing)) : [];
   const planSymbols = [...openingSymbols, ...arrows];
   let bounds = drawing.bounds;
   for (const symbol of planSymbols) for (const line of symbol.lines) bounds = boundsExtendLine(bounds, line);
@@ -174,27 +174,18 @@ export async function generateWithPlanSymbols(
 }
 
 /**
- * A stair arrow shows with its flight: only where the body has visible linework, not
- * beyond the projection depth, under a slab, or below the cut without projection.
+ * Whether a symbol's element has visible linework in the drawing. A stair arrow shows with
+ * its flight: not beyond the projection depth, under a slab, or below the cut without projection.
  */
-function visibleArrows(arrows: PlanSymbol[], drawing: Drawing2D): PlanSymbol[] {
-  // Stair ids per model not yet seen drawn; the scan stops once every one is.
-  const unseen = new Map<number, Set<number>>();
-  for (const a of arrows) {
-    const ids = unseen.get(a.modelIndex) ?? new Set<number>();
-    unseen.set(a.modelIndex, ids.add(a.entityId));
-  }
-  let left = arrows.length;
-  const seen = (modelIndex: number, entityId: number) => { if (unseen.get(modelIndex)?.delete(entityId)) left--; };
-  for (const line of drawing.lines) {
-    if (left === 0) break;
-    if (line.visibility !== 'hidden') seen(line.modelIndex, line.entityId);
-  }
-  for (const polygon of drawing.cutPolygons) {
-    if (left === 0) break;
-    seen(polygon.modelIndex, polygon.entityId);
-  }
-  return arrows.filter((a) => !unseen.get(a.modelIndex)?.has(a.entityId));
+function drawnPredicate(drawing: Drawing2D): (symbol: PlanSymbol) => boolean {
+  const drawn = new Map<number, Set<number>>(); // modelIndex -> entity ids
+  const add = (modelIndex: number, entityId: number) => {
+    const ids = drawn.get(modelIndex) ?? new Set<number>();
+    drawn.set(modelIndex, ids.add(entityId));
+  };
+  for (const line of drawing.lines) if (line.visibility !== 'hidden') add(line.modelIndex, line.entityId);
+  for (const polygon of drawing.cutPolygons) add(polygon.modelIndex, polygon.entityId);
+  return (symbol) => drawn.get(symbol.modelIndex)?.has(symbol.entityId) === true;
 }
 
 /** The placement's axes in the plan, or `null` when they are singular there. */

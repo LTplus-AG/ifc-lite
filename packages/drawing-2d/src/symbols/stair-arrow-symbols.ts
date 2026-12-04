@@ -48,32 +48,30 @@ function covers(stair: StairArrow, flight: StairArrow): boolean {
 
 /**
  * Plan UP arrows for the `IfcStairFlight` and `IfcStair` meshes at a cardinal cut looking
- * down, for treads within `belowDepth` of it. `drawn` keeps the arrows whose body the plan
- * shows; an `IfcStair` that covers a drawn flight then adds no second arrow.
+ * down, for treads within `belowDepth` of it and bodies the plan draws (`isDrawn`). An
+ * `IfcStair` that covers a drawn flight adds no second arrow.
  */
 export function buildStairArrowSymbols(
   meshes: readonly MeshData[],
   plane: SectionPlaneConfig,
   belowDepth: number,
-  drawn: (symbols: PlanSymbol[]) => PlanSymbol[],
+  isDrawn: (symbol: PlanSymbol) => boolean,
 ): PlanSymbol[] {
   if (plane.axis !== 'y' || plane.customPlane || plane.flipped || !Number.isFinite(plane.position)) return [];
   const groups = groupByEntity(meshes, (mesh) => STAIR_TYPES.has((mesh.ifcType ?? '').toLowerCase()));
-  const candidates: StairArrow[] = [];
+  const arrows: StairArrow[] = [];
   for (const group of groups.values()) {
     const arrow = stairArrow(group, plane, belowDepth);
-    if (arrow) candidates.push(arrow);
+    if (arrow && isDrawn(arrow.symbol)) arrows.push(arrow);
   }
-  const kept = new Set(drawn(candidates.map((a) => a.symbol)));
-  const arrows = candidates.filter((a) => kept.has(a.symbol));
   const flights = arrows.filter((a) => a.isFlight);
   return arrows.filter((a) => a.isFlight || !flights.some((f) => covers(a, f))).map((a) => a.symbol);
 }
 
 function stairArrow(group: readonly MeshData[], plane: SectionPlaneConfig, belowDepth: number): StairArrow | null {
-  // Plan position of a world point, as `projectTo2D` gives it for a cardinal y cut.
-  const ex = projectTo2D(vec3(1, 0, 0), 'y', plane.flipped);
-  const ez = projectTo2D(vec3(0, 0, 1), 'y', plane.flipped);
+  // Plan position of a world point, as `projectTo2D` gives it for an unflipped y cut.
+  const ex = projectTo2D(vec3(1, 0, 0), 'y', false);
+  const ez = projectTo2D(vec3(0, 0, 1), 'y', false);
   // Walking surface: the highest vertex in each 10 cm plan cell, so soffits and
   // stringer undersides do not pull the fit down.
   const cells = new Map<number, { x: number; y: number; h: number }>();

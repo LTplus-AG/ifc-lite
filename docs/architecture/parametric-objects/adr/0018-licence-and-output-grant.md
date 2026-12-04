@@ -8,8 +8,9 @@ decision-makers: Louis Trümpler
 
 **Release:** v1.0.
 
-Every default below is a recommendation, not yet decided and without legal review. We have not
-established contributor rights, the grant's effect or compatibility with buildingSMART
+The specification text is licensed CC BY 4.0 and reference code MPL-2.0; both are decided. Every
+other default below is a recommendation, not yet decided. None of this has had legal review. We
+have not established contributor rights, the grant's effect or compatibility with buildingSMART
 contribution terms.
 
 ## Context and Problem Statement
@@ -55,11 +56,9 @@ listing". The grant is recommended on a definition and required on a data packag
   [0007](0007-types-instances-variant-tables-and-parameter-identity.md). Nothing prevents a
   third party from stripping them.
 * `licence`, `outputGrant` and `disclaimer` stay out of the evaluation digest.
-* The example tools are MPL-2.0, like the rest of the repository. Licence for the specification
-  text: to be set before wider circulation; comments are welcome through repository issues.
-  Recommended: a licence for specification prose; MPL-2.0 for reference code subject to
-  dependency review. The repository's MPL-2.0 `LICENSE` does not decide
-  future releases, third-party fixtures or dependencies. Rights to redistribute the
+* The specification text is CC BY 4.0. Reference code, the example tools included, is MPL-2.0
+  like the rest of the repository, subject to dependency review. The repository's MPL-2.0
+  `LICENSE` does not decide third-party fixtures or dependencies. Rights to redistribute the
   examples and the inlined copies of the stock schemas, and the contribution route, still need
   confirming. A formal
   submission would require the relevant buildingSMART IPR participation arrangements.
@@ -76,7 +75,8 @@ is unavailable remains required.
   the output.
 * Output from definitions without a grant may carry no grant, and readers have to check.
 * Anyone can copy the grant string; it is a declaration, not proof of rights.
-* The grant text and the disclaimer have no legal review yet.
+* The grant text, the disclaimer and the choice of CC BY 4.0 for the specification text have no
+  legal review yet.
 
 ### More Information
 

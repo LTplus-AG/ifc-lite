@@ -33,9 +33,9 @@
 
   "context": {
     "base": { "kind": "level", "required": true,
-              "provides": { "elevation": { "type": "length", "from": { "attribute": "bsi::ifc::prop::Elevation" } } } },
+              "provides": { "elevation": { "type": "length", "from": { "attribute": "org.example::prop::Elevation" } } } },
     "top": { "kind": "level", "required": false,
-             "provides": { "elevation": { "type": "length", "from": { "attribute": "bsi::ifc::prop::Elevation" } } } },
+             "provides": { "elevation": { "type": "length", "from": { "attribute": "org.example::prop::Elevation" } } } },
     "joins": { "kind": "joins", "max": 8 }
   },
 

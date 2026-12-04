@@ -45,12 +45,13 @@ sketch](../spec-sketch.md#hashes); all are SHA-256 over RFC 8785, written `sha25
   only when the definition's Body representation yields geometry; output made only of
   child elements is allowed. When the effective profile includes `Clearance`, each declared
   envelope is baked as `Clearance.<id>`, invisible, with kind `installation`, `operation`,
-  `maintenance` or `functional`, mapped to the ISO 16757-2 space types in
+  `maintenance`, `functional` or `cutOut`, mapped to the ISO 16757-2 space types in
   [Envelopes](../spec-sketch.md#envelopes) (M0 confirms the mapping);
   otherwise no envelope is baked. A failed first evaluation stores no body and is reported as a
   diagnostic.
 * **Dependencies.** The stamp lists the document digests of the definition, of every data
-  package it read and of each nested definition by use-site address. A reader without an
+  package it read and of each nested definition by use-site address, and the mesh digest of each
+  supplied mesh it placed ([0005](0005-geometry-ops-emit-procedural-tier.md)). A reader without an
   evaluator can check that the raw inputs match and that each listed document's bytes match
   its pinned digest. It cannot check that the list is complete, that context is current, or
   that the bake is correct.

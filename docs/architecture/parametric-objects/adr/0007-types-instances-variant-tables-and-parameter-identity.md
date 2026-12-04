@@ -45,6 +45,9 @@ sketch](../spec-sketch.md#tables-and-data-packages).
 * **Unset inputs.** A missing value key or a `null` cell leaves an input unset. Reading an
   unset input gives its declared default; without a default, reading it is an error except
   inside `isSet(name)` ([Unset](../spec-sketch.md#unset)).
+* **Allowed values.** A quantity or integer input takes `range` and `step`, an `allowed` list,
+  or segmented `steps`, such as 300 to 600 mm in steps of 50 mm, then 600 to 1200 mm in steps of
+  100 mm ([Inputs](../spec-sketch.md#inputs)).
 * **Scope.** Values a type node supplies are tested once, on the type node: a value outside
   its range or off its step, or an evaluation error in the type node's own evaluation, is a
   validation error of the type node, and its occurrences are not evaluable. An instance that
@@ -70,7 +73,10 @@ sketch](../spec-sketch.md#tables-and-data-packages).
   `lookup` reads only columns with role `lookup`. `input` columns reach evaluation
   through value resolution. `property`, `article`, `gtin`, `gln`, `status` (`active`,
   `discontinued`), `successor`, `validFrom`, `validTo` and `text` columns never affect
-  evaluation. Packages carry no prices. Input, column and property types come from one
+  evaluation; v1.0 evaluation reads no `property` column. Packages carry no prices. An optional
+  accessory carries its own article number and GTIN: a catalog package's `accessories` names, for
+  each, the boolean type-scoped input that selects it, and a writer copies the selected ones into
+  `ifcxparam::catalog` ([Accessories](../spec-sketch.md#tables-and-data-packages)). Input, column and property types come from one
   value-type table (length to enum) that gives each a dimension and IFCX quantity kind, with
   units from the [unit table](../spec-sketch.md#units). A `successor` in another package is
   written `<package id>#<row id>`.

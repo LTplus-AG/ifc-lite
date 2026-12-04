@@ -2,12 +2,12 @@
 
 Author: Louis Trümpler, maintainer of ifc-lite (an open-source IFC toolkit). The decisions here
 are my current position and open to comment. Status: draft for buildingSMART technical readers,
-December 2026. "ifcx-param" is a working title, not a buildingSMART name. No licence for the
-specification text has been chosen. Comments go to the [issues](README.md#how-to-comment).
+December 2026. "ifcx-param" is a working title, not a buildingSMART name. The specification text
+is licensed CC BY 4.0. Comments go to the [issues](README.md#how-to-comment).
 Terms are in the [glossary](spec-sketch.md#glossary).
 
-**What I ask:** answers to the four [questions for the IFCX group](#questions-for-the-ifcx-group).
-The rest of this document is background to them.
+**What I ask:** an answer to the one [question for the IFCX group](#questions-for-the-ifcx-group).
+The rest of this document is background to it.
 
 ## Problem
 
@@ -50,8 +50,8 @@ Decisions are in the [decision records](adr/README.md), rules in the [spec sketc
 - **Numbers.** IEEE 754 binary64 in a fixed order, aiming at bit-identical results; the pinned
   trigonometry algorithm is not yet chosen ([ADR 0004](adr/0004-numeric-determinism.md)).
 - **Geometry.** Operations such as `extrude`, `revolve`, `difference` and nested `use` emit
-  procedural records in ifcx-param's own schema, which a kernel meshes
-  ([ADR 0005](adr/0005-geometry-ops-emit-procedural-tier.md)).
+  procedural records in ifcx-param's own schema, which a kernel meshes; the `mesh` op places a
+  supplied mesh named by its digest ([ADR 0005](adr/0005-geometry-ops-emit-procedural-tier.md)).
 - **Carrier.** A type node holds a pin to the definition and one IFCX attribute per input value it
   sets, typed by a schema generated from the definition ([carrier](spec-sketch.md#ifcx-carrier)).
 - **Stored geometry.** The file stores the computed meshes with hashes, so a reader that cannot
@@ -71,9 +71,10 @@ Decisions are in the [decision records](adr/README.md), rules in the [spec sketc
 
 ## What v1.0 does not do and what it costs
 
-v1.0 geometry is blocks, extrusions, revolves and booleans. No op takes a supplied mesh, so a
-moulded shape such as a real basin cannot be described, and the example basin is a box with a
-cylindrical waste tail.
+v1.0 geometry is blocks, extrusions, revolves, booleans and supplied meshes. A moulded shape
+such as a real basin can travel as a supplied mesh, but no input reshapes it: parameters can only
+choose which mesh, place it and add generated geometry to it ([`mesh`](spec-sketch.md#supplied-meshes)).
+The example basin is still a box with a cylindrical waste tail.
 Definitions are written by hand as JSON today. The ifc-lite plan has a text form and a flex panel
 in v1.0; a table editor and a node graph come later. The time to author one product is not
 measured.
@@ -145,7 +146,8 @@ code, and authoring time. It has not started and no one is assigned.
 
 The planned IFC4 export will be checked against the EN 17549-2 subset. Options for building
 services are an IFCX binding of ISO 16757, or feeding a non-executable expression layer into
-the part 1 revision.
+the part 1 revision. Whether to fold this work into an IFCX binding of ISO 16757 is decided after
+the comparison study.
 
 ## Conformance
 
@@ -166,15 +168,15 @@ share the normative maths library, so it would not count as an external implemen
 
 ## Governance, namespace, licence and IPR
 
-The alpha examples use a provisional publisher prefix, `ifcxparam::` (see question 4
-below). If buildingSMART takes up the work, I would ask it to decide who controls the
-namespace, schema registration, compatibility and migration ([ADR 0001](adr/0001-ifcx-extension-namespace.md)).
+Every key uses the neutral prefix `ifcxparam::`. If buildingSMART takes up the work, I would ask
+it to decide who controls the namespace, schema registration, compatibility and migration
+([ADR 0001](adr/0001-ifcx-extension-namespace.md)).
 
-Recommended licence defaults, not yet decided and without legal review
-([ADR 0018](adr/0018-licence-and-output-grant.md)): a licence for specification prose, MPL-2.0
-for reference code subject to dependency review, and a separate optional output-grant clause
-for a future index. I have not established contributor rights, the grant's effect or
-compatibility with buildingSMART contribution terms.
+Licences ([ADR 0018](adr/0018-licence-and-output-grant.md)): the specification text is CC BY 4.0
+and reference code MPL-2.0, subject to dependency review. A separate optional output-grant clause
+for a future index is recommended, not decided. None of this has had legal review. I have not
+established contributor rights, the grant's effect or compatibility with buildingSMART
+contribution terms.
 
 ## Possible pilot participants
 
@@ -186,20 +188,18 @@ planned export exists. ISO 16757 and VDI 3805 tooling already serve its building
 products. An open-source BIM authoring tool could keep parameters next to stored geometry, but no
 conforming evaluator exists and the planned Rust one may not suit its language.
 
-## Open technical questions
+## Decided technical questions
 
-These are not asked of the IFCX group now. Each is a trade-off to settle later.
+Five trade-offs listed in earlier drafts are decided for v1.0:
 
-1. Should v1.0 have a round `cutOut` envelope until the v1.1 void? For: earlier coverage of
-   recessed products. Against: a construct v1.1 replaces.
-2. Should evaluation read catalog property columns and allow real-exponent `pow`? For: richer
-   products. Against: a larger hashed input and a harder numeric core.
-3. Should an optional accessory carry its own article number and GTIN? For: complete orders.
-   Against: a more complex catalog model.
-4. Should length inputs take allowed-value lists and segmented steps? For: real catalogue
-   ranges. Against: more input forms to specify and test.
-5. Should electrical ports carry fields beyond a free-text nominal size? For: connectable cable
-   data. Against: a larger port schema to agree with ETIM.
+1. A round `cutOut` envelope, before the v1.1 void ([Envelopes](spec-sketch.md#envelopes)).
+2. Evaluation reads no catalog `property` column, and `pow` takes only an integer exponent
+   ([Tables](spec-sketch.md#tables-and-data-packages), [lowering rule 7](spec-sketch.md#lowering)).
+3. An optional accessory carries its own article number and GTIN
+   ([Accessories](spec-sketch.md#tables-and-data-packages)).
+4. Length inputs, and the other inputs that take a `range`, take allowed-value lists and segmented
+   steps ([Inputs](spec-sketch.md#inputs)).
+5. Cable ports carry voltage, number of phases and cable cross-section ([Ports](spec-sketch.md#ports)).
 
 ## Strategic risks
 
@@ -215,29 +215,24 @@ These are not asked of the IFCX group now. Each is a trade-off to settle later.
 
 ## Questions for the IFCX group
 
-These four are asked now; answers shape the carrier before any formal submission. No review
-of the expression language is requested yet.
+One question is asked now; the answer shapes the record schema before any formal submission. No
+review of the expression language is requested yet.
 
-1. **Merge precedence.** If two files in a federation inline different schemas for one key, is
-   "the last layer wins" the intended rule?
-   By my reading of the reference validator's code at 1a63082, the last layer wins; I have not
-   run that case. This extension's own schemas are identical in every file, so only stock or
-   publisher keys can clash. If that is not the intended rule, I would make two schemas for one
-   key in a file bundle a validation error.
-2. **Publisher keys.** Should a property that `prop@v5a` lacks, such as a pipe elbow's nominal
-   diameter, take a publisher key (`org.example::prop::NominalDiameter`) rather than a `bsi::` key?
-   The sketch assumes yes, but the v1.2 and v1.3 example drafts still put such properties under
-   `bsi::` keys. The open part is how such a property later enters the stock schemas.
-   If no, I would use the key the group names.
-3. **Procedural geometry.** Is procedural geometry (extrusion, revolution, boolean difference)
+1. **Procedural geometry.** Is procedural geometry (extrusion, revolution, boolean difference)
    planned for the IFC5 core schema?
    If yes, I would map ifcx-param's records onto it. If no, ifcx-param keeps its own optional
    record schema.
-4. **Extension prefix.** Should pilot files use a neutral prefix such as `ifcxparam::` instead of
-   the provisional `ifcxparam::`?
-   If no, pilot files keep `ifcxparam::` until buildingSMART decides the namespace. Every
-   value key carries the prefix, so a later rename touches every pilot file. I do not know whether
-   IFCX plans a prefix registry.
+
+Earlier drafts asked three more. I confirmed the first two answers with the IFCX group; there is
+no public source for them. The third I settled myself:
+
+* **Merge precedence.** When two files in a federation inline different schemas for one key, the
+  last layer wins. This is the rule ([Schemas in files](spec-sketch.md#ifcx-carrier)).
+* **Publisher keys.** A property that `prop@v5a` lacks, such as a pipe elbow's nominal diameter,
+  takes a publisher key (`org.example::prop::NominalDiameter`), never a `bsi::` key. How such a
+  property later enters the stock schemas is open.
+* **Extension prefix.** Every key uses the neutral prefix `ifcxparam::`. Who controls the
+  namespace is to be decided with buildingSMART.
 
 ## Before a formal submission
 

@@ -2,7 +2,8 @@
 
 Author: Louis Trümpler, maintainer of ifc-lite (an open-source IFC toolkit). The decisions here
 are my current position and open to comment. Status: draft, December 2026. "ifcx-param" is a
-working title, not a buildingSMART name. No licence for the specification text has been chosen.
+working title, not a buildingSMART name. The specification text is licensed CC BY 4.0; reference
+code is MPL-2.0.
 
 ## What is proposed
 
@@ -33,30 +34,15 @@ previews, tables of contents and papers only.
 
 ## What I ask
 
-Four questions for the IFCX group about how ifcx-param data sits in an IFCX file. Stock schemas
-are those buildingSMART publishes, such as `prop@v5a`, with `bsi::` keys; a publisher key uses
-another organisation's prefix.
+One question for the IFCX group: is procedural geometry (extrusion, revolution, boolean
+difference) planned for the IFC5 core schema? If yes, I would map ifcx-param's records onto it.
+If no, ifcx-param keeps its own optional record schema.
 
-1. **Merge precedence.** If two files in a federation inline different schemas for one key, is
-   "the last layer wins" the intended rule?
-   By my reading of the reference validator's code at 1a63082, the last layer wins; I have not
-   run that case. This extension's own schemas are identical in every file, so only stock or
-   publisher keys can clash. If that is not the intended rule, I would make two schemas for one
-   key in a file bundle a validation error.
-2. **Publisher keys.** Should a property that `prop@v5a` lacks, such as a pipe elbow's nominal
-   diameter, take a publisher key (`org.example::prop::NominalDiameter`) rather than a `bsi::` key?
-   The sketch assumes yes, but the v1.2 and v1.3 example drafts still put such properties under
-   `bsi::` keys. The open part is how such a property later enters the stock schemas.
-   If no, I would use the key the group names.
-3. **Procedural geometry.** Is procedural geometry (extrusion, revolution, boolean difference)
-   planned for the IFC5 core schema?
-   If yes, I would map ifcx-param's records onto it. If no, ifcx-param keeps its own optional
-   record schema.
-4. **Extension prefix.** Should pilot files use a neutral prefix such as `ifcxparam::` instead of
-   the provisional `ifcxparam::`?
-   If no, pilot files keep `ifcxparam::` until buildingSMART decides the namespace. Every
-   value key carries the prefix, so a later rename touches every pilot file. I do not know whether
-   IFCX plans a prefix registry.
+Two former questions are settled; I confirmed both with the IFCX group, and there is no public
+source for either. When two files in a federation inline different schemas for one key, the last layer wins; and a property
+that the stock schemas (those buildingSMART publishes, such as `prop@v5a`, with `bsi::` keys) lack
+takes a publisher key, such as `org.example::prop::NominalDiameter`. Every key uses the neutral
+prefix `ifcxparam::`; who controls that namespace is still to be decided with buildingSMART.
 
 Nothing else is asked yet. Open, with no one asked: which buildingSMART group, if any, would
 host this work, and who would pick the first product classes (ETIM International or another
@@ -73,7 +59,8 @@ Read first: the [proposal](proposal.md), the [spec sketch](spec-sketch.md) (not 
 specification, but it governs where documents differ; terms in its
 [glossary](spec-sketch.md#glossary)), the [examples](examples/README.md) and the
 [export mapping](export-ifc4.md). Background: the [decision records](adr/README.md),
-[what was run](review-log.md), the [implementation plan for ifc-lite](implementation.md) and
+[what was run](review-log.md), the [implementation plan for ifc-lite](implementation.md), the
+[delivery plan](delivery-plan.md) and
 research on [Revit](research/01-revit-families.md), [GDL](research/02-gdl-pythonparts.md),
 [BricsCAD](research/03-bricscad-autocad.md), [CATIA](research/04-catia-mcad-codecad.md),
 [IFC5](research/05-ifcx-ifc-parametrics.md), [ifc-lite](research/06-ifclite-seams.md),
@@ -86,7 +73,7 @@ construct's release.
 
 | Release | Status | Covers |
 |---|---|---|
-| v1.0 catalog products | draft, most detail | Sizes, catalog tables, ports, clearance envelopes, nested definitions, stored geometry; IFC4 and IFC4.3 export planned |
+| v1.0 catalog products | draft, most detail | Sizes, catalog tables, ports, clearance envelopes, nested definitions, supplied meshes, stored geometry; IFC4 and IFC4.3 export planned |
 | v1.1 hosted openings | direction; example files exist | Doors and windows that cut the wall they sit in, plan symbols, datums (named reference planes), child elements and mirrored copies |
 | v1.2 layered and linear systems | direction | Walls and runs along a path, layer and profile sets, joins |
 | v1.3 generative assemblies | direction | Railings, stairs and other products that repeat child elements |

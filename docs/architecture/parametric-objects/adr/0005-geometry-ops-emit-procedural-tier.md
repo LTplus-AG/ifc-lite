@@ -14,7 +14,9 @@ decision-makers: Louis Trümpler
 
 What does a definition's geometry graph produce? IFC5's draft PR #93 covers 2D
 profiles and the open PR #130 proposes a mesh tier; neither is part of IFCX today
-([proposal](../proposal.md#relation-to-existing-work)). The Rust kernel of ifc-lite, an
+([proposal](../proposal.md#relation-to-existing-work)). Whether procedural geometry is planned for
+the IFC5 core schema is the one question asked of the IFCX group
+([proposal](../proposal.md#questions-for-the-ifcx-group)). The Rust kernel of ifc-lite, an
 open-source IFC toolkit, already implements the IFC procedural vocabulary.
 
 ## Considered Options
@@ -42,6 +44,14 @@ The member lists there are closed in every release; defaults and the remaining s
 [open items](../spec-sketch.md#annex-c-open-items) for M0; what `place`, `mirror` and `element`
 produce is open for M2.
 
+**Supplied meshes.** The v1.0 op `mesh` places a mesh the publisher supplies, such as a moulded
+basin, named by its mesh digest in the definition or through an input a catalog row sets. No input
+deforms it: it may be placed by a rigid frame and unioned with generated geometry, and it is never
+a `difference` operand. Its bytes travel in the file bundle or the content-addressed cache by
+digest, and the stamp lists the digest under `dependencies.meshes`
+([Supplied meshes](../spec-sketch.md#supplied-meshes)). Open details are
+[Annex C](../spec-sketch.md#annex-c-open-items) item 51.
+
 **Kernel.** A kernel meshes records under the segment-count rules
 ([0004](0004-numeric-determinism.md)) and the [mesh rules](../spec-sketch.md#meshes), both
 placeholders until M0. A boolean the kernel rejects is an evaluation
@@ -59,3 +69,5 @@ has run.
 * The record schema is independent of any one kernel.
 * The record schema does not wait on IFCX; only the stored mesh does.
 * ifcx-param owns a record schema that may diverge from what IFC5 adopts.
+* Moulded products can be shown in v1.0 through supplied meshes, but their parameters cannot
+  reshape them; only generated geometry follows the inputs.

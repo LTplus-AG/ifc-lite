@@ -4,7 +4,7 @@ date: 2026-12-04
 decision-makers: Louis Trümpler
 ---
 
-# Optional IFCX extension "ifcx-param" under a provisional publisher prefix
+# Optional IFCX extension "ifcx-param" under the neutral prefix `ifcxparam::`
 
 **Release:** v1.0.
 
@@ -19,7 +19,8 @@ that parametrics fits best as an optional domain extension ([research
 05](../research/05-ifcx-ifc-parametrics.md)). By code reading at commit 1a63082, the reference
 validator rejects keys without a schema, keeps the last schema per key when it federates, and does
 not check integers, array bounds or references; the alpha reference viewer fetches import URLs
-without integrity checks. A successful load does not test conflicting schemas.
+without integrity checks. A successful load does not test conflicting schemas. I confirmed with the
+IFCX group that "the last layer wins" is the intended rule for two schemas of one key.
 
 ## Decision Drivers
 
@@ -30,7 +31,7 @@ without integrity checks. A successful load does not test conflicting schemas.
 
 ## Considered Options
 
-* Extension published from ifc-lite under its own prefix, proposed to buildingSMART once the
+* Extension published from ifc-lite under the neutral prefix `ifcxparam::`, proposed to buildingSMART once the
   conditions [before a formal submission](../proposal.md#before-a-formal-submission) are met
 * The `ifcx::param` prefix from day one
 * Inside the buildingSMART IFC5 process from day one
@@ -38,16 +39,15 @@ without integrity checks. A successful load does not test conflicting schemas.
 
 ## Decision Outcome
 
-Chosen option: "extension from ifc-lite under its own prefix". The standard is called
-"ifcx-param". Its alpha examples use the provisional publisher prefix `ifcxparam::`.
-If buildingSMART takes up the work, it would decide who controls the namespace, registration,
-compatibility and migration. The extension is optional: a reader that ignores it can display
+Chosen option: "extension from ifc-lite under the neutral prefix `ifcxparam::`". The standard is
+called "ifcx-param", and every key uses `ifcxparam::`. Who controls that namespace, registration,
+compatibility and migration is still to be decided with buildingSMART. The extension is optional: a reader that ignores it can display
 the stored meshes.
 
-Open, for the IFCX group: who is the authority for the core and generated schemas; how two
-publishers' or two versions' claims on one key are resolved; who owns a key migration; and
-how a property the stock schemas lack, keyed under the publisher prefix (the elbow's nominal
-diameter), would enter the stock schemas.
+Open, to decide with buildingSMART: who is the authority for the core and generated schemas; how
+two publishers' or two versions' claims on one key are resolved beyond "the last layer wins"; who
+owns a key migration; and how a property the stock schemas lack, keyed under a publisher prefix
+(the elbow's nominal diameter), would enter the stock schemas.
 
 Keys ([spec sketch](../spec-sketch.md#ifcx-carrier)):
 
@@ -67,8 +67,9 @@ Keys ([spec sketch](../spec-sketch.md#ifcx-carrier)):
 * **Schemas in files.** A file inlines every schema it uses, the stock `bsi::` and `usd::` ones
   included, so a single-file load validates it with nothing fetched. A file's `imports` is empty;
   a non-empty `imports` is a validation error, and an offline or pinned loader never follows an
-  import URL ([IFCX carrier](../spec-sketch.md#ifcx-carrier)). A property the stock schemas lack
-  takes a publisher key, never `bsi::`. A validator that knows ifcx-param regenerates the core
+  import URL ([IFCX carrier](../spec-sketch.md#ifcx-carrier)). When two layers inline different
+  schemas for one key, the last layer wins. A property the stock schemas lack takes a publisher
+  key, never `bsi::`; I confirmed both rules with the IFCX group. A validator that knows ifcx-param regenerates the core
   and generated schemas from the pinned definitions and rejects a file whose inline copy differs.
 * **Extension validation** does its own shape checks (integers, array bounds, enum
   membership, reference resolution) and rejects duplicate JSON member names in definitions,
@@ -103,5 +104,5 @@ basin and elbow type links. No other IFCX viewer has displayed them
 The keys, inline-schema rules and validator behaviour above are pinned to the alpha code and
 will be redone for the post-alpha form
 ([PR #105](https://github.com/buildingSMART/IFC5-development/pull/105),
-[proposal](../proposal.md#relation-to-existing-work)), so the ask to the IFCX group is
-limited to the boundary questions.
+[proposal](../proposal.md#relation-to-existing-work)). Nothing about keys is asked of the IFCX
+group; its one open question is procedural geometry ([0005](0005-geometry-ops-emit-procedural-tier.md)).

@@ -261,6 +261,7 @@ nav:
         - Specification sketch: architecture/parametric-objects/spec-sketch.md
         - IFC4 export mapping: architecture/parametric-objects/export-ifc4.md
         - Implementation plan: architecture/parametric-objects/implementation.md
+        - Delivery plan: architecture/parametric-objects/delivery-plan.md
         - ADR index: architecture/parametric-objects/adr/README.md
     - A2UI Result Surfaces: architecture/a2ui.md
     - Data Flow: architecture/data-flow.md

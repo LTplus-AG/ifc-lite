@@ -29,11 +29,13 @@ Chosen option: "a declared interface". A definition's `interface` declares:
 * **anchors**: named points in the object frame (right-handed, Z up). From v1.1 other
   objects bind to anchors, never to faces. Axes, planes and frames as anchors are open.
 * **ports**: typed connection frames mapped to `IfcDistributionPort`, with the ETIM port
-  code, connection types and nominal size. Fields and which are optional are stated once,
+  code, connection types and nominal size; a cable port may carry voltage, number of phases and
+  conductor cross-section (alignment with ETIM features unverified). Fields and which are optional are stated once,
   in the [spec sketch](../spec-sketch.md#ports). The derived record repeats the evaluated
   ports in SI, so readers connect objects without an evaluator.
-* **envelopes**: boxes of kind `installation`, `operation`, `maintenance` or `functional`,
-  baked as invisible `Clearance.<id>` children when the bake profile includes `Clearance`,
+* **envelopes**: boxes of kind `installation`, `operation`, `maintenance` or `functional`, and
+  round `cutOut` cylinders for the opening a recessed product needs, which v1.0 stores but does not
+  cut into a host; all baked as invisible `Clearance.<id>` children when the bake profile includes `Clearance`,
   and exported where the target schema has that identifier. The kinds are mapped to the
   ISO 16757-2 space types in [Envelopes](../spec-sketch.md#envelopes); M0 confirms the mapping.
 * **outputs** (v1.1): named values published for dependents, such as a wall's `thickness`.

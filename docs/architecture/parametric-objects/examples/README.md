@@ -60,7 +60,7 @@ inline and the files carry no imports.
    ```
 
    `node tools/selftest.mjs .` ([cases](tools/selftest.mjs)): every case
-   is caught or correctly ignored as stated, `178 cases, 0 disagreements`, exit 0. This
+   is caught or correctly ignored as stated, `179 cases, 0 disagreements`, exit 0. This
    selftest is the only check of the example tool's lowering. `build.mjs` and `verify.mjs` share
    code, so a pass shows that the files are consistent with that code, not that the code follows
    the sketch. A separate program written from the sketch alone is the cross-check.
@@ -126,7 +126,8 @@ has a date.
 5. **Properties `prop@v5a` lacks.** The elbow's nominal diameter uses the publisher key
    `org.example::prop::NominalDiameter`, declared inline (Real, Length), until a standard key
    exists. `Elevation`, `NumberOfRiser`, `NumberOfTreads`, `RiserHeight` and `TreadLength` in
-   the v1.2 and v1.3 drafts are also absent from `prop@v5a` and still use `bsi::` keys.
+   the v1.2 and v1.3 drafts are also absent from `prop@v5a` and use `org.example::prop::` keys;
+   no IFCX file carries those drafts, so no schema for them is declared.
 6. **ETIM choices not verified against MC data.** The basin's connection type `CT000001`
    (pipe end), the elbow's `CT000017` (pipe sleeve), every `nominalSize` string and the
    basin's port codes are plausible readings, not checked against a manufacturer's MC

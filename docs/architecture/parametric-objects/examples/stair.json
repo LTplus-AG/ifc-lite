@@ -26,9 +26,9 @@
 
   "context": {
     "base": { "kind": "level", "required": true,
-              "provides": { "elevation": { "type": "length", "from": { "attribute": "bsi::ifc::prop::Elevation" } } } },
+              "provides": { "elevation": { "type": "length", "from": { "attribute": "org.example::prop::Elevation" } } } },
     "top": { "kind": "level", "required": true,
-             "provides": { "elevation": { "type": "length", "from": { "attribute": "bsi::ifc::prop::Elevation" } } } }
+             "provides": { "elevation": { "type": "length", "from": { "attribute": "org.example::prop::Elevation" } } } }
   },
 
   "derived": {
@@ -63,8 +63,8 @@
   "representations": [
     { "identifier": "Body", "ops": [
       { "id": "flight", "op": "element", "class": "IfcStairFlight", "ifc": { "PredefinedType": "STRAIGHT" },
-        "properties": { "bsi::ifc::prop::NumberOfRiser": "= risers", "bsi::ifc::prop::NumberOfTreads": "= treads",
-                        "bsi::ifc::prop::RiserHeight": "= riser", "bsi::ifc::prop::TreadLength": "= going" },
+        "properties": { "org.example::prop::NumberOfRiser": "= risers", "org.example::prop::NumberOfTreads": "= treads",
+                        "org.example::prop::RiserHeight": "= riser", "org.example::prop::TreadLength": "= going" },
         "representations": [ { "identifier": "Body", "ops": [
           { "id": "stringerL", "op": "block", "material": "= stringerMaterial", "at": "= pitchFrame",
             "x": [{"q": "0", "u": "m"}, "= stringerThickness"], "y": [{"q": "0", "u": "m"}, "= stringerLength"],
@@ -89,7 +89,7 @@
   "interface": { "anchors": { "bottom": { "point": ["= width / 2", "= start", "= floor"] },
                               "top": { "point": ["= width / 2", "= end", "= landing"] } } },
 
-  "properties": { "bsi::ifc::prop::NumberOfRiser": "= risers", "bsi::ifc::prop::RiserHeight": "= riser" },
+  "properties": { "org.example::prop::NumberOfRiser": "= risers", "org.example::prop::RiserHeight": "= riser" },
 
   "ifc": { "type": { "PredefinedType": "STRAIGHT_RUN_STAIR" } },
 

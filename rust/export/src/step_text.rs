@@ -278,3 +278,21 @@ pub(crate) fn substitute_ref_in_attr(attr: &str, from: u32, to: u32) -> Option<S
     out.push_str(&attr[copied..]);
     Some(out)
 }
+
+/// The scanner a DATA section with no HEADER, or a chunk of one, is read with:
+/// from its first byte. `EntityScanner::new` would skip to just past a `DATA`
+/// marker in the first
+/// [`MAX_HEADER_BYTES`](ifc_lite_core::parser::header::MAX_HEADER_BYTES), which
+/// such a section can hold in a record, and hide every record before it.
+pub(crate) fn data_scanner<T: AsRef<[u8]> + ?Sized>(section: &T) -> ifc_lite_core::EntityScanner<'_> {
+    ifc_lite_core::EntityScanner::new_at(section, 0)
+}
+
+/// Make `text`, a whole file whose records start at `data`, its header followed
+/// by `section`, the rewritten DATA section. `section` grows by exactly the
+/// header, takes it in front and replaces `text`, whose buffer is let go of.
+pub(crate) fn put_data_section(text: &mut String, data: usize, mut section: String) {
+    section.reserve_exact(data);
+    section.insert_str(0, &text[..data]);
+    *text = section;
+}

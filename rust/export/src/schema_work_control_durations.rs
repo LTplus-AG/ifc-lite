@@ -3,7 +3,7 @@ use super::durations;
 use crate::schema_project_time_unit::{project_time_scale, scale_for_projects};
 use crate::step_record_frame::record_frame;
 use crate::step_slot::split_top_level_args;
-use ifc_lite_core::{EntityDecoder, EntityScanner};
+use ifc_lite_core::EntityDecoder;
 use std::collections::HashMap;
 
 // A merge has one source schema and one applicable project group per input model.
@@ -87,7 +87,7 @@ impl WorkControlDurations {
         if scales.is_empty() {
             scales.push(project_time_scale(self.log_unit_graph.as_deref().unwrap_or(text).as_bytes()));
         }
-        let mut scanner = EntityScanner::new(text);
+        let mut scanner = crate::step_text::data_scanner(text);
         let mut output = String::new();
         let mut last = 0;
         while let Some((id, _, start, end)) = scanner.next_entity() {

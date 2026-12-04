@@ -255,7 +255,7 @@ function entryAfterRestoration(
   };
 }
 
-/** `sourcePrePasses: false` for a merged, partial or edited export: the face set preview is skipped, as such an export converts none (#12692). */
+/** `sourcePrePasses: false` for a merged, partial or edited export, which runs no source pre-pass: no face set is previewed converted (#12692), nor a carrier or document link kept (#12709). */
 export interface ConversionLossOptions { sourcePrePasses?: boolean }
 /**
  * Preview conversion losses across the whole source file, even when export would refuse a record.
@@ -325,12 +325,12 @@ export function analyzeConversionLoss(
       : NO_ROUND_TRIP;
     const links = new DocumentLinks();
     try {
-      if (records) links.fromSource(records, fromSchema, toSchema);
+      if (records && options.sourcePrePasses !== false) links.fromSource(records, fromSchema, toSchema);
     } catch (error) {
       // As for the carriers: the schema-only preview stands if the prepass fails.
       console.warn('[analyzeConversionLoss] Could not evaluate document links', error);
     }
-    const restored = new Map([...round.restored, ...links.restored]);
+    const restored = new Map(options.sourcePrePasses === false ? [] : [...round.restored, ...links.restored]); // varying actions stay: a merge defers them
     const typedUpgrade = fromSchema === 'IFC2X3' && (toSchema === 'IFC4' || toSchema === 'IFC4X3');
     const retainedTyped = records && typedUpgrade
       ? previewTypedPropertyNames(records, getCompleteEntityIndex(store), typed.flatMap(([type, ids, info]) => {

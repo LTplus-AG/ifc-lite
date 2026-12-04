@@ -70,9 +70,11 @@ async function plan(cutY: number, config: Partial<SectionConfig> = {}) {
   const [a0, aCut, a4] = [run(at(0)), run(at(cutY / 0.75)), run(at(4))];
   const dashedLines = lines.filter((l) => l.visibility === 'hidden');
   return {
-    // Sides only: a line across the run at the cut or far end would satisfy a reach check alone.
+    // Sides apart from cross-lines: a cross-line at the cut or far end would satisfy a reach check alone.
     solid: ends(lines.filter((l) => l.visibility === 'visible' && along(l))),
     dashed: ends(dashedLines.filter(along)),
+    solidCross: ends(lines.filter((l) => l.visibility === 'visible' && !along(l))),
+    dashedCross: ends(dashedLines.filter((l) => !along(l))),
     dashedSegs: dashedLines.map((l) => [run(l.line.start), run(l.line.end)]),
     start: a0, cutRun: aCut, far: a4,
   };
@@ -83,10 +85,14 @@ describe('stair flight crossing the plan cut (#12652)', () => {
   it.each([
     [1.2, false], [1.3, false], [0.7, false], [1.2, true], [1.3, true], [0.7, true],
   ])('draws the run below a cut at %s solid and the run above it dashed (bounded %s)', async (cutY, clipProjectionBands) => {
-    const { solid, dashed, start, cutRun, far } = await plan(cutY, { clipProjectionBands });
+    const { solid, dashed, solidCross, dashedCross, start, cutRun, far } = await plan(cutY, { clipProjectionBands });
     // Solid from the start of the run up to the cut, dashed from there to the far end.
     expectSpan(solid, start, cutRun);
     expectSpan(dashed, cutRun, far);
+    // Solid edges across the run at the start and the cut, dashed only at the far end.
+    expectSpan(solidCross, start, cutRun);
+    expect(solidCross.filter((r) => !near(r, start) && !near(r, cutRun))).toEqual([]);
+    expectSpan(dashedCross, far, far);
   });
 
   it('keeps the whole footprint below a shallow projection depth, as it did unsplit', async () => {

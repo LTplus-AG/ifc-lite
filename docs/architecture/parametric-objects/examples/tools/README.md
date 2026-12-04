@@ -225,7 +225,8 @@ A malformed file gives failed checks and exit 1, not a crash.
   matches the class.
 - `Clearance` visibility, part material edges, and that generated children carry every
   resolved input.
-- Catalog field rules: `manufacturer` and `uri` absent on both sides pass; `status` values and
+- Catalog field rules: a type node from a definition that lacks `manufacturer` or `uri` fails,
+  as the spec sketch requires, and both must equal the definition's; `status` values and
   `successor` rows are not checked.
 
 ### Reference validator

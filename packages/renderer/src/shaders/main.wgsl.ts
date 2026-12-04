@@ -17,7 +17,7 @@ import { specularWgsl } from './specular.wgsl.js';
 import { entityColorTableWgsl } from './entity-color-table.wgsl.js';
 import { depthNudgeWgsl } from './depth-nudge.wgsl.js';
 import { MESH_FLAG_ENTITY_VISIBILITY } from '../entity-visibility-table.js';
-import { NORMAL_MODES_FIRST_INSTANCE } from '../lod-parts.js';
+import { LOD1_FIRST_INSTANCE, NORMAL_MODES_FIRST_INSTANCE } from '../lod-parts.js';
 
 /**
  * Translucent surfaces draw at this fraction of their alpha, so interiors
@@ -100,7 +100,7 @@ export const mainShaderSource = `
           @location(1) normal: vec3<f32>,
           @location(2) @interpolate(flat) entityId: u32,
           @location(9) @interpolate(flat) sectionEntityId: u32,
-          @location(10) @interpolate(flat) leadNormal: vec4<f32>, // w = 1: the triangle orients by its first vertex's normal
+          @location(10) @interpolate(flat) leadNormal: vec4<f32>, // w = 1: the triangle orients by its first vertex's normal; w = 2: a LOD1 face, oriented toward the eye
           // Per-draw albedo carried from the vertex stage so the fragment shader
           // is shared by the flat path (vs_main writes uniforms.baseColor — the
           // per-batch colour) AND the instanced path
@@ -168,6 +168,9 @@ export const mainShaderSource = `
           return normalize(n);
         }
 
+        // leadNormal of a LOD1 draw's vertices (LOD1_FIRST_INSTANCE, lod-parts.ts): orient toward the eye.
+        const LOD1_LEAD = vec4<f32>(0.0, 0.0, 0.0, 2.0);
+
         // Shared flat-path vertex shading — vs_main and vs_main_quantized
         // differ ONLY in how position/normal are sourced.
         fn shadeFlatVertex(localPos: vec3<f32>, localNormal: vec3<f32>, entityId: u32) -> VertexOutput {
@@ -197,6 +200,7 @@ export const mainShaderSource = `
             + vec3<f32>(f32(input.q.x), f32(input.q.y), f32(input.q.z)) * uniforms.quantParams.w;
           var output = shadeFlatVertex(p, octDecodeN(input.q.w), input.entityId);
           if (firstInstance == ${NORMAL_MODES_FIRST_INSTANCE}u && (input.q.w & 1u) == 1u) { output.leadNormal = vec4<f32>(output.normal, 1.0); }
+          if (firstInstance == ${LOD1_FIRST_INSTANCE}u) { output.leadNormal = LOD1_LEAD; }
           return output;
         }
 
@@ -231,6 +235,7 @@ export const mainShaderSource = `
           output.color = uniforms.baseColor;
           output.instSelected = 0u;  // flat path selects via uniforms.flags.x
           output.eyePos = eyePos;
+          if (instanceIndex == ${LOD1_FIRST_INSTANCE}u) { output.leadNormal = LOD1_LEAD; }
           return output;
         }
 
@@ -347,7 +352,8 @@ export const mainShaderSource = `
           // (dpdx / dpdy collapse to zero: practically never on real geometry).
           let faceN = cross(dpdx(fragmentPos), dpdy(fragmentPos));
           let fLen2 = dot(faceN, faceN);
-          let vN = select(input.normal, input.leadNormal.xyz, input.leadNormal.w > 0.5); // the vertex normal
+          let lod1Face = input.leadNormal.w > 1.5;
+          let vN = select(input.normal, input.leadNormal.xyz, input.leadNormal.w > 0.5 && !lod1Face); // the vertex normal
           var N: vec3<f32>;
           if (fLen2 > 1e-10) {
             N = faceN * inverseSqrt(fLen2);
@@ -370,9 +376,20 @@ export const mainShaderSource = `
           // flat walls/slabs (diagonal lighter/darker bands). The interpolated
           // vertex normal is quad-noise-free, so use it only to orient N.
           // Guard: skip a missing or near-perpendicular vertex normal (unreliable witness).
-          let alignDot = dot(N, vN);
-          if (alignDot * alignDot > 0.03 * dot(vN, vN)) {
-            N = N * sign(alignDot);
+          //
+          // A LOD1 face cannot trust its vertex normals: clustering moved its
+          // corners onto representative vertices of other faces (a thin
+          // slab's top lands on its underside's vertices and read dark from
+          // above). cross(dpdx, dpdy) points AWAY from the eye on every
+          // visible face (its component along the view ray is the screen
+          // basis's, whatever the plane), so flip it toward the eye.
+          if (lod1Face && fLen2 > 1e-10) {
+            N = -N;
+          } else {
+            let alignDot = dot(N, vN);
+            if (alignDot * alignDot > 0.03 * dot(vN, vN)) {
+              N = N * sign(alignDot);
+            }
           }
 
           // Lighting environment — sun/hemisphere/exposure come from the

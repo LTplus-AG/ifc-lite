@@ -32,6 +32,7 @@ import { STREAM_DELTA_FLOATS, STREAM_RECORD_FLOATS } from './shaders/main-stream
 import { packMeshMaterial } from './mesh-material.js';
 import { HlodTree, type HlodNode } from './draw-stream-hlod.js';
 import { GeometryArena } from './draw-stream-arena.js';
+import { STREAM_LOD1_BIT } from './lod-parts.js';
 import { StreamPipelines } from './draw-stream-pipelines.js';
 import { buildStreamNodes, linkHlodLeaves, type HlodLinks } from './draw-stream-nodes.js';
 import { collectStreamItems, StreamDrawBudget } from './draw-stream-cull.js';
@@ -115,7 +116,8 @@ export class DrawStream {
     for (const b of batches) {
       // An evicted batch the arena holds still draws from its arena copy.
       const st = b.bounds && !b.indexFormat /* a u16 compact page: arenas and stream draws index with u32 */ && (b.gpuResident !== false || this.arena?.slots.has(b)) && !this.outsideEnvelope.has(b) ? eligible(b) : null;
-      if (st) { members.push(b); states.push(st); } else legacy.push(b);
+      // The member index rides in firstInstance below STREAM_LOD1_BIT; any beyond draw on the legacy path.
+      if (st && members.length < STREAM_LOD1_BIT) { members.push(b); states.push(st); } else legacy.push(b);
     }
     this.members = members; this.legacy = legacy;
     this.writeRecords(states);
@@ -196,14 +198,14 @@ export class DrawStream {
         // shared arena: draws differ only in offsets
         if (slot.vertexBuffer !== vb) { enc.setVertexBuffer(0, slot.vertexBuffer); vb = slot.vertexBuffer; }
         if (slot.indexBuffer !== ib) { enc.setIndexBuffer(slot.indexBuffer, 'uint32'); ib = slot.indexBuffer; }
-        if (lod1 && slot.count1 > 0) enc.drawIndexed(slot.count1, 1, slot.first1, slot.baseVertex, i);
+        if (lod1 && slot.count1 > 0) enc.drawIndexed(slot.count1, 1, slot.first1, slot.baseVertex, i | STREAM_LOD1_BIT);
         else enc.drawIndexed(slot.count0, 1, slot.first0, slot.baseVertex, i);
         draws++;
         continue;
       }
       vb = null; ib = null;
       enc.setVertexBuffer(0, b.vertexBuffer);
-      if (lod1 && b.lod1IndexBuffer && b.lod1IndexCount) { enc.setIndexBuffer(b.lod1IndexBuffer, 'uint32'); enc.drawIndexed(b.lod1IndexCount, 1, 0, 0, i); }
+      if (lod1 && b.lod1IndexBuffer && b.lod1IndexCount) { enc.setIndexBuffer(b.lod1IndexBuffer, 'uint32'); enc.drawIndexed(b.lod1IndexCount, 1, 0, 0, i | STREAM_LOD1_BIT); }
       else { enc.setIndexBuffer(b.indexBuffer, 'uint32'); enc.drawIndexed(b.indexCount, 1, 0, 0, i); }
       draws++;
     }

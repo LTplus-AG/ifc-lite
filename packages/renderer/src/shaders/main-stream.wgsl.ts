@@ -16,8 +16,11 @@
  *  - binding 2: two vec4 per batch, the camera-relative origin delta split
  *    into high/low on the CPU in f64 exactly like the legacy per-draw packing,
  *    so stream draws write the same depth as the legacy highlight redraw.
- * The record index reaches the fragment stage as a flat varying.
+ * The record index reaches the fragment stage as a flat varying. A LOD1 draw sets
+ * `STREAM_LOD1_BIT` on it (lod-parts.ts), so its faces orient toward the eye.
  */
+import { STREAM_LOD1_BIT } from '../lod-parts.js';
+
 export const STREAM_RECORD_FLOATS = 24;
 export const STREAM_DELTA_FLOATS = 8;
 const STREAM_VARYING_LOCATION = 13;
@@ -72,20 +75,24 @@ export function streamShaderSource(base: string): string {
         }
 
         @vertex
-        fn vs_stream_quantized(input: QuantizedVertexInput, @builtin(instance_index) drawIndex: u32) -> VertexOutput {
+        fn vs_stream_quantized(input: QuantizedVertexInput, @builtin(instance_index) instance: u32) -> VertexOutput {
+          let drawIndex = instance & ~${STREAM_LOD1_BIT}u;
           loadStreamUniforms(drawIndex);
           let p = uniforms.quantParams.xyz
             + vec3<f32>(f32(input.q.x), f32(input.q.y), f32(input.q.z)) * uniforms.quantParams.w;
           var o = shadeFlatVertex(p, octDecodeN(input.q.w), input.entityId);
           o.streamDraw = drawIndex;
+          if (drawIndex != instance) { o.leadNormal = LOD1_LEAD; }
           return o;
         }
 
         @vertex
-        fn vs_stream(input: VertexInput, @builtin(instance_index) drawIndex: u32) -> VertexOutput {
+        fn vs_stream(input: VertexInput, @builtin(instance_index) instance: u32) -> VertexOutput {
+          let drawIndex = instance & ~${STREAM_LOD1_BIT}u;
           loadStreamUniforms(drawIndex);
           var o = shadeFlatVertex(input.position, input.normal, input.entityId);
           o.streamDraw = drawIndex;
+          if (drawIndex != instance) { o.leadNormal = LOD1_LEAD; }
           return o;
         }
 `;

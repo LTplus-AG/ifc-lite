@@ -262,9 +262,9 @@ impl KeptApart {
         std::iter::once(guid).chain(copies).filter_map(move |g| records.get(g))
     }
 
-    /// The kept-apart warning, then [`duplicate_sets`]' two over the written `out`. `untyped` pairs each
-    /// occurrence a later typing rel lost to an earlier one with that rel's type.
-    pub(super) fn warnings(&self, out: &str, untyped: &[(u32, u32)]) -> Vec<String> {
+    /// The kept-apart warning, then [`duplicate_sets`]' two over the written `out`. `untyped` holds each
+    /// occurrence a later typing rel lost to an earlier one, with that rel's type and the rel itself.
+    pub(super) fn warnings(&self, out: &str, untyped: &[(u32, u32, u32)]) -> Vec<String> {
         if self.count == 0 {
             return Vec::new();
         }

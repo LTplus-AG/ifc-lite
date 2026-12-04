@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! An element that now carries two property sets of one name, and an
-//! occurrence whose later type was re-stamped but not attached (#12648).
+//! occurrence a later model's re-stamped type no longer types (#12648).
 //!
 //! A property set kept apart by content is written beside the earlier set it
 //! repeats, and the later model's relation attaches it to the element both
@@ -12,7 +12,7 @@
 //!
 //! An occurrence typed in two models keeps the first model's type, as
 //! IsTypedBy is SET [0:1] (#5471). When the later type was re-stamped as an
-//! edited copy, it is written with nothing typed by it, and
+//! edited copy, that occurrence is not typed by it, and
 //! [`kept_apart_warnings`] says so.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -41,12 +41,13 @@ fn summary(count: usize, head: &str, entries: &BTreeSet<String>) -> Option<Strin
 /// The warnings over the written `out` when a copy was re-stamped (`kept_apart`, by final id): every
 /// element carrying property sets of one name from different models where one is such a copy, and every
 /// occurrence that keeps the first model's type while a later model's typing rel to such a copy was
-/// dropped by the one-parent claim. `untyped` pairs each occurrence a typing rel lost with that rel's
-/// type, by final id. `models` is each model's id offset and label, in merge order.
+/// dropped by the one-parent claim. `untyped` holds each occurrence a typing rel lost with that rel's
+/// type and the rel, by final id; the model named is the rel's, as a third model's rel can name the
+/// second's copy. `models` is each model's id offset and label, in merge order.
 pub(super) fn kept_apart_warnings(
     out: &str,
     kept_apart: &HashSet<u32>,
-    untyped: &[(u32, u32)],
+    untyped: &[(u32, u32, u32)],
     models: &[(u32, String)],
 ) -> Vec<String> {
     if kept_apart.is_empty() {
@@ -94,14 +95,18 @@ pub(super) fn kept_apart_warnings(
             entries.insert(format!("{} now carries {count} {name}: from {listed}", guid(object)));
         }
     }
-    let typed: BTreeSet<String> = untyped.iter().filter(|(_, ty)| kept_apart.contains(ty)).map(|&(occurrence, ty)| {
+    let (mut occurrences, mut typed) = (HashSet::new(), BTreeSet::new());
+    for &(occurrence, ty, rel) in untyped.iter().filter(|(_, ty, _)| kept_apart.contains(ty)) {
         let kind = line_of.get(&occurrence).map_or("occurrence".to_owned(), |(keyword, _)| {
             let lower = keyword.to_ascii_lowercase();
             lower.strip_prefix("ifc").unwrap_or(&lower).to_owned()
         });
-        format!("{kind} {} typed by {} in model {}", guid(occurrence), guid(ty), model_label(models, ty))
-    }).collect();
+        occurrences.insert(occurrence);
+        let (occurrence_guid, type_guid, label) = (guid(occurrence), guid(ty), model_label(models, rel));
+        typed.insert(format!("{kind} {occurrence_guid} not typed by {type_guid} from model {label}"));
+    }
     let same_name = "element(s) now carry property sets of the same name from different models, all kept";
-    let kept_type = "occurrence(s) keep the first model's type; a later model's edited type is written untyped";
-    summary(elements.len(), same_name, &entries).into_iter().chain(summary(typed.len(), kept_type, &typed)).collect()
+    let kept_type = "occurrence(s) keep the first model's type over a later model's edited type";
+    let warnings = [summary(elements.len(), same_name, &entries), summary(occurrences.len(), kept_type, &typed)];
+    warnings.into_iter().flatten().collect()
 }

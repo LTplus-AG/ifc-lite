@@ -312,9 +312,64 @@ fn a_wall_type_is_restamped_with_its_edited_property_set_so_the_set_is_not_orpha
         "2 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): {}, {}",
         guid("tpset"), guid("walltype"),
     ), format!(
-        // B's typing relation was dropped by that claim, so the edited type is written untyped: said so.
-        "1 occurrence(s) keep the first model's type; a later model's edited type is written untyped (#12648): wall {} typed by {} in model b",
+        // B's typing relation was dropped by that claim, so the wall is not typed by the edited type: said so.
+        "1 occurrence(s) keep the first model's type over a later model's edited type (#12648): wall {} not typed by {} from model b",
         guid("wall"), edited.split('\'').nth(1).unwrap(),
+    )]);
+}
+
+/// A building whose wall type holds `value`, typing `members`.
+fn wall_typed(tag: &str, value: &str, members: &str, extra: &[String]) -> Vec<String> {
+    let mut lines = building(tag, &Building::default());
+    lines.extend_from_slice(extra);
+    lines.push(format!("#20=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('{value}'),$);"));
+    lines.push(format!("#30=IFCPROPERTYSET('{}',$,'Pset_Type',$,(#20));", guid("tpset")));
+    lines.push(format!("#40=IFCWALLTYPE('{}',$,'WT',$,$,(#30),$,$,$,.STANDARD.);", guid("walltype")));
+    lines.push(format!("#41=IFCRELDEFINESBYTYPE('{}',$,$,$,({members}),#40);", guid("rdt")));
+    lines
+}
+
+fn kept_type(warnings: &[String]) -> Vec<&str> {
+    warnings.iter().map(String::as_str).filter(|w| w.contains("keep the first model's type")).collect()
+}
+
+/// The re-stamped wall type's id and GlobalId.
+fn edited_type(out: &str) -> (&str, &str) {
+    let walltype = format!("'{}'", guid("walltype"));
+    let edited = lines_of(out, "IFCWALLTYPE").into_iter().find(|l| !l.contains(&walltype)).expect("edited type");
+    (edited.split('=').next().unwrap(), edited.split('\'').nth(1).unwrap())
+}
+
+#[test]
+fn a_new_column_stays_typed_by_the_edited_type_and_only_the_unified_wall_is_named() {
+    let column = format!("#9=IFCCOLUMN('{}',$,'C',$,$,$,$,$,.COLUMN.);", guid("column"));
+    let b = wall_typed("b", "changed", "#6,#9", &[column]);
+    let (out, warnings) = merge(&pair(wall_typed("a", "a", "#6", &[]), b), &ifc4());
+    let (edited_id, edited_guid) = edited_type(&out);
+    let column_id = lines_of(&out, "IFCCOLUMN")[0].split('=').next().unwrap();
+    let typing_edited: Vec<&str> =
+        lines_of(&out, "IFCRELDEFINESBYTYPE").into_iter().filter(|l| l.ends_with(&format!(",{edited_id});"))).collect();
+    assert!(typing_edited.len() == 1 && typing_edited[0].contains(&format!(",({column_id}),")), "{out}");
+    assert_eq!(kept_type(&warnings), vec![format!(
+        "1 occurrence(s) keep the first model's type over a later model's edited type (#12648): wall {} not typed by {edited_guid} from model b",
+        guid("wall"),
+    )]);
+}
+
+#[test]
+fn the_model_whose_typing_rel_was_dropped_is_named_and_an_occurrence_counts_once() {
+    // C repeats B's edit, so its type unifies onto B's re-stamped copy, and both later rels lose the wall.
+    let files: Vec<(String, String)> = [("a", "a"), ("b", "changed"), ("c", "changed")]
+        .iter()
+        .map(|&(id, value)| (id.to_owned(), file("IFC4", &wall_typed(id, value, "#6", &[]))))
+        .collect();
+    let (out, warnings) = merge(&files, &ifc4());
+    assert_eq!(lines_of(&out, "IFCWALLTYPE").len(), 2, "{out}");
+    let (_, edited_guid) = edited_type(&out);
+    let entry = |label: &str| format!("wall {} not typed by {edited_guid} from model {label}", guid("wall"));
+    assert_eq!(kept_type(&warnings), vec![format!(
+        "1 occurrence(s) keep the first model's type over a later model's edited type (#12648): {}; {}",
+        entry("b"), entry("c"),
     )]);
 }
 

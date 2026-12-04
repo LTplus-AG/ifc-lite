@@ -138,7 +138,7 @@ export class InverseClaims {
   readonly folds = new Map<number, { partnerIndex: number; ids: number[] }>();
   /** Later rels withheld with partners no owner could take: final rel id → how many. */
   readonly unfolded = new Map<number, number>();
-  readonly untyped: Array<[number, number]> = []; // occurrence a later typing rel lost, and that rel's type (#12648)
+  readonly untyped: Array<[number, number, number]> = []; // occurrence a later typing rel lost, its type, the rel (#12648)
 
   /** `only` narrows the claimed relationship types (the #5725 drop planner's view). */
   constructor(outputSchema: IfcSchemaVersion, only: (relType: string) => boolean = () => true) {
@@ -273,7 +273,7 @@ export function claimInverses(
           const claimedIds = claims.membersOf(rule.inverse);
           const redundant = dedupe ? members.filter(ref => claimedIds.has(finalId(ref))) : [];
           const typeRef = redundant.length > 0 && relType === 'IFCRELDEFINESBYTYPE' ? sides.get(rule.partner)?.refs[0] : undefined;
-          for (const ref of redundant) { strip.add(ref); if (typeRef !== undefined) claims.untyped.push([finalId(ref), finalId(typeRef)]); }
+          for (const ref of redundant) { strip.add(ref); if (typeRef !== undefined) claims.untyped.push([finalId(ref), finalId(typeRef), finalId(relId)]); }
           if (redundant.length > 0 && redundant.length === members.length) skip = true;
         } else {
           const owners = claims.ownersOf(rule.inverse);

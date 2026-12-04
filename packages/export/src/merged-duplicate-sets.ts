@@ -4,7 +4,7 @@
 
 /**
  * An element that now carries two property sets of one name, and an
- * occurrence whose later type was re-stamped but not attached (#12648).
+ * occurrence a later model's re-stamped type no longer types (#12648).
  *
  * A property set kept apart by content is written beside the earlier set it
  * repeats, and the later model's relation attaches it to the element both
@@ -15,7 +15,7 @@
  *
  * An occurrence typed in two models keeps the first model's type, as
  * IsTypedBy is SET [0:1] (#5471). When the later type was re-stamped as an
- * edited copy, it is written with nothing typed by it, and
+ * edited copy, that occurrence is not typed by it, and
  * {@link keptApartWarnings} says so.
  */
 
@@ -46,14 +46,15 @@ function summary(count: number, head: string, entries: ReadonlySet<string>): str
  * by final id): every element carrying property sets of one name from different
  * models where one is such a copy, and every occurrence that keeps the first
  * model's type while a later model's typing relation to such a copy was dropped
- * by the one-parent claim. `untyped` pairs each occurrence a typing relation
- * lost with that relation's type, by final id. `modelOffsets` is each model's
- * id offset by label; `guidOf` reads a written record's GlobalId.
+ * by the one-parent claim. `untyped` holds each occurrence a typing relation
+ * lost with that relation's type and the relation, by final id; the model is
+ * the relation's, as a third model's relation can name the second's copy.
+ * `modelOffsets` is each model's id offset by label; `guidOf` reads a written record's GlobalId.
  */
 export function keptApartWarnings(
   lines: readonly string[],
   keptApart: ReadonlySet<number>,
-  untyped: readonly (readonly [number, number])[],
+  untyped: readonly (readonly [number, number, number])[],
   modelOffsets: ReadonlyMap<string, number>,
   guidOf: (line: string) => string | null,
 ): string[] {
@@ -96,14 +97,17 @@ export function keptApartWarnings(
       entries.add(`${guid(object)} now carries ${same.length === 2 ? 'two' : same.length} ${name}: from ${listed}`);
     }
   }
-  const untypedEntries = new Set(untyped.filter(([, type]) => keptApart.has(type)).map(([occurrence, type]) => {
+  const occurrences = new Set<number>(), typeEntries = new Set<string>();
+  for (const [occurrence, type, rel] of untyped) {
+    if (!keptApart.has(type)) continue;
     const line = lineOf.get(occurrence) ?? '';
     const frame = stepRecordFrame(line);
     const keyword = frame === null ? 'occurrence' : line.slice(frame.head.typeStart, frame.head.typeEnd).toLowerCase();
+    occurrences.add(occurrence);
     const kind = keyword.replace(/^ifc/, '');
-    return `${kind} ${guid(occurrence)} typed by ${guid(type)} in model ${label(type)}`;
-  }));
+    typeEntries.add(`${kind} ${guid(occurrence)} not typed by ${guid(type)} from model ${label(rel)}`);
+  }
   const sameName = 'element(s) now carry property sets of the same name from different models, all kept';
-  const keptType = "occurrence(s) keep the first model's type; a later model's edited type is written untyped";
-  return [...summary(elements.size, sameName, entries), ...summary(untypedEntries.size, keptType, untypedEntries)];
+  const keptType = "occurrence(s) keep the first model's type over a later model's edited type";
+  return [...summary(elements.size, sameName, entries), ...summary(occurrences.size, keptType, typeEntries)];
 }

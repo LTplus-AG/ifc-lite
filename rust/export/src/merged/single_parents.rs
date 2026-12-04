@@ -168,8 +168,8 @@ pub(super) struct ParentClaims {
     folds: HashMap<u32, (usize, Vec<u32>)>,
     /// Later rels withheld with partners no owner could take: final rel id → how many.
     unfolded: Vec<(u32, usize)>,
-    /// Occurrences a later typing rel lost to an earlier one, each with that rel's type (#12648).
-    pub(super) untyped: Vec<(u32, u32)>,
+    /// Occurrences a later typing rel lost to an earlier one, each with that rel's type and the rel (#12648).
+    pub(super) untyped: Vec<(u32, u32, u32)>,
 }
 
 impl ParentClaims {
@@ -212,20 +212,14 @@ impl ParentClaims {
                 Some(Side::List(members)) => {
                     let claimed = self.claimed.entry(rule.inverse).or_default();
                     if dedupe {
-                        let redundant = members.iter().copied().filter(|m| claimed.contains_key(m));
-                        if rel_type == "IFCRELDEFINESBYTYPE" {
-                            // An occurrence keeping an earlier type: warned of when this rel's type was re-stamped
-                            // (#12648).
-                            let redundant: Vec<u32> = redundant.collect();
-                            if !redundant.is_empty() {
-                                if let Some(Side::Single(ty)) = read_side(&line, rule.partner) {
-                                    self.untyped.extend(redundant.iter().map(|&m| (m, ty)));
-                                }
+                        let redundant: Vec<u32> = members.iter().copied().filter(|m| claimed.contains_key(m)).collect();
+                        // An occurrence keeping an earlier type: warned of when this rel's type was re-stamped (#12648).
+                        if !redundant.is_empty() && rel_type == "IFCRELDEFINESBYTYPE" {
+                            if let Some(Side::Single(ty)) = read_side(&line, rule.partner) {
+                                self.untyped.extend(redundant.iter().map(|&m| (m, ty, rel)));
                             }
-                            strip.extend(redundant);
-                        } else {
-                            strip.extend(redundant);
                         }
+                        strip.extend(redundant);
                     }
                 }
                 Some(Side::Single(entity)) => {

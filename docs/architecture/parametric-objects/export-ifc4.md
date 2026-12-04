@@ -218,7 +218,7 @@ draft, and none was exported.
 
 | Item | Rule |
 |---|---|
-| Hosted occurrence | a typed child of an element that is not a generated child; contained in its host's storey; when an opening is written it is placed relative to the host at the occurrence transform and the occurrence relative to the opening with an identity placement (unconfirmed); without an opening the occurrence is placed relative to the host; a mirrored hosted occurrence, or one in a mirrored host, is an export error for that occurrence and its opening, and the host is then written as a host with `baseKnown: false` |
+| Hosted occurrence | a typed child of an element that is not a generated child; contained in its host's storey; when an opening is written it is placed relative to the host at the occurrence transform and the occurrence relative to the opening with an identity placement (unconfirmed); without an opening the occurrence is placed relative to the host; a mirrored hosted occurrence, or one in a mirrored host, is an export error for that occurrence and its opening; a host any of whose hosted occurrences is an export error is written as a host with `baseKnown: false` |
 | Opening element | `IfcOpeningElement`, `PredefinedType` `OPENING`; neither contained nor given a material (rule `NoVoidElement`) |
 | Roles | on the hosted occurrence: `#opening` (`IfcOpeningElement`), `#voids` (`IfcRelVoidsElement`), `#fills` (`IfcRelFillsElement`); never the `Void` node path, which equal windows share |
 | Host with `baseKnown: true` | its `BodyBase` written under identifier `Body`; each filling's `Void` written as the `Body` of its `IfcOpeningElement`; neither `BodyBase` nor `Void` written under its own identifier |

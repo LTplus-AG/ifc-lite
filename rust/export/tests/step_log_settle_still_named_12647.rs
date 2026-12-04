@@ -42,7 +42,7 @@ fn export_edit(set: &str, prop: &str) -> String {
         for part in body.split('#').skip(1) {
             let digits: String = part.chars().take_while(char::is_ascii_digit).collect();
             if digits.is_empty() {
-                continue; // a `#` inside a string, not a reference
+                continue; // not a reference; the fixture's strings hold no `#<digits>`
             }
             let id = format!("#{digits}");
             assert!(defined.contains(id.as_str()), "{id} dangles in {line}:\n{output}");

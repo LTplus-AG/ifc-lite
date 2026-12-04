@@ -245,7 +245,17 @@ ${shape(12, '#11')}`;
   it('keeps faces that meet at a point only in one connected face set: the standard asks that the faces and their loops be connected, not that they share an edge', async () => {
     const points = '((0.,0.,0.),(1.,0.,0.),(0.,1.,0.),(0.,0.,1.),(1.,1.,1.))';
     const { step } = await convert(`${CONTEXT}\n#10=IFCCARTESIANPOINTLIST3D(${points});\n#11=IFCTRIANGULATEDFACESET(#10,$,.F.,((1,2,3),(1,4,5)),$);\n${shape(12, '#11')}`);
+    const set = ofType(step, 'IFCCONNECTEDFACESET')[0]!;
     expect(ofType(step, 'IFCCONNECTEDFACESET')).toHaveLength(1);
+    // The one set holds both triangles, each as its own face with its own loop: dropping (1,4,5) fails here.
+    const named = (line: string) => [...line.split('=')[1].matchAll(/#(\d+)/g)].map((m) => Number(m[1]));
+    const faces = named(set);
+    expect(new Set(faces).size).toBe(2);
+    const triangle = (face: number) => {
+      const loop = named(record(step, named(record(step, face)!)[0])!)[0];
+      return named(record(step, loop)!).map((point) => /\(\(([^)]*)\)\)/.exec(record(step, point)!)![1]).sort();
+    };
+    expect(faces.map(triangle).sort()).toEqual([['0.,0.,0.', '0.,0.,1.', '1.,1.,1.'], ['0.,0.,0.', '0.,1.,0.', '1.,0.,0.']]);
   });
 
   it('writes a closed set of two separate solids as a surface model with one connected face set per solid', async () => {

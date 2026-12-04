@@ -412,7 +412,41 @@ fn faces_that_meet_at_a_point_only_stay_in_one_connected_face_set() {
     let points = "((0.,0.,0.),(1.,0.,0.),(0.,1.,0.),(0.,0.,1.),(1.,1.,1.))";
     let data = format!("{CONTEXT}\n#10=IFCCARTESIANPOINTLIST3D({points});\n#11=IFCTRIANGULATEDFACESET(#10,$,.F.,((1,2,3),(1,4,5)),$);\n{}", shape("#11"));
     let (out, _) = convert("IFC4", &data).unwrap();
-    assert_eq!(of_type(&out, "IFCCONNECTEDFACESET").len(), 1);
+    let sets = of_type(&out, "IFCCONNECTEDFACESET");
+    assert_eq!(sets.len(), 1);
+    // The one set holds both triangles, each as its own face with its own loop: dropping (1,4,5) fails here.
+    let faces = refs(&sets[0]);
+    let distinct: std::collections::BTreeSet<u32> = faces.iter().copied().collect();
+    assert_eq!(distinct.len(), 2, "{sets:?}");
+    let mut triangles: Vec<Vec<String>> = faces
+        .iter()
+        .map(|&face| {
+            let bound = refs(&record(&out, face))[0];
+            let loop_id = refs(&record(&out, bound))[0];
+            let mut corners: Vec<String> = refs(&record(&out, loop_id))
+                .iter()
+                .map(|&p| {
+                    record(&out, p)
+                        .split_once("((")
+                        .unwrap()
+                        .1
+                        .trim_end_matches(");")
+                        .trim_end_matches(')')
+                        .to_string()
+                })
+                .collect();
+            corners.sort();
+            corners
+        })
+        .collect();
+    triangles.sort();
+    assert_eq!(
+        triangles,
+        [
+            vec!["0.,0.,0.", "0.,0.,1.", "1.,1.,1."],
+            vec!["0.,0.,0.", "0.,1.,0.", "1.,0.,0."]
+        ]
+    );
 }
 
 #[test]

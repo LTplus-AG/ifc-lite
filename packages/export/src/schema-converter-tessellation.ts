@@ -343,7 +343,11 @@ export const tessellationApplies = (from: string, to: string): boolean => to ===
 export const plannedFromRecords = (type: string, from: string, to: string): boolean =>
   tessellationClassification(type, from, to, undefined) !== undefined;
 
-/** The per-type classification of a tessellation type going to IFC2X3 (#12565), or undefined for any other type. The loss preview reads records instead; without them it blocks these types (`plannedFromRecords`). */
+/**
+ * The per-type classification of a tessellation type going to IFC2X3 (#12565), or undefined for any other type. The loss preview reads records instead; without them it blocks these types (`plannedFromRecords`).
+ *
+ * `classifyEntityTypeConversion` sees a type name, not records, so for these types the answer is what a record that is consumed converts to: an `IfcCartesianPointList3D` or `IfcIndexedPolygonalFace` is `renamed` because the face set that names it writes its values, yet the export refuses one no converted set names. Which records are refused is a fact of the file, so read it from `analyzeConversionLoss`, which classifies them record by record and reports the refused ones as `blocked`.
+ */
 export function tessellationClassification(type: string, from: string, to: string, attributes: readonly string[] | undefined): { targetType: string; kind: 'lossy' | 'renamed'; droppedAttributes: readonly string[] } | undefined {
   if (!tessellationApplies(from, to)) return undefined;
   // Closed, and so the target, is a value of the record: without the record both are possible.

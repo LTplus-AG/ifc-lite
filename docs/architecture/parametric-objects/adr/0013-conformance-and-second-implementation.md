@@ -66,7 +66,8 @@ implementer can run it without ifc-lite's build.
   these: it leaves instances pending and is tested at file level only
   ([Resource limits](../spec-sketch.md#resource-limits), [0017](0017-resource-limits.md)). An
   implementation watchdog (peak memory, kernel work, wall time) leaves
-  the instance pending and is not conformance-tested.
+  the instance pending, or stops the evaluator when it is the per-file wall time, and is not
+  conformance-tested.
 * The proposed runner would test each table row, range boundary and published flex case.
 
 By v1.0, the reference evaluator runs the catalog suite. No second mesh implementation is

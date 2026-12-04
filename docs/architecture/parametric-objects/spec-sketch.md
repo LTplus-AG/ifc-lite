@@ -937,7 +937,7 @@ This section lists the [evaluation errors](#error-kinds). An error propagates st
 while evaluating expressions, checking stored values and expanding a `repeat`: a non-finite
 result, division or `mod` by zero, `sqrt` of a negative, integer overflow past ±(2^53 − 1),
 `roundTo` with a `step` that is not positive, a [`repeat`](#repeat) `count` outside `0..max`, a
-duplicate `repeat` key ([`repeat`](#repeat)), a malformed key
+duplicate `repeat` key ([`repeat`](#repeat)) or a malformed one
 ([Generated identity](#generated-identity)), an exact
 `lookup` miss, an index of the `at` builtin out of range, a value outside its range or off its
 step ([step 4](#steps)), reading an unset input that has no default outside `isSet`, arithmetic
@@ -1078,10 +1078,11 @@ from boxes, a hollow rectangle as four, and do not.
 A *per-file limit* is a deterministic limit in a Per file row of the table below. Exceeding an
 intake limit is a validation error of the file, a resolution or load limit a load error, and any
 other deterministic limit but a per-file limit an evaluation error. Peak memory, kernel work and
-wall time are implementation watchdogs: exceeding one leaves the instance
+wall time are implementation watchdogs: exceeding a per-instance one leaves the instance
 [pending](#instance-status), and they are not conformance-tested
-([ADR 0017](adr/0017-resource-limits.md)). When a per-file limit or the per-file wall time is
-reached the evaluator stops: instances already evaluated keep their results, the remaining
+([ADR 0017](adr/0017-resource-limits.md)). The wall time in a Per file row is a watchdog, not a
+per-file limit, but stops the evaluator the same way. When a per-file limit or the per-file wall
+time is reached the evaluator stops: instances already evaluated keep their results, the remaining
 instances are not evaluated, keep their stored geometry and are [pending](#instance-status), and
 the evaluator reports a diagnostic. The instance being evaluated when it stops is pending like the
 remaining ones, and its partial results are discarded. Which instances remain depends on

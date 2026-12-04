@@ -32,8 +32,8 @@ and the reference code also need licences before the text goes to buildingSMART.
 Chosen option: "SPDX licence per document, a recommended output grant tied to index
 listing". The grant is recommended on a definition and required on a data package.
 
-* `licence` is an SPDX expression for the document itself. A data package must declare it; a
-  definition may omit it, and when present it is an identity member
+* `licence` is an SPDX expression for the document itself. A definition may omit it, and when
+  present it is an identity member
   ([Definition documents](../spec-sketch.md#definition-documents)).
 * `outputGrant` names a grant text. The string `"ifcx-param-output-1.0"` in the examples is
   illustrative until its terms are written and cleared. The proposed clause would let

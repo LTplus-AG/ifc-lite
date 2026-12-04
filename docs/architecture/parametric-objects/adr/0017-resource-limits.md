@@ -36,16 +36,15 @@ error codes; limits, their precedence and test vectors remain open.
   meant to be deterministic: every conforming evaluator would count them the same way.
   Exceeding an intake limit is a validation error of the file, a resolution or load limit a
   load error, and any other but a per-file limit an evaluation error, which leaves the instance
-  **failed**; each of these errors gets a specified error code. A *per-file limit* is defined
-  in [Resource limits](../spec-sketch.md#resource-limits). When one is reached the
-  remaining instances, the one being evaluated included, are **pending**
-  ([Resource limits](../spec-sketch.md#resource-limits)). The draft
+  **failed**; each of these errors gets a specified error code. When a *per-file limit*
+  ([Resource limits](../spec-sketch.md#resource-limits)) is reached, the remaining instances,
+  the one being evaluated included, are **pending**. The draft
   proposes a conformance case for each semantic counter. Which instances are pending after a
   per-file limit depends on evaluation order, which is not fixed, so those limits are tested
   at file level only ([Annex C](../spec-sketch.md#annex-c-open-items) item 64).
 * **Watchdogs** cover peak memory, kernel work and wall time. They are implementation
   limits: a watchdog that fires leaves the instance **pending**, never failed, and is not
-  conformance-tested.
+  conformance-tested. The per-file wall time stops evaluation like a per-file limit.
 
 All numbers are placeholders. Expression and structure limits will be calibrated on real
 content and frozen in M0; kernel weights and watchdog values in M1a.
@@ -57,9 +56,9 @@ its declared sizes before work starts (a semantic counter, with the outcome give
 **watchdog cancellation** stops work already running (pending). Implementations would need
 cancellable meshing and tested memory and time controls; none exists yet.
 Nested definition walks use a path-scoped visited set, the depth cap and an expansion
-charge for every `use` occurrence. When a per-file limit or the per-file wall time is
-reached during federated re-evaluation ([0006](0006-always-baked-geometry.md)), the remaining instances are pending as
-above, never silently current. Per-op weights are published with the
+charge for every `use` occurrence. When a per-file limit is
+reached during federated re-evaluation ([0006](0006-always-baked-geometry.md)), the remaining
+instances are pending as above, never silently current. Per-op weights are published with the
 profile.
 
 The other limits are in the sketch's [resource limits table](../spec-sketch.md#resource-limits);

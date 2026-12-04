@@ -638,10 +638,9 @@ choose the mesh through an `input` column.
 * **Not deformed.** No input reshapes a supplied mesh. The op has no size member and its `at` is
   rigid, so inputs can only choose the mesh, place it and switch it with `when`.
 * **Union only.** A supplied mesh never reaches a boolean. A `difference` operand, in any
-  position of `of`, that is a `mesh` op or draws one at any depth, through any op or `use` whose
-  geometry it includes, is a load error. When only a slot value selects the mesh, it is an
-  evaluation error of the instance, raised where that slot value is resolved: [step 4](#steps)
-  for the instance's own slot values, step 6 for one a `use` op binds. In a `union` a supplied mesh does not go to the kernel's boolean: its triangles are appended to the
+  position of `of`, that is a `mesh` op or draws one at any depth, through any op or `use`, is a
+  load error. When a slot value selects the mesh, the instance fails at the step that resolves
+  that value: [step 4](#steps), or step 6 for a value a `use` op binds. In a `union` a supplied mesh does not go to the kernel's boolean: its triangles are appended to the
   result of the other operands.
 * **Bytes.** A supplied mesh is the object `{"points": [[x, y, z], …], "faceVertexIndices": […]}`,
   points in metres in the op's local frame and three indices per triangle. Its mesh digest is
@@ -1086,9 +1085,8 @@ arguments, and an error that reaches only an envelope the effective profile leav
      [Resource limits](#resource-limits) rows that point here) are charged with the candidates the
      instance's slot values select; exceeding one is an evaluation error of the instance. A cycle
      between definitions through `ref` is a load error; one that closes through a slot value is
-     found here and is an evaluation error of the instance, as is a candidate of the instance's own slot
-     values that breaks the [union-only rule](#supplied-meshes), even if step 6 never expands that
-     `use`.
+     found here and is an evaluation error of the instance, as is a slot value of the instance that breaks
+     the [union-only rule](#supplied-meshes), even if step 6 never expands that `use`.
 5. **Checks** of the root definition, reading derived values. A failed `error` check is an
    evaluation error, so step 9 applies; a failed `warning` check is a lint warning. An error in a
    check's expression fails that check with severity `error`; the other checks are still evaluated.

@@ -76,8 +76,7 @@ one exception: readers without an evaluator need document digests, `inputsHash` 
 No RFC 8785 canonicaliser exists in either language today (`packages/ifcx/src/canonical.ts` does NFC
 plus blake3), so M0 adds one in Rust and one in TypeScript, both gated on one shared vector file.
 This exception sits against the repository's Rust-first rule. `packages/param-ts` is a second
-exception, accepted only for the conformance requirement of ADR 0013: a second evaluator written
-from the spec by a different author.
+exception, for the second evaluator above.
 
 ## Seams and code paths
 
@@ -129,8 +128,9 @@ by `imported-kernel.ts`). It must not pull in the
 full `@ifc-lite/wasm`. So `packages/ifcx` declares an async `Evaluator` interface in its parse
 options. The implementing module is `packages/param-runtime/src/ifcx-evaluator.ts` (proposed), which
 depends on `@ifc-lite/ifcx` types and wraps the worker client. Loaders (viewer ingest, CLI) inject
-it. The `evaluator` option goes on `IfcxParseOptions` (`packages/ifcx/src/parse-result.ts`) so it
-reaches all three entries. With none injected, a reader shows baked geometry and compares
+it. PR c keeps the evaluator behind an internal options type; PR d, which exports `Evaluator`
+with its first consumer, adds the `evaluator` option to `IfcxParseOptions`
+(`packages/ifcx/src/parse-result.ts`, re-exported from `index.ts`) so it reaches all three entries. With none injected, a reader shows baked geometry and compares
 `inputsHash`, computed by `packages/ifcx/src/param/inputs-hash.ts` (proposed). These loaders inject
 none: `loadIfcModelFromBytes` in `packages/mcp/src/loader.ts`, `elementsFromIfcx` in
 `packages/clash/src/adapters/ifcx.ts`, and the two `parseIfcxViewerModel` calls in `startCollab`
@@ -392,8 +392,8 @@ below that needs it commits an oracle manifest, `tests/evidence/<slug>/oracle.js
 
 | # | PR | Size | Gates |
 |---|---|---|---|
-| m0a | `ifc-lite-param` skeleton and publish plumbing above | ~250 lines | workspace `members`; `CRATES` appended last; both `CRATE_FLOOR` constants at 10; `pnpm check:rust-api-surface`; `cargo clippy --workspace --all-targets -- -D warnings` (`rust-tests` job in `.github/workflows/test.yml`); `cargo machete` (same job), so each dependency is declared in the PR that first uses it; the guidelines size check, since this PR adds a line to the repository guidelines, which are near their byte budget |
-| m0b | Lexer, parser, lowering, printer; starts from `docs/architecture/parametric-objects/examples/tools/lower.mjs` as the reference and is gated on M0 deliverable 3 | m0b to m0e: 4,000 to 6,000 lines together | as m0a, plus a perf verdict (repository guidelines, Performance), since `rust/param` is a perf-sensitive path from m0a: no load path calls the crate yet, so it states that nothing is measured and why; oracle manifest keyed on an added file such as `rust/param/src/lower.rs` |
+| m0a | `ifc-lite-param` skeleton and publish plumbing above | ~250 lines | workspace `members`; `CRATES` appended last; both `CRATE_FLOOR` constants at 10; `pnpm check:rust-api-surface`; `cargo clippy --workspace --all-targets -- -D warnings` (`rust-tests` job in `.github/workflows/test.yml`); `cargo machete` (same job), so each dependency is declared in the PR that first uses it; the guidelines size check, since this PR adds a line to the repository guidelines, which are near their byte budget; a perf verdict (repository guidelines, Performance), since this PR creates `rust/param` and declares it perf-sensitive: no load path calls the crate yet, so it states that nothing is measured and why |
+| m0b | Lexer, parser, lowering, printer; starts from `docs/architecture/parametric-objects/examples/tools/lower.mjs` as the reference and is gated on M0 deliverable 3 | m0b to m0e: 4,000 to 6,000 lines together | as m0a, plus an oracle manifest keyed on an added file such as `rust/param/src/lower.rs` |
 | m0c | Units, type rules, error model | | as m0b |
 | m0d | Math library; waits for the deliverable 1 decision and its ADR 0004 record | | as m0b |
 | m0e | Conformance runner | | as m0b |
@@ -401,8 +401,8 @@ below that needs it commits an oracle manifest, `tests/evidence/<slug>/oracle.js
 | a | One async finalize in a new `packages/ifcx/src/finalize.ts`, shared by `parseIfcx`, `parseFederatedIfcx` and `addIfcxOverlay`; `return await` in the overlay path. The only behavioural change is the `return await` contract, pinned by the overlay rollback test in `georeference.test.ts` | 250 to 350 lines | `pnpm check:module-size` and `pnpm lint:module-size-baseline` to lower `index.ts`'s row; oracle manifest keyed on `packages/ifcx/src/finalize.ts`, mutation removing the `await`, test `packages/ifcx/src/georeference.test.ts`; probe numbers before and after the change; changeset decision recorded (no `models.size` gate: this is a `packages/ifcx` refactor) |
 | b0 | `rust/param` slice: definition subset, `extrude` lowering, `inputsHash`, `sourceHash`, `outputDigest`, derived record; a bake writer (test harness) that produces `param-slice.ifcx` from `rust/param` output; x86_64, arm64 and wasm32 determinism pins for its geometry | ~1,400 lines | `module_size_ratchet` and `function_length_ratchet` (`rust/processing/tests/`); bound tests for the `use` and `inherits` walks ([ADR 0017](adr/0017-resource-limits.md)), since `pnpm check:refwalk-guards` does not scan `rust/param` and matches only `decode_by_id`, `resolve_ref` and `resolve_ref_list`; committed pins compared as the repository guidelines (Geometry & WASM) require; perf verdict (repository guidelines, Performance) |
 | b | `rust/param` exported through `@ifc-lite/wasm` | ~600 lines | `pnpm test:wasm-contract` extended to call the new `rust/param` export, run after `scripts/build-wasm.sh`; committed `packages/wasm/pkg/ifc-lite.d.ts` ("Verify committed wasm types are in sync" in the `build` job); wasm bundle-size delta; `.github/workflows/determinism.yml` dispatched on this PR (it runs weekly); `node scripts/retained-notices.mjs --refresh --cargo-only` if a registry crate joins the wasm closure (`--check` runs in the `node-guards` job); `CRATES` entry moved ahead of `ifc-lite-wasm`; perf verdict; changeset |
-| c | `Evaluator` interface in `packages/ifcx`, not yet exported from `index.ts`; `src/param/inputs-hash.ts` on the TypeScript canonicaliser, stale check, masking of re-evaluated occurrences' baked references before `extractImportedScene` | ~800 lines | test script widened from `tsx --test src/*.test.ts` to cover `src/param/`; shared hash vectors; `pnpm check:test-wiring`; `pnpm check:api-surface`; oracle manifest under `tests/evidence/` for `src/param/`; changeset |
-| d | `packages/param-runtime`: worker client and `src/ifcx-evaluator.ts`; `packages/ifcx` exports `Evaluator` in this PR, with its first consumer | ~1,200 lines | `pnpm docs:check-readmes`; `pnpm check:test-wiring`; `pnpm check:api-surface` with `scripts/api-surface.json`; `pnpm docs:check-generated`; oracle manifest under `tests/evidence/`; changeset |
+| c | `Evaluator` interface in `packages/ifcx`, not yet exported from `index.ts` and reached through an internal options type, not `IfcxParseOptions`; `src/param/inputs-hash.ts` on the TypeScript canonicaliser, stale check, masking of re-evaluated occurrences' baked references before `extractImportedScene` | ~800 lines | test script widened from `tsx --test src/*.test.ts` to cover `src/param/`; shared hash vectors; `pnpm check:test-wiring`; `pnpm check:api-surface`; oracle manifest under `tests/evidence/` for `src/param/`; changeset |
+| d | `packages/param-runtime`: worker client and `src/ifcx-evaluator.ts`; `packages/ifcx` exports `Evaluator` in this PR, with its first consumer, and adds the `evaluator` option to `IfcxParseOptions` | ~1,200 lines | `pnpm docs:check-readmes`; `pnpm check:test-wiring`; `pnpm check:api-surface` with `scripts/api-surface.json`; `pnpm docs:check-generated`; oracle manifest under `tests/evidence/`; changeset |
 | e | Viewer injects the evaluator in ingest; commits `apps/viewer/public/samples/param-slice.ifcx` from b0's bake writer and a layer that changes one value | ~300 lines | tests at `models.size` 1 and N (repository guidelines, Models & federation); `pnpm check:asset-usage`; reviewed counts in `check-single-load-path`; probe numbers before and after the change, and perf verdict; a screenshot |
 | h | Recorded decision on exposing `rust/param` through `rust/python` | small | |
 

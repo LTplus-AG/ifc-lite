@@ -46,8 +46,9 @@ Chosen option: "separate param-runtime module". It owns:
 * grip preview and commit: a drag evaluates the preview outside composition, and release
   writes one layer.
 
-`packages/ifcx` declares the async `Evaluator` interface in the PR that also adds its first
-consumer, or keeps it unexported until `packages/param-runtime` imports it. The implementing module is
+`packages/ifcx` declares the async `Evaluator` interface unexported, behind an internal options
+type, and exports it, with the `evaluator` option on `IfcxParseOptions`, in the PR where
+`packages/param-runtime` first imports it. The implementing module is
 `packages/param-runtime/src/ifcx-evaluator.ts`, which depends on `@ifc-lite/ifcx` types
 and wraps the worker client. The IFCX adapter only maps keys to and from the runtime's
 data shape. `rust/param` stays a pure evaluator with no knowledge of models or scheduling.

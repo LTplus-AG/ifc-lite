@@ -791,8 +791,11 @@ export function createDrawingExport({
           // drawn as PDF operators and real text, at print-mm widths.
           // `fit` stays null unless the raster fallback below ran.
           let fit: RasterFit | null = null;
+          // Images the vector writer had to leave out (an unreadable logo format); the raster
+          // fallback renders them through the browser, so it needs no such notice.
+          let vectorNotices: string[] = [];
           try {
-            await drawSheetSvgAsVector(doc, sheet.svg, widthMm, heightMm);
+            vectorNotices = await drawSheetSvgAsVector(doc, sheet.svg, widthMm, heightMm);
           } catch (error) {
             // A half-drawn page must never ship, so the fallback starts on a
             // fresh document. The user is told the sheet is a raster only once
@@ -808,6 +811,7 @@ export function createDrawingExport({
             doc.addImage(raster.dataUrl, 'PNG', 0, 0, widthMm, heightMm);
             warn(rasterNotice);
           }
+          for (const message of vectorNotices) warn(message);
           for (const message of sheet.warnings) warn(message);
 
           if (fit?.capped) {

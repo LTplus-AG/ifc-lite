@@ -88,7 +88,7 @@ function Harness({ sheet, onReady }: { sheet: DrawingSheet; onReady: (e: UseDraw
 }
 
 /** The sheet PDF as raw text, exported through the real hook. */
-async function exportSheetPdf(sheet: DrawingSheet, capture?: { svg: string }): Promise<string> {
+async function exportSheetPdf(sheet: DrawingSheet, capture?: { svg: string; warnings?: string[] }): Promise<string> {
   const container = document.createElement('div');
   document.body.appendChild(container);
   let root: Root | null = null;
@@ -111,6 +111,7 @@ async function exportSheetPdf(sheet: DrawingSheet, capture?: { svg: string }): P
     await act(async () => {
       const artifact = await exporter!.createPdfArtifact();
       raw = pdfPlainText(new Uint8Array(await artifact.blob.arrayBuffer()));
+      if (capture) capture.warnings = artifact.warnings;
     });
     return raw;
   } finally {
@@ -236,6 +237,28 @@ describe('Drawing Sheet PDF is vector, not a raster', () => {
     const shown = shownText(raw);
     assert.ok(shown.includes('Stefan'), `the logo text printed in its base-letter form, got ${JSON.stringify(shown.slice(0, 16))}`);
     assert.ok(!raw.includes('\u0000'), 'no NUL-interleaved (two-byte) text');
+  });
+
+  it('keeps a non-ASCII character of an SVG logo intact (a base64 payload would be read as Latin-1)', async () => {
+    const logo = '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="12" viewBox="0 0 40 12"><text x="1" y="8" font-size="6">Plan \u2013 Nord</text></svg>';
+    const encoded = `data:image/svg+xml;base64,${Buffer.from(logo, 'utf8').toString('base64')}`;
+    const shown = shownText(await exportSheetPdf(buildSheet(encoded)));
+    assert.ok(shown.includes('Plan \x96 Nord'), `the en dash printed as one WinAnsi byte, got ${JSON.stringify(shown.slice(0, 16))}`);
+  });
+
+  it('says so when a logo format cannot be embedded, and still delivers the vector sheet', async () => {
+    const avif = 'data:image/avif;base64,AAAAHGZ0eXBhdmlmAAAAAGF2aWZtaWYxbWlhZg==';
+    const capture = { svg: '', warnings: [] as string[] };
+    const raw = await exportSheetPdf(buildSheet(avif), capture);
+    assert.ok(capture.warnings?.some((w) => /could not be embedded/.test(w)), `a notice about the dropped logo, got ${JSON.stringify(capture.warnings)}`);
+    assert.ok(!capture.warnings?.some((w) => /rasterized/.test(w)), 'the sheet stayed vector');
+    assert.ok(/[\d.]+ [\d.]+ m\s+[\d.]+ [\d.]+ l\s+S/.test(raw), 'the drawing is still stroked as paths');
+  });
+
+  it('gives no notice when the logo embeds', async () => {
+    const capture = { svg: '', warnings: [] as string[] };
+    await exportSheetPdf(buildSheet(true), capture);
+    assert.ok(!capture.warnings?.some((w) => /could not be embedded/.test(w)), `got ${JSON.stringify(capture.warnings)}`);
   });
 
   it('keeps the page the sheet\'s own paper size', async () => {

@@ -334,6 +334,52 @@ const direct = [
     return exprOf('= "e\u0301"').args[0] === '\u00e9' && lowered({ properties: { P: 'e\u0301' } }).properties.P.args[0] === '\u00e9'
       && throws(() => exprOf('= "\\ud800"')) && throws(() => exprOf(Infinity))
       && jcs(exprOf('= (x).y')) === jcs({ op: 'get', args: [ref('x'), 'y'] }) && jcs(exprOf('= x.y')) === jcs({ op: 'ref', args: ['x', 'y'] }); }],
+  ['names of Object.prototype members are ordinary names, inputs, tables, context keys and rows', () => {
+    const e = (t) => exprOf(t, { DN: ['dn25'] });
+    const ev = (doc, n, ctx) => evaluator({ inputs: {}, ...doc }, {}, {}, ctx).ev(n);
+    const f = structuredClone(original); typeRow(f, 'B600').attributes[P + 'row'] = 'constructor';
+    return ['constructor', 'toString', 'valueOf', '__proto__'].every((x) => jcs(e(`= ${x}`)) === jcs(ref(x)))
+      && jcs(e('= valueOf.x')) === jcs({ op: 'ref', args: ['valueOf', 'x'] }) && throws(() => e('= a constructor b'))
+      && ev({ inputs: { toString: { type: 'length', optional: true } } }, { op: 'isSet', args: [ref('toString')] }) === false
+      && ev({ context: { constructor: {} } }, { op: 'isBound', args: [ref('constructor')] }, {}) === false
+      && throws(() => ev({ tables: {} }, { op: 'lookup', args: [ref('constructor'), { op: 'list', args: [] }, lit('v'), lit('exact')] }))
+      && verify(f).lines.includes(`FAIL row constructor exists ${typeRow(f, 'constructor').path}`); }],
+  ['only a spec evaluation error fails a check; a tool limitation propagates and an error fails a flex case', () => {
+    const check = (expr) => ({ inputs: { u: { type: 'length', optional: true } }, checks: { c: { severity: 'warning', expr } } });
+    const unset = check({ op: '>', args: [ref('u'), { op: 'lit', args: [0, { m: 1 }] }] });
+    return throws(() => evaluator(check({ op: 'sqrt', args: [lit(1)] }), {}).run())
+      && throws(() => evaluator(check({ op: 'lookup', args: [ref('t'), { op: 'list', args: [] }, lit('v'), lit('nearest')] }), {}).run())
+      && evaluator(unset, {}).run().errors.c === 'unset input u'
+      && runFlex({ ...unset, flex: [{ values: {}, expect: { checks: { c: 'fail' }, geometry: 'none' } }] })[0].problems.join() === 'check c: unset input u'; }],
+  ['min, max, abs, if of integers and floor, ceil, round of a dimensionless value are range-checked integers', () => {
+    const doc = { inputs: { n: { type: 'integer', default: 9007199254740991 }, w: { type: 'length', default: len('1') } } };
+    const v = (t) => evaluator(lowered(doc), {}).ev(exprOf(t));
+    return ['= max(n, 1) + 1', '= min(n, n) + 1', '= abs(n) + 1', '= if(true, n, 1) + 1', '= floor(n * 2.0)', '= ceil(9007199254740993.0)',
+      '= round(n / 0.5)'].every((t) => throws(() => v(t)))
+      && v('= floor(n * 2.0 * 1 m)') === 18014398509481982 && v('= if(true, 1.5, 1) + n') === 9007199254740992
+      && v('= round(2.5)') === 2 && v('= round(3.5)') === 4 && v('= round(-2.5)') === -2 && v('= ceil(w / 0.3 m)') === 4; }],
+  ['literal-only, structural and canonical string members lower to NFC; a lone surrogate there is an error', () => {
+    const e = 'é';
+    const d = lower({ inputs: { n: { type: 'string', default: e, label: { en: e } } }, tables: { t: { rows: { r: { a: e } } } }, label: { en: e },
+      checks: { c: { expr: true, severity: 'error', message: { en: e } } }, context: { host: { from: 'parent', class: [e] } },
+      representations: [{ identifier: 'Body', label: e, ops: [{ op: 'block', id: e }] }], derived: { x: { expr: lit(e) } } }).doc;
+    return !jcs(d).includes('́') && jcs(d).includes('é')
+      && [{ inputs: { n: { type: 'string', label: { en: '\ud800' } } } }, { inputs: {}, tables: { t: { rows: { r: { a: '\ud800' } } } } },
+        { inputs: {}, derived: { x: { expr: lit('\ud800') } } }, { inputs: {}, label: '\ud800' }].every((x) => throws(() => lower(x))); }],
+  ['a context declaration is structural', () =>
+    [{ host: { from: '= x' } }, { host: { from: 'parent', provides: { t: { type: ref('x') } } } }].every((context) => throws(() => lowered({ context })))
+    && lowered({ context: { cut: { kind: 'viewCut', required: false } } }).context.cut.kind === 'viewCut'],
+  ['a canonical lit holds a safe integer or a finite double with a dimension, never {q, u}', () =>
+    [{ op: 'lit', args: [{ q: '1', u: 'm' }, { m: 1 }] }, lit(0.5), lit(2 ** 60), { op: 'lit', args: [1, 'm'] }]
+      .every((n) => throws(() => exprOf(n)))
+    && isLit(exprOf(lit(-3))) && isLit(exprOf({ op: 'lit', args: [0.5, {}] }), true) && isLit(exprOf(lit({ q: '1', u: 'm' })), true)],
+  ['only builtins are callable in text; operators and AST-only names in call position are load errors', () =>
+    ['= +(1, 2)', '= neg(3)', '= lit(5)', '= lambda(x, y)', '= ref(x)', '= list(1)', '= get(x, "y")', '= ==(1, 1)', '= !(true)(1)']
+      .every((t) => throws(() => exprOf(t)))
+    && exprOf('= floor(1.5)').op === 'floor' && exprOf('= !(true)').op === '!' && exprOf('= -(1)').op === 'neg'],
+  ['whitespace is space, tab, LF and CR; any other character is a load error', () =>
+    ['= 1 + 2', '= 1 + 2', '= 1\f+ 2', '= 1\v+ 2', '= 1 % 2', '= "a', '= 1 + 2 '].every((t) => throws(() => exprOf(t)))
+    && jcs(exprOf('= 1\t+\r\n2 ')) === jcs(exprOf('= 1 + 2'))],
   ['the window and door flex cases, which read host context, pass bit-exact', () =>
     ['casement-window.json', 'interior-door.json'].every((f) => runFlex(source(f)).every((r) => !r.problems.length))],
 ];

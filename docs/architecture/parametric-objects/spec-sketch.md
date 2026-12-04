@@ -208,7 +208,7 @@ digests.
 Expression text is a sequence of tokens: a numeral `0|[1-9][0-9]*` with an optional `.` and
 one or more fraction digits (no sign, exponent, bare `.5` or trailing `1.`), a name
 `[A-Za-z_][A-Za-z0-9_]*`, a JSON string, and the operators and punctuation of the
-[operator table](#operators). Whitespace between two tokens is ignored, so `2mm` and `2 mm`
+[operator table](#operators). Whitespace (space, tab, LF, CR) between two tokens is ignored, so `2mm` and `2 mm`
 are the same. A trailing comma in a call or list, and any other character, is
 a load error. Lowering writes every string in NFC; a lone surrogate is a load error, and a
 loader rejects a document whose ids or keys are not NFC.

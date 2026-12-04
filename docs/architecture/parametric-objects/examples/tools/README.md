@@ -74,10 +74,11 @@ gives failed checks and exit 1, not a crash.
   empty; only `Clearance` boxes are re-evaluated.
 - That a record's `context` matches its host. Re-evaluation uses the context the record states.
 - Flex cases of the v1.2 and v1.3 drafts, which are not embedded in either file and use
-  functions the small evaluator lacks (`sum`, `map`, `length`, `ceil`).
+  functions the small evaluator lacks (`sum`, `map`, `length`, `sqrt`).
 - That inline generated schemas match the definitions.
 - Typing: dimensions, enum types and boolean conditions. The evaluator carries no
-  dimensions, so `length < angle`, `A.x == B.x` and `if(1, …)` pass.
+  dimensions, so `length < angle`, `A.x == B.x` and `if(1, …)` pass. An integer result is
+  range-checked only where literals and declared input and derived types show it is one.
 - Load rules: the id grammar (including NFC and `true`/`false`), the shared namespace and its
   duplicates, op-id uniqueness, cycles, duplicate lookup key tuples, the AST depth cap, the
   arity of builtins whose signature is pending, and expression
@@ -115,7 +116,12 @@ literal-only arguments at load, unordered enums, integer overflow, an erroring c
 strings and `get` after parentheses, derived values evaluated on demand, variadic `max` and `min`, null and scalar context,
 a generated child edge that is not a path, importing `verify.mjs` from stdin, the quantity
 literal grammar and unit names, JSON numbers, context field paths, `geometry: none` in both
-directions, and the window and door flex cases.
+directions, `Object.prototype` member names as names, inputs, tables, context and rows, only
+evaluation errors failing a check (tool limits propagate, an error fails a flex case),
+integer results of `min`, `max`, `abs`, `if`, `floor`, `ceil` and `round`, NFC in
+literal-only, structural and canonical strings, context declarations as structural,
+canonical `lit` shapes, calls limited to builtins, the whitespace set, and the window and
+door flex cases.
 
 ### Reference validator
 

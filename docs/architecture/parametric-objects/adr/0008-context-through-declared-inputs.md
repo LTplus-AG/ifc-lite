@@ -6,7 +6,7 @@ decision-makers: Louis Trümpler
 
 # Context only through declared inputs bound to published references
 
-**Release:** v1.1. The reserved `handedness` context is v1.0; `path`, `level` and `joins`
+**Release:** v1.1. The reserved `handedness` context is v1.0; the `level` and `joins` kinds
 are v1.2.
 
 
@@ -25,8 +25,9 @@ skeleton geometry, not faces ([04](../research/04-catia-mcad-codecad.md)).
 
 ## Decision Outcome
 
-Chosen option: "declared context inputs". A definition lists its context inputs by name, each of
-one kind (`host`, `path`, `level`, `viewCut`, `joins`), with the fields it reads from each.
+Chosen option: "declared context inputs". A definition lists its context inputs by name, each
+either the parent host (`from: "parent"`) or of one kind (`viewCut`, `level`, `joins`), with
+the fields it reads from each. A path is an input of type `path`, not context.
 The evaluator receives resolved values only; nothing else in the model is readable.
 Binding cycles are a validation error.
 

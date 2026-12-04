@@ -10,7 +10,7 @@ import { readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
   jcs, sha, digestOf, uuidv5, ID_NS, evaluationDigest, packageEvaluationProjection, inputsHash, si, definitionKey,
-  globalId, effectiveProfile, evaluator, runFlex, evalPorts, envelopeMesh, lookupPins, outputPreimage, ROLE_FIELD, sourcePreimage,
+  globalId, effectiveProfile, evaluator, runFlex, evalPorts, envelopeMesh, lookupPins, outputPreimage, ROLE_FIELD, sourcePreimage, own,
 } from './lib.mjs';
 
 export function verify(file) {
@@ -172,7 +172,7 @@ export function verify(file) {
     // Re-evaluate the scalar outputs with the context the record states.
     attempt(`re-evaluation of ${n.path}`, () => {
       const ev = evaluator(doc, given, pk.packages, rec.context || {}).ev;
-      for (const [k, node] of Object.entries(doc.properties || {})) ok(Object.is(A[k], ev(node)), `property ${k} ${n.path}`);
+      for (const [k, node] of Object.entries(doc.properties || {})) ok(Object.is(own(A, k), ev(node)), `property ${k} ${n.path}`);
       ok(same(rec.ports || {}, evalPorts(doc, ev)), `ports ${n.path}`);
       if (eff.representations.includes('Clearance')) {
         for (const [id, e] of Object.entries(doc.interface?.envelopes || {})) {
@@ -200,10 +200,10 @@ export function verify(file) {
     if (table?.catalog) {
       const pkg = docs.get(cat.digest);
       if (!ok(pkg?.kind === 'package' && `${pkg.id}@${pkg.version}` === cat.package && pkg.id === table.catalog && pkg.for === doc.id, `catalog package identity ${p}`)) return;
-      columns = pkg.columns; row = pkg.rows[A['ifclite::param::row']];
+      columns = pkg.columns; row = own(pkg.rows, A['ifclite::param::row']);
     } else {
       ok(cat.package === undefined && cat.digest === undefined, `no catalog package pin without a catalog table ${p}`);
-      if (table) { columns = table.columns; row = table.rows?.[A['ifclite::param::row']]; }
+      if (table) { columns = table.columns; row = own(table.rows, A['ifclite::param::row']); }
     }
     if (A['ifclite::param::row'] === undefined) row = {};
     if (!ok(row, `row ${A['ifclite::param::row']} exists ${p}`)) return;
@@ -213,7 +213,7 @@ export function verify(file) {
       ok(same(present(col && row[col]), cat[f]), `catalog ${f} ${p}`);
     }
     for (const [col, spec] of Object.entries(columns)) {
-      if (spec.role === 'property') ok(same(present(si(row[col])), A[spec.property]), `row property ${spec.property} ${p}`);
+      if (spec.role === 'property') ok(same(present(si(row[col])), own(A, spec.property)), `row property ${spec.property} ${p}`);
       // Input cells bind the type node's values only when the table asks for it.
       if (spec.role === 'input' && table.mustMatchRow) ok(same(present(si(row[col])), A[`ifclite::param::value::${key}::${col}`]), `row value ${col} ${p}`);
     }

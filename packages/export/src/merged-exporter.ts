@@ -42,7 +42,7 @@ import { armMergedModel } from './schema-converter-material-referent.js';
 import { PlannerGuids } from './merged-planner-guids.js';
 import { SharedProductShapes } from './merged-shared-shape.js';
 import {
-  canUnifyByGlobalId, canUnifyEmittedRecord, unifiesByContent, recordOrigin, MergedGuids,
+  canUnifyByGlobalId, canUnifyEmittedRecord, recordOrigin, MergedGuids,
   isRootedType, isRelationshipType, type ModelOrigin,
   mintUniqueGuid,
   readLeadingGuid, replaceGlobalId, readLocalGuids,
@@ -1095,16 +1095,16 @@ export class MergedExporter {
       // GlobalId reconciliation against everything emitted by earlier models.
       for (const [id, guid] of localGuids) {
         if (skipEntityIds.has(id)) continue; // already unified/deduped above
-        const prior = guidToFinalId.get(guid);
-        if (prior === undefined) continue; // first occurrence — kept as-is
+        if (!guidToFinalId.has(guid)) continue; // first occurrence — kept as-is
 
         // Both roots must share the primary unit. Keep and re-stamp collisions
         // with relationships or generic proxies, which cannot replace a root.
         const type = (completeIndex.get(id)?.type ?? '').toUpperCase();
-        const emitterIsPrimaryUnit = unitScalesEqual(prior.scale, setup.primaryScale);
-        if (!compatible || !emitterIsPrimaryUnit || !prior.canUnify || !canUnifyConvertedType(type, sourceSchema, targetSchema)) continue;
-        // A repeat whose content differs is re-stamped by renderEntity, and reported (#12648).
-        if (!unifiesByContent(type, prior, recordOrigin(origin, id))) { keptApart.add(id); continue; }
+        if (!compatible || !canUnifyConvertedType(type, sourceSchema, targetSchema)) continue;
+        // Onto the first matching copy; one whose content matches none is re-stamped by renderEntity, and reported (#12648).
+        const prior = guidToFinalId.match(guid, type, recordOrigin(origin, id), copy => copy.canUnify && unitScalesEqual(copy.scale, setup.primaryScale));
+        if (prior === 'apart') keptApart.add(id);
+        if (prior === undefined || prior === 'apart') continue;
         sharedRemap.set(id, prior.finalId);
         skipEntityIds.add(id);
       }
@@ -1224,8 +1224,9 @@ export class MergedExporter {
       let emittedGuid = readLeadingGuid(finalText);
       if (emittedGuid !== null) {
         if (guidToFinalId.has(emittedGuid)) {
-          if (plan.keptApart.has(localId)) guidToFinalId.noteKeptApart(emittedGuid);
+          const repeated = emittedGuid;
           emittedGuid = mintUniqueGuid(emittedGuid, plan.modelId, guidToFinalId, new Set());
+          if (plan.keptApart.has(localId)) guidToFinalId.noteKeptApart(repeated, emittedGuid);
           finalText = replaceGlobalId(finalText, emittedGuid);
         }
         guidToFinalId.set(emittedGuid, {

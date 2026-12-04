@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::super::guid::{can_unify_by_global_id, can_unify_converted_type, extract_global_id_fast, unifies_by_content, Origin, SourceRecord};
+use super::super::guid::{can_unify_by_global_id, can_unify_converted_type, extract_global_id_fast, match_copy, Match, Origin, SourceRecord};
 use super::super::plan::ModelIndex;
 use super::super::units::units_compatible;
 use super::is_container_type;
@@ -12,7 +12,8 @@ use super::is_container_type;
 /// Where the emit loop will have recorded a GlobalId: final id, unit scale,
 /// whether the writer is a container, and its source (#12648). `None`: not
 /// knowable before emission.
-type Record<'c> = Option<(u32, f64, bool, SourceRecord<'c>)>;
+type Record<'c> = Option<Known<'c>>;
+type Known<'c> = (u32, f64, bool, SourceRecord<'c>);
 
 /// One model as [`PlannerGuids::plan`] sees it, in merge order.
 pub(super) struct GuidModel<'a, 'c> {
@@ -30,7 +31,7 @@ pub(super) struct GuidModel<'a, 'c> {
     pub(super) schemas: (&'static str, &'static str),
 }
 
-/// The emit loop's GlobalId reconciliation (`plan::reconcile_global_ids`),
+/// The emit loop's GlobalId reconciliation (`guid::reconcile_global_ids`),
 /// replayed from what the drop plan can know before anything is written: the
 /// twin of `PlannerGuids` in `merged-planner-guids.ts`.
 ///
@@ -45,16 +46,20 @@ pub(super) struct GuidModel<'a, 'c> {
 /// container canonicalisation already puts both copies on one node, so a
 /// container this pass treats as written but the plan drops takes the copies
 /// unified with it along. Missing a unification only keeps a container. A
-/// repeat whose content differs is kept apart by the emit loop, and decided here
-/// by the same `unifies_by_content` (#12648).
+/// repeat unifies onto the first recorded copy whose content matches; one whose
+/// content matches none is kept apart and re-stamped by the emit loop, which then
+/// remembers that copy too. Both decide through the same `match_copy` (#12648).
+/// This pass records such a copy only when it knows the emit loop made it.
 pub(super) struct PlannerGuids<'c> {
     primary_scale: f64,
     records: HashMap<String, Record<'c>>,
+    /// Copies the emit loop re-stamps from a GlobalId because their content differs, in write order.
+    copies: HashMap<String, Vec<Known<'c>>>,
 }
 
 impl<'c> PlannerGuids<'c> {
     pub(super) fn new(primary_scale: f64) -> Self {
-        Self { primary_scale, records: HashMap::new() }
+        Self { primary_scale, records: HashMap::new(), copies: HashMap::new() }
     }
 
     /// Local id → final id for the entities the emit loop is sure to unify by
@@ -71,20 +76,27 @@ impl<'c> PlannerGuids<'c> {
         }
         let mut unified = HashMap::new();
         let mut written: Vec<(String, Record<'c>)> = Vec::new();
+        let mut copies_made: Vec<(String, Known<'c>)> = Vec::new();
         let source = |id: u32| m.origin.record(m.index.line_bytes(id));
         for (id, ty, g) in &guids {
             let repeated = seen[g.as_str()] > 1;
             match self.records.get(g) {
-                Some(prior) => {
-                    let known = prior.as_ref().filter(|(_, scale, container, prior)| {
-                        !repeated && m.compatible && units_compatible(*scale, self.primary_scale)
-                            && can_unify_converted_type(ty, m.schemas) && *container == is_container_type(ty)
-                            && unifies_by_content(ty, prior, &source(*id))
-                    });
-                    if let Some(&(final_id, ..)) = known {
-                        unified.insert(*id, final_id);
+                Some(Some(prior)) if !repeated && m.compatible && can_unify_converted_type(ty, m.schemas) => {
+                    let later = source(*id);
+                    let copies = std::iter::once(prior).chain(self.copies.get(g).into_iter().flatten())
+                        .filter(|(_, scale, ..)| units_compatible(*scale, self.primary_scale))
+                        .map(|copy| (copy, &copy.3));
+                    match match_copy(copies, ty, &later) {
+                        Match::Onto(&(final_id, _, container, _)) if container == is_container_type(ty) => {
+                            unified.insert(*id, final_id);
+                        }
+                        Match::Apart if m.included.contains(id) && m.schemas.0 == m.schemas.1 && can_unify_by_global_id(ty, None) => {
+                            copies_made.push((g.clone(), (id.saturating_add(m.base), m.scale, is_container_type(ty), later)));
+                        }
+                        _ => {}
                     }
                 }
+                Some(_) => {}
                 None if repeated => written.push((g.clone(), None)),
                 None if m.included.contains(id) => {
                     let known = m.schemas.0 == m.schemas.1 && can_unify_by_global_id(ty, None);
@@ -95,6 +107,9 @@ impl<'c> PlannerGuids<'c> {
         }
         for (g, record) in written {
             self.records.insert(g, record);
+        }
+        for (g, copy) in copies_made {
+            self.copies.entry(g).or_default().push(copy);
         }
         unified
     }

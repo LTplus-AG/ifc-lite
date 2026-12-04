@@ -261,6 +261,7 @@ pub fn export_merged_models(models: &[MergedModel], opts: &MergedOptions) -> (St
             guid_to_final: &guid_to_final,
             schemas: (crate::schema_convert::canon(&source_schema), crate::schema_convert::canon(&schema)),
             origin: &origins[i],
+            kept_apart: &kept_apart,
         });
 
         // IFC2X3 `$` OwnerHistory: this model's first written one, else an earlier model's (#4686).
@@ -356,8 +357,8 @@ pub fn export_merged_models(models: &[MergedModel], opts: &MergedOptions) -> (St
                 // re-stamp it here so the merged file keeps no duplicate GlobalIds
                 // (Greptile P1 #2952).
                 if emitted_guids.contains(&emitted) {
-                    if plan.kept_apart.contains(&id) { kept_apart.note(&emitted); }
                     let minted = minter.mint(&emitted, &salt, &emitted_guids, &HashSet::new());
+                    if plan.kept_apart.contains(&id) { kept_apart.note(&emitted, &minted); }
                     final_text = replace_global_id(&final_text, &minted);
                     emitted = minted;
                 }

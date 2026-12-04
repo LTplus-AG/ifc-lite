@@ -15,7 +15,7 @@ use ifc_lite_core::{guid, parser::{keyword_starts_with, StepRecord}, IfcType};
 use crate::step_index::RecordIndex;
 
 use content_key::content_key;
-use super::plan::ModelIndex;
+use super::plan::{ModelIndex, ModelPlan, PlanCtx};
 use super::units::{units_compatible, ModelUnitMode};
 use super::MergedModel;
 
@@ -150,7 +150,7 @@ pub(super) struct GuidRecord<'a> {
 /// (#12648). A container always is ([`is_shared_container_type`]). Anything
 /// else is only when its content matches the earlier record's
 /// ([`content_key`]); otherwise the caller keeps it, re-stamped, and
-/// reports it. The emit loop (`plan::reconcile_global_ids`) and the drop
+/// reports it. The emit loop ([`reconcile_global_ids`]) and the drop
 /// planner (`PlannerGuids`) both decide through this, so their verdicts agree.
 /// The TypeScript twin is `unifiesByContent`.
 ///
@@ -168,6 +168,60 @@ pub(super) fn unifies_by_content(type_upper: &str, earlier: &SourceRecord, later
         || earlier.key() == later.key()
 }
 
+/// What a later record repeating a GlobalId unifies onto (#12648).
+pub(super) enum Match<T> {
+    /// The first copy whose content matches.
+    Onto(T),
+    /// A copy it may unify onto exists, but none matches: re-stamped, and reported.
+    Apart,
+    /// None it may unify onto.
+    None,
+}
+
+/// The first of `copies` (the record first written under a GlobalId, then each
+/// copy re-stamped from it, in write order, each already allowed by the
+/// caller's own conditions) whose content `later` matches. The emit loop and
+/// the drop planner decide through this. TypeScript: `matchCopy`.
+pub(super) fn match_copy<'s, T>(copies: impl IntoIterator<Item = (T, &'s SourceRecord<'s>)>, type_upper: &str, later: &SourceRecord) -> Match<T> {
+    let mut apart = false;
+    for (copy, source) in copies {
+        if unifies_by_content(type_upper, source, later) {
+            return Match::Onto(copy);
+        }
+        apart = true;
+    }
+    if apart { Match::Apart } else { Match::None }
+}
+
+/// Plan only unifications. A record that survives is checked for an actual
+/// GlobalId collision after conversion, when its final GUID is known.
+pub(super) fn reconcile_global_ids<'a>(index: &ModelIndex<'a>, compatible: bool, plan: &mut ModelPlan, ctx: &PlanCtx<'a>) {
+    let mut seen_local = HashSet::new();
+    for &id in &index.order {
+        if plan.skip.contains(&id) { continue; }
+        let Some(guid) = plan.local_guids.get(&id) else { continue };
+        let first_local = seen_local.insert(guid);
+        if !ctx.guid_to_final.contains_key(guid) { continue; }
+        let ty = index.type_of.get(&id).map(String::as_str).unwrap_or("");
+        if !(compatible && can_unify_converted_type(ty, ctx.schemas)) { continue; }
+        // Onto the first matching copy; one whose content matches none is
+        // re-stamped by the emit loop, and reported (#12648). Every local copy
+        // is compared, so the count matches the TypeScript writer's.
+        let copies = ctx.kept_apart.copies_of(guid, ctx.guid_to_final)
+            .filter(|r| r.can_unify && units_compatible(r.scale, ctx.primary_scale))
+            .map(|r| (r.final_id, &r.source));
+        match match_copy(copies, ty, &ctx.origin.record(index.line_bytes(id))) {
+            Match::Apart => { plan.kept_apart.insert(id); }
+            // Only the first local copy unifies; the emit loop re-stamps the others.
+            Match::Onto(final_id) if first_local => {
+                plan.shared_remap.insert(id, final_id);
+                plan.skip.insert(id);
+            }
+            _ => {}
+        }
+    }
+}
+
 /// How many GlobalIds the kept-apart warning names.
 const NAMED_GUIDS: usize = 3;
 
@@ -175,18 +229,28 @@ const NAMED_GUIDS: usize = 3;
 /// from the earlier record's (#12648), reported once as a merge warning. The
 /// warning names the lowest GlobalIds rather than the first written, as the
 /// TypeScript twin (`MergedGuids.noteKeptApart` / `warnings`) writes records
-/// in another order.
+/// in another order. Each such copy is remembered under the GlobalId it
+/// repeats, so a later model carrying the same edit unifies onto it rather
+/// than being re-stamped again.
 #[derive(Default)]
 pub(super) struct KeptApart {
     count: usize,
     guids: BTreeSet<String>,
+    copies: HashMap<String, Vec<String>>,
 }
 
 impl KeptApart {
-    /// A record repeating `guid` was kept apart by content and re-stamped.
-    pub(super) fn note(&mut self, guid: &str) {
+    /// A record repeating `guid` was kept apart by content and re-stamped as `minted`.
+    pub(super) fn note(&mut self, guid: &str, minted: &str) {
         self.count += 1;
         self.guids.insert(guid.to_owned());
+        self.copies.entry(guid.to_owned()).or_default().push(minted.to_owned());
+    }
+
+    /// The record written under `guid`, then every copy re-stamped from it.
+    pub(super) fn copies_of<'m, 'a>(&'m self, guid: &'m str, records: &'m HashMap<String, GuidRecord<'a>>) -> impl Iterator<Item = &'m GuidRecord<'a>> {
+        let copies = self.copies.get(guid).into_iter().flatten().map(String::as_str);
+        std::iter::once(guid).chain(copies).filter_map(move |g| records.get(g))
     }
 
     pub(super) fn warning(&self) -> Option<String> {

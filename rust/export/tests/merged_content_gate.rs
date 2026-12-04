@@ -243,20 +243,56 @@ fn a_wall_type_is_restamped_with_its_edited_property_set_so_the_set_is_not_orpha
 }
 
 #[test]
+fn a_third_model_unifies_onto_the_second_models_matching_restamped_copy() {
+    let edited = Building { wall_name: "Wall (edited)", ..Default::default() };
+    let files: Vec<(String, String)> = [("a", building("a", &Building::default())), ("b", building("b", &edited)), ("c", building("c", &edited))]
+        .into_iter()
+        .map(|(id, lines)| (id.to_string(), file("IFC4", &lines)))
+        .collect();
+    let (out, warnings) = merge(&files, &ifc4());
+    let walls = lines_of(&out, "IFCWALL");
+    assert_eq!(walls.len(), 2, "{out}");
+    assert_eq!(walls.iter().filter(|l| l.contains("'Wall (edited)'")).count(), 1);
+    assert_eq!(warnings, vec![format!(
+        "1 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): {}",
+        guid("wall"),
+    )]);
+}
+
+/// A project whose own site holds only an edited copy of the wall.
+fn site_with_wall(tag: &str) -> Vec<String> {
+    vec![
+        format!("#1=IFCPROJECT('{}',$,'P',$,$,$,$,$,$);", guid(&format!("p{tag}"))),
+        format!("#2=IFCSITE('{}',$,'Site {tag}',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);", guid(&format!("site{tag}"))),
+        format!("#3=IFCRELAGGREGATES('{}',$,$,$,#1,(#2));", guid(&format!("ra{tag}"))),
+        format!("#4=IFCWALL('{}',$,'Wall (edited)',$,$,$,$,'W-1',.STANDARD.);", guid("wall")),
+        format!("#5=IFCRELCONTAINEDINSPATIALSTRUCTURE('{}',$,$,$,(#4),#2);", guid(&format!("rc{tag}"))),
+    ]
+}
+
+#[test]
+fn the_drop_planner_unifies_onto_a_restamped_copy_as_the_emit_loop_does() {
+    // C's wall unifies onto B's re-stamped copy, which B's site already holds,
+    // so C's site holds nothing once merged and is dropped.
+    let files: Vec<(String, String)> = [("a", building("a", &Building::default())), ("b", site_with_wall("b")), ("c", site_with_wall("c"))]
+        .into_iter()
+        .map(|(id, lines)| (id.to_string(), file("IFC4", &lines)))
+        .collect();
+    let opts = MergedOptions { drop_empty_containers: true, merge_sites: ContainerMergeStrategy::ByName, ..ifc4() };
+    let (out, _) = merge(&files, &opts);
+    assert!(out.contains(&guid("siteb")), "{out}");
+    assert!(!out.contains(&guid("sitec")), "{out}");
+    assert_eq!(lines_of(&out, "IFCWALL").len(), 2, "{out}");
+}
+
+#[test]
 fn the_drop_planner_reaches_the_same_verdict_as_the_emit_loop() {
     // B's own site holds only an edited copy of A's wall. The emit loop keeps
     // that wall apart and writes B's containment of it, so the planner must
     // not resolve the wall onto A's (whose containment would then make B's
     // edge redundant) and drop B's site as empty.
-    let site_b = vec![
-        format!("#1=IFCPROJECT('{}',$,'P',$,$,$,$,$,$);", guid("pb")),
-        format!("#2=IFCSITE('{}',$,'Site B',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);", guid("siteb")),
-        format!("#3=IFCRELAGGREGATES('{}',$,$,$,#1,(#2));", guid("rab")),
-        format!("#4=IFCWALL('{}',$,'Wall (edited)',$,$,$,$,'W-1',.STANDARD.);", guid("wall")),
-        format!("#5=IFCRELCONTAINEDINSPATIALSTRUCTURE('{}',$,$,$,(#4),#2);", guid("rcb")),
-    ];
     let opts = MergedOptions { drop_empty_containers: true, merge_sites: ContainerMergeStrategy::ByName, ..ifc4() };
-    let (out, _) = merge(&pair(building("a", &Building::default()), site_b), &opts);
+    let (out, _) = merge(&pair(building("a", &Building::default()), site_with_wall("b")), &opts);
     assert!(out.contains(&guid("siteb")), "{out}");
     let edited = lines_of(&out, "IFCWALL").into_iter().find(|l| l.contains("'Wall (edited)'")).unwrap();
     let id = &edited[1..edited.find('=').unwrap()];

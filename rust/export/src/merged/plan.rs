@@ -8,12 +8,11 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use crate::schema_material_referent::MaterialReferents;
 
-use super::guid::{can_unify_converted_type, extract_global_id_fast, unifies_by_content, GuidRecord, Origin, Spans};
+use super::guid::{extract_global_id_fast, GuidRecord, KeptApart, Origin, Spans};
 use super::line_edit::rewrite_refs;
 use super::spatial::{
     ContainerMergeStrategy, SpatialLookup, StoreyMergeStrategy,
 };
-use super::units::units_compatible;
 use super::MergedModel;
 use crate::step_index::RecordIndex;
 use crate::step_text::{refs_in_line, refs_in_line_counted};
@@ -298,6 +297,8 @@ pub(super) struct PlanCtx<'a> {
     pub(super) schemas: (&'static str, &'static str),
     /// The model's source, for the content comparison (#12648).
     pub(super) origin: &'a Origin<'a>,
+    /// The copies re-stamped so far, which a repeat may unify onto (#12648).
+    pub(super) kept_apart: &'a KeptApart,
 }
 
 /// Build the [`ModelPlan`] for one model: project / infrastructure / spatial
@@ -353,33 +354,9 @@ pub(super) fn build_plan(
 
     // Reconcile GlobalIds for every model — including the first, whose two rooted
     // entities can share a GlobalId (a defective source) and must not both survive.
-    reconcile_global_ids(index, compatible, &mut plan, &ctx);
+    super::guid::reconcile_global_ids(index, compatible, &mut plan, &ctx);
 
     plan
-}
-
-/// Plan only unifications. A record that survives is checked for an actual
-/// GlobalId collision after conversion, when its final GUID is known.
-fn reconcile_global_ids<'a>(index: &ModelIndex<'a>, compatible: bool, plan: &mut ModelPlan, ctx: &PlanCtx<'a>) {
-    let mut seen_local = HashSet::new();
-    for &id in &index.order {
-        if plan.skip.contains(&id) { continue; }
-        let Some(guid) = plan.local_guids.get(&id) else { continue };
-        let first_local = seen_local.insert(guid);
-        let Some(prior) = ctx.guid_to_final.get(guid) else { continue };
-        let ty = index.type_of.get(&id).map(String::as_str).unwrap_or("");
-        if !(compatible && prior.can_unify && units_compatible(prior.scale, ctx.primary_scale) && can_unify_converted_type(ty, ctx.schemas)) { continue; }
-        // A repeat whose content differs is re-stamped by the emit loop, and reported (#12648).
-        // Every local copy is compared, so the count matches the TypeScript writer's.
-        if !unifies_by_content(ty, &prior.source, &ctx.origin.record(index.line_bytes(id))) {
-            plan.kept_apart.insert(id);
-            continue;
-        }
-        // Only the first local copy unifies; the emit loop re-stamps the others.
-        if !first_local { continue; }
-        plan.shared_remap.insert(id, prior.final_id);
-        plan.skip.insert(id);
-    }
 }
 
 /// The GlobalId-mint salt for a model: its stable id, or its index when empty.

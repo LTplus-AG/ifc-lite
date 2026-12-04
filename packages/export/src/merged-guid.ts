@@ -120,6 +120,25 @@ export function unifiesByContent(typeUpper: string, earlier: RecordOrigin, later
   return (earlier.key ??= contentKeyOf(earlier)) === contentKeyOf(later);
 }
 
+/**
+ * What a later record repeating a GlobalId unifies onto (#12648): the first of
+ * `copies` (the record first written under it, then each copy re-stamped from
+ * it, in write order) that `mayUnify` allows and whose content matches;
+ * `'apart'` when one was allowed but none matched, so the record is re-stamped
+ * and reported; `undefined` when none was allowed. The emit pass
+ * ({@link MergedGuids.match}) and the drop planner decide through this. The
+ * Rust twin is `guid::match_copy`.
+ */
+export function matchCopy<R extends RecordOrigin>(copies: Iterable<R>, typeUpper: string, later: RecordOrigin, mayUnify: (record: R) => boolean): R | 'apart' | undefined {
+  let apart = false;
+  for (const copy of copies) {
+    if (!mayUnify(copy)) continue;
+    if (unifiesByContent(typeUpper, copy, later)) return copy;
+    apart = true;
+  }
+  return apart ? 'apart' : undefined;
+}
+
 /** How many GlobalIds the kept-apart warning names. */
 const NAMED_GUIDS = 3;
 
@@ -135,16 +154,28 @@ export interface GuidRecord extends GuidShapeSource, RecordOrigin {
  * records written with a new GlobalId because their content differs from that
  * record's (#12648), reported once as a merge warning. The warning names the
  * lowest GlobalIds rather than the first written, as the Rust twin
- * (`guid::KeptApart`) writes records in another order.
+ * (`guid::KeptApart`) writes records in another order. Each such copy is
+ * remembered under the GlobalId it repeats, so a later model carrying the same
+ * edit unifies onto it rather than being re-stamped again.
  */
 export class MergedGuids extends Map<string, GuidRecord> {
   private keptApart = 0;
   private readonly keptApartGuids = new Set<string>();
+  private readonly copies = new Map<string, string[]>();
 
-  /** A record repeating `guid` was kept apart by content and re-stamped. */
-  noteKeptApart(guid: string): void {
+  /** A record repeating `guid` was kept apart by content and re-stamped as `minted`. */
+  noteKeptApart(guid: string, minted: string): void {
     this.keptApart++;
     this.keptApartGuids.add(guid);
+    const copies = this.copies.get(guid);
+    if (copies === undefined) this.copies.set(guid, [minted]);
+    else copies.push(minted);
+  }
+
+  /** {@link matchCopy} over the record written under `guid` and every copy re-stamped from it. */
+  match(guid: string, typeUpper: string, later: RecordOrigin, mayUnify: (record: GuidRecord) => boolean): GuidRecord | 'apart' | undefined {
+    const copies = [guid, ...this.copies.get(guid) ?? []].map(g => this.get(g)).filter((r): r is GuidRecord => r !== undefined);
+    return matchCopy(copies, typeUpper, later, mayUnify);
   }
 
   warnings(): string[] {

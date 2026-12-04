@@ -191,19 +191,43 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     ]);
   });
 
+  it('unifies a third model onto the second model\'s matching re-stamped copy', async () => {
+    const edited = { wallName: 'Wall (edited)' };
+    const models = [await model('a', building('a')), await model('b', building('b', '$', edited)), await model('c', building('c', '$', edited))];
+    const { content, warnings } = await merge(models);
+    const walls = linesOf(content, 'IFCWALL');
+    expect(walls).toHaveLength(2);
+    expect(walls.filter(line => line.includes("'Wall (edited)'"))).toHaveLength(1);
+    expect(keptApart(warnings)).toEqual([
+      `1 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): ${WALL}`,
+    ]);
+  });
+
+  /** A project whose own site holds only an edited copy of the wall. */
+  const siteWithWall = (tag: string) => [
+    `#1=IFCPROJECT('${guid(`p${tag}`)}',$,'P',$,$,$,$,$,$);`,
+    `#2=IFCSITE('${guid(`site${tag}`)}',$,'Site ${tag}',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);`,
+    `#3=IFCRELAGGREGATES('${guid(`ra${tag}`)}',$,$,$,#1,(#2));`,
+    `#4=IFCWALL('${WALL}',$,'Wall (edited)',$,$,$,$,'W-1',.STANDARD.);`,
+    `#5=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid(`rc${tag}`)}',$,$,$,(#4),#2);`,
+  ];
+
+  it('the dropEmptyContainers planner unifies onto a re-stamped copy as the emit pass does', async () => {
+    // C's wall unifies onto B's re-stamped copy, which B's site already holds,
+    // so C's site holds nothing once merged and is dropped.
+    const models = [await model('a', building('a')), await model('b', siteWithWall('b')), await model('c', siteWithWall('c'))];
+    const { content } = await merge(models, { dropEmptyContainers: true, mergeSites: 'by-name' });
+    expect(content).toContain(guid('siteb'));
+    expect(content).not.toContain(guid('sitec'));
+    expect(linesOf(content, 'IFCWALL')).toHaveLength(2);
+  });
+
   it('the dropEmptyContainers planner reaches the same verdict as the emit pass', async () => {
     // B's own site holds only an edited copy of A's wall. The emit pass keeps
     // that wall apart and writes B's containment of it, so the planner must
     // not resolve the wall onto A's (whose containment would then make B's
     // edge redundant) and drop B's site as empty.
-    const siteB = [
-      `#1=IFCPROJECT('${guid('pb')}',$,'P',$,$,$,$,$,$);`,
-      `#2=IFCSITE('${guid('siteb')}',$,'Site B',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);`,
-      `#3=IFCRELAGGREGATES('${guid('rab')}',$,$,$,#1,(#2));`,
-      `#4=IFCWALL('${WALL}',$,'Wall (edited)',$,$,$,$,'W-1',.STANDARD.);`,
-      `#5=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('rcb')}',$,$,$,(#4),#2);`,
-    ];
-    const { content } = await merge([await model('a', building('a')), await model('b', siteB)], { dropEmptyContainers: true, mergeSites: 'by-name' });
+    const { content } = await merge([await model('a', building('a')), await model('b', siteWithWall('b'))], { dropEmptyContainers: true, mergeSites: 'by-name' });
     expect(content).toContain(guid('siteb'));
     const edited = linesOf(content, 'IFCWALL').find(line => line.includes("'Wall (edited)'"))!;
     const editedId = edited.slice(1, edited.indexOf('='));

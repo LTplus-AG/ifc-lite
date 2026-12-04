@@ -26,8 +26,11 @@
  * - a relationship: the claim pass itself may withhold it;
  * - an entity whose own GlobalId was already UNKNOWN.
  * The first copy a model writes keeps its GlobalId. Later copies are re-stamped.
- * A repeat whose content differs from the recorded copy is kept apart by the
- * emit pass, and decided here by the same `unifiesByContent` (#12648).
+ * A repeat unifies onto the first recorded copy whose content matches; one
+ * whose content matches none is kept apart and re-stamped by the emit pass,
+ * which then remembers that copy too. Both decide through the same
+ * `matchCopy` (#12648). The planner records such a copy only when it knows the
+ * emit pass made it.
  *
  * Containers are the one thing written or not by the plan being made. A
  * container unifies here only onto a container (and anything else only onto
@@ -37,10 +40,11 @@
  * along: the edges to them are withheld by the drop either way.
  */
 
-import { canUnifyByGlobalId, recordOrigin, unifiesByContent, type ModelOrigin, type RecordOrigin } from './merged-guid.js';
+import { canUnifyByGlobalId, matchCopy, recordOrigin, type ModelOrigin, type RecordOrigin } from './merged-guid.js';
 
 /** Where the emit pass will have recorded a GlobalId, or `null` when that is not knowable up front. */
 type GuidRecord = ({ finalId: number; scale: number; container: boolean } & RecordOrigin) | null;
+type KnownRecord = Exclude<GuidRecord, null>;
 
 /** One model as {@link PlannerGuids.plan} sees it, in merge order. */
 export interface PlannerGuidModel {
@@ -67,6 +71,8 @@ export interface PlannerGuidModel {
 /** The emit pass's GlobalId records, replayed conservatively across one merge. */
 export class PlannerGuids {
   private readonly records = new Map<string, GuidRecord>();
+  /** Copies the emit pass re-stamps from a GlobalId because their content differs (#12648), in write order. */
+  private readonly copies = new Map<string, KnownRecord[]>();
 
   constructor(
     private readonly isPrimaryUnit: (scale: number) => boolean,
@@ -81,18 +87,23 @@ export class PlannerGuids {
   plan(model: PlannerGuidModel): Map<number, number> {
     const unified = new Map<number, number>();
     const settled = new Set<number>();
+    const copies: [string, KnownRecord][] = [];
     for (const [id, guid] of model.guids) {
       if (model.unifiedEarlier(id) || !this.records.has(guid)) continue;
       const type = model.typeOf(id);
       // An earlier record exists: the emit pass unifies or re-stamps, and never records this GlobalId again.
       settled.add(id);
       const prior = this.records.get(guid)!;
-      const canUnify = !model.isFirst && model.compatible && prior !== null && this.isPrimaryUnit(prior.scale) && model.canUnify(type);
-      // `isContainer` is the droppable set the plan decides on; `unifiesByContent` lets IfcProject and every spatial element unify without a content check.
-      if (canUnify && prior.container === this.isContainer(type) && unifiesByContent(type, prior, recordOrigin(model.origin, id))) {
-        unified.set(id, prior.finalId);
+      if (model.isFirst || !model.compatible || prior === null || !model.canUnify(type)) continue;
+      const later = recordOrigin(model.origin, id);
+      const onto = matchCopy([prior, ...this.copies.get(guid) ?? []], type, later, copy => this.isPrimaryUnit(copy.scale));
+      // `isContainer` is the droppable set the plan decides on; `matchCopy` lets IfcProject and every spatial element unify without a content check.
+      if (onto !== undefined && onto !== 'apart' && onto.container === this.isContainer(type)) unified.set(id, onto.finalId);
+      else if (onto === 'apart' && model.isIncluded(id) && model.keepsGuids && canUnifyByGlobalId(type)) {
+        copies.push([guid, { finalId: id + model.offset, scale: model.effectiveScale, container: this.isContainer(type), ...later }]);
       }
     }
+    for (const [guid, copy] of copies) this.copies.set(guid, [...this.copies.get(guid) ?? [], copy]);
     const written = new Map<string, GuidRecord>();
     for (const [id, guid] of model.guids) {
       if (written.has(guid) || settled.has(id) || model.unifiedEarlier(id) || !model.isIncluded(id)) continue;

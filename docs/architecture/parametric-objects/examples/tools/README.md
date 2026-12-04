@@ -59,13 +59,18 @@ Lowering rejects, besides the expression rules: an id outside the id grammar, a 
 that is not Semantic Versioning 2.0.0, a URI member that is not an absolute `https` URI, an
 unknown member of an input, port, envelope, check, derived value, enum member, flex case or
 classification entry, an unknown input type, a derived value, interface output, or `lookup` or
-`property` column whose `type` is not a value type, a `step` of zero or below, a schedulable
+`property` column whose `type` is not a value type, a `step` of zero or below, a `default`, `range` bound or `step` that is not a literal of
+the input's type, a `range` that is not two bounds, a `range` or `step` on an input that is
+neither a quantity nor an integer, an angle whose `range` and `step` mix `deg` with another
+unit, a schedulable
 input without `uri`, an enum
 member id outside the id grammar, a port without `size` outside `CABLE`, an envelope other
 than a `block`, a field read from an input, derived value, table or enum, a `lookup` on a
 catalog or undeclared table, a `pow` exponent above 16, a document nested deeper than 600, and
 an `ifc` attribute outside a small per-class allowlist or a literal enumeration value that is
-not an enumeration name. The allowlist covers the example classes only. A flex case's
+not an enumeration name. The allowlist covers the example classes only. Lowering does
+not check that `ifc.type` reads no instance-scoped input or context, and it accepts a v1.0
+`repeat` over a shared `use` or an `element`, which the later-release previews use. A flex case's
 `error` takes `range`, `step` or `evaluation` (an error reaching a port or property), stand-ins
 for the M0 error codes.
 

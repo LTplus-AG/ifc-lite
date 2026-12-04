@@ -311,10 +311,12 @@ const direct = [
   ].every((d) => throws(() => lowered(d)))],
   ['a default, range or step literal of another type than its input, or deg mixed with rad, is a load error', () => [
     { type: 'length', step: 0.1 }, { type: 'length', default: 0.6 }, { type: 'length', step: { q: '1', u: 'mm', x: 1 } }, { type: 'length', step: { q: '5', u: 'deg' } }, { type: 'integer', step: { q: '1', u: 'mm' } },
-    { type: 'length', range: [0, { q: '1', u: 'm' }] },
+    { type: 'length', range: [0, { q: '1', u: 'm' }] }, { type: 'length', range: { q: '1', u: 'm' } }, { type: 'length', range: [{ q: '1', u: 'm' }] },
+    { type: 'boolean', default: 5 }, { type: 'string', default: 3 }, { type: 'boolean', default: true, range: [1, 2] }, { type: 'boolean', default: true, step: 1 },
+    { type: { enum: 'A' }, default: { enum: 'B', member: 'x' } }, { type: { enum: 'A' }, default: { enum: 'A', member: 'z' } },
     { type: 'angle', range: [{ q: '0', u: 'rad' }, { q: '2', u: 'rad' }], step: { q: '15', u: 'deg' } },
-  ].every((w) => throws(() => lower({ inputs: { w } })))
-    && !throws(() => lower({ inputs: { w: { type: 'length', range: [{ q: '0.4', u: 'm' }, { q: '900', u: 'mm' }], step: { q: '10', u: 'mm' } }, n: { type: 'integer', range: [1, 8], step: 1 } } }))],
+  ].every((w) => throws(() => lower({ enums: { A: ['x'], B: ['x'] }, inputs: { w } })))
+    && !throws(() => lower({ enums: { A: ['x'] }, inputs: { e: { type: { enum: 'A' }, default: { enum: 'A', member: 'x' } }, b: { type: 'boolean', default: false }, w: { type: 'length', range: [{ q: '0.4', u: 'm' }, { q: '900', u: 'mm' }], step: { q: '10', u: 'mm' } }, n: { type: 'integer', range: [1, 8], step: 1 } } }))],
   ['structural members of inputs and tables are checked; structural plain values pass', () => [
     { type: '= x' }, { type: 'length', optional: ref('b') }, { type: 'length', scope: '= s' }, { type: 'length', schedulable: ref('b') },
     { type: 'length', uri: '= u' }, { type: 'length', portCode: '= c' }, { type: 'length', displayUnit: ref('mm') },

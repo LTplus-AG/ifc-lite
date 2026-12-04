@@ -293,15 +293,20 @@ function loadChecks(d) {
       : isPlainObject(t) && ((Object.keys(t).join() === 'enum' && Object.hasOwn(enums, t.enum)) || Object.keys(t).join() === 'slot');
     if (!known) throw new Error(`inputs.${id}: unknown input type ${JSON.stringify(t)}`);
     if (Object.hasOwn(inp, 'step') && !(si(inp.step) > 0)) throw new Error(`inputs.${id}: step must be positive`);
-    // Default, range and step literals have the input's type; an angle's range and step all use
-    // `deg` or none does (the step rule has no exact decimal across the two).
-    const bounds = [...(Array.isArray(inp.range) ? inp.range : []), ...(Object.hasOwn(inp, 'step') ? [inp.step] : [])];
+    // Default, range and step literals have the input's type. Only quantity and integer inputs
+    // take a range (two bounds) or a step; an angle's range and step all use `deg` or none does.
     const dim = typeof t === 'string' ? VALUE_TYPES[t]?.dim : undefined;
-    for (const b of [...bounds, ...(inp.default === undefined || inp.default === null ? [] : [inp.default])]) {
-      const fits = dim
-        ? isTypedLiteral(b) && 'q' in b && jcs(quantity(b).dim) === jcs(dim)
-        : t !== 'integer' || Number.isSafeInteger(b);
-      if (!fits) throw new Error(`inputs.${id}: a default, range or step literal does not have the input's type`);
+    const stepped = !!dim || t === 'integer';
+    if (!stepped && (Object.hasOwn(inp, 'range') || Object.hasOwn(inp, 'step'))) throw new Error(`inputs.${id}: range and step need a quantity or integer input`);
+    if (Object.hasOwn(inp, 'range') && !(Array.isArray(inp.range) && inp.range.length === 2)) throw new Error(`inputs.${id}: range is a list of two bounds`);
+    const bounds = [...(inp.range || []), ...(Object.hasOwn(inp, 'step') ? [inp.step] : [])];
+    const fits = (b) => (dim ? isTypedLiteral(b) && 'q' in b && jcs(quantity(b).dim) === jcs(dim)
+      : t === 'integer' ? Number.isSafeInteger(b)
+        : t === 'boolean' || t === 'string' ? typeof b === t
+          : !isPlainObject(t) || !t.enum || (isTypedLiteral(b) && b.enum === t.enum && memberIds(enums[t.enum]).includes(b.member)));
+    const literals = { 'range[0]': inp.range?.[0], 'range[1]': inp.range?.[1], step: inp.step, default: inp.default ?? undefined };
+    for (const [member, b] of Object.entries(literals)) {
+      if (b !== undefined && !fits(b)) throw new Error(`inputs.${id}.${member} is not a literal of the input's type`);
     }
     if (new Set(bounds.map((b) => b?.u === 'deg')).size > 1) throw new Error(`inputs.${id}: range and step mix deg with another angle unit`);
     if (inp.schedulable && !Object.hasOwn(inp, 'uri')) throw new Error(`inputs.${id}: a schedulable input needs a uri`);

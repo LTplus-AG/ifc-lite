@@ -1,0 +1,136 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * RFC 8785 (JSON Canonicalization Scheme) serialisation.
+ *
+ * This is not `canonical.ts`, which applies NFC and layer-specific ordering.
+ * ifcx-param hashes are SHA-256 over these bytes, and a Rust implementation
+ * must produce the same bytes; both are gated on `tests/vectors/jcs/rfc8785.json`.
+ *
+ * Output follows RFC 8785 section 3.2: no whitespace, object members sorted by
+ * UTF-16 code units of the key, numbers as ECMAScript Number-to-String,
+ * strings with the minimal escape set of section 3.2.2.2.
+ */
+
+export type JcsErrorCode =
+  | 'non-finite-number'
+  | 'unsupported-type'
+  | 'non-plain-object'
+  | 'lone-surrogate'
+  | 'circular'
+  | 'too-deep';
+
+/** Thrown for any value that has no RFC 8785 serialisation. */
+export class JcsError extends Error {
+  readonly code: JcsErrorCode;
+  constructor(code: JcsErrorCode, message: string) {
+    super(message);
+    this.name = 'JcsError';
+    this.code = code;
+  }
+}
+
+const ESCAPES: Record<string, string> = {
+  '"': '\\"',
+  '\\': '\\\\',
+  '\b': '\\b',
+  '\t': '\\t',
+  '\n': '\\n',
+  '\f': '\\f',
+  '\r': '\\r',
+};
+
+function loneSurrogate(index: number): JcsError {
+  return new JcsError('lone-surrogate', `string has an unpaired surrogate at index ${index}`);
+}
+
+function serialiseString(s: string): string {
+  let out = '"';
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c >= 0xd800 && c <= 0xdbff) {
+      const next = s.charCodeAt(i + 1);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) throw loneSurrogate(i);
+      out += s[i] + s[i + 1];
+      i++;
+    } else if (c >= 0xdc00 && c <= 0xdfff) {
+      throw loneSurrogate(i);
+    } else if (c < 0x20 || c === 0x22 || c === 0x5c) {
+      out += ESCAPES[s[i]] ?? `\\u${c.toString(16).padStart(4, '0')}`;
+    } else {
+      out += s[i];
+    }
+  }
+  return `${out}"`;
+}
+
+function isPlainObject(v: object): boolean {
+  const proto = Object.getPrototypeOf(v);
+  return proto === Object.prototype || proto === null;
+}
+
+function serialise(value: unknown, path: Set<object>): string {
+  if (value === null) return 'null';
+  switch (typeof value) {
+    case 'boolean':
+      return value ? 'true' : 'false';
+    case 'string':
+      return serialiseString(value);
+    case 'number':
+      if (!Number.isFinite(value)) {
+        throw new JcsError('non-finite-number', `${value} has no JSON representation`);
+      }
+      // String(-0) is "0", as RFC 8785 requires.
+      return String(value);
+    case 'object':
+      break;
+    default:
+      throw new JcsError('unsupported-type', `${typeof value} cannot be canonicalised`);
+  }
+
+  const obj = value as object;
+  if (path.has(obj)) throw new JcsError('circular', 'circular reference');
+  path.add(obj);
+  try {
+    if (Array.isArray(obj)) {
+      const parts: string[] = [];
+      for (let i = 0; i < obj.length; i++) {
+        if (!(i in obj)) throw new JcsError('unsupported-type', `array hole at index ${i}`);
+        parts.push(serialise(obj[i], path));
+      }
+      if (Object.keys(obj).length !== obj.length) {
+        throw new JcsError('unsupported-type', 'array has non-index properties');
+      }
+      return `[${parts.join(',')}]`;
+    }
+    if (!isPlainObject(obj)) {
+      throw new JcsError('non-plain-object', 'only plain objects and arrays are supported');
+    }
+    if (Object.getOwnPropertySymbols(obj).length > 0) {
+      throw new JcsError('unsupported-type', 'object has symbol keys');
+    }
+    const record = obj as Record<string, unknown>;
+    // The default sort compares UTF-16 code units, which is what RFC 8785 specifies.
+    const keys = Object.keys(record).sort();
+    return `{${keys.map((k) => `${serialiseString(k)}:${serialise(record[k], path)}`).join(',')}}`;
+  } finally {
+    path.delete(obj);
+  }
+}
+
+/** The RFC 8785 canonical form of a JSON value, as a string. */
+export function jcsCanonicalString(value: unknown): string {
+  try {
+    return serialise(value, new Set());
+  } catch (e) {
+    if (e instanceof RangeError) throw new JcsError('too-deep', 'nesting exceeds the call stack');
+    throw e;
+  }
+}
+
+/** The RFC 8785 canonical form of a JSON value, as UTF-8 bytes. */
+export function jcsCanonicalBytes(value: unknown): Uint8Array {
+  return new TextEncoder().encode(jcsCanonicalString(value));
+}

@@ -148,6 +148,8 @@ export {
   // Paper sizes
   PAPER_SIZES,
 } from './styles.js';
+export { resolveDrawingPen } from './drawing-pen.js';
+export type { DrawingPen } from './drawing-pen.js';
 
 export type {
   HatchPatternType,

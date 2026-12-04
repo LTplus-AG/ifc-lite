@@ -20,6 +20,7 @@ import {
   renderFrame,
   renderTitleBlock,
   exportToDXF,
+  resolveDrawingPen,
   formatScaleFactorLabel,
   makeEntityKey, isPolygonCutLine, entityIdAttr, escapeXml, svgNum,
   type Drawing2D,
@@ -293,45 +294,15 @@ export function createDrawingExport({
         continue;
       }
 
-      // Set line style based on category
-      let strokeColor = '#000000';
-      let lineWidth = 0.25;
-      let dashArray = '';
-
-      switch (line.category) {
-        case 'cut': lineWidth = 0.5; break;
-        case 'projection':
-          lineWidth = 0.25;
-          strokeColor = '#000000';
-          break;
-        case 'hidden':
-          lineWidth = 0.18;
-          strokeColor = '#666666';
-          dashArray = '2 1';
-          break;
-        case 'silhouette':
-          lineWidth = 0.35;
-          strokeColor = '#000000';
-          break;
-        case 'crease':
-          lineWidth = 0.18;
-          strokeColor = '#000000';
-          break;
-        case 'boundary':
-          lineWidth = 0.25;
-          strokeColor = '#000000';
-          break;
-        case 'annotation':
-          lineWidth = 0.13;
-          strokeColor = '#000000';
-          break;
-      }
+      // Pen (width + dash, mm on paper) from the shared drawing-2d table (#12697)
+      const pen = resolveDrawingPen(line.category, line.visibility, line.ifcType);
+      let strokeColor = line.category === 'hidden' ? '#666666' : '#000000';
+      const lineWidth = pen.widthMm;
+      const dashArray = pen.dashMm.join(' ');
 
       // Hidden visibility overrides
       if (line.visibility === 'hidden') {
         strokeColor = '#888888';
-        dashArray = '2 1';
-        lineWidth *= 0.7;
       }
 
       // Convert line width from mm on paper to model units
@@ -554,24 +525,14 @@ export function createDrawingExport({
       if (start.x < lineMinX || start.x > lineMaxX || start.y < lineMinY || start.y > lineMaxY ||
         end.x < lineMinX || end.x > lineMaxX || end.y < lineMinY || end.y > lineMaxY) continue;
 
-      let strokeColor = '#000000';
-      let lineWidth = 0.25;
-      let dashArray = '';
-
-      switch (line.category) {
-        case 'cut': lineWidth = 0.5; break;
-        case 'projection': lineWidth = 0.25; break;
-        case 'hidden': lineWidth = 0.18; strokeColor = '#666666'; dashArray = '1 0.5'; break;
-        case 'silhouette': lineWidth = 0.35; break;
-        case 'crease': lineWidth = 0.18; break;
-        case 'boundary': lineWidth = 0.25; break;
-        case 'annotation': lineWidth = 0.13; break;
-      }
+      // Pen from the shared drawing-2d table (#12697); dash is mm on paper
+      const pen = resolveDrawingPen(line.category, line.visibility, line.ifcType);
+      let strokeColor = line.category === 'hidden' ? '#666666' : '#000000';
+      const lineWidth = pen.widthMm;
+      const dashArray = pen.dashMm.join(' ');
 
       if (line.visibility === 'hidden') {
         strokeColor = '#888888';
-        dashArray = '1 0.5';
-        lineWidth *= 0.7;
       }
 
       const paperStart = modelToPaper(start.x, start.y);
@@ -908,7 +869,7 @@ export function createDrawingExport({
 
           // Shared with the to-scale 3D-view PDF (#2042) so the two writers
           // cannot drift into two different line hierarchies.
-          const { lineWidthMm, dash } = pdfLineStyleFor(line.category, line.visibility);
+          const { lineWidthMm, dash } = pdfLineStyleFor(line.category, line.visibility, line.ifcType);
           doc.setLineWidth(lineWidthMm);
           doc.setLineDashPattern(dash, 0);
           doc.line(p0.x, p0.y, p1.x, p1.y);

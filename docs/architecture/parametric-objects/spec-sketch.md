@@ -134,7 +134,7 @@ error. A definition's members, `interface`'s included, are those of the layer ta
 | Envelope ([Envelopes](#envelopes)) | 1.0 | `x`, `y`, `z`, `when`, `at` | `kind`, `op`, `id` | `label`, `description` |
 | Anchor | 1.0 | `point` | | `label` |
 | `properties`, `ifc.type`, `ifc.occurrence`, `element` op `ifc` | 1.0 | each value, or a property's `expr` | the keys, a property's `displayUnit` | `label`, `description` in `ifc` |
-| Document | 1.0 | | identity members | `flex`, `migrations`, `label`, `description` |
+| Document | 1.0 | | a package's `for` | `flex`, `migrations`, `label`, `description`, identity members |
 | Enum member | 1.0 | | | `id`, `code`, `label` |
 | Flex case ([Flex cases](#flex-cases)) | 1.0 | | | `values`, `expect`, `context`, which binds `handedness`, or a declared context (1.1) |
 | Context declaration ([Context](#context)) | 1.1 | | every member: `from` (`parent`), `kind` (`viewCut`; `level` (1.2), `joins` (1.2)), `class`, `required`, `provides`, `max` (1.2) | |

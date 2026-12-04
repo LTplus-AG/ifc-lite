@@ -18,16 +18,22 @@ function recorder(): { ctx: CanvasRenderingContext2D; calls: string[] } {
 }
 const ring = [0, 0, 4, 0, 4, 4, 0, 4];
 const fill = (over: Partial<AnnotationFill2D>): AnnotationFill2D => ({
-  points: new Float32Array(ring), holesOffsets: new Uint32Array(), color: [0.2, 0.4, 0.8, 1], ownerId: 1, ...over,
+  points: new Float32Array(ring), holesOffsets: new Uint32Array(), color: [0.2, 0.4, 0.8, 1], styleKind: 'solid', ownerId: 1, ...over,
 });
 const id = (x: number, y: number) => ({ x, y });
 
 describe('paintAnnotationFills', () => {
   it('an unstyled fill is stroked, never filled', () => {
     const { ctx, calls } = recorder();
-    paintAnnotationFills(ctx, [fill({ color: [0, 0, 0, 1] })], id, 1);
+    paintAnnotationFills(ctx, [fill({ styleKind: 'none', color: [0, 0, 0, 1] })], id, 1);
     assert.ok(calls.includes('stroke'));
     assert.ok(!calls.some((c) => c.startsWith('fill(')));
+  });
+
+  it('a deliberate solid black is filled, not outlined', () => {
+    const { ctx, calls } = recorder();
+    paintAnnotationFills(ctx, [fill({ color: [0, 0, 0, 1] })], id, 1);
+    assert.ok(calls.includes('fill(evenodd)'));
   });
 
   it('a coloured fill is filled with the even-odd rule, holes included in the path', () => {
@@ -39,7 +45,7 @@ describe('paintAnnotationFills', () => {
 
   it('a hatched fill is clipped to the region and drawn as parallel strokes', () => {
     const { ctx, calls } = recorder();
-    paintAnnotationFills(ctx, [fill({ hatching: { spacing: 0.5, angle: 0, angleSecondary: null, lineWidth: 0 } })], (x, y) => ({ x: x * 20, y: y * 20 }), 1);
+    paintAnnotationFills(ctx, [fill({ styleKind: 'hatch', hatching: { spacing: 0.5, angle: 0, angleSecondary: null, lineWidth: 0 } })], (x, y) => ({ x: x * 20, y: y * 20 }), 1);
     assert.ok(calls.includes('clip(evenodd)'));
     assert.ok(!calls.some((c) => c.startsWith('fill(')));
     // 4 m at 10 px per line spacing: the lines run across the region, one moveTo each.

@@ -17,25 +17,31 @@ import type { AnnotationFill2D } from '@/lib/overlay-parse/symbolic-shapes';
 const hex = (v: number): string => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, '0');
 
 /**
- * How a fill is painted.
+ * How a fill is painted: exactly what the extraction says the IFC authored.
  *
- * Hatching wins over colour: the style says lines and the colour is theirs.
- * Without hatching the colour is a solid. An opaque pure black is what the
- * extraction hands over when the fill has NO style at all (it cannot tell that
- * from a black one), and an area without a style must not blot out the
- * storey: it is drawn as its outline only. An explicit black solid is lost to
- * that, which is the cheaper error against a black slab over every unstyled
- * Bonsai fill area.
+ * - `hatch`: parallel lines in the fill's colour. The wire angle is radians
+ *   from +X towards +Y of the plan frame the ring is in; the drawing style
+ *   takes degrees in the same frame.
+ * - `solid`: the authored flat colour, deliberate pure black included.
+ * - `none`: no usable `IfcFillAreaStyle`, so the outline only; an unstyled
+ *   area must not blot out the storey. (The colour it carries is a default.)
  */
-export function annotationFillStyle(fill: Pick<AnnotationFill2D, 'color' | 'hatching'>): AnnotationFillStyle {
+export function annotationFillStyle(
+  fill: Pick<AnnotationFill2D, 'color' | 'hatching' | 'styleKind'>,
+): AnnotationFillStyle {
   const [r, g, b, a] = fill.color;
   const color = `#${hex(r)}${hex(g)}${hex(b)}`;
   const h = fill.hatching;
-  if (h && h.spacing > 0 && Number.isFinite(h.spacing) && Number.isFinite(h.angle)) {
-    return { kind: 'hatch', color, angle: h.angle, spacing: h.spacing, lineWidth: h.lineWidth > 0 ? h.lineWidth : undefined };
+  if (fill.styleKind === 'hatch' && h && h.spacing > 0 && Number.isFinite(h.spacing) && Number.isFinite(h.angle)) {
+    return {
+      kind: 'hatch',
+      color,
+      angle: (h.angle * 180) / Math.PI,
+      spacing: h.spacing,
+      lineWidth: h.lineWidth > 0 ? h.lineWidth : undefined,
+    };
   }
-  if (r === 0 && g === 0 && b === 0 && a === 1) return { kind: 'none' };
-  if (!(a > 0)) return { kind: 'none' };
+  if (fill.styleKind !== 'solid' || !(a > 0)) return { kind: 'none' };
   return a < 1 ? { kind: 'solid', color, opacity: a } : { kind: 'solid', color };
 }
 

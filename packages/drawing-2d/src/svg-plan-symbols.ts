@@ -6,6 +6,7 @@ import type { PlanSymbol } from './symbols/opening-symbols.js';
 import { transformPoint, type Transform2D } from './svg-transform.js';
 import { entityIdAttr, escapeXml, svgNum } from './xml-escape.js';
 import { getLineStyle } from './styles.js';
+export { createAnnotationFillLayer } from './svg-annotation-fill.js';
 
 /** The door and window symbol layer of a plan, empty when it has none (#10932). */
 export function createPlanSymbolLayer(symbols: readonly PlanSymbol[], transform: Transform2D): string {

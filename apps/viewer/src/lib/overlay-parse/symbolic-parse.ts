@@ -318,6 +318,7 @@ export function buildParseResult(
         flat.fillColor[i * 4 + 2],
         flat.fillColor[i * 4 + 3],
       ],
+      styleKind: (flat.fillFlags[i] & 1) !== 0 ? 'hatch' : (flat.fillFlags[i] & 2) !== 0 ? 'solid' : 'none',
       ownerId: expressId,
       hatching: (flat.fillFlags[i] & 1) !== 0
         ? {

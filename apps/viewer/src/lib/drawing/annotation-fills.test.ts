@@ -10,7 +10,7 @@ import { annotationFillStyle, annotationFillsToDrawing, withAnnotationFills } fr
 
 const ring = (x: number, y: number, s: number) => [x, y, x + s, y, x + s, y + s, x, y + s];
 const fill = (over: Partial<AnnotationFill2D> = {}): AnnotationFill2D => ({
-  points: new Float32Array(ring(0, 0, 4)), holesOffsets: new Uint32Array(), color: [0.2, 0.4, 0.8, 1], ownerId: 48, ...over,
+  points: new Float32Array(ring(0, 0, 4)), holesOffsets: new Uint32Array(), color: [0.2, 0.4, 0.8, 1], styleKind: 'solid', ownerId: 48, ...over,
 });
 
 describe('annotationFillStyle', () => {
@@ -18,25 +18,29 @@ describe('annotationFillStyle', () => {
     assert.deepEqual(annotationFillStyle(fill()), { kind: 'solid', color: '#3366cc' });
   });
 
-  it('an unstyled fill (the extraction default, opaque black) is the outline only, not a black slab', () => {
-    assert.deepEqual(annotationFillStyle(fill({ color: [0, 0, 0, 1] })), { kind: 'none' });
+  it('an unstyled fill is the outline only, whatever default colour it carries', () => {
+    assert.deepEqual(annotationFillStyle(fill({ styleKind: 'none', color: [0, 0, 0, 1] })), { kind: 'none' });
+    assert.deepEqual(annotationFillStyle(fill({ styleKind: 'none' })), { kind: 'none' });
+  });
+
+  it('a deliberate solid black is a black solid, the very case the old guess lost', () => {
+    assert.deepEqual(annotationFillStyle(fill({ styleKind: 'solid', color: [0, 0, 0, 1] })), { kind: 'solid', color: '#000000' });
+  });
+
+  it('a fully transparent solid draws nothing; a translucent one keeps its opacity', () => {
     assert.deepEqual(annotationFillStyle(fill({ color: [0.2, 0.4, 0.8, 0] })), { kind: 'none' });
+    assert.deepEqual(annotationFillStyle(fill({ color: [0, 0, 0, 0.5] })), { kind: 'solid', color: '#000000', opacity: 0.5 });
   });
 
-  it('a near-black or translucent black colour is still a solid', () => {
-    assert.equal(annotationFillStyle(fill({ color: [0, 0, 0, 0.5] })).kind, 'solid');
-    assert.equal(annotationFillStyle(fill({ color: [0.1, 0, 0, 1] })).kind, 'solid');
-  });
-
-  it('hatching wins over colour, and black is a fine colour for its lines', () => {
+  it('a hatch carries its angle (radians on the wire, degrees in the style) and spacing; black lines are fine', () => {
     assert.deepEqual(
-      annotationFillStyle(fill({ color: [0, 0, 0, 1], hatching: { spacing: 0.5, angle: 45, angleSecondary: null, lineWidth: 0 } })),
+      annotationFillStyle(fill({ styleKind: 'hatch', color: [0, 0, 0, 1], hatching: { spacing: 0.5, angle: Math.PI / 4, angleSecondary: null, lineWidth: 0 } })),
       { kind: 'hatch', color: '#000000', angle: 45, spacing: 0.5, lineWidth: undefined },
     );
   });
 
-  it('a hatch without a usable spacing falls back to the colour rule', () => {
-    assert.equal(annotationFillStyle(fill({ hatching: { spacing: 0, angle: 0, angleSecondary: null, lineWidth: 0 } })).kind, 'solid');
+  it('a hatch without a usable spacing is the outline only, not an invented solid', () => {
+    assert.equal(annotationFillStyle(fill({ styleKind: 'hatch', hatching: { spacing: 0, angle: 0, angleSecondary: null, lineWidth: 0 } })).kind, 'none');
   });
 });
 

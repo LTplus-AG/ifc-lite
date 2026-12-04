@@ -265,7 +265,7 @@ export function collectFlatSymbolic(
       fillOwner.push(fill.expressId);
       fillGeometryItem.push(fill.geometryItemId ?? 0);
       fillWorldY.push(fill.worldY);
-      fillFlags.push(fill.hasHatching ? 1 : 0);
+      fillFlags.push((fill.hasHatching ? 1 : 0) | (fill.hasSolid ? 2 : 0));
       fillType.push(intern(typeNames, typeIndex, ifcType));
     } finally {
       fill.free();

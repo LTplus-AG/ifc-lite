@@ -33,8 +33,7 @@ import {
   transformPoint,
   type Transform2D,
 } from './svg-transform.js';
-import { createPlanSymbolLayer } from './svg-plan-symbols.js';
-import { createAnnotationFillLayer } from './svg-annotation-fill.js';
+import { createPlanSymbolLayer, createAnnotationFillLayer } from './svg-plan-symbols.js';
 import { applyDxfPlacement } from './dxf/convert.js';
 import { dxfTextLineOffset } from './dxf/text-layout.js';
 import { DEFAULT_DXF_PLACEMENT, type DxfPlacement, type DxfUnderlay } from './dxf/types.js';
@@ -125,8 +124,7 @@ export class SVGExporter {
     const transform = computeTransform(drawing.bounds, paperSize, scale, padding, sheetFlipsY(drawing.config.plane), sheetFlipsX(drawing.config.plane));
 
     // Build SVG
-    let svg = this.createHeader(paperSize, backgroundColor);
-    svg += this.createDefs(drawing, scale.factor);
+    let svg = this.createHeader(paperSize, backgroundColor) + this.createDefs(drawing, scale.factor);
 
     // Layer: DXF reference underlays (bottom-most, issue #1782)
     for (const underlayOptions of underlays) {
@@ -137,9 +135,7 @@ export class SVGExporter {
     if (showHatching && drawing.cutPolygons.length > 0) {
       svg += this.createHatchingLayer(drawing.cutPolygons, transform, scale.factor);
     }
-
-    // Layer: authored IfcAnnotationFillArea regions, under the linework
-    svg += createAnnotationFillLayer(drawing.annotationFills ?? [], (p) => transformPoint(p, transform), 0.18);
+    svg += createAnnotationFillLayer(drawing.annotationFills ?? [], (p) => transformPoint(p, transform), 0.18); // authored fills, under the linework
 
     // Layer: Hidden lines
     if (showHiddenLines) {

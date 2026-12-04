@@ -7,8 +7,9 @@
  *
  * `IfcFeatureElement` descendants — openings, voids, earthworks cuts,
  * projection/surface features — are boolean subtraction/addition operands, NOT
- * building structure. They must never participate in the construction
- * projection: their void cross-sections would draw spurious rectangles inside
+ * building structure. They never participate in the cut, the occlusion pass
+ * (`DrawingSession`, #12561) or the construction projection: their void
+ * cross-sections would draw spurious rectangles inside
  * walls and clutter the plan.
  *
  * The Rust profile extractor (`rust/geometry/src/profile_extractor.rs`) already

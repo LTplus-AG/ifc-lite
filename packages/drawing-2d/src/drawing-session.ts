@@ -35,6 +35,7 @@ import type { GPUSectionCutter } from './gpu-section-cutter.js';
 import { clipMeshToProjectionWindow } from './projection-clip.js';
 import { ProjectionCollector, type ProjectionCollectorOptions } from './projection-collector.js';
 import { boundsEmpty, boundsExtendLine } from './math.js';
+import { isFeatureElementType } from './feature-elements.js';
 
 export interface DrawingSessionOptions extends ProjectionCollectorOptions {
   useGPU: boolean;
@@ -55,6 +56,16 @@ export interface DrawingOcclusionNeeds {
 }
 
 type Phase = 'geometry' | 'occlusion' | 'done' | 'cancelled';
+
+/**
+ * The meshes a drawing may cut or occlude with. Feature elements (openings,
+ * voids) are boolean operands, not building structure: the viewer hides them
+ * through its visibility gate, which a headless caller never runs, and the
+ * projection stage already drops them, so the cut stage must too (#12561).
+ */
+function withoutFeatureElements(meshes: readonly MeshData[]): readonly MeshData[] {
+  return meshes.some((mesh) => isFeatureElementType(mesh.ifcType)) ? meshes.filter((mesh) => !isFeatureElementType(mesh.ifcType)) : meshes;
+}
 
 /** Bounds over lines and raw cut segments. */
 export function drawingBounds(lines: readonly DrawingLine[], segments: readonly CutSegment[] = []): Bounds2D {
@@ -110,8 +121,9 @@ export class DrawingSession {
   }
 
   /** Cut and project one batch; keeps no reference to it. */
-  async addGeometry(meshes: readonly MeshData[]): Promise<void> {
+  async addGeometry(allMeshes: readonly MeshData[]): Promise<void> {
     this.enter('geometry');
+    const meshes = withoutFeatureElements(allMeshes);
     if (this.gpuCutter) {
       const segments = await this.gpuCutter.cutMeshes([...meshes], this.config.plane);
       this.enter('geometry'); // cancelled, finished or aborted during the GPU cut: keep nothing of it
@@ -152,8 +164,9 @@ export class DrawingSession {
   }
 
   /** Feed one batch of the occlusion phase (see {@link DrawingOcclusionNeeds}). */
-  addOcclusion(meshes: readonly MeshData[]): void {
+  addOcclusion(allMeshes: readonly MeshData[]): void {
     this.enter('occlusion');
+    const meshes = withoutFeatureElements(allMeshes);
     const { config, occluderDepth } = this;
     this.occluded = true;
     for (const mesh of meshes) this.unfed.delete(makeEntityKey(mesh.modelIndex || 0, mesh.expressId));

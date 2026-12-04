@@ -43,7 +43,7 @@ error codes; limits, their precedence and test vectors remain open.
   per-file limit depends on evaluation order, which is not fixed, so those limits are tested
   at file level only ([Annex C](../spec-sketch.md#annex-c-open-items) item 64).
 * **Watchdogs** cover peak memory, kernel work and wall time. They are implementation
-  limits: a watchdog that fires leaves the instance **pending**, never failed, and is not
+  limits: a per-instance watchdog that fires leaves the instance **pending**, never failed, and is not
   conformance-tested. The per-file wall time stops evaluation like a per-file limit.
 
 All numbers are placeholders. Expression and structure limits will be calibrated on real

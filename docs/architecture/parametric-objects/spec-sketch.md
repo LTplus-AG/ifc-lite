@@ -1081,7 +1081,7 @@ other deterministic limit but a per-file limit an evaluation error. Peak memory,
 wall time are implementation watchdogs: exceeding a per-instance one leaves the instance
 [pending](#instance-status), and they are not conformance-tested
 ([ADR 0017](adr/0017-resource-limits.md)). The wall time in a Per file row is a watchdog, not a
-per-file limit, but stops the evaluator the same way. When a per-file limit or the per-file wall
+per-file limit. When a per-file limit or the per-file wall
 time is reached the evaluator stops: instances already evaluated keep their results, the remaining
 instances are not evaluated, keep their stored geometry and are [pending](#instance-status), and
 the evaluator reports a diagnostic. The instance being evaluated when it stops is pending like the

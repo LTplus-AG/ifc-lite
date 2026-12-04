@@ -72,9 +72,10 @@ export function ClashHostRules({ run }: { run: () => Promise<void> }) {
                     ? t('clashPanel.hostRules.sides', { a: sideText(rule.a), b: sideText(rule.b) })
                     : t('clashPanel.hostRules.self', { a: sideText(rule.a) })}
                   {' · '}
-                  {rule.clearance !== null
-                    ? t('clashPanel.hostRules.clearance', { mm: mm(rule.clearance) })
-                    : t('clashPanel.hostRules.tolerance', { mm: mm(rule.tolerance) })}
+                  {rule.clearance !== null && t('clashPanel.hostRules.clearance', { mm: mm(rule.clearance) })}
+                  {/* A clearance rule's touch band is shown too when it has one, so the rule reads as it runs. */}
+                  {rule.clearance !== null && rule.tolerance > 0 && ' · '}
+                  {(rule.clearance === null || rule.tolerance > 0) && t('clashPanel.hostRules.tolerance', { mm: mm(rule.tolerance) })}
                 </>
               }
             />

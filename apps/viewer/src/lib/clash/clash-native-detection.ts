@@ -25,6 +25,7 @@ import { captureModelTagInputs, rememberModelTagInputs, type ClashModelTagInputs
 import { allElementsRule, rememberRunRequest, type ClashRunRequest } from '@/lib/clash/run-request';
 import { hostClashRulesToEngine, hostRuleMemberships } from '@/lib/clash/host-rules';
 import { posthog } from '@/lib/analytics';
+import { hasRetainedShapeOnlyModel } from '@/store/retainedGeometry';
 import { notifyClashRunComplete, type ClashRunHostContext } from '@/lib/clash/host-run-publish';
 import { errorCaptureProps } from '@/lib/load-errors';
 import { nextFrameOrTimeout } from '@/utils/frameWait';
@@ -34,6 +35,7 @@ const CLASH_NO_GEOMETRY = 'No model geometry is loaded. Load an IFC model first.
 const CLASH_ALL_RULES_DISABLED = 'All rules are disabled — enable at least one in Clash settings (⚙).';
 const CLASH_RULE_GONE = 'That rule no longer exists — pick a rule to run, or restore it in Clash settings (⚙).';
 const CLASH_NO_HOST_RULES = 'No project rule is selected — select at least one to run.';
+const CLASH_SHAPE_ONLY = 'A model\'s retained geometry is incomplete or shape-only. Reload it with the exact kernel to run clash detection.';
 interface RunRefs {
   runEpochRef: { current: number };
   runAbortRef: { current: AbortController | null };
@@ -242,5 +244,22 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
       }
     }
   };
-  return { run, runAll, runMatrix, runHostRules, runPreset, runDuplicates };
+  /**
+   * Every runner refuses on a shape-only model, so a re-run (the stale-result banner, the header action, an
+   * agent tool) is held to the same rule as the panel's disabled run buttons.
+   */
+  const unlessShapeOnly = <A extends unknown[]>(runner: (...args: A) => Promise<void>) => (...args: A): Promise<void> => {
+    const state = useViewerStore.getState();
+    if (!hasRetainedShapeOnlyModel(state.models)) return runner(...args);
+    state.setClashError(CLASH_SHAPE_ONLY, 'unavailable');
+    return Promise.resolve();
+  };
+  return {
+    run: unlessShapeOnly(run),
+    runAll: unlessShapeOnly(runAll),
+    runMatrix: unlessShapeOnly(runMatrix),
+    runHostRules: unlessShapeOnly(runHostRules),
+    runPreset: unlessShapeOnly(runPreset),
+    runDuplicates: unlessShapeOnly(runDuplicates),
+  };
 }

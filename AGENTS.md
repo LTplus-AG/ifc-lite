@@ -53,8 +53,11 @@ tests may import only what main has, or the revert stops them loading. Reach a
 new module through entry points main has (a CLI, an export); for a pure new
 module, run `check-test-revert-oracle.mjs` with a surgical `--mutation <patch>`.
 
-**Push when ready.** Pushes run CI; verify first (local/fleet). Merge: label `mergify-trial`;
-open threads or a red `PR viewer selection` hold it. Never unlabel, no admin merge.
+**Push when ready.** Pushes run CI; verify first (local/fleet). Merge: label `queue` (`queue:hold` holds, `queue:hotfix` is priority); read the
+`Queue` check on the PR, not Mergify comments, and `/queue status` for a snapshot. Open threads or a red
+`PR viewer selection` hold it; `.github/workflows/**` PRs wait for Louis. There is no merge/force/skip
+verb: only the queue bot merges, only tested trees. Never unlabel, no admin merge. `grok-bot:halt` or
+`GROK_BOT_KILL_SWITCH` stops Grok Bot automation.
 
 ## IFC schema fidelity
 - User-facing APIs/exports/scripts use exact IFC EXPRESS names: PascalCase attributes (`GlobalId`, `Name`, `ObjectType`), full relationship names (`IfcRelAggregates`, not `Aggregates`). Never invent aliases.

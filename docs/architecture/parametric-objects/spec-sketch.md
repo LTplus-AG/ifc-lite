@@ -1100,10 +1100,10 @@ arguments, and an error that reaches only an envelope the effective profile leav
    branches.
 7. **Mesh** in a cancellable worker, under the [segment-count rule](#tessellation) and the
    [mesh rules](#meshes). Before kernel work on any representation, a supplied mesh in a
-   `difference` operand of the records step 6 produced, such as one reached through a `use` step 6
-   expands, is an evaluation error ([union only](#supplied-meshes); its order against a limit is
-   [Annex C](#annex-c-open-items) item 64). A boolean the kernel rejects is an evaluation error; with no
-   boolean mesh rule yet, two kernels can disagree on it ([Annex C](#annex-c-open-items) item 57).
+   `difference` operand of a step 6 record is an evaluation error ([union only](#supplied-meshes);
+   order against a limit: [Annex C](#annex-c-open-items) item 64). A boolean the kernel rejects is
+   an evaluation error; with no boolean mesh rule yet, two kernels can disagree on it
+   ([Annex C](#annex-c-open-items) item 57).
 8. **Cut** hosts (1.1; [Hosts and cutting](#hosts-and-cutting)).
 9. **Emit** atomically: baked nodes, derived record, properties, `ifcxparam::ifc` and
    generated children, for the top-level instance and all its generated children or for none.
@@ -1669,7 +1669,7 @@ Each item names the section it belongs to.
 61. Whether `sourceHash` `context` holds the contexts and fields evaluation reads, or every one an expression names, untaken branches included ([Hashes](#hashes)).
 62. Void overshoot: [ADR 0004](adr/0004-numeric-determinism.md) and [ADR 0013](adr/0013-conformance-and-second-implementation.md) propose that from v1.1 a void overshoots its host by at least 1 mm per face that would otherwise be coplanar with a host face; the rule and its consequence are not in this sketch ([Hosts and cutting](#hosts-and-cutting)).
 63. Whether `ifc.type` may read an instance-scoped input through a datum; the rule names only direct reads and reads through derived values ([Properties and IFC attributes](#properties-and-ifc-attributes), [Datums](#datums)).
-64. Instance evaluation order is not fixed, so which instances are pending after a per-file limit is not fixed either; whether generated children count towards the per-file instance limit; what a flex case interrupted by a per-file limit reports; and whether the step 7 supplied-mesh scan must finish before a memory or wall-time watchdog or a per-file limit can stop step 6 and leave the instance pending ([Resource limits](#resource-limits), [Flex cases](#flex-cases), [Steps](#steps), [Supplied meshes](#supplied-meshes)).
+64. Instance evaluation order is not fixed, so which instances are pending after a per-file limit is not fixed either; whether generated children count towards the per-file instance limit; what a flex case interrupted by a per-file limit reports; and whether the step 7 supplied-mesh scan must finish before a memory, wall-time or per-file limit can stop step 6 and leave the instance pending ([Resource limits](#resource-limits), [Flex cases](#flex-cases), [Steps](#steps), [Supplied meshes](#supplied-meshes)).
 65. Value types for a dimensionless number and for the dimensions the unit table offers beyond the declarable types (`Pa`, `bar`, `s`, `l/s`), and a typed literal for a dimensionless value; today none can be declared or written in `expect.derived` ([Values, types and units](#values-types-and-units), [Units](#units)).
 66. The `<parent path>` text form and the order of op ids and keys in the identity preimage when repeats and non-shared uses nest more than one level; the example tools handle one level only ([Generated identity](#generated-identity)).
 67. Whether a hollow profile's `wall` of zero or below is an evaluation error; only its upper bound is stated ([Ops](#ops)).

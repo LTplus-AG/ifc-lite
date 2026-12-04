@@ -9938,6 +9938,7 @@
     "detectFormat: function",
     "detectSchemaVersion: function",
     "deterministicGlobalId: function",
+    "ePSetDeclaration: function",
     "effectiveMetadataRecord: function",
     "effectiveRelationshipEdges: function",
     "effectiveSpatialMemberIds: function",

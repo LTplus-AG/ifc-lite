@@ -240,9 +240,32 @@ export class WindowSymbolGenerator {
         }
         break;
 
+      case 'TRIPLE_PANEL_LEFT':
+      case 'TRIPLE_PANEL_RIGHT': {
+        // One full-height vertical panel at the left (or right) edge beside two stacked
+        // panels. The stacked panels' horizontal divider is not visible in a plan cut; the
+        // full-height vertical divider between the two groups is, at every cut height.
+        // The spec figures show the single panel at about one third of the width; no panel
+        // widths reach the symbol, so use exactly one third.
+        const offset = (partitioning === 'TRIPLE_PANEL_LEFT' ? -1 : 1) * (width / 2 - width / 3);
+        lines.push({
+          start: {
+            x: center.x + wallDirection.x * offset + perpDirection.x * halfThickness,
+            y: center.y + wallDirection.y * offset + perpDirection.y * halfThickness,
+          },
+          end: {
+            x: center.x + wallDirection.x * offset - perpDirection.x * halfThickness,
+            y: center.y + wallDirection.y * offset - perpDirection.y * halfThickness,
+          },
+        });
+        break;
+      }
+
       case 'TRIPLE_PANEL_BOTTOM':
       case 'TRIPLE_PANEL_TOP':
-        // One horizontal mullion and one vertical in lower/upper section
+        // Two vertical panels beside each other plus one horizontal panel at the bottom/top
+        // edge; the centre divider separates the two vertical panels. It is drawn at every
+        // cut height (the symbol does not know the cut height relative to the horizontal panel).
         lines.push({
           start: {
             x: center.x + perpDirection.x * halfThickness,

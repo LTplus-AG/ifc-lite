@@ -245,6 +245,9 @@ describe('model_convert', () => {
     expectMatchesOutputSchema('model_convert', res.structuredContent);
     expect(res.structuredContent.lossReport).toEqual([]);
     expect(res.structuredContent.converted).toEqual([{ type: 'IFCINDEXEDPOLYCURVE', targetType: 'IFCPOLYLINE', kind: 'renamed', count: 1, droppedAttributes: [] }]);
+    const written = await readFile(join(tmp, 'curve-x3.ifc'), 'utf-8'); // the report describes this payload
+    expect(written).toMatch(/^#91=\s*IFCPOLYLINE\(\(#\d+,#\d+\)\);$/m);
+    expect(written).not.toMatch(/IFCINDEXEDPOLYCURVE|IFCCARTESIANPOINTLIST2D/);
   });
 });
 

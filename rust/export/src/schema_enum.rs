@@ -223,13 +223,16 @@ pub(crate) struct ConversionChecks {
     pub(crate) materials: crate::schema_material_referent::MaterialReferents,
     /// The IfcRelSpaceBoundary records an IFC2X3 upgrade leaves out for want of their element.
     pub(crate) boundaries: crate::schema_space_boundary::SpaceBoundaryElements,
+    /// Tessellated face sets written as faceted breps or surface models for IFC2X3 (#12565).
+    pub(crate) tessellation: crate::schema_tessellation::Tessellation,
     pub(crate) typed_properties: crate::schema_typed_properties::TypedPropertyUpgrade,
     /// `convert_record`'s per-type decisions, resolved once per distinct type.
     pub(crate) plans: crate::schema_plan::PlanCache,
     pub(crate) merged: bool,
     /// Non-`$` source values the converted record has no slot for (#7683):
     /// a trimmed tail, an alignment proxy's attributes past IfcProduct's, and
-    /// by-name remap sources with no same-named target attribute.
+    /// by-name remap sources with no same-named target attribute, and the
+    /// face set Normals and point list TagLists tessellation drops (#12565).
     pub(crate) attribute_values_dropped: usize,
     upgrade_omissions: Vec<String>,
 }
@@ -248,6 +251,7 @@ impl ConversionChecks {
             forms: Default::default(),
             materials,
             boundaries: Default::default(),
+            tessellation: Default::default(),
             upgrade_omissions: Vec::new(),
             typed_properties: Default::default(),
             plans: Default::default(),
@@ -267,6 +271,8 @@ impl ConversionChecks {
             checks.structural.defer_varying = from == "IFC2X3" && to == "IFC4";
             return checks;
         }
+        checks.tessellation = crate::schema_tessellation::Tessellation::scan(content, from, to, kept, &mut *allocate);
+        checks.attribute_values_dropped += checks.tessellation.values_dropped();
         checks.documents = crate::schema_document_links::DocumentLinks::scan(content, from, to, kept);
         match (from, to) {
             ("IFC2X3", "IFC4") => {
@@ -313,6 +319,7 @@ impl ConversionChecks {
     ) -> std::io::Result<(isize, usize)> {
         use std::io::Write as _;
         let mut added = self.structural.added();
+        added.extend(self.tessellation.added());
         added.extend(self.structural.values.added());
         added.extend(self.structural.axes.added());
         let count = added.len() as isize;
@@ -368,6 +375,7 @@ impl ConversionChecks {
     pub(crate) fn warnings(&self) -> Vec<String> {
         let mut out = self.ifc4_slots.warnings();
         out.extend(self.enums.warnings());
+        out.extend(self.tessellation.warnings());
         out.extend(self.documents.warnings());
         out.extend(self.forms.warnings());
         out.extend(self.materials.warnings());

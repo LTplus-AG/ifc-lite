@@ -8,7 +8,7 @@ use ifc_lite_geometry::{
     Mesh,
 };
 
-use crate::door_topology::opening_portal;
+use crate::door_topology::plan_fit;
 
 const MIN_RUN_BINS: usize = 10;
 const MAX_RUN_BINS: usize = 512;
@@ -24,7 +24,9 @@ pub(super) fn rising_run(
     parts: &[Mesh],
     budget: &mut usize,
 ) -> Result<Option<(SpacePortal, [f64; 2])>, PortalRefusal> {
-    let Some(fit) = opening_portal(parts) else {
+    // Not a door-shaped fit: a near-square ramp is valid, and the rising
+    // section below decides which plan axis is the run.
+    let Some(fit) = plan_fit(parts) else {
         return Ok(None);
     };
     let perpendicular = SpacePortal {

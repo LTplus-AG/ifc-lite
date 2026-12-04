@@ -147,6 +147,14 @@ describe('get() after an ordinary property edit agrees with the reparse where th
     expect((await reparsed(m.bim)).ProjectedCRS?.Name).toBe('');
     await trueOrUntrusted(m.bim, true);
   });
+  it('a conversion set missing its offsets reads back untrusted, naming them, and update still asks for them', async () => {
+    const crs = `${sets(100, 0).split('\n').slice(4).join('\n')}\n${attach(100, 6).split('\n')[1]}`;
+    const m = await open('IFC2X3', `${BASE}\n${single(304, 'XAxisAbscissa', 'IFCREAL(1.)')}\n${pset(330, 'ePSet_MapConversion', [304])}\n${crs}`);
+    editDatum(m);
+    expect(m.bim.georef.get().untrusted).toEqual([expect.stringMatching(/Eastings, Northings, OrthogonalHeight/)]);
+    await trueOrUntrusted(m.bim);
+    expect(refusal(() => m.bim.georef.update({ MapConversion: { Scale: 1 } })).code).toBe('MISSING_INPUT');
+  });
   it('a placement component the reader refuses refuses the conversion in get() too', async () => {
     const m = await open('IFC2X3', `${BASE}\n${sets(100, 2600000).replace("IFCLABEL('EPSG:2056')", "IFCLABEL('  ')")}\n${attach(100, 6)}`);
     // Number() reads '0x10' as 16; the reader refuses it as a malformed numeric literal.

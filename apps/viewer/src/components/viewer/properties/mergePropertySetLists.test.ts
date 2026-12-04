@@ -40,3 +40,14 @@ test('distinct predefined records of one name stay distinct, whichever list carr
   // A record both lists carry is still one.
   assert.deepEqual(names(mergePropertySetLists([set('Twin', 'A', true), set('Twin', 'B', true)], [set('Twin', 'A', true), set('Twin', 'B', true)])), [['A'], ['B']]);
 });
+
+test('distinct predefined records with equal names and values stay distinct by GlobalId (#12375)', () => {
+  const twin = (globalId: string): DisplayPropertySet => ({ ...set('Twin', 'A', true), globalId });
+  assert.equal(mergePropertySetLists([twin('g1')], [twin('g2')]).length, 2);
+  assert.equal(mergePropertySetLists([], [twin('g1'), twin('g2')]).length, 2);
+  // The same record in both lists is still one.
+  assert.equal(mergePropertySetLists([twin('g1')], [twin('g1')]).length, 1);
+  // Two differently named records that share a GlobalId (a malformed file) stay two.
+  const panel: DisplayPropertySet = { ...set('Panel', 'B', true), globalId: 'g1' };
+  assert.equal(mergePropertySetLists([], [twin('g1'), panel]).length, 2);
+});

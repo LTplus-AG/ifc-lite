@@ -505,27 +505,20 @@ export function PropertiesPanel() {
     // Fallback to entity node properties (no mutations or mutation view not available)
     if (!entityNode) return [];
 
-    const rawProps = entityNode.properties();
-    let result: DisplayPropertySet[] = rawProps.map(pset => ({
+    const toDisplaySet = (pset: { name: string; globalId?: string; properties: ReadonlyArray<{ name: string; value: unknown; dataType?: string }>; predefined?: true }): DisplayPropertySet => ({
       name: pset.name,
       properties: pset.properties.map(p => ({ name: p.name, value: p.value, isMutated: false, dataType: p.dataType })),
       isNewPset: false,
-      ...(pset.predefined ? { predefined: true as const } : {}),
-    }));
+      ...(pset.predefined ? { predefined: true as const, globalId: pset.globalId } : {}),
+    });
+    let result: DisplayPropertySet[] = entityNode.properties().map(toDisplaySet);
 
     // For type entities, also extract HasPropertySets (attribute[5]) since they
     // aren't linked via IfcRelDefinesByProperties and thus not in onDemandPropertyMap
     if (isTypeEntity && expressId) {
       const dataStore = (activeDataStore ?? ifcDataStore) as IfcDataStore | null;
       if (dataStore) {
-        const typeOwnProps = extractTypeEntityOwnProperties(dataStore, expressId);
-        const mappedTypeOwn = typeOwnProps.map(pset => ({
-          name: pset.name,
-          properties: pset.properties.map(p => ({ name: p.name, value: p.value, isMutated: false, dataType: p.dataType })),
-          isNewPset: false,
-          ...(pset.predefined ? { predefined: true as const } : {}),
-        }));
-        result = mergePropertySetLists(result, mappedTypeOwn);
+        result = mergePropertySetLists(result, extractTypeEntityOwnProperties(dataStore, expressId).map(toDisplaySet));
       }
     }
 

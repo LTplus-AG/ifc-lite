@@ -276,6 +276,29 @@ describe('stable shadow fit (camera moves must not change the shadows)', () => {
     assert.ok(visible(eye, target).some((p) => !covered(old, p)), 'clamped corners should miss a visible receiver here');
   });
 
+  it('keeps the snapped window over a focus that fills its zoom level exactly (no padding)', () => {
+    // A focus 64 wide on a 128 model selects half-width 32; snapping the centre
+    // from 1/128 to 0 used to leave the edge at 32 + 1/128 outside the map.
+    const box = { boundsMin: [-64, -1, -64] as [number, number, number], boundsMax: [64, 1, 64] as [number, number, number] };
+    const e = 1 / 128;
+    const focusCorners = [-32 + e, 32 + e].flatMap((x) => [-1, 1].flatMap((y) => [-1, 1].map((z) => ({ x, y, z }))));
+    const fit = fitSunLightMatrix({ sunDirection: [0, 1, 0], ...box, resolution: 2048, lateralPadding: 0, focusCorners });
+    for (const p of focusCorners) assert.ok(covered(fit, p), `focus corner ${JSON.stringify(p)} fell outside the map`);
+  });
+
+  it('gives a fixed receiver the same model-anchored texel while the window slides', () => {
+    const target = { x: 10, y: 5, z: -5 };
+    const p = { x: 12, y: 0, z: -3 };
+    const texels = [0, 0.05, 0.1, 0.4].map((a) => {
+      const fit = fitSunLightMatrix({ sunDirection: sun, ...site, resolution: 2048,
+        focusCorners: camera({ x: target.x + 8 * Math.sin(a), y: 45, z: target.z + 8 * Math.cos(a) }, target) });
+      assert.ok(fit.texelCentre.every(Number.isInteger), `zoomed window centre ${fit.texelCentre} is not whole texels`);
+      const c = ndc(fit.lightViewProj, p); // the shader's seed: floor(ndc * resolution / 2 + texelCentre)
+      return [Math.floor(c.x * 1024 + fit.texelCentre[0]), Math.floor(c.y * 1024 + fit.texelCentre[1]), fit.orthoHalfWidth];
+    });
+    for (const t of texels.filter((t) => t[2] === texels[0][2])) assert.deepEqual(t, texels[0]);
+  });
+
   it('sizes texels from the larger side and depth bias from the texel', () => {
     assert.equal(shadowTexelWorld({ orthoHalfWidth: 5, orthoHalfHeight: 10 }, 2048), 20 / 2048);
     assert.equal(shadowReceiverDepthBias(0.01, 20), 0.0005);

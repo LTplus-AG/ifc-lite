@@ -75,6 +75,8 @@ export interface SunLightFit {
   orthoHalfHeight: number;
   /** Near→far depth span along the sun axis, world units. */
   depthRange: number;
+  /** Window centre in its own texels (light-space x, y): whole numbers on a zoomed fit, so the shader can seed per-texel noise on the model-anchored grid. */
+  texelCentre: [number, number];
 }
 
 const DEFAULT_SUN: Vec3 = { x: 0, y: 1, z: 0 };
@@ -183,8 +185,12 @@ function lateralRect(model: Rect, focus: Rect | null, pad: number, resolution: n
   if (!(clipped.maxX > clipped.minX && clipped.maxY > clipped.minY)) return padRect(model);
   const full = Math.max(model.maxX - model.minX, model.maxY - model.minY);
   const need = Math.max(clipped.maxX - clipped.minX, clipped.maxY - clipped.minY);
+  // Snapping the centre moves the window up to half a texel, so the window
+  // (one texel = its width / resolution) keeps two texels of slack over the
+  // focus whatever the padding.
+  const slack = 1 - 2 / Math.max(resolution, 4);
   const level = need > 0 && full > 0
-    ? Math.min(MAX_FOCUS_LEVEL, Math.max(0, Math.floor(Math.log2(full / need))))
+    ? Math.min(MAX_FOCUS_LEVEL, Math.max(0, Math.floor(Math.log2((full * slack) / need))))
     : 0;
   if (level === 0) return padRect(model);
   const half = (full / 2 ** level) * 0.5 * (1 + pad);
@@ -192,6 +198,12 @@ function lateralRect(model: Rect, focus: Rect | null, pad: number, resolution: n
   const cx = Math.round(((clipped.minX + clipped.maxX) * 0.5) / texel) * texel;
   const cy = Math.round(((clipped.minY + clipped.maxY) * 0.5) / texel) * texel;
   return { minX: cx - half, maxX: cx + half, minY: cy - half, maxY: cy + half };
+}
+
+/** Centre (`twiceCentre` / 2) in texels of a window `width` wide; snapped to a whole number within rounding. */
+function texelUnits(twiceCentre: number, width: number, resolution: number): number {
+  const t = width > 0 ? (twiceCentre * 0.5 * resolution) / width : 0;
+  return Math.abs(t - Math.round(t)) < 1e-6 ? Math.round(t) : t;
 }
 
 /**
@@ -229,7 +241,8 @@ export function fitSunLightMatrix(params: SunLightFitParams): SunLightFit {
   const focus = params.focusCorners && params.focusCorners.length >= 4
     ? lightRect(lv, params.focusCorners)
     : null;
-  const rect = lateralRect(lightRect(lv, modelCorners), focus, pad, params.resolution ?? 2048);
+  const res = params.resolution ?? 2048;
+  const rect = lateralRect(lightRect(lv, modelCorners), focus, pad, res);
 
   // Depth (z) extent from the WHOLE model, so occluders behind the focus still
   // cast into it. In lookAt view space the camera looks down -Z, so scene
@@ -259,6 +272,7 @@ export function fitSunLightMatrix(params: SunLightFitParams): SunLightFit {
     orthoHalfWidth: (rect.maxX - rect.minX) * 0.5,
     orthoHalfHeight: (rect.maxY - rect.minY) * 0.5,
     depthRange: far - near,
+    texelCentre: [texelUnits(rect.minX + rect.maxX, rect.maxX - rect.minX, res), texelUnits(rect.minY + rect.maxY, rect.maxY - rect.minY, res)],
   };
 }
 

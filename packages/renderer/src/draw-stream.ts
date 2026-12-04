@@ -28,11 +28,10 @@ import type { OpaqueDrawMode } from './opaque-draw-variants.js';
 import type { RelativeToEyeFrame } from './relative-to-eye.js';
 import { MESH_UNIFORM_BYTES, MESH_UNIFORM_FLOATS, MESH_UNIFORM_OFFSET } from './mesh-rte-uniforms.js';
 import { emptyBindGroup, sectionExclusions } from './section-exclusions.js';
-import { STREAM_DELTA_FLOATS, STREAM_RECORD_FLOATS } from './shaders/main-stream.wgsl.js';
+import { STREAM_DELTA_FLOATS, STREAM_LOD1_BIT, STREAM_RECORD_FLOATS } from './shaders/main-stream.wgsl.js';
 import { packMeshMaterial } from './mesh-material.js';
 import { HlodTree, type HlodNode } from './draw-stream-hlod.js';
 import { GeometryArena } from './draw-stream-arena.js';
-import { STREAM_LOD1_BIT } from './lod-parts.js';
 import { StreamPipelines } from './draw-stream-pipelines.js';
 import { buildStreamNodes, linkHlodLeaves, type HlodLinks } from './draw-stream-nodes.js';
 import { collectStreamItems, StreamDrawBudget } from './draw-stream-cull.js';
@@ -116,8 +115,7 @@ export class DrawStream {
     for (const b of batches) {
       // An evicted batch the arena holds still draws from its arena copy.
       const st = b.bounds && !b.indexFormat /* a u16 compact page: arenas and stream draws index with u32 */ && (b.gpuResident !== false || this.arena?.slots.has(b)) && !this.outsideEnvelope.has(b) ? eligible(b) : null;
-      // The member index rides in firstInstance below STREAM_LOD1_BIT; any beyond draw on the legacy path.
-      if (st && members.length < STREAM_LOD1_BIT) { members.push(b); states.push(st); } else legacy.push(b);
+      if (st && members.length < STREAM_LOD1_BIT /* the index rides in firstInstance below the LOD1 bit */) { members.push(b); states.push(st); } else legacy.push(b);
     }
     this.members = members; this.legacy = legacy;
     this.writeRecords(states);

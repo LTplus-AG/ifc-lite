@@ -48,10 +48,10 @@ export const mainShadowWgsl = `
           let slope = clamp(sqrt(max(1.0 - NdotL * NdotL, 0.0)) / max(NdotL, 0.1), 1.0, 12.0);
           let refDepth = ndc.z + shadowU.params2.x * slope * (1.0 + shadowU.params.w);
           let radius = shadowU.params.x * shadowU.params.w;
-          // Kernel rotation seeded per shadow-map texel, not per screen pixel:
-          // tied to the screen, the dither crawled along every edge whenever
-          // the camera moved.
-          let texelCoord = floor(uv / max(shadowU.params.x, 1e-6));
+          // Kernel rotation seeded per texel of the model-anchored shadow grid
+          // (params2.yz: window centre in texels), not per screen pixel or map
+          // texel: either moved the dither along edges as the camera moved.
+          let texelCoord = floor(ndc.xy * (0.5 / max(shadowU.params.x, 1e-6)) + shadowU.params2.yz);
           let ign = fract(52.9829189 * fract(dot(texelCoord, vec2<f32>(0.06711056, 0.00583715))));
           let ang = ign * 6.2831853;
           let cr = cos(ang); let sr = sin(ang); var sum = 0.0;

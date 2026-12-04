@@ -13,7 +13,7 @@ import { HlodTree, nodeKey, proxySlotKey, type HlodNode } from './draw-stream-hl
 import type { MeshData } from '@ifc-lite/geometry';
 import { PROXY_WORKER_SOURCE } from './draw-stream-proxy-worker.js';
 import { resolveDrawStreamConfig } from './draw-stream-config.js';
-import { STREAM_LOD1_BIT } from './lod-parts.js';
+import { STREAM_LOD1_BIT } from './shaders/main-stream.wgsl.js';
 import { BASE_OPAQUE_MODE } from './opaque-draw-variants.js';
 import { cellOf, MemberPick, orthoSlot, pxPerMetre, type StreamFrameInputs, type StreamFrameStats } from './draw-stream-types.js';
 

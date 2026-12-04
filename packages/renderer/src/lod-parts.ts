@@ -67,9 +67,6 @@ export const NORMAL_MODES_FIRST_INSTANCE = 1;
  */
 export const LOD1_FIRST_INSTANCE = 2;
 
-/** The draw stream's LOD1 signal: this bit set on the member index it passes as first instance (main-stream.wgsl.ts). */
-export const STREAM_LOD1_BIT = 1 << 24;
-
 /** `drawIndexed` over full-detail indices of a `normalModes` batch: with the orientation-mode signal. */
 export function drawWithModes(pass: Pick<GPURenderPassEncoder, 'drawIndexed'>, count: number, first = 0): void {
   pass.drawIndexed(count, 1, first, 0, NORMAL_MODES_FIRST_INSTANCE);

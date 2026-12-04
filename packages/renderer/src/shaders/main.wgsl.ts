@@ -168,9 +168,6 @@ export const mainShaderSource = `
           return normalize(n);
         }
 
-        // leadNormal of a LOD1 draw's vertices (LOD1_FIRST_INSTANCE, lod-parts.ts): orient toward the eye.
-        const LOD1_LEAD = vec4<f32>(0.0, 0.0, 0.0, 2.0);
-
         // Shared flat-path vertex shading — vs_main and vs_main_quantized
         // differ ONLY in how position/normal are sourced.
         fn shadeFlatVertex(localPos: vec3<f32>, localNormal: vec3<f32>, entityId: u32) -> VertexOutput {
@@ -200,7 +197,7 @@ export const mainShaderSource = `
             + vec3<f32>(f32(input.q.x), f32(input.q.y), f32(input.q.z)) * uniforms.quantParams.w;
           var output = shadeFlatVertex(p, octDecodeN(input.q.w), input.entityId);
           if (firstInstance == ${NORMAL_MODES_FIRST_INSTANCE}u && (input.q.w & 1u) == 1u) { output.leadNormal = vec4<f32>(output.normal, 1.0); }
-          if (firstInstance == ${LOD1_FIRST_INSTANCE}u) { output.leadNormal = LOD1_LEAD; }
+          if (firstInstance == ${LOD1_FIRST_INSTANCE}u) { output.leadNormal = vec4<f32>(0.0, 0.0, 0.0, 2.0); }
           return output;
         }
 
@@ -235,7 +232,7 @@ export const mainShaderSource = `
           output.color = uniforms.baseColor;
           output.instSelected = 0u;  // flat path selects via uniforms.flags.x
           output.eyePos = eyePos;
-          if (instanceIndex == ${LOD1_FIRST_INSTANCE}u) { output.leadNormal = LOD1_LEAD; }
+          if (instanceIndex == ${LOD1_FIRST_INSTANCE}u) { output.leadNormal = vec4<f32>(0.0, 0.0, 0.0, 2.0); }
           return output;
         }
 
@@ -368,29 +365,15 @@ export const mainShaderSource = `
             }
           }
 
-          // Stabilize the SIGN of the derivative face normal with the vertex
-          // normal. The screen-space cross product gives the exact face
-          // normal DIRECTION for coplanar strips (the scar-line fix), but at
-          // grazing angles its SIGN becomes numerically unstable per quad —
-          // hemisphere/rim lighting then band-flips across large regions of
-          // flat walls/slabs (diagonal lighter/darker bands). The interpolated
-          // vertex normal is quad-noise-free, so use it only to orient N.
-          // Guard: skip a missing or near-perpendicular vertex normal (unreliable witness).
-          //
-          // A LOD1 face cannot trust its vertex normals: clustering moved its
-          // corners onto representative vertices of other faces (a thin
-          // slab's top lands on its underside's vertices and read dark from
-          // above). cross(dpdx, dpdy) points AWAY from the eye on every
-          // visible face (its component along the view ray is the screen
-          // basis's, whatever the plane), so flip it toward the eye.
-          if (lod1Face && fLen2 > 1e-10) {
-            N = -N;
-          } else {
-            let alignDot = dot(N, vN);
-            if (alignDot * alignDot > 0.03 * dot(vN, vN)) {
-              N = N * sign(alignDot);
-            }
-          }
+          // Orient N: its DIRECTION is exact on coplanar strips (the scar-line fix), but its
+          // SIGN flips per quad at grazing angles (diagonal bands on flat walls/slabs), so the
+          // quad-noise-free vertex normal orients it, unless missing or near-perpendicular.
+          // A LOD1 face's vertex normals are other faces' (clustering moved its corners: a thin
+          // slab's top took its underside's and read dark from above), so it uses the view:
+          // cross(dpdx, dpdy) points away from the eye on every visible face.
+          let alignDot = dot(N, vN);
+          if (lod1Face && fLen2 > 1e-10) { N = -N; }
+          else if (alignDot * alignDot > 0.03 * dot(vN, vN)) { N = N * sign(alignDot); }
 
           // Lighting environment — sun/hemisphere/exposure come from the
           // global env uniform. The fill follows the sun (it bounces in from

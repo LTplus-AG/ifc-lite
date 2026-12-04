@@ -2084,7 +2084,7 @@ export class Renderer {
                     s[18] = normalBias;
                     s[19] = pcfRadius;
                     s[20] = shadowReceiverDepthBias(texelWorld, fit.depthRange); // per slope × kernel, reverse-Z clip units
-                    s[21] = 0; s[22] = 0; s[23] = 0;
+                    s[21] = fit.texelCentre[0]; s[22] = fit.texelCentre[1]; s[23] = 0; // seeds the PCF rotation per model-anchored texel
                     this.pipeline.updateShadowUniform(s);
                     this.pipeline.setShadowDepthView(this.shadowPass.getDepthTextureView());
                     this.shadowsWired = true;
@@ -2237,11 +2237,8 @@ export class Renderer {
                 );
                 // LOD1 (issue #1682 phase 5): batches projecting below this draw their simplified indices, except a highlighted entity's (full-detail-batches.ts).
                 // Shares the cull camera; a batch below the CULL threshold is skipped, so a lod threshold at or below it never fires.
-                // No LOD1 while sun shadows are on: the shadow map holds full
-                // detail, and a simplified receiver sits centimetres to
-                // decimetres off that surface, so it self-shadows into ragged
-                // acne and light leaks that flip as parts cross the LOD radius
-                // on every orbit or zoom.
+                // No LOD1 under sun shadows: the map holds full detail, and a simplified receiver sits off
+                // that surface, so it self-shadows into ragged acne that flips as parts cross the LOD radius.
                 const lodScreenPx = !shadowsThisFrame && options.lod && options.lod.screenPx > 0 ? options.lod.screenPx : 0;
                 const lodBatches = new Set<number>();
                 let cullCam: CullCameraState | null = null;

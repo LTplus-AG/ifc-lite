@@ -57,7 +57,10 @@ node tools/selftest.mjs .
 
 Lowering rejects, besides the expression rules: an id outside the id grammar, a `version` that is
 not Semantic Versioning 2.0.0, a URI member that is not an absolute `https` URI, an unknown member
-of an input, port, envelope, check, derived value, enum member, flex case or classification entry,
+of an input, port, envelope, check, derived value, enum member, inline table, flex case or
+classification entry, an expression in `flex`, `migrations`, package `rows` or `columns`, a `flex`
+that is not a list, a context declaration that is not an object with exactly one of `from` and
+`kind`, a declared context named `handedness`,
 an unknown input type, a derived value, interface output, or `lookup` or `property` column whose
 `type` is not a value type, a `step` of zero or below, a `default`, `range` bound or `step` that is
 not a literal of the input's type, a `range` that is not two bounds or whose first bound is greater

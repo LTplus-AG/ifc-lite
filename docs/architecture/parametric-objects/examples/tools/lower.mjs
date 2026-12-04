@@ -335,12 +335,12 @@ const inputTypeName = (t) => (typeof t === 'string' ? t : `{${Object.keys(t)[0]}
 // Calls see(release, kind, name, where) for every construct a lowered document uses; the release
 // is undefined when no table lists the construct.
 function uses(d, see) {
-  const use = (kind, name, where) => see(own(SINCE[kind], name), kind, name, where);
+  // A name that is not a string has no row.
+  const use = (kind, name, where) => see(typeof name === 'string' ? own(SINCE[kind], name) : undefined, kind, name, where);
   for (const k of Object.keys(d)) use(d.kind === 'package' ? 'package' : 'member', k, 'document');
   if (isPlainObject(d.interface)) for (const k of Object.keys(d.interface)) use('interface', k, 'interface');
   for (const [id, inp] of Object.entries(d.inputs || {})) use('inputType', inputTypeName(inp.type), `inputs.${id}`);
   for (const [n, c] of Object.entries(d.context || {})) {
-    if (!isPlainObject(c)) { use('context', JSON.stringify(c), `context.${n}`); continue; }
     for (const k of Object.keys(c)) use('context', k, `context.${n}`);
     if (c.from !== undefined) use('contextFrom', c.from, `context.${n}`);
     if (c.kind !== undefined) use('contextKind', c.kind, `context.${n}`);
@@ -349,7 +349,7 @@ function uses(d, see) {
   for (const [n, x] of Object.entries(d.datums || {})) { for (const k of Object.keys(x)) use('datum', k, `datums.${n}`); frame(x.frame, `datums.${n}.frame`); }
   for (const [n, p] of Object.entries(d.interface?.ports || {})) frame(p.frame, `interface.ports.${n}.frame`);
   for (const [n, e] of Object.entries(d.interface?.envelopes || {})) frame(e.at, `interface.envelopes.${n}.at`);
-  for (const [i, c] of (Array.isArray(d.flex) ? d.flex : []).entries()) for (const n of Object.keys(c.context || {})) {
+  for (const [i, c] of (d.flex || []).entries()) for (const n of Object.keys(c.context || {})) {
     const declared = isPlainObject(d.context) && Object.hasOwn(d.context, n);
     const row = n === 'handedness' ? 'handedness' : declared ? 'declared' : undefined;
     see(row && SINCE.flexContext[row], 'flex context', n, `flex[${i}].context`);
@@ -410,9 +410,15 @@ export function releaseAllows(language, release) {
 const LITERAL_MEMBERS = ['flex', 'migrations', 'rows', 'tables', 'columns'];
 // Load rules on a lowered document that the lowering itself does not enforce.
 function loadChecks(d) {
+  // A context declaration is an object with exactly one of `from` and `kind`, a string;
+  // `handedness` is reserved. `flex` is a list.
   for (const [n, c] of Object.entries(d.context || {})) {
-    if (isPlainObject(c) && c.from === undefined && c.kind === undefined) throw new Error(`context.${n} has neither from nor kind`);
+    if (n === 'handedness') throw new Error('context handedness is reserved');
+    if (!isPlainObject(c)) throw new Error(`context.${n} is not an object`);
+    const source = ['from', 'kind'].filter((k) => Object.hasOwn(c, k));
+    if (source.length !== 1 || typeof c[source[0]] !== 'string') throw new Error(`context.${n} needs exactly one of from and kind, a string`);
   }
+  if (Object.hasOwn(d, 'flex') && !Array.isArray(d.flex)) throw new Error('flex is a list of cases');
   if (Object.hasOwn(d, 'id') && !DOC_ID.test(d.id)) throw new Error('id does not match the id grammar: ' + d.id);
   if (Object.hasOwn(d, 'version') && !SEMVER.test(d.version)) throw new Error('version is not semantic versioning 2.0.0: ' + d.version);
   if (Object.hasOwn(d, 'uri')) https(d.uri, 'uri');
@@ -491,7 +497,7 @@ function loadChecks(d) {
     closed(e, ['kind', 'op', 'id', 'x', 'y', 'z', 'when', 'at', 'label', 'description'], `interface.envelopes.${id}`);
     if (!ENVELOPE_KINDS.includes(e.kind)) throw new Error(`interface.envelopes.${id}: unknown kind ${e.kind}`);
   }
-  for (const [i, c] of (Array.isArray(d.flex) ? d.flex : []).entries()) {
+  for (const [i, c] of (d.flex || []).entries()) {
     closed(c, ['values', 'context', 'expect', 'label', 'description'], `flex[${i}]`);
     closed(c.expect || {}, ['derived', 'checks', 'ports', 'properties', 'error', 'geometry'], `flex[${i}].expect`);
   }
@@ -591,11 +597,13 @@ export function lower(doc) {
       }));
     } else if (k === 'tables') {
       for (const [name, t] of Object.entries(v)) {
+        closed(t, [...TABLE_STRUCTURAL, 'rows', 'label', 'description'], `tables.${name}`);
         for (const f of TABLE_STRUCTURAL) if (Object.hasOwn(t, f)) checkStructural(t[f], `tables.${name}.${f}`);
         for (const [rid, row] of Object.entries(t.rows || {})) checkLiteral(row, `tables.${name}.rows.${rid}`);
       }
       out[k] = nfcDeep(v);
-    } else if (k === 'context') out[k] = checkStructural(v, k);
+    } else if (k === 'context' || k === 'columns') out[k] = checkStructural(v, k);
+    else if (['flex', 'migrations', 'rows'].includes(k)) out[k] = checkLiteral(v, k);
     // Lowering writes every enum member as an object, so a string member and {id} give one document.
     else if (k === 'enums' && isPlainObject(v)) {
       const member = (m) => (typeof m === 'string' ? { id: nfc(m) } : nfcDeep(m));

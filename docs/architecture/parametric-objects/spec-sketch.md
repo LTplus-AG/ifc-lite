@@ -987,8 +987,8 @@ Part 2 is not normative. Each item names the Part 1 section it extends.
 
 ## Context
 
-`context` maps a context name to a declaration: `from` (`"parent"`) or `kind` (`viewCut`, `level`,
-`joins`), optionally `class` (the IFC classes a parent may have), `required`,
+`context` maps a context name to a declaration: exactly one of `from` (`"parent"`) and `kind`
+(`viewCut`, `level`, `joins`), optionally `class` (the IFC classes a parent may have), `required`,
 `provides` and, for a list context, `max`. `provides` maps each field the definition reads to
 `{type, from?}`, where `from` is `{output?, attribute?}`: the host's interface output of that name,
 else the host attribute, which is how a plain host supplies a field.

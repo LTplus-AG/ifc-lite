@@ -1,0 +1,85 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { describe, it, expect } from 'vitest';
+import type { MeshData } from '@ifc-lite/geometry';
+import { Drawing2DGenerator } from './drawing-generator.js';
+import { projectTo2D } from './math.js';
+import type { MeshOutline2D, SectionAxis } from './types.js';
+
+/**
+ * A straight stair flight tread surface: 1 m wide (x), 4 m of run (z), rising
+ * from y = 0 to y = 3 (Y-up). Cut at y = 1.2 it crosses the plan cut at run
+ * z = 1.6: the run below 1.6 is under the cut, the rest is above it.
+ */
+const flight = (): MeshData => ({
+  expressId: 1891, ifcType: 'IfcStairFlight', modelIndex: 0, color: [1, 1, 1, 1],
+  positions: new Float32Array([0, 0, 0, 1, 0, 0, 1, 3, 4, 0, 3, 4]),
+  normals: new Float32Array(12),
+  indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
+});
+
+/** Footprint-rectangle stand-in for the Rust `meshOutline2d` (axis y only). */
+function outlineOf(mesh: MeshData, axis: SectionAxis): MeshOutline2D | null {
+  expect(axis).toBe('y');
+  const p = mesh.positions;
+  const xs: number[] = [], ys: number[] = [], zs: number[] = [];
+  for (let i = 0; i < p.length; i += 3) { xs.push(p[i]); ys.push(p[i + 1]); zs.push(p[i + 2]); }
+  const [x0, x1, z0, z1] = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)];
+  const ring = [[x0, z0], [x1, z0], [x1, z1], [x0, z1]].flatMap(([x, z]) => {
+    const q = projectTo2D({ x, y: 0, z }, 'y', false);
+    return [q.x, q.y];
+  });
+  return { contours: [new Float32Array(ring)], axisMin: Math.min(...ys), axisMax: Math.max(...ys) };
+}
+
+async function plan(cutY: number) {
+  const drawing = await new Drawing2DGenerator().generate([flight()], {
+    plane: { axis: 'y', position: cutY, flipped: false },
+    projectionDepth: 5, projectionBelowDepth: 5, projectionAboveDepth: 5,
+    includeHiddenLines: false, creaseAngle: 30, scale: 100,
+  }, { useGPU: false, includeHiddenLines: false, includeProjection: true, includeEdges: true, mergeLines: false, outlineProvider: outlineOf });
+  const lines = drawing.lines.filter((l) => l.category === 'projection');
+  // The run coordinate in drawing space: whichever axis of the 2D plane z maps to.
+  const at = (z: number) => projectTo2D({ x: 0, y: 0, z }, 'y', false);
+  const useX = Math.abs(at(4).x - at(0).x) > Math.abs(at(4).y - at(0).y);
+  const run = (q: { x: number; y: number }) => (useX ? q.x : q.y);
+  const [a0, a16, a4] = [run(at(0)), run(at(1.6)), run(at(4))];
+  const ends = (ls: typeof lines) => ls.flatMap((l) => [run(l.line.start), run(l.line.end)]);
+  const dashedLines = lines.filter((l) => l.visibility === 'hidden');
+  return {
+    solid: ends(lines.filter((l) => l.visibility === 'visible')),
+    dashed: ends(dashedLines),
+    dashedSegs: dashedLines.map((l) => [run(l.line.start), run(l.line.end)]),
+    lo: Math.min(a0, a16), cutRun: a16, far: a4,
+  };
+}
+
+describe('stair flight crossing the plan cut', () => {
+  it('draws the run below the cut solid and the run above it dashed', async () => {
+    const { solid, dashed, cutRun, far } = await plan(1.2);
+    const tol = 1e-4;
+    const beyondCut = (r: number) => Math.abs(r - far) < Math.abs(r - cutRun) - tol;
+    // Nothing solid reaches the far (above-the-cut) end of the flight ...
+    expect(solid.length).toBeGreaterThan(0);
+    expect(solid.some(beyondCut)).toBe(false);
+    // ... that part is dashed instead.
+    expect(dashed.length).toBeGreaterThan(0);
+    expect(dashed.some((r) => Math.abs(r - far) < tol)).toBe(true);
+  });
+
+  it('does not draw the shared cut boundary a second time as a dashed line', async () => {
+    const { dashedSegs, cutRun } = await plan(1.2);
+    expect(dashedSegs.length).toBeGreaterThan(0);
+    expect(dashedSegs.some(([a, b]) => Math.abs(a - cutRun) < 1e-4 && Math.abs(b - cutRun) < 1e-4)).toBe(false);
+  });
+
+  it('keeps a flight wholly below the cut solid and wholly above it dashed', async () => {
+    const below = await plan(4);
+    expect(below.dashed).toEqual([]);
+    expect(below.solid.length).toBeGreaterThan(0);
+    const above = await plan(-1);
+    expect(above.solid).toEqual([]);
+    expect(above.dashed.length).toBeGreaterThan(0);
+  });
+});

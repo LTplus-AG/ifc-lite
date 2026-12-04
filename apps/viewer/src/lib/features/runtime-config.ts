@@ -228,16 +228,9 @@ const SEVERITIES = new Set(['critical', 'major', 'minor', 'info']);
 const isText = (value: unknown, max: number): value is string => typeof value === 'string' && value.trim() !== '' && value.length <= max;
 const isLength = (value: unknown, max: number): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= max;
 
-/**
- * One `|` alternative of an IFC type selector as `matchesSelector` (packages/clash/src/selectors.ts) reads it:
- * `*`, or a type name with an optional leading `!` and trailing `*`. Keep in step with that grammar.
- * `!*` is left out: it excludes every type.
- */
+/** A `|` alternative `matchesSelector` (packages/clash/src/selectors.ts) reads as written: `*`, or a type name with optional leading `!` and trailing `*`, but not `!*`. */
 const SELECTOR_ALTERNATIVE = /^(?:\*|!?[A-Za-z][A-Za-z0-9_]*\*?)$/;
-/**
- * Refuses malformed syntax, which would match nothing and leave the rule running empty without an error.
- * Empty alternatives are skipped, as the engine skips them.
- */
+/** Malformed syntax would not select what it says, so the rule would run on the wrong elements without an error. Empty alternatives are skipped, as the engine skips them. */
 const isSelector = (value: unknown): value is string => {
   if (!isText(value, 200)) return false;
   const alternatives = value.split('|').map((alternative) => alternative.trim()).filter(Boolean);

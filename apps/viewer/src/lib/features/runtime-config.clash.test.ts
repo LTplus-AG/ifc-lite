@@ -55,8 +55,8 @@ describe('clash rules a host defines', () => {
     refused(config({ name: 'M', rules: [{ ...rule, severity: 'high' }] }), 'clash.rules[0].severity');
     refused(config({ name: 'M', rules: [{ ...rule, enabled: 'yes' }] }), 'clash.rules[0]');
     refused(config({ name: 'M', rules: [{ ...rule, b: undefined }] }), 'clash.rules[0].b');
-    refused(config({ name: 'M', rules: [{ ...rule, a: { slots: ['x\u0000'], selector: '*' } }] }), 'clash.rules[0].a');
-    for (const selector of [' ', ' | ', 'IfcWall(', 'Ifc Wall', '!', '!*', 'IfcWall|!*', 'IfcWall|!*Slab'])
+    refused(config({ name: 'M', rules: [{ ...rule, a: { slots: ['x\u0000'], selector: '*' } }] }), 'clash.rules[0].a.slots[0]');
+    for (const selector of [42, undefined, ' ', ' | ', 'IfcWall(', 'Ifc Wall', '!', '!*', 'IfcWall|!*', 'IfcWall|!*Slab'])
       refused(config({ name: 'M', rules: [{ ...rule, a: { slots: ['x'], selector } }] }), 'clash.rules[0].a.selector');
     refused(config({ name: 'M', rules: Array.from({ length: MAX_HOST_CLASH_RULES + 1 }, (_, i) => ({ ...rule, id: `r${i}` })) }), 'clash');
   });

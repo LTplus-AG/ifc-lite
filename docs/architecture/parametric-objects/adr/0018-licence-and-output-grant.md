@@ -32,8 +32,9 @@ and the reference code also need licences before the text goes to buildingSMART.
 Chosen option: "SPDX licence per document, a recommended output grant tied to index
 listing".
 
-* `licence` is an SPDX expression for the document itself. A data package must declare it; a
-  definition may ([Definition documents](../spec-sketch.md#definition-documents)).
+* `licence` is an SPDX expression for the document itself. A data package must declare it
+  ([Tables and data packages](../spec-sketch.md#tables-and-data-packages)); on a definition it
+  is an identity member ([Definition documents](../spec-sketch.md#definition-documents)).
 * `outputGrant` names a grant text. The string `"ifcx-param-output-1.0"` in the examples is
   illustrative until its terms are written and cleared. The proposed clause would let
   evaluated geometry and parameter values be embedded, modified and redistributed in

@@ -260,20 +260,31 @@ function jsonDepth(x) {
 }
 // AST depth: the nodes on the longest root-to-leaf path, a lit's arguments adding none; visitAst checks it.
 const AST_DEPTH = 256;
-// Throws on a cycle in a graph of name -> names it reads.
+// Throws on a cycle in a graph of name -> names it reads. Walked with an explicit stack, like
+// jsonDepth, so a long valid chain cannot overflow the call stack.
 function acyclic(graph, what) {
-  const state = {};
-  const visit = (n) => {
-    if (state[n] === 1) throw new Error(`${what} cycle through ${n}`);
-    if (state[n] === 2 || !Object.hasOwn(graph, n)) return;
-    state[n] = 1; for (const m of graph[n]) visit(m); state[n] = 2;
-  };
-  Object.keys(graph).forEach(visit);
+  const state = new Map();
+  for (const root of Object.keys(graph)) {
+    if (state.has(root)) continue;
+    state.set(root, 1); const stack = [[root, 0]];
+    while (stack.length) {
+      const top = stack[stack.length - 1]; const [n, i] = top;
+      if (i === graph[n].length) { state.set(n, 2); stack.pop(); continue; }
+      top[1]++; const m = graph[n][i];
+      if (state.get(m) === 1) throw new Error(`${what} cycle through ${m}`);
+      if (state.has(m) || !Object.hasOwn(graph, m)) continue;
+      state.set(m, 1); stack.push([m, 0]);
+    }
+  }
 }
-// The names an expression reads: the first argument of every ref.
-const refsOf = (x, out = new Set()) => {
-  if (isAstNode(x)) { if (x.op === 'ref') out.add(x.args[0]); else if (x.op !== 'lit') x.args.forEach((a) => refsOf(a, out)); }
-  else if (x !== null && typeof x === 'object') Object.values(x).forEach((v) => refsOf(v, out));
+// The names an expression reads: the first argument of every ref. A lambda variable shadows any
+// name in its body, as in visitAst, so a ref to it there reads nothing outside.
+const refsOf = (x, out = new Set(), bound = new Set()) => {
+  if (isAstNode(x)) {
+    if (x.op === 'ref') { if (!bound.has(x.args[0])) out.add(x.args[0]); }
+    else if (x.op === 'lambda') refsOf(x.args[1], out, new Set([...bound, x.args[0]]));
+    else if (x.op !== 'lit') x.args.forEach((a) => refsOf(a, out, bound));
+  } else if (x !== null && typeof x === 'object') Object.values(x).forEach((v) => refsOf(v, out, bound));
   return out;
 };
 // A value type that is ordered and stepped: a quantity or an integer.
@@ -507,9 +518,10 @@ function loadChecks(d) {
       if (t === 'boolean' || t === 'string') return typeof b === t;
       return !t.enum || (isTypedLiteral(b) && b.enum === t.enum && memberIds(enums[t.enum]).includes(b.member));
     };
-    const literals = { 'range[0]': inp.range?.[0], 'range[1]': inp.range?.[1], step: inp.step, default: inp.default ?? undefined };
+    // `null` is a literal of no type, so a null default is a load error like any other mistyped one.
+    const literals = { 'range[0]': inp.range?.[0], 'range[1]': inp.range?.[1], step: inp.step, default: inp.default };
     for (const [member, b] of Object.entries(literals)) {
-      if (b !== undefined && !fits(b)) throw new Error(`inputs.${id}.${member} is not a literal of the input's type`);
+      if (b !== undefined && (b === null || !fits(b))) throw new Error(`inputs.${id}.${member} is not a literal of the input's type`);
     }
     if (Object.hasOwn(inp, 'step') && !(si(inp.step) > 0)) throw new Error(`inputs.${id}: step must be positive`);
     if (new Set(bounds.map((b) => b?.u === 'deg')).size > 1) throw new Error(`inputs.${id}: range and step mix deg with another angle unit`);

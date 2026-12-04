@@ -64,7 +64,7 @@ examples, Annex B observations about other implementations and Annex C the open 
 | validator | A tool that checks a file against this sketch's rules and reports what breaks them. |
 | exporter, viewer | A tool that writes IFC from a file ([export mapping](export-ifc4.md)); a reader that displays a file. |
 | kernel | The geometry library that meshes procedural records. |
-| party, layer | A party is a person or organisation that writes files; a layer is one IFCX file in a composed stack. A party's own layers are those it writes; the writer of an instance's layer is the party whose layer holds its derived record. |
+| party, layer | A party is a person or organisation that writes files; a layer is one IFCX file in a composed stack. A party's own layers are those it writes; the writer of an instance's layer is the party whose layer holds its derived record, or would hold it when no evaluation of the instance has succeeded. |
 
 # Part 1. ifcx-param v1.0
 
@@ -79,14 +79,17 @@ Every rule in Part 1 names one of these consequences:
 * A *load error* means the document cannot be used at all: a loader rejects it, and nothing that
   pins it is evaluated.
 * An *evaluation error* fails one instance, and none of its outputs is written ([step 9](#steps)). The
-  [Error model](#error-model) lists the evaluation errors and how they propagate.
+  [Error model](#error-model) lists the evaluation errors expressions raise, points to the others,
+  and says how errors propagate.
 * A *validation error* means a file or a node breaks a carrier rule, and a validator reports it
   against that file or node. What a reader or evaluator then does with a failed node is open
   ([Annex C](#annex-c-open-items) item 52).
 * A *lint warning* is reported; nothing fails.
 
 One failure has one kind. A validator that evaluates reports an evaluation error of a node as a
-validation error of that node; this is the only place a failure changes kind. A file that breaks a
+validation error of that node; this is the only place a failure changes kind. A type node is not
+an instance: a value outside its range or off its step on a type node, or an evaluation error while
+expanding it, is a validation error of that type node ([step 7](#expanding-a-type-node)). A file that breaks a
 writer MUST is a validation error unless the rule states another kind.
 
 No carrier key holds a diagnostic in v1.0.
@@ -429,7 +432,8 @@ from the SI doubles of v, base and step, with a half rounded towards +∞. Base 
 exact sum in SI, each as its exact decimal times its unit's exact factor, so they may use
 different units. In `deg`, the exact sum is taken in degrees and converted by
 [lowering rule 2](#lowering). Integer inputs compare integers. [Step 4](#steps) applies this test
-to stored values; [Testing a step exactly](#testing-a-step-exactly) shows why it is exact.
+to stored values. With step 0.2 m and no range, 1.4 m is on its step: k is 7, and 7 × 0.2 taken
+exactly is 1.4, which rounds to v, while 7 × 0.2 in binary64 is 1.4000000000000001.
 
 **Materials.** A material `default` is a `{uri}` literal naming the material by dictionary URI. A
 writer MUST resolve it to a material node and write the value key `{ref: "<material node path>"}`
@@ -841,9 +845,9 @@ the result.
    values: its value keys, the defaults of the other inputs, `handedness` `normal` and no other
    context. Their results are written as the property keys and as `ifclite::param::ifc` `{type}`.
    Checks are not evaluated on a type node; they run on each instance.
-7. **Errors.** A value outside its range or off its step, or an evaluation error in step 6, fails
-   the type node's evaluation ([Error kinds](#error-kinds)), and a writer MUST NOT write that type
-   node.
+7. **Errors.** A type node is not an instance. A value outside its range or off its step, or an
+   evaluation error in step 6, is a validation error of the type node ([Error kinds](#error-kinds)),
+   and a writer MUST NOT write that type node.
 
 ## Hashes
 
@@ -927,13 +931,18 @@ error.
 
 ### Error model
 
-These are the evaluation errors of [Error kinds](#error-kinds). An error propagates strictly. `if`,
+This section lists the [evaluation errors](#error-kinds) that expressions raise. An error propagates strictly. `if`,
 the `switch` builtin, `&&` and `||` evaluate lazily left to right. Evaluation errors: a non-finite
 result, division or `mod` by zero, `sqrt` of a negative, integer overflow past ±(2^53 − 1),
 `roundTo` with a `step` that is not positive, a [`repeat`](#repeat) `count` outside `0..max`, a
 duplicate or malformed `repeat` key, an exact `lookup` miss, an index of the `at` builtin out of
 range, a value outside its range or off its step ([step 4](#steps)), reading an unset input that has
-no default outside `isSet`, arithmetic on an unset value, a string or list over its cap. Derived
+no default outside `isSet`, arithmetic on an unset value, a string or list over its cap. The other
+evaluation errors are defined with their rules: a `range` lookup with no key at or below the value
+([Tables](#tables-and-data-packages)), the geometry errors after the [Ops](#ops) table, a failed
+`error` check ([step 5](#steps)), a boolean the kernel rejects ([step 7](#steps)), a computed `ifc`
+enumeration value that is not a member ([Properties and IFC attributes](#properties-and-ifc-attributes)),
+and the deterministic evaluation limits ([Resource limits](#resource-limits)). Derived
 values are evaluated on demand: an error stops evaluation only when it reaches a geometry argument,
 a port, or an `ifc` or property value; one that reaches a check fails that check (step 5 below). An
 error in a derived value nothing reads has no effect. Which operands are geometry arguments, and an
@@ -1059,9 +1068,12 @@ from boxes, a hollow rectangle as four, and do not.
 ## Resource limits
 
 Exceeding an intake limit is a validation error of the file, a resolution or load limit a load
-error, and any other deterministic limit an evaluation error. Peak memory, kernel work and wall time are implementation watchdogs:
+error, and any other deterministic limit but a per-file one an evaluation error. Peak memory, kernel work and wall time are implementation watchdogs:
 exceeding one leaves the instance [pending](#instance-status), and they are not conformance-tested
-([ADR 0017](adr/0017-resource-limits.md)).
+([ADR 0017](adr/0017-resource-limits.md)). A per-file limit is not an evaluation error of any
+instance. When one is reached the evaluator stops: instances already evaluated keep their results,
+the remaining instances are not evaluated, keep their stored geometry and are
+[pending](#instance-status), and the evaluator reports a diagnostic.
 
 | Phase | Limit | Placeholder |
 |---|---|---|
@@ -1408,8 +1420,8 @@ are embedded, so the file evaluates offline. The bake profile there is `["Body"]
 ## Testing a step exactly
 
 To test a step exactly, compare integers: `mod(round(length / 1 mm), 200) == 0` holds at
-1400 mm, while `round(length / 200 mm) * 200 mm == length` does not, since in binary64
-1.4 / 0.2 is 6.999999999999999.
+1400 mm, while `round(length / 200 mm) * 200 mm == length` does not: `round(1.4 / 0.2)` is 7,
+but in binary64 7 × 0.2 is 1.4000000000000001.
 
 # Annex B. Observations about other implementations (informative)
 
@@ -1467,7 +1479,7 @@ Each item names the section it belongs to.
 31. The join seam, the material partition of a layered body and branch-to-interior joins ([Part 3](#part-3-v12-and-v13-design-direction)).
 32. The rows marked draft in the [export mapping](export-ifc4.md), including GlobalIds for entities with no IFCX node and the model view a file with openings declares ([Generated identity](#generated-identity)).
 33. Where a shared `use` child, which has no type node, stores its definition's `ifc.type` ([Properties and IFC attributes](#properties-and-ifc-attributes)).
-34. Provisional choices in [Expanding a type node](#expanding-a-type-node): checks do not run on a type node, a type node whose values or evaluation fail is a validation error and is not written, and a type written without a row has no `row` key and a `TypeName` of the writer's choice.
+34. Provisional choices in [Expanding a type node](#expanding-a-type-node): checks do not run on a type node, a value outside its range or off its step or an evaluation error on a type node is a validation error of that type node and the type node is not written, and a type written without a row has no `row` key and a `TypeName` of the writer's choice.
 35. Whether frame normalisation and the orthogonality test are exact or within a tolerance ([Representations](#representations)).
 36. The exact JSON of every core schema descriptor, `ifclite::param::stale`'s included, and one
     published file holding them; the exact JSON of a generated schema descriptor, and whether an
@@ -1499,3 +1511,4 @@ Each item names the section it belongs to.
 60. What `lookup` returns for a `null` cell in the column it reads ([Tables and data packages](#tables-and-data-packages)).
 61. Whether `sourceHash` `context` holds the contexts and fields evaluation reads, or every one an expression names, untaken branches included ([Hashes](#hashes)).
 62. Void overshoot: [ADR 0004](adr/0004-numeric-determinism.md) and [ADR 0013](adr/0013-conformance-and-second-implementation.md) propose that from v1.1 a void overshoots its host by at least 1 mm per face that would otherwise be coplanar with a host face; the rule and its consequence are not in this sketch ([Hosts and cutting](#hosts-and-cutting)).
+63. Whether `ifc.type` may read an instance-scoped input through a datum; the rule names only direct reads and reads through derived values ([Properties and IFC attributes](#properties-and-ifc-attributes), [Datums](#datums)).

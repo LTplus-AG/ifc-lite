@@ -291,6 +291,9 @@ export function runFlex(doc, packages = {}) {
           }));
         }
       }
+      // A rejected value ends evaluation before checks and derived values: only an absent or empty map may be expected.
+      const empty = (m) => m === undefined || (isPlainObject(m) && !Object.keys(m).length);
+      if (!evaluated && raised && (!empty(c.expect.derived) || !empty(c.expect.checks))) problems.push(`value rejected (${raised}), so no derived values or checks are computed, but the case expects some`);
       for (const id of Object.keys(c.expect.derived || {})) if (!Object.hasOwn(doc.derived || {}, id)) problems.push(`derived ${id}: not declared`);
       // An expected `properties` that is not a map is reported once and its keys are not read.
       const isMap = c.expect.properties === undefined || isPlainObject(c.expect.properties);
@@ -299,9 +302,8 @@ export function runFlex(doc, packages = {}) {
       for (const k of Object.keys(expected)) if (!Object.hasOwn(doc.properties || {}, k)) problems.push(`property ${k}: not declared`);
       geometry &&= !raised;
       // After an evaluation error no port or property is written: only an absent or empty map may be expected.
-      const none = (m) => m === undefined || (isPlainObject(m) && !Object.keys(m).length);
       if (!geometry) {
-        if (!none(c.expect.ports) || !none(expected)) problems.push('evaluation ended in an error, so no ports or properties are written, but the case expects some');
+        if (!empty(c.expect.ports) || !empty(expected)) problems.push('evaluation ended in an error, so no ports or properties are written, but the case expects some');
       } else if (evaluated) {
         if (c.expect.ports !== undefined && jcs(ports) !== jcs(c.expect.ports)) problems.push(`ports: expected ${jcs(c.expect.ports)}, computed ${jcs(ports)}`);
         for (const [k, want] of Object.entries(expected)) {
@@ -310,7 +312,8 @@ export function runFlex(doc, packages = {}) {
         }
       }
       if ((c.expect.error ?? null) !== (raised ?? null)) problems.push(`expected error ${c.expect.error ?? 'none'}, got ${raised ?? 'none'}`);
-      if ((c.expect.geometry === 'none') === geometry) problems.push(geometry ? 'expected no geometry' : 'evaluation ended in an error, but geometry is expected');
+      if (c.expect.geometry !== undefined && c.expect.geometry !== 'none') problems.push(`geometry: expected "none" or absent, got ${JSON.stringify(c.expect.geometry)}`);
+      else if ((c.expect.geometry === 'none') === geometry) problems.push(geometry ? 'expected no geometry' : 'evaluation ended in an error, but geometry is expected');
     });
     return { index: i + 1, problems: tool.length ? tool : problems, derived: r.derived, checks: r.checks };
   });

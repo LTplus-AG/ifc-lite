@@ -124,12 +124,17 @@ implements (the tools implement 1.3); undeclared names, a `repeat` index read ou
 and `body` included; typing: dimensions, operand and argument types, unified `if` branches,
 boolean checks, `when`, `ui.enabled` and `ui.visible`, and the dimensions and lengths of frame and
 profile lists, in untaken branches too; cycles among datums and through `use` value bindings or
-across documents; the lookup rules on a table held in a package the definition pins; byte rules,
+across documents; a `switch` case key that is not a member of the enum it switches on; `status`,
+`validFrom`, `validTo` and `successor` cells; the cap of 100,000 AST nodes per definition; an
+instance-scoped input that `ifc.type` reads through a datum; the lookup rules on a table held in a package the definition pins; byte rules,
 which belong to intake before `lower()` sees a parsed value: duplicate member names (see
 `verify.mjs`), canonical bytes and the document digest; that a `use` op's `values` or a `properties` keyed exactly
-`op` and `args` is an id map, which it reads as an AST node and rejects. A flex case's `error`
+`op` and `args` is an id map, which it reads as an AST node and rejects. The flex runner ignores a
+`values` entry that names no input. A flex case's `error`
 takes `range`, `step` or `evaluation` (an error reaching a port or property), stand-ins for the M0
-error codes. Its `geometry: "none"` holds after any of them and after a failed `error` check.
+error codes. Its `geometry: "none"` holds after any of them and after a failed `error` check;
+any other `geometry` value fails the case. After a rejected value no derived value or check is
+computed, so a case that expects a non-empty `derived` or `checks` map then fails.
 After any such error no port or property is written, so a case that expects anything but an
 absent or empty map for `ports` or `properties` then fails, and none is compared. Anything else
 thrown while running a case (a builtin the example evaluator lacks, a malformed expected value or
@@ -193,8 +198,7 @@ A malformed file gives failed checks and exit 1, not a crash.
   undeclared names, typing, and the geometry validity rules listed after the sketch's
   [Ops](../../spec-sketch.md#ops) table.
 - Enumeration membership of `ifc` values against the IFC schema.
-- Value rules on stored values: enum membership of value keys, that only optional inputs lack
-  a default, and instance overrides of type-scoped inputs (composition lets the occurrence
+- Value rules on stored values: enum membership of value keys and instance overrides of type-scoped inputs (composition lets the occurrence
   win). Ranges and steps are checked on instances and in flex cases.
 - Strings: encoding for export or display, lone surrogates outside embedded documents, bidi
   controls. Two project nodes, two documents with one `id@version`, and the content of

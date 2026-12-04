@@ -511,11 +511,14 @@ const direct = [
   ['load errors: an extrude envelope, an unknown input type or member, a field of an input, a schedulable input without uri, an enum id "11", pow beyond 16', () => [
     { interface: { envelopes: { e: { kind: 'installation', op: 'extrude', profile: { op: 'circle', radius: '= 1 m' }, depth: '= 1 m' } } } },
     { interface: { envelopes: { e: { kind: 'clearance', op: 'block', x: '= [0 m, 1 m]' } } } },
-    { inputs: { w: { type: 'colour' } } }, { inputs: { w: { type: 'length', allowed: [] } } },
-    { inputs: { t: { type: { enum: 'T' } } }, enums: { T: ['a'] }, derived: { x: { type: 'string', expr: '= t.code' } } },
-    { inputs: { w: { type: 'length', schedulable: true } } }, { inputs: {}, enums: { T: ['11'] } },
-    { inputs: {}, derived: { x: { type: 'integer', expr: '= pow(2, 17)' } } }, { inputs: { w: { type: 'length', uri: 'http://example.org/p' } } },
-  ].every((d) => throws(() => lower(d))) && lowered({ inputs: { p: { type: 'power', default: { q: '1.2', u: 'kW' } } } }).inputs.p.type === 'power'],
+    { inputs: {}, enums: { T: ['11'] } }, { inputs: {}, derived: { x: { type: 'integer', expr: '= pow(2, 17)' } } },
+  ].every((d) => throws(() => lower(d))) && [
+    [{ inputs: { w: { type: 'colour', optional: true } } }, /unknown input type/],
+    [{ inputs: { w: { type: 'length', optional: true, allowed: [] } } }, /unknown member allowed/],
+    [{ inputs: { t: { type: { enum: 'T' }, optional: true } }, enums: { T: ['a'] }, derived: { x: { type: 'string', expr: '= t.code' } } }, /t has no field code/],
+    [{ inputs: { w: { type: 'length', optional: true, schedulable: true } } }, /schedulable input needs a uri/],
+    [{ inputs: { w: { type: 'length', optional: true, uri: 'http://example.org/p' } } }, /not an absolute https URI/],
+  ].every(([d, re]) => rejects(d, re)) && lowered({ inputs: { p: { type: 'power', default: { q: '1.2', u: 'kW' } } } }).inputs.p.type === 'power'],
   ['a document nested beyond the depth cap is a load error, not a crash', () => {
     let op = { op: 'block', id: 'b' }; for (let i = 0; i < 5000; i++) op = { op: 'group', id: `g${i}`, ops: [op] };
     let x = 1; for (let i = 0; i < 20000; i++) x = [x];
@@ -604,7 +607,8 @@ const direct = [
       && [[], null, 5].every((m) => flex({ checks: { c: { expr: '= w > 1 m', severity: 'error' } } }, { values: {}, expect: { checks: { c: 'fail' }, geometry: 'none', properties: m } })[0] === 'properties: expected a map')
       && flex({ properties: { q: '= w', u: '= w' } }, { values: {}, expect: { properties: { q: len('1'), u: len('1') } } })[0] === ''
       && flex({ derived: { d: { type: 'length', expr: '= w' } } }, { values: {}, expect: { derived: { q: len('1'), d: len('2') } } })[0] === 'd: expected 2, computed 1; derived q: not declared'
-      && flex({ inputs: { w: { ...w.w, range: [len('0'), len('3')] } } }, { values: { w: len('5') }, expect: { error: 'range', geometry: 'none', derived: { q: len('1') } } })[0] === 'derived q: not declared'
+      && flex({ inputs: { w: { ...w.w, range: [len('0'), len('3')] } } }, { values: { w: len('5') }, expect: { error: 'range', geometry: 'none', derived: { q: len('1') } } })[0]
+        === 'value rejected (range), so no derived values or checks are computed, but the case expects some; derived q: not declared'
       && flex({ inputs: { w: { ...w.w, range: [len('0'), len('3')] } }, properties: { 'x::W': '= w' }, interface: { ports: { p: port('= w') } } },
         { values: { w: len('1') }, expect: { error: 'range', ports: { p: {} }, properties: { 'x::W': len('7') } } })[0] === 'expected error range, got none'; }],
   ['identity load rules: id grammar, https classification uri, classification needs system and code', () => [
@@ -892,6 +896,27 @@ const direct = [
   ['a canonical document holds only AST nodes in expression positions', () =>
     ['= 1', 1, [1]].every((expr) => rejects({ form: 'canonical', inputs: {}, derived: { a: { type: 'integer', expr } } }, /canonical document/))
     && !throws(() => lowered({ form: 'canonical', derived: { a: { type: 'integer', expr: lit(1) } } }))],
+  ['a lambda variable shadows a derived value or an instance-scoped input of the same name in its body', () => {
+    const inputs = { n: { type: 'integer', default: 2 }, size: { type: 'integer', default: 1, scope: 'instance' } };
+    return loads('1.2', { inputs, derived: { a: { type: 'integer', expr: '= sum(map(range(n), b => b * 2))' }, b: { type: 'integer', expr: '= a + 1' } } })
+      && loads('1.2', { inputs, ifc: { type: { PredefinedType: '= if(sum(map(range(n), size => size)) > 1, "A", "B")' } } })
+      && rejects({ language: 'ifcx-param/1.2', inputs, ifc: { type: { PredefinedType: '= if(sum(map(range(n), x => size)) > 1, "A", "B")' } } }, /ifc.type reads size/); }],
+  ['a chain of 6000 derived values declared last-first loads without overflowing the stack', () => {
+    const derived = {};
+    for (let i = 5999; i >= 0; i--) derived[`d${i}`] = { type: 'integer', expr: i ? `= d${i - 1} + 1` : '= 1' };
+    return !throws(() => lowered({ derived })); }],
+  ['a null default is not a literal of the input\'s type', () =>
+    rejects({ inputs: { w: { type: 'length', default: null } } }, /default is not a literal/)
+    && rejects({ inputs: { w: { type: 'length', optional: true, default: null } } }, /default is not a literal/)],
+  ['a flex case with a rejected value may expect no derived values or checks, and geometry only as "none"', () => {
+    const d = { inputs: { w: { type: 'length', default: len('1'), range: [len('0'), len('3')] } },
+      derived: { q: { type: 'length', expr: '= w' } }, checks: { c: { expr: '= w > 0 m', severity: 'warning' } } };
+    const problems = (expect, w = '5') => runFlex(lowered({ ...d, flex: [{ values: { w: len(w) }, expect }] }))[0].problems.join('; ');
+    const rejected = 'value rejected (range), so no derived values or checks are computed, but the case expects some';
+    return problems({ error: 'range', geometry: 'none', derived: { q: len('5') } }) === rejected
+      && problems({ error: 'range', geometry: 'none', checks: { c: 'pass' } }) === rejected
+      && problems({ error: 'range', geometry: 'none', derived: {}, checks: {} }) === ''
+      && problems({ geometry: 'some' }, '1') === 'geometry: expected "none" or absent, got "some"'; }],
 ];
 for (const [name, fn] of direct) {
   let pass = false; try { pass = fn(); } catch { pass = false; }

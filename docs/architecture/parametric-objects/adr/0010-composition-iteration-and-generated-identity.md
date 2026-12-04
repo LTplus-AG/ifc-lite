@@ -51,9 +51,10 @@ Chosen option: "`use`, `element` and keyed `repeat`". Detail is in the spec sket
   Elements may nest.
 * **`repeat`** takes a `count` expression, a literal `max`, an `index` binding and a `key`
   expression. `key` is required when the body contains a `use` or an `element`, shared or not, so
-  every expansion has its own use-site address; a keyless repeat holds plain geometry only. A
-  `count` that is not typed integer is a load error; `count` outside `0..max`, and two iterations
-  with the same key, are evaluation errors. `range` and `map` (v1.2; signatures pending,
+  every expansion has its own use-site address; a keyless repeat holds plain geometry only. Whether a
+  `count` of another type than integer is a load or an evaluation error is open
+  ([Annex C](../spec-sketch.md#annex-c-open-items) item 58); `count` outside `0..max`, and two
+  iterations with the same key, are evaluation errors. `range` and `map` (v1.2; signatures pending,
   [Annex C](../spec-sketch.md#annex-c-open-items) item 37) are the expression-level counterparts. Every expansion counts against
   the [resource limits](0017-resource-limits.md).
 * **Identity.** A generated child's path is UUIDv5(identity namespace, `<parent path>` then,

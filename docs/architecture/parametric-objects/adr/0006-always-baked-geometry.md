@@ -47,7 +47,7 @@ sketch](../spec-sketch.md#hashes); all are SHA-256 over RFC 8785, written `sha25
   envelope is baked as `Clearance.<id>`, invisible, with kind `installation`, `operation`,
   `maintenance` or `functional`, mapped to the ISO 16757-2 space types in the
   [proposal](../proposal.md#iso-16757-and-vdi-3805) (M0 confirms the mapping);
-  otherwise no envelope is baked. A failed first evaluation stores no body and a diagnostic.
+  otherwise no envelope is baked. A failed first evaluation stores no body and is reported as a diagnostic.
 * **Dependencies.** The stamp lists the document digests of the definition, of every data
   package it read and of each nested definition by use-site address. A reader without an
   evaluator can check that the raw inputs match and that each listed document's bytes match
@@ -61,7 +61,8 @@ sketch](../spec-sketch.md#hashes); all are SHA-256 over RFC 8785, written `sha25
   pin list. A reader that only checks stamps and digests, or skips the digest check,
   reports `unverified` ([instance status](../spec-sketch.md#instance-status)).
 * **Stale state** is `ifclite::param::stale: {status: stale | failed, reason}`. A failure
-  keeps the stored body and adds a diagnostic. Re-evaluation masks the occurrence's
+  keeps the stored body and is reported as a diagnostic; the writer of the instance's layer
+  may set `ifclite::param::stale` to `failed` ([steps](../spec-sketch.md#steps)). Re-evaluation masks the occurrence's
   reference to a stale shared baked node. No per-layer operation removes a shared baked
   node; removal is a compaction over the composed stack.
 * **Federation and merge.** A party writes derived records and baked nodes only in its own

@@ -76,7 +76,7 @@ function ClassVisibilityRow({ icon, label, description, note, checked, onChange 
           </span>
         </span>
         {/* Not dimmed with the row, and read as the switch's description rather than part of its name. */}
-        {note && <span id={noteId} aria-hidden className="pl-[26px] text-2xs leading-snug text-muted-foreground">{note}</span>}
+        {note && <span id={noteId} aria-hidden className="pl-6.5 text-2xs leading-snug text-muted-foreground">{note}</span>}
       </span>
       <Switch checked={checked} onCheckedChange={onChange} aria-describedby={note ? noteId : undefined} />
     </label>

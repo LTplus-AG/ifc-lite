@@ -42,7 +42,7 @@ A wave starts when the WPs it depends on are merged. WPs in one wave run in para
 |---|---|---|---|
 | W0.1 | Write the 2026-12-04 decisions into the docs (written) | core | none |
 | W0.2 | Docs PR 12625 out of draft and merged | maintainer | W0.1 |
-| W0.3 | Ask the IFCX group the procedural-geometry question | author | none |
+| W0.3 | Ask the IFCX group the procedural-geometry question; done when it answers | author | none |
 
 ### Wave 1: M0, specification and foundations
 
@@ -55,7 +55,7 @@ A wave starts when the WPs it depends on are merged. WPs in one wave run in para
 | W1.5 | Type and numeric annex, builtin catalogue (4, 5) | core | W1.4 |
 | W1.6 | Value resolution, evaluation order and diagnostics (6, 7) | core | W1.3 |
 | W1.7 | Op catalogue with the mesh op, transforms, identity fixtures (8, 9) | core | W1.3 |
-| W1.8 | Hash preimages, worked vectors, limits (10, 11, 12) | core | W1.6, W1.7 |
+| W1.8 | Hash preimages, record schema, worked vectors, limits (10, 11, 12) | core | W1.6, W1.7, W0.3 |
 | W1.9 | RFC 8785 canonicaliser in Rust and TypeScript (13) | routine | none |
 | W1.10 | Kernel `union` budget trip test (14) | routine | none |
 | W1.11 | Settable-attribute allowlist (15) | routine | W0.2 |
@@ -98,7 +98,7 @@ M5 (index, signing, IFC2x3, node graph) is outside this plan.
 
 | Item | Needed by |
 |---|---|
-| IFCX group question on procedural geometry | before the record schema is frozen; W1.7 starts without it and records its assumption |
+| IFCX group question on procedural geometry | before W1.8 freezes the record schema |
 | Three ETIM MC classes picked by a third party; until then M1b uses three provisional classes, marked as such | before v1.0 is announced |
 | Legal review of the output grant | first published definitions, M1b |
 | Contact with ISO/TC 59/SC 13/WG 11 | before any submission |

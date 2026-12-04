@@ -637,11 +637,11 @@ choose the mesh through an `input` column.
 
 * **Not deformed.** No input reshapes a supplied mesh. The op has no size member and its `at` is
   rigid, so inputs can only choose the mesh, place it and switch it with `when`.
-* **Union only.** A `difference` operand, in any position of `of`, that is a `mesh` op or draws
-  one at any depth through `union`, `group`, `switch`, `repeat`, an unshared `use` and, from 1.1,
-  `place` and `mirror`, is a load error. A slot
-  candidate that would do so is found in [step 4](#steps). In a
-  `union` a supplied mesh does not go to the kernel's boolean: its triangles are appended to the
+* **Union only.** A supplied mesh never reaches a boolean. A `difference` operand, in any
+  position of `of`, that is a `mesh` op or draws one at any depth, through any op or `use` whose
+  geometry it includes, is a load error. When only a slot value selects the mesh, it is an
+  evaluation error of the instance, raised where that slot value is resolved: [step 4](#steps)
+  for the instance's own slot values, step 6 for one a `use` op binds. In a `union` a supplied mesh does not go to the kernel's boolean: its triangles are appended to the
   result of the other operands.
 * **Bytes.** A supplied mesh is the object `{"points": [[x, y, z], …], "faceVertexIndices": […]}`,
   points in metres in the op's local frame and three indices per triangle. Its mesh digest is
@@ -1037,7 +1037,7 @@ This section lists the [evaluation errors](#error-kinds). An error propagates st
 | A string or list over its cap, and the other deterministic evaluation limits | any | [Resource limits](#resource-limits) |
 | A value outside its range, off its step or not in `allowed` | 4; 6 for a nested definition's resolved value | [step 4](#steps) |
 | A `mesh` op `digest` that is not a mesh digest; a `phases` below 1 | any | [Supplied meshes](#supplied-meshes), [Ports](#ports) |
-| A slot candidate that puts a `mesh` op in a `difference` operand | 4 | [Supplied meshes](#supplied-meshes) |
+| A slot candidate that puts a `mesh` op in a `difference` operand | 4, or 6 for a slot a `use` op binds | [Supplied meshes](#supplied-meshes) |
 | A slot candidate over a limit that sums over the expanded tree; a cycle that closes through a slot value | 4 | [step 4](#steps) |
 | A failed `error` check | 5; 6 for a nested definition's check | [steps](#steps) 5 and 6 |
 | A [`repeat`](#repeat) `count` outside `0..max`, a duplicate `repeat` key, a malformed key, placing one `use` twice (1.1) | 6 | [`repeat`](#repeat), [Generated identity](#generated-identity) |
@@ -1086,8 +1086,9 @@ arguments, and an error that reaches only an envelope the effective profile leav
      [Resource limits](#resource-limits) rows that point here) are charged with the candidates the
      instance's slot values select; exceeding one is an evaluation error of the instance. A cycle
      between definitions through `ref` is a load error; one that closes through a slot value is
-     found here and is an evaluation error of the instance, as is a slot candidate that breaks the
-     [union-only rule](#supplied-meshes), even if step 6 never expands that `use`.
+     found here and is an evaluation error of the instance, as is a candidate of the instance's own slot
+     values that breaks the [union-only rule](#supplied-meshes), even if step 6 never expands that
+     `use`.
 5. **Checks** of the root definition, reading derived values. A failed `error` check is an
    evaluation error, so step 9 applies; a failed `warning` check is a lint warning. An error in a
    check's expression fails that check with severity `error`; the other checks are still evaluated.
@@ -1650,7 +1651,7 @@ Each item names the section it belongs to.
 48. The key of a nested lookup package in `dependencies.packages` and in `sourceHash` `packages`: how the use site prefixes the table name ([Hashes](#hashes)).
 49. What a file without `ifcxparam::bakeProfile` means; the example verifier rejects it ([IFCX carrier](#ifcx-carrier)).
 50. Who runs flex cases and when, including those of definitions a file pins but does not embed ([Flex cases](#flex-cases)).
-51. Supplied meshes: whether a mesh digest must be on the locally provisioned pin list; whether a data package can carry mesh bytes; the status of an instance whose mesh digest is computed in step 6 and found unresolved, since `not evaluable` means never evaluated; whether a supplied mesh must be closed, and whether it carries normals or more than one material; what `mirror` (1.1) does to one; how the export mapping writes one; the exact schema of the mesh object; whether a type-scoped slot candidate that puts a mesh in a `difference` operand fails the type node instead of each instance; and what a shared `use` means as a `difference` operand ([Supplied meshes](#supplied-meshes)).
+51. Supplied meshes: whether a mesh digest must be on the locally provisioned pin list; whether a data package can carry mesh bytes; the status of an instance whose mesh digest is computed in step 6 and found unresolved, since `not evaluable` means never evaluated; whether a supplied mesh must be closed, and whether it carries normals or more than one material; what `mirror` (1.1) does to one; how the export mapping writes one; the exact schema of the mesh object; and whether a type-scoped slot candidate that breaks the union-only rule should fail the type node rather than, as now, each instance ([Supplied meshes](#supplied-meshes)).
 52. What failing a node means to a reader or evaluator (the node skipped, shown baked only, or the file rejected), and what an evaluator does with an instance whose node breaks a carrier rule found during evaluation: a slot value of another class or lacking a required input or port, a slot value that sets an input the `use` binds ([Error kinds](#error-kinds), [Steps](#steps), [`use` and slots](#use-and-slots)).
 53. Which operands are geometry arguments, so that an error reaching them stops evaluation (`when`, the op member `material`, an op's `at`, `part`), whether an error that reaches only `ui.enabled` or `ui.visible` fails the instance, and whether an error that reaches only an envelope fails the instance when the effective profile leaves out `Clearance` ([Error model](#error-model)).
 54. How frames compose beyond the window's case: a `group` whose `at` has axes, a profile op's own `at` inside an `extrude` or `revolve`, a `use` op's `at` over the ops of a child that is not shared, and a `repeat` body ([Representations](#representations)).

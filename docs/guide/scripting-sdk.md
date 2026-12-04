@@ -614,6 +614,8 @@ Use `analyzeDoorTopology` from `@ifc-lite/sdk` with IFC STEP bytes to get
 model-local space IDs and door evidence. Each door carries its opening and
 host IDs, inferred spaces, and any authored `IfcRelSpaceBoundary` record IDs.
 `routing_eligible` marks the inferred pairs available to route queries.
+A space body split into several meshes, for example by an indexed colour
+map, is joined before its closure check.
 A valid authored association outside the inferred pair makes the door
 ineligible, including an association to an `IfcExternalSpatialElement`.
 The opening is fitted as the minimum-area plan rectangle of its body.

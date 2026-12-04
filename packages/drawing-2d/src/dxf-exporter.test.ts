@@ -479,3 +479,53 @@ it('rejects invalid shared dimension graphics with the preflight predicate (#100
   expect(entities.filter(e => e.kind === 'text')).toHaveLength(1);
   expect(entities.filter(e => e.kind === 'line')).toHaveLength(1);
 });
+
+describe('DXF pen colours (#12698)', () => {
+  // R12 has no lineweight, so each ISO 128 weight class is a pen colour (a CTB maps it back).
+  const colourOf = (dxf: string, entity: { layer: string; colorNumber: number }) =>
+    entity.colorNumber === 256 ? parseDxf(dxf).layers.get(entity.layer)!.colorNumber : entity.colorNumber;
+
+  it('gives each lineweight class its own ACI, the same one wherever it is drawn', () => {
+    const lines: [DrawingLine, number][] = [
+      [makeLine({ category: 'cut', ifcType: 'IfcWall' }), 0.7],
+      [makeLine({ category: 'cut', ifcType: 'IfcSlab' }), 0.5],
+      [makeLine({ category: 'cut', ifcType: 'IfcDoor' }), 0.35],
+      [makeLine({ category: 'silhouette', ifcType: 'IfcBuildingElementProxy' }), 0.35],
+      [makeLine({ category: 'projection', ifcType: 'IfcBuildingElementProxy' }), 0.25],
+      [makeLine({ category: 'crease', ifcType: 'IfcBuildingElementProxy' }), 0.18],
+      [makeLine({ category: 'projection', ifcType: 'IfcBuildingElementProxy', visibility: 'hidden' }), 0.18],
+      [makeLine({ category: 'projection', ifcType: 'IfcFurniture' }), 0.13],
+      [makeLine({ category: 'annotation', ifcType: 'IfcAnnotation' }), 0.13],
+    ];
+    const drawing = { ...emptyDrawing(), lines: lines.map(([line], i) => ({ ...line, entityId: i + 1, line: { start: { x: 0, y: i }, end: { x: 5, y: i } } })) };
+    const dxf = exportToDXF(drawing);
+    const written = parseDxf(dxf).entities.filter((e): e is DxfLineEntity => e.kind === 'line');
+    expect(written).toHaveLength(lines.length);
+    const penOf = new Map<number, number>();
+    for (const entity of written) {
+      const weight = lines[Math.round(entity.y1)][1];
+      const aci = colourOf(dxf, entity);
+      expect(penOf.get(weight) ?? aci, `weight ${weight}`).toBe(aci);
+      penOf.set(weight, aci);
+    }
+    expect(new Set(penOf.values()).size, 'one ACI per weight class').toBe(penOf.size);
+    // The pen table in docs/guide/drawing-2d.md, which a CTB is built from.
+    expect(Object.fromEntries(penOf)).toEqual({ 0.7: 6, 0.5: 4, 0.35: 3, 0.25: 7, 0.18: 1, 0.13: 8 });
+  });
+
+  it('gives a weight between two classes the nearest pen, and a tie the thinner one', async () => {
+    const { dxfPenColor } = await import('./dxf/pens.js');
+    expect(dxfPenColor(0.09)).toBe(dxfPenColor(0.13));
+    expect(dxfPenColor(0.32)).toBe(dxfPenColor(0.35));
+    expect(dxfPenColor(0.3)).toBe(dxfPenColor(0.25));
+    expect(dxfPenColor(0.6)).toBe(dxfPenColor(0.5));
+  });
+
+  it('draws cut outlines in the hatch pen, apart from the cut lines', () => {
+    const dxf = exportToDXF({ ...emptyDrawing(), lines: [makeLine({ line: { start: { x: 0, y: 9 }, end: { x: 5, y: 9 } } })], cutPolygons: [makePolygon()] });
+    const entities = parseDxf(dxf).entities;
+    const outline = entities.find((e) => e.kind === 'polyline')!;
+    const cut = entities.find((e) => e.kind === 'line')!;
+    expect(colourOf(dxf, outline)).not.toBe(colourOf(dxf, cut));
+  });
+});

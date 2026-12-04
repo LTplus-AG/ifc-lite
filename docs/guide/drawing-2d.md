@@ -249,10 +249,31 @@ const dxf = exportToDXF(drawing, {
 ```
 
 Lines land on per-category layers (`IFC-CUT`, `IFC-PROJECTION`,
-`IFC-HIDDEN`, …), hidden lines use a `DASHED` linetype, and colours are
-resolved to the nearest AutoCAD Color Index. Layer names follow the strict
+`IFC-HIDDEN`, …) and hidden lines use a `DASHED` linetype. Layer names follow the strict
 R12 symbol rules (31 chars, `A-Z a-z 0-9 $ - _`); names that collide after
 sanitizing get a numeric suffix instead of merging.
+
+R12 has no lineweights (group 370 starts with R2000), so the drawing's
+linework is coloured by pen: each ISO 128 weight class, from the same table
+the SVG and PDF use, gets its own AutoCAD Color Index. Load a plot style
+table (CTB) that maps these colours back to weights and prints them black:
+
+| ACI | Colour | Weight |
+|---|---|---|
+| 8 | grey | 0.13 mm |
+| 1 | red | 0.18 mm |
+| 7 | black/white | 0.25 mm |
+| 3 | green | 0.35 mm |
+| 4 | cyan | 0.50 mm |
+| 6 | magenta | 0.70 mm |
+| 5 | blue | 1.00 mm |
+
+Lines take their category and IFC type weight, cut outlines their
+material's hatch weight. A weight between classes takes the nearest one, and
+an exact tie the thinner. Opened without a CTB, the linework shows in these
+pen colours rather than the SVG's. Extra `polylineLayers`/`textLayers` and
+underlays (the viewer's element tags among them) keep their own colours, so
+black ones plot on the 0.25 mm pen.
 
 The returned string declares `$DWGCODEPAGE ANSI_1252` in its HEADER — DXF
 has no UTF-8 support before R2007 (AC1021). Encode it with

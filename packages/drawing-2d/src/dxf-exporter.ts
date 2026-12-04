@@ -35,6 +35,7 @@ import { applyDxfPlacement } from './dxf/convert.js';
 import { dxfTextLineOffset } from './dxf/text-layout.js';
 import { DEFAULT_DXF_PLACEMENT, type DxfPlacement, type DxfUnderlay } from './dxf/types.js';
 import { DxfWriter, type DxfLinetype } from './dxf/writer.js';
+import { dxfPenColor } from './dxf/pens.js';
 
 export interface DXFExportOptions {
   /** Include lines whose `visibility === 'hidden'` (default true, matching SVG). */
@@ -176,9 +177,9 @@ export class DXFExporter {
     const categoryLayers = new Map<LineCategory, string>();
     for (const [category, name] of Object.entries(CATEGORY_LAYER) as [LineCategory, string][]) {
       const linetype: DxfLinetype = category === 'hidden' ? 'DASHED' : 'CONTINUOUS';
-      categoryLayers.set(category, writer.layer(name, getLineStyle(category).color, linetype));
+      categoryLayers.set(category, writer.layer(name, dxfPenColor(getLineStyle(category).weight), linetype));
     }
-    const fillLayer = writer.layer(FILL_LAYER, '#666666');
+    const fillLayer = writer.layer(FILL_LAYER, dxfPenColor(getHatchPattern('default').lineWeight));
 
     // Hatching first (bottom-most, like SVGExporter's hatching layer).
     if (showHatching) {
@@ -199,7 +200,7 @@ export class DXFExporter {
 
     // Door swings and window symbols that stand in for cut bodies (#10932).
     if (drawing.planSymbols?.length) {
-      const symbolLayer = writer.layer('IFC-SYMBOLS', '#000000');
+      const symbolLayer = writer.layer('IFC-SYMBOLS', dxfPenColor(getLineStyle('projection').weight));
       for (const symbol of drawing.planSymbols) {
         for (const { start, end } of symbol.lines) writer.addLine(map(start), map(end), symbolLayer);
       }
@@ -221,7 +222,7 @@ export class DXFExporter {
 
     for (const dimension of dimensions) {
       if (!isDxfDimensionExportable(dimension)) continue;
-      const layer = writer.layer('IFC-DIMENSIONS', '#000000');
+      const layer = writer.layer('IFC-DIMENSIONS', dxfPenColor(getLineStyle('annotation').weight));
       for (const [a, b] of [...dimension.lines, ...dimension.ticks]) writer.addLine(map(a), map(b), layer);
       const text = dimension.text;
       writeText(writer, {
@@ -252,10 +253,9 @@ export class DXFExporter {
     const styleCategory: LineCategory = line.visibility === 'hidden' ? 'hidden' : line.category;
     const layer = categoryLayers.get(styleCategory);
     if (!layer) return;
-    const style = getLineStyle(styleCategory, line.ifcType);
     const start = map(line.line.start);
     const end = map(line.line.end);
-    writer.addLine(start, end, layer, style.color);
+    writer.addLine(start, end, layer, dxfPenColor(getLineStyle(styleCategory, line.ifcType).weight));
   }
 
   private writePolygonBoundary(
@@ -266,10 +266,10 @@ export class DXFExporter {
   ): void {
     const pattern = getHatchPattern(polygon.ifcType);
     if (pattern.type === 'none') return;
-    const outer = polygon.polygon.outer.map(map);
-    writer.addPolyline(outer, layer, true, pattern.strokeColor);
+    const pen = dxfPenColor(pattern.lineWeight);
+    writer.addPolyline(polygon.polygon.outer.map(map), layer, true, pen);
     for (const hole of polygon.polygon.holes) {
-      writer.addPolyline(hole.map(map), layer, true, pattern.strokeColor);
+      writer.addPolyline(hole.map(map), layer, true, pen);
     }
   }
 

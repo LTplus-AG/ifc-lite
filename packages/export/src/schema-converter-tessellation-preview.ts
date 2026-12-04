@@ -13,7 +13,7 @@
 import type { ConversionLossEntry } from './schema-conversion-loss-report.js';
 import { slotUnset, type SourceRecords } from './schema-converter-structural-source.js';
 import { attrNameTable, type IfcSchemaVersion } from './schema-converter.js';
-import { BOTH_TARGETS, FACE, FACE_WITH_VOIDS, POINTS, POLYGONAL, TRIANGULATED, TessellationConversion, tessellationApplies } from './schema-converter-tessellation.js';
+import { FACE, FACE_WITH_VOIDS, POINTS, POLYGONAL, TRIANGULATED, TessellationConversion, tessellationApplies } from './schema-converter-tessellation.js';
 import { MAP_TYPES, TEXTURE_INDICES, TEXTURE_INDICES_WITH_VOIDS } from './schema-converter-tessellation-omit.js';
 
 /** Records of one source type that share one outcome. */
@@ -27,8 +27,8 @@ interface TessellationGroup {
 
 /**
  * One entry per source type and kind, with record groups where its records end differently.
- * Sets written as different types each name their own target in a group, and the entry names
- * both, as the type-only classification does.
+ * Sets written as different types each name their own target in a group, and the entry keeps
+ * the source type, as `varyingLossEntries` writes it and the MCP `lossEntryRow` reads it.
  */
 function entriesOf(groups: readonly TessellationGroup[]): ConversionLossEntry[] {
   const byKind = new Map<string, TessellationGroup[]>();
@@ -39,9 +39,10 @@ function entriesOf(groups: readonly TessellationGroup[]): ConversionLossEntry[] 
   return [...byKind.values()].map((same) => {
     const expressIds = same.flatMap((g) => g.expressIds);
     const recordGroups = same.map(({ expressIds: ids, droppedAttributes, targetType }) => ({ expressIds: ids, count: ids.length, droppedAttributes, targetType }));
-    const targetType = new Set(same.map((g) => g.targetType)).size > 1 ? BOTH_TARGETS : same[0].targetType;
+    const { sourceType, kind } = same[0];
+    const targetType = new Set(same.map((g) => g.targetType)).size > 1 ? sourceType : same[0].targetType;
     return {
-      sourceType: same[0].sourceType, targetType, kind: same[0].kind, droppedAttributes: [...new Set(same.flatMap((g) => g.droppedAttributes))],
+      sourceType, targetType, kind, droppedAttributes: [...new Set(same.flatMap((g) => g.droppedAttributes))],
       count: expressIds.length, expressIds, ...(same.length > 1 ? { recordGroups } : {}),
     };
   });

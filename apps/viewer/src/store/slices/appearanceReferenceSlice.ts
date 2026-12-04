@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { AppearanceDraftSettings } from '@/lib/appearance/draft-types';
+import { transientMutationDenialReason } from '../mutation-permission.js';
 import type { StateCreator } from 'zustand';
 import type { ViewerState } from '../index.js';
 import { defineSliceTeardown } from '../teardown.js';
@@ -108,6 +109,7 @@ export const createAppearanceReferenceSlice: StateCreator<ViewerState, [], [], A
       const records = new Map(get().appearanceReferences); records.delete(id); publish(records);
     },
     replayAppearanceReference(direction) {
+      if (transientMutationDenialReason()) return;
       const state = get(), command = (direction === 'undo' ? state.referenceUndo : state.referenceRedo).at(-1);
       if (!command) return;
       const records = direction === 'undo' ? command.before : command.after;

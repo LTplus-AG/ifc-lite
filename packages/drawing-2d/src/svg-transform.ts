@@ -22,6 +22,8 @@ export interface Transform2D {
   offsetX: number;
   offsetY: number;
   flipY: boolean;
+  /** Paper X runs against drawing X (a cardinal `x` section, see {@link sheetFlipsX}). */
+  flipX: boolean;
   /**
    * True when `scale` (worldToMm) was shrunk below the caller's requested
    * scale to honour the padding guarantee. Drives the title block's
@@ -46,12 +48,36 @@ export function sheetFlipsY(plane: SectionPlaneConfig): boolean {
   return plane.axis !== 'y' || plane.customPlane !== undefined;
 }
 
+/**
+ * Whether paper X runs against drawing X. A cardinal `x` section projects
+ * (render z, y), but its kept half is the negative-depth side, so the viewer
+ * stands on the +X side looking west and the right-hand direction is render -Z
+ * (IFC +Y, north). Drawing X is render +Z, so the sheet must flip it (#12563).
+ * A `z` section already reads left to right as +X, and a custom plane carries
+ * a camera basis with `right x up = normal`, so neither flips.
+ */
+export function sheetFlipsX(plane: SectionPlaneConfig): boolean {
+  return plane.axis === 'x' && plane.customPlane === undefined;
+}
+
+/**
+ * Which drawing axes a Y-UP sheet (DXF) must flip so the drawing reads the
+ * way {@link sheetFlipsX} / {@link sheetFlipsY} make an SVG read. SVG is Y-down,
+ * so it flips Y exactly when the drawing's Y points up (sections); DXF is
+ * Y-up, so it flips Y exactly when the drawing's Y points down (a plan, whose
+ * Y is render z, IFC south). X is the same on both (#12563).
+ */
+export function dxfSheetFlips(plane: SectionPlaneConfig): { flipX: boolean; flipY: boolean } {
+  return { flipX: sheetFlipsX(plane), flipY: !sheetFlipsY(plane) };
+}
+
 export function computeTransform(
   bounds: Bounds2D,
   paperSize: PaperSize,
   scale: DrawingScale,
   padding: number,
   flipY = true,
+  flipX = false,
 ): Transform2D {
   // Sanitise the bounds before anything is derived from them. `boundsSize`
   // and `boundsCenter` are plain min/max arithmetic, so ONE non-finite
@@ -109,7 +135,7 @@ export function computeTransform(
   }
 
   // Center the drawing
-  const offsetX = paperSize.width / 2 - center.x * worldToMm;
+  const offsetX = paperSize.width / 2 + (flipX ? center.x : -center.x) * worldToMm;
   const offsetY = paperSize.height / 2 + (flipY ? center.y : -center.y) * worldToMm;
 
   return {
@@ -117,6 +143,7 @@ export function computeTransform(
     offsetX,
     offsetY,
     flipY,
+    flipX,
     clamped: worldToMm !== requestedWorldToMm,
   };
 }
@@ -141,7 +168,7 @@ export function scaleLabel(scale: DrawingScale, transform: Transform2D): string 
 
 export function transformPoint(point: Point2D, transform: Transform2D): Point2D {
   return {
-    x: point.x * transform.scale + transform.offsetX,
+    x: (transform.flipX ? -point.x : point.x) * transform.scale + transform.offsetX,
     y: transform.flipY
       ? -point.y * transform.scale + transform.offsetY
       : point.y * transform.scale + transform.offsetY,

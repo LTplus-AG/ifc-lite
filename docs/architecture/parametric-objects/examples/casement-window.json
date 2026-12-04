@@ -184,7 +184,8 @@
   "flex": [
     { "values": { "width": {"q": "1500", "u": "mm"} },
       "context": { "host": { "thickness": {"q": "300", "u": "mm"} }, "cut": { "height": {"q": "500", "u": "mm"} } },
-      "expect": { "derived": { "sashes": 2, "sashWidth": {"q": "650", "u": "mm"}, "inset": {"q": "115", "u": "mm"}, "isCut": true,
+      "expect": { "derived": { "sashes": 2, "sashWidth": {"q": "0.6499999999999999", "u": "m"},
+                               "inset": {"q": "0.11499999999999999", "u": "m"}, "isCut": true,
                                "cutsSill": false, "cutsSashBar": false, "cutsGlass": true },
                   "checks": { "fitsHost": "pass", "sashFits": "pass", "sashMin": "pass" } } },
     { "values": { "width": {"q": "400", "u": "mm"} },

@@ -6,7 +6,7 @@ evidence behind it. MADR 4 records considered options and consequences, so each 
 gets one file. Data shapes, hash preimages and limit tables are in the
 [spec sketch](../spec-sketch.md); terms are defined in its [glossary](../spec-sketch.md#glossary).
 
-ADRs 0001 to 0018 decide the standard. ADRs under [implementation/](implementation/) decide
+ADRs 0001 to 0018 decide the standard. ADRs under [implementation/](#implementation-decisions-ifc-lite) decide
 how ifc-lite builds it and bind no other implementation.
 
 Numbering is frozen from first publication. After that a decision is never renumbered: a

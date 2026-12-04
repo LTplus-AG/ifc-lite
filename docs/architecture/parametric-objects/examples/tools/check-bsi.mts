@@ -5,7 +5,8 @@
 // Reference validator check: single-file load with schema validation on, nothing fetched.
 // Usage: IFC5_DEV=<IFC5-development checkout> npx --yes tsx check-bsi.mts <file.ifcx>
 // Exits 1 when the validator reports any error. To list more than the first error it drops the
-// offending attribute and loads again, at most 500 times; an error it cannot attribute stops the loop.
+// offending attribute and loads again, at most 500 times. An error it cannot attribute, or one
+// whose attribute is already gone, stops the loop, so each error is listed once.
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -22,8 +23,9 @@ for (let i = 0; i < 500; i++) {
     const mm = /Missing schema "([^"]+)" referenced by \["([^"]+)"\]/.exec(message);
     const m = /\["([^"]+)"\]\.attributes\["([^"]+)"\]/.exec(message);
     const [path, key] = mm ? [mm[2], mm[1]] : m ? [m[1], m[2]] : [null, null];
-    if (!path) break;
-    for (const n of f.data) if (n.path === path && n.attributes) delete n.attributes[key as string];
+    let dropped = 0;
+    for (const n of f.data) if (n.path === path && n.attributes && Object.hasOwn(n.attributes, key as string)) { delete n.attributes[key as string]; dropped++; }
+    if (!dropped) break;
   }
 }
 console.log('validator errors:', errors.length);

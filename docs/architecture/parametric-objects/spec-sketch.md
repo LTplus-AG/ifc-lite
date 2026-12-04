@@ -103,7 +103,7 @@ literals: `default`, `range`, `step`, `max`, table cells, `flex`, `migrations`, 
 
 | Typed literal | Meaning |
 |---|---|
-| `{"q": "900", "u": "mm"}` | quantity; `q` is an exact decimal string, `u` a unit ([Units](#units)) |
+| `{"q": "900", "u": "mm"}` | quantity; `q` is an exact decimal string (`-?[0-9]+(\.[0-9]+)?`: no exponent, no `+`), `u` a unit ([Units](#units)) |
 | `2`, `true`, `"text"` | integer, boolean, string (NFC, code-point semantics) |
 | `{"enum": "DN", "member": "dn25"}` | enum member |
 | `{"uri": "…"}` | material reference by dictionary URI |
@@ -141,8 +141,10 @@ these rules produce the same bytes and so the same digests.
    factor, rounded once to the nearest binary64, ties to even.
 2. `deg` is the one exception: the decimal is rounded to binary64, then multiplied once by
    the fixed double `0.017453292519943295`.
-3. A number with a decimal point and no unit lowers to `lit` with dimension `{}`. An integer,
-   boolean, string or enum member lowers to `lit` with its value and no dimension.
+3. A JSON number in an expression position lowers to `lit` with no dimension when its value
+   is an integer within ±(2^53 − 1), otherwise to `lit` with dimension `{}`. In expression
+   text the lexeme decides: `1` is an integer, `1.0` dimensionless. A boolean, string or enum
+   member lowers to `lit` with its value and no dimension.
 4. Unary minus directly on a numeric literal folds into it: `-0.5 m` is
    `{"op": "lit", "args": [-0.5, {"m": 1}]}`. Anywhere else it is `neg`.
 5. Input, derived, datum (v1.1), table and context names lower to `ref`; a field path adds

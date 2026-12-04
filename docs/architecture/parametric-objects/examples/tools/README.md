@@ -11,10 +11,10 @@ them.
 
 | File | Purpose |
 |---|---|
-| `lib.mjs` | RFC 8785 canonical JSON, SHA-256, UUIDv5, lowering, evaluation projections, hashes, the scalar evaluator, flex cases, ports, mesh helpers. |
+| `lib.mjs` | RFC 8785 canonical JSON, SHA-256, UUIDv5, lowering by position, evaluation projections, hashes, the scalar evaluator (with context and datums), flex cases, ports, mesh helpers. |
 | `build.mjs` | Lowers every source definition with the [lowering rules](../../spec-sketch.md#lowering), writes the canonical packages and handle, bakes meshes, writes both IFCX files. |
 | `verify.mjs` | Recomputes every digest, path and hash in one IFCX file from that file alone. Exits 1 on any failure. |
-| `selftest.mjs` | Applies 19 mutations to `catalog-products.ifcx` and 7 direct evaluator cases; each must be caught or correctly ignored. Exits 1 on any disagreement. |
+| `selftest.mjs` | Applies 27 mutations to `catalog-products.ifcx` and runs 15 direct lowering and evaluator cases; each must be caught or correctly ignored. Exits 1 on any disagreement. |
 | `check-bsi.mts` | Reference validator, single-file load with schema validation on (`LoadIfcxFile(file, true, true)`), nothing fetched. Exits 1 on any validator error. |
 | `check-bsi-stack.mts` | Reference validator through the layer stack builder; fetches the imported schemas. Exits 1 on a build error. |
 | `check-ifclite.mjs` | ifc-lite `parseIfcx`: entities, `DefinesByType` links, meshes. |
@@ -22,21 +22,23 @@ them.
 ## Usage
 
 Node 22 or later. The scripts work in a standalone copy of `examples/`. Run every command
-from `examples/`.
+from `examples/`. External inputs (stock schemas, the build log, the reference validator
+checkout) go in a directory outside the repository, here `$EXT`.
 
 ```sh
+EXT=${EXT:-$HOME/.cache/ifcx-param}
 # Stock schemas, fetched once. Expected SHA-256:
 #   ifc@v5a.ifcx  7ada4aea92eefd97e1bc0e4f18bc280ec869cfe7a443250da8f0e4b429cf047a
 #   prop@v5a.ifcx 5bd444faf1b515b20f441b4293bdcc9874a888618017d3822d94b15a794d96c2
 #   usd@v1.ifcx   ec9d50cd00e20c8b7fefd0eca1ca0246d2153c93739f6b4e62721f775e58b3cc
-mkdir -p ../schemas
-curl -fsSL -o ../schemas/ifc@v5a.ifcx https://ifcx.dev/@standards.buildingsmart.org/ifc/core/ifc@v5a.ifcx
-curl -fsSL -o ../schemas/prop@v5a.ifcx https://ifcx.dev/@standards.buildingsmart.org/ifc/core/prop@v5a.ifcx
-curl -fsSL -o ../schemas/usd@v1.ifcx https://ifcx.dev/@openusd.org/usd@v1.ifcx
-shasum -a 256 ../schemas/*.ifcx
+mkdir -p "$EXT/schemas"
+curl -fsSL -o "$EXT/schemas/ifc@v5a.ifcx" https://ifcx.dev/@standards.buildingsmart.org/ifc/core/ifc@v5a.ifcx
+curl -fsSL -o "$EXT/schemas/prop@v5a.ifcx" https://ifcx.dev/@standards.buildingsmart.org/ifc/core/prop@v5a.ifcx
+curl -fsSL -o "$EXT/schemas/usd@v1.ifcx" https://ifcx.dev/@openusd.org/usd@v1.ifcx
+shasum -a 256 "$EXT"/schemas/*.ifcx
 
 # Generation: rewrites the canonical documents, the patched pins and both IFCX files in place.
-node tools/build.mjs . ../schemas ../build.log
+node tools/build.mjs . "$EXT/schemas" "$EXT/build.log"
 
 # Offline recomputation and mutation tests.
 node tools/verify.mjs catalog-products.ifcx
@@ -48,13 +50,16 @@ node tools/selftest.mjs .
 
 It recomputes, with the preimages in the [sketch](../../spec-sketch.md#hashes): embedded
 document paths and project child names, canonical form and identity fields; lookup packages
-resolved and their digests in `dependencies.packages` and `sourceHash`; flex cases of
-definitions without host context; every baked node's `outputDigest`, content path and
-non-empty mesh; baked child edges against each record's `outputDigest` map, in both
-directions; `inputsHash` and `sourceHash`; the plain wall's `cuts`; pinned `id@version`;
-properties, the whole port map and, under `Clearance`, envelope meshes; classification and
-catalog fields present exactly when the source supplies them; `property` targets; row input
-values only under `mustMatchRow`; generated child paths.
+resolved and their digests in `dependencies.packages` and `sourceHash`; flex cases of every
+embedded definition, with the context each case states; every baked node's `outputDigest`,
+content path and non-empty mesh; baked child edges against each record's `outputDigest` map,
+in both directions; a derived record on every pinned node except type nodes and failed first
+evaluations (no record, no baked children); every baked node listed by a record;
+`inputsHash` and `sourceHash`; the plain wall's `cuts`; pinned `id@version`; properties, the
+whole port map and, under `Clearance`, envelope meshes, evaluated with the record's `context`;
+classification and catalog fields present exactly when the source supplies them; `property`
+targets; row input values only under `mustMatchRow`; generated child paths. A malformed file
+gives failed checks and exit 1, not a crash.
 
 ### What `verify.mjs` does not check
 
@@ -65,29 +70,36 @@ values only under `mustMatchRow`; generated child paths.
   baked digest fixed.
 - Body meshes against the definition. It checks their digests, paths and that they are not
   empty; only `Clearance` boxes are re-evaluated.
-- Flex cases, ports and properties of definitions that read host context (the window).
+- That a record's `context` matches its host. Re-evaluation uses the context the record states.
+- Flex cases of the v1.2 and v1.3 drafts, which are not embedded in either file and use
+  functions the small evaluator lacks (`sum`, `map`, `length`, `ceil`).
 - That inline generated schemas match the definitions.
 
 ### What `selftest.mjs` mutates
 
 Mutations of `catalog-products.ifcx`: edited cells, repins, a stale copied field, removed
 digests and documents, invented or removed classification, `mustMatchRow` on and off, a bake
-profile without `Clearance`. Direct evaluator cases: unset reads, `isSet`, defaults, an
-optional port field, the handle's references.
+profile without `Clearance`, removed derived records, a baked node no record lists, a failed
+first evaluation (ignored), and malformed files (no bake profile, no project node, an embedded
+document that is not JSON, no `data`). Direct cases: unset reads, `isSet`, defaults, an
+optional port field, the handle's references, lowering by position rather than member name,
+literal-only fields, the quantity literal grammar and unit names, JSON numbers, context field
+paths, `geometry: none` in both directions, and the window and door flex cases.
 
 ### Reference validator
 
 Needs a checkout of buildingSMART/IFC5-development. The recorded run used commit 1a63082.
 
 ```sh
-git clone https://github.com/buildingSMART/IFC5-development ../IFC5-development
-git -C ../IFC5-development checkout 1a63082
-IFC5_DEV=$PWD/../IFC5-development npx --yes tsx tools/check-bsi.mts catalog-products.ifcx
-IFC5_DEV=$PWD/../IFC5-development npx --yes tsx tools/check-bsi-stack.mts catalog-products.ifcx  # network
+git clone https://github.com/buildingSMART/IFC5-development "$EXT/IFC5-development"
+git -C "$EXT/IFC5-development" checkout 1a63082
+IFC5_DEV="$EXT/IFC5-development" npx --yes tsx tools/check-bsi.mts catalog-products.ifcx
+IFC5_DEV="$EXT/IFC5-development" npx --yes tsx tools/check-bsi-stack.mts catalog-products.ifcx  # network
 ```
 
 To report more than the first error, `check-bsi.mts` drops the offending attribute and loads
-again, at most 500 times. An error it cannot attribute to an attribute stops the loop.
+again, at most 500 times. An error it cannot attribute, or whose attribute is already gone,
+stops the loop, so no error is listed twice.
 
 ### ifc-lite parser
 

@@ -43,7 +43,7 @@ registers its schemas ([the ask and the evidence gate](proposal.md#what-we-ask-o
 | [examples/](examples/README.md) | implementers | Definitions, data packages, two IFCX files, the scripts that generate and check them |
 | [implementation.md](implementation.md) | ifc-lite contributors | Modules, seams, code paths, milestones M0 to M6, first pull requests, risks |
 | [review-log.md](review-log.md) | everyone | Five automated review rounds: what was looked at, what ran, what changed |
-| [research/](research/) | background | Eight source reports: Revit, GDL, BricsCAD, CATIA, IFC5, ifc-lite, content ecosystems, ISO 16757 and VDI 3805 |
+| research/ | background | Eight source reports: [Revit](research/01-revit-families.md), [GDL](research/02-gdl-pythonparts.md), [BricsCAD](research/03-bricscad-autocad.md), [CATIA](research/04-catia-mcad-codecad.md), [IFC5](research/05-ifcx-ifc-parametrics.md), [ifc-lite](research/06-ifclite-seams.md), [content ecosystems](research/07-ecosystem-runtime.md), [ISO 16757 and VDI 3805](research/08-iso-16757-vdi-3805.md) |
 
 ## Releases
 

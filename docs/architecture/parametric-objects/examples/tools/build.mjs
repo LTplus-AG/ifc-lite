@@ -41,27 +41,32 @@ function pkgCanonical(name) {
 // The lever handle is stored canonical; lowering is idempotent on canonical input.
 const handle = canonical('lever-handle', JSON.parse(read('lever-handle.json')));
 writeFileSync(`${EX}/lever-handle.json`, handle.bytes);
-// Patch a pin in source documents, keeping their formatting.
-function patchPin(files, field, ref, digest) {
+// Patch the pin of a document in source documents, keeping their formatting. Each file must hold it.
+function patchPin(files, field, { doc, digest }) {
+  const ref = `${doc.id}@${doc.version}`;
   const re = new RegExp(`("${field}": "${ref.replace(/[./]/g, '\\$&')}",\\s*"digest": ")sha256-[0-9a-f]{64}`, 'g');
-  for (const f of files) writeFileSync(`${EX}/${f}`, read(f).replace(re, `$1${digest}`));
+  for (const f of files) {
+    const text = read(f);
+    if (!text.match(re)) throw new Error(`no ${field} pin of ${ref} in ${f}`);
+    writeFileSync(`${EX}/${f}`, text.replace(re, `$1${digest}`));
+  }
 }
-patchPin(['casement-window.json', 'interior-door.json'], 'definition', 'example.org/hardware/lever-handle@1.0.0', handle.digest);
+patchPin(['casement-window.json', 'interior-door.json'], 'definition', handle);
 pkgCanonical('interior-door-catalog');
 const basinPkg = pkgCanonical('wall-basin-catalog');
 // The elbow reads its dimensions from a pinned lookup package.
 const elbowDims = pkgCanonical('pipe-elbow-dims');
-patchPin(['pipe-elbow.json'], 'package', `${elbowDims.doc.id}@${elbowDims.doc.version}`, elbowDims.digest);
+patchPin(['pipe-elbow.json'], 'package', elbowDims);
 const elbowPackages = { dims: elbowDims.doc };
 
 const window_ = canonical('casement-window', JSON.parse(read('casement-window.json')));
-canonical('interior-door', JSON.parse(read('interior-door.json')));
+const door = canonical('interior-door', JSON.parse(read('interior-door.json')));
 const basin = canonical('wall-basin', JSON.parse(read('wall-basin.json')));
 const elbow = canonical('pipe-elbow', JSON.parse(read('pipe-elbow.json')));
 for (const f of ['wall.json', 'railing.json', 'stair.json']) canonical(f, JSON.parse(read(f)));
 
-// Flex cases of the v1.0 definitions, scalar part, compared bit-exact.
-for (const [c, packages] of [[basin, {}], [elbow, elbowPackages]]) {
+// Flex cases of the v1.0 and v1.1 definitions, scalar part, compared bit-exact.
+for (const [c, packages] of [[basin, {}], [elbow, elbowPackages], [window_, {}], [door, {}]]) {
   for (const r of runFlex(c.doc, packages)) {
     say(`  flex ${c.doc.id} #${r.index}: ${r.problems.length ? 'FAIL ' + r.problems.join('; ') : 'pass'} ${JSON.stringify(r.derived)} ${JSON.stringify(r.checks)}`);
     if (r.problems.length) process.exitCode = 1;
@@ -327,7 +332,7 @@ say('\n== casement-in-wall.ifcx (v1.1 preview)');
   };
   data.push({ path: P.type, attributes: typeAttrs });
 
-  // Window geometry at W15H12 in a 0.3 m wall (values from the sketch's "By hand").
+  // Window geometry at W15H12 in a 0.3 m wall (other values are the definition's defaults).
   const W = 1.5, H = 1.2, fw = 0.06, fd = 0.07, mw = 0.08, sb = 0.05, sd = 0.05, gt = 0.024, th = 0.3;
   const inset = (th - fd) / 2, front = inset, back = inset + fd;
   const sashW = (W - 2 * fw - mw) / 2, sashH = H - 2 * fw, glassMid = 0.01 + sd / 2;

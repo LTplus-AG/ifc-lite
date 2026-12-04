@@ -6,8 +6,8 @@
 // preimages in ../../spec-sketch.md, and re-evaluates the scalar parts it can (flex cases, ports,
 // properties, envelopes) with the small evaluator in lib.mjs. Scope: one layer, composition over
 // one `*Type` edge. Usage: node verify.mjs <file.ifcx>; exits 1 on any failure.
-import { readFileSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
+import { readFileSync, realpathSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import {
   jcs, sha, digestOf, uuidv5, ID_NS, evaluationDigest, packageEvaluationProjection, inputsHash, si, definitionKey,
   globalId, effectiveProfile, evaluator, runFlex, evalPorts, envelopeMesh, lookupPins, outputPreimage, ROLE_FIELD, sourcePreimage,
@@ -18,24 +18,30 @@ export function verify(file) {
   const expected = new Map(); // recomputed inputsHash and sourceHash per record, for the selftest
   const ok = (cond, what) => { checks++; if (!cond) { fails++; lines.push('FAIL ' + what); } return cond; };
   const same = (a, b) => jcs(a ?? null) === jcs(b ?? null);
-  // An evaluation error is a failed check, never a crash of the verifier.
+  // An evaluation error or a malformed node is a failed check, never a crash of the verifier.
   const attempt = (what, fn) => { try { fn(); } catch (e) { ok(false, `${what}: ${e.message}`); } };
-  const nodes = new Map(file.data.map((n) => [n.path, n]));
-  const project = file.data.find((n) => n.attributes?.['bsi::ifc::class']?.code === 'IfcProject');
+  ok(Array.isArray(file?.data) && file.data.every((n) => n && typeof n === 'object'), 'data is a list of nodes');
+  const data = Array.isArray(file?.data) ? file.data.filter((n) => n && typeof n === 'object') : [];
+  const nodes = new Map(data.map((n) => [n.path, n]));
+  const project = data.find((n) => n.attributes?.['bsi::ifc::class']?.code === 'IfcProject');
   const profile = project?.attributes?.['ifclite::param::bakeProfile'];
-  ok(project && profile, 'project node with a bake profile');
+  ok(project && Array.isArray(profile?.representations), 'project node with a bake profile');
 
   // Embedded documents: path from digest, digest over the string's UTF-8 bytes, canonical form, identity
   // fields, and listed under the project as definition:<hex digest>, in both directions.
   const docs = new Map();
   const listed = Object.entries(project?.children || {}).filter(([k]) => k.startsWith('definition:'));
-  for (const n of file.data) {
+  for (const n of data) {
     const s = n.attributes?.['ifclite::param::definition'];
-    if (!s) continue;
-    const d = sha(s); const doc = JSON.parse(s); docs.set(d, doc);
+    if (s === undefined) continue;
+    if (!ok(typeof s === 'string', `embedded document ${n.path} is a string`)) continue;
+    let doc;
+    try { doc = JSON.parse(s); } catch (e) { ok(false, `embedded document ${n.path} parses: ${e.message}`); continue; }
+    const d = sha(s);
     ok(n.path === uuidv5(ID_NS, 'definition/' + d), `embedded document path ${n.path}`);
     ok(jcs(doc) === s, `embedded document ${n.path} is in canonical (RFC 8785) form`);
-    ok(['definition', 'package'].includes(doc.kind) && doc.id && doc.version && doc.form === 'canonical', `identity fields of ${doc.id}`);
+    if (!ok(doc && ['definition', 'package'].includes(doc.kind) && doc.id && doc.version && doc.form === 'canonical', `identity fields of ${doc?.id ?? n.path}`)) continue;
+    docs.set(d, doc);
     ok(project?.children?.[`definition:${d.slice(7)}`] === n.path, `embedded document ${doc.id} listed under the project by its digest`);
   }
   for (const [name, p] of listed) ok(docs.get('sha256-' + name.slice(11)) && nodes.get(p)?.attributes?.['ifclite::param::definition'], `project child ${name} names an embedded document with that digest`);
@@ -52,15 +58,14 @@ export function verify(file) {
   };
   for (const doc of docs.values()) {
     if (doc.kind !== 'definition') continue;
-    // The small evaluator covers definitions without host context; others are listed as skipped.
-    if (doc.context) { lines.push(`  flex ${doc.id}: skipped, reads host context`); continue; }
-    const { packages } = resolvePackages(doc, '');
-    attempt(`flex ${doc.id}`, () => { for (const r of runFlex(doc, packages)) ok(!r.problems.length, `flex ${doc.id} #${r.index} ${r.problems.join('; ')}`); });
+    attempt(`flex ${doc.id}`, () => {
+      for (const r of runFlex(doc, resolvePackages(doc, '').packages)) ok(!r.problems.length, `flex ${doc.id} #${r.index} ${r.problems.join('; ')}`);
+    });
   }
 
   // Baked nodes: outputDigest over own attributes without the marker and own inherits ({} when absent).
   const baked = new Map();
-  for (const n of file.data) {
+  for (const n of data) {
     const m = n.attributes?.['ifclite::param::baked'];
     if (!m) continue;
     const { 'ifclite::param::baked': _, ...attributes } = n.attributes;
@@ -68,7 +73,7 @@ export function verify(file) {
     ok(m.outputDigest === d, `baked marker digest ${n.path}`);
     ok(n.path === uuidv5(ID_NS, 'baked/' + d), `baked path ${n.path}`);
     const mesh = attributes['usd::usdgeom::mesh'];
-    ok(mesh && mesh.points.length > 0 && mesh.faceVertexIndices.length > 0, `non-empty mesh ${n.path}`);
+    ok(mesh?.points?.length > 0 && mesh?.faceVertexIndices?.length > 0, `non-empty mesh ${n.path}`);
     baked.set(n.path, d);
   }
 
@@ -76,6 +81,7 @@ export function verify(file) {
   const typeEdge = (n) => Object.entries(n.inherits || {}).find(([k]) => k.endsWith('Type'));
   const composed = (n) => { const e = typeEdge(n); return { ...(e ? nodes.get(e[1])?.attributes : {}), ...n.attributes }; };
   const pinned = (attrs) => docs.get(attrs?.['ifclite::param::ref']?.digest);
+  const typeNodes = new Set(data.map(typeEdge).filter(Boolean).map(([, p]) => p));
   // Generated children are named after a `use` or `element` op of the parent's pinned definition.
   const generatedOps = (doc) => {
     const ids = new Set();
@@ -85,16 +91,32 @@ export function verify(file) {
     return ids;
   };
   const generated = []; // [parent, child name, child path]
-  for (const n of file.data) {
+  for (const n of data) {
     const ids = generatedOps(pinned(composed(n)));
     for (const [name, p] of Object.entries(n.children || {})) if (ids.has(name.split(':')[0])) generated.push([n, name, p]);
   }
   const generatedPaths = new Set(generated.map(([, , p]) => p));
 
-  // Derived records on occurrences and generated children.
-  for (const n of file.data) {
+  // Derived records on occurrences, generated children and cut hosts.
+  const listedBaked = new Set();
+  for (const n of data) {
     const rec = n.attributes?.['ifclite::param::derived'];
-    if (!rec) continue;
+    if (rec) {
+      for (const c of Object.keys(rec.outputDigest || {})) listedBaked.add(n.children?.[c]);
+      attempt(`derived record ${n.path}`, () => checkRecord(n, rec));
+      continue;
+    }
+    // A pinned node other than a type node has a record. A failed first evaluation writes none
+    // and stores no body, so a pinned node without a record has no baked children.
+    if (typeNodes.has(n.path) || !composed(n)['ifclite::param::ref']) continue;
+    const bakedChildren = Object.values(n.children || {}).filter((p) => baked.has(p));
+    if (ok(!bakedChildren.length, `pinned node ${n.path} has baked children but no derived record`)) {
+      lines.push(`  ${n.path}: pinned, no record and no baked children (a failed first evaluation)`);
+    }
+  }
+  for (const p of baked.keys()) ok(listedBaked.has(p), `baked node ${p} is listed by a derived record`);
+
+  function checkRecord(n, rec) {
     const A = composed(n);
     // Every baked child edge has an outputDigest entry and every entry names a baked child edge.
     const bakedEdges = Object.entries(n.children || {}).filter(([, p]) => baked.has(p)).map(([k]) => k).sort();
@@ -108,12 +130,12 @@ export function verify(file) {
         ok(same(occ?.attributes?.['usd::xformop']?.transform, c.transform), `cut transform ${c.child}`);
       }
       ok(rec.sourceHash === digestOf({ v: 'ifcx-param-source/1', base: rec.outputDigest?.BodyBase, cuts: rec.cuts }), `plain host sourceHash ${n.path}`);
-      continue;
+      return;
     }
     ok(rec.inputsHash === inputsHash(A), `inputsHash ${n.path}`);
     const pin = A['ifclite::param::ref'];
     const doc = docs.get(pin.digest);
-    if (!ok(doc?.kind === 'definition', `pinned definition embedded for ${n.path}`)) continue;
+    if (!ok(doc?.kind === 'definition', `pinned definition embedded for ${n.path}`)) return;
     ok(`${doc.id}@${doc.version}` === pin.definition, `pinned id and version match the document ${n.path}`);
     ok(rec.dependencies?.definition === pin.digest, `dependencies.definition ${n.path}`);
     const key = definitionKey(doc.id);
@@ -142,9 +164,9 @@ export function verify(file) {
     ok(rec.sourceHash === digestOf(pre), `sourceHash ${n.path}`);
     // Children named after the effective bake profile's identifiers only (Void is v1.1).
     ok(Object.keys(rec.outputDigest || {}).every((c) => eff.representations.includes(c.split(/[.@]/)[0]) || c === 'Void'), `representations within the bake profile ${n.path}`);
-    // Re-evaluate what the small evaluator covers (definitions without host context).
-    if (!doc.context) attempt(`re-evaluation of ${n.path}`, () => {
-      const ev = evaluator(doc, given, pk.packages).ev;
+    // Re-evaluate the scalar outputs with the context the record states.
+    attempt(`re-evaluation of ${n.path}`, () => {
+      const ev = evaluator(doc, given, pk.packages, rec.context || {}).ev;
       for (const [k, node] of Object.entries(doc.properties || {})) ok(Object.is(A[k], ev(node)), `property ${k} ${n.path}`);
       ok(same(rec.ports || {}, evalPorts(doc, ev)), `ports ${n.path}`);
       if (eff.representations.includes('Clearance')) {
@@ -157,11 +179,11 @@ export function verify(file) {
   }
 
   // Type nodes: catalog fields, classification and rows. A field is present exactly when its source is.
-  const typeNodes = new Set(file.data.map(typeEdge).filter(Boolean).map(([, p]) => p));
-  for (const p of typeNodes) {
-    const T = nodes.get(p); const A = T?.attributes || {};
+  for (const p of typeNodes) attempt(`type node ${p}`, () => checkTypeNode(p));
+  function checkTypeNode(p) {
+    const A = nodes.get(p)?.attributes || {};
     const doc = pinned(A);
-    if (!ok(doc?.kind === 'definition', `type node ${p} pins an embedded definition`)) continue;
+    if (!ok(doc?.kind === 'definition', `type node ${p} pins an embedded definition`)) return;
     const key = definitionKey(doc.id);
     const cat = A['ifclite::param::catalog'] || {};
     ok(cat.manufacturer === doc.manufacturer && cat.uri === doc.uri, `catalog manufacturer and uri ${p}`);
@@ -172,14 +194,14 @@ export function verify(file) {
     let columns = {}; let row;
     if (table?.catalog) {
       const pkg = docs.get(cat.digest);
-      if (!ok(pkg?.kind === 'package' && `${pkg.id}@${pkg.version}` === cat.package && pkg.id === table.catalog && pkg.for === doc.id, `catalog package identity ${p}`)) continue;
+      if (!ok(pkg?.kind === 'package' && `${pkg.id}@${pkg.version}` === cat.package && pkg.id === table.catalog && pkg.for === doc.id, `catalog package identity ${p}`)) return;
       columns = pkg.columns; row = pkg.rows[A['ifclite::param::row']];
     } else {
       ok(cat.package === undefined && cat.digest === undefined, `no catalog package pin without a catalog table ${p}`);
       if (table) { columns = table.columns; row = table.rows?.[A['ifclite::param::row']]; }
     }
     if (A['ifclite::param::row'] === undefined) row = {};
-    if (!ok(row, `row ${A['ifclite::param::row']} exists ${p}`)) continue;
+    if (!ok(row, `row ${A['ifclite::param::row']} exists ${p}`)) return;
     const present = (v) => (v === null || v === undefined ? undefined : v);
     for (const f of Object.values(ROLE_FIELD)) {
       const col = Object.entries(columns).find(([, s]) => ROLE_FIELD[s.role] === f)?.[0];
@@ -202,8 +224,16 @@ export function verify(file) {
   return { checks, fails, lines, expected };
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
-  const r = verify(JSON.parse(readFileSync(process.argv[2], 'utf8')));
+// Compared as resolved paths, so the guard also holds under a symlinked or spaced path.
+if (process.argv[1] && realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1])) {
+  const input = process.argv[2];
+  if (!input) { console.error('usage: node verify.mjs <file.ifcx>'); process.exit(2); }
+  let file;
+  try { file = JSON.parse(readFileSync(input, 'utf8')); } catch (e) {
+    console.error(`FAIL cannot read ${input}: ${e.message}`);
+    process.exit(1);
+  }
+  const r = verify(file);
   for (const l of r.lines) console.log(l);
   console.log(`${r.checks} checks, ${r.fails} failures`);
   process.exitCode = r.fails ? 1 : 0;

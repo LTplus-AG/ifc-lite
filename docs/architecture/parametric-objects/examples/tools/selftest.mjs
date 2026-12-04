@@ -7,7 +7,7 @@
 // (verification fails) or correctly ignored (verification passes). Exits 1 if any case
 // disagrees. Usage: node selftest.mjs <examples dir>
 import { readFileSync } from 'node:fs';
-import { jcs, sha, uuidv5, ID_NS, evaluator, evalPort, lower } from './lib.mjs';
+import { jcs, sha, uuidv5, ID_NS, evaluator, evalPort, lower, runFlex, bakedNode, si } from './lib.mjs';
 import { verify } from './verify.mjs';
 
 const EX = process.argv[2] || '.';
@@ -16,6 +16,8 @@ const P = 'ifclite::param::';
 const docNode = (f, id) => f.data.find((n) => n.attributes?.[P + 'definition'] && JSON.parse(n.attributes[P + 'definition']).id === id);
 const getDoc = (n) => JSON.parse(n.attributes[P + 'definition']);
 const typeRow = (f, row) => f.data.find((n) => n.attributes?.[P + 'row'] === row);
+const occurrence = (f, name) => f.data.find((n) => n.attributes?.['bsi::ifc::class']?.code === 'IfcBuildingStorey').children[name];
+const node = (f, path) => f.data.find((n) => n.path === path);
 const elbowType = (f) => f.data.find((n) => n.attributes?.[P + 'ref']?.definition?.startsWith('example.org/pipe/copper-elbow@') && !n.attributes[P + 'derived']);
 
 // Replace an embedded document and repin every reference to it: type and use pins, catalog pins,
@@ -102,12 +104,29 @@ const cases = [
     d.rows.B600.width.q = '610'; d.version = '2026.1.1'; repin(f, n, d); }],
   ['bake profile without Clearance while envelopes stay baked', 'caught', (f) => {
     f.data.find((n) => n.attributes?.[P + 'bakeProfile']).attributes[P + 'bakeProfile'] = { representations: ['Body'] }; }],
+  ['derived record removed from Basin_2, baked children kept', 'caught', (f) => { delete node(f, occurrence(f, 'Basin_2')).attributes[P + 'derived']; }],
+  ['every derived record removed', 'caught', (f) => { for (const n of f.data) delete n.attributes?.[P + 'derived']; }],
+  ['baked node that no record lists added to the file', 'caught', (f) => {
+    const mesh = structuredClone(f.data.find((n) => n.attributes?.[P + 'baked']).attributes['usd::usdgeom::mesh']); mesh.points[0][0] += 1;
+    f.data.push(bakedNode({ 'usd::usdgeom::mesh': mesh }, {}).node); }],
+  ['Basin_3 as a failed first evaluation: no record, no baked children', 'ignored', (f) => {
+    const b3 = node(f, occurrence(f, 'Basin_3')); delete b3.attributes[P + 'derived']; delete b3.children;
+    const kept = new Set(f.data.flatMap((n) => (n.attributes?.[P + 'derived'] ? Object.values(n.children || {}) : [])));
+    f.data = f.data.filter((n) => !n.attributes?.[P + 'baked'] || kept.has(n.path)); }],
+  ['bake profile removed from the project node', 'caught', (f) => {
+    for (const n of f.data) delete n.attributes?.[P + 'bakeProfile']; }],
+  ['project node removed', 'caught', (f) => { f.data = f.data.filter((n) => n.attributes?.['bsi::ifc::class']?.code !== 'IfcProject'); }],
+  ['embedded definition replaced by text that is not JSON', 'caught', (f) => {
+    docNode(f, 'example.org/sanitary/wall-basin').attributes[P + 'definition'] = '{not json'; }],
+  ['data list missing', 'caught', (f) => { delete f.data; }],
 ];
 
 let bad = 0;
 for (const [name, want, edit] of cases) {
   const f = structuredClone(original); edit(f);
-  const r = verify(f); const got = r.fails ? 'caught' : 'ignored';
+  let r;
+  try { r = verify(f); } catch (e) { bad++; console.log(`FAIL ${name}: verify crashed: ${e.message}`); continue; }
+  const got = r.fails ? 'caught' : 'ignored';
   if (got !== want) bad++;
   console.log(`${got === want ? 'ok  ' : 'FAIL'} ${name}: expected ${want}, ${r.checks} checks, ${r.fails} failures`);
 }
@@ -118,6 +137,10 @@ const handle = JSON.parse(readFileSync(`${EX}/lever-handle.json`, 'utf8'));
 const ref = (name) => ({ op: 'ref', args: [name] });
 const rose = handle.representations[0].ops.find((o) => o.id === 'rose');
 const supply = structuredClone(basin.interface.ports.supply); delete supply.nominalSize;
+const source = (f) => lower(JSON.parse(readFileSync(`${EX}/${f}`, 'utf8'))).doc;
+const lowered = (doc) => lower({ inputs: {}, ...doc }).doc;
+const isLit = (n, dim) => n.op === 'lit' && (dim ? n.args.length === 2 : n.args.length === 1);
+const len = (q) => ({ q, u: 'm' });
 const direct = [
   ['the handle rose extent evaluates from its canonical references', () => evaluator(handle, {}).ev(rose.x[1]) === 0.026],
   ['an unset optional input without a default cannot be read', () => throws(() => evaluator(basin, {}).ev(ref('tapHoleOffset')))],
@@ -125,7 +148,39 @@ const direct = [
   ['isSet is false for an unset input', () => evaluator(basin, {}).ev({ op: 'isSet', args: [ref('tapHoleOffset')] }) === false],
   ['a null value reads the declared default', () => evaluator(basin, { width: null }).ev(ref('width')) === 0.6],
   ['a port without nominalSize evaluates and omits the field', () => !('nominalSize' in evalPort(supply, evaluator(basin, {}).ev))],
-  ['lowering rejects a ref whose argument is not a name', () => throws(() => lower({ representations: [{ op: 'ref', args: [{ op: 'lit', args: ['x'] }] }] }))],
+  ['lowering rejects a ref whose argument is not a name', () => throws(() => lowered({ derived: { a: { expr: { op: 'ref', args: [{ op: 'lit', args: ['x'] }] } } } }))],
+  ['derived values and checks named step, max, label lower by position, not by name', () => {
+    const d = lowered({ derived: { step: { type: 'length', expr: '= 1 m' }, max: { type: 'length', expr: 2 } }, checks: { label: { severity: 'error', expr: '= 1 < 2' } } });
+    return isLit(d.derived.step.expr, true) && isLit(d.derived.max.expr) && d.checks.label.expr.op === '<'; }],
+  ['use bindings named offset and code, a datum named index and a switch case named default lower by position', () => {
+    const d = lowered({ datums: { index: { offset: 'left', by: '= 1 m' } }, representations: [{ identifier: 'Body', ops: [
+      { op: 'use', id: 'h', slot: 's', values: { offset: 2, code: [1, '= 2 mm'] } },
+      { op: 'switch', id: 'w', on: '= x', cases: { default: { op: 'place', of: ['h'], at: '= y' } } }] }] });
+    const [use, sw] = d.representations[0].ops;
+    return d.datums.index.offset === 'left' && isLit(d.datums.index.by, true) && isLit(use.values.offset) && isLit(use.values.code[1], true)
+      && sw.cases.default.of[0] === 'h' && sw.cases.default.at.op === 'ref'; }],
+  ['expression text in an input default, range or step, a repeat max or a table cell is rejected', () => [
+    { inputs: { w: { type: 'length', default: '= 1 m' } } }, { inputs: { w: { type: 'length', range: [len('1'), '= x'] } } },
+    { inputs: { w: { type: 'length', step: { op: 'ref', args: ['x'] } } } },
+    { inputs: {}, representations: [{ identifier: 'Body', ops: [{ op: 'repeat', id: 'r', count: 2, max: '= 3', index: 'i', body: [] }] }] },
+    { inputs: {}, tables: { t: { columns: { a: { role: 'lookup' } }, rows: { r: { a: '= 1 m' } } } } },
+  ].every((d) => throws(() => lower(d)))],
+  ['quantity literals take only exact decimals and known units', () =>
+    ['0x10', '', ' 5', '1.2.3', '+1', '1e3', '.5', 5].every((q) => throws(() => si({ q, u: 'm' })))
+    && ['constructor', 'toString', '__proto__'].every((u) => throws(() => si({ q: '1', u }))) && si({ q: '-0.5', u: 'mm' }) === -0.0005],
+  ['a JSON number is an integer literal only when it is a safe integer; in text the lexeme decides', () => {
+    const d = lowered({ derived: { a: { expr: 1.0 }, b: { expr: 2 ** 60 }, c: { expr: 0.5 }, t: { expr: '= 1.0' }, u: { expr: '= 1' } } }).derived;
+    return isLit(d.a.expr) && isLit(d.b.expr, true) && isLit(d.c.expr, true) && isLit(d.t.expr, true) && isLit(d.u.expr)
+      && throws(() => lowered({ derived: { x: { expr: '= 9007199254740993' } } })); }],
+  ['a field path reads bound context; an unbound or undeclared path is an error', () => {
+    const doc = { inputs: {}, context: { host: {} } };
+    const host = (ctx, path) => evaluator(doc, {}, {}, ctx).ev({ op: 'ref', args: path });
+    return host({ host: { thickness: 0.3 } }, ['host', 'thickness']) === 0.3 && throws(() => host({}, ['host', 'thickness']))
+      && throws(() => host({ host: { thickness: 0.3 } }, ['host', 'width'])) && throws(() => host({}, ['other', 'thickness'])); }],
+  ['a flex case expecting geometry while an error check fails disagrees', () => {
+    const b = structuredClone(basin); delete b.flex[1].expect.geometry; return runFlex(b)[1].problems.length === 1; }],
+  ['the window and door flex cases, which read host context, pass bit-exact', () =>
+    ['casement-window.json', 'interior-door.json'].every((f) => runFlex(source(f)).every((r) => !r.problems.length))],
 ];
 for (const [name, fn] of direct) {
   let pass = false; try { pass = fn(); } catch { pass = false; }

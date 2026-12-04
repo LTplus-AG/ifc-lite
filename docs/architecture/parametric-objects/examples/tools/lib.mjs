@@ -47,21 +47,23 @@ export function globalId(uuid) {
 
 // ---------- units (a subset of the M0 unit table) ----------
 // Exact rational factor to SI and the dimension as base-symbol exponents.
-const UNITS = {
+const UNITS = new Map(Object.entries({
   m: [1n, 1n, { m: 1 }], mm: [1n, 1000n, { m: 1 }], cm: [1n, 100n, { m: 1 }],
   in: [254n, 10000n, { m: 1 }], ft: [3048n, 10000n, { m: 1 }],
   m2: [1n, 1n, { m: 2 }], m3: [1n, 1n, { m: 3 }], l: [1n, 1000n, { m: 3 }],
   kg: [1n, 1n, { kg: 1 }], s: [1n, 1n, { s: 1 }], Pa: [1n, 1n, { kg: 1, m: -1, s: -2 }],
   W: [1n, 1n, { kg: 1, m: 2, s: -3 }], rad: [1n, 1n, { rad: 1 }], deg: [null, null, { rad: 1 }],
-};
-const UNIT_NAMES = new Set(Object.keys(UNITS));
+}));
 // The fixed double used for degree literals: the binary64 nearest to pi/180.
 const DEG = 0.017453292519943295;
 
+// An exact decimal string: optional minus, digits, optional fraction. No exponent, no plus sign.
+const DECIMAL = /^-?[0-9]+(\.[0-9]+)?$/;
 function decimalToDouble(q, num = 1n, den = 1n) {
+  if (typeof q !== 'string' || !DECIMAL.test(q)) throw new Error(`not an exact decimal string: ${JSON.stringify(q)}`);
   const neg = q.startsWith('-');
   const [ip, fp = ''] = q.replace('-', '').split('.');
-  let n = BigInt(ip + fp) * num; let d = 10n ** BigInt(fp.length) * den;
+  const n = BigInt(ip + fp) * num; const d = 10n ** BigInt(fp.length) * den;
   const v = ratToDouble(n, d);
   return neg && v !== 0 ? -v : v;
 }
@@ -82,7 +84,7 @@ function ratToDouble(n, d) {
 }
 // A quantity literal {q, u} to its SI double and dimension.
 function quantity(lit) {
-  const u = UNITS[lit.u];
+  const u = UNITS.get(lit.u);
   if (!u) throw new Error('unknown unit ' + lit.u);
   if (lit.u === 'deg') return { value: norm(decimalToDouble(lit.q) * DEG), dim: u[2] };
   return { value: norm(decimalToDouble(lit.q, u[0], u[1])), dim: u[2] };
@@ -111,11 +113,14 @@ class Parser {
   expect(x) { const g = this.pop(); if (g !== x) throw new Error(`expected ${x}, got ${g}`); }
   items(end) { const a = []; if (this.peek() !== end) { for (;;) { a.push(this.expr()); if (this.peek() !== ',') break; this.pop(); } } this.expect(end); return a; }
   number(t, sign) {
-    // A numeric literal, with an optional unit; unary minus folds into it.
+    // A numeric literal, with an optional unit; unary minus folds into it. Without a unit, the
+    // lexeme decides: a decimal point gives a dimensionless quantity, none an integer.
     const q = (sign < 0 ? '-' : '') + t;
-    if (UNIT_NAMES.has(this.peek())) return litQuantity({ q, u: this.pop() });
+    if (UNITS.has(this.peek())) return litQuantity({ q, u: this.pop() });
     if (t.includes('.')) return ast('lit', norm(decimalToDouble(q)), {});
-    return ast('lit', norm(sign * parseInt(t, 10)));
+    const v = Number(q);
+    if (!Number.isSafeInteger(v)) throw new Error('integer literal out of range: ' + q);
+    return ast('lit', norm(v));
   }
   expr(min = 1) {
     let n; const t = this.pop();
@@ -126,7 +131,7 @@ class Parser {
     else if (t.startsWith('"')) n = ast('lit', JSON.parse(t));
     else if (t === 'true' || t === 'false') n = ast('lit', t === 'true');
     else if (/^[0-9]/.test(t)) n = this.number(t, 1);
-    else if (UNIT_NAMES.has(t)) throw new Error(`unit name "${t}" used as a name`);
+    else if (UNITS.has(t)) throw new Error(`unit name "${t}" used as a name`);
     else if (this.peek() === '(') { this.pop(); n = ast(t, ...this.items(')')); }
     else n = ast('ref', t);
     while (this.peek() === '.') {
@@ -147,15 +152,29 @@ class Parser {
   parse() { const n = this.expr(); if (this.i !== this.t.length) throw new Error('trailing ' + this.t.slice(this.i)); return n; }
 }
 
-// Members whose values are expressions, and keys inside them that stay literal.
-const EXPRESSION_ROOTS = new Set(['representations', 'interface', 'derived', 'checks', 'properties', 'ifc', 'datums']);
-const LITERAL_ONLY = new Set(['default', 'range', 'step', 'max', 'flex', 'migrations', 'label', 'message', 'description']);
-const STRUCTURAL = new Set(['id', 'op', 'identifier', 'targetView', 'part', 'style', 'emit', 'of', 'kind', 'class', 'domain',
-  'flow', 'system', 'code', 'connectionTypes', 'severity', 'type', 'keyKind', 'shared', 'slot', 'ref', 'index', 'closed',
-  'plane', 'offset', 'midpoint', 'in', 'name', 'function']);
+// Lowering by position. Each member of a known shape is an expression (E), structural (S: kept
+// as written, though expression text there still lowers), literal only (L: typed literals,
+// expression text is an error) or text (T: kept as written). Unlisted members are expressions.
+// User-chosen ids (derived values, checks, datums, ports, switch cases, `use` value bindings)
+// are map keys, so they never decide how their value lowers.
+const TEXT = { label: 'T', description: 'T' };
+const ENTRY = { ...TEXT, type: 'S' }; // a derived value or an interface output
+const CHECK = { ...TEXT, severity: 'S', message: 'T' };
+const DATUM = { ...TEXT, plane: 'S', offset: 'S', midpoint: 'S', in: 'S' };
+const PORT = { ...TEXT, domain: 'S', flow: 'S', system: 'S', code: 'S', connectionTypes: 'S' };
+const OP = { ...TEXT, id: 'S', op: 'S', class: 'S', style: 'S', emit: 'S', of: 'S', kind: 'S', shared: 'S', slot: 'S', ref: 'S',
+  index: 'S', closed: 'S', keyKind: 'S', part: 'S', max: 'L', body: 'op', profile: 'op', cases: 'opMap', ops: 'ops', representations: 'reps' };
+const REPRESENTATION = { identifier: 'S', targetView: 'S', ops: 'ops' };
+const mapOf = (shape) => ({ map: shape });
+const ROOT = {
+  representations: 'reps', derived: mapOf(ENTRY), checks: mapOf(CHECK), datums: mapOf(DATUM), properties: 'E', ifc: 'E',
+  interface: { envelopes: 'opMap', voids: 'opMap', ports: mapOf(PORT), outputs: mapOf(ENTRY) },
+};
 const isAstNode = (x) => x && typeof x === 'object' && !Array.isArray(x) && Object.keys(x).sort().join() === 'args,op';
 const isTypedLiteral = (x) => x && typeof x === 'object' && !Array.isArray(x)
   && (Object.keys(x).sort().join() === 'q,u' || Object.keys(x).sort().join() === 'enum,member');
+const isPlainObject = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
+const isExpressionText = (x) => typeof x === 'string' && x.startsWith('=');
 
 // Shape rules for canonical AST nodes that the tools rely on: a ref names an input, derived
 // value or context by strings only; a lit holds one value and, for quantities, a dimension.
@@ -163,46 +182,69 @@ function checkAst(n) {
   if (n.op === 'ref' && !(n.args.length > 0 && n.args.every((a) => typeof a === 'string'))) throw new Error('malformed ref ' + JSON.stringify(n));
   if (n.op === 'lit' && !(n.args.length === 1 || n.args.length === 2)) throw new Error('malformed lit ' + JSON.stringify(n));
 }
+// A literal-only value holds no expression text and no AST node at any depth.
+function checkLiteral(x, where) {
+  if (isExpressionText(x) || isAstNode(x)) throw new Error(`expression in a literal-only field: ${where}`);
+  if (x && typeof x === 'object') for (const v of Object.values(x)) checkLiteral(v, where);
+  return x;
+}
 export function lower(doc) {
   const enums = doc.enums || {};
   let count = 0;
-  const toNode = (v) => {
-    if (typeof v === 'string' && v.startsWith('=')) { count++; return new Parser(v, enums).parse(); }
+  // A JSON number is an integer literal when it is a safe integer, otherwise a dimensionless quantity.
+  const scalar = (v) => {
+    if (isExpressionText(v)) { count++; return new Parser(v, enums).parse(); }
     if (isTypedLiteral(v)) return 'q' in v ? litQuantity(v) : ast('lit', v);
-    if (typeof v === 'number') return Number.isInteger(v) ? ast('lit', norm(v)) : ast('lit', norm(v), {});
+    if (typeof v === 'number') return Number.isSafeInteger(v) ? ast('lit', norm(v)) : ast('lit', norm(v), {});
     return ast('lit', v);
   };
-  // expr: whether this value sits in an expression position.
-  const walk = (x, key, expr) => {
-    if (LITERAL_ONLY.has(key)) return x;
-    if (expr && STRUCTURAL.has(key) && (x === null || typeof x !== 'object' || Array.isArray(x) || key === 'ref')) {
-      // Structural members stay literal; an expression written there is still lowered.
-      return typeof x === 'string' && x.startsWith('=') ? toNode(x) : x;
-    }
-    // Canonical input: AST nodes are kept, except a quantity literal still in {q, u} form, which is lowered.
-    // A bare string argument of an AST node is a name (ref, lambda, get), never a literal.
+  // An expression position. Canonical input keeps its AST nodes, except a quantity literal still
+  // in {q, u} form, which is lowered. A bare string argument of an AST node is a name, never a literal.
+  const expr = (x) => {
+    if (x === null) return x;
     if (isAstNode(x)) {
       checkAst(x);
       if (x.op === 'lit') return x.args.length === 1 && isTypedLiteral(x.args[0]) && 'q' in x.args[0] ? litQuantity(x.args[0]) : x;
-      return { op: x.op, args: x.args.map((a) => (typeof a === 'string' ? a : walk(a, undefined, true))) };
+      return { op: x.op, args: x.args.map((a) => (typeof a === 'string' ? a : expr(a))) };
     }
-    if (Array.isArray(x)) return x.map((v) => walk(v, undefined, expr));
-    if (x && typeof x === 'object') {
-      if (expr && isTypedLiteral(x)) return toNode(x);
-      return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, walk(v, k, expr)]));
+    if (Array.isArray(x)) return x.map(expr);
+    if (isPlainObject(x) && !isTypedLiteral(x)) return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, expr(v)]));
+    return scalar(x);
+  };
+  const shaped = (x, shape, where) => {
+    if (!isPlainObject(x)) throw new Error(`expected an object at ${where}`);
+    return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, at(v, Object.hasOwn(shape, k) ? shape[k] : 'E', `${where}.${k}`)]));
+  };
+  const at = (x, kind, where) => {
+    if (kind === 'T') return x;
+    if (kind === 'L') return checkLiteral(x, where);
+    if (kind === 'S') return isExpressionText(x) || isAstNode(x) ? expr(x) : x;
+    if (kind === 'E') return expr(x);
+    if (kind === 'op') return Array.isArray(x) ? at(x, 'ops', where) : shaped(x, OP, where);
+    if (kind === 'ops' || kind === 'reps') {
+      if (!Array.isArray(x)) throw new Error(`expected a list at ${where}`);
+      return x.map((v, i) => shaped(v, kind === 'ops' ? OP : REPRESENTATION, `${where}[${i}]`));
     }
-    if (typeof x === 'string' && x.startsWith('=') && !expr) throw new Error(`expression in a literal-only field: ${key}`);
-    return expr && x !== null ? toNode(x) : x;
+    if (kind === 'opMap') return at(x, mapOf(OP), where);
+    if (kind.map) {
+      if (!isPlainObject(x)) throw new Error(`expected an object at ${where}`);
+      return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, shaped(v, kind.map, `${where}.${k}`)]));
+    }
+    return shaped(x, kind, where);
   };
   const out = {};
   for (const [k, v] of Object.entries(doc)) {
-    if (EXPRESSION_ROOTS.has(k)) out[k] = walk(v, k, true);
+    if (Object.hasOwn(ROOT, k)) out[k] = at(v, ROOT[k], k);
     else if (k === 'inputs') {
       out[k] = Object.fromEntries(Object.entries(v).map(([id, inp]) => {
         const copy = { ...inp };
-        if (inp.ui) copy.ui = Object.fromEntries(Object.entries(inp.ui).map(([uk, uv]) => [uk, ['enabled', 'visible'].includes(uk) ? walk(uv, uk, true) : uv]));
+        for (const f of ['default', 'range', 'step']) if (f in inp) checkLiteral(inp[f], `inputs.${id}.${f}`);
+        if (inp.ui) copy.ui = Object.fromEntries(Object.entries(inp.ui).map(([uk, uv]) => [uk, ['enabled', 'visible'].includes(uk) ? expr(uv) : uv]));
         return [id, copy];
       }));
+    } else if (k === 'tables') {
+      for (const [name, t] of Object.entries(v)) for (const [rid, row] of Object.entries(t.rows || {})) checkLiteral(row, `tables.${name}.rows.${rid}`);
+      out[k] = v;
     } else out[k] = v;
   }
   out.form = 'canonical';
@@ -309,28 +351,43 @@ export function effectiveProfile(doc, profile) {
 // Unset rule: a missing value key or null cell leaves an input unset. Reading it gives its declared
 // default; without a default every read is an error except inside isSet().
 // packages maps a table name to the resolved data package of a lookup table pinned by
-// {package, digest}; inline tables are read from the definition.
+// {package, digest}; inline tables are read from the definition. context maps a declared context
+// name to its bound fields in SI ({host: {thickness: 0.3}}); an unbound name is absent.
 const finite = (v) => { if (typeof v === 'number') { if (!Number.isFinite(v)) throw new Error('non-finite result'); return norm(v); } return v; };
-export function evaluator(doc, given, packages = {}) {
+export function evaluator(doc, given, packages = {}, context = {}) {
   const values = {};
   for (const [id, inp] of Object.entries(doc.inputs)) {
     if (inp.type === 'material') continue;
     const v = given[id];
     values[id] = v !== undefined && v !== null ? v : (inp.default !== undefined ? si(inp.default) : null);
   }
-  const derived = {};
+  const derived = {}; const datums = {};
+  const has = Object.hasOwn;
   const get = (name) => {
-    if (name in values) { if (values[name] === null) throw new Error('unset input ' + name); return values[name]; }
-    if (name in derived) return derived[name];
-    if (doc.derived?.[name]) { derived[name] = ev(doc.derived[name].expr); return derived[name]; }
+    if (has(values, name)) { if (values[name] === null) throw new Error('unset input ' + name); return values[name]; }
+    if (has(derived, name)) return derived[name];
+    if (has(doc.derived || {}, name)) { derived[name] = ev(doc.derived[name].expr); return derived[name]; }
+    if (has(doc.datums || {}, name)) { if (!has(datums, name)) datums[name] = datum(doc.datums[name], name); return datums[name]; }
     throw new Error('unbound name ' + name);
+  };
+  // In an expression a datum is its signed offset. Only `plane` + `at` and `offset` + `by` in the object frame.
+  const datum = (d, name) => {
+    if (d.plane && d.at !== undefined && d.in === undefined) return ev(d.at);
+    if (d.offset !== undefined && d.by !== undefined) return finite(get(d.offset) + ev(d.by));
+    throw new Error('evaluator does not implement datum ' + name);
+  };
+  // A field path reads a bound context: host.thickness.
+  const field = ([name, ...path]) => {
+    if (!has(doc.context || {}, name)) throw new Error(`${name} is not a declared context`);
+    if (context[name] === undefined) throw new Error('unbound context ' + name);
+    return path.reduce((v, f) => { if (v === null || typeof v !== 'object' || !has(v, f)) throw new Error(`no field ${f} in ${name}`); return v[f]; }, context[name]);
   };
   const ev = (n) => {
     checkAst(n);
     const a = n.args;
     switch (n.op) {
       case 'lit': return typeof a[0] === 'object' && a[0] !== null && 'enum' in a[0] ? a[0].member : a[0];
-      case 'ref': return get(a[0]);
+      case 'ref': return a.length === 1 ? get(a[0]) : field(a);
       case '+': return finite(ev(a[0]) + ev(a[1]));
       case '-': return finite(ev(a[0]) - ev(a[1]));
       case '*': return finite(ev(a[0]) * ev(a[1]));
@@ -345,13 +402,20 @@ export function evaluator(doc, given, packages = {}) {
       case '&&': return ev(a[0]) && ev(a[1]);
       case '||': return ev(a[0]) || ev(a[1]);
       case '!': return !ev(a[0]);
+      case 'if': return ev(a[0]) ? ev(a[1]) : ev(a[2]);
+      case 'max': return finite(Math.max(ev(a[0]), ev(a[1])));
       case 'sin': return finite(Math.sin(ev(a[0])));
       case 'cos': return finite(Math.cos(ev(a[0])));
       case 'tan': return finite(Math.tan(ev(a[0])));
       case 'isSet': {
         const name = a[0].op === 'ref' ? a[0].args[0] : null;
-        if (!name || !(name in values)) throw new Error('isSet takes an input name');
+        if (!name || !has(values, name)) throw new Error('isSet takes an input name');
         return values[name] !== null;
+      }
+      case 'isBound': {
+        const name = a[0].op === 'ref' && a[0].args.length === 1 ? a[0].args[0] : null;
+        if (!name || !has(doc.context || {}, name)) throw new Error('isBound takes a context name');
+        return context[name] !== undefined;
       }
       case 'list': return a.map(ev);
       case 'lookup': return lookup(a);
@@ -382,18 +446,22 @@ export function evaluator(doc, given, packages = {}) {
   };
   return { ev, run };
 }
+// A flex case's context in SI: each binding's fields through si().
+const flexContext = (ctx = {}) => Object.fromEntries(Object.entries(ctx).map(([k, b]) => [k,
+  b && typeof b === 'object' && !Array.isArray(b) ? Object.fromEntries(Object.entries(b).map(([f, v]) => [f, si(v)])) : b]));
 // Flex cases compared bit-exact: an expected quantity is a decimal that round-trips the evaluated double.
+// "geometry": "none" holds exactly when an error check fails.
 export function runFlex(doc, packages = {}) {
   const results = [];
   (doc.flex || []).forEach((c, i) => {
     const given = Object.fromEntries(Object.entries(c.values).map(([k, v]) => [k, si(v)]));
-    const r = evaluator(doc, given, packages).run();
+    const r = evaluator(doc, given, packages, flexContext(c.context)).run();
     const problems = [];
     for (const [id, want] of Object.entries(c.expect.derived || {})) {
       const w = si(want); if (!Object.is(w, r.derived[id])) problems.push(`${id}: expected ${w}, computed ${r.derived[id]}`);
     }
     for (const [id, want] of Object.entries(c.expect.checks || {})) if (r.checks[id] !== want) problems.push(`check ${id}: expected ${want}, computed ${r.checks[id]}`);
-    if (c.expect.geometry === 'none' && r.geometry) problems.push('expected no geometry');
+    if ((c.expect.geometry === 'none') === r.geometry) problems.push(r.geometry ? 'expected no geometry' : 'an error check failed, but geometry is expected');
     results.push({ index: i + 1, problems, derived: r.derived, checks: r.checks });
   });
   return results;

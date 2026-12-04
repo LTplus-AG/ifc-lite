@@ -3,7 +3,7 @@
 Status: draft, December 2026. This plan covers ifc-lite only and binds no other
 implementation. The standard is described in the [proposal](proposal.md), the
 [spec sketch](spec-sketch.md) and [ADRs 0001 to 0018](adr/README.md); ifc-lite decisions are
-in [adr/implementation/](adr/implementation/). Nothing here has been built. Every file and
+in [adr/implementation/](adr/README.md#implementation-decisions-ifc-lite). Nothing here has been built. Every file and
 line reference below was re-read in this repository for this plan; "proposed" marks a file
 that does not exist yet.
 

@@ -164,7 +164,7 @@
     { "values": { "hinge": {"enum": "Hinge", "member": "right"}, "swing": {"enum": "Swing", "member": "outward"} },
       "context": { "host": { "thickness": {"q": "50", "u": "mm"} } },
       "expect": { "derived": { "frameDepth": {"q": "60", "u": "mm"}, "isCut": false,
-                               "hingeX": {"q": "935", "u": "mm"}, "swingFace": {"q": "0", "u": "m"},
+                               "hingeX": {"q": "0.9349999999999999", "u": "m"}, "swingFace": {"q": "0", "u": "m"},
                                "swingReach": {"q": "-885", "u": "mm"} },
                   "checks": { "handleInLeaf": "pass" } } },
     { "values": { "width": {"q": "735", "u": "mm"}, "handleHeight": {"q": "2000", "u": "mm"} },

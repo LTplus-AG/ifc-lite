@@ -428,8 +428,9 @@ jobs:
       - name: Checkout the glibc gate from the workflow ref
         # A backfill builds a historical tag whose tree may predate
         # scripts/check-glibc-baseline.sh. Taking the gate from the workflow
-        # ref checks every uploaded linux-gnu archive, including a rebuild of
-        # a release that shipped above the baseline.
+        # ref checks every uploaded linux-gnu archive. A backfill never
+        # replaces an archive the release already has, so re-shipping one
+        # that is above the baseline means deleting it and its sidecar first.
         if: endsWith(matrix.rust-target, '-linux-gnu')
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

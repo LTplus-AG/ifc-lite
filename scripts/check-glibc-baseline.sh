@@ -28,6 +28,16 @@ if [ -z "$needed" ]; then
   exit 1
 fi
 
+# GLIBC_ABI_* tags (GLIBC_ABI_DT_RELR from 2.36, for one) carry no number,
+# and ld.so on an older glibc rejects them just the same. None exists at the
+# 2.35 baseline, so any of them fails the gate.
+abi="$(printf '%s\n' "$version_info" | { grep -oE 'GLIBC_ABI_[A-Z0-9_]+' || true; } | sort -u)"
+if [ -n "$abi" ]; then
+  echo "ERROR: $bin requires glibc ABI tags that no glibc at the GLIBC_$max baseline provides:" >&2
+  printf '%s\n' "$abi" | sed 's/^/  /' >&2
+  exit 1
+fi
+
 # True when version $1 sorts above version $2.
 above() { [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n 1)" != "$2" ]; }
 

@@ -272,10 +272,12 @@ pub(super) fn resolve_object_placement(
 pub(super) fn resolve_context_transform(
     shape_rep: &DecodedEntity,
     decoder: &mut EntityDecoder,
-    unit_scale: f64,
 ) -> Transform2D {
-    // ContextOfItems WCS: some Plan reps use a different coord
-    // system than Body. Compose it in when present and non-trivial.
+    // The context's WorldCoordinateSystem is NOT composed in (#12531): the
+    // 3D placement path never reads it (nor does IfcOpenShell's geometry),
+    // so composing it here turned plan symbols away from the bodies they
+    // annotate whenever a model context's WCS was rotated or offset. Only
+    // the reference checks remain, down to the WCS placement's own Location.
     // `ContextOfItems` (IfcRepresentation attr 0) and
     // `WorldCoordinateSystem` (IfcGeometricRepresentationContext
     // attr 4) are both MANDATORY, so a dangling ref or absent
@@ -286,16 +288,25 @@ pub(super) fn resolve_context_transform(
     // one inline, so it alone stays `identity()`.
     // Named fixed slots preserve the existing malformed-reference recovery;
     // this extraction does not add a typed accessor's debug owner assertion.
-    match shape_rep
-        .get_ref(slot::IfcRepresentation::CONTEXT_OF_ITEMS.index())
-    {
+    match shape_rep.get_ref(slot::IfcRepresentation::CONTEXT_OF_ITEMS.index()) {
         Some(context_ref) => match decoder.decode_by_id(context_ref) {
             Ok(context) if context.ifc_type == IfcType::IfcGeometricRepresentationContext => {
                 match context.get_ref(
                     slot::IfcGeometricRepresentationContext::WORLD_COORDINATE_SYSTEM.index(),
                 ) {
                     Some(wcs_ref) => match decoder.decode_by_id(wcs_ref) {
-                        Ok(wcs) => parse_axis2_placement_2d(&wcs, decoder, unit_scale),
+                        // Decoded, but its own mandatory references must resolve
+                        // too: a WCS whose Location is absent is as malformed as a
+                        // dangling WCS, so its poison (unresolved or refused) stays.
+                        Ok(wcs) => {
+                            let frame = parse_axis2_placement_2d(&wcs, decoder, 1.0);
+                            if frame.tx.is_finite() && frame.ty.is_finite() && frame.tz.is_finite()
+                            {
+                                Transform2D::identity()
+                            } else {
+                                frame
+                            }
+                        }
                         Err(_) => Transform2D::unresolved(),
                     },
                     None => Transform2D::unresolved(),

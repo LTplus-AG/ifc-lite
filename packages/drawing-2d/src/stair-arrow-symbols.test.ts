@@ -7,11 +7,12 @@ import type { MeshData } from '@ifc-lite/geometry';
 import { generateFloorPlan } from './drawing-generator.js';
 import { exportToSVG } from './svg-exporter.js';
 import { buildStairArrowSymbols } from './symbols/stair-arrow-symbols.js';
-
-const everywhere = { min: { x: -1e9, y: -1e9 }, max: { x: 1e9, y: 1e9 } };
 import { exportToDXF } from './dxf-exporter.js';
-import { box } from './drawing-stream.fixtures.test.js'; // a flat landing only
+import { box } from './drawing-stream.fixtures.test.js';
 import type { Drawing2D, StairArrowParameters } from './types.js';
+
+/** A drawn box covering the whole plan, for calling the builder without a drawing. */
+const everywhere = { min: { x: -1e9, y: -1e9 }, max: { x: 1e9, y: 1e9 } };
 
 type V3 = [number, number, number];
 

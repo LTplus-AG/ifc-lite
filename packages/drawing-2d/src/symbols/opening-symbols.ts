@@ -160,7 +160,7 @@ export async function generateWithPlanSymbols(
 ): Promise<Drawing2D> {
   const planned = config.plane.axis === 'y' && !config.plane.customPlane;
   const wantOpenings = planned && options?.openingSymbols === true;
-  const wantArrows = planned && options?.stairArrows === true;
+  const wantArrows = planned && !config.plane.flipped && options?.stairArrows === true;
   if (!wantOpenings && !wantArrows) return generate(meshes);
   const openingSymbols = wantOpenings ? buildOpeningSymbols(meshes, config.plane, options?.openings) : [];
   // Door and window symbols replace their element's body; a stair arrow is drawn over it.

@@ -22,7 +22,7 @@ Each drawing includes:
 | **Projection lines** | Visible geometry beyond the cut plane |
 | **Hidden lines** | Occluded geometry rendered as dashed lines |
 | **Hatching** | Material-based fill patterns (concrete, masonry, insulation, etc.) |
-| **Architectural symbols** | Door swings and window frames in floor plans generated with `openingSymbols: true`; walking-line UP arrows on stair flights with `stairArrows: true` |
+| **Architectural symbols** | Door swings and window frames in floor plans generated with `openingSymbols: true`; walking-line UP arrows on stair flights with `stairArrows: true`, or by hand from `generateStairArrow` |
 | **Annotations** | Dimensions and labels |
 
 IFC export includes the active model's Distance measurements, linear dimensions

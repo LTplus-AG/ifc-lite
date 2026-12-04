@@ -285,13 +285,11 @@ impl ConversionChecks {
                 checks.structural.carriers = crate::schema_structural_carriers::StructuralCarriers::scan_ifc4(content, kept);
                 checks.structural.axes = crate::schema_structural_axes::StructuralAxes::scan(content, kept, true, allocate);
                 checks.structural.values = crate::schema_structural_values::StructuralValues::scan(content, kept, true, allocate);
-                checks.indexed_curves = crate::schema_indexed_curves::IndexedCurves::scan(content, from, to, kept, allocate); // #12611
-            }
-            ("IFC4X3", "IFC2X3") => {
-                checks.indexed_curves = crate::schema_indexed_curves::IndexedCurves::scan(content, from, to, kept, allocate); // #12611
             }
             _ => {}
         }
+        // #12611: an IFC4 or IFC4X3 source going to IFC2X3; the scan checks the pair.
+        checks.indexed_curves = crate::schema_indexed_curves::IndexedCurves::scan(content, from, to, kept, allocate);
         checks
     }
 

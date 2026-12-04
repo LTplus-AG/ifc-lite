@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { StepExporter } from './step-exporter.js';
+import { analyzeConversionLoss } from './schema-conversion-loss-report.js';
 
 const model = (schema: string, data: string): string =>
   `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('t.ifc','',(''),(''),'','','');\nFILE_SCHEMA(('${schema}'));\nENDSEC;\nDATA;\n${data}\nENDSEC;\nEND-ISO-10303-21;\n`;
@@ -76,12 +77,23 @@ describe('indexed poly curves in an IFC2X3 conversion (#12611)', () => {
     await expect(convert(curve(SQUARE, '(IFCLINEINDEX((1,2)),IFCARCINDEX((2,3,4)))'))).rejects.toThrow(/#11 \(IfcIndexedPolyCurve\).*IfcArcIndex/);
   });
 
-  it('refuses an index outside the list', async () => {
-    await expect(convert(curve(SQUARE, '(IFCLINEINDEX((1,9)))'))).rejects.toThrow(/index 9 of 4/);
+  it('leaves a curve with an index outside its list to the generic refusal, as the Rust twin does', async () => {
+    await expect(convert(curve(SQUARE, '(IFCLINEINDEX((1,9)))'))).rejects.toThrow(/#1[01]/);
   });
 
   it('leaves a curve whose runs do not join to the generic refusal', async () => {
     await expect(convert(curve(SQUARE, '(IFCLINEINDEX((1,2)),IFCLINEINDEX((3,4)))'))).rejects.toThrow();
+  });
+
+  it('the loss preview agrees: a line-only curve does not block, an arc does, and a SelfIntersect flag is reported lost', async () => {
+    const preview = async (data: string) => analyzeConversionLoss(await parse(model('IFC4', data)), 'IFC4', 'IFC2X3');
+    const lineOnly = await preview(curve(SQUARE, '(IFCLINEINDEX((1,2,3)))'));
+    expect(lineOnly.hasBlocking).toBe(false);
+    expect(lineOnly.entries.map((e) => e.sourceType)).not.toContain('IFCINDEXEDPOLYCURVE');
+    const flagged = await preview(curve(SQUARE, '$').replace('IFCINDEXEDPOLYCURVE(#10,$,$)', 'IFCINDEXEDPOLYCURVE(#10,$,.F.)'));
+    expect(flagged.hasBlocking).toBe(false);
+    expect(flagged.entries.find((e) => e.sourceType === 'IFCINDEXEDPOLYCURVE')).toMatchObject({ kind: 'lossy', targetType: 'IFCPOLYLINE', droppedAttributes: ['SelfIntersect'], expressIds: [11] });
+    expect((await preview(curve(SQUARE, '(IFCARCINDEX((1,2,3)))'))).hasBlocking).toBe(true);
   });
 
   it('does nothing for an IFC2X3 source or an IFC4 to IFC4X3 conversion', async () => {

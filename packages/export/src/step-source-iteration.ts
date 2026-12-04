@@ -141,8 +141,7 @@ export function writeSourceEntityLines(
     const source = ctx.dataStore.source;
     // Structural conversion adds records: load configurations, 'Causes' relationships, property sets.
     if (pass.converting) pass.enums.structural.ids = ctx.propertySetContext().allocateExpressId;
-
-    if (pass.converting) pass.enums.curves.ids = ctx.propertySetContext().allocateExpressId; // #12611
+    if (pass.converting) pass.enums.curves.ids = ctx.propertySetContext().allocateExpressId; // #12611, the polylines' points
     // Extract existing entities from source. The effective index has already
     // dropped everything the overlay tombstoned, so there is no separate
     // deleted check to forget here.
@@ -347,13 +346,13 @@ export function writeSourceEntityLines(
       if (pass.converting) {
         const converted = convertStepLineFlattening(pass.styleFlatten, nextEntityText, pass.sourceSchema, pass.schema, options.guidRandom, pass.slotFill, pass.withheldRefIds, pass.ifc4Slots, pass.enums);
         if (converted !== null) pass.entities.push(converted);
-        pass.entities.push(...pass.enums.curves.added()); // #12611: the points of a polyline just written
       } else {
         pass.entities.push(nextEntityText);
       }
     }
     // IFC2X3 requires an OwnerHistory on the rooted records added there.
     pass.entities.push(...pass.enums.structural.added().map((line) => (pass.schema === 'IFC2X3' ? pass.slotFill.apply(line) : line)));
+    for (const line of pass.enums.curves.added()) pass.entities.push(line); // #12611: the points the polylines name
   }
 }
 

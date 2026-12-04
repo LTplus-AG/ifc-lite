@@ -54,7 +54,8 @@ exported file.
 
 **Before export.** The exporter must check baked nodes against their digests
 ([0006](0006-always-baked-geometry.md)) and withhold a mismatch. A cut pending host is
-refused until rebaked. A host with `baseKnown: false` is exported baked-only: its stored
+refused until rebaked. A host with `baseKnown: false`, or one whose hosted occurrence with a `Void` is an export error
+([export mapping](../export-ifc4.md#hosted-openings-v11-direction)), is exported baked-only: its stored
 `Body`, no `IfcOpeningElement`, fillings without `IfcRelFillsElement`, and the loss reported
 per host ([spec sketch](../spec-sketch.md#hosts-and-cutting)).
 

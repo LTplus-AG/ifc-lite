@@ -6,6 +6,7 @@ import { describe, it, expect } from 'vitest';
 import type { MeshData } from '@ifc-lite/geometry';
 import { generateFloorPlan } from './drawing-generator.js';
 import { exportToSVG } from './svg-exporter.js';
+import { buildStairArrowSymbols } from './symbols/stair-arrow-symbols.js';
 import { exportToDXF } from './dxf-exporter.js';
 import { box } from './drawing-stream.fixtures.test.js'; // a flat landing only
 import type { Drawing2D, StairArrowParameters } from './types.js';
@@ -114,6 +115,25 @@ describe('plans draw the walking-line UP arrow of a stair flight (#12694)', () =
   it('draws one arrow when an IfcStair body covers its own flight', async () => {
     const meshes = [...flight(5, [0, 0, 0], 1, 0), ...flight(9, [0, 0, 0], 1, 0, 10, 'IfcStair')];
     expect(arrows(await generateFloorPlan(meshes, 2.5, options)).map((s) => s.entityId)).toEqual([5]);
+  });
+
+  it('starts the arrow where the drawn treads start, at the projection depth', async () => {
+    // A flight from -2.5 to -0.7 m under a 1.2 m cut: edges below 1.2 - 3 = -1.8 m are not projected.
+    const [shaft] = arrows(await generateFloorPlan(flight(5, [0, -2.5, 0], 1, 0), 1.2, options))[0].lines;
+    expect(shaft.start.x).toBeGreaterThan(0.8);
+    expect(shaft.start.x).toBeLessThan(1.4);
+    expect(shaft.end.x).toBeCloseTo(2.8, 1);
+  });
+
+  it('keeps the IfcStair arrow when its covering flight is not drawn', () => {
+    const meshes = [...flight(5, [0, 0, 0], 1, 0), ...flight(9, [0, 0, 0], 1, 0, 10, 'IfcStair')];
+    const plane = { axis: 'y' as const, position: 2.5, flipped: false };
+    const drawn = buildStairArrowSymbols(meshes, plane, 3, (symbols) => symbols.filter((s) => s.entityId !== 5));
+    expect(drawn.map((s) => s.entityId)).toEqual([9]);
+  });
+
+  it('draws no arrows on a plan looking up', () => {
+    expect(buildStairArrowSymbols(flight(5, [0, 0, 0], 1, 0), { axis: 'y', position: 2.5, flipped: true }, 3, (s) => s)).toEqual([]);
   });
 
   it('runs the arrow along the treads, not over a landing in the same mesh', async () => {

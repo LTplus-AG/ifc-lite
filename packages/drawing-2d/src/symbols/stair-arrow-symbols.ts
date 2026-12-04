@@ -7,14 +7,14 @@
  *
  * The direction is read from the flight's own vertices: the least-squares
  * gradient of height over plan position, which rises along the run whatever
- * the placement axes are. The arrow starts at the lowest tread on the flight's
- * centre line and points up the run; a flight that crosses the cut stops at the
- * cut height, a flight whose treads all lie above the cut gets none. A mesh whose
- * height does not follow one run (landings only, a U or winding stair in one
- * mesh) gets no arrow. A landing in the same mesh as the flight is trimmed off
- * the arrow. Not handled: an L flight in one mesh whose height rises evenly along
- * the diagonal reads as one run. `generateWithPlanSymbols` then keeps an arrow
- * only where its flight body has visible linework.
+ * the placement axes are. The arrow runs up the flight's centre line from the
+ * lowest tread, or from the projection depth, to the top tread, or to the cut.
+ * A flight whose treads all lie above the cut gets none, and so does a mesh
+ * whose height does not follow one run (landings only, a U or winding stair in
+ * one mesh). A landing in the flight's mesh up to about half the run long is
+ * trimmed off; a longer one leaves the flight without an arrow. Not handled: an
+ * L flight in one mesh whose height rises evenly along the diagonal reads as one
+ * run. Only a plan looking down gets arrows.
  */
 
 import type { MeshData } from '@ifc-lite/geometry';
@@ -47,22 +47,30 @@ function covers(stair: StairArrow, flight: StairArrow): boolean {
 }
 
 /**
- * Plan UP arrows for the `IfcStairFlight` and `IfcStair` meshes at a cardinal cut. An
- * `IfcStair` that covers one of its flights adds no second arrow.
+ * Plan UP arrows for the `IfcStairFlight` and `IfcStair` meshes at a cardinal cut looking
+ * down, for treads within `belowDepth` of it. `drawn` keeps the arrows whose body the plan
+ * shows; an `IfcStair` that covers a drawn flight then adds no second arrow.
  */
-export function buildStairArrowSymbols(meshes: readonly MeshData[], plane: SectionPlaneConfig): PlanSymbol[] {
-  if (plane.axis !== 'y' || plane.customPlane || !Number.isFinite(plane.position)) return [];
+export function buildStairArrowSymbols(
+  meshes: readonly MeshData[],
+  plane: SectionPlaneConfig,
+  belowDepth: number,
+  drawn: (symbols: PlanSymbol[]) => PlanSymbol[],
+): PlanSymbol[] {
+  if (plane.axis !== 'y' || plane.customPlane || plane.flipped || !Number.isFinite(plane.position)) return [];
   const groups = groupByEntity(meshes, (mesh) => STAIR_TYPES.has((mesh.ifcType ?? '').toLowerCase()));
-  const arrows: StairArrow[] = [];
+  const candidates: StairArrow[] = [];
   for (const group of groups.values()) {
-    const arrow = stairArrow(group, plane);
-    if (arrow) arrows.push(arrow);
+    const arrow = stairArrow(group, plane, belowDepth);
+    if (arrow) candidates.push(arrow);
   }
+  const kept = new Set(drawn(candidates.map((a) => a.symbol)));
+  const arrows = candidates.filter((a) => kept.has(a.symbol));
   const flights = arrows.filter((a) => a.isFlight);
   return arrows.filter((a) => a.isFlight || !flights.some((f) => covers(a, f))).map((a) => a.symbol);
 }
 
-function stairArrow(group: readonly MeshData[], plane: SectionPlaneConfig): StairArrow | null {
+function stairArrow(group: readonly MeshData[], plane: SectionPlaneConfig, belowDepth: number): StairArrow | null {
   // Plan position of a world point, as `projectTo2D` gives it for a cardinal y cut.
   const ex = projectTo2D(vec3(1, 0, 0), 'y', plane.flipped);
   const ez = projectTo2D(vec3(0, 0, 1), 'y', plane.flipped);
@@ -117,14 +125,14 @@ function stairArrow(group: readonly MeshData[], plane: SectionPlaneConfig): Stai
     if (t < t0) t0 = t;
     if (t > t1) t1 = t;
   }
-  // Height along the run is hm + slope * s; the arrow stops where it reaches the cut.
-  const sCut = (plane.position - hm) / slope;
-  const sEnd = Math.min(s1, sCut);
-  const length = sEnd - s0;
+  // Height along the run is hm + slope * s; the arrow spans the projected band below the cut.
+  const sStart = Math.max(s0, (plane.position - belowDepth - hm) / slope);
+  const sEnd = Math.min(s1, (plane.position - hm) / slope);
+  const length = sEnd - sStart;
   if (!(length >= MIN_LENGTH)) return null;
   const tm = (t0 + t1) / 2;
   const at = (s: number): Point2D => ({ x: cx + s * dir.x + tm * side.x, y: cy + s * dir.y + tm * side.y });
-  const start = at(s0);
+  const start = at(sStart);
   const tip = at(sEnd);
   const head = Math.min(0.3, Math.max(0.1, length * 0.15));
   const back = at(sEnd - head);

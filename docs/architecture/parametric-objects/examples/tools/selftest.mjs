@@ -10,7 +10,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { jcs, sha, uuidv5, ID_NS, evaluator, evalPort, evalPorts, lower, runFlex, bakedNode, si, evaluationDigest, checkValues, RELEASES } from './lib.mjs';
+import { jcs, sha, digestOf, uuidv5, ID_NS, evaluator, evalPort, evalPorts, lower, runFlex, bakedNode, si, evaluationDigest, checkValues, RELEASES } from './lib.mjs';
 import { verify, duplicateKey } from './verify.mjs';
 
 const EX = process.argv[2] || '.';
@@ -67,6 +67,7 @@ function repin(f, node, next) {
 // Rewrite one embedded document in place and repin it.
 const editDoc = (f, id, fn) => { const n = docNode(f, id); const d = getDoc(n); fn(d); repin(f, n, d); };
 // Edit the wall-basin definition, repin it and restamp both hashes.
+const narrowExpr = { op: '<', args: [{ op: 'ref', args: ['width'] }, { op: 'lit', args: [0.6, { length: 1 }] }] };
 const editBasin = (f, fn) => { editDoc(f, 'example.org/sanitary/wall-basin', fn); restamp(f, { source: true }); };
 // Write the recomputed inputsHash (and, when asked, sourceHash) into every record.
 function restamp(f, { source = false } = {}) {
@@ -190,6 +191,10 @@ const cases = [
   ['ifc PredefinedType on the B600 type differs from the evaluated ifc.type', 'caught', (f) => {
     typeRow(f, 'B600').attributes[P + 'ifc'].type.PredefinedType = 'PEDESTAL'; }],
   ['a null ifc key on Basin_1, which declares no ifc.occurrence, is not absence', 'caught', (f) => { node(f, occurrence(f, 'Basin_1')).attributes[P + 'ifc'] = null; }],
+  ['an error check width < 600 mm that the B600 occurrence fails, repinned and restamped', 'caught', (f) => {
+    editBasin(f, (d) => { d.checks = { ...d.checks, narrow: { expr: narrowExpr, severity: 'error', message: { en: 'too wide' } } }; }); }, /error checks of .* allow geometry/],
+  ['a warning check width < 600 mm that the B600 occurrence fails, repinned and restamped', 'ignored', (f) => {
+    editBasin(f, (d) => { d.checks = { ...d.checks, narrow: { expr: narrowExpr, severity: 'warning', message: { en: 'wide' } } }; }); }],
   ['ifc key removed from the elbow type', 'caught', (f) => { delete elbowType(f).attributes[P + 'ifc']; }],
   ['the B600 type ifc key copied onto Basin_1, which declares no ifc.occurrence', 'caught', (f) => {
     node(f, occurrence(f, 'Basin_1')).attributes[P + 'ifc'] = structuredClone(typeRow(f, 'B600').attributes[P + 'ifc']); }],
@@ -206,6 +211,16 @@ const cases = [
     const w = windowOcc(f); const t = node(f, w.inherits.windowType); const h = node(f, w.children['handle:sash1']);
     h.attributes[P + 'ref'] = { ...t.attributes[P + 'ref'] }; h.attributes[P + 'derived'].dependencies.definition = t.attributes[P + 'ref'].digest;
     w.attributes[P + 'derived'].dependencies.uses['handle:sash1'] = t.attributes[P + 'ref'].digest; restamp(f, { source: true }); }],
+  ['casement: a plain host cut that names no opening, sourceHash refreshed', 'caught', (f) => {
+    const r = plainHost(f).attributes[P + 'derived']; r.cuts.push({ child: 'missing', void: 'Void' });
+    r.sourceHash = digestOf({ v: 'ifcx-param-source/1', base: r.outputDigest.BodyBase, cuts: r.cuts }); }, /resolves to an opening/],
+  ['casement: a window occurrence with baseKnown and a cut that names no opening, restamped', 'caught', (f) => {
+    const r = windowOcc(f).attributes[P + 'derived']; r.baseKnown = true; r.cuts = [{ child: 'missing', void: 'Void', digest: 'sha256-' + '0'.repeat(64), transform: [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]] }];
+    restamp(f, { source: true }); }, /resolves to an opening|BodyBase/],
+  ['casement: an unconditional element child, which has no pin, repinned and restamped', 'ignored', (f) => {
+    const w = windowOcc(f); const p = uuidv5(ID_NS, [w.path, 'e'].join('/'));
+    editDoc(f, 'example.org/windows/casement', (d) => { d.representations[0].ops.push({ id: 'e', op: 'element', class: 'IfcMember' }); });
+    f.data.push({ path: p, attributes: { 'bsi::ifc::class': { code: 'IfcMember', uri: 'x' } } }); w.children.e = p; restamp(f, { source: true }); }],
   ['casement: the plain host record without cuts', 'caught', (f) => { delete plainHost(f).attributes[P + 'derived'].cuts; }],
   ['casement: a child named through a nested non-shared use (frame~handle:sash1)', 'caught', (f) => {
     const w = windowOcc(f); w.children['frame~handle:sash1'] = uuidv5(ID_NS, [w.path, 'frame', 'handle', 'sash1'].join('/')); }],
@@ -240,7 +255,7 @@ for (const [name, want, edit, note, base] of cases) {
   const typeReadAsFailed = name.startsWith('B500') && r.lines.some((l) => l.includes('failed first evaluation'));
   const noteMissing = note && !r.lines.some((l) => note.test(l));
   const pass = got === want && !typeReadAsFailed && !noteMissing;
-  if (!pass) bad++;
+  if (!pass) { bad++; if (process.env.DBG) console.log(r.lines.filter((l) => l.startsWith("FAIL")).slice(0, 6).join("\n")); }
   console.log(`${pass ? 'ok  ' : 'FAIL'} ${name}: expected ${want}, ${r.checks} checks, ${r.fails} failures`);
 }
 
@@ -854,6 +869,7 @@ const direct = [
     const d = (expr) => ({ inputs: {}, enums: { DN: ['dn25'] }, derived: { a: { type: { enum: 'DN' }, expr } } });
     return rejects(d('= DN.dn99'), /enum member dn99/)
       && rejects(d({ enum: 'DN', member: 'dn99' }), /not declared by enum DN/) && rejects(d({ op: 'lit', args: [{ enum: 'DN', member: 'dn99' }] }), /not declared by enum DN/)
+      && rejects(d({ op: 'lit', args: [{ enum: 'DN', member: 'dn25', extra: true }] }), /malformed enum literal/)
       && rejects(d({ enum: 'Nope', member: 'dn25' }), /not declared by enum Nope/)
       && rejects(d({ op: 'list', args: [{ enum: 'DN', member: 'dn99' }] }), /not declared by enum DN/) && rejects(d({ op: 'if', args: [true, { enum: 'DN', member: 'dn99' }, { enum: 'DN', member: 'dn25' }] }), /not declared by enum DN/)
       && rejects({ inputs: {}, enums: { DN: null }, derived: { a: { type: 'length', expr: { enum: 'DN', member: 'a' } } } }, /not declared by enum DN/)
@@ -975,7 +991,7 @@ const direct = [
 ];
 for (const [name, fn] of direct) {
   let pass = false; try { pass = fn(); } catch { pass = false; }
-  if (!pass) bad++;
+  if (!pass) { bad++; if (process.env.DBG) console.log(r.lines.filter((l) => l.startsWith("FAIL")).slice(0, 6).join("\n")); }
   console.log(`${pass ? 'ok  ' : 'FAIL'} ${name}`);
 }
 console.log(`${cases.length + direct.length} cases, ${bad} disagreements`);

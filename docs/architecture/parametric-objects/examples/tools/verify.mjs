@@ -236,14 +236,18 @@ export function verify(file) {
     for (const [child, d] of Object.entries(rec.outputDigest || {})) ok(baked.get(n.children?.[child]) === d, `${n.path} outputDigest.${child}`);
     role.check(n, rec, A);
   }
-  // Plain host: {v, base, cuts}; each cut matches the composed opening's Void and transform.
-  function checkPlainHost(n, rec) {
-    ok(Array.isArray(rec.cuts) && typeof rec.baseKnown === 'boolean' && (!rec.baseKnown || rec.outputDigest?.BodyBase), `plain host cuts, baseKnown and BodyBase ${n.path}`);
-    for (const c of rec.cuts || []) {
-      const occ = nodes.get(c.child);
-      ok(baked.get(occ?.children?.[c.void]) === c.digest, `cut digest ${c.child}`);
-      ok(same(occ?.attributes?.['usd::xformop']?.transform, c.transform), `cut transform ${c.child}`);
+  // The cuts of a host record, plain or parametric: baseKnown is a boolean that needs a BodyBase edge
+  // when true, and each cut names an opening node with a baked Void and a transform that match it.
+  function checkCuts(n, rec) {
+    ok(Array.isArray(rec.cuts) && typeof rec.baseKnown === 'boolean' && (!rec.baseKnown || rec.outputDigest?.BodyBase), `host cuts, baseKnown and BodyBase ${n.path}`);
+    for (const c of Array.isArray(rec.cuts) ? rec.cuts : []) {
+      const occ = nodes.get(c.child); const bakedVoid = baked.get(occ?.children?.[c.void]); const transform = occ?.attributes?.['usd::xformop']?.transform;
+      ok(occ && bakedVoid !== undefined && transform !== undefined && bakedVoid === c.digest && same(transform, c.transform), `cut ${c.child} of ${n.path} resolves to an opening with a baked ${c.void} and a transform that match it`);
     }
+  }
+  // Plain host: {v, base, cuts}.
+  function checkPlainHost(n, rec) {
+    checkCuts(n, rec);
     ok(rec.sourceHash === digestOf({ v: 'ifcx-param-source/1', base: rec.outputDigest?.BodyBase, cuts: rec.cuts }), `plain host sourceHash ${n.path}`);
   }
   function checkInstance(n, rec, A) {
@@ -253,6 +257,7 @@ export function verify(file) {
     if (!ok(doc?.kind === 'definition', `pinned definition embedded for ${n.path}`)) return;
     ok(`${doc.id}@${doc.version}` === pin.definition, `pinned id and version match the document ${n.path}`);
     ok(rec.dependencies?.definition === pin.digest, `dependencies.definition ${n.path}`);
+    if (Object.hasOwn(rec, 'cuts') || Object.hasOwn(rec, 'baseKnown')) checkCuts(n, rec);
     ok(rec.language === doc.language, `record language is the definition's ${n.path}`);
     ok(Object.hasOwn(rec, 'ports') === Object.hasOwn(doc.interface || {}, 'ports'), `record ports present exactly when the definition declares ports ${n.path}`);
     const key = definitionKey(doc.id);
@@ -265,8 +270,11 @@ export function verify(file) {
     const { values, given } = nodeValues(doc, A);
     // Use sites: generated children that carry their own pin.
     const uses = {}; const usePins = {};
+    // An `element` child has no pin of its own; only a `use` child does.
+    const genOps = generatedOps(doc).ops;
+    const isUse = (name) => genOps.get(name.split(':')[0])?.op.op === 'use';
     for (const [parent, name, p] of generated) {
-      if (parent !== n) continue;
+      if (parent !== n || !isUse(name)) continue;
       const cref = nodes.get(p)?.attributes?.['ifcxparam::ref'];
       const cdoc = docs.get(cref?.digest);
       if (ok(cdoc, `use site ${name} of ${n.path} pins an embedded definition`)) { uses[name] = evaluationDigest(cdoc); usePins[name] = cref.digest; }
@@ -285,7 +293,9 @@ export function verify(file) {
     const rejected = checkValues(doc, given);
     if (!ok(!rejected, `values of ${n.path} pass the ${rejected} check`)) return;
     attempt(`re-evaluation of ${n.path}`, () => {
-      const { ev, evWith } = evaluator(doc, given, pk.packages, rec.context || {});
+      const { ev, evWith, run } = evaluator(doc, given, pk.packages, rec.context || {});
+      // A failed `error` check ends evaluation: such an occurrence has no geometry to bake. A warning does not.
+      ok(run((id, err) => ok(false, `check ${id} of ${n.path}: ${err.message}`)).geometry, `error checks of ${n.path} allow geometry`);
       for (const [k, node] of Object.entries(doc.properties || {})) ok(Object.is(own(A, k), ev(propExpr(node))), `property ${k} ${n.path}`);
       // The node's own key, not the composed one: a type node's `type` member never stands for the occurrence.
       ok(sameOrAbsent(n.attributes['ifcxparam::ifc'], evalIfc(doc, 'occurrence', ev)), `ifc attributes ${n.path} are the evaluated ifc.occurrence`);
@@ -311,7 +321,7 @@ export function verify(file) {
       }
       const have = generated.filter(([parent]) => parent === n);
       ok(same(have.map(([, name]) => name).sort(), [...want.keys()].sort()), `generated children of ${n.path} are the ones the definition produces`);
-      for (const [, name, p] of have) {
+      for (const [, name, p] of have.filter(([, name]) => isUse(name))) {
         const cref = nodes.get(p)?.attributes?.['ifcxparam::ref']; const pin = want.get(name);
         ok(pin && cref?.digest === pin.digest && cref?.definition === pin.definition, `generated child ${name} pins its use's definition`);
       }

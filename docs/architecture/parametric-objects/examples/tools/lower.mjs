@@ -663,6 +663,7 @@ export function lower(doc) {
   let count = 0;
   // A typed enum literal names a member the document declares, as the expression text `Name.member` must.
   const checkEnumLit = (v, where) => {
+    if (isPlainObject(v) && 'enum' in v && !isTypedLiteral(v)) throw new Error(`malformed enum literal: ${where}`);
     if (isTypedLiteral(v) && 'enum' in v && !(Object.hasOwn(enums, v.enum) && Array.isArray(enums[v.enum]) && enums[v.enum].some((m) => (typeof m === 'string' ? m : m?.id) === v.member))) throw new Error(`enum member ${v.member} is not declared by enum ${v.enum}: ${where}`);
   };
   // A JSON number is an integer literal when it is a safe integer, otherwise a dimensionless quantity.

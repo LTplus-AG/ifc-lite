@@ -6,7 +6,8 @@
  * data in two property sets on IfcProject, which `georef-epset.ts` in the parser reads.
  * This prepass reads the records from the source, withholds them from the target
  * (`omits`) and writes the property sets (`added`). It arms only for a source holding one
- * IfcProjectedCRS, at most one IfcMapConversion(Scaled) that names it, and nothing else
+ * IfcProjectedCRS, at most one IfcMapConversion(Scaled) that names it from the project's
+ * sole 3D context (the property sets georeference the whole project), and nothing else
  * naming either record, so no `#N` is left dangling and no second georeference is
  * left for the reader to choose between, and the IfcProject carrying none of the
  * property sets it would write; any other file still refuses as before.
@@ -73,6 +74,17 @@ function unitLabel(source: SourceRecords, ref: number): string | null {
   return name && label !== undefined && factor !== null && Math.abs(label - factor) <= 1e-9 * Math.abs(label) ? literal(name) : null;
 }
 
+/**
+ * Whether `context` is the one 3D IfcGeometricRepresentationContext IfcProject `host` lists.
+ * The IFC2X3 property set georeferences the whole project, which is that context's
+ * georeference only when no other 3D context stands beside it.
+ */
+function soleModelContext(source: SourceRecords, host: number, context: number | null): boolean {
+  const models = (listItems(source.slots(host)?.[7]) ?? []).map((item) => slotRef(item)).filter((id): id is number =>
+    id !== null && source.type(id) === 'IFCGEOMETRICREPRESENTATIONCONTEXT' && withoutComments(source.slots(id)?.[2] ?? '').trim() === '3');
+  return models.length === 1 && models[0] === context;
+}
+
 export class GeorefPsets {
   /** The express-id allocator for the records `added` writes. */
   ids: () => number = () => { throw new Error('GeorefPsets.ids is not set'); };
@@ -129,7 +141,7 @@ export class GeorefPsets {
       if (!set) return;
       const slots = source.slots(conversion)!;
       // SourceCRS (the model's own context) and TargetCRS (the IfcProjectedCRS) are the property set's host and its pair.
-      if (slotRef(slots[1]) !== crs) return;
+      if (slotRef(slots[1]) !== crs || !soleModelContext(source, hosts[0], slotRef(slots[0]))) return;
       for (const [i, name] of names(type)!.entries()) {
         if (i < 2 || slotUnset(slots[i])) continue;
         const measure = LENGTHS.has(name) ? 'IFCLENGTHMEASURE' : 'IFCREAL';

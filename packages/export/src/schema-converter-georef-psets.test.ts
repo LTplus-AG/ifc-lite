@@ -113,6 +113,20 @@ describe('IfcProjectedCRS + IfcMapConversion to IFC2X3 (#12564)', () => {
     await refuses(IFC4.replace("'Zone 1',#7)", "'Zone 1',#99)"));
   });
 
+  it('carries a conversion only on the project\'s sole 3D context: the IFC2X3 set georeferences the whole project', async () => {
+    const plan = "#20=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Plan',2,1.E-5,#10,$);";
+    const model3d = "#20=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model2',3,1.E-5,#10,$);";
+    const listed = IFC4.replace('(#11),#8)', '(#11,#20),#8)');
+    // A 2D Plan context beside the model context, the conversion on the model: carried.
+    expect(record(text(down(await parse(model('IFC4', `${listed}\n${plan}`)))), 'IFCPROPERTYSET')).toHaveLength(2);
+    const refuses = async (ifc4: string) => {
+      await expect(Promise.resolve().then(async () => down(await parse(model('IFC4', ifc4))))).rejects.toThrow(/Cannot convert #1[23]=IFC(PROJECTEDCRS|MAPCONVERSION)/);
+    };
+    await refuses(`${listed.replace('IFCMAPCONVERSION(#11,', 'IFCMAPCONVERSION(#20,')}\n${plan}`);
+    await refuses(`${listed}\n${model3d}`);
+    await refuses(`${IFC4.replace('IFCMAPCONVERSION(#11,', 'IFCMAPCONVERSION(#20,')}\n${model3d}`);
+  });
+
   it('derives the GlobalIds from the IfcProject, not from an express id: other projects get other ids', async () => {
     const guids = (step: string) => record(step, 'IFCPROPERTYSET').map((l) => /^#\d+=IFCPROPERTYSET\('([^']+)'/.exec(l)![1]);
     const first = text(down(await parse(model('IFC4', IFC4))));

@@ -7,8 +7,9 @@
 //! the records from the source, withholds them from the target
 //! ([`GeorefPsets::drops`]) and writes the property sets
 //! ([`GeorefPsets::added`]). It arms only for a source holding one
-//! IfcProjectedCRS, at most one IfcMapConversion(Scaled) that names it, and
-//! nothing else naming either record, so no `#N` is left dangling and no second
+//! IfcProjectedCRS, at most one IfcMapConversion(Scaled) that names it from
+//! the project's sole 3D context (the property sets georeference the whole
+//! project), and nothing else naming either record, so no `#N` is left dangling and no second
 //! georeference is left for the reader to choose between; any other file still
 //! refuses as before. It also stays out of an IfcProject that already carries
 //! a property set of a name it would write (the reader keeps the first of a
@@ -66,13 +67,43 @@ fn crs_draft(rec: &Records, from: &str, crs: u32) -> Option<Draft> {
     })
 }
 
-/// The draft of the map conversion `conversion`, which must name `crs` as its TargetCRS.
-fn conversion_draft(rec: &Records, from: &str, conversion: u32, crs: u32) -> Option<Draft> {
+/// Whether `context` is the one 3D IfcGeometricRepresentationContext IfcProject `host` lists.
+/// The IFC2X3 property set georeferences the whole project, which is that context's
+/// georeference only when no other 3D context stands beside it.
+fn sole_model_context(rec: &Records, host: u32, context: Option<u32>) -> bool {
+    let Some(contexts) = rec.slots(host).and_then(|s| list_items(s.get(7)?)) else {
+        return false;
+    };
+    let mut models = contexts
+        .iter()
+        .filter_map(|item| slot_ref(item))
+        .filter(|&id| {
+            rec.type_of(id)
+                .is_some_and(|ty| ty.eq_ignore_ascii_case("IFCGEOMETRICREPRESENTATIONCONTEXT"))
+                && rec
+                    .slots(id)
+                    .is_some_and(|s| s.get(2).is_some_and(|d| d.trim() == "3"))
+        });
+    matches!((models.next(), models.next()), (Some(only), None) if Some(only) == context)
+}
+
+/// The draft of the map conversion `conversion`, which must name `crs` as its TargetCRS
+/// and the project's sole 3D context as its SourceCRS.
+fn conversion_draft(
+    rec: &Records,
+    from: &str,
+    conversion: u32,
+    crs: u32,
+    host: u32,
+) -> Option<Draft> {
     let ty = rec.type_of(conversion)?.to_ascii_uppercase();
     let attributes = crate::schema_convert::schema_attribute_names(from, &ty)?;
     let slots = rec.slots(conversion)?;
     // SourceCRS (the model's own context) and TargetCRS (the IfcProjectedCRS) are the property set's host and its pair.
-    if slots.len() != attributes.len() || slot_ref(&slots[1]) != Some(crs) {
+    if slots.len() != attributes.len()
+        || slot_ref(&slots[1]) != Some(crs)
+        || !sole_model_context(rec, host, slot_ref(&slots[0]))
+    {
         return None;
     }
     let mut properties = Vec::new();
@@ -287,7 +318,7 @@ impl GeorefPsets {
         };
         drafts.push(draft);
         if let Some(&conversion) = conversions.first() {
-            let Some(draft) = conversion_draft(&rec, from, conversion, *crs) else {
+            let Some(draft) = conversion_draft(&rec, from, conversion, *crs, host) else {
                 return;
             };
             drafts.push(draft);

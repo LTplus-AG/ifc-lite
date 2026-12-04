@@ -272,11 +272,49 @@ fn a_property_mutation_leaves_no_dangling_reference_to_an_omitted_record_12564()
         }],
         ..StepOptions::default()
     };
-    match export_step_with_diagnostics(model("IFC4", &ifc4()).as_bytes(), &options) {
-        Ok((out, _, _)) => assert!(
-            !out.contains("(#12)"),
-            "a relationship names the omitted #12: {out}"
+    // An edited export does not arm the prepass, so it still refuses rather than leave a relationship naming #12.
+    let Err(error) = export_step_with_diagnostics(model("IFC4", &ifc4()).as_bytes(), &options)
+    else {
+        panic!("an edited export with an IfcProjectedCRS must refuse");
+    };
+    assert!(error.to_string().contains("IFCPROJECTEDCRS"), "{error}");
+    // Unedited, the same source converts.
+    assert!(down(&model("IFC4", &ifc4())).is_ok());
+}
+
+/// The IFC2X3 property set georeferences the whole project, so the conversion's SourceCRS must be
+/// the project's one 3D context: a conversion on another context would move the model context too.
+#[test]
+fn a_conversion_on_a_context_other_than_the_sole_model_context_refuses_12564() {
+    let plan = "#20=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Plan',2,1.E-5,#10,$);";
+    let model3d = "#20=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model2',3,1.E-5,#10,$);";
+    // A 2D Plan context beside the model context, the conversion on the model: carried.
+    let beside = format!("{}\n{plan}", ifc4().replace("(#11),#8)", "(#11,#20),#8)"));
+    let (out, _) = down(&model("IFC4", &beside)).unwrap();
+    assert!(set_names(&out).contains(&"ePSet_MapConversion".to_string()));
+    for source in [
+        // The conversion on the Plan context.
+        format!(
+            "{}\n{plan}",
+            ifc4()
+                .replace("(#11),#8)", "(#11,#20),#8)")
+                .replace("IFCMAPCONVERSION(#11,", "IFCMAPCONVERSION(#20,")
         ),
-        Err(error) => assert!(error.to_string().contains("IFCPROJECTEDCRS"), "{error}"),
+        // A second 3D context beside the one the conversion names.
+        format!(
+            "{}\n{model3d}",
+            ifc4().replace("(#11),#8)", "(#11,#20),#8)")
+        ),
+        // A context the project does not list.
+        format!(
+            "{}\n{model3d}",
+            ifc4().replace("IFCMAPCONVERSION(#11,", "IFCMAPCONVERSION(#20,")
+        ),
+    ] {
+        let error = down(&model("IFC4", &source)).unwrap_err();
+        assert!(
+            error.contains("IFCPROJECTEDCRS") || error.contains("IFCMAPCONVERSION"),
+            "{error}"
+        );
     }
 }

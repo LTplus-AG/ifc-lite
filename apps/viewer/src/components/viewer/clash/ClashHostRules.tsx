@@ -12,34 +12,31 @@ import { ListChecks } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
-import { useTranslation, type TranslationKey } from '@/i18n';
+import { useTranslation } from '@/i18n';
 import { formatLocaleList, formatLocaleNumber } from '@/i18n/intlFormat';
 import type { HostClashRule, HostClashSide } from '@/lib/clash/host-rules';
 import { useViewerStore } from '@/store';
-import { hasRetainedShapeOnlyModel, RETAINED_SHAPE_ONLY_REASON } from '@/store/retainedGeometry';
-import { SEVERITY_COLOR } from '../useManualClashGroups';
-import type { ClashSeverity } from '@ifc-lite/clash';
-
-// In words as well as the dot's colour, so severity does not rest on colour alone.
-const SEVERITY_LABEL: Record<ClashSeverity, TranslationKey> = {
-  critical: 'clashPanel.severity.critical', major: 'clashPanel.severity.major', minor: 'clashPanel.severity.minor', info: 'clashPanel.severity.info',
-};
+import { SEVERITY } from './severity';
 
 /**
  * Nothing without host rules. Reads them from the store; `run` is the clash panel's own runner, so the panel's
- * cancel and its later runs reach a run started here (useClash keeps the run in per-instance refs).
+ * cancel and its later runs reach a run started here (useClash keeps the run in per-instance refs). `running` and
+ * `shapeOnlyReason` are the panel's, so this button is disabled exactly when its other run buttons are.
  */
-export function ClashHostRules({ run }: { run: () => Promise<void> }) {
+export function ClashHostRules({ run, running, shapeOnlyReason }: {
+  run: () => Promise<void>;
+  running: boolean;
+  shapeOnlyReason: string | undefined;
+}) {
   const rules = useViewerStore((s) => s.clashHostRules);
   const onToggle = useViewerStore((s) => s.setClashHostRuleEnabled);
-  const running = useViewerStore((s) => s.clashRunning);
-  const shapeOnly = useViewerStore((s) => hasRetainedShapeOnlyModel(s.models));
   const { t, locale } = useTranslation();
-  // Model names only, in slot order, so the panel re-renders when one changes and not on other model updates.
-  const slotIds = (rules?.rules ?? []).flatMap((rule) => [...rule.a.slots, ...(rule.b?.slots ?? [])]);
+  // Model names only, each slot once, so the panel re-renders when one changes and not on other model updates.
+  const slotIds = [...new Set((rules?.rules ?? []).flatMap((rule) => [...rule.a.slots, ...(rule.b?.slots ?? [])]))];
   const names = useViewerStore(useShallow((s) => slotIds.map((slot) => s.models.get(slot)?.name ?? slot)));
   if (!rules) return null;
-  const nameOf = (slot: string) => names[slotIds.indexOf(slot)] ?? slot;
+  const nameBySlot = new Map(slotIds.map((slot, i) => [slot, names[i]]));
+  const nameOf = (slot: string) => nameBySlot.get(slot) ?? slot;
   const sideText = (side: HostClashSide) =>
     side.slots.length ? formatLocaleList(locale, side.slots.map(nameOf)) : t('clashPanel.hostRules.noModel');
   const mm = (metres: number) => formatLocaleNumber(locale, metres * 1000, { maximumFractionDigits: 1 });
@@ -65,13 +62,14 @@ export function ClashHostRules({ run }: { run: () => Promise<void> }) {
               onCheckedChange={(enabled) => onToggle(rule.id, enabled)}
               label={
                 <span className="flex items-center gap-1.5">
-                  <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: SEVERITY_COLOR[rule.severity] }} aria-hidden="true" />
+                  <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: SEVERITY[rule.severity].color }} aria-hidden="true" />
                   <span className="truncate">{rule.name}</span>
                 </span>
               }
               description={
                 <>
-                  {t(SEVERITY_LABEL[rule.severity])}
+                  {/* In words as well as the dot's colour, so severity does not rest on colour alone. */}
+                  {t(SEVERITY[rule.severity].labelKey)}
                   {' · '}
                   {rule.b
                     ? t('clashPanel.hostRules.sides', { a: sideText(rule.a), b: sideText(rule.b) })
@@ -84,7 +82,7 @@ export function ClashHostRules({ run }: { run: () => Promise<void> }) {
           </li>
         ))}
       </ul>
-      <Button className="h-8 w-full" disabled={running || shapeOnly || selected === 0} onClick={() => void run()} title={shapeOnly ? t(RETAINED_SHAPE_ONLY_REASON) : t('clashPanel.hostRules.runTooltip')}>
+      <Button className="h-8 w-full" disabled={running || shapeOnlyReason !== undefined || selected === 0} onClick={() => void run()} title={shapeOnlyReason ?? t('clashPanel.hostRules.runTooltip')}>
         <ListChecks className="mr-1.5 h-4 w-4" aria-hidden="true" />
         {t('clashPanel.hostRules.run')}
       </Button>

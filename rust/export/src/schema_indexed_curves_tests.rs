@@ -131,8 +131,12 @@ fn a_point_list_a_curve_it_cannot_convert_still_names_is_kept_and_refused() {
         "{}\n#13=IFCINDEXEDPOLYCURVE(#10,(IFCLINEINDEX((1,2)),IFCLINEINDEX((3,4))),$);",
         curve(SQUARE, "$")
     );
-    let err = convert(&data).unwrap_err();
-    assert!(err.contains("#10") || err.contains("#13"), "{err}");
+    assert_generic_list_refusal(convert(&data).unwrap_err());
+}
+
+/// The export's own refusal of the point list, which no conversion here took.
+fn assert_generic_list_refusal(err: String) {
+    assert!(err.contains("#10") && err.to_ascii_uppercase().contains("IFCCARTESIANPOINTLIST2D") && !err.contains("IfcArcIndex"), "{err}");
 }
 
 #[test]
@@ -146,12 +150,12 @@ fn an_arc_segment_is_refused_naming_the_segment() {
 
 #[test]
 fn an_index_outside_the_list_is_refused() {
-    assert!(convert(&curve(SQUARE, "(IFCLINEINDEX((1,9)))")).is_err());
+    assert_generic_list_refusal(convert(&curve(SQUARE, "(IFCLINEINDEX((1,9)))")).unwrap_err());
 }
 
 #[test]
 fn runs_that_do_not_join_are_refused() {
-    assert!(convert(&curve(SQUARE, "(IFCLINEINDEX((1,2)),IFCLINEINDEX((3,4)))")).is_err());
+    assert_generic_list_refusal(convert(&curve(SQUARE, "(IFCLINEINDEX((1,2)),IFCLINEINDEX((3,4)))")).unwrap_err());
 }
 
 #[test]

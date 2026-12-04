@@ -168,12 +168,11 @@ export class EnumReconciliation {
       const total = [...where.values()].reduce((a, b) => a + b, 0);
       out.push(`${total} enum value(s) the target schema does not define were ${LOSS_TEXT[loss]}: ${[...where.keys()].join(', ')} (#5365).`);
     }
-    out.push(...this.curves.warnings());
     if (this.unlabelled.size > 0) {
       const total = [...this.unlabelled.values()].reduce((a, b) => a + b, 0);
       out.push(`${total} record(s) say .USERDEFINED. without the label their rule needs; none is invented: ${[...this.unlabelled.keys()].join(', ')} (#10780).`);
     }
-    return [...out, ...this.documents.warnings(), ...this.forms.warnings(), ...this.materials.warnings(), ...this.boundaries.warnings(), ...this.structural.warnings(), ...this.typedProperties.warnings()];
+    return [...out, ...this.documents.warnings(), ...this.forms.warnings(), ...this.materials.warnings(), ...this.boundaries.warnings(), ...this.structural.warnings(), ...this.curves.warnings(), ...this.typedProperties.warnings()]; // curves where the Rust twin puts them
   }
 
   private record(loss: Loss, where: string): void {

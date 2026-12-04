@@ -70,7 +70,7 @@ describe('indexed poly curves in an IFC2X3 conversion (#12611)', () => {
 
   it('keeps, and so refuses, a point list a curve it cannot convert still names', async () => {
     const data = `${curve(SQUARE, '$')}\n#13=IFCINDEXEDPOLYCURVE(#10,(IFCLINEINDEX((1,2)),IFCLINEINDEX((3,4))),$);`;
-    await expect(convert(data)).rejects.toThrow(/#1[03]/);
+    await expect(convert(data)).rejects.toThrow(/Cannot convert #10=IFCCARTESIANPOINTLIST2D\(.*no representation in IFC2X3/);
   });
 
   it('refuses a curve with an arc segment, naming the segment', async () => {
@@ -78,11 +78,11 @@ describe('indexed poly curves in an IFC2X3 conversion (#12611)', () => {
   });
 
   it('leaves a curve with an index outside its list to the generic refusal, as the Rust twin does', async () => {
-    await expect(convert(curve(SQUARE, '(IFCLINEINDEX((1,9)))'))).rejects.toThrow(/#1[01]/);
+    await expect(convert(curve(SQUARE, '(IFCLINEINDEX((1,9)))'))).rejects.toThrow(/Cannot convert #10=IFCCARTESIANPOINTLIST2D\(.*no representation in IFC2X3/);
   });
 
   it('leaves a curve whose runs do not join to the generic refusal', async () => {
-    await expect(convert(curve(SQUARE, '(IFCLINEINDEX((1,2)),IFCLINEINDEX((3,4)))'))).rejects.toThrow();
+    await expect(convert(curve(SQUARE, '(IFCLINEINDEX((1,2)),IFCLINEINDEX((3,4)))'))).rejects.toThrow(/Cannot convert #10=IFCCARTESIANPOINTLIST2D\(.*no representation in IFC2X3/);
   });
 
   it('reports a SelfIntersect flag and a TagList it drops, as the Rust twin does', async () => {

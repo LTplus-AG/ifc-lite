@@ -215,7 +215,13 @@ export function indexedCurveRecord(curves: IndexedCurveConversion, line: string)
 
 /** The loss preview of the conversion above, or undefined when it does not apply (#12611). */
 export function previewIndexedCurves(source: SourceRecords, from: string, to: string): ReturnType<IndexedCurveConversion['preview']> | undefined {
-  const conversion = new IndexedCurveConversion();
-  conversion.fromSource(source, from, to);
-  return conversion.armed ? conversion.preview(source) : undefined;
+  try {
+    const conversion = new IndexedCurveConversion();
+    conversion.fromSource(source, from, to);
+    return conversion.armed ? conversion.preview(source) : undefined;
+  } catch (error) {
+    // The preview never throws (#4206): the type-level classification stands, as for the other pre-passes.
+    console.warn('[analyzeConversionLoss] Could not evaluate indexed poly curves', error);
+    return undefined;
+  }
 }

@@ -154,3 +154,62 @@ describe('DoorSymbolGenerator.generateFromOpening with the door frame (#8232)', 
     expect((r.symbol.parameters as DoorSwingParameters).hingePoint.x).toBeCloseTo(11);
   });
 });
+
+describe('DoorSymbolGenerator: sliding and folding doors show their operation (#12632)', () => {
+  const generator = new DoorSymbolGenerator();
+  const center = { x: 10, y: 5 };
+  const width = 2;
+  // A rotated, non-axis-aligned frame so a swapped basis cannot pass by coincidence.
+  const wallDir = { x: Math.SQRT1_2, y: Math.SQRT1_2 };
+  const swingDir = { x: -Math.SQRT1_2, y: Math.SQRT1_2 };
+  const along = (p: Point2D) => (p.x - center.x) * wallDir.x + (p.y - center.y) * wallDir.y;
+  const across = (p: Point2D) => (p.x - center.x) * swingDir.x + (p.y - center.y) * swingDir.y;
+
+  /** Lines that leave the opening axis: the slide arrow (shaft and head). */
+  const offAxis = (lines: { start: Point2D; end: Point2D }[]) =>
+    lines.filter((l) => Math.abs(across(l.start)) > 1e-6 || Math.abs(across(l.end)) > 1e-6);
+
+  it.each([
+    ['SLIDING_TO_LEFT', -1],
+    ['SLIDING_TO_RIGHT', 1],
+  ] as const)('%s draws an arrow clear of the leaf, pointing along local %i X', (operation, sign) => {
+    const { lines } = generator.generateSymbol(center, width, operation, wallDir, swingDir);
+    const arrow = offAxis(lines);
+    // shaft plus two head strokes, none of them lying on the leaf line
+    expect(arrow.length).toBeGreaterThanOrEqual(3);
+    const shaft = arrow.reduce((a, b) => (Math.hypot(b.end.x - b.start.x, b.end.y - b.start.y) > Math.hypot(a.end.x - a.start.x, a.end.y - a.start.y) ? b : a));
+    expect(Math.sign(along(shaft.end) - along(shaft.start))).toBe(sign);
+    // the head strokes end at the shaft tip
+    const heads = arrow.filter((l) => l !== shaft);
+    for (const head of heads) {
+      expect(Math.hypot(head.start.x - shaft.end.x, head.start.y - shaft.end.y)).toBeLessThan(1e-9);
+      expect(Math.sign(along(head.end) - along(head.start))).toBe(-sign);
+    }
+  });
+
+  it('a mirrored frame keeps left as local -X', () => {
+    const mirroredSwing = { x: Math.SQRT1_2, y: -Math.SQRT1_2 };
+    const { lines } = generator.generateSymbol(center, width, 'SLIDING_TO_LEFT', wallDir, mirroredSwing);
+    const shaft = lines.find((l) => Math.abs(l.end.x - l.start.x) + Math.abs(l.end.y - l.start.y) > 0.5 && l !== lines[0])!;
+    expect(along(shaft.end)).toBeLessThan(along(shaft.start));
+  });
+
+  it('DOUBLE_DOOR_SLIDING draws one arrow per panel, pointing apart', () => {
+    const { lines } = generator.generateSymbol(center, width, 'DOUBLE_DOOR_SLIDING', wallDir, swingDir);
+    const tips = offAxis(lines).map((l) => along(l.end));
+    expect(Math.min(...tips)).toBeLessThan(-0.2);
+    expect(Math.max(...tips)).toBeGreaterThan(0.2);
+  });
+
+  it.each(['FOLDING_TO_LEFT', 'FOLDING_TO_RIGHT'] as const)('%s is one connected zigzag across the opening', (operation) => {
+    const { lines } = generator.generateSymbol(center, width, operation, wallDir, swingDir);
+    expect(lines.length).toBeGreaterThanOrEqual(3);
+    for (let i = 1; i < lines.length; i++) {
+      expect(lines[i].start.x).toBeCloseTo(lines[i - 1].end.x, 9);
+      expect(lines[i].start.y).toBeCloseTo(lines[i - 1].end.y, 9);
+    }
+    expect(Math.abs(along(lines[0].start))).toBeCloseTo(width / 2, 9);
+    expect(Math.abs(along(lines[lines.length - 1].end))).toBeCloseTo(width / 2, 9);
+    expect(Math.sign(along(lines[0].start))).toBe(operation === 'FOLDING_TO_LEFT' ? -1 : 1);
+  });
+});

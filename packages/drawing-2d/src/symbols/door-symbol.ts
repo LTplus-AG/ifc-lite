@@ -135,15 +135,15 @@ export class DoorSymbolGenerator {
       case 'DOUBLE_DOOR_DOUBLE_SWING':
         return this.generateDoubleDoor(center, width, wallDirection, swingDirection);
       case 'SLIDING_TO_LEFT':
-        return this.generateSlidingDoor(center, width, wallDirection, 'left');
+        return this.generateSlidingDoor(center, width, wallDirection, swingDirection, 'left');
       case 'SLIDING_TO_RIGHT':
-        return this.generateSlidingDoor(center, width, wallDirection, 'right');
+        return this.generateSlidingDoor(center, width, wallDirection, swingDirection, 'right');
       case 'DOUBLE_DOOR_SLIDING':
-        return this.generateDoubleSlidingDoor(center, width, wallDirection);
+        return this.generateDoubleSlidingDoor(center, width, wallDirection, swingDirection);
       case 'FOLDING_TO_LEFT':
-        return this.generateFoldingDoor(center, width, wallDirection, 'left');
+        return this.generateFoldingDoor(center, width, wallDirection, swingDirection, 'left');
       case 'FOLDING_TO_RIGHT':
-        return this.generateFoldingDoor(center, width, wallDirection, 'right');
+        return this.generateFoldingDoor(center, width, wallDirection, swingDirection, 'right');
       case 'REVOLVING':
         return this.generateRevolvingDoor(center, width);
       default:
@@ -318,40 +318,27 @@ export class DoorSymbolGenerator {
   }
 
   /**
-   * Generate sliding door symbol
+   * Generate sliding door symbol: the leaf across the opening and, beside it on the
+   * swing (+Y) side, an arrow toward the side it slides to. `LEFT` is local -X, the
+   * same viewing convention as the swing doors.
    */
   private generateSlidingDoor(
     center: Point2D,
     width: number,
     wallDir: Point2D,
+    swingDir: Point2D,
     slideDirection: 'left' | 'right'
   ): DoorSymbolResult {
-    const lines: Line2D[] = [];
     const halfWidth = width / 2;
+    const lines: Line2D[] = [
+      {
+        start: { x: center.x - wallDir.x * halfWidth, y: center.y - wallDir.y * halfWidth },
+        end: { x: center.x + wallDir.x * halfWidth, y: center.y + wallDir.y * halfWidth },
+      },
+    ];
 
-    // Door panel line (centered)
-    const panelStart: Point2D = {
-      x: center.x - wallDir.x * halfWidth,
-      y: center.y - wallDir.y * halfWidth,
-    };
-    const panelEnd: Point2D = {
-      x: center.x + wallDir.x * halfWidth,
-      y: center.y + wallDir.y * halfWidth,
-    };
-    lines.push({ start: panelStart, end: panelEnd });
-
-    // Arrow indicating slide direction
     const arrowDir = slideDirection === 'left' ? -1 : 1;
-    const arrowLen = width * 0.3;
-    const arrowStart: Point2D = {
-      x: center.x - wallDir.x * arrowLen * 0.5 * arrowDir,
-      y: center.y - wallDir.y * arrowLen * 0.5 * arrowDir,
-    };
-    const arrowEnd: Point2D = {
-      x: center.x + wallDir.x * arrowLen * 0.5 * arrowDir,
-      y: center.y + wallDir.y * arrowLen * 0.5 * arrowDir,
-    };
-    lines.push({ start: arrowStart, end: arrowEnd });
+    lines.push(...this.slideArrow(center, width, wallDir, swingDir, arrowDir, width * 0.3));
 
     const params: SlidingDoorParameters = {
       width,
@@ -372,17 +359,47 @@ export class DoorSymbolGenerator {
   }
 
   /**
+   * An arrow (shaft and two head strokes) centred on `center` along `wallDir`, set off the
+   * opening axis toward `swingDir` so it does not lie on the leaf line, pointing along
+   * `wallDir * dir`.
+   */
+  private slideArrow(
+    center: Point2D,
+    width: number,
+    wallDir: Point2D,
+    swingDir: Point2D,
+    dir: 1 | -1,
+    length: number
+  ): Line2D[] {
+    const off = width * 0.12;
+    const head = Math.min(length * 0.3, width * 0.08);
+    const at = (s: number, t: number): Point2D => ({
+      x: center.x + wallDir.x * s + swingDir.x * t,
+      y: center.y + wallDir.y * s + swingDir.y * t,
+    });
+    const tail = at(-dir * length * 0.5, off);
+    const tip = at(dir * length * 0.5, off);
+    return [
+      { start: tail, end: tip },
+      { start: tip, end: at(dir * length * 0.5 - dir * head, off + head) },
+      { start: tip, end: at(dir * length * 0.5 - dir * head, off - head) },
+    ];
+  }
+
+  /**
    * Generate double sliding door symbol
    */
   private generateDoubleSlidingDoor(
     center: Point2D,
     width: number,
-    wallDir: Point2D
+    wallDir: Point2D,
+    swingDir: Point2D
   ): DoorSymbolResult {
     const lines: Line2D[] = [];
     const quarterWidth = width / 4;
 
-    // Two panel lines that slide apart
+    // Two panel lines, each sliding away from the middle ("one is sliding to the left the
+    // other is sliding to the right").
     const leftPanel: Line2D = {
       start: {
         x: center.x - wallDir.x * quarterWidth * 2,
@@ -398,6 +415,14 @@ export class DoorSymbolGenerator {
       },
     };
     lines.push(leftPanel, rightPanel);
+
+    for (const dir of [-1, 1] as const) {
+      const panelCenter: Point2D = {
+        x: center.x + wallDir.x * quarterWidth * dir,
+        y: center.y + wallDir.y * quarterWidth * dir,
+      };
+      lines.push(...this.slideArrow(panelCenter, width, wallDir, swingDir, dir, width * 0.2));
+    }
 
     const params: SlidingDoorParameters = {
       width,
@@ -424,41 +449,29 @@ export class DoorSymbolGenerator {
     center: Point2D,
     width: number,
     wallDir: Point2D,
+    swingDir: Point2D,
     foldDirection: 'left' | 'right'
   ): DoorSymbolResult {
     const lines: Line2D[] = [];
     const halfWidth = width / 2;
 
-    // Accordion-style zigzag pattern
-    const hingePoint: Point2D = {
-      x: center.x + wallDir.x * halfWidth * (foldDirection === 'left' ? -1 : 1),
-      y: center.y + wallDir.y * halfWidth * (foldDirection === 'left' ? -1 : 1),
-    };
-
-    // Draw folded panels as small zigzag
+    // Accordion-style zigzag: one connected polyline from the hinge side across the
+    // opening, its vertices alternating to either side of the opening axis (local +Y).
+    const sign = foldDirection === 'left' ? -1 : 1;
     const panelCount = 3;
     const panelWidth = width / panelCount;
     const foldDepth = panelWidth * 0.3;
-    const perpDir = this.getPerpendicularDirection(wallDir);
-
-    let currentX = hingePoint.x;
-    let currentY = hingePoint.y;
+    const vertex = (i: number): Point2D => {
+      const s = -sign * (-halfWidth + panelWidth * i);
+      const t = i === 0 || i === panelCount ? 0 : i % 2 === 1 ? foldDepth : -foldDepth;
+      return {
+        x: center.x + wallDir.x * s + swingDir.x * t,
+        y: center.y + wallDir.y * s + swingDir.y * t,
+      };
+    };
 
     for (let i = 0; i < panelCount; i++) {
-      const offset = i % 2 === 0 ? foldDepth : -foldDepth;
-      const nextX = currentX + wallDir.x * panelWidth * (foldDirection === 'left' ? 1 : -1);
-      const nextY = currentY + wallDir.y * panelWidth * (foldDirection === 'left' ? 1 : -1);
-
-      lines.push({
-        start: { x: currentX, y: currentY },
-        end: {
-          x: nextX + perpDir.x * offset,
-          y: nextY + perpDir.y * offset,
-        },
-      });
-
-      currentX = nextX;
-      currentY = nextY;
+      lines.push({ start: vertex(i), end: vertex(i + 1) });
     }
 
     return {

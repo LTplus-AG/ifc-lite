@@ -1,0 +1,10 @@
+--- a/apps/viewer/src/lib/photoreal/photoreal-overlay.ts
++++ b/apps/viewer/src/lib/photoreal/photoreal-overlay.ts
+@@ -33,7 +33,6 @@
+ export function coverRasterCanvas(rasterCanvas: HTMLCanvasElement): () => void {
+   const previous = rasterCanvas.style.opacity;
+   rasterCanvas.style.opacity = '0';
+-  rasterCanvas.style.visibility = 'hidden';
+   let restored = false;
+   return () => {
+     if (restored) return;

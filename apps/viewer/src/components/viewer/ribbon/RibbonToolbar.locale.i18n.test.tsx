@@ -66,7 +66,7 @@ afterEach(() => {
 });
 
 describe('RibbonToolbar with a registered locale (#4785)', () => {
-  it('interpolates live counts into translated labels and tooltips', () => {
+  it('interpolates live counts into translated labels and tooltips', async () => {
     registerLocale('ribbon-counts', {
       'ribbon.elements.selectionGroupCount': 'Auswahl · {count}',
       'ribbon.view.presentTooltip': 'Präsentation ({views} Ansichten, {entities} Elemente)',
@@ -80,7 +80,10 @@ describe('RibbonToolbar with a registered locale (#4785)', () => {
     assert.ok(container.querySelector('[role="group"][aria-label="Auswahl · 3"]'), 'selection count group');
     assert.ok(container.querySelector('[role="tabpanel"][aria-label="Befehle: Elemente"]'), 'band label');
 
-    showTab(container, 'view');
+    await act(async () => {
+      showTab(container, 'view');
+      await import('./tabs/ViewTab');
+    });
     const { basketViews, pinboardEntities } = useViewerStore.getState();
     const expected = `Präsentation (${basketViews.length} Ansichten, ${pinboardEntities.size} Elemente)`;
     const presentButton = [...container.querySelectorAll('button')].find(
@@ -120,9 +123,12 @@ describe('RibbonToolbar with a registered locale (#4785)', () => {
     assert.ok(container.querySelector('button[aria-label="Hinweis schließen"]'));
   });
 
-  it('#5874 has no route back to the retired classic strip', () => {
+  it('#5874 has no route back to the retired classic strip', async () => {
     const container = render(<RibbonToolbar />);
-    showTab(container, 'view');
+    await act(async () => {
+      showTab(container, 'view');
+      await import('./tabs/ViewTab');
+    });
     const viewBand = container.querySelector('[role="tabpanel"]');
     assert.ok(viewBand, 'the View band is mounted');
     assert.ok([...container.querySelectorAll('button')].some((button) => button.textContent?.includes('Settings')));

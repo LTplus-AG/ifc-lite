@@ -17,12 +17,7 @@ import { describeEntry } from './schema-conversion-loss-description.js';
 import { IFC5_MATERIAL_LAYOUT_MISSING, materialPropertiesNotWritten, omitsIfc5MaterialProperties } from './schema-converter-material-referent.js';
 import { spaceBoundariesNotWritten, spaceBoundaryLoss } from './schema-converter-space-boundary.js';
 import { EMPTY_SOURCE_BYTES, type IfcDataStore } from '@ifc-lite/parser';
-import {
-  convertEntityType,
-  attrNameTable,
-  shouldSkipEntity,
-  type IfcSchemaVersion,
-} from './schema-converter.js';
+import { convertEntityType, attrNameTable, shouldSkipEntity, type IfcSchemaVersion } from './schema-converter.js';
 import { BY_NAME_ATTR_REMAP_TYPES } from './schema-converter-attr-remap.js';
 import { isStrictAttrPrefix, replacedSlot } from './schema-converter-renames.js';
 import { previewTypedPropertyNames } from './schema-converter-typed-properties.js';
@@ -260,6 +255,8 @@ function entryAfterRestoration(
   };
 }
 
+/** `sourcePrePasses: false` for a merged, partial or edited export, which runs no source pre-pass: no face set is previewed converted (#12692), nor a carrier or document link kept (#12709). */
+export interface ConversionLossOptions { sourcePrePasses?: boolean }
 /**
  * Preview conversion losses across the whole source file, even when export would refuse a record.
  * Source bytes distinguish populated slots, narrowed sets and values preserved by structural
@@ -269,6 +266,7 @@ export function analyzeConversionLoss(
   store: Pick<IfcDataStore, 'entityIndex'> & Partial<Pick<IfcDataStore, 'source' | 'deferredEntityIndex'>>,
   fromSchema: IfcSchemaVersion,
   toSchema: IfcSchemaVersion,
+  options: ConversionLossOptions = {},
 ): ConversionLossReport {
   const boundaryIds = spaceBoundariesNotWritten(store, fromSchema, toSchema);
   const entries: ConversionLossEntry[] = spaceBoundaryLoss(boundaryIds);
@@ -277,10 +275,11 @@ export function analyzeConversionLoss(
   const orphans = bytes && orphanDateRecords(bytes, fromSchema, toSchema); // #11199: omitted for their own reason
   const dependent = bytes && new Set([...previewUpgradeDependents(bytes, fromSchema, toSchema, boundaryIds), ...orphans ?? []]);
   if (fromSchema !== toSchema) {
+    const prePasses = options.sourcePrePasses !== false;
     const index = new SourceRecords({ entityIndex, deferredEntityIndex, source: source ?? EMPTY_SOURCE_BYTES });
     let inventory = index.hasIndexedRecords() ? index : undefined;
     let tessellated: ReturnType<typeof previewTessellation>; // #12565: record by record, as the export reads them
-    try { tessellated = inventory && previewTessellation(inventory, fromSchema, toSchema); } catch (error) {
+    try { tessellated = prePasses && inventory ? previewTessellation(inventory, fromSchema, toSchema) : undefined; } catch (error) {
       console.warn('[analyzeConversionLoss] Could not read the tessellated records; they are reported as blocked', error);
       inventory = undefined; // the other record readers would fail the same way
     }
@@ -327,12 +326,12 @@ export function analyzeConversionLoss(
       : NO_ROUND_TRIP;
     const links = new DocumentLinks();
     try {
-      if (records) links.fromSource(records, fromSchema, toSchema);
+      if (records && prePasses) links.fromSource(records, fromSchema, toSchema);
     } catch (error) {
       // As for the carriers: the schema-only preview stands if the prepass fails.
       console.warn('[analyzeConversionLoss] Could not evaluate document links', error);
     }
-    const restored = new Map([...round.restored, ...links.restored]);
+    const restored = new Map([...prePasses ? round.restored : [], ...links.restored]); // varying actions stay: a merge defers them
     const typedUpgrade = fromSchema === 'IFC2X3' && (toSchema === 'IFC4' || toSchema === 'IFC4X3');
     const retainedTyped = records && typedUpgrade
       ? previewTypedPropertyNames(records, getCompleteEntityIndex(store), typed.flatMap(([type, ids, info]) => {

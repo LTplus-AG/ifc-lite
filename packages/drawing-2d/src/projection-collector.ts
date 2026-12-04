@@ -85,8 +85,9 @@ export class ProjectionCollector {
     const { config, bands } = this;
     const viewDir = getViewDirectionForPlane(config.plane);
     for (const source of meshes) {
-      if (isFeatureElementType(source.ifcType) || this.coveredKeys.has(makeEntityKey(source.modelIndex ?? 0, source.expressId))) continue;
-      if (!config.clipProjectionBands && this.addSplitAtCut(source)) continue;
+      const entity = makeEntityKey(source.modelIndex ?? 0, source.expressId);
+      if (isFeatureElementType(source.ifcType) || this.coveredKeys.has(entity)) continue;
+      if (!config.clipProjectionBands && this.addSplitAtCut(source, entity)) continue;
       const clipped = config.clipProjectionBands
         ? projectionBandMeshes(source, config.plane, bands.below, bands.above) : [source];
       for (const mesh of clipped) {
@@ -108,7 +109,7 @@ export class ProjectionCollector {
    * band outlines; otherwise the caller takes the unsplit path, where silhouettes band each
    * edge on their own. Returns whether the mesh was drawn.
    */
-  private addSplitAtCut(source: MeshData): boolean {
+  private addSplitAtCut(source: MeshData, entity: EntityKey): boolean {
     const { config, bands } = this;
     if (config.plane.axis !== 'y' || !this.outlineProvider || !meshSpansPlanCut(source, config.plane, bands)) return false;
     const halves = projectionBandMeshes(source, config.plane, bands.below, bands.above);
@@ -120,7 +121,7 @@ export class ProjectionCollector {
       lines.push(...outlined);
     }
     this.lines.push(...lines);
-    this.splitKeys.add(makeEntityKey(source.modelIndex ?? 0, source.expressId));
+    this.splitKeys.add(entity);
     return true;
   }
 
@@ -136,11 +137,10 @@ export class ProjectionCollector {
 
   /** The collected lines. Projection edges are bounded by depth and visibility, not the cut extent. */
   finish(): DrawingLine[] {
-    const { config } = this;
+    const { plane, clipProjectionBands } = this.config;
     // Split bands share the cut boundary: keep it once, across every mesh of the entity.
-    if (config.clipProjectionBands) {
-      return config.plane.axis === 'y' && !config.plane.customPlane ? removeCoveredOverhead(this.lines) : this.lines;
-    }
-    return this.splitKeys.size > 0 ? removeCoveredOverhead(this.lines, this.splitKeys) : this.lines;
+    const entities = clipProjectionBands ? undefined : this.splitKeys;
+    if (plane.axis !== 'y' || plane.customPlane || entities?.size === 0) return this.lines;
+    return removeCoveredOverhead(this.lines, entities);
   }
 }

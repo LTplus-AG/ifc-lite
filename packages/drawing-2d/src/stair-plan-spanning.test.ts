@@ -5,7 +5,7 @@ import { describe, it, expect } from 'vitest';
 import type { MeshData } from '@ifc-lite/geometry';
 import { Drawing2DGenerator } from './drawing-generator.js';
 import { projectTo2D } from './math.js';
-import type { MeshOutline2D, SectionAxis } from './types.js';
+import type { MeshOutline2D, SectionAxis, SectionConfig } from './types.js';
 
 /**
  * A straight stair flight tread surface: 1 m wide (x), 4 m of run (z), rising
@@ -33,16 +33,20 @@ function outlineOf(mesh: MeshData, axis: SectionAxis): MeshOutline2D | null {
   return { contours: [new Float32Array(ring)], axisMin: Math.min(...ys), axisMax: Math.max(...ys) };
 }
 
-const planConfig = (cutY: number) => ({
-  plane: { axis: 'y' as const, position: cutY, flipped: false },
+const planConfig = (cutY: number): SectionConfig => ({
+  plane: { axis: 'y', position: cutY, flipped: false },
   projectionDepth: 5, projectionBelowDepth: 5, projectionAboveDepth: 5,
   includeHiddenLines: false, creaseAngle: 30, scale: 100,
 });
 const planOptions = { useGPU: false, includeHiddenLines: false, includeProjection: true, includeEdges: true, mergeLines: false } as const;
 
+type Outliner = (mesh: MeshData, axis: SectionAxis) => MeshOutline2D | null;
+const projectionLines = async (meshes: MeshData[], config: SectionConfig, outlineProvider?: Outliner) =>
+  (await new Drawing2DGenerator().generate(meshes, config, { ...planOptions, outlineProvider }))
+    .lines.filter((l) => l.category === 'projection');
+
 async function plan(cutY: number) {
-  const drawing = await new Drawing2DGenerator().generate([flight()], planConfig(cutY), { ...planOptions, outlineProvider: outlineOf });
-  const lines = drawing.lines.filter((l) => l.category === 'projection');
+  const lines = await projectionLines([flight()], planConfig(cutY), outlineOf);
   // The run coordinate in drawing space: whichever axis of the 2D plane z maps to.
   const at = (z: number) => projectTo2D({ x: 0, y: 0, z }, 'y', false);
   const useX = Math.abs(at(4).x - at(0).x) > Math.abs(at(4).y - at(0).y);
@@ -88,19 +92,16 @@ describe('stair flight crossing the plan cut', () => {
   });
 
   it('draws a flight the provider cannot outline as it did unsplit, from its own silhouette', async () => {
-    const projection = async (outlineProvider?: () => null) =>
-      (await new Drawing2DGenerator().generate([flight()], planConfig(1.2), { ...planOptions, outlineProvider }))
-        .lines.filter((l) => l.category === 'projection');
-    expect(await projection(() => null)).toEqual(await projection());
+    expect(await projectionLines([flight()], planConfig(1.2), () => null))
+      .toEqual(await projectionLines([flight()], planConfig(1.2)));
   });
 
   it('trims overhead across every mesh of one element, as the bounded path does', async () => {
     // Two pieces of one element crossing the cut at z = 1.6 and z = 2.6: the first one's dashed
     // sides over 1.6..2.6 lie on the second one's solid sides.
     const projection = async (clipProjectionBands: boolean) =>
-      (await new Drawing2DGenerator().generate([flight(), flight(0.75)], { ...planConfig(1.2), clipProjectionBands },
-        { ...planOptions, outlineProvider: outlineOf })).lines
-        .filter((l) => l.category === 'projection').map((l) => JSON.stringify(l)).sort();
+      (await projectionLines([flight(), flight(0.75)], { ...planConfig(1.2), clipProjectionBands }, outlineOf))
+        .map((l) => JSON.stringify(l)).sort();
     expect(await projection(false)).toEqual(await projection(true));
   });
 });

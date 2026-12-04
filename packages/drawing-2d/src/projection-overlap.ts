@@ -10,20 +10,23 @@ import { mergeCollinearLines } from './line-merger.js';
  * different overhead contours and other federation entities remain intact.
  * With `entities`, only those entities' overhead is trimmed (#12652). */
 export function removeCoveredOverhead(lines: DrawingLine[], entities?: ReadonlySet<EntityKey>): DrawingLine[] {
-  const retained = new Map<string, Line2D[]>();
+  const retained = new Map<EntityKey, Line2D[]>();
   const key = (line: DrawingLine) => makeEntityKey(line.modelIndex, line.entityId);
   for (const line of lines) {
-    if (line.visibility !== 'visible' || (entities && !entities.has(key(line)))) continue;
-    const group = retained.get(key(line)) ?? [];
-    group.push(line.line); retained.set(key(line), group);
+    if (line.visibility !== 'visible') continue;
+    const k = key(line);
+    if (entities && !entities.has(k)) continue;
+    const group = retained.get(k);
+    if (group) group.push(line.line); else retained.set(k, [line.line]);
   }
   for (const [entity, group] of retained) {
     // Reuse the shared merger, with zero gap: no invented coverage across gaps.
     retained.set(entity, mergeCollinearLines(group, { gapTolerance: 0 }));
   }
   return lines.flatMap(line => {
+    if (line.visibility !== 'hidden') return [line];
     const coverage = retained.get(key(line));
-    if (line.visibility !== 'hidden' || !coverage) return [line];
+    if (!coverage) return [line];
     const { start, end } = line.line;
     const dx = end.x - start.x, dy = end.y - start.y;
     const length = Math.hypot(dx, dy);

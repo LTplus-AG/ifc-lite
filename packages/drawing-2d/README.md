@@ -235,7 +235,7 @@ Unsupported entity types are counted in `underlay.skipped` rather than failing t
 
 ## DXF export
 
-`exportToDXF(drawing, options?)` writes a `Drawing2D` as an ASCII DXF string (the `DXFExporter` class underneath), for handing a generated plan or section to CAD.
+`exportToDXF(drawing, options?)` writes a `Drawing2D` as an ASCII DXF string (the `DXFExporter` class underneath), for handing a generated plan or section to CAD. A cardinal `x` section is written as seen from +X, the same orientation `exportToSVG` draws, and a plan is written north-up (Y up); `coordinateTransform` receives the points after those flips. Underlays (world plan coordinates, +Y north, as for `exportToSVG`) go through the same flips, so they stay on the drawing.
 
 ## GPU section cutting
 

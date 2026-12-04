@@ -71,6 +71,8 @@ env:
   # (2.36). The gnu legs therefore build on ubuntu-22.04, and the "Check the
   # glibc baseline" step holds them to 2.35, the ceiling 2.0.0 shipped with.
   # Raising this drops support for those systems: say so in the changelog.
+  # When GitHub retires the ubuntu-22.04 image, keep the floor by running the
+  # gnu legs in `container: ubuntu:22.04` rather than moving to a newer runner.
   GLIBC_BASELINE: '2.35'
 
 jobs:

@@ -28,14 +28,17 @@ if [ -z "$needed" ]; then
   exit 1
 fi
 
+# True when version $1 sorts above version $2.
+above() { [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n 1)" != "$2" ]; }
+
 highest="$(printf '%s\n' "$needed" | tail -n 1)"
 echo "$bin needs GLIBC up to $highest (baseline $max)"
-if [ "$(printf '%s\n%s\n' "$highest" "$max" | sort -V | tail -n 1)" != "$max" ]; then
+if above "$highest" "$max"; then
   echo "ERROR: $bin requires GLIBC_$highest, above the GLIBC_$max baseline. Symbols above it:" >&2
-  readelf --dyn-syms --wide "$bin" | grep -E 'GLIBC_[0-9.]+' | while read -r line; do
-    v="$(printf '%s\n' "$line" | grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' | head -n 1 | sed 's/^GLIBC_//')"
-    if [ "$(printf '%s\n%s\n' "$v" "$max" | sort -V | tail -n 1)" != "$max" ]; then
-      printf '  %s\n' "$line" >&2
+  symbols="$(readelf --dyn-syms --wide "$bin")"
+  for v in $needed; do
+    if above "$v" "$max"; then
+      printf '%s\n' "$symbols" | grep -F "@GLIBC_$v " | sed 's/^/  /' >&2 || true
     fi
   done
   exit 1

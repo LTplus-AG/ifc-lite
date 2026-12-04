@@ -105,5 +105,5 @@ M5 (index, signing, IFC2x3, node graph) is outside this plan.
 
 ## Size
 
-The implementation plan estimates 9,000 to 11,000 lines for its thirteen M0.5-list PRs (m0a to m0e, f, a, b0, b, c, d, e, h). M0 to M4 is on the order
+The implementation plan estimates 9,000 to 11,000 lines for the [M0.5 PR list](implementation.md#m05-pull-requests). M0 to M4 is on the order
 of 70 PRs. There is no calendar.

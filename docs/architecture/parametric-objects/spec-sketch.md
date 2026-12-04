@@ -448,15 +448,16 @@ exactly is 1.4, which rounds to v, while 7 × 0.2 in binary64 is 1.4000000000000
 
 **Allowed values and segmented steps.** An input that may take `range` may instead declare
 `allowed`, a non-empty list of literals of its type, or `steps`, a non-empty list of segments
-`{range, step}`, each member as for the input. An input with `allowed` or `steps` that declares
-the other, `range` or `step` is a load error, and so is either on another
-input, a duplicate in `allowed`, or a segment whose lower bound is below the previous segment's
-upper bound. A value is allowed when it equals a member of `allowed` in SI, or when it lies in a
-segment's range and is on that segment's step by the step test, with the segment's lower bound as
-base. Two segments may share a bound. With the segments below, 550 mm and 700 mm are allowed and
-650 mm is not. A `default` that is not allowed is a load error, and [step 4](#steps) tests stored
-values. Wherever this document tests a value against its range and step, a value that `allowed` or
-`steps` does not allow fails that test, with the codes step 4 gives.
+`{range, step}`, each member as for the input. An input declares at most one constraint form:
+`range` and `step` (either or both), `allowed`, or `steps`. Any other combination is a load error,
+and so is `allowed` or `steps` on an input that may not take `range`, a duplicate in `allowed`, or
+a segment whose lower bound is below the previous segment's upper bound. A value is allowed when
+it equals a member of `allowed` in SI, or when it lies in a segment's range and is on that
+segment's step by the step test, with the segment's lower bound as base. Two segments may share a
+bound. With the segments below, 550 mm and 700 mm are allowed and 650 mm is not. A `default` that
+is not allowed is a load error, and [step 4](#steps) tests stored values. Every range and step
+test in this document also rejects a value that `allowed` or `steps` does not allow, with step 4's
+codes.
 
 ```json
 "steps": [ { "range": [{"q": "300", "u": "mm"}, {"q": "600", "u": "mm"}], "step": {"q": "50", "u": "mm"} },

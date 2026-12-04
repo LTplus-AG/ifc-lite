@@ -108,9 +108,10 @@ export async function mergeCommand(args: string[]): Promise<void> {
   // A model in another schema is converted on the way in: the pre-check MCP model_merge runs, so a type the
   // merge cannot convert is refused by name before anything is written (#12710). MergedExporter runs no
   // source pre-pass (#12692).
+  const previewed = (v: string | undefined): v is 'IFC2X3' | 'IFC4' | 'IFC4X3' => v === 'IFC2X3' || v === 'IFC4' || v === 'IFC4X3';
   for (const m of models) {
     const from = m.dataStore.schemaVersion;
-    if (from === target || (from !== 'IFC2X3' && from !== 'IFC4' && from !== 'IFC4X3')) continue;
+    if (from === target || !previewed(from) || !previewed(target)) continue;
     const loss = analyzeConversionLoss(m.dataStore, from, target, { sourcePrePasses: false });
     for (const line of loss.describe()) process.stderr.write(`  ${m.name} (${from} to ${target}): ${line}\n`);
     if (loss.hasBlocking) {

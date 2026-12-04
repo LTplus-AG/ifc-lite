@@ -344,6 +344,8 @@ export default defineConfig(({ mode }) => {
               name: 'ifcx-parser',
               priority: 100,
               includeDependenciesRecursively: false,
+              // A new lazy-only ifcx module must be listed here, or the default group
+              // pulls it and its imports into eager code (the perf ratchet catches it).
               test: /\/packages\/ifcx\/src\/(index|finalize|imported-[^/]*|geometry-extractor|pointcloud-extractor|generated\/[^/]*)\.(ts|js)$/,
             },
             tslibChunkGroup,

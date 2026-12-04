@@ -220,7 +220,7 @@ pub(crate) fn edited_source_enumerations(
                 _ => None,
             });
             match typed {
-                Some((t, v)) if matches!(t.to_ascii_uppercase().as_str(), "IFCLABEL" | "IFCTEXT" | "IFCIDENTIFIER") => {
+                Some((t, v)) if matches!(t.to_ascii_uppercase().as_str(), "IFCLABEL" | "IFCTEXT" | "IFCIDENTIFIER" | "IFCDATE" | "IFCDATETIME" | "IFCTIME" | "IFCDURATION") => {
                     let token = format!("{}({})", t.to_ascii_uppercase(), quoted(v));
                     // One string under two wrappers (`IFCLABEL('ON')` and `IFCTEXT('ON')`) cannot say which member an edited value is.
                     if tokens.get(v).is_some_and(|seen| *seen != token) {

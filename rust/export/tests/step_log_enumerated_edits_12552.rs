@@ -96,3 +96,54 @@ fn an_allowed_value_of_many_short_members_stays_enumerated() {
         "{out}"
     );
 }
+
+#[test]
+fn a_value_of_exactly_4096_characters_splits_and_a_longer_one_is_single() {
+    // Twin of `splits a value of exactly 4096 characters and writes a longer one as a single value`.
+    let at = "x".repeat(4096);
+    let out = export(&format!("IFCLABEL('{at}'),IFCLABEL('other')"), &at, "");
+    assert!(enumerated(&out).is_some() && !single(&out));
+    let over = "x".repeat(4097);
+    let out = export(&format!("IFCLABEL('{over}'),IFCLABEL('other')"), &over, "");
+    assert!(enumerated(&out).is_none() && single(&out));
+}
+
+#[test]
+fn a_long_allowed_value_of_many_short_segments_stays_enumerated_without_trying_every_span() {
+    let value = format!("{}x", "x, ".repeat(1364)); // 1365 segments, 4093 characters
+    let started = std::time::Instant::now();
+    let out = export(
+        &format!("IFCLABEL('{value}'),IFCLABEL('other')"),
+        &value,
+        "",
+    );
+    assert!(enumerated(&out).is_some() && !single(&out));
+    // Joining every span of 1365 segments is ~930k joins of thousands of bytes; only the one span of a member's width and length is joined.
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(3),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+#[test]
+fn an_edited_date_time_or_duration_stays_enumerated() {
+    // Twin of `keeps an edited date, time or duration enumerated`.
+    let out = export(
+        "IFCDATE('2026-12-04'),IFCDATE('2026-12-05')",
+        "2026-12-05",
+        "",
+    );
+    assert!(
+        enumerated(&out).is_some_and(|l| l.contains("(IFCDATE('2026-12-05'))")),
+        "{out}"
+    );
+    let out = export("IFCDURATION('P1D'),IFCDURATION('P2D')", "P2D", "");
+    assert!(enumerated(&out).is_some() && !single(&out), "{out}");
+    let out = export(
+        "IFCTIME('08:00:00'),IFCDATETIME('2026-12-04T08:00:00')",
+        "08:00:00",
+        "",
+    );
+    assert!(enumerated(&out).is_some() && !single(&out), "{out}");
+}

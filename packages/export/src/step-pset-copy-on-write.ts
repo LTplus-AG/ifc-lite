@@ -170,8 +170,8 @@ const ENUMERATION_VALUES_SLOT = 1;
 /** `IfcPropertyEnumeratedValue.EnumerationReference` in every bundled schema. */
 const ENUMERATION_REFERENCE_SLOT = 3;
 
-/** The string-valued `IfcValue` wrappers an enumeration of labels uses. */
-const STRING_ENUM_MEMBER = new Set(['IFCLABEL', 'IFCTEXT', 'IFCIDENTIFIER']);
+/** The string-valued `IfcValue` wrappers an enumeration uses: the label and text types and the IFC4 date, time and duration types, all `STRING` in the schema. */
+const STRING_ENUM_MEMBER = new Set(['IFCLABEL', 'IFCTEXT', 'IFCIDENTIFIER', 'IFCDATE', 'IFCDATETIME', 'IFCTIME', 'IFCDURATION']);
 
 /**
  * The enumeration of each source member that is an `IfcPropertyEnumeratedValue`

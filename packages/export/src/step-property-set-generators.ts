@@ -51,22 +51,28 @@ const MAX_SPLIT_VALUE_LENGTH = 4096;
 function uniqueSplit(members: ReadonlyMap<string, string>, segments: readonly string[]): string[] | null {
   // Splits are counted from the right, to two: more than one is already ambiguous.
   const n = segments.length;
-  if (segments.reduce((total, segment) => total + segment.length + 2, 0) > MAX_SPLIT_VALUE_LENGTH) return null;
-  // A member spans as many segments as it has separators plus one: no span is tried beyond the widest member's.
-  let widest = 1;
-  for (const key of members.keys()) widest = Math.max(widest, key.split(', ').length);
-  const member = (from: number, to: number) => members.get(segments.slice(from, to).join(', '));
+  // The prefix sums make `prefix[to] - prefix[from] - 2` the length of `segments[from..to]` joined by ', ' (the value's own length for the whole of it).
+  const prefix = [0];
+  for (const segment of segments) prefix.push(prefix[prefix.length - 1] + segment.length + 2);
+  if (prefix[n] - 2 > MAX_SPLIT_VALUE_LENGTH) return null;
+  // A member spans as many segments as it has separators plus one, and is as long as it is: only spans of a member's width AND length are joined, so a long value of short segments costs no more than its few candidates.
+  const widths = [...new Set([...members.keys()].map((key) => key.split(', ').length))].sort((a, b) => a - b);
+  const lengths = new Set([...members.keys()].map((key) => key.length));
+  const member = (from: number, to: number) => (lengths.has(prefix[to] - prefix[from] - 2) ? members.get(segments.slice(from, to).join(', ')) : undefined);
   const ways = new Array<number>(n + 1).fill(0);
   ways[n] = 1;
   for (let i = n - 1; i >= 0; i--) {
-    for (let j = i + 1; j <= Math.min(n, i + widest); j++) if (member(i, j) !== undefined) ways[i] = Math.min(2, ways[i] + ways[j]);
+    for (const width of widths) {
+      if (i + width > n) break;
+      if (member(i, i + width) !== undefined) ways[i] = Math.min(2, ways[i] + ways[i + width]);
+    }
   }
   if (ways[0] !== 1) return null;
   const out: string[] = [];
   for (let i = 0; i < n;) {
-    const j = Array.from({ length: n - i }, (_, k) => i + 1 + k).find((end) => member(i, end) !== undefined && ways[end] > 0)!;
-    out.push(member(i, j)!);
-    i = j;
+    const width = widths.find((w) => i + w <= n && member(i, i + w) !== undefined && ways[i + w] > 0)!;
+    out.push(member(i, i + width)!);
+    i += width;
   }
   return out;
 }

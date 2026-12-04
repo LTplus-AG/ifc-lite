@@ -87,21 +87,39 @@ const MAX_SPLIT_VALUE_LENGTH: usize = 4096;
 /// `uniqueSplit`: the tokens of `segments` joined back into members in the one way that names only members, else `None`.
 fn unique_split(members: &HashMap<String, String>, segments: &[&str]) -> Option<Vec<String>> {
     let n = segments.len();
-    // UTF-16 units, as the TypeScript twin counts them.
-    let length: usize = segments.iter().map(|s| s.encode_utf16().count() + 2).sum();
+    // UTF-16 units, as the TypeScript twin counts them; the separators sit between segments only.
+    let length = segments
+        .iter()
+        .map(|s| s.encode_utf16().count())
+        .sum::<usize>()
+        + 2 * n.saturating_sub(1);
     if length > MAX_SPLIT_VALUE_LENGTH {
         return None;
     }
-    // A member spans as many segments as it has separators plus one: no span is tried beyond the widest member's.
-    let widest = members.keys().map(|key| key.split(", ").count()).max().unwrap_or(1).max(1);
-    let member = |from: usize, to: usize| members.get(&segments[from..to].join(", "));
+    // Prefix sums of the segments' byte lengths: `prefix[to] - prefix[from] - 2` is the length of `segments[from..to]` joined by ", ".
+    let mut prefix = vec![0usize];
+    for s in segments {
+        prefix.push(prefix[prefix.len() - 1] + s.len() + 2);
+    }
+    // A member spans as many segments as it has separators plus one, and is as long as it is: only spans of a member's width AND length are joined, so a long value of short segments costs no more than its few candidates.
+    let mut widths: Vec<usize> = members.keys().map(|key| key.split(", ").count()).collect();
+    widths.sort_unstable();
+    widths.dedup();
+    let lengths: HashSet<usize> = members.keys().map(String::len).collect();
+    let member = |from: usize, to: usize| {
+        if lengths.contains(&(prefix[to] - prefix[from] - 2)) {
+            members.get(&segments[from..to].join(", "))
+        } else {
+            None
+        }
+    };
     // Splits are counted from the right, to two: more than one is already ambiguous.
     let mut ways = vec![0usize; n + 1];
     ways[n] = 1;
     for i in (0..n).rev() {
-        for j in i + 1..=n.min(i + widest) {
-            if member(i, j).is_some() {
-                ways[i] = (ways[i] + ways[j]).min(2);
+        for &width in widths.iter().take_while(|&&w| i + w <= n) {
+            if member(i, i + width).is_some() {
+                ways[i] = (ways[i] + ways[i + width]).min(2);
             }
         }
     }
@@ -111,9 +129,12 @@ fn unique_split(members: &HashMap<String, String>, segments: &[&str]) -> Option<
     let mut out = Vec::new();
     let mut i = 0;
     while i < n {
-        let j = (i + 1..=n).find(|&end| member(i, end).is_some() && ways[end] > 0)?;
-        out.push(member(i, j)?.clone());
-        i = j;
+        let width = *widths
+            .iter()
+            .take_while(|&&w| i + w <= n)
+            .find(|&&w| member(i, i + w).is_some() && ways[i + w] > 0)?;
+        out.push(member(i, i + width)?.clone());
+        i += width;
     }
     Some(out)
 }

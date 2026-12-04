@@ -165,3 +165,36 @@ describe('an edited IfcPropertyEnumeratedValue stays enumerated', () => {
     expect(await calls(two, ['Status', 'Phase'])).toBe(await calls(two, ['Status']));
   });
 });
+
+describe('the limits of an enumerated edit (#12552 review)', () => {
+  const edited = async (members: string, value: string) => {
+    const { store, view } = await setup(FIXTURE.replace("(IFCLABEL('NEW'),IFCLABEL('EXISTING'),IFCLABEL('DEMOLISH'))", `(${members})`));
+    view.setProperty(8, 'Pset_WallCommon', 'Status', value, PropertyValueType.String);
+    return exportOf(store, view);
+  };
+  const keepsEnumeration = (out: string) => /IFCPROPERTYENUMERATEDVALUE\('Status'/.test(out) && !/IFCPROPERTYSINGLEVALUE\('Status'/.test(out);
+
+  it('splits a value of exactly 4096 characters and writes a longer one as a single value', async () => {
+    const at = 'x'.repeat(4096);
+    expect(keepsEnumeration(await edited(`IFCLABEL('${at}'),IFCLABEL('other')`, at))).toBe(true);
+    const over = 'x'.repeat(4097);
+    expect(keepsEnumeration(await edited(`IFCLABEL('${over}'),IFCLABEL('other')`, over))).toBe(false);
+  });
+
+  it('keeps a long allowed value of many short segments enumerated without trying every span', async () => {
+    const value = `${'x, '.repeat(1364)}x`; // 1365 segments, 4093 characters
+    const started = performance.now();
+    const out = await edited(`IFCLABEL('${value}'),IFCLABEL('other')`, value);
+    expect(keepsEnumeration(out)).toBe(true);
+    // Joining every span of 1365 segments is ~930k joins of thousands of characters; only the one span of a member's width and length is joined.
+    expect(performance.now() - started).toBeLessThan(3000);
+  });
+
+  it('keeps an edited date, time or duration enumerated: these wrappers hold strings too', async () => {
+    const out = await edited("IFCDATE('2026-12-04'),IFCDATE('2026-12-05')", '2026-12-05');
+    expect(out).toMatch(/IFCPROPERTYENUMERATEDVALUE\('Status',\$,\(IFCDATE\('2026-12-05'\)\),#\d+\);/);
+    expect(keepsEnumeration(await edited("IFCDURATION('P1D'),IFCDURATION('P2D')", 'P2D'))).toBe(true);
+    expect(keepsEnumeration(await edited("IFCTIME('08:00:00'),IFCDATETIME('2026-12-04T08:00:00')", '08:00:00'))).toBe(true);
+  });
+});
+

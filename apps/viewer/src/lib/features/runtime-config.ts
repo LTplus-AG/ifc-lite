@@ -228,7 +228,7 @@ const SEVERITIES = new Set(['critical', 'major', 'minor', 'info']);
 const isText = (value: unknown, max: number): value is string => typeof value === 'string' && value.trim() !== '' && value.length <= max;
 const isLength = (value: unknown, max: number): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= max;
 
-/** A `|` alternative `matchesSelector` (packages/clash/src/selectors.ts) reads as written: `*`, or a type name with optional leading `!` and trailing `*`, but not `!*`. */
+/** A `|` alternative as `matchesSelector` (packages/clash/src/selectors.ts) reads it; keep in step. `*`, or a type name with optional leading `!` and trailing `*`; not `!*`. */
 const SELECTOR_ALTERNATIVE = /^(?:\*|!?[A-Za-z][A-Za-z0-9_]*\*?)$/;
 /** Malformed syntax would not select what it says, so the rule would run on the wrong elements without an error. Empty alternatives are skipped, as the engine skips them. */
 const isSelector = (value: unknown): value is string => {

@@ -98,7 +98,7 @@ M5 (index, signing, IFC2x3, node graph) is outside this plan.
 
 | Item | Needed by |
 |---|---|
-| IFCX group question on procedural geometry | before a formal submission; the record schema does not wait on it ([ADR 0005](adr/0005-geometry-ops-emit-procedural-tier.md)), and a "yes" after W1.8 reopens its vectors |
+| IFCX group question on procedural geometry | before a formal submission; the record schema does not wait on it ([ADR 0005](adr/0005-geometry-ops-emit-procedural-tier.md)), and a "yes" after W1.8 reopens the W1.8 record schema and worked vectors |
 | Three ETIM MC classes picked by a third party; until then M1b uses three provisional classes, marked as such | before v1.0 is announced |
 | Legal review of the output grant | first published definitions, M1b |
 | Contact with ISO/TC 59/SC 13/WG 11 | before any submission |

@@ -178,6 +178,15 @@ describe('ModelBoundsTracker.updateFromMeshes', () => {
     assert.deepStrictEqual(tracker.get(), box([1, 1, 1], [1, 1, 1]));
   });
 
+  it('skips a mesh whose placed origin the scene cannot draw (#12668)', () => {
+    const tracker = new ModelBoundsTracker(makeSources());
+    tracker.updateFromMeshes([
+      makeMesh({ positions: new Float32Array([0, 0, 0, 1, 1, 1]) }),
+      makeMesh({ positions: new Float32Array([0, 0, 0]), origin: [1e39, 0, 0] }),
+    ]);
+    assert.deepStrictEqual(tracker.get(), box([0, 0, 0], [1, 1, 1]));
+  });
+
   it('accumulates across calls IN PLACE (same identity) and never shrinks (mutation target: reusing `this.bounds` instead of reseeding on every call)', () => {
     const tracker = new ModelBoundsTracker(makeSources());
     tracker.updateFromMeshes([makeMesh({ positions: new Float32Array([0, 0, 0, 1, 1, 1]) })]);

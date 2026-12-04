@@ -171,8 +171,9 @@ export function topologySafeBatchOrigin(
   routing: [number, number, number] | undefined = undefined,
   memo?: TopologyMemo,
 ): [number, number, number] | undefined {
-  const preserves = (origin: readonly [number, number, number]): boolean =>
-    memo ? memo.all(meshes, origin) : originPreservesTriangleTopology(meshes, origin);
+  // Every frame must also cross the finite f32 GPU boundary (#5010, #12668).
+  const preserves = (origin: readonly [number, number, number]): boolean => renderableCoordinates(origin)
+    && (memo ? memo.all(meshes, origin) : originPreservesTriangleTopology(meshes, origin));
   for (const requested of [inherited, shared, routing]) {
     if (requested && preserves(requested)) return requested;
   }
@@ -187,6 +188,6 @@ export function topologySafeBatchOrigin(
   // lattice. Its `BATCH_ORIGIN_STEP` snap only when the authored frame itself is unusable.
   const authored: [number, number, number] = meshes[0]?.origin ?? [0, 0, 0];
   const snapped: [number, number, number] = [snap(authored[0]), snap(authored[1]), snap(authored[2])];
-  for (const frame of [authored, snapped]) if (renderableCoordinates(frame) && preserves(frame)) return frame;
+  for (const frame of [authored, snapped]) if (preserves(frame)) return frame;
   return undefined;
 }

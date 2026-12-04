@@ -35,6 +35,8 @@
  * defensively here would change what both observers see.
  */
 
+import { renderableCoordinates } from './renderable-coordinates.js';
+
 /** World-space axis-aligned box, in the object shape `Renderer` exposes. */
 export interface ModelBoundsBox {
     min: { x: number; y: number; z: number };
@@ -137,6 +139,8 @@ export class ModelBoundsTracker {
             const o = mesh.origin;
             const delta = translationForModel?.(mesh.modelIndex ?? 0);
             const ox = (o?.[0] ?? 0) + (delta?.[0] ?? 0), oy = (o?.[1] ?? 0) + (delta?.[1] ?? 0), oz = (o?.[2] ?? 0) + (delta?.[2] ?? 0);
+            // The scene skips a mesh whose placed origin cannot cross the f32 GPU boundary (#12668).
+            if (!renderableCoordinates([ox, oy, oz])) continue;
             for (let i = 0; i < positions.length; i += 3) {
                 const x = positions[i] + ox;
                 const y = positions[i + 1] + oy;

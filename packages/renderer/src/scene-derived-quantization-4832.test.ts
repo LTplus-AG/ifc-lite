@@ -196,7 +196,7 @@ describe('derived batches stay depth-coincident with their base batches (#4832)'
       'provenance resolves through the placed source after a model translation');
   });
 
-  it('rejects an exhausted frame before upload and preserves the prior scene (#5010)', () => {
+  it('skips an exhausted frame before upload and preserves the prior scene (#5010, #12668)', () => {
     const scene = new Scene();
     const { device } = fakeDevice();
     const safe = triangle(1, [0, 0, 0]);
@@ -210,13 +210,30 @@ describe('derived batches stay depth-coincident with their base batches (#4832)'
     };
 
     const impossible = triangle(2, [Number.MAX_VALUE, 0, 0]);
-    assert.throws(() => scene.appendToBatches([impossible], device, fakePipeline), /topology-safe GPU frame/);
+    scene.appendToBatches([impossible], device, fakePipeline);
     assert.strictEqual(uploads, 0, 'the rejected append reaches no GPU allocation');
     assert.deepStrictEqual(scene.getBatchedMeshes(), [prior], 'the prior drawable stays published');
     assert.strictEqual(scene.getMeshDataPieces(2), undefined, 'the rejected owner was never published');
 
     scene.appendToBatches([triangle(3, [5, 0, 0], RED)], device, fakePipeline);
     assert.strictEqual(scene.getBatchedMeshes().length, 2, 'a later safe append still succeeds');
+  });
+
+  it('draws the rest of an append or streamed chunk when one mesh has no f32 frame (#12668)', () => {
+    for (const bad of [[Number.NaN, 0, 0], [Infinity, 0, 0], [1e39, 0, 0]] as Array<[number, number, number]>) {
+      const scene = new Scene();
+      const { device } = fakeDevice();
+      scene.appendToBatches([triangle(1, [0, 0, 0]), triangle(2, bad), triangle(3, [5, 0, 0], RED)], device, fakePipeline);
+      assert.strictEqual(scene.getMeshDataPieces(2), undefined, `origin ${bad[0]}: the unframeable mesh is never published`);
+      assert.ok(scene.getMeshDataPieces(1) && scene.getMeshDataPieces(3), `origin ${bad[0]}: its neighbours are`);
+
+      const streamed = new Scene();
+      streamed.queueMeshes([triangle(4, [0, 0, 0]), triangle(5, bad), triangle(6, [5, 0, 0], RED)]);
+      assert.doesNotThrow(() => streamed.flushPending(device, fakePipeline, Infinity));
+      assert.strictEqual(streamed.getMeshDataPieces(5), undefined);
+      assert.ok(streamed.getMeshDataPieces(4) && streamed.getMeshDataPieces(6), `origin ${bad[0]}: the chunk's other meshes reach the scene`);
+      assert.strictEqual(streamed.hasQueuedMeshes(), false);
+    }
   });
 
   it('uploads a wide mesh in its authored frame when recentering collapses a valid sliver (#6515)', () => {

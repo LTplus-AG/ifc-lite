@@ -1104,11 +1104,17 @@ export class Scene {
     // One verdict per (mesh, frame) for the whole append: the validation below
     // and bucket routing ask the same question about the same placed mesh.
     const topology = isStreaming && !this.ephemeralStreamingMode ? this.streamWork.streamTopology() : new TopologyMemo(); // ephemeral keeps no geometry alive
-    // Validate every input before cancelling appearance work, publishing a
-    // bucket, or touching GPU state. A single impossible f32 frame must leave
-    // an already-valid scene usable and allow the next safe append.
-    for (const meshData of meshDataArray) {
-      if (this.refusesBucketPath(meshData, topology)) throw new Error('Unable to resolve a topology-safe GPU frame for mesh geometry.');
+    // Judge every input before cancelling appearance work, publishing a
+    // bucket, or touching GPU state (#5010). A mesh no f32 frame holds (its
+    // placed origin is NaN, infinite or past f32 range) cannot be drawn at
+    // all. Skip it: throwing lost every other mesh of the append, and a
+    // streamed chunk whose queue had already advanced past it (#12668).
+    const refused = meshDataArray.filter((meshData) => this.refusesBucketPath(meshData, topology));
+    if (refused.length > 0) {
+      console.warn(`[Scene] ${refused.length} mesh(es) of entity #${refused[0].expressId}${refused.length > 1 ? ' and others' : ''} have no topology-safe f32 frame; skipped`);
+      const skipped = new Set(refused);
+      meshDataArray = meshDataArray.filter((meshData) => !skipped.has(meshData));
+      if (meshDataArray.length === 0) return;
     }
     if (this.appearanceController) for (const part of meshDataArray) this.appearanceController.cancelFor(part.expressId);
     // Cache max buffer size on first call

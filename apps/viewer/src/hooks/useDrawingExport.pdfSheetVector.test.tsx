@@ -1,0 +1,203 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * A Drawing Sheet PDF is vector: the drawing's lines and polygons are path
+ * operators at print-millimetre widths and the title block is real text, not
+ * one PNG over the page. Until now `createPdfArtifact` rasterized the sheet SVG
+ * at 300 dpi (#3080 recorded the trade-off); this file drives the real hook and
+ * reads the finished PDF's operators back.
+ *
+ * Read the raw PDF text rather than a mocked jsPDF: the claim is about what a
+ * reader of the file sees, and a spy on `addImage` can only prove a call did
+ * not happen.
+ */
+
+import '@/test/setup-dom.js';
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import * as jspdf from 'jspdf';
+import {
+  GraphicOverrideEngine,
+  PAPER_SIZE_REGISTRY,
+  FRAME_PRESETS,
+  TITLE_BLOCK_PRESETS,
+  DEFAULT_TITLE_BLOCK_FIELDS,
+  DEFAULT_SCALE_BAR,
+  DEFAULT_NORTH_ARROW,
+  calculateViewportBounds,
+  calculateOptimalScaleBarLength,
+  type Drawing2D,
+  type DrawingSheet,
+} from '@ifc-lite/drawing-2d';
+import { pdfPlainText } from '@/test/pdf-plain-text';
+import useDrawingExport, { type UseDrawingExportResult } from './useDrawingExport.js';
+
+const ROOM = 'Sală de ședințe – Etaj 2';
+// ă ș ț are outside WinAnsi and keep their base letter; the en dash is WinAnsi (0x96).
+const ROOM_PRINTED = 'Sala de sedinte \x96 Etaj 2';
+
+const TINY_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+
+function buildSheet(withLogo = false): DrawingSheet {
+  const paper = PAPER_SIZE_REGISTRY.A3_LANDSCAPE;
+  const frame = { style: 'professional' as const, ...FRAME_PRESETS.professional };
+  const titleBlock = {
+    ...TITLE_BLOCK_PRESETS.standard,
+    fields: DEFAULT_TITLE_BLOCK_FIELDS.map((f) => (f.id === 'drawing-title' ? { ...f, value: ROOM } : { ...f })),
+    logo: withLogo ? { source: TINY_PNG, widthMm: 12, heightMm: 12, position: 'top-left' as const } : null,
+  };
+  const scale = { name: '1:100', factor: 100, useCase: 'test' };
+  const viewportBounds = calculateViewportBounds(paper, frame, titleBlock);
+  return {
+    id: 'sheet-vector', name: 'Sheet 1:100', paper, frame, titleBlock,
+    scaleBar: { ...DEFAULT_SCALE_BAR, totalLengthM: calculateOptimalScaleBarLength(100, viewportBounds.width * 0.3) },
+    scale, northArrow: { ...DEFAULT_NORTH_ARROW }, viewportBounds, revisions: [],
+  };
+}
+
+/** One 4 m wall line and one 4 m x 0.3 m cut polygon. */
+function buildDrawing(): Drawing2D {
+  return {
+    config: { plane: { axis: 'y', position: 0, flipped: false }, projectionDepth: 10, includeHiddenLines: true, creaseAngle: 30, scale: 100 },
+    lines: [{ line: { start: { x: 0, y: 0 }, end: { x: 4, y: 0 } }, category: 'projection', visibility: 'visible', entityId: 1, ifcType: 'IfcWall', modelIndex: 0, depth: 0 }],
+    cutPolygons: [{
+      polygon: { outer: [{ x: 0, y: 1 }, { x: 4, y: 1 }, { x: 4, y: 1.3 }, { x: 0, y: 1.3 }], holes: [] },
+      ifcType: 'IfcWall', entityId: 2, modelIndex: 0, isCut: true,
+    }],
+    projectionPolygons: [],
+    bounds: { min: { x: 0, y: 0 }, max: { x: 4, y: 1.3 } },
+    stats: { cutLineCount: 0, projectionLineCount: 1, hiddenLineCount: 0, silhouetteLineCount: 0, polygonCount: 1, totalTriangles: 0, processingTimeMs: 0 },
+  };
+}
+
+function Harness({ sheet, onReady }: { sheet: DrawingSheet; onReady: (e: UseDrawingExportResult) => void }): null {
+  onReady(useDrawingExport({
+    drawing: buildDrawing(),
+    displayOptions: { showHiddenLines: true, scale: 100, showScanSection: false, scanSectionOpacity: 0, scanSectionIncludeInExport: false },
+    sectionPlane: { axis: 'front', position: 50, flipped: false },
+    activePresetId: null, entityColorMap: new Map(), overridesEnabled: false, overrideEngine: new GraphicOverrideEngine(),
+    measure2DResults: [], polygonArea2DResults: [], textAnnotations2D: [], cloudAnnotations2D: [],
+    sheetEnabled: true, activeSheet: sheet, dxfUnderlays: [], ifcDataStore: null, coordinateInfo: undefined,
+    scanSection: { points: [] }, isPinned: false, cachedSheetTransformRef: { current: null },
+  }));
+  return null;
+}
+
+/** The sheet PDF as raw text, exported through the real hook. */
+async function exportSheetPdf(sheet: DrawingSheet, capture?: { svg: string }): Promise<string> {
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  let root: Root | null = null;
+  let exporter: UseDrawingExportResult | null = null;
+  // svg2pdf's Node entry looks for its jsPDF dependency on the DOM window.
+  const pdfWindow = window as Window & { jspdf?: typeof jspdf };
+  const prior = pdfWindow.jspdf;
+  pdfWindow.jspdf = jspdf;
+  const parse = DOMParser.prototype.parseFromString;
+  DOMParser.prototype.parseFromString = function (this: DOMParser, text: string, type: DOMParserSupportedType) {
+    if (capture && type === 'image/svg+xml') capture.svg = text;
+    return parse.call(this, text, type);
+  };
+  try {
+    await act(async () => {
+      root = createRoot(container);
+      root.render(<Harness sheet={sheet} onReady={(e) => { exporter = e; }} />);
+    });
+    let raw = '';
+    await act(async () => {
+      const artifact = await exporter!.createPdfArtifact();
+      raw = pdfPlainText(new Uint8Array(await artifact.blob.arrayBuffer()));
+    });
+    return raw;
+  } finally {
+    DOMParser.prototype.parseFromString = parse;
+    pdfWindow.jspdf = prior;
+    if (root) await act(async () => { (root as Root).unmount(); });
+    container.remove();
+  }
+}
+
+/** The string operands of every Tj, escapes undone. */
+function shownText(raw: string): string[] {
+  return [...raw.matchAll(/\(((?:\\.|[^\\)])*)\) Tj/g)].map((m) => m[1].replace(/\\(.)/g, '$1'));
+}
+
+/**
+ * Every plain `x y m` / `x y l` / `S` stroke of the page, with the line width and
+ * the length it has ON PAPER: the `w` operand and the segment are multiplied by the
+ * product of the `cm` scales in force, then converted from points to millimetres.
+ * That is what a plotter prints, whatever matrices the writer nested the path in.
+ */
+function effectiveStrokes(raw: string): Array<{ widthMm: number; lengthMm: number }> {
+  const ptToMm = 25.4 / 72;
+  const out: Array<{ widthMm: number; lengthMm: number }> = [];
+  const stack: Array<{ scale: number; width: number }> = [];
+  let state = { scale: 1, width: 1 };
+  let from: [number, number] | null = null;
+  let to: [number, number] | null = null;
+  let segments = 0; // a plain line is one moveto and one lineto, not a polygon outline
+  for (const line of raw.split('\n')) {
+    const op = line.trim();
+    if (op === 'q') stack.push({ ...state });
+    else if (op === 'Q') state = stack.pop() ?? state;
+    else if (/ cm$/.test(op)) state = { ...state, scale: state.scale * Math.hypot(...op.split(' ').slice(0, 2).map(Number)) };
+    else if (/ w$/.test(op)) state = { ...state, width: Number(op.split(' ')[0]) };
+    else if (/ m$/.test(op)) { const [x, y] = op.split(' ').map(Number); from = [x, y]; to = null; segments = 0; }
+    else if (/ l$/.test(op)) { const [x, y] = op.split(' ').map(Number); to = [x, y]; segments++; }
+    else if (op === 'h') segments = 99;
+    else if (op === 'S' && from && to && segments === 1) {
+      out.push({ widthMm: state.width * state.scale * ptToMm, lengthMm: Math.hypot(to[0] - from[0], to[1] - from[1]) * state.scale * ptToMm });
+    }
+  }
+  return out;
+}
+
+describe('Drawing Sheet PDF is vector, not a raster', () => {
+  it('embeds no image and draws the drawing as path operators', async () => {
+    const raw = await exportSheetPdf(buildSheet());
+    assert.ok(!/\/Subtype\s*\/Image/.test(raw), 'no image XObject: a raster sheet would be exactly one');
+    // A stroked line is `x y m x y l S`; the cut polygon is a closed, filled path.
+    assert.ok(/[\d.]+ [\d.]+ m\s+[\d.]+ [\d.]+ l\s+S/.test(raw), 'a stroked line segment');
+    assert.ok(/\bh\b/.test(raw) && /\b(f|B|f\*|B\*)\b\s/.test(raw), 'a closed, filled polygon path');
+  });
+
+  it('prints strokes in print millimetres: the stated width, and a 4 m line 40 mm long at 1:100', async () => {
+    const capture = { svg: '' };
+    const raw = await exportSheetPdf(buildSheet(), capture);
+    // The sheet SVG's user unit is the paper millimetre; whatever line weight
+    // it states for the projection line (the sheet scales nominal weights) is
+    // what the PDF must print, so this does not pin a weight factor.
+    const stated = capture.svg.match(/<line [^>]*stroke-width="([\d.]+)"/);
+    assert.ok(stated, 'the sheet SVG has a stroked line');
+    const strokes = effectiveStrokes(raw);
+    assert.ok(strokes.some((s) => Math.abs(s.widthMm - Number(stated[1])) < 1e-6),
+      `a ${stated[1]} mm stroke, got ${[...new Set(strokes.map((s) => s.widthMm.toFixed(4)))].join(', ')}`);
+    assert.ok(strokes.some((s) => Math.abs(s.lengthMm - 40) < 0.01),
+      `a 40 mm line (4 m at 1:100), got ${[...new Set(strokes.map((s) => s.lengthMm.toFixed(2)))].join(', ')}`);
+  });
+
+  it('prints the title block as real text, with Romanian letters kept readable (#11449)', async () => {
+    const raw = await exportSheetPdf(buildSheet());
+    assert.ok(shownText(raw).includes(ROOM_PRINTED), `a Tj of the title block field, got ${JSON.stringify(shownText(raw).slice(0, 12))}`);
+    assert.ok(!raw.includes('\u0000'), 'no NUL-interleaved (two-byte) text');
+  });
+
+  it('keeps a logo as the one embedded image while everything else stays vector', async () => {
+    const raw = await exportSheetPdf(buildSheet(true));
+    assert.equal((raw.match(/\/Subtype\s*\/Image/g) ?? []).length, 1, 'only the logo is an image');
+    assert.ok(/[\d.]+ [\d.]+ m\s+[\d.]+ [\d.]+ l\s+S/.test(raw), 'the drawing is still stroked as paths');
+  });
+
+  it('keeps the page the sheet\'s own paper size', async () => {
+    const sheet = buildSheet();
+    const raw = await exportSheetPdf(sheet);
+    const box = raw.match(/\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\]/);
+    assert.ok(box, 'a MediaBox');
+    assert.ok(Math.abs(Number(box[1]) * 25.4 / 72 - sheet.paper.widthMm) < 0.1);
+    assert.ok(Math.abs(Number(box[2]) * 25.4 / 72 - sheet.paper.heightMm) < 0.1);
+  });
+});

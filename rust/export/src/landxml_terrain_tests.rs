@@ -226,42 +226,144 @@ fn refuses_missing_or_ambiguous_georeferencing() {
     assert!(refusal(&shifted, &[18]).contains("non-identity WorldCoordinateSystem"));
 }
 
-#[test]
-fn refuses_terrains_in_different_coordinate_systems() {
-    let model = Model {
-        extra: "#50=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#3,$);\n\
-#51=IFCPROJECTEDCRS('EPSG:3008','SWEREF99 13 30',$,$,$,$,#21);\n#52=IFCMAPCONVERSION(#50,#51,0.,0.,0.,1.,0.,1.);\n\
+/// DEFAULT's IfcProjectedCRS #12, all seven attributes.
+const AUTHORED_CRS: &str = "'EPSG:3006','SWEREF99 TM','SWEREF99','EPSG:5613','Transverse Mercator','TM',#21";
+
+/// DEFAULT with #18's CRS replaced by `first`, plus a second terrain #55
+/// authored in its own context whose IfcProjectedCRS #51 is `second`, and
+/// `extra` entities.
+fn two_terrains(first: &str, second: &str, extra: &str) -> String {
+    let terrain = format!("#50=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#3,$);\n\
+#51=IFCPROJECTEDCRS({second});\n#52=IFCMAPCONVERSION(#50,#51,0.,0.,0.,1.,0.,1.);\n\
 #53=IFCSHAPEREPRESENTATION(#50,'Body','Tessellation',(#15));\n#54=IFCPRODUCTDEFINITIONSHAPE($,$,(#53));\n\
-#55=IFCGEOGRAPHICELEMENT('0Terrain00000000000003',$,'Other',$,$,#9,#54,$,.TERRAIN.);\n",
-        ..DEFAULT
-    };
-    assert!(refusal(&model, &[18, 55]).contains("one coordinate system"));
+#55=IFCGEOGRAPHICELEMENT('0Terrain00000000000003',$,'Other',$,$,#9,#54,$,.TERRAIN.);\n{extra}");
+    // DEFAULT's own (empty) `extra` slot sits before ENDSEC.
+    DEFAULT.step().replace(AUTHORED_CRS, first).replace("ENDSEC;\nEND-ISO", &format!("{terrain}ENDSEC;\nEND-ISO"))
 }
 
-/// Two IfcProjectedCRS with the same Name and datums are one coordinate
-/// system whatever else they state, as on main, and `epsgCode` follows the
-/// Name alone (#12200: the CRS resolver is CityJSON's, not LandXML's).
+fn refusal_in_both_orders(step: &str) -> [String; 2] {
+    [[18, 55], [55, 18]].map(|order| {
+        let error = try_export_landxml_terrain(step.as_bytes(), &order, &options()).expect_err("export must refuse").to_string();
+        assert!(error.starts_with("TERRAIN_REFUSED: ") && error.contains("one LandXML file carries one coordinate system"), "{error}");
+        assert!(error.contains("#18") && error.contains("#55"), "names both terrains: {error}");
+        error
+    })
+}
+
+/// The same Name in another UTM zone is another coordinate system: merging
+/// the two would place one terrain a zone away (deferred from #12200).
 #[test]
-fn same_name_and_datums_are_one_coordinate_system_whatever_else_they_state() {
-    let with_crs = |crs: &str| format!("#50=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#3,$);\n\
-#51=IFCPROJECTEDCRS({crs},#21);\n#52=IFCMAPCONVERSION(#50,#51,0.,0.,0.,1.,0.,1.);\n\
-#53=IFCSHAPEREPRESENTATION(#50,'Body','Tessellation',(#15));\n#54=IFCPRODUCTDEFINITIONSHAPE($,$,(#53));\n\
-#55=IFCGEOGRAPHICELEMENT('0Terrain00000000000003',$,'Other',$,$,#9,#54,$,.TERRAIN.);\n");
-    // DEFAULT's terrain #18 is in Name 'EPSG:3006' with the same datums.
-    for crs in [
-        "'EPSG:3006','another description','SWEREF99','EPSG:5613',$,$",
-        "'EPSG:3006','SWEREF99 TM','SWEREF99','EPSG:5613','EPSG','3008'",
-        "'EPSG:3006','EPSG:3006+5613','SWEREF99','EPSG:5613',$,$",
+fn refuses_terrains_whose_crs_differs_only_in_map_zone() {
+    let zone = |zone: &str| format!("'WGS 84 / UTM','UTM','WGS84','EGM2008','UTM','{zone}',#21");
+    let step = two_terrains(&zone("32N"), &zone("33N"), "");
+    let [forward, backward] = refusal_in_both_orders(&step);
+    assert!(forward.contains("IfcProjectedCRS.MapZone is '32N' on #18 and '33N' on #55"), "{forward}");
+    assert!(backward.contains("IfcProjectedCRS.MapZone is '33N' on #55 and '32N' on #18"), "{backward}");
+}
+
+/// A compound CRS stated in Description with another height code is another
+/// vertical reference, even with the same Name and datums (deferred from #12200).
+#[test]
+fn refuses_compound_crs_that_differ_only_in_the_height_code() {
+    let compound = |code: &str| format!("'CH1903+ / LV95','{code}','CH1903+','LN02',$,$,#21");
+    let step = two_terrains(&compound("EPSG:2056+5728"), &compound("EPSG:2056+5703"), "");
+    let [forward, _] = refusal_in_both_orders(&step);
+    assert!(forward.contains("IfcProjectedCRS.Description is 'EPSG:2056+5728' on #18 and 'EPSG:2056+5703' on #55"), "{forward}");
+    // The other compound spellings are read too.
+    for (first, second) in [
+        ("EPSG:2056+EPSG:5728", "EPSG:2056+EPSG:5703"),
+        ("urn:ogc:def:crs,crs:EPSG::2056,crs:EPSG::5728", "urn:ogc:def:crs,crs:EPSG::2056,crs:EPSG::5703"),
+        ("urn:ogc:def:crs,crs:EPSG:9.9.1:2056,crs:EPSG:9.9.1:5728", "EPSG:2056+5703"),
     ] {
-        // DEFAULT's own (empty) `extra` slot sits before ENDSEC.
-        let step = DEFAULT.step().replace("ENDSEC;\nEND-ISO", &format!("{}ENDSEC;\nEND-ISO", with_crs(crs)));
+        refusal_in_both_orders(&two_terrains(&compound(first), &compound(second), ""));
+    }
+    // Spelled differently, the same compound is one CRS.
+    for second in ["epsg: 2056 + 5728", "EPSG:2056+EPSG:5728", "urn:ogc:def:crs,crs:EPSG::2056,crs:EPSG::5728"] {
+        let same = two_terrains(&compound("EPSG:2056+5728"), &compound(second), "");
+        assert_eq!(try_export_landxml_terrain(same.as_bytes(), &[18, 55], &options()).unwrap_or_else(|reason| panic!("{second}: {reason}")).surfaces.len(), 2);
+    }
+}
+
+/// Agreement through a Description is not transitive: with no compound on
+/// one terrain and two different compounds on the others, every pair is
+/// compared, so the order of the selection does not matter (CodeRabbit).
+#[test]
+fn refuses_differing_compounds_whichever_terrain_comes_first() {
+    let described = |description: &str| format!("'EPSG:3006',{description},'SWEREF99','EPSG:5613','Transverse Mercator','TM',#21");
+    let third = format!("#60=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#3,$);\n\
+#61=IFCPROJECTEDCRS({});\n#62=IFCMAPCONVERSION(#60,#61,0.,0.,0.,1.,0.,1.);\n\
+#63=IFCSHAPEREPRESENTATION(#60,'Body','Tessellation',(#15));\n#64=IFCPRODUCTDEFINITIONSHAPE($,$,(#63));\n\
+#65=IFCGEOGRAPHICELEMENT('0Terrain00000000000004',$,'Third',$,$,#9,#64,$,.TERRAIN.);\n", described("'EPSG:3006+5703'"));
+    let step = two_terrains(&described("$"), &described("'EPSG:3006+5613'"), &third);
+    for order in [[18, 55, 65], [18, 65, 55], [55, 18, 65], [55, 65, 18], [65, 18, 55], [65, 55, 18]] {
+        let error = try_export_landxml_terrain(step.as_bytes(), &order, &options()).expect_err("differing compounds refuse").to_string();
+        assert!(error.contains("IfcProjectedCRS.Description") && error.contains("#55") && error.contains("#65"), "{order:?}: {error}");
+    }
+}
+
+/// Description is free text: a remark, a blank, or a compound stated on one
+/// side only is not a different coordinate system.
+#[test]
+fn a_description_that_states_no_conflicting_compound_merges() {
+    let described = |description: &str| format!("'EPSG:3006',{description},'SWEREF99','EPSG:5613','Transverse Mercator','TM',#21");
+    for (first, second) in [
+        ("'SWEREF99 TM'", "'another description'"),
+        ("'SWEREF99 TM'", "$"),
+        ("'EPSG:3006+5613'", "'SWEREF99 TM'"),
+        ("'EPSG:3006+5613'", "$"),
+    ] {
+        let step = two_terrains(&described(first), &described(second), "");
         for order in [[18, 55], [55, 18]] {
-            let written = try_export_landxml_terrain(step.as_bytes(), &order, &options()).unwrap_or_else(|reason| panic!("{crs} {order:?}: {reason}"));
-            let document = read_back(&written);
-            assert_eq!(document.surfaces.len(), 2, "{crs}");
-            assert_eq!(document.coordinate_system.expect("CRS written").epsg_code.as_deref(), Some("3006"), "{crs} {order:?}");
+            let written = try_export_landxml_terrain(step.as_bytes(), &order, &options()).unwrap_or_else(|reason| panic!("{first} / {second} {order:?}: {reason}"));
+            assert_eq!(read_back(&written).surfaces.len(), 2);
         }
     }
+}
+
+/// Every attribute of the declaration takes part, each named in the refusal.
+#[test]
+fn refuses_terrains_whose_crs_declarations_differ_in_any_attribute() {
+    for (second, extra, expected) in [
+        ("'EPSG:3008','SWEREF99 TM','SWEREF99','EPSG:5613','Transverse Mercator','TM',#21", "", "IfcProjectedCRS.Name is 'EPSG:3006' on #18 and 'EPSG:3008' on #55"),
+        ("'EPSG:3006','SWEREF99 TM','ETRS89','EPSG:5613','Transverse Mercator','TM',#21", "", "IfcProjectedCRS.GeodeticDatum is 'SWEREF99' on #18 and 'ETRS89' on #55"),
+        ("'EPSG:3006','SWEREF99 TM','SWEREF99',$,'Transverse Mercator','TM',#21", "", "IfcProjectedCRS.VerticalDatum is 'EPSG:5613' on #18 and unset on #55"),
+        ("'EPSG:3006','SWEREF99 TM','SWEREF99','EPSG:5613','EPSG','TM',#21", "", "IfcProjectedCRS.MapProjection is 'Transverse Mercator' on #18 and 'EPSG' on #55"),
+        ("'EPSG:3006','SWEREF99 TM','SWEREF99','EPSG:5613','Transverse Mercator','3008',#21", "", "IfcProjectedCRS.MapZone is 'TM' on #18 and '3008' on #55"),
+        ("'EPSG:3006','SWEREF99 TM','SWEREF99','EPSG:5613','Transverse Mercator','TM',#22", "", "IfcProjectedCRS.MapUnit is 1 m on #18 and 0.3048 m on #55"),
+        (AUTHORED_CRS, "#56=IFCWELLKNOWNTEXT('PROJCRS[\"SWEREF99 TM\"]',#51);\n", "IfcWellKnownText.WellKnownText is unset on #18 and set on #55"),
+        (AUTHORED_CRS, "#56=IFCWELLKNOWNTEXT('PROJCRS[\"SWEREF99 TM\"]',#51);\n#57=IFCWELLKNOWNTEXT('PROJCRS[\"other\"]',#12);\n", "the IfcWellKnownText.WellKnownText of the target CRS differs between #18 and #55"),
+    ] {
+        let [forward, _] = refusal_in_both_orders(&two_terrains(AUTHORED_CRS, second, extra));
+        assert!(forward.contains(expected), "{second}: {forward}");
+    }
+}
+
+/// Two IfcProjectedCRS entities declaring the same CRS attribute for attribute
+/// are one coordinate system, merged in either order, and `epsgCode` still
+/// follows the Name alone (#12200: the CRS resolver is CityJSON's).
+#[test]
+fn identical_crs_declarations_merge_into_one_file() {
+    let wkt = "#56=IFCWELLKNOWNTEXT('PROJCRS[\"SWEREF99 TM\"]',#12);\n#57=IFCWELLKNOWNTEXT('PROJCRS[\"SWEREF99 TM\"]',#51);\n";
+    for extra in ["", wkt] {
+        let step = two_terrains(AUTHORED_CRS, AUTHORED_CRS, extra);
+        for order in [[18, 55], [55, 18]] {
+            let written = try_export_landxml_terrain(step.as_bytes(), &order, &options()).unwrap_or_else(|reason| panic!("{order:?}: {reason}"));
+            let document = read_back(&written);
+            assert_eq!(document.surfaces.len(), 2);
+            assert_eq!(document.coordinate_system.expect("CRS written").epsg_code.as_deref(), Some("3006"), "{order:?}");
+        }
+    }
+}
+
+/// The map conversions are not part of the coordinate system: each terrain's
+/// own is applied before writing, so one CRS with two conversions merges.
+#[test]
+fn one_crs_with_different_map_conversions_merges() {
+    let step = two_terrains(AUTHORED_CRS, AUTHORED_CRS, "")
+        .replace("#52=IFCMAPCONVERSION(#50,#51,0.,0.,0.,1.,0.,1.)", "#52=IFCMAPCONVERSION(#50,#51,500100.,6400200.,100.,1.,0.,1.)");
+    let document = read_back(&try_export_landxml_terrain(step.as_bytes(), &[18, 55], &options()).expect("one CRS merges"));
+    // Vertex 1 is local (0, 0, 0): #18 at its conversion's origin, #55 at its own.
+    assert_eq!((tin(&document, 0).0[0], tin(&document, 1).0[0]), ([6_400_000.0, 500_000.0, 100.0], [6_400_200.0, 500_100.0, 100.0]));
 }
 
 /// #7604 / #12200: a non-EPSG CRS name, its datums and its map conversion are

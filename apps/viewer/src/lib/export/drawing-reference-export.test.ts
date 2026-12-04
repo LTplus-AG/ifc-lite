@@ -103,9 +103,10 @@ describe('section reference export composition (#6615)', () => {
   });
 
   it('emits mapped DXF landmarks once with the final coordinate transform', () => {
-    const drawing = { lines:[],cutPolygons:[] } as unknown as Drawing2D;
+    // A plan: `exportToDXF` negates drawing Y itself (#12563), so the final transform keeps Y.
+    const drawing = { config:{plane:{axis:'y',position:0,flipped:false}},lines:[],cutPolygons:[] } as unknown as Drawing2D;
     const dxf = parseDxf(exportToDXF(drawing, { underlays:mappedDxfUnderlayOptions(vectors),
-      coordinateTransform:p=>({x:p.x+100,y:-p.y}) }));
+      coordinateTransform:p=>({x:p.x+100,y:p.y}) }));
     const path = dxf.entities.find(entity=>entity.kind==='polyline');
     assert.ok(path?.kind==='polyline');
     assert.deepEqual(path.vertices.map(({x,y})=>({x,y})),[{x:102,y:-3},{x:106,y:-7}]);
@@ -146,7 +147,7 @@ describe('section reference export composition (#6615)', () => {
     const mapped = dxfUnderlayToDrawing(source,{x:0,y:0},false,p=>({x:p.x*3,y:p.y*3}),true);
     assert.equal(mapped.texts.length,1);
     assert.ok(Math.abs(mapped.texts[0].height-1.2)<1e-9);
-    const drawing = {lines:[],cutPolygons:[]} as unknown as Drawing2D;
+    const drawing = {config:{plane:{axis:'z',position:0,flipped:false}},lines:[],cutPolygons:[]} as unknown as Drawing2D;
     for (const axis of ['front','side'] as const) {
       const exported = parseDxf(exportToDXF(drawing,{underlays:mappedDxfUnderlayOptions([mapped],axis)}));
       const texts = exported.entities.filter(entity=>entity.kind==='text');
@@ -160,7 +161,7 @@ describe('section reference export composition (#6615)', () => {
   });
 
   it('stacks multiline DXF text along the same screen direction in Front and Side', () => {
-    const drawing = { lines:[],cutPolygons:[] } as unknown as Drawing2D;
+    const drawing = { config:{plane:{axis:'z',position:0,flipped:false}},lines:[],cutPolygons:[] } as unknown as Drawing2D;
     const multiline = [{ ...vectors[0], texts:[{...vectors[0].texts[0],text:'Upper\nLower'}] }];
     for (const axis of ['front','side'] as const) {
       const dxf = parseDxf(exportToDXF(drawing,{underlays:mappedDxfUnderlayOptions(multiline,axis)}));

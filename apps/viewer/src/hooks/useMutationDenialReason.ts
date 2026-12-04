@@ -3,8 +3,12 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useSyncExternalStore } from 'react';
+import { subscribeWorkflowModelReads } from '@/lib/flow/run-session';
 import { useViewerStore } from '@/store';
-import { dataMutationPermission, dataMutationPermissionForModels, mutationPermission, mutationPermissionForModels, isLayerPublishing, subscribeLayerPublish, type MutationDenialReason } from '@/store/mutation-permission';
+import {
+  dataMutationPermission, dataMutationPermissionForModels, mutationPermission, mutationPermissionForModels,
+  isLayerPublishing, subscribeLayerPublish, transientMutationDenialReason, type MutationDenialReason,
+} from '@/store/mutation-permission';
 
 const POLICY = {
   model: [mutationPermission, mutationPermissionForModels],
@@ -21,4 +25,17 @@ export function useMutationDenialReason(modelId?: string | readonly string[], sc
     const permission = typeof modelId === 'string' || modelId === undefined ? one(state, modelId) : many(state, modelId);
     return permission.allowed ? null : permission.reason;
   });
+}
+
+function subscribeTransientMutationDenial(listener: () => void): () => void {
+  const stopWorkflow = subscribeWorkflowModelReads(listener);
+  const stopPublish = subscribeLayerPublish(listener);
+  return () => {
+    stopWorkflow();
+    stopPublish();
+  };
+}
+
+export function useTransientMutationDenialReason() {
+  return useSyncExternalStore(subscribeTransientMutationDenial, transientMutationDenialReason, transientMutationDenialReason);
 }

@@ -8,7 +8,7 @@ import { useViewerStore } from '@/store';
 import { operation, emptySchema, pointSchema, type OperationContext } from './contract';
 import { assertToolActive } from '../cancellation';
 import { isFeatureEnabled } from '@/lib/features';
-import { mutationPermission } from '@/store/mutation-permission';
+import { mutationPermission, transientMutationDenialReason } from '@/store/mutation-permission';
 import { disabled, invalidInput, stale, unavailable } from './refusals';
 import { mutationRefusal } from './mutation-refusal';
 
@@ -43,7 +43,10 @@ export const placementOperations = [
     const s = useViewerStore.getState(), preview = s.modelPlacement.preview;
     if ((i.action === 'apply' || i.action === 'cancel') && (!preview || !preview.modelIds.includes(c.model.id))) throw invalidInput('wrong-target', 'The current preview does not belong to this model.');
     if (i.action === 'undo' || i.action === 'redo' || i.action === 'reset') refuseForeignPreview(c);
-    if (i.action === 'undo' || i.action === 'redo') { const command = s.modelPlacement[i.action].at(-1);
+    if (i.action === 'undo' || i.action === 'redo') {
+      const denial = transientMutationDenialReason();
+      if (denial) throw mutationRefusal(denial, undefined);
+      const command = s.modelPlacement[i.action].at(-1);
       // With no command, native replay only drops this model's own preview; with neither there is nothing to do.
       if (!command && !preview) throw unavailable(`Nothing to ${i.action} in native placement history.`);
       if (command && !command.before.has(c.model.id)) throw invalidInput('wrong-target', 'The latest native placement command belongs to another model.'); }

@@ -28,6 +28,13 @@ describe('clash rules a host defines', () => {
     assert.deepEqual(parseViewerRuntimeConfig(config({ name: 'M', rules: [empty] })).clash?.rules[0]?.a.slots, []);
   });
 
+  it('accepts every selector form the clash engine reads, as given', () => {
+    for (const selector of ['*', 'IfcWall', 'IfcPipe*', '!IfcSpace', 'IfcWall | IfcSlab', '!IfcWall|!IfcSlab', 'IfcFlow*|!IfcFlowTerminal']) {
+      const side = { slots: ['x'], selector };
+      assert.equal(parseViewerRuntimeConfig(config({ name: 'M', rules: [{ ...rule, a: side }] })).clash?.rules[0]?.a.selector, selector);
+    }
+  });
+
   it('keeps a side\'s slots sorted and once each', () => {
     const twice = { ...rule, a: { slots: ['slot-str', 'slot-arc', 'slot-str'], selector: '*' } };
     assert.deepEqual(parseViewerRuntimeConfig(config({ name: 'M', rules: [twice] })).clash?.rules[0]?.a.slots, ['slot-arc', 'slot-str']);
@@ -50,6 +57,8 @@ describe('clash rules a host defines', () => {
     refused(config({ name: 'M', rules: [{ ...rule, b: undefined }] }), 'clash.rules[0].b');
     refused(config({ name: 'M', rules: [{ ...rule, a: { slots: ['x\u0000'], selector: '*' } }] }), 'clash.rules[0].a');
     refused(config({ name: 'M', rules: [{ ...rule, a: { slots: ['x'], selector: ' ' } }] }), 'clash.rules[0].a');
+    for (const selector of ['IfcWall(', 'IfcWall|', 'Ifc Wall', '!', 'IfcWall|!*Slab'])
+      refused(config({ name: 'M', rules: [{ ...rule, a: { slots: ['x'], selector } }] }), 'clash.rules[0].a');
     refused(config({ name: 'M', rules: Array.from({ length: MAX_HOST_CLASH_RULES + 1 }, (_, i) => ({ ...rule, id: `r${i}` })) }), 'clash');
   });
 });

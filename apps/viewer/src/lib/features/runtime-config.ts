@@ -228,8 +228,14 @@ const SEVERITIES = new Set(['critical', 'major', 'minor', 'info']);
 const isText = (value: unknown, max: number): value is string => typeof value === 'string' && value.trim() !== '' && value.length <= max;
 const isLength = (value: unknown, max: number): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= max;
 
+/** One `|` alternative of an IFC type selector as `matchesSelector` reads it: `*`, or `!`, a type name and a trailing `*`, each optional. */
+const SELECTOR_ALTERNATIVE = /^!?(?:[A-Za-z][A-Za-z0-9_]*\*?|\*)$/;
+/** Anything else would match nothing, silently, so a rule naming it would run empty. */
+const isSelector = (value: unknown): value is string =>
+  isText(value, 200) && value.split('|').every((alternative) => SELECTOR_ALTERNATIVE.test(alternative.trim()));
+
 function parseClashSide(value: unknown, where: string): HostClashSide {
-  if (!isRecord(value) || !Array.isArray(value.slots) || value.slots.length > MAX_FEDERATION_SLOTS || !isText(value.selector, 200)) invalid(where);
+  if (!isRecord(value) || !Array.isArray(value.slots) || value.slots.length > MAX_FEDERATION_SLOTS || !isSelector(value.selector)) invalid(where);
   // By index, so a hole in a sparse array is refused rather than skipped.
   const slots: string[] = [];
   for (let i = 0; i < value.slots.length; i++) {

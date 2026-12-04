@@ -44,7 +44,7 @@ import { join } from 'node:path';
 import { parseArgs, promisify } from 'node:util';
 
 import { GhCache, pool } from './lib/gh-cache.mjs';
-import { MINUTE, compare, excludeForeign, mergifyEpisodes, parseDecisionDetail, summarize } from './lib/shadow-compare.mjs';
+import { MINUTE, candidateQueries, compare, excludeForeign, mergifyEpisodes, parseDecisionDetail, summarize } from './lib/shadow-compare.mjs';
 
 const { values: args } = parseArgs({
   options: {
@@ -130,13 +130,8 @@ async function d1Rows(db, file) {
 // ---------------------------------------------------------------------------
 
 const labels = args.labels.split(',').filter(Boolean);
-const day = (t) => iso(t).slice(0, 10);
 const numbers = new Set();
-for (const l of labels) {
-  for (const n of await search(`repo:${args.repo} is:pr label:${l} updated:>=${day(from)}`)) numbers.add(n);
-  for (const n of await search(`repo:${args.repo} is:pr is:open label:${l}`)) numbers.add(n);
-}
-for (const n of await search(`repo:${args.repo} is:pr is:merged merged:${day(from)}..${day(to)}`)) numbers.add(n);
+for (const q of candidateQueries({ repo: args.repo, labels, from, to })) for (const n of await search(q)) numbers.add(n);
 log(`shadow-compare: ${args.repo} ${iso(from)} .. ${iso(to)}; ${numbers.size} candidate PRs`);
 
 const prs = new Map();
@@ -182,13 +177,15 @@ if (args['prod-d1'] || args['prod-d1-json']) {
     const foreign = await d1Rows(args['foreign-d1'], args['foreign-d1-json']);
     const r = excludeForeign(checks, foreign);
     kept = r.kept;
-    source += `, minus ${r.dropped} posted by the foreign Worker`;
+    source += `, minus ${r.dropped} posted by the foreign Worker (typical post lag ${Math.round(r.typicalLagMs / 1000)} s)`;
   }
   for (const d of kept) push(bot, d);
 }
 log(`queue-bot source: ${source}; gh calls ${gh.calls}`);
 
-const rows = compare({ episodes, bot, prs, from, to, toleranceMs });
+// Open/labelled are read now: the end snapshot is only valid for a window that ends now.
+const snapshot = to >= Date.now() - 15 * MINUTE;
+const rows = compare({ episodes, bot, prs, from, to, toleranceMs, snapshot });
 const summary = summarize(rows, splits);
 
 const pad = (s, n) => String(s).padEnd(n);
@@ -207,7 +204,8 @@ for (const c of summary.cohorts) {
   const parts = Object.entries(c.count).map(([k, v]) => `${k} ${v.match}/${v.match + v.mismatch + v['shadow-blind']} match${v['shadow-blind'] ? `, ${v['shadow-blind']} shadow-blind` : ''}`);
   lines.push(`${label}: ${parts.join('; ') || 'no events'}; mismatches ${c.mismatches}`);
 }
-lines.push(`snapshot at ${iso(to)}: ${summary.snapshot.total} open labelled PRs, mismatches ${summary.snapshot.mismatches}, shadow-blind ${summary.snapshot.blind}`);
+if (!snapshot) lines.push('snapshot: skipped (--to is in the past; PR labels are read as of now)');
+else lines.push(`snapshot at ${iso(to)}: ${summary.snapshot.total} open labelled PRs, mismatches ${summary.snapshot.mismatches}, shadow-blind ${summary.snapshot.blind}`);
 const total = summary.cohorts.reduce((s, c) => s + c.mismatches, 0) + summary.snapshot.mismatches;
 lines.push(`TOTAL MISMATCHES: ${total}`);
 process.stdout.write(`${lines.join('\n')}\n`);

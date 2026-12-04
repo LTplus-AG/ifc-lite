@@ -85,18 +85,59 @@ export function mergifyEpisodes(pr, comments) {
 
 /**
  * Drops check runs that a second Worker posted (same App, same check name).
- * `foreign` are that Worker's D1 queueCheck rows `{ pr, at, title }`; a check
- * run with the same PR and title that started within `maxLagMs` after the
- * row's tick start is that Worker's post. Each row claims one check run.
+ * `foreign` are that Worker's D1 queueCheck rows `{ pr, at, title }` (`at` =
+ * its tick start). A check run with the same PR and title that started
+ * 0..`maxLagMs` after the row is a candidate for that row.
+ *
+ * Both Workers can post the same title for one PR minutes apart, so a row can
+ * have more than one candidate, and the earliest is not necessarily its own.
+ * The foreign Worker posts a fixed time after its tick start (about 30 s:
+ * world read, then apply), so each row claims the candidate whose lag is
+ * closest to that Worker's typical lag: the median lag of the rows that have
+ * exactly one candidate, else `expectedLagMs`. Pairs are assigned one to one,
+ * closest first, with ties broken by check time then row time, so the result
+ * does not depend on input order.
  */
-export function excludeForeign(checks, foreign, maxLagMs = 3 * MINUTE) {
-  const pool = [...checks].sort((a, b) => a.at - b.at);
-  const taken = new Set();
-  for (const f of [...foreign].sort((a, b) => a.at - b.at)) {
-    const i = pool.findIndex((c, j) => !taken.has(j) && c.pr === f.pr && c.title === f.title && c.at >= f.at && c.at - f.at <= maxLagMs);
-    if (i >= 0) taken.add(i);
+export function excludeForeign(checks, foreign, { maxLagMs = 3 * MINUTE, expectedLagMs = 30_000 } = {}) {
+  const pool = [...checks].sort((a, b) => a.at - b.at || String(a.title).localeCompare(String(b.title)));
+  const rows = [...foreign].sort((a, b) => a.at - b.at || a.pr - b.pr);
+  const pairs = [];
+  const perRow = new Map();
+  rows.forEach((f, r) => {
+    pool.forEach((c, j) => {
+      const lag = c.at - f.at;
+      if (c.pr === f.pr && c.title === f.title && lag >= 0 && lag <= maxLagMs) {
+        pairs.push({ r, j, lag });
+        perRow.set(r, (perRow.get(r) ?? 0) + 1);
+      }
+    });
+  });
+  const unique = pairs.filter((p) => perRow.get(p.r) === 1).map((p) => p.lag).sort((a, b) => a - b);
+  const typical = unique.length ? unique[Math.floor((unique.length - 1) / 2)] : expectedLagMs;
+  pairs.sort((a, b) => Math.abs(a.lag - typical) - Math.abs(b.lag - typical) || a.j - b.j || a.r - b.r);
+  const takenChecks = new Set();
+  const usedRows = new Set();
+  for (const p of pairs) {
+    if (takenChecks.has(p.j) || usedRows.has(p.r)) continue;
+    takenChecks.add(p.j);
+    usedRows.add(p.r);
   }
-  return { kept: pool.filter((_, j) => !taken.has(j)), dropped: taken.size };
+  return { kept: pool.filter((_, j) => !takenChecks.has(j)), dropped: takenChecks.size, typicalLagMs: typical };
+}
+
+/** Search queries that find every PR Mergify or the bot may have handled in [from, to]. */
+export function candidateQueries({ repo, labels, from, to }) {
+  const day = (t) => new Date(t).toISOString().slice(0, 10);
+  const qs = [];
+  for (const l of labels) {
+    qs.push(`repo:${repo} is:pr label:${l} updated:>=${day(from)}`);
+    qs.push(`repo:${repo} is:pr is:open label:${l}`);
+  }
+  qs.push(`repo:${repo} is:pr is:merged merged:${day(from)}..${day(to)}`);
+  // A PR that lost its queue label in the window (Mergify then removes it)
+  // matches neither label query; Mergify commented on every PR it queued.
+  qs.push(`repo:${repo} is:pr commenter:app/mergify updated:>=${day(from)}`);
+  return qs;
 }
 
 /**
@@ -163,11 +204,13 @@ const describe = (d) => (d ? `${d.state}${d.reason ? ` (${d.reason})` : ''}` : '
  *   reasons match when the bot is out of the queue by T + tol.
  * - `snapshot`: at `to`, each open labelled PR: Mergify has an open episode
  *   vs. the bot shows it in the queue. Disagreement is a mismatch.
+ *   `open`/`labelled` are the PRs' state when they were read, so pass
+ *   `snapshot: false` when `to` is in the past.
  *
  * `prs` maps PR number → `{ closedAt, mergedAt, labelled, open }`;
  * `bot` maps PR number → decisions `{ at, title }`.
  */
-export function compare({ episodes, bot, prs, from, to, toleranceMs = 15 * MINUTE }) {
+export function compare({ episodes, bot, prs, from, to, toleranceMs = 15 * MINUTE, snapshot = true }) {
   const rows = [];
   const timelineFor = (pr) => botTimeline(bot.get(pr) ?? [], { closedAt: prs.get(pr)?.closedAt ?? null });
   for (const e of episodes) {
@@ -213,7 +256,7 @@ export function compare({ episodes, bot, prs, from, to, toleranceMs = 15 * MINUT
       });
     }
   }
-  for (const [pr, info] of prs) {
+  for (const [pr, info] of snapshot ? prs : []) {
     if (!info.open || !info.labelled) continue;
     const mine = episodes.filter((e) => e.pr === pr && e.queuedAt <= to);
     const inMergify = mine.some((e) => e.leftAt === null || e.leftAt > to);

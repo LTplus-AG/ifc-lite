@@ -10,6 +10,7 @@ import { test } from 'node:test';
 import {
   MINUTE,
   botTimeline,
+  candidateQueries,
   classifyTitle,
   compare,
   excludeForeign,
@@ -75,6 +76,42 @@ test('excludeForeign removes the second Worker\'s posts, one check per D1 row, o
   const r = excludeForeign(checks, foreign);
   assert.equal(r.dropped, 1);
   assert.deepEqual(r.kept.map((c) => c.at), [at(0) - 5_000, at(0) + 40_000, at(10)]);
+});
+
+test('excludeForeign gives each foreign row the post at its typical lag, not the earliest identical one (review r4801615967)', () => {
+  // Production posted "position 2 of 9" 5 s after the foreign tick started;
+  // the foreign Worker posted the same title at its usual 30 s. A greedy
+  // earliest match would drop production's post and keep the foreign one.
+  const title = 'Queued (report-only): position 2 of 9';
+  const checks = [
+    { pr: 7, at: at(0) + 5_000, title, who: 'prod' },
+    { pr: 7, at: at(0) + 30_000, title, who: 'foreign' },
+    // Rows with a single candidate set the typical lag (30 s).
+    { pr: 8, at: at(5) + 30_000, title: 'Waiting: CLA pending', who: 'foreign' },
+    { pr: 9, at: at(6) + 31_000, title: 'Waiting: CLA pending', who: 'foreign' },
+  ];
+  const foreign = [
+    { pr: 7, at: at(0), title },
+    { pr: 8, at: at(5), title: 'Waiting: CLA pending' },
+    { pr: 9, at: at(6), title: 'Waiting: CLA pending' },
+  ];
+  const r = excludeForeign(checks, foreign);
+  assert.equal(r.dropped, 3);
+  assert.equal(r.typicalLagMs, 30_000);
+  assert.deepEqual(r.kept.map((c) => c.who), ['prod']);
+  // Same answer whatever the input order.
+  const again = excludeForeign([...checks].reverse(), [...foreign].reverse());
+  assert.deepEqual(again.kept.map((c) => c.at), r.kept.map((c) => c.at));
+  // With no unambiguous row, expectedLagMs decides.
+  const alone = excludeForeign(checks.slice(0, 2), foreign.slice(0, 1), { expectedLagMs: 30_000 });
+  assert.deepEqual(alone.kept.map((c) => c.who), ['prod']);
+});
+
+test('candidateQueries also finds PRs that lost the queue label in the window (review r4801615757)', () => {
+  const qs = candidateQueries({ repo: 'o/r', labels: ['queue', 'mergify-trial'], from: Date.parse('2026-12-03T21:48:00Z'), to: Date.parse('2026-12-04T12:00:00Z') });
+  assert.ok(qs.includes('repo:o/r is:pr commenter:app/mergify updated:>=2026-12-03'));
+  assert.ok(qs.includes('repo:o/r is:pr label:mergify-trial updated:>=2026-12-03'));
+  assert.ok(qs.includes('repo:o/r is:pr is:merged merged:2026-12-03..2026-12-04'));
 });
 
 test('botTimeline drops the closing check of a tick that read the PR just after its merge, and mergeability blips', () => {
@@ -167,6 +204,13 @@ test('compare: an entry the bot reaches within the tolerance matches, later does
   assert.equal(row(10).lagMin, 10);
   assert.equal(row(20).verdict, 'mismatch');
   assert.equal(row(20).bot, 'waiting (PR review signal pending)');
+});
+
+test('compare skips the end snapshot when asked (a past --to: labels are read as of now)', () => {
+  const { prs, episodes, bot } = scenario();
+  const rows = compare({ episodes, bot, prs, from: at(0), to: at(200), snapshot: false });
+  assert.equal(rows.filter((r) => r.kind === 'snapshot').length, 0);
+  assert.ok(rows.some((r) => r.kind === 'merge'));
 });
 
 test('compare ignores events outside the window', () => {

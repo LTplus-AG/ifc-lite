@@ -6,7 +6,7 @@ The production queue bot (`apps/queue-bot`) runs in report-only mode, with the `
 
 [`scripts/queue/shadow-compare.mjs`](https://github.com/LTplus-AG/ifc-lite/blob/main/scripts/queue/shadow-compare.mjs) makes GET requests only. It reads two sides.
 
-- **Mergify.** The script reads every PR that carried a queue label in the window, is open with one now, or was merged in the window. Each queue entry comes from the JSON payload that Mergify keeps at the top of its status comment: `queued_at`, `left_at`, `state` and `dequeue_reason`.
+- **Mergify.** The script reads every PR that carried a queue label in the window, is open with one now, was merged in the window, or has a Mergify comment and was updated in the window. The last query catches a PR that lost its queue label in the window, which Mergify then removed from the queue. Each queue entry comes from the JSON payload that Mergify keeps at the top of its status comment: `queued_at`, `left_at`, `state` and `dequeue_reason`.
 - **Queue bot.** By default the script reads the `Queue` check runs that the bot's App (`ltplus-queue-bot-prod`) posts on PR heads. The bot posts one even in report-only mode whenever a PR's display changes. With `--prod-d1`, the script instead reads the production D1 `decisions` rows of kind `queueCheck`. The bot posts only when the display changes, so the state at time *t* is the latest decision at or before *t*. That decision may have been posted days before the window opened.
 
 | Event | Match when |
@@ -39,7 +39,9 @@ Consequences:
 - **Cut-over blocker.** `QUEUE_ENABLED` is a repository variable that both Workers read (`read-world.ts` `readVariable`). Setting it would put two independent planners with the same bypass identity in charge of `main`. They would both name their batches `queue/main/b-0001`, and so on. Remove this Worker, or at least its `GITHUB_APP_PRIVATE_KEY`, before cutover. This page did not change it: the prod Worker is read-only here.
 - **Interleaved checks.** The two Workers' `Queue` checks interleave on GitHub, so a PR's latest `Queue` check can come from the stale Worker. For example, #12522 at 21:17 was shown "position 5 of 5", while the production Worker said "position 12 of 12".
 - **Shared API budget.** Both Workers spend the same installation's API budget.
-- **Comparison input.** This comparison subtracts that Worker's posts with `--foreign-d1-json`.
+- **Comparison input.** This comparison subtracts that Worker's posts with `--foreign-d1-json`. Both Workers can post the same title for one PR minutes apart. Each of that Worker's D1 rows therefore claims the check run whose delay after the row's tick start is closest to that Worker's typical delay of about 30 s, one to one, rather than the earliest identical post.
+
+**Update:** the second Worker was deleted at about 13:10 UTC on 2026-12-04, as reported by its owner. This session could no longer read its account afterwards, so the deletion was not independently checked. Windows that start after the deletion need no `--foreign-d1-json`. A window that overlaps the second Worker's life, such as the one on this page, still needs its saved decision log.
 
 ## The five open cases
 
@@ -109,8 +111,8 @@ Any mismatch outside these rules either blocks cutover or gets an entry in this 
 Run from the repository root. The command needs `gh`, logged in with read access, and Node 18 or later. It makes GET requests only and prints no token.
 
 ```sh
-# As long as the second Worker exists, save its decision log first. Use a
-# wrangler login for the account that holds it; the command is a single SELECT.
+# Only for windows before 2026-12-04 ~13:10 UTC, when the second Worker ran:
+# use its saved decision log (it was produced with this single SELECT).
 node scripts/queue/shadow-compare.mjs --print-sql > /tmp/shadow.sql
 npx -y wrangler@4 d1 execute queue-bot-prod --remote --json --command "$(cat /tmp/shadow.sql)" > /tmp/foreign-d1.json   # Node 22+
 
@@ -119,16 +121,16 @@ node scripts/queue/shadow-compare.mjs \
   --foreign-d1-json /tmp/foreign-d1.json --json /tmp/shadow-compare.json
 ```
 
-Once only the production Worker remains, read its decision log directly. This needs Cloudflare credentials for its account, through wrangler's login or `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` in the environment.
+For windows after the second Worker's deletion, read the production decision log directly. This needs Cloudflare credentials for its account, through wrangler's login or `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` in the environment.
 
 ```sh
 node scripts/queue/shadow-compare.mjs --from <fix deploy ISO> --prod-d1 e415568a-435c-4a18-b5ae-fe227ddb086e
 ```
 
-The script exits 0 and ends with `TOTAL MISMATCHES: n`. `--json` writes every input and row for review. A run over this window takes about 400 `gh` calls and one minute.
+The script exits 0 and ends with `TOTAL MISMATCHES: n`. `--json` writes every input and row for review. The end-of-window snapshot needs each PR's labels at the end of the window, and the script reads labels as they are when it runs. It therefore prints the snapshot only for a window that ends now, which means leaving `--to` unset. The event rows do not depend on current labels. Rerunning this page's window with `--to 2026-12-04T12:51:54Z` reproduces every one of them, and the 7 event mismatches among them. A run over this window takes about 700 `gh` calls and two minutes.
 
 ## Not verified
 
 - **Production D1 not read.** The production D1 database `e415568a-…` was not readable from this session. No local Cloudflare credentials hold that account, and the only available wrangler login belongs to the account that holds the second Worker. The production Worker's decisions above are the GitHub `Queue` checks it posted, which is the same information its `queueCheck` rows carry. Exact tick start times, and with them the tick-start explanation for #12522 and #12532, are inferred from the second Worker's measured gap of about 30 s between tick start and post.
 - **Nature of the 03:59 change.** Only its time is known here. The audit log was not read.
-- **Second Worker's account.** It was found but not changed. Whoever owns that Cloudflare account must remove it.
+- **Second Worker's deletion.** It was found but not changed from this session. Its deletion at about 13:10 UTC on 2026-12-04 is reported by its owner and was not checked here.

@@ -25,11 +25,13 @@
  *   SUCCESS` and a `completed_at` (ifc-lite #12410, `CLA` at 0c0bcd2, read
  *   2026-12-04 by both GraphQL and REST); GitHub's ruleset and Mergify took
  *   that run as green, and reading it as pending held the PR for good.
- * - A CANCELLED check run is dropped when another run with the same name
- *   started at or after it: a workflow's `concurrency` cancelled it for the
+ * - A CANCELLED check run is dropped when a non-cancelled run with the same
+ *   name started strictly after it (or has not started yet): a workflow's
+ *   `concurrency` cancelled it for the
  *   newer run, which is the one GitHub's required-check rule and Mergify's
  *   `check-success` read (#12441: `PR review signal` cancelled at 23:33:59,
- *   re-run green at 23:42:45). A cancelled run with nothing newer still fails.
+ *   re-run green at 23:42:45). A cancelled run with nothing newer still fails,
+ *   and two cancelled runs never cancel each other out.
  * - Other duplicate check runs with one name (reruns, two workflows) fold to the
  *   worst state: failure > pending > success > skipped. A skipped duplicate
  *   never hides a success (`CLA`: one skipped and one successful run on most
@@ -281,11 +283,16 @@ export function foldChecks(pr: RawPr): Record<string, CheckState> {
 
 type RawCheckRun = Extract<RawContext, { __typename: 'CheckRun' }>;
 
-/** A CANCELLED run with a newer (or not yet started) run of the same name: concurrency replaced it. */
+/**
+ * A CANCELLED run that a strictly newer, non-cancelled run of the same name
+ * replaced (a not yet started run counts as newest). Strict on purpose: two
+ * cancelled runs never drop each other, and a run that started at the same
+ * instant does not count as newer, so the outcome never depends on node order.
+ */
 export function supersededCancel(run: RawCheckRun, all: readonly RawCheckRun[]): boolean {
   if (run.conclusion !== 'CANCELLED') return false;
   const started = run.startedAt ? Date.parse(run.startedAt) : -Infinity;
-  return all.some((o) => o !== run && o.name === run.name && (o.startedAt ? Date.parse(o.startedAt) : Infinity) >= started);
+  return all.some((o) => o !== run && o.name === run.name && o.conclusion !== 'CANCELLED' && (o.startedAt ? Date.parse(o.startedAt) : Infinity) > started);
 }
 
 export function unresolvedThreads(pr: RawPr): number {

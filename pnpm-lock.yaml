@@ -2734,6 +2734,9 @@ importers:
       '@ifc-lite/geo':
         specifier: workspace:^
         version: link:../geo
+      '@ifc-lite/geometry':
+        specifier: workspace:^
+        version: link:../geometry
       '@ifc-lite/georef-check':
         specifier: workspace:^
         version: link:../georef-check

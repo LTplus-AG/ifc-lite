@@ -13,6 +13,15 @@ use super::AuthoredBoundary;
 use crate::spatial_topology::ProductKind;
 use crate::ProcessingSink;
 
+/// Walls and curtain walls, which a thin flush partition is modelled as. A
+/// curtain wall counts only through a body of its own, not its panels.
+/// Coverings are left out: a lining on the face has the same geometry as a
+/// partition but belongs to the room side. Plates are left out too: they are
+/// mostly parts of the probing element (sheathing, glazing, treads).
+fn is_separator(kind: &IfcType) -> bool {
+    kind.is_subtype_of(IfcType::IfcWall) || kind.is_subtype_of(IfcType::IfcCurtainWall)
+}
+
 fn is_space_boundary(keyword: &str) -> bool {
     [
         "IFCRELSPACEBOUNDARY",
@@ -32,6 +41,8 @@ pub struct DoorTopologyInputs {
     pub(super) hosts: BTreeMap<u32, BTreeSet<u32>>,
     host_mesh_ids: BTreeSet<u32>,
     pub(super) recesses: BTreeSet<u32>,
+    /// Elements that can separate a face from a room, checked along probes.
+    pub(super) separators: BTreeSet<u32>,
     pub(super) authored: BTreeMap<u32, Vec<AuthoredBoundary>>,
     pub(super) products: BTreeMap<u32, ProductKind>,
 }
@@ -53,9 +64,14 @@ impl DoorTopologyInputs {
                 self.doors.entry(id).or_default();
             } else if kind.is_subtype_of(IfcType::IfcOpeningElement) {
                 opening_jobs.insert(id);
-            } else if spatial {
-                if let Some(product) = ProductKind::from_ifc_type(kind) {
-                    self.products.insert(id, product);
+            } else {
+                if is_separator(kind) {
+                    self.separators.insert(id);
+                }
+                if spatial {
+                    if let Some(product) = ProductKind::from_ifc_type(kind) {
+                        self.products.insert(id, product);
+                    }
                 }
             }
         }
@@ -155,6 +171,9 @@ impl DoorTopologyInputs {
     pub(crate) fn needs_mesh(&self, id: u32) -> bool {
         self.spaces.contains(&id) || self.openings.contains(&id) || self.host_mesh_ids.contains(&id)
             || self.products.contains_key(&id)
+            // Spatial runs mesh every separator as a product. Door runs need
+            // them only for a probe from a door into a room.
+            || (!self.doors.is_empty() && !self.spaces.is_empty() && self.separators.contains(&id))
     }
 }
 

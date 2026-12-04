@@ -111,9 +111,9 @@ fn portal_requires_two_distinct_consistent_spaces() {
         (8, SpaceVolume::new(&lower).unwrap()),
         (3, SpaceVolume::new(&upper).unwrap()),
     ];
-    let sides = portal.probe(&SpaceIndex::new(rooms.to_vec()), &mut 10_000).unwrap();
+    let sides = portal.probe(0, &SpaceIndex::new(rooms.to_vec()), &mut 10_000).unwrap();
     assert_eq!(connected_rooms(sides), Some([3, 8]));
-    let sides = portal.probe(&SpaceIndex::new(rooms[..1].to_vec()), &mut 10_000).unwrap();
+    let sides = portal.probe(0, &SpaceIndex::new(rooms[..1].to_vec()), &mut 10_000).unwrap();
     assert_eq!(sides, [PortalSide::Room(8), PortalSide::NoRoom]);
     assert_eq!(connected_rooms(sides), None);
 
@@ -122,10 +122,10 @@ fn portal_requires_two_distinct_consistent_spaces() {
         (3, SpaceVolume::new(&upper).unwrap()),
         (9, SpaceVolume::new(&upper).unwrap()),
     ];
-    let sides = portal.probe(&SpaceIndex::new(overlapping.to_vec()), &mut 10_000).unwrap();
+    let sides = portal.probe(0, &SpaceIndex::new(overlapping.to_vec()), &mut 10_000).unwrap();
     assert_eq!(sides, [PortalSide::Room(8), PortalSide::Ambiguous]);
     assert_eq!(connected_rooms(sides), None);
-    assert_eq!(portal.probe(&SpaceIndex::new(rooms.to_vec()), &mut 1), Err(PortalRefusal::WorkLimit));
+    assert_eq!(portal.probe(0, &SpaceIndex::new(rooms.to_vec()), &mut 1), Err(PortalRefusal::WorkLimit));
 }
 
 #[test]
@@ -151,7 +151,7 @@ fn portal_does_not_reach_across_a_gap_to_a_nearby_room() {
         (8, SpaceVolume::new(&near).unwrap()),
         (3, SpaceVolume::new(&distant).unwrap()),
     ];
-    let sides = portal.probe(&SpaceIndex::new(rooms.to_vec()), &mut 10_000).unwrap();
+    let sides = portal.probe(0, &SpaceIndex::new(rooms.to_vec()), &mut 10_000).unwrap();
     assert_eq!(sides, [PortalSide::Room(8), PortalSide::NoRoom]);
     assert_eq!(connected_rooms(sides), None);
 }
@@ -183,18 +183,18 @@ fn a_coplanar_hit_blocks_the_portal_only_when_it_splits_the_clear_width_12540() 
         ..Mesh::default()
     }];
     assert_eq!(
-        portal.probe_through_host(&host(0.75), &SpaceIndex::new(Vec::new()), &mut 10_000),
+        portal.probe_through_host(0, &host(0.75), &SpaceIndex::new(Vec::new()), &mut 10_000),
         Ok([PortalSide::NoRoom; 2])
     );
     // Six vertex visits, three clear lanes of twelve triangle tests and three
     // tests to the hit on the centre lane. The three lanes left cannot make
     // a clear run, so they are not tested.
     assert_eq!(
-        portal.probe_through_host(&host(0.5), &SpaceIndex::new(Vec::new()), &mut 44),
+        portal.probe_through_host(0, &host(0.5), &SpaceIndex::new(Vec::new()), &mut 44),
         Err(PortalRefusal::WorkLimit)
     );
     assert_eq!(
-        portal.probe_through_host(&host(0.5), &SpaceIndex::new(Vec::new()), &mut 45),
+        portal.probe_through_host(0, &host(0.5), &SpaceIndex::new(Vec::new()), &mut 45),
         Err(PortalRefusal::BlockedAperture)
     );
 }
@@ -235,14 +235,14 @@ fn a_jamb_return_does_not_extend_the_probe_reach_12430() {
         (2, SpaceVolume::new(&beside).unwrap()),
         (3, SpaceVolume::new(&beyond).unwrap()),
     ];
-    let sides = portal.probe_through_host(&host, &SpaceIndex::new(rooms.to_vec()), &mut 100_000).unwrap();
+    let sides = portal.probe_through_host(0, &host, &SpaceIndex::new(rooms.to_vec()), &mut 100_000).unwrap();
     assert_eq!(sides, [PortalSide::Room(1), PortalSide::Room(2)]);
 
     // An inboard return inside the opening width, off every clearance lane,
     // is not a doorway face either.
     let mut inboard = host.clone();
     inboard[2] = cuboid([1.9, 0.1, 0.], [1.95, 1.35, 3.]);
-    let sides = portal.probe_through_host(&inboard, &SpaceIndex::new(rooms.to_vec()), &mut 100_000).unwrap();
+    let sides = portal.probe_through_host(0, &inboard, &SpaceIndex::new(rooms.to_vec()), &mut 100_000).unwrap();
     assert_eq!(sides, [PortalSide::Room(1), PortalSide::Room(2)]);
 }
 
@@ -299,4 +299,72 @@ fn indexed_probe_matches_visiting_every_room_12540() {
         }
     }
     assert_eq!(checked, 3 * 61 * 45 * 3);
+}
+
+// #12540: obstacles are indexed by triangle. A path pays only for the
+// triangles near it, not for every triangle of an obstacle whose box covers
+// it. An unreadable triangle is left out; the readable far face still
+// blocks.
+#[test]
+fn a_path_pays_only_for_obstacle_triangles_near_it_12540() {
+    let path = |x: f64| [[x, 0.1, 0.5], [x, 0.25, 0.5]];
+    let partition = [cuboid([0., 0.2, 0.], [1., 0.23, 1.])];
+    let rooms = SpaceIndex::with_obstacles(Vec::new(), vec![(5, &partition[..])]);
+    assert_eq!(rooms.clear_path(path(0.25), 9, &mut 1_000), Ok(false));
+    assert_eq!(rooms.clear_path(path(0.25), 5, &mut 1_000), Ok(true));
+
+    let mut around = Mesh::default();
+    around.merge_all(&[cuboid([-3., -3., 0.], [-2., 3., 1.]), cuboid([2., -3., 0.], [3., 3., 1.])]);
+    let around = [around];
+    let rooms = SpaceIndex::with_obstacles(Vec::new(), vec![(6, &around[..])]);
+    let mut budget = 1_000;
+    assert_eq!(rooms.clear_path(path(0.25), 9, &mut budget), Ok(true));
+    assert!(1_000 - budget < around[0].indices.len() / 3, "spent {}", 1_000 - budget);
+
+    let mut broken = partition.clone();
+    broken[0].positions[0] = f32::NAN;
+    let rooms = SpaceIndex::with_obstacles(Vec::new(), vec![(7, &broken[..])]);
+    assert_eq!(rooms.clear_path(path(0.25), 9, &mut 1_000), Ok(false));
+    assert_eq!(rooms.clear_path(path(5.), 9, &mut 1_000), Ok(true));
+}
+
+// #12540: a path just outside the grown bounds of an acute triangle corner
+// reads clear whether or not a far obstacle widens the tree's pad. Crossings
+// and contact within tolerance of an edge still block.
+#[test]
+fn a_near_miss_at_an_acute_corner_reads_the_same_in_any_model_12540() {
+    let eps = SPATIAL_PROBE_SURFACE_EPS_M;
+    let vertical = |x: f64, y: f64| [[x, y, -1.], [x, y, 1.]];
+    let triangle = |x: f32| Mesh {
+        positions: vec![x, 0., 0., x + 1., 0., 0., x + 1., 1., 0.],
+        indices: vec![0, 1, 2],
+        ..Mesh::default()
+    };
+    let near = [triangle(0.)];
+    let far = [triangle(2_000.)];
+    for obstacles in [vec![(5, &near[..])], vec![(5, &near[..]), (6, &far[..])]] {
+        let rooms = SpaceIndex::with_obstacles(Vec::new(), obstacles);
+        assert_eq!(rooms.clear_path(vertical(-1.5 * eps, -0.5 * eps), 9, &mut 1_000), Ok(true));
+        assert_eq!(rooms.clear_path(vertical(0.75, 0.25), 9, &mut 1_000), Ok(false));
+        assert_eq!(rooms.clear_path(vertical(0.5, -0.5 * eps), 9, &mut 1_000), Ok(false));
+    }
+}
+
+// #12540: overlapping rooms behind a partition read as no room, not as
+// ambiguous, exactly like a single room behind it.
+#[test]
+fn a_crossed_path_hides_overlapping_rooms_12540() {
+    use crate::space_portal::{probe_past_face, PortalSide};
+
+    let partition = [cuboid([0., 0.2, 0.], [1., 0.23, 1.])];
+    let behind = [cuboid([0., 0.23, 0.], [1., 1., 1.]), cuboid([0., 0.23, 0.], [1., 0.9, 1.])];
+    let rooms = |obstacles| {
+        SpaceIndex::with_obstacles(
+            behind.iter().enumerate().map(|(id, mesh)| (id as u32 + 1, SpaceVolume::new(mesh).unwrap())).collect(),
+            obstacles,
+        )
+    };
+    let path = [[0.5, 0.1, 0.5], [0.5, 0.25, 0.5]];
+    assert_eq!(probe_past_face(path, 9, &rooms(Vec::new()), &mut 1_000), Ok(PortalSide::Ambiguous));
+    assert_eq!(probe_past_face(path, 9, &rooms(vec![(5, &partition[..])]), &mut 1_000), Ok(PortalSide::NoRoom));
 }

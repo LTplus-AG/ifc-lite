@@ -57,7 +57,7 @@ pub(super) fn shared_wall(
             if !material(lane, budget)? {
                 continue;
             }
-            if let Some(pair) = connected_rooms(portal.probe_lane(lane, rooms, budget)?) {
+            if let Some(pair) = connected_rooms(portal.probe_lane(lane, wall, rooms, budget)?) {
                 *votes.entry(pair).or_insert(0) += 1;
             }
         }
@@ -77,7 +77,7 @@ pub(super) fn shared_wall(
             return Ok(Vec::new());
         }
     }
-    Ok(connected_rooms(portal.probe(rooms, budget)?).map(|spaces| SharedWall { wall, spaces }).into_iter().collect())
+    Ok(connected_rooms(portal.probe(wall, rooms, budget)?).map(|spaces| SharedWall { wall, spaces }).into_iter().collect())
 }
 
 fn station(portal: &SpacePortal, lane: f64) -> [f64; 3] {

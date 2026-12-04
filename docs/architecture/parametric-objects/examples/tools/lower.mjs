@@ -646,12 +646,13 @@ function loadChecks(d) {
   // No cycle among derived values or among op references.
   const derivedReads = Object.fromEntries(Object.entries(d.derived || {}).map(([id, e]) => [id, [...refsOf(e?.expr)]]));
   acyclic(derivedReads, 'derived');
-  acyclic(opOf, 'op');
-  // `ifc.type` reads no instance-scoped input and no context, directly or through derived values and
-  // datums (a datum reads the names in its expressions and the datums its members name: offset,
-  // midpoint, mirror, about, in).
+  // A datum reads the names in its expressions and the datums its members name (offset, midpoint,
+  // mirror, about, in). No cycle among datums, alone or through derived values.
   const datumNames = (x) => ['offset', 'midpoint', 'mirror', 'about', 'in'].flatMap((m) => [].concat(x?.[m] ?? [])).filter((v) => typeof v === 'string');
   const datumReads = Object.fromEntries(Object.entries(d.datums || {}).map(([id, x]) => [id, [...refsOf(x), ...datumNames(x)]]));
+  acyclic({ ...derivedReads, ...datumReads }, 'datum');
+  acyclic(opOf, 'op');
+  // `ifc.type` reads no instance-scoped input and no context, directly or through derived values and datums.
   const reads = new Set(); const pendingReads = [...refsOf(d.ifc?.type)];
   while (pendingReads.length) {
     const n = pendingReads.pop(); if (reads.has(n)) continue; reads.add(n);

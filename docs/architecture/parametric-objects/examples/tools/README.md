@@ -90,8 +90,8 @@ only. It also rejects an input or op id outside the id grammar, a duplicate op i
 twice in the shared namespace or one named `handedness`, `true` or `false`, a `repeat` index equal
 to a shared name or `handedness`, an input without a default that is not optional, a `use` or
 `element` without `id`, a `use` without exactly one of `ref` and `slot`, a keyless `repeat` whose
-body holds a `use` or `element`, a cycle among derived values or among op `of` references, an
-`ifc.type` that reads an instance-scoped input or a context, directly or through derived values, a
+body holds a `use` or `element`, a cycle among derived values and datums or among op `of` references, an
+`ifc.type` that reads an instance-scoped input or a context, directly or through derived values and datums, a
 lambda anywhere but as a direct argument of `map` or as a lambda's body (pending), a parenthesised lambda
 variable (which shadows an enum name in its body), an object key that is not NFC, an expression deeper than 256 nodes, expression text or a
 literal in an expression position of a document whose `form` is `canonical`, and, on an inline
@@ -132,11 +132,10 @@ defining pairs; a missing `language`; that a document declares no later release 
 implements (the tools implement 1.3); undeclared names, a `repeat` index read outside its `key`
 and `body` included; typing: dimensions, operand and argument types, unified `if` branches,
 boolean checks, `when`, `ui.enabled` and `ui.visible`, and the dimensions and lengths of frame and
-profile lists, in untaken branches too; cycles among datums and through `use` value bindings or
+profile lists, in untaken branches too; cycles through `use` value bindings or
 across documents; a `switch` case key that is not a member of the enum it switches on; `status`,
 `validFrom`, `validTo` and `successor` cells; that a data package has `licence` and
-`outputGrant`; the cap of 100,000 AST nodes per definition; an instance-scoped input that
-`ifc.type` reads through a datum; the lookup rules on a table held in a package the definition
+`outputGrant`; the cap of 100,000 AST nodes per definition; the lookup rules on a table held in a package the definition
 pins; byte rules, which belong to intake before `lower()` sees a parsed value: duplicate member
 names (see `verify.mjs`), canonical bytes and the document digest; that a `use` op's `values` or
 a `properties` keyed exactly

@@ -201,6 +201,9 @@ const cases = [
     editBasin(f, (d) => { d.checks = { ...d.checks, narrow: { expr: narrowExpr, severity: 'error', message: { en: 'too wide' } } }; }); }, /error checks of .* allow geometry/],
   ['a warning check width < 600 mm that the B600 occurrence fails, repinned and restamped', 'ignored', (f) => {
     editBasin(f, (d) => { d.checks = { ...d.checks, narrow: { expr: narrowExpr, severity: 'warning', message: { en: 'wide' } } }; }); }],
+  ['manufacturer and uri removed from the basin definition and from both type nodes, repinned', 'caught', (f) => {
+    editBasin(f, (d) => { delete d.manufacturer; delete d.uri; });
+    for (const r of ['B500', 'B600']) { const c = typeRow(f, r).attributes[P + 'catalog']; delete c.manufacturer; delete c.uri; } }, /catalog manufacturer and uri/],
   ['ifc key removed from the elbow type', 'caught', (f) => { delete elbowType(f).attributes[P + 'ifc']; }],
   ['the B600 type ifc key copied onto Basin_1, which declares no ifc.occurrence', 'caught', (f) => {
     node(f, occurrence(f, 'Basin_1')).attributes[P + 'ifc'] = structuredClone(typeRow(f, 'B600').attributes[P + 'ifc']); }],
@@ -901,8 +904,15 @@ const direct = [
       && rejects(d({ a: { plane: 'x', at: '= width' }, b: { plane: 'x', at: len('0') }, edge: { midpoint: ['a', 'b'] } }), /ifc.type reads width/)
       && rejects(d({ f: { frame: { origin: '= [width, 0 m, 0 m]' } }, edge: { plane: 'x', at: len('0'), in: 'f' } }), /ifc.type reads width/)
       && rejects(d({ a: { plane: 'x', at: '= width' }, p: { plane: 'x', at: len('0') }, edge: { mirror: 'a', about: 'p' } }), /ifc.type reads width/)
+      && rejects(d({ root: { plane: 'x', at: '= width' }, base: { offset: 'root', by: len('0') }, edge: { offset: 'base', by: len('0') } }), /ifc.type reads width/)
+      && rejects({ ...d({ edge: { plane: 'x', at: '= width' } }), derived: { t: { type: 'length', expr: '= edge' } }, ifc: { type: { ElementType: '= format(t, "0.0")' } } }, /ifc.type reads width/)
       && !throws(() => lower(d({ edge: { plane: 'x', at: len('0') } })))
       && !throws(() => lower(d({ x: { plane: 'x', at: '= width' }, edge: { plane: 'x', at: len('0'), label: { en: 'x' } } }))); }],
+  ['a cycle among datums, or through a derived value, is a load error', () => {
+    const w = { width: { type: 'length', default: len('1') } };
+    return rejects({ language: 'ifcx-param/1.3', inputs: w, datums: { a: { offset: 'b', by: len('0') }, b: { offset: 'a', by: len('0') } } }, /datum cycle/)
+      && rejects({ language: 'ifcx-param/1.3', inputs: w, derived: { d: { type: 'length', expr: '= e' } }, datums: { e: { offset: 'e0', by: '= d' }, e0: { plane: 'x', at: len('0') } } }, /datum cycle/)
+      && !throws(() => lower({ language: 'ifcx-param/1.3', inputs: w, datums: { a: { plane: 'x', at: len('0') }, b: { offset: 'a', by: len('0') } } })); }],
   ['an unsupported language is reported before an unknown member', () => {
     try { lower({ language: 'ifcx-param/9.9', foo: 1 }); return false; } catch (e) { return e.message === 'language "ifcx-param/9.9" is not a release this loader implements'; } }],
   ['input and op ids follow the id grammar, op ids are unique, the shared namespace has no duplicate and reserves handedness, true and false, and a repeat index is no shared name', () => {

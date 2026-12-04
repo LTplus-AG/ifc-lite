@@ -338,7 +338,8 @@ export function verify(file) {
     });
   }
 
-  // Type nodes: catalog fields, classification and rows. A field is present exactly when its source is.
+  // Type nodes: catalog fields, classification and rows. `manufacturer` and `uri` are required; the other fields
+  // are present exactly when their source is.
   for (const p of typeNodes) attempt(`type node ${p}`, () => checkTypeNode(p));
   function checkTypeNode(p) {
     const A = nodes.get(p)?.attributes || {};

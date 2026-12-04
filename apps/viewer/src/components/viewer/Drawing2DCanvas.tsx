@@ -651,7 +651,7 @@ export function Drawing2DCanvas({
             const sheetY = y * drawingTransform.scaleFactor + drawingTransform.translateY;
             return { x: mmToScreenX(sheetX), y: mmToScreenY(sheetY) };
           },
-          (mm) => Math.max(0.5, mmToScreen(mm) * 0.3),
+          (mm) => Math.max(0.5, mmToScreen(mm)),
           (worldHeight) => worldHeight * drawingTransform.scaleFactor * transform.scale,
         );
 
@@ -727,7 +727,7 @@ export function Drawing2DCanvas({
           }
 
           ctx.strokeStyle = strokeColor;
-          ctx.lineWidth = Math.max(0.5, mmToScreen(lineWeight) * 0.3);
+          ctx.lineWidth = Math.max(0.5, mmToScreen(lineWeight));
           ctx.beginPath();
 
           if (polygon.polygon.outer.length > 0) {
@@ -786,7 +786,7 @@ export function Drawing2DCanvas({
           }
 
           ctx.strokeStyle = strokeColor;
-          ctx.lineWidth = Math.max(0.5, mmToScreen(lineWidth) * 0.3);
+          ctx.lineWidth = Math.max(0.5, mmToScreen(lineWidth));
           ctx.setLineDash(dashPattern);
 
           const screenStart = modelToScreen(start.x, start.y);
@@ -806,7 +806,7 @@ export function Drawing2DCanvas({
           ifcAnnotationTexts,
           ifcAnnotationFills,
           modelToScreen,
-          (mm) => Math.max(0.5, mmToScreen(mm) * 0.3),
+          (mm) => Math.max(0.5, mmToScreen(mm)),
           (worldHeight) => Math.max(8, worldHeight * drawingTransform.scaleFactor * transform.scale),
         );
 

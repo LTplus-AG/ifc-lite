@@ -191,6 +191,8 @@ export function editedSourceEnumerations(
   const extractor = ctx.entityExtractor;
   if (!extractor || typeof view.getPropertyMutation !== 'function') return found;
   const seen = new Set<string>();
+  // getTypeMutations() copies the whole retype map, so take one snapshot per call and only once a member needs it.
+  let retypes: ReturnType<MutablePropertyView['getTypeMutations']> | undefined;
   for (const memberId of getPropertyIdsInSet(ctx, setId)) {
     // @raw-entity-enumeration-ok point lookup for a source member's Name and EnumerationReference
     const ref = ctx.dataStore.entityIndex.byId.get(memberId);
@@ -204,7 +206,7 @@ export function editedSourceEnumerations(
     const enumRef = entity.attributes[3];
     if (typeof enumRef !== 'number') continue;
     // An enumeration whose values the same session edited, retyped or deleted is not the one in the source: its allowed values are not these.
-    if (view.isDeleted(enumRef) || view.getTypeMutations().has(enumRef)
+    if (view.isDeleted(enumRef) || (retypes ??= view.getTypeMutations()).has(enumRef)
       || view.getPositionalMutationsForEntity(enumRef)?.has(ENUMERATION_VALUES_SLOT)
       || view.getAttributeMutationsForEntity(enumRef).some((edit) => edit.name === 'EnumerationValues')) continue;
     const enumEntry = ctx.dataStore.entityIndex.byId.get(enumRef);

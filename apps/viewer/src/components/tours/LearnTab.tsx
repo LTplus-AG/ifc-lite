@@ -48,7 +48,7 @@ export function LearnTab({ onClose }: { onClose: () => void }) {
                 <span className="text-xs tabular-nums text-muted-foreground">
                   {t('tours.learnTab.minutes', { count: tour.minutes })}
                 </span>
-                <Button variant={done ? 'ghost' : 'outline'} size="sm" aria-label={`${action} ${tour.title}`} onClick={() => begin(tour.id)}>
+                <Button variant={done ? 'ghost' : 'outline'} size="sm" className="max-sm:min-h-11 max-sm:min-w-11" aria-label={t(done ? 'tours.learnTab.replayNamed' : 'tours.learnTab.startNamed', { title: tour.title })} onClick={() => begin(tour.id)}>
                   {action}
                 </Button>
               </div>

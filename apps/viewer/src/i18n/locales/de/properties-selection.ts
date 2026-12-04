@@ -8,6 +8,7 @@ export const propertiesSelectionDe = {
   "properties.copy.valueLabel": "{name} kopieren",
   "properties.copy.valueTooltip": "{name} kopieren (Shift oder halten: Name=Wert kopieren)",
   "properties.copy.copied": "In Zwischenablage kopiert",
+  "properties.copy.globalIdUnavailable": "Für dieses Element ist keine GlobalId verfügbar",
   "properties.copy.failed": "Konnte nicht in die Zwischenablage kopiert werden",
   "properties.summary.elementCount": {
     "one": "{countDisplay} Bauteil",

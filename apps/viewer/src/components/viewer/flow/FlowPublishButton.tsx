@@ -25,6 +25,7 @@ import { toast } from '@/components/ui/toast';
 import { getBrowserLayerStore, DEFAULT_LOCAL_REF } from '@/lib/layers/browser-store';
 import { publishViewerDraft } from '@/lib/layers/publish';
 import { pendingCompositionMutations } from '@/lib/layers/pending';
+import { whileLayerPublishes } from '@/lib/layers/publish-lock';
 import { flowPublishEligibility, flowPublishIntent, writingNodes, FLOW_PUBLISH_AUTHOR_KIND, mutationsInRun, countPendingOutsideRun } from '@/lib/flow/publish-provenance';
 
 const AUTHOR_STORAGE_KEY = 'ifc-lite:layer-author';
@@ -116,8 +117,11 @@ export function FlowPublishButton({ registry, lastRun, lastError }: FlowPublishB
       const json = JSON.stringify(result.file);
       const fileName = `${doc.name.slice(0, 40).replace(/[^\w-]+/g, '-') || 'flow'}.ifcx`;
       // A failed or cancelled recomposition resolves too; a failure's error card says why (#12335).
-      // The edits are not cleared here, though a failure after the scene reset has dropped them (#12340).
-      if (await addIfcxOverlays([new File([json], fileName, { type: 'application/json' })]) !== 'loaded') {
+      // The edits are not cleared here, though a failure after the scene reset has dropped them.
+      // Native edits wait while it runs: one made then would be in no layer and lost with the scene reset (#12340).
+      const file = new File([json], fileName, { type: 'application/json' });
+      const load = await whileLayerPublishes(useViewerStore, () => addIfcxOverlays([file], { offerRetry: false }));
+      if (load !== 'loaded') {
         toast.error(t('flowPanel.publish.notLoaded', { ref: DEFAULT_LOCAL_REF }));
         return;
       }

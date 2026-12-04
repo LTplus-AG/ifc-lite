@@ -17,7 +17,7 @@ export function SettingsGroup({ title, children }: { title: string; children: Re
   );
 }
 
-export function SettingsRow({ label, hint, hintRole, htmlFor, icon, children }: {
+export function SettingsRow({ label, hint, hintRole, htmlFor, icon, compactChoice = false, children }: {
   label: string;
   hint?: string;
   /** `status` when the hint reports the outcome of an action, so it is announced. */
@@ -27,10 +27,14 @@ export function SettingsRow({ label, hint, hintRole, htmlFor, icon, children }: 
   htmlFor?: string;
   /** Decorative; the label carries the meaning. */
   icon?: ReactNode;
+  /** Keep short choices beside their label, wrapping long translations. */
+  compactChoice?: boolean;
   children: ReactNode;
 }) {
   return (
-    <div className="flex flex-col items-start justify-between gap-2 sm:flex-row sm:items-center sm:gap-4">
+    <div className={compactChoice
+      ? 'flex flex-wrap items-center justify-between gap-2 sm:flex-nowrap sm:gap-4'
+      : 'flex flex-col items-start justify-between gap-2 sm:flex-row sm:items-center sm:gap-4'}>
       <div className="flex min-w-0 items-start gap-2">
         {icon && <span className="mt-0.5 shrink-0 text-muted-foreground" aria-hidden="true">{icon}</span>}
         <div className="min-w-0">

@@ -11,13 +11,14 @@
  * 4 minutes.
  */
 
+import { resolve } from '@/i18n/registry';
 import { activityAnchor, TOUR_ANCHORS } from '../anchors';
 import { DEMO_MODEL_NAMES, loadDemoRevisions } from '../demo-kit';
 import type { TourDefinition } from '../types';
 
 export const COMPARE_TOUR: TourDefinition = {
   id: 'compare',
-  title: 'Compare two revisions',
+  get title() { return resolve('tours.title.compare'); },
   description: 'Diff two revisions of a model: added, deleted, and changed elements, recolored in 3D.',
   minutes: 4,
   version: 1,

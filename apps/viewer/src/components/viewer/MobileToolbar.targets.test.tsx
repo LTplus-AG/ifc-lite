@@ -179,7 +179,7 @@ describe('phone toolbar targets (#8802)', () => {
       });
       const layout = await layoutAt(toolbarHtml(), width);
       assertTargetsFit(layout, width);
-      assert.deepEqual(layout.disabled, ['Open file'], `${width}px: only Open waits for the load`);
+      assert.deepEqual(layout.disabled, ['Loading model…'], `${width}px: the disabled slot identifies the load`);
       assert.equal(layout.targets.length, EXPECTED_BUTTONS - 1, `${width}px: the six enabled buttons are all probed`);
       assert.equal(layout.progress.present, true, `${width}px: load progress is shown`);
       assert.equal(layout.progress.isProgressbar, true, `${width}px: progress is exposed as a progressbar`);

@@ -9,12 +9,13 @@
  * about a minute, no model needed.
  */
 
+import { resolve } from '@/i18n/registry';
 import { TOUR_ANCHORS } from '../anchors';
 import type { TourDefinition } from '../types';
 
 export const RIBBON_TOUR: TourDefinition = {
   id: 'ribbon',
-  title: 'The new ribbon',
+  get title() { return resolve('tours.title.ribbon'); },
   description: 'Where the toolbar commands went and how tabs follow your work.',
   minutes: 1,
   version: 1,

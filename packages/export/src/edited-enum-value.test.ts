@@ -92,4 +92,23 @@ describe('an edited IfcPropertyEnumeratedValue stays enumerated', () => {
     const out = exportOf(store, view);
     expect(out).toMatch(/IFCPROPERTYENUMERATEDVALUE\('Status',\$,\(IFCLABEL\('NEW'\),IFCLABEL\('DEMOLISH'\)\),#\d+\);/);
   });
+
+  it('snapshots the retype map once per set, not once per edited enumerated property', async () => {
+    const two = FIXTURE
+      .replace("#22=IFCPROPERTYSINGLEVALUE('Note',$,IFCLABEL('hello'),$);",
+        "#22=IFCPROPERTYSINGLEVALUE('Note',$,IFCLABEL('hello'),$);\n#25=IFCPROPERTYENUMERATEDVALUE('Phase',$,(IFCLABEL('NEW')),#20);")
+      .replace('(#21,#22)', '(#21,#22,#25)');
+    const calls = async (fixture: string, edits: string[]) => {
+      const store = await new IfcParser().parseColumnar(new TextEncoder().encode(fixture).buffer as ArrayBuffer);
+      const view = new MutablePropertyView(null, 'test-model');
+      view.setOnDemandExtractor((id: number) => extractPropertiesOnDemand(store, id));
+      for (const name of edits) view.setProperty(8, 'Pset_WallCommon', name, 'EXISTING', PropertyValueType.String);
+      let n = 0;
+      const original = view.getTypeMutations.bind(view);
+      view.getTypeMutations = () => { n++; return original(); };
+      exportOf(store, view);
+      return n;
+    };
+    expect(await calls(two, ['Status', 'Phase'])).toBe(await calls(two, ['Status']));
+  });
 });

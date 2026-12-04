@@ -50,6 +50,7 @@ fn of_two_relations_the_withheld_one_gives_its_global_id() {
     let output = export_edit("Pset_Dup", "D");
     // The TS twin also asserts #61 is still written; Rust withholds it (#12647).
     let copy = output.lines().find(|l| l.contains("'Pset_Dup'") && !l.starts_with("#61=")).expect("copy");
+    assert!(!copy.contains("'4dupSetGlobalId0000001'"), "the copy took the set #9 still has:\n{output}");
     let set_ref = format!(",#{});", &copy[1..copy.find('=').unwrap()]);
     assert!(line_of(&output, "IFCRELDEFINESBYPROPERTIES", &set_ref).contains("('4dupRelOwnGlobalId0001'"), "{output}");
 }

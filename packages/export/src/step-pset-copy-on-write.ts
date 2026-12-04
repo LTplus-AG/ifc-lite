@@ -47,10 +47,11 @@ export type SourceSetIds = ReadonlyMap<string, { setId: number; relIds: number[]
 /** The `StepExportOptions` part {@link keptSourceGlobalIds} reads. */
 export interface KeptSetGlobalIdOptions {
   /**
-   * Internal, set only by the merge bake: give every regenerated set and
-   * relation a new GlobalId, as before #12616. The merge unifies records by
-   * GlobalId without comparing content (#12648), so a kept GlobalId would
-   * unify the edited set onto another model's copy and lose the edit.
+   * Give every regenerated set and relation a new GlobalId, as before #12616.
+   * Set it when the output is merged with other models before it is saved
+   * (`bakeMutatedModels` does): the merge unifies records by GlobalId without
+   * comparing content (#12648), so a kept GlobalId would unify the edited set
+   * onto another model's copy and lose the edit.
    */
   freshEditedSetGlobalIds?: boolean;
 }

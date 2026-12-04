@@ -344,10 +344,9 @@ export function buildExportPass(input: PassBuildInput): ExportPass {
     styleFlatten: StyleFlatten.fromStore(dataStore, sourceSchema, schema),
   };
   pass.enums.forms.durations.upgradeScale = () => editedTimeScale(dataStore, pass.overlayActive ? mutationView : null, effective);
-  // Structural and document-link prepasses read source types and references, so only an unedited full export arms them.
-  // The schema pair is tested first (the document pairs include the structural ones): no other export reads the options here.
-  if (documentLinksApply(sourceSchema, schema) && (!mutationView || !applyMutations) && !options.visibleOnly && !options.deltaOnly
-    && !options.subsetEntityIds && !excludeGeometry && options.includeRelationships !== false) {
+  // Source-reading prepasses arm only on an unedited full export, each gate testing its schema pair before the options.
+  const uneditedFull = () => (!mutationView || !applyMutations) && !options.visibleOnly && !options.deltaOnly && !options.subsetEntityIds && !excludeGeometry;
+  if (documentLinksApply(sourceSchema, schema) && uneditedFull() && options.includeRelationships !== false) {
     const source = new SourceRecords(dataStore);
     const pair = (sourceSchema === 'IFC2X3' && schema === 'IFC4') || (sourceSchema === 'IFC4' && schema === 'IFC2X3');
     if (pair) pass.enums.structural.fromStore(dataStore, sourceSchema, schema, source);
@@ -355,9 +354,8 @@ export function buildExportPass(input: PassBuildInput): ExportPass {
   } else if (sourceSchema === 'IFC2X3' && schema === 'IFC4') {
     pass.enums.structural.deferredVarying = { includeRelationships: options.includeRelationships !== false };
   }
-  // #12565: face sets written as faceted breps or surface models; reads the source, so an unedited full export only.
-  // The schema check comes first: a same-schema export must not read the options again (relationship-filter-gate.test.ts).
-  if (tessellationApplies(sourceSchema, schema) && (!mutationView || !applyMutations) && !options.visibleOnly && !options.deltaOnly && !options.subsetEntityIds && !excludeGeometry) pass.enums.tessellation.fromSource(new SourceRecords(dataStore), sourceSchema, schema);
+  // #12565: face sets written as faceted breps or surface models.
+  if (tessellationApplies(sourceSchema, schema) && uneditedFull()) pass.enums.tessellation.fromSource(new SourceRecords(dataStore), sourceSchema, schema);
   // #10763: what a downgraded IfcMaterialProperties.Material names, from the records this export
   // writes: the effective types (retypes, deletions, overlay-created records), each record's slots as
   // written (a source one with its edits, a created one as authored), read at conversion, after the

@@ -32,7 +32,10 @@ interface TessellationGroup {
  */
 function entriesOf(groups: readonly TessellationGroup[]): ConversionLossEntry[] {
   const byKind = new Map<string, TessellationGroup[]>();
-  for (const group of groups) byKind.set(`${group.sourceType}|${group.kind}`, [...byKind.get(`${group.sourceType}|${group.kind}`) ?? [], group]);
+  for (const group of groups) {
+    const key = `${group.sourceType}|${group.kind}`;
+    byKind.set(key, [...byKind.get(key) ?? [], group]);
+  }
   return [...byKind.values()].map((same) => {
     const expressIds = same.flatMap((g) => g.expressIds);
     const recordGroups = same.map(({ expressIds: ids, droppedAttributes, targetType }) => ({ expressIds: ids, count: ids.length, droppedAttributes, targetType }));

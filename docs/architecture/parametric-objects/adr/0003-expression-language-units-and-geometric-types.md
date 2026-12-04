@@ -37,18 +37,20 @@ railing posts need rotation, frames and mirroring as well as translation.
 
 Chosen option: "CEL-like semantics, canonical JSON AST, units and geometric types in the
 type system". Types: boolean, integer, quantity, string, enum, list, record, `point`,
-`vector`, `frame` and `path`. No user-defined functions, no recursion, no unbounded loops;
+`vector`, `frame` and `path`; an input's type names its quantity kind (`length`, `angle`).
+No user-defined functions, no recursion, no unbounded loops;
 list operations take a declared maximum length. `derived` expressions form a DAG; cycles
 are a load error.
 
 * **Two forms** ([spec sketch](../spec-sketch.md#expression-forms)). In `form: "source"`
   a string beginning with `=` in an expression position is text in the normative grammar.
   In `form: "canonical"`, used for publishing, pins and every digest, an expression position
-  holds an AST node (`{op, args}`) or a typed literal, never text. Tools lower source to
-  canonical by fixed rules ([lowering](../spec-sketch.md#lowering)): a literal becomes
-  `lit` with its SI double and dimension, unary minus on a literal folds into it, enum
-  members become typed `lit`, input and context names become `ref`, and unit names are
-  reserved tokens.
+  holds an AST node (`{op, args}`), never text or a typed literal; typed literals appear
+  only in literal-only members. Tools lower source to canonical by fixed rules
+  ([lowering](../spec-sketch.md#lowering)): a literal becomes `lit` with its SI double and
+  dimension, unary minus on a literal folds into it, enum members become typed `lit`, input
+  and context names become `ref`, a JSON array or `[a, b]` becomes one `list` node, and unit
+  names are reserved tokens.
 * **Units** ([unit table](../spec-sketch.md#units)). A quantity has integer exponents over
   the SI base units plus a separate angle base, the radian. `sqrt` needs even exponents.
   Affine units are banned; temperature differences only. A literal's value is the binary64
@@ -56,19 +58,18 @@ are a load error.
   literal is `double(decimal) × 0.017453292519943295`, one multiplication. IFCX stores SI
   numbers, angles in radians.
 * **Errors.** An error propagates strictly; `if`, `switch`, `&&` and `||` evaluate lazily,
-  left to right ([errors](../spec-sketch.md#evaluation-and-errors)). An error reaching
-  geometry, an output or an `error` check stops geometry.
+  left to right ([errors](../spec-sketch.md#evaluation-and-errors)). Derived values are
+  evaluated on demand; an error stops evaluation only when it reaches geometry, an output, a
+  check or a property.
 * **Numbers.** Integers are 53-bit; overflow is an error. `/` subtracts dimension
   exponents: a quantity divided by a dimensionless value keeps its dimension (`depth / 4` is
   a length, `angle / 2` an angle), and a quotient whose exponents cancel is dimensionless.
   `div` floors. Every result normalises `-0` to `+0`. `==` is exact;
   `approx(a, b, tol)` is the tolerant form.
-* **Functions.** `if`, `switch`, `min`, `max`, `abs`, `floor`, `ceil`, `round`, `roundTo`,
-  `sqrt`, `pow` (non-negative integer literal exponent, fixed multiplication order), `sin`,
-  `cos`, `tan`, `atan2`, `concat`, `format` (pinned pattern grammar, round-half-even),
-  `len`, `at`, `range`, `map`, `sum`, `flatten`, `isBound`, `isSet`, `approx` and
-  `lookup(table, keys, column, mode)`. Path functions (v1.2): `length`, `pointAt`,
-  `tangentAt`, `frameAt`, `offsetPath`.
+* **Functions.** A fixed builtin set, listed with arity, types and release in the
+  [spec sketch](../spec-sketch.md#builtins); a call to any other name is a load error.
+  `pow` takes a non-negative integer literal exponent with a fixed multiplication order;
+  `format` has a pinned pattern grammar and rounds half to even.
 * **Frames** (v1.0 for `at` and `mirror`). `at` is a rigid frame: `origin`, `axis` (local z), `refDirection` (local x),
   or `origin` plus `rotate`. A non-orthogonal or zero-length axis is an evaluation error.
   `mirror` is an op; its output keeps outward normals and placements keep determinant +1.

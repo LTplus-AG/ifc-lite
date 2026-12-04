@@ -36,7 +36,7 @@
                          "default": {"uri": "https://identifier.buildingsmart.org/uri/fish/midas-materials/26/class/GLASS"} },
     "handleModel": { "type": {"slot": {"class": "IfcDiscreteAccessory", "requires": {"inputs": {"projection": "length"}}}},
                      "default": {"definition": "example.org/hardware/lever-handle@1.0.0",
-                                 "digest": "sha256-53e28b10f7691fb966442ed0bccfae48ffa371f66b75dc07cf90efa205186c9a",
+                                 "digest": "sha256-304c23bed51decaec839fa4f6ed093d25c0988d8c412128d5155bf3a2bf9321b",
                                  "values": {}},
                      "label": {"en": "Handle"} }
   },
@@ -151,8 +151,9 @@
         ] } }
     ] },
     { "identifier": "FootPrint", "targetView": "PLAN_VIEW", "when": "= isBound(cut) && !isCut", "ops": [
-      { "id": "outline", "op": "polyline", "class": "projection", "closed": true,
-        "style": "= if(cut.height <= 0 m, \"overhead\", \"projection\")",
+      { "id": "outline", "op": "polyline", "class": "projection", "closed": true, "style": "projection", "when": "= cut.height > 0 m",
+        "points": [["= left", "= front"], ["= right", "= front"], ["= right", "= back"], ["= left", "= back"]] },
+      { "id": "outlineOverhead", "op": "polyline", "class": "projection", "closed": true, "style": "overhead", "when": "= cut.height <= 0 m",
         "points": [["= left", "= front"], ["= right", "= front"], ["= right", "= back"], ["= left", "= back"]] }
     ] }
   ],

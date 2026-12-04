@@ -48,7 +48,8 @@ implementer can run it without ifc-lite's build.
   applies the baked-only port contract; a writer's files pass the reader checks with
   digests, paths, stamps, row expansion and catalog fields as specified; an evaluator
   produces bit-identical canonical records and the specified error codes; an exporter's IFC
-  is valid for the named schema and keeps the data in the export acceptance bar.
+  passes the buildingSMART validation service and an IDS published with the suite
+  ([0012](0012-ifc4-export.md#export-acceptance)).
 * **Mesh comparison is separate.** Meshes are kernel-specific. Comparing volume, area,
   bounding box and Hausdorff distance within a tolerance is a local diagnostic; it decides
   no pass. From v1.1, voids must overshoot the host.

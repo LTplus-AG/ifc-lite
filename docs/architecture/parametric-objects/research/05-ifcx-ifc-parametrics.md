@@ -28,7 +28,8 @@ Claims I could not check against a primary source are marked **(unverified)**.
   - **PR #105 "Post alpha"** (tomvandig, open since 2026-02-19): JSON Schema components, split
     attribute tables (NDJSON/Parquet) in a zip, explicit opinions, OpenAPI + SDKs, delta API.
   - **PR #93 "[WIP] Procedural window frame"** (aothms): the first procedural geometry sketch.
-    An open, unmerged proposal.
+    An open draft that defines 2D profiles only; its author notes that extrusion is not
+    implemented yet.
 
 ### 1.2 The file shape (alpha)
 
@@ -625,9 +626,9 @@ standard must say what a viewer does then.
 - **Cache provenance on derived geometry**: `derivedFrom`, definition id+version, evaluator id,
   `tolerance`, `sourceHash` over canonical (RFC 8785) resolved inputs. From Louis's PR #130 and
   tiers doc.
-- **Generate Tier P, not meshes.** A parametric definition's output should be PR #93 /
-  tiers-vocabulary procedural records (`extruded_area_solid`, profiles), from which Tier M is
-  derived, reusing existing procedural vocabulary.
+- **Generate Tier P, not meshes.** A parametric definition's output should be procedural
+  records from which Tier M is derived: profiles from PR #93, and solids such as
+  `extruded_area_solid` from the tier vocabulary, since #93 has no solids yet.
 - **Atomic, reference-free profile blobs and unions over deep inheritance** (PR #93).
 - **ETIM MC's interface ideas**: fixed right-handed Z-up frame and origin rules, numbered ports
   with position + direction, installation/functional space envelopes, parameter codes tied to a

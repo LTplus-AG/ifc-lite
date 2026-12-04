@@ -12,11 +12,11 @@ decision-makers: Louis Trümpler
 ## Context and Problem Statement
 
 Where does the standard live, who governs it, and what do its IFCX keys look like? IFCX is
-alpha; its procedural geometry, units and override semantics are not settled. In a comment
-on public issue #5, a contributor describes IFCX as "reliability/explicit first", with room
-for "embedding secondary schemas in the exchange where much richer parametric intent can be
-encoded". Our own position, not a buildingSMART one, is that parametrics fits best as an
-optional domain extension ([research 05](../research/05-ifcx-ifc-parametrics.md)). By code
+alpha; its procedural geometry, units and override semantics are not settled. In an
+individual comment on public issue #5 (2024-12-16), aothms describes IFCX as
+"reliability/explicit first", with room for "embedding secondary schemas in the exchange
+where much richer parametric intent can be encoded". Our own position, not a buildingSMART
+one, is that parametrics fits best as an optional domain extension ([research 05](../research/05-ifcx-ifc-parametrics.md)). By code
 reading at commit 1a63082, the reference validator rejects keys without a schema, keeps the
 last schema per key when it federates, and loads `imports` over the network; a successful
 load does not test conflicting schemas.
@@ -88,12 +88,14 @@ unrelated reader has not tested display and composition
 * A later submission can arrive with a spec, a conformance suite and two
   evaluators.
 * A different namespace decided by buildingSMART would mean a key migration
-  across existing files.
+  across existing files. Every value key carries the prefix, so every pilot file migrates.
 * Inlining stock schemas makes small files larger.
 * A DNS name in a definition id is a claim in v1.0, not a proof
   ([0011](0011-versioning-distribution-and-resolution.md)).
 
 ## More Information
 
-The post-alpha IFCX form (IFC5-development PR #105, open and unmerged; JSON Schema
-components) is a follow-up.
+The post-alpha IFCX form (IFC5-development PR #105, an open draft) moves component types to
+JSON Schema, splits files into a zip and records provenance. The keys, inline-schema rules
+and validator behaviour above are pinned to the alpha code; the carrier will be redone once
+post-alpha settles, so the ask to the IFCX group is limited to the boundary questions.

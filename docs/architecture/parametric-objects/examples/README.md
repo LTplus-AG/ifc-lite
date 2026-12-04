@@ -9,15 +9,15 @@ files embed the canonical form of every definition and package they use.
 
 | File | Release | Form | Notes |
 |---|---|---|---|
-| [wall-basin.json](wall-basin.json) | v1.0 | source | Worked example: ETIM MC000287 classification and frame, catalog table, optional input, ports with `code`, two envelopes, no host. Document digest `sha256-f0b90591bcd6ae64403138554fee6cf1fc42bb364418c2898a5d04a2cc1c0bf1`. |
+| [wall-basin.json](wall-basin.json) | v1.0 | source | Worked example: ETIM MC000287 classification and frame, catalog table, optional input, ports with `code`, two envelopes, no host. Document digest `sha256-82d9062b20aeeb602a9adc7db33a7f2fb2b6d5503c17c48b9dd21b883a153bd8`. |
 | [wall-basin-catalog.json](wall-basin-catalog.json) | v1.0 | canonical | Catalog package: `input` columns, a null cell, `article`, `gtin`, `gln`, `status`, `successor`, `validFrom`, `validTo` and `text` roles, and a `property` column. Document digest `sha256-f34c87fcd8b4c3238dcaa199450043b951096eda87113a2962bdce5e52114fea`. |
-| [pipe-elbow.json](pipe-elbow.json) | v1.0 | source | Pinned lookup package, revolve, origin at the centreline intersection, two ports, `NominalDiameter`. Document digest `sha256-c739fcf1a7651e5031da1826ee2ac731a69b2f9c58b0739f95be96832e0af2ff`. |
+| [pipe-elbow.json](pipe-elbow.json) | v1.0 | source | Pinned lookup package, revolve, origin at the centreline intersection, two ports, `NominalDiameter`. Document digest `sha256-5ecd35c99f14ac05e1a6781e5cfe6922ba23a9b42b85971b6da4191f14060026`. |
 | [pipe-elbow-dims.json](pipe-elbow-dims.json) | v1.0 | canonical | Lookup package with `keys` and `lookup` columns, read by the elbow. Document digest `sha256-4410dbcc6a276be625bfe9f7545c63bfef6a5582af5314f103a684a8a7c7b2f0`. |
-| [lever-handle.json](lever-handle.json) | v1.0 | canonical | Nested hardware. Document digest `sha256-53e28b10f7691fb966442ed0bccfae48ffa371f66b75dc07cf90efa205186c9a`, pinned by the window and the door. |
+| [lever-handle.json](lever-handle.json) | v1.0 | canonical | Nested hardware. Document digest `sha256-304c23bed51decaec839fa4f6ed093d25c0988d8c412128d5155bf3a2bf9321b`, pinned by the window and the door. |
 | [catalog-products.ifcx](catalog-products.ifcx) | v1.0 | | Three basins (two rows, one shared baked `Body`) and one elbow, with type nodes, classification, catalog fields, ports, `Clearance` envelopes, embedded definitions and both packages. |
-| [casement-window.json](casement-window.json) | v1.1 preview | source | Hosted window: datums, slot, keyed handles, `Void`, plan symbols. Document digest `sha256-44d6c39b27f92dc849327ba21b16a2f374a6bce21611ef384bd70287898375d6`. |
+| [casement-window.json](casement-window.json) | v1.1 preview | source | Hosted window: datums, slot, keyed handles, `Void`, plan symbols. Document digest `sha256-b06937ffe3b68524c110382c42c8c7a9d734a17295c4857c1a939dd37fbd0511`. |
 | [casement-in-wall.ifcx](casement-in-wall.ifcx) | v1.1 preview | | Window in a plain wall: `BodyBase`, cut `Body`, `Void`, generated handles, embedded window and handle definitions. |
-| [interior-door.json](interior-door.json) | v1.1 preview | source | Hosted door with handing, swing, two shared handles and a catalog package. Document digest `sha256-0c014016c40dca3afff54f7d145c5ebf763de873d331148b35d5204a82e8202a`. |
+| [interior-door.json](interior-door.json) | v1.1 preview | source | Hosted door with handing, swing, two shared handles and a catalog package. Document digest `sha256-660ba71678c8efc6ff65d662634f9f83ba8da50fe53ee4975c8efde46bef9814`. |
 | [interior-door-catalog.json](interior-door-catalog.json) | v1.1 preview | canonical | Catalog package with `input` and `article` columns. Document digest `sha256-aed5b44622bb89ab75cf72c94e0745565ad8c647639a61f9219882b8e9871c20`. |
 | [wall.json](wall.json) | v1.2 draft | source | Path input, layer set, levels, join clips, interface output. |
 | [railing.json](railing.json) | v1.3 draft | source | Path functions, nested `repeat` over `element`. |
@@ -33,7 +33,7 @@ Every step ran natively on 2026-12-04 in a standalone copy of this folder, follo
 step 4 fetches them again.
 
 1. **Generation.** `node tools/build.mjs . "$EXT/schemas" "$EXT/build.log"`. All 7 source
-   definitions lower without error (wall 22, railing 31, stair 47, window 148, door 86, basin
+   definitions lower without error (wall 22, railing 31, stair 47, window 157, door 86, basin
    29, elbow 25 expressions). The 13 flex cases of the basin, elbow, window and door pass
    bit-exact with the example tool's scalar evaluator, the window's and door's with the host
    context each case states. The tools do not run the flex cases of the v1.2 and v1.3 drafts.
@@ -42,13 +42,13 @@ step 4 fetches them again.
    ([what it checks](tools/README.md#what-verifymjs-checks)):
 
    ```
-   catalog-products.ifcx: 175 checks, 0 failures
-   casement-in-wall.ifcx: 104 checks, 0 failures
+   catalog-products.ifcx: 168 checks, 0 failures
+   casement-in-wall.ifcx: 98 checks, 0 failures
      generated child handle:sash1 -> c79d1f0d-8531-5a03-ac5b-b70f4e291478, GlobalId 37dHyDXJ5Q0wnRjmzEAHHu
    ```
 
    `node tools/selftest.mjs .` ([cases](tools/README.md#what-selftestmjs-mutates)): every case
-   is caught or correctly ignored as stated, `54 cases, 0 disagreements`, exit 0.
+   is caught or correctly ignored as stated, `58 cases, 0 disagreements`, exit 0.
 3. **ifc-lite parser.** `IFCX_DIST=<dist> node tools/check-ifclite.mjs <file.ifcx>` with
    `parseIfcx` from a `packages/ifcx/dist` built from a checkout whose `packages/ifcx/src`
    is identical to this branch:

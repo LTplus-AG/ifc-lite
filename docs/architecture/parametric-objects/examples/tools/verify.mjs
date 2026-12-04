@@ -118,7 +118,8 @@ export function verify(file) {
       lines.push(`  ${n.path}: pinned, no record and no baked children (a failed first evaluation)`);
     }
   }
-  for (const p of baked.keys()) ok(listedBaked.has(p), `baked node ${p} is listed by a derived record`);
+  // A baked node no record lists is not a failure: it may await compaction.
+  for (const p of baked.keys()) if (!listedBaked.has(p)) lines.push(`note: baked node ${p} is listed by no derived record`);
 
   function checkRecord(n, rec) {
     const A = composed(n);

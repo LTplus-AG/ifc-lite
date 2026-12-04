@@ -11,10 +11,11 @@ decision-makers: Louis Trümpler
 
 ## Context and Problem Statement
 
-What does a definition's geometry graph produce? IFC5-development PR #93, open and
-unmerged, proposes procedural geometry as a tier above meshes, with the mesh always
-derivable ([research 05](../research/05-ifcx-ifc-parametrics.md)). PR #130, also open, is
-the owner's own proposal for a minimal mesh tier. Neither is part of IFCX today. ifc-lite's
+What does a definition's geometry graph produce? IFC5-development PR #93, an open
+draft, defines 2D profiles only; its author notes that extrusion is not implemented
+([research 05](../research/05-ifcx-ifc-parametrics.md)). PR #130, the owner's own and also
+open, adds a minimal mesh tier and leaves procedural and B-rep tiers to separate proposals.
+Neither is part of IFCX today. ifc-lite's
 Rust kernel already implements the IFC procedural vocabulary.
 
 ## Considered Options
@@ -25,27 +26,19 @@ Rust kernel already implements the IFC procedural vocabulary.
 
 ## Decision Outcome
 
-Chosen option: "procedural records". ifcx-param defines its own procedural record schema,
-aligned with PR #93 and with IFC geometry. Records are internal to the evaluator: files
+Chosen option: "procedural records". ifcx-param defines its own procedural record schema.
+Profile records reuse PR #93's 2D profile shapes; solid, boolean and structure records are
+ifcx-param's own until IFC5 defines them. Records are internal to the evaluator: files
 store meshes ([0006](0006-always-baked-geometry.md)). Ops address named anchors and op
 outputs (from v1.1 also datums), never faces or edges.
 
-Common fields on every op (v1.0): `id` (required on `element` and `use`), `when` (inactive
-gives an empty result), `emit` (default `true`), `at` (a rigid frame,
-[0003](0003-expression-language-units-and-geometric-types.md)), `material` on solids
-([0015](0015-materials-and-layer-sets.md)). From v1.2 solids also take `clips: list<plane>`.
-
-| Group | Release | Ops |
-|---|---|---|
-| Profiles | v1.0 | `rectangle`, `rectangleHollow`, `circle`, `circleHollow`, `polygon` |
-| Solids | v1.0 | `extrude`, `revolve` (about local y), `block` (box between values; between datums from v1.1), `difference`, `union` |
-| Structure | v1.0 | `group`, `place`, `mirror` (`of` is always a list), `switch`, `repeat`, `use`, `element` ([0010](0010-composition-iteration-and-generated-identity.md) gives the release of each `repeat` form) |
-| 2D | v1.1 | `line`, `arc`, `polyline`, `fill`, `textAnchor`; optional derived `section` ([0016](0016-2d-symbols-and-representations.md)) |
-| Sweeps | v1.2 | `sweep`, `sweepLayers` ([0015](0015-materials-and-layer-sets.md)) |
-
-`block` lowers to an extrusion. The v1.0 worked examples are a wall-hung basin and a pipe
-elbow ([examples](../examples/README.md)). The field-level catalogue with defaults is an M0
-deliverable.
+The v1.0 ops (profiles, solids and structure), their common members and the members of each
+op are in the [spec sketch](../spec-sketch.md#ops). Later groups: 2D ops `line`, `arc`,
+`polyline`, `fill`, `textAnchor` and an optional derived `section` in v1.1
+([0016](0016-2d-symbols-and-representations.md)); `sweep`, `sweepLayers` and
+`clips: list<plane>` on solids in v1.2 ([0015](0015-materials-and-layer-sets.md)). The v1.0
+worked examples are a wall-hung basin and a pipe elbow ([examples](../examples/README.md)).
+The field-level catalogue with defaults is an M0 deliverable.
 
 **Kernel.** A kernel meshes records under the segment-count rules
 ([0004](0004-numeric-determinism.md)). A boolean the kernel rejects is an evaluation

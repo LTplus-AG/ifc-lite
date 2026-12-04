@@ -103,6 +103,12 @@ const PRIO = {}; ['=>', '||', '&&', '== !=', '< > <= >=', '+ -', '* /'].forEach(
 const ast = (op, ...args) => ({ op, args });
 const litQuantity = (lit) => { const { value, dim } = quantity(lit); return ast('lit', value, dim); };
 const memberIds = (members) => members.map((m) => (typeof m === 'string' ? m : m.id));
+// Every AST op name the sketch defines (operators, leaves, builtins); any other name is a load error.
+const KNOWN_OPS = new Set(['lit', 'ref', 'list', 'neg', 'get', 'lambda', '+', '-', '*', '/', '<', '<=', '>', '>=', '==', '!=', '&&', '||', '!',
+  'if', 'switch', 'min', 'max', 'abs', 'floor', 'ceil', 'round', 'roundTo', 'sqrt', 'pow', 'div', 'mod', 'sin', 'cos', 'tan', 'atan2',
+  'approx', 'concat', 'format', 'len', 'at', 'range', 'map', 'sum', 'flatten', 'isBound', 'isSet', 'lookup',
+  'length', 'pointAt', 'tangentAt', 'frameAt', 'offsetPath']);
+const known = (name) => { if (!KNOWN_OPS.has(name)) throw new Error('unknown function ' + name); return name; };
 class Parser {
   constructor(text, enums) {
     this.t = text.slice(1).match(/"(?:[^"\\]|\\.)*"|[0-9]+(?:\.[0-9]+)?|[A-Za-z_]\w*|=>|&&|\|\||[!=<>]=|[^\s]/g) || [];
@@ -132,7 +138,7 @@ class Parser {
     else if (t === 'true' || t === 'false') n = ast('lit', t === 'true');
     else if (/^[0-9]/.test(t)) n = this.number(t, 1);
     else if (UNITS.has(t)) throw new Error(`unit name "${t}" used as a name`);
-    else if (this.peek() === '(') { this.pop(); n = ast(t, ...this.items(')')); }
+    else if (this.peek() === '(') { this.pop(); n = ast(known(t), ...this.items(')')); }
     else n = ast('ref', t);
     while (this.peek() === '.') {
       this.pop(); const f = this.pop();
@@ -153,17 +159,18 @@ class Parser {
 }
 
 // Lowering by position. Each member of a known shape is an expression (E), structural (S: kept
-// as written, though expression text there still lowers) or literal only (L: kept as written, an
+// as written; expression text or an AST node is an error) or literal only (L: kept as written, an
 // AST node is an error). In every shape `label`, `description` and `message` are literal only and
 // other unlisted members are expressions; the sketch has no closed member list to reject against.
 // User-chosen ids (derived values, checks, datums, ports, switch cases, `use` value bindings)
 // are map keys, so they never decide how their value lowers: `values` and `properties` are id
-// maps (ids), where a key named `op` does not make the map an op. An op is one op or a list.
+// maps (ids), where a key named `op` does not make the map an op. A JSON array in an expression
+// position is a `list` node. A body, profile or switch case is one op or a list; an envelope is one op.
 const TEXT = { label: 'L', description: 'L', message: 'L' };
 const ENTRY = { type: 'S' }; // a derived value or an interface output
 const CHECK = { severity: 'S' };
 const DATUM = { plane: 'S', offset: 'S', midpoint: 'S', in: 'S' };
-const PORT = { type: 'S', domain: 'S', flow: 'S', system: 'S', code: 'S', connectionTypes: 'S' };
+const PORT = { domain: 'S', flow: 'S', system: 'S', code: 'S', connectionTypes: 'S' };
 const OP = { id: 'S', op: 'S', class: 'S', style: 'S', emit: 'S', of: 'S', kind: 'S', shared: 'S', slot: 'S', ref: 'S',
   index: 'S', closed: 'S', keyKind: 'S', part: 'S', type: 'S', name: 'S', function: 'S', domain: 'S', severity: 'S',
   identifier: 'S', targetView: 'S', max: 'L', values: 'ids', properties: 'ids', body: 'op', profile: 'op', cases: 'opMap', ops: 'ops', representations: 'reps' };
@@ -172,7 +179,7 @@ const mapOf = (kind) => ({ map: kind });
 const ROOT = {
   representations: 'reps', derived: mapOf(ENTRY), checks: mapOf(CHECK), datums: mapOf(DATUM), properties: 'ids',
   ifc: { type: {}, occurrence: {} },
-  interface: { envelopes: 'opMap', voids: 'opMap', anchors: mapOf({}), ports: mapOf(PORT), outputs: mapOf(ENTRY) },
+  interface: { envelopes: mapOf(OP), voids: 'opMap', anchors: mapOf({}), ports: mapOf(PORT), outputs: mapOf(ENTRY) },
 };
 const isAstNode = (x) => x && typeof x === 'object' && !Array.isArray(x) && Object.keys(x).sort().join() === 'args,op';
 const isTypedLiteral = (x) => x && typeof x === 'object' && !Array.isArray(x)
@@ -185,6 +192,7 @@ const isOpObject = (x) => isPlainObject(x) && typeof x.op === 'string' && !isExp
 // Shape rules for canonical AST nodes that the tools rely on: a ref names an input, derived
 // value or context by strings only; a lit holds one value and, for quantities, a dimension.
 function checkAst(n) {
+  known(n.op);
   if (n.op === 'ref' && !(n.args.length > 0 && n.args.every((a) => typeof a === 'string'))) throw new Error('malformed ref ' + JSON.stringify(n));
   if (n.op === 'lit' && !(n.args.length === 1 || n.args.length === 2)) throw new Error('malformed lit ' + JSON.stringify(n));
 }
@@ -214,7 +222,7 @@ export function lower(doc) {
       if (x.op === 'lit') return x.args.length === 1 && isTypedLiteral(x.args[0]) && 'q' in x.args[0] ? litQuantity(x.args[0]) : x;
       return { op: x.op, args: x.args.map((a) => (typeof a === 'string' ? a : expr(a))) };
     }
-    if (Array.isArray(x)) return x.map(expr);
+    if (Array.isArray(x)) return ast('list', ...x.map(expr));
     if (isOpObject(x)) return shaped(x, OP, x.op);
     if (isPlainObject(x) && !isTypedLiteral(x)) return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, expr(v)]));
     return scalar(x);
@@ -225,7 +233,7 @@ export function lower(doc) {
   };
   const at = (x, kind, where) => {
     if (kind === 'L') return checkLiteral(x, where);
-    if (kind === 'S') return isExpressionText(x) || isAstNode(x) ? expr(x) : x;
+    if (kind === 'S') { if (isExpressionText(x) || isAstNode(x)) throw new Error(`expression in a structural member: ${where}`); return x; }
     if (kind === 'E') return expr(x);
     if (kind === 'ids') return isPlainObject(x) && !isAstNode(x) && !isTypedLiteral(x)
       ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, at(v, 'ids', `${where}.${k}`)])) : expr(x);
@@ -449,14 +457,14 @@ export function evaluator(doc, given, packages = {}, context = {}) {
     throw new Error('exact lookup miss');
   };
   const checks = {};
+  // Derived values are evaluated on demand: one that nothing reads cannot fail the run.
   const run = () => {
-    for (const id of Object.keys(doc.derived || {})) get(id);
     let geometry = true;
     for (const [id, c] of Object.entries(doc.checks || {})) {
       checks[id] = ev(c.expr) ? 'pass' : 'fail';
       if (checks[id] === 'fail' && c.severity === 'error') geometry = false;
     }
-    return { values, derived, checks, geometry };
+    return { values, derived, checks, geometry, read: get };
   };
   return { ev, run };
 }
@@ -472,7 +480,9 @@ export function runFlex(doc, packages = {}) {
     const r = evaluator(doc, given, packages, flexContext(c.context)).run();
     const problems = [];
     for (const [id, want] of Object.entries(c.expect.derived || {})) {
-      const w = si(want); if (!Object.is(w, r.derived[id])) problems.push(`${id}: expected ${w}, computed ${r.derived[id]}`);
+      const w = si(want); let got;
+      try { got = r.read(id); } catch (e) { problems.push(`${id}: ${e.message}`); continue; }
+      if (!Object.is(w, got)) problems.push(`${id}: expected ${w}, computed ${got}`);
     }
     for (const [id, want] of Object.entries(c.expect.checks || {})) if (r.checks[id] !== want) problems.push(`check ${id}: expected ${want}, computed ${r.checks[id]}`);
     if ((c.expect.geometry === 'none') === r.geometry) problems.push(r.geometry ? 'expected no geometry' : 'an error check failed, but geometry is expected');
@@ -483,7 +493,7 @@ export function runFlex(doc, packages = {}) {
 // Evaluated port record: optional fields (system, code, connectionTypes, nominalSize) are written
 // only when the definition declares them.
 export function evalPort(p, ev) {
-  const r = { frame: { origin: p.frame.origin.map(ev), axis: p.frame.axis.map(ev), refDirection: p.frame.refDirection.map(ev) },
+  const r = { frame: { origin: ev(p.frame.origin), axis: ev(p.frame.axis), refDirection: ev(p.frame.refDirection) },
     domain: p.domain, flow: p.flow };
   for (const k of ['system', 'code', 'connectionTypes']) if (p[k] !== undefined) r[k] = p[k];
   if (p.nominalSize !== undefined) r.nominalSize = ev(p.nominalSize);
@@ -493,7 +503,7 @@ export function evalPort(p, ev) {
 export const evalPorts = (doc, ev) => Object.fromEntries(Object.entries(doc.interface?.ports || {}).map(([id, p]) => [id, evalPort(p, ev)]));
 // An envelope box as a stored mesh.
 export function envelopeMesh(e, ev) {
-  const [x0, x1] = e.x.map(ev); const [y0, y1] = e.y.map(ev); const [z0, z1] = e.z.map(ev);
+  const [x0, x1] = ev(e.x); const [y0, y1] = ev(e.y); const [z0, z1] = ev(e.z);
   return usdMesh(box(x0, x1, y0, y1, z0, z1));
 }
 // Lookup tables a definition pins as data packages: table name to {package, digest}.

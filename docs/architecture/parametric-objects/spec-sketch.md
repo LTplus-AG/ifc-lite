@@ -16,6 +16,8 @@ the ADR is the short form. Full example files are in [examples/](examples/README
 | canonical form | A document with expressions as AST nodes, serialised as RFC 8785 bytes. Published and pinned. |
 | lowering | The fixed translation from source form to canonical form ([Lowering](#lowering)). |
 | document digest | SHA-256 of a canonical document's bytes. A pin names a document by `id@version` plus this digest. |
+| pin | `id@version` plus the document digest. |
+| procedural record | A geometry record an op emits, which a kernel meshes. |
 | evaluation digest | SHA-256 of a definition without its metadata. Metadata edits leave it unchanged. |
 | type node | The IFCX node for one product type: class, pin, values, catalog fields. |
 | occurrence | A placed instance that inherits a type node and carries the baked geometry. |
@@ -25,7 +27,7 @@ the ADR is the short form. Full example files are in [examples/](examples/README
 | bake profile | The representation identifiers a project stores, such as `Body` and `Clearance`. |
 | use site | The name path of a nested definition inside its parent, repeat keys included (`handle:sash1`). |
 | port | A typed connection frame on an object, such as a drain outlet. |
-| envelope | A box of space an object needs (installation, operation, maintenance, functional), baked as `Clearance`. |
+| envelope | A box of space an object needs (installation, operation, maintenance, functional), baked as `Clearance`. Mapped to the ISO 16757-2 space types in the [proposal](proposal.md#iso-16757-and-vdi-3805). |
 | flex case | A stored test: input values plus the derived values and check results they must produce. |
 | frame convention | The declared origin and axes of the object frame, for example `etim-mc`. |
 
@@ -35,8 +37,9 @@ The scope of each release is in the [README](README.md#releases). Every section 
 the first release it applies to. Part 1 covers v1.0; Part 2
 covers v1.1; Part 3 gives direction for v1.2 and v1.3.
 
-The op set per release is in [ADR 0005](adr/0005-geometry-ops-emit-procedural-tier.md).
-v1.0 bakes no curves: `Axis` and the 3D curve ops are not in v1.0.
+The v1.0 ops and their members are in [Ops](#ops); later op groups are in
+[ADR 0005](adr/0005-geometry-ops-emit-procedural-tier.md). v1.0 bakes no curves: `Axis` and
+the 3D curve ops are not in v1.0.
 
 # Part 1. Catalog products
 
@@ -73,6 +76,16 @@ unique within the definition and live in their own namespace.
 `displayUnit` only sets how an editor shows them. Only an `"optional": true` input may lack
 a default. A schedulable input's identity on schedules is `(uri, portCode?)`: `portCode`
 tells apart two inputs with the same `uri`, such as the drain diameter of port 1 and port 2.
+v1.0 input types are `length`, `angle`, `material`, `{"enum": "<name>"}` and slot inputs
+([`use` and slots](#use-and-slots)); other types wait for a generated-schema encoding (M0). A
+material `default` is a `{uri}` literal; a writer resolves it to a material node and writes
+`{ref}`, so no value key or hash holds the URI.
+
+**Logic and output.** A derived value, and an interface output, is `{type, expr}`. A check is
+`{expr, severity, message}` with severity `error` or `warning`. `interface.anchors` maps an id
+to `{point}`. `properties` maps a property key to an expression; a writer puts it on the type
+node when every input it reads is type-scoped, otherwise on each occurrence. A type node
+written from a row also carries `bsi::ifc::prop::TypeName` set to the row id.
 
 **Unset.** A value is unset when its key is absent or its row cell is `null`. Reading an
 unset input yields its declared default. Without a default the read is an error, except as
@@ -96,22 +109,46 @@ lint (M1b) checks evaluated defaults against it.
 expression text; any other value is a typed literal. A literal string that must begin with
 `=` is written as an expression: `"= \"=x\""`.
 
-**Canonical form.** Text is not allowed. An expression position holds an AST node, an
-object whose only members are `op` and `args`. Fields that accept only literals keep typed
-literals: `default`, `range`, `step`, `max`, table cells, `flex`, `migrations`, `label`,
-`message`, `description`, and in `ui` every member except `enabled` and `visible`.
+**Canonical form.** Text is not allowed. An expression position holds an AST node only, an
+object whose only members are `op` and `args`; typed literals appear only in literal-only
+members.
 
 | Typed literal | Meaning |
 |---|---|
 | `{"q": "900", "u": "mm"}` | quantity; `q` is an exact decimal string (`-?[0-9]+(\.[0-9]+)?`: no exponent, no `+`), `u` a unit ([Units](#units)) |
 | `2`, `true`, `"text"` | integer, boolean, string (NFC, code-point semantics) |
 | `{"enum": "DN", "member": "dn25"}` | enum member |
-| `{"uri": "…"}` | material reference by dictionary URI |
-| `[0, -1, 0]` | dimensionless vector; a point is a list of three lengths |
+| `{"uri": "…"}` | material reference by dictionary URI; only in a material input's `default` |
+| `[0, -1, 0]` | a list; in an expression position it lowers to one `list` node ([rule 9](#lowering)) |
+
+**Member kinds.** Each member of a document part is an expression position, structural (a
+JSON literal; expression text or an AST node there is a load error) or literal-only (typed
+literals; an AST node there is a load error, and a string beginning with `=` is a string).
+Map keys (input, derived, check, port, case and property ids) are names, never expressions.
+
+| Part | Expressions | Structural | Literal-only |
+|---|---|---|---|
+| Input | `ui.enabled`, `ui.visible` | `type`, `optional`, `scope`, `schedulable`, `uri`, `portCode`, `displayUnit` | `default`, `range`, `step`, `label`, `description`, other `ui` members |
+| Derived value, interface output | `expr` | `type` | |
+| Check | `expr` | `severity` | `message` |
+| Table, package | | `catalog`, `package`, `digest`, `mustMatchRow`, `keys`, `columns` | row cells |
+| Representation entry | `when` | `identifier`, `targetView`, `ops` (a list of ops) | `label` |
+| Op ([Ops](#ops)) | every other member, including `when`, `at`, `material` | `id`, `op`, `of`, `ref`, `slot`, `shared`, `emit`, `index`, `keyKind`, `part`, `kind`, `class`, `style`, `closed`, `identifier`, `targetView`; op-valued `body`, `profile`, `cases`, `ops` | `max`, `label`, `description` |
+| Frame (`at`, port `frame`) | `origin`, `axis`, `refDirection`, each a `list` | | |
+| Port | `frame`, `size`, `nominalSize` | `domain`, `flow`, `system`, `code`, `connectionTypes` | |
+| Envelope | as its op (`block`: `x`, `y`, `z`) | `kind`, `op` | |
+| Anchor | `point` | | `label` |
+| `properties`, `ifc.type`, `ifc.occurrence` | each value | the keys | |
+| Datum (v1.1) | `at`, `by` | `plane`, `offset`, `midpoint`, `in` | |
+| Document | | identity members | `flex`, `migrations` |
+
+The closed member list per op is an M0 deliverable.
 
 Every AST node has one shape, `{"op": <name>, "args": [...]}`. Leaves are `lit` and `ref`.
 Operators use their symbol as `op` (`+ - * / < <= > >= == != && || !`, `neg` for unary
-minus); functions use their name; a list is `list`. `"= wasteDiameter <= depth / 4"` is
+minus); functions use their name ([Builtins](#builtins)); a list is `list`. From v1.2, `get`
+reads a field of a value that is not a name and `lambda` is `[variable, body]`. A string in
+expression text uses JSON string syntax and escapes. `"= wasteDiameter <= depth / 4"` is
 stored as:
 
 ```json
@@ -133,7 +170,8 @@ compare only with their own type. Every result normalises `-0` to `+0`.
 *Release: v1.0.*
 
 Lowering is a pure function from source to canonical form. Two implementations that follow
-these rules produce the same bytes and so the same digests.
+these rules and the [operator table](#operators) produce the same bytes and so the same
+digests.
 
 1. A quantity literal lowers to `{"op": "lit", "args": [<SI double>, <dimension>]}`. The
    dimension is an object of base-unit exponents (`{"m": 1}`, `{"rad": 1}`,
@@ -143,20 +181,26 @@ these rules produce the same bytes and so the same digests.
    the fixed double `0.017453292519943295`.
 3. A JSON number in an expression position lowers to `lit` with no dimension when its value
    is an integer within ±(2^53 − 1), otherwise to `lit` with dimension `{}`. In expression
-   text the lexeme decides: `1` is an integer, `1.0` dimensionless. A boolean, string or enum
-   member lowers to `lit` with its value and no dimension.
+   text the lexeme decides: `1` is an integer, `1.0` dimensionless; an integer lexeme outside
+   ±(2^53 − 1) is a load error. A boolean, string or enum member lowers to `lit` with its
+   value and no dimension.
 4. Unary minus directly on a numeric literal folds into it: `-0.5 m` is
    `{"op": "lit", "args": [-0.5, {"m": 1}]}`. Anywhere else it is `neg`.
 5. Input, derived, datum (v1.1), table and context names lower to `ref`; a field path adds
    arguments (`host.thickness` is `{"op": "ref", "args": ["host", "thickness"]}`). `DN.dn25`
    is `{"op": "lit", "args": [{"enum": "DN", "member": "dn25"}]}`.
 6. Unit names are a reserved token class: no input, derived value or lambda variable may use
-   one.
+   one, and a unit name may appear only directly after a numeric literal.
 7. `pow(x, n)` takes a non-negative integer literal `n` and evaluates as `1 * x * x ...`,
    left to right, `n` multiplications.
 8. `format(x, pattern)` takes a pattern of `0` digits with an optional `.` and fraction
    digits (`"0"`, `"00"`, `"0.000"`). It rounds the exact decimal expansion of the double
    half to even at the last pattern digit and pads with leading zeros.
+9. A JSON array in an expression position and the text `[a, b]` both lower to one `list`
+   node, element by element: `[0, -1, 0]` is a `list` of three integer `lit`s. This is the
+   only form of a vector, point or list.
+10. A call to a name that is not a [builtin](#builtins) is a load error. A structural member
+    holding expression text or an AST node is a load error ([Member kinds](#expression-forms)).
 
 The examples were lowered by [examples/tools/lib.mjs](examples/tools/lib.mjs), which follows
 these rules for the units below.
@@ -173,6 +217,46 @@ these rules for the units below.
 
 The full table, with the other catalog units and a compound-unit grammar (`kg/m3`,
 `W/(m2.K)`), is an M0 deliverable. Temperatures are differences only; there is no offset unit.
+
+### Operators
+
+Lowest precedence first. Binary operators are left-associative. Unary `-` and `!` bind
+tighter than every binary operator (`!a == b` is `(!a) == b`); a field `.` and a call bind
+tightest.
+
+| Precedence | Operators |
+|---|---|
+| 1 | `=>` (lambda, v1.2) |
+| 2 | `\|\|` |
+| 3 | `&&` |
+| 4 | `==`, `!=` |
+| 5 | `<`, `>`, `<=`, `>=` |
+| 6 | `+`, `-` |
+| 7 | `*`, `/` |
+| 8 | unary `-`, `!` |
+
+### Builtins
+
+Dimensions follow [Typing](#expression-forms). A name not listed here is a load error.
+
+| Function | Arguments | Result | Release |
+|---|---|---|---|
+| `if(c, a, b)` | `c` boolean; `a`, `b` unify | the unified type; only the taken branch is evaluated | v1.0 |
+| `min`, `max` | two or more of equal dimension | that dimension | v1.0 |
+| `abs(x)` | quantity or integer | same | v1.0 |
+| `floor`, `ceil`, `round` | one quantity | same dimension; integer when dimensionless | v1.0 |
+| `roundTo(x, step)`, `approx(a, b, tol)` | equal dimensions | same dimension; `approx` boolean | v1.0 |
+| `sqrt(x)` | quantity with even exponents | halved exponents | v1.0 |
+| `pow(x, n)` | quantity; `n` a non-negative integer literal ([rule 7](#lowering)) | exponents times `n` | v1.0 |
+| `div(a, b)`, `mod(a, b)` | two integers | integer; `div` floors | v1.0 |
+| `sin`, `cos`, `tan` | one angle | dimensionless | v1.0 |
+| `atan2(y, x)` | two of equal dimension | angle | v1.0 |
+| `isSet(name)` | an input name | boolean ([Unset](#definition-documents)) | v1.0 |
+| `lookup(table, keys, column, mode)` | a table name, a `list`, two string literals ([Tables](#tables-and-data-packages)) | the column's type | v1.0 |
+| `concat`, `format` | strings; a number and a pattern ([rule 8](#lowering)) | string | v1.0 |
+| `switch`, `len`, `at`, `range`, `map`, `sum`, `flatten` | signatures M0 | | v1.0 |
+| `isBound(name)` | a context name | boolean | v1.1 |
+| `length`, `pointAt`, `tangentAt`, `frameAt`, `offsetPath` | a path ([ADR 0015](adr/0015-materials-and-layer-sets.md)) | | v1.2 |
 
 ## Worked example: a wall-hung basin
 
@@ -276,11 +360,15 @@ xy plane of its op's `at`, lower-left corner (rectangles) or centre (circles) at
 profile `origin`, default 0. In `at`, local x is `refDirection`, local z is `axis`, local y
 is `axis × refDirection`; an `at` with only `origin` keeps the parent's axes. `emit: false`
 ops are drawn only where a `place` or `mirror` names them. A switch member with no case
-yields nothing. `ifc.type` sets attributes of the exported IFC type entity and
-`ifc.occurrence` those of the occurrence; an attribute the target schema lacks is skipped.
+yields nothing. A `switch` case, `body` and void hold one op or a list of ops; an envelope
+is one op. `ifc.type` sets attributes of the exported IFC type entity and `ifc.occurrence`
+those of the occurrence, each value an expression; an attribute the target schema lacks is
+skipped.
 
-**Flex cases** compare bit-exact: an expected quantity is a decimal that converts to exactly
-the evaluated double. The basin has three. Width 500 mm and depth 400 mm expect `wasteY`
+**Flex cases** are `{values, context?, expect: {derived?, checks?, geometry?: "none"}}` and
+compare bit-exact: an expected quantity is a decimal that converts to exactly the evaluated
+double. `"none"` holds exactly when an `error` check fails. Every check is evaluated. The
+basin has three. Width 500 mm and depth 400 mm expect `wasteY`
 `-0.2 m` and `tailBottom` `-0.45999999999999996 m`, the double that `-(0.16 + 0.3)` gives.
 Depth 300 mm with a 90 mm waste expects `wasteFits` to fail and no geometry. Depth 400 mm
 with `tapHoleOffset` 420 mm expects `tapHoleOnRim` to fail.
@@ -315,9 +403,11 @@ A cell may be `null`. A null `input` cell writes no value key, so the input is u
 ([Unset](#definition-documents)); the basin's `B500` has no tap hole. Packages carry no prices.
 
 `lookup(table, keys, column, mode)` takes one key value per entry of `keys`, in that order,
-and may read only columns whose role is `lookup`; inputs reach evaluation through value
-resolution, never through `lookup`. `exact` compares with `==`; `nearest` and `range` take one
-numeric key column. `column` must be a string literal, so the result type is known at load.
+and may read only columns whose role is `lookup`, key columns included; inputs reach
+evaluation through value resolution, never through `lookup`. `keys` is a `list` expression;
+`column` and `mode` are string literals, so the result type is known at load. Key tuples are
+unique within a table; a duplicate is a load error. `exact` compares with `==`; `nearest` and
+`range` take one numeric key column.
 
 **Data packages.** A data package is a canonical document with `kind: "package"`, `id`,
 `version`, `for` (the definition id), `language`, `licence`, `outputGrant`, `columns`,
@@ -358,9 +448,11 @@ connectionTypes?, nominalSize?, size}`. The frame's `axis` points out of the obj
 `domain` maps to `IfcDistributionPort.PredefinedType` (`PIPE`, `DUCT`, `CABLE`, ...), `flow`
 to `FlowDirection`, `system` to `SystemType`. `code` is the manufacturer's port code (ETIM
 PortCode). `connectionTypes` lists connection type URIs (ETIM CT classes in bSDD).
-`nominalSize` is the trade size as text (`"1 1/4 inch"`, `"DN 50"`); `size` is the
-evaluated diameter. The derived record repeats the evaluated ports in the object frame (SI
-values), so a reader can connect objects without an evaluator. A validation contract for
+`nominalSize` is the trade size as a string (`"1 1/4 inch"`, `"DN 50"`, or the elbow's
+`"= sizeLabel"`); `size` is the evaluated diameter. `frame`, `size` and `nominalSize` are
+expressions; `domain`, `flow`, `system`, `code` and `connectionTypes` are literals. The
+derived record repeats the evaluated ports in the object frame (SI values), so a reader can
+connect objects without an evaluator. A validation contract for
 ports on objects read as baked only is an M1b item.
 
 **Optionality.** `frame`, `domain`, `flow` and `size` are required. `system`, `code`,
@@ -369,9 +461,46 @@ absent from the evaluated port. IFC export writes ports on the type only when ev
 occurrence of that type has the same evaluated ports; otherwise it writes them on each
 occurrence.
 
+## Ops
+
+*Release: v1.0, except where a row says otherwise.*
+
+Every op takes `id` (required on `element` and `use`; unique in the definition), `when`
+(false gives an empty result and its arguments are not evaluated), `emit` (default `true`)
+and `at` (a rigid frame, [Conventions](#worked-example-a-wall-hung-basin)). Solids also take
+`material` ([ADR 0015](adr/0015-materials-and-layer-sets.md)) and `part`
+([Baked children](#ifcx-carrier)). A length interval is a `list` of two lengths; sizes are
+lengths.
+
+| Op | Members | Release |
+|---|---|---|
+| `rectangle`, `rectangleHollow` | `x`, `y` (sizes), `wall` (hollow only), `origin`? | v1.0 |
+| `circle`, `circleHollow` | `radius`, `wall` (hollow only), `origin`? | v1.0 |
+| `polygon` | `points`, a `list` of 2D points | v1.0 |
+| `block` | `x`, `y`, `z`, each an interval | v1.0; between datums v1.1 |
+| `extrude` | `profile` (one profile op), `depth` along local z | v1.0 |
+| `revolve` | `profile`, `angle`, about local y | v1.0 |
+| `difference`, `union` | `of`, op ids; `difference` subtracts the rest from the first | v1.0 |
+| `group` | `ops` | v1.0 |
+| `place`, `mirror` | `of`, a list of op ids; `mirror` also `plane` | v1.0 |
+| `switch` | `on`, `cases` (a member id to one op or a list) | v1.0 |
+| `repeat` | `count`, `max` (literal), `index` (a name), `key`, `keyKind`, `body` | v1.0; keyed shared `use` v1.1; over `element` v1.3 |
+| `use` | `ref` or `slot`, `values`, `context`, `shared` ([`use` and slots](#use-and-slots)) | v1.0 |
+| `element` | `class`, `ifc`, `representations`, `properties` | v1.0 |
+
+`block` lowers to an extrusion. Authored 2D ops are v1.1
+([View cut and authored 2D](#view-cut-and-authored-2d)); sweeps are v1.2.
+
+**Envelopes.** `interface.envelopes` maps an id to one solid op (v1.0: `block`) with a
+structural `kind`: `installation`, `operation`, `maintenance` or `functional`. Each is baked
+as `Clearance.<id>` ([What is stored](#ifcx-carrier)).
+
 ## IFCX carrier
 
 *Release: v1.0.*
+
+This carrier targets the IFCX alpha encoding and will be redone for the post-alpha form
+(IFC5-development PR #105).
 
 Keys use the provisional publisher prefix `ifclite::param::`; schema authority, version
 collisions and migration ownership are open ([ADR 0001](adr/0001-ifcx-extension-namespace.md)). The `definitionKey` is derived from the
@@ -398,7 +527,11 @@ by `.`. `example.org/sanitary/wall-basin` gives `org.example::sanitary.wall-basi
 occurrence inherits its type through the edge named after its class: drop `Ifc`, lower-case
 the first letter, append `Type` (`IfcSanitaryTerminal` gives `sanitaryTerminalType`).
 Materials are inherited through `material`. The derived record and the baked children sit on
-each occurrence; equal bakes share one baked node by content path.
+each occurrence; equal bakes share one baked node by content path. A type node is a node an
+occurrence inherits through a `*Type` edge, or a node with no `*Type` edge of its own that
+has a `*Type` class, `ifclite::param::row` or `ifclite::param::catalog`. It carries no
+derived record and no baked children. The composed node reads the type node's attributes
+first and the occurrence's over them.
 
 **Core schema.** Published once by ifcx-param, version 1; exact JSON in
 [catalog-products.ifcx](examples/catalog-products.ifcx). `derived` is an Object with
@@ -434,7 +567,7 @@ path>"}`; a slot value `{definition: "<id>@<version>", digest, values}`; a bindi
   "attributes": {
     "bsi::ifc::class": { "code": "IfcSanitaryTerminal", "uri": "…" },
     "bsi::ifc::prop::TypeName": "B600",
-    "ifclite::param::ref": { "definition": "example.org/sanitary/wall-basin@1.0.0", "digest": "sha256-f0b9…" },
+    "ifclite::param::ref": { "definition": "example.org/sanitary/wall-basin@1.0.0", "digest": "sha256-82d9…" },
     "ifclite::param::row": "B600",
     "ifclite::param::catalog": { "manufacturer": "Example Sanitary Ltd", "articleNumber": "WB-600-450",
       "gtin": "9520000006006", "status": "active", …, "digest": "sha256-f34c…" },
@@ -448,8 +581,8 @@ path>"}`; a slot value `{definition: "<id>@<version>", digest, values}`; a bindi
   "children": { "Body": "734254ad-…", "Clearance.installation": "c171ed23-…", "Clearance.functional": "a0b824ec-…" },
   "attributes": { "bsi::ifc::class": { "code": "IfcSanitaryTerminal", "uri": "…" },
     "usd::xformop": { "transform": [[1,0,0,0],[0,1,0,0],[0,0,1,0],[1,0,0.85,1]] },
-    "ifclite::param::derived": { "inputsHash": "sha256-d6cd…", "sourceHash": "sha256-d90b…",
-      "dependencies": { "definition": "sha256-f0b9…", "uses": {}, "packages": {} },
+    "ifclite::param::derived": { "inputsHash": "sha256-5c50…", "sourceHash": "sha256-08ab…",
+      "dependencies": { "definition": "sha256-82d9…", "uses": {}, "packages": {} },
       "outputDigest": { "Body": "sha256-b4af…", "Clearance.installation": "sha256-7849…", "Clearance.functional": "sha256-f2d9…" },
       "ports": { "waste": { "frame": { "origin": [0, -0.225, -0.45999999999999996], "axis": [0,0,-1], "refDirection": [1,0,0] },
                             "domain": "PIPE", "flow": "SOURCE", "system": "DRAINAGE", "code": "1",
@@ -473,6 +606,8 @@ effective bake profile includes `Clearance`, each envelope is stored as
 `Clearance.<envelope id>`, a closed mesh with `usd::usdgeom::visibility` set to
 `invisible`, and is exported as a `Clearance` representation where the target schema has
 that identifier. An instance whose first evaluation fails stores no body and a diagnostic.
+Every pinned node other than a type node that has baked children carries a derived record;
+a pinned node without one has no baked children (a failed first evaluation).
 
 **Embedded documents.** A canonical definition or data package travels in a file as a node
 carrying `ifclite::param::definition`, a string holding the canonical JSON. The node is a
@@ -480,9 +615,11 @@ child of the project named `definition:<hex digest>`; its path is UUIDv5(identit
 namespace, `"definition/" + document digest`). The digest is over the UTF-8 bytes of that
 string.
 
-**Bake profile.** `{"representations": ["Body", "Clearance"]}` on the project node. The
-effective profile of a definition is `Body` plus the listed identifiers it declares, sorted,
-plus `cutHeight` when it declares a view cut (v1.1). Envelopes are baked only when the
+**Bake profile.** `{"representations": [<identifier>, …], "cutHeight"?}` on the project
+node, for example `{"representations": ["Body", "Clearance"]}`. The effective profile of a
+definition has the same shape: `Body` plus the listed identifiers it declares, sorted, plus
+`cutHeight` when it declares a view cut (v1.1). A definition with at least one envelope
+declares `Clearance`. Envelopes are baked only when the
 effective profile includes `Clearance`; a project profile of `["Body"]` bakes none. The
 basin's is `["Body", "Clearance"]`, the elbow's `["Body"]`.
 
@@ -533,7 +670,8 @@ evaluation digest; `uses` maps each expanded `use` site to the evaluation digest
 there, not deduplicated; `packages` maps each lookup table that evaluation reads (prefixed by
 the use site when nested) to its package evaluation digest; `bakeProfile` is the effective
 profile; `values` holds every declared input of the root after defaults (quantities as SI
-doubles, enums as member ids, unset inputs without a default as `null`, materials as node paths, slots
+doubles, enums as member ids, unset inputs without a default as `null`, materials as node paths
+(never a URI), slots
 as `{definition: "<id>", values}`); `context` maps binding name to field to value, holding
 `handedness` when an expression names it and always for an element produced by a `use`;
 `cuts` is `[]` except on a cut host (v1.1, [Hosts and cutting](#hosts-and-cutting)).
@@ -619,11 +757,14 @@ produces a key, the writer deletes that child in its own layer and reports it.
    not in canonical form, typecheck, reject cycles in `derived`, `datums` (v1.1), op references and
    bindings, and compute the static cost bound, charging every expanded `use`.
 4. **Resolve values and context.** Composed value and slot keys, defaults for missing keys,
-   then context: `handedness`; from v1.1 the parent host, `bind` keys and the view cut. An
+   then context: `handedness`; from v1.1 the parent host, `bind` keys and the view cut
+   (`kind: "viewCut"`). A context bound to `null` is unbound, a bare name reads the whole
+   binding, and a missing field is an error. An
    instance override of a type-scoped input is a validation error. Ranges and steps are
    checked; steps on lengths on the shortest round-trip decimal of the stored double.
-5. **Derived, datums (v1.1), checks** in dependency order. A failed `error` check stops
-   evaluation; a failed `warning` check is a diagnostic.
+5. **Checks**, reading derived values and datums (v1.1) on demand. Every check is evaluated.
+   A failed `error` check means no geometry and no outputs; a failed `warning` check is a
+   diagnostic.
 6. **Geometry** per representation in the effective bake profile. An op whose `when` is
    false yields nothing and its arguments are not evaluated.
 7. **Mesh** in a cancellable worker. Curves use the fixed segment-count rules. A boolean the
@@ -641,12 +782,13 @@ Errors: a non-finite result, division or `mod` by zero, `sqrt` of a negative, in
 overflow past ±(2^53 − 1), `count` outside `0..max`, a duplicate or malformed key, an exact
 `lookup` miss, `at` out of range, reading an unset input that has no default outside
 `isSet`, arithmetic on an unset value, unbound optional context, a string or list over its
-cap. An error that reaches a geometry argument, an `ifc`
-or property value, or an `error` check stops evaluation as in step 5.
+cap. Derived values are evaluated on demand: an error stops evaluation only when it reaches
+a geometry argument, an output, a check, or an `ifc` or property value. An error in a
+derived value nothing reads has no effect.
 
 **Numbers.** Scalars must be bit-exact across implementations: `sin`, `cos`, `tan` and `atan2`
-come from one pinned reference math library, and `sqrt` and arithmetic are IEEE 754
-binary64 ([ADR 0004](adr/0004-numeric-determinism.md)). Geometry is compared within a
+come from one pinned reference math library, chosen in M0 (the examples use V8's `Math`), and
+`sqrt` and arithmetic are IEEE 754 binary64 ([ADR 0004](adr/0004-numeric-determinism.md)). Geometry is compared within a
 tolerance.
 
 ## Federation and merge
@@ -665,7 +807,8 @@ output points that occurrence at a new baked node, masking its reference to the 
 the writer's layer; it never removes the old node, which other occurrences may share. No
 per-layer operation removes a baked node: zero references in one layer do not show that no
 other layer uses it. Removal is a compaction over the composed stack, which sees every
-reference.
+reference. Before compaction a file may hold baked nodes that no record lists; readers
+ignore them.
 
 ## Resource limits
 

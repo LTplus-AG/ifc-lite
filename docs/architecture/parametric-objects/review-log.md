@@ -118,7 +118,35 @@ the elbow reads a pinned lookup package; the verifier checks package stamps, bot
 of baked edges, embedded document names, requiredness and `mustMatchRow`; publishing and
 hashing steps in the implementation plan.
 
-## State after round 5
+## Round 6
+
+| Review | What it looked at | Blocker | Major | Minor |
+|---|---|---|---|---|
+| Standards cold read | The proposal as a standards group member, with twelve claims checked against public sources | 2 | 9 | 25 |
+| Sketch against tools | Rules the example tools apply that the sketch did not state | 1 | 15 | 15 |
+| First pull requests | The first three planned pull requests against this repository's files and gates | 2 | 8 | 10 |
+| Second implementation | Lowering, hashes and flex cases rebuilt from the sketch alone, outside the authoring toolchain | | | |
+| **Total** | | **5** | **32** | **50** |
+
+- Ran natively by the reviewers: a Python program written from the sketch without reading
+  the example tools. It reproduced every input hash, output digest and baked path in
+  `catalog-products.ifcx` and all five flex cases bit for bit. Two document digests and four
+  source hashes matched only after it guessed that IFC attribute values are expressions.
+  That program predates this round's change to the `list` form and was not rerun.
+- Checked against public sources: nine of twelve claims were correct as written; the
+  descriptions of IFC5 PR #93 and of ISO 16757 were not and are corrected. The ETIM MC
+  guideline and CADENAS claims could not be reached and are marked unverified.
+- Read, not run: the implementation plan corrections.
+- Ran natively after editing: the steps in [what was run](examples/README.md#what-was-run).
+
+Main changes: one canonical form for lists; tables in the sketch for member kinds, operator
+precedence, builtins and ops; derived values evaluated on demand; a baked node no record
+lists is a note, not a failure; the ask is three questions only the IFCX group can answer;
+export acceptance rests on the buildingSMART validation service and a published IDS;
+ISO 16757 named as a possible competing standard; the first milestone split into five pull
+requests with the gates each must pass. Still open and blocking circulation: the licence.
+
+## State after round 6
 
 What ran is in [what was run](examples/README.md#what-was-run).
 

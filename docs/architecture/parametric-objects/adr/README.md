@@ -12,13 +12,14 @@ how ifc-lite builds it and bind no other implementation.
 Numbering is frozen from first publication. After that a decision is never renumbered: a
 replaced ADR keeps its file and gets `status: superseded by NNNN`.
 
-Status values: `accepted` means the decision is unchanged since the owner's design
-interview; `draft` means it was written or changed in review and awaits the owner. Every
-ADR is currently a draft; the last column says what differs from the interview decision.
+Status values: `draft` means the author proposes it and it awaits the author's review;
+`accepted` would mean the author approved it after that review. Neither means any standards
+group has agreed to it. Every ADR is currently a draft; the last column says what changed
+from the author's first design.
 
 Each ADR has a `**Release:**` line naming the first [release](../README.md#releases) it applies to.
 
-| ADR | Title | Release | Status | Differs from the interview |
+| ADR | Title | Release | Status | Changed from the first design |
 |---|---|---|---|---|
 | [0001](0001-ifcx-extension-namespace.md) | Optional IFCX extension "ifcx-param" under a provisional publisher prefix | v1.0 | draft | prefix `ifclite::param::` instead of `ifcx::param`; inlined schemas; enums typed `String` |
 | [0002](0002-declarative-core-and-datums.md) | Declarative core, no constraint solver, datums for authoring | v1.0; datums v1.1 | draft | datums as the authoring answer, moved to v1.1; Wasm only a future investigation |
@@ -41,7 +42,7 @@ Each ADR has a `**Release:**` line naming the first [release](../README.md#relea
 
 ## Implementation decisions (ifc-lite)
 
-| ADR | Title | Release | Status | Differs from the interview |
+| ADR | Title | Release | Status | Changed from the first design |
 |---|---|---|---|---|
 | [0019](implementation/0019-ifcx-native-authoring-in-ifc-lite.md) | IFCX-native authoring in ifc-lite | v1.0; hosted edits v1.1; joins v1.2 | draft | public geometry API only, no STEP fallback; failure keeps the stored body |
 | [0020](implementation/0020-authoring-surfaces.md) | Authoring surfaces round-trip through the stored form | v1.0; grips v1.1; node graph and MCP M5 | draft | text and AST forms; grips from datums; MCP publish needs a person |

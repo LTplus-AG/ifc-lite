@@ -18,8 +18,8 @@ Most manufacturer content today is authored for proprietary design tools
 parameter conventions and applicable connection and clearance data, but no executable rule
 that creates a product shape from those values ([05](../research/05-ifcx-ifc-parametrics.md)).
 In building services, VDI 3805 and ISO 16757 already carry manufacturer catalogues with
-parametric geometry ([08](../research/08-iso-16757-vdi-3805.md)). CADENAS states that it
-generates models from ETIM MC data. Proprietary content formats must never be parsed or
+parametric geometry ([08](../research/08-iso-16757-vdi-3805.md)). CADENAS is reported to
+generate models from ETIM MC data (unverified). Proprietary content formats must never be parsed or
 written.
 
 ## Considered Options

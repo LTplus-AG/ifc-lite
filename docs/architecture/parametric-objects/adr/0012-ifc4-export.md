@@ -62,9 +62,15 @@ per host ([spec sketch](../spec-sketch.md#hosts-and-cutting)).
 
 **M1d specification items.** Exporting a baked-only instance, one whose definition is
 unavailable, needs written rules for type attributes, placements, identifiers and
-representation maps. M1d writes them before the adapter. M1d's exit and the export outcome
-share one acceptance bar, set in the
-[implementation plan](../implementation.md#export-acceptance-bar).
+representation maps. M1d writes them before the adapter.
+
+### Export acceptance
+
+An exporter conforms when its IFC4 and IFC4.3 exports of every suite case, with an evaluator
+and from baked data alone, pass the buildingSMART validation service with no errors and an
+IDS published with the suite. The IDS checks the specific type, `IfcxParam_Values`, catalog
+fields, classification and library reference. Opening in named authoring tools is a demo in
+the [evidence gate](../proposal.md#evidence-gate), not a conformance criterion.
 
 ifc-lite's adapter plan is in the [implementation plan](../implementation.md#ifc-export-adapter).
 

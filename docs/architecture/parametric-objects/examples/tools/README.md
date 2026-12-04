@@ -14,7 +14,7 @@ them.
 | `lib.mjs` | RFC 8785 canonical JSON, SHA-256, UUIDv5, lowering by position, evaluation projections, hashes, the scalar evaluator (with context and datums), flex cases, ports, mesh helpers. |
 | `build.mjs` | Lowers every source definition with the [lowering rules](../../spec-sketch.md#lowering), writes the canonical packages and handle, bakes meshes, writes both IFCX files. |
 | `verify.mjs` | Recomputes every digest, path and hash in one IFCX file from that file alone. Exits 1 on any failure. |
-| `selftest.mjs` | Applies 30 mutations to `catalog-products.ifcx` and runs 24 direct lowering, evaluator and verifier cases; each must be caught or correctly ignored. Exits 1 on any disagreement. |
+| `selftest.mjs` | Applies 30 mutations to `catalog-products.ifcx` and runs 28 direct lowering, evaluator and verifier cases; each must be caught or correctly ignored. Exits 1 on any disagreement. |
 | `check-bsi.mts` | Reference validator, single-file load with schema validation on (`LoadIfcxFile(file, true, true)`), nothing fetched. Exits 1 on any validator error. |
 | `check-bsi-stack.mts` | Reference validator through the layer stack builder; fetches the imported schemas. Exits 1 on a build error. |
 | `check-ifclite.mjs` | ifc-lite `parseIfcx`: entities, `DefinesByType` links, meshes. |
@@ -55,7 +55,8 @@ embedded definition, with the context each case states; every baked node's `outp
 content path and non-empty mesh; baked child edges against each record's `outputDigest` map,
 in both directions; a derived record on every pinned node except type nodes (a `*Type` edge
 target, or marked by a `*Type` class, a row or catalog fields) and failed first evaluations (no
-record, no baked children); every baked node listed by a record;
+record, no baked children); a baked node no record lists is reported as a note, not a
+failure, since it may await compaction;
 `inputsHash` and `sourceHash`; the plain wall's `cuts`; pinned `id@version`; properties, the
 whole port map and, under `Clearance`, envelope meshes, evaluated with the record's `context`;
 classification and catalog fields present exactly when the source supplies them; `property`
@@ -75,18 +76,36 @@ gives failed checks and exit 1, not a crash.
 - Flex cases of the v1.2 and v1.3 drafts, which are not embedded in either file and use
   functions the small evaluator lacks (`sum`, `map`, `length`, `ceil`).
 - That inline generated schemas match the definitions.
+- Typing: dimensions, enum types and boolean conditions. The evaluator carries no
+  dimensions, so `length < angle`, `A.x == B.x` and `if(1, …)` pass.
+- Load rules: the id grammar, the shared namespace and its duplicates, op-id uniqueness,
+  cycles, duplicate lookup key tuples, and expression text left in an unevaluated member of a
+  canonical document (only RFC 8785 bytes and `form` are checked).
+- Literal-only members other than `default`, `range`, `step`, `max` and table cells: an AST
+  node in `flex`, `migrations`, `label` or `ui` is kept.
+- Value rules: ranges, steps, enum membership of value keys, that only optional inputs lack a
+  default, and instance overrides of type-scoped inputs (composition lets the occurrence win).
+- Record stamp fields `evaluator`, `language` and `tolerance`, and that the `*Type` edge name
+  matches the class.
+- `Clearance` visibility, part material edges, and that generated children carry every
+  resolved input.
+- Catalog field rules: `manufacturer` and `uri` absent on both sides pass; `status` values and
+  `successor` rows are not checked.
 
 ### What `selftest.mjs` mutates
 
 Mutations of `catalog-products.ifcx`: edited cells, repins, a stale copied field, removed
 digests and documents, invented or removed classification, `mustMatchRow` on and off, a bake
-profile without `Clearance`, removed derived records, a baked node no record lists, a failed
+profile without `Clearance`, removed derived records, a baked node no record lists (a note,
+not a failure), a failed
 first evaluation (ignored), a type row with no occurrences (still checked as a type), and
 malformed files (no bake profile, no project node, an embedded document that is not JSON, no
 `data`). Direct cases: unset reads, `isSet`, defaults, an optional port field, the handle's
 references, lowering by position rather than member name, literal-only fields (AST nodes
 rejected, strings kept), text fields kept as written, structural members of a nested op and a
-port, cases, voids and envelopes as op lists, variadic `max` and `min`, null and scalar context,
+port, expression text in a structural member (rejected), cases and voids as op lists and an
+envelope as one op, a JSON array and `[a, b]` as one `list` node, unknown function names
+(rejected), derived values evaluated on demand, variadic `max` and `min`, null and scalar context,
 a generated child edge that is not a path, importing `verify.mjs` from stdin, the quantity
 literal grammar and unit names, JSON numbers, context field paths, `geometry: none` in both
 directions, and the window and door flex cases.

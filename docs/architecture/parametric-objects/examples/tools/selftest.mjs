@@ -117,9 +117,9 @@ const cases = [
     f.data.find((n) => n.attributes?.[P + 'bakeProfile']).attributes[P + 'bakeProfile'] = { representations: ['Body'] }; }],
   ['derived record removed from Basin_2, baked children kept', 'caught', (f) => { delete node(f, occurrence(f, 'Basin_2')).attributes[P + 'derived']; }],
   ['every derived record removed', 'caught', (f) => { for (const n of f.data) delete n.attributes?.[P + 'derived']; }],
-  ['baked node that no record lists added to the file', 'caught', (f) => {
+  ['baked node that no record lists added to the file: a note, not a failure', 'ignored', (f) => {
     const mesh = structuredClone(f.data.find((n) => n.attributes?.[P + 'baked']).attributes['usd::usdgeom::mesh']); mesh.points[0][0] += 1;
-    f.data.push(bakedNode({ 'usd::usdgeom::mesh': mesh }, {}).node); }],
+    f.data.push(bakedNode({ 'usd::usdgeom::mesh': mesh }, {}).node); }, /^note: baked node .* is listed by no derived record$/],
   ['Basin_3 as a failed first evaluation: no record, no baked children', 'ignored', (f) => {
     const b3 = node(f, occurrence(f, 'Basin_3')); delete b3.attributes[P + 'derived']; delete b3.children;
     const kept = new Set(f.data.flatMap((n) => (n.attributes?.[P + 'derived'] ? Object.values(n.children || {}) : [])));
@@ -138,13 +138,14 @@ const cases = [
 ];
 
 let bad = 0;
-for (const [name, want, edit] of cases) {
+for (const [name, want, edit, note] of cases) {
   const f = structuredClone(original); edit(f);
   let r;
   try { r = verify(f); } catch (e) { bad++; console.log(`FAIL ${name}: verify crashed: ${e.message}`); continue; }
   const got = r.fails ? 'caught' : 'ignored';
   // A pinned node reported as a failed first evaluation must be one: never a type node.
-  const misread = name.startsWith('B500') && r.lines.some((l) => l.includes('failed first evaluation'));
+  const misread = (name.startsWith('B500') && r.lines.some((l) => l.includes('failed first evaluation')))
+    || (note && !r.lines.some((l) => note.test(l)));
   if (got !== want || misread) bad++;
   console.log(`${got === want && !misread ? 'ok  ' : 'FAIL'} ${name}: expected ${want}, ${r.checks} checks, ${r.fails} failures`);
 }
@@ -162,7 +163,7 @@ const window = JSON.parse(readFileSync(`${EX}/casement-in-wall.ifcx`, 'utf8'));
 const isLit = (n, dim) => n.op === 'lit' && (dim ? n.args.length === 2 : n.args.length === 1);
 const len = (q) => ({ q, u: 'm' });
 const direct = [
-  ['the handle rose extent evaluates from its canonical references', () => evaluator(handle, {}).ev(rose.x[1]) === 0.026],
+  ['the handle rose extent evaluates from its canonical references', () => evaluator(handle, {}).ev(rose.x.args[1]) === 0.026],
   ['an unset optional input without a default cannot be read', () => throws(() => evaluator(basin, {}).ev(ref('tapHoleOffset')))],
   ['arithmetic on an unset input is an error', () => throws(() => evaluator(basin, {}).ev({ op: '+', args: [ref('tapHoleOffset'), { op: 'lit', args: [1] }] }))],
   ['isSet is false for an unset input', () => evaluator(basin, {}).ev({ op: 'isSet', args: [ref('tapHoleOffset')] }) === false],
@@ -177,7 +178,7 @@ const direct = [
       { op: 'use', id: 'h', slot: 's', values: { offset: 2, code: [1, '= 2 mm'] } },
       { op: 'switch', id: 'w', on: '= x', cases: { default: { op: 'place', of: ['h'], at: '= y' } } }] }] });
     const [use, sw] = d.representations[0].ops;
-    return d.datums.index.offset === 'left' && isLit(d.datums.index.by, true) && isLit(use.values.offset) && isLit(use.values.code[1], true)
+    return d.datums.index.offset === 'left' && isLit(d.datums.index.by, true) && isLit(use.values.offset) && isLit(use.values.code.args[1], true)
       && sw.cases.default.of[0] === 'h' && sw.cases.default.at.op === 'ref'; }],
   ['an AST node in an input default, range or step, a repeat max or a table cell is rejected', () => [
     { inputs: { w: { type: 'length', default: ref('x') } } }, { inputs: { w: { type: 'length', range: [len('1'), ref('x')] } } },
@@ -203,16 +204,36 @@ const direct = [
   ['an op under an unlisted member and a port keep their structural members', () => {
     const d = lowered({ representations: [{ identifier: 'Body', ops: [{ op: 'subtract', id: 's', body: { op: 'block', id: 'b' },
       tool: { op: 'block', id: 't', kind: 'k', type: 'y', name: 'n', function: 'f', domain: 'd', severity: 's', targetView: 'v', identifier: 'i', x: '= 1 m' } }] }],
-    interface: { ports: { p: { type: 'pipe', domain: 'PIPE', size: '= 1 m' } } } });
+    interface: { ports: { p: { code: '1', domain: 'PIPE', size: '= 1 m' } } } });
     const t = d.representations[0].ops[0].tool; const port = d.interface.ports.p;
     return ['op', 'id', 'kind', 'type', 'name', 'function', 'domain', 'severity', 'targetView', 'identifier'].every((k) => typeof t[k] === 'string')
-      && isLit(t.x, true) && port.type === 'pipe' && port.domain === 'PIPE' && isLit(port.size, true); }],
-  ['a switch case and a void or envelope may be one op or a list of ops', () => {
+      && isLit(t.x, true) && port.code === '1' && port.domain === 'PIPE' && isLit(port.size, true); }],
+  ['a switch case and a void may be one op or a list of ops; an envelope is one op', () => {
     const ops = [{ op: 'block', id: 'b', x: '= 1 m' }];
     const d = lowered({ representations: [{ identifier: 'Body', ops: [{ op: 'switch', id: 'w', on: '= x', cases: { a: ops, b: ops[0] } }] }],
-      interface: { voids: { v: ops }, envelopes: { e: ops } } });
+      interface: { voids: { v: ops }, envelopes: { e: ops[0] } } });
     const sw = d.representations[0].ops[0];
-    return isLit(sw.cases.a[0].x, true) && isLit(sw.cases.b.x, true) && isLit(d.interface.voids.v[0].x, true) && isLit(d.interface.envelopes.e[0].x, true); }],
+    return isLit(sw.cases.a[0].x, true) && isLit(sw.cases.b.x, true) && isLit(d.interface.voids.v[0].x, true) && isLit(d.interface.envelopes.e.x, true)
+      && throws(() => lowered({ interface: { envelopes: { e: ops } } })); }],
+  ['a JSON array and the text [a, b] in an expression position lower to the same list node', () => {
+    const d = lowered({ derived: { a: { expr: [0, { q: '1', u: 'm' }] }, b: { expr: '= [0, 1 m]' } } }).derived;
+    return d.a.expr.op === 'list' && jcs(d.a.expr) === jcs(d.b.expr) && jcs(lowered({ derived: { a: d.a } }).derived.a.expr) === jcs(d.a.expr); }],
+  ['expression text or an AST node in a structural member is rejected', () => [
+    { representations: [{ identifier: 'Body', ops: [{ op: 'block', id: '= x' }] }] },
+    { representations: [{ identifier: '= x', ops: [] }] },
+    { interface: { ports: { p: { domain: ref('x'), size: '= 1 m' } } } },
+    { derived: { a: { type: '= x', expr: 1 } } },
+  ].every((d) => throws(() => lowered(d)))],
+  ['an unknown function name is a load error, in text and in canonical form', () =>
+    throws(() => lowered({ derived: { a: { expr: '= frobnicate(1, 2)' } } }))
+    && throws(() => lowered({ derived: { a: { expr: { op: 'frobnicate', args: [] } } } }))
+    && lowered({ derived: { a: { expr: '= max(1, 2)' } } }).derived.a.expr.op === 'max'],
+  ['a derived value is evaluated on demand: an error nothing reads does not fail a flex case', () => {
+    const bad = { expr: { op: '/', args: [lit(1), lit(0)] } };
+    const flex = [{ values: {}, expect: { checks: { c: 'pass' } } }];
+    const quiet = { inputs: {}, derived: { bad }, checks: { c: { expr: lit(true), severity: 'error' } }, flex };
+    const read = { ...quiet, checks: { c: { expr: { op: '==', args: [ref('bad'), lit(1)] }, severity: 'error' } } };
+    return !runFlex(quiet)[0].problems.length && throws(() => runFlex(read)); }],
   ['max and min take two or more arguments', () => {
     const ev = evaluator({ inputs: {} }, {}).ev;
     return ev({ op: 'max', args: [lit(1), lit(3), lit(2)] }) === 3 && ev({ op: 'min', args: [lit(2), lit(1), lit(3)] }) === 1

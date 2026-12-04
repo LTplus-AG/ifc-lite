@@ -29,11 +29,12 @@ Chosen option: "one pinned reference math library, bit-identical scalars, tolera
 * Expressions use IEEE 754 binary64, round-to-nearest-even, and the evaluation order of the
   AST. Each node rounds to binary64: no FMA contraction, no `relaxed-simd`, no x87
   extended precision.
-* **Reference math library.** The standard will ship one implementation of `sin`, `cos`,
-  `tan` and `atan2` as Rust source and as a small wasm module. `sqrt` is the IEEE
-  operation. Every evaluator runs that algorithm; none may call platform trig. The library
-  is a normative artifact, not the thing under test. The chosen library is recorded here;
-  the candidates are in the [implementation plan](../implementation.md#m0-specification-deliverables).
+* **Reference math library.** The standard specifies one algorithm for `sin`, `cos`, `tan`
+  and `atan2` in prose with test vectors. Rust source and a small wasm module are a reference
+  implementation of that text, not the norm. `sqrt` is the IEEE operation. Every evaluator
+  runs that algorithm; none may call platform trig. The chosen algorithm will be recorded
+  here at M0; the candidates are in the
+  [implementation plan](../implementation.md#m0-specification-deliverables).
 * `round` ties to even. NaN never occurs: non-finite is an error. One conformance case per
   tie and per signed-zero input.
 * **Records.** Conformance would require bit-identical canonical records
@@ -57,7 +58,8 @@ Chosen option: "one pinned reference math library, bit-identical scalars, tolera
 ### Consequences
 
 * Scalar and record conformance cases can compare exact bits once the vectors exist.
-* An implementer adopts the library instead of proving one.
-* Every evaluator carries the reference library, and a bug in it is a bug in
-  the standard until a new language version fixes it.
+* An implementer adopts the reference code or implements the text, instead of proving a
+  library.
+* A defect in the specified algorithm is a defect in the standard until a new language
+  version fixes it.
 * Exact angles such as `sin(180 deg) == 0` are not promised.

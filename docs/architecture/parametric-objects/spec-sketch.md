@@ -637,8 +637,10 @@ choose the mesh through an `input` column.
 
 * **Not deformed.** No input reshapes a supplied mesh. The op has no size member and its `at` is
   rigid, so inputs can only choose the mesh, place it and switch it with `when`.
-* **Union only.** A `difference` operand that contains a `mesh` op at any depth, through `union`,
-  `group`, `switch` or `repeat`, is a load error, in any position of `of`. In a
+* **Union only.** A `difference` operand that is a `mesh` op, or holds one at any depth through
+  `union`, `group`, `switch`, `repeat` or a `use` of a nested definition, is a load error, in any
+  position of `of`. A slot candidate that places a `mesh` op inside such an operand is known only
+  per instance, so it is an evaluation error. In a
   `union` a supplied mesh does not go to the kernel's boolean: its triangles are appended to the
   result of the other operands.
 * **Bytes.** A supplied mesh is the object `{"points": [[x, y, z], …], "faceVertexIndices": […]}`,
@@ -737,7 +739,8 @@ whose `profile` is a `circle`, extruded along local z. Any other op, profile or 
 error. Besides `kind` and the op's own members (a block's `x`, `y` and `z`; an extrude's `profile`
 and `depth`), an envelope takes the common op members `id`, `when`, `at`, `label` and
 `description`, and no other. Each is baked as `Clearance.<id>` ([Bake profile](#ifcx-carrier)).
-v1.0 cuts no host: a `cutOut` is stored like the other envelopes, and the host is unchanged. From v1.1 a void cuts the host ([Hosts and cutting](#hosts-and-cutting)). Proposed
+v1.0 cuts no host: a `cutOut` is stored and exported like the other envelopes, and the host is
+unchanged. From v1.1 a void cuts the host ([Hosts and cutting](#hosts-and-cutting)). Proposed
 mapping to the ISO 16757-2 space types: `installation` to installation, `functional` to minimum
 operation, `operation` and `maintenance` to access; placement and transportation has no kind;
 overall is the union of the others; `cutOut` is not mapped.
@@ -1033,7 +1036,7 @@ This section lists the [evaluation errors](#error-kinds). An error propagates st
 | A computed `ifc` enumeration value that is not a member | any | [Properties and IFC attributes](#properties-and-ifc-attributes) |
 | A string or list over its cap, and the other deterministic evaluation limits | any | [Resource limits](#resource-limits) |
 | A value outside its range, off its step or not in `allowed` | 4; 6 for a nested definition's resolved value | [step 4](#steps) |
-| A `mesh` op `digest` that is not a mesh digest; a `phases` below 1 | any | [Supplied meshes](#supplied-meshes), [Ports](#ports) |
+| A `mesh` op `digest` that is not a mesh digest; a slot candidate that puts a `mesh` op in a `difference` operand; a `phases` below 1 | any | [Supplied meshes](#supplied-meshes), [Ports](#ports) |
 | A slot candidate over a limit that sums over the expanded tree; a cycle that closes through a slot value | 4 | [step 4](#steps) |
 | A failed `error` check | 5; 6 for a nested definition's check | [steps](#steps) 5 and 6 |
 | A [`repeat`](#repeat) `count` outside `0..max`, a duplicate `repeat` key, a malformed key, placing one `use` twice (1.1) | 6 | [`repeat`](#repeat), [Generated identity](#generated-identity) |
@@ -1662,6 +1665,6 @@ Each item names the section it belongs to.
 65. Value types for a dimensionless number and for the dimensions the unit table offers beyond the declarable types (`Pa`, `bar`, `s`, `l/s`), and a typed literal for a dimensionless value; today none can be declared or written in `expect.derived` ([Values, types and units](#values-types-and-units), [Units](#units)).
 66. The `<parent path>` text form and the order of op ids and keys in the identity preimage when repeats and non-shared uses nest more than one level; the example tools handle one level only ([Generated identity](#generated-identity)).
 67. Whether a hollow profile's `wall` of zero or below is an evaluation error; only its upper bound is stated ([Ops](#ops)).
-68. Whether a v1.1 definition declares a void beside a `cutOut` envelope or instead of it, and the export of a `cutOut` ([Envelopes](#envelopes)).
+68. Whether a v1.1 definition declares a void beside a `cutOut` envelope or instead of it ([Envelopes](#envelopes)).
 69. Accessories: an accessory selected by an instance-scoped input or an enum member, an article number or GTIN that differs per row, and how the [export mapping](export-ifc4.md#catalog-fields) writes `accessories` ([Tables and data packages](#tables-and-data-packages)).
 70. Cable port fields: the alignment of `voltage`, `phases` and `crossSection` with ETIM features (unverified), whether `voltage` means AC RMS or allows DC, an upper bound for `phases`, the export of each field, and a declarable `voltage` value type, so that an input can carry a voltage ([Ports](#ports), item 65).

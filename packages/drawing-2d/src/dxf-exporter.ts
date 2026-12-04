@@ -35,6 +35,7 @@ import { applyDxfPlacement } from './dxf/convert.js';
 import { dxfTextLineOffset } from './dxf/text-layout.js';
 import { DEFAULT_DXF_PLACEMENT, type DxfPlacement, type DxfUnderlay } from './dxf/types.js';
 import { DxfWriter, type DxfLinetype } from './dxf/writer.js';
+import { writeAnnotationFills } from './dxf-annotation-fill.js';
 
 export interface DXFExportOptions {
   /** Include lines whose `visibility === 'hidden'` (default true, matching SVG). */
@@ -187,6 +188,7 @@ export class DXFExporter {
       }
     }
 
+    writeAnnotationFills(writer, drawing.annotationFills, map);
     // Underlays beneath the drawing lines (SVGExporter renders them first too).
     for (const underlayOptions of underlays) {
       this.writeUnderlay(writer, underlayOptions, map);

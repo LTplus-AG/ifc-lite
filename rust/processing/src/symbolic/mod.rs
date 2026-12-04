@@ -75,6 +75,7 @@ use ifc_lite_core::{build_entity_index, keyword_eq, EntityDecoder, EntityScanner
 mod color;
 mod conic;
 mod fill;
+mod fill_style;
 mod fill_provenance;
 mod provenance;
 pub use provenance::SymbolicDataWithProvenance;
@@ -100,7 +101,8 @@ mod type_symbols;
 
 pub use output_cap_types::{SymbolicTruncation, SymbolicTruncationReason};
 pub use primitives::{
-    SymbolicCircle, SymbolicData, SymbolicFillArea, SymbolicGridAxis, SymbolicPolyline, SymbolicText,
+    SymbolicCircle, SymbolicData, SymbolicFillArea, SymbolicFillStyle, SymbolicGridAxis, SymbolicPolyline,
+    SymbolicText,
 };
 
 use color::build_styled_item_index;

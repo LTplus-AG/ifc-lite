@@ -20,6 +20,7 @@ import { useScanSectionLayer } from '@/hooks/useScanSectionLayer';
 import { publishDrawingExportFrame } from '@/lib/drawing/export-view-frame';
 import { useDrawingExport } from '@/hooks/useDrawingExport';
 import { withAnnotationTexts } from '@/lib/drawing/annotation-texts';
+import { withAnnotationFills } from '@/lib/drawing/annotation-fills';
 import type { DrawingViewModel } from './useDrawingViewModel';
 
 export function useDrawingLayers(vm: DrawingViewModel) {
@@ -84,8 +85,11 @@ export function useDrawingLayers(vm: DrawingViewModel) {
 
   useEffect(() => { publishDrawingExportFrame({ drawing: vm.sourceDrawing, isPinned: vm.isPinned, cachedSheetTransformRef: vm.cachedSheetTransformRef }); }, [vm.sourceDrawing, vm.isPinned, vm.cachedSheetTransformRef]);
 
-  // The labels the canvas paints go into the files too: SVG layer `annotation-text`, DXF layer `IFC-ANNOTATION-TEXT`.
-  const exportDrawing = useMemo(() => withAnnotationTexts(vm.exportableDrawing, ifcAnnotationData.texts), [vm.exportableDrawing, ifcAnnotationData.texts]);
+  // The labels and fill areas the canvas paints go into the files too: SVG layers `annotation-text` / `annotation-fill`, DXF layers `IFC-ANNOTATION-TEXT` / `IFC-ANNOTATION-FILL`.
+  const exportDrawing = useMemo(
+    () => withAnnotationFills(withAnnotationTexts(vm.exportableDrawing, ifcAnnotationData.texts), ifcAnnotationData.fills),
+    [vm.exportableDrawing, ifcAnnotationData.texts, ifcAnnotationData.fills],
+  );
 
   const { handleExportSVG, handleExportDXF, handleExportPDF, handlePrint, getExportDimensionGraphics } = useDrawingExport({
     // Only the drawing on screen exports: a dialog left open while the cut

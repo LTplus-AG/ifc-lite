@@ -9,7 +9,7 @@ import { buildSymbolicRichChannels } from './symbolic-rich-channels.js';
 import type { ParseResult, AnnotationText2D, AnnotationFill2D } from '../lib/overlay-parse/symbolic-parse.js';
 
 const text = (ownerId: number): AnnotationText2D => ({ ownerId, x: ownerId, y: 0, dirX: 1, dirY: 0, height: 1, content: String(ownerId), alignment: 'center' });
-const fill = (ownerId: number): AnnotationFill2D => ({ ownerId, points: new Float32Array([0,0,0,1,1,1]), holesOffsets: new Uint32Array(), color: [1,1,1,1] });
+const fill = (ownerId: number): AnnotationFill2D => ({ ownerId, points: new Float32Array([0,0,0,1,1,1]), holesOffsets: new Uint32Array(), color: [1,1,1,1], styleKind: 'solid' });
 const line = (ownerId: number) => ({ ownerId, category: 'annotation' as const, line: { start: { x: ownerId, y: 0 }, end: { x: ownerId, y: 1 } } });
 const cached: ParseResult = {
   byStorey: new Map([[10, { storeyId: 10, storeyElevation: 0, lines: [line(1),line(2)], texts: [text(1),text(2)], fills: [fill(1),fill(2)] }]]),

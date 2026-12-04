@@ -85,6 +85,7 @@ fn hatched_fill(express_id: u32) -> proc_types::SymbolicFillArea {
             1.0, 1.0, 2.0, 1.0, 2.0, 2.0, // hole (3 vertices)
         ],
         holes_offsets: vec![4],
+        style: proc_types::SymbolicFillStyle::Hatch { angle: 0.7853981, spacing: 0.1, line_rgba: [0.9, 0.6, 0.3, 0.5] },
         fill_color: [0.9, 0.6, 0.3, 0.5],
         has_hatching: true,
         hatch_spacing: 0.1,

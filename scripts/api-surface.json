@@ -5757,6 +5757,8 @@
   "@ifc-lite/drawing-2d": [
     "AIALayerCode: type",
     "ARCHITECTURAL_PRESET: const",
+    "AnnotationFill: interface",
+    "AnnotationFillStyle: type",
     "AnnotationText: interface",
     "ArchitecturalDrawing2D: interface",
     "ArchitecturalLine: interface",
@@ -5982,6 +5984,7 @@
     "clipMeshesToHalfSpace: function",
     "computePdfScaleLayout: function",
     "convertDxfToUnderlay: function",
+    "createAnnotationFillLayer: function",
     "createAnnotationTextLayer: function",
     "createFrame: function",
     "createOverrideEngine: function",

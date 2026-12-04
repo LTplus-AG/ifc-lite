@@ -63,7 +63,7 @@ export type {
   EntityKey,
 } from './types.js';
 
-export { DEFAULT_SECTION_CONFIG, isPolygonCutLine, makeEntityKey, parseEntityKey } from './types.js';
+export { DEFAULT_SECTION_CONFIG, isPolygonCutLine, makeEntityKey, parseEntityKey, type AnnotationFill, type AnnotationFillStyle } from './types.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // SECTION CUTTING
@@ -341,7 +341,7 @@ export type {
 
 export { DoorSymbolGenerator, WindowSymbolGenerator, SymbolRenderer, generateDoorSymbol, generateWindowSymbol, generateStairArrow } from './symbols/index.js';
 export type { PlanSymbol, PlanOpeningInfo, PlanSymbolOptions } from './symbols/opening-symbols.js';
-
+export { createAnnotationFillLayer } from './svg-annotation-fill.js';
 export type {
   // Symbol types
   ArchitecturalSymbol,

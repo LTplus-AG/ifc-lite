@@ -2569,6 +2569,7 @@ export class SymbolicFillArea {
     readonly fillR: number;
     readonly geometryItemId: number | undefined;
     readonly hasHatching: boolean;
+    readonly hasSolid: boolean;
     readonly hatchAngleSecondary: number;
     readonly hatchAngle: number;
     readonly hatchLineWidth: number;
@@ -3337,6 +3338,7 @@ export interface InitOutput {
     readonly symbolicfillarea_fillR: (a: number) => number;
     readonly symbolicfillarea_geometryItemId: (a: number) => number;
     readonly symbolicfillarea_hasHatching: (a: number) => number;
+    readonly symbolicfillarea_hasSolid: (a: number) => number;
     readonly symbolicfillarea_hatchAngle: (a: number) => number;
     readonly symbolicfillarea_hatchAngleSecondary: (a: number) => number;
     readonly symbolicfillarea_hatchLineWidth: (a: number) => number;

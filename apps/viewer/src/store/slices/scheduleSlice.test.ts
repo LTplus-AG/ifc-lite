@@ -396,6 +396,74 @@ describe('scheduleSlice editing — updateTaskTime', () => {
     assert.strictEqual(t.taskTime?.scheduleFinish, '2024-05-06T08:00:00');
   });
 
+  it('keeps a zero-duration finish at the fractional-second start (#12396)', () => {
+    const store = bootScheduleStore();
+    const start = '2024-01-01T00:00:00.500';
+    store.getState().setScheduleData(mkExtraction([mkTask({
+      globalId: 'a',
+      taskTime: { scheduleStart: start, scheduleFinish: '2024-01-02T00:00:00.500' },
+    })]));
+
+    store.getState().updateTaskTime('a', { scheduleDuration: 'PT0S' });
+
+    assert.deepEqual(store.getState().scheduleData?.tasks[0].taskTime, {
+      scheduleStart: start, scheduleFinish: start, scheduleDuration: 'PT0S',
+    });
+  });
+
+  it('keeps the stored duration and redo history for an equivalent fixed-unit edit (#12396)', () => {
+    const store = bootScheduleStore();
+    const taskTime = {
+      scheduleStart: '2024-01-01T00:00:00',
+      scheduleFinish: '2024-01-03T00:00:00Z',
+      scheduleDuration: 'PT48H',
+    };
+    store.getState().setScheduleData(mkExtraction([mkTask({ globalId: 'a', taskTime })]));
+    store.getState().updateTaskTime('a', { scheduleDuration: 'P3D' });
+    store.getState().undoScheduleEdit();
+    const before = store.getState();
+
+    store.getState().updateTaskTime('a', { scheduleDuration: 'P2D' });
+
+    const after = store.getState();
+    assert.deepEqual(after.scheduleData?.tasks[0].taskTime, taskTime);
+    assert.deepEqual(after.scheduleUndoStack, before.scheduleUndoStack);
+    assert.equal(before.scheduleRedoStack.length, 1);
+    assert.deepEqual(after.scheduleRedoStack, before.scheduleRedoStack);
+    assert.equal(after.scheduleIsEdited, before.scheduleIsEdited);
+  });
+
+  it('stores a fixed duration replacing a calendar duration with the same finish (#12396)', () => {
+    const store = bootScheduleStore();
+    store.getState().setScheduleData(mkExtraction([mkTask({
+      globalId: 'a',
+      taskTime: {
+        scheduleStart: '2024-01-01T00:00:00',
+        scheduleFinish: '2024-02-01T00:00:00',
+        scheduleDuration: 'P1M',
+      },
+    })]));
+
+    store.getState().updateTaskTime('a', { scheduleDuration: 'P31D' });
+
+    assert.equal(store.getState().scheduleData?.tasks[0].taskTime?.scheduleDuration, 'P31D');
+    assert.equal(store.getState().scheduleUndoStack.length, 1);
+  });
+
+  it('rejects an empty duration edit without deriving a duration from the old dates (#12396)', () => {
+    const store = bootScheduleStore();
+    const taskTime = {
+      scheduleStart: '2024-05-01T08:00:00',
+      scheduleFinish: '2024-05-06T08:00:00',
+    };
+    store.getState().setScheduleData(mkExtraction([mkTask({ globalId: 'a', taskTime })]));
+
+    store.getState().updateTaskTime('a', { scheduleDuration: '' });
+
+    assert.deepEqual(store.getState().scheduleData?.tasks[0].taskTime, taskTime);
+    assert.equal(store.getState().scheduleUndoStack.length, 0);
+  });
+
   it('rejects finish-before-start (no mutation)', () => {
     const store = bootScheduleStore();
     store.getState().setScheduleData(mkExtraction([

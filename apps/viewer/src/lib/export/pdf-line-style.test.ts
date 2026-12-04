@@ -27,12 +27,20 @@ describe('pdfLineStyleFor', () => {
   });
 
   it('dashes the hidden CATEGORY even when the segment itself is visible', () => {
-    assert.deepEqual(pdfLineStyleFor('hidden', 'visible'), { lineWidthMm: 0.18, dash: [1, 0.6] });
+    assert.deepEqual(pdfLineStyleFor('hidden', 'visible'), { lineWidthMm: 0.18, dash: [2, 1] });
+  });
+
+  it('applies the per-IFC-type weight from TYPE_LINE_WEIGHTS (#12697)', () => {
+    assert.deepEqual(pdfLineStyleFor('cut', 'visible', 'IfcWall'), { lineWidthMm: 0.7, dash: [] });
+    assert.deepEqual(pdfLineStyleFor('projection', 'visible', 'IfcWall'), { lineWidthMm: 0.35, dash: [] });
+    assert.equal(pdfLineStyleFor('cut', 'hidden', 'IfcWall').lineWidthMm, 0.7 * 0.7);
+    // a type with no override keeps the category weight
+    assert.deepEqual(pdfLineStyleFor('cut', 'visible', 'IfcProxy'), { lineWidthMm: 0.5, dash: [] });
   });
 
   it('thins an occluded segment to 70% and dashes it, on top of its category weight', () => {
     const occludedSilhouette = pdfLineStyleFor('silhouette', 'hidden');
-    assert.deepEqual(occludedSilhouette.dash, [1, 0.6]);
+    assert.deepEqual(occludedSilhouette.dash, [2, 1]);
     assert.equal(occludedSilhouette.lineWidthMm, 0.35 * 0.7);
 
     // The hierarchy survives occlusion: a hidden silhouette still outweighs a
@@ -48,6 +56,6 @@ describe('pdfLineStyleFor', () => {
     const first = pdfLineStyleFor('hidden', 'visible');
     first.dash.push(99);
 
-    assert.deepEqual(pdfLineStyleFor('hidden', 'visible').dash, [1, 0.6]);
+    assert.deepEqual(pdfLineStyleFor('hidden', 'visible').dash, [2, 1]);
   });
 });

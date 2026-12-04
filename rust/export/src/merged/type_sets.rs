@@ -40,7 +40,12 @@ pub(super) fn type_set_ids(record: &[u8]) -> Vec<u32> {
 
 /// The local ids of one later model that no written record would name: see
 /// the module doc.
-pub(super) fn withheld_type_sets(index: &ModelIndex, skipped: &HashSet<u32>, rooted: &HashMap<u32, String>) -> Vec<u32> {
+pub(super) fn withheld_type_sets(
+    index: &ModelIndex,
+    skipped: &HashSet<u32>,
+    rooted: &HashMap<u32, String>,
+) -> Vec<u32> {
+    if skipped.is_empty() { return Vec::new(); } // no type unified, as in the first model
     let line = |id: u32| index.line_bytes(id).unwrap_or_default();
     let is = |id: u32, ty: IfcType| index.type_of.get(&id).is_some_and(|t| IfcType::from_str(t).is_subtype_of(ty));
     let (mut candidates, mut seen) = (Vec::new(), HashSet::new());
@@ -59,16 +64,18 @@ pub(super) fn withheld_type_sets(index: &ModelIndex, skipped: &HashSet<u32>, roo
         refs.clear();
         arg_refs(line(id), &mut refs);
         for &next in &refs {
-            if index.line_bytes(next).is_some() && !skipped.contains(&next) && !rooted.contains_key(&next) && seen.insert(next) {
+            let open = index.line_bytes(next).is_some() && !skipped.contains(&next) && !rooted.contains_key(&next);
+            if open && seen.insert(next) {
                 candidates.push(next);
             }
         }
         walked += 1;
     }
     let mut named_by: HashMap<u32, Vec<u32>> = HashMap::new();
-    for &id in &index.order {
+    for &id in index.order.iter().filter(|id| !skipped.contains(id)) { // a skipped record names nothing in the output
         refs.clear();
         arg_refs(line(id), &mut refs);
+        // A record naming itself does not keep itself.
         for &named in refs.iter().filter(|&&named| named != id && seen.contains(&named)) {
             named_by.entry(named).or_default().push(id);
         }
@@ -78,7 +85,7 @@ pub(super) fn withheld_type_sets(index: &ModelIndex, skipped: &HashSet<u32>, roo
     while grew {
         grew = false;
         for &id in &candidates {
-            if !withheld.contains(&id) && named_by.get(&id).into_iter().flatten().all(|by| skipped.contains(by) || withheld.contains(by)) {
+            if !withheld.contains(&id) && named_by.get(&id).into_iter().flatten().all(|by| withheld.contains(by)) {
                 withheld.insert(id);
                 grew = true;
             }

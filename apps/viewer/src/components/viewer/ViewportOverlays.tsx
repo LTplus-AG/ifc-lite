@@ -21,7 +21,7 @@ import { tourAnchor, TOUR_ANCHORS } from '@/lib/tours/anchors';
 import { cn } from '@/lib/utils';
 import { useViewportStatusSummary } from '@/hooks/useViewportStatusSummary';
 import { ViewCube, type ViewCubeRef } from './ViewCube';
-import { VIEW_CUBE_RIGHT_INSET_PX, VIEW_CUBE_TOP } from './viewcube-box';
+import { VIEW_CUBE_PHONE_SIZE_PX, VIEW_CUBE_RIGHT_INSET_PX, VIEW_CUBE_TOP } from './viewcube-box';
 import { mobileNavRowClearance, MOBILE_NAV_ROW, mobileNavRowStyle } from './mobile-overlay-layout';
 import { mobileCommandPlacement } from '@/lib/layout/form-factor';
 import { AxisHelper, type AxisHelperRef } from './AxisHelper';
@@ -37,6 +37,7 @@ import { ViewportHud } from '../viewport-ui/hud/ViewportHud';
 import { ViewportLoadErrorCard } from './ViewportLoadErrorCard';
 import { SectionParkedChip } from './tools/SectionParkedChip';
 import { MeasurementsVisibilityChip } from './tools/MeasurementsVisibilityChip';
+import { BrandMark } from './BrandMark';
 
 /** The scale-bar readout for a 96 px bar spanning `worldSize` metres. */
 function formatScale(worldSize: number): string {
@@ -266,7 +267,11 @@ export function ViewportOverlays({
         </div>
       )}
 
-      {/* ViewCube (top-right) */}
+      {/* The mark on the loaded phone shell, which has no ribbon to carry it: the view's
+          one red. The empty start screen draws its own (ViewportWelcome). */}
+      {isMobile && <div aria-hidden className="pointer-events-none absolute left-4 z-(--z-hud)" style={{ top: VIEW_CUBE_TOP }}><BrandMark className="h-6 w-auto" /></div>}
+      {/* ViewCube (top-right): drawn about 110 px across on a desktop and about 72 px on a phone
+          (VIEW_CUBE_PHONE_SIZE_PX), where the viewport is a third as wide; there it has faces only. */}
       {!hideViewCube && (
         <div className="absolute" style={{ top: VIEW_CUBE_TOP, right: VIEW_CUBE_RIGHT_INSET_PX }} {...tourAnchor(TOUR_ANCHORS.viewcube)}>
           <ViewCube
@@ -284,6 +289,8 @@ export function ViewportOverlays({
             }}
             rotationX={initialRotationX}
             rotationY={initialRotationY}
+            size={isMobile ? VIEW_CUBE_PHONE_SIZE_PX : undefined}
+            facesOnly={isMobile}
           />
         </div>
       )}
@@ -368,7 +375,7 @@ function BasepointToggleButton() {
           className={cn(
             'h-6 w-6 inline-flex items-center justify-center border transition-colors',
             showModelBasepoints
-              ? 'border-amber-500 bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300'
+              ? 'border-foreground bg-muted text-foreground'
               : 'border-zinc-300 dark:border-zinc-700 bg-popover/80 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800',
           )}
           aria-pressed={showModelBasepoints}

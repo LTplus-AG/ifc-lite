@@ -2,7 +2,7 @@
 
 The production Worker is in shadow mode. The active `main` ruleset (11806334) grants only Mergify (App 10562) bypass. The separate queue-ref ruleset (28704735) grants the production Queue Bot (App 6011664) access to `queue/**` and `queue-build/**`.
 
-Cutover and rollback are scripted in [`scripts/queue/handback.mjs`](../../scripts/queue/handback.mjs). The script was rehearsed live on the sandbox on December 4, 2026 (see [Live handback rehearsal](#live-handback-rehearsal-sandbox-2026-12-04)).
+Cutover and rollback are scripted in `scripts/queue/handback.mjs`. The script was rehearsed live on the sandbox on December 4, 2026 (see the live handback rehearsal below).
 
 ## Evidence
 
@@ -71,7 +71,7 @@ Observations:
 - **Restoring an actor can fail after the fence.** That leaves `main` with no writer, which is safe. On ifc-lite, Mergify is installed, so step 1's refusal should not recur. If the restore is refused, the queue stays fenced until a human restores the actor or reruns the rollback.
 - **A fenced queue keeps its green batch.** With `QUEUE_ENABLED=false`, the Worker holds a finished batch instead of dropping it, and the next cutover merges it at once. During a real handback, either dequeue such entries from the queue bot before cutting over again, or accept that they land first.
 - **Transient build failure.** Batch b-0002 failed with "422 Reference does not exist" when it updated a `queue-build/**` ref it had just created. The bot rebuilt the batch as b-0003. This is a GitHub read-after-write race, unrelated to the handback.
-- **Previous sandbox Worker.** It still runs in the former Cloudflare account, out of reach of the deploy token. It was paused through `/control` before the new Worker received the App key. Each PR in this rehearsal showed a single Queue check run. Delete the old Worker.
+- **Previous sandbox Worker.** A copy in the former Cloudflare account was still ticking against the sandbox with the same App key. It was paused through `/control` before the new Worker received the key, so each PR in this rehearsal showed a single Queue check run. It was deleted after the new Worker was verified.
 - **Sandbox `ci` workflow.** It was disabled before the rehearsal. It was enabled for the run and disabled again afterwards.
 
 The sandbox ends as it started: queue App bypass on `main`, `QUEUE_ENABLED=true`.

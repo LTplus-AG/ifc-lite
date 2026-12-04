@@ -337,6 +337,7 @@ nav:
     - Development Setup: contributing/setup.md
     - Testing: contributing/testing.md
     - CI Cache Measurements: contributing/ci-cache-measurements.md
+    - Queue Cutover and Rollback: contributing/queue-cutover-rollback-rehearsal.md
     - Collaboration Testing: contributing/collaboration-testing.md
     - Release Process: contributing/release.md
     - Contributor License Agreement: contributing/cla.md

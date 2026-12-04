@@ -7,7 +7,7 @@
  * banner, the header action, the native run agent tool) calls the runners directly. Each runner must refuse too (#12605).
  */
 
-import { after, afterEach, before, describe, it } from 'node:test';
+import { afterEach, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { useViewerStore } from '@/store';
 import type { RetainedGeometrySummary } from '@/store/retainedGeometry';
@@ -22,7 +22,6 @@ describe('clash runners on a shape-only model (#12605)', () => {
   let initial: ReturnType<typeof useViewerStore.getState>;
   before(() => { initial = useViewerStore.getState(); });
   afterEach(() => useViewerStore.setState(initial, true));
-  after(() => useViewerStore.setState(initial, true));
 
   for (const kind of ['host', 'all', 'matrix', 'duplicates', 'preset'] as const) {
     it(`a re-run of a ${kind} run refuses and publishes nothing`, async () => {

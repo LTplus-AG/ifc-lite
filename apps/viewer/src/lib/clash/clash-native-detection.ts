@@ -49,12 +49,15 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
   const gatherElements = gatherClashElements;
   const PAINT_FRAME_WAIT_MS = 250;
   /**
-   * Why a run over the gathered elements cannot go ahead, or null. Every runner here, and so every re-run,
-   * passes it after gathering, so it refuses a shape-only model as the panel's disabled run buttons do.
+   * Every runner here, and so every re-run, refuses a shape-only model as the panel's disabled run buttons do.
+   * Checked after the frame wait, before gathering: a refused run still supersedes one in flight, and a model
+   * that turned shape-only meanwhile is caught.
    */
-  const refusalFor = (elements: readonly ClashElement[]): string | null => {
-    if (hasRetainedShapeOnlyModel(useViewerStore.getState().models)) return CLASH_SHAPE_ONLY;
-    return elements.length === 0 ? CLASH_NO_GEOMETRY : null;
+  const refusedShapeOnly = (): boolean => {
+    const state = useViewerStore.getState();
+    if (!hasRetainedShapeOnlyModel(state.models)) return false;
+    state.setClashError(CLASH_SHAPE_ONLY, 'unavailable');
+    return true;
   };
   const publishClashResult = (
     federationIdentity: ClashFederationIdentity,
@@ -108,11 +111,11 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
     try {
       await nextFrameOrTimeout(PAINT_FRAME_WAIT_MS);
       if (!owns()) return;
+      if (refusedShapeOnly()) return;
       const { elements, exclusions, federationIdentity } = gatherElements();
       guard.track(federationIdentity);
-      const refusal = refusalFor(elements);
-      if (refusal) {
-        state.setClashError(refusal, 'unavailable');
+      if (elements.length === 0) {
+        state.setClashError(CLASH_NO_GEOMETRY, 'unavailable');
         return;
       }
       elementsByIdentity.current = new Map(elements.map((e) => [elementIdentity(e), e]));
@@ -223,10 +226,10 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
     try {
       await nextFrameOrTimeout(PAINT_FRAME_WAIT_MS);
       if (!owns()) return;
+      if (refusedShapeOnly()) return;
       const { elements, exclusions, federationIdentity } = gatherElements();
-      const refusal = refusalFor(elements);
-      if (refusal) {
-        state.setClashError(refusal, 'unavailable');
+      if (elements.length === 0) {
+        state.setClashError(CLASH_NO_GEOMETRY, 'unavailable');
         return;
       }
       const res = findDuplicates(elements, {

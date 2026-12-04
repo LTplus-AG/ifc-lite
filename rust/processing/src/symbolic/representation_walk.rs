@@ -9,10 +9,10 @@ use super::item_walk::extract_symbolic_item;
 use super::output_cap::SymbolicAccumulator;
 use super::rebase::RenderFrameRebase;
 use super::transform::{self, compose_transforms, resolve_object_placement};
-use ifc_lite_core::{slot, EntityDecoder, IfcType};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 
-/// Emit the symbols of one Plan / Annotation / FootPrint / Axis
-/// `IfcShapeRepresentation` whose items sit in the frame `base`.
+/// Emit the symbols of one plan-symbol `IfcShapeRepresentation`
+/// (see [`is_symbolic_representation`]) whose items sit in the frame `base`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn emit_shape_representation(
     shape_rep: &ifc_lite_core::DecodedEntity,
@@ -55,7 +55,7 @@ pub(super) fn emit_shape_representation(
 }
 
 /// Walk the product's own `Representation`. Returns whether it carries a
-/// symbolic (Plan / Annotation / FootPrint / Axis) representation, whether or
+/// symbolic representation ([`is_symbolic_representation`]), whether or
 /// not any item yielded output: that decides if the type is consulted.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn walk_own_representations(
@@ -91,12 +91,12 @@ pub(super) fn walk_own_representations(
         if shape_rep.ifc_type != IfcType::IfcShapeRepresentation {
             continue;
         }
+        if !is_symbolic_representation(&shape_rep, decoder) {
+            continue;
+        }
         let rep_identifier = shape_rep
             .string_at(slot::IfcShapeRepresentation::REPRESENTATION_IDENTIFIER)
             .unwrap_or("");
-        if !is_symbolic_identifier(rep_identifier) {
-            continue;
-        }
         has_symbolic = true;
 
         // Retain the shared 3D ObjectPlacement frame until plan projection.
@@ -124,6 +124,44 @@ pub(super) fn walk_own_representations(
     has_symbolic
 }
 
-pub(super) fn is_symbolic_identifier(rep_identifier: &str) -> bool {
-    matches!(rep_identifier, "Plan" | "Annotation" | "FootPrint" | "Axis")
+/// Whether `shape_rep` is a plan symbol: identified Plan / Annotation /
+/// FootPrint / Axis, of type `Annotation2D`, or in a `Plan` context. Bonsai
+/// writes a window's plan symbol as `'Body'` / `Annotation2D` in a Plan
+/// subcontext, which the identifier alone does not reveal (#12675).
+pub(super) fn is_symbolic_representation(shape_rep: &DecodedEntity, decoder: &mut EntityDecoder) -> bool {
+    let identifier = shape_rep.string_at(slot::IfcShapeRepresentation::REPRESENTATION_IDENTIFIER);
+    let rep_type = shape_rep.string_at(slot::IfcShapeRepresentation::REPRESENTATION_TYPE);
+    matches!(identifier, Some("Plan" | "Annotation" | "FootPrint" | "Axis"))
+        || rep_type.is_some_and(|t| t.eq_ignore_ascii_case("Annotation2D"))
+        || in_plan_context(shape_rep, decoder)
+}
+
+/// `ContextOfItems` has `ContextType` `Plan`; a subcontext that leaves it
+/// unset takes its `ParentContext`'s.
+fn in_plan_context(shape_rep: &DecodedEntity, decoder: &mut EntityDecoder) -> bool {
+    let is_plan = |t: Option<&str>| t.is_some_and(|t| t.eq_ignore_ascii_case("Plan"));
+    let Some(context_id) = shape_rep.ref_at(slot::IfcShapeRepresentation::CONTEXT_OF_ITEMS) else {
+        return false;
+    };
+    let Ok(context) = decoder.decode_by_id(context_id) else {
+        return false;
+    };
+    match context.ifc_type {
+        IfcType::IfcGeometricRepresentationContext => {
+            is_plan(context.string_at(slot::IfcGeometricRepresentationContext::CONTEXT_TYPE))
+        }
+        IfcType::IfcGeometricRepresentationSubContext => {
+            match context.string_at(slot::IfcGeometricRepresentationSubContext::CONTEXT_TYPE) {
+                Some(own) => is_plan(Some(own)),
+                None => context
+                    .ref_at(slot::IfcGeometricRepresentationSubContext::PARENT_CONTEXT)
+                    .and_then(|parent| decoder.decode_by_id(parent).ok())
+                    .is_some_and(|parent| {
+                        parent.ifc_type == IfcType::IfcGeometricRepresentationContext
+                            && is_plan(parent.string_at(slot::IfcGeometricRepresentationContext::CONTEXT_TYPE))
+                    }),
+            }
+        }
+        _ => false,
+    }
 }

@@ -1,5 +1,5 @@
 ---
-"@ifc-lite/drawing-2d": patch
+"@ifc-lite/drawing-2d": minor
 "@ifc-lite/viewer": patch
 ---
 

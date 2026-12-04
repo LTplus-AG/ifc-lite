@@ -122,6 +122,8 @@ describe('IfcProjectedCRS + IfcMapConversion to IFC2X3 (#12564)', () => {
     // The model context listed twice, its dimension behind a comment: still the one 3D context.
     const twice = IFC4.replace('(#11),#8)', '(#11,#11),#8)').replace("'Model',3,", "'Model',3/*dim*/,");
     expect(record(text(down(await parse(model('IFC4', twice)))), 'IFCPROPERTYSET')).toHaveLength(2);
+    // The model context's own dimension spelled +3: still 3D, still carried.
+    expect(record(text(down(await parse(model('IFC4', IFC4.replace("'Model',3,", "'Model',+3,"))))), 'IFCPROPERTYSET')).toHaveLength(2);
     const refuses = async (ifc4: string) => {
       await expect(Promise.resolve().then(async () => down(await parse(model('IFC4', ifc4))))).rejects.toThrow(/Cannot convert #1[23]=IFC(PROJECTEDCRS|MAPCONVERSION)/);
     };
@@ -165,8 +167,9 @@ describe('IfcProjectedCRS + IfcMapConversion to IFC2X3 (#12564)', () => {
   it('refuses a source that already has a property set the export would write, on any object or none', async () => {
     const set = (name: string) => `${IFC4}\n#20=IFCPROPERTYSET('0aaaaaaaaaaaaaaaaaaaaa',#2,'${name}',$,(#21));\n#21=IFCPROPERTYSINGLEVALUE('Eastings',$,IFCLENGTHMEASURE(1.),$);`;
     const existing = (name: string) => `${set(name)}\n#22=IFCRELDEFINESBYPROPERTIES('0bbbbbbbbbbbbbbbbbbbbb',#2,$,$,(#1),#20);`;
-    // The readers keep the first set of a name anywhere, by its decoded name: an escaped spelling or an unattached set would win.
-    for (const data of [existing('ePSet_MapConversion'), existing('EPSET_PROJECTEDCRS'), existing('\\X2\\0065\\X0\\PSet_MapConversion'), set('ePSet_MapConversion')]) {
+    // The readers keep the first set of each georeferencing name anywhere, by its decoded name, and pair them:
+    // an escaped spelling, an unattached set, or a rigid operation or geographic CRS set would change what they read.
+    for (const data of [existing('ePSet_MapConversion'), existing('EPSET_PROJECTEDCRS'), existing('\\X2\\0065\\X0\\PSet_MapConversion'), set('ePSet_MapConversion'), set('ePSet_RigidOperation'), set('ePset_GeographicCRS')]) {
       await expect(Promise.resolve().then(async () => down(await parse(model('IFC4', data))))).rejects.toThrow(/Cannot convert #12=IFCPROJECTEDCRS/);
     }
     // A property set of another name is no conflict.

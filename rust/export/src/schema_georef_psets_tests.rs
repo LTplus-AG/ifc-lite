@@ -258,12 +258,15 @@ fn a_source_that_already_has_a_set_it_would_write_refuses_on_any_object_or_none_
             set(name)
         )
     };
-    // The readers keep the first set of a name anywhere, by its decoded name: an escaped spelling or an unattached set would win.
+    // The readers keep the first set of each georeferencing name anywhere, by its decoded name, and pair them:
+    // an escaped spelling, an unattached set, or a rigid operation or geographic CRS set would change what they read.
     for data in [
         existing("ePSet_MapConversion"),
         existing("EPSET_PROJECTEDCRS"),
         existing("\\X2\\0065\\X0\\PSet_MapConversion"),
         set("ePSet_MapConversion"),
+        set("ePSet_RigidOperation"),
+        set("ePset_GeographicCRS"),
     ] {
         let error = down(&model("IFC4", &data)).unwrap_err();
         assert!(error.contains("IFCPROJECTEDCRS"), "{error}");
@@ -319,6 +322,10 @@ fn a_conversion_on_a_context_other_than_the_sole_model_context_refuses_12564() {
         .replace("(#11),#8)", "(#11,#11),#8)")
         .replace("'Model',3,", "'Model',3/*dim*/,");
     let (out, _) = down(&model("IFC4", &twice)).unwrap();
+    assert!(set_names(&out).contains(&"ePSet_MapConversion".to_string()));
+    // The model context's own dimension spelled +3: still 3D, still carried.
+    let signed = ifc4().replace("'Model',3,", "'Model',+3,");
+    let (out, _) = down(&model("IFC4", &signed)).unwrap();
     assert!(set_names(&out).contains(&"ePSet_MapConversion".to_string()));
     for source in [
         // The conversion on the Plan context.

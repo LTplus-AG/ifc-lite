@@ -11,9 +11,9 @@
 //! the project's sole 3D context (the property sets georeference the whole
 //! project), and nothing else naming either record, so no `#N` is left dangling and no second
 //! georeference is left for the reader to choose between; any other file still
-//! refuses as before. It also stays out of an IfcProject that already carries
-//! a property set of a name it would write (the reader keeps the first of a
-//! name, so it would read the older), and carries a conversion based map unit
+//! refuses as before. It also stays out of a source that already has a
+//! georeferencing property set of any name the reader reads, on any object
+//! (the reader keeps the first of each name and pairs them), and carries a conversion based map unit
 //! only when the readers' label table gives its name the scale its
 //! ConversionFactor states. Types come from the source, so only an unedited
 //! full export arms it. Twin of `schema-converter-georef-psets.ts`.
@@ -145,17 +145,20 @@ fn conversion_draft(
     })
 }
 
-/// The property set names this writes.
-const WRITTEN_SETS: [&str; 3] = [
-    "ePSet_ProjectedCRS",
+/// The georeferencing property set names the reader reads (`georef_pset.rs` in core).
+const GEOREF_SETS: [&str; 5] = [
     "ePSet_MapConversion",
     "ePSet_MapConversionScaled",
+    "ePSet_RigidOperation",
+    "ePSet_ProjectedCRS",
+    "ePSet_GeographicCRS",
 ];
 
-/// Whether the source already has a property set of a name this would write, on any object or on
-/// none: the readers keep the first set of a georeferencing name anywhere in the file, by its decoded
-/// name, so two would leave them the older.
-fn has_written_set(rec: &Records) -> bool {
+/// Whether the source already has a georeferencing property set, of any name the reader reads, on
+/// any object or on none: the reader keeps the first set of each name anywhere in the file, by its
+/// decoded name, and pairs the sets it finds, so one more would leave it the older or a pair the
+/// source never stated.
+fn has_georef_set(rec: &Records) -> bool {
     rec.ids("IFCPROPERTYSET").into_iter().any(|set| {
         rec.slots(set).is_some_and(|slots| {
             slots
@@ -163,9 +166,9 @@ fn has_written_set(rec: &Records) -> bool {
                 .and_then(|name| step_string(name))
                 .and_then(|name| decode_step_literal(name.as_bytes()))
                 .is_some_and(|name| {
-                    WRITTEN_SETS
+                    GEOREF_SETS
                         .iter()
-                        .any(|written| written.eq_ignore_ascii_case(&name))
+                        .any(|known| known.eq_ignore_ascii_case(&name))
                 })
         })
     })
@@ -335,7 +338,7 @@ impl GeorefPsets {
             };
             drafts.push(draft);
         }
-        if has_written_set(&rec) || !named_only_by_each_other(content, index, *crs, &conversions) {
+        if has_georef_set(&rec) || !named_only_by_each_other(content, index, *crs, &conversions) {
             return;
         }
         let owner = match host_slots.as_ref().and_then(|s| s.get(1)) {

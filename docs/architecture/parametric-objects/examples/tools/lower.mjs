@@ -190,7 +190,7 @@ const TABLE_MEMBERS = [...TABLE_STRUCTURAL, 'rows', 'label', 'description'];
 // Document members that hold no expression: literal-only ones and structural ones. The expression
 // walks skip them and inline tables.
 const ROOT_LITERAL = ['flex', 'migrations', 'rows'];
-const ROOT_STRUCTURAL = ['context', 'columns'];
+const ROOT_STRUCTURAL = ['context', 'columns', 'keys', 'for'];
 const LITERAL_MEMBERS = [...ROOT_LITERAL, ...ROOT_STRUCTURAL, 'tables'];
 const isAstNode = (x) => x && typeof x === 'object' && !Array.isArray(x) && Object.keys(x).sort().join() === 'args,op';
 const isTypedLiteral = (x) => x && typeof x === 'object' && !Array.isArray(x)
@@ -219,13 +219,13 @@ const checkTree = (n) => { checkAst(n); if (n.op !== 'lit') for (const a of n.ar
 // Both checks return the value with its strings in NFC.
 function checkLiteral(x, where) {
   if (isAstNode(x)) throw new Error(`expression in a literal-only field: ${where}`);
-  if (x && typeof x === 'object') for (const v of Object.values(x)) checkLiteral(v, where);
+  if (x && typeof x === 'object') for (const [k, v] of Object.entries(x)) checkLiteral(v, `${where}.${k}`);
   return nfcDeep(x);
 }
 // A structural value holds no expression text and no AST node at any depth.
 function checkStructural(x, where) {
   if (isExpressionText(x) || isAstNode(x)) throw new Error(`expression in a structural member: ${where}`);
-  if (x && typeof x === 'object') for (const v of Object.values(x)) checkStructural(v, where);
+  if (x && typeof x === 'object') for (const [k, v] of Object.entries(x)) checkStructural(v, `${where}.${k}`);
   return nfcDeep(x);
 }
 // A member list the sketch closes: any other member is a load error.
@@ -399,7 +399,7 @@ function releaseCheck(d) {
   if (declared < 0) throw new Error(`language ${JSON.stringify(d.language)} is not a release this loader implements`);
   let needed = 0;
   uses(d, (since, kind, name, where) => {
-    if (since === undefined) throw new Error(`${where}: ${kind} ${name} is in no release`);
+    if (since === undefined) throw new Error(`${where}: ${kind} ${typeof name === 'string' ? name : JSON.stringify(name)} is in no release`);
     const i = releaseIndex(since);
     if (i > declared) throw new Error(`${where}: ${kind} ${name} needs ifcx-param/${since}`);
     if (i > needed) needed = i;
@@ -416,6 +416,7 @@ export function releaseAllows(language, release) {
 function loadChecks(d) {
   // A context declaration is an object with exactly one of `from` and `kind`, a string;
   // `handedness` is reserved. `flex` is a list.
+  if (Object.hasOwn(d, 'context') && !isPlainObject(d.context)) throw new Error('context is a map of context name to a declaration');
   for (const [n, c] of Object.entries(d.context || {})) {
     if (n === 'handedness') throw new Error('context handedness is reserved');
     if (!isPlainObject(c)) throw new Error(`context.${n} is not an object`);
@@ -502,8 +503,11 @@ function loadChecks(d) {
     if (!ENVELOPE_KINDS.includes(e.kind)) throw new Error(`interface.envelopes.${id}: unknown kind ${e.kind}`);
   }
   for (const [i, c] of (d.flex || []).entries()) {
+    if (!isPlainObject(c) || !isPlainObject(c.values) || !isPlainObject(c.expect) || (Object.hasOwn(c, 'context') && !isPlainObject(c.context))) {
+      throw new Error(`flex[${i}] is an object with values and expect, and context when present, as objects`);
+    }
     closed(c, ['values', 'context', 'expect', 'label', 'description'], `flex[${i}]`);
-    closed(c.expect || {}, ['derived', 'checks', 'ports', 'properties', 'error', 'geometry'], `flex[${i}].expect`);
+    closed(c.expect, ['derived', 'checks', 'ports', 'properties', 'error', 'geometry'], `flex[${i}].expect`);
   }
   if (d.ifc) { closed(d.ifc, ['type', 'occurrence'], 'ifc'); checkIfc(d.ifc.type, 'type', d.class, 'ifc.type'); checkIfc(d.ifc.occurrence, 'occurrence', d.class, 'ifc.occurrence'); }
   // Every AST: no field path on a scalar name, a table or an enum; lookup only on a lookup table;
@@ -600,8 +604,11 @@ export function lower(doc) {
         return [id, copy];
       }));
     } else if (k === 'tables') {
+      if (!isPlainObject(v)) throw new Error('tables is a map of table name to a table');
       for (const [name, t] of Object.entries(v)) {
+        if (!isPlainObject(t)) throw new Error(`tables.${name} is not an object`);
         closed(t, TABLE_MEMBERS, `tables.${name}`);
+        for (const f of ['label', 'description']) if (Object.hasOwn(t, f)) checkLiteral(t[f], `tables.${name}.${f}`);
         for (const f of TABLE_STRUCTURAL) if (Object.hasOwn(t, f)) checkStructural(t[f], `tables.${name}.${f}`);
         for (const [rid, row] of Object.entries(t.rows || {})) checkLiteral(row, `tables.${name}.rows.${rid}`);
       }

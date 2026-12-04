@@ -30,7 +30,7 @@ function canonical(name, sourceDoc) {
   return { doc, bytes, digest, evalDigest };
 }
 function pkgCanonical(name) {
-  const doc = { ...JSON.parse(read(`${name}.json`)), form: 'canonical' };
+  const { doc } = lower(JSON.parse(read(`${name}.json`)));
   const bytes = jcs(doc);
   const digest = sha(bytes);
   say(`${name}: document digest ${digest}; evaluation digest ${digestOf(packageEvaluationProjection(doc))}`);

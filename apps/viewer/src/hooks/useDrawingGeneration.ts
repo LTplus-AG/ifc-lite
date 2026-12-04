@@ -516,16 +516,21 @@ export function useDrawingGeneration({
 
       // Which meshes the drawing cuts: the Model-view class gate, class
       // Visibility, hiding and both isolation channels (see `drawingMeshFilter`).
-      const keep = drawingSource.drawingMeshFilter({ meshes: geometryResult.meshes, typeVisibility, structuralViewMode, retypedClasses,
+      const shown = drawingSource.drawingMeshFilter({ meshes: geometryResult.meshes, typeVisibility, structuralViewMode, retypedClasses,
         hiddenIds: combinedHiddenIds, isolatedIds: combinedIsolatedIds, computedIsolatedIds });
 
       // If visibility filtered everything out, clear the drawing
-      if (geometry.isEmpty(keep, { instanced: true })) {
+      if (geometry.isEmpty(shown, { instanced: true })) {
         setDrawing(null);
         setDrawingStatus('idle');
         setDrawingError(null);
         return;
       }
+
+      // Plan doors and windows draw as swing/frame symbols instead of cut bodies (viewer, SVG, DXF).
+      const { planOpeningSymbols } = await import('@/lib/drawing/plan-opening-symbols');
+      const { keep, attach: withPlanSymbols } = await planOpeningSymbols(geometry, shown, config);
+      if (!isCurrent()) return;
 
       // Construction projection (issue #979): when enabled, project geometry
       // beyond the cut. The clean profile path handles extruded solids; the
@@ -559,7 +564,7 @@ export function useDrawingGeneration({
 
       // GPU-instanced occurrences are cut like flat geometry, one entity (or
       // one bounded read-back group) at a time; they were missing before.
-      const result = drawingWithMaterialLayerFills(await generator.generateFromSource(
+      const result = withPlanSymbols(drawingWithMaterialLayerFills(await generator.generateFromSource(
         geometry.source(keep, { instanced: true }),
         config,
         {
@@ -574,7 +579,7 @@ export function useDrawingGeneration({
           onProgress: progressCallback,
         },
         projectionOn ? projectionProfiles : undefined,
-      )); // layers of one element fill per material (#9296)
+      ))); // layers of one element fill per material (#9296)
       if (!isCurrent()) return;
       assertInstancedReady(useViewerStore.getState(), getGlobalRenderer(), instancedAtStart); // a shard during the cut: wait for its drain
 

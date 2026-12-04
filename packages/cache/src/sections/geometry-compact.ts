@@ -158,9 +158,11 @@ export function readCompactBlock(reader: BufferReader, meshes: readonly MeshData
     const cells = reader.readInt32Array(rowCount * 3);
     const anchors = flags & COMPACT_ANCHORS ? reader.readFloat64Array(rowCount * 3) : undefined;
     const lodNormals = flags & COMPACT_LOD_NORMALS ? reader.readFloat32Array(vertexCount * 3) : undefined;
-    for (const values of [windows, bounds, anchors ?? [], lodNormals ?? []]) {
+    for (const values of [windows, bounds, anchors ?? []]) {
       for (let i = 0; i < values.length; i++) if (!Number.isFinite(values[i])) throw invalid('hold a non-finite value');
     }
+    // The encoder seeds each LOD normal with +Infinity and keeps it where no triangle names the vertex: only NaN is foreign.
+    if (lodNormals) for (let i = 0; i < lodNormals.length; i++) if (Number.isNaN(lodNormals[i])) throw invalid('hold a NaN normal');
     for (let row = 0; row < rowCount; row++) {
       const t = row * STRIDE;
       const [index, vStart, vCount, iStart, iCount, level, sourceVertices] = table.subarray(t, t + STRIDE);

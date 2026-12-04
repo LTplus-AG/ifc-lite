@@ -87,7 +87,9 @@ beforeAll(() => loadCompactGeometry());
 
 describe('v29 compact rows', () => {
   it.each([false, true])('round-trips compact meshes as compact meshes, records unchanged, without decoding either side (compress %s)', async (compress) => {
-    const withModes = compactMeshes(boxPayload(3, 100, { anchors: true, lodNormals: true, normalModes: true }), 100, [10, 0, 0]);
+    const modesPayload = boxPayload(3, 100, { anchors: true, lodNormals: true, normalModes: true });
+    modesPayload.lodNormals!.fill(Infinity, 3, 6); // the encoder's sentinel for a vertex no triangle names
+    const withModes = compactMeshes(modesPayload, 100, [10, 0, 0]);
     const legacy = compactMeshes(boxPayload(2, 200, {}), 200);
     const flat = [f32Mesh(1, 0), f32Mesh(2, 5)];
     const before = compactHydrationStats().meshes;
@@ -133,7 +135,7 @@ describe('v29 compact rows', () => {
     expect(f32Only.open.chunks.every((c) => c.flags === GeometryChunkFlags.None)).toBe(true);
   });
 
-  it('refuses a corrupt block: an index past its row, a mesh named twice, a flag on a v28 chunk', async () => {
+  it('refuses a corrupt block: an index past its row, a mesh named twice, a flag on a v28 chunk, a NaN normal', async () => {
     const corrupt = async (edit: (payload: CompactPayload) => void, version = FORMAT_VERSION) => {
       const payload = boxPayload(2, 400, {});
       const meshes = compactMeshes(payload, 400);
@@ -144,6 +146,11 @@ describe('v29 compact rows', () => {
     };
     await expect(corrupt((p) => { p.indices[5] = 8; })).rejects.toThrow(/indexes past its vertices/);
     await expect(corrupt(() => {}, 28)).rejects.toThrow(/claims compact rows/);
+    const nanNormal = boxPayload(1, 450, { lodNormals: true });
+    const nanMeshes = compactMeshes(nanNormal, 450);
+    nanNormal.lodNormals![4] = NaN;
+    const nanOpen = openGeometryChunksV13(await buildGeometrySectionV13(nanMeshes, coordInfo, { compress: false }), 0, FORMAT_VERSION);
+    await expect(nanOpen.readChunk(0)).rejects.toThrow(/NaN normal/);
     // Both rows naming the first mesh: the writer re-bases column 0 from the chunk, so forge it after the write.
     const payload = boxPayload(2, 500, {});
     const section = new Uint8Array(await buildGeometrySectionV13(compactMeshes(payload, 500), coordInfo, { compress: false }));

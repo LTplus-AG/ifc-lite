@@ -71,9 +71,13 @@ export function verify(file) {
   const same = (a, b) => (a === undefined) === (b === undefined) && (a === undefined || jcs(a) === jcs(b));
   // An evaluation error or a malformed node is a failed check, never a crash of the verifier.
   const attempt = (what, fn) => { try { fn(); } catch (e) { ok(false, `${what}: ${e.message}`); } };
+  // Every property the definition computes, as stored on a node's attributes A.
+  const checkProps = (doc, A, ev, where) => { for (const [k, node] of Object.entries(doc.properties || {})) ok(Object.is(own(A, k), ev(propExpr(node))), `property ${k} ${where}`); };
   ok(Array.isArray(file?.data) && file.data.every((n) => n && typeof n === 'object'), 'data is a list of nodes');
   const data = Array.isArray(file?.data) ? file.data.filter((n) => n && typeof n === 'object') : [];
   const nodes = new Map(data.map((n) => [n.path, n]));
+  // One entry per path: the verifier reads one layer and checks each path once, so a second entry would go unchecked.
+  ok(nodes.size === data.length, 'each node path appears once');
   const project = data.find((n) => n.attributes?.['bsi::ifc::class']?.code === 'IfcProject');
   const profile = project?.attributes?.['ifcxparam::bakeProfile'];
   ok(project && Array.isArray(profile?.representations), 'project node with a bake profile');
@@ -295,7 +299,7 @@ export function verify(file) {
       const { ev, evWith, run } = evaluator(doc, given, pk.packages, rec.context || {});
       // A failed `error` check ends evaluation: such an occurrence has no geometry to bake. A warning does not.
       ok(run((id, err) => ok(false, `check ${id} of ${n.path}: ${err.message}`)).geometry, `error checks of ${n.path} allow geometry`);
-      for (const [k, node] of Object.entries(doc.properties || {})) ok(Object.is(own(A, k), ev(propExpr(node))), `property ${k} ${n.path}`);
+      checkProps(doc, A, ev, n.path);
       // The node's own key, not the composed one: a type node's `type` member never stands for the occurrence.
       ok(same(n.attributes['ifcxparam::ifc'], evalIfc(doc, 'occurrence', ev)), `ifc attributes ${n.path} are the evaluated ifc.occurrence`);
       // Generated children: exactly the names the definition's use and element ops produce, each
@@ -351,6 +355,7 @@ export function verify(file) {
     attempt(`ifc attributes of type node ${p}`, () => {
       const { ev } = evaluator(doc, nodeValues(doc, A).given, resolvePackages(doc, ` for ${p}`).packages);
       ok(same(A['ifcxparam::ifc'], evalIfc(doc, 'type', ev)), `ifc attributes ${p} are the evaluated ifc.type`);
+      checkProps(doc, A, ev, `of type node ${p}`);
     });
     const cat = A['ifcxparam::catalog'] || {};
     ok(typeof doc.manufacturer === 'string' && typeof doc.uri === 'string' && cat.manufacturer === doc.manufacturer && cat.uri === doc.uri, `catalog manufacturer and uri ${p}`);

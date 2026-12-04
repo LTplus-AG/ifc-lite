@@ -429,6 +429,16 @@ const direct = [
       && ev({ hand: 'normal' }, ref('hand')) === 'normal' && throws(() => ev({}, ref('hand'))); }],
   ['a generated child edge that is not a path fails verification without a crash', () => [42, 'zz'].every((p) => {
     const f = structuredClone(window); f.data.find((n) => n.children?.['handle:sash1']).children['handle:sash1'] = p; return verify(f).fails > 0; })],
+  ['a second entry for a node path fails verification, even when the later entry is valid', () => {
+    const f = structuredClone(original); const t = typeRow(f, 'B600'); const bad = structuredClone(t);
+    bad.attributes[P + 'ifc'] = { wrong: true }; f.data.splice(f.data.indexOf(t), 0, bad);
+    return verify(f).lines.includes('FAIL each node path appears once'); }],
+  ['a type node property the definition computes is checked on the type node itself', () => {
+    const f = structuredClone(original); const t = typeRow(f, 'B600'); t.attributes['bsi::ifc::prop::Width'] += 1;
+    return verify(f).lines.includes(`FAIL property bsi::ifc::prop::Width of type node ${t.path}`); }],
+  ['mod is exact for safe integers whose product with the quotient passes 2^53', () => {
+    const v = (t) => evaluator({ inputs: {} }, {}).ev(exprOf(t));
+    return v('= mod(-9007199254740991, 3)') === 2 && v('= mod(9007199254740991, -3)') === -2 && v('= div(-9007199254740991, 3)') === -3002399751580331; }],
   ['importing verify.mjs from stdin (node -) does not run or crash it', () => spawnSync(process.execPath, ['-'],
     { input: `import(${JSON.stringify(new URL('./verify.mjs', import.meta.url).href)}).then(() => console.log('imported'))`, encoding: 'utf8' }).stdout.trim() === 'imported'],
   ['quantity literals take only exact decimals and known units', () =>

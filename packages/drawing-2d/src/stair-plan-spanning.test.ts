@@ -46,12 +46,13 @@ const projectionLines = async (meshes: MeshData[], config: SectionConfig, outlin
   (await new Drawing2DGenerator().generate(meshes, config, { ...planOptions, outlineProvider }))
     .lines.filter((l) => l.category === 'projection');
 
+// The run coordinate in drawing space: whichever axis of the 2D plane z maps to.
+const at = (z: number) => projectTo2D({ x: 0, y: 0, z }, 'y', false);
+const useX = Math.abs(at(4).x - at(0).x) > Math.abs(at(4).y - at(0).y);
+const run = (q: { x: number; y: number }) => (useX ? q.x : q.y);
+
 async function plan(cutY: number, config: Partial<SectionConfig> = {}) {
   const lines = await projectionLines([flight()], { ...planConfig(cutY), ...config }, outlineOf);
-  // The run coordinate in drawing space: whichever axis of the 2D plane z maps to.
-  const at = (z: number) => projectTo2D({ x: 0, y: 0, z }, 'y', false);
-  const useX = Math.abs(at(4).x - at(0).x) > Math.abs(at(4).y - at(0).y);
-  const run = (q: { x: number; y: number }) => (useX ? q.x : q.y);
   // The run reaches the cut height at z = cutY / 0.75 (1.6 for a cut at 1.2).
   const [a0, aCut, a4] = [run(at(0)), run(at(cutY / 0.75)), run(at(4))];
   const ends = (ls: typeof lines) => ls.flatMap((l) => [run(l.line.start), run(l.line.end)]);
@@ -120,9 +121,18 @@ describe('stair flight crossing the plan cut (#12652)', () => {
   it('trims overhead across every mesh of one element, as the bounded path does', async () => {
     // Two pieces of one element crossing the cut at z = 1.6 and z = 2.6: the first one's dashed
     // sides over 1.6..2.6 lie on the second one's solid sides.
-    const projection = async (clipProjectionBands: boolean) =>
-      (await projectionLines([flight(), flight(0.75)], { ...planConfig(1.2), clipProjectionBands }, outlineOf))
-        .map((l) => JSON.stringify(l)).sort();
-    expect(await projection(false)).toEqual(await projection(true));
+    const lines = (clipProjectionBands: boolean) =>
+      projectionLines([flight(), flight(0.75)], { ...planConfig(1.2), clipProjectionBands }, outlineOf);
+    const sorted = async (clipProjectionBands: boolean) => (await lines(clipProjectionBands)).map((l) => JSON.stringify(l)).sort();
+    expect(await sorted(false)).toEqual(await sorted(true));
+    // Independent of the trim: dashed sides (lines along the run) cover only 2.6..4.
+    const sides = (await lines(false)).filter((l) => l.visibility === 'hidden'
+      && Math.abs(run(l.line.end) - run(l.line.start)) > 1e-4).flatMap((l) => [run(l.line.start), run(l.line.end)]);
+    const [a26, a4] = [run(at(2.6)), run(at(4))];
+    const tol = 1e-4;
+    expect(sides.length).toBeGreaterThan(0);
+    expect(sides.every((r) => r >= Math.min(a26, a4) - tol && r <= Math.max(a26, a4) + tol)).toBe(true);
+    expect(sides.some((r) => Math.abs(r - a26) < tol)).toBe(true);
+    expect(sides.some((r) => Math.abs(r - a4) < tol)).toBe(true);
   });
 });

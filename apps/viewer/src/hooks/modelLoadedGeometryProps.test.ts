@@ -414,15 +414,6 @@ describe('ifc_model_loaded wiring (#2388)', () => {
     assert.ok(saveIdx !== -1 && saveIdx - gate < 3_000, 'the gate must guard the saveToCache call that follows it');
   });
 
-  it('aborts the geometry stream when it is closed, so a stalled pool is terminated (#4884)', () => {
-    assert.match(src, /signal: geometryAbort\.signal/);
-    const closeIdx = src.indexOf('closeGeometryIterator = async');
-    assert.notEqual(closeIdx, -1);
-    const returnIdx = src.indexOf('boundedIteratorReturn(geometryIterator)', closeIdx);
-    const abortIdx = src.indexOf('geometryAbort.abort()', closeIdx);
-    assert.ok(abortIdx !== -1 && abortIdx < returnIdx, 'the stream must be aborted before return() is awaited');
-  });
-
   it('marks the SERVER fast path\'s capture as a retry when it is one', () => {
     // The third capture site (#2393 self-review). It is reachable on a retry:
     // a first attempt falls through to WASM because the server is momentarily

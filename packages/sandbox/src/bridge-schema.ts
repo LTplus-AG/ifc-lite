@@ -34,6 +34,7 @@ import { buildFilesNamespace } from './bridge-files.js';
 import { buildExportNamespace } from './bridge-export.js';
 import { buildScheduleNamespace } from './bridge-schedule.js';
 import { buildStructuralNamespace } from './bridge-structural.js';
+import { buildIdsNamespace } from './bridge-ids.js';
 import { buildClashNamespace } from './bridge-clash.js';
 import { buildCostNamespace } from './bridge-cost.js';
 import { buildUiNamespace, type AppendUiSurface } from './bridge-ui.js';
@@ -197,9 +198,8 @@ export const NAMESPACE_SCHEMAS: NamespaceSchema[] = [
   // ── bim.cost ───────────────────────────────────────────────
   buildCostNamespace(),
 
-  // ── bim.clash ──────────────────────────────────────────────
   buildClashNamespace(),
-
+  buildIdsNamespace(),
   // ── bim.export ─────────────────────────────────────────────
   buildExportNamespace(),
   buildUiNamespace(),

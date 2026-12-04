@@ -34,7 +34,12 @@
  * always undone the same way:
  *
  *   world_x = (flipped ? -drawing_x : drawing_x) + shift.x
- *   world_y = shift.y - drawing_y     // IFC Y (north), metres
+ *   world_y = shift.y + sheet_y       // IFC Y (north), metres
+ *
+ * where `sheet_y = -drawing_y`: a plan's drawing Y is render z (IFC south),
+ * and `exportToDXF` negates it before calling this transform so the sheet is
+ * Y-up (north at the top, #12563). Flipping here as well would mirror the
+ * plan north-south a second time.
  *
  * When the model carries an `IfcMapConversion` (+ `IfcProjectedCRS`), the
  * world point is further projected to map (CRS) coordinates using the same
@@ -162,7 +167,7 @@ export function buildDxfExportTransform(params: DxfExportTransformParams): (p: P
   const shift = dxfWorldShift(coordinateInfo);
   const toWorld = (p: Point2D): Point2D => ({
     x: (flipped ? -p.x : p.x) + shift.x,
-    y: shift.y - p.y,
+    y: shift.y + p.y,
   });
 
   if (!georeference) return toWorld;

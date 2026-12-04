@@ -24,6 +24,7 @@ mod bool2d;
 mod csg_console;
 mod csg_diagnostics;
 mod diagnose;
+mod door_topology;
 mod entity_index;
 mod content_lifetime;
 mod content_caches;

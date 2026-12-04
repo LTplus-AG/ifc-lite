@@ -20,7 +20,7 @@ import { hasWorkspaceHistory } from '@/lib/model-placement/history';
 import { isCollabEnabled } from '@/lib/collab/config';
 import type { TranslationKey } from '@/i18n';
 import { useViewerStore, type ViewerState } from '@/store';
-import { canMutate, mutationDenialKey, mutationPermission } from '@/store/mutation-permission';
+import { canMutate, mutationDenialKey, mutationPermission, transientMutationDenialReason } from '@/store/mutation-permission';
 import { hasRetainedShapeOnlyModel, RETAINED_SHAPE_ONLY_REASON } from '@/store/retainedGeometry';
 import { getWebGPUStatus } from '@/hooks/useWebGPU';
 import { selectCanRefreshModels, selectHasModelsLoaded } from '@/hooks/model-presence';
@@ -147,6 +147,8 @@ export function paletteAvailability(command: SurfaceCommandDefinition, context: 
     return blocked('commandPalette.availability.host');
   }
   if (id === 'author:undo' || id === 'author:redo') {
+    const denial = transientMutationDenialReason();
+    if (denial) return blocked(mutationDenialKey(denial));
     if (!hasWorkspaceHistory(s, id === 'author:undo' ? 'undo' : 'redo')) {
       return blocked(id === 'author:undo' ? 'commandPalette.availability.undo' : 'commandPalette.availability.redo');
     }

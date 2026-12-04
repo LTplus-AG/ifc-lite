@@ -14,8 +14,6 @@
 
 import { escapeXml, entityIdAttr, svgNum } from './xml-escape.js';
 import type { Drawing2D, DrawingLine, DrawingPolygon, Point2D, Bounds2D } from './types.js';
-import type { HatchLine } from './hatch-generator.js';
-import { HatchGenerator } from './hatch-generator.js';
 import { createHatchPatternDefs } from './svg-hatch-patterns.js';
 import {
   getLineStyle,
@@ -102,8 +100,6 @@ function resolveDrawingScale(configScale: number): DrawingScale {
 }
 
 export class SVGExporter {
-  private hatchGenerator = new HatchGenerator();
-
   /**
    * Export a 2D drawing to SVG string
    */
@@ -253,7 +249,7 @@ export class SVGExporter {
   private createHatchingLayer(
     polygons: DrawingPolygon[],
     transform: Transform2D,
-    scaleFactor: number
+    _scaleFactor: number
   ): string {
     let layer = '  <g id="hatching" inkscape:label="Hatching" inkscape:groupmode="layer">\n';
 
@@ -274,12 +270,9 @@ export class SVGExporter {
         : { ...polygon, polygon: { outer: polygon.polygon.outer, holes } };
       layer += this.renderPolygon(drawable, transform, pattern);
 
-      if (pattern.type !== 'solid' && pattern.type !== 'glass') {
-        const hatchResult = this.hatchGenerator.generateHatch(drawable, scaleFactor);
-        for (const hatchLine of hatchResult.lines) {
-          layer += this.renderHatchLine(hatchLine, transform, pattern);
-        }
-      }
+      // A patterned fill is already hatched by its `<pattern>` (renderPolygon).
+      // Emitting HatchGenerator's lines as well drew every hatch twice (#12641);
+      // the generator remains the source for DXF and `generateHatching`.
     }
 
     layer += '  </g>\n';
@@ -338,18 +331,6 @@ export class SVGExporter {
     }
 
     return path;
-  }
-
-  private renderHatchLine(
-    hatchLine: HatchLine,
-    transform: Transform2D,
-    pattern: HatchPattern
-  ): string {
-    const p0 = transformPoint(hatchLine.line.start, transform);
-    const p1 = transformPoint(hatchLine.line.end, transform);
-
-    return `    <line x1="${svgNum(p0.x)}" y1="${svgNum(p0.y)}" x2="${svgNum(p1.x)}" y2="${svgNum(p1.y)}"
-          stroke="${escapeXml(pattern.strokeColor)}" stroke-width="${pattern.lineWeight}" stroke-linecap="butt"/>\n`;
   }
 
   private createTitleBlock(

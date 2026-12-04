@@ -157,6 +157,31 @@ describe('Render settings store (#12386)', () => {
     assert.deepEqual(await loadPhotorealHdri(), { name: 'studio.hdr', bytes: light });
   });
 
+  it('merges late-identified model edits with saved settings and persists its HDRI (#12439)', async () => {
+    __resetPhotorealSettingsStoreForTests();
+    const model = { id: 'late-id' };
+    const identified = { ...model, sourceFingerprint: 'render-test-identified-in-place' };
+    const light = new TextEncoder().encode('#?RADIANCE\n').buffer;
+    setPhotorealProject([identified]);
+    updatePhotorealSettings({ contrast: 1.2 });
+    __resetPhotorealSettingsStoreForTests();
+
+    setPhotorealProject([model]);
+    updatePhotorealSettings({ exposureEv: 2 });
+    assert.equal(await setPhotorealHdri('late.hdr', light), null);
+    setPhotorealProject([identified]);
+    assert.equal(getPhotorealSettings().exposureEv, 2);
+    assert.equal(getPhotorealSettings().contrast, 1.2);
+    assert.equal(getPhotorealSettings().environment, 'hdri');
+    assert.deepEqual(getPhotorealHdri(), { name: 'late.hdr', bytes: light });
+
+    __resetPhotorealSettingsStoreForTests();
+    setPhotorealProject([identified]);
+    assert.equal(getPhotorealSettings().exposureEv, 2);
+    assert.equal(getPhotorealSettings().contrast, 1.2);
+    assert.deepEqual(await loadPhotorealHdri(), { name: 'late.hdr', bytes: light });
+  });
+
   it('clears transient settings when an unidentified model is replaced', () => {
     __resetPhotorealSettingsStoreForTests();
     setPhotorealProject([{ id: 'unidentified-a' }]);

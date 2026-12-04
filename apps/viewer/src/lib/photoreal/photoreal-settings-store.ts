@@ -28,7 +28,9 @@ export interface PhotorealHdri {
 }
 
 let projectKey: string | null = null;
-let projectIdentity = '[]';
+let modelIdentity = '[]';
+let transientEdits: Partial<PhotorealSettings> = {};
+let transientHdriChanged = false;
 let hdriRevision = 0;
 let settings: PhotorealSettings = normalizePhotorealSettings({});
 let hdri: PhotorealHdri | null = null;
@@ -60,15 +62,27 @@ export function setPhotorealProject(models: Iterable<{ id?: string; sourceFinger
   const next = identifiable ? STORAGE_PREFIX + JSON.stringify([...new Set(fingerprints)].sort()) : null;
   // A fingerprint can arrive after its model is loaded. While the project is
   // transient, use the loaded model IDs so partial identification keeps edits.
-  const identity = next ?? JSON.stringify(entries.map(model => model.id !== undefined
+  const identity = JSON.stringify(entries.map(model => model.id !== undefined
     ? ['model', model.id] : ['source', model.sourceFingerprint]).map(part => JSON.stringify(part)).sort());
-  if (identity === projectIdentity) return;
-  projectIdentity = identity;
+  const sameModels = identity === modelIdentity;
+  modelIdentity = identity;
+  if (next === projectKey && (next !== null || sameModels)) return;
+  const identifiedInPlace = projectKey === null && next !== null && sameModels;
   projectKey = next;
-  hdriRevision++;
-  settings = load(next);
-  hdri = null;
-  hdriRestore = null;
+  const saved = load(next);
+  if (identifiedInPlace) {
+    settings = normalizePhotorealSettings({ ...saved, ...transientEdits });
+    if (Object.keys(transientEdits).length > 0) persist();
+    if (transientHdriChanged) void persistHdri(next, hdri);
+    else hdriRestore = null;
+  } else {
+    hdriRevision++;
+    settings = saved;
+    hdri = null;
+    hdriRestore = null;
+  }
+  transientEdits = {};
+  transientHdriChanged = false;
   if (settings.environment === 'hdri') void loadPhotorealHdri();
   notify();
 }
@@ -87,7 +101,11 @@ export function updatePhotorealSettings(patch: Partial<PhotorealSettings>): void
   const next = normalizePhotorealSettings({ ...settings, ...patch });
   // An upload still reading its file must respect a newer environment choice.
   if (next.environment !== settings.environment) hdriRevision++;
-  if ((Object.keys(next) as (keyof PhotorealSettings)[]).every((k) => next[k] === settings[k])) return;
+  if (projectKey === null) {
+    const entries = (Object.keys(patch) as (keyof PhotorealSettings)[]).map((key) => [key, next[key]]);
+    transientEdits = { ...transientEdits, ...Object.fromEntries(entries) };
+  }
+  if ((Object.keys(next) as (keyof PhotorealSettings)[]).every((key) => next[key] === settings[key])) return;
   settings = next;
   if (settings.environment === 'hdri') void loadPhotorealHdri();
   persist();
@@ -143,6 +161,10 @@ async function withHdriStore<T>(mode: IDBTransactionMode, run: (store: IDBObject
   }
 }
 
+function persistHdri(key: string, value: PhotorealHdri | null): Promise<unknown> {
+  return withHdriStore('readwrite', (store) => value ? store.put(value, key) : store.delete(key));
+}
+
 /** The HDRI to light with: in memory, else restored once from IndexedDB. */
 export function loadPhotorealHdri(): Promise<PhotorealHdri | null> {
   if (hdri) return Promise.resolve(hdri);
@@ -169,7 +191,6 @@ export function isRadianceHeader(bytes: ArrayBuffer): boolean {
 
 /** Store a user HDRI and switch the environment to it. Resolves with a refusal reason, or null on success. */
 export async function setPhotorealHdri(name: string, file: Blob | ArrayBuffer): Promise<PhotorealHdriRefusal | null> {
-  const key = projectKey;
   const size = file instanceof ArrayBuffer ? file.byteLength : file.size;
   if (size > PHOTOREAL_MAX_HDRI_BYTES) return 'too-large';
   const revision = ++hdriRevision;
@@ -178,7 +199,9 @@ export async function setPhotorealHdri(name: string, file: Blob | ArrayBuffer): 
   if (!isRadianceHeader(bytes)) return 'not-radiance';
   hdri = { name, bytes };
   hdriRestore = Promise.resolve(hdri);
-  const persisted = key === null ? null : withHdriStore('readwrite', (store) => store.put({ name, bytes }, key));
+  const key = projectKey;
+  if (key === null) transientHdriChanged = true;
+  const persisted = key === null ? null : persistHdri(key, hdri);
   if (settings.environment === 'hdri') notify();
   else updatePhotorealSettings({ environment: 'hdri' });
   await persisted;
@@ -190,8 +213,12 @@ export async function clearPhotorealHdri(): Promise<void> {
   hdriRevision++;
   hdri = null;
   hdriRestore = Promise.resolve(null);
-  const persisted = key === null ? null : withHdriStore('readwrite', (store) => store.delete(key));
-  if (settings.environment === 'sky') notify();
+  if (key === null) transientHdriChanged = true;
+  const persisted = key === null ? null : persistHdri(key, null);
+  if (settings.environment === 'sky') {
+    if (key === null) transientEdits.environment = 'sky';
+    notify();
+  }
   else updatePhotorealSettings({ environment: 'sky' });
   await persisted;
 }
@@ -199,7 +226,9 @@ export async function clearPhotorealHdri(): Promise<void> {
 /** Test hook: forget the in-memory project and subscribers. */
 export function __resetPhotorealSettingsStoreForTests(): void {
   projectKey = null;
-  projectIdentity = '[]';
+  modelIdentity = '[]';
+  transientEdits = {};
+  transientHdriChanged = false;
   hdriRevision++;
   settings = load(null);
   hdri = null;

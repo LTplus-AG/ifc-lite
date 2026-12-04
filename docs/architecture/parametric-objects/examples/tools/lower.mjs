@@ -303,11 +303,17 @@ function v10Checks(d) {
   closed(d, V10_MEMBERS[d.kind === 'package' ? 'package' : 'definition'], 'a v1.0 document');
   if (d.interface) closed(d.interface, V10_MEMBERS.interface, 'interface in v1.0');
   for (const [id, inp] of Object.entries(d.inputs || {})) if (LATER_INPUT_TYPES.has(inp.type)) throw new Error(`inputs.${id}: ${inp.type} is not a v1.0 input type`);
+  // A frame written as an object has origin, axis and refDirection only (`rotate` is later).
+  const frame = (f, where) => { if (isMap(f)) closed(f, ['origin', 'axis', 'refDirection'], `${where} in v1.0`); };
+  for (const [id, p] of Object.entries(d.interface?.ports || {})) frame(p?.frame, `interface.ports.${id}.frame`);
+  for (const [id, e] of Object.entries(d.interface?.envelopes || {})) frame(e?.at, `interface.envelopes.${id}.at`);
   const ops = (x, inRepeat, where) => {
     if (Array.isArray(x)) return x.forEach((o, i) => ops(o, inRepeat, `${where}[${i}]`));
     if (!isPlainObject(x)) return;
     if (!Object.hasOwn(V10_OPS, x.op)) throw new Error(`${where}: ${x.op} is not a v1.0 op`);
     closed(x, [...V10_COMMON, ...V10_OPS[x.op]], `${where} (${x.op} in v1.0)`);
+    frame(x.at, `${where}.at`);
+    if (isMap(x.plane) && !(Object.keys(x.plane).length === 1 && ['x', 'y', 'z'].includes(Object.keys(x.plane)[0]))) throw new Error(`${where}.plane: a mirror plane has one of x, y, z`);
     if (inRepeat && ((x.op === 'use' && x.shared) || x.op === 'element')) throw new Error(`${where}: a v1.0 repeat body holds no shared use or element`);
     const inner = inRepeat || x.op === 'repeat';
     for (const k of ['profile', 'body', 'ops']) if (x[k] !== undefined) ops(x[k], inner, `${where}.${k}`);
@@ -340,7 +346,8 @@ function loadChecks(d) {
   }
   const enums = d.enums || {};
   for (const [name, members] of Object.entries(enums)) for (const m of members) {
-    closed(m, ['id', 'code', 'label'], `enums.${name}`); // lowering wrote every member as an object
+    if (!isPlainObject(m) || typeof m.id !== 'string') throw new Error(`a member of enums.${name} has no id`);
+    closed(m, ['id', 'code', 'label'], `enums.${name}`);
     if (!ID_GRAMMAR.test(m.id)) throw new Error(`enum member id ${JSON.stringify(m.id)} of ${name} does not match the id grammar`);
   }
   for (const [id, inp] of Object.entries(d.inputs || {})) {

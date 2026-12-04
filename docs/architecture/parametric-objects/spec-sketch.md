@@ -73,7 +73,8 @@ The id is `<dns-name>/<path>` (lowercase; DNS labels `[a-z0-9-]`, path segments
 `[a-z0-9][a-z0-9-]*`), and `version` follows Semantic Versioning 2.0.0; any other id or version is a
 load error. `manufacturer` names the publisher as it should appear on schedules. `uri` is a URL at
 which this version can be fetched. Both are expected for publication, and a definition without them
-gets a lint warning; they travel to every type node and export. `classification` is a list of
+gets a lint warning; they travel to every type node and export, and writing a type node from a
+definition that lacks either is a validation error. `classification` is a list of
 `{system, code, version?, uri?}`, copied to type nodes and exported with
 `IfcRelAssociatesClassification`; ETIM product classes (EC) and modelling classes (MC) are different
 systems (`ETIM`, `ETIM MC`). `disclaimer` is a localised text shown with the product; a localised
@@ -616,7 +617,8 @@ only, so `outputDigest` is checked on the composed node at each use. An ifcx-par
 show the children of a removed node. A writer MUST NOT write `null` into a typed attribute.
 
 **Core schema.** Published once by ifcx-param, version 1; the exact JSON in
-[catalog-products.ifcx](examples/catalog-products.ifcx) is normative. Every file carries the same
+[catalog-products.ifcx](examples/catalog-products.ifcx) is normative for the keys that file uses
+(the descriptor of `ifclite::param::stale` is not yet published, [Annex C](#annex-c-open-items)). Every file carries the same
 descriptors, so files federate in either order. `derived` is one Object schema that requires only
 `sourceHash`, `outputDigest` (child name to digest) and `evaluator`. A record that lacks a member
 its role requires, or holds one its role does not list, is a validation error:
@@ -1306,3 +1308,5 @@ Each item names the section it belongs to.
 33. Where a shared `use` child, which has no type node, stores its definition's `ifc.type` ([Properties and IFC attributes](#properties-and-ifc-attributes)).
 34. Provisional choices in [Expanding a type node](#expanding-a-type-node): checks do not run on a type node, a type node whose values or evaluation fail is a validation error and is not written, and a type written without a row has no `row` key and a `TypeName` of the writer's choice.
 35. Whether frame normalisation and the orthogonality test are exact or within a tolerance ([Representations](#representations)).
+36. The core schema descriptor of `ifclite::param::stale`, and one published file holding every core
+    descriptor ([IFCX carrier](#ifcx-carrier)).

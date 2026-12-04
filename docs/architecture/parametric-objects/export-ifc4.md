@@ -75,10 +75,10 @@ row here.
 | Type entity | the specific `*Type` of the type node's `bsi::ifc::class` (`IfcSanitaryTerminal` gives `IfcSanitaryTerminalType`); IFC2x3 rules in ADR 0012 | settled |
 | Type `Name` | `bsi::ifc::prop::TypeName`, else `ifclite::param::row`, else the definition id | draft |
 | Type `Tag` | catalog `articleNumber`, else `$` | draft |
-| Type attributes | only from `ifclite::param::ifc` `type`; an attribute the target entity lacks is skipped and reported; a mandatory enumeration attribute the key lacks is `NOTDEFINED` (`PredefinedType` on every type, `PartitioningType` on `IfcWindowType`, `OperationType` on `IfcDoorType`); the allowlist is [Annex C item 7](spec-sketch.md#annex-c-open-items) | settled for the key as the only source ([sketch](spec-sketch.md#properties-and-ifc-attributes)); the rest draft |
+| Type attributes | only from `ifclite::param::ifc` `type`; an attribute the target entity lacks is skipped and reported; a mandatory enumeration attribute the key lacks is `NOTDEFINED` (read from the target schema: for example `PredefinedType` on most types, `PartitioningType` on `IfcWindowType`, `OperationType` on `IfcDoorType`); the allowlist is [Annex C item 7](spec-sketch.md#annex-c-open-items) | settled for the key as the only source ([sketch](spec-sketch.md#properties-and-ifc-attributes)); the rest draft |
 | Type attribute defaults | on `IfcWindowType` and `IfcDoorType`, `ParameterTakesPrecedence` FALSE when the key lacks it | draft |
 | Type property sets | through `HasPropertySets` on the type | draft |
-| Occurrence entity | the occurrence's `bsi::ifc::class`, linked by `IfcRelDefinesByType`; a child of a storey is contained in it | draft |
+| Occurrence entity | the occurrence's `bsi::ifc::class`, linked by `IfcRelDefinesByType`; a child of a storey is contained in it; an occurrence with no storey ancestor in a file that has storeys is written uncontained, placed relative to its nearest spatial ancestor, and reported | draft |
 | Occurrence `Name` | its child name in the parent's `children` | draft |
 | Occurrence attributes | only from `ifclite::param::ifc` `occurrence`; `PredefinedType` `$` when absent | settled for the key as the only source ([sketch](spec-sketch.md#properties-and-ifc-attributes)); `$` draft |
 | Generated child | a child of an instance whose name, with `~` read as `/`, is a key of the parent's `derived.dependencies.uses`, or is the id of an `element` op of the parent's pinned definition with any `:<key>` suffix | draft |
@@ -189,7 +189,7 @@ draft, and none was exported.
 
 | Item | Rule |
 |---|---|
-| Hosted occurrence | a typed child of an element that is not a generated child; contained in its host's storey and placed relative to the host |
+| Hosted occurrence | a typed child of an element that is not a generated child; contained in its host's storey; the opening is placed relative to the host at the occurrence transform and the occurrence relative to the opening with an identity placement (to be confirmed against the schema text) |
 | Roles | on the hosted occurrence: `#opening` (`IfcOpeningElement`), `#voids` (`IfcRelVoidsElement`), `#fills` (`IfcRelFillsElement`); never the `Void` node path, which equal windows share |
 | Host with `baseKnown: true` | its `BodyBase` written under identifier `Body`; each filling's `Void` written as the `Body` of its `IfcOpeningElement`; neither `BodyBase` nor `Void` written under its own identifier |
 | Host with `baseKnown: false` | its stored `Body`, no `IfcOpeningElement`, fillings without `IfcRelFillsElement`, the loss reported per host ([ADR 0012](adr/0012-ifc4-export.md)) |

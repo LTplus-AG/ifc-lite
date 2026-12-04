@@ -117,6 +117,9 @@ paths. A malformed file gives failed checks and exit 1, not a crash.
 
 - That classification, catalog fields or port codes are true of the product. It checks only
   that they match the definition and the pinned package row.
+- Type nodes beyond their `ifc` key, catalog fields and rows: it does not run the range and
+  step check on a type node's values, and it does not check that a property sits on the type
+  node or the occurrence as its scope requires.
 - Layer composition. It reads one layer and composes over one `*Type` edge; it does not apply
   attribute layers, masks or deletions, so it cannot show that an inherited change leaves a
   baked digest fixed.
@@ -130,11 +133,14 @@ paths. A malformed file gives failed checks and exit 1, not a crash.
   dimensions, so `length < angle`, `A.x == B.x` and `if(1, …)` pass. An integer result is
   range-checked only where literals and declared input and derived types show it is one.
 - Load rules beyond those listed above: the input and op id grammar (including NFC and
-  `true`/`false`), the shared namespace and its duplicates, op-id uniqueness, cycles,
-  duplicate lookup key tuples, the AST depth cap, the arity of builtins whose signature is
-  pending, closed member lists of ops in documents after v1.0, undeclared names, the geometry
-  validity rules of the sketch's Representations section, and expression text left in an
-  unevaluated member of a canonical document.
+  `true`/`false`), the shared namespace and its duplicates, op-id uniqueness, cycles, duplicate
+  lookup key tuples, the AST depth cap, the arity of builtins whose signature is pending,
+  closed member lists of ops in documents after v1.0, closed members of anchors and inline
+  tables, a keyless `repeat` that holds a `use` or `element`, a `use` or `element` without
+  `id`, a `lookup` of a column that is not a `lookup` column, `nearest` or `range` on a
+  non-numeric key, undeclared names, the geometry validity rules of the sketch's
+  Representations section, and expression text left in an unevaluated member of a canonical
+  document.
 - Enumeration membership of `ifc` values against the IFC schema.
 - The document's literal-only `flex` and `migrations` and its structural identity members:
   lowering keeps an AST node or expression text there.

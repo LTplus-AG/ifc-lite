@@ -595,6 +595,10 @@ const direct = [
       && !throws(() => lowered({ language: 'ifcx-param/1.0', ...rep({ op: 'use', id: 'u', slot: 's' }) })); }],
   ['in a v1.0 document a member, op, op member, input type or builtin outside the v1.0 lists is a load error', () => [
     { datums: { a: { plane: 'x', at: '= 0 m' } } }, { interface: { voids: { v: { op: 'block', id: 'b' } } } },
+    { representations: [{ identifier: 'Body', ops: [{ op: 'block', id: 'b', x: '= [0 m, 1 m]', y: '= [0 m, 1 m]', z: '= [0 m, 1 m]',
+      at: { origin: '= [0 m, 0 m, 0 m]', rotate: { axis: '= [0, 0, 1]', angle: '= 10 deg' } } }] }] },
+    { representations: [{ identifier: 'Body', ops: [{ op: 'block', id: 'b', x: '= [0 m, 1 m]', y: '= [0 m, 1 m]', z: '= [0 m, 1 m]' },
+      { op: 'mirror', id: 'm', of: ['b'], plane: { x: '= 0 m', q: '= 0 m' } }] }] },
     { interface: { outputs: { t: { type: 'length', expr: '= 1 m' } } } },
     { representations: [{ identifier: 'Body', ops: [{ op: 'line', id: 'l', from: '= [0 m, 0 m]', to: '= [1 m, 0 m]' }] }] },
     { representations: [{ identifier: 'Body', ops: [{ op: 'block', id: 'b', x: '= [0 m, 1 m]', clips: '= []' }] }] },

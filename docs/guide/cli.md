@@ -1404,6 +1404,10 @@ All subcommands honour `--store <dir>` (default `<cwd>/.ifc-lite`). Exit codes:
 0 clean, 2 conflicts, 3 policy failure, 4 scope violation (with `--strict-scope`),
 5 unrelated merge base (override with `--allow-unrelated`), and 1 generic errors.
 
+On a local ref protected by `--require-human-approval`, merges of agent-authored
+layers and layers with an unreadable author kind or a missing or blank author
+principal require `--approved-by <principal>`.
+
 ---
 
 ### `ref` — Manage Named Refs

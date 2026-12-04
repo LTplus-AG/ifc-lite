@@ -14,7 +14,7 @@
  * dumb: push/pull by id, smart client.
  */
 
-import { blake3Digest, computeLayerId, validateProvenance, getProvenance } from '@ifc-lite/ifcx';
+import { PROVENANCE_KEY, blake3Digest, computeLayerId, validateProvenance } from '@ifc-lite/ifcx';
 import type { IfcxFile } from '@ifc-lite/ifcx';
 import type { LayerRefStore, RefEntry } from '@ifc-lite/merge';
 
@@ -145,7 +145,10 @@ export function assertPushableLayer(file: IfcxFile): string {
       `header.id ${file.header.id} does not match the canonical content address ${computed}`
     );
   }
-  const manifest = getProvenance(file);
+  // Validate the manifest as pushed, not as `readProvenance` reads it back:
+  // the reader normalises, and a layer must be well-formed to be stored.
+  const header: Record<string, unknown> = { ...file.header };
+  const manifest = header[PROVENANCE_KEY];
   if (manifest !== undefined) {
     const errors = validateProvenance(manifest);
     if (errors.length > 0) {

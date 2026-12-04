@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { BimBackend, ModelInfo } from '../types.js';
+import type { AABB, BimBackend, EntityRef, ModelInfo } from '../types.js';
 
 /** bim.model — Model loading and management */
 export class ModelNamespace {
@@ -28,6 +28,11 @@ export class ModelNamespace {
   /** Get model info by ID */
   get(modelId: string): ModelInfo | null {
     return this.list().find(m => m.id === modelId) ?? null;
+  }
+
+  /** Bounds of one element in the viewer workspace, in IFC Z-up metres. */
+  async bounds(ref: EntityRef): Promise<AABB | null> {
+    return await this.backend.model.bounds?.(ref) ?? null;
   }
 
   /**

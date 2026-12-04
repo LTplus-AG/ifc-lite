@@ -98,10 +98,6 @@ export const layersPanelDe = {
   'layersPanel.merge.toastPolicyError': 'Richtlinie: {reason}',
   'layersPanel.merge.toastLoadedRef': 'Ref „{ref}“ geladen ({count} Ebenen).',
   'layersPanel.provenance.noManifest': 'Kein Herkunftsmanifest – diese Ebene ist unsigniertes IFCX (ein Import oder eine fremde Datei).',
-  'layersPanel.provenance.malformedManifest': {
-    one: 'Herkunftsmanifest vorhanden, aber fehlerhaft ({count} Problem) – diese Ebene wird als unsigniert behandelt.',
-    other: 'Herkunftsmanifest vorhanden, aber fehlerhaft ({count} Probleme) – diese Ebene wird als unsigniert behandelt.',
-  },
   'layersPanel.provenance.checksNoneAttached': 'keine angehängt',
   'layersPanel.provenance.checkPassAriaLabel': 'bestanden',
   'layersPanel.provenance.checkFailAriaLabel': 'nicht bestanden',
@@ -114,6 +110,7 @@ export const layersPanelDe = {
   'layersPanel.provenance.mergeField': 'Zusammenführung',
   'layersPanel.provenance.identityField': 'Identität',
   'layersPanel.provenance.signedField': 'Signiert',
+  'layersPanel.provenance.authorUnknown': 'unbekannt',
   'layersPanel.provenance.authorLine': '{kind} · {principal}',
   'layersPanel.provenance.authorToolSuffix': ' · {tool}',
   'layersPanel.provenance.baseNone': 'keine (Basis-/Importebene)',

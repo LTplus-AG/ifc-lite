@@ -116,8 +116,9 @@ function dxfEntities(dims: Dimension2D[], paperScale: number, axis: SectionAxis,
 
 describe('dimension DXF export', () => {
   it('writes dimension segments and a centred TEXT on one layer, through the plan transform', () => {
-    // The plan export's world transform: y up, shifted.
-    const entities = dxfEntities([horizontal], 100, 'down', (p) => ({ x: p.x + 100, y: 50 - p.y }));
+    // The plan export's world transform: y up, shifted. It receives the sheet
+    // point, so the plan's drawing Y is already negated by `exportToDXF` (#12563).
+    const entities = dxfEntities([horizontal], 100, 'down', (p) => ({ x: p.x + 100, y: 50 + p.y }));
     const polys = entities.filter((e): e is Extract<DxfEntity, { kind: 'line' }> => e.kind === 'line');
     const texts = entities.filter((e): e is Extract<DxfEntity, { kind: 'text' }> => e.kind === 'text');
     assert.equal(polys.length, 5, 'dimension line, two extension lines, two ticks');

@@ -61,6 +61,12 @@ export function beginLayerPublish(): () => void {
   };
 }
 
+/** History honours the temporary write locks even outside the Model workspace. */
+export function transientMutationDenialReason(): 'workflow-running' | 'layer-publishing' | null {
+  if (areWorkflowModelsReadLocked()) return 'workflow-running';
+  return isLayerPublishing() ? 'layer-publishing' : null;
+}
+
 /** One policy for viewer authoring, including direct overlay clients and scripts (#5901). */
 export function mutationPermission(
   state: MutationPermissionState,
@@ -81,8 +87,8 @@ function checkMutationPermission(
 ): ReturnType<typeof mutationPermission> {
   // Host and workflow locks take precedence since enabling Edit mode cannot clear them.
   if (!isFeatureEnabled('edit.model')) return { allowed: false, reason: 'switched-off' };
-  if (areWorkflowModelsReadLocked()) return { allowed: false, reason: 'workflow-running' };
-  if (isLayerPublishing()) return { allowed: false, reason: 'layer-publishing' };
+  const transientDenial = transientMutationDenialReason();
+  if (transientDenial) return { allowed: false, reason: transientDenial };
   if (requiresEditMode && !state.editEnabled) return { allowed: false, reason: 'edit-mode' };
   if (!state.canCollabEdit()) return { allowed: false, reason: 'collab-role' };
   // A server-loaded model gets its data model after registration, and the id range it owns grows

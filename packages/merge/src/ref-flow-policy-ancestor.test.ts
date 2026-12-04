@@ -11,7 +11,7 @@
  *    (the manual endpoint rejects manifest-less candidates on
  *    `requireHumanApproval` refs before calling `mergeIntoRef`, and
  *    `runAutoMerges` skips those refs), so it is reachable unmasked only
- *    through `ifc layer merge`.
+ *    through local merges in the CLI and viewer.
  *
  * 2. `resolveAncestor`'s `base.kind === 'layer'` branch, which must include
  *    the named base layer ITSELF in the ancestor stack. `packages/mcp`
@@ -21,7 +21,7 @@
 
 import { initDiff } from '@ifc-lite/diff';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { computeLayerId, computeStackHash, createProvenanceManifest, getProvenance, setProvenance } from '@ifc-lite/ifcx';
+import { PROVENANCE_KEY, computeLayerId, computeStackHash, createProvenanceManifest, getProvenance, setProvenance } from '@ifc-lite/ifcx';
 import type { IfcxFile, IfcxNode, ProvenanceBase } from '@ifc-lite/ifcx';
 import { extractStackState } from './component-state.js';
 import { checkRefPolicy, mergeIntoRef, resolveAncestor } from './ref-flow.js';
@@ -100,7 +100,7 @@ function agentAuthored(data: IfcxNode[], intent: string, base: ProvenanceBase | 
   return withId(setProvenance(bare(data), manifest));
 }
 
-describe('checkRefPolicy fails closed on a manifest-less candidate', () => {
+describe('checkRefPolicy requires approval for agent or unattributed candidates', () => {
   /**
    * A candidate with no manifest could be an agent layer with the manifest
    * stripped, so `requireHumanApproval` must still bite. Treating "no
@@ -136,6 +136,57 @@ describe('checkRefPolicy fails closed on a manifest-less candidate', () => {
     expect(outcome.reason).toMatch(/human approval/i);
     // The ref must be untouched by the refused merge.
     expect(store.getRef('protected')?.layers).toEqual([base.header.id]);
+  });
+
+  it('refuses, rather than crashes on, a candidate whose stored manifest has no author (#12390)', () => {
+    const { store, base } = protectedRef();
+    // Older history or another tool: a manifest with no author at all.
+    const file = bare([{ path: 'wall-2', attributes: { [FIRE]: 'REI90' } }]);
+    const foreign = withId({ ...file, header: { ...file.header, [PROVENANCE_KEY]: { v: 1, intent: 'x', base: null } } as IfcxFile['header'] });
+    store.storeLayer(foreign);
+    const outcome = mergeIntoRef(store, { candidateId: foreign.header.id, into: 'protected' });
+    expect(outcome).toMatchObject({ status: 'policy-failure', reason: expect.stringMatching(/human approval/i) });
+    expect(store.getRef('protected')?.layers).toEqual([base.header.id]);
+  });
+
+  it.each([
+    { kind: 'human', principal: ' \t', fastForward: true },
+    { kind: 'hybrid', principal: '', fastForward: false },
+    { kind: 'human', principal: undefined, fastForward: false },
+  ])('requires approval for $kind authors with principal $principal (fast-forward: $fastForward) (#12404)', ({ kind, principal, fastForward }) => {
+    const { store, base } = protectedRef();
+    const file = bare([{ path: 'wall-2', attributes: { [FIRE]: 'REI90' } }]);
+    const manifest = {
+      author: { kind, principal },
+      base: fastForward ? { kind: 'stack', id: computeStackHash([base.header.id]) } : null,
+    };
+    const candidate = withId({ ...file, header: { ...file.header, [PROVENANCE_KEY]: manifest } as IfcxFile['header'] });
+    store.storeLayer(candidate);
+    const init = { candidateId: candidate.header.id, into: 'protected' };
+
+    for (const approvedBy of [undefined, '', '  ']) {
+      expect(mergeIntoRef(store, { ...init, approvedBy })).toMatchObject({
+        status: 'policy-failure',
+        reason: expect.stringMatching(/human approval/i),
+      });
+      expect(store.getRef('protected')?.layers).toEqual([base.header.id]);
+    }
+    expect(mergeIntoRef(store, {
+      ...init,
+      approvedBy: 'bob',
+      principal: 'bob',
+      created: '2026-08-04T01:00:00Z',
+    }).status).toBe(fastForward ? 'fast-forward' : 'merged');
+  });
+
+  it('refuses a candidate whose stored base is unreadable as unrelated, not as baseless (#12390)', () => {
+    const { store, base } = protectedRef();
+    const file = bare([{ path: 'wall-2', attributes: { [FIRE]: 'REI90' } }]);
+    const manifest = { v: 1, intent: 'x', base: 'blake3:00', author: { kind: 'human', principal: 'alice' } };
+    const foreign = withId({ ...file, header: { ...file.header, [PROVENANCE_KEY]: manifest } as IfcxFile['header'] });
+    store.storeLayer(foreign);
+    store.setRef('open', { layers: [base.header.id] });
+    expect(mergeIntoRef(store, { candidateId: foreign.header.id, into: 'open' }).status).toBe('unrelated-base');
   });
 
   it('admits the same manifest-less candidate once a human approves it', () => {

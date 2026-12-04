@@ -19,7 +19,11 @@ function dxfValignToBaseline(valign: 'baseline' | 'bottom' | 'middle' | 'top'): 
   }
 }
 
-/** The package facade accepts metre geometry. Placement has already run once. */
+/** The package facade accepts metre geometry in world plan orientation (+Y north,
+ *  `{ x, y: -y }` of drawing space) and maps it back to drawing space itself, so
+ *  drawing-space references are negated here. Placement has already run once. */
+const toFacade = (p: { x: number; y: number }) => ({ ...p, y: -p.y });
+
 export function mappedDxfUnderlayOptions(data: readonly DxfUnderlayRenderData[],
   axis: 'down' | 'front' | 'side' = 'down'): DXFUnderlayOptions[] {
   // Canvas/SVG stack glyphs along the positive local screen Y. Reversing
@@ -29,9 +33,9 @@ export function mappedDxfUnderlayOptions(data: readonly DxfUnderlayRenderData[],
     name: u.id, unitScale: 1, skipped: {}, warnings: [],
     bounds: { min: { x: 0, y: 0 }, max: { x: 0, y: 0 } },
     layers: [{ name: 'REFERENCE', color: '#666666', visible: true,
-      paths: u.lines.map(line => ({ ...line, points: line.points.map(p => ({ ...p })) })),
+      paths: u.lines.map(line => ({ ...line, points: line.points.map(toFacade) })),
       fills: u.fills.filter(f => f.loops.length > 0).map(fill => ({
-        polygon: { outer: fill.loops[0].map(p => ({ ...p })), holes: fill.loops.slice(1).map(r => r.map(p => ({ ...p }))) },
+        polygon: { outer: fill.loops[0].map(toFacade), holes: fill.loops.slice(1).map(r => r.map(toFacade)) },
         color: fill.color, pattern: fill.pattern,
       })),
       texts: u.texts.flatMap(text => {
@@ -43,8 +47,8 @@ export function mappedDxfUnderlayOptions(data: readonly DxfUnderlayRenderData[],
         const lines = text.text.split('\n');
         return lines.map((line, i) => {
           const offset = stackDirection * dxfTextLineOffset(i, lines.length, text.valign, text.height, text.lineSpacingFactor);
-          return { position: { x: text.x - dirY * offset, y: text.y + dirX * offset },
-          text: line, height: text.height, dirX, dirY,
+          return { position: toFacade({ x: text.x - dirY * offset, y: text.y + dirX * offset }),
+          text: line, height: text.height, dirX, dirY: -dirY,
           color: text.color, align: text.align, valign: text.valign, widthScale: text.widthScale,
           // Only single-line text carries a span; the line keeps the same mapped length.
           fitWidth: lines.length === 1 ? text.fitWidth : undefined, fitUniform: text.fitUniform };

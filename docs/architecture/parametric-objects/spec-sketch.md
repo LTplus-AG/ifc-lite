@@ -1099,8 +1099,8 @@ arguments, and an error that reaches only an envelope the effective profile leav
    branches.
 7. **Mesh** in a cancellable worker, under the [segment-count rule](#tessellation) and the
    [mesh rules](#meshes). A supplied mesh in a `difference` operand
-   ([union only](#supplied-meshes)) is an evaluation error. A boolean the kernel rejects is an
-   evaluation error; with no boolean mesh rule yet, two kernels can disagree on it
+   ([union only](#supplied-meshes)) or a boolean the kernel rejects is an evaluation error; with
+   no boolean mesh rule yet, two kernels can disagree on the latter
    ([Annex C](#annex-c-open-items) item 57).
 8. **Cut** hosts (1.1; [Hosts and cutting](#hosts-and-cutting)).
 9. **Emit** atomically: baked nodes, derived record, properties, `ifcxparam::ifc` and

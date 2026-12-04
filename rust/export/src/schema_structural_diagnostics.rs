@@ -103,7 +103,10 @@ impl StructuralDiagnostics {
     /// (`StructuralLinks`, `StructuralVarying`, each armed only for its schema
     /// pair): the target body and the attribute values the rewrite dropped.
     pub(crate) fn rewrite(&mut self, id: u32, entity: &str, args: &[String]) -> Option<(String, usize)> {
-        if let Some(body) = self.nesting.rewrite(id, entity) { return Some((body, 0)); }
+        if let Some((body, lost)) = self.nesting.rewrite(id, entity) {
+            for _ in 0..lost { self.record(crate::schema_port_nesting::METADATA_LOST.into()); }
+            return Some((body, 0));
+        }
         if let Some((body, message)) = self.values.rewrite(id) {
             self.record(message.into());
             return Some((body, 0));

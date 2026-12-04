@@ -2,6 +2,9 @@
 //! #12560: the vectors the TypeScript twin (`schema-converter-port-nesting.test.ts`) reads too.
 use ifc_lite_export::{export_step_with_diagnostics, StepOptions};
 
+/// The message `schema_port_nesting::METADATA_LOST` and the TypeScript `PORT_NESTING_METADATA_LOST` carry.
+const METADATA_LOST: &str = "IfcRelConnectsPortToElement OwnerHistory, Name or Description differing from the element's first connection is not carried by its IfcRelNests";
+
 #[derive(serde::Deserialize)]
 struct Vectors {
     source: String,
@@ -23,6 +26,19 @@ fn convert(data: &str, schema: &str) -> String {
     export_step_with_diagnostics(input.as_bytes(), &options)
         .unwrap()
         .0
+}
+
+fn convert_with_warnings(data: &str, schema: &str) -> (String, Vec<String>) {
+    let input = format!(
+        "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('t','',(''),(''),'','','');\n\
+         FILE_SCHEMA(('IFC2X3'));\nENDSEC;\nDATA;\n{data}\nENDSEC;\nEND-ISO-10303-21;\n"
+    );
+    let options = StepOptions {
+        schema: Some(schema.into()),
+        ..Default::default()
+    };
+    let (out, _, warnings) = export_step_with_diagnostics(input.as_bytes(), &options).unwrap();
+    (out, warnings)
 }
 
 fn records<'a>(out: &'a str, ty: &str) -> Vec<&'a str> {
@@ -77,4 +93,30 @@ fn a_port_keeps_its_first_connection_only_12560() {
     // proxy after a distribution element claimed it.
     assert!(!out.contains("\n#18=") && !out.contains("\n#21="), "{out}");
     assert_eq!(records(&out, "IFCRELNESTS").len(), 1, "{out}");
+}
+
+#[test]
+fn port_nesting_lists_ports_in_connection_id_order_and_reports_lost_metadata_12560() {
+    // Twin of the TypeScript test of the same name: the later connection (#31) is written first in the file.
+    let data = "#10=IFCBUILDINGELEMENTPROXY('1YvctVUKr0kugbFTf53O9L',$,'Proxy',$,$,$,$,$,$);\n\
+        #11=IFCDISTRIBUTIONPORT('2YvctVUKr0kugbFTf53O9L',$,'A',$,$,$,$);\n\
+        #12=IFCDISTRIBUTIONPORT('3YvctVUKr0kugbFTf53O9L',$,'B',$,$,$,$);\n\
+        #31=IFCRELCONNECTSPORTTOELEMENT('5YvctVUKr0kugbFTf53O9L',$,'Second',$,#11,#10);\n\
+        #30=IFCRELCONNECTSPORTTOELEMENT('4YvctVUKr0kugbFTf53O9L',$,'First',$,#12,#10);";
+    let (out, warnings) = convert_with_warnings(data, "IFC4");
+    let nests = records(&out, "IFCRELNESTS");
+    assert_eq!(nests.len(), 1, "{out}");
+    assert!(
+        nests[0].starts_with("#30=IFCRELNESTS('")
+            && nests[0].ends_with(",$,'First',$,#10,(#12,#11));"),
+        "{}",
+        nests[0]
+    );
+    let expected = format!(
+        "1 structural conversion record(s): {} (#9668).",
+        METADATA_LOST
+    );
+    assert_eq!(warnings, [expected]);
+    let (_, same) = convert_with_warnings(&data.replace("'Second'", "'First'"), "IFC4");
+    assert!(!same.iter().any(|w| w.contains(METADATA_LOST)), "{same:?}");
 }

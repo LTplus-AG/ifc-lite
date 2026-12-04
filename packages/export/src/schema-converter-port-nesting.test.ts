@@ -3,13 +3,17 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { StepExporter } from './step-exporter.js';
+import { PORT_NESTING_METADATA_LOST } from './schema-converter-port-nesting.js';
 
 const model = (data: string): string =>
   `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('ViewDefinition []'),'2;1');\nFILE_NAME('t.ifc','',(''),(''),'','','');\nFILE_SCHEMA(('IFC2X3'));\nENDSEC;\nDATA;\n${data}\nENDSEC;\nEND-ISO-10303-21;\n`;
 const parse = (text: string): Promise<IfcDataStore> => new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer as ArrayBuffer);
 const records = (step: string, type: string): string[] => step.split('\n').filter((l) => new RegExp(`^#\\d+=${type}\\(`).test(l));
-const convert = async (text: string, schema: 'IFC4' | 'IFC4X3') =>
-  new TextDecoder().decode(new StepExporter(await parse(text)).export({ schema }).content);
+const convertWithWarnings = async (text: string, schema: 'IFC4' | 'IFC4X3') => {
+  const result = new StepExporter(await parse(text)).export({ schema });
+  return { step: new TextDecoder().decode(result.content), warnings: result.stats.warnings };
+};
+const convert = async (text: string, schema: 'IFC4' | 'IFC4X3') => (await convertWithWarnings(text, schema)).step;
 
 /** Shared with the Rust twin (`rust/export/tests/fixtures/schema_port_nesting_vectors.json`). */
 const vectors = JSON.parse(readFileSync(new URL('../../../rust/export/tests/fixtures/schema_port_nesting_vectors.json', import.meta.url), 'utf8')) as {
@@ -42,5 +46,22 @@ describe('IfcRelConnectsPortToElement on an IFC2X3 upgrade (#12560)', () => {
     // #18 repeats #15's port on the same proxy; #21 attaches #20's port to a proxy after a distribution element claimed it.
     expect(step).not.toMatch(/^#(18|21)=/m);
     expect(records(step, 'IFCRELNESTS')).toHaveLength(1);
+  });
+
+  // The twin of `port_nesting_lists_ports_in_connection_id_order_and_reports_lost_metadata_12560` in `schema_port_nesting_parity.rs`.
+  it('lists the ports in connection-id order, not file order, and reports the metadata a later connection loses', async () => {
+    const data = [
+      "#10=IFCBUILDINGELEMENTPROXY('1YvctVUKr0kugbFTf53O9L',$,'Proxy',$,$,$,$,$,$);",
+      "#11=IFCDISTRIBUTIONPORT('2YvctVUKr0kugbFTf53O9L',$,'A',$,$,$,$);",
+      "#12=IFCDISTRIBUTIONPORT('3YvctVUKr0kugbFTf53O9L',$,'B',$,$,$,$);",
+      "#31=IFCRELCONNECTSPORTTOELEMENT('5YvctVUKr0kugbFTf53O9L',$,'Second',$,#11,#10);",
+      "#30=IFCRELCONNECTSPORTTOELEMENT('4YvctVUKr0kugbFTf53O9L',$,'First',$,#12,#10);",
+    ].join('\n');
+    const { step, warnings } = await convertWithWarnings(model(data), 'IFC4');
+    expect(records(step, 'IFCRELNESTS')).toEqual([expect.stringMatching(/^#30=IFCRELNESTS\('[^']+',\$,'First',\$,#10,\(#12,#11\)\);$/)]);
+    expect(warnings).toEqual([`1 structural conversion record(s): ${PORT_NESTING_METADATA_LOST} (#9668).`]);
+    // The same metadata on both: nothing is lost, nothing is reported.
+    const same = await convertWithWarnings(model(data.replace("'Second'", "'First'")), 'IFC4');
+    expect(same.warnings.filter((w) => w.includes(PORT_NESTING_METADATA_LOST))).toEqual([]);
   });
 });

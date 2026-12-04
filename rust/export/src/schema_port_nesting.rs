@@ -9,9 +9,11 @@
 //! `IfcDistributionElement` (an `IfcBuildingElementProxy`, say) is invalid in
 //! IFC4, so the upgrade writes it as nesting: per such element, the lowest-id
 //! connection becomes one `IfcRelNests` listing every port connected to the
-//! element (in record order), and its other connections are left out. The
-//! nesting keeps that connection's OwnerHistory, Name and Description and takes
-//! a GlobalId derived from the connection's. A connection to an
+//! element (in ascending connection-id order), and its other connections are
+//! left out. The nesting keeps that connection's OwnerHistory, Name and
+//! Description and takes a GlobalId derived from the connection's; a later
+//! connection whose OwnerHistory, Name or Description differ is reported as a
+//! loss. A connection to an
 //! `IfcDistributionElement` stays as it is.
 //!
 //! A port connected more than once keeps its first connection (lowest id),
@@ -21,14 +23,23 @@ use crate::schema_structural_links::slot_ref;
 use crate::schema_structural_varying::record;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+/// Reported once per absorbed connection whose OwnerHistory, Name or Description the nesting does not carry. Twin of `PORT_NESTING_METADATA_LOST`.
+pub(crate) const METADATA_LOST: &str = "IfcRelConnectsPortToElement OwnerHistory, Name or Description differing from the element's first connection is not carried by its IfcRelNests";
+
 /// One element's lead connection id, its argument strings, its ports in
-/// order and the ids of the connections it absorbs.
-type ConnectionGroup = (u32, Vec<String>, Vec<u32>, Vec<u32>);
+/// order, the ids of the connections it absorbs and how many of them differ in metadata.
+struct ConnectionGroup {
+    lead_id: u32,
+    lead: Vec<String>,
+    ports: Vec<u32>,
+    ids: Vec<u32>,
+    lost: usize,
+}
 
 #[derive(Default)]
 pub(crate) struct PortNesting {
-    /// Lead connection id -> the nesting body it is written as.
-    nests: HashMap<u32, String>,
+    /// Lead connection id -> the nesting body it is written as and how many absorbed connections lose metadata.
+    nests: HashMap<u32, (String, usize)>,
     /// Connection ids the nesting of their element absorbs.
     consumed: HashSet<u32>,
 }
@@ -100,38 +111,56 @@ impl PortNesting {
                 continue;
             }
             match groups.get_mut(&element) {
-                Some((_, _, ports, ids)) => {
-                    ports.push(port);
-                    ids.push(id);
+                Some(group) => {
+                    group.ports.push(port);
+                    group.ids.push(id);
+                    if (1..=3).any(|slot| args[slot].trim() != group.lead[slot].trim()) {
+                        group.lost += 1;
+                    }
                 }
                 None => {
-                    groups.insert(element, (id, args, vec![port], vec![id]));
+                    let group = ConnectionGroup {
+                        lead_id: id,
+                        lead: args,
+                        ports: vec![port],
+                        ids: vec![id],
+                        lost: 0,
+                    };
+                    groups.insert(element, group);
                 }
             }
         }
-        for (element, (lead_id, lead, ports, ids)) in groups {
+        for (
+            element,
+            ConnectionGroup {
+                lead_id,
+                lead,
+                ports,
+                ids,
+                lost,
+            },
+        ) in groups
+        {
             let guid = crate::merged::deterministic_global_id(&format!(
                 "ifc2x3-port-nest:{}",
                 lead[0].trim()
             ));
             let listed: Vec<String> = ports.iter().map(|p| format!("#{p}")).collect();
-            result.nests.insert(
-                lead_id,
-                format!(
-                    "IFCRELNESTS('{guid}',{},{},{},#{element},({}))",
-                    lead[1],
-                    lead[2],
-                    lead[3],
-                    listed.join(",")
-                ),
+            let body = format!(
+                "IFCRELNESTS('{guid}',{},{},{},#{element},({}))",
+                lead[1],
+                lead[2],
+                lead[3],
+                listed.join(",")
             );
+            result.nests.insert(lead_id, (body, lost));
             result.consumed.extend(ids.into_iter().skip(1));
         }
         result
     }
 
-    /// The nesting a lead connection is written as.
-    pub(crate) fn rewrite(&self, id: u32, entity: &str) -> Option<String> {
+    /// The nesting a lead connection is written as, and how many absorbed connections it loses metadata of.
+    pub(crate) fn rewrite(&self, id: u32, entity: &str) -> Option<(String, usize)> {
         if entity != "IFCRELCONNECTSPORTTOELEMENT" {
             return None;
         }

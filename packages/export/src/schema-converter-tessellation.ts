@@ -58,6 +58,7 @@ const REPRESENTATION_TYPE = 2;
 const BOTH_TARGETS = 'IFCFACETEDBREP or IFCFACEBASEDSURFACEMODEL';
 
 type Kind = 'brep' | 'surface';
+/** How the pre-pass writes one face set. */
 interface FaceSet {
   kind: Kind;
   /** `Closed` was `$`. */
@@ -108,10 +109,7 @@ export class TessellationConversion {
   omittedIds(): ReadonlySet<number> { return this.omitted; }
 
   /** How a set the pre-pass can write goes out; undefined for any other record. */
-  setKind(id: number): Kind | undefined { return this.sets.get(id)?.kind; }
-
-  /** Whether the set is written without a face or an inner loop its source has. */
-  setLossy(id: number): boolean { return this.sets.get(id)?.lossy ?? false; }
+  faceSet(id: number): Readonly<FaceSet> | undefined { return this.sets.get(id); }
 
   /** Reads the source; arms nothing unless it is an IFC4 or IFC4X3 source going to IFC2X3. */
   fromSource(source: SourceRecords, from: string, to: string): void {

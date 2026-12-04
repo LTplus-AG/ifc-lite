@@ -118,6 +118,9 @@ ${shape(12, '#11,#13')}`;
 ${shape(12, '#11,#13')}`;
     const { warnings } = await convert(data);
     expect(warnings.join('\n')).toContain('1 closed face set(s) share a representation with an open one');
+    // The preview says so too: the closed set loses its Closed claim, the open one loses nothing.
+    const entries = analyzeConversionLoss(await parse(model('IFC4', data)), 'IFC4', 'IFC2X3').entries.filter((e) => e.sourceType === 'IFCTRIANGULATEDFACESET');
+    expect(entries).toMatchObject([{ kind: 'lossy', targetType: 'IFCFACEBASEDSURFACEMODEL', droppedAttributes: ['Closed'], expressIds: [11] }]);
   });
 
   it('writes a polygonal set with voids: inner coordinate indices become IfcFaceBound', async () => {
@@ -371,6 +374,8 @@ ${shape(12, '#11')}`;
     expect(ofType(step, 'IFCCLOSEDSHELL')).toHaveLength(0);
     expect(record(step, 12)).toBe("#12=IFCSHAPEREPRESENTATION(#2,'Body','SurfaceModel',(#11));");
     expect(warnings.join('\n')).toContain('1 closed face set(s) lost a face or hole that may have had area');
+    const [entry] = analyzeConversionLoss(await parse(model('IFC4', pinched)), 'IFC4', 'IFC2X3').entries.filter((e) => e.sourceType === 'IFCPOLYGONALFACESET');
+    expect(entry).toMatchObject({ kind: 'lossy', targetType: 'IFCFACEBASEDSURFACEMODEL', droppedAttributes: ['Closed', 'Faces'] });
     // A triangle left out for naming a point twice had no area: the shell stays closed.
     expect(record((await convert(cube('.T.').replace('((1,3,2),', '((1,3,1),'))).step, 11)).toMatch(/^#11=IFCFACETEDBREP\(/);
   });

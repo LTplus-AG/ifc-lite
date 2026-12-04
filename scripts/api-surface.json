@@ -5371,6 +5371,8 @@
     "refusalReason: function",
     "removeCostEntityInStore: function",
     "removeGroupInStore: function",
+    "removeProductInStore: function",
+    "removeProductRecorded: function",
     "removeStairInStore: function",
     "removeStructuralEntityInStore: function",
     "renameStoreyInStore: function",

@@ -25,8 +25,10 @@ type RootContainerMode = typeof ROOT_CONTAINER_MODES[number];
 const STOREY_MODES = ['by-name', 'by-elevation', 'by-name-then-elevation'] as const;
 type StoreyMode = typeof STOREY_MODES[number];
 
-const MERGE_SCHEMAS = ['IFC2X3', 'IFC4', 'IFC4X3'] as const;
-const isMergeSchema = (v: string | undefined): v is (typeof MERGE_SCHEMAS)[number] => (MERGE_SCHEMAS as readonly (string | undefined)[]).includes(v);
+const MERGE_SCHEMAS = ['IFC2X3', 'IFC4', 'IFC4X3', 'IFC5'] as const;
+const isMergeSchema = (v: string): v is (typeof MERGE_SCHEMAS)[number] => (MERGE_SCHEMAS as readonly string[]).includes(v);
+/** The schemas the conversion pre-check previews; as in MCP model_merge, IFC5 is not previewed. */
+const previewed = (v: string | undefined): v is 'IFC2X3' | 'IFC4' | 'IFC4X3' => v === 'IFC2X3' || v === 'IFC4' || v === 'IFC4X3';
 
 export async function mergeCommand(args: string[]): Promise<void> {
   const outPath = getFlag(args, '--out');
@@ -109,7 +111,7 @@ export async function mergeCommand(args: string[]): Promise<void> {
     models.push({ id: `model-${i}`, name, dataStore: store });
     process.stderr.write(`  Loaded ${files[i]} (${store.entityCount} entities)\n`);
     const from = store.schemaVersion;
-    if (from === target || !isMergeSchema(from)) continue;
+    if (from === target || !previewed(from) || !previewed(target)) continue;
     const loss = analyzeConversionLoss(store, from, target, { sourcePrePasses: false });
     for (const line of loss.describe()) process.stderr.write(`  ${name} (${from} to ${target}): ${line}\n`);
     if (loss.hasBlocking) {

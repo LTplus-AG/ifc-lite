@@ -40,20 +40,20 @@ describe('mergeCommand conversion pre-check (#12710)', () => {
     return { a, b, out };
   };
 
-  it('refuses a face set a merge into IFC2X3 cannot convert, naming it, and writes nothing', async () => {
-    for (const flag of ['IFC2X3', 'ifc2x3']) { // the flag is read as convert reads it
-      const { a, b, out } = await setup(FACE_SET);
-      await expect(mergeCommand([a, b, '--schema', flag, '--out', out])).rejects.toThrow(EXIT);
-      expect(stderr, flag).toContain('Cannot merge b.ifc into IFC2X3');
-      expect(stderr, flag).toContain('IFCTRIANGULATEDFACESET');
-      await expect(stat(out)).rejects.toThrow();
-    }
+  // The flag is read as convert reads it.
+  it.each(['IFC2X3', 'ifc2x3'])('refuses a face set a merge into IFC2X3 cannot convert, naming it, and writes nothing (--schema %s)', async (flag) => {
+    const { a, b, out } = await setup(FACE_SET);
+    await expect(mergeCommand([a, b, '--schema', flag, '--out', out])).rejects.toThrow(EXIT);
+    expect(stderr).toContain('Cannot merge b.ifc into IFC2X3');
+    expect(stderr).toContain('IFCTRIANGULATEDFACESET');
+    await expect(stat(out)).rejects.toThrow();
   });
 
   it('refuses a --schema it cannot merge into', async () => {
     const { a, b, out } = await setup('');
-    await expect(mergeCommand([a, b, '--schema', 'IFC5', '--out', out])).rejects.toThrow(EXIT);
-    expect(stderr).toContain('--schema must be one of: IFC2X3, IFC4, IFC4X3');
+    await expect(mergeCommand([a, b, '--schema', 'IFC9', '--out', out])).rejects.toThrow(EXIT);
+    expect(stderr).toContain('--schema must be one of: IFC2X3, IFC4, IFC4X3, IFC5');
+    await expect(stat(out)).rejects.toThrow();
   });
 
   it('still merges into IFC2X3 what converts, and into IFC4 the face set itself', async () => {

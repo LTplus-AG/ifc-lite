@@ -13,9 +13,9 @@ to precomputed meshes that a tool without an evaluator still shows. Two conformi
 should give bit-identical numbers; the maths library and test suite for that are not specified.
 
 ISO 16757 (in practice VDI 3805) already standardises most of this domain model for
-building-services catalogues; ifcx-param differs in evaluating without executable code and in
-carrying its data in IFCX. The [comparison](proposal.md#iso-16757-and-vdi-3805) uses public
-previews only.
+building-services catalogues; ifcx-param is designed to evaluate without executable code and
+carries its data in IFCX. The [comparison](proposal.md#iso-16757-and-vdi-3805) uses public
+previews, tables of contents and papers only.
 
 ## What exists today
 
@@ -24,9 +24,8 @@ previews only.
   code, so a pass shows self-consistency only; every digest is illustrative.
 - A second program, written from the sketch alone and not published, reproduced the embedded
   documents, pins (a definition's id, version and digest), hashes, stored-mesh paths and the v1.0
-  flex cases (stored inputs with expected results). Its meshes matched only where the sketch has
-  a rule, and those rules describe what the example scripts write, so that is weak evidence. It
-  used the platform maths library, so trigonometry is not pinned ([what was run](review-log.md)).
+  flex cases (stored inputs with expected results). Its mesh agreement is weak evidence and its
+  trigonometry was not pinned ([what was run](review-log.md)).
 - Both IFCX files load in the IFC5 reference validator with 0 errors; it checks attribute values
   against schemas only.
 - No conforming evaluator, no conformance suite, no adopter, no outside review. The scripts'
@@ -36,15 +35,17 @@ previews only.
 
 Four questions for the IFCX group about how ifcx-param data sits in an IFCX file. Stock schemas
 are those buildingSMART publishes, such as `prop@v5a`, with `bsi::` keys; a publisher key uses
-another organisation's prefix. Background: the [proposal](proposal.md#questions-for-the-ifcx-group).
+another organisation's prefix.
 
 1. **Merge precedence.** If two files in a federation inline different schemas for one key, is
    "the last layer wins" the intended rule?
-   This extension's own schemas are identical in every file, so only stock or publisher keys can
-   clash. If not, I would make two schemas for one key in a file bundle a validation error.
+   By my reading of the reference validator's code at 1a63082, the last layer wins; I have not
+   run that case. This extension's own schemas are identical in every file, so only stock or
+   publisher keys can clash. If that is not the intended rule, I would make two schemas for one
+   key in a file bundle a validation error.
 2. **Publisher keys.** Should a property that `prop@v5a` lacks, such as a pipe elbow's nominal
    diameter, take a publisher key (`org.example::prop::NominalDiameter`) rather than a `bsi::` key?
-   The sketch assumes yes; the open part is how such a property later enters the stock schemas.
+   The sketch assumes yes; the v1.2 and v1.3 example drafts are not aligned yet. The open part is how such a property later enters the stock schemas.
    If no, I would use the key the group names.
 3. **Procedural geometry.** Is procedural geometry (extrusion, revolution, boolean difference)
    planned for the IFC5 core schema?
@@ -52,8 +53,9 @@ another organisation's prefix. Background: the [proposal](proposal.md#questions-
    record schema.
 4. **Extension prefix.** Should pilot files use a neutral prefix such as `ifcxparam::` instead of
    the provisional `ifclite::param::`?
-   Every value key carries the prefix; I do not know whether IFCX plans a prefix registry.
-   If no, pilot files keep `ifclite::param::` until buildingSMART decides the namespace.
+   If no, pilot files keep `ifclite::param::` until buildingSMART decides the namespace. Every
+   value key carries the prefix, so a later rename touches every pilot file. I do not know whether
+   IFCX plans a prefix registry.
 
 Nothing else is asked yet. Open, with no one asked: which buildingSMART group, if any, would
 host this work, and who would pick the first product classes (ETIM International or another

@@ -11,15 +11,9 @@ the public IFC5 reference validator (buildingSMART/IFC5-development).
 The build and the check script share code, so a passing check shows that the files are
 self-consistent, not that they follow the sketch. Every digest is illustrative and will change.
 
-ifc-lite's IFCX parser read both current example files without errors or warnings. The catalog
-gave 11 entities and 4 meshes, and the casement 10 entities and 5 meshes, with the window type
-linked to its occurrence. The basin and elbow types parse as occurrences. `ifclite::param::*`
-attributes are kept on the nodes but not turned into properties. Loading both files together
-gives the same result in either order.
-
 ## Checks that ran but whose code is not in this folder
 
-None of these programs or outputs is published, and none is an outside review.
+The code and outputs of these runs are not published, and none is an outside review.
 
 - **A second program written from the spec sketch.** Its author did not read the example tools.
   It reproduced the embedded documents, pins, hashes, baked paths and the v1.0 flex cases. It
@@ -31,6 +25,9 @@ None of these programs or outputs is published, and none is an outside review.
   example as IFC4 and IFC4X3_ADD2; IfcOpenShell 0.8.2 validation reported 0 issues for both. The
   run covers one file, excludes the cases the export mapping lists, and follows rows most of
   which are still draft.
+- **ifc-lite parser.** ifc-lite's IFCX parser also read both files with no warnings, kept the
+  `ifclite::param::*` attributes on the nodes without turning them into properties, and gave the
+  same result with the two files loaded in either order.
 
 ## Not run
 

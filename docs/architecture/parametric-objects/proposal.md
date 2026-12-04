@@ -11,8 +11,8 @@ The rest of this document is background to them.
 
 ## Problem
 
-When a parametric object is exported to IFC, its formulas, parameters and catalog rows are lost
-and only one frozen shape remains ([01](research/01-revit-families.md),
+When a parametric object is exported to IFC, its formulas and the link between parameters and
+shape are lost; values survive as flat properties and the shape is frozen ([01](research/01-revit-families.md),
 [02](research/02-gdl-pythonparts.md), [03](research/03-bricscad-autocad.md)). STEP's
 parametric parts are rarely used, because kernels solve constraints differently
 ([04](research/04-catia-mcad-codecad.md)). IFC's `IfcPropertyDependencyRelationship` has an
@@ -71,9 +71,11 @@ Decisions are in the [decision records](adr/README.md), rules in the [spec sketc
 ## What v1.0 does not do and what it costs
 
 v1.0 geometry is blocks, extrusions, revolves and booleans. No op takes a supplied mesh, so a
-moulded shape such as a real basin cannot be described, and the example basin is a box.
-Definitions are written by hand as JSON today. An editor comes after v1.0, and the time to
-author one product is not measured.
+moulded shape such as a real basin cannot be described, and the example basin is a box with a
+cylindrical waste tail.
+Definitions are written by hand as JSON today. The ifc-lite plan has a text form and a flex panel
+in v1.0; a table editor and a node graph come later. The time to author one product is not
+measured.
 
 ## Relation to existing work
 
@@ -132,11 +134,12 @@ open; "in the examples" means the example files show it and no rule fixes it yet
 | IFC4 types and property sets | Mapping proposed; one scripted export | Partly: proxy types in a project library |
 | Public conformance suite, open implementation | Planned; example scripts only | None found |
 
-The [envelope kinds](spec-sketch.md#envelopes) map to the five space types of ISO 16757-2
-([public sample](https://cdn.standards.iteh.ai/samples/62080/b0a642c4da6d44a6b634ee6ccc422d4c/ISO-16757-2-2016.pdf)).
+A proposed mapping of the envelope kinds onto three of the five ISO 16757-2 space types is in
+[Envelopes](spec-sketch.md#envelopes) ([public sample](https://cdn.standards.iteh.ai/samples/62080/b0a642c4da6d44a6b634ee6ccc422d4c/ISO-16757-2-2016.pdf)).
 
-A comparison study on the ISO 16757-5 silencer example should come before any language detail is
-frozen. It would measure variant coverage, geometry and port agreement, how many functions need
+A comparison study on the ISO 16757-5 silencer example and a manufacturer's VDI 3805 twin should
+come before any language detail is frozen. It would measure variant coverage, geometry, port and
+space agreement, how many functions need
 code, and authoring time. It has not started and no one is assigned.
 
 The planned IFC4 export will be checked against the EN 17549-2 subset. Options for building
@@ -176,9 +179,11 @@ compatibility with buildingSMART contribution terms.
 
 No client or external tool has committed to a pilot, and none has been asked.
 
-| Participant type | Could gain | Obstacle |
-|---|---|---|
-| A manufacturer with ETIM MC data in a national feed | Catalog rows as IFCX objects a browser viewer can show, from one hand-written definition per product family; IFC4 types once the planned export exists | ISO 16757 and VDI 3805 tooling already serve building services; this work produces IFCX and IFC4 data only, with host integrations out of scope |
+A manufacturer with ETIM MC data in a national feed could show catalog rows as IFCX objects in a
+browser viewer, from one hand-written definition per product family, and get IFC4 types once the
+planned export exists. ISO 16757 and VDI 3805 tooling already serve its building-services
+products. An open-source BIM authoring tool could keep parameters next to stored geometry, but no
+conforming evaluator exists and the planned Rust one may not suit its language.
 
 ## Open technical questions
 
@@ -214,11 +219,13 @@ of the expression language is requested yet.
 
 1. **Merge precedence.** If two files in a federation inline different schemas for one key, is
    "the last layer wins" the intended rule?
-   This extension's own schemas are identical in every file, so only stock or publisher keys can
-   clash. If not, I would make two schemas for one key in a file bundle a validation error.
+   By my reading of the reference validator's code at 1a63082, the last layer wins; I have not
+   run that case. This extension's own schemas are identical in every file, so only stock or
+   publisher keys can clash. If that is not the intended rule, I would make two schemas for one
+   key in a file bundle a validation error.
 2. **Publisher keys.** Should a property that `prop@v5a` lacks, such as a pipe elbow's nominal
    diameter, take a publisher key (`org.example::prop::NominalDiameter`) rather than a `bsi::` key?
-   The sketch assumes yes; the open part is how such a property later enters the stock schemas.
+   The sketch assumes yes; the v1.2 and v1.3 example drafts are not aligned yet. The open part is how such a property later enters the stock schemas.
    If no, I would use the key the group names.
 3. **Procedural geometry.** Is procedural geometry (extrusion, revolution, boolean difference)
    planned for the IFC5 core schema?
@@ -226,8 +233,9 @@ of the expression language is requested yet.
    record schema.
 4. **Extension prefix.** Should pilot files use a neutral prefix such as `ifcxparam::` instead of
    the provisional `ifclite::param::`?
-   Every value key carries the prefix; I do not know whether IFCX plans a prefix registry.
-   If no, pilot files keep `ifclite::param::` until buildingSMART decides the namespace.
+   If no, pilot files keep `ifclite::param::` until buildingSMART decides the namespace. Every
+   value key carries the prefix, so a later rename touches every pilot file. I do not know whether
+   IFCX plans a prefix registry.
 
 ## Before a formal submission
 

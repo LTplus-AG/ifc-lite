@@ -3,9 +3,9 @@
 Definitions, data packages and two IFCX files that follow the
 [spec sketch](../spec-sketch.md). Start with the basin: [wall-basin.json](wall-basin.json) is
 its definition and [catalog-products.ifcx](catalog-products.ifcx) the file that carries it. A
-manufacturer would write source documents and export catalog rows from its product data; a tool
-produces the canonical bytes, the digests and exact numbers in test expectations, such as
-`-0.45999999999999996`, the double that `-(0.16 + 0.3)` gives.
+manufacturer would write the source documents and export catalog rows from its product data. A
+tool produces the canonical bytes, the digests and the exact numbers in test expectations, such
+as `-0.45999999999999996`, the double that `-(0.16 + 0.3)` gives.
 
 | File | Release | Form | Notes |
 |---|---|---|---|
@@ -66,7 +66,8 @@ inline and the files carry no imports.
    the sketch. A separate program written from the sketch alone is the cross-check.
 3. **ifc-lite parser.** ifc-lite is an open-source IFC toolkit.
    `IFCX_DIST=<dist> node tools/check-ifclite.mjs <file.ifcx>` with `parseIfcx` from a
-   `packages/ifcx/dist` built from ifc-lite's `packages/ifcx`, with no errors or warnings:
+   `packages/ifcx/dist` built from ifc-lite's `packages/ifcx` prints entity counts, the
+   DefinesByType link and the meshes:
 
    ```
    catalog-products.ifcx

@@ -271,9 +271,10 @@ and so is an id or key that is not NFC.
    vector, point or list.
 10. A call to a name that is not a [builtin](#builtins) is a load error. A structural member holding
     expression text or an AST node is a load error ([Member kinds](#member-kinds)). Builtin arity,
-    literal-only arguments and argument types are checked at load, in untaken branches too; of a
-    builtin whose signature is pending only the name and release are checked
-    ([Annex C](#annex-c-open-items) items 6 and 37).
+    literal-only arguments and argument types are checked at load, in untaken branches too. For a
+    builtin whose signature is pending, the constraints its [Builtins](#builtins) row states are
+    checked at load and nothing else is; an expression that contains such a call is not
+    typechecked beyond that ([Annex C](#annex-c-open-items) items 6 and 37).
 
 ### Builtins
 
@@ -971,7 +972,7 @@ arguments, and an error that reaches only an envelope the effective profile leav
    the reference (whether an embedded document counts as provisioned is open,
    [Annex C](#annex-c-open-items) item 23); the instance is [not evaluable](#instance-status).
 3. **Load.** Check the digest on the raw bytes, parse with the document depth cap, reject bytes that
-   are not in canonical form, typecheck, reject cycles in `derived`, op references and `use` value
+   are not in canonical form, typecheck ([Lowering](#lowering) rule 10), reject cycles in `derived`, op references and `use` value
    bindings within the document (a load error; what a binding cycle is, given that `values` binds in
    the parent scope, is open, [Annex C](#annex-c-open-items) item 59; a cycle through `bind::` keys
    across nodes is a validation error, [Context](#context)), and compute the
@@ -1055,9 +1056,9 @@ when present, and a check or derived value not listed is not compared. After a v
 expectation fails the case; after a nested value rejected in step 6 the root's derived values and
 checks were computed and are compared. The form of `expect.properties`,
 which no example uses, and the bake profile a case evaluates under are open
-([Annex C](#annex-c-open-items) item 55). A failing case is reported against the definition
-document: checked on its own, it is a validation error of that document; in a file, it is a
-validation error of the node that embeds the definition
+([Annex C](#annex-c-open-items) item 55). When a definition document is checked on its own, the
+runner reports the failing case; that is not a load error and has no error kind. In a file, a
+failing case is a validation error of the node that embeds the definition
 ([Embedded documents](#ifcx-carrier)); who runs flex cases, and when, is open
 ([Annex C](#annex-c-open-items) item 50).
 

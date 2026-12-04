@@ -1,0 +1,10 @@
+--- a/apps/viewer/src/lib/photoreal/photoreal-scene.ts
++++ b/apps/viewer/src/lib/photoreal/photoreal-scene.ts
+@@ -63,6 +63,7 @@
+ function isPhotorealVisible(md: MeshData, visibility: PhotorealVisibility): boolean {
+   if ((md.geometryClass ?? 0) === 2) return false;
+   if (md.entityIds?.length) return true;
++  if (isPhotorealExcludedType(md.ifcType || visibility.ownerType?.(md.expressId))) return false;
+   if (visibility.hiddenIds?.has(md.expressId)) return false;
+   if (visibility.isolatedIds && !visibility.isolatedIds.has(md.expressId)) return false;
+   return true;

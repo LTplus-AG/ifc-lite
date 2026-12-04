@@ -24,6 +24,20 @@ import { parseDxf } from './parser.js';
 import { encodeDxfCp1252 } from './encoding.js';
 import type { DxfLineEntity, DxfPolylineEntity, DxfTextEntity } from './types.js';
 
+describe('DxfWriter BYLAYER colour (#12667)', () => {
+  it('omits group 62 when the colour maps to the layer ACI, writes it otherwise', () => {
+    const w = new DxfWriter();
+    const layer = w.layer('L', '#ff0000');
+    w.addLine({ x: 0, y: 0 }, { x: 1, y: 0 }, layer, '#ff0000');
+    w.addLine({ x: 0, y: 1 }, { x: 1, y: 1 }, layer, '#00ff00');
+    w.addPolyline([{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }], layer, true, '#ff0000');
+    w.addText({ x: 0, y: 0 }, 't', 1, layer, { colorOverride: '#ff0000' });
+    const doc = parseDxf(w.toString());
+    expect(doc.entities.map(e => e.colorNumber)).toEqual([256, cssToAci('#00ff00'), 256, 256]);
+    expect(doc.layers.get('L')?.colorNumber).toBe(cssToAci('#ff0000'));
+  });
+});
+
 describe('DxfWriter structure', () => {
   it('writes HEADER with $ACADVER=AC1009 (R12) and no $INSUNITS', () => {
     const w = new DxfWriter();

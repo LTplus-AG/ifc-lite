@@ -10,6 +10,7 @@
 import { describe, expect, it } from 'vitest';
 import { exportToDXF, isDxfDimensionExportable } from './dxf-exporter.js';
 import { parseDxf } from './dxf/parser.js';
+import { cssToAci } from './dxf/aci-colors.js';
 import {
   DEFAULT_SECTION_CONFIG,
   type Drawing2D,
@@ -85,6 +86,33 @@ const underlay = (): DxfUnderlay => ({
       ],
     },
   ],
+});
+
+describe('DXF entity colour is BYLAYER unless it differs from its layer (#12667)', () => {
+  it('writes lines whose colour is their layer colour BYLAYER, and keeps the layer colour in the table', () => {
+    const drawing = emptyDrawing();
+    drawing.lines = [
+      makeLine({ category: 'cut', line: { start: { x: 0, y: 0 }, end: { x: 1, y: 0 } } }),
+      makeLine({ category: 'hidden', visibility: 'hidden', line: { start: { x: 0, y: 1 }, end: { x: 1, y: 1 } } }),
+    ];
+    const doc = parseDxf(exportToDXF(drawing));
+    expect(doc.entities.map(e => e.colorNumber)).toEqual([256, 256]);
+    expect(doc.layers.get('IFC-CUT')?.colorNumber).toBe(7);
+    expect(doc.layers.get('IFC-HIDDEN')?.colorNumber).toBe(252);
+  });
+
+  it('writes group 62 only for a hatch boundary whose stroke differs from the fill layer', () => {
+    const drawing = emptyDrawing();
+    const ring = [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }];
+    drawing.cutPolygons = [
+      makePolygon({ ifcType: 'IfcWall', polygon: { outer: ring, holes: [] } }),
+      makePolygon({ ifcType: 'IfcSlab', polygon: { outer: ring.map(p => ({ x: p.x + 5, y: p.y })), holes: [] } }),
+    ];
+    const doc = parseDxf(exportToDXF(drawing));
+    // IfcWall strokes #000000 (ACI 7), unlike the #666666 fill layer; IfcSlab strokes #666666.
+    expect(doc.layers.get('IFC-FILL')?.colorNumber).toBe(cssToAci('#666666'));
+    expect(doc.entities.filter(e => e.kind === 'polyline').map(e => e.colorNumber)).toEqual([7, 256]);
+  });
 });
 
 describe('DXFExporter', () => {

@@ -48,12 +48,10 @@ pub(super) fn aperture_faces(
             }
         }
     }
-    // An opening can straddle a host face (as in the Archicad fixture).
-    // A face at the centre plane still bounds the aperture on that side.
-    if low <= SPATIAL_PROBE_SURFACE_EPS_M
-        && high >= -SPATIAL_PROBE_SURFACE_EPS_M
-        && high - low > SPATIAL_PROBE_SURFACE_EPS_M
-    {
+    // The faces need not straddle the cutter's centre: an opening can
+    // straddle a host face (as in the Archicad fixture) or lie mostly
+    // outside the host. The caller clears from between the faces.
+    if high - low > SPATIAL_PROBE_SURFACE_EPS_M {
         Ok([low, high])
     } else {
         Err(PortalRefusal::UnavailableHostGeometry)

@@ -12,6 +12,7 @@ use ifc_lite_geometry::{
 };
 use serde::Serialize;
 
+use crate::scan_segmentation::extent::{convex_hull, min_area_rectangle};
 use crate::spatial_topology::SpatialTopology;
 use crate::{process, Features, ProcessingRequest};
 
@@ -218,28 +219,24 @@ pub(crate) fn opening_portal(parts: &[Mesh]) -> Option<SpacePortal> {
             })
         })
     };
-    let mut count = 0;
-    let mut sum = [0.; 2];
-    for point in points() {
-        if point.iter().any(|value| !value.is_finite()) {
-            return None;
-        }
-        count += 1;
-        sum[0] += point[0];
-        sum[1] += point[1];
-    }
-    if count == 0 {
+    let plan: Vec<_> = points()
+        .map(|point| point.iter().all(|value| value.is_finite()).then_some([point[0], point[1]]))
+        .collect::<Option<_>>()?;
+    if plan.is_empty() {
         return None;
     }
-
-    let mean = sum.map(|value| value / f64::from(count));
-    let (xx, xy, yy) = points().fold((0., 0., 0.), |(xx, xy, yy), p| {
-        let x = p[0] - mean[0];
-        let y = p[1] - mean[1];
-        (xx + x * x, xy + x * y, yy + y * y)
-    });
-    let angle = 0.5 * (2. * xy).atan2(xx - yy);
-    let (sin, cos) = angle.sin_cos();
+    // The minimum-area plan rectangle depends only on the hull, so a finely
+    // subdivided face cannot outvote the corners and turn the fit.
+    let hull = convex_hull(plan);
+    let ([mut cos, mut sin], [along, across]) = min_area_rectangle(&hull);
+    if along < across {
+        [cos, sin] = [-sin, cos];
+    }
+    // Keep the width axis in the half-plane the earlier fit used, so the
+    // side order of a plain box is unchanged.
+    if cos < -1e-6 || (cos.abs() <= 1e-6 && sin < 0.) {
+        [cos, sin] = [-cos, -sin];
+    }
     let mut low = [f64::INFINITY; 3];
     let mut high = [f64::NEG_INFINITY; 3];
     for [x, y, z] in points() {

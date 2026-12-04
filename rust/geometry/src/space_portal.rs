@@ -48,7 +48,8 @@ impl SpacePortal {
         self.probe_impl(None, rooms, triangle_budget)
     }
 
-    /// Check clearance at three lanes and three heights in the host's net mesh.
+    /// Check clearance at seven lanes and three heights in the host's net
+    /// mesh; five neighbouring lanes must be clear.
     pub fn probe_through_host(
         &self,
         host: &[Mesh],
@@ -79,45 +80,103 @@ impl SpacePortal {
             return Err(PortalRefusal::InvalidPortal);
         }
         let across = [x / length, y / length];
-        let [low, high] = if let Some(host) = host {
-            host::aperture_faces(host, self, across, budget)?
-        } else {
-            [-self.depth / 2.0, self.depth / 2.0]
+        let Some(host) = host else {
+            let reach = [-self.depth / 2.0, self.depth / 2.0];
+            return self.probe_rooms(across, ROOM_LANES, reach, rooms, budget);
         };
-        // Probes stay just past the faces. Searching farther can jump another
-        // partition or a gap and pick a different room.
-        let negative = self.probe_segments(across, low - SPATIAL_PROBE_FACE_OFFSET_M);
-        let positive = self.probe_segments(across, high + SPATIAL_PROBE_FACE_OFFSET_M);
-        let segments = [-0.25, 0.0, 0.25].into_iter().flat_map(|level| {
-            negative.iter().chain(&positive).map(move |segment| {
-                segment.map(|[x, y, z]| [x, y, z + self.height * level])
-            })
-        });
-        if segments.clone().flatten().flatten().any(|value| !value.is_finite()) {
-            return Err(PortalRefusal::InvalidPortal);
+        let [low, high] = host::aperture_faces(host, self, across, budget)?;
+        // Clear from the middle of the measured faces, since the cutter's own
+        // centre can lie outside the host.
+        let middle = (low + high) / 2.0;
+        let mut portal = *self;
+        portal.center[0] -= across[1] * middle;
+        portal.center[1] += across[0] * middle;
+        let reach = [low - middle, high - middle];
+        let lanes = portal.clear_lanes(host, across, reach, budget)?;
+        portal.probe_rooms(across, lanes, reach, rooms, budget)
+    }
+
+    /// Host contact bounds the clear opening. Accept the longest contiguous
+    /// run of lanes that are clear at all three heights when it spans at
+    /// least half the fitted width, and probe rooms inside that run.
+    fn clear_lanes(
+        &self,
+        host: &[Mesh],
+        across: [f64; 2],
+        [low, high]: [f64; 2],
+        budget: &mut usize,
+    ) -> Result<[f64; 3], PortalRefusal> {
+        let ends = [low - SPATIAL_PROBE_FACE_OFFSET_M, high + SPATIAL_PROBE_FACE_OFFSET_M];
+        let (mut start, mut longest, mut current) = (0, 0, 0);
+        for (index, &lane) in CLEARANCE_LANES.iter().enumerate() {
+            let segments = [-0.25, 0.0, 0.25].into_iter().flat_map(|level| {
+                ends.map(|normal| {
+                    self.probe_segment(across, lane, normal)
+                        .map(|[x, y, z]| [x, y, z + self.height * level])
+                })
+            });
+            if segments.clone().flatten().flatten().any(|value| !value.is_finite()) {
+                return Err(PortalRefusal::InvalidPortal);
+            }
+            match host::require_clearance(host, segments, budget) {
+                Ok(()) => current += 1,
+                Err(PortalRefusal::BlockedAperture) => current = 0,
+                Err(refusal) => return Err(refusal),
+            }
+            if current > longest {
+                (start, longest) = (index + 1 - current, current);
+            }
+            // The lanes left cannot complete a clear run.
+            if longest.max(current + CLEARANCE_LANES.len() - 1 - index) < MIN_CLEAR_LANES {
+                return Err(PortalRefusal::BlockedAperture);
+            }
         }
-        if let Some(host) = host {
-            host::require_clearance(host, segments, budget)?;
+        if longest < MIN_CLEAR_LANES {
+            return Err(PortalRefusal::BlockedAperture);
         }
+        let end = start + longest - 1;
+        Ok([start + 1, (start + end) / 2, end - 1].map(|index| CLEARANCE_LANES[index]))
+    }
+
+    // Probes stay just past the faces. Searching farther can jump another
+    // partition or a gap and pick a different room.
+    fn probe_rooms(
+        &self,
+        across: [f64; 2],
+        lanes: [f64; 3],
+        [low, high]: [f64; 2],
+        rooms: &[(u32, SpaceVolume<'_>)],
+        budget: &mut usize,
+    ) -> Result<[PortalSide; 2], PortalRefusal> {
+        let side = |normal: f64, budget: &mut usize| {
+            let points = lanes.map(|lane| self.probe_segment(across, lane, normal)[1]);
+            if points.iter().flatten().any(|value| !value.is_finite()) {
+                return Err(PortalRefusal::InvalidPortal);
+            }
+            probe_side(points, rooms, budget)
+        };
         Ok([
-            probe_side(negative.map(|[_, point]| point), rooms, budget)?,
-            probe_side(positive.map(|[_, point]| point), rooms, budget)?,
+            side(low - SPATIAL_PROBE_FACE_OFFSET_M, budget)?,
+            side(high + SPATIAL_PROBE_FACE_OFFSET_M, budget)?,
         ])
     }
 
-    fn probe_segments(&self, across: [f64; 2], normal: f64) -> [[[f64; 3]; 2]; 3] {
-        [-0.25, 0.0, 0.25].map(|lane| {
-            let along = self.width * lane;
-            let start = [
-                self.center[0] + across[0] * along,
-                self.center[1] + across[1] * along,
-                self.center[2],
-            ];
-            let end = [start[0] - across[1] * normal, start[1] + across[0] * normal, start[2]];
-            [start, end]
-        })
+    fn probe_segment(&self, across: [f64; 2], lane: f64, normal: f64) -> [[f64; 3]; 2] {
+        let along = self.width * lane;
+        let start = [
+            self.center[0] + across[0] * along,
+            self.center[1] + across[1] * along,
+            self.center[2],
+        ];
+        let end = [start[0] - across[1] * normal, start[1] + across[0] * normal, start[2]];
+        [start, end]
     }
 }
+
+/// Lanes as fractions of the fitted width. The jambs themselves are excluded.
+const CLEARANCE_LANES: [f64; 7] = [-0.375, -0.25, -0.125, 0.0, 0.125, 0.25, 0.375];
+const ROOM_LANES: [f64; 3] = [CLEARANCE_LANES[1], CLEARANCE_LANES[3], CLEARANCE_LANES[5]];
+const MIN_CLEAR_LANES: usize = 5;
 
 fn probe_side(
     points: [[f64; 3]; 3],

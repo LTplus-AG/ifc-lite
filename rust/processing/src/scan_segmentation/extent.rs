@@ -20,7 +20,7 @@ fn turn(o: P2, a: P2, b: P2) -> f64 {
 }
 
 /// Andrew's monotone chain; counter-clockwise, collinear points dropped.
-fn convex_hull(mut points: Vec<P2>) -> Vec<P2> {
+pub(crate) fn convex_hull(mut points: Vec<P2>) -> Vec<P2> {
     points.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
     points.dedup();
     if points.len() < 3 {
@@ -44,8 +44,14 @@ fn convex_hull(mut points: Vec<P2>) -> Vec<P2> {
 
 /// Unit direction (in the 2D frame) of the minimum-area enclosing rectangle's
 /// first side; the hull edges are the only candidates.
-fn min_area_direction(hull: &[P2]) -> P2 {
-    let mut best = ([1., 0.], f64::INFINITY);
+pub(crate) fn min_area_direction(hull: &[P2]) -> P2 {
+    min_area_rectangle(hull).0
+}
+
+/// [`min_area_direction`] with the rectangle's extent along that direction
+/// and across it.
+pub(crate) fn min_area_rectangle(hull: &[P2]) -> (P2, [f64; 2]) {
+    let mut best = ([1., 0.], [0.; 2], f64::INFINITY);
     for i in 0..hull.len() {
         let (a, b) = (hull[i], hull[(i + 1) % hull.len()]);
         let length = (b[0] - a[0]).hypot(b[1] - a[1]);
@@ -59,12 +65,12 @@ fn min_area_direction(hull: &[P2]) -> P2 {
             lo = [lo[0].min(s), lo[1].min(t)];
             hi = [hi[0].max(s), hi[1].max(t)];
         }
-        let area = (hi[0] - lo[0]) * (hi[1] - lo[1]);
-        if area < best.1 {
-            best = (e, area);
+        let extent = [hi[0] - lo[0], hi[1] - lo[1]];
+        if extent[0] * extent[1] < best.2 {
+            best = (e, extent, extent[0] * extent[1]);
         }
     }
-    best.0
+    (best.0, best.1)
 }
 
 /// (u, v) with u x v = normal.

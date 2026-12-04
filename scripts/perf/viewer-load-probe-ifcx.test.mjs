@@ -122,3 +122,38 @@ test('the IFCX plan refuses warm reopens, which no IFCX lane uses', () => {
   const template = JSON.parse(readFileSync(new URL('./ifcx-load-plan.json', import.meta.url), 'utf8'));
   assert.throws(() => ifcxPlan({ ...template, warmOpens: 2 }, { baseDist: 'a', branchDist: 'b' }), /warmOpens/);
 });
+
+test('the IFCX wrapper refuses a resume that would change or lack its saved plan, and an A/A run over two builds (#12758)', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const { mkdtempSync, mkdirSync, readFileSync: read, rmSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { fileURLToPath } = await import('node:url');
+  const script = fileURLToPath(new URL('./load-scoreboard-ifcx.mjs', import.meta.url));
+  const dir = mkdtempSync(join(tmpdir(), 'ifcx-resume-'));
+  const run = (...args) => spawnSync(process.execPath, [script, 'run', ...args], { encoding: 'utf8' });
+  try {
+    const fresh = join(dir, 'fresh');
+    let r = run('--out', fresh, '--resume');
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, /--resume needs/);
+
+    const saved = join(dir, 'saved');
+    mkdirSync(saved);
+    const planPath = join(saved, 'ifcx-plan.json');
+    writeFileSync(planPath, '{"kind":"aa","rounds":5}\n');
+    r = run('--out', saved, '--resume', '--rounds', '3');
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, /drop --rounds/);
+    r = run('--out', saved, '--aa', '--base-dist', dir, '--branch-dist', dir);
+    assert.match(r.stderr, /exists; pass --resume/);
+    assert.equal(read(planPath, 'utf8'), '{"kind":"aa","rounds":5}\n', 'a refused run leaves the saved plan untouched');
+
+    r = run('--out', join(dir, 'aa'), '--aa', '--base-dist', join(dir, 'x'), '--branch-dist', join(dir, 'y'));
+    assert.match(r.stderr, /same dist twice/);
+    r = run('--out', join(dir, 'aa'), '--out-of-place');
+    assert.match(r.stderr, /unknown or incomplete argument/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

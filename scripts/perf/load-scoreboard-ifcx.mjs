@@ -29,8 +29,11 @@ import { isIfcxPath } from './viewer-load-probe-ifcx.mjs';
 export const IFCX_LANES = ['browser-cold', 'browser-cold-settled'];
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 
-/** The plan with its sides filled in; throws on a lane, a fixture or a side the IFCX probe cannot measure. */
-export function ifcxPlan(template, { baseDist, branchDist, aa = false, rounds } = {}) {
+/**
+ * The plan with its sides filled in; throws on a lane, fixture, side, round count or floor the IFCX probe cannot use.
+ * A comparison carries its A/A reference in the plan, so a later `load-scoreboard.mjs report` keeps the floor.
+ */
+export function ifcxPlan(template, { baseDist, branchDist, aa = false, rounds, aaReference } = {}) {
   const lanes = template.lanes ?? IFCX_LANES;
   if (lanes.length === 0) throw new Error('plan.lanes is empty');
   for (const lane of lanes) if (!IFCX_LANES.includes(lane)) throw new Error(`lane ${lane} is not measurable for IFCX (allowed: ${IFCX_LANES.join(', ')})`);
@@ -38,8 +41,14 @@ export function ifcxPlan(template, { baseDist, branchDist, aa = false, rounds } 
   for (const f of template.fixtures) if (!isIfcxPath(f.path)) throw new Error(`fixture ${f.name} is not an .ifcx file: ${f.path}`);
   if (template.warmOpens) throw new Error('warmOpens has no IFCX lane to feed: the IFCX branch never writes the cache');
   if (!baseDist || !branchDist) throw new Error('--base-dist and --branch-dist are required (an A/A run passes the same dist twice)');
+  const n = rounds ?? template.rounds;
+  if (!Number.isInteger(n) || n < 1) throw new Error(`rounds must be a positive integer, got ${n}`);
+  const floor = aaReference ?? template.aaReference;
+  if (aa && resolve(baseDist) !== resolve(branchDist)) throw new Error('an A/A run passes the same dist twice');
+  if (aa && floor) throw new Error('an A/A run is judged on its own floor; drop --aa-reference');
+  if (!aa && !floor) throw new Error('an IFCX comparison needs --aa-reference (an IFCX A/A report.json); without it the verdict has no noise floor');
   const [base, branch] = aa ? ['main-A', 'main-B'] : ['base', 'branch'];
-  return { ...template, kind: aa ? 'aa' : 'compare', lanes, rounds: rounds ?? template.rounds,
+  return { ...template, kind: aa ? 'aa' : 'compare', lanes, rounds: n, ...(floor ? { aaReference: resolve(floor) } : {}),
     sides: { base: { label: base, dist: resolve(baseDist) }, branch: { label: branch, dist: resolve(branchDist) } } };
 }
 
@@ -49,9 +58,10 @@ const OPTIONS = new Set(['out', 'base-dist', 'branch-dist', 'rounds', 'plan', 'f
 function parseArgs(argv) {
   const opt = { command: argv[0] };
   for (let i = 1; i < argv.length; i++) {
-    const key = argv[i].replace(/^--/, '');
+    const key = argv[i].startsWith('--') ? argv[i].slice(2) : null;
+    const value = argv[i + 1];
     if (FLAGS.has(key)) opt[key] = true;
-    else if (OPTIONS.has(key) && i + 1 < argv.length) opt[key] = argv[++i];
+    else if (OPTIONS.has(key) && value !== undefined && !value.startsWith('--')) { opt[key] = value; i++; }
     else throw new Error(`unknown or incomplete argument ${argv[i]}`);
   }
   return opt;
@@ -61,28 +71,26 @@ function main(opt) {
   if (opt.command !== 'run' || !opt.out) throw new Error('usage: load-scoreboard-ifcx.mjs run --out DIR --base-dist DIST --branch-dist DIST [--aa] [--rounds N] [--plan FILE] [--resume] [--fixtures a,b] [--aa-reference FILE]');
   const out = resolve(opt.out);
   const planPath = join(out, 'ifcx-plan.json');
-  let plan;
-  if (opt.resume && existsSync(planPath)) {
-    // The run reuses its order.json and sides: resume exactly the plan it started with.
-    const changed = ['plan', 'rounds', 'aa', 'base-dist', 'branch-dist'].filter((key) => opt[key] !== undefined);
+  if (opt.resume) {
+    // The run reuses its order.json, sides and floor: resume exactly the plan it started with.
+    if (!existsSync(planPath)) throw new Error(`--resume needs ${planPath}; start a new run without --resume`);
+    const changed = ['plan', 'rounds', 'aa', 'base-dist', 'branch-dist', 'aa-reference'].filter((key) => opt[key] !== undefined);
     if (changed.length) throw new Error(`--resume takes the plan already in ${planPath}; drop ${changed.map((k) => `--${k}`).join(', ')}`);
-    plan = JSON.parse(readFileSync(planPath, 'utf8'));
   } else {
     if (existsSync(planPath)) throw new Error(`${planPath} exists; pass --resume or use a new --out`);
     const template = JSON.parse(readFileSync(resolve(opt.plan ?? join(HERE, 'ifcx-load-plan.json')), 'utf8'));
-    plan = ifcxPlan(template, { baseDist: opt['base-dist'], branchDist: opt['branch-dist'], aa: opt.aa === true, rounds: opt.rounds ? Number(opt.rounds) : undefined });
-  }
-  // Without a floor, load-scoreboard keeps its own-floor verdict and could print PASS: refuse, before anything is written.
-  if (plan.kind === 'compare' && !(opt['aa-reference'] ?? plan.aaReference)) throw new Error('an IFCX comparison needs --aa-reference (an IFCX A/A report.json); without it the verdict has no noise floor');
-  if (!existsSync(planPath)) {
+    const plan = ifcxPlan(template, { baseDist: opt['base-dist'], branchDist: opt['branch-dist'], aa: opt.aa === true,
+      rounds: opt.rounds === undefined ? undefined : Number(opt.rounds), aaReference: opt['aa-reference'] });
+    for (const side of Object.values(plan.sides)) if (!existsSync(join(side.dist, 'index.html'))) throw new Error(`dist has no index.html: ${side.dist}`);
+    if (plan.aaReference && !existsSync(plan.aaReference)) throw new Error(`--aa-reference not found: ${plan.aaReference}`);
+    // Written only once every check has passed, so a refused run never leaves a plan behind.
     mkdirSync(out, { recursive: true });
     writeFileSync(planPath, JSON.stringify(plan, null, 2) + '\n');
   }
   const args = [join(HERE, 'load-scoreboard.mjs'), 'run', '--plan', planPath, '--out', out];
   if (opt.resume) args.push('--resume');
   if (opt.fixtures) args.push('--fixtures', opt.fixtures);
-  if (opt['aa-reference']) args.push('--aa-reference', resolve(opt['aa-reference'])); // the child's cwd is the repo root
-  // Fixture paths in the plan are relative to the repository root.
+  // Fixture paths in the plan are relative to the repository root; the floor travels in the plan.
   const child = spawnSync(process.execPath, args, { stdio: 'inherit', cwd: resolve(HERE, '../..') });
   if (child.error) throw child.error;
   if (child.signal) throw new Error(`load-scoreboard.mjs was killed by ${child.signal}`);

@@ -108,7 +108,8 @@ function prepareColdResidency(): Promise<void> {
     });
 }
 const coldResidencyDeps = {
-  selectEvictions, hashGeometry, copyMeshShell, repartitionHydratedRecoveryBucket,
+  // A cache entry stores a paged mesh compact (cache v29): a bucket member restored from it is an ordinary f32 mesh again.
+  selectEvictions, hashGeometry, copyMeshShell: (mesh: MeshData) => materializeCompactMeshes([copyMeshShell(mesh)])[0], repartitionHydratedRecoveryBucket,
   latticeSuffix: LATTICE_KEY_SUFFIX, vertexBytes: BATCH_CONSTANTS.BYTES_PER_VERTEX,
 };
 

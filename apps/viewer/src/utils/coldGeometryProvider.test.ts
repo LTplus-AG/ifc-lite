@@ -6,6 +6,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert';
 import type { CoordinateInfo, MeshData } from '@ifc-lite/geometry';
 import { buildGeometrySectionV13, openGeometryChunksV13, FORMAT_VERSION } from '@ifc-lite/cache';
+import { adoptCompactMeshes, compactHydrationStats, loadCompactGeometry, type CompactPayload } from '@ifc-lite/geometry/compact';
 import { makeColdGeometryProvider } from './coldGeometryProvider.js';
 
 const coordInfo: CoordinateInfo = {
@@ -140,6 +141,28 @@ describe('makeColdGeometryProvider', () => {
     assert.equal(source.reads, 2);
     assert.notStrictEqual(first[0], next[0]);
     assert.deepEqual(first, next);
+  });
+
+  it('reads a chunk of compact meshes (cache v29) back compact, and sizes it without decoding one', async () => {
+    await loadCompactGeometry();
+    // One unit box as a geometry worker encodes it (level 10, cell 0).
+    const payload: CompactPayload = { records: new Uint8Array(96), indices: Uint16Array.from([0, 1, 2, 1, 3, 2, 4, 6, 5, 5, 6, 7]),
+      table: Uint32Array.from([0, 0, 8, 0, 12, 10, 8]), windows: new Float64Array(3).fill(-16384), bounds: Float64Array.from([0, 0, 0, 1, 1, 1]), cells: new Int32Array(3) };
+    const view = new DataView(payload.records.buffer);
+    for (let c = 0; c < 8; c++) {
+      for (let axis = 0; axis < 3; axis++) view.setUint16(c * 12 + axis * 2, ((c >> axis) & 1) * 1024 + 16384, true);
+      view.setUint32(c * 12 + 8, 7, true);
+    }
+    const compact = [{ expressId: 7, positions: new Float32Array(0), normals: new Float32Array(0), indices: new Uint32Array(0),
+      color: [1, 0, 0, 1], ifcType: 'IFCWALL', compact: { batch: 0, row: 0 } }] as unknown as MeshData[];
+    adoptCompactMeshes(compact, [payload]);
+    const section = await buildGeometrySectionV13(compact, coordInfo);
+    const { chunks } = openGeometryChunksV13(section, 0, FORMAT_VERSION);
+    const provider = makeColdGeometryProvider({ source: section, geometrySectionOffset: 0, chunks, version: FORMAT_VERSION });
+    const before = compactHydrationStats().meshes;
+    const [read] = await provider.loadMeshesInBounds([-1, -1, -1], [2, 2, 2]);
+    assert.ok(read.compact, 'the restored mesh is compact');
+    assert.equal(compactHydrationStats().meshes, before, 'neither the read nor the LRU sizing decoded it');
   });
 
   it('#10264 rejects invalid cache budgets instead of silently losing the byte bound', async () => {

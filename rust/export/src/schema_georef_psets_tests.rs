@@ -307,6 +307,26 @@ fn a_property_mutation_leaves_no_dangling_reference_to_an_omitted_record_12564()
     assert!(down(&model("IFC4", &ifc4())).is_ok());
 }
 
+/// A root-attribute edit (here IfcProject.GlobalId, the seed of the written GlobalIds) is an edit too:
+/// the prepass is not armed, so the export refuses as it did before the conversion existed.
+#[test]
+fn a_root_attribute_edit_does_not_arm_the_prepass_12564() {
+    let options = StepOptions {
+        schema: Some("IFC2X3".into()),
+        attribute_mutations: vec![crate::AttrMutation {
+            express_id: 1,
+            index: 0,
+            value: "'2aaaaaaaaaaaaaaaaaaaaa'".into(),
+        }],
+        ..StepOptions::default()
+    };
+    let Err(error) = export_step_with_diagnostics(model("IFC4", &ifc4()).as_bytes(), &options)
+    else {
+        panic!("an export with an edited IfcProject must refuse");
+    };
+    assert!(error.to_string().contains("IFCPROJECTEDCRS"), "{error}");
+}
+
 /// The IFC2X3 property set georeferences the whole project, so the conversion's SourceCRS must be
 /// the project's one 3D context: a conversion on another context would move the model context too.
 #[test]

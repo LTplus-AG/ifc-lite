@@ -15,7 +15,7 @@
  * mutation, so `mutation_undo` takes it back whole.
  */
 
-import { ePSetDeclaration, type IfcDataStore } from '@ifc-lite/parser';
+import { ePSetDeclaration, isUnrepresentableNumericValue, type IfcDataStore } from '@ifc-lite/parser';
 import { isExpressibleMapUnit } from '@ifc-lite/export';
 import { PropertyValueType } from '@ifc-lite/data';
 import { recordCompoundMutation, recordSessionMutation, StoreEditor, type MutablePropertyView } from '@ifc-lite/mutations';
@@ -208,7 +208,9 @@ export class GeoreferencingSession {
     };
     const pick = (loc: GeorefModelFacts['ePSetMapConversion'], fields: readonly string[], numeric = false) =>
       loc ? Object.fromEntries(fields.map((f) => [f, numeric ? number(f, loc.values[f]) : text(loc.values[f])]).filter(([, value]) => value !== undefined)) : null;
-    const mc = pick(facts.ePSetMapConversion, MC_FIELDS, true);
+    // A component the reader refuses (overflowing or malformed) refuses the whole conversion, as there (#12731).
+    const mcSet = facts.ePSetMapConversion;
+    const mc = mcSet && MC_FIELDS.some((f) => isUnrepresentableNumericValue(mcSet.values[f])) ? null : pick(mcSet, MC_FIELDS, true);
     // The reader's own rule decides whether the sets declare anything, and which name the CRS reads as (#12731).
     const declared = ePSetDeclaration(facts.ePSetProjectedCRS?.values['Name'], facts.ePSetMapConversion?.values['TargetCRS'],
       mc && [mc.Eastings, mc.Northings, mc.OrthogonalHeight]);

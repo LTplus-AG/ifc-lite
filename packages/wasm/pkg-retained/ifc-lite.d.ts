@@ -763,6 +763,11 @@ export class IfcAPI {
     /**
      * Analyze hosted door topology in a STEP model. With both endpoints,
      * return a minimum-door route in the known graph instead of the graph.
+     *
+     * Pass either no endpoints or two positive space EXPRESS IDs. One
+     * endpoint alone, or a zero ID, throws. With `spatial`, the graph adds
+     * occupancy, shared walls, stairs and ramps. Routes cross doors, stairs
+     * and ramps, never shared walls.
      */
     doorTopology(content: Uint8Array | number[], from?: number | null, to?: number | null, spatial?: boolean | null): string;
     /**

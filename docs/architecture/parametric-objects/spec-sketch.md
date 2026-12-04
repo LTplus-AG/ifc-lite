@@ -79,17 +79,17 @@ Every rule in Part 1 names one of these consequences:
 * A *load error* means the document cannot be used at all: a loader rejects it, and nothing that
   pins it is evaluated.
 * An *evaluation error* fails one instance, and none of its outputs is written ([step 9](#steps)). The
-  [Error model](#error-model) lists the evaluation errors raised while evaluating expressions and
-  checking stored values, points to the others,
-  and says how errors propagate.
+  [Error model](#error-model) lists the evaluation errors raised while evaluating expressions,
+  checking stored values and expanding a `repeat`, points to the others, and says how errors
+  propagate.
 * A *validation error* means a file or a node breaks a carrier rule, and a validator reports it
   against that file or node. What a reader or evaluator then does with a failed node is open
   ([Annex C](#annex-c-open-items) item 52).
 * A *lint warning* is reported; nothing fails.
 
 One failure has one kind. A validator that evaluates reports an evaluation error of a node as a
-validation error of that node. A failure while expanding a type node is a validation error of that
-type node ([step 7](#expanding-a-type-node)). A file that breaks a
+validation error of that node. An evaluation error or a rejected value while expanding a type node
+is a validation error of that type node ([step 7](#expanding-a-type-node)). A file that breaks a
 writer MUST is a validation error unless the rule states another kind.
 
 No carrier key holds a diagnostic in v1.0.
@@ -113,7 +113,7 @@ evaluation digest leaves out.
 The id is `<dns-name>/<path>` (lowercase; DNS labels `[a-z0-9-]`, path segments
 `[a-z0-9][a-z0-9-]*`), and `version` follows Semantic Versioning 2.0.0; any other id or version is a
 load error. `licence` and `outputGrant` are optional on a definition and required on a data package
-([Data packages](#tables-and-data-packages)). `manufacturer` names the publisher as it should
+([Data packages](#tables-and-data-packages)); a data package that lacks either is a load error. `manufacturer` names the publisher as it should
 appear on schedules. `uri` is a URL at which this version can be fetched. Both are expected for publication, and a definition without them
 gets a lint warning; they travel to every type node and export, and writing a type node from a
 definition that lacks either is a validation error. `classification` is a list of
@@ -434,7 +434,7 @@ different units. In `deg`, the exact sum is taken in degrees and converted by
 [lowering rule 2](#lowering). Integer inputs compare integers. [Step 4](#steps) applies this test
 to stored values. With step 0.2 m and no range, 1.4 m is on its step: k is 7, and 7 × 0.2 taken
 exactly is 1.4, which rounds to v, while 7 × 0.2 in binary64 is 1.4000000000000001.
-[Testing a step exactly](#testing-a-step-exactly) shows the test as an expression.
+[Testing a step exactly](#testing-a-step-exactly) shows how a check can compare a step in integers.
 
 **Materials.** A material `default` is a `{uri}` literal naming the material by dictionary URI. A
 writer MUST resolve it to a material node and write the value key `{ref: "<material node path>"}`
@@ -932,16 +932,16 @@ error.
 
 ### Error model
 
-This section lists the [evaluation errors](#error-kinds) raised while evaluating expressions and
-checking stored values. An error propagates strictly. `if`,
-the `switch` builtin, `&&` and `||` evaluate lazily left to right. Evaluation errors: a non-finite
+This section lists the [evaluation errors](#error-kinds). An error propagates strictly. `if`, the
+`switch` builtin, `&&` and `||` evaluate lazily left to right. These evaluation errors are raised
+while evaluating expressions, checking stored values and expanding a `repeat`: a non-finite
 result, division or `mod` by zero, `sqrt` of a negative, integer overflow past ±(2^53 − 1),
 `roundTo` with a `step` that is not positive, a [`repeat`](#repeat) `count` outside `0..max`, a
-duplicate or malformed `repeat` key, an exact `lookup` miss, an index of the `at` builtin out of
-range, a value outside its range or off its step ([step 4](#steps)), reading an unset input that has
-no default outside `isSet`, arithmetic on an unset value, a string or list over its cap. The other
-evaluation errors are defined with their rules: a `range` lookup with no key at or below the value
-([Tables](#tables-and-data-packages)), the geometry errors after the [Ops](#ops) table, a failed
+duplicate or malformed `repeat` key ([Generated identity](#generated-identity)), an exact
+`lookup` miss, an index of the `at` builtin out of range, a value outside its range or off its
+step ([step 4](#steps)), reading an unset input that has no default outside `isSet`, arithmetic
+on an unset value, a string or list over its cap. The other evaluation errors are defined with
+their rules: a `range` lookup with no key at or below the value ([Tables](#tables-and-data-packages)), the geometry errors after the [Ops](#ops) table, a failed
 `error` check ([step 5](#steps)), a boolean the kernel rejects ([step 7](#steps)), a computed `ifc`
 enumeration value that is not a member ([Properties and IFC attributes](#properties-and-ifc-attributes)),
 placing one `use` twice ([Generated identity](#generated-identity)), a missing context field or a
@@ -978,9 +978,9 @@ error that reaches only an envelope the effective profile leaves out, are open
 6. **Geometry** per representation in the effective bake profile.
 7. **Mesh** in a cancellable worker, under the [segment-count rule](#tessellation) and the
    [mesh rules](#meshes). A boolean the kernel rejects is an evaluation error; with no boolean mesh
-   rule yet, two kernels can disagree on it ([Annex C](#annex-c-open-items) item 57). A
-   deterministic limit, except one of the Per file phase ([Resource limits](#resource-limits)), or a
-   watchdog ends the instance [failed or pending](#instance-status).
+   rule yet, two kernels can disagree on it ([Annex C](#annex-c-open-items) item 57). A per-file
+   limit leaves the instance [pending](#instance-status) ([Resource limits](#resource-limits)), any
+   other deterministic limit leaves it failed, and a watchdog leaves it pending.
 8. **Cut** hosts (1.1; [Hosts and cutting](#hosts-and-cutting)).
 9. **Emit** atomically: baked nodes, derived record, properties, `ifclite::param::ifc` and
    generated children. After an evaluation error a writer MUST write none of these outputs; it
@@ -992,8 +992,8 @@ error that reaches only an envelope the effective profile leaves out, are open
 | Status | Meaning |
 |---|---|
 | stale | An instance whose stamps no longer match its inputs; its stored geometry stays until it is rebaked. |
-| failed | An instance whose evaluation hit an error or a deterministic limit other than one of the Per file phase ([Resource limits](#resource-limits)); it stores no new result. |
-| pending | An instance whose evaluation a watchdog cancelled, or that waits for evaluation; not an error. |
+| failed | An instance whose evaluation hit an error or a deterministic limit other than a per-file limit ([Resource limits](#resource-limits)); it stores no new result. |
+| pending | An instance whose evaluation a watchdog cancelled or a per-file limit stopped, or that waits for evaluation; not an error. |
 | current, unverified | A reader's status for an instance: `current` only after it evaluated the instance locally; `unverified` when it checked only stamps and digests, or skipped the digest check. |
 
 ### Flex cases
@@ -1071,15 +1071,16 @@ from boxes, a hollow rectangle as four, and do not.
 
 ## Resource limits
 
-Exceeding an intake limit is a validation error of the file, a resolution or load limit a load
-error, and any other deterministic limit but a limit of the Per file phase an evaluation error. Peak memory, kernel work and wall time are implementation watchdogs:
-exceeding one leaves the instance [pending](#instance-status), and they are not conformance-tested
-([ADR 0017](adr/0017-resource-limits.md)). When a limit of the Per file phase is reached the
-evaluator stops: instances already evaluated keep their results, the remaining instances are not
-evaluated, keep their stored geometry and are [pending](#instance-status), and the evaluator
-reports a diagnostic. The instance being evaluated when the limit is reached is pending like the
-remaining ones, and its partial results are discarded. Which instances remain depends on
-evaluation order, which is not fixed ([Annex C](#annex-c-open-items) item 64).
+A *per-file limit* is a deterministic limit in a Per file row of the table below; the wall time in
+those rows is a watchdog, not one. Exceeding an intake limit is a validation error of the file,
+a resolution or load limit a load error, and any other deterministic limit but a per-file limit an
+evaluation error. Peak memory, kernel work and wall time are implementation watchdogs: exceeding
+one leaves the instance [pending](#instance-status), and they are not conformance-tested
+([ADR 0017](adr/0017-resource-limits.md)). When a per-file limit is reached the evaluator stops:
+instances already evaluated keep their results, the remaining instances are not evaluated, keep
+their stored geometry and are [pending](#instance-status), and the evaluator reports a diagnostic.
+The instance being evaluated when the limit is reached is pending like the remaining ones, and its
+partial results are discarded. Which instances remain depends on evaluation order, which is not fixed ([Annex C](#annex-c-open-items) item 64).
 
 | Phase | Limit | Placeholder |
 |---|---|---|
@@ -1425,9 +1426,9 @@ are embedded, so the file evaluates offline. The bake profile there is `["Body"]
 
 ## Testing a step exactly
 
-To test a step exactly, compare integers: `mod(round(length / 1 mm), 200) == 0` holds at
-1400 mm, while `round(length / 200 mm) * 200 mm == length` does not, for the binary64 product
-shown under the step test in [Inputs](#inputs).
+A check can test a step exactly by comparing integers: `mod(round(length / 1 mm), 200) == 0`
+holds at 1400 mm, while `round(length / 200 mm) * 200 mm == length` does not, for the binary64
+product shown under the step test in [Inputs](#inputs).
 
 # Annex B. Observations about other implementations (informative)
 
@@ -1518,4 +1519,4 @@ Each item names the section it belongs to.
 61. Whether `sourceHash` `context` holds the contexts and fields evaluation reads, or every one an expression names, untaken branches included ([Hashes](#hashes)).
 62. Void overshoot: [ADR 0004](adr/0004-numeric-determinism.md) and [ADR 0013](adr/0013-conformance-and-second-implementation.md) propose that from v1.1 a void overshoots its host by at least 1 mm per face that would otherwise be coplanar with a host face; the rule and its consequence are not in this sketch ([Hosts and cutting](#hosts-and-cutting)).
 63. Whether `ifc.type` may read an instance-scoped input through a datum; the rule names only direct reads and reads through derived values ([Properties and IFC attributes](#properties-and-ifc-attributes), [Datums](#datums)).
-64. Instance evaluation order is not fixed, so which instances are pending after a limit of the Per file phase is not fixed either; and what a limit of the Per file phase reached while running flex cases does is undecided ([Resource limits](#resource-limits)).
+64. Instance evaluation order is not fixed, so which instances are pending after a per-file limit is not fixed either; and what a per-file limit reached while running flex cases does is undecided ([Resource limits](#resource-limits)).

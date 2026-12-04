@@ -14,7 +14,7 @@ contribution terms.
 
 ## Context and Problem Statement
 
-A definition carries a licence, but the licence of its evaluated output was undefined. Whether a
+A definition may carry a licence, but the licence of its evaluated output was undefined. Whether a
 definition's licence terms reach the geometry evaluated from it is a legal question this draft does
 not answer. Designers need to embed, edit and hand over geometry without tracking licences per
 object. Manufacturers need to limit their liability for planning geometry. The specification text

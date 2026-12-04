@@ -905,10 +905,6 @@ const direct = [
     const derived = {};
     for (let i = 5999; i >= 0; i--) derived[`d${i}`] = { type: 'integer', expr: i ? `= d${i - 1} + 1` : '= 1' };
     return !throws(() => lowered({ derived })); }],
-  ['a chain of 6000 derived values declared last-first evaluates without overflowing the stack', () => {
-    const derived = {};
-    for (let i = 5999; i >= 0; i--) derived[`d${i}`] = { type: 'integer', expr: i ? `= d${i - 1} + 1` : '= 1' };
-    return evaluator(lowered({ derived }), {}).ev(ref('d5999')) === 6000; }],
   ['a null default is not a literal of the input\'s type', () =>
     rejects({ inputs: { w: { type: 'length', default: null } } }, /default is not a literal/)
     && rejects({ inputs: { w: { type: 'length', optional: true, default: null } } }, /default is not a literal/)],

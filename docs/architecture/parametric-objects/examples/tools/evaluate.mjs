@@ -233,19 +233,6 @@ export function evaluator(doc, given, packages = {}, context = {}) {
     for (const [k, v] of Object.entries(bindings)) locals.set(k, v);
     try { return ev(n); } finally { locals.clear(); for (const [k, v] of saved) locals.set(k, v); }
   };
-  // Warm the derived memo in dependency order, so a long chain does not recurse through get(). A
-  // failure is not cached and is swallowed here: it surfaces when something reads the value.
-  const deps = (n, out = []) => { if (n && typeof n === 'object') { if (n.op === 'ref' && n.args?.length === 1 && has(doc.derived, n.args[0])) out.push(n.args[0]); else for (const a of Array.isArray(n) ? n : n.args || []) deps(a, out); } return out; };
-  const seen = new Set();
-  for (const root of Object.keys(doc.derived || {})) {
-    const stack = [[root, false]];
-    while (stack.length) {
-      const [name, ready] = stack.pop();
-      if (ready) { try { get(name); } catch { /* raised again on read */ } continue; }
-      if (seen.has(name)) continue;
-      seen.add(name); stack.push([name, true]); for (const d of deps(doc.derived[name]?.expr)) stack.push([d, false]);
-    }
-  }
   return { ev, evWith, run };
 }
 // A flex case's context in SI: each binding's fields through si().

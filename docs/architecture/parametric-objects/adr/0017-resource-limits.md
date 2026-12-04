@@ -35,14 +35,15 @@ error codes; limits, their precedence and test vectors remain open.
 * **Semantic counters** cover intake, resolution, load, evaluation and expansion. They are
   meant to be deterministic: every conforming evaluator would count them the same way.
   Exceeding an intake limit is a validation error of the file, a resolution or load limit a
-  load error, and any other but a limit of the Per file phase an evaluation error, which leaves the
-  instance **failed**; each gets a specified error code
-  ([Resource limits](../spec-sketch.md#resource-limits)). When a limit of the Per file phase is
-  reached the evaluator stops: instances already evaluated keep their results, the rest are not
-  evaluated, keep their stored geometry and are **pending**, and the evaluator reports a
-  diagnostic. The draft proposes a conformance case for each. Which instances are pending after
-  a limit of the Per file phase depends on evaluation order, which is not fixed, so those limits
-  are tested at file level only ([Annex C](../spec-sketch.md#annex-c-open-items) item 64).
+  load error, and any other but a per-file limit an evaluation error, which leaves the instance
+  **failed**; each of these errors gets a specified error code. A *per-file limit* is defined
+  in [Resource limits](../spec-sketch.md#resource-limits). When one is reached the evaluator
+  stops: instances already evaluated keep their results, the rest are not evaluated, keep
+  their stored geometry and are **pending**, and the evaluator reports a diagnostic. The
+  instance being evaluated is pending too, and its partial results are discarded. The draft
+  proposes a conformance case for each semantic counter. Which instances are pending after a
+  per-file limit depends on evaluation order, which is not fixed, so those limits are tested
+  at file level only ([Annex C](../spec-sketch.md#annex-c-open-items) item 64).
 * **Watchdogs** cover peak memory, kernel work and wall time. They are implementation
   limits: a watchdog that fires leaves the instance **pending**, never failed, and is not
   conformance-tested.
@@ -53,11 +54,11 @@ content and frozen in M0; kernel weights and watchdog values in M1a.
 Intake caps apply before parsing, canonical hashing, composition or upload. An over-limit
 payload is not rendered, even as fallback. A load or evaluation error shows the stored baked
 body with a diagnostic. Two mechanisms are distinct: **preflight ceilings** reject input from
-its declared sizes before work starts (a semantic counter, with the error kind of its phase);
+its declared sizes before work starts (a semantic counter, with the outcome given above);
 **watchdog cancellation** stops work already running (pending). Implementations would need
 cancellable meshing and tested memory and time controls; none exists yet.
 Nested definition walks use a path-scoped visited set, the depth cap and an expansion
-charge for every `use` occurrence. When a limit of the Per file phase is reached during federated
+charge for every `use` occurrence. When a per-file limit is reached during federated
 re-evaluation ([0006](0006-always-baked-geometry.md)), the remaining instances are pending as
 above, never silently current. Per-op weights are published with the
 profile.

@@ -15,7 +15,7 @@ them.
 | `units.mjs` | Unit table, value-type table (dimension, IFCX dataType and quantity kind), exact decimal and quantity conversion. |
 | `lower.mjs` | Tokenizer and parser, lowering by position, the load rules below. |
 | `records.mjs` | Evaluation projections, hash preimages, baked nodes, the ifcx-param key table. |
-| `evaluate.mjs` | The example evaluator: scalars, context, datums and the v1.0 builtins with a signature (not `switch`, `len`, `at`, `sum`, `flatten`), flex cases, ports. |
+| `evaluate.mjs` | The example evaluator: scalars, context, datums and the v1.0 builtins with a signature (not `switch`, `len`, `at`, `sum`, `flatten`), flex cases, ports. It evaluates derived values by recursion, so a chain of several thousand derived values loads but overflows the stack when evaluated. |
 | `mesh.mjs` | Illustrative mesh helpers and envelope boxes, as the sketch's [Meshes](../../spec-sketch.md#meshes) section describes them. |
 | `lib.mjs` | Re-exports the six files above; the scripts import from it. |
 | `build.mjs` | Lowers every source definition with the [lowering rules](../../spec-sketch.md#lowering), writes the canonical packages and handle, bakes meshes, writes both IFCX files. |
@@ -125,7 +125,7 @@ and `body` included; typing: dimensions, operand and argument types, unified `if
 boolean checks, `when`, `ui.enabled` and `ui.visible`, and the dimensions and lengths of frame and
 profile lists, in untaken branches too; cycles among datums and through `use` value bindings or
 across documents; a `switch` case key that is not a member of the enum it switches on; `status`,
-`validFrom`, `validTo` and `successor` cells; the cap of 100,000 AST nodes per definition; an
+`validFrom`, `validTo` and `successor` cells; that a data package has `licence` and `outputGrant`; the cap of 100,000 AST nodes per definition; an
 instance-scoped input that `ifc.type` reads through a datum; the lookup rules on a table held in a package the definition pins; byte rules,
 which belong to intake before `lower()` sees a parsed value: duplicate member names (see
 `verify.mjs`), canonical bytes and the document digest; that a `use` op's `values` or a `properties` keyed exactly

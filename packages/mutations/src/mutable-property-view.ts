@@ -145,6 +145,15 @@ export class MutablePropertyView extends MutableOverlayState {
   }
 
   /**
+   * Names of the predefined property sets (`IfcDoorLiningProperties` and its
+   * kin) an entity carries, empty ones included. Only the edit refusal reads it.
+   */
+  setPredefinedSetNames(lookup: ((baseId: number, entityId: number) => readonly string[]) | null): void {
+    this.predefinedSetNames = lookup ?? undefined;
+  }
+  private predefinedSetNames: ((baseId: number, entityId: number) => readonly string[]) | undefined;
+
+  /**
    * Set an on-demand property extractor function
    * This is used when properties are extracted lazily from the source buffer
    */
@@ -326,7 +335,13 @@ export class MutablePropertyView extends MutableOverlayState {
 
   /** Throws when the edit would land in a predefined set; see `predefinedSetRefusal`. */
   private refusePredefinedSet(entityId: number, psetName: string, action: string, propName?: string): void {
-    const refusal = predefinedSetRefusal(this.getBasePropertiesForEntity(entityId), psetName, action, propName);
+    const sets = this.getBasePropertiesForEntity(entityId);
+    // A predefined record with no valued attribute is absent from the display read, but an edit would still
+    // create an ordinary set beside it, so the guard asks for the record itself.
+    for (const name of this.predefinedSetNames?.(this.resolveBaseEntityId(entityId), entityId) ?? []) {
+      if (!sets.some(set => set.name === name && set.predefined)) sets.push({ name, globalId: '', properties: [], predefined: true });
+    }
+    const refusal = predefinedSetRefusal(sets, psetName, action, propName);
     if (refusal) throw new Error(refusal);
   }
 

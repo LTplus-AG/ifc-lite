@@ -9961,6 +9961,7 @@
     "extractMaterialPropertiesOnDemand: function",
     "extractMaterials: function",
     "extractMaterialsOnDemand: function",
+    "extractPredefinedPropertySetNames: function",
     "extractProjectUnits: function",
     "extractPropertiesOnDemand: function",
     "extractQuantitiesOnDemand: function",

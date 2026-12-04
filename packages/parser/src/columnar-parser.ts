@@ -10,6 +10,7 @@
  */
 
 import { readPropertySets } from './current-property-sets.js';
+import { readPredefinedPropertySetNames } from './predefined-property-set.js';
 import { newSelectionRelationshipIndex, indexTypeRelationship } from './selection-relationship-index.js';
 import { indexExceptionalTypeCoverage, indexExceptionalSubjects } from './index-exceptional-relationships.js';
 import { indexPropertyRelationships } from './index-property-relationships.js';
@@ -755,6 +756,19 @@ export function extractPropertiesOnDemand(
     entityId: number, view?: MetadataReadView, occurrenceId = entityId
 ): Array<{ name: string; globalId?: string; properties: Array<ExtractedProperty> }> {
     return readPropertySets(store, entityId, view, occurrenceId);
+}
+
+/**
+ * The names of the predefined property sets (`IfcDoorLiningProperties` and its
+ * kin) `entityId` carries, including one with no valued attribute, which
+ * {@link extractPropertiesOnDemand} leaves out like an empty `IfcPropertySet`.
+ * For an edit guard that must see the record, not its values.
+ */
+export function extractPredefinedPropertySetNames(
+    store: IfcDataStore,
+    entityId: number, view?: MetadataReadView, occurrenceId = entityId
+): string[] {
+    return readPredefinedPropertySetNames(() => readPropertySets(store, entityId, view, occurrenceId));
 }
 
 /** Standalone on-demand quantity extractor, usable outside the ColumnarParser class. */

@@ -11,8 +11,10 @@
 
 import { describe, it, expect } from 'vitest';
 import { PropertyValueType } from '@ifc-lite/data';
+import { MutablePropertyView } from '@ifc-lite/mutations';
 import {
   IfcParser,
+  extractPredefinedPropertySetNames,
   extractTypeEntityOwnProperties,
   extractTypePropertiesOnDemand,
   readPredefinedPropertySet,
@@ -88,6 +90,14 @@ describe('predefined property sets on the on-demand readers (#12375)', () => {
     const names = extractTypePropertiesOnDemand(store, 10)!.properties.map((s) => s.name);
     expect(names).not.toContain('');
     expect(names).not.toContain('Empty Lining');
+  });
+
+  it('names the empty record for the edit guard while the display readers still omit it', async () => {
+    const store = await parse();
+    const view = new MutablePropertyView(null, 'm');
+    expect(extractPredefinedPropertySetNames(store, 20, view)).toEqual(expect.arrayContaining(['Door Lining', 'Empty Lining']));
+    expect(extractPredefinedPropertySetNames(store, 20, view)).not.toContain('Pset_DoorCommon');
+    expect(extractTypeEntityOwnProperties(store, 20).map((s) => s.name)).not.toContain('Empty Lining');
   });
 
   it('reads the type object\'s own sets when it is the selected entity', async () => {

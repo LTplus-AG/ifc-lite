@@ -69,9 +69,28 @@ export function readPredefinedPropertySet(
  * A predefined property set in the shape `extractPsetsFromIds` returns. A
  * measure stays in the file's unit like every other property value without an
  * explicit `Unit`; its `dataType` names the measure for a consumer that scales.
- * A set with no valued attribute is left out, as an empty `IfcPropertySet` is.
+ * A set with no valued attribute is left out, as an empty `IfcPropertySet` is
+ * (see {@link readPredefinedPropertySetNames} for the edit guard's own read).
  * The result is marked `predefined`: it cannot be edited (see `PropertySet`).
  */
+let keepEmptyPredefinedSets = false;
+
+/**
+ * Names of the predefined property sets `id` carries, INCLUDING a set with no
+ * valued attribute, which {@link extractedPredefinedSet} leaves out of the
+ * display readers. The edit guard needs the record, not its values: an edit
+ * that creates an `IfcPropertySet` beside an existing, all-unset lining record
+ * is the same defect as one beside a valued record.
+ */
+export function readPredefinedPropertySetNames(read: () => ReadonlyArray<{ name: string; predefined?: true }>): string[] {
+  keepEmptyPredefinedSets = true;
+  try {
+    return read().filter(set => set.predefined).map(set => set.name);
+  } finally {
+    keepEmptyPredefinedSets = false;
+  }
+}
+
 export function extractedPredefinedSet(
   store: IfcDataStore,
   psetId: number,
@@ -79,7 +98,7 @@ export function extractedPredefinedSet(
   attributes?: readonly unknown[],
 ): { name: string; globalId?: string; properties: ExtractedProperty[]; predefined: true } | null {
   const set = readPredefinedPropertySet(store, psetId, typeName, attributes);
-  if (!set || set.properties.length === 0) return null;
+  if (!set || (set.properties.length === 0 && !keepEmptyPredefinedSets)) return null;
   const properties = set.properties.map(({ name, value, dataType }): ExtractedProperty => {
     let type: number = PropertyValueType.String;
     if (typeof value === 'boolean') type = PropertyValueType.Boolean;

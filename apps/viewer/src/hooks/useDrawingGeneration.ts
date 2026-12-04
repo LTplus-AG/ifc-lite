@@ -625,8 +625,8 @@ export function useDrawingGeneration({
         // IfcAnnotation / IfcGridAxis polylines (dimensions, room tags, grid
         // bubbles) live at a single elevation but have no body geometry —
         // the `cutEntityIds.has(line.entityId)` filter below never matches
-        // them, so without this they render regardless of where the
-        // section sits.
+        // them (IfcAnnotation is exempt from it), so without this they render
+        // regardless of where the section sits.
         //
         // Reduce every cut mode (cardinal X/Y/Z + face-pick custom plane)
         // to a single half-space test against a unit normal + signed
@@ -678,9 +678,12 @@ export function useDrawingGeneration({
         });
 
         // Only include symbolic lines for entities that are ACTUALLY being cut
-        // This filters out symbols from other floors/levels not intersected by the section plane
+        // This filters out symbols from other floors/levels not intersected by the section plane.
+        // An IfcAnnotation is curve-only, so the cutter never produces it and
+        // the cut-entity test would drop every one; it already passed the
+        // view-depth slab above, which is its own scoping (#12725).
         const relevantSymbolicLines = annotationCulled.filter(line =>
-          line.entityId !== undefined && cutEntityIds.has(line.entityId)
+          line.entityId !== undefined && (line.ifcType === 'IfcAnnotation' || cutEntityIds.has(line.entityId))
         );
 
         // Get the set of entities that have both symbols AND are being cut

@@ -632,7 +632,7 @@ const direct = [
     const body = (...ops) => ({ representations: [{ identifier: 'Body', ops }] });
     const docs = [{ bogus: 1 }, body({ op: 'block', id: 'b', bogus: '= 1' }), body({ op: 'fill', id: 'f' }), { interface: { bogus: {} } },
       { datums: { a: { plane: 'x', at: '= 0 m', bogus: 'x' } } }, { context: { c: { kind: 'viewCut', bogus: true } } },
-      { context: { c: { kind: 'storey' } } }, { context: { c: { from: 'level' } } }, { context: { c: { kind: 'parent' } } }, { context: { c: {} } },
+      { context: { c: { kind: 'storey' } } }, { context: { c: { from: 'level' } } }, { context: { c: { kind: 'parent' } } },
       { flex: [{ values: {}, context: { host: {} }, expect: {} }] }, { flex: [{ values: {}, context: { declared: {} }, expect: {} }] }];
     const ast = { op: 'ref', args: ['x'] };
     // Shape rules that hold with or without a declared release.

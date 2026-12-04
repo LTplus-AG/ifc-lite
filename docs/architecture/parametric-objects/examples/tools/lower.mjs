@@ -186,6 +186,12 @@ const ROOT = {
 const INPUT_STRUCTURAL = ['type', 'optional', 'scope', 'schedulable', 'uri', 'portCode', 'displayUnit'];
 const INPUT_LITERAL = ['default', 'range', 'step', 'label', 'description'];
 const TABLE_STRUCTURAL = ['catalog', 'package', 'digest', 'mustMatchRow', 'keys', 'columns'];
+const TABLE_MEMBERS = [...TABLE_STRUCTURAL, 'rows', 'label', 'description'];
+// Document members that hold no expression: literal-only ones and structural ones. The expression
+// walks skip them and inline tables.
+const ROOT_LITERAL = ['flex', 'migrations', 'rows'];
+const ROOT_STRUCTURAL = ['context', 'columns'];
+const LITERAL_MEMBERS = [...ROOT_LITERAL, ...ROOT_STRUCTURAL, 'tables'];
 const isAstNode = (x) => x && typeof x === 'object' && !Array.isArray(x) && Object.keys(x).sort().join() === 'args,op';
 const isTypedLiteral = (x) => x && typeof x === 'object' && !Array.isArray(x)
   && (Object.keys(x).sort().join() === 'q,u' || Object.keys(x).sort().join() === 'enum,member');
@@ -406,8 +412,6 @@ export function releaseAllows(language, release) {
   const declared = LANGUAGES.indexOf(language);
   return declared < 0 || releaseIndex(release) <= declared;
 }
-// Document members that hold literals, never expressions: the expression walks skip them.
-const LITERAL_MEMBERS = ['flex', 'migrations', 'rows', 'tables', 'columns'];
 // Load rules on a lowered document that the lowering itself does not enforce.
 function loadChecks(d) {
   // A context declaration is an object with exactly one of `from` and `kind`, a string;
@@ -597,13 +601,13 @@ export function lower(doc) {
       }));
     } else if (k === 'tables') {
       for (const [name, t] of Object.entries(v)) {
-        closed(t, [...TABLE_STRUCTURAL, 'rows', 'label', 'description'], `tables.${name}`);
+        closed(t, TABLE_MEMBERS, `tables.${name}`);
         for (const f of TABLE_STRUCTURAL) if (Object.hasOwn(t, f)) checkStructural(t[f], `tables.${name}.${f}`);
         for (const [rid, row] of Object.entries(t.rows || {})) checkLiteral(row, `tables.${name}.rows.${rid}`);
       }
       out[k] = nfcDeep(v);
-    } else if (k === 'context' || k === 'columns') out[k] = checkStructural(v, k);
-    else if (['flex', 'migrations', 'rows'].includes(k)) out[k] = checkLiteral(v, k);
+    } else if (ROOT_STRUCTURAL.includes(k)) out[k] = checkStructural(v, k);
+    else if (ROOT_LITERAL.includes(k)) out[k] = checkLiteral(v, k);
     // Lowering writes every enum member as an object, so a string member and {id} give one document.
     else if (k === 'enums' && isPlainObject(v)) {
       const member = (m) => (typeof m === 'string' ? { id: nfc(m) } : nfcDeep(m));

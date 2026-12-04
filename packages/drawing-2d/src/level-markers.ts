@@ -39,6 +39,14 @@ export interface LevelMarkerOptions {
   symbolMm?: number;
   /** Label height on paper in mm (default 2.5). */
   textMm?: number;
+  /**
+   * Metres per project length unit, as the IFC project declares it (0.001 for
+   * a millimetre project). Labels print in that unit, so a 3.1 m storey reads
+   * `+3100.00` in a millimetre model. Default 1 (metres). Only the printed
+   * number changes: `LevelMarker.elevation`, `y` and every coordinate stay in
+   * metres.
+   */
+  labelUnitScale?: number;
 }
 
 /** Cardinal vertical cuts only: a plan has no height axis, a custom plane no fixed one. */
@@ -47,9 +55,13 @@ export function supportsLevelMarkers(drawing: Pick<Drawing2D, 'config'>): boolea
   return plane.axis !== 'y' && plane.customPlane === undefined;
 }
 
-/** `±0.00` at the datum, else a signed height with two decimals. */
-export function formatLevel(elevation: number): string {
-  const rounded = Math.round(elevation * 100) / 100;
+/**
+ * `±0.00` at the datum, else a signed height with two decimals. `elevation` is
+ * in metres; `unitScale` (metres per project unit, default 1) sets the unit it
+ * prints in.
+ */
+export function formatLevel(elevation: number, unitScale = 1): string {
+  const rounded = Math.round((elevation / (unitScale > 0 && Number.isFinite(unitScale) ? unitScale : 1)) * 100) / 100;
   if (rounded === 0) return '±0.00';
   return `${rounded > 0 ? '+' : '-'}${Math.abs(rounded).toFixed(2)}`;
 }
@@ -82,7 +94,7 @@ export function buildLevelMarkers(
   const sorted = [...usable].sort((a, b) => a.y - b.y);
   return sorted.map((storey) => {
     const elevation = storey.elevation - reference;
-    const label = `${storey.name} ${formatLevel(elevation)}`;
+    const label = `${storey.name} ${formatLevel(elevation, options.labelUnitScale)}`;
     const y = storey.y;
     const top = y + symbol * 0.866;
     const left = { x: symbolX - symbol / 2, y: top };
@@ -126,6 +138,9 @@ export function withLevelMarkers(
     const textWidth = marker.label.length * marker.text.heightM * GLYPH_ADVANCE;
     min.x = Math.min(min.x, marker.line.start.x, marker.text.at.x - textWidth);
     max.x = Math.max(max.x, marker.line.end.x);
+    // The label is centred on its line and may be taller than the symbol.
+    min.y = Math.min(min.y, marker.text.at.y - marker.text.heightM / 2);
+    max.y = Math.max(max.y, marker.text.at.y + marker.text.heightM / 2);
     for (const l of marker.symbol) {
       for (const p of [l.start, l.end]) {
         min.y = Math.min(min.y, p.y);

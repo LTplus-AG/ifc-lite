@@ -5,11 +5,11 @@
 import { withLevelMarkers, type Drawing2D } from '@ifc-lite/drawing-2d';
 import type { GeometryResult } from '@ifc-lite/geometry';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import { ifcToViewerAxes } from '@/lib/geo/coordinate-frame';
 import { useViewerStore, type ViewerState } from '@/store';
 import { displayedTranslation } from '@/lib/model-placement/state';
 import { toRenderTranslation } from '@/lib/model-placement/translation';
 import { levelStoreys } from './levelStoreys.js';
+import { drawingRenderShift } from './drawingRenderShift.js';
 
 /**
  * `drawing` with storey level markers when it is a vertical section or
@@ -22,9 +22,9 @@ export function drawingWithLevelMarkers(
   state: ViewerState = useViewerStore.getState(),
 ): Drawing2D {
   if (!store?.spatialHierarchy || drawing.config.plane.axis === 'y') return drawing;
-  const ci = geometryResult.coordinateInfo;
-  const shiftY = ci.wasmRtcOffset ? ifcToViewerAxes(ci.wasmRtcOffset).y : ci.originShift.y;
+  const shiftY = drawingRenderShift(geometryResult.coordinateInfo).y;
   const owner = [...state.models].find(([, model]) => model.ifcDataStore === store)?.[0];
   const displacementY = owner ? toRenderTranslation(displayedTranslation(state.modelPlacement, owner))[1] : 0;
-  return withLevelMarkers(drawing, levelStoreys(store, shiftY, displacementY));
+  // Labels print in the project's length unit (metres per unit, `1` when undeclared).
+  return withLevelMarkers(drawing, levelStoreys(store, shiftY, displacementY), { labelUnitScale: store.lengthUnitScale });
 }

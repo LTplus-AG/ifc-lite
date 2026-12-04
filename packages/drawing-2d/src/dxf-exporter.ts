@@ -31,6 +31,7 @@
 import type { Drawing2D, DrawingLine, DrawingPolygon, LineCategory, Point2D } from './types.js';
 import { getLineStyle, getHatchPattern } from './styles.js';
 import { dxfSheetFlips } from './svg-transform.js';
+import { writeLevelMarkers } from './dxf-level-markers.js';
 import { applyDxfPlacement } from './dxf/convert.js';
 import { dxfTextLineOffset } from './dxf/text-layout.js';
 import { DEFAULT_DXF_PLACEMENT, type DxfPlacement, type DxfUnderlay } from './dxf/types.js';
@@ -205,18 +206,7 @@ export class DXFExporter {
       }
     }
 
-    // Storey level markers of a vertical section: lines and TEXT on one layer.
-    if (drawing.levelMarkers?.length) {
-      const levelLayer = writer.layer('IFC-LEVELS', '#000000');
-      for (const marker of drawing.levelMarkers) {
-        for (const { start, end } of [marker.line, ...marker.symbol]) writer.addLine(map(start), map(end), levelLayer);
-        // The label sits away from the drawing: right-aligned in drawing space, left on a mirrored sheet.
-        writeText(writer, {
-          position: marker.text.at, text: marker.text.value, height: marker.text.heightM,
-          hAlign: flipX ? 'left' : 'right', vAlign: 'middle',
-        }, levelLayer, map);
-      }
-    }
+    writeLevelMarkers(writer, drawing.levelMarkers, map, flipX, (text, layer) => writeText(writer, text, layer, map));
 
     for (const extra of polylineLayers) {
       const layer = writer.layer(extra.name, extra.color);

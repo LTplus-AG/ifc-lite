@@ -48,8 +48,7 @@ export type {
   SectionCutResult,
 
   // Complete output
-  Drawing2D,
-  LevelMarker,
+  Drawing2D, LevelMarker,
 
   // Edge data
   EdgeData,
@@ -342,10 +341,7 @@ export type {
 
 export { DoorSymbolGenerator, WindowSymbolGenerator, SymbolRenderer, generateDoorSymbol, generateWindowSymbol, generateStairArrow } from './symbols/index.js';
 export type { PlanSymbol, PlanOpeningInfo, PlanSymbolOptions } from './symbols/opening-symbols.js';
-
-// Storey level markers on vertical sections and elevations
-export { buildLevelMarkers, withLevelMarkers, supportsLevelMarkers, formatLevel } from './level-markers.js';
-export type { LevelStorey, LevelMarkerOptions } from './level-markers.js';
+export { buildLevelMarkers, withLevelMarkers, supportsLevelMarkers, formatLevel, type LevelStorey, type LevelMarkerOptions } from './level-markers.js';
 
 export type {
   // Symbol types
@@ -382,10 +378,9 @@ export type {
   LayerDefinition,
   AIALayerCode,
   ArchitecturalDrawing2D,
+  // LineStyle shadows the style module's LineStyle, hence the alias
+  LineStyle as ArchitecturalLineStyle,
 } from './types.js';
-
-// Re-export LineStyle from types (note: this shadows the style module's LineStyle)
-export type { LineStyle as ArchitecturalLineStyle } from './types.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // OBJECT STYLES (Revit-like per-category graphic configuration)

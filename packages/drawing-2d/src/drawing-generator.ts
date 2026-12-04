@@ -32,6 +32,7 @@ import { meshArraySource, type DrawingMeshSource } from './drawing-mesh-source.j
 import { DrawingSession } from './drawing-session.js';
 import { storeyCutElevation, type StoreyCut } from './storey-cut.js';
 import { generateWithPlanSymbols, type PlanSymbolOptions } from './symbols/opening-symbols.js';
+import { withLevelMarkers, type LevelStorey, type LevelMarkerOptions } from './level-markers.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // TYPES
@@ -77,6 +78,14 @@ export interface GeneratorOptions {
   onProgress?: (stage: string, progress: number) => void;
   /** Abandons the drawing between batches: the promise rejects with the signal's reason. */
   signal?: AbortSignal;
+  /**
+   * Storeys to mark with level markers (#12707). Opt-in: unset, the drawing
+   * carries none. Only a cardinal vertical section or elevation gets them; see
+   * {@link withLevelMarkers}.
+   */
+  levelStoreys?: readonly LevelStorey[];
+  /** How the level markers are drawn and labelled (with `levelStoreys`). */
+  levelMarkerOptions?: LevelMarkerOptions;
 }
 
 const DEFAULT_OPTIONS: GeneratorOptions = {
@@ -150,7 +159,8 @@ export class Drawing2DGenerator {
       if (needs.depthRaster || needs.openSurfaceEntities.size > 0) {
         for await (const batch of source.pass('occlusion')) session.addOcclusion(batch);
       }
-      return session.finish();
+      const drawing = session.finish();
+      return options.levelStoreys ? withLevelMarkers(drawing, options.levelStoreys, options.levelMarkerOptions) : drawing;
     } catch (error) {
       session.cancel();
       throw error;

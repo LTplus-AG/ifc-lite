@@ -14,8 +14,7 @@
 
 import { escapeXml, entityIdAttr, svgNum } from './xml-escape.js';
 import type { Drawing2D, DrawingLine, DrawingPolygon, Point2D, Bounds2D } from './types.js';
-import type { HatchLine } from './hatch-generator.js';
-import { HatchGenerator } from './hatch-generator.js';
+import { HatchGenerator, type HatchLine } from './hatch-generator.js';
 import { createHatchPatternDefs } from './svg-hatch-patterns.js';
 import {
   getLineStyle,
@@ -169,8 +168,7 @@ export class SVGExporter {
     if (cutLines.length > 0) {
       svg += this.createLineLayer('cut-lines', cutLines, transform, 'Cut Lines');
     }
-    svg += createPlanSymbolLayer(drawing.planSymbols ?? [], transform);
-    svg += createLevelMarkerLayer(drawing.levelMarkers ?? [], transform);
+    svg += createPlanSymbolLayer(drawing.planSymbols ?? [], transform) + createLevelMarkerLayer(drawing.levelMarkers ?? [], transform);
 
     // Title block
     if (showTitleBlock) {

@@ -7,12 +7,7 @@ import { drawReferenceImages } from './drawing-reference-images';
 import { useReferenceImagesForDrawing } from '@/hooks/useReferenceImagesForDrawing';
 import { titleBlockWithEffectiveScale } from '@/hooks/titleBlockScaleField';
 import React, { useRef, useState, useEffect } from 'react';
-import {
-  GraphicOverrideEngine,
-  type Drawing2D,
-  type ElementData,
-  isPolygonCutLine,
-} from '@ifc-lite/drawing-2d';
+import { GraphicOverrideEngine, type Drawing2D, type ElementData, isPolygonCutLine } from '@ifc-lite/drawing-2d';
 import type { DrawingLine2D } from '@ifc-lite/renderer';
 import { formatDistance } from './tools/formatDistance';
 import { formatArea, computePolygonCentroid } from './tools/computePolygonArea';

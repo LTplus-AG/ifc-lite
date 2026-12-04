@@ -3,32 +3,28 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Storey level markers on sections and elevations (issue #12707). The tests
- * reach the feature through the namespace so a tree without it fails on the
- * assertion rather than on the import.
+ * Storey level markers on sections and elevations (issue #12707). Every test
+ * enters through an export that already exists (`generateSection` /
+ * `Drawing2DGenerator`, `generateFloorPlan`, `exportToSVG`, `exportToDXF`), so
+ * a tree without the feature fails on an assertion, not on an import.
  */
 
 import { describe, expect, it } from 'vitest';
-import * as lib from './index.js';
+import type { MeshData } from '@ifc-lite/geometry';
+import { Drawing2DGenerator, createSectionConfig, generateFloorPlan, generateSection } from './drawing-generator.js';
 import { exportToSVG } from './svg-exporter.js';
 import { exportToDXF } from './dxf-exporter.js';
 import { parseDxf } from './dxf/parser.js';
 import type { DxfLineEntity, DxfTextEntity } from './dxf/types.js';
-import { DEFAULT_SECTION_CONFIG, type Drawing2D, type SectionPlaneConfig } from './types.js';
 import { COMMON_SCALES, PAPER_SIZES } from './styles.js';
 
-const SECTION_Z: SectionPlaneConfig = { axis: 'z', position: 0, flipped: false };
-const SECTION_X: SectionPlaneConfig = { axis: 'x', position: 0, flipped: false };
-const PLAN: SectionPlaneConfig = { axis: 'y', position: 0, flipped: false };
-
-const drawing = (plane: SectionPlaneConfig): Drawing2D => ({
-  config: { ...DEFAULT_SECTION_CONFIG, plane, scale: 100 },
-  lines: [],
-  cutPolygons: [],
-  projectionPolygons: [],
-  bounds: { min: { x: 0, y: 99.5 }, max: { x: 12, y: 109 } },
-  stats: { cutLineCount: 0, projectionLineCount: 0, hiddenLineCount: 0, silhouetteLineCount: 0, polygonCount: 0, totalTriangles: 0, processingTimeMs: 0 },
-});
+/** A wall-like box: x 0..12, y 99.5..109 (the section's height), z -1..1, cut by z = 0 and x = 6. */
+function wall(): MeshData {
+  const [x0, y0, z0, x1, y1, z1] = [0, 99.5, -1, 12, 109, 1];
+  const positions = new Float32Array([x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1]);
+  const indices = new Uint32Array([0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 3, 7, 6, 3, 6, 2, 0, 4, 7, 0, 7, 3, 1, 2, 6, 1, 6, 5]);
+  return { expressId: 1, ifcType: 'IfcWall', modelIndex: 0, positions, normals: new Float32Array(positions.length), indices, color: [1, 1, 1, 1] };
+}
 
 // Elevations in metres (unit scale already applied); the drawing frame sits
 // 100 m above the model-relative one, as a model placed at height does.
@@ -38,23 +34,34 @@ const STOREYS = [
   { name: 'Roof', elevation: 6.15, y: 106.15 },
 ];
 
-const withMarkers = (plane = SECTION_Z, options = {}): Drawing2D => {
-  const out = lib.withLevelMarkers(drawing(plane), STOREYS, options);
-  return out;
-};
+type Marking = Parameters<typeof generateSection>[3];
+const section = (axis: 'x' | 'z', options: Marking = {}) =>
+  generateSection([wall()], axis, axis === 'z' ? 0 : 6, { useGPU: false, mergeLines: false, ...options });
+const marked = (axis: 'x' | 'z' = 'z', levelMarkerOptions = {}, levelStoreys = STOREYS) =>
+  section(axis, { levelStoreys, levelMarkerOptions });
+const svgOf = (d: Awaited<ReturnType<typeof section>>) =>
+  exportToSVG(d, { paperSize: PAPER_SIZES.A3_LANDSCAPE, scale: COMMON_SCALES.find((s) => s.factor === 100)! });
 
 describe('level markers', () => {
-  it('puts each datum line at the storey height, labelled against the +/-0.00 storey', () => {
-    const markers = withMarkers().levelMarkers!;
-    expect(markers.map((m) => m.label)).toEqual(['Ground ±0.00', 'First +3.10', 'Roof +6.15']);
-    expect(markers.map((m) => m.line.start.y)).toEqual([100, 103.1, 106.15]);
-    for (const m of markers) expect(m.line.end.y).toBe(m.line.start.y);
+  it('puts each datum line at the storey height, labelled against the +/-0.00 storey', async () => {
+    const markers = (await marked()).levelMarkers;
+    expect(markers?.map((m) => m.label)).toEqual(['Ground ±0.00', 'First +3.10', 'Roof +6.15']);
+    expect(markers?.map((m) => m.line.start.y)).toEqual([100, 103.1, 106.15]);
+    expect(markers?.every((m) => m.line.end.y === m.line.start.y)).toBe(true);
   });
 
-  it('spans the drawing extent and widens the bounds to hold symbol and label', () => {
-    const out = withMarkers();
-    const original = drawing(SECTION_Z).bounds;
-    for (const m of out.levelMarkers!) {
+  it('is off by default: no markers, and no level layer in either export', async () => {
+    const plain = await section('z');
+    expect(plain.levelMarkers).toBeUndefined();
+    expect(svgOf(plain)).not.toContain('level-markers');
+    expect(exportToDXF(plain)).not.toContain('IFC-LEVELS');
+  });
+
+  it('spans the drawing extent and widens the bounds to hold symbol and label', async () => {
+    const original = (await section('z')).bounds;
+    const out = await marked();
+    expect(out.levelMarkers?.length).toBe(3);
+    for (const m of out.levelMarkers ?? []) {
       expect(m.line.start.x).toBeLessThan(original.min.x);
       expect(m.line.end.x).toBe(original.max.x);
     }
@@ -62,33 +69,49 @@ describe('level markers', () => {
     expect(out.bounds.max.y).toBeGreaterThanOrEqual(106.15);
   });
 
-  it('uses a chosen reference storey and signs levels below it', () => {
-    const out = withMarkers(SECTION_Z, { referenceElevation: 3.1 });
-    expect(out.levelMarkers!.map((m) => m.label)).toEqual(['Ground -3.10', 'First ±0.00', 'Roof +3.05']);
+  it('holds the whole label in the bounds, not just its anchor (a storey at the drawing edge)', async () => {
+    const original = (await section('z')).bounds;
+    // A storey right on the bottom edge: its label is centred on the line, so
+    // half the label height hangs below it.
+    const out = await marked('z', {}, [{ name: 'Base', elevation: 0, y: original.min.y }]);
+    const text = out.levelMarkers![0].text;
+    expect(text.heightM).toBeCloseTo(0.25, 6);
+    expect(out.bounds.min.y).toBeLessThanOrEqual(original.min.y - text.heightM / 2 + 1e-9);
   });
 
-  it('falls back to the lowest storey when none reads 0', () => {
-    const out = lib.withLevelMarkers(drawing(SECTION_X), [{ name: 'B', elevation: 2, y: 2 }, { name: 'A', elevation: -1, y: -1 }]);
-    expect(out.levelMarkers!.map((m) => m.label)).toEqual(['A ±0.00', 'B +3.00']);
+  it('uses a chosen reference storey and signs levels below it', async () => {
+    const out = await marked('z', { referenceElevation: 3.1 });
+    expect(out.levelMarkers?.map((m) => m.label)).toEqual(['Ground -3.10', 'First ±0.00', 'Roof +3.05']);
   });
 
-  it('marks nothing on a plan, a custom plane or an empty storey list, and returns the drawing itself', () => {
-    const plan = drawing(PLAN);
-    expect(lib.withLevelMarkers(plan, STOREYS)).toBe(plan);
-    const custom = drawing({ ...SECTION_Z, customPlane: { normal: { x: 0, y: 0, z: 1 }, distance: 0, origin: { x: 0, y: 0, z: 0 }, tangent: { x: 1, y: 0, z: 0 }, bitangent: { x: 0, y: 1, z: 0 } } });
-    expect(lib.withLevelMarkers(custom, STOREYS)).toBe(custom);
-    const section = drawing(SECTION_Z);
-    expect(lib.withLevelMarkers(section, [])).toBe(section);
-    expect(lib.withLevelMarkers(section, [{ name: 'X', elevation: NaN, y: 0 }])).toBe(section);
+  it('falls back to the lowest storey when none reads 0', async () => {
+    const out = await marked('x', {}, [{ name: 'B', elevation: 2, y: 2 }, { name: 'A', elevation: -1, y: -1 }]);
+    expect(out.levelMarkers?.map((m) => m.label)).toEqual(['A ±0.00', 'B +3.00']);
   });
 
-  it('is off by default: a plain drawing exports without any level layer', () => {
-    expect(exportToSVG(drawing(SECTION_Z))).not.toContain('level-markers');
-    expect(exportToDXF(drawing(SECTION_Z))).not.toContain('IFC-LEVELS');
+  it('labels in the project length unit while the geometry stays in metres', async () => {
+    const mm = await marked('z', { labelUnitScale: 0.001 });
+    expect(mm.levelMarkers?.map((m) => m.label)).toEqual(['Ground ±0.00', 'First +3100.00', 'Roof +6150.00']);
+    expect(mm.levelMarkers?.map((m) => m.elevation)).toEqual([0, 3.1, 6.15].map((e) => expect.closeTo(e, 9)));
+    expect(mm.levelMarkers?.map((m) => m.line.start.y)).toEqual([100, 103.1, 106.15]);
+    // A metre project (the default) keeps the metre label.
+    expect((await marked('z', { labelUnitScale: 1 })).levelMarkers?.[1].label).toBe('First +3.10');
   });
 
-  it('writes the markers to SVG at paper-true spacing, with the label text', () => {
-    const svg = exportToSVG(withMarkers(), { paperSize: PAPER_SIZES.A3_LANDSCAPE, scale: COMMON_SCALES.find((s) => s.factor === 100)! });
+  it('marks nothing on a plan, a custom plane or an empty storey list', async () => {
+    expect((await generateFloorPlan([wall()], 100, { useGPU: false, levelStoreys: STOREYS })).levelMarkers).toBeUndefined();
+    const generator = new Drawing2DGenerator();
+    await generator.initialize();
+    const config = createSectionConfig('z', 0, { projectionDepth: 10, scale: 100 });
+    const customPlane = { normal: { x: 0, y: 0, z: 1 }, distance: 0, origin: { x: 0, y: 0, z: 0 }, tangent: { x: 1, y: 0, z: 0 }, bitangent: { x: 0, y: 1, z: 0 } };
+    const custom = await generator.generate([wall()], { ...config, plane: { ...config.plane, customPlane } }, { useGPU: false, levelStoreys: STOREYS });
+    expect(custom.levelMarkers).toBeUndefined();
+    expect((await marked('z', {}, [])).levelMarkers).toBeUndefined();
+    expect((await marked('z', {}, [{ name: 'X', elevation: NaN, y: 0 }])).levelMarkers).toBeUndefined();
+  });
+
+  it('writes the markers to SVG at paper-true spacing, with the label text', async () => {
+    const svg = svgOf(await marked());
     expect(svg).toContain('id="level-markers"');
     expect(svg).toContain('>First +3.10</text>');
     const ys = [...svg.matchAll(/<g data-level="([^"]+)"[^>]*>\s*<line [^>]*y1="([-\d.]+)"/g)].map((m) => [m[1], Number(m[2])] as const);
@@ -98,8 +121,8 @@ describe('level markers', () => {
     expect(ys[1][1] - ys[2][1]).toBeCloseTo(30.5, 2);
   });
 
-  it('writes the markers to DXF as LINEs and TEXT on IFC-LEVELS, in drawing metres', () => {
-    const doc = parseDxf(exportToDXF(withMarkers()));
+  it('writes the markers to DXF as LINEs and TEXT on IFC-LEVELS, in drawing metres', async () => {
+    const doc = parseDxf(exportToDXF(await marked()));
     const lines = doc.entities.filter((e): e is DxfLineEntity => e.kind === 'line' && e.layer === 'IFC-LEVELS');
     const texts = doc.entities.filter((e): e is DxfTextEntity => e.kind === 'text' && e.layer === 'IFC-LEVELS');
     expect(texts.map((t) => t.text)).toEqual(['Ground ±0.00', 'First +3.10', 'Roof +6.15']);
@@ -109,11 +132,17 @@ describe('level markers', () => {
     expect(texts[0].height).toBeCloseTo(0.25, 6);
   });
 
-  it('keeps the label on the outer side when an x section mirrors the sheet', () => {
-    const svg = exportToSVG(withMarkers(SECTION_X));
-    expect(svg).toContain('text-anchor="start"');
-    expect(exportToSVG(withMarkers(SECTION_Z))).toContain('text-anchor="end"');
-    const dxf = parseDxf(exportToDXF(withMarkers(SECTION_X)));
-    expect(dxf.entities.filter((e): e is DxfTextEntity => e.kind === 'text').every((t) => t.hAlign === 'left')).toBe(true);
+  it('keeps the label on the outer side, and upright, when an x section mirrors the sheet', async () => {
+    const mirrored = await marked('x');
+    expect(exportToSVG(mirrored)).toContain('text-anchor="start"');
+    expect(exportToSVG(await marked('z'))).toContain('text-anchor="end"');
+    const text = (d: Awaited<ReturnType<typeof section>>) =>
+      parseDxf(exportToDXF(d)).entities.filter((e): e is DxfTextEntity => e.kind === 'text' && e.layer === 'IFC-LEVELS');
+    const mirroredTexts = text(mirrored);
+    expect(mirroredTexts.length).toBe(3);
+    // Left-aligned on the mirrored sheet, and not turned half a turn over.
+    expect(mirroredTexts.map((t) => [t.hAlign, t.rotationDeg])).toEqual([['left', 0], ['left', 0], ['left', 0]]);
+    const plain = text(await marked('z'));
+    expect(plain.map((t) => [t.hAlign, t.rotationDeg])).toEqual([['right', 0], ['right', 0], ['right', 0]]);
   });
 });

@@ -37,6 +37,16 @@ describe('Render settings (#12386)', () => {
     assert.equal(decodePhotorealHdri(radianceBytes(8192, [], 8192)), undefined);
   });
 
+  it('decodes flat Radiance rows beginning with a red channel of 2 (#12439)', () => {
+    const pixels = Array.from({ length: 8 }, () => [2, 3, 4, 128]).flat();
+    const texture = decodePhotorealHdri(radianceBytes(8, pixels));
+    assert.ok(texture);
+    const image = texture.image;
+    assert.ok('data' in image && image.data instanceof Float32Array);
+    assert.equal(image.width, 8);
+    assert.deepEqual(image.data.slice(0, 4), new Float32Array([2 / 256, 3 / 256, 4 / 256, 1]));
+  });
+
   it('replaces the lighting when a same-name HDRI of the same length has different pixels', () => {
     const environment = new PhotorealEnvironment();
     const scene = { meshes: [], lights: [environment.light] };

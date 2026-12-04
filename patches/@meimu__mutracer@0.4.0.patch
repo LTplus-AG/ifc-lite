@@ -1,0 +1,13 @@
+diff --git a/lib/util/loadRGBE.js b/lib/util/loadRGBE.js
+--- a/lib/util/loadRGBE.js
++++ b/lib/util/loadRGBE.js
+@@ -58,7 +58,8 @@
+         return oldReadColors(scan, buffer, offset, xmax);
+     }
+     let i = buffer[offset++];
+-    if (i != 2) {
++    // Radiance reserves 2, 2, <7-bit width high>, <width low> for new RLE.
++    if (i !== 2 || buffer[offset] !== 2 || (buffer[offset + 1] & 128) !== 0) {
+         return oldReadColors(scan, buffer, offset - 1, xmax);
+     }
+     scan[0][1] = buffer[offset++];

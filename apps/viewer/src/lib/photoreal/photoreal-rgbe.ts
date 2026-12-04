@@ -30,8 +30,9 @@ export function decodePhotorealHdri(buffer: ArrayBuffer): Texture | undefined {
   let offset = layoutEnd + 1;
   for (let y = 0; y < height; y++) {
     if (offset + 4 > bytes.length) return;
-    if (width >= 8 && bytes[offset] === 2) {
-      if (bytes[offset + 1] !== 2 || bytes[offset + 2] * 256 + bytes[offset + 3] !== width) return;
+    // Match the Radiance marker in the patched MuTracer decoder.
+    if (width >= 8 && bytes[offset] === 2 && bytes[offset + 1] === 2 && (bytes[offset + 2] & 128) === 0) {
+      if (bytes[offset + 2] * 256 + bytes[offset + 3] !== width) return;
       offset += 4;
       for (let channel = 0; channel < 4; channel++) {
         let x = 0;

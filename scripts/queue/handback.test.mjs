@@ -1,0 +1,248 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+// Cutover / rollback handback (scripts/queue/handback.mjs) against a fake GitHub and Worker.
+
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import {
+  HandbackError,
+  assertSafeBypass,
+  findMainRuleset,
+  inFlight,
+  parseActor,
+  planCutover,
+  planRollback,
+  previousFromSnapshot,
+  runHandback,
+  tickConfirms,
+  verifyReadback,
+} from './lib/handback.mjs';
+
+const QUEUE = { actor_id: 6010683, actor_type: 'Integration', bypass_mode: 'always' };
+const MERGIFY = { actor_id: 10562, actor_type: 'Integration', bypass_mode: 'exempt' };
+const RULES = [
+  { type: 'deletion', parameters: null },
+  { type: 'update', parameters: null },
+  { type: 'required_status_checks', parameters: { required_status_checks: [{ context: 'ci', integration_id: 15368 }], strict_required_status_checks_policy: false } },
+];
+
+function ruleset(bypass) {
+  return {
+    id: 42,
+    name: 'main',
+    target: 'branch',
+    source_type: 'Repository',
+    enforcement: 'active',
+    conditions: { ref_name: { include: ['~DEFAULT_BRANCH'], exclude: [] } },
+    rules: structuredClone(RULES),
+    bypass_actors: structuredClone(bypass),
+  };
+}
+
+/** A fake repo + Worker. The Worker ticks on every status() read and reads the variable then. */
+function world({ bypass = [MERGIFY], queueEnabled = 'false', batches = [], prs = {}, ignorePut = false, workerDown = false } = {}) {
+  const w = { rs: ruleset(bypass), vars: queueEnabled === null ? {} : { QUEUE_ENABLED: queueEnabled }, calls: [], files: [], logs: [], t: 1_000_000, history: [] };
+  w.history.push(structuredClone(w.rs.bypass_actors));
+  const io = {
+    now: () => w.t,
+    sleep: async (ms) => {
+      w.t += ms;
+    },
+    log: (l) => w.logs.push(l),
+    writeJson: async (name, value) => {
+      w.files.push({ name, value: structuredClone(value), afterCalls: w.calls.length });
+      return `/out/${name}.json`;
+    },
+    status: async () => {
+      if (workerDown) throw new Error('GET /status answered 404');
+      w.t += 1000;
+      return { configured: true, queueEnabled: w.vars.QUEUE_ENABLED === 'true', pause: { manual: null, safety: null }, lastTick: { at: w.t, ok: true, error: null }, batches, prs: [] };
+    },
+    gh: async (method, path, body) => {
+      w.calls.push({ method, path, body: structuredClone(body) });
+      w.t += 10;
+      if (method === 'GET' && path === 'repos/o/r') return { default_branch: 'main' };
+      if (method === 'GET' && path.startsWith('repos/o/r/rulesets?')) return [{ id: 42, target: 'branch' }];
+      if (method === 'GET' && path === 'repos/o/r/rulesets/42') return structuredClone(w.rs);
+      if (method === 'PUT' && path === 'repos/o/r/rulesets/42') {
+        if (!ignorePut) w.rs.bypass_actors = structuredClone(body.bypass_actors);
+        w.history.push(structuredClone(w.rs.bypass_actors));
+        return structuredClone(w.rs);
+      }
+      if (path === 'repos/o/r/actions/variables/QUEUE_ENABLED') {
+        if (!('QUEUE_ENABLED' in w.vars)) throw new Error('gh api: Not Found (HTTP 404)');
+        if (method === 'GET') return { name: 'QUEUE_ENABLED', value: w.vars.QUEUE_ENABLED };
+        w.vars.QUEUE_ENABLED = body.value;
+        return null;
+      }
+      if (method === 'POST' && path === 'repos/o/r/actions/variables') {
+        w.vars[body.name] = body.value;
+        return null;
+      }
+      if (method === 'GET' && path === 'repos/o/r/commits/main') return { sha: 'a'.repeat(40) };
+      if (method === 'GET' && path.startsWith('repos/o/r/issues?')) return [{ number: 7, title: 'seven', labels: [{ name: 'queue' }], pull_request: {} }];
+      const pr = /^repos\/o\/r\/pulls\/(\d+)$/.exec(path);
+      if (method === 'GET' && pr) return prs[pr[1]] ?? { state: 'open', merged_at: null, title: `#${pr[1]}`, head: { sha: 'h' } };
+      throw new Error(`unexpected ${method} ${path}`);
+    },
+  };
+  return { w, io };
+}
+
+const writes = (w) => w.calls.filter((c) => c.method !== 'GET');
+const base = { repo: 'o/r', queueActor: QUEUE, tickTimeoutMs: 30_000 };
+
+test('parseActor accepts only GitHub App actors', () => {
+  assert.deepEqual(parseActor('Integration:10562:exempt'), MERGIFY);
+  assert.deepEqual(parseActor('Integration:6010683'), QUEUE);
+  assert.equal(parseActor('none'), null);
+  assert.throws(() => parseActor('User:123'), HandbackError);
+  assert.throws(() => parseActor('RepositoryRole:5'), HandbackError);
+});
+
+test('assertSafeBypass refuses two actors, non-Apps and denied Apps', () => {
+  assert.doesNotThrow(() => assertSafeBypass([QUEUE], { queueActor: QUEUE }));
+  assert.doesNotThrow(() => assertSafeBypass([], { queueActor: QUEUE }));
+  assert.throws(() => assertSafeBypass([QUEUE, MERGIFY], { queueActor: QUEUE }), /simultaneous/);
+  assert.throws(() => assertSafeBypass([{ actor_id: 5, actor_type: 'RepositoryRole', bypass_mode: 'always' }], { queueActor: QUEUE }), /only GitHub Apps/);
+  assert.throws(() => assertSafeBypass([{ actor_id: null, actor_type: 'OrganizationAdmin', bypass_mode: 'always' }], { queueActor: QUEUE }), /only GitHub Apps/);
+  assert.throws(() => assertSafeBypass([MERGIFY], { queueActor: QUEUE, deniedAppIds: [10562] }), /deny list/);
+});
+
+test('findMainRuleset picks the one active repository ruleset on the default branch', () => {
+  const push = { ...ruleset([]), id: 1, target: 'push' };
+  const queue = { ...ruleset([]), id: 2, conditions: { ref_name: { include: ['refs/heads/queue/**'] } } };
+  const off = { ...ruleset([]), id: 3, enforcement: 'disabled' };
+  assert.equal(findMainRuleset([push, queue, off, ruleset([])]).id, 42);
+  assert.throws(() => findMainRuleset([push, queue]), /found 0/);
+  assert.throws(() => findMainRuleset([ruleset([]), { ...ruleset([]), id: 43 }]), /found 2/);
+});
+
+test('planCutover swaps the previous actor for the queue App in one list', () => {
+  assert.deepEqual(planCutover([MERGIFY], QUEUE), { noop: false, previous: [MERGIFY], next: [QUEUE] });
+  assert.deepEqual(planCutover([], QUEUE).next, [QUEUE]);
+  assert.equal(planCutover([QUEUE], QUEUE).noop, true);
+  assert.throws(() => planCutover([QUEUE, MERGIFY], QUEUE), /already lists the queue App/);
+  assert.throws(() => planCutover([MERGIFY, { ...MERGIFY, actor_id: 1 }], QUEUE), /2 bypass actors/);
+});
+
+test('planRollback fences first and never plans both actors', () => {
+  assert.deepEqual(planRollback([QUEUE], QUEUE, [MERGIFY]), { noop: false, fence: [], restore: [MERGIFY] });
+  assert.deepEqual(planRollback([QUEUE], QUEUE, []), { noop: false, fence: [], restore: [] });
+  assert.equal(planRollback([MERGIFY], QUEUE, [MERGIFY]).noop, true);
+  assert.equal(planRollback([], QUEUE, []).noop, true);
+  assert.deepEqual(planRollback([], QUEUE, [MERGIFY]), { noop: false, fence: [], restore: [MERGIFY] }, 'resumes after a failed restore');
+  assert.throws(() => planRollback([QUEUE, MERGIFY], QUEUE, [MERGIFY]), /simultaneous/);
+  assert.throws(() => planRollback([QUEUE], QUEUE, [QUEUE]), /queue App itself/);
+  assert.throws(() => planRollback([{ ...MERGIFY, actor_id: 99 }], QUEUE, [MERGIFY]), /neither/);
+});
+
+test('verifyReadback ignores rule order and nulls, catches rule and bypass drift', () => {
+  const before = ruleset([MERGIFY]);
+  const after = ruleset([QUEUE]);
+  after.rules.reverse();
+  after.rules[after.rules.findIndex((r) => r.type === 'deletion')] = { type: 'deletion' };
+  assert.deepEqual(verifyReadback(before, after, [QUEUE]), []);
+  assert.match(verifyReadback(before, after, [MERGIFY])[0], /bypass is Integration:6010683/);
+  const changed = ruleset([QUEUE]);
+  changed.rules = changed.rules.filter((r) => r.type !== 'update');
+  assert.deepEqual(verifyReadback(before, changed, [QUEUE]), ['rules changed']);
+});
+
+test('tickConfirms needs a fresh, healthy tick that read the expected switch', () => {
+  const s = (at, ok, q) => ({ lastTick: { at, ok }, queueEnabled: q });
+  assert.equal(tickConfirms(s(10, true, true), 5, true), true);
+  assert.equal(tickConfirms(s(4, true, true), 5, true), false, 'tick before the switch');
+  assert.equal(tickConfirms(s(10, false, true), 5, true), false, 'failed tick');
+  assert.equal(tickConfirms(s(10, true, false), 5, true), false, 'read the old value');
+  assert.equal(tickConfirms(null, 5, true), false);
+});
+
+test('inFlight joins Worker batches with GitHub PR state', () => {
+  const status = { batches: [{ id: 'b1', ref: 'queue/main/b1', status: 'testing', prs: [3, 4] }], prs: [{ pr: 9, status: 'queued', title: '' }, { pr: 10, status: 'waiting', title: '' }] };
+  const prs = new Map([
+    [3, { state: 'closed', merged_at: '2026-12-04T00:00:00Z', merge_commit_sha: 'b'.repeat(40) }],
+    [4, { state: 'open', merged_at: null }],
+    [9, { state: 'closed', merged_at: null }],
+  ]);
+  const rows = inFlight(status, prs, 'c'.repeat(40));
+  assert.deepEqual(rows.map((r) => [r.pr, r.batch, r.state]), [[3, 'b1', 'merged'], [4, 'b1', 'open'], [9, null, 'closed']]);
+  assert.match(rows[1].action, /requeue/);
+});
+
+test('previousFromSnapshot takes the pre-cutover bypass and refuses other files', () => {
+  assert.deepEqual(previousFromSnapshot({ command: 'cutover', ruleset: ruleset([MERGIFY]) }, QUEUE), [MERGIFY]);
+  assert.deepEqual(previousFromSnapshot({ command: 'cutover', ruleset: ruleset([]) }, QUEUE), []);
+  assert.throws(() => previousFromSnapshot({ command: 'rollback', ruleset: ruleset([QUEUE]) }, QUEUE), /cutover snapshot/);
+  assert.throws(() => previousFromSnapshot({ command: 'cutover', ruleset: ruleset([QUEUE]) }, QUEUE), /not a pre-cutover/);
+});
+
+test('a dry run writes the snapshot and changes nothing', async () => {
+  const { w, io } = world();
+  const r = await runHandback(io, { ...base, command: 'cutover' });
+  assert.deepEqual(writes(w), []);
+  assert.equal(w.files[0].name, 'cutover-snapshot');
+  assert.deepEqual(w.files[0].value.ruleset.bypass_actors, [MERGIFY]);
+  assert.deepEqual(r.plan.next, [QUEUE]);
+  assert.match(r.notes[0], /Mergify: pause/);
+});
+
+test('cutover: snapshot first, one ruleset update, switch on, active tick confirmed', async () => {
+  const { w, io } = world({ queueEnabled: null });
+  const r = await runHandback(io, { ...base, command: 'cutover', apply: true });
+  assert.equal(w.files[0].name, 'cutover-snapshot');
+  assert.equal(w.files[0].afterCalls <= w.calls.findIndex((c) => c.method !== 'GET'), true, 'snapshot before the first write');
+  const puts = w.calls.filter((c) => c.method === 'PUT');
+  assert.equal(puts.length, 1);
+  assert.deepEqual(puts[0].body, { bypass_actors: [QUEUE] });
+  assert.deepEqual(w.rs.bypass_actors, [QUEUE]);
+  assert.equal(w.vars.QUEUE_ENABLED, 'true', 'created when unset');
+  assert.ok(r.steps.some((s) => s.step === 'tick reads QUEUE_ENABLED=true'));
+  assert.ok(w.history.every((h) => h.length <= 1));
+});
+
+test('rollback: fence, report-only tick, in-flight listed, then restore; never two actors', async () => {
+  const batches = [{ id: 'b9', ref: 'queue/main/b9', status: 'testing', prs: [7] }];
+  const { w, io } = world({ bypass: [QUEUE], queueEnabled: 'true', batches });
+  const r = await runHandback(io, { ...base, command: 'rollback', previous: [MERGIFY], apply: true });
+  const puts = w.calls.filter((c) => c.method === 'PUT').map((c) => c.body.bypass_actors);
+  assert.deepEqual(puts, [[], [MERGIFY]]);
+  assert.deepEqual(w.history, [[QUEUE], [], [MERGIFY]]);
+  const fenceAt = w.calls.findIndex((c) => c.method === 'PUT');
+  const switchAt = w.calls.findIndex((c) => c.method === 'PATCH');
+  const restoreAt = w.calls.findLastIndex((c) => c.method === 'PUT');
+  assert.ok(fenceAt < switchAt && switchAt < restoreAt, 'fence, then switch off, then restore');
+  assert.equal(w.vars.QUEUE_ENABLED, 'false');
+  assert.deepEqual(r.inFlight.map((x) => [x.pr, x.batch, x.state]), [[7, 'b9', 'open']]);
+  assert.ok(r.steps.some((s) => s.step === 'tick reads QUEUE_ENABLED=false'));
+});
+
+test('rollback refuses when main already lists both actors, before any write', async () => {
+  const { w, io } = world({ bypass: [QUEUE, MERGIFY], queueEnabled: 'true' });
+  await assert.rejects(runHandback(io, { ...base, command: 'rollback', previous: [MERGIFY], apply: true }), /simultaneous/);
+  assert.deepEqual(writes(w), []);
+  assert.equal(w.files.at(-1).name, 'rollback-report');
+  assert.match(w.files.at(-1).value.error, /simultaneous/);
+  assert.equal(w.files[0].name, 'rollback-snapshot');
+});
+
+test('a read-back that differs from the plan stops the run', async () => {
+  const { w, io } = world({ ignorePut: true });
+  await assert.rejects(runHandback(io, { ...base, command: 'cutover', apply: true }), /read-back differs/);
+  assert.equal(w.vars.QUEUE_ENABLED, 'false', 'switch left alone');
+});
+
+test('no healthy tick within the timeout fails the run', async () => {
+  const { io } = world({ workerDown: true });
+  await assert.rejects(runHandback(io, { ...base, command: 'cutover', apply: true }), /no healthy Worker tick/);
+});
+
+test('status is read-only', async () => {
+  const { w, io } = world({ batches: [{ id: 'b', ref: 'r', status: 'testing', prs: [7] }] });
+  const r = await runHandback(io, { ...base, command: 'status', apply: true });
+  assert.deepEqual(writes(w), []);
+  assert.equal(r.inFlight.length, 1);
+});

@@ -249,7 +249,7 @@ interface ExportOutcome {
   requested: Array<{ width: number; height: number }>;
 }
 
-async function exportSheet(paperId: string, maxArea: number): Promise<ExportOutcome> {
+async function exportSheet(paperId: string, maxArea: number, addImageThrows = false): Promise<ExportOutcome> {
   const canvas = stubWebKitCanvas(maxArea);
   // The sheet is written as vector first; this file is about the RASTER
   // fallback, so make the vector writer fail the way a malformed SVG would.
@@ -287,6 +287,7 @@ async function exportSheet(paperId: string, maxArea: number): Promise<ExportOutc
   const originalAddImage = jsPDFApi.addImage;
   // capturing jsPDF's variadic addImage overloads
   jsPDFApi.addImage = function (...args: any[]) {
+    if (addImageThrows) throw new Error('forced addImage failure');
     addImageArgs = args;
     const out = originalAddImage.apply(this, args);
     settle();
@@ -425,6 +426,13 @@ describe('Drawing Sheet PDF — canvas pixel ceiling', () => {
     assert.ok(addImageArgs, 'the fallback still delivers a raster sheet');
     assert.equal(vectorFallbackToasts.length, 1, `one notice that the sheet is a raster; got ${JSON.stringify(vectorFallbackToasts)}`);
     assert.match(vectorFallbackToasts[0], /rasterized instead/);
+  });
+
+  it('does not announce the raster when the raster fallback itself fails', async () => {
+    const { vectorFallbackToasts, addImageArgs, errorMessage } = await exportSheet('A3_LANDSCAPE', Infinity, true);
+    assert.equal(addImageArgs, null, 'no raster was delivered');
+    assert.match(String(errorMessage), /forced addImage failure/, 'the user sees the failure');
+    assert.deepEqual(vectorFallbackToasts, [], 'and no notice claiming a raster sheet was produced');
   });
 
   it('tells the user the resolution dropped — a capped export is never silent', async () => {

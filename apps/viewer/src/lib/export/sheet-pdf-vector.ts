@@ -37,6 +37,52 @@ function makeTextPrintable(root: Element): void {
   }
 }
 
+const SVG_DATA_URL = /^data:image\/svg\+xml(;[^,]*)?,/i;
+
+/** `data:image/svg+xml` payload as text, or null when it is not one or cannot be decoded. */
+function decodeSvgDataUrl(href: string): string | null {
+  const head = SVG_DATA_URL.exec(href);
+  if (!head) return null;
+  const body = href.slice(head[0].length);
+  try {
+    if (/;base64/i.test(head[1] ?? '')) {
+      const bytes = Uint8Array.from(atob(body), (c) => c.charCodeAt(0));
+      return new TextDecoder().decode(bytes);
+    }
+    return decodeURIComponent(body);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * An SVG logo reaches the sheet as `<image href="data:image/svg+xml...">`, so
+ * its text lives inside the href where `makeTextPrintable` cannot see it, and
+ * svg2pdf would print it unnormalised. Rewrite the text inside the embedded
+ * SVG the same way and put the result back (a PNG or JPEG logo is untouched).
+ */
+function makeEmbeddedSvgTextPrintable(root: Element): void {
+  for (const image of Array.from(root.getElementsByTagName('image'))) {
+    for (const attr of ['href', 'xlink:href']) {
+      const href = image.getAttribute(attr);
+      const markup = href ? decodeSvgDataUrl(href) : null;
+      if (href === null || markup === null) continue;
+      const inner = new DOMParser().parseFromString(markup, 'image/svg+xml');
+      if (inner.querySelector('parsererror')) continue;
+      makeTextPrintable(inner.documentElement);
+      const bytes = new TextEncoder().encode(new XMLSerializer().serializeToString(inner.documentElement));
+      let binary = '';
+      for (const byte of bytes) binary += String.fromCharCode(byte);
+      image.setAttribute(attr, `data:image/svg+xml;base64,${btoa(binary)}`);
+    }
+  }
+}
+
+/** A real `<svg>` root, narrowed without a cast. */
+function isSvgRoot(el: Element): el is SVGElement {
+  return el.localName === 'svg';
+}
+
 /**
  * Draw `svg` over the whole `widthMm` x `heightMm` page of `doc`.
  *
@@ -49,7 +95,9 @@ export async function drawSheetSvgAsVector(doc: SvgPdfTarget, svg: string, width
   if (error) throw new Error(`Sheet SVG did not parse: ${error.textContent ?? ''}`);
   const { svg2pdf } = await import('svg2pdf.js/dist/svg2pdf.es.min.js');
   const el = document.adoptNode(parsed.documentElement);
+  if (!isSvgRoot(el)) throw new Error('Sheet SVG has no <svg> root');
   makeTextPrintable(el);
+  makeEmbeddedSvgTextPrintable(el);
   // svg2pdf measures text and resolves styles through the live DOM, so the
   // element is attached (off-screen) for the duration.
   const host = document.createElement('div');
@@ -57,7 +105,7 @@ export async function drawSheetSvgAsVector(doc: SvgPdfTarget, svg: string, width
   host.appendChild(el);
   document.body.appendChild(host);
   try {
-    await svg2pdf(el as unknown as SVGElement, doc, { x: 0, y: 0, width: widthMm, height: heightMm });
+    await svg2pdf(el, doc, { x: 0, y: 0, width: widthMm, height: heightMm });
   } finally {
     host.remove();
   }

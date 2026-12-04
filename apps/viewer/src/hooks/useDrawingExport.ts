@@ -795,11 +795,10 @@ export function createDrawingExport({
             await drawSheetSvgAsVector(doc, sheet.svg, widthMm, heightMm);
           } catch (error) {
             // A half-drawn page must never ship, so the fallback starts on a
-            // fresh document and the user is told the sheet is a raster.
-            warn(
-              `The sheet could not be written as vector (${error instanceof Error ? error.message : String(error)}); ` +
-              `it was rasterized instead. Use the SVG export for a vector sheet.`,
-            );
+            // fresh document. The user is told the sheet is a raster only once
+            // the raster is in, so a failed fallback reports just its failure.
+            const rasterNotice = `The sheet could not be written as vector (${error instanceof Error ? error.message : String(error)}); ` +
+              `it was rasterized instead. Use the SVG export for a vector sheet.`;
             doc = newSheetDoc();
             const raster = await rasterizeSvgToPngDataUrl(sheet.svg, widthMm, heightMm);
             fit = raster.fit;
@@ -807,6 +806,7 @@ export function createDrawingExport({
             // image must span the sheet whatever the raster cost, or a capped
             // export would print a smaller sheet at the same nominal scale.
             doc.addImage(raster.dataUrl, 'PNG', 0, 0, widthMm, heightMm);
+            warn(rasterNotice);
           }
           for (const message of sheet.warnings) warn(message);
 

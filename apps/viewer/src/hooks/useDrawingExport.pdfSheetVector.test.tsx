@@ -42,13 +42,13 @@ const ROOM_PRINTED = 'Sala de sedinte \x96 Etaj 2';
 
 const TINY_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 
-function buildSheet(withLogo = false): DrawingSheet {
+function buildSheet(withLogo: boolean | string = false): DrawingSheet {
   const paper = PAPER_SIZE_REGISTRY.A3_LANDSCAPE;
   const frame = { style: 'professional' as const, ...FRAME_PRESETS.professional };
   const titleBlock = {
     ...TITLE_BLOCK_PRESETS.standard,
     fields: DEFAULT_TITLE_BLOCK_FIELDS.map((f) => (f.id === 'drawing-title' ? { ...f, value: ROOM } : { ...f })),
-    logo: withLogo ? { source: TINY_PNG, widthMm: 12, heightMm: 12, position: 'top-left' as const } : null,
+    logo: withLogo ? { source: typeof withLogo === 'string' ? withLogo : TINY_PNG, widthMm: 12, heightMm: 12, position: 'top-left' as const } : null,
   };
   const scale = { name: '1:100', factor: 100, useCase: 'test' };
   const viewportBounds = calculateViewportBounds(paper, frame, titleBlock);
@@ -190,6 +190,15 @@ describe('Drawing Sheet PDF is vector, not a raster', () => {
     const raw = await exportSheetPdf(buildSheet(true));
     assert.equal((raw.match(/\/Subtype\s*\/Image/g) ?? []).length, 1, 'only the logo is an image');
     assert.ok(/[\d.]+ [\d.]+ m\s+[\d.]+ [\d.]+ l\s+S/.test(raw), 'the drawing is still stroked as paths');
+  });
+
+  it('prints the text of an SVG logo as WinAnsi-safe text too, as the title block is', async () => {
+    const logo = '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="12" viewBox="0 0 40 12"><text x="1" y="8" font-size="6">\u0218tefan</text></svg>';
+    const encoded = `data:image/svg+xml;base64,${Buffer.from(logo, 'utf8').toString('base64')}`;
+    const raw = await exportSheetPdf(buildSheet(encoded));
+    const shown = shownText(raw);
+    assert.ok(shown.includes('Stefan'), `the logo text printed in its base-letter form, got ${JSON.stringify(shown.slice(0, 16))}`);
+    assert.ok(!raw.includes('\u0000'), 'no NUL-interleaved (two-byte) text');
   });
 
   it('keeps the page the sheet\'s own paper size', async () => {

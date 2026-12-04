@@ -55,7 +55,7 @@ Keys ([spec sketch](../spec-sketch.md#ifcx-carrier)):
   reversed DNS labels joined by `.`, then `::`, then the path segments joined by `.`
   (`example.org/windows/casement` gives `org.example::windows.casement`).
 * Per-definition key families: `ifclite::param::value::<definitionKey>::<inputId>`,
-  `ifclite::param::slot::<definitionKey>::<inputId>` and
+  `ifclite::param::slot::<definitionKey>::<inputId>` and, from v1.1,
   `ifclite::param::bind::<definitionKey>::<contextName>`.
 * Fixed keys: `ifclite::param::ref`, `row`, `catalog`, `classification`, `ifc`, `derived`, `baked`,
   `bakeProfile`, `definition`, `stale`. The **core schema**, published once by ifcx-param, covers
@@ -65,11 +65,11 @@ Keys ([spec sketch](../spec-sketch.md#ifcx-carrier)):
   against the pinned definition. Since an input's type is fixed for its id, every version of a
   definition generates the same schema for a key, and appending enum members changes nothing in it.
 * **Schemas in files.** A file inlines every schema it uses, the stock `bsi::` and `usd::` ones
-  included, so a single-file load validates it with nothing fetched. The examples carry empty
-  `imports`; an offline or pinned loader never follows an import URL. A property the stock schemas
-  lack takes a publisher key, never `bsi::`. A validator that knows ifcx-param regenerates the core
+  included, so a single-file load validates it with nothing fetched. A file's `imports` is empty;
+  a non-empty `imports` is a validation error, and an offline or pinned loader never follows an
+  import URL ([IFCX carrier](../spec-sketch.md#ifcx-carrier)). A property the stock schemas lack
+  takes a publisher key, never `bsi::`. A validator that knows ifcx-param regenerates the core
   and generated schemas from the pinned definitions and rejects a file whose inline copy differs.
-  Any `integrity` value is written `sha256-<hex>`.
 * **Extension validation** does its own shape checks (integers, array bounds, enum
   membership, reference resolution) and rejects duplicate JSON member names in definitions,
   packages and extension attributes
@@ -81,8 +81,8 @@ Keys ([spec sketch](../spec-sketch.md#ifcx-carrier)):
 ### Confirmation
 
 Both example files load in the IFC5 reference validator at commit 1a63082 with no errors and
-federate in either order. ifc-lite's parser extracted their meshes but did not resolve the basin
-and elbow type links. No other IFCX viewer has displayed them
+federate in either order. ifc-lite's parser extracted their meshes (the casement file in an earlier
+version) but did not resolve the basin and elbow type links. No other IFCX viewer has displayed them
 ([what was run](../examples/README.md#what-was-run)).
 
 ### Consequences

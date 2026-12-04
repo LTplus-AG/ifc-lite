@@ -51,16 +51,18 @@ implementer can run it without ifc-lite's build.
   the [export acceptance](0012-ifc4-export.md#export-acceptance) criterion.
 * **Mesh comparison is separate.** Meshes are kernel-specific. Comparing volume, area,
   bounding box and Hausdorff distance within a tolerance is a local diagnostic; it decides
-  no pass. From v1.1, voids must overshoot the host.
+  no pass. From v1.1, voids are proposed to overshoot the host
+  ([0004](0004-numeric-determinism.md)); the rule is not yet in the sketch.
 * Digests are not conformance. A matching `outputDigest` shows byte consistency: the stored
   payload is the one the record names, not that it is right. Comparing output means
   re-evaluating locally; that result is never stored
   ([spec sketch](../spec-sketch.md#hashes)).
 * A boolean the kernel rejects is an evaluation error with a diagnostic; the stored body is
   kept.
-* Exceeding a deterministic limit in the [resource limits](0017-resource-limits.md) is
-  `failed` with a specified error code, and gets a case in the milestone that introduces the
-  limited feature. An implementation watchdog (peak memory, kernel work, wall time) leaves
+* Exceeding a deterministic limit in the [resource limits](0017-resource-limits.md) is a
+  validation, load or evaluation error as the sketch's
+  [Resource limits](../spec-sketch.md#resource-limits) says, with a specified error code, and
+  gets a case in the milestone that introduces the limited feature. An implementation watchdog (peak memory, kernel work, wall time) leaves
   the instance pending and is not conformance-tested.
 * The proposed runner would test each table row, range boundary and published flex case.
 

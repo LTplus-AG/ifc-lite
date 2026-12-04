@@ -35,14 +35,15 @@ Chosen option: "pin, resolve offline, upgrade explicitly".
   reference is `id@version` plus the document digest, SHA-256 over the RFC 8785 bytes,
   written `sha256-<hex>`. An evaluator checks that the resolved document's `id` and
   `version` equal the reference; a mismatch is not evaluated.
-* **Language.** A document declares in `language` the lowest release whose constructs it
-  uses: `ifcx-param/1.0`, `1.1`, `1.2` or `1.3`. A loader that implements release N rejects a
+* **Language.** A document declares its release in `language`: `ifcx-param/1.0`, `1.1`, `1.2`
+  or `1.3`; declaring a later release than its constructs need gets a lint warning. A loader that implements release N rejects a
   document that declares a later language (a load error) and applies its own release's rules
   to one that declares N or earlier
   ([spec sketch](../spec-sketch.md#definition-documents)).
-* **Two digests.** `sourceHash` uses the evaluation digest, which leaves out labels, `ui`,
-  messages, licence fields, migrations and flex cases
-  ([spec sketch](../spec-sketch.md#hashes)). A metadata-only release changes the document
+* **Two digests.** `sourceHash` uses the evaluation digest, which leaves out the metadata the
+  sketch lists (top-level, input and enum member labels, `ui`, check messages, licence fields,
+  migrations, flex cases); labels elsewhere stay in it
+  ([Hashes](../spec-sketch.md#hashes), [Annex C](../spec-sketch.md#annex-c-open-items) item 45). A metadata-only release changes the document
   digest and `inputsHash`, not `sourceHash`; an evaluating writer then refreshes the stamp
   without re-meshing ([0006](0006-always-baked-geometry.md)).
 * **Data packages.** A definition pins only packages its evaluation reads (lookup packages).

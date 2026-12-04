@@ -14,8 +14,8 @@ v1.1. The node graph round trip, MCP tools and the table editor ship in M5, afte
 
 PARAM-O compiles one way to GDL, so the graph and the script drift
 ([research 02](../../research/02-gdl-pythonparts.md)). ifc-lite has a node graph
-(`@ifc-lite/flow`), viewer grips and MCP tools
-([research 06](../../research/06-ifclite-seams.md)). An automated MCP client that can
+(`@ifc-lite/flow`) and viewer grips ([research 06](../../research/06-ifclite-seams.md)), and
+MCP tools (`packages/mcp`). An automated MCP client that can
 publish definitions is a write path into everyone's supply chain.
 
 ## Considered Options

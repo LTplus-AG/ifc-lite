@@ -52,8 +52,10 @@ Chosen option: "one pinned reference math library, bit-identical scalars, tolera
   comparison (this reader re-evaluated and matched within its own tolerance). The third is
   never stored. No hash says how geometry was made, who made it, that it is current or that
   it may be reused.
-* **Booleans.** From v1.1, voids overshoot the host by at least 1 mm per face that would otherwise
-  be coplanar with a host face, checked against the host's declared thickness. A boolean failure is
+* **Booleans.** From v1.1, voids are proposed to overshoot the host by at least 1 mm per face that
+  would otherwise be coplanar with a host face, checked against the host's declared thickness. The
+  rule and its consequence are not yet in the sketch's
+  [Hosts and cutting](../spec-sketch.md#hosts-and-cutting). A boolean failure is
   an evaluation error with a diagnostic. Whether the kernel's degraded fallbacks count as failure
   will be settled in M0 by the wasm32 determinism check of the public geometry API
   ([0005](0005-geometry-ops-emit-procedural-tier.md)).

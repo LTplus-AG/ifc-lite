@@ -34,8 +34,10 @@ error codes; limits, their precedence and test vectors remain open.
 
 * **Semantic counters** cover intake, resolution, load, evaluation and expansion. They are
   meant to be deterministic: every conforming evaluator would count them the same way.
-  Exceeding one means the instance is **failed** with a specified error code. The draft
-  proposes a conformance case for each.
+  Exceeding an intake limit is a validation error of the file, a resolution or load limit a
+  load error, and any other an evaluation error, which leaves the instance **failed**; each
+  gets a specified error code ([Resource limits](../spec-sketch.md#resource-limits)). The
+  draft proposes a conformance case for each.
 * **Watchdogs** cover peak memory, kernel work and wall time. They are implementation
   limits: a watchdog that fires leaves the instance **pending**, never failed, and is not
   conformance-tested.
@@ -44,12 +46,11 @@ All numbers are placeholders. Expression and structure limits will be calibrated
 content and frozen in M0; kernel weights and watchdog values in M1a.
 
 Intake caps apply before parsing, canonical hashing, composition or upload. An over-limit
-payload is not rendered, even as fallback. Exceeding a load limit is a load error and
-exceeding an evaluation limit is an evaluation error; both show the stored baked body with
-a diagnostic. Two mechanisms are distinct: **preflight ceilings** reject input from its
-declared sizes before work starts (a semantic counter, so failed); **watchdog cancellation**
-stops work already running (pending). Implementations would need cancellable meshing and
-tested memory and time controls; none exists yet.
+payload is not rendered, even as fallback. A load or evaluation error shows the stored baked
+body with a diagnostic. Two mechanisms are distinct: **preflight ceilings** reject input from
+its declared sizes before work starts (a semantic counter, with the error kind of its phase);
+**watchdog cancellation** stops work already running (pending). Implementations would need
+cancellable meshing and tested memory and time controls; none exists yet.
 Nested definition walks use a path-scoped visited set, the depth cap and an expansion
 charge for every `use` occurrence. When a per-file budget runs out during federated
 re-evaluation ([0006](0006-always-baked-geometry.md)), the remaining instances are

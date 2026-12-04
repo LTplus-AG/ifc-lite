@@ -78,6 +78,8 @@ function restamp(f, { source = false } = {}) {
   }
 }
 const throws = (fn) => { try { fn(); return false; } catch { return true; } };
+// A load error whose message matches re, so a case tests the rule it names.
+const rejects = (d, re) => { try { lower(d); return false; } catch (e) { return re.test(e.message); } };
 // Remove the occurrences of one type row and the baked nodes only they listed.
 function dropRowOccurrences(f, row) {
   const t = typeRow(f, row).path;
@@ -283,12 +285,12 @@ const direct = [
   ].every((d) => throws(() => lower(d)))],
   ['a use binding or property named op does not turn its map into an op', () => {
     const d = lowered({ properties: { op: '= 2' }, representations: [{ identifier: 'Body', ops: [
-      { op: 'use', id: 'u', values: { op: 'left', name: 'x', max: '= 3' } }] }] });
+      { op: 'use', id: 'u', slot: 's', values: { op: 'left', name: 'x', max: '= 3' } }] }] });
     const v = d.representations[0].ops[0].values;
     return isLit(v.op) && isLit(v.name) && isLit(v.max) && isLit(d.properties.op); }],
   ['use values and properties keyed q and u, or enum and member, are id maps', () => {
     const d = lowered({ properties: { q: '= 1', u: '= 2' }, representations: [{ identifier: 'Body', ops: [
-      { op: 'use', id: 'u', values: { q: '= 1', u: 'x' } }, { op: 'use', id: 'v', values: { enum: 'a', member: 'b' }, properties: { enum: '= 3', member: '= 4' } }] }] });
+      { op: 'use', id: 'u', slot: 's', values: { q: '= 1', u: 'x' } }, { op: 'use', id: 'v', slot: 's', values: { enum: 'a', member: 'b' }, properties: { enum: '= 3', member: '= 4' } }] }] });
     const [u, v] = d.representations[0].ops;
     const is = (n, x) => isLit(n) && n.args[0] === x;
     return is(u.values.q, 1) && is(u.values.u, 'x') && is(v.values.enum, 'a') && is(v.properties.member, 4) && is(d.properties.u, 2); }],
@@ -311,12 +313,12 @@ const direct = [
       && ['name', 'function', 'domain', 'severity', 'message'].every((k) => isLit(t[k])) && isLit(t.type, true)
       && isLit(t.x, true) && isLit(port.code) && port.domain === 'PIPE' && isLit(port.size, true); }],
   ['a switch case and a void may be one op or a list of ops; an envelope is one op', () => {
-    const ops = [{ op: 'block', id: 'b', x: '= 1 m' }];
-    const d = lowered({ representations: [{ identifier: 'Body', ops: [{ op: 'switch', id: 'w', on: '= x', cases: { a: ops, b: ops[0] } }] }],
-      interface: { voids: { v: ops }, envelopes: { e: { ...ops[0], kind: 'installation' } } } });
+    const ops = (id) => [{ op: 'block', id, x: '= 1 m' }];
+    const d = lowered({ representations: [{ identifier: 'Body', ops: [{ op: 'switch', id: 'w', on: '= x', cases: { a: ops('a'), b: ops('b')[0] } }] }],
+      interface: { voids: { v: ops('v') }, envelopes: { e: { ...ops('e')[0], kind: 'installation' } } } });
     const sw = d.representations[0].ops[0];
     return isLit(sw.cases.a[0].x, true) && isLit(sw.cases.b.x, true) && isLit(d.interface.voids.v[0].x, true) && isLit(d.interface.envelopes.e.x, true)
-      && throws(() => lowered({ interface: { envelopes: { e: ops } } })); }],
+      && throws(() => lowered({ interface: { envelopes: { e: ops('e') } } })); }],
   ['a JSON array and the text [a, b] in an expression position lower to the same list node', () => {
     const d = lowered({ derived: { a: { type: 'length', expr: [0, { q: '1', u: 'm' }] }, b: { type: 'length', expr: '= [0, 1 m]' } } }).derived;
     return d.a.expr.op === 'list' && jcs(d.a.expr) === jcs(d.b.expr) && jcs(lowered({ derived: { a: d.a } }).derived.a.expr) === jcs(d.a.expr); }],
@@ -339,8 +341,8 @@ const direct = [
     { type: 'boolean', default: 5 }, { type: 'string', default: 3 }, { type: 'boolean', default: true, range: [1, 2] }, { type: 'boolean', default: true, step: 1 },
     { type: { enum: 'A' }, default: { enum: 'B', member: 'x' } }, { type: { enum: 'A' }, default: { enum: 'A', member: 'z' } },
     { type: 'angle', range: [{ q: '0', u: 'rad' }, { q: '2', u: 'rad' }], step: { q: '15', u: 'deg' } },
-  ].every((w) => throws(() => lower({ enums: { A: ['x'], B: ['x'] }, inputs: { w } })))
-    && !throws(() => lower({ enums: { A: ['x'] }, inputs: { e: { type: { enum: 'A' }, default: { enum: 'A', member: 'x' } }, b: { type: 'boolean', default: false }, w: { type: 'length', range: [{ q: '0.4', u: 'm' }, { q: '900', u: 'mm' }], step: { q: '10', u: 'mm' } }, n: { type: 'integer', range: [1, 8], step: 1 } } }))],
+  ].every((w) => throws(() => lower({ enums: { A: ['x'], B: ['x'] }, inputs: { w: { optional: true, ...w } } })))
+    && !throws(() => lower({ enums: { A: ['x'] }, inputs: { e: { type: { enum: 'A' }, default: { enum: 'A', member: 'x' } }, b: { type: 'boolean', default: false }, w: { type: 'length', optional: true, range: [{ q: '0.4', u: 'm' }, { q: '900', u: 'mm' }], step: { q: '10', u: 'mm' } }, n: { type: 'integer', optional: true, range: [1, 8], step: 1 } } }))],
   ['structural members of inputs and tables are checked; structural plain values pass', () => [
     { type: '= x' }, { type: 'length', optional: ref('b') }, { type: 'length', scope: '= s' }, { type: 'length', schedulable: ref('b') },
     { type: 'length', uri: '= u' }, { type: 'length', portCode: '= c' }, { type: 'length', displayUnit: ref('mm') },
@@ -366,7 +368,7 @@ const direct = [
     const p = { op: 'circle', radius: '= 1 m' };
     return isLit(lowered(extrude(p)).representations[0].ops[0].profile.radius, true) && throws(() => lowered(extrude([p]))); }],
   ['names, fields and lambda variables are identifiers; => is right-associative', () => {
-    const l = exprOf('= x => y => x');
+    const l = exprOf('= map(b, x => y => x)').args[1];
     return ['= ;', '= a + *', '= a.1', '= a.true', '= 1 => 2', '= a + b => c', '= a.'].every((t) => throws(() => exprOf(t)))
       && l.op === 'lambda' && l.args[0] === 'x' && l.args[1].op === 'lambda' && l.args[1].args[0] === 'y' && l.args[1].args[1].args[0] === 'x'
       && jcs(exprOf('= host.thickness')) === jcs({ op: 'ref', args: ['host', 'thickness'] }); }],
@@ -470,7 +472,7 @@ const direct = [
     const e = 'é';
     const d = lower({ inputs: { n: { type: 'string', default: e, label: { en: e } } }, tables: { t: { rows: { r: { a: e } } } }, label: { en: e },
       checks: { c: { expr: true, severity: 'error', message: { en: e } } }, context: { host: { from: 'parent', class: [e] } },
-      representations: [{ identifier: 'Body', label: e, ops: [{ op: 'block', id: e }] }], derived: { x: { type: 'string', expr: lit(e) } } }).doc;
+      representations: [{ identifier: 'Body', label: e, ops: [{ op: 'block', id: 'b', label: e }] }], derived: { x: { type: 'string', expr: lit(e) } } }).doc;
     return !jcs(d).includes('́') && jcs(d).includes('é')
       && [{ inputs: { n: { type: 'string', label: { en: '\ud800' } } } }, { inputs: {}, tables: { t: { rows: { r: { a: '\ud800' } } } } },
         { inputs: {}, derived: { x: { type: 'string', expr: lit('\ud800') } } }, { inputs: {}, label: '\ud800' }].every((x) => throws(() => lower(x))); }],
@@ -598,6 +600,8 @@ const direct = [
       && flex({ inputs: { ...w, n: { type: 'string', default: 'ab' } }, interface: { ports: { u: port('= len(n)') } } }, { values: {}, expect: { ports: { u: {} } } })[0] === 'port u: evaluator does not implement len'
       && flex({ checks: { c: { expr: '= w > 1 m', severity: 'error' } } }, { values: {}, expect: { checks: { c: 'fail' }, geometry: 'none', ports: {}, properties: {} } })[0] === ''
       && [[], null, 5, true, [{ 'x::W': len('1') }], 'ab'].every((m) => flex({ properties: { 'x::W': '= w' } }, { values: {}, expect: { properties: m } })[0] === 'properties: expected a map')
+      // Also once when the case ends in an error.
+      && [[], null, 5].every((m) => flex({ checks: { c: { expr: '= w > 1 m', severity: 'error' } } }, { values: {}, expect: { checks: { c: 'fail' }, geometry: 'none', properties: m } })[0] === 'properties: expected a map')
       && flex({ properties: { q: '= w', u: '= w' } }, { values: {}, expect: { properties: { q: len('1'), u: len('1') } } })[0] === ''
       && flex({ derived: { d: { type: 'length', expr: '= w' } } }, { values: {}, expect: { derived: { q: len('1'), d: len('2') } } })[0] === 'd: expected 2, computed 1; derived q: not declared'
       && flex({ inputs: { w: { ...w.w, range: [len('0'), len('3')] } } }, { values: { w: len('5') }, expect: { error: 'range', geometry: 'none', derived: { q: len('1') } } })[0] === 'derived q: not declared'
@@ -820,11 +824,11 @@ const direct = [
       // These two load only because the tools do not check undeclared names; revisit when they do.
       && !throws(() => lower(at({ count: '= i.x' }))) && !throws(() => lower(at({}, '= i.x'))); }],
   ['a lambda is a variable name and a body that is a node, a typed literal, a list, a number or a boolean', () => {
-    const lambda = (args) => () => lowered({ language: 'ifcx-param/1.2', derived: { r: { type: 'length', expr: { op: 'lambda', args } } } });
+    const lambda = (args) => () => lowered({ language: 'ifcx-param/1.2', derived: { r: { type: 'length', expr: { op: 'map', args: [{ op: 'list', args: [] }, { op: 'lambda', args }] } } } });
     const malformed = (args) => { try { lambda(args)(); return false; } catch (e) { return e.message.startsWith('malformed lambda'); } };
     return ['y', null, { a: 1 }].every((body) => malformed(['x', body])) && malformed([5, { op: 'lit', args: [1] }])
       && [5, true, [], [1, 2], { q: '1', u: 'm' }, { op: 'lit', args: [1] }].every((body) => !throws(lambda(['x', body])))
-      && lambda(['x', [1, 2]])().derived.r.expr.args[1].op === 'list'; }],
+      && lambda(['x', [1, 2]])().derived.r.expr.args[1].args[1].op === 'list'; }],
   ['a field path on a lambda variable is pending and loads, whatever input it shadows; outside the lambda it is checked', () => {
     const d = (expr) => ({ language: 'ifcx-param/1.2', inputs: { w: { type: 'length', default: len('1') } }, derived: { r: { type: 'length', expr } } });
     return !throws(() => lower(d('= sum(map(range(3), w => w.x))'))) && !throws(() => lower(d('= sum(map(range(3), v => v.x))')))
@@ -836,6 +840,58 @@ const direct = [
       && [{ outputGrant: '= x' }, { form: '= source' }].every((d) => throws(() => lowered(d)) && throws(() => lowered({ language: 'ifcx-param/1.0', ...d }))); }],
   ['an unsupported language is reported before an unknown member', () => {
     try { lower({ language: 'ifcx-param/9.9', foo: 1 }); return false; } catch (e) { return e.message === 'language "ifcx-param/9.9" is not a release this loader implements'; } }],
+  ['input and op ids follow the id grammar, op ids are unique, the shared namespace has no duplicate and reserves handedness, true and false, and a repeat index is no shared name', () => {
+    const w = { w: { type: 'length', default: len('1') } };
+    const block = (id) => ({ op: 'block', id, x: '= [0 m, 1 m]', y: '= [0 m, 1 m]', z: '= [0 m, 1 m]' });
+    const body = (...ops) => ({ representations: [{ identifier: 'Body', ops }] });
+    const rep = (index, id = 'r') => ({ op: 'repeat', id, count: 2, max: 2, index, body: block(id + 'b') });
+    return rejects({ inputs: { Width: w.w } }, /id grammar/) && rejects({ inputs: { true: { type: 'boolean', default: true } } }, /shared namespace/)
+      && rejects(body(block('1wall')), /op id/) && rejects(body(block('b'), block('b')), /op id/)
+      && rejects({ inputs: w, derived: { w: { type: 'length', expr: '= 1 m' } } }, /shared namespace/)
+      && rejects({ inputs: {}, enums: { DN: ['a'] }, tables: { DN: { rows: {} } } }, /shared namespace/)
+      && rejects({ inputs: {}, derived: { handedness: { type: 'length', expr: '= 1 m' } } }, /shared namespace/)
+      && rejects({ inputs: w, ...body(rep('w')) }, /repeat index/) && rejects(body(rep('handedness')), /repeat index/)
+      && !throws(() => lowered({ inputs: w, ...body(rep('i', 'r'), rep('i', 's')) })); }],
+  ['an input without a default is optional', () =>
+    rejects({ inputs: { w: { type: 'length' } } }, /no default/) && !throws(() => lowered({ inputs: { w: { type: 'length', optional: true } } }))],
+  ['on an inline table, lookup reads a lookup column with one key per key column, nearest and range need one numeric key, and key tuples are unique but for null key cells', () => {
+    const columns = { k: { role: 'lookup', type: 'length' }, s: { role: 'lookup', type: 'string' }, x: { role: 'text' } };
+    const rows = { a: { k: len('1'), s: 'a' }, b: { k: { q: '2000', u: 'mm' }, s: 'b' } };
+    const doc = (expr, t = {}) => ({ tables: { t: { keys: ['k'], columns, rows, ...t } }, derived: { v: { type: 'string', expr } } });
+    return rejects(doc('= lookup(t, [1 m], "x", "exact")'), /not a lookup column/) && rejects(doc('= lookup(t, [1 m, 2 m], "s", "exact")'), /one key value/)
+      && rejects(doc('= lookup(t, ["a"], "s", "nearest")', { keys: ['s'] }), /numeric key/)
+      && rejects(doc('= lookup(t, [1 m], "s", "exact")', { rows: { ...rows, c: { k: { q: '1000', u: 'mm' }, s: 'c' } } }), /key tuple/)
+      && !throws(() => lowered(doc('= lookup(t, [1 m], "s", "nearest")', { rows: { ...rows, y: { k: null, s: 'y' }, z: { k: null, s: 'z' } } }))); }],
+  ['a lambda is allowed only as an argument of map, and one as a lambda body is pending and loads; its variable is one name, not a parenthesised one', () => {
+    const d = (expr) => ({ language: 'ifcx-param/1.2', derived: { r: { type: 'integer', expr } } });
+    return rejects(d('= x => x'), /only as an argument of map/) && rejects(d('= map([1], (x) => x)'), /parenthesised/)
+      && !throws(() => lowered(d('= map([1], x => y => x)'))); }],
+  ['a use or element needs an id, a use one of ref and slot, and a repeat whose body holds a use or element a key', () => {
+    const body = (...ops) => ({ representations: [{ identifier: 'Body', ops }] });
+    const pin = { definition: 'example.org/a@1.0.0', digest: 'sha256-00' };
+    const rep = (extra) => ({ op: 'repeat', id: 'r', count: 2, max: 2, index: 'i', body: { op: 'group', id: 'g', ops: [{ op: 'use', id: 'u', slot: 's' }] }, ...extra });
+    return rejects(body({ op: 'use', slot: 's' }), /needs an id/) && rejects(body({ op: 'element', class: 'IfcMember' }), /needs an id/)
+      && rejects(body({ op: 'use', id: 'u', slot: 's', ref: pin }), /exactly one/) && rejects(body({ op: 'use', id: 'u' }), /exactly one/)
+      && rejects(body(rep({})), /needs a key/) && !throws(() => lowered(body(rep({ key: '= "k"' })))); }],
+  ['a cycle among derived values or among op references is a load error', () => {
+    const block = (id) => ({ op: 'block', id, x: '= [0 m, 1 m]', y: '= [0 m, 1 m]', z: '= [0 m, 1 m]' });
+    const body = (...ops) => ({ representations: [{ identifier: 'Body', ops }] });
+    return rejects({ derived: { a: { type: 'length', expr: '= b' }, b: { type: 'length', expr: '= a + 1 m' } } }, /derived cycle/)
+      && rejects(body({ op: 'place', id: 'a', of: ['b'] }, { op: 'mirror', id: 'b', of: ['a'], plane: { x: '= 0 m' } }), /op cycle/)
+      && !throws(() => lowered(body(block('p'), block('q'), { op: 'difference', id: 'd', of: ['p', 'q'] }))); }],
+  ['ifc.type reads no instance-scoped input and no context, directly or through a derived value', () => {
+    const inputs = { size: { type: 'integer', default: 1, scope: 'instance' }, n: { type: 'integer', default: 1 } };
+    const d = (ifc, derived = {}) => ({ inputs, derived, ifc });
+    return rejects(d({ type: { PredefinedType: '= a' } }, { a: { type: 'integer', expr: '= size' } }), /ifc.type reads size/)
+      && rejects(d({ type: { PredefinedType: '= if(handedness == "mirrored", "A", "B")' } }), /ifc.type reads handedness/)
+      && !throws(() => lowered(d({ type: { PredefinedType: '= if(n > 1, "A", "B")' }, occurrence: { PredefinedType: '= if(size > 1, "A", "B")' } }))); }],
+  ['an object key that is not NFC and an expression deeper than 256 nodes are load errors', () =>
+    rejects({ inputs: {}, properties: { 'é': '= 1' } }, /not NFC/)
+    && rejects({ inputs: {}, derived: { b: { type: 'boolean', expr: '= ' + '!'.repeat(300) + 'true' } } }, /deeper than 256/)
+    && !throws(() => lowered({ derived: { b: { type: 'boolean', expr: '= ' + '!'.repeat(250) + 'true' } } }))],
+  ['a canonical document holds only AST nodes in expression positions', () =>
+    ['= 1', 1, [1]].every((expr) => rejects({ form: 'canonical', inputs: {}, derived: { a: { type: 'integer', expr } } }, /canonical document/))
+    && !throws(() => lowered({ form: 'canonical', derived: { a: { type: 'integer', expr: lit(1) } } }))],
 ];
 for (const [name, fn] of direct) {
   let pass = false; try { pass = fn(); } catch { pass = false; }

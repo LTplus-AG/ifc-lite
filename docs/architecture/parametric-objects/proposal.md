@@ -46,8 +46,8 @@ Decisions are in the [decision records](adr/README.md), rules in the [spec sketc
 - **Geometry.** Operations such as `extrude`, `revolve`, `difference` and nested `use` emit
   procedural records in ifcx-param's own schema, which a kernel meshes
   ([ADR 0005](adr/0005-geometry-ops-emit-procedural-tier.md)).
-- **Carrier.** A type node holds a pin to the definition and one IFCX attribute per input, typed
-  by a schema generated from the definition ([carrier](spec-sketch.md#ifcx-carrier)).
+- **Carrier.** A type node holds a pin to the definition and one IFCX attribute per input value it
+  sets, typed by a schema generated from the definition ([carrier](spec-sketch.md#ifcx-carrier)).
 - **Stored geometry.** The file stores the computed meshes with hashes, so a reader that cannot
   evaluate displays them and reports them as `unverified`
   ([ADR 0006](adr/0006-always-baked-geometry.md)).
@@ -104,7 +104,7 @@ against a manufacturer feed. No ETIM body has committed to this work.
 
 ISO 16757 already standardises most of the domain model for building-services catalogues:
 inputs, article tables, ports and space types. It is used mainly as its German predecessor
-VDI 3805, whose site lists 22 software vendors with an interface ([vdi3805.eu](https://www.vdi3805.eu/vdi-3805/software-anbieter),
+VDI 3805, whose site lists 22 programs with an interface ([vdi3805.eu](https://www.vdi3805.eu/vdi-3805/software-anbieter),
 [research 08](research/08-iso-16757-vdi-3805.md)). ISO 16757-5:2025 carries the catalogue in
 IFC, and its public table of contents lists a clause 8 on "JavaScript (ECMA script) functions"
 ([public sample](https://cdn.standards.iteh.ai/samples/iso/iso-16757-5-2025/b433235064b944158f4dfcdb816e438b/iso-16757-5-2025.pdf)).
@@ -183,7 +183,7 @@ No client or external tool has committed to a pilot, and none has been asked.
 
 | Participant type | Could gain | Obstacle |
 |---|---|---|
-| A manufacturer with ETIM MC data in a national feed | Rows as browser-viewable IFCX objects and IFC4 types without CAD authoring | ISO 16757 and VDI 3805 tooling already serve building services; no native objects for any authoring tool |
+| A manufacturer with ETIM MC data in a national feed | Rows as browser-viewable IFCX objects and IFC4 types without CAD authoring | ISO 16757 and VDI 3805 tooling already serve building services; this work produces IFCX and IFC4 data only, with host integrations out of scope |
 | An open-source BIM authoring tool | A portable form for parameters kept next to stored geometry | No conforming evaluator exists, and a planned Rust one may not suit its language |
 | A content platform or national library | One neutral master instead of per-format maintenance | Per-format maintenance is their business |
 

@@ -6,7 +6,8 @@ decision-makers: Louis Trümpler
 
 # Authored 2D symbols per view, `section` optional
 
-**Release:** v1.1. `section`, `fill` and `textAnchor` members are pending.
+**Release:** v1.1 for `line`, `arc` and `polyline`. `section`, `fill` and `textAnchor` are named but
+in no release yet.
 
 ## Context and Problem Statement
 
@@ -25,10 +26,11 @@ TypeScript and GPU code and emits no procedural records.
 
 Chosen option: "authored 2D with a lint".
 
-* 2D ops are `line`, `arc`, `polyline`, `fill` and `textAnchor`; the members of `fill` and
-  `textAnchor` are pending (named, not yet specified). Each has `class: cut` or
-  `class: projection` and a `style` role (`frame`, `glazing`, `door-swing`, `hidden`, ...) that
-  the host maps to its own line styles.
+* 2D ops are `line`, `arc` and `polyline` (v1.1,
+  [Member kinds](../spec-sketch.md#member-kinds)). `fill` and `textAnchor` are named but have no
+  row, so no release allows them yet ([Annex C](../spec-sketch.md#annex-c-open-items) item 37).
+  Each 2D op has `class: cut` or `class: projection` and a `style` role (`frame`, `glazing`,
+  `door-swing`, `hidden`, ...) that the host maps to its own line styles.
 * `representations` entries are `{identifier, targetView?, when?, ops}`
   ([0009](0009-object-interface-anchors-ports-voids.md)). 2D uses `FootPrint` and
   `Annotation` with an IFC `targetView` (`PLAN_VIEW`, `ELEVATION_VIEW`, `SECTION_VIEW`).

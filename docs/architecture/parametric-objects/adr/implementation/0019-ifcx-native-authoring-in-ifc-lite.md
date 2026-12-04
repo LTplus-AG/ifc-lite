@@ -76,9 +76,9 @@ Chosen option: "IFCX-native".
 * If M0 shows the existing API is not enough, `rust/geometry` needs new public surface,
   with its own review.
 * Hashing lives in two languages, so the shared canonicaliser vectors gate both.
-* `rust/param` joins the perf-sensitive paths, and its PRs need the perf verdict and determinism
-  pins that the [repository guidelines](https://github.com/LTplus-AG/ifc-lite/blob/main/AGENTS.md)
-  require.
+* `rust/param` joins the repository's perf-sensitive paths, and its PRs need a perf verdict and
+  the determinism pins the
+  [contributing guide](https://github.com/LTplus-AG/ifc-lite/blob/main/CONTRIBUTING.md) requires.
 * `parseIfcx` must be refactored to share the finalize step it duplicates today, and that
   step becomes async.
 * Each commit costs a full reload until incremental recompose exists.

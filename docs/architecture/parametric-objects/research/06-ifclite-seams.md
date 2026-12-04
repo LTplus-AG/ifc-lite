@@ -1,11 +1,10 @@
 # 06: How ifc-lite works today, and where a parametric-object runtime plugs in
 
-Scope: read-only survey of the worktree at `ab5201d678` (branch `research/parametric-optics-standard`).
-Vocabulary per `mattpocock-skills:codebase-design`: module, interface, implementation, depth, seam,
-adapter, leverage, locality. All paths are repo-relative. Proof level for each claim: "pointed at a
-file:line" unless stated. Nothing here was run.
+Scope: survey of ifc-lite at commit `ab5201d678`. Terms: module, interface, implementation, depth,
+seam, adapter, leverage, locality, as in the [implementation plan](../implementation.md). All paths
+are repo-relative. Each claim points at a file and line unless stated. Nothing here was run.
 
-## TL;DR
+## Summary
 
 - IFCX in ifc-lite is a **read/compose/write module for tessellated content**. Composition (`inherits`,
   layers, tombstones) is solid and USD-like. Geometry is `usd::usdgeom::mesh` only, in and out. There is
@@ -18,9 +17,9 @@ file:line" unless stated. Nothing here was run.
   faceted/advanced B-rep, 14 profile families, mapped items). Its processor interface is **coupled to
   decoded STEP entities** (`DecodedEntity` + `EntityDecoder`). The only decoder-free surface,
   `OwnedConstructor`, is public as an opaque type but its variants are `pub(crate)`.
-- Every authoring path today (viewer, SDK, MCP, flow) writes **IFC STEP entities into a `StoreEditor`
-  overlay** and re-meshes by serialising a STEP subgraph back through the wasm load pipeline. IFC5 models
-  are explicitly refused for parametric edits.
+- Every authoring path today (viewer, SDK, flow and the other command surfaces) writes **IFC STEP
+  entities into a `StoreEditor` overlay** and re-meshes by serialising a STEP subgraph back through the
+  wasm load pipeline. IFC5 models are explicitly refused for parametric edits.
 - The layer-PR spec already has the right idea for parametric output: P-tier data is identity-bearing and
   merged, derived tiers (tessellation) are keyed by `inputsDigest` and recomputed; `ifclite::derived`
   is stripped from canonical hashes.
@@ -47,7 +46,7 @@ file:line" unless stated. Nothing here was run.
 The result has the same `MeshData[]` shape as the STEP parser, so the renderer is format-agnostic
 (README "Parse an IFCX file"). The viewer reaches it only through the canonical loader:
 `useIfcLoader.ts:1003` → `parseIfcxViewerModel` (`apps/viewer/src/hooks/ingest/viewerModelIngest.ts:121-129`).
-AGENTS.md forbids a second load path (`check-single-load-path.mjs`), so any parametric loader must ride
+The repository guidelines forbid a second load path (`check-single-load-path.mjs`), so any parametric loader must ride
 `loadFile(file, target)`.
 
 ### 1.2 Composition and `inherits`
@@ -173,8 +172,8 @@ From `supported_types()` across `rust/geometry/src/processors/`:
 | Profiles | Arbitrary, Rectangle, RoundedRectangle, RectangleHollow, Circle, CircleHollow, I, AsymmetricI, L, T, U, C, Z, Mirrored (`profiles/*.rs`) |
 | Instancing | `IfcMappedItem` via `router/mapped_item.rs`, `router/instancing.rs` |
 
-CSG uses the single pure-Rust exact kernel (`rust/geometry/src/kernel/`); AGENTS.md: no kernel
-selection. 2D booleans (`bool2d`) and offsets are exposed to wasm directly
+CSG uses the single pure-Rust exact kernel (`rust/geometry/src/kernel/`); the repository guidelines allow no
+kernel selection. 2D booleans (`bool2d`) and offsets are exposed to wasm directly
 (`rust/wasm-bindings/src/api/bool2d.rs:208-241`, `union2d`, `difference2d`, `intersection2d`,
 `shapeOffsets`).
 
@@ -281,10 +280,6 @@ Yes, two ways:
 - **`packages/ids`**: IDS facets over the data store. Anything a parametric module lands in the store as
   properties/classes is checkable; parameter *constraints* (ranges, enums) could be expressed as IDS but
   IDS cannot check geometry-derived constraints.
-- **`packages/mcp`**: MCP tools over the same builders, e.g. `design-place.ts` ("Creation-only commands
-  over the same builders as the Model workspace", JSON-schema'd params for curtain wall, grid, grid
-  column). Layer-PR spec 06 has automated MCP clients author into draft layers. A parametric definition with a typed parameter schema is directly exposable as an MCP
-  tool schema.
 
 ---
 
@@ -364,7 +359,7 @@ Modules touched in every option: `@ifc-lite/ifcx` (carrier), the mesher (`@ifc-l
 - **What callers learn**: one call and one data shape; they never touch STEP or processors.
 - **Leverage**: whole Rust pipeline (CSG, openings, mapped items, styles, RTC, determinism pins), layer
   model (P-tier vs derived), canonical hashing that already ignores `ifclite::derived`, `remeshAfterCommit`,
-  `GeometryEditCard`/grip overlays, IDS on emitted properties, MCP tool schemas.
+  `GeometryEditCard`/grip overlays, IDS on emitted properties.
 - **Locality**: evaluation logic in one module; IFCX package gains one hook; mesher untouched.
 - **Risks**: STEP detour cost per evaluation (subgraph serialise + prepass) for interactive grip drags;
   IFC5 edit refusals (`mutation-wall-joins.ts:42` etc.) must be lifted or bypassed for IFCX models;
@@ -380,7 +375,7 @@ Modules touched in every option: `@ifc-lite/ifcx` (carrier), the mesher (`@ifc-l
 - **What callers learn**: a geometry recipe schema that is 1:1 with existing plans (`Extrusion`,
   `Revolved`, `SweptDisk`, `Block`, booleans).
 - **Leverage**: exact kernel, determinism contract, no STEP round trip, usable from CLI, server, Python
-  wheel and browser alike (Rust is source of truth per AGENTS.md).
+  wheel and browser alike (Rust is the source of truth per the repository guidelines).
 - **Locality**: good for geometry; parameter semantics still need a TS or Rust layer above.
 - **Risks**: widens deliberately `pub(crate)` surfaces in a perf-sensitive crate (perf verdict, parity and
   determinism re-pins per PR); the `retained-runtime` path is feature-gated and off by default; one more
@@ -401,11 +396,11 @@ Modules touched in every option: `@ifc-lite/ifcx` (carrier), the mesher (`@ifc-l
 
 Suggested order: A (declarative definition in IFCX + compile-to-IFC adapter), then C as authoring UI,
 then B only if interactive evaluation cost through the STEP detour is measured to be the bottleneck
-(per AGENTS.md: end-to-end worker-pool numbers, not microbenchmarks).
+(per the repository guidelines: end-to-end worker-pool numbers, not microbenchmarks).
 
 ---
 
-## Open questions for the maintainer
+## Open questions
 
 1. Should parametric definitions be authorable on IFC5/IFCX models in the viewer? Today the authoring
    slices refuse `IFC5` outright (`mutation-wall-joins.ts:42`, `mutation-hosted-fill.ts:56`,

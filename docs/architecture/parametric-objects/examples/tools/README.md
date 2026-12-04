@@ -86,7 +86,18 @@ of any type but `layerSet` and `profileSet` (pending; a lambda variable is pendi
 names), a `lookup` on a catalog or undeclared table, a `pow` exponent above 16, a
 document nested deeper than 600, and an `ifc` attribute outside a small per-class allowlist or a
 literal enumeration value that is not an enumeration name. The allowlist covers the example classes
-only. Lowering writes every enum member as an object and rejects one without an `id`. It rejects a
+only. It also rejects an input or op id outside the id grammar, a duplicate op id, a name declared
+twice in the shared namespace or one named `handedness`, `true` or `false`, a `repeat` index equal
+to a shared name or `handedness`, an input without a default that is not optional, a `use` or
+`element` without `id`, a `use` without exactly one of `ref` and `slot`, a keyless `repeat` whose
+body holds a `use` or `element`, a cycle among derived values or among op `of` references, an
+`ifc.type` that reads an instance-scoped input or a context, directly or through derived values, a
+lambda anywhere but as an argument of `map` or as a lambda's body (pending), a parenthesised lambda
+variable, an object key that is not NFC, an expression deeper than 256 nodes, expression text or a
+literal in an expression position of a document whose `form` is `canonical`, and, on an inline
+table or a package, two rows with one key tuple (rows with a `null` key cell take no part), a
+`lookup` of a column that is not a `lookup` column, a key list whose length differs from `keys`,
+and `nearest` or `range` without one numeric key column. Lowering writes every enum member as an object and rejects one without an `id`. It rejects a
 frame with a member other than `origin`, `axis`, `refDirection` and `rotate`, a `rotate` with a
 member other than `axis` and `angle`, and a mirror plane that is not exactly one of `x`, `y`, `z`.
 
@@ -105,11 +116,17 @@ returns beside the document. A document with no `language` gets no release check
 keeps the releases of derived record members in its own short table, `RECORD_SINCE`, and applies
 the same comparison.
 
-Lowering does not check: the `default` of a material, slot or later-release input; that an input
-without a default is optional; the member list and `role` of a table or package column, or that
-`rows` and `columns` are maps; that `ifc.type` reads no instance-scoped input or context; that a
+Lowering does not check: the `default` of a material, slot or later-release input; the member list and `role` of a table or package column, or that
+`rows` and `columns` are maps; that a
 derived value, check or interface output has `expr`, an anchor `point`, or a datum one of its
-defining pairs; a missing `language`; that a `use` op's `values` or a `properties` keyed exactly
+defining pairs; a missing `language`; that a document declares no later release than the loader
+implements (the tools implement 1.3); undeclared names, a `repeat` index read outside its `key`
+and `body` included; typing: dimensions, operand and argument types, unified `if` branches,
+boolean checks, `when`, `ui.enabled` and `ui.visible`, and the dimensions and lengths of frame and
+profile lists, in untaken branches too; cycles among datums and through `use` value bindings or
+across documents; the lookup rules on a table held in a package the definition pins; byte rules,
+which belong to intake before `lower()` sees a parsed value: duplicate member names (see
+`verify.mjs`), canonical bytes and the document digest; that a `use` op's `values` or a `properties` keyed exactly
 `op` and `args` is an id map, which it reads as an AST node and rejects. A flex case's `error`
 takes `range`, `step` or `evaluation` (an error reaching a port or property), stand-ins for the M0
 error codes. Its `geometry: "none"` holds after any of them and after a failed `error` check.
@@ -172,12 +189,9 @@ A malformed file gives failed checks and exit 1, not a crash.
 - Typing: dimensions, enum types and boolean conditions. The example evaluator carries no
   dimensions, so `length < angle`, `A.x == B.x` and `if(1, …)` pass. An integer result is
   range-checked only where literals and declared input and derived types show it is one.
-- Load rules beyond those listed above: the input and op id grammar (including NFC and
-  `true`/`false`), the shared namespace and its duplicates, op-id uniqueness, cycles, duplicate
-  lookup key tuples, the AST depth cap, the arity of builtins whose signature is pending, a keyless `repeat` that holds a `use` or `element`, a `use`
-  or `element` without `id`, a `lookup` of a column that is not a `lookup` column, `nearest` or
-  `range` on a non-numeric key, undeclared names, the geometry validity rules of the sketch's
-  Representations section.
+- Load rules beyond those listed above: the arity of builtins whose signature is pending,
+  undeclared names, typing, and the geometry validity rules listed after the sketch's
+  [Ops](../../spec-sketch.md#ops) table.
 - Enumeration membership of `ifc` values against the IFC schema.
 - Value rules on stored values: enum membership of value keys, that only optional inputs lack
   a default, and instance overrides of type-scoped inputs (composition lets the occurrence

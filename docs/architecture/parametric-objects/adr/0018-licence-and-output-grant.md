@@ -32,15 +32,16 @@ and the reference code also need licences before the text goes to buildingSMART.
 Chosen option: "SPDX licence per document, a recommended output grant tied to index
 listing".
 
-* Every definition and data package declares `licence`, an SPDX expression for the
-  document itself.
+* `licence` is an SPDX expression for the document itself. A data package must declare it; a
+  definition may ([Definition documents](../spec-sketch.md#definition-documents)).
 * `outputGrant` names a grant text. The string `"ifcx-param-output-1.0"` in the examples is
   illustrative until its terms are written and cleared. The proposed clause would let
   evaluated geometry and parameter values be embedded, modified and redistributed in
   project deliverables without attribution, provided as is. It would not cover commercial
   catalog columns such as article numbers, GTINs or texts.
-* The grant is not a condition of format conformance. A document without it is valid. A
-  future reference index could adopt a listing policy that lists a definition only if it
+* A data package lists `outputGrant` among its required members
+  ([Tables and data packages](../spec-sketch.md#tables-and-data-packages)). For a definition the
+  grant is not a condition of format conformance: a definition without it is valid. A future reference index could adopt a listing policy that lists a definition only if it
   and everything it reaches through `use`, slots and `lookup` carry the grant.
 * Declaring the grant is the publisher's statement that it holds the rights to give it.
   No v1.x release can check that. An index records the dependency pins and the publisher's rights
@@ -68,7 +69,7 @@ is unavailable remains required.
 * If the grant holds up in legal review, project teams could use granted output without
   per-object licence tracking, provided every grant in the dependency chain came from
   someone with the rights to give it.
-* A document without the grant still loads. Loading says nothing about permission to use
+* A definition without the grant still loads. Loading says nothing about permission to use
   the output.
 * Output from definitions without a grant may carry no grant, and readers have to check.
 * Anyone can copy the grant string; it is a declaration, not proof of rights.

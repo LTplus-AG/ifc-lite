@@ -121,7 +121,7 @@ there.
 | `uri` | `DefinitionURI` | `IfcLabel` | `IfcURIReference` |
 | `articleNumber`, `gtin`, `gln` | `ArticleNumber`, `GTIN`, `GLN` | `IfcIdentifier` | `IfcIdentifier` |
 | `status` | `Status`, the role value | `IfcLabel` | `IfcLabel` |
-| `successor` | `Successor`, the successor's row id | `IfcLabel` | `IfcLabel` |
+| `successor` | `Successor`, the successor as stored: a row id, or `<package id>#<row id>` | `IfcLabel` | `IfcLabel` |
 | `validFrom`, `validTo` | `ValidFrom`, `ValidTo` | `IfcDate` | `IfcDate` |
 | `text`, `disclaimer` | `CatalogText`, `Disclaimer` | localised text, below | same |
 | `package`, `digest` | not exported: together they are the package pin | n/a | n/a |
@@ -152,7 +152,7 @@ sorted, `DefinedValues` the texts as `IfcText` (draft).
 |---|---|---|
 | Entity | `IfcDistributionPort` nested by `IfcRelNests`, `RelatedObjects` ordered by port id; `Name` the port id; `PredefinedType` `domain`, `FlowDirection` `flow`, `SystemType` `system` or `$` | settled for the attributes ([sketch](spec-sketch.md#ports)); order and `$` draft |
 | Source | the derived record's evaluated ports, object frame, SI | settled |
-| On the type | when every occurrence of the type has the same evaluated ports and none is mirrored; `PlacementRelTo` `$`, frame in the object frame (the map origin) | settled for the condition ([sketch](spec-sketch.md#ifcx-carrier)); the rest draft |
+| On the type | when every occurrence of the type has the same evaluated ports and none is mirrored; `PlacementRelTo` `$`, frame in the object frame (the map origin) | settled for the same-ports condition ([sketch](spec-sketch.md#ifcx-carrier)); the mirrored exclusion and the rest draft |
 | On each instance | always, so instances can be connected; `PlacementRelTo` the instance placement | draft |
 | Type ports to instance ports | linking them (for example through `IfcRelDefinesByObject`): open, not specified | draft |
 | Placement | `Location` frame `origin`, `Axis` frame `axis`, `RefDirection` frame `refDirection`; z negated on a mirrored occurrence | draft |

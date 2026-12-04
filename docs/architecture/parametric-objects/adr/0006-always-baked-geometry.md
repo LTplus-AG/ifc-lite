@@ -28,9 +28,9 @@ NISTIR 7433; USD procedurals without baked fallbacks show nothing
 Chosen option: "always baked": every successfully evaluated instance stores its geometry. Each baked
 representation is a child node of the occurrence, marked `ifclite::param::baked: {outputDigest}`.
 The occurrence carries an `ifclite::param::derived` record with `inputsHash`, `sourceHash`, a
-per-representation `outputDigest` map, `dependencies`, evaluator id, language version, resolved
-context, ports and a `tolerance` whose meaning is open ([Annex
-C](../spec-sketch.md#annex-c-open-items)). Preimages are in the [spec
+per-representation `outputDigest` map, `dependencies`, evaluator id, language version and a
+`tolerance` whose meaning is open ([Annex C](../spec-sketch.md#annex-c-open-items)); resolved
+context and ports only when the [role table](../spec-sketch.md#ifcx-carrier) requires them. Preimages are in the [spec
 sketch](../spec-sketch.md#hashes); all are SHA-256 over RFC 8785, written `sha256-<hex>`.
 
 * **Output digest.** Computed over the baked node's own attributes in layer-composed form,
@@ -45,7 +45,8 @@ sketch](../spec-sketch.md#hashes); all are SHA-256 over RFC 8785, written `sha25
   only when the definition's Body representation yields geometry; output made only of
   child elements is allowed. When the effective profile includes `Clearance`, each declared
   envelope is baked as `Clearance.<id>`, invisible, with kind `installation`, `operation`,
-  `maintenance` or `functional` (to be aligned with the ISO 16757 space types in M0);
+  `maintenance` or `functional`, mapped to the ISO 16757-2 space types in the
+  [proposal](../proposal.md#iso-16757-and-vdi-3805) (M0 confirms the mapping);
   otherwise no envelope is baked. A failed first evaluation stores no body and a diagnostic.
 * **Dependencies.** The stamp lists the document digests of the definition, of every data
   package it read and of each nested definition by use-site address. A reader without an

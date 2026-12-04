@@ -54,9 +54,8 @@ Diagnostics go to the load diagnostics and the property panel.
 
 Performance rules:
 
-* `rust/param` joins the perf-sensitive paths in the [repository
-  guidelines](https://github.com/LTplus-AG/ifc-lite/blob/main/AGENTS.md). That line lands with PR
-  m0a, which creates the crate.
+* `rust/param` joins the repository's list of perf-sensitive paths. That line lands with PR m0a,
+  which creates the crate.
 * Baked nodes with identical payloads are one node, since its path comes from `outputDigest`
   ([0006](../0006-always-baked-geometry.md)). Uploading it once as GPU instances needs
   IFCX instancing in ingest (M1c).
@@ -65,7 +64,7 @@ Performance rules:
   an evaluator.
 * Occurrence work (resolving values and context, hashing) and shared meshing are budgeted
   separately.
-* No number is a commitment yet. M0.5 will measure end to end, base against branch, with
+* No number is a commitment yet. M0.5 will measure end to end, before and after each change, with
   a new IFCX load probe, and targets will be set from those measurements.
 
 ### Consequences

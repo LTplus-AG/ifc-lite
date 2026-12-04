@@ -141,6 +141,7 @@ class Parser {
       // `=>` is right-associative and its left side is one variable.
       const op = this.pop();
       if (op === '=>' && !isName(n)) throw new Error('a lambda variable must be a name');
+      if (op === '=>' && paren) throw new Error('a lambda variable is one name, not a parenthesised one');
       const rhs = this.expr(op === '=>' ? p : p + 1);
       n = op === '=>' ? ast('lambda', n.args[0], rhs) : ast(op, n, rhs);
     }
@@ -242,6 +243,7 @@ function closed(x, members, where) {
   return x;
 }
 // JSON nesting depth, measured without recursion so a hostile document cannot overflow the stack.
+// The same walk rejects an object key that is not NFC or holds a lone surrogate.
 function jsonDepth(x) {
   let max = 0; const stack = [[x, 1]];
   while (stack.length) {
@@ -249,10 +251,34 @@ function jsonDepth(x) {
     if (v === null || typeof v !== 'object') continue;
     if (d > max) max = d;
     if (max > DOCUMENT_DEPTH) return max;
-    for (const c of Object.values(v)) stack.push([c, d + 1]);
+    for (const [k, c] of Object.entries(v)) {
+      if (!Array.isArray(v) && (!k.isWellFormed() || k !== k.normalize('NFC'))) throw new Error(`key ${JSON.stringify(k)} is not NFC`);
+      stack.push([c, d + 1]);
+    }
   }
   return max;
 }
+// AST depth: the nodes on the longest root-to-leaf path, a lit's arguments adding none.
+const AST_DEPTH = 256;
+const astDepth = (n) => (n.op === 'lit' ? 1 : 1 + Math.max(0, ...n.args.filter((a) => typeof a !== 'string').map(astDepth)));
+// Whether a value holds an op of one of these names at any depth.
+const holdsOp = (x, names) => isPlainObject(x) && names.includes(x.op) || (x !== null && typeof x === 'object' && Object.values(x).some((v) => holdsOp(v, names)));
+// Throws on a cycle in a graph of name -> names it reads.
+function acyclic(graph, what) {
+  const state = {};
+  const visit = (n) => {
+    if (state[n] === 1) throw new Error(`${what} cycle through ${n}`);
+    if (state[n] === 2 || !Object.hasOwn(graph, n)) return;
+    state[n] = 1; for (const m of graph[n]) visit(m); state[n] = 2;
+  };
+  Object.keys(graph).forEach(visit);
+}
+// The names an expression reads: the first argument of every ref.
+const refsOf = (x, out = new Set()) => {
+  if (isAstNode(x)) { if (x.op === 'ref') out.add(x.args[0]); else if (x.op !== 'lit') x.args.forEach((a) => refsOf(a, out)); }
+  else if (x !== null && typeof x === 'object') Object.values(x).forEach((v) => refsOf(v, out));
+  return out;
+};
 const ID_GRAMMAR = /^[a-z][A-Za-z0-9]*$/;
 const DOC_ID = /^[a-z0-9-]+(\.[a-z0-9-]+)+(\/[a-z0-9][a-z0-9-]*)+$/;
 const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-((0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(\.(0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(\+[0-9a-zA-Z-]+(\.[0-9a-zA-Z-]+)*)?$/;
@@ -455,7 +481,14 @@ function loadChecks(d) {
       if (!ID_GRAMMAR.test(m.id)) throw new Error(`enum member id ${JSON.stringify(m.id)} of ${name} does not match the id grammar`);
     }
   }
+  // The shared namespace: one name, one declaration; `handedness` is reserved, `true` and `false` are literals.
+  const shared = ['inputs', 'derived', 'tables', 'enums', 'datums', 'context'].flatMap((m) => (isPlainObject(d[m]) ? Object.keys(d[m]) : []));
+  for (const [i, n] of shared.entries()) {
+    if (shared.indexOf(n) !== i || ['handedness', 'true', 'false'].includes(n)) throw new Error(`${n} is declared twice or reserved in the shared namespace`);
+  }
   for (const [id, inp] of Object.entries(d.inputs || {})) {
+    if (!ID_GRAMMAR.test(id)) throw new Error(`input id ${JSON.stringify(id)} does not match the id grammar`);
+    if (!Object.hasOwn(inp, 'default') && inp.optional !== true) throw new Error(`inputs.${id} has no default and is not optional`);
     closed(inp, INPUT_MEMBERS, `inputs.${id}`);
     const t = inp.type;
     const known = typeof t === 'string' ? !t.startsWith('{') && Object.hasOwn(SINCE.inputType, t)
@@ -505,6 +538,13 @@ function loadChecks(d) {
   for (const [where, cols] of columns) for (const [id, c] of Object.entries(cols || {})) {
     if (Object.hasOwn(c, 'type') || c.role === 'lookup' || c.role === 'property') valueType(c.type, `${where}.${id}`);
   }
+  // Lookup key tuples are unique; a row with a null key cell takes no part.
+  for (const [where, t] of [['document', d], ...Object.entries(d.tables || {})]) {
+    if (!Array.isArray(t?.keys) || !isPlainObject(t.rows)) continue;
+    const cell = (v) => (isTypedLiteral(v) && 'q' in v ? si(v) : v ?? null);
+    const tuples = Object.values(t.rows).map((r) => t.keys.map((k) => cell(own(r, k)))).filter((k) => !k.includes(null)).map(jcs);
+    if (new Set(tuples).size !== tuples.length) throw new Error(`${where}: two rows have one key tuple`);
+  }
   for (const [id, c] of Object.entries(d.checks || {})) closed(c, ['expr', 'severity', 'message', ...TEXT_MEMBERS], `checks.${id}`);
   for (const [id, p] of Object.entries(d.interface?.ports || {})) {
     closed(p, PORT_MEMBERS, `interface.ports.${id}`);
@@ -533,24 +573,58 @@ function loadChecks(d) {
     ...Object.keys(d.derived || {}), ...Object.keys(d.tables || {}), ...Object.keys(enums), ...Object.keys(d.datums || {}), 'handedness']);
   // `fieldless` holds the names in scope that cannot take a field: a repeat index joins it in its
   // repeat's key and body, and a lambda variable, which shadows any name, leaves it in its body.
-  const visitAst = (n, fieldless) => {
+  // A lambda is allowed only as a direct argument of `map`; one as a lambda's body is pending and loads.
+  const visitAst = (n, fieldless, parent) => {
     if (n.op === 'ref' && n.args.length > 1 && fieldless.has(n.args[0])) throw new Error(`${n.args[0]} has no field ${n.args[1]}; only a context has fields`);
+    if (n.op === 'lambda' && parent !== 'map' && parent !== 'lambda') throw new Error('a lambda is allowed only as an argument of map');
     if (n.op === 'lookup') {
       const t = own(d.tables, n.args[0].args[0]);
       if (!t || t.catalog) throw new Error(`lookup on ${n.args[0].args[0]}, which is not a lookup table`);
+      // On an inline table: a lookup column, one key per key column, and one numeric key column for nearest and range.
+      const col = (c) => own(t.columns, c);
+      const numeric = (c) => !!VALUE_TYPES[col(c)?.type]?.dim || col(c)?.type === 'integer';
+      if (t.columns && col(n.args[2].args[0])?.role !== 'lookup') throw new Error(`lookup reads ${n.args[2].args[0]}, which is not a lookup column`);
+      if (Array.isArray(t.keys) && n.args[1].args.length !== t.keys.length) throw new Error('lookup takes one key value per key column');
+      if (t.columns && n.args[3].args[0] !== 'exact' && !(t.keys?.length === 1 && numeric(t.keys[0]))) throw new Error('nearest and range need one numeric key column');
     }
     const inner = n.op === 'lambda' ? new Set([...fieldless].filter((x) => x !== n.args[0])) : fieldless;
-    if (n.op !== 'lit') for (const a of n.args) if (typeof a !== 'string') visitAst(a, inner);
+    if (n.op !== 'lit') for (const a of n.args) if (typeof a !== 'string') visitAst(a, inner, n.op);
   };
+  const opIds = new Set(); const opOf = {};
   const walk = (x, fieldless) => {
-    if (isAstNode(x)) return visitAst(x, fieldless);
+    if (isAstNode(x)) {
+      if (astDepth(x) > AST_DEPTH) throw new Error(`an expression deeper than ${AST_DEPTH} nodes`);
+      return visitAst(x, fieldless);
+    }
     if (Array.isArray(x)) return x.forEach((v) => walk(v, fieldless));
     if (!isPlainObject(x)) return;
+    if (typeof x.op === 'string' && Object.hasOwn(OPS, x.op)) {
+      if ((x.op === 'use' || x.op === 'element') && typeof x.id !== 'string') throw new Error(`a ${x.op} op needs an id`);
+      if (x.op === 'use' && Object.hasOwn(x, 'ref') === Object.hasOwn(x, 'slot')) throw new Error(`use ${x.id} takes exactly one of ref and slot`);
+      if (x.op === 'repeat' && !Object.hasOwn(x, 'key') && holdsOp(x.body, ['use', 'element'])) throw new Error('a repeat whose body holds a use or element needs a key');
+      if (x.op === 'repeat' && (names.has(x.index) || shared.includes(x.index))) throw new Error(`repeat index ${x.index} is a name of the shared namespace`);
+      if (Object.hasOwn(x, 'id')) {
+        if (!ID_GRAMMAR.test(x.id) || opIds.has(x.id)) throw new Error(`op id ${JSON.stringify(x.id)} is outside the id grammar or not unique`);
+        opIds.add(x.id); if (Array.isArray(x.of)) opOf[x.id] = x.of;
+      }
+    }
     if (x.op === 'element' && x.ifc) checkIfc(x.ifc, 'occurrence', x.class, `element ${x.id} ifc`);
     const inner = x.op === 'repeat' && typeof x.index === 'string' ? new Set([...fieldless, x.index]) : fieldless;
     for (const [k, v] of Object.entries(x)) walk(v, k === 'key' || k === 'body' ? inner : fieldless);
   };
   for (const [k, v] of Object.entries(d)) if (WALKED.includes(k)) walk(v, names);
+  // No cycle among derived values or among op references.
+  acyclic(Object.fromEntries(Object.entries(d.derived || {}).map(([id, e]) => [id, [...refsOf(e?.expr)]])), 'derived');
+  acyclic(opOf, 'op');
+  // `ifc.type` reads no instance-scoped input and no context, directly or through derived values.
+  const reads = new Set(); const pendingReads = [...refsOf(d.ifc?.type)];
+  while (pendingReads.length) {
+    const n = pendingReads.pop(); if (reads.has(n)) continue; reads.add(n);
+    if (Object.hasOwn(d.derived || {}, n)) pendingReads.push(...refsOf(d.derived[n]?.expr));
+  }
+  for (const n of reads) {
+    if (n === 'handedness' || Object.hasOwn(d.context || {}, n) || own(d.inputs, n)?.scope === 'instance') throw new Error(`ifc.type reads ${n}, which is instance-scoped or a context`);
+  }
   return releaseCheck(d);
 }
 export function lower(doc) {
@@ -574,8 +648,10 @@ export function lower(doc) {
       if (x.op === 'lit') return x.args.length === 1 && isTypedLiteral(x.args[0]) && 'q' in x.args[0] ? litQuantity(x.args[0]) : nfcDeep(x);
       return { op: x.op, args: x.args.map((a) => (typeof a === 'string' ? a : expr(a, where))) };
     }
-    if (Array.isArray(x)) return ast('list', ...x.map((v) => expr(v, where)));
     if (isMap(x)) throw new Error(`an object in an expression position: ${where}`);
+    // A canonical document holds only AST nodes in expression positions.
+    if (doc.form === 'canonical') throw new Error(`expression text or a literal in an expression position of a canonical document: ${where}`);
+    if (Array.isArray(x)) return ast('list', ...x.map((v) => expr(v, where)));
     return scalar(x);
   };
   const shaped = (x, shape, where) => {

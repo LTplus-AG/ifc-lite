@@ -1,7 +1,9 @@
 # 05: IFC5/IFCX and past parametric attempts in IFC/openBIM
 
+Key names and rules proposed in this report are superseded by the [spec sketch](../spec-sketch.md).
+
 Research input for an open parametric-object standard built into ifc-lite and aligned with IFCX.
-Date of research: 2026-12-03. Sources were read through `gh` (read-only) and the web.
+Date of research: 2026-12-03. Sources were read on GitHub and the web.
 Claims I could not check against a primary source are marked **(unverified)**.
 
 ---
@@ -24,7 +26,7 @@ Claims I could not check against a primary source are marked **(unverified)**.
   IFCX files whose `data` is empty and whose `schemas` block carries the definitions.
 - Reference implementation (MIT viewer + TS core): `src/ifcx-core/composition/compose.ts`,
   `layers/layer-stack.ts`, `schema/schema-validation.ts`.
-- Two forward branches are open and unmerged:
+- Two forward proposals are open and unmerged:
   - **PR #105 "Post alpha"** (tomvandig, open since 2026-02-19): JSON Schema components, split
     attribute tables (NDJSON/Parquet) in a zip, explicit opinions, OpenAPI + SDKs, delta API.
   - **PR #93 "[WIP] Procedural window frame"** (aothms): the first procedural geometry sketch.
@@ -113,7 +115,7 @@ Details that matter for a parametric standard:
 
 ### 1.4 Post-alpha shape (PR #105, not merged)
 
-`schema/ifcx-index-file.tsp` on branch `post-alpha`:
+`schema/ifcx-index-file.tsp` in PR #105:
 
 ```ts
 enum OpinionType { PASS_THROUGH, DELETE, VALUE }
@@ -202,12 +204,12 @@ My own list of the IFCX use cases a parametric standard touches:
 
 ---
 
-## 2. What Louis has advocated (keep the plan consistent with this)
+## 2. My earlier public proposals
 
 Public:
 
 - **IFC5-development PR #130** "Minimal Tier-M geometry: a JSON triangle mesh + tier-selective
-  loading" (open and unmerged, opened 2026-07-02; the author's own proposal). `DisplayMesh` = `points` + `faceVertexIndices` (triangles only),
+  loading" (open and unmerged, opened 2026-07-02; my own proposal). `DisplayMesh` = `points` + `faceVertexIndices` (triangles only),
   optional `normals`/`uvs`, plus provenance `derivedFrom`, `sourceHash`, `faceGroups`. A
   `TierResolver` that "by construction a resolver asked only for Tier M never reads another
   tier's table". Explicitly maps to both USD and glTF to avoid "a normative dependency on
@@ -245,11 +247,10 @@ A public prototype carries the same design:
   - The design doc cites "the bSI Technical Roadmap (p.14)" for the three geometry levels. I
     could not locate that page publicly **(unverified)**.
 
-Other public repos of his that touch this: `louistrue/ifc5cad` (browser CAD authoring IFCX with
-OpenCascade WASM), `louistrue/ifcx-mcp` (MCP authoring server for IFCX), `LTplus-AG/ifc-lite`
-itself (IFCX composition, tombstones, opinion retention in `packages/ifcx/src/`).
+`LTplus-AG/ifc-lite` itself also touches this (IFCX composition, tombstones, opinion retention in
+`packages/ifcx/src/`).
 
-**Consistency summary.** Louis's stated line: tiers, not either/or; display mesh always
+**Consistency summary.** My stated line: tiers, not either/or; display mesh always
 present or derivable; procedural is the authoring source of truth; caches carry `sourceHash`;
 parametric features are optional layers that degrade to inert data; reuse PR #93 vocabulary;
 no USD runtime dependency; no exact-CAD maths in IFCX. A parametric-object standard is the
@@ -287,7 +288,7 @@ rules connecting the numbers. Inventory, with what each teaches.
   the receiver.
 
 All of this is evaluated geometry *inputs*, not parameters. Nothing says "Depth = storey height
-− 0.2". That is exactly the Tier P level in Louis's design.
+− 0.2". That is exactly the Tier P level in my tiers design.
 
 ### 3.2 Type/occurrence and mapped geometry
 
@@ -504,8 +505,8 @@ as named child volumes. ISO 16757 (VDI 3805 lineage) took the opposite route: it
 CSG-from-primitives parametric geometry for building-services catalogues, because "Building
 services products can have millions of variant dimensions. To avoid the exchange of millions of
 geometries, a parametric model is introduced." (ISO 16757-2 abstract, https://www.iso.org/standard/62080.html).
-It is a closer precedent for "parametric geometry as data" than anything in IFC, and worth its
-own look by another researcher. (The quoted abstract could not be re-fetched for this edition;
+It is a closer precedent for "parametric geometry as data" than anything in IFC, compared in its own
+report, [research 08](08-iso-16757-vdi-3805.md). (The quoted abstract could not be re-fetched for this edition;
 treat the wording as unverified.)
 
 ---
@@ -553,7 +554,7 @@ attributes, tools that don't know it ignore it. Concretely (alpha form):
   schema must be published at a resolvable import URI, or the file fails to load in the bSI
   viewer.
 - The cache-alongside pattern is already precedent in IFCX (alignment segments + basiscurves)
-  and in Louis's tiers (`derivedFrom`, `sourceHash`, "highest level present wins").
+  and in my tiers prototype (`derivedFrom`, `sourceHash`, "highest level present wins").
 - Post-alpha, the definition and values become their own attribute tables, so mesh-only
   consumers never read them (PR #130's tier-selective loading).
 
@@ -568,7 +569,7 @@ attributes, tools that don't know it ignore it. Concretely (alpha form):
 | Override of a sub-part of one instance | Opinion at `instance/Frame` path | IFCX-native; IFC cannot do this. |
 | Another party changes a parameter | A later layer with an opinion on the same path/key | Provenance per layer; ifc-lite already retains per-layer opinions (`packages/ifcx/src/opinions.ts`). |
 | Reset to type value | `null` (alpha, ifc-lite) / `DELETE` opinion (post-alpha) on the instance key | Reference code does not delete attributes on `null` yet (#132). |
-| Variants / options | Separate layers or future IFCX option sets | Options are unsolved in IFCX; don't invent option semantics inside the parametric standard. |
+| Variants / options | Separate layers or future IFCX option sets | Options are unsolved in IFCX; the parametric standard should not invent option semantics. |
 
 The hard problem is the **derived cache under inheritance**. If the type carries an evaluated
 `Body` mesh and an instance overrides `Width`, composition still hands the instance the type's
@@ -578,7 +579,7 @@ The hard problem is the **derived cache under inheritance**. If the type carries
    by whichever tool changed the parameter. Simple, matches #54's "closest wins" behaviour.
 2. `sourceHash` on the cache = hash of (definition id + resolved parameter values). A consumer
    that can evaluate checks it and re-derives; one that can't draws the stale mesh and may flag
-   it. This is Louis's `sourceHash` generalised from "source record" to "resolved inputs".
+   it. This is the tiers prototype's `sourceHash` generalised from "source record" to "resolved inputs".
 3. Parameters only at type level (IFC's model); instances only place. Loses the main benefit.
 
 Option 1 + 2 together is the only one that keeps dumb viewers correct. It implies a rule:
@@ -598,26 +599,27 @@ standard must say what a viewer does then.
   FAQ). `quantityKind` exists (`Length`, `Area`, …). Examples use metres. A parametric standard
   must state SI base units per quantity kind and not wait.
 - **Path syntax.** Alpha pattern `</[A-Za-z0-9_/.:]+>`; post-alpha requires a leading UUID
-  segment. Louis's tiers use `"<../Edge_3>"` relative references; the reference code does not
+  segment. My tiers prototype uses `"<../Edge_3>"` relative references; the reference code does not
   resolve relative refs during composition. Parameter bindings that point at paths need to pick
   one syntax and say when it is resolved (pre- or post-composition).
 - **Identity of generated parts.** Paths are identity for occurrences; re-parenting may
   change identity (my reading; identity rules are not settled publicly). Generated children (e.g. `Mullion_3` from a count parameter) need
-  deterministic names so other layers can attach data and survive regeneration. Louis's tiers
-  already say derived names are "not guaranteed stable across kernels"; the same caveat applies
+  deterministic names so other layers can attach data and survive regeneration. My tiers
+  prototype already says derived names are "not guaranteed stable across kernels"; the same caveat applies
   to generated sub-objects when parameter changes alter the count.
-- **Composition order is still moving** (PRs #145, #148, #152, #153). Do not depend on import
-  order for parameter resolution.
-- **USD naming in geometry keys is contested**: it pulls USD terminology into IFCX. Reference Tier M through whatever key the standard settles on; don't bake
-  `usd::` into the parametric schema.
+- **Composition order is still moving** (PRs #145, #148, #152, #153). Parameter resolution
+  should not depend on import order.
+- **USD naming in geometry keys is contested**: it pulls USD terminology into IFCX. A parametric
+  schema is safer referencing Tier M through whatever key the standard settles on than building
+  `usd::` into itself.
 
 ---
 
 ## Keep
 
-- **Explicit-first, parametric-as-supplement.** aothms (#5, PR #93), PR #130 and Louis's tiers
-  all agree: explicit display geometry is always present or derivable;
-  parametric intent is an optional, ignorable layer.
+- **Explicit-first, parametric-as-supplement.** aothms (#5, PR #93), PR #130 and my tiers
+  prototype all agree: explicit display geometry is always present or derivable; parametric intent
+  is an optional, ignorable layer.
 - **One namespace, one import URI, `integrity` hash.** The third-party namespace case. Definitions are
   versioned documents referenced by URI + hash, like ifcx.dev schemas.
 - **Each parameter value as its own attribute key**, so instance overrides compose with the
@@ -625,7 +627,7 @@ standard must say what a viewer does then.
 - **`inherits` for type → instance, path opinions for sub-part overrides, layers for
   multi-party edits.** No new composition machinery.
 - **Cache provenance on derived geometry**: `derivedFrom`, definition id+version, evaluator id,
-  `tolerance`, `sourceHash` over canonical (RFC 8785) resolved inputs. From Louis's PR #130 and
+  `tolerance`, `sourceHash` over canonical (RFC 8785) resolved inputs. From my PR #130 and
   tiers doc.
 - **Generate Tier P, not meshes.** A parametric definition's output should be procedural
   records from which Tier M is derived: profiles from PR #93, and solids such as
@@ -658,17 +660,17 @@ standard must say what a viewer does then.
 - **Defining exact-CAD maths or a USD runtime dependency.** PR #130 avoids a normative
   dependency on OpenUSD's licensing/standardisation status (ISO referenceability).
 - **Depending on unsettled IFCX details**: `null` vs `DELETE`, import order, path regex, USD key
-  names. Wrap them behind one small adapter in ifc-lite.
+  names. One small adapter in ifc-lite can hold them.
 - **Inventing option/variant semantics.** That belongs to IFCX options work.
 - **"Parametric by convention" without a check** (layer-set usage vs body). If the cache can
-  disagree with the definition, ship the check.
+  disagree with the definition, the check has to ship with it.
 
-## Open questions for the standard's author
+## Open questions
 
 1. **Where does evaluation live?** A declarative operator vocabulary (PR #93-style ops plus
    arithmetic), a sandboxed expression language, or a WASM/JS module referenced by hash? The
    first is safest and most portable; the last is most expressive and needs a security model
-   (Louis filed #125 on viewer XSS; executable definitions are a bigger surface).
+   (I filed #125 on viewer XSS; executable definitions are a bigger surface).
 2. **Is the evaluator normative?** If two evaluators disagree on a derived mesh within tolerance,
    which wins? Is the `sourceHash` over inputs enough, or does the standard need conformance
    fixtures (input → expected Tier P record)?
@@ -684,12 +686,13 @@ standard must say what a viewer does then.
 7. **ETIM MC alignment.** Adopt the MC frame/origin/port/space model as the default, or as a
    profile? Publish reference definitions for high-volume MCs to show ETIM data rendering?
 8. **Relationship to the geometry tiers and PR #130.** Present this as "Tier P+ (object
-   parameters)" on top of Louis's tiers, or as a separate namespace? Framing it as an optional
+   parameters)" on top of my tiers, or as a separate namespace? Framing it as an optional
    domain extension avoids blocking core geometry.
 9. **Units.** Fix SI per `quantityKind` in the standard now, or wait for IFCX units?
 10. **Constraints vs checks.** Should range/enum/relational constraints (IfcMetric-like) be
     validation only (IDS territory per aothms in #44), or also clamp/drive evaluation?
 11. **Where do definitions get published?** ifcx.dev-style namespace (`@ifc-lite.org/…`), bSDD,
     or manufacturer endpoints? Who governs versions?
-12. **The roadmap citation.** Louis's tiers doc cites "bSI Technical Roadmap (p.14)" for the
-    three levels. Confirm the page and wording before using it as an argument in bSI fora.
+12. **The roadmap citation.** My tiers doc cites "bSI Technical Roadmap (p.14)" for the
+    three levels. The page and wording are not confirmed, so the citation is not yet usable as an
+    argument in bSI fora.

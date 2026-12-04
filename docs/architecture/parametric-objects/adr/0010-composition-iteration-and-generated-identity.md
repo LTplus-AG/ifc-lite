@@ -37,7 +37,7 @@ Chosen option: "`use`, `element` and keyed `repeat`". Detail is in the spec sket
   or `slot` (a slot input's name). It binds nested inputs with expressions in the parent's
   scope (`values`), places the result with `at`, and passes context only when listed.
 * A **slot input** declares an IFC class and the inputs and ports a candidate must have. Its value
-  is `{definition, digest, values}`, stored as `ifclite::param::slot::<definitionKey>::<inputId>`. A
+  is `{definition, digest, values?}`, stored as `ifclite::param::slot::<definitionKey>::<inputId>`. A
   candidate that lacks one of those inputs with that type, or one of those ports, is a validation
   error. Precedence, highest first: the `use` op's `values`, the slot value's `values`, the nested
   defaults; a slot value setting an input the `use` binds is a validation error.
@@ -53,8 +53,8 @@ Chosen option: "`use`, `element` and keyed `repeat`". Detail is in the spec sket
   expression. `key` is required when the body contains a `use` or an `element`, shared or not, so
   every expansion has its own use-site address; a keyless repeat holds plain geometry only. A
   `count` that is not typed integer is a load error; `count` outside `0..max`, and two iterations
-  with the same key, are evaluation errors. `range(n, max)` and `map(list, x => expr, max)` (v1.2,
-  since `map` needs a lambda) are the expression-level counterparts. Every expansion counts against
+  with the same key, are evaluation errors. `range` and `map` (v1.2; signatures pending,
+  [Annex C](../spec-sketch.md#annex-c-open-items) item 37) are the expression-level counterparts. Every expansion counts against
   the [resource limits](0017-resource-limits.md).
 * **Identity.** A generated child's path is UUIDv5(identity namespace, `<parent path>` then,
   for each enclosing non-shared `use` and the op itself, `/<op id>` plus `/<key>` per
@@ -67,7 +67,8 @@ Chosen option: "`use`, `element` and keyed `repeat`". Detail is in the spec sket
   address, repeat keys included, names the use site in `sourceHash` and in the stamp's
   `dependencies`.
 * Nested **evaluation digests** enter the parent's `sourceHash` by use site, not
-  deduplicated. A repin that changes only metadata (labels, licence, flex cases) leaves the
+  deduplicated. A repin that changes only metadata the evaluation digest leaves out (licence
+  fields, flex cases, top-level and input labels; [Hashes](../spec-sketch.md#hashes)) leaves the
   evaluation digest and so `sourceHash` unchanged. Cycles between definitions are a load
   error. A trust policy pins slot candidates and their dependencies by digest
   ([0011](0011-versioning-distribution-and-resolution.md)).

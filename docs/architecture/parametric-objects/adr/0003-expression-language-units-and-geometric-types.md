@@ -80,10 +80,10 @@ length. `derived` expressions form a DAG; cycles are a load error.
   a load error.
   `pow` takes an integer literal exponent within a load limit, with a fixed multiplication order;
   `format` has a pinned pattern grammar and rounds half to even.
-* **Frames** (v1.0 for `at` and `mirror`). `at` is a rigid frame: `origin` (three lengths), `axis`
+* **Frames** (v1.0 for `at` and `mirror`). `at` is a rigid frame: `origin` (three lengths; two for a 2D op, v1.1), `axis`
   (local z) and `refDirection` (local x), each three dimensionless numbers, or (v1.3, the stair
   draft's pitch frame) `origin` plus `rotate`. A zero-length `axis` or `refDirection`, or the two
-  not orthogonal, is an evaluation error ([representations](../spec-sketch.md#representations)).
+  not orthogonal, is an evaluation error ([ops](../spec-sketch.md#ops)).
   `mirror` is an op; its output keeps outward normals and placements keep determinant +1. Mirroring
   a `use` passes the reserved context `handedness: mirrored`.
 * **Cost.** The static cost bound and runtime counters are in

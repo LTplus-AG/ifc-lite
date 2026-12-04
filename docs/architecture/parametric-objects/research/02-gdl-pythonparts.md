@@ -1,10 +1,12 @@
 # 02: Archicad GDL, PARAM-O, and Allplan PythonParts
 
+Key names and rules proposed in this report are superseded by the [spec sketch](../spec-sketch.md).
+
 Research input for an open standard for parametric objects on IFCX in ifc-lite.
 
 **Naming note.** "Archicad PythonParts" does not exist. PythonParts belong to **Allplan** (Nemetschek group). Archicad (Graphisoft, also Nemetschek group) uses **GDL**, with **PARAM-O** as its visual front end. Archicad does have a Python API for automation, but it does not define library objects. Both systems are covered here because they are the two script-first parametric object systems in the same corporate family, and they made opposite choices on almost every axis that matters to a standard.
 
-Confidence markers: claims with an inline URL were read on that page during this research. Claims marked *(unverified)* come from general knowledge and were not confirmed against a source in this session.
+Confidence markers: claims with an inline URL were read on that page during this research. Claims marked *(unverified)* come from general knowledge and were not confirmed against a source during this research.
 
 ---
 
@@ -90,7 +92,7 @@ Containers: `.gsm` is one binary part; `.lcf` is a library container (archive) *
 
 ### 1.8 Model View Options and context
 
-Objects read view-dependent settings (Model View Options, MVO) through `LIBRARYGLOBAL`, and library authors can ship their own MVO objects whose UI shows up as a panel in the MVO dialog and whose values differ per saved view ([Model View Options in general](https://gdl.graphisoft.com/tips-and-tricks/model-view-options-in-general/); [custom MVO](https://gdl.graphisoft.com/?p=4572)). Scripts also call `REQUEST(...)` and read `GLOB_*` globals for story, scale, view type, and more *(REQUEST catalogue not read in this session)*.
+Objects read view-dependent settings (Model View Options, MVO) through `LIBRARYGLOBAL`, and library authors can ship their own MVO objects whose UI shows up as a panel in the MVO dialog and whose values differ per saved view ([Model View Options in general](https://gdl.graphisoft.com/tips-and-tricks/model-view-options-in-general/); [custom MVO](https://gdl.graphisoft.com/?p=4572)). Scripts also call `REQUEST(...)` and read `GLOB_*` globals for story, scale, view type, and more *(REQUEST catalogue not read during this research)*.
 
 This is powerful (one object draws a reflected ceiling plan symbol or an electrical symbol depending on the view) and it is also why GDL output is **not a pure function of the stored parameters**. The same instance draws differently by view, scale, story, and project settings.
 

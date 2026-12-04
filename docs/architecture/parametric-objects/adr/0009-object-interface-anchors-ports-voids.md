@@ -34,8 +34,9 @@ Chosen option: "a declared interface". A definition's `interface` declares:
   ports in SI, so readers connect objects without an evaluator.
 * **envelopes**: boxes of kind `installation`, `operation`, `maintenance` or `functional`,
   baked as invisible `Clearance.<id>` children when the bake profile includes `Clearance`,
-  and exported where the target schema has that identifier. M0 aligns the kinds with the
-  ISO 16757 space types.
+  and exported where the target schema has that identifier. The kinds are mapped to the
+  ISO 16757-2 space types in the [proposal](../proposal.md#iso-16757-and-vdi-3805); M0
+  confirms the mapping ([Envelopes](../spec-sketch.md#envelopes)).
 * **outputs** (v1.1): named values published for dependents, such as a wall's `thickness`.
 * **voids** (v1.1): geometry the host loses, baked as the `Void` child.
 
@@ -46,8 +47,9 @@ checks what it can, such as ports lying on the declared axes. Validating ports o
 baked-only instance against its definition is an M1b specification item.
 
 `representations` is a list of `{identifier, targetView?, when?, ops}`; entries with the
-same identifier and view merge. Identifiers follow IFC: `Body`, `FootPrint`, `Annotation`,
-`Clearance`. `Axis` is not in v1.0; it comes in 1.2. Child names are
+same identifier and view merge. Identifiers follow IFC: `Body` and `Clearance` (v1.0),
+`FootPrint` and `Annotation` (v1.1), `Axis` (v1.2), as the sketch's
+[Representations](../spec-sketch.md#representations) table gives them. Child names are
 `<identifier>[@<targetView>][.<part>]`, for example `Body.frameMaterial`. The derived record
 and baked children sit on each occurrence, never on the type node; equal bakes share a node
 by content path ([0006](0006-always-baked-geometry.md)).
@@ -61,9 +63,9 @@ by content path ([0006](0006-always-baked-geometry.md)).
 
 A writer with write authority on the host's layer cuts in the same write as the opening
 change. A writer without it writes only the opening; the host is then cut pending, which a
-reader sees because a composed `Void` is missing from `cuts`. `Body` is authoritative for
-display, clash and net quantities; `BodyBase` serves re-cutting, gross quantities and
-export. `BodyBase` is written only when the geometry is known to be uncut; otherwise the
+reader sees because a composed `Void`, its digest or its transform is not in `cuts`. `Body` is
+authoritative for display, clash and net quantities; `BodyBase` serves re-cutting, gross
+quantities and export. `BodyBase` is written only when the geometry is known to be uncut; otherwise the
 record says `baseKnown: false` and removing or moving an opening is refused. The public hello-wall
 sample stores its wall already cut.
 

@@ -1,7 +1,7 @@
 # ifcx-param ADRs
 
 Architecture decision records in MADR 4 format. ifcx-param may later be submitted to
-buildingSMART, and reviewers there would need each choice with the options it beat and the
+buildingSMART, and readers there would need each choice with the options it beat and the
 evidence behind it. MADR 4 records considered options and consequences, so each decision
 gets one file. Data shapes, hash preimages and limit tables are in the
 [spec sketch](../spec-sketch.md); terms are defined in its [glossary](../spec-sketch.md#glossary).
@@ -30,7 +30,7 @@ gives each one's release and binds no other implementation.
 | [0002](0002-declarative-core-and-datums.md) | Declarative core, no constraint solver, datums for authoring | v1.0; datums v1.1; frame datums v1.3 | draft | datums as the authoring answer, moved to v1.1; Wasm only a future investigation |
 | [0003](0003-expression-language-units-and-geometric-types.md) | Typed expression language with units, load-time cost checks and geometric types | v1.0; paths v1.2 | draft | source and canonical forms, lowering, radian base, geometric types, division keeps dimensions |
 | [0004](0004-numeric-determinism.md) | Bit-identical scalars from one pinned math library, tolerant geometry | v1.0 | draft | one pinned library instead of correctly rounded functions |
-| [0005](0005-geometry-ops-emit-procedural-tier.md) | Geometry ops emit procedural records; the mesh is derived | v1.0; some ops v1.1 to v1.3 | draft | own record schema inside the evaluator; ops cut by release |
+| [0005](0005-geometry-ops-emit-procedural-tier.md) | Geometry ops emit procedural records; the mesh is derived | v1.0; some ops v1.1 and v1.2 | draft | own record schema inside the evaluator; ops cut by release |
 | [0006](0006-always-baked-geometry.md) | Every successfully evaluated instance stores its geometry with its hashes | v1.0 | draft | content-derived paths, stamp dependencies, `Clearance` bake, compaction rule, `unverified` reader status |
 | [0007](0007-types-instances-variant-tables-and-parameter-identity.md) | Types and instances via `inherits`, one attribute per parameter, tables and parameter identity | v1.0 | draft | catalog packages and roles, classification, optional inputs, unset rule, URIs as schedule identity |
 | [0008](0008-context-through-declared-inputs.md) | Context only through declared inputs bound to published references | v1.1; `handedness` v1.0; `level`, `joins` v1.2 | draft | named bindings, host outputs, join record, `handedness` |

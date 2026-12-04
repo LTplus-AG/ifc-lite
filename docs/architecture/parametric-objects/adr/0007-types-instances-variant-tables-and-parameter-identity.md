@@ -58,8 +58,9 @@ sketch](../spec-sketch.md#tables-and-data-packages).
   copied to each of its type nodes; a type node carries it exactly when the definition does.
   It is exported with `IfcRelAssociatesClassification`. A definition may declare
   `frameConvention: "etim-mc"`; a lint then checks origin and axes against that convention.
-* **Tables** have typed columns with a role, rows keyed by row id, and an ordered `keys`
-  list. `lookup` reads only columns with role `lookup`. `input` columns reach evaluation
+* **Tables** have typed columns with a role, rows keyed by row id, and, for lookups, an
+  ordered `keys` list ([Tables and data packages](../spec-sketch.md#tables-and-data-packages)).
+  `lookup` reads only columns with role `lookup`. `input` columns reach evaluation
   through value resolution. `property`, `article`, `gtin`, `gln`, `status` (`active`,
   `discontinued`), `successor`, `validFrom`, `validTo` and `text` columns never affect
   evaluation. Packages carry no prices. Input, column and property types come from one

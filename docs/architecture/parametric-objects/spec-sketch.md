@@ -1102,8 +1102,6 @@ arguments, and an error that reaches only an envelope the effective profile leav
    `difference` operand of a procedural record from step 6 is an evaluation error
    ([union only](#supplied-meshes)). A boolean the kernel rejects is an evaluation error; with no
    boolean mesh rule yet, two kernels can disagree on it ([Annex C](#annex-c-open-items) item 57).
-   A watchdog or per-file limit that stops evaluation before either error is found leaves the
-   instance pending ([Resource limits](#resource-limits)).
 8. **Cut** hosts (1.1; [Hosts and cutting](#hosts-and-cutting)).
 9. **Emit** atomically: baked nodes, derived record, properties, `ifcxparam::ifc` and
    generated children, for the top-level instance and all its generated children or for none.

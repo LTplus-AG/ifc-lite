@@ -183,7 +183,7 @@ export class DxfWriter {
   private maxY = -Infinity;
   /** One warning per document for non-finite input coordinates — see extend(). */
   private warnedNonFinite = false;
-  /** Keys of the LINEs written so far (layer, colour override and undirected endpoints) — see addLine. */
+  /** Keys of the LINEs written so far (layer, colour group and undirected endpoints), see addLine. */
   private readonly lineKeys = new Set<string>();
 
   constructor(options: DxfWriterOptions = {}) {
@@ -275,12 +275,12 @@ export class DxfWriter {
    * again: coincident entities double CAD selection, snapping and take-offs.
    */
   addLine(start: Point2D, end: Point2D, layer: string, colorOverride?: string): void {
-    const key = layer + '|' + (colorOverride !== undefined ? cssToAci(colorOverride) : '') + '|' + dxfSegmentKey(start, end);
+    const colorGroup = this.colorOverrideGroup(colorOverride);
+    const key = layer + '|' + colorGroup + '|' + dxfSegmentKey(start, end);
     if (this.lineKeys.has(key)) return;
     this.lineKeys.add(key);
     this.extend(start);
     this.extend(end);
-    const colorGroup = this.colorOverrideGroup(colorOverride);
     this.entities.push(
       () =>
         '0\nLINE\n8\n' + layer + '\n' + colorGroup +

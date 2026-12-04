@@ -179,7 +179,7 @@ export class DXFExporter {
       // A boundary ring whose every edge is already an IFC-CUT LINE would only
       // lay a second copy of the outline over it (#12666).
       const cutEdges = new Set<string>();
-      for (const line of drawing.lines) {
+      for (const line of drawing.cutPolygons.length ? drawing.lines : []) {
         if (line.visibility !== 'hidden' && line.category === 'cut') {
           cutEdges.add(dxfSegmentKey(map(line.line.start), map(line.line.end)));
         }

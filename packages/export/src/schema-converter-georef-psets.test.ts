@@ -113,6 +113,45 @@ describe('IfcProjectedCRS + IfcMapConversion to IFC2X3 (#12564)', () => {
     await refuses(IFC4.replace("'Zone 1',#7)", "'Zone 1',#99)"));
   });
 
+  it('derives the GlobalIds from the IfcProject, not from an express id: other projects get other ids', async () => {
+    const guids = (step: string) => record(step, 'IFCPROPERTYSET').map((l) => /^#\d+=IFCPROPERTYSET\('([^']+)'/.exec(l)![1]);
+    const first = text(down(await parse(model('IFC4', IFC4))));
+    const other = text(down(await parse(model('IFC4', IFC4.replace('0YvctVUKr0kugbFTf53O9L', '1ZwdtWVLs1lvhcGUg64P0M')))));
+    const rels = (step: string) => record(step, 'IFCRELDEFINESBYPROPERTIES').map((l) => /^#\d+=IFCRELDEFINESBYPROPERTIES\('([^']+)'/.exec(l)![1]);
+    expect(guids(first)).toHaveLength(2);
+    expect(guids(other).filter((g) => guids(first).includes(g))).toEqual([]);
+    expect(rels(other).filter((g) => rels(first).includes(g))).toEqual([]);
+    expect(guids(text(down(await parse(model('IFC4', IFC4)))))).toEqual(guids(first));
+  });
+
+  describe('a conversion based map unit', () => {
+    const unit = (name: string, factor: string) => `#15=IFCCONVERSIONBASEDUNIT(#16,.LENGTHUNIT.,'${name}',#17);\n#16=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);\n#17=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(${factor}),#7);`;
+    const withUnit = (name: string, factor: string) => `${IFC4.replace("'Zone 1',#7)", "'Zone 1',#15)")}\n${unit(name, factor)}`;
+
+    it('is carried when the readers give its name the scale its ConversionFactor states, and read back at that scale', async () => {
+      const out = text(down(await parse(model('IFC4', withUnit('FOOT', '0.3048')))));
+      expect(property(out, 'MapUnit')).toContain("IFCLABEL('FOOT')");
+      expect(extractGeoreferencingOnDemand(await parse(out))?.projectedCRS?.mapUnitScale).toBe(0.3048);
+    });
+
+    it('is refused when the name is one the readers do not know, so the model is not placed at the wrong scale', async () => {
+      await expect(Promise.resolve().then(async () => down(await parse(model('IFC4', withUnit('SITE_FOOT', '0.3048')))))).rejects.toThrow(/Cannot convert #12=IFCPROJECTEDCRS/);
+    });
+
+    it('is refused when the name and the ConversionFactor disagree', async () => {
+      await expect(Promise.resolve().then(async () => down(await parse(model('IFC4', withUnit('FOOT', '1.0')))))).rejects.toThrow(/Cannot convert #12=IFCPROJECTEDCRS/);
+    });
+  });
+
+  it('refuses an IfcProject that already carries a property set the export would write', async () => {
+    const existing = (name: string) => `${IFC4}\n#20=IFCPROPERTYSET('0aaaaaaaaaaaaaaaaaaaaa',#2,'${name}',$,(#21));\n#21=IFCPROPERTYSINGLEVALUE('Eastings',$,IFCLENGTHMEASURE(1.),$);\n#22=IFCRELDEFINESBYPROPERTIES('0bbbbbbbbbbbbbbbbbbbbb',#2,$,$,(#1),#20);`;
+    for (const name of ['ePSet_MapConversion', 'EPSET_PROJECTEDCRS']) {
+      await expect(Promise.resolve().then(async () => down(await parse(model('IFC4', existing(name)))))).rejects.toThrow(/Cannot convert #12=IFCPROJECTEDCRS/);
+    }
+    // A property set of another name, or on another object, is no conflict.
+    expect(text(down(await parse(model('IFC4', existing('Pset_Other')))))).toContain("'ePSet_ProjectedCRS'");
+  });
+
   it('reports a carried georeference as carried, not blocked', async () => {
     const report = analyzeConversionLoss(await parse(model('IFC4', IFC4)), 'IFC4', 'IFC2X3');
     expect(report.hasBlocking).toBe(false);

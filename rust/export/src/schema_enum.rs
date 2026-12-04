@@ -224,8 +224,7 @@ pub(crate) struct ConversionChecks {
     /// The IfcRelSpaceBoundary records an IFC2X3 upgrade leaves out for want of their element.
     pub(crate) boundaries: crate::schema_space_boundary::SpaceBoundaryElements,
     pub(crate) typed_properties: crate::schema_typed_properties::TypedPropertyUpgrade,
-    /// The IfcProjectedCRS and IfcMapConversion an IFC2X3 downgrade writes as property sets (#12564).
-    pub(crate) georef: crate::schema_georef_psets::GeorefPsets,
+    pub(crate) georef: crate::schema_georef_psets::GeorefPsets, // #12564: the IfcProjectedCRS and IfcMapConversion an IFC2X3 downgrade writes as property sets
     /// `convert_record`'s per-type decisions, resolved once per distinct type.
     pub(crate) plans: crate::schema_plan::PlanCache,
     pub(crate) merged: bool,
@@ -288,18 +287,13 @@ impl ConversionChecks {
             }
             _ => {}
         }
-        checks.georef = crate::schema_georef_psets::GeorefPsets::scan(content, from, to, kept, allocate); // #12564
+        checks.georef = crate::schema_georef_psets::GeorefPsets::scan(content, from, to, kept, allocate, opts.property_mutations.is_empty()); // #12564
         checks
     }
 
     /// Whether the writer leaves out this source record: a conversion consumed it.
     pub(crate) fn drops(&self, id: u32) -> bool {
         self.structural.varying.drops(id) || self.structural.axes.carriers.drops(id) || self.structural.values.drops(id)
-    }
-
-    /// Whether the writer leaves out this source record: a conversion consumed it, or it is written as property sets (#12564).
-    pub(crate) fn omits(&self, id: u32) -> bool {
-        self.drops(id) || self.georef.drops(id)
     }
 
     /// Append the records a conversion created, then finish `body`; the change in record count.

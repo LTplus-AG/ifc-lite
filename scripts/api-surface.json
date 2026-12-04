@@ -9997,6 +9997,7 @@
     "getRawNamedAttributes: function",
     "getSchemaRegistryForVersion: function",
     "groupElementsByClassification: function",
+    "inferMapUnitScaleFromLabel: function",
     "isCountedValue: function",
     "isEntityRef: function",
     "isEnumValue: function",

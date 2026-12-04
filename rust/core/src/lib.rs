@@ -139,7 +139,8 @@ pub use schema_helpers::{
 pub use step_encoding::{decode_ifc_string, decode_step_binary, optional_text};
 pub use streaming::{parse_stream, ParseEvent, StreamConfig};
 pub use unit_labels::{
-    is_us_survey_foot_key, is_us_survey_foot_tokens, si_prefix, SiPrefix, SI_PREFIXES, US_SURVEY_FOOT_M,
+    infer_map_unit_scale, is_us_survey_foot_key, is_us_survey_foot_tokens, si_prefix, SiPrefix, SI_PREFIXES,
+    US_SURVEY_FOOT_M,
 };
 pub use units::{
     extract_length_unit_scale, extract_plane_angle_to_radians, get_si_prefix_multiplier,

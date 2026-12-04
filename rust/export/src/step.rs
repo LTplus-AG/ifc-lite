@@ -255,7 +255,7 @@ fn emit<W: std::io::Write>(
 
     let mut written = 0usize;
     for id in order {
-        if included.contains(id) && !flatten.drops(*id) && !checks.omits(*id) {
+        if included.contains(id) && !flatten.drops(*id) && !checks.drops(*id) && !checks.georef.drops(*id) {
             if let Some(&(s, e)) = line_of.get(id) {
                 let raw = crate::schema_typed_properties::source_text(&content[s..e], checks.typed_properties.enabled);
                 // Apply root-attribute edits first (original-schema positions), then convert.

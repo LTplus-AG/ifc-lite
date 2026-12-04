@@ -200,3 +200,83 @@ fn what_it_cannot_carry_whole_still_refuses_12564() {
         assert!(error.contains("IFCPROJECTEDCRS"), "{error}");
     }
 }
+
+fn global_ids(out: &str, kind: &str) -> Vec<String> {
+    records(out, kind)
+        .iter()
+        .filter_map(|l| l.split('\'').nth(1).map(str::to_string))
+        .collect()
+}
+
+#[test]
+fn the_global_ids_derive_from_the_ifc_project_not_an_express_id_12564() {
+    let first = down(&model("IFC4", &ifc4())).unwrap().0;
+    let other = down(&model(
+        "IFC4",
+        &ifc4().replace("0YvctVUKr0kugbFTf53O9L", "1ZwdtWVLs1lvhcGUg64P0M"),
+    ))
+    .unwrap()
+    .0;
+    for kind in ["IFCPROPERTYSET", "IFCRELDEFINESBYPROPERTIES"] {
+        let (a, b) = (global_ids(&first, kind), global_ids(&other, kind));
+        assert_eq!(a.len(), 2);
+        assert!(a.iter().all(|g| !b.contains(g)), "{kind}: {a:?} {b:?}");
+    }
+    assert_eq!(
+        global_ids(&down(&model("IFC4", &ifc4())).unwrap().0, "IFCPROPERTYSET"),
+        global_ids(&first, "IFCPROPERTYSET")
+    );
+}
+
+fn with_unit(name: &str, factor: &str) -> String {
+    format!("{}\n#15=IFCCONVERSIONBASEDUNIT(#16,.LENGTHUNIT.,'{name}',#17);\n#16=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);\n#17=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE({factor}),#7);", ifc4().replace("'Zone 1',#7)", "'Zone 1',#15)"))
+}
+
+#[test]
+fn a_conversion_based_map_unit_is_carried_when_the_readers_scale_matches_its_factor_12564() {
+    let (out, _) = down(&model("IFC4", &with_unit("FOOT", "0.3048"))).unwrap();
+    assert!(property(&out, "MapUnit").is_some_and(|l| l.contains("IFCLABEL('FOOT')")));
+    assert_eq!(read(&out).unwrap().map_unit_scale, Some(0.3048));
+}
+
+#[test]
+fn a_conversion_based_map_unit_the_readers_would_scale_differently_is_refused_12564() {
+    for source in [with_unit("SITE_FOOT", "0.3048"), with_unit("FOOT", "1.0")] {
+        let error = down(&model("IFC4", &source)).unwrap_err();
+        assert!(error.contains("IFCPROJECTEDCRS"), "{error}");
+    }
+}
+
+#[test]
+fn an_ifc_project_that_already_carries_a_set_it_would_write_refuses_12564() {
+    let existing = |name: &str| {
+        format!("{}\n#20=IFCPROPERTYSET('0aaaaaaaaaaaaaaaaaaaaa',#2,'{name}',$,(#21));\n#21=IFCPROPERTYSINGLEVALUE('Eastings',$,IFCLENGTHMEASURE(1.),$);\n#22=IFCRELDEFINESBYPROPERTIES('0bbbbbbbbbbbbbbbbbbbbb',#2,$,$,(#1),#20);", ifc4())
+    };
+    for name in ["ePSet_MapConversion", "EPSET_PROJECTEDCRS"] {
+        let error = down(&model("IFC4", &existing(name))).unwrap_err();
+        assert!(error.contains("IFCPROJECTEDCRS"), "{error}");
+    }
+    let (out, _) = down(&model("IFC4", &existing("Pset_Other"))).unwrap();
+    assert!(set_names(&out).contains(&"ePSet_ProjectedCRS".to_string()));
+}
+
+#[test]
+fn a_property_mutation_leaves_no_dangling_reference_to_an_omitted_record_12564() {
+    let options = StepOptions {
+        schema: Some("IFC2X3".into()),
+        property_mutations: vec![crate::PropMutation {
+            express_id: 12,
+            pset_name: "Pset_X".into(),
+            prop_name: "P".into(),
+            value: "IFCLABEL('v')".into(),
+        }],
+        ..StepOptions::default()
+    };
+    match export_step_with_diagnostics(model("IFC4", &ifc4()).as_bytes(), &options) {
+        Ok((out, _, _)) => assert!(
+            !out.contains("(#12)"),
+            "a relationship names the omitted #12: {out}"
+        ),
+        Err(error) => assert!(error.to_string().contains("IFCPROJECTEDCRS"), "{error}"),
+    }
+}

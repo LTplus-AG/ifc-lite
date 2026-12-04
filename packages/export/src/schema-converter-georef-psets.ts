@@ -8,13 +8,15 @@
  * (`omits`) and writes the property sets (`added`). It arms only for a source holding one
  * IfcProjectedCRS, at most one IfcMapConversion(Scaled) that names it, and nothing else
  * naming either record, so no `#N` is left dangling and no second georeference is
- * left for the reader to choose between; any other file still refuses as before.
+ * left for the reader to choose between, and the IfcProject carrying none of the
+ * property sets it would write; any other file still refuses as before.
  * Types come from the source, so only an unedited full export arms it. Twin of Rust
  * `schema_georef_psets.rs`.
  */
-import { deterministicGlobalId } from '@ifc-lite/parser';
+import { SI_PREFIX_MULTIPLIERS, deterministicGlobalId, inferMapUnitScaleFromLabel } from '@ifc-lite/parser';
 import { attrNameTable, type IfcSchemaVersion } from './schema-converter.js';
 import { bareMeasure, slotRef, slotUnset, stepString, type SourceRecords } from './schema-converter-structural-source.js';
+import { listItems } from './schema-converter-structural-axes.js';
 import { withoutComments } from './step-comment-skip.js';
 
 const CRS = 'IFCPROJECTEDCRS';
@@ -29,16 +31,32 @@ export const GEOREF_PSET_SOURCE_TYPES: ReadonlySet<string> = new Set([CRS, ...CO
 
 /** The lengths of an IfcMapConversion; every other number on it is an IfcReal. */
 const LENGTHS = new Set(['Eastings', 'Northings', 'OrthogonalHeight']);
+/** The property sets this writes, which the reader takes the first of by name. */
+const WRITTEN_SETS = new Set(['EPSET_PROJECTEDCRS', 'EPSET_MAPCONVERSION', 'EPSET_MAPCONVERSIONSCALED']);
 
 interface Property { name: string; value: string }
-interface PropertySetDraft { name: string; properties: Property[]; source: number }
+interface PropertySetDraft { name: string; properties: Property[] }
 
 const enumName = (token: string | undefined): string | null => /^\.([A-Z0-9_]+)\.$/i.exec(withoutComments(token ?? ''))?.[1]?.toUpperCase() ?? null;
 const literal = (inner: string): string => `'${inner}'`;
 
+/** The metres one unit of the `IfcMeasureWithUnit` a conversion based unit gives as its ConversionFactor makes, or null when it is not a length in a (prefixed) SI metre. */
+function conversionScale(source: SourceRecords, token: string | undefined): number | null {
+  const measure = source.slots(slotRef(token) ?? -1);
+  const unitId = measure?.length === 2 ? slotRef(measure[1]) : null;
+  const unit = unitId === null ? undefined : source.slots(unitId);
+  if (!measure || !unit || unit.length !== 4 || source.type(unitId) !== 'IFCSIUNIT' || enumName(unit[1]) !== 'LENGTHUNIT' || enumName(unit[3]) !== 'METRE') return null;
+  const prefix = slotUnset(unit[2]) ? 1 : SI_PREFIX_MULTIPLIERS[enumName(unit[2]) ?? ''];
+  const value = bareMeasure(measure[0], 'IFCLENGTHMEASURE');
+  return prefix === undefined || value === null ? null : Number(value) * prefix;
+}
+
 /**
  * The `MapUnit` label the parser reads (`map-unit-label.ts`) for a length unit record:
  * an SI unit as its prefix and name (`MILLIMETRE`), a conversion based unit as its Name.
+ * A conversion based unit's Name is carried only when the readers' label table gives
+ * it the very scale its ConversionFactor does: a name the table lacks (`SITE_FOOT`)
+ * would be read as the project length unit, and the model placed at the wrong scale.
  * Null for any other record, so the file stays refused instead of changing its map unit.
  */
 function unitLabel(source: SourceRecords, ref: number): string | null {
@@ -50,7 +68,9 @@ function unitLabel(source: SourceRecords, ref: number): string | null {
     return prefix !== null && enumName(slots[3]) === 'METRE' ? literal(`${prefix}METRE`) : null;
   }
   const name = type === 'IFCCONVERSIONBASEDUNIT' ? stepString(slots[2]) : null;
-  return name ? literal(name) : null;
+  const label = name ? inferMapUnitScaleFromLabel(name) : undefined;
+  const factor = label === undefined ? null : conversionScale(source, slots[3]);
+  return name && label !== undefined && factor !== null && Math.abs(label - factor) <= 1e-9 * Math.abs(label) ? literal(name) : null;
 }
 
 export class GeorefPsets {
@@ -59,6 +79,8 @@ export class GeorefPsets {
   private omitted = new Set<number>();
   private sets: PropertySetDraft[] = [];
   private host = 0;
+  /** The IfcProject's GlobalId: what the written GlobalIds are derived from. */
+  private hostGuid = '';
   private owner = '$';
   private written: string[] | undefined;
 
@@ -72,12 +94,14 @@ export class GeorefPsets {
     const conversions = CONVERSIONS.flatMap((type) => source.ids(type));
     const hosts = source.ids('IFCPROJECT');
     if (crsIds.length !== 1 || conversions.length > 1 || hosts.length === 0) return;
+    const hostGuid = stepString(source.slots(hosts[0])?.[0]);
+    if (hostGuid === null || this.hasWrittenSet(source, hosts[0])) return;
     const [crs] = crsIds;
     const names = (type: string) => attrNameTable(from as IfcSchemaVersion)?.get(type);
     const sets: PropertySetDraft[] = [];
     const read = (id: number, type: string, set: string): PropertySetDraft | null => {
       const attributes = names(type), slots = source.slots(id);
-      return attributes && slots?.length === attributes.length ? { name: set, properties: [], source: id } : null;
+      return attributes && slots?.length === attributes.length ? { name: set, properties: [] } : null;
     };
 
     const crsSet = read(crs, CRS, 'ePSet_ProjectedCRS');
@@ -124,9 +148,20 @@ export class GeorefPsets {
     const ownerSlot = source.slots(hosts[0])?.[1];
     if (ownerSlot === undefined || !(slotUnset(ownerSlot) || slotRef(ownerSlot) !== null)) return;
     this.host = hosts[0];
+    this.hostGuid = hostGuid;
     this.owner = slotUnset(ownerSlot) ? '$' : `#${slotRef(ownerSlot)}`;
     this.sets = sets.filter((set) => set.properties.length > 0);
     this.omitted = targets;
+  }
+
+  /** Whether the IfcProject already carries a property set of a name this would write: the reader keeps the first of a name, so two would leave it the older. */
+  private hasWrittenSet(source: SourceRecords, host: number): boolean {
+    return source.ids('IFCRELDEFINESBYPROPERTIES').some((rel) => {
+      const slots = source.slots(rel);
+      if (!slots || slots.length < 6 || !listItems(slots[4])?.some((member) => slotRef(member) === host)) return false;
+      const name = stepString(source.slots(slotRef(slots[5]) ?? -1)?.[2]);
+      return name !== null && WRITTEN_SETS.has(name.toUpperCase());
+    });
   }
 
   /** Whether the source `line` is a record this writes as property sets, so the converter leaves it out. */
@@ -144,8 +179,8 @@ export class GeorefPsets {
         lines.push(`#${id}=IFCPROPERTYSINGLEVALUE(${literal(property.name)},$,${property.value},$);`);
         return `#${id}`;
       });
-      // Seeds name the source record, so a re-export of the same file writes the same GlobalIds.
-      const seed = `ifc2x3-georef:${set.name}:#${set.source}`;
+      // Seeds name the IfcProject (the records carried have no GlobalId of their own, and an express id says nothing across files), so a re-export of the same project writes the same GlobalIds and another project writes others.
+      const seed = `ifc2x3-georef:${set.name}:${this.hostGuid}`;
       const pset = this.ids();
       lines.push(`#${pset}=IFCPROPERTYSET('${deterministicGlobalId(seed)}',${this.owner},${literal(set.name)},$,(${refs.join(',')}));`);
       lines.push(`#${this.ids()}=IFCRELDEFINESBYPROPERTIES('${deterministicGlobalId(`${seed}:rel`)}',${this.owner},$,$,(#${this.host}),#${pset});`);

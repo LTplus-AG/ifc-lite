@@ -19,7 +19,7 @@
 
 import type { MeshData } from '@ifc-lite/geometry';
 import type { Bounds2D, Line2D, Point2D, SectionPlaneConfig } from '../types.js';
-import { boundsCenter, projectTo2D, vec3 } from '../math.js';
+import { boundsCenter, boundsEmpty, projectTo2D, vec3 } from '../math.js';
 import { generateStairArrow } from './symbol-utils.js';
 import type { PlanSymbol } from './opening-symbols.js';
 import { groupByEntity } from './entity-groups.js';
@@ -36,6 +36,10 @@ const MIN_LENGTH = 0.3;
 const CELL = 0.1;
 /** A cell further than this from the fitted rise, in metres, is off the run (a landing). */
 const ON_RUN = 0.25;
+
+// Plan position of a world point, as `projectTo2D` gives it for an unflipped y cut.
+const EX = projectTo2D(vec3(1, 0, 0), 'y', false);
+const EZ = projectTo2D(vec3(0, 0, 1), 'y', false);
 
 interface StairArrow { symbol: PlanSymbol; isFlight: boolean; box: Bounds2D; minH: number; maxH: number }
 
@@ -75,9 +79,6 @@ function stairArrow(group: readonly MeshData[], plane: SectionPlaneConfig, below
   const first = group[0];
   const drawn = drawnBox(first.modelIndex ?? 0, first.expressId);
   if (!drawn) return null;
-  // Plan position of a world point, as `projectTo2D` gives it for an unflipped y cut.
-  const ex = projectTo2D(vec3(1, 0, 0), 'y', false);
-  const ez = projectTo2D(vec3(0, 0, 1), 'y', false);
   // Walking surface: the highest vertex in each 10 cm plan cell, so soffits and
   // stringer undersides do not pull the fit down.
   const cells = new Map<number, { x: number; y: number; h: number }>();
@@ -87,7 +88,7 @@ function stairArrow(group: readonly MeshData[], plane: SectionPlaneConfig, below
     for (let i = 0; i + 2 < p.length; i += 3) {
       const wx = p[i] + o[0], h = p[i + 1] + o[1], wz = p[i + 2] + o[2];
       if (!Number.isFinite(wx + h + wz)) continue;
-      const x = wx * ex.x + wz * ez.x, y = wx * ex.y + wz * ez.y;
+      const x = wx * EX.x + wz * EZ.x, y = wx * EX.y + wz * EZ.y;
       const key = Math.round(x / CELL) * 2 ** 26 + Math.round(y / CELL);
       const cell = cells.get(key);
       if (!cell) cells.set(key, { x, y, h });
@@ -101,7 +102,7 @@ function stairArrow(group: readonly MeshData[], plane: SectionPlaneConfig, below
   for (const q of points) { cx += q.x; cy += q.y; hm += q.h; }
   cx /= n; cy /= n; hm /= n;
   let sxx = 0, sxy = 0, syy = 0, sxh = 0, syh = 0, shh = 0, minH = Infinity, maxH = -Infinity;
-  const box: Bounds2D = { min: { x: Infinity, y: Infinity }, max: { x: -Infinity, y: -Infinity } };
+  const box = boundsEmpty();
   for (const q of points) {
     const x = q.x - cx, y = q.y - cy, h = q.h - hm;
     sxx += x * x; sxy += x * y; syy += y * y; sxh += x * h; syh += y * h; shh += h * h;
@@ -129,12 +130,11 @@ function stairArrow(group: readonly MeshData[], plane: SectionPlaneConfig, below
     if (t < t0) t0 = t;
     if (t > t1) t1 = t;
   }
-  // The drawn linework's extent along the run.
-  let d0 = Infinity, d1 = -Infinity;
-  for (const x of [drawn.min.x, drawn.max.x]) for (const y of [drawn.min.y, drawn.max.y]) {
-    const s = (x - cx) * dir.x + (y - cy) * dir.y;
-    d0 = Math.min(d0, s); d1 = Math.max(d1, s);
-  }
+  // The drawn linework's extent along the run: its box centre, plus or minus the box's reach along dir.
+  const dc = boundsCenter(drawn);
+  const dMid = (dc.x - cx) * dir.x + (dc.y - cy) * dir.y;
+  const reach = (Math.abs(dir.x) * (drawn.max.x - drawn.min.x) + Math.abs(dir.y) * (drawn.max.y - drawn.min.y)) / 2;
+  const d0 = dMid - reach, d1 = dMid + reach;
   // Height along the run is hm + slope * s; the arrow spans the drawn treads in the projected band.
   const sStart = Math.max(s0, d0, (plane.position - belowDepth - hm) / slope);
   const sEnd = Math.min(s1, d1, (plane.position - hm) / slope);

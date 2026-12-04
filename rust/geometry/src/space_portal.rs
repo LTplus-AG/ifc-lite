@@ -4,7 +4,8 @@
 
 use crate::{
     math::tol::SPATIAL_PROBE_FACE_OFFSET_M,
-    space_volume::{SpaceMembership, SpaceVolume},
+    space_index::SpaceIndex,
+    space_volume::SpaceMembership,
     Mesh,
 };
 
@@ -42,7 +43,7 @@ impl SpacePortal {
     /// The budget covers bounding-box visits and triangle tests.
     pub fn probe(
         &self,
-        rooms: &[(u32, SpaceVolume<'_>)],
+        rooms: &SpaceIndex<'_>,
         triangle_budget: &mut usize,
     ) -> Result<[PortalSide; 2], PortalRefusal> {
         self.probe_impl(None, rooms, triangle_budget)
@@ -53,7 +54,7 @@ impl SpacePortal {
     pub fn probe_through_host(
         &self,
         host: &[Mesh],
-        rooms: &[(u32, SpaceVolume<'_>)],
+        rooms: &SpaceIndex<'_>,
         triangle_budget: &mut usize,
     ) -> Result<[PortalSide; 2], PortalRefusal> {
         self.probe_impl(Some(host), rooms, triangle_budget)
@@ -62,7 +63,7 @@ impl SpacePortal {
     fn probe_impl(
         &self,
         host: Option<&[Mesh]>,
-        rooms: &[(u32, SpaceVolume<'_>)],
+        rooms: &SpaceIndex<'_>,
         budget: &mut usize,
     ) -> Result<[PortalSide; 2], PortalRefusal> {
         let [x, y] = self.across;
@@ -145,7 +146,7 @@ impl SpacePortal {
         across: [f64; 2],
         lanes: [f64; 3],
         [low, high]: [f64; 2],
-        rooms: &[(u32, SpaceVolume<'_>)],
+        rooms: &SpaceIndex<'_>,
         budget: &mut usize,
     ) -> Result<[PortalSide; 2], PortalRefusal> {
         let side = |normal: f64, budget: &mut usize| {
@@ -180,7 +181,7 @@ const MIN_CLEAR_LANES: usize = 5;
 
 fn probe_side(
     points: [[f64; 3]; 3],
-    rooms: &[(u32, SpaceVolume<'_>)],
+    rooms: &SpaceIndex<'_>,
     budget: &mut usize,
 ) -> Result<PortalSide, PortalRefusal> {
     let mut room = None;
@@ -202,17 +203,18 @@ fn probe_side(
     })
 }
 
-/// Locate a unique containing room within the supplied work budget.
+/// Locate a unique containing room within the supplied work budget. Only the
+/// rooms whose bounds the index finds around the point are visited.
 pub fn probe_point(
     point: [f64; 3],
-    rooms: &[(u32, SpaceVolume<'_>)],
+    rooms: &SpaceIndex<'_>,
     budget: &mut usize,
 ) -> Result<PortalSide, PortalRefusal> {
     if point.iter().any(|value| !value.is_finite()) {
         return Err(PortalRefusal::InvalidPortal);
     }
     let mut room = None;
-    for (id, solid) in rooms {
+    for (id, solid) in rooms.candidates(point, budget)? {
         *budget = budget.checked_sub(1).ok_or(PortalRefusal::WorkLimit)?;
         if !solid.bounds_contains(point) {
             continue;

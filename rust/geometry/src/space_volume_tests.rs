@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use super::*;
+use crate::space_index::SpaceIndex;
 
 fn unit_box() -> Mesh {
     Mesh {
@@ -110,9 +111,9 @@ fn portal_requires_two_distinct_consistent_spaces() {
         (8, SpaceVolume::new(&lower).unwrap()),
         (3, SpaceVolume::new(&upper).unwrap()),
     ];
-    let sides = portal.probe(&rooms, &mut 10_000).unwrap();
+    let sides = portal.probe(&SpaceIndex::new(rooms.to_vec()), &mut 10_000).unwrap();
     assert_eq!(connected_rooms(sides), Some([3, 8]));
-    let sides = portal.probe(&rooms[..1], &mut 10_000).unwrap();
+    let sides = portal.probe(&SpaceIndex::new(rooms[..1].to_vec()), &mut 10_000).unwrap();
     assert_eq!(sides, [PortalSide::Room(8), PortalSide::NoRoom]);
     assert_eq!(connected_rooms(sides), None);
 
@@ -121,10 +122,10 @@ fn portal_requires_two_distinct_consistent_spaces() {
         (3, SpaceVolume::new(&upper).unwrap()),
         (9, SpaceVolume::new(&upper).unwrap()),
     ];
-    let sides = portal.probe(&overlapping, &mut 10_000).unwrap();
+    let sides = portal.probe(&SpaceIndex::new(overlapping.to_vec()), &mut 10_000).unwrap();
     assert_eq!(sides, [PortalSide::Room(8), PortalSide::Ambiguous]);
     assert_eq!(connected_rooms(sides), None);
-    assert_eq!(portal.probe(&rooms, &mut 1), Err(PortalRefusal::WorkLimit));
+    assert_eq!(portal.probe(&SpaceIndex::new(rooms.to_vec()), &mut 1), Err(PortalRefusal::WorkLimit));
 }
 
 #[test]
@@ -150,7 +151,7 @@ fn portal_does_not_reach_across_a_gap_to_a_nearby_room() {
         (8, SpaceVolume::new(&near).unwrap()),
         (3, SpaceVolume::new(&distant).unwrap()),
     ];
-    let sides = portal.probe(&rooms, &mut 10_000).unwrap();
+    let sides = portal.probe(&SpaceIndex::new(rooms.to_vec()), &mut 10_000).unwrap();
     assert_eq!(sides, [PortalSide::Room(8), PortalSide::NoRoom]);
     assert_eq!(connected_rooms(sides), None);
 }
@@ -182,18 +183,18 @@ fn a_coplanar_hit_blocks_the_portal_only_when_it_splits_the_clear_width_12540() 
         ..Mesh::default()
     }];
     assert_eq!(
-        portal.probe_through_host(&host(0.75), &[], &mut 10_000),
+        portal.probe_through_host(&host(0.75), &SpaceIndex::new(Vec::new()), &mut 10_000),
         Ok([PortalSide::NoRoom; 2])
     );
     // Six vertex visits, three clear lanes of twelve triangle tests and three
     // tests to the hit on the centre lane. The three lanes left cannot make
     // a clear run, so they are not tested.
     assert_eq!(
-        portal.probe_through_host(&host(0.5), &[], &mut 44),
+        portal.probe_through_host(&host(0.5), &SpaceIndex::new(Vec::new()), &mut 44),
         Err(PortalRefusal::WorkLimit)
     );
     assert_eq!(
-        portal.probe_through_host(&host(0.5), &[], &mut 45),
+        portal.probe_through_host(&host(0.5), &SpaceIndex::new(Vec::new()), &mut 45),
         Err(PortalRefusal::BlockedAperture)
     );
 }
@@ -234,13 +235,68 @@ fn a_jamb_return_does_not_extend_the_probe_reach_12430() {
         (2, SpaceVolume::new(&beside).unwrap()),
         (3, SpaceVolume::new(&beyond).unwrap()),
     ];
-    let sides = portal.probe_through_host(&host, &rooms, &mut 100_000).unwrap();
+    let sides = portal.probe_through_host(&host, &SpaceIndex::new(rooms.to_vec()), &mut 100_000).unwrap();
     assert_eq!(sides, [PortalSide::Room(1), PortalSide::Room(2)]);
 
     // An inboard return inside the opening width, off every clearance lane,
     // is not a doorway face either.
     let mut inboard = host.clone();
     inboard[2] = cuboid([1.9, 0.1, 0.], [1.95, 1.35, 3.]);
-    let sides = portal.probe_through_host(&inboard, &rooms, &mut 100_000).unwrap();
+    let sides = portal.probe_through_host(&inboard, &SpaceIndex::new(rooms.to_vec()), &mut 100_000).unwrap();
     assert_eq!(sides, [PortalSide::Room(1), PortalSide::Room(2)]);
+}
+
+// #12540. The index must list every room whose bounds can hold a point,
+// so an indexed probe answers exactly as a visit to every room would.
+#[test]
+fn indexed_probe_matches_visiting_every_room_12540() {
+    use crate::space_portal::{probe_point, PortalSide};
+
+    let origin = [2_000_000., 300_000., 40.];
+    let mut meshes = Vec::new();
+    for i in 0..6 {
+        for j in 0..5 {
+            let (x, y) = (i as f32 * 2.0, j as f32 * 1.5);
+            meshes.push(cuboid([x, y, 0.], [x + 2.0, y + 1.5, 3.]));
+            meshes.push(cuboid([x, y, 3.], [x + 2.0 - 0.3, y + 1.5, 6.]));
+        }
+    }
+    meshes.push(cuboid([3., 2., 0.], [9., 5., 6.])); // atrium over many rooms
+    meshes.extend((0..40).map(|_| cuboid([-1., -1., 0.], [13., 8.5, 6.]))); // many overlapping bounds
+    for mesh in &mut meshes {
+        mesh.origin = origin;
+    }
+    let volumes: Vec<_> = meshes
+        .iter()
+        .enumerate()
+        .map(|(id, mesh)| (id as u32, SpaceVolume::new(mesh).unwrap()))
+        .collect();
+    let mut checked = 0;
+    for rooms in [&volumes[..60], &volumes[..61], &volumes[..]] {
+        let index = SpaceIndex::new(rooms.to_vec());
+        for i in -4..=56 {
+            for j in -4..=40 {
+                for z in [1.5, 3.0, 4.5] {
+                    let point = [origin[0] + f64::from(i) * 0.25, origin[1] + f64::from(j) * 0.25, origin[2] + z];
+                    let mut brute = None;
+                    for (id, solid) in rooms {
+                        match solid.classify(point) {
+                            SpaceMembership::Outside => {}
+                            SpaceMembership::Inside if brute.is_none_or(|room| room == Some(*id)) => brute = Some(Some(*id)),
+                            _ => { brute = Some(None); break; }
+                        }
+                    }
+                    let expected = match brute {
+                        None => PortalSide::NoRoom,
+                        Some(Some(id)) => PortalSide::Room(id),
+                        Some(None) => PortalSide::Ambiguous,
+                    };
+                    let mut budget = usize::MAX;
+                    assert_eq!(probe_point(point, &index, &mut budget), Ok(expected), "{point:?}");
+                    checked += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(checked, 3 * 61 * 45 * 3);
 }

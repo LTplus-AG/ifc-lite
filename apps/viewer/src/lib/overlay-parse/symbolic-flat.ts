@@ -105,6 +105,17 @@ function keepPredicate(mode: SymbolicFilterMode): (ifcType: string) => boolean {
   return mode === 'all' ? () => true : isOverlayOwnerType;
 }
 
+/**
+ * A product's `Axis` representation is a construction centre line, not a plan
+ * symbol. The 2D drawing replaces the section cut of every cut entity that has
+ * a symbolic line, so letting a wall's axis through would swap its outline and
+ * hatch for one centre line. `IfcGridAxis` is the exception: its lines are
+ * `Axis`-identified too, and drawing them is the point of a grid.
+ */
+function isProductAxis(mode: SymbolicFilterMode, ifcType: string, repIdentifier: string | undefined): boolean {
+  return mode === 'all' && repIdentifier === 'Axis' && ifcType !== 'IfcGridAxis';
+}
+
 /** Intern an IFC type name into the shared table, returning its index. */
 function intern(names: string[], index: Map<string, number>, name: string): number {
   const existing = index.get(name);
@@ -147,7 +158,7 @@ export function collectFlatSymbolic(
     if (!poly) continue;
     try {
       const ifcType = poly.ifcType;
-      if (!keep(ifcType)) continue;
+      if (!keep(ifcType) || isProductAxis(mode, ifcType, poly.repIdentifier)) continue;
       // `pointCount` is `points.len() / 2`, so `pointCount * 2` never reads
       // past the end even if the source vector had an odd length.
       const pointCount = poly.pointCount;
@@ -178,7 +189,7 @@ export function collectFlatSymbolic(
     if (!circle) continue;
     try {
       const ifcType = circle.ifcType;
-      if (!keep(ifcType)) continue;
+      if (!keep(ifcType) || isProductAxis(mode, ifcType, circle.repIdentifier)) continue;
       circleCenterX.push(circle.centerX);
       circleCenterY.push(circle.centerY);
       circleRadius.push(circle.radius);

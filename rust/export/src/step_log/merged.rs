@@ -15,12 +15,12 @@ use crate::merged::{export_merged_models, MergedModel, MergedOptions, MergedStat
 use crate::step_api::StepOptions;
 
 use super::wire::MutationLog;
-use super::write::export_step_with_log;
+use super::write::bake;
 
 /// [`export_merged_models`] with a mutation log per model (`logs[i]` for
 /// `models[i]`; `None`, a missing entry or an empty log leaves the model as it
 /// is). Errs, writing nothing, when a model's log cannot be applied (see
-/// [`export_step_with_log`]).
+/// [`super::export_step_with_log`]).
 ///
 /// A baked model is held in memory for the merge, as the merge itself holds its
 /// output; the models without edits are merged from their bytes directly.
@@ -41,7 +41,8 @@ pub fn export_merged_models_with_logs(
         georef_dropped += usize::from(log.georef_mutations.is_some());
         let mut edits = log.clone();
         edits.georef_mutations = None;
-        let (text, _) = export_step_with_log(model.content, &StepOptions::default(), &edits)
+        // A kept set GlobalId would unify onto another model's set (#12616, #12648).
+        let (text, _) = bake(model.content, &StepOptions::default(), &edits, models.len() > 1)
             .map_err(|e| io::Error::new(e.kind(), format!("model {i}: {e}")))?;
         baked.push(Some(text.into_bytes()));
     }

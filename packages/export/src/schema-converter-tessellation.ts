@@ -16,7 +16,8 @@
  *   `IfcStyledItem.Item` naming it stays valid) as `IfcFacetedBrep(#shell)` when
  *   `Closed` is `.T.`, else `IfcFaceBasedSurfaceModel((#faces))`. An unset
  *   `Closed` is written as the surface model: a solid is a claim the source did
- *   not make, a closed surface model is not a weaker file;
+ *   not make, a closed surface model is not a weaker file. So is a closed set
+ *   that loses a face naming three or more distinct points: its shell is open;
  * - one `IfcCartesianPoint` per point actually used, shared by every face (and
  *   every face set over the same list) that indexes it; `CoordIndex` is 1-based
  *   and, when `PnIndex` is set, indexes it first;
@@ -42,6 +43,7 @@ import { listItems } from './schema-converter-structural-axes.js';
 import { slotRef, slotUnset, stepString, type SourceRecords } from './schema-converter-structural-source.js';
 import { replaceStepArgument } from './step-argument-parser.js';
 import { withoutComments } from './step-comment-skip.js';
+import { skipStepTrivia } from './step-slot-grammar.js';
 import { indexList, planFaces, readPoints, type Face } from './schema-converter-tessellation-plan.js';
 import { MAP_LABEL, MAP_TYPES, omitResources, type MapType } from './schema-converter-tessellation-omit.js';
 
@@ -59,6 +61,8 @@ interface FaceSet {
   kind: Kind;
   /** `Closed` was `$`. */
   unset: boolean;
+  /** `Closed` was `.T.` but a face that may have had area was left out, so the shell is open. */
+  opened: boolean;
   /** `Closed` was `.T.` but a mixed representation needs a surface model. */
   demoted: boolean;
   /** Faces or inner loops the plan leaves out: the written set is not the source's. */
@@ -85,6 +89,7 @@ export class TessellationConversion {
   private brep = 0;
   private surface = 0;
   private unset = 0;
+  private opened = 0;
   private demoted = 0;
   private degenerate = 0;
   private holes = 0;
@@ -125,7 +130,8 @@ export class TessellationConversion {
         // Refused or converted, the set is the one record that stops or replaces what it names.
         lists.set(points, (lists.get(points) ?? 0) + 1);
         if (typeof why === 'string') { this.refused.set(id, why); continue; }
-        this.sets.set(id, { kind: closed === '.T.' ? 'brep' : 'surface', unset: closed === '$', demoted: false, lossy: why.left > 0 || why.innerLeft > 0 });
+        const opened = closed === '.T.' && why.opened > 0;
+        this.sets.set(id, { kind: closed === '.T.' && !opened ? 'brep' : 'surface', unset: closed === '$', opened, demoted: false, lossy: why.left > 0 || why.innerLeft > 0 });
         if (where.normals >= 0 && !slotUnset(slots[where.normals])) this.normals++;
       }
     }
@@ -135,6 +141,7 @@ export class TessellationConversion {
     for (const set of this.sets.values()) {
       if (set.kind === 'brep') this.brep++; else this.surface++;
       if (set.unset) this.unset++;
+      if (set.opened) this.opened++;
       if (set.demoted) this.demoted++;
     }
   }
@@ -278,6 +285,7 @@ export class TessellationConversion {
       out.push(`${this.brep + this.surface} tessellated face set(s) were written without IfcTriangulatedFaceSet or IfcPolygonalFaceSet, which IFC2X3 lacks: ${this.brep} as IfcFacetedBrep, ${this.surface} as IfcFaceBasedSurfaceModel (#12565).`);
     }
     if (this.unset > 0) out.push(`${this.unset} face set(s) leave Closed unset and were written as IfcFaceBasedSurfaceModel, not as a solid (#12565).`);
+    if (this.opened > 0) out.push(`${this.opened} closed face set(s) lost a face that may have had area and were written as IfcFaceBasedSurfaceModel, not as a solid (#12565).`);
     if (this.demoted > 0) out.push(`${this.demoted} closed face set(s) share a representation with an open one and were written as IfcFaceBasedSurfaceModel so one RepresentationType holds (#12565).`);
     const gone = [[this.normals, 'face set Normals'], ...MAP_TYPES.map((type) => [this.maps.get(type) ?? 0, MAP_LABEL[type]]), [this.tagLists, 'IfcCartesianPointList3D TagList']].filter(([n]) => (n as number) > 0);
     if (gone.length > 0) out.push(`${gone.map(([n, what]) => `${n} ${what}`).join(', ')} dropped: IFC2X3 has no equivalent for a tessellated face set's normals, point labels, colours or textures (#12565).`);
@@ -313,7 +321,7 @@ function patches(faces: readonly Face[]): number[][] {
 
 /** `line` through the conversion: `done` when the result is final (a written or omitted record), else the retyped line to convert on. */
 export function tessellationRecord(tessellation: TessellationConversion, line: string): { line: string | null; done: boolean } | undefined {
-  const id = Number(/^\s*#(\d+)/.exec(line)?.[1]);
+  const id = Number(/^#(\d+)/.exec(line.slice(skipStepTrivia(line, 0)))?.[1]); // a comment may come before the id
   if (!tessellation.touches(id)) return undefined;
   const out = tessellation.apply(id, line);
   if (out === undefined) return undefined;

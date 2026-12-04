@@ -11,7 +11,9 @@
 //!   `IfcStyledItem.Item` naming it stays valid) as `IfcFacetedBrep(#shell)`
 //!   when `Closed` is `.T.`, else `IfcFaceBasedSurfaceModel((#faces))`. An
 //!   unset `Closed` is written as the surface model: a solid is a claim the
-//!   source did not make, and a closed surface model is no weaker file;
+//!   source did not make, and a closed surface model is no weaker file. So is
+//!   a closed set that loses a face naming three or more distinct points: its
+//!   shell is open;
 //! - one `IfcCartesianPoint` per point actually used, shared by every face (and
 //!   every face set over the same list) that indexes it; `CoordIndex` is
 //!   1-based and, when `PnIndex` is set, indexes it first;
@@ -62,6 +64,7 @@ pub(crate) struct Tessellation {
     brep: usize,
     surface: usize,
     unset: usize,
+    opened: usize,
     demoted: usize,
     degenerate: usize,
     holes: usize,
@@ -201,6 +204,7 @@ impl Tessellation {
             self.degenerate += set.plan.left;
             self.holes += set.plan.inner_left;
             self.unset += usize::from(set.unset);
+            self.opened += usize::from(set.opened);
             self.demoted += usize::from(set.demoted);
             self.normals += usize::from(set.normals);
         }
@@ -237,6 +241,9 @@ impl Tessellation {
         }
         if self.unset > 0 {
             out.push(format!("{} face set(s) leave Closed unset and were written as IfcFaceBasedSurfaceModel, not as a solid (#12565).", self.unset));
+        }
+        if self.opened > 0 {
+            out.push(format!("{} closed face set(s) lost a face that may have had area and were written as IfcFaceBasedSurfaceModel, not as a solid (#12565).", self.opened));
         }
         if self.demoted > 0 {
             out.push(format!("{} closed face set(s) share a representation with an open one and were written as IfcFaceBasedSurfaceModel so one RepresentationType holds (#12565).", self.demoted));

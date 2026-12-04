@@ -31,6 +31,8 @@ pub(crate) struct Span {
 pub(crate) struct Set {
     pub(crate) id: u32,
     pub(crate) closed: bool,
+    /// Marked closed, but a face with area was left out: written as a surface model.
+    pub(crate) opened: bool,
     pub(crate) unset: bool,
     pub(crate) demoted: bool,
     pub(crate) normals: bool,
@@ -195,7 +197,8 @@ impl<'a> Index<'a> {
             let Some(plan) = plan else { continue };
             sets.push(Set {
                 id,
-                closed: closed == ".T.",
+                closed: closed == ".T." && plan.opened == 0,
+                opened: closed == ".T." && plan.opened > 0,
                 unset: closed == "$",
                 demoted: false,
                 normals: triangles && !slot_unset(&slots[1]),

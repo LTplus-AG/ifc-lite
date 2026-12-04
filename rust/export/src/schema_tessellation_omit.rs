@@ -47,13 +47,6 @@ pub(crate) struct Omitted {
     pub(crate) tagged: usize,
 }
 
-/// Every `#n` the record names after its own id, outside strings.
-fn names(record: &str, out: &mut Vec<u32>) {
-    if let Some(open) = record.find('(') {
-        crate::step_text::refs_in_line(&record.as_bytes()[open..], out);
-    }
-}
-
 /// The entities a slot names, whether it holds one reference or a list of them.
 fn named(token: &str) -> Vec<u32> {
     match slot_ref(token) {
@@ -83,7 +76,9 @@ fn count_uses(
             continue;
         }
         refs.clear();
-        names(&String::from_utf8_lossy(&content[start..end]), &mut refs);
+        // Every `#n` outside strings and comments but the record's own id, even past a comment before its `(`.
+        crate::step_text::refs_in_line(&content[start..end], &mut refs);
+        refs.retain(|&r| r != id);
         refs.sort_unstable();
         refs.dedup();
         for r in refs.iter().filter(|r| wanted(**r)) {

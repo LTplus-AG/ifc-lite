@@ -25,6 +25,8 @@ export interface Plan {
   faces: Face[];
   /** Faces left out for want of a valid outer loop. */
   left: number;
+  /** Of those, the faces whose loop named three or more distinct points: one may have had area, so the shell is open. */
+  opened: number;
   /** Inner loops of the faces kept that were left out for want of three distinct points: the hole is filled. */
   innerLeft: number;
 }
@@ -80,13 +82,13 @@ export function planFaces(points: readonly string[], pnIndex: string | undefined
     resolved.push({ outer, inner });
   }
   const kept: Face[] = [];
-  let innerLeft = 0;
+  let innerLeft = 0, opened = 0;
   for (const { outer, inner } of resolved) {
     const loop = simple(outer);
-    if (!loop) continue;
+    if (!loop) { if (new Set(outer).size >= 3) opened++; continue; }
     const holes = inner.map(simple).filter((i): i is number[] => i !== null);
     innerLeft += inner.length - holes.length;
     kept.push({ outer: loop, inner: holes });
   }
-  return kept.length === 0 ? 'it has no face with a loop of three distinct points' : { faces: kept, left: resolved.length - kept.length, innerLeft };
+  return kept.length === 0 ? 'it has no face with a loop of three distinct points' : { faces: kept, left: resolved.length - kept.length, opened, innerLeft };
 }

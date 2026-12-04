@@ -349,6 +349,30 @@ ${shape(15, '#14')}`;
     const store = await parse(model('IFC4', cube('.T.')));
     expect(exportToStep(store, { schema: 'IFC4' })).toContain('#11=IFCTRIANGULATEDFACESET(');
   });
+
+  it('writes a closed set that loses a face with area as a surface model', async () => {
+    // The second face repeats point 1 apart from itself: a loop with area that is left out.
+    const pinched = `${CONTEXT}
+#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(1.,1.,0.),(0.,1.,0.),(-1.,0.,0.),(-1.,-1.,0.)));
+#20=IFCINDEXEDPOLYGONALFACE((1,2,3,4));
+#21=IFCINDEXEDPOLYGONALFACE((1,2,3,1,5,6));
+#11=IFCPOLYGONALFACESET(#10,.T.,(#20,#21),$);
+${shape(12, '#11')}`;
+    const { step, warnings } = await convert(pinched);
+    expect(record(step, 11)).toMatch(/^#11=IFCFACEBASEDSURFACEMODEL\(\(/);
+    expect(ofType(step, 'IFCCLOSEDSHELL')).toHaveLength(0);
+    expect(record(step, 12)).toBe("#12=IFCSHAPEREPRESENTATION(#2,'Body','SurfaceModel',(#11));");
+    expect(warnings.join('\n')).toContain('1 closed face set(s) lost a face that may have had area');
+    // A triangle left out for naming a point twice had no area: the shell stays closed.
+    expect(record((await convert(cube('.T.').replace('((1,3,2),', '((1,3,1),'))).step, 11)).toMatch(/^#11=IFCFACETEDBREP\(/);
+  });
+
+  it('reads past a comment before a record: its arguments name nothing, its id keeps the retype', async () => {
+    const { step } = await convert(`${cube('.T.')}\n#40=IFCCARTESIANPOINT/* (#10 */((2.,2.,2.));`);
+    expect(record(step, 10)).toBeUndefined();
+    const noted = cube('.T.').replace('#12=IFCSHAPEREPRESENTATION', '/* note */ #12=IFCSHAPEREPRESENTATION');
+    expect(record((await convert(noted)).step, 12)).toBe("#12=IFCSHAPEREPRESENTATION(#2,'Body','Brep',(#11));");
+  });
 });
 
 function CUBE_POINTS_DATA(): string {

@@ -392,3 +392,63 @@ fn a_record_spelled_in_mixed_case_is_converted_too() {
     let (out, _) = convert("IFC4", &data).unwrap();
     assert!(record(&out, 11).starts_with("#11=IFCFACETEDBREP("), "{out}");
 }
+
+/// A closed polygonal set whose second face repeats point 1 apart from itself, a loop with area that is left out.
+fn pinched(closed: &str) -> String {
+    format!("{CONTEXT}\n#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(1.,1.,0.),(0.,1.,0.),(-1.,0.,0.),(-1.,-1.,0.)));\n#20=IFCINDEXEDPOLYGONALFACE((1,2,3,4));\n#21=IFCINDEXEDPOLYGONALFACE((1,2,3,1,5,6));\n#11=IFCPOLYGONALFACESET(#10,{closed},(#20,#21),$);\n{}", shape("#11"))
+}
+
+#[test]
+fn a_closed_set_that_loses_a_face_with_area_is_a_surface_model() {
+    let (out, warnings) = convert("IFC4", &pinched(".T.")).unwrap();
+    assert!(
+        record(&out, 11).starts_with("#11=IFCFACEBASEDSURFACEMODEL(("),
+        "{out}"
+    );
+    assert!(of_type(&out, "IFCCLOSEDSHELL").is_empty());
+    assert_eq!(
+        record(&out, 12),
+        "#12=IFCSHAPEREPRESENTATION(#2,'Body','SurfaceModel',(#11));"
+    );
+    assert!(
+        warnings
+            .join("\n")
+            .contains("1 closed face set(s) lost a face that may have had area"),
+        "{warnings:?}"
+    );
+    // A triangle left out for naming a point twice had no area: the shell stays closed.
+    let (cube_out, _) =
+        convert("IFC4", &cube(".T.", "$").replace("((1,3,2),", "((1,3,1),")).unwrap();
+    assert!(
+        record(&cube_out, 11).starts_with("#11=IFCFACETEDBREP("),
+        "{cube_out}"
+    );
+}
+
+#[test]
+fn a_comment_before_a_records_arguments_names_nothing() {
+    let data = format!(
+        "{}\n#40=IFCCARTESIANPOINT/* (#10 */((2.,2.,2.));",
+        cube(".T.", "$")
+    );
+    let (out, _) = convert("IFC4", &data).unwrap();
+    assert_eq!(
+        record(&out, 10),
+        "",
+        "the point list only the set names is omitted"
+    );
+    assert!(record(&out, 11).starts_with("#11=IFCFACETEDBREP("));
+}
+
+#[test]
+fn a_comment_before_a_records_id_keeps_the_retype() {
+    let data = cube(".T.", "$").replace(
+        "#12=IFCSHAPEREPRESENTATION",
+        "/* note */ #12=IFCSHAPEREPRESENTATION",
+    );
+    let (out, _) = convert("IFC4", &data).unwrap();
+    assert_eq!(
+        record(&out, 12),
+        "#12=IFCSHAPEREPRESENTATION(#2,'Body','Brep',(#11));"
+    );
+}

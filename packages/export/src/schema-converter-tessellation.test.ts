@@ -28,6 +28,13 @@ const cube = (closed: string, normals = '$') => `${CONTEXT}
 #11=IFCTRIANGULATEDFACESET(#10,${normals},${closed},${CUBE_TRIANGLES},$);
 ${shape(12, '#11')}`;
 
+/** One face set of one face with an inner loop `inner`. */
+const voided = (inner: string, closed: string) => `${CONTEXT}
+#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(9.,0.,0.),(9.,9.,0.),(0.,9.,0.),(1.,1.,0.),(2.,1.,0.),(2.,2.,0.)));
+#11=IFCPOLYGONALFACESET(#10,${closed},(#20),$);
+#20=IFCINDEXEDPOLYGONALFACEWITHVOIDS((1,2,3,4),(${inner}));
+${shape(12, '#11')}`;
+
 describe('tessellated face sets in an IFC2X3 conversion (#12565)', () => {
   it('writes a closed triangulated set as a faceted brep with shared points and a Brep representation', async () => {
     const { step } = await convert(cube('.T.'));
@@ -186,11 +193,7 @@ ${shape(12, '#11')}`;
   });
 
   it('reports an inner loop it leaves out, and writes a valid one without a warning', async () => {
-    const face = (inner: string) => `${CONTEXT}
-#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(9.,0.,0.),(9.,9.,0.),(0.,9.,0.),(1.,1.,0.),(2.,1.,0.),(2.,2.,0.)));
-#11=IFCPOLYGONALFACESET(#10,.F.,(#20),$);
-#20=IFCINDEXEDPOLYGONALFACEWITHVOIDS((1,2,3,4),(${inner}));
-${shape(12, '#11')}`;
+    const face = (inner: string) => voided(inner, '.F.');
     const valid = await convert(face('(5,6,7)'));
     expect(ofType(valid.step, 'IFCFACEBOUND')).toHaveLength(1);
     expect(valid.warnings.join('\n')).not.toContain('inner loop');
@@ -368,11 +371,7 @@ ${shape(12, '#11')}`;
   });
 
   it('writes a closed set that loses a hole with area as a surface model, and keeps one that loses a hole without', async () => {
-    const holed = (inner: string) => `${CONTEXT}
-#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(9.,0.,0.),(9.,9.,0.),(0.,9.,0.),(1.,1.,0.),(2.,1.,0.),(2.,2.,0.)));
-#11=IFCPOLYGONALFACESET(#10,.T.,(#20),$);
-#20=IFCINDEXEDPOLYGONALFACEWITHVOIDS((1,2,3,4),(${inner}));
-${shape(12, '#11')}`;
+    const holed = (inner: string) => voided(inner, '.T.');
     // (5,6,7,6) names three points with 6 apart from itself: the filled hole leaves the faces that met it open.
     const { step, warnings } = await convert(holed('(5,6,7,6)'));
     expect(record(step, 11)).toMatch(/^#11=IFCFACEBASEDSURFACEMODEL\(\(/);

@@ -330,17 +330,17 @@ fn a_point_list_that_is_not_3d_leaves_the_set_to_the_refusal() {
     assert!(convert("IFC4", &data).is_err());
 }
 
-fn voided(inner: &str) -> String {
-    format!("{CONTEXT}\n#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(9.,0.,0.),(9.,9.,0.),(0.,9.,0.),(1.,1.,0.),(2.,1.,0.),(2.,2.,0.)));\n#11=IFCPOLYGONALFACESET(#10,.F.,(#20),$);\n#20=IFCINDEXEDPOLYGONALFACEWITHVOIDS((1,2,3,4),({inner}));\n{}", shape("#11"))
+fn voided(inner: &str, closed: &str) -> String {
+    format!("{CONTEXT}\n#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(9.,0.,0.),(9.,9.,0.),(0.,9.,0.),(1.,1.,0.),(2.,1.,0.),(2.,2.,0.)));\n#11=IFCPOLYGONALFACESET(#10,{closed},(#20),$);\n#20=IFCINDEXEDPOLYGONALFACEWITHVOIDS((1,2,3,4),({inner}));\n{}", shape("#11"))
 }
 
 #[test]
 fn an_inner_loop_left_out_is_reported_and_a_valid_one_is_not() {
-    let (out, warnings) = convert("IFC4", &voided("(5,6,7)")).unwrap();
+    let (out, warnings) = convert("IFC4", &voided("(5,6,7)", ".F.")).unwrap();
     assert_eq!(of_type(&out, "IFCFACEBOUND").len(), 1);
     assert!(!warnings.join("\n").contains("inner loop"), "{warnings:?}");
     for bad in ["(5,6,5)", "(5,6,7,6)"] {
-        let (out, warnings) = convert("IFC4", &voided(bad)).unwrap();
+        let (out, warnings) = convert("IFC4", &voided(bad, ".F.")).unwrap();
         assert!(of_type(&out, "IFCFACEBOUND").is_empty(), "{bad}");
         let all = warnings.join("\n");
         assert!(
@@ -456,7 +456,7 @@ fn a_comment_before_a_records_id_keeps_the_retype() {
 #[test]
 fn a_closed_set_that_loses_a_hole_with_area_is_a_surface_model() {
     // (5,6,7,6) names three points with 6 apart from itself: the filled hole leaves the faces that met it open.
-    let (out, warnings) = convert("IFC4", &voided("(5,6,7,6)").replace(",.F.,", ",.T.,")).unwrap();
+    let (out, warnings) = convert("IFC4", &voided("(5,6,7,6)", ".T.")).unwrap();
     assert!(
         record(&out, 11).starts_with("#11=IFCFACEBASEDSURFACEMODEL(("),
         "{out}"
@@ -465,7 +465,7 @@ fn a_closed_set_that_loses_a_hole_with_area_is_a_surface_model() {
         .join("\n")
         .contains("1 closed face set(s) lost a face or hole that may have had area"));
     // (5,6,5) names two points: no area, so the shell stays closed.
-    let (kept, _) = convert("IFC4", &voided("(5,6,5)").replace(",.F.,", ",.T.,")).unwrap();
+    let (kept, _) = convert("IFC4", &voided("(5,6,5)", ".T.")).unwrap();
     assert!(
         record(&kept, 11).starts_with("#11=IFCFACETEDBREP("),
         "{kept}"

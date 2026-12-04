@@ -110,10 +110,14 @@ pub(crate) fn plan_faces(points: usize, pn_index: &str, faces: &[Face]) -> Optio
     let mut kept: Vec<Face> = Vec::with_capacity(resolved.len());
     // A loop left out over three or more distinct points may have had area: a dropped face leaves a gap, a filled hole
     // leaves the faces that met it with an edge of their own.
-    let spans = |at: &[usize]| at.iter().copied().collect::<HashSet<usize>>().len() >= 3;
+    let spans = |at: &[usize]| {
+        let Some(&a) = at.first() else { return false };
+        let b = at.iter().find(|&&p| p != a);
+        b.is_some_and(|&b| at.iter().any(|&c| c != a && c != b))
+    };
     for (outer, voids) in &resolved {
         let Some(outer) = simple(outer) else {
-            opened |= spans(outer);
+            opened = opened || spans(outer);
             continue;
         };
         let mut holes: Vec<Vec<usize>> = Vec::with_capacity(voids.len());
@@ -122,7 +126,7 @@ pub(crate) fn plan_faces(points: usize, pn_index: &str, faces: &[Face]) -> Optio
                 Some(hole) => holes.push(hole),
                 None => {
                     inner_left += 1;
-                    opened |= spans(void);
+                    opened = opened || spans(void);
                 }
             }
         }

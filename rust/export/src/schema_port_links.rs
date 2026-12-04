@@ -13,12 +13,14 @@
 //!
 //! A port is linked once: one the source already connects, or nests under
 //! more than one element, keeps what it has (the first nesting, by record id,
-//! wins). The element must be an `IfcElement`, the type IFC2X3
-//! `RelatedElement` takes. A nesting that names an id the export withholds (a
-//! `WITHHELD` type below) gets no connection, and still claims its ports, as in
-//! the TypeScript twin. Reads the source, so only an unedited full export arms it.
+//! wins). The element must be an `IfcElement` in IFC4 and keep an `IfcElement`
+//! type in IFC2X3, the type `RelatedElement` takes there: a host the downgrade
+//! writes as an `IFCPROXY` (`IfcSurfaceFeature`) gets no connection. A
+//! nesting that names an id the export withholds (a `WITHHELD` type below)
+//! gets no connection, and still claims its ports, as in the TypeScript twin.
+//! Reads the source, so only an unedited full export arms it.
 use crate::schema_structural_axes::list_items;
-use crate::schema_structural_links::slot_ref;
+use crate::schema_structural_links::{becomes, slot_ref};
 use crate::schema_structural_varying::record;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -114,8 +116,11 @@ impl PortLinks {
                 .get(&id)
                 .is_some_and(|t| ifc_lite_core::SchemaVersion::Ifc4.is_subtype_of(t, parent))
         };
+        // The IFC2X3 type the host is written as must still be an `IfcElement`.
+        let element_in_target = |id: u32| types.get(&id).is_some_and(|t| becomes(t, "IfcElement"));
         for ((id, args), (_, element, items)) in nests.iter().zip(&named) {
-            let Some(element) = element.filter(|e| is(*e, "IfcElement")) else {
+            let Some(element) = element.filter(|e| is(*e, "IfcElement") && element_in_target(*e))
+            else {
                 continue;
             };
             let Some(items) = items else { continue };
@@ -291,6 +296,18 @@ mod tests {
         assert_eq!(planned_discarding(&data, 3, "#3=IFCDISTRIBUTIONPORT"), 2);
         // Retained, the same record does suppress it.
         assert_eq!(planned(&data), 0);
+    }
+
+    /// #12559: a host the IFC2X3 output writes as an `IFCPROXY` is not an `IfcElement` there: no connection.
+    #[test]
+    fn skips_a_host_that_becomes_a_proxy() {
+        let feature = IFC4.replace(
+            "#2=IFCDUCTFITTING('1YvctVUKr0kugbFTf53O9L',$,'Fitting',$,$,$,$,$,.JUNCTION.);",
+            "#2=IFCSURFACEFEATURE('1YvctVUKr0kugbFTf53O9L',$,'Feature',$,$,$,$,$,$);",
+        );
+        assert_eq!(planned(&feature), 0);
+        // Control: a renamed host that stays an element (IfcDuctFitting -> IfcFlowFitting) still links.
+        assert_eq!(planned(IFC4), 2);
     }
 
     /// An id space with room for one more id cannot link a nesting of two ports: it gets neither.

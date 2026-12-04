@@ -42,4 +42,15 @@ describe('IfcRelNests of ports on an IFC4 -> IFC2X3 downgrade', () => {
     expect(down.filter((l) => /,#4,#2\);$/.test(l))).toHaveLength(1);
     expect(connections(exportToStep(store, { schema: 'IFC4X3' }))).toHaveLength(1);
   });
+
+  // #12559: IFC2X3 RelatedElement is an IfcElement, which an IfcProxy is not.
+  it('adds nothing for a host the IFC2X3 output writes as an IFCPROXY', async () => {
+    const feature = IFC4.replace(
+      "#2=IFCDUCTFITTING('1YvctVUKr0kugbFTf53O9L',$,'Fitting',$,$,$,$,$,.JUNCTION.);",
+      "#2=IFCSURFACEFEATURE('1YvctVUKr0kugbFTf53O9L',$,'Feature',$,$,$,$,$,$);",
+    );
+    const out = exportToStep(await parse(model('IFC4', feature)), { schema: 'IFC2X3' });
+    expect(out).toMatch(/#2=IFCPROXY\(/);
+    expect(connections(out)).toHaveLength(0);
+  });
 });

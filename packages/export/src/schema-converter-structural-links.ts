@@ -5,7 +5,7 @@ import { convertEntityType } from './schema-converter.js';
 import { listItems } from './schema-converter-structural-axes.js';
 
 /** Whether IFC4 `keyword` converts to an IFC2X3 subtype of `parent`. */
-const becomes = (keyword: string | undefined, parent: string): boolean =>
+export const becomes = (keyword: string | undefined, parent: string): boolean =>
   !!keyword && isSubtype('IFC2X3', convertEntityType(keyword, 'IFC4', 'IFC2X3'), parent);
 
 /**

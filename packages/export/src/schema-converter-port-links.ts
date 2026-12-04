@@ -14,13 +14,16 @@
  * A port is linked once: a port the source already connects with an
  * `IfcRelConnectsPortToElement`, or nests under more than one element, keeps
  * what it has (the first nesting, by record id, wins). The element must be an
- * `IfcElement`, the type IFC2X3 `RelatedElement` takes; a port nested under a
- * type object or any other host is left alone. Reads the source records, so
- * only an unedited full export arms it. Twin of `schema_port_links.rs`.
+ * `IfcElement` in IFC4 and keep an `IfcElement` type in IFC2X3, the type
+ * `RelatedElement` takes there; a port nested under a type object, a host the
+ * downgrade writes as an `IFCPROXY` (`IfcSurfaceFeature`) or any other host is
+ * left alone. Reads the source records, so only an unedited full export arms
+ * it. Twin of `schema_port_links.rs`.
  */
 import { deterministicGlobalId } from '@ifc-lite/parser';
 import { listItems } from './schema-converter-structural-axes.js';
 import { conversionMode, isSubtype, namesWithheld, slotRef, type SourceRecords } from './schema-converter-structural-source.js';
+import { becomes } from './schema-converter-structural-links.js';
 
 const NESTS = 'IFCRELNESTS';
 const CONNECTS = 'IFCRELCONNECTSPORTTOELEMENT';
@@ -43,7 +46,8 @@ export class PortLinks {
       const args = source.slots(id);
       if (args?.length !== 6) continue;
       const element = slotRef(args[4]);
-      if (element === null || !isSubtype('IFC4', source.type(element), 'IfcElement')) continue;
+      const host = source.type(element);
+      if (element === null || !isSubtype('IFC4', host, 'IfcElement') || !becomes(host, 'IfcElement')) continue;
       const related = listItems(args[5])?.map(slotRef);
       if (!related) continue;
       const ports: number[] = [];

@@ -106,7 +106,7 @@ export class SceneCompact {
   restore(meshes: readonly MeshData[]): boolean {
     const mode = pageMode(this.scene);
     if ((mode !== 'pages' && mode !== 'wait') || meshes.some((mesh) => pageRefusal(this.scene, (m) => this.deps.laneOf(m), mesh) !== null)) return false;
-    this.queue.push(...meshes);
+    for (const mesh of meshes) this.queue.push(mesh); // not spread: a large model exceeds the argument limit
     this.trimAfterDrain = 'restore';
     return true;
   }

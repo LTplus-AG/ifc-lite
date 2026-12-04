@@ -31,8 +31,9 @@ function heldBytes(lists: Iterable<readonly MeshData[]>): number {
   const buffers = new Set<ArrayBufferLike>();
   for (const meshes of lists) for (const mesh of meshes) {
     const source = mesh.appearanceSource;
-    // A compact mesh (cache v29) holds its payload's records and indices; its f32 arrays would decode it.
-    const geometry = mesh.compact ? [mesh.compact.payload.records, mesh.compact.payload.indices] : [mesh.positions, mesh.normals, mesh.indices];
+    // A compact mesh (cache v29) holds its payload (records, indices and the per-row arrays); its f32 arrays would decode it.
+    const p = mesh.compact?.payload;
+    const geometry = p ? [p.records, p.indices, p.table, p.windows, p.bounds, p.cells, p.anchors, p.lodNormals] : [mesh.positions, mesh.normals, mesh.indices];
     for (const view of [...geometry, mesh.entityIds,
       mesh.uvs, mesh.texture?.rgba, source?.indices, source?.sourceIndices, source?.cornerIndices]) {
       if (view) buffers.add(view.buffer);

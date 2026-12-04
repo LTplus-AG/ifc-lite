@@ -19,8 +19,8 @@ const coordInfo: CoordinateInfo = {
 
 const STRIDE = 7;
 
-/** A payload in the encoder's layout (level 10): `count` unit boxes of 8 welded corners and 12 triangles each, box i at x = x0 + 2i. */
-function boxPayload(count: number, firstId: number, extras: { anchors?: boolean; lodNormals?: boolean; normalModes?: boolean }, x0 = 0): CompactPayload {
+/** A payload in the encoder's layout (level 10): `count` unit boxes of 8 welded corners and 12 triangles each, box i at x = x0 + step·i. */
+function boxPayload(count: number, firstId: number, extras: { anchors?: boolean; lodNormals?: boolean; normalModes?: boolean }, x0 = 0, step = 2): CompactPayload {
   const scale = 1024;
   const payload: CompactPayload = {
     records: new Uint8Array(count * 8 * COMPACT_RECORD_BYTES), indices: new Uint16Array(count * 36),
@@ -32,7 +32,7 @@ function boxPayload(count: number, firstId: number, extras: { anchors?: boolean;
   const view = new DataView(payload.records.buffer);
   const tris = [[0, 2, 1], [1, 2, 3], [4, 5, 6], [5, 7, 6], [0, 1, 4], [1, 5, 4], [2, 6, 3], [3, 6, 7], [0, 4, 2], [2, 4, 6], [1, 3, 5], [3, 7, 5]];
   for (let row = 0; row < count; row++) {
-    const min = [x0 + 2 * row, 0.5, 1], window = min.map((v) => Math.floor(v * scale) - scale);
+    const min = [x0 + step * row, 0.5, 1], window = min.map((v) => Math.floor(v * scale) - scale);
     payload.table.set([row, row * 8, 8, row * 36, 36, 10, 24], row * STRIDE);
     payload.windows.set(window, row * 3);
     payload.bounds.set([...min, min[0] + 1, min[1] + 1, min[2] + 1], row * 6);
@@ -135,6 +135,16 @@ describe('v29 compact rows', () => {
     expect(read.origin).toEqual([110, 0, 0]);
     expect([...read.positions]).toEqual(adopted);
     expect(mesh.compact, 'the live mesh is not materialized by the write').toBeDefined();
+  });
+
+  it('a chunk large enough to deflate keeps its compact rows flag beside DeflateRaw, and reads back compact', async () => {
+    // 400 boxes in one place (one cell, one chunk): ~110 KiB uncompressed, past the 64 KiB deflate threshold.
+    const meshes = compactMeshes(boxPayload(400, 1000, { lodNormals: true }, 0, 0), 1000);
+    const { open, decoded } = await roundTrip(meshes, true);
+    expect(open.chunks).toHaveLength(1);
+    expect(open.chunks[0].flags).toBe(GeometryChunkFlags.DeflateRaw | GeometryChunkFlags.CompactRows);
+    expect(decoded.every((mesh) => mesh.compact !== undefined)).toBe(true);
+    expect(decoded.map((mesh) => rowRecords(mesh))).toEqual(meshes.map((mesh) => rowRecords(mesh)));
   });
 
   it('flags only the chunks that hold a compact mesh; a chunk of f32 meshes is laid out as in v28', async () => {

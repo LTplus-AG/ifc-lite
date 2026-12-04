@@ -365,7 +365,11 @@ decode from the records on first read. The native writer never writes one.
 | `f32[vertexCount × 3]` | LOD normals (flag `4`) |
 
 A row naming a mesh twice, a mesh with f32 geometry, a range past its arrays, an index at or past its vertex
-count, or a non-finite window, box, anchor or normal throws.
+count, a non-finite window, box or anchor, or a NaN LOD normal throws. An infinite LOD normal is valid: the encoder
+seeds each node with `+Infinity` and keeps it for a node no triangle names.
+
+A writer stores a compact mesh as rows only while its `origin` is the one its records were adopted under; a mesh
+moved since (its rows stay in the adopted frame) is stored as f32 arrays instead.
 
 ### 9.5 Mesh record (`src/sections/geometry.ts:58-115`, read `:205-300`)
 

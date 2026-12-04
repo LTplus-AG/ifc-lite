@@ -1180,9 +1180,13 @@ export function useIfcLoader() {
               })
               // A compact entry's meshes page again on reopen: the page code first. If it stalls or fails, the entry is kept
               // and the load parses as an f32 miss (reading it would wait on the same code, and its error would delete the entry).
-              : await (compactKey ? compactCellSizeForLoad(target.kind, loadedBufferByteLength, { isCurrent: () => !isStale() }) : Promise.resolve(undefined))
-                .then((size) => compactKey && !isCompactCellSize(size) ? { success: false, meshCount: 0, totalVertices: 0, totalTriangles: 0, superseded: false }
-                  : loadFromCache(cacheResult, file.name, modelId, cacheKey, buffer, () => isStale(), trace));
+              // The model's epoch is taken before the wait, as `loadFromCache` takes it before its own awaits: a discard during it supersedes.
+              : await (async () => {
+                const epoch = instancedShardSupplyToken(modelId).epoch, size = compactKey ? await compactCellSizeForLoad(target.kind, loadedBufferByteLength, { isCurrent: () => !isStale() }) : undefined;
+                if (instancedShardSupplyToken(modelId).epoch !== epoch) return { success: false, meshCount: 0, totalVertices: 0, totalTriangles: 0, superseded: true };
+                if (compactKey && !isCompactCellSize(size)) return { success: false, meshCount: 0, totalVertices: 0, totalTriangles: 0, superseded: false };
+                return loadFromCache(cacheResult, file.name, modelId, cacheKey, buffer, () => isStale(), trace);
+              })();
             // `loadFromCache` returns the SAME `{ success: false }` for a
             // superseded load as for an ordinary miss, so branching on
             // `success` alone would send a superseded load on to a full

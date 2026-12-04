@@ -103,22 +103,22 @@ function serialise(value: unknown, path: Set<object>): string {
   }
   path.add(obj);
   try {
-    if (Array.isArray(obj) && Object.getPrototypeOf(obj) === Array.prototype) {
-      const parts: string[] = [];
-      for (let i = 0; i < obj.length; i++) {
-        if (!(i in obj)) throw new JcsError('unsupported-type', `array hole at index ${i}`);
-        parts.push(serialise(obj[i], path));
+    if (Array.isArray(obj)) {
+      if (Object.getPrototypeOf(obj) !== Array.prototype) {
+        throw new JcsError('non-plain-object', 'array has a custom prototype');
       }
-      if (Object.keys(obj).length !== obj.length) {
-        throw new JcsError('unsupported-type', 'array has non-index properties');
+      // An own key beyond the indices and `length` (symbol, named, hidden) would be dropped.
+      if (Reflect.ownKeys(obj).length !== obj.length + 1) {
+        throw new JcsError('unsupported-type', 'array has holes or non-index properties');
       }
-      return `[${parts.join(',')}]`;
+      return `[${obj.map((item) => serialise(item, path)).join(',')}]`;
     }
     if (!isPlainObject(obj)) {
       throw new JcsError('non-plain-object', 'only plain objects and arrays are supported');
     }
-    if (Object.getOwnPropertySymbols(obj).length > 0) {
-      throw new JcsError('unsupported-type', 'object has symbol keys');
+    // Symbol keys and non-enumerable properties would be dropped.
+    if (Reflect.ownKeys(obj).length !== Object.keys(obj).length) {
+      throw new JcsError('unsupported-type', 'object has symbol or non-enumerable properties');
     }
     const record = obj as Record<string, unknown>;
     // The default sort compares UTF-16 code units, which is what RFC 8785 specifies.

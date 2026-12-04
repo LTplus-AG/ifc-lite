@@ -77,6 +77,11 @@ describe('jcs unsupported values', () => {
   it('rejects symbol keys and extra array properties instead of dropping them', () => {
     rejects({ a: 1, [Symbol('x')]: 2 }, 'unsupported-type');
     rejects(Object.assign([1], { extra: 2 }), 'unsupported-type');
+    rejects(Object.assign([1], { [Symbol('x')]: 2 }), 'unsupported-type');
+    rejects(Object.defineProperty({ a: 1 }, 'h', { value: 2, enumerable: false }), 'unsupported-type');
+    rejects(Object.defineProperty([1], 'h', { value: 2, enumerable: false }), 'unsupported-type');
+    rejects(Object.setPrototypeOf([1, 2], null), 'non-plain-object');
+    rejects(Object.setPrototypeOf([1, 2], Object.prototype), 'non-plain-object');
   });
 
   it('enforces the shared nesting limit at its boundary', () => {
